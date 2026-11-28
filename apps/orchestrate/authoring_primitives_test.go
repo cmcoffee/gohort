@@ -112,8 +112,14 @@ func TestBuildersScriptReadsOnlyReadingActions(t *testing.T) {
 	has := func(tools []AgentToolDef) bool {
 		return slices.ContainsFunc(tools, func(td AgentToolDef) bool { return td.Tool.Name == toolscript.Name })
 	}
-	if !has(turn.withToolScript([]AgentToolDef{def})) {
+	offered := turn.withToolScript([]AgentToolDef{def})
+	if !has(offered) {
 		t.Error("Builder was not offered tool_script")
+	}
+	// What Builder is told of it rides on the tool, so it is in the prompt
+	// only when the tool is.
+	if frag := RenderToolPromptFragments(offered); !strings.Contains(frag, "## Using tool_script") || !strings.Contains(frag, "ONE tool_script") {
+		t.Errorf("Builder's prompt does not say when to use tool_script: %q", frag)
 	}
 	turn.agent.ID = "someone-else"
 	if has(turn.withToolScript([]AgentToolDef{def})) {
@@ -126,7 +132,11 @@ func TestBuildersScriptReadsOnlyReadingActions(t *testing.T) {
 	turn.session = &ChatSession{ID: "measure-noscript"}
 	measureWithoutScript.Store("measure-noscript", true)
 	t.Cleanup(func() { measureWithoutScript.Delete("measure-noscript") })
-	if has(turn.withToolScript([]AgentToolDef{def})) {
+	without := turn.withToolScript([]AgentToolDef{def})
+	if has(without) {
 		t.Error("a measure run without tool_script was offered it")
+	}
+	if frag := RenderToolPromptFragments(without); strings.Contains(frag, "tool_script") {
+		t.Errorf("a run without tool_script is told of it: %q", frag)
 	}
 }

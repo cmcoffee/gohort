@@ -94,6 +94,34 @@ var builderScriptReads = []toolscript.ReadAction{
 	{Name: "revisions", Params: []string{"id"}},
 }
 
+// BuilderToolScriptKey is the prompt-registry key for what an author is told
+// about tool_script. It rides on the tool (Tool.Prompt), so it is in the
+// prompt exactly when the tool is in the catalog, and a turn without
+// tool_script (Measure's setting without it) is not told of a tool it lacks.
+const BuilderToolScriptKey = "agent.builder.tool_script"
+
+// builderToolScriptShipped says when to reach for tool_script. Offered with
+// only its own description, Builder never called it: two Measure runs on the
+// app tasks read one file a call, 14 to 23 workspace calls a task, with the
+// same read repeated two to four times.
+const builderToolScriptShipped = `Reads come in groups when you work on an app: app.json and each file it names, a script and the lib it imports, every file a grep turned up, app_def get and revisions for the same app. Send such a group as ONE tool_script instead of one call per file: the script reads each with call_tool, prints the parts you need, and the whole group comes back in one round. For example, to read an app's backend before changing it:
+
+for f in ["app.json", "page.html", "data/items.py", "actions/save_item.py"]:
+    print("== " + f)
+    print(call_tool("workspace", action="cat", path="<slug>.app/" + f))
+
+A single read stays a direct call. Every change is a direct call too (workspace write and edit, app_def checkout, run and publish): a script can only read.`
+
+func init() {
+	RegisterPromptBlock(PromptBlock{
+		Key:      BuilderToolScriptKey,
+		Title:    "Builder: reading in one round with tool_script",
+		Category: "Builder",
+		Gate:     "Turns of an author (Builder) whose catalog offers tool_script.",
+		Text:     builderToolScriptShipped,
+	})
+}
+
 // measureWithoutScript marks a measure's sessions that run without
 // tool_script (Measure's "Builder, app tasks, without tool_script").
 var measureWithoutScript sync.Map // session id -> true
@@ -135,5 +163,6 @@ func (t *chatTurn) withToolScript(tools []AgentToolDef) []AgentToolDef {
 		Log("[orchestrate] tool_script not offered: %v", err)
 		return tools
 	}
+	script.Tool.Prompt = EffectivePromptText(BuilderToolScriptKey, builderToolScriptShipped)
 	return append(tools, script)
 }
