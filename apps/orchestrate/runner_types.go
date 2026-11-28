@@ -129,6 +129,12 @@ type chatTurn struct {
 	foldersSeen   map[string]folderMark
 	foldersTaken  bool
 	unsavedAsked  bool
+	// checksSeen is each app folder's checks as the app had them when the
+	// turn began or the folder was checked out, each check's JSON by its
+	// name; checksAsked is set once the turn has been told it rewrote one
+	// (rewrittenChecksNotice).
+	checksSeen  map[string]map[string]string
+	checksAsked bool
 	// folderChecks is a check of a working copy that is not installed
 	// (CheckAppFolder): each page check loads it through a preview made for
 	// that one load, beside any preview the person has open.

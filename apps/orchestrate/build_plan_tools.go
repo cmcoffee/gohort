@@ -623,6 +623,10 @@ func (t *chatTurn) finishCheck() func(string) (string, string) {
 		if notice := t.unsavedFolderNotice(); notice != "" {
 			return notice, ""
 		}
+		// A check the app already had, changed to fit the change (app_folder.go).
+		if notice := t.rewrittenChecksNotice(); notice != "" {
+			return notice, ""
+		}
 		// Finished, tested work goes in the app's history before the turn
 		// ends (app_history.go).
 		if notice := t.uncommittedWorkNotice(); notice != "" {

@@ -652,3 +652,73 @@ func TestAnUnsavedAppFolderHoldsTheReply(t *testing.T) {
 		t.Errorf("a turn that does not author is not held: %s", n)
 	}
 }
+
+// A turn that changes or removes a check the app already had is held once,
+// naming it; adding checks is not. Measure's "add a field" was failed 10 of
+// 22 times by an agent that made the field required and rewrote the app's
+// check of adding a plant by name alone to send it.
+func TestARewrittenCheckHoldsTheReply(t *testing.T) {
+	turn, _ := folderTestTurn(t)
+	turn.agent.ID = "seed-builder"
+	ws, _ := turn.turnWorkspace()
+	dir := filepath.Join(ws, "plants.app")
+	os.MkdirAll(dir, 0o755)
+	os.WriteFile(filepath.Join(dir, "app.json"), []byte(`{"name":"Plants","slug":"plants"}`), 0o644)
+	byName := `{"name": "adding a plant saves it", "script": "add_plant", "inputs": {"name": "Fern"}, "expect": [{"path": "records.0.name", "equals": "Fern"}]}`
+	checks := func(list ...string) {
+		os.WriteFile(filepath.Join(dir, "checks.json"), []byte("["+strings.Join(list, ",\n")+"]"), 0o644)
+	}
+	checks(byName)
+	turn.markAppFolders()
+
+	if n := turn.rewrittenChecksNotice(); n != "" {
+		t.Fatalf("checks as they were: %s", n)
+	}
+	// The same check written out again, its keys in another order, is the same check.
+	checks(`{"expect": [{"equals": "Fern", "path": "records.0.name"}], "inputs": {"name": "Fern"}, "script": "add_plant", "name": "adding a plant saves it"}`,
+		`{"name": "adding a plant saves how often to water it", "script": "add_plant", "inputs": {"name": "Fern", "water_days": "3"}, "expect": [{"path": "records.0.water_days", "equals": 3}]}`)
+	if n := turn.rewrittenChecksNotice(); n != "" {
+		t.Fatalf("a check added beside the app's own is free: %s", n)
+	}
+
+	checks(`{"name": "adding a plant saves it", "script": "add_plant", "inputs": {"name": "Fern", "water_days": "3"}, "expect": [{"path": "records.0.name", "equals": "Fern"}]}`)
+	n := turn.rewrittenChecksNotice()
+	if !strings.Contains(n, `"adding a plant saves it" changed`) || !strings.Contains(n, "plants.app/checks.json") || !strings.Contains(n, "optional") {
+		t.Fatalf("a rewritten check should hold the reply, naming it: %q", n)
+	}
+	if again := turn.rewrittenChecksNotice(); again != "" {
+		t.Errorf("said once a turn: %q", again)
+	}
+
+	turn.checksAsked = false
+	checks(byName)
+	if n := turn.rewrittenChecksNotice(); n != "" {
+		t.Errorf("a check put back as it was: %s", n)
+	}
+	checks()
+	if n := turn.rewrittenChecksNotice(); !strings.Contains(n, `"adding a plant saves it" removed`) {
+		t.Errorf("a removed check should hold the reply: %q", n)
+	}
+	turn.checksAsked = false
+	os.Remove(filepath.Join(dir, "checks.json"))
+	if n := turn.rewrittenChecksNotice(); n != "" {
+		t.Errorf("no checks.json keeps the app's own checks: %s", n)
+	}
+
+	// A folder checked out this turn has the app's checks as it wrote them;
+	// checks written into it after are the turn's own.
+	if _, err := turn.checkoutFolder(map[string]any{"name": "Wx"}); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(ws, "wx.app", "checks.json"), []byte("["+byName+"]"), 0o644)
+	checks(byName)
+	if n := turn.rewrittenChecksNotice(); n != "" {
+		t.Errorf("checks a turn wrote into a folder it checked out are its own: %s", n)
+	}
+
+	checks()
+	turn.agent.ID = "someone-else"
+	if n := turn.rewrittenChecksNotice(); n != "" {
+		t.Errorf("a turn that does not author is not held: %s", n)
+	}
+}

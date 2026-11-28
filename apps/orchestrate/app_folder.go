@@ -131,7 +131,109 @@ func (t *chatTurn) markAppFolders() {
 	}
 	for _, rel := range appFoldersIn(ws, t.session) {
 		t.markFolder(rel, markOf(filepath.Join(ws, rel)))
+		t.markChecks(rel, filepath.Join(ws, rel))
 	}
+}
+
+// markChecks takes the checks in the folder at abs as the ones the app had
+// before this turn changed anything. Only at the turn's start and at a
+// checkout: a publish installs what the turn wrote, which is not what the app
+// had before.
+func (t *chatTurn) markChecks(rel, abs string) {
+	checks, ok := checksOf(abs)
+	if !ok {
+		return
+	}
+	if t.checksSeen == nil {
+		t.checksSeen = map[string]map[string]string{}
+	}
+	t.checksSeen[filepath.Clean(rel)] = checks
+}
+
+// checkoutFolder is a checkout that also takes the checks it wrote out as
+// the app's own (markChecks).
+func (t *chatTurn) checkoutFolder(args map[string]any) (string, error) {
+	out, err := t.syncedFolder(args, t.appDefCheckout)
+	if err != nil {
+		return out, err
+	}
+	if abs, rel, rerr := t.appFolderDir(args); rerr == nil {
+		t.markChecks(rel, abs)
+	}
+	return out, nil
+}
+
+// checksOf is the checks in an app folder's checks.json, each one's JSON
+// (keys in order, so the same check reads the same) by its name. False when
+// the folder has no checks.json or it does not read: a publish without one
+// keeps the app's own checks, so nothing was taken away.
+func checksOf(dir string) (map[string]string, bool) {
+	b, err := os.ReadFile(filepath.Join(dir, "checks.json"))
+	if err != nil {
+		return nil, false
+	}
+	list, err := appFolderChecks(b)
+	if err != nil {
+		return nil, false
+	}
+	out := map[string]string{}
+	for _, c := range list {
+		m, ok := c.(map[string]any)
+		if !ok {
+			continue
+		}
+		name, _ := m["name"].(string)
+		if strings.TrimSpace(name) == "" {
+			continue
+		}
+		if j, err := json.Marshal(m); err == nil {
+			out[name] = string(j)
+		}
+	}
+	return out, true
+}
+
+// rewrittenChecksNotice holds back a reply that would end the turn after it
+// changed or removed a check the app already had. Observed in Measure, 10 of
+// 22 runs of "add a field": the agent made the new field required, saw the
+// app's existing check (add a plant by its name alone) fail, and rewrote the
+// check to send the field, so the change broke what the app did and its
+// checks no longer said so. Adding checks is free. Said once a turn; ""
+// otherwise.
+func (t *chatTurn) rewrittenChecksNotice() string {
+	if t.checksAsked || !t.foldersTaken || !agentCanAuthor(t.agent) {
+		return ""
+	}
+	ws, _ := t.turnWorkspace()
+	if ws == "" {
+		return ""
+	}
+	for _, rel := range appFoldersIn(ws, t.session) {
+		was := t.checksSeen[filepath.Clean(rel)]
+		if len(was) == 0 {
+			continue
+		}
+		now, ok := checksOf(filepath.Join(ws, rel))
+		if !ok {
+			continue
+		}
+		var touched []string
+		for name, def := range was {
+			switch cur, kept := now[name]; {
+			case !kept:
+				touched = append(touched, fmt.Sprintf("%q removed", name))
+			case cur != def:
+				touched = append(touched, fmt.Sprintf("%q changed", name))
+			}
+		}
+		if len(touched) == 0 {
+			continue
+		}
+		sort.Strings(touched)
+		t.checksAsked = true
+		return fmt.Sprintf("Your reply was held back: this turn changed checks the app already had, in %s/checks.json (%s). A check that passed before your change is what the app already did, for whoever relies on it, and rewriting it to fit the change hides that the change broke it. Put each one back as it was and make the change keep it passing (a new field stays optional for a caller that does not send it, unless the person asked for it to be required), then publish again. If the person asked for that behaviour to change, keep your edit and say in your reply which check you changed and why.", rel, strings.Join(touched, ", "))
+	}
+	return ""
 }
 
 func (t *chatTurn) markFolder(rel string, m folderMark) {

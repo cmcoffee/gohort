@@ -269,7 +269,7 @@ func (t *chatTurn) appDefToolDef() AgentToolDef {
 			case "delete":
 				return t.appDefDelete(args)
 			case "checkout":
-				return t.syncedFolder(args, t.appDefCheckout)
+				return t.checkoutFolder(args)
 			case "publish":
 				return t.syncedFolder(args, t.appDefPublish)
 			case "run":
