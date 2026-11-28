@@ -137,3 +137,38 @@ func TestAPageCheckConfirmsTheFrameworksDialog(t *testing.T) {
 		t.Fatalf("step %d did not hold: %s", res.Step, res.Saw)
 	}
 }
+
+// gohort's page around an app: a title and the working-copy banner, with the
+// app's own page in a sandboxed frame, as an html section renders.
+const checkAppFramePage = `<!DOCTYPE html><html><body>
+<header>Budget</header><div>Your working copy, not installed: show the installed app</div>
+<iframe sandbox="allow-scripts" srcdoc="<h1>Budget</h1><p>Income: $1,000.00</p><p>Spent: 250.50</p><p>Left: $749.50</p>"></iframe>
+<iframe sandbox="allow-scripts" srcdoc=""></iframe>
+</body></html>`
+
+// A see that fails on an app's page reports what the app's page shows first,
+// then the rest, and not only gohort's page around it, whose banner is longer
+// than this app's whole page: that was all a failed check ever said
+// ("Your working copy, not installed... Refreshing..."), so neither Measure
+// nor the agent that wrote the page could tell a wrong format from a page
+// that never loaded.
+func TestAFailedSeeSaysWhatTheAppsPageShows(t *testing.T) {
+	b := testBrowser(t)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(checkAppFramePage))
+	}))
+	defer srv.Close()
+	page := b.MustPage(srv.URL).MustWaitLoad()
+
+	res := runCheckSteps(page, []appcheck.Step{{See: "Left: $749.50"}, {See: "Spent: $250.50"}})
+	if res.OK || res.Step != 2 {
+		t.Fatalf("the second step should fail: %+v", res)
+	}
+	if !strings.HasPrefix(res.Saw, "the page shows: Budget Income: $1,000.00 Spent: 250.50") {
+		t.Errorf("a failed see should open with the app's page: %q", res.Saw)
+	}
+	if !strings.HasSuffix(res.Saw, " | elsewhere on the page: nothing | elsewhere on the page: Budget Your working copy, not installed: show the installed app") {
+		t.Errorf("a failed see should still say what the rest of the page shows, an empty frame too: %q", res.Saw)
+	}
+}

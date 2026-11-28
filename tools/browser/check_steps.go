@@ -41,12 +41,14 @@ func runCheckStep(page *rod.Page, st appcheck.Step) (saw string, ok bool) {
 	deadline := time.Now().Add(checkStepWait)
 	for {
 		var first string
+		var saws []string
 		hits, misses := 0, 0
 		for _, fr := range checkFrames(page) {
 			done, what := evalCheckStep(fr, st)
 			if first == "" && what != "" {
 				first = what
 			}
+			saws = append(saws, what)
 			if done {
 				hits++
 				if !waiting {
@@ -65,10 +67,53 @@ func runCheckStep(page *rod.Page, st appcheck.Step) (saw string, ok bool) {
 			}
 			return "", true
 		case !waiting || time.Now().After(deadline):
+			if st.See != "" {
+				if saw := failedSeeSaw(saws); saw != "" {
+					return saw, false
+				}
+			}
 			return first, false
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
+}
+
+// pageShows opens what a see step reports a document showing.
+const pageShows = "the page shows:"
+
+// failedSeeSaw is what a see step that did not hold reports, from what each
+// document showed, in checkFrames' order (the page, then its frames): the
+// frames first, then the page around them. An html section's page is a frame
+// inside gohort's page, which holds little more than the app's title and a
+// banner, so the frames are the app's own page. Reporting the first document
+// alone reported that page around it every time ("Your working copy, not
+// installed... Refreshing..."), and a check that failed on the app's page
+// said nothing of what it showed, to Measure or to the agent that wrote the
+// page. Not the document with the most text: the banner is longer than a
+// short app's page. "" when no document got as far as reading its text (a
+// section the step names that none of them has).
+func failedSeeSaw(saws []string) string {
+	var texts []string
+	for i := range saws {
+		s := saws[(i+1)%len(saws)]
+		if t, ok := strings.CutPrefix(s, pageShows); ok {
+			texts = append(texts, strings.TrimSpace(t))
+		}
+	}
+	if len(texts) == 0 {
+		return ""
+	}
+	shows := func(t string) string {
+		if t == "" {
+			return "nothing"
+		}
+		return t
+	}
+	out := pageShows + " " + shows(texts[0])
+	for _, t := range texts[1:] {
+		out += " | elsewhere on the page: " + shows(t)
+	}
+	return out
 }
 
 // checkFrames is the page and the frames inside it, two levels deep: an app
