@@ -950,6 +950,7 @@ func (t *chatTurn) guardrailActionGate() func(string, map[string]any) bool {
 		return nil
 	}
 	bound := guardrailBoundTools(t.agent)
+	noteUnreachableBindings(t.agent)
 	tightens := scanTightens(t.agent)
 	if len(bound) == 0 && !tightens {
 		return nil

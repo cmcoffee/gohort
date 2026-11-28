@@ -20,6 +20,7 @@ package prompts
 import (
 	"regexp"
 	"strings"
+	"sync"
 )
 
 // GlobalRulesKey names this clause for a per-turn prompt digest. It is NOT a
@@ -283,4 +284,64 @@ func itoa(n int) string {
 		n /= 10
 	}
 	return string(d[i:])
+}
+
+// Which tools a deployment rule is bound to ("#web_search ..."), and whether
+// anything here can call them, are known to the app that runs the guardrail
+// check (orchestrate), which reads the markers with its own parser. It sets
+// these; until it does, a rule reads as bound to nothing.
+var (
+	ruleBindingsMu sync.RWMutex
+	ruleToolsKnown func() map[string]bool
+	ruleToolsOf    func(rule string) []string
+)
+
+// SetRuleBindings is called by the app that runs the guardrail check: known
+// is every tool name an agent here can call, and toolsOf the tools one rule's
+// text is bound to.
+func SetRuleBindings(known func() map[string]bool, toolsOf func(rule string) []string) {
+	ruleBindingsMu.Lock()
+	defer ruleBindingsMu.Unlock()
+	ruleToolsKnown, ruleToolsOf = known, toolsOf
+}
+
+// RuleTools is the tools rule is bound to, in the order written.
+func RuleTools(rule string) []string {
+	ruleBindingsMu.RLock()
+	toolsOf := ruleToolsOf
+	ruleBindingsMu.RUnlock()
+	if toolsOf == nil {
+		return nil
+	}
+	return toolsOf(rule)
+}
+
+// UnreachableRuleTools is, for each rule in rules bound to a tool nothing here
+// can call, those tools in the order written, by the rule's text. A rule is
+// checked only when one of its tools is called, so a rule whose tools are all
+// in here is checked nowhere. Nil when every binding is reachable.
+func UnreachableRuleTools(rules []string) map[string][]string {
+	ruleBindingsMu.RLock()
+	knownOf, toolsOf := ruleToolsKnown, ruleToolsOf
+	ruleBindingsMu.RUnlock()
+	if knownOf == nil || toolsOf == nil {
+		return nil
+	}
+	var known map[string]bool
+	var out map[string][]string
+	for _, r := range rules {
+		for _, tool := range toolsOf(r) {
+			if known == nil {
+				known = knownOf() // only when some rule is bound at all
+			}
+			if known[tool] {
+				continue
+			}
+			if out == nil {
+				out = map[string][]string{}
+			}
+			out[r] = append(out[r], tool)
+		}
+	}
+	return out
 }

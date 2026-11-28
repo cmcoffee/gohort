@@ -35,9 +35,11 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/prompts"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
 
@@ -507,6 +509,86 @@ func validateGuardrailToolBindings(agent AgentRecord, rules string) error {
 		}
 	}
 	return nil
+}
+
+// A deployment rule (Oversight > Rules) is bound to tools the way an agent's
+// is, but no one agent's kit says which names are real: the deployment's are
+// every name some agent here can call, and each person's and the
+// deployment's own custom tools. The admin page reads them through
+// core/prompts, so a binding is checked by the same parser that enforces it.
+func init() {
+	prompts.SetRuleBindings(deploymentGuardrailToolNames, func(rule string) []string {
+		return parseGuardrailRule(strings.TrimSpace(rule)).Tools
+	})
+}
+
+// deploymentGuardrailToolNames is every tool name a deployment rule may be
+// bound to: what each agent of each person can call (guardrailToolChoices),
+// the built-in agents' too, and every custom tool, shared or a person's own.
+func deploymentGuardrailToolNames() map[string]bool {
+	out := map[string]bool{}
+	add := func(n string) {
+		if n = strings.ToLower(strings.TrimSpace(n)); n != "" && leadingToolName(n) == n {
+			out[n] = true
+		}
+	}
+	for _, a := range builtinAgents() {
+		for _, n := range guardrailToolChoices(a) {
+			add(n)
+		}
+	}
+	if RootDB == nil {
+		return out
+	}
+	for _, pt := range LoadSharedPersistentTempTools(RootDB) {
+		add(pt.Tool.Name)
+	}
+	for _, u := range AuthListUsers(RootDB) {
+		for _, a := range listAgents(agentUserDB(RootDB, u.Username), u.Username) {
+			for _, n := range guardrailToolChoices(a) {
+				add(n)
+			}
+		}
+		for _, pt := range LoadPersistentTempTools(RootDB, u.Username) {
+			add(pt.Tool.Name)
+		}
+	}
+	return out
+}
+
+// unreachableBindingsNoted keeps the log line about an agent rule bound to a
+// tool the agent cannot call to once a process: agent, rule, tool.
+var unreachableBindingsNoted sync.Map
+
+// noteUnreachableBindings logs, once, each of agent's own rules bound to a
+// tool the agent cannot call: for that tool the rule is checked nowhere. The
+// guardrails dialog flags the binding, but only to someone who opens it, and
+// a tool that went away after the rule was written changed nothing anyone
+// was looking at. The deployment's rules are left out: most agents cannot
+// call most tools, so their reach is the deployment's (Oversight > Rules).
+func noteUnreachableBindings(agent AgentRecord) {
+	var callable map[string]bool
+	for _, r := range enforcedGuardrailRules(agent) {
+		if r.Global || len(r.Tools) == 0 {
+			continue
+		}
+		if callable == nil {
+			callable = map[string]bool{}
+			for _, n := range guardrailToolChoices(agent) {
+				callable[n] = true
+			}
+		}
+		for _, tool := range r.Tools {
+			if callable[tool] {
+				continue
+			}
+			key := agent.Owner + "\x00" + agent.ID + "\x00" + r.Text + "\x00" + tool
+			if _, seen := unreachableBindingsNoted.LoadOrStore(key, true); seen {
+				continue
+			}
+			Log("[orchestrate.guardrail] agent=%s: the rule %q is bound to %s, which this agent cannot call, so for %s it is checked nowhere: bind it to the tool that does that now, or remove the binding", agent.ID, r.Text, tool, tool)
+		}
+	}
 }
 
 // scopeBoundGuardrailRules reads every newly-bound rule against its tool, so

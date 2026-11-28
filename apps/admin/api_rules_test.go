@@ -273,3 +273,78 @@ func TestAlwaysRulesTakeExceptions(t *testing.T) {
 		t.Error("the Always form offers no exception rows")
 	}
 }
+
+// A deployment rule bound to a tool nothing here can call is checked
+// nowhere. One written that way is refused; one whose tool went away after it
+// was saved is kept, listed as not being checked, and does not stop other
+// edits; the page shows that list only while there is something on it.
+func TestARuleBoundToAMissingToolIsRefusedOrListed(t *testing.T) {
+	store := &DBase{Store: kvlite.MemStore()}
+	SetPromptOverrideDB(store)
+	t.Cleanup(func() { SetPromptOverrideDB(nil) })
+	known := map[string]bool{"web_search": true, "fetch_url": true}
+	rules.SetRuleBindings(func() map[string]bool { return known }, func(rule string) []string {
+		var out []string
+		for _, f := range strings.Fields(rule) {
+			if !strings.HasPrefix(f, "#") {
+				break
+			}
+			out = append(out, f[1:])
+		}
+		return out
+	})
+	t.Cleanup(func() { rules.SetRuleBindings(nil, nil) })
+
+	a := &AdminApp{db: &DBase{Store: kvlite.MemStore()}}
+	mux := http.NewServeMux()
+	a.registerRulesRoutes(mux)
+	call := func(method, body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, httptest.NewRequest(method, "/api/global-rules", strings.NewReader(body)))
+		return w
+	}
+	post := func(lines ...string) *httptest.ResponseRecorder {
+		b, _ := json.Marshal(map[string]string{"rules": strings.Join(lines, "\n")})
+		return call("POST", string(b))
+	}
+
+	typo := "#websearch Never search for our customers' names."
+	if w := post(typo); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "websearch") || !strings.Contains(w.Body.String(), "checked nowhere") {
+		t.Fatalf("a rule bound to a tool nothing can call should be refused: %d %s", w.Code, w.Body.String())
+	}
+	if n := len(rules.GlobalRules()); n != 0 {
+		t.Fatalf("a refused save wrote %d rules", n)
+	}
+
+	search := "#web_search #fetch_url Never search for our customers' names."
+	if w := post(search); w.Code/100 != 2 {
+		t.Fatalf("a rule bound to callable tools should save: %d %s", w.Code, w.Body.String())
+	}
+	var got struct {
+		NotChecked string `json:"not_checked"`
+	}
+	json.Unmarshal(call("GET", "").Body.Bytes(), &got)
+	if got.NotChecked != "" || len(rulesSectionBody()) != 2 {
+		t.Fatalf("nothing is unchecked yet, so nothing is listed: %q, %d parts", got.NotChecked, len(rulesSectionBody()))
+	}
+
+	// One of its tools goes away: checked for the other. Then both.
+	delete(known, "fetch_url")
+	json.Unmarshal(call("GET", "").Body.Bytes(), &got)
+	if !strings.Contains(got.NotChecked, "bound to fetch_url") || !strings.Contains(got.NotChecked, "for fetch_url it is checked nowhere") {
+		t.Errorf("a rule with one tool gone should say so for that tool: %q", got.NotChecked)
+	}
+	delete(known, "web_search")
+	json.Unmarshal(call("GET", "").Body.Bytes(), &got)
+	if !strings.Contains(got.NotChecked, "so it is checked nowhere") || len(rulesSectionBody()) != 3 {
+		t.Errorf("a rule with every tool gone is checked nowhere, and the page lists it: %q, %d parts", got.NotChecked, len(rulesSectionBody()))
+	}
+
+	// Saved before its tools went away: kept, and another edit still saves.
+	if w := post(search, "Never share a password."); w.Code/100 != 2 {
+		t.Fatalf("an existing rule whose tool went away should not stop another edit: %d %s", w.Code, w.Body.String())
+	}
+	if n := len(rules.GlobalRules()); n != 2 {
+		t.Errorf("both rules should be kept: %d", n)
+	}
+}

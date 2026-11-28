@@ -17,6 +17,7 @@ package admin
 // request).
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 
@@ -52,9 +53,37 @@ func (a *AdminApp) handleGlobalRules(c *jsonapi.Call) (any, error) {
 			exceptions = append(exceptions, ruleException{Rule: rule.Text, Condition: e})
 		}
 	}
-	return map[string]any{"rules": strings.Join(lines, "\n"), "exceptions": exceptions,
+	out := map[string]any{"rules": strings.Join(lines, "\n"), "exceptions": exceptions,
 		"depth": rules.GlobalRulesDepth(), "if_unchecked": uncheckedWord(rules.GlobalRulesFailOpen()),
-		"when_checked": whenCheckedWord(rules.GlobalRulesStreaming())}, nil
+		"when_checked": whenCheckedWord(rules.GlobalRulesStreaming())}
+	// Only when there is something to say, so the reply is as it was for a
+	// list whose every binding is reachable.
+	if s := notCheckedRules(lines); s != "" {
+		out["not_checked"] = s
+	}
+	return out, nil
+}
+
+// notCheckedRules says, one rule a line, which of lines are bound to a tool
+// nothing here can call any more (a tool removed or renamed after the rule
+// was written), and so are not checked for it; "" when none is. A rule is
+// checked only on calls of the tools it names, so one whose tools are all
+// gone is checked nowhere while it still reads as enforced.
+func notCheckedRules(lines []string) string {
+	gone := rules.UnreachableRuleTools(lines)
+	var out []string
+	for _, line := range lines {
+		tools := gone[line]
+		if len(tools) == 0 {
+			continue
+		}
+		where := "for " + strings.Join(tools, " and ") + " it is checked nowhere"
+		if len(tools) == len(rules.RuleTools(line)) {
+			where = "it is checked nowhere"
+		}
+		out = append(out, fmt.Sprintf("%q is bound to %s, which nothing here can call now, so %s. Bind it to the tool that does that now, or remove the binding.", line, strings.Join(tools, " and "), where))
+	}
+	return strings.Join(out, "\n")
 }
 
 // handleGlobalRulesSave replaces the Always rules, and how they are checked
@@ -93,8 +122,26 @@ func (a *AdminApp) handleGlobalRulesSave(c *jsonapi.Call, req struct {
 			}
 		}
 	}
+	// A rule written or reworded here bound to a tool nothing can call is
+	// refused before anything is saved: it would be checked nowhere and read
+	// as enforced. One that was saved before its tool went away is kept (and
+	// listed as not checked), so it does not stop every other edit.
+	lines := splitRuleLines(req.Rules)
+	var fresh []string
+	for _, line := range lines {
+		if _, had := kept[line]; !had {
+			fresh = append(fresh, line)
+		}
+	}
+	if gone := rules.UnreachableRuleTools(fresh); len(gone) > 0 {
+		for _, line := range fresh {
+			if tools := gone[line]; len(tools) > 0 {
+				return nil, jsonapi.BadRequest(fmt.Sprintf("The rule %q is bound to %s, which no agent here can call, so it would be checked nowhere. Use the tool's own name, as an agent's tool list shows it, or drop the #%s.", line, strings.Join(tools, " and "), tools[0]))
+			}
+		}
+	}
 	var list []rules.StyleRule
-	for _, line := range splitRuleLines(req.Rules) {
+	for _, line := range lines {
 		r := rules.StyleRule{Text: line, Except: kept[line].Except, ExceptOwner: kept[line].ExceptOwner}
 		if sent != nil {
 			r.Except, r.ExceptOwner = sent[line], owner[line]
@@ -214,8 +261,25 @@ func rulesSection() ui.Section {
 		Detail: "Both lists lead every agent's instructions, ahead of its persona and of any rules a user writes for their own agents, which can see them but not edit or remove them.\n\n" +
 			"Always rules are obligations. The model is told they are not its to set aside, and they are enforced as well as stated: every agent's guardrail check judges replies and actions against them first, and an owner who suspends their own guardrails still keeps these.\n\n" +
 			"Style rules are how replies read: tone, wording, formatting habits. The model follows them by default, but a style rule never justifies refusing a request. Some shipped style rules are also applied in code when a reply is delivered.",
-		Body: ui.Stack{Children: []ui.Component{alwaysRulesForm(), styleRulesForm()}},
+		Body: ui.Stack{Children: rulesSectionBody()},
 	}
+}
+
+// rulesSectionBody is the Always list, with what of it is not being checked
+// above it when anything is (built with the page, so it is there only then),
+// and the Style list.
+func rulesSectionBody() []ui.Component {
+	var texts []string
+	for _, r := range rules.EnabledGlobalRules() {
+		texts = append(texts, r.Text)
+	}
+	var out []ui.Component
+	if notCheckedRules(texts) != "" {
+		out = append(out, ui.DisplayPanel{Source: "api/global-rules", Pairs: []ui.DisplayPair{
+			{Label: "Not being checked", Field: "not_checked", Block: true, HideEmpty: true},
+		}})
+	}
+	return append(out, alwaysRulesForm(), styleRulesForm())
 }
 
 // alwaysRuleOptions are the Always rules, for an exception to name its rule.
@@ -240,7 +304,11 @@ func alwaysRulesForm() ui.FormPanel {
 			Label:     "Always",
 			Type:      "rules",
 			RowEditor: true,
-			Help:      "What no agent here may do, whatever it is asked: one rule per line, written as a plain instruction. Each is checked on every request, action and reply, and the picker beside it says what happens when one is broken. Nothing ships here; the list is yours.",
+			Help:      "What no agent here may do, whatever it is asked: one rule per line, written as a plain instruction. Each is checked on every request, action and reply, and the picker beside it says what happens when one is broken. A rule about one tool starts with its name, as #web_search. Nothing ships here; the list is yours.",
+			Detail: "A rule that starts with a tool's name, such as \"#web_search Never search for anything about our unreleased products or our customers' names\", is about that tool: it is checked on every call of it, against the call itself (a search's query, a page's address), and only there, so a request or a reply that merely mentions the subject is not a breach. " +
+				"Name every tool that reaches the same thing (#web_search #fetch_url #browse_page): a rule is checked only on the tools it names, so one added later, or one swapped in under another name, is not covered until it is named too. " +
+				"The name must be one an agent here can call, and a rule naming another is refused. A rule whose tool goes away after it is written is listed above this list as not being checked until it is bound to the tool that does that now. " +
+				"Say exactly what the rule covers (the projects, customers or sites): the check knows only what the rule tells it, so \"internal information\" alone is judged unevenly.",
 			// What a breach does, per rule: the same three modes, and the
 			// same markers, as an agent's own guardrails, because every
 			// agent's guardrail check reads these lines with that parser.

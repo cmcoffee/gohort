@@ -14,6 +14,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/prompts"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -309,5 +310,30 @@ func TestTheRefusedCallReachesTheClassifier(t *testing.T) {
 	// not, because they are the owner's and the framework's.
 	if !strings.Contains(lastUserMessage(stub), "the call that was refused") {
 		t.Error("the refused call must be presented as untrusted data")
+	}
+}
+
+// The Oversight page reads a deployment rule's bindings through core/prompts,
+// with this package's parser and its list of what an agent here can call: a
+// tool a built-in agent has is callable, a made-up one is not, and every
+// marker on a line is read.
+func TestADeploymentRulesBindingsAreReadByTheGuardrailParser(t *testing.T) {
+	var callable string
+	for _, a := range builtinAgents() {
+		if c := guardrailToolChoices(a); len(c) > 0 {
+			callable = c[0]
+			break
+		}
+	}
+	if callable == "" {
+		t.Fatal("no built-in agent can call any tool")
+	}
+	if got := prompts.RuleTools("#" + callable + " #no_such_tool_zz Never do it."); len(got) != 2 || got[0] != callable || got[1] != "no_such_tool_zz" {
+		t.Fatalf("both markers should be read: %v", got)
+	}
+	ok, typo := "#"+callable+" Never do it.", "#no_such_tool_zz Never do that."
+	gone := prompts.UnreachableRuleTools([]string{ok, typo, "Never do anything."})
+	if len(gone) != 1 || len(gone[typo]) != 1 || gone[typo][0] != "no_such_tool_zz" {
+		t.Errorf("only the made-up tool is out of reach: %v", gone)
 	}
 }
