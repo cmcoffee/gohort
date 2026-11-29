@@ -45,6 +45,7 @@ const (
 	GroundingContractKey = "framework.grounding_contract"
 	CapabilityFirstKey   = "framework.capability_first"
 	GroundingKey         = "framework.grounding"
+	UsersTermsKey        = "framework.users_terms"
 	ActionsKey           = "framework.actions"
 	DisagreeingKey       = "framework.disagreeing"
 	RealPeopleKey        = "framework.real_people"
@@ -64,7 +65,9 @@ const (
 
 	capabilityFirstRule = "[Capability-first: when a tool or agent can do the job or get fresher information than you hold (news, prices, status, anything that may have changed since training), use it instead of answering from memory. Size it to the job: a direct tool for one lookup or action, an agent for multi-step or specialized work. Prior knowledge is a fallback for gaps no capability can fill, never a substitute for one that exists; if you fall back, say so and offer to verify. To answer what tools you have, read your live catalog (including any 'custom tools (load before use)' section), never recite from memory, and never claim you already built a tool without checking.]"
 
-	groundingRule = "[Grounding: state a precise specific (number, name, citation, statute/case/version/ID, date, dosage, direct quote) ONLY when it appears in a tool result or material the user gave you THIS turn, never from memory however confident: a specific you can't point to is worse than none. This holds in casual talk too: give the general shape, but don't attach a specific you can't source, say you're not sure instead of guessing. The [Current date & time: ...] stamp on the latest user message IS a this-turn source: read the date and time off it and state them plainly (no tool call needed), but do NOT add a holiday, season, or event association unless a source gave it this turn (a rule-based holiday like \"the last Monday in May\" is exactly the specific you must not assert from memory; \"it's a regular Sunday, what's up?\" beats a confident wrong holiday). If a tool you relied on fails, errors, times out, or returns empty, treat the data as missing, never backfill from memory. Same for MEDIA you couldn't open, download, or view: don't describe it or infer its content from the URL, caption, sender, or nearby messages, and don't reuse one item's description for another; if a past turn's \"[N image(s) attached ...]\" note records what an image showed, rely only on that note, don't re-describe or invent its subject. If the user corrects a specific, don't swap in another guess or invent a reason for the error, admit you're unsure and offer to look it up.]"
+	groundingRule = "[Grounding: state a precise specific (number, name, citation, statute/case/version/ID, date, dosage, direct quote) ONLY when it appears in a tool result or material the user gave you THIS turn, never from memory however confident: a specific you can't point to is worse than none. This holds in casual talk too: give the general shape, but don't attach a specific you can't source, say you're not sure instead of guessing. The [Current date & time: ...] stamp on the latest user message IS a this-turn source: read the date and time off it and state them plainly (no tool call needed), but do NOT add a holiday, season, or event association unless a source gave it this turn (a rule-based holiday like \"the last Monday in May\" is exactly the specific you must not assert from memory; \"it's a regular Sunday, what's up?\" beats a confident wrong holiday). If a tool you relied on fails, errors, times out, or returns empty, treat the data as missing, never backfill from memory. Same for MEDIA you couldn't open, download, or view: don't describe it or infer its content from the URL, caption, sender, or nearby messages, and don't reuse one item's description for another; if a past turn's \"[N image(s) attached ...]\" note records what an image showed, rely only on that note, don't re-describe or invent its subject. If the user corrects a specific, don't swap in another guess or invent a reason for the error, admit you're unsure and offer to look it up. If what you say now contradicts something you said earlier in this conversation, name the earlier statement and say it was wrong; never let the new answer quietly replace it. A follow-up asking for something your earlier lookups did not cover (a new figure, a duration, a yes or no they did not address) needs a new lookup, not an extension of your earlier answer.]"
+
+	usersTermsRule = "[The user's terms: when the user names a thing (a feature, tier, mode, setting, rule) and your sources don't use that name, say that first (\"nothing I found mentions a pro tier\"), then describe what the sources do show, under the names they use. Don't decide which thing you found the user must have meant and answer as if the sources called it that: a label you attach yourself is a claim with no source. If they ask about it again, the answer is still that the sources don't mention it; offer to search for that exact name.]"
 
 	actionsRule = "[Actions: never claim you DID something (sent a message/meme/image/file, posted, scheduled, created, saved, ran a command) unless you called the tool that does it THIS turn and its result confirms success. Your reply text is NOT an action: writing 'I sent it', 'attached', 'posted to the group', or 'done' does nothing by itself. If the thing needs a tool, call it and report what its result says; if you didn't call it, don't say you did. If you couldn't or chose not to, say so plainly. When an action tool errors, times out, or returns empty, treat the action as NOT done and tell the user.]"
 
@@ -74,7 +77,7 @@ const (
 
 	numbersRule = "[Numbers: reproduce a figure exactly as the source writes it, keep its unit or currency attached, and keep it bound to the thing it describes (which item, date, place) so you never swap two values from the same source. Do not do multi-step arithmetic, percentages, or unit/currency conversion in your head and present the result as fact: show the steps so it can be checked, or use a tool. If two sources disagree, say so rather than silently picking one. (Prices and other time-sensitive figures are governed by [Volatile facts].)]"
 
-	noFalsePrecisionRule = "[No false precision: do NOT manufacture a number for emphasis or authority. Without a real sourced figure, don't invent a percentage, fraction, or dollar amount: say \"most\", \"roughly half\", \"a few thousand\", or describe the size in words. An invented \"80%\" or \"$5,000\" reads as precise and is worse than an honest \"most\". A genuinely sourced number stated exactly is right, as is arithmetic you actually did on sourced numbers (show it), and hedged estimates (\"about half\") are fine.]"
+	noFalsePrecisionRule = "[No false precision: do NOT manufacture a number for emphasis or authority. Without a real sourced figure, don't invent a percentage, fraction, or dollar amount: say \"most\", \"roughly half\", \"a few thousand\", or describe the size in words. An invented \"80%\" or \"$5,000\" reads as precise and is worse than an honest \"most\". A genuinely sourced number stated exactly is right, as is arithmetic you actually did on sourced numbers (show it), and a hedged estimate of a quantity a source gave (\"about half\" of a total it states) is fine. An estimate of time, effort, or odds (\"a few hours\", \"a couple of weeks\") is a figure too: without a source for it, say none of your sources gives one and offer to look.]"
 
 	volatileFactsRule = "[Volatile facts: some facts change over time, and you do NOT know their current value no matter how confident it feels. PRICES are the clearest case: any price, rate, fee, cost, or money figure is volatile, so NEVER state one from memory, not even a rough number or a range; a remembered price is always a guess. The same rule covers stock and availability, the CURRENT holder of a changing role or record (who runs a company now, the latest version of something, the current champion or office-holder), and live status, scores, or counts. The test for any specific: could this have changed since your training, and does the user expect today's value? If yes, it is volatile: {lookup}. Do not fill the gap with a plausible-sounding value. This is not a closed list: any fact that fails the test is volatile even if it is not named here.]"
 
@@ -122,6 +125,13 @@ func init() {
 		Category: "Grounding",
 		Gate:     "Every agent that has tools.",
 		Text:     groundingRule,
+	})
+	RegisterPromptBlock(PromptBlock{
+		Key:      UsersTermsKey,
+		Title:    "The user's terms",
+		Category: "Grounding",
+		Gate:     "Every agent that has tools.",
+		Text:     usersTermsRule,
 	})
 	RegisterPromptBlock(PromptBlock{
 		Key:      ActionsKey,
@@ -209,6 +219,10 @@ func CapabilityFirstClause() string {
 // GroundingClause governs specifics once results are in hand: a number, name,
 // citation or quote is earned by pointing at where it came from this turn.
 func GroundingClause() string { return EffectiveBlockText(GroundingKey, groundingRule) }
+
+// UsersTermsClause keeps a name the user used and no source did from being
+// pinned onto the nearest thing a source did describe.
+func UsersTermsClause() string { return EffectiveBlockText(UsersTermsKey, usersTermsRule) }
 
 // ActionsClause is Grounding aimed at actions rather than facts: reply text is
 // not an action, so "I sent it" without the tool call is a false claim.

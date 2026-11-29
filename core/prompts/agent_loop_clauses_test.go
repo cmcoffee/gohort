@@ -13,6 +13,7 @@ var coreLoopClauses = map[string]func() string{
 	GroundingContractKey: GroundingContractClause,
 	CapabilityFirstKey:   CapabilityFirstClause,
 	GroundingKey:         GroundingClause,
+	UsersTermsKey:        UsersTermsClause,
 	ActionsKey:           ActionsClause,
 	DisagreeingKey:       DisagreeingClause,
 	RealPeopleKey:        RealPeopleClause,

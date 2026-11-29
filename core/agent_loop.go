@@ -1119,6 +1119,11 @@ func (lr *loopRun) setupPrompt() {
 		// work. Written without em-dashes so it doesn't model the tic.
 		lr.addClause(prompts.CapabilityFirstKey, prompts.CapabilityFirstClause())
 		lr.addClause(prompts.GroundingKey, prompts.GroundingClause())
+		// The user's terms: Grounding covers specifics, not names. Seen live:
+		// asked about a game tier no source mentioned, an agent called the
+		// nearest thing it had found by the user's name for it, answered as if
+		// the sources said so, then denied the tier existed two turns later.
+		lr.addClause(prompts.UsersTermsKey, prompts.UsersTermsClause())
 		// Action grounding — the sibling of Grounding aimed at ACTIONS rather than
 		// facts. The failure mode (observed live: an agent in a group chat said "I
 		// sent a meme" with zero tool calls): the model narrates a completed action
