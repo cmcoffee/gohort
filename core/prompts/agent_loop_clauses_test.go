@@ -175,3 +175,22 @@ func TestClauseKeysAreUnique(t *testing.T) {
 		}
 	}
 }
+
+// A search that names the agent's guess of "the latest" can only confirm the
+// guess, so the rule says to find which one is current first, without naming
+// it, and to answer about that one. It sits after the open-list sentence, so
+// both lookup branches carry it.
+func TestVolatileFactsFindsTheLatestOneBeforeAskingAboutIt(t *testing.T) {
+	withStore(t)
+	for _, web := range []bool{true, false} {
+		got := VolatileFactsClause(web)
+		for _, want := range []string{"a search that doesn't name your guess", "say which one you are answering about", "Results about an earlier one don't answer the question"} {
+			if !strings.Contains(got, want) {
+				t.Errorf("web=%v: the rule lost %q", web, want)
+			}
+		}
+		if strings.Index(got, "not a closed list") > strings.Index(got, "latest, newest or current") {
+			t.Errorf("web=%v: the latest-one sentence should follow the open-list sentence", web)
+		}
+	}
+}
