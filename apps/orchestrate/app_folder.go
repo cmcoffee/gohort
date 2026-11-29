@@ -198,10 +198,15 @@ func checksOf(dir string) (map[string]string, bool) {
 // 22 runs of "add a field": the agent made the new field required, saw the
 // app's existing check (add a plant by its name alone) fail, and rewrote the
 // check to send the field, so the change broke what the app did and its
-// checks no longer said so. Adding checks is free. Said once a turn; ""
-// otherwise.
+// checks no longer said so. Adding checks is free.
+//
+// The notice quotes each check as the app had it, and the reply is held a
+// second time when they still differ: told once to put a check back, an
+// agent that had removed the action it ran wrote a different check under
+// the same name and said it had put it back. Held at most twice a turn;
+// "" otherwise.
 func (t *chatTurn) rewrittenChecksNotice() string {
-	if t.checksAsked || !t.foldersTaken || !agentCanAuthor(t.agent) {
+	if t.checksHeld >= rewrittenChecksHolds || !t.foldersTaken || !agentCanAuthor(t.agent) {
 		return ""
 	}
 	ws, _ := t.turnWorkspace()
@@ -217,25 +222,42 @@ func (t *chatTurn) rewrittenChecksNotice() string {
 		if !ok {
 			continue
 		}
-		var touched []string
+		var touched, names []string
 		for name, def := range was {
 			switch cur, kept := now[name]; {
 			case !kept:
 				touched = append(touched, fmt.Sprintf("%q removed", name))
 			case cur != def:
 				touched = append(touched, fmt.Sprintf("%q changed", name))
+			default:
+				continue
 			}
+			names = append(names, name)
 		}
 		if len(touched) == 0 {
 			continue
 		}
 		sort.Strings(touched)
-		t.checksAsked = true
-		Log("[builder] reply held on session %s: %s/checks.json had checks the app already had changed (%s)", t.chatSessionID(), rel, strings.Join(touched, ", "))
-		return fmt.Sprintf("Your reply was held back: this turn changed checks the app already had, in %s/checks.json (%s). A check that passed before your change is what the app already did, for whoever relies on it, and rewriting it to fit the change hides that the change broke it. Put each one back as it was and make the change keep it passing (a new field stays optional for a caller that does not send it, unless the person asked for it to be required), then publish again. If the person asked for that behaviour to change, keep your edit and say in your reply which check you changed and why.", rel, strings.Join(touched, ", "))
+		sort.Strings(names)
+		var asHad []string
+		for _, name := range names {
+			asHad = append(asHad, was[name])
+		}
+		t.checksHeld++
+		Log("[builder] reply held on session %s (%d of %d): %s/checks.json had checks the app already had changed (%s)", t.chatSessionID(), t.checksHeld, rewrittenChecksHolds, rel, strings.Join(touched, ", "))
+		quoted := "\n\nAs the app had them, to put back in checks.json exactly as they are:\n" + strings.Join(asHad, "\n")
+		if t.checksHeld > 1 {
+			return fmt.Sprintf("Your reply was held back again: %s/checks.json still does not have the checks the app already had (%s). Putting a check back means the same check, the same script or steps, inputs and expectations, not a new check under its name. Put each back exactly as below and make the app pass it, then publish again. If the change cannot keep one passing, leave it as below, and say plainly in your reply which check the change breaks and why.", rel, strings.Join(touched, ", ")) + quoted
+		}
+		return fmt.Sprintf("Your reply was held back: this turn changed checks the app already had, in %s/checks.json (%s). A check that passed before your change is what the app already did, for whoever relies on it, and rewriting it to fit the change hides that the change broke it. Put each one back exactly as it was (below) and make the change keep it passing (a new field stays optional for a caller that does not send it, unless the person asked for it to be required; an action or data source a check runs stays), then publish again. A different check under the same name is not putting it back. If the person asked for that behaviour to change, keep your edit and say in your reply which check you changed and why.", rel, strings.Join(touched, ", ")) + quoted
 	}
 	return ""
 }
+
+// rewrittenChecksHolds is how many times one turn's reply is held for checks
+// the app already had: once to put them back, once more when they are still
+// not back.
+const rewrittenChecksHolds = 2
 
 func (t *chatTurn) markFolder(rel string, m folderMark) {
 	if t.foldersSeen == nil {

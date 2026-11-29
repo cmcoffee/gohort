@@ -653,8 +653,9 @@ func TestAnUnsavedAppFolderHoldsTheReply(t *testing.T) {
 	}
 }
 
-// A turn that changes or removes a check the app already had is held once,
-// naming it; adding checks is not. Measure's "add a field" was failed 10 of
+// A turn that changes or removes a check the app already had is held, naming
+// it and quoting it as it was, and held once more when it is still not back
+// (a different check under its name); adding checks is not. Measure's "add a field" was failed 10 of
 // 22 times by an agent that made the field required and rewrote the app's
 // check of adding a plant by name alone to send it.
 func TestARewrittenCheckHoldsTheReply(t *testing.T) {
@@ -686,11 +687,21 @@ func TestARewrittenCheckHoldsTheReply(t *testing.T) {
 	if !strings.Contains(n, `"adding a plant saves it" changed`) || !strings.Contains(n, "plants.app/checks.json") || !strings.Contains(n, "optional") {
 		t.Fatalf("a rewritten check should hold the reply, naming it: %q", n)
 	}
-	if again := turn.rewrittenChecksNotice(); again != "" {
-		t.Errorf("said once a turn: %q", again)
+	if !strings.Contains(n, "As the app had them") || !strings.Contains(n, `"inputs":{"name":"Fern"}`) {
+		t.Errorf("the notice should quote the check as the app had it: %q", n)
 	}
 
-	turn.checksAsked = false
+	// Put back in name only, as a different check: held again, and said so.
+	checks(`{"name": "adding a plant saves it", "steps": [{"fill": "Name", "with": "Fern"}, {"click": "Add"}, {"see": "Fern"}]}`)
+	again := turn.rewrittenChecksNotice()
+	if !strings.Contains(again, "held back again") || !strings.Contains(again, "not a new check under its name") || !strings.Contains(again, `"script":"add_plant"`) {
+		t.Errorf("a check still not back should hold the reply a second time, quoting it: %q", again)
+	}
+	if third := turn.rewrittenChecksNotice(); third != "" {
+		t.Errorf("held at most twice a turn: %q", third)
+	}
+
+	turn.checksHeld = 0
 	checks(byName)
 	if n := turn.rewrittenChecksNotice(); n != "" {
 		t.Errorf("a check put back as it was: %s", n)
@@ -699,7 +710,7 @@ func TestARewrittenCheckHoldsTheReply(t *testing.T) {
 	if n := turn.rewrittenChecksNotice(); !strings.Contains(n, `"adding a plant saves it" removed`) {
 		t.Errorf("a removed check should hold the reply: %q", n)
 	}
-	turn.checksAsked = false
+	turn.checksHeld = 0
 	os.Remove(filepath.Join(dir, "checks.json"))
 	if n := turn.rewrittenChecksNotice(); n != "" {
 		t.Errorf("no checks.json keeps the app's own checks: %s", n)
