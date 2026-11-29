@@ -344,7 +344,15 @@ func appFoldersIn(ws string, sess *ChatSession) []string {
 	return out
 }
 
-// markOf is dir as it stands, skipping hidden folders such as .git.
+// appScreenshotFile is where a verify's screenshot of the page is saved in
+// an app folder (saveAppScreenshot), for the author to look at. No publish
+// reads it.
+const appScreenshotFile = "preview.jpg"
+
+// markOf is dir as it stands, skipping hidden folders such as .git, and the
+// screenshot a verify saves there: it is not part of the app, and counting it
+// held Builder's reply in Measure for a change it never made ("preview.jpg
+// changed and the app was not saved after it").
 func markOf(dir string) folderMark {
 	var m folderMark
 	filepath.WalkDir(dir, func(p string, d os.DirEntry, err error) error {
@@ -355,6 +363,9 @@ func markOf(dir string) folderMark {
 			if p != dir && strings.HasPrefix(d.Name(), ".") {
 				return filepath.SkipDir
 			}
+			return nil
+		}
+		if filepath.Dir(p) == dir && d.Name() == appScreenshotFile {
 			return nil
 		}
 		if m.files++; m.files > unsavedFolderMaxFiles {
@@ -1114,7 +1125,7 @@ func (t *chatTurn) saveAppScreenshot(slug string, shot []byte) string {
 	}
 	rel := slug + "-preview.jpg"
 	if st, err := os.Stat(filepath.Join(ws, slug+".app")); err == nil && st.IsDir() {
-		rel = slug + ".app/preview.jpg"
+		rel = slug + ".app/" + appScreenshotFile
 	}
 	p, err := ResolveWorkspacePath(ws, rel)
 	if err != nil || os.MkdirAll(filepath.Dir(p), 0o755) != nil || os.WriteFile(p, shot, 0o644) != nil {

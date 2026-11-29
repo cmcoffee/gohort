@@ -644,6 +644,14 @@ func TestAnUnsavedAppFolderHoldsTheReply(t *testing.T) {
 	if n := turn.unsavedFolderNotice(); n != "" {
 		t.Errorf("a published folder is saved: %s", n)
 	}
+	// The screenshot a verify saves in the folder is not an unsaved change.
+	time.Sleep(20 * time.Millisecond)
+	if rel := turn.saveAppScreenshot("wx", []byte("jpeg")); rel != "wx.app/"+appScreenshotFile {
+		t.Fatalf("the screenshot should be saved in the folder: %q", rel)
+	}
+	if n := turn.unsavedFolderNotice(); n != "" {
+		t.Errorf("a verify's screenshot is not a change to the app: %s", n)
+	}
 
 	time.Sleep(20 * time.Millisecond)
 	os.WriteFile(filepath.Join(ws, "wx.app", "data", "now.py"), []byte("print('{\"t\": 1}')\n"), 0o644)
