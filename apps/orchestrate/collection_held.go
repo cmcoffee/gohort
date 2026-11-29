@@ -280,11 +280,11 @@ var settleVerdict = decide.Verdict{
 	Key: "app.orchestrate.collection.settle",
 	Role: `A page about to be added to a knowledge collection is contradicted by another source: a document already in the collection, or another page. Two sides argued it, each citing what it read, and their citations were checked against the pages read. Decide which is right.
 
-Rule on the evidence, not on which side argued better. A claim whose citation did not hold up, or that cites nothing, counts for nothing. Between sources about the same version of the same thing, prefer the primary or more authoritative one, and then the more current. When both are right about different versions, scopes or cases, say both. When the evidence read does not decide it, say so: an honest unsettled beats a guess.`,
+Rule on the evidence, not on which side argued better. A claim whose citation did not hold up, or that cites nothing, counts for nothing. Between sources about the same version of the same thing, prefer the primary or more authoritative one, and then the more current. When both are right about versions, scopes or cases that still apply side by side (two plans, two editions both in use, two regions), say both. A later release that changed the behaviour is not one of those: the collection says what is true now, so the source that describes the behaviour as it is now is right, and the one describing it as it was is out of date. When the evidence read does not decide it, say so: an honest unsettled beats a guess.`,
 	Answers: []decide.Choice{
 		{Key: settlePage, Means: "the new page is right on the point in dispute, and the other source is wrong or out of date"},
 		{Key: settleDocument, Means: "the other source (the collection's document, or the other page) is right, and the new page is wrong"},
-		{Key: settleBoth, Means: "both are right, about different versions, scopes or cases"},
+		{Key: settleBoth, Means: "both are right, about versions, scopes or cases that each still apply"},
 		{Key: settleUnsettled, Means: "the evidence read does not decide it"},
 	},
 	Weigh: []decide.Step{
