@@ -194,3 +194,23 @@ func TestVolatileFactsFindsTheLatestOneBeforeAskingAboutIt(t *testing.T) {
 		}
 	}
 }
+
+// Grounding counts a source from earlier in the conversation: earlier turns'
+// tool results are in context, and a rule that forbids using them is one the
+// model learns not to take literally. A new question still needs a new lookup.
+// No false precision offers no invented magnitude as the fallback for a missing
+// figure.
+func TestGroundingCountsTheConversationsSources(t *testing.T) {
+	withStore(t)
+	for key, got := range map[string]string{GroundingKey: GroundingClause(), GroundingContractKey: GroundingContractClause()} {
+		if strings.Contains(got, "THIS turn") || !strings.Contains(got, "in this conversation") {
+			t.Errorf("%s should count sources from the whole conversation: %.120s", key, got)
+		}
+	}
+	if !strings.Contains(GroundingClause(), "needs a new lookup") {
+		t.Error("Grounding lost the new-lookup rule for follow-ups")
+	}
+	if strings.Contains(NoFalsePrecisionClause(), "a few thousand") {
+		t.Error("No false precision offers an invented magnitude as its fallback")
+	}
+}

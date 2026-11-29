@@ -32,7 +32,7 @@ func TestAnAgentWithToolsIsToldToReadBeforeJudgingAPerson(t *testing.T) {
 	if d := strings.Index(sys, prompts.DisagreeingClause()); d < 0 || d > at {
 		t.Error("the rule should follow the one on disagreeing with the user")
 	}
-	for _, want := range []string{"THIS turn", "not a starting point", "which person you mean", "Name only sources you actually read", "give your view plainly"} {
+	for _, want := range []string{"THIS turn", "not a starting point", "which person you mean", "give your view plainly"} {
 		if !strings.Contains(rule, want) {
 			t.Errorf("the rule lost %q", want)
 		}
