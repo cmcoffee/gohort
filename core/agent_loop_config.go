@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -1060,8 +1061,8 @@ func applyTurnNotes(cfg AgentLoopConfig, history []Message) {
 		return
 	}
 	Debug("[agent_loop] turn note appended to the user turn (%d chars)", len(note))
-	if len(note) > turnNoteWarnChars {
-		Warn("[agent_loop] turn note is %d chars: a long per-turn tail costs the prompt cache on a hybrid model (Qwen 3.8 on vLLM restarts only from the last 1600-token boundary of a previous prompt, so the next conversation starts cold). Standing context (facts, notes, activity) belongs in the system prompt; keep turn notes short.", len(note))
+	if len(note) > turnNoteWarnChars && firstLongTurnNote(cfg) {
+		Warn("[agent_loop] turn note is %d chars: a long per-turn tail costs the prompt cache on a hybrid model (Qwen 3.8 on vLLM restarts only from the last 1600-token boundary of a previous prompt, so the next conversation starts cold). Standing context (facts, notes, activity) belongs in the system prompt; keep turn notes short. Said once per agent until the server restarts.", len(note))
 	}
 	history[n-1].Content += "\n\n" + note
 }
@@ -1071,6 +1072,24 @@ func applyTurnNotes(cfg AgentLoopConfig, history []Message) {
 // hybrid worker model. Mirrored in apps/orchestrate's
 // TestSavedFactsStayInTheSystemPrompt.
 const turnNoteWarnChars = 2000
+
+// longTurnNoteWarned holds the agents already warned about a long turn note.
+// An agent whose note is long is long on every turn (a follower of several
+// bulletin boards carries them all each time), so a warning per turn said the
+// same thing a hundred times a day and buried the log's other warnings.
+var longTurnNoteWarned sync.Map
+
+// firstLongTurnNote reports whether this is the first long note for the
+// loop's agent since the server started. The agent is its BudgetKey (its id at
+// every call site), else its route; a loop with neither shares one key.
+func firstLongTurnNote(cfg AgentLoopConfig) bool {
+	key := cfg.BudgetKey
+	if key == "" {
+		key = "route:" + cfg.RouteKey
+	}
+	_, seen := longTurnNoteWarned.LoadOrStore(key, true)
+	return !seen
+}
 
 // deliveredCount / backgrounded are the nil-safe reads of the turn-evidence
 // hooks. Absent means "nothing delivered, nothing started", which is the only

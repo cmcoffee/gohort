@@ -223,3 +223,33 @@ func TestATraceHearsEachCallAsItHappens(t *testing.T) {
 		t.Fatalf("a loop with no trace: %v", err)
 	}
 }
+
+// A long turn note is warned about once per agent, not on every turn: the
+// agent that has one has it each time, and the repeats buried other warnings.
+func TestALongTurnNoteIsWarnedOncePerAgent(t *testing.T) {
+	longTurnNoteWarned = sync.Map{}
+	t.Cleanup(func() { longTurnNoteWarned = sync.Map{} })
+	a := AgentLoopConfig{BudgetKey: "agent-a"}
+	if !firstLongTurnNote(a) {
+		t.Fatal("the first long note of an agent should be warned about")
+	}
+	if firstLongTurnNote(a) {
+		t.Error("the same agent was warned twice")
+	}
+	if !firstLongTurnNote(AgentLoopConfig{BudgetKey: "agent-b"}) {
+		t.Error("another agent's first long note was not warned about")
+	}
+	// A loop with no agent id falls back to its route, so two routes are two warnings.
+	if !firstLongTurnNote(AgentLoopConfig{RouteKey: "app.one"}) || !firstLongTurnNote(AgentLoopConfig{RouteKey: "app.two"}) {
+		t.Error("loops without an agent id should be told apart by route")
+	}
+
+	// The note still lands every time; only the warning is held back.
+	for i := 0; i < 2; i++ {
+		history := []Message{{Role: "user", Content: "hello"}}
+		applyTurnNotes(AgentLoopConfig{BudgetKey: "agent-a", TurnNotes: func(string) string { return strings.Repeat("x", turnNoteWarnChars+1) }}, history)
+		if len(history[0].Content) <= turnNoteWarnChars {
+			t.Errorf("turn %d: the long note was not appended", i+1)
+		}
+	}
+}
