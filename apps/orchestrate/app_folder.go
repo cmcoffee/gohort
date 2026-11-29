@@ -231,6 +231,7 @@ func (t *chatTurn) rewrittenChecksNotice() string {
 		}
 		sort.Strings(touched)
 		t.checksAsked = true
+		Log("[builder] reply held on session %s: %s/checks.json had checks the app already had changed (%s)", t.chatSessionID(), rel, strings.Join(touched, ", "))
 		return fmt.Sprintf("Your reply was held back: this turn changed checks the app already had, in %s/checks.json (%s). A check that passed before your change is what the app already did, for whoever relies on it, and rewriting it to fit the change hides that the change broke it. Put each one back as it was and make the change keep it passing (a new field stays optional for a caller that does not send it, unless the person asked for it to be required), then publish again. If the person asked for that behaviour to change, keep your edit and say in your reply which check you changed and why.", rel, strings.Join(touched, ", "))
 	}
 	return ""
@@ -283,6 +284,7 @@ func (t *chatTurn) unsavedFolderNotice() string {
 			changed = "a file" // removed: the newest is as it was
 		}
 		t.unsavedAsked = true
+		Log("[builder] reply held on session %s: %s/ changed (%s) and the app was not saved after it", t.chatSessionID(), rel, changed)
 		return fmt.Sprintf("Your reply was held back: %s changed during this turn (%s) and the app was not saved after it, so the app does not have the change and none of its checks ran on it. Install it with app_def(action=\"publish\", dir=%q), fix what its checks report, then give your reply. If you meant to leave the change unsaved, say so plainly in your reply instead of calling the work done.", rel+"/", changed, rel)
 	}
 	return ""
