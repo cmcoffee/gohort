@@ -78,6 +78,17 @@ func serverGit(ctx context.Context, dir string, args []string) ([]byte, error) {
 	return cmd.CombinedOutput()
 }
 
+// serverGitBare is serverGit in a bare repository the server made itself (the
+// history copy a clone fetches from, the copy a push sends from). It names the
+// repository with GIT_DIR, because gitSafety's safe.bareRepository=explicit
+// refuses to find a bare repository on its own.
+func serverGitBare(ctx context.Context, repo string, args []string) ([]byte, error) {
+	cmd := exec.CommandContext(ctx, "git", append(append([]string(nil), gitSafety...), args...)...)
+	cmd.Dir = repo
+	cmd.Env = append(append(os.Environ(), gitQuietEnv...), "GIT_DIR="+repo)
+	return cmd.CombinedOutput()
+}
+
 // gitResult turns git's output and error into what the callers report.
 func gitResult(ctx context.Context, timeout time.Duration, args []string, out []byte, err error) (string, error) {
 	text := strings.TrimRight(string(out), "\n")
@@ -105,6 +116,7 @@ func gitResult(ctx context.Context, timeout time.Duration, args []string, out []
 // stored address, which the checkout then fetches from inside the sandbox.
 type remoteGit struct {
 	dir     string
+	bare    bool // dir is a bare repository the server made, named with GIT_DIR
 	admin   bool // an administrator's: any address git takes; anyone else's: https only
 	pin     []string
 	timeout time.Duration
@@ -119,7 +131,12 @@ func (g remoteGit) run(ctx context.Context, args ...string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(ctx, g.timeout)
 	defer cancel()
-	out, err := serverGit(ctx, g.dir, append(append(transportFor(g.admin), g.pin...), args...))
+	full := append(append(transportFor(g.admin), g.pin...), args...)
+	run := serverGit
+	if g.bare {
+		run = serverGitBare
+	}
+	out, err := run(ctx, g.dir, full)
 	return gitResult(ctx, g.timeout, args, out, err)
 }
 
@@ -227,6 +244,12 @@ func checkBranch(b string) error {
 //   - every git on the server is given gitSafety, which turns off the knobs
 //     that are known by name; a filter or diff driver has a name of the
 //     repository's choosing, which is why the first rule exists;
+//   - the first rule decides by whether the folder has a .git, so gitSafety
+//     also stops git finding a repository by any other route: a project
+//     folder with no .git whose top level the run tool laid out as a git
+//     directory was found as a bare repository, and git on the server ran its
+//     clean filter (audit of v0.9.757, finding 2). The server's own bare
+//     repositories are named with GIT_DIR (serverGitBare);
 //   - the file tools refuse paths under .git (resolvePath);
 //   - git that reaches a remote runs only through remoteGit, never in a
 //     repository the run tool can write.
@@ -234,6 +257,7 @@ func checkBranch(b string) error {
 // gitSafety settles, on every git run on the server, each setting that would
 // otherwise run a program a repository's config named.
 var gitSafety = []string{
+	"-c", "safe.bareRepository=explicit",
 	"-c", "core.fsmonitor=false",
 	"-c", "core.hooksPath=/dev/null",
 	"-c", "core.pager=cat",
@@ -624,8 +648,8 @@ func deepenRepo(ctx context.Context, p Project, base string, admin bool) (string
 		return "", fmt.Errorf("%s", scrubToken(err.Error(), p.Token))
 	}
 	// The copy's remote holds the token; the checkout's fetch reads the copy.
-	if _, err := runGit(history, "remote", "remove", "origin"); err != nil {
-		return "", fmt.Errorf("could not clear the token from the fetched history: %w", err)
+	if out, err := serverGitBare(ctx, history, []string{"remote", "remove", "origin"}); err != nil {
+		return "", fmt.Errorf("could not clear the token from the fetched history: %s", gitFailure(string(out), err))
 	}
 	fctx, cancel := context.WithTimeout(ctx, cloneTimeout)
 	defer cancel()

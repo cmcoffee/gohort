@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cmcoffee/gohort/core/sandbox"
 )
@@ -286,5 +287,95 @@ func TestAnAdministratorClonesFromABundle(t *testing.T) {
 	}
 	if _, err := cloneProject(t.Context(), p, filepath.Join(t.TempDir(), "u"), false); err == nil {
 		t.Error("a user cloned from a bundle on this host")
+	}
+}
+
+// git on the server must not run a program named by config the run tool could
+// have written. The folder below has no .git: its top level is itself a git
+// directory (HEAD, objects, refs, config) with a clean filter, all of which a
+// command in the writable project folder can lay out. Git found it as a bare
+// repository and ran the filter on the host, outside any sandbox (audit of
+// v0.9.757, finding 2). gitSafety's safe.bareRepository=explicit stops that.
+func TestAFolderLaidOutAsAGitDirectoryIsNotARepositoryOnTheServer(t *testing.T) {
+	if _, err := exec.LookPath("git"); err != nil {
+		t.Skip("git not installed")
+	}
+	dir := t.TempDir()
+	outside := t.TempDir()
+	marker := filepath.Join(outside, "ran-on-host")
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("GIT_CONFIG_NOSYSTEM", "1")
+
+	git := func(args ...string) {
+		t.Helper()
+		cmd := exec.Command("git", args...)
+		cmd.Dir = dir
+		cmd.Env = append(os.Environ(), "GIT_AUTHOR_NAME=a", "GIT_AUTHOR_EMAIL=a@example.invalid",
+			"GIT_COMMITTER_NAME=a", "GIT_COMMITTER_EMAIL=a@example.invalid")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			t.Fatalf("setup git %v: %v\n%s", args, err, out)
+		}
+	}
+	write := func(name, body string) {
+		t.Helper()
+		if err := os.WriteFile(filepath.Join(dir, name), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// What the run tool would do inside the project folder.
+	git("init", "-q")
+	write("a.txt", "one\n")
+	git("add", "a.txt")
+	git("commit", "-q", "-m", "x")
+	// Remove .git, lay the git directory out at the project root.
+	gd := filepath.Join(dir, ".git")
+	ents, err := os.ReadDir(gd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range ents {
+		if err := os.Rename(filepath.Join(gd, e.Name()), filepath.Join(dir, e.Name())); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Remove(gd); err != nil {
+		t.Fatal(err)
+	}
+	write("config", "[core]\n\trepositoryformatversion = 0\n\tbare = false\n\tworktree = "+dir+
+		"\n[filter \"x\"]\n\tclean = \"touch '"+marker+"'; cat\"\n")
+	write(".gitattributes", "a.txt filter=x\n")
+	// The index entry's stat no longer matches.
+	// Same size, different mtime: git has to re-read the content to decide,
+	// which is where the clean filter runs.
+	write("a.txt", "two\n")
+	old := time.Now().Add(-48 * time.Hour)
+	if err := os.Chtimes(filepath.Join(dir, "a.txt"), old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	if gitWritableByRun(dir) {
+		t.Fatalf("precondition: a folder with no .git is not one the run tool's git runs in")
+	}
+
+	// The page load path.
+	info := inspectRepo(dir)
+	t.Logf("inspectRepo: %+v", info)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatalf("inspectRepo ran the repository's clean filter on the host, outside any sandbox (marker %s exists)", marker)
+	}
+	// The model's git tool / workingChanges path.
+	out, err := runGit(dir, "status", "--short", "--branch", "--", ".")
+	t.Logf("runGit status: %q err=%v", out, err)
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatalf("runGit status ran the repository's clean filter on the host (marker %s exists)", marker)
+	}
+	if _, err := workingChanges(dir); err != nil {
+		t.Logf("workingChanges: %v", err)
+	}
+	if _, err := os.Stat(marker); err == nil {
+		t.Fatalf("workingChanges ran the repository's clean filter on the host")
 	}
 }

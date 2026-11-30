@@ -481,7 +481,7 @@ func (r publishRun) push(ctx context.Context) error {
 		return fmt.Errorf("could not prepare the push: %w", err)
 	}
 	ref := "refs/heads/" + r.branch
-	if b, err := serverGit(ctx, repo, []string{"-c", "protocol.allow=never", "-c", "protocol.file.allow=always",
+	if b, err := serverGitBare(ctx, repo, []string{"-c", "protocol.allow=never", "-c", "protocol.file.allow=always",
 		"-c", "fetch.fsckObjects=true", "fetch", "-q", "--", bundle, "HEAD:" + ref}); err != nil {
 		return fmt.Errorf("the history could not be read for the push: %s", gitFailure(string(b), err))
 	}
@@ -489,7 +489,7 @@ func (r publishRun) push(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	text, err := remoteGit{dir: repo, admin: r.admin, pin: r.pin, timeout: pushTimeout}.run(ctx, "push", "--", authURL, ref+":"+ref)
+	text, err := remoteGit{dir: repo, bare: true, admin: r.admin, pin: r.pin, timeout: pushTimeout}.run(ctx, "push", "--", authURL, ref+":"+ref)
 	if err != nil {
 		return fmt.Errorf("%s", scrubToken(pushFailure(text, err), r.token))
 	}
