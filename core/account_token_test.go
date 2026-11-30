@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -711,5 +712,55 @@ func TestAKeyGrantsWhatItListsAndAnOldKeyWhatTheOldSwitchSays(t *testing.T) {
 	old := (&AccountToken{Owner: "owner-a"}).AgentGrant()
 	if !old("agent:switched-on") || old("agent:listed") || old("channel:switched-on") {
 		t.Error("a key from before scoping must reach what the old switch says, and only agents")
+	}
+}
+
+// A key's owner is told a week before it stops working, once per deadline,
+// and again when it has stopped. A key pasted into a client used to just
+// stop, and the first sign was the client failing.
+func TestAKeysOwnerIsWarnedBeforeItStopsAndToldWhenItHas(t *testing.T) {
+	acctFixture(t)
+	keyLifetime(t, 90)
+	soon := MintAccountTokenExpiring("dale", "Claude Desktop", &TokenScope{}, 3*24*time.Hour)
+	MintAccountTokenExpiring("dale", "later", &TokenScope{}, 30*24*time.Hour)
+	titles := func() map[string]int {
+		out := map[string]int{}
+		for _, n := range notices.List(RootDB, "dale") {
+			out[n.Title] = n.Count
+		}
+		return out
+	}
+
+	SweepExpiredAccountTokens()
+	SweepExpiredAccountTokens()
+	got := titles()
+	if got[`Your API key "Claude Desktop" stops working soon`] != 1 {
+		t.Errorf("the key due in 3 days should be warned about once: %v", got)
+	}
+	if len(got) != 1 {
+		t.Errorf("only the key due within a week should be warned about: %v", got)
+	}
+	if storedToken(soon).Warned == "" {
+		t.Error("the warning was not remembered on the key")
+	}
+
+	// A new deadline is a new thing to be told about.
+	if err := (AccountToken{Owner: "dale", ID: soon.ID}.Shorten(time.Now().Add(24 * time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	SweepExpiredAccountTokens()
+	if got := titles(); got[`Your API key "Claude Desktop" stops working soon`] != 2 {
+		t.Errorf("a shortened key's new deadline was not warned about: %v", got)
+	}
+
+	// Past its deadline it is removed, on use or on the sweep, and that is said.
+	stored := storedToken(soon)
+	stored.Expires = time.Now().UTC().Add(-time.Minute).Format(time.RFC3339)
+	RootDB.Set(accountTokenTable, accountTokenKey(soon.Token), stored)
+	if _, ok := lookupAccountTokenOwner(soon.Token); ok {
+		t.Fatal("an expired key still authenticates")
+	}
+	if got := titles(); got[`Your API key "Claude Desktop" stopped working`] != 1 {
+		t.Errorf("the owner was not told the key stopped: %v", got)
 	}
 }

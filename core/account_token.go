@@ -1,15 +1,18 @@
 package core
 
 import (
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
+	"fmt"
 	"net/http"
 	"sort"
 	"strings"
 	"time"
 
+	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/gohort/core/userprofile"
 )
 
@@ -57,6 +60,10 @@ type AccountToken struct {
 	// deadline into a REUSED struct leaves the old date in place. Every reader
 	// here declares a fresh AccountToken per record; keep it that way.
 	Expires string `json:"expires,omitempty"`
+	// Warned is the deadline its owner was told is close (warnKeyDeadline),
+	// so the warning goes once per deadline rather than on every sweep. A key
+	// given a new deadline (Shorten) is warned again about that one.
+	Warned string `json:"warned,omitempty"`
 
 	// Scope narrows what a key may do at an outward-facing surface (the OpenAI
 	// /v1 endpoint). NIL = LEGACY UNRESTRICTED: a key minted before scoping
@@ -536,15 +543,80 @@ func SweepExpiredAccountTokens() int {
 		}
 		if t.Expired() {
 			RootDB.Unset(accountTokenTable, secret)
+			noticeKeyExpired(t)
 			n++
 			continue
 		}
 		lived, bound := withinKeyLifetime(&t), bindAgentsToMCP(&t)
-		if lived || bound {
+		warned := warnKeyDeadline(&t)
+		if lived || bound || warned {
 			RootDB.Set(accountTokenTable, secret, t)
 		}
 	}
 	return n
+}
+
+// accountKeyWarnAhead is how long before its deadline a key's owner is told.
+const accountKeyWarnAhead = 7 * 24 * time.Hour
+
+func init() {
+	// The sweep is what tells people: on the scheduler's half-hourly pass,
+	// not only when someone opens their Account page, since the person who
+	// most needs the warning is the one who never looks there.
+	RegisterReconciler("account_key_expiry", func(context.Context) error {
+		SweepExpiredAccountTokens()
+		return nil
+	})
+}
+
+// warnKeyDeadline tells t's owner, once per deadline, that the key stops
+// working within accountKeyWarnAhead: a notice on their Notifications, and an
+// email when their username is an address. A key pasted into a client used to
+// just stop, and the first sign was the client failing. Reports whether it
+// marked t (the caller stores it).
+func warnKeyDeadline(t *AccountToken) bool {
+	exp := strings.TrimSpace(t.Expires)
+	if exp == "" || t.Warned == exp || t.Owner == "" {
+		return false
+	}
+	deadline, err := time.Parse(time.RFC3339, exp)
+	if err != nil || time.Until(deadline) > accountKeyWarnAhead || !time.Now().Before(deadline) {
+		return false
+	}
+	name := chFirstNonEmpty(t.Name, "(unnamed)")
+	when := deadline.In(UserLocation(t.Owner)).Format("Mon Jan 2, 3:04 PM")
+	title := fmt.Sprintf("Your API key %q stops working soon", name)
+	body := fmt.Sprintf("It stops working on %s, and any client using it will be refused from then. "+
+		"To keep the client connected, use Replace on the key on your Account page: it makes a new key with the same access, and you put the new secret into the client.", when)
+	recordKeyNotice(t.Owner, title, body)
+	t.Warned = exp
+	return true
+}
+
+// noticeKeyExpired tells t's owner that the key reached its deadline and was
+// removed, so a client that has started failing has an explanation waiting.
+func noticeKeyExpired(t AccountToken) {
+	if t.Owner == "" {
+		return
+	}
+	name := chFirstNonEmpty(t.Name, "(unnamed)")
+	title := fmt.Sprintf("Your API key %q stopped working", name)
+	body := "It reached its deadline and was removed, so a client still using it is refused. Make a new key on your Account page and put its secret into the client."
+	recordKeyNotice(t.Owner, title, body)
+}
+
+// recordKeyNotice files a key notice for owner and, the first time it is
+// said, emails it when their username is an address.
+func recordKeyNotice(owner, title, body string) {
+	if RootDB == nil {
+		return
+	}
+	_, first := notices.Record(RootDB, notices.Notice{
+		Owner: owner, Kind: notices.KindReport, Title: title, Body: body, Link: "/account",
+	})
+	if first {
+		NotifyUser(owner, title, body+"\n\n"+DashboardURL()+"/account")
+	}
 }
 
 // SetAccountTokenScope replaces the scope on one of owner's tokens (by ID).
@@ -686,6 +758,7 @@ func lookupAccountTokenOwner(secret string) (string, bool) {
 		// run yet must never be the difference between a credential being
 		// valid and not. Same rule peerKeyFromAccessToken applies.
 		RootDB.Unset(accountTokenTable, key)
+		noticeKeyExpired(t)
 		Log("[account] key %q (%s) expired at %s: removed", t.Name, t.ID, t.Expires)
 		return "", false
 	}

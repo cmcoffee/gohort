@@ -156,3 +156,64 @@ func TestAKeysLifeIsChosenAndOnlyEverShortened(t *testing.T) {
 		}
 	}
 }
+
+// Replace swaps a key for a new secret with the same name and access and as
+// long a life as the old one was given, and the old one stops at once. A key
+// with no single kind is given one under Access first.
+func TestReplacingAKeyKeepsItsNameAccessAndLife(t *testing.T) {
+	prevRoot := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prevRoot; SetTunablesDB(nil) })
+	tdb := &DBase{Store: kvlite.MemStore()}
+	tdb.Set(WebTable, "tune_account_key_lifetime", float64(90))
+	SetTunablesDB(tdb)
+	RegisterShareableFeature(ShareableFeature{Key: "mcp", Label: "MCP"})
+	SetFeatureAllowedUsers(RootDB, "mcp", []string{"alice"})
+	T := &Account{}
+	T.DB = RootDB.(*DBase).Bucket("account")
+	thirty := 30
+	out, err := T.handleTokenMint(&jsonapi.Call{User: "alice"}, &tokenMintBody{Name: "Claude Desktop", Kind: KeyKindMCP, ExpiresDays: &thirty})
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := out.(AccountToken)
+	replace := func(who, id string) (any, error) {
+		return T.handleTokenReplace(&jsonapi.Call{User: who, R: httptest.NewRequest("POST", "/api/tokens?action=replace&id="+id, nil)}, struct{}{})
+	}
+	if _, err := replace("bob", old.ID); err == nil {
+		t.Error("someone else replaced alice's key")
+	}
+	got, err := replace("alice", old.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	fresh := got.(AccountToken)
+	if fresh.Token == "" || fresh.Token == old.Token || fresh.Name != "Claude Desktop" || fresh.Scope.Kind() != KeyKindMCP {
+		t.Errorf("the replacement should be a new MCP secret with the same name: %+v", fresh)
+	}
+	at, _ := time.Parse(time.RFC3339, fresh.Expires)
+	if d := int(math.Round(time.Until(at).Hours() / 24)); d != 30 {
+		t.Errorf("the replacement has %d days, want the 30 the old key was given", d)
+	}
+	if owner, ok := lookupOwner(old.Token); ok {
+		t.Errorf("the old key still works, for %s", owner)
+	}
+	if owner, ok := lookupOwner(fresh.Token); !ok || owner != "alice" {
+		t.Error("the new key does not work")
+	}
+
+	legacy := MintAccountToken("alice", "old")
+	if _, err := replace("alice", legacy.ID); err == nil {
+		t.Error("a key with no single kind was replaced; it should be given one under Access first")
+	}
+}
+
+// lookupOwner resolves a key the way a client's request is resolved.
+func lookupOwner(secret string) (string, bool) {
+	r := httptest.NewRequest("GET", "/", nil)
+	r.Header.Set("X-API-Key", secret)
+	if tok := AccountTokenFromRequest(r); tok != nil {
+		return tok.Owner, true
+	}
+	return "", false
+}

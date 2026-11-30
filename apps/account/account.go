@@ -685,11 +685,13 @@ func (T *Account) handleTokens(c *jsonapi.Call) (any, error) {
 }
 
 // tokenPost tells /api/tokens' POST shapes apart: ?action=scope rescopes an
-// existing key, ?action=expiry shortens one, anything else mints a new one.
-// The full secret is returned ONLY by the mint.
+// existing key, ?action=expiry shortens one, ?action=replace swaps one for a
+// new secret, anything else mints a new one. The full secret is returned ONLY
+// by the mint and the replace.
 func (T *Account) tokenPost() http.HandlerFunc {
 	scope := jsonapi.Post(T.DB, T.handleTokenScope)
 	expiry := jsonapi.Post(T.DB, T.handleTokenExpiry)
+	replace := jsonapi.Post(T.DB, T.handleTokenReplace)
 	mint := jsonapi.Post(T.DB, T.handleTokenMint)
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch strings.TrimSpace(r.URL.Query().Get("action")) {
@@ -697,6 +699,8 @@ func (T *Account) tokenPost() http.HandlerFunc {
 			scope(w, r)
 		case "expiry":
 			expiry(w, r)
+		case "replace":
+			replace(w, r)
 		default:
 			mint(w, r)
 		}
@@ -722,6 +726,60 @@ func (T *Account) handleTokenExpiry(c *jsonapi.Call, body struct {
 		}
 	}
 	return nil, jsonapi.NotFound("token not found")
+}
+
+// handleTokenReplace swaps the ?id= key for a new one: the same name and
+// access, a new secret, and a new life as long as the old one was given (the
+// span from its making to its deadline, or none), within the admin's longest.
+// The old key stops working at once. It is what a key nearing its deadline is
+// for, since its life cannot be extended: rebuilding a key's access by hand
+// was the cost of letting it expire.
+//
+// The access is put through the editor's rules again (kindScope), as a save
+// from Access would be, so a new secret never carries what its owner may no
+// longer grant. A key with no kind (one predating scoping, or holding
+// several) is not replaced: it is given its one kind under Access first.
+func (T *Account) handleTokenReplace(c *jsonapi.Call, _ struct{}) (any, error) {
+	id := strings.TrimSpace(c.R.URL.Query().Get("id"))
+	var old *AccountToken
+	for _, k := range ListAccountTokens(c.User) {
+		if k.ID == id {
+			old = &k
+			break
+		}
+	}
+	if old == nil {
+		return nil, jsonapi.NotFound("token not found")
+	}
+	kind := old.Scope.Kind()
+	if old.Scope == nil || kind == "" || kind == KeyKindSeveral {
+		return nil, jsonapi.BadRequest("give this key its one kind under Access before replacing it")
+	}
+	if !slices.Contains(keyKinds(c.User), kind) {
+		return nil, jsonapi.BadRequest("this kind of key is no longer open to you, so it cannot be replaced: the desktop app makes its own key when you sign in to it")
+	}
+	scope, err := T.kindScope(c.User, kind, old.Scope)
+	if err != nil {
+		return nil, err
+	}
+	var ttl time.Duration
+	if exp := strings.TrimSpace(old.Expires); exp != "" {
+		made, err1 := time.Parse(time.RFC3339, old.Created)
+		deadline, err2 := time.Parse(time.RFC3339, exp)
+		if err1 != nil || err2 != nil || !deadline.After(made) {
+			ttl = AccountKeyLifetime()
+		} else {
+			ttl = deadline.Sub(made)
+		}
+	}
+	if scope != nil {
+		scope.AgentsBindMCP = true
+	}
+	fresh := MintAccountTokenExpiring(c.User, old.Name, scope, ttl)
+	if !RevokeAccountToken(c.User, old.ID) {
+		Log("[account] replacing key %q (%s): the old key was already gone", old.Name, old.ID)
+	}
+	return fresh, nil // secret returned once
 }
 
 // handleTokenScope rescopes the ?id= key to what the editor offers, as the
@@ -1382,12 +1440,32 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
       var del = el('button',{class:'acct-tok-btn',text:'Revoke'});
       var shorter = shortenChoices(t);
       var expBtn = el('button',{class:'acct-tok-btn',style:'color:var(--text-mute)',text:'Expiry'});
-      var rowEl = el('div',{class:'acct-tok'}, shorter.length ? [meta,expBtn,scopeBtn,del] : [meta,scopeBtn,del]);
+      // Replace: a new secret with the same name and access, for a key whose
+      // life is running out (it cannot be extended). Only a key of one kind:
+      // an older or mixed one is given its kind under Access first.
+      var canReplace = t.scope && KINDS[t.kind] && (CAT.kinds||[]).indexOf(t.kind) >= 0;
+      var repBtn = el('button',{class:'acct-tok-btn',style:'color:var(--text-mute)',text:'Replace'});
+      var btns = [meta];
+      if(shorter.length) btns.push(expBtn);
+      if(canReplace) btns.push(repBtn);
+      btns.push(scopeBtn, del);
+      var rowEl = el('div',{class:'acct-tok'}, btns);
       if(t.scope && KINDS[t.kind]) rowEl.style.setProperty('--tone', KINDS[t.kind].tone);
       var holder = el('div',{},[rowEl]); // row + (optional) inline editor
       del.addEventListener('click',function(){
         var go = window.uiConfirm ? window.uiConfirm('Revoke this API key? Any client using it stops working.') : Promise.resolve(true);
         go.then(function(ok){ if(!ok) return; fetch('api/tokens?id='+encodeURIComponent(t.id),{method:'DELETE',credentials:'same-origin'}).then(load); });
+      });
+      repBtn.addEventListener('click',function(){
+        var go = window.uiConfirm ? window.uiConfirm('Replace this key? A new key with the same name and access is made, and this one stops working at once: put the new secret into the client that uses it.') : Promise.resolve(true);
+        go.then(function(ok){
+          if(!ok) return;
+          repBtn.disabled = true;
+          fetch('api/tokens?action=replace&id='+encodeURIComponent(t.id),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:'{}'})
+            .then(function(r){ if(!r.ok) return r.text().then(function(x){ throw new Error(x || ('HTTP '+r.status)); }); return r.json(); })
+            .then(function(n){ load().then(function(){ reveal(n); }); })
+            .catch(function(e){ repBtn.disabled = false; window.uiAlert ? window.uiAlert(e.message) : alert(e.message); });
+        });
       });
       expBtn.addEventListener('click',function(){
         var existing = holder.querySelector('.acct-tok-edit');
