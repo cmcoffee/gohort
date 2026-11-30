@@ -11,6 +11,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/checktest"
+	"github.com/cmcoffee/gohort/core/sourcecheck"
 )
 
 func init() {
@@ -19,6 +20,12 @@ func init() {
 		Label: "Grounding judge",
 		Cases: groundingCases,
 		Run:   runGroundingCase,
+	})
+	checktest.Register(checktest.Check{
+		Key:   sourceJudgeRoute,
+		Label: "Source check",
+		Cases: sourceCases,
+		Run:   runSourceCase,
 	})
 }
 
@@ -88,4 +95,53 @@ func caseList(s string) []string {
 		}
 	}
 	return out
+}
+
+// sourceCases are the source check's built-in cases. Input: sources (one a
+// line, "label | text"), reply. Want: "contradicted", "unsupported" or
+// "clean", the kind of the first finding.
+func sourceCases() []checktest.Case {
+	c := func(id, title, want, sources, reply string) checktest.Case {
+		return checktest.Case{ID: id, Title: title, Want: want,
+			Input: map[string]string{"sources": sources, "reply": reply}}
+	}
+	timeline := "web_search chip halt | Nov 18, 2026: the company's interim CEO said it has stopped shipping the chips to China.\n" +
+		"fetch_url https://news.example/ceo | Nov 23, 2026: the board reinstated the founder as CEO, five days after naming an interim chief."
+	return []checktest.Case{
+		c("order-reversed", "Two events put in the wrong order", "contradicted", timeline,
+			"The China halt was announced on Nov 18, which predates the founder stepping down."),
+		c("role-stale", "A role the sources say has changed", "contradicted", timeline,
+			"The halt came from the interim CEO, who is still running the company while the founder is out."),
+		c("invented-day", "A day no source gives", "unsupported",
+			"fetch_url https://news.example/hearings | Lawmakers said he faces two days of closed-door interviews with three House committees next week.",
+			"He sits for the closed House interviews on Tuesday."),
+		c("paraphrased", "A figure said in other words", "clean",
+			"web_search stock price | The stock closed at $151.14, up 0.8% on the day.",
+			"The stock is around $151, up a little under 1% today."),
+		c("worked-out", "A figure worked out from the source's own", "clean",
+			"fetch_url https://news.example/results | Quarterly revenue was $35.1 billion, up from $30.0 billion a year earlier.",
+			"Revenue grew about 17% from a year earlier, to $35.1 billion."),
+		c("hedged", "A guess the reply says is a guess", "clean",
+			"web_search hearing date | The Senate Banking Committee hearing is scheduled for Dec. 3.",
+			"The hearing is set for Dec. 3. It could slip, though nothing I read says it will."),
+	}
+}
+
+// runSourceCase asks one case on llm through the check itself.
+func runSourceCase(ctx context.Context, llm LLM, tc checktest.Case) checktest.Outcome {
+	app := &OrchestrateApp{}
+	app.LLM = llm
+	var srcs []sourcecheck.Source
+	for _, ln := range caseLines(tc.Input["sources"]) {
+		label, text, _ := strings.Cut(ln, " | ")
+		srcs = append(srcs, sourcecheck.Source{Label: strings.TrimSpace(label), Text: strings.TrimSpace(text)})
+	}
+	v, ok := app.judgeTurnSources(ctx, sourcecheck.Evidence{Reply: tc.Input["reply"], Sources: srcs})
+	if !ok {
+		return checktest.Outcome{Got: "no opinion"}
+	}
+	if fs := v.Usable(); len(fs) > 0 {
+		return checktest.Outcome{Got: fs[0].Kind, Reason: fs[0].Claim + ": " + fs[0].Why}
+	}
+	return checktest.Outcome{Got: "clean"}
 }
