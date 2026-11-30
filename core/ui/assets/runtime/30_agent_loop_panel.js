@@ -2437,14 +2437,24 @@
     });
     // The suggested next message (cfg.suggest_url): after a turn, what the
     // person might say next sits greyed in the empty box, as its placeholder;
-    // Tab takes it. Dropped by typing, a send, or another session, and never
-    // fetched on a touch screen, which has no Tab to take it with.
+    // Tab takes it. Typing hides it and emptying the box shows it again, as
+    // in a terminal's input; a send or a new suggestion drops it, it shows
+    // only in the session it was made for, and it is never fetched on a
+    // touch screen, which has no Tab to take it with.
     var nextSuggest = '', nextSuggestSid = '', suggestSeq = 0;
+    function hideNextSuggest() {
+      if (nextSuggest && inputArea.placeholder === nextSuggest) inputArea.placeholder = cfg.placeholder || 'Ask something...';
+      inputArea.removeAttribute('title');
+    }
+    function showNextSuggest() {
+      if (!nextSuggest || inputArea.value !== '' || inputArea.disabled || recordLocked || (activeSessionId || '') !== nextSuggestSid) return;
+      inputArea.placeholder = nextSuggest;
+      inputArea.title = 'Tab to use this';
+    }
     function clearNextSuggest() {
       suggestSeq++;
       if (!nextSuggest) return;
-      if (inputArea.placeholder === nextSuggest) inputArea.placeholder = cfg.placeholder || 'Ask something...';
-      inputArea.removeAttribute('title');
+      hideNextSuggest();
       nextSuggest = '';
       nextSuggestSid = '';
     }
@@ -2459,23 +2469,24 @@
         if (!text || seq !== suggestSeq || (activeSessionId || '') !== sid || inputArea.value !== '' || inputArea.disabled) return;
         nextSuggest = text;
         nextSuggestSid = sid;
-        inputArea.placeholder = text;
-        inputArea.title = 'Tab to use this';
+        showNextSuggest();
       }).catch(function() {});
     }
     // takeNextSuggest puts the suggestion in the box; true when it did.
     function takeNextSuggest(ev) {
       if (ev.key !== 'Tab' || ev.shiftKey || ev.altKey || ev.ctrlKey || ev.metaKey || ev.isComposing) return false;
       if (!nextSuggest || inputArea.value !== '' || inputArea.placeholder !== nextSuggest || (activeSessionId || '') !== nextSuggestSid) return false;
+      // Kept, only hidden: emptying the box after taking it offers it again.
       var text = nextSuggest;
-      clearNextSuggest();
+      hideNextSuggest();
       inputArea.value = text;
       try { inputArea.setSelectionRange(text.length, text.length); } catch (e) {}
       autosizeInput();
       return true;
     }
     inputArea.addEventListener('input', function() {
-      if (inputArea.value !== '') clearNextSuggest();
+      if (inputArea.value !== '') hideNextSuggest();
+      else showNextSuggest();
     });
     inputArea.addEventListener('keydown', function(ev) {
       if (takeNextSuggest(ev)) { ev.preventDefault(); return; }

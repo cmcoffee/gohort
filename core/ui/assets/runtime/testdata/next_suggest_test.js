@@ -1,7 +1,8 @@
 // The suggested next message (cfg.suggest_url): after a turn the panel asks
 // for what the person might say next and shows it as the empty box's
-// placeholder; Tab puts it in the box. Typing, a send or another session
-// drops it; a touch screen never asks. Checked against the shipped source.
+// placeholder; Tab puts it in the box. Typing hides it and emptying the box
+// shows it again; a send drops it; it shows only in its own session; a touch
+// screen never asks. Checked against the shipped source.
 var fs = require('fs');
 var src = fs.readFileSync(__dirname + '/../30_agent_loop_panel.js', 'utf8');
 
@@ -23,7 +24,9 @@ function lift(start) {
 var cfg = {suggest_url: 'api/s/{session}/suggest', placeholder: 'Ask something...'};
 var activeSessionId = 's1', recordLocked = false, touch = false, grown = 0;
 var inputArea = {value: '', placeholder: 'Ask something...', disabled: false, title: '',
-  removeAttribute: function(n) { this[n] = ''; }, setSelectionRange: function() {}};
+  removeAttribute: function(n) { this[n] = ''; }, setSelectionRange: function() {},
+  handlers: {}, addEventListener: function(name, fn) { this.handlers[name] = fn; }};
+function type(v) { inputArea.value = v; inputArea.handlers.input(); }
 var window = {matchMedia: function() { return {matches: touch}; }};
 var fetched = [], reply = {text: 'Yes, add the tests'};
 function substituteExtras(u) { return u; }
@@ -34,9 +37,12 @@ function fetchJSON(u) {
 }
 function autosizeInput() { grown++; }
 var nextSuggest = '', nextSuggestSid = '', suggestSeq = 0;
+eval(lift('function hideNextSuggest()'));
+eval(lift('function showNextSuggest()'));
 eval(lift('function clearNextSuggest()'));
 eval(lift('function fetchNextSuggest()'));
 eval(lift('function takeNextSuggest(ev)'));
+eval(lift("inputArea.addEventListener('input', function()") + ');');
 function tab(extra) {
   var ev = {key: 'Tab', shiftKey: false};
   for (var k in extra || {}) ev[k] = extra[k];
@@ -50,6 +56,20 @@ check('Shift+Tab is not taken', tab({shiftKey: true}) === false && inputArea.val
 check('Tab puts it in the box', tab() === true && inputArea.value === 'Yes, add the tests' && grown === 1);
 check('and the placeholder goes back', inputArea.placeholder === 'Ask something...');
 check('a second Tab is the browser\'s again', tab() === false);
+type('');
+check('emptying the box after taking it offers it again', inputArea.placeholder === 'Yes, add the tests' && tab() === true);
+type('my own idea');
+check('typing hides it', inputArea.placeholder === 'Ask something...' && inputArea.title === '');
+type('');
+check('deleting what was typed brings it back', inputArea.placeholder === 'Yes, add the tests' && inputArea.title === 'Tab to use this');
+activeSessionId = 's2';
+type('x'); type('');
+check('emptying the box in another session does not show it', inputArea.placeholder === 'Ask something...');
+activeSessionId = 's1';
+type('');
+clearNextSuggest();
+type('x'); type('');
+check('after a send, emptying the box shows nothing', inputArea.placeholder === 'Ask something...' && tab() === false);
 
 inputArea.value = '';
 fetchNextSuggest();
