@@ -153,7 +153,7 @@ func (c containerSandbox) build(ctx context.Context, run sandboxRun) *exec.Cmd {
 	// The hook socket, by FILE rather than by directory, so a sandboxed script
 	// gets its own and cannot list anyone else's. Same path inside as out, so
 	// GOHORT_HOOK_PATH needs no translation.
-	if p := run.Env["GOHORT_HOOK_PATH"]; p != "" && !withinDir(p, run.WorkspaceDir) {
+	if p := hookSocketPath(run.Env, run.WorkspaceDir); p != "" && !withinDir(p, run.WorkspaceDir) {
 		args = append(args, mount(p, p, "")...)
 	}
 	// ReadOnly and Reach mount identically — a container has to be told about

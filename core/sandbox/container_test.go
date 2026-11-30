@@ -119,9 +119,10 @@ func TestAContainerRemapsPathsAndScopesReads(t *testing.T) {
 func TestTheContainerArgvCarriesTheConfinementPromises(t *testing.T) {
 	c := containerSandbox{path: "/usr/bin/podman", kind: "podman", image: "testimg"}
 	ws := t.TempDir()
+	sock := brokerSocket(t)
 	argv := strings.Join(c.build(context.Background(), sandboxRun{
 		Kind: sandboxShellRun, Command: "ls", WorkspaceDir: ws,
-		Env: map[string]string{"GOHORT_HOOK_PATH": "/run/gohort/h.sock"},
+		Env: map[string]string{"GOHORT_HOOK_PATH": sock},
 	}).Args, " ")
 
 	for _, want := range []string{
@@ -133,8 +134,8 @@ func TestTheContainerArgvCarriesTheConfinementPromises(t *testing.T) {
 		"--network none",                   // AllowNetwork was false
 		ws + ":" + ws + ":rw",              // workspace, same path inside as out
 		"--workdir " + ws,
-		"/run/gohort/h.sock:/run/gohort/h.sock", // the hook socket, by file
-		"testimg sh -c ls",                      // image, then the command
+		sock + ":" + sock,  // the hook socket, by file
+		"testimg sh -c ls", // image, then the command
 	} {
 		if !strings.Contains(argv, want) {
 			t.Errorf("argv is missing %q:\n%s", want, argv)

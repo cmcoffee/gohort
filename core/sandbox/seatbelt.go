@@ -157,7 +157,7 @@ func (s seatbeltSandbox) build(ctx context.Context, run sandboxRun) *exec.Cmd {
 		Workspace:    run.WorkspaceDir,
 		Writable:     run.Writable,
 		AllowNetwork: run.AllowNetwork,
-		HookSocket:   run.Env["GOHORT_HOOK_PATH"],
+		HookSocket:   hookSocketPath(run.Env, run.WorkspaceDir),
 		RelayPort:    run.Env[RelayPort],
 	}
 	// The pipe and script shapes are pure data transformation: no workspace, no

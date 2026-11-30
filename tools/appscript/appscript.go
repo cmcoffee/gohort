@@ -25,6 +25,7 @@ import (
 	"github.com/cmcoffee/gohort/core/appstores"
 	"github.com/cmcoffee/gohort/core/bgrun"
 	"github.com/cmcoffee/gohort/core/recquery"
+	"github.com/cmcoffee/gohort/core/sandbox"
 	"github.com/cmcoffee/gohort/tools/temptool"
 )
 
@@ -142,7 +143,7 @@ func (j Job) Run() (string, error) {
 		}
 		j.Args = read
 	}
-	user, db, slug, kind, name, language, script, caps, args := j.Owner, j.DB, j.Slug, j.Kind, j.Name, j.Language, j.Script, j.Caps, j.Args
+	user, db, slug, kind, name, language, script, caps, args := j.Owner, j.DB, j.Slug, j.Kind, j.Name, j.Language, j.Script, j.Caps, callerArgs(j.Args)
 	ws, err := EnsureWorkspaceDir(user)
 	if err != nil {
 		return "", fmt.Errorf("workspace: %w", err)
@@ -429,6 +430,24 @@ func storeFuncs(sess *ToolSession, app appstores.App) {
 
 // withArg is args with one more, in a copy, so the caller's map is left as it
 // was.
+// callerArgs is args without the names a caller may not choose. A run's
+// arguments come from whoever reached the app (its page's query string and
+// body, its MCP and HTTP API, an agent's inputs) and become the script's
+// environment, so a name like BASH_ENV or GOHORT_HOOK_PATH would run a
+// caller's command, or mount a host path, with the owner's reach
+// (sandbox.CallerEnvNameRefused). Dropped before the run adds its own
+// GOHORT_STORES, so a caller cannot supply one for an app with no stores.
+func callerArgs(args map[string]any) map[string]any {
+	out := make(map[string]any, len(args))
+	for k, v := range args {
+		if sandbox.CallerEnvNameRefused(k) {
+			continue
+		}
+		out[k] = v
+	}
+	return out
+}
+
 func withArg(args map[string]any, k string, v any) map[string]any {
 	out := make(map[string]any, len(args)+1)
 	for key, val := range args {

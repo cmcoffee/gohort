@@ -301,3 +301,26 @@ func TestRedeployDoesNotWriteThroughALink(t *testing.T) {
 		}
 	}
 }
+
+// A tool's argument names become its script's variables, and the model chose
+// them, so the ones reserved for the framework or read by a shell or an
+// interpreter are left out. An undeclared GOHORT_HOOK_PATH mounted a host
+// path read-write (audit of v0.9.757, finding 1). GOHORT_STORES, which an app
+// script passes as an argument, still goes through.
+func TestAToolCallCannotSetReservedVariables(t *testing.T) {
+	env := buildEnvArgs(map[string]any{
+		"query": "weather", "path": "notes.txt", "GOHORT_HOOK_PATH": "/opt/gohort/data",
+		"BASH_ENV": "/ws/x.sh", "PYTHONWARNINGS": "all", "http_proxy": "http://x",
+		"GOHORT_STORES": `{"docs":{"path":"/s"}}`,
+	})
+	for _, n := range []string{"GOHORT_HOOK_PATH", "BASH_ENV", "PYTHONWARNINGS", "http_proxy"} {
+		if _, ok := env[n]; ok {
+			t.Errorf("%s reached the script's environment", n)
+		}
+	}
+	for _, n := range []string{"query", "path", "GOHORT_STORES"} {
+		if _, ok := env[n]; !ok {
+			t.Errorf("%s was dropped and should not be", n)
+		}
+	}
+}

@@ -251,8 +251,9 @@ func (h *SandboxHook) relayNote(msg string) {
 const maxUnixSocketPath = 107
 
 // hookSocketDirName is the host directory hook sockets bind under. Kept
-// SHORT and deliberately outside the workspace.
-const hookSocketDirName = "gohort-hk"
+// SHORT and deliberately outside the workspace. The sandbox mounts only a
+// socket in this folder, so the name is the sandbox's.
+const hookSocketDirName = sandbox.HookSocketDirName
 
 // hookSocketPath picks where this hook's socket lives.
 //

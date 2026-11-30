@@ -114,3 +114,27 @@ func TestSafeExtraEnvLeavesTheCallersMapAlone(t *testing.T) {
 		t.Errorf("want only greeting kept, got %v", out)
 	}
 }
+
+// Whoever names a run's arguments names its variables: a model calling a
+// tool, a person on a shared app's page. The framework's names and the ones a
+// shell or interpreter reads code from are refused; ordinary parameter names,
+// lower-case ones like "path" and "user" included, are not. From the audit of
+// v0.9.757 (findings 1 and 4).
+func TestACallerCannotNameAnInterpreterOrFrameworkVariable(t *testing.T) {
+	for _, n := range []string{
+		"GOHORT_HOOK_PATH", "GOHORT_RELAY_TOKEN", "BASH_ENV", "ENV", "PATH", "HOME",
+		"PYTHONWARNINGS", "PYTHONHOME", "PYTHONPATH", "PYTHONSTARTUP", "NODE_OPTIONS",
+		"PERL5OPT", "RUBYOPT", "BROWSER", "GIT_SSH_COMMAND", "GIT_CONFIG_GLOBAL",
+		"XDG_CONFIG_HOME", "PIP_INDEX_URL", "http_proxy", "HTTPS_PROXY", "IFS",
+		"PS4", "LESSOPEN", "JAVA_TOOL_OPTIONS", "BASH_FUNC_ls%%", "LD_PRELOAD",
+	} {
+		if !CallerEnvNameRefused(n) {
+			t.Errorf("%s should be refused", n)
+		}
+	}
+	for _, n := range []string{"query", "path", "user", "title", "API_KEY", "city", "records", "LESSON", "caller_role"} {
+		if CallerEnvNameRefused(n) {
+			t.Errorf("%s is an ordinary parameter name and should pass", n)
+		}
+	}
+}

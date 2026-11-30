@@ -586,7 +586,9 @@ func bwrapArgvWithEnv(workspaceDir, shellCmd string, extraEnv map[string]string,
 	// The FILE, not its directory: a sandboxed script gets its own
 	// socket and cannot list anyone else's. Same path inside as out, so
 	// GOHORT_HOOK_PATH is correct on both sides with no translation.
-	if p := extraEnv["GOHORT_HOOK_PATH"]; p != "" && !withinDir(p, workspaceDir) {
+	// Only a real socket in the broker's folder (hookSocketPath): the value
+	// rides the same map as a caller's variables.
+	if p := hookSocketPath(extraEnv, workspaceDir); p != "" && !withinDir(p, workspaceDir) {
 		args = beforeSeparator(args, "--bind", p, p)
 	}
 	return withSetenv(args, extraEnv)

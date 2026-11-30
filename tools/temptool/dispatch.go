@@ -101,8 +101,20 @@ func buildEnvArgs(args map[string]any) map[string]string {
 	if len(args) == 0 {
 		return out
 	}
+	var refused []string
 	for k, v := range args {
 		if k == "" || !isValidEnvVarName(k) {
+			continue
+		}
+		// Whoever named the arguments named the variables: a model calling
+		// the tool, or a person on a shared app's page. The framework's own
+		// names and the ones a shell or interpreter runs code from are not
+		// theirs to set (sandbox.CallerEnvNameRefused). GOHORT_STORES is the
+		// one framework name passed as an argument (appscript sets it); it
+		// only tells a script which granted folders to look in, and the
+		// sandbox mounts only the folders actually granted.
+		if sandbox.CallerEnvNameRefused(k) && k != "GOHORT_STORES" {
+			refused = append(refused, k)
 			continue
 		}
 		switch val := v.(type) {
@@ -128,6 +140,11 @@ func buildEnvArgs(args map[string]any) map[string]string {
 				out[k] = fmt.Sprint(val)
 			}
 		}
+	}
+	if len(refused) > 0 {
+		// By name only: the value is the caller's and may be anything.
+		sort.Strings(refused)
+		Log("[temptool] left out argument(s) %s: names reserved for the framework or read by a shell or interpreter", strings.Join(refused, ", "))
 	}
 	return out
 }
