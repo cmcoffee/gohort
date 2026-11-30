@@ -642,6 +642,11 @@ func (t *chatTurn) newToolSession() *ToolSession {
 	// step N+1. Falls through to the agent family's folder if the managed
 	// workspace is gone (deleted / not ours).
 	sess.WorkspaceDir, sess.WorkspaceID = t.turnWorkspace()
+	// A call that moves to the background is fenced and scanned when it
+	// finishes, as it would have been inline.
+	sess.DetachedResult = func(ctx context.Context, tool, text string) string {
+		return t.detachedResult(ctx, sess.DeliverySession(), tool, text)
+	}
 	if sess.DB == nil || sess.Username == "" {
 		return sess
 	}

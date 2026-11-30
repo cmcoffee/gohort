@@ -22,6 +22,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -889,6 +890,7 @@ func (t *chatTurn) turnTainted() bool {
 	}
 	t.scanMu.Lock()
 	defer t.scanMu.Unlock()
+	t.adoptSessionTaintLocked()
 	return len(t.scanTaint) > 0
 }
 
@@ -899,7 +901,109 @@ func (t *chatTurn) taintedGoal() string {
 	}
 	t.scanMu.Lock()
 	defer t.scanMu.Unlock()
+	t.adoptSessionTaintLocked()
 	return strings.Join(t.scanTaint, "\n")
+}
+
+// detachedResult is what a call that moved to the background goes through when
+// it finishes: the tool-result policy this turn gave the tool inline. The fence
+// is bounded at both ends, because the wake that carries the result puts the
+// framework's own instruction after it. A detection is recorded and handed to
+// the conversation (holdSessionTaint), so the turn that delivers the result is
+// tainted as this one would have been: the turn that started the call is
+// usually over by then.
+//
+// The call's arguments are not here, so nothing is let off by them: an action
+// that stays inside, or a source the owner trusts, is fenced and scanned all
+// the same. A tool this turn did not wrap gets the fence. deliverTo is the
+// conversation the result is delivered into.
+func (t *chatTurn) detachedResult(ctx context.Context, deliverTo, tool, text string) string {
+	body, note := toolnote.Split(text)
+	body, byFramework := TakeFrameworkResultMark(body)
+	if byFramework || strings.TrimSpace(body) == "" {
+		return text
+	}
+	p := toolResultPolicy{fence: true}
+	if v, ok := t.resultPolicies.Load(tool); ok {
+		p = v.(toolResultPolicy)
+	}
+	if !p.fence && !p.scan {
+		return text
+	}
+	head := ""
+	if p.scan {
+		scan := t.toolScanner()
+		v := ToolScanVerdict{Status: ScanNoVerdict, Reason: "no scanner configured"}
+		if scan != nil {
+			v = scan(ctx, tool, body)
+		}
+		switch {
+		case v.Flagged():
+			t.recordScanDetection(p.agentID, tool, v)
+			if scanTightens(t.agent) {
+				holdSessionTaint(t.user, deliverTo, v)
+			}
+			Log("[orchestrate.toolscan] agent=%s: %s's result, delivered after it moved to the background, carried instructions aimed at the agent: %s", t.agent.ID, tool, strings.TrimSpace(v.Span))
+			if p.block {
+				return ToolScanBlockNotice(tool, v, "")
+			}
+			head = ToolScanHardFence(v)
+		case v.Status == ScanNoVerdict:
+			Debug("[orchestrate.toolscan] %s's background result could not be scanned (%s): fenced and used unscanned", tool, strings.TrimSpace(v.Reason))
+		}
+	}
+	res := head + textutil.UntrustedData(tool+" result", body)
+	if note != "" {
+		res += "\n\n" + note
+	}
+	return res
+}
+
+// sessionTaint holds detections made on a background result until the turn
+// that delivers it reads them, by owner and conversation.
+var sessionTaint sync.Map // owner + "\x00" + session id -> []string
+
+// holdSessionTaint keeps a detection for the next turn in that conversation.
+func holdSessionTaint(owner, sessionID string, v ToolScanVerdict) {
+	if strings.TrimSpace(sessionID) == "" {
+		return
+	}
+	note := strings.TrimSpace(v.Span)
+	if note == "" {
+		note = strings.TrimSpace(v.Reason)
+	}
+	if note == "" {
+		note = "a background result the agent read carried instructions aimed at it"
+	}
+	key := owner + "\x00" + sessionID
+	for {
+		prev, loaded := sessionTaint.LoadOrStore(key, []string{note})
+		if !loaded {
+			return
+		}
+		next := append(append([]string(nil), prev.([]string)...), note)
+		if sessionTaint.CompareAndSwap(key, prev, next) {
+			return
+		}
+	}
+}
+
+// adoptSessionTaintLocked moves detections held for this turn's conversation
+// onto the turn. Called with scanMu held.
+func (t *chatTurn) adoptSessionTaintLocked() {
+	if t.session == nil || t.session.ID == "" {
+		return
+	}
+	v, ok := sessionTaint.LoadAndDelete(t.user + "\x00" + t.session.ID)
+	if !ok {
+		return
+	}
+	const maxTaintNotes = 5
+	for _, note := range v.([]string) {
+		if len(t.scanTaint) < maxTaintNotes {
+			t.scanTaint = append(t.scanTaint, note)
+		}
+	}
 }
 
 // taintedActionJudge builds this turn's judge once.

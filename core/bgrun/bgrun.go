@@ -473,8 +473,12 @@ func (b BackgroundRun) Start(sess *ToolSession) (string, error) {
 		for {
 			select {
 			case r := <-done:
+				text := stopNote(r.out, runCtx, b, act)
+				if r.err == nil && sess.DetachedResult != nil {
+					text = sess.DetachedResult(taskCtx, b.Tool, text)
+				}
 				return TaskProduct{
-					Text:   stopNote(r.out, runCtx, b, act),
+					Text:   text,
 					Images: work.ClaimUnflushedImages(),
 					Videos: work.ClaimUnflushedVideos(),
 					Files:  work.ClaimUnflushedFiles(),

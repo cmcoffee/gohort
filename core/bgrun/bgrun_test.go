@@ -104,6 +104,9 @@ func TestARunStillGoingAtTheDetachTimeMovesToTheBackground(t *testing.T) {
 	host := installFakeTaskHost(t)
 	turnCtx, endTurn := context.WithCancel(context.Background())
 	sess := turnSession(turnCtx)
+	// What the turn does to a result inline (fence, scan) happens to this one
+	// when it finishes in the background.
+	sess.DetachedResult = func(_ context.Context, tool, text string) string { return "[as " + tool + " inline] " + text }
 	t0 := time.Now()
 	out, err := BackgroundRun{Tool: "extract", Run: func(work *ToolSession) (string, error) {
 		act := RunActivityFrom(work.Context())
@@ -138,7 +141,7 @@ func TestARunStillGoingAtTheDetachTimeMovesToTheBackground(t *testing.T) {
 	if e := <-host.errs; e != nil {
 		t.Fatalf("the run failed after the turn ended: %v", e)
 	}
-	if got.Text != "all 25 parts unpacked" || len(got.Files) != 1 {
+	if got.Text != "[as extract inline] all 25 parts unpacked" || len(got.Files) != 1 {
 		t.Errorf("delivered %+v", got)
 	}
 	host.mu.Lock()

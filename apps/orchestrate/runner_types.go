@@ -366,6 +366,10 @@ type chatTurn struct {
 	// land from a parallel tool call while another is being judged.
 	scanTaint  []string
 	taintJudge TaintedActionJudge
+	// resultPolicies is the tool-result policy each wrapped tool got, by tool
+	// name, so a call that finishes after moving to the background is given
+	// the same treatment it would have had inline (detachedResult).
+	resultPolicies sync.Map
 	taintInit  bool
 	// outboundTools names the wrapped tools that can carry data OUT. Read by
 	// the widened pre_action gate on a tainted turn; see guardrailActionGate.

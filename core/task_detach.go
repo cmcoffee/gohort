@@ -202,6 +202,9 @@ func WrapDetachable(p DetachPolicy, sess *ToolSession, inline ToolHandlerFunc) T
 			// context is the turn's, and everything downstream honours it.
 			detached := sess.ForDetachedTask(taskCtx)
 			out, rerr := p.Detached(args, detached)
+			if rerr == nil && sess.DetachedResult != nil {
+				out = sess.DetachedResult(taskCtx, p.Tool, out)
+			}
 			held, heldRefs := detached.ClaimHeldImages()
 			cont := detached.TakeTaskContinuation()
 			if h := HeldStepContinuation(heldRefs); h != "" {

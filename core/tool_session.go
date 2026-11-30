@@ -303,6 +303,14 @@ type ToolSession struct {
 	// itself. Nil = no restriction.
 	ToolEditRefusal func(toolName, credName string) string
 
+	// DetachedResult, when set, is what a call's result goes through when it
+	// finishes after moving to the background: the same treatment the turn
+	// gives it inline (the untrusted-content fence, the injection scan). A
+	// result delivered later skipped both, and arrived inside the framework's
+	// own wake message. tool is the call's tool; ctx is the task's own. Nil
+	// passes the result as is.
+	DetachedResult func(ctx context.Context, tool, text string) string
+
 	// ApproveChange, when set, is asked before an authoring tool creates,
 	// changes or deletes one of the owner's things: kind ("tool", "app",
 	// "skill", ...), its name, what the change is, and what the write does

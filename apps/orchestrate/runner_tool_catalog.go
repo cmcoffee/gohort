@@ -1317,6 +1317,7 @@ func (t *chatTurn) withToolResultPolicy(receiver AgentRecord, tl Tool, h func(co
 		t.noteOutboundTool(tl.Name, tl.ActionCaps, tl.OwnModelReach)
 	}
 	name := tl.Name
+	t.resultPolicies.Store(name, policy)
 	return func(ctx context.Context, args map[string]any) (string, error) {
 		out, err := h(ctx, args)
 		return t.applyToolResultPolicy(name, policy, args, out, err)

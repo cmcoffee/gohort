@@ -29,6 +29,9 @@ func stubTaskRunner(t *testing.T) *TaskProduct {
 func TestAHandBuiltToolDetachesOnTheSameTerms(t *testing.T) {
 	product := stubTaskRunner(t)
 	sess := &ToolSession{ChatSessionID: "sess-policy"}
+	// The turn's treatment of the result, applied where the result is made:
+	// it finishes after the turn, so the turn's own wrap never sees it.
+	sess.DetachedResult = func(_ context.Context, tool, text string) string { return "[as " + tool + " inline] " + text }
 
 	ran := false
 	h := WrapDetachable(DetachPolicy{
@@ -59,7 +62,7 @@ func TestAHandBuiltToolDetachesOnTheSameTerms(t *testing.T) {
 	}
 	// Whatever it attached has to travel with the result, or the work is done,
 	// announced, and never delivered.
-	if product.Text != "the sub-agent's answer" || len(product.Images) != 1 {
+	if product.Text != "[as agents inline] the sub-agent's answer" || len(product.Images) != 1 {
 		t.Errorf("the product must carry text and attachments: %+v", *product)
 	}
 }
