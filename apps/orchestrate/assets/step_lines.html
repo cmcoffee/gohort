@@ -1,0 +1,37 @@
+<script>
+// How an agent's steps read where a chat shows them (AgentLoopPanel.ShowSteps):
+// consecutive reading steps (a search, a page, a memory or knowledge lookup,
+// a chat read, a file read) share one line that opens to them, so a long
+// research turn reads as a few lines rather than forty. Anything that acts
+// or fails keeps a line of its own.
+(function() {
+  if (!window.uiRegisterStepGroup) return;
+  var kinds = [
+    ['searched the web', 'search', ['web_search']],
+    ['read', 'page', ['fetch_url', 'browse_page', 'screenshot_page']],
+    ['looked for', 'picture', ['find_image', 'find_video']],
+    ['checked memory', 'time', ['recall']],
+    ['searched knowledge', 'time', ['knowledge_search']],
+    ['read', 'chat', ['read_chat', 'list_chats', 'search_chat']],
+    ['read', 'file', ['read_file', 'list_directory', 'read_output']],
+    ['looked up', 'tool', ['find_tools']],
+    ['worked out', 'value', ['calculate', 'date_math', 'time_in_zone']],
+  ];
+  var names = [];
+  kinds.forEach(function(k) { names = names.concat(k[2]); });
+  function phrase(k, n) {
+    if (k[1] === 'time') return k[0] + (n > 1 ? ' ' + n + ' times' : '');
+    if (k[0] === 'searched the web') return k[0] + (n > 1 ? ' ' + n + ' times' : '');
+    return k[0] + ' ' + n + ' ' + k[1] + (n === 1 ? '' : 's');
+  }
+  window.uiRegisterStepGroup('read', names, function(steps) {
+    var parts = [];
+    kinds.forEach(function(k) {
+      var n = steps.filter(function(s) { return k[2].indexOf(s.name) >= 0; }).length;
+      if (n) parts.push(phrase(k, n));
+    });
+    var line = parts.join(', ');
+    return line ? line.charAt(0).toUpperCase() + line.slice(1) : '';
+  });
+})();
+</script>

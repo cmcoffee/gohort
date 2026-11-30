@@ -33,6 +33,14 @@ var orchestrateWebAssets string
 //go:embed assets/report_cards.html
 var ReportCardHead string
 
+// StepLinesHead is how an agent's steps read in a chat that shows them as they
+// run (AgentLoopPanel.ShowSteps): routine reading steps grouped on one line.
+// Both pages that show an agent's chat load it: the console here and the
+// restricted chat on /agents/.
+//
+//go:embed assets/step_lines.html
+var StepLinesHead string
+
 // IntakeFormHead is the intake form an agent opens a new session with (its
 // intake_form), for every page that shows an agent's chat: the console here
 // and the restricted chat on /agents/, which had a copy of its own that never

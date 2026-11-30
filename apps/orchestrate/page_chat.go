@@ -199,7 +199,7 @@ func (c *chatPage) buildHead() {
 		";\nwindow.ORCH_CHANNEL_AGENTS = " + string(cortexAgentsJSON) +
 		";\nwindow.ORCH_RECORD_AGENTS = " + string(recordAgentsJSON) +
 		";\nwindow.ORCH_PICTURE_DAYS = " + strconv.Itoa(int(TuneDuration(TunableImageReapDeliveredDays)/(24*time.Hour))) +
-		";</script>\n<script>" + ArtifactClientJS + "</script>\n" + TranscribeRuntimeFlagScript() + media.ReadAloudScript() + media.DictationScript() + "\n" + IntakeFormHead + orchestrateWebAssets + ReplyFlagsHead() + ReportCardHead + agentDeleteAskJS
+		";</script>\n<script>" + ArtifactClientJS + "</script>\n" + TranscribeRuntimeFlagScript() + media.ReadAloudScript() + media.DictationScript() + "\n" + IntakeFormHead + orchestrateWebAssets + ReplyFlagsHead() + ReportCardHead + StepLinesHead + agentDeleteAskJS
 	c.phases.mark("head html concat")
 }
 
@@ -357,8 +357,11 @@ func (c *chatPage) page(nav []ui.NavLink) ui.Page {
 					DeepLinkParam: "session",
 					AutoSend:      c.builderBrief,
 					LockActivity:  true,
-					EmptyText:     "Ask anything. The orchestrator plans the steps, the worker runs each one (tool calls appear inline), then the orchestrator replies.",
-					Placeholder:   "What do you want to do?",
+					// Each tool call is a line in the conversation as it runs,
+					// and the turn's list folds under the reply once it starts.
+					ShowSteps:   true,
+					EmptyText:   "Ask anything. The orchestrator plans the steps, the worker runs each one (tool calls appear inline), then the orchestrator replies.",
+					Placeholder: "What do you want to do?",
 					// Orchestrator-mode agents (the Operator) swap the session
 					// list for this nav; normal agents ignore it entirely.
 					// No "Channel" or "History" rows anymore (channel model — see

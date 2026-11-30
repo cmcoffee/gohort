@@ -5005,6 +5005,7 @@
       // original for the final markdown pass.
       showStreaming(m);
       announceText(m, id);
+      stepsToReply(m);
     }
 
     // A replace is shown as it is, at once: it is a correction, not more of
@@ -5016,6 +5017,7 @@
       revealFor(m).jump(m.rawText);
       showVisible(m, m.rawText);
       announceText(m, id, {replaced: true});
+      stepsToReply(m);
     }
 
     function finalizeMessage(id) {
@@ -5203,6 +5205,32 @@
       }
       return turnSteps;
     }
+    // stepsToReply hands the turn's live steps to the reply they led to, the
+    // moment its first words arrive: they leave the conversation and become
+    // the reply's own list, folded behind one line under its text, where a
+    // reload draws them too. Live they ran above the working dots, and kept
+    // there they ended up above the reply while a reload put them below it.
+    // A step still running goes with them and its result lands there; what
+    // the agent does after it wrote starts a new list below.
+    function stepsToReply(m) {
+      if (!cfg.show_steps || !turnSteps || !turnSteps.isConnected || !m || !m.bubble) return;
+      if (m.role !== 'assistant' || m.bubble === turnSteps || notToolHost(m.bubble)) return;
+      if (!turnSteps.tools || !turnSteps.tools.length) return;
+      if (!streamingText(m.rawText).trim()) return;
+      var list = turnSteps, reply = m.bubble;
+      turnSteps = null;
+      reply.tools = (reply.tools || []).concat(list.tools);
+      Object.keys(msgEls).forEach(function(k) {
+        var cm = msgEls[k];
+        if (!cm) return;
+        if (cm.toolHost === list) cm.toolHost = reply;
+        if (cm.callHosts) Object.keys(cm.callHosts).forEach(function(c) {
+          if (cm.callHosts[c] === list) cm.callHosts[c] = reply;
+        });
+      });
+      if (list.parentNode) list.parentNode.removeChild(list);
+      attachAgentToolToggle(reply);
+    }
     // proseAfter reports whether the agent wrote to the person after list: a
     // reply with text between it and the working dots.
     function proseAfter(list) {
@@ -5286,7 +5314,7 @@
       if (folded && tools.length > 1) {
         var fold = box('fold', 'ui-agent-steps-fold');
         fold.appendChild(el('summary', {class: 'ui-agent-tool-summary'},
-          [stepMarkEl(false, tools.some(stepFailed)), el('span', {class: 'ui-agent-step-line'}, [turnStepsWords(tools)])]));
+          [stepMarkEl(tools.some(function(t) { return t.output === null; }), tools.some(stepFailed)), el('span', {class: 'ui-agent-step-line'}, [turnStepsWords(tools)])]));
         host = el('div', {class: 'ui-agent-steps-fold-body'});
         fold.appendChild(host);
         panel.appendChild(fold);

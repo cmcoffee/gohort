@@ -154,6 +154,41 @@ check('after the agent writes, the next step starts a new list below its words',
 check('the list before it folds behind its line', first.stepsFolded === true);
 check('the new list keeps going until the agent writes again', turnStepsHost() === second);
 
+// When the reply's first words arrive, the turn's steps leave the
+// conversation and become the reply's own list, under its text, where a
+// reload draws them. A step still running goes with them, and its result
+// finds it there. Words that are only markup move nothing, and nothing moves
+// for a panel that does not show steps.
+var attached = [];
+function attachAgentToolToggle(b) { attached.push(b); }
+function streamingText(raw) { return String(raw || '').replace(/<gohort-meta>[\s\S]*?<\/gohort-meta>/g, ''); }
+function notToolHost(n) { return n.classList.contains('ui-agent-act'); }
+convoLog.kids = [];
+turnSteps = null;
+thinkingEl = node('div');
+convoLog.appendChild(thinkingEl);
+var live = turnStepsHost();
+live.tools.push(call('read_file', 'y1', 'ok'), call('search_code', 'y2', null));
+var replyBubble = replyWith('');
+convoLog.insertBefore(replyBubble, thinkingEl);
+var msgEls = {r: {bubble: replyBubble, role: 'assistant', rawText: '<gohort-meta>x</gohort-meta>', callHosts: {y1: live, y2: live}}};
+stepsToReply(msgEls.r);
+check('markup alone is not the reply starting', live.parentNode === convoLog && attached.length === 0);
+cfg.show_steps = false;
+msgEls.r.rawText = 'The handler';
+stepsToReply(msgEls.r);
+check('a panel that does not show steps moves nothing', live.parentNode === convoLog && attached.length === 0);
+cfg.show_steps = true;
+stepsToReply(msgEls.r);
+check('the reply\u2019s first words take the steps out of the conversation', convoLog.kids.indexOf(live) < 0 && turnSteps === null);
+check('and make them the reply\u2019s own list', replyBubble.tools.length === 2 && replyBubble.tools[0].call_id === 'y1' && attached[0] === replyBubble);
+check('a step still running is found under the reply', msgEls.r.callHosts.y2 === replyBubble && replyBubble.tools[1].output === null);
+var next = turnStepsHost();
+check('what the agent does after it wrote starts a new list', next !== live && next.tools.length === 0);
+var kept = replyBubble.tools.length;
+stepsToReply(msgEls.r);
+check('an empty list moves nothing', replyBubble.tools.length === kept && attached.length === 1);
+
 // The status line: which tier answered and how much of its window the
 // prompt took, in the warning colour from four fifths full; null clears it.
 var meterEl = {textContent: '', title: '', style: {color: ''}};

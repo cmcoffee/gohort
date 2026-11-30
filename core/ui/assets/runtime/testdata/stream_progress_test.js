@@ -339,6 +339,7 @@ rj.finish();
 renders = [];
 frames = [];
 function unmarkEmptyBubble() {} function markEmptyBubble() {} function scrollConvo() {}
+function stepsToReply() {} // the turn's steps moving under the reply (agent_steps_test.js)
 var cfg = {markdown: true};
 var replayWindow = window.uiReplayWindow(400);
 var msgEls = {};

@@ -404,11 +404,14 @@ func (T *AgentsApp) handleChatPage(w http.ResponseWriter, r *http.Request, agent
 		RunsURLBase:   "api/runs/",
 		DeepLinkParam: "session",
 		LockActivity:  true,
-		EmptyText:     desc,
-		Placeholder:   "Ask " + display + " something...",
-		Markdown:      true,
-		BulkSelect:    true,
-		Attachments:   true,
+		// Each tool call is a line in the conversation as it runs, and the
+		// turn's list folds under the reply once it starts.
+		ShowSteps:   true,
+		EmptyText:   desc,
+		Placeholder: "Ask " + display + " something...",
+		Markdown:    true,
+		BulkSelect:  true,
+		Attachments: true,
 		// Per-user surfaces:
 		//   - Memory: the end-user's accumulated notes for
 		//     this agent (private to them)
@@ -447,6 +450,8 @@ func (T *AgentsApp) handleChatPage(w http.ResponseWriter, r *http.Request, agent
 			// the console draws it: a titled card, not the wake's prompt in a
 			// bubble from the owner.
 			orchestrate.ReportCardHead +
+			// Reading steps grouped on one line where steps are shown.
+			orchestrate.StepLinesHead +
 			// Thumbs on its replies, for whoever looks after it.
 			orchestrate.ReplyFlagsHead(),
 	}
