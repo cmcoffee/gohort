@@ -353,14 +353,13 @@ func (T *Servitor) registerPeerExec() {
 		if err != nil {
 			return "", fmt.Errorf("connecting to %s: %w", applianceLabel(a.Name, a.ID), err)
 		}
-		exec.input.host, exec.input.port, exec.input.user, exec.input.password = a.Host, a.Port, a.User, a.Password
-		if exec.input.port == 0 {
-			exec.input.port = 22
-		}
-		if exec.input.user == "" {
-			exec.input.user = "root"
-		}
-		exec.conn = client
-		return exec.exec_command_ctx(ctx, command)
+		// With the system's own elevation, as a command run on it here gets:
+		// a command with sudo in it is given the sudo password, or runs
+		// through su with root's, from this system's record. Both passwords
+		// live here, set where the system is reached, as its login password
+		// is; the caller never holds them, and they are masked out of the
+		// output before it goes back. Without this, sudo through a peer had
+		// nothing to answer its prompt with.
+		return execOverSSHAs(ctx, client, command, elevationOf(a))
 	}
 }

@@ -1589,7 +1589,9 @@
           ['For a machine this instance cannot route to but a peer can. The peer is used as a WIRE: ' +
            'the investigation runs HERE \u2014 your plan, your probes, your risk gate, your approvals, your ' +
            'accumulated knowledge \u2014 and only each command travels. It behaves like a local system in every ' +
-           'other respect. Requires the "Run commands" grant on the peer key over there.']),
+           'other respect. Requires the "Run commands" grant on the peer key over there. ' +
+           'A command run with sudo is given the sudo or root password saved on that system on the peer: ' +
+           'set it there, in its own editor.']),
       ]);
 
       // Peers that may reach this system. Sits beside the Shared toggle
