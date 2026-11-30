@@ -197,3 +197,71 @@ func TestAnUnrestrictedParentStillDoesNotConferItsFlags(t *testing.T) {
 		t.Fatalf("the flag still exceeds a parent that merely reaches every tool: %+v", got)
 	}
 }
+
+// The approval that switches on a sub-agent Builder drafted says what the draft
+// holds beyond its parent. It used to say "nothing consequential" whatever the
+// draft carried, so the owner approved a grant they were never shown.
+func TestTheActivationRequestNamesWhatTheDraftHoldsBeyondItsParent(t *testing.T) {
+	udb, _ := ceilingFixture(t)
+	parent := mkAgentRec(t, udb, AgentRecord{
+		Name: "Narrow", Owner: "alice", Description: "d", OrchestratorPrompt: "p",
+		AllowedTools:    []string{"browse_page"},
+		AttachedSources: ReferenceSelections{{Kind: "servitor", ItemID: "shared-box"}},
+	})
+	child := AgentRecord{
+		ID: "child-1", Name: "Helper", Owner: "alice", OwnedBy: parent.ID,
+		AllowedTools:           []string{"browse_page", "send_email"},
+		AttachedSources:        ReferenceSelections{{Kind: "servitor", ItemID: "shared-box"}, {Kind: "servitor", ItemID: "appliance-1", Writes: true}},
+		AttachedCollections:    []string{"col-1"},
+		AttachedPipelines:      []string{"pipe-1"},
+		AllowedDispatchTargets: []string{"agent-x"},
+	}
+	brief := subAgentActivationBrief(udb, child)
+	for _, want := range []string{"Helper", "Narrow", "send_email", "servitor:appliance-1 (can write)", "col-1", "pipe-1", "agent-x"} {
+		if !strings.Contains(brief, want) {
+			t.Errorf("the activation request does not name %q: %s", want, brief)
+		}
+	}
+	for _, not := range []string{"nothing consequential", "browse_page", "shared-box"} {
+		if strings.Contains(brief, not) {
+			t.Errorf("the activation request says %q, which is not beyond the parent: %s", not, brief)
+		}
+	}
+
+	inside := AgentRecord{ID: "child-2", Name: "Echo", Owner: "alice", OwnedBy: parent.ID, AllowedTools: []string{"browse_page"}}
+	if brief := subAgentActivationBrief(udb, inside); !strings.Contains(brief, "nothing beyond what Narrow holds") {
+		t.Errorf("a draft inside its parent should say so: %s", brief)
+	}
+}
+
+// Through the tool a sent Builder calls: the queued approval carries the
+// record's grant, not a fixed sentence.
+func TestASentBuildersDraftIsQueuedWithWhatItHolds(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	saved := RootDB
+	RootDB = db
+	t.Cleanup(func() { RootDB = saved })
+	udb := UserDB(db, "alice")
+	parent := mkAgentRec(t, udb, AgentRecord{
+		Name: "Narrow", Owner: "alice", Description: "d", OrchestratorPrompt: "p",
+		AllowedTools: []string{"fetch_url"},
+	})
+	sess := &ToolSession{Username: "alice", DB: udb, AgentID: "seed-builder", DispatchParentAgentID: parent.ID}
+	out, err := createAgentTool{}.RunWithSession(map[string]any{
+		"name": "Helper", "description": "helps", "orchestrator_prompt": "help",
+		"allowed_tools":    []any{"browse_page"},
+		"attached_sources": []any{"servitor:appliance-1"},
+	}, sess)
+	if err != nil || !strings.Contains(out, "HELD FOR APPROVAL") {
+		t.Fatalf("create_agent: %v %s", err, out)
+	}
+	var brief string
+	for _, a := range ListAuthorizations(RootDB, "alice") {
+		if a.Action == "activate_sub_agent" {
+			brief = a.Brief
+		}
+	}
+	if !strings.Contains(brief, "browse_page") || !strings.Contains(brief, "servitor:appliance-1") || strings.Contains(brief, "nothing consequential") {
+		t.Errorf("the queued activation does not say what the draft holds: %q", brief)
+	}
+}

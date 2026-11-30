@@ -20,6 +20,7 @@
 package orchestrate
 
 import (
+	"fmt"
 	"sort"
 	"strings"
 
@@ -109,9 +110,6 @@ func SubAgentToolExceptions(udb Database, user string) []SubAgentToolException {
 		if parentID == "" {
 			continue
 		}
-		ex := SubAgentToolException{
-			ChildID: child.ID, ChildName: chFirst(child.Name, child.ID), ParentID: parentID,
-		}
 		// A dangling OwnedBy cannot arrive here: listAgents promotes an orphan
 		// to top-level and persists that, precisely because a sub-agent is
 		// pinned Hidden and an orphan would be invisible. Skipped rather than
@@ -121,43 +119,125 @@ func SubAgentToolExceptions(udb Database, user string) []SubAgentToolException {
 		if !ok {
 			continue
 		}
-		ex.ParentName = chFirst(parent.Name, parent.ID)
-
-		// Flags first: they are independent of the allowlist comparison below,
-		// and a child can exceed its parent by capability while sitting
-		// comfortably inside its tool list.
-		if child.Fleet && !parent.Fleet {
-			ex.Capabilities = append(ex.Capabilities, "Conductor tools (delegate, scheduling, monitors)")
-		}
-
-		childNames, childBounded := effectiveToolNames(child)
-		parentNames, parentBounded := effectiveToolNames(parent)
-
-		// An unbounded parent reaches the whole POOL, so nothing the child
-		// names can be beyond it — but a pool is tools, not capabilities. Fleet
-		// and Author are flags on the record, and an agent without them does
-		// not hold them however wide its allowlist is.
-		if !parentBounded {
-			if len(ex.Capabilities) > 0 {
-				out = append(out, ex)
-			}
-			continue
-		}
-		if !childBounded {
-			ex.Unrestricted = true
-			out = append(out, ex)
-			continue
-		}
-		for n := range childNames {
-			if !parentNames[n] && !alwaysOnTool(n) {
-				ex.Tools = append(ex.Tools, n)
-			}
-		}
-		if len(ex.Tools) > 0 || len(ex.Capabilities) > 0 {
-			sort.Strings(ex.Tools)
+		if ex, beyond := subAgentException(child, parent); beyond {
 			out = append(out, ex)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ChildName < out[j].ChildName })
+	return out
+}
+
+// subAgentException compares one sub-agent with its parent: the tools and
+// capabilities it holds that the parent does not. beyond is false when the
+// child sits inside the parent's surface.
+func subAgentException(child, parent AgentRecord) (ex SubAgentToolException, beyond bool) {
+	ex = SubAgentToolException{
+		ChildID: child.ID, ChildName: chFirst(child.Name, child.ID),
+		ParentID: parent.ID, ParentName: chFirst(parent.Name, parent.ID),
+	}
+	// Flags first: they are independent of the allowlist comparison below,
+	// and a child can exceed its parent by capability while sitting
+	// comfortably inside its tool list.
+	if child.Fleet && !parent.Fleet {
+		ex.Capabilities = append(ex.Capabilities, "Conductor tools (delegate, scheduling, monitors)")
+	}
+
+	childNames, childBounded := effectiveToolNames(child)
+	parentNames, parentBounded := effectiveToolNames(parent)
+
+	// An unbounded parent reaches the whole POOL, so nothing the child
+	// names can be beyond it, but a pool is tools, not capabilities. Fleet
+	// and Author are flags on the record, and an agent without them does
+	// not hold them however wide its allowlist is.
+	if !parentBounded {
+		return ex, len(ex.Capabilities) > 0
+	}
+	if !childBounded {
+		ex.Unrestricted = true
+		return ex, true
+	}
+	for n := range childNames {
+		if !parentNames[n] && !alwaysOnTool(n) {
+			ex.Tools = append(ex.Tools, n)
+		}
+	}
+	sort.Strings(ex.Tools)
+	return ex, len(ex.Tools) > 0 || len(ex.Capabilities) > 0
+}
+
+// subAgentActivationBrief is the text of the approval that switches a
+// Builder-drafted sub-agent on. It names what the draft holds beyond its
+// parent, read from the record: the tools and capabilities the parent lacks,
+// and the sources, collections, pipelines and dispatch targets the parent is
+// not attached to. It used to be one fixed sentence ("nothing consequential")
+// whatever the draft carried, so the owner approved a grant they were never
+// shown.
+func subAgentActivationBrief(udb Database, child AgentRecord) string {
+	parent, ok := loadAgent(udb, child.OwnedBy)
+	parentName := chFirst(parent.Name, child.OwnedBy)
+	head := fmt.Sprintf("Activate %q: sub-agent Builder drafted for %s.", chFirst(child.Name, child.ID), parentName)
+	if !ok {
+		return head + " Its parent could not be read, so what it holds beyond the parent is unknown: open the agent before approving."
+	}
+	var parts []string
+	if ex, beyond := subAgentException(child, parent); beyond {
+		if ex.Unrestricted {
+			parts = append(parts, "every tool (no tool list)")
+		}
+		if len(ex.Tools) > 0 {
+			parts = append(parts, "tools "+strings.Join(ex.Tools, ", "))
+		}
+		if len(ex.Capabilities) > 0 {
+			parts = append(parts, strings.Join(ex.Capabilities, ", "))
+		}
+	}
+	parentSources := map[string]bool{}
+	for _, s := range parent.AttachedSources {
+		parentSources[s.Kind+":"+s.ItemID] = true
+	}
+	var sources []string
+	for _, s := range child.AttachedSources {
+		if key := s.Kind + ":" + s.ItemID; !parentSources[key] {
+			if s.Writes {
+				key += " (can write)"
+			}
+			sources = append(sources, key)
+		}
+	}
+	if len(sources) > 0 {
+		parts = append(parts, "sources "+strings.Join(sources, ", "))
+	}
+	if extra := notIn(child.AttachedCollections, parent.AttachedCollections); len(extra) > 0 {
+		for i, id := range extra {
+			if c, found := LoadCollection(udb, child.Owner, id); found && c.Name != "" {
+				extra[i] = c.Name
+			}
+		}
+		parts = append(parts, "collections "+strings.Join(extra, ", "))
+	}
+	if extra := notIn(child.AttachedPipelines, parent.AttachedPipelines); len(extra) > 0 {
+		parts = append(parts, "pipelines "+strings.Join(extra, ", "))
+	}
+	if extra := notIn(child.AllowedDispatchTargets, parent.AllowedDispatchTargets); len(extra) > 0 {
+		parts = append(parts, "may dispatch "+strings.Join(extra, ", "))
+	}
+	if len(parts) == 0 {
+		return head + " It holds nothing beyond what " + parentName + " holds, and inherits " + parentName + "'s read-only tools."
+	}
+	return head + " Beyond what " + parentName + " holds, it gets: " + strings.Join(parts, "; ") + "."
+}
+
+// notIn returns the entries of have that are absent from base, in order.
+func notIn(have, base []string) []string {
+	in := make(map[string]bool, len(base))
+	for _, b := range base {
+		in[strings.TrimSpace(b)] = true
+	}
+	var out []string
+	for _, h := range have {
+		if h = strings.TrimSpace(h); h != "" && !in[h] {
+			out = append(out, h)
+		}
+	}
 	return out
 }

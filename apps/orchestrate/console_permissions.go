@@ -47,10 +47,15 @@ func approvalDisplay(udb Database, user string, a Authorization) (who, detail st
 		who = operatorApprovalRecipient(user, a)
 		detail = "converse toward: " + a.Brief
 	case "activate_sub_agent":
+		detail = "activate sub-agent: " + a.Brief
 		if rec, found := loadAgent(udb, a.Agent); found {
 			who = rec.Name
+			// From the record as it stands: the draft can change after it
+			// was queued, and the approval switches on what it holds now.
+			if rec.PendingApproval {
+				detail = "activate sub-agent: " + subAgentActivationBrief(udb, rec)
+			}
 		}
-		detail = "activate sub-agent: " + a.Brief
 	case buildAgentAction:
 		// The REQUESTER is who's asking; the build itself is the detail.
 		if a.FromAgent != "" {

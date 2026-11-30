@@ -176,7 +176,7 @@ func (createAgentTool) RunWithSession(args map[string]any, sess *ToolSession) (s
 			Owner:  sess.Username,
 			Action: "activate_sub_agent",
 			Agent:  saved.ID,
-			Brief:  fmt.Sprintf("Activate %q: sub-agent Builder drafted for %s. Inherits the parent's read-only tools; nothing consequential.", saved.Name, sess.DispatchParentAgentID),
+			Brief:  subAgentActivationBrief(sess.DB, saved),
 		})
 		// Surface it as an inline Approve/Deny card in the conversation so the
 		// owner decides right here — not only in the Permissions pane. No-op on a
