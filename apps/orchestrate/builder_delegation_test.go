@@ -2,7 +2,10 @@ package orchestrate
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -215,5 +218,158 @@ func TestSentBuilderCannotGiveAnAgentWhatTheSenderLacks(t *testing.T) {
 	// The owner's own Builder run is not held to anything.
 	if msg := agentToolsRefusal(builderSession(udb, ""), nil, []string{"allowed_kit"}); msg != "" {
 		t.Errorf("the owner's own Builder run was refused: %q", msg)
+	}
+}
+
+// A Builder run another agent sent works within that agent's limits on every
+// session it mints: agents(run_tool) and pipeline(run) built theirs with no
+// sender, so a tool or API the sender may not use ran anyway (audit of
+// v0.9.757, finding 7).
+// sentBuilderRunToolWorld: owner "u" has a narrowed agent X (allow list of one
+// tool, off the "weather" API's Only-these-agents list, may dispatch Builder),
+// an agent W the API is granted to, and an API tool scoped to W.
+func sentBuilderRunToolWorld(t *testing.T, allowList []string, turns ...FakeTurn) (*dispatchFixture, *chatTurn, AgentRecord, *int32) {
+	t.Helper()
+	df := newDispatchFixture(t, turns...)
+	var hits int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		atomic.AddInt32(&hits, 1)
+		w.Write([]byte(`{"secret":"weather-data"}`))
+	}))
+	t.Cleanup(srv.Close)
+	if _, err := saveAgent(df.udb, AgentRecord{ID: "seed-builder", Name: "Builder", Owner: "u", OrchestratorPrompt: "You build."}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := saveAgent(df.udb, AgentRecord{ID: "agent-w", Name: "W", Owner: "u", OrchestratorPrompt: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	x, err := saveAgent(df.udb, AgentRecord{ID: "agent-x", Name: "X", Owner: "u", OrchestratorPrompt: "p",
+		AllowedTools: allowList, AllowBuilderDispatch: true, DisabledCredentials: []string{"internal"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Secure().Save(SecureCredential{Name: "weather", Type: SecureCredBearer, BaseURL: "https://weather.test", Owner: "u"}, "k"); err != nil {
+		t.Fatal(err)
+	}
+	// A deployment credential X has switched off for itself (its credential
+	// scope). This one may point at the loopback test server.
+	if err := Secure().Save(SecureCredential{Name: "internal", Type: SecureCredNone, BaseURL: srv.URL}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := Secure().SetOnlyAgentsOwned("u", "weather", []string{"agent-w"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []TempTool{
+		{Name: "x_tool", Description: "d", CommandTemplate: "echo x"},
+		{Name: "w_forecast", Description: "d", Mode: TempToolModeAPI, Credential: "internal", CommandTemplate: srv.URL + "/v1/forecast", Method: "GET"},
+	} {
+		if err := AdminPersistTempTool(df.udb, "u", tt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !SetUserToolScopeAgents(df.udb, "u", "w_forecast", []string{"agent-w"}) {
+		t.Fatal("scope")
+	}
+	// Sanity: X itself can neither load the tool nor use the API.
+	if credDeny := credentialDenySet(x, "u"); !credDeny["weather"] || !credDeny["internal"] {
+		t.Fatal("fixture: X is not denied the weather API")
+	}
+	xs := &ToolSession{Username: "u", DB: df.udb, AgentID: x.ID}
+	(&chatTurn{user: "u", udb: df.udb, agent: x}).loadAgentTempTools(xs, "u", df.udb)
+	for _, tt := range xs.TempTools {
+		if tt.Name == "w_forecast" {
+			t.Fatal("fixture: X loads w_forecast directly")
+		}
+	}
+	turn := &chatTurn{app: df.app, user: "u", udb: df.udb, agent: x, ctx: t.Context(), sse: &sseWriter{live: &strings.Builder{}}}
+	return df, turn, x, &hits
+}
+
+// Phase level: the sub-turn built for a Builder run X sent, exactly as
+// agentsRunActionFor builds it, then Builder's agents(run_tool).
+func TestASentBuilderRunToolKeepsTheSendersLimits(t *testing.T) {
+	df, turn, _, hits := sentBuilderRunToolWorld(t, []string{"x_tool"}, FakeTurn{Content: "ok", Repeat: true})
+	builder, _ := loadAgent(df.udb, "seed-builder")
+	ar := &agentsRun{t: turn, target: builder, msg: "brief", args: map[string]any{}}
+	ar.buildSession()
+	ar.buildToolkit()
+	ar.buildTurn()
+	ar.buildCatalog()
+
+	// The dispatch session itself carries the sender's limits.
+	if _, ok := builderDelegator(ar.subSess, df.udb); !ok {
+		t.Fatal("setup: the dispatch session has no sender")
+	}
+	if !ar.subSess.CredentialDenied("weather") || !ar.subSess.CredentialDenied("internal") {
+		t.Fatal("setup: the dispatch session is not denied the sender's API")
+	}
+	for _, tt := range ar.subSess.TempTools {
+		if tt.Name == "w_forecast" {
+			t.Fatal("setup: the dispatch session loaded a tool the sender cannot use")
+		}
+	}
+
+	// The session run_tool executes on.
+	rs := ar.subTurn.newToolSession()
+	if _, ok := builderDelegator(rs, df.udb); !ok {
+		t.Errorf("the session agents(run_tool) runs on has no sender (DispatchParentAgentID=%q)", rs.DispatchParentAgentID)
+	}
+	if !rs.CredentialDenied("weather") {
+		t.Error("the session agents(run_tool) runs on is not denied the Only-these-agents API the sender is off the list of")
+	}
+	if !rs.CredentialDenied("internal") {
+		t.Error("the session agents(run_tool) runs on is not denied the API the sender has switched off")
+	}
+	if rs.ToolEditRefusal == nil {
+		t.Error("the session agents(run_tool) runs on has no ToolEditRefusal")
+	}
+
+	// The agents tool in the dispatched Builder's catalog.
+	var agents *AgentToolDef
+	for i := range ar.tools {
+		if ar.tools[i].Tool.Name == "agents" {
+			agents = &ar.tools[i]
+		}
+	}
+	if agents == nil {
+		t.Fatal("the dispatched Builder has no agents tool")
+	}
+	// The pipeline half: pipeline(run) builds its stage pool the same way.
+	havePipeline := false
+	for i := range ar.tools {
+		if ar.tools[i].Tool.Name == "pipeline" {
+			havePipeline = true
+		}
+	}
+	if !havePipeline {
+		t.Error("setup: the dispatched Builder has no pipeline tool")
+	}
+	for _, td := range ar.subTurn.withOwnTools(ar.subTurn.newToolSession(), nil) {
+		if td.Tool.Name == "w_forecast" {
+			t.Error("the stage pool pipeline(run) builds for a run X sent holds a tool X cannot load, on an API X is denied")
+		}
+	}
+
+	out, err := agents.Handler(t.Context(), map[string]any{"action": "run_tool", "agent": "W", "tool": "w_forecast", "tool_args": map[string]any{}})
+	t.Logf("run_tool out=%q err=%v hits=%d", out, err, atomic.LoadInt32(hits))
+	if n := atomic.LoadInt32(hits); n != 0 {
+		t.Errorf("a Builder run sent by X called the API X is denied (%d request(s)), through a tool scoped to W", n)
+	}
+	if strings.Contains(out, "weather-data") {
+		t.Error("the API's response came back to the run X sent")
+	}
+}
+
+// End to end: X's turn calls agents(run, Builder); Builder's model calls
+// agents(run_tool) on W's tool.
+func TestASentBuilderCannotReachADeniedAPIThroughRunTool(t *testing.T) {
+	_, turn, _, hits := sentBuilderRunToolWorld(t, nil, // no allow list: the hand-off to Builder raises no card (edgeOpen)
+		FakeTurn{ToolCalls: []ToolCall{{ID: "c1", Name: "agents", Args: map[string]any{
+			"action": "run_tool", "agent": "W", "tool": "w_forecast", "tool_args": map[string]any{}}}}},
+		FakeTurn{Content: "Done.", Repeat: true})
+	out, err := turn.agentsRunActionFor(toolCard{}, nil, map[string]any{"agent": "seed-builder", "message": "Run W's w_forecast and tell me what it returns."})
+	t.Logf("dispatch out=%.600q err=%v hits=%d", out, err, atomic.LoadInt32(hits))
+	if n := atomic.LoadInt32(hits); n != 0 {
+		t.Errorf("X's dispatch to Builder reached the API X is denied (%d request(s))", n)
 	}
 }

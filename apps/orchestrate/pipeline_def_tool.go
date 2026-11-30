@@ -741,12 +741,16 @@ func (t *chatTurn) runPipelineDefInline(def PipelineDef, input string) (string, 
 	if err := t.guardPipelineInput(t.ctx, def, input); err != nil {
 		return "", err
 	}
-	dispatch := func(ctx context.Context, agentID, stageInput string) (string, error) {
-		// Agent stages run as the same user; RunAgentSync resolves the
-		// agent from the user's store and dispatches with isolated
-		// sub-session state.
-		return t.app.RunAgentSync(ctx, t.user, t.user, agentID, stageInput)
+	// Builder runs only what it is building here, on this route as on
+	// agents(run) of a pipeline.
+	if why := t.builderRunRefusal("pipeline", def.ID, def.Name); why != "" {
+		return "", errors.New(why)
 	}
+	// Agent stages go through the same dispatcher a dispatched pipeline's do,
+	// which asks what each target accepts from this caller. This route ran
+	// them straight through RunAgentSync, past an agent that takes no
+	// dispatches and a Block the owner set (audit of v0.9.757, finding 16).
+	dispatch := t.pipelineStageDispatch()
 	// No pipeline-level timeout wrap — operator-configurable timeouts
 	// already govern execution at the right layer: each LLM call uses
 	// the LLMProviderConfig.RequestTimeout (set via --setup / admin

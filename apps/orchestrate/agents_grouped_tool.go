@@ -840,6 +840,15 @@ func (t *chatTurn) agentsRunToolAction(args map[string]any) (string, error) {
 	// this turn). No dispatch-cap accounting — this is a single tool call,
 	// not an agent dispatch.
 	sess := t.newToolSession()
+	// Sent by another agent, the run is held to what that agent may use.
+	if sess.ToolEditRefusal != nil {
+		if refusal := sess.ToolEditRefusal(found.Name, found.Credential); refusal != "" {
+			return refusal, nil
+		}
+	}
+	if found.Credential != "" && sess.CredentialDenied(found.Credential) {
+		return fmt.Sprintf("NOT RUN: %q uses the API %s, which this agent may not use.", toolName, found.Credential), nil
+	}
 	toolCopy := *found
 	out, err := temptool.DispatchTempToolDirect(sess, &toolCopy, toolArgs)
 	if err != nil {

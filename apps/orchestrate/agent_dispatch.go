@@ -811,6 +811,9 @@ func (sd *syncDispatch) admit() bool {
 	if err := agentRunStopped(sd.target); err != nil {
 		return sd.exit(syncRunResult{}, err)
 	}
+	if err := awaitingApproval(sd.target); err != nil {
+		return sd.exit(syncRunResult{}, err)
+	}
 	sd.runtimeDB = sd.ownerDB
 	if sd.runtimeUser != sd.agentOwner {
 		sd.runtimeDB = UserDB(T.DB, sd.runtimeUser)
@@ -1807,6 +1810,9 @@ func (cr *continuingRun) admit() bool {
 	}
 	cr.target = materializeIfRetiringSeed(cr.ownerDB, cr.agentOwner, cr.agentKey, cr.target)
 	if err := agentRunStopped(cr.target); err != nil {
+		return cr.exit(AgentSyncResult{}, err)
+	}
+	if err := awaitingApproval(cr.target); err != nil {
 		return cr.exit(AgentSyncResult{}, err)
 	}
 	// A transport's person outside (a Teams DM, a group) runs in their own

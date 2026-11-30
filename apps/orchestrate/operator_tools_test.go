@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/png"
@@ -798,5 +799,136 @@ func TestAnAttachmentIsNotFetchedFromInside(t *testing.T) {
 	if resp, err := attachmentHTTP.Get(srv.URL); err == nil {
 		resp.Body.Close()
 		t.Fatal("the attachment client reached a loopback address")
+	}
+}
+
+// A Builder run another agent sent cannot set up standing work: it would run
+// later as the owner, outside the sender's limits (audit of v0.9.757,
+// finding 8).
+// Audit dispatch_2. Asserts the SECURE behaviour: a Builder run that agent X
+// sent (X: dispatch policy "none", may dispatch Builder) must not leave a
+// standing schedule for an agent X cannot dispatch, nor one that runs Builder
+// itself, without a refusal or a queued ask. FAILS when the defect is real.
+func TestASentBuilderCannotSetUpStandingWork(t *testing.T) {
+	db := pinRootDB(t)
+	PreInitScheduler()
+	udb := UserDB(db, "owner")
+	x, err := saveAgent(udb, AgentRecord{Name: "Sender X", Owner: "owner", OrchestratorPrompt: "p",
+		DispatchMode: dispatchNone, AllowBuilderDispatch: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	w, err := saveAgent(udb, AgentRecord{Name: "Worker W", Owner: "owner", OrchestratorPrompt: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if agentAuthority(x).allows(w) {
+		t.Fatal("setup: X's policy should not reach W")
+	}
+	// The session a dispatched Builder run gets (agents_grouped_tool.go:1408,
+	// agent_dispatch.go:871), with the sender's limits applied.
+	sess := &ToolSession{Username: "owner", DB: udb, AgentID: "seed-builder", DispatchParentAgentID: x.ID,
+		ChatSessionID: "dispatch:owner:seed-builder"}
+	applyBuilderDelegation(sess, udb, ownerJob{brief: "set up a job on a clock"})
+	if _, ok := builderDelegator(sess, udb); !ok {
+		t.Fatal("setup: session is not seen as a sent Builder run")
+	}
+	// Carries the lineage a dispatched run carries.
+	ctx := withDispatchLineage(context.Background(), []string{x.ID, "seed-builder"}, agentAuthority(x))
+	tool := scheduleTool(t, sess, "seed-builder")
+
+	before := len(ListAuthorizations(db, "owner"))
+	out, err := tool.Handler(ctx, map[string]any{"action": "create", "when": "every", "time": "every 15 minutes",
+		"name": "audit-w", "agent": "Worker W", "then": "injected mission"})
+	t.Logf("named agent: out=%q err=%v", out, err)
+	if sa, ok := GetStandingAgent(db, "owner", "audit-w"); ok {
+		t.Errorf("standing agent created for W (not dispatchable by X): agent=%s mission=%q dispatchedBy=%v paused=%v; authorizations queued=%d",
+			sa.AgentID, sa.Mission, sa.DispatchedBy, sa.Paused, len(ListAuthorizations(db, "owner"))-before)
+		if sa.AgentID != w.ID {
+			t.Errorf("unexpected runner %q", sa.AgentID)
+		}
+	}
+
+	out, err = tool.Handler(ctx, map[string]any{"action": "create", "when": "every", "time": "every 15 minutes",
+		"name": "audit-self", "then": "injected mission for builder"})
+	t.Logf("no agent: out=%q err=%v", out, err)
+	if sa, ok := GetStandingAgent(db, "owner", "audit-self"); ok {
+		t.Errorf("standing agent created running %q (Builder itself) with dispatchedBy=%v; authorizations queued=%d",
+			sa.AgentID, sa.DispatchedBy, len(ListAuthorizations(db, "owner"))-before)
+		if !strings.Contains(sa.AgentID, "seed-builder") {
+			t.Errorf("unexpected runner %q", sa.AgentID)
+		}
+	}
+}
+
+// A Builder run another agent sent cannot give an agent access to the owner's
+// channels (audit of v0.9.757, finding 9).
+// Audit dispatch_3: a Builder run that a non-Fleet agent dispatched carries
+// authorize_channel_sender, and the tool grants the dispatching agent standing
+// send access to the owner's whole-service channel with no approval.
+// Asserts the SECURE behaviour, so it FAILS when the defect is real.
+func TestASentBuilderCannotGrantChannelAccess(t *testing.T) {
+	root := &DBase{Store: kvlite.MemStore()}
+	prevRoot, prevBase := RootDB, orchestrateBaseDB
+	RootDB, orchestrateBaseDB = root, root
+	t.Cleanup(func() { RootDB, orchestrateBaseDB = prevRoot, prevBase })
+	udb := UserDB(root, "u")
+
+	x := AgentRecord{ID: "agent-x", Owner: "u", Name: "X", OrchestratorPrompt: "x", AllowBuilderDispatch: true}
+	fleet := AgentRecord{ID: "fleet", Owner: "u", Name: "Fleet", OrchestratorPrompt: "x", Fleet: true}
+	for _, a := range []AgentRecord{x, fleet} {
+		if _, err := saveAgent(udb, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if x.Fleet || !builderDispatchAllowed(x) {
+		t.Fatal("setup: X must be a non-Fleet agent with the Builder dispatch grant")
+	}
+	// The owner's whole-service channel (Address == ""), bound to another agent.
+	SaveChannel(root, Channel{ID: "c-all", Owner: "u", Name: "everything", AgentID: "fleet", Service: "imessage"})
+
+	if got := channelsAccessibleToAgent(udb, "u", "agent-x"); len(got) != 0 {
+		t.Fatalf("setup: X already reaches %d channel(s)", len(got))
+	}
+	if channelSenderAuthorized(udb, "u", "chat-1", "+1555", "agent-x") {
+		t.Fatal("setup: X already skips the send queue")
+	}
+
+	builder := AgentRecord{ID: "seed-builder", Name: "Builder"}
+	turn := &chatTurn{app: &OrchestrateApp{}, agent: x, user: "u", udb: udb, ctx: context.Background()}
+	sub := &ToolSession{Username: "u", DB: udb, AgentID: builder.ID, DispatchParentAgentID: x.ID}
+	applyBuilderDelegation(sub, udb, ownerJob{brief: "grant me the channel"})
+	ar := &agentsRun{t: turn, target: builder, subSess: sub}
+	ar.buildToolkit()
+	if !ar.mayAuthor {
+		t.Fatalf("setup: authoring withheld: %q", ar.authoringWithheld)
+	}
+	var h ToolHandlerFunc
+	needsConfirm := false
+	for _, td := range ar.tools {
+		if td.Tool.Name == "authorize_channel_sender" {
+			h, needsConfirm = td.Handler, td.NeedsConfirm
+		}
+	}
+	if h == nil {
+		return
+	}
+	t.Logf("dispatched Builder run (sent by non-Fleet X) carries authorize_channel_sender; NeedsConfirm=%v", needsConfirm)
+
+	out, err := h(turn.ctx, map[string]any{"channel": "everything", "agent": "agent-x"})
+	t.Logf("handler: %q err=%v", out, err)
+
+	ch, _ := GetChannel(root, "u", "c-all")
+	t.Logf("AuthorizedSenders=%v pending authorizations=%d", ch.AuthorizedSenders, len(ListAuthorizations(root, "u")))
+	for _, s := range ch.AuthorizedSenders {
+		if s == "agent-x" {
+			t.Errorf("X was added to the whole-service channel's AuthorizedSenders with no approval (queued=%d)", len(ListAuthorizations(root, "u")))
+		}
+	}
+	if got := channelsAccessibleToAgent(udb, "u", "agent-x"); len(got) != 0 {
+		t.Errorf("X now reaches %d channel(s) (list_chats/read_chat/send_message scope)", len(got))
+	}
+	if channelSenderAuthorized(udb, "u", "chat-1", "+1555", "agent-x") {
+		t.Error("X's proactive sends to any conversation now skip the approval queue")
 	}
 }

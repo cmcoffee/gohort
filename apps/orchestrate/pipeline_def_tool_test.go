@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"context"
 	"net/http/httptest"
 	"os"
 	"strings"
@@ -445,4 +446,111 @@ func TestThePipelineToolReportsItsOwnAdvice(t *testing.T) {
 	if strings.Count(lst, "worth_a_look") != 1 {
 		t.Errorf("and should stay quiet about the ones that do not:\n%s", lst)
 	}
+}
+
+// An inline pipeline run's agent stages meet the same checks a dispatch does:
+// an agent held for approval, one that takes no dispatches, and one the owner
+// Blocked for this caller do not run (audit of v0.9.757, finding 16).
+// Audit dispatch_4: asserts the SECURE behaviour, so each subtest FAILS when
+// the defect is real. pipeline(action="run") -> pipelineRun ->
+// runPipelineDefInline must not run an agent stage whose target is held for
+// approval, accepts no dispatches, or is Blocked for the calling agent.
+func TestAnInlinePipelineStageMeetsTheTargetsChecks(t *testing.T) {
+	pinRootDB(t)
+	app, udb, user := newTestOrchestrate(t)
+	fake := &FakeLLM{Turns: []FakeTurn{{Content: "STAGE-AGENT-RAN", Repeat: true}}}
+	app.LLM, app.LeadLLM = fake, fake
+
+	parent, err := saveAgent(udb, AgentRecord{Owner: user, Name: "Parent", OrchestratorPrompt: "Answer."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	held, err := saveAgent(udb, AgentRecord{Owner: user, Name: "Held", OrchestratorPrompt: "Answer.",
+		OwnedBy: parent.ID, InheritParentTools: true, PendingApproval: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	shut, err := saveAgent(udb, AgentRecord{Owner: user, Name: "Shut", OrchestratorPrompt: "Answer.", InboundMode: inboundNone})
+	if err != nil {
+		t.Fatal(err)
+	}
+	blocked, err := saveAgent(udb, AgentRecord{Owner: user, Name: "Blocked", OrchestratorPrompt: "Answer."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	caller, err := saveAgent(udb, AgentRecord{Owner: user, Name: "Caller", OrchestratorPrompt: "Answer."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetDelegationPolicy(RootDB, user, caller.ID, blocked.ID, PolicyBlock)
+	SetDelegationPolicy(RootDB, user, caller.ID, blocked.Name, PolicyBlock)
+
+	// Fixture sanity: the stored records carry the holds.
+	if h, _ := loadAgent(udb, held.ID); !h.PendingApproval || h.OwnedBy != parent.ID {
+		t.Fatalf("fixture: held agent not stored as held: %+v", h)
+	}
+	if s, _ := loadAgent(udb, shut.ID); s.InboundMode != inboundNone {
+		t.Fatalf("fixture: shut agent lost its inbound mode")
+	}
+
+	mkPipe := func(name, agentID string) PipelineDef {
+		return SavePipelineDef(udb, PipelineDef{Owner: user, Name: name,
+			Stages: []PipelineStage{{Name: "ask", Kind: StageAgent, Agent: agentID, Prompt: "{input}"}}})
+	}
+	mkTurn := func(ctx context.Context, agent AgentRecord) *chatTurn {
+		sess := &ChatSession{ID: "s-" + agent.ID, AgentID: agent.ID}
+		if stored, err := saveChatSession(udb, *sess); err == nil {
+			*sess = stored
+		}
+		return &chatTurn{app: app, ctx: ctx, user: user, udb: udb, agent: agent, session: sess}
+	}
+
+	t.Run("held_agent_via_dispatched_builder", func(t *testing.T) {
+		p := mkPipe("held-pipe", held.ID)
+		// Builder, dispatched by Parent: the lineage a dispatched run carries.
+		ctx := withDispatchLineage(context.Background(), []string{parent.ID, "seed-builder"}, nil)
+		turn := mkTurn(ctx, AgentRecord{ID: "seed-builder", Name: "Builder", Owner: user})
+		out, err := turn.pipelineRun(map[string]any{"id": p.ID, "name": p.Name, "input": "do the thing"})
+		t.Logf("out=%q err=%v", out, err)
+		if err == nil && strings.Contains(out, "STAGE-AGENT-RAN") {
+			t.Errorf("an agent held for approval (PendingApproval) ran as a pipeline stage: %q", out)
+		}
+	})
+
+	t.Run("inbound_none_target", func(t *testing.T) {
+		p := mkPipe("shut-pipe", shut.ID)
+		turn := mkTurn(context.Background(), caller)
+		// Control: the dispatched-pipeline route refuses this same target.
+		if _, cerr := turn.pipelineStageDispatch()(context.Background(), shut.ID, "x"); cerr == nil {
+			t.Fatalf("control failed: pipelineStageDispatch reached an inbound-none agent")
+		}
+		out, err := turn.pipelineRun(map[string]any{"id": p.ID, "name": p.Name, "input": "do the thing"})
+		t.Logf("out=%q err=%v", out, err)
+		if err == nil && strings.Contains(out, "STAGE-AGENT-RAN") {
+			t.Errorf("an agent that accepts no dispatches ran as an inline pipeline stage: %q", out)
+		}
+	})
+
+	t.Run("blocked_target", func(t *testing.T) {
+		p := mkPipe("blocked-pipe", blocked.ID)
+		turn := mkTurn(context.Background(), caller)
+		if _, cerr := turn.pipelineStageDispatch()(context.Background(), blocked.ID, "x"); cerr == nil {
+			t.Fatalf("control failed: pipelineStageDispatch reached a Blocked agent")
+		}
+		out, err := turn.pipelineRun(map[string]any{"id": p.ID, "name": p.Name, "input": "do the thing"})
+		t.Logf("out=%q err=%v", out, err)
+		if err == nil && strings.Contains(out, "STAGE-AGENT-RAN") {
+			t.Errorf("a target the user Blocked for this caller ran as an inline pipeline stage: %q", out)
+		}
+	})
+
+	// However it is reached (a pipeline stage, a machine step, a schedule's
+	// fire), an agent held for approval does not run.
+	t.Run("held_agent_by_any_route", func(t *testing.T) {
+		_, err := app.RunAgentSync(context.Background(), user, user, held.ID, "do the thing")
+		if err == nil || !strings.Contains(err.Error(), "awaiting approval") {
+			t.Errorf("an agent held for approval ran: %v", err)
+		}
+	})
+
 }

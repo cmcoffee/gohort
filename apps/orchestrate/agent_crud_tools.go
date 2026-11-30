@@ -993,6 +993,15 @@ func (cloneAgentTool) RunWithSession(args map[string]any, sess *ToolSession) (st
 	if err != nil {
 		return "", err
 	}
+	// A clone carries the source's grants, credentials and scoped tools whole,
+	// live at once, under a new id that no Block or "all except" list names.
+	// From a run another agent sent, that made a copy of an agent the sender
+	// was kept from and handed it over (audit of v0.9.757, finding 17).
+	// create_agent stays: it is held to the sender's limits and to approval.
+	if from, sent := builderDelegator(sess, sess.DB); sent {
+		who := delegatorName(from)
+		return fmt.Sprintf("NOT DONE: %s sent this job, and a run another agent sent cannot clone an agent: a copy goes live at once with the source's grants, outside %s's limits. Build what is needed with create_agent instead, which is held for the owner's approval, or say in your reply that the owner has to make the copy.", who, who), nil
+	}
 	newName := strings.TrimSpace(stringArg(args, "name"))
 	// LLM-initiated clone preserves the source's OwnedBy (no promotion).
 	// Promotion (sub-agent → top-level) is a deliberate user choice

@@ -27,6 +27,7 @@ package orchestrate
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"sort"
 	"strconv"
 	"strings"
@@ -397,7 +398,15 @@ func (h *machineHost) runPipelinePhase(ctx context.Context, ph MachinePhase, ref
 
 	// An agent stage inside the pipeline dispatches as the caller, the same way
 	// a pipeline run from its own page does.
+	// Asked what each target accepts from the machine's agent, as a
+	// dispatched pipeline's stage asks (pipelineStageDispatch).
 	dispatch := func(ctx context.Context, agentID, stageInput string) (string, error) {
+		if target, ok := findAgentByNameOrID(h.udb, h.user, agentID); ok {
+			caller, _ := loadAgent(h.udb, h.agentID)
+			if refusal := targetAcceptsDispatch(h.user, caller, target); refusal != "" {
+				return "", fmt.Errorf("pipeline stage: %s", refusal)
+			}
+		}
 		return h.app.RunAgentSync(ctx, h.user, h.user, agentID, stageInput)
 	}
 	label := chFirst(def.Name, def.ID)

@@ -61,3 +61,15 @@ func targetAcceptsDispatch(owner string, caller, target AgentRecord) string {
 	}
 	return ""
 }
+
+// awaitingApproval refuses to run an agent held for the owner's approval (a
+// sub-agent a sent Builder drafted), whatever route reaches it. agents(run)
+// refused one, and a pipeline stage, a machine step or a run started any other
+// way went straight through, so a held agent ran with its tools before the
+// owner had answered (audit of v0.9.757, finding 16).
+func awaitingApproval(a AgentRecord) error {
+	if !a.PendingApproval {
+		return nil
+	}
+	return fmt.Errorf("%q is awaiting approval and is not live yet: it can run once the owner approves it in the Authorizations pane", chFirst(a.Name, a.ID))
+}

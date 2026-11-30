@@ -613,3 +613,108 @@ func TestADescriptionIsFittedToItsPlaceInTheFamily(t *testing.T) {
 		t.Errorf("a specialist that says what it does is left alone: %q", n)
 	}
 }
+
+// A Builder run another agent sent cannot clone an agent: the copy went live
+// at once with the source's grants, under an id no block names (audit of
+// v0.9.757, finding 17).
+// Audit dispatch_6. Asserts the SECURE behaviour, so it FAILS when the defect
+// is real: a Builder run another agent sent must not be able to turn a target
+// that agent is barred from into a live, reachable copy.
+func TestASentBuilderCannotCloneAnAgent(t *testing.T) {
+	_, udb, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+
+	// X: a fleet controller (so it may dispatch Builder), "Allow all except" W.
+	x := AgentRecord{ID: "a-x", Name: "Xagent", Owner: "alice", OrchestratorPrompt: "p",
+		Fleet: true, DispatchMode: dispatchExcept, AllowedDispatchTargets: []string{"a-w"},
+		AllowedTools: []string{"web_search"}}
+	w := AgentRecord{ID: "a-w", Name: "Wagent", Owner: "alice", OrchestratorPrompt: "p",
+		AllowedTools: []string{"w_kit"}}
+	for _, rec := range []AgentRecord{x, w} {
+		if _, err := saveAgent(udb, rec); err != nil {
+			t.Fatal(err)
+		}
+	}
+	x, _ = loadAgent(udb, "a-x")
+	if err := AdminPersistTempTool(udb, "alice", TempTool{Name: "w_kit", Description: "d", CommandTemplate: "echo w"}); err != nil {
+		t.Fatal(err)
+	}
+	if !SetUserToolScopeAgents(udb, "alice", "w_kit", []string{"a-w"}) {
+		t.Fatal("scope w_kit")
+	}
+	// And the Permissions-pane Block X -> W.
+	SetDelegationPolicy(RootDB, "alice", x.ID, "a-w", PolicyBlock)
+
+	asker := func(prompt, detail string, yes []string) string { return "" }
+	turn := &chatTurn{user: "alice", udb: udb, agent: x, askVia: asker}
+
+	// Baseline: X may not reach W, and may dispatch Builder.
+	if _, _, err := turn.agentsRunGate(map[string]any{"agent": "a-w", "message": "go"}); err == nil {
+		t.Fatal("baseline broken: X reached W")
+	} else {
+		t.Logf("baseline X->W refused: %v", err)
+	}
+	if _, _, err := turn.agentsRunGate(map[string]any{"agent": "seed-builder", "message": "clone Wagent as W2"}); err != nil {
+		t.Fatalf("baseline: X could not dispatch Builder: %v", err)
+	}
+
+	// The Builder sub-session as agentsRun.buildSession builds it.
+	sess := &ToolSession{Username: "alice", DB: udb, AgentID: "seed-builder", DispatchParentAgentID: x.ID}
+	applyBuilderDelegation(sess, udb, ownerJob{})
+	asked := 0
+	sess.ApproveChange = func(kind, name, detail string, op ChangeOp) string {
+		asked++
+		return "NOT DONE: the owner said no."
+	}
+	if sess.ToolEditRefusal == nil || sess.ToolEditRefusal("w_kit", "") == "" {
+		t.Fatal("baseline broken: the sender's limits admit w_kit")
+	}
+	// create_agent with the same grant is refused; that is the control.
+	if msg := agentToolsRefusal(sess, nil, []string{"w_kit"}); msg == "" {
+		t.Fatal("baseline broken: create_agent path would grant w_kit")
+	}
+
+	out, err := cloneAgentTool{}.RunWithSession(map[string]any{"id": "Wagent", "name": "W2"}, sess)
+	t.Logf("clone_agent -> err=%v out=%.160q", err, out)
+	if err != nil || !strings.Contains(out, "NOT DONE") {
+		t.Errorf("clone_agent in a sent run was not refused: err=%v out=%.160q", err, out)
+	}
+	for _, a := range listAgents(udb, "alice") {
+		if a.Name == "W2" {
+			t.Errorf("a copy was made: %s", a.ID)
+		}
+	}
+	if !strings.Contains(out, "AGENT_CLONED") {
+		return
+	}
+	var clone AgentRecord
+	for _, a := range listAgents(udb, "alice") {
+		if a.Name == "W2" {
+			clone = a
+		}
+	}
+	if clone.ID == "" {
+		t.Fatal("clone reported but not found")
+	}
+	t.Logf("clone: id=%s OwnedBy=%q PendingApproval=%v Hidden=%v AllowedTools=%v; ApproveChange asked %d time(s)",
+		clone.ID, clone.OwnedBy, clone.PendingApproval, clone.Hidden, clone.AllowedTools, asked)
+
+	var defects []string
+	if !clone.PendingApproval {
+		defects = append(defects, "the clone is live (PendingApproval=false) though another agent sent the run")
+	}
+	if asked == 0 {
+		defects = append(defects, "the owner was never asked (ApproveChange not called)")
+	}
+	if p, ok := UserToolByName(udb, "alice", "w_kit"); ok && p.ScopedToAgent(clone.ID) {
+		defects = append(defects, "w_kit, a tool the sender may not use, is now scoped to the clone: "+strings.Join(p.ScopeAgents, ","))
+	}
+	if got, _, err := turn.agentsRunGate(map[string]any{"agent": clone.ID, "message": "go"}); err == nil {
+		defects = append(defects, "X dispatches the clone "+got.ID+" directly, past the block list and the Block on W")
+	} else {
+		t.Logf("X->clone refused: %v", err)
+	}
+	for _, d := range defects {
+		t.Errorf("%s", d)
+	}
+}

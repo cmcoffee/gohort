@@ -1117,7 +1117,7 @@ func operatorToolDefsUnfolded(sess *ToolSession, agentID string) []AgentToolDef 
 	// (runner passes t.agent.ID). Named apart from agentID because handlers
 	// shadow agentID with the agent a call names.
 	controllerAgentID := agentID
-	return []AgentToolDef{
+	return withheldFromSentRuns(sess, []AgentToolDef{
 		delegateToolDef(sess, owner, controllerAgentID),
 		createStandingAgentToolDef(sess, owner, agentID, controllerAgentID),
 		listStandingAgentsToolDef(sess, owner),
@@ -1145,7 +1145,53 @@ func operatorToolDefsUnfolded(sess *ToolSession, agentID string) []AgentToolDef 
 		// the event-monitor tools above; defaults wake_agent to THIS agent so a
 		// Fleet/Cortex agent can self-monitor a service by leaving it blank.
 		ChatToolToAgentToolDefWithSession(bridgeDefTool(controllerAgentID), sess),
+	})
+}
+
+// sentRunWithheld are the operator tools a Builder run another agent sent may
+// not use: each sets up work that runs later as the owner (a standing agent,
+// a monitor, a timer, a bridge's watch) or gives an agent reach into the
+// owner's channels. From a sent run they ran with none of the sending agent's
+// limits and no approval, so they were the way around those limits (audit of
+// v0.9.757, findings 8 and 9). Listing, pausing, running and deleting what
+// already exists stay.
+var sentRunWithheld = map[string]string{
+	"create_standing_agent":    "set up a standing agent",
+	"create_event_monitor":     "set up a monitor",
+	"set_timer":                "set a timer",
+	"bridge":                   "set up a bridge",
+	"authorize_channel_sender": "give an agent access to a channel",
+	"request_thread_binding":   "bind a conversation thread",
+	"set_thread_wake":          "set a thread's wake",
+	"release_thread_binding":   "release a thread binding",
+}
+
+// withheldFromSentRuns makes the sentRunWithheld tools refuse on a Builder
+// run another agent sent, saying the owner has to do it, and leaves them as
+// they are on every other session. Read from the session the tools were built
+// for, and from the call's own when that one is nil.
+func withheldFromSentRuns(sess *ToolSession, tools []AgentToolDef) []AgentToolDef {
+	for i := range tools {
+		what, withheld := sentRunWithheld[tools[i].Tool.Name]
+		if !withheld {
+			continue
+		}
+		h := tools[i].Handler
+		tools[i].Handler = func(ctx context.Context, args map[string]any) (string, error) {
+			s := sess
+			if s == nil {
+				s = ToolSessionFromContext(ctx)
+			}
+			if s != nil {
+				if from, sent := builderDelegator(s, s.DB); sent {
+					who := delegatorName(from)
+					return fmt.Sprintf("NOT DONE: %s sent this job, and a run another agent sent cannot %s: that would run later as the owner, outside %s's limits. Say in your reply that the owner has to do it, from Builder themselves or on the page it lives on.", who, what, who), nil
+				}
+			}
+			return h(ctx, args)
+		}
 	}
+	return tools
 }
 
 // dropToolsByName removes the named tools from a parallel (tools, names) pair.

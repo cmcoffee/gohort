@@ -1294,6 +1294,11 @@ func (t *chatTurn) withOwnTools(sess *ToolSession, pool []AgentToolDef) []AgentT
 		if lt := sess.LookupTempTool(td.Tool.Name); lt != nil && deny[lt.Credential] {
 			continue
 		}
+		// A run another agent sent gets only the tools that agent may use
+		// (applyBuilderDelegation): a pipeline it runs is no way around that.
+		if sess.ToolEditRefusal != nil && sess.ToolEditRefusal(td.Tool.Name, "") != "" {
+			continue
+		}
 		have[td.Tool.Name] = true
 		pool = append(pool, td)
 	}

@@ -574,6 +574,19 @@ func (t *chatTurn) newToolSession() *ToolSession {
 	// is answered to be heard too.
 	sess.SpokenReply = t.spokenReply
 	sess.DeniedCredentials = credentialDenySet(t.agent, sess.Username)
+	// A run another agent sent works within that agent's limits on every
+	// session it mints, not only its first: agents(run_tool) and
+	// pipeline(run) build theirs here, and without the sender on them a
+	// tool or API the sender may not use ran anyway (audit of v0.9.757,
+	// finding 7).
+	if from := strings.TrimSpace(t.sentBy); from != "" {
+		sess.DispatchParentAgentID = from
+		db := t.ownerDB
+		if db == nil {
+			db = t.udb
+		}
+		applyBuilderDelegation(sess, db, ownerJob{})
+	}
 	sess.DirectCredentialRefusal = directCredentialRefusal(t.agent, sess)
 	sess.ToolFailureAdvice = toolFailureAdvice(t.agent, t.sse != nil, func() bool { return nonOwnerRequester(t.ctx) })
 	// Tag with the active chat session id so SaveSessionTempTool /
