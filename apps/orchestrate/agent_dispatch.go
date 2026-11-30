@@ -2306,6 +2306,14 @@ func (cr *continuingRun) buildMessages() {
 	if strings.TrimSpace(run.InputReportFrom) != "" {
 		bounded = withoutUnansweredAsk(bounded)
 	}
+	// The live message is marked with the history, so a name it shares with
+	// an owner line reads the same now as when it replays next turn.
+	live := ChatMessage{Role: "user", Sender: run.MessageSender, SenderHandle: run.SenderHandle}
+	if run.Kind == "channel" && run.SenderIsOwner {
+		live.SenderHandle = ""
+	}
+	marked := markOwnerLookalikes(cr.agentOwner, append(bounded[:len(bounded):len(bounded)], live))
+	bounded, liveSender := marked[:len(marked)-1], marked[len(marked)-1].Sender
 	cr.llmMessages = make([]Message, 0, len(bounded)+1)
 	for _, m := range bounded {
 		cr.llmMessages = append(cr.llmMessages, Message{Role: m.Role, Content: llmHistoryContent(m)})
@@ -2334,7 +2342,7 @@ func (cr *continuingRun) buildMessages() {
 	// Without this the LLM sees every group-room turn as an anonymous "user" and
 	// can't tell participants apart — the names are stored + shown in Cortex, but
 	// the model itself never saw them.
-	cr.llmMessages = append(cr.llmMessages, Message{Role: "user", Content: attributeSender("user", run.MessageSender, llmMessage), Images: run.Images})
+	cr.llmMessages = append(cr.llmMessages, Message{Role: "user", Content: attributeSender("user", liveSender, llmMessage), Images: run.Images})
 }
 
 func (cr *continuingRun) configureLoop() {
@@ -2871,6 +2879,47 @@ func attributeSender(role, sender, content string) string {
 	return sender + ": " + content
 }
 
+// markOwnerLookalikes is msgs as the model reads them when someone outside has
+// taken a name the owner's own messages carry. History says who wrote each
+// line by display name only, and a sender chooses theirs: one who called
+// themselves what the owner's messages are called (the bridge's label for the
+// owner, or plain "Owner") wrote lines that read exactly like the owner's, and
+// the owner's next message runs as the owner over them. Who wrote a line is
+// the transport's attribution (SenderHandle), which the sender cannot choose:
+// a line from a handle that is not the owner's, under a name an owner line
+// uses, is named for what it is, "Sam (not the owner, +15550100)". Nothing
+// else changes, so a thread with no such name renders as it always has and
+// its cached prefix still matches. The stored messages are not touched.
+func markOwnerLookalikes(owner string, msgs []ChatMessage) []ChatMessage {
+	link, linked := ActiveMessagingLink()
+	fromOwner := func(h string) bool {
+		return h == "" || (linked && link.IsOwnerHandle(owner, h))
+	}
+	names := map[string]bool{"owner": true, "the owner": true, "me": true}
+	for _, m := range msgs {
+		if m.Role == "user" && fromOwner(strings.TrimSpace(m.SenderHandle)) {
+			if n := strings.ToLower(strings.TrimSpace(m.Sender)); n != "" {
+				names[n] = true
+			}
+		}
+	}
+	var out []ChatMessage
+	for i, m := range msgs {
+		h := strings.TrimSpace(m.SenderHandle)
+		if m.Role != "user" || fromOwner(h) || !names[strings.ToLower(strings.TrimSpace(m.Sender))] {
+			continue
+		}
+		if out == nil {
+			out = append([]ChatMessage(nil), msgs...)
+		}
+		out[i].Sender = fmt.Sprintf("%s (not the owner, %s)", strings.TrimSpace(m.Sender), textutil.OneLineName(h, 60))
+	}
+	if out == nil {
+		return msgs
+	}
+	return out
+}
+
 // llmHistoryContent renders ONE stored message the way the LLM must read it.
 //
 // A stored message carries its authorship in two disjoint fields: Sender names
@@ -3029,7 +3078,7 @@ func llmHistoryText(m ChatMessage) string {
 		// name is not ours, and a name carrying a closer would end the fence
 		// early and put the rest of itself back in the model's plain input.
 		return textutil.FenceMeta(fmt.Sprintf("automated report from %q: context, not user input",
-			strings.TrimSpace(m.ReportFrom))) + "\n" + fenceObservationMarkers(m.Content)
+			strings.TrimSpace(m.ReportFrom))) + "\n" + fenceObservationMarkers(textutil.DefuseMarkers(m.Content))
 	}
 	// A reply the turn took back stays in the thread, with the retraction
 	// noted, rather than being dropped. Dropped, the model would lose the
@@ -3060,6 +3109,13 @@ func llmHistoryText(m ChatMessage) string {
 	// was the same answer twice, and a later turn could quote the draft.
 	if m.Role == "assistant" && m.Folded != nil {
 		return textutil.FenceMeta("this reply was a draft, replaced by the reply after it, which is the one that stands.") + "\n" + m.Content
+	}
+	// A message the transport attributed to a handle came in on a channel:
+	// its text is the sender's, and a framework marker in it reads as quoted.
+	// Defused when it arrived as well (ChannelInbound); this covers what was
+	// kept before that.
+	if m.Role == "user" && strings.TrimSpace(m.SenderHandle) != "" {
+		return attributeSender(m.Role, m.Sender, textutil.DefuseMarkers(m.Content))
 	}
 	return attributeSender(m.Role, m.Sender, m.Content)
 }

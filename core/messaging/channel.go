@@ -9,6 +9,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cmcoffee/gohort/core/textutil"
 	"github.com/cmcoffee/snugforge/nfo"
 )
 
@@ -540,6 +541,32 @@ type ChannelInbound struct {
 	StatusCallback func(string)
 }
 
+// cleaned is the inbound as the agent side may use it. The names come from
+// the transport and were chosen by whoever sent the message or named the
+// room, and they are written into the framework's own notes about the
+// message ("This message is from X, who is NOT the owner"): each is put on
+// one line without brackets, quotes or meta tags, and clipped, so one cannot
+// close a note and open a forged one. The text keeps every word, but a
+// framework marker inside it reads as quoted (textutil.DefuseMarkers): it
+// arrives in the same message as the framework's notes, and the agent side
+// matches a few of those markers in code. The transport's own transcript is
+// its own and is not changed.
+func (in ChannelInbound) cleaned() ChannelInbound {
+	in.SenderName = textutil.OneLineName(in.SenderName, 60)
+	in.ConversationName = textutil.OneLineName(in.ConversationName, 80)
+	if len(in.Roster) > 0 {
+		roster := make([]string, 0, len(in.Roster))
+		for _, n := range in.Roster {
+			if n = textutil.OneLineName(n, 60); n != "" {
+				roster = append(roster, n)
+			}
+		}
+		in.Roster = roster
+	}
+	in.Text = textutil.DefuseMarkers(in.Text)
+	return in
+}
+
 // ChannelReply is the bound agent's response for the transport to deliver
 // back out the channel.
 type ChannelReply struct {
@@ -601,7 +628,7 @@ func RunChannelAgent(ctx context.Context, in ChannelInbound) (ChannelReply, erro
 	if fn == nil {
 		return ChannelReply{}, errors.New("no channel agent runner registered")
 	}
-	return fn(ctx, in)
+	return fn(ctx, in.cleaned())
 }
 
 // ChannelGatekeeperFunc evaluates whether an inbound message should wake the
@@ -637,7 +664,7 @@ func ChannelGatekeeperAllow(ctx context.Context, in ChannelInbound) bool {
 	if fn == nil {
 		return true
 	}
-	return fn(ctx, in)
+	return fn(ctx, in.cleaned())
 }
 
 // ChannelSilentRecorderFunc mirrors an inbound that the gatekeeper BLOCKED
@@ -672,7 +699,7 @@ func RecordChannelSilent(in ChannelInbound) {
 	if fn == nil {
 		return
 	}
-	fn(in)
+	fn(in.cleaned())
 }
 
 // ChannelOverflowFunc absorbs an agent's reply that a transport COULDN'T deliver

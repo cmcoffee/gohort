@@ -28,6 +28,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/textutil"
 	"github.com/cmcoffee/gohort/tools/temptool"
 )
 
@@ -464,7 +465,7 @@ func fenceAgentsOutput(out string, err error) (string, error) {
 	if err != nil || strings.TrimSpace(out) == "" {
 		return out, err
 	}
-	return untrustedContentFence + out, nil
+	return untrustedContentFence + textutil.DefuseMarkers(out), nil
 }
 
 // agentResultFencePrefix opens the banner on what another agent, a pipeline
@@ -1688,6 +1689,7 @@ func (ar *agentsRun) buildMessages() bool {
 	// message with who sent it. An earlier request in the thread stays one the
 	// agent can come back to, where a cut at the last 24 messages lost it.
 	bounded := t.app.compactOperatorHistory(t.udb, t.user, ar.target, ar.subSessID, ar.prior.Messages)
+	bounded = markOwnerLookalikes(t.user, bounded)
 	ar.llmMessages = make([]Message, 0, len(bounded)+1)
 	for _, m := range bounded {
 		ar.llmMessages = append(ar.llmMessages, Message{Role: m.Role, Content: llmHistoryContent(m)})

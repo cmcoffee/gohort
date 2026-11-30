@@ -194,18 +194,7 @@ func replyWakeNote(ev messaging.InboundEvent, r replyRelay) wakeNote {
 // without the brackets and quotes a marker or a closed quote is made of.
 // "They" when nothing is left.
 func replySenderName(name string) string {
-	name = strings.Map(func(r rune) rune {
-		switch r {
-		case '[', ']', '<', '>', '"', '`':
-			return -1
-		}
-		return r
-	}, textutil.NeutralizeMeta(name))
-	name = strings.Join(strings.Fields(name), " ")
-	if r := []rune(name); len(r) > 60 {
-		name = strings.TrimSpace(string(r[:60]))
-	}
-	if name == "" {
+	if name = textutil.OneLineName(name, 60); name == "" {
 		return "They"
 	}
 	return name

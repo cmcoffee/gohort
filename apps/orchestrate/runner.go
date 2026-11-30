@@ -1999,7 +1999,7 @@ func (pr *planRun) prepareMessages() {
 	// so vision-capable LLMs see them. Images are ephemeral — only
 	// passed for this turn; not persisted in session history (the
 	// raw bytes would balloon the DB).
-	pr.llmMsgs = toLLMMessages(pr.msgs)
+	pr.llmMsgs = toLLMMessages(markOwnerLookalikes(t.user, pr.msgs))
 	if len(t.userImages) > 0 {
 		for i := len(pr.llmMsgs) - 1; i >= 0; i-- {
 			if pr.llmMsgs[i].Role == "user" {

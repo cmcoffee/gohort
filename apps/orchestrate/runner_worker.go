@@ -628,7 +628,7 @@ func (t *chatTurn) runSynthesis(userMsg string, steps []PlanStep, notes []inject
 		if n := len(hist); n > 0 && hist[n-1].Role == "user" {
 			hist = hist[:n-1]
 		}
-		msgs = toLLMMessages(hist)
+		msgs = toLLMMessages(markOwnerLookalikes(t.user, hist))
 	}
 
 	var body strings.Builder

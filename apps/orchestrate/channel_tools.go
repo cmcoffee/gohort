@@ -288,9 +288,12 @@ func channelChatTools(sess *ToolSession, owner, agentID string, via ...string) [
 	tools := []AgentToolDef{
 		{
 			Tool: Tool{
-				Name:        "list_chats",
-				Description: "List the conversations on the channels YOU can reach (your own, plus any inherited from the agent that dispatched you) with display name, handle, the channel each belongs to, and chat id, so you can read or message one. Scoped to those channels only (you can't see chats outside them). Read-only.",
-				Parameters:  map[string]ToolParam{"limit": {Type: "number", Description: "Max conversations (default 20)."}},
+				Name: "list_chats",
+				// What comes back is other people's messages and the names they
+				// chose: outside content, fenced and scanned like a fetched page.
+				FetchesExternal: true,
+				Description:     "List the conversations on the channels YOU can reach (your own, plus any inherited from the agent that dispatched you) with display name, handle, the channel each belongs to, and chat id, so you can read or message one. Scoped to those channels only (you can't see chats outside them). Read-only.",
+				Parameters:      map[string]ToolParam{"limit": {Type: "number", Description: "Max conversations (default 20)."}},
 			},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
 				limit := oArgInt(args, "limit")
@@ -330,8 +333,11 @@ func channelChatTools(sess *ToolSession, owner, agentID string, via ...string) [
 		},
 		{
 			Tool: Tool{
-				Name:        "read_chat",
-				Description: "Read recent messages from one conversation, plus its participants and their handles (phone/email), so in a group you can reach a specific person by number. Use a chat_id from list_chats. Read-only.",
+				Name: "read_chat",
+				// What comes back is other people's messages and the names they
+				// chose: outside content, fenced and scanned like a fetched page.
+				FetchesExternal: true,
+				Description:     "Read recent messages from one conversation, plus its participants and their handles (phone/email), so in a group you can reach a specific person by number. Use a chat_id from list_chats. Read-only.",
 				Parameters: map[string]ToolParam{
 					"chat_id": {Type: "string", Description: "The conversation's chat id (from list_chats)."},
 					"limit":   {Type: "number", Description: "How many recent messages (default 20)."},
@@ -548,6 +554,9 @@ func channelChatTools(sess *ToolSession, owner, agentID string, via ...string) [
 		tools = append(tools, AgentToolDef{
 			Tool: Tool{
 				Name: "search_chat",
+				// What comes back is other people's messages and the names they
+				// chose: outside content, fenced and scanned like a fetched page.
+				FetchesExternal: true,
 				Description: "Search past messages on your channels for a word or phrase: the way to answer \"what was the last thing said about X?\" from a conversation you aren't currently reading. " +
 					"Searches the FULL stored history (read_chat only shows the recent tail), newest matches first. Case-insensitive. Read-only.",
 				Parameters: map[string]ToolParam{
