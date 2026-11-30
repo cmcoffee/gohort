@@ -3,12 +3,17 @@ package customapps
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appadmin"
+	"github.com/cmcoffee/gohort/core/appassets"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -141,4 +146,66 @@ func hashOf(t *testing.T, owner string) string {
 	t.Helper()
 	sum := sha256.Sum256([]byte(owner))
 	return hex.EncodeToString(sum[:6])
+}
+
+// Moving an app to another owner carries the files its records keep: the
+// move's delete of the old app used to take the whole folder of them, so the
+// moved records listed files that were gone, other people's included (audit
+// of v0.9.757, finding 11).
+func TestAMovedAppKeepsTheFilesItsRecordsKeep(t *testing.T) {
+	T, spec := songsWithTakes(t)
+	if _, err := keepTake(t, T, spec, "s1", "take.mp3", "Slower take"); err != nil {
+		t.Fatal(err)
+	}
+	// A reader of the shared app ("v") keeps a file on a record of their own.
+	if w := appAs(t, T, spec, "v", httptest.NewRequest("POST", "/apps/songs/records",
+		strings.NewReader(`{"id":"v1","title":"Reader song","lyrics":"la"}`))); w.Code != http.StatusOK {
+		t.Fatalf("reader seed: %d %s", w.Code, w.Body.String())
+	}
+	src := filepath.Join(t.TempDir(), "reader.mp3")
+	os.WriteFile(src, []byte("ID3\x04\x00\x00\x00\x00\x00\x00"+strings.Repeat("b", 200)), 0o644)
+	if _, err := appassets.KeepRecordFile("u", "songs", "v", "v1", src, "Reader take"); err != nil {
+		t.Fatal(err)
+	}
+	count := func() (n int) {
+		filepath.WalkDir(appassets.RecordFilesDir(), func(p string, d fs.DirEntry, err error) error {
+			if err == nil && !d.IsDir() {
+				n++
+			}
+			return nil
+		})
+		return
+	}
+	if got := count(); got != 2 {
+		t.Fatalf("before the move: %d kept files on disk, want 2", got)
+	}
+
+	h := &appsUserData{app: T}
+	if err := h.Reassign("u", "alice"); err != nil {
+		t.Fatal(err)
+	}
+	moved, ok := loadSpec("alice", "songs")
+	if !ok {
+		t.Fatal("the app did not arrive")
+	}
+	var rec map[string]any
+	if !T.recordBase(moved, "alice").Get(recTable("songs"), "s1", &rec) {
+		t.Fatal("the record did not travel")
+	}
+	takes := recordFiles(rec, "takes")
+	t.Logf("moved record still lists %d take(s): %+v", len(takes), takes)
+	if len(takes) != 1 {
+		t.Fatalf("moved record lists %d takes", len(takes))
+	}
+	if got := count(); got != 2 {
+		t.Errorf("after the move %d kept files remain on disk anywhere under the base, want 2", got)
+	}
+	w := as(t, T, "alice", httptest.NewRequest("GET", "/apps/songs/file?id=s1&name=take.mp3", nil))
+	if w.Code != http.StatusOK {
+		t.Errorf("the new owner's request for the take the record lists: %d", w.Code)
+	}
+	p, _, _ := appassets.RecordFilePath("alice", "songs", "v", "v1", "reader.mp3")
+	if _, err := os.Stat(p); err != nil {
+		t.Errorf("the reader's kept file is gone after the move: %v", err)
+	}
 }

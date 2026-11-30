@@ -13,6 +13,7 @@ package appassets
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -261,6 +262,67 @@ func DeleteRecordFiles(owner, slug, user, record string) error {
 		return err
 	}
 	return os.RemoveAll(dir)
+}
+
+// MoveAppRecordFiles moves every file every record of an app keeps to the
+// app's new owner and slug, for an app moving to another owner: without it the
+// move's delete of the old app took the files its records still list, other
+// people's included (audit of v0.9.757, finding 11). The old owner's own
+// records go to the new owner with the app, so their folder is renamed to the
+// new owner's; a record folder the new owner already has under that name is
+// left where it was, and said so in the error. Nothing to move is no error.
+func MoveAppRecordFiles(fromOwner, fromSlug, toOwner, toSlug string) error {
+	if RecordFilesDir() == "" {
+		return nil // records keep no files on this deployment
+	}
+	src, err := appRecordFilesDir(fromOwner, fromSlug)
+	if err != nil {
+		return err
+	}
+	dst, err := appRecordFilesDir(toOwner, toSlug)
+	if err != nil {
+		return err
+	}
+	if _, err := os.Stat(src); errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	if _, err := os.Lstat(dst); err == nil {
+		return fmt.Errorf("%s already holds kept files, so %s was not moved onto it", dst, src)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+		return err
+	}
+	if err := os.Rename(src, dst); err != nil {
+		return fmt.Errorf("could not move the kept files from %s to %s: %w", src, dst, err)
+	}
+	oldOwn, newOwn := filepath.Join(dst, hashPart(fromOwner)), filepath.Join(dst, hashPart(toOwner))
+	if _, err := os.Stat(oldOwn); err != nil {
+		return nil
+	}
+	if _, err := os.Stat(newOwn); errors.Is(err, os.ErrNotExist) {
+		return os.Rename(oldOwn, newOwn)
+	}
+	// The new owner kept files in this app too, as someone it was shared
+	// with: merge record by record.
+	entries, err := os.ReadDir(oldOwn)
+	if err != nil {
+		return err
+	}
+	var kept []string
+	for _, e := range entries {
+		to := filepath.Join(newOwn, e.Name())
+		if _, err := os.Lstat(to); err == nil {
+			kept = append(kept, e.Name())
+			continue
+		}
+		if err := os.Rename(filepath.Join(oldOwn, e.Name()), to); err != nil {
+			return err
+		}
+	}
+	if len(kept) > 0 {
+		return fmt.Errorf("%d record folder(s) of %s's were left in %s: the new owner already had folders by those names", len(kept), fromOwner, oldOwn)
+	}
+	return os.Remove(oldOwn)
 }
 
 // DeleteAppRecordFiles removes every file every record of an app keeps, for

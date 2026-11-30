@@ -16,6 +16,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appadmin"
+	"github.com/cmcoffee/gohort/core/appassets"
 )
 
 type appsUserData struct{ app *CustomApps }
@@ -135,6 +136,13 @@ func (T *CustomApps) moveApp(spec AppSpec, to string) error {
 	moved.Owner, moved.Slug = to, newSlug
 	if spec.PrivateDB && spec.DataOwner == "" {
 		moved.DataOwner = from // the file stays where the data is
+	}
+
+	// The files its records keep go first, before anything else changes: the
+	// delete below takes the old app's folder of them, and a move that cannot
+	// carry them must stop while the app is still whole where it was.
+	if err := appassets.MoveAppRecordFiles(from, slug, to, newSlug); err != nil {
+		return err
 	}
 
 	// What the app keeps under its owner: their records, every shared
