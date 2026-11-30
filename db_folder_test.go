@@ -274,3 +274,57 @@ func TestRemovingAnAppFileTakesItsOldLink(t *testing.T) {
 		t.Error("the old layout's file stayed")
 	}
 }
+
+// A database someone keeps elsewhere behind a link at the old path is carried
+// into the new layout, not passed over: the move used to treat any link there
+// as one it had made, open db/gohort.db, and so start an empty database with
+// no accounts in place of the real one (audit of v0.9.757, finding 10). The
+// real file stays where it is, the new path links to it, and the old path's
+// link now points into db/ as a move leaves it. A second start changes nothing.
+func TestALinkedDatabaseIsCarriedNotReplaced(t *testing.T) {
+	dir, other := t.TempDir(), t.TempDir() // other stands in for another disk
+	real := filepath.Join(other, "gohort.db")
+	writeFile(t, real, "the real database")
+	old := filepath.Join(dir, "gohort.db")
+	if err := os.Symlink(real, old); err != nil {
+		t.Skip("no links here")
+	}
+	var notes []string
+	l, err := relocationIn(dir, &notes).run()
+	if err != nil {
+		t.Fatalf("start refused: %v", err)
+	}
+	if got := readFile(t, l.mainFile()); got != "the real database" {
+		t.Fatalf("the database opened is not the linked one: %q", got)
+	}
+	if got := readFile(t, old); got != "the real database" {
+		t.Errorf("an older binary reading the old path no longer reaches the database: %q", got)
+	}
+	if got := readFile(t, real); got != "the real database" || isLink(real) {
+		t.Error("the real file was moved or changed")
+	}
+	if !strings.Contains(strings.Join(notes, "\n"), real) {
+		t.Errorf("nothing said the link was carried: %q", notes)
+	}
+	notes = nil
+	if l2, err := relocationIn(dir, &notes).run(); err != nil || readFile(t, l2.mainFile()) != "the real database" || len(notes) != 0 {
+		t.Errorf("a second start did not leave it as it was: %v, notes %q", err, notes)
+	}
+}
+
+// A link at the old path that leads nowhere stops the start, naming it,
+// rather than opening an empty database in place of the one that is missing.
+func TestALinkToAMissingDatabaseRefusesToStart(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.Symlink(filepath.Join(t.TempDir(), "gone.db"), filepath.Join(dir, "gohort.db")); err != nil {
+		t.Skip("no links here")
+	}
+	var notes []string
+	_, err := relocationIn(dir, &notes).run()
+	if err == nil || !strings.Contains(err.Error(), "gone.db") {
+		t.Fatalf("a link to a missing database did not stop the start: %v", err)
+	}
+	if _, err := os.Lstat(filepath.Join(dir, "db", "gohort.db")); err == nil {
+		t.Error("an empty database was made in its place")
+	}
+}
