@@ -1619,3 +1619,50 @@ func TestAPollWaitsForTheModelInsteadOfStopping(t *testing.T) {
 		t.Errorf("a check broken for another reason was not paused at the threshold: %+v", cur)
 	}
 }
+
+// A webhook monitor's token is kept in its own encrypted entry, not in the
+// record: a copy of the database file held every token in clear, and an
+// encrypted record would lose the whole monitor to a padlock reset. Read back,
+// the monitor carries its token; saved with none, it has none; deleted, the
+// token goes too. A record from before carries its own, moved on first read.
+func TestAWebhookTokenIsKeptApartAndEncrypted(t *testing.T) {
+	ws := newWritesStore()
+	db := &DBase{Store: ws}
+	m := EventMonitor{Owner: "alice", Name: "hook", Kind: "webhook", Token: "tok-123"}
+	SaveEventMonitor(db, m)
+	var raw EventMonitor
+	if !db.Get(eventMonitorsTable, eventKey("alice", "hook"), &raw) || raw.Token != "" {
+		t.Fatalf("the record still holds the token: %q", raw.Token)
+	}
+	if ws.crypt[eventTokensTable] != 1 {
+		t.Errorf("the token was not written encrypted: %d", ws.crypt[eventTokensTable])
+	}
+	if got, ok := GetEventMonitor(db, "alice", "hook"); !ok || got.Token != "tok-123" {
+		t.Errorf("read back without its token: %+v", got)
+	}
+	if got := ListEventMonitors(db, "alice"); len(got) != 1 || got[0].Token != "tok-123" {
+		t.Errorf("listed without its token: %+v", got)
+	}
+	m.Token = ""
+	SaveEventMonitor(db, m)
+	if got, _ := GetEventMonitor(db, "alice", "hook"); got.Token != "" {
+		t.Error("a monitor saved with no token still has one")
+	}
+
+	db.Set(eventMonitorsTable, eventKey("bob", "old"), EventMonitor{Owner: "bob", Name: "old", Kind: "webhook", Token: "old-tok"})
+	if got, ok := GetEventMonitor(db, "bob", "old"); !ok || got.Token != "old-tok" {
+		t.Fatalf("an old record lost its token: %+v", got)
+	}
+	db.Get(eventMonitorsTable, eventKey("bob", "old"), &raw)
+	if raw.Token != "" {
+		t.Error("an old record's token was not moved out on first read")
+	}
+	if got, _ := GetEventMonitor(db, "bob", "old"); got.Token != "old-tok" {
+		t.Error("moved, the token was lost")
+	}
+	DeleteEventMonitor(db, "bob", "old")
+	var tok string
+	if db.Get(eventTokensTable, eventKey("bob", "old"), &tok) {
+		t.Error("a deleted monitor's token was left behind")
+	}
+}

@@ -84,3 +84,28 @@ func TestResolveFillsASpeechConfigWhoseFieldsWereHidden(t *testing.T) {
 		t.Errorf("resolved = %+v, want the peer's endpoint, a credential, its model and the voice kept", got)
 	}
 }
+
+// A peer's credential is not kept on disk in the search, embeddings,
+// transcription or speech config: every read lays the peer's current one over
+// the stored config, so the copy was a plain-text duplicate of a secret the
+// peer's own record keeps encrypted. Any other provider's key is kept.
+func TestAPeersCredentialIsNotStoredInAProviderConfig(t *testing.T) {
+	p := speechPeer(t, PeerCapSpeech)
+	if PeerCredential(p) == "" {
+		t.Fatal("the test peer has no credential, so this proves nothing")
+	}
+	if got := storedKeyFor(PeerProviderValue("gpu-box"), PeerCredential(p)); got != "" {
+		t.Errorf("a peer's credential would be stored: %q", got)
+	}
+	if got := storedKeyFor("voice", "connector-key"); got != "connector-key" {
+		t.Errorf("a connector's key was dropped: %q", got)
+	}
+	got, err := ResolveSpeechProvider(media.SpeechConfig{Enabled: true, Voice: "am_adam"}, PeerProviderValue("gpu-box"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	media.SetSpeechConfig(media.SpeechConfig{Enabled: true, Provider: got.Provider, Endpoint: got.Endpoint, Voice: got.Voice})
+	if media.GetSpeechConfig().APIKey == "" {
+		t.Error("read back without its key, the peer's credential was not laid over it")
+	}
+}

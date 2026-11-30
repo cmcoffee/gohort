@@ -18,6 +18,7 @@ package bridges
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/subtle"
 	"encoding/hex"
 	"net/http"
@@ -531,7 +532,7 @@ func firstNonEmpty(vals ...string) string {
 type BridgeKey struct {
 	ID       string `json:"id"`
 	Name     string `json:"name"`    // friendly label, e.g. "Craig's MacBook"
-	Key      string `json:"key"`     // the secret; shown once on creation
+	Key      string `json:"key"`     // the secret as stored: its SHA-256 (bridgeKeyHash); the secret itself is shown once on creation
 	Owner    string `json:"owner"`   // gohort user this bridge belongs to
 	Service  string `json:"service"` // "imessage", "telegram", ... (the bridge's service id)
 	Enabled  bool   `json:"enabled"` // per-bridge switch; create sets true. Disabled = inbound recorded, not routed/delivered
@@ -547,8 +548,39 @@ func newToken() string {
 
 func now() string { return time.Now().UTC().Format(time.RFC3339) }
 
-// saveBridgeKey upserts a key.
-func (T *Bridges) saveBridgeKey(k BridgeKey) { T.DB.Set(bridgeKeysTable, k.ID, k) }
+// saveBridgeKey upserts a key, its secret stored as its hash. The secret is
+// shown once, when it is made, and never again, so nothing needs it whole: a
+// copy of the database file held every bridge key in clear, each enough to
+// post as that bridge and read its outbox. A key stored before this is hashed
+// the next time it is saved, which its first use does (validateBridgeKey).
+func (T *Bridges) saveBridgeKey(k BridgeKey) {
+	if k.Key != "" && !strings.HasPrefix(k.Key, bridgeKeyHashPrefix) {
+		k.Key = bridgeKeyHash(k.Key)
+	}
+	T.DB.Set(bridgeKeysTable, k.ID, k)
+}
+
+// bridgeKeyHashPrefix marks a stored key as its hash, as account tokens are.
+const bridgeKeyHashPrefix = "sha256:"
+
+// bridgeKeyHash is a secret as a bridge key stores it.
+func bridgeKeyHash(secret string) string {
+	sum := sha256.Sum256([]byte(secret))
+	return bridgeKeyHashPrefix + hex.EncodeToString(sum[:])
+}
+
+// bridgeKeyMatches reports, in constant time, whether stored is secret: its
+// hash, or the secret itself for a key stored before keys were hashed.
+func bridgeKeyMatches(stored, secret string) bool {
+	if stored == "" || secret == "" || strings.HasPrefix(secret, bridgeKeyHashPrefix) {
+		return false
+	}
+	want := secret
+	if strings.HasPrefix(stored, bridgeKeyHashPrefix) {
+		want = bridgeKeyHash(secret)
+	}
+	return subtle.ConstantTimeCompare([]byte(stored), []byte(want)) == 1
+}
 
 // listBridgeKeys returns the owner's bridge keys (newest first).
 func (T *Bridges) listBridgeKeys(owner string) []BridgeKey {
@@ -593,7 +625,7 @@ func (T *Bridges) bridgeKeyOwner(secret string) (string, bool) {
 		// key minted for a Telegram poller or pasted into a webhook sender is
 		// a credential for that one connector, and must not open the desktop
 		// tool bridge, the LLM API or the model proxy as its owner.
-		if subtle.ConstantTimeCompare([]byte(k.Key), []byte(secret)) == 1 && desktopBridgeService(k.Service) {
+		if bridgeKeyMatches(k.Key, secret) && desktopBridgeService(k.Service) {
 			owner, found = k.Owner, true
 		}
 	}
@@ -673,13 +705,13 @@ func (T *Bridges) validateBridgeKey(secret string) (BridgeKey, bool) {
 		if !T.DB.Get(bridgeKeysTable, id, &k) {
 			continue
 		}
-		if subtle.ConstantTimeCompare([]byte(k.Key), []byte(secret)) == 1 {
+		if bridgeKeyMatches(k.Key, secret) {
 			match, found = k, true
 		}
 	}
 	if found {
 		match.LastSeen = now()
-		T.DB.Set(bridgeKeysTable, match.ID, match)
+		T.saveBridgeKey(match) // hashes a key stored before keys were
 		return match, true
 	}
 	// Accept the core desktop key — the gohort-desktop daemon's auto-negotiated
@@ -746,7 +778,7 @@ func (T *Bridges) desktopServiceBridge(user string) BridgeKey {
 		}
 	}
 	k.LastSeen = now()
-	T.DB.Set(bridgeKeysTable, k.ID, k)
+	T.saveBridgeKey(k)
 	return k
 }
 

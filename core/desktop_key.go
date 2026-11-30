@@ -22,6 +22,12 @@ import (
 )
 
 // desktopKeyTable is the RootDB table of desktop bridge keys, keyed by ID.
+// Written encrypted: the key is a bearer secret, handed back to the desktop app
+// whenever it asks (MintDesktopKey), so it is kept whole rather than hashed, and
+// a plain record put it in clear in any copy of the database file. A padlock
+// reset drops the records; the desktop app gets a new key at its next sign-in.
+// A record written plainly before this is rewritten encrypted when it is next
+// read for its owner or matched.
 const desktopKeyTable = "desktop_keys"
 
 // DesktopKey is a per-user bridge credential. One active key per user
@@ -51,6 +57,7 @@ func MintDesktopKey(user string) (string, bool) {
 	}
 	if dk, ok := desktopKeyForUser(user); ok {
 		Debug("[desktop_key] returning EXISTING key for user=%q key=%s", user, maskKey(dk.Key))
+		RootDB.CryptSet(desktopKeyTable, dk.ID, dk)
 		return dk.Key, true
 	}
 	dk := DesktopKey{
@@ -59,7 +66,7 @@ func MintDesktopKey(user string) (string, bool) {
 		Owner:   user,
 		Created: time.Now().Format(time.RFC3339),
 	}
-	RootDB.Set(desktopKeyTable, dk.ID, dk)
+	RootDB.CryptSet(desktopKeyTable, dk.ID, dk)
 	Debug("[desktop_key] minted NEW key for user=%q key=%s len=%d", user, maskKey(dk.Key), len(dk.Key))
 	return dk.Key, true
 }
@@ -122,7 +129,7 @@ func LookupDesktopKey(secret string) (string, bool) {
 	}
 	if matchID != "" {
 		match.LastSeen = time.Now().Format(time.RFC3339)
-		RootDB.Set(desktopKeyTable, matchID, match)
+		RootDB.CryptSet(desktopKeyTable, matchID, match)
 		return match.Owner, true
 	}
 	// No match — log the received key + how many keys ARE stored, so a 401

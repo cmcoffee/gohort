@@ -1826,6 +1826,11 @@ func (s *SecureAPI) Delete(name string) error {
 	s.mu.Lock()
 	s.db.Unset(secureAPITable, name)
 	s.db.Unset(secureAPITable, secureCredSecretKey(name))
+	// What people and the grant put on it goes with it, as DeleteUser's does:
+	// left behind, a credential made again under the name, pointing somewhere
+	// else, sent a person's old access token as its bearer, posted their
+	// refresh token and the old password to its own token URL.
+	s.forgetPerPersonSecrets(name)
 	for _, k := range s.db.Keys(secureAPIAuditTable) {
 		if strings.HasPrefix(k, name+":") {
 			s.db.Unset(secureAPIAuditTable, k)
@@ -1954,6 +1959,10 @@ func (s *SecureAPI) forgetPerPersonSecrets(key string) {
 		}
 	}
 	s.db.Unset(secureAPITable, oauthTokenKey(key))
+	// The password grant's password is the credential's, not a person's, but
+	// it goes where the token URL says just the same, so it does not outlive
+	// a move either. An administrator saving the credential gives it again.
+	s.db.Unset(secureAPITable, securePasswordKey(key))
 }
 
 // credDestinationPrint is every place c sends its secret, in one string: the

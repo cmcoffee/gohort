@@ -83,7 +83,9 @@ func (a *AdminApp) handleEmbeddingsSave(c *jsonapi.Call, form withSettings[Embed
 	}
 	req = resolved
 	if a.db != nil {
-		a.db.Set(EmbeddingTable, "current", req)
+		stored := req
+		stored.APIKey = storedKeyFor(req.Provider, req.APIKey)
+		a.db.Set(EmbeddingTable, "current", stored)
 	}
 	prev := GetEmbeddingConfig()
 	SetEmbeddingConfig(req)
@@ -186,7 +188,9 @@ func (a *AdminApp) handleTranscribeSave(c *jsonapi.Call, form withSettings[Trans
 	}
 	req = resolved
 	if a.db != nil {
-		a.db.Set(TranscribeTable, "current", req)
+		stored := req
+		stored.APIKey = storedKeyFor(req.Provider, req.APIKey)
+		a.db.Set(TranscribeTable, "current", stored)
 	}
 	SetTranscribeConfig(req)
 	acceptChanges(req.Provider)
@@ -238,7 +242,9 @@ func (a *AdminApp) handleSpeechSave(c *jsonapi.Call, form withSettings[media.Spe
 	}
 	req = resolved
 	if a.db != nil {
-		a.db.Set(media.SpeechTable, "current", req)
+		stored := req
+		stored.APIKey = storedKeyFor(req.Provider, req.APIKey)
+		a.db.Set(media.SpeechTable, "current", stored)
 	}
 	media.SetSpeechConfig(req)
 	acceptChanges(req.Provider)
@@ -532,6 +538,21 @@ func (a *AdminApp) storedTranscribeConfig() TranscribeConfig {
 		a.db.Get(TranscribeTable, "current", &cfg)
 	}
 	return cfg
+}
+
+// storedKeyFor is the key a search, embeddings, transcription or speech config
+// keeps on disk: none when provider names a peer. Resolving the peer filled
+// the config with its credential, the live access token or its key, and the
+// config is written with a plain Set, so a copy of the database file held it
+// in clear where the peer's own record is encrypted. Every read lays the
+// peer's current credential over the stored config (resolveSearchPeer,
+// GetEmbeddingConfig and their kin), so the copy was never used; the live
+// config, in memory, keeps it.
+func storedKeyFor(provider, key string) string {
+	if _, peer := PeerFromProvider(strings.TrimSpace(provider)); peer {
+		return ""
+	}
+	return key
 }
 
 // resolveEmbedding is ResolveEmbeddingProvider with a service checked first,

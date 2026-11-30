@@ -121,3 +121,37 @@ func TestValidateBridgeKeyMatchesAndStampsLastSeen(t *testing.T) {
 		}
 	}
 }
+
+// A bridge key is stored as its hash, as personal API keys are: the secret is
+// shown once and never needed whole again. One stored whole before keys were
+// hashed still works, and is hashed by its first use. The stored hash itself
+// is not a key.
+func TestBridgeKeysAreStoredAsTheirHash(t *testing.T) {
+	T := keyFixture(t)
+	var stored BridgeKey
+	if !T.DB.Get(bridgeKeysTable, "k1", &stored) || stored.Key == "secret-dale" || !strings.HasPrefix(stored.Key, bridgeKeyHashPrefix) {
+		t.Fatalf("a saved key is kept as %q", stored.Key)
+	}
+	if _, ok := T.bridgeKeyOwner(stored.Key); ok {
+		t.Error("the stored hash was accepted as the key")
+	}
+	if _, ok := T.validateBridgeKey(stored.Key); ok {
+		t.Error("the stored hash was accepted as the key")
+	}
+
+	// Written whole, as before.
+	T.DB.Set(bridgeKeysTable, "old", BridgeKey{ID: "old", Key: "secret-old", Owner: "erin", Service: "imessage", Enabled: true})
+	if owner, ok := T.bridgeKeyOwner("secret-old"); !ok || owner != "erin" {
+		t.Fatalf("a key stored whole stopped working: %q %v", owner, ok)
+	}
+	if _, ok := T.validateBridgeKey("secret-old"); !ok {
+		t.Fatal("a key stored whole was not validated")
+	}
+	T.DB.Get(bridgeKeysTable, "old", &stored)
+	if stored.Key != bridgeKeyHash("secret-old") {
+		t.Errorf("its first use did not hash it: %q", stored.Key)
+	}
+	if _, ok := T.validateBridgeKey("secret-old"); !ok {
+		t.Error("hashed, it stopped working")
+	}
+}

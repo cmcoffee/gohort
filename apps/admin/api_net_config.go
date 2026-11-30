@@ -187,7 +187,7 @@ func (a *AdminApp) handleWebSearchSave(c *jsonapi.Call, form withSettings[webSea
 	}
 	if a.db != nil {
 		a.db.Set(SearchTable, "provider", req.Provider)
-		a.db.Set(SearchTable, "api_key", req.APIKey)
+		a.db.Set(SearchTable, "api_key", storedKeyFor(req.Source, req.APIKey))
 		a.db.Set(SearchTable, "endpoint", req.Endpoint)
 		a.db.Set(SearchTable, "source", req.Source)
 	}

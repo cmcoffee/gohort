@@ -32,7 +32,7 @@ func TestTheDatabaseBrowserShowsNoSecret(t *testing.T) {
 		{"mcp_servers", "search__oauth_client_secret", "mcp-CLIENT-0006"},
 		{"mail_config", "password", "smtp-PASS-0007"},
 		{"auth_sso", "client_secret", "sso-SECRET-0008"},
-		{"auth_sso", "certificate", "-----BEGIN PRIVATE KEY----- 0009"},
+		{"auth_sso", "certificate", "sso-CERT-AND-KEY-0009"},
 		{"ghost_config", "api_key", "ghost-KEY-0010"},
 	}
 	for _, s := range secrets {

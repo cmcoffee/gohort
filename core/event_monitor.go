@@ -405,7 +405,7 @@ func FindDuplicateMonitors(db Database, m EventMonitor) []string {
 	var dups []string
 	for _, k := range db.Keys(eventMonitorsTable) {
 		var e EventMonitor
-		if !db.Get(eventMonitorsTable, k, &e) {
+		if !getEventMonitorRecord(db, k, &e) {
 			continue
 		}
 		if e.Owner != m.Owner || e.Name == m.Name {
@@ -431,7 +431,37 @@ func NewEventToken() string {
 	return hex.EncodeToString(b)
 }
 
-// SaveEventMonitor upserts a monitor definition.
+// eventTokensTable keeps each webhook monitor's token, encrypted, apart from
+// its record. The token is the only thing guarding the public event endpoint,
+// and in the record, written plainly, a copy of the database file held every
+// one in clear. Apart, a padlock reset drops only the token (the monitor stays,
+// its webhook needing a new one) where an encrypted record would take the
+// whole monitor with it.
+const eventTokensTable = "event_monitor_tokens"
+
+// getEventMonitorRecord reads the monitor stored at key with its token. A
+// record from before the tokens were kept apart still carries its own: it is
+// moved to its encrypted entry here, the first time it is read.
+func getEventMonitorRecord(db Database, key string, m *EventMonitor) bool {
+	if !db.Get(eventMonitorsTable, key, m) {
+		return false
+	}
+	if m.Token != "" {
+		rec := *m
+		rec.Token = ""
+		db.CryptSet(eventTokensTable, key, m.Token)
+		db.Set(eventMonitorsTable, key, rec)
+		return true
+	}
+	var tok string
+	if db.Get(eventTokensTable, key, &tok) {
+		m.Token = tok
+	}
+	return true
+}
+
+// SaveEventMonitor upserts a monitor definition. Its token goes to its own
+// encrypted entry (eventTokensTable), and a monitor saved with none has none.
 func SaveEventMonitor(db Database, m EventMonitor) {
 	if db == nil || m.Owner == "" || m.Name == "" {
 		return
@@ -439,7 +469,15 @@ func SaveEventMonitor(db Database, m EventMonitor) {
 	if f := ScheduleAgentFor; f != nil && m.WakeAgent != "" {
 		m.WakeAgent, m.WakeBrief = f(m.Owner, m.WakeAgent, m.WakeBrief)
 	}
-	db.Set(eventMonitorsTable, eventKey(m.Owner, m.Name), m)
+	key := eventKey(m.Owner, m.Name)
+	tok := m.Token
+	m.Token = ""
+	db.Set(eventMonitorsTable, key, m)
+	if tok != "" {
+		db.CryptSet(eventTokensTable, key, tok)
+	} else {
+		db.Unset(eventTokensTable, key)
+	}
 }
 
 // GetEventMonitor fetches one definition, owner-scoped.
@@ -448,7 +486,7 @@ func GetEventMonitor(db Database, owner, name string) (EventMonitor, bool) {
 		return EventMonitor{}, false
 	}
 	var m EventMonitor
-	if !db.Get(eventMonitorsTable, eventKey(owner, name), &m) {
+	if !getEventMonitorRecord(db, eventKey(owner, name), &m) {
 		return EventMonitor{}, false
 	}
 	return m, true
@@ -466,7 +504,7 @@ func ListEventMonitors(db Database, owner string) []EventMonitor {
 			continue
 		}
 		var m EventMonitor
-		if db.Get(eventMonitorsTable, k, &m) {
+		if getEventMonitorRecord(db, k, &m) {
 			out = append(out, m)
 		}
 	}
@@ -483,7 +521,7 @@ func ListAllEventMonitors(db Database) []EventMonitor {
 	var out []EventMonitor
 	for _, k := range db.Keys(eventMonitorsTable) {
 		var m EventMonitor
-		if db.Get(eventMonitorsTable, k, &m) {
+		if getEventMonitorRecord(db, k, &m) {
 			out = append(out, m)
 		}
 	}
@@ -505,7 +543,7 @@ func FindEventMonitorByToken(db Database, token string) (EventMonitor, bool) {
 	ok := false
 	for _, k := range db.Keys(eventMonitorsTable) {
 		var m EventMonitor
-		if !db.Get(eventMonitorsTable, k, &m) || m.Token == "" {
+		if !getEventMonitorRecord(db, k, &m) || m.Token == "" {
 			continue
 		}
 		if subtle.ConstantTimeCompare([]byte(m.Token), []byte(token)) == 1 {
@@ -530,6 +568,7 @@ func DeleteEventMonitor(db Database, owner, name string) {
 		UnscheduleTask(m.SchedulerID)
 	}
 	db.Unset(eventMonitorsTable, eventKey(owner, name))
+	db.Unset(eventTokensTable, eventKey(owner, name))
 	// The task's notes go with the task. They describe work that no longer
 	// exists, and a notes row nobody can reach from a record is exactly the
 	// orphan the memory audit was built to hunt. Parking is different and does
@@ -1086,7 +1125,7 @@ func RearmEventMonitorsAtBoot(db Database) int {
 	rearmed := 0
 	for _, k := range db.Keys(eventMonitorsTable) {
 		var m EventMonitor
-		if !db.Get(eventMonitorsTable, k, &m) {
+		if !getEventMonitorRecord(db, k, &m) {
 			continue
 		}
 		if m.Paused || !isScheduledKind(m.Kind) || live[m.Owner+":"+m.Name] {
@@ -1133,7 +1172,7 @@ func RearmStrandedEventMonitors(db Database) int {
 	revived := 0
 	for _, k := range db.Keys(eventMonitorsTable) {
 		var m EventMonitor
-		if !db.Get(eventMonitorsTable, k, &m) {
+		if !getEventMonitorRecord(db, k, &m) {
 			continue
 		}
 		if m.Paused || !isScheduledKind(m.Kind) || live[m.Owner+":"+m.Name] {

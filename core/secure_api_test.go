@@ -3495,3 +3495,47 @@ func TestAnAppsAgentRunMeetsTheAppsRulesFromItsContext(t *testing.T) {
 		t.Errorf("what reached the server:\n got %v\nwant %v", *seen, want)
 	}
 }
+
+// Deleting a deployment credential takes what people and its grant put on it
+// with it, as deleting a person's own does: a credential made again under the
+// name, pointing somewhere else, must not send their old token as its bearer,
+// post their refresh token or the old password to its token URL, or use
+// their pasted key. Another credential's are left alone.
+func TestADeletedCredentialLeavesNothingForTheNextOfItsName(t *testing.T) {
+	secureAPITestStore(t)
+	s := Secure()
+	for _, name := range []string{"wiki", "other"} {
+		if err := s.Save(SecureCredential{Name: name, Type: SecureCredBearer, AllowedURLPattern: "https://" + name + ".example/*"}, "machine-key"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SaveUserToken(name, "alice", CredOAuthToken{AccessToken: "OLD-ACCESS", RefreshToken: "OLD-REFRESH", Expiry: time.Now().Add(time.Hour)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SaveUserSecret(name, "bob", "BOB-KEY"); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.SavePassword(name, "OLD-PASSWORD"); err != nil {
+			t.Fatal(err)
+		}
+		s.db.CryptSet(secureAPITable, oauthTokenKey(name), "OLD-MACHINE-TOKEN")
+	}
+	left := func(name string) []string {
+		var out []string
+		for _, k := range s.db.Keys(secureAPITable) {
+			if k == name || strings.HasPrefix(k, name+"__") {
+				out = append(out, k)
+			}
+		}
+		return out
+	}
+	before := len(left("other"))
+	if err := s.Delete("wiki"); err != nil {
+		t.Fatal(err)
+	}
+	if got := left("wiki"); len(got) != 0 {
+		t.Errorf("deleting wiki left %v", got)
+	}
+	if got := left("other"); len(got) != before {
+		t.Errorf("deleting wiki took another credential's: %d of %d left", len(got), before)
+	}
+}

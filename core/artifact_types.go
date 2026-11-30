@@ -1797,7 +1797,7 @@ func (monitorArtifact) ListArtifacts(db Database) []ArtifactSel {
 	var out []ArtifactSel
 	for _, k := range db.Keys(eventMonitorsTable) {
 		var m EventMonitor
-		if !db.Get(eventMonitorsTable, k, &m) || m.OneShot {
+		if !getEventMonitorRecord(db, k, &m) || m.OneShot {
 			continue
 		}
 		out = append(out, ArtifactSel{Type: "monitor", Name: m.Name, Owner: m.Owner})
