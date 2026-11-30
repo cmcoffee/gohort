@@ -127,10 +127,10 @@ func TestEventMonitorTokenLookupIsExactAndScoped(t *testing.T) {
 	// The token is the only thing guarding /api/operator/event/<token>, which
 	// wakes an agent. Constant-time now; the behaviour must be unchanged.
 	db := &DBase{Store: kvlite.MemStore()}
-	SaveEventMonitor(db, EventMonitor{Owner: "craig", Name: "watch", Kind: EventKindWebhook, Token: "tok-abc"})
+	SaveEventMonitor(db, EventMonitor{Owner: "dale", Name: "watch", Kind: EventKindWebhook, Token: "tok-abc"})
 	SaveEventMonitor(db, EventMonitor{Owner: "dana", Name: "watch", Kind: EventKindWebhook, Token: "tok-xyz"})
 
-	if m, ok := FindEventMonitorByToken(db, "tok-abc"); !ok || m.Owner != "craig" {
+	if m, ok := FindEventMonitorByToken(db, "tok-abc"); !ok || m.Owner != "dale" {
 		t.Errorf("exact token did not resolve: %+v ok=%v", m, ok)
 	}
 	for _, bad := range []string{"", "tok-ab", "tok-abcd", "TOK-ABC", "nope"} {
@@ -178,12 +178,71 @@ func storedToken(tok AccountToken) AccountToken {
 func TestANewKeyLivesAsLongAsTheAdminSays(t *testing.T) {
 	acctFixture(t)
 	keyLifetime(t, 30)
-	if d := daysLeft(t, MintAccountTokenScoped("craig", "laptop", &TokenScope{})); d != 30 {
+	if d := daysLeft(t, MintAccountTokenScoped("dale", "laptop", &TokenScope{})); d != 30 {
 		t.Errorf("a new key has %d days, want the admin's 30", d)
 	}
 	keyLifetime(t, 0)
-	if tok := MintAccountTokenScoped("craig", "laptop", &TokenScope{}); tok.Expires != "" {
+	if tok := MintAccountTokenScoped("dale", "laptop", &TokenScope{}); tok.Expires != "" {
 		t.Errorf("with no lifetime set a key should not expire, got %q", tok.Expires)
+	}
+}
+
+// Its owner chooses a key's life, within the admin's longest: a shorter one
+// is kept, a longer one or none is cut to the longest, and none is granted
+// only while the admin allows keys that never expire.
+func TestAKeysOwnerChoosesItsLifeWithinTheAdminsLongest(t *testing.T) {
+	acctFixture(t)
+	keyLifetime(t, 90)
+	if d := daysLeft(t, MintAccountTokenExpiring("dale", "a", &TokenScope{}, 30*24*time.Hour)); d != 30 {
+		t.Errorf("a key asked for 30 days got %d", d)
+	}
+	if d := daysLeft(t, MintAccountTokenExpiring("dale", "b", &TokenScope{}, 365*24*time.Hour)); d != 90 {
+		t.Errorf("a key asked for a year got %d days, want the admin's 90", d)
+	}
+	if d := daysLeft(t, MintAccountTokenExpiring("dale", "c", &TokenScope{}, 0)); d != 90 {
+		t.Errorf("a key asked to never expire got %d days, want the admin's 90", d)
+	}
+	keyLifetime(t, 0)
+	if tok := MintAccountTokenExpiring("dale", "d", &TokenScope{}, 0); tok.Expires != "" {
+		t.Errorf("with no longest set, never should be granted, got %q", tok.Expires)
+	}
+	if d := daysLeft(t, MintAccountTokenExpiring("dale", "e", &TokenScope{}, 365*24*time.Hour)); d != 365 {
+		t.Errorf("with no longest set, a year should be kept, got %d days", d)
+	}
+}
+
+// A key's life can be brought closer, never pushed out: more time is a new key.
+func TestAKeyCanBeShortenedNotExtended(t *testing.T) {
+	acctFixture(t)
+	keyLifetime(t, 90)
+	tok := MintAccountTokenExpiring("dale", "k", &TokenScope{}, 30*24*time.Hour)
+	in := func(days int) time.Time { return time.Now().UTC().Add(time.Duration(days) * 24 * time.Hour) }
+	if err := (AccountToken{Owner: "dale", ID: tok.ID}.Shorten(in(60))); err == nil {
+		t.Error("a key due in 30 days was pushed out to 60")
+	}
+	if err := (AccountToken{Owner: "dale", ID: tok.ID}.Shorten(time.Now().Add(-time.Minute))); err == nil {
+		t.Error("a deadline in the past was taken; that is a revoke")
+	}
+	if err := (AccountToken{Owner: "someone-else", ID: tok.ID}.Shorten(in(7))); err == nil {
+		t.Error("another person shortened this key")
+	}
+	if err := (AccountToken{Owner: "dale", ID: tok.ID}.Shorten(in(7))); err != nil {
+		t.Fatalf("shortening to 7 days: %v", err)
+	}
+	if d := daysLeft(t, storedToken(tok)); d != 7 {
+		t.Errorf("the shortened key has %d days, want 7", d)
+	}
+	if _, ok := lookupAccountTokenOwner(tok.Token); !ok {
+		t.Error("the shortened key stopped working early")
+	}
+
+	keyLifetime(t, 0)
+	forever := MintAccountTokenExpiring("dale", "forever", &TokenScope{}, 0)
+	if err := (AccountToken{Owner: "dale", ID: forever.ID}.Shorten(in(365))); err != nil {
+		t.Fatalf("a key with no deadline could not be given one: %v", err)
+	}
+	if d := daysLeft(t, storedToken(forever)); d != 365 {
+		t.Errorf("the key that never expired now has %d days, want 365", d)
 	}
 }
 
@@ -194,13 +253,13 @@ func TestANewKeyLivesAsLongAsTheAdminSays(t *testing.T) {
 func TestExistingKeysAreBroughtWithinTheLifetime(t *testing.T) {
 	acctFixture(t)
 	keyLifetime(t, 0)
-	legacy := MintAccountToken("craig", "legacy")
-	long := MintAccountTokenExpiring("craig", "long", &TokenScope{}, 365*24*time.Hour)
-	short := MintAccountTokenExpiring("craig", "short", &TokenScope{}, 5*24*time.Hour)
+	legacy := MintAccountToken("dale", "legacy")
+	long := MintAccountTokenExpiring("dale", "long", &TokenScope{}, 365*24*time.Hour)
+	short := MintAccountTokenExpiring("dale", "short", &TokenScope{}, 5*24*time.Hour)
 
 	keyLifetime(t, 90)
 	for _, tok := range []AccountToken{legacy, long, short} {
-		if owner, ok := lookupAccountTokenOwner(tok.Token); !ok || owner != "craig" {
+		if owner, ok := lookupAccountTokenOwner(tok.Token); !ok || owner != "dale" {
 			t.Fatalf("%s stopped working when the lifetime was set", tok.Name)
 		}
 	}
@@ -220,10 +279,10 @@ func TestExistingKeysAreBroughtWithinTheLifetime(t *testing.T) {
 func TestTheSweepShowsTheLifetimeDeadline(t *testing.T) {
 	acctFixture(t)
 	keyLifetime(t, 0)
-	MintAccountToken("craig", "idle")
+	MintAccountToken("dale", "idle")
 	keyLifetime(t, 60)
 	SweepExpiredAccountTokens()
-	list := ListAccountTokens("craig")
+	list := ListAccountTokens("dale")
 	if len(list) != 1 || daysLeft(t, list[0]) != 60 {
 		t.Fatalf("the listed key should show 60 days: %+v", list)
 	}
@@ -231,7 +290,7 @@ func TestTheSweepShowsTheLifetimeDeadline(t *testing.T) {
 
 func TestExpiredTokenStopsAuthenticating(t *testing.T) {
 	acctFixture(t)
-	tok := MintAccountTokenExpiring("craig", "short", &TokenScope{}, time.Hour)
+	tok := MintAccountTokenExpiring("dale", "short", &TokenScope{}, time.Hour)
 	if _, ok := lookupAccountTokenOwner(tok.Token); !ok {
 		t.Fatal("fixture: the key should start valid")
 	}
@@ -266,7 +325,7 @@ func TestUsingATokenRecordsIt(t *testing.T) {
 	// Nothing wrote LastSeen before, so every key read as never-used and the
 	// question that makes expiry actionable had no answer.
 	acctFixture(t)
-	tok := MintAccountTokenScoped("craig", "laptop", &TokenScope{})
+	tok := MintAccountTokenScoped("dale", "laptop", &TokenScope{})
 
 	var before AccountToken
 	RootDB.Get(accountTokenTable, accountTokenKey(tok.Token), &before)
@@ -293,8 +352,8 @@ func TestUsingATokenRecordsIt(t *testing.T) {
 
 func TestExpirySweepIsOwnerSafe(t *testing.T) {
 	acctFixture(t)
-	live := MintAccountTokenScoped("craig", "live", &TokenScope{})
-	dead := MintAccountTokenExpiring("craig", "dead", &TokenScope{}, time.Hour)
+	live := MintAccountTokenScoped("dale", "live", &TokenScope{})
+	dead := MintAccountTokenExpiring("dale", "dead", &TokenScope{}, time.Hour)
 
 	var d AccountToken
 	RootDB.Get(accountTokenTable, accountTokenKey(dead.Token), &d)
@@ -410,8 +469,8 @@ func TestAnOlderScopedKeyKeepsTheAgentsItReachedOverMCP(t *testing.T) {
 	}
 	t.Cleanup(func() { ListExternalReachableAgentsFn = saved })
 
-	mcpKey := MintAccountTokenExpiring("craig", "desktop", &TokenScope{Features: []string{"mcp"}, Targets: []string{"agent:a1"}}, 0)
-	v1Key := MintAccountTokenExpiring("craig", "voice", &TokenScope{Features: []string{"openai"}, Targets: []string{"worker"}}, 0)
+	mcpKey := MintAccountTokenExpiring("dale", "desktop", &TokenScope{Features: []string{"mcp"}, Targets: []string{"agent:a1"}}, 0)
+	v1Key := MintAccountTokenExpiring("dale", "voice", &TokenScope{Features: []string{"openai"}, Targets: []string{"worker"}}, 0)
 	if _, ok := lookupAccountTokenOwner(mcpKey.Token); !ok {
 		t.Fatal("the older MCP key stopped working")
 	}
@@ -430,10 +489,10 @@ func TestAnOlderScopedKeyKeepsTheAgentsItReachedOverMCP(t *testing.T) {
 	if got := storedToken(both).Scope; got.AgentsBindMCP || strings.Join(got.Targets, ",") != "agent:a1" {
 		t.Errorf("a key with the Model API as well gained targets: %+v", got)
 	}
-	if !MintAccountTokenScoped("craig", "new", &TokenScope{}).Scope.AgentsBindMCP {
+	if !MintAccountTokenScoped("dale", "new", &TokenScope{}).Scope.AgentsBindMCP {
 		t.Error("a new key should be born with its list binding MCP")
 	}
-	legacy := MintAccountToken("craig", "old")
+	legacy := MintAccountToken("dale", "old")
 	lookupAccountTokenOwner(legacy.Token)
 	if storedToken(legacy).Scope != nil {
 		t.Error("a key from before scoping was given a scope")

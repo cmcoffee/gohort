@@ -1,10 +1,12 @@
 package account
 
 import (
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
@@ -73,5 +75,84 @@ func TestAKeyLentToYouTakesYourOwnUnderConnectedAccounts(t *testing.T) {
 	}
 	if l := lent("alice"); len(l) != 0 {
 		t.Errorf("the owner's own key is listed as lent to them: %+v", l)
+	}
+}
+
+// A person picks a new key's life on the create form, within the admin's
+// longest, and can later bring it closer but not push it out.
+func TestAKeysLifeIsChosenAndOnlyEverShortened(t *testing.T) {
+	prevRoot := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prevRoot; SetTunablesDB(nil) })
+	RegisterShareableFeature(ShareableFeature{Key: "mcp", Label: "MCP"})
+	SetFeatureAllowedUsers(RootDB, "mcp", []string{"alice"})
+	longest := func(days float64) {
+		tdb := &DBase{Store: kvlite.MemStore()}
+		tdb.Set(WebTable, "tune_account_key_lifetime", days)
+		SetTunablesDB(tdb)
+	}
+	T := &Account{}
+	T.DB = RootDB.(*DBase).Bucket("account")
+	daysLeft := func(tok AccountToken) int {
+		if tok.Expires == "" {
+			return -1
+		}
+		at, err := time.Parse(time.RFC3339, tok.Expires)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return int(math.Round(time.Until(at).Hours() / 24))
+	}
+	mint := func(days *int) AccountToken {
+		out, err := T.handleTokenMint(&jsonapi.Call{User: "alice"}, &tokenMintBody{Name: "k", Kind: KeyKindMCP, ExpiresDays: days})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out.(AccountToken)
+	}
+	n := func(d int) *int { return &d }
+
+	longest(90)
+	if d := daysLeft(mint(n(30))); d != 30 {
+		t.Errorf("a key made for 30 days has %d", d)
+	}
+	if d := daysLeft(mint(n(0))); d != 90 {
+		t.Errorf("never was granted past the admin's 90 days: %d", d)
+	}
+	if d := daysLeft(mint(nil)); d != 90 {
+		t.Errorf("a key made with no choice should get the longest, 90: %d", d)
+	}
+	longest(0)
+	if d := daysLeft(mint(n(0))); d != -1 {
+		t.Errorf("with no longest set, never should be granted: %d days", d)
+	}
+	if _, err := T.handleTokenMint(&jsonapi.Call{User: "alice"}, &tokenMintBody{Name: "k", Kind: KeyKindMCP, ExpiresDays: n(-1)}); err == nil {
+		t.Error("a negative lifetime was taken")
+	}
+
+	longest(90)
+	tok := mint(n(30))
+	shorten := func(who string, days int) error {
+		_, err := T.handleTokenExpiry(&jsonapi.Call{User: who, R: httptest.NewRequest("POST", "/api/tokens?action=expiry&id="+tok.ID, nil)}, struct {
+			Days int `json:"days"`
+		}{days})
+		return err
+	}
+	if shorten("alice", 60) == nil {
+		t.Error("a 30-day key was extended to 60")
+	}
+	if shorten("bob", 7) == nil {
+		t.Error("someone else shortened alice's key")
+	}
+	if shorten("alice", 0) == nil {
+		t.Error("0 days was taken; ending a key now is a revoke")
+	}
+	if err := shorten("alice", 7); err != nil {
+		t.Fatalf("shortening to 7 days: %v", err)
+	}
+	for _, k := range ListAccountTokens("alice") {
+		if k.ID == tok.ID && daysLeft(k) != 7 {
+			t.Errorf("the shortened key has %d days, want 7", daysLeft(k))
+		}
 	}
 }

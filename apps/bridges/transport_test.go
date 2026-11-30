@@ -12,14 +12,14 @@ import (
 // connector and nothing else.
 func TestOnlyTheDesktopsBridgeKeyIsAnAccountKey(t *testing.T) {
 	T := keyFixture(t)
-	T.saveBridgeKey(BridgeKey{ID: "k4", Key: "secret-poller", Owner: "craig", Service: "telegram", Enabled: true})
+	T.saveBridgeKey(BridgeKey{ID: "k4", Key: "secret-poller", Owner: "dale", Service: "telegram", Enabled: true})
 	if owner, ok := T.bridgeKeyOwner("secret-poller"); ok {
 		t.Errorf("a telegram connector's key opened the account as %q", owner)
 	}
 	if _, ok := T.validateBridgeKey("secret-poller"); !ok {
 		t.Error("the telegram key no longer opens its own hook")
 	}
-	if owner, ok := T.bridgeKeyOwner("secret-craig"); !ok || owner != "craig" {
+	if owner, ok := T.bridgeKeyOwner("secret-dale"); !ok || owner != "dale" {
 		t.Error("the desktop's imessage key stopped standing in for its owner")
 	}
 }

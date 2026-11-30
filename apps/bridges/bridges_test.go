@@ -68,7 +68,7 @@ func keyFixture(t *testing.T) *Bridges {
 	t.Helper()
 	T := &Bridges{}
 	T.DB = &DBase{Store: kvlite.MemStore()}
-	T.saveBridgeKey(BridgeKey{ID: "k1", Key: "secret-craig", Owner: "craig", Service: "imessage", Enabled: true})
+	T.saveBridgeKey(BridgeKey{ID: "k1", Key: "secret-dale", Owner: "dale", Service: "imessage", Enabled: true})
 	T.saveBridgeKey(BridgeKey{ID: "k2", Key: "secret-dana", Owner: "dana", Service: "imessage", Enabled: true})
 	// An ownerless record, which bridgeKeyOwner must never resolve.
 	T.saveBridgeKey(BridgeKey{ID: "k3", Key: "secret-orphan", Service: "imessage"})
@@ -78,7 +78,7 @@ func keyFixture(t *testing.T) *Bridges {
 func TestBridgeKeyResolvesExactly(t *testing.T) {
 	T := keyFixture(t)
 
-	if owner, ok := T.bridgeKeyOwner("secret-craig"); !ok || owner != "craig" {
+	if owner, ok := T.bridgeKeyOwner("secret-dale"); !ok || owner != "dale" {
 		t.Errorf("exact key did not resolve: %q ok=%v", owner, ok)
 	}
 	if owner, ok := T.bridgeKeyOwner("secret-dana"); !ok || owner != "dana" {
@@ -86,7 +86,7 @@ func TestBridgeKeyResolvesExactly(t *testing.T) {
 	}
 	// A prefix, an extension, a case change and a blank must all miss —
 	// checking that the constant-time rewrite did not turn into a loose match.
-	for _, bad := range []string{"", " ", "secret-crai", "secret-craigg", "SECRET-CRAIG", "nope"} {
+	for _, bad := range []string{"", " ", "secret-dal", "secret-daleg", "SECRET-DALE", "nope"} {
 		if owner, ok := T.bridgeKeyOwner(bad); ok {
 			t.Errorf("key %q was accepted as %q", bad, owner)
 		}

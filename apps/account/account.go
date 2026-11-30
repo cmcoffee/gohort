@@ -684,19 +684,44 @@ func (T *Account) handleTokens(c *jsonapi.Call) (any, error) {
 	return rows, nil
 }
 
-// tokenPost tells /api/tokens' two POST shapes apart: ?action=scope rescopes
-// an existing key, anything else mints a new one. The full secret is returned
-// ONLY by the mint.
+// tokenPost tells /api/tokens' POST shapes apart: ?action=scope rescopes an
+// existing key, ?action=expiry shortens one, anything else mints a new one.
+// The full secret is returned ONLY by the mint.
 func (T *Account) tokenPost() http.HandlerFunc {
 	scope := jsonapi.Post(T.DB, T.handleTokenScope)
+	expiry := jsonapi.Post(T.DB, T.handleTokenExpiry)
 	mint := jsonapi.Post(T.DB, T.handleTokenMint)
 	return func(w http.ResponseWriter, r *http.Request) {
-		if strings.TrimSpace(r.URL.Query().Get("action")) == "scope" {
+		switch strings.TrimSpace(r.URL.Query().Get("action")) {
+		case "scope":
 			scope(w, r)
-			return
+		case "expiry":
+			expiry(w, r)
+		default:
+			mint(w, r)
 		}
-		mint(w, r)
 	}
+}
+
+// handleTokenExpiry brings the ?id= key's deadline closer: days from now,
+// which must be sooner than the deadline it has (core AccountToken.Shorten).
+func (T *Account) handleTokenExpiry(c *jsonapi.Call, body struct {
+	Days int `json:"days"`
+}) (any, error) {
+	if body.Days < 1 {
+		return nil, jsonapi.BadRequest("choose how many days the key has left; to end it now, revoke it")
+	}
+	id := strings.TrimSpace(c.R.URL.Query().Get("id"))
+	until := time.Now().UTC().Add(time.Duration(body.Days) * 24 * time.Hour)
+	for _, k := range ListAccountTokens(c.User) {
+		if k.ID == id {
+			if err := k.Shorten(until); err != nil {
+				return nil, jsonapi.BadRequest(err.Error())
+			}
+			return jsonapi.Empty(http.StatusNoContent), nil
+		}
+	}
+	return nil, jsonapi.NotFound("token not found")
 }
 
 // handleTokenScope rescopes the ?id= key to what the editor offers, as the
@@ -739,6 +764,10 @@ type tokenMintBody struct {
 	Name  string      `json:"name"`
 	Kind  string      `json:"kind"`
 	Scope *TokenScope `json:"scope"`
+	// ExpiresDays is how long the key lives, chosen by its owner within the
+	// admin's longest lifetime: 0 asks for no deadline, granted only when
+	// that lifetime is unlimited. Absent means the longest allowed.
+	ExpiresDays *int `json:"expires_days,omitempty"`
 }
 
 // keyKinds are the kinds of key this user may make: a kind is offered when
@@ -821,9 +850,9 @@ func (T *Account) kindScope(user, kind string, posted *TokenScope) (*TokenScope,
 	return T.grantableScope(user, want), nil
 }
 
-// handleTokenMint mints a key and returns its secret, once. How long a key
-// lives is not the owner's to choose: it is the admin's API key lifetime
-// (core AccountKeyLifetime).
+// handleTokenMint mints a key and returns its secret, once. Its owner chooses
+// how long it lives, within the admin's longest API key lifetime (core
+// AccountKeyLifetime, applied by MintAccountTokenExpiring).
 func (T *Account) handleTokenMint(c *jsonapi.Call, req *tokenMintBody) (any, error) {
 	if req == nil {
 		req = &tokenMintBody{}
@@ -838,7 +867,17 @@ func (T *Account) handleTokenMint(c *jsonapi.Call, req *tokenMintBody) (any, err
 	if k := scope.Kind(); k != "" && !slices.Contains(keyKinds(c.User), k) {
 		return nil, jsonapi.BadRequest("a new key cannot be of that kind: the desktop app makes its own key when you sign in to it")
 	}
-	return MintAccountTokenScoped(c.User, req.Name, scope), nil // secret returned once
+	ttl := AccountKeyLifetime()
+	if req.ExpiresDays != nil {
+		if d := *req.ExpiresDays; d < 0 || d > 3650 {
+			return nil, jsonapi.BadRequest("expires_days is a number of days from 0 (no expiry) to 3650")
+		}
+		ttl = time.Duration(*req.ExpiresDays) * 24 * time.Hour
+	}
+	if scope != nil {
+		scope.AgentsBindMCP = true // as MintAccountTokenScoped: born bound
+	}
+	return MintAccountTokenExpiring(c.User, req.Name, scope, ttl), nil // secret returned once
 }
 
 // handleTokenRevoke revokes the ?id= key.
@@ -952,6 +991,9 @@ func (T *Account) handleTokenTargets(c *jsonapi.Call) (any, error) {
 		"features": feats,
 		"targets":  keyTargets(T.DB, user),
 		"tools":    tools,
+		// The longest a key may live, in days; 0 = no limit, so never is
+		// offered (the create form's lifetime choices).
+		"max_days": int(AccountKeyLifetime() / (24 * time.Hour)),
 	}, nil
 }
 
@@ -1282,6 +1324,27 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
     return 'expires in '+days+' days';
   }
 
+  // How long a new key may be made to last. The administrator's longest
+  // (CAT.max_days, 0 = no limit, and only then is Never offered) bounds the
+  // choices, and is itself one when it is not a round number.
+  function lifeChoices(){
+    var max = (CAT && CAT.max_days) || 0, out = [];
+    [[30,'30 days'],[90,'90 days'],[180,'180 days'],[365,'1 year']].forEach(function(o){ if(!max || o[0] <= max) out.push(o); });
+    if(max && (!out.length || out[out.length-1][0] < max)) out.push([max, max === 1 ? '1 day' : max+' days']);
+    if(!max) out.push([0,'Never']);
+    return out;
+  }
+  // What a key's life can be brought down to: only sooner than it has now.
+  function shortenChoices(t){
+    var left = t.expires ? (Date.parse(t.expires) - Date.now()) / 86400000 : Infinity;
+    return [[1,'1 day'],[7,'7 days'],[30,'30 days'],[90,'90 days'],[180,'180 days'],[365,'1 year']].filter(function(o){ return o[0] < left; });
+  }
+  function lifeSelect(choices, pick){
+    var sel = el('select',{class:'acct-tok-input'});
+    choices.forEach(function(o){ var op = el('option',{value:String(o[0]),text:o[1]}); if(o[0] === pick) op.selected = true; sel.appendChild(op); });
+    return sel;
+  }
+
   // What the key reaches, in one line: its kind says the rest.
   function scopeSummary(t){
     if(!t.scope) return null; // legacy: rendered as a badge instead
@@ -1317,12 +1380,31 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
 
       var scopeBtn = el('button',{class:'acct-tok-btn',style:'color:var(--text-mute)',text:'Access'});
       var del = el('button',{class:'acct-tok-btn',text:'Revoke'});
-      var rowEl = el('div',{class:'acct-tok'},[meta,scopeBtn,del]);
+      var shorter = shortenChoices(t);
+      var expBtn = el('button',{class:'acct-tok-btn',style:'color:var(--text-mute)',text:'Expiry'});
+      var rowEl = el('div',{class:'acct-tok'}, shorter.length ? [meta,expBtn,scopeBtn,del] : [meta,scopeBtn,del]);
       if(t.scope && KINDS[t.kind]) rowEl.style.setProperty('--tone', KINDS[t.kind].tone);
       var holder = el('div',{},[rowEl]); // row + (optional) inline editor
       del.addEventListener('click',function(){
         var go = window.uiConfirm ? window.uiConfirm('Revoke this API key? Any client using it stops working.') : Promise.resolve(true);
         go.then(function(ok){ if(!ok) return; fetch('api/tokens?id='+encodeURIComponent(t.id),{method:'DELETE',credentials:'same-origin'}).then(load); });
+      });
+      expBtn.addEventListener('click',function(){
+        var existing = holder.querySelector('.acct-tok-edit');
+        if(existing){ existing.parentNode.removeChild(existing); return; }
+        var sel = lifeSelect(shorter, shorter[shorter.length-1][0]);
+        var msg = el('span',{class:'acct-tok-scope-note'});
+        var save = el('button',{class:'ui-row-btn primary',text:'Shorten'});
+        save.addEventListener('click',function(){
+          save.disabled=true; save.textContent='Saving...'; msg.textContent='';
+          fetch('api/tokens?action=expiry&id='+encodeURIComponent(t.id),{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({days: parseInt(sel.value,10)})})
+            .then(function(r){ if(r.status===204){ load(); return; } return r.text().then(function(x){ throw new Error(x || ('HTTP '+r.status)); }); })
+            .catch(function(e){ save.disabled=false; save.textContent='Shorten'; msg.textContent=e.message; });
+        });
+        holder.appendChild(el('div',{class:'acct-tok-edit'},[
+          el('div',{class:'acct-tok-scope-note',text:'Stop this key working sooner, counted from now. A key can be shortened but not extended: for more time, make a new key.'}),
+          el('div',{class:'acct-tok-scope-actions'},[sel, save, msg])
+        ]));
       });
       scopeBtn.addEventListener('click',function(){
         var existing = holder.querySelector('.acct-tok-edit');
@@ -1380,6 +1462,11 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
         body.appendChild(form);
         var nameInput = el('input',{type:'text',class:'acct-tok-input',placeholder:'Name (e.g. Claude Desktop)'});
         form.appendChild(nameInput);
+        // The longest allowed is picked; when that is no limit, a year, so a
+        // key that never expires is always somebody's deliberate choice.
+        var maxDays = (CAT && CAT.max_days) || 0;
+        var lifeSel = lifeSelect(lifeChoices(), maxDays || 365);
+        form.appendChild(el('label',{class:'acct-tok-scope-note'},['Stops working after ', lifeSel]));
         var slot = el('div',{});
         var msg = el('div',{class:'acct-tok-scope-note'});
         var pending = null;
@@ -1405,6 +1492,7 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
           if(!pending) return;
           var req = pending.collect();
           req.name = nameInput.value.trim();
+          req.expires_days = parseInt(lifeSel.value,10);
           create.disabled = true; create.textContent = 'Creating...'; msg.textContent = '';
           fetch('api/tokens',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(req)})
             .then(function(r){ if(!r.ok) return r.text().then(function(x){ throw new Error(x || ('HTTP '+r.status)); }); return r.json(); })

@@ -4,6 +4,7 @@ import (
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"net/http"
 	"sort"
 	"strings"
@@ -37,11 +38,13 @@ type AccountToken struct {
 	// touchAccountToken): once an hour per key, not once per request, so the
 	// O(1) lookup this store was designed around stays that way.
 	LastSeen string `json:"last_seen,omitempty"`
-	// Expires bounds the key's life. RFC3339; EMPTY MEANS NEVER. How long a
-	// key lives is the admin's setting, not its owner's (AccountKeyLifetime):
-	// a new key gets that deadline, and a key with none or a later one is
-	// brought within it, counted from that moment, so a key that predates the
-	// setting gets its full lifetime rather than dying on the spot.
+	// Expires bounds the key's life. RFC3339; EMPTY MEANS NEVER. Its owner
+	// chooses it when the key is made, within the admin's longest lifetime
+	// (AccountKeyLifetime), and may later bring it closer but never push it
+	// out (Shorten). A key with none or a later one than the
+	// lifetime allows is brought within it, counted from that moment, so a key
+	// that predates the setting gets its full lifetime rather than dying on
+	// the spot.
 	//
 	// A bearer secret with no expiry is only ever revoked by somebody
 	// remembering to. The peer surface solved the same problem with 15-minute
@@ -435,14 +438,14 @@ const tuneAccountKeyLifetime = "tune_account_key_lifetime"
 func init() {
 	RegisterTunable(TunableSpec{
 		Key: tuneAccountKeyLifetime, Category: "Sign-in & security",
-		Label:  "API key lifetime",
-		Help:   "How long a personal API key works before it has to be replaced. 0 means keys never expire.",
-		Detail: "People create API keys on their Account page to connect outside clients; they do not choose how long a key lasts. A new key expires this many days after it is created. A key that already exists with no deadline, or a later one, gets this many days counted from the first time it is seen after the setting changes, so nothing stops working at once. Lowering it shortens existing keys the same way; raising it does not lengthen them.",
+		Label:  "Longest API key lifetime",
+		Help:   "The longest a person may choose for a personal API key. 0 means they may also choose keys that never expire.",
+		Detail: "People create API keys on their Account page to connect outside clients, and choose how long each one lasts, up to this many days. Afterwards they may shorten a key but never extend it: more time means a new key. A key that already exists with no deadline, or a later one, gets this many days counted from the first time it is seen after the setting changes, so nothing stops working at once. Lowering it shortens existing keys the same way; raising it does not lengthen them.",
 		Kind:   KindDays, Default: 90, Min: 0, Max: 3650,
 	})
 }
 
-// AccountKeyLifetime is how long a personal API key may live: the admin's
+// AccountKeyLifetime is the longest a personal API key may live: the admin's
 // setting. Zero means no limit.
 func AccountKeyLifetime() time.Duration { return TuneDuration(tuneAccountKeyLifetime) }
 
@@ -464,19 +467,54 @@ func withinKeyLifetime(t *AccountToken) bool {
 	return true
 }
 
-// MintAccountTokenExpiring mints a key that stops working after ttl. A ttl of
-// zero or less means no deadline, which is what every key had before this
-// existed.
+// MintAccountTokenExpiring mints a key that stops working after ttl, within
+// the admin's longest lifetime: a ttl of zero or less asks for no deadline,
+// which is granted only while that lifetime is unlimited, and a ttl past it is
+// cut to it.
 func MintAccountTokenExpiring(owner, name string, scope *TokenScope, ttl time.Duration) AccountToken {
 	t := MintAccountToken(owner, name)
 	if scope != nil {
 		t.Scope = scope
+	}
+	if life := AccountKeyLifetime(); life > 0 && (ttl <= 0 || ttl > life) {
+		ttl = life
 	}
 	if ttl > 0 {
 		t.Expires = time.Now().UTC().Add(ttl).Format(time.RFC3339)
 	}
 	storeAccountToken(t)
 	return t
+}
+
+// Shorten brings the stored key t names (its Owner and ID, as listed by
+// ListAccountTokens) to end at until. Only ever closer: a key's owner chose
+// its life within the admin's longest, and letting them push it out again
+// would let one secret live for ever a step at a time. More time is a new
+// key; ending it now is a revoke. A method, not a function: core is at its
+// export ceiling.
+func (k AccountToken) Shorten(until time.Time) error {
+	owner, id := k.Owner, k.ID
+	if RootDB == nil {
+		return errors.New("no key store")
+	}
+	if !until.After(time.Now()) {
+		return errors.New("that is not in the future: revoke the key to end it now")
+	}
+	for _, secret := range RootDB.Keys(accountTokenTable) {
+		var t AccountToken
+		if !RootDB.Get(accountTokenTable, secret, &t) || t.Owner != owner || t.ID != id {
+			continue
+		}
+		if exp := strings.TrimSpace(t.Expires); exp != "" {
+			if deadline, err := time.Parse(time.RFC3339, exp); err == nil && !until.Before(deadline) {
+				return errors.New("a key's life can be shortened, not extended: make a new key for more time")
+			}
+		}
+		t.Expires = until.UTC().Format(time.RFC3339)
+		RootDB.Set(accountTokenTable, secret, t)
+		return nil
+	}
+	return errors.New("key not found")
 }
 
 // SweepExpiredAccountTokens removes keys past their deadline and returns how
