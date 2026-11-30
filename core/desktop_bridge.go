@@ -38,7 +38,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -205,36 +204,21 @@ var desktopUpgrader = websocket.Upgrader{
 }
 
 // desktopCheckOrigin gates the WebSocket handshake against cross-site
-// hijacking (CSWSH). This endpoint is cookie-authenticated, so an allow-all
-// origin check would let any page in the viewer's browser open an
-// authenticated socket. It rejects ONLY a genuine cross-site http(s) browser
-// origin; every other case is allowed so legitimate clients keep working:
-//   - no Origin header → native client (the headless bridge daemon, WS
-//     libraries); no ambient cookie, so no CSWSH risk.
-//   - "null" / file:// / custom-scheme origin → a local webview shell, not a
-//     cross-site web page.
-//   - loopback origin → local webview (e.g. Wails' wails.localhost).
-//   - same-origin (Origin host == the server's Host).
-//
-// SameSite=Lax on the session cookie is the primary control; this is
-// defense-in-depth for the residual gaps.
+// hijacking (CSWSH). This endpoint is cookie-authenticated, so a page in the
+// person's browser that could open it would become their desktop: its tool
+// list offered to their agents, their tool calls and installs sent to it.
+//   - no Origin header: a native client (the gohort-bridge daemon, WS
+//     libraries). It carries no ambient cookie, so there is nothing to hijack.
+//   - otherwise the same rule as every state-changing request
+//     (SameOriginRequest): the server's exact host:port, or the desktop
+//     app's loopback origin with the header its proxy stamps. A page on
+//     another port of the same host, or on any local port, is same-site to
+//     the browser and gets the cookie, so the origin check is what stops it.
 func desktopCheckOrigin(r *http.Request) bool {
-	origin := r.Header.Get("Origin")
-	if origin == "" {
+	if r.Header.Get("Origin") == "" {
 		return true
 	}
-	u, err := url.Parse(origin)
-	if err != nil || u.Hostname() == "" {
-		return true
-	}
-	if isLoopbackHost(u.Hostname()) {
-		return true
-	}
-	host := r.Host
-	if h, _, err := net.SplitHostPort(host); err == nil {
-		host = h
-	}
-	return strings.EqualFold(u.Hostname(), host)
+	return SameOriginRequest(r)
 }
 
 // --- API-key authentication hook ---
@@ -408,9 +392,12 @@ func handleDesktopSigninConfirm(w http.ResponseWriter, r *http.Request) {
 		refuse(http.StatusMethodNotAllowed, "method not allowed")
 		return
 	}
-	// From this site's own page only: a page elsewhere cannot confirm for
-	// the person (their session cookie is not sent cross-site either).
-	if netgate.CrossSite(r) {
+	// From this site's own page only. This path is public, so the auth
+	// middleware's origin check never ran: a page on another port of the
+	// same host, or a sibling subdomain, is same-site to the browser and its
+	// post carries the session cookie, so a "cross-site" check alone let it
+	// confirm an attacker's code for whoever is signed in.
+	if netgate.CrossSite(r) || !SameOriginRequest(r) {
 		refuse(http.StatusForbidden, "confirm from this site's own page")
 		return
 	}

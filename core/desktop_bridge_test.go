@@ -345,11 +345,24 @@ func TestTheDesktopAppSignsInFromTheBrowser(t *testing.T) {
 	if got := confirm(cross); got != http.StatusForbidden {
 		t.Errorf("a page elsewhere confirmed: %d", got)
 	}
+	// Same site but another origin: the browser sends the Lax cookie and
+	// says "same-site", so only the origin itself tells them apart.
+	for _, origin := range []string{"http://example.com:9999", "http://other.example.com", "http://127.0.0.1:5173"} {
+		r := asUser(t, "/desktop/signin/confirm?code="+started.Code, "dana")
+		r.Header.Set("Origin", origin)
+		r.Header.Set("Sec-Fetch-Site", "same-site")
+		if got := confirm(r); got != http.StatusForbidden {
+			t.Errorf("a page at %s confirmed for dana: %d", origin, got)
+		}
+	}
 	if got := confirm(httptest.NewRequest(http.MethodPost, "/desktop/signin/confirm?code="+started.Code, nil)); got != http.StatusUnauthorized {
 		t.Errorf("confirmed signed out: %d", got)
 	}
-	if got := confirm(asUser(t, "/desktop/signin/confirm?code="+started.Code, "dana")); got != http.StatusOK {
-		t.Fatalf("dana's confirm: %d", got)
+	own := asUser(t, "/desktop/signin/confirm?code="+started.Code, "dana")
+	own.Header.Set("Origin", "http://example.com")
+	own.Header.Set("Sec-Fetch-Site", "same-origin")
+	if got := confirm(own); got != http.StatusOK {
+		t.Fatalf("dana's confirm from the page itself: %d", got)
 	}
 
 	w = claim("app-secret")
@@ -365,5 +378,38 @@ func TestTheDesktopAppSignsInFromTheBrowser(t *testing.T) {
 	}
 	if w := claim("app-secret"); w.Code != http.StatusGone {
 		t.Errorf("a second claim got %d, want 410", w.Code)
+	}
+}
+
+// The bridge socket is cookie-authenticated, so a page that could open it
+// would become the person's desktop. A native client sends no Origin; a page
+// in a browser must be this server's own origin, or the desktop app's loopback
+// window with the header its proxy stamps.
+func TestOnlyTheServersOwnPageOrTheDesktopAppOpensTheBridgeSocket(t *testing.T) {
+	cases := []struct {
+		name, host, origin string
+		proxied, want      bool
+	}{
+		{"native client, no Origin", "gohort.example.test", "", false, true},
+		{"the server's own page", "gohort.example.test:8181", "http://gohort.example.test:8181", false, true},
+		{"the desktop app's window", "gohort.example.test", "http://127.0.0.1:5173", true, true},
+		{"a page on another port of the server's host", "gohort.example.test", "http://gohort.example.test:8888", false, false},
+		{"a page on another port, server on a port", "gohort.example.test:8181", "http://gohort.example.test:9000", false, false},
+		{"a local page, server on loopback", "127.0.0.1:8181", "http://127.0.0.1:5173", false, false},
+		{"a local page, server elsewhere", "gohort.example.test", "http://localhost:3000", false, false},
+		{"a sandboxed or file page", "gohort.example.test", "null", false, false},
+	}
+	for _, c := range cases {
+		r := httptest.NewRequest(http.MethodGet, "/api/desktop/ws", nil)
+		r.Host = c.host
+		if c.origin != "" {
+			r.Header.Set("Origin", c.origin)
+		}
+		if c.proxied {
+			r.Header.Set(desktopProxyHeader, "gohort-desktop")
+		}
+		if got := desktopCheckOrigin(r); got != c.want {
+			t.Errorf("%s: allowed=%v, want %v", c.name, got, c.want)
+		}
 	}
 }
