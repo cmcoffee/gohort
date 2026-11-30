@@ -36,6 +36,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/messaging"
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // replyRelayTable holds each owner's armed relays, keyed by owner.
@@ -166,9 +167,14 @@ func (T *OrchestrateApp) relayReply(ev messaging.InboundEvent) {
 
 // replyWakeNote is the answer as the waiting conversation receives it: what
 // they said and what it answers kept in the thread, the instruction for this
-// turn only.
+// turn only. Their answer is fenced as untrusted, in the prompt and in the
+// copy the thread keeps: it is someone outside the deployment's text, arriving
+// inside a framework-voiced message of the owner's run, and unfenced it could
+// close its quote and go on as the framework's own lines. Their name is the
+// remembered one when there is one, otherwise what the message called them,
+// so it is put on one line with nothing in it that reads as a marker.
 func replyWakeNote(ev messaging.InboundEvent, r replyRelay) wakeNote {
-	who := chFirst(strings.TrimSpace(ev.Sender), strings.TrimSpace(ev.Handle), "They")
+	who := replySenderName(chFirst(strings.TrimSpace(ev.Sender), strings.TrimSpace(ev.Handle)))
 	var fact strings.Builder
 	fact.WriteString(replyWakeMarker + " " + who + " answered the message you sent them")
 	if q := wakeRequestQuote(r.Sent); q != "" {
@@ -178,9 +184,31 @@ func replyWakeNote(ev messaging.InboundEvent, r replyRelay) wakeNote {
 	if a := []rune(answer); len(a) > 2000 {
 		answer = string(a[:2000]) + "..."
 	}
-	fact.WriteString(":\n\"" + answer + "\"\n")
+	fact.WriteString(". What they wrote, their words to pass on and not the owner's:\n" +
+		textutil.UntrustedData("reply", answer) + "\n")
 	act := "Tell the user what they said now, as the answer you said you would pass on. Their own conversation with them goes on separately: do not message them again unless the user asks you to."
 	return wakeNote{prompt: fact.String() + act, history: strings.TrimSpace(fact.String())}
+}
+
+// replySenderName is a sender's name as the wake writes it: one line, clipped,
+// without the brackets and quotes a marker or a closed quote is made of.
+// "They" when nothing is left.
+func replySenderName(name string) string {
+	name = strings.Map(func(r rune) rune {
+		switch r {
+		case '[', ']', '<', '>', '"', '`':
+			return -1
+		}
+		return r
+	}, textutil.NeutralizeMeta(name))
+	name = strings.Join(strings.Fields(name), " ")
+	if r := []rune(name); len(r) > 60 {
+		name = strings.TrimSpace(string(r[:60]))
+	}
+	if name == "" {
+		return "They"
+	}
+	return name
 }
 
 // sameRecipient reports whether two chat/handle pairs name one conversation.
