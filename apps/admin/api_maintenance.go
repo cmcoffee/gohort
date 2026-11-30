@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 
@@ -352,7 +353,32 @@ func (a *AdminApp) handleDBRecord(c *jsonapi.Call) (any, error) {
 	if !found {
 		return nil, jsonapi.NotFound("not found")
 	}
+	if dbRecordIsSecret(table, key) {
+		return dbSecretPlaceholder, nil
+	}
 	return val, nil
+}
+
+// The browser never shows a secret. The store decrypts what was written
+// encrypted as it reads it, so a credential's key, a person's own API key, a
+// model tier's key, an MCP token, the SMTP password or the sign-in client
+// secret came back in clear to any administrator who opened the record, and a
+// person's own credentials are not an administrator's to read. Secrets are
+// written under a few dozen key shapes across a dozen tables, and the store
+// will not say which values it holds encrypted, so they are known by name: a
+// table or key whose name says it holds one. Wide on purpose; a setting
+// hidden by mistake costs a look in its own page.
+var (
+	dbSecretTableRE = regexp.MustCompile(`(?i)(secure_api|secret|credential|token|peer_keys|remote_peers|mcp_servers|mcp_personal|auth_sso|mail_config|ghost_config|oauth)`)
+	dbSecretKeyRE   = regexp.MustCompile(`(?i)(secret|password|passwd|token|api_?key|private|certificate|credential|bearer|cookie)`)
+)
+
+// dbSecretPlaceholder is what the browser shows in a secret's place.
+var dbSecretPlaceholder = map[string]string{"_type": "secret", "_note": "a secret, stored encrypted: not shown here"}
+
+// dbRecordIsSecret reports whether a record is one the browser must not show.
+func dbRecordIsSecret(table, key string) bool {
+	return dbSecretTableRE.MatchString(table) || dbSecretKeyRE.MatchString(key)
 }
 
 // dbProbeRecord tries to decode a kvlite record into the first matching

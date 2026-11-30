@@ -2,6 +2,7 @@ package userprofile
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"testing"
 )
@@ -114,5 +115,54 @@ func TestATeamsProfileAndWhatItTakesAway(t *testing.T) {
 	}
 	if (Profile{Teams: []string{"t"}}).IsDefault() || !(Profile{}).IsDefault() {
 		t.Error("a team's profile read as the default, or the default did not")
+	}
+}
+
+// checkedMem is memStore with the error-returning reads core's Database has,
+// failing while err is set: the whole listing, or one profile.
+type checkedMem struct {
+	memStore
+	listErr, getErr *error
+}
+
+func (c checkedMem) TryKeys(table string) ([]string, error) {
+	if *c.listErr != nil {
+		return nil, *c.listErr
+	}
+	return c.Keys(table), nil
+}
+func (c checkedMem) TryGet(table, key string, out interface{}) (bool, error) {
+	if *c.getErr != nil {
+		return false, *c.getErr
+	}
+	return c.Get(table, key, out), nil
+}
+
+// Profiles that cannot be read could be the one naming this person, so they
+// get the profile that takes everything and lends nothing until they can be:
+// read as none, every restriction on them was lifted.
+func TestUnreadableProfilesRestrictEveryone(t *testing.T) {
+	var listErr, getErr error
+	SetStore(checkedMem{memStore: memStore{}, listErr: &listErr, getErr: &getErr})
+	t.Cleanup(func() { SetStore(nil) })
+	if err := Save(Profile{ID: "front", Name: "Front", Users: []string{"erin"}, Removes: []string{RemoveAPIKeys}}); err != nil {
+		t.Fatal(err)
+	}
+	if p, ok := For("erin", nil); !ok || !p.Takes(RemoveAPIKeys) || p.Takes(RemoveYourData) || !p.LendsTool("filesystem_read") {
+		t.Fatalf("readable: %+v %v", p, ok)
+	}
+	for name, set := range map[string]*error{"the listing": &listErr, "one profile": &getErr} {
+		*set = errors.New("simulated read failure")
+		p, ok := For("erin", nil)
+		if !ok || !p.Takes(RemoveAPIKeys) || !p.Takes(RemoveYourData) || !p.TakesFeature("mcp") || p.LendsTool("filesystem_read") {
+			t.Errorf("%s unreadable: erin gets %+v (ok=%v), want everything taken", name, p, ok)
+		}
+		if q, _ := For("someone_else", nil); !q.Takes(RemoveAPIKeys) {
+			t.Errorf("%s unreadable: a person no profile was known to name kept their keys", name)
+		}
+		*set = nil
+	}
+	if p, ok := For("someone_else", nil); ok || p.Takes(RemoveAPIKeys) {
+		t.Error("readable again, a person no profile names is restricted")
 	}
 }

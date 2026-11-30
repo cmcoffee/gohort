@@ -1,6 +1,7 @@
 package governance
 
 import (
+	"errors"
 	"strings"
 	"testing"
 
@@ -61,5 +62,45 @@ func TestPermitFollowsThePolicyAndNeverHoldsAnAdmin(t *testing.T) {
 		if ok, note := Offer(MCPServers, "dana"); ok != c.ok || (note != "") != c.hold {
 			t.Errorf("%s: offered %v %q", c.p, ok, note)
 		}
+	}
+}
+
+// policyReadFails is a working store whose reads of the settings table fail
+// while on is set.
+type policyReadFails struct {
+	kvlite.Store
+	on *bool
+}
+
+func (s policyReadFails) Get(table, k string, out interface{}) (bool, error) {
+	if *s.on && table == WebTable {
+		return false, errors.New("simulated read failure")
+	}
+	return s.Store.Get(table, k, out)
+}
+
+// A policy that cannot be read is Admin only: read as never set, it was the
+// kind's default, and a person could add a credential live where the
+// administrator had said nobody may.
+func TestAnUnreadablePolicyIsAdminOnly(t *testing.T) {
+	failing := false
+	db := &DBase{Store: policyReadFails{Store: kvlite.MemStore(), on: &failing}}
+	AuthSetUser(db, "boss", "pw", true)
+	AuthSetUser(db, "dana", "pw", false)
+	prev := AuthDB
+	AuthDB = func() Database { return db }
+	t.Cleanup(func() { AuthDB = prev })
+
+	if err := Set(Credentials, string(AdminOnly)); err != nil {
+		t.Fatal(err)
+	}
+	failing = true
+	for _, k := range Kinds {
+		if Of(k) != AdminOnly {
+			t.Errorf("%s reads %q while its policy cannot be read, want admin only", k, Of(k))
+		}
+	}
+	if _, err := Permit(Credentials, "dana"); err == nil {
+		t.Error("dana may add a credential while the policy cannot be read")
 	}
 }

@@ -1,6 +1,7 @@
 package core
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -191,5 +192,56 @@ func TestAClosedFeatureStartsWithTheAdministratorsOnly(t *testing.T) {
 	}
 	if LoadFeaturePolicy(db, "nothing-set").Everyone() != true || (FeatureAccessPolicy{Feature: "test-closed"}).Everyone() {
 		t.Error("Everyone() does not read an unset policy by its feature")
+	}
+}
+
+// readFailsFor is a working store whose reads of one table fail while on is
+// set: a store that is mostly up, which is when a gate's read failing has to
+// be told apart from a policy never saved.
+type readFailsFor struct {
+	kvlite.Store
+	table string
+	on    *bool
+}
+
+func (s readFailsFor) Get(table, key string, out interface{}) (bool, error) {
+	if *s.on && table == s.table {
+		return false, errors.New("simulated read failure")
+	}
+	return s.Store.Get(table, key, out)
+}
+
+// A feature's policy that cannot be read admits administrators only: read as
+// never saved, it admitted every signed-in user to a feature an administrator
+// had kept to a few, or to nobody.
+func TestAnUnreadableFeaturePolicyAdmitsAdministratorsOnly(t *testing.T) {
+	adb := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(adb, "root", "pw", true)
+	AuthSetUser(adb, "erin", "pw", false)
+	prev := AuthDB
+	AuthDB = func() Database { return adb }
+	t.Cleanup(func() { AuthDB = prev })
+
+	failing := false
+	db := &DBase{Store: readFailsFor{Store: kvlite.MemStore(), table: featureAccessTable, on: &failing}}
+	SetFeatureAllowedUsers(db, "mcp", []string{"bob"})
+	SetFeatureAllowedUsers(db, "desktop", nil)
+	for _, f := range []string{"mcp", "desktop"} {
+		if FeatureAllowedForUser(db, f, "erin") {
+			t.Fatalf("%s: erin admitted on a healthy store", f)
+		}
+	}
+	failing = true
+	for _, f := range []string{"mcp", "desktop", "never_saved"} {
+		if FeatureAllowedForUser(db, f, "erin") {
+			t.Errorf("%s: erin admitted while the policy could not be read", f)
+		}
+		if !FeatureAllowedForUser(db, f, "root") {
+			t.Errorf("%s: an administrator was shut out while the policy could not be read", f)
+		}
+	}
+	failing = false
+	if !FeatureAllowedForUser(db, "never_saved", "erin") {
+		t.Error("a policy never saved, read fine, should still admit everyone")
 	}
 }

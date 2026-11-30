@@ -39,6 +39,14 @@ type Store interface {
 	Keys(table string) []string
 }
 
+// checkedStore is a Store that can say a read failed. core's Database is one.
+// Without it a failed listing reads as no profiles, and a person a profile
+// restricts is restricted by nothing.
+type checkedStore interface {
+	TryKeys(table string) ([]string, error)
+	TryGet(table, key string, output interface{}) (bool, error)
+}
+
 // table is where profiles are kept: the name they had as desktop profiles.
 const table = "desktop_profiles"
 
@@ -134,6 +142,11 @@ type Profile struct {
 	// constants, or FeaturePrefix + a feature's key), enforced wherever they
 	// reach gohort from.
 	Removes []string `json:"removes,omitempty"`
+
+	// unreadable marks the profile For gives when the profiles could not be
+	// read: it takes away everything a profile can and lends no tool, until
+	// they can be read again. Never stored.
+	unreadable bool
 }
 
 // IsDefault reports whether p is the default profile: it names no one and
@@ -142,7 +155,7 @@ func (p Profile) IsDefault() bool { return len(p.Users) == 0 && len(p.Teams) == 
 
 // Takes reports whether p takes away what (a Remove constant, or
 // FeaturePrefix + a feature's key).
-func (p Profile) Takes(what string) bool { return names(p.Removes, what) }
+func (p Profile) Takes(what string) bool { return p.unreadable || names(p.Removes, what) }
 
 // TakesFeature reports whether p removes the Feature Access feature key.
 func (p Profile) TakesFeature(key string) bool {
@@ -225,21 +238,51 @@ func knownRemove(r string) bool {
 
 // List is every profile, by name.
 func List() []Profile {
+	out, _ := listChecked()
+	return out
+}
+
+// listChecked is List with whether the profiles could all be read: a listing
+// that failed, or one profile that could not be read, is an error, where List
+// reads them as absent.
+func listChecked() ([]Profile, error) {
 	mu.Lock()
 	s := store
 	mu.Unlock()
 	if s == nil {
-		return nil
+		return nil, nil
+	}
+	cs, checked := s.(checkedStore)
+	var keys []string
+	if checked {
+		var err error
+		if keys, err = cs.TryKeys(table); err != nil {
+			return nil, err
+		}
+	} else {
+		keys = s.Keys(table)
 	}
 	var out []Profile
-	for _, k := range s.Keys(table) {
+	var failed error
+	for _, k := range keys {
 		var p Profile
+		if checked {
+			found, err := cs.TryGet(table, k, &p)
+			if err != nil {
+				failed = fmt.Errorf("profile %s: %w", k, err)
+				continue
+			}
+			if found {
+				out = append(out, p)
+			}
+			continue
+		}
 		if s.Get(table, k, &p) {
 			out = append(out, p)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
-	return out
+	return out, failed
 }
 
 // Get is the profile with id.
@@ -310,7 +353,14 @@ func For(user string, inTeam func(team string) bool) (Profile, bool) {
 	if user == "" {
 		return Profile{}, false
 	}
-	all := List()
+	// Profiles that cannot be read could be the one naming this person, so
+	// they get the profile that takes everything until they can be read:
+	// read as none, every restriction on them lifted for as long as the
+	// store failed.
+	all, err := listChecked()
+	if err != nil {
+		return Profile{Name: "Restricted", unreadable: true}, true
+	}
 	for _, p := range all {
 		if names(p.Users, user) {
 			return p, true
@@ -352,6 +402,9 @@ func (p Profile) ShowsApp(path string) bool {
 // LendsTool reports whether p lends the bridge tool called name to agents:
 // every tool when p lists none.
 func (p Profile) LendsTool(name string) bool {
+	if p.unreadable {
+		return false
+	}
 	if len(p.Tools) == 0 {
 		return true
 	}

@@ -142,13 +142,25 @@ func (p FeatureAccessPolicy) Everyone() bool {
 
 // LoadFeaturePolicy returns the stored policy for a feature, or a zero policy
 // (Feature set, AllowedUsers nil) when none exists — which reads as "all users".
+// For showing the policy; a gate reads it with loadFeaturePolicyChecked.
 func LoadFeaturePolicy(db Database, feature string) FeatureAccessPolicy {
-	p := FeatureAccessPolicy{Feature: strings.TrimSpace(feature)}
-	if db != nil && p.Feature != "" {
-		db.Get(featureAccessTable, p.Feature, &p)
-		p.Feature = strings.TrimSpace(feature) // Get may have overwritten from an older record shape
-	}
+	p, _ := loadFeaturePolicyChecked(db, feature)
 	return p
+}
+
+// loadFeaturePolicyChecked is LoadFeaturePolicy with the read's error. A
+// failed read and a policy never saved both come back as the zero policy,
+// which admits everyone to a feature that is not Closed, so a gate has to
+// tell them apart: an administrator's "nobody" or short list would open to
+// every signed-in user for as long as the store failed to read it.
+func loadFeaturePolicyChecked(db Database, feature string) (FeatureAccessPolicy, error) {
+	p := FeatureAccessPolicy{Feature: strings.TrimSpace(feature)}
+	if db == nil || p.Feature == "" {
+		return p, nil
+	}
+	_, err := db.TryGet(featureAccessTable, p.Feature, &p)
+	p.Feature = strings.TrimSpace(feature) // Get may have overwritten from an older record shape
+	return p, err
 }
 
 // SetFeatureAllowedUsers stores the admin grant for a feature: people, teams
@@ -196,7 +208,12 @@ func FeatureAllowedForUser(db Database, feature, user string) bool {
 	if featureClosed(feature) && UserIsAdmin(user) {
 		return true
 	}
-	p := LoadFeaturePolicy(db, feature)
+	p, err := loadFeaturePolicyChecked(db, feature)
+	if err != nil {
+		// The policy could not be read: administrators only, until it can.
+		Log("[feature-access] the %s policy could not be read (%v): admitting administrators only until it can", feature, err)
+		return UserIsAdmin(user)
+	}
 	if p.Everyone() {
 		return true
 	}

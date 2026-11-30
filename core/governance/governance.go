@@ -73,11 +73,16 @@ func Parse(k Kind, v string) Policy {
 	return AdminOnly
 }
 
-// Of is the administrator's policy for k now.
+// Of is the administrator's policy for k now. A policy that cannot be read is
+// Admin only: read as never set, it was the kind's default, which let anyone
+// add a credential live where the administrator had said nobody may.
 func Of(k Kind) Policy {
 	var v string
 	if db := AuthDB(); db != nil {
-		db.Get(WebTable, key(k), &v)
+		if _, err := db.TryGet(WebTable, key(k), &v); err != nil {
+			Log("[governance] the %s policy could not be read (%v): Admin only until it can", k, err)
+			return AdminOnly
+		}
 	}
 	return Parse(k, v)
 }
