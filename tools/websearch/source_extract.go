@@ -31,8 +31,10 @@ func searchSources(_ map[string]any, result string) []sources.Fetched {
 	return out
 }
 
-// fetchHeaderRE is the line fetch_url opens a read page with.
-var fetchHeaderRE = regexp.MustCompile(`(?m)^Fetched (\S+) \(\d+ chars\):\n\n`)
+// fetchHeaderRE is the line fetch_url opens a read page with: the URL, a note
+// when the page was read through the browser, and its length, or which part
+// of it this is ("characters 8001-16000 of 23412").
+var fetchHeaderRE = regexp.MustCompile(`(?m)^Fetched (\S+)(?: \([^)\n]*\))? \((?:\d+ chars|characters (\d+)-\d+ of \d+)\):\n\n`)
 
 // fetchSources is the page a fetch_url read, with its text. The URL comes from
 // the result's own header, which holds after a redirect and when the call's
@@ -45,6 +47,8 @@ func fetchSources(args map[string]any, result string) []sources.Fetched {
 	}
 	url := result[loc[2]:loc[3]]
 	text := result[loc[1]:]
+	// A part after the first adds to the page as read so far.
+	part := loc[4] >= 0 && result[loc[4]:loc[5]] != "1"
 	// The truncation and cache notes the tool appends are its own words.
 	if i := strings.Index(text, "\n\n[Truncated:"); i >= 0 {
 		text = text[:i]
@@ -59,5 +63,5 @@ func fetchSources(args map[string]any, result string) []sources.Fetched {
 			break
 		}
 	}
-	return []sources.Fetched{{Title: title, URL: url, Text: strings.TrimSpace(text)}}
+	return []sources.Fetched{{Title: title, URL: url, Text: strings.TrimSpace(text), Part: part}}
 }

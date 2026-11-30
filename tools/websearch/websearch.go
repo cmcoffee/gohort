@@ -247,8 +247,8 @@ func sessLocation(sess *ToolSession) *time.Location {
 // that page's readable text to answer in detail. Also useful when the
 // user pastes a URL directly and asks for a summary.
 //
-// HTML is stripped; only readable text is returned, capped at 8000
-// characters to keep the chat context manageable. Loopback and private
+// HTML is stripped; only readable text is returned, 8000 characters at a time
+// to keep the chat context manageable (fetch_parts.go). Loopback and private
 // addresses are rejected to prevent SSRF — this tool reaches the live
 // web, not internal infrastructure.
 type FetchURLTool struct{}
@@ -256,7 +256,7 @@ type FetchURLTool struct{}
 func (t *FetchURLTool) Name() string       { return "fetch_url" }
 func (t *FetchURLTool) Caps() []Capability { return []Capability{CapNetwork, CapRead} } // HTTP against live web
 func (t *FetchURLTool) Desc() string {
-	return "Fetch a URL from the live web. Defaults to GET; pass method=POST/PUT/PATCH/DELETE with optional body for write calls. Two response modes: (a) without save_to, returns up to 8000 characters of readable text (HTML stripped), use for articles, JSON APIs, plain-text endpoints; (b) with save_to=<workspace-relative path>, streams the raw bytes straight to disk (up to 100MB), use for binary downloads (PDF, image, audio, video, archive). Pair save_to with attach_file to deliver the saved file to the user. Binary responses without save_to return an error pointing you at the right mode.\n\nJSON endpoints: the body comes back as JSON text, read fields directly out of the text (the model handles it fluently) or, inside a script, json.loads(body). There is no separate fetch_json tool.\n\nFor credentialed endpoints, use the matching `fetch_url_<credential>` tool (e.g. fetch_url_github), same shape (method / body / request_headers / save_to all work the same), auth injected server-side.\n\nA blocked or empty page (403, 429, a captcha or bot-check page, a JS-required skeleton) is retried in the headless browser automatically, and the result says so; when even that fails, the error says what is left to try. When you can fetch an image to look at it, the page's images are listed after its text: fetch the one the answer may be IN (a chart, a photo) to see it."
+	return "Fetch a URL from the live web. Defaults to GET; pass method=POST/PUT/PATCH/DELETE with optional body for write calls. Two response modes: (a) without save_to, returns the readable text (HTML stripped) 8000 characters at a time, use for articles, JSON APIs, plain-text endpoints: a longer page says where it stopped, and the same url with offset reads on; (b) with save_to=<workspace-relative path>, streams the raw bytes straight to disk (up to 100MB), use for binary downloads (PDF, image, audio, video, archive). Pair save_to with attach_file to deliver the saved file to the user. Binary responses without save_to return an error pointing you at the right mode.\n\nJSON endpoints: the body comes back as JSON text, read fields directly out of the text (the model handles it fluently) or, inside a script, json.loads(body). There is no separate fetch_json tool.\n\nFor credentialed endpoints, use the matching `fetch_url_<credential>` tool (e.g. fetch_url_github), same shape (method / body / request_headers / save_to all work the same), auth injected server-side.\n\nA blocked or empty page (403, 429, a captcha or bot-check page, a JS-required skeleton) is retried in the headless browser automatically, and the result says so; when even that fails, the error says what is left to try. When you can fetch an image to look at it, the page's images are listed after its text: fetch the one the answer may be IN (a chart, a photo) to see it."
 }
 
 func (t *FetchURLTool) Params() map[string]ToolParam {
@@ -267,6 +267,10 @@ func (t *FetchURLTool) Params() map[string]ToolParam {
 		"request_headers": {
 			Type:        "object",
 			Description: "Optional extra headers as a {name: value} object (e.g. Accept, X-Custom-Token). Cannot override the auth header on credentialed fetch_url_<name> variants.",
+		},
+		"offset": {
+			Type:        "integer",
+			Description: "Optional. Where in the page's text to start, for reading on past where a result stopped: pass the offset its Truncated note gives. 0 or omitted is the start.",
 		},
 		"save_to": {
 			Type:        "string",
@@ -451,7 +455,83 @@ func (t *FetchURLTool) runImpl(args map[string]any, sess *ToolSession) (string, 
 		return "", fmt.Errorf("response Content-Type is %q (binary). fetch_url can't return binary content as text. Retry with save_to=<workspace-relative path>", mime)
 	}
 
-	text, meta, err := fetchArticleInternal(target, 8000)
+	// A later part of a page read in the last few minutes comes from what was
+	// kept of it (fetch_parts.go); anything else reads the page, whole.
+	offset := IntArg(args, "offset")
+	user := ""
+	if sess != nil {
+		user = sess.Username
+	}
+	page, kept := fetchedPage{}, false
+	if offset > 0 {
+		page, kept = keptPage(user, target)
+	}
+	if !kept {
+		read, err := readWholePage(sess, target)
+		if err != nil {
+			return "", err
+		}
+		page = read
+		page.mime = mime
+		if page.text != "" {
+			keepPage(user, target, page)
+		}
+	}
+	return fetchResult(sess, target, page, offset), nil
+}
+
+// fetchResult is what fetch_url returns for a page it read: the part starting
+// at offset, with what the page's first part carries (a wall warning, when it
+// was published, its images) and, when there is more, where to read on.
+func fetchResult(sess *ToolSession, target string, page fetchedPage, offset int) string {
+	text, meta, via := page.text, page.meta, page.via
+	// The tool-claim note rides on every outcome below, including the empty
+	// one: "no readable text" is exactly the moment the reader most needs to
+	// know something else already serves this host.
+	claim := ToolClaimNote(sess, target)
+	imagesNote := textutil.PageImagesNote(meta.Images, textutil.ImageLookHint(sess.HasTool))
+	if text == "" {
+		return "Fetched successfully but the page has no readable text (likely JavaScript-heavy or empty)." + imagesNote + claim
+	}
+	if offset >= len(text) {
+		return fmt.Sprintf("The page %s has %d characters of text, so offset=%d is past its end: there is no more to read.", target, len(text), offset)
+	}
+	part, from, to := pagePart(text, offset)
+	// The whole page also goes to the workspace when there is one, for an
+	// agent that would rather grep it than read it in order. Written from
+	// the text already read: it used to be a second fetch of the page.
+	savedAt := ""
+	if from == 0 && to < len(text) && sess != nil && sess.WorkspaceDir != "" && FetchCacheQuotaBytes() > 0 {
+		if cachePath, at, _, cerr := writeCacheString(target, sess.WorkspaceDir, text, page.mime); cerr == nil {
+			Debug("[fetch_url] whole page saved: %s → %s (%d chars)", target, cachePath, len(text))
+			savedAt = at
+		}
+	}
+	suffix := partNote(sess, to, len(text), savedAt)
+	// The page's own notes (a consent wall, when it was published, the images
+	// it shows) go with its first part, where they are read.
+	lead, published := "", ""
+	if from == 0 {
+		// A page that answered with its consent wall reads, mechanically,
+		// exactly like a page that answered with its content. Name the
+		// difference.
+		if note := LowYieldNote(part); note != "" {
+			lead = "[Heads up: " + note + ".]\n\n"
+			Debug("[fetch_url] low-yield result for %s: %s", target, note)
+		}
+		published = publishedLine(meta.PubDate, sessLocation(sess), time.Now())
+	} else {
+		imagesNote = ""
+	}
+	Debug("[fetch_url] %s → %s", target, partHeader(from, to, len(text)))
+	return fmt.Sprintf("%sFetched %s%s (%s):\n\n%s%s%s%s%s", lead, target, via, partHeader(from, to, len(text)), published, part, imagesNote, suffix, claim)
+}
+
+// readWholePage reads a page's text, all of it: the plain request, and the
+// headless browser when that was refused or walled. The caller serves it a
+// part at a time.
+func readWholePage(sess *ToolSession, target string) (fetchedPage, error) {
+	text, meta, err := fetchArticleInternal(target, 0)
 	text = strings.TrimSpace(text)
 	// A refused request or a wall (a captcha, a "checking your browser"
 	// page) gets one try in the headless browser before the agent hears of
@@ -459,7 +539,7 @@ func (t *FetchURLTool) runImpl(args map[string]any, sess *ToolSession) (string, 
 	// this itself, and at the moment of failure a model often did not.
 	via := ""
 	if blocked := blockedFetch(err, text); blocked != "" {
-		rendered, images, berr := browser.FetchPage(target, 8000)
+		rendered, images, berr := browser.FetchPage(target, 0)
 		rendered = strings.TrimSpace(rendered)
 		// A page, not a wall and not a stub: a refusal rendered in a browser is
 		// still a refusal ("Forbidden"), and reading it as the page would be
@@ -479,46 +559,13 @@ func (t *FetchURLTool) runImpl(args map[string]any, sess *ToolSession) (string, 
 			if sess.HasTool("screenshot_page") {
 				next = "If seeing the page would answer the question, try screenshot_page; otherwise tell the user this page cannot be read, rather than guessing what it says"
 			}
-			return "", fmt.Errorf("fetch failed: %s, and the headless browser could not read it either (%s). The site is refusing automated access. %s", blocked, why, next)
+			return fetchedPage{}, fmt.Errorf("fetch failed: %s, and the headless browser could not read it either (%s). The site is refusing automated access. %s", blocked, why, next)
 		}
 	}
 	if err != nil {
-		return "", fmt.Errorf("fetch failed: %w", err)
+		return fetchedPage{}, fmt.Errorf("fetch failed: %w", err)
 	}
-	// The tool-claim note rides on every outcome below, including the empty
-	// one: "no readable text" is exactly the moment the reader most needs to
-	// know something else already serves this host.
-	claim := ToolClaimNote(sess, target)
-	imagesNote := textutil.PageImagesNote(meta.Images, textutil.ImageLookHint(sess.HasTool))
-	if text == "" {
-		return "Fetched successfully but the page has no readable text (likely JavaScript-heavy or empty)." + imagesNote + claim, nil
-	}
-	// If the article was likely truncated (close to or at the limit),
-	// auto-cache the full text so the LLM can read the rest if needed.
-	// Heuristic: when extracted text is ≥7900 chars (within 100 of the
-	// 8000 cap), assume more content exists and write the full version
-	// (separately fetched without truncation) to the cache.
-	suffix := ""
-	// Skipped outright with the cache off, rather than left to the write to
-	// refuse: the full text is a second fetch of the whole page.
-	if sess != nil && sess.WorkspaceDir != "" && len(text) >= 7900 && FetchCacheQuotaBytes() > 0 {
-		if full, err := FetchArticle(target, 0); err == nil && len(full) > len(text) {
-			if cachePath, savedAt, _, cerr := writeCacheString(target, sess.WorkspaceDir, full, mime); cerr == nil {
-				Debug("[fetch_url] truncated text auto-cached: %s → %s (full %d chars)", target, cachePath, len(full))
-				suffix = truncationHint(sess, len(full), savedAt)
-			}
-		}
-	}
-	// A page that answered with its consent wall reads, mechanically, exactly
-	// like a page that answered with its content. Name the difference.
-	lead := ""
-	if note := LowYieldNote(text); note != "" {
-		lead = "[Heads up: " + note + ".]\n\n"
-		Debug("[fetch_url] low-yield result for %s: %s", target, note)
-	}
-	Debug("[fetch_url] %s → %d chars", target, len(text))
-	published := publishedLine(meta.PubDate, sessLocation(sess), time.Now())
-	return fmt.Sprintf("%sFetched %s%s (%d chars):\n\n%s%s%s%s%s", lead, target, via, len(text), published, text, imagesNote, suffix, claim), nil
+	return fetchedPage{text: text, meta: meta, via: via}, nil
 }
 
 // blockedFetch names why a plain fetch of a page looks refused rather than
@@ -866,17 +913,6 @@ func fetchURLDirect(sess *ToolSession, target, method, body string, customHeader
 // Silence beats a wrong suggestion. A caller with no way to open the file
 // should conclude exactly that and move on — an honest dead end is a finding.
 // Being pointed at an imaginary tool turns it into a retry loop.
-// truncationHint reports where the untruncated text went, naming a reader the
-// caller actually has. Same rule as binaryRecoveryHint: a caller that cannot
-// reach the rest is told so, rather than pointed at read_file on faith.
-func truncationHint(sess *ToolSession, fullLen int, savedAt string) string {
-	reader := sess.FirstAvailableTool("read_file", "shell", "python", "run_local")
-	if reader == "" {
-		return fmt.Sprintf("\n\n[Truncated: full %d chars cached at %s, but you have no tool that can read it. Work from the text above.]", fullLen, savedAt)
-	}
-	return fmt.Sprintf("\n\n[Truncated: full %d chars cached at %s. Use %s to access the rest.]", fullLen, savedAt, reader)
-}
-
 func binaryRecoveryHint(sess *ToolSession, savedAt string) string {
 	var parts []string
 	if reader := sess.FirstAvailableTool("read_file", "shell", "python", "run_local"); reader != "" {

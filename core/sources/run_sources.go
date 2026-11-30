@@ -25,6 +25,10 @@ type Fetched struct {
 	Title string
 	URL   string
 	Text  string
+	// Part marks a later part of a page read in parts (fetch_url with an
+	// offset): its text is added to what was read of the page, not weighed
+	// against it, or a fact on the second part would never count as read.
+	Part bool
 }
 
 // Extractor turns one tool call into the pages it read. args are the call's
@@ -77,7 +81,7 @@ func NewRunSources() *RunSources { return &RunSources{text: map[string]string{}}
 
 // Add records a page and returns its number. A page read twice keeps its
 // first number, and keeps the longer of the two texts (a search snippet
-// first, the full fetch later).
+// first, the full fetch later); a later part of a page is added to it.
 func (rs *RunSources) Add(f Fetched) int {
 	if rs == nil || strings.TrimSpace(f.URL) == "" {
 		return 0
@@ -93,7 +97,14 @@ func (rs *RunSources) Add(f Fetched) int {
 		}
 		key := NormalizeURL(f.URL)
 		rs.mu.Lock()
-		if len(t) > len(rs.text[key]) {
+		switch had := rs.text[key]; {
+		case f.Part && had != "" && !strings.Contains(had, t):
+			joined := had + "\n\n" + t
+			if len(joined) > maxSourceText {
+				joined = joined[:maxSourceText]
+			}
+			rs.text[key] = joined
+		case len(t) > len(had):
 			rs.text[key] = t
 		}
 		rs.mu.Unlock()
