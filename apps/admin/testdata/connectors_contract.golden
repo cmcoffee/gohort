@@ -73,9 +73,9 @@ root POST /api/research-sources "{\"connector\":"
 root POST /api/research-sources "{\"connector\":\"ct-find\",\"topics\":[\" Legal \"],\"offer\":true,\"tool_description\":\"Court cases.\"}"
   204 
 root GET /api/research-sources ""
-  200 [{"connector":"ct-find","on":true,"summary":"Web search ⇐ find ⇐ find.example.test (no key)","use":"Research asks it on legal; offered to agents as ct_find_search."}]
+  200 [{"connector":"ct-find","on":true,"summary":"Web search ⇐ find ⇐ find.example.test (no key)","use":"Research asks it on legal; offered to agents as ct_find_search; its searches leave the network."}]
 root GET /api/research-sources?name=ct-find ""
-  200 {"connector":"ct-find","topics":["legal"],"always":false,"offer":true,"tool_name":"ct_find_search","tool_description":"Court cases.","off":false}
+  200 {"connector":"ct-find","topics":["legal"],"always":false,"offer":true,"tool_name":"ct_find_search","tool_description":"Court cases.","reach":"","off":false}
 root GET /api/research-sources?name=ct-nope ""
   404 no research source on ct-nope
 root POST /api/research-sources?action=off&name=ct-find ""

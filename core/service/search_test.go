@@ -198,3 +198,39 @@ func TestSourceGetReadsWithTheConnectionsKey(t *testing.T) {
 		t.Errorf("a connector a change holds was read: %v", err)
 	}
 }
+
+// Where a research source's searches go is told from its connector's address
+// unless the administrator says: a private address is inside, a public one
+// outside, an address filled in from settings outside, and the administrator's
+// setting wins over all of them. It is what a rule bound to #outside_search
+// reads.
+func TestWhereAResearchSourcesSearchesGo(t *testing.T) {
+	world(t)
+	save := func(name, base, reach string) {
+		t.Helper()
+		spec := map[string]any{
+			"config": []any{map[string]any{"name": "host"}},
+			"provider": map[string]any{"transport": "http", "base_url": base, "auth": map[string]any{"none": true},
+				"operations": map[string]any{"find": map[string]any{"url": "/find?q={query}"}}},
+			"provides": []any{map[string]any{"capability": "web.search", "steps": []any{map[string]any{"call": "find"}},
+				"output": map[string]any{"results": map[string]any{"path": "hits", "fields": map[string]any{"title": "name", "url": "href"}}}}},
+		}
+		raw, _ := json.Marshal(spec)
+		if err := SaveConnector(RootDB, Connector{Name: name, Kind: Kind, Spec: raw}); err != nil {
+			t.Fatal(err)
+		}
+		if err := SaveResearchSource(RootDB, ResearchSource{Connector: name, ToolName: name + "_search", Reach: reach}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	save("wiki", "http://10.0.0.7:8080", "")
+	save("pubmed", "https://eutils.example.org", "")
+	save("templated", "https://{config.host}/api", "")
+	save("relay", "http://192.168.0.9", sourcehooks.ReachOutside)
+	save("vendor", "https://search.vendor.example", sourcehooks.ReachInternal)
+	for name, outside := range map[string]bool{"wiki": false, "pubmed": true, "templated": true, "relay": true, "vendor": false} {
+		if got := OutsideSearchTool(name + "_search"); got != outside {
+			t.Errorf("%s: its searches leave the network = %v, want %v", name, got, outside)
+		}
+	}
+}

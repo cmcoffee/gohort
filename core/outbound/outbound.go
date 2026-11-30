@@ -279,11 +279,42 @@ type Query struct {
 	Internal func() bool
 }
 
+// RuleCheck, when set, judges q against the administrator's rules bound to
+// searches (Oversight > Rules: "#web_search ...", "#outside_search ...") and
+// gives the refusal, or "" to send. Orchestrate sets it. It is how a search
+// that no agent's turn judged (an app's, a research pipeline's) meets those
+// rules; a call its turn already judged is marked (WithRulesJudged) and
+// skipped, so it is not judged twice.
+var RuleCheck func(ctx context.Context, q Query) string
+
+type rulesJudgedKey struct{}
+
+// WithRulesJudged marks ctx as a tool call the agent's own turn already put
+// through its rule check, before it ran.
+func WithRulesJudged(ctx context.Context) context.Context {
+	return context.WithValue(ctx, rulesJudgedKey{}, true)
+}
+
+// RulesJudged reports whether ctx is such a call.
+func RulesJudged(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(rulesJudgedKey{}).(bool)
+	return v
+}
+
 // CheckQuery puts q through the check: "" to send it, or the refusal the
-// caller returns instead of sending. A query that names what ctx's work
-// marks private, or carries a ticket ID or an internal address, is an event:
-// watched (sent) or refused, as QueryMode says.
+// caller returns instead of sending. The administrator's search rules come
+// first (RuleCheck). Then a query that names what ctx's work marks private,
+// or carries a ticket ID or an internal address, is an event: watched (sent)
+// or refused, as QueryMode says.
 func CheckQuery(ctx context.Context, q Query) string {
+	if RuleCheck != nil {
+		if refusal := RuleCheck(ctx, q); refusal != "" {
+			return refusal
+		}
+	}
 	why := Leak(q.Text, PrivateTerms(ctx))
 	if why == "" {
 		return ""

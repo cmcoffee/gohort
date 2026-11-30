@@ -8,6 +8,7 @@ package core
 import (
 	"context"
 	"fmt"
+	neturl "net/url"
 	"strings"
 
 	"github.com/cmcoffee/gohort/core/media"
@@ -79,6 +80,53 @@ func FindSourceHookByToolName(name string) (SourceHook, bool) {
 		}
 	}
 	return SourceHook{}, false
+}
+
+// researchSourceInside reports whether a research source's searches stay
+// inside the network. The administrator's Reach decides when set. Otherwise
+// the web search engine is always outside (a self-hosted engine on a private
+// address still forwards the query to public ones), and a source is inside
+// only when its address is (hostInside). One whose address cannot be read is
+// outside, so a rule about what leaves the network still checks it.
+func researchSourceInside(h SourceHook) bool {
+	switch strings.TrimSpace(h.Reach) {
+	case sourcehooks.ReachInternal:
+		return true
+	case sourcehooks.ReachOutside:
+		return false
+	}
+	if sourcehooks.IsSearchEngine(h) {
+		return false
+	}
+	host := h.Host
+	if host == "" && h.Connector == "" {
+		if u, err := neturl.Parse(strings.TrimSpace(h.Endpoint)); err == nil {
+			host = u.Hostname()
+		}
+	}
+	return hostInside(host)
+}
+
+// OutsideSearchTool reports whether a call to the tool named name sends a
+// search out of the network: web_search always, and a research source's tool
+// when researchSourceInside says it is outside. It is what a rule bound to
+// #outside_search is judged on. name may also be a research source's
+// connector, for a search an app or a research run makes by the source rather
+// than by its tool.
+func OutsideSearchTool(name string) bool {
+	name = strings.TrimSpace(name)
+	if name == "web_search" {
+		return true
+	}
+	if h, ok := FindSourceHookByToolName(name); ok {
+		return !researchSourceInside(h)
+	}
+	for _, h := range sourcehooks.Sources() {
+		if h.Connector != "" && strings.EqualFold(h.Connector, name) {
+			return !researchSourceInside(h)
+		}
+	}
+	return false
 }
 
 // sourceHookToAgentToolDef converts one SourceHook into an

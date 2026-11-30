@@ -9,6 +9,7 @@ package service
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"net/url"
 	"sort"
@@ -46,6 +47,10 @@ type ResearchSource struct {
 	ToolDescription string `json:"tool_description,omitempty"`
 	// Off keeps the entry and asks nothing of the connector.
 	Off bool `json:"off,omitempty"`
+	// Reach is the administrator's word on whether its searches stay inside
+	// the network (sourcehooks.ReachInternal / ReachOutside), or "" to tell
+	// from the connector's address.
+	Reach string `json:"reach,omitempty"`
 }
 
 // ListResearchSources is every research source, by connector name.
@@ -144,9 +149,29 @@ func searchSources() []sourcehooks.SourceHook {
 		}
 		out = append(out, sourcehooks.SourceHook{Name: c.Name, Type: sourcehooks.HookTypeAPI, Connector: c.Name,
 			TriggerDomains: rs.Topics, AlwaysActive: rs.Always,
-			ExposeToLLM: rs.ToolName != "", ToolName: rs.ToolName, ToolDescription: rs.ToolDescription})
+			ExposeToLLM: rs.ToolName != "", ToolName: rs.ToolName, ToolDescription: rs.ToolDescription,
+			Reach: rs.Reach, Host: connectorHost(c)})
 	}
 	return out
+}
+
+// connectorHost is the host a connector's calls go to, read off its base
+// address, or "" when that is not a plain address (one filled in from the
+// page's settings, say). "" counts as outside the network.
+func connectorHost(c Connector) string {
+	var spec struct {
+		Provider struct {
+			BaseURL string `json:"base_url"`
+		} `json:"provider"`
+	}
+	if json.Unmarshal(c.Spec, &spec) != nil || strings.Contains(spec.Provider.BaseURL, "{") {
+		return ""
+	}
+	u, err := url.Parse(strings.TrimSpace(spec.Provider.BaseURL))
+	if err != nil {
+		return ""
+	}
+	return u.Hostname()
 }
 
 // noUsableLink stands where a result's link would be when the search gave a

@@ -168,6 +168,12 @@ const (
 	HookAuthBearer SourceHookAuth = "bearer"  // Bearer token in Authorization header
 )
 
+// A research source's Reach, set by the administrator (SourceHook.Reach).
+const (
+	ReachInternal = "internal" // its searches stay inside the network
+	ReachOutside  = "outside"  // its searches leave the network, whatever its address
+)
+
 // SourceHook is a research source as research and agents ask it: a search
 // connector's entry (Connector names it), with its topics and agent tool.
 // It is also the shape a Source Hook was stored in, before Source Hooks
@@ -184,6 +190,14 @@ type SourceHook struct {
 	// connector (core/service) the entry stands for: research asks it on its
 	// topics like a hook, through ConnectorSearch. Never stored.
 	Connector string `json:"connector,omitempty"`
+	// Reach is the administrator's word on whether this source's searches
+	// stay inside the network: ReachInternal, ReachOutside, or "" to tell
+	// from its address (core's researchSourceInside). A relay on a private
+	// address that forwards to public engines is set to ReachOutside.
+	Reach string `json:"reach,omitempty"`
+	// Host is where a connector entry's searches go, read off the connector's
+	// address when ConnectorSources makes the entry. Never stored.
+	Host string `json:"-"`
 
 	// API/RAG hooks: how to call the endpoint.
 	QueryParam   string `json:"query_param"`   // Query parameter name (e.g., "q", "query", "term")

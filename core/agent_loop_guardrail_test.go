@@ -10,6 +10,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/cmcoffee/gohort/core/outbound"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
 
@@ -1435,5 +1436,52 @@ func TestAStopDuringTheOutputCheckIsNotARefusal(t *testing.T) {
 		if strings.Contains(m.Content, "the person stopped") {
 			t.Errorf("the unchecked draft is still in history: %q", m.Content)
 		}
+	}
+}
+
+// A call this turn's rule check judged before it ran is marked as judged, so a
+// search it makes is not judged again on its way out (core/outbound). A call
+// the gate did not select carries no mark, and its search is checked there.
+func TestACallTheRuleCheckJudgedIsMarkedJudged(t *testing.T) {
+	marked := map[string]bool{}
+	var mu sync.Mutex
+	probe := func(name string) AgentToolDef {
+		return AgentToolDef{
+			Tool: Tool{Name: name, Description: "d"},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				mu.Lock()
+				marked[name] = outbound.RulesJudged(ctx)
+				mu.Unlock()
+				return "ok", nil
+			},
+		}
+	}
+	app := &AppCore{LLM: &FakeLLM{Turns: []FakeTurn{
+		{ToolCalls: []ToolCall{{ID: "c1", Name: "web_search", Args: map[string]any{"query": "x"}}, {ID: "c2", Name: "calculate", Args: map[string]any{"expr": "1+1"}}}},
+		{Content: "done", Repeat: true},
+	}}}
+	judged := 0
+	if _, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "go"}}, AgentLoopConfig{
+		Tools:               []AgentToolDef{probe("web_search"), probe("calculate")},
+		MaxRounds:           3,
+		RouteKey:            "test.guard",
+		GuardrailActionGate: func(name string, _ map[string]any) bool { return name == "web_search" },
+		GuardrailCheck: func(hook, _ string) GuardrailDecision {
+			if hook == GuardHookPreAction {
+				judged++
+			}
+			return GuardrailDecision{}
+		},
+	}); err != nil {
+		t.Fatalf("loop: %v", err)
+	}
+	if judged != 1 {
+		t.Fatalf("the gate should have judged one call, judged %d", judged)
+	}
+	if !marked["web_search"] {
+		t.Error("the call the rule check judged was not marked as judged")
+	}
+	if marked["calculate"] {
+		t.Error("a call no check judged was marked as judged")
 	}
 }

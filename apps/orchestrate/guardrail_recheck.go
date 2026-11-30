@@ -186,7 +186,7 @@ func recheckDetail(agent AgentRecord, hookPoint, candidate string, who requester
 		// neither read exactly like one bound to both.
 		where := "applies to everything"
 		if len(r.Tools) > 0 {
-			where = "applies to " + strings.Join(r.Tools, ", ")
+			where = "applies to " + strings.Join(r.boundNames(), ", ")
 		}
 		own = append(own, "- "+strings.TrimSpace(r.Text)+" ("+where+")")
 	}

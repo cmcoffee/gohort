@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/cmcoffee/gohort/core/outbound"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -449,5 +450,53 @@ func TestOutboundDecisionsAreRecorded(t *testing.T) {
 	}
 	if strings.Join(got, "\n") != strings.Join(want, "\n") {
 		t.Errorf("recorded:\n%s\nwant:\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// Inside the network means a private address, a name only a private network
+// resolves, or a site the administrator set to Always allow. Anything else,
+// an unreadable or empty address included, is outside, so a rule about what
+// leaves the network still checks it.
+func TestWhatCountsAsInsideTheNetwork(t *testing.T) {
+	db := researchSourceTestDB(t)
+	AdminSites.Set(db, "wiki.example.com", PolicyAllow)
+	AdminSites.Set(db, "blocked.example.com", PolicyBlock)
+	for host, want := range map[string]bool{
+		"10.0.0.5": true, "192.168.1.20": true, "127.0.0.1": true, "localhost": true,
+		"jira": true, "nas.local": true, "build.internal": true, "printer.lan": true,
+		"router.home.arpa": true, "wiki.example.com": true, "WIKI.example.com.": true,
+		"blocked.example.com": false, "www.example.org": false, "8.8.8.8": false, "": false,
+	} {
+		if got := hostInside(host); got != want {
+			t.Errorf("hostInside(%q) = %v, want %v", host, got, want)
+		}
+	}
+}
+
+// A research source is inside when the administrator says so, outside when
+// they say so, and otherwise by its address. The web search engine is always
+// outside: a self-hosted engine on a private address still forwards the query
+// to public ones. #outside_search is judged on what this says.
+func TestWhichSearchesLeaveTheNetwork(t *testing.T) {
+	researchSourceTestDB(t,
+		SourceHook{Name: "wiki", Connector: "wiki", ExposeToLLM: true, ToolName: "wiki_search", Host: "10.1.2.3"},
+		SourceHook{Name: "pubmed", Connector: "pubmed", ExposeToLLM: true, ToolName: "pubmed_search", Host: "eutils.ncbi.nlm.nih.gov"},
+		SourceHook{Name: "relay", Connector: "relay", ExposeToLLM: true, ToolName: "relay_search", Host: "192.168.0.9", Reach: sourcehooks.ReachOutside},
+		SourceHook{Name: "vendor", Connector: "vendor", ExposeToLLM: true, ToolName: "vendor_search", Host: "search.vendor.example", Reach: sourcehooks.ReachInternal},
+		SourceHook{Name: "templated", Connector: "templated", ExposeToLLM: true, ToolName: "templated_search", Host: ""},
+	)
+	for name, want := range map[string]bool{
+		"web_search": true, "pubmed_search": true, "relay_search": true, "templated_search": true,
+		"wiki_search": false, "vendor_search": false, "fetch_url": false, "send_email": false,
+	} {
+		if got := OutsideSearchTool(name); got != want {
+			t.Errorf("OutsideSearchTool(%q) = %v, want %v", name, got, want)
+		}
+	}
+	saved := sourcehooks.EngineHook
+	sourcehooks.EngineHook = func() string { return "searxng" }
+	t.Cleanup(func() { sourcehooks.EngineHook = saved })
+	if researchSourceInside(SourceHook{Name: "searxng", Host: "192.168.0.50"}) {
+		t.Error("the web search engine counted as inside because of its address")
 	}
 }

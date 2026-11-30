@@ -968,6 +968,16 @@ func guardrailBoundTools(agent AgentRecord) map[string]bool {
 	out := map[string]bool{}
 	for _, r := range enforcedGuardrailRules(agent) {
 		for _, tool := range r.Tools {
+			if tool == outsideSearchGroup {
+				// The group stands for the searches that leave the network.
+				out["web_search"] = true
+				for _, def := range ResearchSourceTools(nil) {
+					if OutsideSearchTool(def.Tool.Name) {
+						out[def.Tool.Name] = true
+					}
+				}
+				continue
+			}
 			out[tool] = true
 		}
 	}

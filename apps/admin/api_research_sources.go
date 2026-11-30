@@ -15,6 +15,7 @@ import (
 	"github.com/cmcoffee/gohort/core/activity"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/service"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
@@ -34,12 +35,36 @@ type researchSourceForm struct {
 	Offer           bool     `json:"offer"`
 	ToolName        string   `json:"tool_name"`
 	ToolDescription string   `json:"tool_description"`
+	Reach           string   `json:"reach"`
 	Off             bool     `json:"off"`
 }
 
 func researchFormOf(rs service.ResearchSource) researchSourceForm {
 	return researchSourceForm{Connector: rs.Connector, Topics: rs.Topics, Always: rs.Always, Offer: rs.ToolName != "",
-		ToolName: rs.ToolName, ToolDescription: rs.ToolDescription, Off: rs.Off}
+		ToolName: rs.ToolName, ToolDescription: rs.ToolDescription, Reach: rs.Reach, Off: rs.Off}
+}
+
+// researchReachOf is what the reach a form sent is stored as: one of the two
+// settings, or "" to tell from the address.
+func researchReachOf(v string) string {
+	switch v = strings.TrimSpace(v); v {
+	case sourcehooks.ReachInternal, sourcehooks.ReachOutside:
+		return v
+	}
+	return ""
+}
+
+// researchReachSaid is where a source's searches go, as its row says it ("; "
+// first): what a rule bound to #outside_search reads. Nothing for a source
+// that is off, which asks nothing and is not among the sources the rule reads.
+func researchReachSaid(rs service.ResearchSource) string {
+	if rs.Off {
+		return ""
+	}
+	if OutsideSearchTool(rs.Connector) {
+		return "; its searches leave the network"
+	}
+	return "; its searches stay inside the network"
 }
 
 // handleResearchSources is every source as its row reads (?name= one
@@ -72,7 +97,7 @@ func (a *AdminApp) handleResearchSources(c *jsonapi.Call) (any, error) {
 			summary = "its connector is gone"
 		}
 		rows = append(rows, map[string]any{"connector": rs.Connector, "on": !rs.Off,
-			"use": "Research asks it " + asked + "; " + agents + ".", "summary": summary})
+			"use": "Research asks it " + asked + "; " + agents + researchReachSaid(rs) + ".", "summary": summary})
 	}
 	return rows, nil
 }
@@ -110,7 +135,8 @@ func (a *AdminApp) handleResearchSourceSwitch(c *jsonapi.Call, _ struct{}) (any,
 // handleResearchSourceSave saves a source, which puts its connector to use
 // when it is on.
 func (a *AdminApp) handleResearchSourceSave(c *jsonapi.Call, req researchSourceForm) (any, error) {
-	rs := service.ResearchSource{Connector: req.Connector, Topics: req.Topics, Always: req.Always, Off: req.Off}
+	rs := service.ResearchSource{Connector: req.Connector, Topics: req.Topics, Always: req.Always, Off: req.Off,
+		Reach: researchReachOf(req.Reach)}
 	if req.Offer {
 		rs.ToolName, rs.ToolDescription = req.ToolName, req.ToolDescription
 		if strings.TrimSpace(rs.ToolName) == "" {

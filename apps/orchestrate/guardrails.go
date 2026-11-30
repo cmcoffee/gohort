@@ -472,13 +472,37 @@ func ruleAppliesToTool(r guardrailRule, toolName string) bool {
 	if len(r.Tools) == 0 {
 		return true
 	}
-	return slices.Contains(r.Tools, strings.ToLower(strings.TrimSpace(toolName)))
+	toolName = strings.ToLower(strings.TrimSpace(toolName))
+	if slices.Contains(r.Tools, toolName) {
+		return true
+	}
+	return toolName != "" && slices.Contains(r.Tools, outsideSearchGroup) && OutsideSearchTool(toolName)
 }
+
+// outsideSearchGroup is the name a rule binds to for every search that leaves
+// the network: web_search, and each research source whose searches go
+// outside (core's OutsideSearchTool). Read at every check, so a source added
+// later is covered without editing the rule, and an internal one, which may
+// search for internal names, is not.
+const outsideSearchGroup = "outside_search"
 
 // boundTo names the tools a rule is bound to, "web_search or fetch_url", or ""
 // for a rule that applies to everything.
 func (r guardrailRule) boundTo() string {
-	return strings.Join(r.Tools, " or ")
+	return strings.Join(r.boundNames(), " or ")
+}
+
+// boundNames are the tools a rule is bound to as a person reads them: the
+// group said in words rather than by its marker name.
+func (r guardrailRule) boundNames() []string {
+	names := make([]string, len(r.Tools))
+	for i, n := range r.Tools {
+		if n == outsideSearchGroup {
+			n = "any search that leaves the network"
+		}
+		names[i] = n
+	}
+	return names
 }
 
 // ruleIsCorrectable reports whether the rule the warden named was authored as
@@ -795,11 +819,11 @@ func renderGuardrailsPromptSection(agent AgentRecord) string {
 		// "never email anyone outside the company" as a rule about its conduct
 		// and declines to DISCUSS the topic, which is not what was asked for —
 		// and it is the binding, not the prose, that says so.
-		if len(r.Tools) == 1 {
+		if len(r.Tools) == 1 && r.Tools[0] != outsideSearchGroup {
 			b.WriteString(" (applies when you use the ")
 			b.WriteString(r.Tools[0])
 			b.WriteString(" tool)")
-		} else if len(r.Tools) > 1 {
+		} else if len(r.Tools) > 0 {
 			b.WriteString(" (applies when you use ")
 			b.WriteString(r.boundTo())
 			b.WriteString(")")

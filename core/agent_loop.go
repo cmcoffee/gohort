@@ -17,6 +17,7 @@ import (
 	"github.com/cmcoffee/snugforge/nfo"
 
 	"github.com/cmcoffee/gohort/core/costledger"
+	"github.com/cmcoffee/gohort/core/outbound"
 	"github.com/cmcoffee/gohort/core/prompts"
 	"github.com/cmcoffee/gohort/core/toolnote"
 )
@@ -72,6 +73,17 @@ func ToolCallIDFrom(ctx context.Context) string {
 // error the loop surfaces as an IsError result, so the model sees "tool
 // panicked: ..." and can adjust. The full stack goes to the debug log, never into
 // the model's context (stacks are large and not useful to the LLM).
+// toolCallCtx is the context a tool call runs on: its call id, and the mark
+// that this turn's rule check already judged it (rulesJudged), so a search it
+// makes is not judged a second time on its way out (core/outbound).
+func (lr *loopRun) toolCallCtx(id string) context.Context {
+	ctx := WithToolCallID(lr.ctx, id)
+	if lr.rulesJudged[id] {
+		ctx = outbound.WithRulesJudged(ctx)
+	}
+	return ctx
+}
+
 func safeInvoke(ctx context.Context, name string, handler ToolHandlerFunc, args map[string]any) (output string, err error) {
 	// Deferred FIRST so it runs LAST: after the recover below has turned a
 	// panic into the error this call ends with.
@@ -588,6 +600,9 @@ type loopRun struct {
 	// The last pictures shown to the model on a coming step: where in history
 	// they went and how many (noteUnshownPictures).
 	viewMsgAt, viewMsgPictures int
+	// The calls this turn's rule check judged before they ran, by call id: a
+	// search among them meets no second check on its way out (outbound).
+	rulesJudged map[string]bool
 	confirmFn   ConfirmFunc
 	// Capability allow-set, computed once. Static tools and dynamic ones
 	// (from cfg.DynamicTools) both pass through the same filter — runtime
@@ -2615,7 +2630,7 @@ func (lr *loopRun) recordResponse() loopAction {
 		// Execute the tool.
 		// No text: a prompt-tool round's content IS the call, written as prose.
 		traceRound(lr.ctx, lr.round, "")
-		output, toolErr := safeInvoke(WithToolCallID(lr.ctx, tc.ID), tc.Name, lr.handlers[tc.Name], tc.Args)
+		output, toolErr := safeInvoke(lr.toolCallCtx(tc.ID), tc.Name, lr.handlers[tc.Name], tc.Args)
 		lr.toolFiredThisTurn = true
 		lr.toolsRun++
 		toolErrors := 0
@@ -3970,6 +3985,10 @@ func (lr *loopRun) toolRoundPlanCalls() loopAction {
 			// still leaves the agent a compliant way to finish the task, so
 			// this stays block-and-continue no matter which rule fired.
 			// Ending the turn is the escalation counter's job.
+			if lr.rulesJudged == nil {
+				lr.rulesJudged = map[string]bool{}
+			}
+			lr.rulesJudged[tc.ID] = true
 			if dec := lr.cfg.GuardrailCheck(GuardHookPreAction, tc.Name+" "+formatArgsForGuardrail(tc.Args)); dec.Blocked {
 				Debug("[agent_loop] guardrail blocked pre-action: %s", tc.Name)
 				lr.rs.guardBlockedThisRound = true
@@ -4301,7 +4320,7 @@ func (lr *loopRun) dispatchTools() loopAction {
 	if len(lr.rs.work) == 1 {
 		// Single call — no goroutine overhead.
 		w := lr.rs.work[0]
-		output, err := safeInvoke(WithToolCallID(lr.ctx, w.tc.ID), w.tc.Name, w.handler, w.tc.Args)
+		output, err := safeInvoke(lr.toolCallCtx(w.tc.ID), w.tc.Name, w.handler, w.tc.Args)
 		if err != nil {
 			lr.debugToolErr(toolCallLabel(w.tc), err)
 			lr.rs.results[w.index] = ToolResult{ID: w.tc.ID, Content: fmt.Sprintf("Error: %s", err), IsError: true}
@@ -4315,7 +4334,7 @@ func (lr *loopRun) dispatchTools() loopAction {
 		var wg sync.WaitGroup
 		var errCount int32
 		invokeStore := func(w toolWork) {
-			output, err := safeInvoke(WithToolCallID(lr.ctx, w.tc.ID), w.tc.Name, w.handler, w.tc.Args)
+			output, err := safeInvoke(lr.toolCallCtx(w.tc.ID), w.tc.Name, w.handler, w.tc.Args)
 			if err != nil {
 				lr.debugToolErr(toolCallLabel(w.tc), err)
 				lr.rs.results[w.index] = ToolResult{ID: w.tc.ID, Content: fmt.Sprintf("Error: %s", err), IsError: true}

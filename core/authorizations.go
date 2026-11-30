@@ -693,6 +693,27 @@ func (l adminSiteList) List(db Database) []PolicyEntry {
 	return out
 }
 
+// hostInside reports whether host is inside this deployment's network: a
+// private or loopback address, a name only a private network resolves
+// (localhost, .local, .internal, .lan, .home.arpa, or one with no dot), or a
+// site the administrator set to Always allow on "Sites agents may send to",
+// which is where the administrator says what the network's edge is.
+// Anything else, an empty host included, is outside: a rule about what
+// leaves the network then still checks it.
+func hostInside(host string) bool {
+	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+	if host == "" {
+		return false
+	}
+	if IsNonPublicHost(host) || strings.HasSuffix(host, ".lan") || strings.HasSuffix(host, ".home.arpa") {
+		return true
+	}
+	if net.ParseIP(host) == nil && !strings.Contains(host, ".") {
+		return true
+	}
+	return AdminSites.Policy(RootDB, host) == PolicyAllow
+}
+
 // SiteFromInput is the site a typed address names, keyed as the write check
 // keys it (lower case, no port, path or trailing dot), or why it cannot be one.
 // A full link is accepted, since that is what people have to hand.

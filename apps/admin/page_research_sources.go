@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
@@ -77,6 +78,13 @@ func researchSourceFields(editing bool) []ui.FormField {
 			Help: "Lowercase letters, digits and _. A skill grants it as a tool of its own by this name."},
 		{Field: "tool_description", Label: "When agents should ask it", Type: "textarea", Rows: 3, ShowWhen: "offer",
 			Help: "What it covers, and when to choose it over web_search."},
+		{Field: "reach", Label: "Where its searches go", Type: "select", Options: []ui.SelectOption{
+			{Value: "", Label: "Tell from its address"},
+			{Value: sourcehooks.ReachInternal, Label: "Inside the network"},
+			{Value: sourcehooks.ReachOutside, Label: "Outside the network"},
+		}, Help: "What a rule bound to #outside_search reads: a search inside the network may name internal things.",
+			Detail: "Told from its address, a source is inside when the address is a private one (10.x, 192.168.x, a name ending .local, .internal or .lan, or one with no dot) or a site set to Always allow under Oversight, Sites agents may send to. Anything else, and an address filled in from settings, is outside.\n\n" +
+				"Set it outside for a source on a private address that passes searches on to public engines, such as a self-hosted SearXNG. Web search itself always counts as outside."},
 		{Field: "off", Label: "On", Type: "toggle", Invert: true, Help: "Off keeps the source and asks nothing of it."},
 	}
 }

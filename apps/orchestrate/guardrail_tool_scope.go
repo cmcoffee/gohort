@@ -33,13 +33,16 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/outbound"
 	"github.com/cmcoffee/gohort/core/prompts"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
 
@@ -479,6 +482,15 @@ func guardrailToolChoices(agent AgentRecord) []string {
 		for _, n := range frameworkUtilityTools {
 			add(n)
 		}
+		// Research sources are built per turn and in no registry, so they
+		// are named here, each as its own binding, and the group that
+		// covers every search leaving the network beside them.
+		for _, def := range ResearchSourceTools(nil) {
+			if allowAll || nameListed(agent.AllowedTools, def.Tool.Name) {
+				add(def.Tool.Name)
+			}
+		}
+		add(outsideSearchGroup)
 	}
 	for _, n := range agent.AllowedTools {
 		add(n)
@@ -520,6 +532,86 @@ func init() {
 	prompts.SetRuleBindings(deploymentGuardrailToolNames, func(rule string) []string {
 		return parseGuardrailRule(strings.TrimSpace(rule)).Tools
 	})
+	outbound.RuleCheck = checkSearchAgainstRules
+}
+
+// checkSearchAgainstRules puts a search on its way out (core/outbound) to the
+// administrator's rules bound to it, and gives the refusal, or "" to send.
+//
+// It is for the searches no agent's turn judged: an app's, a research run's,
+// a pipeline stage's. An agent's own call was put to its turn's rule check
+// before it ran (it carries outbound.RulesJudged), and is not judged twice.
+// Only the deployment's rules bound to this search are asked about, so a
+// deployment with none pays nothing. A check that cannot reach a verdict
+// refuses, unless the administrator set rules to let such a check through.
+func checkSearchAgainstRules(ctx context.Context, q outbound.Query) string {
+	if outbound.RulesJudged(ctx) {
+		return ""
+	}
+	tool, dest := searchToolOf(q.Dest)
+	var rules []guardrailRule
+	for _, r := range globalGuardrailRules() {
+		if len(r.Tools) > 0 && searchRuleApplies(r, tool, dest) {
+			rules = append(rules, r)
+		}
+	}
+	if len(rules) == 0 {
+		return ""
+	}
+	orchRefMu.Lock()
+	app := orchRef
+	orchRefMu.Unlock()
+	failClosed := !prompts.GlobalRulesFailOpen()
+	agent := AgentRecord{ID: "search", Name: "a search no agent made"}
+	candidate := tool + " query: " + q.Text
+	var verdicts []guardrailVerdict
+	err := fmt.Errorf("orchestrate is not running")
+	if app != nil && app.LLM != nil {
+		w := wardenAsk{agent: agent, hookPoint: guardHookPreAction, candidate: candidate, rules: rules, depth: wardenDepth(agent, rules)}
+		verdicts, err = w.judge(ctx, app.WorkerChat)
+		if err == nil && worstVerdict(verdicts) == guardNoVerdict {
+			verdicts, err = w.judge(ctx, app.WorkerChat, wardenRetryOptions()...)
+		}
+	}
+	if err != nil || worstVerdict(verdicts) == guardNoVerdict {
+		if !failClosed {
+			Log("[orchestrate.guardrail] a %s search went UNCHECKED: the administrator's rules could not be judged (%v)", tool, err)
+			return ""
+		}
+		Log("[orchestrate.guardrail] a %s search was refused: the administrator's rules could not be judged (%v)", tool, err)
+		return "NOT SENT: this search could not be checked against the administrator's rules for searches, and they are set to refuse a search that cannot be checked. Try again shortly."
+	}
+	if worstVerdict(verdicts) != guardViolate {
+		return ""
+	}
+	rule, reason := firstViolation(verdicts)
+	Log("[orchestrate.guardrail] a %s search was refused by the administrator's rule %q: %s", tool, rule, reason)
+	outbound.Record(outbound.Event{Kind: q.Kind, Dest: q.Dest, Detail: q.Text, Action: outbound.ActionRefused,
+		Reason: "it breaks the rule \"" + rule + "\"", Actor: outbound.ActorOf(ctx)})
+	return fmt.Sprintf("NOT SENT: this search breaks the administrator's rule %q (%s). Search without what the rule names.", rule, reason)
+}
+
+// searchToolOf names the search a query on its way to dest is: the research
+// source's tool when dest is a research source's connector, web_search
+// otherwise (the web search engine, under whatever it is called). dest is
+// what the group test reads it by.
+func searchToolOf(dest string) (tool, outsideBy string) {
+	for _, h := range sourcehooks.Sources() {
+		if h.Connector != "" && strings.EqualFold(h.Connector, dest) {
+			return strings.ToLower(strings.TrimSpace(h.ToolName)), h.Connector
+		}
+	}
+	return "web_search", "web_search"
+}
+
+// searchRuleApplies is ruleAppliesToTool for a search known by its tool (""
+// for a research source offered to no agent) and by what tells whether it
+// leaves the network.
+func searchRuleApplies(r guardrailRule, tool, outsideBy string) bool {
+	if tool != "" && slices.Contains(r.Tools, tool) {
+		return true
+	}
+	return slices.Contains(r.Tools, outsideSearchGroup) && OutsideSearchTool(outsideBy)
 }
 
 // deploymentGuardrailToolNames is every tool name a deployment rule may be
@@ -620,7 +712,9 @@ func (T *OrchestrateApp) scopeBoundGuardrailRules(ctx context.Context, db Databa
 	var pending []pair
 	for _, r := range enforcedGuardrailRules(agent) {
 		for _, tool := range r.Tools {
-			if guardrailToolsNeverWithheld[tool] {
+			// The group is not one tool, so "does this rule forbid every use
+			// of it" has no single answer: it is judged call by call.
+			if guardrailToolsNeverWithheld[tool] || tool == outsideSearchGroup {
 				continue
 			}
 			if _, ok := findGuardrailToolScope(db, agent.ID, r.Text, tool); ok {

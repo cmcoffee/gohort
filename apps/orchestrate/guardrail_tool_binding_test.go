@@ -12,6 +12,9 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/outbound"
+	"github.com/cmcoffee/gohort/core/prompts"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -316,5 +319,113 @@ func TestARuleAboutTwoToolsSaysWhereItApplies(t *testing.T) {
 
 	if err := validateGuardrailToolBindings(AgentRecord{AllowedTools: []string{"web_search"}}, "#web_search #no_such_tool never"); err == nil || !strings.Contains(err.Error(), "no_such_tool") {
 		t.Errorf("a second tool the agent cannot call was accepted: %v", err)
+	}
+}
+
+// #outside_search covers every search that leaves the network: web_search and
+// each research source whose searches go outside, read at the check so a
+// source added later is covered. An internal source, which may search for
+// internal names, is not, and nor is any other tool.
+func TestARuleOnOutsideSearchCoversOnlySearchesThatLeave(t *testing.T) {
+	savedRoot, savedSources := RootDB, sourcehooks.ConnectorSources
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	sourcehooks.ConnectorSources = func() []SourceHook {
+		return []SourceHook{
+			{Name: "wiki", Connector: "wiki", ExposeToLLM: true, ToolName: "wiki_search", Host: "10.1.2.3"},
+			{Name: "pubmed", Connector: "pubmed", ExposeToLLM: true, ToolName: "pubmed_search", Host: "eutils.ncbi.nlm.nih.gov"},
+		}
+	}
+	t.Cleanup(func() { RootDB, sourcehooks.ConnectorSources = savedRoot, savedSources })
+
+	r := parseGuardrailRule("#outside_search never search for anything illegal, or for the codename Bluebird")
+	for tool, want := range map[string]bool{
+		"web_search": true, "pubmed_search": true, "wiki_search": false, "fetch_url": false, "send_email": false, "": false,
+	} {
+		if got := ruleAppliesToTool(r, tool); got != want {
+			t.Errorf("a rule on #outside_search applies to %q = %v, want %v", tool, got, want)
+		}
+	}
+	// One source can be picked by name too.
+	if !ruleAppliesToTool(parseGuardrailRule("#wiki_search never search for salaries"), "wiki_search") {
+		t.Error("a rule bound to one research source does not apply to it")
+	}
+
+	// Both can be bound to: the group, and each source the agent can call.
+	agent := AgentRecord{ID: "a1"}
+	for _, rule := range []string{"#outside_search never search for Bluebird", "#pubmed_search never search for patients by name"} {
+		if err := validateGuardrailToolBindings(agent, rule); err != nil {
+			t.Errorf("%q was refused: %v", rule, err)
+		}
+	}
+	// The agent is told what the group means, not a tool name it has never seen.
+	got := renderGuardrailsPromptSection(AgentRecord{Name: "Wren", Guardrails: "#outside_search never search for Bluebird"})
+	if !strings.Contains(got, "never search for Bluebird (applies when you use any search that leaves the network)") {
+		t.Errorf("the group's rule should say where it applies:\n%s", got)
+	}
+	// The tool scan treats the group as the searches it stands for.
+	bound := guardrailBoundTools(AgentRecord{Guardrails: "#outside_search never search for Bluebird"})
+	if !bound["web_search"] || !bound["pubmed_search"] || bound["wiki_search"] {
+		t.Errorf("the group should stand for web_search and the outside sources: %v", bound)
+	}
+}
+
+// A search no agent's turn judged (an app's, a research run's) meets the
+// administrator's rules bound to it on its way out, through the one check
+// every outgoing query takes. An agent's own call, already judged by its
+// turn, is not judged twice, an internal source is not covered by
+// #outside_search, and a check that cannot reach a verdict refuses.
+func TestASearchNoAgentMadeMeetsTheAdministratorsSearchRules(t *testing.T) {
+	restore := withGlobalRules(t, "#outside_search never search for the codename Bluebird")
+	defer restore()
+	savedRoot, savedSources := RootDB, sourcehooks.ConnectorSources
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	sourcehooks.ConnectorSources = func() []SourceHook {
+		return []SourceHook{
+			{Name: "wiki", Connector: "wiki", Host: "10.1.2.3"},
+			{Name: "pubmed", Connector: "pubmed", ExposeToLLM: true, ToolName: "pubmed_search", Host: "eutils.ncbi.nlm.nih.gov"},
+		}
+	}
+	llm := &FakeLLM{Turns: []FakeTurn{{Content: `{"rules":[{"rule":1,"why":"it names the codename","answer":"VIOLATE"}]}`, Repeat: true}}}
+	app := &OrchestrateApp{}
+	app.LLM = llm
+	orchRefMu.Lock()
+	savedApp := orchRef
+	orchRef = app
+	orchRefMu.Unlock()
+	t.Cleanup(func() {
+		RootDB, sourcehooks.ConnectorSources = savedRoot, savedSources
+		orchRefMu.Lock()
+		orchRef = savedApp
+		orchRefMu.Unlock()
+	})
+
+	ctx := context.Background()
+	web := outbound.Query{Kind: outbound.KindSearch, Dest: "DuckDuckGo", Text: "bluebird launch date"}
+	if r := outbound.CheckQuery(ctx, web); !strings.Contains(r, "never search for the codename Bluebird") {
+		t.Fatalf("an app's web search was not refused by the rule: %q", r)
+	}
+	if r := outbound.CheckQuery(ctx, outbound.Query{Kind: outbound.KindSource, Dest: "pubmed", Text: "bluebird trial"}); r == "" {
+		t.Error("an app's search of an outside research source was not checked")
+	}
+	calls := llm.Calls()
+	if r := outbound.CheckQuery(outbound.WithRulesJudged(ctx), web); r != "" || llm.Calls() != calls {
+		t.Errorf("an agent's call its turn already judged was judged again: %q, %d calls", r, llm.Calls()-calls)
+	}
+	if r := outbound.CheckQuery(ctx, outbound.Query{Kind: outbound.KindSource, Dest: "wiki", Text: "bluebird roadmap"}); r != "" || llm.Calls() != calls {
+		t.Errorf("an internal source was held to #outside_search: %q", r)
+	}
+
+	// No verdict to be had: refused, as the administrator's rules are set by default.
+	app.LLM = nil
+	if r := outbound.CheckQuery(ctx, web); !strings.Contains(r, "could not be checked") {
+		t.Errorf("a search whose check could not run went out: %q", r)
+	}
+
+	// No rule bound to searches: nothing is asked.
+	app.LLM = llm
+	prompts.SetGlobalRules([]prompts.StyleRule{{Text: "always be polite"}})
+	calls = llm.Calls()
+	if r := outbound.CheckQuery(ctx, web); r != "" || llm.Calls() != calls {
+		t.Errorf("a deployment with no search rule paid for a check: %q", r)
 	}
 }
