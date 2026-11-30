@@ -5085,9 +5085,10 @@
     // panels with fresh result data.
     function renderAgentToolPanel(panel) {
       var tools = panel.parentNode && panel.parentNode.tools || [];
-      // Where steps are shown, a reply's steps are a finished turn's: grouped,
-      // and folded behind one line.
-      if (cfg.show_steps) { buildStepList(panel, tools, true); return; }
+      // Where steps are shown, a reply's steps are drawn as they were live,
+      // routine ones grouped. Not folded behind a line of their own: the
+      // button that opened them is that line.
+      if (cfg.show_steps) { buildStepList(panel, tools, false); return; }
       panel.innerHTML = '';
       tools.forEach(function(t) { panel.appendChild(renderAgentToolEntry(t)); });
     }
@@ -5207,8 +5208,8 @@
     }
     // stepsToReply hands the turn's live steps to the reply they led to, the
     // moment its first words arrive: they leave the conversation and become
-    // the reply's own list, folded behind one line under its text, where a
-    // reload draws them too. Live they ran above the working dots, and kept
+    // the reply's own list, closed behind its tools button, where a reload
+    // draws them too. Live they ran above the working dots, and kept
     // there they ended up above the reply while a reload put them below it.
     // A step still running goes with them and its result lands there; what
     // the agent does after it wrote starts a new list below.
@@ -5403,12 +5404,9 @@
       }, [label]);
       if (bar) bar.appendChild(toggle);
       else msgEl.appendChild(toggle); // fallback: no action bar (e.g. truncate_url off)
-      // Where steps are shown, a reply's list is open from the start.
-      if (cfg.show_steps) {
-        panel.style.display = '';
-        toggle.classList.add('open');
-        renderAgentToolPanel(panel);
-      }
+      // A reply's list starts closed, steps shown or not: once the reply
+      // has begun, what it says is what to read, and the steps that led to
+      // it are one tap away behind the button.
     }
 
     // ensureMsgBubbleFor materializes (or returns) a bubble keyed by

@@ -395,10 +395,9 @@ type AgentLoopPanel struct {
 	// ShowSteps shows each tool call as a line in the conversation as the
 	// turn runs: a spinner and its seconds while it runs, a mark when it
 	// ends, and what it covered when opened. When the reply's first words
-	// arrive, the list moves under the reply, folded behind one line, where
-	// a reload draws it too; what the agent does after that starts a new
-	// list. A reply's list of calls opens with it, instead of behind its
-	// "N tools" button. An app words its
+	// arrive, the list moves to the reply, closed behind its "N tools"
+	// button as a reload draws it; what the agent does after that starts a
+	// new list. An app words its
 	// tools' lines with window.uiRegisterStepSummary. It implies
 	// LockActivity: the steps are in the conversation, so there is no
 	// activity pane to open.
