@@ -6659,6 +6659,7 @@
     // the waits between rounds after it are the dots alone, the steps above
     // them being what shows the turn is moving.
     var turnHeard = false;
+    var processingQuietMs = 4000;
     var thinkLiveTimer = null;
     function noteThinking(ev) {
       // Timed from when the span began on the server when that is known: a
@@ -6699,7 +6700,11 @@
     // prompt being read, not the agent doing anything yet, so it does not say
     // thinking until reasoning arrives, nor working. thinkingLabel's timing,
     // under its own word.
+    // Under processingQuietMs it is the dots alone: most first calls answer
+    // in a second or two, and a word that flashes past says nothing the
+    // moving dots do not.
     function workingLabel(ms) {
+      if (ms < processingQuietMs) return '';
       return thinkingLabel(ms, 0).replace(/^Thinking/, 'Processing');
     }
     function liveThinkLabel(live) {

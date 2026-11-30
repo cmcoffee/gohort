@@ -72,10 +72,15 @@ check('a count only moves its growth time when it grew',
   function renderThinkLive() {}
   function setInterval() { return 1; }
   eval(lift(panel, 'function thinkTokensShown(', 'thinkTokensShown'));
+  eval(panel.match(/var processingQuietMs = \d+;/)[0]);
   eval(lift(panel, 'function workingLabel(', 'workingLabel'));
   eval(lift(panel, 'function liveThinkLabel(', 'liveThinkLabel'));
   eval(lift(panel, 'function noteThinking(', 'noteThinking'));
   noteThinking({kind: 'thinking', elapsed_ms: 0, started_ms: 50000, tokens: 0, working: true});
+  now = 53900;
+  check('a short wait is the dots alone', liveThinkLabel(thinkLive) === '');
+  now = 54000;
+  check('from four seconds it says Processing', liveThinkLabel(thinkLive) === 'Processing · 4s');
   now = 62000;
   check('sent, with nothing back: Processing, with its seconds', liveThinkLabel(thinkLive) === 'Processing · 12s');
   noteThinking({kind: 'thinking', elapsed_ms: 12000, started_ms: 50000, tokens: 40});
