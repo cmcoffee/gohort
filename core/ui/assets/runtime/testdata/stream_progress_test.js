@@ -55,18 +55,19 @@ check('no count at all (the call just sent) is not',
   thinkTokensShown({tokens: 0, grewAt: 0}) === 0);
 Date.now = realNow;
 check('the line is drawn with the shown count, not the raw one',
-  /live\.working \? workingLabel\(ms\) : thinkingLabel\(ms, thinkTokensShown\(live\)\)/.test(lift(panel, 'function liveThinkLabel(', 'liveThinkLabel')) &&
+  /return thinkingLabel\(ms, thinkTokensShown\(live\)\)/.test(lift(panel, 'function liveThinkLabel(', 'liveThinkLabel')) &&
   /setLiveText\(label, thinkLive \? liveThinkLabel\(thinkLive\)/.test(lift(panel, 'function renderThinkLive(', 'renderThinkLive')));
 check('a count only moves its growth time when it grew',
   /tokens <= thinkLive\.tokens\) \? thinkLive\.grewAt : Date\.now\(\)/.test(lift(panel, 'function noteThinking(', 'noteThinking')));
 
-// A call sent with nothing back yet is "Working", timed from the call; the
+// A call sent with nothing back yet is "Processing", timed from the call; the
 // first reasoning makes it "Thinking", on the same clock. Driven with the real
 // functions and a stand-in clock.
 (function() {
   var now = 50000;
   var Date = {now: function() { return now; }};
   var thinkingEl = {}, serverClockOffset = 0, thinkLive = null, thinkLiveTimer = null;
+  var cfg = {}, turnHeard = false;
   function showThinking() {}
   function renderThinkLive() {}
   function setInterval() { return 1; }
@@ -76,11 +77,28 @@ check('a count only moves its growth time when it grew',
   eval(lift(panel, 'function noteThinking(', 'noteThinking'));
   noteThinking({kind: 'thinking', elapsed_ms: 0, started_ms: 50000, tokens: 0, working: true});
   now = 62000;
-  check('sent, with nothing back: Working, with its seconds', liveThinkLabel(thinkLive) === 'Working · 12s');
+  check('sent, with nothing back: Processing, with its seconds', liveThinkLabel(thinkLive) === 'Processing · 12s');
   noteThinking({kind: 'thinking', elapsed_ms: 12000, started_ms: 50000, tokens: 40});
   now = 63000;
   check('reasoning arrives: Thinking, timed from the call', liveThinkLabel(thinkLive) === 'Thinking · 13s · ~40 tokens');
+  // Where steps are shown, "Processing" is the turn's first wait only, the
+  // prompt being read; a wait after something came back is the dots alone.
+  // "Thinking" is shown either way.
+  noteThinking({kind: 'thinking', elapsed_ms: 0, started_ms: 63000, tokens: 0, working: true});
+  now = 70000;
+  check('without steps, every wait says Processing', liveThinkLabel(thinkLive) === 'Processing · 7s');
+  cfg.show_steps = true;
+  check('with steps, a later wait is the dots alone', liveThinkLabel(thinkLive) === '');
+  turnHeard = false;
+  check('with steps, the turn\'s first wait says Processing', liveThinkLabel(thinkLive) === 'Processing · 7s');
+  noteThinking({kind: 'thinking', elapsed_ms: 1000, started_ms: 69000, tokens: 12});
+  check('with steps, reasoning still says Thinking', turnHeard === true && /^Thinking/.test(liveThinkLabel(thinkLive)));
 })();
+check('a word of the reply or a tool call counts as the turn heard from',
+  /case 'chunk':[\s\S]{0,160}turnHeard = true;/.test(panel) &&
+  /turnHeard = true;\s*endThinkLive\(\);/.test(panel.slice(panel.indexOf("case 'tool_call': {"))));
+check('each turn starts unheard',
+  /case 'run':\s*turnHeard = false;/.test(panel) && /turnHeard = false;/.test(lift(panel, 'function clearThinking(', 'clearThinking')));
 
 // The server reports it, the panel shows it, and anything the model produces
 // ends it.
@@ -117,6 +135,7 @@ check('the seconds advance between server ticks',
   var Date = {now: function() { return now; }};
   var thinkingEl = {}, rendered = 0;
   var serverClockOffset = null;
+  var cfg = {};
   function showThinking() {}
   function renderThinkLive() { rendered++; }
   function setInterval() { return 1; }
@@ -159,6 +178,17 @@ check('the seconds advance between server ticks',
     dispatchLiveText() === '[Researcher] round 2 · Working');
   check('and shows from its first report, with no wait',
     now - dispatchLive.d.since < liveCallQuietMs);
+
+  // Where steps are shown, a call of the turn's own is on its own step line,
+  // spinner and seconds; the line beside the dots keeps a dispatch's progress.
+  cfg.show_steps = true;
+  noteLiveCall({call_id: 'e', name: 'web_search'});
+  now += 5000;
+  check('with steps, a call of the turn\'s own is not named beside the dots',
+    dispatchLiveText().indexOf('web_search') < 0 && /^\[Researcher\] round 2 · Working/.test(dispatchLiveText()));
+  endDispatchLive('d');
+  check('with steps and only its own calls running, the line is empty', dispatchLiveText() === '');
+  cfg.show_steps = false;
 })();
 
 // The line edits its text node in place: WebKit drops a click whose press and

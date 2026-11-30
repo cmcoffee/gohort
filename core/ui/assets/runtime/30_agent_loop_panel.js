@@ -6246,6 +6246,7 @@
           } catch (_) {}
           break;
         case 'run':
+          turnHeard = false;
           // Server-issued run identifier. Arrives once per turn
           // (right after the session event, at server Seq=2). The
           // top-of-handleEvent counter already ticked, so just
@@ -6263,6 +6264,7 @@
           break;
         case 'chunk':
           if (thinkLive && (ev.text || '').trim()) endThinkLive();
+          if ((ev.text || '').trim()) turnHeard = true;
           appendChunk(ev.id, ev.text || '');
           if ((ev.text || '').trim()) writingNow();
           break;
@@ -6322,6 +6324,7 @@
               break;
             }
           }
+          turnHeard = true;
           endThinkLive();
           // Named on the line beside the dots while it runs, unless it draws
           // a card of its own that says what it is waiting on.
@@ -6607,6 +6610,7 @@
       scrollConvo(true);
     }
     function clearThinking() {
+      turnHeard = false; // the turn is over; the next one starts unheard
       dispatchLive = {};
       if (dispatchLiveTimer) { clearInterval(dispatchLiveTimer); dispatchLiveTimer = null; }
       endThinkLive();
@@ -6649,6 +6653,12 @@
     // Anything the model produces (text, a tool call) ends it: from there the
     // reply itself is the progress.
     var thinkLive = null;   // {since: ms timestamp the span began, tokens}
+    // turnHeard is whether anything has come back this turn (reasoning, a
+    // word of the reply, a tool call). Where steps are shown, "Processing" is
+    // the first wait only, the prompt being read before anything comes back;
+    // the waits between rounds after it are the dots alone, the steps above
+    // them being what shows the turn is moving.
+    var turnHeard = false;
     var thinkLiveTimer = null;
     function noteThinking(ev) {
       // Timed from when the span began on the server when that is known: a
@@ -6664,11 +6674,12 @@
       // ~1 reads as the work being one token. Stalled, the line is the timer.
       var tokens = Number(ev.tokens) || 0;
       var grewAt = (thinkLive && tokens <= thinkLive.tokens) ? thinkLive.grewAt : Date.now();
+      if (!ev.working) turnHeard = true;
       thinkLive = {
         since: since,
         tokens: tokens,
         grewAt: tokens > 0 ? grewAt : 0,
-        // Sent, with nothing back yet: "Working". The first reasoning to
+        // Sent, with nothing back yet: "Processing". The first reasoning to
         // arrive makes it "Thinking", timed from the same start.
         working: !!ev.working,
       };
@@ -6684,15 +6695,17 @@
       return live.tokens;
     }
     // workingLabel is the line while a call has been sent and nothing has come
-    // back: "Working · 12s". The wait is as often a queue or a long prompt
-    // being read as a model thinking, so it does not say thinking until
-    // reasoning arrives. thinkingLabel's timing, under its own word.
+    // back: "Processing · 12s". The wait is a queue for the model or the
+    // prompt being read, not the agent doing anything yet, so it does not say
+    // thinking until reasoning arrives, nor working. thinkingLabel's timing,
+    // under its own word.
     function workingLabel(ms) {
-      return thinkingLabel(ms, 0).replace(/^Thinking/, 'Working');
+      return thinkingLabel(ms, 0).replace(/^Thinking/, 'Processing');
     }
     function liveThinkLabel(live) {
       var ms = Date.now() - live.since;
-      return live.working ? workingLabel(ms) : thinkingLabel(ms, thinkTokensShown(live));
+      if (live.working) return cfg.show_steps && turnHeard ? '' : workingLabel(ms);
+      return thinkingLabel(ms, thinkTokensShown(live));
     }
     function endThinkLive() {
       thinkLive = null;
@@ -6789,6 +6802,10 @@
         var d = dispatchLive[id], bits = [];
         var ms = Date.now() - d.since;
         if (!d.agent && ms < liveCallQuietMs) return;
+        // Where steps are shown, a call of the turn's own has its own line
+        // with its spinner and seconds; a dispatched agent's progress has
+        // nowhere else to show.
+        if (!d.agent && cfg.show_steps && !d.round && !d.think && !d.tool) return;
         if (d.round) bits.push('round ' + d.round);
         if (d.think) bits.push(thinkingLabel(Date.now() - d.think.since, d.think.tokens));
         else if (d.tool) bits.push(d.tool);
