@@ -1576,6 +1576,15 @@ func AuthDestroySession(db Database, token string) {
 
 // AuthIsAdmin checks whether the currently authenticated user is an admin.
 func AuthIsAdmin(db Database, r *http.Request) bool {
+	// An administrator is one only from where the admin surface is allowed
+	// (admin_allowed_ips). Checked here, where every route that asks whether a
+	// request is an administrator's asks, rather than at /admin alone: the
+	// profiler and the console's admin routes asked only about the session, so
+	// an administrator's cookie from an address off the list was refused at
+	// /admin and let in everywhere else. With no list set, this is no check.
+	if !IsAdminAllowed(r) {
+		return false
+	}
 	cookie, err := r.Cookie(auth_cookie_name)
 	if err != nil {
 		return false

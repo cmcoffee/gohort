@@ -323,12 +323,26 @@ func handleDesktopProfile(w http.ResponseWriter, r *http.Request) {
 // sends them back to finish (handleRoot).
 const desktopSigninCookie = "gohort_desktop_signin"
 
+// desktopSigninPerSource bounds the sign-ins one address may start. Starting
+// one needs no account, and the waiting sign-ins share one table of 500 for
+// everyone: from one address, 500 starts every ten minutes kept it full, and
+// every person signing their desktop app in through the browser was told too
+// many were waiting. A person starts one, or a few after a mistake.
+var desktopSigninPerSource = NewRateLimiter(10, 10*time.Minute)
+
 // handleDesktopSigninStart is POST /api/desktop/signin/start {challenge}:
 // the app begins a sign-in and gets {code, phrase, url}, url the page to
 // open in the person's browser. No account is needed to start one.
 func handleDesktopSigninStart(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	if !desktopSigninPerSource.Allow(RequestSource(r)) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Retry-After", "600")
+		w.WriteHeader(http.StatusTooManyRequests)
+		json.NewEncoder(w).Encode(map[string]string{"error": "too many sign-ins started from this address: try again in a few minutes"})
 		return
 	}
 	var in struct {

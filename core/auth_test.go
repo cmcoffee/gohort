@@ -964,3 +964,46 @@ func TestStartupWrapsLegacyHashes(t *testing.T) {
 		t.Error("start-up no longer wraps legacy password hashes")
 	}
 }
+
+// An administrator is one only from where the admin surface is allowed: the
+// allowlist held at /admin and nowhere else, so an administrator's cookie from
+// an address off the list still reached the profiler and every route that
+// asks RequestIsAdmin. With no list, nothing changes.
+func TestTheAdminAllowlistHoldsWhereverAdminIsAsked(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(db, "root", "pw", true)
+	prevAuth := AuthDB
+	AuthDB = func() Database { return db }
+	prevList := netgate.LoadAdminAllowedIPsFunc
+	t.Cleanup(func() { AuthDB = prevAuth; netgate.LoadAdminAllowedIPsFunc = prevList })
+	session := AuthCreateSession(db, "root")
+	req := func(addr string) *http.Request {
+		r := httptest.NewRequest("GET", "/debug/pprof/cmdline", nil)
+		r.RemoteAddr = addr + ":40000"
+		r.AddCookie(&http.Cookie{Name: auth_cookie_name, Value: session})
+		return r
+	}
+
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "" }
+	if !AuthIsAdmin(db, req("203.0.113.7")) || !RequestIsAdmin(req("203.0.113.7")) {
+		t.Fatal("with no list, an administrator is one from anywhere")
+	}
+
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	if AuthIsAdmin(db, req("203.0.113.7")) || RequestIsAdmin(req("203.0.113.7")) {
+		t.Error("an administrator's session from off the list counted as an administrator")
+	}
+	w := httptest.NewRecorder()
+	handlePprof(w, req("203.0.113.7"))
+	if w.Code != http.StatusForbidden {
+		t.Errorf("the profiler answered %d off the list", w.Code)
+	}
+	if !AuthIsAdmin(db, req("10.1.2.3")) || !RequestIsAdmin(req("10.1.2.3")) {
+		t.Error("an administrator on the list was refused")
+	}
+	w = httptest.NewRecorder()
+	handlePprof(w, req("10.1.2.3"))
+	if w.Code != http.StatusOK {
+		t.Errorf("the profiler answered %d on the list", w.Code)
+	}
+}

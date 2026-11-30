@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cmcoffee/gohort/core/userprofile"
 	"github.com/cmcoffee/gohort/core/desktopsignin"
@@ -411,5 +412,33 @@ func TestOnlyTheServersOwnPageOrTheDesktopAppOpensTheBridgeSocket(t *testing.T) 
 		if got := desktopCheckOrigin(r); got != c.want {
 			t.Errorf("%s: allowed=%v, want %v", c.name, got, c.want)
 		}
+	}
+}
+
+// Starting a desktop sign-in needs no account, and the waiting sign-ins share
+// one table, so one address may start only so many: from one address the
+// table was kept full for everyone. Another address is not held up by it.
+func TestDesktopSigninStartsAreLimitedPerAddress(t *testing.T) {
+	prev := desktopSigninPerSource
+	desktopSigninPerSource = NewRateLimiter(10, 10*time.Minute)
+	t.Cleanup(func() { desktopSigninPerSource = prev })
+	start := func(addr string) int {
+		r := httptest.NewRequest(http.MethodPost, "/api/desktop/signin/start",
+			strings.NewReader(`{"challenge":"`+desktopsignin.Challenge("s-"+addr)+`"}`))
+		r.RemoteAddr = addr + ":5000"
+		w := httptest.NewRecorder()
+		handleDesktopSigninStart(w, r)
+		return w.Code
+	}
+	for i := 0; i < 10; i++ {
+		if code := start("198.51.100.7"); code != http.StatusOK {
+			t.Fatalf("start %d from one address answered %d", i+1, code)
+		}
+	}
+	if code := start("198.51.100.7"); code != http.StatusTooManyRequests {
+		t.Errorf("the eleventh start from one address answered %d, want 429", code)
+	}
+	if code := start("198.51.100.8"); code != http.StatusOK {
+		t.Errorf("another address was held up: %d", code)
 	}
 }
