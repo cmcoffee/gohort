@@ -1,8 +1,12 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"strings"
 	"testing"
+	"time"
 )
 
 // Gemini left Response.StopReason EMPTY on every response while OpenAI and
@@ -68,5 +72,32 @@ func TestGeminiReportsItsCachedPromptApart(t *testing.T) {
 	}
 	if geminiCached(100, 500) != 100 || geminiCached(0, 5) != 0 || geminiCached(100, -1) != 0 {
 		t.Error("the cached share never exceeds the prompt or goes negative")
+	}
+}
+
+// The Gemini key goes in a header, never the URL: Go's error for a failed
+// request quotes the whole URL, and that text is logged and handed to whoever
+// was chatting (audit of v0.9.757, finding 12). Hermetic: the context is past
+// its deadline, so nothing is dialled.
+func TestTheGeminiKeyStaysOutOfTheURLAndItsErrors(t *testing.T) {
+	const key = "TEST-PLACEHOLDER-KEY-0123456789"
+	llm := newGeminiLLM(key, "gemini-2.5-flash", false, 0, nil)
+
+	req, _ := http.NewRequest("POST", "https://generativelanguage.googleapis.com/v1beta/models/m:generateContent?alt=sse", nil)
+	llm.(*geminiClient).api.AuthFunc(req)
+	if req.Header.Get("x-goog-api-key") != key {
+		t.Error("the key is not in the x-goog-api-key header")
+	}
+	if strings.Contains(req.URL.String(), key) {
+		t.Errorf("the key is in the URL: %s", req.URL)
+	}
+
+	dead, cancel := context.WithDeadline(context.Background(), time.Now().Add(-time.Minute))
+	defer cancel()
+	if _, err := llm.Chat(dead, []Message{{Role: "user", Content: "hi"}}); err == nil || strings.Contains(err.Error(), key) {
+		t.Errorf("a failed chat's error carries the key, or did not fail: %v", err)
+	}
+	if _, err := llm.ChatStream(dead, []Message{{Role: "user", Content: "hi"}}, func(string) {}); err == nil || strings.Contains(err.Error(), key) {
+		t.Errorf("a failed stream's error carries the key, or did not fail: %v", err)
 	}
 }

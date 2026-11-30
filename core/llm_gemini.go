@@ -64,11 +64,13 @@ func newGeminiLLM(apiKey string, model string, disableThinking bool, thinkingBud
 		}
 	}
 	api.Server = "generativelanguage.googleapis.com"
-	// Gemini uses API key in query params, not headers.
+	// The key goes in the x-goog-api-key header, as the model list sends it,
+	// not in ?key=: Go's error for a failed request quotes the whole URL, and
+	// that text is logged and handed to whoever was chatting, which put the
+	// deployment's key in front of people only meant to use it (audit of
+	// v0.9.757, finding 12).
 	api.AuthFunc = func(req *http.Request) {
-		q := req.URL.Query()
-		q.Set("key", apiKey)
-		req.URL.RawQuery = q.Encode()
+		req.Header.Set("x-goog-api-key", apiKey)
 	}
 	return &geminiClient{
 		apiKey:          apiKey,
