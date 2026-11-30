@@ -297,6 +297,25 @@ func TestTheSuggestedNextMessage(t *testing.T) {
 		}
 	}
 
+	// A long reply is read whole at its start and end, the cut marked and
+	// on a word, so the model does not take it for a reply that broke off.
+	long := "Today: Spain voted and Houthis hit Saudi gas sites. " + strings.Repeat("More of the day's news in detail. ", 80) + "Anything there you want to dig into?"
+	part := suggestPart(long)
+	for _, want := range []string{"Today: Spain voted", "[shortened here", "Anything there you want to dig into?"} {
+		if !strings.Contains(part, want) {
+			t.Errorf("the long reply as read lacks %q:\n%s", want, part)
+		}
+	}
+	if head := strings.SplitN(part, "\n", 2)[0]; long[len(head)] != ' ' {
+		t.Errorf("the start was cut inside a word: %q", head[len(head)-12:])
+	}
+	if got := suggestPart("short reply"); got != "short reply" {
+		t.Errorf("a short reply was changed: %q", got)
+	}
+	if !strings.Contains(prompt, "shortened was whole when it was sent") {
+		t.Error("the prompt does not say a shortened message was whole when sent")
+	}
+
 	setSuggestNext(udb, false)
 	if suggestNextOn(udb) || T.suggestFor(context.Background(), udb, "a1", "s1") != "" {
 		t.Error("turned off, it still suggested")

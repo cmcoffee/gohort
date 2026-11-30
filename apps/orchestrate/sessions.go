@@ -552,6 +552,11 @@ const (
 	// reads, and suggestWords the longest one it offers.
 	suggestExchanges = 3
 	suggestWords     = 20
+	// suggestHead and suggestTail are how much of a long message the
+	// suggestion reads, in characters: its start and its end, where a reply
+	// usually closes on the question the next message answers.
+	suggestHead = 600
+	suggestTail = 1200
 )
 
 // suggestNextOn reports whether the person in udb gets suggestions.
@@ -613,6 +618,7 @@ func suggestNext(ctx context.Context, llm LLM, s ChatSession) string {
 	}
 	prompt := "Below is the end of a conversation between a person and an assistant. Write the message the person is most likely to send next, as they would type it: in their own words, at most 15 words, no quotes. " +
 		"Prefer the concrete next step the conversation points to: a confirmation, a follow-up request, the obvious next task. " +
+		"A message marked as shortened was whole when it was sent, so the person saw all of it. " +
 		"If there is no clear next message, reply with exactly NONE." + exchanges
 	resp, err := llm.Chat(ctx, []Message{{Role: "user", Content: prompt}},
 		WithSystemPrompt("You predict what a person will type next in a chat. Reply with ONLY that message, or NONE."),
@@ -654,9 +660,29 @@ func suggestInput(s ChatSession) string {
 		if picked[i].Role == "assistant" {
 			who = "Assistant"
 		}
-		b.WriteString("\n\n" + who + ": " + titleInput(picked[i].Content))
+		b.WriteString("\n\n" + who + ": " + suggestPart(picked[i].Content))
 	}
 	return b.String()
+}
+
+// suggestPart is a message as the suggestion reads it: whole when short,
+// otherwise its start and its end with the cut marked. An unmarked cut reads
+// to the model as a reply that broke off, and it then predicts the person
+// asking what was lost.
+func suggestPart(msg string) string {
+	r := []rune(msg)
+	if len(r) <= suggestHead+suggestTail {
+		return msg
+	}
+	head := strings.TrimSpace(string(r[:suggestHead]))
+	if i := strings.LastIndexAny(head, " \n"); i > 0 {
+		head = head[:i]
+	}
+	tail := strings.TrimSpace(string(r[len(r)-suggestTail:]))
+	if i := strings.IndexAny(tail, " \n"); i >= 0 {
+		tail = strings.TrimSpace(tail[i:])
+	}
+	return head + "\n[shortened here: the middle of this message is left out]\n" + tail
 }
 
 // cleanNextMessage is the model's answer as a suggestion: one line, without
