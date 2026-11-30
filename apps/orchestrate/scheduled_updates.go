@@ -1137,6 +1137,7 @@ func (fr *fireRun) runLoop() {
 		// makes it fire at all — the agent's own remembered facts, the same
 		// ones the dispatch path hands it.
 		TurnGroundingJudge: fr.app.turnGroundingJudge(fr.ctx),
+		TurnSourceJudge:    fr.app.turnSourceJudge(fr.ctx, fr.agent),
 		UncheckedClaims:    UncheckedFactNotes(fr.facts),
 		// Custom-tool resolution, same as the dispatch path: resolve a direct
 		// call to a has-args custom tool and surface tools loaded via load_tool.

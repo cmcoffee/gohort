@@ -5,6 +5,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cmcoffee/gohort/core/sourcecheck"
 )
 
 // AgentToolDef combines a tool definition with its handler.
@@ -889,6 +891,12 @@ type AgentLoopConfig struct {
 	// turn DID what the reply describes, this one whether the reply KNOWS what
 	// it asserts. Nil disables it.
 	TurnGroundingJudge TurnGroundingJudge
+
+	// TurnSourceJudge reads the reply against what the conversation read
+	// from outside (core/sourcecheck): a date, number, role or order of
+	// events a source contradicts or none of them gives. Nil disables it,
+	// which is every agent that has not turned its source check on.
+	TurnSourceJudge sourcecheck.Judge
 
 	// UncheckedClaims are the stored notes in this turn's prompt that carry an
 	// unchecked marker. Supplied by the host, which is what renders the memory

@@ -19,6 +19,7 @@ import (
 	"github.com/cmcoffee/gohort/core/costledger"
 	"github.com/cmcoffee/gohort/core/outbound"
 	"github.com/cmcoffee/gohort/core/prompts"
+	"github.com/cmcoffee/gohort/core/sourcecheck"
 	"github.com/cmcoffee/gohort/core/toolnote"
 )
 
@@ -3552,6 +3553,29 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 		}
 		if lr.corrections.exhausted(correctionUngrounded) {
 			lr.emitDiag("ungrounded-claim-uncorrected", fmt.Sprintf("The reply still states %q as fact after correction. Delivered as written.", truncForLog(gv.Claim, 120)))
+		}
+	}
+
+	// Sources: the reply read against what the conversation read from
+	// outside, for an agent with its source check on. A date, a number, a
+	// role or an order of events that a source contradicts, or that none of
+	// them gives, is the kind of error a reader takes on trust.
+	if fs := lr.sourceJudge(lr.rs.resp.Content); len(fs) > 0 {
+		if lr.corrections.available(correctionUnsourced) && lr.round < lr.maxRounds && lr.guardActs(correctionUnsourced) {
+			Debug("[agent_loop] source check: %d claim(s) its sources do not bear out (first %q); re-prompting: correction %d/%d",
+				len(fs), truncForLog(fs[0].Claim, 80), lr.corrections.spend(correctionUnsourced), maxCorrectionsPerKind)
+			lr.emitDiag("unsourced-claim-corrected", sourcecheck.StrikeReason(fs)+" Re-prompted for the reply with it fixed.")
+			// Struck, as an unkept claim is: what it says is wrong or
+			// unfounded and must not stand as the answer, and the struck
+			// copy shows the reader what was taken back and why. A host that
+			// shows no rounds delivers only the reply that comes back.
+			lr.strikeRound(sourcecheck.StrikeReason(fs))
+			lr.history[len(lr.history)-1] = Message{Role: "assistant", Content: lr.rs.resp.Content, Reasoning: lr.rs.resp.Reasoning}
+			lr.history = append(lr.history, Message{Role: "user", Content: frameworkNoticeTag + sourcecheck.Correction(fs)})
+			return actContinue
+		}
+		if lr.corrections.exhausted(correctionUnsourced) {
+			lr.emitDiag("unsourced-claim-uncorrected", fmt.Sprintf("The reply still says %q after correction, which its sources do not bear out. Delivered as written.", truncForLog(fs[0].Claim, 120)))
 		}
 	}
 	return lr.leadReview(ev)

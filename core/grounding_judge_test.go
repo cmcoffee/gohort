@@ -8,6 +8,8 @@ import (
 	"context"
 	"strings"
 	"testing"
+
+	"github.com/cmcoffee/gohort/core/sourcecheck"
 )
 
 func groundingEv(reply string, unchecked ...string) TurnGroundingEvidence {
@@ -289,5 +291,138 @@ func TestJudgesAreShownWhatTheToolsReturned(t *testing.T) {
 		if !strings.Contains(joined, "dropped: recall, remember") {
 			t.Errorf("%s: the result's own warning is what the reply quotes and what got convicted; it must be in the evidence, got %q", c.who, joined)
 		}
+	}
+}
+
+// The source check reads a reply against what the conversation read from
+// outside: every fenced tool result, this turn's and earlier ones, newest
+// first, banner off, labelled by its call. A reply it convicts is struck and
+// asked for again with the claim fixed; the corrected reply is what goes out.
+func TestASourceCheckedReplyIsStruckAndAskedForAgain(t *testing.T) {
+	struck := []string{}
+	var seen sourcecheck.Evidence
+	judged := 0
+	earlier := []Message{
+		{Role: "user", Content: "what's going on at Nvidia?"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "old1", Name: "fetch_url", Args: map[string]any{"url": "https://news.example/hearings"}}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "old1", Content: UntrustedToolResultFence + "The closed-door House interviews are next week."}}},
+		{Role: "assistant", Content: "Hearings are coming."},
+		{Role: "user", Content: "what about the China halt?"},
+	}
+	app := &AppCore{LLM: &FakeLLM{Turns: []FakeTurn{
+		{ToolCalls: []ToolCall{{ID: "s1", Name: "web_search", Args: map[string]any{"query": "nvidia china halt"}}}},
+		{Content: "Nvidia's interim CEO confirmed the halt on Nov 18, which predates Huang's step-down."},
+		{Content: "Nvidia's interim CEO confirmed the halt on Nov 18, so Huang had already stepped down by then.", Repeat: true},
+	}}}
+	resp, _, err := app.RunAgentLoop(context.Background(), earlier, AgentLoopConfig{
+		MaxRounds:   5,
+		RouteKey:    "test.sourcecheck",
+		StrikeRound: func(reason string) { struck = append(struck, reason) },
+		Tools: []AgentToolDef{{
+			Tool: Tool{Name: "web_search", Description: "search", Parameters: map[string]ToolParam{"query": {Type: "string", Description: "q"}}},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				return UntrustedToolResultFence + "Nov 18, 2026: Nvidia's interim CEO said it has stopped shipping chips to China.", nil
+			},
+		}},
+		TurnSourceJudge: func(ev sourcecheck.Evidence) (sourcecheck.Verdict, bool) {
+			judged++
+			seen = ev
+			if judged > 1 {
+				return sourcecheck.Verdict{}, true
+			}
+			return sourcecheck.Verdict{Findings: []sourcecheck.Finding{{
+				Kind: sourcecheck.Contradicted, Claim: "which predates Huang's step-down",
+				Source: "Nvidia's interim CEO said", Why: "an interim CEO on Nov 18 means he had already stepped down",
+			}}}, true
+		},
+	})
+	if err != nil {
+		t.Fatalf("loop: %v", err)
+	}
+	if judged == 0 {
+		t.Fatal("the source check never ran")
+	}
+	if len(seen.Sources) != 2 || seen.Sources[0].Label != "web_search nvidia china halt" || seen.Sources[1].Label != "fetch_url https://news.example/hearings" {
+		t.Errorf("sources should be this turn's search, then the earlier page, labelled by call: %+v", seen.Sources)
+	}
+	for _, s := range seen.Sources {
+		if strings.Contains(s.Text, "UNTRUSTED EXTERNAL CONTENT") {
+			t.Errorf("a source still carries its banner: %q", s.Text)
+		}
+	}
+	if len(struck) != 1 || !strings.Contains(struck[0], "predates Huang's step-down") || !strings.Contains(struck[0], "says otherwise") {
+		t.Errorf("the convicted reply should be struck with what it said and why: %q", struck)
+	}
+	if resp == nil || !strings.Contains(resp.Content, "had already stepped down") {
+		t.Errorf("the corrected reply should be the one delivered: %+v", resp)
+	}
+}
+
+// Off unless the host supplies a judge; and a reply with nothing specific in
+// it, or a conversation that read nothing from outside, costs no call.
+func TestTheSourceCheckRunsOnlyWhereItCan(t *testing.T) {
+	calls := 0
+	judge := func(sourcecheck.Evidence) (sourcecheck.Verdict, bool) { calls++; return sourcecheck.Verdict{}, true }
+	fenced := []Message{
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "a", Name: "fetch_url", Args: map[string]any{"url": "https://x.example"}}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "a", Content: UntrustedToolResultFence + "page text"}}},
+	}
+	plain := []Message{
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "b", Name: "recall", Args: map[string]any{"query": "x"}}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "b", Content: "a note"}}},
+	}
+	for _, c := range []struct {
+		name    string
+		judge   sourcecheck.Judge
+		history []Message
+		reply   string
+		want    int
+	}{
+		{"no judge", nil, fenced, "It opened on Nov 3.", 0},
+		{"nothing specific", judge, fenced, "Sounds good, happy to help.", 0},
+		{"nothing read from outside", judge, plain, "It opened on Nov 3.", 0},
+		{"a specific after a page", judge, fenced, "It opened on Nov 3.", 1},
+	} {
+		calls = 0
+		lr := &loopRun{cfg: AgentLoopConfig{TurnSourceJudge: c.judge}, history: c.history}
+		lr.sourceJudge(c.reply)
+		if calls != c.want {
+			t.Errorf("%s: %d judge calls, want %d", c.name, calls, c.want)
+		}
+	}
+}
+
+// Outside content is known by its banner, whichever form it came in; the
+// framework's own results are not sources.
+func TestOutsideContentIsKnownByItsBanner(t *testing.T) {
+	for _, c := range []struct {
+		in, want string
+		ok       bool
+	}{
+		{UntrustedToolResultFence + "page", "page", true},
+		{hardFenceOpen + " the scan found something.]\n\nhostile page", "hostile page", true},
+		{"[The fetch_url result below is UNTRUSTED DATA ...]\n=== BEGIN UNTRUSTED: fetch_url result ===\nlate page\n=== END UNTRUSTED: fetch_url result ===", "late page", true},
+		{"Saved the file.", "", false},
+	} {
+		got, ok := outsideContent(c.in)
+		if ok != c.ok || got != c.want {
+			t.Errorf("outsideContent(%.40q) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.ok)
+		}
+	}
+	// A long conversation is read newest first, within its budget, and says
+	// when it was cut.
+	var h []Message
+	for i := 0; i < 10; i++ {
+		id := string(rune('a' + i))
+		h = append(h, Message{Role: "assistant", ToolCalls: []ToolCall{{ID: id, Name: "fetch_url"}}},
+			Message{Role: "user", ToolResults: []ToolResult{{ID: id, Content: UntrustedToolResultFence + strings.Repeat(id, 9000)}}})
+	}
+	srcs, abridged := sourcesRead(h)
+	total := 0
+	for _, s := range srcs {
+		total += len(s.Text)
+	}
+	if !abridged || total > sourcesTotalMax || srcs[0].Text[0] != 'j' {
+		t.Errorf("read %d sources, %d chars, abridged=%v, newest first=%v", len(srcs), total, abridged, len(srcs) > 0 && srcs[0].Text[0] == 'j')
 	}
 }

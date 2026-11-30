@@ -1193,6 +1193,7 @@ func (sd *syncDispatch) configureLoop() {
 		// No LiveClaimSpeaker: this path has no third party writing to it, so
 		// there is no live claim and nothing to be cautious about.
 		TurnGroundingJudge: T.turnGroundingJudge(sd.ctx),
+		TurnSourceJudge:    T.turnSourceJudge(sd.ctx, sd.target),
 		UncheckedClaims:    UncheckedFactNotes(sd.subFacts),
 		DeliveredCount:     func() int { return len(sd.subSess.Images) + len(sd.subSess.Videos) + len(sd.subSess.Files) },
 		Backgrounded:       func() bool { return sd.subSess.Detach.Any() },
@@ -2510,6 +2511,7 @@ func (cr *continuingRun) wireJudges() {
 	// owner's never is — treating the principal's own message as an unverified
 	// claim would hedge the instructions they just gave.
 	cr.loopCfg.TurnGroundingJudge = T.turnGroundingJudge(cr.ctx)
+	cr.loopCfg.TurnSourceJudge = T.turnSourceJudge(cr.ctx, cr.target)
 	cr.loopCfg.UncheckedClaims = UncheckedFactNotes(cr.subFacts)
 	if !cr.subTurn.requesterOwnerHandle && strings.TrimSpace(cr.subTurn.requesterHandle) != "" {
 		cr.loopCfg.LiveClaimSpeaker = chFirst(strings.TrimSpace(cr.subTurn.requesterName), "the sender")

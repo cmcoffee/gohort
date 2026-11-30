@@ -2531,6 +2531,7 @@ func (pr *planRun) loopConfig() AgentLoopConfig {
 		// memory block marked unchecked, so a turn holding none never reaches a
 		// model call. See grounding_judge.go.
 		TurnGroundingJudge: t.app.turnGroundingJudge(t.ctx),
+		TurnSourceJudge:    t.app.turnSourceJudge(t.ctx, t.agent),
 		//
 		// The SAME slice the prompt was built from, not a second read of the
 		// store. Re-reading here once scoped the judge to every marked note the

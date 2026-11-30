@@ -361,7 +361,7 @@ var patchAgentFields = map[string]bool{
 	"share_hold_cortex": true, "share_hold_reference": true,
 	"share_memory_explicit": true, "share_no_uploads": true,
 	"max_plan_steps": true, "max_worker_rounds": true, "think": true,
-	"think_budget": true, "effort": true, "context_depth": true, "gap_check": true,
+	"think_budget": true, "effort": true, "context_depth": true, "gap_check": true, "source_check": true,
 	"action_quotas": true, "daily_spend_usd": true,
 	// lead_plans and lead_review with lead_model: the editor's lead_use
 	// writes all of them (and consult_lead), and leaving one off refused

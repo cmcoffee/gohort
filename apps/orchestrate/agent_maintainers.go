@@ -108,6 +108,7 @@ func applyMaintainerEdit(cur, req AgentRecord) AgentRecord {
 	out.ContextDepth, out.DisableCompaction, out.IngestAttachments = req.ContextDepth, req.DisableCompaction, req.IngestAttachments
 	out.DisableSkills, out.BuildNotes = req.DisableSkills, req.BuildNotes
 	out.IntakeForm, out.GapCheck, out.PreMortem, out.WorkPlan = req.IntakeForm, req.GapCheck, req.PreMortem, req.WorkPlan
+	out.SourceCheck = req.SourceCheck
 	out.KnowledgeModel = req.KnowledgeModel
 	// What it may use of the owner's: shorter, never longer.
 	out.AllowedTools = maintainerTools(req.AllowedTools, cur.AllowedTools)

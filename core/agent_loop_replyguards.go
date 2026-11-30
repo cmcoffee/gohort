@@ -36,6 +36,7 @@ const (
 	correctionMalformedCall   = "malformed-call"
 	correctionUnfinished      = "unfinished-reply"
 	correctionLeadReview      = "lead-review"
+	correctionUnsourced       = "unsourced-claim"
 )
 
 const (
@@ -1249,6 +1250,7 @@ func init() {
 		{ID: correctionUnkeptClaim, Name: "Claims work it did not do", Desc: "A judge compares the reply with what the turn's tools actually did, and catches a claim of work that never happened.", Judge: true},
 		{ID: correctionMachinery, Name: "Explains its own machinery", Desc: "The same judge catches a reply explaining how the work is being run (ids, where it runs, check back later) when nobody asked.", Judge: true},
 		{ID: correctionUngrounded, Name: "States an unchecked note as fact", Desc: "A judge catches a reply asserting something that traces only to an unchecked note. Runs only when such notes are in play.", Judge: true},
+		{ID: correctionUnsourced, Name: "Says what its sources do not", Desc: "A judge reads a reply against the pages and results the conversation read, and catches a date, number, role or order of events they contradict or do not give. Runs only for agents with the source check on.", Judge: true},
 	} {
 		replyguard.Register(g)
 	}

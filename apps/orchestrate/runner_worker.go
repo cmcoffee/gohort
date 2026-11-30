@@ -509,6 +509,7 @@ func (ws *workerStep) runLoop() bool {
 		// memory block marked unchecked, so a turn holding none never reaches a
 		// model call. See grounding_judge.go.
 		TurnGroundingJudge: t.app.turnGroundingJudge(t.ctx),
+		TurnSourceJudge:    t.app.turnSourceJudge(t.ctx, t.agent),
 		UncheckedClaims:    t.uncheckedClaims(t.facts()),
 		DeliveredCount:     func() int { return len(ws.sess.Images) + len(ws.sess.Videos) + len(ws.sess.Files) },
 		Backgrounded:       func() bool { return ws.sess.Detach.Any() },

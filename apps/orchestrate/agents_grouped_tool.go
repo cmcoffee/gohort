@@ -915,6 +915,7 @@ func slimAgentJSON(udb Database, user string, a AgentRecord) []byte {
 		"allow_explorer":           a.AllowExplorer,
 		"capture_prompt":           a.CapturePrompt,
 		"gap_check":                a.GapCheck,
+		"source_check":             a.SourceCheck,
 		"work_plan":                a.WorkPlan,
 		"knowledge_model":          a.KnowledgeModel,
 		"intake_form":              a.IntakeForm,
@@ -1877,6 +1878,7 @@ func (ar *agentsRun) configureLoop() {
 		TurnReview:         ar.subTurn.leadReviewer(ar.ctx),
 		Consult:            ar.subTurn.leadConsult(),
 		TurnGroundingJudge: t.app.turnGroundingJudge(ar.ctx),
+		TurnSourceJudge:    t.app.turnSourceJudge(ar.ctx, ar.target),
 		OnWait:             t.waitNotice(ar.target.Name),
 		ChatOptions: []ChatOption{
 			WithRouteKey(ar.runRoute),

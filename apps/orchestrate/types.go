@@ -1042,6 +1042,13 @@ type AgentRecord struct {
 	// hollow. Best for research-flavored agents; leave off for chat.
 	GapCheck bool `json:"gap_check,omitempty"`
 
+	// SourceCheck reads each reply against the pages and results the
+	// conversation read, and has it corrected before it is delivered when a
+	// date, number, role or order of events in it is contradicted by a
+	// source or given by none (source_judge.go). Off by default: it costs a
+	// model call on every reply that carries a specific after a web read.
+	SourceCheck bool `json:"source_check,omitempty"`
+
 	// PreMortem makes the agent plan-FIRST on real goals: before executing a
 	// multi-step task it lays out the plan, critiques it (missing info, approval
 	// gates, failure points, and steps whose result arrives LATER), and for each

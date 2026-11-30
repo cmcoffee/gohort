@@ -20,7 +20,11 @@
 // stop mentioning what it knows.
 package core
 
-import "strings"
+import (
+	"strings"
+
+	"github.com/cmcoffee/gohort/core/sourcecheck"
+)
 
 // TurnGroundingEvidence is what the judge needs to tell a reply that reports
 // what is known from one that overstates it.
@@ -189,3 +193,122 @@ func judgeTurnGrounding(cfg AgentLoopConfig, ev TurnGroundingEvidence) (TurnGrou
 // ReturnsBlock renders what this turn's calls returned. Same renderer the claim
 // judge uses — see TurnClaimEvidence.ReturnsBlock.
 func (ev TurnGroundingEvidence) ReturnsBlock() string { return toolOutputEvidence(ev.ToolOutputs) }
+
+// --- source check -------------------------------------------------------------
+//
+// The reply read against what the conversation read from outside
+// (core/sourcecheck): where the grounding judge reads it against the notes
+// marked unchecked, this reads it against the pages and results.
+
+const (
+	// sourceTextMax is how much of one source the judge reads: one page part
+	// of fetch_url, so a page read in parts is read part by part.
+	sourceTextMax = 8000
+	// sourcesTotalMax is how much the judge reads in all, newest first.
+	sourcesTotalMax = 48000
+)
+
+// sourcesRead is what the conversation read from outside, newest first: every
+// tool result that came back under the untrusted-content banner, which is the
+// framework's own mark for content from outside, with the banner taken off and
+// the call it answered as its label. abridged is true when a source was cut or
+// one was left out for length.
+func sourcesRead(history []Message) (out []sourcecheck.Source, abridged bool) {
+	calls := map[string]ToolCall{}
+	for _, m := range history {
+		for _, c := range m.ToolCalls {
+			calls[c.ID] = c
+		}
+	}
+	used := 0
+	for i := len(history) - 1; i >= 0; i-- {
+		rs := history[i].ToolResults
+		for j := len(rs) - 1; j >= 0; j-- {
+			if rs[j].IsError {
+				continue
+			}
+			text, ok := outsideContent(rs[j].Content)
+			if !ok {
+				continue
+			}
+			if used >= sourcesTotalMax {
+				abridged = true
+				continue
+			}
+			if len(text) > sourceTextMax {
+				text, abridged = text[:sourceTextMax], true
+			}
+			if room := sourcesTotalMax - used; len(text) > room {
+				text, abridged = text[:room], true
+			}
+			used += len(text)
+			out = append(out, sourcecheck.Source{Label: sourceLabel(calls[rs[j].ID]), Text: text})
+		}
+	}
+	return out, abridged
+}
+
+// hardFenceOpen is how a result flagged by the injection scan begins
+// (ToolScanHardFence); its banner ends at the first blank line.
+const hardFenceOpen = "[INJECTION DETECTED IN UNTRUSTED EXTERNAL CONTENT:"
+
+// outsideContent is a tool result's text without its banner, when it carries
+// one: the untrusted fence, the scan's hostile banner, or the fenced block a
+// result delivered after detaching comes in.
+func outsideContent(content string) (string, bool) {
+	s := strings.TrimSpace(content)
+	switch {
+	case strings.HasPrefix(s, strings.TrimSpace(UntrustedToolResultFence)):
+		return strings.TrimSpace(strings.TrimPrefix(s, strings.TrimSpace(UntrustedToolResultFence))), true
+	case strings.HasPrefix(s, hardFenceOpen):
+		if i := strings.Index(s, "]\n\n"); i >= 0 {
+			return strings.TrimSpace(s[i+3:]), true
+		}
+		return "", false
+	}
+	if i := strings.Index(s, "=== BEGIN UNTRUSTED: "); i >= 0 {
+		body := s[i:]
+		if nl := strings.Index(body, "\n"); nl >= 0 {
+			body = body[nl+1:]
+		}
+		if end := strings.Index(body, "\n=== END UNTRUSTED: "); end >= 0 {
+			body = body[:end]
+		}
+		return strings.TrimSpace(body), true
+	}
+	return "", false
+}
+
+// sourceLabel names a source by its call: the tool, and what it was pointed at.
+func sourceLabel(c ToolCall) string {
+	name := strings.TrimSpace(c.Name)
+	if name == "" {
+		name = "a tool"
+	}
+	for _, k := range []string{"url", "query", "q", "path", "chat_id"} {
+		if v, ok := c.Args[k].(string); ok && strings.TrimSpace(v) != "" {
+			return name + " " + strings.TrimSpace(v)
+		}
+	}
+	return name
+}
+
+// sourceJudge runs the host's source check, when there is one, its guard is
+// not off for this model, the reply has something specific in it, and the
+// conversation read something to check it against. It returns the findings a
+// correction can act on, none when the reply holds up or no judgement was
+// reached.
+func (lr *loopRun) sourceJudge(reply string) []sourcecheck.Finding {
+	if lr.cfg.TurnSourceJudge == nil || lr.guardOff(correctionUnsourced) || !sourcecheck.WorthChecking(reply) {
+		return nil
+	}
+	srcs, abridged := sourcesRead(lr.history)
+	if len(srcs) == 0 {
+		return nil
+	}
+	v, ok := lr.cfg.TurnSourceJudge(sourcecheck.Evidence{Reply: reply, Sources: srcs, Abridged: abridged})
+	if !ok {
+		return nil
+	}
+	return v.Usable()
+}

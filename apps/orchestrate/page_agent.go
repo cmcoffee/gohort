@@ -1394,6 +1394,9 @@ func (T *OrchestrateApp) budgetReasoningFields(editRec AgentRecord, leadModelLoc
 		// and a tracked plan replaces plan_set, so it would never fire.
 		{Field: "gap_check", Type: "toggle", Label: "Gap detection", ShowWhen: "!work_plan",
 			Help: "Post-plan review pass that fills structural gaps before synthesis. Worth it for research; off for chat."},
+		{Field: "source_check", Type: "toggle", Label: "Source check",
+			Help:   "Checks each reply's dates, numbers and names against what it read, and corrects it before it goes out.",
+			Detail: "After a turn that read pages or search results, a second model call reads the reply against them. A date or day, a number, a person's role, or an order of events that a source contradicts, or that none of them gives, is sent back to be fixed: gone by the source, checked with a tool, or said to be unconfirmed. In the chat the first reply stays visible, struck through with the reason.\n\nCosts one model call on each reply that carries a specific after a web read. Worth it for research and news; leave it off for chat."},
 		{Field: "work_plan", Type: "toggle", Label: "Tracked plan",
 			Help:   "The agent commits to a visible checklist and works it.",
 			Detail: "Each step is started, then closed with findings or marked blocked with a reason, and anything left unfinished is stated in the answer instead of quietly dropped. The checklist survives the turn, so a plan begun in one message is still the plan in the next.\n\nReplaces this agent's plan_set, which fans a single turn out to workers and ends the round. Worth it for work with several results that build on each other, overhead for questions one call answers."},
