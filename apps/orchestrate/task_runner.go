@@ -72,7 +72,8 @@ func (T *OrchestrateApp) installTaskRunner() {
 			origin: taskOrigin{
 				SessionID: sessionID, User: sess.Username, AgentID: agentID,
 				ChatID: strings.TrimSpace(sess.ChannelChatID), Handle: strings.TrimSpace(sess.ChannelHandle),
-				Spoken: sess.SpokenReply,
+				Spoken:    sess.SpokenReply,
+				Requester: requesterOfTask(sess),
 			},
 			agentName: agentName,
 			title:     label,
@@ -240,7 +241,62 @@ type taskOrigin struct {
 	AgentID   string
 	ChatID    string // the messaging conversation, when the task began on one
 	Handle    string
-	Spoken    bool // the person asked by voice, so the result is answered to be heard
+	Spoken    bool          // the person asked by voice, so the result is answered to be heard
+	Requester taskRequester // who asked, when it was not the owner
+}
+
+// taskRequester is who started a background task, when it was not the owner:
+// the wake that delivers its result answers them, in their conversation.
+// Zero means the owner (or nobody: a schedule), and the wake runs as it always
+// has.
+type taskRequester struct {
+	NonOwner bool   `json:"non_owner,omitempty"`
+	Origin   string `json:"origin,omitempty"` // the conversation they wrote from (requestOrigin)
+	Name     string `json:"name,omitempty"`   // what they call themselves: attribution only
+	Handle   string `json:"handle,omitempty"`
+}
+
+// requesterOfTask reads who a detaching turn was answering. Only the
+// non-owner mark decides: the owner's own work, a schedule's and a monitor's
+// carry no requester and stay as they are.
+func requesterOfTask(sess *ToolSession) taskRequester {
+	ctx := sess.Context()
+	if !nonOwnerRequester(ctx) {
+		return taskRequester{}
+	}
+	return taskRequester{
+		NonOwner: true,
+		Origin:   requestOrigin(ctx),
+		Name:     strings.TrimSpace(sess.SpeakerName),
+		Handle:   strings.TrimSpace(sess.SpeakerHandle),
+	}
+}
+
+// mark puts the non-owner mark back on a wake's context, as the turn that
+// started the work had it, so every gate keyed on it (owner-only fleet tools,
+// standing grants, chat tools held to the origin conversation) applies again.
+func (r taskRequester) mark(ctx context.Context) context.Context {
+	if !r.NonOwner {
+		return ctx
+	}
+	return withNonOwnerRequester(ctx, r.Origin)
+}
+
+// applyTo sets the wake turn's requester the way a channel inbound from that
+// person does, so the owner's facts stay out of a stranger's conversation.
+func (r taskRequester) applyTo(t *chatTurn, sess *ToolSession, chatID string) {
+	if !r.NonOwner || t == nil {
+		return
+	}
+	t.requesterName = r.Name
+	t.requesterHandle = r.Handle
+	t.requesterOwnerHandle = false
+	if strings.TrimSpace(chatID) != "" {
+		t.requesterChannel = "channel"
+	}
+	if sess != nil {
+		sess.SpeakerName, sess.SpeakerHandle, sess.SpeakerIsOwner = r.Name, r.Handle, false
+	}
 }
 
 func (T *OrchestrateApp) deliverTaskResult(origin taskOrigin, label string, out TaskProduct, taskErr error) {
@@ -383,6 +439,7 @@ func (T *OrchestrateApp) startWakeTurn(origin taskOrigin, note wakeNote) error {
 		ChannelChatID: origin.ChatID,
 		ChannelHandle: origin.Handle,
 		SpokenReply:   origin.Spoken,
+		Requester:     origin.Requester,
 		Prompt:        note.prompt,
 		HistoryNote:   note.history,
 		Name:          "background task",

@@ -127,6 +127,12 @@ type orchUpdatePayload struct {
 	// voice: the reply is written to be heard and goes back spoken, as a voice
 	// note on a channel and read aloud by a web page that is open and in view.
 	SpokenReply bool `json:"spoken_reply,omitempty"`
+	// Requester is who started the work a background task's wake delivers,
+	// when it was not the owner. The wake answers them in their conversation,
+	// so it carries the limits their own turn had; without it the wake ran as
+	// the owner's turn (audit of v0.9.757, finding 3). Zero for the owner's
+	// own work and for every scheduled fire.
+	Requester taskRequester `json:"requester,omitzero"`
 
 	IntervalSeconds int    `json:"interval_seconds"`
 	FireCount       int    `json:"fire_count"`
@@ -445,7 +451,7 @@ func (o scheduledOutcome) resolve() (RunStatus, string) {
 // parked by exit for this function to return. The defers stay here, registered
 // in the order they always were.
 func fireOrchestrateUpdate(ctx context.Context, p orchUpdatePayload, reArm bool) error {
-	fr := &fireRun{ctx: withUnattended(ctx), p: p, reArm: reArm}
+	fr := &fireRun{ctx: p.Requester.mark(withUnattended(ctx)), p: p, reArm: reArm}
 	if !fr.admit() {
 		return fr.ret
 	}
@@ -889,6 +895,7 @@ func (fr *fireRun) buildToolkit() {
 	// Nobody asked for this fire: its reader is the owner, afterwards.
 	fr.ctx = withNobodyAsked(fr.ctx, fr.agent.ID)
 	fr.extraTools, fr.availableBlock, fr.customToolPrompt, fr.subTurn = fr.app.buildDispatchTurnExtrasWithOwner(fr.ctx, fr.agent, p.Username, fr.udb, fr.subSess, p.Username, fr.udb)
+	p.Requester.applyTo(fr.subTurn, fr.subSess, p.ChannelChatID)
 	fr.tools = append(fr.tools, fr.extraTools...)
 	// The one lever an attempt has over its own schedule: an objective that
 	// cannot finish because it is WAITING on something may say when to try
