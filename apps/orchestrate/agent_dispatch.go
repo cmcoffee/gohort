@@ -872,6 +872,7 @@ func (sd *syncDispatch) buildSession() {
 	if isBuilderAgent(sd.target.ID) && len(via) > 0 {
 		if p := strings.TrimSpace(via[len(via)-1]); p != "" {
 			sd.subSess.DispatchParentAgentID = p
+			sd.subSess.DispatchChain = append([]string(nil), via...)
 		}
 	}
 	// And it works within that agent's limits (builder_delegation.go).
@@ -1906,6 +1907,7 @@ func (cr *continuingRun) buildSession() {
 	// agent's, and works within that agent's limits (builder_delegation.go).
 	if id := strings.TrimSpace(run.DelegatorAgentID); id != "" && isBuilderAgent(cr.target.ID) {
 		cr.subSess.DispatchParentAgentID = id
+		cr.subSess.DispatchChain = append([]string(nil), cr.chain...)
 		applyBuilderDelegation(cr.subSess, cr.ownerDB, ownerJob{brief: cr.message})
 	}
 	// Nobody to ask here: a change to what already exists queues

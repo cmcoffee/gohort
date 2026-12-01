@@ -522,6 +522,7 @@ func (s *ToolSession) ForDetachedTask(ctx context.Context) *ToolSession {
 		DeniedCredentials:     s.DeniedCredentials,
 		CanScopeGlobal:        s.CanScopeGlobal,
 		DispatchParentAgentID: s.DispatchParentAgentID,
+		DispatchChain:         s.DispatchChain,
 		ToolEditRefusal:       s.ToolEditRefusal,
 		ApproveChange:         s.ApproveChange,
 		AuthoringAgentFn:      s.AuthoringAgentFn,

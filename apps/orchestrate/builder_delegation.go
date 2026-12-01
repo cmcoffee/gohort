@@ -23,7 +23,12 @@ package orchestrate
 //     the sender may not use (agentToolsRefusal), so the sender cannot reach
 //     past its limits through an agent Builder builds for it.
 //
-// The owner driving Builder is unaffected. The sender is read once per run;
+// The sender is every agent on the chain that handed the job down, not the
+// last alone (ToolSession.DispatchChain): an agent kept from a tool or an API
+// could otherwise hand the job to one that is not, and Builder would work
+// within that one's wider limits.
+//
+// The owner driving Builder is unaffected. Each sender is read once per run;
 // one that cannot be read is treated as having no tools and no APIs it is
 // narrowed to, so the run fails closed.
 
@@ -36,22 +41,89 @@ import (
 )
 
 // builderDelegator is the agent this Builder session is working for, when
-// another agent sent it. ok is false for any other session, including the
-// owner's own Builder chat.
+// another agent sent it: the one that handed it over, whose name what it
+// builds is stamped with. ok is false for any other session, including the
+// owner's own Builder chat. The limits are every sender's (builderDelegators).
 func builderDelegator(sess *ToolSession, db Database) (AgentRecord, bool) {
+	all := builderDelegators(sess, db)
+	if len(all) == 0 {
+		return AgentRecord{}, false
+	}
+	return all[len(all)-1], true
+}
+
+// builderDelegators is every agent on the chain that sent this Builder
+// session, the one that started it first and the one that handed it over
+// last; none for any other session. One that cannot be read stands as an
+// agent with no tools, so the run fails closed.
+func builderDelegators(sess *ToolSession, db Database) []AgentRecord {
 	if sess == nil || !isBuilderAgent(sess.AgentID) {
-		return AgentRecord{}, false
+		return nil
 	}
-	id := strings.TrimSpace(sess.DispatchParentAgentID)
-	if id == "" || isBuilderAgent(id) {
-		return AgentRecord{}, false
+	parent := strings.TrimSpace(sess.DispatchParentAgentID)
+	if parent == "" || isBuilderAgent(parent) {
+		return nil
 	}
-	if db != nil {
-		if a, ok := loadAgent(db, id); ok {
-			return a, true
+	ids := append(append([]string(nil), sess.DispatchChain...), parent)
+	var out []AgentRecord
+	seen := map[string]bool{}
+	for _, id := range ids {
+		id = strings.TrimSpace(id)
+		if id == "" || seen[id] || isBuilderAgent(id) {
+			continue
+		}
+		seen[id] = true
+		a, ok := AgentRecord{}, false
+		if db != nil {
+			a, ok = loadAgent(db, id)
+		}
+		if !ok {
+			a = AgentRecord{ID: id, AllowedTools: []string{noToolsSentinel}}
+		}
+		out = append(out, a)
+	}
+	return out
+}
+
+// senderGates is the tool gate of every agent that sent a Builder run: a
+// tool loads, and may be changed, only when each of them would load it.
+type senderGates []struct {
+	from AgentRecord
+	gate poolToolGate
+}
+
+// senderGatesFor is the gates of sess's senders; none for a session no agent
+// sent.
+func senderGatesFor(sess *ToolSession, db Database) senderGates {
+	var out senderGates
+	for _, a := range builderDelegators(sess, db) {
+		out = append(out, struct {
+			from AgentRecord
+			gate poolToolGate
+		}{a, newPoolToolGate(db, a)})
+	}
+	return out
+}
+
+// admits reports whether every sender would load p; refuser is the first
+// that would not.
+func (sg senderGates) admits(p PersistentTempTool) (ok bool, refuser AgentRecord) {
+	for _, s := range sg {
+		if !s.gate.admits(p) {
+			return false, s.from
 		}
 	}
-	return AgentRecord{ID: id, AllowedTools: []string{noToolsSentinel}}, true
+	return true, AgentRecord{}
+}
+
+// reaches reports whether every sender reaches p.
+func (sg senderGates) reaches(p PersistentTempTool) bool {
+	for _, s := range sg {
+		if !s.gate.reaches(p) {
+			return false
+		}
+	}
+	return true
 }
 
 // delegatorName is how a refusal names the sending agent.
@@ -71,15 +143,13 @@ func credentialDenyFor(a AgentRecord, sess *ToolSession) map[string]bool {
 		user, db = sess.Username, sess.DB
 	}
 	deny := credentialDenySet(a, user)
-	from, ok := builderDelegator(sess, db)
-	if !ok {
-		return deny
-	}
-	for name := range credentialDenySet(from, user) {
-		if deny == nil {
-			deny = map[string]bool{}
+	for _, from := range builderDelegators(sess, db) {
+		for name := range credentialDenySet(from, user) {
+			if deny == nil {
+				deny = map[string]bool{}
+			}
+			deny[name] = true
 		}
-		deny[name] = true
 	}
 	return deny
 }
@@ -90,42 +160,60 @@ func credentialDenyFor(a AgentRecord, sess *ToolSession) map[string]bool {
 // is queued for the owner when it is refused for a tool the sender may not use
 // (builder_owner_job.go). A no-op for any other session.
 func applyBuilderDelegation(sess *ToolSession, db Database, job ownerJob) {
-	from, ok := builderDelegator(sess, db)
-	if !ok {
+	senders := builderDelegators(sess, db)
+	if len(senders) == 0 {
 		return
 	}
-	for name := range credentialDenySet(from, sess.Username) {
-		if sess.DeniedCredentials == nil {
-			sess.DeniedCredentials = map[string]bool{}
+	deniedBy := map[string]string{}
+	for _, from := range senders {
+		for name := range credentialDenySet(from, sess.Username) {
+			if sess.DeniedCredentials == nil {
+				sess.DeniedCredentials = map[string]bool{}
+			}
+			sess.DeniedCredentials[name] = true
+			if _, ok := deniedBy[name]; !ok {
+				deniedBy[name] = delegatorName(from)
+			}
 		}
-		sess.DeniedCredentials[name] = true
 	}
-	gate := newPoolToolGate(db, from)
-	who := delegatorName(from)
+	gates := senderGatesFor(sess, db)
+	last := senders[len(senders)-1]
+	who := delegatorName(last)
+	whoDenies := func(cred string) string {
+		if n, ok := deniedBy[cred]; ok {
+			return n
+		}
+		return who
+	}
 	owner := sess.Username
 	hold := &ownerJobHold{job: job}
 	sess.ToolEditRefusal = func(toolName, credName string) string {
 		if credName != "" && sess.CredentialDenied(credName) {
-			return delegationRefusal(who, "the API "+credName)
+			return delegationRefusal(whoDenies(credName), "the API "+credName)
 		}
 		for _, p := range LoadPersistentTempTools(db, owner) {
 			if p.Tool.Name != toolName {
 				continue
 			}
 			if sess.CredentialDenied(p.Tool.Credential) {
-				return delegationRefusal(who, "the tool "+toolName)
+				return delegationRefusal(whoDenies(p.Tool.Credential), "the tool "+toolName)
 			}
-			if !gate.admits(p) {
+			if ok, from := gates.admits(p); !ok {
+				by := delegatorName(from)
 				if held := hold.heldForOwner(sess, db, from, toolName); held != "" {
-					return fmt.Sprintf("NOT DONE: %s sent this job, and %s may not use the tool %s, so this run cannot use or change it.%s", who, who, toolName, held)
+					return fmt.Sprintf("NOT DONE: %s sent this job, and %s may not use the tool %s, so this run cannot use or change it.%s", by, by, toolName, held)
 				}
-				return delegationRefusal(who, "the tool "+toolName)
+				return delegationRefusal(by, "the tool "+toolName)
 			}
 			break
 		}
 		return ""
 	}
-	Log("[orchestrate.delegation] Builder run for %s works within %s's limits (%d API(s) denied)", owner, from.ID, len(sess.DeniedCredentials))
+	ids := make([]string, len(senders))
+	for i, s := range senders {
+		ids[i] = s.ID
+	}
+	Log("[orchestrate.delegation] Builder run for %s works within the limits of %s (%d API(s) denied)", owner, strings.Join(ids, ", "), len(sess.DeniedCredentials))
 }
 
 // delegationRefusal is what a sent Builder run returns instead of using or
@@ -157,6 +245,16 @@ func limitCredentialToolsToDelegator(sess *ToolSession, tools []AgentToolDef) []
 	if !ok {
 		return tools
 	}
+	// The sender that denies an API is named in the refusal; the one that
+	// handed the job over when none of them does.
+	deniedBy := map[string]string{}
+	for _, s := range builderDelegators(sess, sess.DB) {
+		for name := range credentialDenySet(s, sess.Username) {
+			if _, ok := deniedBy[name]; !ok {
+				deniedBy[name] = delegatorName(s)
+			}
+		}
+	}
 	who := delegatorName(from)
 	for i := range tools {
 		if !builderCredentialToolNames[tools[i].Tool.Name] || tools[i].Handler == nil {
@@ -165,7 +263,11 @@ func limitCredentialToolsToDelegator(sess *ToolSession, tools []AgentToolDef) []
 		inner := tools[i].Handler
 		tools[i].Handler = func(ctx context.Context, args map[string]any) (string, error) {
 			if name := strings.TrimSpace(stringArg(args, "name")); name != "" && sess.CredentialDenied(name) {
-				return delegationRefusal(who, "the API "+name), nil
+				by := who
+				if n, ok := deniedBy[name]; ok {
+					by = n
+				}
+				return delegationRefusal(by, "the API "+name), nil
 			}
 			return inner(ctx, args)
 		}
@@ -305,7 +407,7 @@ func agentToolsRefusal(sess *ToolSession, inline []TempTool, allowed []string) s
 		}
 		if n == "*" {
 			// Every tool: only as wide as the sender's own reach.
-			if from, ok := builderDelegator(sess, sess.DB); ok {
+			for _, from := range builderDelegators(sess, sess.DB) {
 				if g := newPoolToolGate(sess.DB, from); g.noTools || g.allow != nil {
 					who := delegatorName(from)
 					return fmt.Sprintf("NOT DONE: %s sent this job, and %s has a list of the tools it may use, so this run cannot give an agent every tool. Name the tools instead, from those %s may use.", who, who, who)

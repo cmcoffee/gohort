@@ -140,11 +140,7 @@ func (t *chatTurn) loadAgentTempTools(sess *ToolSession, poolUser string, poolDB
 	// run another agent sent loads only what that agent would load itself:
 	// what it may not use, Builder may not run or fix on its behalf.
 	gate := newPoolToolGate(poolDB, t.agent)
-	var sender *poolToolGate
-	if from, ok := builderDelegator(sess, poolDB); ok {
-		g := newPoolToolGate(poolDB, from)
-		sender = &g
-	}
+	senders := senderGatesFor(sess, poolDB)
 	// The Builder loads the full tool pool like every other agent. It used to
 	// "author fresh" — skipping the user's existing tools from its EXECUTABLE
 	// catalog (enumerate-only via tool_def(action="list")) — but the Builder's job
@@ -176,7 +172,7 @@ func (t *chatTurn) loadAgentTempTools(sess *ToolSession, poolUser string, poolDB
 		// here left this agent with neither tool: the adopted one hidden by a
 		// row it could never see. Builder loads every scoped row, so for it
 		// every row shadows (two tools under one name cannot both load).
-		if !gate.reaches(p) || (sender != nil && !sender.reaches(p)) {
+		if !gate.reaches(p) || !senders.reaches(p) {
 			continue
 		}
 		own[p.Tool.Name] = true
@@ -205,7 +201,7 @@ func (t *chatTurn) loadAgentTempTools(sess *ToolSession, poolUser string, poolDB
 		}
 		// The rule itself, including why Builder sees disabled, Builder-only,
 		// bound-only and other agents' scoped tools, is poolToolGate.admits.
-		if !gate.admits(p) || (sender != nil && !sender.admits(p)) {
+		if ok, _ := senders.admits(p); !gate.admits(p) || !ok {
 			continue
 		}
 		// Private mode hides API-mode temp tools (network side effects);
@@ -581,6 +577,7 @@ func (t *chatTurn) newToolSession() *ToolSession {
 	// finding 7).
 	if from := strings.TrimSpace(t.sentBy); from != "" {
 		sess.DispatchParentAgentID = from
+		sess.DispatchChain = append([]string(nil), t.dispatchChain...)
 		db := t.ownerDB
 		if db == nil {
 			db = t.udb
@@ -993,15 +990,11 @@ func (t *chatTurn) loadPersistentToolOnDemand(sess *ToolSession, name string) (d
 		return AgentToolDef{}, false, false
 	}
 	gate := newPoolToolGate(t.udb, t.agent)
-	var sender *poolToolGate
-	if from, ok := builderDelegator(sess, t.udb); ok {
-		g := newPoolToolGate(t.udb, from)
-		sender = &g
-	}
+	senders := senderGatesFor(sess, t.udb)
 	var found *TempTool
 	for _, p := range LoadPersistentTempTools(t.udb, t.user) {
 		if p.Tool.Name == name {
-			if !gate.admits(p) || (sender != nil && !sender.admits(p)) || (t.privateMode && p.Tool.Mode == TempToolModeAPI) {
+			if ok, _ := senders.admits(p); !gate.admits(p) || !ok || (t.privateMode && p.Tool.Mode == TempToolModeAPI) {
 				return AgentToolDef{}, false, true
 			}
 			tt := p.Tool

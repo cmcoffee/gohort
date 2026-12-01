@@ -1426,6 +1426,9 @@ func (ar *agentsRun) buildSession() {
 		// create_agent) can stamp creations OwnedBy=<parent> and route them to
 		// the parent owner's approval queue.
 		DispatchParentAgentID: t.agent.ID,
+		// And every agent above it, whose limits a Builder run is held to
+		// as well (builder_delegation.go).
+		DispatchChain: append(append([]string(nil), t.dispatchChain...), t.agent.ID),
 		// Inherit the parent turn's LIVE connector (same instance).
 		// Mid-turn flips on the parent propagate to this child
 		// too — sub-agents can never be more permissive than the

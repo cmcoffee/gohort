@@ -373,3 +373,45 @@ func TestASentBuilderCannotReachADeniedAPIThroughRunTool(t *testing.T) {
 		t.Errorf("X's dispatch to Builder reached the API X is denied (%d request(s))", n)
 	}
 }
+
+// A Builder run handed down a chain is held to every agent on it, not the
+// last alone: an agent kept from a tool or an API does not reach it by
+// handing the job to one that is not. What the run builds is still stamped
+// with the agent that handed it over.
+func TestABuilderRunIsHeldToEveryAgentOnItsChain(t *testing.T) {
+	udb := delegationFixture(t)
+	chained := func() *ToolSession {
+		s := builderSession(udb, "a-allowed")
+		s.DispatchChain = []string{"a-other"}
+		return s
+	}
+
+	kit := builderKit(udb, chained())
+	// (forecast loads, as for one sender: its API is what is refused, below.)
+	for _, n := range []string{"allowed_kit", "other_kit", "builder_scratch"} {
+		if kit[n] {
+			t.Errorf("%s loaded though an agent on the chain may not use it", n)
+		}
+	}
+
+	sess := chained()
+	applyBuilderDelegation(sess, udb, ownerJob{})
+	if !sess.CredentialDenied("weather") {
+		t.Error("the API the agent that started the chain may not use is open to the run")
+	}
+	if msg := sess.ToolEditRefusal("allowed_kit", ""); !strings.Contains(msg, "a-other") {
+		t.Errorf("a tool the starting agent may not use can be changed, or the refusal names someone else: %q", msg)
+	}
+	if msg := sess.ToolEditRefusal("other_kit", ""); !strings.Contains(msg, "a-allowed") {
+		t.Errorf("a tool the handing agent may not use can be changed, or the refusal names someone else: %q", msg)
+	}
+	if msg := sess.ToolEditRefusal("new_tool", "weather"); !strings.Contains(msg, "a-other") {
+		t.Errorf("a new tool on the API the starting agent may not use: %q", msg)
+	}
+	if deny := credentialDenyFor(AgentRecord{ID: "seed-builder"}, chained()); !deny["weather"] {
+		t.Error("the run's deny set leaves out what the starting agent is denied")
+	}
+	if from, ok := builderDelegator(chained(), udb); !ok || from.ID != "a-allowed" {
+		t.Errorf("what the run builds is stamped with %q, want the agent that handed it over", from.ID)
+	}
+}

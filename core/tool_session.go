@@ -529,6 +529,13 @@ type ToolSession struct {
 	// id so authoring tools can stamp creations as owned by the parent and route
 	// them to the parent owner's approval queue. Empty for top-level turns.
 	DispatchParentAgentID string
+	// DispatchChain is every agent above this session's on its dispatch
+	// chain, the one that started it first and DispatchParentAgentID last.
+	// A Builder run is held to the limits of each of them, not the last
+	// alone: an agent kept from something could otherwise reach it by
+	// handing the job to one that is not (builder_delegation.go). Empty: the
+	// parent alone.
+	DispatchChain []string
 
 	// RoutingTarget is a generic "where does this session belong?" identifier
 	// the host app stamps on at construction time. Format is "<prefix>:<ref>"
