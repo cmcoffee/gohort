@@ -1,7 +1,9 @@
 # MCP clients sign in with OAuth
 
-Status: proposed (2026-12-01). Nothing built. Needs the owner's agreement:
-it adds public paths to the frozen outward surface and new stored records.
+Status: proposed (2026-12-01), open questions decided with the owner the
+same day (see Decisions). Nothing built. Needs the owner's agreement to
+build: it adds public paths to the frozen outward surface and new stored
+records.
 
 ## Why
 
@@ -60,7 +62,10 @@ holds the peer-style pair instead: an access token good for an hour and a
 refresh token rotated on every use. Both point at the key's record, so the
 scope is always the key's current scope, and revoking the key kills both.
 A refresh token presented a second time revokes the key and tells its
-owner, as a reused peer refresh token does.
+owner, as a reused peer refresh token does, except within a short grace
+window after its use, when it answers with the tokens it already produced
+(as `peerRefreshGrace` does), so a client retrying a refresh whose answer
+it lost is not taken for a thief.
 
 ### The flow
 
@@ -87,8 +92,10 @@ owner, as a reused peer refresh token does.
      and the redirect host, which is what actually receives the token;
      for a metadata-document client, the `client_id` host, which is real;
    - what it will reach: the MCP key editor's own scope picker (tools,
-     agents, apps), starting narrow. Signed in through an app's endpoint,
-     the scope is that app alone and the picker is not shown;
+     agents, apps), starting where a new key does, with one line above
+     Approve saying in words what it grants. Signed in through an app's
+     endpoint, the scope is that app alone, the owner is named, and the
+     picker is not shown;
    - how long: the key's lifetime, within `AccountKeyLifetime`.
    Approve mints the key and redirects with a single-use code.
 6. **`/oauth/token`** exchanges the code (PKCE S256 required, the
@@ -136,17 +143,22 @@ every existing one is.
   chosen this looks exactly as it does today.
 - **The MCP feature grant** still decides who may use MCP at all; a person
   without it is refused at consent, not after.
-- **The External URL must be set** for the switch to turn on. The issuer
-  and every URL in the metadata come from it, never from the request's
-  Host, which is whatever the client sent.
+- **The External URL must be set, and `https` unless it is loopback,**
+  for the switch to turn on; the switch says so and links to it. The
+  issuer, every URL in the metadata and the resource each token is bound
+  to come from it, never from the request's Host, which is whatever the
+  client sent. Changing it later strands existing tokens (they are bound
+  to the old resource), so clients sign in again once; the setting says
+  so.
 
 ## Security checks
 
 - **Open registration is an abuse surface.** Public clients only (no
   client secrets issued); redirect URIs must be `https` or loopback
   (`http://127.0.0.1`, `http://localhost`, any port); registrations are
-  rate-limited per address and capped in total; a client never used for a
-  consent within a day, or unused for 30 days, is deleted.
+  rate-limited per address and capped in total; a client not used for a
+  consent within a day of registering, or unused for 30 days, is
+  deleted.
 - **Consent phishing.** A client can call itself anything. The page leads
   with the redirect host and says plainly that the name is the client's
   own; a loopback redirect says the token goes to a program on the
@@ -173,20 +185,44 @@ every existing one is.
 - OAuth for the Model API (`/v1`). The same machinery could serve it
   later; not proposed here.
 
-## Open questions
+## Decisions (owner, 2026-12-01)
 
-1. **Paths**: `/oauth/*`, or under `/mcp/oauth/*` so the whole feature sits
-   under one mount?
-2. **Consent default**: start with nothing ticked (deny-by-default, as a new
-   key does) or with what the person's most recent MCP key holds?
-3. **Lifetimes**: an hour for access tokens; the refresh chain lives as long
-   as the key (`AccountKeyLifetime`)? Or a shorter idle limit, so a client
-   unused for N days must sign in again?
-4. **An app's endpoint for people it is shared with**: the app MCP server
-   already lets them in when the owner offers it. Same here, with the
-   consent naming the owner's app?
-5. **Without an External URL**: refuse to turn the switch on (proposed), or
-   allow loopback-only deployments on the request's Host?
+1. **Paths: `/oauth/*`.** The sign-in is the deployment's, not MCP's: its
+   metadata sits at the root as the spec requires, and OAuth for the Model
+   API, if it ever comes, fits without moving anything (a move would break
+   every registered client). It also keeps the signed-in consent page off
+   `/mcp/`, which is a public path.
+2. **Consent starts where a new MCP key does**: no agents, no apps ticked
+   (which reaches every app the person may use), tools not narrowed. One
+   rule for both ways of making the key. Because a third party starts this
+   flow, a line above Approve says what it grants in words ("every app you
+   can use, no agents, all tools"). If that default is ever judged too
+   wide, it changes in the key editor, for both paths together.
+3. **Lifetimes**:
+
+   | What | Lifetime |
+   |---|---|
+   | Access token | 1 hour |
+   | Refresh token | 30 days from its last use, rotated on every use, with a retry grace window (as peer tokens) |
+   | The grant | the key's own `Expires`, chosen at consent within `AccountKeyLifetime` (default 90 days); the deadline warning and the sweep apply |
+   | Code | 60 seconds, single use |
+   | Registered client | deleted a day after registering if never consented to, else 30 days after its last use |
+
+4. **An app's endpoint for people it is shared with: yes**, by the rule app
+   keys follow (`app_server.go`): their own app by that slug, else one
+   shared with them whose owner offers it over MCP. Which app a call
+   reaches is resolved at each call, so unsharing, withdrawing the offer or
+   switching the app off stops the next call; consent freezes nothing. The
+   consent names the owner ("Weather, <owner>'s app, shared with you").
+   A call runs as the person's own click would, on their records.
+   Inherited, not new: the app is found by slug at each call, so if the
+   person later makes their own app by that slug, theirs shadows the shared
+   one, as it does for a pasted key. It never reaches past what the person
+   may use, so it stays as is.
+5. **No External URL: the switch stays off.** The clients that need OAuth
+   are hosted ones, which need a public `https` address anyway; a program
+   on the same machine can send a pasted key. The Host header cannot be
+   the issuer (above).
 
 ## Build order
 
