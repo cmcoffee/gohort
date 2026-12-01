@@ -54,6 +54,9 @@ func (T *MCPServer) handleApp(w http.ResponseWriter, r *http.Request) {
 		T.handleAppHTTP(w, r, slug, sub)
 		return
 	}
+	if signInFirst(w, r, "/mcp/app/"+slug) {
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {

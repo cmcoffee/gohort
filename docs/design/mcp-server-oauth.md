@@ -69,10 +69,16 @@ it lost is not taken for a thief.
 
 ### The flow
 
-1. The client calls `/mcp/` (or `/mcp/app/<slug>/`) with no token. The
-   handshake stays open as it is today; the first call that needs a key
-   answers 401 with
-   `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp"`.
+1. The client calls `/mcp/` (or `/mcp/app/<slug>/`) with no token and gets
+   401 with
+   `WWW-Authenticate: Bearer resource_metadata="<base>/.well-known/oauth-protected-resource/mcp"`,
+   the handshake included. Found when building: the open handshake answers
+   a keyless client with a tool error inside a 200, and a client starts
+   its sign-in on a 401 and nothing else, so with the switch on, a request
+   carrying no session, no pasted key and no token that resolves is
+   answered 401 at every step. A pasted key, right or wrong, a session and
+   the status page in a browser keep today's answers; with the switch off
+   nothing changes (`apps/mcpserver/signin.go`).
 2. **Protected resource metadata** names the resource (the exact MCP URL)
    and gohort as its authorization server.
 3. **Authorization server metadata** (`/.well-known/oauth-authorization-server`)

@@ -123,6 +123,9 @@ func (T *MCPServer) Routes() {
 // server→client channel with a GET (an SSE stream) and sends JSON-RPC with
 // POST; a POST-only endpoint 405s the GET and the client never connects.
 func (T *MCPServer) handle(w http.ResponseWriter, r *http.Request) {
+	if signInFirst(w, r, "/mcp") {
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		// An MCP client opens the server→client channel with
