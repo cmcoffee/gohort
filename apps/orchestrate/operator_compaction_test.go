@@ -606,3 +606,118 @@ func TestAPanickingFoldReleasesTheSlot(t *testing.T) {
 		t.Fatal("the slot was never released; no thread can fold again")
 	}
 }
+
+// keptTurn is a turn in session s1 of agent ag with its own store.
+func keptTurn(t *testing.T) (*chatTurn, Database) {
+	t.Helper()
+	InvalidateChunkCache()
+	t.Cleanup(InvalidateChunkCache)
+	db := &DBase{Store: kvlite.MemStore()}
+	return &chatTurn{user: "u", udb: db, agent: AgentRecord{ID: "ag"}, session: &ChatSession{ID: "s1"}}, db
+}
+
+var recallTool = []AgentToolDef{{Tool: Tool{Name: "recall"}}}
+
+// Text compaction takes out of view is kept for this conversation, under an
+// id that is the same for the same text, redacted like the rest of the
+// archive, and read back a page at a time.
+func TestDroppedTextIsKeptForRecall(t *testing.T) {
+	turn, db := keptTurn(t)
+	keep := turn.contextKeeper(recallTool)
+	if keep == nil {
+		t.Fatal("no keeper for a turn that has recall")
+	}
+	body := "the build log\nAuthorization: Bearer sk-live-abcdef0123456789abcdef\n" + strings.Repeat("compiling package zebrafinch\n", 600)
+	ptr := keep("the result of run_command", body)
+	if ptr != "read it back with recall id="+keptID(body) || keep("the result of run_command", body) != ptr {
+		t.Fatalf("pointer %q, not stable", ptr)
+	}
+	if n := len(db.Keys(keptContextTable)); n != 1 {
+		t.Errorf("kept %d rows for one text kept twice", n)
+	}
+	ref := strings.TrimPrefix(keptID(body), "res:")
+	first, ok := turn.readKept(ref)
+	if !ok || !strings.HasPrefix(first, "[the result of run_command, kept when it was taken out of view; characters 1 to ") ||
+		!strings.Contains(first, "[continues: recall id=res:"+ref+"@") {
+		t.Fatalf("first page: %v %q", ok, first[:200])
+	}
+	if strings.Contains(first, "sk-live-abcdef") {
+		t.Error("a credential was kept in the clear")
+	}
+	// Following each page's continuation reads the whole text, in order.
+	page, whole := first, ""
+	for pages := 1; ; pages++ {
+		body := page[strings.Index(page, "]\n")+2:]
+		i := strings.LastIndex(body, "\n[continues: recall id=res:"+ref+"@")
+		if i < 0 {
+			whole += body
+			break
+		}
+		whole += body[:i]
+		next := body[i+len("\n[continues: recall id=res:"+ref+"@") : len(body)-1]
+		if page, ok = turn.readKept(ref + "@" + next); !ok || pages > 10 {
+			t.Fatalf("page %d: %v", pages+1, ok)
+		}
+	}
+	if whole != RedactSecretLines(body) {
+		t.Errorf("the pages do not add up to the text: %d of %d bytes", len(whole), len(RedactSecretLines(body)))
+	}
+	if _, ok := turn.readKept("0000000000000000"); ok {
+		t.Error("an id nothing was kept under read something")
+	}
+	// The search index is built behind the keep.
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if hits := SearchRecallVec(db, operatorLCMSource("ag", "s1"), "zebrafinch", nil, 4); len(hits) > 0 {
+			if hits[0].ReportID != keptID(body) {
+				t.Errorf("a search hit names %q", hits[0].ReportID)
+			}
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("kept text never became searchable")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A turn with no way back keeps nothing: no recall in its tools, or no
+// conversation to keep for. Its placeholders then say to re-run the tool.
+func TestNoKeeperWithoutAWayBack(t *testing.T) {
+	turn, _ := keptTurn(t)
+	if turn.contextKeeper([]AgentToolDef{{Tool: Tool{Name: "web_search"}}}) != nil {
+		t.Error("a keeper for a turn without recall")
+	}
+	if cfg := turn.withLoopBase(AgentLoopConfig{Tools: recallTool}); cfg.KeepDropped == nil {
+		t.Error("the loop base did not give a turn with recall its keeper")
+	}
+	if cfg := turn.withLoopBase(AgentLoopConfig{}); cfg.KeepDropped != nil {
+		t.Error("the loop base gave a keeper to a turn without recall")
+	}
+	none := &chatTurn{user: "u", udb: turn.udb, agent: AgentRecord{ID: "ag"}}
+	if none.contextKeeper(recallTool) != nil {
+		t.Error("a keeper for a turn with no conversation")
+	}
+	none.diagSessionID = "sub-1" // a dispatched run, filed under its caller's thread
+	if none.contextKeeper(recallTool) == nil {
+		t.Error("no keeper for a dispatched run that has a thread")
+	}
+}
+
+// Deleting a conversation forgets what was kept for it; deleting the agent
+// forgets all of its conversations'; nobody else's goes.
+func TestKeptTextGoesWithItsConversation(t *testing.T) {
+	_, db := keptTurn(t)
+	for _, s := range []string{"s1", "s2"} {
+		(&chatTurn{udb: db, agent: AgentRecord{ID: "ag"}, session: &ChatSession{ID: s}}).contextKeeper(recallTool)("x", "text of "+s)
+	}
+	(&chatTurn{udb: db, agent: AgentRecord{ID: "other"}, session: &ChatSession{ID: "s9"}}).contextKeeper(recallTool)("x", "not ours")
+	deleteChatSession(db, "ag", "s1")
+	if n := len(db.Keys(keptContextTable)); n != 2 {
+		t.Errorf("after deleting s1: %d kept rows, want 2", n)
+	}
+	dropChatSessionBucket(db, "ag")
+	if keys := db.Keys(keptContextTable); len(keys) != 1 || !strings.HasPrefix(keys[0], operatorLCMSource("other", "s9")) {
+		t.Errorf("after deleting the agent: %v", keys)
+	}
+}

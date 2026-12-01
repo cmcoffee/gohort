@@ -79,14 +79,14 @@ func TestPromptDigestMakesNoHeadroomClaimWithoutAWindow(t *testing.T) {
 // described as 4,635 tokens and 151,251 tokens by two layers of itself.
 func TestCompactHistoryReportsTheBudgetItUsed(t *testing.T) {
 	msgs := []Message{{Role: "user", Content: "hi"}}
-	budget := compactHistory(msgs, "system", 0, 100000, false)
+	budget := compactHistory(msgs, "system", 0, 100000, false, nil)
 	if budget <= 0 {
 		t.Fatalf("expected a positive budget, got %d", budget)
 	}
 	if budget >= 100000 {
 		t.Errorf("budget should be under the window, got %d", budget)
 	}
-	if off := compactHistory(msgs, "system", 0, 0, false); off != 0 {
+	if off := compactHistory(msgs, "system", 0, 0, false, nil); off != 0 {
 		t.Errorf("no window and no force means compaction is off, got budget %d", off)
 	}
 }
@@ -309,8 +309,8 @@ func TestAWakeThatRunsNoTurnRecordsNoDigest(t *testing.T) {
 // that overflowed the round.
 func TestTheHistoryBudgetLeavesRoomForTheMeasuredSchemas(t *testing.T) {
 	msgs := []Message{{Role: "user", Content: "hi"}}
-	light := compactHistory(msgs, "system", 7500, 128000, false)
-	heavy := compactHistory(msgs, "system", 55000, 128000, false)
+	light := compactHistory(msgs, "system", 7500, 128000, false, nil)
+	heavy := compactHistory(msgs, "system", 55000, 128000, false, nil)
 	if heavy >= light {
 		t.Fatalf("a heavy catalog should shrink the history budget: light=%d heavy=%d", light, heavy)
 	}

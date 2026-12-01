@@ -85,7 +85,7 @@ func toolCallArgBytes(m Message) int {
 // arguments, so the model still knows what it did; the bulk it sent (a whole
 // page, a file) is what goes. Copy on write: an arguments map can be shared
 // with the stored turn, which must keep what was actually sent.
-func elideOldToolArgs(msgs []Message, total, budget, keepRecent int) (reclaimed int) {
+func elideOldToolArgs(msgs []Message, total, budget, keepRecent int, keep contextKeeper) (reclaimed int) {
 	var calls []int
 	for i := range msgs {
 		if len(msgs[i].ToolCalls) > 0 {
@@ -103,7 +103,7 @@ func elideOldToolArgs(msgs []Message, total, budget, keepRecent int) (reclaimed 
 		next := append([]ToolCall(nil), msgs[i].ToolCalls...)
 		changed := false
 		for j := range next {
-			if a, ok := elideLongArgs(next[j].Args).(map[string]any); ok && !sameArgs(a, next[j].Args) {
+			if a, ok := elideLongArgs(next[j].Args, keep, next[j].Name).(map[string]any); ok && !sameArgs(a, next[j].Args) {
 				next[j].Args = a
 				changed = true
 			}
@@ -115,6 +115,52 @@ func elideOldToolArgs(msgs []Message, total, budget, keepRecent int) (reclaimed 
 		reclaimed += (before - toolCallArgBytes(msgs[i])) / 4
 	}
 	return reclaimed
+}
+
+// contextKeeper keeps text that compaction is about to take out of the
+// window, somewhere the agent can read it back, and returns what the
+// placeholder should say about reading it ("read it back with recall
+// id=..."); "" when it was not kept. The host app supplies it
+// (AgentLoopConfig.KeepDropped), since only the app knows where its agent
+// can look. Nil keeps nothing, and the placeholders say what they always
+// said.
+//
+// It must return the same words for the same text: a placeholder is part of
+// the prompt, and one that changed between rounds would cost the prompt
+// cache every round.
+type contextKeeper func(label, text string) string
+
+// pointer is what keep says about reading text back, or "".
+func (keep contextKeeper) pointer(label, text string) string {
+	if keep == nil || strings.TrimSpace(text) == "" {
+		return ""
+	}
+	return strings.TrimSpace(keep(label, text))
+}
+
+// rerunOr is a placeholder's last words: how to read the text back when it
+// was kept, else the advice it gave before (re-run the tool, narrower).
+func rerunOr(ptr, advice string) string {
+	if ptr != "" {
+		return "The whole of it: " + ptr + "."
+	}
+	return advice
+}
+
+// fmtSafe makes text safe inside a format string.
+func fmtSafe(s string) string { return strings.ReplaceAll(s, "%", "%%") }
+
+// toolNameFor is the name of the call a result answers, from the calls
+// before it, for a kept result's label.
+func toolNameFor(msgs []Message, i int, id string) string {
+	for k := i; k >= 0; k-- {
+		for _, tc := range msgs[k].ToolCalls {
+			if tc.ID == id {
+				return tc.Name
+			}
+		}
+	}
+	return "a tool"
 }
 
 // elisionMarkers begin every placeholder compaction leaves in history in
@@ -161,24 +207,28 @@ func elisionMarkerIn(v any) string {
 const elideLongArgMin = 400
 
 // elideLongArgs is v with every string longer than elideLongArgMin replaced
-// by a marker, at any depth, as a new value: v itself is not changed.
-func elideLongArgs(v any) any {
+// by a marker, at any depth, as a new value: v itself is not changed. Each
+// replaced value is offered to keep, labelled by where it was (label).
+func elideLongArgs(v any, keep contextKeeper, label string) any {
 	switch t := v.(type) {
 	case string:
 		if len(t) > elideLongArgMin {
+			if ptr := keep.pointer("what "+label+" was sent", t); ptr != "" {
+				return fmt.Sprintf("[sent in this earlier call, elided to fit context: %d characters; %s]", len(t), ptr)
+			}
 			return fmt.Sprintf("[sent in this earlier call, elided to fit context: %d characters]", len(t))
 		}
 		return t
 	case map[string]any:
 		out := make(map[string]any, len(t))
 		for k, x := range t {
-			out[k] = elideLongArgs(x)
+			out[k] = elideLongArgs(x, keep, label+"."+k)
 		}
 		return out
 	case []any:
 		out := make([]any, len(t))
 		for i, x := range t {
-			out[i] = elideLongArgs(x)
+			out[i] = elideLongArgs(x, keep, label)
 		}
 		return out
 	}
@@ -218,7 +268,7 @@ func sameArgs(a, b map[string]any) bool {
 // recomputing the formula beside it. Two copies of one quantity is how a
 // standing thread came to be reported at 4,635 tokens and 151,251 tokens by
 // two layers of the same turn. 0 means compaction was off for this call.
-func compactHistory(msgs []Message, systemPrompt string, toolTokens, contextSize int, force bool) int {
+func compactHistory(msgs []Message, systemPrompt string, toolTokens, contextSize int, force bool, keep contextKeeper) int {
 	if contextSize <= 0 && !force {
 		return 0
 	}
@@ -261,7 +311,7 @@ func compactHistory(msgs []Message, systemPrompt string, toolTokens, contextSize
 	// FIRST round, before any tool ran, by results read the turn before.
 	// Deterministic, so the prompt prefix stays the same round to round.
 	if contextSize > 0 {
-		capStoredResults(msgs, ingestCapBytes(contextSize))
+		capStoredResults(msgs, ingestCapBytes(contextSize), keep)
 	}
 	total := EstimateMessagesTokens(msgs)
 	// Per-round breadcrumb — fires every compaction call so a long
@@ -287,7 +337,7 @@ func compactHistory(msgs []Message, systemPrompt string, toolTokens, contextSize
 	// The cap is deliberately generous — a large file read or a wide search
 	// must keep working — so this only fires on a result that could not have
 	// been used in a round anyway.
-	total -= capOversizedResults(msgs, contextSize)
+	total -= capOversizedResults(msgs, contextSize, keep)
 	if total <= budget {
 		// Cutting the outlier was enough; leave the rest of history intact.
 		if total < origTotal {
@@ -318,7 +368,11 @@ func compactHistory(msgs []Message, systemPrompt string, toolTokens, contextSize
 			if len(body) <= elideMinBytes {
 				continue
 			}
-			marker := fmt.Sprintf("[earlier tool result elided to fit context: was %d bytes; re-run the tool if you still need it]", len(body))
+			how := "re-run the tool if you still need it"
+			if ptr := keep.pointer("the result of "+toolNameFor(msgs, i, msgs[i].ToolResults[j].ID), body); ptr != "" {
+				how = ptr
+			}
+			marker := fmt.Sprintf("[earlier tool result elided to fit context: was %d bytes; %s]", len(body), how)
 			total -= len(body)/4 - len(marker)/4
 			msgs[i].ToolResults[j].Content = marker
 			elided++
@@ -329,7 +383,7 @@ func compactHistory(msgs []Message, systemPrompt string, toolTokens, contextSize
 	// of the history.
 	argsReclaimed := 0
 	if total > budget {
-		argsReclaimed = elideOldToolArgs(msgs, total, budget, keepRecentToolMsgs)
+		argsReclaimed = elideOldToolArgs(msgs, total, budget, keepRecentToolMsgs, keep)
 		total -= argsReclaimed
 	}
 	if elided > 0 || argsReclaimed > 0 {
@@ -356,7 +410,7 @@ func compactHistory(msgs []Message, systemPrompt string, toolTokens, contextSize
 //
 // The tail is kept rather than the head: a command's error is at the end of
 // its output, and that is overwhelmingly what an oversized result is.
-func capOversizedResults(msgs []Message, contextSize int) (reclaimed int) {
+func capOversizedResults(msgs []Message, contextSize int, keep contextKeeper) (reclaimed int) {
 	limit := oversizedResultBytes(contextSize)
 	for i := range msgs {
 		// Message CONTENT as well as tool results. A single message can be
@@ -366,8 +420,11 @@ func capOversizedResults(msgs []Message, contextSize int) (reclaimed int) {
 		// 1.4M tokens of conversation text turned out to be.
 		if len(msgs[i].Content) > limit {
 			was := len(msgs[i].Content)
-			msgs[i].Content = truncateTail(msgs[i].Content, limit,
-				"[message truncated: it was %d bytes, larger than a whole round can hold, so only the last %d are kept]")
+			note := "[message truncated: it was %d bytes, larger than a whole round can hold, so only the last %d are kept]"
+			if ptr := keep.pointer("an earlier message", msgs[i].Content); ptr != "" {
+				note = "[message truncated: it was %d bytes, larger than a whole round can hold, so only the last %d are kept. " + fmtSafe(rerunOr(ptr, "")) + "]"
+			}
+			msgs[i].Content = truncateTail(msgs[i].Content, limit, note)
 			reclaimed += (was - len(msgs[i].Content)) / 4
 		}
 		for j := range msgs[i].ToolResults {
@@ -377,7 +434,8 @@ func capOversizedResults(msgs []Message, contextSize int) (reclaimed int) {
 			}
 			replaced := truncateTail(body, limit,
 				"[tool result truncated: it was %d bytes, larger than a whole round can hold, so only the last %d are kept. "+
-					"Re-run the tool with a narrower query if you need the rest.]")
+					fmtSafe(rerunOr(keep.pointer("the result of "+toolNameFor(msgs, i, msgs[i].ToolResults[j].ID), body),
+						"Re-run the tool with a narrower query if you need the rest."))+"]")
 			reclaimed += (len(body) - len(replaced)) / 4
 			msgs[i].ToolResults[j].Content = replaced
 		}
@@ -441,7 +499,7 @@ func truncateTail(body string, limit int, noteFormat string) string {
 // results stay paired and the transcript's shape is intact. The newest
 // keepWhole messages are never touched, because those are the ones the round
 // is actually about.
-func elideOldMessageText(msgs []Message, budgetTokens, keepWhole int) (reclaimed int) {
+func elideOldMessageText(msgs []Message, budgetTokens, keepWhole int, keep contextKeeper) (reclaimed int) {
 	if len(msgs) <= keepWhole {
 		return 0
 	}
@@ -456,7 +514,7 @@ func elideOldMessageText(msgs []Message, budgetTokens, keepWhole int) (reclaimed
 	// What earlier calls sent goes before what was said: it is the bulk of an
 	// authoring thread, and a call keeps its name and short arguments.
 	if total > budgetTokens {
-		n := elideOldToolArgs(msgs, total, budgetTokens, keepWhole)
+		n := elideOldToolArgs(msgs, total, budgetTokens, keepWhole, keep)
 		total -= n
 		reclaimed += n
 	}
@@ -466,6 +524,9 @@ func elideOldMessageText(msgs []Message, budgetTokens, keepWhole int) (reclaimed
 			continue
 		}
 		marker := fmt.Sprintf("[earlier message elided to fit context: was %d bytes]", len(body))
+		if ptr := keep.pointer("an earlier "+roleName(msgs[i].Role)+" message", body); ptr != "" {
+			marker = fmt.Sprintf("[earlier message elided to fit context: was %d bytes; %s]", len(body), ptr)
+		}
 		total -= (len(body) - len(marker)) / 4
 		reclaimed += (len(body) - len(marker)) / 4
 		msgs[i].Content = marker
@@ -484,7 +545,7 @@ const shrinkBodyFloor = 4096
 // in tool-call arguments; a message's own text last. Returns the estimated
 // tokens reclaimed. Recovery's last rung: every other one spares the newest
 // messages, which is right until they are what does not fit.
-func shrinkLargestBodies(msgs []Message, budgetTokens int) (reclaimed int) {
+func shrinkLargestBodies(msgs []Message, budgetTokens int, keep contextKeeper) (reclaimed int) {
 	total := EstimateMessagesTokens(msgs)
 	for total-reclaimed > budgetTokens {
 		// The largest tool result, else the largest argument-heavy call,
@@ -500,7 +561,9 @@ func shrinkLargestBodies(msgs []Message, budgetTokens int) (reclaimed int) {
 		if bi >= 0 {
 			body := msgs[bi].ToolResults[bj].Content
 			cut := truncateTail(body, len(body)/2,
-				"[tool result cut to fit context: it was %d bytes, the last %d are kept. Re-run the tool with a narrower query if you need the rest.]")
+				"[tool result cut to fit context: it was %d bytes, the last %d are kept. "+
+					fmtSafe(rerunOr(keep.pointer("the result of "+toolNameFor(msgs, bi, msgs[bi].ToolResults[bj].ID), body),
+						"Re-run the tool with a narrower query if you need the rest."))+"]")
 			reclaimed += (len(body) - len(cut)) / 4
 			msgs[bi].ToolResults[bj].Content = cut
 			continue
@@ -515,7 +578,7 @@ func shrinkLargestBodies(msgs []Message, budgetTokens int) (reclaimed int) {
 			before := abest
 			next := append([]ToolCall(nil), msgs[ai].ToolCalls...)
 			for j := range next {
-				if a, ok := elideLongArgs(next[j].Args).(map[string]any); ok {
+				if a, ok := elideLongArgs(next[j].Args, keep, next[j].Name).(map[string]any); ok {
 					next[j].Args = a
 				}
 			}
@@ -535,8 +598,11 @@ func shrinkLargestBodies(msgs []Message, budgetTokens int) (reclaimed int) {
 			break // nothing left above the floor
 		}
 		body := msgs[ci].Content
-		cut := truncateTail(body, len(body)/2,
-			"[message cut to fit context: it was %d bytes, the last %d are kept]")
+		note := "[message cut to fit context: it was %d bytes, the last %d are kept]"
+		if ptr := keep.pointer("an earlier "+roleName(msgs[ci].Role)+" message", body); ptr != "" {
+			note = "[message cut to fit context: it was %d bytes, the last %d are kept. " + fmtSafe(rerunOr(ptr, "")) + "]"
+		}
+		cut := truncateTail(body, len(body)/2, note)
 		reclaimed += (len(body) - len(cut)) / 4
 		msgs[ci].Content = cut
 	}
@@ -563,7 +629,7 @@ func shrinkLargestBodies(msgs []Message, budgetTokens int) (reclaimed int) {
 // an error: a summarizer that is unavailable or refuses leaves history
 // untouched and the caller falls through to elision, which still beats a turn
 // that cannot run.
-func (T *AppCore) summarizeOldHistory(ctx context.Context, msgs []Message, contextSize, keepWhole int) ([]Message, bool) {
+func (T *AppCore) summarizeOldHistory(ctx context.Context, msgs []Message, contextSize, keepWhole int, keep contextKeeper) ([]Message, bool) {
 	if T == nil || T.LLM == nil || len(msgs) <= keepWhole {
 		return msgs, false
 	}
@@ -644,12 +710,15 @@ func (T *AppCore) summarizeOldHistory(ctx context.Context, msgs []Message, conte
 	if budgetExhausted {
 		Log("[agent_loop] context recovery: stopped after %d fold calls, the remainder falls to elision", maxFoldCalls)
 	}
+	header := "[Earlier conversation, summarized to fit the context window. " +
+		"This replaces the messages themselves; treat it as an account of what was said and decided, not as something the user just wrote.]"
+	if ptr := keep.pointer("the conversation before this summary", transcriptText(msgs[:foldEnd])); ptr != "" {
+		header = "[Earlier conversation, summarized to fit the context window. " +
+			"This replaces the messages in view; treat it as an account of what was said and decided, not as something the user just wrote. " +
+			"The messages themselves are kept: " + ptr + ".]"
+	}
 	out := make([]Message, 0, keepWhole+1)
-	out = append(out, Message{
-		Role: "user",
-		Content: "[Earlier conversation, summarized to fit the context window. " +
-			"This replaces the messages themselves; treat it as an account of what was said and decided, not as something the user just wrote.]\n\n" + summary,
-	})
+	out = append(out, Message{Role: "user", Content: header + "\n\n" + summary})
 	out = append(out, msgs[foldEnd:]...)
 	Log("[agent_loop] context recovery: folded %d earlier message(s) into a %d-byte summary across %d chunk(s)",
 		foldEnd, len(summary), len(chunkSummaries))
@@ -1030,7 +1099,7 @@ func ingestCapBytes(window int) int {
 // capStoredResults holds every tool result in msgs to capBytes, keeping its
 // end with a note: for results already in the history, whose full text the
 // paged store may no longer hold. Returns how many were cut.
-func capStoredResults(msgs []Message, capBytes int) int {
+func capStoredResults(msgs []Message, capBytes int, keep contextKeeper) int {
 	if capBytes <= 0 {
 		return 0
 	}
@@ -1045,7 +1114,9 @@ func capStoredResults(msgs []Message, capBytes int) int {
 				continue
 			}
 			msgs[i].ToolResults[j].Content = truncateTail(body, capBytes,
-				"[tool result truncated to fit context: it was %d bytes, the last %d are kept. Re-run the tool with a narrower query if you need the rest.]")
+				"[tool result truncated to fit context: it was %d bytes, the last %d are kept. "+
+					fmtSafe(rerunOr(keep.pointer("the result of "+toolNameFor(msgs, i, msgs[i].ToolResults[j].ID), body),
+						"Re-run the tool with a narrower query if you need the rest."))+"]")
 			n++
 		}
 	}
@@ -1057,7 +1128,7 @@ func capStoredResults(msgs []Message, capBytes int) int {
 // and arrives as its first window with a note naming the id to read on
 // with, when the loop holds read_output; without it, its end is kept with a
 // note saying how much there was. Returns how many were capped.
-func capIngestedResults(results []ToolResult, capBytes int, canPage bool) int {
+func capIngestedResults(results []ToolResult, capBytes int, canPage bool, keep contextKeeper) int {
 	if capBytes <= 0 {
 		return 0
 	}
@@ -1071,7 +1142,8 @@ func capIngestedResults(results []ToolResult, capBytes int, canPage bool) int {
 			results[i].Content = SpillOutput(body, capBytes, "read_output")
 		} else {
 			results[i].Content = truncateTail(body, capBytes,
-				"[tool result truncated as it arrived: it was %d bytes, more than one round can carry, so the last %d are kept. Re-run the tool with a narrower query for the rest.]")
+				"[tool result truncated as it arrived: it was %d bytes, more than one round can carry, so the last %d are kept. "+
+					fmtSafe(rerunOr(keep.pointer("a tool result", body), "Re-run the tool with a narrower query for the rest."))+"]")
 		}
 		n++
 	}
@@ -1246,4 +1318,32 @@ func dropSupersededResults(msgs []Message, touches map[string]func(map[string]an
 		msgs[mi].ToolResults[ri].Content = fmt.Sprintf("[earlier result dropped, %d bytes: %s]", len(msgs[mi].ToolResults[ri].Content), why)
 	}
 	return total
+}
+
+// roleName names a message's role for a kept message's label.
+func roleName(role string) string {
+	if role == "" {
+		return "user"
+	}
+	return role
+}
+
+// transcriptText is msgs as one text: each message's role and words, each
+// tool result after it. What a kept conversation span reads back as.
+func transcriptText(msgs []Message) string {
+	var b strings.Builder
+	for _, m := range msgs {
+		if c := strings.TrimSpace(m.Content); c != "" {
+			fmt.Fprintf(&b, "[%s] %s\n\n", roleName(m.Role), c)
+		}
+		for _, tc := range m.ToolCalls {
+			fmt.Fprintf(&b, "[%s called %s] %s\n\n", roleName(m.Role), tc.Name, toolArgsJSON(tc.Args))
+		}
+		for _, tr := range m.ToolResults {
+			if c := strings.TrimSpace(tr.Content); c != "" {
+				fmt.Fprintf(&b, "[tool result] %s\n\n", c)
+			}
+		}
+	}
+	return strings.TrimSpace(b.String())
 }

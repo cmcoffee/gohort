@@ -13,9 +13,13 @@ package orchestrate
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
+	"strconv"
 	"strings"
 	"sync"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -842,4 +846,140 @@ func foldDiagDetail(before, after CompactState, total int) string {
 	}
 	return fmt.Sprintf("fold #%d: %d older message(s) were folded into the rolling summary (now %d chars) and archived for recall; %d of %d stored messages are covered by the summary and the rest stay verbatim. Open the context view (the status pill) to read the summary.",
 		after.FoldSeq, folded, len([]rune(after.Summary)), after.SummarizedThrough, total)
+}
+
+// --- what compaction takes out of view ------------------------------------
+//
+// The agent loop's compaction takes text out of the window as a turn grows:
+// an old tool result, what an old call sent, an old message, the span a
+// summary replaces. Kept here, it is the agent's to read back: the placeholder
+// left in its place names an id, recall(id=res:...) reads it a page at a
+// time, and recall's [history] search finds it without the id. It lives with
+// the session's other archived history (operatorLCMSource) and goes when the
+// session does.
+//
+// The text is written at once, so the id works the moment the placeholder
+// does; the search index is built in the background, since it calls the
+// embedder and compaction runs between rounds. The id is a hash of the text,
+// so the same text gets the same placeholder every round, which the prompt
+// cache depends on, and a second keep of it is a lookup.
+
+const keptContextTable = "kept_context"
+
+// keptPageBytes is how much of a kept text one recall returns.
+const keptPageBytes = 8000
+
+// keptText is one kept text.
+type keptText struct {
+	Source string
+	Label  string
+	Text   string
+	Kept   time.Time
+}
+
+// keptIndexing bounds the background indexing of kept text, so a compaction
+// that keeps many bodies at once does not send them all to the embedder at
+// once.
+var keptIndexing = make(chan struct{}, 2)
+
+// threadSessionID is the session this turn's history belongs to: its own, or
+// for a turn with none (a fire, a dispatched agent) the one it was run for.
+func (t *chatTurn) threadSessionID() string {
+	if t.session != nil {
+		return t.session.ID
+	}
+	return t.diagSessionID
+}
+
+// contextKeeper is what the turn's compaction keeps dropped text with
+// (AgentLoopConfig.KeepDropped): nil unless the loop's tools include recall
+// with its history layer, since a pointer the agent cannot follow is worse
+// than the advice to re-run the tool.
+func (t *chatTurn) contextKeeper(tools []AgentToolDef) func(label, text string) string {
+	if t == nil || t.agent.ID == "" || t.recallCorpusOnly() {
+		return nil
+	}
+	hasRecall := false
+	for _, d := range tools {
+		hasRecall = hasRecall || d.Tool.Name == "recall"
+	}
+	sessID := t.threadSessionID()
+	db := t.memStore()
+	if !hasRecall || sessID == "" || db == nil {
+		return nil
+	}
+	source := operatorLCMSource(t.agent.ID, sessID)
+	return func(label, text string) string {
+		id := keptID(text)
+		key := source + "|" + id
+		var have keptText
+		if !db.Get(keptContextTable, key, &have) {
+			kept := keptText{Source: source, Label: label, Text: RedactSecretLines(text), Kept: time.Now().UTC()}
+			db.Set(keptContextTable, key, kept)
+			go func() {
+				keptIndexing <- struct{}{}
+				defer func() { <-keptIndexing }()
+				if err := IngestRecallSpan(context.Background(), db, source, id, kept.Label, kept.Text, "kept"); err != nil {
+					Debug("[orchestrate.kept] %s not indexed for search: %v", id, err)
+				}
+			}()
+		}
+		return "read it back with recall id=" + id
+	}
+}
+
+// keptID is the id kept text is read back by: a hash of it.
+func keptID(text string) string {
+	sum := sha256.Sum256([]byte(text))
+	return "res:" + hex.EncodeToString(sum[:8])
+}
+
+// readKept is a page of the text kept under ref (the id after "res:", with
+// "@<offset>" to read on) for this turn's session, else its agent's home
+// thread; ok false when neither holds it.
+func (t *chatTurn) readKept(ref string) (string, bool) {
+	offset := 0
+	if i := strings.IndexByte(ref, '@'); i >= 0 {
+		offset, _ = strconv.Atoi(ref[i+1:])
+		ref = ref[:i]
+	}
+	db := t.memStore()
+	if db == nil {
+		return "", false
+	}
+	var kept keptText
+	found := false
+	for _, sess := range []string{t.threadSessionID(), cortexSessionID(t.agent.ID)} {
+		if sess != "" && db.Get(keptContextTable, operatorLCMSource(t.agent.ID, sess)+"|res:"+ref, &kept) {
+			found = true
+			break
+		}
+	}
+	if !found {
+		return "", false
+	}
+	page, end := WindowText(kept.Text, offset, keptPageBytes)
+	head := fmt.Sprintf("[%s, kept when it was taken out of view", kept.Label)
+	if end < len(kept.Text) || offset > 0 {
+		head += fmt.Sprintf("; characters %d to %d of %d", offset+1, end, len(kept.Text))
+	}
+	out := head + "]\n" + page
+	if end < len(kept.Text) {
+		out += fmt.Sprintf("\n[continues: recall id=res:%s@%d]", ref, end)
+	}
+	return out, true
+}
+
+// dropKeptContext forgets the text kept for every session whose archive
+// source begins with prefix: one session's, or with an empty session, every
+// session of an agent.
+func dropKeptContext(db Database, prefix string) int {
+	n := 0
+	for _, k := range db.Keys(keptContextTable) {
+		if strings.HasPrefix(k, prefix) {
+			db.Unset(keptContextTable, k)
+			n++
+		}
+	}
+	return n
 }

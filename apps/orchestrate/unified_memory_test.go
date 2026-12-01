@@ -497,3 +497,35 @@ func TestRecallAgeNote(t *testing.T) {
 		t.Fatalf("unparseable date should give no note, got %q", got)
 	}
 }
+
+// recall reads text compaction kept by the id its placeholder gave: no recall
+// result issued that id, and it is not refused as invented. An id nothing was
+// kept under says so without inviting a retry.
+func TestRecallReadsWhatCompactionKept(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	turn := &chatTurn{user: "u", udb: db, agent: AgentRecord{ID: "ag"}, session: &ChatSession{ID: "s1"}}
+	ptr := turn.contextKeeper([]AgentToolDef{{Tool: Tool{Name: "recall"}}})("the result of lookup", "order 4471-B shipped Tuesday")
+	id := strings.TrimPrefix(ptr, "read it back with recall id=")
+	out, err := turn.recallFetch(id)
+	if err != nil || !strings.Contains(out, "order 4471-B shipped Tuesday") || !strings.Contains(out, "the result of lookup") {
+		t.Errorf("recall %s: %q %v", id, out, err)
+	}
+	out, err = turn.recallFetch("res:00000000deadbeef")
+	if err != nil || !strings.Contains(out, "Nothing is kept under that id") {
+		t.Errorf("an unknown kept id: %q %v", out, err)
+	}
+}
+
+// [history] reads this conversation's archive as well as the agent's home
+// thread's: only the home thread was read, so a conversation's own folded and
+// kept history was never found.
+func TestHistoryReadsThisConversation(t *testing.T) {
+	turn := &chatTurn{agent: AgentRecord{ID: "ag"}, session: &ChatSession{ID: "s1"}}
+	if got := turn.historySources(); len(got) != 2 || got[0] != operatorLCMSource("ag", "s1") || got[1] != operatorLCMSource("ag", cortexSessionID("ag")) {
+		t.Errorf("sources: %v", got)
+	}
+	home := &chatTurn{agent: AgentRecord{ID: "ag"}, session: &ChatSession{ID: cortexSessionID("ag")}}
+	if got := home.historySources(); len(got) != 1 {
+		t.Errorf("the home thread searched twice: %v", got)
+	}
+}

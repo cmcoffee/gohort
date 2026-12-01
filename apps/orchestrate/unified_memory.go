@@ -221,7 +221,7 @@ func (t *chatTurn) recallToolDef() AgentToolDef {
 	// no multi-layer framing, no `layer` knob — so what the model is told matches
 	// what recall can actually return. Every other agent gets the full four-layer
 	// verb plus an optional `layer` filter to narrow to one source on demand.
-	desc := "Look something up across ALL of your memory at once: no need to pick a source. Pass `query` to search; each hit is tagged with where it came from:\n\n  [pinned]    your always-in-prompt notes\n  [finding]   things you saved with remember (may have drifted, verify when it matters)\n  [knowledge] authoritative uploaded/shared docs (source of truth)\n  [history]   earlier in this conversation, aged out of view\n\nEvery hit carries an `id:`. To read the FULL item behind a hit (a whole document, the surrounding conversation), call recall again with that `id`. Pass the same id to `forget` to delete it (findings and pinned notes only). Ids come ONLY from a recall result in front of you: never construct, guess, or reuse an id-shaped string from anywhere else. With no id in hand, search with `query` first.\n\nTo restrict the search to a SINGLE source, pass `layer` (e.g. `knowledge` to answer strictly from authoritative docs). Omit it to search everything. Pass `topic` to narrow [finding]/[knowledge] hits to one topic bucket.\n\nA 'no matches' result means your memory genuinely has nothing on this: do NOT speculate from it. Required: `query` OR `id`. Optional: `k`, `layer`, `topic`."
+	desc := "Look something up across ALL of your memory at once: no need to pick a source. Pass `query` to search; each hit is tagged with where it came from:\n\n  [pinned]    your always-in-prompt notes\n  [finding]   things you saved with remember (may have drifted, verify when it matters)\n  [knowledge] authoritative uploaded/shared docs (source of truth)\n  [history]   earlier in this conversation, aged out of view\n\nEvery hit carries an `id:`. A placeholder in your context that says \"read it back with recall id=res:...\" stands for text taken out of view to make room: pass that id to read it, a page at a time. To read the FULL item behind a hit (a whole document, the surrounding conversation), call recall again with that `id`. Pass the same id to `forget` to delete it (findings and pinned notes only). Ids come ONLY from a recall result in front of you: never construct, guess, or reuse an id-shaped string from anywhere else. With no id in hand, search with `query` first.\n\nTo restrict the search to a SINGLE source, pass `layer` (e.g. `knowledge` to answer strictly from authoritative docs). Omit it to search everything. Pass `topic` to narrow [finding]/[knowledge] hits to one topic bucket.\n\nA 'no matches' result means your memory genuinely has nothing on this: do NOT speculate from it. Required: `query` OR `id`. Optional: `k`, `layer`, `topic`."
 	layerEnum := []string{"knowledge", "finding", "pinned", "history"}
 	if t.sessionRecallActive() {
 		// Earlier sessions with this person, found by their markers
@@ -231,7 +231,7 @@ func (t *chatTurn) recallToolDef() AgentToolDef {
 	}
 	params := map[string]ToolParam{
 		"query": {Type: "string", Description: "What to look for, in natural language. Your current question, trimmed to the gist, usually works."},
-		"id":    {Type: "string", Description: "An id COPIED from a recall hit you can see (e.g. `doc:...`, `span:...`, `mem:...`, `fact:...`). Returns the full item behind that id instead of searching. Never assemble one yourself: if you have not run a recall query in this conversation, you have no ids, so pass `query` instead."},
+		"id":    {Type: "string", Description: "An id COPIED from a recall hit you can see (e.g. `doc:...`, `span:...`, `mem:...`, `fact:...`), or from a placeholder in your context that says to read it back with recall (`res:...`). Returns the full item behind that id instead of searching. Never assemble one yourself: with no id in front of you, pass `query` instead."},
 		"k":     {Type: "number", Description: "Max hits in TOTAL, split across the layers searched (default 4 per layer; per-layer share capped by the knowledge ceiling). Leave default unless you want a wider or narrower net."},
 		"layer": {Type: "string", Enum: layerEnum, Description: "Optional. Restrict the search to ONE source, named by the tag you see on hits: `knowledge` (authoritative docs), `finding` (your saved findings), `pinned` (always-in-prompt notes), or `history` (earlier conversation). Omit to search all four. Use `knowledge` when the answer must come strictly from the corpus."},
 		"topic": {Type: "string", Description: "Optional snake_case topic slug: narrows [finding] and [knowledge] hits to one subject bucket (pinned notes and history aren't topic-filed). Pass a slug from the \"Known topics\" block, e.g. the one you filed a finding under with remember. Omit to span all topics."},
@@ -479,8 +479,14 @@ func (t *chatTurn) recallSearch(query string, args map[string]any) (string, erro
 	// the other layers — an unfloored layer injected tangential old
 	// conversation on any weak match.
 	if layers["history"] {
-		source := operatorLCMSource(t.agent.ID, cortexSessionID(t.agent.ID))
-		hh := SearchRecallVec(t.memStore(), source, query, qVec, perLayer)
+		var hh []SearchHit
+		for _, source := range t.historySources() {
+			hh = append(hh, SearchRecallVec(t.memStore(), source, query, qVec, perLayer)...)
+		}
+		sort.SliceStable(hh, func(i, j int) bool { return hh[i].Score > hh[j].Score })
+		if len(hh) > perLayer {
+			hh = hh[:perLayer]
+		}
 		var b strings.Builder
 		scores := recallScoreLog{query: query, layer: "history"}
 		defer scores.emit()
@@ -494,7 +500,11 @@ func (t *chatTurn) recallSearch(query string, args map[string]any) (string, erro
 			if label == "" {
 				label = h.Section
 			}
-			fmt.Fprintf(&b, "- [history] %s\n  id: span:%s\n  %s\n", label, h.ReportID, recallSnippet(h.Text))
+			id := "span:" + h.ReportID
+			if strings.HasPrefix(h.ReportID, "res:") {
+				id = h.ReportID // text compaction kept, read back by its own id
+			}
+			fmt.Fprintf(&b, "- [history] %s\n  id: %s\n  %s\n", label, id, recallSnippet(h.Text))
 		}
 		if s := strings.TrimRight(b.String(), "\n"); s != "" {
 			sections = append(sections, s)
@@ -791,6 +801,16 @@ func (t *chatTurn) recallFetch(id string) (string, error) {
 		}
 		return "", fmt.Errorf("unrecognized id %q, pass an id exactly as recall returned it (doc:... / mem:... / span:... / fact:...)", id)
 	}
+	// Text compaction took out of view is handed out by the placeholder left
+	// in its place, not by a recall result, so its id is checked against what
+	// this conversation kept: an id is a hash of the text, so one that finds
+	// nothing was never kept here.
+	if kind == "res" {
+		if out, ok := t.readKept(ref); ok {
+			return out, nil
+		}
+		return "Nothing is kept under that id in this conversation. Copy the id exactly from the placeholder that names it, or search with `query`.", nil
+	}
 	// A well-formed id for something nobody ever handed out is the same
 	// fabrication wearing a correct prefix, and the miss messages below all
 	// invite a retry ("re-run the search", "it may have been forgotten") that
@@ -805,8 +825,12 @@ func (t *chatTurn) recallFetch(id string) (string, error) {
 		// agent's own derived corpus plus attached/curated collections.
 		return t.fetchKnowledgeDocToolDef().Handler(t.ctx, map[string]any{"doc_id": ref})
 	case "span":
-		source := operatorLCMSource(t.agent.ID, cortexSessionID(t.agent.ID))
-		chunks := FetchRecallSpanChunks(t.memStore(), source, ref)
+		var chunks []EmbeddedChunk
+		for _, source := range t.historySources() {
+			if chunks = FetchRecallSpanChunks(t.memStore(), source, ref); len(chunks) > 0 {
+				break
+			}
+		}
 		if len(chunks) == 0 {
 			return "No such history span (it may have been cleared).", nil
 		}
@@ -1002,7 +1026,7 @@ func splitRecallID(id string) (kind, ref string, ok bool) {
 	kind = id[:i]
 	ref = id[i+1:]
 	switch kind {
-	case "fact", "mem", "doc", "span", "sess":
+	case "fact", "mem", "doc", "span", "sess", "res":
 		return kind, ref, true
 	}
 	return "", "", false
@@ -1132,4 +1156,19 @@ func (l *recallScoreLog) emit() {
 		floors += fmt.Sprintf(", operator floor %.2f (applied first)", ms)
 	}
 	Debug("[recall] %q %s, %s: %s", firstLineSnippet(l.query, 80), l.layer, floors, strings.Join(l.entries, "; "))
+}
+
+// historySources are the archives recall's [history] layer reads: this
+// conversation's, then the agent's home thread's. The home thread alone was
+// searched once, so in any other conversation what had been folded or taken
+// out of view was archived and never found.
+func (t *chatTurn) historySources() []string {
+	home := operatorLCMSource(t.agent.ID, cortexSessionID(t.agent.ID))
+	out := []string{}
+	if sess := t.threadSessionID(); sess != "" {
+		if own := operatorLCMSource(t.agent.ID, sess); own != home {
+			out = append(out, own)
+		}
+	}
+	return append(out, home)
 }

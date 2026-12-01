@@ -44,5 +44,10 @@ func (t *chatTurn) withLoopBase(cfg AgentLoopConfig) AgentLoopConfig {
 	cfg.SendGuardKey = sendGuardKey
 	cfg.StampLocation = UserLocation(t.user)
 	cfg.CapturePrompt = t.agent.CapturePrompt
+	// What compaction takes out of view is kept for recall to read back,
+	// where the run has recall (operator_compaction.go contextKeeper).
+	if cfg.KeepDropped == nil {
+		cfg.KeepDropped = t.contextKeeper(cfg.Tools)
+	}
 	return cfg
 }

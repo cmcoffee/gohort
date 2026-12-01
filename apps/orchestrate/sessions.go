@@ -363,6 +363,8 @@ func deleteChatSession(db Database, agentID, sessionID string) {
 	if n := WipeChunksBySourcePrefix(db, operatorLCMSource(agentID, sessionID)); n > 0 {
 		Log("[orchestrate.sessions] dropped %d archived history chunk(s) for agent=%s session=%s", n, agentID, sessionID)
 	}
+	// And what compaction kept of it for recall to read back.
+	dropKeptContext(db, operatorLCMSource(agentID, sessionID)+"|")
 }
 
 // dropChatSessionBucket wipes every session for an agent. Called from
@@ -393,6 +395,7 @@ func dropChatSessionBucket(db Database, agentID string) {
 	if n := WipeChunksBySourcePrefix(db, operatorLCMSource(agentID, "")); n > 0 {
 		Log("[orchestrate.sessions] dropped %d archived history chunk(s) for deleted agent=%s", n, agentID)
 	}
+	dropKeptContext(db, operatorLCMSource(agentID, ""))
 	// And every session's marker.
 	dropAgentSessionMarkers(db, agentID)
 }

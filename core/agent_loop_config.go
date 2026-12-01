@@ -1012,6 +1012,21 @@ type AgentLoopConfig struct {
 	// Works even when ContextSize is 0. Nil = budget-only compaction.
 	RoundCompactNow func() bool
 
+	// KeepDropped keeps text the loop's compaction takes out of the window
+	// (an old tool result, what an old call sent, an old message, the span a
+	// summary replaces) somewhere the agent can read it back, and returns
+	// what the placeholder left in its place should say about reading it
+	// ("read it back with recall id=..."); "" when it was not kept. Called
+	// before the text goes.
+	//
+	// Nil keeps nothing, and placeholders say what they always said (re-run
+	// the tool). A host sets it where its agents have a way back: an agent
+	// told how to read something back that it cannot reach is worse off than
+	// one told to re-run the tool. The same text may come more than once,
+	// across rounds and turns, and must get the same answer, since the
+	// placeholder is part of the prompt.
+	KeepDropped func(label, text string) string
+
 	// TurnNotes supplies volatile, turn-scoped context to append to the newest
 	// user message. Called once with that message's text, before the first LLM
 	// call; return "" to add nothing.

@@ -153,7 +153,7 @@ func TestAnOversizedResultDoesNotBrickTheSession(t *testing.T) {
 		{Role: "assistant", ToolResults: []ToolResult{{Content: huge}}},
 	}
 
-	compactHistory(msgs, "system", 0, window, true)
+	compactHistory(msgs, "system", 0, window, true, nil)
 
 	got := msgs[1].ToolResults[0].Content
 	if len(got) >= len(huge) {
@@ -177,7 +177,7 @@ func TestSingleOversizedResultIsStillCut(t *testing.T) {
 	msgs := []Message{
 		{Role: "assistant", ToolResults: []ToolResult{{Content: strings.Repeat("y", 4<<20)}}},
 	}
-	compactHistory(msgs, "system", 0, window, true)
+	compactHistory(msgs, "system", 0, window, true, nil)
 	if len(msgs[0].ToolResults[0].Content) >= 4<<20 {
 		t.Fatal("a lone oversized result was left untouched, so the session cannot recover")
 	}
@@ -188,7 +188,7 @@ func TestSingleOversizedResultIsStillCut(t *testing.T) {
 func TestTruncationKeepsTheEndWhereTheErrorIs(t *testing.T) {
 	body := strings.Repeat("noise\n", 200000) + "FATAL: the actual error\n"
 	msgs := []Message{{Role: "assistant", ToolResults: []ToolResult{{Content: body}}}}
-	compactHistory(msgs, "system", 0, 262144, true)
+	compactHistory(msgs, "system", 0, 262144, true, nil)
 	if !strings.Contains(msgs[0].ToolResults[0].Content, "FATAL: the actual error") {
 		t.Fatal("truncation discarded the end of the output, which is where the error lives")
 	}
@@ -199,7 +199,7 @@ func TestTruncationKeepsTheEndWhereTheErrorIs(t *testing.T) {
 func TestOrdinaryResultsAreUntouched(t *testing.T) {
 	body := strings.Repeat("z", 64<<10) // 64 KiB — big, but usable
 	msgs := []Message{{Role: "assistant", ToolResults: []ToolResult{{Content: body}}}}
-	compactHistory(msgs, "system", 0, 262144, true)
+	compactHistory(msgs, "system", 0, 262144, true, nil)
 	if msgs[0].ToolResults[0].Content != body {
 		t.Fatalf("an ordinary %d-byte result was altered", len(body))
 	}
@@ -287,7 +287,7 @@ func TestSummarizationChunksOversizedHistory(t *testing.T) {
 	}
 	msgs = append(msgs, Message{Role: "user", Content: "the actual question"})
 
-	out, ok := app.summarizeOldHistory(t.Context(), msgs, 262144, contextRecoveryKeepWhole)
+	out, ok := app.summarizeOldHistory(t.Context(), msgs, 262144, contextRecoveryKeepWhole, nil)
 	if !ok {
 		t.Fatal("summarization declined to run on history far past the window")
 	}
@@ -325,10 +325,10 @@ func TestElisionIsTheFallbackNotTheFirstResort(t *testing.T) {
 		{Role: "user", Content: strings.Repeat("b", 200000)},
 		{Role: "user", Content: "recent"},
 	}
-	if _, ok := noLLM.summarizeOldHistory(t.Context(), msgs, 262144, 1); ok {
+	if _, ok := noLLM.summarizeOldHistory(t.Context(), msgs, 262144, 1, nil); ok {
 		t.Fatal("summarization claimed to run with no model configured")
 	}
-	if n := elideOldMessageText(msgs, 1000, 1); n == 0 {
+	if n := elideOldMessageText(msgs, 1000, 1, nil); n == 0 {
 		t.Fatal("elision reclaimed nothing, so a turn with no summarizer stays dead")
 	}
 	if msgs[2].Content != "recent" {
@@ -347,7 +347,7 @@ func TestElisionPreservesToolPairing(t *testing.T) {
 			ToolResults: []ToolResult{{ID: "call-1", Content: "result body"}}},
 		{Role: "user", Content: "now"},
 	}
-	elideOldMessageText(msgs, 10, 1)
+	elideOldMessageText(msgs, 10, 1, nil)
 	if len(msgs[0].ToolResults) != 1 || msgs[0].ToolResults[0].ID != "call-1" {
 		t.Fatal("elision broke the tool-call pairing")
 	}
@@ -446,7 +446,7 @@ func TestFoldingNeverOrphansAToolMessage(t *testing.T) {
 		{Role: "user", Content: "thanks"},
 	}
 	// keepWhole chosen so the naive boundary lands ON the tool-result message.
-	out, ok := app.summarizeOldHistory(t.Context(), msgs, 262144, 3)
+	out, ok := app.summarizeOldHistory(t.Context(), msgs, 262144, 3, nil)
 	if !ok {
 		t.Fatal("summarization declined")
 	}
@@ -481,7 +481,7 @@ func TestElisionNeverOrphansAToolMessage(t *testing.T) {
 		{Role: "assistant", ToolResults: []ToolResult{{ID: "c1", Content: "r"}}},
 		{Role: "user", Content: "now"},
 	}
-	elideOldMessageText(msgs, 1, 1)
+	elideOldMessageText(msgs, 1, 1, nil)
 	assertNoOrphanedToolMessages(t, msgs)
 	if len(msgs[0].ToolCalls) != 1 {
 		t.Error("elision dropped the assistant's tool calls, orphaning its result")
@@ -521,7 +521,7 @@ func TestFoldRequestsStaySmall(t *testing.T) {
 	}
 	msgs = append(msgs, Message{Role: "user", Content: "the question"})
 
-	if _, ok := app.summarizeOldHistory(t.Context(), msgs, 262144, contextRecoveryKeepWhole); !ok {
+	if _, ok := app.summarizeOldHistory(t.Context(), msgs, 262144, contextRecoveryKeepWhole, nil); !ok {
 		t.Fatal("summarization declined")
 	}
 	for i, n := range foldInputTokens(stub) {
@@ -551,7 +551,7 @@ func TestFoldCapsEachToolResult(t *testing.T) {
 	}
 	msgs = append(msgs, Message{Role: "user", Content: "the question"})
 
-	if _, ok := app.summarizeOldHistory(t.Context(), msgs, 262144, 1); !ok {
+	if _, ok := app.summarizeOldHistory(t.Context(), msgs, 262144, 1, nil); !ok {
 		t.Fatal("summarization declined")
 	}
 	sent := ""
@@ -600,7 +600,7 @@ func TestFoldCallsAreBounded(t *testing.T) {
 	}
 	msgs = append(msgs, Message{Role: "user", Content: "the question"})
 
-	app.summarizeOldHistory(t.Context(), msgs, 262144, contextRecoveryKeepWhole)
+	app.summarizeOldHistory(t.Context(), msgs, 262144, contextRecoveryKeepWhole, nil)
 
 	// maxFoldCalls chunk folds, plus at most one fold-of-folds.
 	if stub.Calls() > maxFoldCalls+1 {
@@ -728,30 +728,30 @@ func TestAResultIsHeldToItsShareOfTheWindow(t *testing.T) {
 	}
 
 	paged := []ToolResult{{ID: "a", Content: file}, {ID: "b", Content: "small"}}
-	if n := capIngestedResults(paged, capBytes, true); n != 1 {
+	if n := capIngestedResults(paged, capBytes, true, nil); n != 1 {
 		t.Fatalf("capped %d", n)
 	}
 	if !strings.Contains(paged[0].Content, "output_id=") || len(paged[0].Content) > capBytes+capNoteSlack || paged[1].Content != "small" {
 		t.Errorf("a large result arrives as a window with an id to read on: %d bytes", len(paged[0].Content))
 	}
 	plain := []ToolResult{{ID: "a", Content: file}}
-	capIngestedResults(plain, capBytes, false)
+	capIngestedResults(plain, capBytes, false, nil)
 	if !strings.Contains(plain[0].Content, "truncated as it arrived") || !strings.HasSuffix(plain[0].Content, "line of a large file\n") {
 		t.Errorf("without read_output its end is kept with a note: %.100s", plain[0].Content)
 	}
 
 	stored := []Message{{Role: "user", ToolResults: []ToolResult{{ID: "a", Content: file}}}, {Role: "user", ToolResults: paged}}
-	if n := capStoredResults(stored, capBytes); n != 1 {
+	if n := capStoredResults(stored, capBytes, nil); n != 1 {
 		t.Fatalf("a whole stored result is cut, a capped one left: cut %d", n)
 	}
 	once := stored[0].ToolResults[0].Content
-	if capStoredResults(stored, capBytes) != 0 || stored[0].ToolResults[0].Content != once {
+	if capStoredResults(stored, capBytes, nil) != 0 || stored[0].ToolResults[0].Content != once {
 		t.Error("cutting is stable: a cut result is not cut again")
 	}
 
 	// compactHistory holds it on every round, even under budget.
 	msgs := []Message{{Role: "user", Content: "read these"}, {Role: "user", ToolResults: []ToolResult{{ID: "x", Content: file}}}}
-	compactHistory(msgs, "", 1000, 160000, false)
+	compactHistory(msgs, "", 1000, 160000, false, nil)
 	if len(msgs[1].ToolResults[0].Content) > capBytes+capNoteSlack {
 		t.Errorf("a round starts with every result within its share: %d bytes", len(msgs[1].ToolResults[0].Content))
 	}
@@ -787,7 +787,7 @@ func TestOldToolCallArgumentsAreCountedAndCut(t *testing.T) {
 	}
 	stored := msgs[0].ToolCalls[0].Args // the map the stored turn holds
 
-	compactHistory(msgs, "", 1000, 120000, false)
+	compactHistory(msgs, "", 1000, 120000, false, nil)
 	// The newest four calls are kept whole; the older two are cut.
 	if after := EstimateMessagesTokens(msgs); after > before-2*13000 {
 		t.Fatalf("compaction cut the older arguments: %d -> %d", before, after)
@@ -815,7 +815,7 @@ func TestRecoveryCutsArgumentsBeforeText(t *testing.T) {
 	for i := 0; i < 4; i++ {
 		msgs = append(msgs, argCall(string(rune('a'+i)), page)...)
 	}
-	elideOldMessageText(msgs, 25000, 2)
+	elideOldMessageText(msgs, 25000, 2, nil)
 	if !strings.Contains(msgs[1].ToolCalls[0].Args["sections"].([]any)[0].(map[string]any)["html"].(string), "elided") {
 		t.Error("an old call's argument is cut")
 	}
@@ -855,7 +855,7 @@ func TestRecoveryShrinksTheNewestWhenTheyAreTheBulk(t *testing.T) {
 	if EstimateMessagesTokens(msgs) <= budget {
 		t.Fatal("the fixture must start over budget")
 	}
-	if n := shrinkLargestBodies(msgs, budget); n <= 0 {
+	if n := shrinkLargestBodies(msgs, budget, nil); n <= 0 {
 		t.Fatal("nothing was cut")
 	}
 	if got := EstimateMessagesTokens(msgs); got > budget {
@@ -872,7 +872,7 @@ func TestRecoveryShrinksTheNewestWhenTheyAreTheBulk(t *testing.T) {
 
 	// Nothing left above the floor: it stops rather than loop.
 	small := []Message{{Role: "user", Content: "hi"}}
-	if n := shrinkLargestBodies(small, 0); n != 0 {
+	if n := shrinkLargestBodies(small, 0, nil); n != 0 {
 		t.Errorf("nothing to cut, cut %d", n)
 	}
 }
@@ -882,7 +882,7 @@ func TestRecoveryShrinksTheNewestWhenTheyAreTheBulk(t *testing.T) {
 // context: 2472 characters]" back as an app's notes, which replaced the notes
 // with the line. The model is told what it sent and to send the real text.
 func TestACallCarryingACompactionPlaceholderIsRefused(t *testing.T) {
-	placeholder := elideLongArgs(strings.Repeat("x", elideLongArgMin+1)).(string)
+	placeholder := elideLongArgs(strings.Repeat("x", elideLongArgMin+1), nil, "").(string)
 	ran := 0
 	tool := AgentToolDef{
 		Tool:    Tool{Name: "save_notes", Description: "Save notes.", Parameters: map[string]ToolParam{"notes": {Type: "string"}}},
@@ -934,5 +934,174 @@ func TestTheCorrectionCountsTheCachedPrompt(t *testing.T) {
 	noteResponseRatio(quiet, 160000, nil)
 	if tokenRatio(quiet) != 1 {
 		t.Error("a reply that counted nothing moved the ratio")
+	}
+}
+
+// --- keeping what compaction drops -------------------------------------------
+
+type keptText struct{ label, text string }
+
+// recordingKeeper keeps what it is given and answers a pointer naming it,
+// the same for the same text. The pointer carries a % on purpose: it is
+// spliced into format strings, and must arrive as written.
+func recordingKeeper(kept *[]keptText) contextKeeper {
+	return func(label, text string) string {
+		*kept = append(*kept, keptText{label, text})
+		return fmt.Sprintf("read it back with recall id=res:%d%%", len(text))
+	}
+}
+
+// toolRounds is n rounds of fetch_page, each returning body i.
+func toolRounds(n int, body func(i int) string) []Message {
+	msgs := []Message{{Role: "user", Content: "read the pages"}}
+	for i := 0; i < n; i++ {
+		id := fmt.Sprintf("c%d", i)
+		msgs = append(msgs,
+			Message{Role: "assistant", ToolCalls: []ToolCall{{ID: id, Name: "fetch_page", Args: map[string]any{"url": fmt.Sprintf("https://site.example/%d", i)}}}},
+			Message{Role: "user", ToolResults: []ToolResult{{ID: id, Content: body(i)}}})
+	}
+	return msgs
+}
+
+// What compaction takes out of the window is offered to the keeper whole,
+// first, and the placeholder says how to read it back instead of to re-run
+// the tool. Without a keeper the placeholder is as it was.
+func TestElidedResultsAreKeptAndPointedAt(t *testing.T) {
+	body := func(i int) string { return fmt.Sprintf("page %d: ", i) + strings.Repeat("words ", 2000) }
+	var kept []keptText
+	msgs := toolRounds(8, body)
+	compactHistory(msgs, "system", 0, 4000, false, recordingKeeper(&kept))
+
+	elided := 0
+	for _, m := range msgs {
+		for _, r := range m.ToolResults {
+			if !strings.HasPrefix(r.Content, "[earlier tool result elided to fit context:") {
+				continue
+			}
+			elided++
+			want := fmt.Sprintf("read it back with recall id=res:%d%%]", len(body(0)))
+			if !strings.HasSuffix(r.Content, want) || strings.Contains(r.Content, "re-run") {
+				t.Errorf("placeholder: %q", r.Content)
+			}
+			if elisionMarkerIn(r.Content) == "" {
+				t.Error("a placeholder with a pointer is no longer recognized as one")
+			}
+		}
+	}
+	if elided == 0 || len(kept) < elided {
+		t.Fatalf("elided %d, kept %d", elided, len(kept))
+	}
+	if kept[0].label != "the result of fetch_page" || kept[0].text != body(0) {
+		t.Errorf("kept first: %q, %d bytes", kept[0].label, len(kept[0].text))
+	}
+
+	plain := toolRounds(8, body)
+	compactHistory(plain, "system", 0, 4000, false, nil)
+	if r := plain[2].ToolResults[0].Content; !strings.Contains(r, "re-run the tool if you still need it]") {
+		t.Errorf("without a keeper: %q", r)
+	}
+	declined := toolRounds(8, body)
+	compactHistory(declined, "system", 0, 4000, false, func(string, string) string { return "" })
+	if r := declined[2].ToolResults[0].Content; !strings.Contains(r, "re-run the tool if you still need it]") {
+		t.Errorf("a keeper that kept nothing: %q", r)
+	}
+}
+
+// What an old call sent, an old message, and a result cut to its end are
+// kept and pointed at too, each labelled by what it was.
+func TestEveryCutIsKept(t *testing.T) {
+	var kept []keptText
+	keep := recordingKeeper(&kept)
+	page := strings.Repeat("a page of html ", 100)
+	args := elideLongArgs(map[string]any{"path": "notes.md", "content": page}, keep, "write_file").(map[string]any)
+	if s, _ := args["content"].(string); !strings.Contains(s, "recall id=res:") || args["path"] != "notes.md" {
+		t.Errorf("an elided argument: %v", args)
+	}
+	if len(kept) != 1 || kept[0].label != "what write_file.content was sent" || kept[0].text != page {
+		t.Errorf("kept: %+v", kept)
+	}
+
+	kept = nil
+	said := strings.Repeat("a long thing the person pasted. ", 100)
+	msgs := []Message{{Role: "user", Content: said}, {Role: "assistant", Content: "ok"}, {Role: "user", Content: "next"}}
+	elideOldMessageText(msgs, 1, 2, keep)
+	if !strings.Contains(msgs[0].Content, "recall id=res:") || len(kept) != 1 || kept[0].label != "an earlier user message" || kept[0].text != said {
+		t.Errorf("an elided message: %q, kept %+v", msgs[0].Content, kept)
+	}
+
+	kept = nil
+	big := strings.Repeat("line of output\n", 3000)
+	res := []ToolResult{{ID: "x", Content: big}}
+	capIngestedResults(res, 4096, false, keep)
+	if !strings.Contains(res[0].Content, fmt.Sprintf("The whole of it: read it back with recall id=res:%d%%.", len(big))) || len(kept) != 1 {
+		t.Errorf("a result cut as it arrived: %q", res[0].Content[:200])
+	}
+	if strings.Contains(res[0].Content, "%!") {
+		t.Error("the pointer broke the note's format")
+	}
+}
+
+// When recovery folds the conversation into a summary, the messages the
+// summary replaces are kept as one transcript, and the summary says so.
+func TestASummaryPointsAtWhatItReplaced(t *testing.T) {
+	app, _ := withFoldStub(t)
+	var kept []keptText
+	msgs := []Message{
+		{Role: "user", Content: "the order number is 4471-B"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "1", Name: "lookup", Args: map[string]any{"q": "4471-B"}}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: "shipped Tuesday"}}},
+		{Role: "assistant", Content: "it shipped"},
+		{Role: "user", Content: "and the refund?"},
+	}
+	out, ok := app.summarizeOldHistory(t.Context(), msgs, 262144, 1, recordingKeeper(&kept))
+	if !ok {
+		t.Fatal("nothing was folded")
+	}
+	if !strings.Contains(out[0].Content, "The messages themselves are kept: read it back with recall id=res:") {
+		t.Errorf("summary header: %q", out[0].Content)
+	}
+	if len(kept) != 1 || kept[0].label != "the conversation before this summary" ||
+		!strings.Contains(kept[0].text, "4471-B") || !strings.Contains(kept[0].text, "[assistant called lookup]") || !strings.Contains(kept[0].text, "shipped Tuesday") {
+		t.Errorf("kept: %+v", kept)
+	}
+}
+
+// The loop hands its compaction the host's keeper: a run that overflows
+// keeps what it drops and its history points at it.
+func TestTheLoopKeepsWhatItDrops(t *testing.T) {
+	// Under the cap a result is cut to as it arrives, so it is compaction,
+	// not that cap, that takes these out of view.
+	bigPage := strings.Repeat("content of a long page ", 800)
+	tool := AgentToolDef{
+		Tool:    Tool{Name: "fetch_page", Description: "Fetch a page.", Parameters: map[string]ToolParam{"n": {Type: "number"}}},
+		Handler: func(context.Context, map[string]any) (string, error) { return bigPage, nil },
+	}
+	var turns []FakeTurn
+	for i := 0; i < 8; i++ {
+		turns = append(turns, FakeTurn{ToolCalls: []ToolCall{{ID: fmt.Sprintf("c%d", i), Name: "fetch_page", Args: map[string]any{"n": i}}}})
+	}
+	turns = append(turns, FakeTurn{Content: "Done."})
+	app := &AppCore{LLM: &FakeLLM{Turns: turns}}
+	var kept []keptText
+	_, history, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "read eight pages"}}, AgentLoopConfig{
+		MaxRounds: 12, Tools: []AgentToolDef{tool}, ContextSize: 40000,
+		KeepDropped: func(label, text string) string {
+			kept = append(kept, keptText{label, text})
+			return "read it back with recall id=res:p"
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	pointed := 0
+	for _, m := range history {
+		for _, r := range m.ToolResults {
+			if strings.HasPrefix(r.Content, "[earlier tool result elided to fit context:") && strings.Contains(r.Content, "recall id=res:p") {
+				pointed++
+			}
+		}
+	}
+	if len(kept) == 0 || pointed == 0 {
+		t.Fatalf("kept %d, pointed %d: the loop did not hand compaction its keeper", len(kept), pointed)
 	}
 }
