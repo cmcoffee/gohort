@@ -244,9 +244,13 @@ On a branch, merged as one release:
 2. Registration and client records, with the caps and the expiry sweep.
 3. Authorize and consent, reusing the key editor's scope picker; minting
    the key.
-4. Token endpoint: code exchange, refresh rotation, reuse revocation.
-5. `authorize` resolving access tokens to their key; Account page shows
-   the client and revoking drops its tokens.
+4. Token endpoint: code exchange, refresh rotation, reuse revocation; and
+   access tokens resolving to their key in core's key lookup
+   (`AccountTokenStandIn`, the one export added), each good only at the
+   address it was issued for.
+5. Folded into 3 and 4 when building: the key is named after its client,
+   and revoking it ends its tokens by construction, so the Account page
+   needed nothing new.
 6. Metadata-document clients.
 
 Tests beside each piece, plus one end-to-end test that drives a client

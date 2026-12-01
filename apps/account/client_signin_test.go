@@ -72,7 +72,7 @@ func withSession(r *http.Request, user string) *http.Request {
 func startSignin(t *testing.T, client, resource string) string {
 	t.Helper()
 	p := url.Values{"response_type": {"code"}, "client_id": {client}, "redirect_uri": {"https://client.example/cb"},
-		"code_challenge": {"E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"}, "code_challenge_method": {"S256"}, "state": {"s1"}}
+		"code_challenge": {"GNAieU95wUaB8Wi3oq-Q3undmaQcjHvkboZB0bQA-cI"}, "code_challenge_method": {"S256"}, "state": {"s1"}}
 	if resource != "" {
 		p.Set("resource", resource)
 	}

@@ -12,7 +12,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 )
 
-const testChallenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM"
+const testChallenge = "GNAieU95wUaB8Wi3oq-Q3undmaQcjHvkboZB0bQA-cI"
 
 // signinSite is a deployment with OAuth sign-in on, one person (alice) and
 // one registered client, whose id it returns.

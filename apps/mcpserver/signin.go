@@ -18,9 +18,17 @@ import (
 // answered so. A pasted key that is wrong keeps today's answer, a tool error
 // saying so, since its client does not sign in; and a browser asking for the
 // status page is not a client. Reports whether it answered.
+//
+// A token from a sign-in is good at the address it was issued for and no
+// other: one issued for an app's address does not open the whole server.
 func signInFirst(w http.ResponseWriter, r *http.Request, resourcePath string) bool {
 	if !oauthsrv.Enabled() {
 		return false
+	}
+	if res, isToken := oauthsrv.AccessResource(r); isToken && res != "" && res != oauthsrv.ResourceURL(resourcePath) {
+		Log("[mcpserver] %s %s: a token issued for %s, refused here", r.Method, resourcePath, res)
+		oauthsrv.Challenge(w, resourcePath, "Unauthorized: this token was issued for another address. Sign in to this one.")
+		return true
 	}
 	if r.Method == http.MethodGet && !strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
 		return false

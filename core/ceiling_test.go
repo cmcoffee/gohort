@@ -444,7 +444,12 @@ const (
 	// Monitor, which keeps finished work of its own beside the feed, views
 	// it the same way and says the same note. (They took the places of
 	// LiveTally and SplitLive, which counted other people's work instead.)
-	coreExportCeiling = 2452
+	// 2453: AccountTokenStandIn, the one hook an MCP client's OAuth sign-in
+	// needs here: a token it holds resolves to the key it stands for, in the
+	// same lookup every key goes through, so scope, expiry and revocation are
+	// the key's own. The protocol lives in core/oauthsrv, which core cannot
+	// import; the rest of its surface here is a method (StoreRef).
+	coreExportCeiling = 2453
 
 	// coreExportSlack is a small band on the export count only. A file here
 	// legitimately grows an exported helper or two during ordinary work, and a

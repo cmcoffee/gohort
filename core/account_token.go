@@ -275,6 +275,12 @@ func accountTokenKey(secret string) string {
 	return accountTokenHashPrefix + hex.EncodeToString(sum[:])
 }
 
+// AccountTokenStandIn resolves a secret that is not a key's own to the store
+// reference (AccountToken.StoreRef) of the key it stands for: an access token
+// an MCP client got by signing in (core/oauthsrv). "" when it stands for
+// none, or is not one. Set once at startup by the package that issues them.
+var AccountTokenStandIn func(secret string) string
+
 // loadAccountToken finds the record for a presented secret and returns it with
 // its store key. A legacy row keyed by the raw secret is rehashed on the spot,
 // so an existing key keeps working and stops being stored in the clear the
@@ -290,6 +296,17 @@ func loadAccountToken(secret string) (AccountToken, string, bool) {
 			return AccountToken{}, "", false
 		}
 		return t, key, true
+	}
+	// A token standing for a key (an OAuth sign-in's access token) is the
+	// key itself from here: its scope, its expiry, and gone when it is.
+	if AccountTokenStandIn != nil {
+		if ref := AccountTokenStandIn(secret); strings.HasPrefix(ref, accountTokenHashPrefix) && RootDB.Get(accountTokenTable, ref, &t) {
+			if keysWithheld(t.Owner) {
+				return AccountToken{}, "", false
+			}
+			return t, ref, true
+		}
+		t = AccountToken{}
 	}
 	var legacy AccountToken
 	if !RootDB.Get(accountTokenTable, secret, &legacy) {

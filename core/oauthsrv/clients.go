@@ -59,9 +59,10 @@ type client struct {
 func init() {
 	RegisterPublicPath(Prefix)
 	RegisterRootRoute(Prefix+"register", Register)
-	RegisterReconciler("oauth_client_sweep", func(context.Context) error {
+	RegisterReconciler("oauth_sweep", func(context.Context) error {
 		sweepClients(time.Now())
 		sweepCodes(time.Now())
+		sweepTokens(time.Now())
 		return nil
 	})
 }

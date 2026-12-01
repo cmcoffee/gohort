@@ -1,10 +1,16 @@
 package mcpserver
 
 import (
+	"context"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/oauthsrv"
@@ -82,5 +88,88 @@ func TestAClientWithNothingIsSentToSignIn(t *testing.T) {
 	app.handle(w, r)
 	if w.Code == http.StatusUnauthorized && w.Header().Get("WWW-Authenticate") != "" {
 		t.Error("the status page in a browser was answered with a sign-in challenge")
+	}
+}
+
+// A client that signs in end to end gets a token that opens this MCP
+// server as the key it stands for, and not an app's address it was not
+// issued for.
+func TestAClientSignsInAndConnects(t *testing.T) {
+	prevAuth, prevRoot := AuthDB, RootDB
+	db := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(db, "user-a", "pw-a-123", false)
+	AuthDB = func() Database { return db }
+	RootDB = db
+	SetTunablesDB(db)
+	t.Cleanup(func() { AuthDB, RootDB = prevAuth, prevRoot; SetTunablesDB(nil) })
+	db.Set(WebTable, "external_url", "https://gohort.example")
+	db.Set(WebTable, oauthsrv.SwitchKey, 1.0)
+	InvalidateTunables()
+
+	// Register.
+	w := httptest.NewRecorder()
+	oauthsrv.Register(w, httptest.NewRequest(http.MethodPost, "/oauth/register",
+		strings.NewReader(`{"client_name":"Desk Assistant","redirect_uris":["http://127.0.0.1/callback"]}`)))
+	var reg map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &reg)
+	client, _ := reg["client_id"].(string)
+
+	// Authorize, signed in, and approve as the consent page would.
+	verifier := strings.Repeat("v", 50)
+	sum := sha256.Sum256([]byte(verifier))
+	p := url.Values{"response_type": {"code"}, "client_id": {client}, "redirect_uri": {"http://127.0.0.1:40111/callback"},
+		"code_challenge": {base64.RawURLEncoding.EncodeToString(sum[:])}, "code_challenge_method": {"S256"},
+		"resource": {"https://gohort.example/mcp"}}
+	r := httptest.NewRequest(http.MethodGet, "/oauth/authorize?"+p.Encode(), nil)
+	r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(db, "user-a")})
+	w = httptest.NewRecorder()
+	oauthsrv.Authorize(w, r)
+	id := strings.TrimPrefix(w.Header().Get("Location"), oauthsrv.ConsentPath+"?req=")
+	key := MintAccountTokenScoped("user-a", "Desk Assistant", &TokenScope{Features: KeyKindDoors(KeyKindMCP)})
+	to, err := oauthsrv.Approve(id, "user-a", key)
+	if err != nil {
+		t.Fatalf("approve: %v (authorize said %d %q)", err, w.Code, w.Header().Get("Location"))
+	}
+	back, _ := url.Parse(to)
+
+	// Exchange the code.
+	form := url.Values{"grant_type": {"authorization_code"}, "code": {back.Query().Get("code")}, "client_id": {client},
+		"redirect_uri": {"http://127.0.0.1:40111/callback"}, "code_verifier": {verifier}}
+	r = httptest.NewRequest(http.MethodPost, "/oauth/token", strings.NewReader(form.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	w = httptest.NewRecorder()
+	oauthsrv.Token(w, r)
+	var tok map[string]any
+	_ = json.Unmarshal(w.Body.Bytes(), &tok)
+	access, _ := tok["access_token"].(string)
+	if access == "" {
+		t.Fatalf("token: %d %s", w.Code, w.Body.String())
+	}
+
+	app := &MCPServer{}
+	app.DB = db.Bucket("mcpserver")
+	stream := func(path string) *httptest.ResponseRecorder {
+		ctx, cancel := context.WithTimeout(context.Background(), 150*time.Millisecond)
+		defer cancel()
+		r := httptest.NewRequest(http.MethodGet, path, nil).WithContext(ctx)
+		r.Header.Set("Accept", "text/event-stream")
+		r.Header.Set("Authorization", "Bearer "+access)
+		w := httptest.NewRecorder()
+		if strings.HasPrefix(path, "/mcp/app/") {
+			app.handleApp(w, r)
+		} else {
+			app.handle(w, r)
+		}
+		return w
+	}
+	if w := stream("/mcp/"); w.Code != http.StatusOK {
+		t.Errorf("the signed-in client on the server it signed in to: %d %s", w.Code, w.Body.String())
+	}
+	if w := stream("/mcp/app/wx/"); w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") == "" {
+		t.Errorf("the token at an app's address it was not issued for: %d %q", w.Code, w.Header().Get("WWW-Authenticate"))
+	}
+	RevokeAccountToken("user-a", key.ID)
+	if w := stream("/mcp/"); w.Code != http.StatusUnauthorized {
+		t.Errorf("the token after its key was revoked: %d", w.Code)
 	}
 }
