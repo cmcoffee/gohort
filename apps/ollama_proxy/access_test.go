@@ -80,35 +80,6 @@ func TestRemoteWithoutAKeyIsRefused(t *testing.T) {
 	}
 }
 
-func TestRemoteWithAKeyIsAllowed(t *testing.T) {
-	prev := RootDB
-	RootDB = testRoot()
-	t.Cleanup(func() { RootDB = prev })
-	tok := MintAccountToken("alice", "workstation")
-	p := &ollamaProxy{}
-
-	// Model access is closed until an administrator grants it: a valid key
-	// alone is not enough.
-	req := from("203.0.113.9:5555")
-	req.Header.Set("X-API-Key", tok.Token)
-	if p.allow(httptest.NewRecorder(), req) {
-		t.Fatal("a key reached the proxy without Model access granted")
-	}
-	SetFeatureAllowedUsers(RootDB, ModelAccessFeature, []string{"alice"})
-
-	for _, set := range []func(*http.Request){
-		func(r *http.Request) { r.Header.Set("X-API-Key", tok.Token) },
-		func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+tok.Token) },
-	} {
-		req := from("203.0.113.9:5555")
-		set(req)
-		w := httptest.NewRecorder()
-		if !p.allow(w, req) {
-			t.Errorf("a valid key was refused (%d): %s", w.Code, w.Body.String())
-		}
-	}
-}
-
 func TestSpoofedLoopbackHeaderDoesNotAdmit(t *testing.T) {
 	// The bypass keys on the real TCP peer. Honoring X-Forwarded-For here
 	// would let anyone claim to be local by setting a header.
@@ -217,38 +188,6 @@ func TestProxyServerHasHeaderTimeoutAndBodyCap(t *testing.T) {
 	}
 }
 
-// From off the box the proxy wants a raw-models key: a personal token holding
-// Model access. A desktop key, an MCP key, or a Model API key (made to reach
-// agents) is refused.
-func TestTheProxyWantsAModelScopedToken(t *testing.T) {
-	prevRoot, prevAuth := RootDB, AuthDB
-	RootDB = &DBase{Store: kvlite.MemStore()}
-	AuthDB = func() Database { return RootDB }
-	t.Cleanup(func() { RootDB, AuthDB = prevRoot, prevAuth })
-	desktop, _ := MintDesktopKey("alice")
-	mcpOnly := MintAccountTokenScoped("alice", "mcp", &TokenScope{Features: []string{"mcp"}})
-	modelAPI := MintAccountTokenScoped("alice", "agents", &TokenScope{Features: []string{"openai"}, Targets: []string{"agent:a1"}})
-	models := MintAccountTokenScoped("alice", "models", &TokenScope{Features: KeyKindDoors(KeyKindModels), Targets: []string{"worker"}})
-	proxyOnly := MintAccountTokenScoped("alice", "proxy", &TokenScope{Features: []string{ModelAccessFeature}})
-	SetFeatureAllowedUsers(RootDB, ModelAccessFeature, []string{"alice"})
-
-	p := &ollamaProxy{}
-	try := func(key string) bool {
-		r := from("203.0.113.9:5555")
-		r.Header.Set("X-API-Key", key)
-		return p.allow(httptest.NewRecorder(), r)
-	}
-	if try(desktop) || try(mcpOnly.Token) {
-		t.Error("a key not scoped for model access used the proxy")
-	}
-	if try(modelAPI.Token) {
-		t.Error("a Model API key, made to reach agents, used the raw models")
-	}
-	if !try(models.Token) || !try(proxyOnly.Token) {
-		t.Error("a raw-models key was refused")
-	}
-}
-
 // A non-admin request stays on the model the proxy lends and cannot unload it.
 func TestTheProxyHoldsCallersToTheLentModel(t *testing.T) {
 	if _, ok := holdToLentModel([]byte(`{"model":"other-model:7b","prompt":"x"}`), "qwen3"); ok {
@@ -262,73 +201,6 @@ func TestTheProxyHoldsCallersToTheLentModel(t *testing.T) {
 		if _, ok := holdToLentModel([]byte(`{"model":"`+m+`"}`), "qwen3"); !ok {
 			t.Errorf("%s was refused", m)
 		}
-	}
-}
-
-// A keyed request counts against its owner's Model access limits; one from
-// this machine with no key is not counted.
-func TestAKeyedRequestCountsAgainstModelAccessLimits(t *testing.T) {
-	prevRoot, prevAuth := RootDB, AuthDB
-	RootDB = testRoot()
-	AuthDB = func() Database { return RootDB }
-	t.Cleanup(func() { RootDB, AuthDB = prevRoot, prevAuth })
-	if err := modelaccess.Save(modelaccess.Limits{PerMinute: 100, AtOnce: 1}); err != nil {
-		t.Fatal(err)
-	}
-	tok := MintAccountToken("alice", "workstation")
-	p := &ollamaProxy{}
-	keyed := func() *http.Request {
-		r := from("203.0.113.9:5555")
-		r.Header.Set("X-API-Key", tok.Token)
-		return r
-	}
-	done, ok := p.admit(httptest.NewRecorder(), keyed())
-	if !ok {
-		t.Fatal("the first request was refused")
-	}
-	w := httptest.NewRecorder()
-	if _, ok := p.admit(w, keyed()); ok || w.Code != http.StatusTooManyRequests {
-		t.Errorf("a second request at once past a limit of one: ok=%v code=%d", ok, w.Code)
-	}
-	for i := 0; i < 3; i++ {
-		if _, ok := p.admit(httptest.NewRecorder(), from("127.0.0.1:5555")); !ok {
-			t.Error("a keyless request from this machine was counted")
-		}
-	}
-	done()
-	if _, ok := p.admit(httptest.NewRecorder(), keyed()); !ok {
-		t.Error("a request finishing did not free its place")
-	}
-}
-
-// Through the proxy's own router, a keyed caller past the per-minute limit is
-// turned away before the model is asked.
-func TestTheRouterHoldsCallersToModelAccessLimits(t *testing.T) {
-	prevRoot, prevAuth := RootDB, AuthDB
-	RootDB = testRoot()
-	AuthDB = func() Database { return RootDB }
-	t.Cleanup(func() { RootDB, AuthDB = prevRoot, prevAuth })
-	// A user of its own: the limits are shared across the package, and a
-	// changed limit keeps what each person has already used.
-	SetFeatureAllowedUsers(RootDB, ModelAccessFeature, []string{"dora"})
-	if err := modelaccess.Save(modelaccess.Limits{PerMinute: 1, AtOnce: 5}); err != nil {
-		t.Fatal(err)
-	}
-	tok := MintAccountToken("dora", "workstation")
-	mux := (&ollamaProxy{}).routes()
-	send := func() int {
-		r := httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader(`{"model":"gohort"}`))
-		r.RemoteAddr = "203.0.113.9:5555"
-		r.Header.Set("X-API-Key", tok.Token)
-		w := httptest.NewRecorder()
-		mux.ServeHTTP(w, r)
-		return w.Code
-	}
-	if code := send(); code == http.StatusTooManyRequests {
-		t.Fatal("the first request was refused for a limit")
-	}
-	if code := send(); code != http.StatusTooManyRequests {
-		t.Errorf("past the per-minute limit through the router: %d, want 429", code)
 	}
 }
 
@@ -354,5 +226,142 @@ func TestTheProxyHoldsThinkingToTheWorkersMaximum(t *testing.T) {
 	}
 	if got := capThinking(req(), []byte("not json")); string(got) != "not json" {
 		t.Errorf("a body that is not an object was changed: %s", got)
+	}
+}
+
+// proxyWorld is a store with alice (a person) and root (an administrator),
+// and, when key is not "", that as the proxy's key.
+func proxyWorld(t *testing.T, key string) {
+	t.Helper()
+	prevRoot, prevAuth := RootDB, AuthDB
+	RootDB = testRoot()
+	AuthDB = func() Database { return RootDB }
+	t.Cleanup(func() { RootDB, AuthDB = prevRoot, prevAuth })
+	AuthSetUser(RootDB, "alice", "pw-alice-1", false)
+	AuthSetUser(RootDB, "root", "pw-root-12", true)
+	modelaccess.SetProxyKey(key)
+}
+
+// Another machine gets in with the key an administrator set for the proxy,
+// sent either way a client can; with none set, or with another key, it does
+// not.
+func TestTheProxyKeyLetsAnotherMachineIn(t *testing.T) {
+	proxyWorld(t, "")
+	p := &ollamaProxy{}
+	try := func(set func(*http.Request)) int {
+		r := from("203.0.113.9:5555")
+		set(r)
+		w := httptest.NewRecorder()
+		if p.allow(w, r) {
+			return http.StatusOK
+		}
+		return w.Code
+	}
+	withKey := func(k string) func(*http.Request) { return func(r *http.Request) { r.Header.Set("X-API-Key", k) } }
+	if code := try(withKey("proxy-key-0123456789")); code != http.StatusForbidden {
+		t.Errorf("a key with no proxy key set: %d", code)
+	}
+	modelaccess.SetProxyKey("proxy-key-0123456789")
+	if code := try(withKey("proxy-key-0123456789")); code != http.StatusOK {
+		t.Errorf("the proxy key in X-API-Key: %d", code)
+	}
+	if code := try(func(r *http.Request) { r.Header.Set("Authorization", "Bearer proxy-key-0123456789") }); code != http.StatusOK {
+		t.Errorf("the proxy key as a bearer: %d", code)
+	}
+	if code := try(withKey("proxy-key-wrong")); code != http.StatusForbidden {
+		t.Errorf("another key: %d", code)
+	}
+	var stored string
+	RootDB.Get(WebTable, "ollama_proxy_key", &stored)
+	if modelaccess.ProxyKey() != "proxy-key-0123456789" {
+		t.Error("the key does not read back")
+	}
+	modelaccess.SetProxyKey("")
+	if code := try(withKey("proxy-key-0123456789")); code != http.StatusForbidden {
+		t.Errorf("the proxy key after it was removed: %d", code)
+	}
+}
+
+// No person's own key opens the proxy, whatever kind it is, including one
+// made as a raw-models key before; an administrator's does, for managing
+// models.
+func TestNoPersonsOwnKeyOpensTheProxy(t *testing.T) {
+	proxyWorld(t, "proxy-key-0123456789")
+	desktop, _ := MintDesktopKey("alice")
+	keys := map[string]string{
+		"desktop":                 desktop,
+		"mcp":                     MintAccountTokenScoped("alice", "mcp", &TokenScope{Features: []string{"mcp"}}).Token,
+		"model api":               MintAccountTokenScoped("alice", "agents", &TokenScope{Features: []string{"openai"}, Targets: []string{"agent:a1"}}).Token,
+		"raw models, from before": MintAccountTokenScoped("alice", "models", &TokenScope{Features: []string{"models", "openai"}, Targets: []string{"worker"}}).Token,
+		"from before scoping":     MintAccountToken("alice", "old").Token,
+	}
+	p := &ollamaProxy{}
+	for name, key := range keys {
+		r := from("203.0.113.9:5555")
+		r.Header.Set("X-API-Key", key)
+		if p.allow(httptest.NewRecorder(), r) {
+			t.Errorf("alice's %s key opened the proxy", name)
+		}
+	}
+	r := from("203.0.113.9:5555")
+	r.Header.Set("X-API-Key", MintAccountToken("root", "admin laptop").Token)
+	if !p.allow(httptest.NewRecorder(), r) {
+		t.Error("an administrator's own key was refused")
+	}
+}
+
+// Everyone using the proxy key counts together against the limits, from any
+// address; a request from this machine with no key is not counted.
+func TestTheProxyKeyCountsAgainstTheLimits(t *testing.T) {
+	proxyWorld(t, "proxy-key-counting-0001")
+	if err := modelaccess.Save(modelaccess.Limits{PerMinute: 100, AtOnce: 1}); err != nil {
+		t.Fatal(err)
+	}
+	p := &ollamaProxy{}
+	keyed := func(addr string) *http.Request {
+		r := from(addr)
+		r.Header.Set("X-API-Key", "proxy-key-counting-0001")
+		return r
+	}
+	done, ok := p.admit(httptest.NewRecorder(), keyed("203.0.113.9:5555"))
+	if !ok {
+		t.Fatal("the first request was refused")
+	}
+	w := httptest.NewRecorder()
+	if _, ok := p.admit(w, keyed("198.51.100.7:4444")); ok || w.Code != http.StatusTooManyRequests {
+		t.Errorf("a second caller with the same key, at once, past a limit of one: ok=%v code=%d", ok, w.Code)
+	}
+	for i := 0; i < 3; i++ {
+		if _, ok := p.admit(httptest.NewRecorder(), from("127.0.0.1:5555")); !ok {
+			t.Error("a keyless request from this machine was counted")
+		}
+	}
+	done()
+	if _, ok := p.admit(httptest.NewRecorder(), keyed("203.0.113.9:5555")); !ok {
+		t.Error("a request finishing did not free its place")
+	}
+}
+
+// Through the proxy's own router, a caller past the per-minute limit is
+// turned away before the model is asked.
+func TestTheRouterHoldsTheProxyKeyToItsLimits(t *testing.T) {
+	proxyWorld(t, "proxy-key-router-0001")
+	if err := modelaccess.Save(modelaccess.Limits{PerMinute: 1, AtOnce: 5}); err != nil {
+		t.Fatal(err)
+	}
+	mux := (&ollamaProxy{}).routes()
+	send := func() int {
+		r := httptest.NewRequest(http.MethodPost, "/api/chat", strings.NewReader(`{"model":"gohort"}`))
+		r.RemoteAddr = "203.0.113.9:5555"
+		r.Header.Set("X-API-Key", "proxy-key-router-0001")
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w.Code
+	}
+	if code := send(); code == http.StatusTooManyRequests {
+		t.Fatal("the first request was refused for a limit")
+	}
+	if code := send(); code != http.StatusTooManyRequests {
+		t.Errorf("past the per-minute limit through the router: %d, want 429", code)
 	}
 }

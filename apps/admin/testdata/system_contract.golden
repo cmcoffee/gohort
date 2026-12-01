@@ -27,7 +27,7 @@ root POST /api/apps "{}"
 alice GET /api/settings ""
   403 forbidden
 root GET /api/settings ""
-  200 {"allow_signup":false,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses the agent by name, including common nicknames or misspellings of th... (978 bytes, sha1 c074b0e65b5c7369b716e56839e840f19e96715c)
+  200 {"_proxy_key_state":"Not set: nothing from another machine gets in.","allow_signup":false,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses... (1068 bytes, sha1 ec8aa41d0dd6bc08d066da7e2996168914deb313)
 (signed out) GET /api/settings?app=/nope ""
   403 forbidden
 alice GET /api/settings?app=/nope ""
@@ -177,7 +177,7 @@ root PATCH /api/settings "{\"tune_account_key_lifetime\":90}"
 root PATCH /api/settings?app=/nope "{\"tune_account_key_lifetime\":3650}"
   200 {"status":"updated"}
 root GET /api/settings ""
-  200 {"allow_signup":true,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses the agent by name, including common nicknames or misspellings of tha... (1073 bytes, sha1 980e851e9c5c6684194e40da620ae5fa91ed8ae3)
+  200 {"_proxy_key_state":"Not set: nothing from another machine gets in.","allow_signup":true,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses ... (1163 bytes, sha1 c02ce5933f93f4d888796f4b54c9539afb2d806c)
 alice POST /api/settings/reset-tunables ""
   403 forbidden
 root POST /api/settings/reset-tunables?category=nope ""

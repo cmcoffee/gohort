@@ -10,12 +10,18 @@
 // This is the Ollama protocol only, and the one door to the raw worker model:
 // the main server's /v1 endpoint (apps/openaiapi) serves agents and
 // conversations, and served the raw tiers until they were dropped, unused.
+// From this machine it needs no key; from anywhere else it takes the one key
+// an administrator sets for it (Administrator, Integrations, Ollama Proxy). No
+// person's own key opens it, except an administrator's.
 package ollama_proxy
 
 import (
 	"bufio"
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"crypto/subtle"
+	"encoding/hex"
 	"encoding/json"
 	"io"
 	"net"
@@ -148,9 +154,10 @@ type ollamaProxy struct {
 // arrives on loopback is inside the trust boundary a local tool assumes, and
 // Ollama clients speak no authentication at all — requiring a key there would
 // break the ordinary case for no gain, since anyone on the box can reach the
-// model server directly anyway. Anything from further away presents a
-// credential: a personal access token, a desktop key, a bridge key, whatever
-// the registered validators recognize.
+// model server directly anyway. Anything from further away presents the
+// proxy's key, the one an administrator sets for it (modelaccess.ProxyKey), or an
+// administrator's own key; with no proxy key set, nothing off this machine
+// gets in.
 //
 // Checked per REQUEST as well as at bind, so the two cannot disagree. A bind
 // widened without the operator thinking about it still needs keys, and a
@@ -159,26 +166,24 @@ func (p *ollamaProxy) allow(w http.ResponseWriter, r *http.Request) bool {
 	if keylessLocal(r) {
 		return true
 	}
-	if user := APIKeyUser(r); user != "" {
-		// The proxy lends the raw models: Model access, closed until an
-		// administrator grants it, and a raw-models key (one key, one kind).
-		// A Model API key used to do too, so a key made to reach agents also
-		// opened raw compute; any key of any kind did before that.
-		//
-		// Not a key for people outside gohort: it reaches agents only, and the
-		// proxy is the raw models.
-		tok := AccountTokenFromRequest(r)
-		if tok != nil && !tok.ForOutsideAudience() && tok.AllowsFeature(ModelAccessFeature) &&
-			FeatureAllowedForUser(RootDB, ModelAccessFeature, user) {
+	if key := presentedKey(r); key != "" {
+		// The key an administrator set for the proxy (Administrator, LLM,
+		// Ollama Proxy). One key for the deployment, not a person's: nobody's
+		// own key is a door to raw compute. An administrator's own key also
+		// opens it, for model management, which only they may do.
+		if want := modelaccess.ProxyKey(); want != "" && subtle.ConstantTimeCompare([]byte(key), []byte(want)) == 1 {
 			return true
 		}
-		Warn("[ollama-proxy] refused %s's key for %s %s: not a raw-models key", user, r.Method, r.URL.Path)
-		http.Error(w, "this key may not use the model proxy: it needs Model access, which an administrator grants (Admin, People, Feature Access), and a Raw models key (Account > API keys > New key > Raw models)", http.StatusForbidden)
+		if user := APIKeyUser(r); user != "" && UserIsAdmin(user) {
+			return true
+		}
+		Warn("[ollama-proxy] refused a key that is not the proxy's for %s %s from %s", r.Method, r.URL.Path, directPeer(r))
+		http.Error(w, "this key does not open the model proxy: send the key an administrator set for it (Administrator, Integrations, Ollama Proxy)", http.StatusForbidden)
 		return false
 	}
 	Warn("[ollama-proxy] refused unauthenticated request from %s %s %s", directPeer(r), r.Method, r.URL.Path)
 	w.Header().Set("WWW-Authenticate", `Bearer realm="gohort"`)
-	http.Error(w, "this endpoint needs a gohort personal access token in X-API-Key or Authorization: Bearer (create one on your Account page)", http.StatusUnauthorized)
+	http.Error(w, "this endpoint needs the model proxy's key in X-API-Key or Authorization: Bearer: an administrator sets it under Administrator, Integrations, Ollama Proxy", http.StatusUnauthorized)
 	return false
 }
 
@@ -312,16 +317,23 @@ func (p *ollamaProxy) routes() *http.ServeMux {
 	return mux
 }
 
-// admit counts a keyed caller's request against their Model access limits,
-// the same ones the Model API's raw tiers count against, returning the func
-// that ends it, or false with a 429 written. A request from this machine with
-// no key has nobody to count it against.
+// admit counts a keyed request against the proxy's limits, returning the
+// func that ends it, or false with a 429 written: everyone using the proxy's
+// key counts together, since the key names nobody, and an administrator
+// using their own key counts alone. A request from this machine with no key
+// is not counted.
 func (p *ollamaProxy) admit(w http.ResponseWriter, r *http.Request) (func(), bool) {
-	user := APIKeyUser(r)
-	if user == "" {
+	key := presentedKey(r)
+	if key == "" {
 		return func() {}, true
 	}
-	done, refusal := modelaccess.Admit(user)
+	// Counted by the key, not by a name: a new key starts a new count.
+	sum := sha256.Sum256([]byte(key))
+	who := "ollama-proxy-key:" + hex.EncodeToString(sum[:6])
+	if user := APIKeyUser(r); user != "" && UserIsAdmin(user) {
+		who = user
+	}
+	done, refusal := modelaccess.Admit(who)
 	if refusal != "" {
 		w.Header().Set("Retry-After", "30")
 		http.Error(w, refusal, http.StatusTooManyRequests)
@@ -941,4 +953,17 @@ func directPeer(r *http.Request) string {
 		return r.RemoteAddr
 	}
 	return host
+}
+
+// presentedKey is the key a request carries: X-API-Key, else
+// Authorization: Bearer.
+func presentedKey(r *http.Request) string {
+	if k := strings.TrimSpace(r.Header.Get("X-API-Key")); k != "" {
+		return k
+	}
+	h := strings.TrimSpace(r.Header.Get("Authorization"))
+	if len(h) > 7 && strings.EqualFold(h[:7], "bearer ") {
+		return strings.TrimSpace(h[7:])
+	}
+	return ""
 }

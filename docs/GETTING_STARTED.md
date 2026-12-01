@@ -81,12 +81,15 @@ Programs use an API key: on the **Account** page, under API keys, press
   (`/mcp/anvil/` for Anvil) to work on one of your projects.
 - **Model API**: any program that speaks the OpenAI API, reaching your
   agents and channels at `/v1`.
-- **Raw models**: the worker model with no agent in front, through the
-  Ollama-compatible model proxy. `/v1` serves agents only.
 - **External contacts**: a chat widget or similar, for people with no
   gohort account. Each person gets their own memory.
 
 The secret is shown once, when the key is made; copy it then.
+
+The Ollama-compatible model proxy, the worker model with no agent in front,
+takes no one's own key. Programs on the gohort machine use it with no key;
+for programs on other machines an administrator sets one key for it under
+**Administrator › Integrations › Ollama Proxy**, with its limits beside it.
 
 On `/v1`, agents think as they are set to. A caller with someone waiting on
 a voice line sends `"reasoning_effort": "none"` to skip thinking.

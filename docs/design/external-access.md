@@ -13,8 +13,11 @@ deployment decision, not a personal one.
 Update (2026-12-01): the Model API's raw `worker`/`lead` tiers are
 dropped. Nothing had called `/v1` in weeks of logs, the paid lead model was
 being lent raw, and an unresolved model name fell through to the bare
-worker. `/v1` serves agents and conversations only; a raw-models key opens
-the Ollama proxy alone. The tables below are as they stood.
+worker. `/v1` serves agents and conversations only. Model access and the
+raw-models key went with them: the Ollama proxy takes one key an
+administrator sets for it (Administrator, Integrations, Ollama Proxy), with its
+limits beside it, and no person's own key opens it except an
+administrator's. The tables below are as they stood.
 
 ## The doors today (verified in code)
 

@@ -44,7 +44,7 @@
 // Mounted by the blank import in agents.go, hidden from the dashboard (no
 // human-facing page, only the machine endpoint). The Ollama-protocol proxy
 // (apps/ollama_proxy) is the raw worker model's, for clients that speak
-// Ollama, under a Raw models key.
+// Ollama, with the key an administrator sets for it.
 package openaiapi
 
 import (
@@ -389,7 +389,7 @@ func (T *OpenAIAPI) handleChatCompletions(w http.ResponseWriter, r *http.Request
 	msg := fmt.Sprintf("model %q is not an agent or conversation this key reaches: GET /v1/models lists them, as agent:<id> and channel:<chat>", target)
 	switch strings.ToLower(target) {
 	case "worker", "lead", "gohort", "gohort-worker", "gohort-lead", "default", "":
-		msg += ". Raw models, with no agent in front, are not served on /v1: the worker model is on the model proxy (Ollama protocol), with a Raw models key"
+		msg += ". Raw models, with no agent in front, are not served on /v1: the worker model is on the model proxy (Ollama protocol), with the key an administrator sets for it"
 	}
 	writeErr(w, http.StatusNotFound, msg)
 }

@@ -1,9 +1,12 @@
-// Package modelaccess is the per-user limits on Model access: raw use of the
-// deployment's models with no agent in front, the Ollama proxy and the Model
-// API's worker and lead tiers (docs/design/external-access.md). Raw compute has
-// no persona, no guardrails and no agent's spend limit, so every request counts
-// against limits an administrator sets. Who may use it at all is the Closed
-// feature core.ModelAccessFeature, in Feature Access.
+// Package modelaccess is who may use the Ollama-protocol model proxy
+// (apps/ollama_proxy) from another machine, its key, and the limits on that
+// raw use of the deployment's worker model: raw
+// compute has no persona, no guardrails and no agent's spend limit, so every
+// request made with a key counts against limits an administrator sets. The
+// proxy's own key names nobody, so everyone using it counts as one caller;
+// an administrator using their own key counts alone. (It was the limits on
+// Model access, a feature granting people raw use through keys of their
+// own; that feature is gone.)
 //
 // A leaf package rather than a file in core for the reason core/notices is:
 // core sits at its file ceiling.
@@ -11,6 +14,7 @@ package modelaccess
 
 import (
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 
@@ -30,7 +34,7 @@ const (
 	DefaultAtOnce    = 2
 )
 
-// Limits are the per-user limits on raw model use.
+// Limits are the limits on raw model use, for each caller the proxy counts.
 type Limits struct {
 	PerMinute int `json:"per_minute"` // requests started per minute
 	AtOnce    int `json:"at_once"`    // requests running at once
@@ -81,11 +85,10 @@ var state struct {
 	busy   *netgate.InFlight
 }
 
-// Admit counts one raw model request for user against the limits, returning
-// the func that ends it, or why it is refused: the per-minute limit or the
-// at-once one, said so a client can tell which. Every Model access surface
-// admits through here, so the limits are one across them.
-func Admit(user string) (release func(), refusal string) {
+// Admit counts one raw model request for caller against the limits,
+// returning the func that ends it, or why it is refused: the per-minute limit
+// or the at-once one, said so a client can tell which.
+func Admit(caller string) (release func(), refusal string) {
 	l := Load()
 	state.mu.Lock()
 	switch {
@@ -104,12 +107,44 @@ func Admit(user string) (release func(), refusal string) {
 	}
 	rate, busy := state.rate, state.busy
 	state.mu.Unlock()
-	if !rate.Allow(user) {
-		return func() {}, fmt.Sprintf("model access: more than %d requests this minute; wait and try again", l.PerMinute)
+	if !rate.Allow(caller) {
+		return func() {}, fmt.Sprintf("model proxy: more than %d requests this minute; wait and try again", l.PerMinute)
 	}
-	release, ok := busy.Acquire(user)
+	release, ok := busy.Acquire(caller)
 	if !ok {
-		return func() {}, fmt.Sprintf("model access: %d requests already running; wait for one to finish", l.AtOnce)
+		return func() {}, fmt.Sprintf("model proxy: %d requests already running; wait for one to finish", l.AtOnce)
 	}
 	return release, ""
+}
+
+// proxyKeySetting is where the proxy's key is kept, encrypted, in the
+// settings table (the admin page sets it).
+const proxyKeySetting = "ollama_proxy_key"
+
+// ProxyKey is the key an administrator set for the model proxy, "" when none
+// is set, in which case nothing off this machine gets in.
+func ProxyKey() string {
+	if core.AuthDB == nil {
+		return ""
+	}
+	db := core.AuthDB()
+	if db == nil {
+		return ""
+	}
+	var key string
+	db.Get(core.WebTable, proxyKeySetting, &key)
+	return strings.TrimSpace(key)
+}
+
+// SetProxyKey keeps key, encrypted, as the model proxy's key; "" removes it.
+func SetProxyKey(key string) {
+	if core.AuthDB == nil || core.AuthDB() == nil {
+		return
+	}
+	db := core.AuthDB()
+	if key = strings.TrimSpace(key); key == "" {
+		db.Unset(core.WebTable, proxyKeySetting)
+		return
+	}
+	db.CryptSet(core.WebTable, proxyKeySetting, key)
 }

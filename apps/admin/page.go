@@ -45,7 +45,7 @@ var adminLayout = []struct {
 	{"Overview", []string{"System Status", "Activity Log", "Software Update", "Site", "Web server", "Cost History (Last 30 Days)", "Cost by source", "Spending by person", "Prices"}},
 	{"People", []string{
 		"Sign-in", "Microsoft sign-in", "Users", "External contacts", "Teams", "Default Apps", "User profiles",
-		"Feature Access", "Model access limits", "Personal integrations",
+		"Feature Access", "Personal integrations",
 	}},
 	{"Models", []string{"Worker LLM", "Lead LLM", "Decision Offloading", "Model Privacy", "Learned from model refusals", "LLM Routing", "Local Model Scheduler"}},
 	// System Hooks first: the settings below it are what some of its rows
@@ -58,7 +58,7 @@ var adminLayout = []struct {
 	{"Integrations", []string{
 		"API Credentials", "User-owned credentials", "File stores",
 		"MCP Servers", "Personal MCP servers", "MCP Tools (exposed to external clients)",
-		"Bridges", "Personal Teams bots", "Other integrations", "Ollama Proxy",
+		"Bridges", "Personal Teams bots", "Other integrations", "Ollama Proxy", "Ollama Proxy limits",
 		"Resource Sharing", "Peers", "Shared With", "Import and export",
 	}},
 	{"Tools & Skills", []string{

@@ -1,10 +1,7 @@
 package admin
 
 import (
-	"fmt"
-
 	. "github.com/cmcoffee/gohort/core"
-	"github.com/cmcoffee/gohort/core/modelaccess"
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
@@ -354,22 +351,6 @@ func (a *AdminApp) systemSections() []ui.Section {
 					})),
 				},
 				EmptyText: "No shareable features are registered.",
-			},
-		},
-		{
-			Title:    "Model access limits",
-			Subtitle: "How much raw model use each person granted Model access may make, through the Ollama proxy and the Model API's worker and lead tiers together.",
-			Detail:   "Raw compute has no agent in front of it, so no agent's spend limit applies: these are its limits. Over one, the client is told which and to wait. A request from this machine with no key is not counted, since nobody can be named for it.",
-			Body: ui.FormPanel{
-				Source:  "api/model-access-limits",
-				PostURL: "api/model-access-limits",
-				Method:  "POST",
-				Fields: []ui.FormField{
-					{Field: "per_minute", Label: "Requests a minute, each person", Type: "number", Min: 1, Max: 10000,
-						Help: fmt.Sprintf("Default %d.", modelaccess.DefaultPerMinute)},
-					{Field: "at_once", Label: "Requests at once, each person", Type: "number", Min: 1, Max: 100,
-						Help: fmt.Sprintf("Default %d.", modelaccess.DefaultAtOnce)},
-				},
 			},
 		},
 		// The desktop app shaped for a set of people.

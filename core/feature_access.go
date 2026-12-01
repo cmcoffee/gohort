@@ -90,22 +90,10 @@ func IsShareableFeature(key string) bool {
 
 const featureAccessTable = "feature_access"
 
-// ModelAccessFeature is Model access: raw use of the deployment's worker model
-// with no agent in front, through the Ollama-protocol model proxy
-// (docs/design/external-access.md). The Model API's raw worker and lead tiers
-// were part of it until they were dropped, unused. Raw compute, so Closed: nobody's
-// but the administrators' until granted. Its per-user limits are
-// core/modelaccess.
-const ModelAccessFeature = "models"
-
-func init() {
-	RegisterShareableFeature(ShareableFeature{
-		Key:    ModelAccessFeature,
-		Label:  "Model access",
-		Desc:   "Raw use of the deployment's worker model with no agent in front, through the model proxy (Ollama protocol). Raw compute, so nobody but administrators until granted.",
-		Closed: true,
-	})
-}
+// Model access, the feature that once granted people raw use of the models
+// (the Model API's tiers, then the model proxy through a key of their own),
+// is gone: the model proxy takes one key an administrator sets for it
+// (apps/ollama_proxy), and nobody's own key is a door to raw compute.
 
 // FeatureEveryone is the list entry for every signed-in user.
 const FeatureEveryone = "*"

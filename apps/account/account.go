@@ -643,7 +643,7 @@ func (T *Account) servePage(w http.ResponseWriter, r *http.Request) {
 		sections = append(sections, ui.Section{
 			Title:    "API keys (personal access)",
 			Subtitle: "Tokens for connecting an external client to your own gohort agents.",
-			Detail:   "For example Claude Desktop over MCP, a voice platform over the OpenAI-compatible /v1 endpoint, or an Ollama-protocol app over the Ollama proxy. Send it as the client's X-API-Key header, or as \"Authorization: Bearer <token>\". It is shown once at creation and can be revoked any time. Keys expire after the period your administrator sets; when one does, create a new one.\n\nEach key is SCOPED under Configure access: what it connects with (the Model API, MCP), and what it can reach (your agents, an app's agents, models, channels). It reaches only what is ticked, whichever way it connects. A new key reaches nothing until you tick something. Keys created before scoping existed are marked Unrestricted; set a scope to lock them down.",
+			Detail:   "For example Claude Desktop over MCP, or a voice platform over the OpenAI-compatible /v1 endpoint. Send it as the client's X-API-Key header, or as \"Authorization: Bearer <token>\". It is shown once at creation and can be revoked any time. Keys expire after the period your administrator sets; when one does, create a new one.\n\nEach key is SCOPED under Configure access: what it connects with (the Model API, MCP), and what it can reach (your agents, apps that take requests, channels). It reaches only what is ticked, whichever way it connects. A new key reaches nothing until you tick something. Keys created before scoping existed are marked Unrestricted; set a scope to lock them down.",
 			Body:     ui.Card{HTML: tokensHTML},
 		})
 	}
@@ -836,7 +836,7 @@ type tokenMintBody struct {
 // desktop key made before keeps working and can still be edited.
 func keyKinds(user string) []string {
 	var out []string
-	for _, k := range []string{KeyKindAgents, KeyKindMCP, KeyKindModels, KeyKindOutside} {
+	for _, k := range []string{KeyKindAgents, KeyKindMCP, KeyKindOutside} {
 		if kindOpen(user, k) {
 			out = append(out, k)
 		}
@@ -869,7 +869,7 @@ func (T *Account) kindScope(user, kind string, posted *TokenScope) (*TokenScope,
 	case "":
 		return &TokenScope{}, nil
 	case KeyKindSeveral:
-		return nil, jsonapi.BadRequest("a key does one thing: choose its kind (the Model API to your agents, MCP, raw models, the desktop app, or external contacts) and make another key for the rest")
+		return nil, jsonapi.BadRequest("a key does one thing: choose its kind (the Model API to your agents, MCP, the desktop app, or external contacts) and make another key for the rest")
 	}
 	if !kindOpen(user, kind) {
 		return nil, jsonapi.BadRequest("that kind of key is not open to you: an administrator grants it under Feature Access")
@@ -887,8 +887,6 @@ func (T *Account) kindScope(user, kind string, posted *TokenScope) (*TokenScope,
 		case KeyKindOutside:
 			return strings.HasPrefix(t, "agent:")
 		}
-		// A raw-models key reaches no target: it opens the model proxy, and
-		// a tier it lists from when /v1 served them is dropped on save.
 		return false
 	}
 	for _, t := range posted.Targets {
@@ -1234,7 +1232,6 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
   var KINDS = {
     agents:  {label:'Model API', tone:'var(--accent)', desc:'Your agents, app agents and channels, from any client that speaks the OpenAI API.'},
     mcp:     {label:'MCP', tone:'var(--accent-2, var(--accent))', desc:'Your agents and their tools, from an MCP client such as Claude Desktop.'},
-    models:  {label:'Raw models', tone:'var(--warning)', desc:'The worker model with no agent in front, through the model proxy for clients that speak Ollama. No persona, no guardrails: raw compute.'},
     desktop: {label:'Desktop app', tone:'var(--accent-3, var(--accent))', desc:'The gohort desktop app signs in with it and lends the computer it runs on to your agents, as tools. It reaches no agent.'},
     outside: {label:'External contacts', tone:'var(--success)', desc:'A platform such as a chat widget, calling the Model API from its own server for people with no gohort account.'}
   };
@@ -1325,8 +1322,6 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
           boxes.tools.push(c); mg.appendChild(c.row);
         });
       }
-    } else if(kind === 'models'){
-      wrap.appendChild(el('div',{class:'acct-tok-scope-note',text:'Nothing to choose. The key opens the model proxy, which serves the worker model to clients that speak Ollama.'}));
     } else if(kind === 'desktop'){
       wrap.appendChild(el('div',{class:'acct-tok-scope-note',text:'Nothing to choose. The desktop app now makes its own key when you sign in to it, so this one is only needed by an app that still uses it.'}));
     } else if(kind === 'outside'){
@@ -1400,7 +1395,6 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
     if(kind === 'several') return 'holds several kinds: open Access to choose the one it is for';
     if(kind === 'desktop') return 'for the desktop app';
     var n = (t.scope.targets||[]).length;
-    if(kind === 'models') return 'the model proxy';
     return 'reaches ' + (n ? n + ' thing' + (n>1?'s':'') : 'nothing yet');
   }
 

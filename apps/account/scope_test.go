@@ -24,8 +24,7 @@ func TestAKeyScopeKeepsOnlyWhatTheEditorOffers(t *testing.T) {
 
 	T := &Account{}
 	T.DB = RootDB.(*DBase).Bucket("account")
-	// The raw tiers are no door's targets now, Model access or not.
-	SetFeatureAllowedUsers(RootDB, ModelAccessFeature, []string{"alice"})
+	// The raw tiers are no door's targets now.
 	got := T.grantableScope("alice", &TokenScope{
 		Features: []string{"desktop", "made-up"},
 		Targets:  []string{"worker", "agent:bobs-agent", "lead"},
@@ -53,7 +52,7 @@ func TestAKeyIsSavedAsOneKind(t *testing.T) {
 	t.Cleanup(func() { RootDB, ListExternalTargetsFn = prevRoot, prevFn })
 	RegisterShareableFeature(ShareableFeature{Key: "openai", Label: "Model API"})
 	RegisterShareableFeature(ShareableFeature{Key: "mcp", Label: "MCP"})
-	for _, f := range []string{"openai", "mcp", "desktop", ModelAccessFeature} {
+	for _, f := range []string{"openai", "mcp", "desktop"} {
 		SetFeatureAllowedUsers(RootDB, f, []string{"alice"})
 	}
 	T := &Account{}
@@ -73,7 +72,6 @@ func TestAKeyIsSavedAsOneKind(t *testing.T) {
 	}{
 		{KeyKindAgents, "openai", "agent:a1,channel:c1", false, false},
 		{KeyKindMCP, "mcp", "agent:a1", true, false},
-		{KeyKindModels, "models", "", false, false},
 		{KeyKindDesktop, "desktop", "", false, false},
 		{KeyKindOutside, "openai", "agent:a1", false, true},
 	} {
@@ -116,7 +114,7 @@ func TestAKeyIsSavedAsOneKind(t *testing.T) {
 	}
 	// The desktop app makes its own key when signed in to, so a new key is
 	// never of that kind; one made before still saves as itself.
-	if k := strings.Join(keyKinds("alice"), ","); k != "agents,mcp,models,outside" {
+	if k := strings.Join(keyKinds("alice"), ","); k != "agents,mcp,outside" {
 		t.Errorf("alice's kinds: %s", k)
 	}
 	c := &jsonapi.Call{User: "alice"}

@@ -1,9 +1,11 @@
 package admin
 
 import (
+	"fmt"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/modelaccess"
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
@@ -243,11 +245,32 @@ func (a *AdminApp) llmSections() []ui.Section {
 						Options: []ui.SelectOption{
 							{Value: "127.0.0.1", Label: "This machine only (127.0.0.1)"},
 							{Value: "0.0.0.0", Label: "Any machine on the network (0.0.0.0)",
-								Confirm: "Expose the Ollama proxy on every network interface? It is not behind the dashboard login. Off-box requests will be refused without a personal access token, but the port becomes reachable."},
+								Confirm: "Expose the Ollama proxy on every network interface? It is not behind the dashboard login. Requests from other machines are refused unless they carry the proxy key below, but the port becomes reachable."},
 						},
 						Help:     "This machine only is the default, and needs no credential.",
-						Detail:   "That is the same trust gohort extends to anything else running on the box. Choosing the network means every request from off-box must carry a personal access token in X-API-Key or Authorization: Bearer. Check your Ollama client can send a header before switching, because most cannot.",
+						Detail:   "That is the same trust gohort extends to anything else running on the box. Choosing the network means every request from another machine must carry the proxy key below, in X-API-Key or Authorization: Bearer. Check your Ollama client can send a header before switching, because most cannot.",
 						ShowWhen: "ollama_proxy_enabled"},
+					{Field: "ollama_proxy_key", Label: "Proxy key", Type: "password", Placeholder: "(leave blank to keep current)", SaveOnBlur: true,
+						Help:     "What a client on another machine sends to use the proxy. One key for everyone; set a new one to replace it.",
+						Detail:   "Stored encrypted and never shown again. Any long random string will do. A client sends it in X-API-Key or as Authorization: Bearer. With none set, nothing from another machine gets in. People's own API keys do not open the proxy, except an administrator's, for model management.",
+						ShowWhen: "ollama_proxy_enabled"},
+					{Field: "_proxy_key_state", Type: "readonly", Label: "Proxy key", ShowWhen: "ollama_proxy_enabled"},
+				},
+			},
+		},
+		{
+			Title:    "Ollama Proxy limits",
+			Subtitle: "How much raw model use the proxy allows through its key.",
+			Detail:   "Raw compute has no agent in front of it, so no agent's spend limit applies: these are its limits. Everyone using the proxy key counts together, since the key names nobody; an administrator using their own key counts alone. Over a limit, the client is told which and to wait. A request from this machine with no key is not counted.",
+			Body: ui.FormPanel{
+				Source:  "api/model-access-limits",
+				PostURL: "api/model-access-limits",
+				Method:  "POST",
+				Fields: []ui.FormField{
+					{Field: "per_minute", Label: "Requests a minute", Type: "number", Min: 1, Max: 10000,
+						Help: fmt.Sprintf("Default %d.", modelaccess.DefaultPerMinute)},
+					{Field: "at_once", Label: "Requests at once", Type: "number", Min: 1, Max: 100,
+						Help: fmt.Sprintf("Default %d.", modelaccess.DefaultAtOnce)},
 				},
 			},
 		},

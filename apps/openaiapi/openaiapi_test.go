@@ -398,8 +398,7 @@ func TestAnOutsideKeyRunsEachPersonInTheirOwnStore(t *testing.T) {
 	}
 }
 
-// The raw tiers are not served: not to someone with Model access whose key
-// lists them, and a name that matches nothing is refused rather than answered
+// The raw tiers are not served: not to a key that lists them, and a name that matches nothing is refused rather than answered
 // by the bare worker model. Neither reaches a model at all.
 func TestTheRawTiersAreNotServed(t *testing.T) {
 	prevRoot, prevAuth := RootDB, AuthDB
@@ -408,7 +407,6 @@ func TestTheRawTiersAreNotServed(t *testing.T) {
 	t.Cleanup(func() { RootDB, AuthDB = prevRoot, prevAuth })
 	RootDB.Set(AuthTable, "user:alice", AuthUser{Username: "alice"})
 	SetFeatureAllowedUsers(RootDB, OpenAIFeatureKey, []string{"alice"})
-	SetFeatureAllowedUsers(RootDB, ModelAccessFeature, []string{"alice"})
 	tok := MintAccountTokenScoped("alice", "client", &TokenScope{Features: []string{OpenAIFeatureKey}, Targets: []string{"worker", "lead"}})
 	llm := &FakeLLM{Turns: []FakeTurn{{Content: "hi", Repeat: true}}}
 	api := &OpenAIAPI{}

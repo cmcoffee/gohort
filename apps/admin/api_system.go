@@ -11,6 +11,7 @@ import (
 	"github.com/cmcoffee/gohort/core/activity"
 	"github.com/cmcoffee/gohort/core/deps"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/modelaccess"
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
@@ -217,19 +218,22 @@ func (a *AdminApp) handleGetSettings(c *jsonapi.Call) (any, error) {
 	var apiKeyAllowQuery string
 	a.db.Get(WebTable, "api_key_allow_query", &apiKeyAllowQuery)
 	resp := map[string]interface{}{
-		"api_key_allow_query":        apiKeyAllowQuery == "on",
-		"allow_signup":               allow_signup,
-		"session_days":               session_days,
-		"session_absolute_days":      session_absolute_days,
-		"max_login_attempts":         max_attempts,
-		"lockout_minutes":            lockout_minutes,
-		"service_name":               service_name,
-		"external_url":               external_url,
-		"notify_from":                notify_from,
-		"default_apps":               AuthGetDefaultApps(a.db),
-		"ollama_proxy_enabled":       ollama_proxy_enabled,
-		"ollama_proxy_port":          ollama_proxy_port,
-		"ollama_proxy_bind":          ollama_proxy_bind,
+		"api_key_allow_query":   apiKeyAllowQuery == "on",
+		"allow_signup":          allow_signup,
+		"session_days":          session_days,
+		"session_absolute_days": session_absolute_days,
+		"max_login_attempts":    max_attempts,
+		"lockout_minutes":       lockout_minutes,
+		"service_name":          service_name,
+		"external_url":          external_url,
+		"notify_from":           notify_from,
+		"default_apps":          AuthGetDefaultApps(a.db),
+		"ollama_proxy_enabled":  ollama_proxy_enabled,
+		"ollama_proxy_port":     ollama_proxy_port,
+		"ollama_proxy_bind":     ollama_proxy_bind,
+		// The proxy's key is never sent back: blank on the form keeps it.
+		"ollama_proxy_key":           "",
+		"_proxy_key_state":           proxyKeyState(),
 		"ollama_proxy_url":           proxy_url,
 		"ollama_active":              ollama_active,
 		"fetch_cache_quota_mb":       fetch_cache_quota_mb,
@@ -276,6 +280,7 @@ func (a *AdminApp) handleUpdateSettings(c *jsonapi.Call, raw json.RawMessage) (a
 		OllamaProxyEnabled      *bool     `json:"ollama_proxy_enabled,omitempty"`
 		OllamaProxyPort         *int      `json:"ollama_proxy_port,omitempty"`
 		OllamaProxyBind         *string   `json:"ollama_proxy_bind,omitempty"`
+		OllamaProxyKey          *string   `json:"ollama_proxy_key,omitempty"`
 		FetchCacheQuotaMB       *int      `json:"fetch_cache_quota_mb,omitempty"`
 		ChannelWakeRules        *string   `json:"channel_wake_rules,omitempty"`
 		ChannelDefaultWakeRules *string   `json:"channel_default_wake_rules,omitempty"`
@@ -361,6 +366,11 @@ func (a *AdminApp) handleUpdateSettings(c *jsonapi.Call, raw json.RawMessage) (a
 		a.db.Set(WebTable, "ollama_proxy_port", *req.OllamaProxyPort)
 		adminChange(r, activity.Settings, "set ollama_proxy_port=%d", *req.OllamaProxyPort)
 	}
+	// Blank keeps the key (the form never shows it); anything else replaces it.
+	if req.OllamaProxyKey != nil && strings.TrimSpace(*req.OllamaProxyKey) != "" {
+		modelaccess.SetProxyKey(*req.OllamaProxyKey)
+		adminChange(r, activity.Settings, "set a new Ollama proxy key")
+	}
 	if req.OllamaProxyBind != nil {
 		bind := strings.TrimSpace(*req.OllamaProxyBind)
 		// Only the two answers the form offers. A free-typed address that does
@@ -373,7 +383,7 @@ func (a *AdminApp) handleUpdateSettings(c *jsonapi.Call, raw json.RawMessage) (a
 		// Logged at Warn when it widens: this is the one setting on the page
 		// that turns a local endpoint into a network-reachable one.
 		if bind == "0.0.0.0" {
-			Warn("[admin] user %q exposed the Ollama proxy on all interfaces: requests from off-box now require an API key", current)
+			Warn("[admin] user %q exposed the Ollama proxy on all interfaces: requests from other machines now need the proxy key", current)
 		} else {
 			adminChange(r, activity.Settings, "set ollama_proxy_bind=%s", bind)
 		}
@@ -611,4 +621,13 @@ func scriptPythonLine(c deps.PythonChoice) (string, string) {
 		return line + ": out of support. Install python3." + strconv.Itoa(deps.MinPreferredPython) + " or newer, or set [paths] python in gohort.ini", "bad"
 	}
 	return line, "ok"
+}
+
+// proxyKeyState says whether the Ollama proxy has a key, for the settings
+// form, without the key.
+func proxyKeyState() string {
+	if modelaccess.ProxyKey() != "" {
+		return "Set. Requests from other machines must carry it."
+	}
+	return "Not set: nothing from another machine gets in."
 }

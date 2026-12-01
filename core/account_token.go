@@ -125,19 +125,18 @@ const OutsideAudienceDoor = "openai"
 const (
 	KeyKindAgents  = "agents"  // the Model API, to your agents, app agents and channels
 	KeyKindMCP     = "mcp"     // MCP, to your agents and their tools
-	KeyKindModels  = "models"  // Model access: the model proxy, the raw worker model with no agent in front
 	KeyKindDesktop = "desktop" // the desktop app, lending its computer to your agents
 	KeyKindOutside = "outside" // the Model API, for people outside gohort
 	KeyKindSeveral = "several" // an older key holding more than one of these
 )
 
-// keyKindDoors are the features a key of each kind is made of. A raw-models
-// key held the Model API's door too while /v1 served the raw tiers; it opens
-// the model proxy alone now, and one made before still reads as this kind.
+// keyKindDoors are the features a key of each kind is made of. There is no
+// raw-models kind: the model proxy takes the one key an administrator sets
+// for it (apps/ollama_proxy), and /v1 serves agents only. A raw-models key
+// made before opens nothing now.
 var keyKindDoors = map[string][]string{
 	KeyKindAgents:  {"openai"},
 	KeyKindMCP:     {"mcp"},
-	KeyKindModels:  {"models"},
 	KeyKindDesktop: {"desktop"},
 	KeyKindOutside: {OutsideAudienceDoor},
 }
@@ -145,14 +144,6 @@ var keyKindDoors = map[string][]string{
 // KeyKindDoors is the features a key of this kind is made of, nil for no kind.
 func KeyKindDoors(kind string) []string {
 	return append([]string(nil), keyKindDoors[kind]...)
-}
-
-// IsRawTier reports a target that is a model tier rather than an agent or a
-// channel. No door serves one now (the Model API did); a key from then that
-// lists one reads as a raw-models key by it.
-func IsRawTier(target string) bool {
-	t := strings.TrimSpace(target)
-	return strings.EqualFold(t, "worker") || strings.EqualFold(t, "lead")
 }
 
 // Kind is what a key of this scope is for: one of the KeyKind values, or ""
@@ -166,19 +157,6 @@ func (s *TokenScope) Kind() string {
 		return KeyKindOutside
 	}
 	has := func(f string) bool { return containsFold(s.Features, f) }
-	var tiers, reach bool
-	for _, t := range s.Targets {
-		if IsRawTier(t) {
-			tiers = true
-		} else if strings.TrimSpace(t) != "" {
-			reach = true
-		}
-	}
-	for _, f := range s.Features {
-		if strings.HasPrefix(strings.TrimSpace(f), "app:") {
-			reach = true
-		}
-	}
 	var kinds []string
 	if has("desktop") {
 		kinds = append(kinds, KeyKindDesktop)
@@ -186,13 +164,9 @@ func (s *TokenScope) Kind() string {
 	if has("mcp") {
 		kinds = append(kinds, KeyKindMCP)
 	}
-	models := has("models") || tiers
-	if models {
-		kinds = append(kinds, KeyKindModels)
-	}
-	// The Model API's door is a raw-model key's too: it is an agents key when
-	// it reaches an agent, an app or a channel, or when it is all it holds.
-	if has("openai") && (reach || !models) {
+	// A raw-models key from before ("models", and the Model API's door with
+	// the raw tiers as its targets) is no kind now: it opens nothing.
+	if has("openai") && !has("models") {
 		kinds = append(kinds, KeyKindAgents)
 	}
 	switch len(kinds) {
