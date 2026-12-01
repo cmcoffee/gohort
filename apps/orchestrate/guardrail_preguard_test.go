@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"context"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,14 +12,20 @@ import (
 )
 
 // preguardWorld is a fresh switch and record, and a System One that settles
-// the rules named in notEngaged.
+// the rules named in notEngaged. The preguard asks about each rule at once,
+// from goroutines of its own, so the record of what was asked is kept under a
+// lock: unlocked, two appends at once lost one, and a run now and then read
+// one question where two were asked.
 func preguardWorld(t *testing.T, notEngaged ...string) *[]string {
 	t.Helper()
 	saved, prev := RootDB, QuickDecide
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	asked := &[]string{}
+	var mu sync.Mutex
 	QuickDecide = func(ctx context.Context, q QuickChoice) (string, bool) {
+		mu.Lock()
 		*asked = append(*asked, q.State)
+		mu.Unlock()
 		for _, r := range notEngaged {
 			if strings.Contains(q.State, "RULE: "+r+"\n") {
 				return "not_engaged", true
