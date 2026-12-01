@@ -919,3 +919,20 @@ func TestACallCarryingACompactionPlaceholderIsRefused(t *testing.T) {
 		t.Error("ordinary text was taken for a placeholder")
 	}
 }
+
+// A reply's count is the whole prompt, cached part included: on Anthropic
+// InputTokens is only the uncached remainder, and alone it kept the
+// correction at its floor however far the estimate ran under.
+func TestTheCorrectionCountsTheCachedPrompt(t *testing.T) {
+	const w = 204804 // a window no other test uses: the ratios are shared
+	noteResponseRatio(w, 160000, &Response{InputTokens: 12, CacheReadTokens: 190000, CacheWriteTokens: 18000})
+	if r := tokenRatio(w); r < 1.1 {
+		t.Errorf("a cache-hit reply of 208k against an estimate of 160k left the ratio at %.3f", r)
+	}
+	const quiet = 204805
+	noteResponseRatio(quiet, 160000, &Response{})
+	noteResponseRatio(quiet, 160000, nil)
+	if tokenRatio(quiet) != 1 {
+		t.Error("a reply that counted nothing moved the ratio")
+	}
+}

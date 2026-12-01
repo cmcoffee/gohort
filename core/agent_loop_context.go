@@ -954,6 +954,20 @@ func noteTokenRatio(configured, estimated, actual int) {
 	tokenRatios.Store(configured, next)
 }
 
+// noteResponseRatio folds in what a reply says its prompt took: the whole
+// prompt, cached part included. Anthropic's InputTokens is only the uncached
+// remainder, a handful of tokens on a cache hit, so read alone it held the
+// ratio at its floor and compaction never learned how far its estimate ran
+// under (a 200k window met by 221k prompts).
+func noteResponseRatio(configured, estimated int, resp *Response) {
+	if resp == nil {
+		return
+	}
+	if actual := resp.InputTokens + resp.CacheReadTokens + resp.CacheWriteTokens; actual > 0 {
+		noteTokenRatio(configured, estimated, actual)
+	}
+}
+
 // tokenRatio is the measured correction for a configured window, 1 when
 // nothing has been measured.
 func tokenRatio(configured int) float64 {

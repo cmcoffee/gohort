@@ -2515,8 +2515,8 @@ func (lr *loopRun) callModel() loopAction {
 	// the estimate, the estimator is the thing that is wrong.
 	// What the provider counted for this prompt against what the estimate
 	// said, for the next round's compaction (tokenRatio).
-	if lr.rs.resp != nil && lr.rs.resp.InputTokens > 0 {
-		noteTokenRatio(lr.cfg.ContextSize, estimatePromptTokens(lr.history, lr.systemPrompt)+ToolSchemaTokens(lr.toolDefs), lr.rs.resp.InputTokens)
+	if lr.rs.resp != nil {
+		noteResponseRatio(lr.cfg.ContextSize, estimatePromptTokens(lr.history, lr.systemPrompt)+ToolSchemaTokens(lr.toolDefs), lr.rs.resp)
 	}
 	if lr.digestBuilt && !lr.digestSent {
 		lr.digest.InputTokens = lr.rs.resp.InputTokens
