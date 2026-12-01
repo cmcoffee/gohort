@@ -255,13 +255,21 @@
   }
   /* Under the framework's windows, which start at 1010 (uiNextModalZ): the
      section gear opens one, and a bar at 9999 sat on top of it, its Account
-     and Logout drawn over the window's title on a phone. */
+     and Logout drawn over the window's title on a phone.
+     A strip the width of the page in the page's own colour, the controls at
+     its right: floating alone, the bar let the cards scroll under it, the
+     name and the gaps between the buttons showing them through. Its edge is
+     drawn only once the page has moved (.scrolled, set by the script below),
+     so at the top it looks as it did. */
   .auth-bar {
-    position: fixed; top: 12px; right: 12px; z-index: 900;
-    display: flex; align-items: center; gap: 0.6rem;
+    position: fixed; top: 0; left: 0; right: 0; z-index: 900;
+    display: flex; align-items: center; justify-content: flex-end; gap: 0.6rem;
+    padding: 10px 12px;
+    background: var(--bg-0, #0d1117);
+    border-bottom: 1px solid transparent; transition: border-color 0.2s;
     font-size: var(--fs-sm, 0.8rem);
-    max-width: calc(100vw - 64px); /* leave room for the dashboard-back icon at top-left */
   }
+  .auth-bar.scrolled { border-bottom-color: var(--border, #30363d); }
   .auth-user {
     color: var(--text-mute, #8b949e);
     white-space: nowrap;
@@ -332,7 +340,7 @@
   }
   @media (max-width: 640px) {
     body { padding: 60px 12px 20px; }
-    .auth-bar { top: 8px; right: 8px; gap: 0.4rem; }
+    .auth-bar { padding: 8px; gap: 0.4rem; }
     /* Tracks the bar above it: both move in, so the panel stays under the
        bell rather than drifting off its corner. */
     .notify-panel { top: 2.6rem; right: 8px; }
@@ -447,6 +455,14 @@
   <div class="grid">%CARDS%</div>
   <div id="live-panel"><h3><a href="/monitor" style="color:inherit;text-decoration:none">Live Sessions &rarr;</a></h3><div id="live-list"></div></div>
 <script>
+// The top strip draws its edge once the page has moved off the top.
+(function() {
+  var bar = document.querySelector('.auth-bar');
+  if (!bar) return;
+  var edge = function() { bar.classList.toggle('scrolled', window.scrollY > 0); };
+  window.addEventListener('scroll', edge, {passive: true});
+  edge();
+})();
 // A notice's Dismiss posts to the URL the notice named, and the notice goes.
 document.addEventListener('click', function(e) {
   var b = e.target && e.target.closest && e.target.closest('[data-dismiss]');

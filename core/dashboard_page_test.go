@@ -101,3 +101,15 @@ func cssZIndex(t *testing.T, block string) int {
 	}
 	return z
 }
+
+// The top bar is a strip the width of the page with the page's own colour
+// behind it: floating alone at the right, it let the cards scroll under the
+// account name and the gaps between its buttons.
+func TestTheDashboardBarIsASolidStrip(t *testing.T) {
+	bar := cssBlock(dashboardPageSource(t), "\n  .auth-bar {")
+	for _, want := range []string{"top: 0", "left: 0", "right: 0", "background: var(--bg-0"} {
+		if !strings.Contains(bar, want) {
+			t.Errorf("the bar lost %q: %s", want, bar)
+		}
+	}
+}
