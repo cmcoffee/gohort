@@ -431,6 +431,10 @@ func (T *Servitor) handleAppliance(c *jsonapi.Call) (any, error) {
 	a.Password = ""
 	a.RepoToken = "" // never send the stored token back to the edit form
 	a.HasKey, a.PrivateKey = a.PrivateKey != "", ""
+	// Nor the sudo and root passwords, to anyone: only whether each is
+	// saved. Sent back here, everyone the system is shared with, at Read,
+	// had its root password (a blank in the form keeps the saved one).
+	a.blankElevation()
 	// EnvVars values are the owner's secrets: a user it is merely shared
 	// with sees the names (see redactEnvVars).
 	if !canManageAppliance(userID, a, servitorIsAdmin(c.R)) {
