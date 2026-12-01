@@ -18,6 +18,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/notices"
+	"github.com/cmcoffee/gohort/core/ownreports"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -256,5 +257,22 @@ func TestAnAgentCanSearchOnlyWhatIsAttachedToIt(t *testing.T) {
 	}
 	if agentRecordHasRetrievableContent(AgentRecord{KnowledgeAttachedOnly: true}) {
 		t.Error("an agent searching only its own, with nothing attached, was promised knowledge to search")
+	}
+}
+
+// An agent with no collections of its own searches the research and debates
+// of the person it runs for, not its owner's, which open for the owner
+// alone; an agent whose author chose its collections does not get them.
+func TestAnAgentSearchesTheRunnersOwnReports(t *testing.T) {
+	scopeStores(t)
+	exact, _ := agentCorpusSourceSet("bob", "alice", nil, nil, true)
+	if !exact[collectionSource(ownreports.CollectionID("bob"))] {
+		t.Error("the runner's own research and debates are not searched")
+	}
+	if exact[collectionSource(ownreports.CollectionID("alice"))] {
+		t.Error("the agent's owner's research and debates are searched for someone else")
+	}
+	if exact, _ := agentCorpusSourceSet("bob", "", nil, nil, false); exact[collectionSource(ownreports.CollectionID("bob"))] {
+		t.Error("an agent kept to its attached collections searches the runner's reports")
 	}
 }

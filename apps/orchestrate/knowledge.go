@@ -37,6 +37,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/netgate"
+	"github.com/cmcoffee/gohort/core/ownreports"
 	"github.com/cmcoffee/gohort/core/provenance"
 )
 
@@ -1989,6 +1990,13 @@ func agentCorpusSourceSet(user, baseUser string, attached []string, scopeSkills 
 			if IsDeploymentScope(c) {
 				exact[collectionSource(c.ID)] = true
 			}
+		}
+		// With them, the research and debates of the person the turn is
+		// for (user), not the agent's owner: theirs open for them alone,
+		// and a shared agent would otherwise hand its owner's to whoever
+		// ran it.
+		if strings.TrimSpace(user) != "" {
+			exact[collectionSource(ownreports.CollectionID(user))] = true
 		}
 	}
 	return exact, withheld

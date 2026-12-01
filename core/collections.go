@@ -69,12 +69,26 @@ const DeploymentKnowledgeCollectionID = "deployment-knowledge"
 // Safe to call repeatedly — short-circuits when the record is
 // already present. No-op when RootDB is unset (early-init paths;
 // caller must run this after the database is open).
+// deploymentKnowledgeDesc is what the deployment's knowledge collection says
+// it is; deploymentKnowledgeOldDesc what it said while research reports and
+// debate verdicts were kept in it.
+const (
+	deploymentKnowledgeDesc    = "Knowledge shared across this deployment, searched by every agent with no collections of its own chosen. Research reports and debate verdicts are not kept here: each person's are in their own collection, Your research and debates."
+	deploymentKnowledgeOldDesc = "Auto-populated cross-cutting knowledge base: every research report, debate verdict, and answered question this deployment has produced. Searched via knowledge_search on any agent (auto-attached when the agent has no curated collections of its own)."
+)
+
 func EnsureDeploymentKnowledgeCollection() {
 	if RootDB == nil {
 		return
 	}
 	var existing Collection
 	if RootDB.Get(GlobalCollectionsTable, DeploymentKnowledgeCollectionID, &existing) {
+		// Said every report and verdict was kept here, which stopped being
+		// so when each went to its owner's own collection.
+		if existing.Description == deploymentKnowledgeOldDesc {
+			existing.Description = deploymentKnowledgeDesc
+			RootDB.Set(GlobalCollectionsTable, existing.ID, existing)
+		}
 		return
 	}
 	now := time.Now()
@@ -82,7 +96,7 @@ func EnsureDeploymentKnowledgeCollection() {
 		ID:          DeploymentKnowledgeCollectionID,
 		Owner:       "", // deployment-scoped; no individual owner
 		Name:        "Deployment Knowledge",
-		Description: "Auto-populated cross-cutting knowledge base: every research report, debate verdict, and answered question this deployment has produced. Searched via knowledge_search on any agent (auto-attached when the agent has no curated collections of its own).",
+		Description: deploymentKnowledgeDesc,
 		Scope:       CollectionScopeDeployment,
 		Created:     now,
 		Updated:     now,
