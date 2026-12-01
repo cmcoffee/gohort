@@ -37,6 +37,13 @@ func (T *OrchestrateApp) handleConsoleApprovals(c *jsonapi.Call) (any, error) {
 func approvalDisplay(udb Database, user string, a Authorization) (who, detail string) {
 	who, detail = a.Agent, a.Brief
 	switch a.Action {
+	case "":
+		// A held handoff. Named by both ends: shown by its target alone, the
+		// row read as the agent the owner was chatting with asking, when the
+		// request was some other agent's, queued from a run nobody watched,
+		// and its Always allow lands on that other agent.
+		who = handoffPair(udb, user, a)
+		detail = "hand off: " + a.Brief
 	case "send_message":
 		who = operatorApprovalRecipient(user, a)
 		detail = "text: " + a.Text
@@ -126,6 +133,25 @@ func approvalDisplay(udb Database, user string, a Authorization) (who, detail st
 		detail = "Suggestion: this agent's memory still refers to \"" + a.Brief + "\", whose last agent was deleted, so nothing can call it. Approving re-homes the tool here so the memory is true again. Or edit the memory from the agent's Memory pane: nothing is blocked either way."
 	}
 	return who, detail
+}
+
+// handoffPair names a held handoff as "asker → target", or the target alone
+// when the record names no asker.
+func handoffPair(udb Database, user string, a Authorization) string {
+	target := strings.TrimSpace(a.Agent)
+	if udb != nil {
+		if rec, ok := findAgentByNameOrID(udb, user, target); ok && rec.Name != "" {
+			target = rec.Name
+		}
+	}
+	from := strings.TrimSpace(a.FromAgent)
+	if from == "" {
+		return target
+	}
+	if rec, ok := loadAgent(udb, from); ok && rec.Name != "" {
+		from = rec.Name
+	}
+	return from + " → " + target
 }
 
 // handleConsolePermissions is the combined Security page: pending approval

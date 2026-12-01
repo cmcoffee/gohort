@@ -36,7 +36,7 @@ func (T *OrchestrateApp) resolveApproval(c *jsonapi.Call, always bool) (any, err
 		return nil, jsonapi.NotFound("no such authorization")
 	}
 	DeleteAuthorization(RootDB, user, a.ID)
-	RecordActivity(r, activity.Approval, user, approvalActivity(a, map[bool]string{true: "approved and always allowed", false: "approved"}[always]))
+	RecordActivity(r, activity.Approval, user, approvalActivity(udb, user, a, map[bool]string{true: "approved and always allowed", false: "approved"}[always]))
 	// activate_sub_agent: a dispatched Builder drafted this sub-agent and held it
 	// for approval. Approval just clears the PendingApproval hold so it goes
 	// live — no delegation runs. ("Always allow" has no meaning here.)
@@ -369,7 +369,7 @@ func (T *OrchestrateApp) denyApproval(c *jsonapi.Call, mode string) (any, error)
 		T.noteDeniedDelegation(a)
 	}
 	if found {
-		RecordActivity(r, activity.Approval, user, approvalActivity(a, "denied"))
+		RecordActivity(r, activity.Approval, user, approvalActivity(udb, user, a, "denied"))
 	}
 	DeleteAuthorization(RootDB, user, id)
 	return jsonapi.Empty(http.StatusNoContent), nil
@@ -378,10 +378,11 @@ func (T *OrchestrateApp) denyApproval(c *jsonapi.Call, mode string) (any, error)
 // approvalActivity says, for the activity log, which request was decided. It
 // names the kind of request and the agent, never the request's own words:
 // those are the user's conversation, and the log is read by administrators.
-func approvalActivity(a Authorization, verb string) string {
+func approvalActivity(udb Database, user string, a Authorization, verb string) string {
 	kind := strings.ReplaceAll(strings.TrimSpace(a.Action), "_", " ")
 	if kind == "" {
-		kind = "handoff"
+		// Both ends, or the log cannot say whose handoff it was.
+		return verb + " a handoff request: " + handoffPair(udb, user, a)
 	}
 	if who := strings.TrimSpace(a.Agent); who != "" {
 		return verb + " a " + kind + " request for " + who

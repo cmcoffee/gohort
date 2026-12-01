@@ -126,6 +126,32 @@ func TestApprovalDisplayCoversQueuedActions(t *testing.T) {
 	}
 }
 
+// A held handoff names the agent that asked as well as its target. Shown by
+// the target alone, a request queued by another agent's unwatched run read as
+// the agent the owner was chatting with asking, and Always allow landed on an
+// agent the owner never looked at.
+func TestAHeldHandoffNamesTheAgentThatAsked(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	for _, a := range []AgentRecord{
+		{ID: "a1", Owner: "u", Name: "Poster", OrchestratorPrompt: "x"},
+		{ID: "a2", Owner: "u", Name: "Shopper", OrchestratorPrompt: "x"},
+	} {
+		if _, err := saveAgent(db, a); err != nil {
+			t.Fatalf("saveAgent: %v", err)
+		}
+	}
+	who, detail := approvalDisplay(db, "u", Authorization{Agent: "Shopper", FromAgent: "a1", Brief: "price a card"})
+	if who != "Poster → Shopper" {
+		t.Errorf("who = %q, want the asker and the target", who)
+	}
+	if detail != "hand off: price a card" {
+		t.Errorf("detail = %q", detail)
+	}
+	if who, _ := approvalDisplay(db, "u", Authorization{Agent: "a2", Brief: "x"}); who != "Shopper" {
+		t.Errorf("with no asker on record, who = %q, want the target alone", who)
+	}
+}
+
 // A pending card carries when it was asked for, so the conversation puts it
 // back at that point rather than below the latest reply, where it covered what
 // the agent said after asking.
