@@ -40,20 +40,37 @@ func (T *Anvil) encryptStoredProjects() int {
 }
 
 // encryptProjectsIn re-writes one store's projects encrypted, unless that was
-// already done. Returns how many it re-wrote.
+// already done. Returns how many it re-wrote. Done only when every record was
+// read, as Servitor's systems (encryptUserSystems): one that failed to read
+// kept its clone and push tokens in the file as plain bytes, the pass marked
+// done all the same. Not done, it runs again at the next start.
 func encryptProjectsIn(db Database) int {
 	var done bool
 	if db.Get(anvilMigrationsTable, projectsEncryptedKey, &done) && done {
 		return 0
 	}
-	n := 0
-	for _, id := range db.Keys(projectTable) {
+	ids, err := db.TryKeys(projectTable)
+	if err != nil {
+		Log("[anvil] projects not re-written encrypted this start (%v): the pass runs again at the next", err)
+		return 0
+	}
+	n, missed := 0, 0
+	for _, id := range ids {
 		var p Project
-		if !db.Get(projectTable, id, &p) {
+		found, err := db.TryGet(projectTable, id, &p)
+		if err != nil {
+			missed++
+			continue
+		}
+		if !found {
 			continue
 		}
 		db.CryptSet(projectTable, id, p)
 		n++
+	}
+	if missed > 0 {
+		Log("[anvil] %d project record(s) could not be read to re-write encrypted: the pass runs again at the next start", missed)
+		return n
 	}
 	db.Set(anvilMigrationsTable, projectsEncryptedKey, true)
 	return n

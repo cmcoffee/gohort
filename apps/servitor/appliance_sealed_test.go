@@ -2,6 +2,7 @@ package servitor
 
 import (
 	"bytes"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -161,5 +162,49 @@ func TestOnlySaveApplianceWritesASystem(t *testing.T) {
 				t.Errorf("%s:%d writes a system's record unencrypted; use saveAppliance", f, i+1)
 			}
 		}
+	}
+}
+
+// readFailsOnce is a working store whose first read of one key fails, as a
+// transient store error does.
+type readFailsOnce struct {
+	kvlite.Store
+	key    string
+	failed *bool
+}
+
+func (s readFailsOnce) Sub(name string) kvlite.Store {
+	return readFailsOnce{Store: s.Store.Sub(name), key: s.key, failed: s.failed}
+}
+
+func (s readFailsOnce) Get(table, key string, out interface{}) (bool, error) {
+	if key == s.key && !*s.failed {
+		*s.failed = true
+		return false, errors.New("simulated read failure")
+	}
+	return s.Store.Get(table, key, out)
+}
+
+// A record that fails to read is not taken as done: the pass is not marked
+// done for the store, and the next start re-writes the record encrypted.
+// Marked done regardless, its credentials stayed in the file as plain bytes.
+func TestASystemThatFailedToReadIsReEncryptedNextStart(t *testing.T) {
+	failed := false
+	db := &DBase{Store: readFailsOnce{Store: kvlite.MemStore(), key: "box", failed: &failed}}
+	udb := UserDB(db, "alice")
+	udb.Set(applianceTable, "box", Appliance{ID: "box", Name: "box", Type: "ssh", Owner: "alice", Password: "pw-secret"})
+	udb.Set(applianceTable, "code", Appliance{ID: "code", Name: "code", Type: "repo", Owner: "alice", RepoToken: "tok-secret"})
+	if n := encryptUserSystems(udb); n != 1 || !failed {
+		t.Fatalf("first start re-wrote %d (read failed: %v), want 1", n, failed)
+	}
+	var done bool
+	if udb.Get(servitorMigrationsTable, systemsEncryptedKey, &done) && done {
+		t.Fatal("marked done with a record left unread")
+	}
+	if n := encryptUserSystems(udb); n != 2 {
+		t.Errorf("the next start re-wrote %d, want both", n)
+	}
+	if !udb.Get(servitorMigrationsTable, systemsEncryptedKey, &done) || !done {
+		t.Error("not marked done once every record was read")
 	}
 }

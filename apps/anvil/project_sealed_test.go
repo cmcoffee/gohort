@@ -1,6 +1,7 @@
 package anvil
 
 import (
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -70,5 +71,43 @@ func TestOnlyEncryptedWritesReachProjects(t *testing.T) {
 				t.Errorf("%s:%d writes a project unencrypted; use saveProject", f, i+1)
 			}
 		}
+	}
+}
+
+// readFailsOnce is a working store whose first read of one key fails, as a
+// transient store error does.
+type readFailsOnce struct {
+	kvlite.Store
+	key    string
+	failed *bool
+}
+
+func (s readFailsOnce) Sub(name string) kvlite.Store {
+	return readFailsOnce{Store: s.Store.Sub(name), key: s.key, failed: s.failed}
+}
+
+func (s readFailsOnce) Get(table, key string, out interface{}) (bool, error) {
+	if key == s.key && !*s.failed {
+		*s.failed = true
+		return false, errors.New("simulated read failure")
+	}
+	return s.Store.Get(table, key, out)
+}
+
+// A project that fails to read is not taken as done: the next start re-writes
+// it encrypted, where marking the store done anyway left its tokens plain.
+func TestAProjectThatFailedToReadIsReEncryptedNextStart(t *testing.T) {
+	failed := false
+	db := &DBase{Store: readFailsOnce{Store: kvlite.MemStore(), key: "p1", failed: &failed}}
+	db.Set(projectTable, "p1", Project{ID: "p1", Name: "one"})
+	db.Set(projectTable, "p2", Project{ID: "p2", Name: "two"})
+	if n := encryptProjectsIn(db); n != 1 || !failed {
+		t.Fatalf("first start re-wrote %d (read failed: %v), want 1", n, failed)
+	}
+	if n := encryptProjectsIn(db); n != 2 {
+		t.Errorf("the next start re-wrote %d, want both", n)
+	}
+	if n := encryptProjectsIn(db); n != 0 {
+		t.Errorf("done, a further start re-wrote %d", n)
 	}
 }

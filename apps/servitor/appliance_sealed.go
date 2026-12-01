@@ -51,20 +51,38 @@ func (T *Servitor) encryptStoredSystems() int {
 }
 
 // encryptUserSystems re-writes one person's systems encrypted, unless that
-// was already done. Returns how many it re-wrote.
+// was already done. Returns how many it re-wrote. Done only when every record
+// was read: a listing or a record that failed to read was skipped, the pass
+// marked done all the same, and that system's credentials stayed in the file
+// as plain bytes until something saved it again. Not done, the pass runs
+// again at the next start; re-writing a record already encrypted is harmless.
 func encryptUserSystems(udb Database) int {
 	var done bool
 	if udb.Get(servitorMigrationsTable, systemsEncryptedKey, &done) && done {
 		return 0
 	}
-	n := 0
-	for _, id := range udb.Keys(applianceTable) {
+	ids, err := udb.TryKeys(applianceTable)
+	if err != nil {
+		Log("[servitor] systems not re-written encrypted this start (%v): the pass runs again at the next", err)
+		return 0
+	}
+	n, missed := 0, 0
+	for _, id := range ids {
 		var a Appliance
-		if !udb.Get(applianceTable, id, &a) {
+		found, err := udb.TryGet(applianceTable, id, &a)
+		if err != nil {
+			missed++
+			continue
+		}
+		if !found {
 			continue
 		}
 		saveAppliance(udb, id, a)
 		n++
+	}
+	if missed > 0 {
+		Log("[servitor] %d system record(s) could not be read to re-write encrypted: the pass runs again at the next start", missed)
+		return n
 	}
 	udb.Set(servitorMigrationsTable, systemsEncryptedKey, true)
 	return n
