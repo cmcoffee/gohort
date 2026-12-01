@@ -29,39 +29,22 @@ import (
 // at all". For a USER agent the consent is the key's own list (granted, from
 // AccountToken.AgentGrant): the owner ticking the agent on the key. It covers
 // the owner's own agents and the ones shared with them while the share
-// stands, so unsharing cuts a key off at its next call. APP agents (Servitor
-// Investigator, Guide Author, ...) have no editor page, so their consent is
-// the app FEATURE grant: the admin enabled the app for this user under
-// Feature Access; the per-KEY tier for them is KeyAllowsAppAgent, downstream.
+// stands, so unsharing cuts a key off at its next call. An app's agent, a
+// custom app's or one an app registers (core/appagents), is never reached
+// this way: it does its app's work only with the tools its app hands it, so
+// a client reaches the app instead, through the handler the app registers
+// (core/apphandlers), where it has one.
 func reachableThrough(a AgentRecord, owner string, granted func(canonical string) bool) bool {
-	// An app's own agent is reached through its app, not by a key.
 	if appOwnedAgent(a) {
 		return false
 	}
-	if k := AppFeatureKeyForAgent(a.ID); k != "" {
-		return FeatureAllowedForUser(RootDB, k, owner)
+	if _, isApp := appagents.AppAgentByID(a.ID); isApp {
+		return false
 	}
 	if granted == nil || !granted("agent:"+a.ID) {
 		return false
 	}
 	return ownAgentFor(a, owner) || userCanRunSharedAgent(a, owner)
-}
-
-// resolveAppByLabel maps an APP label ("Servitor", "Guides") to that app's
-// agent. The app is the CALLABLE UNIT for external callers — which agent
-// implements it is deliberately invisible — so "agent":"Servitor" resolves
-// without the caller ever learning the investigator's internal name. First
-// registered agent wins when an app registers several (today each has one).
-func resolveAppByLabel(key string) (AgentRecord, bool) {
-	k := strings.TrimSpace(key)
-	for _, sp := range appagents.AppAgents() {
-		if strings.EqualFold(strings.TrimSpace(sp.OwningApp), k) {
-			if a, ok := appagents.AppAgentByID(sp.ID); ok {
-				return appAgentSpecToRecord(a), true
-			}
-		}
-	}
-	return AgentRecord{}, false
 }
 
 // ResolveExternalAgent maps a caller-supplied key (agent id OR name) to a
@@ -94,10 +77,6 @@ func ResolveExternalAgentGranted(db Database, owner, key string, granted func(ca
 	}
 	udb := UserDB(db, owner)
 	a, ok := findAgentByNameOrID(udb, owner, key)
-	if !ok {
-		// App-label fallback: the app is the callable unit.
-		a, ok = resolveAppByLabel(key)
-	}
 	if !ok {
 		return "", false
 	}
@@ -237,12 +216,10 @@ func init() {
 			}
 		}
 		for _, a := range all {
-			// A hidden app agent is reached by its APP's label — which agent
-			// implements the app is deliberately invisible (resolveAppByLabel).
-			// Listing its internal id here disclosed the very name that design
-			// withholds, the moment the app's feature grant was on.
+			// An app's agent is reached through its app (reachableThrough),
+			// and its internal id is not shown.
 			if hiddenAppAgent(a.ID) {
-				skipped = append(skipped, fmt.Sprintf("%s(%s: app-internal, reached by app name)", a.Name, a.ID))
+				skipped = append(skipped, fmt.Sprintf("%s(%s: an app's own agent)", a.Name, a.ID))
 				continue
 			}
 			if !reachableThrough(a, owner, granted) {

@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/appagents"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -206,5 +207,28 @@ func TestAKeyOffersOnlyAgentsReachedOnTheirOwn(t *testing.T) {
 	}
 	if offered["agent:"+appOwned.ID] {
 		t.Error("an app's agent is offered on its own")
+	}
+}
+
+// An app's agent is not reached from outside, by its id or its app's name,
+// whatever a key lists or an administrator grants: it does its app's work
+// only with the tools its app hands it. A client asks the app instead
+// (core/apphandlers).
+func TestAnAppsAgentIsNotReachedFromOutside(t *testing.T) {
+	appagents.RegisterAppAgent(appagents.AppAgentSpec{ID: "app-testforge-coder", OwningApp: "TestForge", Name: "Coder", Hidden: true})
+	everything := func(string) bool { return true }
+	if reachableThrough(AgentRecord{ID: "app-testforge-coder", Name: "Coder"}, "alice", everything) {
+		t.Error("an app's agent is reachable by a key that lists everything")
+	}
+	db := &DBase{Store: kvlite.MemStore()}
+	prev := RootDB
+	RootDB = db
+	t.Cleanup(func() { RootDB = prev })
+	// What once granted it: the app's feature, for this person.
+	SetFeatureAllowedUsers(db, "app:testforge", []string{"alice"})
+	for _, key := range []string{"app-testforge-coder", "TestForge", "Coder"} {
+		if id, ok := ResolveExternalAgentGranted(db, "alice", key, everything); ok {
+			t.Errorf("%q resolved to %q", key, id)
+		}
 	}
 }

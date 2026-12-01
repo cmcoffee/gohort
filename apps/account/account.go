@@ -15,6 +15,7 @@ import (
 
 	"github.com/cmcoffee/gohort/apps/customapps"
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/apphandlers"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/mcppersonal"
 	"github.com/cmcoffee/gohort/core/oidc"
@@ -880,8 +881,9 @@ func (T *Account) kindScope(user, kind string, posted *TokenScope) (*TokenScope,
 		case KeyKindAgents:
 			return strings.HasPrefix(t, "agent:") || strings.HasPrefix(t, "channel:")
 		case KeyKindMCP:
-			// An MCP key also reaches apps: what each offers beyond its page.
-			return strings.HasPrefix(t, "agent:") || strings.HasPrefix(t, customapps.AppToolsTarget)
+			// An MCP key also reaches apps: a custom app's offerings beyond
+			// its page, and an app that takes requests (core/apphandlers).
+			return strings.HasPrefix(t, "agent:") || strings.HasPrefix(t, customapps.AppToolsTarget) || apphandlers.NameOfTarget(t) != ""
 		case KeyKindOutside:
 			return strings.HasPrefix(t, "agent:")
 		}
@@ -892,13 +894,6 @@ func (T *Account) kindScope(user, kind string, posted *TokenScope) (*TokenScope,
 	for _, t := range posted.Targets {
 		if reaches(t) {
 			want.Targets = append(want.Targets, t)
-		}
-	}
-	if kind == KeyKindAgents || kind == KeyKindMCP {
-		for _, f := range posted.Features {
-			if strings.HasPrefix(strings.TrimSpace(f), "app:") {
-				want.Features = append(want.Features, f)
-			}
 		}
 	}
 	if kind == KeyKindMCP {
@@ -985,7 +980,13 @@ func (T *Account) grantableScope(user string, scope *TokenScope) *TokenScope {
 // tiers, agents, channels) and the apps they may use over MCP (their own that
 // offer something, and those shared with them whose owners offer them).
 func keyTargets(db Database, user string) []ExternalTarget {
-	return append(ListExternalTargets(db, user), appTargets(user)...)
+	out := append(ListExternalTargets(db, user), appTargets(user)...)
+	// The apps that take requests from outside (core/apphandlers), for an
+	// MCP key, under the same heading as the custom apps.
+	for _, h := range apphandlers.For(user) {
+		out = append(out, ExternalTarget{Value: apphandlers.Target(h.Name), Label: h.Title + ": takes requests", Group: "Apps"})
+	}
+	return out
 }
 
 // appTargets is customapps.MCPTargets, a variable so tests can stand in.
@@ -1058,8 +1059,6 @@ func (T *Account) handleTokenTargets(c *jsonapi.Call) (any, error) {
 // featureKind sorts a shareable feature for the key editor (handleTokenTargets).
 func featureKind(key string) string {
 	switch {
-	case strings.HasPrefix(key, "app:"):
-		return "app"
 	case key == "desktop": // core's Desktop bridge feature
 		return "lends"
 	}
@@ -1294,27 +1293,19 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
       var ag = group('Your agents', agents.length ? note : 'You have no agents to offer yet.');
       agents.forEach(function(t){ addTarget(ag, t); });
     }
-    function appsGroup(){
-      var apps = feats.filter(function(f){ return f.kind === 'app'; });
-      if(!apps.length) return;
-      var ap = group('App agents');
-      apps.forEach(function(f){ addFeature(ap, f, (f.label||f.key).replace(/\s*\(app agents\)\s*$/,'')); });
-    }
 
     var toolsTouched = false;
     if(kind === 'agents'){
       agentsGroup('Only the ticked ones.');
-      appsGroup();
       if((byGroup['Channels']||[]).length){
         var cg = group('Channels', 'Join a conversation one of your agents serves.');
         byGroup['Channels'].forEach(function(t){ addTarget(cg, t); });
       }
     } else if(kind === 'mcp'){
       agentsGroup('Only the ticked ones.');
-      appsGroup();
       var mine = byGroup['Apps'] || [];
       if(mine.length){
-        var yg = group('Your apps', 'What each ticked app offers beyond its page, and no other app. None ticked: every app you may use here, yours and those shared with you whose owners offer them. Apps ticked and no agent: the key reaches those apps and nothing else.');
+        var yg = group('Apps', 'Your apps: what each ticked one offers beyond its page, and no other app; none of them ticked, every one you may use here, yours and those shared with you whose owners offer them. An app that takes requests is reached only when it is ticked. Apps ticked and no agent: the key reaches those apps and nothing else.');
         mine.forEach(function(t){ addTarget(yg, t); });
       }
       // A key with no explicit tool list is NOT narrowed (every exposed tool),
@@ -1409,7 +1400,6 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
     if(kind === 'several') return 'holds several kinds: open Access to choose the one it is for';
     if(kind === 'desktop') return 'for the desktop app';
     var n = (t.scope.targets||[]).length;
-    (t.scope.features||[]).forEach(function(f){ if(f.indexOf('app:') === 0) n++; });
     if(kind === 'models') return 'the model proxy';
     return 'reaches ' + (n ? n + ' thing' + (n>1?'s':'') : 'nothing yet');
   }

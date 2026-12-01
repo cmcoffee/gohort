@@ -1,12 +1,14 @@
 package account
 
 import (
+	"context"
 	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/apphandlers"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
@@ -205,5 +207,37 @@ func TestAnMCPKeyMayBeLimitedToTheOwnersApps(t *testing.T) {
 	SetFeatureAllowedUsers(RootDB, OutsideAudienceDoor, []string{"alice"})
 	if got, err := T.kindScope("alice", KeyKindOutside, posted); err != nil || len(got.Targets) != 0 {
 		t.Errorf("a key for people outside gohort kept an app's tools: %v %v", got, err)
+	}
+}
+
+// An MCP key offers, under Apps, the apps that take requests beside the
+// custom apps, and keeps one when ticked; no other kind of key does. An app's
+// agents are not offered at all: a ticked "app:" feature from before is
+// dropped on save.
+func TestAnMCPKeyMayNameAnAppThatTakesRequests(t *testing.T) {
+	apphandlers.Register(apphandlers.Handler{Name: "test-scribe", Title: "Test Scribe",
+		Ask: func(context.Context, apphandlers.Ask, func(string)) (string, error) { return "", nil }})
+	prevRoot, prevFn, prevApps := RootDB, ListExternalTargetsFn, appTargets
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	ListExternalTargetsFn, appTargets = nil, func(string) []ExternalTarget { return nil }
+	t.Cleanup(func() { RootDB, ListExternalTargetsFn, appTargets = prevRoot, prevFn, prevApps })
+	RegisterShareableFeature(ShareableFeature{Key: "openai", Label: "Model API"})
+	RegisterShareableFeature(ShareableFeature{Key: "mcp", Label: "MCP"})
+	for _, f := range []string{"openai", "mcp"} {
+		SetFeatureAllowedUsers(RootDB, f, []string{"alice"})
+	}
+	T := &Account{}
+	T.DB = RootDB.(*DBase).Bucket("account")
+	out, _ := T.handleTokenTargets(&jsonapi.Call{User: "alice", R: httptest.NewRequest("GET", "/account/api/token-targets", nil)})
+	b, _ := json.Marshal(out)
+	if !strings.Contains(string(b), `"value":"appask:test-scribe"`) || !strings.Contains(string(b), `"group":"Apps"`) {
+		t.Errorf("the editor does not offer the app: %s", b)
+	}
+	posted := &TokenScope{Targets: []string{"appask:test-scribe"}, Features: []string{"app:servitor"}}
+	if got, err := T.kindScope("alice", KeyKindMCP, posted); err != nil || strings.Join(got.Targets, ",") != "appask:test-scribe" || strings.Join(got.Features, ",") != "mcp" {
+		t.Errorf("an MCP key naming the app: %+v %v", got, err)
+	}
+	if got, _ := T.kindScope("alice", KeyKindAgents, posted); len(got.Targets) != 0 || strings.Join(got.Features, ",") != "openai" {
+		t.Errorf("a Model API key kept the app or an app's agents: %+v", got)
 	}
 }

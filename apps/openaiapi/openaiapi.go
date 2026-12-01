@@ -206,12 +206,6 @@ func (T *OpenAIAPI) gateFeature(w http.ResponseWriter, user string, token *Accou
 // gateTarget applies gate 3 for a resolved canonical target. Returns false (and
 // writes a 403) when the key may not reach it.
 func gateTarget(w http.ResponseWriter, user string, token *AccountToken, canonical string) bool {
-	// App agents skip the per-target tier: the app is the callable unit and its
-	// per-key FEATURE checkbox (gateAppTarget) is the grant — the implementing
-	// agent is invisible and never appears in the target picker.
-	if id, isAgent := strings.CutPrefix(canonical, "agent:"); isAgent && AppFeatureKeyForAgent(id) != "" {
-		return true
-	}
 	if token != nil && !token.AllowsTarget(canonical) {
 		writeErr(w, http.StatusForbidden, "this API key is not scoped to reach "+canonical+", grant it under Account → API keys → Access, or use a target the key allows (GET /v1/models lists them)")
 		Log("[openai_api] %s: key %q denied target %q (not in scope)", user, token.ID, canonical)
@@ -232,21 +226,6 @@ func tokenGrant(token *AccountToken) func(string) bool {
 // Delete with the switch's other readers (types.go, MCPExposed).
 func legacyKeyMissesChannel(token *AccountToken, tgt agenthost.ChannelTarget) bool {
 	return token != nil && token.IsLegacyUnscoped() && !tgt.Exposed
-}
-
-// gateAppTarget applies the per-APP feature gate (gate 4) when the canonical
-// target is an app-owned agent (Servitor investigator, Guide Author, ...):
-// admin tier + key tier via KeyAllowsAppAgent. No-op for every other target.
-func (T *OpenAIAPI) gateAppTarget(w http.ResponseWriter, user string, token *AccountToken, canonical string) bool {
-	if !strings.HasPrefix(canonical, "agent:") {
-		return true
-	}
-	ok, msg := KeyAllowsAppAgent(RootDB, user, token, strings.TrimPrefix(canonical, "agent:"))
-	if !ok {
-		writeErr(w, http.StatusForbidden, msg)
-		Log("[openai_api] %s: app-feature gate denied target %q: %s", user, canonical, msg)
-	}
-	return ok
 }
 
 // --- handlers ----------------------------------------------------------------
@@ -272,18 +251,6 @@ func (T *OpenAIAPI) handleModels(w http.ResponseWriter, r *http.Request) {
 	allow := func(canonical string) bool { return token == nil || token.AllowsTarget(canonical) }
 	data := []map[string]any{}
 	for _, a := range modelAgents(user, token) {
-		// App-owned agents live behind their app's FEATURE checkbox, not the
-		// per-target scope: list them on the feature alone (denied ones drop),
-		// mirroring gateTarget's app bypass.
-		if k := AppFeatureKeyForAgent(a.ID); k != "" {
-			if ok, _ := KeyAllowsAppAgent(RootDB, user, token, a.ID); ok {
-				data = append(data, map[string]any{
-					"id": "agent:" + a.ID, "object": "model", "owned_by": "gohort",
-					"description": a.Name,
-				})
-			}
-			continue
-		}
 		if allow("agent:" + a.ID) {
 			data = append(data, map[string]any{
 				"id": "agent:" + a.ID, "object": "model", "owned_by": "gohort",
@@ -374,9 +341,6 @@ func (T *OpenAIAPI) handleChatCompletions(w http.ResponseWriter, r *http.Request
 		if !gateTarget(w, user, token, canon) {
 			return
 		}
-		if !T.gateAppTarget(w, user, token, canon) {
-			return
-		}
 		T.serveChannel(w, r, user, chatKey, req)
 		return
 	}
@@ -387,9 +351,6 @@ func (T *OpenAIAPI) handleChatCompletions(w http.ResponseWriter, r *http.Request
 			canon = "agent:" + id
 		}
 		if !gateTarget(w, user, token, canon) {
-			return
-		}
-		if !T.gateAppTarget(w, user, token, canon) {
 			return
 		}
 		T.serveAgent(w, r, user, agentKey, req)
@@ -415,9 +376,6 @@ func (T *OpenAIAPI) handleChatCompletions(w http.ResponseWriter, r *http.Request
 		}
 		if id, ok := resolveAgent(user, target, tokenGrant(token)); ok {
 			if !gateTarget(w, user, token, "agent:"+id) {
-				return
-			}
-			if !T.gateAppTarget(w, user, token, "agent:"+id) {
 				return
 			}
 			Log("[openai_api] %s: model %q resolved as an AGENT (no prefix), prefer \"agent:%s\"", user, target, target)

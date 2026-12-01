@@ -32,6 +32,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/apphandlers"
 	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/ui"
 )
@@ -100,6 +101,10 @@ func (T *MCPServer) Routes() {
 	T.HandleFunc("/", T.handle)
 	// One app as its own server (app_server.go).
 	T.HandleFunc("/app/", T.handleApp)
+	// An app that takes requests, at its own address (app_handlers.go).
+	for _, h := range apphandlers.All() {
+		T.HandleFunc("/"+h.Name+"/", T.handleAppHandler)
+	}
 	T.HandleFunc("/status", T.handleStatus) // JSON for the status page (auth'd in-handler)
 }
 
@@ -722,25 +727,20 @@ func keyListsAgents(token *AccountToken) bool {
 	return token != nil && token.Scope != nil
 }
 
-// keyMayAsk refuses an agent a scoped key does not list. App agents are
-// granted by their app's tick instead (KeyAllowsAppAgent).
+// keyMayAsk refuses an agent a scoped key does not list.
 func keyMayAsk(token *AccountToken, agent string) error {
-	if keyListsAgents(token) && AppFeatureKeyForAgent(agent) == "" && !token.AllowsTarget("agent:"+agent) {
+	if keyListsAgents(token) && !token.AllowsTarget("agent:"+agent) {
 		return fmt.Errorf("this API key does not reach agent %q: tick it under Can reach in the key's Access (Account page, API keys), or ask one it lists (list_agents)", agent)
 	}
 	return nil
 }
 
 // keySeesRun reports whether a scoped key may see a run: one of an agent it
-// reaches, or of an app agent its app tick allows.
+// reaches.
 func keySeesRun(owner string, token *AccountToken, subject string) bool {
 	id, isAgent := strings.CutPrefix(subject, "agent:")
 	if !isAgent || id == "" {
 		return false
-	}
-	if AppFeatureKeyForAgent(id) != "" {
-		ok, _ := KeyAllowsAppAgent(RootDB, owner, token, id)
-		return ok
 	}
 	return token.AllowsTarget(subject)
 }
@@ -809,18 +809,10 @@ func (T *MCPServer) askAgent(ctx context.Context, owner string, token *AccountTo
 	}
 	id, ok := ResolveExternalAgentFn(T.DB, owner, agent, token.AgentGrant())
 	if !ok {
-		return "", nil, fmt.Errorf("agent %q is not reachable through this key: tick it under Can reach in the key's Access (Account page, API keys), or ask one it lists (list_agents); for an app's agents (Servitor, Guides, ...), an admin enables the app under Feature Access", agent)
+		return "", nil, fmt.Errorf("agent %q is not reachable through this key: tick it under Can reach in the key's Access (Account page, API keys), or ask one it lists (list_agents). An app is not asked here: those that can be asked have their own address, /mcp/<app>/, listed under Apps on the key", agent)
 	}
 	agent = id
-	// Per-APP feature gate: dispatching an app-owned agent (Servitor, Guides, ...)
-	// needs the app enabled for this user (admin) AND on this key (user scope).
-	// No-op for ordinary agents; nil token (session/bridge-key auth) skips the
-	// key tier, same as the endpoint-level mcp gate.
-	if ok, msg := KeyAllowsAppAgent(RootDB, owner, token, agent); !ok {
-		return "", nil, fmt.Errorf("%s", msg)
-	}
 	// A scoped key reaches the agents it lists, here as over the Model API.
-	// App agents are granted by their app's tick, checked just above.
 	if err := keyMayAsk(token, agent); err != nil {
 		return "", nil, err
 	}
