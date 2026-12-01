@@ -40,10 +40,13 @@ const (
 
 // Request is one sign-in waiting on its person's answer.
 type Request struct {
-	ID          string
-	User        string
-	ClientID    string
-	ClientName  string // the client's own claim
+	ID         string
+	User       string
+	ClientID   string
+	ClientName string // the client's own claim
+	// DescribedAt is the host that published the client's description, for
+	// a client named by a metadata document: unlike its name, a fact.
+	DescribedAt string
 	RedirectURI string
 	Challenge   string // PKCE S256
 	State       string
@@ -103,9 +106,9 @@ func Authorize(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q := r.URL.Query()
-	c, ok := loadClient(q.Get("client_id"))
-	if !ok {
-		stopPage(w, http.StatusBadRequest, "This sign-in names a client gohort does not know. It may have registered too long ago: remove the server from your client and add it again.")
+	c, err := clientFor(r, q.Get("client_id"))
+	if err != nil {
+		stopPage(w, http.StatusBadRequest, "gohort stopped this sign-in: "+err.Error()+".")
 		return
 	}
 	redirect, ok := matchRedirect(c.RedirectURIs, q.Get("redirect_uri"))
@@ -146,7 +149,7 @@ func Authorize(w http.ResponseWriter, r *http.Request) {
 		back("access_denied", "an administrator has not enabled MCP for this account")
 		return
 	}
-	req := Request{ID: randHex(16), User: user, ClientID: c.ID, ClientName: c.Name, RedirectURI: redirect,
+	req := Request{ID: randHex(16), User: user, ClientID: c.ID, ClientName: c.Name, DescribedAt: describedAt(c.ID), RedirectURI: redirect,
 		Challenge: challenge, State: state, Resource: resource, AppSlug: slug, Expires: time.Now().Add(pendingTTL)}
 	if !hold(req) {
 		stopPage(w, http.StatusServiceUnavailable, "Too many sign-ins are waiting right now. Try again in a few minutes.")
@@ -345,4 +348,16 @@ func sweepCodes(now time.Time) int {
 		}
 	}
 	return n
+}
+
+// describedAt is the host of a metadata-document client_id, "" for a
+// registered client.
+func describedAt(id string) string {
+	if !isMetadataID(id) {
+		return ""
+	}
+	if u, err := url.Parse(id); err == nil {
+		return u.Host
+	}
+	return ""
 }

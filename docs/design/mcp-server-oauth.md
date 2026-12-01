@@ -1,9 +1,9 @@
 # MCP clients sign in with OAuth
 
-Status: proposed (2026-12-01), open questions decided with the owner the
-same day (see Decisions). Nothing built. Needs the owner's agreement to
-build: it adds public paths to the frozen outward surface and new stored
-records.
+Status: built on branch `mcp-oauth` (2026-12-01), steps 1 to 6 below; not
+merged. Open questions decided with the owner the same day (see
+Decisions). It adds public paths to the frozen outward surface and new
+stored records, agreed with the owner.
 
 ## Why
 

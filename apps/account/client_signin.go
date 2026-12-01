@@ -23,11 +23,14 @@ import (
 
 // clientSigninInfo is what the consent page shows, handed to its script.
 type clientSigninInfo struct {
-	Req        string `json:"req"`
-	Client     string `json:"client"`
-	Host       string `json:"host"`
-	ThisDevice bool   `json:"this_device"`
-	MCPOpen    bool   `json:"mcp_open"`
+	Req    string `json:"req"`
+	Client string `json:"client"`
+	Host   string `json:"host"`
+	// DescribedAt is the host that published a metadata-document client's
+	// description; "" for a client that registered.
+	DescribedAt string `json:"described_at,omitempty"`
+	ThisDevice  bool   `json:"this_device"`
+	MCPOpen     bool   `json:"mcp_open"`
 	// App is the one app a sign-in at an app's address reaches; AppMissing
 	// when that app is not offered to this person.
 	App        *ExternalTarget `json:"app,omitempty"`
@@ -45,7 +48,7 @@ func (T *Account) serveClientSignin(w http.ResponseWriter, r *http.Request) {
 		clientSigninPage(w, r, ui.Card{HTML: `<p>This sign-in has ended or expired, or was started by someone else. Start it again from your MCP client.</p>`})
 		return
 	}
-	info := clientSigninInfo{Req: q.ID, Client: q.ClientName, Host: q.RedirectHost(), ThisDevice: q.ToThisComputer(),
+	info := clientSigninInfo{Req: q.ID, Client: q.ClientName, Host: q.RedirectHost(), DescribedAt: q.DescribedAt, ThisDevice: q.ToThisComputer(),
 		MCPOpen: slices.Contains(keyKinds(user), KeyKindMCP)}
 	if q.AppSlug != "" {
 		if t, ok := appTargetFor(user, q.AppSlug); ok {
@@ -181,6 +184,9 @@ const clientSigninJS = `
   var dest = el('div',{class:'cs-note'},['That name is how the client describes itself; gohort cannot check it. What you can rely on is where the access goes: ',
     el('span',{class:'cs-dest',text: info.host}), info.this_device ? ', a program on this computer.' : '.']);
   root.appendChild(dest);
+  if(info.described_at){
+    root.appendChild(el('div',{class:'cs-note'},['It describes itself in a document published at ', el('span',{class:'cs-dest',text: info.described_at}), ', which gohort read.']));
+  }
 
   var editor = null, lifeSel = null, summary = null;
   var msg = el('div',{class:'cs-msg'});

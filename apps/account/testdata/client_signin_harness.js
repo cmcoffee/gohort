@@ -98,5 +98,16 @@ run(base, CAT, function (p) {
     });
   });
 }).then(function () {
+  return run(Object.assign({}, base, { described_at: 'client.example' }), CAT, function (p) {
+    var text = p.nodes.map(function (n) { return n.tag === '#text' ? n.textContent : ''; }).join('');
+    expect('a document client says where it is published', text.indexOf('published at client.example') >= 0 || p.nodes.some(function (n) {
+      return n.attrs.class === 'cs-dest' && n.textContent === 'client.example' && n.parentNode && n.parentNode.textContent.indexOf('published at') >= 0;
+    }), 'not shown');
+  });
+}).then(function () {
+  return run(base, CAT, function (p) {
+    expect('a registered client says nothing of a document', !p.nodes.some(function (n) { return n.tag === '#text' && n.textContent.indexOf('published at') >= 0; }), 'shown');
+  });
+}).then(function () {
   if (failures) process.exitCode = 1;
 }).catch(function (e) { console.log('FAIL harness: ' + (e && e.stack || e)); process.exitCode = 1; });
