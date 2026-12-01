@@ -1036,3 +1036,71 @@ func TestTheSignInPageLeavesAPanel(t *testing.T) {
 		}
 	}
 }
+
+// A sign-in started elsewhere returns there: /login?next= holds a path on this
+// site through the sign-in, once, and nothing that leaves the site.
+func TestASignInReturnsToWhereItWasSent(t *testing.T) {
+	for raw, want := range map[string]string{
+		"/oauth/authorize?client_id=x&state=y": "/oauth/authorize?client_id=x&state=y",
+		"/":                                    "/",
+		"//evil.example/x":                     "",
+		"/\\evil.example":                      "",
+		"https://evil.example/":                "",
+		"javascript:alert(1)":                  "",
+		"relative/path":                        "",
+		"/a\r\nSet-Cookie: x=1":                "",
+		"":                                     "",
+	} {
+		if got := loginNextPath(raw); got != want {
+			t.Errorf("loginNextPath(%q) = %q, want %q", raw, got, want)
+		}
+	}
+	db := loginFixture(t)
+	login := LoginHandler(db)
+	next := "/oauth/authorize?client_id=x&state=y"
+	w := httptest.NewRecorder()
+	login(w, httptest.NewRequest(http.MethodGet, "http://gohort.test/login?next="+url.QueryEscape(next), nil))
+	var held *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == loginNextCookie && c.Value != "" {
+			held = c
+		}
+	}
+	if held == nil || !held.HttpOnly {
+		t.Fatalf("the return was not held: %v", w.Result().Cookies())
+	}
+	r := loginPost("198.51.100.40:4000", "", "")
+	r.AddCookie(held)
+	w = httptest.NewRecorder()
+	login(w, r)
+	if w.Code != http.StatusFound || w.Header().Get("Location") != next {
+		t.Errorf("signed in with a held return: %d %q", w.Code, w.Header().Get("Location"))
+	}
+	cleared := false
+	for _, c := range w.Result().Cookies() {
+		cleared = cleared || (c.Name == loginNextCookie && c.MaxAge < 0)
+	}
+	if !cleared {
+		t.Error("the return is held for the next sign-in too")
+	}
+	w = httptest.NewRecorder()
+	login(w, loginPost("198.51.100.41:4000", "", ""))
+	if w.Header().Get("Location") != "/" {
+		t.Errorf("a plain sign-in went to %q", w.Header().Get("Location"))
+	}
+	w = httptest.NewRecorder()
+	login(w, httptest.NewRequest(http.MethodGet, "http://gohort.test/login?next="+url.QueryEscape("//evil.example/"), nil))
+	for _, c := range w.Result().Cookies() {
+		if c.Name == loginNextCookie {
+			t.Error("a return off the site was held")
+		}
+	}
+	// Already signed in: straight there.
+	r = httptest.NewRequest(http.MethodGet, "http://gohort.test/login?next="+url.QueryEscape(next), nil)
+	r.AddCookie(&http.Cookie{Name: auth_cookie_name, Value: AuthCreateSession(db, "user-a")})
+	w = httptest.NewRecorder()
+	login(w, r)
+	if w.Header().Get("Location") != next {
+		t.Errorf("signed in already: went to %q", w.Header().Get("Location"))
+	}
+}

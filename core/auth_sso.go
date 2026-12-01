@@ -264,7 +264,7 @@ func ssoFinishSignIn(w http.ResponseWriter, r *http.Request, db Database, s oidc
 	setSessionCookie(w, r, AuthCreateSession(db, username))
 	Log("[auth] user %q signed in with Microsoft (%s) from %s", username, id.Shown(), ClientIP(r))
 	RecordActivity(r, activity.SignIn, username, "signed in with Microsoft ("+id.Shown()+")")
-	http.Redirect(w, r, "/", http.StatusFound)
+	http.Redirect(w, r, takeLoginNext(w, r), http.StatusFound)
 }
 
 // ssoNewAccount makes an account for an identity no account is linked to,

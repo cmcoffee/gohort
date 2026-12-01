@@ -764,3 +764,24 @@ func TestAKeysOwnerIsWarnedBeforeItStopsAndToldWhenItHas(t *testing.T) {
 		t.Errorf("the owner was not told the key stopped: %v", got)
 	}
 }
+
+// A key names its record without its secret only while it still holds the
+// secret: just minted. Read back from the store, it has none to give.
+func TestOnlyAJustMintedKeyHasAStoreRef(t *testing.T) {
+	prev := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prev })
+	k := MintAccountToken("u", "client")
+	ref := k.StoreRef()
+	var rec AccountToken
+	if ref == "" || !RootDB.Get(accountTokenTable, ref, &rec) || rec.ID != k.ID {
+		t.Fatalf("a just-minted key's ref %q does not find it: %+v", ref, rec)
+	}
+	back, _, ok := loadAccountToken(k.Token)
+	if !ok || back.StoreRef() != "" {
+		t.Errorf("a key read back from the store gave a ref: %q", back.StoreRef())
+	}
+	if (AccountToken{}).StoreRef() != "" || (AccountToken{Token: "not-a-key"}).StoreRef() != "" {
+		t.Error("something that is not a key gave a ref")
+	}
+}

@@ -15,7 +15,7 @@ import (
 
 func TestEveryAccountCallIsARegisteredRoute(t *testing.T) {
 	var src strings.Builder
-	for _, f := range []string{"account.go", "artifacts.go"} {
+	for _, f := range []string{"account.go", "artifacts.go", "client_signin.go"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatalf("reading %s: %v", f, err)

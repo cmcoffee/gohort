@@ -1961,6 +1961,52 @@ func writeForbidden(w http.ResponseWriter, r *http.Request, app_path string) {
 	fmt.Fprint(w, authPageHTML("Access denied", body))
 }
 
+// loginNextCookie carries where a sign-in returns to: a page that sent a
+// signed-out person to /login?next=<path>, such as an OAuth client's sign-in
+// (core/oauthsrv), which would otherwise be lost to the dashboard.
+const loginNextCookie = "gohort_login_next"
+
+// loginNextPath is raw when it is a path on this site, "" otherwise: never
+// another host, however spelled ("//host", "/\host", "https:..."), so the
+// return cannot be bent into a redirect off the site.
+func loginNextPath(raw string) string {
+	raw = strings.TrimSpace(raw)
+	if len(raw) > 2048 || !strings.HasPrefix(raw, "/") || strings.HasPrefix(raw, "//") || strings.ContainsAny(raw, "\\\r\n") {
+		return ""
+	}
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "" || u.Host != "" || u.User != nil {
+		return ""
+	}
+	return raw
+}
+
+// holdLoginNext keeps a GET /login's ?next for the sign-in that follows.
+func holdLoginNext(w http.ResponseWriter, r *http.Request) {
+	next := loginNextPath(r.URL.Query().Get("next"))
+	if next == "" {
+		return
+	}
+	http.SetCookie(w, &http.Cookie{Name: loginNextCookie, Value: url.QueryEscape(next), Path: "/",
+		MaxAge: 600, HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil})
+}
+
+// takeLoginNext is where a completed sign-in goes: the held ?next, once, or
+// the dashboard.
+func takeLoginNext(w http.ResponseWriter, r *http.Request) string {
+	c, err := r.Cookie(loginNextCookie)
+	if err != nil {
+		return "/"
+	}
+	http.SetCookie(w, &http.Cookie{Name: loginNextCookie, Value: "", Path: "/", MaxAge: -1,
+		HttpOnly: true, SameSite: http.SameSiteLaxMode, Secure: r.TLS != nil})
+	raw, _ := url.QueryUnescape(c.Value)
+	if next := loginNextPath(raw); next != "" {
+		return next
+	}
+	return "/"
+}
+
 func redirectToLogin(w http.ResponseWriter, r *http.Request) {
 	// For API calls return 401 instead of redirect.
 	if strings.HasPrefix(r.URL.Path, "/api/") ||
@@ -1983,13 +2029,19 @@ func LoginHandler(db Database) http.HandlerFunc {
 				http.Redirect(w, r, "/", http.StatusFound)
 				return
 			}
-			// If already authenticated, redirect to dashboard.
+			// If already authenticated, go where the sign-in was for, else
+			// the dashboard.
 			if cookie, err := r.Cookie(auth_cookie_name); err == nil {
 				if _, ok := AuthValidateSession(db, cookie.Value); ok {
-					http.Redirect(w, r, "/", http.StatusFound)
+					to := "/"
+					if next := loginNextPath(r.URL.Query().Get("next")); next != "" {
+						to = next
+					}
+					http.Redirect(w, r, to, http.StatusFound)
 					return
 				}
 			}
+			holdLoginNext(w, r)
 			serveLoginPage(w, "")
 
 		case http.MethodPost:
@@ -2052,7 +2104,7 @@ func LoginHandler(db Database) http.HandlerFunc {
 			setSessionCookie(w, r, AuthCreateSession(db, username))
 			Log("[auth] user %q logged in from %s", username, ClientIP(r))
 			RecordActivity(r, activity.SignIn, username, "signed in")
-			http.Redirect(w, r, "/", http.StatusFound)
+			http.Redirect(w, r, takeLoginNext(w, r), http.StatusFound)
 
 		default:
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)

@@ -58,9 +58,10 @@ type client struct {
 
 func init() {
 	RegisterPublicPath(Prefix)
-	RegisterRootRoute(Prefix+"register", handleRegister)
+	RegisterRootRoute(Prefix+"register", Register)
 	RegisterReconciler("oauth_client_sweep", func(context.Context) error {
 		sweepClients(time.Now())
+		sweepCodes(time.Now())
 		return nil
 	})
 }
@@ -73,10 +74,10 @@ type registerRequest struct {
 	ResponseTypes []string `json:"response_types"`
 }
 
-// handleRegister registers a client. The answer says what was registered,
-// which may be less than was asked: a client asking for a secret is
-// registered as public, since gohort issues none.
-func handleRegister(w http.ResponseWriter, r *http.Request) {
+// Register serves POST /oauth/register: it registers a client. The answer
+// says what was registered, which may be less than was asked: a client
+// asking for a secret is registered as public, since gohort issues none.
+func Register(w http.ResponseWriter, r *http.Request) {
 	if corsPreflight(w, r, "POST, OPTIONS") {
 		return
 	}

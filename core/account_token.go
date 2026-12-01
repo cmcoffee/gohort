@@ -334,6 +334,18 @@ func rehashAccountTokens() int {
 	return n
 }
 
+// StoreRef is where a just-minted key is stored: an opaque reference that
+// finds its record without its secret, for something that must name the key
+// after the secret is gone (an OAuth sign-in's code and tokens,
+// core/oauthsrv). Only a key still holding its whole secret has one, which is
+// a key from MintAccountToken*, never one read back from the store; "" else.
+func (t AccountToken) StoreRef() string {
+	if !strings.HasPrefix(t.Token, "ght_") || t.Token == maskAccountToken(t.Token) || strings.Contains(t.Token, "...") {
+		return ""
+	}
+	return accountTokenKey(t.Token)
+}
+
 // storeAccountToken writes a freshly minted key under its hash, with only the
 // masked hint in the record.
 func storeAccountToken(t AccountToken) {

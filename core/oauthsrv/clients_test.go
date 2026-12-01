@@ -16,7 +16,7 @@ func register(body string) *httptest.ResponseRecorder {
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest(http.MethodPost, Prefix+"register", strings.NewReader(body))
 	r.Header.Set("Content-Type", "application/json")
-	handleRegister(w, r)
+	Register(w, r)
 	return w
 }
 
@@ -79,7 +79,7 @@ func TestARegistrationIsHeldToItsRules(t *testing.T) {
 		t.Errorf("refused registrations were stored: %d clients", n)
 	}
 	w := httptest.NewRecorder()
-	handleRegister(w, httptest.NewRequest(http.MethodGet, Prefix+"register", nil))
+	Register(w, httptest.NewRequest(http.MethodGet, Prefix+"register", nil))
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("GET: %d", w.Code)
 	}

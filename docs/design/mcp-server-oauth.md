@@ -135,11 +135,17 @@ New tables, no change to what exists, so no migration:
 - **access / refresh tokens**: keyed by a hash of the secret, as account
   keys and peer tokens are, each holding the key id and its expiry.
 
-Two optional fields on `AccountToken`: the client it was made for (the
-registration id or metadata URL), so the Account page can say "signed in
-from <client>" and a revoke can drop that client's tokens, and the
-resource it was consented for. A key without them is a pasted key, as
-every existing one is.
+No new fields on `AccountToken`, found when building: the key is named
+after its client ("Desk Assistant (signed in 2026-12-01)"), which is what
+the Account page shows, and its codes and tokens reach it through
+`AccountToken.StoreRef` (a method, so core's export count is unchanged).
+Revoking the key needs no step of its own: a token that stands for a key
+no longer stored resolves to nothing.
+
+A person not signed in is sent to `/login?next=<the authorize request>`
+and back after signing in, by password or Microsoft. Login had no return
+before; `next` is held in a short-lived cookie and must be a path on this
+site.
 
 ## Gates
 
