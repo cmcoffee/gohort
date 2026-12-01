@@ -113,6 +113,12 @@ func (T *OrchestrateApp) judgeWithPrompt(ctx context.Context, sysPrompt, message
 	if T == nil || T.LLM == nil {
 		return objectiveVerdict{}, false
 	}
+	// standIn marks a reply the check-test fingerprint's stand-in wrote
+	// (StandInModel): an empty object by design, so its "no verdict" is not
+	// news. The calls are made just the same, since the fingerprint is of
+	// every call the check makes, and only the lines saying so are left out:
+	// startup logged both of them for each of the six cases.
+	standIn := false
 	ask := func(jsonMode bool) (string, error) {
 		opts := []ChatOption{WithSystemPrompt(sysPrompt), WithRouteKey(objectiveJudgeRoute), WithThink(false)}
 		if jsonMode {
@@ -122,7 +128,13 @@ func (T *OrchestrateApp) judgeWithPrompt(ctx context.Context, sysPrompt, message
 		if err != nil {
 			return "", err
 		}
+		standIn = resp.Model == StandInModel
 		return resp.Content, nil
+	}
+	say := func(format string, args ...any) {
+		if !standIn {
+			Debug(append([]any{format}, args...)...)
+		}
 	}
 	content, err := ask(true)
 	if err != nil {
@@ -136,7 +148,7 @@ func (T *OrchestrateApp) judgeWithPrompt(ctx context.Context, sysPrompt, message
 		// object it would rather answer in words, and the object comes back
 		// empty. Asked once more without JSON mode, the word is read from the
 		// answer however it is written.
-		Debug("[objective] no verdict in %q: asking again without JSON mode", truncateObs(content, 120))
+		say("[objective] no verdict in %q: asking again without JSON mode", truncateObs(content, 120))
 		if again, aerr := ask(false); aerr != nil {
 			Debug("[objective] LLM error on the retry: %v, no opinion", aerr)
 		} else {
@@ -151,7 +163,7 @@ func (T *OrchestrateApp) judgeWithPrompt(ctx context.Context, sysPrompt, message
 		}
 	}
 	if !parsed {
-		Debug("[objective] unparseable verdict %q: no opinion", truncateObs(content, 120))
+		say("[objective] unparseable verdict %q: no opinion", truncateObs(content, 120))
 		return objectiveVerdict{}, false
 	}
 	met := false
@@ -163,7 +175,7 @@ func (T *OrchestrateApp) judgeWithPrompt(ctx context.Context, sysPrompt, message
 	default:
 		// Neither word. Retiring a task on a verdict nobody can read is worse
 		// than one more attempt.
-		Debug("[objective] unusable verdict %q in %q: no opinion", truncateObs(verdict, 60), truncateObs(content, 160))
+		say("[objective] unusable verdict %q in %q: no opinion", truncateObs(verdict, 60), truncateObs(content, 160))
 		return objectiveVerdict{}, false
 	}
 	reason = strings.TrimSpace(reason)
