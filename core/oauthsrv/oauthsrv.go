@@ -112,7 +112,7 @@ func Challenge(w http.ResponseWriter, resourcePath, msg string) {
 // handleASMetadata serves the authorization server's metadata, or 404 while
 // the feature is off, so a deployment that has not chosen it looks as it did.
 func handleASMetadata(w http.ResponseWriter, r *http.Request) {
-	if preflight(w, r) {
+	if corsPreflight(w, r, "GET, OPTIONS") {
 		return
 	}
 	if !Enabled() || r.URL.Path != asMetadataPath {
@@ -136,7 +136,7 @@ func handleASMetadata(w http.ResponseWriter, r *http.Request) {
 // handleResourceMetadata serves the metadata of one MCP address: the whole
 // server ("mcp") or one app ("mcp/app/<slug>").
 func handleResourceMetadata(w http.ResponseWriter, r *http.Request) {
-	if preflight(w, r) {
+	if corsPreflight(w, r, "GET, OPTIONS") {
 		return
 	}
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, prmPrefix), "/")
@@ -166,16 +166,17 @@ func resourceName(path string) (string, bool) {
 	return "gohort app " + slug, true
 }
 
-// preflight answers CORS for the metadata a browser-based client reads
-// directly: anyone may read it, and it carries no cookie and no secret.
-// Reports whether the request was a preflight and is answered.
-func preflight(w http.ResponseWriter, r *http.Request) bool {
+// corsPreflight answers CORS for what a browser-based client calls directly:
+// the metadata, registration and the token exchange. Anyone may call them,
+// and none reads a cookie or hands back a secret of gohort's. Reports whether
+// the request was a preflight and is answered.
+func corsPreflight(w http.ResponseWriter, r *http.Request, methods string) bool {
 	h := w.Header()
 	h.Set("Access-Control-Allow-Origin", "*")
 	if r.Method != http.MethodOptions {
 		return false
 	}
-	h.Set("Access-Control-Allow-Methods", "GET, OPTIONS")
+	h.Set("Access-Control-Allow-Methods", methods)
 	h.Set("Access-Control-Allow-Headers", "Authorization, Content-Type, MCP-Protocol-Version")
 	h.Set("Access-Control-Max-Age", "600")
 	w.WriteHeader(http.StatusNoContent)

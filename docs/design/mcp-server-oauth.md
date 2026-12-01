@@ -120,7 +120,7 @@ it lost is not taken for a thief.
 | `/oauth/authorize` | the person's browser | sign-in, consent, code |
 | `/oauth/token` | client | code and refresh exchange |
 
-The `.well-known` documents and `/oauth/token` answer CORS for any origin,
+The `.well-known` documents, `/oauth/register` and `/oauth/token` answer CORS for any origin,
 since a browser-based client (an inspector page) calls them directly. They
 carry no cookie and no secret of gohort's.
 

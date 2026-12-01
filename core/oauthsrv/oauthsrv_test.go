@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/snugforge/kvlite"
@@ -15,10 +16,12 @@ import (
 func site(t *testing.T, on bool, external string) {
 	t.Helper()
 	db := &DBase{Store: kvlite.MemStore()}
-	prev := AuthDB
+	prev, prevRoot, prevLimit := AuthDB, RootDB, registrations
 	AuthDB = func() Database { return db }
+	RootDB = db
+	registrations = NewRateLimiter(20, time.Hour)
 	SetTunablesDB(db)
-	t.Cleanup(func() { AuthDB = prev; SetTunablesDB(nil) })
+	t.Cleanup(func() { AuthDB, RootDB, registrations = prev, prevRoot, prevLimit; SetTunablesDB(nil) })
 	if on {
 		db.Set(WebTable, SwitchKey, 1.0)
 	}
