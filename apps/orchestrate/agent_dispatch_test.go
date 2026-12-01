@@ -1166,3 +1166,28 @@ func TestAChannelMessagesMarkersReadAsQuotedOnReplay(t *testing.T) {
 		t.Errorf("an owner's message was changed: %q", got)
 	}
 }
+
+// A sender the transport could not name (an app's post, a bot, a connector
+// that sends no sender field) is a non-owner for tool gating, and now for the
+// third-party claim doctrine and the live-claim check too, which keyed on a
+// handle being there. The owner's own message, on any service, is not.
+func TestASenderWithNoHandleIsStillSomeoneElse(t *testing.T) {
+	cases := []struct {
+		name         string
+		kind, handle string
+		ownerVerdict bool
+		want         bool
+	}{
+		{"channel, unnamed, not the owner", "channel", "", false, true},
+		{"channel, named, not the owner", "channel", "+15550100", false, true},
+		{"channel, the owner", "channel", "", true, false},
+		{"not a channel, no handle", "message", "", false, false},
+		{"not a channel, someone's handle", "message", "+15550100", false, true},
+	}
+	for _, c := range cases {
+		cr := &continuingRun{run: AgentSyncRun{Kind: c.kind}, subTurn: &chatTurn{requesterHandle: c.handle, requesterOwnerHandle: c.ownerVerdict}}
+		if got := cr.fromNonOwner(); got != c.want {
+			t.Errorf("%s: fromNonOwner = %v, want %v", c.name, got, c.want)
+		}
+	}
+}

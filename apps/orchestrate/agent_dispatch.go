@@ -2129,6 +2129,20 @@ func (cr *continuingRun) buildTurn() {
 	}
 }
 
+// fromNonOwner reports whether this run answers someone other than the owner:
+// a channel message the bridge did not take for the owner's, or a message from
+// a handle that is not the owner's. Keyed on the classification, not on there
+// being a handle: a sender a transport could not name (an app's post, a bot, a
+// connector that sends no sender) is a non-owner for every tool gate, and was
+// left without the third-party doctrine and the live-claim check for having no
+// handle to show.
+func (cr *continuingRun) fromNonOwner() bool {
+	if cr.subTurn.requesterOwnerHandle {
+		return false
+	}
+	return strings.TrimSpace(cr.subTurn.requesterHandle) != "" || cr.run.Kind == "channel"
+}
+
 func (cr *continuingRun) buildPrompt() {
 	run := cr.run
 	if !cr.isPhantomDispatch {
@@ -2139,7 +2153,7 @@ func (cr *continuingRun) buildPrompt() {
 	// It names nobody, so the text is byte-identical turn after turn and caches
 	// for the life of the thread; the volatile half — which of them is writing
 	// now — is one line on the message itself.
-	if !cr.subTurn.requesterOwnerHandle && strings.TrimSpace(cr.subTurn.requesterHandle) != "" {
+	if cr.fromNonOwner() {
 		cr.sysPrompt = ThirdPartyClaimDoctrine() + cr.sysPrompt
 	}
 	if s := strings.TrimSpace(run.SystemPromptOverride); s != "" {
@@ -2513,7 +2527,7 @@ func (cr *continuingRun) wireJudges() {
 	cr.loopCfg.TurnGroundingJudge = T.turnGroundingJudge(cr.ctx)
 	cr.loopCfg.TurnSourceJudge = T.turnSourceJudge(cr.ctx, cr.target)
 	cr.loopCfg.UncheckedClaims = UncheckedFactNotes(cr.subFacts)
-	if !cr.subTurn.requesterOwnerHandle && strings.TrimSpace(cr.subTurn.requesterHandle) != "" {
+	if cr.fromNonOwner() {
 		cr.loopCfg.LiveClaimSpeaker = chFirst(strings.TrimSpace(cr.subTurn.requesterName), "the sender")
 		// Someone the owner listed by account or handle skips the HOLD and
 		// nothing else. Trust and verification are different things: a partner
