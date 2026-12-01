@@ -9,17 +9,25 @@ package servitor
 //
 //   - With a sudo password, the command runs after "sudo -S -v" has read it
 //     on standard input, so the command's own sudo runs on that cached
-//     authorization. The command reads nothing from standard input itself
-//     (</dev/null), so a sudo that never asked cannot hand the password on.
+//     authorization. The shell is cut off from standard input before the
+//     command runs (exec </dev/null), so a sudo that never asked (no
+//     password needed, or one cached) cannot leave the password for the
+//     command to read. It was a redirect on a { } group around the command,
+//     which a command that closed the group itself stepped out of.
 //   - With only root's password, the command (its sudo words taken off) runs
 //     as "su root -c '...'" on a terminal, and servitor types the password at
-//     su's prompt.
+//     su's prompt, and only there: the shell su starts prints a marker before
+//     the command (suScript), so what comes before it can only be su's. A
+//     command that printed "password" itself, where su asked nothing (already
+//     root), was typed root's password.
 //
 // Either password is masked in the output before anything keeps it or reads
 // it, a command that echoes its input included.
 
 import (
 	"bytes"
+	"crypto/rand"
+	"encoding/hex"
 	"io"
 	"regexp"
 	"strings"
@@ -52,7 +60,7 @@ func (el elevation) prepare(cmd string) (run, stdin, su string) {
 	}
 	switch {
 	case el.sudo != "":
-		return "sudo -S -p '' -v 2>/dev/null; { " + cmd + "\n} </dev/null", el.sudo + "\n", ""
+		return "sudo -S -p '' -v 2>/dev/null; exec </dev/null\n" + cmd, el.sudo + "\n", ""
 	case el.root != "":
 		return sudoWord.ReplaceAllString(cmd, "$1"), "", el.root
 	}
@@ -93,7 +101,7 @@ const suPromptWait = 15 * time.Second
 
 // runAsRootViaSu runs cmd as root through su on session, on a terminal with
 // its echo off, typing pw at su's prompt; it returns what the command wrote,
-// the prompt left out. With no prompt (already root, or no su), the password
+// su's prompt left out. With no prompt (already root, or no su), the password
 // is never typed.
 func runAsRootViaSu(session *ssh.Session, cmd, pw string) ([]byte, error) {
 	modes := ssh.TerminalModes{ssh.ECHO: 0, ssh.TTY_OP_ISPEED: 14400, ssh.TTY_OP_OSPEED: 14400}
@@ -106,27 +114,55 @@ func runAsRootViaSu(session *ssh.Session, cmd, pw string) ([]byte, error) {
 	}
 	var out lockedBuffer
 	session.Stdout, session.Stderr = &out, &out
-	if err := session.Start("su root -c " + shellQuote(cmd)); err != nil {
+	marker := suReadyMarker()
+	if err := session.Start("su root -c " + shellQuote(suScript(marker, cmd))); err != nil {
 		return nil, err
 	}
+	return suConverse(in, &out, session.Wait, pw, marker, suPromptWait)
+}
+
+// suReadyMarker is a line no command can know ahead of its run.
+func suReadyMarker() string {
+	b := make([]byte, 8)
+	rand.Read(b)
+	return "[servitor-su-ready-" + hex.EncodeToString(b) + "]"
+}
+
+// suScript is cmd as the shell su starts runs it: marker printed first, so
+// anything written before it is su's own, never the command's.
+func suScript(marker, cmd string) string {
+	return "printf '%s\\n' " + shellQuote(marker) + "\n" + cmd
+}
+
+// suConverse is the conversation with su once it has started: it types pw
+// when su asks for a password before the marker comes, and never once the
+// marker has come (su let the command through without asking), nor when
+// neither comes within wait. Returns what the command wrote, su's part and
+// the marker left out.
+func suConverse(in io.WriteCloser, out *lockedBuffer, wait func() error, pw, marker string, within time.Duration) ([]byte, error) {
 	ended := make(chan error, 1)
-	go func() { ended <- session.Wait() }()
+	go func() { ended <- wait() }()
+	var err error
 	asked, finished := false, false
 	tick := time.NewTicker(50 * time.Millisecond)
 	defer tick.Stop()
-	deadline := time.After(suPromptWait)
-wait:
+	deadline := time.After(within)
+watch:
 	for {
 		select {
 		case err = <-ended:
 			finished = true
-			break wait
+			break watch
 		case <-deadline:
-			break wait
+			break watch
 		case <-tick.C:
-			if strings.Contains(strings.ToLower(out.String()), "password") {
+			seen := out.String()
+			if strings.Contains(seen, marker) {
+				break watch
+			}
+			if strings.Contains(strings.ToLower(seen), "password") {
 				asked = true
-				break wait
+				break watch
 			}
 		}
 	}
@@ -138,8 +174,12 @@ wait:
 		err = <-ended
 	}
 	text := strings.ReplaceAll(out.String(), "\r\n", "\n")
-	if asked {
-		// What su wrote up to and including its prompt is not the command's.
+	if i := strings.Index(text, marker); i >= 0 {
+		// Up to and including the marker line is su's and the marker's.
+		text = strings.TrimPrefix(text[i+len(marker):], "\n")
+	} else if asked {
+		// su refused (a wrong password): what it wrote up to and including
+		// its prompt is not the command's.
 		if i := strings.Index(strings.ToLower(text), "password"); i >= 0 {
 			if j := strings.IndexByte(text[i:], '\n'); j >= 0 {
 				text = text[i+j+1:]

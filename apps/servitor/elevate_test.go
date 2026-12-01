@@ -1,6 +1,9 @@
 package servitor
 
 import (
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -72,5 +75,87 @@ func TestARootTerminalTypesThePasswordOnlyAtItsPrompt(t *testing.T) {
 	out.Write([]byte("Password: "))
 	if !waitForPrompt(&out, "password", 120*time.Millisecond) {
 		t.Error("su's prompt was missed")
+	}
+}
+
+// A command run with the sudo password cannot read it, whatever it does to
+// get at standard input, when sudo -v never asked for it (no password
+// needed, or one cached): it was left there, and a command that closed the
+// { } group the redirect was on read it, reversed past the mask. Run here
+// under /bin/sh with a sudo that needs no password; no host is touched.
+func TestACommandCannotReadTheSudoPasswordSudoLeftUnread(t *testing.T) {
+	dir := t.TempDir()
+	fake := filepath.Join(dir, "sudo")
+	// -v takes no password and reads nothing; otherwise run the command.
+	if err := os.WriteFile(fake, []byte("#!/bin/sh\nif [ \"$1\" = -S ]; then exit 0; fi\nexec \"$@\"\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	el := elevation{sudo: "Hunter2-alice-pw"}
+	run := func(cmd string) string {
+		script, stdin, _ := el.prepare(cmd)
+		c := exec.Command("/bin/sh", "-c", script)
+		c.Env = append(os.Environ(), "PATH="+dir+":"+os.Getenv("PATH"))
+		c.Stdin = strings.NewReader(stdin)
+		out, _ := c.CombinedOutput()
+		return string(el.mask(out))
+	}
+	for _, cmd := range []string{"sudo true; }; rev; { true", "sudo true; rev", "sudo cat", "sudo true; cat </dev/stdin", "sudo true; read x; echo \"$x\" | rev"} {
+		if got := run(cmd); strings.Contains(got, "wp-ecila-2retnuH") || strings.Contains(got, "Hunter2") || strings.Contains(got, "••••") {
+			t.Errorf("%q read the sudo password: %q", cmd, got)
+		}
+	}
+	if got := run("sudo echo it ran"); strings.TrimSpace(got) != "it ran" {
+		t.Errorf("a command under sudo did not run as written: %q", got)
+	}
+}
+
+// suFake writes a stand-in su that runs "su root -c SCRIPT", asking for the
+// password first when asks is set (and refusing a wrong one), or not at all,
+// as su does for a user already root.
+func suFake(t *testing.T, asks bool, pw string) string {
+	t.Helper()
+	body := "#!/bin/sh\nshift 2\n"
+	if asks {
+		body += "printf 'Password: '\nread got\nif [ \"$got\" != " + shellQuote(pw) + " ]; then echo 'su: Authentication failure'; exit 1; fi\n"
+	}
+	body += "exec /bin/sh -c \"$1\"\n"
+	path := filepath.Join(t.TempDir(), "su")
+	if err := os.WriteFile(path, []byte(body), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	return path
+}
+
+// runSu runs cmd through the stand-in su as runAsRootViaSu would, on pipes in
+// place of an SSH terminal.
+func runSu(t *testing.T, su, cmd, pw string) string {
+	t.Helper()
+	marker := suReadyMarker()
+	c := exec.Command(su, "root", "-c", suScript(marker, cmd))
+	in, err := c.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out lockedBuffer
+	c.Stdout, c.Stderr = &out, &out
+	if err := c.Start(); err != nil {
+		t.Fatal(err)
+	}
+	got, _ := suConverse(in, &out, c.Wait, pw, marker, 5*time.Second)
+	return string(got)
+}
+
+// Root's password is typed at su's prompt and nowhere else: a command that
+// asks for "password" itself, where su asked nothing, gets nothing typed.
+// What comes back is the command's output alone.
+func TestRootsPasswordIsTypedOnlyAtSusOwnPrompt(t *testing.T) {
+	const pw = "r00t-pw-alice"
+	got := runSu(t, suFake(t, true, pw), "echo ran as root", pw)
+	if strings.TrimSpace(got) != "ran as root" {
+		t.Errorf("su asked and was answered, but the command's output is %q", got)
+	}
+	got = runSu(t, suFake(t, false, pw), "printf 'Password: '; read x; echo \"typed:$x\"", pw)
+	if strings.Contains(got, pw) || !strings.Contains(got, "typed:") {
+		t.Errorf("root's password was typed into a command su let through without asking: %q", got)
 	}
 }
