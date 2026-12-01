@@ -6817,8 +6817,11 @@
         else if (!d.agent && d.call) bits.push(d.call);
         // An agent between its rounds' reports: sent, nothing back yet.
         else if (d.agent) bits.push('Working');
+        // Where steps are shown, the call has its own step line with its
+        // seconds, the dispatch that sent an agent included: a second count
+        // beside the dots only repeated it.
         var secs = Math.floor(ms / 1000);
-        if (secs >= 3) bits.push(secs >= 60 ? Math.floor(secs / 60) + 'm ' + (secs % 60) + 's' : secs + 's');
+        if (secs >= 3 && !cfg.show_steps) bits.push(secs >= 60 ? Math.floor(secs / 60) + 'm ' + (secs % 60) + 's' : secs + 's');
         parts.push((d.agent ? '[' + d.agent + '] ' : '') + bits.join(' · '));
       });
       var more = parts.length - liveCallsShown;

@@ -183,6 +183,9 @@ check('the seconds advance between server ticks',
     dispatchLiveText() === '[Researcher] round 2 · Working');
   check('and shows from its first report, with no wait',
     now - dispatchLive.d.since < liveCallQuietMs);
+  now += 5000;
+  check('without steps, it says how long it has been working',
+    dispatchLiveText() === '[Researcher] round 2 · Working · 5s');
 
   // Where steps are shown, a call of the turn's own is on its own step line,
   // spinner and seconds; the line beside the dots keeps a dispatch's progress.
@@ -191,6 +194,8 @@ check('the seconds advance between server ticks',
   now += 5000;
   check('with steps, a call of the turn\'s own is not named beside the dots',
     dispatchLiveText().indexOf('web_search') < 0 && /^\[Researcher\] round 2 · Working/.test(dispatchLiveText()));
+  check('and the dispatch keeps no seconds of its own there: its step line has them',
+    dispatchLiveText() === '[Researcher] round 2 · Working');
   endDispatchLive('d');
   check('with steps and only its own calls running, the line is empty', dispatchLiveText() === '');
   cfg.show_steps = false;
