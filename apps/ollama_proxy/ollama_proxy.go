@@ -7,10 +7,9 @@
 // requests directly. When the active provider is llama.cpp the proxy
 // translates between Ollama's API format and OpenAI's /v1/chat/completions format.
 //
-// This is the Ollama protocol only. A client that speaks the OpenAI shape
-// uses the main server's /v1 endpoint (apps/openaiapi), which serves a raw
-// tier or a full agent over any provider; the two share one token feature,
-// "openai", because both lend the deployment's models.
+// This is the Ollama protocol only, and the one door to the raw worker model:
+// the main server's /v1 endpoint (apps/openaiapi) serves agents and
+// conversations, and served the raw tiers until they were dropped, unused.
 package ollama_proxy
 
 import (
@@ -337,7 +336,7 @@ func (p *ollamaProxy) allowPath(w http.ResponseWriter, r *http.Request) bool {
 		return true
 	}
 	if strings.HasPrefix(path, "/v1/") {
-		http.Error(w, "this is the Ollama-protocol proxy; OpenAI-shaped clients use the main server's /v1 endpoint with a personal access token", http.StatusNotFound)
+		http.Error(w, "this is the Ollama-protocol proxy; the main server's /v1 endpoint serves agents to OpenAI-shaped clients, not raw models", http.StatusNotFound)
 		return false
 	}
 	if ollamaManagePaths[path] || strings.HasPrefix(path, "/api/blobs/") {

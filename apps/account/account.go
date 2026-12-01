@@ -884,9 +884,9 @@ func (T *Account) kindScope(user, kind string, posted *TokenScope) (*TokenScope,
 			return strings.HasPrefix(t, "agent:") || strings.HasPrefix(t, customapps.AppToolsTarget)
 		case KeyKindOutside:
 			return strings.HasPrefix(t, "agent:")
-		case KeyKindModels:
-			return IsRawTier(t)
 		}
+		// A raw-models key reaches no target: it opens the model proxy, and
+		// a tier it lists from when /v1 served them is dropped on save.
 		return false
 	}
 	for _, t := range posted.Targets {
@@ -1235,7 +1235,7 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
   var KINDS = {
     agents:  {label:'Model API', tone:'var(--accent)', desc:'Your agents, app agents and channels, from any client that speaks the OpenAI API.'},
     mcp:     {label:'MCP', tone:'var(--accent-2, var(--accent))', desc:'Your agents and their tools, from an MCP client such as Claude Desktop.'},
-    models:  {label:'Raw models', tone:'var(--warning)', desc:'The worker and lead models with no agent in front, over the Model API or the model proxy. No persona, no guardrails: raw compute.'},
+    models:  {label:'Raw models', tone:'var(--warning)', desc:'The worker model with no agent in front, through the model proxy for clients that speak Ollama. No persona, no guardrails: raw compute.'},
     desktop: {label:'Desktop app', tone:'var(--accent-3, var(--accent))', desc:'The gohort desktop app signs in with it and lends the computer it runs on to your agents, as tools. It reaches no agent.'},
     outside: {label:'External contacts', tone:'var(--success)', desc:'A platform such as a chat widget, calling the Model API from its own server for people with no gohort account.'}
   };
@@ -1335,9 +1335,7 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
         });
       }
     } else if(kind === 'models'){
-      var tiers = byGroup['Tiers'] || [];
-      var tg = group('Models', tiers.length ? 'Over the Model API, only the ticked ones. The model proxy takes the key either way.' : 'No model tier is open to you.');
-      tiers.forEach(function(t){ addTarget(tg, t); });
+      wrap.appendChild(el('div',{class:'acct-tok-scope-note',text:'Nothing to choose. The key opens the model proxy, which serves the worker model to clients that speak Ollama.'}));
     } else if(kind === 'desktop'){
       wrap.appendChild(el('div',{class:'acct-tok-scope-note',text:'Nothing to choose. The desktop app now makes its own key when you sign in to it, so this one is only needed by an app that still uses it.'}));
     } else if(kind === 'outside'){
@@ -1412,7 +1410,7 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
     if(kind === 'desktop') return 'for the desktop app';
     var n = (t.scope.targets||[]).length;
     (t.scope.features||[]).forEach(function(f){ if(f.indexOf('app:') === 0) n++; });
-    if(kind === 'models') return n ? 'reaches ' + n + ' model' + (n>1?'s':'') : 'the model proxy only';
+    if(kind === 'models') return 'the model proxy';
     return 'reaches ' + (n ? n + ' thing' + (n>1?'s':'') : 'nothing yet');
   }
 

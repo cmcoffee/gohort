@@ -1,6 +1,6 @@
 // Package openaiapi serves an OpenAI-compatible /v1/chat/completions endpoint
 // so an external platform that only knows how to talk to "an OpenAI API" can
-// drive gohort — either a raw model or a full agent.
+// drive gohort's agents.
 //
 // The motivating case is a voice platform's custom-LLM setting (Vapi and
 // friends): you give it a base URL and a key, it POSTs the OpenAI chat shape
@@ -8,12 +8,8 @@
 // platforms is negotiable, so the adapter lives here rather than asking the
 // caller to speak gohort's own protocol.
 //
-// The `model` field is the router, which is what lets one endpoint serve both
-// readings of "use my LLM":
+// The `model` field is the router:
 //
-//	"worker" / "lead"   → straight through to that tier. Real token streaming,
-//	                      no tools, no memory, no persona. This is the low-
-//	                      latency option and the right one for live voice.
 //	"agent:<id-or-name>" → a full agent turn — its persona, tools, and memory —
 //	                      in a thread private to this caller.
 //	"channel:<chat>"     → the same, but INSIDE an existing conversation: the
@@ -21,14 +17,19 @@
 //	                      thread, so it arrives holding the room's history and
 //	                      what it says on the call stays part of that thread.
 //
-// All three routes stream tokens as they generate. The agent routes still cost
-// more than the tiers — a turn that reaches for tools spends a full round trip
-// per tool — so keep a voice-facing agent's tool set small and budget for the
-// caller's response timeout.
+// A bare agent name or chat id resolves the same way. Anything else is
+// refused: the raw models ("worker", "lead") were served here once, with no
+// agent in front, and nobody used them; the raw worker model is the model
+// proxy's (apps/ollama_proxy), and the paid lead model is not lent raw at
+// all. A name that matched nothing used to fall through to the raw worker,
+// which answered plausibly with no persona, tools or thread.
+//
+// Both routes stream tokens as they generate. A turn that reaches for tools
+// spends a full round trip per tool, so keep a voice-facing agent's tool set
+// small and budget for the caller's response timeout.
 //
 // Thinking follows the deployment's own settings: an agent turn thinks as that
-// agent does in the app, and the agents it hands work to as they do, and a raw
-// tier thinks at the default its administrator set. It used to be off for
+// agent does in the app, and the agents it hands work to as they do. It used to be off for
 // everything unless the caller asked, for voice, where thinking is silence on
 // the line, and that made every agent reached here a weaker one than the same
 // agent in the app. A voice agent is set not to think, and a caller can still
@@ -42,8 +43,8 @@
 //
 // Mounted by the blank import in agents.go, hidden from the dashboard (no
 // human-facing page, only the machine endpoint). The Ollama-protocol proxy
-// (apps/ollama_proxy) is the sibling for clients that speak only Ollama; it
-// lends the same models under the same token feature.
+// (apps/ollama_proxy) is the raw worker model's, for clients that speak
+// Ollama, under a Raw models key.
 package openaiapi
 
 import (
@@ -60,7 +61,6 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/jsonapi"
-	"github.com/cmcoffee/gohort/core/modelaccess"
 	"github.com/cmcoffee/gohort/core/netgate"
 )
 
@@ -105,7 +105,7 @@ func (T *OpenAIAPI) Main() error {
 func (T *OpenAIAPI) WebPath() string { return "/v1" }
 func (T *OpenAIAPI) WebName() string { return "OpenAI-compatible API" }
 func (T *OpenAIAPI) WebDesc() string {
-	return "Lets an external client drive a model or an agent over the OpenAI chat API."
+	return "Lets an external client drive an agent over the OpenAI chat API."
 }
 
 // WebHidden keeps the endpoint mounted without a dashboard tile — there is no
@@ -163,28 +163,6 @@ func textContent(v any) string {
 		return b.String()
 	}
 	return ""
-}
-
-// isTierName reports whether a model string names a raw model tier rather than
-// something that should resolve to a conversation.
-func isTierName(m string) bool {
-	switch strings.ToLower(strings.TrimSpace(m)) {
-	case "worker", "lead", "gohort", "gohort-worker", "gohort-lead", "default":
-		return true
-	}
-	return false
-}
-
-// canonicalTier maps a tier name (with its aliases) to the exact string the key
-// scope stores — "worker" or "lead". "lead"/"gohort-lead" → "lead"; everything
-// else that isTierName accepts → "worker".
-func canonicalTier(m string) string {
-	switch strings.ToLower(strings.TrimSpace(m)) {
-	case "lead", "gohort-lead":
-		return "lead"
-	default:
-		return "worker"
-	}
 }
 
 // --- access gates ------------------------------------------------------------
@@ -274,7 +252,7 @@ func (T *OpenAIAPI) gateAppTarget(w http.ResponseWriter, user string, token *Acc
 // --- handlers ----------------------------------------------------------------
 
 // handleModels answers the catalog probe most OpenAI clients make before their
-// first call. It lists the two tiers plus the agents this key can reach, so a
+// first call. It lists the agents and conversations this key can reach, so a
 // config UI that offers a model dropdown shows real, working choices.
 func (T *OpenAIAPI) handleModels(w http.ResponseWriter, r *http.Request) {
 	user := APIKeyUser(r)
@@ -293,14 +271,6 @@ func (T *OpenAIAPI) handleModels(w http.ResponseWriter, r *http.Request) {
 	// (nil-scope) key lists everything (AllowsTarget → true).
 	allow := func(canonical string) bool { return token == nil || token.AllowsTarget(canonical) }
 	data := []map[string]any{}
-	// The raw tiers only for someone with Model access.
-	models := FeatureAllowedForUser(RootDB, ModelAccessFeature, user)
-	if models && allow("worker") {
-		data = append(data, map[string]any{"id": "worker", "object": "model", "owned_by": "gohort"})
-	}
-	if models && allow("lead") {
-		data = append(data, map[string]any{"id": "lead", "object": "model", "owned_by": "gohort"})
-	}
 	for _, a := range modelAgents(user, token) {
 		// App-owned agents live behind their app's FEATURE checkbox, not the
 		// per-target scope: list them on the feature alone (denied ones drop),
@@ -432,7 +402,7 @@ func (T *OpenAIAPI) handleChatCompletions(w http.ResponseWriter, r *http.Request
 	// live: a voice platform configured with a raw iMessage chat id held a
 	// whole conversation against the bare model.) Resolve it before falling
 	// back, and log the fallback so the next one is visible.
-	if target != "" && !isTierName(target) {
+	if target != "" {
 		if host := agenthost.Get(); host != nil {
 			if tgt, ok := host.ResolveExternalChannel(user, target); ok && !legacyKeyMissesChannel(token, tgt) {
 				if !gateTarget(w, user, token, "channel:"+tgt.ChatID) {
@@ -454,97 +424,16 @@ func (T *OpenAIAPI) handleChatCompletions(w http.ResponseWriter, r *http.Request
 			T.serveAgent(w, r, user, target, req)
 			return
 		}
-		Log("[openai_api] %s: model %q matched no channel or agent, answering from the WORKER tier (no persona, tools, memory or thread). If you meant a conversation, check the id and that the key lists it.", user, target)
 	}
-	// Tier passthrough (worker/lead, or an unresolved bare name that falls back
-	// to worker). Raw compute: Model access, which an administrator grants, and
-	// its per-user limits, then the key's own scope on the canonical tier.
-	if !FeatureAllowedForUser(RootDB, ModelAccessFeature, user) {
-		writeErr(w, http.StatusForbidden, "the raw model tiers are Model access, which an administrator grants (Admin, People, Feature Access): use an agent:<id> model, or ask for it")
-		return
+	// Nothing this key reaches by that name. The raw models are not served
+	// here (see the package comment), so a tier name is told where they are.
+	Log("[openai_api] %s: model %q is not an agent or conversation the key reaches, refused", user, target)
+	msg := fmt.Sprintf("model %q is not an agent or conversation this key reaches: GET /v1/models lists them, as agent:<id> and channel:<chat>", target)
+	switch strings.ToLower(target) {
+	case "worker", "lead", "gohort", "gohort-worker", "gohort-lead", "default", "":
+		msg += ". Raw models, with no agent in front, are not served on /v1: the worker model is on the model proxy (Ollama protocol), with a Raw models key"
 	}
-	if !gateTarget(w, user, token, canonicalTier(target)) {
-		return
-	}
-	done, refusal := modelaccess.Admit(user)
-	if refusal != "" {
-		w.Header().Set("Retry-After", "30")
-		writeErr(w, http.StatusTooManyRequests, refusal)
-		return
-	}
-	defer done()
-	T.servePassthrough(w, r, user, req)
-}
-
-// servePassthrough routes straight to a model tier. No tools, no memory, no
-// agent loop — the caller's messages go to the model as-is and tokens stream
-// back as they arrive. This is the path that can keep up with live voice.
-func (T *OpenAIAPI) servePassthrough(w http.ResponseWriter, r *http.Request, user string, req chatReq) {
-	msgs := make([]Message, 0, len(req.Messages))
-	for _, m := range req.Messages {
-		msgs = append(msgs, Message{Role: m.Role, Content: textContent(m.Content)})
-	}
-	var opts []ChatOption
-	if req.Temperature > 0 {
-		opts = append(opts, WithTemperature(req.Temperature))
-	}
-	// Thinking as the tier's administrator set it, unless the caller chose:
-	// "off" for none, a level for that level.
-	switch req.ReasoningEffort {
-	case "":
-	case effortOff:
-		opts = append(opts, WithThink(false))
-	default:
-		opts = append(opts, WithThink(true), WithEffort(req.ReasoningEffort))
-	}
-
-	lead := strings.EqualFold(req.Model, "lead")
-	call := T.WorkerChat
-	if lead {
-		call = T.LeadChat
-	}
-
-	if !req.Stream {
-		resp, err := call(r.Context(), msgs, opts...)
-		if err != nil {
-			writeErr(w, http.StatusBadGateway, "llm call failed: "+err.Error())
-			return
-		}
-		jsonapi.Write(w, completionEnvelope(req.Model, resp.Content, resp))
-		return
-	}
-
-	sse := newSSE(w)
-	if sse == nil {
-		writeErr(w, http.StatusInternalServerError, "streaming unsupported by this server")
-		return
-	}
-	id := completionID()
-	sse.chunk(id, req.Model, "", "assistant") // role-only opener, per the OpenAI stream shape
-	// The RELOADABLE handles, not the concrete pair. Two reasons, both of which
-	// this endpoint was quietly missing: a model/provider change applied from
-	// the admin UI reaches this endpoint without a restart, and the handle is
-	// where token usage is recorded — every raw-model completion served here
-	// used to cost real money and appear nowhere in the cost history.
-	llm := ReloadableWorkerLLM()
-	if lead && SharedLeadLLM() != nil {
-		llm = ReloadableLeadLLM()
-	}
-	if SharedWorkerLLM() == nil && SharedLeadLLM() == nil {
-		sse.done()
-		return
-	}
-	_, err := llm.ChatStream(r.Context(), msgs, func(delta string) {
-		sse.chunk(id, req.Model, delta, "")
-	}, opts...)
-	if err != nil {
-		// The stream may already have emitted text, so an error can't become an
-		// HTTP status here — surface it as a final delta so the caller sees
-		// SOMETHING rather than a silently truncated answer.
-		sse.chunk(id, req.Model, "\n[error: "+err.Error()+"]", "")
-	}
-	sse.stop(id, req.Model)
-	sse.done()
+	writeErr(w, http.StatusNotFound, msg)
 }
 
 // serveAgent runs a full agent turn in a thread of its own — the agent's

@@ -11,7 +11,6 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
-	"github.com/cmcoffee/gohort/core/modelaccess"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -220,36 +219,6 @@ func TestCallerNamePrecedence(t *testing.T) {
 	}
 }
 
-// TestIsTierName pins which model strings mean "raw model" rather than "resolve
-// this to a conversation". Getting this wrong sends a caller who named a chat
-// to the bare worker tier — which answers plausibly with no persona, tools,
-// memory or thread, and is therefore the hardest failure to notice.
-func TestIsTierName(t *testing.T) {
-	for _, m := range []string{"worker", "lead", "WORKER", " Lead ", "gohort-worker", "default"} {
-		if !isTierName(m) {
-			t.Errorf("%q should name a tier", m)
-		}
-	}
-	for _, m := range []string{"any;+;chat872212368359368118", "seed-chat", "Family", "", "gpt-4"} {
-		if isTierName(m) {
-			t.Errorf("%q should NOT name a tier", m)
-		}
-	}
-}
-
-func TestCanonicalTier(t *testing.T) {
-	cases := map[string]string{
-		"worker": "worker", "gohort-worker": "worker", "gohort": "worker",
-		"default": "worker", "": "worker",
-		"lead": "lead", "GOHORT-LEAD": "lead", " Lead ": "lead",
-	}
-	for in, want := range cases {
-		if got := canonicalTier(in); got != want {
-			t.Errorf("canonicalTier(%q)=%q want %q", in, got, want)
-		}
-	}
-}
-
 // gateTarget is the per-key allow-list check (gate 3). A specific agent must be
 // on the key's Targets to pass; a legacy or nil token grandfathers through.
 func TestGateTarget(t *testing.T) {
@@ -290,39 +259,6 @@ func TestReasoningEffortLevels(t *testing.T) {
 	}
 	if _, ok := reasoningEffort("max"); ok {
 		t.Error("an unknown level should be refused")
-	}
-}
-
-// A passthrough call thinks as its tier is set to unless the caller chose:
-// asked nothing, it names no thinking, so the tier's default applies.
-func TestPassthroughThinksAsItsTierIsSet(t *testing.T) {
-	ask := func(effort string) ChatConfig {
-		llm := &FakeLLM{Turns: []FakeTurn{{Content: "hi"}}}
-		api := &OpenAIAPI{}
-		api.LLM = llm
-		req := chatReq{Model: "worker", ReasoningEffort: effort}
-		req.Messages = append(req.Messages, struct {
-			Role    string `json:"role"`
-			Content any    `json:"content"`
-		}{Role: "user", Content: "hello"})
-		w := httptest.NewRecorder()
-		api.servePassthrough(w, httptest.NewRequest(http.MethodPost, "/v1/chat/completions", nil), "u", req)
-		if w.Code != http.StatusOK || llm.Calls() != 1 {
-			t.Fatalf("passthrough did not answer: %d %s", w.Code, w.Body.String())
-		}
-		return llm.Config(0)
-	}
-	// The worker call turns thinking on when a caller names none, and the
-	// tier's administrator default then sets its level: so nothing forced
-	// off, and no level forced.
-	if cfg := ask(""); (cfg.Think != nil && !*cfg.Think) || cfg.Effort != "" {
-		t.Errorf("a caller that asked for nothing should get the tier's setting, got think=%v effort=%q", cfg.Think != nil && *cfg.Think, cfg.Effort)
-	}
-	if cfg := ask(effortOff); cfg.Think == nil || *cfg.Think {
-		t.Error("a caller that asked for none should get no thinking")
-	}
-	if cfg := ask("medium"); cfg.Think == nil || !*cfg.Think || cfg.Effort != "medium" {
-		t.Errorf("a caller that asked for medium should get it, got %+v", cfg)
 	}
 }
 
@@ -462,52 +398,47 @@ func TestAnOutsideKeyRunsEachPersonInTheirOwnStore(t *testing.T) {
 	}
 }
 
-// The raw tiers are Model access: refused until an administrator grants it,
-// listed only then, and every call counts against its per-user limits.
-func TestTheRawTiersAreModelAccess(t *testing.T) {
+// The raw tiers are not served: not to someone with Model access whose key
+// lists them, and a name that matches nothing is refused rather than answered
+// by the bare worker model. Neither reaches a model at all.
+func TestTheRawTiersAreNotServed(t *testing.T) {
 	prevRoot, prevAuth := RootDB, AuthDB
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	AuthDB = func() Database { return RootDB }
 	t.Cleanup(func() { RootDB, AuthDB = prevRoot, prevAuth })
 	RootDB.Set(AuthTable, "user:alice", AuthUser{Username: "alice"})
-	SetFeatureAllowedUsers(RootDB, OpenAIFeatureKey, []string{"alice"}) // the Model API itself, which is Closed
-	tok := MintAccountTokenScoped("alice", "client", &TokenScope{Features: []string{OpenAIFeatureKey}, Targets: []string{"worker"}})
+	SetFeatureAllowedUsers(RootDB, OpenAIFeatureKey, []string{"alice"})
+	SetFeatureAllowedUsers(RootDB, ModelAccessFeature, []string{"alice"})
+	tok := MintAccountTokenScoped("alice", "client", &TokenScope{Features: []string{OpenAIFeatureKey}, Targets: []string{"worker", "lead"}})
+	llm := &FakeLLM{Turns: []FakeTurn{{Content: "hi", Repeat: true}}}
 	api := &OpenAIAPI{}
-	api.LLM = &FakeLLM{Turns: []FakeTurn{{Content: "hi", Repeat: true}}}
+	api.LLM = llm
 
-	chat := func() int {
-		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"worker","messages":[{"role":"user","content":"hello"}]}`))
+	chat := func(model string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "/v1/chat/completions", strings.NewReader(`{"model":"`+model+`","messages":[{"role":"user","content":"hello"}]}`))
 		r.Header.Set("X-API-Key", tok.Token)
 		w := httptest.NewRecorder()
 		api.handleChatCompletions(w, r)
-		return w.Code
+		return w
 	}
-	listsWorker := func() bool {
-		r := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
-		r.Header.Set("X-API-Key", tok.Token)
-		w := httptest.NewRecorder()
-		api.handleModels(w, r)
-		return strings.Contains(w.Body.String(), `"id":"worker"`)
+	for _, m := range []string{"worker", "lead", "gohort", ""} {
+		w := chat(m)
+		if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "model proxy") {
+			t.Errorf("model %q: %d %s", m, w.Code, w.Body.String())
+		}
 	}
-
-	if code := chat(); code != http.StatusForbidden {
-		t.Errorf("a raw tier without Model access: %d, want 403", code)
+	if w := chat("no-such-agent"); w.Code != http.StatusNotFound || strings.Contains(w.Body.String(), "model proxy") {
+		t.Errorf("a name that matches nothing: %d %s", w.Code, w.Body.String())
 	}
-	if listsWorker() {
-		t.Error("the model list offered a raw tier without Model access")
+	if llm.Calls() != 0 {
+		t.Errorf("a refused model reached the model %d time(s)", llm.Calls())
 	}
-	SetFeatureAllowedUsers(RootDB, ModelAccessFeature, []string{"alice"})
-	if err := modelaccess.Save(modelaccess.Limits{PerMinute: 1, AtOnce: 2}); err != nil {
-		t.Fatal(err)
-	}
-	if code := chat(); code != http.StatusOK {
-		t.Errorf("a raw tier with Model access: %d, want 200", code)
-	}
-	if !listsWorker() {
-		t.Error("the model list left out a raw tier the key may reach")
-	}
-	if code := chat(); code != http.StatusTooManyRequests {
-		t.Errorf("past the per-minute limit: %d, want 429", code)
+	r := httptest.NewRequest(http.MethodGet, "/v1/models", nil)
+	r.Header.Set("X-API-Key", tok.Token)
+	w := httptest.NewRecorder()
+	api.handleModels(w, r)
+	if b := w.Body.String(); strings.Contains(b, `"id":"worker"`) || strings.Contains(b, `"id":"lead"`) {
+		t.Errorf("the model list offers a raw tier: %s", b)
 	}
 }
 

@@ -78,8 +78,8 @@ Programs use an API key: on the **Account** page, under API keys, press
   their tools. Endpoint and setup: **Bridges** page, under MCP Server.
 - **Model API**: any program that speaks the OpenAI API, reaching your
   agents and channels at `/v1`.
-- **Raw models**: the worker and lead models with no agent in front, over
-  `/v1` or the Ollama-compatible model proxy.
+- **Raw models**: the worker model with no agent in front, through the
+  Ollama-compatible model proxy. `/v1` serves agents only.
 - **External contacts**: a chat widget or similar, for people with no
   gohort account. Each person gets their own memory.
 

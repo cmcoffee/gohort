@@ -125,18 +125,19 @@ const OutsideAudienceDoor = "openai"
 const (
 	KeyKindAgents  = "agents"  // the Model API, to your agents, app agents and channels
 	KeyKindMCP     = "mcp"     // MCP, to your agents and their tools
-	KeyKindModels  = "models"  // Model access: the raw tiers and the model proxy, no agent in front
+	KeyKindModels  = "models"  // Model access: the model proxy, the raw worker model with no agent in front
 	KeyKindDesktop = "desktop" // the desktop app, lending its computer to your agents
 	KeyKindOutside = "outside" // the Model API, for people outside gohort
 	KeyKindSeveral = "several" // an older key holding more than one of these
 )
 
-// keyKindDoors are the features a key of each kind is made of. A raw-model key
-// holds the Model API's too, because the raw tiers are reached through /v1.
+// keyKindDoors are the features a key of each kind is made of. A raw-models
+// key held the Model API's door too while /v1 served the raw tiers; it opens
+// the model proxy alone now, and one made before still reads as this kind.
 var keyKindDoors = map[string][]string{
 	KeyKindAgents:  {"openai"},
 	KeyKindMCP:     {"mcp"},
-	KeyKindModels:  {"models", "openai"},
+	KeyKindModels:  {"models"},
 	KeyKindDesktop: {"desktop"},
 	KeyKindOutside: {OutsideAudienceDoor},
 }
@@ -147,7 +148,8 @@ func KeyKindDoors(kind string) []string {
 }
 
 // IsRawTier reports a target that is a model tier rather than an agent or a
-// channel.
+// channel. No door serves one now (the Model API did); a key from then that
+// lists one reads as a raw-models key by it.
 func IsRawTier(target string) bool {
 	t := strings.TrimSpace(target)
 	return strings.EqualFold(t, "worker") || strings.EqualFold(t, "lead")

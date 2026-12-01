@@ -93,9 +93,10 @@ func IsShareableFeature(key string) bool {
 
 const featureAccessTable = "feature_access"
 
-// ModelAccessFeature is Model access: raw use of the deployment's models with
-// no agent in front, the Ollama proxy and the Model API's worker and lead
-// tiers (docs/design/external-access.md). Raw compute, so Closed: nobody's
+// ModelAccessFeature is Model access: raw use of the deployment's worker model
+// with no agent in front, through the Ollama-protocol model proxy
+// (docs/design/external-access.md). The Model API's raw worker and lead tiers
+// were part of it until they were dropped, unused. Raw compute, so Closed: nobody's
 // but the administrators' until granted. Its per-user limits are
 // core/modelaccess.
 const ModelAccessFeature = "models"
@@ -104,7 +105,7 @@ func init() {
 	RegisterShareableFeature(ShareableFeature{
 		Key:    ModelAccessFeature,
 		Label:  "Model access",
-		Desc:   "Raw use of the deployment's models with no agent in front: the Ollama proxy, and the Model API's worker and lead tiers. Raw compute, so nobody but administrators until granted.",
+		Desc:   "Raw use of the deployment's worker model with no agent in front, through the model proxy (Ollama protocol). Raw compute, so nobody but administrators until granted.",
 		Closed: true,
 	})
 }
@@ -315,17 +316,12 @@ type ExternalAgentInfo struct {
 var ListExternalReachableAgentsFn func(db Database, owner string, granted func(canonical string) bool) []ExternalAgentInfo
 
 // ListExternalTargets returns the targets a user may grant to one of their keys:
-// the raw tiers plus every exposed agent/channel they own or one is shared to
-// them. The candidate set for the scope picker; enforcement matches against the
-// key's chosen subset, not this list.
+// every exposed agent/channel they own or one is shared to them. The candidate
+// set for the scope picker; enforcement matches against the key's chosen
+// subset, not this list. (The raw tiers were targets once; no door serves
+// them now.)
 func ListExternalTargets(db Database, user string) []ExternalTarget {
 	var out []ExternalTarget
-	// The raw tiers are Model access, which an administrator grants.
-	if FeatureAllowedForUser(RootDB, ModelAccessFeature, user) {
-		out = append(out,
-			ExternalTarget{Value: "worker", Label: "worker: fast tier, no agent", Group: "Tiers"},
-			ExternalTarget{Value: "lead", Label: "lead: strong tier, no agent", Group: "Tiers"})
-	}
 	if ListExternalTargetsFn != nil {
 		out = append(out, ListExternalTargetsFn(db, user)...)
 	}
