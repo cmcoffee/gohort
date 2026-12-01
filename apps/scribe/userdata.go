@@ -7,6 +7,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/peershare"
 )
 
 type scribeUserData struct {
@@ -80,7 +81,8 @@ func (h *scribeUserData) Anonymize(uid string) error {
 }
 
 // Purge deletes a user's documents outright, including each one's research
-// collection and any shared-index entry.
+// collection and any shared-index entry, and takes the user off every
+// document somebody else shared with them.
 func (h *scribeUserData) Purge(uid string) error {
 	udb := UserDB(h.app.DB, uid)
 	if udb == nil {
@@ -95,5 +97,50 @@ func (h *scribeUserData) Purge(uid string) error {
 			udb.Unset(tbl, k)
 		}
 	}
+	h.forgetRecipient(uid)
 	return nil
+}
+
+// forgetRecipient takes a deleted account off every document shared with it,
+// whoever owns it: its readers and its editors, and the index that finds
+// them. Shares are filed by username, so a name left there gave the next
+// account given it the document, to edit where the deleted one could.
+func (h *scribeUserData) forgetRecipient(uid string) {
+	peershare.DropRecipient(h.app.DB, namedSharedGuides, uid)
+	if AuthDB == nil {
+		return
+	}
+	without := func(list []string) ([]string, bool) {
+		out := list[:0:0]
+		for _, n := range list {
+			if n != uid {
+				out = append(out, n)
+			}
+		}
+		return out, len(out) != len(list)
+	}
+	for _, u := range AuthListUsers(AuthDB()) {
+		if u.Username == uid {
+			continue
+		}
+		odb := UserDB(h.app.DB, u.Username)
+		if odb == nil {
+			continue
+		}
+		for _, k := range odb.Keys(guidesTable) {
+			var g Guide
+			if !odb.Get(guidesTable, k, &g) {
+				continue
+			}
+			readers, rc := without(g.AllowedUsers)
+			editors, ec := without(g.Editors)
+			if !rc && !ec {
+				continue
+			}
+			// Not an edit of the document: its date stays as it was.
+			g.AllowedUsers, g.Editors = readers, editors
+			odb.Set(guidesTable, k, g)
+			indexGuideShares(h.app.DB, u.Username, g.ID, g.Shared, g.AllowedUsers)
+		}
+	}
 }

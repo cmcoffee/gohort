@@ -184,6 +184,8 @@ func (T *Servitor) RegisterRoutes(mux *http.ServeMux, prefix string) {
 	// encrypted, once per person (appliance_sealed.go). Before serving, so no
 	// edit made meanwhile can be overwritten by the re-write.
 	T.encryptStoredSystems()
+	// A deleted account comes off every system shared with it (userdata.go).
+	RegisterUserDataHandler(&servitorUserData{app: T})
 	// Connections made before Sources were the door become Sources, once.
 	go T.moveGrantsToSources()
 

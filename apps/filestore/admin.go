@@ -537,6 +537,8 @@ func (T *FileStoreApp) Routes() {
 	MigrateStoreCommands(T.DB)
 	MigrateToolboxesOntoCommands(T.DB)
 	MigrateCommandUses(T.DB)
+	// A deleted account comes off every store's lists (userdata.go).
+	RegisterUserDataHandler(&fileStoreUserData{app: T})
 	// Temporary stores clean up after themselves; see sweepTemporaryStores.
 	go T.sweepTemporaryStores()
 	// Evidence indexes follow their folders; see evidence.go.

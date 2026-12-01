@@ -3539,3 +3539,112 @@ func TestADeletedCredentialLeavesNothingForTheNextOfItsName(t *testing.T) {
 		t.Errorf("deleting wiki took another credential's: %d of %d left", len(got), before)
 	}
 }
+
+// deletionCredStore is one store for accounts and credentials, as production
+// has it, with users in it.
+func deletionCredStore(t *testing.T, users ...string) Database {
+	t.Helper()
+	adb := &DBase{Store: kvlite.MemStore()}
+	for _, u := range users {
+		adb.Set(AuthTable, "user:"+u, AuthUser{Username: u})
+	}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return adb }
+	secureAPIInstanceMu.Lock()
+	saved := secureAPIInstance
+	secureAPIInstance = &SecureAPI{db: adb}
+	secureAPIInstanceMu.Unlock()
+	t.Cleanup(func() {
+		AuthDB = prevAuth
+		secureAPIInstanceMu.Lock()
+		secureAPIInstance = saved
+		secureAPIInstanceMu.Unlock()
+	})
+	return adb
+}
+
+// Deleting an account deletes the credentials it owned, their key and their
+// lends: the people one was lent to stop calling out with it, and a new
+// account later given the name has none of them.
+func TestADeletedAccountsCredentialsGoWithIt(t *testing.T) {
+	adb := deletionCredStore(t, "alice", "bob")
+	if err := Secure().Save(SecureCredential{Name: "wiki", Owner: "alice", Type: SecureCredBearer,
+		BaseURL: "https://wiki.example.test"}, "alice-secret-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Secure().SetCredentialShares("alice", "wiki", []string{"bob"}, nil); err != nil {
+		t.Fatal(err)
+	}
+	AuthDeleteUser(adb, "alice")
+	if c, ok := Secure().Resolve("wiki", "bob"); ok && c.Owner == "alice" {
+		t.Error("the person it was lent to still resolves a deleted owner's credential")
+	}
+	if _, ok := Secure().loadSecret(credStoreKey("alice", "wiki")); ok {
+		t.Error("a deleted owner's API key is still stored")
+	}
+	adb.Set(AuthTable, "user:alice", AuthUser{Username: "alice"})
+	if _, ok := Secure().Resolve("wiki", "alice"); ok {
+		t.Error("a new account given the name has the deleted owner's credential")
+	}
+}
+
+// Deleting an account deletes the keys it put on credentials: its own on one
+// each person keys, and its own on one lent to it. A new account given the
+// name starts unconnected.
+func TestADeletedAccountsOwnKeysGoWithIt(t *testing.T) {
+	adb := deletionCredStore(t, "alice", "bob")
+	if err := Secure().Save(SecureCredential{Name: "jira", Type: SecureCredBearer, CredScope: "per_user",
+		BaseURL: "https://jira.example.test"}, "admin-typed"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Secure().SaveUserSecret("jira", "bob", "bob-personal-jira-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Secure().Save(SecureCredential{Name: "wiki", Owner: "alice", Type: SecureCredBearer,
+		BaseURL: "https://wiki.example.test"}, "alice-key"); err != nil {
+		t.Fatal(err)
+	}
+	Secure().SetCredentialShares("alice", "wiki", []string{"bob"}, nil)
+	if err := Secure().SaveSharedAccount("alice", "wiki", "bob", "bob-own-wiki-key"); err != nil {
+		t.Fatal(err)
+	}
+	AuthDeleteUser(adb, "bob")
+	if _, ok := Secure().loadUserSecret("jira", "bob"); ok {
+		t.Error("the deleted account's own key on a per-person credential remains")
+	}
+	if _, ok := Secure().loadUserSecret(credStoreKey("alice", "wiki"), "bob"); ok {
+		t.Error("the deleted account's own key on a credential lent to it remains")
+	}
+	if _, ok := Secure().loadUserSecret("jira", "alice"); ok {
+		t.Error("setup: alice has no key")
+	}
+	adb.Set(AuthTable, "user:bob", AuthUser{Username: "bob"})
+	c, _ := Secure().Load("jira")
+	if Secure().UserConnected(c, "bob") {
+		t.Error("a new account given the name is connected with the deleted account's key")
+	}
+	if _, ok := Secure().LoadUser("alice", "wiki"); !ok {
+		t.Error("someone else's credential went with the deleted account")
+	}
+}
+
+// A deleted account comes off the agents a write lend was narrowed to: left,
+// it held a later write lend to whoever is next given the name to reads.
+func TestADeletedRecipientsWriteScopeGoes(t *testing.T) {
+	deletionCredStore(t, "alice", "bob")
+	if err := Secure().Save(SecureCredential{Name: "wiki", Owner: "alice", Type: SecureCredBearer,
+		BaseURL: "https://wiki.example.test"}, "alice-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Secure().LendForAgent("alice", "wiki", "agent-1", []string{"bob"}, true); err != nil {
+		t.Fatal(err)
+	}
+	Secure().forgetRecipient("bob")
+	if err := Secure().SetCredentialShares("alice", "wiki", nil, []string{"bob"}); err != nil {
+		t.Fatal(err)
+	}
+	c, _ := Secure().LoadUser("alice", "wiki")
+	if readOnlyForUser(c, "bob", "agent-2") {
+		t.Errorf("a write lend made by hand is held to reads by a deleted account's scope: %v", c.SharedWriteForAgents)
+	}
+}

@@ -276,6 +276,9 @@ func (coreUserData) Purge(uid string) error {
 	purgeSkills(uid)
 	purgeCollections(uid)
 	forgetRecipient(uid)
+	if owned, keys := Secure().forgetOwner(uid); owned+keys > 0 {
+		Log("[userdata] deleted %d credential(s) %s owned and %d key(s) they put on others", owned, uid, keys)
+	}
 	removeUserImageFolders(uid)
 	if AuthDB != nil {
 		if n := promotion.DropOwnerRequests(AuthDB(), uid); n > 0 {

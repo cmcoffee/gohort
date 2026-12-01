@@ -5982,12 +5982,53 @@ func (s *SecureAPI) forgetRecipient(uid string) {
 				c.SharedForAgents = nil
 			}
 		}
-		if a || b || d || scoped {
+		// The agents a write lend was narrowed to: left, it narrowed a later
+		// lend to whoever is next given the name.
+		_, wscoped := c.SharedWriteForAgents[uid]
+		if wscoped {
+			delete(c.SharedWriteForAgents, uid)
+			if len(c.SharedWriteForAgents) == 0 {
+				c.SharedWriteForAgents = nil
+			}
+		}
+		if a || b || d || scoped || wscoped {
 			s.db.Set(secureAPITable, k, c)
 		}
 	}
 	s.mu.Unlock()
 	peershare.DropRecipient(s.db, sharedCredentialsTable, uid)
+}
+
+// forgetOwner deletes what a deleted account kept in the credential store as
+// its own: each credential it owned (its secret, the keys people put on it,
+// and the lends of it), and the keys it put on anyone's credential (its own
+// secret on one each person keys, where that may be sent, and its own
+// tool-lock). Left, the people a credential was lent to kept calling out with
+// a deleted person's key, and a new account later given the name took over
+// the credentials, the keys and the lends. Returns how many credentials and
+// keys went.
+func (s *SecureAPI) forgetOwner(uid string) (owned, keys int) {
+	uid = strings.TrimSpace(uid)
+	if !s.ready() || uid == "" {
+		return 0, 0
+	}
+	for _, c := range s.ListUser(uid) {
+		if s.DeleteUser(uid, c.Name) == nil {
+			owned++
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, k := range s.db.Keys(secureAPITable) {
+		for _, kind := range []string{"__usecret__", "__usdest__", "__usecured__"} {
+			if strings.HasSuffix(k, kind+uid) {
+				s.db.Unset(secureAPITable, k)
+				keys++
+				break
+			}
+		}
+	}
+	return owned, keys
 }
 
 // The notes the API tool writes into a response it reads back, in one place:
