@@ -113,3 +113,38 @@ func TestAppToolsStopWithTheOwnersAccessToApps(t *testing.T) {
 		t.Errorf("granted apps, offered %d tool(s), want 1", len(got))
 	}
 }
+
+// What an app keeps for its managers is not offered to an ordinary user of
+// it, over MCP or the HTTP API, as their page does not show it; its owner and
+// its managers are offered it.
+func TestManagersOnlyToolsAreNotOfferedToOrdinaryUsers(t *testing.T) {
+	T := sharingTestApp(t)
+	spec := AppSpec{Slug: "club", Name: "Club", Owner: "alice", Managers: []string{"carol"}, RecordKey: "id",
+		Actions: []AppAction{
+			{Name: "join", Script: "x", Expose: true},
+			{Name: "ban", Script: "x", Expose: true, ManagersOnly: true},
+		},
+		DataSources: []AppDataSource{
+			{Name: "members", Script: "x", Expose: true},
+			{Name: "audit", Script: "x", Expose: true, ManagersOnly: true},
+		}}
+	offered := func(uid string) map[string]bool {
+		got := map[string]bool{}
+		for _, d := range T.appExposedTools(spec, uid) {
+			got[d.Tool.Name] = true
+		}
+		return got
+	}
+	user := offered("bob")
+	if user["club_ban"] || user["read_club_audit"] {
+		t.Errorf("an ordinary user is offered what the app keeps for managers: %v", user)
+	}
+	if !user["club_join"] || !user["read_club_members"] {
+		t.Errorf("an ordinary user lost what is theirs: %v", user)
+	}
+	for _, uid := range []string{"alice", "carol"} {
+		if got := offered(uid); !got["club_ban"] || !got["read_club_audit"] {
+			t.Errorf("%s (owner or manager) is not offered the managers' tools: %v", uid, got)
+		}
+	}
+}

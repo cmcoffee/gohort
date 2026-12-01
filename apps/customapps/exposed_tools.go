@@ -163,8 +163,12 @@ func (T *CustomApps) sharedAppGrantedTo(user, slug string) bool {
 }
 
 // appExposedTools are one app's exposed tools for uid, its owner, each in a
-// Category named for the app so a picker lists them under it.
+// Category named for the app so a picker lists them under it. What the app
+// keeps for its managers is left out for an ordinary user of it (forUser),
+// as their page leaves it out: offered here, a managers-only action ran over
+// MCP and the HTTP API for someone the page refuses it to.
 func (T *CustomApps) appExposedTools(spec AppSpec, uid string) []AgentToolDef {
+	spec = forUser(spec, uid)
 	shown := spec
 	shown.Actions, shown.DataSources = nil, nil
 	for _, a := range spec.Actions {
