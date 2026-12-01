@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"context"
 	"testing"
 )
 
@@ -141,5 +142,43 @@ func TestOwnedSubAgentExemptionShape(t *testing.T) {
 	turn := &chatTurn{agent: osint, dispatchOrigin: origin}
 	if subAgent.OwnedBy != turn.agent.ID {
 		t.Fatal("exemption must key on the sub-agent being owned by the dispatching caller")
+	}
+}
+
+// A chain reaches Builder only if the agent that started it may hand work to
+// Builder: Builder is kept off dispatch lists, so Allow all and Allow all
+// except never named it, and an agent without the grant reached Builder
+// through any agent that had it, a Fleet controller or a granted agent.
+func TestAChainReachesBuilderOnlyIfItsOriginatorMay(t *testing.T) {
+	builder := AgentRecord{ID: "seed-builder", Name: "Builder"}
+	if !isBuilderAgent(builder.ID) {
+		t.Fatal("the fixture is not Builder")
+	}
+	plain := agentFixture("xray", "Xray")
+	fleet := agentFixture("fox", "Foxtrot")
+	fleet.Fleet = true
+	granted := agentFixture("gulf", "Gulf")
+	granted.AllowBuilderDispatch = true
+
+	if agentAuthority(plain).allows(builder) {
+		t.Error("a chain an agent without the Builder grant started reached Builder")
+	}
+	for _, a := range []AgentRecord{fleet, granted} {
+		if !agentAuthority(a).allows(builder) {
+			t.Errorf("a chain %s started could not reach Builder", a.Name)
+		}
+	}
+	if !agentAuthority(plain).allows(agentFixture("osint", "OSINT")) {
+		t.Error("the grant changed what else a chain may reach")
+	}
+
+	// A hand-off down the chain X -> F -> Builder, F a Fleet controller.
+	ctx := withDispatchLineage(context.Background(), []string{plain.ID, fleet.ID}, agentAuthority(plain))
+	if _, _, err := handOffLineage(ctx, nil, builder); err == nil {
+		t.Error("a hand-off reached Builder through an agent with the grant, for an originator without it")
+	}
+	ctx = withDispatchLineage(context.Background(), []string{granted.ID, fleet.ID}, agentAuthority(granted))
+	if _, _, err := handOffLineage(ctx, nil, builder); err != nil {
+		t.Errorf("a granted originator's chain was refused Builder: %v", err)
 	}
 }

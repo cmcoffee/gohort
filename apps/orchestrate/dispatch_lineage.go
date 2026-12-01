@@ -98,6 +98,7 @@ func agentAuthority(a AgentRecord) *dispatchAuthority {
 		AgentName: a.Name,
 		Mode:      effectiveDispatchMode(a),
 		Targets:   append([]string(nil), a.AllowedDispatchTargets...),
+		Builder:   builderDispatchAllowed(a),
 	}
 }
 

@@ -1083,7 +1083,67 @@ func (T *CustomApps) recordBase(spec AppSpec, uid string) Database {
 			return UserDB(db, uid)
 		}
 	}
-	return UserDB(T.DB, uid)
+	db := UserDB(T.DB, uid)
+	keepCopyForOwner(db, spec)
+	return db
+}
+
+// copyOwnerTable names, in a person's store, whose app their data under a slug
+// belongs to: the records, app.state, the open-document marker and their
+// settings are all kept by slug alone, so one owner's app deleted or unshared,
+// and another's made at the same slug and shared with them, was handed the
+// first app's data: its scripts read the records, its page listed them.
+const copyOwnerTable = "custom_copy_owner"
+
+// keepCopyForOwner makes a person's data under spec's slug the data they made
+// in spec's owner's app. A copy made in another owner's app is set aside under
+// that owner's name, and one set aside earlier for this owner comes back, so
+// nothing is lost and either app finds its own again. A copy no owner was
+// named for yet is taken to be this app's: before the names, it was. An app
+// with its own file (PrivateDB) never shares rows and is not checked.
+func keepCopyForOwner(db Database, spec AppSpec) {
+	owner, slug := strings.TrimSpace(spec.Owner), strings.TrimSpace(spec.Slug)
+	if db == nil || owner == "" || slug == "" {
+		return
+	}
+	var had string
+	if db.Get(copyOwnerTable, slug, &had) && had == owner {
+		return
+	}
+	if had != "" {
+		moveAppCopy(db, slug, "", "@"+had)
+		moveAppCopy(db, slug, "@"+owner, "")
+		Log("[customapps] a person's data under %q, made in %s's app, set aside: %s's app now holds the name", slug, had, owner)
+	}
+	db.Set(copyOwnerTable, slug, owner)
+}
+
+// moveAppCopy moves a person's data under slug from one slot to another: the
+// slot is "" for the one the app reads, or "@<owner>" for one set aside.
+func moveAppCopy(db Database, slug, from, to string) {
+	src, dst := recTable(slug)+from, recTable(slug)+to
+	db.Drop(dst)
+	for _, k := range db.Keys(src) {
+		var rec map[string]any
+		if db.Get(src, k, &rec) {
+			db.Set(dst, k, rec)
+		}
+	}
+	db.Drop(src)
+	for _, table := range []string{viewStateTable, settingsTable} {
+		var vals map[string]string
+		db.Unset(table, slug+to)
+		if db.Get(table, slug+from, &vals) {
+			db.Set(table, slug+to, vals)
+		}
+		db.Unset(table, slug+from)
+	}
+	var active string
+	db.Unset(activeTable, slug+to)
+	if db.Get(activeTable, slug+from, &active) {
+		db.Set(activeTable, slug+to, active)
+	}
+	db.Unset(activeTable, slug+from)
 }
 
 // sharedAppReachableBy reports whether a request's user may open somebody

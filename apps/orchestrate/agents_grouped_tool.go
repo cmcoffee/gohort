@@ -385,6 +385,12 @@ type dispatchAuthority struct {
 	AgentName string
 	Mode      string
 	Targets   []string
+	// Builder is whether this agent may hand work to Builder itself
+	// (builderDispatchAllowed). A chain it started reaches Builder only if it
+	// may: Builder is kept off dispatch lists, so Allow all and Allow all
+	// except never named it, and an agent without the grant reached Builder
+	// through any agent that had it, the run then held to that agent's limits.
+	Builder bool
 }
 
 // allows reports whether this authority permits reaching target. Mirrors the
@@ -395,6 +401,9 @@ func (a dispatchAuthority) allows(target AgentRecord) bool {
 	// The authority's own sub-agents, as in the immediate-caller gate.
 	if ownSubAgent(AgentRecord{ID: a.AgentID}, target) {
 		return true
+	}
+	if isBuilderAgent(target.ID) && !a.Builder {
+		return false
 	}
 	switch a.Mode {
 	case dispatchNone:

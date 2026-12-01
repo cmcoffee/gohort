@@ -145,6 +145,7 @@ func agentReach(udb Database, user string, caller AgentRecord) []agentReachRow {
 		AgentID: caller.ID, AgentName: caller.Name,
 		Mode:    effectiveDispatchMode(caller),
 		Targets: caller.AllowedDispatchTargets,
+		Builder: builderDispatchAllowed(caller),
 	}
 	for _, target := range listAgents(udb, user) {
 		// Both halves, because this list answers what the agent can ACTUALLY

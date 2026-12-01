@@ -581,3 +581,60 @@ func TestAnAppsLinksAreNeverScripts(t *testing.T) {
 		t.Errorf("ordinary links were blanked: %+v", cfg)
 	}
 }
+
+// A person's data under an app's slug is the data they made in that owner's
+// app. A later app at the same slug from another owner finds none of it: the
+// first app's records, app.state, settings and open-document marker are set
+// aside under its owner's name, and come back if that owner's app is the one
+// at the slug again. Nothing is lost either way.
+func TestAnotherOwnersAppAtASlugGetsNoneOfTheLastOnesData(t *testing.T) {
+	T := &CustomApps{}
+	T.DB = &DBase{Store: kvlite.MemStore()}
+	aliceCRM := AppSpec{Slug: "crm", Owner: "alice"}
+	bobCRM := AppSpec{Slug: "crm", Owner: "bob"}
+
+	db := T.recordBase(aliceCRM, "pat")
+	db.Set(recTable("crm"), "r1", map[string]any{"name": "a customer of alice's"})
+	db.Set(viewStateTable, "crm", map[string]string{"draft": "alice-era"})
+	db.Set(settingsTable, "crm", map[string]string{"region": "west"})
+	db.Set(activeTable, "crm", "r1")
+
+	db = T.recordBase(bobCRM, "pat")
+	if recs := appscript.ReadRecords(db, "crm"); len(recs) != 0 {
+		t.Errorf("bob's app at the slug was handed pat's records from alice's: %v", recs)
+	}
+	if st := loadViewState(db, "crm"); len(st) != 0 {
+		t.Errorf("bob's app read pat's app.state from alice's: %v", st)
+	}
+	if vals := loadSettingValues(db, "crm"); len(vals) != 0 {
+		t.Errorf("bob's app read pat's settings from alice's: %v", vals)
+	}
+	var active string
+	if db.Get(activeTable, "crm", &active) {
+		t.Errorf("bob's app read pat's open-document marker from alice's: %q", active)
+	}
+	db.Set(recTable("crm"), "b1", map[string]any{"name": "made in bob's app"})
+
+	db = T.recordBase(aliceCRM, "pat")
+	recs := appscript.ReadRecords(db, "crm")
+	if len(recs) != 1 || recs[0]["name"] != "a customer of alice's" {
+		t.Errorf("alice's app at the slug again did not get pat's records back: %v", recs)
+	}
+	if st := loadViewState(db, "crm"); st["draft"] != "alice-era" {
+		t.Errorf("app.state did not come back: %v", st)
+	}
+	if loadSettingValues(db, "crm")["region"] != "west" {
+		t.Error("settings did not come back")
+	}
+	db = T.recordBase(bobCRM, "pat")
+	if recs := appscript.ReadRecords(db, "crm"); len(recs) != 1 || recs[0]["name"] != "made in bob's app" {
+		t.Errorf("bob's app did not get back what pat made in it: %v", recs)
+	}
+
+	// The owner's own app reads their own data as it always has.
+	own := T.recordBase(aliceCRM, "alice")
+	own.Set(recTable("crm"), "o1", map[string]any{"name": "alice's own"})
+	if recs := appscript.ReadRecords(T.recordBase(aliceCRM, "alice"), "crm"); len(recs) != 1 {
+		t.Errorf("the owner's own records: %v", recs)
+	}
+}
