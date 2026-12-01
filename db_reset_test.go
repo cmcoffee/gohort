@@ -145,7 +145,8 @@ func TestAnExistingDatabaseMovesToTheMachineID(t *testing.T) {
 }
 
 // A database no padlock this machine has opens gets its secrets cleared and
-// opens, keeping its plain values, under the target padlock.
+// opens, keeping its plain values, under the target padlock, a copy of it as
+// it was set aside first.
 func TestNoPadlockOpensItResets(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "gohort.db")
 	st, _ := kvlite.Open(file, []byte("somewhere-else")...)
@@ -170,8 +171,20 @@ func TestNoPadlockOpensItResets(t *testing.T) {
 	} else {
 		st.Close()
 	}
-	if copies, _ := filepath.Glob(file + ".*"); len(copies) != 0 {
+	// The file as it was is copied aside first, and opens with the padlock
+	// that was lost, with everything it held.
+	copies, _ := filepath.Glob(file + ".before-reset-*")
+	if len(copies) != 1 {
 		t.Fatalf("copies made: %v", copies)
+	}
+	old, err := kvlite.Open(copies[0], []byte("somewhere-else")...)
+	if err != nil {
+		t.Fatalf("the copy does not open with its padlock: %v", err)
+	}
+	defer old.Close()
+	var was string
+	if ok, _ := old.Get("secrets", "api_key", &was); !ok || was != "lost" {
+		t.Errorf("the copy lost what was cleared: %q", was)
 	}
 }
 

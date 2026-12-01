@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net"
+	"io"
 	"os"
 	"strconv"
 	"strings"
@@ -1276,9 +1277,11 @@ func setupTraceFile(logs_dir string) {
 // SecureDatabase opens a database file under the padlock the [database] lock
 // setting asks for (padlockPlan), moving one still under an older padlock to
 // it in place. When no padlock this machine has opens it, its encrypted
-// values (API keys, credential secrets, OAuth tokens) are cleared and the
-// rest opens, as gohort always did: the owner's choice, over refusing to
-// start or keeping copies.
+// values are cleared and the rest opens, as gohort always did, over refusing
+// to start. That is more than secrets: a record saved encrypted whole (a
+// Servitor system, an Anvil project, a peer, a run's details) goes with
+// them. So the file is copied aside first (copyAside): with the padlock that
+// opens it back, the copy has everything.
 func SecureDatabase(file string) (Database, error) {
 	return secureDatabaseWith(file, currentPadlocks())
 }
@@ -1294,7 +1297,14 @@ func secureDatabaseWith(file string, plan padlockPlan) (Database, error) {
 		Notice("Database %s: %s (lock = %s).", file, note, plan.mode)
 	}
 	if err == ErrBadPadlock {
-		Notice("Database %s: no padlock this machine has opens it (lock = %s), so its stored secrets (API keys, credential secrets, OAuth tokens) were cleared; everything else is kept. Re-enter them in the admin settings.", file, plan.mode)
+		saved, cerr := copyAside(file)
+		if cerr != nil {
+			Err("Database %s: no padlock this machine has opens it, and it could not be copied aside before its encrypted values are cleared: %v", file, cerr)
+			saved = "no copy was made"
+		} else {
+			saved = "a copy of the file as it was is at " + saved + ", which opens again with the padlock that was lost"
+		}
+		Notice("Database %s: no padlock this machine has opens it (lock = %s), so everything stored encrypted in it was cleared: API keys, credential secrets and OAuth tokens, and whole records saved encrypted, such as Servitor systems, Anvil projects, peers and run details. Everything else is kept; %s.", file, plan.mode, saved)
 		if err := ResetDB(file); err != nil {
 			return nil, err
 		}
@@ -1306,6 +1316,32 @@ func secureDatabaseWith(file string, plan padlockPlan) (Database, error) {
 	Debug("Database opened successfully.")
 	go upgradeDatabaseCipher(file, st)
 	return &DBase{Store: st}, nil
+}
+
+// copyAside copies a database file beside itself before a reset clears what
+// it holds encrypted, and returns the copy's path.
+func copyAside(file string) (string, error) {
+	to := file + ".before-reset-" + time.Now().Format("20060102-150405")
+	src, err := os.Open(file)
+	if err != nil {
+		return "", err
+	}
+	defer src.Close()
+	dst, err := os.OpenFile(to, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return "", err
+	}
+	if _, err := io.Copy(dst, src); err != nil {
+		dst.Close()
+		os.Remove(to)
+		return "", err
+	}
+	if err := dst.Sync(); err != nil {
+		dst.Close()
+		os.Remove(to)
+		return "", err
+	}
+	return to, dst.Close()
 }
 
 // upgradeDatabaseCipher re-encrypts a database's AES-CFB values with

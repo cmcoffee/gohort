@@ -109,8 +109,10 @@ protect the data directory itself, with file permissions and disk encryption.
   opens anywhere alongside that ini, so a backup holding both can read the secrets. Treat the
   ini as a secret, and keep it out of backups that should not carry credentials.
 - `lock = machine`: the padlock is derived from this machine's install identity and never
-  stored. On another machine a copied database's secrets cannot be read: they are cleared,
-  with a notice, and the rest of it opens as it is.
+  stored. On another machine a copied database's secrets cannot be read: the file is copied
+  aside, then everything stored encrypted in it is cleared, with a notice, and the rest opens
+  as it is. That includes whole records saved encrypted (Servitor systems, Anvil projects,
+  peers), not only credentials; the copy has them, under the padlock that was lost.
 
 The cipher is AES-CFB, which hides a value but does not detect a change to it: someone who can
 write the database file can alter an encrypted value undetected, though not read it. See

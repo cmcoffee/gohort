@@ -462,13 +462,24 @@ func (T *Servitor) handleApplianceDelete(c *jsonapi.Call, _ struct{}) (any, erro
 }
 
 // cleanDanglingRecords removes facts, knowledge docs, notes, and techniques that
-// reference appliance IDs no longer present in the appliances table.
+// reference appliance IDs no longer present in the appliances table. It is a
+// net for leftovers: deleting a system purges its own (purgeAppliance).
+//
+// It removes nothing when the person has no systems at all, or their list
+// could not be read. A database reset when no padlock opened it clears every
+// system (each is saved encrypted whole) and nothing else, so with no
+// systems everything gathered read as dangling and the first look at the
+// list deleted it all; a failed listing read the same way.
 func cleanDanglingRecords(udb Database) {
 	if udb == nil {
 		return
 	}
+	ids, err := udb.TryKeys(applianceTable)
+	if err != nil || len(ids) == 0 {
+		return
+	}
 	valid := make(map[string]bool)
-	for _, k := range udb.Keys(applianceTable) {
+	for _, k := range ids {
 		valid[k] = true
 	}
 	// Facts, knowledge docs, and discoveries are keyed "applianceID:subkey".

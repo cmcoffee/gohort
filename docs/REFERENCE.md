@@ -230,8 +230,13 @@ are under a padlock chosen by `[database] lock` in `gohort.ini`:
 Switching re-wraps the database key in place on the next start (the values
 are encrypted under a random key the padlock only wraps, so nothing is
 re-encrypted and no copy is made).
-A database no padlock on this machine opens has its stored secrets cleared,
-with a notice, and everything else is kept.
+A database no padlock on this machine opens is copied aside first, to
+`<file>.before-reset-<date>-<time>`, then has everything stored encrypted in
+it cleared, with a notice. That is the secrets (API keys, credential secrets,
+OAuth tokens) and also whole records saved encrypted: Servitor systems, Anvil
+projects, peers and run details. Everything else is kept. The copy opens again
+with the padlock that was lost: to get it all back, put that padlock back (the
+`gohort.ini` line, or the original machine) and the copy in the file's place.
 
 The `serve` subcommand starts the web dashboard and has its own flags:
 
