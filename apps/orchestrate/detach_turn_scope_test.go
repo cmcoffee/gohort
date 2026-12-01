@@ -16,9 +16,9 @@ import (
 func TestEverySessionOfATurnSharesOneDetachLedger(t *testing.T) {
 	turn := &chatTurn{
 		app:   &OrchestrateApp{},
-		user:  "craig",
+		user:  "dale",
 		udb:   &DBase{Store: kvlite.MemStore()},
-		agent: AgentRecord{ID: "wiwee"},
+		agent: AgentRecord{ID: "pebble"},
 	}
 
 	// Three sessions, the way a three-step plan mints them.
@@ -45,7 +45,7 @@ func TestEverySessionOfATurnSharesOneDetachLedger(t *testing.T) {
 	}
 
 	// A different turn is a different allowance.
-	other := &chatTurn{app: turn.app, user: "craig", udb: turn.udb, agent: turn.agent}
+	other := &chatTurn{app: turn.app, user: "dale", udb: turn.udb, agent: turn.agent}
 	if _, free := other.newToolSession().ClaimDetachSlot("image"); !free {
 		t.Error("the next turn must start with its slot free")
 	}

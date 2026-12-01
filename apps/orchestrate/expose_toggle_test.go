@@ -20,7 +20,7 @@ func TestUnexposingAHiddenAgentSticks(t *testing.T) {
 	db := exposeTestDB(t)
 	base := AgentRecord{
 		Name: "Helper", OrchestratorPrompt: "You help.",
-		Owner: "craig@example.com", Hidden: true,
+		Owner: "dale@example.com", Hidden: true,
 	}
 	saved, err := saveAgent(db, base)
 	if err != nil {
@@ -56,7 +56,7 @@ func TestUnexposingAHiddenAgentSticks(t *testing.T) {
 func TestHidingAVisibleAgentDefaultsToExposed(t *testing.T) {
 	db := exposeTestDB(t)
 	visible, err := saveAgent(db, AgentRecord{
-		Name: "Visible", OrchestratorPrompt: "p", Owner: "craig@example.com",
+		Name: "Visible", OrchestratorPrompt: "p", Owner: "dale@example.com",
 	})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -81,7 +81,7 @@ func TestVisibleAgentIsNeverAutoExposed(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		rec, err := saveAgent(db, AgentRecord{
 			ID: "stable-id", Name: "Chatty", OrchestratorPrompt: "p",
-			Owner: "craig@example.com",
+			Owner: "dale@example.com",
 		})
 		if err != nil {
 			t.Fatalf("save %d: %v", i, err)

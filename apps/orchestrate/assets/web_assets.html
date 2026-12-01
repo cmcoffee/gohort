@@ -5308,10 +5308,10 @@
           // word from a rule it is linked to.
           //
           // That overlap is the one misreading this editor exists to prevent. A
-          // rule about Craig, excepted by a condition saying "Craig", gives the
+          // rule about Dale, excepted by a condition saying "Dale", gives the
           // judge the same name in both halves and no way to tell which role it
-          // plays — so "Craig may bypass this" becomes "this rule does not
-          // concern Craig", and one person's carve-out silently becomes
+          // plays — so "Dale may bypass this" becomes "this rule does not
+          // concern Dale", and one person's carve-out silently becomes
           // everybody's.
           //
           // Short and common words are ignored: an overlap on "the" says
@@ -5333,7 +5333,7 @@
           // gExcAsksForProvenance reports whether a condition asks WHERE the
           // candidate came from.
           //
-          // Narrow on purpose. "Craig is allowed to bypass this rule" resolves
+          // Narrow on purpose. "Dale is allowed to bypass this rule" resolves
           // fine most of the time: the requester is named in the trusted block
           // and the judge weighs it there. What does NOT resolve is a clause
           // about the candidate's origin — "only if it is directly from him" —
@@ -5360,7 +5360,7 @@
           // The trap is NOT shared wording, which is what this used to look
           // for. A carve-out about a rule's subject has to name that subject,
           // so "shares a word with the rule" fires on every exception worth
-          // writing: it warned on "when quoting a document Craig himself
+          // writing: it warned on "when quoting a document Dale himself
           // wrote" as loudly as on the real failure, and a warning that fires
           // on the correct thing is a nag the author learns to scroll past.
           //
@@ -5368,7 +5368,7 @@
           // of its OWN. There is then nothing in it naming a narrower case,
           // so under a rule about the same subject it reads as "the rule does
           // not concern this" and lifts the rule for everybody. A bare
-          // "Craig" under "nobody may refer to Craig as X" is the whole bug:
+          // "Dale" under "nobody may refer to Dale as X" is the whole bug:
           // it looks in the editor like a carve-out for one person and
           // reaches the check as a repeal.
           function gExcEchoesRule(ex) {
@@ -5416,9 +5416,9 @@
           // name with another.
           //
           // A collision is not cosmetic: a rule links by NAME, so two
-          // exceptions answering to "craig" mean the link binds to one of them
+          // exceptions answering to "dale" mean the link binds to one of them
           // and the other sits in the list looking equally in force. The server
-          // used to settle it by suffixing the loser to "craig-2" on save,
+          // used to settle it by suffixing the loser to "dale-2" on save,
           // which is silent at exactly the moment the author is deciding which
           // carve-out a rule gets.
           function gExcDupIndexes() {
@@ -6652,8 +6652,8 @@
             // handle, so nothing is exempt and the rule stays in force. Guess
             // condition wrongly and the text is handed to the judge as prose —
             // and a name that also appears in the rule reads as the rule's own
-            // subject, which turns "Craig may bypass this" into "this does not
-            // apply to Craig" and neutralizes the rule for everybody. One
+            // subject, which turns "Dale may bypass this" into "this does not
+            // apply to Dale" and neutralizes the rule for everybody. One
             // mistake costs an exemption; the other costs the rule.
             addE.onclick = function() { gexceptions.push({name: '', text: ''}); renderE(); };
             excList.appendChild(addE);

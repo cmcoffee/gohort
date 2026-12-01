@@ -18,11 +18,11 @@ func keptSession(t *testing.T) *ToolSession {
 	t.Helper()
 	SetImageDir(t.TempDir())
 	sess := &ToolSession{Username: "alice", AgentID: "agent1", WorkspaceDir: t.TempDir()}
-	ref := RecordRecentImage(sess, testPNGBytes(), "received from craig", ImageFromUser)
+	ref := RecordRecentImage(sess, testPNGBytes(), "received from dale", ImageFromUser)
 	if ref == "" {
 		t.Fatal("could not stage a picture")
 	}
-	if _, err := KeepImageOf(sess, ref, "craig_ref", "", ImageSubject{Person: true, Name: "Craig"}); err != nil {
+	if _, err := KeepImageOf(sess, ref, "dale_ref", "", ImageSubject{Person: true, Name: "Dale"}); err != nil {
 		t.Fatal(err)
 	}
 	return sess
@@ -38,7 +38,7 @@ func TestAKeptImageCanBeSent(t *testing.T) {
 	sess := keptSession(t)
 	before := len(sess.Images)
 
-	out, err := AttachWorkspaceFile(sess, "image#craig_ref", "", false)
+	out, err := AttachWorkspaceFile(sess, "image#dale_ref", "", false)
 	if err != nil {
 		t.Fatalf("a kept image must be deliverable: %v", err)
 	}
@@ -46,12 +46,12 @@ func TestAKeptImageCanBeSent(t *testing.T) {
 		t.Errorf("nothing reached the image channel (%d → %d)", before, len(sess.Images))
 	}
 	// The receiver gets a readable filename, not an id with a '#' in it.
-	if !strings.Contains(out, "craig_ref.png") {
+	if !strings.Contains(out, "dale_ref.png") {
 		t.Errorf("attached under a poor name: %s", out)
 	}
 	// And the library entry survives being sent — a reference that disappeared
 	// when you shared it would be worse than one you could not share.
-	if _, ok := ResolveKeptImage(sess, "image#craig_ref"); !ok {
+	if _, ok := ResolveKeptImage(sess, "image#dale_ref"); !ok {
 		t.Error("sending a kept image consumed it")
 	}
 	if !strings.Contains(out, "still available") {
@@ -61,11 +61,11 @@ func TestAKeptImageCanBeSent(t *testing.T) {
 
 func TestAnExplicitNameWins(t *testing.T) {
 	sess := keptSession(t)
-	out, err := AttachWorkspaceFile(sess, "image#craig_ref", "craig.png", false)
+	out, err := AttachWorkspaceFile(sess, "image#dale_ref", "dale.png", false)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, "craig.png") {
+	if !strings.Contains(out, "dale.png") {
 		t.Errorf("the caller's name should be used: %s", out)
 	}
 }

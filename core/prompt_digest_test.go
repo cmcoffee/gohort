@@ -272,10 +272,10 @@ func TestEventMonitorWakeRecordsThePromptDigest(t *testing.T) {
 	defer RegisterEventWaker(nil)
 
 	FireEventMonitor(context.Background(), db, EventMonitor{
-		Name: "cve-watch", Owner: "craig", Kind: EventKindPoll,
+		Name: "cve-watch", Owner: "dale", Kind: EventKindPoll,
 	}, "CVE-2026-1 published")
 
-	runs := ListRuns(db, "craig", RunFilter{})
+	runs := ListRuns(db, "dale", RunFilter{})
 	if len(runs) != 1 {
 		t.Fatalf("expected the wake to record one run, got %d", len(runs))
 	}
@@ -292,10 +292,10 @@ func TestAWakeThatRunsNoTurnRecordsNoDigest(t *testing.T) {
 	defer RegisterEventWaker(nil)
 
 	FireEventMonitor(context.Background(), db, EventMonitor{
-		Name: "quiet", Owner: "craig", Kind: EventKindPoll,
+		Name: "quiet", Owner: "dale", Kind: EventKindPoll,
 	}, "something happened")
 
-	runs := ListRuns(db, "craig", RunFilter{})
+	runs := ListRuns(db, "dale", RunFilter{})
 	if len(runs) != 1 {
 		t.Fatalf("expected one run, got %d", len(runs))
 	}

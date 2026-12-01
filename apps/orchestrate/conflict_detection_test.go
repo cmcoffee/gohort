@@ -38,9 +38,9 @@ func TestRenderFindingConflictNote(t *testing.T) {
 	// correct behavior.
 	saved := time.Now().AddDate(0, 0, -2)
 	one := renderFindingConflictNote([]SearchHit{
-		{ReportID: "r1", Title: "Craig lives in Santa Cruz", Date: saved.Format(time.RFC3339)},
+		{ReportID: "r1", Title: "Dale lives in Santa Cruz", Date: saved.Format(time.RFC3339)},
 	})
-	for _, want := range []string{"a finding you already saved", "Craig lives in Santa Cruz", "(saved " + saved.Format("2006-01-02") + ")", "mem:r1", "Both are kept"} {
+	for _, want := range []string{"a finding you already saved", "Dale lives in Santa Cruz", "(saved " + saved.Format("2006-01-02") + ")", "mem:r1", "Both are kept"} {
 		if !strings.Contains(one, want) {
 			t.Fatalf("single-conflict note missing %q: %s", want, one)
 		}

@@ -15,9 +15,9 @@ import "testing"
 // The captured origin is what makes the failing configuration work.
 func TestWakeTargetPrefersTheCapturedOrigin(t *testing.T) {
 	p := orchUpdatePayload{
-		Username:      "craig",
-		AgentID:       "wiwee",
-		SessionID:     cortexSessionID("wiwee"), // the collapsed home: derivation cannot reach a person from here
+		Username:      "dale",
+		AgentID:       "pebble",
+		SessionID:     cortexSessionID("pebble"), // the collapsed home: derivation cannot reach a person from here
 		ChannelChatID: "iMessage;-;+15551234567",
 	}
 	chatID, handle, ok := wakeChannelTarget(p)
@@ -33,8 +33,8 @@ func TestWakeTargetPrefersTheCapturedOrigin(t *testing.T) {
 // they must not be fused on the way through.
 func TestWakeTargetCarriesAHandleOnlyOrigin(t *testing.T) {
 	chatID, handle, ok := wakeChannelTarget(orchUpdatePayload{
-		Username: "craig", AgentID: "wiwee",
-		SessionID:     cortexSessionID("wiwee"),
+		Username: "dale", AgentID: "pebble",
+		SessionID:     cortexSessionID("pebble"),
 		ChannelHandle: "+15551234567",
 	})
 	if !ok {
@@ -51,7 +51,7 @@ func TestWakeTargetFallsBackToDerivationWhenNoOriginWasCaptured(t *testing.T) {
 	// "chan:<address>" carries its own recipient, which is the case derivation
 	// was always able to handle.
 	chatID, _, ok := wakeChannelTarget(orchUpdatePayload{
-		Username: "craig", AgentID: "wiwee", SessionID: "chan:+15559876543",
+		Username: "dale", AgentID: "pebble", SessionID: "chan:+15559876543",
 	})
 	if !ok {
 		t.Fatal("a per-contact session id should still derive its recipient")
@@ -65,7 +65,7 @@ func TestWakeTargetFallsBackToDerivationWhenNoOriginWasCaptured(t *testing.T) {
 // origin reading as present.
 func TestWakeTargetRefusesAWebSession(t *testing.T) {
 	if _, _, ok := wakeChannelTarget(orchUpdatePayload{
-		Username: "craig", AgentID: "wiwee", SessionID: "sess-abc123",
+		Username: "dale", AgentID: "pebble", SessionID: "sess-abc123",
 	}); ok {
 		t.Error("a web session has no channel to deliver to")
 	}

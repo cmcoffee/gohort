@@ -44,7 +44,7 @@ func TestProviderOrderIsStable(t *testing.T) {
 
 	want := []string{"a1", "m1", "z1", "z2"}
 	for i := 0; i < 8; i++ {
-		got := toolNames(AgentProvidedTools(nil, "craig", "wren"))
+		got := toolNames(AgentProvidedTools(nil, "dale", "wren"))
 		if strings.Join(got, ",") != strings.Join(want, ",") {
 			t.Fatalf("catalog order changed between calls: got %v, want %v", got, want)
 		}
@@ -59,7 +59,7 @@ func TestPanickingProviderIsContained(t *testing.T) {
 	RegisterAgentToolProvider("bad", func(_ *ToolSession, _, _ string) []AgentToolDef {
 		panic("provider blew up")
 	})
-	got := toolNames(AgentProvidedTools(nil, "craig", "wren"))
+	got := toolNames(AgentProvidedTools(nil, "dale", "wren"))
 	if strings.Join(got, ",") != "survivor" {
 		t.Errorf("the healthy provider's tools should survive, got %v", got)
 	}
@@ -72,7 +72,7 @@ func TestNoAgentMeansNoProviders(t *testing.T) {
 		t.Error("a provider must not be consulted without an agent")
 		return nil
 	})
-	if got := AgentProvidedTools(nil, "craig", ""); got != nil {
+	if got := AgentProvidedTools(nil, "dale", ""); got != nil {
 		t.Errorf("expected nil, got %v", toolNames(got))
 	}
 }
@@ -81,7 +81,7 @@ func TestNoAgentMeansNoProviders(t *testing.T) {
 // append unconditionally.
 func TestNoProvidersReturnsNil(t *testing.T) {
 	resetProviders(t)
-	if got := AgentProvidedTools(nil, "craig", "wren"); got != nil {
+	if got := AgentProvidedTools(nil, "dale", "wren"); got != nil {
 		t.Errorf("expected nil with nothing registered, got %v", toolNames(got))
 	}
 }
@@ -92,7 +92,7 @@ func TestRepeatRegistrationReplaces(t *testing.T) {
 	resetProviders(t)
 	RegisterAgentToolProvider("dup", providerReturning("first"))
 	RegisterAgentToolProvider("dup", providerReturning("second"))
-	got := toolNames(AgentProvidedTools(nil, "craig", "wren"))
+	got := toolNames(AgentProvidedTools(nil, "dale", "wren"))
 	if strings.Join(got, ",") != "second" {
 		t.Errorf("the later registration should win, got %v", got)
 	}
@@ -103,7 +103,7 @@ func TestNilAndUnnamedRegistrationsAreIgnored(t *testing.T) {
 	resetProviders(t)
 	RegisterAgentToolProvider("", providerReturning("x"))
 	RegisterAgentToolProvider("named", nil)
-	if got := AgentProvidedTools(nil, "craig", "wren"); got != nil {
+	if got := AgentProvidedTools(nil, "dale", "wren"); got != nil {
 		t.Errorf("neither should register, got %v", toolNames(got))
 	}
 }

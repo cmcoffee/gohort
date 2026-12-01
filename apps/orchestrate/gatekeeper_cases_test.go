@@ -151,7 +151,7 @@ func TestTheGateAsSystemOne(t *testing.T) {
 
 // Both of the gate's questions are told what a misspelling of the agent's
 // name is: only a word gohort found one letter off it. System One was never
-// told, and let a bare "Wice" through for WiWee firmly enough to stand.
+// told, and let a bare "Wice" through for Pebble firmly enough to stand.
 func TestBothGateQuestionsKnowWhatAMisspellingIs(t *testing.T) {
 	var c checktest.Case
 	for _, gc := range gateCases() {
@@ -161,7 +161,7 @@ func TestBothGateQuestionsKnowWhatAMisspellingIs(t *testing.T) {
 	}
 	q := caseQuestion(c.Input)
 	const rule = "is only a word gohort says below is one letter off your name"
-	if s1 := q.systemOneQuestion(); !strings.Contains(s1.System, rule) || !strings.Contains(s1.System, `"WiWee"`) {
+	if s1 := q.systemOneQuestion(); !strings.Contains(s1.System, rule) || !strings.Contains(s1.System, `"Pebble"`) {
 		t.Errorf("System One is not told what a misspelling is:\n%s", s1.System)
 	}
 	// The case itself is kept out in code (cannotMeet: its one rule is about

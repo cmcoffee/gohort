@@ -17,7 +17,7 @@ import (
 // person sent is not, so it is never posted straight back.
 func TestAPictureTheAgentMadeIsAttachableByItsHandle(t *testing.T) {
 	SetImageDir(t.TempDir())
-	sess := &ToolSession{Username: "craig", AgentID: "wiwee", WorkspaceDir: t.TempDir()}
+	sess := &ToolSession{Username: "dale", AgentID: "pebble", WorkspaceDir: t.TempDir()}
 	_, theirs := RecordRecentImageStable(sess, notePNG(t), "a photo someone sent", ImageFromUser)
 	_, mine := RecordRecentImageStable(sess, notePNG(t), "edited: the labelled poster", ImageFromEdited)
 	if mine == "" || theirs == "" {
@@ -32,7 +32,7 @@ func TestAPictureTheAgentMadeIsAttachableByItsHandle(t *testing.T) {
 	if pic, ok := unsentPicture(sess); !ok || pic.ID != mine {
 		t.Errorf("the fresh picture beside a text-only send: %+v %v", pic, ok)
 	}
-	only := &ToolSession{Username: "craig", AgentID: "other", WorkspaceDir: t.TempDir()}
+	only := &ToolSession{Username: "dale", AgentID: "other", WorkspaceDir: t.TempDir()}
 	RecordRecentImageStable(only, notePNG(t), "a photo someone sent", ImageFromUser)
 	if _, ok := unsentPicture(only); ok {
 		t.Error("a person's photo was offered as the agent's unsent picture")

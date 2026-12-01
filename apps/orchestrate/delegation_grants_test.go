@@ -154,7 +154,7 @@ func TestAnAllowedPairingApprovesANarrowedAgentsHandoff(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	turn := &chatTurn{user: "u", udb: udb, agent: AgentRecord{ID: "wiwee", Name: "WiWee", AllowedTools: []string{"web_search"}}}
+	turn := &chatTurn{user: "u", udb: udb, agent: AgentRecord{ID: "pebble", Name: "Pebble", AllowedTools: []string{"web_search"}}}
 	if turn.dispatchEdgeApproved(comedian) {
 		t.Fatal("a narrowed agent's handoff was approved with no decision")
 	}
@@ -162,13 +162,13 @@ func TestAnAllowedPairingApprovesANarrowedAgentsHandoff(t *testing.T) {
 	if turn.dispatchEdgeApproved(comedian) {
 		t.Error("the every-agent Allow approved a narrowed agent's handoff")
 	}
-	SetDelegationPolicy(RootDB, "u", "wiwee", comedian.ID, PolicyAsk)
+	SetDelegationPolicy(RootDB, "u", "pebble", comedian.ID, PolicyAsk)
 	if turn.dispatchEdgeApproved(comedian) {
 		t.Error("an Ask for the pairing approved it")
 	}
 	// An Allow written under the name, before grants were keyed by id.
-	RemoveDelegationPolicy(RootDB, "u", "wiwee", comedian.ID)
-	SetDelegationPolicy(RootDB, "u", "wiwee", "comedian", PolicyAllow)
+	RemoveDelegationPolicy(RootDB, "u", "pebble", comedian.ID)
+	SetDelegationPolicy(RootDB, "u", "pebble", "comedian", PolicyAllow)
 	if !turn.dispatchEdgeApproved(comedian) {
 		t.Fatal("the pairing's Allow did not approve the handoff")
 	}
@@ -197,9 +197,9 @@ func TestAPairingIsOneRow(t *testing.T) {
 		}
 		return out
 	}
-	SetDelegationPolicy(RootDB, "u", "wiwee", "Comedian", PolicyAllow)
+	SetDelegationPolicy(RootDB, "u", "pebble", "Comedian", PolicyAllow)
 	SetDelegationPolicy(RootDB, "u", "other", "Comedian", PolicyBlock)
-	SetDelegationPolicy(RootDB, "u", "wiwee", comedian.ID, PolicyAllow)
+	SetDelegationPolicy(RootDB, "u", "pebble", comedian.ID, PolicyAllow)
 
 	resolve := func(key string) string {
 		if rec, ok := findAgentByNameOrID(udb, "u", key); ok {
@@ -207,25 +207,25 @@ func TestAPairingIsOneRow(t *testing.T) {
 		}
 		return ""
 	}
-	SetDelegationPolicy(RootDB, "u", "wiwee", "gone-agent", PolicyAsk)
+	SetDelegationPolicy(RootDB, "u", "pebble", "gone-agent", PolicyAsk)
 	shown := map[string]int{}
 	for _, e := range collapseDelegationAliases(ListDelegationPolicies(RootDB, "u"), resolve) {
 		shown[e.Scope+"/"+e.Target]++
 	}
-	if shown["wiwee/"+comedian.ID] != 1 || shown["wiwee/Comedian"] != 0 || shown["other/Comedian"] != 1 || shown["wiwee/gone-agent"] != 1 {
+	if shown["pebble/"+comedian.ID] != 1 || shown["pebble/Comedian"] != 0 || shown["other/Comedian"] != 1 || shown["pebble/gone-agent"] != 1 {
 		t.Fatalf("the list shows %v", shown)
 	}
 
-	setDelegationDecision("u", "wiwee", "Comedian", PolicyAllow)
-	if got := strings.Join(rows("wiwee"), ","); got != comedian.ID+"=allow,gone-agent=ask" {
-		t.Fatalf("after approving again, WiWee's rows are %s", got)
+	setDelegationDecision("u", "pebble", "Comedian", PolicyAllow)
+	if got := strings.Join(rows("pebble"), ","); got != comedian.ID+"=allow,gone-agent=ask" {
+		t.Fatalf("after approving again, Pebble's rows are %s", got)
 	}
 	if got := strings.Join(rows("other"), ","); got != "Comedian=block" {
 		t.Errorf("another agent's row changed: %s", got)
 	}
-	SetDelegationPolicy(RootDB, "u", "wiwee", "comedian", PolicyAllow) // an alias again
-	removeDelegationDecision("u", "wiwee", comedian.ID)
-	if got := strings.Join(rows("wiwee"), ","); got != "gone-agent=ask" {
+	SetDelegationPolicy(RootDB, "u", "pebble", "comedian", PolicyAllow) // an alias again
+	removeDelegationDecision("u", "pebble", comedian.ID)
+	if got := strings.Join(rows("pebble"), ","); got != "gone-agent=ask" {
 		t.Fatalf("removing the pairing left %s", got)
 	}
 }

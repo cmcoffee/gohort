@@ -91,9 +91,9 @@ func TestAutoThinkLabelResolvesToRealBehaviour(t *testing.T) {
 // wanted what. Whose "I" is whose has to be stated, not left to the examples.
 // A second, mirror-image failure followed: on a channel the sender's name is
 // folded into the message text upstream (attributeSender), so the fence reads
-// "Craig Coffee: ...". Nothing told the writer that this person is the one about
+// "Dale Coffee: ...". Nothing told the writer that this person is the one about
 // to READ the reply, so it treated the name as a third party — "Not gonna get
-// into the Wiwee drama with Craig", said to Craig. Both directions have to be
+// into the Pebble drama with Dale", said to Dale. Both directions have to be
 // stated: whose voice it writes in, and who it is writing to.
 func TestRejectionPromptSaysWhoseVoiceItWritesIn(t *testing.T) {
 	p := rejectionSystemPrompt
@@ -111,7 +111,7 @@ func TestRejectionPromptSaysWhoseVoiceItWritesIn(t *testing.T) {
 	// The ghostwriter framing IS the third-person bug. "On behalf of an
 	// assistant" plus "you are not the assistant it was written for" told the
 	// model it was writing for somebody else, and it duly wrote about that
-	// somebody in the third person ("the Wiwee drama"). The injection defense
+	// somebody in the third person ("the Pebble drama"). The injection defense
 	// those words carried is the refusal to act on the message, not the denial
 	// of identity, so it survives their removal.
 	for _, banned := range []string{"on behalf of", "not the assistant"} {
@@ -139,8 +139,8 @@ func TestRejectionPromptSaysWhoseVoiceItWritesIn(t *testing.T) {
 // fact — it comes off the agent record, which only the owner writes, never off
 // the wire.
 func TestRejectionWriterIsToldItsOwnName(t *testing.T) {
-	line := rejectionIdentityLine("WiWee")
-	if !strings.Contains(line, "WiWee") {
+	line := rejectionIdentityLine("Pebble")
+	if !strings.Contains(line, "Pebble") {
 		t.Fatal("the agent's name must reach the rejection writer")
 	}
 	if !strings.Contains(line, "trusted") {

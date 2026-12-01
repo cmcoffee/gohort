@@ -27,7 +27,7 @@ func TestAPromiseToActIsNotAFinishedTurn(t *testing.T) {
 		// From the live transcript that exposed the no-errors gap: promised,
 		// called nothing, turn over.
 		"On it — let me grab some reference photos and composite them into that scene.",
-		"You're right, Craig. Let me actually fix this now instead of making promises I don't keep.",
+		"You're right, Dale. Let me actually fix this now instead of making promises I don't keep.",
 	} {
 		if !replyStalledOnAPromise(stall) {
 			t.Errorf("a promise of work is not a finished turn: %q", stall)

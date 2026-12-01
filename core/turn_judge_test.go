@@ -27,7 +27,7 @@ func TestTheJudgeLooksWhenActionsAndWordsCouldDisagree(t *testing.T) {
 			Reply: "On it — let me grab some reference photos and composite them in.",
 		}},
 		{"a bare answer with no tools is still looked at", TurnClaimEvidence{
-			// The 22:41 turn: "Wiwee, try again" answered in 66 characters with
+			// The 22:41 turn: "Pebble, try again" answered in 66 characters with
 			// zero tool calls. No wording gate here on purpose — whatever it
 			// said, nothing was tried, and only a reader can tell whether the
 			// sentence admits that.
@@ -37,7 +37,7 @@ func TestTheJudgeLooksWhenActionsAndWordsCouldDisagree(t *testing.T) {
 			Reply: "Here's the picture you asked for.", ToolCalls: []string{"image"}, ToolErrors: 1,
 		}},
 		{"produced nothing and is delivering nothing", TurnClaimEvidence{
-			Reply: "Here's you, wasting away in the garage like Craig ordered.",
+			Reply: "Here's you, wasting away in the garage like Dale ordered.",
 			// The caption case. It slipped the noun rule entirely; the filter
 			// never reads the words, only that an image tool ran and no file
 			// is going out.

@@ -87,7 +87,7 @@ const burstJudgeWait = 8 * time.Second
 // judging counts, by owner, conversation and sender, the messages carrying
 // pictures or videos that the gatekeeper is still deciding on.
 //
-// A burst ("can you take this picture...", the picture, "Wiwee?") arrives
+// A burst ("can you take this picture...", the picture, "Pebble?") arrives
 // as separate messages at once, and each is judged on its own, at the same
 // time. The words were let through and went to the agent before the
 // picture's block put it on hold, so the agent was asked about "this

@@ -70,7 +70,7 @@ func keptRefsFor(sess *ToolSession) []keptRef {
 // that is what a later request is most likely to echo. The caption — written by
 // a vision pass, describing what is in frame — backs it up.
 //
-// A SUBJECT BEATS BOTH. "Rory" is the token a request naming Rory contains; the
+// A SUBJECT BEATS BOTH. "Milo" is the token a request naming Milo contains; the
 // note ("sent me a selfie") and the caption ("man with a beard outdoors") are
 // what the agent thought at the time, and neither matches on the word that
 // actually arrives. This list exists to be matched against, so it leads with

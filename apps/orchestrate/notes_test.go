@@ -347,12 +347,12 @@ func TestAnOverCapSectionIsRefusedAndNamesTheCost(t *testing.T) {
 // working notes the agent was configured with.
 func TestASectionWriteSplicesIntoTheSeed(t *testing.T) {
 	turn := notesTurn(t)
-	turn.agent.SeedNotes = "## standing\nReport to Craig each morning.\n"
+	turn.agent.SeedNotes = "## standing\nReport to Dale each morning.\n"
 	if _, err := callNotes(t, turn, map[string]any{"section": "in flight", "text": "Drafting."}); err != nil {
 		t.Fatal(err)
 	}
 	got := storedNotes(t, turn)
-	if !strings.Contains(got, "Report to Craig each morning.") {
+	if !strings.Contains(got, "Report to Dale each morning.") {
 		t.Errorf("the seed was discarded by the first section write: %q", got)
 	}
 	if !strings.Contains(got, "## in flight") {

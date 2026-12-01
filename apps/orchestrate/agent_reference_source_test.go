@@ -15,7 +15,7 @@ import (
 func TestAgentSourceIgnoresAnEmptyQuery(t *testing.T) {
 	s := agentReferenceSource{app: nil}
 	for _, q := range []string{"", "   ", "\n"} {
-		if got := s.Fetch(context.Background(), "craig", "a1", q); got != "" {
+		if got := s.Fetch(context.Background(), "dale", "a1", q); got != "" {
 			t.Errorf("query %q should not dispatch, got %q", q, got)
 		}
 	}
@@ -39,10 +39,10 @@ func TestAgentSourceIdentity(t *testing.T) {
 // every consumer's picker.
 func TestAgentSourceDegradesWithoutAnApp(t *testing.T) {
 	s := agentReferenceSource{app: nil}
-	if got := s.List("craig"); got != nil {
+	if got := s.List("dale"); got != nil {
 		t.Errorf("want nil, got %v", got)
 	}
-	if got := s.ItemTools("craig", "a1"); got != nil {
+	if got := s.ItemTools("dale", "a1"); got != nil {
 		t.Errorf("want nil tools, got %v", got)
 	}
 }

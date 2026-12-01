@@ -302,7 +302,7 @@ func TestPersistingANameClearsItsOrphan(t *testing.T) {
 	RootDB = db
 	defer func() { RootDB = prev }()
 
-	const user, name = "craig@example.com", "get_top_stories"
+	const user, name = "dale@example.com", "get_top_stories"
 
 	// The agent carrying the tool was deleted, so the definition went here.
 	AddOrphanedTempTools(db, user, []OrphanedTempTool{{
@@ -337,7 +337,7 @@ func TestPersistWithAnOrphanDoesNotDeadlock(t *testing.T) {
 	RootDB = db
 	defer func() { RootDB = prev }()
 
-	const user, name = "craig@example.com", "get_top_stories"
+	const user, name = "dale@example.com", "get_top_stories"
 	AddOrphanedTempTools(db, user, []OrphanedTempTool{{Tool: TempTool{Name: name}}})
 
 	done := make(chan error, 1)
@@ -360,7 +360,7 @@ func TestPersistLeavesOtherOrphansAlone(t *testing.T) {
 	RootDB = db
 	defer func() { RootDB = prev }()
 
-	const user = "craig@example.com"
+	const user = "dale@example.com"
 	AddOrphanedTempTools(db, user, []OrphanedTempTool{
 		{Tool: TempTool{Name: "get_top_stories"}},
 		{Tool: TempTool{Name: "check_surf_report"}},
@@ -393,7 +393,7 @@ func TestApprovePendingDoesNotDeadlock(t *testing.T) {
 	RootDB = db
 	defer func() { RootDB = prev }()
 
-	const user, name, session = "craig@example.com", "get_top_stories", "sess-1"
+	const user, name, session = "dale@example.com", "get_top_stories", "sess-1"
 
 	// A pending tool that came from a session draft — the combination that
 	// drives approval into the session-cleanup branch.
@@ -508,7 +508,7 @@ func TestAdminPersistWithSessionDraftDoesNotDeadlock(t *testing.T) {
 	RootDB = db
 	defer func() { RootDB = prev }()
 
-	const user, name, session = "craig@example.com", "get_top_stories", "sess-A"
+	const user, name, session = "dale@example.com", "get_top_stories", "sess-A"
 	user2 := func() string { return user }
 
 	// A session draft of the SAME name is what drives the cleanup branch.

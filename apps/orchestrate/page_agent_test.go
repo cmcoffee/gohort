@@ -115,7 +115,7 @@ func withGrantor(t *testing.T, grants ...AgentGrant) {
 
 func TestGrantHelpNamesWhatIsHeldAndWhereToChangeIt(t *testing.T) {
 	withGrantor(t, AgentGrant{Label: "Lab Box", Detail: "nothing without asking"})
-	help := appGrantHelp("craig", "wren")
+	help := appGrantHelp("dale", "wren")
 
 	for _, want := range []string{
 		"GRANTED BY OTHER APPS",  // the heading someone scans for
@@ -134,7 +134,7 @@ func TestGrantHelpNamesWhatIsHeldAndWhereToChangeIt(t *testing.T) {
 // before it is needed rather than after.
 func TestGrantHelpShowsAppsGrantingNothing(t *testing.T) {
 	withGrantor(t)
-	help := appGrantHelp("craig", "wren")
+	help := appGrantHelp("dale", "wren")
 	if !strings.Contains(help, "Machines: none") {
 		t.Errorf("an app granting nothing should still appear, got:\n%s", help)
 	}
@@ -144,7 +144,7 @@ func TestGrantHelpShowsAppsGrantingNothing(t *testing.T) {
 // not sprout an empty heading on the create form.
 func TestGrantHelpIsEmptyForAnUnsavedAgent(t *testing.T) {
 	withGrantor(t, AgentGrant{Label: "Lab Box"})
-	if got := appGrantHelp("craig", ""); got != "" {
+	if got := appGrantHelp("dale", ""); got != "" {
 		t.Errorf("a new agent should get no grant text, got %q", got)
 	}
 }
@@ -153,7 +153,7 @@ func TestGrantHelpIsEmptyForAnUnsavedAgent(t *testing.T) {
 // than running into the sentence before it.
 func TestGrantHelpAppendsCleanly(t *testing.T) {
 	withGrantor(t, AgentGrant{Label: "Lab Box"})
-	help := appGrantHelp("craig", "wren")
+	help := appGrantHelp("dale", "wren")
 	if !strings.HasPrefix(help, "\n\n") {
 		t.Errorf("appended help must separate itself from the copy above, got %q", help[:20])
 	}

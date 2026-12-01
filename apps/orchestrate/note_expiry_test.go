@@ -31,7 +31,7 @@ func expiryTurn(t *testing.T) (*chatTurn, Database) {
 func TestAPinnedNoteCanSayHowLongItHolds(t *testing.T) {
 	turn, udb := expiryTurn(t)
 	remember := turn.rememberToolDef().Handler
-	out, err := remember(context.Background(), map[string]any{"content": "Rory is at practice this evening", "pin": true, "expires": "6h"})
+	out, err := remember(context.Background(), map[string]any{"content": "Milo is at practice this evening", "pin": true, "expires": "6h"})
 	if err != nil {
 		t.Fatal(err)
 	}

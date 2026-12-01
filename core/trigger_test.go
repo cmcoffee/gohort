@@ -67,12 +67,12 @@ func TestRearmStrandedScheduledTriggers(t *testing.T) {
 func TestScheduledTriggerStoreRoundTrip(t *testing.T) {
 	db := memDB(t)
 	tr := ScheduledTrigger{
-		Name: "nvda-below", Owner: "craig", Gate: GateRule, RuleMode: RuleHTTP,
+		Name: "nvda-below", Owner: "dale", Gate: GateRule, RuleMode: RuleHTTP,
 		Action: ActionNotify, Notify: EventNotifyText, Token: NewEventToken(),
 	}
 	SaveScheduledTrigger(db, tr)
 
-	got, ok := GetScheduledTrigger(db, "craig", "nvda-below")
+	got, ok := GetScheduledTrigger(db, "dale", "nvda-below")
 	if !ok || got.Gate != GateRule || got.Token != tr.Token {
 		t.Fatalf("round-trip failed: %+v ok=%v", got, ok)
 	}
@@ -83,11 +83,11 @@ func TestScheduledTriggerStoreRoundTrip(t *testing.T) {
 	if _, ok := GetScheduledTrigger(db, "other", "nvda-below"); ok {
 		t.Fatalf("trigger leaked across owners")
 	}
-	if list := ListScheduledTriggers(db, "craig"); len(list) != 1 {
+	if list := ListScheduledTriggers(db, "dale"); len(list) != 1 {
 		t.Fatalf("ListScheduledTriggers = %d, want 1", len(list))
 	}
-	DeleteScheduledTrigger(db, "craig", "nvda-below")
-	if _, ok := GetScheduledTrigger(db, "craig", "nvda-below"); ok {
+	DeleteScheduledTrigger(db, "dale", "nvda-below")
+	if _, ok := GetScheduledTrigger(db, "dale", "nvda-below"); ok {
 		t.Fatalf("DeleteScheduledTrigger left the record")
 	}
 }
@@ -120,19 +120,19 @@ func TestNextTriggerRun(t *testing.T) {
 func TestScheduleTriggerNoScheduleErrors(t *testing.T) {
 	db := memDB(t)
 	// No run_at, no recurrence, not push -> nothing to schedule.
-	err := ScheduleTrigger(db, ScheduledTrigger{Name: "x", Owner: "craig", Gate: GateAlways})
+	err := ScheduleTrigger(db, ScheduledTrigger{Name: "x", Owner: "dale", Gate: GateAlways})
 	if err == nil {
 		t.Fatalf("ScheduleTrigger with no timing should error")
 	}
 	// Push trigger has no timer -> no error, no schedule.
-	if err := ScheduleTrigger(db, ScheduledTrigger{Name: "p", Owner: "craig", Push: true}); err != nil {
+	if err := ScheduleTrigger(db, ScheduledTrigger{Name: "p", Owner: "dale", Push: true}); err != nil {
 		t.Fatalf("ScheduleTrigger(push) errored: %v", err)
 	}
 }
 
 func TestEvaluateGateAlwaysFires(t *testing.T) {
 	db := memDB(t)
-	tr := ScheduledTrigger{Name: "ping", Owner: "craig", Gate: GateAlways, Action: ActionCallback, Prompt: "hi"}
+	tr := ScheduledTrigger{Name: "ping", Owner: "dale", Gate: GateAlways, Action: ActionCallback, Prompt: "hi"}
 	SaveScheduledTrigger(db, tr)
 	fire, summary := evaluateGate(context.Background(), db, tr)
 	if !fire || summary != "" {

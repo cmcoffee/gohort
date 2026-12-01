@@ -52,8 +52,8 @@ func keptImageMemoryBody(k KeptImage) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "A reference image is saved under the name %q and is addressed as %s.\n", k.Name, k.Ref)
 	// The subject goes in FIRST and in plain words, because it is what a later
-	// question will be phrased around. A vector store asked "what does Rory look
-	// like" has to hit something, and "a reference image named rory_2" is not a
+	// question will be phrased around. A vector store asked "what does Milo look
+	// like" has to hit something, and "a reference image named milo_2" is not a
 	// sentence that contains the question.
 	if subject := SubjectLabel(k.Subject); subject != "" {
 		if k.Subject.Person {

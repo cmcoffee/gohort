@@ -531,7 +531,7 @@ func firstNonEmpty(vals ...string) string {
 // dashboard's connection status.
 type BridgeKey struct {
 	ID       string `json:"id"`
-	Name     string `json:"name"`    // friendly label, e.g. "Craig's MacBook"
+	Name     string `json:"name"`    // friendly label, e.g. "Dale's MacBook"
 	Key      string `json:"key"`     // the secret as stored: its SHA-256 (bridgeKeyHash); the secret itself is shown once on creation
 	Owner    string `json:"owner"`   // gohort user this bridge belongs to
 	Service  string `json:"service"` // "imessage", "telegram", ... (the bridge's service id)

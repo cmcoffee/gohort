@@ -217,7 +217,7 @@ func TestTheFoldIsMarkedWhereTheAgentStopsReading(t *testing.T) {
 // End to end: the session a page loads carries the mark, and only there.
 func TestALoadedThreadCarriesTheFoldMark(t *testing.T) {
 	app, req, udb := authedApp(t)
-	if _, err := saveAgent(udb, AgentRecord{ID: "ag", Owner: "alice", Name: "Wiwee", OrchestratorPrompt: "p"}); err != nil {
+	if _, err := saveAgent(udb, AgentRecord{ID: "ag", Owner: "alice", Name: "Pebble", OrchestratorPrompt: "p"}); err != nil {
 		t.Fatal(err)
 	}
 	seedFoldSession(t, udb, "ag", "s1", 30)

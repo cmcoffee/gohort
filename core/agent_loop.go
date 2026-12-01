@@ -3347,7 +3347,7 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 	}
 
 	// A turn that called NOTHING leaves no trail but its own words, and
-	// without them a failure cannot be diagnosed at all. Observed: "Wiwee,
+	// without them a failure cannot be diagnosed at all. Observed: "Pebble,
 	// try again" answered in 66 characters with zero tool calls — the
 	// framework recorded the length and nothing else, so whether the reply
 	// was an honest refusal or a fresh empty promise was unknowable after

@@ -45,7 +45,7 @@ func fetchGuardrailRows(t *testing.T, app *OrchestrateApp, cookie *http.Cookie, 
 func TestConsoleGuardrailsInterleavesAgentsNewestFirst(t *testing.T) {
 	app, udb, cookie := consoleGuardrailApp(t)
 	for _, a := range []AgentRecord{
-		{ID: "a1", Name: "Wiwee", Owner: "u", OrchestratorPrompt: "p"},
+		{ID: "a1", Name: "Pebble", Owner: "u", OrchestratorPrompt: "p"},
 		{ID: "a2", Name: "Scribe", Owner: "u", OrchestratorPrompt: "p"},
 	} {
 		if _, err := saveAgent(udb, a); err != nil {
@@ -70,14 +70,14 @@ func TestConsoleGuardrailsInterleavesAgentsNewestFirst(t *testing.T) {
 	}
 	// Each row has to say which agent it came from, or the interleave is
 	// unreadable.
-	if rows[0].Agent != "Wiwee" || rows[1].Agent != "Scribe" {
+	if rows[0].Agent != "Pebble" || rows[1].Agent != "Scribe" {
 		t.Errorf("rows lost their agent: %+v / %+v", rows[0], rows[1])
 	}
 }
 
 func TestConsoleGuardrailsCarriesTheDetail(t *testing.T) {
 	app, udb, cookie := consoleGuardrailApp(t)
-	if _, err := saveAgent(udb, AgentRecord{ID: "a1", Name: "Wiwee", Owner: "u", OrchestratorPrompt: "p"}); err != nil {
+	if _, err := saveAgent(udb, AgentRecord{ID: "a1", Name: "Pebble", Owner: "u", OrchestratorPrompt: "p"}); err != nil {
 		t.Fatalf("save agent: %v", err)
 	}
 	appendGuardrailBlock(udb, "a1", GuardrailBlock{

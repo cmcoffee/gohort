@@ -149,7 +149,7 @@ func TestReadAloudIsMountedForSignedInUsers(t *testing.T) {
 	if code := post(""); code != http.StatusForbidden {
 		t.Errorf("signed out: %d, want 403", code)
 	}
-	if code := post("craig"); code != http.StatusServiceUnavailable {
+	if code := post("dale"); code != http.StatusServiceUnavailable {
 		t.Errorf("signed in, speech off: %d, want 503 (past the sign-in check)", code)
 	}
 	var dictate http.HandlerFunc
@@ -164,7 +164,7 @@ func TestReadAloudIsMountedForSignedInUsers(t *testing.T) {
 	prevSTT := media.GetTranscribeConfig()
 	media.SetTranscribeConfig(media.TranscribeConfig{Enabled: false})
 	t.Cleanup(func() { media.SetTranscribeConfig(prevSTT) })
-	for user, want := range map[string]int{"": http.StatusForbidden, "craig": http.StatusServiceUnavailable} {
+	for user, want := range map[string]int{"": http.StatusForbidden, "dale": http.StatusServiceUnavailable} {
 		r := asUser(t, media.DictatePath, user)
 		r.Method = http.MethodPost
 		w := httptest.NewRecorder()
@@ -174,7 +174,7 @@ func TestReadAloudIsMountedForSignedInUsers(t *testing.T) {
 		}
 	}
 
-	r := asUser(t, media.ReadAloudPath+"/nope", "craig")
+	r := asUser(t, media.ReadAloudPath+"/nope", "dale")
 	w := httptest.NewRecorder()
 	stream(w, r)
 	if w.Code != http.StatusNotFound {

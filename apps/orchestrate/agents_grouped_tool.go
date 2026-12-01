@@ -1592,7 +1592,7 @@ func (ar *agentsRun) buildCatalog() {
 	}
 	// Channel-scoped messaging tools (list_chats / read_chat / send_message)
 	// for the TARGET's own bound channels. Without this a channel-bound agent
-	// (e.g. a WiWee transport agent) dispatched via agents(action="run") has no
+	// (e.g. a Pebble transport agent) dispatched via agents(action="run") has no
 	// send_message tool, so "post this to the group" becomes a hallucinated
 	// success — the agent claims it sent but nothing reaches the channel. The
 	// external dispatch paths (RunAgentSync / RunAgentSyncContinuing) already
@@ -1950,7 +1950,7 @@ func (ar *agentsRun) finish() bool {
 	// reached it, so a dispatched cortex/channel agent is AWARE another agent
 	// asked it to do something. The dispatch ran in the throwaway
 	// dispatch:<...> session, disconnected from the agent's standing thread, so
-	// without this a channel agent (WiWee) posts to its group on request and
+	// without this a channel agent (Pebble) posts to its group on request and
 	// then can't field follow-ups about what it just "said". from = the
 	// dispatching parent; the request text itself is the observation. Not a
 	// request inside one family: a sub-agent's note lands in its parent's

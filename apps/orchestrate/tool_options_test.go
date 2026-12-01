@@ -133,7 +133,7 @@ func TestBuilderAuthoringToolsSurvivesANilTurn(t *testing.T) {
 			t.Fatalf("builderAuthoringTools panicked with a nil turn: %v", r)
 		}
 	}()
-	tools := builderAuthoringTools(&ToolSession{Username: "craig"}, nil)
+	tools := builderAuthoringTools(&ToolSession{Username: "dale"}, nil)
 	if len(tools) == 0 {
 		t.Error("no authoring tools built")
 	}

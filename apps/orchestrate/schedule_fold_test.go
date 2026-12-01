@@ -34,7 +34,7 @@ func (r *recordingRecurring) recurringTasks() []recurringTaskRow { return r.task
 // pattern, no max_fires chosen by the agent.
 func TestPlainAgentScheduleIsItsOwnRecurringPath(t *testing.T) {
 	rec := &recordingRecurring{}
-	tool := scheduleToolDef(nil, "craig", "a1", nil, rec)
+	tool := scheduleToolDef(nil, "dale", "a1", nil, rec)
 	when := tool.Tool.Parameters["when"]
 	if len(when.Enum) != 2 || when.Enum[0] != "at" || when.Enum[1] != "every" {
 		t.Errorf("a plain agent is offered %v; it can only keep its own clock", when.Enum)
@@ -117,7 +117,7 @@ func TestAuthorScheduleFoldsBothPaths(t *testing.T) {
 	PreInitScheduler()
 	rec := &recordingRecurring{}
 	var tool AgentToolDef
-	for _, td := range operatorManagementToolsFor(&ToolSession{Username: "craig"}, "seed-builder", rec) {
+	for _, td := range operatorManagementToolsFor(&ToolSession{Username: "dale"}, "seed-builder", rec) {
 		if td.Tool.Name == "schedule" {
 			tool = td
 		}
@@ -136,13 +136,13 @@ func TestAuthorScheduleFoldsBothPaths(t *testing.T) {
 	if _, err := call(map[string]any{"when": "every", "time": "hourly", "then": "poll the thing"}); err != nil {
 		t.Fatal(err)
 	}
-	if len(rec.scheduled) != 1 || len(ListStandingAgents(db, "craig")) != 0 {
-		t.Errorf("no agent named should be the author's own task: own=%d standing=%d", len(rec.scheduled), len(ListStandingAgents(db, "craig")))
+	if len(rec.scheduled) != 1 || len(ListStandingAgents(db, "dale")) != 0 {
+		t.Errorf("no agent named should be the author's own task: own=%d standing=%d", len(rec.scheduled), len(ListStandingAgents(db, "dale")))
 	}
 	if _, err := call(map[string]any{"when": "every", "time": "hourly", "then": "poll the thing", "agent": "agent-2", "name": "poller"}); err != nil {
 		t.Fatal(err)
 	}
-	if sa, ok := GetStandingAgent(db, "craig", "poller"); !ok || sa.AgentID != "agent-2" {
+	if sa, ok := GetStandingAgent(db, "dale", "poller"); !ok || sa.AgentID != "agent-2" {
 		t.Errorf("an agent named should be a fleet schedule on it: %+v %v", sa, ok)
 	}
 	// A weekday pattern the own path cannot keep falls through to the fleet,
@@ -150,7 +150,7 @@ func TestAuthorScheduleFoldsBothPaths(t *testing.T) {
 	if _, err := call(map[string]any{"when": "every", "time": "weekdays 17:00", "then": "wrap up", "name": "wrap"}); err != nil {
 		t.Fatal(err)
 	}
-	if sa, ok := GetStandingAgent(db, "craig", "wrap"); !ok || sa.AgentID != "seed-builder" || StandingScheduleLabel(sa) != "weekdays at 17:00" {
+	if sa, ok := GetStandingAgent(db, "dale", "wrap"); !ok || sa.AgentID != "seed-builder" || StandingScheduleLabel(sa) != "weekdays at 17:00" {
 		t.Errorf("weekday pattern did not fall through to a fleet schedule: %+v %v", sa, ok)
 	}
 }
@@ -177,8 +177,8 @@ func TestOneSchedulingToolPerAgent(t *testing.T) {
 func TestScheduleSaysToLookBeforeOffering(t *testing.T) {
 	ops := map[string]ToolHandlerFunc{"create_monitor": nil}
 	for label, tool := range map[string]AgentToolDef{
-		"plain": scheduleToolDef(nil, "craig", "a1", nil, &recordingRecurring{}),
-		"fleet": scheduleToolDef(nil, "craig", "a1", ops, nil),
+		"plain": scheduleToolDef(nil, "dale", "a1", nil, &recordingRecurring{}),
+		"fleet": scheduleToolDef(nil, "dale", "a1", ops, nil),
 	} {
 		line := deferredIndexLine(tool)
 		if !strings.Contains(line, "list what exists before offering one.") {

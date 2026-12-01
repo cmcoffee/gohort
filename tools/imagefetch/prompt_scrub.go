@@ -3,7 +3,7 @@
 // The schema asks the model not to put them there, and asking is where this
 // started. Asking is not enough on its own: a name is the most natural way to
 // refer to somebody, the model has just been shown a manifest full of names,
-// and a prompt reading "Rory on a beach" looks correct to everything except the
+// and a prompt reading "Milo on a beach" looks correct to everything except the
 // renderer — which has no idea who that is and draws whoever it thinks the name
 // looks like, standing next to nothing you supplied.
 //
@@ -19,7 +19,7 @@
 //
 // Only capitalized whole-word matches. Names collide with ordinary words — Mark,
 // Rose, May, Art, Bill — and rewriting "put a mark on it" would be far worse
-// than missing a lowercase "rory". False negatives cost a nudge; false positives
+// than missing a lowercase "milo". False negatives cost a nudge; false positives
 // corrupt the request.
 //
 // What this CANNOT do is catch a description. "a man with a short beard" is
@@ -95,7 +95,7 @@ func scrubSubjectNames(prompt string, subjects []ImageSubject) (string, []string
 
 // replaceWord swaps every capitalized whole-word occurrence of word.
 //
-// Whole-word so "Roryish" and "Marketing" survive; capitalized so an ordinary
+// Whole-word so "Miloish" and "Marketing" survive; capitalized so an ordinary
 // lowercase noun that happens to be somebody's name survives too. Reports
 // whether anything changed, because the caller has to know to say so.
 func replaceWord(s, word, with string) (string, bool) {

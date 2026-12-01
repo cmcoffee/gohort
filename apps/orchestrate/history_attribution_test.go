@@ -12,14 +12,14 @@ import (
 // sentence came back quoted to the owner as something they had said.
 func TestToLLMMessagesKeepsGroupSpeakers(t *testing.T) {
 	msgs := toLLMMessages([]ChatMessage{
-		{Role: "user", Content: "I'll bring the wine", Sender: "Craig Coffee"},
+		{Role: "user", Content: "I'll bring the wine", Sender: "Dale Coffee"},
 		{Role: "user", Content: "I'm making pasta", Sender: "Dana"},
-		{Role: "assistant", Content: "Sounds good", Sender: "Wiwee"},
+		{Role: "assistant", Content: "Sounds good", Sender: "Pebble"},
 	})
 	if len(msgs) != 3 {
 		t.Fatalf("want 3 messages, got %d", len(msgs))
 	}
-	if !strings.HasPrefix(msgs[0].Content, "Craig Coffee: ") {
+	if !strings.HasPrefix(msgs[0].Content, "Dale Coffee: ") {
 		t.Errorf("owner turn lost its speaker: %q", msgs[0].Content)
 	}
 	if !strings.HasPrefix(msgs[1].Content, "Dana: ") {
@@ -27,7 +27,7 @@ func TestToLLMMessagesKeepsGroupSpeakers(t *testing.T) {
 	}
 	// Assistant turns are the agent's own voice; naming them would put a second
 	// speaker label on a message that already has one.
-	if strings.HasPrefix(msgs[2].Content, "Wiwee: ") {
+	if strings.HasPrefix(msgs[2].Content, "Pebble: ") {
 		t.Errorf("assistant turn should not be prefixed: %q", msgs[2].Content)
 	}
 }

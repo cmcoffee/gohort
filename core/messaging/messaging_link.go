@@ -92,7 +92,7 @@ type MessagingLink interface {
 	// ResolveRecipient turns a loose recipient string — a contact/group display
 	// name, a handle (phone/email), or a chat_id, ANY identifier the caller saw
 	// in ListChats — into a concrete chat. This lets a caller (the Operator's
-	// LLM) address a recipient the natural way ("WiWee") instead of tracking an
+	// LLM) address a recipient the natural way ("Pebble") instead of tracking an
 	// opaque chat id. Returns the matched summary (ChatID set for a known
 	// conversation, or just Handle for a brand-new handle-shaped recipient). ok
 	// is false when the string matches no conversation and isn't handle-shaped.

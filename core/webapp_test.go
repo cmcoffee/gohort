@@ -17,20 +17,20 @@ import (
 // the ribbon's reach without the ribbon's disclosure.
 
 func TestMaskedLabel_OwnerSeesTheRealThing(t *testing.T) {
-	e := LiveEntry{Label: "how do I tell my boss I'm leaving", App: "Gohort", Owner: "craig"}
-	if got := e.MaskedLabel("craig"); got != e.Label {
+	e := LiveEntry{Label: "how do I tell my boss I'm leaving", App: "Gohort", Owner: "dale"}
+	if got := e.MaskedLabel("dale"); got != e.Label {
 		t.Errorf("owner must see the real label, got %q", got)
 	}
 }
 
 func TestMaskedLabel_EveryoneElseGetsGeneric(t *testing.T) {
-	e := LiveEntry{Label: "how do I tell my boss I'm leaving", App: "Gohort", Owner: "craig"}
+	e := LiveEntry{Label: "how do I tell my boss I'm leaving", App: "Gohort", Owner: "dale"}
 	for _, viewer := range []string{"dana", "", "admin"} {
 		got := e.MaskedLabel(viewer)
 		if got == e.Label {
 			t.Errorf("viewer %q must not see the label", viewer)
 		}
-		if got != "Gohort - craig" {
+		if got != "Gohort - dale" {
 			t.Errorf("viewer %q: got %q", viewer, got)
 		}
 	}
@@ -41,7 +41,7 @@ func TestMaskedLabel_UnknownOwnerFailsClosed(t *testing.T) {
 	// default — including to a viewer who happens to be the real owner,
 	// since nothing here can tell.
 	e := LiveEntry{Label: "quarterly layoff modeling", App: "Deep Research"}
-	for _, viewer := range []string{"craig", ""} {
+	for _, viewer := range []string{"dale", ""} {
 		if got := e.MaskedLabel(viewer); got != "Deep Research - another user" {
 			t.Errorf("viewer %q: got %q", viewer, got)
 		}
@@ -61,13 +61,13 @@ func TestMaskedLabel_PreservesTreeIndent(t *testing.T) {
 	// The nested run view renders depth from the label's own prefix; masking
 	// that away would flatten the tree.
 	cases := []struct{ label, want string }{
-		{"↳ sub-question about severance", "↳ Gohort - craig"},
-		{"  ↳ deeper", "  ↳ Gohort - craig"},
-		{"    ↳ deeper still", "    ↳ Gohort - craig"},
-		{"top level", "Gohort - craig"},
+		{"↳ sub-question about severance", "↳ Gohort - dale"},
+		{"  ↳ deeper", "  ↳ Gohort - dale"},
+		{"    ↳ deeper still", "    ↳ Gohort - dale"},
+		{"top level", "Gohort - dale"},
 	}
 	for _, c := range cases {
-		e := LiveEntry{Label: c.label, App: "Gohort", Owner: "craig"}
+		e := LiveEntry{Label: c.label, App: "Gohort", Owner: "dale"}
 		if got := e.MaskedLabel("dana"); got != c.want {
 			t.Errorf("label %q → %q, want %q", c.label, got, c.want)
 		}
@@ -75,8 +75,8 @@ func TestMaskedLabel_PreservesTreeIndent(t *testing.T) {
 }
 
 func TestMaskedLabel_NoAppStillMasks(t *testing.T) {
-	e := LiveEntry{Label: "sensitive", Owner: "craig"}
-	if got := e.MaskedLabel("dana"); got != "Active session - craig" {
+	e := LiveEntry{Label: "sensitive", Owner: "dale"}
+	if got := e.MaskedLabel("dana"); got != "Active session - dale" {
 		t.Errorf("got %q", got)
 	}
 }
@@ -100,7 +100,7 @@ func TestSplitLiveIndent(t *testing.T) {
 func TestLiveEntry_OwnerNeverSerialized(t *testing.T) {
 	// Owner is a server-side masking input, not something the browser needs.
 	// If it ever ships in the JSON it becomes a second disclosure channel.
-	if !jsonOmitsField(LiveEntry{Owner: "craig", Label: "x"}, "craig") {
+	if !jsonOmitsField(LiveEntry{Owner: "dale", Label: "x"}, "dale") {
 		t.Error("Owner must not appear in the serialized entry")
 	}
 }
@@ -108,7 +108,7 @@ func TestLiveEntry_OwnerNeverSerialized(t *testing.T) {
 func TestSetOwner_NilSafe(t *testing.T) {
 	// Register returns nil at the concurrency cap; chaining must not panic.
 	var s *LiveSession[string]
-	if got := s.SetOwner("craig"); got != nil {
+	if got := s.SetOwner("dale"); got != nil {
 		t.Error("SetOwner on nil must return nil")
 	}
 }
@@ -155,16 +155,16 @@ func withUsers(t *testing.T) {
 	t.Helper()
 	prev := AuthDB
 	db := &DBase{Store: kvlite.MemStore()}
-	AuthSetUser(db, "craig", "pw", true)
+	AuthSetUser(db, "dale", "pw", true)
 	AuthDB = func() Database { return db }
 	t.Cleanup(func() { AuthDB = prev })
 }
 
 func TestMayViewOwnerOnly(t *testing.T) {
 	withUsers(t)
-	m := ownershipMap(t, map[string]string{"s1": "craig"})
+	m := ownershipMap(t, map[string]string{"s1": "dale"})
 
-	if !m.MayView("craig", "s1") {
+	if !m.MayView("dale", "s1") {
 		t.Error("the owner must be able to view their own session")
 	}
 	if m.MayView("dana", "s1") {
@@ -182,7 +182,7 @@ func TestMayViewUntaggedSessionIsNobodys(t *testing.T) {
 	withUsers(t)
 	m := ownershipMap(t, map[string]string{"orphan": ""})
 
-	for _, viewer := range []string{"craig", "dana", ""} {
+	for _, viewer := range []string{"dale", "dana", ""} {
 		if m.MayView(viewer, "orphan") {
 			t.Errorf("viewer %q reached an untagged session", viewer)
 		}
@@ -193,9 +193,9 @@ func TestMayViewMissingSessionAnswersLikeNotYours(t *testing.T) {
 	// One answer for "no such session" and "not yours", so probing cannot tell
 	// whether somebody else is running something.
 	withUsers(t)
-	m := ownershipMap(t, map[string]string{"s1": "craig"})
+	m := ownershipMap(t, map[string]string{"s1": "dale"})
 
-	if m.MayView("craig", "nope") {
+	if m.MayView("dale", "nope") {
 		t.Error("a missing session must not be viewable")
 	}
 }
@@ -215,9 +215,9 @@ func TestMayViewSingleTenantDeploymentAllowsAll(t *testing.T) {
 }
 
 func TestOwnerOfDistinguishesMissingFromUntagged(t *testing.T) {
-	m := ownershipMap(t, map[string]string{"tagged": "craig", "orphan": ""})
+	m := ownershipMap(t, map[string]string{"tagged": "dale", "orphan": ""})
 
-	if owner, ok := m.OwnerOf("tagged"); !ok || owner != "craig" {
+	if owner, ok := m.OwnerOf("tagged"); !ok || owner != "dale" {
 		t.Errorf("tagged session: got (%q, %v)", owner, ok)
 	}
 	if owner, ok := m.OwnerOf("orphan"); !ok || owner != "" {
@@ -251,7 +251,7 @@ func asUser(t *testing.T, target, username string) *http.Request {
 func TestHandleEventsRefusesAnotherUsersSession(t *testing.T) {
 	withUsers(t)
 	AuthSetUser(AuthDB(), "dana", "pw", false)
-	m := ownershipMap(t, map[string]string{"s1": "craig"})
+	m := ownershipMap(t, map[string]string{"s1": "dale"})
 	h := m.HandleEvents()
 
 	w := httptest.NewRecorder()
@@ -264,7 +264,7 @@ func TestHandleEventsRefusesAnotherUsersSession(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	h(w, asUser(t, "/api/events?id=s1", "craig"))
+	h(w, asUser(t, "/api/events?id=s1", "dale"))
 	if w.Code != http.StatusOK {
 		t.Fatalf("the owner must get their own events, got %d", w.Code)
 	}
@@ -280,11 +280,11 @@ func TestHandleCancelRefusesAnotherUsersSession(t *testing.T) {
 	m := NewLiveSessionMap[ownEvent](0)
 	_, cancel := context.WithCancel(context.Background())
 	cancelled := false
-	m.Register("s1", "topic", func() { cancelled = true; cancel() }).SetOwner("craig")
+	m.Register("s1", "topic", func() { cancelled = true; cancel() }).SetOwner("dale")
 
 	// A GET (a link on another site, too) stops nothing.
 	w := httptest.NewRecorder()
-	m.HandleCancel("test")(w, asUser(t, "/api/cancel?id=s1", "craig"))
+	m.HandleCancel("test")(w, asUser(t, "/api/cancel?id=s1", "dale"))
 	if w.Code != http.StatusMethodNotAllowed || cancelled {
 		t.Fatalf("a GET cancelled the run: %d", w.Code)
 	}
@@ -295,11 +295,11 @@ func TestHandleCancelRefusesAnotherUsersSession(t *testing.T) {
 		t.Fatalf("dana must get 404, got %d", w.Code)
 	}
 	if cancelled {
-		t.Fatal("dana cancelled craig's run")
+		t.Fatal("dana cancelled dale's run")
 	}
 
 	w = httptest.NewRecorder()
-	m.HandleCancel("test")(w, postAs(asUser(t, "/api/cancel?id=s1", "craig")))
+	m.HandleCancel("test")(w, postAs(asUser(t, "/api/cancel?id=s1", "dale")))
 	if w.Code != http.StatusOK {
 		t.Fatalf("the owner must be able to cancel, got %d", w.Code)
 	}
@@ -313,7 +313,7 @@ func TestHandleLiveMasksOtherUsersLabels(t *testing.T) {
 	// /api/live applies to the very same entries.
 	withUsers(t)
 	AuthSetUser(AuthDB(), "dana", "pw", false)
-	m := ownershipMap(t, map[string]string{"s1": "craig"})
+	m := ownershipMap(t, map[string]string{"s1": "dale"})
 
 	w := httptest.NewRecorder()
 	m.HandleLive()(w, asUser(t, "/api/live", "dana"))
@@ -327,12 +327,12 @@ func TestHandleLiveMasksOtherUsersLabels(t *testing.T) {
 	}
 	for _, e := range entries {
 		if strings.Contains(e.Label, "boss") {
-			t.Errorf("dana read craig's label: %q", e.Label)
+			t.Errorf("dana read dale's label: %q", e.Label)
 		}
 	}
 
 	w = httptest.NewRecorder()
-	m.HandleLive()(w, asUser(t, "/api/live", "craig"))
+	m.HandleLive()(w, asUser(t, "/api/live", "dale"))
 	_ = json.Unmarshal(w.Body.Bytes(), &entries)
 	found := false
 	for _, e := range entries {
@@ -578,20 +578,20 @@ func TestNoticesAreClearedByPOSTOnly(t *testing.T) {
 	prevRoot := RootDB
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	t.Cleanup(func() { RootDB = prevRoot })
-	notices.Record(RootDB, notices.Notice{Owner: "craig", Kind: notices.KindStopped, Title: "something happened"})
+	notices.Record(RootDB, notices.Notice{Owner: "dale", Kind: notices.KindStopped, Title: "something happened"})
 	for _, h := range []http.HandlerFunc{handleNotificationRead, handleNotificationDismiss} {
 		w := httptest.NewRecorder()
-		h(w, asUser(t, "/api/notifications/dismiss", "craig"))
+		h(w, asUser(t, "/api/notifications/dismiss", "dale"))
 		if w.Code != http.StatusMethodNotAllowed {
 			t.Errorf("a GET answered %d, want 405", w.Code)
 		}
 	}
-	if len(notices.List(RootDB, "craig")) != 1 || notices.Unread(RootDB, "craig") != 1 {
+	if len(notices.List(RootDB, "dale")) != 1 || notices.Unread(RootDB, "dale") != 1 {
 		t.Fatal("a GET cleared the notices")
 	}
 	w := httptest.NewRecorder()
-	handleNotificationDismiss(w, postAs(asUser(t, "/api/notifications/dismiss", "craig")))
-	if w.Code != http.StatusNoContent || len(notices.List(RootDB, "craig")) != 0 {
+	handleNotificationDismiss(w, postAs(asUser(t, "/api/notifications/dismiss", "dale")))
+	if w.Code != http.StatusNoContent || len(notices.List(RootDB, "dale")) != 0 {
 		t.Errorf("a POST did not clear them: %d", w.Code)
 	}
 }
@@ -602,9 +602,9 @@ func TestTheBellIsHandedANoticesLink(t *testing.T) {
 	prevRoot := RootDB
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	t.Cleanup(func() { RootDB = prevRoot })
-	notices.Record(RootDB, notices.Notice{Owner: "craig", Title: "Extract finished", Link: "/apps/prep/?work=j1"})
+	notices.Record(RootDB, notices.Notice{Owner: "dale", Title: "Extract finished", Link: "/apps/prep/?work=j1"})
 	w := httptest.NewRecorder()
-	handleNotifications(w, asUser(t, "/api/notifications", "craig"))
+	handleNotifications(w, asUser(t, "/api/notifications", "dale"))
 	if !strings.Contains(w.Body.String(), `"link":"/apps/prep/?work=j1"`) {
 		t.Errorf("the bell's list has no link: %s", w.Body.String())
 	}

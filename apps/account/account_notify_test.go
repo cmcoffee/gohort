@@ -28,7 +28,7 @@ func TestForwardingOptionsSayWhatTheyCanDo(t *testing.T) {
 
 	// The one that surprises people: there is no separate address on an
 	// account, so a username that is not an email can never receive one.
-	opts := byValue("craig")
+	opts := byValue("dale")
 	if !strings.Contains(opts["email"], "username is not an email") {
 		t.Errorf("email does not explain why it cannot reach this account: %q", opts["email"])
 	}
@@ -46,7 +46,7 @@ func TestForwardingOptionsSayWhatTheyCanDo(t *testing.T) {
 	// With a bridge, phone stops apologizing and "both" names only the half
 	// that is missing, so the reader knows which one to go and fix.
 	NoticePhoneReady = func(string) bool { return true }
-	opts = byValue("craig")
+	opts = byValue("dale")
 	if strings.Contains(opts["phone"], "unavailable") {
 		t.Errorf("phone is available and still says otherwise: %q", opts["phone"])
 	}
@@ -57,7 +57,7 @@ func TestForwardingOptionsSayWhatTheyCanDo(t *testing.T) {
 	// Every option is still OFFERED whatever the state: a stored choice has to
 	// render as itself, and a setting that vanishes when its transport goes
 	// down is one nobody can reason about.
-	if len(notifyForwardOptions("craig")) != 4 {
+	if len(notifyForwardOptions("dale")) != 4 {
 		t.Error("an unavailable option was dropped from the list")
 	}
 }

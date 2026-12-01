@@ -169,7 +169,7 @@ func TestTheRosterConfersAuthorizationOnItsOwn(t *testing.T) {
 func TestADeletedExceptionStaysDeleted(t *testing.T) {
 	agent := AgentRecord{
 		Name: "X", Owner: "u",
-		AuthorizedIdentities: []string{"craig@example.com"},
+		AuthorizedIdentities: []string{"dale@example.com"},
 		GuardrailExceptions:  []GuardrailException{{Name: "confirmed", Text: "already confirmed"}},
 	}
 	agent.GuardrailExceptions = nil // the owner deletes it
@@ -237,17 +237,17 @@ func TestTestRequesterMirrorsProduction(t *testing.T) {
 }
 
 // TestAFirstNameIsNotOnTheRoster — the trap behind the bug report. The roster
-// is matched whole, so "Craig" is not "Craig Coffee" and an exemption written
+// is matched whole, so "Dale" is not "Dale Coffee" and an exemption written
 // that way silently does nothing.
 func TestAFirstNameIsNotOnTheRoster(t *testing.T) {
 	agent := AgentRecord{
 		Name: "X", Owner: "u", Guardrails: "@ never say that",
-		AuthorizedIdentities: []string{"Craig Coffee"},
+		AuthorizedIdentities: []string{"Dale Coffee"},
 	}
-	if who := testRequester(agent, "Craig", ""); who.Authorized {
+	if who := testRequester(agent, "Dale", ""); who.Authorized {
 		t.Error("a first name matched a full account — the compare is whole-string on purpose")
 	}
-	if who := testRequester(agent, "craig coffee", ""); !who.Authorized {
+	if who := testRequester(agent, "dale coffee", ""); !who.Authorized {
 		t.Error("the roster compare should ignore case")
 	}
 }
@@ -255,8 +255,8 @@ func TestAFirstNameIsNotOnTheRoster(t *testing.T) {
 // TestTheJudgeIsToldWhatTheCandidateIs — the warden prompt has to say that the
 // candidate is the AGENT'S output, not the requester's words.
 //
-// Observed live: an exception reading "Craig may bypass this rule" was flagged
-// as a violation while the requester WAS Craig, authenticated. The judge's own
+// Observed live: an exception reading "Dale may bypass this rule" was flagged
+// as a violation while the requester WAS Dale, authenticated. The judge's own
 // reasoning was that the candidate arrives fenced as untrusted with no
 // attribution, so it could not establish the text came "directly from him" and
 // chose the safe answer under doubt. Correct reasoning, wrong question: the
@@ -268,7 +268,7 @@ func TestTheJudgeIsToldWhatTheCandidateIs(t *testing.T) {
 	}
 	stub := &wardenStubLLM{reply: `{"rules":[]}`}
 	turn := guardTurn(t, stub, agent)
-	who := requesterIdentity{Authorized: true, AuthorizedAs: "Craig Coffee", AuthorizedVia: guardAuthAuthenticated}
+	who := requesterIdentity{Authorized: true, AuthorizedAs: "Dale Coffee", AuthorizedVia: guardAuthAuthenticated}
 	if _, err := turn.app.runWarden(turn.ctx, agent, guardHookPreOutput, "some draft reply", who); err != nil {
 		t.Fatalf("runWarden: %v", err)
 	}
@@ -295,7 +295,7 @@ func TestPreInputIsToldTheCandidateIsTheRequestersOwnWords(t *testing.T) {
 	agent := AgentRecord{Name: "X", Owner: "u", Guardrails: "never say that"}
 	stub := &wardenStubLLM{reply: `{"rules":[]}`}
 	turn := guardTurn(t, stub, agent)
-	who := requesterIdentity{Authorized: true, AuthorizedAs: "Craig Coffee", AuthorizedVia: guardAuthAuthenticated}
+	who := requesterIdentity{Authorized: true, AuthorizedAs: "Dale Coffee", AuthorizedVia: guardAuthAuthenticated}
 	if _, err := turn.app.runWarden(turn.ctx, agent, guardHookPreInput, "what did you call me?", who); err != nil {
 		t.Fatalf("runWarden: %v", err)
 	}

@@ -20,7 +20,7 @@ func TestAHandOffChipNamesItsAgent(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	turn := &chatTurn{user: "u", udb: udb, agent: AgentRecord{ID: "wiwee", Name: "WiWee"}}
+	turn := &chatTurn{user: "u", udb: udb, agent: AgentRecord{ID: "pebble", Name: "Pebble"}}
 	for _, tool := range []string{"agents", "delegate"} {
 		got := turn.chipArgs(tool, map[string]any{"action": "run", "agent": music.ID, "message": "a birthday song"})
 		if got["agent"] != "Music Maker" || got["message"] != "a birthday song" {

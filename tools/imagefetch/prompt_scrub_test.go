@@ -2,7 +2,7 @@ package imagefetch
 
 // A check that rewrites a user's request has to be wrong far less often than
 // the thing it fixes. These pin the precision filters as hard as the behavior:
-// missing a lowercase "rory" costs a nudge, but rewriting "put a mark on it"
+// missing a lowercase "milo" costs a nudge, but rewriting "put a mark on it"
 // corrupts the request, and a check that corrupts requests gets turned off.
 
 import (
@@ -15,31 +15,31 @@ import (
 func person(name string) ImageSubject { return ImageSubject{Person: true, Name: name} }
 
 func TestAttachedNameBecomesItsPosition(t *testing.T) {
-	got, replaced := scrubSubjectNames("Rory on a beach at sunset", []ImageSubject{person("Rory")})
+	got, replaced := scrubSubjectNames("Milo on a beach at sunset", []ImageSubject{person("Milo")})
 	if got != "the person in the first image on a beach at sunset" {
 		t.Errorf("got %q", got)
 	}
-	if len(replaced) != 1 || replaced[0] != "Rory" {
+	if len(replaced) != 1 || replaced[0] != "Milo" {
 		t.Errorf("the model has to be told what changed, got %v", replaced)
 	}
 
 	// Two people, two positions — the blend case, and the reason the subject
 	// list is index-aligned with the images list.
-	got, _ = scrubSubjectNames("Rory and Henry shaking hands", []ImageSubject{person("Rory"), person("Henry")})
+	got, _ = scrubSubjectNames("Milo and Henry shaking hands", []ImageSubject{person("Milo"), person("Henry")})
 	if !strings.Contains(got, "the person in the first image") || !strings.Contains(got, "the person in the second image") {
 		t.Errorf("each name takes its own position, got %q", got)
 	}
 }
 
 func TestPossessiveKeepsItsGrammar(t *testing.T) {
-	// "Rory's face" must not become "the person in the first image's face",
+	// "Milo's face" must not become "the person in the first image's face",
 	// which reads as the image's face rather than the person's.
-	got, _ := scrubSubjectNames("Rory's face on the body in the second", []ImageSubject{person("Rory")})
+	got, _ := scrubSubjectNames("Milo's face on the body in the second", []ImageSubject{person("Milo")})
 	if got != "the first image's face on the body in the second" {
 		t.Errorf("got %q", got)
 	}
 	// The curly apostrophe a phone keyboard produces counts too.
-	got, _ = scrubSubjectNames("Rory’s hair", []ImageSubject{person("Rory")})
+	got, _ = scrubSubjectNames("Milo’s hair", []ImageSubject{person("Milo")})
 	if got != "the first image's hair" {
 		t.Errorf("got %q", got)
 	}
@@ -80,8 +80,8 @@ func TestOnlyPeopleAreScrubbed(t *testing.T) {
 		t.Errorf("a non-person subject must be left alone, got %q", got)
 	}
 	// And an image with no subject at all contributes nothing.
-	got, _ = scrubSubjectNames("Rory on a beach", []ImageSubject{{}})
-	if got != "Rory on a beach" {
+	got, _ = scrubSubjectNames("Milo on a beach", []ImageSubject{{}})
+	if got != "Milo on a beach" {
 		t.Errorf("an unsubjected image cannot claim a name, got %q", got)
 	}
 }
@@ -90,7 +90,7 @@ func TestNothingToDoIsNoChange(t *testing.T) {
 	// The overwhelmingly common case: the prompt is already positional, or
 	// there are no subjects. It must cost nothing and say nothing.
 	got, replaced := scrubSubjectNames("the face from the first picture on the body in the second",
-		[]ImageSubject{person("Rory"), person("Henry")})
+		[]ImageSubject{person("Milo"), person("Henry")})
 	if got != "the face from the first picture on the body in the second" {
 		t.Errorf("a correct prompt was altered: %q", got)
 	}
@@ -127,14 +127,14 @@ func libraryWith(t *testing.T, name string) *ToolSession {
 // render that invents the wrong face has already cost the time and is already
 // deliverable — a note under it is something the model can read and ship anyway.
 func TestRenderIsRefusedBeforeItInventsAFaceWeHave(t *testing.T) {
-	sess := libraryWith(t, "Rory")
+	sess := libraryWith(t, "Milo")
 
-	err := refuseUnpassedPeople(sess, "Rory standing on a beach", nil)
+	err := refuseUnpassedPeople(sess, "Milo standing on a beach", nil)
 	if err == nil {
 		t.Fatal("a prompt naming someone we have a picture of must not render")
 	}
 	// The refusal has to carry the fix, or the model retries the same call.
-	for _, want := range []string{"image#rory", "references", "not capitalized"} {
+	for _, want := range []string{"image#milo", "references", "not capitalized"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal missing %q: %v", want, err)
 		}
@@ -147,17 +147,17 @@ func TestRenderIsRefusedBeforeItInventsAFaceWeHave(t *testing.T) {
 }
 
 func TestPassingThePictureSatisfiesTheCheck(t *testing.T) {
-	sess := libraryWith(t, "Rory")
+	sess := libraryWith(t, "Milo")
 	// Same prompt, but the reference is attached: allowed, and the name is
 	// rewritten to where the picture is rather than left to fight with it.
-	out, note, err := checkPromptSubjects(sess, "Rory standing on a beach", []string{"image#rory"})
+	out, note, err := checkPromptSubjects(sess, "Milo standing on a beach", []string{"image#milo"})
 	if err != nil {
 		t.Fatalf("passing the picture must be enough: %v", err)
 	}
 	if !strings.Contains(out, "the person in the first image") {
 		t.Errorf("the name should have become a position: %q", out)
 	}
-	if strings.Contains(out, "Rory") {
+	if strings.Contains(out, "Milo") {
 		t.Errorf("the name must not reach the backend: %q", out)
 	}
 	if note == "" {
@@ -168,7 +168,7 @@ func TestPassingThePictureSatisfiesTheCheck(t *testing.T) {
 // An unrelated prompt is untouched — the overwhelmingly common call, and the
 // one where a false positive would be noticed first.
 func TestAnUnrelatedPromptIsNotBlocked(t *testing.T) {
-	sess := libraryWith(t, "Rory")
+	sess := libraryWith(t, "Milo")
 	out, note, err := checkPromptSubjects(sess, "a snowy mountain at dusk", nil)
 	if err != nil {
 		t.Fatalf("unrelated prompt blocked: %v", err)
@@ -185,10 +185,10 @@ func TestAGeneratedFaceIsNotOfferedAsTheReference(t *testing.T) {
 	SetImageDir(t.TempDir())
 	sess := &ToolSession{Username: "alice", AgentID: "agent1", WorkspaceDir: t.TempDir()}
 	ref := RecordRecentImage(sess, []byte("\x89PNG\r\n\x1a\nrender"), "generated: a man", ImageFromGenerated)
-	if _, err := KeepImageOf(sess, ref, "rory", "", person("Rory")); err != nil {
+	if _, err := KeepImageOf(sess, ref, "milo", "", person("Milo")); err != nil {
 		t.Fatal(err)
 	}
-	if err := refuseUnpassedPeople(sess, "Rory on a beach", nil); err != nil {
+	if err := refuseUnpassedPeople(sess, "Milo on a beach", nil); err != nil {
 		t.Errorf("an agent-made face is not a likeness and must not gate a render: %v", err)
 	}
 }

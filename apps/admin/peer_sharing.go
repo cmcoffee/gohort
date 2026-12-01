@@ -829,7 +829,7 @@ func peerSharingSections() []ui.Section {
 							// add is the one that has what you want (gpu-box). Naming
 							// both ends gpu-box would teach the direction backwards.
 							//
-							// It read "craig's MacBook", which pointed at the wrong
+							// It read "dale's MacBook", which pointed at the wrong
 							// key entirely: a laptop running the desktop app
 							// authenticates with a DESKTOP key (core/desktop_key.go,
 							// auto-provisioned, its own endpoint), never with one of

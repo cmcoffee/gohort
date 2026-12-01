@@ -66,7 +66,7 @@ func TestKnownMonitorHasAFiringCeiling(t *testing.T) {
 	wakeFixture(t)
 	operatorEventFires = NewRateLimiter(2, time.Minute)
 	SaveEventMonitor(RootDB, EventMonitor{
-		Owner: "craig", Name: "watch", Kind: EventKindWebhook, Token: "tok-abc", Paused: true,
+		Owner: "dale", Name: "watch", Kind: EventKindWebhook, Token: "tok-abc", Paused: true,
 	})
 	T := &OrchestrateApp{}
 
@@ -94,7 +94,7 @@ func TestEventBodyIsBounded(t *testing.T) {
 	// read was both a memory question and a token-spend one.
 	wakeFixture(t)
 	SaveEventMonitor(RootDB, EventMonitor{
-		Owner: "craig", Name: "watch", Kind: EventKindWebhook, Token: "tok-abc", Paused: true,
+		Owner: "dale", Name: "watch", Kind: EventKindWebhook, Token: "tok-abc", Paused: true,
 	})
 	T := &OrchestrateApp{}
 

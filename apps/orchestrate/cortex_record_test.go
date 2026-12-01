@@ -160,10 +160,10 @@ func TestAMachineDelegationIsRecordedNotListed(t *testing.T) {
 		t.Errorf("the real session should still be listed, got %d", n)
 	}
 
-	recordMachineDelegation(db, comedian.ID, "WiWee", "ComedianDelegate", "Answer this request: tell a joke",
+	recordMachineDelegation(db, comedian.ID, "Pebble", "ComedianDelegate", "Answer this request: tell a joke",
 		"Why did the scarecrow win an award?", []PersistedToolCall{{Name: "get_joke", Result: "a joke"}})
 	got := cortexLines(t, db, comedian.ID)
-	if !strings.Contains(got, "WiWee: Asked in step ComedianDelegate: Answer this request: tell a joke") || !strings.Contains(got, "scarecrow") {
+	if !strings.Contains(got, "Pebble: Asked in step ComedianDelegate: Answer this request: tell a joke") || !strings.Contains(got, "scarecrow") {
 		t.Errorf("the delegate's cortex should record who asked, from which step, and what it answered:\n%s", got)
 	}
 	s, _ := loadChatSession(db, comedian.ID, cortexSessionID(comedian.ID))

@@ -16,7 +16,7 @@ import (
 func TestTheCatalogCarriesWhatTheAgentReachesAndTellsTheSession(t *testing.T) {
 	app, udb, user := newTestOrchestrate(t)
 	pinRootDB(t)
-	a, err := saveAgent(udb, AgentRecord{Name: "Wiwee", Owner: user, OrchestratorPrompt: "p", AllowBuilderDispatch: true})
+	a, err := saveAgent(udb, AgentRecord{Name: "Pebble", Owner: user, OrchestratorPrompt: "p", AllowBuilderDispatch: true})
 	if err != nil {
 		t.Fatal(err)
 	}

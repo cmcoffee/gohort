@@ -268,7 +268,7 @@ const gateNeverStands = 1.01
 // When the rules are about the name and the message has neither it nor a
 // word one letter off it, that is said too. Left unsaid, a worker told a
 // misspelling counts only when gohort names one called a bare "Wice" one
-// letter off "WiWee" and let it through. Said only under rules about the
+// letter off "Pebble" and let it through. Said only under rules about the
 // name: told about names under weather-only rules, a 9B invented a rule
 // about them.
 func (q gateQuestion) namedNote() string {
@@ -287,7 +287,7 @@ func (q gateQuestion) namedNote() string {
 // identity is who the gate speaks as, told to both of its questions: the
 // agent's name, what a rule's "you" means, and that a misspelling of the
 // name is only one gohort found in code (nearName). Told to allow "obvious
-// typos", the model read a bare "Wice" as a misspelling of "WiWee" and woke
+// typos", the model read a bare "Wice" as a misspelling of "Pebble" and woke
 // the agent in a group chat; System One, never told this, let it through
 // again, firmly enough to stand.
 func (q gateQuestion) identity() string {
@@ -636,7 +636,7 @@ const nearNameMin = 4
 // extra, one different, or two side by side swapped), ignoring case, as it is
 // written there; "" when none is, the name is shorter than nearNameMin, or the
 // word is the name itself. A name of several words is compared as one ("Wi
-// Wee" as "wiwee").
+// Wee" as "pebble").
 func nearName(text, name string) string {
 	want := []rune(strings.ToLower(strings.Join(strings.Fields(name), "")))
 	if len(want) < nearNameMin {

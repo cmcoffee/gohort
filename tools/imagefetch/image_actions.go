@@ -398,7 +398,7 @@ func imageSchemaFor(a imageActions) imageSchema {
 				" POINT AT THE PICTURES, DO NOT REDESCRIBE THEM. Name the part you mean and which image it comes from: \"the face from the first picture on the body in the second\", \"the background of the second, everything else from the first\", \"make it snowy\"." +
 				" That is the instruction, and a combine that does not say which part comes from where is the backend's guess." +
 				" What must NOT go in is who the subject IS or what they LOOK like: no names, no \"a man with a short beard\", no borrowing the wording of a caption." +
-				"The picture already carries all of that (it is why you passed it), and appearance words compete with it. The renderer draws the words, so \"Rory, a man with a short beard, on a beach\" yields a stranger with a beard next to nothing you supplied," +
+				"The picture already carries all of that (it is why you passed it), and appearance words compete with it. The renderer draws the words, so \"Milo, a man with a short beard, on a beach\" yields a stranger with a beard next to nothing you supplied," +
 				" where \"on a beach at sunset\" keeps the real person. A name is worse than useless: it means nothing to the renderer at best, and at worst pulls in whoever it thinks that name looks like." +
 				"So refer to people and things by WHERE THEY ARE (\"the person in the first image\", \"the animal on the left\"), never by name and never by description."
 		}
@@ -450,7 +450,7 @@ func imageSchemaFor(a imageActions) imageSchema {
 	params["name"] = ToolParam{Type: "string", Description: "(keep/label/forget) Short stable name for a reference image you want to still have later: \"brand_mark\", \"house_style\". Letters, digits, - and _; not a bare number. Reuse the same name to replace what it points at."}
 	params["ref"] = ToolParam{Type: "string", Description: "(keep) Which picture to keep, as an image id. Defaults to image#1, the most recent one, so keeping what you just made needs only a name."}
 	params["note"] = ToolParam{Type: "string", Description: "(keep) Optional: why you are keeping it, in one line. Stored with the image and recalled with it later, so write what a future you would need to decide whether this is the right picture."}
-	params["of"] = ToolParam{Type: "string", Description: "(keep/label) Who or what the picture is OF: \"Rory\", \"my dog Bess\", \"the office\". Set this whenever the picture shows a specific subject: it is what lets a later request that NAMES that subject find this picture instead of guessing between filenames. For a person, use the name they go by in this conversation, spelled the way you have seen it."}
+	params["of"] = ToolParam{Type: "string", Description: "(keep/label) Who or what the picture is OF: \"Milo\", \"my dog Bess\", \"the office\". Set this whenever the picture shows a specific subject: it is what lets a later request that NAMES that subject find this picture instead of guessing between filenames. For a person, use the name they go by in this conversation, spelled the way you have seen it."}
 	params["is_person"] = ToolParam{Type: "boolean", Description: "(keep/label) True when \"of\" is a person. A picture of a person is what you must work from when asked to depict them, so these are listed separately and are the only ones offered as a likeness."}
 	// Gloss it. A bare "help." reads as boilerplate every schema carries, and
 	// what this one actually does — name the pictures that are still reachable —

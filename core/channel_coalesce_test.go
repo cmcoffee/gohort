@@ -88,15 +88,15 @@ func TestSingleMessageCarriesNoMergeState(t *testing.T) {
 // — past the premise gate, out of the live-claim scope, and stored as the
 // owner's own account of themselves.
 func TestSameSpeakerComparesHandlesNotNames(t *testing.T) {
-	owner := ChannelInbound{Handle: "+15550100", SenderName: "Craig"}
+	owner := ChannelInbound{Handle: "+15550100", SenderName: "Dale"}
 	// A different person calling themselves the same thing must not merge:
 	// the display name is the sender's to choose.
-	impostor := ChannelInbound{Handle: "+15559999", SenderName: "Craig"}
+	impostor := ChannelInbound{Handle: "+15559999", SenderName: "Dale"}
 	if sameSpeaker(owner, impostor) {
 		t.Error("two handles are two people, whatever they call themselves")
 	}
 	// The same person renaming themselves mid-thread still merges.
-	renamed := ChannelInbound{Handle: "+15550100", SenderName: "craig (phone)"}
+	renamed := ChannelInbound{Handle: "+15550100", SenderName: "dale (phone)"}
 	if !sameSpeaker(owner, renamed) {
 		t.Error("one handle is one person, whatever they call themselves")
 	}
@@ -174,8 +174,8 @@ func TestTwoSendersNeverShareATurn(t *testing.T) {
 		ownerSays = "the deploy went out clean"
 		otherSays = "he never tested it"
 	)
-	owner := ChannelInbound{Handle: "+15550100", SenderName: "Craig", Text: ownerSays}
-	other := ChannelInbound{Handle: "+15550199", SenderName: "Craig", Text: otherSays}
+	owner := ChannelInbound{Handle: "+15550100", SenderName: "Dale", Text: ownerSays}
+	other := ChannelInbound{Handle: "+15550199", SenderName: "Dale", Text: otherSays}
 
 	// Same display name on purpose. If anything in this path still compares
 	// names, these two are indistinguishable and the bug reappears.

@@ -73,7 +73,7 @@ type KeptImage struct {
 	Owner     string
 	Inherited bool
 	// Subject is who or what the picture is OF, when the agent said. A person
-	// subject is what makes "use the picture of Rory" resolvable instead of a
+	// subject is what makes "use the picture of Milo" resolvable instead of a
 	// guess across filenames. See image_subject.go.
 	Subject ImageSubject
 	path    string // absolute file path
@@ -290,7 +290,7 @@ func KeepImage(sess *ToolSession, ref, name, note string) (KeptImage, error) {
 // forgets the old entry, even under a different name. The alternative — letting
 // three pictures of the same person accumulate — recreates the exact problem
 // the subject was added to solve, one level down: asked for "the picture of
-// Rory" the agent would again be choosing between filenames it wrote itself.
+// Milo" the agent would again be choosing between filenames it wrote itself.
 func KeepImageOf(sess *ToolSession, ref, name, note string, subject ImageSubject) (KeptImage, error) {
 	dir := keptImageDir(sess)
 	if dir == "" {
@@ -696,7 +696,7 @@ func describeKept(k KeptImage) string {
 		// delivered three of its own pictures and said they were real, because
 		// this line told it they were.
 		//
-		// The note cannot rescue it either: "Real photo of Craig" is prose the
+		// The note cannot rescue it either: "Real photo of Dale" is prose the
 		// agent wrote, not a record of where the pixels came from.
 		return "ORIGIN NOT RECORDED: kept before this was tracked, so it may be something you made. Do not call it a photo or offer it as proof of what anyone looks like until you have looked at it: " + desc
 	}
@@ -789,7 +789,7 @@ func keptImageNames(sess *ToolSession) []string {
 }
 
 // isAllDigits separates a ring POSITION (image#3) from a library NAME
-// (image#craig_ref). safeKeptName refuses an all-numeric name for exactly this
+// (image#dale_ref). safeKeptName refuses an all-numeric name for exactly this
 // reason, so the two forms can never collide.
 func isAllDigits(s string) bool {
 	if s == "" {

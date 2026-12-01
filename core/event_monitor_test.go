@@ -18,12 +18,12 @@ import (
 func TestEventMonitorStoreRoundTrip(t *testing.T) {
 	db := memDB(t)
 	m := EventMonitor{
-		Name: "ts-join", Owner: "craig", Kind: EventKindWebhook,
+		Name: "ts-join", Owner: "dale", Kind: EventKindWebhook,
 		WakeBrief: "someone joined", Token: NewEventToken(),
 	}
 	SaveEventMonitor(db, m)
 
-	got, ok := GetEventMonitor(db, "craig", "ts-join")
+	got, ok := GetEventMonitor(db, "dale", "ts-join")
 	if !ok || got.Token != m.Token || got.Kind != EventKindWebhook {
 		t.Fatalf("GetEventMonitor round-trip failed: %+v ok=%v", got, ok)
 	}
@@ -39,8 +39,8 @@ func TestEventMonitorStoreRoundTrip(t *testing.T) {
 	if _, ok := GetEventMonitor(db, "other", "ts-join"); ok {
 		t.Fatalf("monitor leaked across owners")
 	}
-	DeleteEventMonitor(db, "craig", "ts-join")
-	if _, ok := GetEventMonitor(db, "craig", "ts-join"); ok {
+	DeleteEventMonitor(db, "dale", "ts-join")
+	if _, ok := GetEventMonitor(db, "dale", "ts-join"); ok {
 		t.Fatalf("DeleteEventMonitor left the record")
 	}
 }
@@ -130,7 +130,7 @@ func TestCompareValues(t *testing.T) {
 func TestExecuteEventPollFiresAndDebounces(t *testing.T) {
 	db := memDB(t)
 	m := EventMonitor{
-		Name: "cve-watch", Owner: "craig", Kind: EventKindPoll,
+		Name: "cve-watch", Owner: "dale", Kind: EventKindPoll,
 		CheckAgent: "Security", Check: "any new CVEs?", IntervalSeconds: 60,
 	}
 	SaveEventMonitor(db, m)
@@ -154,7 +154,7 @@ func TestExecuteEventPollFiresAndDebounces(t *testing.T) {
 		t.Fatalf("expected 1 wake on first match, got %d", len(wakes))
 	}
 	// Same answer again → debounced (no new wake). Re-read so LastResult is set.
-	cur, _ := GetEventMonitor(db, "craig", "cve-watch")
+	cur, _ := GetEventMonitor(db, "dale", "cve-watch")
 	executeEventPoll(context.Background(), db, cur)
 	if len(wakes) != 1 {
 		t.Fatalf("expected debounce on identical answer, got %d wakes", len(wakes))
@@ -162,21 +162,21 @@ func TestExecuteEventPollFiresAndDebounces(t *testing.T) {
 	// Changed but still-matching answer → edge-triggered, so NO new wake. It
 	// re-fires only after the condition clears and re-arms.
 	pollAnswer = "YES — CVE-2026-1, CVE-2026-2"
-	cur, _ = GetEventMonitor(db, "craig", "cve-watch")
+	cur, _ = GetEventMonitor(db, "dale", "cve-watch")
 	executeEventPoll(context.Background(), db, cur)
 	if len(wakes) != 1 {
 		t.Fatalf("expected no re-wake while still matching (edge-triggered), got %d", len(wakes))
 	}
 	// Non-matching answer → re-arms (no wake).
 	pollAnswer = "no new CVEs"
-	cur, _ = GetEventMonitor(db, "craig", "cve-watch")
+	cur, _ = GetEventMonitor(db, "dale", "cve-watch")
 	executeEventPoll(context.Background(), db, cur)
 	if len(wakes) != 1 {
 		t.Fatalf("expected no wake on non-match, got %d", len(wakes))
 	}
 	// Matching again after re-arm → a fresh onset wakes.
 	pollAnswer = "YES — CVE-2026-3"
-	cur, _ = GetEventMonitor(db, "craig", "cve-watch")
+	cur, _ = GetEventMonitor(db, "dale", "cve-watch")
 	executeEventPoll(context.Background(), db, cur)
 	if len(wakes) != 2 {
 		t.Fatalf("expected a wake on the next onset after re-arm, got %d", len(wakes))
@@ -213,10 +213,10 @@ func TestAnUndeliveredWakeIsNotRecordedAsSuccess(t *testing.T) {
 	defer RegisterEventWaker(nil)
 
 	FireEventMonitor(context.Background(), db, EventMonitor{
-		Name: "cve-watch", Owner: "craig", Kind: EventKindPoll,
+		Name: "cve-watch", Owner: "dale", Kind: EventKindPoll,
 	}, "CVE-2026-1 published")
 
-	runs := ListRuns(db, "craig", RunFilter{})
+	runs := ListRuns(db, "dale", RunFilter{})
 	if len(runs) != 1 {
 		t.Fatalf("expected one run, got %d", len(runs))
 	}
@@ -240,10 +240,10 @@ func TestADeliveredWakeStillReadsAsSuccess(t *testing.T) {
 	defer RegisterEventWaker(nil)
 
 	FireEventMonitor(context.Background(), db, EventMonitor{
-		Name: "cve-watch", Owner: "craig", Kind: EventKindPoll,
+		Name: "cve-watch", Owner: "dale", Kind: EventKindPoll,
 	}, "CVE-2026-1 published")
 
-	runs := ListRuns(db, "craig", RunFilter{})
+	runs := ListRuns(db, "dale", RunFilter{})
 	if len(runs) != 1 || runs[0].Status != RunOK {
 		t.Fatalf("expected one ok run, got %+v", runs)
 	}
@@ -519,8 +519,8 @@ func TestWatchCardTextReadsLikeAMessage(t *testing.T) {
 // Plain-text watches keep their own words; a change with no line-level
 // difference still says something a person can act on.
 func TestWatchCardTextForPlainAndFlatChanges(t *testing.T) {
-	card := watchCardText("ts3", "SouthPawn: online\nnobody else", "SouthPawn: online\nWiWee: online")
-	if !strings.Contains(card, "New (1):\n• WiWee: online") || !strings.Contains(card, "Gone (1):\n• nobody else") {
+	card := watchCardText("ts3", "SouthPawn: online\nnobody else", "SouthPawn: online\nPebble: online")
+	if !strings.Contains(card, "New (1):\n• Pebble: online") || !strings.Contains(card, "Gone (1):\n• nobody else") {
 		t.Errorf("plain lines must be shown as they are:\n%s", card)
 	}
 	flat := watchCardText("x", "same\n", "same\n")
@@ -654,11 +654,11 @@ func TestAMonitorStopsWhenItHasFiredItsLimit(t *testing.T) {
 	})
 	defer RegisterEventWaker(nil)
 
-	m := EventMonitor{Name: "status", Owner: "craig", Kind: EventKindHTTP, MaxFires: 2, IntervalSeconds: 300, NextCheck: time.Now().Add(5 * time.Minute)}
+	m := EventMonitor{Name: "status", Owner: "dale", Kind: EventKindHTTP, MaxFires: 2, IntervalSeconds: 300, NextCheck: time.Now().Add(5 * time.Minute)}
 	SaveEventMonitor(db, m)
 
 	FireEventMonitor(context.Background(), db, m, "status went red")
-	cur, _ := GetEventMonitor(db, "craig", "status")
+	cur, _ := GetEventMonitor(db, "dale", "status")
 	if cur.Paused {
 		t.Fatal("it stopped on the FIRST fire of a two-fire allowance")
 	}
@@ -667,7 +667,7 @@ func TestAMonitorStopsWhenItHasFiredItsLimit(t *testing.T) {
 	}
 
 	FireEventMonitor(context.Background(), db, m, "status went red again")
-	cur, _ = GetEventMonitor(db, "craig", "status")
+	cur, _ = GetEventMonitor(db, "dale", "status")
 	if !cur.Paused {
 		t.Error("the monitor kept watching past the limit it was created with")
 	}
@@ -679,14 +679,14 @@ func TestAMonitorStopsWhenItHasFiredItsLimit(t *testing.T) {
 	if cur.Broken {
 		t.Error("reaching an agreed limit is not a fault")
 	}
-	if _, ok := GetEventMonitor(db, "craig", "status"); !ok {
+	if _, ok := GetEventMonitor(db, "dale", "status"); !ok {
 		t.Error("the monitor was deleted rather than kept")
 	}
 
 	// And the stop says so where the owner looks, rather than the monitor just
 	// going quiet.
 	said := false
-	for _, r := range ListRuns(db, "craig", RunFilter{}) {
+	for _, r := range ListRuns(db, "dale", RunFilter{}) {
 		if strings.Contains(r.Summary, "limit it was created with") {
 			said = true
 		}
@@ -707,11 +707,11 @@ func TestAnUndeliveredFireStillSpendsTheAllowance(t *testing.T) {
 	})
 	defer RegisterEventWaker(nil)
 
-	m := EventMonitor{Name: "status", Owner: "craig", Kind: EventKindHTTP, MaxFires: 1}
+	m := EventMonitor{Name: "status", Owner: "dale", Kind: EventKindHTTP, MaxFires: 1}
 	SaveEventMonitor(db, m)
 	FireEventMonitor(context.Background(), db, m, "tripped")
 
-	cur, _ := GetEventMonitor(db, "craig", "status")
+	cur, _ := GetEventMonitor(db, "dale", "status")
 	if !cur.Paused {
 		t.Error("an undelivered fire left the allowance unspent, so the monitor runs on")
 	}
@@ -726,12 +726,12 @@ func TestAnUnboundedMonitorKeepsWatching(t *testing.T) {
 	})
 	defer RegisterEventWaker(nil)
 
-	m := EventMonitor{Name: "roster", Owner: "craig", Kind: EventKindWatch}
+	m := EventMonitor{Name: "roster", Owner: "dale", Kind: EventKindWatch}
 	SaveEventMonitor(db, m)
 	for i := 0; i < 4; i++ {
 		FireEventMonitor(context.Background(), db, m, "changed")
 	}
-	cur, _ := GetEventMonitor(db, "craig", "roster")
+	cur, _ := GetEventMonitor(db, "dale", "roster")
 	if cur.Paused {
 		t.Error("a monitor with no limit stopped itself")
 	}
@@ -747,7 +747,7 @@ func TestAnUnboundedMonitorKeepsWatching(t *testing.T) {
 // monitor back on means "watch again", not "fire once more and stop" — which
 // is what comparing the lifetime count to the limit would have meant.
 func TestResumingAStoppedMonitorGivesItAFreshAllowance(t *testing.T) {
-	spent := EventMonitor{Name: "status", Owner: "craig", Kind: EventKindHTTP, MaxFires: 2, FireCount: 2}
+	spent := EventMonitor{Name: "status", Owner: "dale", Kind: EventKindHTTP, MaxFires: 2, FireCount: 2}
 	if !spent.firedOut() {
 		t.Fatal("two of two fires is spent")
 	}
@@ -765,7 +765,7 @@ func TestResumingAStoppedMonitorGivesItAFreshAllowance(t *testing.T) {
 	}
 
 	// An ordinary unpause of a monitor with fires left keeps them.
-	partial := EventMonitor{Name: "status", Owner: "craig", MaxFires: 3, FireCount: 1}
+	partial := EventMonitor{Name: "status", Owner: "dale", MaxFires: 3, FireCount: 1}
 	if RearmMonitorFires(&partial) {
 		t.Error("an unspent allowance was needlessly restarted")
 	}
@@ -784,11 +784,11 @@ func TestAOneShotAwaitStillRemovesItself(t *testing.T) {
 	})
 	defer RegisterEventWaker(nil)
 
-	m := EventMonitor{Name: "await_read_chat_x", Owner: "craig", Kind: EventKindWatch, OneShot: true}
+	m := EventMonitor{Name: "await_read_chat_x", Owner: "dale", Kind: EventKindWatch, OneShot: true}
 	SaveEventMonitor(db, m)
 	FireEventMonitor(context.Background(), db, m, "Alex replied")
 
-	if _, ok := GetEventMonitor(db, "craig", "await_read_chat_x"); ok {
+	if _, ok := GetEventMonitor(db, "dale", "await_read_chat_x"); ok {
 		t.Error("a one-shot await survived its fire")
 	}
 }
@@ -806,7 +806,7 @@ func TestAFailingHTTPPollStopsAtTheLimitSetOnIt(t *testing.T) {
 	db := memDB(t)
 	// Port 1 on loopback refuses instantly: a real failure with no network.
 	m := EventMonitor{
-		Name: "dead-endpoint", Owner: "craig", Kind: EventKindHTTP,
+		Name: "dead-endpoint", Owner: "dale", Kind: EventKindHTTP,
 		URL: "http://127.0.0.1:1/status", CompareOp: ">", Threshold: "1",
 		IntervalSeconds: 300, PauseAfterFailures: 3,
 	}
@@ -814,7 +814,7 @@ func TestAFailingHTTPPollStopsAtTheLimitSetOnIt(t *testing.T) {
 
 	for i := 1; i < m.PauseAfterFailures; i++ {
 		executeHTTPPoll(context.Background(), db, m)
-		cur, _ := GetEventMonitor(db, "craig", "dead-endpoint")
+		cur, _ := GetEventMonitor(db, "dale", "dead-endpoint")
 		if cur.Broken {
 			t.Fatalf("parked after %d failure(s); the limit is %d and a blip must self-heal", i, m.PauseAfterFailures)
 		}
@@ -824,7 +824,7 @@ func TestAFailingHTTPPollStopsAtTheLimitSetOnIt(t *testing.T) {
 	}
 
 	executeHTTPPoll(context.Background(), db, m)
-	cur, ok := GetEventMonitor(db, "craig", "dead-endpoint")
+	cur, ok := GetEventMonitor(db, "dale", "dead-endpoint")
 	if !ok {
 		t.Fatal("the monitor was deleted rather than parked")
 	}
@@ -839,7 +839,7 @@ func TestAFailingHTTPPollStopsAtTheLimitSetOnIt(t *testing.T) {
 
 	// And it says so once, in Activity, where the owner is actually looking.
 	rows := 0
-	for _, r := range ListRuns(db, "craig", RunFilter{}) {
+	for _, r := range ListRuns(db, "dale", RunFilter{}) {
 		if strings.Contains(r.Summary, "Paused after 3 failed checks") {
 			rows++
 			if r.Status != RunAttention {
@@ -865,16 +865,16 @@ func TestAFailingMonitorBacksOffInsteadOfPausing(t *testing.T) {
 	defer srv.Close()
 	db := memDB(t)
 	m := EventMonitor{
-		Name: "restarting-host", Owner: "craig", Kind: EventKindHTTP,
+		Name: "restarting-host", Owner: "dale", Kind: EventKindHTTP,
 		URL: "http://127.0.0.1:1/status", CompareOp: ">", Threshold: "10",
 		IntervalSeconds: 300,
 	}
 	SaveEventMonitor(db, m)
 
 	for i, want := range []time.Duration{10 * time.Minute, 20 * time.Minute, 40 * time.Minute, time.Hour, time.Hour, time.Hour} {
-		cur, _ := GetEventMonitor(db, "craig", "restarting-host")
+		cur, _ := GetEventMonitor(db, "dale", "restarting-host")
 		executeHTTPPoll(context.Background(), db, cur)
-		cur, _ = GetEventMonitor(db, "craig", "restarting-host")
+		cur, _ = GetEventMonitor(db, "dale", "restarting-host")
 		if cur.Paused || cur.Broken {
 			t.Fatalf("paused at failure %d with no limit set", i+1)
 		}
@@ -884,7 +884,7 @@ func TestAFailingMonitorBacksOffInsteadOfPausing(t *testing.T) {
 	}
 	notices := func(text string, status RunStatus) int {
 		n := 0
-		for _, r := range ListRuns(db, "craig", RunFilter{}) {
+		for _, r := range ListRuns(db, "dale", RunFilter{}) {
 			if strings.Contains(r.Summary, text) {
 				n++
 				if r.Status != status {
@@ -898,11 +898,11 @@ func TestAFailingMonitorBacksOffInsteadOfPausing(t *testing.T) {
 		t.Errorf("told %d time(s) that it is failing, want once", n)
 	}
 
-	cur, _ := GetEventMonitor(db, "craig", "restarting-host")
+	cur, _ := GetEventMonitor(db, "dale", "restarting-host")
 	cur.URL = srv.URL
 	SaveEventMonitor(db, cur)
 	executeHTTPPoll(context.Background(), db, cur)
-	cur, _ = GetEventMonitor(db, "craig", "restarting-host")
+	cur, _ = GetEventMonitor(db, "dale", "restarting-host")
 	if cur.ConsecutiveFailures != 0 {
 		t.Errorf("a check that worked left the streak at %d", cur.ConsecutiveFailures)
 	}
@@ -933,14 +933,14 @@ func TestABadComparisonCountsAsAFailure(t *testing.T) {
 
 	db := memDB(t)
 	m := EventMonitor{
-		Name: "bad-compare", Owner: "craig", Kind: EventKindHTTP,
+		Name: "bad-compare", Owner: "dale", Kind: EventKindHTTP,
 		URL: srv.URL, CompareOp: ">", Threshold: "10", PauseAfterFailures: 3,
 	}
 	SaveEventMonitor(db, m)
 	for i := 0; i < m.PauseAfterFailures; i++ {
 		executeHTTPPoll(context.Background(), db, m)
 	}
-	cur, _ := GetEventMonitor(db, "craig", "bad-compare")
+	cur, _ := GetEventMonitor(db, "dale", "bad-compare")
 	if !cur.Broken {
 		t.Error("a comparison that can never succeed retried forever")
 	}
@@ -961,14 +961,14 @@ func TestAGoodCheckClearsTheFailureStreak(t *testing.T) {
 
 	db := memDB(t)
 	m := EventMonitor{
-		Name: "flaky", Owner: "craig", Kind: EventKindHTTP,
+		Name: "flaky", Owner: "dale", Kind: EventKindHTTP,
 		URL: srv.URL, CompareOp: ">", Threshold: "10",
 		ConsecutiveFailures: 2,
 	}
 	SaveEventMonitor(db, m)
 
 	executeHTTPPoll(context.Background(), db, m)
-	cur, _ := GetEventMonitor(db, "craig", "flaky")
+	cur, _ := GetEventMonitor(db, "dale", "flaky")
 	if cur.ConsecutiveFailures != 0 {
 		t.Errorf("a good check left the streak at %d", cur.ConsecutiveFailures)
 	}
@@ -991,7 +991,7 @@ func TestAGoodCheckClearsTheFailureStreak(t *testing.T) {
 func TestAConditionThatNeverClearsSaysSoOnce(t *testing.T) {
 	db := memDB(t)
 	m := EventMonitor{
-		Name: "always-yes", Owner: "craig", Kind: EventKindPoll,
+		Name: "always-yes", Owner: "dale", Kind: EventKindPoll,
 		CheckAgent: "Checker", Check: "always answer YES", IntervalSeconds: 300,
 	}
 	SaveEventMonitor(db, m)
@@ -1008,7 +1008,7 @@ func TestAConditionThatNeverClearsSaysSoOnce(t *testing.T) {
 
 	notices := func() int {
 		n := 0
-		for _, r := range ListRuns(db, "craig", RunFilter{}) {
+		for _, r := range ListRuns(db, "dale", RunFilter{}) {
 			if strings.Contains(r.Summary, "has been true at every check") {
 				n++
 			}
@@ -1018,13 +1018,13 @@ func TestAConditionThatNeverClearsSaysSoOnce(t *testing.T) {
 
 	// The first check fires; every later one finds the condition still true.
 	for i := 0; i < 6; i++ {
-		cur, _ := GetEventMonitor(db, "craig", "always-yes")
+		cur, _ := GetEventMonitor(db, "dale", "always-yes")
 		executeEventPoll(context.Background(), db, cur)
 	}
 	if wakes != 1 {
 		t.Fatalf("edge-triggered means one wake for a condition that never clears, got %d", wakes)
 	}
-	cur, _ := GetEventMonitor(db, "craig", "always-yes")
+	cur, _ := GetEventMonitor(db, "dale", "always-yes")
 	if cur.StuckMatches != 5 {
 		t.Errorf("still-true checks counted %d, want 5", cur.StuckMatches)
 	}
@@ -1047,7 +1047,7 @@ func TestAConditionThatNeverClearsSaysSoOnce(t *testing.T) {
 // never clears, so one that does clear must leave no trace and must re-arm.
 func TestClearingTheConditionResetsTheCount(t *testing.T) {
 	db := memDB(t)
-	m := EventMonitor{Name: "cve", Owner: "craig", Kind: EventKindPoll, CheckAgent: "c", Check: "any?"}
+	m := EventMonitor{Name: "cve", Owner: "dale", Kind: EventKindPoll, CheckAgent: "c", Check: "any?"}
 	SaveEventMonitor(db, m)
 	answer := "YES"
 	RegisterEventPoller(func(ctx context.Context, owner, agentID, check string) (string, error) {
@@ -1062,10 +1062,10 @@ func TestClearingTheConditionResetsTheCount(t *testing.T) {
 	defer RegisterEventWaker(nil)
 
 	for i := 0; i < 3; i++ {
-		cur, _ := GetEventMonitor(db, "craig", "cve")
+		cur, _ := GetEventMonitor(db, "dale", "cve")
 		executeEventPoll(context.Background(), db, cur)
 	}
-	cur, _ := GetEventMonitor(db, "craig", "cve")
+	cur, _ := GetEventMonitor(db, "dale", "cve")
 	if cur.StuckMatches != 2 {
 		t.Fatalf("expected 2 still-true checks, got %d", cur.StuckMatches)
 	}
@@ -1074,15 +1074,15 @@ func TestClearingTheConditionResetsTheCount(t *testing.T) {
 	}
 
 	answer = "no"
-	cur, _ = GetEventMonitor(db, "craig", "cve")
+	cur, _ = GetEventMonitor(db, "dale", "cve")
 	executeEventPoll(context.Background(), db, cur)
-	cur, _ = GetEventMonitor(db, "craig", "cve")
+	cur, _ = GetEventMonitor(db, "dale", "cve")
 	if cur.StuckMatches != 0 {
 		t.Errorf("the count survived the condition clearing: %d", cur.StuckMatches)
 	}
 
 	answer = "YES"
-	cur, _ = GetEventMonitor(db, "craig", "cve")
+	cur, _ = GetEventMonitor(db, "dale", "cve")
 	executeEventPoll(context.Background(), db, cur)
 	if wakes != 2 {
 		t.Errorf("a re-armed monitor did not fire on the next onset: %d wakes", wakes)
@@ -1103,18 +1103,18 @@ func TestAThresholdThatNeverRecoversSaysSoToo(t *testing.T) {
 	defer RegisterEventWaker(nil)
 
 	db := memDB(t)
-	m := EventMonitor{Name: "over", Owner: "craig", Kind: EventKindHTTP, URL: srv.URL, CompareOp: ">", Threshold: "100"}
+	m := EventMonitor{Name: "over", Owner: "dale", Kind: EventKindHTTP, URL: srv.URL, CompareOp: ">", Threshold: "100"}
 	SaveEventMonitor(db, m)
 	for i := 0; i < 4; i++ {
-		cur, _ := GetEventMonitor(db, "craig", "over")
+		cur, _ := GetEventMonitor(db, "dale", "over")
 		executeHTTPPoll(context.Background(), db, cur)
 	}
-	cur, _ := GetEventMonitor(db, "craig", "over")
+	cur, _ := GetEventMonitor(db, "dale", "over")
 	if cur.StuckLabel() == "" {
 		t.Errorf("a breach that never recovers said nothing (stuck=%d)", cur.StuckMatches)
 	}
 	said := false
-	for _, r := range ListRuns(db, "craig", RunFilter{}) {
+	for _, r := range ListRuns(db, "dale", RunFilter{}) {
 		if strings.Contains(r.Summary, "has been true at every check") {
 			said = true
 		}
@@ -1134,7 +1134,7 @@ func TestScheduleEventMonitorHonoursAPacedCheck(t *testing.T) {
 	paced := time.Now().Add(4 * time.Hour).Truncate(time.Second)
 
 	m := EventMonitor{
-		Owner: "craig", Name: "pr-12", Kind: EventKindWatch, IntervalSeconds: 900,
+		Owner: "dale", Name: "pr-12", Kind: EventKindWatch, IntervalSeconds: 900,
 		Until:          "the PR is merged",
 		NextAttemptAt:  paced,
 		NextAttemptWhy: "the review is booked for this afternoon",
@@ -1144,7 +1144,7 @@ func TestScheduleEventMonitorHonoursAPacedCheck(t *testing.T) {
 		t.Fatalf("ScheduleEventMonitor: %v", err)
 	}
 
-	got, ok := GetEventMonitor(db, "craig", "pr-12")
+	got, ok := GetEventMonitor(db, "dale", "pr-12")
 	if !ok {
 		t.Fatal("the monitor vanished")
 	}
@@ -1163,7 +1163,7 @@ func TestScheduleEventMonitorHonoursAPacedCheck(t *testing.T) {
 	if err := ScheduleEventMonitor(db, got); err != nil {
 		t.Fatalf("second arm: %v", err)
 	}
-	got2, _ := GetEventMonitor(db, "craig", "pr-12")
+	got2, _ := GetEventMonitor(db, "dale", "pr-12")
 	if got2.NextCheck.Equal(paced) {
 		t.Error("the second arm reused the paced time; pacing moves ONE check")
 	}
@@ -1179,7 +1179,7 @@ func TestAPacedCheckCannotOutrunTheCadence(t *testing.T) {
 	withSchedulerDB(t)
 	db := memDB(t)
 	m := EventMonitor{
-		Owner: "craig", Name: "fast", Kind: EventKindWatch, IntervalSeconds: 3600,
+		Owner: "dale", Name: "fast", Kind: EventKindWatch, IntervalSeconds: 3600,
 		NextAttemptAt:  time.Now().Add(2 * time.Minute),
 		NextAttemptWhy: "check back shortly",
 	}
@@ -1187,7 +1187,7 @@ func TestAPacedCheckCannotOutrunTheCadence(t *testing.T) {
 	if err := ScheduleEventMonitor(db, m); err != nil {
 		t.Fatalf("ScheduleEventMonitor: %v", err)
 	}
-	got, _ := GetEventMonitor(db, "craig", "fast")
+	got, _ := GetEventMonitor(db, "dale", "fast")
 	if d := time.Until(got.NextCheck); d < 59*time.Minute {
 		t.Fatalf("armed %s out, which is sooner than the monitor's own hourly cadence", d)
 	}
@@ -1212,7 +1212,7 @@ func allowLoopbackPolls(t *testing.T) {
 // returned. The history is bounded.
 func TestAMonitorRecordsWhatEachCheckFound(t *testing.T) {
 	db := memDB(t)
-	m := EventMonitor{Name: "cve-watch", Owner: "craig", Kind: EventKindPoll, CheckAgent: "Security", Check: "any new CVEs?", IntervalSeconds: 60}
+	m := EventMonitor{Name: "cve-watch", Owner: "dale", Kind: EventKindPoll, CheckAgent: "Security", Check: "any new CVEs?", IntervalSeconds: 60}
 	SaveEventMonitor(db, m)
 	answer := "NONE today"
 	fail := false
@@ -1232,9 +1232,9 @@ func TestAMonitorRecordsWhatEachCheckFound(t *testing.T) {
 	})
 	defer RegisterEventWaker(nil)
 	check := func() EventMonitor {
-		cur, _ := GetEventMonitor(db, "craig", "cve-watch")
+		cur, _ := GetEventMonitor(db, "dale", "cve-watch")
 		executeEventPoll(context.Background(), db, cur)
-		cur, _ = GetEventMonitor(db, "craig", "cve-watch")
+		cur, _ = GetEventMonitor(db, "dale", "cve-watch")
 		return cur
 	}
 	last := func(cur EventMonitor) monitorCheck { return cur.RecentChecks[len(cur.RecentChecks)-1] }
@@ -1292,7 +1292,7 @@ func TestHTTPAndWatchChecksSayWhyTheyDidNotFire(t *testing.T) {
 // is read: the monitor's question, then the verdict word or NONE.
 func TestTheCheckerIsToldToLeadWithItsVerdict(t *testing.T) {
 	db := memDB(t)
-	m := EventMonitor{Name: "release-watch", Owner: "craig", Kind: EventKindPoll, CheckAgent: "c",
+	m := EventMonitor{Name: "release-watch", Owner: "dale", Kind: EventKindPoll, CheckAgent: "c",
 		Check: "Has v2 been released?", MatchContains: "RELEASED", IntervalSeconds: 3600, MaxFires: 1}
 	SaveEventMonitor(db, m)
 	var asked string
@@ -1311,7 +1311,7 @@ func TestTheCheckerIsToldToLeadWithItsVerdict(t *testing.T) {
 	if !strings.HasPrefix(asked, "Has v2 been released?") || !strings.Contains(asked, `Begin your answer with "RELEASED"`) || !strings.Contains(asked, "NONE") {
 		t.Errorf("the checker was asked %q", asked)
 	}
-	cur, _ := GetEventMonitor(db, "craig", "release-watch")
+	cur, _ := GetEventMonitor(db, "dale", "release-watch")
 	if wakes != 0 || cur.FiresUsed() != 0 || cur.Paused {
 		t.Errorf("a NONE that names the release fired: %d wakes, %d fires used, paused %v", wakes, cur.FiresUsed(), cur.Paused)
 	}
@@ -1347,7 +1347,7 @@ func TestAMonitorWithSetTimesChecksAtThem(t *testing.T) {
 func TestTimerFiresOnceAndStops(t *testing.T) {
 	db := memDB(t)
 	at := time.Now().Add(-time.Second)
-	m := EventMonitor{Name: "notify-110pm", Owner: "craig", Kind: EventKindTimer,
+	m := EventMonitor{Name: "notify-110pm", Owner: "dale", Kind: EventKindTimer,
 		WakeBrief: "tell the user it's 1:10pm", FireAt: at, OneShot: true}
 	SaveEventMonitor(db, m)
 
@@ -1365,10 +1365,10 @@ func TestTimerFiresOnceAndStops(t *testing.T) {
 	if !strings.Contains(wakes[0], "went off") || !strings.Contains(wakes[0], "it is ") {
 		t.Errorf("the wake does not say the time: %q", wakes[0])
 	}
-	if _, ok := GetEventMonitor(db, "craig", "notify-110pm"); ok {
+	if _, ok := GetEventMonitor(db, "dale", "notify-110pm"); ok {
 		t.Error("a timer that went off is still in the list: there is nothing to resume")
 	}
-	runs := ListRuns(db, "craig", RunFilter{})
+	runs := ListRuns(db, "dale", RunFilter{})
 	if len(runs) == 0 || !strings.Contains(runs[0].Summary, "went off") {
 		t.Errorf("the ledger does not say the timer went off: %+v", runs)
 	}
@@ -1378,12 +1378,12 @@ func TestTimerFiresOnceAndStops(t *testing.T) {
 // re-fires on every re-arm is one nobody can switch off.
 func TestTimerWithoutCapStillStops(t *testing.T) {
 	db := memDB(t)
-	m := EventMonitor{Name: "t", Owner: "craig", Kind: EventKindTimer, FireAt: time.Now()}
+	m := EventMonitor{Name: "t", Owner: "dale", Kind: EventKindTimer, FireAt: time.Now()}
 	SaveEventMonitor(db, m)
 	RegisterEventWaker(func(ctx context.Context, owner, name, summary string) (bool, string) { return true, "" })
 	defer RegisterEventWaker(nil)
 	executeTimer(context.Background(), db, m)
-	if cur, _ := GetEventMonitor(db, "craig", "t"); !cur.Paused {
+	if cur, _ := GetEventMonitor(db, "dale", "t"); !cur.Paused {
 		t.Error("an uncapped timer stayed armed after going off")
 	}
 }
@@ -1591,7 +1591,7 @@ func TestModelUnavailableTellsTheModelDownFromABrokenCheck(t *testing.T) {
 // counts, and pauses the monitor at the threshold.
 func TestAPollWaitsForTheModelInsteadOfStopping(t *testing.T) {
 	db := memDB(t)
-	m := EventMonitor{Name: "cve-watch", Owner: "craig", Kind: EventKindPoll,
+	m := EventMonitor{Name: "cve-watch", Owner: "dale", Kind: EventKindPoll,
 		CheckAgent: "Security", Check: "any new CVEs?", IntervalSeconds: 60, PauseAfterFailures: 3}
 	SaveEventMonitor(db, m)
 	pollErr := fmt.Errorf(`Post "http://llm.invalid:8080/v1/chat/completions": dial tcp 192.0.2.1:8080: connect: connection refused`)
@@ -1599,10 +1599,10 @@ func TestAPollWaitsForTheModelInsteadOfStopping(t *testing.T) {
 	defer RegisterEventPoller(nil)
 
 	for i := 0; i < m.PauseAfterFailures+2; i++ {
-		cur, _ := GetEventMonitor(db, "craig", "cve-watch")
+		cur, _ := GetEventMonitor(db, "dale", "cve-watch")
 		executeEventPoll(context.Background(), db, cur)
 	}
-	cur, _ := GetEventMonitor(db, "craig", "cve-watch")
+	cur, _ := GetEventMonitor(db, "dale", "cve-watch")
 	if cur.Paused || cur.Broken || cur.ConsecutiveFailures != 0 {
 		t.Fatalf("the model being down stopped the monitor: paused %v broken %v streak %d", cur.Paused, cur.Broken, cur.ConsecutiveFailures)
 	}
@@ -1612,10 +1612,10 @@ func TestAPollWaitsForTheModelInsteadOfStopping(t *testing.T) {
 
 	pollErr = fmt.Errorf("the checker agent %q is gone", "Security")
 	for i := 0; i < m.PauseAfterFailures; i++ {
-		cur, _ := GetEventMonitor(db, "craig", "cve-watch")
+		cur, _ := GetEventMonitor(db, "dale", "cve-watch")
 		executeEventPoll(context.Background(), db, cur)
 	}
-	if cur, _ := GetEventMonitor(db, "craig", "cve-watch"); !cur.Paused || !cur.Broken {
+	if cur, _ := GetEventMonitor(db, "dale", "cve-watch"); !cur.Paused || !cur.Broken {
 		t.Errorf("a check broken for another reason was not paused at the threshold: %+v", cur)
 	}
 }

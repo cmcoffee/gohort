@@ -277,7 +277,7 @@ func TestAttemptsBlockShowsAChosenWait(t *testing.T) {
 // the AGENT the check woke, so this is a snooze: "still in review, don't look
 // again until tomorrow".
 func TestMonitorPacingToolIsMountedOnlyWhereItCanWork(t *testing.T) {
-	watch := EventMonitor{Owner: "craig", Name: "pr-12", Kind: EventKindWatch, Until: "the PR is merged", IntervalSeconds: 900}
+	watch := EventMonitor{Owner: "dale", Name: "pr-12", Kind: EventKindWatch, Until: "the PR is merged", IntervalSeconds: 900}
 	if got := monitorPacingTool(watch, &pacing.Ask{}); len(got) != 1 {
 		t.Fatalf("a scheduled monitor with a goal should carry the tool, got %d", len(got))
 	}
@@ -297,7 +297,7 @@ func TestMonitorPacingToolIsMountedOnlyWhereItCanWork(t *testing.T) {
 // for sooner is asking for nothing, and must not become a way to poll something
 // faster than its owner set it to.
 func TestMonitorPacingCannotPollFaster(t *testing.T) {
-	m := EventMonitor{Owner: "craig", Name: "pr-12", Kind: EventKindWatch, Until: "merged", IntervalSeconds: 3600}
+	m := EventMonitor{Owner: "dale", Name: "pr-12", Kind: EventKindWatch, Until: "merged", IntervalSeconds: 3600}
 	ask := &pacing.Ask{}
 	tool := monitorPacingTool(m, ask)[0]
 	if _, err := tool.Handler(t.Context(), map[string]any{"minutes": 2, "why": "check again shortly"}); err != nil {
@@ -311,7 +311,7 @@ func TestMonitorPacingCannotPollFaster(t *testing.T) {
 
 func TestApplyMonitorPacingWritesTheAsk(t *testing.T) {
 	m := EventMonitor{
-		Owner: "craig", Name: "pr-12", Kind: EventKindWatch, Until: "the PR is merged", IntervalSeconds: 900,
+		Owner: "dale", Name: "pr-12", Kind: EventKindWatch, Until: "the PR is merged", IntervalSeconds: 900,
 		Attempts: []ObjectiveAttempt{{At: "2026-09-14T09:00:00Z", Reason: "still open, one review pending"}},
 	}
 	ask := &pacing.Ask{}
@@ -339,7 +339,7 @@ func TestApplyMonitorPacingWritesTheAsk(t *testing.T) {
 // on that fire is dropped rather than left on a stopped record.
 func TestAMetMonitorGoalDropsThePacingAsk(t *testing.T) {
 	db := pinRootDB(t)
-	m := EventMonitor{Name: "pr-12", Owner: "craig", Kind: EventKindWatch, Until: "the PR is merged", IntervalSeconds: 900}
+	m := EventMonitor{Name: "pr-12", Owner: "dale", Kind: EventKindWatch, Until: "the PR is merged", IntervalSeconds: 900}
 	SaveEventMonitor(db, m)
 
 	ask := &pacing.Ask{}
@@ -351,7 +351,7 @@ func TestAMetMonitorGoalDropsThePacingAsk(t *testing.T) {
 	T := &OrchestrateApp{AppCore: AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Content: `{"verdict":"MET","reason":"the PR shows state merged"}`, Repeat: true}}}}}
 	T.settleMonitorObjective(t.Context(), m, "PR #12: state changed open → merged", ask)
 
-	cur, _ := GetEventMonitor(db, "craig", "pr-12")
+	cur, _ := GetEventMonitor(db, "dale", "pr-12")
 	if !cur.Paused {
 		t.Fatal("the met goal did not stop the monitor")
 	}

@@ -79,7 +79,7 @@ func collectMessageMedia(sess *ToolSession, text string) (images, videos []strin
 	// the conversation the message arrived on. So it resolves ONLY produced media:
 	// sess.Images/Videos and workspace-file [ATTACH: file] markers. Inbound media#N
 	// is deliberately NOT resolved here (allowInbound=false), because re-attaching
-	// a photo someone just posted echoes it right back to the same group (the wiwee
+	// a photo someone just posted echoes it right back to the same group (the pebble
 	// image-echo bug). Cross-recipient forwarding of an inbound item goes through
 	// the explicit messaging tools, not this reply path.
 	for _, m := range operatorAttachMarkerRe.FindAllStringSubmatch(text, -1) {
@@ -257,7 +257,7 @@ var deliveryCues = []string{
 // better than the prose — a turn that actually RAN an image tool. There, the
 // noun rule is the thing that misses, because a caption names what is IN the
 // picture and never the picture: "Here's you, wasting away in the garage like
-// Craig ordered" is a delivery claim with no delivery noun in it anywhere. See
+// Dale ordered" is a delivery claim with no delivery noun in it anywhere. See
 // deliveryIntended, which documents the same blind spot.
 func replyPresentsDelivery(reply string) bool {
 	if replyDisclaimsDelivery(reply) {
@@ -414,7 +414,7 @@ func unresolvedAttachMarkers(sess *ToolSession, text string) []string {
 //   - So is a turn that RAN an image tool, has nothing to show for it, and is
 //     writing the reply as a hand-over anyway. This one needs no marker and no
 //     delivery noun, because it had neither: "Here's you, wasting away in the
-//     garage like Craig ordered" arrived with no picture, no [ATTACH:], and
+//     garage like Dale ordered" arrived with no picture, no [ATTACH:], and
 //     nothing in it that a rule about the word "picture" could catch. The tool
 //     call is the evidence — asking for a caption to describe itself is not.
 func phantomDeliveryRefs(sess *ToolSession, reply, producedKind string) []string {
@@ -557,7 +557,7 @@ func resolveWorkspaceImages(sess *ToolSession, paths []string) []string {
 // allowInbound gates the inbound-registry lookup. It MUST be false on the channel
 // auto-reply path (collectMessageMedia): that reply always goes back to the room
 // the media arrived on, so resolving an inbound media#N there just echoes the
-// photo straight back to the group — the "wiwee re-posts the picture" bug. The
+// photo straight back to the group — the "pebble re-posts the picture" bug. The
 // explicit cross-recipient tools (message_contact / notify_owner / send_message)
 // pass true, because forwarding "the photo Henry sent" to a DIFFERENT recipient
 // is the feature the inbound registry exists for.

@@ -55,7 +55,7 @@ func TestParseTimerAt(t *testing.T) {
 func TestSetTimerCreatesAnArmedOneShotTimer(t *testing.T) {
 	db := pinRootDB(t)
 	PreInitScheduler()
-	tool := scheduleTool(t, &ToolSession{Username: "craig", ChatSessionID: "sess-1"}, "agent-1")
+	tool := scheduleTool(t, &ToolSession{Username: "dale", ChatSessionID: "sess-1"}, "agent-1")
 	for _, p := range []string{"kind", "interval_seconds", "cron", "wake_brief", "mission", "note", "at"} {
 		if _, ok := tool.Tool.Parameters[p]; ok {
 			t.Errorf("schedule takes %q: a retired tool's own vocabulary leaked into the one surface", p)
@@ -68,7 +68,7 @@ func TestSetTimerCreatesAnArmedOneShotTimer(t *testing.T) {
 	if !strings.Contains(out, "4 minutes from now") || !strings.Contains(out, "removes itself") {
 		t.Errorf("the confirmation does not say when or that it is one-shot: %q", out)
 	}
-	ms := ListEventMonitors(db, "craig")
+	ms := ListEventMonitors(db, "dale")
 	if len(ms) != 1 {
 		t.Fatalf("expected 1 monitor, got %d", len(ms))
 	}
@@ -117,7 +117,7 @@ func scheduleTool(t *testing.T, sess *ToolSession, agentID string) AgentToolDef 
 func TestCreateEventMonitorRefusesAnUncomparableThreshold(t *testing.T) {
 	pinRootDB(t)
 	PreInitScheduler()
-	tool := scheduleTool(t, &ToolSession{Username: "craig"}, "agent-1")
+	tool := scheduleTool(t, &ToolSession{Username: "dale"}, "agent-1")
 	_, err := tool.Handler(context.Background(), map[string]any{
 		"when": "value_crosses", "name": "notify-110pm", "url": "https://example.com/time",
 		"json_path": "datetime", "compare_op": ">=", "threshold": "2026-10-10 13:10:00", "stop_after": 1,
@@ -128,7 +128,7 @@ func TestCreateEventMonitorRefusesAnUncomparableThreshold(t *testing.T) {
 	if !strings.Contains(err.Error(), "timer") {
 		t.Errorf("the refusal does not point at set_timer: %v", err)
 	}
-	if ms := ListEventMonitors(RootDB, "craig"); len(ms) != 0 {
+	if ms := ListEventMonitors(RootDB, "dale"); len(ms) != 0 {
 		t.Errorf("the refused monitor was saved anyway: %d", len(ms))
 	}
 }

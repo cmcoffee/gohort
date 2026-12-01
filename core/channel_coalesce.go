@@ -6,7 +6,7 @@
 // as separate agent turns on the SAME session — each loads history before the
 // other has written back, so the question turn never sees the image and the
 // image turn never sees the question, and the last writer clobbers the other's
-// exchange out of the transcript. That is the "Wiwee replied to a bare image as
+// exchange out of the transcript. That is the "Pebble replied to a bare image as
 // if it were a meme" failure.
 //
 // The coalescer holds each inbound for a short window (a tunable; 0 disables it)

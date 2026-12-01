@@ -6,10 +6,10 @@ import "testing"
 // stored as one spelling resolves to the agent's actual Name.
 func TestNormalizeAgentKey(t *testing.T) {
 	cases := [][2]string{
-		{"wiwee-summary", "wiwee summary"},
-		{"WiWee Summary", "wiwee summary"},
-		{"wiwee_summary", "wiwee summary"},
-		{"  WiWee--Summary  ", "wiwee summary"},
+		{"pebble-summary", "pebble summary"},
+		{"Pebble Summary", "pebble summary"},
+		{"pebble_summary", "pebble summary"},
+		{"  Pebble--Summary  ", "pebble summary"},
 		{"daily_news-brief", "daily news brief"},
 		{"already normal", "already normal"},
 	}
@@ -19,7 +19,7 @@ func TestNormalizeAgentKey(t *testing.T) {
 		}
 	}
 	// Distinct agents must not collide under normalization.
-	if normalizeAgentKey("wiwee-summary") == normalizeAgentKey("wiwee-digest") {
+	if normalizeAgentKey("pebble-summary") == normalizeAgentKey("pebble-digest") {
 		t.Error("distinct names collided under normalization")
 	}
 }

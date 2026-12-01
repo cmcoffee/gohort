@@ -36,7 +36,7 @@ func refPNG(t *testing.T) []byte {
 func ringSession(t *testing.T, entries ...ImageOrigin) (*ToolSession, []string) {
 	t.Helper()
 	SetImageDir(t.TempDir())
-	sess := &ToolSession{Username: "craig", AgentID: "wren", ChatSessionID: "s1", WorkspaceDir: t.TempDir()}
+	sess := &ToolSession{Username: "dale", AgentID: "wren", ChatSessionID: "s1", WorkspaceDir: t.TempDir()}
 	ids := make([]string, 0, len(entries))
 	for _, o := range entries {
 		_, stable := RecordRecentImageStable(sess, refPNG(t), "test: "+string(o), o)

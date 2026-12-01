@@ -116,7 +116,7 @@ func appendAgentCapabilityBlocks(sys string, agent AgentRecord, udb Database, us
 	// Plan-first + pre-mortem discipline. On for an explicit PreMortem opt-in AND
 	// by default for any Cortex agent: a persistent channel/home-thread presence
 	// IS an orchestrator that accomplishes goals over a channel, which is exactly
-	// the case this discipline is for (the Wiwee/iMessage case). The block self-
+	// the case this discipline is for (the Pebble/iMessage case). The block self-
 	// scopes to GOALS, so a Cortex agent still handles casual chat directly — the
 	// default costs nothing on ordinary messages.
 	if agent.PreMortem || agent.Cortex {

@@ -49,7 +49,7 @@ func TestASessionMessageCanBeEditedOrDeleted(t *testing.T) {
 	twoUserAuth(t)
 	app := &Servitor{}
 	app.DB = &DBase{Store: kvlite.MemStore()}
-	udb := UserDB(app.DB, "craig")
+	udb := UserDB(app.DB, "dale")
 	saveSession(udb, "box-1", chatSession{ID: "s1", Name: "disk", Messages: []sessionMsg{
 		{Role: "user", Content: "how full is /var"}, {Role: "assistant", Content: "82%"},
 		{Role: "user", Content: "and /home"}, {Role: "assistant", Content: "40%"},
@@ -68,13 +68,13 @@ func TestASessionMessageCanBeEditedOrDeleted(t *testing.T) {
 		return out
 	}
 
-	if code := patch("craig", `{"delete_at":1}`); code != http.StatusOK {
+	if code := patch("dale", `{"delete_at":1}`); code != http.StatusOK {
 		t.Fatalf("delete one: %d", code)
 	}
 	if got := contents(); len(got) != 3 || got[1] != "and /home" {
 		t.Fatalf("one message out, the rest kept: %v", got)
 	}
-	if code := patch("craig", `{"at":1}`); code != http.StatusOK {
+	if code := patch("dale", `{"at":1}`); code != http.StatusOK {
 		t.Fatalf("cut: %d", code)
 	}
 	if got := contents(); len(got) != 1 || got[0] != "how full is /var" {

@@ -24,7 +24,7 @@ func seedForOverlayTest(t *testing.T) (AgentRecord, AgentRecord) {
 		t.Fatal("seed-research is gone")
 	}
 	shadow := seed
-	shadow.Owner = "craig@example.com"
+	shadow.Owner = "dale@example.com"
 	return seed, shadow
 }
 
@@ -213,12 +213,12 @@ func TestFrameworkOwnedFieldsCannotBeOverridden(t *testing.T) {
 // Identity is never inherited: the record is the user's, whatever it wears.
 func TestOverlayKeepsTheRecordsOwnIdentity(t *testing.T) {
 	seed, shadow := seedForOverlayTest(t)
-	shadow.Owner = "craig@example.com"
+	shadow.Owner = "dale@example.com"
 	got := resolveSeedShadow(seed, shadow)
 	if got.ID != seed.ID {
 		t.Errorf("id = %q", got.ID)
 	}
-	if got.Owner != "craig@example.com" {
+	if got.Owner != "dale@example.com" {
 		t.Errorf("owner = %q, want the user who owns the shadow", got.Owner)
 	}
 }
@@ -299,7 +299,7 @@ func TestLoadingASeedShadowTwiceDoesNotKeepWriting(t *testing.T) {
 // prompt reached nobody who already had an agent made from it.
 func TestACloneOfAShapeTracksIt(t *testing.T) {
 	db := overlayTestDB(t)
-	clone, err := cloneAgent(db, "seed-chat", "craig@example.com", "My Assistant", true)
+	clone, err := cloneAgent(db, "seed-chat", "dale@example.com", "My Assistant", true)
 	if err != nil {
 		t.Fatalf("clone: %v", err)
 	}
@@ -314,7 +314,7 @@ func TestACloneOfAShapeTracksIt(t *testing.T) {
 	if clone.Name != "My Assistant" {
 		t.Errorf("name = %q", clone.Name)
 	}
-	if clone.Owner != "craig@example.com" || clone.ID == "seed-chat" {
+	if clone.Owner != "dale@example.com" || clone.ID == "seed-chat" {
 		t.Errorf("the clone is not the user's own record: owner=%q id=%q", clone.Owner, clone.ID)
 	}
 }
@@ -323,7 +323,7 @@ func TestACloneOfAShapeTracksIt(t *testing.T) {
 // owner never claimed.
 func TestAShapeImprovementReachesAnExistingInstance(t *testing.T) {
 	db := overlayTestDB(t)
-	clone, err := cloneAgent(db, "seed-chat", "craig@example.com", "My Assistant", true)
+	clone, err := cloneAgent(db, "seed-chat", "dale@example.com", "My Assistant", true)
 	if err != nil {
 		t.Fatalf("clone: %v", err)
 	}
@@ -361,7 +361,7 @@ func TestAShapeImprovementReachesAnExistingInstance(t *testing.T) {
 // rewrite what it is, while an instance is already the user's own.
 func TestAnInstanceMayRewriteItsPersona(t *testing.T) {
 	db := overlayTestDB(t)
-	clone, err := cloneAgent(db, "seed-chat", "craig@example.com", "My Assistant", true)
+	clone, err := cloneAgent(db, "seed-chat", "dale@example.com", "My Assistant", true)
 	if err != nil {
 		t.Fatalf("clone: %v", err)
 	}
@@ -387,11 +387,11 @@ func TestAnInstanceMayRewriteItsPersona(t *testing.T) {
 // this record's own.
 func TestCloningAPlainAgentTracksNothing(t *testing.T) {
 	db := overlayTestDB(t)
-	first, err := cloneAgent(db, "seed-chat", "craig@example.com", "First", true)
+	first, err := cloneAgent(db, "seed-chat", "dale@example.com", "First", true)
 	if err != nil {
 		t.Fatalf("clone: %v", err)
 	}
-	second, err := cloneAgent(db, first.ID, "craig@example.com", "Second", true)
+	second, err := cloneAgent(db, first.ID, "dale@example.com", "Second", true)
 	if err != nil {
 		t.Fatalf("clone of a clone: %v", err)
 	}
@@ -404,7 +404,7 @@ func TestCloningAPlainAgentTracksNothing(t *testing.T) {
 // agent, so losing the link costs nothing but future updates.
 func TestAnInstanceSurvivesAMissingShape(t *testing.T) {
 	db := overlayTestDB(t)
-	clone, err := cloneAgent(db, "seed-chat", "craig@example.com", "My Assistant", true)
+	clone, err := cloneAgent(db, "seed-chat", "dale@example.com", "My Assistant", true)
 	if err != nil {
 		t.Fatalf("clone: %v", err)
 	}
@@ -437,7 +437,7 @@ func TestOnlyShapesWithARecordInstantiate(t *testing.T) {
 // version of itself at the moment its owner asked to freeze it.
 func TestDetachingFreezesWhatTheAgentReadsNow(t *testing.T) {
 	db := overlayTestDB(t)
-	clone, err := cloneAgent(db, "seed-chat", "craig@example.com", "My Assistant", true)
+	clone, err := cloneAgent(db, "seed-chat", "dale@example.com", "My Assistant", true)
 	if err != nil {
 		t.Fatalf("clone: %v", err)
 	}
@@ -534,7 +534,7 @@ func TestTheWizardsAssistantFollowsTheConversationalShape(t *testing.T) {
 func TestAWizardAssistantKeepsItsPersonaAndTracksTheRest(t *testing.T) {
 	db := overlayTestDB(t)
 	rec := wizardBaseRecord("assistant")
-	rec.Owner = "craig@example.com"
+	rec.Owner = "dale@example.com"
 	rec.Name = "Otto"
 	rec.Description = "My assistant."
 	rec.OrchestratorPrompt = "You are Otto. You are dry, brief, and you never flatter."
@@ -575,7 +575,7 @@ func TestCloningAShapeDoesNotInheritItsHiddenPosture(t *testing.T) {
 	if !ok || !seed.Hidden {
 		t.Fatal("seed-research is not the hidden framework record this test is about")
 	}
-	clone, err := cloneAgent(db, "seed-research", "craig@example.com", "Scout", false)
+	clone, err := cloneAgent(db, "seed-research", "dale@example.com", "Scout", false)
 	if err != nil {
 		t.Fatalf("clone: %v", err)
 	}
@@ -586,13 +586,13 @@ func TestCloningAShapeDoesNotInheritItsHiddenPosture(t *testing.T) {
 	// A copy of the user's OWN agent inherits what they set, because there the
 	// value is a decision somebody made on purpose.
 	mine, err := saveAgent(db, AgentRecord{
-		Owner: "craig@example.com", Name: "Private helper",
+		Owner: "dale@example.com", Name: "Private helper",
 		OrchestratorPrompt: "You help.", Hidden: true,
 	})
 	if err != nil {
 		t.Fatalf("save: %v", err)
 	}
-	copyOfMine, err := cloneAgent(db, mine.ID, "craig@example.com", "Second helper", false)
+	copyOfMine, err := cloneAgent(db, mine.ID, "dale@example.com", "Second helper", false)
 	if err != nil {
 		t.Fatalf("clone: %v", err)
 	}

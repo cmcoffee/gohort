@@ -27,7 +27,7 @@ func TestWhatAnAgentKeepsGetsItsDays(t *testing.T) {
 	// "Monday" is ambiguous on a Monday; every other day it resolves ahead.
 	monday := time.Now().In(UserLocation("u")).Weekday() == time.Monday
 
-	_, err := ct.rememberToolDef().Handler(context.Background(), map[string]any{"pin": true, "content": "Craig's free ARC Raiders window closes Monday."})
+	_, err := ct.rememberToolDef().Handler(context.Background(), map[string]any{"pin": true, "content": "Dale's free ARC Raiders window closes Monday."})
 	facts := ListMemoryFacts(db, factsNamespace("ag"))
 	if monday {
 		if err == nil || len(facts) != 0 {

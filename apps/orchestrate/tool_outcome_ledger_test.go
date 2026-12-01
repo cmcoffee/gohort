@@ -20,7 +20,7 @@ import (
 
 func outcomeSession(t *testing.T) *ToolSession {
 	t.Helper()
-	return &ToolSession{Username: "craig", AgentID: "wiwee", DB: &DBase{Store: kvlite.MemStore()}}
+	return &ToolSession{Username: "dale", AgentID: "pebble", DB: &DBase{Store: kvlite.MemStore()}}
 }
 
 func TestAnActionIsCalledBrokenOnlyAfterItNeverWorks(t *testing.T) {

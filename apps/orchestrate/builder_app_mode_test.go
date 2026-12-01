@@ -174,7 +174,7 @@ func TestAJobSentToBuilderGetsAppModeWhenItIsAnApp(t *testing.T) {
 	}
 
 	fake.Turns = []FakeTurn{{Content: `{"why": "a page to track plants", "answer": "app"}`}, {Content: `{"why": "a tool", "answer": "other"}`}}
-	if b := T.sentJobAppMode(t.Context(), builder, "Chat here: Rory wants a page where the family logs who watered which plant."); !strings.Contains(b, "Building an app") {
+	if b := T.sentJobAppMode(t.Context(), builder, "Chat here: Milo wants a page where the family logs who watered which plant."); !strings.Contains(b, "Building an app") {
 		t.Error("a job the worker read as an app did not get app mode")
 	}
 	if b := T.sentJobAppMode(t.Context(), builder, "Make a tool that looks up a plant's watering needs."); b != "" {

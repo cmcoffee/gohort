@@ -27,10 +27,10 @@ import (
 // discovered.
 func TestAStoredPersonExceptionIsJustAConditionNow(t *testing.T) {
 	var e GuardrailException
-	if err := json.Unmarshal([]byte(`{"name":"Craig","text":"craig@example.test","kind":"person"}`), &e); err != nil {
+	if err := json.Unmarshal([]byte(`{"name":"Dale","text":"dale@example.test","kind":"person"}`), &e); err != nil {
 		t.Fatal(err)
 	}
-	if e.Name != "Craig" || e.Text != "craig@example.test" {
+	if e.Name != "Dale" || e.Text != "dale@example.test" {
 		t.Fatalf("the surviving fields did not decode: %+v", e)
 	}
 
@@ -41,7 +41,7 @@ func TestAStoredPersonExceptionIsJustAConditionNow(t *testing.T) {
 	if len(items) != 1 {
 		t.Fatalf("%d items, want 1: the record was dropped by a guard that should be gone", len(items))
 	}
-	if items[0].Text != "craig@example.test" {
+	if items[0].Text != "dale@example.test" {
 		t.Errorf("item = %+v", items[0])
 	}
 }

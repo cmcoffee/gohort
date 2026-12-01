@@ -389,7 +389,7 @@ func TestRearmStrandedStandingAgents(t *testing.T) {
 
 	// Stranded: active, NextRun 9 days ago, no scheduler task.
 	SaveStandingAgent(db, StandingAgent{
-		Owner: "u", Name: "wiwee", Cron: "daily 12:00",
+		Owner: "u", Name: "pebble", Cron: "daily 12:00",
 		NextRun: now.Add(-9 * 24 * time.Hour), SchedulerID: "dead-task-id",
 	})
 	// Paused: must never be re-armed even though NextRun is stale.
@@ -409,7 +409,7 @@ func TestRearmStrandedStandingAgents(t *testing.T) {
 	}
 
 	// The stranded one now points at a FUTURE fire and has a fresh task id.
-	sa, _ := GetStandingAgent(db, "u", "wiwee")
+	sa, _ := GetStandingAgent(db, "u", "pebble")
 	if !sa.NextRun.After(now) {
 		t.Fatalf("stranded agent NextRun not advanced to the future: %s", sa.NextRun)
 	}

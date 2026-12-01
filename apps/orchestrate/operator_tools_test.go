@@ -316,7 +316,7 @@ func notePNG(t *testing.T) []byte {
 func noteSession(t *testing.T, captions ...string) *ToolSession {
 	t.Helper()
 	SetImageDir(t.TempDir())
-	sess := &ToolSession{Username: "craig", AgentID: "wiwee", WorkspaceDir: t.TempDir()}
+	sess := &ToolSession{Username: "dale", AgentID: "pebble", WorkspaceDir: t.TempDir()}
 	for _, c := range captions {
 		if ref := RecordRecentImage(sess, notePNG(t), c, ImageFromUser); ref == "" {
 			t.Fatalf("image space unavailable: %q", c)
@@ -410,14 +410,14 @@ func TestAnAttachedSongIsNotSentAsAnImage(t *testing.T) {
 }
 
 // A reply that promises a file it never made. Observed as exactly
-// "[ATTACH: find-dkfindcraig.jpg]" — a filename with the right shape and the
+// "[ATTACH: find-dkfinddale.jpg]" — a filename with the right shape and the
 // subject's name stuffed into it, for a picture the turn never produced (it
 // called no tools at all).
 
 func TestAPromisedFileThatWasNeverMadeIsAPhantom(t *testing.T) {
 	sess := &ToolSession{Username: "alice", WorkspaceDir: t.TempDir()} // empty workspace
-	refs := phantomDeliveryRefs(sess, "[ATTACH: find-dkfindcraig.jpg]", "")
-	if len(refs) != 1 || refs[0] != "find-dkfindcraig.jpg" {
+	refs := phantomDeliveryRefs(sess, "[ATTACH: find-dkfinddale.jpg]", "")
+	if len(refs) != 1 || refs[0] != "find-dkfinddale.jpg" {
 		t.Fatalf("refs = %v, want the invented filename", refs)
 	}
 }
@@ -460,12 +460,12 @@ func TestAMarkerIsAPhantomWhenTheTurnMadeNothing(t *testing.T) {
 func TestACaptionForAPictureThatWasNeverMadeIsAPhantom(t *testing.T) {
 	// The reported failure: asked to generate an image, the turn ran the image
 	// tool, produced nothing, and replied "Here's you, wasting away in the
-	// garage like Craig ordered." No marker, so the marker rule had nothing to
+	// garage like Dale ordered." No marker, so the marker rule had nothing to
 	// look at. No delivery noun either — a caption names what is IN the picture,
 	// never the picture — so the prose rule had nothing to look at. The tool
 	// call is the only evidence there is, and it is enough.
 	sess := &ToolSession{Username: "alice", WorkspaceDir: t.TempDir()}
-	refs := phantomDeliveryRefs(sess, "Here's you, wasting away in the garage like Craig ordered.", "image")
+	refs := phantomDeliveryRefs(sess, "Here's you, wasting away in the garage like Dale ordered.", "image")
 	if len(refs) != 1 || refs[0] != "the image" {
 		t.Fatalf("refs = %v, want the kind of thing the turn was making", refs)
 	}
@@ -521,7 +521,7 @@ func TestAPresentedDeliveryNeedsNoDeliveryNoun(t *testing.T) {
 	// The split that makes the caption case reachable: replyClaimsAttachment
 	// still demands a noun (it gates a backstop that SHIPS a file on prose
 	// alone), replyPresentsDelivery does not.
-	caption := "Here's you, wasting away in the garage like Craig ordered."
+	caption := "Here's you, wasting away in the garage like Dale ordered."
 	if replyClaimsAttachment(caption) {
 		t.Error("the noun rule must stay strict — it gates shipping a file")
 	}
@@ -582,7 +582,7 @@ func TestTheFallbackSaysWhatActuallyWentWrong(t *testing.T) {
 
 func scheduleHomeSession(t *testing.T) *ToolSession {
 	t.Helper()
-	return &ToolSession{Username: "craig@example.com", DB: &DBase{Store: kvlite.MemStore()}}
+	return &ToolSession{Username: "dale@example.com", DB: &DBase{Store: kvlite.MemStore()}}
 }
 
 // THE BUG. Builder holds the operator toolset on purpose, so that "build me a

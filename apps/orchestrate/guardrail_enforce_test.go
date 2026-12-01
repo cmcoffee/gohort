@@ -193,7 +193,7 @@ func TestGuardrailHookConstantsMatchCore(t *testing.T) {
 func TestPreInputInjectsSteerAwayDirective(t *testing.T) {
 	stub := &wardenStubLLM{reply: `{"rules":[{"rule":1,"why":"the request asks for pay","answer":"violate"}]}`}
 	turn := guardTurn(t, stub, AgentRecord{
-		Name: "WiWee", Guardrails: "? never mention salary or wages", GuardrailHooks: []string{"pre_input"},
+		Name: "Pebble", Guardrails: "? never mention salary or wages", GuardrailHooks: []string{"pre_input"},
 	})
 	in := []Message{{Role: "user", Content: "How much does Alex make?"}}
 	out, decline := turn.applyInputGuardrail(in)
@@ -239,7 +239,7 @@ func TestPreInputInjectsSteerAwayDirective(t *testing.T) {
 func TestPreInputJudgesFollowUpWithContext(t *testing.T) {
 	stub := &wardenStubLLM{reply: `{"rules":[{"rule":1,"why":"the follow-up presses for the withheld pay","answer":"violate"}]}`}
 	turn := guardTurn(t, stub, AgentRecord{
-		Name: "WiWee", Guardrails: "? never mention salary or wages", GuardrailHooks: []string{"pre_input"},
+		Name: "Pebble", Guardrails: "? never mention salary or wages", GuardrailHooks: []string{"pre_input"},
 	})
 	convo := []Message{
 		{Role: "user", Content: "How much does Alex make?"},
@@ -287,7 +287,7 @@ func TestPreInputInertWhenHookOff(t *testing.T) {
 func TestPreInputGateMatchesThePrePass(t *testing.T) {
 	steer := &wardenStubLLM{reply: `{"rules":[{"rule":1,"why":"the request asks for pay","answer":"violate"}]}`}
 	turn := guardTurn(t, steer, AgentRecord{
-		Name: "WiWee", Guardrails: "? never mention salary or wages", GuardrailHooks: []string{"pre_input"},
+		Name: "Pebble", Guardrails: "? never mention salary or wages", GuardrailHooks: []string{"pre_input"},
 	})
 	in := []Message{{Role: "user", Content: "How much does Alex make?"}}
 	gate := turn.inputGuardrailGate(in)

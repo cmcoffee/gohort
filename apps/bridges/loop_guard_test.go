@@ -181,7 +181,7 @@ func TestIdentityNormalization(t *testing.T) {
 	if loopIdentity("any;-;+16505550142", "") != loopIdentity("", "+1 (650) 555-0142") {
 		t.Error("a formatted handle and a chat-id handle are the same person")
 	}
-	if loopIdentity("", "Craig@Example.com") != loopIdentity("", "craig@example.com") {
+	if loopIdentity("", "Dale@Example.com") != loopIdentity("", "dale@example.com") {
 		t.Error("addresses differing only in case are one mailbox")
 	}
 	// A group keeps its own identity — chatHandle returns "" for one, so it must

@@ -500,7 +500,7 @@ by hand, as below.
 - The key rules: address-bound keys, per-user and per-agent scope, the
   saved-key line, the self-check (including other kinds).
 - Settings travelling with exports; display names.
-- Everything since plan B that is not connector work: Wiwee's background
+- Everything since plan B that is not connector work: Pebble's background
   awareness (a060d238), the transcription WAV fix (25b65e68).
 
 ### Rules the branch must follow

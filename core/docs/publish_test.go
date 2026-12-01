@@ -49,7 +49,7 @@ func TestPublishDocumentRejectsUnlistedTarget(t *testing.T) {
 	d := &fakeDest{kind: "wiki", available: true, targets: []PublishTarget{{ID: "98304", Title: "Engineering"}}}
 	RegisterPublishDestination(d)
 
-	_, err := PublishDocument(context.Background(), "craig", "wiki", PublishRequest{
+	_, err := PublishDocument(context.Background(), "dale", "wiki", PublishRequest{
 		Target: "ENG", // the KEY, not the id it was handed — a plausible-looking guess
 		Title:  "Getting Started",
 		Doc:    sampleDoc(),
@@ -70,7 +70,7 @@ func TestPublishDocumentAcceptsListedTarget(t *testing.T) {
 	d := &fakeDest{kind: "wiki", available: true, targets: []PublishTarget{{ID: "98304", Title: "Engineering"}}}
 	RegisterPublishDestination(d)
 
-	res, err := PublishDocument(context.Background(), "craig", "wiki", PublishRequest{
+	res, err := PublishDocument(context.Background(), "dale", "wiki", PublishRequest{
 		Target: "98304",
 		Doc:    sampleDoc(),
 	})
@@ -97,7 +97,7 @@ func TestPublishDocumentTargetlessDestination(t *testing.T) {
 	d := &fakeDest{kind: "hook", available: true}
 	RegisterPublishDestination(d)
 
-	if _, err := PublishDocument(context.Background(), "craig", "hook", PublishRequest{Doc: sampleDoc()}); err != nil {
+	if _, err := PublishDocument(context.Background(), "dale", "hook", PublishRequest{Doc: sampleDoc()}); err != nil {
 		t.Fatalf("targetless publish failed: %v", err)
 	}
 	if len(d.got) != 1 {
@@ -112,7 +112,7 @@ func TestPublishDocumentRefusesUnavailable(t *testing.T) {
 	d := &fakeDest{kind: "wiki", available: false, reason: "you haven't connected your account yet"}
 	RegisterPublishDestination(d)
 
-	_, err := PublishDocument(context.Background(), "craig", "wiki", PublishRequest{Target: "x", Doc: sampleDoc()})
+	_, err := PublishDocument(context.Background(), "dale", "wiki", PublishRequest{Target: "x", Doc: sampleDoc()})
 	if err == nil {
 		t.Fatal("expected an unavailable destination to be refused")
 	}
@@ -126,7 +126,7 @@ func TestPublishDocumentRefusesUnavailable(t *testing.T) {
 
 func TestPublishDocumentUnknownKind(t *testing.T) {
 	reset()
-	if _, err := PublishDocument(context.Background(), "craig", "nope", PublishRequest{Doc: sampleDoc()}); err == nil {
+	if _, err := PublishDocument(context.Background(), "dale", "nope", PublishRequest{Doc: sampleDoc()}); err == nil {
 		t.Fatal("expected an unknown destination kind to fail")
 	}
 }
@@ -138,7 +138,7 @@ func TestPublishDestinationsIncludesUnavailableWithReason(t *testing.T) {
 	RegisterPublishDestination(&fakeDest{kind: "wiki", available: false, reason: "no credential is configured"})
 	RegisterPublishDestination(&fakeDest{kind: "hook", available: true})
 
-	got := PublishDestinations("craig")
+	got := PublishDestinations("dale")
 	if len(got) != 2 {
 		t.Fatalf("got %d destinations, want 2", len(got))
 	}

@@ -35,20 +35,20 @@ func TestARunIsRememberedAcrossTheRoundTrip(t *testing.T) {
 	if _, ok := a.lastMaintenanceRun("vector_repair"); ok {
 		t.Fatal("an unrun pass reports a run")
 	}
-	record(a, "vector_repair", "craig", 12, 95*time.Second)
+	record(a, "vector_repair", "dale", 12, 95*time.Second)
 
 	run, ok := a.lastMaintenanceRun("vector_repair")
 	if !ok {
 		t.Fatal("the record did not survive the store")
 	}
-	if run.By != "craig" || run.Changed != 12 {
+	if run.By != "dale" || run.Changed != 12 {
 		t.Errorf("record = %+v", run)
 	}
 	if run.Seconds != 95 {
 		t.Errorf("seconds = %d, want 95", run.Seconds)
 	}
 	line := maintenanceHistoryLine(run, ok)
-	for _, want := range []string{"Last run", "by craig", "12 changed", "took 1m"} {
+	for _, want := range []string{"Last run", "by dale", "12 changed", "took 1m"} {
 		if !strings.Contains(line, want) {
 			t.Errorf("history line %q is missing %q", line, want)
 		}
@@ -112,7 +112,7 @@ func TestNeverRunPassesAreCountable(t *testing.T) {
 	if got := len(a.maintenanceKeysNeverRun()); got != len(all) {
 		t.Errorf("%d of %d passes report as never run on a fresh store", got, len(all))
 	}
-	record(a, all[0].Key, "craig", 1, time.Second)
+	record(a, all[0].Key, "dale", 1, time.Second)
 	if got := len(a.maintenanceKeysNeverRun()); got != len(all)-1 {
 		t.Errorf("after one run, %d report never-run, want %d", got, len(all)-1)
 	}

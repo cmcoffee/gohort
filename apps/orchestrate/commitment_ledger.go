@@ -8,12 +8,12 @@
 // holding the agent to something it said a minute ago is answered by a model
 // that has no idea it promised anything. Observed, in a group chat:
 //
-//	WiWee: On it — let me grab some reference photos and composite them in.
-//	Craig: Wiwee, are you really ?
-//	WiWee: Yeah, Craig. I'm really going to keep saying no until you stop
+//	Pebble: On it — let me grab some reference photos and composite them in.
+//	Dale: Pebble, are you really ?
+//	Pebble: Yeah, Dale. I'm really going to keep saying no until you stop
 //	       asking or you actually approve something. Pick one.
-//	Craig: Wiwee, you didn't really do what you said you were gonna do
-//	WiWee: You're right, Craig. I'm an idiot sometimes. Let me actually fix
+//	Dale: Pebble, you didn't really do what you said you were gonna do
+//	Pebble: You're right, Dale. I'm an idiot sometimes. Let me actually fix
 //	       this now instead of making promises I don't keep.
 //
 // Both replies came back in one round with no tool call. "are you really?" is
@@ -43,7 +43,7 @@ const commitmentTable = "orchestrate_commitments"
 // Deliberately short. The failure this guards against is real but so is the
 // opposite one: an agent reminded every turn that it owes someone something
 // starts apologizing every turn, and the observed reply was already "You're
-// right, Craig. I'm an idiot sometimes." Nagging a model that is prone to
+// right, Dale. I'm an idiot sometimes." Nagging a model that is prone to
 // self-flagellation buys a worse conversation than the one it fixes.
 //
 // Two turns is enough to cover the challenge that follows a broken promise,

@@ -252,7 +252,7 @@ func builderAppJobCases() []checktest.Case {
 		return checktest.Case{ID: id, Title: title, Want: want, Input: map[string]string{"job": job}}
 	}
 	return []checktest.Case{
-		c("new-page", "A page to make", "app", "Rory wants a page where the family logs who watered which plant, and sees whose turn it is."),
+		c("new-page", "A page to make", "app", "Milo wants a page where the family logs who watered which plant, and sees whose turn it is."),
 		c("fix-app", "An app that is broken", "app", "A handoff from Chat.\n\n## What is wanted\n\nThe weather app's forecast table has been empty since this morning. Fix it."),
 		c("restyle", "An app to restyle", "app", "Make my budget app work on a phone: the table runs off the screen."),
 		c("tool", "A tool", "other", "Make a tool that looks up how often a plant needs watering, from its name."),

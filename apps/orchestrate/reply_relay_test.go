@@ -40,10 +40,10 @@ func TestAnAnswerComesBackToTheConversationThatAsked(t *testing.T) {
 		t.Errorf("the send should say the answer comes back: %q", out)
 	}
 	armed := loadReplyRelays("u")
-	if len(armed) != 1 || armed[0].Origin.SessionID != sid || armed[0].Origin.AgentID != "wiwee" || armed[0].Sent != "Can you log in today?" {
+	if len(armed) != 1 || armed[0].Origin.SessionID != sid || armed[0].Origin.AgentID != "pebble" || armed[0].Sent != "Can you log in today?" {
 		t.Fatalf("armed %+v", armed)
 	}
-	q := registerInjectionQueue(sid, "u", "wiwee")
+	q := registerInjectionQueue(sid, "u", "pebble")
 	t.Cleanup(func() { releaseInjectionQueue(sid) })
 
 	// Our own message echoed back, and someone else's, answer nothing.
@@ -98,7 +98,7 @@ func TestAnApprovedSendIsWaitedOnOnceItGoesOut(t *testing.T) {
 		t.Fatalf("approve answered %d, sent %v", w.Code, link.sent)
 	}
 	armed := loadReplyRelays("u")
-	if len(armed) != 1 || armed[0].Origin.SessionID != sid || armed[0].Origin.AgentID != "wiwee" || armed[0].ChatID != "chat-+15550100" {
+	if len(armed) != 1 || armed[0].Origin.SessionID != sid || armed[0].Origin.AgentID != "pebble" || armed[0].ChatID != "chat-+15550100" {
 		t.Fatalf("armed %+v", armed)
 	}
 }

@@ -655,7 +655,7 @@ func channelForChat(owner, chatID, handle string) (Channel, bool) {
 }
 
 // recordChannelPost makes a channel's bound agent SEE a message sent down its
-// channel — by ANY agent (the Operator sharing a profile into a group WiWee
+// channel — by ANY agent (the Operator sharing a profile into a group Pebble
 // fronts) OR by the channel agent itself via a dispatch (which runs in a
 // throwaway dispatch:<...> session, disconnected from the channel thread). Direct
 // messaging is allowed; the rule is just that the channel's agent sees

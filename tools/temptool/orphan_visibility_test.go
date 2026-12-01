@@ -20,7 +20,7 @@ func orphanTestSession(t *testing.T) (*ToolSession, Database, string) {
 	prev := RootDB
 	RootDB = db
 	t.Cleanup(func() { RootDB = prev })
-	const user = "craig@example.com"
+	const user = "dale@example.com"
 	return &ToolSession{Username: user, DB: db}, db, user
 }
 

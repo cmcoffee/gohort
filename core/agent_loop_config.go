@@ -938,7 +938,7 @@ type AgentLoopConfig struct {
 	// was wrong when it wasn't.
 	//
 	// The failure it exists for, observed in full: a reply consisting of exactly
-	// "[ATTACH: find-dkfindcraig.jpg]", a filename with the right shape and the
+	// "[ATTACH: find-dkfinddale.jpg]", a filename with the right shape and the
 	// subject's name stuffed into it, for a picture the turn never made — it
 	// called no tools at all. The marker resolved to nothing, stripping left an
 	// empty reply, and the contact was asked to rephrase a request that was
@@ -946,7 +946,7 @@ type AgentLoopConfig struct {
 	//
 	// Its quieter twin, which no marker rule can reach: the turn DID call the
 	// image tool, the generation failed, and the reply was a caption — "Here's
-	// you, wasting away in the garage like Craig ordered" — delivered whole, with
+	// you, wasting away in the garage like Dale ordered" — delivered whole, with
 	// no picture and nothing anywhere in the words to suggest one was missing.
 	PhantomDeliveryRefs func(reply string) []string
 

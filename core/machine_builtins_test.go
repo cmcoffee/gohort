@@ -186,7 +186,7 @@ func TestEveryBuiltinVariableResolves(t *testing.T) {
 
 	got := def.PhaseInstructions(ph, MachineState{"answer": {Text: "an earlier finding"}}, PhaseVars{
 		MachineTurn: MachineTurn{
-			Input: "this turn", User: "craig", Agent: "Wren",
+			Input: "this turn", User: "dale", Agent: "Wren",
 			Now: "Mon, January 2, 2026 at 3:04 PM PST",
 		},
 		Opening: "the opening message",
@@ -198,7 +198,7 @@ func TestEveryBuiltinVariableResolves(t *testing.T) {
 			t.Errorf("%s is in the vocabulary but never resolved — it reaches the model as braces:\n%s", v.Ref, got)
 		}
 	}
-	for _, want := range []string{"this turn", "craig", "Wren", "3:04 PM PST",
+	for _, want := range []string{"this turn", "dale", "Wren", "3:04 PM PST",
 		"the opening message", "the step before", "an earlier finding", "route", "choosing"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("expected %q in the composed step:\n%s", want, got)
@@ -408,12 +408,12 @@ func TestAResidentPromptResolvesTheStableVariablesOnly(t *testing.T) {
 		t.Fatalf("stable variables should be valid in a resident prompt: %v", probs)
 	}
 	got := def.PhaseBlock(def.Phases[0], MachineState{}, PhaseVars{
-		MachineTurn: MachineTurn{User: "craig", Agent: "Wren",
+		MachineTurn: MachineTurn{User: "dale", Agent: "Wren",
 			Input: "MUST-NOT-APPEAR", Now: "MUST-NOT-APPEAR"},
 		Opening: "why is the export failing?",
 		Prev:    "MUST-NOT-APPEAR",
 	})
-	for _, want := range []string{"craig", "Wren", "why is the export failing?", "step reply of helpdesk"} {
+	for _, want := range []string{"dale", "Wren", "why is the export failing?", "step reply of helpdesk"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("expected %q in the resident block:\n%s", want, got)
 		}

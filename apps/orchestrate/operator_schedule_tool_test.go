@@ -62,14 +62,14 @@ func TestParseEverySpec(t *testing.T) {
 func TestScheduleEveryMakesAStandingAgentRunByTheAsker(t *testing.T) {
 	db := pinRootDB(t)
 	PreInitScheduler()
-	tool := scheduleTool(t, &ToolSession{Username: "craig"}, "agent-1")
+	tool := scheduleTool(t, &ToolSession{Username: "dale"}, "agent-1")
 	out, err := tool.Handler(context.Background(), map[string]any{
 		"when": "every", "time": "every 15 minutes", "then": "fetch the price and tell me",
 	})
 	if err != nil {
 		t.Fatal(err)
 	}
-	list := ListStandingAgents(db, "craig")
+	list := ListStandingAgents(db, "dale")
 	if len(list) != 1 {
 		t.Fatalf("expected 1 standing agent, got %d: %s", len(list), out)
 	}
@@ -86,7 +86,7 @@ func TestScheduleEveryMakesAStandingAgentRunByTheAsker(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	got, ok := GetStandingAgent(db, "craig", "morning-alerts")
+	got, ok := GetStandingAgent(db, "dale", "morning-alerts")
 	if !ok || StandingScheduleLabel(got) != "every day at 08:00" || got.AgentID != "agent-2" {
 		t.Errorf("named clock schedule wrong: %+v (%s)", got, out)
 	}
@@ -97,7 +97,7 @@ func TestScheduleEveryMakesAStandingAgentRunByTheAsker(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if sa, ok := GetStandingAgent(db, "craig", "twice"); !ok || sa.Timing.MaxRuns != 2 {
+	if sa, ok := GetStandingAgent(db, "dale", "twice"); !ok || sa.Timing.MaxRuns != 2 {
 		t.Errorf("stop_after did not set a run count: %+v", sa)
 	}
 	// Days, set times and a last day, in the tool's own words.
@@ -106,7 +106,7 @@ func TestScheduleEveryMakesAStandingAgentRunByTheAsker(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if sa, ok := GetStandingAgent(db, "craig", "sets"); !ok || StandingScheduleLabel(sa) != "Mon, Wed, Fri at 09:00, 13:00, until Dec 31" {
+	if sa, ok := GetStandingAgent(db, "dale", "sets"); !ok || StandingScheduleLabel(sa) != "Mon, Wed, Fri at 09:00, 13:00, until Dec 31" {
 		t.Errorf("set times on days with an end: %q", StandingScheduleLabel(sa))
 	}
 }
@@ -116,7 +116,7 @@ func TestScheduleEveryMakesAStandingAgentRunByTheAsker(t *testing.T) {
 func TestScheduleMonitorWhens(t *testing.T) {
 	db := pinRootDB(t)
 	PreInitScheduler()
-	tool := scheduleTool(t, &ToolSession{Username: "craig"}, "agent-1")
+	tool := scheduleTool(t, &ToolSession{Username: "dale"}, "agent-1")
 	calls := []struct {
 		args map[string]any
 		kind string
@@ -132,7 +132,7 @@ func TestScheduleMonitorWhens(t *testing.T) {
 			t.Errorf("%v: %v", c.args["when"], err)
 			continue
 		}
-		m, ok := GetEventMonitor(db, "craig", c.args["name"].(string))
+		m, ok := GetEventMonitor(db, "dale", c.args["name"].(string))
 		if !ok || m.Kind != c.kind || m.WakeBrief != c.args["then"].(string) {
 			t.Errorf("%v: got %+v", c.args["when"], m)
 		}
@@ -170,7 +170,7 @@ func TestScheduleMonitorWhens(t *testing.T) {
 func TestScheduleControlFindsEitherKindByName(t *testing.T) {
 	db := pinRootDB(t)
 	PreInitScheduler()
-	tool := scheduleTool(t, &ToolSession{Username: "craig"}, "agent-1")
+	tool := scheduleTool(t, &ToolSession{Username: "dale"}, "agent-1")
 	call := func(args map[string]any) (string, error) { return tool.Handler(context.Background(), args) }
 	if _, err := call(map[string]any{"when": "every", "time": "hourly", "then": "x", "name": "clock"}); err != nil {
 		t.Fatal(err)
@@ -190,25 +190,25 @@ func TestScheduleControlFindsEitherKindByName(t *testing.T) {
 	if _, err := call(map[string]any{"action": "pause", "name": "hook"}); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := GetEventMonitor(db, "craig", "hook"); !m.Paused || m.StopReason != MonitorStopOwner {
+	if m, _ := GetEventMonitor(db, "dale", "hook"); !m.Paused || m.StopReason != MonitorStopOwner {
 		t.Errorf("monitor not paused by the owner: %+v", m)
 	}
 	if _, err := call(map[string]any{"action": "resume", "name": "hook"}); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ := GetEventMonitor(db, "craig", "hook"); m.Paused {
+	if m, _ := GetEventMonitor(db, "dale", "hook"); m.Paused {
 		t.Error("monitor still paused after resume")
 	}
 	if _, err := call(map[string]any{"action": "pause", "name": "clock"}); err != nil {
 		t.Fatal(err)
 	}
-	if sa, _ := GetStandingAgent(db, "craig", "clock"); !sa.Paused {
+	if sa, _ := GetStandingAgent(db, "dale", "clock"); !sa.Paused {
 		t.Error("standing agent not paused")
 	}
 	if _, err := call(map[string]any{"action": "delete", "name": "later"}); err != nil {
 		t.Fatal(err)
 	}
-	if _, ok := GetEventMonitor(db, "craig", "later"); ok {
+	if _, ok := GetEventMonitor(db, "dale", "later"); ok {
 		t.Error("timer not deleted")
 	}
 	if _, err := call(map[string]any{"action": "delete", "name": "nothing-here"}); err == nil || !strings.Contains(err.Error(), "list") {
@@ -218,7 +218,7 @@ func TestScheduleControlFindsEitherKindByName(t *testing.T) {
 		t.Error("pause with no name was accepted")
 	}
 	// A monitor woken by ANOTHER agent is not this agent's to control.
-	SaveEventMonitor(db, EventMonitor{Name: "theirs", Owner: "craig", Kind: EventKindWebhook, WakeAgent: "agent-9"})
+	SaveEventMonitor(db, EventMonitor{Name: "theirs", Owner: "dale", Kind: EventKindWebhook, WakeAgent: "agent-9"})
 	if _, err := call(map[string]any{"action": "delete", "name": "theirs"}); err == nil {
 		t.Error("another agent's monitor was deleted")
 	}
@@ -227,7 +227,7 @@ func TestScheduleControlFindsEitherKindByName(t *testing.T) {
 // The model sees one scheduling tool and none of the eight it replaced.
 func TestOperatorSetShowsOneSchedulingTool(t *testing.T) {
 	seen := map[string]bool{}
-	for _, td := range operatorManagementTools(&ToolSession{Username: "craig"}, "agent-1") {
+	for _, td := range operatorManagementTools(&ToolSession{Username: "dale"}, "agent-1") {
 		seen[td.Tool.Name] = true
 	}
 	if !seen["schedule"] {
@@ -252,18 +252,18 @@ func TestOperatorSetShowsOneSchedulingTool(t *testing.T) {
 func TestAOneOffNamesTheAgentItWakes(t *testing.T) {
 	db := pinRootDB(t)
 	PreInitScheduler()
-	udb := UserDB(db, "craig")
-	radar, err := saveAgent(udb, AgentRecord{Name: "QA Radar", Owner: "craig", OrchestratorPrompt: "p"})
+	udb := UserDB(db, "dale")
+	radar, err := saveAgent(udb, AgentRecord{Name: "QA Radar", Owner: "dale", OrchestratorPrompt: "p"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	tool := scheduleTool(t, &ToolSession{Username: "craig", DB: udb}, "agent-1")
+	tool := scheduleTool(t, &ToolSession{Username: "dale", DB: udb}, "agent-1")
 	if _, err := tool.Handler(context.Background(), map[string]any{
 		"when": "at", "name": "radar-once", "time": "in 4 minutes", "then": "write and post the digest", "agent": "QA Radar",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	m, ok := GetEventMonitor(db, "craig", "radar-once")
+	m, ok := GetEventMonitor(db, "dale", "radar-once")
 	if !ok || m.Kind != EventKindTimer {
 		t.Fatalf("the one-off was not set as a timer: %+v", m)
 	}
@@ -484,13 +484,13 @@ func TestTheScheduleToolReadsAMonthlyDay(t *testing.T) {
 func TestAMonthlyScheduleIsMade(t *testing.T) {
 	db := pinRootDB(t)
 	PreInitScheduler()
-	tool := scheduleTool(t, &ToolSession{Username: "craig"}, "agent-1")
+	tool := scheduleTool(t, &ToolSession{Username: "dale"}, "agent-1")
 	if _, err := tool.Handler(context.Background(), map[string]any{
 		"when": "every", "time": "monthly on the last day at 9am", "then": "post next month's big PC releases", "name": "release-roundup",
 	}); err != nil {
 		t.Fatal(err)
 	}
-	sa, ok := GetStandingAgent(db, "craig", "release-roundup")
+	sa, ok := GetStandingAgent(db, "dale", "release-roundup")
 	if !ok || StandingScheduleLabel(sa) != "every month on the last day at 09:00" {
 		t.Fatalf("monthly schedule wrong: %+v (%q)", sa, StandingScheduleLabel(sa))
 	}
@@ -507,7 +507,7 @@ func TestAMonthlyScheduleIsMade(t *testing.T) {
 	}
 
 	rec := &recordingRecurring{}
-	own := scheduleToolDef(nil, "craig", "a1", nil, rec)
+	own := scheduleToolDef(nil, "dale", "a1", nil, rec)
 	if _, err := own.Handler(context.Background(), map[string]any{
 		"when": "every", "time": "monthly 28th 09:00", "then": "post the roundup", "name": "roundup",
 	}); err != nil {

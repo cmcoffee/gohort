@@ -108,7 +108,7 @@ func TestAnApprovedBuilderJobRunsAsTheOwner(t *testing.T) {
 	}
 
 	a := queue("Make the song tool retry twice.")
-	q := registerInjectionQueue(sid, "u", "wiwee")
+	q := registerInjectionQueue(sid, "u", "pebble")
 	post("/api/console/approvals/approve", a.ID)
 	// Approving starts the run in the background, as an approved build does.
 	for deadline := time.Now().Add(10 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
@@ -138,7 +138,7 @@ func TestAnApprovedBuilderJobRunsAsTheOwner(t *testing.T) {
 	if m := checkProposalDeclines(UserDB(root, "u"), "music", proposalKindBuilderJob, b.Brief); m.Same == nil {
 		t.Error("the owner's no to the job should be kept")
 	}
-	s, ok := loadChatSession(UserDB(root, "u"), "wiwee", sid)
+	s, ok := loadChatSession(UserDB(root, "u"), "pebble", sid)
 	if !ok || len(s.Messages) == 0 || !strings.Contains(s.Messages[len(s.Messages)-1].Content, "DENIED") {
 		t.Errorf("the no should reach the conversation that asked: %+v", s.Messages)
 	}

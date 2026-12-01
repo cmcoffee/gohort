@@ -48,7 +48,7 @@ func TestADraftDoesNotShadowAWorkingDeploymentCredential(t *testing.T) {
 
 // The authoring catalog is the single largest thing in a Builder-capable agent's
 // prompt, and it is paid on EVERY turn — including the ones where the agent says
-// "Hey Craig". Measured at ~18.7k tokens against a 55.1k prompt: 34% of every
+// "Hey Dale". Measured at ~18.7k tokens against a 55.1k prompt: 34% of every
 // request, and roughly 3 seconds of a cold prefill on this stack.
 //
 // This is a budget, not a description. It exists so the next tool added here has
@@ -147,7 +147,7 @@ func newAuthoringTestTurn(t *testing.T) (*chatTurn, *ToolSession) {
 	app.DB = root
 	// Zero-value maps, deliberately: this is the state resolveWorkerTools sees.
 	turn := &chatTurn{app: app, user: "u", udb: udb,
-		agent: AgentRecord{ID: "a1", Name: "WiWee", Owner: "u", Author: true}}
+		agent: AgentRecord{ID: "a1", Name: "Pebble", Owner: "u", Author: true}}
 	return turn, &ToolSession{DB: udb}
 }
 

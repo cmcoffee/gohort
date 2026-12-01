@@ -14,7 +14,7 @@ import (
 func TestADroppedFireLeavesALedgerRow(t *testing.T) {
 	db := pinRootDB(t)
 	p := orchUpdatePayload{
-		Username:  "craig",
+		Username:  "dale",
 		AgentID:   "agent-123",
 		SessionID: "sess-1",
 		Name:      "Snuglab blog post",
@@ -23,7 +23,7 @@ func TestADroppedFireLeavesALedgerRow(t *testing.T) {
 
 	recordScheduledDrop(p, core.RunFailed, "Did not run: its agent (id agent-123) no longer exists.")
 
-	runs := core.ListRuns(db, "craig", core.RunFilter{})
+	runs := core.ListRuns(db, "dale", core.RunFilter{})
 	if len(runs) != 1 {
 		t.Fatalf("expected the drop to be recorded, got %d runs", len(runs))
 	}
@@ -39,7 +39,7 @@ func TestADroppedFireLeavesALedgerRow(t *testing.T) {
 		t.Errorf("the row must say why it did not run: %q", r.Summary)
 	}
 	// And reachable by that name through the filter the tools use.
-	if got := core.ListRuns(db, "craig", core.RunFilter{Task: "Snuglab blog post"}); len(got) != 1 {
+	if got := core.ListRuns(db, "dale", core.RunFilter{Task: "Snuglab blog post"}); len(got) != 1 {
 		t.Errorf("a dropped fire must be findable by task name, got %d", len(got))
 	}
 }
@@ -49,10 +49,10 @@ func TestADroppedFireLeavesALedgerRow(t *testing.T) {
 func TestADroppedFireIdentifiesItselfWithoutTheAgent(t *testing.T) {
 	db := pinRootDB(t)
 	recordScheduledDrop(orchUpdatePayload{
-		Username: "craig", AgentID: "deleted-agent", SessionID: "s", Name: "nightly digest",
+		Username: "dale", AgentID: "deleted-agent", SessionID: "s", Name: "nightly digest",
 	}, core.RunAttention, "Auto-cancelled: reached its cap of 50 fires.")
 
-	runs := core.ListRuns(db, "craig", core.RunFilter{})
+	runs := core.ListRuns(db, "dale", core.RunFilter{})
 	if len(runs) != 1 {
 		t.Fatalf("expected one run, got %d", len(runs))
 	}
@@ -79,11 +79,11 @@ func TestADropWithNoOwnerIsNotRecorded(t *testing.T) {
 func TestAnUnnamedTaskStillNamesItself(t *testing.T) {
 	db := pinRootDB(t)
 	recordScheduledDrop(orchUpdatePayload{
-		Username: "craig", AgentID: "a", SessionID: "s",
+		Username: "dale", AgentID: "a", SessionID: "s",
 		Prompt: "check the deploy queue\nand report anything stuck",
 	}, core.RunAttention, "Auto-cancelled after 90 idle days.")
 
-	runs := core.ListRuns(db, "craig", core.RunFilter{})
+	runs := core.ListRuns(db, "dale", core.RunFilter{})
 	if len(runs) != 1 || runs[0].Task == "" {
 		t.Fatalf("an unnamed task still needs a label: %+v", runs)
 	}

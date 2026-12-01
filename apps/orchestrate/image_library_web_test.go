@@ -38,11 +38,11 @@ func TestSubjectSaysWhenNobodyRecordedOne(t *testing.T) {
 	}
 	// A name with no handle is a label somebody typed, not an identification
 	// the transport confirmed — the same distinction the agent is shown.
-	got := librarySubject(KeptImage{Subject: ImageSubject{Person: true, Name: "Rory"}})
+	got := librarySubject(KeptImage{Subject: ImageSubject{Person: true, Name: "Milo"}})
 	if !strings.Contains(got, "name only") {
 		t.Errorf("an unanchored person should be marked, got %q", got)
 	}
-	anchored := librarySubject(KeptImage{Subject: ImageSubject{Person: true, Name: "Rory", Handle: "+15550199"}})
+	anchored := librarySubject(KeptImage{Subject: ImageSubject{Person: true, Name: "Milo", Handle: "+15550199"}})
 	if strings.Contains(anchored, "name only") {
 		t.Errorf("an anchored person is not a bare label, got %q", anchored)
 	}
@@ -59,8 +59,8 @@ func TestNotesColumnStaysScannable(t *testing.T) {
 	}
 	// Note and caption both appear when both exist: one is why it was kept,
 	// the other is what is in frame, and they answer different questions.
-	both := libraryShows(KeptImage{Note: "sent by craig", Caption: "man on a boat"})
-	if !strings.Contains(both, "sent by craig") || !strings.Contains(both, "man on a boat") {
+	both := libraryShows(KeptImage{Note: "sent by dale", Caption: "man on a boat"})
+	if !strings.Contains(both, "sent by dale") || !strings.Contains(both, "man on a boat") {
 		t.Errorf("both the reason and the caption belong here, got %q", both)
 	}
 	if libraryShows(KeptImage{}) != "" {

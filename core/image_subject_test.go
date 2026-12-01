@@ -20,15 +20,15 @@ func subjectSession(t *testing.T, name, handle string, owner bool) *ToolSession 
 }
 
 func TestSubjectAnchorsToTheSpeakersHandle(t *testing.T) {
-	sess := subjectSession(t, "Rory", "+15550199", false)
+	sess := subjectSession(t, "Milo", "+15550199", false)
 
 	// The agent names the person it is talking to: the handle comes from the
 	// transport, never from the agent.
-	got := ResolveKeepSubject(sess, "Rory", true)
+	got := ResolveKeepSubject(sess, "Milo", true)
 	if got.Handle != "+15550199" {
 		t.Errorf("a keep about the speaker should carry their handle, got %q", got.Handle)
 	}
-	if !got.Person || got.Name != "Rory" {
+	if !got.Person || got.Name != "Milo" {
 		t.Errorf("subject = %+v", got)
 	}
 	if got.Owner {
@@ -51,30 +51,30 @@ func TestSubjectAnchorsToTheSpeakersHandle(t *testing.T) {
 }
 
 func TestOwnerFlagComesFromTheFrameworkNotTheName(t *testing.T) {
-	sess := subjectSession(t, "Craig", "+15550100", true)
-	if s := ResolveKeepSubject(sess, "Craig", true); !s.Owner {
+	sess := subjectSession(t, "Dale", "+15550100", true)
+	if s := ResolveKeepSubject(sess, "Dale", true); !s.Owner {
 		t.Error("the framework said this speaker is the owner; the subject should say so")
 	}
 	// The same NAME on a session where the framework did not say owner must not
 	// become the owner. This is the whole reason the flag is carried rather than
 	// recomputed from the name at read time.
-	other := subjectSession(t, "Craig", "+15559999", false)
-	if s := ResolveKeepSubject(other, "Craig", true); s.Owner {
+	other := subjectSession(t, "Dale", "+15559999", false)
+	if s := ResolveKeepSubject(other, "Dale", true); s.Owner {
 		t.Error("a matching display name must never confer owner")
 	}
 }
 
 func TestIdentityIsTheHandleNotTheName(t *testing.T) {
-	craig := ImageSubject{Person: true, Name: "Craig", Handle: "+15550100"}
+	dale := ImageSubject{Person: true, Name: "Dale", Handle: "+15550100"}
 	// The attack this exists to stop: a third party renames themselves to the
 	// owner's display name. Same name, different handle, must stay separate.
-	impostor := ImageSubject{Person: true, Name: "Craig", Handle: "+15550199"}
-	if SameSubject(craig, impostor) {
+	impostor := ImageSubject{Person: true, Name: "Dale", Handle: "+15550199"}
+	if SameSubject(dale, impostor) {
 		t.Error("two handles are two people however they spell their names")
 	}
 	// The same person renaming themselves keeps ONE entry.
 	renamed := ImageSubject{Person: true, Name: "C", Handle: "+15550100"}
-	if !SameSubject(craig, renamed) {
+	if !SameSubject(dale, renamed) {
 		t.Error("one handle is one person however they spell their name")
 	}
 	// Nothing at all is not a key. Without this every unattributed picture
@@ -92,22 +92,22 @@ func TestIdentityIsTheHandleNotTheName(t *testing.T) {
 }
 
 func TestOnePicturePerPerson(t *testing.T) {
-	sess := subjectSession(t, "Rory", "+15550199", false)
-	rory := ResolveKeepSubject(sess, "Rory", true)
+	sess := subjectSession(t, "Milo", "+15550199", false)
+	milo := ResolveKeepSubject(sess, "Milo", true)
 
-	if _, err := RecordKeep(t, sess, "rory_beach", rory); err != nil {
+	if _, err := RecordKeep(t, sess, "milo_beach", milo); err != nil {
 		t.Fatal(err)
 	}
 	// A newer picture of the same person, kept under a DIFFERENT name. The old
-	// one must go: two pictures of Rory is the ambiguity the subject removes.
-	if _, err := RecordKeep(t, sess, "rory_office", rory); err != nil {
+	// one must go: two pictures of Milo is the ambiguity the subject removes.
+	if _, err := RecordKeep(t, sess, "milo_office", milo); err != nil {
 		t.Fatal(err)
 	}
 	var names []string
 	for _, k := range KeptImages(sess) {
 		names = append(names, k.Name)
 	}
-	if len(names) != 1 || names[0] != "rory_office" {
+	if len(names) != 1 || names[0] != "milo_office" {
 		t.Fatalf("one current picture per person, got %v", names)
 	}
 
@@ -132,8 +132,8 @@ func TestOnePicturePerPerson(t *testing.T) {
 }
 
 func TestManifestSeparatesPeopleAndRefusesToInventFaces(t *testing.T) {
-	sess := subjectSession(t, "Rory", "+15550199", false)
-	if _, err := RecordKeep(t, sess, "rory", ResolveKeepSubject(sess, "Rory", true)); err != nil {
+	sess := subjectSession(t, "Milo", "+15550199", false)
+	if _, err := RecordKeep(t, sess, "milo", ResolveKeepSubject(sess, "Milo", true)); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := RecordKeep(t, sess, "henry", ImageSubject{Person: true, Name: "Henry"}); err != nil {
@@ -174,9 +174,9 @@ func TestManifestSeparatesPeopleAndRefusesToInventFaces(t *testing.T) {
 // A picture the agent MADE is not evidence of what anyone looks like, and that
 // matters more for a face than for a logo, not less.
 func TestAMadePictureOfAPersonIsStillNotAReference(t *testing.T) {
-	sess := subjectSession(t, "Rory", "+15550199", false)
+	sess := subjectSession(t, "Milo", "+15550199", false)
 	ref := RecordRecentImage(sess, testPNG(t, 8, 8), "generated: a man on a beach", ImageFromGenerated)
-	if _, err := KeepImageOf(sess, ref, "fake_rory", "", ImageSubject{Person: true, Name: "Rory"}); err != nil {
+	if _, err := KeepImageOf(sess, ref, "fake_milo", "", ImageSubject{Person: true, Name: "Milo"}); err != nil {
 		t.Fatal(err)
 	}
 	m := KeptImageManifest(sess)
@@ -196,12 +196,12 @@ func RecordKeep(t *testing.T, sess *ToolSession, name string, subject ImageSubje
 }
 
 // The prompt is where a good reference gets thrown away. An agent that passes
-// the picture AND writes "Rory, a man with a short beard, on a beach" hands the
+// the picture AND writes "Milo, a man with a short beard, on a beach" hands the
 // renderer two subjects and it draws the words — so the manifest has to say to
 // leave them out, not merely to pass the id.
 func TestPeopleManifestSaysToKeepThemOutOfThePrompt(t *testing.T) {
-	sess := subjectSession(t, "Rory", "+15550199", false)
-	if _, err := RecordKeep(t, sess, "rory", ResolveKeepSubject(sess, "Rory", true)); err != nil {
+	sess := subjectSession(t, "Milo", "+15550199", false)
+	if _, err := RecordKeep(t, sess, "milo", ResolveKeepSubject(sess, "Milo", true)); err != nil {
 		t.Fatal(err)
 	}
 	m := KeptImageManifest(sess)
@@ -219,9 +219,9 @@ func TestPeopleManifestSaysToKeepThemOutOfThePrompt(t *testing.T) {
 // photograph. Asked for three reference photos, an agent delivered three of its
 // own pictures and said they were real, because the manifest told it they were.
 func TestUnrecordedOriginIsNotPresentedAsReal(t *testing.T) {
-	sess := subjectSession(t, "Rory", "+15550199", false)
+	sess := subjectSession(t, "Milo", "+15550199", false)
 	ref := RecordRecentImage(sess, testPNG(t, 8, 8), "from somewhere", ImageOriginUnknown)
-	if _, err := KeepImageOf(sess, ref, "rory", "Real photo of Rory", ImageSubject{Person: true, Name: "Rory"}); err != nil {
+	if _, err := KeepImageOf(sess, ref, "milo", "Real photo of Milo", ImageSubject{Person: true, Name: "Milo"}); err != nil {
 		t.Fatal(err)
 	}
 	m := KeptImageManifest(sess)
@@ -241,8 +241,8 @@ func TestUnrecordedOriginIsNotPresentedAsReal(t *testing.T) {
 // A recorded origin still reads cleanly — the caveat must not attach itself to
 // entries that actually know where they came from.
 func TestARecordedOriginCarriesNoCaveat(t *testing.T) {
-	sess := subjectSession(t, "Rory", "+15550199", false)
-	if _, err := RecordKeep(t, sess, "rory", ResolveKeepSubject(sess, "Rory", true)); err != nil {
+	sess := subjectSession(t, "Milo", "+15550199", false)
+	if _, err := RecordKeep(t, sess, "milo", ResolveKeepSubject(sess, "Milo", true)); err != nil {
 		t.Fatal(err)
 	}
 	m := KeptImageManifest(sess)
@@ -256,16 +256,16 @@ func TestARecordedOriginCarriesNoCaveat(t *testing.T) {
 // needs the original photo in hand. Every check that reads a subject was
 // therefore switched off on exactly the libraries that most needed it.
 func TestLabellingAnAlreadyKeptImage(t *testing.T) {
-	sess := subjectSession(t, "Rory", "+15550199", false)
+	sess := subjectSession(t, "Milo", "+15550199", false)
 	// Kept the old way — no subject, the state every legacy entry is in.
-	if _, err := RecordKeep(t, sess, "rory_bartle_ref", ImageSubject{}); err != nil {
+	if _, err := RecordKeep(t, sess, "milo_bartle_ref", ImageSubject{}); err != nil {
 		t.Fatal(err)
 	}
 	if len(PeopleWithPictures(sess)) != 0 {
 		t.Fatal("an unlabelled entry is not a person yet")
 	}
 
-	kept, conflict, err := LabelKeptImage(sess, "rory_bartle_ref", ResolveKeepSubject(sess, "Rory", true))
+	kept, conflict, err := LabelKeptImage(sess, "milo_bartle_ref", ResolveKeepSubject(sess, "Milo", true))
 	if err != nil {
 		t.Fatalf("labelling failed: %v", err)
 	}
@@ -290,21 +290,21 @@ func TestLabellingAnAlreadyKeptImage(t *testing.T) {
 // nothing, and deleting a real photograph as a side effect of adding a word to
 // a different one is not recoverable.
 func TestLabellingReportsAConflictWithoutDeleting(t *testing.T) {
-	sess := subjectSession(t, "Rory", "+15550199", false)
-	for _, n := range []string{"rory_a", "rory_b"} {
+	sess := subjectSession(t, "Milo", "+15550199", false)
+	for _, n := range []string{"milo_a", "milo_b"} {
 		if _, err := RecordKeep(t, sess, n, ImageSubject{}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	rory := ResolveKeepSubject(sess, "Rory", true)
-	if _, _, err := LabelKeptImage(sess, "rory_a", rory); err != nil {
+	milo := ResolveKeepSubject(sess, "Milo", true)
+	if _, _, err := LabelKeptImage(sess, "milo_a", milo); err != nil {
 		t.Fatal(err)
 	}
-	_, conflict, err := LabelKeptImage(sess, "rory_b", rory)
+	_, conflict, err := LabelKeptImage(sess, "milo_b", milo)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if conflict != "image#rory_a" {
+	if conflict != "image#milo_a" {
 		t.Errorf("the other holder should be named, got %q", conflict)
 	}
 	if n := len(KeptImages(sess)); n != 2 {
@@ -315,12 +315,12 @@ func TestLabellingReportsAConflictWithoutDeleting(t *testing.T) {
 // Labelling says WHO, never WHERE FROM. An unrecorded origin stays unrecorded —
 // otherwise adding a name would quietly promote a render to a photograph.
 func TestLabellingCannotLaunderAnOrigin(t *testing.T) {
-	sess := subjectSession(t, "Rory", "+15550199", false)
+	sess := subjectSession(t, "Milo", "+15550199", false)
 	ref := RecordRecentImage(sess, testPNG(t, 8, 8), "generated: a man", ImageFromGenerated)
 	if _, err := KeepImageOf(sess, ref, "fake", "", ImageSubject{}); err != nil {
 		t.Fatal(err)
 	}
-	kept, _, err := LabelKeptImage(sess, "fake", ResolveKeepSubject(sess, "Rory", true))
+	kept, _, err := LabelKeptImage(sess, "fake", ResolveKeepSubject(sess, "Milo", true))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -333,16 +333,16 @@ func TestLabellingCannotLaunderAnOrigin(t *testing.T) {
 }
 
 func TestLabellingSomethingUnkeptNamesWhatIsKept(t *testing.T) {
-	sess := subjectSession(t, "Rory", "+15550199", false)
-	if _, err := RecordKeep(t, sess, "rory_bartle_ref", ImageSubject{}); err != nil {
+	sess := subjectSession(t, "Milo", "+15550199", false)
+	if _, err := RecordKeep(t, sess, "milo_bartle_ref", ImageSubject{}); err != nil {
 		t.Fatal(err)
 	}
-	_, _, err := LabelKeptImage(sess, "craig_amsterdam_ref", ImageSubject{Person: true, Name: "Craig"})
+	_, _, err := LabelKeptImage(sess, "dale_amsterdam_ref", ImageSubject{Person: true, Name: "Dale"})
 	if err == nil {
 		t.Fatal("labelling a name nobody kept must fail")
 	}
 	// And the error lists what IS there, so a mistyped name costs no round trip.
-	if !strings.Contains(err.Error(), "rory_bartle_ref") {
+	if !strings.Contains(err.Error(), "milo_bartle_ref") {
 		t.Errorf("the error should name what is kept: %v", err)
 	}
 }
@@ -350,11 +350,11 @@ func TestLabellingSomethingUnkeptNamesWhatIsKept(t *testing.T) {
 // Two rows for one person is the failure subjects were added to end, arriving
 // through the one door the strict identity rule leaves open: the owner labels a
 // picture by name, then the person themselves messages in and the agent keeps a
-// handle-anchored one. Neither replaces the other, and "the picture of Rory"
+// handle-anchored one. Neither replaces the other, and "the picture of Milo"
 // has two answers again.
 func TestCollisionsCatchWhatSupersessionCannot(t *testing.T) {
-	byName := KeptImage{Name: "rory_a", Ref: "image#rory_a", Subject: ImageSubject{Person: true, Name: "Rory"}}
-	byHandle := KeptImage{Name: "rory_b", Ref: "image#rory_b", Subject: ImageSubject{Person: true, Name: "Rory", Handle: "+15550199"}}
+	byName := KeptImage{Name: "milo_a", Ref: "image#milo_a", Subject: ImageSubject{Person: true, Name: "Milo"}}
+	byHandle := KeptImage{Name: "milo_b", Ref: "image#milo_b", Subject: ImageSubject{Person: true, Name: "Milo", Handle: "+15550199"}}
 	other := KeptImage{Name: "leo", Ref: "image#leo", Subject: ImageSubject{Person: true, Name: "Leo"}}
 	logo := KeptImage{Name: "mark", Ref: "image#mark", Subject: ImageSubject{Name: "the logo"}}
 
@@ -368,10 +368,10 @@ func TestCollisionsCatchWhatSupersessionCannot(t *testing.T) {
 	}
 
 	got := SubjectCollisions([]KeptImage{byName, byHandle, other, logo})
-	if len(got["rory_a"]) != 1 || got["rory_a"][0] != "image#rory_b" {
+	if len(got["milo_a"]) != 1 || got["milo_a"][0] != "image#milo_b" {
 		t.Errorf("each side should name the other, got %v", got)
 	}
-	if len(got["rory_b"]) != 1 || got["rory_b"][0] != "image#rory_a" {
+	if len(got["milo_b"]) != 1 || got["milo_b"][0] != "image#milo_a" {
 		t.Errorf("the warning has to be on BOTH rows, got %v", got)
 	}
 	// A person with one picture, and a thing with a name, are not collisions.
@@ -384,13 +384,13 @@ func TestTwoHandlesAreTwoPeopleHoweverTheySpellIt(t *testing.T) {
 	// The impersonation case, checked on the WARNING path too. Flagging these
 	// as duplicates would invite the owner to delete a real person's picture
 	// because somebody else adopted their display name.
-	craig := ImageSubject{Person: true, Name: "Craig", Handle: "+15550100"}
-	impostor := ImageSubject{Person: true, Name: "Craig", Handle: "+15550199"}
-	if SameDisplayedPerson(craig, impostor) {
+	dale := ImageSubject{Person: true, Name: "Dale", Handle: "+15550100"}
+	impostor := ImageSubject{Person: true, Name: "Dale", Handle: "+15550199"}
+	if SameDisplayedPerson(dale, impostor) {
 		t.Error("two attributed handles are two people, warning or not")
 	}
 	// A thing is never a person collision, however its name reads.
-	if SameDisplayedPerson(ImageSubject{Name: "Rory"}, ImageSubject{Person: true, Name: "Rory"}) {
+	if SameDisplayedPerson(ImageSubject{Name: "Milo"}, ImageSubject{Person: true, Name: "Milo"}) {
 		t.Error("an unlabelled-as-person subject is not a person")
 	}
 	// And an unnamed subject collides with nothing — otherwise every
@@ -405,9 +405,9 @@ func TestTwoHandlesAreTwoPeopleHoweverTheySpellIt(t *testing.T) {
 // it delete meant one person could retire everyone else's reference picture by
 // labelling their own uploads with other people's names.
 func TestMaySupersedeSubject(t *testing.T) {
-	craigAnchored := ImageSubject{Person: true, Name: "Craig", Handle: "+15551234"}
-	craigLabel := ImageSubject{Person: true, Name: "Craig"}
-	roryAnchored := ImageSubject{Person: true, Name: "Rory", Handle: "+15559999"}
+	daleAnchored := ImageSubject{Person: true, Name: "Dale", Handle: "+15551234"}
+	daleLabel := ImageSubject{Person: true, Name: "Dale"}
+	miloAnchored := ImageSubject{Person: true, Name: "Milo", Handle: "+15559999"}
 	logo := ImageSubject{Name: "logo"}
 
 	for _, tc := range []struct {
@@ -416,18 +416,18 @@ func TestMaySupersedeSubject(t *testing.T) {
 		byOwner            bool
 		want               bool
 	}{
-		{"same person, anchored both sides", craigAnchored, craigAnchored, false, true},
-		{"owner curating a label", craigLabel, craigLabel, true, true},
+		{"same person, anchored both sides", daleAnchored, daleAnchored, false, true},
+		{"owner curating a label", daleLabel, daleLabel, true, true},
 		{"non-person subject is not an identity", logo, logo, false, true},
 
 		// The reported bug: an unanchored claim retiring somebody's picture.
-		{"label cannot retire a label", craigLabel, craigLabel, false, false},
-		{"label cannot retire an anchored entry", craigAnchored, craigLabel, false, false},
-		{"anchored cannot retire a label it never attested", craigLabel, craigAnchored, false, false},
+		{"label cannot retire a label", daleLabel, daleLabel, false, false},
+		{"label cannot retire an anchored entry", daleAnchored, daleLabel, false, false},
+		{"anchored cannot retire a label it never attested", daleLabel, daleAnchored, false, false},
 
 		// Different people never supersede regardless — SameSubject already
 		// separates them, but the gate must not undo that.
-		{"different handles", craigAnchored, roryAnchored, false, false},
+		{"different handles", daleAnchored, miloAnchored, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			if got := MaySupersedeSubject(tc.existing, tc.incoming, tc.byOwner); got != tc.want {
@@ -446,31 +446,31 @@ func TestMaySupersedeSubject(t *testing.T) {
 // which anyone could then retire just by labelling their own upload with that
 // name.
 func TestUnanchoredKeepDoesNotRetireAnothersPicture(t *testing.T) {
-	// Rory is talking. This picture is OF Craig, who is not here, so it is a
+	// Milo is talking. This picture is OF Dale, who is not here, so it is a
 	// label rather than an identification.
-	sess := subjectSession(t, "Rory", "+15559999", false)
-	if _, err := RecordKeep(t, sess, "craig", ResolveKeepSubject(sess, "Craig", true)); err != nil {
-		t.Fatalf("keep craig: %v", err)
+	sess := subjectSession(t, "Milo", "+15559999", false)
+	if _, err := RecordKeep(t, sess, "dale", ResolveKeepSubject(sess, "Dale", true)); err != nil {
+		t.Fatalf("keep dale: %v", err)
 	}
-	if h := SubjectForRef(sess, "craig").Handle; h != "" {
+	if h := SubjectForRef(sess, "dale").Handle; h != "" {
 		t.Fatalf("setup is wrong — this entry must be name-only, got handle %q", h)
 	}
 
-	// Dana now labels HER upload "Craig" too. Same name-only key, so the old
+	// Dana now labels HER upload "Dale" too. Same name-only key, so the old
 	// rule matched and deleted. Nothing attested either claim.
 	sess.SpeakerName, sess.SpeakerHandle, sess.SpeakerIsOwner = "Dana", "+15558888", false
-	if _, err := RecordKeep(t, sess, "not_craig", ResolveKeepSubject(sess, "Craig", true)); err != nil {
-		t.Fatalf("keep not_craig: %v", err)
+	if _, err := RecordKeep(t, sess, "not_dale", ResolveKeepSubject(sess, "Dale", true)); err != nil {
+		t.Fatalf("keep not_dale: %v", err)
 	}
 
 	names := map[string]bool{}
 	for _, k := range KeptImages(sess) {
 		names[k.Name] = true
 	}
-	if !names["craig"] {
-		t.Error("the existing picture of Craig was retired by somebody else's label — the reported bug")
+	if !names["dale"] {
+		t.Error("the existing picture of Dale was retired by somebody else's label — the reported bug")
 	}
-	if !names["not_craig"] {
+	if !names["not_dale"] {
 		t.Error("the new picture should still be kept, just not as a replacement")
 	}
 }
@@ -478,15 +478,15 @@ func TestUnanchoredKeepDoesNotRetireAnothersPicture(t *testing.T) {
 // The legitimate path must keep working: your own anchored re-keep still
 // replaces, or the library accumulates a row per photo.
 func TestAnchoredReKeepStillSupersedes(t *testing.T) {
-	sess := subjectSession(t, "Rory", "+15559999", false)
-	if _, err := RecordKeep(t, sess, "rory_old", ResolveKeepSubject(sess, "Rory", true)); err != nil {
+	sess := subjectSession(t, "Milo", "+15559999", false)
+	if _, err := RecordKeep(t, sess, "milo_old", ResolveKeepSubject(sess, "Milo", true)); err != nil {
 		t.Fatalf("first keep: %v", err)
 	}
-	if _, err := RecordKeep(t, sess, "rory_new", ResolveKeepSubject(sess, "Rory", true)); err != nil {
+	if _, err := RecordKeep(t, sess, "milo_new", ResolveKeepSubject(sess, "Milo", true)); err != nil {
 		t.Fatalf("second keep: %v", err)
 	}
 	for _, k := range KeptImages(sess) {
-		if k.Name == "rory_old" {
+		if k.Name == "milo_old" {
 			t.Error("an anchored re-keep by the same person should replace the previous picture")
 		}
 	}
@@ -495,11 +495,11 @@ func TestAnchoredReKeepStillSupersedes(t *testing.T) {
 // The owner curates: they may retire a label, which is how a mislabelled entry
 // gets corrected without deleting files by hand.
 func TestOwnerMaySupersedeALabel(t *testing.T) {
-	sess := subjectSession(t, "Rory", "+15559999", false)
+	sess := subjectSession(t, "Milo", "+15559999", false)
 	if _, err := RecordKeep(t, sess, "guess", ImageSubject{Person: true, Name: "Dana"}); err != nil {
 		t.Fatalf("label keep: %v", err)
 	}
-	sess.SpeakerName, sess.SpeakerHandle, sess.SpeakerIsOwner = "Craig", "+15551234", true
+	sess.SpeakerName, sess.SpeakerHandle, sess.SpeakerIsOwner = "Dale", "+15551234", true
 	if _, err := RecordKeep(t, sess, "dana", ImageSubject{Person: true, Name: "Dana"}); err != nil {
 		t.Fatalf("owner keep: %v", err)
 	}

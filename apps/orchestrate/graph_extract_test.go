@@ -41,24 +41,24 @@ func TestExtractGraphFromText(t *testing.T) {
 	db := &DBase{Store: kvlite.MemStore()}
 	ns := "test-ns"
 	chat := fakeChat(`[
-		{"subject":"Craig","subject_kind":"person","relation":"owns","object":"Hansel","object_kind":"thing"},
-		{"subject":"Craig","subject_kind":"person","relation":"lives in","object":"Santa Cruz","object_kind":"place"},
+		{"subject":"Dale","subject_kind":"person","relation":"owns","object":"Hansel","object_kind":"thing"},
+		{"subject":"Dale","subject_kind":"person","relation":"lives in","object":"Santa Cruz","object_kind":"place"},
 		{"subject":"","relation":"x","object":"y"},
 		{"subject":"Loop","relation":"is","object":"Loop"}
 	]`)
 
-	n := extractGraphFromText(db, ns, "Craig owns Hansel and lives in Santa Cruz.", chat)
+	n := extractGraphFromText(db, ns, "Dale owns Hansel and lives in Santa Cruz.", chat)
 	if n != 2 {
 		t.Fatalf("expected 2 edges (empty + self-loop skipped), got %d", n)
 	}
 
-	craig, ok := FindGraphEntity(db, ns, "Craig")
+	dale, ok := FindGraphEntity(db, ns, "Dale")
 	if !ok {
-		t.Fatal("Craig entity not created")
+		t.Fatal("Dale entity not created")
 	}
-	edges := GraphEdgesFrom(db, ns, craig.ID)
+	edges := GraphEdgesFrom(db, ns, dale.ID)
 	if len(edges) != 2 {
-		t.Fatalf("expected 2 edges from Craig (alias-merged to one node), got %d", len(edges))
+		t.Fatalf("expected 2 edges from Dale (alias-merged to one node), got %d", len(edges))
 	}
 	for _, e := range edges {
 		if e.Source != MemSourceObserved {
@@ -71,14 +71,14 @@ func TestExtractGraphFromText(t *testing.T) {
 // both sides, each labelled, whitespace-only messages skipped, and capped.
 func TestFoldExtractTextShape(t *testing.T) {
 	folded := []Message{
-		{Role: "user", Content: "Craig owns a dog named Hansel."},
+		{Role: "user", Content: "Dale owns a dog named Hansel."},
 		{Role: "assistant", Content: "Noted — Hansel the dog."},
-		{Role: "user", Content: "  Craig works at Acme.  "},
+		{Role: "user", Content: "  Dale works at Acme.  "},
 		{Role: "assistant", Content: "Got it."},
 		{Role: "user", Content: "   "}, // whitespace-only → skipped
 	}
 	got := foldExtractText(folded)
-	want := "USER SAID:\nCraig owns a dog named Hansel.\nCraig works at Acme.\n\nASSISTANT SAID:\nNoted — Hansel the dog.\nGot it."
+	want := "USER SAID:\nDale owns a dog named Hansel.\nDale works at Acme.\n\nASSISTANT SAID:\nNoted — Hansel the dog.\nGot it."
 	if got != want {
 		t.Fatalf("foldExtractText =\n%q\nwant\n%q", got, want)
 	}
@@ -107,8 +107,8 @@ func TestFoldExtractTextShape(t *testing.T) {
 // TestMaybeExtractGraphShortCircuits: the synchronous guards (gate off, text too
 // short) write nothing and never spawn the background pass.
 func TestMaybeExtractGraphShortCircuits(t *testing.T) {
-	longText := "Craig owns a dog named Hansel and works at Acme in Santa Cruz."
-	triples := `[{"subject":"Craig","relation":"owns","object":"Hansel"}]`
+	longText := "Dale owns a dog named Hansel and works at Acme in Santa Cruz."
+	triples := `[{"subject":"Dale","relation":"owns","object":"Hansel"}]`
 
 	// Gate off → nothing, even with valid long text.
 	off := &DBase{Store: kvlite.MemStore()}

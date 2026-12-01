@@ -38,9 +38,9 @@ func TestAnEditOfAPersonsOldPictureChecksOnce(t *testing.T) {
 
 	_, old := RecordRecentImageStable(sess, tinyPNG(t, 10), "received from Sam", ImageFromUser)
 	_, made := RecordRecentImageStable(sess, tinyPNG(t, 20), "generated: a cat", ImageFromGenerated)
-	_, newer := RecordRecentImageStable(sess, tinyPNG(t, 30), "received from Rory", ImageFromUser)
+	_, newer := RecordRecentImageStable(sess, tinyPNG(t, 30), "received from Milo", ImageFromUser)
 	edit := func(pic string) map[string]any {
-		return map[string]any{"action": "edit", "picture": pic, "prompt": "replace the lady with Craig"}
+		return map[string]any{"action": "edit", "picture": pic, "prompt": "replace the lady with Dale"}
 	}
 
 	now := time.Now()

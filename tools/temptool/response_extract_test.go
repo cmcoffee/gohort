@@ -13,7 +13,7 @@ import (
 const calDAVBody = `<?xml version="1.0" encoding="UTF-8"?>
 <multistatus xmlns="DAV:" xmlns:cal="urn:ietf:params:xml:ns:caldav">
   <response><href>/195178399/calendars/</href><propstat><prop>
-    <resourcetype><collection/></resourcetype><displayname>Craig Coffee</displayname>
+    <resourcetype><collection/></resourcetype><displayname>Dale Coffee</displayname>
   </prop></propstat></response>
   <response><href>/195178399/calendars/home/</href><propstat><prop>
     <resourcetype><collection/><cal:calendar/></resourcetype><displayname>Home</displayname>
@@ -75,8 +75,8 @@ func TestResponseExtractEndToEnd(t *testing.T) {
 	if !strings.Contains(out, `"displayname":"Home"`) || !strings.Contains(out, `"path":"/195178399/calendars/home/"`) {
 		t.Fatalf("expected extracted calendar JSON; got:\n%s", out)
 	}
-	// The non-calendar base collection ("Craig Coffee") must be filtered out.
-	if strings.Contains(out, "Craig Coffee") {
+	// The non-calendar base collection ("Dale Coffee") must be filtered out.
+	if strings.Contains(out, "Dale Coffee") {
 		t.Fatalf("where:{has:calendar} should have dropped the base collection; got:\n%s", out)
 	}
 }

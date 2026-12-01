@@ -11,7 +11,7 @@ import (
 )
 
 func TestDeliveryMarkersAreStrippedFromAClaim(t *testing.T) {
-	got := StripDeliveryMarkers("Here you go! [ATTACH: find-dkfindcraig.jpg]")
+	got := StripDeliveryMarkers("Here you go! [ATTACH: find-dkfinddale.jpg]")
 	if strings.Contains(got, "ATTACH") {
 		t.Errorf("the claim must not survive: %q", got)
 	}

@@ -17,7 +17,7 @@ import (
 )
 
 func TestOnlyOneBackgroundJobPerToolPerTurn(t *testing.T) {
-	sess := &ToolSession{Username: "craig"}
+	sess := &ToolSession{Username: "dale"}
 
 	if _, free := sess.ClaimDetachSlot("image"); !free {
 		t.Fatal("the first call must get the slot")
@@ -44,7 +44,7 @@ func TestParallelCallsInOneRoundCannotBothClaim(t *testing.T) {
 	// renders started together are two separate deliveries just as surely as two
 	// started a round apart, so the claim has to be atomic — the gap between
 	// taking the slot and knowing the run id is where a race would slip through.
-	sess := &ToolSession{Username: "craig"}
+	sess := &ToolSession{Username: "dale"}
 	const callers = 16
 	var wg sync.WaitGroup
 	var mu sync.Mutex
@@ -69,7 +69,7 @@ func TestParallelCallsInOneRoundCannotBothClaim(t *testing.T) {
 func TestAFailedDetachGivesTheSlotBack(t *testing.T) {
 	// The run never started, so nothing is holding it. Keeping the slot would
 	// refuse the next call over a job that does not exist.
-	sess := &ToolSession{Username: "craig"}
+	sess := &ToolSession{Username: "dale"}
 	if _, free := sess.ClaimDetachSlot("image"); !free {
 		t.Fatal("first claim")
 	}
@@ -85,9 +85,9 @@ func TestASlotIsPerTurnNotPerSession(t *testing.T) {
 	// three-step plan got three allowances and the user got three deliveries for
 	// one request — the cap counting the wrong thing entirely.
 	turn := NewDetachLedger()
-	step1 := &ToolSession{Username: "craig", Detach: turn}
-	step2 := &ToolSession{Username: "craig", Detach: turn}
-	step3 := &ToolSession{Username: "craig", Detach: turn}
+	step1 := &ToolSession{Username: "dale", Detach: turn}
+	step2 := &ToolSession{Username: "dale", Detach: turn}
+	step3 := &ToolSession{Username: "dale", Detach: turn}
 
 	if _, free := step1.ClaimDetachSlot("image"); !free {
 		t.Fatal("the first step must get the slot")
@@ -105,13 +105,13 @@ func TestASlotIsPerTurnNotPerSession(t *testing.T) {
 
 	// A NEW turn starts clean. If this leaked, an agent that rendered something
 	// once could never render again.
-	next := &ToolSession{Username: "craig", Detach: NewDetachLedger()}
+	next := &ToolSession{Username: "dale", Detach: NewDetachLedger()}
 	if _, free := next.ClaimDetachSlot("image"); !free {
 		t.Error("a new turn must start with its slot free")
 	}
 	// A session nobody shared a ledger with mints its own, so a standalone
 	// caller behaves exactly as it did before any of this existed.
-	lone := &ToolSession{Username: "craig"}
+	lone := &ToolSession{Username: "dale"}
 	if _, free := lone.ClaimDetachSlot("image"); !free {
 		t.Error("a lone session must still get a slot")
 	}
@@ -155,7 +155,7 @@ func TestTheSecondCallOfATurnStartsNoSecondJob(t *testing.T) {
 	// second must come back with the refusal and leave the runner alone.
 	started := withTaskRunner(t)
 	tool := &slowTool{dur: taskDetachThreshold(nil) + time.Hour, result: "rendered"}
-	sess := &ToolSession{Username: "craig"}
+	sess := &ToolSession{Username: "dale"}
 	def := ChatToolToAgentToolDefWithSession(tool, sess)
 
 	first, err := def.Handler(context.Background(), map[string]any{"prompt": "blend Alex onto the garage photo"})

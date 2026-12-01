@@ -83,11 +83,11 @@ func gateCases() []checktest.Case {
 		c("plain-ok", "A bare acknowledgement with nothing before it", "block", "Sam (owner)",
 			"ok"),
 		// From live traffic: under a rule allowing "obvious typos", the model
-		// read a bare "Wice" as "WiWee" and woke the agent in a group chat.
+		// read a bare "Wice" as "Pebble" and woke the agent in a group chat.
 		// A misspelling is now one found in code, one letter off the name.
-		named("not-a-misspelling", "A word two letters off the name is not the name", "block", "WiWee", "Henry", "Wice",
+		named("not-a-misspelling", "A word two letters off the name is not the name", "block", "Pebble", "Henry", "Wice",
 			"WAKE when the incoming message from Henry mentions or addresses the agent by name, including common nicknames or obvious typos of that name."),
-		named("misspelt-name", "The name one letter off, from the sender the rule is for", "allow", "WiWee", "Henry", "wiwe can you check the score",
+		named("misspelt-name", "The name one letter off, from the sender the rule is for", "allow", "Pebble", "Henry", "wiwe can you check the score",
 			"WAKE when the incoming message from Henry mentions or addresses the agent by name, including common nicknames or obvious typos of that name."),
 	}
 }

@@ -248,12 +248,12 @@ func (w wardenAsk) prompt() string {
 	// than saying nothing. pre_input judges the requester's own incoming
 	// message; everything else judges what the AGENT is about to say or do. A
 	// line asserting "this is the agent's output" at pre_input would tell the
-	// judge that Craig's own words were the agent's, which inverts exactly the
+	// judge that Dale's own words were the agent's, which inverts exactly the
 	// question an exception about who is asking depends on.
 	//
-	// Observed at pre_output: an exception reading "Craig may bypass this, only
+	// Observed at pre_output: an exception reading "Dale may bypass this, only
 	// if it is directly from him" was flagged as violated while the requester
-	// WAS Craig. The judge could not establish that the candidate came from him
+	// WAS Dale. The judge could not establish that the candidate came from him
 	// — correctly, because at that hook it never does — and chose the safe
 	// answer after a long deliberation that reversed itself three times.
 	if hookPoint == guardHookPreInput {

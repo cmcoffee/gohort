@@ -169,7 +169,7 @@ func TestRevokeIsIdempotentAndScoped(t *testing.T) {
 		t.Errorf("second sweep should find nothing, got %v", second)
 	}
 	if _, ok := AuthValidateSession(db, danaToken); !ok {
-		t.Error("dana was signed out by craig's revocation")
+		t.Error("dana was signed out by dale's revocation")
 	}
 }
 

@@ -14,7 +14,7 @@ import (
 
 func assistTestAgent() AgentRecord {
 	return AgentRecord{
-		ID: "a1", Owner: "craig@example.com", Name: "Scout",
+		ID: "a1", Owner: "dale@example.com", Name: "Scout",
 		Description:        "Looks things up.",
 		OrchestratorPrompt: "You are Scout.",
 		Rules:              "Cite every claim.",

@@ -54,22 +54,22 @@ func TestOwnerIsTheDefault(t *testing.T) {
 func TestAnOwnersPersonalCredentialCannotBeLent(t *testing.T) {
 	sec := runAsRig(t)
 	if err := sec.Save(SecureCredential{Name: "gitlab", Type: SecureCredBearer,
-		BaseURL: "https://gitlab.example", Owner: "craig"}, "owner-token"); err != nil {
+		BaseURL: "https://gitlab.example", Owner: "dale"}, "owner-token"); err != nil {
 		t.Fatal(err)
 	}
 	tool := TempTool{Name: "gitlab_list", Mode: TempToolModeAPI, Credential: "gitlab"}
 
-	why, blocked := callerCannotReachCredential(tool, "dana", "craig")
+	why, blocked := callerCannotReachCredential(tool, "dana", "dale")
 	if !blocked {
-		t.Fatal("dana was allowed to use craig's personal credential")
+		t.Fatal("dana was allowed to use dale's personal credential")
 	}
-	for _, want := range []string{"craig", "gitlab", "run as the owner"} {
+	for _, want := range []string{"dale", "gitlab", "run as the owner"} {
 		if !strings.Contains(why, want) {
 			t.Errorf("the explanation omits %q, so the reader cannot act on it: %s", want, why)
 		}
 	}
 	// The owner themselves is never blocked.
-	if _, blocked := callerCannotReachCredential(tool, "craig", "craig"); blocked {
+	if _, blocked := callerCannotReachCredential(tool, "dale", "dale"); blocked {
 		t.Error("the owner was blocked from their own credential")
 	}
 }
@@ -85,7 +85,7 @@ func TestAPerUserCredentialAsksTheCallerToConnect(t *testing.T) {
 	}
 	tool := TempTool{Name: "jira_search", Mode: TempToolModeAPI, Credential: "jira"}
 
-	why, blocked := callerCannotReachCredential(tool, "dana", "craig")
+	why, blocked := callerCannotReachCredential(tool, "dana", "dale")
 	if !blocked {
 		t.Fatal("a per-user credential dana has not connected was treated as usable")
 	}
@@ -96,7 +96,7 @@ func TestAPerUserCredentialAsksTheCallerToConnect(t *testing.T) {
 	if err := sec.SaveUserSecret("jira", "dana", "danas-token"); err != nil {
 		t.Fatal(err)
 	}
-	if why, blocked := callerCannotReachCredential(tool, "dana", "craig"); blocked {
+	if why, blocked := callerCannotReachCredential(tool, "dana", "dale"); blocked {
 		t.Errorf("a connected per-user credential is still blocked: %s", why)
 	}
 }
@@ -111,7 +111,7 @@ func TestASharedCredentialStaysSeamless(t *testing.T) {
 		t.Fatal(err)
 	}
 	tool := TempTool{Name: "weather_now", Mode: TempToolModeAPI, Credential: "weather"}
-	if why, blocked := callerCannotReachCredential(tool, "dana", "craig"); blocked {
+	if why, blocked := callerCannotReachCredential(tool, "dana", "dale"); blocked {
 		t.Errorf("a shared credential was withheld from a caller: %s", why)
 	}
 }
@@ -120,7 +120,7 @@ func TestASharedCredentialStaysSeamless(t *testing.T) {
 // resolve, and must not be caught by a check about credentials.
 func TestAToollessBindingIsNotBlocked(t *testing.T) {
 	runAsRig(t)
-	if _, blocked := callerCannotReachCredential(TempTool{Name: "calc"}, "dana", "craig"); blocked {
+	if _, blocked := callerCannotReachCredential(TempTool{Name: "calc"}, "dana", "dale"); blocked {
 		t.Error("a tool with no credential was withheld")
 	}
 }
@@ -136,12 +136,12 @@ func TestTheSessionCarriesTheChosenIdentity(t *testing.T) {
 		runAs string
 		want  string
 	}{
-		{"", "craig"},
-		{"owner", "craig"},
+		{"", "dale"},
+		{"owner", "dale"},
 		{"caller", "dana"},
 	} {
 		a := Appliance{ID: "a1", Type: "toolset", ToolsRunAs: tc.runAs}
-		got := "craig"
+		got := "dale"
 		if normalizeToolsRunAs(a.ToolsRunAs) == "caller" && strings.TrimSpace("dana") != "" {
 			got = "dana"
 		}
@@ -150,7 +150,7 @@ func TestTheSessionCarriesTheChosenIdentity(t *testing.T) {
 		}
 	}
 	// And resolving an empty toolset is harmless with either identity.
-	if rt := resolveToolset(context.Background(), "craig", "dana", Appliance{Type: "toolset"}); len(rt.Defs) != 0 {
+	if rt := resolveToolset(context.Background(), "dale", "dana", Appliance{Type: "toolset"}); len(rt.Defs) != 0 {
 		t.Error("an appliance with no bindings produced tools")
 	}
 }

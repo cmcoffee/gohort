@@ -22,16 +22,16 @@ func reachRow(rows []map[string]any, name string) map[string]any {
 }
 
 func TestTheAccessPageSaysWhichHandoffsAskFirst(t *testing.T) {
-	app, udb := accessFixture(t, AgentRecord{ID: "a-wiwee", Name: "Wiwee", AllowedTools: []string{"workspace"}})
+	app, udb := accessFixture(t, AgentRecord{ID: "a-pebble", Name: "Pebble", AllowedTools: []string{"workspace"}})
 	for _, a := range []AgentRecord{
 		{ID: "a-scout", Name: "Scout", Owner: "alice", OrchestratorPrompt: "p"},
-		{ID: "a-child", Name: "Helper", Owner: "alice", OrchestratorPrompt: "p", OwnedBy: "a-wiwee"},
+		{ID: "a-child", Name: "Helper", Owner: "alice", OrchestratorPrompt: "p", OwnedBy: "a-pebble"},
 	} {
 		if _, err := saveAgent(udb, a); err != nil {
 			t.Fatal(err)
 		}
 	}
-	rows := accessRowsFor(t, app, "a-wiwee", "reach")
+	rows := accessRowsFor(t, app, "a-pebble", "reach")
 	scout := reachRow(rows, "Scout")
 	if scout == nil || scout["first_handoff"] != "Asks you the first time" || scout["_asks"] != true {
 		t.Fatalf("a target not yet approved should read as asking: %+v", scout)
@@ -42,19 +42,19 @@ func TestTheAccessPageSaysWhichHandoffsAskFirst(t *testing.T) {
 
 	post := func(allow string) {
 		t.Helper()
-		r := httptest.NewRequest(http.MethodPost, "/api/agent-access/handoff?agent=a-wiwee&target=a-scout&allow="+allow, nil)
+		r := httptest.NewRequest(http.MethodPost, "/api/agent-access/handoff?agent=a-pebble&target=a-scout&allow="+allow, nil)
 		w := httptest.NewRecorder()
 		routed(app)(w, asUser(r, "alice"))
 		if w.Code != http.StatusNoContent {
 			t.Fatalf("handoff %s answered %d %s", allow, w.Code, w.Body.String())
 		}
 	}
-	wiwee, _ := loadAgent(udb, "a-wiwee")
+	pebble, _ := loadAgent(udb, "a-pebble")
 	scoutRec, _ := loadAgent(udb, "a-scout")
-	turn := &chatTurn{udb: udb, agent: wiwee}
+	turn := &chatTurn{udb: udb, agent: pebble}
 
 	post("1")
-	if scout = reachRow(accessRowsFor(t, app, "a-wiwee", "reach"), "Scout"); scout["first_handoff"] != "Runs: you approved it" || scout["_granted"] != true {
+	if scout = reachRow(accessRowsFor(t, app, "a-pebble", "reach"), "Scout"); scout["first_handoff"] != "Runs: you approved it" || scout["_granted"] != true {
 		t.Errorf("approved here, the row should say so: %+v", scout)
 	}
 	if !turn.dispatchEdgeApproved(scoutRec) {
@@ -77,12 +77,12 @@ func TestTheAccessPageSaysWhichHandoffsAskFirst(t *testing.T) {
 
 // The page draws the column and both answers.
 func TestTheAccessPageOffersTheFirstHandoffAnswers(t *testing.T) {
-	app, _ := accessFixture(t, AgentRecord{ID: "a-wiwee", Name: "Wiwee", AllowedTools: []string{"workspace"}})
-	r := httptest.NewRequest(http.MethodGet, "/agent/a-wiwee/access", nil)
+	app, _ := accessFixture(t, AgentRecord{ID: "a-pebble", Name: "Pebble", AllowedTools: []string{"workspace"}})
+	r := httptest.NewRequest(http.MethodGet, "/agent/a-pebble/access", nil)
 	w := httptest.NewRecorder()
 	app.handleAgentPage(w, asUser(r, "alice"))
 	body := w.Body.String()
-	for _, want := range []string{"first_handoff", "/api/agent-access/handoff?agent=a-wiwee", "Allow all does not answer it"} {
+	for _, want := range []string{"first_handoff", "/api/agent-access/handoff?agent=a-pebble", "Allow all does not answer it"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the access page is missing %q", want)
 		}

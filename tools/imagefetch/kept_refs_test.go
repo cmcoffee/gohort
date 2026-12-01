@@ -150,7 +150,7 @@ func TestKeptRefsForExcludesAgentMadeImages(t *testing.T) {
 	SetImageDir(t.TempDir())
 	sess := &ToolSession{Username: "alice", WorkspaceDir: t.TempDir()}
 
-	if RecordRecentImage(sess, []byte("A-PHOTO-OF-WREN"), "received from craig", ImageFromUser) == "" {
+	if RecordRecentImage(sess, []byte("A-PHOTO-OF-WREN"), "received from dale", ImageFromUser) == "" {
 		t.Fatal("recording the user's photo failed")
 	}
 	if _, err := KeepImage(sess, "image#1", "wren", "the user's dog"); err != nil {

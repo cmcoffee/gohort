@@ -421,13 +421,13 @@ func TestMonitorObservationMessageCarriesTheChange(t *testing.T) {
 // monitor is paused, kept, and says why.
 func TestAMetConditionStopsTheMonitor(t *testing.T) {
 	db := pinRootDB(t)
-	m := EventMonitor{Name: "pr-12", Owner: "craig", Kind: EventKindWatch, Until: "the PR is merged"}
+	m := EventMonitor{Name: "pr-12", Owner: "dale", Kind: EventKindWatch, Until: "the PR is merged"}
 	SaveEventMonitor(db, m)
 
 	T := &OrchestrateApp{AppCore: AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Content: `{"verdict":"MET","reason":"the PR shows state merged"}`, Repeat: true}}}}}
 	T.settleMonitorObjective(context.Background(), m, "PR #12: state changed open → merged", nil)
 
-	cur, ok := GetEventMonitor(db, "craig", "pr-12")
+	cur, ok := GetEventMonitor(db, "dale", "pr-12")
 	if !ok {
 		t.Fatal("the monitor was deleted rather than stopped")
 	}
@@ -449,13 +449,13 @@ func TestAMetConditionStopsTheMonitor(t *testing.T) {
 // row can say where the goal stands rather than only that it fired.
 func TestAnUnmetConditionLeavesTheMonitorWatching(t *testing.T) {
 	db := pinRootDB(t)
-	m := EventMonitor{Name: "pr-12", Owner: "craig", Kind: EventKindWatch, Until: "the PR is merged"}
+	m := EventMonitor{Name: "pr-12", Owner: "dale", Kind: EventKindWatch, Until: "the PR is merged"}
 	SaveEventMonitor(db, m)
 
 	T := &OrchestrateApp{AppCore: AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Content: `{"verdict":"NOT_YET","reason":"the PR is still open with one review pending"}`, Repeat: true}}}}}
 	T.settleMonitorObjective(context.Background(), m, "PR #12: a new review comment", nil)
 
-	cur, _ := GetEventMonitor(db, "craig", "pr-12")
+	cur, _ := GetEventMonitor(db, "dale", "pr-12")
 	if cur.Paused {
 		t.Error("an unmet condition stopped the monitor")
 	}
@@ -468,7 +468,7 @@ func TestAnUnmetConditionLeavesTheMonitorWatching(t *testing.T) {
 	// which is the one outcome nobody would notice.
 	unreadable := &OrchestrateApp{AppCore: AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Content: `I think so?`, Repeat: true}}}}}
 	unreadable.settleMonitorObjective(context.Background(), m, "PR #12: another comment", nil)
-	cur, _ = GetEventMonitor(db, "craig", "pr-12")
+	cur, _ = GetEventMonitor(db, "dale", "pr-12")
 	if cur.Paused {
 		t.Error("an unreadable verdict stopped the monitor")
 	}
@@ -481,7 +481,7 @@ func TestAnUnmetConditionLeavesTheMonitorWatching(t *testing.T) {
 // monitor without a stopping condition must not pay for one.
 func TestAMonitorWithNoConditionIsNeverJudged(t *testing.T) {
 	db := pinRootDB(t)
-	m := EventMonitor{Name: "roster", Owner: "craig", Kind: EventKindWatch}
+	m := EventMonitor{Name: "roster", Owner: "dale", Kind: EventKindWatch}
 	SaveEventMonitor(db, m)
 
 	// An LLM whose every answer is MET: if it is consulted at all, the monitor
@@ -489,7 +489,7 @@ func TestAMonitorWithNoConditionIsNeverJudged(t *testing.T) {
 	T := &OrchestrateApp{AppCore: AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Content: `{"verdict":"MET","reason":"sure"}`, Repeat: true}}}}}
 	T.settleMonitorObjective(context.Background(), m, "the roster changed", nil)
 
-	cur, _ := GetEventMonitor(db, "craig", "roster")
+	cur, _ := GetEventMonitor(db, "dale", "roster")
 	if cur.Paused || len(cur.Attempts) != 0 {
 		t.Error("a monitor with no stopping condition was judged anyway")
 	}
@@ -500,7 +500,7 @@ func TestAMonitorWithNoConditionIsNeverJudged(t *testing.T) {
 // asked for that the record could not hold, reported back as set up.
 func TestCreateEventMonitorOffersTheStoppingControls(t *testing.T) {
 	var tool Tool
-	for _, td := range operatorManagementTools(&ToolSession{Username: "craig"}, "agent-1") {
+	for _, td := range operatorManagementTools(&ToolSession{Username: "dale"}, "agent-1") {
 		if td.Tool.Name == "schedule" {
 			tool = td.Tool
 		}
@@ -533,7 +533,7 @@ func TestCreateEventMonitorOffersTheStoppingControls(t *testing.T) {
 // stays silent, with the error at the moment of contortion naming the other.
 func TestTheTwoSchedulingToolsSayWhichJobIsTheirs(t *testing.T) {
 	tools := map[string]Tool{}
-	for _, td := range operatorManagementTools(&ToolSession{Username: "craig"}, "agent-1") {
+	for _, td := range operatorManagementTools(&ToolSession{Username: "dale"}, "agent-1") {
 		tools[td.Tool.Name] = td.Tool
 	}
 
@@ -563,7 +563,7 @@ func TestTheTwoSchedulingToolsSayWhichJobIsTheirs(t *testing.T) {
 	// session before the agent gave up on the kind.
 	pinRootDB(t)
 	var create func(context.Context, map[string]any) (string, error)
-	for _, td := range operatorToolDefsUnfolded(&ToolSession{Username: "craig"}, "agent-1") {
+	for _, td := range operatorToolDefsUnfolded(&ToolSession{Username: "dale"}, "agent-1") {
 		if td.Tool.Name == "create_event_monitor" {
 			create = td.Handler
 		}
@@ -654,12 +654,12 @@ func TestParkCauseFallsBackForRecordsWrittenBeforeTheSplit(t *testing.T) {
 // than assumed.
 func TestTheStallParkRecordsItsCause(t *testing.T) {
 	db := pinRootDB(t)
-	SaveStandingAgent(db, StandingAgent{Name: "nightly", Owner: "craig", AgentID: "a1", Until: "the post is live"})
+	SaveStandingAgent(db, StandingAgent{Name: "nightly", Owner: "dale", AgentID: "a1", Until: "the post is live"})
 
-	if !MarkStandingAgentStalled(db, "craig", "nightly", "objective not met after 2 attempt(s) — nothing was published") {
+	if !MarkStandingAgentStalled(db, "dale", "nightly", "objective not met after 2 attempt(s) — nothing was published") {
 		t.Fatal("the stall park did not find the schedule")
 	}
-	sa, _ := GetStandingAgent(db, "craig", "nightly")
+	sa, _ := GetStandingAgent(db, "dale", "nightly")
 	if !sa.Broken || !sa.Paused {
 		t.Error("a stalled schedule must stop and be kept")
 	}
@@ -675,17 +675,17 @@ func TestTheStallParkRecordsItsCause(t *testing.T) {
 
 	// Resume clears the cause along with the flag, and hands back a fresh
 	// allowance — the recovery a stall actually wants.
-	if !ClearStandingAgentBroken(db, "craig", "nightly") {
+	if !ClearStandingAgentBroken(db, "dale", "nightly") {
 		t.Fatal("resume did not find the schedule")
 	}
-	sa, _ = GetStandingAgent(db, "craig", "nightly")
+	sa, _ = GetStandingAgent(db, "dale", "nightly")
 	if sa.Broken || sa.BrokenCause != "" || sa.UnmetCount != 0 {
 		t.Errorf("resume left the stall behind: broken=%v cause=%q unmet=%d", sa.Broken, sa.BrokenCause, sa.UnmetCount)
 	}
 
 	// A dependency park still records the cause that offers a relink.
-	MarkStandingAgentBroken(db, "craig", "nightly", "its agent was deleted")
-	sa, _ = GetStandingAgent(db, "craig", "nightly")
+	MarkStandingAgentBroken(db, "dale", "nightly", "its agent was deleted")
+	sa, _ = GetStandingAgent(db, "dale", "nightly")
 	if StandingParkCause(sa) != ParkedByDependency {
 		t.Errorf("a dependency park recorded %q", StandingParkCause(sa))
 	}
@@ -697,10 +697,10 @@ func TestTheStallParkRecordsItsCause(t *testing.T) {
 // No choice of agent fixes DNS.
 func TestAMonitorWhoseChecksFailIsNotAnUnlinkEither(t *testing.T) {
 	db := pinRootDB(t)
-	SaveEventMonitor(db, EventMonitor{Name: "dead", Owner: "craig", Kind: EventKindHTTP, WakeAgent: "a1"})
+	SaveEventMonitor(db, EventMonitor{Name: "dead", Owner: "dale", Kind: EventKindHTTP, WakeAgent: "a1"})
 
-	MarkEventMonitorFailing(db, "craig", "dead", "http_poll checks are failing: no such host")
-	m, _ := GetEventMonitor(db, "craig", "dead")
+	MarkEventMonitorFailing(db, "dale", "dead", "http_poll checks are failing: no such host")
+	m, _ := GetEventMonitor(db, "dale", "dead")
 	if m.StopCause() != MonitorStopFailing {
 		t.Fatalf("the failure park recorded %q", m.StopCause())
 	}
@@ -712,8 +712,8 @@ func TestAMonitorWhoseChecksFailIsNotAnUnlinkEither(t *testing.T) {
 
 	// A monitor whose wake agent is gone keeps the relink wording, because
 	// that IS the repair.
-	MarkEventMonitorBroken(db, "craig", "dead", "wakes deleted agent \"X\"")
-	m, _ = GetEventMonitor(db, "craig", "dead")
+	MarkEventMonitorBroken(db, "dale", "dead", "wakes deleted agent \"X\"")
+	m, _ = GetEventMonitor(db, "dale", "dead")
 	if lbl := m.StopLabel(); !strings.Contains(lbl, "needs relink") {
 		t.Errorf("a missing wake agent lost its repair: %q", lbl)
 	}
@@ -812,7 +812,7 @@ func TestSettleObjectivePassesTheTraceThrough(t *testing.T) {
 // never told.
 func TestMonitorWakeCarriesItsObjectiveHistory(t *testing.T) {
 	m := EventMonitor{
-		Owner: "craig", Name: "pr-12", Kind: EventKindWatch, Until: "the PR is merged",
+		Owner: "dale", Name: "pr-12", Kind: EventKindWatch, Until: "the PR is merged",
 		IntervalSeconds: 900, WakeBrief: "post it in the release thread",
 		Attempts: []ObjectiveAttempt{
 			{At: "2026-09-14T09:00:00Z", Reason: "still open, one review pending"},
@@ -842,7 +842,7 @@ func TestMonitorWakeCarriesItsObjectiveHistory(t *testing.T) {
 // A monitor with no goal is the common case, and it pays nothing: no block, no
 // mention of attempts, nothing about a lever it was not given.
 func TestMonitorWakeWithoutAGoalSaysNothingAboutAttempts(t *testing.T) {
-	m := EventMonitor{Owner: "craig", Name: "deploys", Kind: EventKindWatch}
+	m := EventMonitor{Owner: "dale", Name: "deploys", Kind: EventKindWatch}
 	msg := monitorWakeMessage(m, m.Name, "a deploy finished", "")
 	if strings.Contains(msg, "[Objective:") || strings.Contains(msg, "Attempts so far") {
 		t.Errorf("a goalless monitor's wake turn carries objective text:\n%s", msg)

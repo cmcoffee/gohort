@@ -27,13 +27,13 @@ func TestTheSectionRankingNamesTheLoopClauses(t *testing.T) {
 // The zero-tool-turn diagnostic.
 //
 // A turn that called nothing leaves no trail but its own words. Observed:
-// "Wiwee, try again" answered in 66 characters with zero tool calls — and the
+// "Pebble, try again" answered in 66 characters with zero tool calls — and the
 // framework recorded the length and nothing else, so whether that reply was an
 // honest refusal or a fresh empty promise could not be established afterwards
 // at all. Every other shape of turn is reconstructable from its tool calls.
 
 func TestTheZeroToolDiagnosticCarriesBothSides(t *testing.T) {
-	line := noToolDiagLine(1, "Wiwee, try again", "Yeah, that one's still not working out.", false)
+	line := noToolDiagLine(1, "Pebble, try again", "Yeah, that one's still not working out.", false)
 
 	// Both sides, because either alone is unreadable: the reply without the
 	// request is a sentence with no question attached.

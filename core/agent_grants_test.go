@@ -28,7 +28,7 @@ func TestEveryGrantorAppearsIncludingEmptyOnes(t *testing.T) {
 	RegisterAgentGrantor(grantorOf("servitor", AgentGrant{Label: "Lab Box", Detail: "nothing without asking"}))
 	RegisterAgentGrantor(grantorOf("calendars"))
 
-	got := AgentGrantSummaries("craig", "wren")
+	got := AgentGrantSummaries("dale", "wren")
 	if len(got) != 2 {
 		t.Fatalf("both apps should report, got %d", len(got))
 	}
@@ -70,7 +70,7 @@ func TestPanickingGrantorReportsNone(t *testing.T) {
 	}})
 	RegisterAgentGrantor(grantorOf("healthy", AgentGrant{Label: "Fine"}))
 
-	got := AgentGrantSummaries("craig", "wren")
+	got := AgentGrantSummaries("dale", "wren")
 	if len(got) != 2 {
 		t.Fatalf("both should still render, got %d", len(got))
 	}
@@ -91,7 +91,7 @@ func TestNoAgentMeansNoSummaries(t *testing.T) {
 		t.Error("a grantor must not be asked about an empty agent")
 		return nil
 	}})
-	if got := AgentGrantSummaries("craig", ""); got != nil {
+	if got := AgentGrantSummaries("dale", ""); got != nil {
 		t.Errorf("expected nil, got %v", got)
 	}
 }
@@ -102,7 +102,7 @@ func TestIncompleteGrantorsAreIgnored(t *testing.T) {
 	resetGrantors(t)
 	RegisterAgentGrantor(AgentGrantor{Name: "no_func"})
 	RegisterAgentGrantor(AgentGrantor{Granted: func(_, _ string) []AgentGrant { return nil }})
-	if got := AgentGrantSummaries("craig", "wren"); len(got) != 0 {
+	if got := AgentGrantSummaries("dale", "wren"); len(got) != 0 {
 		t.Errorf("neither should register, got %v", got)
 	}
 }
@@ -112,7 +112,7 @@ func TestIncompleteGrantorsAreIgnored(t *testing.T) {
 func TestLabelFallsBackToTheName(t *testing.T) {
 	resetGrantors(t)
 	RegisterAgentGrantor(AgentGrantor{Name: "servitor", Granted: func(_, _ string) []AgentGrant { return nil }})
-	got := AgentGrantSummaries("craig", "wren")
+	got := AgentGrantSummaries("dale", "wren")
 	if len(got) != 1 || got[0].Label != "servitor" {
 		t.Errorf("an unlabelled grantor should fall back to its name, got %+v", got)
 	}

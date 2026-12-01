@@ -18,13 +18,13 @@ import (
 func TestThirdPartyReferencesStillWork(t *testing.T) {
 	SetImageDir(t.TempDir())
 	sess := &ToolSession{Username: "alice", AgentID: "agent1", WorkspaceDir: t.TempDir(),
-		SpeakerName: "Craig", SpeakerHandle: "+15550100", SpeakerIsOwner: true}
+		SpeakerName: "Dale", SpeakerHandle: "+15550100", SpeakerIsOwner: true}
 
-	for _, who := range []string{"Rory", "Leo"} {
-		ref := RecordRecentImage(sess, []byte("\x89PNG\r\n\x1a\nphoto"), "sent by craig", ImageFromUser)
+	for _, who := range []string{"Milo", "Leo"} {
+		ref := RecordRecentImage(sess, []byte("\x89PNG\r\n\x1a\nphoto"), "sent by dale", ImageFromUser)
 		subj := ResolveKeepSubject(sess, who, true)
 		if subj.Handle != "" {
-			t.Fatalf("%s should be name-only — Craig is the speaker, not them", who)
+			t.Fatalf("%s should be name-only — Dale is the speaker, not them", who)
 		}
 		if _, err := KeepImageOf(sess, ref, strings.ToLower(who), "", subj); err != nil {
 			t.Fatal(err)
@@ -36,37 +36,37 @@ func TestThirdPartyReferencesStillWork(t *testing.T) {
 		t.Errorf("name-only subjects should still be people, got %d", n)
 	}
 	// 2. The scrub — does it rewrite a name with no handle behind it?
-	out, replaced := scrubSubjectNames("Rory and Leo playing dominos",
-		SubjectsForRefs(sess, []string{"image#rory", "image#leo"}))
+	out, replaced := scrubSubjectNames("Milo and Leo playing dominos",
+		SubjectsForRefs(sess, []string{"image#milo", "image#leo"}))
 	if len(replaced) != 2 {
 		t.Errorf("both names should be scrubbed, got %v (%q)", replaced, out)
 	}
-	if strings.Contains(out, "Rory") || strings.Contains(out, "Leo") {
+	if strings.Contains(out, "Milo") || strings.Contains(out, "Leo") {
 		t.Errorf("names still reaching the renderer: %q", out)
 	}
 	// 3. The refusal — fires when their picture exists but was not passed?
-	if err := refuseUnpassedPeople(sess, "Rory playing dominos", nil); err == nil {
+	if err := refuseUnpassedPeople(sess, "Milo playing dominos", nil); err == nil {
 		t.Error("a name-only person we have a picture of must still gate the render")
 	}
-	// 4. One-canonical — does a second picture of Rory replace the first?
-	ref := RecordRecentImage(sess, []byte("\x89PNG\r\n\x1a\nnewer"), "sent by craig", ImageFromUser)
-	if _, err := KeepImageOf(sess, ref, "rory_newer", "", ResolveKeepSubject(sess, "Rory", true)); err != nil {
+	// 4. One-canonical — does a second picture of Milo replace the first?
+	ref := RecordRecentImage(sess, []byte("\x89PNG\r\n\x1a\nnewer"), "sent by dale", ImageFromUser)
+	if _, err := KeepImageOf(sess, ref, "milo_newer", "", ResolveKeepSubject(sess, "Milo", true)); err != nil {
 		t.Fatal(err)
 	}
-	var rory []string
+	var milo []string
 	for _, k := range KeptImages(sess) {
-		if strings.EqualFold(k.Subject.Name, "Rory") {
-			rory = append(rory, k.Name)
+		if strings.EqualFold(k.Subject.Name, "Milo") {
+			milo = append(milo, k.Name)
 		}
 	}
-	if len(rory) != 1 {
-		t.Errorf("one canonical picture per person should hold for name-only too, got %v", rory)
+	if len(milo) != 1 {
+		t.Errorf("one canonical picture per person should hold for name-only too, got %v", milo)
 	}
 }
 
 // The one real consequence, pinned so it stays a known shape rather than a
 // surprise: a name-only entry and a later handle-anchored one for the same
-// person do NOT merge, because SameSubject compares keys and "n:rory" is not
+// person do NOT merge, because SameSubject compares keys and "n:milo" is not
 // "h:+1555...".
 //
 // Deliberately not fixed by loosening SameSubject. That strictness IS the
@@ -76,8 +76,8 @@ func TestThirdPartyReferencesStillWork(t *testing.T) {
 // messaging in under the right name. Two entries is the safe failure; the fix
 // belongs in a visible collision report, not in the identity comparison.
 func TestNameOnlyAndAnchoredDoNotMerge(t *testing.T) {
-	byName := ImageSubject{Person: true, Name: "Rory"}
-	byHandle := ImageSubject{Person: true, Name: "Rory", Handle: "+15550199"}
+	byName := ImageSubject{Person: true, Name: "Milo"}
+	byHandle := ImageSubject{Person: true, Name: "Milo", Handle: "+15550199"}
 	if SameSubject(byName, byHandle) {
 		t.Log("they merge — this test is stale, update the caveat")
 	} else {

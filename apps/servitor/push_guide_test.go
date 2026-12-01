@@ -63,18 +63,18 @@ func TestAReplyCanLinkItsSystemToAGuide(t *testing.T) {
 	twoUserAuth(t)
 	app := &Servitor{}
 	app.DB = &DBase{Store: kvlite.MemStore()}
-	UserDB(app.DB, "craig").Set(applianceTable, "box-1", Appliance{ID: "box-1", Name: "node-7", Owner: "craig"})
+	UserDB(app.DB, "dale").Set(applianceTable, "box-1", Appliance{ID: "box-1", Name: "node-7", Owner: "dale"})
 	f := &fakeGuides{refs: map[string][]string{}, titles: map[string]string{"g-a": "Runbook"}, appended: map[string]int{}}
 	RegisterDocumentTarget(f)
 
 	post := func(body string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
-		routed(app)(w, reqAs(t, http.MethodPost, "/api/push-to-guide", "craig", body))
+		routed(app)(w, reqAs(t, http.MethodPost, "/api/push-to-guide", "dale", body))
 		return w
 	}
 
 	w := httptest.NewRecorder()
-	routed(app)(w, reqAs(t, http.MethodGet, "/api/push-to-guide?appliance_id=box-1", "craig", ""))
+	routed(app)(w, reqAs(t, http.MethodGet, "/api/push-to-guide?appliance_id=box-1", "dale", ""))
 	var got struct{ Guides, Others []DocItem }
 	_ = json.Unmarshal(w.Body.Bytes(), &got)
 	if len(got.Guides) != 0 || len(got.Others) != 1 || got.Others[0].ID != "g-a" {

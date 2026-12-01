@@ -23,7 +23,7 @@ func TestDeletingTheSoleCarrierNamesTheToolsItDarkened(t *testing.T) {
 	RootDB = db
 	defer func() { RootDB = prev }()
 
-	const owner = "craig@example.com"
+	const owner = "dale@example.com"
 	agent := AgentRecord{ID: "ag-wren", Name: "Wren", Owner: owner, OrchestratorPrompt: "you are Wren"}
 	if _, err := saveAgent(db, agent); err != nil {
 		t.Fatalf("save agent: %v", err)
@@ -73,7 +73,7 @@ func TestTheDeleteToolReportsTheOrphanedNames(t *testing.T) {
 	RootDB = db
 	defer func() { RootDB = prev }()
 
-	const owner = "craig@example.com"
+	const owner = "dale@example.com"
 	if _, err := saveAgent(db, AgentRecord{ID: "ag-wren", Name: "Wren", Owner: owner, OrchestratorPrompt: "you are Wren"}); err != nil {
 		t.Fatalf("save agent: %v", err)
 	}
@@ -104,7 +104,7 @@ func TestRehomingOverALiveToolIsRefused(t *testing.T) {
 	RootDB = db
 	defer func() { RootDB = prev }()
 
-	const owner, name = "craig@example.com", "get_top_stories"
+	const owner, name = "dale@example.com", "get_top_stories"
 
 	AddOrphanedTempTools(db, owner, []OrphanedTempTool{{
 		Tool:            TempTool{Name: name, Description: "news (old copy)"},

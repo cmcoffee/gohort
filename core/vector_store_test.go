@@ -908,14 +908,14 @@ func TestEveryMaintenanceRunIsReportedWithWhoStartedIt(t *testing.T) {
 			ReportMaintenanceOutcome(ctx, "three of them")
 			return 3
 		})
-	RunMaintenanceFunc(WithMaintenanceBy(context.Background(), "craig"), key)
+	RunMaintenanceFunc(WithMaintenanceBy(context.Background(), "dale"), key)
 	RunMaintenanceFunc(context.Background(), key)
 
 	got := ended()
 	if len(got) != 2 {
 		t.Fatalf("reported %d runs, want 2: %+v", len(got), got)
 	}
-	if got[0].By != "craig" || got[0].Changed != 3 || got[0].Outcome != "three of them" || got[0].Failed {
+	if got[0].By != "dale" || got[0].Changed != 3 || got[0].Outcome != "three of them" || got[0].Failed {
 		t.Errorf("the pressed run was reported as %+v", got[0])
 	}
 	if got[1].By != "" {

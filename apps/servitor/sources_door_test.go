@@ -242,15 +242,15 @@ func TestAddingAnAgentFromServitorWritesNoGrant(t *testing.T) {
 	twoUserAuth(t)
 	app := &Servitor{}
 	app.DB = &DBase{Store: kvlite.MemStore()}
-	udb := UserDB(app.DB, "craig")
+	udb := UserDB(app.DB, "dale")
 
 	w := httptest.NewRecorder()
-	routed(app)(w, reqAs(t, http.MethodPost, "/servitor/api/command-grants", "craig",
+	routed(app)(w, reqAs(t, http.MethodPost, "/servitor/api/command-grants", "dale",
 		`{"agent_id":"agent:wren","appliance_id":"lab-box"}`))
 	if w.Code != http.StatusNoContent {
 		t.Fatalf("add: %d %s", w.Code, w.Body.String())
 	}
-	if got := store["craig/wren"]; len(got) != 1 || got[0].ItemID != "lab-box" {
+	if got := store["dale/wren"]; len(got) != 1 || got[0].ItemID != "lab-box" {
 		t.Fatalf("not added to the agent's Sources: %+v", got)
 	}
 	if g, ok := loadCommandGrant(udb, "wren", "lab-box"); ok {

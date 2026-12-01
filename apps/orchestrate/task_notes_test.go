@@ -18,7 +18,7 @@ import (
 // would be written where no later fire could look.
 func TestRecurringNotesSurviveARearm(t *testing.T) {
 	p := orchUpdatePayload{
-		UID: "task-uid-1", Username: "craig", SessionID: "sess-1",
+		UID: "task-uid-1", Username: "dale", SessionID: "sess-1",
 		CreatedAt: "2026-09-19T10:00:00Z", AgentID: "a1",
 	}
 	// What an arm does: copy the payload forward, count the fire.
@@ -39,14 +39,14 @@ func TestRecurringNotesSurviveARearm(t *testing.T) {
 // Tasks armed before the UID existed still need a stable row, and the pair that
 // has always been carried forward untouched is the one to use.
 func TestLegacyRecurringTaskKeyIsStable(t *testing.T) {
-	p := orchUpdatePayload{Username: "craig", SessionID: "sess-1", CreatedAt: "2026-09-19T10:00:00Z"}
+	p := orchUpdatePayload{Username: "dale", SessionID: "sess-1", CreatedAt: "2026-09-19T10:00:00Z"}
 	armed := p
 	armed.FireCount += 3
 	if recurringTaskNotes(p).ns != recurringTaskNotes(armed).ns {
 		t.Error("a legacy task's notes do not survive its own re-arm")
 	}
 	// Nothing to key on at all is not a shared bucket: it is no notes.
-	if got := recurringTaskNotes(orchUpdatePayload{Username: "craig"}); got.live() {
+	if got := recurringTaskNotes(orchUpdatePayload{Username: "dale"}); got.live() {
 		t.Errorf("an unidentifiable task got a notes row: %q", got.ns)
 	}
 }
@@ -56,9 +56,9 @@ func TestLegacyRecurringTaskKeyIsStable(t *testing.T) {
 func TestTaskNotesNamespacesDoNotCollide(t *testing.T) {
 	seen := map[string]string{}
 	for _, c := range []struct{ label, surface, owner, id string }{
-		{"standing", notes.TaskSurfaceStanding, "craig", "nightly"},
-		{"monitor", notes.TaskSurfaceMonitor, "craig", "nightly"},
-		{"recurring", notes.TaskSurfaceRecurring, "craig", "nightly"},
+		{"standing", notes.TaskSurfaceStanding, "dale", "nightly"},
+		{"monitor", notes.TaskSurfaceMonitor, "dale", "nightly"},
+		{"recurring", notes.TaskSurfaceRecurring, "dale", "nightly"},
 		{"other owner", notes.TaskSurfaceStanding, "dana", "nightly"},
 	} {
 		ns := notes.TaskNamespace(c.surface, c.owner, c.id)
@@ -78,7 +78,7 @@ func TestTaskNotesNamespacesDoNotCollide(t *testing.T) {
 // seeded by hand, so the first fire has to be told in the prompt.
 func TestATaskWithNoNotesIsStillToldItHasThem(t *testing.T) {
 	pinRootDB(t)
-	tn := newTaskNotes(notes.TaskSurfaceStanding, "craig", "nightly")
+	tn := newTaskNotes(notes.TaskSurfaceStanding, "dale", "nightly")
 	block := tn.block()
 	if !strings.Contains(block, "update_notes") {
 		t.Errorf("an empty task's block does not name the tool that fills it: %q", block)
@@ -101,7 +101,7 @@ func TestATaskWithNoNotesIsStillToldItHasThem(t *testing.T) {
 // outlive the task it belongs to.
 func TestTaskNotesWriteDoesNotTouchTheAgentBlock(t *testing.T) {
 	root := pinRootDB(t)
-	tn := newTaskNotes(notes.TaskSurfaceMonitor, "craig", "pr-12")
+	tn := newTaskNotes(notes.TaskSurfaceMonitor, "dale", "pr-12")
 	if _, err := tn.tool()[0].Handler(t.Context(), map[string]any{"text": "review is with the platform team"}); err != nil {
 		t.Fatalf("write: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestAFireSuppressesTheAgentWideBlock(t *testing.T) {
 	if agentNotesSuppressed(context.Background()) {
 		t.Error("an ordinary turn is being treated as a fire")
 	}
-	live := withTaskNotes(context.Background(), newTaskNotes(notes.TaskSurfaceStanding, "craig", "nightly"))
+	live := withTaskNotes(context.Background(), newTaskNotes(notes.TaskSurfaceStanding, "dale", "nightly"))
 	if !agentNotesSuppressed(live) {
 		t.Error("a fire under a task still renders the agent's own notes")
 	}
@@ -137,18 +137,18 @@ func TestAFireSuppressesTheAgentWideBlock(t *testing.T) {
 // easy to confuse because both cancel the live scheduler entry.
 func TestDeletingATaskDropsItsNotes(t *testing.T) {
 	root := pinRootDB(t)
-	tn := newTaskNotes(notes.TaskSurfaceStanding, "craig", "nightly")
+	tn := newTaskNotes(notes.TaskSurfaceStanding, "dale", "nightly")
 	SaveOperatingNotes(root, tn.ns, "half of the export is already uploaded")
 
-	DeleteStandingAgent(root, "craig", "nightly")
+	DeleteStandingAgent(root, "dale", "nightly")
 	if got := LoadOperatingNotes(root, tn.ns).Text; got != "" {
 		t.Errorf("a deleted schedule left its notes behind: %q", got)
 	}
 
 	// A monitor, the same way.
-	mn := newTaskNotes(notes.TaskSurfaceMonitor, "craig", "pr-12")
+	mn := newTaskNotes(notes.TaskSurfaceMonitor, "dale", "pr-12")
 	SaveOperatingNotes(root, mn.ns, "the review is with the platform team")
-	DeleteEventMonitor(root, "craig", "pr-12")
+	DeleteEventMonitor(root, "dale", "pr-12")
 	if got := LoadOperatingNotes(root, mn.ns).Text; got != "" {
 		t.Errorf("a deleted monitor left its notes behind: %q", got)
 	}
@@ -159,7 +159,7 @@ func TestDeletingATaskDropsItsNotes(t *testing.T) {
 // from starting over, so the park path must not go through the drop.
 func TestParkingARecurringTaskKeepsItsNotes(t *testing.T) {
 	root := pinRootDB(t)
-	p := orchUpdatePayload{UID: "u1", Username: "craig", SessionID: "s1", CreatedAt: "2026-09-19T10:00:00Z"}
+	p := orchUpdatePayload{UID: "u1", Username: "dale", SessionID: "s1", CreatedAt: "2026-09-19T10:00:00Z"}
 	tn := recurringTaskNotes(p)
 	SaveOperatingNotes(root, tn.ns, "the credential was rotated; ask before retrying")
 
@@ -203,14 +203,14 @@ func TestEverySchedulerRowCarriesItsKindForNotes(t *testing.T) {
 // field) is the shape that leaks the first time a comparison is forgotten.
 func TestTaskNotesLookupIsScopedToTheOwner(t *testing.T) {
 	root := pinRootDB(t)
-	SaveStandingAgent(root, StandingAgent{Owner: "craig", Name: "nightly", AgentID: "a1"})
-	SaveEventMonitor(root, EventMonitor{Owner: "craig", Name: "nightly", Kind: EventKindWatch})
+	SaveStandingAgent(root, StandingAgent{Owner: "dale", Name: "nightly", AgentID: "a1"})
+	SaveEventMonitor(root, EventMonitor{Owner: "dale", Name: "nightly", Kind: EventKindWatch})
 
-	standing, ok := taskNotesFor("craig", schedKindStanding, "nightly")
+	standing, ok := taskNotesFor("dale", schedKindStanding, "nightly")
 	if !ok {
 		t.Fatal("the owner cannot reach their own standing task's notes")
 	}
-	monitor, ok := taskNotesFor("craig", schedKindMonitor, "nightly")
+	monitor, ok := taskNotesFor("dale", schedKindMonitor, "nightly")
 	if !ok {
 		t.Fatal("the owner cannot reach their own monitor's notes")
 	}
@@ -221,7 +221,7 @@ func TestTaskNotesLookupIsScopedToTheOwner(t *testing.T) {
 	if _, ok := taskNotesFor("dana", schedKindStanding, "nightly"); ok {
 		t.Error("another user reached this task's notes")
 	}
-	if _, ok := taskNotesFor("craig", schedKindStanding, "no-such-task"); ok {
+	if _, ok := taskNotesFor("dale", schedKindStanding, "no-such-task"); ok {
 		t.Error("a task that does not exist resolved to a notes row")
 	}
 }
@@ -231,8 +231,8 @@ func TestTaskNotesLookupIsScopedToTheOwner(t *testing.T) {
 // asking. Two implementations is how they come to disagree about a limit.
 func TestTheOwnerAndTheAgentWriteTheSameWay(t *testing.T) {
 	root := pinRootDB(t)
-	SaveStandingAgent(root, StandingAgent{Owner: "craig", Name: "nightly", AgentID: "a1"})
-	tn, ok := taskNotesFor("craig", schedKindStanding, "nightly")
+	SaveStandingAgent(root, StandingAgent{Owner: "dale", Name: "nightly", AgentID: "a1"})
+	tn, ok := taskNotesFor("dale", schedKindStanding, "nightly")
 	if !ok {
 		t.Fatal("lookup")
 	}
@@ -293,9 +293,9 @@ func TestGoalRowsCanReachTheirTasksNotes(t *testing.T) {
 // lone task's stays where it was.
 func TestALinkGroupsNoteHoldsAShareForEachMember(t *testing.T) {
 	pinRootDB(t)
-	g := linkGroup{ID: "lg-notes", Owner: "craig", Members: []linkMember{{Kind: "standing", ID: "a"}, {Kind: "standing", ID: "b"}, {Kind: "standing", ID: "c"}}}
+	g := linkGroup{ID: "lg-notes", Owner: "dale", Members: []linkMember{{Kind: "standing", ID: "a"}, {Kind: "standing", ID: "b"}, {Kind: "standing", ID: "c"}}}
 	saveLinkGroup(g)
-	tn := linkGroupNotes("craig", g.ID)
+	tn := linkGroupNotes("dale", g.ID)
 	if tn.cap() != 3*OperatingNotesCap {
 		t.Fatalf("three members' note holds %d, want %d", tn.cap(), 3*OperatingNotesCap)
 	}
@@ -310,19 +310,19 @@ func TestALinkGroupsNoteHoldsAShareForEachMember(t *testing.T) {
 		g.Members = append(g.Members, linkMember{Kind: "standing", ID: string(rune('d' + i))})
 	}
 	saveLinkGroup(g)
-	if got := linkGroupNotes("craig", g.ID).cap(); got != notes.LinkNotesMaxShares*OperatingNotesCap {
+	if got := linkGroupNotes("dale", g.ID).cap(); got != notes.LinkNotesMaxShares*OperatingNotesCap {
 		t.Errorf("nine members' note holds %d, want the four-share ceiling", got)
 	}
 	g.Members = g.Members[:1]
 	saveLinkGroup(g)
-	small := linkGroupNotes("craig", g.ID)
+	small := linkGroupNotes("dale", g.ID)
 	if _, err := small.tool()[0].Handler(t.Context(), map[string]any{"text": long}); err == nil {
 		t.Error("a write past the shrunken cap was taken")
 	}
 	if got := LoadOperatingNotes(RootDB, small.ns).Text; got != long {
 		t.Error("shrinking the group cut the note already there")
 	}
-	if c := newTaskNotes(notes.TaskSurfaceMonitor, "craig", "pr-12").cap(); c != OperatingNotesCap {
+	if c := newTaskNotes(notes.TaskSurfaceMonitor, "dale", "pr-12").cap(); c != OperatingNotesCap {
 		t.Errorf("a lone task's cap moved: %d", c)
 	}
 }

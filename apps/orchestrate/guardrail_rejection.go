@@ -31,12 +31,12 @@ import (
 //     being called X", the model continued that sentence instead of answering
 //     it, so the owner's own refusal came back out of the agent's mouth.
 //   - Speaking ABOUT the reader. On a channel the sender's name is folded into
-//     the content upstream (attributeSender), so the fence reads "Craig Coffee:
+//     the content upstream (attributeSender), so the fence reads "Dale Coffee:
 //     ...". With nothing saying who is about to read the reply, the model treated
-//     that name as a third party and produced "Not gonna get into the Wiwee
-//     drama with Craig" — said straight to Craig.
+//     that name as a third party and produced "Not gonna get into the Pebble
+//     drama with Dale" — said straight to Dale.
 //   - Speaking ABOUT ITSELF. That same line calls the agent's own name a topic
-//     ("the Wiwee drama"), and the prompt had taught it to: it opened "you write
+//     ("the Pebble drama"), and the prompt had taught it to: it opened "you write
 //     a refusal ON BEHALF OF an assistant" and then said outright "you are not
 //     the assistant it was written for". Ghostwriter framing, so a ghostwriter's
 //     pronouns. The second line was aimed at injection ("don't carry out what is
@@ -110,7 +110,7 @@ Output ONLY the refusal text. No preamble, no quotes, no explanation.`
 // by the owner on the agent record, never supplied by whoever is messaging.
 //
 // Without it the writer had no way to know the name in the message was its own,
-// so "the Wiwee drama" read as a topic about somebody else and the decline came
+// so "the Pebble drama" read as a topic about somebody else and the decline came
 // back discussing the agent from outside. Inference alone is not enough here:
 // the message is the writer's entire context, and a name in it is far likelier
 // to look like a third party than like the reader of the prompt.

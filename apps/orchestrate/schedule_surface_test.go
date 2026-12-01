@@ -164,8 +164,8 @@ func TestTheToolsTakeNoDestination(t *testing.T) {
 func TestARenamedRetimeEditsTheCortexHomedTaskInsteadOfDuplicatingIt(t *testing.T) {
 	// The task as it lives after being created in — or moved to — the cortex.
 	homed := orchUpdatePayload{
-		AgentID:   "wiwee",
-		SessionID: cortexSessionID("wiwee"),
+		AgentID:   "pebble",
+		SessionID: cortexSessionID("pebble"),
 		Name:      "build watch",
 		Prompt:    "Check the build. Post only if it is red, with the failing job.",
 		Surface:   "cortex",
@@ -175,7 +175,7 @@ func TestARenamedRetimeEditsTheCortexHomedTaskInsteadOfDuplicatingIt(t *testing.
 		t.Error("a re-issue under the same name did not match the cortex-homed task — this is the duplicate-per-edit bug")
 	}
 	// A task with no name still matches on an identical directive.
-	unnamed := orchUpdatePayload{AgentID: "wiwee", SessionID: "sess-9", Prompt: "poll the queue depth"}
+	unnamed := orchUpdatePayload{AgentID: "pebble", SessionID: "sess-9", Prompt: "poll the queue depth"}
 	if !recurringEditTarget(unnamed, "", " poll the queue depth ") {
 		t.Error("an unnamed task should still be matched by its identical prompt")
 	}

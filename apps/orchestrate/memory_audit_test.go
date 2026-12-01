@@ -24,7 +24,7 @@ func auditFixture(t *testing.T) (*OrchestrateApp, Database, AgentRecord, string)
 	prev := RootDB
 	RootDB = root
 	t.Cleanup(func() { RootDB = prev })
-	const user = "craig@example.com"
+	const user = "dale@example.com"
 	udb := UserDB(root, user)
 	rec, err := saveAgent(udb, AgentRecord{
 		Name: "Wren", Owner: user, OrchestratorPrompt: "p", EnableNotes: true,

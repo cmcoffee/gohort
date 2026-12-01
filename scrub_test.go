@@ -153,6 +153,14 @@ func TestNoKeyMaterial(t *testing.T) {
 	})
 }
 
+// scrubAttribution are files whose author line is the copyright holder's
+// attribution, as LICENSE and NOTICE are (which the gate does not read, having
+// no extension it scans): the desktop app's manifest names its author. Exempt
+// from the name list only; every structural check still reads them.
+var scrubAttribution = map[string]bool{
+	"gohort-desktop/wails.json": true,
+}
+
 // Deployment-specific names — a customer, an employer's product, an internal
 // tool — cannot be checked structurally, and listing them here would put them
 // back in the public repo. They live one per line in .scrub-denylist, which is
@@ -173,6 +181,9 @@ func TestNoDenylistedNames(t *testing.T) {
 		t.Skip(".scrub-denylist is empty")
 	}
 	walkScrubFiles(t, func(path string, line int, text string) {
+		if scrubAttribution[filepath.ToSlash(path)] {
+			return
+		}
 		low := strings.ToLower(text)
 		for _, term := range terms {
 			if strings.Contains(low, term) {

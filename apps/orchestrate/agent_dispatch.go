@@ -2098,7 +2098,7 @@ func (cr *continuingRun) buildTurn() {
 			cr.subTurn.requesterOwnerHandle = true
 		}
 		// The same three facts on the SESSION, for tools rather than guardrails.
-		// The kept-image library needs them to anchor "a picture of Rory" to the
+		// The kept-image library needs them to anchor "a picture of Milo" to the
 		// person who actually sent it, and it must anchor on the handle for the
 		// reason spelled out right above: a display name is the sender's to
 		// choose, so keying a face library on one lets anybody take over
@@ -2278,7 +2278,7 @@ func (cr *continuingRun) buildMessages() {
 		// Caption each inbound image ONCE, here on the arrival turn (worker is
 		// vision-capable), and persist the depiction into deliveredMessage so a
 		// later reference to the image has a durable anchor instead of an empty
-		// slot the model confabulates into (the Wiwee "meme from Henry about the
+		// slot the model confabulates into (the Pebble "meme from Henry about the
 		// Alamo" failure). Fails soft — a blank caption degrades to the bare count.
 		captions = captionInboundImages(cr.ctx, cr.subSess.LLM, run.Images)
 		cr.deliveredMessage += buildInboundImageRecord(run.MessageSender, n, captions)
@@ -3343,8 +3343,8 @@ func agentNameTiers(key string) []func(name string) bool {
 	base := stripAgentTag(keyNorm)
 	tiers := []func(string) bool{
 		func(n string) bool { return strings.ToLower(n) == low },
-		// Slug-tolerant: a target stored as "wiwee-summary" must still resolve
-		// to an agent named "WiWee Summary" or "wiwee_summary". Standing agents
+		// Slug-tolerant: a target stored as "pebble-summary" must still resolve
+		// to an agent named "Pebble Summary" or "pebble_summary". Standing agents
 		// store the raw name string typed at creation, so separator or case
 		// drift would otherwise orphan the schedule while the agent still lists.
 		func(n string) bool { return normalizeAgentKey(n) == keyNorm },
@@ -3462,8 +3462,8 @@ func suggestAgents(agents []AgentRecord, key string) string {
 
 // normalizeAgentKey lowercases and collapses separator runs (- _ and
 // whitespace) to a single space, so display-name vs slug drift doesn't
-// break name resolution. "WiWee Summary", "wiwee-summary", and
-// "wiwee_summary" all normalize to "wiwee summary".
+// break name resolution. "Pebble Summary", "pebble-summary", and
+// "pebble_summary" all normalize to "pebble summary".
 func normalizeAgentKey(s string) string {
 	s = strings.ToLower(strings.TrimSpace(s))
 	var b strings.Builder

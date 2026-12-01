@@ -19,7 +19,7 @@ func TestAFoldShowsWhileItRuns(t *testing.T) {
 	db := &DBase{Store: kvlite.MemStore()}
 	hold := make(chan struct{})
 	T := &OrchestrateApp{AppCore: AppCore{DB: db, LLM: &FakeLLM{Turns: []FakeTurn{{Content: "Running summary.", Wait: hold, Repeat: true}}}}}
-	agent := AgentRecord{ID: "ag", Name: "Wiwee", Owner: "u", ContextDepth: 4}
+	agent := AgentRecord{ID: "ag", Name: "Pebble", Owner: "u", ContextDepth: 4}
 	seedFoldSession(t, db, "ag", "s1", 30)
 	// The turn that set the fold off, running in the same conversation. A run
 	// registered under a session replaces the one there, so a fold registered
@@ -46,7 +46,7 @@ func TestAFoldShowsWhileItRuns(t *testing.T) {
 		close(hold)
 		t.Fatal("no run showed while the fold was summarizing")
 	}
-	if fold.UserID != "u" || fold.AgentID != "ag" || fold.AgentName != "Wiwee" || !strings.Contains(fold.Detail, "summarizing") || !fold.Cancellable {
+	if fold.UserID != "u" || fold.AgentID != "ag" || fold.AgentName != "Pebble" || !strings.Contains(fold.Detail, "summarizing") || !fold.Cancellable {
 		t.Errorf("the fold's run should name whose thread it is and offer a Stop: %+v", fold)
 	}
 	if turnCtx.Err() != nil {

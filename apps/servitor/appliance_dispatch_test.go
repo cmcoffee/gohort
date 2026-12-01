@@ -177,7 +177,7 @@ func TestOnlyApprovedToolsBecomeDefs(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	defs := ApplianceToolDefs(nil, udb, "craig", "wren", labBox())
+	defs := ApplianceToolDefs(nil, udb, "dale", "wren", labBox())
 	if len(defs) != 1 || defs[0].Tool.Name != "restart_web" {
 		t.Fatalf("only the approved tool should be offered, got %d: %+v", len(defs), defs)
 	}

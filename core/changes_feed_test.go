@@ -32,16 +32,16 @@ func TestTheFeedNamesOnlyTheAskersOwnTopics(t *testing.T) {
 	if code, _ := askChanges(t, "/api/changes?sessions=", ""); code != http.StatusUnauthorized {
 		t.Errorf("a signed-out ask: %d", code)
 	}
-	if code, _ := askChanges(t, "/api/changes?nothing=", "craig"); code != http.StatusBadRequest {
+	if code, _ := askChanges(t, "/api/changes?nothing=", "dale"); code != http.StatusBadRequest {
 		t.Errorf("an ask naming no topic: %d", code)
 	}
-	_, craig := askChanges(t, "/api/changes?sessions=", "craig")
+	_, dale := askChanges(t, "/api/changes?sessions=", "dale")
 	_, dana := askChanges(t, "/api/changes?sessions=", "dana")
 	changes.Note(changes.ForUser("sessions", "dana"))
-	_, craig2 := askChanges(t, "/api/changes?sessions=", "craig")
+	_, dale2 := askChanges(t, "/api/changes?sessions=", "dale")
 	_, dana2 := askChanges(t, "/api/changes?sessions=", "dana")
-	if craig2["sessions"] != craig["sessions"] || dana2["sessions"] == dana["sessions"] {
-		t.Errorf("one person's sessions moved another's: craig %v -> %v, dana %v -> %v", craig, craig2, dana, dana2)
+	if dale2["sessions"] != dale["sessions"] || dana2["sessions"] == dana["sessions"] {
+		t.Errorf("one person's sessions moved another's: dale %v -> %v, dana %v -> %v", dale, dale2, dana, dana2)
 	}
 }
 
@@ -54,11 +54,11 @@ func TestWorkStartingAnswersAWaitingPage(t *testing.T) {
 	t.Cleanup(func() { liveReconcileEvery = 2 * time.Second })
 	m := NewLiveSessionMap[string](0)
 	RegisterLiveProvider(m.ActiveSessions)
-	_, seen := askChanges(t, "/api/changes?live=", "craig")
+	_, seen := askChanges(t, "/api/changes?live=", "dale")
 
 	got := make(chan map[string]string, 1)
 	go func() {
-		_, v := askChanges(t, "/api/changes?wait=1&live="+seen["live"], "craig")
+		_, v := askChanges(t, "/api/changes?wait=1&live="+seen["live"], "dale")
 		got <- v
 	}()
 	time.Sleep(50 * time.Millisecond)
@@ -73,7 +73,7 @@ func TestWorkStartingAnswersAWaitingPage(t *testing.T) {
 	}
 
 	// Ending it moves the version again.
-	_, seen = askChanges(t, "/api/changes?live=", "craig")
+	_, seen = askChanges(t, "/api/changes?live=", "dale")
 	m.AppendEvent("feed-test-run", "done", true)
 	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
 	defer cancel()

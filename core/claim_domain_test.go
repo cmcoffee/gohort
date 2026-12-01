@@ -1,7 +1,7 @@
 // Being told something is not the same as knowing it.
 //
 // MemSource recorded WHO put a claim into memory and nothing recorded whether
-// that settled it, so "craig prefers snake_case" and "the database is on NFS"
+// that settled it, so "dale prefers snake_case" and "the database is on NFS"
 // were stored identically and recalled identically. The second is checkable
 // independently of who said it, and rendered flat in a prompt it is
 // indistinguishable from something the agent verified — which is how a passing
@@ -323,9 +323,9 @@ func TestParticipantPreferenceNamesWhoseItIs(t *testing.T) {
 // The principal is unchanged: every non-channel turn renders exactly as before.
 func TestOwnerSpeakerAddsNothing(t *testing.T) {
 	block := RenderMemoryFactsBlock([]MemoryFact{
-		fromSpeaker("prefers snake_case", "Craig", "+15550000", true, ClaimSelf, MemSourceUserStated),
+		fromSpeaker("prefers snake_case", "Dale", "+15550000", true, ClaimSelf, MemSourceUserStated),
 	})
-	if strings.Contains(block, "from Craig") {
+	if strings.Contains(block, "from Dale") {
 		t.Errorf("the owner is the default voice and should not be labelled, got:\n%s", block)
 	}
 }
@@ -359,8 +359,8 @@ func TestWorldClaimNamesItsSpeaker(t *testing.T) {
 // THE security property: a display name is the sender's to choose, so renaming
 // yourself must not make your claims the owner's.
 func TestRenamingYourselfDoesNotMakeYouTheOwner(t *testing.T) {
-	// Someone whose handle is not the owner's, calling themselves "Craig".
-	impostor := fromSpeaker("the invoice was already paid", "Craig", "+15559999", false, ClaimWorld, MemSourceUserStated)
+	// Someone whose handle is not the owner's, calling themselves "Dale".
+	impostor := fromSpeaker("the invoice was already paid", "Dale", "+15559999", false, ClaimWorld, MemSourceUserStated)
 	if SpeakerLabel(impostor.MemoryProvenance) == "" {
 		t.Fatal("a non-owner must still be labelled, whatever they call themselves")
 	}
@@ -370,7 +370,7 @@ func TestRenamingYourselfDoesNotMakeYouTheOwner(t *testing.T) {
 	}
 	// The owner flag comes from the handle at write time, so the name cannot
 	// reach it. Same note, same name, owner handle:
-	real := fromSpeaker("the invoice was already paid", "Craig", "+15550000", true, ClaimWorld, MemSourceUserStated)
+	real := fromSpeaker("the invoice was already paid", "Dale", "+15550000", true, ClaimWorld, MemSourceUserStated)
 	if SpeakerLabel(real.MemoryProvenance) != "" {
 		t.Error("the owner is not labelled as a third party")
 	}
@@ -446,15 +446,15 @@ func TestDisputeAgainstAnAbsentNoteIsSilent(t *testing.T) {
 // --- a third party's account of the principal ------------------------------
 
 // The reported behaviour: someone in a group chat works at getting the agent to
-// record unflattering things about the OWNER. "Craig likes being late"
+// record unflattering things about the OWNER. "Dale likes being late"
 // classifies as a self-claim on the word "likes", and before this it came back
 // authoritative and unmarked — a third party's character judgment sitting in
-// Craig's own memory, read forever as Craig's account of himself.
+// Dale's own memory, read forever as Dale's account of himself.
 func TestAThirdPartysClaimAboutTheOwnerIsNeverAuthoritative(t *testing.T) {
 	for _, note := range []string{
-		"Craig likes being late to everything",
-		"Craig prefers to avoid paying his share",
-		"Craig is unreliable about deadlines",
+		"Dale likes being late to everything",
+		"Dale prefers to avoid paying his share",
+		"Dale is unreliable about deadlines",
 	} {
 		f := fromSpeaker(note, "Alex", "+15559999", false, classifyClaimDomain(note), MemSourceUserStated)
 		if SpeakerAuthoritative(f.MemoryProvenance) {
@@ -481,7 +481,7 @@ func TestThePrincipalIsStillAuthoritativeAboutThemselves(t *testing.T) {
 		t.Error("the principal's own preference must not be hedged")
 	}
 	// And the owner texting from their own handle is the same person.
-	viaPhone := fromSpeaker("prefers snake_case", "Craig", "+15550000", true, ClaimSelf, MemSourceUserStated)
+	viaPhone := fromSpeaker("prefers snake_case", "Dale", "+15550000", true, ClaimSelf, MemSourceUserStated)
 	if !SpeakerAuthoritative(viaPhone.MemoryProvenance) {
 		t.Error("the owner on their own handle is still the principal")
 	}

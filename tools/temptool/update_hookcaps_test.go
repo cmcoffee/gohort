@@ -118,7 +118,7 @@ func TestUpdateShellPreservesRawNetworkAndState(t *testing.T) {
 	}
 }
 
-// TestBuildEnvArgsNeverNil pins the invariant behind the WiWee crash: a
+// TestBuildEnvArgsNeverNil pins the invariant behind the Pebble crash: a
 // param-less hook-enabled tool (dispatched with empty args) must still get a
 // WRITABLE env map, because the dispatcher writes GOHORT_HOOK_PATH into it
 // (temptool.go:1509). A nil map there panics "assignment to entry in nil map"

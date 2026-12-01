@@ -22,7 +22,7 @@ import "strings"
 
 // ImageSubject is who or what a kept picture depicts.
 type ImageSubject struct {
-	// Person separates "this is what Rory looks like" from "this is the logo".
+	// Person separates "this is what Milo looks like" from "this is the logo".
 	// It changes how the manifest presents the entry and, more importantly,
 	// what the agent is told it may do with it.
 	Person bool `json:"person,omitempty"`
@@ -66,7 +66,7 @@ func (s ImageSubject) Key() string {
 // SameSubject reports whether two subjects are the same one.
 //
 // Deliberately NOT "the names look alike": two subjects with handles match only
-// on the handle, so Rory renaming himself Craig does not take over Craig's
+// on the handle, so Milo renaming himself Dale does not take over Dale's
 // entry. Only when neither side has a handle does the name decide, because then
 // it is all there is.
 func SameSubject(a, b ImageSubject) bool {
@@ -129,8 +129,8 @@ func SubjectLabel(s ImageSubject) string {
 // The agent supplies a NAME — it is talking to people and that is what it has.
 // The handle is never taken from the agent: it is attached here, by matching
 // that name against the person whose message this turn is answering, whose
-// handle arrived with the transport. So "keep this as a picture of Rory" while
-// Rory is the one talking produces a handle-keyed entry, and the same call made
+// handle arrived with the transport. So "keep this as a picture of Milo" while
+// Milo is the one talking produces a handle-keyed entry, and the same call made
 // about someone absent produces a name-only one that is honest about being a
 // label rather than an identity.
 //
@@ -217,7 +217,7 @@ func PeopleWithPictures(sess *ToolSession) []KeptImage {
 // This decides only whether to WARN, which is a question with no destructive
 // answer. So it catches the case the strict rule cannot: a name-only entry the
 // owner labelled and a handle-anchored one the agent kept later are two rows
-// for one person, and "the picture of Rory" is ambiguous again — the exact
+// for one person, and "the picture of Milo" is ambiguous again — the exact
 // problem subjects were added to end.
 func SameDisplayedPerson(a, b ImageSubject) bool {
 	if !a.Person || !b.Person || !a.Named() || !b.Named() {
@@ -240,7 +240,7 @@ func SameDisplayedPerson(a, b ImageSubject) bool {
 // only that it duplicates something.
 //
 // Quadratic, over a library capped at 50. Kept obvious rather than indexed:
-// SameDisplayedPerson is not an equivalence relation (a name-only "Rory" can
+// SameDisplayedPerson is not an equivalence relation (a name-only "Milo" can
 // match two entries with different handles, which do not match each other), so
 // grouping by a computed key would quietly give a different — and wrong —
 // answer.

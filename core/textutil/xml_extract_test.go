@@ -11,7 +11,7 @@ const caldavCalendarsXML = `<?xml version="1.0" encoding="UTF-8" standalone="yes
     <href>/195178399/calendars/</href>
     <propstat><prop>
       <resourcetype><collection/></resourcetype>
-      <displayname>Craig Coffee</displayname>
+      <displayname>Dale Coffee</displayname>
     </prop><status>HTTP/1.1 200 OK</status></propstat>
   </response>
   <response>

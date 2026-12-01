@@ -8,7 +8,7 @@
 // ever described in prose the agent wrote about itself.
 //
 // So this is deliberately a LOOKING surface. The thumbnail is the load-bearing
-// column: "is that actually Craig" is answered by a glance and by nothing else
+// column: "is that actually Dale" is answered by a glance and by nothing else
 // a listing could print. A name, a caption and an origin can all be confidently
 // wrong together — that is exactly what happened — and none of them is the
 // picture.

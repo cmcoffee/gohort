@@ -71,14 +71,14 @@ func TestActivityToInboundChannelMessage(t *testing.T) {
 
 func TestActivityToInboundPersonalMessage(t *testing.T) {
 	raw := `{"type":"message","id":"m1","serviceUrl":"https://smba.trafficmanager.net/amer/",
-	  "text":"hello","from":{"id":"29:x","name":"Craig","aadObjectId":"aad-ada"},
+	  "text":"hello","from":{"id":"29:x","name":"Dale","aadObjectId":"aad-ada"},
 	  "conversation":{"id":"a:1abc","conversationType":"personal","tenantId":"tenant-9"}}`
 	req, err := activityToInbound(parseActivity(t, raw), bfSpec())
 	if err != nil || req == nil {
 		t.Fatalf("req = %v, err = %v", req, err)
 	}
 	// A 1:1 has no channel or conversation name, so the person names the thread.
-	if req.ConversationName != "Craig" {
+	if req.ConversationName != "Dale" {
 		t.Errorf("conversation name = %q, want the sender", req.ConversationName)
 	}
 	if req.ChatID != "a:1abc" {

@@ -400,7 +400,7 @@ func TestRecallDescriptionForbidsConstructingIDs(t *testing.T) {
 func TestARecallIDFromThisTurnCountsAndASlipIsNamed(t *testing.T) {
 	turn := &chatTurn{session: &ChatSession{}}
 	real := "fact:0795eddd-1540-4171-866e-8d6e9ddefc22"
-	out := "- [pinned] User Craig remains online finalizing gohart release readiness.\n  id: " + real + "\n- [knowledge] FlashInfer\n  id: doc:autofill-f57ab20a\n"
+	out := "- [pinned] User Dale remains online finalizing gohart release readiness.\n  id: " + real + "\n- [knowledge] FlashInfer\n  id: doc:autofill-f57ab20a\n"
 	if turn.recallIDWasIssued(real) {
 		t.Fatal("precondition: nothing issued yet")
 	}

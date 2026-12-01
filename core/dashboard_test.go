@@ -54,26 +54,26 @@ func TestADashboardShowsWhatItsViewerPicked(t *testing.T) {
 		return w.Body.String()
 	}
 
-	if got := items("craig"); !got["/notes"] || got["/apps/voidrunner"] {
+	if got := items("dale"); !got["/notes"] || got["/apps/voidrunner"] {
 		t.Fatalf("defaults: %v", got)
 	}
-	if code := show("craig", "/notes", false); code != http.StatusOK {
+	if code := show("dale", "/notes", false); code != http.StatusOK {
 		t.Fatalf("hide: %d", code)
 	}
-	if code := show("craig", "/apps/voidrunner", true); code != http.StatusOK {
+	if code := show("dale", "/apps/voidrunner", true); code != http.StatusOK {
 		t.Fatalf("pin: %d", code)
 	}
-	p := page("craig")
+	p := page("dale")
 	if strings.Contains(p, `href="/notes/"`) || !strings.Contains(p, `href="/apps/voidrunner/"`) {
 		t.Errorf("the page does not show what was picked")
 	}
-	if got := items("craig"); got["/notes"] || !got["/apps/voidrunner"] {
+	if got := items("dale"); got["/notes"] || !got["/apps/voidrunner"] {
 		t.Errorf("items after picking: %v", got)
 	}
-	if code := show("craig", "/apps/someone-elses", true); code != http.StatusNotFound {
+	if code := show("dale", "/apps/someone-elses", true); code != http.StatusNotFound {
 		t.Errorf("a card the viewer cannot see was switched: %d", code)
 	}
-	if code := show("craig", "/notes", true); code != http.StatusOK || !items("craig")["/notes"] {
+	if code := show("dale", "/notes", true); code != http.StatusOK || !items("dale")["/notes"] {
 		t.Errorf("a hidden card could not be brought back")
 	}
 }
@@ -89,7 +89,7 @@ func TestADashboardCardMovesWithinItsSection(t *testing.T) {
 	}}
 	move := func(path, dir string) {
 		w := httptest.NewRecorder()
-		r := asUser(t, "/api/dashboard/move?path="+path+"&dir="+dir, "craig")
+		r := asUser(t, "/api/dashboard/move?path="+path+"&dir="+dir, "dale")
 		r.Method = http.MethodPost
 		host.handleDashboardMove(w, r)
 		if w.Code != http.StatusOK {
@@ -98,7 +98,7 @@ func TestADashboardCardMovesWithinItsSection(t *testing.T) {
 	}
 	order := func() string {
 		w := httptest.NewRecorder()
-		host.handleRoot(w, asUser(t, "/", "craig"))
+		host.handleRoot(w, asUser(t, "/", "dale"))
 		page := w.Body.String()
 		var seen []string
 		for _, p := range []string{"/alpha/", "/beta/", "/gamma/"} {
@@ -151,7 +151,7 @@ func TestTheCustomizePageGroupsCardsByKind(t *testing.T) {
 		{name: "Notes", desc: "notes", path: "/notes", app: pinApp{}},
 	}}
 	w := httptest.NewRecorder()
-	host.handleDashboardItems(w, asUser(t, "/api/dashboard/items", "craig"))
+	host.handleDashboardItems(w, asUser(t, "/api/dashboard/items", "dale"))
 	var got struct{ Records []dashItem }
 	json.Unmarshal(w.Body.Bytes(), &got)
 	var groups []string
@@ -181,18 +181,18 @@ func TestTheAdministratorCardStaysLast(t *testing.T) {
 		{name: "Notes", desc: "notes", path: "/notes", app: pinApp{pins: []DashboardCard{{Name: "Voidrunner", Desc: "a space RPG", Path: "/apps/voidrunner", Group: "My apps", GroupOrder: 10}}}},
 	}}
 	w := httptest.NewRecorder()
-	r := asUser(t, "/api/dashboard/show?path=/apps/voidrunner", "craig")
+	r := asUser(t, "/api/dashboard/show?path=/apps/voidrunner", "dale")
 	r.Method, r.Body = http.MethodPost, io.NopCloser(strings.NewReader(`{"shown": true}`))
 	host.handleDashboardShow(w, r)
 	last := func(where string) string {
 		w := httptest.NewRecorder()
 		if where == "page" {
-			host.handleRoot(w, asUser(t, "/", "craig"))
+			host.handleRoot(w, asUser(t, "/", "dale"))
 			paths := []string{"/notes/", "/apps/voidrunner/", adminAppPath + "/"}
 			sortByIndex(paths, w.Body.String())
 			return paths[len(paths)-1]
 		}
-		host.handleDashboardItems(w, asUser(t, "/api/dashboard/items", "craig"))
+		host.handleDashboardItems(w, asUser(t, "/api/dashboard/items", "dale"))
 		var got struct{ Records []dashItem }
 		json.Unmarshal(w.Body.Bytes(), &got)
 		return got.Records[len(got.Records)-1].Path + "/"
@@ -203,7 +203,7 @@ func TestTheAdministratorCardStaysLast(t *testing.T) {
 		}
 	}
 	w = httptest.NewRecorder()
-	r = asUser(t, "/api/dashboard/move?path="+adminAppPath+"&dir=up", "craig")
+	r = asUser(t, "/api/dashboard/move?path="+adminAppPath+"&dir=up", "dale")
 	r.Method = http.MethodPost
 	host.handleDashboardMove(w, r)
 	if got := last("page"); got != adminAppPath+"/" {
@@ -228,7 +228,7 @@ func TestAPageAndTheDashboardShareOneOrder(t *testing.T) {
 	apps := []string{"/apps/alpha", "/apps/beta", "/apps/gamma"}
 	myApps := func() string {
 		var seen []string
-		for _, a := range host.orderedCards(asUser(t, "/", "craig"), loadDashPrefs("craig")) {
+		for _, a := range host.orderedCards(asUser(t, "/", "dale"), loadDashPrefs("dale")) {
 			if strings.HasPrefix(a.path, "/apps/") {
 				seen = append(seen, a.path)
 			}
@@ -236,32 +236,32 @@ func TestAPageAndTheDashboardShareOneOrder(t *testing.T) {
 		return strings.Join(seen, " ")
 	}
 
-	if got := strings.Join(DashboardOrderOf("craig", apps), " "); got != "/apps/alpha /apps/beta /apps/gamma" {
+	if got := strings.Join(DashboardOrderOf("dale", apps), " "); got != "/apps/alpha /apps/beta /apps/gamma" {
 		t.Fatalf("with nothing placed, the given order should stand: %s", got)
 	}
-	SetDashboardOrderOf("craig", []string{"/apps/gamma", "/apps/alpha", "/apps/beta"})
+	SetDashboardOrderOf("dale", []string{"/apps/gamma", "/apps/alpha", "/apps/beta"})
 	if got := myApps(); got != "/apps/gamma /apps/alpha /apps/beta" {
 		t.Errorf("the dashboard does not draw the order the page set: %s", got)
 	}
 
 	// The dashboard's own move is read back by the page.
 	w := httptest.NewRecorder()
-	r := asUser(t, "/api/dashboard/move?path=/apps/beta&dir=up", "craig")
+	r := asUser(t, "/api/dashboard/move?path=/apps/beta&dir=up", "dale")
 	r.Method = http.MethodPost
 	host.handleDashboardMove(w, r)
 	if w.Code != http.StatusOK {
 		t.Fatalf("move: %d %s", w.Code, w.Body.String())
 	}
-	if got := strings.Join(DashboardOrderOf("craig", apps), " "); got != "/apps/gamma /apps/beta /apps/alpha" {
+	if got := strings.Join(DashboardOrderOf("dale", apps), " "); got != "/apps/gamma /apps/beta /apps/alpha" {
 		t.Errorf("the page does not read the dashboard's move: %s", got)
 	}
 
 	// Setting the apps' order leaves every other card where it was.
-	p := loadDashPrefs("craig")
+	p := loadDashPrefs("dale")
 	p.Order = []string{"/notes", "/apps/alpha", "/x", "/apps/beta"}
-	saveDashPrefs("craig", p)
-	SetDashboardOrderOf("craig", []string{"/apps/beta", "/apps/gamma", "/apps/alpha"})
-	if got := strings.Join(loadDashPrefs("craig").Order, " "); got != "/notes /apps/beta /apps/gamma /apps/alpha /x" {
+	saveDashPrefs("dale", p)
+	SetDashboardOrderOf("dale", []string{"/apps/beta", "/apps/gamma", "/apps/alpha"})
+	if got := strings.Join(loadDashPrefs("dale").Order, " "); got != "/notes /apps/beta /apps/gamma /apps/alpha /x" {
 		t.Errorf("other cards moved: %s", got)
 	}
 }
@@ -297,7 +297,7 @@ func bandFixture() dashboardHost {
 func customizeBands(t *testing.T, host dashboardHost) string {
 	t.Helper()
 	w := httptest.NewRecorder()
-	host.handleDashboardItems(w, asUser(t, "/api/dashboard/items", "craig"))
+	host.handleDashboardItems(w, asUser(t, "/api/dashboard/items", "dale"))
 	var got struct{ Records []dashItem }
 	json.Unmarshal(w.Body.Bytes(), &got)
 	var out []string
@@ -315,7 +315,7 @@ func TestTheDashboardOutlinesTheSectionsCustomizeLists(t *testing.T) {
 	host := bandFixture()
 	for _, path := range []string{"/apps/alpha", "/apps/beta", "/agents/helper"} {
 		w := httptest.NewRecorder()
-		r := asUser(t, "/api/dashboard/show?path="+path, "craig")
+		r := asUser(t, "/api/dashboard/show?path="+path, "dale")
 		r.Method, r.Body = http.MethodPost, io.NopCloser(strings.NewReader(`{"shown": true}`))
 		host.handleDashboardShow(w, r)
 	}
@@ -326,7 +326,7 @@ func TestTheDashboardOutlinesTheSectionsCustomizeLists(t *testing.T) {
 		t.Errorf("Customize bands:\n got  %s\n want %s", got, want)
 	}
 	w := httptest.NewRecorder()
-	host.handleDashboardItems(w, asUser(t, "/api/dashboard/items", "craig"))
+	host.handleDashboardItems(w, asUser(t, "/api/dashboard/items", "dale"))
 	var items struct{ Records []dashItem }
 	json.Unmarshal(w.Body.Bytes(), &items)
 	for _, it := range items.Records {
@@ -336,7 +336,7 @@ func TestTheDashboardOutlinesTheSectionsCustomizeLists(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	host.handleRoot(w, asUser(t, "/", "craig"))
+	host.handleRoot(w, asUser(t, "/", "dale"))
 	page := w.Body.String()
 	at := func(s string) int { return strings.Index(page, s) }
 	head := func(name string) string {
@@ -372,7 +372,7 @@ func TestCustomizeOrdersEachBandAndNoCardLeavesIt(t *testing.T) {
 		host.handleDashboardOrder(w, r)
 		return w.Code
 	}
-	code := order("craig", `{"order":["/apps/beta","`+adminAppPath+`","/wiki","/nowhere","/mail","/apps/alpha","/notes"]}`)
+	code := order("dale", `{"order":["/apps/beta","`+adminAppPath+`","/wiki","/nowhere","/mail","/apps/alpha","/notes"]}`)
 	if code != http.StatusNoContent {
 		t.Fatalf("saving the order: %d", code)
 	}
@@ -382,12 +382,12 @@ func TestCustomizeOrdersEachBandAndNoCardLeavesIt(t *testing.T) {
 	if got := customizeBands(t, host); got != want {
 		t.Errorf("after the drag:\n got  %s\n want %s", got, want)
 	}
-	if hasPath(loadDashPrefs("craig").Order, "/nowhere") {
+	if hasPath(loadDashPrefs("dale").Order, "/nowhere") {
 		t.Error("a path that is not one of the viewer's cards was stored")
 	}
 	// The dashboard draws the same order.
 	w := httptest.NewRecorder()
-	host.handleRoot(w, asUser(t, "/", "craig"))
+	host.handleRoot(w, asUser(t, "/", "dale"))
 	paths := []string{"/notes/", "/mail/", "/wiki/"}
 	sortByIndex(paths, w.Body.String())
 	if got := strings.Join(paths, " "); got != "/wiki/ /mail/ /notes/" {
@@ -395,7 +395,7 @@ func TestCustomizeOrdersEachBandAndNoCardLeavesIt(t *testing.T) {
 	}
 
 	w = httptest.NewRecorder()
-	host.handleDashboardOrder(w, asUser(t, "/api/dashboard/order", "craig"))
+	host.handleDashboardOrder(w, asUser(t, "/api/dashboard/order", "dale"))
 	if w.Code != http.StatusMethodNotAllowed {
 		t.Errorf("a GET was taken: %d", w.Code)
 	}
@@ -411,9 +411,9 @@ func TestCustomizeOrdersEachBandAndNoCardLeavesIt(t *testing.T) {
 func TestOrderingMyAppsLeavesTheOrchestratorGroupInTabOrder(t *testing.T) {
 	withUsers(t)
 	host := bandFixture()
-	SetDashboardOrderOf("craig", []string{"/apps/beta", "/apps/alpha"})
+	SetDashboardOrderOf("dale", []string{"/apps/beta", "/apps/alpha"})
 	w := httptest.NewRecorder()
-	host.handleRoot(w, asUser(t, "/", "craig"))
+	host.handleRoot(w, asUser(t, "/", "dale"))
 	paths := []string{"/bridges/", "/knowledge/"}
 	sortByIndex(paths, w.Body.String())
 	if got := strings.Join(paths, " "); got != "/knowledge/ /bridges/" {
@@ -448,7 +448,7 @@ func dashPost(t *testing.T, h func(http.ResponseWriter, *http.Request), target, 
 func TestEachSectionHasAGearThatMarksNewCards(t *testing.T) {
 	withUsers(t)
 	host := bandFixture()
-	page := dashPage(t, host, "craig")
+	page := dashPage(t, host, "dale")
 	for _, band := range []string{"Featured", "Orchestrator", "Apps", "My apps", "Agents"} {
 		if !strings.Contains(page, `class="band-gear`) || !strings.Contains(page, `data-band="`+band+`"`) {
 			t.Errorf("no gear for %s", band)
@@ -469,11 +469,11 @@ func TestEachSectionHasAGearThatMarksNewCards(t *testing.T) {
 
 	// A card that arrives later: an app shared with them.
 	host.apps[6].app = pinApp{pins: append(host.apps[6].app.(pinApp).pins, DashboardCard{Name: "Gamma", Desc: "g", Path: "/apps/gamma", Group: "My apps", GroupOrder: 10})}
-	if page := dashPage(t, host, "craig"); !strings.Contains(page, `data-band="My apps" title="Arrange My apps" aria-label="Arrange My apps">`) || !strings.Contains(page, `<span class="band-new">1 new</span>`) {
+	if page := dashPage(t, host, "dale"); !strings.Contains(page, `data-band="My apps" title="Arrange My apps" aria-label="Arrange My apps">`) || !strings.Contains(page, `<span class="band-new">1 new</span>`) {
 		t.Error("the new card is not counted on its section's gear")
 	}
 	w := httptest.NewRecorder()
-	host.handleDashboardItems(w, asUser(t, "/api/dashboard/items?band=My+apps", "craig"))
+	host.handleDashboardItems(w, asUser(t, "/api/dashboard/items?band=My+apps", "dale"))
 	var got struct{ Records []dashItem }
 	json.Unmarshal(w.Body.Bytes(), &got)
 	var rows []string
@@ -483,10 +483,10 @@ func TestEachSectionHasAGearThatMarksNewCards(t *testing.T) {
 	if strings.Join(rows, " ") != "/apps/alpha: /apps/beta: /apps/gamma:new" {
 		t.Errorf("the section's window lists %v", rows)
 	}
-	if code := dashPost(t, host.handleDashboardSeen, "/api/dashboard/seen?band=My+apps", "craig", ""); code != http.StatusNoContent {
+	if code := dashPost(t, host.handleDashboardSeen, "/api/dashboard/seen?band=My+apps", "dale", ""); code != http.StatusNoContent {
 		t.Fatalf("seen: %d", code)
 	}
-	if strings.Contains(dashPage(t, host, "craig"), `<span class="band-new">`) {
+	if strings.Contains(dashPage(t, host, "dale"), `<span class="band-new">`) {
 		t.Error("closing the window did not clear the new mark")
 	}
 }
@@ -497,28 +497,28 @@ func TestEachSectionHasAGearThatMarksNewCards(t *testing.T) {
 func TestASectionCanBeSwitchedOffAndBack(t *testing.T) {
 	withUsers(t)
 	host := bandFixture()
-	dashPage(t, host, "craig")
-	if code := dashPost(t, host.handleDashboardBand, "/api/dashboard/band?name=Apps", "craig", `{"shown": false}`); code != http.StatusNoContent {
+	dashPage(t, host, "dale")
+	if code := dashPost(t, host.handleDashboardBand, "/api/dashboard/band?name=Apps", "dale", `{"shown": false}`); code != http.StatusNoContent {
 		t.Fatalf("hide: %d", code)
 	}
-	page := dashPage(t, host, "craig")
+	page := dashPage(t, host, "dale")
 	if strings.Contains(page, `href="/notes/"`) || strings.Contains(page, `<span>Apps</span>`) {
 		t.Error("a hidden section was drawn")
 	}
 	if !strings.Contains(page, `<button type="button" class="band-show" data-band="Apps"`) {
 		t.Error("a hidden section is not named at the foot")
 	}
-	if code := dashPost(t, host.handleDashboardBand, "/api/dashboard/band?name=Apps", "craig", `{"shown": true}`); code != http.StatusNoContent {
+	if code := dashPost(t, host.handleDashboardBand, "/api/dashboard/band?name=Apps", "dale", `{"shown": true}`); code != http.StatusNoContent {
 		t.Fatalf("show: %d", code)
 	}
-	if page := dashPage(t, host, "craig"); !strings.Contains(page, `href="/notes/"`) || strings.Contains(page, `class="band-show"`) {
+	if page := dashPage(t, host, "dale"); !strings.Contains(page, `href="/notes/"`) || strings.Contains(page, `class="band-show"`) {
 		t.Error("the section did not come back")
 	}
-	if code := dashPost(t, host.handleDashboardBand, "/api/dashboard/band?name=Secrets", "craig", `{"shown": false}`); code != http.StatusNotFound {
+	if code := dashPost(t, host.handleDashboardBand, "/api/dashboard/band?name=Secrets", "dale", `{"shown": false}`); code != http.StatusNotFound {
 		t.Errorf("a section the viewer does not have: %d", code)
 	}
 	w := httptest.NewRecorder()
-	host.handleCustomize(w, asUser(t, "/dashboard/customize", "craig"))
+	host.handleCustomize(w, asUser(t, "/dashboard/customize", "dale"))
 	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/" {
 		t.Errorf("Customize answered %d %q", w.Code, w.Header().Get("Location"))
 	}

@@ -28,7 +28,7 @@ func TestOriginIsRecordedAtEveryProducer(t *testing.T) {
 		origin ImageOrigin
 		made   bool
 	}{
-		{"received from craig", ImageFromUser, false},
+		{"received from dale", ImageFromUser, false},
 		{"found: a brown terrier", ImageFromFound, false},
 		{"generated: a cat on a bike", ImageFromGenerated, true},
 		{"edited image#2: make it night", ImageFromEdited, true},
@@ -60,7 +60,7 @@ func TestLegacyEntriesClassifyFromTheFrameworkNote(t *testing.T) {
 	cases := map[string]ImageOrigin{
 		"generated: a navy circle":     ImageFromGenerated,
 		"edited image#1: brighter":     ImageFromEdited,
-		"received from craig":          ImageFromUser,
+		"received from dale":           ImageFromUser,
 		"found: brown terrier":         ImageFromFound,
 		"downloaded: https://x/y.png":  ImageFromFound,
 		"something nobody wrote today": ImageOriginUnknown,
@@ -149,7 +149,7 @@ func TestRekeepingCannotLaunderAGeneratedImage(t *testing.T) {
 // remove invented subjects, not to empty the library.
 func TestUserSuppliedImageStaysAReference(t *testing.T) {
 	sess := imageSpaceSession(t)
-	if RecordRecentImage(sess, testPNG(t, 8, 8), "received from craig", ImageFromUser) == "" {
+	if RecordRecentImage(sess, testPNG(t, 8, 8), "received from dale", ImageFromUser) == "" {
 		t.Fatal("record failed")
 	}
 	kept, err := KeepImage(sess, "image#1", "wren", "the user's dog")
@@ -182,7 +182,7 @@ func TestManifestMarksAgentMadeEntries(t *testing.T) {
 // output, and the agent asked them to send it again.
 func TestRendersCannotEvictTheUsersPictures(t *testing.T) {
 	sess := imageSpaceSession(t)
-	if RecordRecentImage(sess, testPNG(t, 8, 8), "received from craig", ImageFromUser) == "" {
+	if RecordRecentImage(sess, testPNG(t, 8, 8), "received from dale", ImageFromUser) == "" {
 		t.Fatal("recording the user's photo failed")
 	}
 	// Well past the limit, which under one flat queue would have evicted it.
@@ -216,7 +216,7 @@ func TestRendersCannotEvictTheUsersPictures(t *testing.T) {
 func TestSourceQueueIsBounded(t *testing.T) {
 	sess := imageSpaceSession(t)
 	for i := 0; i < sourceImageLimit*2; i++ {
-		if RecordRecentImage(sess, testPNG(t, 4+i%4, 4+i%4), "received from craig", ImageFromUser) == "" {
+		if RecordRecentImage(sess, testPNG(t, 4+i%4, 4+i%4), "received from dale", ImageFromUser) == "" {
 			t.Fatalf("recording photo %d failed", i)
 		}
 	}
@@ -230,7 +230,7 @@ func TestSourceQueueIsBounded(t *testing.T) {
 // keep did not.
 func TestKeepAcceptsAMediaRef(t *testing.T) {
 	sess := imageSpaceSession(t)
-	sess.RegisterInboundMedia("image", testPNG(t, 8, 8), "craig")
+	sess.RegisterInboundMedia("image", testPNG(t, 8, 8), "dale")
 
 	kept, err := KeepImage(sess, "media#1", "wren", "the user's dog")
 	if err != nil {
@@ -251,7 +251,7 @@ func TestKeepAcceptsAMediaRef(t *testing.T) {
 // made itself.
 func TestRingManifestSeparatesGivenFromMade(t *testing.T) {
 	sess := imageSpaceSession(t)
-	if RecordRecentImage(sess, testPNG(t, 8, 8), "received from craig", ImageFromUser) == "" {
+	if RecordRecentImage(sess, testPNG(t, 8, 8), "received from dale", ImageFromUser) == "" {
 		t.Fatal("record failed")
 	}
 	if RecordRecentImage(sess, testPNG(t, 9, 9), "generated: a dog", ImageFromGenerated) == "" {
@@ -552,12 +552,12 @@ func spaceSession(t *testing.T, user, agent string) *ToolSession {
 func TestOneAgentsPictureIsNotAnothersImageOne(t *testing.T) {
 	attachmentTestDir(t) // scopes ImageDir to a temp dir
 	wren := spaceSession(t, "alice", "agent-wren")
-	other := spaceSession(t, "alice", "agent-wiwee")
+	other := spaceSession(t, "alice", "agent-pebble")
 
 	if ref := RecordRecentImage(wren, []byte("WREN-PICTURE"), "wren made this", ImageFromUser); ref != "image#1" {
 		t.Fatalf("record returned %q", ref)
 	}
-	if ref := RecordRecentImage(other, []byte("OTHER-PICTURE"), "wiwee made this", ImageFromUser); ref != "image#1" {
+	if ref := RecordRecentImage(other, []byte("OTHER-PICTURE"), "pebble made this", ImageFromUser); ref != "image#1" {
 		t.Fatalf("record returned %q", ref)
 	}
 
@@ -1214,7 +1214,7 @@ func TestCaptionPanicDoesNotEscape(t *testing.T) {
 func TestStableRingIDSurvivesRenumbering(t *testing.T) {
 	sess := imageSpaceSession(t)
 
-	_, original := RecordRecentImageStable(sess, []byte("ORIGINAL"), "received from craig", ImageFromUser)
+	_, original := RecordRecentImageStable(sess, []byte("ORIGINAL"), "received from dale", ImageFromUser)
 	if original == "" {
 		t.Fatal("a recorded picture must get a stable id")
 	}
@@ -1279,7 +1279,7 @@ func TestUnknownStableRingIDResolvesToNothing(t *testing.T) {
 // to carry a number that moves.
 func TestManifestLeadsWithTheStableID(t *testing.T) {
 	sess := imageSpaceSession(t)
-	_, original := RecordRecentImageStable(sess, []byte("PHOTO"), "received from craig", ImageFromUser)
+	_, original := RecordRecentImageStable(sess, []byte("PHOTO"), "received from dale", ImageFromUser)
 	RecordRecentImageStable(sess, []byte("RENDER"), "generated: a cat", ImageFromGenerated)
 
 	m := RecentImageManifest(sess)
@@ -1382,7 +1382,7 @@ func TestAPictureInTheSpaceSaysWhatItShows(t *testing.T) {
 
 // A handle that does not survive, written into something that does.
 //
-// The reported note: "Reference images confirmed: Craig headset edit (image#9),
+// The reported note: "Reference images confirmed: Dale headset edit (image#9),
 // Amsterdam selfie (media#10), and reference photo of man with beard". Every
 // handle in it is transient — image#N is a POSITION that comes to mean a
 // different picture as new ones arrive, media#N is gone when the turn ends —
@@ -1391,7 +1391,7 @@ func TestAPictureInTheSpaceSaysWhatItShows(t *testing.T) {
 // it, and nothing does.
 
 func TestPositionalAndTurnScopedRefsAreTransient(t *testing.T) {
-	got := TransientImageRefs("Reference images confirmed: Craig headset edit (image#9), Amsterdam selfie (media#10)")
+	got := TransientImageRefs("Reference images confirmed: Dale headset edit (image#9), Amsterdam selfie (media#10)")
 	if len(got) != 2 || got[0] != "image#9" || got[1] != "media#10" {
 		t.Errorf("both handle kinds should be caught in order, got %v", got)
 	}
@@ -1403,7 +1403,7 @@ func TestKeptNamesAreNotTransient(t *testing.T) {
 	for _, s := range []string{
 		"the brand mark is image#brand_mark",
 		"use image#wren for the dog",
-		"image#craig_headset is the reference",
+		"image#dale_headset is the reference",
 	} {
 		if got := TransientImageRefs(s); len(got) != 0 {
 			t.Errorf("%q names a kept image and should be durable, got %v", s, got)

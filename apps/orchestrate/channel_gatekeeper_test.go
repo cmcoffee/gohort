@@ -278,18 +278,18 @@ func TestANameUnderARulesConditionIsTheFullChecks(t *testing.T) {
 // A misspelt name is found in code, not left to the model: a word one letter
 // off the name (one missing, extra, different, or two swapped) and nothing
 // further. Told to allow "obvious typos", the model read a bare "Wice" as
-// "WiWee" and woke the agent in a group chat. A name under four letters
+// "Pebble" and woke the agent in a group chat. A name under four letters
 // gets no typo at all: one letter off "Pip" is half of English.
 func TestAMisspeltNameIsOneLetterOff(t *testing.T) {
 	for _, tc := range []struct{ text, name, want string }{
-		{"Wice", "WiWee", ""},
-		{"Nice", "WiWee", ""},
-		{"WiWee", "WiWee", ""},
-		{"wiwe, you there?", "WiWee", "wiwe"},
-		{"hey WiWeee", "WiWee", "WiWeee"},
-		{"iWWee can you look", "WiWee", "iWWee"},
-		{"WiXee", "WiWee", "WiXee"},
-		{"wiwe", "Wi Wee", "wiwe"},
+		{"Wice", "Pebble", ""},
+		{"Nice", "Pebble", ""},
+		{"Pebble", "Pebble", ""},
+		{"pebbe, you there?", "Pebble", "pebbe"},
+		{"hey Pebblee", "Pebble", "Pebblee"},
+		{"ePbble can you look", "Pebble", "ePbble"},
+		{"PeXble", "Pebble", "PeXble"},
+		{"pebbe", "Peb Ble", "pebbe"},
 		{"Pop", "Pip", ""},
 		{"Pipp", "Pip", ""},
 	} {
@@ -314,14 +314,14 @@ func TestTheGateIsToldOfAMisspeltNameOnlyWhenThereIsOne(t *testing.T) {
 	// With nothing like the name in it, a message under name rules alone is
 	// kept out in code (cannotMeet); with a rule about something else beside
 	// them, the model is asked and told what a misspelling is.
-	if allow, why, _ := gateDecide(t.Context(), &FakeLLM{}, gateQuestion{Rules: rules, AgentName: "WiWee", Sender: "Henry", Message: "Wice"}); allow || !strings.Contains(why, "no rule it could meet") {
+	if allow, why, _ := gateDecide(t.Context(), &FakeLLM{}, gateQuestion{Rules: rules, AgentName: "Pebble", Sender: "Henry", Message: "Wice"}); allow || !strings.Contains(why, "no rule it could meet") {
 		t.Errorf("no name under name rules alone: %v %q", allow, why)
 	}
-	plain := asked(gateQuestion{Rules: rules + "\nWAKE when the message shares a meme.", AgentName: "WiWee", Sender: "Henry", Message: "Wice"})
+	plain := asked(gateQuestion{Rules: rules + "\nWAKE when the message shares a meme.", AgentName: "Pebble", Sender: "Henry", Message: "Wice"})
 	if strings.Contains(plain, "obvious typo") || !strings.Contains(plain, "is only a word gohort says below is one letter off your name") || strings.Contains(plain, "in the new message is one letter off") {
 		t.Errorf("a message with no misspelt name:\n%s", plain)
 	}
-	near := asked(gateQuestion{Rules: rules, AgentName: "WiWee", Sender: "Henry", Message: "wiwe, you there?", NearName: "wiwe"})
+	near := asked(gateQuestion{Rules: rules, AgentName: "Pebble", Sender: "Henry", Message: "wiwe, you there?", NearName: "wiwe"})
 	if !strings.Contains(near, `the word "wiwe" in the new message is one letter off your name`) {
 		t.Errorf("a misspelt name was not told:\n%s", near)
 	}
@@ -340,13 +340,13 @@ func TestTheGateIsToldOfAMisspeltNameOnlyWhenThereIsOne(t *testing.T) {
 
 // Under rules about the name, a message with neither the name nor a word
 // one letter off it is told so, in both questions: left to infer it, a
-// worker called a bare "Wice" one letter off "WiWee" and let it through.
+// worker called a bare "Wice" one letter off "Pebble" and let it through.
 // Not said when the name is in the message (mentioned, not addressed), or
 // under rules that are not about the name.
 func TestTheGateIsToldWhenThereIsNoNameAtAll(t *testing.T) {
 	const none = "the new message does not contain your name, or any word one letter off it"
 	byName := "WAKE when the incoming message from Henry mentions or addresses the agent by name, including common nicknames or obvious typos of that name."
-	q := gateQuestion{Rules: byName, AgentName: "WiWee", Sender: "Henry", Message: "Wice"}
+	q := gateQuestion{Rules: byName, AgentName: "Pebble", Sender: "Henry", Message: "Wice"}
 	if !strings.Contains(q.namedNote(), none) || !strings.Contains(q.systemOneQuestion().State, none) {
 		t.Errorf("no name, under a name rule: %q", q.namedNote())
 	}
@@ -362,8 +362,8 @@ func TestTheGateIsToldWhenThereIsNoNameAtAll(t *testing.T) {
 		t.Errorf("the full question was not told there is no name: %v\n%s", err, fake.Prompt(0))
 	}
 	for name, other := range map[string]gateQuestion{
-		"the name mentioned":     {Rules: byName, AgentName: "WiWee", Sender: "Henry", Message: "I told wiwee about it"},
-		"rules not about a name": {Rules: "Answer only questions about the weather.", AgentName: "WiWee", Sender: "Henry", Message: "Wice"},
+		"the name mentioned":     {Rules: byName, AgentName: "Pebble", Sender: "Henry", Message: "I told pebble about it"},
+		"rules not about a name": {Rules: "Answer only questions about the weather.", AgentName: "Pebble", Sender: "Henry", Message: "Wice"},
 	} {
 		if strings.Contains(other.namedNote(), none) {
 			t.Errorf("%s: told there is no name", name)
@@ -373,9 +373,9 @@ func TestTheGateIsToldWhenThereIsNoNameAtAll(t *testing.T) {
 
 func TestContainsName(t *testing.T) {
 	for text, want := range map[string]bool{
-		"I told WiWee yesterday": true, "wiwee?": true, "Wice": false, "wiweeee": false, "": false,
+		"I told Pebble yesterday": true, "pebble?": true, "Wice": false, "pebbleee": false, "": false,
 	} {
-		if got := containsName(text, "WiWee"); got != want {
+		if got := containsName(text, "Pebble"); got != want {
 			t.Errorf("%q: %v, want %v", text, got, want)
 		}
 	}

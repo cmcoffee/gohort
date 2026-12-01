@@ -179,7 +179,7 @@ func tempFileCount(t *testing.T) int {
 // work under somebody here.
 func TestOnlyTheScopedCapabilitiesNameAnOwner(t *testing.T) {
 	scoped := map[string]bool{PeerCapExec: true}
-	k := PeerKey{Caps: PeerCapabilities(), Owner: "craig", Appliances: []string{"box-1"}}
+	k := PeerKey{Caps: PeerCapabilities(), Owner: "dale", Appliances: []string{"box-1"}}
 	for _, c := range PeerCapabilities() {
 		got := k.AllowsApplianceFor(c, "box-1")
 		if got != scoped[c] {

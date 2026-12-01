@@ -29,11 +29,11 @@ func TestSubIDRangeParsingAndDetection(t *testing.T) {
 		t.Error("an existing delegation was not seen")
 	}
 	// Prefix matching has to be on "name:" and not on "name", or a host with
-	// "craig" and "craigslist" would report the wrong one as delegated.
+	// "dale" and "daleslist" would report the wrong one as delegated.
 	if hasSubID(sub, "med") {
 		t.Error("a partial username matched a delegation that is not theirs")
 	}
-	if hasSubID(sub, "craig") {
+	if hasSubID(sub, "dale") {
 		t.Error("an absent user reported as delegated")
 	}
 	// A file that is not there is not a delegation.

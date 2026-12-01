@@ -23,11 +23,11 @@ func TestDeliverMediaPutsVideosOnTheOutbox(t *testing.T) {
 	T := &Bridges{AppCore{DB: OpenCache()}}
 	c := channelThreadsImpl{T: T}
 
-	if err := c.DeliverMedia("craig", "imessage", "chat1", "", "here it is", "Wren",
+	if err := c.DeliverMedia("dale", "imessage", "chat1", "", "here it is", "Wren",
 		[]string{"img-b64"}, []string{"vid-b64"}); err != nil {
 		t.Fatalf("deliver: %v", err)
 	}
-	items := T.drainOutbox("imessage", "craig")
+	items := T.drainOutbox("imessage", "dale")
 	if len(items) != 1 {
 		t.Fatalf("expected one queued item, got %d", len(items))
 	}
@@ -45,10 +45,10 @@ func TestDeliverStillWorksWithoutVideos(t *testing.T) {
 	T := &Bridges{AppCore{DB: OpenCache()}}
 	c := channelThreadsImpl{T: T}
 
-	if err := c.Deliver("craig", "imessage", "chat1", "", "text only", "Wren", nil); err != nil {
+	if err := c.Deliver("dale", "imessage", "chat1", "", "text only", "Wren", nil); err != nil {
 		t.Fatalf("deliver: %v", err)
 	}
-	items := T.drainOutbox("imessage", "craig")
+	items := T.drainOutbox("imessage", "dale")
 	// The name tag is prefixed at the outbox chokepoint, so the text is
 	// "[Wren] text only" by design; assert the payload, not the wire form.
 	if len(items) != 1 || !strings.Contains(items[0].Text, "text only") {
@@ -71,9 +71,9 @@ func TestBridgesSatisfiesTheMediaDeliverer(t *testing.T) {
 // poll carries the spoken reply under the name it reads.
 func TestAReplyOfSeveralMessagesGoesOutAsSeveral(t *testing.T) {
 	T := &Bridges{AppCore{DB: OpenCache()}}
-	T.enqueueReply(OutboxItem{ChatID: "chat1", Service: "imessage", Owner: "craig", Text: "one", Images: []string{"img"}, Audios: []string{"aud"}, Type: "reply"},
+	T.enqueueReply(OutboxItem{ChatID: "chat1", Service: "imessage", Owner: "dale", Text: "one", Images: []string{"img"}, Audios: []string{"aud"}, Type: "reply"},
 		[]string{"two", "three"})
-	items := T.drainOutbox("imessage", "craig")
+	items := T.drainOutbox("imessage", "dale")
 	if len(items) != 3 {
 		t.Fatalf("want 3 messages, got %d: %+v", len(items), items)
 	}

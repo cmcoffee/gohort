@@ -459,7 +459,7 @@ func TestABookedCallIsMadeAgainAsItWas(t *testing.T) {
 	inline := func(context.Context, map[string]any) (string, error) { return "inline", nil }
 	const asked = "blend the two of us, and also put the dog on a beach"
 	turn := WrapDetachable(p, &ToolSession{ChatSessionID: sessID, Request: asked}, inline)
-	first := map[string]any{"prompt": "the two men together", "images": []any{"image#rory_ref", "image#leo_ref"}}
+	first := map[string]any{"prompt": "the two men together", "images": []any{"image#milo_ref", "image#leo_ref"}}
 	second := map[string]any{"prompt": "the dog on a beach", "images": []any{"image#dog_ref"}}
 	if _, err := turn(context.Background(), first); err != nil || len(jobs) != 1 {
 		t.Fatalf("the first call should start a job: %v, %d job(s)", err, len(jobs))

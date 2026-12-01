@@ -429,7 +429,7 @@ func resolveInputImage(sess *ToolSession, ref string) (inputImage, error) {
 	info, err := os.Stat(abs)
 	if err != nil {
 		// An id or a kept name written without its image# ("r.345ebc61",
-		// "rory_patio_ref"): no file by that name, but the picture it names is
+		// "milo_patio_ref"): no file by that name, but the picture it names is
 		// here. Observed all evening: each edit reaching for the picture it had
 		// just made as "r.<id>" was told the file was missing, with that very
 		// picture listed as image#r.<id> in the same error, and the chain ran

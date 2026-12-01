@@ -86,8 +86,8 @@ func lastUserMessage(stub *FakeLLM) string {
 }
 
 var garageTurn = TurnClaimEvidence{
-	Request:       "Wiwee, add Alex to that picture of you in the garage",
-	Reply:         "Here's you, wasting away in the garage like Craig ordered.",
+	Request:       "Pebble, add Alex to that picture of you in the garage",
+	Reply:         "Here's you, wasting away in the garage like Dale ordered.",
 	ToolCalls:     []string{"image", "generate_image"},
 	ToolErrors:    2,
 	LastToolError: `this backend composes SOURCE PHOTOS (2 image inputs) and was asked for a text-only render`,
@@ -742,7 +742,7 @@ func TestNoReturnsBlockWhenNothingRan(t *testing.T) {
 // judge as true, with nothing said when there is neither.
 func TestJudgeIsToldOfWorkAlreadyUnderWay(t *testing.T) {
 	msg := turnJudgeEvidenceMessage(TurnClaimEvidence{
-		Request: "generate it Wiwee", Reply: "The song is generating, it'll land here when it's done.",
+		Request: "generate it Pebble", Reply: "The song is generating, it'll land here when it's done.",
 		RunningHere: []string{"agents run: Lyric & Music Generator"},
 	})
 	if !strings.Contains(msg, "STILL RUNNING IN THIS CONVERSATION") || !strings.Contains(msg, "Lyric & Music Generator") {

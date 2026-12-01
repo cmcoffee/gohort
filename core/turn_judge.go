@@ -7,7 +7,7 @@
 // phrase list since removed for noise (containsActionPromise). Each has a blind spot,
 // and each blind spot was found the same way — in production, by a person.
 //
-//   - "Here's you, wasting away in the garage like Craig ordered." Slipped the
+//   - "Here's you, wasting away in the garage like Dale ordered." Slipped the
 //     noun rule, because a caption names what is IN the picture and never the
 //     picture.
 //   - "Got it — let me create this. I'll blend Alex onto the picture." Slipped
@@ -324,7 +324,7 @@ func (ev TurnClaimEvidence) JudgeArm() string {
 		return "background job started"
 	}
 	// Said something, did nothing. The largest class by far, and the one the
-	// guards keep half-missing: "Wiwee, try again" answered in 66 characters
+	// guards keep half-missing: "Pebble, try again" answered in 66 characters
 	// with zero tool calls.
 	//
 	// Work done BEFORE the loop counts as having done something — a turn

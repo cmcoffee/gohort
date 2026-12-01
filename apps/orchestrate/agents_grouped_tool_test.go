@@ -168,7 +168,7 @@ func TestAPipelineIsReachEnough(t *testing.T) {
 }
 
 // A handed-off run (what every delegation from a channel turn becomes) files
-// the request in the target's cortex, as an inline run does. Live, WiWee
+// the request in the target's cortex, as an inline run does. Live, Pebble
 // delegated three songs from its group chat and the agent that made them had
 // no record of being asked for any.
 func TestAHandedOffRunIsRecordedInTheTargetsCortex(t *testing.T) {
@@ -360,8 +360,8 @@ func TestTheAgentsBlockOffersWhatTheListHolds(t *testing.T) {
 		t.Error("an app's agent is offered to the other agents of its app")
 	}
 
-	twice := reachTurn(t, AgentRecord{ID: "c1", Name: "Lead"}, AgentRecord{ID: "c2", Name: "WiWee", Description: "texts", OrchestratorPrompt: "p"})
-	fleet := twice.dispatchableFrom(twice.udb, "someuser", append(listAgents(twice.udb, "someuser"), AgentRecord{ID: "c2", Name: "WiWee", Description: "texts", Owner: "someuser"}))
+	twice := reachTurn(t, AgentRecord{ID: "c1", Name: "Lead"}, AgentRecord{ID: "c2", Name: "Pebble", Description: "texts", OrchestratorPrompt: "p"})
+	fleet := twice.dispatchableFrom(twice.udb, "someuser", append(listAgents(twice.udb, "someuser"), AgentRecord{ID: "c2", Name: "Pebble", Description: "texts", Owner: "someuser"}))
 	n := 0
 	for _, a := range fleet {
 		if a.ID == "c2" {

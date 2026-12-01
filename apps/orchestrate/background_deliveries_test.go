@@ -15,7 +15,7 @@ import (
 func TestHistoryKnowsWhatAMessageDelivered(t *testing.T) {
 	m := ChatMessage{Role: "assistant", Content: "Cover's done.",
 		Attachments: []string{"img-1"},
-		Files:       []deliveredFile{{ID: "f1", Name: "rory_song.mp3", Kind: "audio"}},
+		Files:       []deliveredFile{{ID: "f1", Name: "milo_song.mp3", Kind: "audio"}},
 		ToolCalls: []PersistedToolCall{
 			{Name: "send_message", Args: map[string]any{"to": "Group Chat", "attachments": []any{"workspace/songs/gospel.mp4"}}, Result: "Sent to Group Chat (replying in-thread)."},
 			// Queued for approval is not sent; an errored call is not sent.
@@ -27,7 +27,7 @@ func TestHistoryKnowsWhatAMessageDelivered(t *testing.T) {
 	if !strings.HasPrefix(got, "Cover's done.\n") {
 		t.Fatalf("the message's own words come first: %q", got)
 	}
-	for _, want := range []string{"1 image", "rory_song.mp3", "gospel.mp4 (via send_message)", "Already sent"} {
+	for _, want := range []string{"1 image", "milo_song.mp3", "gospel.mp4 (via send_message)", "Already sent"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("history note missing %q:\n%s", want, got)
 		}
@@ -39,7 +39,7 @@ func TestHistoryKnowsWhatAMessageDelivered(t *testing.T) {
 	}
 
 	// A background result's card keeps its report marker AND says what it sent.
-	card := llmHistoryContent(ChatMessage{Role: "assistant", Content: "Cover's done.", ReportFrom: "WiWee", Attachments: []string{"img-1"}})
+	card := llmHistoryContent(ChatMessage{Role: "assistant", Content: "Cover's done.", ReportFrom: "Pebble", Attachments: []string{"img-1"}})
 	if !strings.Contains(card, "automated report") || !strings.Contains(card, "1 image") {
 		t.Errorf("a delivered report card lost its marker or its delivery: %q", card)
 	}
@@ -68,7 +68,7 @@ func TestATurnLearnsOfABackgroundDelivery(t *testing.T) {
 		t.Fatal("a delivery from before the turn began is not this turn's business")
 	}
 
-	recordBackgroundDelivery(sid, 2, "Cover's done for the Rory album.")
+	recordBackgroundDelivery(sid, 2, "Cover's done for the Milo album.")
 	if w.files() != 2 {
 		t.Errorf("files = %d, want the 2 delivered during the turn", w.files())
 	}

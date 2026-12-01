@@ -1137,7 +1137,7 @@ func pictureShows(sess *ToolSession, data []byte) string {
 }
 
 // keptDisplayName gives an attached kept image a filename a person can read.
-// The id itself ("image#craig_ref") carries a character no filesystem wants and
+// The id itself ("image#dale_ref") carries a character no filesystem wants and
 // means nothing to whoever receives it.
 func keptDisplayName(ref, displayName string) string {
 	if n := strings.TrimSpace(displayName); n != "" {

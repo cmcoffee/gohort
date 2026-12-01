@@ -116,7 +116,7 @@ func TestShapeTitle(t *testing.T) {
 func TestCreatingFromAShapeWithNoAnswers(t *testing.T) {
 	db := overlayTestDB(t)
 	app := &OrchestrateApp{}
-	rec, err := app.createFromShape(httptest.NewRequest("POST", "/", nil), db, "craig@example.com", "conversational",
+	rec, err := app.createFromShape(httptest.NewRequest("POST", "/", nil), db, "dale@example.com", "conversational",
 		wizardRequest{Name: "Wren"})
 	if err != nil {
 		t.Fatalf("create: %v", err)
@@ -127,7 +127,7 @@ func TestCreatingFromAShapeWithNoAnswers(t *testing.T) {
 	if rec.ShapeID != "conversational" {
 		t.Errorf("the new agent follows %q", rec.ShapeID)
 	}
-	if rec.Owner != "craig@example.com" || rec.ID == "seed-chat" {
+	if rec.Owner != "dale@example.com" || rec.ID == "seed-chat" {
 		t.Errorf("not the user's own record: owner=%q id=%q", rec.Owner, rec.ID)
 	}
 	// It arrives complete: the shape's persona and posture, not a stub
@@ -146,7 +146,7 @@ func TestCreatingFromAShapeWithNoAnswers(t *testing.T) {
 func TestCreatingFromAShapeThatShipsNothing(t *testing.T) {
 	db := overlayTestDB(t)
 	app := &OrchestrateApp{}
-	if _, err := app.createFromShape(httptest.NewRequest("POST", "/", nil), db, "craig@example.com", "nonsense", wizardRequest{}); err == nil {
+	if _, err := app.createFromShape(httptest.NewRequest("POST", "/", nil), db, "dale@example.com", "nonsense", wizardRequest{}); err == nil {
 		t.Error("an unknown shape was accepted")
 	}
 }

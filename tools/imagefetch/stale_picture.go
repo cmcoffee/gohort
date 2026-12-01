@@ -3,9 +3,9 @@ package imagefetch
 // An edit of a person's picture that came in a while ago stops once to check
 // it is the one meant.
 //
-// "Can you take this picture and replace the lady with Craig" reached WiWee
+// "Can you take this picture and replace the lady with Dale" reached Pebble
 // without its picture (the picture was judged on its own and held back), and
-// the edit changed the newest picture WiWee had: a different photo, sent long
+// the edit changed the newest picture Pebble had: a different photo, sent long
 // before, with no lady in it. Nothing in the call was wrong by itself. What
 // stood out was that "this picture" was a person's picture from well before
 // the message, so the first edit of one now comes back with when it came in,

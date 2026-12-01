@@ -17,14 +17,14 @@ func TestASupersededChannelRunSaysNothing(t *testing.T) {
 	T := &OrchestrateApp{AppCore: AppCore{DB: &DBase{Store: kvlite.MemStore()}}}
 	// A run stopped with nothing newer behind it: by the time the channel
 	// looks, the run has ended, and the conversation has no active run.
-	_, stopped := T.runsRegistry().CreateCancellable(context.Background(), "u", "wiwee", "chan:room")
+	_, stopped := T.runsRegistry().CreateCancellable(context.Background(), "u", "pebble", "chan:room")
 	stopped.Complete(RunStatusCanceled)
 	if T.supersededInConversation("u", "chan:room", context.Canceled) {
 		t.Error("with no newer run, a cancel is not a supersede")
 	}
 	// The next message's run replaces the one answering the message before.
-	_, first := T.runsRegistry().CreateCancellable(context.Background(), "u", "wiwee", "chan:room")
-	_, next := T.runsRegistry().CreateCancellable(context.Background(), "u", "wiwee", "chan:room")
+	_, first := T.runsRegistry().CreateCancellable(context.Background(), "u", "pebble", "chan:room")
+	_, next := T.runsRegistry().CreateCancellable(context.Background(), "u", "pebble", "chan:room")
 	defer next.Complete(RunStatusCompleted)
 	first.Complete(RunStatusCanceled)
 	if !T.supersededInConversation("u", "chan:room", fmt.Errorf("run: %w", context.Canceled)) {

@@ -12,7 +12,7 @@
 // image render that is already slow, on the same box as a resident LLM.
 //
 // It detects, it does not recognize. This says "a face is here", never "this is
-// Rory". Identity stays where it already lives (image_subject.go, keyed on a
+// Milo". Identity stays where it already lives (image_subject.go, keyed on a
 // transport handle) and nothing in this file is allowed to become an opinion
 // about who someone is — it only decides where the second render is spent.
 package core

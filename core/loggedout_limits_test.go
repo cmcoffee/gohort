@@ -19,7 +19,7 @@ import (
 // nothing; a monitor that has used its fires runs no more.
 func TestWebhookPostsCoalesceAndStopAtTheirLimit(t *testing.T) {
 	db := memDB(t)
-	SaveEventMonitor(db, EventMonitor{Owner: "craig", Name: "ci", Kind: EventKindWebhook, MaxFires: 5})
+	SaveEventMonitor(db, EventMonitor{Owner: "dale", Name: "ci", Kind: EventKindWebhook, MaxFires: 5})
 	release := make(chan struct{})
 	var mu sync.Mutex
 	var got []string
@@ -35,7 +35,7 @@ func TestWebhookPostsCoalesceAndStopAtTheirLimit(t *testing.T) {
 	})
 	defer RegisterEventWaker(nil)
 
-	m, _ := GetEventMonitor(db, "craig", "ci")
+	m, _ := GetEventMonitor(db, "dale", "ci")
 	done := make(chan struct{})
 	go func() { FireEventMonitor(context.Background(), db, m, "one"); close(done) }()
 	time.Sleep(50 * time.Millisecond)
@@ -49,7 +49,7 @@ func TestWebhookPostsCoalesceAndStopAtTheirLimit(t *testing.T) {
 		t.Fatalf("posts during a fire: %q", got)
 	}
 
-	cur, _ := GetEventMonitor(db, "craig", "ci")
+	cur, _ := GetEventMonitor(db, "dale", "ci")
 	cur.MaxFires, cur.FireCount = 2, 2
 	SaveEventMonitor(db, cur)
 	FireEventMonitor(context.Background(), db, cur, "four")

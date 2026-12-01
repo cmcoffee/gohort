@@ -64,10 +64,10 @@ const (
 //
 // ClaimSelf means "about the person speaking", and for a while nothing checked
 // that they WERE the subject. In a group that is the whole attack: someone else
-// says "Craig likes being late", it classifies as a self-claim because of the
-// word "likes", and it lands in Craig's own memory as authoritative and
+// says "Dale likes being late", it classifies as a self-claim because of the
+// word "likes", and it lands in Dale's own memory as authoritative and
 // unmarked — a character judgment by a third party, read forever as something
-// Craig said about himself.
+// Dale said about himself.
 //
 // So the speaker has to be the principal. A note in someone's memory asserted
 // by somebody else is not settled by their having asserted it, whatever it is
@@ -276,7 +276,7 @@ type MemoryProvenance struct {
 	Speaker       string `json:"spk,omitempty"`
 	SpeakerHandle string `json:"spk_h,omitempty"`
 	// SpeakerIsOwner is derived from the HANDLE at write time, never from the
-	// name. Renaming yourself "Craig" must not make your claims the owner's.
+	// name. Renaming yourself "Dale" must not make your claims the owner's.
 	SpeakerIsOwner bool `json:"spk_own,omitempty"`
 
 	// Disputes is the ID of a better-grounded fact this one contradicts and was

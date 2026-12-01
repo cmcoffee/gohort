@@ -245,7 +245,7 @@ func reservedExceptionName(in []GuardrailException) string {
 // every typed name is its own.
 //
 // Refused at the door rather than settled quietly, because a rule links an
-// exception by NAME. Two exceptions answering to "craig" mean the link reaches
+// exception by NAME. Two exceptions answering to "dale" mean the link reaches
 // one of them and the other sits in the editor looking equally in force — which
 // is how a carve-out that was never consulted gets mistaken for one that was,
 // and then rewritten into something more permissive to make it "work".

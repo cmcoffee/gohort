@@ -751,8 +751,8 @@ func TestMachineTool_AnIDThatIsANameStillFindsTheMachine(t *testing.T) {
 	if _, err := turn.machineCreateOrUpdate(map[string]any{"name": "HumorRouter", "phases": toolPhases()}, false); err != nil {
 		t.Fatal(err)
 	}
-	out, err := turn.machineCreateOrUpdate(map[string]any{"id": "HumorRouter", "name": "WiweeRouter"}, true)
-	if err != nil || !strings.Contains(out, `Updated machine "WiweeRouter"`) {
+	out, err := turn.machineCreateOrUpdate(map[string]any{"id": "HumorRouter", "name": "PebbleRouter"}, true)
+	if err != nil || !strings.Contains(out, `Updated machine "PebbleRouter"`) {
 		t.Fatalf("the rename should find the machine by its name: %v %s", err, out)
 	}
 	if n := len(ListMachineDefs(turn.udb, "u")); n != 1 {

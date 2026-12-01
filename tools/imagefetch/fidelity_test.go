@@ -26,7 +26,7 @@ func fidelitySession(t *testing.T) *ToolSession {
 
 func TestFidelityCheckAsksTheAnswerableQuestion(t *testing.T) {
 	sess := fidelitySession(t)
-	if RecordRecentImage(sess, []byte("SOURCE-PHOTO"), "received from craig", ImageFromUser) == "" {
+	if RecordRecentImage(sess, []byte("SOURCE-PHOTO"), "received from dale", ImageFromUser) == "" {
 		t.Fatal("record failed")
 	}
 	if len(queueSourceForComparison(sess, []string{"image#1"})) != 1 {
@@ -58,7 +58,7 @@ func TestFidelityCheckAsksTheAnswerableQuestion(t *testing.T) {
 // The source is put in front of the model, not just described.
 func TestFidelityCheckAttachesTheSource(t *testing.T) {
 	sess := fidelitySession(t)
-	if RecordRecentImage(sess, []byte("SOURCE-PHOTO"), "received from craig", ImageFromUser) == "" {
+	if RecordRecentImage(sess, []byte("SOURCE-PHOTO"), "received from dale", ImageFromUser) == "" {
 		t.Fatal("record failed")
 	}
 	before := len(sess.PendingViewImages)
@@ -72,7 +72,7 @@ func TestFidelityCheckAttachesTheSource(t *testing.T) {
 // whether it survived.
 func TestAOnePhotoEditShowsItsSource(t *testing.T) {
 	sess := fidelitySession(t)
-	if RecordRecentImage(sess, []byte("A"), "received from craig", ImageFromUser) == "" {
+	if RecordRecentImage(sess, []byte("A"), "received from dale", ImageFromUser) == "" {
 		t.Fatal("record failed")
 	}
 	before := len(sess.PendingViewImages)
@@ -90,8 +90,8 @@ func TestAOnePhotoEditShowsItsSource(t *testing.T) {
 // ones arrived as somebody else's paragraph.
 func TestABlendIsOneContactSheet(t *testing.T) {
 	sess := fidelitySession(t)
-	RecordRecentImage(sess, pngOf(t, 64, 64, red), "received from craig", ImageFromUser)
-	RecordRecentImage(sess, pngOf(t, 64, 64, green), "received from craig", ImageFromUser)
+	RecordRecentImage(sess, pngOf(t, 64, 64, red), "received from dale", ImageFromUser)
+	RecordRecentImage(sess, pngOf(t, 64, 64, green), "received from dale", ImageFromUser)
 	refs := []string{"image#2", "image#1"}
 
 	if got := queueSourceForComparison(sess, refs); got != nil {
@@ -127,8 +127,8 @@ func TestABlendIsOneContactSheet(t *testing.T) {
 // producer queued in between is never replaced.
 func TestTheSheetNeverReplacesSomethingElse(t *testing.T) {
 	sess := fidelitySession(t)
-	RecordRecentImage(sess, pngOf(t, 64, 64, red), "received from craig", ImageFromUser)
-	RecordRecentImage(sess, pngOf(t, 64, 64, green), "received from craig", ImageFromUser)
+	RecordRecentImage(sess, pngOf(t, 64, 64, red), "received from dale", ImageFromUser)
+	RecordRecentImage(sess, pngOf(t, 64, 64, green), "received from dale", ImageFromUser)
 	sources := checkSources(sess, []string{"image#1", "image#2"})
 	before := len(sess.PendingViewImages)
 	sess.AppendViewImageAs([]byte("someone else's"), "a screenshot")
@@ -193,7 +193,7 @@ func TestFidelityCheckIsSilentWithoutAResolvableSource(t *testing.T) {
 func TestADetachedRenderStillComparesItsSources(t *testing.T) {
 	sess := fidelitySession(t)
 	sess.Detached = true
-	if RecordRecentImage(sess, []byte("SOURCE-PHOTO"), "received from craig", ImageFromUser) == "" {
+	if RecordRecentImage(sess, []byte("SOURCE-PHOTO"), "received from dale", ImageFromUser) == "" {
 		t.Fatal("record failed")
 	}
 	if len(queueSourceForComparison(sess, []string{"image#1"})) != 1 {
@@ -205,7 +205,7 @@ func TestADetachedRenderStillComparesItsSources(t *testing.T) {
 func TestNoModelNoComparison(t *testing.T) {
 	sess := fidelitySession(t)
 	sess.LLM = nil
-	RecordRecentImage(sess, []byte("SOURCE-PHOTO"), "received from craig", ImageFromUser)
+	RecordRecentImage(sess, []byte("SOURCE-PHOTO"), "received from dale", ImageFromUser)
 	if len(queueSourceForComparison(sess, []string{"image#1"})) != 0 {
 		t.Error("queued a comparison for a session with no model")
 	}
@@ -236,7 +236,7 @@ func TestEditPromptForbidsInliningTheSources(t *testing.T) {
 // — a guard that only exists in a helper protects nothing.
 func TestEditPlanCarriesTheGuardIntoThePrompt(t *testing.T) {
 	sess := fidelitySession(t)
-	if RecordRecentImage(sess, []byte("SOURCE-PHOTO"), "received from craig", ImageFromUser) == "" {
+	if RecordRecentImage(sess, []byte("SOURCE-PHOTO"), "received from dale", ImageFromUser) == "" {
 		t.Fatal("record failed")
 	}
 	got, _, err := buildEditPrompt(sess, "put a hat on the person in the first image", []string{"image#1"})
@@ -304,7 +304,7 @@ func TestRenderResultDoesNotPromiseAPositionalRefIsDurable(t *testing.T) {
 // pinning it stops a future change from quietly making refs look stable.
 func TestSavingAnImageRenumbersEveryEarlierRef(t *testing.T) {
 	sess := fidelitySession(t)
-	if RecordRecentImage(sess, []byte("ORIGINAL"), "received from craig", ImageFromUser) == "" {
+	if RecordRecentImage(sess, []byte("ORIGINAL"), "received from dale", ImageFromUser) == "" {
 		t.Fatal("record failed")
 	}
 	first, ok := ResolveRecentImage(sess, "image#1")

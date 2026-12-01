@@ -1595,7 +1595,7 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
 //
 // Email is the one that surprises people. There is no separate address on an
 // account: NotifyUser sends only when the USERNAME is itself a valid email, so
-// somebody signed in as "craig" can never receive one however the deployment's
+// somebody signed in as "dale" can never receive one however the deployment's
 // mail is configured. That is the existing contract everywhere in the app and
 // it is invisible from here, which is exactly the kind of thing a settings page
 // exists to say out loud.

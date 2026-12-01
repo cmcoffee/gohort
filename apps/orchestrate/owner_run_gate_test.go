@@ -17,21 +17,21 @@ func ownerRunFor(agent AgentRecord, user string) bool {
 // Builder was telling the truth when it said it could not author.
 func TestVirginSeedIsOwnerRun(t *testing.T) {
 	builder := AgentRecord{ID: "seed-builder", Owner: seedOwner}
-	if !ownerRunFor(builder, "craig@example.com") {
+	if !ownerRunFor(builder, "dale@example.com") {
 		t.Fatal("a virgin Builder seed must count as an owner run — this is the regression that cost the authoring catalog")
 	}
 	if !agentCanAuthor(builder) {
 		t.Fatal("Builder must be able to author")
 	}
 	// Both conditions together are what actually gates the grant.
-	if !(agentCanAuthor(builder) && ownerRunFor(builder, "craig@example.com")) {
+	if !(agentCanAuthor(builder) && ownerRunFor(builder, "dale@example.com")) {
 		t.Error("Builder still fails the combined authoring gate")
 	}
 }
 
 func TestOwnerRunAcceptsTheRealOwner(t *testing.T) {
-	a := AgentRecord{ID: "x", Author: true, Owner: "craig@example.com"}
-	if !ownerRunFor(a, "craig@example.com") {
+	a := AgentRecord{ID: "x", Author: true, Owner: "dale@example.com"}
+	if !ownerRunFor(a, "dale@example.com") {
 		t.Error("an agent's own owner must pass")
 	}
 }

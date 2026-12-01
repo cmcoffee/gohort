@@ -1,9 +1,9 @@
 // Carrying an unkept promise into the next turn.
 //
 // The in-turn guards stop a promise shipping unbacked; this is for the one that
-// gets through. Observed in a group chat: WiWee said "On it — let me grab some
+// gets through. Observed in a group chat: Pebble said "On it — let me grab some
 // reference photos and composite them in", called no tool, and ended the turn.
-// Craig asked "Wiwee, are you really ?" — three words with no antecedent — and
+// Dale asked "Pebble, are you really ?" — three words with no antecedent — and
 // the model, having no memory of promising anything, bound the question to the
 // wrong thread and answered something nobody had asked. Told plainly what it
 // had done, it apologized and made the identical promise again.
@@ -138,7 +138,7 @@ func TestNotesComposeInActingOrder(t *testing.T) {
 	db := commitDB(t)
 	recordTurnCommitment(db, "s1", promiseSaid, false)
 
-	got := turnNotes(sess, db, "s1", "Wiwee, are you really going to fix that picture?")
+	got := turnNotes(sess, db, "s1", "Pebble, are you really going to fix that picture?")
 	// Anchored on the manifest's closing instruction rather than its heading:
 	// the heading now varies with provenance (pictures you were GIVEN vs ones
 	// YOU MADE), and this test is about ORDER, not about how the manifest
@@ -166,7 +166,7 @@ func TestATurnIsToldWhatIsStillRunning(t *testing.T) {
 	}
 	RegisterBackgroundJob("conv-bg", TaskRun{ID: "job1", Label: "agents run: Lyric & Music Generator"}, func() {})
 	defer CompleteBackgroundJob("conv-bg", "job1")
-	got := turnNotes(sess, commitDB(t), "", "generate it Wiwee")
+	got := turnNotes(sess, commitDB(t), "", "generate it Pebble")
 	for _, want := range []string{"STILL RUNNING IN THIS CONVERSATION", "Lyric & Music Generator (job1, started just now)", "Do not start it again"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the note lacks %q:\n%s", want, got)

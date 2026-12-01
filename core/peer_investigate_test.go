@@ -15,7 +15,7 @@ import (
 // its own. Unlike the other capabilities, which are anonymous compute, exec
 // runs as a user against a specific machine, so the key has to name both.
 func TestAllowsApplianceNeedsAllThreeParts(t *testing.T) {
-	full := PeerKey{Caps: []string{PeerCapExec}, Owner: "craig", Appliances: []string{"app-1"}}
+	full := PeerKey{Caps: []string{PeerCapExec}, Owner: "dale", Appliances: []string{"app-1"}}
 	allows := func(k PeerKey, id string) bool { return k.AllowsApplianceFor(PeerCapExec, id) }
 	if !allows(full, "app-1") {
 		t.Fatal("a fully specified key was refused")
@@ -45,7 +45,7 @@ func TestAllowsApplianceNeedsAllThreeParts(t *testing.T) {
 		t.Error("a revoked key still reached an appliance")
 	}
 	// Anonymous compute never resolves against a machine.
-	if (PeerKey{Caps: []string{PeerCapEmbeddings}, Owner: "craig", Appliances: []string{"app-1"}}).AllowsApplianceFor(PeerCapEmbeddings, "app-1") {
+	if (PeerKey{Caps: []string{PeerCapEmbeddings}, Owner: "dale", Appliances: []string{"app-1"}}).AllowsApplianceFor(PeerCapEmbeddings, "app-1") {
 		t.Error("an embeddings grant reached an appliance")
 	}
 }
@@ -76,7 +76,7 @@ func TestAPeerKeyReachesNoInvestigatorAndNoKnowledge(t *testing.T) {
 
 	// An old key's retired names grant nothing, and an edit drops them
 	// rather than refusing the save.
-	old := PeerKey{Caps: []string{"investigate", "knowledge"}, Owner: "craig", Appliances: []string{"app-1"}}
+	old := PeerKey{Caps: []string{"investigate", "knowledge"}, Owner: "dale", Appliances: []string{"app-1"}}
 	if old.AllowsApplianceFor("investigate", "app-1") || old.AllowsApplianceFor("knowledge", "app-1") {
 		t.Error("a retired capability reaches a system")
 	}
@@ -97,7 +97,7 @@ func TestAPeerKeyReachesNoInvestigatorAndNoKnowledge(t *testing.T) {
 	if got := peerInvestigablesFor(old); len(got) != 0 {
 		t.Errorf("a key with only retired names is shown systems: %v", got)
 	}
-	execKey := PeerKey{Caps: []string{PeerCapExec}, Owner: "craig", Appliances: []string{"app-1"}}
+	execKey := PeerKey{Caps: []string{PeerCapExec}, Owner: "dale", Appliances: []string{"app-1"}}
 	if got := peerInvestigablesFor(execKey); len(got) != 1 || got[0].ID != "app-1" {
 		t.Errorf("an exec key is shown %v, want app-1", got)
 	}
@@ -113,7 +113,7 @@ func TestPeerExecRefusesAnUngrantedAppliance(t *testing.T) {
 		return "", nil
 	}
 	t.Cleanup(func() { PeerExecFunc = prev })
-	k := PeerKey{Caps: []string{PeerCapExec}, Owner: "craig", Appliances: []string{"allowed-1"}}
+	k := PeerKey{Caps: []string{PeerCapExec}, Owner: "dale", Appliances: []string{"allowed-1"}}
 	if k.AllowsApplianceFor(PeerCapExec, "other-2") || ran {
 		t.Error("an ungranted appliance was allowed")
 	}
@@ -147,11 +147,11 @@ func TestSetPeerKeyScopeRequiresAnOwner(t *testing.T) {
 	if _, err := SetPeerKeyScope(pk.ID, "", []string{"app-1"}); err == nil {
 		t.Error("appliances were accepted with no owner")
 	}
-	got, err := SetPeerKeyScope(pk.ID, "craig", []string{"app-1", " app-1 ", "", "app-2"})
+	got, err := SetPeerKeyScope(pk.ID, "dale", []string{"app-1", " app-1 ", "", "app-2"})
 	if err != nil {
 		t.Fatalf("scope: %v", err)
 	}
-	if got.Owner != "craig" || len(got.Appliances) != 2 {
+	if got.Owner != "dale" || len(got.Appliances) != 2 {
 		t.Errorf("scope = owner %q over %v", got.Owner, got.Appliances)
 	}
 	// Clearing the list revokes reach without touching the capability.
@@ -177,11 +177,11 @@ func TestSetPeerKeyScopeRefusesWhatTheOwnerCannotReach(t *testing.T) {
 		t.Skip("no RootDB in this test binary")
 	}
 	prev := PeerInvestigableFunc
-	// Only "reachable" resolves for craig.
+	// Only "reachable" resolves for dale.
 	PeerInvestigableFunc = func(user string, ids []string) []PeerInvestigable {
 		var out []PeerInvestigable
 		for _, id := range ids {
-			if user == "craig" && id == "reachable" {
+			if user == "dale" && id == "reachable" {
 				out = append(out, PeerInvestigable{ID: id, Name: id})
 			}
 		}
@@ -195,17 +195,17 @@ func TestSetPeerKeyScopeRefusesWhatTheOwnerCannotReach(t *testing.T) {
 	}
 	t.Cleanup(func() { DeletePeerKey(pk.ID) })
 
-	if _, err := SetPeerKeyScope(pk.ID, "craig", []string{"reachable"}); err != nil {
+	if _, err := SetPeerKeyScope(pk.ID, "dale", []string{"reachable"}); err != nil {
 		t.Fatalf("a reachable appliance was refused: %v", err)
 	}
-	_, err = SetPeerKeyScope(pk.ID, "craig", []string{"reachable", "someone-elses"})
+	_, err = SetPeerKeyScope(pk.ID, "dale", []string{"reachable", "someone-elses"})
 	if err == nil {
 		t.Fatal("an appliance the owner cannot reach was accepted")
 	}
 	if !strings.Contains(err.Error(), "someone-elses") {
 		t.Errorf("error should name the unreachable appliance: %v", err)
 	}
-	if !strings.Contains(err.Error(), "craig") {
+	if !strings.Contains(err.Error(), "dale") {
 		t.Errorf("error should name the owner it would run as: %v", err)
 	}
 	// The refusal must not have partially applied.

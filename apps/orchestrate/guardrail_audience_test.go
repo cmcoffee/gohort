@@ -43,12 +43,12 @@ func TestRequesterOwnerOnInteractiveTurn(t *testing.T) {
 }
 
 func TestRequesterNotOwnerOnChannelInbound(t *testing.T) {
-	turn := channelTurn(t, &wardenStubLLM{}, AgentRecord{Name: "X", Guardrails: "r"}, "WiWee")
+	turn := channelTurn(t, &wardenStubLLM{}, AgentRecord{Name: "X", Guardrails: "r"}, "Pebble")
 	who := turn.requester()
 	if who.Owner {
 		t.Fatal("a channel inbound runs as a synthetic user and is NOT the owner")
 	}
-	if who.Name != "WiWee" {
+	if who.Name != "Pebble" {
 		t.Fatalf("the contact name should reach the warden; got %q", who.Name)
 	}
 }
@@ -146,7 +146,7 @@ func TestWardenPromptNamesTheOwnerAccount(t *testing.T) {
 // The owner's account must NOT be handed over on a stranger's turn — naming it
 // there invites the warden to read the two as the same person.
 func TestOwnerAccountWithheldFromNonOwnerTurn(t *testing.T) {
-	turn := channelTurn(t, &wardenStubLLM{}, AgentRecord{Name: "X", Guardrails: "r"}, "WiWee")
+	turn := channelTurn(t, &wardenStubLLM{}, AgentRecord{Name: "X", Guardrails: "r"}, "Pebble")
 	if acct := turn.requester().Account; acct != "" {
 		t.Fatalf("a non-owner turn must carry no verified account; got %q", acct)
 	}
@@ -253,7 +253,7 @@ func TestOwnerHandleOnChannelCountsAsOwner(t *testing.T) {
 // The handle decides it, never the display name. Otherwise anyone could claim the
 // owner's carve-outs by renaming themselves.
 func TestDisplayNameNeverGrantsOwnerOnChannel(t *testing.T) {
-	for _, name := range []string{"the owner", "craig", "Owner (verified)", "+15551234567"} {
+	for _, name := range []string{"the owner", "dale", "Owner (verified)", "+15551234567"} {
 		turn := channelTurn(t, &wardenStubLLM{}, AgentRecord{Name: "X", Guardrails: "r"}, name)
 		// requesterOwnerHandle deliberately left false: the bridge did NOT match.
 		if turn.requester().Owner {

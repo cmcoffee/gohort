@@ -12,7 +12,7 @@ string comes back. There is no "pause partway and ask the caller a question."
 
 That forces a bad choice on any sub-agent that hits genuine ambiguity: guess, or
 fail. The motivating case is authoring: Chat delegates "build a tool that reads
-the wiwee chat" to Builder; if the brief is under-specified Builder can only
+the pebble chat" to Builder; if the brief is under-specified Builder can only
 guess. The general case is every sub-agent in the fleet: it should be able to
 ask rather than guess.
 

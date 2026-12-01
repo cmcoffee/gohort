@@ -34,7 +34,7 @@ func TestVideoClipName(t *testing.T) {
 		"2.3 Latin-1":    tag(3, append([]byte{0}, "Caf\xe9 Drain\x00"...)),
 		"2.4 terminated": tag(4, append([]byte{3}, "Café Drain\x00"...)),
 	} {
-		if got := videoClipName("WiWee", "8701d742654bc7fe", data, 0); got != "Café Drain" {
+		if got := videoClipName("Pebble", "8701d742654bc7fe", data, 0); got != "Café Drain" {
 			t.Errorf("%s: %q", name, got)
 		}
 	}
@@ -45,10 +45,10 @@ func TestVideoClipName(t *testing.T) {
 		n         int
 		want      string
 	}{
-		{"WiWee", "8701d742654bc7fe", 0, "WiWee-8701d742"},
+		{"Pebble", "8701d742654bc7fe", 0, "Pebble-8701d742"},
 		{"", "8701d742654bc7fe", 0, "gohort-8701d742"}, // unsigned: no name it would not show
-		{"WiWee", "8701d742654bc7fe", 1, "WiWee-8701d742-2"},
-		{"WiWee", "", 0, "WiWee"},
+		{"Pebble", "8701d742654bc7fe", 1, "Pebble-8701d742-2"},
+		{"Pebble", "", 0, "Pebble"},
 	}
 	for _, c := range cases {
 		if got := videoClipName(c.agent, c.id, untitled, c.n); got != c.want {
