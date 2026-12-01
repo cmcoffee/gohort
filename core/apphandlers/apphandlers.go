@@ -59,6 +59,9 @@ type Ask struct {
 	Request string            // what was asked, in the client's words
 	Args    map[string]string // the Params given
 	Caller  string            // the key it came with, as its owner named it
+	// Thread is the client's conversation with the app: one per key, so a
+	// client's asks continue one another, for an app that keeps threads.
+	Thread string
 }
 
 // targetPrefix begins the key target that reaches an app's handler.

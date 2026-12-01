@@ -179,7 +179,7 @@ func (T *MCPServer) callAppHandler(ctx context.Context, h apphandlers.Handler, o
 	}
 	Log("[mcpserver] %s asks app %s (key %q)", owner, h.Name, caller)
 	job := startAskJob(ctx, owner, keyID(token), "app:"+h.Name, "", func(ctx context.Context, status func(string)) (string, []string, error) {
-		text, err := h.Ask(ctx, apphandlers.Ask{User: owner, Request: request, Args: args, Caller: caller}, status)
+		text, err := h.Ask(ctx, apphandlers.Ask{User: owner, Request: request, Args: args, Caller: caller, Thread: "mcp-" + chFirstNonBlank(keyID(token), "session")}, status)
 		return text, nil, err
 	})
 	text, _, err := job.await(ctx, askWait)

@@ -76,6 +76,9 @@ Programs use an API key: on the **Account** page, under API keys, press
 
 - **MCP**: an MCP client such as Claude Desktop, reaching your agents and
   their tools. Endpoint and setup: **Bridges** page, under MCP Server.
+  Under **Apps** the key can also name an app that takes requests, such as
+  Anvil: the client then asks the app at its own address
+  (`/mcp/anvil/` for Anvil) to work on one of your projects.
 - **Model API**: any program that speaks the OpenAI API, reaching your
   agents and channels at `/v1`.
 - **Raw models**: the worker model with no agent in front, through the

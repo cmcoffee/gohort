@@ -845,6 +845,27 @@ func (T *Anvil) handleChatSend(w http.ResponseWriter, r *http.Request, udb Datab
 		return
 	}
 
+	agent, ctx := T.turnFor(agent, udb, user, isAdmin, p, base, peek.SessionID, peek.PlanMode)
+	pub := &agenthost.Publisher{}
+	cards := &fileCards{}
+	// A turn's writes to one file share a card (edit_cards.go).
+	ctx.emit = func(kind string, e EditEntry) {
+		pub.Publish(cards.add(kind, p, e))
+	}
+	ctx.emitBlock = pub.Publish
+	// After the agent's edits the check has to pass before the turn ends.
+	pub.FinishCheck = ctx.finishCheck
+	// What names this project, so the turn's web searches are checked for it.
+	r = r.WithContext(outbound.WithPrivateTerms(r.Context(), searchPrivateTerms(p)...))
+	orch.PublicHandleSendWithAppToolsPublishing(w, r, agent, ctx.codeTools(), pub)
+}
+
+// turnFor sets up a turn on project p for user: Anvil's agent as this
+// project's (its id, notes, tools, knowledge, reasoning and prompt), and the
+// context its project tools close over. The page's chat and a request from
+// an MCP client (mcp_handler.go) both run their turns through it, so the two
+// cannot drift; each wires its own way of showing edits (emit, emitBlock).
+func (T *Anvil) turnFor(agent agenthost.Agent, udb Database, user string, isAdmin bool, p Project, base, sessionID string, planMode bool) (agenthost.Agent, *toolCtx) {
 	// Conversations, and the memory that accumulates alongside them, belong to
 	// the project rather than to the app.
 	agent.ID = scopedAgentID(p)
@@ -891,34 +912,23 @@ func (T *Anvil) handleChatSend(w http.ResponseWriter, r *http.Request, udb Datab
 	agent.OrchestratorPrompt += T.projectContext(p, base) + depSummary(deps)
 	// Plan mode is told only where it changes something: a person who may
 	// not change the project has no edits to hold back.
-	planning := peek.PlanMode && writeAllowed(p, user, isAdmin)
+	planning := planMode && writeAllowed(p, user, isAdmin)
 	if planning {
 		agent.OrchestratorPrompt += planModePrompt
 	}
 
-	pub := &agenthost.Publisher{}
-	cards := &fileCards{}
 	ctx := &toolCtx{
 		udb:       udb,
 		user:      user,
 		isAdmin:   isAdmin,
 		project:   p,
 		base:      base,
-		sessionID: peek.SessionID,
+		sessionID: sessionID,
 		readOnly:  !writeAllowed(p, user, isAdmin),
 		planning:  planning,
 		deps:      deps,
-		// A turn's writes to one file share a card (edit_cards.go).
-		emit: func(kind string, e EditEntry) {
-			pub.Publish(cards.add(kind, p, e))
-		},
-		emitBlock: pub.Publish,
 	}
-	// After the agent's edits the check has to pass before the turn ends.
-	pub.FinishCheck = ctx.finishCheck
-	// What names this project, so the turn's web searches are checked for it.
-	r = r.WithContext(outbound.WithPrivateTerms(r.Context(), searchPrivateTerms(p)...))
-	orch.PublicHandleSendWithAppToolsPublishing(w, r, agent, ctx.codeTools(), pub)
+	return agent, ctx
 }
 
 // writeAllowed answers whether this caller may CHANGE the project, which is a

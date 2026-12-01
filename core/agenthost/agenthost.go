@@ -380,6 +380,17 @@ type Run struct {
 	// uses that prompt verbatim — gaining scoped sessions + recording-to-scope
 	// without changing the prompt content. Empty ⇒ the assembled prompt.
 	SystemPromptOverride string
+	// Agent is the agent as an app holds it for this turn (LookupAppAgent,
+	// then set for the turn: its prompt, tools, notes and knowledge), run in
+	// place of the one AgentKey names. An app's handler (core/apphandlers)
+	// runs its agent this way, set up as its page's chat sets it up; Anvil's,
+	// for one, is a per-project agent no store holds. Nil loads AgentKey.
+	Agent *Agent
+	// FinishCheck is the app's condition on the turn ending, as an app's
+	// publisher carries it on its page (Publisher.FinishCheck): a non-empty
+	// answer sends the agent back to work with it. Checked after the run's
+	// own. Nil is none.
+	FinishCheck func(reply string) string
 	// CallerContext is a system message an EXTERNAL caller sent with its
 	// request (/v1). Appended to the agent's own prompt as the caller's
 	// context, never in place of it: an override drops the persona, the rules

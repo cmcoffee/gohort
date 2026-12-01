@@ -155,6 +155,8 @@ func (T *Anvil) Routes() {
 	// Projects written before their records were encrypted are written
 	// again, encrypted, once (project_sealed.go). Before any route serves.
 	T.encryptStoredProjects()
+	// The app a request from an MCP client runs on (mcp_handler.go).
+	hostAnvil = T
 	T.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path != "/" {
 			http.NotFound(w, r)

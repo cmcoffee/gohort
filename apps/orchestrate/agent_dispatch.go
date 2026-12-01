@@ -1803,7 +1803,13 @@ func (cr *continuingRun) admit() bool {
 	// Schedules, monitors and pipeline stages name their agent, often by
 	// name. Two agents answering to it is refused with their ids rather than
 	// run on whichever sorted first.
-	cr.target, cr.ok, cr.err = resolveAgentRef(cr.ownerDB, cr.agentOwner, cr.agentKey)
+	if run.Agent != nil {
+		// An app's agent as the app set it up for this turn (Run.Agent).
+		cr.target, cr.ok, cr.err = appRecord(*run.Agent), true, nil
+		cr.agentKey = cr.target.ID
+	} else {
+		cr.target, cr.ok, cr.err = resolveAgentRef(cr.ownerDB, cr.agentOwner, cr.agentKey)
+	}
 	if cr.err != nil {
 		return cr.exit(AgentSyncResult{}, cr.err)
 	}
@@ -2563,7 +2569,7 @@ func (cr *continuingRun) wireJudges() {
 		return phantomDeliveryRefs(cr.subSess, reply, produced.producedKind())
 	}
 	cr.buildCheck = newDispatchBuildCheck(cr.target, cr.subSess)
-	cr.loopCfg.FinishCheck = cr.buildCheck.finishCheck()
+	cr.loopCfg.FinishCheck = withAppFinishCheck(cr.buildCheck.finishCheck(), cr.run.FinishCheck)
 	cr.loopCfg.FinishUnmet = cr.buildCheck.finishUnmet()
 	// Nothing on this path shows or keeps a non-final round's prose: only the
 	// final reply is persisted (one assistant ChatMessage, below), OnStep forwards
@@ -3550,4 +3556,20 @@ func failureMemoryKey(agentID, sessionID string) string {
 		return "agent:" + agentID + ":" + s
 	}
 	return "agent:" + agentID
+}
+
+// withAppFinishCheck is check, then the app's own condition on the turn
+// ending (Run.FinishCheck): either may send the agent back to work.
+func withAppFinishCheck(check func(string) (string, string), app func(string) string) func(string) (string, string) {
+	if app == nil {
+		return check
+	}
+	return func(reply string) (string, string) {
+		if check != nil {
+			if notice, strike := check(reply); strings.TrimSpace(notice) != "" {
+				return notice, strike
+			}
+		}
+		return app(reply), ""
+	}
 }

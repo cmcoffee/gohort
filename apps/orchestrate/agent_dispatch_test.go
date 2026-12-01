@@ -1191,3 +1191,32 @@ func TestASenderWithNoHandleIsStillSomeoneElse(t *testing.T) {
 		}
 	}
 }
+
+// An app's condition on the turn ending runs after the run's own: the run's
+// notice wins, else the app's sends the agent back, else the turn may end.
+func TestAnAppsFinishCheckFollowsTheRunsOwn(t *testing.T) {
+	own := func(reply string) (string, string) {
+		if reply == "own" {
+			return "the run's notice", "strike"
+		}
+		return "", ""
+	}
+	app := func(reply string) string {
+		if reply == "app" || reply == "own" {
+			return "the app's notice"
+		}
+		return ""
+	}
+	check := withAppFinishCheck(own, app)
+	for reply, want := range map[string]string{"own": "the run's notice", "app": "the app's notice", "done": ""} {
+		if got, _ := check(reply); got != want {
+			t.Errorf("%q: %q, want %q", reply, got, want)
+		}
+	}
+	if withAppFinishCheck(nil, nil) != nil {
+		t.Error("no check at all made one")
+	}
+	if got, _ := withAppFinishCheck(nil, app)("app"); got != "the app's notice" {
+		t.Errorf("the app's alone: %q", got)
+	}
+}
