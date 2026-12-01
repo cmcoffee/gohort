@@ -323,7 +323,7 @@ func (T *CustomApps) dataSourceTools(owner, uid string, udb Database, spec AppSp
 					in["shared"] = sharedInput(T.recordBase(spec, owner), spec)
 				}
 				T.applySettings(in, spec, uid)
-				res, err := cachedRunDataSource(owner, T.recordBase(spec, owner), spec, ds, in, uid)
+				res, err := cachedRunDataSource(owner, T.recordBase(spec, owner), udb, spec, ds, in, uid)
 				if err != nil {
 					return "", fmt.Errorf("%s failed: %w", ds.Name, err)
 				}

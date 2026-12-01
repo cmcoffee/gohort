@@ -92,3 +92,22 @@ print(json.dumps({"mine": mine, "week": week, "bad": bad}))
 		t.Errorf("the script saw: %s", out)
 	}
 }
+
+// gohort.query searches the records of the person the run is for, the same
+// records its input was read from. The script runs in the owner's store, and
+// a query over that handed a shared app's caller the owner's records.
+func TestAQuerySearchesTheCallersRecords(t *testing.T) {
+	owner := &DBase{Store: kvlite.MemStore()}
+	caller := &DBase{Store: kvlite.MemStore()}
+	owner.Set(RecordsTable("notes"), "o1", map[string]any{"id": "o1", "text": "the owner's private note"})
+	caller.Set(RecordsTable("notes"), "c1", map[string]any{"id": "c1", "text": "the caller's note"})
+	job := Job{Owner: "owner", DB: owner, Records: caller, Slug: "notes"}
+	recs, _, err := job.queryRecords(`{}`)
+	if err != nil || len(recs) != 1 || recs[0]["id"] != "c1" {
+		t.Fatalf("a caller's query read %v (%v), want only their own record", recs, err)
+	}
+	job.Records = nil
+	if recs, _, _ := job.queryRecords(`{}`); len(recs) != 1 || recs[0]["id"] != "o1" {
+		t.Errorf("an owner's own run (no Records) read %v, want the owner's record", recs)
+	}
+}

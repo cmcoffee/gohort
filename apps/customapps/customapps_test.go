@@ -57,7 +57,7 @@ func TestRunDataSourcePython(t *testing.T) {
 		"q":       "hello",
 	}
 
-	out, err := runDataSource("tester", nil, AppSpec{Slug: "demo-app"}, ds, args, "")
+	out, err := runDataSource("tester", nil, nil, AppSpec{Slug: "demo-app"}, ds, args, "")
 	if err != nil {
 		t.Skipf("sandbox/python unavailable in this environment: %v", err)
 	}

@@ -1529,9 +1529,9 @@ func (T *CustomApps) handleData(w http.ResponseWriter, r *http.Request, owner, u
 	var out string
 	var err error
 	if _, isCheck := checkScratchOf(r); isCheck {
-		out, err = runDataSourceIn(owner, T.scriptBase(r, spec, owner), spec, *ds, args, uid, true)
+		out, err = runDataSourceIn(owner, T.scriptBase(r, spec, owner), udb, spec, *ds, args, uid, true)
 	} else {
-		out, err = cachedRunDataSource(owner, T.recordBase(spec, owner), spec, *ds, args, uid)
+		out, err = cachedRunDataSource(owner, T.recordBase(spec, owner), udb, spec, *ds, args, uid)
 	}
 	if err != nil {
 		Log("[customapps] data source %q/%q failed: %v", spec.Slug, name, err)
@@ -1598,16 +1598,17 @@ func scriptSlug(name string) string {
 }
 
 // runDataSource executes one data-source script and returns its stdout.
-func runDataSource(user string, db Database, spec AppSpec, ds AppDataSource, args map[string]any, caller string) (string, error) {
-	return runDataSourceIn(user, db, spec, ds, args, caller, false)
+func runDataSource(user string, db, udb Database, spec AppSpec, ds AppDataSource, args map[string]any, caller string) (string, error) {
+	return runDataSourceIn(user, db, udb, spec, ds, args, caller, false)
 }
 
 // runDataSourceIn is runDataSource, held to a check's rules when check is set
-// (a page check's request).
-func runDataSourceIn(user string, db Database, spec AppSpec, ds AppDataSource, args map[string]any, caller string, check bool) (string, error) {
+// (a page check's request). db is the owner's store the script runs in, udb
+// the caller's, which its records came from and gohort.query searches.
+func runDataSourceIn(user string, db, udb Database, spec AppSpec, ds AppDataSource, args map[string]any, caller string, check bool) (string, error) {
 	// A data source runs when a page asks for it: someone is looking.
 	j := appscript.Job{Owner: user, DB: db, Slug: spec.Slug, Kind: "data", Name: ds.Name, Language: ds.Language, Script: ds.Script, Caps: ds.Capabilities, Args: args, Caller: caller, Libs: spec.Libraries, Interactive: true, Check: check,
-		Reads: ds.Reads, KeyField: recordKeyField(spec)}
+		Reads: ds.Reads, KeyField: recordKeyField(spec), Records: udb}
 	withAppCredentials(&j, user, spec.Slug)
 	// What waited on the person's own account is said on the page, which
 	// the script's own answer may not (app_credentials.go).
@@ -1735,7 +1736,7 @@ func dsCacheKey(user string, spec AppSpec, ds AppDataSource, args map[string]any
 // cached (so a transient failure retries immediately), though a burst of
 // concurrent identical failing calls still shares one execution. Nor is a run
 // that printed no JSON value, which failed as surely as one that raised.
-func cachedRunDataSource(user string, db Database, spec AppSpec, ds AppDataSource, args map[string]any, caller string) (string, error) {
+func cachedRunDataSource(user string, db, udb Database, spec AppSpec, ds AppDataSource, args map[string]any, caller string) (string, error) {
 	key := dsCacheKey(user, spec, ds, args)
 	now := time.Now()
 
@@ -1754,7 +1755,7 @@ func cachedRunDataSource(user string, db Database, spec AppSpec, ds AppDataSourc
 	dsInFlightCalls[key] = call
 	dsCacheMu.Unlock()
 
-	out, err := runDataSource(user, db, spec, ds, args, caller)
+	out, err := runDataSource(user, db, udb, spec, ds, args, caller)
 
 	dsCacheMu.Lock()
 	call.out, call.err = out, err
@@ -1960,7 +1961,7 @@ func runActionAndPersist(owner string, ownerDB, udb Database, spec AppSpec, act 
 	var needsMu sync.Mutex
 	j := appscript.Job{Owner: owner, DB: ownerDB, Slug: spec.Slug, Kind: "action", Name: act.Name, Language: act.Language, Script: act.Script, Caps: act.Capabilities, Args: args, Caller: by, Libs: spec.Libraries,
 		Interactive: how.Interactive, Long: how.Long, Ctx: how.Ctx, OnProgress: how.OnProgress, OnNotify: how.OnNotify, Check: how.Check,
-		Reads: act.Reads, KeyField: recordKeyField(spec), CallerKey: how.CallerKey,
+		Reads: act.Reads, KeyField: recordKeyField(spec), CallerKey: how.CallerKey, Records: udb,
 		OnConnectNeeded: func(_, name string) {
 			needsMu.Lock()
 			if !slices.Contains(needs, name) {

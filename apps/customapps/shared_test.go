@@ -176,3 +176,30 @@ func TestSharedWritersAreAliasedPerApp(t *testing.T) {
 		t.Fatal("a script's shared input still carries a username")
 	}
 }
+
+// A shared app's action and data source run in the owner's store, but name
+// the caller's as the records their gohort.query searches, the same store
+// their records input came from.
+func TestASharedAppsScriptsQueryTheCallersRecords(t *testing.T) {
+	T := sharingTestApp(t)
+	spec := sharedSpec()
+	spec.SharedCollections = nil
+	spec.DataSources = []AppDataSource{{Name: "mine", Script: "print('{}')"}}
+	ownerDB, bobDB := T.recordBase(spec, "alice"), T.recordBase(spec, "bob")
+	var got []Database
+	prev := runAppScript
+	t.Cleanup(func() { runAppScript = prev })
+	runAppScript = func(j appscript.Job) (string, error) {
+		got = append(got, j.Records)
+		return `{}`, nil
+	}
+	if _, err := runActionAndPersist("alice", ownerDB, bobDB, spec, spec.Actions[0], map[string]any{}, "bob", scriptRun{Interactive: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := runDataSource("alice", ownerDB, bobDB, spec, spec.DataSources[0], map[string]any{}, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 2 || got[0] != bobDB || got[1] != bobDB {
+		t.Errorf("the scripts' query store: %v, want the caller's for both", got)
+	}
+}

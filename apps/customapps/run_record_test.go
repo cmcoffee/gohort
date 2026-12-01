@@ -37,7 +37,7 @@ func TestLiveRunsLeaveARecord(t *testing.T) {
 		return `{"message":"ok"}`, nil
 	}
 
-	if _, err := runDataSource("alice", T.recordBase(spec, "alice"), spec, AppDataSource{Name: "counts"}, map[string]any{}, "alice"); err == nil {
+	if _, err := runDataSource("alice", T.recordBase(spec, "alice"), T.recordBase(spec, "alice"), spec, AppDataSource{Name: "counts"}, map[string]any{}, "alice"); err == nil {
 		t.Fatal("the stand-in data source should fail")
 	}
 	if _, err := runActionAndPersist("alice", T.recordBase(spec, "alice"), T.recordBase(spec, "alice"), spec, AppAction{Name: "bad_reply"}, map[string]any{}, "alice", scriptRun{Interactive: true}); err == nil {
@@ -76,7 +76,7 @@ func TestWhatFailedAroundTheScriptsIsRecorded(t *testing.T) {
 	prev := runAppScript
 	t.Cleanup(func() { runAppScript = prev })
 	runAppScript = func(j appscript.Job) (string, error) { return "Done, no JSON here.", nil }
-	if _, err := runDataSource("alice", T.recordBase(spec, "alice"), spec, AppDataSource{Name: "counts"}, map[string]any{}, "alice"); err != nil {
+	if _, err := runDataSource("alice", T.recordBase(spec, "alice"), T.recordBase(spec, "alice"), spec, AppDataSource{Name: "counts"}, map[string]any{}, "alice"); err != nil {
 		t.Fatal(err)
 	}
 	if runs := appscript.RecentRuns("alice", "tally"); len(runs) != 1 || runs[0].OK || !strings.Contains(runs[0].Error, "JSON") {

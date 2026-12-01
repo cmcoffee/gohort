@@ -101,6 +101,11 @@ type Job struct {
 	// empty).
 	Reads    *recquery.Query
 	KeyField string
+	// Records is the store of the person the run is for, whose records the
+	// script's records input was read from: gohort.query searches it too.
+	// Nil: DB, as an owner's own run has it. DB is the owner's, so a query
+	// over it handed a shared app's caller the owner's records.
+	Records Database
 	// Check marks a run made by an app check (docs/design/app-checks.md):
 	// it reads, and changes nothing outside the run. Every outbound write is
 	// refused (ToolSession.CheckRun), and so are the calls whose effects a
@@ -347,17 +352,7 @@ func (j Job) Run() (string, error) {
 		sess.Notify = notifier(caller, user, slug, j.OnNotify)
 	}
 	if kind == "action" || kind == "data" {
-		keyField := j.KeyField
-		if strings.TrimSpace(keyField) == "" {
-			keyField = "id"
-		}
-		sess.RecordQuery = func(raw string) ([]map[string]any, string, error) {
-			q, err := recquery.Parse(raw)
-			if err != nil {
-				return nil, "", err
-			}
-			return recquery.Run(ReadRecords(db, slug), keyField, q)
-		}
+		sess.RecordQuery = j.queryRecords
 	}
 	sess.ScriptLog = j.OnLog
 	if j.Check {
@@ -730,6 +725,24 @@ func (j Job) credentialsFor(sess *ToolSession, owner, caller, slug string) {
 			j.OnConnectNeeded(lender, name)
 		}
 	}
+}
+
+// queryRecords answers the script's gohort.query: over the records of the
+// person the run is for (Records), the owner's (DB) when it names no one.
+func (j Job) queryRecords(raw string) ([]map[string]any, string, error) {
+	q, err := recquery.Parse(raw)
+	if err != nil {
+		return nil, "", err
+	}
+	from := j.Records
+	if from == nil {
+		from = j.DB
+	}
+	keyField := j.KeyField
+	if strings.TrimSpace(keyField) == "" {
+		keyField = "id"
+	}
+	return recquery.Run(ReadRecords(from, j.Slug), keyField, q)
 }
 
 // readsApplied is args with its "records" (the JSON list a script reads)
