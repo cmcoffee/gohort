@@ -1057,6 +1057,7 @@ func (T *CustomApps) deleteApp(owner, slug string) {
 	// index entry. Only this owner's entry: slugs are per-owner, so another
 	// user's same-named shared app must stay shared.
 	T.unshareOwned(owner, slug)
+	endPreviewsOf(owner, slug, "")
 	DeleteAppSpec(owner, slug)     // shared per-owner spec store (and its triggers)
 	appdb.Drop(recTable(slug))     // this app's records
 	appdb.Unset(activeTable, slug) // workbench open-document marker

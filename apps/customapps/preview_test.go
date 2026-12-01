@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/appadmin"
 	"github.com/cmcoffee/gohort/core/appdraft"
 	"github.com/cmcoffee/gohort/tools/appscript"
 )
@@ -249,5 +250,126 @@ func TestACheckPreviewLeavesThePersonsPreviewAlone(t *testing.T) {
 	EndAppPreview("alice", "wx")
 	if !serves(c) || HasAppPreview("alice", "wx") {
 		t.Error("ending the person's preview reached the load's, or the load's counts as theirs")
+	}
+}
+
+// previewRunning reports whether editor's preview of owner's slug is still
+// held by the server.
+func previewRunning(owner, slug, editor string) bool {
+	previewsMu.Lock()
+	defer previewsMu.Unlock()
+	for _, p := range previews {
+		if p.Editor == editor && p.Spec.Owner == owner && p.Spec.Slug == slug {
+			return true
+		}
+	}
+	return false
+}
+
+// A maintainer's preview is checked against the app as it is now: taken off
+// it, switched off or deleted, the cookie gets them nothing the app itself
+// would not, and the preview ends.
+func TestAMaintainersPreviewEndsWithTheirAccess(t *testing.T) {
+	T, installed, _ := previewTestApp(t)
+	start := func() *http.Cookie {
+		t.Helper()
+		appAs(t, T, installed, "bob", httptest.NewRequest(http.MethodGet, "/apps/wx/", nil))
+		if err := T.setMaintainer("alice", "wx", "bob", true); err != nil {
+			t.Fatal(err)
+		}
+		spec, _ := loadSpec("alice", "wx")
+		link, err := StartAppPreview("bob", spec, true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		c := previewCookieFrom(t, T, "bob", link)
+		if w := as(t, T, "bob", withCookie(httptest.NewRequest(http.MethodGet, "/apps/wx/records", nil), c)); w.Code != http.StatusOK {
+			t.Fatalf("setup: bob's preview: %d %s", w.Code, w.Body.String())
+		}
+		return c
+	}
+	refused := func(why string, c *http.Cookie) {
+		t.Helper()
+		if !liveUse(withCookie(httptest.NewRequest(http.MethodGet, "/apps/wx/records", nil), c), "bob", "wx") {
+			t.Errorf("%s: bob's cookie still puts him in the preview", why)
+		}
+		if why == "maintainer removed" {
+			// Still a user of the app: the installed app is his to open.
+		} else if w := as(t, T, "bob", withCookie(httptest.NewRequest(http.MethodGet, "/apps/wx/records", nil), c)); w.Code == http.StatusOK {
+			t.Errorf("%s: bob's preview still served the app: %s", why, w.Body.String())
+		}
+		if previewRunning("alice", "wx", "bob") {
+			t.Errorf("%s: bob's preview is still running", why)
+		}
+	}
+
+	// Taken off the share list: the unshare ends it.
+	c := start()
+	if err := T.setPersonShare("alice", "wx", "bob", false); err != nil {
+		t.Fatal(err)
+	}
+	refused("unshared", c)
+
+	// No longer a maintainer, still a user: the change ends it.
+	c = start()
+	if err := T.setMaintainer("alice", "wx", "bob", false); err != nil {
+		t.Fatal(err)
+	}
+	refused("maintainer removed", c)
+
+	// Changed by a path that ends no preview: the request finds it out.
+	c = start()
+	spec, _ := loadSpec("alice", "wx")
+	spec.SharedWith, spec.Maintainers = nil, nil
+	SaveAppSpec(spec)
+	refused("share list emptied", c)
+
+	// Switched off.
+	c = start()
+	spec, _ = loadSpec("alice", "wx")
+	spec.Disabled = true
+	SaveAppSpec(spec)
+	refused("switched off", c)
+	spec.Disabled = false
+	SaveAppSpec(spec)
+
+	// Deleted.
+	c = start()
+	T.deleteApp("alice", "wx")
+	refused("deleted", c)
+}
+
+// The owner's own preview survives what is theirs to do (a working copy of an
+// app not installed yet, an app they switched off) and ends when an
+// administrator switches the app off.
+func TestAnOwnersPreviewEndsAtAnAdminSwitchOff(t *testing.T) {
+	T, _, working := previewTestApp(t)
+	fresh := working
+	fresh.Slug = "fresh"
+	link, err := StartAppPreview("alice", fresh, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := &http.Cookie{Name: previewCookie, Value: link[strings.Index(link, "token=")+len("token="):]}
+	if page := as(t, T, "alice", withCookie(httptest.NewRequest(http.MethodGet, "/apps/fresh/", nil), c)).Body.String(); !strings.Contains(page, "Weather v2") {
+		t.Errorf("the owner's preview of an app not installed yet: %s", page)
+	}
+	link, err = StartAppPreview("alice", working, false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c = previewCookieFrom(t, T, "alice", link)
+	spec, _ := loadSpec("alice", "wx")
+	spec.Disabled = true
+	SaveAppSpec(spec)
+	if page := as(t, T, "alice", withCookie(httptest.NewRequest(http.MethodGet, "/apps/wx/", nil), c)).Body.String(); !strings.Contains(page, "Weather v2") {
+		t.Errorf("the owner's preview of an app they switched off: %s", page)
+	}
+	appadmin.Save(RootDB, "alice", "wx", appadmin.State{DisabledBy: "root"})
+	if page := as(t, T, "alice", withCookie(httptest.NewRequest(http.MethodGet, "/apps/wx/", nil), c)).Body.String(); strings.Contains(page, "Weather v2") {
+		t.Error("the owner's preview outlived an administrator's switch-off")
+	}
+	if previewRunning("alice", "wx", "alice") {
+		t.Error("the owner's preview is still running after an administrator's switch-off")
 	}
 }

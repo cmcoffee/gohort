@@ -73,6 +73,9 @@ func (T *CustomApps) setPersonShare(owner, slug, person string, on bool) error {
 	}
 	spec.SharedWith = kept
 	SaveAppSpec(spec)
+	if !on {
+		endPreviewsOf(owner, slug, person)
+	}
 	if appSharedAnyWay(spec) {
 		SetSharedOwner(T.DB, sharedAppsIndex, slug, owner, true)
 	} else {
@@ -109,6 +112,7 @@ func (T *CustomApps) setMaintainer(owner, slug, person string, on bool) error {
 	if !on {
 		spec.Maintainers = withoutPerson(spec.Maintainers, person)
 		SaveAppSpec(spec)
+		endPreviewsOf(owner, slug, person)
 		return nil
 	}
 	if strings.EqualFold(person, owner) {

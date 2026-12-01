@@ -23,6 +23,7 @@ import (
 	"sync"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/appadmin"
 	"github.com/cmcoffee/gohort/core/appdraft"
 	"github.com/cmcoffee/gohort/tools/appscript"
 )
@@ -220,19 +221,87 @@ func (T *CustomApps) previewScratch(spec AppSpec, editor string) (string, func()
 }
 
 // previewOf is the preview r's browser is in for the app slug: the person's
-// own and still running. Anything else is no preview.
+// own, still running, and still theirs to see. A preview its person may no
+// longer see ends here, and the browser gets what openApp gives them.
 func previewOf(r *http.Request, user, slug string) (appPreview, bool) {
 	c, err := r.Cookie(previewCookie)
 	if err != nil || strings.TrimSpace(c.Value) == "" {
 		return appPreview{}, false
 	}
 	previewsMu.Lock()
-	defer previewsMu.Unlock()
 	p, ok := previews[c.Value]
-	if !ok || p.Editor != user || p.Spec.Slug != slug {
+	var pv appPreview
+	if ok {
+		pv = *p
+	}
+	previewsMu.Unlock()
+	if !ok || pv.Editor != user || pv.Spec.Slug != slug {
 		return appPreview{}, false
 	}
-	return *p, true
+	if !previewStillAllowed(r, pv) {
+		if !pv.oneLoad {
+			endPreviewToken(c.Value)
+		}
+		return appPreview{}, false
+	}
+	return pv, true
+}
+
+// previewStillAllowed is whether p's person may still see the app as it is
+// now, not as it was when the preview started: an administrator's switch-off
+// ends every preview, and a maintainer's lasts while they maintain the app,
+// reach it and it is installed and on. The owner's working copy needs no
+// installed app: Anvil previews one before its first install.
+func previewStillAllowed(r *http.Request, p appPreview) bool {
+	owner, slug := p.Spec.Owner, p.Spec.Slug
+	live, installed := loadSpec(owner, slug)
+	if !installed {
+		return p.Editor == owner
+	}
+	if appadmin.Load(RootDB, owner, slug).DisabledBy != "" {
+		return false
+	}
+	if p.Editor == owner {
+		return true
+	}
+	if live.Disabled || !live.MaintainedBy(p.Editor) || !appReaches(live, p.Editor) {
+		return false
+	}
+	return hostApp != nil && hostApp.sharedAppReachableBy(r, slug)
+}
+
+// endPreviewToken ends the preview tok names, if it is still running.
+func endPreviewToken(tok string) {
+	previewsMu.Lock()
+	p, ok := previews[tok]
+	delete(previews, tok)
+	previewsMu.Unlock()
+	if ok && p.end != nil {
+		p.end()
+	}
+}
+
+// endPreviewsOf ends the previews of owner's app slug: editor's alone, or
+// everyone's when editor is "". A one-load check ends with its load.
+func endPreviewsOf(owner, slug, editor string) {
+	var ends []func()
+	previewsMu.Lock()
+	for tok, p := range previews {
+		if p.oneLoad || p.Spec.Owner != owner || p.Spec.Slug != slug {
+			continue
+		}
+		if editor != "" && !strings.EqualFold(p.Editor, editor) {
+			continue
+		}
+		if p.end != nil {
+			ends = append(ends, p.end)
+		}
+		delete(previews, tok)
+	}
+	previewsMu.Unlock()
+	for _, end := range ends {
+		end()
+	}
 }
 
 // handlePreviewStart switches the browser to the preview its link names.
