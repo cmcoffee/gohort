@@ -473,6 +473,10 @@ func HandlePeerEmbeddings(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	if err != nil {
+		// Said here as well as to the peer: the 502's body was the only place
+		// the reason went, so this side's log showed a bare 502 and nothing
+		// of why (an input past what the embedder takes, a backend down).
+		Log("[peer] %q: %d input(s) not embedded: %v", k.Label, len(inputs), err)
 		peerDeny(w, http.StatusBadGateway, "embed failed: "+err.Error())
 		return
 	}

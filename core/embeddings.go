@@ -10,10 +10,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cmcoffee/gohort/core/media"
 	"github.com/cmcoffee/gohort/core/staticembed"
@@ -182,9 +185,12 @@ func Embed(ctx context.Context, text string) ([]float32, error) {
 }
 
 // embedDocument is the document side of Embed: for text that is stored and
-// later searched against. Applies the config's document prefix.
+// later searched against. Applies the config's document prefix. One vector
+// for the whole text, so a text longer than the embedder takes is embedded by
+// its start (embedFitting); a stored chunk splits instead (vector_store.go).
 func embedDocument(ctx context.Context, text string) ([]float32, error) {
-	return embedDocumentWith(ctx, GetEmbeddingConfig(), text)
+	cfg := GetEmbeddingConfig()
+	return embedFitting(ctx, cfg, cfg.DocPrefix, text)
 }
 
 // EmbedDocument is embedDocument for a package outside core that keeps its own
@@ -232,7 +238,51 @@ func embedCaller(ctx context.Context) string {
 // supply its own backend without touching the process-global config. SDK
 // Phase 1.
 func EmbedWith(ctx context.Context, cfg EmbeddingConfig, text string) ([]float32, error) {
-	return embedRaw(ctx, cfg, cfg.QueryPrefix+text)
+	return embedFitting(ctx, cfg, cfg.QueryPrefix, text)
+}
+
+// embedFitting embeds prefix+text as one vector, and when the embedder refuses
+// it as too large, embeds the start of the text instead. An embedder takes so
+// many tokens in one input (llama.cpp: its batch size), and a query, a
+// note or a tool's description past that was refused outright: the search
+// it was for found nothing, and through a peer it was a 502 the asking
+// instance retried unchanged. The start is what such a text is mostly about,
+// and sized from the counts in the refusal when it gives them, so one retry
+// usually fits; a stored chunk is not cut but split (embedWithSplitFallback),
+// since every part of a document has to stay findable.
+func embedFitting(ctx context.Context, cfg EmbeddingConfig, prefix, text string) ([]float32, error) {
+	v, err := embedRaw(ctx, cfg, prefix+text)
+	for tries := 0; err != nil && isEmbedSizeError(err) && tries < 4 && ctx.Err() == nil; tries++ {
+		cut := embedFitLength(len(text), err.Error())
+		if cut <= 0 || cut >= len(text) {
+			break
+		}
+		for cut > 0 && !utf8.RuneStart(text[cut]) {
+			cut--
+		}
+		Debug("[embed] %d chars is more than the embedder takes in one input: embedding the first %d", len(text), cut)
+		text = text[:cut]
+		v, err = embedRaw(ctx, cfg, prefix+text)
+	}
+	return v, err
+}
+
+// embedSizeCountsRE reads the counts a llama.cpp refusal gives: "input (4624
+// tokens) is too large ... (current batch size: 2048)".
+var embedSizeCountsRE = regexp.MustCompile(`\((\d+) tokens\).*?batch size: (\d+)`)
+
+// embedFitLength is how many characters of a text n characters long to keep
+// after the embedder refused it: in proportion to the tokens it allows, with
+// room to spare, from the counts in msg; half when it gives none.
+func embedFitLength(n int, msg string) int {
+	if m := embedSizeCountsRE.FindStringSubmatch(msg); m != nil {
+		got, _ := strconv.Atoi(m[1])
+		limit, _ := strconv.Atoi(m[2])
+		if got > 0 && limit > 0 && limit < got {
+			return n * limit / got * 9 / 10
+		}
+	}
+	return n / 2
 }
 
 // embedRaw sends text to the embedder exactly as given — no prefix. The one

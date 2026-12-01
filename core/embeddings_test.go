@@ -439,3 +439,59 @@ func TestAFailedBuiltinDownloadWaitsToRetry(t *testing.T) {
 		t.Errorf("an embed right after a failure started another download")
 	}
 }
+
+// An embedder takes so many tokens in one input. A query, a note or a tool's
+// description past that is embedded by its start, sized from the counts the
+// refusal gives, rather than refused: the search it was for found nothing.
+// A stored chunk is not cut this way; it splits (vector_store.go).
+func TestATextTooLongForTheEmbedderIsEmbeddedByItsStart(t *testing.T) {
+	saved, savedAddr, savedCfg := media.EmbedService, media.ServiceAddress, GetEmbeddingConfig()
+	t.Cleanup(func() { media.EmbedService, media.ServiceAddress = saved, savedAddr; SetEmbeddingConfig(savedCfg) })
+	media.ServiceAddress = func(string) string { return "https://embedder.example.test" }
+	const takes = 2000 // characters this stand-in embedder takes in one input
+	var sent []int
+	media.EmbedService = func(_ context.Context, _, _ string, texts []string) ([][]float32, error) {
+		sent = append(sent, len(texts[0]))
+		if len(texts[0]) > takes {
+			return nil, fmt.Errorf(`HTTP 500: {"error":{"message":"input (%d tokens) is too large to process. increase the physical batch size (current batch size: %d)"}}`, len(texts[0])/4, takes/4)
+		}
+		return [][]float32{{1, 2, 3}}, nil
+	}
+	SetEmbeddingConfig(EmbeddingConfig{Enabled: true, Provider: "test", Endpoint: "test"})
+
+	long := strings.Repeat("a word ", 2300) // 16100 characters
+	for name, embed := range map[string]func() ([]float32, error){
+		"a query":    func() ([]float32, error) { return Embed(context.Background(), long) },
+		"a document": func() ([]float32, error) { return embedDocument(context.Background(), long) },
+	} {
+		sent = nil
+		v, err := embed()
+		if err != nil || len(v) != 3 {
+			t.Errorf("%s past what the embedder takes: %v %v", name, v, err)
+			continue
+		}
+		if len(sent) != 2 || sent[1] > takes {
+			t.Errorf("%s: sent %v characters, want the whole text then one start that fits", name, sent)
+		}
+	}
+
+	// Not a size refusal: given back as it was, not retried cut down.
+	media.EmbedService = func(context.Context, string, string, []string) ([][]float32, error) {
+		sent = append(sent, 0)
+		return nil, fmt.Errorf("connection refused")
+	}
+	sent = nil
+	if _, err := Embed(context.Background(), long); err == nil || len(sent) != 1 {
+		t.Errorf("a failure that is not about size was retried: %v, %d tries", err, len(sent))
+	}
+}
+
+func TestTheFitIsSizedFromTheRefusal(t *testing.T) {
+	msg := "input (4624 tokens) is too large to process. increase the physical batch size (current batch size: 2048)"
+	if got := embedFitLength(16000, msg); got <= 0 || got > 16000*2048/4624 {
+		t.Errorf("sized from the counts: %d", got)
+	}
+	if got := embedFitLength(16000, "context length exceeded"); got != 8000 {
+		t.Errorf("with no counts, half: %d", got)
+	}
+}
