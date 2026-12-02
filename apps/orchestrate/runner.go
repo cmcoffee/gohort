@@ -2165,7 +2165,7 @@ func (pr *planRun) runLoop() {
 		}
 		if graphExtractAllowed(t.agent, t.inferredDisabled) && t.factsNS() != "" && t.appMemoryWriteRefusal() == "" {
 			maybeExtractGraph(t.udb, t.factsNS(),
-				turnExtractText(pr.userSaid, pr.resp), t.app.WorkerChat)
+				turnExtractText(pr.userSaid, pr.resp, t.readPastMemory()), t.app.WorkerChat)
 		}
 	}
 	{

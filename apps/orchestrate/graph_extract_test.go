@@ -20,6 +20,24 @@ func fakeChat(content string) FactChatFunc {
 	}
 }
 
+// searched is a turn's read: a web search called and answered, which is what
+// lets the assistant's half of that turn into a fold's extraction.
+func searched(id string) []Message {
+	return []Message{
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: id, Name: "web_search"}}},
+		{Role: "tool", ToolResults: []ToolResult{{ID: id, Content: "results"}}},
+	}
+}
+
+// fold joins messages and the reads between them into one batch.
+func fold(parts ...[]Message) []Message {
+	var out []Message
+	for _, p := range parts {
+		out = append(out, p...)
+	}
+	return out
+}
+
 // TestJudgeGraphTriples: canned JSON parses into triples; malformed or empty
 // inputs fail safe to nil so nothing gets written.
 func TestJudgeGraphTriples(t *testing.T) {
@@ -35,7 +53,8 @@ func TestJudgeGraphTriples(t *testing.T) {
 	}
 }
 
-// TestExtractGraphFromText: valid triples become graph edges stamped observed;
+// TestExtractGraphFromText: valid triples become graph edges stamped user-stated
+// (the text has no assistant half, so only the user spoke);
 // entities alias-merge by name; empty/self-loop triples are skipped.
 func TestExtractGraphFromText(t *testing.T) {
 	db := &DBase{Store: kvlite.MemStore()}
@@ -61,8 +80,8 @@ func TestExtractGraphFromText(t *testing.T) {
 		t.Fatalf("expected 2 edges from Dale (alias-merged to one node), got %d", len(edges))
 	}
 	for _, e := range edges {
-		if e.Source != MemSourceObserved {
-			t.Errorf("extracted edge %q should be Source=observed, got %v", e.Rel, e.Source)
+		if e.Source != MemSourceUserStated {
+			t.Errorf("extracted edge %q should be Source=user-stated, got %v", e.Rel, e.Source)
 		}
 	}
 }
@@ -70,13 +89,13 @@ func TestExtractGraphFromText(t *testing.T) {
 // TestFoldUserText: the fold extraction input is the USER turns of the batch
 // both sides, each labelled, whitespace-only messages skipped, and capped.
 func TestFoldExtractTextShape(t *testing.T) {
-	folded := []Message{
-		{Role: "user", Content: "Dale owns a dog named Hansel."},
-		{Role: "assistant", Content: "Noted — Hansel the dog."},
-		{Role: "user", Content: "  Dale works at Acme.  "},
-		{Role: "assistant", Content: "Got it."},
-		{Role: "user", Content: "   "}, // whitespace-only → skipped
-	}
+	folded := fold(
+		[]Message{{Role: "user", Content: "Dale owns a dog named Hansel."}}, searched("c1"),
+		[]Message{{Role: "assistant", Content: "Noted — Hansel the dog."}},
+		[]Message{{Role: "user", Content: "  Dale works at Acme.  "}}, searched("c2"),
+		[]Message{{Role: "assistant", Content: "Got it."},
+			{Role: "user", Content: "   "}}, // whitespace-only → skipped
+	)
 	got := foldExtractText(folded)
 	want := "USER SAID:\nDale owns a dog named Hansel.\nDale works at Acme.\n\nASSISTANT SAID:\nNoted — Hansel the dog.\nGot it."
 	if got != want {
@@ -249,10 +268,10 @@ func TestExtractionFilesEntitiesNotCode(t *testing.T) {
 // stayed empty while the conversation was full of what it exists to hold.
 
 func TestFoldExtractReadsBothSides(t *testing.T) {
-	got := foldExtractText([]Message{
-		{Role: "user", Content: "why did the node-7 host fail to start?"},
-		{Role: "assistant", Content: "node-7 runs the batch service with ten workers."},
-	})
+	got := foldExtractText(fold(
+		[]Message{{Role: "user", Content: "why did the node-7 host fail to start?"}}, searched("c1"),
+		[]Message{{Role: "assistant", Content: "node-7 runs the batch service with ten workers."}},
+	))
 	if !strings.Contains(got, "node-7 host fail") {
 		t.Errorf("the user's half must survive: %q", got)
 	}
@@ -263,10 +282,10 @@ func TestFoldExtractReadsBothSides(t *testing.T) {
 
 // Who said it decides whether it is a fact, so the judge has to be able to tell.
 func TestFoldExtractLabelsTheSpeakers(t *testing.T) {
-	got := foldExtractText([]Message{
-		{Role: "user", Content: "what runs there?"},
-		{Role: "assistant", Content: "the batch service, ten workers."},
-	})
+	got := foldExtractText(fold(
+		[]Message{{Role: "user", Content: "what runs there?"}}, searched("c1"),
+		[]Message{{Role: "assistant", Content: "the batch service, ten workers."}},
+	))
 	if !strings.Contains(got, "USER SAID:") || !strings.Contains(got, "ASSISTANT SAID:") {
 		t.Errorf("both sides must be attributed: %q", got)
 	}
@@ -292,10 +311,10 @@ func TestFoldExtractSkipsToolOutput(t *testing.T) {
 // out of the window. The verbose half is the one that gets cut.
 func TestTheAssistantHalfIsWhatGetsTruncated(t *testing.T) {
 	user := "which node?"
-	got := foldExtractText([]Message{
-		{Role: "user", Content: user},
-		{Role: "assistant", Content: strings.Repeat("x", foldExtractMaxChars*2)},
-	})
+	got := foldExtractText(fold(
+		[]Message{{Role: "user", Content: user}}, searched("c1"),
+		[]Message{{Role: "assistant", Content: strings.Repeat("x", foldExtractMaxChars*2)}},
+	))
 	if !strings.Contains(got, user) {
 		t.Error("the user's half must survive a long reply")
 	}
@@ -307,15 +326,15 @@ func TestTheAssistantHalfIsWhatGetsTruncated(t *testing.T) {
 // The live-turn path labels the same way, so the judge reads one shape whether
 // a relationship is caught on the turn or later when it folds.
 func TestTurnExtractTextMatchesTheFoldShape(t *testing.T) {
-	got := turnExtractText("why did it fail?", &Response{Content: "node-7 runs the batch service."})
+	got := turnExtractText("why did it fail?", &Response{Content: "node-7 runs the batch service."}, true)
 	if !strings.Contains(got, "USER SAID:") || !strings.Contains(got, "ASSISTANT SAID:") {
 		t.Errorf("the live turn must be attributed like a fold: %q", got)
 	}
 	// No reply: degrades to exactly what this path passed before.
-	if got := turnExtractText("just the question", nil); got != "just the question" {
+	if got := turnExtractText("just the question", nil, true); got != "just the question" {
 		t.Errorf("a turn with no reply should pass the user text alone, got %q", got)
 	}
-	if got := turnExtractText("q", &Response{Content: "   "}); got != "q" {
+	if got := turnExtractText("q", &Response{Content: "   "}, true); got != "q" {
 		t.Errorf("an empty reply should not add a label, got %q", got)
 	}
 }
@@ -333,5 +352,101 @@ func TestTheJudgeIsToldNotToPromoteSpeculation(t *testing.T) {
 		if !strings.Contains(src, want) {
 			t.Errorf("the extraction rules must mention %q: they decide whether a guess becomes an edge", want)
 		}
+	}
+}
+
+// An answer from training is not a fact. A turn that ran no tool once gave a
+// graphics card's power draw from memory, the extractor filed it, and later
+// turns repeated it as what the graph knew. The assistant's half goes in only
+// once its turn read something past the agent's own memory and got an answer.
+func TestAnAnswerFromMemoryIsNotFiled(t *testing.T) {
+	user := []Message{{Role: "user", Content: "how much power does the card draw?"}}
+	reply := []Message{{Role: "assistant", Content: "The card draws 350W."}}
+	cases := []struct {
+		name  string
+		batch []Message
+		kept  bool
+	}{
+		{"no tool ran", fold(user, reply), false},
+		{"only its own memory", fold(user, []Message{
+			{Role: "assistant", ToolCalls: []ToolCall{{ID: "m1", Name: "recall"}}},
+			{Role: "tool", ToolResults: []ToolResult{{ID: "m1", Content: "noted earlier"}}}}, reply), false},
+		{"the search failed", fold(user, []Message{
+			{Role: "assistant", ToolCalls: []ToolCall{{ID: "s1", Name: "web_search"}}},
+			{Role: "tool", ToolResults: []ToolResult{{ID: "s1", Content: "timeout", IsError: true}}}}, reply), false},
+		{"said before the search answered", fold(user, []Message{
+			{Role: "assistant", Content: "The card draws 350W.", ToolCalls: []ToolCall{{ID: "s1", Name: "web_search"}}},
+			{Role: "tool", ToolResults: []ToolResult{{ID: "s1", Content: "results"}}}}), false},
+		{"a search answered", fold(user, searched("s1"), reply), true},
+		// A read belongs to its turn: the next question starts over.
+		{"a read in an earlier turn", fold(user, searched("s1"),
+			[]Message{{Role: "user", Content: "and the other card?"}}, reply), false},
+	}
+	for _, c := range cases {
+		got := foldExtractText(c.batch)
+		if strings.Contains(got, "ASSISTANT SAID:") != c.kept {
+			t.Errorf("%s: assistant half kept=%v, want %v: %q", c.name, !c.kept, c.kept, got)
+		}
+	}
+	// The earlier turn's reply is kept; the later one, which read nothing, is not.
+	got := foldExtractText(fold(user, searched("s1"), []Message{{Role: "assistant", Content: "It draws 575W."}},
+		[]Message{{Role: "user", Content: "and the other card?"}, {Role: "assistant", Content: "That one draws 350W."}}))
+	if !strings.Contains(got, "575W") || strings.Contains(got, "350W") {
+		t.Errorf("a read carried past its turn: %q", got)
+	}
+
+	// The live turn: its reply goes in only when the turn read something.
+	if got := turnExtractText("how much power?", &Response{Content: "The card draws 350W."}, false); got != "how much power?" {
+		t.Errorf("a reply from memory reached the extractor: %q", got)
+	}
+	turn := &chatTurn{}
+	if turn.readPastMemory() {
+		t.Error("a turn with no calls read something")
+	}
+	turn.toolCalls = []toolCallRecord{{Name: "recall"}, {Name: "web_search", Err: "timeout"}, {Name: "approve", Framework: true}}
+	if turn.readPastMemory() {
+		t.Error("memory, a failed call or a framework record counted as a read")
+	}
+	turn.toolCalls = append(turn.toolCalls, toolCallRecord{Name: "fetch_url"})
+	if !turn.readPastMemory() {
+		t.Error("a page that answered did not count as a read")
+	}
+}
+
+// Each extracted edge records who said it: the user's statements as theirs,
+// the assistant's as read in a source (it is only there when its turn read
+// something), and one the extractor did not attribute as observed, which the
+// recall hint shows as unconfirmed.
+func TestAnExtractedEdgeRecordsWhoSaidIt(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	ns := "test-ns"
+	chat := fakeChat(`[
+		{"subject":"Dale","subject_kind":"person","relation":"owns","object":"Hansel","object_kind":"thing","said_by":"user"},
+		{"subject":"Acme","subject_kind":"org","relation":"based in","object":"Berlin","object_kind":"place","said_by":"assistant"},
+		{"subject":"Robin","subject_kind":"person","relation":"works at","object":"Acme","object_kind":"org"}
+	]`)
+	text := labelledExtractInput("Dale owns Hansel.", "Acme is based in Berlin, and Robin works at Acme.")
+	if n := extractGraphFromText(db, ns, text, chat); n != 3 {
+		t.Fatalf("wrote %d edges, want 3", n)
+	}
+	want := map[string]MemSource{"Dale": MemSourceUserStated, "Acme": MemSourceRetrieved, "Robin": MemSourceObserved}
+	for name, src := range want {
+		e, _ := FindGraphEntity(db, ns, name)
+		edges := GraphEdgesFrom(db, ns, e.ID)
+		if len(edges) != 1 || edges[0].Source != src {
+			t.Errorf("%s's edge: %+v, want source %v", name, edges, src)
+		}
+	}
+	// No assistant half: whatever the extractor says, only the user spoke.
+	db2 := &DBase{Store: kvlite.MemStore()}
+	extractGraphFromText(db2, ns, "Acme is based in Berlin.", fakeChat(`[{"subject":"Acme","relation":"based in","object":"Berlin","said_by":"assistant"}]`))
+	e, _ := FindGraphEntity(db2, ns, "Acme")
+	if edges := GraphEdgesFrom(db2, ns, e.ID); len(edges) != 1 || edges[0].Source != MemSourceUserStated {
+		t.Errorf("with only the user speaking: %+v", edges)
+	}
+	// The judge is asked who said each one.
+	src := mustRead(t, "graph_extract.go")
+	if !strings.Contains(src, `"said_by"}`) || !strings.Contains(src, `said_by is who stated it`) {
+		t.Error("the judge is not asked who said each relationship")
 	}
 }

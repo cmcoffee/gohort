@@ -357,3 +357,49 @@ func TestAKnowledgeHintIsDated(t *testing.T) {
 		t.Errorf("an undated hit gained a date: %+v", ptrs)
 	}
 }
+
+// A graph fact says where it came from, so one saved with nothing behind it
+// does not read like one the user stated, and two values for one relationship
+// sit on one line rather than reading as two facts. A card's power draw saved
+// from an answer given from memory sat beside nothing that marked it, and was
+// repeated as what the graph knew.
+func TestAGraphFactSaysWhereItCameFrom(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	ns := factsNamespace("a1")
+	when := time.Date(2026, 11, 30, 9, 0, 0, 0, time.Local)
+	card, _ := UpsertGraphEntity(db, ns, "thing", "Card X", nil, nil)
+	low, _ := UpsertGraphEntity(db, ns, "thing", "350W", nil, nil)
+	high, _ := UpsertGraphEntity(db, ns, "thing", "575W", nil, nil)
+	maker, _ := UpsertGraphEntity(db, ns, "org", "Maker", nil, nil)
+	robin, _ := UpsertGraphEntity(db, ns, "person", "Robin", nil, nil)
+	LinkGraphEdgeP(db, ns, card.ID, "has_power_draw_of", low.ID, "", false, MemoryProvenance{Source: MemSourceObserved, AsOf: when})
+	LinkGraphEdgeP(db, ns, card.ID, "has_power_draw_of", high.ID, "", false, MemoryProvenance{Source: MemSourceUserStated, AsOf: when})
+	LinkGraphEdgeP(db, ns, card.ID, "made_by", maker.ID, "", false, MemoryProvenance{Source: MemSourceRetrieved, AsOf: when})
+	LinkGraphEdge(db, ns, robin.ID, "owns", card.ID, "", false)
+
+	facts := strings.Join(graphFactLines(db, ns, card, recallGraphFacts, recallGraphNeighbors), "\n")
+	for _, want := range []string{
+		"Card X has power draw of, 2 values: ",
+		"350W (picked up in conversation, 2026-11-30, unconfirmed)",
+		"575W (the user said, 2026-11-30)",
+		"Card X made by Maker (read in a source, 2026-11-30)",
+		"Robin owns Card X (no source recorded)",
+	} {
+		if !strings.Contains(facts, want) {
+			t.Errorf("missing %q in:\n%s", want, facts)
+		}
+	}
+	if strings.Count(facts, "has power draw of") != 1 {
+		t.Errorf("two values for one relationship are two lines:\n%s", facts)
+	}
+	block := formatRecallHints(nil, nil, []recallHint{{source: "graph", label: "Card X (thing)", facts: strings.Split(facts, "\n")}})
+	for _, want := range []string{"treat it as a lead and check it before you state it as fact", "say so or ask which is current"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("the block does not say how to weigh a fact (%q):\n%s", want, block)
+		}
+	}
+	// recall_about says the same.
+	if got := renderGraphRecall(db, ns, card, 1); !strings.Contains(got, "350W (picked up in conversation, 2026-11-30, unconfirmed)") {
+		t.Errorf("recall_about does not say where a fact came from:\n%s", got)
+	}
+}

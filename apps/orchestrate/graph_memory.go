@@ -347,7 +347,8 @@ func renderGraphRecall(db Database, ns string, e GraphEntity, depth int) string 
 		if ed.Note != "" {
 			line += " (" + ed.Note + ")"
 		}
-		b.WriteString(line + "\n")
+		// Where it came from, as the recall hint says it (graphSourceTag).
+		b.WriteString(line + " " + graphSourceTag(ed.MemoryProvenance) + "\n")
 		if depth >= 2 {
 			for _, e2 := range GraphEdgesFrom(db, ns, ed.To) {
 				if e2.To == e.ID {
@@ -358,7 +359,7 @@ func renderGraphRecall(db Database, ns string, e GraphEntity, depth int) string 
 		}
 	}
 	for _, ed := range in {
-		fmt.Fprintf(&b, "- %s → %s → (this)\n", graphEndName(db, ns, ed.From), strings.ReplaceAll(ed.Rel, "_", " "))
+		fmt.Fprintf(&b, "- %s → %s → (this) %s\n", graphEndName(db, ns, ed.From), strings.ReplaceAll(ed.Rel, "_", " "), graphSourceTag(ed.MemoryProvenance))
 	}
 	// Past (superseded) relationships — a corrected single-valued relation keeps a
 	// validity window so recall can distinguish "used to" from "currently."

@@ -17,8 +17,10 @@
 //     guards here are (a) extract only EXPLICIT relationships between NAMED
 //     entities, never inferred, (b) alias-merge on write (UpsertGraphEntity),
 //     (c) never replace — corrections stay the user's explicit call. Extracted
-//     edges are stamped Source=observed so a bad batch can be told apart from
-//     hand-curated edges and pruned.
+//     edges record who said them (graphTripleSource): the user's statements
+//     as user-stated, the assistant's as retrieved, and the assistant is read
+//     only from a turn that read something, never from one answered from
+//     training.
 
 package orchestrate
 
@@ -41,7 +43,7 @@ func init() {
 	RegisterTunable(TunableSpec{App: "/orchestrate", Key: TunableGraphExtract, Category: "Memory",
 		Label:  "Automatic entity extraction (0 = off)",
 		Help:   "After a turn, populate the graph memory with the relationships the message states.",
-		Detail: "A worker-LLM pass does it off the hot path, in the background, single-flight and with a cooldown. It is conservative: explicit relationships between named entities only, alias-merged, never auto-replacing. Extracted edges are marked observed.",
+		Detail: "A worker-LLM pass does it off the hot path, in the background, single-flight and with a cooldown. It is conservative: explicit relationships between named entities only, alias-merged, never auto-replacing. What the user states is recorded as theirs; what the agent states is taken only from a turn where it read something (a search, a page, a tool), never from one it answered from memory, and is recorded as read in a source.",
 		Kind:   KindBool, Default: 0, Min: 0, Max: 1})
 }
 
@@ -139,10 +141,16 @@ func maybeExtractGraph(db Database, namespace, text string, chat FactChatFunc) {
 //
 // A nil or empty reply degrades to the user's text alone, which is exactly what
 // this path passed before.
-func turnExtractText(userSaid string, resp *Response) string {
+//
+// The reply goes in only when the turn READ something (grounded): a call that
+// reached past the agent's own memory and answered. A reply from training
+// alone is the model's recollection, and filed as a fact it came back on
+// later turns as one: a graphics card's power draw recorded from a turn that
+// ran no tool, then repeated as what the graph knew.
+func turnExtractText(userSaid string, resp *Response, grounded bool) string {
 	userSaid = strings.TrimSpace(userSaid)
 	reply := ""
-	if resp != nil {
+	if resp != nil && grounded {
 		reply = strings.TrimSpace(resp.Content)
 	}
 	if reply == "" {
@@ -210,10 +218,31 @@ func extractGraphFromFold(db Database, namespace string, folded []Message, chat 
 // so appending in message order would let a single answer push the whole
 // conversation out of the window. The half that gets truncated is the verbose,
 // lower-signal one.
+//
+// An assistant message goes in only once its turn has READ something: a call
+// to a tool other than the agent's own memory answered without error, earlier
+// in the same turn (a user message with words starts a turn). What it says
+// before that, or in a turn that read nothing, is from training, and stays
+// out for the reason turnExtractText gives.
 func foldExtractText(folded []Message) string {
 	var user, asst strings.Builder
+	grounded := false
+	reading := map[string]bool{} // this turn's calls that read past memory
 	for _, m := range folded {
 		t := strings.TrimSpace(m.Content)
+		if m.Role == "user" && len(m.ToolResults) == 0 && t != "" {
+			grounded, reading = false, map[string]bool{}
+		}
+		for _, c := range m.ToolCalls {
+			if !graphUngroundingTools[c.Name] {
+				reading[c.ID] = true
+			}
+		}
+		for _, r := range m.ToolResults {
+			if reading[r.ID] && !r.IsError {
+				grounded = true
+			}
+		}
 		if t == "" {
 			continue
 		}
@@ -222,8 +251,10 @@ func foldExtractText(folded []Message) string {
 			user.WriteString(t)
 			user.WriteByte('\n')
 		case "assistant":
-			asst.WriteString(t)
-			asst.WriteByte('\n')
+			if grounded {
+				asst.WriteString(t)
+				asst.WriteByte('\n')
+			}
 		}
 	}
 	u := strings.TrimSpace(user.String())
@@ -238,7 +269,7 @@ func foldExtractText(folded []Message) string {
 // worker prompt cannot blow up, and a cap that measures only the content is a
 // cap the labels walk straight past.
 func labelledExtractInput(user, assistant string) string {
-	const userLabel, asstLabel = "USER SAID:\n", "\nASSISTANT SAID:\n"
+	const userLabel, asstLabel = "USER SAID:\n", "\n" + extractAssistantLabel + "\n"
 	var b strings.Builder
 	if user != "" {
 		b.WriteString(userLabel)
@@ -273,12 +304,65 @@ type graphTriple struct {
 	Relation    string `json:"relation"`
 	Object      string `json:"object"`
 	ObjectKind  string `json:"object_kind"`
+	// SaidBy is who stated it, "user" or "assistant": what the edge's source
+	// is recorded as (graphTripleSource).
+	SaidBy string `json:"said_by"`
+}
+
+// extractAssistantLabel heads the assistant's half of an extraction input.
+// Its presence is how a triple's speaker is told apart: without it, only the
+// user spoke.
+const extractAssistantLabel = "ASSISTANT SAID:"
+
+// graphUngroundingTools are the calls that do not count as the turn reading
+// something: the agent's own memory and graph, and finding a tool. A reply
+// that only consulted those is still the agent's recollection.
+var graphUngroundingTools = map[string]bool{
+	"remember": true, "recall": true, "forget": true,
+	"recall_about": true, "link_entities": true, "forget_graph": true,
+	"find_tools": true,
+}
+
+// readPastMemory reports whether this turn READ something: a call it made,
+// or one an agent it dispatched made, to a tool other than memory, that
+// answered without error. The reply of such a turn may be filed in the graph;
+// one that read nothing is from training (turnExtractText).
+func (t *chatTurn) readPastMemory() bool {
+	if t == nil {
+		return false
+	}
+	t.toolMu.Lock()
+	defer t.toolMu.Unlock()
+	for _, c := range t.toolCalls {
+		if !c.Framework && c.Err == "" && !graphUngroundingTools[c.Name] {
+			return true
+		}
+	}
+	return false
+}
+
+// graphTripleSource is the source an extracted edge records. Only the user
+// spoke when the input has no assistant half. With one, the user's statements
+// are user-stated and the assistant's are retrieved (its half is there only
+// when its turn read something); a triple the extractor did not attribute is
+// observed, the old stamp, shown as unconfirmed.
+func graphTripleSource(saidBy string, hadAssistant bool) MemSource {
+	if !hadAssistant {
+		return MemSourceUserStated
+	}
+	switch strings.ToLower(strings.TrimSpace(saidBy)) {
+	case "user":
+		return MemSourceUserStated
+	case "assistant":
+		return MemSourceRetrieved
+	}
+	return MemSourceObserved
 }
 
 // extractGraphFromText runs the worker extraction and writes each triple into the
 // graph, alias-merging entities and NEVER replacing (extraction is additive; a
-// correction is the user's explicit link_entities(replace=true) call). Extracted
-// edges are stamped observed. Returns the number of edges written (for tests /
+// correction is the user's explicit link_entities(replace=true) call). Each
+// edge records who said it (graphTripleSource). Returns the number of edges written (for tests /
 // logging).
 func extractGraphFromText(db Database, namespace, text string, chat FactChatFunc) int {
 	// One extraction writes at a time per namespace (see graphExtractSerial).
@@ -289,7 +373,7 @@ func extractGraphFromText(db Database, namespace, text string, chat FactChatFunc
 	mu.Lock()
 	defer mu.Unlock()
 	now := time.Now()
-	prov := MemoryProvenance{Source: MemSourceObserved, AsOf: now}
+	hadAssistant := strings.Contains(text, extractAssistantLabel)
 	written := 0
 	for _, tr := range judgeGraphTriples(chat, text) {
 		subject := strings.TrimSpace(tr.Subject)
@@ -306,6 +390,7 @@ func extractGraphFromText(db Database, namespace, text string, chat FactChatFunc
 		if subj.ID == "" || obj.ID == "" {
 			continue
 		}
+		prov := MemoryProvenance{Source: graphTripleSource(tr.SaidBy, hadAssistant), AsOf: now}
 		LinkGraphEdgeP(db, namespace, subj.ID, relation, obj.ID, "", false, prov)
 		written++
 	}
@@ -360,12 +445,13 @@ Rules:
 - subject_kind / object_kind is one of: person, org, project, place, thing. A thing is a named possession or product (a pet, a car, a device, a book), never a file, path, code identifier, command, setting, tool or model name: those are not entities to remember.
 - The text may be labelled "USER SAID" and "ASSISTANT SAID". Take what the USER states as given. From the ASSISTANT take only what it ASSERTS as established: skip anything hedged, proposed or asked about ("might be", "could indicate", "let me check whether", "if X then Y", "I suspect"). A hypothesis it was still testing is not a fact about the world.
 - Skip anything the assistant is quoting as an EXAMPLE, or describing as what it would do rather than what is.
+- said_by is who stated it: "user" or "assistant". With no ASSISTANT SAID part, it is "user".
 - If the text states no such relationship, reply with an empty array.
 
 TEXT:
 %s
 
-Reply with ONLY a JSON array of objects, each {"subject","subject_kind","relation","object","object_kind"}. Reply [] if none.`, text)},
+Reply with ONLY a JSON array of objects, each {"subject","subject_kind","relation","object","object_kind","said_by"}. Reply [] if none.`, text)},
 	}, WithSystemPrompt("You extract explicit relationships between named entities as subject-relation-object triples for a knowledge graph. Be conservative: never infer, named entities only, and never promote a speaker's speculation to a fact. Reply with ONLY a JSON array."),
 		WithCaller("memory.graph_extract"),
 		WithThink(false),
