@@ -2,6 +2,9 @@ package orchestrate
 
 import (
 	"context"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -527,5 +530,38 @@ func TestHistoryReadsThisConversation(t *testing.T) {
 	home := &chatTurn{agent: AgentRecord{ID: "ag"}, session: &ChatSession{ID: cortexSessionID("ag")}}
 	if got := home.historySources(); len(got) != 1 {
 		t.Errorf("the home thread searched twice: %v", got)
+	}
+}
+
+// A note shows in the step list as what it noted, whole: "Noted: ..." once it
+// is written, "Noting: ..." while it is, rather than a call with its text
+// clipped in an argument.
+func TestANoteReadsAsWhatItNoted(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	src := mustRead(t, "assets/web_assets.html")
+	start := strings.Index(src, "    if (window.uiRegisterStepSummary) {")
+	end := strings.Index(src, "    function getAgentLabel() {")
+	if start < 0 || end < start {
+		t.Fatal("the note's step wording is gone")
+	}
+	harness := "var window = {UIStepSummaries: {}};\n" +
+		"window.uiRegisterStepSummary = function(n, fn) { window.UIStepSummaries[n] = fn; };\n" +
+		src[start:end] + `
+var fn = window.UIStepSummaries.note;
+var long = 'node-3 was OOM-killed three times between 02:10 and 02:20; the batch service on node-7 restarted after each.';
+var done = fn({text: long}, 'Noted.'), running = fn({text: 'disk 91% on node-5'}, null), failed = fn({text: 'x'}, 'error: too long');
+if (done !== 'Noted: ' + long) { console.log('FAIL done: ' + done); process.exit(1); }
+if (running !== 'Noting: disk 91% on node-5') { console.log('FAIL running: ' + running); process.exit(1); }
+if (failed !== 'Could not note that') { console.log('FAIL failed: ' + failed); process.exit(1); }
+console.log('OK');
+`
+	tmp := filepath.Join(t.TempDir(), "note.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

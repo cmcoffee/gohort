@@ -1750,6 +1750,15 @@
     // the parent's name showing there, so its own name is read from the
     // specialist picker; reading the main option named the parent on a
     // Delete that deletes the specialist.
+    // A note (the agent's scratchpad, noteToolDef) reads as what it noted,
+    // whole, rather than as a call with its text clipped in an argument.
+    if (window.uiRegisterStepSummary) {
+      window.uiRegisterStepSummary('note', function(args, out) {
+        var text = String((args && args.text) || '').trim();
+        if (out != null && /^\s*error:/i.test(String(out))) return 'Could not note that';
+        return (out == null ? 'Noting: ' : 'Noted: ') + text;
+      });
+    }
     function getAgentLabel() {
       var sub = document.querySelector('.ui-agent-extras select[name="orch_sub_agent"]');
       if (sub && sub.value) {
