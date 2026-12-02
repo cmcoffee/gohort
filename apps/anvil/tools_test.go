@@ -69,3 +69,16 @@ for path in sorted({h.split(":")[0] for h in hits.splitlines() if ":" in h}):
 		}
 	}
 }
+
+// An install piped through tail printed nothing until it ended, so neither its
+// progress nor npm's error ever showed, and the agent guessed from folders.
+// The run tool says not to hide a long command's output, and where to ask how
+// a backgrounded run is going.
+func TestTheRunToolSaysNotToHideOutput(t *testing.T) {
+	d := (&toolCtx{project: Project{Name: "p"}}).runTool().Tool.Description
+	for _, want := range []string{"Do not pipe a long command through tail or head", "background_work"} {
+		if !strings.Contains(d, want) {
+			t.Errorf("the run tool's description lacks %q", want)
+		}
+	}
+}

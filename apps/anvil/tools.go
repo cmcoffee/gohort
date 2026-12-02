@@ -911,7 +911,8 @@ func (c *toolCtx) runTool() AgentToolDef {
 		Tool: Tool{
 			Name: "run",
 			Description: "Run a shell command in the project root and return its combined output. Use it to check your work: compile, run a test, inspect state. The command runs sandboxed with the project directory as its writable root, so it can be slower and more restricted than the same command in a terminal. Package managers (go, npm, pip) download through gohort into this project's own cache. For the project's own build or test commands, prefer the project actions if any are offered: those are the operator's own commands and run with a real environment. " +
-				"A command still running after " + bgWords(TuneDuration("tune_tool_detach_after")) + " moves to the background: you are told so, you can carry on, and its output arrives as its own message when it ends. One that prints nothing for " + bgWords(TuneDuration("tune_tool_idle_limit")) + " is taken to be stuck and stopped, so a server or a watcher that never exits cannot be run here; nothing else could reach it anyway.",
+				"A command still running after " + bgWords(TuneDuration("tune_tool_detach_after")) + " moves to the background: you are told so, you can carry on, and its output arrives as its own message when it ends. One that shows no sign of work for " + bgWords(TuneDuration("tune_tool_idle_limit")) + " (no output, no CPU, no data moving) is taken to be stuck and stopped, so a server or a watcher that never exits cannot be run here; nothing else could reach it anyway. " +
+				"Do not pipe a long command through tail or head: its output then reaches nothing until it ends, so its progress cannot be seen and an error it prints stays hidden. Its output is already cut to its end for you. Ask background_work how a backgrounded run is going.",
 			Parameters: map[string]ToolParam{
 				"command": {Type: "string", Description: "Shell command, sh -c semantics. Runs with the project root as the working directory."},
 			},
@@ -939,6 +940,11 @@ func (c *toolCtx) runTool() AgentToolDef {
 			command := strArg(args, "command")
 			if command == "" {
 				return "", fmt.Errorf("command is required")
+			}
+			// A package install that cannot reach its registry here would run
+			// in the background until it was stopped, telling nobody why.
+			if refusal := c.packageInstallRefusal(ctx, command); refusal != "" {
+				return refusal, nil
 			}
 			// A long command moves to the background (core/bgrun): inline
 			// until the detach time, then the turn goes on and its output
