@@ -198,11 +198,14 @@ func TestTheCheckReportSaysWhatModelsRefused(t *testing.T) {
 	if !strings.Contains(head, "Learned from model refusals: none") {
 		t.Errorf("nothing learned: %s", head)
 	}
+	// Learned yesterday: a fixed date ages out of the 30-day recheck window
+	// and the test starts failing on its own.
+	since := time.Now().AddDate(0, 0, -1)
 	a.db.Set("request_adaptations", "thinking.off\x00claude-report", RequestAdaptation{
-		Field: "thinking.off", Subject: "claude-report", Step: "nothing", Since: time.Date(2026, 11, 2, 0, 0, 0, 0, time.Local), Refusal: "no"})
+		Field: "thinking.off", Subject: "claude-report", Step: "nothing", Since: since, Refusal: "no"})
 	RootDB = &DBase{Store: a.db.(*DBase).Store}
 	head = strings.Join(checkTestsReportHeader(), "\n")
-	if !strings.Contains(head, "Learned from model refusals:\n- claude-report, Thinking off: sends no thinking setting at all, its own default (since 2026-11-02)") {
+	if !strings.Contains(head, "Learned from model refusals:\n- claude-report, Thinking off: sends no thinking setting at all, its own default (since "+since.Format("2006-01-02")+")") {
 		t.Errorf("a model moved off thinking off: %s", head)
 	}
 }
