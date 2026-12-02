@@ -88,10 +88,35 @@ func setDelegationDecision(owner, from, agent, policy string) {
 	key := delegationGrantKey(owner, agent)
 	SetDelegationPolicy(RootDB, owner, from, key, policy)
 	dropDelegationAliases(owner, from, key)
+	dropEdgeGrant(owner, from, agent)
+}
+
+// dropEdgeGrant takes away the older record of a yes for from handing agent
+// work, a tool grant the gate still honours (edgeApproval). A ruling is now
+// the one record, so once one is set or cleared the grant would only keep
+// answering underneath it: an Ask set on the page while an old grant went on
+// letting the handoff run.
+func dropEdgeGrant(owner, from, agent string) {
+	from = strings.TrimSpace(from)
+	if from == "" {
+		return
+	}
+	udb := UserDB(orchestrateBaseDB, owner)
+	target, ok := findAgentByNameOrID(udb, owner, agent)
+	if !ok {
+		return
+	}
+	scope := dispatchGrantScope(from)
+	for _, g := range listToolGrants(udb, scope) {
+		if g.covers(scope, "agents", target.ID) {
+			udb.Unset(toolGrantTable, g.ID)
+		}
+	}
 }
 
 // removeDelegationDecision forgets the pairing, under every key it is stored by.
 func removeDelegationDecision(owner, from, agent string) {
+	dropEdgeGrant(owner, from, agent)
 	key := delegationGrantKey(owner, agent)
 	RemoveDelegationPolicy(RootDB, owner, from, key)
 	if key != strings.TrimSpace(agent) {

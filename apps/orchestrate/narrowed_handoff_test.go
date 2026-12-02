@@ -92,6 +92,16 @@ func TestANarrowedAgentsFirstHandoffFromAChannelWaitsForTheOwner(t *testing.T) {
 	if !turn.dispatchEdgeApproved(scout) {
 		t.Error("Always allow on the queued handoff did not save the pairing")
 	}
+	// And the owner can see it, on the asking agent's Delegation tab.
+	for _, scope := range []string{"agent", ""} {
+		r = httptest.NewRequest(http.MethodGet, "/api/console/permissions?kind=delegation&scope="+scope+"&agent="+df.agent.ID, nil)
+		r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(AuthDB(), "u")})
+		w = httptest.NewRecorder()
+		routed(df.app)(w, r)
+		if !strings.Contains(w.Body.String(), "Scout") {
+			t.Errorf("scope=%q: the saved pairing is not on the agent's Delegation tab: %d %s", scope, w.Code, w.Body.String())
+		}
+	}
 }
 
 // Handed off (await false) from a turn nobody watches: a narrowed agent's

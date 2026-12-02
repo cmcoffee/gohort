@@ -91,8 +91,8 @@ func TestAnAppsOwnItemsOpenNoEditor(t *testing.T) {
 		want int
 	}{
 		{"/api/agent-access/tool?agent=" + agent.ID + "&name=web_search", `{"unattended":"allow"}`, http.StatusConflict},
-		{"/api/agent-access/handoff?agent=" + agent.ID + "&target=" + own.ID + "&allow=1", `{}`, http.StatusConflict},
-		{"/api/agent-access/handoff?agent=" + own.ID + "&target=" + agent.ID + "&allow=1", `{}`, http.StatusConflict},
+		{"/api/agent-access/handoff?agent=" + agent.ID + "&target=" + own.ID + "&policy=allow", `{}`, http.StatusConflict},
+		{"/api/agent-access/handoff?agent=" + own.ID + "&target=" + agent.ID + "&policy=allow", `{}`, http.StatusConflict},
 		{"/api/agent-access/tool?agent=" + own.ID + "&name=web_search", `{"unattended":"allow"}`, http.StatusNoContent},
 	} {
 		w := httptest.NewRecorder()

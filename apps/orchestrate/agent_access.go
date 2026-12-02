@@ -44,27 +44,118 @@ type agentReachRow struct {
 	Name string `json:"name"`
 	Kind string `json:"kind"`
 	Adds string `json:"adds"`
-	// FirstHandoff is, for an agent whose tools are narrowed, whether handing
-	// this target work waits for the owner the first time and why not when it
-	// does not (edgeApproval). Empty for an agent never narrowed: nothing to say.
-	FirstHandoff string `json:"first_handoff,omitempty"`
-	Asks         bool   `json:"_asks,omitempty"`
-	Granted      bool   `json:"_granted,omitempty"`
 }
 
-// firstHandoffLabel is how a pair's approval reads in the reach list.
-func firstHandoffLabel(how string) string {
-	switch how {
-	case edgeOwnChild:
-		return "Runs: its own sub-agent"
+// handoffRow is one row of the Delegation tab's single table: something this
+// agent can hand work to, what it would add, what happens if it does now, and
+// the owner's ruling on it.
+//
+// One table because the question is one. A ruling list beside a computed
+// reach list had the owner reading two lists to learn one answer, and an
+// empty ruling list read as a broken page when nothing had needed ruling on.
+type handoffRow struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+	Kind string `json:"kind"`
+	Adds string `json:"adds"`
+	// Now is what a handoff to it does right now, and why.
+	Now string `json:"now"`
+	// Policy is this agent's own ruling (allow, ask or block), empty when
+	// there is none. A yes saved before rulings were the one record shows as
+	// allow, because the gate honours it as one.
+	Policy string `json:"_policy,omitempty"`
+	// Ruled offers Clear: there is something of this agent's own to take back.
+	Ruled bool `json:"_ruled,omitempty"`
+	// Fixed has no ruling to make: its own sub-agent, which it always
+	// reaches, or a recipe.
+	Fixed bool `json:"_fixed,omitempty"`
+	widens bool
+}
+
+// agentHandoffs lists every agent and recipe caller's policy reaches, Blocked
+// ones included so a Block can be taken back from the row that shows it, with
+// what each adds first.
+func agentHandoffs(udb Database, user string, caller AgentRecord) []handoffRow {
+	out := []handoffRow{}
+	entries := ListDelegationPolicies(RootDB, user)
+	for _, target := range listAgents(udb, user) {
+		if !dispatchReachable(caller, target) {
+			continue
+		}
+		row := handoffRow{ID: target.ID, Name: target.Name, Kind: "agent", Adds: dispatchEscalationNote(caller, target)}
+		row.widens = row.Adds != ""
+		if !row.widens {
+			row.Adds = "nothing this agent does not already have"
+		}
+		if ownSubAgent(caller, target) {
+			row.Now, row.Fixed = "Runs: its own sub-agent", true
+			out = append(out, row)
+			continue
+		}
+		own, owned := delegationDecisionIn(entries, caller.ID, target, "")
+		_, granted := findToolGrant(udb, dispatchGrantScope(caller.ID), "agents", target.ID)
+		switch {
+		case owned:
+			row.Policy = own
+		case granted:
+			row.Policy = PolicyAllow
+		}
+		row.Ruled = owned || granted
+		row.Now = handoffNow(udb, user, caller, target, entries, owned)
+		out = append(out, row)
+	}
+	auth := dispatchAuthority{
+		AgentID: caller.ID, AgentName: caller.Name,
+		Mode:    effectiveDispatchMode(caller),
+		Targets: caller.AllowedDispatchTargets,
+		Builder: builderDispatchAllowed(caller),
+	}
+	for _, def := range ListPipelineDefs(udb, user) {
+		if r := pipelineReach(def); r.escalates() && auth.allowsPipeline(def) && inAppOf(caller, def.OwningApp, def.Owner) {
+			out = append(out, handoffRow{Name: def.Name, Kind: "pipeline", Adds: r.note(), Now: "Runs: a recipe is not ruled on", Fixed: true, widens: true})
+		}
+	}
+	for _, def := range ListMachineDefs(udb, user) {
+		if r := machineReach(def); r.escalates() && auth.allowsMachine(def) && inAppOf(caller, def.OwningApp, def.Owner) {
+			out = append(out, handoffRow{Name: def.Name, Kind: "machine", Adds: r.note(), Now: "Runs: a recipe is not ruled on", Fixed: true, widens: true})
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].widens != out[j].widens {
+			return out[i].widens
+		}
+		return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name)
+	})
+	return out
+}
+
+// handoffNow says what handing target work does right now, and why: the same
+// answer the gate acts on, from the rulings and edgeApproval.
+func handoffNow(udb Database, user string, caller, target AgentRecord, entries []PolicyEntry, owned bool) string {
+	policy, decided := delegationDecisionIn(entries, caller.ID, target, "")
+	whose := "your ruling"
+	if !decided {
+		policy, decided = delegationDecisionIn(entries, "", target, "")
+		whose = "your ruling for every agent"
+	}
+	if decided && policy == PolicyBlock {
+		return "Never: " + whose
+	}
+	if decided && policy == PolicyAsk {
+		return "Asks you every time: " + whose
+	}
+	switch edgeApproval(udb, user, caller, target) {
 	case edgeListed:
 		return "Runs: on its dispatch list"
 	case edgeGranted:
-		return "Runs: you approved it"
+		return "Runs: you allowed it"
 	case edgeAsks:
-		return "Asks you the first time"
+		return "Asks you the first time: its tool list is narrowed"
 	}
-	return ""
+	if owned {
+		return "Runs: your ruling"
+	}
+	return "Runs: its tool list is not narrowed, so it does not ask"
 }
 
 // dispatchReachable answers whether the caller's POLICY reaches target, by the
@@ -161,9 +252,7 @@ func agentReach(udb Database, user string, caller AgentRecord) []agentReachRow {
 		if adds == "" {
 			adds = "nothing this agent does not already have"
 		}
-		how := edgeApproval(udb, user, caller, target)
-		out = append(out, agentReachRow{ID: target.ID, Name: target.Name, Kind: "agent", Adds: adds,
-			FirstHandoff: firstHandoffLabel(how), Asks: how == edgeAsks, Granted: how == edgeGranted})
+		out = append(out, agentReachRow{ID: target.ID, Name: target.Name, Kind: "agent", Adds: adds})
 	}
 	for _, def := range ListPipelineDefs(udb, user) {
 		if r := pipelineReach(def); r.escalates() && auth.allowsPipeline(def) && inAppOf(caller, def.OwningApp, def.Owner) {
@@ -229,12 +318,8 @@ func (T *OrchestrateApp) handleAgentAccess(c *jsonapi.Call) (any, error) {
 		return nil, errNotFound
 	}
 	switch strings.TrimSpace(r.URL.Query().Get("view")) {
-	case "reach":
-		rows := agentReach(udb, user, rec)
-		if rows == nil {
-			rows = []agentReachRow{}
-		}
-		return rows, nil
+	case "handoffs":
+		return agentHandoffs(udb, user, rec), nil
 	case "workspace":
 		return T.accessWorkspaceRows(rec), nil
 	case "knowledge":

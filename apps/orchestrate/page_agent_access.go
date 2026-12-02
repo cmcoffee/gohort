@@ -21,7 +21,6 @@ package orchestrate
 import (
 	"net/http"
 	"net/url"
-	"sort"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -144,7 +143,6 @@ type accessPage struct {
 	notNowURL        string
 	removeURL        string
 	contactPresets   []ui.FieldPreset
-	callable         []ui.SelectOption
 	policyChoice     []ui.SelectOption
 	promoteURL       string
 	narrowURL        string
@@ -262,17 +260,6 @@ func (ap *accessPage) prepare() bool {
 			ap.contactPresets = append(ap.contactPresets, ui.FieldPreset{Label: e.Target, Value: e.Target})
 		}
 	}
-	// Everything this agent could be allowed to call, by name.
-	// The same agents every other picker offers (a hidden app agent, an
-	// app's own agent, a clone-only template or a retired seed is not one to
-	// grant anything about), with a registry app's agents under their app.
-	ap.callable = []ui.SelectOption{}
-	for _, a := range listAgents(ap.udb, ap.user) {
-		if a.ID != ap.agent.ID && !fleetHidden(a.ID) && !appOwnedAgent(a) {
-			ap.callable = append(ap.callable, ui.SelectOption{Value: a.ID, Label: a.Name, Group: agentGroupFor(a, "Your agents")})
-		}
-	}
-	sort.SliceStable(ap.callable, func(i, j int) bool { return appGroupsLast(ap.callable[i].Group, ap.callable[j].Group) })
 	ap.policyChoice = permissionLadder()
 	ap.promoteURL = T.WebPrefix() + "/api/console/permissions/promote?id={_id}"
 	ap.narrowURL = T.WebPrefix() + "/api/console/permissions/narrow?id={_id}&agent=" + url.QueryEscape(ap.agent.ID)
@@ -531,39 +518,29 @@ func (ap *accessPage) delegationSections() []ui.Section {
 		},
 		{
 			Group: "Delegation",
-			Title: "What happens when it calls one",
-			Subtitle: "The policy above decides WHICH agents it can call. This decides what happens when it calls one of them: " +
-				"runs straight away, stops and asks you first, or is refused.",
-			Detail: "Two layers, and this is the second. A decision here about an agent the dispatch policy does not reach does nothing, " +
-				"because the call never gets this far: widen the policy first, or pick a target that is already on the list.\n\n" +
-				"Ask first is the default for a target you have decided nothing about, which is why most agents do not appear here until you have.",
-			Body: ui.FormPanel{
-				PostURL:     ap.grantURL("agent"),
-				Method:      "POST",
-				SubmitLabel: "Grant",
-				Fields: []ui.FormField{
-					{Field: "subject", Type: "select", Label: "Which agent", Options: ap.callable,
-						Help:   "What this one may hand work to.",
-						Detail: "Whatever it calls runs with ITS catalog, not this agent's, so this is the blast radius rather than the tool list. Granted for THIS agent only."},
-					{Field: "value", Type: "select", Label: "And then", Options: ap.policyChoice,
-						Help: "Always allow runs it without asking. Ask first stops and waits for you. Never refuses it outright."},
-				},
-			},
-		},
-		{
-			Group: "Delegation",
-			Title: "This agent's own",
-			Subtitle: "Decisions that apply to this agent and nothing else. " +
-				"Where a control on this tab already carries its own state it is not repeated here, because the control IS the decision.",
+			Title: "Agents it can hand work to",
+			Subtitle: "Every agent the policy above lets it reach. Now says what a handoff does right now and why; Your ruling is the setting. " +
+				"Pick Always allow to approve one before it ever asks.",
+			Detail: "Whatever this agent hands work to runs with ITS tools, not this one's, so the agents that add the most are listed first.\n\n" +
+				"With no ruling, an agent whose tool list is narrowed asks you the first time it hands a given agent work: as a card in the chat, or on the Requests tab when nobody is watching. " +
+				"Always allow on that card or request sets the ruling here. An agent whose tool list is not narrowed does not ask.\n\n" +
+				"Ask first waits for you every time. Never refuses it. Clear takes the ruling back. Its own sub-agents and the agents on its dispatch list always run. " +
+				"A ruling for every agent is set below, and shows here in Now when this agent has none of its own.",
 			Body: ui.Table{
-				Source:    ap.decisions("delegation", "agent"),
-				RowKey:    "_id",
-				EmptyText: "No standing decisions about what it may call.",
+				Source:    ap.src + "&view=handoffs",
+				RowKey:    "id",
+				EmptyText: "Nothing. Its dispatch policy reaches no other agent.",
 				Columns: []ui.Col{
-					{Field: "Who", Label: ""},
-					{Field: "Detail", Label: "", Mute: true},
+					{Field: "name", Label: "Target"},
+					{Field: "adds", Label: "What it adds", Mute: true},
+					{Field: "now", Label: "Now", Mute: true},
 				},
-				RowActions: append(ap.policyLadder(), ap.scopeMove(false)),
+				RowActions: []ui.RowAction{
+					{Type: "segmented", Label: "Your ruling", Field: "_policy", PostTo: ap.handoffURL, HideIf: "_fixed",
+						Options: permissionLadder()},
+					{Type: "button", Label: "Clear", OnlyIf: "_ruled", PostTo: ap.handoffURL + "&policy=clear",
+						Confirm: "Take back this ruling? A narrowed agent then asks you the first time again."},
+				},
 			},
 		},
 		{
@@ -580,33 +557,6 @@ func (ap *accessPage) delegationSections() []ui.Section {
 					{Field: "Detail", Label: "", Mute: true},
 				},
 				RowActions: append(ap.policyLadder(), ap.scopeMove(true)),
-			},
-		},
-		{
-			Title: "What it can call",
-			Group: "Delegation",
-			Subtitle: "The blast radius. Whatever this agent hands work to runs with ITS catalog, not this one's, " +
-				"so the tools above are the floor and this list is how far past them the agent reaches.",
-			Detail: "Only targets that WIDEN it are listed: something that adds nothing it already has cannot extend the damage. " +
-				"A recipe appears when one of its steps runs an agent. Narrow this on the agent's own editor, under delegation.\n\n" +
-				"First handoff applies when this agent's tools are narrowed. Handing work to another agent could take it past that list, so the first time it hands a given agent work, you are asked: as a card in the chat, or on the Requests tab when nobody is watching, as in a group chat. " +
-				"This is separate from the dispatch setting, which says who it may reach, and Allow all does not answer it. " +
-				"Approve here to answer it ahead of time, or Remove to have it ask again. Its own sub-agents and the agents on its dispatch list never ask.",
-			Body: ui.Table{
-				Source:    ap.src + "&view=reach",
-				RowKey:    "name",
-				EmptyText: "Nothing. This agent cannot hand work to anything that would widen it.",
-				Columns: []ui.Col{
-					{Field: "name", Label: "Target"},
-					{Field: "kind", Label: "Kind", Mute: true},
-					{Field: "adds", Label: "What it adds", Mute: true},
-					{Field: "first_handoff", Label: "First handoff", Mute: true},
-				},
-				RowActions: []ui.RowAction{
-					{Type: "button", Label: "Approve", OnlyIf: "_asks", PostTo: ap.handoffURL + "&allow=1"},
-					{Type: "button", Label: "Remove", Variant: "danger", OnlyIf: "_granted", PostTo: ap.handoffURL + "&allow=0",
-						Confirm: "Take back this approval? The next time this agent hands that one work, it asks you again."},
-				},
 			},
 		},
 		{

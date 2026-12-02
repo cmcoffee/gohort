@@ -322,11 +322,16 @@ func (T *OrchestrateApp) handleAgentAccessTool(c *jsonapi.Call, body struct {
 	return jsonapi.Empty(http.StatusNoContent), nil
 }
 
-// handleAgentAccessHandoff approves, or takes back, a narrowed agent handing
-// one target work, ahead of the first time it would ask (edgeApproval): the
-// grant the chat card's Always allow saves. allow=1 approves, anything else
-// takes it back.
-func (T *OrchestrateApp) handleAgentAccessHandoff(c *jsonapi.Call, _ struct{}) (any, error) {
+// handleAgentAccessHandoff sets this agent's ruling on handing one target
+// work, from the Delegation table: allow, ask or block, or clear to take it
+// back. The ruling arrives as the row's segmented value, or as ?policy= from
+// the Clear button.
+//
+// The one writer for the table. Approving ahead of the first handoff is
+// picking allow here, the same record a request's Always allow writes.
+func (T *OrchestrateApp) handleAgentAccessHandoff(c *jsonapi.Call, body *struct {
+	Policy string `json:"_policy"`
+}) (any, error) {
 	r := c.R
 	user, udb := c.User, c.UDB
 	q := r.URL.Query()
@@ -344,7 +349,27 @@ func (T *OrchestrateApp) handleAgentAccessHandoff(c *jsonapi.Call, _ struct{}) (
 	case appOwnedAgent(target):
 		return nil, appAgentAccessRefusal(target)
 	}
-	setEdgeGrant(udb, caller, target, q.Get("allow") == "1")
+	policy := strings.TrimSpace(q.Get("policy"))
+	if policy == "" && body != nil {
+		policy = strings.TrimSpace(body.Policy)
+	}
+	if policy == "clear" {
+		removeDelegationDecision(user, caller.ID, target.ID)
+		return jsonapi.Empty(http.StatusNoContent), nil
+	}
+	if policy != PolicyAllow && policy != PolicyAsk && policy != PolicyBlock {
+		return nil, jsonapi.BadRequest("policy must be allow, ask, block or clear")
+	}
+	// A parent always reaches its own sub-agent, so a ruling there would read
+	// as a setting and do nothing.
+	if ownSubAgent(caller, target) {
+		return nil, jsonapi.BadRequest(agentName(target) + " is a sub-agent of this agent, and an agent can always call its own sub-agents.")
+	}
+	// Nor one its policy does not reach: the call is refused a layer earlier.
+	if !dispatchReachable(caller, target) {
+		return nil, jsonapi.BadRequest("this agent's dispatch policy does not reach " + agentName(target) + ", so a ruling about it could never take effect.")
+	}
+	setDelegationDecision(user, caller.ID, target.ID, policy)
 	return jsonapi.Empty(http.StatusNoContent), nil
 }
 

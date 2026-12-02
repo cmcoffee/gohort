@@ -97,20 +97,6 @@ func edgeApproval(udb Database, owner string, caller, target AgentRecord) string
 	return edgeAsks
 }
 
-// setEdgeGrant records or takes back the owner's standing yes to caller
-// handing target work, from the Access page.
-func setEdgeGrant(udb Database, caller, target AgentRecord, allow bool) {
-	if allow {
-		saveToolGrant(udb, *dispatchEdgeGrant(caller, target))
-		return
-	}
-	for _, g := range listToolGrants(udb, dispatchGrantScope(caller.ID)) {
-		if g.covers(dispatchGrantScope(caller.ID), "agents", target.ID) {
-			udb.Unset(toolGrantTable, g.ID)
-		}
-	}
-}
-
 // confirmDispatchEdge is the whole policy for one delegation: allowed outright,
 // already granted, or a question. A non-nil return is the refusal.
 func (t *chatTurn) confirmDispatchEdge(target AgentRecord) error {
@@ -129,7 +115,12 @@ func (t *chatTurn) confirmDispatchEdge(target AgentRecord) error {
 		// Read by the fail-closed path, which has no viewer to show a prompt
 		// to, so this sentence is the whole explanation the trail gets.
 		because:    fmt.Sprintf("%s has a narrowed tool list and has not been approved to delegate to %s", t.agent.Name, target.Name),
-		grant:      dispatchEdgeGrant(t.agent, target),
+		// Always allow records the ruling, the one record the gate, the
+		// Requests tab's Always allow and the agent's Delegation table share.
+		always: func() {
+			_, owner := t.fleetView()
+			setDelegationDecision(owner, t.agent.ID, target.ID, PolicyAllow)
+		},
 		grantLabel: "Always allow " + t.agent.Name + " → " + target.Name,
 	})
 	if ok {
@@ -143,18 +134,6 @@ func (t *chatTurn) confirmDispatchEdge(target AgentRecord) error {
 	return fmt.Errorf("agents(run): %q was not run. This agent has a narrowed tool list, so delegating to another agent needs the user's approval and it was not given. "+
 		"Ask the user to allow it, or to add %q to this agent's dispatch targets (Security & Access). Do what you can with your own tools, or say plainly that you could not.",
 		target.Name, target.Name)
-}
-
-// dispatchEdgeGrant is the standing yes to caller handing target work: what
-// the card's Always allow saves, and an approved queued handoff's Always allow
-// too (holdForOwner).
-func dispatchEdgeGrant(caller, target AgentRecord) *ToolGrant {
-	return &ToolGrant{
-		Scope:  dispatchGrantScope(caller.ID),
-		Tool:   "agents",
-		Prefix: target.ID,
-		Label:  chFirst(caller.Name, caller.ID) + " → " + chFirst(target.Name, target.ID),
-	}
 }
 
 // dispatchEscalationNote says what the target can do that the caller cannot, in

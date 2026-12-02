@@ -495,6 +495,10 @@ type toolConfirmRequest struct {
 	// describe narrowly.
 	grant      *ToolGrant
 	grantLabel string
+	// always, when set, is what the standing button does in place of saving
+	// grant: for a question whose yes is recorded somewhere other than a
+	// tool grant. It offers the button as grant does.
+	always func()
 	// moreGrants are saved with grant when the person picks it: the other
 	// commands of a chained line.
 	moreGrants []ToolGrant
@@ -518,7 +522,7 @@ func (t *chatTurn) escalateToolConfirm(req toolConfirmRequest) bool {
 	// The standing-grant button sits between allow-once and deny, and says
 	// what it would allow rather than "always" on its own — the user is
 	// agreeing to a specific future, so the button has to name it.
-	if req.grant != nil {
+	if req.grant != nil || req.always != nil {
 		actions = append(actions, map[string]any{"label": req.grantLabel, "value": "always"})
 	}
 	actions = append(actions, map[string]any{"label": "Deny", "value": "deny", "variant": "danger"})
@@ -529,6 +533,11 @@ func (t *chatTurn) escalateToolConfirm(req toolConfirmRequest) bool {
 	if picked == "session" && req.sessionKey != "" {
 		allowForSession(req.sessionKey)
 		t.turnDiag("tool-grant", fmt.Sprintf("You allowed %s for the rest of this session.", req.tool))
+	}
+	if picked == "always" && req.always != nil {
+		req.always()
+		t.turnDiag("tool-grant", fmt.Sprintf("You allowed %s from now on.", strings.TrimPrefix(req.grantLabel, "Always allow ")))
+		return true
 	}
 	// Persist the standing grant only when the user picked THAT button.
 	if picked == "always" && req.grant != nil {
