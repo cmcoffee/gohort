@@ -137,6 +137,11 @@ func (T *Extensions) Routes() {
 		"DELETE": jsonapi.Delete(T.DB, T.handleSkillDelete),
 	}.Serve)
 	T.HandleFunc("/api/skills/", T.handleUserSkillOne)
+	// Skills other people made the caller a maintainer of (skill_maintainers.go).
+	T.HandleFunc("/api/maintained-skills", jsonapi.Methods{
+		"GET":  jsonapi.Get(T.DB, T.handleMaintainedSkills),
+		"POST": jsonapi.Post(T.DB, T.handleMaintainedSkillSave),
+	}.Serve)
 	// A tool's kept versions (tool_revisions.go).
 	T.HandleFunc("/api/tools/", T.handleUserToolOne)
 	T.HandleFunc("/api/skill-tools", jsonapi.Get(T.DB, T.handleSkillToolOptions))
@@ -1262,6 +1267,8 @@ func (T *Extensions) handleUserSkills(c *jsonapi.Call) (any, error) {
 				// has to be on the wire or it opens empty and the first
 				// save silently clears the share.
 				out["allowed_users"] = nonNilStrings(s.AllowedUsers)
+				// The Maintainer mark on each person, on the same picker.
+				out["maintainers"] = nonNilStrings(s.Maintainers)
 			}
 			return out, nil
 		}
@@ -1402,6 +1409,24 @@ type skillSave struct {
 	// the two above, so the behaviour form does not wipe a share it
 	// never showed.
 	AllowedUsers *[]string `json:"allowed_users"`
+	// Who of them may also maintain it (SkillRecord.Maintainers).
+	Maintainers *[]string `json:"maintainers"`
+}
+
+// conditions reads the form's condition rows, validated here rather than at
+// the store: the error has to say what is missing while the person still has
+// the form on screen. Nil when the form did not carry them.
+func (body skillSave) conditions() ([]SkillCase, error) {
+	if body.Conditions == nil {
+		return nil, nil
+	}
+	// With the instructions the save carries: the If applies them.
+	parsed := SkillRecord{Instructions: body.Instructions}
+	parsed.SetConditionRows(*body.Conditions)
+	if probs := parsed.ConditionProblems(); len(probs) > 0 {
+		return nil, jsonapi.BadRequest(strings.Join(probs, "; "))
+	}
+	return parsed.Conditions, nil
 }
 
 // handleSkillSave creates (no ?id=) or edits (?id=) a skill's BEHAVIOR fields
@@ -1412,17 +1437,9 @@ type skillSave struct {
 // ships code or grants tools stays in Builder. Own namespace only.
 func (T *Extensions) handleSkillSave(c *jsonapi.Call, body skillSave) (any, error) {
 	user, id := c.User, strings.TrimSpace(c.R.URL.Query().Get("id"))
-	// Validated here rather than at the store: the error has to say what
-	// is missing while the person still has the form on screen.
-	var conditions []SkillCase
-	if body.Conditions != nil {
-		// With the instructions the save carries: the If applies them.
-		parsed := SkillRecord{Instructions: body.Instructions}
-		parsed.SetConditionRows(*body.Conditions)
-		if probs := parsed.ConditionProblems(); len(probs) > 0 {
-			return nil, jsonapi.BadRequest(strings.Join(probs, "; "))
-		}
-		conditions = parsed.Conditions
+	conditions, err := body.conditions()
+	if err != nil {
+		return nil, err
 	}
 	name := strings.TrimSpace(body.Name)
 	if name == "" {
@@ -1437,7 +1454,7 @@ func (T *Extensions) handleSkillSave(c *jsonapi.Call, body skillSave) (any, erro
 		}
 		rec = found
 	}
-	if rec.published && body.AllowedUsers != nil && len(*body.AllowedUsers) > 0 {
+	if rec.published && (nonEmpty(body.AllowedUsers) || nonEmpty(body.Maintainers)) {
 		return nil, jsonapi.BadRequest(publishedShareRefusal)
 	}
 	// One name, one skill, per person: a create or a rename onto a name
@@ -1466,6 +1483,9 @@ func (T *Extensions) handleSkillSave(c *jsonapi.Call, body skillSave) (any, erro
 	if body.AllowedUsers != nil {
 		rec.AllowedUsers = *body.AllowedUsers
 	}
+	if body.Maintainers != nil {
+		rec.Maintainers = *body.Maintainers
+	}
 	if _, err := rec.save(); err != nil {
 		return nil, err
 	}
@@ -1484,19 +1504,20 @@ func (T *Extensions) handleSkillGrants(c *jsonapi.Call, body struct {
 	AllowedTools        *[]string `json:"allowed_tools"`
 	AttachedCollections *[]string `json:"attached_collections"`
 	AllowedUsers        *[]string `json:"allowed_users"`
+	Maintainers         *[]string `json:"maintainers"`
 }) (any, error) {
 	id := strings.TrimSpace(c.R.URL.Query().Get("id"))
 	if id == "" {
 		return nil, jsonapi.BadRequest("missing id")
 	}
-	if body.AllowedTools == nil && body.AttachedCollections == nil && body.AllowedUsers == nil {
+	if body.AllowedTools == nil && body.AttachedCollections == nil && body.AllowedUsers == nil && body.Maintainers == nil {
 		return nil, jsonapi.BadRequest("nothing to change")
 	}
 	rec, found := findOwnSkill(c.User, id)
 	if !found {
 		return nil, jsonapi.NotFound("skill not found")
 	}
-	if rec.published && body.AllowedUsers != nil && len(*body.AllowedUsers) > 0 {
+	if rec.published && (nonEmpty(body.AllowedUsers) || nonEmpty(body.Maintainers)) {
 		return nil, jsonapi.BadRequest(publishedShareRefusal)
 	}
 	if body.AllowedTools != nil {
@@ -1508,11 +1529,17 @@ func (T *Extensions) handleSkillGrants(c *jsonapi.Call, body struct {
 	if body.AllowedUsers != nil {
 		rec.AllowedUsers = *body.AllowedUsers
 	}
+	if body.Maintainers != nil {
+		rec.Maintainers = *body.Maintainers
+	}
 	if _, err := rec.save(); err != nil {
 		return nil, err
 	}
 	return jsonapi.Empty(http.StatusNoContent), nil
 }
+
+// nonEmpty is a posted list that names someone.
+func nonEmpty(list *[]string) bool { return list != nil && len(*list) > 0 }
 
 // handleSkillDelete removes one of the user's skills.
 func (T *Extensions) handleSkillDelete(c *jsonapi.Call, _ struct{}) (any, error) {
@@ -2627,7 +2654,7 @@ func (T *Extensions) skillsSection() ui.Section {
 								// anything to the whole deployment is an
 								// administrator's decision; who you hand a skill to
 								// is yours.
-								ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.78rem);color:var(--text-mute);text-transform:uppercase;letter-spacing:0.04em;margin-top:0.8rem">Shared with</div><div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">Other people, or a team you are on, who may use this skill. Empty means private to you. They get the behaviour, not the authorship: it activates on their turns and they cannot edit or delete it. Bundled tools do not travel, because that would run your code in their session. Attached collections do travel as references, and each resolves only for someone who can already read it.</div>`},
+								ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.78rem);color:var(--text-mute);text-transform:uppercase;letter-spacing:0.04em;margin-top:0.8rem">Shared with</div><div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">Other people, or a team you are on, who may use this skill. Empty means private to you. They get the behaviour, not the authorship: it activates on their turns, and only a maintainer can change it. Bundled tools do not travel, because that would run your code in their session. Attached collections do travel as references, and each resolves only for someone who can already read it.</div>`},
 								ui.ACLPicker(ui.ACLPickerConfig{
 									OptionsSource: "api/user-candidates?groups=1",
 									RecordSource:  "api/skills?id={id}",
@@ -2637,6 +2664,11 @@ func (T *Extensions) skillsSection() ui.Section {
 									Noun:          "user",
 									Intro:         "People, or a team you are on, who may use this skill.",
 									EmptyText:     "No other users to share with yet.",
+									FlagField:     "maintainers",
+									FlagLabel:     "Maintainer",
+									FlagOffLabel:  "Can use",
+									FlagHelp:      "Maintainer: change its description, triggers, instructions and conditions, on your skill, and its history names them. Its name, the tools and collections it carries, who it is shared with, publishing, disabling and deleting it stay yours.",
+									FlagWhenField: "named",
 								}),
 							}}),
 							// A published skill lives in the deployment's list, not the
@@ -2705,6 +2737,7 @@ func (T *Extensions) skillsSection() ui.Section {
 					},
 				}},
 			},
+			maintainedSkillsSubsection(),
 			ui.Subsection{
 				Title:    "Published by your deployment",
 				Subtitle: "Behaviour packs that apply to everybody, including you.",

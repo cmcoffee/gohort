@@ -130,7 +130,7 @@ func (T *Scribe) handleSectionDiscuss(w http.ResponseWriter, r *http.Request, ud
 		return
 	}
 	if !canEdit {
-		http.Error(w, "You need edit access to this guide to work on its sections.", http.StatusForbidden)
+		http.Error(w, "Only this guide's owner or a maintainer can work on its sections.", http.StatusForbidden)
 		return
 	}
 	var body discussBody

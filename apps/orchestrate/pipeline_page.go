@@ -354,7 +354,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 			Title:    "Who may run this pipeline",
 			Subtitle: recipeShareSubtitle("pipeline", def.Published, publishPending(pipelinePromotionKind, def.Owner, def.Name)),
 			Detail: "They run YOUR recipe against THEIR agents, tools and credentials: nothing of yours travels with the share, and nothing of theirs comes back. " +
-				"A recipient can run it and take a copy. Can edit lets one of them change its stages too, in your copy; who it is shared with, the agents that carry it, and deleting it stay yours. Everyone can run it and never edit it. An admin can audit or revoke shares.\n\n" + recipeEveryoneDetail,
+				"A recipient can run it and take a copy. Making one of them a maintainer lets them change its stages too, in your copy; who it is shared with, the agents that carry it, and deleting it stay yours. Everyone can run it and never maintain it. An admin can audit or revoke shares.\n\n" + recipeEveryoneDetail,
 			Body: ui.ACLPicker(ui.ACLPickerConfig{
 				OptionsSource: "api/user-candidates?groups=1&everyone=" + everyoneParam(def.Published),
 				RecordSource:  "api/pipelines/" + url_(def.ID) + "/share",
@@ -365,9 +365,9 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 				Intro:         "Everyone, people, or a team you are on, who may run this pipeline.",
 				EmptyText:     "No other users to share with yet.",
 				FlagField:     "editors",
-				FlagLabel:     "Can edit",
+				FlagLabel:     "Maintainer",
 				FlagOffLabel:  "Can run",
-				FlagHelp:      "Can edit: change its name, description and stages, in your copy. Sharing, the agents that carry it and deleting it stay yours.",
+				FlagHelp:      "Maintainer: change its name, description and stages, in your copy. Sharing, the agents that carry it and deleting it stay yours.",
 				FlagWhenField: "named",
 			}),
 		})

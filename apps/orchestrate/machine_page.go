@@ -490,7 +490,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		Title:    "Who may run this machine",
 		Subtitle: recipeShareSubtitle("machine", def.Published, publishPending(machinePromotionKind, def.Owner, def.Name)),
 		Detail: "They run YOUR procedure against THEIR agents, tools and credentials: nothing of yours travels with the share, and nothing of theirs comes back. " +
-			"A recipient can run it, put it on a timetable, hand it to their agents, and take a copy. Can edit lets one of them change its steps too, in your copy; who it is shared with, the agents that carry it, and deleting it stay yours. Everyone can run it and never edit it. An admin can audit or revoke shares.\n\n" + recipeEveryoneDetail,
+			"A recipient can run it, put it on a timetable, hand it to their agents, and take a copy. Making one of them a maintainer lets them change its steps too, in your copy; who it is shared with, the agents that carry it, and deleting it stay yours. Everyone can run it and never maintain it. An admin can audit or revoke shares.\n\n" + recipeEveryoneDetail,
 		Body: ui.ACLPicker(ui.ACLPickerConfig{
 			OptionsSource: "api/user-candidates?groups=1&everyone=" + everyoneParam(def.Published),
 			RecordSource:  "api/machines/" + url_(def.ID) + "/share",
@@ -501,9 +501,9 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 			Intro:         "Everyone, people, or a team you are on, who may run this machine.",
 			EmptyText:     "No other users to share with yet.",
 			FlagField:     "editors",
-			FlagLabel:     "Can edit",
+			FlagLabel:     "Maintainer",
 			FlagOffLabel:  "Can run",
-			FlagHelp:      "Can edit: change its name, description and steps, in your copy. Sharing, the agents that carry it and deleting it stay yours.",
+			FlagHelp:      "Maintainer: change its name, description and steps, in your copy. Sharing, the agents that carry it and deleting it stay yours.",
 			FlagWhenField: "named",
 		}),
 	})

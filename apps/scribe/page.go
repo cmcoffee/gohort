@@ -458,7 +458,7 @@ const scribeImageAction = `function(ctx){
       fetch('image?' + qp, {credentials:'same-origin'}).then(function(r){ return r.json(); }).then(function(d){
         window.uiOpenSimpleModal({title:'Header image', width:'560px', mount: function(body, dlg){
           if (!d || !d.can_edit){
-            body.appendChild(el('p', {class:'guide-kn-intro', text:'Only someone who can edit this guide can change its header image.'}));
+            body.appendChild(el('p', {class:'guide-kn-intro', text:'Only the owner or a maintainer of this guide can change its header image.'}));
             return;
           }
           var preview = el('div', {class:'scribe-img-preview'});
@@ -999,7 +999,7 @@ const guideSourcesAction = `function(ctx){
 
 // guideShareAction is the 'guides_share' client action behind the Share
 // toolbar button: the shared people-and-teams picker, with Everyone as one
-// more choice, and Can edit / Can view on each. It saves as it changes.
+// more choice, and Maintainer / Can view on each. It saves as it changes.
 // Owner/admin only (server-enforced).
 const guideShareAction = `function(ctx){
       var gid = ctx.recordId;
@@ -1020,8 +1020,8 @@ const guideShareAction = `function(ctx){
             noun:'person or team',
             intro:'Who can open this guide: people, a team you are on, or everyone signed in. Each starts able to read and export it. Everyone needs an administrator to approve it.',
             empty_text:'There is no one else on this deployment to share with yet.',
-            flag_field:'editors', flag_label:'Can edit', flag_off_label:'Can view',
-            flag_help:'Can edit: change sections and write with the assistant. Only you can change sharing, delete the guide, or manage its knowledge and sources.',
+            flag_field:'editors', flag_label:'Maintainer', flag_off_label:'Can view',
+            flag_help:'Maintainer: change sections and write with the assistant. Only you can change sharing, delete the guide, or manage its knowledge and sources.',
             invalidate:['guides']
           }, body);
         }});
@@ -1144,7 +1144,7 @@ const guidePublishAction = `function(ctx){
             return;
           }
           if (!d.can_publish){
-            body.appendChild(el('p', {class:'guide-kn-intro', text:'You need edit access to this guide to publish it.'}));
+            body.appendChild(el('p', {class:'guide-kn-intro', text:'Only the owner or a maintainer of this guide can publish it.'}));
             return;
           }
           var view = el('div', {});

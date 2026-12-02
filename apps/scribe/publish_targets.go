@@ -258,7 +258,7 @@ func (T *Scribe) handlePublishTo(c *jsonapi.Call, body struct {
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("You need edit access to publish this guide.")
+		return nil, jsonapi.Forbidden("Only this guide's owner or a maintainer can publish it.")
 	}
 	var spec docs.PublishTargetSpec
 	for _, s := range docs.PublishTargetSpecs(r.Context(), user) {
@@ -320,7 +320,7 @@ func (T *Scribe) handlePublishStop(c *jsonapi.Call, _ struct{}) (any, error) {
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("You need edit access to this guide to stop its publish.")
+		return nil, jsonapi.Forbidden("Only this guide's owner or a maintainer can stop its publish.")
 	}
 	return map[string]any{"stopping": stopPublishJob(id)}, nil
 }

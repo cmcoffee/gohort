@@ -343,7 +343,7 @@ func recipeEditRefusal(ed recipeEdit, noun, owner, verb string) error {
 	if ed.ok {
 		return nil
 	}
-	return jsonapi.Forbidden("this " + noun + " is shared with you by " + owner + " to run, so you can run and copy it but not " + verb + " it: ask " + owner + " to give you edit access, or duplicate it and edit your copy")
+	return jsonapi.Forbidden("this " + noun + " is shared with you by " + owner + " to run, so you can run and copy it but not " + verb + " it: ask " + owner + " to make you a maintainer of it, or duplicate it and edit your copy")
 }
 
 // recipeEditorOnly is recipeEditRefusal for a raw handler: it writes the

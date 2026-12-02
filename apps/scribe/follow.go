@@ -285,7 +285,7 @@ func (T *Scribe) handleUpdateFromSources(c *jsonapi.Call, _ struct{}) (any, erro
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("You need edit access to update this guide.")
+		return nil, jsonapi.Forbidden("Only this guide's owner or a maintainer can update it.")
 	}
 	// The findings go to the owner's Curator, which is the one that files
 	// into the owner's guide.

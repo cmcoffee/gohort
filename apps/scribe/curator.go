@@ -118,7 +118,7 @@ func (cs *curatorSession) resolveEditable(guideID string) (Guide, Database, erro
 		return Guide{}, nil, fmt.Errorf("no guide %q", guideID)
 	}
 	if !(CanManageShared(cs.user, owner, false) || g.editableBy(owner, cs.user)) {
-		return Guide{}, nil, fmt.Errorf("no edit access to guide %q", guideID)
+		return Guide{}, nil, fmt.Errorf("you are not the owner or a maintainer of guide %q", guideID)
 	}
 	return g, ownerUDB, nil
 }

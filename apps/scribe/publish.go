@@ -180,7 +180,7 @@ func (T *Scribe) handleRepublish(c *jsonapi.Call, _ struct{}) (any, error) {
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("You need edit access to publish this guide.")
+		return nil, jsonapi.Forbidden("Only this guide's owner or a maintainer can publish it.")
 	}
 	prev, ok := docs.FindPublishRecord(g.Published, kind)
 	if !ok {

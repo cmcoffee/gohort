@@ -79,7 +79,7 @@ func (T *Scribe) everyoneGuides() []shareledger.Grant {
 		}
 		reach := "Everyone can read"
 		if g.everyoneLevel() == guideLevelEdit {
-			reach = "Everyone can edit"
+			reach = "Everyone maintains it"
 		}
 		out = append(out, shareledger.Grant{ID: id, Name: g.Title, Owner: owner, Reach: reach})
 	}

@@ -69,7 +69,7 @@ func (T *Scribe) handleImageUpload(w http.ResponseWriter, r *http.Request, udb D
 		return
 	}
 	if !canEdit {
-		http.Error(w, "you don't have edit access to this guide", http.StatusForbidden)
+		http.Error(w, "only this guide's owner or a maintainer can change it", http.StatusForbidden)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxGuideImageBytes+(1<<20))

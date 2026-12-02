@@ -100,6 +100,15 @@ type SkillRecord struct {
 	// tool NAMES, which resolve in their own namespace like every other
 	// dependency of a shared thing. See sharedSkillsFor.
 	AllowedUsers []string `json:"allowed_users,omitempty"`
+	// Maintainers are the people and teams among AllowedUsers who may also
+	// change the skill's behaviour for its owner: its description, triggers,
+	// instructions and conditions, on the owner's record, with the history
+	// naming them (SaveSkillAs). Its name, the tools and collections it
+	// carries, who it is shared with, publishing, muting and deleting it stay
+	// the owner's. Kept to the share list on every save, so taking someone off
+	// the share takes their maintenance with it, and cleared with it when the
+	// skill is published.
+	Maintainers []string `json:"maintainers,omitempty"`
 
 	// SharedFrom / SharedOmitted are set on the COPY a recipient sees, never
 	// stored: sharedSkillsFor fills them in as it strips what cannot travel.
@@ -610,6 +619,56 @@ func skillSharedWith(s SkillRecord, owner, user string) bool {
 	return SharedWithUser(s.AllowedUsers, owner, user)
 }
 
+// SkillMaintainedBy says whether user may change owner's skill as one of its
+// maintainers: named on it, or on a team named on it, and still on its share.
+func SkillMaintainedBy(s SkillRecord, owner, user string) bool {
+	if strings.TrimSpace(user) == "" || strings.EqualFold(owner, user) {
+		return false
+	}
+	return SharedWithUser(maintainersOnShare(s.Maintainers, s.AllowedUsers), owner, user) && skillSharedWith(s, owner, user)
+}
+
+// maintainersOnShare keeps the maintainers the share list also names: a
+// maintainer is someone the skill is shared with who may also change it.
+// Never Everyone: a maintainer is a person or a team, named.
+func maintainersOnShare(maintainers, shared []string) []string {
+	if len(maintainers) == 0 {
+		return nil
+	}
+	on := make(map[string]bool, len(shared))
+	for _, u := range shared {
+		on[strings.ToLower(strings.TrimSpace(u))] = true
+	}
+	var out []string
+	for _, m := range maintainers {
+		if k := strings.ToLower(strings.TrimSpace(m)); k != "" && k != ShareEveryone && on[k] {
+			out = append(out, strings.TrimSpace(m))
+		}
+	}
+	return out
+}
+
+// MaintainedSkills is every skill other people have made this user a
+// maintainer of, each with SharedFrom set to its owner. Muted ones are listed
+// too: fixing one is a reason to be its maintainer.
+func MaintainedSkills(db Database, username string) []SkillRecord {
+	store := skillStore(db)
+	if store == nil || strings.TrimSpace(username) == "" {
+		return nil
+	}
+	var out []SkillRecord
+	for _, ref := range SharedRefsFor(store, sharedSkillsTable, username) {
+		for _, s := range LoadSkills(db, ref.Owner) {
+			if s.ID == ref.ID && SkillMaintainedBy(s, ref.Owner, username) {
+				s.SharedFrom = ref.Owner
+				out = append(out, s)
+			}
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool { return out[i].Updated.After(out[j].Updated) })
+	return out
+}
+
 // AvailableSkills is every skill this user may use: their own, plus the ones
 // shared with them. The order puts the user's own first, because a name
 // collision should resolve to the skill they wrote.
@@ -707,6 +766,7 @@ func SaveSkillAs(db Database, username string, s SkillRecord, reason string) (Sk
 	}
 	s.Owner = username
 	s.Updated = time.Now()
+	s.Maintainers = maintainersOnShare(s.Maintainers, s.AllowedUsers)
 	// The condition is NOT validated here. Storage stores; the doors validate
 	// (the skill forms, the Builder tool). An incomplete condition is not
 	// checked (Conditional), so it never gates anything.
@@ -1722,7 +1782,7 @@ func saveDeploymentSkill(db Database, owner string, s SkillRecord, reason string
 	s.Owner = owner
 	s.Created = all[at].Created
 	s.Tools = nil
-	s.AllowedUsers = nil
+	s.AllowedUsers, s.Maintainers = nil, nil
 	s.SharedFrom, s.SharedOmitted, s.AwaitingApproval = "", nil, false
 	s.Updated = time.Now()
 	// An administrator approved this text going to everybody, so changing it
@@ -1922,7 +1982,7 @@ func approveSkillRequest(owner, name string) error {
 		}
 	}
 	want.ID, want.Owner, want.Created = all[at].ID, owner, all[at].Created
-	want.Tools, want.AllowedUsers = nil, nil
+	want.Tools, want.AllowedUsers, want.Maintainers = nil, nil, nil
 	want.SharedFrom, want.SharedOmitted, want.AwaitingApproval = "", nil, false
 	// Whether it runs stays the author's latest word, not the one at asking.
 	want.Disabled = all[at].Disabled
@@ -2015,7 +2075,7 @@ func promoteSkillToDeployment(owner, id string, frozen *SkillRecord) error {
 	// The peer shares go: everybody has it now, so a list naming three people
 	// decides nothing, and leaving it would have a later narrowing silently
 	// restore an ACL the owner had forgotten.
-	published.AllowedUsers = nil
+	published.AllowedUsers, published.Maintainers = nil, nil
 
 	existing := allDeploymentSkills(nil)
 	store.Set(deploymentSkillsTable, "all", append(existing, published))
@@ -2073,7 +2133,7 @@ func NarrowSkillToOwner(db Database, owner, id string) error {
 	// skill; there is none now, so it is not left in the queue to approve.
 	promotion.WithdrawPromotionRequest(store, owner, SkillPromotionKind, taken.Name)
 	store.Unset(skillRequestsTable, PromotionRequestKey(SkillPromotionKind, owner, taken.Name))
-	taken.AllowedUsers = nil
+	taken.AllowedUsers, taken.Maintainers = nil, nil
 	if _, err := SaveSkillAs(db, owner, *taken, "unpublished"); err != nil {
 		// Put it back rather than losing it between two tables.
 		store.Set(deploymentSkillsTable, "all", all)

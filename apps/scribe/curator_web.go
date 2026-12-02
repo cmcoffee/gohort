@@ -92,7 +92,7 @@ func undoAvailability(appDB, udb Database, user string, e CuratorEntry) (bool, s
 		return false, "that guide no longer exists"
 	}
 	if !(CanManageShared(user, owner, false) || g.editableBy(owner, user)) {
-		return false, "you don't have edit access to that guide"
+		return false, "only that guide's owner or a maintainer can change it"
 	}
 	if _, revOK := loadRevision(ownerUDB, e.GuideID, e.PriorRev); !revOK {
 		return false, "the revision this would restore has aged out of the guide's history"

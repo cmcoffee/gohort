@@ -337,7 +337,7 @@ const (
 	errAlreadyUndone    = curatorErr("that change has already been undone")
 	errNothingToRestore = curatorErr("that entry changed no document, so there is nothing to undo")
 	errGuideGone        = curatorErr("that guide no longer exists")
-	errNoEditAccess     = curatorErr("you don't have edit access to that guide")
+	errNoEditAccess     = curatorErr("only that guide's owner or a maintainer can change it")
 	errRevisionAged     = curatorErr("the revision this would restore has aged out of the guide's history")
 )
 

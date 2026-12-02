@@ -169,7 +169,7 @@ func (T *Scribe) handleKeepPublished(c *jsonapi.Call, body struct {
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("You need edit access to this guide to change how it is published.")
+		return nil, jsonapi.Forbidden("Only this guide's owner or a maintainer can change how it is published.")
 	}
 	g.KeepPublished = body.On
 	saveGuide(ownerUDB, g)

@@ -20,7 +20,7 @@ func TestAnEveryoneGuideIsListedAndTakenBack(t *testing.T) {
 	}
 	listed := false
 	for _, g := range shareledger.Published() {
-		if g.Kind == guidePromotionKind && g.ID == "g1" && g.Owner == "alice" && g.Reach == "Everyone can edit" {
+		if g.Kind == guidePromotionKind && g.ID == "g1" && g.Owner == "alice" && g.Reach == "Everyone maintains it" {
 			listed = true
 		}
 	}

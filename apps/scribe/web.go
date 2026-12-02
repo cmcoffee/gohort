@@ -311,7 +311,7 @@ func (T *Scribe) handleBody(c *jsonapi.Call, body struct {
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("you don't have edit access to this guide")
+		return nil, jsonapi.Forbidden("only this guide's owner or a maintainer can change it")
 	}
 	g.Sections = sectionsFromMarkdown(body.Markdown, g.Sections)
 	T.storeEmbeddedImages(&g, ownerUDB)
@@ -355,7 +355,7 @@ func (T *Scribe) guideImage(c *jsonapi.Call) (Guide, Database, error) {
 		return Guide{}, nil, errNoGuide
 	}
 	if !canEdit {
-		return Guide{}, nil, jsonapi.Forbidden("you don't have edit access to this guide")
+		return Guide{}, nil, jsonapi.Forbidden("only this guide's owner or a maintainer can change it")
 	}
 	return g, ownerUDB, nil
 }
@@ -701,7 +701,7 @@ func (T *Scribe) handleRestore(c *jsonapi.Call, _ struct{}) (any, error) {
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("you don't have edit access to this guide")
+		return nil, jsonapi.Forbidden("only this guide's owner or a maintainer can change it")
 	}
 	revID := strings.TrimSpace(r.URL.Query().Get("rev"))
 	rev, ok := loadRevision(ownerUDB, id, revID)
@@ -774,7 +774,7 @@ func (T *Scribe) handleAudit(c *jsonapi.Call, _ struct{}) (any, error) {
 		return nil, errNoGuide
 	}
 	if !(CanManageShared(user, owner, RequestIsAdmin(r)) || g.editableBy(owner, user)) {
-		return nil, jsonapi.Forbidden("you don't have edit access to this guide")
+		return nil, jsonapi.Forbidden("only this guide's owner or a maintainer can change it")
 	}
 	if len(g.Sections) == 0 {
 		return map[string]string{"report": "_This guide has no sections yet: nothing to audit._"}, nil
@@ -929,7 +929,7 @@ func (T *Scribe) editableSection(c *jsonapi.Call) (Guide, int, Database, error) 
 		return Guide{}, 0, nil, err
 	}
 	if !canEdit {
-		return Guide{}, 0, nil, jsonapi.Forbidden("you don't have edit access to this guide")
+		return Guide{}, 0, nil, jsonapi.Forbidden("only this guide's owner or a maintainer can change it")
 	}
 	return g, idx, ownerUDB, nil
 }
@@ -973,7 +973,7 @@ func (T *Scribe) handleSectionMove(c *jsonapi.Call, _ struct{}) (any, error) {
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("you don't have edit access to this guide")
+		return nil, jsonapi.Forbidden("only this guide's owner or a maintainer can change it")
 	}
 	secs := g.sorted()
 	idx := -1
@@ -1008,7 +1008,7 @@ func (T *Scribe) handleSectionAdd(c *jsonapi.Call, body *struct {
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("you don't have edit access to this guide")
+		return nil, jsonapi.Forbidden("only this guide's owner or a maintainer can change it")
 	}
 	var title, markdown string
 	if body != nil {

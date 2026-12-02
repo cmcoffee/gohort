@@ -123,7 +123,7 @@ func (g *guideTarget) Append(ctx context.Context, user, docID, newDocTitle, sect
 		return "", fmt.Errorf("guide %q not found", docID)
 	}
 	if !(CanManageShared(user, owner, false) || resolved.editableBy(owner, user)) {
-		return "", fmt.Errorf("you don't have edit access to that guide")
+		return "", fmt.Errorf("only that guide's owner or a maintainer can change it")
 	}
 	if orch := agenthost.Get(); orch != nil {
 		if _, err := g.app.runIncorporate(ctx, udb, orch, user, docID, sectionTitle, markdown, resolved.Private); err != nil {
