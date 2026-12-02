@@ -1277,3 +1277,78 @@ func TestAPHPErrorLogLineIsDatedByItsOwnStamp(t *testing.T) {
 		t.Errorf("an ISO line changed: %v %v", got, ok)
 	}
 }
+
+// A file whose lines open with a time in a layout of the table is read by
+// that layout, chosen once per file from its lines and read only at the start
+// of each line, so a time a line quotes never stands for it. Slash dates settle
+// day-first or month-first on the lines only one order can read. A line that
+// opens with a time none of them reads is left undated and named in a count
+// over time, not dated by a time it quotes.
+func TestALogIsReadByTheLayoutItsLinesOpenWith(t *testing.T) {
+	when := time.Date(2026, 11, 22, 21, 41, 31, 0, time.UTC)
+	for _, c := range []struct {
+		format string
+		lines  []string
+		first  time.Time
+	}{
+		{"stamp:php", []string{`[22-Nov-2026 21:41:31 UTC] PHP Notice: IssueInstant="2026-11-22T21:05:41.143Z"`, `[22-Nov-2026 21:41:32 UTC] PHP Warning: x`}, when},
+		{"stamp:apache", []string{"[Sun Nov 22 21:41:31.123456 2026] [core:error] [pid 1] AH00126", "[Sun Nov 22 21:41:40 2026] [mpm:notice] resuming"}, when},
+		{"stamp:day-month-year", []string{"22 Nov 2026 21:41:31,123 ERROR [main] boom", "22 Nov 2026 21:41:33,001 INFO done"}, when},
+		{"stamp:month-day-year", []string{"Nov 22, 2026 9:41:31 PM org.apache.catalina.core Starting", "Nov 22, 2026 9:41:35 PM org.apache INFO up"}, when},
+		{"stamp:slash-day-first", []string{"22/11/2026 21:41:31 start", "05/11/2026 08:00:00 earlier"}, when},
+		{"stamp:slash-month-first", []string{"11/22/2026 9:41:31 PM start", "11/05/2026 8:00:00 AM earlier"}, when},
+		{"stamp:mysql", []string{"261122 21:41:31 [ERROR] Plugin 'x' failed", "261122  9:00:00 [Note] up"}, when},
+		{"stamp:epoch", []string{"[1795390891] something", "1795390891.250 another"}, time.Unix(1795390891, 0).UTC()},
+	} {
+		if got := DetectFormat(c.lines); got != c.format {
+			t.Errorf("%q detected as %q, want %q", c.lines[0], got, c.format)
+			continue
+		}
+		got, ok := ParseTime(c.format, 0, c.lines[0])
+		if !ok || !got.Equal(c.first) {
+			t.Errorf("%s: %q dated %v (%v), want %v", c.format, c.lines[0], got, ok, c.first)
+		}
+		if _, ok := ParseTime(c.format, 0, "    at com.example.Main.run(Main.java:42) 2026-11-22T01:00:00Z"); ok {
+			t.Errorf("%s: a continuation line was dated by a time it quotes", c.format)
+		}
+	}
+	// Dates either order could read go month-first, the table's order.
+	if got := DetectFormat([]string{"03/04/2026 10:00:00 a", "05/06/2026 11:00:00 b"}); got != "stamp:slash-month-first" {
+		t.Errorf("ambiguous slash dates: %q", got)
+	}
+	// A bare ten-digit number opening each line is an id, not a time.
+	if got := DetectFormat([]string{"1795390891 order shipped", "1795390999 order held"}); got != FormatText {
+		t.Errorf("ids read as times: %q", got)
+	}
+	// Existing formats are untouched.
+	if got := DetectFormat([]string{"2026-11-22T21:41:31Z a", "2026-11-22T21:41:32Z b"}); got != FormatISO {
+		t.Errorf("an ISO log is now %q", got)
+	}
+	if got := DetectFormat([]string{"Nov 22 21:41:31 host sshd[1]: x", "Nov 22 21:41:32 host sshd[1]: y"}); got != FormatSyslog {
+		t.Errorf("a syslog is now %q", got)
+	}
+
+	unknown := `2026.11.22-21:41:31 [W] SAML IssueInstant="2026-11-22T21:05:41.143Z"`
+	if !OpensWithUnreadTime(unknown) {
+		t.Error("a line opening with an unknown stamp was not noticed")
+	}
+	if _, ok := ParseTime(FormatText, 0, unknown); ok {
+		t.Error("a line opening with an unknown stamp was dated by the time it quotes")
+	}
+	for _, l := range []string{"the meeting at 10:00:00 was moved", "2026-11-22T21:41:31Z ok", "Nov 22 21:41:31 host x", "[22-Nov-2026 21:41:31 UTC] x"} {
+		if OpensWithUnreadTime(l) {
+			t.Errorf("%q counted as an unread opening time", l)
+		}
+	}
+	h := NewHistogram()
+	h.AddLine(time.Time{}, unknown)
+	h.AddLine(time.Time{}, unknown)
+	if out := h.Render("errors", 0); !strings.Contains(out, "format gohort does not read") || !strings.Contains(out, "2026.11.22-21:41:31") {
+		t.Errorf("the count over time does not name the unread format:\n%s", out)
+	}
+	plain := NewHistogram()
+	plain.AddLine(time.Time{}, "    at Main.run(Main.java:42)")
+	if out := plain.Render("errors", 0); strings.Contains(out, "does not read") {
+		t.Errorf("an undated continuation line was blamed on an unread format:\n%s", out)
+	}
+}

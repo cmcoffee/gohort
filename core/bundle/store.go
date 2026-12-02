@@ -795,7 +795,7 @@ func (s fileSearch) scan(ctx context.Context, bf File, from, to int) fileHits {
 				if ln.groups != nil {
 					ln.groups.Add(bf.Path, n, strings.TrimRight(text, "\r"), when)
 				} else if ln.hist != nil {
-					ln.hist.Add(when)
+					ln.hist.AddLine(when, text)
 				}
 			}
 			if offered := TakeLanes(r.offered, mask, s.offer); offered != 0 {

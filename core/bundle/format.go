@@ -18,6 +18,7 @@ package bundle
 import (
 	"fmt"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -105,6 +106,15 @@ func DetectFormat(sample []string) string {
 			counts[FormatCLF]++
 		case reSyslogTime.MatchString(t):
 			counts[FormatSyslog]++
+		case len(stampLayoutsOf(t)) > 0:
+			// A line that opens with its own time in a layout of the table.
+			// Before the ISO case: such a line may quote an ISO time (a SAML
+			// IssueInstant), and the time it opens with is its own. Every
+			// layout that reads it counts, so a file of slash dates settles
+			// day-first or month-first on the lines only one of them can read.
+			for _, name := range stampLayoutsOf(t) {
+				counts[formatStampPrefix+name]++
+			}
 		case strings.HasPrefix(t, "{") && strings.HasSuffix(t, "}") && reISOTime.MatchString(t):
 			counts[FormatJSONL]++
 		case reISOTime.MatchString(t):
@@ -117,7 +127,7 @@ func DetectFormat(sample []string) string {
 	best, bestN := FormatText, 0
 	// Iterated in a fixed order so a tie resolves the same way every ingest;
 	// ranging a map here would make the stored format non-deterministic.
-	for _, f := range []string{FormatCLF, FormatSyslog, FormatJSONL, FormatISO} {
+	for _, f := range append([]string{FormatCLF, FormatSyslog}, append(stampFormats(), FormatJSONL, FormatISO)...) {
 		if counts[f] > bestN {
 			best, bestN = f, counts[f]
 		}
@@ -131,6 +141,17 @@ func DetectFormat(sample []string) string {
 // ParseTime extracts the timestamp from one line. year supplies the
 // missing year for formats that carry none (syslog); it is ignored otherwise.
 func ParseTime(format string, year int, line string) (time.Time, bool) {
+	// A file settled on a layout of the table reads only that layout, at the
+	// start of the line: a line without it (a stack trace's continuation) has
+	// no time of its own.
+	if name, ok := strings.CutPrefix(format, formatStampPrefix); ok {
+		for _, l := range stampLayouts {
+			if l.name == name {
+				return l.read(strings.TrimSpace(line))
+			}
+		}
+		return time.Time{}, false
+	}
 	switch format {
 	case FormatCLF:
 		if m := reCLFTime.FindStringSubmatch(line); m != nil {
@@ -162,6 +183,15 @@ func ParseTime(format string, year int, line string) (time.Time, bool) {
 		if t, ok := parseBracketDate(line); ok {
 			return t, true
 		}
+		// A line that opens with a time no layout reads is left undated:
+		// the ISO time found further along is one it quotes, and dating it
+		// by that is how a quoted time came to stand for a whole stretch of
+		// a file. OpensWithUnreadTime names it to whoever asked.
+		if OpensWithUnreadTime(line) {
+			if loc := reISOTime.FindStringIndex(line); loc == nil || loc[0] > openingStampSpan {
+				return time.Time{}, false
+			}
+		}
 		// iso / jsonl / text all resolve through the same ISO matcher: a
 		// "text" file with timestamps is more useful searched by time than
 		// declared untimed.
@@ -171,6 +201,178 @@ func ParseTime(format string, year int, line string) (time.Time, bool) {
 		}
 		return parseISOish(m)
 	}
+}
+
+// formatStampPrefix marks a format that is a layout of the table: the format
+// stored for a file is "stamp:" and the layout's name.
+const formatStampPrefix = "stamp:"
+
+// openingStampSpan is how far into a line its own time may start (a level or
+// a bracket ahead of it) and still be the time the line opens with.
+const openingStampSpan = 24
+
+// stampLayout is a timestamp a line opens with, read only at its start, since
+// a time further along is one the line quotes. A file is read by one layout,
+// chosen when it is taken in (DetectFormat), never line by line, which is what
+// makes a date that could be read either way (11/12/2026) safe: the file's
+// other lines settle it.
+type stampLayout struct {
+	name string
+	re   *regexp.Regexp // anchored at the line's start
+	from func(m []string) (time.Time, bool)
+}
+
+func (l stampLayout) read(line string) (time.Time, bool) {
+	m := l.re.FindStringSubmatch(line)
+	if m == nil {
+		return time.Time{}, false
+	}
+	t, ok := l.from(m)
+	if !ok || t.Year() < 1990 || t.Year() > 2100 {
+		return time.Time{}, false
+	}
+	return t.UTC(), true
+}
+
+// stampLayouts are the opening times read beyond ISO, web access and syslog,
+// in the order a tie between them is settled.
+var stampLayouts = []stampLayout{
+	// PHP's error log: [22-Nov-2026 21:41:31 UTC], or a named zone.
+	{"php", reBracketDate, func(m []string) (time.Time, bool) { return parseBracketDate(m[0]) }},
+	// Apache's error log: [Sun Nov 22 21:41:31.123456 2026].
+	{"apache", regexp.MustCompile(`^\[(?:[A-Z][a-z]{2} )?([A-Z][a-z]{2}) {1,2}(\d{1,2}) (\d{2}:\d{2}:\d{2})(?:\.\d+)? (\d{4})\]`),
+		func(m []string) (time.Time, bool) {
+			return parseIn("Jan 2 15:04:05 2006", m[1]+" "+m[2]+" "+m[3]+" "+m[4])
+		}},
+	// Java and log4j: 22 Nov 2026 21:41:31,123 (or with a period).
+	{"day-month-year", regexp.MustCompile(`^\[?(\d{1,2}) ([A-Z][a-z]{2}) (\d{4}),? (\d{2}:\d{2}:\d{2})(?:[.,]\d+)?`),
+		func(m []string) (time.Time, bool) {
+			return parseIn("2 Jan 2006 15:04:05", m[1]+" "+m[2]+" "+m[3]+" "+m[4])
+		}},
+	// Java's default and Tomcat: Nov 22, 2026 9:41:31 PM.
+	{"month-day-year", regexp.MustCompile(`^\[?([A-Z][a-z]{2}) (\d{1,2}), (\d{4}),? (\d{1,2}:\d{2}:\d{2}) ?([AaPp][Mm])`),
+		func(m []string) (time.Time, bool) {
+			return parseIn("Jan 2 2006 3:04:05 PM", m[1]+" "+m[2]+" "+m[3]+" "+m[4]+" "+strings.ToUpper(m[5]))
+		}},
+	// Slash dates, month first (US, Windows): 11/22/2026 9:41:31 PM or 21:41:31.
+	{"slash-month-first", reSlashDate, func(m []string) (time.Time, bool) { return slashDate(m, false) }},
+	// Slash dates, day first: 22/11/2026 21:41:31.
+	{"slash-day-first", reSlashDate, func(m []string) (time.Time, bool) { return slashDate(m, true) }},
+	// MySQL's older error log: 261122 21:41:31 (year, month, day).
+	{"mysql", regexp.MustCompile(`^(\d{2})(\d{2})(\d{2}) {1,2}(\d{1,2}:\d{2}:\d{2})\b`),
+		func(m []string) (time.Time, bool) {
+			return parseIn("060102 15:04:05", m[1]+m[2]+m[3]+" "+fmt.Sprintf("%08s", m[4]))
+		}},
+	// Seconds or milliseconds since 1970, opening the line, in a shape that
+	// says it is a time and not an id: bracketed [1795390891], with a
+	// fraction 1795390891.123, or thirteen digits of milliseconds. A bare ten
+	// digit number opens too many lines that are not times.
+	{"epoch", regexp.MustCompile(`^(?:\[(\d{10})(?:\.\d{1,9})?\]|(\d{10})\.\d{3,9}\b|(\d{13})\b)`),
+		func(m []string) (time.Time, bool) {
+			if m[3] != "" {
+				ms, err := strconv.ParseInt(m[3], 10, 64)
+				return time.UnixMilli(ms), err == nil
+			}
+			secs, err := strconv.ParseInt(m[1]+m[2], 10, 64)
+			return time.Unix(secs, 0), err == nil
+		}},
+}
+
+// reSlashDate is a slash date opening a line, the order of day and month
+// left to the layout reading it.
+var reSlashDate = regexp.MustCompile(`^\[?(\d{1,2})/(\d{1,2})/(\d{4})[ ,]+(\d{1,2}):(\d{2}):(\d{2})(?:[.,]\d+)?(?: ?([AaPp][Mm]))?`)
+
+// slashDate reads a slash date day-first or month-first; a value that cannot
+// be the month it is read as (13 and over) fails, which is how a file's lines
+// settle which one it is.
+func slashDate(m []string, dayFirst bool) (time.Time, bool) {
+	a, _ := strconv.Atoi(m[1])
+	b, _ := strconv.Atoi(m[2])
+	month, day := a, b
+	if dayFirst {
+		month, day = b, a
+	}
+	hour, _ := strconv.Atoi(m[4])
+	min, _ := strconv.Atoi(m[5])
+	sec, _ := strconv.Atoi(m[6])
+	year, _ := strconv.Atoi(m[3])
+	switch strings.ToUpper(m[7]) {
+	case "PM":
+		if hour < 12 {
+			hour += 12
+		}
+	case "AM":
+		if hour == 12 {
+			hour = 0
+		}
+	}
+	if month < 1 || month > 12 || day < 1 || day > 31 || hour > 23 || min > 59 || sec > 59 {
+		return time.Time{}, false
+	}
+	t := time.Date(year, time.Month(month), day, hour, min, sec, 0, time.UTC)
+	if t.Day() != day { // 31/11 rolled into December
+		return time.Time{}, false
+	}
+	return t, true
+}
+
+// parseIn parses s by layout in UTC (the file header's rule for a time with no
+// zone).
+func parseIn(layout, s string) (time.Time, bool) {
+	t, err := time.ParseInLocation(layout, s, time.UTC)
+	return t, err == nil
+}
+
+// stampLayoutsOf names every layout that reads the time line opens with.
+func stampLayoutsOf(line string) []string {
+	var out []string
+	for _, l := range stampLayouts {
+		if _, ok := l.read(line); ok {
+			out = append(out, l.name)
+		}
+	}
+	return out
+}
+
+// stampFormats are the stored formats of the table's layouts, in its order.
+func stampFormats() []string {
+	out := make([]string, len(stampLayouts))
+	for i, l := range stampLayouts {
+		out[i] = formatStampPrefix + l.name
+	}
+	return out
+}
+
+// reOpeningTime is a clock time near the start of a line: what a line that
+// opens with its own time has, whatever the date around it looks like.
+var reOpeningTime = regexp.MustCompile(`\b\d{1,2}:\d{2}:\d{2}\b`)
+
+// OpensWithUnreadTime reports a line that opens with a time no layout here
+// reads: a clock time near its start that neither the table, ISO, a web
+// access stamp nor syslog explains. Such a line is left undated rather than
+// dated by a time it quotes further along, and a count over time names it so
+// whoever asked knows why its lines are off the axis.
+func OpensWithUnreadTime(line string) bool {
+	t := strings.TrimSpace(line)
+	loc := reOpeningTime.FindStringIndex(t)
+	if loc == nil || loc[0] > openingStampSpan {
+		return false
+	}
+	// What comes before the clock is a date (it has a digit) or at most a
+	// bracket: "the meeting at 10:00:00" is prose that mentions a time.
+	if lead := strings.TrimLeft(t[:loc[0]], "[( "); lead != "" && !strings.ContainsAny(lead, "0123456789") {
+		return false
+	}
+	if len(stampLayoutsOf(t)) > 0 || reSyslogTime.MatchString(t) {
+		return false
+	}
+	if loc := reCLFTime.FindStringIndex(t); loc != nil && loc[0] <= openingStampSpan {
+		return false
+	}
+	if loc := reISOTime.FindStringIndex(t); loc != nil && loc[0] <= openingStampSpan {
+		return false
+	}
+	return true
 }
 
 // parseBracketDate reads a line's leading "[22-Nov-2026 21:41:31 UTC]". No

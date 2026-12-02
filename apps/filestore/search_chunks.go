@@ -300,7 +300,7 @@ func (s chunkScan) scan(ctx context.Context, path, rel string, win window, c fol
 				if ln.groups != nil {
 					ln.groups.AddBytes(rel, lineNo, raw, when)
 				} else if ln.hist != nil {
-					ln.hist.Add(when)
+					ln.hist.AddLine(when, string(raw))
 				}
 			}
 			// Held and settled matches each keep up to the offer: whether

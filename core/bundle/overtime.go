@@ -51,6 +51,31 @@ type Histogram struct {
 	first, last time.Time
 	Lines       int // dated lines counted
 	Undated     int // lines with no timestamp to place them by
+	// unread is the opening of an undated line that began with a time no
+	// layout reads (OpensWithUnreadTime): said in the summary, so a file in an
+	// unknown format reads as that and not as one with no times.
+	unread string
+}
+
+// AddLine is Add for a line, noting an undated one that opens with a time in
+// a format nothing here reads.
+func (h *Histogram) AddLine(t time.Time, line string) {
+	if t.IsZero() && h.unread == "" && OpensWithUnreadTime(line) {
+		h.unread = strings.TrimSpace(line)
+		if r := []rune(h.unread); len(r) > 48 {
+			h.unread = string(r[:48])
+		}
+	}
+	h.Add(t)
+}
+
+// unreadNote says why lines are off the axis when they open with a time no
+// layout reads; "" otherwise.
+func (h *Histogram) unreadNote() string {
+	if h.unread == "" {
+		return ""
+	}
+	return fmt.Sprintf("Lines here open with a time in a format gohort does not read (%q), so they are left off the time axis rather than placed at a guessed time; search them as text, and their own stamps are in what they say.\n", h.unread)
 }
 
 // NewHistogram makes an empty Histogram.
@@ -135,6 +160,9 @@ func (h *Histogram) Merge(o *Histogram) {
 	}
 	h.Lines += o.Lines
 	h.Undated += o.Undated
+	if h.unread == "" {
+		h.unread = o.unread
+	}
 	if !o.first.IsZero() && (h.first.IsZero() || o.first.Before(h.first)) {
 		h.first = o.first
 	}
@@ -227,7 +255,11 @@ func (h *Histogram) Render(what string, asked time.Duration) string {
 	var b strings.Builder
 	if h.Lines == 0 {
 		if h.Undated > 0 {
-			fmt.Fprintf(&b, "%s: %d line(s) matched, but none carries a timestamp, so there is nothing to place on a time axis. Search for them to read them instead.\n", what, h.Undated)
+			if note := h.unreadNote(); note != "" {
+				fmt.Fprintf(&b, "%s: %d line(s) matched, none of them placed on a time axis. %s", what, h.Undated, note)
+			} else {
+				fmt.Fprintf(&b, "%s: %d line(s) matched, but none carries a timestamp, so there is nothing to place on a time axis. Search for them to read them instead.\n", what, h.Undated)
+			}
 		}
 		return b.String()
 	}
@@ -267,6 +299,7 @@ func (h *Histogram) Render(what string, asked time.Duration) string {
 	}
 	if h.Undated > 0 {
 		fmt.Fprintf(&b, "\n%d more matching line(s) carry no timestamp of their own (a stack frame, a wrapped message) and are not counted above.\n", h.Undated)
+		b.WriteString(h.unreadNote())
 	}
 	return b.String()
 }
