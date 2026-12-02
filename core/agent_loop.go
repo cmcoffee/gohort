@@ -2517,6 +2517,7 @@ func (lr *loopRun) callModel() loopAction {
 	// said, for the next round's compaction (tokenRatio).
 	if lr.rs.resp != nil {
 		noteResponseRatio(lr.cfg.ContextSize, estimatePromptTokens(lr.history, lr.systemPrompt)+ToolSchemaTokens(lr.toolDefs), lr.rs.resp)
+		lr.noteOverWindow(lr.rs.resp)
 	}
 	if lr.digestBuilt && !lr.digestSent {
 		lr.digest.InputTokens = lr.rs.resp.InputTokens

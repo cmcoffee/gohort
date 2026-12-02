@@ -101,6 +101,15 @@ check('an unchanged step is not redrawn', panel.kids[0] === first);
 step.output = 'x';
 renderTurnSteps(host);
 check('a step that ends is redrawn in place, still open', panel.kids.length === 1 && panel.kids[0] !== first && panel.kids[0].open === true);
+// A delegated agent's calls are drawn inside the delegation, and each gets its
+// tick when it ends, not when the whole delegation does.
+var dispatch = {name: 'agents', args: '', argsFull: {}, output: null,
+  children: [{name: 'web_search', args: '', argsFull: {}, output: null}]};
+var d1 = stepEntry(dispatch);
+check('an unchanged delegation is not redrawn', stepEntry(dispatch) === d1);
+dispatch.children[0].output = 'found it';
+var d2 = stepEntry(dispatch);
+check('a delegated call that ends is redrawn while the delegation still runs', d2 !== d1 && text(d2).indexOf('✓') >= 0 && text(d2).indexOf('⠋') >= 0);
 // Routine steps an app grouped share one line, consecutive ones together,
 // that opens to them; the rest keep a line each, and a failure breaks the
 // group. An opened group stays open as it grows. A finished turn folds

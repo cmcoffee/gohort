@@ -5289,11 +5289,19 @@
       }
       return mark;
     }
+    // stepState is what a step's drawing shows: whether it runs, and the same
+    // for every call beneath it. A delegated agent's calls are drawn inside
+    // the delegation, so one of them finishing has to count as the delegation
+    // changing, or each kept its spinner until the whole delegation ended.
+    function stepState(t) {
+      var kids = t.children || [];
+      return (t.output === null ? 'r' : 'd') + (kids.length ? '[' + kids.map(stepState).join(',') + ']' : '');
+    }
     // stepEntry is a step's line, drawn again only when the step changed, so
     // a line that did not change is the same element, and one that did keeps
     // whether it was open.
     function stepEntry(t) {
-      var state = (t.output === null ? 'run' : 'done') + ':' + (t.children ? t.children.length : 0);
+      var state = stepState(t);
       if (t._el && t._state === state) return t._el;
       var fresh = renderAgentToolEntry(t);
       if (t._el) fresh.open = t._el.open;

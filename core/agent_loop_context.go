@@ -1037,6 +1037,35 @@ func noteResponseRatio(configured, estimated int, resp *Response) {
 	}
 }
 
+// noteOverWindow logs, at the normal level, a reply whose whole prompt came
+// back larger than the window compaction plans for, with what made it up as
+// the loop estimates it. Compaction trims old tool results and old call
+// arguments; it cannot trim the system prompt, the tool definitions, the
+// newest results or message text, and a provider that accepts the prompt
+// anyway (a model taking far more than its configured window) never forces
+// the recovery that would. This line says which of those it was: 310k
+// prompts against a 200k window on a model that took them all.
+func (lr *loopRun) noteOverWindow(resp *Response) {
+	window := lr.cfg.ContextSize
+	if resp == nil || window <= 0 {
+		return
+	}
+	actual := resp.InputTokens + resp.CacheReadTokens + resp.CacheWriteTokens
+	if actual <= window {
+		return
+	}
+	system := EstimateTokens(lr.systemPrompt)
+	tools := ToolSchemaTokens(lr.toolDefs)
+	history := estimatePromptTokens(lr.history, "")
+	ran := 0.0
+	if est := system + tools + history; est > 0 {
+		ran = float64(actual) / float64(est)
+	}
+	Log("[agent_loop] round %d: a %d-token prompt went past the %d-token window (%s, tier=%v): system ~%d, tools ~%d (%d), history ~%d (%d msgs) estimated, so the estimate ran %.2fx under; this round's history budget was %d of a %d window in estimate units, correction now %.2fx",
+		lr.round, actual, window, resp.Model, resp.Tier, system, tools, len(lr.toolDefs), history, len(lr.history), ran,
+		lr.rs.budget, lr.rs.window, tokenRatio(window))
+}
+
 // tokenRatio is the measured correction for a configured window, 1 when
 // nothing has been measured.
 func tokenRatio(configured int) float64 {

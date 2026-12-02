@@ -937,6 +937,33 @@ func TestTheCorrectionCountsTheCachedPrompt(t *testing.T) {
 	}
 }
 
+// A prompt the provider took although it was past the window compaction
+// plans for is one normal-level line, saying what made it up: the system
+// prompt, the tools and the history, and how far the estimate ran under. A
+// model that accepts far more than its configured window never refuses, so
+// without this the only sign was a meter reading 310k of 200k.
+func TestAPromptPastTheWindowSaysWhatMadeItUp(t *testing.T) {
+	lines := captureLog(t)
+	lr := &loopRun{cfg: AgentLoopConfig{ContextSize: 204806}, systemPrompt: strings.Repeat("s", 4000),
+		history: []Message{{Role: "user", Content: strings.Repeat("h", 8000)}}, round: 7}
+	lr.rs.budget, lr.rs.window = 102000, 204000
+	lr.noteOverWindow(&Response{Model: "claude-test", InputTokens: 10, CacheReadTokens: 300000, CacheWriteTokens: 10000})
+	got := strings.Join(*lines, "\n")
+	for _, want := range []string{"round 7: a 310010-token prompt went past the 204806-token window (claude-test",
+		"system ~1000", "history ~2000 (1 msgs)", "history budget was 102000 of a 204000 window"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	before := len(*lines)
+	lr.noteOverWindow(&Response{InputTokens: 10, CacheReadTokens: 150000})
+	lr.cfg.ContextSize = 0
+	lr.noteOverWindow(&Response{InputTokens: 10, CacheReadTokens: 900000})
+	if len(*lines) != before {
+		t.Errorf("a prompt inside the window, or one with no window set, was logged: %v", (*lines)[before:])
+	}
+}
+
 // --- keeping what compaction drops -------------------------------------------
 
 type keptText struct{ label, text string }
