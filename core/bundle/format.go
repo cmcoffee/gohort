@@ -52,6 +52,12 @@ var (
 	// be written with slashes, "2026/10/27 23:25:22", as Go's log package
 	// and many others write it: year first either way, so never ambiguous.
 	reISOTime = regexp.MustCompile(`(\d{4})[-/](\d{2})[-/](\d{2})[T ](\d{2}):(\d{2}):(\d{2})(\.\d+)?(Z|[+-]\d{2}:?\d{2})?`)
+	// reBracketDate matches a line that opens with a bracketed day-month-year
+	// stamp and a zone, "[22-Nov-2026 21:41:31 UTC]", as PHP writes its error
+	// log; the zone may be a name such as America/New_York. Anchored: it is
+	// the line's own time, where an ISO time found anywhere in the line may be
+	// one the line is quoting.
+	reBracketDate = regexp.MustCompile(`^\[(\d{2}-[A-Z][a-z]{2}-\d{4} \d{2}:\d{2}:\d{2})(?: ([A-Za-z][A-Za-z0-9_/+-]*))?\]`)
 	// reCLFTime matches the bracketed timestamp of a web access log.
 	reCLFTime = regexp.MustCompile(`\[(\d{2}/\w{3}/\d{4}:\d{2}:\d{2}:\d{2} [+-]\d{4})\]`)
 	// reSyslogTime matches the classic BSD syslog prefix — which carries no
@@ -148,6 +154,14 @@ func ParseTime(format string, year int, line string) (time.Time, bool) {
 		}
 		return t, true
 	default:
+		// A line opening with its own bracketed date (PHP's error log) is
+		// dated by it, before any ISO time found anywhere in the line. Such a
+		// file detects as text, and its lines were dated by whatever ISO time
+		// they happened to quote (a SAML IssueInstant), with every line after
+		// inheriting it.
+		if t, ok := parseBracketDate(line); ok {
+			return t, true
+		}
 		// iso / jsonl / text all resolve through the same ISO matcher: a
 		// "text" file with timestamps is more useful searched by time than
 		// declared untimed.
@@ -157,6 +171,32 @@ func ParseTime(format string, year int, line string) (time.Time, bool) {
 		}
 		return parseISOish(m)
 	}
+}
+
+// parseBracketDate reads a line's leading "[22-Nov-2026 21:41:31 UTC]". No
+// zone, or UTC/GMT, is UTC; a named zone is read in that zone. A zone this
+// machine cannot resolve leaves the line undated rather than placed at a
+// wrong hour.
+func parseBracketDate(line string) (time.Time, bool) {
+	m := reBracketDate.FindStringSubmatch(line)
+	if m == nil {
+		return time.Time{}, false
+	}
+	loc := time.UTC
+	switch zone := m[2]; zone {
+	case "", "UTC", "GMT", "Z":
+	default:
+		l, err := time.LoadLocation(zone)
+		if err != nil {
+			return time.Time{}, false
+		}
+		loc = l
+	}
+	t, err := time.ParseInLocation("02-Jan-2006 15:04:05", m[1], loc)
+	if err != nil {
+		return time.Time{}, false
+	}
+	return t.UTC(), true
 }
 
 // parseISOish parses the ISO-8601 variants reISOTime can match, most specific

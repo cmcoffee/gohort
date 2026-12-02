@@ -1249,3 +1249,31 @@ func TestPassedOverSlicesStillGiveContext(t *testing.T) {
 		t.Errorf("trailing context into a passed-over slice: %+v", res.Hits)
 	}
 }
+
+// PHP's error log opens every line with "[22-Nov-2026 21:41:31 UTC]". The
+// parser knew none of it, so a file of them detected as text and each line
+// was dated by whatever ISO time it quoted: a SAML line's IssueInstant dated
+// it, every line after inherited that, and 1,599 lines piled into one minute.
+func TestAPHPErrorLogLineIsDatedByItsOwnStamp(t *testing.T) {
+	saml := `[22-Nov-2026 21:41:31 UTC] PHP Notice: SAML response IssueInstant="2026-11-22T21:05:41.143Z" accepted`
+	got, ok := ParseTime(FormatText, 0, saml)
+	if !ok || !got.Equal(time.Date(2026, 11, 22, 21, 41, 31, 0, time.UTC)) {
+		t.Errorf("dated %v (%v), want its own stamp 21:41:31, not the quoted 21:05:41", got, ok)
+	}
+	if got, ok := ParseTime(FormatText, 0, "[22-Nov-2026 23:23:14 UTC] PHP Warning: keystore load failed"); !ok || got.Hour() != 23 || got.Minute() != 23 {
+		t.Errorf("a plain line: %v %v", got, ok)
+	}
+	if got, ok := ParseTime(FormatISO, 0, "[22-Nov-2026 13:00:00 America/Los_Angeles] PHP Fatal error"); ok && !got.Equal(time.Date(2026, 11, 22, 21, 0, 0, 0, time.UTC)) {
+		t.Errorf("a named zone was not applied: %v", got)
+	}
+	if _, ok := ParseTime(FormatText, 0, "[22-Nov-2026 21:41:31 Nowhere/Atlantis] x"); ok {
+		t.Error("a zone nobody can resolve was dated anyway, at a guessed hour")
+	}
+	if _, ok := ParseTime(FormatText, 0, "#0 /var/www/app.php(42): include()"); ok {
+		t.Error("a stack-trace line with no stamp was dated")
+	}
+	// Not anchored elsewhere: an ISO line keeps its own reading.
+	if got, ok := ParseTime(FormatISO, 0, "2026-11-22T20:58:34Z start"); !ok || got.Minute() != 58 {
+		t.Errorf("an ISO line changed: %v %v", got, ok)
+	}
+}
