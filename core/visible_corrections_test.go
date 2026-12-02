@@ -77,6 +77,9 @@ func TestAnUnkeptClaimIsStruckWithItsReasonNotErased(t *testing.T) {
 	if resp == nil || resp.Content != "I have not made the report yet." {
 		t.Errorf("the corrected reply is the answer, got %+v", resp)
 	}
+	if len(h.labels) != 1 || !strings.HasPrefix(h.labels[0], "Revised: ") {
+		t.Errorf("the rewrite under a struck reply must be labelled as one, labels=%v", h.labels)
+	}
 }
 
 func TestAMachineryReplyIsStruckToo(t *testing.T) {
@@ -306,5 +309,42 @@ func TestAGroundingFollowUpThatCheckedIsNotDropped(t *testing.T) {
 	}
 	if resp == nil || !strings.HasPrefix(resp.Content, "Checked just now") {
 		t.Errorf("the checked follow-up is the reply, got %+v", resp)
+	}
+}
+
+// Every check that sends the reply back counts toward one limit of two per
+// turn. The claim judge and a finish check both object to every reply here;
+// apart they would rewrite it four times, together they get two, the third
+// reply goes out, and the trail says what was left uncorrected.
+func TestAReplyRewrittenTwiceGoesOutWithoutAThird(t *testing.T) {
+	finishAsked := 0
+	stub := &FakeLLM{Turns: []FakeTurn{
+		{Content: "I emailed the summary to the team."},
+		{Content: "I emailed it again."},
+		{Content: "I have not sent it yet.", Repeat: true},
+	}}
+	app := &AppCore{LLM: stub, LeadLLM: stub}
+	h := &correctionHooks{}
+	resp, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "send me the report"}}, h.wire(AgentLoopConfig{
+		MaxRounds: 10,
+		TurnClaimJudge: func(ev TurnClaimEvidence) (TurnClaimVerdict, bool) {
+			return TurnClaimVerdict{Unkept: true, Claim: "I emailed it.", Why: "no email was sent."}, true
+		},
+		FinishCheck: func(reply string) (string, string) {
+			finishAsked++
+			return "The report has not been attached.", "Held back: no report attached."
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(h.struck) != 2 || len(h.labels) != 2 {
+		t.Errorf("two rewrites in all, each struck and labelled: struck=%v labels=%v", h.struck, h.labels)
+	}
+	if stub.Calls() != 3 || resp == nil || resp.Content != "I have not sent it yet." {
+		t.Errorf("three replies and the third goes out: calls=%d resp=%+v", stub.Calls(), resp)
+	}
+	if !h.sawDiag("unkept-claim-uncorrected") && !h.sawDiag("finish-check-corrected") {
+		t.Errorf("the trail says nothing of the objection left standing: %v", h.diags)
 	}
 }

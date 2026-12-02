@@ -356,3 +356,30 @@ func TestAProviderCutReplyIsNoticed(t *testing.T) {
 		}
 	}
 }
+
+// The checks that rewrite a reply share one limit per turn, whichever asks:
+// on a log-bundle diagnosis the source check and the lead review each sent the
+// reply back twice. The mechanical re-asks (a cut-off reply, a malformed
+// call) are not rewrites and stay outside it, and an authored guard counts.
+func TestATurnsReplyIsRewrittenAtMostTwice(t *testing.T) {
+	b := newCorrectionBudget()
+	b.spend(correctionUnsourced)
+	b.spend(correctionLeadReview)
+	for _, k := range []string{correctionUnsourced, correctionLeadReview, correctionUnkeptClaim, correctionUngrounded, "authored:no-hedging"} {
+		if b.available(k) {
+			t.Errorf("%s may rewrite a reply already rewritten twice", k)
+		}
+	}
+	if !b.available(correctionTruncated) || !b.available(correctionMalformedCall) {
+		t.Error("a mechanical re-ask was blocked by the rewrite limit")
+	}
+	if !b.exhausted(correctionUnkeptClaim) {
+		t.Error("a check stopped by the limit does not say so")
+	}
+	g := newCorrectionBudget()
+	g.spend("authored:no-hedging")
+	g.spend(correctionTruncated)
+	if !g.available(correctionUnsourced) {
+		t.Error("a mechanical re-ask used up a rewrite")
+	}
+}

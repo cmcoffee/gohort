@@ -1353,12 +1353,23 @@ func (lr *loopRun) finishCheck() loopAction {
 	lr.emitDiag("finish-check-corrected", "The reply was held back by a check that must pass before the turn ends, and the model was re-prompted with what it found.")
 	if strike != "" {
 		lr.strikeRound(strike)
+		lr.labelRevision("Revised for a check the turn has to pass")
 	} else {
 		lr.retractRound()
 	}
 	lr.history[len(lr.history)-1] = Message{Role: "assistant", Content: lr.rs.resp.Content, Reasoning: lr.rs.resp.Reasoning}
 	lr.history = append(lr.history, Message{Role: "user", Content: frameworkNoticeTag + notice})
 	return actContinue
+}
+
+// labelRevision labels the reply that replaces one a check struck or folded,
+// with what asked for it, so a rewrite reads as one and not as a fresh answer
+// below the old. Only where the host shows rounds (SettleRound): elsewhere the
+// rewrite is the only reply there is.
+func (lr *loopRun) labelRevision(label string) {
+	if lr.cfg.SettleRound != nil {
+		lr.labelNextRound(label)
+	}
 }
 
 // labelNextRound asks the host to label the next reply bubble it finalizes;
@@ -3436,6 +3447,7 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 			// text itself is what the guard keeps in, and a struck-through
 			// copy would still publish it.
 			lr.strikeRound(unkeptStrikeReason(verdict))
+			lr.labelRevision("Revised: it had described work that did not happen")
 			lr.history[len(lr.history)-1] = Message{Role: "assistant", Content: lr.rs.resp.Content, Reasoning: lr.rs.resp.Reasoning}
 			lr.history = append(lr.history, Message{Role: "user", Content: frameworkNoticeTag + unkeptClaimCorrection(verdict, ev.TurnDidWork(), asked)})
 			if !ev.TurnDidWork() && !asked {
@@ -3461,6 +3473,7 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 				// Struck, not erased: see the unkept-claim branch above for
 				// why these two strike and the guardrail paths erase.
 				lr.strikeRound(machineryStrikeReason(leak))
+				lr.labelRevision("Revised: without how the work is run")
 				lr.history[len(lr.history)-1] = Message{Role: "assistant", Content: lr.rs.resp.Content, Reasoning: lr.rs.resp.Reasoning}
 				lr.history = append(lr.history, Message{
 					Role: "user",
@@ -3572,6 +3585,7 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 			// copy shows the reader what was taken back and why. A host that
 			// shows no rounds delivers only the reply that comes back.
 			lr.strikeRound(sourcecheck.StrikeReason(fs))
+			lr.labelRevision("Revised: a detail its sources did not bear out")
 			lr.history[len(lr.history)-1] = Message{Role: "assistant", Content: lr.rs.resp.Content, Reasoning: lr.rs.resp.Reasoning}
 			lr.history = append(lr.history, Message{Role: "user", Content: frameworkNoticeTag + sourcecheck.Correction(fs)})
 			return actContinue
@@ -3600,7 +3614,11 @@ func (lr *loopRun) leadReview(ev TurnClaimEvidence) loopAction {
 	}
 	if !lr.corrections.available(correctionLeadReview) || lr.round >= lr.maxRounds {
 		if lr.corrections.exhausted(correctionLeadReview) {
-			lr.emitDiag("lead-review-uncorrected", "The lead sent the reply back twice; this version went out without a third review.")
+			if lr.corrections.spentByKind[correctionLeadReview] < maxCorrectionsPerKind {
+				lr.emitDiag("lead-review-uncorrected", "The reply had already been rewritten twice this turn, so it went out without the lead's review.")
+			} else {
+				lr.emitDiag("lead-review-uncorrected", "The lead sent the reply back twice; this version went out without a third review.")
+			}
 		}
 		return actNone
 	}

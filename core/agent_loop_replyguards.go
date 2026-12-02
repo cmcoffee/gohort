@@ -49,7 +49,26 @@ const (
 	// 2×kinds deliberately: the point is to stop a spiral, not to ration
 	// guards against each other.
 	maxCorrectionsPerTurn = 6
+	// maxReplyRewritesPerTurn is how many times a turn's reply may be sent
+	// back to be rewritten, whichever checks ask: the source check, the claim
+	// and plumbing judges, the grounding check, the lead review, a finish
+	// check, a broken role and the authored guards. Each keeps its own
+	// allowance within it. Without it they stacked: on a log-bundle diagnosis
+	// the source check and the lead review each sent the reply back twice.
+	maxReplyRewritesPerTurn = 2
 )
+
+// mechanicalCorrections are the re-asks that fix how a reply came out rather
+// than what it says (a cut-off reply, a malformed or announced tool call,
+// stray tool markup): they do not count toward maxReplyRewritesPerTurn, which
+// is about rewriting an answer. Every other kind, an authored guard's
+// included, rewrites the reply.
+var mechanicalCorrections = map[string]bool{
+	correctionOrphanedXML: true, correctionPhantomDelivery: true, correctionFakeToolCode: true,
+	correctionActionPromise: true, correctionAnnouncedCall: true, correctionToolMention: true,
+	correctionCollapse: true, correctionGiveUp: true, correctionTruncated: true,
+	correctionMalformedCall: true, correctionUnfinished: true,
+}
 
 // correctionBudget rations the loop's silent re-prompts.
 //
@@ -67,6 +86,7 @@ const (
 type correctionBudget struct {
 	spentByKind map[string]int
 	spentTotal  int
+	rewrites    int // the reply's rewrites this turn (maxReplyRewritesPerTurn)
 	noted       map[string]bool // kinds that have already breadcrumbed their exhaustion
 	// limit, when set, is a kind's own allowance (the admin's retries for the
 	// tier serving the reply); zero or unset is maxCorrectionsPerKind.
@@ -88,13 +108,22 @@ func newCorrectionBudget() *correctionBudget {
 
 // available reports whether one more correction of this kind may be spent.
 func (b *correctionBudget) available(kind string) bool {
-	return b.spentByKind[kind] < b.allowance(kind) && b.spentTotal < maxCorrectionsPerTurn
+	return b.spentByKind[kind] < b.allowance(kind) && b.spentTotal < maxCorrectionsPerTurn && !b.rewritesSpent(kind)
+}
+
+// rewritesSpent reports a kind that rewrites the reply when the turn has no
+// rewrite left, whatever its own allowance says.
+func (b *correctionBudget) rewritesSpent(kind string) bool {
+	return !mechanicalCorrections[kind] && b.rewrites >= maxReplyRewritesPerTurn
 }
 
 // spend takes one and returns which attempt it was, for the log line.
 func (b *correctionBudget) spend(kind string) int {
 	b.spentByKind[kind]++
 	b.spentTotal++
+	if !mechanicalCorrections[kind] {
+		b.rewrites++
+	}
 	return b.spentByKind[kind]
 }
 
@@ -1088,6 +1117,7 @@ func (lr *loopRun) finalRoundRoleBreak() loopAction {
 		truncForLog(lr.rs.resp.Content, 80), lr.corrections.spend(correctionRoleBreak), maxCorrectionsPerKind)
 	lr.emitDiag("role-break-corrected", "The reply carried on the user's message in their voice instead of answering it. Taken back and asked again.")
 	lr.strikeRound("Retracted: carried on the message as if written by its sender, instead of answering it.")
+	lr.labelRevision("Revised: an answer to the message")
 	// Its words leave the model's view entirely. They are an invented request
 	// in the user's voice, and kept, even as its own, the model later took
 	// one up as the user's ask and worked on it.
@@ -1372,6 +1402,7 @@ func (lr *loopRun) finalRoundAuthoredGuards() loopAction {
 		Debug("[agent_loop] authored guard %s caught the reply, re-prompting: correction %d/%d", g.ID, lr.corrections.spend(g.ID), maxCorrectionsPerKind)
 		lr.emitDiag("authored-guard-corrected", fmt.Sprintf("The %q check caught the reply (%s) and the model was asked again.", g.Name, replyguard.DescribeAll(checks)))
 		lr.strikeRound(fmt.Sprintf("Taken back by the %q check.", g.Name))
+		lr.labelRevision(fmt.Sprintf("Revised for the %q check", g.Name))
 		lr.history = append(lr.history, Message{
 			Role:    "user",
 			Content: frameworkNoticeTag + strings.TrimSpace(note),
