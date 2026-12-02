@@ -1,8 +1,10 @@
 package orchestrate
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
@@ -162,6 +164,17 @@ func handoffPair(udb Database, user string, a Authorization) string {
 func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) {
 	r := c.R
 	user, udb := c.User, c.UDB
+	// It refreshes every half minute while its page is open, twice (the
+	// agent's rows and the fleet's), and took a third of a second or more on
+	// the server: name where that goes before changing anything.
+	phases := newPhaseTimer()
+	var confirmCost, workspaceCost time.Duration
+	confirmChecks := 0
+	defer func() {
+		phases.reportOver(fmt.Sprintf("console permissions (%s, agent=%q kind=%q; %d tool-confirm checks %s, workspace checks %s)",
+			user, r.URL.Query().Get("agent"), r.URL.Query().Get("kind"), confirmChecks,
+			confirmCost.Round(time.Millisecond), workspaceCost.Round(time.Millisecond)), consolePermissionsSlow)
+	}()
 	// Field order matters: the card layout uses the FIRST non-underscore field
 	// as the title (Who), then Detail (mono box), Status (pill), Requested.
 	type permRow struct {
@@ -233,6 +246,7 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 		})
 	}
 	out = append(out, suggested...)
+	phases.mark("requests")
 	// Zone 2 — standing permission policy per subject (Always allow / Needs
 	// approval / Blocked, + Remove).
 	// Agent delegation, scoped to the agent doing the delegating. A row with no
@@ -262,6 +276,7 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 		}
 		out = append(out, row)
 	}
+	phases.mark("delegation")
 	// Contact messaging, per agent. A grant says WHICH agent may reach this
 	// person, because an agent carries a persona and its own rules about what
 	// it may say to them: a permission the whole fleet shares is one any other
@@ -288,6 +303,7 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 		}
 		out = append(out, row)
 	}
+	phases.mark("contacts")
 	// Hosts the owner decided about sending changes to (core/outbound_write.go):
 	// writes to a host no credential covers ask unless it is here. One row per
 	// host, binding every agent, because the trust is the owner's: a tool tried
@@ -323,9 +339,12 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 	// grant is the "needs approval" state, which exists only here and is the
 	// whole reason the table does. Name resolution is per agent, so the grants
 	// are walked first and the records fill in what they did not cover.
+	phases.mark("write hosts")
 	seenTool := map[string]bool{}
 	agentName := map[string]string{}
-	for _, ag := range listAgents(udb, user) {
+	agents := listAgents(udb, user)
+	phases.mark(fmt.Sprintf("list %d agents", len(agents)))
+	for _, ag := range agents {
 		agentName[ag.ID] = firstNonEmptyStr(ag.Name, ag.ID)
 		for _, tool := range ag.AutoApproveTools {
 			seenTool[ag.ID+"\x00"+tool] = true
@@ -336,7 +355,11 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 			// attached to an agent is a tool it may use". The gate allows those
 			// with or without the entry. So the row appears only while the grant
 			// is load-bearing, which is while the tool would otherwise ask.
-			if !toolAlwaysConfirms(udb, user, nil, tool) {
+			confirmChecks++
+			began := time.Now()
+			confirms := toolAlwaysConfirms(udb, user, nil, tool)
+			confirmCost += time.Since(began)
+			if !confirms {
 				continue
 			}
 			out = append(out, permRow{
@@ -387,7 +410,10 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 		// not. Offering the segment would be offering something that cannot be
 		// stored, which is what its own doc warns against.
 		wsPolicy, wsDetail := PolicyAllow, "Workspace may reach the network"
-		if !agentWorkspaceNetwork(RootDB, ag) {
+		began := time.Now()
+		wsNet := agentWorkspaceNetwork(RootDB, ag)
+		workspaceCost += time.Since(began)
+		if !wsNet {
 			wsPolicy, wsDetail = PolicyBlock, "Workspace may not reach the network"
 		}
 		out = append(out, permRow{
@@ -428,11 +454,15 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 	// show the whole set and let each row carry its state. It is also the
 	// honest shape for a security page - "supervised" is only meaningful next
 	// to the things that are not.
+	phases.mark("agent rows")
 	fleetAsks := map[string]bool{}
 	for _, n := range AskInChatTools(AuthDB(), user, "") {
 		fleetAsks[n] = true
 	}
-	for _, pt := range LoadPersistentTempTools(AuthDB(), user) {
+	phases.mark("ask-in-chat list")
+	persistent := LoadPersistentTempTools(AuthDB(), user)
+	phases.mark(fmt.Sprintf("load %d tools", len(persistent)))
+	for _, pt := range persistent {
 		policy, detail := PolicyAllow, "Runs without asking, in chat"
 		if fleetAsks[pt.Tool.Name] {
 			policy, detail = PolicyAsk, "Asks before every call, in chat, on every agent"
@@ -444,6 +474,7 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 			Managed: true, Policy: policy, NoBlock: true,
 		})
 	}
+	phases.mark("tool rows")
 	for _, p := range listAutoToolPolicies(RootDB, user) {
 		if seenTool[p.AgentID+"\x00"+p.Tool] {
 			continue // already listed from the grant, which is the same fact
@@ -473,6 +504,7 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 	// a tool set to ask wherever it appears, governs this agent too, and
 	// dropping it would let the page lie by omission, which is the dangerous
 	// direction here.
+	phases.mark("autotool decisions")
 	want := strings.TrimSpace(r.URL.Query().Get("agent"))
 	// kind narrows to one tab's worth. Server-side, because each tab on the
 	// Security page asks for its own rows: a client-side filter would have
@@ -511,8 +543,14 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 		}
 		kept = append(kept, row)
 	}
+	phases.mark(fmt.Sprintf("filter %d of %d rows", len(kept), len(out)))
 	return kept, nil
 }
+
+// consolePermissionsSlow is when a permissions refresh names its phases in the
+// log. Below the third of a second it typically takes, so the first few after
+// a restart say where that goes; a tuned one stays quiet.
+const consolePermissionsSlow = 250 * time.Millisecond
 
 // permRowKind sorts a row under one of the tabs along the top of the window.
 //

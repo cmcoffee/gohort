@@ -1026,12 +1026,16 @@ func (p *phaseTimer) mark(name string) {
 }
 
 // report logs the breakdown if the total crossed the threshold.
-func (p *phaseTimer) report(what string) {
+func (p *phaseTimer) report(what string) { p.reportOver(what, slowPageThreshold) }
+
+// reportOver is report with the caller's own threshold, for a request that
+// runs often enough that a few hundred milliseconds is already worth naming.
+func (p *phaseTimer) reportOver(what string, threshold time.Duration) {
 	if p == nil {
 		return
 	}
 	total := time.Since(p.start)
-	if total < slowPageThreshold {
+	if total < threshold {
 		return
 	}
 	// Only add a trailing bucket when the caller did not close the last phase
