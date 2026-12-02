@@ -175,3 +175,16 @@ func TestAConditionsQuestionHasItsOwnLine(t *testing.T) {
 		t.Error("the two choices should share the top line")
 	}
 }
+
+// The skills list gives a trigger count in words, and nothing for none, not a
+// bare number with no label.
+func TestTheSkillsListCountsTriggersInWords(t *testing.T) {
+	for _, c := range []struct {
+		n    int
+		want string
+	}{{0, ""}, {1, "1 trigger"}, {3, "3 triggers"}} {
+		if got := triggerCount(make([]string, c.n)); got != c.want {
+			t.Errorf("%d triggers: %q, want %q", c.n, got, c.want)
+		}
+	}
+}

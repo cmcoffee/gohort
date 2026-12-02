@@ -1273,9 +1273,11 @@ func (T *Extensions) handleUserSkills(c *jsonapi.Call) (any, error) {
 		ID          string `json:"id"`
 		Name        string `json:"name"`
 		Description string `json:"description,omitempty"`
-		Triggers    int    `json:"triggers"`
-		Disabled    bool   `json:"disabled"`
-		Updated     string `json:"updated,omitempty"`
+		// The trigger count in words, for the list ("2 triggers"); blank for
+		// none, so a row does not carry a bare "0".
+		Triggers string `json:"triggers,omitempty"`
+		Disabled bool   `json:"disabled"`
+		Updated  string `json:"updated,omitempty"`
 		// The conditions in a few words, for a skill that applies by case;
 		// empty for every other skill, so the column says nothing.
 		Conditions string `json:"conditions,omitempty"`
@@ -1301,7 +1303,7 @@ func (T *Extensions) handleUserSkills(c *jsonapi.Call) (any, error) {
 		pending := !published && skillPublishPending(user, s.Name)
 		return row{
 			ID: s.ID, Name: s.Name, Description: s.Description,
-			Triggers: len(s.Triggers), Disabled: s.Disabled, Updated: updated,
+			Triggers: triggerCount(s.Triggers), Disabled: s.Disabled, Updated: updated,
 			Conditions: s.ConditionLine(),
 			Published: published, PublishPending: pending, EditPending: published && s.AwaitingApproval,
 			CanPublish: !published && !pending && !admin,
@@ -3598,4 +3600,16 @@ func sameCredentialHost(a, b string) bool {
 		return strings.EqualFold(strings.TrimSpace(a), strings.TrimSpace(b))
 	}
 	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
+}
+
+// triggerCount is a skill's triggers as the list shows them.
+func triggerCount(triggers []string) string {
+	switch n := len(triggers); n {
+	case 0:
+		return ""
+	case 1:
+		return "1 trigger"
+	default:
+		return fmt.Sprintf("%d triggers", n)
+	}
 }
