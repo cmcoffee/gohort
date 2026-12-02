@@ -132,8 +132,8 @@ func TestTheRecordAndTheGrantAgree(t *testing.T) {
 // writes the list directly), must still appear.
 func TestAGrantWithNoRecordIsStillListed(t *testing.T) {
 	src := readFile(t, "console_permissions.go")
-	i := strings.Index(src, `for _, ag := range listAgents(udb, user) {`)
-	if i < 0 {
+	i := strings.Index(src, `agents := listAgents(udb, user)`)
+	if i < 0 || !strings.Contains(src[i:], `for _, ag := range agents {`) {
 		t.Fatal("the tool rows are gone")
 	}
 	zone := src[i:]
