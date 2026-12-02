@@ -248,3 +248,34 @@ func TestAPlannedReplyIsTheBubbleItsFilesLandIn(t *testing.T) {
 		t.Errorf("the reply's bubble must be the current one, got %q", id)
 	}
 }
+
+// The reviewer sees excerpts of what a turn read, cut short and only the
+// newest, so on a log-bundle diagnosis a true finding from deep in a log is
+// in no excerpt and read as unsupported, and the reply went back twice a
+// turn. Its brief says the excerpts are excerpts and sends back only for a
+// contradiction, and it is shown the assistant's notes as its own account of
+// what it found and where.
+func TestTheReviewerKnowsItSeesExcerptsAndReadsTheNotes(t *testing.T) {
+	for _, want := range []string{"The returned results are EXCERPTS", "never for what they do not show", "the assistant's own notes",
+		"- it states something the returned results contradict;"} {
+		if !strings.Contains(leadReviewSysPrompt, want) {
+			t.Errorf("the brief lost %q", want)
+		}
+	}
+	if strings.Contains(leadReviewSysPrompt, "or do not support") {
+		t.Error("the brief still sends a reply back for what the excerpts do not show")
+	}
+	ev := TurnClaimEvidence{Request: "why did the batch fail?", Reply: "node-3 was OOM-killed at 02:14.",
+		ToolCalls: []string{"read_log"}, ToolOutputs: []string{"read_log: ...first lines...last lines..."},
+		Notes: []string{"node-3 OOM-killed at 02:14 (kern.log line 48211)"}}
+	p := leadReviewEvidence(ev)
+	if !strings.Contains(p, "THE ASSISTANT'S NOTES") || !strings.Contains(p, "- node-3 OOM-killed at 02:14 (kern.log line 48211)") {
+		t.Errorf("the reviewer is not shown the notes:\n%s", p)
+	}
+	if strings.Index(p, "THE ASSISTANT'S NOTES") > strings.Index(p, "THE REPLY:") {
+		t.Error("the notes come after the reply, where they read as part of it")
+	}
+	if p := leadReviewEvidence(TurnClaimEvidence{Request: "q", Reply: "r"}); strings.Contains(p, "NOTES") {
+		t.Error("a turn with no notes is shown an empty notes heading")
+	}
+}

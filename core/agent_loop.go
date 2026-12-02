@@ -3380,6 +3380,7 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 		Reply:         lr.rs.resp.Content,
 		ToolCalls:     lr.turnToolCalls,
 		ToolOutputs:   lr.turnToolOutputs,
+		Notes:         notesIn(lr.history),
 		CatalogTools:  lr.catalogToolNames(),
 		PriorWork:     lr.cfg.priorWork(),
 		PriorReports:  lr.cfg.priorReports(),

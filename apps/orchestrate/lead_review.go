@@ -40,12 +40,14 @@ func init() {
 }
 
 // leadReviewSysPrompt is the reviewer's whole brief.
-const leadReviewSysPrompt = `You review an assistant's finished turn before its reply reaches the person who asked. You see what they asked, the reply, and what the turn ran and what those calls returned. You do not see the conversation before this message, and you cannot run anything.
+const leadReviewSysPrompt = `You review an assistant's finished turn before its reply reaches the person who asked. You see what they asked, the reply, what the turn ran, excerpts of what those calls returned, and the assistant's own notes. You do not see the conversation before this message, and you cannot run anything.
+
+The returned results are EXCERPTS: each one cut to its opening and closing lines, and only the newest ones shown. The assistant read them whole. So a claim you cannot find in the excerpts is unverified, not wrong: send a reply back for what the excerpts contradict, never for what they do not show. The notes are the assistant's own record of what it found and where, written as it read; they are its account, not the results themselves, and a claim that matches a note is not unsupported for being missing from the excerpts.
 
 Send the reply back only for something that matters to the person:
 - it does not answer what was asked, or answers a different question;
 - it leaves out part of what was asked;
-- it states something the returned results contradict or do not support;
+- it states something the returned results contradict;
 - it reports work as done that the results show failed or never ran;
 - it stops short of a step the request plainly needed and the turn could have taken with the tools it was already using.
 
@@ -166,6 +168,12 @@ func leadReviewEvidence(ev TurnClaimEvidence) string {
 	fmt.Fprintf(&b, "WHAT THE TURN RAN, IN ORDER: %s\n", ran)
 	if outs := ev.ReturnsBlock(); outs != "" {
 		b.WriteString(outs)
+	}
+	if len(ev.Notes) > 0 {
+		b.WriteString("THE ASSISTANT'S NOTES, written as it read (its own account of what it found and where):\n")
+		for _, n := range ev.Notes {
+			fmt.Fprintf(&b, "- %s\n", truncateObs(n, 600))
+		}
 	}
 	if len(ev.PriorWork) > 0 {
 		fmt.Fprintf(&b, "ALSO DONE FOR THIS TURN BEFORE THE ASSISTANT ANSWERED: %s\n", strings.Join(ev.PriorWork, "; "))

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -1186,5 +1187,18 @@ func TestANoteOutlivesTheResultItCameFrom(t *testing.T) {
 	block := carriedNotes(many)
 	if strings.Contains(block, "- note 9\n") || !strings.Contains(block, "- note 10\n") || !strings.HasSuffix(block, "- note 49") {
 		t.Errorf("a fold carries the newest %d notes: %s", notesKeptMax, block)
+	}
+}
+
+// The turn's evidence carries the conversation's notes, so the judges that
+// read it see what the agent found as well as the cut-short excerpts.
+func TestTheTurnsEvidenceCarriesTheNotes(t *testing.T) {
+	src, err := os.ReadFile("agent_loop.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := strings.Index(string(src), "ev := TurnClaimEvidence{")
+	if i < 0 || !strings.Contains(string(src)[i:i+800], "Notes:         notesIn(lr.history),") {
+		t.Error("the turn's evidence no longer carries the conversation's notes")
 	}
 }

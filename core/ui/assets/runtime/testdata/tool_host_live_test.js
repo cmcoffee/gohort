@@ -32,7 +32,13 @@ check('and its host is remembered by call id', call.indexOf('bm.callHosts[ev.cal
 check('a call beneath a running one finds its parent where the parent was drawn',
   call.indexOf('callHostFor(pm, ev.parent_call_id)') > 0);
 
-var result = src.slice(src.indexOf("case 'tool_result': {"), src.indexOf("case 'tool_result': {") + 400);
+check('a call beneath a running one is remembered by its own id, under its parent',
+  call.indexOf('pm.callHosts[ev.call_id] = phost;') > 0);
+
+var result = src.slice(src.indexOf("case 'tool_result': {"), src.indexOf("case 'event': {"));
 check('a result lands where its call was drawn', result.indexOf('var host2 = callHostFor(bm2, ev.call_id);') > 0);
+// A delegated agent's results were looked for in the bubble, not found, and
+// either dropped or paired by position with the last running call there.
+check('only a result with no call_id is paired by position', result.indexOf('if (!matched && !ev.call_id) {') > 0);
 
 process.exit(fail ? 1 : 0);

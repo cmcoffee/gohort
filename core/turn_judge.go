@@ -81,6 +81,13 @@ type TurnClaimEvidence struct {
 	// appends AFTER the outcome, which is exactly what a head-only truncation
 	// cuts. Both exculpating quotes above sat in a result's tail.
 	ToolOutputs []string
+	// Notes are the assistant's own notes in this conversation (the note
+	// tool), oldest first: what it found and where, written as it read. The
+	// excerpts above are cut short and only the newest survive, so a finding
+	// from deep in a long result is in a note and nowhere a reviewer can
+	// see. A note is the assistant's account, not the result itself, and is
+	// shown as that.
+	Notes []string
 	// PriorWork is work done FOR this turn before its loop began, which the
 	// loop therefore never sees: a machine step that searched, a delegated
 	// step, a pipeline phase. Each entry names what ran.

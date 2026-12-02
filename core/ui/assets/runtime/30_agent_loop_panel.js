@@ -6334,6 +6334,15 @@
             var phost = pm && pm.bubble ? callHostFor(pm, ev.parent_call_id) : null;
             var parentEntry = phost ? findToolEntry(phost.tools, ev.parent_call_id) : null;
             if (parentEntry) {
+              // Its result has to find it where it is drawn: under the call
+              // above it, in that call's list. Unrecorded, the result looked
+              // in the bubble, found no step there and was dropped, so a
+              // delegated agent's calls kept spinning until the delegation
+              // itself ended.
+              if (ev.call_id) {
+                if (!pm.callHosts) pm.callHosts = {};
+                pm.callHosts[ev.call_id] = phost;
+              }
               if (!parentEntry.children) parentEntry.children = [];
               parentEntry.children.push({
                 call_id: ev.call_id || '',
@@ -6412,7 +6421,11 @@
             }
             endDispatchLive(ev.call_id);
           }
-          if (!matched) {
+          // Only a result with no call_id is paired by position. One whose
+          // call is not here belongs to a call drawn elsewhere, and pairing
+          // it with the last running call here marked that call done with
+          // somebody else's result.
+          if (!matched && !ev.call_id) {
             for (var ti2 = host2.tools.length - 1; ti2 >= 0; ti2--) {
               if (host2.tools[ti2].output === null) {
                 host2.tools[ti2].output = String(resultText == null ? '' : resultText);
