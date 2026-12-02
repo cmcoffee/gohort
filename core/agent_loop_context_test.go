@@ -1202,3 +1202,54 @@ func TestTheTurnsEvidenceCarriesTheNotes(t *testing.T) {
 		t.Error("the turn's evidence no longer carries the conversation's notes")
 	}
 }
+
+// A result large enough to be trimmed in a few rounds ends with a reminder to
+// note what is needed from it: agents given the note tool went back with
+// recall instead. Only where the agent has the tool, not in a round that
+// already noted something, and at most once every noteNudgeEvery rounds.
+func TestALargeResultRemindsTheAgentToNote(t *testing.T) {
+	big := AgentToolDef{
+		Tool: Tool{Name: "read_log", Description: "reads a log", Parameters: map[string]ToolParam{"p": {Type: "string"}}},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			return strings.Repeat("Nov 22 21:41:31 node-3 kernel: line\n", 600), nil
+		},
+	}
+	note := AgentToolDef{
+		Tool:    Tool{Name: noteToolName, Description: "note", Parameters: map[string]ToolParam{"text": {Type: "string"}}},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) { return "Noted.", nil },
+	}
+	read := func(id string) FakeTurn {
+		return FakeTurn{ToolCalls: []ToolCall{{ID: id, Name: "read_log", Args: map[string]any{"p": id}}}}
+	}
+	reminded := func(stub *FakeLLM, call int) bool {
+		sent := stub.Sent(call)
+		for i := len(sent) - 1; i >= 0; i-- {
+			for _, r := range sent[i].ToolResults {
+				return strings.Contains(r.Content, "write it down with note now")
+			}
+		}
+		return false
+	}
+	run := func(tools []AgentToolDef, turns ...FakeTurn) *FakeLLM {
+		stub := &FakeLLM{Turns: append(turns, FakeTurn{Content: "done", Repeat: true})}
+		app := &AppCore{LLM: stub, LeadLLM: stub}
+		if _, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "scan the logs"}}, AgentLoopConfig{MaxRounds: 12, Tools: tools}); err != nil {
+			t.Fatal(err)
+		}
+		return stub
+	}
+
+	stub := run([]AgentToolDef{big, note}, read("a"), read("b"), read("c"), read("d"))
+	got := []bool{reminded(stub, 1), reminded(stub, 2), reminded(stub, 3), reminded(stub, 4)}
+	if !got[0] || got[1] || got[2] || !got[3] {
+		t.Errorf("reminders after rounds 1-4 = %v, want the first and then not again for %d rounds", got, noteNudgeEvery)
+	}
+	if stub := run([]AgentToolDef{big}, read("a")); reminded(stub, 1) {
+		t.Error("an agent without the note tool was told to use it")
+	}
+	both := FakeTurn{ToolCalls: []ToolCall{{ID: "a", Name: "read_log", Args: map[string]any{"p": "a"}},
+		{ID: "n", Name: noteToolName, Args: map[string]any{"text": "node-3 kernel lines at 21:41"}}}}
+	if stub := run([]AgentToolDef{big, note}, both); reminded(stub, 1) {
+		t.Error("a round that already noted something was reminded to")
+	}
+}

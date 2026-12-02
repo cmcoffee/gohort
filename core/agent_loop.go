@@ -616,6 +616,9 @@ type loopRun struct {
 	// directly and these maps are computed once.
 	toolDefs        []Tool
 	handlers        map[string]ToolHandlerFunc
+	// lastNoteNudge is the round a large result last carried the reminder to
+	// note what is needed from it (nudgeNotes); 0 for none yet.
+	lastNoteNudge int
 	premise         premiseGate
 	needsConfirm    map[string]bool
 	writeTools      map[string]bool
@@ -4621,6 +4624,7 @@ func (lr *loopRun) dispatchTools() loopAction {
 	if n := capIngestedResults(lr.rs.results, ingestCapBytes(calibratedWindow(effectiveContextSize(lr.cfg.ContextSize), lr.cfg.ContextSize)), canPage, contextKeeper(lr.cfg.KeepDropped)); n > 0 {
 		Log("[agent_loop] round %d: %d tool result(s) larger than a round can carry were capped as they arrived", lr.round, n)
 	}
+	lr.nudgeNotes()
 	// Add tool results to history for the next LLM round.
 	lr.history = append(lr.history, Message{
 		Role:        "user",

@@ -127,6 +127,49 @@ func elideOldToolArgs(msgs []Message, total, budget, keepRecent int, keep contex
 // word, since they are what stands in for what was trimmed.
 const noteToolName = "note"
 
+// noteNudgeChars is the size from which a tool result carries the reminder to
+// note what is needed from it, and noteNudgeEvery the fewest rounds between
+// two reminders.
+const (
+	noteNudgeChars = 8000
+	noteNudgeEvery = 3
+)
+
+// nudgeNotes ends this round's largest result, when it is large enough to be
+// trimmed in a few rounds, with a reminder to note what will be needed from
+// it. The note tool's description is read when a tool is being chosen, not
+// when a 40k result has just come back, and agents given the tool did not
+// use it, going back with recall for results compaction had trimmed instead.
+// Only for an agent that has the tool, not in a round that already noted
+// something, and at most once every noteNudgeEvery rounds so it stays a
+// reminder rather than noise. Written into the result once, as it arrives,
+// so the prompt prefix stays the same round to round.
+func (lr *loopRun) nudgeNotes() {
+	if _, ok := lr.handlers[noteToolName]; !ok {
+		return
+	}
+	if lr.lastNoteNudge > 0 && lr.round-lr.lastNoteNudge < noteNudgeEvery {
+		return
+	}
+	for _, w := range lr.rs.work {
+		if w.tc.Name == noteToolName {
+			return
+		}
+	}
+	best := -1
+	for i, r := range lr.rs.results {
+		if !r.IsError && len(r.Content) >= noteNudgeChars && (best < 0 || len(r.Content) > len(lr.rs.results[best].Content)) {
+			best = i
+		}
+	}
+	if best < 0 {
+		return
+	}
+	lr.rs.results[best].Content += fmt.Sprintf("\n\n[This result is %dk characters; older tool results are trimmed to fit the context a few rounds from now. If you will need something from it later, write it down with note now: what you found and where.]",
+		len(lr.rs.results[best].Content)/1000)
+	lr.lastNoteNudge = lr.round
+}
+
 // notesKeptMax is the most notes carried across a fold, the newest ones.
 const notesKeptMax = 40
 
