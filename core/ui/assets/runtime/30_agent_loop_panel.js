@@ -5100,6 +5100,11 @@
       // sub-agent loop vs a regular registered tool.
       var displayName = (t.kind === 'pipeline' ? '🪈 ' : '') + '→ ' + t.name;
       var summaryChildren = [el('span', {class: 'ui-agent-tool-name'}, [displayName])];
+      // The history view of a message's tools shows a finished call's time
+      // after its name too; the step list puts it there itself.
+      if (!cfg.show_steps && t.output !== null && t.took > 0) {
+        summaryChildren.push(el('span', {class: 'ui-agent-step-took', style: 'margin-right:0.5em;color:var(--text-mute);font-size:var(--fs-2xs, 0.7rem)'}, [stepTookWords(t.took)]));
+      }
       if (t.args) summaryChildren.push(el('span', {class: 'ui-agent-tool-args', title: toolArgsHover(t.argsFull)}, [t.args]));
       if (cfg.show_steps) summaryChildren = stepLineChildren(t, summaryChildren);
       var summary = el('summary', {class: 'ui-agent-tool-summary'}, summaryChildren);
@@ -5151,10 +5156,11 @@
       var out = [mark];
       if (words) out.push(el('span', {class: 'ui-agent-step-line', title: toolArgsHover(t.argsFull)}, [String(words)]));
       else out = out.concat(plain.slice(0, 1));
-      // How long a finished step took, right after its name: measured here
-      // from when this page saw it start, so a step drawn from history, which
-      // this page never watched run, shows none.
-      if (!running && t.since) {
+      // How long a finished step took, right after its name: the server's
+      // measure when the result or the saved call carried one, else timed
+      // here from when this page saw it start. A step from history saved
+      // before calls kept their time shows none.
+      if (!running && (t.took || t.since)) {
         if (!t.took) t.took = Date.now() - t.since;
         out.push(el('span', {class: 'ui-agent-step-took', style: 'margin-right:0.5em;color:var(--text-mute);font-size:var(--fs-2xs, 0.7rem)'}, [stepTookWords(t.took)]));
       }
@@ -6417,6 +6423,9 @@
             var hit = findToolEntry(host2.tools, ev.call_id);
             if (hit) {
               hit.output = String(resultText == null ? '' : resultText);
+              // The server's measure of the call, the same figure the saved
+              // call keeps, over the page's own stopwatch.
+              if (Number(ev.took_ms) > 0) hit.took = Number(ev.took_ms);
               matched = true;
             }
             endDispatchLive(ev.call_id);
@@ -7920,6 +7929,8 @@
           argsFull: argsFull,
           output: String(output == null ? '' : output),
           kind: '',
+          // How long it took, when the call was saved with it.
+          took: Number(tc.ms || tc.Ms) || 0,
         };
         entries.push({e: e, id: tc.id || tc.ID || '', parent: tc.parent || tc.Parent || ''});
         if (tc.id || tc.ID) byID[tc.id || tc.ID] = e;

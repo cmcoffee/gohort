@@ -419,12 +419,19 @@ func (t *chatTurn) toolKindFor(name string) string {
 	return ""
 }
 
-func (t *chatTurn) emitToolResult(msgID, callID, name, out string, err error) {
+//
+// took is how long the handler ran, sent as took_ms so the page shows the
+// same time the saved call keeps (PersistedToolCall.Ms); 0 sends none, for a
+// result from the turn's cache that ran nothing.
+func (t *chatTurn) emitToolResult(msgID, callID, name, out string, err error, took time.Duration) {
 	payload := map[string]any{
 		"kind":    "tool_result",
 		"msg_id":  msgID,
 		"call_id": callID,
 		"name":    name,
+	}
+	if ms := took.Milliseconds(); ms > 0 {
+		payload["took_ms"] = ms
 	}
 	if err != nil {
 		payload["result"] = "error: " + err.Error()

@@ -555,4 +555,8 @@ type ToolCall struct {
 	// under its parent on reload, as it did live; empty for a top-level call.
 	ID     string `json:"id,omitempty"`
 	Parent string `json:"parent,omitempty"`
+	// Ms is how long the call took, in milliseconds, measured around the
+	// handler on the server; 0 for a call saved before it was kept, which
+	// then shows no time.
+	Ms int64 `json:"ms,omitempty"`
 }

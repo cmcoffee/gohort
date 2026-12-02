@@ -78,6 +78,16 @@ var failed = {name: 'run', args: 'command="x"', argsFull: {command: 'x'}, output
 var fl = text(renderAgentToolEntry(failed));
 check('a failed step has a cross and, with no words registered, its name', fl.indexOf('✗') >= 0 && fl.indexOf('run') >= 0);
 check('a step this page never saw run shows no time', !/\d\.\ds/.test(fl));
+// The server's measure, from the result or the saved call, is shown even for
+// a step this page never watched run; and the history view of a message's
+// tools shows it after the name too.
+var measured = {name: 'run', args: 'command="z"', argsFull: {command: 'z'}, output: 'ok', took: 2500};
+check('a step carrying the server\'s time shows it', text(renderAgentToolEntry(measured)).indexOf('2.5s') >= 0);
+cfg.show_steps = false;
+var hist = text(renderAgentToolEntry({name: 'run', args: 'command="h"', argsFull: {command: 'h'}, output: 'ok', took: 1500}));
+check('the history view shows a saved call\'s time after its name', hist.indexOf('1.5s') > hist.indexOf('run') && hist.indexOf('1.5s') < hist.indexOf('command'));
+check('a saved call with no time shows none', !/\d\.\ds/.test(text(renderAgentToolEntry({name: 'run', args: '', argsFull: {}, output: 'ok'}))));
+cfg.show_steps = true;
 
 var asked = text(renderAgentToolEntry({name: 'Approval: Run a command in X?', args: 'detail="command: ls"', argsFull: {detail: 'command: ls'}, output: 'allowed'}));
 check('an approval reads as its question', asked.indexOf('Asked: Run a command in X?') >= 0 && asked.indexOf('detail=') < 0);

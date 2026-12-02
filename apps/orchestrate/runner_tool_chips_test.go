@@ -110,3 +110,43 @@ func TestToolChipKeepsAURLWhole(t *testing.T) {
 		t.Errorf("the sentence must still be cut: %s", got)
 	}
 }
+
+// A call's time is measured on the server around its handler, sent with its
+// result for the live view and saved with the call for the history view, so
+// both show the same figure. A result that took under a millisecond (one from
+// the turn's cache ran nothing) says no time.
+func TestACallsTimeGoesOutWithItsResultAndIsSaved(t *testing.T) {
+	buf := &bytes.Buffer{}
+	turn := &chatTurn{sse: &sseWriter{live: buf}}
+	turn.emitToolResult("m1", "c1", "read_log", "lines", nil, 2340*time.Millisecond)
+	var ev map[string]any
+	if err := json.Unmarshal(sseData(t, buf.String()), &ev); err != nil {
+		t.Fatal(err)
+	}
+	if ms, _ := ev["took_ms"].(float64); ms != 2340 {
+		t.Errorf("took_ms = %v, want 2340", ev["took_ms"])
+	}
+	buf.Reset()
+	turn.emitToolResult("m1", "c2", "read_log", "lines", nil, 0)
+	if strings.Contains(buf.String(), "took_ms") {
+		t.Errorf("a result that ran nothing claimed a time: %s", buf.String())
+	}
+
+	turn.recordToolCall(toolCallRecord{Name: "read_log", Result: "lines", Ms: 2340})
+	saved := turn.persistedToolCallsFromUnlocked(0)
+	if len(saved) != 1 || saved[0].Ms != 2340 {
+		t.Fatalf("the saved call lost its time: %+v", saved)
+	}
+	b, _ := json.Marshal(saved[0])
+	if !strings.Contains(string(b), `"ms":2340`) {
+		t.Errorf("the saved call does not carry ms: %s", b)
+	}
+	b, _ = json.Marshal(PersistedToolCall{Name: "old"})
+	if strings.Contains(string(b), `"ms"`) {
+		t.Errorf("a call with no time saved one: %s", b)
+	}
+	src := mustRead(t, "runner_tool_catalog.go")
+	if !strings.Contains(src, "Ms: took.Milliseconds()") || !strings.Contains(src, "t.emitToolResult(msgID, callID, name, out, err, took)") {
+		t.Error("the wrapper no longer times the handler into the record and the result")
+	}
+}

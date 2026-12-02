@@ -946,7 +946,7 @@ func (t *chatTurn) wrapToolsForActivity(sess *ToolSession, tools []AgentToolDef,
 					})
 					if msgID := t.ensureBubbleForTool(); msgID != "" {
 						callID := t.emitToolCall(msgID, name, shownArgs, " (cached)", prefix)
-						t.emitToolResult(msgID, callID, name, cached, nil)
+						t.emitToolResult(msgID, callID, name, cached, nil, 0)
 					}
 				}
 				// Persist cache-hit calls. The live UI shows them via
@@ -1099,8 +1099,10 @@ func (t *chatTurn) wrapToolsForActivity(sess *ToolSession, tools []AgentToolDef,
 					}
 				}(prefix + name)
 			}
+			callStart := time.Now()
 			out, err := orig(ctx, args)
 			close(stopBeat)
+			took := time.Since(callStart)
 			// Spill-to-workspace guard. When a tool result is larger
 			// than the inline cap, write the full body to the session
 			// workspace and replace `out` with a small stub that points
@@ -1113,7 +1115,7 @@ func (t *chatTurn) wrapToolsForActivity(sess *ToolSession, tools []AgentToolDef,
 					out = spilled
 				}
 			}
-			rec := toolCallRecord{Name: name, Args: shownArgs, Result: out, ID: callID, Parent: parentCallID}
+			rec := toolCallRecord{Name: name, Args: shownArgs, Result: out, ID: callID, Parent: parentCallID, Ms: took.Milliseconds()}
 			if prefix != "" {
 				rec.Label = prefix + name
 			}
@@ -1136,7 +1138,7 @@ func (t *chatTurn) wrapToolsForActivity(sess *ToolSession, tools []AgentToolDef,
 				})
 			}
 			if msgID != "" {
-				t.emitToolResult(msgID, callID, name, out, err)
+				t.emitToolResult(msgID, callID, name, out, err, took)
 				t.flushNewAttachments(sess, msgID, imgN, vidN, fileN)
 			}
 			if err == nil && agentMutationTools[name] {

@@ -226,6 +226,7 @@ func (t *chatTurn) persistedToolCallsFromUnlocked(from int) []PersistedToolCall 
 			ID:        rec.ID,
 			Parent:    rec.Parent,
 			Framework: rec.Framework,
+			Ms:        rec.Ms,
 		})
 	}
 	return out

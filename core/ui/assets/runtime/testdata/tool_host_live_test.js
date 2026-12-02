@@ -40,5 +40,8 @@ check('a result lands where its call was drawn', result.indexOf('var host2 = cal
 // A delegated agent's results were looked for in the bubble, not found, and
 // either dropped or paired by position with the last running call there.
 check('only a result with no call_id is paired by position', result.indexOf('if (!matched && !ev.call_id) {') > 0);
+check('a result keeps the server\'s time for the call', result.indexOf('if (Number(ev.took_ms) > 0) hit.took = Number(ev.took_ms);') > 0);
+var saved = src.slice(src.indexOf('function persistedToolEntries(mid, toolCalls) {'), src.indexOf('function renderObservation(m) {'));
+check('a call drawn from history keeps the time it was saved with', saved.indexOf('took: Number(tc.ms || tc.Ms) || 0,') > 0);
 
 process.exit(fail ? 1 : 0);
