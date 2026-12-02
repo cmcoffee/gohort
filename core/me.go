@@ -7,9 +7,12 @@ package core
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"html"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/cmcoffee/gohort/core/displayname"
@@ -22,6 +25,8 @@ const (
 	meNamePath = "/api/me/name"
 	// meZonePath is where a page reports the zone the browser is in.
 	meZonePath = "/api/me/browser-zone"
+	// mePageTimingPath is where the dashboard reports a slow load of itself.
+	mePageTimingPath = "/api/me/page-timing"
 )
 
 // authDisplayName is the account's name, "" when it has none.
@@ -177,6 +182,112 @@ func meZoneHandler(db Database) http.HandlerFunc {
 // that follows it. One request per page load, and nothing when the browser
 // does not say.
 const browserZoneScript = `<script>(function(){try{var z=Intl.DateTimeFormat().resolvedOptions().timeZone;if(!z)return;fetch('` + meZonePath + `',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify({zone:z})});}catch(e){}})();</script>`
+
+// pageTimingScript has the dashboard report its own load when it was slow:
+// returning to it from an app sometimes took seconds while the server answered
+// the page in a fifth of one, so the time was going somewhere the server log
+// cannot see. Four seconds after the page loads it reads the browser's own
+// timings (the page, and the requests it started in its first moments) and
+// sends them only when the page or its first data took over a second and a
+// half. Requests that wait on purpose for news are left out: their length is
+// not slowness. Nothing is sent on a quick load.
+//
+// queued is how long a request sat in the browser before it went out, which
+// is the browser waiting for a free connection to the host.
+const pageTimingScript = `<script>(function(){try{
+if(!window.performance||!performance.getEntriesByType)return;
+var waits=/\/api\/changes|\/stream|[?&]wait=/;
+function ms(v){return Math.round(v||0);}
+function send(){
+var n=performance.getEntriesByType('navigation')[0];if(!n)return;
+var early=performance.getEntriesByType('resource').filter(function(e){
+return e.name.indexOf('/api/')>=0&&e.startTime<n.loadEventEnd+1500&&!waits.test(e.name);});
+var last=0;early.forEach(function(e){if(e.responseEnd>last)last=e.responseEnd;});
+if(Math.max(n.loadEventEnd,last)<1500)return;
+early.sort(function(a,b){return b.responseEnd-a.responseEnd;});
+var reqs=early.slice(0,8).map(function(e){return{u:e.name,s:ms(e.startTime),q:ms((e.requestStart||e.startTime)-e.startTime),f:ms(e.responseStart),e:ms(e.responseEnd)};});
+fetch('` + mePageTimingPath + `',{method:'POST',credentials:'same-origin',keepalive:true,headers:{'Content-Type':'application/json'},
+body:JSON.stringify({page:'dashboard',queued:ms(n.requestStart-n.fetchStart),first:ms(n.responseStart),html:ms(n.responseEnd),
+ready:ms(n.domContentLoadedEventEnd),loaded:ms(n.loadEventEnd),reqs:reqs})});}
+window.addEventListener('load',function(){setTimeout(send,4000);});
+}catch(e){}})();</script>`
+
+// pageTimingReport is what pageTimingScript sends, in milliseconds from the
+// moment the page was asked for.
+type pageTimingReport struct {
+	Page   string `json:"page"`
+	Queued int    `json:"queued"`
+	First  int    `json:"first"`
+	HTML   int    `json:"html"`
+	Ready  int    `json:"ready"`
+	Loaded int    `json:"loaded"`
+	Reqs   []struct {
+		URL      string `json:"u"`
+		Start    int    `json:"s"`
+		Queued   int    `json:"q"`
+		FirstAt  int    `json:"f"`
+		Finished int    `json:"e"`
+	} `json:"reqs"`
+}
+
+// pageTimingLast spaces the reports out per person, so a page reloaded in a
+// loop cannot fill the log.
+var (
+	pageTimingMu   sync.Mutex
+	pageTimingLast = map[string]time.Time{}
+)
+
+// mePageTimingHandler logs a slow dashboard load as one line: when the page
+// went out, arrived and was ready, and its slowest first requests with how
+// long each waited in the browser before it was sent.
+func mePageTimingHandler(w http.ResponseWriter, r *http.Request) {
+	user := AuthCurrentUser(r)
+	if user == "" {
+		http.Error(w, "unauthorized", http.StatusUnauthorized)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	var rep pageTimingReport
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 8<<10)).Decode(&rep); err != nil {
+		http.Error(w, "invalid JSON", http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+	pageTimingMu.Lock()
+	if time.Since(pageTimingLast[user]) < 15*time.Second {
+		pageTimingMu.Unlock()
+		return
+	}
+	pageTimingLast[user] = time.Now()
+	pageTimingMu.Unlock()
+	where := "a browser"
+	if p, ok := profileOf(r); ok {
+		where = "profile " + p.Name
+	}
+	var reqs []string
+	for i, q := range rep.Reqs {
+		if i == 8 {
+			break
+		}
+		path := q.URL
+		if u, err := url.Parse(q.URL); err == nil && u.Path != "" {
+			path = u.Path
+		}
+		if len(path) > 80 {
+			path = path[:80]
+		}
+		reqs = append(reqs, fmt.Sprintf("%s started %dms, waited %dms in the browser, first byte %dms, done %dms", path, q.Start, q.Queued, q.FirstAt, q.Finished))
+	}
+	page := strings.TrimSpace(rep.Page)
+	if len(page) > 40 {
+		page = page[:40]
+	}
+	Log("[page-timing] %s loaded slowly for %s (%s): the page waited %dms in the browser, first byte %dms, arrived %dms, ready %dms, loaded %dms; slowest first requests: %s",
+		page, user, where, rep.Queued, rep.First, rep.HTML, rep.Ready, rep.Loaded, strings.Join(reqs, "; "))
+}
 
 // meHideStartPath puts the getting-started card away for good.
 const meHideStartPath = "/api/me/getting-started/hide"

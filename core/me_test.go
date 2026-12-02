@@ -3,6 +3,9 @@ package core
 import (
 	"io"
 	"net/http"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
@@ -35,6 +38,7 @@ func newMeFixture(t *testing.T) *meFixture {
 	mux.HandleFunc(meNamePath, meNameHandler(f.db))
 	mux.HandleFunc(meZonePath, meZoneHandler(f.db))
 	mux.HandleFunc(meHideStartPath, meHideStartHandler(f.db))
+	mux.HandleFunc(mePageTimingPath, mePageTimingHandler)
 	mux.HandleFunc("/signup", SignupHandler(f.db))
 	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "page "+r.URL.Path) })
 	f.srv = httptest.NewServer(AuthMiddleware(f.db, mux))
@@ -259,5 +263,89 @@ func TestTheGettingStartedCardShowsWhatAppliesUntilDone(t *testing.T) {
 	}
 	if card := gettingStartedCard(req); card != "" {
 		t.Errorf("hidden, the card stays: %s", card)
+	}
+}
+
+// A slow dashboard load is one line in the server log, naming how long the
+// page and each of its first requests waited in the browser before going out:
+// returning to the dashboard from an app was sometimes seconds slow while the
+// server answered in a fifth of one. Spaced out per person, and only for
+// someone signed in.
+func TestASlowDashboardLoadIsLogged(t *testing.T) {
+	f := newMeFixture(t)
+	lines := captureLog(t)
+	pageTimingMu.Lock()
+	delete(pageTimingLast, mePat)
+	pageTimingMu.Unlock()
+	report := `{"page":"dashboard","queued":3200,"first":3400,"html":3420,"ready":3600,"loaded":3900,
+		"reqs":[{"u":"https://den.example.test/api/dashboard/items?band=apps","s":3700,"q":2100,"f":5850,"e":5860}]}`
+	if resp, _ := f.post(t, mePageTimingPath, report); resp.StatusCode != http.StatusNoContent {
+		t.Fatalf("report: %d", resp.StatusCode)
+	}
+	got := strings.Join(*lines, "\n")
+	for _, want := range []string{"[page-timing] dashboard loaded slowly for " + mePat, "the page waited 3200ms in the browser",
+		"loaded 3900ms", "/api/dashboard/items started 3700ms, waited 2100ms in the browser, first byte 5850ms, done 5860ms"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "band=apps") {
+		t.Error("a request's query went into the log")
+	}
+	before := len(*lines)
+	f.post(t, mePageTimingPath, report)
+	if len(*lines) != before {
+		t.Error("a second report seconds later was logged too")
+	}
+	w := httptest.NewRecorder()
+	mePageTimingHandler(w, httptest.NewRequest(http.MethodPost, mePageTimingPath, strings.NewReader(report)))
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("someone signed out was heard: %d", w.Code)
+	}
+}
+
+// The dashboard's script reads the browser's own timings after the page loads
+// and sends them only when the page or its first data took over a second and a
+// half, leaving out the requests that wait on purpose for news.
+func TestTheDashboardReportsOnlyASlowLoad(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	js := strings.TrimSuffix(strings.TrimPrefix(pageTimingScript, "<script>"), "</script>")
+	run := func(loaded, itemsEnd int) string {
+		harness := `
+var sent = null, onload = null;
+global.window = {addEventListener: function(ev, fn) { if (ev === 'load') onload = fn; }};
+global.setTimeout = function(fn) { fn(); };
+global.fetch = function(url, opts) { sent = opts.body; return {then: function() {}}; };
+global.performance = {getEntriesByType: function(kind) {
+  if (kind === 'navigation') return [{fetchStart: 0, requestStart: 900, responseStart: 1000, responseEnd: 1010, domContentLoadedEventEnd: 1100, loadEventEnd: ` + itoaTest(loaded) + `}];
+  return [
+    {name: 'http://127.0.0.1/api/dashboard/items?band=apps', startTime: 1200, requestStart: 1250, responseStart: 1300, responseEnd: ` + itoaTest(itemsEnd) + `},
+    {name: 'http://127.0.0.1/api/changes?since=1', startTime: 1200, requestStart: 1200, responseStart: 9000, responseEnd: 9000},
+  ];
+}};
+window.performance = performance;
+` + js + `
+onload();
+console.log(sent === null ? 'NONE' : sent);
+`
+		tmp := filepath.Join(t.TempDir(), "timing.js")
+		os.WriteFile(tmp, []byte(harness), 0644)
+		out, err := exec.Command("node", tmp).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	if got := run(1200, 1400); got != "NONE" {
+		t.Errorf("a quick load was reported: %s", got)
+	}
+	got := run(1200, 4200)
+	if !strings.Contains(got, `"queued":900`) || !strings.Contains(got, "/api/dashboard/items") || !strings.Contains(got, `"q":50`) {
+		t.Errorf("a slow first request was not reported as it was: %s", got)
+	}
+	if strings.Contains(got, "/api/changes") {
+		t.Errorf("a request that waits on purpose counted as slow: %s", got)
 	}
 }

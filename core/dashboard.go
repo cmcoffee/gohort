@@ -223,6 +223,7 @@ func ServeDashboard(addr string) error {
 		// The person's own account from a page (me.go).
 		mux.HandleFunc(meNamePath, meNameHandler(db))
 		mux.HandleFunc(meZonePath, meZoneHandler(db))
+		mux.HandleFunc(mePageTimingPath, mePageTimingHandler)
 		mux.HandleFunc(meHideStartPath, meHideStartHandler(db))
 	}
 

@@ -248,7 +248,7 @@ func serve_dashboard(w http.ResponseWriter, r *http.Request, apps []dashApp, not
 	// account that follows it (me.go).
 	startHTML := ""
 	if AuthCurrentUser(r) != "" {
-		startHTML = gettingStartedCard(r) + browserZoneScript
+		startHTML = gettingStartedCard(r) + browserZoneScript + pageTimingScript
 	}
 	// As a user profile shapes it (the desktop app, or a browser when the
 	// profile says so): the profile's name where the product's is.
