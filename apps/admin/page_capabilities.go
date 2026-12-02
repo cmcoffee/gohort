@@ -202,15 +202,18 @@ func embeddingFormFields() []ui.FormField {
 	return append(fields,
 		// The prefixes belong to the MODEL, not to where it runs, so they stay
 		// beside whichever connector or peer does the embedding.
-		ui.FormField{Field: "query_prefix", Label: "Query prefix", Type: "text",
+		// Several lines, because Qwen3-Embedding's instruction is two: a task
+		// line, then "Query:" on its own.
+		ui.FormField{Field: "query_prefix", Label: "Query prefix", Type: "textarea", Rows: 2,
 			Placeholder: "search_query: ",
 			Help:        "Prepended to every search query before embedding. Asymmetric retrieval models need it.",
-			Detail:      "e5 uses \"query: \", nomic-embed uses \"search_query: \", bge uses \"Represent this sentence for searching relevant passages: \". Leave it blank for symmetric models. It is included verbatim, trailing space and all, and is safe to change at any time.",
+			Detail:      "e5 uses \"query: \", nomic-embed uses \"search_query: \", bge uses \"Represent this sentence for searching relevant passages: \", and Qwen3-Embedding uses an instruction line, then \"Query:\" on the next. Leave it blank for symmetric models. It is included verbatim, line breaks and trailing space and all, and is safe to change at any time.",
 			ShowWhen:    "provider:!none|builtin",
 			Presets: []ui.FieldPreset{
 				{Label: "e5", Value: "query: ", Hint: "intfloat/e5 family"},
 				{Label: "nomic", Value: "search_query: ", Hint: "nomic-embed-text"},
 				{Label: "bge", Value: "Represent this sentence for searching relevant passages: ", Hint: "BAAI/bge v1.5 family"},
+				{Label: "qwen3", Value: qwen3QueryPrefix, Hint: "Qwen3-Embedding (its documents take no prefix)"},
 			}},
 		ui.FormField{Field: "doc_prefix", Label: "Document prefix", Type: "text",
 			Placeholder: "search_document: ",
@@ -223,6 +226,11 @@ func embeddingFormFields() []ui.FormField {
 			}},
 	)
 }
+
+// qwen3QueryPrefix is the query instruction from the Qwen3-Embedding model
+// card, for web-search-style retrieval. Its documents are embedded as they
+// are, with no prefix.
+const qwen3QueryPrefix = "Instruct: Given a web search query, retrieve relevant passages that answer the query\nQuery:"
 
 // builtinEmbedderOption is the built-in embedder in the "Embed with" choice.
 func builtinEmbedderOption() ui.SelectOption {

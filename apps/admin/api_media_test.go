@@ -509,3 +509,49 @@ func TestATestTriesTheChoiceBeforeItIsSaved(t *testing.T) {
 		t.Error("an embedding outside the test reached a connector a change holds")
 	}
 }
+
+// The query prefix takes several lines, because Qwen3-Embedding's
+// instruction is two: its preset is offered, a save keeps the line break, and
+// the embedder is sent the prefix and the query exactly as written.
+func TestAQueryPrefixKeepsItsLineBreak(t *testing.T) {
+	f, ok := findField(embeddingFormFields(), "query_prefix")
+	if !ok || f.Type != "textarea" {
+		t.Fatalf("the query prefix is not a box that takes several lines: %+v", f)
+	}
+	offered := false
+	for _, p := range f.Presets {
+		offered = offered || (p.Label == "qwen3" && p.Value == qwen3QueryPrefix)
+	}
+	if !offered || !strings.Contains(qwen3QueryPrefix, "\nQuery:") {
+		t.Errorf("no Qwen3 preset with its two lines: %+v", f.Presets)
+	}
+
+	saved, savedAuth, savedCfg := RootDB, AuthDB, GetEmbeddingConfig()
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	adb := &DBase{Store: kvlite.MemStore()}
+	AuthDB = func() Database { return adb }
+	t.Cleanup(func() { RootDB, AuthDB = saved, savedAuth; SetEmbeddingConfig(savedCfg) })
+	var sent []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Input []string `json:"input"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		sent = append(sent, body.Input...)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"data":[{"embedding":[0.1,0.2,0.3]}]}`))
+	}))
+	defer srv.Close()
+	embedConnector(t, "vec", srv.URL, "m")
+	cfg, err := resolveEmbedding(EmbeddingConfig{Enabled: true, Provider: "vec", QueryPrefix: qwen3QueryPrefix}, nil)
+	if err != nil || cfg.QueryPrefix != qwen3QueryPrefix {
+		t.Fatalf("saving lost the prefix: %q %v", cfg.QueryPrefix, err)
+	}
+	SetEmbeddingConfig(cfg)
+	if _, err := Embed(context.Background(), "a quiet graphics card"); err != nil {
+		t.Fatal(err)
+	}
+	if len(sent) != 1 || sent[0] != qwen3QueryPrefix+"a quiet graphics card" {
+		t.Errorf("the embedder was sent %q", sent)
+	}
+}
