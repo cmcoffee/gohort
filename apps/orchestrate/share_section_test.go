@@ -97,11 +97,10 @@ func TestASharePanelSavesPerFieldWithNoButton(t *testing.T) {
 
 // The GRANT forms keep theirs. They create something that does not exist yet
 // and need every field before it means anything: a subject with no policy, or
-// a policy with no subject, is not a decision. Delegation has none: every
-// agent it can reach is already a row of its table, ruled on in place.
+// a policy with no subject, is not a decision.
 func TestAGrantFormKeepsItsButton(t *testing.T) {
 	src := mustRead(t, "page_agent_access.go")
-	if strings.Count(src, `SubmitLabel: "Grant"`) != 1 {
+	if strings.Count(src, `SubmitLabel: "Grant"`) != 2 {
 		t.Error("a grant form lost its button, so it would write a half-filled decision on every keystroke")
 	}
 }

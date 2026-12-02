@@ -21,6 +21,7 @@ package orchestrate
 import (
 	"net/http"
 	"net/url"
+	"sort"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -133,6 +134,8 @@ type accessPage struct {
 	src              string
 	toolWrite        string
 	handoffURL       string
+	handoffAddURL    string
+	handoffable      []ui.SelectOption
 	reach            []agentReachRow
 	patchURL         string
 	depthURL         string
@@ -147,6 +150,15 @@ type accessPage struct {
 	promoteURL       string
 	narrowURL        string
 	page             ui.Page
+}
+
+// unlistedHandoffs says what happens to an agent with no ruling here, which
+// turns on whether this agent's tool list is narrowed (edgeApproval).
+func (ap *accessPage) unlistedHandoffs() string {
+	if agentIsNarrowed(ap.agent) {
+		return "Its tool list is narrowed, so handing work to an agent not listed below asks you the first time. Add one to answer ahead of time."
+	}
+	return "Its tool list is not narrowed, so an agent not listed below runs without asking. Add one to make it ask first, or to refuse it."
 }
 
 // Standing decisions, one tab's worth at a time. Narrowed on the SERVER:
@@ -235,6 +247,17 @@ func (ap *accessPage) prepare() bool {
 	// a control that posts to a URL with no tool in it.
 	ap.toolWrite = T.WebPrefix() + "/api/agent-access/tool?agent=" + url.QueryEscape(ap.agent.ID) + "&name={name}"
 	ap.handoffURL = T.WebPrefix() + "/api/agent-access/handoff?agent=" + url.QueryEscape(ap.agent.ID) + "&target={id}"
+	ap.handoffAddURL = T.WebPrefix() + "/api/agent-access/handoff?agent=" + url.QueryEscape(ap.agent.ID)
+	// What the add form offers: the agents its policy reaches, less its own
+	// sub-agents, which it always reaches, and app agents, which live in
+	// their app.
+	ap.handoffable = []ui.SelectOption{}
+	for _, a := range listAgents(ap.udb, ap.user) {
+		if dispatchReachable(ap.agent, a) && !ownSubAgent(ap.agent, a) && !appOwnedAgent(a) && !fleetHidden(a.ID) {
+			ap.handoffable = append(ap.handoffable, ui.SelectOption{Value: a.ID, Label: a.Name, Group: agentGroupFor(a, "Your agents")})
+		}
+	}
+	sort.SliceStable(ap.handoffable, func(i, j int) bool { return appGroupsLast(ap.handoffable[i].Group, ap.handoffable[j].Group) })
 	ap.reach = agentReach(ap.udb, ap.user, ap.agent)
 
 	// Absolute, not relative: this page sits one level deeper than the editor
@@ -517,29 +540,41 @@ func (ap *accessPage) delegationSections() []ui.Section {
 			},
 		},
 		{
-			Group: "Delegation",
-			Title: "Agents it can hand work to",
-			Subtitle: "Every agent the policy above lets it reach. Now says what a handoff does right now and why; Your ruling is the setting. " +
-				"Pick Always allow to approve one before it ever asks.",
-			Detail: "Whatever this agent hands work to runs with ITS tools, not this one's, so the agents that add the most are listed first.\n\n" +
-				"With no ruling, an agent whose tool list is narrowed asks you the first time it hands a given agent work: as a card in the chat, or on the Requests tab when nobody is watching. " +
-				"Always allow on that card or request sets the ruling here. An agent whose tool list is not narrowed does not ask.\n\n" +
-				"Ask first waits for you every time. Never refuses it. Clear takes the ruling back. Its own sub-agents and the agents on its dispatch list always run. " +
-				"A ruling for every agent is set below, and shows here in Now when this agent has none of its own.",
+			Group:    "Delegation",
+			Title:    "Add an agent",
+			Subtitle: ap.unlistedHandoffs(),
+			Detail: "Always allow runs it without asking. Ask first waits for you every time. Never refuses it. " +
+				"Always allow on a card in the chat, or on the Requests tab, adds the agent here too.\n\n" +
+				"Only agents its dispatch policy reaches are offered: a ruling about one it cannot reach would never take effect. " +
+				"Its own sub-agents are not offered either: an agent always reaches its own.",
+			Body: ui.FormPanel{
+				PostURL:     ap.handoffAddURL,
+				Method:      "POST",
+				SubmitLabel: "Grant",
+				Fields: []ui.FormField{
+					{Field: "subject", Type: "select", Label: "Which agent", Options: ap.handoffable,
+						Help: "Whatever it hands work to runs with ITS tools, not this agent's."},
+					{Field: "value", Type: "select", Label: "And then", Options: ap.policyChoice},
+				},
+			},
+		},
+		{
+			Group:    "Delegation",
+			Title:    "Agents it can hand work to",
+			Subtitle: "Your rulings for this agent. Now says what a handoff does right now and why.",
 			Body: ui.Table{
 				Source:    ap.src + "&view=handoffs",
 				RowKey:    "id",
-				EmptyText: "Nothing. Its dispatch policy reaches no other agent.",
+				EmptyText: "No rulings yet. Add one above, or answer Always allow when it asks.",
 				Columns: []ui.Col{
 					{Field: "name", Label: "Target"},
 					{Field: "adds", Label: "What it adds", Mute: true},
 					{Field: "now", Label: "Now", Mute: true},
 				},
 				RowActions: []ui.RowAction{
-					{Type: "segmented", Label: "Your ruling", Field: "_policy", PostTo: ap.handoffURL, HideIf: "_fixed",
-						Options: permissionLadder()},
-					{Type: "button", Label: "Clear", OnlyIf: "_ruled", PostTo: ap.handoffURL + "&policy=clear",
-						Confirm: "Take back this ruling? A narrowed agent then asks you the first time again."},
+					{Type: "segmented", Field: "_policy", PostTo: ap.handoffURL, Options: permissionLadder()},
+					{Type: "button", Label: "Clear", Variant: "danger", PostTo: ap.handoffURL + "&policy=clear",
+						Confirm: "Take back this ruling? It leaves the list, and a narrowed agent asks you the first time again."},
 				},
 			},
 		},

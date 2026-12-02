@@ -322,24 +322,34 @@ func (T *OrchestrateApp) handleAgentAccessTool(c *jsonapi.Call, body struct {
 	return jsonapi.Empty(http.StatusNoContent), nil
 }
 
+// handoffRuling is what the Delegation tab posts: a row's _policy, or the
+// add form's subject and value.
+type handoffRuling struct {
+	Policy  string `json:"_policy"`
+	Subject string `json:"subject"`
+	Value   string `json:"value"`
+}
+
 // handleAgentAccessHandoff sets this agent's ruling on handing one target
-// work, from the Delegation table: allow, ask or block, or clear to take it
-// back. The ruling arrives as the row's segmented value, or as ?policy= from
-// the Clear button.
+// work, from the Delegation tab: allow, ask or block, or clear to take it
+// back. A row's segmented control sends the ruling as _policy and Clear as
+// ?policy=; the add form sends the target and ruling as subject and value.
 //
 // The one writer for the table. Approving ahead of the first handoff is
 // picking allow here, the same record a request's Always allow writes.
-func (T *OrchestrateApp) handleAgentAccessHandoff(c *jsonapi.Call, body *struct {
-	Policy string `json:"_policy"`
-}) (any, error) {
+func (T *OrchestrateApp) handleAgentAccessHandoff(c *jsonapi.Call, body *handoffRuling) (any, error) {
 	r := c.R
 	user, udb := c.User, c.UDB
 	q := r.URL.Query()
+	if body == nil {
+		body = &handoffRuling{}
+	}
 	caller, found := findAgentByNameOrID(udb, user, strings.TrimSpace(q.Get("agent")))
 	if !found {
 		return nil, errNotFound
 	}
-	target, found := findAgentByNameOrID(udb, user, strings.TrimSpace(q.Get("target")))
+	// A row names its target in the address; the add form, in its body.
+	target, found := findAgentByNameOrID(udb, user, chFirst(strings.TrimSpace(q.Get("target")), strings.TrimSpace(body.Subject)))
 	if !found {
 		return nil, errNotFound
 	}
@@ -349,10 +359,7 @@ func (T *OrchestrateApp) handleAgentAccessHandoff(c *jsonapi.Call, body *struct 
 	case appOwnedAgent(target):
 		return nil, appAgentAccessRefusal(target)
 	}
-	policy := strings.TrimSpace(q.Get("policy"))
-	if policy == "" && body != nil {
-		policy = strings.TrimSpace(body.Policy)
-	}
+	policy := chFirst(strings.TrimSpace(q.Get("policy")), strings.TrimSpace(body.Policy), strings.TrimSpace(body.Value))
 	if policy == "clear" {
 		removeDelegationDecision(user, caller.ID, target.ID)
 		return jsonapi.Empty(http.StatusNoContent), nil

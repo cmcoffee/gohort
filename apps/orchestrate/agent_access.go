@@ -46,79 +46,50 @@ type agentReachRow struct {
 	Adds string `json:"adds"`
 }
 
-// handoffRow is one row of the Delegation tab's single table: something this
-// agent can hand work to, what it would add, what happens if it does now, and
-// the owner's ruling on it.
+// handoffRow is one row of the Delegation tab's table of rulings: an agent
+// this one has a ruling about, what it would add, what a handoff to it does
+// now and why, and the ruling, changed in place.
 //
-// One table because the question is one. A ruling list beside a computed
-// reach list had the owner reading two lists to learn one answer, and an
-// empty ruling list read as a broken page when nothing had needed ruling on.
+// Only the agents ruled on, not every agent it can reach: the whole fleet
+// listed beside a handful of decisions buried the decisions. A row arrives
+// when the owner adds one here or answers Always allow, and leaves on Clear.
 type handoffRow struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
-	Kind string `json:"kind"`
 	Adds string `json:"adds"`
 	// Now is what a handoff to it does right now, and why.
 	Now string `json:"now"`
-	// Policy is this agent's own ruling (allow, ask or block), empty when
-	// there is none. A yes saved before rulings were the one record shows as
-	// allow, because the gate honours it as one.
-	Policy string `json:"_policy,omitempty"`
-	// Ruled offers Clear: there is something of this agent's own to take back.
-	Ruled bool `json:"_ruled,omitempty"`
-	// Fixed has no ruling to make: its own sub-agent, which it always
-	// reaches, or a recipe.
-	Fixed bool `json:"_fixed,omitempty"`
+	// Policy is this agent's own ruling (allow, ask or block). A yes saved
+	// before the ruling was the one record shows as allow, because the gate
+	// honours it as one.
+	Policy string `json:"_policy"`
 	widens bool
 }
 
-// agentHandoffs lists every agent and recipe caller's policy reaches, Blocked
-// ones included so a Block can be taken back from the row that shows it, with
-// what each adds first.
+// agentHandoffs is caller's rulings on agents its policy reaches, the ones
+// that add the most first.
 func agentHandoffs(udb Database, user string, caller AgentRecord) []handoffRow {
 	out := []handoffRow{}
 	entries := ListDelegationPolicies(RootDB, user)
 	for _, target := range listAgents(udb, user) {
-		if !dispatchReachable(caller, target) {
-			continue
-		}
-		row := handoffRow{ID: target.ID, Name: target.Name, Kind: "agent", Adds: dispatchEscalationNote(caller, target)}
-		row.widens = row.Adds != ""
-		if !row.widens {
-			row.Adds = "nothing this agent does not already have"
-		}
-		if ownSubAgent(caller, target) {
-			row.Now, row.Fixed = "Runs: its own sub-agent", true
-			out = append(out, row)
+		if !dispatchReachable(caller, target) || ownSubAgent(caller, target) {
 			continue
 		}
 		own, owned := delegationDecisionIn(entries, caller.ID, target, "")
 		_, granted := findToolGrant(udb, dispatchGrantScope(caller.ID), "agents", target.ID)
-		switch {
-		case owned:
-			row.Policy = own
-		case granted:
+		if !owned && !granted {
+			continue
+		}
+		row := handoffRow{ID: target.ID, Name: target.Name, Adds: dispatchEscalationNote(caller, target), Policy: own}
+		if !owned {
 			row.Policy = PolicyAllow
 		}
-		row.Ruled = owned || granted
+		row.widens = row.Adds != ""
+		if !row.widens {
+			row.Adds = "nothing this agent does not already have"
+		}
 		row.Now = handoffNow(udb, user, caller, target, entries, owned)
 		out = append(out, row)
-	}
-	auth := dispatchAuthority{
-		AgentID: caller.ID, AgentName: caller.Name,
-		Mode:    effectiveDispatchMode(caller),
-		Targets: caller.AllowedDispatchTargets,
-		Builder: builderDispatchAllowed(caller),
-	}
-	for _, def := range ListPipelineDefs(udb, user) {
-		if r := pipelineReach(def); r.escalates() && auth.allowsPipeline(def) && inAppOf(caller, def.OwningApp, def.Owner) {
-			out = append(out, handoffRow{Name: def.Name, Kind: "pipeline", Adds: r.note(), Now: "Runs: a recipe is not ruled on", Fixed: true, widens: true})
-		}
-	}
-	for _, def := range ListMachineDefs(udb, user) {
-		if r := machineReach(def); r.escalates() && auth.allowsMachine(def) && inAppOf(caller, def.OwningApp, def.Owner) {
-			out = append(out, handoffRow{Name: def.Name, Kind: "machine", Adds: r.note(), Now: "Runs: a recipe is not ruled on", Fixed: true, widens: true})
-		}
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if out[i].widens != out[j].widens {
