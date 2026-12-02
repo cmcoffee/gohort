@@ -5150,7 +5150,15 @@
       if (!words && /^Approval: /.test(String(t.name || ''))) words = String(t.name).replace(/^Approval: /, 'Asked: ');
       var out = [mark];
       if (words) out.push(el('span', {class: 'ui-agent-step-line', title: toolArgsHover(t.argsFull)}, [String(words)]));
-      else out = out.concat(plain);
+      else out = out.concat(plain.slice(0, 1));
+      // How long a finished step took, right after its name: measured here
+      // from when this page saw it start, so a step drawn from history, which
+      // this page never watched run, shows none.
+      if (!running && t.since) {
+        if (!t.took) t.took = Date.now() - t.since;
+        out.push(el('span', {class: 'ui-agent-step-took', style: 'margin-right:0.5em;color:var(--text-mute);font-size:var(--fs-2xs, 0.7rem)'}, [stepTookWords(t.took)]));
+      }
+      if (!words) out = out.concat(plain.slice(1));
       if (running) {
         if (!t.since) t.since = Date.now();
         var secs = el('span', {class: 'ui-agent-step-secs', style: 'margin-left:0.5em;color:var(--text-mute);font-size:var(--fs-xs, 0.76rem)'}, ['']);
@@ -5165,6 +5173,14 @@
     // changing the text in place; it stops when nothing is running.
     var stepFrames = ['\u280b', '\u2819', '\u2839', '\u2838', '\u283c', '\u2834', '\u2826', '\u2827', '\u2807', '\u280f'];
     var stepTimer = null, stepFrame = 0;
+    // stepTookWords is a finished step's time: tenths under ten seconds, whole
+    // seconds under a minute, then minutes and seconds.
+    function stepTookWords(ms) {
+      var secs = Math.max(0, ms) / 1000;
+      if (secs < 10) return secs.toFixed(1) + 's';
+      if (secs < 60) return Math.round(secs) + 's';
+      return Math.floor(secs / 60) + 'm ' + (Math.round(secs) % 60) + 's';
+    }
     function startStepTimer() {
       if (stepTimer) return;
       stepTimer = setInterval(function() {
@@ -5247,7 +5263,7 @@
     function renderTurnSteps(host) {
       var panel = host.querySelector(':scope > .ui-agent-tools-panel');
       if (!panel) {
-        panel = el('div', {class: 'ui-agent-tools-panel'});
+        panel = el('div', {class: 'ui-agent-tools-panel ui-agent-steps-live'});
         host.appendChild(panel);
       }
       buildStepList(panel, host.tools || [], !!host.stepsFolded);

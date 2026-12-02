@@ -2444,7 +2444,7 @@ input[type="checkbox"].ui-input { width: auto; }
   outline: none; padding: 0.1rem 0.2rem;
 }
 .ui-tags-empty {
-  font-size: var(--fs-xs); color: var(--text-mute);
+  font-size: var(--fs-xs); color: var(--text-mute); font-style: italic; opacity: 0.8;
   padding: 0.1rem 0.2rem;
 }
 
@@ -5826,14 +5826,23 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
   border-left: 2px solid var(--border);
   padding-left: 0.5rem;
 }
+/* The steps listed live as a turn runs take no rule down the left: they read
+   as a list on their own. The panel a message's tools button opens keeps it. */
+.ui-agent-tools-panel.ui-agent-steps-live { border-left: none; }
 .ui-agent-tool { margin: 0.25rem 0; }
+/* A long step wraps under its own words, not under the arrow and the mark in
+   front of them: a hanging indent the width of what leads the line. */
 .ui-agent-tool-summary {
+  --tool-hang: 1em;
   cursor: pointer;
-  padding: 0.2rem 0;
+  padding: 0.2rem 0 0.2rem var(--tool-hang);
+  text-indent: calc(-1 * var(--tool-hang));
   font-size: var(--fs-xs);
   list-style: none;
   user-select: none;
 }
+.ui-agent-tool-summary:has(> .ui-agent-step-mark) { --tool-hang: 2.45em; }
+.ui-agent-tool-summary > * { text-indent: 0; }
 .ui-agent-tool-summary::-webkit-details-marker { display: none; }
 .ui-agent-tool-summary::before { content: '▸ '; color: var(--text-mute); }
 .ui-agent-tool[open] > .ui-agent-tool-summary::before { content: '▾ '; }

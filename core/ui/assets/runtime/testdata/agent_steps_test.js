@@ -35,7 +35,7 @@ function node(tag, attrs, kids) {
     var sib = n.parentNode && n.parentNode.kids; return sib ? sib[sib.indexOf(n) + 1] || null : null; }});
   n.removeChild = function(c) { var i = n.kids.indexOf(c); if (i >= 0) n.kids.splice(i, 1); c.parentNode = null; };
   n.querySelector = function(sel) {
-    if (sel === ':scope > .ui-agent-tools-panel') return n.kids.find(function(k) { return k.attrs && k.attrs.class === 'ui-agent-tools-panel'; }) || null;
+    if (sel === ':scope > .ui-agent-tools-panel') return n.kids.find(function(k) { return k.attrs && (k.attrs.class || '').split(' ').indexOf('ui-agent-tools-panel') >= 0; }) || null;
     if (sel === ':scope > .ui-agent-msg-body') return n.kids.find(function(k) { return k.attrs && k.attrs.class === 'ui-agent-msg-body'; }) || null;
     return null;
   };
@@ -65,9 +65,19 @@ check('a running step has a spinner', line.indexOf('⠋') >= 0);
 check('a running step uses the app’s words', line.indexOf('Read a.go') >= 0 && line.indexOf('read_file') < 0);
 running.output = 'one\ntwo';
 check('a finished step has a tick and its words see the output', text(renderAgentToolEntry(running)).indexOf('✓') >= 0 && text(renderAgentToolEntry(running)).indexOf('(2 lines)') >= 0);
+check('a finished step this page watched says how long it took', /\d\.\ds/.test(text(renderAgentToolEntry(running))));
+// The time follows the name and comes before the arguments.
+var plainStep = {name: 'run', args: 'command="y"', argsFull: {command: 'y'}, output: null};
+renderAgentToolEntry(plainStep);
+plainStep.since -= 2500;
+plainStep.output = 'done';
+var pl = text(renderAgentToolEntry(plainStep));
+var at = pl.search(/\d\.\ds/);
+check('the time sits after the name, before the arguments', at > pl.indexOf('run') && at < pl.indexOf('command') && pl.indexOf('2.5s') >= 0);
 var failed = {name: 'run', args: 'command="x"', argsFull: {command: 'x'}, output: 'error: exit status 1'};
 var fl = text(renderAgentToolEntry(failed));
 check('a failed step has a cross and, with no words registered, its name', fl.indexOf('✗') >= 0 && fl.indexOf('run') >= 0);
+check('a step this page never saw run shows no time', !/\d\.\ds/.test(fl));
 
 var asked = text(renderAgentToolEntry({name: 'Approval: Run a command in X?', args: 'detail="command: ls"', argsFull: {detail: 'command: ls'}, output: 'allowed'}));
 check('an approval reads as its question', asked.indexOf('Asked: Run a command in X?') >= 0 && asked.indexOf('detail=') < 0);
