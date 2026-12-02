@@ -721,3 +721,85 @@ func TestKeptTextGoesWithItsConversation(t *testing.T) {
 		t.Errorf("after deleting the agent: %v", keys)
 	}
 }
+
+// The agent's notes last as long as the conversation: the turn's view carries
+// the ones made in messages it no longer shows, word for word, and trimming
+// stored history keeps the dropped messages' notes in the thread. The note
+// tool keeps a note short and caps a turn's count. core's names for the tool
+// and the carried block are the same words, so either side reads the other's.
+func TestNotesLastAsLongAsTheConversation(t *testing.T) {
+	noted := func(text string) ChatMessage {
+		return ChatMessage{Role: "assistant", Content: "looked", ToolCalls: []PersistedToolCall{
+			{Name: "run_query", Result: strings.Repeat("row\n", 50)},
+			{Name: noteTool, Args: map[string]any{"text": text}, Result: "Noted."}}}
+	}
+	all := []ChatMessage{{Role: "user", Content: "scan the logs"}, noted("node-3 OOM at 02:14"), noted("disk 91% on node-5"),
+		{Role: "user", Content: "and now?"}, noted("node-7 restarts follow node-3 kills")}
+	tail := all[3:]
+	block := withCarriedNotes("[Prior conversation context: a summary.]\nThe user asked for a log scan.\n", all, tail)
+	for _, want := range []string{notesHeader, "- node-3 OOM at 02:14", "- disk 91% on node-5", "a summary"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("the view lost %q:\n%s", want, block)
+		}
+	}
+	if strings.Contains(block, "node-7 restarts") {
+		t.Error("a note still in view as its call was carried a second time")
+	}
+	if got := withCarriedNotes("", all, all); got != "" {
+		t.Errorf("notes all in view were carried: %q", got)
+	}
+	// A block carried before is read back, so a later fold keeps it too.
+	if got := conversationNotes([]ChatMessage{{Role: "user", Content: block}}); len(got) != 2 {
+		t.Errorf("a carried block was not read back: %v", got)
+	}
+
+	// Stored history trimmed: the dropped messages' notes stay, hidden, inside
+	// the folded span.
+	db := &DBase{Store: kvlite.MemStore()}
+	T := &OrchestrateApp{AppCore: AppCore{DB: db}}
+	agent := AgentRecord{ID: "ag-notes", Owner: "u"}
+	keep := storedHistoryCap
+	if !GetEmbeddingConfig().Enabled {
+		keep = storedHistoryCapNoEmbed
+	}
+	long := make([]ChatMessage, keep+storedHistorySlack+20)
+	for i := range long {
+		long[i] = ChatMessage{Role: "user", Content: "m"}
+	}
+	long[2] = noted("the first finding")
+	long[5] = noted("the second finding")
+	saveCompactState(db, agent.ID, "s1", CompactState{Summary: "s", SummarizedThrough: storedHistorySlack + 20, FoldSeq: 1})
+	kept := T.trimStoredHistory(db, agent, "s1", long)
+	if len(kept) == 0 || !kept[0].Hidden || len(conversationNotes(kept[:1])) != 2 {
+		t.Fatalf("the dropped notes did not stay in the thread: %+v", kept[:1])
+	}
+	st := loadCompactState(db, agent.ID, "s1")
+	if dropped := len(long) - len(kept); st.SummarizedThrough != storedHistorySlack+20-dropped {
+		t.Errorf("the fold cursor is %d after dropping %d (one carrier kept), want %d", st.SummarizedThrough, dropped, storedHistorySlack+20-dropped)
+	}
+	if got := withCarriedNotes("", kept, kept[len(kept)-10:]); !strings.Contains(got, "- the first finding") || !strings.Contains(got, "- the second finding") {
+		t.Errorf("the view does not carry the kept notes: %q", got)
+	}
+
+	// The tool: short notes, a capped number per turn.
+	turn := &chatTurn{}
+	def := turn.noteToolDef()
+	if out, err := def.Handler(t.Context(), map[string]any{"text": "node-3 OOM at 02:14"}); err != nil || out != "Noted." {
+		t.Errorf("a note: %q %v", out, err)
+	}
+	if _, err := def.Handler(t.Context(), map[string]any{"text": strings.Repeat("y", noteMaxChars+1)}); err == nil {
+		t.Error("a note past the limit was taken")
+	}
+	for i := 0; i < notesPerTurnMax-1; i++ {
+		def.Handler(t.Context(), map[string]any{"text": "n"})
+	}
+	if _, err := def.Handler(t.Context(), map[string]any{"text": "one too many"}); err == nil {
+		t.Error("a turn made more notes than its cap")
+	}
+
+	// The same words as core's, so a block either side carries the other reads.
+	src := readFileForTest(t, "../../core/agent_loop_context.go")
+	if !strings.Contains(src, `noteToolName = "`+noteTool+`"`) || !strings.Contains(src, "notesCarriedHeader = \""+notesHeader+"\"") {
+		t.Error("core's note tool name or carried-notes header no longer matches orchestrate's")
+	}
+}

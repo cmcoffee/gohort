@@ -112,7 +112,11 @@ func (T *OrchestrateApp) compactOperatorHistory(udb Database, owner string, agen
 			k = 12
 		}
 		if len(msgs) > k {
-			return msgs[len(msgs)-k:]
+			tail := msgs[len(msgs)-k:]
+			if carried := withCarriedNotes("", msgs, tail); carried != "" {
+				return append([]ChatMessage{{Role: "user", Content: carried}}, tail...)
+			}
+			return tail
 		}
 		return msgs
 	}
@@ -173,6 +177,7 @@ func (T *OrchestrateApp) compactOperatorHistory(udb Database, owner string, agen
 	}
 	tail := collapseMonitorWakes(msgs[through:], 3)
 	tail = capTailTokens(tail, T.LeadContextSize(), agent.ID, sessID)
+	block = withCarriedNotes(block, msgs, tail)
 	out := make([]ChatMessage, 0, len(tail)+1)
 	if strings.TrimSpace(block) != "" {
 		out = append(out, ChatMessage{Role: "user", Content: block})
@@ -511,12 +516,98 @@ func (T *OrchestrateApp) trimStoredHistory(udb Database, agent AgentRecord, sess
 	if drop <= 0 {
 		return msgs
 	}
+	// The notes made in what is dropped stay in the thread, as one hidden
+	// message at its front, inside the folded span: the view carries them
+	// from there (withCarriedNotes). Dropping them with the messages would end
+	// them before the conversation does.
+	kept := msgs[drop:]
+	if notes := conversationNotes(msgs[:drop]); len(notes) > 0 {
+		kept = append([]ChatMessage{notesCarrier(notes)}, kept...)
+		drop--
+	}
 	st.SummarizedThrough -= drop
 	saveCompactState(udb, agent.ID, sessID, st)
 	Log("[operator.compact] %s:%s storage trimmed %d folded leading msgs (kept %d + summary; older in recall)", agent.ID, sessID, drop, len(msgs)-drop)
 	appendSessionDiag(udb, agent.ID, sessID, "history-trimmed",
 		fmt.Sprintf("%d of the oldest stored messages were removed from this thread; all of them were already folded into the rolling summary and archived, so they remain reachable through recall (%d messages kept verbatim).", drop, len(msgs)-drop))
-	return msgs[drop:]
+	return kept
+}
+
+// The agent's notes (noteToolDef) across turns. noteTool and notesHeader are
+// core's noteToolName and notesCarriedHeader (core/agent_loop_context.go),
+// which a test holds them to: a block carried by either is read back by both.
+const (
+	noteTool        = "note"
+	notesHeader     = "[Your notes from earlier in this conversation, kept word for word:]"
+	noteMaxChars    = 600
+	notesPerTurnMax = 40
+	notesCarriedMax = 40
+)
+
+// conversationNotes is the text of every note in msgs, oldest first: each note call
+// the model made, and each line of a block carried across earlier.
+func conversationNotes(msgs []ChatMessage) []string {
+	var out []string
+	for _, m := range msgs {
+		if at := strings.Index(m.Content, notesHeader); at >= 0 {
+			for _, line := range strings.Split(m.Content[at+len(notesHeader):], "\n")[1:] {
+				text, ok := strings.CutPrefix(line, "- ")
+				if !ok {
+					break
+				}
+				if text = strings.TrimSpace(text); text != "" {
+					out = append(out, text)
+				}
+			}
+		}
+		for _, tc := range m.ToolCalls {
+			if tc.Name != noteTool || tc.Framework || tc.Err != "" {
+				continue
+			}
+			if text, ok := tc.Args["text"].(string); ok && strings.TrimSpace(text) != "" {
+				out = append(out, strings.TrimSpace(text))
+			}
+		}
+	}
+	return out
+}
+
+// withCarriedNotes is block with the notes made in the messages the run view
+// no longer shows, the newest notesCarriedMax of them, word for word. tail is
+// the part of all the view keeps, its end: the notes in it are in view as the
+// calls they were.
+func withCarriedNotes(block string, all, tail []ChatMessage) string {
+	notes := conversationNotes(all)
+	notes = notes[:len(notes)-min(len(notes), len(conversationNotes(tail)))]
+	if len(notes) == 0 {
+		return block
+	}
+	if len(notes) > notesCarriedMax {
+		notes = notes[len(notes)-notesCarriedMax:]
+	}
+	var b strings.Builder
+	b.WriteString(notesHeader)
+	for _, n := range notes {
+		b.WriteString("\n- ")
+		b.WriteString(n)
+	}
+	if strings.TrimSpace(block) == "" {
+		return b.String()
+	}
+	return strings.TrimRight(block, "\n") + "\n\n" + b.String() + "\n"
+}
+
+// notesCarrier holds notes from stored messages being dropped, as a note call
+// each on one hidden message, so they stay in the thread for the view to carry.
+func notesCarrier(notes []string) ChatMessage {
+	if len(notes) > notesCarriedMax {
+		notes = notes[len(notes)-notesCarriedMax:]
+	}
+	calls := make([]PersistedToolCall, 0, len(notes))
+	for _, n := range notes {
+		calls = append(calls, PersistedToolCall{Name: noteTool, Args: map[string]any{"text": n}, Result: "Noted."})
+	}
+	return ChatMessage{Role: "assistant", Hidden: true, ToolCalls: calls}
 }
 
 // appendToThread appends cards a scheduled thing (or a background job coming

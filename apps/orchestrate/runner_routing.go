@@ -252,6 +252,9 @@ func (t *chatTurn) frameworkConversationalTools(sess *ToolSession) []AgentToolDe
 	// Every agent may: the owner decides each one, so nothing is gained by
 	// withholding the question.
 	out = append(out, t.proposeRuleToolDef())
+	// Writing a finding down as it works, so the finding outlives the result
+	// it came from once compaction trims that result (noteToolDef).
+	out = append(out, t.noteToolDef())
 	for _, n := range []string{"find_tools", "send_status", "stay_silent", "keep_going", "read_output", "release_output"} {
 		if ct, ok := LookupChatTool(n); ok {
 			out = append(out, ChatToolToAgentToolDefWithSession(ct, sess))

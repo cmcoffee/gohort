@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"context"
 	"sync"
+	"sync/atomic"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -804,6 +805,9 @@ type chatTurn struct {
 	// already returned Y" and skip the round entirely.
 	toolMu    sync.Mutex
 	toolCalls []toolCallRecord
+	// notesMade counts this turn's note calls, for the per-turn cap
+	// (noteToolDef). Atomic: a round's calls may run side by side.
+	notesMade atomic.Int32
 	// lastBubbleToolIdx tracks how many tool calls had fired the
 	// last time captureMidTurnBubble took a snapshot. Subsequent
 	// captures slice from this index forward so each mid-turn bubble

@@ -103,6 +103,9 @@ func elideOldToolArgs(msgs []Message, total, budget, keepRecent int, keep contex
 		next := append([]ToolCall(nil), msgs[i].ToolCalls...)
 		changed := false
 		for j := range next {
+			if next[j].Name == noteToolName {
+				continue // a note is the agent's own record of what it found: never trimmed
+			}
 			if a, ok := elideLongArgs(next[j].Args, keep, next[j].Name).(map[string]any); ok && !sameArgs(a, next[j].Args) {
 				next[j].Args = a
 				changed = true
@@ -115,6 +118,67 @@ func elideOldToolArgs(msgs []Message, total, budget, keepRecent int, keep contex
 		reclaimed += (before - toolCallArgBytes(msgs[i])) / 4
 	}
 	return reclaimed
+}
+
+// noteToolName is the tool an agent writes a finding down with as it works
+// (orchestrate's note tool): a sentence or two in place of the result it came
+// from. Compaction trims old tool results and old call arguments to fit the
+// window; it never trims a note, and a fold carries notes across word for
+// word, since they are what stands in for what was trimmed.
+const noteToolName = "note"
+
+// notesKeptMax is the most notes carried across a fold, the newest ones.
+const notesKeptMax = 40
+
+// notesCarriedHeader opens a block of notes carried across a fold. The same
+// words open the block orchestrate carries across turns, so a block made by
+// either is read back by both (notesIn).
+const notesCarriedHeader = "[Your notes from earlier in this conversation, kept word for word:]"
+
+// notesIn is the text of every note made in msgs, oldest first: each note
+// call, and each line of a block an earlier fold carried across.
+func notesIn(msgs []Message) []string {
+	var out []string
+	for i := range msgs {
+		if at := strings.Index(msgs[i].Content, notesCarriedHeader); at >= 0 {
+			for _, line := range strings.Split(msgs[i].Content[at+len(notesCarriedHeader):], "\n")[1:] {
+				text, ok := strings.CutPrefix(line, "- ")
+				if !ok {
+					break
+				}
+				if text = strings.TrimSpace(text); text != "" {
+					out = append(out, text)
+				}
+			}
+		}
+		for _, tc := range msgs[i].ToolCalls {
+			if tc.Name != noteToolName {
+				continue
+			}
+			if text, ok := tc.Args["text"].(string); ok && strings.TrimSpace(text) != "" {
+				out = append(out, strings.TrimSpace(text))
+			}
+		}
+	}
+	return out
+}
+
+// carriedNotes is the block that brings notes across a fold, the newest
+// notesKeptMax of them, word for word; "" when there are none.
+func carriedNotes(notes []string) string {
+	if len(notes) == 0 {
+		return ""
+	}
+	if len(notes) > notesKeptMax {
+		notes = notes[len(notes)-notesKeptMax:]
+	}
+	var b strings.Builder
+	b.WriteString(notesCarriedHeader)
+	for _, n := range notes {
+		b.WriteString("\n- ")
+		b.WriteString(n)
+	}
+	return b.String()
 }
 
 // contextKeeper keeps text that compaction is about to take out of the
@@ -578,6 +642,9 @@ func shrinkLargestBodies(msgs []Message, budgetTokens int, keep contextKeeper) (
 			before := abest
 			next := append([]ToolCall(nil), msgs[ai].ToolCalls...)
 			for j := range next {
+				if next[j].Name == noteToolName {
+					continue
+				}
 				if a, ok := elideLongArgs(next[j].Args, keep, next[j].Name).(map[string]any); ok {
 					next[j].Args = a
 				}
@@ -717,8 +784,15 @@ func (T *AppCore) summarizeOldHistory(ctx context.Context, msgs []Message, conte
 			"This replaces the messages in view; treat it as an account of what was said and decided, not as something the user just wrote. " +
 			"The messages themselves are kept: " + ptr + ".]"
 	}
+	content := header + "\n\n" + summary
+	// The agent's notes from the folded span come across word for word: a
+	// summary restates them, and they are what the agent wrote so it would
+	// not have to go back to what was folded.
+	if carried := carriedNotes(notesIn(msgs[:foldEnd])); carried != "" {
+		content += "\n\n" + carried
+	}
 	out := make([]Message, 0, keepWhole+1)
-	out = append(out, Message{Role: "user", Content: header + "\n\n" + summary})
+	out = append(out, Message{Role: "user", Content: content})
 	out = append(out, msgs[foldEnd:]...)
 	Log("[agent_loop] context recovery: folded %d earlier message(s) into a %d-byte summary across %d chunk(s)",
 		foldEnd, len(summary), len(chunkSummaries))

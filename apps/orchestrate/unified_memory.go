@@ -144,6 +144,44 @@ func rewriteMemoryToolNames(s string) string {
 // can raise it via k= up to KnowledgeMaxK.
 const unifiedRecallPerLayer = 4
 
+// noteToolDef is the agent's scratchpad for the conversation: a finding
+// written down in a sentence or two right after reading the result it came
+// from. A long run reads results far larger than what it needs from them, and
+// compaction trims each one a few rounds later; without notes the agent went
+// back to recall the same results over and over. A note is a tool call in the
+// conversation itself, so it costs the prompt cache nothing, compaction never
+// trims it (core noteToolName), and a fold carries it word for word, within a
+// turn and across turns (withCarriedNotes). It lasts as long as the
+// conversation does: anything to keep beyond it is remember.
+func (t *chatTurn) noteToolDef() AgentToolDef {
+	return AgentToolDef{
+		Tool: Tool{
+			Name: noteTool,
+			Description: "Write down a finding you will need later in this conversation, in a sentence or two, right after reading the result it came from: a count, a name, an error, a time, a conclusion, and where it came from. " +
+				"Notes stay in view for the rest of the conversation, while older tool results are trimmed to fit the context, so a note means not having to go back for the result. " +
+				"Before recalling or re-running an earlier result, check your notes. For something to keep beyond this conversation, use remember instead.",
+			Parameters: map[string]ToolParam{
+				"text": {Type: "string", Description: fmt.Sprintf("The finding, in a sentence or two (at most %d characters).", noteMaxChars)},
+			},
+			Required: []string{"text"},
+		},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			text, _ := args["text"].(string)
+			text = strings.TrimSpace(text)
+			if text == "" {
+				return "", errors.New("say what you found in text")
+			}
+			if n := len([]rune(text)); n > noteMaxChars {
+				return "", fmt.Errorf("a note is a sentence or two, at most %d characters, and this one is %d: keep the finding, not the result", noteMaxChars, n)
+			}
+			if n := t.notesMade.Add(1); n > notesPerTurnMax {
+				return "", fmt.Errorf("this turn already has %d notes, the most it may make: fold several findings into fewer notes", notesPerTurnMax)
+			}
+			return "Noted.", nil
+		},
+	}
+}
+
 // unifiedMemoryTools returns the three collapsed verbs, gated to the layers this
 // agent actually has. When every layer is suppressed the trio is omitted (the
 // caller checks the same condition), so the model never sees dead tools.

@@ -1132,3 +1132,59 @@ func TestTheLoopKeepsWhatItDrops(t *testing.T) {
 		t.Fatalf("kept %d, pointed %d: the loop did not hand compaction its keeper", len(kept), pointed)
 	}
 }
+
+// A note is the agent's own record of what a result said: compaction trims
+// the result and the long arguments of old calls, never the note, and a fold
+// carries every note across word for word, including those an earlier fold
+// already carried. A log scan recalled the same trimmed results over and over
+// for want of them.
+func TestANoteOutlivesTheResultItCameFrom(t *testing.T) {
+	note := "node-3 was OOM-killed three times between 02:10 and 02:20; the batch service on node-7 restarted after each. " + strings.Repeat("Detail. ", 40)
+	var msgs []Message
+	for i := 0; i < 6; i++ {
+		id := fmt.Sprintf("c%d", i)
+		msgs = append(msgs,
+			Message{Role: "assistant", ToolCalls: []ToolCall{
+				{ID: id, Name: "write_file", Args: map[string]any{"content": strings.Repeat("x", 3000)}},
+				{ID: id + "n", Name: noteToolName, Args: map[string]any{"text": fmt.Sprintf("finding %d: %s", i, note)}}}},
+			Message{Role: "user", ToolResults: []ToolResult{{ID: id, Content: "ok"}, {ID: id + "n", Content: "Noted."}}})
+	}
+	elideOldToolArgs(msgs, EstimateMessagesTokens(msgs), 0, 1, nil)
+	for i, m := range msgs {
+		for _, tc := range m.ToolCalls {
+			text, _ := tc.Args["text"].(string)
+			if tc.Name == noteToolName && !strings.HasPrefix(text, "finding ") {
+				t.Errorf("message %d: a note was trimmed: %q", i, text)
+			}
+			if tc.Name == "write_file" && i < len(msgs)-2 && strings.HasPrefix(fmt.Sprint(tc.Args["content"]), "xxx") {
+				t.Errorf("message %d: an old call's long argument was kept, so the test proves nothing", i)
+			}
+		}
+	}
+	shrinkLargestBodies(msgs, 0, nil)
+	if got := notesIn(msgs); len(got) != 6 || !strings.Contains(got[5], "OOM-killed") {
+		t.Errorf("the last rung of recovery cut the notes: %d left", len(got))
+	}
+
+	app, _ := withFoldStub(t)
+	earlier := Message{Role: "user", Content: "[Earlier conversation, summarized]\n\n" + carriedNotes([]string{"a note carried from a turn before"})}
+	history := append([]Message{earlier}, msgs...)
+	history = append(history, Message{Role: "user", Content: "what now?"})
+	out, ok := app.summarizeOldHistory(t.Context(), history, 262144, 2, nil)
+	if !ok {
+		t.Fatal("nothing was folded")
+	}
+	for _, want := range []string{notesCarriedHeader, "- a note carried from a turn before", "- finding 0: node-3 was OOM-killed", "- finding 4: "} {
+		if !strings.Contains(out[0].Content, want) {
+			t.Errorf("the fold lost %q:\n%s", want, out[0].Content)
+		}
+	}
+	many := make([]string, 50)
+	for i := range many {
+		many[i] = fmt.Sprintf("note %d", i)
+	}
+	block := carriedNotes(many)
+	if strings.Contains(block, "- note 9\n") || !strings.Contains(block, "- note 10\n") || !strings.HasSuffix(block, "- note 49") {
+		t.Errorf("a fold carries the newest %d notes: %s", notesKeptMax, block)
+	}
+}
