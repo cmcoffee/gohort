@@ -25,9 +25,69 @@ import (
 func init() { RegisterChatTool(&backgroundWorkTool{}) }
 
 type backgroundJob struct {
-	run    TaskRun
-	cancel func()
-	at     time.Time
+	run      TaskRun
+	cancel   func()
+	at       time.Time
+	progress func() string // its latest progress line, when the host reports one
+	outcome  string        // how it ended, set by the host before it is dropped
+}
+
+// endedJob is a run that ended in a conversation, kept a while so the agent
+// asked "is it done?" can say how it went rather than only that nothing is
+// running.
+type endedJob struct {
+	run     TaskRun
+	outcome string
+	at      time.Time
+}
+
+// endedJobsKept is how long, and how many, ended runs a conversation keeps.
+const (
+	endedJobsFor = time.Hour
+	endedJobsMax = 10
+)
+
+// SetBackgroundJobProgress gives a registered run a source for its latest
+// progress line, which the job list shows beside it.
+func SetBackgroundJobProgress(sessionID, runID string, progress func() string) {
+	updateBackgroundJob(sessionID, runID, func(j *backgroundJob) { j.progress = progress })
+}
+
+// SetBackgroundJobOutcome records how a run ended ("finished; its result was
+// delivered", "failed: ...", "stopped"), kept with it once it is dropped.
+func SetBackgroundJobOutcome(sessionID, runID, outcome string) {
+	updateBackgroundJob(sessionID, runID, func(j *backgroundJob) { j.outcome = strings.TrimSpace(outcome) })
+}
+
+func updateBackgroundJob(sessionID, runID string, fn func(*backgroundJob)) {
+	sessionID, runID = strings.TrimSpace(sessionID), strings.TrimSpace(runID)
+	bgJobsMu.Lock()
+	defer bgJobsMu.Unlock()
+	for i := range bgJobs[sessionID] {
+		if bgJobs[sessionID][i].run.ID == runID {
+			fn(&bgJobs[sessionID][i])
+		}
+	}
+}
+
+// RecentlyEndedJobs is what ended in a conversation in the last hour, newest
+// first, each with how it ended. Held in memory: a gohort restart forgets it,
+// as it stops anything running.
+func RecentlyEndedJobs(sessionID string) []TaskRun {
+	bgJobsMu.Lock()
+	defer bgJobsMu.Unlock()
+	var out []TaskRun
+	for i := len(bgEnded[strings.TrimSpace(sessionID)]) - 1; i >= 0; i-- {
+		e := bgEnded[strings.TrimSpace(sessionID)][i]
+		if time.Since(e.at) > endedJobsFor {
+			continue
+		}
+		run := e.run
+		run.Progress = e.outcome
+		run.Started = e.at
+		out = append(out, run)
+	}
+	return out
 }
 
 // FinishBackgroundJob marks a run whose work is done and whose result is now
@@ -53,6 +113,7 @@ func FinishBackgroundJob(sessionID, runID string) {
 var (
 	bgJobsMu sync.Mutex
 	bgJobs   = map[string][]backgroundJob{} // delivery session → live jobs
+	bgEnded  = map[string][]endedJob{}      // delivery session → runs that ended lately, oldest first
 )
 
 // RegisterBackgroundJob records a detached run against the conversation it will
@@ -82,13 +143,40 @@ func CompleteBackgroundJob(sessionID, runID string) {
 	for _, j := range bgJobs[sessionID] {
 		if j.run.ID != runID {
 			keep = append(keep, j)
+			continue
 		}
+		noteEndedLocked(sessionID, j, "")
 	}
 	if len(keep) == 0 {
 		delete(bgJobs, sessionID)
 		return
 	}
 	bgJobs[sessionID] = keep
+}
+
+// noteEndedLocked keeps j as ended in its conversation, with how it ended
+// (outcome, or the one the host set, or "ended"), dropping what is past the
+// hour or over the count. Holds bgJobsMu.
+func noteEndedLocked(sessionID string, j backgroundJob, outcome string) {
+	if outcome == "" {
+		outcome = j.outcome
+	}
+	if outcome == "" {
+		outcome = "ended"
+	}
+	run := j.run
+	run.Started = j.at
+	kept := bgEnded[sessionID][:0]
+	for _, e := range bgEnded[sessionID] {
+		if time.Since(e.at) <= endedJobsFor {
+			kept = append(kept, e)
+		}
+	}
+	kept = append(kept, endedJob{run: run, outcome: outcome, at: time.Now()})
+	if len(kept) > endedJobsMax {
+		kept = kept[len(kept)-endedJobsMax:]
+	}
+	bgEnded[sessionID] = kept
 }
 
 // ListBackgroundJobs returns what is still running for a conversation, and
@@ -100,6 +188,9 @@ func ListBackgroundJobs(sessionID string) []TaskRun {
 	for _, j := range bgJobs[strings.TrimSpace(sessionID)] {
 		run := j.run
 		run.Started = j.at
+		if j.progress != nil {
+			run.Progress = strings.TrimSpace(j.progress())
+		}
 		out = append(out, run)
 	}
 	return out
@@ -129,6 +220,7 @@ func CancelBackgroundJobs(sessionID, runID string) []TaskRun {
 			continue
 		}
 		stopped = append(stopped, j.run)
+		noteEndedLocked(sessionID, j, "stopped before it finished; nothing from it was delivered")
 		if j.cancel != nil {
 			cancels = append(cancels, j.cancel)
 		}
@@ -178,8 +270,9 @@ func (t *backgroundWorkTool) Name() string { return "background_work" }
 // anything with and so nothing to stop.
 func (t *backgroundWorkTool) IsFrameworkTool() bool { return true }
 func (t *backgroundWorkTool) Desc() string {
-	return "See and STOP work you started that is still running in the background (a long render, a set of pictures, a dispatched agent). " +
-		"actions: list (what is still running for this conversation), stop (stop it). " +
+	return "See and STOP work you started that is still running in the background (a long render, a set of pictures, an install, a dispatched agent). " +
+		"actions: list (what is still running for this conversation, for how long and what it last did, and what ended here in the last hour and how), stop (stop it). " +
+		"When asked whether work you started is done, check with list: never guess from files. " +
 		"Use stop the moment the user changes their mind (\"actually don't\", \"forget the rest\", \"cancel that\"), instead of telling them it is on the way. " +
 		"Stopping a set stops the whole set, not just the piece in flight. Nothing you stop will be delivered, and nothing further will arrive."
 }
@@ -204,19 +297,27 @@ func (t *backgroundWorkTool) RunWithSession(args map[string]any, sess *ToolSessi
 	switch strings.ToLower(strings.TrimSpace(StringArg(args, "action"))) {
 	case "", "list":
 		running, delivering := splitDelivering(ListBackgroundJobs(session))
-		if len(running) == 0 && len(delivering) == 0 {
+		ended := RecentlyEndedJobs(session)
+		if len(running) == 0 && len(delivering) == 0 && len(ended) == 0 {
 			// Said plainly, because the model's next move on an ambiguous
-			// "stop that" is otherwise to claim it stopped something.
-			return "Nothing is running in the background for this conversation. There is nothing to stop: if the user is waiting on something, it has already finished or was never started.", nil
+			// "stop that" is otherwise to claim it stopped something, and on
+			// "is it done?" to guess from files. A gohort restart stops
+			// everything running and forgets it, which is the case this
+			// cannot tell apart from work that ended long ago.
+			return "Nothing is running in the background for this conversation, and nothing ended here in the last hour that gohort knows of. There is nothing to stop. If the user is waiting on something you started, it ended more than an hour ago, or it was stopped when gohort restarted (a restart stops anything running): check whether what it should have produced exists, and if it does not, say so and start it again.", nil
 		}
 		var b strings.Builder
 		if len(running) > 0 {
 			fmt.Fprintf(&b, "%d still running:\n", len(running))
-			writeJobs(&b, running)
+			writeJobs(&b, running, "running")
 		}
 		if len(delivering) > 0 {
 			fmt.Fprintf(&b, "%d finished, its result being delivered to this conversation now (it cannot be stopped):\n", len(delivering))
-			writeJobs(&b, delivering)
+			writeJobs(&b, delivering, "")
+		}
+		if len(ended) > 0 {
+			fmt.Fprintf(&b, "Ended in the last hour:\n")
+			writeJobs(&b, ended, "ended")
 		}
 		if len(running) > 0 {
 			b.WriteString("Stop one with action=\"stop\", task=<id>, or all of them by omitting task.")
@@ -259,11 +360,35 @@ func splitDelivering(jobs []TaskRun) (running, delivering []TaskRun) {
 }
 
 // writeJobs lists jobs one to a line, id then label.
-func writeJobs(b *strings.Builder, jobs []TaskRun) {
+// writeJobs lists jobs one a line. how is "running" for work still going (how
+// long it has run, and its latest progress), "ended" for work that ended (how
+// long ago, and how), "" for neither.
+func writeJobs(b *strings.Builder, jobs []TaskRun, how string) {
 	for _, j := range jobs {
 		b.WriteString("  " + j.ID)
 		if l := strings.TrimSpace(j.Label); l != "" {
 			b.WriteString(" - " + l)
+		}
+		ago := ""
+		if !j.Started.IsZero() {
+			ago = humanizeTaskDuration(time.Since(j.Started).Round(time.Second))
+		}
+		switch how {
+		case "running":
+			if ago != "" {
+				b.WriteString(" (running for " + ago)
+				if p := strings.TrimSpace(j.Progress); p != "" {
+					b.WriteString("; latest: " + p)
+				} else {
+					b.WriteString("; no progress reported")
+				}
+				b.WriteString(")")
+			}
+		case "ended":
+			b.WriteString(": " + strings.TrimSpace(j.Progress))
+			if ago != "" {
+				b.WriteString(", " + ago + " ago")
+			}
 		}
 		b.WriteString("\n")
 	}

@@ -135,6 +135,9 @@ func (T *OrchestrateApp) startTask(bt backgroundTask, fn func(ctx context.Contex
 	// the agent actually has: what did I start in HERE, and can I stop it.
 	job := TaskRun{ID: run.ID, Label: bt.title}
 	RegisterBackgroundJob(bt.origin.SessionID, job, func() { run.Cancel() })
+	// What it last said about its progress, for the job list
+	// (background_work): asked "is it done?", the agent can say how far it is.
+	SetBackgroundJobProgress(bt.origin.SessionID, run.ID, func() string { return run.Snapshot().Detail })
 	// Its progress, when it reports any, beside it in the live pill.
 	ctx = bgrun.WithTaskProgress(ctx, run.SetDetail)
 
@@ -163,6 +166,7 @@ func (T *OrchestrateApp) startTask(bt backgroundTask, fn func(ctx context.Contex
 			// Cancelled. The user already knows they stopped it; announcing
 			// it again in the conversation is noise.
 			run.Complete(RunStatusCanceled)
+			SetBackgroundJobOutcome(bt.origin.SessionID, run.ID, "stopped before it finished; nothing from it was delivered")
 			if bt.onCancel != nil {
 				bt.onCancel(run.ID)
 			}
@@ -172,13 +176,16 @@ func (T *OrchestrateApp) startTask(bt backgroundTask, fn func(ctx context.Contex
 			// Finished in the moment the turn that started it was halted by a
 			// guardrail, too late to be cancelled: it delivers nothing either.
 			run.Complete(RunStatusCanceled)
+			SetBackgroundJobOutcome(bt.origin.SessionID, run.ID, "withdrawn when its turn was halted; nothing from it was delivered")
 			Log("[orchestrate/task] %s finished, but its turn was halted by a guardrail: withdrawn, nothing delivered", run.ID)
 			return
 		}
 		if err != nil {
 			run.Complete(RunStatusFailed)
+			SetBackgroundJobOutcome(bt.origin.SessionID, run.ID, "failed ("+truncateObs(err.Error(), 160)+"); what it said was delivered into this conversation")
 		} else {
 			run.Complete(RunStatusCompleted)
+			SetBackgroundJobOutcome(bt.origin.SessionID, run.ID, "finished; its result was delivered into this conversation")
 		}
 		// Finished now, not when delivered: delivering is a turn of its own,
 		// and the turn delivering it was being told the work was still

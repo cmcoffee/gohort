@@ -148,7 +148,41 @@ func TestFinishedWorkIsListedAsOnItsWay(t *testing.T) {
 		t.Errorf("stopping finished work: stopped=%v\n%s", stopped, out)
 	}
 	CompleteBackgroundJob(sess, "task-done")
-	if out, _ := tool.RunWithSession(map[string]any{"action": "list"}, s); !strings.Contains(out, "Nothing is running") {
-		t.Errorf("a delivered job is still listed:\n%s", out)
+	// Delivered, it is no longer running or on its way: it is listed as ended,
+	// so "is it done?" has an answer.
+	if out, _ := tool.RunWithSession(map[string]any{"action": "list"}, s); strings.Contains(out, "still running") ||
+		strings.Contains(out, "being delivered") || !strings.Contains(out, "Ended in the last hour") || !strings.Contains(out, "task-done") {
+		t.Errorf("a delivered job is still listed as running, or not as ended:\n%s", out)
+	}
+}
+
+// Asked "is it done?", an agent with nothing to go on guessed from files and
+// read a missing folder as "still installing" long after the run had stopped.
+// The list says how long running work has run and what it last did, how
+// recently ended work ended and how, and, when it knows of nothing, that a
+// restart stops anything running and to check for what it should have made.
+func TestTheJobListSaysHowWorkIsGoingAndHowItEnded(t *testing.T) {
+	const sess = "sess-bg-status"
+	t.Cleanup(func() { CancelBackgroundJobs(sess, "") })
+	RegisterBackgroundJob(sess, TaskRun{ID: "task-npm", Label: "run: npm i esbuild"}, func() {})
+	SetBackgroundJobProgress(sess, "task-npm", func() string { return "added 312 packages" })
+	RegisterBackgroundJob(sess, TaskRun{ID: "task-build", Label: "run: npm run build"}, func() {})
+	SetBackgroundJobOutcome(sess, "task-build", "failed (exit status 1); what it said was delivered into this conversation")
+	CompleteBackgroundJob(sess, "task-build")
+
+	tool := &backgroundWorkTool{}
+	out, _ := tool.RunWithSession(map[string]any{"action": "list"}, &ToolSession{ChatSessionID: sess})
+	for _, want := range []string{"task-npm - run: npm i esbuild (running for", "latest: added 312 packages",
+		"Ended in the last hour", "task-build - run: npm run build: failed (exit status 1)", " ago"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("list missing %q:\n%s", want, out)
+		}
+	}
+	empty, _ := tool.RunWithSession(map[string]any{"action": "list"}, &ToolSession{ChatSessionID: "sess-bg-none"})
+	if !strings.Contains(empty, "stopped when gohort restarted") || !strings.Contains(empty, "check whether what it should have produced exists") {
+		t.Errorf("an empty list does not say what a restart does:\n%s", empty)
+	}
+	if !strings.Contains(detachedNotice(TaskRun{ID: "t"}, 0), "check with background_work") {
+		t.Error("the started notice does not say how to check on the work")
 	}
 }

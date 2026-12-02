@@ -195,6 +195,9 @@ type TaskRun struct {
 	Label   string // human/model-readable summary, e.g. "editing image#1"
 	Detach  time.Duration
 	Started time.Time // when it began running in the background (ListBackgroundJobs)
+	// Progress is its latest progress line, when the host reports one
+	// ("added 312 packages"); "" for none (ListBackgroundJobs).
+	Progress string
 	// Delivering: the work has finished and its result is on its way into
 	// the conversation (FinishBackgroundJob). Listed until it arrives, so a
 	// turn in between does not start it again; no longer stoppable.
@@ -386,6 +389,10 @@ func detachedNotice(run TaskRun, typical time.Duration) string {
 	}
 	b.WriteString("Do NOT explain that you are running in the background, do NOT tell them they can keep talking to you, and do NOT invite them to check on it, that is machinery, they did not ask about it, and the live indicator already shows the work.\n")
 	b.WriteString("The result arrives on its own as a new message when it is done; you will be told then, and that is when you deliver it. Until then answer whatever they say next as normal.")
+	// Asked "is it done yet?", a model with nothing to go on went looking at
+	// files, and read a missing folder as "still installing" long after the
+	// run had been stopped. The answer is in the job list.
+	b.WriteString("\nIf you are asked whether it is done before it arrives, check with background_work (action list), which says whether it is still running, for how long, and what it last did, or how it ended: never guess from files.")
 	return b.String()
 }
 
