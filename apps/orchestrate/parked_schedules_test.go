@@ -194,3 +194,58 @@ setTimeout(function() {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+// Delete on the Agents page names the agent it deletes. A specialist picked
+// in the second picker takes over the main option's value but not its text,
+// so the name comes from the specialist picker: the dialog named the parent
+// while deleting the specialist.
+func TestDeletingASpecialistNamesTheSpecialist(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	src := mustRead(t, "assets/web_assets.html")
+	start := strings.Index(src, "function getAgentLabel() {")
+	if start < 0 {
+		t.Fatal("getAgentLabel is gone")
+	}
+	end := strings.Index(src[start:], "\n    }\n")
+	if end < 0 {
+		t.Fatal("getAgentLabel has no end")
+	}
+	fn := src[start : start+end+len("\n    }\n")]
+	harness := `
+function fail(m) { console.log('FAIL ' + m); process.exit(1); }
+function picker(opts, value) {
+  return {value: value, options: opts, get selectedIndex() {
+    for (var i = 0; i < opts.length; i++) if (opts[i].value === this.value) return i;
+    return -1;
+  }};
+}
+// The specialist picked: the main option carries its id under the parent's name.
+var main = picker([{value: 'spec-1', text: 'Rook'}], 'spec-1');
+var sub = picker([{value: '', text: '(main agent)'}, {value: 'spec-1', text: 'Gear Scout'}], 'spec-1');
+global.document = {querySelector: function(q) {
+  if (q.indexOf('orch_sub_agent') >= 0) return sub;
+  if (q === '.ui-agent-extras select') return main;
+  return null;
+}};
+` + fn + `
+if (getAgentLabel() !== 'Gear Scout') fail('a picked specialist is named ' + getAgentLabel());
+// Back on the main agent: the parent's own name.
+main = picker([{value: 'parent-1', text: 'Rook'}], 'parent-1');
+sub.value = '';
+if (getAgentLabel() !== 'Rook') fail('the main agent is named ' + getAgentLabel());
+// An agent with no specialists has no second picker.
+sub = null;
+if (getAgentLabel() !== 'Rook') fail('without a specialist picker: ' + getAgentLabel());
+console.log('OK');
+`
+	tmp := filepath.Join(t.TempDir(), "label.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("node", tmp).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+}

@@ -1745,7 +1745,17 @@
       var sel = document.querySelector('.ui-agent-extras select');
       return sel ? sel.value : '';
     }
+    // The name of the agent getAgentID() returns. A specialist picked in
+    // the second picker swaps the main option's VALUE to its id but leaves
+    // the parent's name showing there, so its own name is read from the
+    // specialist picker; reading the main option named the parent on a
+    // Delete that deletes the specialist.
     function getAgentLabel() {
+      var sub = document.querySelector('.ui-agent-extras select[name="orch_sub_agent"]');
+      if (sub && sub.value) {
+        var picked = sub.options[sub.selectedIndex];
+        if (picked) return picked.text;
+      }
       var sel = document.querySelector('.ui-agent-extras select');
       if (!sel) return '';
       var opt = sel.options[sel.selectedIndex];
