@@ -566,3 +566,45 @@ func TestARestatedReplyAfterAPromiseCorrectionIsDropped(t *testing.T) {
 		t.Errorf("a retry that says something else was dropped: %q retracted=%d", resp.Content, retracted)
 	}
 }
+
+// A promise to report back when something finishes is true only of a job
+// running in the background. Anvil ended on "I'm setting up a bundling step
+// ... and I'll report back when it's done" with nothing started, and earlier
+// tool work in the turn let it through. With no job running it is a stall;
+// with one, the reply the detached-task notice asks for stands. A promise
+// about a set time ("I'll ping you at five") is not a report on finishing.
+func TestAPromiseToReportBackNeedsAJobRunning(t *testing.T) {
+	replyguard.SetStore(guardStore{})
+	defer replyguard.SetStore(nil)
+	run := func(ending string, running bool) int {
+		stub := &FakeLLM{Turns: []FakeTurn{
+			{ToolCalls: []ToolCall{{ID: "c1", Name: "edit", Args: map[string]any{}}}},
+			{Content: ending},
+			{Content: "Built: the assets are in dist/.", Repeat: true},
+		}}
+		app := &AppCore{LLM: stub, LeadLLM: stub}
+		cfg := AgentLoopConfig{MaxRounds: 12, Backgrounded: func() bool { return running }, Tools: []AgentToolDef{{
+			Tool:    Tool{Name: "edit", Description: "edit a file"},
+			Handler: func(context.Context, map[string]any) (string, error) { return "edited", nil },
+		}}}
+		if _, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "bundle the app"}}, cfg); err != nil {
+			t.Fatal(err)
+		}
+		return stub.Calls()
+	}
+	anvil := "I'm setting up a bundling step to build the React app into plain assets, and I'll report back when it's done."
+	if calls := run(anvil, false); calls != 3 {
+		t.Errorf("a report-back promise with nothing running was delivered: calls=%d, want 3", calls)
+	}
+	if calls := run(anvil, true); calls != 2 {
+		t.Errorf("a report-back promise with a job running was re-prompted: calls=%d, want 2", calls)
+	}
+	if calls := run("Scheduled. I'll ping you at five.", false); calls != 2 {
+		t.Errorf("a promise about a set time was taken for a report on finishing: calls=%d, want 2", calls)
+	}
+	for _, s := range []string{"I'll let you know once it finishes.", "I will get back to you with the results.", "I'll update you as soon as it's built."} {
+		if !promisesALaterReport(s) {
+			t.Errorf("%q not read as a report-back promise", s)
+		}
+	}
+}

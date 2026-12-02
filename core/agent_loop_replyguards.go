@@ -846,6 +846,20 @@ func promiseIsForNow(content string) bool {
 	return last == "let me"
 }
 
+// promisesALaterReport reports a reply promising to come back with the result
+// of work it says is under way ("I'll report back when it's done", "I'll let
+// you know once it finishes"). True only of something running in the
+// background: the detached-task notice asks for exactly that reply, and the
+// caller lets it stand when a job is running. With none running, nothing will
+// finish and nobody will report: observed, Anvil ended on "I'm setting up a
+// bundling step ... and I'll report back when it's done" with nothing started,
+// and the guard let it through because tools had run earlier in the turn.
+func promisesALaterReport(content string) bool {
+	return laterReportRe.MatchString(strings.ToLower(strings.ReplaceAll(content, "’", "'")))
+}
+
+var laterReportRe = regexp.MustCompile(`\b(?:i'll|i will)\s+(?:report back|get back to you|circle back|(?:let you know|update you|follow up)\s+(?:when|once|as soon as))\b`)
+
 // ReplyPromisesWork reports whether a reply commits the agent to work it has
 // not done — the exported form of the loop's own stall predicate, for a host
 // that wants to decide something about the turn AFTER it ends.

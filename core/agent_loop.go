@@ -3214,7 +3214,9 @@ func (lr *loopRun) finalRoundStallGuards() loopAction {
 	// and a detached job running is the work, whatever failed before it.
 	recovered := lr.failureStreak == 0 && lr.cfg.backgrounded()
 	stalledOnErrors := lr.cumulativeToolErrors > 0 && !recovered && (len(trimmedContent) < 30 || promised)
-	stalledOnNothing := promised && (!lr.toolFiredThisTurn || (promiseIsForNow(trimmedContent) && !lr.cfg.backgrounded()))
+	// A promise to report back later is backed only by a job actually running
+	// in the background; with none, earlier tool work does not cover it.
+	stalledOnNothing := promised && (!lr.toolFiredThisTurn || ((promiseIsForNow(trimmedContent) || promisesALaterReport(trimmedContent)) && !lr.cfg.backgrounded()))
 	gaveUp := roundsLeft >= 5 && (stalledOnErrors || stalledOnNothing)
 	// Two guards, not one. With errors pending it is the give-up guard; a
 	// promise with nothing errored and nothing called is "Promises an action
