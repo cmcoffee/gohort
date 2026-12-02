@@ -438,3 +438,40 @@ func TestABackgroundRunHandsBackWhatItWrote(t *testing.T) {
 		t.Errorf("Made = %q, want [%q]", got.Made, want)
 	}
 }
+
+// A sandboxed command does its work several processes down: the sandbox, a
+// shell, the program, what it starts (npm, then node). Counting the watched
+// process and its children only, an install piped through tail printed
+// nothing and showed no work, and was stopped as stuck while it downloaded.
+// The whole tree counts.
+func TestABusyGrandchildKeepsTheRunAlive(t *testing.T) {
+	if _, ok := processWork(os.Getpid()); !ok {
+		t.Skip("no process accounting here")
+	}
+	setTuneForTest(t, map[string]float64{"tune_tool_detach_after": 60, "tune_tool_idle_limit": 0.6})
+	prev := growthCheckEvery
+	growthCheckEvery = 100 * time.Millisecond
+	t.Cleanup(func() { growthCheckEvery = prev })
+	installFakeTaskHost(t)
+	out, _ := BackgroundRun{Tool: "run", Run: func(work *ToolSession) (string, error) {
+		// Two subshells deep, each followed by "true" so neither is exec'd
+		// in place: the busy loop is a grandchild of the watched shell.
+		c := exec.CommandContext(work.Context(), "sh", "-c",
+			`( ( end=$(( $(date +%s) + 2 )); while [ $(date +%s) -lt $end ]; do :; done ); true ); true`)
+		if err := c.Start(); err != nil {
+			return "", err
+		}
+		RunActivityFrom(work.Context()).WatchProcess(work.Context(), c.Process.Pid)
+		if err := c.Wait(); err != nil {
+			return "killed", nil
+		}
+		return "done", nil
+	}}.Start(turnSession(context.Background()))
+	if out != "done" {
+		t.Errorf("a busy grandchild did not keep its run alive: %q", out)
+	}
+	got := descendants(1, map[int]int{2: 1, 3: 2, 4: 3, 5: 9, 6: 5})
+	if len(got) != 4 || got[0] != 1 || got[3] != 4 {
+		t.Errorf("descendants of 1 = %v, want 1, 2, 3, 4", got)
+	}
+}

@@ -153,3 +153,21 @@ func limitTestWorkspace(t *testing.T) string {
 	t.Cleanup(func() { os.RemoveAll(dir) })
 	return dir
 }
+
+// A caller that watches a run's process for signs of work is told its id once
+// it has started (ShellRun.Started), so a command that prints nothing while it
+// works is not taken for a stuck one.
+func TestASandboxedRunSaysWhichProcessItStarted(t *testing.T) {
+	if !activeSandbox().confines() {
+		t.Skip("no confining backend on this host")
+	}
+	ws := limitTestWorkspace(t)
+	var pid int
+	res := RunSandboxedShellIn(context.Background(), ShellRun{Command: "echo hi", WorkspaceDir: ws, Started: func(p int) { pid = p }})
+	if res.Err != nil || !strings.Contains(res.Output, "hi") {
+		t.Fatalf("the run: %v %q", res.Err, res.Output)
+	}
+	if pid <= 0 {
+		t.Errorf("Started was not told the process id: %d", pid)
+	}
+}

@@ -30,6 +30,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
+	"github.com/cmcoffee/gohort/core/bgrun"
 	"github.com/cmcoffee/gohort/core/sandbox"
 )
 
@@ -114,6 +115,13 @@ func (c *toolCtx) sandboxedTee(ctx context.Context, command string, timeout time
 	if tee != nil {
 		spec.Tee = tee
 		spec.MaxOutput = maxRunOutput * 4
+		// A command busy without printing (an install piped through tail,
+		// a download into a folder outside the project) is still working:
+		// its process tree's CPU and data say so, and the no-output limit
+		// reads them as the file store's commands already do.
+		if act, ok := tee.(*bgrun.RunActivity); ok {
+			spec.Started = func(pid int) { act.WatchProcess(ctx, pid) }
+		}
 	}
 	if dir, err := cacheDir(c.project); err == nil && os.MkdirAll(dir, 0o700) == nil {
 		spec.Env = toolchainEnv(dir)

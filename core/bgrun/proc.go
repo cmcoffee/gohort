@@ -22,8 +22,11 @@ import (
 	"time"
 )
 
-// WatchProcess counts pid (and its children) as activity while it uses CPU or
-// moves data, until ctx ends. Call it once the process has started.
+// WatchProcess counts pid and every process under it as activity while they
+// use CPU or move data, until ctx ends. Call it once the process has started.
+// The whole tree, not pid's children alone: a sandboxed command is the
+// sandbox, then a shell, then the program, then what it starts (npm, then
+// node), and the work happens at the bottom.
 func (a *RunActivity) WatchProcess(ctx context.Context, pid int) {
 	if a == nil || pid <= 0 {
 		return
@@ -62,22 +65,23 @@ func processWork(pid int) (uint64, bool) {
 	return psWork(pid)
 }
 
-// procWork reads /proc: utime+stime of pid and its direct children, and the
-// characters they read and wrote (rchar, wchar), which count a socket read
-// through read() as well as a file's.
+// procWork reads /proc: utime+stime of pid and every process under it, and
+// the characters they read and wrote (rchar, wchar), which count a socket
+// read through read() as well as a file's.
 func procWork(pid int) (uint64, bool) {
-	pids := []int{pid}
+	parent := map[int]int{}
 	if entries, err := os.ReadDir("/proc"); err == nil {
 		for _, e := range entries {
-			child, err := strconv.Atoi(e.Name())
-			if err != nil || child == pid {
+			p, err := strconv.Atoi(e.Name())
+			if err != nil || p == pid {
 				continue
 			}
-			if ppid, _, ok := procStat(child); ok && ppid == pid {
-				pids = append(pids, child)
+			if ppid, _, ok := procStat(p); ok {
+				parent[p] = ppid
 			}
 		}
 	}
+	pids := descendants(pid, parent)
 	var total uint64
 	found := false
 	for _, p := range pids {
@@ -124,15 +128,14 @@ func procStat(pid int) (ppid int, cpu uint64, ok bool) {
 	return ppid, ut + st, true
 }
 
-// psWork asks ps for the CPU time of pid and its direct children, in
+// psWork asks ps for the CPU time of pid and every process under it, in
 // hundredths of a second, where there is no /proc (macOS).
 func psWork(pid int) (uint64, bool) {
 	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=,time=").Output()
 	if err != nil {
 		return 0, false
 	}
-	var total uint64
-	found := false
+	parent, cpu := map[int]int{}, map[int]uint64{}
 	for _, line := range strings.Split(string(out), "\n") {
 		f := strings.Fields(line)
 		if len(f) < 3 {
@@ -140,13 +143,32 @@ func psWork(pid int) (uint64, bool) {
 		}
 		p, _ := strconv.Atoi(f[0])
 		pp, _ := strconv.Atoi(f[1])
-		if p != pid && pp != pid {
-			continue
-		}
-		total += psTime(f[2])
-		found = found || p == pid
+		parent[p], cpu[p] = pp, psTime(f[2])
 	}
-	return total, found
+	if _, ok := cpu[pid]; !ok {
+		return 0, false
+	}
+	var total uint64
+	for _, p := range descendants(pid, parent) {
+		total += cpu[p]
+	}
+	return total, true
+}
+
+// descendants is pid and every process under it, from a map of each process
+// to its parent.
+func descendants(pid int, parent map[int]int) []int {
+	children := map[int][]int{}
+	for p, pp := range parent {
+		if p != pid {
+			children[pp] = append(children[pp], p)
+		}
+	}
+	out := []int{pid}
+	for i := 0; i < len(out); i++ {
+		out = append(out, children[out[i]]...)
+	}
+	return out
 }
 
 // psTime reads ps's cputime, "[[dd-]hh:]mm:ss[.cc]", in hundredths of a

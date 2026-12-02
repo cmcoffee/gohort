@@ -299,6 +299,10 @@ type ShellRun struct {
 	// ends in seconds and not one that logs for an hour. Tee still sees all of
 	// it.
 	MaxOutput int64
+	// Started, when set, is told the process id once the command has started:
+	// for a caller that counts the process's CPU and data as signs it is
+	// working, where it prints nothing (bgrun.RunActivity.WatchProcess).
+	Started func(pid int)
 }
 
 // withHook returns a copy whose Env carries the hook's own (its socket, its
@@ -512,7 +516,13 @@ func runSandboxedShellWithBinds(ctx context.Context, spec ShellRun) SandboxedShe
 	c.Stderr = out
 	c.WaitDelay = sandboxWaitDelay
 	t0 := time.Now()
-	runErr := c.Run()
+	runErr := c.Start()
+	if runErr == nil {
+		if spec.Started != nil && c.Process != nil {
+			spec.Started(c.Process.Pid)
+		}
+		runErr = c.Wait()
+	}
 	dur := time.Since(t0)
 	timedOut := ctx.Err() == context.DeadlineExceeded
 	nfo.Debug("[sandbox] exit: err=%v timedOut=%v bytes=%d dur=%s", runErr, timedOut, buf.Len(), dur)
