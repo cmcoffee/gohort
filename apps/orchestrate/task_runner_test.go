@@ -20,6 +20,8 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/costledger"
 	"github.com/cmcoffee/gohort/core/media"
+	"github.com/cmcoffee/gohort/core/notices"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 func TestStagedAttachmentsRideTheTurnThatAnnouncesThem(t *testing.T) {
@@ -931,5 +933,93 @@ func TestAWakeInAStrangersConversationKeepsTheirLimits(t *testing.T) {
 	}
 	if !strings.Contains(all.String(), "not readable on this request") {
 		t.Errorf("the wake turn's read_chat of chat-2 was not refused as a stranger's request")
+	}
+}
+
+// A background result that cannot wake its conversation is not lost: it is
+// added there as a message with what the work said, and the owner is told. A
+// failed delivery used to be a warning in the server log and nothing else, so
+// the conversation waited on work that had ended.
+func TestAnUndeliverableResultStillReachesItsConversation(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	root := pinRootDB(t)
+	agent := AgentRecord{ID: "ag-undeliv", Name: "Builder of things", Owner: user, OrchestratorPrompt: "you build"}
+	if _, err := saveAgent(udb, agent); err != nil {
+		t.Fatal(err)
+	}
+	origin := taskOrigin{SessionID: "sess-undeliv", User: user, AgentID: agent.ID}
+	app.reportUndelivered(origin, "run: npm i esbuild", wakeNote{history: "added 312 packages in 41s"}, errors.New("no owning turn could be started"))
+
+	sess, ok := loadChatSession(udb, agent.ID, origin.SessionID)
+	if !ok || len(sess.Messages) != 1 {
+		t.Fatalf("the result was not added to its conversation: %+v", sess.Messages)
+	}
+	m := sess.Messages[0]
+	for _, want := range []string{"run: npm i esbuild", "could not be delivered", "no owning turn could be started", "added 312 packages in 41s"} {
+		if !strings.Contains(m.Content, want) {
+			t.Errorf("the message is missing %q:\n%s", want, m.Content)
+		}
+	}
+	list := notices.List(root, user)
+	if len(list) != 1 || !strings.Contains(list[0].Title, "could not be delivered") || !strings.Contains(list[0].Body, "npm i esbuild") {
+		t.Errorf("the owner was not told: %+v", list)
+	}
+}
+
+// A gohort restart stops every background task and the process forgets them,
+// so a conversation waited on a result that would never come. Each task is
+// recorded while it runs and the record dropped when it ends; at startup a
+// record still there is a task the restart stopped, and its conversation is
+// told so, with Run it again and Leave it to answer. Only the records found at
+// startup are reported, never a task started since.
+func TestATaskStoppedByARestartIsReportedInItsConversation(t *testing.T) {
+	const sid = "task-restart-record"
+	q := RegisterInjectionQueue(sid, "u", "a1")
+	defer ReleaseInjectionQueue(sid)
+	app := &OrchestrateApp{AppCore: AppCore{DB: &DBase{Store: kvlite.MemStore()}}}
+	release := make(chan struct{})
+	app.startTask(backgroundTask{origin: taskOrigin{SessionID: sid, User: "u", AgentID: "a1"}, title: "run: npm i esbuild", label: "run: npm i esbuild"},
+		func(ctx context.Context) (TaskProduct, error) {
+			<-release
+			return TaskProduct{Text: "added 3 packages"}, nil
+		})
+	if keys := app.DB.Keys(runningTasksTable); len(keys) != 1 {
+		t.Fatalf("a running task is not recorded: %v", keys)
+	}
+	close(release)
+	deadline := time.Now().Add(taskWakeGrace + 3*time.Second)
+	for len(app.DB.Keys(runningTasksTable)) != 0 || len(q.Pending()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatalf("an ended task is still recorded: %v", app.DB.Keys(runningTasksTable))
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	// A record left by a restart, and one written after startup.
+	orch, udb, user := newTestOrchestrate(t)
+	agent := AgentRecord{ID: "ag-restart", Name: "Anvil", Owner: user, OrchestratorPrompt: "you build"}
+	if _, err := saveAgent(udb, agent); err != nil {
+		t.Fatal(err)
+	}
+	started := time.Date(2026, 12, 2, 14, 18, 0, 0, time.UTC)
+	orch.recordRunningTask(runningTaskRecord{RunID: "run-old", SessionID: "sess-r", User: user, AgentID: agent.ID, Label: "run: npm i esbuild", Started: started})
+	found := orch.DB.Keys(runningTasksTable)
+	orch.recordRunningTask(runningTaskRecord{RunID: "run-new", SessionID: "sess-r", User: user, AgentID: agent.ID, Label: "a fresh one", Started: time.Now()})
+	if n := orch.reportTasksStoppedByRestart(found); n != 1 {
+		t.Fatalf("reported %d, want the one left by the restart", n)
+	}
+	sess, ok := loadChatSession(udb, agent.ID, "sess-r")
+	if !ok || len(sess.Messages) != 1 {
+		t.Fatalf("the conversation was not told: %+v", sess.Messages)
+	}
+	m := sess.Messages[0]
+	if !strings.Contains(m.Content, `"run: npm i esbuild" was stopped when gohort restarted`) || m.Block["type"] != "ui_ask" {
+		t.Errorf("the notice: %q %+v", m.Content, m.Block)
+	}
+	if opts, _ := m.Block["options"].([]string); len(opts) != 2 || opts[0] != "Run it again" {
+		t.Errorf("the notice does not offer to run it again: %+v", m.Block["options"])
+	}
+	if keys := orch.DB.Keys(runningTasksTable); len(keys) != 1 || keys[0] != "run-new" {
+		t.Errorf("records after the sweep: %v, want only the task started since", keys)
 	}
 }

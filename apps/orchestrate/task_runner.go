@@ -26,10 +26,19 @@ import (
 	"github.com/cmcoffee/gohort/core/bgrun"
 	"github.com/cmcoffee/gohort/core/costledger"
 	"github.com/cmcoffee/gohort/core/filenotes"
+	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/gohort/core/prompts"
 )
 
 func (T *OrchestrateApp) installTaskRunner() {
+	// Anything recorded as running when gohort last stopped was stopped with
+	// it: say so in its conversation (runningTaskRecord). The list is taken
+	// now, before any task can start, so one started in the first moments is
+	// not taken for one the restart stopped.
+	if T.DB != nil {
+		stopped := T.DB.Keys(runningTasksTable)
+		go T.reportTasksStoppedByRestart(stopped)
+	}
 	// Where a background result for this turn would land, as a link: the
 	// thread's agent and the conversation, the same two facts the runner
 	// below delivers by.
@@ -135,6 +144,9 @@ func (T *OrchestrateApp) startTask(bt backgroundTask, fn func(ctx context.Contex
 	// the agent actually has: what did I start in HERE, and can I stop it.
 	job := TaskRun{ID: run.ID, Label: bt.title}
 	RegisterBackgroundJob(bt.origin.SessionID, job, func() { run.Cancel() })
+	// Recorded while it runs, so a restart that stops it is not silent.
+	T.recordRunningTask(runningTaskRecord{RunID: run.ID, SessionID: bt.origin.SessionID, User: bt.origin.User,
+		AgentID: bt.origin.AgentID, Label: bt.title, Started: time.Now()})
 	// What it last said about its progress, for the job list
 	// (background_work): asked "is it done?", the agent can say how far it is.
 	SetBackgroundJobProgress(bt.origin.SessionID, run.ID, func() string { return run.Snapshot().Detail })
@@ -152,6 +164,7 @@ func (T *OrchestrateApp) startTask(bt backgroundTask, fn func(ctx context.Contex
 		// First defer, so it runs LAST — after the panic recovery below
 		// has had its say, and after the result is delivered.
 		defer reportUsage()
+		defer T.forgetRunningTask(run.ID)
 		defer CompleteBackgroundJob(bt.origin.SessionID, run.ID)
 		defer func() {
 			if r := recover(); r != nil {
@@ -194,6 +207,73 @@ func (T *OrchestrateApp) startTask(bt backgroundTask, fn func(ctx context.Contex
 		T.deliverTaskResult(bt.origin, bt.label, out, err)
 	}()
 	return job
+}
+
+// runningTasksTable holds a record of each background task while it runs,
+// in the app's database: what it is, which conversation it reports to, and
+// when it began. Deleted when the task ends however it ends. A gohort restart
+// stops every task, and the process forgets them, so a conversation waited on
+// a result that would never come and the agent, asked, guessed from files.
+// At startup any record still here is a task the restart stopped.
+const runningTasksTable = "orchestrate_running_tasks"
+
+// runningTaskRecord is one task running in the background.
+type runningTaskRecord struct {
+	RunID     string    `json:"run_id"`
+	SessionID string    `json:"session_id"`
+	User      string    `json:"user"`
+	AgentID   string    `json:"agent_id"`
+	Label     string    `json:"label"`
+	Started   time.Time `json:"started"`
+}
+
+func (T *OrchestrateApp) recordRunningTask(r runningTaskRecord) {
+	if T == nil || T.DB == nil || r.RunID == "" || r.SessionID == "" || r.User == "" || r.AgentID == "" {
+		return
+	}
+	T.DB.Set(runningTasksTable, r.RunID, r)
+}
+
+func (T *OrchestrateApp) forgetRunningTask(runID string) {
+	if T == nil || T.DB == nil || runID == "" {
+		return
+	}
+	T.DB.Unset(runningTasksTable, runID)
+}
+
+// reportTasksStoppedByRestart tells each conversation whose background task a
+// restart stopped: a message saying what was stopped, when it had started, and
+// that nothing from it arrived, with Run it again and Leave it to answer. ids
+// are the records found at startup, before anything new could be recorded.
+func (T *OrchestrateApp) reportTasksStoppedByRestart(ids []string) int {
+	if T == nil || T.DB == nil {
+		return 0
+	}
+	n := 0
+	for _, id := range ids {
+		var r runningTaskRecord
+		ok := T.DB.Get(runningTasksTable, id, &r)
+		T.DB.Unset(runningTasksTable, id)
+		if !ok || r.SessionID == "" || r.User == "" || r.AgentID == "" {
+			continue
+		}
+		label := strings.TrimSpace(r.Label)
+		if label == "" {
+			label = "background work"
+		}
+		text := fmt.Sprintf("The background work %q was stopped when gohort restarted, before it finished (it had started %s). Nothing from it arrived, and it is not running now. Run it again?",
+			label, r.Started.In(UserLocation(r.User)).Format("Jan 2 3:04 PM"))
+		msg := ChatMessage{Role: "assistant", Content: text, Created: time.Now(), ReportFrom: "Background work",
+			Block: map[string]any{"kind": "block", "type": "ui_ask", "id": "restart-" + id,
+				"question": text, "options": []string{"Run it again", "Leave it"}}}
+		if err := T.appendToThread(UserDB(T.DB, r.User), r.AgentID, r.SessionID, ChatSession{ID: r.SessionID, AgentID: r.AgentID}, msg); err != nil {
+			Warn("[task] could not tell session %s its task %s was stopped by the restart: %v", r.SessionID, id, err)
+			continue
+		}
+		Log("[task] %s (%s) was stopped by the restart: told session %s", id, label, r.SessionID)
+		n++
+	}
+	return n
 }
 
 // withdrawnRuns are background runs whose turn a guardrail halted: each is
@@ -320,6 +400,36 @@ func (T *OrchestrateApp) deliverTaskResult(origin taskOrigin, label string, out 
 	time.Sleep(taskWakeGrace)
 	if err := T.wakeSessionWithNote(origin, note); err != nil {
 		Warn("[task] could not deliver result into session %s: %v", origin.SessionID, err)
+		T.reportUndelivered(origin, label, note, err)
+	}
+}
+
+// reportUndelivered puts a result that could not wake its conversation into
+// that conversation anyway, as a plain message with what the work said, and
+// tells the owner. A failed delivery used to be one warning in the server log:
+// the conversation waited on a result that had ended, the agent asked "is it
+// done?" could only guess, and nobody learned anything had gone wrong.
+func (T *OrchestrateApp) reportUndelivered(origin taskOrigin, label string, note wakeNote, why error) {
+	said := strings.TrimSpace(note.history)
+	if said == "" {
+		said = strings.TrimSpace(note.prompt)
+	}
+	said = truncateObs(said, 4000)
+	content := fmt.Sprintf("The background work %q ended, but its result could not be delivered into this conversation (%s). What it said:\n\n%s",
+		label, truncateObs(why.Error(), 200), said)
+	if origin.User != "" && origin.AgentID != "" && origin.SessionID != "" {
+		udb := UserDB(T.DB, origin.User)
+		if err := T.appendToThread(udb, origin.AgentID, origin.SessionID, ChatSession{ID: origin.SessionID, AgentID: origin.AgentID},
+			ChatMessage{Role: "assistant", Content: content, Created: time.Now(), ReportFrom: "Background work"}); err != nil {
+			Warn("[task] could not add the undelivered result to session %s either: %v", origin.SessionID, err)
+		}
+	}
+	if origin.User != "" && RootDB != nil {
+		notices.Record(RootDB, notices.Notice{
+			Owner: origin.User, Agent: origin.AgentID, Kind: notices.KindStopped,
+			Title: "A background job's result could not be delivered",
+			Body:  fmt.Sprintf("%q ended, but its result could not reach its conversation (%s). It has been added there as a message.", label, truncateObs(why.Error(), 200)),
+		})
 	}
 }
 
