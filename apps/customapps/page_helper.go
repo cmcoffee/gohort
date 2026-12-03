@@ -73,6 +73,7 @@ shared:function(n,qy){if(!qy)return fetch("shared/"+encodeURIComponent(n)).then(
 ask:function(p,o){o=o||{};return post("ask",{prompt:String(p),json:!!o.json}).then(function(d){if(d&&d.running&&d.job){hear(o,d.progress);return follow("work/"+encodeURIComponent(d.job),o,"ask");}return d&&d.text;});},
 propose:function(d,p,o){o=o||{};return post("propose",{document:String(d==null?"":d),prompt:String(p),selection:o.selection||null,history:o.history||[]});},
 asset:function(n){return "assets/"+n;},
+me:function(){return fetch("me").then(json);},
 files:{list:function(id){return fetch("files"+q({id:id})).then(json).then(function(d){return (d&&d.files)||[];});},url:function(id,n){return "file"+q({id:id,name:n});},remove:function(id,n){return fetch("file"+q({id:id,name:n}),{method:"DELETE"}).then(json);},add:function(id,f,t){return fetch("file"+q({id:id,name:f&&f.name,title:t}),{method:"POST",body:f}).then(json);}},
 confirm:function(m){return window.uiConfirm(m);},alert:function(m){return window.uiAlert(m);},prompt:function(m,d){return window.uiPrompt(m,d);},
 onChange:function(fn){var v=null,stop=false;

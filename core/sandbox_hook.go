@@ -3069,6 +3069,15 @@ def records():
     environment variable: a large set arrives as a file, and the variable is
     then empty."""
     return json.loads(param("records") or "[]")
+
+def me():
+    """Who an app's script runs for: {"id", "username", "name", "email",
+    "role"}, as the page's app.me() gives it. id is theirs in this app (the
+    caller value), role is owner, manager or user, email is "" when their
+    username is not one. A scheduled run is its owner's."""
+    return {"id": param("caller"), "username": param("caller_username"),
+            "name": param("caller_name"), "email": param("caller_email"),
+            "role": param("caller_role")}
 `
 
 // --- the shell network default -------------------------------------------

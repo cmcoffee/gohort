@@ -24,7 +24,6 @@ import (
 	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/ui"
-	"github.com/cmcoffee/gohort/tools/appscript"
 )
 
 // settingsTable holds each person's set values, keyed by app slug, in their
@@ -407,17 +406,17 @@ func (T *CustomApps) settingsFor(spec AppSpec, uid string) map[string]string {
 // Without it a shared app's script could not tell who clicked: "one vote per
 // person" had nothing to check against but whatever the page chose to send.
 // A scheduled fire passes the owner, which is who the shared write stamps.
-// The id is the person's alias in this app (appscript.CallerAlias), never
-// their username, which on most deployments is their email.
+// caller is the person's alias in this app (appscript.CallerAlias); who they
+// are (caller_username, caller_name, caller_email) is told beside it, as an
+// agent knows who it is talking to (person.go).
 func (T *CustomApps) applySettings(args map[string]any, spec AppSpec, uid string) {
 	for k, v := range T.settingsFor(spec, uid) {
 		args[k] = v
 	}
-	args["caller"] = appscript.CallerAlias(spec, uid)
-	// And what they are to the app (AppSpec.Role), set here for the same
-	// reason: a script that lets a manager do more must not take that from
-	// a param.
-	args["caller_role"] = spec.Role(uid)
+	// Who they are and what they are to the app (AppSpec.Role), set here for
+	// the same reason: a script that lets a manager do more must not take
+	// that from a param. person.go says what an app is told.
+	withPerson(args, spec, uid)
 }
 
 // appAgentExists reports whether the agent an app names still resolves for

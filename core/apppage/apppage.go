@@ -13,13 +13,13 @@ app.action(name, body, opts)  POST an action, {message, saved, records, result}.
                               meanwhile (show it: it is how a person knows
                               a five-minute download is alive)
 app.cancelAction(name)        stop this person's running action of that name
-app.state.get(key)            what the app saved for this person under key
-                              (null when nothing), on every device. Every
-                              open of an app starts fresh, reloads included:
-                              localStorage lasts one visit. To let someone
-                              carry on where they left off, save it here
-                              and offer it on load ("Continue where you
-                              left off?"); the app's data goes in records
+app.state.get(key)            what an older app saved for this person under
+                              key (null when nothing). Every open of an app
+                              starts fresh, reloads included: localStorage
+                              lasts one visit. A new app keeps where someone
+                              left off, and their settings, as a record of
+                              theirs (a kind such as "prefs") and offers it
+                              on load ("Continue where you left off?")
 app.state.set(key, value)     keep value (any JSON) for this person
 app.state.remove(key)         forget one
 app.state.clear()             forget everything the app saved for them
@@ -44,6 +44,12 @@ app.records.save(record)      create, or update by the record key
 app.records.remove(id)        delete the record whose key (record_key) is id
 app.shared(name, query)       a shared collection's records, or the part
                               query asks for, as records.list
+app.me()                      who is using the app: {id, username, name,
+                              email, role}. id is theirs in this app (a
+                              script's caller), role owner, manager or user,
+                              email "" when the username is not one. The app
+                              decides what it keeps about them, in their
+                              records or a shared collection
 app.ask(prompt, {json})       a question to the app's agent, its text. A
                               long answer keeps coming when the page is
                               closed: work() finds it
@@ -74,3 +80,33 @@ app.prompt(msg, default)      a line of text, or null`
 const Work = "WORK THAT OUTLIVES THE PAGE: an action or an ask keeps running on the server when the person closes or leaves the page, and they are told how it went if nobody was watching. " +
 	"So call app.work() as the page loads, and app.follow(job) for what is still running, or show how it ended. " +
 	"Do work of several steps (fetch, then summarize, then save) in ONE action script, which can ask the agent (gohort.ask) and report progress as it goes, not as calls chained in the page: those stop the moment the page closes, and the steps after it never run."
+
+// Contract is what a gohort app gets from gohort: who is using it, its
+// database, the model and agents, tools and MCP, APIs, stores, schedules and
+// roles, and how it offers itself. An app is part of gohort as an agent is,
+// and an assistant porting or building one was told none of this in one
+// place: it ported a SQLite app as if it had no database, and asked people
+// to type their own name. Said once here, for Builder, the folder guide and
+// Anvil; a test holds every call it names to the helpers that exist.
+const Contract = `WHAT A GOHORT APP GETS. An app is part of gohort, as an agent is, and has what gohort gives one.
+
+WHO IS USING IT: the page's app.me() and a script's me() give {id, username, name, email, role}, and every script also gets them as caller, caller_username, caller_name, caller_email and caller_role, set by gohort so nothing a page sends can change them. id is the person's own in this app and never changes, so key their data on it; name is their display name (their username when they set none); email is "" when their username is not an email address; role is owner, manager or user. A scheduled run is its owner's. The app decides what it keeps about the person, and where.
+
+ITS DATABASE: every app has its own database, with nothing to set up. Each kind of data lives in one of two scopes, the app's choice:
+  - a person's own records: app.records in the page, records() and query() in a script, and an action returns the records it changes;
+  - shared collections, which every user of the app reads (app.shared(name) in the page, the shared variable in a script) and actions write ({"shared": {name: [records]}}).
+A record is a JSON object stored under its key field (record_key in app.json, "id" when unset). A query is {where, order, limit, after}: where holds each field to a value or one comparison (= != < <= > >= in contains), order is one field (- first for descending), limit is at most 500, and after pages on. app.records.count(where) counts. Keep a person's settings or where they left off as a record too (a kind such as "prefs"), not in app.state. Files a person adds are kept on a record (app.files); data the app ships with goes in assets/.
+
+PORTING FROM SQLITE, OR ANY DATABASE: each table becomes a kind of record (a kind field naming it); its primary key, the record key; a row, a record; a foreign key, a field holding the other record's key; WHERE, ORDER BY and LIMIT, a query. A join or an aggregate is a data source that reads the kinds it needs: for heavy SQL, load them into an in-memory sqlite3 inside the script and query that, within the run. A table every user should see is a shared collection; anything per person stays their records. Bring existing rows over with an import action: the page picks the .db file (<input type=file>) and sends it, the action opens it with sqlite3 and returns its rows as records.
+
+THE MODEL AND AGENTS: app.ask in the page; ask(), run_agent() and run_pipeline() in a script (declare ask, run_agent or run_pipeline in its capabilities). An app with a chat agent lets it press the app's buttons for the person.
+
+TOOLS, MCP AND APIS: call_tool(name, ...) runs one of the owner's tools or one of the deployment's MCP tools (declare tool:<name>), as the person using the app, so an MCP server with a sign-in per person answers with what that person may see. fetch_url reaches the web; fetch_via(credential, url) reaches an API behind one of the owner's credentials, which the owner lends to the app's users as a shared agent does.
+
+FILES, STORES AND KNOWLEDGE: store_path, store_command, store_action and store_pull work on file stores an administrator grants the app; knowledge_add keeps one of the app's own collections current.
+
+RUNNING ON ITS OWN: an action with a schedule runs unattended; notify(title, body) tells the person; an action or ask keeps going when the page closes (app.work finds it).
+
+SETTINGS AND ROLES: settings, the owner's or each user's, on the app's Settings page; managers_only on a data source or action; caller_role in a script.
+
+OFFERING ITSELF: an action or data source marked expose becomes a tool the owner's agents can use, and the app an MCP server of its own at /mcp/app/<slug>/.`

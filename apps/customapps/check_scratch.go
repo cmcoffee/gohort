@@ -71,7 +71,7 @@ var errNotInPreview = jsonapi.Forbidden("not in a preview on a copy of your reco
 // own), files (written to disk) or anything else.
 func checkRouteAllowed(rest, method string) bool {
 	switch {
-	case rest == "", rest == "_view/reset", rest == "changes",
+	case rest == "", rest == "_view/reset", rest == "changes", rest == "me",
 		strings.HasPrefix(rest, "data/"), strings.HasPrefix(rest, "action/"), strings.HasPrefix(rest, "shared/"):
 		return true
 	case rest == "assets" || strings.HasPrefix(rest, "assets/"):

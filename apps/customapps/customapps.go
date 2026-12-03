@@ -379,6 +379,10 @@ func (T *CustomApps) route(w http.ResponseWriter, r *http.Request) {
 		T.handleData(w, r, ownerUser, user, appdb, spec, strings.TrimPrefix(rest, "data/"))
 	case strings.HasPrefix(rest, "action/"):
 		T.handleAction(w, r, ownerUser, user, appdb, spec, strings.TrimPrefix(rest, "action/"))
+	case rest == "me":
+		// Who is using the app (person.go).
+		handleMe(w, r, spec, user)
+		return
 	case rest == "ask":
 		T.handleAsk(w, r, T.recordBase(spec, ownerUser), ownerUser, user, spec)
 	case rest == "problem":

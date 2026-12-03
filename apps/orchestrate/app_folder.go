@@ -614,6 +614,7 @@ func AppFolderStarter(name, slug, description string) (map[string][]byte, string
 // Unsaid, an assistant porting code into an app guessed at all four.
 func AppFolderGuide() string {
 	return appFolderGuideLayout +
+		"\n\n" + apppage.Contract +
 		"\n\nDATA SOURCES (data/<name>.py):\n" + appDefDataSourcesHelp +
 		"\n\nACTIONS (actions/<name>.py):\n" + appDefActionsHelp +
 		"\n\nTHE PAGE: its backend is window.app, which offers exactly these calls (nothing else exists):\n\n" + apppage.API +
@@ -641,9 +642,7 @@ const appFolderGuideLayout = `A gohort app is a folder: install reads it, and no
   NOTES.md          what the app is, the choices made and why, what was left out
   checks.json       a JSON list of checks, [{"name": ..., ...}, ...]: what the app is supposed to do, as tests that run on every install
 
-PORTING an app built with a framework (React, Vue, a bundler): no build step runs here (the sandbox has no network, so no npm install), so bring its built output or write the page in plain JavaScript (React from a CDN without JSX works too). Put each built script and stylesheet in assets/ and reference it as <script src="assets/app.js"> (type="module" kept) or <link rel="stylesheet" href="assets/app.css">: the page loads them as files. A build split into chunks works when every chunk is in assets/ beside the script that imports it ("./chunk.js"), with no sub-folders. Scripts and stylesheets can be read by anyone who can open the app, so keep data out of them: it belongs in records. Calls the app made to its own server (fetch("/api/...")) become its data sources and actions through window.app.
-
-THERE IS NO DATABASE: an app's data is its records (app.records in the page; a script gets them all with records() and returns the ones it changes). A SQLite schema becomes kinds of record, each a JSON object with a field naming its kind; a query becomes a data source that filters the records it is handed. Python's sqlite3 can query an in-memory copy within one run, but nothing it writes is kept.
+PORTING an app built with a framework (React, Vue, a bundler): the installed app runs no build step, so build it in the project (npm and pip install through gohort's proxy when the workspace's network is allowed) and keep the built output, or write the page in plain JavaScript (React from a CDN without JSX works too). Put each built script and stylesheet in assets/ and reference it as <script src="assets/app.js"> (type="module" kept) or <link rel="stylesheet" href="assets/app.css">: the page loads them as files. A build split into chunks works when every chunk is in assets/ beside the script that imports it ("./chunk.js"), with no sub-folders. Scripts and stylesheets can be read by anyone who can open the app, so keep data out of them: it belongs in records. Calls the app made to its own server (fetch("/api/...")) become its data sources and actions through window.app.
 
 A RECORD'S KEY: every record is stored under the value of one field, the one app.json's record_key names ("id" when it names none). app.records.save(rec) with that field set REPLACES the record with that key, whole: send every field, not only the changed ones. Without it, a new key is made, set on the record, and the saved record is what save() answers. app.records.remove(key) deletes the record whose key field is key. A script works the same way: each record it prints under records with the key set replaces that record, and one without it is added under a new key. A script cannot delete one of the app's records; the page's app.records.remove does.
 
