@@ -153,7 +153,8 @@ func newRepoForm() ui.FormPanel {
 }
 
 func (T *Anvil) handleNewProject(c *jsonapi.Call, in struct {
-	Name string `json:"name"`
+	Name         string `json:"name"`
+	AllowNetwork bool   `json:"allow_network"`
 }) (any, error) {
 	user := c.User
 	name := strings.TrimSpace(in.Name)
@@ -178,6 +179,7 @@ func (T *Anvil) handleNewProject(c *jsonapi.Call, in struct {
 		return nil, jsonapi.Status(http.StatusInternalServerError, "the repository could not be made: "+err.Error())
 	}
 	T.saveProject(c.UDB, p)
+	applyAllowNetwork(user, in.AllowNetwork)
 	return map[string]any{"ok": true, "id": p.ID}, nil
 }
 

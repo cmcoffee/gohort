@@ -15,6 +15,7 @@ package anvil
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"regexp"
 	"strings"
 	"sync"
@@ -85,6 +86,10 @@ var probePackages = func(ctx context.Context, c *toolCtx, manager string) (bool,
 	return true, out
 }
 
+// workspaceNetworkBlocked is how the hook's refusal names the workspace
+// network setting (core/sandbox_hook.go), so the refusal can lead with it.
+const workspaceNetworkBlocked = "network from this agent's workspace is Blocked"
+
 // packageInstallRefusal is why command's package install should not be
 // started, or "" when it installs nothing or its registry is reachable. The
 // probe's answer is kept, a working one for half an hour and a failing one
@@ -100,15 +105,26 @@ func (c *toolCtx) packageInstallRefusal(ctx context.Context, command string) str
 	if !seen || (r.ok && time.Since(r.at) > packageProbeGoodFor) || (!r.ok && time.Since(r.at) > packageProbeBadFor) {
 		ok, detail := probePackages(ctx, c, manager)
 		r = packageProbeResult{ok: ok, detail: detail, at: time.Now()}
-		packageProbeMu.Lock()
-		packageProbeCache[manager] = r
-		packageProbeMu.Unlock()
+		// A refusal by gohort (a setting, a site not on the list) comes back
+		// at once, and is not kept: kept, a person who changed the setting
+		// was refused for five more minutes by the old answer.
+		if ok || !strings.Contains(detail, "gohort: ") {
+			packageProbeMu.Lock()
+			packageProbeCache[manager] = r
+			packageProbeMu.Unlock()
+		}
 		if !ok {
 			Warn("[anvil] %s cannot reach its registry in the sandbox: %s", manager, oneLine(detail, 300))
 		}
 	}
 	if r.ok {
 		return ""
+	}
+	if strings.Contains(r.detail, workspaceNetworkBlocked) {
+		return fmt.Sprintf("NOT STARTED: Anvil's network is turned off, so %s cannot download anything. "+
+			"Tell the person this first, plainly, and how to turn it on: open this project's Settings (/anvil/project?id=%s) and set \"Network, for all your Anvil projects\" to Allowed, then ask again. "+
+			"If that setting is not offered, an administrator has limited it, under Admin, Agent security across the deployment. "+
+			"Do not suggest an outage or retrying before then: nothing will download until it is on.", manager, url.QueryEscape(c.project.ID))
 	}
 	return fmt.Sprintf("NOT STARTED. Package installs do not work in this sandbox right now: %s could not reach its registry. What it said:\n%s\n"+
 		"Tell the person that, with the reason above, rather than starting the install or waiting on one: it would not finish. "+

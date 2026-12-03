@@ -175,7 +175,7 @@ func (T *Anvil) serveHome(w http.ResponseWriter, r *http.Request, user string, i
 		Label:    "Start a new repository",
 		Subtitle: "An empty repository of your own, to build in with the assistant and publish when you want.",
 		Width:    "560px",
-		Body:     newRepoForm(),
+		Body:     withAllowNetwork(newRepoForm(), user),
 	}}
 	if bundles {
 		ways = append(ways, ui.ModalButton{
@@ -193,7 +193,7 @@ func (T *Anvil) serveHome(w http.ResponseWriter, r *http.Request, user string, i
 			Title:    "Open one of your apps",
 			Subtitle: "Its files, to change with the assistant. Preview shows your changes to you alone; Install puts them live.",
 			Width:    "560px",
-			Body:     appProjectForm(user),
+			Body:     withAllowNetwork(appProjectForm(user), user),
 		})
 	}
 	if isAdmin {
@@ -202,7 +202,7 @@ func (T *Anvil) serveHome(w http.ResponseWriter, r *http.Request, user string, i
 			Title:    "Add a repository or a directory",
 			Subtitle: "A repository is checked out for you. A directory is edited in place.",
 			Width:    "560px",
-			Body:     T.projectForm(true, false, nil),
+			Body:     withAllowNetwork(T.projectForm(true, false, nil), user),
 		})
 	}
 	// Inside the Projects card, above the list it adds to, as the admin
@@ -520,6 +520,61 @@ func networkSection(user string) ui.Section {
 			Fields: []ui.FormField{field},
 		},
 	}
+}
+
+// allowNetworkField is the "let it download" choice on the forms that create
+// or import a project: a person bringing a project to build usually needs
+// its packages, and finding out at the first install that Anvil's network is
+// Blocked cost a session of failed builds. A toggle that only ever turns it
+// on, so leaving it off changes nothing already chosen; the line under it
+// says what applies now. Nil when the deployment's limit does not allow it,
+// or Anvil's agent cannot be found.
+func allowNetworkField(user string) *ui.FormField {
+	orch, err := appHost()
+	if err != nil {
+		return nil
+	}
+	own, source, choices, ok := orch.AppAgentWorkspaceNetwork(user, anvilAgentID)
+	if !ok || own == settingAllowed {
+		return nil
+	}
+	allowed := false
+	for _, c := range choices {
+		allowed = allowed || c.Value == settingAllowed
+	}
+	if !allowed {
+		return nil
+	}
+	return &ui.FormField{Field: "allow_network", Type: "toggle", Label: "Let Anvil download packages and reach the internet",
+		Help: "For all your Anvil projects, so npm, pip and go can install what the project needs. " + source + " Change it later under Network on a project's Settings."}
+}
+
+// withAllowNetwork is form with allowNetworkField added, when there is one.
+func withAllowNetwork(form ui.FormPanel, user string) ui.FormPanel {
+	if f := allowNetworkField(user); f != nil {
+		form.Fields = append(form.Fields, *f)
+	}
+	return form
+}
+
+// settingAllowed is the stored answer for Allowed.
+const settingAllowed = "on"
+
+// applyAllowNetwork turns Anvil's network on for user when a create or import
+// form asked for it. A failure is logged and does not undo the project.
+func applyAllowNetwork(user string, asked bool) {
+	if !asked {
+		return
+	}
+	orch, err := appHost()
+	if err == nil {
+		err = orch.SetAppAgentWorkspaceNetwork(user, anvilAgentID, settingAllowed)
+	}
+	if err != nil {
+		Warn("[anvil] could not allow network for %s as the new project asked: %v", user, err)
+		return
+	}
+	Log("[anvil] %s allowed Anvil's network while adding a project", user)
 }
 
 // networkSetting is the Network form's one field.

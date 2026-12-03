@@ -49,40 +49,47 @@ import (
 // value, and mean the old one - which reads as the control being broken rather
 // than as a ceiling doing its job. The same rule this page applies everywhere
 // else: never offer a state the value cannot be.
-// AppAgentWorkspaceNetwork is, for owner's app agent agentID (one with no
-// Security page of its own, such as Anvil's), whether code in its workspace
-// may open connections: its own answer ("on", "off", or "" to follow the
-// default), the line saying what applies and why, and the choices this
-// deployment allows. ok is false when the agent has no record yet.
+// AppAgentWorkspaceNetwork is, for owner's copy of the registered app agent
+// agentID (one with no Security page of its own, such as Anvil's), whether
+// code in its workspace may open connections: its own answer ("on", "off",
+// or "" to follow the default), the line saying what applies and why, and
+// the choices this deployment allows. ok is false when agentID is not an
+// app agent.
+//
+// An app agent is the app's registered record with the person's own choices
+// layered on (agent_overlay.go), never a stored record of its own, so it is
+// found through loadAgent and saved as their copy, as its settings page does
+// (saveAppAgentSettings).
 func (T *OrchestrateApp) AppAgentWorkspaceNetwork(owner, agentID string) (own, source string, choices []ui.SelectOption, ok bool) {
-	if T == nil || T.DB == nil || owner == "" {
+	if T == nil || T.DB == nil || owner == "" || !isAppAgent(agentID) {
 		return "", "", nil, false
 	}
-	rec, found := findAgentByNameOrID(UserDB(T.DB, owner), owner, agentID)
-	if !found || rec.OwningApp == "" {
+	rec, found := loadAgent(UserDB(T.DB, owner), agentID)
+	if !found {
 		return "", "", nil, false
 	}
 	return rec.WorkspaceNetwork, workspaceNetworkSource(RootDB, rec), settingOptions(RootDB, defaultWorkspaceNetwork), true
 }
 
-// SetAppAgentWorkspaceNetwork records owner's answer for their app agent:
-// "on", "off", or "" to follow the default. A value the deployment's limit
-// does not allow is refused rather than stored and silently clamped.
+// SetAppAgentWorkspaceNetwork records owner's answer for their copy of an app
+// agent: "on", "off", or "" to follow the default. A value the deployment's
+// limit does not allow is refused rather than stored and silently clamped.
 func (T *OrchestrateApp) SetAppAgentWorkspaceNetwork(owner, agentID, value string) error {
-	if T == nil || T.DB == nil || owner == "" {
-		return fmt.Errorf("no such agent")
+	if T == nil || T.DB == nil || owner == "" || !isAppAgent(agentID) {
+		return fmt.Errorf("%q is not an app agent", agentID)
 	}
 	value = strings.TrimSpace(value)
 	if value != "" && !slices.Contains(deploymentDefaultChoices(RootDB, defaultWorkspaceNetwork), value) {
 		return fmt.Errorf("this deployment's limit does not allow %s here", strings.ToLower(settingWord(defaultWorkspaceNetwork, value)))
 	}
 	udb := UserDB(T.DB, owner)
-	rec, found := findAgentByNameOrID(udb, owner, agentID)
-	if !found || rec.OwningApp == "" || rec.Owner != owner {
-		return fmt.Errorf("no such agent")
+	rec, found := loadAgent(udb, agentID)
+	if !found {
+		return fmt.Errorf("%q is not an app agent", agentID)
 	}
 	rec.WorkspaceNetwork = value
 	rec.WorkspaceNoNetwork = false
+	rec.Owner = owner
 	_, err := saveAgent(udb, rec)
 	return err
 }

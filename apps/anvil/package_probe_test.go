@@ -2,6 +2,7 @@ package anvil
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 )
@@ -58,4 +59,46 @@ func TestAnInstallThatCannotReachItsRegistryIsNotStarted(t *testing.T) {
 	if got := c.packageInstallRefusal(context.Background(), "npm i esbuild"); got != "" {
 		t.Errorf("an install whose registry answers was refused: %q", got)
 	}
+}
+
+// When the install is refused because Anvil's network is off, the refusal
+// leads with that and where to turn it on, and it is not remembered: kept,
+// a person who had just allowed it was refused for five more minutes.
+func TestABlockedNetworkIsSaidFirstAndNotRemembered(t *testing.T) {
+	prev := probePackages
+	t.Cleanup(func() { probePackages = prev; packageProbeCache = map[string]packageProbeResult{} })
+	packageProbeCache = map[string]packageProbeResult{}
+	probes := 0
+	probePackages = func(context.Context, *toolCtx, string) (bool, string) {
+		probes++
+		return false, "npm error 403 403 Forbidden - GET https://registry.npmjs.org/react\ngohort: hook \"relay\" refused: " + workspaceNetworkBlocked + ", so commands here cannot download anything"
+	}
+	c := &toolCtx{project: Project{ID: "p 1", Name: "kiteline"}}
+	got := c.packageInstallRefusal(context.Background(), "npm i react")
+	for _, want := range []string{"NOT STARTED: Anvil's network is turned off", "/anvil/project?id=p+1", "Network, for all your Anvil projects", "Allowed", "Do not suggest an outage"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	c.packageInstallRefusal(context.Background(), "npm i react")
+	if probes != 2 {
+		t.Errorf("a refusal by a setting was remembered: probed %d times, want 2", probes)
+	}
+}
+
+// The create and import forms carry whether to let Anvil download, which the
+// project save takes beside the project and does not store on it.
+func TestTheProjectFormCarriesTheNetworkChoiceBesideTheProject(t *testing.T) {
+	var in projectSaveIn
+	if err := json.Unmarshal([]byte(`{"name":"kiteline","kind":"clone","allow_network":true}`), &in); err != nil {
+		t.Fatal(err)
+	}
+	if in.Name != "kiteline" || in.Kind != "clone" || !in.AllowNetwork {
+		t.Errorf("decoded %+v", in)
+	}
+	b, _ := json.Marshal(in.Project)
+	if strings.Contains(string(b), "allow_network") {
+		t.Errorf("the choice is stored on the project: %s", b)
+	}
+	applyAllowNetwork("u", false) // not asked: changes nothing, needs no host
 }

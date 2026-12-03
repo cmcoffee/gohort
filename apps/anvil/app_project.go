@@ -99,7 +99,8 @@ func appProjectForm(user string) ui.FormPanel {
 // handleOpenApp opens one of the person's apps as a project, or the project
 // it already is.
 func (T *Anvil) handleOpenApp(c *jsonapi.Call, in struct {
-	Slug string `json:"slug"`
+	Slug         string `json:"slug"`
+	AllowNetwork bool   `json:"allow_network"`
 }) (any, error) {
 	user, udb := c.User, c.UDB
 	slug := strings.TrimSpace(in.Slug)
@@ -112,6 +113,7 @@ func (T *Anvil) handleOpenApp(c *jsonapi.Call, in struct {
 	}
 	for _, p := range T.listProjects(udb, user, callerIsAdmin(c.R)) {
 		if p.Source == sourceApp && p.AppSlug == slug && strings.EqualFold(p.Owner, user) {
+			applyAllowNetwork(user, in.AllowNetwork)
 			return map[string]any{"ok": true, "id": p.ID}, nil
 		}
 	}
@@ -129,6 +131,7 @@ func (T *Anvil) handleOpenApp(c *jsonapi.Call, in struct {
 		return nil, jsonapi.Status(500, "the app could not be opened: "+err.Error())
 	}
 	T.saveProject(udb, p)
+	applyAllowNetwork(user, in.AllowNetwork)
 	return map[string]any{"ok": true, "id": p.ID}, nil
 }
 

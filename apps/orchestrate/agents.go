@@ -828,10 +828,6 @@ func agentDefinitionChanged(prior, next AgentRecord) bool {
 		a.AllowedUsers, a.Maintainers = nil, nil
 		a.ShareHoldCortex, a.ShareHoldReference, a.ShareMemoryExplicit, a.ShareNoUploads = false, false, false, false
 		a.ShareCortex, a.ShareReference, a.ShareNotes, a.ShareUploads = "", "", "", ""
-		// Whether its workspace may open connections: the owner's to decide
-		// for their own copy, as an app's agent has no Security page (Anvil
-		// sets it on its project settings, SetAppAgentWorkspaceNetwork).
-		a.WorkspaceNetwork, a.WorkspaceNoNetwork = "", false
 		// The permissions a person grants it as they use it.
 		a.AutoApproveTools, a.NoUnattendedTools, a.AuthorizedIdentities = nil, nil, nil
 		a.GuardrailExceptions, a.GuardrailDeclines = nil, nil

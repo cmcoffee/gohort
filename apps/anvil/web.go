@@ -289,7 +289,25 @@ func (T *Anvil) handleProject(c *jsonapi.Call) (any, error) {
 // clone of their own, only an admin may register a root. That is the whole
 // tenancy decision in one branch — a root project points at somebody else's
 // files, and the ability to name a path is the ability to read it.
-func (T *Anvil) handleProjectSave(c *jsonapi.Call, in Project) (any, error) {
+// projectSaveIn is a project form's post: the project, and on the create
+// form whether to let Anvil download (allowNetworkField), which is not the
+// project's to store.
+type projectSaveIn struct {
+	Project
+	AllowNetwork bool `json:"allow_network"`
+}
+
+// handleProjectSave saves a project, and when the create form asked,
+// allows Anvil's network once the project is made.
+func (T *Anvil) handleProjectSave(c *jsonapi.Call, in projectSaveIn) (any, error) {
+	out, err := T.saveProjectForm(c, in.Project)
+	if err == nil {
+		applyAllowNetwork(c.User, in.AllowNetwork)
+	}
+	return out, err
+}
+
+func (T *Anvil) saveProjectForm(c *jsonapi.Call, in Project) (any, error) {
 	udb, user, isAdmin := c.UDB, c.User, callerIsAdmin(c.R)
 	in.Name = strings.TrimSpace(in.Name)
 	if in.Name == "" {
