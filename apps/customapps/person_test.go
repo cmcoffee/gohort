@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -48,5 +49,72 @@ func TestAnAppIsToldWhoIsUsingIt(t *testing.T) {
 		if looksLikeEmail(s) {
 			t.Errorf("%q read as an email address", s)
 		}
+	}
+}
+
+// A test load (an assistant's one-off load of a working copy, or a page
+// check) is told of a stand-in person, so the page shows a name and an email
+// without the owner's own reaching the assistant, and a route it may not
+// really use answers with a stand-in rather than a refusal that reads as the
+// app being broken. The owner's own preview still shows them.
+func TestATestLoadIsToldOfAStandInPerson(t *testing.T) {
+	adb := &DBase{Store: kvlite.MemStore()}
+	adb.Set(AuthTable, "user:sam@example.com", AuthUser{Username: "sam@example.com", DisplayName: "Sam Rivera"})
+	prevAuth := AuthDB
+	AuthDB = func() Database { return adb }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	prevAssets := AppAssetsDir()
+	SetAppAssetsDir(t.TempDir())
+	t.Cleanup(func() { SetAppAssetsDir(prevAssets) })
+	T := sharingTestApp(t)
+	prevHost := hostApp
+	hostApp = T
+	t.Cleanup(func() { hostApp = prevHost })
+	spec := AppSpec{Slug: "kite", Name: "Kite", Owner: "sam@example.com", RecordKey: "id"}
+	SaveAppSpec(spec)
+
+	as := func(cookie PageCheckCookie, method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: cookie.Name, Value: cookie.Value})
+		return appAs(t, T, spec, "sam@example.com", r)
+	}
+	load, end, err := CheckPreview("sam@example.com", spec, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer end()
+	var me appPerson
+	json.Unmarshal(as(load, http.MethodGet, "/apps/kite/me", "").Body.Bytes(), &me)
+	if me.Name != standInName || me.Email != standInEmail || me.Role != "owner" || me.ID != personFor(spec, "sam@example.com").ID {
+		t.Errorf("a test load's person: %+v", me)
+	}
+	if w := as(load, http.MethodPost, "/apps/kite/ask", `{"prompt":"hi"}`); w.Code != 200 || !strings.Contains(w.Body.String(), "stand-in") {
+		t.Errorf("ask on a test load: %d %s", w.Code, w.Body.String())
+	}
+	if w := as(load, http.MethodPost, "/apps/kite/ask", `{"prompt":"hi","json":true}`); !strings.Contains(w.Body.String(), `"text":"{}"`) {
+		t.Errorf("a JSON ask on a test load: %s", w.Body.String())
+	}
+	if w := as(load, http.MethodGet, "/apps/kite/work", ""); w.Code != 200 || !strings.Contains(w.Body.String(), `"items":[]`) {
+		t.Errorf("work on a test load: %d %s", w.Code, w.Body.String())
+	}
+
+	tok, err := startAppPreview("sam@example.com", spec, false, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { endPreviewToken(tok) })
+	own := PageCheckCookie{Name: previewCookie, Value: tok}
+	json.Unmarshal(as(own, http.MethodGet, "/apps/kite/me", "").Body.Bytes(), &me)
+	if me.Name != "Sam Rivera" || me.Email != "sam@example.com" {
+		t.Errorf("the owner's own preview: %+v", me)
+	}
+	if w := as(own, http.MethodPost, "/apps/kite/ask", `{"prompt":"hi"}`); strings.Contains(w.Body.String(), "stand-in") {
+		t.Errorf("the owner's own preview was given a stand-in answer: %s", w.Body.String())
+	}
+
+	args := map[string]any{}
+	withPerson(args, spec, "sam@example.com", withTestLoad(httptest.NewRequest(http.MethodGet, "/", nil)))
+	if args["caller_name"] != standInName || args["caller_email"] != standInEmail {
+		t.Errorf("a script run on a test load: %+v", args)
 	}
 }

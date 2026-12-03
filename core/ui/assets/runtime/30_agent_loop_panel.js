@@ -6089,6 +6089,11 @@
       if (target === convoLog) addBlockDismiss(id, built.wrap);
       target.appendChild(built.wrap);
       if (target === convoLog) {
+        // The turn goes on past a card (a file edited, a page loaded), so
+        // the waiting dots move below it, where what comes next appears, as
+        // they do below a notice. Left where they were, they sat above every
+        // card until the next message moved them.
+        if (thinkingEl && thinkingEl.parentNode === convoLog) convoLog.appendChild(thinkingEl);
         keepPendingInterjectionsLast();
         scrollConvo(false);
       } else {

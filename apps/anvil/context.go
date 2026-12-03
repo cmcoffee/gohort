@@ -28,6 +28,7 @@ import (
 
 	"github.com/cmcoffee/gohort/apps/customapps"
 	"github.com/cmcoffee/gohort/core/appcheck"
+	"github.com/cmcoffee/gohort/core/apppage"
 )
 
 // instructionFiles are read into the prompt when present, in this order. The
@@ -62,6 +63,7 @@ func (T *Anvil) projectContext(p Project, base string) string {
 		fmt.Fprintf(&b, "The files of the owner's app %s. Your changes reach nobody until the owner installs them.\n", p.AppSlug)
 		// The page's whole backend is window.app. Unsaid, the agent searched
 		// the web for it and guessed a call that does not exist.
+		b.WriteString(apppage.Database + "\n\n")
 		b.WriteString("Its page reaches its backend only through window.app, which offers exactly these calls (nothing else exists, so never search for more):\n\n" + customapps.PageAPI + "\n\n" + customapps.PageWork + "\n\n" +
 			"Every open of the app is a fresh run, a reload included: localStorage lasts one visit. To let a person carry on where they left off, keep it as a record of theirs (a kind such as \"prefs\", saved with app.records.save) and on load read it with app.records.list({where: {kind: \"prefs\"}}) (kept for each person, on every device), and offer it rather than restoring it unasked: anything kept between sessions goes in the app's records.\n")
 		// Unsaid, asked about the framework's own controls, an assistant took
@@ -87,6 +89,7 @@ func (T *Anvil) projectContext(p Project, base string) string {
 	// assistant has no way to know the folder is a gohort app, what its page
 	// may call, or how it gets installed.
 	if p.Kind == KindClone && p.Source != sourceApp && holdsAppFolder(base) {
+		b.WriteString(apppage.Database + "\n\n")
 		b.WriteString("It holds a gohort app's folder (app.json at its top). It becomes one of the owner's apps only when they press Install as a new app (on this project's bar, or in its Project menu), through the checks every install runs; there is no install command to find. Its page reaches its backend only through window.app, which offers exactly these calls:\n\n" + customapps.PageAPI + "\n\n" + customapps.PageWork + "\n\napp_guide says how the rest of the folder is built (app.json, its scripts, checks.json): read it before writing them. app_checks says whether it would install and runs its checks; whether it would install is also checked as your turn ends, and a refusal comes back to you to fix. try_page loads the page as your change has it and says what happened.\n")
 	}
 	// An empty project asked for "an app". Unsaid, the assistant read "build

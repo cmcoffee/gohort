@@ -409,14 +409,14 @@ func (T *CustomApps) settingsFor(spec AppSpec, uid string) map[string]string {
 // caller is the person's alias in this app (appscript.CallerAlias); who they
 // are (caller_username, caller_name, caller_email) is told beside it, as an
 // agent knows who it is talking to (person.go).
-func (T *CustomApps) applySettings(args map[string]any, spec AppSpec, uid string) {
+func (T *CustomApps) applySettings(args map[string]any, spec AppSpec, uid string, r ...*http.Request) {
 	for k, v := range T.settingsFor(spec, uid) {
 		args[k] = v
 	}
 	// Who they are and what they are to the app (AppSpec.Role), set here for
 	// the same reason: a script that lets a manager do more must not take
 	// that from a param. person.go says what an app is told.
-	withPerson(args, spec, uid)
+	withPerson(args, spec, uid, r...)
 }
 
 // appAgentExists reports whether the agent an app names still resolves for

@@ -160,3 +160,31 @@ func TestTheTurnsFinishCheckCombinesBuildAndApp(t *testing.T) {
 		t.Errorf("got %q %q", notice, strike)
 	}
 }
+
+// A new card closes the bubble before it, so what the turn says or does next
+// opens a bubble below the card: the reply's words went back into the bubble
+// above, ahead of the edits they came after. The same card again (a page
+// check going from running to passed) updates in place and leaves the
+// bubble as it is.
+func TestANewCardClosesTheBubbleBeforeIt(t *testing.T) {
+	turn := &chatTurn{sse: &sseWriter{live: &syncBuf{}}}
+	pub := &AppBlockPublisher{}
+	bindPublisher(pub, turn)
+
+	turn.setCurrentMsgID("orch-1")
+	pub.Publish(agenthost.Block{Type: "anvil_edit", ID: "edit-1", Title: "App.js"})
+	if id := turn.getCurrentMsgID(); id != "" {
+		t.Errorf("a new card left the bubble before it open: %q", id)
+	}
+	turn.setCurrentMsgID("orch-2")
+	pub.Publish(agenthost.Block{Type: "anvil_edit", ID: "edit-1", Title: "App.js", Text: "Edited again"})
+	if id := turn.getCurrentMsgID(); id != "orch-2" {
+		t.Errorf("a card updated in place closed the bubble: %q", id)
+	}
+	// After a new card, the next step opens a bubble of its own below it.
+	turn.setCurrentMsgID("orch-3")
+	pub.Publish(agenthost.Block{Type: "anvil_page", ID: "page-1", Title: "Kiteline"})
+	if got := turn.ensureBubbleForTool(); got == "orch-3" || got == "" {
+		t.Errorf("the step after a new card went into the bubble above it: %q", got)
+	}
+}

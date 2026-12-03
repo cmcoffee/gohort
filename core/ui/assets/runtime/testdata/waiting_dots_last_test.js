@@ -77,4 +77,17 @@ addBubble('reply2', 'assistant');
 check('the next reply also lands above the dots, queued message still last',
   order() === 'user reply1 toolcard reply2 dots pending');
 
+// A card an app sends mid-turn (a file edited, a page loaded) lands above
+// the dots too, the person's queued message still last.
+var blockEls = {}, activityLog = node('activity'), activeSessionId = '';
+function addBlockDismiss() {}
+function refreshPins() {}
+function addActivity() {}
+function addPickedUpNote() {}
+var window = {UIBlockRenderers: {card: function(d) { return {wrap: node(d.id)}; }}};
+eval(lift(panel, 'function addBlock(d, live)', 'addBlock'));
+addBlock({type: 'card', id: 'edit1'}, true);
+check('a card lands above the dots, a queued message still last',
+  order() === 'user reply1 toolcard reply2 edit1 dots pending');
+
 if (fail) process.exit(1);

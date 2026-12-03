@@ -147,6 +147,9 @@ type chatTurn struct {
 	// and heldSynth is the one held (runner_worker.go).
 	holdSynth bool
 	heldSynth *heldReply
+	// blocksShown are the ids of the app cards this turn has put on the
+	// page, so a card updated in place is told from a new one (toolMu).
+	blocksShown map[string]bool
 	// folderAssets is that working copy's assets folder, whose files each
 	// page check's preview serves (customapps preview_files.go).
 	folderAssets string

@@ -23,7 +23,8 @@ app.follow(job, opts)         a job from work(), resolving as action or ask
                               would when it ends; opts.onProgress as for
                               action. The same action called again with the
                               same body while it runs joins that run
-app.records.list(query)       this person's records, oldest first, or the
+app.records.list(query)       this person's rows in the app's own database
+                              (its records), oldest first, or the
                               part query asks for: {where: {field: value or
                               {op: value}}, order: "field" or "-field",
                               limit, after}, op one of = != < <= > >= in
@@ -39,7 +40,9 @@ app.me()                      who is using the app: {id, username, name,
                               script's caller), role owner, manager or user,
                               email "" when the username is not one. The app
                               decides what it keeps about them, in their
-                              records or a shared collection
+                              records or a shared collection. On a test load
+                              (try_page, a page check) it is a stand-in,
+                              Test Person, test.person@example.com
 app.ask(prompt, {json})       a question to the app's agent, its text. A
                               long answer keeps coming when the page is
                               closed: work() finds it
@@ -80,7 +83,7 @@ const Work = "WORK THAT OUTLIVES THE PAGE: an action or an ask keeps running on 
 // Anvil; a test holds every call it names to the helpers that exist.
 const Contract = `WHAT A GOHORT APP GETS. An app is part of gohort, as an agent is, and has what gohort gives one.
 
-WHO IS USING IT: the page's app.me() and a script's me() give {id, username, name, email, role}, and every script also gets them as caller, caller_username, caller_name, caller_email and caller_role, set by gohort so nothing a page sends can change them. id is the person's own in this app and never changes, so key their data on it; name is their display name (their username when they set none); email is "" when their username is not an email address; role is owner, manager or user. A scheduled run is its owner's. The app decides what it keeps about the person, and where.
+WHO IS USING IT: the page's app.me() and a script's me() give {id, username, name, email, role}, and every script also gets them as caller, caller_username, caller_name, caller_email and caller_role, set by gohort so nothing a page sends can change them. id is the person's own in this app and never changes, so key their data on it; name is their display name (their username when they set none); email is "" when their username is not an email address; role is owner, manager or user. A scheduled run is its owner's. On a test load (try_page, a page check) the name and email are a stand-in, Test Person and test.person@example.com, with the owner's id and role, and app.ask answers with a stand-in: seeing them means the page reads who is using it correctly. The app decides what it keeps about the person, and where.
 
 ITS DATABASE: every app has its own database, with nothing to set up. Each kind of data lives in one of two scopes, the app's choice:
   - a person's own records: app.records in the page, records() and query() in a script, and an action returns the records it changes;
@@ -100,3 +103,9 @@ RUNNING ON ITS OWN: an action with a schedule runs unattended; notify(title, bod
 SETTINGS AND ROLES: settings, the owner's or each user's, on the app's Settings page; managers_only on a data source or action; caller_role in a script.
 
 OFFERING ITSELF: an action or data source marked expose becomes a tool the owner's agents can use, and the app an MCP server of its own at /mcp/app/<slug>/.`
+
+// Database is the app's database and who is using it, in a few lines, for an
+// assistant that always has them in front of it (Anvil's project context):
+// the whole account is in Contract, read only when an assistant asks for it,
+// and one that never did ported a SQLite app as if it had no database.
+const Database = `THE APP'S DATABASE: every app has its own database, with nothing to set up. app.records is it in the page: each person's own rows (list with where, order and limit; count; save; remove). Shared collections are rows every user of the app reads (app.shared in the page) and actions write. A script reads with records() and query() and writes by returning the records it changes. A SQLite table becomes a kind of record (a kind field naming it), its primary key the record key, and an import action can read an existing .db with sqlite3 and return its rows; app_guide has the whole recipe. Anything kept between visits is a record too. WHO IS USING IT: app.me() in the page and me() in a script give their id, username, name, email and role.`

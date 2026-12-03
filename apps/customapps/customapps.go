@@ -258,7 +258,13 @@ func (T *CustomApps) route(w http.ResponseWriter, r *http.Request) {
 			jsonapi.Fail(w, r, errCheckOver)
 			return
 		}
+		if pv.oneLoad {
+			r = withTestLoad(r)
+		}
 		if !checkRouteAllowed(rest, r.Method) {
+			if pv.oneLoad && standInRoute(w, r, rest) {
+				return
+			}
 			jsonapi.Fail(w, r, errNotInPreview)
 			return
 		}
@@ -268,7 +274,11 @@ func (T *CustomApps) route(w http.ResponseWriter, r *http.Request) {
 		jsonapi.Fail(w, r, err)
 		return
 	} else if isCheck {
+		r = withTestLoad(r)
 		if !checkRouteAllowed(rest, r.Method) {
+			if standInRoute(w, r, rest) {
+				return
+			}
 			jsonapi.Fail(w, r, errNotInCheck)
 			return
 		}
@@ -1534,7 +1544,7 @@ func (T *CustomApps) handleData(w http.ResponseWriter, r *http.Request, owner, u
 	if len(spec.SharedCollections) > 0 {
 		args["shared"] = sharedInput(T.scriptBase(r, spec, owner), spec)
 	}
-	T.applySettings(args, spec, uid) // last: a param never overrides a setting
+	T.applySettings(args, spec, uid, r) // last: a param never overrides a setting
 
 	// The script executes in the OWNER's context (sandbox identity + hook DB), so
 	// a shared app's data source reaches the owner's credentials/integrations.
@@ -1873,7 +1883,7 @@ func (T *CustomApps) handleAction(w http.ResponseWriter, r *http.Request, owner,
 	}
 	inputs, _ := json.Marshal(sent)
 
-	T.applySettings(args, spec, uid) // last: neither a param nor the body overrides a setting
+	T.applySettings(args, spec, uid, r) // last: neither a param nor the body overrides a setting
 	// A job, not a call: it runs on its own context so a slow one outlasts this
 	// request, and answers here if it finishes soon enough (action_jobs.go).
 	ownerDB, action := T.scriptBase(r, spec, owner), *act

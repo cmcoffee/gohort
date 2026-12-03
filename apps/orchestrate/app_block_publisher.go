@@ -49,10 +49,24 @@ func (t *chatTurn) publishAppBlock(blk UIBlock) {
 		}
 		t.sse.Send(payload)
 	}
+	t.toolMu.Lock()
+	first := blk.ID == "" || !t.blocksShown[blk.ID]
+	if blk.ID != "" {
+		if t.blocksShown == nil {
+			t.blocksShown = map[string]bool{}
+		}
+		t.blocksShown[blk.ID] = true
+	}
 	if t.session != nil {
-		t.toolMu.Lock()
 		t.session.upsert_ui_block(blk, nil)
-		t.toolMu.Unlock()
+	}
+	t.toolMu.Unlock()
+	// A new card closes the bubble before it: what the turn does or says
+	// next opens a bubble below the card. Left open, the reply's words went
+	// back into the bubble above, ahead of the edits they came after. A card
+	// updated in place (the same id again) leaves it as it is.
+	if first && t.sse != nil {
+		t.setCurrentMsgID("")
 	}
 }
 

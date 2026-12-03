@@ -51,7 +51,7 @@ func TestAPreviewServesItsWorkingCopysOwnFiles(t *testing.T) {
 	var pv appPreview
 	previewsMu.Lock()
 	for _, p := range previews {
-		if p.Spec.Slug == "kite" {
+		if p.Spec.Slug == "kite" && p.oneLoad && p.Assets == assets {
 			pv = *p
 		}
 	}
