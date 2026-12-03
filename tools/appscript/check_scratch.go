@@ -94,3 +94,34 @@ func SeedShared(db Database, slug string, shared map[string][]map[string]any) {
 		}
 	}
 }
+
+// SeedDatabase puts a check's database rows into its scratch store db, each
+// table where the app's database keeps it: {"user": {table: rows}, "global":
+// {table: rows}}. A row's id is its key; a row without one is given
+// "<table>-<n>", as SeedShared gives a shared record one.
+func SeedDatabase(db Database, slug string, seed map[string]map[string][]map[string]any) {
+	for tier, tables := range seed {
+		for table, rows := range tables {
+			if !ValidTableName(table) {
+				continue
+			}
+			tbl := UserTable(slug, table)
+			if tier == TierGlobal {
+				tbl = SharedTable(slug, table)
+			} else if tier != TierUser {
+				continue
+			}
+			for i, row := range rows {
+				if row == nil {
+					continue
+				}
+				key := RowKey(row["id"])
+				if key == "" {
+					key = fmt.Sprintf("%s-%d", table, i+1)
+					row["id"] = key
+				}
+				db.Set(tbl, key, row)
+			}
+		}
+	}
+}

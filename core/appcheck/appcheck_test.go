@@ -156,3 +156,61 @@ func TestAnAgentCheckTestsTheReply(t *testing.T) {
 		}
 	}
 }
+
+// A table expectation names its tier and table, a database seed only the two
+// tiers, and an expectation that tests nothing is pointed at table, which is
+// what an assistant reaching for an action's writes was missing.
+func TestATableExpectationNamesItsTier(t *testing.T) {
+	scripts := map[string]bool{"join": true}
+	one := 1
+	for _, c := range []struct {
+		check Check
+		want  string
+	}{
+		{Check{Name: "a", Script: "join", Expect: []Expect{{Table: "members", Count: &one}}}, `table "members" is not a table`},
+		{Check{Name: "a", Script: "join", Expect: []Expect{{Table: "shared.members", Count: &one}}}, `is not a table`},
+		{Check{Name: "a", Script: "join", Expect: []Expect{{Table: "global.members"}}}, `"table": "global.books"`},
+		{Check{Name: "a", Script: "join", Database: map[string]map[string][]map[string]any{"globals": {}}, Expect: []Expect{{Count: &one}}}, `its tiers are user and global`},
+	} {
+		if err := Validate([]Check{c.check}, scripts); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%+v: %v, want %q", c.check, err, c.want)
+		}
+	}
+	ok := Check{Name: "a", Script: "join", Database: map[string]map[string][]map[string]any{"user": {"prefs": nil}},
+		Expect: []Expect{{Table: "user.prefs", Count: &one}}}
+	if err := Validate([]Check{ok}, scripts); err != nil {
+		t.Errorf("a table expectation was refused: %v", err)
+	}
+	rows := func(tier, table string) ([]map[string]any, error) {
+		return []map[string]any{{"id": "1", "title": "Dune"}}, nil
+	}
+	if why := ok.JudgeWith("not json", rows); why != "" {
+		t.Errorf("a check of tables alone needed printed JSON: %s", why)
+	}
+	if why := ok.Judge(`{}`); !strings.Contains(why, "cannot be read") {
+		t.Errorf("a table expectation without tables to read: %q", why)
+	}
+}
+
+// A key no check, expectation or step takes is refused by name, and a script
+// that is not one of the app's is refused listing theirs: an assistant wrote
+// "globals" for a table's rows, and another put code in script beside a
+// "page" key, and each refusal said only what was missing.
+func TestAnInventedKeyIsRefusedByName(t *testing.T) {
+	for raw, want := range map[string]string{
+		`[{"name":"imports","script":"import_db","expect":[{"globals":[{"table":"members"}]}]}]`: `expectation 1 has "globals"`,
+		`[{"name":"add_book","page":"page","script":"r = app.action('add_book')"}]`:              `has "page", which a check does not take`,
+		`[{"name":"sees","steps":[{"look":"Dune"}]}]`:                                            `step 1 has "look"`,
+	} {
+		if err := UnknownKeys([]byte(raw)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: %v, want %q", raw, err, want)
+		}
+	}
+	if err := UnknownKeys([]byte(`[{"id":"a","name":"a","script":"club","database":{"global":{}},"expect":[{"table":"global.books","count":1}]}]`)); err != nil {
+		t.Errorf("a check of known keys was refused: %v", err)
+	}
+	err := Validate([]Check{{Name: "a", Script: "r = app.action('add_book')", Expect: []Expect{{Contains: "x"}}}}, map[string]bool{"club": true, "add_book": true})
+	if err == nil || !strings.Contains(err.Error(), "(add_book, club)") || !strings.Contains(err.Error(), "not code") {
+		t.Errorf("a script that is not one of the app's: %v", err)
+	}
+}

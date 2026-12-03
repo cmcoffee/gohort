@@ -202,3 +202,29 @@ release changes:
   carries each value whole: the check read only a value's first line and
   first 200 characters, so a command on a later line ran on a grant (or as a
   look around) for the first.
+
+## Checks reach the database, and the port again (0.9.858)
+
+Two more ports of the same app on a throwaway instance. The second called
+start_app and ran app_checks, but every install was refused on checks.json:
+a check could not seed a table or see what an action wrote, so the
+assistant invented keys (`globals`, a `page` key, code in `script`) and was
+told only what was missing. It also took the person from a setting the page
+sent, so anyone could rate as anyone. Changed:
+
+- A check seeds tables, `"database": {"user": {...}, "global": {...}}`, and
+  an expectation tests a table as the run left it, `{"table":
+  "global.members", "count": 3}`. In both, the check's caller name
+  (`inputs.caller`, "sam") stands for their id as the script sees it.
+- A key no check, expectation or step takes is refused by name; a script
+  that is not one of the app's is refused listing theirs.
+- The porting recipe: never ask people who they are; a script takes the
+  person from me() alone; an old user is linked by username or email match,
+  or by the owner.
+- An asset an install would drop (a `.db`) is refused by name at app_checks
+  and the end of the turn, rather than dropped at install with no word.
+
+The third port then installed with 7 passing checks, an import that matched
+the SQLite data, a second person linked to their old member by username, an
+owner-only link to a chosen member, and the person taken from me()
+throughout.

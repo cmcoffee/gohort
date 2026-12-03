@@ -119,6 +119,16 @@ func validateAppChecks(spec AppSpec) error {
 				return fmt.Errorf("NOT SAVED: check %q gives shared collection %q, which the app does not declare (shared_collections: %s)", c.Name, name, strings.Join(spec.SharedCollections, ", "))
 			}
 		}
+		for name := range c.Database["global"] {
+			if !declared[name] {
+				return fmt.Errorf("NOT SAVED: check %q gives global table %q, which the app does not declare (app.json global: [{\"table\": %q}])", c.Name, name, name)
+			}
+		}
+		for _, e := range c.Expect {
+			if tier, name, ok := appcheck.TableOf(e.Table); ok && tier == "global" && !declared[name] {
+				return fmt.Errorf("NOT SAVED: check %q tests global table %q, which the app does not declare (app.json global: [{\"table\": %q}])", c.Name, name, name)
+			}
+		}
 	}
 	return nil
 }
@@ -129,11 +139,14 @@ func appChecksArg(raw any) ([]appcheck.Check, error) {
 	if err != nil {
 		return nil, err
 	}
+	if err := appcheck.UnknownKeys(b); err != nil {
+		return nil, err
+	}
 	var out []appcheck.Check
 	if err := json.Unmarshal(b, &out); err != nil {
 		var one appcheck.Check
 		if json.Unmarshal(b, &one) != nil {
-			return nil, fmt.Errorf("checks must be a list of {name, script, records?, shared?, inputs?, expect} or {name, records?, shared?, steps}: %v", err)
+			return nil, fmt.Errorf("checks must be a list of {name, script, records?, database?, inputs?, expect} or {name, records?, database?, steps}: %v", err)
 		}
 		out = []appcheck.Check{one}
 	}
@@ -201,6 +214,9 @@ func (t *chatTurn) runPageCheck(spec AppSpec, c appcheck.Check) appCheckResult {
 	}
 	token, end := appscript.BeginCheckScratch(spec.Owner, spec.Slug, spec.RecordKey, c.Records, c.Shared)
 	defer end()
+	if sc, ok := appscript.CheckScratchFor(token); ok {
+		appscript.SeedDatabase(sc.DB, spec.Slug, c.Database)
+	}
 	// The version checked is spec itself: a draft's, or the one before an
 	// edit, served through its preview (app_draft.go), or a working copy
 	// through a preview of its own for this load.
@@ -356,7 +372,15 @@ func (t *chatTurn) runScriptCheck(spec AppSpec, c appcheck.Check) appCheckResult
 	if who == "" {
 		who = t.user
 	}
-	fixed := map[string]string{"caller": appscript.CallerAlias(spec, who)}
+	alias := appscript.CallerAlias(spec, who)
+	fixed := map[string]string{"caller": alias}
+	// In the check's tables the caller's short name stands for their id, as
+	// a shared record's by does: a row keyed "sam" is keyed by sam's id as
+	// the script sees it, and reads back as "sam". Seeded with the name, a
+	// links table keyed by me()'s id matched nobody, and the checks failed
+	// for a reason their author could not see.
+	seed, _ := swapCheckName(c.Database, who, alias).(map[string]map[string][]map[string]any)
+	appscript.SeedDatabase(scratch, spec.Slug, seed)
 	if len(spec.SharedCollections) > 0 {
 		fixed["shared"] = appscript.SharedInput(scratch, spec)
 	}
@@ -375,12 +399,70 @@ func (t *chatTurn) runScriptCheck(spec AppSpec, c appcheck.Check) appCheckResult
 		res.Why = "it could not run: " + appOneLine(err.Error(), 400)
 		return res
 	}
-	if why := c.Judge(out); why != "" {
+	// A table expectation reads the scratch as the run left it, through the
+	// app's database as a script reads it.
+	tables := appscript.AppDB{Spec: spec, User: scratch, Global: scratch, UID: who,
+		Alias: appscript.CallerAlias(spec, who), Role: "owner"}
+	rows := func(tier, table string) ([]map[string]any, error) {
+		got, err := tables.Rows(tier, table)
+		if err != nil {
+			return nil, err
+		}
+		back, _ := swapCheckName(got, alias, who).([]map[string]any)
+		return back, nil
+	}
+	if why := c.JudgeWith(out, rows); why != "" {
 		res.Why = why
 		return res
 	}
 	res.Pass = true
 	return res
+}
+
+// swapCheckName is v with every string that is exactly from, as a value or a
+// key, written as to, in a copy of the same shape.
+func swapCheckName(v any, from, to string) any {
+	sw := func(s string) string {
+		if s == from {
+			return to
+		}
+		return s
+	}
+	switch t := v.(type) {
+	case string:
+		return sw(t)
+	case map[string]any:
+		out := make(map[string]any, len(t))
+		for k, x := range t {
+			out[sw(k)] = swapCheckName(x, from, to)
+		}
+		return out
+	case []any:
+		out := make([]any, len(t))
+		for i, x := range t {
+			out[i] = swapCheckName(x, from, to)
+		}
+		return out
+	case []map[string]any:
+		out := make([]map[string]any, len(t))
+		for i, x := range t {
+			out[i], _ = swapCheckName(x, from, to).(map[string]any)
+		}
+		return out
+	case map[string][]map[string]any:
+		out := make(map[string][]map[string]any, len(t))
+		for k, x := range t {
+			out[sw(k)], _ = swapCheckName(x, from, to).([]map[string]any)
+		}
+		return out
+	case map[string]map[string][]map[string]any:
+		out := make(map[string]map[string][]map[string]any, len(t))
+		for k, x := range t {
+			out[k], _ = swapCheckName(x, from, to).(map[string][]map[string]any)
+		}
+		return out
+	}
+	return v
 }
 
 // appChecksReport words results for the author: one line each, then a count.

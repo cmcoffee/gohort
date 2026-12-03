@@ -150,7 +150,7 @@ func (t *chatTurn) appDefToolDef() AgentToolDef {
 				},
 				"checks": {
 					Type:        "array",
-					Description: "(create/update) What the app is supposed to do, as tests that live with it: script checks {name, script, records?, shared?, inputs?, expect} and page checks {name, records?, shared?, steps}. They run on action=test and on EVERY save, and a save that breaks a check that passed is REFUSED, the previous version kept serving. A feature is not done until it has a check, and a bug fix adds the check that would have caught it. At most 20. On update, send only the checks you add or change: each replaces the one of its name, and the rest stay (confirm_rewrite:true with the full list deletes one). app_def(action=\"help\", topic=\"checks\") is the whole format.",
+					Description: "(create/update) What the app is supposed to do, as tests that live with it: script checks {name, script, records?, database?, inputs?, expect} and page checks {name, records?, database?, steps}. They run on action=test and on EVERY save, and a save that breaks a check that passed is REFUSED, the previous version kept serving. A feature is not done until it has a check, and a bug fix adds the check that would have caught it. At most 20. On update, send only the checks you add or change: each replaces the one of its name, and the rest stay (confirm_rewrite:true with the full list deletes one). app_def(action=\"help\", topic=\"checks\") is the whole format.",
 					Items:       &ToolParam{Type: "object"},
 				},
 				"sections": {

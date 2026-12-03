@@ -18,11 +18,13 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"sync"
 	"sync/atomic"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/appassets"
 	"github.com/cmcoffee/gohort/core/appdraft"
 )
 
@@ -143,6 +145,34 @@ func (T *OrchestrateApp) AppFolderInstallable(ctx context.Context, user, dir str
 	}
 	if err := validateAppChecks(spec); err != nil {
 		return fmt.Errorf("%s", strings.TrimPrefix(err.Error(), "NOT SAVED: "))
+	}
+	return folderAssetsInstallable(dir)
+}
+
+// folderAssetsInstallable says which file in the folder's assets/ an install
+// would not save, nil when it would save them all. An install that could not
+// save one went on without it, and Anvil's install never said so: a ported
+// app shipped its SQLite file in assets/ and its page's fetch of it was a 404.
+func folderAssetsInstallable(dir string) error {
+	found, _ := filepath.Glob(filepath.Join(dir, "assets", "*"))
+	var files []string
+	for _, f := range found {
+		if fi, err := os.Stat(f); err == nil && !fi.IsDir() {
+			files = append(files, f)
+		}
+	}
+	sort.Strings(files)
+	if len(files) > appassets.MaxAppAssets {
+		return fmt.Errorf("assets/ holds %d files: an app keeps at most %d", len(files), appassets.MaxAppAssets)
+	}
+	for _, f := range files {
+		data, err := os.ReadFile(f)
+		if err != nil {
+			continue
+		}
+		if err := appassets.CheckAppAsset(filepath.Base(f), data); err != nil {
+			return fmt.Errorf("assets/%s would not be installed: %v. Data the app reads goes in its database (an import action) or in assets/ as .json", filepath.Base(f), err)
+		}
 	}
 	return nil
 }

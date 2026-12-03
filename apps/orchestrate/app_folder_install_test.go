@@ -380,3 +380,22 @@ func TestBuilderIsMeasuredOnAnAppFolderAndLeavesNothingBehind(t *testing.T) {
 		t.Error("an app that existed before the run was deleted")
 	}
 }
+
+// An asset an install would not save is refused by name before anything is
+// saved: an install went on without it, and Anvil's install never said so, so
+// a ported app's page fetched its shipped SQLite file and got a 404. A
+// sub-folder of assets/ is passed over, as an install passes over it.
+func TestAnAssetAnInstallWouldDropIsRefusedByName(t *testing.T) {
+	turn, _ := folderTestTurn(t)
+	T, dir := installTestApp(t, turn)
+	os.MkdirAll(filepath.Join(dir, "assets", "chunks"), 0o755)
+	os.WriteFile(filepath.Join(dir, "assets", "seed.json"), []byte(`{"books": []}`), 0o644)
+	if err := T.AppFolderInstallable(context.Background(), "u", dir); err != nil {
+		t.Fatalf("a folder of allowed assets: %v", err)
+	}
+	os.WriteFile(filepath.Join(dir, "assets", "club.db"), []byte("SQLite format 3\x00"), 0o644)
+	err := T.AppFolderInstallable(context.Background(), "u", dir)
+	if err == nil || !strings.Contains(err.Error(), "assets/club.db would not be installed") || !strings.Contains(err.Error(), ".json") {
+		t.Errorf("an asset the install would drop: %v", err)
+	}
+}

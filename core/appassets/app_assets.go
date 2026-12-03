@@ -225,19 +225,28 @@ func appAssetDir(owner, slug string, create bool) (string, error) {
 	return dir, nil
 }
 
+// CheckAppAsset says why name and data would not be saved as an asset, nil
+// when they would: a name of an allowed type, not empty, within the size
+// limit, and bytes of the type the name says. An install of an app folder
+// asks it before anything is saved, so a file the install would drop (a
+// SQLite .db the page meant to fetch) is refused by name instead.
+func CheckAppAsset(name string, data []byte) error {
+	if !ValidAppAssetName(name) {
+		return fmt.Errorf("invalid asset name %q, use a flat filename with one of these extensions: %s", name, allowedAppAssetExts())
+	}
+	if len(data) == 0 {
+		return fmt.Errorf("asset %q is empty", name)
+	}
+	if len(data) > MaxAppAssetBytes {
+		return fmt.Errorf("asset %q is %d bytes, over the %d-byte limit", name, len(data), MaxAppAssetBytes)
+	}
+	return assetMatchesType(name, data)
+}
+
 // SaveAppAsset writes one asset for an app, replacing any file of the same
 // name. Returns the relative URL path the app should reference.
 func SaveAppAsset(owner, slug, name string, data []byte) (string, error) {
-	if !ValidAppAssetName(name) {
-		return "", fmt.Errorf("invalid asset name %q, use a flat filename with one of these extensions: %s", name, allowedAppAssetExts())
-	}
-	if len(data) == 0 {
-		return "", fmt.Errorf("asset %q is empty", name)
-	}
-	if len(data) > MaxAppAssetBytes {
-		return "", fmt.Errorf("asset %q is %d bytes, over the %d-byte limit", name, len(data), MaxAppAssetBytes)
-	}
-	if err := assetMatchesType(name, data); err != nil {
+	if err := CheckAppAsset(name, data); err != nil {
 		return "", err
 	}
 	dir, err := appAssetDir(owner, slug, true)

@@ -478,3 +478,73 @@ func TestReadsTravelInTheAppFolder(t *testing.T) {
 		t.Errorf("an action's reads did not come back: %+v", acts)
 	}
 }
+
+// A check gives the app's database its rows, by tier and table, and tests
+// what an action wrote to a table as the run left it: an app ported from
+// SQLite keeps its data in tables, and its checks had no way to seed them or
+// to see an import's writes, so its assistant invented a key the save
+// refused. A global table the app does not declare is refused.
+func TestACheckSeedsTheDatabaseAndTestsWhatAnActionWrote(t *testing.T) {
+	turn := checksTestApp(t)
+	join := "from gohort import database\nimport json\n" +
+		"n = len(database.global_.list('members'))\n" +
+		"database.global_.set('members', str(n + 1), {'id': n + 1, 'name': 'New'})\n" +
+		"database.user.set('prefs', 'joined', True)\n" +
+		"print(json.dumps({'message': 'joined'}))\n"
+	check := map[string]any{"name": "joining adds a member", "script": "join",
+		"database": map[string]any{"global": map[string]any{"members": []any{
+			map[string]any{"id": 1, "name": "Ana"}, map[string]any{"id": 2, "name": "Raj"}}}},
+		"expect": []any{
+			map[string]any{"path": "message", "equals": "joined"},
+			map[string]any{"table": "global.members", "count": 3},
+			map[string]any{"table": "global.members", "path": "2.id", "equals": 3},
+			map[string]any{"table": "user.prefs", "path": "0.value", "equals": true},
+		}}
+	out, err := turn.appDefCreateOrUpdate(map[string]any{"id": "hours",
+		"global":  []any{map[string]any{"table": "members"}},
+		"actions": []any{map[string]any{"name": "join", "script": join}},
+		"checks":  []any{totalCheck(7), check}}, true)
+	if strings.Contains(out, "could not run") {
+		t.Skipf("no script can run here: %s", out)
+	}
+	if err != nil || !strings.Contains(out, `PASS "joining adds a member"`) {
+		t.Fatalf("a check on a seeded database, testing what the action wrote, did not pass: %v\n%s", err, out)
+	}
+	// The caller's short name stands for their id in the check's tables: a
+	// row keyed "sam" is sam's as the script sees them, and a row the run
+	// keyed by sam's id reads back as "sam".
+	mine := "from gohort import database, me\nimport json\n" +
+		"row = database.global_.get('members', me()['id']) or {}\n" +
+		"database.global_.set('members', me()['id'], {'name': row.get('name', '') + '!'})\n" +
+		"print(json.dumps({'name': row.get('name')}))\n"
+	named := map[string]any{"name": "the caller's own row", "script": "mine",
+		"inputs": map[string]any{"caller": "sam"},
+		"database": map[string]any{"global": map[string]any{"members": []any{map[string]any{"id": "sam", "name": "Sam"}}}},
+		"expect": []any{
+			map[string]any{"path": "name", "equals": "Sam"},
+			map[string]any{"table": "global.members", "path": "0.id", "equals": "sam"},
+			map[string]any{"table": "global.members", "path": "0.name", "equals": "Sam!"},
+		}}
+	out, _ = turn.appDefCreateOrUpdate(map[string]any{"id": "hours",
+		"actions": []any{map[string]any{"name": "mine", "script": mine}},
+		"checks":  []any{totalCheck(7), check, named}}, true)
+	if !strings.Contains(out, `PASS "the caller's own row"`) {
+		t.Errorf("a row keyed by the caller's short name is not theirs: %s", out)
+	}
+	wrong := map[string]any{"name": "joining adds two", "script": "join",
+		"expect": []any{map[string]any{"table": "global.members", "count": 2}}}
+	out, _ = turn.appDefCreateOrUpdate(map[string]any{"id": "hours", "checks": []any{totalCheck(7), check, named, wrong}}, true)
+	if !strings.Contains(out, "in table global.members") {
+		t.Errorf("a failing table expectation does not say which table: %s", out)
+	}
+	stray := map[string]any{"name": "reads a table the app lacks", "script": "join",
+		"database": map[string]any{"global": map[string]any{"votes": []any{}}}, "expect": []any{map[string]any{"path": "message", "equals": "joined"}}}
+	if _, err := turn.appDefCreateOrUpdate(map[string]any{"id": "hours", "checks": []any{totalCheck(7), check, stray}}, true); err == nil || !strings.Contains(err.Error(), `"votes"`) {
+		t.Errorf("a check giving an undeclared global table was not refused naming it: %v", err)
+	}
+	invented := map[string]any{"name": "invents a key", "script": "join",
+		"expect": []any{map[string]any{"globals": []any{map[string]any{"table": "members"}}}}}
+	if _, err := turn.appDefCreateOrUpdate(map[string]any{"id": "hours", "checks": []any{totalCheck(7), check, invented}}, true); err == nil || !strings.Contains(err.Error(), `"globals"`) || !strings.Contains(err.Error(), "global.books") {
+		t.Errorf("an expectation with an invented key is not refused naming it, pointed at table: %v", err)
+	}
+}

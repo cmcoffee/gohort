@@ -26,7 +26,7 @@ func TestTheAppContractNamesOnlyCallsThatExist(t *testing.T) {
 			t.Errorf("the contract names %s, which window.app does not offer", call)
 		}
 	}
-	for _, said := range []string{"caller_name", "caller_email", "caller_username", "its own database", "sqlite3", "app.database.user", "app.database.global", "app.database.settings", "database.global_", "secret", "/mcp/app/"} {
+	for _, said := range []string{"caller_name", "caller_email", "caller_username", "its own database", "sqlite3", "app.database.user", "app.database.global", "app.database.settings", "database.global_", "secret", "/mcp/app/", "Never ask people who they are", "from me() (caller) alone"} {
 		if !strings.Contains(Contract, said) {
 			t.Errorf("the contract does not say %q", said)
 		}

@@ -14,6 +14,7 @@ package appcheck
 import (
 	"encoding/json"
 	"fmt"
+	"sort"
 	"strconv"
 	"strings"
 )
@@ -24,13 +25,19 @@ import (
 const Reference = `checks: a list of what the app is supposed to do, each a test that runs on
 every save (at most 20). Three kinds:
 
-script check: {name, script, records?, shared?, inputs?, expect}
+script check: {name, script, records?, database?, inputs?, expect}
   name     what it checks, as a person would ("adding a plant lists it")
   script   a data source or action of the app, by name
   records  the app's records the run sees, in place of anyone's (a list)
-  shared   the shared collections the run sees, {"<collection>": [records]};
-           unset, each reads empty. Give each record its "id" and "by" (who
-           wrote it) when the script looks them up
+  database the app's database the run sees, in place of what it holds:
+           {"user": {"<table>": [rows]}, "global": {"<table>": [rows]}};
+           unset, every table reads empty. A row's "id" is its key; give a
+           global row its "by" (who wrote it) when the script looks it up.
+           In these rows and in a table expectation, the caller's short name
+           ("sam") stands for their id, me()'s id as the script sees it: a
+           row {"id": "sam"} is keyed by sam's id, and a row the run keyed
+           by it reads back as "sam"
+  shared   the older name for global tables' rows, {"<table>": [rows]}
   inputs   {name: value}: the query params (data source) or body fields
            (action), each an env var. Two are the check's own: caller (who
            the run is for, any short name: "sam" here and "by": "sam" on a
@@ -43,16 +50,22 @@ script check: {name, script, records?, shared?, inputs?, expect}
            a message), not the name echoed back
   expect   [{path, equals | contains | count | exists}], each with exactly
            one test. path is a dot path into the printed JSON
-           ("rows.0.total"); empty is the whole value. contains ignores case
-  A check's run writes nothing: what an action saves, shares or sends is
-  judged from what it printed, and nothing lands anywhere. So it sees a
+           ("rows.0.total"); empty is the whole value. contains ignores case.
+           With table ("global.books", "user.prefs") it tests that table's
+           rows as the run left them instead, a list oldest first:
+           {"table": "global.members", "count": 3},
+           {"table": "global.books", "path": "0.title", "equals": "Dune"}.
+           That is how what an action writes to the database is checked
+  A check's run writes nothing that lasts: its database is the check's own,
+  seeded as the check says and thrown away after, and what an action saves
+  or shares through its reply is judged from what it printed. So it sees a
   shared record before the host stamps it: saved for real, every shared
   record an action prints gets by set to whoever ran the action (and a new
   updated), whatever the script put there. A manager editing Sam's record
   becomes its by; when the author must survive someone else's edit, keep
   them in a field of the app's own (author) and check that field.
 
-page check: {name, records?, shared?, steps}
+page check: {name, records?, database?, steps}
   drives the page as served, in a browser, on the check's own records.
   Each step is exactly one of:
   {fill: "<field label or placeholder>", with: "<text>"}
@@ -93,6 +106,12 @@ type Check struct {
 	// whose actions work on shared records had no way to test them, and
 	// Builder wrote a second path through its records just for its checks.
 	Shared map[string][]map[string]any `json:"shared,omitempty"`
+	// Database is the app's database the run sees, by tier ("user",
+	// "global") and table, in place of what it holds. Shared is the older
+	// name for the global tier's rows. Without it, a ported app that keeps
+	// its data in tables had no way to give a check its rows, and its
+	// assistant invented a key for them that the check refused.
+	Database map[string]map[string][]map[string]any `json:"database,omitempty"`
 	// Inputs are the run's query params (a data source) or body fields (an
 	// action), each as an env var. Two are the check's own: caller, who the
 	// run is for (the owner when unset), and caller_role,
@@ -177,6 +196,20 @@ type Expect struct {
 	// Lacks is text the value must not contain (an agent's reply that must
 	// not promise a refund, say).
 	Lacks string `json:"lacks,omitempty"`
+	// Table, set, is what the expectation tests in place of the printed
+	// JSON: that table's rows as the run left them ("global.books",
+	// "user.prefs"), a list oldest first. An action that writes as it goes
+	// prints nothing of what it wrote.
+	Table string `json:"table,omitempty"`
+}
+
+// TableOf splits an expectation's table into its tier and table name.
+func TableOf(table string) (tier, name string, ok bool) {
+	tier, name, ok = strings.Cut(strings.TrimSpace(table), ".")
+	if !ok || (tier != "user" && tier != "global") || name == "" {
+		return "", "", false
+	}
+	return tier, name, true
 }
 
 // Step is one thing a page check does or sees, named by what a person sees:
@@ -246,7 +279,12 @@ func Validate(checks []Check, scripts map[string]bool) error {
 			}
 		case script != "":
 			if !scripts[script] {
-				return fmt.Errorf("%s runs %q, which is not one of the app's data sources or actions", label, script)
+				names := make([]string, 0, len(scripts))
+				for n := range scripts {
+					names = append(names, n)
+				}
+				sort.Strings(names)
+				return fmt.Errorf("%s runs %q, which is not one of the app's data sources or actions (%s): script is one of their names, not code; a check runs it with inputs and tests what it printed or left in a table", label, clip(script), strings.Join(names, ", "))
 			}
 			if len(c.Expect) == 0 {
 				return fmt.Errorf("%s expects nothing: say what its output must hold (expect: [{path, equals | contains | count | exists}])", label)
@@ -256,10 +294,21 @@ func Validate(checks []Check, scripts map[string]bool) error {
 					return fmt.Errorf("%s, expectation %d: lacks is for an agent check's reply; a script's output is tested with equals, contains, count or exists", label, j+1)
 				}
 				if n := e.tests(); n != 1 {
-					return fmt.Errorf("%s, expectation %d: give exactly one of equals, contains, count or exists (it has %d)", label, j+1, n)
+					return fmt.Errorf("%s, expectation %d: give exactly one of equals, contains, count or exists (it has %d). To test what an action wrote to the database, add table, e.g. {\"table\": \"global.books\", \"count\": 2}", label, j+1, n)
+				}
+				if e.Table != "" {
+					if _, _, ok := TableOf(e.Table); !ok {
+						return fmt.Errorf("%s, expectation %d: table %q is not a table: write its tier and name, \"global.books\" or \"user.prefs\"", label, j+1, e.Table)
+					}
 				}
 			}
+			if err := validDatabase(c.Database); err != nil {
+				return fmt.Errorf("%s: %v", label, err)
+			}
 		default:
+			if err := validDatabase(c.Database); err != nil {
+				return fmt.Errorf("%s: %v", label, err)
+			}
 			for j, s := range c.Steps {
 				if err := s.valid(); err != nil {
 					return fmt.Errorf("%s, step %d: %v", label, j+1, err)
@@ -268,6 +317,81 @@ func Validate(checks []Check, scripts map[string]bool) error {
 		}
 	}
 	return nil
+}
+
+// validDatabase refuses a database seed with a tier that is not one.
+func validDatabase(db map[string]map[string][]map[string]any) error {
+	for tier := range db {
+		if tier != "user" && tier != "global" {
+			return fmt.Errorf("database has %q: its tiers are user and global, {\"global\": {\"books\": [rows]}}", tier)
+		}
+	}
+	return nil
+}
+
+var (
+	checkKeys  = keySet("name", "script", "records", "shared", "database", "inputs", "expect", "steps", "agent", "ask", "id", "description")
+	expectKeys = keySet("path", "table", "equals", "contains", "count", "exists", "lacks")
+	stepKeys   = keySet("fill", "with", "click", "choose", "option", "see", "not_see", "in", "rows")
+)
+
+func keySet(keys ...string) map[string]bool {
+	m := make(map[string]bool, len(keys))
+	for _, k := range keys {
+		m[k] = true
+	}
+	return m
+}
+
+// UnknownKeys refuses checks, as JSON, holding a key no check, expectation
+// or step takes. Decoded, such a key is dropped, so an invented one read as a
+// check that tests nothing ("globals" for a table's rows) or a script that is
+// not one ("script" holding code, beside a "page" key), and an assistant
+// spent its turn guessing at refusals that never named it.
+func UnknownKeys(b []byte) error {
+	var list []map[string]any
+	if json.Unmarshal(b, &list) != nil {
+		return nil
+	}
+	unknown := func(m map[string]any, known map[string]bool) string {
+		var out []string
+		for k := range m {
+			if !known[k] {
+				out = append(out, strconv.Quote(k))
+			}
+		}
+		sort.Strings(out)
+		return strings.Join(out, ", ")
+	}
+	for i, c := range list {
+		label := fmt.Sprintf("check %d", i+1)
+		if name, _ := c["name"].(string); strings.TrimSpace(name) != "" {
+			label = fmt.Sprintf("check %q", name)
+		}
+		if bad := unknown(c, checkKeys); bad != "" {
+			return fmt.Errorf("%s has %s, which a check does not take: a script check is {name, script, records?, database?, inputs?, expect}, script naming one of the app's data sources or actions; a page check is {name, records?, database?, steps}", label, bad)
+		}
+		for j, raw := range asList(c["expect"]) {
+			if e, ok := raw.(map[string]any); ok {
+				if bad := unknown(e, expectKeys); bad != "" {
+					return fmt.Errorf("%s, expectation %d has %s, which an expectation does not take: {path?, table?, equals | contains | count | exists}, table (\"global.books\") to test what the run left in a table", label, j+1, bad)
+				}
+			}
+		}
+		for j, raw := range asList(c["steps"]) {
+			if st, ok := raw.(map[string]any); ok {
+				if bad := unknown(st, stepKeys); bad != "" {
+					return fmt.Errorf("%s, step %d has %s, which a step does not take: one of fill (with), click, choose (option), see, not_see, rows (in)", label, j+1, bad)
+				}
+			}
+		}
+	}
+	return nil
+}
+
+func asList(v any) []any {
+	l, _ := v.([]any)
+	return l
 }
 
 func (e Expect) tests() int {
@@ -316,12 +440,41 @@ func (s Step) valid() error {
 // Judge tests a script's printed output against the check's expectations.
 // It returns "" when every one holds, or what the first that did not saw.
 func (c Check) Judge(output string) string {
-	reply, _, ok := ScriptReply(output)
+	return c.JudgeWith(output, nil)
+}
+
+// JudgeWith is Judge where an expectation may test a table: rows answers
+// one table's rows as the run left them. nil, a table expectation fails.
+func (c Check) JudgeWith(output string, rows func(tier, table string) ([]map[string]any, error)) string {
 	var v any
-	if !ok || json.Unmarshal([]byte(reply), &v) != nil {
-		return "it did not print valid JSON: " + clip(output)
-	}
+	parsed := false
 	for _, e := range c.Expect {
+		if e.Table != "" {
+			tier, name, ok := TableOf(e.Table)
+			if !ok || rows == nil {
+				return fmt.Sprintf("table %q cannot be read here", e.Table)
+			}
+			got, err := rows(tier, name)
+			if err != nil {
+				return fmt.Sprintf("table %q could not be read: %v", e.Table, err)
+			}
+			var list any
+			b, _ := json.Marshal(got)
+			if json.Unmarshal(b, &list) != nil || list == nil {
+				list = []any{}
+			}
+			if why := e.judge(list); why != "" {
+				return "in table " + e.Table + ", " + strings.Replace(why, "the output", "its rows", 1)
+			}
+			continue
+		}
+		if !parsed {
+			reply, _, ok := ScriptReply(output)
+			if !ok || json.Unmarshal([]byte(reply), &v) != nil {
+				return "it did not print valid JSON: " + clip(output)
+			}
+			parsed = true
+		}
 		if why := e.judge(v); why != "" {
 			return why
 		}
