@@ -64,3 +64,22 @@ func TestARelayThatDoesNotStartSaysWhy(t *testing.T) {
 		}
 	}
 }
+
+type notingHook struct{ notes []string }
+
+func (notingHook) Path() string           { return "" }
+func (notingHook) Env() map[string]string { return nil }
+func (notingHook) Close()                 {}
+func (h notingHook) RelayNotes() []string { return h.notes }
+
+// What the relay refused ends the run's output: npm prints only that the
+// proxy failed, never why.
+func TestARunsOutputEndsWithWhatItsRelayRefused(t *testing.T) {
+	res := withRelayNotes(SandboxedShellResult{Output: "npm error code FETCH_ERROR"}, notingHook{notes: []string{"NOT CONNECTED: mirror.example is not a package source"}})
+	if res.Output != "npm error code FETCH_ERROR\ngohort: NOT CONNECTED: mirror.example is not a package source\n" {
+		t.Errorf("output: %q", res.Output)
+	}
+	if res := withRelayNotes(SandboxedShellResult{Output: "ok\n"}, notingHook{}); res.Output != "ok\n" {
+		t.Errorf("a run with nothing refused: %q", res.Output)
+	}
+}

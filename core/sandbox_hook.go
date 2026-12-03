@@ -230,6 +230,16 @@ func freeLoopbackPort() int {
 }
 
 // relayNote keeps a message for the command that used the relay.
+// takeRelayNotes returns the relay's notes and forgets them, so each is said
+// once: by the git stand-in after git, or at the end of the run's output.
+func (h *SandboxHook) takeRelayNotes() []string {
+	h.relayNotesMu.Lock()
+	defer h.relayNotesMu.Unlock()
+	notes := h.relayNotes
+	h.relayNotes = nil
+	return notes
+}
+
 func (h *SandboxHook) relayNote(msg string) {
 	h.relayNotesMu.Lock()
 	defer h.relayNotesMu.Unlock()
@@ -412,7 +422,7 @@ func (h *SandboxHook) handleConn(conn net.Conn) {
 			writeHookError(conn, fmt.Sprintf("call_tool(%q) refused: the script does not declare \"tool:%s\" in its capabilities. Add that entry (it adds to the defaults, it does not replace them)", name, name))
 			return
 		}
-		writeHookError(conn, fmt.Sprintf("method %q not granted; capabilities=%v", req.Method, h.Capabilities))
+		h.refuseHookCall(conn, req.Method, fmt.Sprintf("method %q not granted; capabilities=%v", req.Method, h.Capabilities))
 		return
 	}
 	// Phase 2: extend deadline based on the natural budget of the
@@ -441,12 +451,12 @@ func (h *SandboxHook) handleConn(conn net.Conn) {
 	if req.Method == "fetch" || req.Method == "fetch_via" || req.Method == "browse_page" || req.Method == "relay" {
 		if h.Sess != nil && !h.Sess.NetworkAllowed() {
 			Log("[hook/%s] DENIED: session network blocked (privacy mode)", req.Method)
-			writeHookError(conn, fmt.Sprintf("hook %q refused: session network blocked (privacy mode is on)", req.Method))
+			h.refuseHookCall(conn, req.Method, fmt.Sprintf("hook %q refused: session network blocked (privacy mode is on)", req.Method))
 			return
 		}
 		if h.Sess != nil && !h.WorkspaceNetExempt && !h.Sess.WorkspaceNetworkAllowed() {
 			Log("[hook/%s] DENIED: this agent's workspace may not open connections", req.Method)
-			writeHookError(conn, fmt.Sprintf("hook %q refused: this agent's workspace may not open connections. "+
+			h.refuseHookCall(conn, req.Method, fmt.Sprintf("hook %q refused: this agent's workspace may not open connections. "+
 				"It can still read and write files and run commands; only reaching the network from in here is off. "+
 				"To test code that fetches, run it the way it will run for real: an app's script through app_def run, "+
 				"a tool through its own test. Those carry the network access the app or tool declares.", req.Method))
@@ -923,6 +933,9 @@ func (h *SandboxHook) handleRelay(conn net.Conn, br *bufio.Reader) {
 	_ = conn.SetReadDeadline(time.Now().Add(30 * time.Second))
 	req, err := http.ReadRequest(br)
 	if err != nil {
+		Log("[hook/relay] could not read the request from the run: %v", err)
+		h.relayNote("the relay could not read the request: " + err.Error())
+		relayReply(conn, http.StatusBadRequest, "gohort: the relay could not read the request: "+err.Error())
 		return
 	}
 	_ = conn.SetReadDeadline(time.Time{})
@@ -2056,6 +2069,21 @@ func writeHookResult(conn net.Conn, result interface{}) {
 	if _, err := conn.Write(append(b, '\n')); err != nil {
 		Log("[hook] write result failed: %v (response_bytes=%d), script side may have hung or disconnected", err, len(b)+1)
 	}
+}
+
+// refuseHookCall answers a call the hook will not make. A relay call is
+// answered in HTTP: the client on the other end is npm, pip or git through the
+// run's proxy, and a JSON error line read as a proxy that hung up ("Proxy
+// connection ended before receiving CONNECT response"), so the reason never
+// reached the person. npm does not print a proxy's reason either, so it is
+// also kept as a relay note, which the run's output ends with.
+func (h *SandboxHook) refuseHookCall(conn net.Conn, method, msg string) {
+	if method == "relay" {
+		h.relayNote(msg)
+		relayReply(conn, http.StatusForbidden, "gohort: "+msg)
+		return
+	}
+	writeHookError(conn, msg)
 }
 
 func writeHookError(conn net.Conn, msg string) {

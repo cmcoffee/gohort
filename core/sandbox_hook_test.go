@@ -661,3 +661,34 @@ print(param('missing', 'dflt'))
 		t.Errorf("a small value: %q %v", out, err)
 	}
 }
+
+// A relay call the hook refuses is answered in HTTP, and kept as a note the
+// run's output ends with: as a JSON line, npm read it as a proxy that hung up
+// ("Proxy connection ended before receiving CONNECT response") and the reason
+// reached nobody. Any other method keeps its JSON error.
+func TestARefusedRelayCallSaysWhyInHTTP(t *testing.T) {
+	h := &SandboxHook{}
+	read := func(method string) string {
+		a, b := net.Pipe()
+		go func() {
+			h.refuseHookCall(a, method, "hook \"relay\" refused: this agent's workspace may not open connections")
+			a.Close()
+		}()
+		out, _ := io.ReadAll(b)
+		return string(out)
+	}
+	got := read("relay")
+	if !strings.HasPrefix(got, "HTTP/1.1 403 Forbidden\r\n") || !strings.Contains(got, "workspace may not open connections") {
+		t.Errorf("a refused relay call: %q", got)
+	}
+	notes := (hookServer{h}).RelayNotes()
+	if len(notes) != 1 || !strings.Contains(notes[0], "workspace may not open connections") {
+		t.Errorf("the refusal is not kept for the run's output: %q", notes)
+	}
+	if again := (hookServer{h}).RelayNotes(); len(again) != 0 {
+		t.Errorf("a note is said twice: %q", again)
+	}
+	if got := read("fetch"); !strings.HasPrefix(got, `{"error":`) {
+		t.Errorf("another method's refusal: %q", got)
+	}
+}

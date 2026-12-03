@@ -357,7 +357,25 @@ func RunSandboxedShellIn(ctx context.Context, spec ShellRun) SandboxedShellResul
 		return runSandboxedShellWithBinds(ctx, spec.withHook(nil))
 	}
 	defer hook.Close()
-	return runSandboxedShellWithBinds(ctx, spec.withHook(hook.Env()))
+	res := runSandboxedShellWithBinds(ctx, spec.withHook(hook.Env()))
+	return withRelayNotes(res, hook)
+}
+
+// withRelayNotes ends a run's output with what its relay refused or could not
+// do: npm and pip print only that the proxy failed, never the proxy's reason,
+// so without this the reason reached nobody.
+func withRelayNotes(res SandboxedShellResult, hook HookServer) SandboxedShellResult {
+	n, ok := hook.(interface{ RelayNotes() []string })
+	if !ok {
+		return res
+	}
+	for _, note := range n.RelayNotes() {
+		if !strings.HasSuffix(res.Output, "\n") && res.Output != "" {
+			res.Output += "\n"
+		}
+		res.Output += "gohort: " + note + "\n"
+	}
+	return res
 }
 
 // buildSandboxedShellCmd assembles one shell run: the PYTHONPATH the helper

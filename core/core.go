@@ -260,6 +260,10 @@ func (s hookServer) Path() string           { return s.h.SocketPath }
 func (s hookServer) Env() map[string]string { return s.h.RunEnv() }
 func (s hookServer) Close()                 { s.h.Close() }
 
+// RelayNotes is what the run's relay refused or could not do, said once
+// (sandbox.RunSandboxedShellIn ends the run's output with them).
+func (s hookServer) RelayNotes() []string { return s.h.takeRelayNotes() }
+
 func init() {
 	// Runtime values the mechanics need from the host. Init-time REGISTRATION
 	// would belong on this side of the seam too (a leaf's init runs first, so a

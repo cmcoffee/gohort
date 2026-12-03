@@ -66,13 +66,24 @@ def pipe(src, dst):
         pass
 
 
+def refuse(client, why):
+    # An HTTP answer, so the client (npm, pip, git) shows the reason rather
+    # than "proxy connection ended".
+    body = ("gohort: the run's relay could not reach gohort: %s\n" % why).encode()
+    try:
+        client.sendall(b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/plain\r\nConnection: close\r\nContent-Length: " + str(len(body)).encode() + b"\r\n\r\n" + body)
+    except Exception:
+        pass
+    client.close()
+
+
 def serve(client, hook):
     try:
         up = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         up.connect(hook)
         up.sendall(PREAMBLE)
-    except Exception:
-        client.close()
+    except Exception as e:
+        refuse(client, e)
         return
     t = threading.Thread(target=pipe, args=(client, up), daemon=True)
     t.start()
