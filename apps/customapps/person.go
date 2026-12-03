@@ -17,6 +17,8 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"sort"
+	"strconv"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -31,15 +33,45 @@ type appPerson struct {
 	Name     string `json:"name"`
 	Email    string `json:"email"`
 	Role     string `json:"role"`
+	// Groups are the person's groups among those the app is shared with,
+	// so an app can give each team its own part ("each team sees its own
+	// board"). Only those: what other groups they are in is not the app
+	// owner's to learn.
+	Groups []appPersonGroup `json:"groups"`
+	// Admin is whether they administer this gohort. An app may show an
+	// administrator something (a diagnostics panel); who runs the app is
+	// still its owner's call (Role), since an administrator is not trusted
+	// by every app's owner for that.
+	Admin bool `json:"admin"`
+}
+
+// appPersonGroup is one group as an app is told about it.
+type appPersonGroup struct {
+	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// personGroups is uid's groups among those spec is shared with, by name.
+func personGroups(spec AppSpec, uid string) []appPersonGroup {
+	out := []appPersonGroup{}
+	for _, id := range spec.SharedGroups {
+		if g, ok := shareableGroup(spec.Owner, id); ok && inGroup(uid, id) {
+			out = append(out, appPersonGroup{ID: g.ID, Name: g.Name})
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out
 }
 
 // personFor is uid as spec's app is told about them.
 func personFor(spec AppSpec, uid string) appPerson {
 	uid = strings.TrimSpace(uid)
-	p := appPerson{ID: appscript.CallerAlias(spec, uid), Username: uid, Name: uid, Role: spec.Role(uid)}
+	p := appPerson{ID: appscript.CallerAlias(spec, uid), Username: uid, Name: uid, Role: spec.Role(uid), Groups: []appPersonGroup{}}
 	if uid == "" {
 		return p
 	}
+	p.Groups = personGroups(spec, uid)
+	p.Admin = AuthDB != nil && UserIsAdmin(uid)
 	if AuthDB != nil {
 		if u, ok := AuthGetUser(AuthDB(), uid); ok && strings.TrimSpace(u.DisplayName) != "" {
 			p.Name = strings.TrimSpace(u.DisplayName)
@@ -71,6 +103,9 @@ func withPerson(args map[string]any, spec AppSpec, uid string, r ...*http.Reques
 	args["caller_username"] = p.Username
 	args["caller_name"] = p.Name
 	args["caller_email"] = p.Email
+	groups, _ := json.Marshal(p.Groups)
+	args["caller_groups"] = string(groups)
+	args["caller_admin"] = strconv.FormatBool(p.Admin)
 }
 
 // handleMe answers the page's app.me(): who is using the app.

@@ -14,6 +14,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/ui"
 )
 
 // managersOnlyRefusal is what an ordinary user asking for a managers' part
@@ -126,4 +127,100 @@ func shareManagersJSON(spec AppSpec) string {
 	sort.Strings(out.Others)
 	b, _ := json.Marshal(out)
 	return string(b)
+}
+
+// The app's managers on its own Settings page, for its owner alone: the same
+// list the Share dialog on My Apps keeps, so an owner running the app sets
+// who runs it with them without leaving it. Only the owner: a manager who
+// could name managers would decide who runs someone else's app.
+//
+//	GET  _settings/managers   {users: [{name}], managers: [usernames]}
+//	POST _settings/managers   {managers: [usernames]}: the whole list
+
+func (T *CustomApps) managersRoutes() {
+	T.HandleFunc("/{slug}/_settings/managers", jsonapi.Methods{
+		"GET":  T.appGet(T.appManagers),
+		"POST": appPost(T, T.saveAppManagers),
+	}.Serve)
+}
+
+// managersSection is the Settings page's Managers, for the app's owner; nil
+// for anyone else.
+func managersSection(user, owner, base string) *ui.Section {
+	if user != owner {
+		return nil
+	}
+	return &ui.Section{
+		Title:    "Managers",
+		Subtitle: "The people who run this app for its users, with you.",
+		Detail: "A manager gets what the app keeps for managers: the actions, data sources and sections marked for managers, which ordinary users never see. " +
+			"Its page and scripts know them as managers (app.me().role and caller_role), so the app decides what else they may do, such as removing anyone's post. " +
+			"Naming someone also shares the app with them. Only you name managers.",
+		Body: ui.ChipPicker{
+			OptionsSource: base + "/_settings/managers",
+			RecordsField:  "users",
+			AttachedField: "managers",
+			PostTo:        base + "/_settings/managers",
+			SaveKey:       "managers",
+			NameField:     "name",
+			Intro:         "Pick the people who manage this app.",
+			EmptyText:     "This deployment has no other users to name.",
+		},
+	}
+}
+
+// appManagers is the Managers picker's options and selection.
+func (T *CustomApps) appManagers(a *appCall) (any, error) {
+	if !a.mine() {
+		return nil, jsonapi.Forbidden("only the app's owner names its managers")
+	}
+	users := []map[string]any{}
+	if AuthDB != nil {
+		for _, u := range AuthListUsers(AuthDB()) {
+			if !strings.EqualFold(u.Username, a.owner) {
+				users = append(users, map[string]any{"name": u.Username})
+			}
+		}
+	}
+	managers := append([]string{}, a.spec.Managers...)
+	sort.Strings(managers)
+	return map[string]any{"users": users, "managers": managers}, nil
+}
+
+// appManagersIn is the whole list of managers the picker saves.
+type appManagersIn struct {
+	Managers []string `json:"managers"`
+}
+
+// saveAppManagers makes the app's managers the list given: each added as the
+// Share dialog adds one (shared with them too), each left out removed.
+func (T *CustomApps) saveAppManagers(a *appCall, in appManagersIn) (any, error) {
+	if !a.mine() {
+		return nil, jsonapi.Forbidden("only the app's owner names its managers")
+	}
+	want := map[string]bool{}
+	for _, m := range in.Managers {
+		if m = strings.TrimSpace(m); m != "" {
+			want[strings.ToLower(m)] = true
+		}
+	}
+	for _, m := range a.spec.Managers {
+		if !want[strings.ToLower(m)] {
+			if err := T.setManager(a.owner, a.spec.Slug, m, false); err != nil {
+				return nil, jsonapi.BadRequest(err.Error())
+			}
+			Log("[customapps] %s removed %q as a manager of app %q", a.User, m, a.spec.Slug)
+		}
+	}
+	for _, m := range in.Managers {
+		if m = strings.TrimSpace(m); m == "" || a.spec.ManagedBy(m) {
+			continue
+		}
+		if err := T.setManager(a.owner, a.spec.Slug, m, true); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
+		}
+		Log("[customapps] %s named %q as a manager of app %q", a.User, m, a.spec.Slug)
+	}
+	spec, _ := loadSpec(a.owner, a.spec.Slug)
+	return map[string]any{"ok": true, "managers": spec.Managers}, nil
 }

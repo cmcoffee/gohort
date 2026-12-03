@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -42,7 +43,7 @@ func TestAnAppIsToldWhoIsUsingIt(t *testing.T) {
 
 	w := appAs(t, T, spec, "sam@example.com", httptest.NewRequest(http.MethodGet, "/apps/kite/me", nil))
 	var got appPerson
-	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got != p {
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || !reflect.DeepEqual(got, p) {
 		t.Errorf("app.me(): %d %s, want %+v", w.Code, w.Body.String(), p)
 	}
 	for _, s := range []string{"a@b", "a b@c.d", "@c.d", "a@"} {
@@ -116,5 +117,43 @@ func TestATestLoadIsToldOfAStandInPerson(t *testing.T) {
 	withPerson(args, spec, "sam@example.com", withTestLoad(httptest.NewRequest(http.MethodGet, "/", nil)))
 	if args["caller_name"] != standInName || args["caller_email"] != standInEmail {
 		t.Errorf("a script run on a test load: %+v", args)
+	}
+}
+
+// app.me() and a script's me() say the person's groups among those the app
+// is shared with (never their others), and whether they administer gohort:
+// so each team can have its own part of an app, and an administrator can be
+// shown what only they should see.
+func TestAnAppIsToldThePersonsGroupsAndWhetherTheyAdminister(t *testing.T) {
+	T, team, everyone := groupShareFixture(t)
+	auth := AuthDB()
+	AuthSetUser(auth, "dana", "pw", true)
+	other, _ := SaveAppGroup(auth, AppGroup{Name: "Other", Apps: []string{"/apps"}, Shareable: true})
+	t.Cleanup(func() { DeleteAppGroup(auth, other.ID) })
+	AuthSetUserGroups(auth, "alice", []string{team.ID, everyone.ID, other.ID})
+	AuthSetUserGroups(auth, "dana", []string{team.ID})
+	spec := SaveAppSpec(AppSpec{Slug: "tally", Name: "Tally", Owner: "alice", SharedGroups: []string{team.ID}})
+
+	if p := personFor(spec, "bob"); len(p.Groups) != 1 || p.Groups[0].ID != team.ID || p.Groups[0].Name != "Team" || p.Admin {
+		t.Errorf("bob, in the team the app is shared with: %+v", p)
+	}
+	if p := personFor(spec, "alice"); len(p.Groups) != 1 || p.Groups[0].Name != "Team" {
+		t.Errorf("the owner's groups the app is not shared with were told: %+v", p.Groups)
+	}
+	if p := personFor(spec, "carol"); p.Groups == nil || len(p.Groups) != 0 {
+		t.Errorf("someone in no group: %+v", p.Groups)
+	}
+	if p := personFor(spec, "dana"); !p.Admin {
+		t.Errorf("an administrator was not told as one: %+v", p)
+	}
+
+	args := map[string]any{"caller_groups": `[{"id":"forged"}]`, "caller_admin": "true"}
+	withPerson(args, spec, "bob")
+	if args["caller_admin"] != "false" || !strings.Contains(args["caller_groups"].(string), `"name":"Team"`) || strings.Contains(args["caller_groups"].(string), "forged") {
+		t.Errorf("a script's caller values: %+v", args)
+	}
+	w := appAs(t, T, spec, "bob", httptest.NewRequest(http.MethodGet, "/apps/tally/me", nil))
+	if !strings.Contains(w.Body.String(), `"groups":[{"id":"`+team.ID+`","name":"Team"}]`) || !strings.Contains(w.Body.String(), `"admin":false`) {
+		t.Errorf("app.me(): %d %s", w.Code, w.Body.String())
 	}
 }

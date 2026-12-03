@@ -67,9 +67,12 @@ app.records.remove(id)        delete the record whose key (record_key) is id
 app.shared(name, query)       a shared collection's records, or the part
                               query asks for, as records.list
 app.me()                      who is using the app: {id, username, name,
-                              email, role}. id is theirs in this app (a
-                              script's caller), role owner, manager or user,
-                              email "" when the username is not one. The app
+                              email, role, groups, admin}. id is theirs in
+                              this app (a script's caller), role owner,
+                              manager or user, email "" when the username is
+                              not one, groups their groups among those the
+                              app is shared with ([{id, name}]), admin
+                              whether they administer this gohort. The app
                               decides what it keeps about them, in their
                               records or a shared collection. On a test load
                               (try_page, a page check) it is a stand-in,
@@ -120,7 +123,7 @@ const Work = "WORK THAT OUTLIVES THE PAGE: an action or an ask keeps running on 
 // Anvil; a test holds every call it names to the helpers that exist.
 const Contract = `WHAT A GOHORT APP GETS. An app is part of gohort, as an agent is, and has what gohort gives one.
 
-WHO IS USING IT: the page's app.me() and a script's me() give {id, username, name, email, role}, and every script also gets them as caller, caller_username, caller_name, caller_email and caller_role, set by gohort so nothing a page sends can change them. id is the person's own in this app and never changes, so key their data on it; name is their display name (their username when they set none); email is "" when their username is not an email address; role is owner, manager or user. A scheduled run is its owner's. On a test load (try_page, a page check) the name and email are a stand-in, Test Person and test.person@example.com, with the owner's id and role, and app.ask answers with a stand-in: seeing them means the page reads who is using it correctly. The app decides what it keeps about the person, and where.
+WHO IS USING IT: the page's app.me() and a script's me() give {id, username, name, email, role, groups, admin}, and every script also gets them as caller, caller_username, caller_name, caller_email, caller_role, caller_groups (JSON) and caller_admin, set by gohort so nothing a page sends can change them. id is the person's own in this app and never changes, so key their data on it; name is their display name (their username when they set none); email is "" when their username is not an email address; role is owner, manager or user: managers are the people the owner names to run the app with them (on the app's Settings page), and what the app keeps for managers (managers_only) only they reach. groups is their groups among those the app is shared with ([{id, name}]), so each team can have its own part; admin is whether they administer this gohort, for something only an administrator should see, never for who runs the app. A scheduled run is its owner's. On a test load (try_page, a page check) the name and email are a stand-in, Test Person and test.person@example.com, with the owner's id and role, and app.ask answers with a stand-in: seeing them means the page reads who is using it correctly. The app decides what it keeps about the person, and where.
 
 ITS DATABASE: every app has its own database, with nothing to set up, in the three tiers gohort keeps its own data in. In the page, app.database; in a script, from gohort import database:
   - user: the person's own rows. app.database.user.get(table, key), set(table, key, value), unset(table, key), keys(table), list(table, query), count(table, where). In a script, database.user, the same calls.

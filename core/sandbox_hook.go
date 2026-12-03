@@ -3152,12 +3152,19 @@ database = _Database()
 
 def me():
     """Who an app's script runs for: {"id", "username", "name", "email",
-    "role"}, as the page's app.me() gives it. id is theirs in this app (the
-    caller value), role is owner, manager or user, email is "" when their
-    username is not one. A scheduled run is its owner's."""
+    "role", "groups", "admin"}, as the page's app.me() gives it. id is
+    theirs in this app (the caller value), role is owner, manager or user,
+    email is "" when their username is not one, groups is their groups
+    among those the app is shared with ([{"id", "name"}]), admin is whether
+    they administer this gohort. A scheduled run is its owner's."""
+    try:
+        groups = json.loads(param("caller_groups") or "[]")
+    except ValueError:
+        groups = []
     return {"id": param("caller"), "username": param("caller_username"),
             "name": param("caller_name"), "email": param("caller_email"),
-            "role": param("caller_role")}
+            "role": param("caller_role"), "groups": groups,
+            "admin": param("caller_admin") == "true"}
 `
 
 // --- the shell network default -------------------------------------------
