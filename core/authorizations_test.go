@@ -278,10 +278,12 @@ func TestAProxyTunnelGoesToRegistriesAndTrustedSitesOnly(t *testing.T) {
 		t.Fatal("a tunnel showed a card")
 		return ""
 	}}
-	if r := sess.OutboundTunnelRefusal("pypi.org"); r != "" {
-		t.Fatalf("a package registry: %q", r)
+	for _, host := range []string{"pypi.org", "registry.npmjs.org", "nodejs.org"} {
+		if r := sess.OutboundTunnelRefusal(host); r != "" {
+			t.Fatalf("a package registry (%s): %q", host, r)
+		}
 	}
-	for _, host := range []string{"upload.example", "files.pythonhosted.org.evil.example", "bucket.storage.example", "203.0.113.9"} {
+	for _, host := range []string{"upload.example", "files.pythonhosted.org.evil.example", "bucket.storage.example", "203.0.113.9", "evil.nodejs.org", "nodejs.org.evil.example"} {
 		if r := sess.OutboundTunnelRefusal(host); !strings.HasPrefix(r, "NOT CONNECTED") || !strings.Contains(r, "curl") || !strings.Contains(r, "fetch_url") {
 			t.Errorf("%s: %q", host, r)
 		}
@@ -498,5 +500,63 @@ func TestWhichSearchesLeaveTheNetwork(t *testing.T) {
 	t.Cleanup(func() { sourcehooks.EngineHook = saved })
 	if researchSourceInside(SourceHook{Name: "searxng", Host: "192.168.0.50"}) {
 		t.Error("the web search engine counted as inside because of its address")
+	}
+}
+
+// The package sources are the built-in list less what the administrator
+// removed, plus what they added; Restore defaults puts the removed ones back
+// and keeps the added; and a refused connection says which case it hit and
+// who can change it where.
+func TestPackageSourcesAreTheBuiltInsAsTheAdministratorChangedThem(t *testing.T) {
+	outboundTestDB(t)
+	sess := &ToolSession{Username: "alice"}
+	if !AdminSites.PackageSources().Allowed(RootDB, "Registry.NPMjs.org.") || sess.OutboundTunnelRefusal("registry.npmjs.org") != "" {
+		t.Fatal("a built-in is not a package source")
+	}
+
+	AdminSites.PackageSources().Remove(RootDB, "registry.npmjs.org")
+	r := sess.OutboundTunnelRefusal("registry.npmjs.org")
+	if !strings.HasPrefix(r, "NOT CONNECTED") || !strings.Contains(r, "built-in package source until the administrator removed it") || !strings.Contains(r, "Admin > Oversight > Package sources") {
+		t.Errorf("a removed built-in: %q", r)
+	}
+	r = sess.OutboundTunnelRefusal("mirror.example")
+	if !strings.Contains(r, "not a package source") || !strings.Contains(r, "Package sources") || !strings.Contains(r, "Security page") || !strings.Contains(r, "fetch_url") {
+		t.Errorf("a site never on the list: %q", r)
+	}
+
+	AdminSites.PackageSources().Add(RootDB, "mirror.example")
+	if sess.OutboundTunnelRefusal("mirror.example") != "" || sess.OutboundTunnelRefusal("sub.mirror.example") == "" {
+		t.Error("an added site is not its exact name alone")
+	}
+	var removed, added int
+	for _, p := range AdminSites.PackageSources().List(RootDB) {
+		if p.Removed {
+			removed++
+		}
+		if !p.BuiltIn {
+			added++
+		}
+	}
+	if removed != 1 || added != 1 {
+		t.Errorf("listed %d removed and %d added, want 1 and 1", removed, added)
+	}
+
+	if n := AdminSites.PackageSources().RestoreDefaults(RootDB); n != 1 {
+		t.Errorf("restored %d, want 1", n)
+	}
+	if !AdminSites.PackageSources().Allowed(RootDB, "registry.npmjs.org") || !AdminSites.PackageSources().Allowed(RootDB, "mirror.example") {
+		t.Error("restore lost a built-in or the added site")
+	}
+
+	// The administrator's Never still wins.
+	AdminSites.Set(RootDB, "registry.npmjs.org", PolicyBlock)
+	if r := sess.OutboundTunnelRefusal("registry.npmjs.org"); !strings.Contains(r, "blocked") {
+		t.Errorf("a package source the administrator blocked: %q", r)
+	}
+
+	// Removing an added site forgets it; removing a built-in marks it.
+	AdminSites.PackageSources().Remove(RootDB, "mirror.example")
+	if AdminSites.PackageSources().Allowed(RootDB, "mirror.example") || AdminSites.PackageSources().RemovedBuiltIn(RootDB, "mirror.example") {
+		t.Error("an added site removed is still listed, or reads as a built-in")
 	}
 }

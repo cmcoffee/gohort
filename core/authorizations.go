@@ -575,28 +575,6 @@ func (w OutboundWrite) Record(action, reason string) {
 	outbound.Record(outbound.Event{Kind: kind, Dest: w.Host, Detail: w.Method + " " + w.URL, Reason: reason, Action: action, Actor: w.Actor})
 }
 
-// tunnelRegistryHosts are the hosts a proxy tunnel reaches without the
-// owner's decision: package installers' (pip, npm, go, cargo, gem) and the
-// GitHub download hosts they fetch from. Exact names only, never a suffix,
-// so a bucket under a cloud provider's domain stays the owner's to decide.
-// The owner blocking one still wins.
-var tunnelRegistryHosts = map[string]bool{
-	"pypi.org":                             true,
-	"files.pythonhosted.org":               true,
-	"registry.npmjs.org":                   true,
-	"registry.yarnpkg.com":                 true,
-	"proxy.golang.org":                     true,
-	"sum.golang.org":                       true,
-	"index.crates.io":                      true,
-	"static.crates.io":                     true,
-	"rubygems.org":                         true,
-	"github.com":                           true,
-	"codeload.github.com":                  true,
-	"objects.githubusercontent.com":        true,
-	"raw.githubusercontent.com":            true,
-	"release-assets.githubusercontent.com": true,
-}
-
 // Summary names the call for a person: "a POST to host", or for a tunnel
 // "an HTTPS connection to host through the proxy".
 func (w OutboundWrite) Summary() string {
@@ -878,7 +856,7 @@ func (w OutboundWrite) Decided() (refusal string, decided bool) {
 		Log("[outbound] %s %s: trusted by the administrator, sent", w.Method, w.Host)
 		return "", true
 	}
-	if w.Tunnel && tunnelRegistryHosts[w.Host] {
+	if w.Tunnel && AdminSites.PackageSources().Allowed(RootDB, w.Host) {
 		return "", true
 	}
 	return "", false
@@ -893,7 +871,7 @@ func (w OutboundWrite) Ask(ask func(prompt, detail string, yes []string) string,
 	if w.Tunnel {
 		Log("[outbound] %s %s: tunnel to a host not trusted, refused", w.Method, w.Host)
 		w.Record(outbound.ActionRefused, "a connection to a site that is neither a package registry nor trusted")
-		return fmt.Sprintf("NOT CONNECTED: the proxy opens HTTPS connections only to package registries and to sites the owner has trusted, and %s is neither: a connection through it could carry an upload as easily as a download, and gohort cannot see which. To read from %s, use curl or wget here, or the fetch_url tool; to send to it, use fetch_url, which asks the owner first. The owner can also add %s under Network on the agent's Security page.", w.Host, w.Host, w.Host)
+		return tunnelRefusal(w.Host)
 	}
 	if !w.CanAsk {
 		Log("[outbound] %s %s: a script cannot ask, refused", w.Method, w.Host)
@@ -928,4 +906,168 @@ func (w OutboundWrite) Ask(ask func(prompt, detail string, yes []string) string,
 		w.Record(outbound.ActionAllowed, "asked to send to a site nobody had trusted, and allowed it once")
 	}
 	return ""
+}
+
+// --- package sources ----------------------------------------------------------
+//
+// The package sources: the hosts a command's proxy connects to without
+// anybody's decision, because package installers fetch from them (npm, pip,
+// go, cargo, gem, and the GitHub download hosts they use).
+//
+// The built-in list lives here, and the administrator's changes to it are
+// stored beside it: a host they added, or a built-in they removed. Nothing
+// else is stored, so an empty table is the built-in list exactly, a built-in
+// added in a later release arrives on its own unless the administrator
+// removed it, and Restore defaults is forgetting the removals.
+//
+// Exact host names only, never a suffix, so a bucket under a cloud
+// provider's domain stays the owner's to decide. The administrator's Never
+// for a site still wins (OutboundWrite.Decided).
+
+// packageSourcesTable holds the administrator's changes: host -> "added" or
+// "removed".
+const packageSourcesTable = "outbound_package_sources"
+
+const (
+	packageSourceAdded   = "added"
+	packageSourceRemoved = "removed"
+)
+
+// builtinPackageSources are the package sources a deployment starts with.
+var builtinPackageSources = map[string]bool{
+	"pypi.org":                             true,
+	"files.pythonhosted.org":               true,
+	"registry.npmjs.org":                   true,
+	"registry.yarnpkg.com":                 true,
+	"nodejs.org":                           true, // node-gyp: Node's headers, to build native code
+	"proxy.golang.org":                     true,
+	"sum.golang.org":                       true,
+	"index.crates.io":                      true,
+	"static.crates.io":                     true,
+	"rubygems.org":                         true,
+	"github.com":                           true,
+	"codeload.github.com":                  true,
+	"objects.githubusercontent.com":        true,
+	"raw.githubusercontent.com":            true,
+	"release-assets.githubusercontent.com": true,
+}
+
+// PackageSources is the deployment's list of package sources, reached through
+// the administrator's site list so it adds no name to core's namespace.
+func (adminSiteList) PackageSources() packageSourceList { return packageSourceList{} }
+
+type packageSourceList struct{}
+
+// packageSource is one host on the list as the administrator sees it.
+type packageSource struct {
+	Host    string `json:"host"`
+	BuiltIn bool   `json:"built_in"`
+	Removed bool   `json:"removed"`
+}
+
+func packageSourceHost(host string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
+}
+
+func (packageSourceList) change(db Database, host string) string {
+	var c string
+	if db != nil {
+		db.Get(packageSourcesTable, host, &c)
+	}
+	return c
+}
+
+// Allowed reports whether a proxy connection to host goes without anybody's
+// decision: a built-in the administrator kept, or one they added.
+func (l packageSourceList) Allowed(db Database, host string) bool {
+	host = packageSourceHost(host)
+	if host == "" {
+		return false
+	}
+	switch l.change(db, host) {
+	case packageSourceAdded:
+		return true
+	case packageSourceRemoved:
+		return false
+	}
+	return builtinPackageSources[host]
+}
+
+// RemovedBuiltIn reports whether host is a built-in the administrator took
+// off the list, which a refusal says, so nobody hunts for why npm stopped.
+func (l packageSourceList) RemovedBuiltIn(db Database, host string) bool {
+	host = packageSourceHost(host)
+	return builtinPackageSources[host] && l.change(db, host) == packageSourceRemoved
+}
+
+// List is every built-in, kept or removed, and every host the administrator
+// added, sorted by host.
+func (l packageSourceList) List(db Database) []packageSource {
+	var out []packageSource
+	for h := range builtinPackageSources {
+		out = append(out, packageSource{Host: h, BuiltIn: true, Removed: l.change(db, h) == packageSourceRemoved})
+	}
+	if db != nil {
+		for _, h := range db.Keys(packageSourcesTable) {
+			if !builtinPackageSources[h] && l.change(db, h) == packageSourceAdded {
+				out = append(out, packageSource{Host: h})
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Host < out[j].Host })
+	return out
+}
+
+// Add puts host on the list: a removed built-in comes back, anything else is
+// recorded as added. host must already be a public site (SiteFromInput).
+func (l packageSourceList) Add(db Database, host string) error {
+	host = packageSourceHost(host)
+	if db == nil || host == "" {
+		return fmt.Errorf("no site given")
+	}
+	if builtinPackageSources[host] {
+		db.Unset(packageSourcesTable, host)
+		return nil
+	}
+	db.Set(packageSourcesTable, host, packageSourceAdded)
+	return nil
+}
+
+// Remove takes host off the list: a built-in is recorded as removed, an
+// added one is forgotten.
+func (l packageSourceList) Remove(db Database, host string) {
+	host = packageSourceHost(host)
+	if db == nil || host == "" {
+		return
+	}
+	if builtinPackageSources[host] {
+		db.Set(packageSourcesTable, host, packageSourceRemoved)
+		return
+	}
+	db.Unset(packageSourcesTable, host)
+}
+
+// RestoreDefaults brings back every removed built-in, keeping the hosts the
+// administrator added, and returns how many came back.
+func (l packageSourceList) RestoreDefaults(db Database) int {
+	if db == nil {
+		return 0
+	}
+	n := 0
+	for _, h := range db.Keys(packageSourcesTable) {
+		if l.change(db, h) == packageSourceRemoved {
+			db.Unset(packageSourcesTable, h)
+			n++
+		}
+	}
+	return n
+}
+
+// tunnelRefusal is what a proxy connection to host that may not go is told:
+// which case it is, and who can change it where.
+func tunnelRefusal(host string) string {
+	if AdminSites.PackageSources().RemovedBuiltIn(RootDB, host) {
+		return fmt.Sprintf("NOT CONNECTED: %s was a built-in package source until the administrator removed it, so the proxy does not connect to it. Tell the person: an administrator can put it back under Admin > Oversight > Package sources (Restore defaults). Meanwhile, to read from it, use curl or wget here, or the fetch_url tool.", host)
+	}
+	return fmt.Sprintf("NOT CONNECTED: %s is not a package source and the owner has not trusted it, so the proxy does not connect to it: a connection through it could carry an upload as easily as a download, and gohort cannot see which. To read from %s, use curl or wget here, or the fetch_url tool; to send to it, use fetch_url, which asks the owner first. If installs need it, tell the person: an administrator can add it under Admin > Oversight > Package sources, or the owner can trust it for this agent under Network on its Security page.", host, host)
 }

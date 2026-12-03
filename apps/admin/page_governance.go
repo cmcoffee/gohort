@@ -4,7 +4,7 @@ import (
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
-// governanceSections is the governance part of the admin page: Rules, Personal integrations, Sites agents may send to, Outbound record, User-owned credentials, Global tools, User-owned agents, User-owned pipelines, User-owned machines, Pending promotions.
+// governanceSections is the governance part of the admin page: Rules, Personal integrations, Sites agents may send to, Package sources, Outbound record, User-owned credentials, Global tools, User-owned agents, User-owned pipelines, User-owned machines, Pending promotions.
 func (a *AdminApp) governanceSections() []ui.Section {
 	return []ui.Section{
 		// First: the deployment's obligations frame everything else here.
@@ -13,6 +13,9 @@ func (a *AdminApp) governanceSections() []ui.Section {
 		// Where agents may send, for everyone: a rule of the deployment's,
 		// read around each owner's own list.
 		outboundSitesSection(),
+		// Where a command's proxy may download from without asking: the
+		// package registries, which the administrator can change.
+		packageSourcesSection(),
 		// The trail those decisions leave, and what queries leaving say.
 		outboundRecordSection(),
 		{
