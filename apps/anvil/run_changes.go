@@ -386,9 +386,10 @@ func gitOut(ctx context.Context, dir, stdin string, args ...string) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
+	sandboxed, excludes := sandboxGitArgs(args)
 	var cmd strings.Builder
 	cmd.WriteString("printf '%s' " + shellQuote(stdin) + " | git")
-	for _, a := range full {
+	for _, a := range sandboxed {
 		cmd.WriteString(" " + shellQuote(a))
 	}
 	cmd.WriteString(" 2>/dev/null")
@@ -397,7 +398,7 @@ func gitOut(ctx context.Context, dir, stdin string, args ...string) ([]byte, err
 		k, v, _ := strings.Cut(kv, "=")
 		env[k] = v
 	}
-	res := sandbox.RunSandboxedShellIn(ctx, sandbox.ShellRun{Command: cmd.String(), WorkspaceDir: abs, Env: env})
+	res := sandbox.RunSandboxedShellIn(ctx, sandbox.ShellRun{Command: cmd.String(), WorkspaceDir: abs, Env: env, Reach: excludes})
 	return []byte(res.Output), res.Err
 }
 

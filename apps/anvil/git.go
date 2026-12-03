@@ -303,9 +303,10 @@ func runGitSandboxed(ctx context.Context, dir string, reach []string, args []str
 	if err != nil {
 		return nil, err
 	}
+	full, excludes := sandboxGitArgs(args)
 	var cmd strings.Builder
 	cmd.WriteString("git")
-	for _, a := range append(append([]string(nil), gitSafety...), args...) {
+	for _, a := range full {
 		cmd.WriteString(" '")
 		cmd.WriteString(strings.ReplaceAll(a, "'", `'\''`))
 		cmd.WriteString("'")
@@ -315,7 +316,7 @@ func runGitSandboxed(ctx context.Context, dir string, reach []string, args []str
 		k, v, _ := strings.Cut(kv, "=")
 		env[k] = v
 	}
-	res := sandbox.RunSandboxedShellIn(ctx, sandbox.ShellRun{Command: cmd.String(), WorkspaceDir: abs, Env: env, Reach: reach})
+	res := sandbox.RunSandboxedShellIn(ctx, sandbox.ShellRun{Command: cmd.String(), WorkspaceDir: abs, Env: env, Reach: append(append([]string(nil), reach...), excludes...)})
 	return []byte(dropSandboxGitWarnings(res.Output)), res.Err
 }
 

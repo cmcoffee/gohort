@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -401,5 +402,55 @@ func TestASandboxGitWarningIsNotAChange(t *testing.T) {
 		if porcelainLine(line) != want {
 			t.Errorf("porcelainLine(%q) = %v", line, !want)
 		}
+	}
+}
+
+// A file the person's global ignore list leaves out is not a change: git in
+// the sandbox cannot open their home, so it reads a copy of the list.
+func TestAGloballyIgnoredFileIsNotAChange(t *testing.T) {
+	if !gitAvailable() {
+		t.Skip("git is not installed")
+	}
+	cfg := t.TempDir()
+	os.MkdirAll(filepath.Join(cfg, "git"), 0o700)
+	os.WriteFile(filepath.Join(cfg, "git", "ignore"), []byte("*.swp\n"), 0o600)
+	empty := filepath.Join(t.TempDir(), "gitconfig")
+	os.WriteFile(empty, nil, 0o600)
+	t.Setenv("XDG_CONFIG_HOME", cfg)
+	t.Setenv("GIT_CONFIG_GLOBAL", empty)
+	t.Setenv("TMPDIR", t.TempDir())
+	globalExcludes.Lock()
+	globalExcludes.checked = time.Time{}
+	globalExcludes.Unlock()
+	t.Cleanup(func() {
+		globalExcludes.Lock()
+		globalExcludes.checked = time.Time{}
+		globalExcludes.Unlock()
+	})
+
+	full, reach := sandboxGitArgs([]string{"status"})
+	if len(reach) != 1 || !slices.Contains(full, "core.excludesFile="+reach[0]) || full[len(full)-1] != "status" {
+		t.Fatalf("the list was not handed to git: %q reach %q", full, reach)
+	}
+	if b, _ := os.ReadFile(reach[0]); string(b) != "*.swp\n" {
+		t.Fatalf("the copy holds %q", b)
+	}
+
+	dir := t.TempDir()
+	if _, err := runGit(dir, "init", "-q"); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(filepath.Join(dir, "notes.md"), []byte("x\n"), 0o600)
+	os.WriteFile(filepath.Join(dir, ".notes.md.swp"), []byte("x\n"), 0o600)
+	changes, err := workingChanges(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, c := range changes {
+		got = append(got, c.Path)
+	}
+	if !slices.Equal(got, []string{"notes.md"}) {
+		t.Errorf("changes = %q, want only notes.md", got)
 	}
 }
