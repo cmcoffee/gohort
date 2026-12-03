@@ -67,7 +67,10 @@ jobs:
         run: |
           # The lines after an assertion carry its reason (a subprocess's
           # output, a diff), so each match brings a few with it.
-          lines=$(grep -E -A6 -- '^(--- FAIL|panic:)|_test\.go:[0-9]+:' test.log | grep -v '^ok ' | head -120 || true)
+          # -a: a log holding one non-text byte is "binary" to grep, which
+          # then says only that it matched, on stderr, and the failure
+          # reads as having no --- FAIL line.
+          lines=$(grep -a -E -A6 -- '^(--- FAIL|panic:)|_test\.go:[0-9]+:|^FAIL\s.*\[' test.log | grep -a -v '^ok ' | head -120 || true)
           [ -z "$lines" ] && lines="the tests failed without a --- FAIL line; see the Test step's log"
           msg=$(printf '%s' "$lines" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
           echo "::error title=Failing tests::${msg}"
