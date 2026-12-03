@@ -2,6 +2,8 @@ package orchestrate
 
 import (
 	"encoding/json"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -134,5 +136,33 @@ func TestGapsTrustAPageAndASourcedTable(t *testing.T) {
 	typed := AppSpec{Owner: "u", Slug: "runs", Sections: json.RawMessage(`[{"kind":"form"},{"kind":"table","source_script":"runs"},{"kind":"chart","source_script":"runs"}]`)}
 	if got := appGapSavedNotShown(typed); len(got) != 0 {
 		t.Fatalf("a table over a source counted as not showing entries: %v", got)
+	}
+}
+
+// A page that keeps a person's data in app.state is told to keep it as a
+// record of theirs, in the app's database with the rest, whether the call is
+// in its html or in a script it loads (a ported app's bundle). A flag, not a
+// refusal: an older app keeps working.
+func TestAPageKeepingDataInAppStateIsToldToUseRecords(t *testing.T) {
+	spec := AppSpec{Sections: json.RawMessage(`[{"id":"page","kind":"html","html":"<script>app.records.list().then(draw)</script>"}]`)}
+	if gaps := appGapAppState(appPageTexts(spec, nil)); len(gaps) != 0 {
+		t.Errorf("a page that keeps nothing in app.state was flagged: %v", gaps)
+	}
+	if gaps := appGapAppState(appPageTexts(spec, []string{`const n=await window.app.state.get("prefs");`})); len(gaps) != 1 || !strings.Contains(gaps[0], `kind such as "prefs"`) || !strings.Contains(gaps[0], "app.me()") {
+		t.Errorf("a bundle keeping data in app.state: %v", gaps)
+	}
+	html := AppSpec{Sections: json.RawMessage(`[{"id":"page","kind":"html","html":"<script>app.state.set('name', n)</script>"}]`)}
+	if gaps := appGapAppState(appPageTexts(html, nil)); len(gaps) != 1 {
+		t.Errorf("a page's own html keeping data in app.state: %v", gaps)
+	}
+	if b := gapBlock(appGapAppState(appPageTexts(html, nil))); !strings.Contains(b, "WORTH ADDING") {
+		t.Errorf("the gap is not reported as worth changing: %q", b)
+	}
+
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "assets"), 0o755)
+	os.WriteFile(filepath.Join(dir, "assets", "app.js"), []byte(`app.state.set("prefs",{name:n})`), 0o644)
+	if got := folderScriptAssets(dir); len(got) != 1 || len(appGapAppState(got)) != 1 {
+		t.Errorf("the working copy's bundle was not read: %v", got)
 	}
 }

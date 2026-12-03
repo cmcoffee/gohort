@@ -13,6 +13,9 @@ package orchestrate
 import (
 	"encoding/json"
 	"fmt"
+	"os"
+	"path"
+	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
@@ -36,10 +39,79 @@ func appBuildGaps(user string, spec AppSpec, in appGapInput) string {
 	gaps = append(gaps, appGapAssets(user, spec, in)...)
 	gaps = append(gaps, appGapCopiedTool(user, spec)...)
 	gaps = append(gaps, appUnusedEndpoints(spec)...)
+	gaps = append(gaps, appGapAppState(appPageTexts(spec, storeScriptAssets(spec)))...)
+	return gapBlock(gaps)
+}
+
+// gapBlock is gaps as the block a report ends with, or "".
+func gapBlock(gaps []string) string {
 	if len(gaps) == 0 {
 		return ""
 	}
 	return "\n\nWORTH ADDING (found in the app, not failures; leave one out only if the owner asked for it that way):\n- " + strings.Join(gaps, "\n- ") + "\n"
+}
+
+// appStateRE finds the page keeping something in app.state.
+var appStateRE = regexp.MustCompile(`\bapp\.state\.(?:get|set|remove|clear)\b`)
+
+// appGapAppState is the page keeping a person's data in app.state rather
+// than the app's database: a setting, where they left off, their name. It
+// works, and older apps keep it, but it lives apart from the app's records,
+// where a script, a manager's report or an export never sees it. texts are
+// the page's html and its own scripts.
+func appGapAppState(texts []string) []string {
+	for _, t := range texts {
+		if appStateRE.MatchString(t) {
+			return []string{`the page keeps something in app.state: keep it as a record of the person's instead (a kind such as "prefs", saved with app.records.save and read with app.records.list({where: {kind: "prefs"}})), so it lives in the app's database with the rest of its data, and read their name from app.me() rather than asking for it`}
+		}
+	}
+	return nil
+}
+
+// appPageTexts is the page's html sections and the given script texts.
+func appPageTexts(spec AppSpec, scripts []string) []string {
+	var texts []string
+	for _, sec := range appSectionList(spec) {
+		texts = append(texts, mapStr(sec, "html"))
+	}
+	return append(texts, scripts...)
+}
+
+// storeScriptAssets is the text of the installed app's own scripts (its .js
+// and .mjs assets), which a ported page's bundle lives in.
+func storeScriptAssets(spec AppSpec) []string {
+	names, err := ListAppAssets(spec.Owner, spec.Slug)
+	if err != nil {
+		return nil
+	}
+	var out []string
+	for _, n := range names {
+		if ext := strings.ToLower(path.Ext(n)); ext != ".js" && ext != ".mjs" {
+			continue
+		}
+		if data, _, err := ReadAppAsset(spec.Owner, spec.Slug, n); err == nil {
+			out = append(out, string(data))
+		}
+	}
+	return out
+}
+
+// folderScriptAssets is the text of a working copy's own scripts, in dir's
+// assets folder.
+func folderScriptAssets(dir string) []string {
+	var out []string
+	for _, pat := range []string{"*.js", "*.mjs"} {
+		files, _ := filepath.Glob(filepath.Join(dir, "assets", pat))
+		for _, f := range files {
+			if fi, err := os.Lstat(f); err != nil || !fi.Mode().IsRegular() || fi.Size() > MaxAppAssetBytes {
+				continue
+			}
+			if data, err := os.ReadFile(f); err == nil {
+				out = append(out, string(data))
+			}
+		}
+	}
+	return out
 }
 
 // appSectionList is the app's sections, each with its kind made explicit the

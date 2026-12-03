@@ -158,8 +158,11 @@ func (T *OrchestrateApp) CheckAppFolder(ctx context.Context, user, dir string) (
 	if err != nil {
 		return "", err
 	}
+	// What to change that would not stop it installing, read from the
+	// working copy's own page and scripts (app_def_gaps.go).
+	gaps := gapBlock(appGapAppState(appPageTexts(spec, folderScriptAssets(dir))))
 	if len(spec.Checks) == 0 {
-		return "It builds, and nothing found would stop it installing. It has no checks yet: add them to checks.json, one for each thing the app is supposed to do.", nil
+		return "It builds, and nothing found would stop it installing. It has no checks yet: add them to checks.json, one for each thing the app is supposed to do." + gaps, nil
 	}
 	if err := validateAppChecks(spec); err != nil {
 		return "", fmt.Errorf("%s", strings.TrimPrefix(err.Error(), "NOT SAVED: "))
@@ -167,7 +170,7 @@ func (T *OrchestrateApp) CheckAppFolder(ctx context.Context, user, dir string) (
 	t := T.personTurn(ctx, user)
 	t.folderChecks = true
 	t.folderAssets = filepath.Join(dir, "assets")
-	return appChecksReport(t.runAppChecks(spec, true)), nil
+	return appChecksReport(t.runAppChecks(spec, true)) + gaps, nil
 }
 
 // AppChecksScore is how the checks of an app folder went, counted: what a

@@ -13,16 +13,6 @@ app.action(name, body, opts)  POST an action, {message, saved, records, result}.
                               meanwhile (show it: it is how a person knows
                               a five-minute download is alive)
 app.cancelAction(name)        stop this person's running action of that name
-app.state.get(key)            what an older app saved for this person under
-                              key (null when nothing). Every open of an app
-                              starts fresh, reloads included: localStorage
-                              lasts one visit. A new app keeps where someone
-                              left off, and their settings, as a record of
-                              theirs (a kind such as "prefs") and offers it
-                              on load ("Continue where you left off?")
-app.state.set(key, value)     keep value (any JSON) for this person
-app.state.remove(key)         forget one
-app.state.clear()             forget everything the app saved for them
 app.work()                    this person's work in the app, newest first:
                               each {job, kind: "action"|"ask", name,
                               running, progress, done, outcome, started}.
@@ -95,7 +85,7 @@ WHO IS USING IT: the page's app.me() and a script's me() give {id, username, nam
 ITS DATABASE: every app has its own database, with nothing to set up. Each kind of data lives in one of two scopes, the app's choice:
   - a person's own records: app.records in the page, records() and query() in a script, and an action returns the records it changes;
   - shared collections, which every user of the app reads (app.shared(name) in the page, the shared variable in a script) and actions write ({"shared": {name: [records]}}).
-A record is a JSON object stored under its key field (record_key in app.json, "id" when unset). A query is {where, order, limit, after}: where holds each field to a value or one comparison (= != < <= > >= in contains), order is one field (- first for descending), limit is at most 500, and after pages on. app.records.count(where) counts. Keep a person's settings or where they left off as a record too (a kind such as "prefs"), not in app.state. Files a person adds are kept on a record (app.files); data the app ships with goes in assets/.
+A record is a JSON object stored under its key field (record_key in app.json, "id" when unset). A query is {where, order, limit, after}: where holds each field to a value or one comparison (= != < <= > >= in contains), order is one field (- first for descending), limit is at most 500, and after pages on. app.records.count(where) counts. Anything kept between sessions is a record too: a person's settings, or where they left off, as a record of theirs (a kind such as "prefs"). There is no other store for it. Files a person adds are kept on a record (app.files); data the app ships with goes in assets/.
 
 PORTING FROM SQLITE, OR ANY DATABASE: each table becomes a kind of record (a kind field naming it); its primary key, the record key; a row, a record; a foreign key, a field holding the other record's key; WHERE, ORDER BY and LIMIT, a query. A join or an aggregate is a data source that reads the kinds it needs: for heavy SQL, load them into an in-memory sqlite3 inside the script and query that, within the run. A table every user should see is a shared collection; anything per person stays their records. Bring existing rows over with an import action: the page picks the .db file (<input type=file>) and sends it, the action opens it with sqlite3 and returns its rows as records.
 

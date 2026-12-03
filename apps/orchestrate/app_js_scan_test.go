@@ -602,14 +602,19 @@ func TestVerifyNotesWorkThePageWouldLoseOnLeaving(t *testing.T) {
 }
 
 // Verify tells a page that keeps its place in localStorage that it now opens
-// fresh, and says nothing to one that reads it only or uses app.state.
+// fresh, and to keep it as a record of the person's (app.state is retired),
+// and says nothing to one that reads it only or already uses app.state.
 func TestVerifyNotesAPageThatKeepsItsPlaceInLocalStorage(t *testing.T) {
 	for html, want := range map[string]bool{
 		`<script>localStorage.setItem("step", s)</script>`:                           true,
 		`<script>var s = localStorage.getItem("step")</script>`:                      false,
 		`<script>localStorage.setItem("step", s); app.state.set("step", s)</script>`: false,
 	} {
-		got := strings.Contains(strings.Join(jsPageNotes(html), "\n"), "app.state.set(key, value)")
+		notes := strings.Join(jsPageNotes(html), "\n")
+		if strings.Contains(notes, "app.state") {
+			t.Errorf("%s: the note teaches app.state: %q", html, notes)
+		}
+		got := strings.Contains(notes, `as a record of theirs (a kind such as "prefs"`)
 		if got != want {
 			t.Errorf("%s: noted %v, want %v", html, got, want)
 		}

@@ -4,7 +4,8 @@ import "regexp"
 
 // Every open of an app starts fresh, reloads included: its page's
 // localStorage lasts one visit, and what it keeps between visits it keeps
-// with app.state (apps/customapps/view_state.go). Pages written before that
+// in its records (an older page, in app.state: apps/customapps/
+// view_state.go). Pages written before that
 // kept where the person was in localStorage and had it put back on every
 // open; they now open fresh until they move it.
 

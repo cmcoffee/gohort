@@ -7,6 +7,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/cmcoffee/gohort/core/apppage"
 )
 
 // window.app, run in node against a stand-in fetch: the URLs it builds, the
@@ -287,8 +289,32 @@ setTimeout(function() {
 // PageAPI is what an agent writing a page is told window.app offers, so a
 // call the helper defines and PageAPI leaves out is one the agent guesses at
 // (an Anvil run reached for app.records.get, which there is not).
+//
+// app.state is the exception: retired, kept for pages that already call it
+// and named to nobody, so an author keeps what lasts between sessions in the
+// app's records.
 func TestPageAPINamesEveryCallTheHelperDefines(t *testing.T) {
-	for _, m := range regexp.MustCompile(`[{,]([A-Za-z]+):function`).FindAllStringSubmatch(appPageHelper, -1) {
+	var live []string
+	retired := false
+	for _, line := range strings.Split(appPageHelper, "\n") {
+		switch {
+		case strings.HasPrefix(line, "state:{"):
+			retired = true
+		case retired && strings.HasPrefix(line, "clear:function("):
+			retired = false
+			continue
+		}
+		if !retired {
+			live = append(live, line)
+		}
+	}
+	if !strings.Contains(appPageHelper, "state:{get:function") {
+		t.Error("app.state was taken out of the helper: pages that already call it would break (to be removed in 0.10, with a migration)")
+	}
+	if strings.Contains(PageAPI, "app.state") || strings.Contains(apppage.Contract, "app.state.") {
+		t.Error("app.state is still taught to authors")
+	}
+	for _, m := range regexp.MustCompile(`[{,]([A-Za-z]+):function`).FindAllStringSubmatch(strings.Join(live, "\n"), -1) {
 		if !strings.Contains(PageAPI, "."+m[1]+"(") {
 			t.Errorf("window.app defines %s, and PageAPI does not name it", m[1])
 		}

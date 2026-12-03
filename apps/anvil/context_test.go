@@ -59,10 +59,13 @@ func TestAProjectsNamesAreKeptOutOfItsSearches(t *testing.T) {
 func TestAnAppProjectIsToldWhatItsPageCanCall(t *testing.T) {
 	T := &Anvil{}
 	text := T.projectContext(Project{Name: "Tool", Kind: KindClone, Source: sourceApp, AppSlug: "harrier-intake"}, t.TempDir())
-	for _, want := range []string{"app.records.list(query)", "app.records.count(where)", "app.records.remove(id)", "a fresh run", "app.state.get"} {
+	for _, want := range []string{"app.records.list(query)", "app.records.count(where)", "app.records.remove(id)", "a fresh run", `as a record of theirs (a kind such as "prefs"`} {
 		if !strings.Contains(text, want) {
 			t.Errorf("the app project's context lacks %q", want)
 		}
+	}
+	if strings.Contains(text, "app.state") {
+		t.Error("the app project's context still teaches app.state, which is retired")
 	}
 	if text := T.projectContext(Project{Name: "Repo", Kind: KindClone, RepoURL: "https://example.com/r.git"}, t.TempDir()); strings.Contains(text, "window.app") {
 		t.Error("a repository that is not an app was told about window.app")

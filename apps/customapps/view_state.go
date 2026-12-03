@@ -16,6 +16,14 @@ package customapps
 // app.state is per person and per app, on every device, capped, and listed
 // on the app's Settings page with a Clear. It is the same table the old
 // saved view used, so a view saved before this reads back through it.
+//
+// RETIRED (0.9.849): no author is told of it any more. What an app keeps
+// between sessions is a record of the person's, in the app's database with
+// the rest of its data, where its scripts, queries and reports see it; here
+// it sat in a table of its own that nothing else read. Pages that already
+// call it keep working, and checks flag them (app_def_gaps.go). To be removed
+// in 0.10, with each app's remaining values moved into the person's records
+// (kind "prefs"): a data migration, made on a branch.
 
 import (
 	"encoding/json"
@@ -269,7 +277,7 @@ const (
 	// freshStartChange is what Fix with Builder asks for.
 	freshStartChange = "Every open of an app now starts fresh, a reload included: localStorage lasts one visit. " +
 		"This app keeps where the person was in localStorage, so it now forgets it. " +
-		"Move what would let them carry on (the step, tab or item they were on, an unsent draft) to app.state.set, " +
-		"and on load read it with app.state.get and offer it (\"Continue where you left off?\") rather than restoring it unasked. " +
+		"Keep what would let them carry on (the step, tab or item they were on, an unsent draft) as a record of theirs (a kind such as \"prefs\", saved with app.records.save), " +
+		"and on load read it with app.records.list({where: {kind: \"prefs\"}}) and offer it (\"Continue where you left off?\") rather than restoring it unasked. " +
 		"Keep localStorage only for what matters within one visit, or drop it."
 )
