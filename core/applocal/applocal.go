@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/appreach"
 )
 
 // AppMemoryNamespace is the memory of owner's app slug, kept in the store of
@@ -190,13 +191,13 @@ type AppCredentials struct {
 	Used map[string]time.Time `json:"used,omitempty"`
 }
 
-// Choice is how the app lends credential name: "read" when nothing was
-// chosen.
+// Choice is how the app lends credential name: appreach.DefaultChoice when
+// nothing was chosen (read, but withhold for the owner's own MCP server).
 func (a AppCredentials) Choice(name string) string {
 	if v := strings.TrimSpace(a.Lend[name]); v != "" {
 		return v
 	}
-	return "read"
+	return appreach.DefaultChoice(name)
 }
 
 // IsOff reports whether credential name is kept out of the app.

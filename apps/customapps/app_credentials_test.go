@@ -1,6 +1,7 @@
 package customapps
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -13,7 +14,9 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/applocal"
+	"github.com/cmcoffee/gohort/core/mcppersonal"
 	"github.com/cmcoffee/gohort/tools/appscript"
+	"github.com/cmcoffee/gohort/tools/temptool"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -333,5 +336,69 @@ func TestTheOwnerChoosesWhetherTheAppLendsTheirMCPSignIn(t *testing.T) {
 	applocal.UpdateAppCredentials("alice", "desk", func(c *applocal.AppCredentials) { c.Lend = nil; c.Off = nil })
 	if got := T.appLends("carol"); len(got) != 0 {
 		t.Errorf("a sign-in was offered as an account to connect: %v", got)
+	}
+}
+
+// The owner's own MCP server (one they added for themselves) is listed on
+// What it reaches when a script names one of its tools, starts as Only mine
+// (a run for someone else is refused it until lent), and is lent for reads
+// or not at all.
+func TestTheOwnerLendsTheirOwnMCPServerOrKeepsIt(t *testing.T) {
+	T := sharingTestApp(t)
+	credStore(t)
+	AuthSetUser(AuthDB(), "alice", "pw", true)
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			ID     any    `json:"id"`
+			Method string `json:"method"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		if strings.HasPrefix(req.Method, "notifications/") {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		var result any = map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "serverInfo": map[string]any{"name": "fake"}}
+		if req.Method == "tools/list" {
+			result = map[string]any{"tools": []map[string]any{{"name": "search_issues", "description": "Find issues.", "inputSchema": map[string]any{"type": "object"}}}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}))
+	t.Cleanup(srv.Close)
+	if err := mcppersonal.Save(mcppersonal.Server{Owner: "alice", Name: "tracker", URL: srv.URL}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mcppersonal.Check(context.Background(), "alice", "tracker"); err != nil {
+		t.Fatal(err)
+	}
+	tool := mcppersonal.Tools(&ToolSession{Username: "alice"}, "alice", nil)[0].Tool.Name
+	spec := AppSpec{Slug: "desk2", Name: "Desk", Owner: "alice", RecordKey: "id",
+		DataSources: []AppDataSource{{Name: "issues", Script: "x", Capabilities: []string{"tool:" + tool}}}}
+	key := temptool.PersonalMCPReachKey("tracker")
+	rows := func() []map[string]any {
+		w := appAs(t, T, spec, "alice", httptest.NewRequest(http.MethodGet, "/apps/desk2/_settings/reach", nil))
+		var out struct {
+			Rows []map[string]any `json:"rows"`
+		}
+		json.Unmarshal(w.Body.Bytes(), &out)
+		return out.Rows
+	}
+	choose := func(lend string) int {
+		return appAs(t, T, spec, "alice", httptest.NewRequest(http.MethodPost, "/apps/desk2/_settings/reach", strings.NewReader(`{"name":"`+key+`","lend":"`+lend+`"}`))).Code
+	}
+	got := rows()
+	if len(got) != 1 || got[0]["name"] != key || got[0]["lend"] != "withhold" || got[0]["decide_own_mcp"] != true {
+		t.Fatalf("the owner's own server on What it reaches: %v", got)
+	}
+	if applocal.LoadAppCredentials("alice", "desk2").Choice(key) != "withhold" {
+		t.Error("the owner's own server is lent before they chose to")
+	}
+	for lend, want := range map[string]int{"write": 400, "own": 400, "read": 200} {
+		if c := choose(lend); c != want {
+			t.Errorf("choosing %s: %d, want %d", lend, c, want)
+		}
+	}
+	if got := rows(); got[0]["lend"] != "read" || applocal.LoadAppCredentials("alice", "desk2").Choice(key) != "read" {
+		t.Errorf("after lending it: %v", got)
 	}
 }

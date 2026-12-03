@@ -28,6 +28,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appreach"
+	"github.com/cmcoffee/gohort/core/mcppersonal"
 )
 
 // ScriptCallableTool finds the tool named name that user's scripts may call,
@@ -55,6 +56,12 @@ func ScriptCallableTool(db Database, user, name string) (TempTool, error) {
 		if ct, _, isMCP := scriptMCPTool(name); isMCP {
 			if c, ok := ct.(interface{ NeedsConfirm() bool }); ok && c.NeedsConfirm() {
 				return TempTool{}, fmt.Errorf("%q asks before it runs (its name suggests it changes something on the server), and a script has nobody to ask, so it cannot be called from an app", name)
+			}
+			return TempTool{Name: name}, nil
+		}
+		if def, server, ok := scriptPersonalMCPTool(user, name); ok {
+			if def.NeedsConfirm {
+				return TempTool{}, fmt.Errorf("%q asks before it runs (its name says it changes something on %s), and a script has nobody to ask, so it cannot be called from an app", name, server)
 			}
 			return TempTool{Name: name}, nil
 		}
@@ -93,6 +100,18 @@ func CallToolForScript(sess *ToolSession, name string, args map[string]any) (str
 		Log("[temptool/script] %s's app calls MCP %s (%s)", sess.Username, name, server)
 		return run.RunWithSession(args, &ToolSession{Username: sess.Username, DB: sess.DB, Ctx: sess.Context()})
 	}
+	// One of the owner's own MCP servers: theirs, with their token, so
+	// reached for someone else using the app only when they lend it.
+	if def, server, ok := scriptPersonalMCPTool(sess.Username, name); ok {
+		if _, err := ScriptCallableTool(sess.DB, sess.Username, name); err != nil {
+			return "", err
+		}
+		if err := personalMCPReachRefusal(sess, server); err != nil {
+			return "", err
+		}
+		Log("[temptool/script] %s's app calls %s on their own MCP server %s", sess.Username, name, server)
+		return def.Handler(sess.Context(), args)
+	}
 	tt, err := ScriptCallableTool(sess.DB, sess.Username, name)
 	if err != nil {
 		return "", err
@@ -122,6 +141,53 @@ func scriptMCPTool(name string) (ChatTool, string, bool) {
 	}
 	return nil, "", false
 }
+
+// scriptPersonalMCPTool is name among owner's own MCP servers' tools (core/
+// mcppersonal), as their agents see it, and its server. Built for a run as
+// the owner, which is how such a tool runs: their server answers for them.
+func scriptPersonalMCPTool(owner, name string) (AgentToolDef, string, bool) {
+	owner, name = strings.TrimSpace(owner), strings.TrimSpace(name)
+	if owner == "" || name == "" {
+		return AgentToolDef{}, "", false
+	}
+	server, ok := mcppersonal.ServerOf(owner, name)
+	if !ok {
+		return AgentToolDef{}, "", false
+	}
+	for _, def := range mcppersonal.Tools(&ToolSession{Username: owner}, owner, nil) {
+		if def.Tool.Name == name {
+			return def, server, true
+		}
+	}
+	return AgentToolDef{}, "", false
+}
+
+// ScriptPersonalMCPServer is owner's own MCP server whose tool name is, for
+// the app's What it reaches.
+func ScriptPersonalMCPServer(owner, name string) (string, bool) {
+	_, server, ok := scriptPersonalMCPTool(owner, name)
+	return server, ok
+}
+
+// personalMCPReachRefusal is why this run may not reach the owner's own MCP
+// server, or nil: kept out by the app, or someone else using it without the
+// owner's lend (appreach.PersonalMCPRefusal).
+func personalMCPReachRefusal(sess *ToolSession, server string) error {
+	person := strings.TrimSpace(sess.CredentialPerson)
+	if person == strings.TrimSpace(sess.Username) {
+		person = ""
+	}
+	return appreach.Rules{
+		Person: person,
+		Lend:   sess.CredentialLend,
+		Off:    func(name string) bool { return sess.DeniedCredentials[name] },
+		Used:   sess.CredentialUsed,
+	}.PersonalMCPRefusal(server, sess.Username)
+}
+
+// PersonalMCPReachKey is how an app's rules name the owner's own MCP server
+// (appreach.PersonalMCPKey).
+func PersonalMCPReachKey(server string) string { return appreach.PersonalMCPKey(server) }
 
 // MCPReachKey is how an app's credential rules (core/applocal's
 // AppCredentials, a session's CredentialLend and DeniedCredentials) name the

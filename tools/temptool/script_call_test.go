@@ -1,11 +1,17 @@
 package temptool
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/appreach"
+	"github.com/cmcoffee/gohort/core/mcppersonal"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -163,4 +169,111 @@ func TestAnAppKeepsItsOwnersMCPSignInByItsChoice(t *testing.T) {
 	if err := run("carol", "withhold", true, "reachtest-dep_get_page"); err != nil || ranAs != "owner" || len(used) != 0 {
 		t.Errorf("the deployment's server: ran %q, used %v, %v", ranAs, used, err)
 	}
+}
+
+// One of the owner's own MCP servers (one they added for themselves) is
+// reached from their app's scripts as their agents reach it: when the owner
+// uses the app, always; when someone else does, only once the owner lends it
+// for reads, the opposite default of a sign-in to the deployment's server;
+// never when the app keeps it out; and never a tool that would stop to ask.
+func TestAnAppReachesItsOwnersOwnMCPServerByTheirLend(t *testing.T) {
+	saved, savedAuth := RootDB, AuthDB
+	db := &DBase{Store: kvlite.MemStore()}
+	RootDB = db
+	AuthDB = func() Database { return db }
+	t.Cleanup(func() { RootDB, AuthDB = saved, savedAuth })
+	AuthSetUser(db, "owner", "pw", true)
+	srv := httptest.NewServer(http.HandlerFunc(ownMCPHandler))
+	t.Cleanup(srv.Close)
+	if err := mcppersonal.Save(mcppersonal.Server{Owner: "owner", Name: "tracker", URL: srv.URL}, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := mcppersonal.Check(context.Background(), "owner", "tracker"); err != nil {
+		t.Fatal(err)
+	}
+	var search, create string
+	for _, d := range mcppersonal.Tools(&ToolSession{Username: "owner"}, "owner", nil) {
+		switch {
+		case strings.HasSuffix(d.Tool.Name, "search_issues"):
+			search = d.Tool.Name
+		case strings.HasSuffix(d.Tool.Name, "create_issue"):
+			create = d.Tool.Name
+		}
+	}
+	if search == "" || create == "" {
+		t.Fatal("the owner's server offers no tools")
+	}
+	if s, ok := ScriptPersonalMCPServer("owner", search); !ok || s != "tracker" {
+		t.Errorf("the server of the owner's own tool: %q %v", s, ok)
+	}
+	if _, err := ScriptCallableTool(db, "owner", search); err != nil {
+		t.Errorf("a script may not call the owner's own read: %v", err)
+	}
+	if _, err := ScriptCallableTool(db, "owner", create); err == nil || !strings.Contains(err.Error(), "asks before it runs") {
+		t.Errorf("a tool that asks first was callable from a script: %v", err)
+	}
+
+	key := PersonalMCPReachKey("tracker")
+	var used []string
+	run := func(person, lend string, off bool) (string, error) {
+		sess := &ToolSession{Username: "owner", DB: db, Ctx: context.Background(), CredentialPerson: person,
+			CredentialUsed: func(n string) { used = append(used, n) },
+			CredentialLend: func(n string) string {
+				if n == key && lend != "" {
+					return lend
+				}
+				return appreach.DefaultChoice(n)
+			}}
+		if off {
+			sess.DeniedCredentials = map[string]bool{key: true}
+		}
+		return CallToolForScript(sess, search, map[string]any{"q": "printer"})
+	}
+	if out, err := run("", "", false); err != nil || !strings.Contains(out, "called search_issues q=printer") {
+		t.Errorf("the owner using their own app: %q %v", out, err)
+	}
+	if _, err := run("dana", "", false); err == nil || !strings.Contains(err.Error(), "answers for its owner alone") {
+		t.Errorf("someone else, nothing lent: %v", err)
+	}
+	if out, err := run("dana", "read", false); err != nil || !strings.Contains(out, "called search_issues") {
+		t.Errorf("someone else, lent for reads: %q %v", out, err)
+	}
+	if _, err := run("", "read", true); err == nil || !strings.Contains(err.Error(), "kept from tracker") {
+		t.Errorf("an app that keeps it out, run by the owner: %v", err)
+	}
+	if len(used) == 0 || used[0] != key {
+		t.Errorf("a reach of the owner's server was not heard: %v", used)
+	}
+}
+
+// ownMCPHandler is an MCP server with a read and a write, saying what it was
+// called with.
+func ownMCPHandler(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		ID     any            `json:"id"`
+		Method string         `json:"method"`
+		Params map[string]any `json:"params"`
+	}
+	json.NewDecoder(r.Body).Decode(&req)
+	if strings.HasPrefix(req.Method, "notifications/") {
+		w.WriteHeader(http.StatusAccepted)
+		return
+	}
+	var result any
+	switch req.Method {
+	case "initialize":
+		result = map[string]any{"protocolVersion": "2025-03-26", "capabilities": map[string]any{}, "serverInfo": map[string]any{"name": "fake"}}
+	case "tools/list":
+		result = map[string]any{"tools": []map[string]any{
+			{"name": "search_issues", "description": "Find issues.", "inputSchema": map[string]any{"type": "object",
+				"properties": map[string]any{"q": map[string]any{"type": "string"}}}},
+			{"name": "create_issue", "description": "File an issue.", "inputSchema": map[string]any{"type": "object"}},
+		}}
+	case "tools/call":
+		args, _ := req.Params["arguments"].(map[string]any)
+		q, _ := args["q"].(string)
+		result = map[string]any{"content": []map[string]any{{"type": "text", "text": "called " + req.Params["name"].(string) + " q=" + q}}}
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 }

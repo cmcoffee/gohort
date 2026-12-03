@@ -650,6 +650,24 @@ func namedTools(owner string, taken map[string]bool) (tools []named, whole map[s
 	return tools, whole
 }
 
+// ServerOf is the name of owner's server whose tool an agent or an app's
+// script knows as name (named as Tools names it, with nothing taken), in
+// either shape.
+func ServerOf(owner, name string) (string, bool) {
+	tools, whole := namedTools(owner, nil)
+	for server, w := range whole {
+		if w == name {
+			return server, true
+		}
+	}
+	for _, n := range tools {
+		if n.name == name {
+			return n.server.Name, true
+		}
+	}
+	return "", false
+}
+
 // Offers reports whether one of owner's servers, on or off, offers a tool an
 // agent knows by name, in either shape. An agent's tool list keeps such a
 // name while its server is switched off, as it keeps any tool that is theirs.

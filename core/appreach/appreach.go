@@ -62,18 +62,58 @@ func From(ctx context.Context) (Rules, bool) {
 // of thing.
 func MCPKey(server string) string { return "mcp:" + server }
 
-// Choice is the app's choice for name: "read" when none was made.
+// personalMCPPrefix starts the key of an owner's own MCP server
+// (PersonalMCPKey).
+const personalMCPPrefix = "mcp-own:"
+
+// PersonalMCPKey names one of the owner's own MCP servers (one they added for
+// themselves, core/mcppersonal) in an app's rules. Unlike a credential or a
+// sign-in to the deployment's server, it is not lent until its owner lends
+// it: their own server, with their token, answers for them alone.
+func PersonalMCPKey(server string) string { return personalMCPPrefix + server }
+
+// IsPersonalMCPKey reports whether name is a PersonalMCPKey.
+func IsPersonalMCPKey(name string) bool { return strings.HasPrefix(name, personalMCPPrefix) }
+
+// DefaultChoice is the lend of name when the app made no choice: withhold for
+// the owner's own MCP server, read for anything else.
+func DefaultChoice(name string) string {
+	if IsPersonalMCPKey(name) {
+		return "withhold"
+	}
+	return "read"
+}
+
+// Choice is the app's choice for name: DefaultChoice when none was made.
 func (r Rules) Choice(name string) string {
 	if r.Lend != nil {
 		if c := strings.TrimSpace(r.Lend(name)); c != "" {
 			return c
 		}
 	}
-	return "read"
+	return DefaultChoice(name)
 }
 
 // IsOff reports whether the app keeps name out of every run.
 func (r Rules) IsOff(name string) bool { return r.Off != nil && r.Off(name) }
+
+// PersonalMCPRefusal says why a run may not reach owner's own MCP server, or
+// nil. The app may keep it out of every run, and a run for someone else
+// reaches it only when the owner lent it for reads. A run that reaches it is
+// heard by Used.
+func (r Rules) PersonalMCPRefusal(server, owner string) error {
+	key := PersonalMCPKey(server)
+	if r.IsOff(key) {
+		return fmt.Errorf("this app is kept from %s: its owner turned it off for the app", server)
+	}
+	if strings.TrimSpace(r.Person) != "" && r.Choice(key) != "read" {
+		return fmt.Errorf("%s is %s's own MCP server, which answers for its owner alone: it is reached when someone else uses this app only if they lend it, under What it reaches on the app's Settings page", server, owner)
+	}
+	if r.Used != nil {
+		r.Used(key)
+	}
+	return nil
+}
 
 // MCPRefusal says why a run may not reach the owner's sign-in to MCP server,
 // or nil. The sign-in is kept out of every run when the app turns it off, and

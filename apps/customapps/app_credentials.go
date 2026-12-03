@@ -36,6 +36,7 @@ import (
 	"github.com/cmcoffee/gohort/core/applocal"
 	"github.com/cmcoffee/gohort/core/appreach"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/mcppersonal"
 	"github.com/cmcoffee/gohort/core/ui"
 	"github.com/cmcoffee/gohort/tools/appscript"
 	"github.com/cmcoffee/gohort/tools/temptool"
@@ -179,6 +180,52 @@ func appMCPServers(owner string, spec AppSpec, creds applocal.AppCredentials) []
 	return out
 }
 
+// appPersonalMCPServers is the owner's own MCP servers (ones they added for
+// themselves) whose tools the app's scripts name or have reached, in name
+// order. Not lent to anyone else using the app until the owner lends one.
+func appPersonalMCPServers(owner string, spec AppSpec, creds applocal.AppCredentials) []string {
+	seen := map[string]bool{}
+	declare := func(caps []string) {
+		for _, c := range caps {
+			if n, ok := strings.CutPrefix(strings.TrimSpace(c), "tool:"); ok {
+				if server, ok := temptool.ScriptPersonalMCPServer(owner, n); ok {
+					seen[server] = true
+				}
+			}
+		}
+	}
+	for _, ds := range spec.DataSources {
+		declare(ds.Capabilities)
+	}
+	for _, a := range spec.Actions {
+		declare(a.Capabilities)
+	}
+	for key := range creds.Used {
+		if server, ok := strings.CutPrefix(key, temptool.PersonalMCPReachKey("")); ok {
+			if _, still := mcppersonal.Load(owner, server); still {
+				seen[server] = true
+			}
+		}
+	}
+	out := make([]string, 0, len(seen))
+	for server := range seen {
+		out = append(out, server)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// personalMCPListed is the server key names when it is one of the app's
+// owner's own MCP servers.
+func personalMCPListed(owner string, spec AppSpec, key string) (string, bool) {
+	for _, server := range appPersonalMCPServers(owner, spec, applocal.LoadAppCredentials(owner, spec.Slug)) {
+		if temptool.PersonalMCPReachKey(server) == key {
+			return server, true
+		}
+	}
+	return "", false
+}
+
 // mcpServerListed is the server key names when it is one of the app's MCP
 // sign-ins, keyed as its rules name it (temptool.MCPReachKey).
 func mcpServerListed(owner string, spec AppSpec, key string) (string, bool) {
@@ -252,6 +299,26 @@ func (T *CustomApps) appReachRows(a *appCall) (any, error) {
 			"lend": lend, "used": !creds.IsOff(key), "decide_mcp": true,
 		})
 	}
+	for _, server := range appPersonalMCPServers(a.owner, a.spec, creds) {
+		key := temptool.PersonalMCPReachKey(server)
+		srv, _ := mcppersonal.Load(a.owner, server)
+		goes := srv.URL
+		if u, err := url.Parse(srv.URL); err == nil && u.Host != "" {
+			goes = u.Host
+		}
+		how := "named by its scripts"
+		if t, ok := creds.Used[key]; ok {
+			how = "used since " + t.Format("Jan 2, 2006")
+		}
+		lend := creds.Choice(key)
+		if lend != lendRead {
+			lend = lendWithhold
+		}
+		rows = append(rows, map[string]any{
+			"name": key, "label": server + " (your own MCP server)", "goes": goes, "how": how,
+			"lend": lend, "used": !creds.IsOff(key), "decide_own_mcp": true,
+		})
+	}
 	return map[string]any{"rows": rows}, nil
 }
 
@@ -271,6 +338,9 @@ func (T *CustomApps) saveAppLend(a *appCall, in struct {
 	}
 	if !T.appCredentialListed(a, name) {
 		return nil, jsonapi.BadRequest("this app does not use a credential of yours named " + name)
+	}
+	if server, ok := personalMCPListed(a.owner, a.spec, name); ok && lend != lendRead && lend != lendWithhold {
+		return nil, jsonapi.BadRequest(server + " is your own MCP server: it is lent for reads or not at all")
 	}
 	if server, ok := mcpServerListed(a.owner, a.spec, name); ok && lend != lendRead && lend != lendWithhold {
 		return nil, jsonapi.BadRequest("your sign-in to " + server + " is lent for reads or not at all: a script reads with it, and someone's own sign-in is never behind your app's scripts")
@@ -326,6 +396,9 @@ func (T *CustomApps) appCredentialListed(a *appCall, name string) bool {
 	if _, ok := mcpServerListed(a.owner, a.spec, name); ok {
 		return true
 	}
+	if _, ok := personalMCPListed(a.owner, a.spec, name); ok {
+		return true
+	}
 	for _, n := range appCredentialNames(a.owner, a.spec, applocal.LoadAppCredentials(a.owner, a.spec.Slug)) {
 		if n == name {
 			return true
@@ -353,6 +426,12 @@ func reachSection(spec AppSpec, user, owner, base string) *ui.Section {
 		signIn.Label, signIn.Help = "Owner's for reads", "Its scripts read with the owner's sign-in. Only the owner can lend it again once it is disallowed."
 	}
 	signIns := []ui.SelectOption{signIn, withhold}
+	ownServer := ui.SelectOption{Value: lendRead, Label: "Lend for reads", Help: "Their runs of the app reach your own server with your token, for tools that never ask first, and what it answers goes to the app's scripts."}
+	ownWithhold := ui.SelectOption{Value: lendWithhold, Label: "Only mine", Help: "Your own server answers for you alone: their runs of the app are refused it, with a reason. The starting choice."}
+	if maintainer {
+		ownServer.Label, ownServer.Help = "Owner's for reads", "Their runs reach the owner's own server. Only the owner can lend it."
+	}
+	ownServers := []ui.SelectOption{ownServer, ownWithhold}
 	return &ui.Section{
 		Title:    "What it reaches",
 		Subtitle: "Your credentials and sign-ins this app uses, and how it lends each to the people you share it with.",
@@ -361,6 +440,7 @@ func reachSection(spec AppSpec, user, owner, base string) *ui.Section {
 			"Theirs makes them use their own for everything; Mine, writes too sends their writes as you; Disallow keeps it from their runs. " +
 			"Your own runs, and the app's scheduled ones, use your keys as always. Turn Used by the app off to keep a credential out of it entirely, yours included.\n\n" +
 			"A sign-in to an MCP server (one each person signs in to with their own account) is lent for reads or not at all: what a script reads goes to your code, so nobody's own sign-in is ever behind it.\n\n" +
+			"Your own MCP server (one you added for yourself) answers for you alone until you lend it here: then the app's scripts reach it with your token when others use the app, for tools that never ask first.\n\n" +
 			"Listed: the credentials and MCP tools its scripts name, the ones an imported app's names are mapped to, and any it has used.",
 		Body: ui.Table{
 			Source: base + "/_settings/reach",
@@ -374,6 +454,7 @@ func reachSection(spec AppSpec, user, owner, base string) *ui.Section {
 			RowActions: []ui.RowAction{
 				{Type: "segmented", Field: "lend", OnlyIf: "decide", PostTo: base + "/_settings/reach", Options: choices},
 				{Type: "segmented", Field: "lend", OnlyIf: "decide_mcp", PostTo: base + "/_settings/reach", Options: signIns},
+				{Type: "segmented", Field: "lend", OnlyIf: "decide_own_mcp", PostTo: base + "/_settings/reach", Options: ownServers},
 				{Type: "toggle", Field: "used", Label: "Used by the app", PostTo: base + "/_settings/reach/used/{name}"},
 			},
 		},
