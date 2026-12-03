@@ -241,18 +241,21 @@ func (c *toolCtx) codeTools() []AgentToolDef {
 	if writes && commitRefusal(c.project, c.user, c.isAdmin) == "" {
 		tools = append(tools, c.haltable(c.commitTool()))
 	}
-	if c.project.Source == sourceApp || holdsAppFolder(c.base) {
-		tools = append(tools, c.appChecksTool(), c.tryPageTool())
+	// A gohort app in the project, or a checkout one may be started in. The
+	// tools are fixed for the turn, so the ones that check an app come with
+	// start_app: offered only from the next turn, an app ported in one turn
+	// was built blind, against a stand-in module, and refused at install.
+	appHere := c.project.Source == sourceApp || holdsAppFolder(c.base)
+	canStart := !appHere && writes && c.project.Kind == KindClone
+	if appHere || canStart {
+		tools = append(tools, c.appChecksTool(), c.tryPageTool(), c.appGuideTool())
+	}
+	if canStart {
+		tools = append(tools, c.haltable(c.startAppTool()))
 	}
 	// What the installed app did in real use (app_runs.go).
 	if c.project.Source == sourceApp {
 		tools = append(tools, c.appRunsTool())
-	}
-	// A gohort app in the project, or one to start: how its folder is built.
-	if c.project.Source == sourceApp || holdsAppFolder(c.base) {
-		tools = append(tools, c.appGuideTool())
-	} else if writes && c.project.Kind == KindClone {
-		tools = append(tools, c.haltable(c.startAppTool()))
 	}
 	if c.hasCheck() {
 		tools = append(tools, c.checkTool())

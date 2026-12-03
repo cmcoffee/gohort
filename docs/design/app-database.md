@@ -172,3 +172,33 @@ set and the owner's refused, a data source reading and refused a write, an
 action writing a global row and the person's own row mid-run. It found two
 bugs, fixed before the commit: an action that ran long had no database, and
 a scalar row answered with the store's marker.
+
+## Ported by Anvil (0.9.854)
+
+Anvil ported a small Flask and SQLite app (members, books, ratings, a
+username sign-in) into an app on a throwaway instance. The port worked in
+three turns and its import matched the SQLite data, and it found what this
+release changes:
+
+- **The page's jobs lacked the app being run.** A preview or test load of an
+  app not yet installed (or a working copy adding a table) refused every
+  `database.global_` call: the data source and action jobs fell back to the
+  installed app, which declared no such table. They now carry the spec being
+  run.
+- **A row keeps an id that names its key.** Every id was rewritten as the
+  key's string, so a ported `max(ids) + 1` failed on a str. An object's `id`
+  is kept when it already names the key (`7` under `"7"`), else set to the
+  key, as before. No stored row changes: rows written before kept the string.
+- **Its users are not ported.** The port kept the old sign-in and stamped
+  every imported member with the importer. The porting recipe now says a
+  users table and its sign-in become `app.me()` / `me()`, and an import keeps
+  each row's old owner as a field.
+- **Anvil is told to start the app** on a project of code (not empty, not an
+  app) and gets the database note there; `app_checks`, `try_page` and
+  `app_guide` come with `start_app`, since a turn's tools are fixed and the
+  first turn otherwise built against a stand-in module.
+- **Approvals.** App tool cards offer Allow for this session; a command
+  reading a quoted heredoc is granted by its command. The confirm summary now
+  carries each value whole: the check read only a value's first line and
+  first 200 characters, so a command on a later line ran on a grant (or as a
+  look around) for the first.

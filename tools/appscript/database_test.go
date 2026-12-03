@@ -124,3 +124,27 @@ func TestAScriptReachesTheAppsDatabase(t *testing.T) {
 		t.Error("an unknown call was taken")
 	}
 }
+
+// A row's own id is kept when it names the row's key: a table ported from
+// SQLite kept integer ids, and with every id rewritten as the key's string,
+// the app's max(ids) + 1 failed on a str. An id that names some other key is
+// still the key.
+func TestARowKeepsAnIdThatNamesItsKey(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	d := AppDB{Spec: AppSpec{Owner: "olive", Slug: "club"}, User: db, Global: db, UID: "olive", Alias: "p_olive", Role: "owner"}
+	if row, _ := d.Set(TierUser, "members", "7", map[string]any{"id": 7.0, "name": "Member"}); row["id"] != 7.0 {
+		t.Errorf("an integer id under its own key came back as %#v", row["id"])
+	}
+	if v, _, _ := d.Get(TierUser, "members", "7"); v.(map[string]any)["id"] != 7.0 {
+		t.Errorf("read back, the id is %#v", v.(map[string]any)["id"])
+	}
+	if row, _ := d.Set(TierUser, "members", "8", map[string]any{"id": 9.0}); row["id"] != "8" {
+		t.Errorf("an id naming another key was kept: %#v", row["id"])
+	}
+	d.Set(TierUser, "members", "10", map[string]any{"id": 10.0, "created": "2026-01-01T00:00:00Z"})
+	d.Set(TierUser, "members", "9", map[string]any{"id": 9.0, "created": "2026-01-01T00:00:00Z"})
+	rows, _, _ := d.List(TierUser, "members", `{"where": {"created": "2026-01-01T00:00:00Z"}}`)
+	if len(rows) != 2 || RowKey(rows[0]["id"]) != "10" {
+		t.Errorf("rows of one created stamp are not in key order: %v", rows)
+	}
+}

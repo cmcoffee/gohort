@@ -96,6 +96,9 @@ func (c *toolCtx) tryPage(ctx context.Context, args map[string]any) (string, err
 			return "", fmt.Errorf("%s", strings.TrimPrefix(err.Error(), `check "try_page", `))
 		}
 	}
+	if err := c.needAppFolder(); err != nil {
+		return "", err
+	}
 	if BrowserCheckPage == nil {
 		return "", fmt.Errorf("there is no browser in this build, so the page cannot be loaded")
 	}

@@ -226,6 +226,40 @@ func formatArgs(args map[string]any) string {
 	return strings.Join(lines, "\n")
 }
 
+// ConfirmArgCut ends a value the confirm summary cut short. A decision read
+// from one argument (a command line checked against a standing grant) is not
+// made on a value carrying it: the call is asked about.
+const ConfirmArgCut = "[cut here: the rest is not shown]"
+
+// confirmArgLimit is how much of one value the confirm summary shows.
+const confirmArgLimit = 16 << 10
+
+// formatConfirmArgs is the summary a Confirm hook gets: formatArgs's "key:
+// value" lines, with each value whole where formatArgs clips it to 200
+// characters, and each line of a value after its first indented two spaces,
+// so no line of a value can pass as another argument. A gate that checked a
+// command line read only what formatArgs kept: its first line, its first 200
+// characters, and a command after either ran on a grant for the first.
+func formatConfirmArgs(args map[string]any) string {
+	if len(args) == 0 {
+		return ""
+	}
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var lines []string
+	for _, k := range keys {
+		v := strings.ReplaceAll(stringify(args[k]), "\r\n", "\n")
+		if len(v) > confirmArgLimit {
+			v = textutil.Clip(v, confirmArgLimit) + "\n" + ConfirmArgCut
+		}
+		lines = append(lines, k+": "+strings.ReplaceAll(v, "\n", "\n  "))
+	}
+	return strings.Join(lines, "\n")
+}
+
 // countBatchDupes reports how many calls in a batch were deduped onto the
 // canonical call at results index canon. Used only to tell the model how many
 // copies it actually emitted — "you issued this 3 times" lands where "this was
@@ -2611,7 +2645,7 @@ func (lr *loopRun) recordResponse() loopAction {
 
 		// Confirmation check.
 		if lr.needsConfirm[tc.Name] || lr.asksFirst(tc.Name) {
-			if !lr.confirmFn(tc.Name, formatArgs(tc.Args)) {
+			if !lr.confirmFn(tc.Name, formatConfirmArgs(tc.Args)) {
 				Debug("[agent_loop] prompt-tool denied: %s", tc.Name)
 				denied := fmt.Sprintf("Tool call to %s was denied.", tc.Name)
 				if f := lr.cfg.ConfirmRefusal; f != nil {
@@ -4067,7 +4101,7 @@ func (lr *loopRun) toolRoundPlanCalls() loopAction {
 		}
 
 		if (lr.needsConfirm[tc.Name] || lr.asksFirst(tc.Name)) && !lr.droppedLaterThisRound(tc.Name) {
-			if !lr.confirmFn(tc.Name, formatArgs(tc.Args)) {
+			if !lr.confirmFn(tc.Name, formatConfirmArgs(tc.Args)) {
 				Debug("[agent_loop] tool call denied by user: %s", tc.Name)
 				// The bare "denied by user" line TAUGHT a workaround:
 				// agents whose governed tool was denied on scheduled

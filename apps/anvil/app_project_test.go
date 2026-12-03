@@ -262,8 +262,8 @@ func TestAnAppProjectRunsItsChecksOnTheWorkingCopy(t *testing.T) {
 		}
 		return nil
 	}
-	if tool(&toolCtx{project: Project{Kind: KindClone}}) != nil {
-		t.Error("a project that is not an app offers app_checks")
+	if tool(&toolCtx{project: Project{Kind: KindClone}, readOnly: true}) != nil || tool(&toolCtx{project: Project{Kind: KindRoot}}) != nil {
+		t.Error("a project that is not an app, and cannot start one, offers app_checks")
 	}
 	c := &toolCtx{user: "alice", project: p, base: base}
 	run := tool(c)
@@ -488,8 +488,29 @@ func TestABundleProjectIsPortedIntoANewApp(t *testing.T) {
 	}
 	c := &toolCtx{user: "alice", udb: udb, project: p, base: base, sessionID: "s1"}
 	start := named(c, "start_app")
-	if start == nil || named(c, "app_guide") != nil {
-		t.Fatalf("a project with no app offers start_app %v, app_guide %v", start != nil, named(c, "app_guide") != nil)
+	if start == nil {
+		t.Fatal("a project with no app does not offer start_app")
+	}
+	// The tools that check an app come with start_app, since the turn's
+	// tools are fixed: an app started this turn is checked this turn. Before
+	// the start they say to start it.
+	for _, name := range []string{"app_checks", "try_page", "app_guide"} {
+		if named(c, name) == nil {
+			t.Errorf("a project that may start an app does not offer %s beside start_app", name)
+		}
+	}
+	if _, err := named(c, "app_checks").Handler(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "start_app") {
+		t.Errorf("app_checks before the start: %v", err)
+	}
+	if _, err := named(c, "try_page").Handler(context.Background(), nil); err == nil || !strings.Contains(err.Error(), "start_app") {
+		t.Errorf("try_page before the start: %v", err)
+	}
+	// Told, too, that porting the code means starting the app, and what an
+	// app keeps and who uses it, before it designs the port.
+	for _, want := range []string{"call start_app first", "THE APP'S DATABASE", "sign-in are not ported"} {
+		if !strings.Contains(T.projectContext(p, base), want) {
+			t.Errorf("a project of code to port is not told %q", want)
+		}
 	}
 	if named(&toolCtx{user: "alice", udb: udb, project: p, base: base, readOnly: true}, "start_app") != nil {
 		t.Error("a reader may start an app")
@@ -517,8 +538,8 @@ func TestABundleProjectIsPortedIntoANewApp(t *testing.T) {
 	if _, err := start.Handler(context.Background(), map[string]any{"name": "Again"}); err == nil {
 		t.Error("a second start was not refused")
 	}
-	if !strings.Contains(T.projectContext(p, base), "app_guide") {
-		t.Error("the assistant is not pointed at app_guide")
+	if ctx := T.projectContext(p, base); !strings.Contains(ctx, "app_guide") || strings.Contains(ctx, "call start_app first") {
+		t.Error("the assistant is not pointed at app_guide, or is still told to start the app")
 	}
 
 	w := serve("alice", "POST", "/api/project/"+p.ID+"/install_new", "{}")

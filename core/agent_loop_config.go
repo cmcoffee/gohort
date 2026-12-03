@@ -84,7 +84,8 @@ type AgentToolDef struct {
 }
 
 // ConfirmFunc is called to ask the user whether a tool call should proceed.
-// It receives the tool name and a human-readable summary of the arguments.
+// It receives the tool name and a human-readable summary of the arguments
+// (formatConfirmArgs: each value whole, its later lines indented).
 // Return true to allow, false to deny.
 type ConfirmFunc func(toolName string, argsSummary string) bool
 

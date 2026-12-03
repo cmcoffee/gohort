@@ -99,6 +99,13 @@ func (T *Anvil) projectContext(p Project, base string) string {
 	if p.Kind == KindClone && p.Source != sourceApp && projectIsEmpty(base) {
 		b.WriteString("The project is empty. When the person asks for an app, build a gohort app: one they install and open here in gohort. start_app starts its folder and says how one is built. There are two sizes. A light app is the page alone, like an artifact: app.json with one html section and page.html, no scripts, for a page that shows, computes or plays something (a calculator, a game, a chart of numbers it is given); it can still keep each person's entries with app.records. A full app adds data sources and actions: build one whenever what they ask for keeps data beyond simple entries (a database, a history, data shared between people), needs a backend, calls an outside service, or runs on a schedule. Build a standalone project instead (a static website to host elsewhere, a CLI, a library) only when that is what they asked for; when the request does not make it plain which, ask before building.\n")
 	}
+	// Code brought here that may become an app. Unsaid, asked to migrate a
+	// Flask and SQLite app into gohort, the assistant never called start_app:
+	// it wrote a stand-in gohort module to test against, guessed app.json,
+	// kept the old sign-in, and the install was refused.
+	if p.Kind == KindClone && p.Source != sourceApp && !holdsAppFolder(base) && !projectIsEmpty(base) {
+		b.WriteString("When the person asks to port, migrate or turn this code into a gohort app (one they install and open here in gohort), call start_app first: it starts the app's folder and says how one is built. Build the app in it, and check it with app_checks and try_page as you go, never with a gohort module or runner of your own. " + apppage.Database + "\n")
+	}
 	// Searches leave the deployment, and nothing else tells the agent that
 	// this work is not public (searchPrivateTerms is what they are checked
 	// against).

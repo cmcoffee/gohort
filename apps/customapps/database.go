@@ -117,7 +117,7 @@ func (T *CustomApps) dbSet(a *appCall, in dbSetIn) (any, error) {
 	if err != nil {
 		return nil, dbFail(err)
 	}
-	return map[string]any{"key": row["id"], "row": row}, nil
+	return map[string]any{"key": appscript.RowKey(row["id"]), "row": row}, nil
 }
 
 func (T *CustomApps) dbUnset(a *appCall, _ struct{}) (any, error) {

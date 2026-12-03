@@ -393,7 +393,7 @@ func (c *toolCtx) startAppTool() AgentToolDef {
 		Tool: Tool{
 			Name: "start_app",
 			Description: "Start a gohort app in this project: writes app.json, page.html and NOTES.md at the project's top, the starter of a new app, and returns how an app's folder is built (its files, its scripts, what its page may call, its checks). " +
-				"Use it to port this project's code into a gohort app, then build the app in those files. The owner makes it one of their apps with Install as a new app (on the project's bar, or in its Project menu). Refused when the project already has an app.json at its top.",
+				"When asked to port, migrate or turn this project's code into a gohort app, call it first, then build the app in those files and check it with app_checks and try_page as you go. The owner makes it one of their apps with Install as a new app (on the project's bar, or in its Project menu). Refused when the project already has an app.json at its top.",
 			Parameters: map[string]ToolParam{
 				"name":        {Type: "string", Description: "The app's name, as people will see it."},
 				"slug":        {Type: "string", Description: "Optional: its address, /apps/<slug>/; made from the name when left out."},
@@ -453,7 +453,7 @@ func (c *toolCtx) appGuideTool() AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "app_guide",
-			Description: "How this project's gohort app is built: what app.json, page.html, data/, actions/, lib/ and checks.json hold, how a script reads its records and what it prints, what the page may call through window.app. Read it before writing or changing the app's files.",
+			Description: "How a gohort app's folder is built, this project's or one you port into it: what app.json, page.html, data/, actions/, lib/ and checks.json hold, how a script reads its records and what it prints, what the page may call through window.app. Read it before writing or changing the app's files.",
 			Parameters:  map[string]ToolParam{},
 		},
 		Handler: func(ctx context.Context, _ map[string]any) (string, error) {
@@ -618,6 +618,16 @@ func (c *toolCtx) notesFit(rel, before, after string) error {
 	return fmt.Errorf("NOTES.md would be %d characters, over the %d the app's notes are held to, so the change was not made. It is a standing summary (purpose, decisions and why, open items), not a log: fold the new point into what is there and shorten older entries, then write it again", n, limit)
 }
 
+// needAppFolder refuses a tool that works on the app's folder while the
+// project has none yet: the app tools are offered beside start_app, so one
+// started this turn can be checked in the same turn.
+func (c *toolCtx) needAppFolder() error {
+	if c.project.Source == sourceApp || holdsAppFolder(c.base) {
+		return nil
+	}
+	return fmt.Errorf("this project has no app.json at its top yet: start the app with start_app (or move its files to the top), then run this again")
+}
+
 // appChecksTool runs the app's checks (checks.json) on the working copy, as
 // a save would run them, and installs nothing. Without it the assistant had
 // no way to run them: one wrote its own runner for checks.json and guessed at
@@ -631,6 +641,9 @@ func (c *toolCtx) appChecksTool() AgentToolDef {
 			Parameters: map[string]ToolParam{},
 		},
 		Handler: func(ctx context.Context, _ map[string]any) (string, error) {
+			if err := c.needAppFolder(); err != nil {
+				return "", err
+			}
 			o, err := appHost()
 			if err != nil {
 				return "", err

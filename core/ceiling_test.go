@@ -430,7 +430,11 @@ const (
 	// password hashes under bcrypt. It needs auth's own hashing and table, so
 	// it lives beside them, and the main package calls it once AuthDB is
 	// wired (HEAD stood at the edge of the slack, 2472).
-	coreExportCeiling = 2448
+	// 2449: ConfirmArgCut, the mark the confirm summary ends a cut value
+	// with. The summary is core's (the agent loop renders it) and the check
+	// reading a command out of it is orchestrate's, which must refuse a cut
+	// value rather than grant on what is left (HEAD stood at 2473).
+	coreExportCeiling = 2449
 
 	// coreExportSlack is a small band on the export count only. A file here
 	// legitimately grows an exported helper or two during ordinary work, and a

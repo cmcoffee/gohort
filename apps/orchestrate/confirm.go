@@ -380,11 +380,29 @@ func confirmationCoversCall(spec *ToolConfirmation, args string) bool {
 // answer may become the next call's standing grant.
 func (t *chatTurn) confirmAppToolCall(name string, spec *ToolConfirmation, args string) bool {
 	argValue := argFromPreview(args, spec.GrantArg)
+	// A command reading a quoted heredoc is checked as its first line: the
+	// heredoc is text it reads (heredocHead). Never as a look around, since
+	// the text may be the script it runs.
+	heredoc := false
+	if spec.GrantArg != "" {
+		argValue, heredoc = heredocHead(argValue)
+	}
 
 	// A line that only looks around (ls, cat, grep, a version check) runs
 	// unasked where the tool allows it, as Claude Code does.
-	if spec.ReadsRunUnasked && spec.GrantArg != "" && readOnlyLine(argValue) {
+	if spec.ReadsRunUnasked && spec.GrantArg != "" && !heredoc && readOnlyLine(argValue) {
 		return true
+	}
+	// Allowed for the rest of this conversation. Offered on every card of a
+	// tool that lets a yes be remembered: in a port, an assistant's python3
+	// heredocs and rm -rf __pycache__ lines offered only Allow once, and its
+	// first turn stopped eleven times.
+	sessionKey := ""
+	if spec.CanRemember() {
+		sessionKey = t.sessionAllowKey(name)
+		if sessionAllowed(sessionKey) {
+			return true
+		}
 	}
 
 	// A grant the user already gave answers without interrupting them. This
@@ -407,10 +425,11 @@ func (t *chatTurn) confirmAppToolCall(name string, spec *ToolConfirmation, args 
 	}
 
 	req := toolConfirmRequest{
-		tool:    name,
-		prompt:  spec.Prompt,
-		detail:  args,
-		because: "the " + name + " tool requires approval for each call",
+		tool:       name,
+		prompt:     spec.Prompt,
+		detail:     args,
+		because:    "the " + name + " tool requires approval for each call",
+		sessionKey: sessionKey,
 	}
 	// Offer a standing grant only when the tool allows one AND the call is
 	// one that can be described narrowly. A shell line the guard refuses is
@@ -459,26 +478,39 @@ func (t *chatTurn) noteGrantUsed(name string, g ToolGrant) {
 		"text": "✓ " + what + " ran on a standing approval you gave. Manage it under Permissions."})
 }
 
-// argFromPreview pulls one argument's value out of the formatted argument
-// string the loop hands the confirm hook.
+// argFromPreview pulls one argument's value out of the summary the loop
+// hands the confirm hook (formatConfirmArgs): its "key: value" line, and the
+// lines after it indented two spaces, which are the rest of the same value.
 //
-// The hook receives arguments already rendered for display, not the map, so
-// this reads the value back out of that rendering. It is best-effort by
-// nature: a value it cannot find yields "", which makes the call ungrantable
-// and therefore asked about — the safe direction for a parse that failed.
+// A value the summary cut short yields "", as does one it cannot find, which
+// makes the call ungrantable and therefore asked about: the safe direction.
+// Only the first line of a value used to be read, so "ls" with a second line
+// ran unasked as a look around.
 func argFromPreview(preview, argName string) string {
 	if argName == "" {
 		return ""
 	}
-	for _, line := range strings.Split(preview, "\n") {
-		line = strings.TrimSpace(line)
+	lines := strings.Split(preview, "\n")
+	for i, line := range lines {
 		rest, ok := strings.CutPrefix(line, argName+":")
 		if !ok {
 			rest, ok = strings.CutPrefix(line, argName+"=")
 		}
-		if ok {
-			return strings.TrimSpace(strings.Trim(strings.TrimSpace(rest), "\"'"))
+		if !ok {
+			continue
 		}
+		val := []string{rest}
+		for _, more := range lines[i+1:] {
+			cont, ok := strings.CutPrefix(more, "  ")
+			if !ok {
+				break
+			}
+			val = append(val, cont)
+		}
+		if strings.TrimSpace(val[len(val)-1]) == ConfirmArgCut {
+			return ""
+		}
+		return strings.TrimSpace(strings.Trim(strings.TrimSpace(strings.Join(val, "\n")), "\"'"))
 	}
 	return ""
 }

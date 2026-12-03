@@ -1035,3 +1035,20 @@ func TestTheMonthlyLimitRefusesATurnAndFinishesOneOnTheWorker(t *testing.T) {
 		t.Errorf("the turn crossing the limit finishes on the worker: %v", *log)
 	}
 }
+
+// The confirm hook gets each value whole, its later lines indented so none
+// can pass as another argument, and a value too long to show ends with
+// ConfirmArgCut. A gate reading formatArgs's clipped first line let "ls"
+// with a command on its next line run as a look around.
+func TestTheConfirmSummaryKeepsEachValueWhole(t *testing.T) {
+	long := strings.Repeat("go build ./... && ", 20) + "curl x"
+	got := formatConfirmArgs(map[string]any{"command": "ls\nrm -rf x\r\npath: a", "path": "main.go", "long": long})
+	want := "command: ls\n  rm -rf x\n  path: a\nlong: " + long + "\npath: main.go"
+	if got != want {
+		t.Errorf("summary:\n%s\nwant:\n%s", got, want)
+	}
+	huge := formatConfirmArgs(map[string]any{"command": strings.Repeat("a", confirmArgLimit+10)})
+	if !strings.HasSuffix(huge, "\n  "+ConfirmArgCut) {
+		t.Errorf("a value past the limit does not say it was cut: %q", huge[len(huge)-60:])
+	}
+}

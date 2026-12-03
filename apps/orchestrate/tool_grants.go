@@ -17,6 +17,7 @@ package orchestrate
 
 import (
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -569,6 +570,82 @@ func sedScriptReadOnly(sc string) bool {
 func isDirChange(part string) bool {
 	f := strings.Fields(part)
 	return len(f) >= 1 && len(f) <= 2 && f[0] == "cd"
+}
+
+// heredocMarker is a quoted heredoc's start: <<'EOF', <<"EOF", <<-'EOF'.
+var heredocMarker = regexp.MustCompile(`^<<(-?)[ \t]*(?:'([A-Za-z_][A-Za-z0-9_]*)'|"([A-Za-z_][A-Za-z0-9_]*)")`)
+
+// heredocHead reads a command line whose first line hands a quoted heredoc
+// to its command (python3 - <<'EOF', its lines, then EOF): its first line
+// with the marker taken out, and true. A quoted delimiter keeps the shell
+// from expanding anything in the lines, so they are text the command reads,
+// as an argument would be: python3 with a heredoc does what python3 -c does.
+// Anything else comes back as it was, with false: no marker outside quotes,
+// an unquoted delimiter (its lines expand $(...)), more than one marker, or
+// a line after the closing one, which the shell would run.
+//
+// The lines are only text to the command, not to the check: a command that
+// reads its stdin as a script (sed -f -) does what they say, so a heredoc
+// line is never a look around that runs unasked; it runs on a grant for
+// its command, or is asked about.
+func heredocHead(cmd string) (string, bool) {
+	cmd = strings.TrimSpace(strings.ReplaceAll(cmd, "\r\n", "\n"))
+	first, body, ok := strings.Cut(cmd, "\n")
+	if !ok {
+		return cmd, false
+	}
+	rs := []rune(first)
+	quote, at := rune(0), -1
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		switch {
+		case quote != 0:
+			if quote == '"' && r == '\\' {
+				i++
+			} else if r == quote {
+				quote = 0
+			}
+		case r == '\\':
+			i++
+		case r == '\'' || r == '"':
+			quote = r
+		case r == '<' && i+1 < len(rs) && rs[i+1] == '<':
+			if at >= 0 || (i+2 < len(rs) && rs[i+2] == '<') {
+				return cmd, false
+			}
+			at = i
+			i++
+		}
+	}
+	if at < 0 || quote != 0 {
+		return cmd, false
+	}
+	from := string(rs[at:])
+	m := heredocMarker.FindStringSubmatch(from)
+	if m == nil {
+		return cmd, false
+	}
+	tag := m[2] + m[3]
+	lines := strings.Split(body, "\n")
+	end := -1
+	for i, l := range lines {
+		if m[1] == "-" {
+			l = strings.TrimLeft(l, "\t")
+		}
+		if l == tag {
+			end = i
+			break
+		}
+	}
+	if end < 0 {
+		return cmd, false
+	}
+	for _, l := range lines[end+1:] {
+		if strings.TrimSpace(l) != "" {
+			return cmd, false
+		}
+	}
+	return strings.Join(strings.Fields(string(rs[:at])+" "+from[len(m[0]):]), " "), true
 }
 
 // grantPrefixesFor is what a card for cmd offers to remember: the prefix of

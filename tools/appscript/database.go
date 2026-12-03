@@ -21,8 +21,10 @@ package appscript
 import (
 	"encoding/json"
 	"fmt"
+	"math"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -192,8 +194,10 @@ func rowValue(row map[string]any) any {
 }
 
 // Set stores value under key (a new key when key is ""), and answers the row
-// as stored: an object keeps its fields, with id set to the key; any other
-// value is held as {"id", "value"}. A row keeps its first created stamp; a
+// as stored: an object keeps its fields, with id set to the key unless it
+// already names it (an integer id 7 under key "7" stays 7, so an id ported
+// from SQLite comes back as the number it was); any other value is held as
+// {"id", "value"}. A row keeps its first created stamp; a
 // global row is stamped with who wrote it and when.
 func (d AppDB) Set(tier, table, key string, value any) (map[string]any, error) {
 	db, tbl, err := d.where(tier, table)
@@ -217,7 +221,9 @@ func (d AppDB) Set(tier, table, key string, value any) (map[string]any, error) {
 	} else {
 		row = map[string]any{"value": value, scalarMark: true}
 	}
-	row["id"] = key
+	if RowKey(row["id"]) != key {
+		row["id"] = key
+	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	lock := userLock(d.UID, d.Spec.Slug)
 	if tier == TierGlobal {
@@ -312,11 +318,29 @@ func (d AppDB) Rows(tier, table string) ([]map[string]any, error) {
 		if ci != cj {
 			return ci < cj
 		}
-		ki, _ := rows[i]["id"].(string)
-		kj, _ := rows[j]["id"].(string)
-		return ki < kj
+		return RowKey(rows[i]["id"]) < RowKey(rows[j]["id"])
 	})
 	return rows, nil
+}
+
+// RowKey is the key a row's id names: the id itself, or an integer id
+// written as its digits. "" for an id that names no key.
+func RowKey(id any) string {
+	switch v := id.(type) {
+	case string:
+		return v
+	case json.Number:
+		return v.String()
+	case float64:
+		if v == math.Trunc(v) && math.Abs(v) < 1e15 {
+			return strconv.FormatInt(int64(v), 10)
+		}
+	case int:
+		return strconv.Itoa(v)
+	case int64:
+		return strconv.FormatInt(v, 10)
+	}
+	return ""
 }
 
 // List is a table's rows as query asks for them (where, order, limit, after),

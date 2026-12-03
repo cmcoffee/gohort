@@ -1630,7 +1630,7 @@ func runDataSource(user string, db, udb Database, spec AppSpec, ds AppDataSource
 // the caller's, which its records came from and gohort.query searches.
 func runDataSourceIn(user string, db, udb Database, spec AppSpec, ds AppDataSource, args map[string]any, caller string, check bool) (string, error) {
 	// A data source runs when a page asks for it: someone is looking.
-	j := appscript.Job{Owner: user, DB: db, Slug: spec.Slug, Kind: "data", Name: ds.Name, Language: ds.Language, Script: ds.Script, Caps: ds.Capabilities, Args: args, Caller: caller, Libs: spec.Libraries, Interactive: true, Check: check,
+	j := appscript.Job{Owner: user, DB: db, Slug: spec.Slug, Kind: "data", Name: ds.Name, Language: ds.Language, Script: ds.Script, Caps: ds.Capabilities, Args: args, Caller: caller, Libs: spec.Libraries, Interactive: true, Check: check, Spec: &spec,
 		Reads: ds.Reads, KeyField: recordKeyField(spec), Records: udb}
 	withAppCredentials(&j, user, spec.Slug)
 	// What waited on the person's own account is said on the page, which
@@ -1982,7 +1982,7 @@ func runActionAndPersist(owner string, ownerDB, udb Database, spec AppSpec, act 
 	// in the outcome, which is where they read how the press went.
 	var needs []string
 	var needsMu sync.Mutex
-	j := appscript.Job{Owner: owner, DB: ownerDB, Slug: spec.Slug, Kind: "action", Name: act.Name, Language: act.Language, Script: act.Script, Caps: act.Capabilities, Args: args, Caller: by, Libs: spec.Libraries,
+	j := appscript.Job{Owner: owner, DB: ownerDB, Slug: spec.Slug, Kind: "action", Name: act.Name, Language: act.Language, Script: act.Script, Caps: act.Capabilities, Args: args, Caller: by, Libs: spec.Libraries, Spec: &spec,
 		Interactive: how.Interactive, Long: how.Long, Ctx: how.Ctx, OnProgress: how.OnProgress, OnNotify: how.OnNotify, Check: how.Check,
 		Reads: act.Reads, KeyField: recordKeyField(spec), CallerKey: how.CallerKey, Records: udb,
 		OnConnectNeeded: func(_, name string) {

@@ -333,3 +333,124 @@ func TestALineThatOnlyReadsRunsUnasked(t *testing.T) {
 	}
 	<-done
 }
+
+// A value's later lines are read with it, and one the summary cut short is
+// not read at all: a gate that read only the first line ran "ls" with a
+// command on its next line as a look around.
+func TestArgFromPreviewReadsTheWholeValue(t *testing.T) {
+	preview := "command: ls\n  rm -rf x\n  path: a\npath: main.go"
+	if got := argFromPreview(preview, "command"); got != "ls\nrm -rf x\npath: a" {
+		t.Errorf("command = %q", got)
+	}
+	if got := argFromPreview(preview, "path"); got != "main.go" {
+		t.Errorf("a value's line was read as an argument: path = %q", got)
+	}
+	if got := argFromPreview("command: go build ./...\n  "+ConfirmArgCut, "command"); got != "" {
+		t.Errorf("a cut value was read: %q", got)
+	}
+
+	udb := grantDB(t)
+	turn := &chatTurn{user: "twoliner", udb: udb, sse: &sseWriter{live: &syncBuf{}}}
+	spec := &ToolConfirmation{Prompt: "Run a command?", Scope: "p", GrantArg: "command", ReadsRunUnasked: true}
+	done := answerNextCard("twoliner", "deny")
+	if turn.confirmAppToolCall("run", spec, "command: ls\n  rm -rf x") {
+		t.Error("a look around with a command on its next line ran unasked")
+	}
+	<-done
+}
+
+// A command reading a quoted heredoc is checked as its first line, the
+// heredoc being text it reads; anything the shell would read otherwise is
+// left whole, and asked about.
+func TestAHeredocIsCheckedAsItsCommand(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"python3 - <<'EOF'\nimport x\nprint(1)\nEOF":       "python3 -",
+		"cd sub && python3 - <<\"PY\"\nprint($HOME)\nPY\n": "cd sub && python3 -",
+		"cat <<-'END' | head\n\tline\n\tEND":               "cat | head",
+	} {
+		if got, ok := heredocHead(cmd); !ok || got != want {
+			t.Errorf("heredocHead(%q) = %q %v, want %q", cmd, got, ok, want)
+		}
+	}
+	for _, cmd := range []string{
+		"python3 - <<EOF\n$(rm -rf x)\nEOF",          // unquoted: its lines expand
+		"python3 - <<'EOF'\nprint(1)\nEOF\nrm -rf x", // a line after the end runs
+		"echo \"<<'X'\"\nrm -rf x\nX",                // the marker is in quotes
+		"python3 - <<'EOF'\nprint(1)\nEOF2",          // never ended
+		"python3 - <<'A' <<'B'\nA\nB",                // two
+		"cat <<<'EOF'\nEOF",                          // a here-string
+		"python3 x.py",                               // one line
+	} {
+		if _, ok := heredocHead(cmd); ok {
+			t.Errorf("%q was read as a heredoc", cmd)
+		}
+	}
+
+	udb := grantDB(t)
+	turn := &chatTurn{user: "porter", udb: udb, sse: &sseWriter{live: &syncBuf{}}}
+	spec := &ToolConfirmation{Prompt: "Run a command?", Scope: "p", GrantArg: "command", ReadsRunUnasked: true}
+	done := answerNextCard("porter", "always")
+	if !turn.confirmAppToolCall("run", spec, "command: python3 - <<'EOF'\n  print(1)\n  EOF") {
+		t.Fatal("the card was not allowed")
+	}
+	<-done
+	if gs := listToolGrants(udb, "p"); len(gs) != 1 || gs[0].Prefix != "python3" {
+		t.Fatalf("remembered %+v", gs)
+	}
+	ran := make(chan bool, 1)
+	go func() { ran <- turn.confirmAppToolCall("run", spec, "command: python3 - <<'EOF'\n  print(2)\n  EOF") }()
+	select {
+	case ok := <-ran:
+		if !ok {
+			t.Error("a granted heredoc was refused")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("a heredoc to a granted command asked")
+	}
+	// Never a look around: its text may be the script the command runs.
+	done = answerNextCard("porter", "deny")
+	if turn.confirmAppToolCall("run", spec, "command: sed -n -f /dev/stdin a.txt <<'EOF'\n  w out.txt\n  EOF") {
+		t.Error("a heredoc ran unasked as a look around")
+	}
+	<-done
+}
+
+// An app tool's card offers Allow for this session, which covers its later
+// calls in the conversation, a line no grant could cover included; another
+// conversation asks again.
+func TestAnAppToolCardAllowsForTheSession(t *testing.T) {
+	udb := grantDB(t)
+	turn := func(conv string) *chatTurn {
+		return &chatTurn{user: "sessioner", udb: udb, sse: &sseWriter{live: &syncBuf{}}, askConversation: conv}
+	}
+	spec := &ToolConfirmation{Prompt: "Run a command?", Scope: "p", GrantArg: "command"}
+	done := answerNextCard("sessioner", "session")
+	if !turn("c1").confirmAppToolCall("run", spec, "command: find . -name __pycache__ -exec rm -rf {} +") {
+		t.Fatal("the card was not allowed")
+	}
+	<-done
+	ran := make(chan bool, 1)
+	go func() { ran <- turn("c1").confirmAppToolCall("run", spec, "command: rm -rf $(ls)") }()
+	select {
+	case ok := <-ran:
+		if !ok {
+			t.Error("a call allowed for the session was refused")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("a call allowed for the session asked again")
+	}
+	done = answerNextCard("sessioner", "deny")
+	if turn("c2").confirmAppToolCall("run", spec, "command: ls") {
+		t.Error("another conversation was covered")
+	}
+	<-done
+	never := &ToolConfirmation{Prompt: "Wipe it?", Scope: "p", NeverRemember: true}
+	done = answerNextCard("sessioner", "session")
+	turn("c1").confirmAppToolCall("wipe", never, "")
+	<-done
+	done = answerNextCard("sessioner", "deny")
+	if turn("c1").confirmAppToolCall("wipe", never, "") {
+		t.Error("a tool that never lets a yes be remembered was allowed for the session")
+	}
+	<-done
+}

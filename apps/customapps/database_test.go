@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/tools/appscript"
 )
 
 // The page's app.database through the app's own routes: a person's rows,
@@ -97,3 +98,32 @@ func TestThePageReachesTheAppsDatabase(t *testing.T) {
 }
 
 func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+// A data source and an action run with the app as it is being run, not as it
+// was last installed: a preview of an app never installed, or of a working
+// copy that declares a new global table, found no table declared, and every
+// database.global_ call in its scripts was refused (found by Anvil porting a
+// SQLite app in a new project: the page failed every try_page load).
+func TestScriptsRunWithTheAppBeingRun(t *testing.T) {
+	T := sharingTestApp(t)
+	saved := runAppScript
+	var jobs []appscript.Job
+	runAppScript = func(j appscript.Job) (string, error) {
+		jobs = append(jobs, j)
+		return `{"ok": true}`, nil
+	}
+	t.Cleanup(func() { runAppScript = saved })
+	spec := AppSpec{Slug: "neverinstalled", Owner: "bob", SharedCollections: []string{"books"},
+		DataSources: []AppDataSource{{Name: "board", Script: "x"}}, Actions: []AppAction{{Name: "add", Script: "y"}}}
+	w := httptest.NewRecorder()
+	T.handleData(w, httptest.NewRequest(http.MethodGet, "/apps/neverinstalled/data/board", nil), "bob", "bob", T.recordBase(spec, "bob"), spec, "board")
+	runActionAndPersist("bob", T.recordBase(spec, "bob"), T.recordBase(spec, "bob"), spec, spec.Actions[0], map[string]any{}, "bob", scriptRun{})
+	if len(jobs) != 2 {
+		t.Fatalf("ran %d scripts", len(jobs))
+	}
+	for _, j := range jobs {
+		if j.Spec == nil || len(j.Spec.SharedCollections) != 1 || j.Spec.SharedCollections[0] != "books" {
+			t.Errorf("the %s ran without the app being run: %+v", j.Kind, j.Spec)
+		}
+	}
+}
