@@ -717,7 +717,18 @@ func proxyEnv(sb sandboxBackend, env map[string]string, command string) string {
 	}
 	env["NO_PROXY"], env["no_proxy"] = "127.0.0.1,localhost,::1", "127.0.0.1,localhost,::1"
 	relay := filepath.Join(sandboxShimBinDir(sb.remapsPaths()), "_gohort_relay")
-	return shellQuote(relay) + " >/dev/null 2>&1; " + command
+	return relayStart(relay) + command
+}
+
+// relayStart is the shell that starts the relay ahead of a run's command. A
+// relay that does not start says why on stderr, and the command runs anyway:
+// thrown away, its error left npm and pip pointed at a proxy that was not
+// there, retrying in silence (seen on a Mac, where nobody could say why).
+// Only the relay's stderr is read: its serving child closes every stream.
+func relayStart(relay string) string {
+	return "_gohort_relay_err=$(" + shellQuote(relay) + " 2>&1 >/dev/null) || " +
+		`printf 'gohort: this run'"'"'s network relay did not start, so downloads cannot reach the internet: %s\n' "${_gohort_relay_err:-no reason given}" >&2; ` +
+		"unset _gohort_relay_err; "
 }
 
 // shellQuote is s as one sh word.

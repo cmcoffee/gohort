@@ -1,6 +1,8 @@
 package sandbox
 
 import (
+	"os"
+	"os/exec"
 	"strings"
 	"testing"
 )
@@ -30,5 +32,35 @@ func TestProxyEnvPointsHTTPClientsAtTheRelay(t *testing.T) {
 	delete(env, "GOHORT_RELAY_TOKEN")
 	if cmd := proxyEnv(bwrapSandbox{}, env, "x"); cmd != "x" || env["HTTPS_PROXY"] != "" {
 		t.Errorf("no token, no proxy: %q %v", cmd, env)
+	}
+}
+
+// A relay that does not start says why, and the command still runs: thrown
+// away, its error left npm pointed at a proxy that was not there, retrying in
+// silence.
+func TestARelayThatDoesNotStartSaysWhy(t *testing.T) {
+	dir := t.TempDir()
+	failing := dir + "/relay_fails"
+	if err := os.WriteFile(failing, []byte("#!/bin/sh\necho 'cannot listen on 127.0.0.1:41234: Operation not permitted' >&2\nexit 1\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := exec.Command("/bin/sh", "-c", relayStart(failing)+"echo ran").CombinedOutput()
+	got := string(out)
+	if !strings.Contains(got, "network relay did not start") || !strings.Contains(got, "Operation not permitted") || !strings.Contains(got, "ran") {
+		t.Errorf("a failed relay: %q", got)
+	}
+	working := dir + "/relay_works"
+	if err := os.WriteFile(working, []byte("#!/bin/sh\nexit 0\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if out, _ := exec.Command("/bin/sh", "-c", relayStart(working)+"echo ran").CombinedOutput(); string(out) != "ran\n" {
+		t.Errorf("a relay that started printed something: %q", out)
+	}
+	// The relay itself names its reason.
+	if _, err := exec.LookPath("python3"); err == nil {
+		out, _ := exec.Command("python3", "-I", "-c", RelayShim).CombinedOutput()
+		if !strings.Contains(string(out), "no relay port or hook") {
+			t.Errorf("the relay without a port: %q", out)
+		}
 	}
 }

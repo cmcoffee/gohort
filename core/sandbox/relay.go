@@ -96,17 +96,21 @@ def main():
     except ValueError:
         port = 0
     if not hook or not port:
+        print("the run has no relay port or hook", file=sys.stderr)
         return 1
     if listening(port):
         return 0
-    srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
-    srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
     try:
+        srv = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+        srv.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
         srv.bind(("127.0.0.1", port))
         srv.listen(64)
-    except OSError:
+    except OSError as e:
         # Another start won the race: it is this run's relay all the same.
-        return 0 if listening(port) else 1
+        if listening(port):
+            return 0
+        print("cannot listen on 127.0.0.1:%d: %s" % (port, e), file=sys.stderr)
+        return 1
     if os.fork() > 0:
         return 0  # bound and listening; the child serves
     os.setsid()
