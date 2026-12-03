@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -103,5 +104,42 @@ func TestAnvilsSettingsCarryItsNetwork(t *testing.T) {
 	}
 	if !strings.Contains(sec.Title, "all your Anvil projects") {
 		t.Errorf("the section does not say it covers every project: %q", sec.Title)
+	}
+}
+
+// A file too large to read whole is read in a window: the refusal says to
+// pass start_line and line_count, and the call that did was refused again,
+// since the size was checked before the window was looked at. Lines are
+// numbered as a whole read numbers them, and a window is still cut at
+// maxReadBytes, with where to read on from.
+func TestALargeFileIsReadInAWindow(t *testing.T) {
+	c, _ := checkCtx(t, Project{Kind: KindClone})
+	var b strings.Builder
+	for i := 1; b.Len() <= maxReadBytes+(64<<10); i++ {
+		b.WriteString("const line" + strings.Repeat("x", 90) + " = " + strconv.Itoa(i) + ";\n")
+	}
+	os.WriteFile(filepath.Join(c.base, "App.js"), []byte(b.String()), 0o644)
+	var read AgentToolDef
+	for _, d := range c.codeTools() {
+		if d.Tool.Name == "read_file" {
+			read = d
+		}
+	}
+	if _, err := read.Handler(context.Background(), map[string]any{"path": "App.js"}); err == nil || !strings.Contains(err.Error(), "too large to read whole") {
+		t.Errorf("a whole read of a large file: %v", err)
+	}
+	out, err := read.Handler(context.Background(), map[string]any{"path": "App.js", "start_line": 2250.0, "line_count": "50"})
+	if err != nil {
+		t.Fatalf("a window of a large file was refused: %v", err)
+	}
+	if !strings.Contains(out, "App.js (lines 2250-2299 of ") || !strings.Contains(out, "  2250\tconst line") || !strings.Contains(out, "= 2299;") || strings.Contains(out, "= 2300;") || !strings.Contains(out, "more lines below") {
+		t.Errorf("the window:\n%.300s", out)
+	}
+	out, err = read.Handler(context.Background(), map[string]any{"path": "App.js", "start_line": 1.0, "line_count": 100000.0})
+	if err != nil || len(out) > maxReadBytes+200 || !strings.Contains(out, "read on from start_line") {
+		t.Errorf("a window past maxReadBytes was not cut with where to go on (%d bytes): %v", len(out), err)
+	}
+	if _, err := read.Handler(context.Background(), map[string]any{"path": "App.js", "start_line": 999999.0}); err == nil || !strings.Contains(err.Error(), "past the end") {
+		t.Errorf("a window past the end: %v", err)
 	}
 }

@@ -28,6 +28,7 @@
 package anvil
 
 import (
+	"bufio"
 	"context"
 	"fmt"
 	"io"
@@ -466,7 +467,16 @@ func (c *toolCtx) readFileTool() AgentToolDef {
 			if st.IsDir() {
 				return "", fmt.Errorf("%s is a directory; use list_files", rel)
 			}
+			// A window of a large file is read line by line up to the
+			// window. The size was checked before the window was looked
+			// at, so a call that passed start_line and line_count, as the
+			// refusal told it to, was refused again.
+			_, hasStart := args["start_line"]
+			_, hasCount := args["line_count"]
 			if st.Size() > maxReadBytes {
+				if hasStart || hasCount {
+					return readFileWindow(abs, rel, intArg(args, "start_line", 1), intArg(args, "line_count", defaultReadTail))
+				}
 				return "", fmt.Errorf("%s is %s, too large to read whole. Pass start_line and line_count to read a window, or search_code to find the part you need",
 					rel, HumanSize(int64(st.Size())))
 			}
@@ -504,6 +514,64 @@ func (c *toolCtx) readFileTool() AgentToolDef {
 			return out.String(), nil
 		},
 	}
+}
+
+// readFileWindow is read_file's window of a file too large to read whole:
+// count lines from start, numbered as a whole read numbers them, read line
+// by line so only the window is held, and the answer cut at maxReadBytes
+// with where to read on from.
+func readFileWindow(abs, rel string, start, count int) (string, error) {
+	if start < 1 {
+		start = 1
+	}
+	if count < 1 {
+		count = defaultReadTail
+	}
+	f, err := os.Open(abs)
+	if err != nil {
+		return "", err
+	}
+	defer f.Close()
+	r := bufio.NewReaderSize(f, 64<<10)
+	if head, _ := r.Peek(8000); isBinary(head) {
+		return "", fmt.Errorf("%s looks like a binary file", rel)
+	}
+	var body strings.Builder
+	n, end, cut := 0, 0, 0
+	for {
+		line, err := r.ReadString('\n')
+		if line == "" && err != nil {
+			break
+		}
+		n++
+		if n >= start && n < start+count && cut == 0 {
+			text := fmt.Sprintf("%6d\t%s\n", n, strings.TrimSuffix(line, "\n"))
+			if body.Len()+len(text) > maxReadBytes {
+				cut = n
+			} else {
+				body.WriteString(text)
+				end = n
+			}
+		}
+		if err != nil {
+			break
+		}
+	}
+	if start > n {
+		return "", fmt.Errorf("%s has only %d lines; start_line %d is past the end", rel, n, start)
+	}
+	var out strings.Builder
+	if end < start {
+		return "", fmt.Errorf("%s: line %d alone is more than %s; search_code finds the part you need", rel, start, HumanSize(maxReadBytes))
+	}
+	fmt.Fprintf(&out, "%s (lines %d-%d of %d):\n%s", rel, start, end, n, body.String())
+	switch {
+	case cut > 0:
+		fmt.Fprintf(&out, "...cut at %s: read on from start_line %d.\n", HumanSize(maxReadBytes), cut)
+	case end < n:
+		fmt.Fprintf(&out, "...%d more lines below.\n", n-end)
+	}
+	return out.String(), nil
 }
 
 func (c *toolCtx) searchCodeTool() AgentToolDef {
