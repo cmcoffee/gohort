@@ -209,6 +209,14 @@ check('so does the chat composer', /if \(uiComposerEnterSends\(ev\)\) \{\s*ev\.p
   check('a wide chat keeps its cap', ta.style.maxHeight === '');
   grow(ta, {clientWidth: 0, clientHeight: 0});
   check('one not laid out yet keeps its cap', ta.style.maxHeight === '');
+  // A scroll bar only at the cap: a box sized to its text has none, though
+  // the text is a part of a pixel past it; one held at its cap scrolls.
+  var fits = {style: {}, scrollHeight: 40, clientHeight: 41};
+  grow(fits, {clientWidth: 900, clientHeight: 800});
+  check('a box sized to its text has no scroll bar', fits.style.overflowY === 'hidden');
+  var capped = {style: {}, scrollHeight: 400, clientHeight: 191};
+  grow(capped, {clientWidth: 900, clientHeight: 800});
+  check('a box at its cap scrolls', capped.style.overflowY === 'auto');
   check('the agent chat sizes its box this way', panel.indexOf('function autosizeInput() { growComposer(inputArea, convoPane); }') >= 0);
   check('and so does the assist chat', assist.indexOf("composer.addEventListener('input', function() { growComposer(composer, right); });") >= 0);
   // And in a narrow chat the composer runs to the frame's edges.

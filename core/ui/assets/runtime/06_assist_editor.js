@@ -57,6 +57,11 @@
     ta.style.height = 'auto';
     // +2px for the border so the last line is not clipped.
     ta.style.height = (ta.scrollHeight + 2) + 'px';
+    // A scroll bar only once the box is at its cap and the text runs past
+    // it. Always allowed, WebKit showed one as soon as anything was typed (a
+    // fractional line height leaves the text a part of a pixel past the
+    // box), and the bar's own width rewrapped the text and kept it there.
+    ta.style.overflowY = ta.scrollHeight > ta.clientHeight + 1 ? 'auto' : 'hidden';
   }
 
   // fillComposerChip draws the chip over a chat's box that says what the next

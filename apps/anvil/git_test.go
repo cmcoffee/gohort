@@ -379,3 +379,27 @@ func TestAFolderLaidOutAsAGitDirectoryIsNotARepositoryOnTheServer(t *testing.T) 
 		t.Fatalf("workingChanges ran the repository's clean filter on the host")
 	}
 }
+
+// On macOS the sandbox keeps git from the person's ~/.config/git/ignore, git
+// warns of it on every command, and the sandbox hands back output and errors
+// as one: the warning was listed as a staged file that never went away. It is
+// dropped from a sandboxed git command's output, and a status line that is
+// not git's porcelain is not read as a change.
+func TestASandboxGitWarningIsNotAChange(t *testing.T) {
+	out := "warning: unable to access '/Users/someone/.config/git/ignore': Operation not permitted\n M app.json\n?? notes.md\n"
+	if got := dropSandboxGitWarnings(out); got != " M app.json\n?? notes.md\n" {
+		t.Errorf("the warning was kept: %q", got)
+	}
+	keep := "warning: in the working copy of 'a.txt', LF will be replaced by CRLF\n"
+	if got := dropSandboxGitWarnings(keep); got != keep {
+		t.Errorf("another warning was dropped: %q", got)
+	}
+	for line, want := range map[string]bool{
+		" M app.json": true, "?? notes.md": true, "R  a -> b": true, "UU x.go": true,
+		"warning: unable to access '/x': Operation not permitted": false, "": false, "ab c": false,
+	} {
+		if porcelainLine(line) != want {
+			t.Errorf("porcelainLine(%q) = %v", line, !want)
+		}
+	}
+}

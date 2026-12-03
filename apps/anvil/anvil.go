@@ -207,6 +207,9 @@ func (T *Anvil) Routes() {
 	T.HandleFunc("/api/project/{id}/app_history", jsonapi.Methods{"GET": jsonapi.Get(T.DB, T.handleAppHistory)}.Serve)
 	T.HandleFunc("/api/project/{id}/app_history/diff", jsonapi.Methods{"GET": jsonapi.Get(T.DB, T.handleAppHistoryDiff)}.Serve)
 	T.HandleFunc("/api/project/{id}/app_history/restore", jsonapi.Post(T.DB, T.handleAppHistoryRestore))
+	// The project's commits, and what each changed (commits_view.go).
+	T.HandleFunc("/api/project/{id}/commits", jsonapi.Methods{"GET": jsonapi.Get(T.DB, T.handleCommits)}.Serve)
+	T.HandleFunc("/api/project/{id}/commits/show", jsonapi.Methods{"GET": jsonapi.Get(T.DB, T.handleCommitShow)}.Serve)
 	// A repository brought as a git bundle (bundle.go).
 	T.HandleFunc("/api/bundle/upload", T.handleBundleUpload)
 	T.HandleFunc("/api/bundle/finalize", jsonapi.Post(T.DB, T.handleBundleFinalize))

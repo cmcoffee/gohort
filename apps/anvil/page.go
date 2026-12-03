@@ -317,6 +317,11 @@ func (T *Anvil) toolbarActions(p Project, user string, isAdmin bool) []ui.Toolba
 		{Label: "Changes", Method: "client", URL: "anvil_history",
 			Title: "What differs from the last commit, and every edit Anvil made"},
 	}
+	// What was committed: an app's project has History in its place.
+	if p.Source != sourceApp {
+		out = append(out, ui.ToolbarAction{Label: "Commits", Method: "client", URL: "anvil_commits",
+			Title: "The project's commits, newest first, and what each changed"})
+	}
 	// Record the work and send it out (publish.go).
 	if commitRefusal(p, user, isAdmin) == "" {
 		out = append(out, ui.ToolbarAction{Label: "Commit", Method: "client", URL: "anvil_commit",
@@ -818,6 +823,7 @@ func anvilHead(projects []Project, user string, isAdmin bool) *ui.Head {
 		JS(anvilHabitsJS).
 		ClientAction("anvil_run", anvilRunJS).
 		ClientAction("anvil_history", anvilHistoryJS).
+		ClientAction("anvil_commits", anvilCommitsJS).
 		ClientAction("anvil_download_changes", anvilDownloadJS("patch", "Making the patch...")).
 		ClientAction("anvil_download_bundle", anvilDownloadJS("bundle", "Making the bundle...")).
 		ClientAction("anvil_commit", anvilGitDialogJS("commit", "Commit")).

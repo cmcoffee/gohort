@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -315,7 +316,20 @@ func runGitSandboxed(ctx context.Context, dir string, reach []string, args []str
 		env[k] = v
 	}
 	res := sandbox.RunSandboxedShellIn(ctx, sandbox.ShellRun{Command: cmd.String(), WorkspaceDir: abs, Env: env, Reach: reach})
-	return []byte(res.Output), res.Err
+	return []byte(dropSandboxGitWarnings(res.Output)), res.Err
+}
+
+// sandboxGitWarning is git saying it could not read one of the person's own
+// files the sandbox keeps from it: on macOS, Seatbelt keeps git from
+// ~/.config/git/ignore and git warns of it on every command.
+var sandboxGitWarning = regexp.MustCompile(`(?m)^warning: unable to access '[^'\n]*': (?:Operation not permitted|Permission denied)\n?`)
+
+// dropSandboxGitWarnings is a sandboxed git command's output without those
+// warnings. The sandbox gives a command's output and its errors as one, so
+// the warning came back as a line of every status, and the changed-files
+// list showed it as a staged file that never went away.
+func dropSandboxGitWarnings(out string) string {
+	return sandboxGitWarning.ReplaceAllString(out, "")
 }
 
 // isGitRepo reports whether dir is inside a git working tree.
@@ -710,6 +724,21 @@ func statusWords(code string) (state string, staged bool) {
 	}
 }
 
+// porcelainLine reports whether line is one of git status --porcelain's: two
+// status letters, a space, then a path. Anything else git printed (a warning)
+// is not a change, and read as one it was listed as a staged file.
+func porcelainLine(line string) bool {
+	if len(line) < 4 || line[2] != ' ' {
+		return false
+	}
+	for _, c := range line[:2] {
+		if !strings.ContainsRune(" MTADRCU?!", c) {
+			return false
+		}
+	}
+	return true
+}
+
 // workingChanges lists what differs from HEAD under base.
 //
 // Scoped with `-- .` for the same reason inspectRepo is: a project pointing at
@@ -727,7 +756,7 @@ func workingChanges(base string) ([]WorkingChange, error) {
 	}
 	var changes []WorkingChange
 	for _, line := range strings.Split(out, "\n") {
-		if len(line) < 4 {
+		if !porcelainLine(line) {
 			continue
 		}
 		code := line[:2]

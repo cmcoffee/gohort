@@ -148,3 +148,33 @@ func TestTryPageFindsTheFilesThePageLoads(t *testing.T) {
 		t.Error("a page that is not JSON named files")
 	}
 }
+
+// A failed request for one of the app's own files says why, read against the
+// working copy: missing from assets/, a link, a type no app serves, or there
+// and unserved (gohort's preview, not the app). A bare "assets/build-info.json
+// -> HTTP 404" read as the preview's own trouble.
+func TestAFailedRequestForAnAppFileSaysWhy(t *testing.T) {
+	dir := t.TempDir()
+	os.WriteFile(filepath.Join(dir, "here.json"), []byte(`{}`), 0o644)
+	os.WriteFile(filepath.Join(dir, "data.db"), []byte("x"), 0o644)
+	os.Symlink(filepath.Join(dir, "here.json"), filepath.Join(dir, "linked.json"))
+	req := func(name string) string {
+		return "https://127.0.0.1/apps/kite/assets/" + name + " → HTTP 404"
+	}
+	for name, want := range map[string]string{
+		"build-info.json": "missing file: the page asks for assets/build-info.json, which the project's assets/ does not have",
+		"linked.json":     "is a link or not a plain file",
+		"data.db":         "is not a type an app may serve",
+		"here.json":       "that is gohort's preview, not the app",
+	} {
+		if got := assetRequestFailure(req(name), "kite", dir); !strings.Contains(got, want) || !strings.Contains(got, "HTTP 404") {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+	if got := assetRequestFailure("https://127.0.0.1/apps/other/assets/x.json → HTTP 404", "kite", dir); got != "" {
+		t.Errorf("another app's file: %q", got)
+	}
+	if got := assetRequestFailure("https://example.com/api/x → HTTP 500", "kite", dir); got != "" {
+		t.Errorf("a request that is not for an app file: %q", got)
+	}
+}

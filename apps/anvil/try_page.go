@@ -206,6 +206,8 @@ func loadWorkingCopy(user string, spec AppSpec, steps []appcheck.Step, assetsDir
 		// (ERR_BLOCKED_BY_ORB). Said that way, it reads as what it is.
 		if strings.Contains(f, "/login") {
 			f = "a request the page made was sent to sign-in instead: a file the page loads that the app does not have, or an address outside the app (" + f + ")"
+		} else if why := assetRequestFailure(f, spec.Slug, assetsDir); why != "" {
+			f = why
 		}
 		failed = append(failed, f)
 	}
@@ -234,6 +236,36 @@ func loadWorkingCopy(user string, spec AppSpec, steps []appcheck.Step, assetsDir
 		r.shows = r.shows[:tryPageText] + "\n...(the rest of the page's text is cut)"
 	}
 	return r, nil
+}
+
+// assetRequestRe finds the file a request for one of an app's own files
+// names: /apps/<slug>/assets/<name>.
+var assetRequestRe = regexp.MustCompile(`/apps/([^/\s]+)/assets/([^/?#\s]+)`)
+
+// assetRequestFailure says why a failed request for one of the app's own
+// files failed, read against the working copy's assets folder; "" when the
+// request is not for one. A bare "assets/build-info.json -> HTTP 404" read as
+// the preview's trouble, and a page that fetches a file (not a script or
+// stylesheet tag, which the missing-file check reads) was never told the
+// project lacked it.
+func assetRequestFailure(failed, slug, assetsDir string) string {
+	m := assetRequestRe.FindStringSubmatch(failed)
+	if m == nil || m[1] != slug || assetsDir == "" {
+		return ""
+	}
+	name := m[2]
+	fi, err := os.Lstat(filepath.Join(assetsDir, name))
+	switch {
+	case err != nil:
+		return "missing file: the page asks for assets/" + name + ", which the project's assets/ does not have (nor the installed app): write it there, as the build that makes it would, or let the page do without it (" + failed + ")"
+	case !fi.Mode().IsRegular():
+		return "assets/" + name + " is a link or not a plain file, which is never served: put the file itself in assets/ (" + failed + ")"
+	case !ValidAppAssetName(name):
+		return "assets/" + name + " is not a type an app may serve, so it is not served: images, fonts, sounds, 3D models, .js, .mjs, .css, .json and .wasm are (" + failed + ")"
+	case fi.Size() > int64(MaxAppAssetBytes):
+		return fmt.Sprintf("assets/%s is %s, over the %s an app's file may be, so it is not served (%s)", name, HumanSize(fi.Size()), HumanSize(int64(MaxAppAssetBytes)), failed)
+	}
+	return "assets/" + name + " is in the project's assets/ and was still not served: that is gohort's preview, not the app; say so rather than working around it (" + failed + ")"
 }
 
 // pageAssetRe finds a reference to one of the app's own files in a script
