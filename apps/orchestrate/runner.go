@@ -189,16 +189,19 @@ type planRun struct {
 const planSetDropThreshold = 2
 
 func (t *chatTurn) newPlanRun(msgs []ChatMessage) *planRun {
+	// holdStream: held for an output guardrail, or for the lead's review;
+	// either way the reply is shown whole once it has been passed.
 	pr := &planRun{
 		t:          t,
 		msgs:       msgs,
 		telem:      newTurnTelemetry(),
 		stamp:      newBuildStamper(t.chatSessionID()),
 		maxSteps:   resolveMaxPlanSteps(t.agent),
-		holdStream: agentHasOutputGuardrail(t.agent),
+		holdStream: agentHasOutputGuardrail(t.agent) || t.reviewsReplies(),
 		produced:   new(deliveryWatch),
 		bgSent:     watchBackgroundDeliveries(t.chatSessionID()),
 	}
+	t.beforeReview = pr.openHeldBubble
 	pr.orchCtx, pr.cancelOrch = context.WithCancel(t.ctx)
 	return pr
 }
@@ -1222,6 +1225,37 @@ func (pr *planRun) resolveRouting() {
 		Log("[orchestrate.routing] agent=%s step=%q model=%q think=%q → route=%s pin=%v reasoning=%v",
 			t.agent.ID, pr.mach.Name(), pr.mach.phase.Model, pr.mach.phase.Think, pr.routeKey, pr.tierPin, pr.think)
 	}
+}
+
+// discardRoundFn is the loop's DiscardRound for a run that holds its replies
+// for the lead's review, nil otherwise.
+func (pr *planRun) discardRoundFn() func() {
+	if !pr.holdStream || !pr.t.reviewsReplies() {
+		return nil
+	}
+	return pr.discardHeldRound
+}
+
+// discardHeldRound drops a held reply the lead sent back. Nothing of it was
+// shown; when its bubble was opened for the review's step, the turn carries
+// on in it, so the further work and the reply follow the step.
+func (pr *planRun) discardHeldRound() {
+	pr.streamedBuf.Reset()
+	if pr.streamFreshBubble {
+		pr.t.setCurrentMsgID("")
+	}
+	pr.streamMsgID = ""
+}
+
+// openHeldBubble puts a held reply's bubble on the page, empty, so a step
+// shown while the reply is held (the lead's review) lands in it and the
+// reply, once passed, fills it.
+func (pr *planRun) openHeldBubble() {
+	if !pr.holdStream || pr.streamMsgID == "" || !pr.streamFreshBubble {
+		return
+	}
+	pr.t.sse.Send(map[string]any{"kind": "message", "role": "assistant", "id": pr.streamMsgID, "text": ""})
+	pr.streamFreshBubble = false
 }
 
 func (pr *planRun) paintHeldBubble(id, text string) {
@@ -2514,6 +2548,9 @@ func (pr *planRun) loopConfig() AgentLoopConfig {
 		// The lead's review of a turn that did work, when this agent asks for one
 		// (lead_review.go).
 		TurnReview: t.leadReviewer(t.ctx),
+		// A held reply the review sends back was never seen: dropped, not
+		// folded, and the revision is the reply (reviewsReplies).
+		DiscardRound: pr.discardRoundFn(),
 		// What ran for this turn BEFORE the loop did — the machine steps. The
 		// loop cannot see them (they run during system-prompt assembly, on a
 		// session of their own), so without this the judge reads a turn whose

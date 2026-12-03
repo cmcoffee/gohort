@@ -1758,6 +1758,15 @@
         if (out != null && /^\s*error:/i.test(String(out))) return 'Could not note that';
         return (out == null ? 'Noting: ' : 'Noted: ') + text;
       });
+      // The lead reading a held reply before it is shown (lead_review.go):
+      // running, then what came of it.
+      window.uiRegisterStepSummary('lead_review', function(args, out) {
+        if (out == null) return 'Consulting the lead...';
+        var said = String(out);
+        if (said.indexOf('more: ') === 0) return 'The lead asked for more: ' + said.slice(6);
+        if (said === 'unreachable') return 'The lead could not be reached; sent as written';
+        return 'Consulted the lead';
+      });
     }
     function getAgentLabel() {
       var sub = document.querySelector('.ui-agent-extras select[name="orch_sub_agent"]');

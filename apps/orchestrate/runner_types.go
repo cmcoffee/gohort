@@ -140,6 +140,13 @@ type chatTurn struct {
 	// (CheckAppFolder): each page check loads it through a preview made for
 	// that one load, beside any preview the person has open.
 	folderChecks bool
+	// beforeReview runs as the lead review starts: the run opens the bubble
+	// of a reply it holds, so the review's step has somewhere to be shown.
+	beforeReview func()
+	// holdSynth holds a planned turn's write-up unseen for the lead's review,
+	// and heldSynth is the one held (runner_worker.go).
+	holdSynth bool
+	heldSynth *heldReply
 	// folderAssets is that working copy's assets folder, whose files each
 	// page check's preview serves (customapps preview_files.go).
 	folderAssets string

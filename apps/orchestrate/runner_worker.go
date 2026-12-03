@@ -612,6 +612,40 @@ func (ws *workerStep) finish() bool {
 // synthRevision is a reply the lead's review sent back, and what it asked for.
 type synthRevision struct {
 	previous, changes string
+	// unseen marks a revision of a reply held while the lead read it: the
+	// person never saw the first, so this one is not labelled as revised,
+	// and it is written where the review's step is.
+	unseen bool
+}
+
+// heldReply is a planned turn's write-up held unseen while the lead reviews
+// it (chatTurn.holdSynth): shown by releaseHeldSynth when the lead lets it go,
+// dropped when the lead sends it back.
+type heldReply struct {
+	msgID, text string
+	resp        *Response
+	start       time.Time
+}
+
+// releaseHeldSynth shows a held write-up: in the bubble the review's step is
+// in when there is one, else its own.
+func (t *chatTurn) releaseHeldSynth() {
+	h := t.heldSynth
+	if h == nil {
+		return
+	}
+	t.heldSynth = nil
+	id := t.getCurrentMsgID()
+	if id == "" {
+		id = h.msgID
+		t.sse.Send(map[string]any{"kind": "message", "role": "assistant", "id": id, "text": ""})
+	}
+	t.setCurrentMsgID(id)
+	if h.text != "" {
+		t.sse.Send(map[string]any{"kind": "chunk", "id": id, "text": h.text})
+	}
+	t.sse.Send(map[string]any{"kind": "message_done", "id": id})
+	t.emitStats(id, h.resp, h.start)
 }
 
 func (t *chatTurn) runSynthesis(userMsg string, steps []PlanStep, notes []injectionNote, revise *synthRevision) (string, error) {
@@ -653,24 +687,41 @@ func (t *chatTurn) runSynthesis(userMsg string, steps []PlanStep, notes []inject
 	// Allocate a stable message id so SSE chunk events know which
 	// bubble in the conversation pane to stream into.
 	msgID := fmt.Sprintf("synth-%d", time.Now().UnixNano())
-	t.sse.Send(map[string]any{
-		"kind": "message",
-		"role": "assistant",
-		"id":   msgID,
-		"text": "",
-	})
-	if revise != nil {
+	// held: the write-up waits unseen for the lead's review (holdSynth).
+	held := t.holdSynth && revise == nil
+	// A revision of a reply nobody saw goes where the review's step is.
+	reuse := false
+	if revise != nil && revise.unseen {
+		if id := t.getCurrentMsgID(); id != "" {
+			msgID, reuse = id, true
+		}
+	}
+	if !held && !reuse {
+		t.sse.Send(map[string]any{
+			"kind": "message",
+			"role": "assistant",
+			"id":   msgID,
+			"text": "",
+		})
+	}
+	if revise != nil && !revise.unseen {
 		t.sse.Send(map[string]any{"kind": "message_label", "id": msgID, "label": reviewedReplyLabel})
 	}
 	// The reply's bubble is the turn's current one, so what arrives with the
 	// reply (a file the delivery backstop sends) is painted under it. Without
 	// this the backstop sent a planned turn's Word document with no bubble to
-	// land in, and the page dropped it.
-	t.setCurrentMsgID(msgID)
+	// land in, and the page dropped it. A held one is not on the page yet:
+	// releaseHeldSynth makes it current when it shows it.
+	if !held {
+		t.setCurrentMsgID(msgID)
+	}
 
 	var full strings.Builder
 	handler := func(chunk string) {
 		full.WriteString(chunk)
+		if held {
+			return
+		}
 		t.sse.Send(map[string]any{
 			"kind": "chunk",
 			"id":   msgID,
@@ -739,15 +790,21 @@ func (t *chatTurn) runSynthesis(userMsg string, steps []PlanStep, notes []inject
 	// case and flush as a single chunk so the bubble isn't empty.
 	if reply == "" && resp != nil && strings.TrimSpace(resp.Content) != "" {
 		reply = resp.Content
-		t.sse.Send(map[string]any{
-			"kind": "chunk",
-			"id":   msgID,
-			"text": reply,
-		})
+		if !held {
+			t.sse.Send(map[string]any{
+				"kind": "chunk",
+				"id":   msgID,
+				"text": reply,
+			})
+		}
 	}
-	t.sse.Send(map[string]any{"kind": "message_done", "id": msgID})
 	t.thinkResponse(resp)
-	t.emitStats(msgID, resp, synthStart)
+	if held {
+		t.heldSynth = &heldReply{msgID: msgID, text: reply, resp: resp, start: synthStart}
+	} else {
+		t.sse.Send(map[string]any{"kind": "message_done", "id": msgID})
+		t.emitStats(msgID, resp, synthStart)
+	}
 	// Scrub framework-internal markers AND enforce the house style on the
 	// saved/exported copy (the client also strips em-dashes on render — see
 	// uiRenderMarkdown). Cheap no-op when none is present.

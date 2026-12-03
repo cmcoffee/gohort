@@ -5,6 +5,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -146,7 +149,19 @@ func TestAReviewedChatTurnEndToEnd(t *testing.T) {
 	if !revised {
 		t.Error("the worker was not given the review's changes")
 	}
+	// Held unseen while the lead read it: the page never showed the reply it
+	// sent back, nor labelled the revision, and it showed the review as a step.
+	page := w.Body.String()
+	if strings.Contains(page, "Everything ran fine") || strings.Contains(page, reviewedLabelText) {
+		t.Errorf("the page saw the reply the lead sent back, or a revision label:\n%s", page)
+	}
+	if !strings.Contains(page, `"name":"lead_review"`) || !strings.Contains(page, "Last night's build failed.") {
+		t.Errorf("the page lacks the review's step or the revised reply:\n%s", page)
+	}
 }
+
+// reviewedLabelText is the loop's label for a revision a person watched.
+const reviewedLabelText = "Revised after review"
 
 // nightlyLogs is a source whose search answers, for a turn that has to read a
 // real result.
@@ -188,8 +203,10 @@ func plannedReplyRun(t *testing.T, review bool, lead ...FakeTurn) (*sendRun, *Fa
 
 // A planned turn's reply is reviewed too: the review sat in the agent loop,
 // which a planned turn leaves at plan_set, so every planned reply went out
-// unread. Sent back, it is written again with the changes and shown as a
-// revision, and the first version stays in the conversation.
+// unread. It is held unseen while the lead reads it ("Consulting the
+// lead..."), and sent back it is written again with the changes: the person
+// sees only the revision, unlabelled, since they never saw the first, which
+// is not kept either.
 func TestAPlannedTurnsReplyIsReviewed(t *testing.T) {
 	sr, fake, buf := plannedReplyRun(t, true,
 		FakeTurn{Content: `{"verdict":"SEND_BACK","changes":"1. The step found build #812 failed; the reply says everything ran fine."}`},
@@ -212,14 +229,36 @@ func TestAPlannedTurnsReplyIsReviewed(t *testing.T) {
 	if !told {
 		t.Error("the rewrite was not given the review's changes")
 	}
-	if sr.reply != "Build #812 failed last night: the disk filled up." || sr.replyLabel != reviewedReplyLabel {
-		t.Errorf("the revision must replace the reply and be labelled: %q (%q)", sr.reply, sr.replyLabel)
+	if sr.reply != "Build #812 failed last night: the disk filled up." || sr.replyLabel != "" {
+		t.Errorf("the revision must be the reply, unlabelled: %q (%q)", sr.reply, sr.replyLabel)
 	}
-	if !strings.Contains(buf.String(), reviewedReplyLabel) {
-		t.Error("the page was not told the revision is one")
+	page := buf.String()
+	if strings.Contains(page, "Everything ran fine") || strings.Contains(page, reviewedReplyLabel) {
+		t.Errorf("the page saw the reply the lead sent back, or a revision label:\n%s", page)
 	}
-	if kept := sr.turn.drainMidTurnBubbles(); len(kept) != 1 || kept[0].Content != "Everything ran fine last night." {
-		t.Errorf("the first version must stay in the conversation: %+v", kept)
+	if !strings.Contains(page, `"name":"lead_review"`) || !strings.Contains(page, `more: The step found build #812 failed`) {
+		t.Errorf("the page was not shown the review as a step, and what it asked for:\n%s", page)
+	}
+	if !strings.Contains(page, "the disk filled up") {
+		t.Errorf("the revision never reached the page:\n%s", page)
+	}
+	if kept := sr.turn.drainMidTurnBubbles(); len(kept) != 0 {
+		t.Errorf("a reply nobody saw was kept in the conversation: %+v", kept)
+	}
+}
+
+// Approved, a held planned reply is shown once, whole, in the bubble the
+// review's step is in, after the step.
+func TestAnApprovedHeldPlannedReplyIsShownOnce(t *testing.T) {
+	sr, _, buf := plannedReplyRun(t, true, FakeTurn{Content: `{"verdict":"APPROVE"}`})
+	sr.synthesize()
+	page := buf.String()
+	step, reply := strings.Index(page, `"name":"lead_review"`), strings.Index(page, "Everything ran fine last night.")
+	if step < 0 || reply < step || strings.Count(page, "Everything ran fine last night.") != 1 || !strings.Contains(page, `"approved"`) {
+		t.Errorf("the reply must follow the review's step, once:\n%s", page)
+	}
+	if id := sr.turn.getCurrentMsgID(); id == "" || !strings.Contains(page, `"kind":"message_done","id":"`+id+`"`) && !strings.Contains(page, `"id":"`+id+`","kind":"message_done"`) {
+		t.Errorf("the reply's bubble %q was not finished:\n%s", id, page)
 	}
 }
 
@@ -277,5 +316,43 @@ func TestTheReviewerKnowsItSeesExcerptsAndReadsTheNotes(t *testing.T) {
 	}
 	if p := leadReviewEvidence(TurnClaimEvidence{Request: "q", Reply: "r"}); strings.Contains(p, "NOTES") {
 		t.Error("a turn with no notes is shown an empty notes heading")
+	}
+}
+
+// The review reads on the page as what it is doing and what came of it:
+// "Consulting the lead..." while it runs, then that it approved, what it
+// asked for, or that it could not be reached.
+func TestTheReviewStepReadsAsConsultingTheLead(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	src := mustRead(t, "assets/web_assets.html")
+	start := strings.Index(src, "    if (window.uiRegisterStepSummary) {")
+	end := strings.Index(src, "    function getAgentLabel() {")
+	if start < 0 || end < start {
+		t.Fatal("the step wording is gone")
+	}
+	harness := "var window = {UIStepSummaries: {}};\n" +
+		"window.uiRegisterStepSummary = function(n, fn) { window.UIStepSummaries[n] = fn; };\n" +
+		src[start:end] + `
+var fn = window.UIStepSummaries.lead_review;
+var want = [[null, 'Consulting the lead...'], ['approved', 'Consulted the lead'],
+  ['more: check the 3.2 release notes too', 'The lead asked for more: check the 3.2 release notes too'],
+  ['unreachable', 'The lead could not be reached; sent as written']];
+for (var i = 0; i < want.length; i++) {
+  var got = fn({}, want[i][0]);
+  if (got !== want[i][1]) { console.log('FAIL ' + want[i][0] + ': ' + got); process.exit(1); }
+}
+console.log('OK');
+`
+	tmp := filepath.Join(t.TempDir(), "review.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	if first := firstChange("1. The step found build #812 failed; the reply says it ran fine.\n2. Name the disk."); first != "The step found build #812 failed; the reply says it ran fine." {
+		t.Errorf("firstChange: %q", first)
 	}
 }

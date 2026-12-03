@@ -849,6 +849,12 @@ type AgentLoopConfig struct {
 	// had) lets the reply go. Nil, the default, reviews nothing. Runs after
 	// the truth and grounding checks. See leadReview in agent_loop.go.
 	TurnReview func(ev TurnClaimEvidence) (sendBack bool, changes string, ok bool)
+	// DiscardRound, when set, is how a reply the review sent back is dropped
+	// by a host that held it unseen while the review read it: nothing was
+	// shown, so nothing is folded or labelled as revised, and the turn
+	// carries on where it was. Nil folds the draft and labels the revision,
+	// as for a reply the person already watched arrive.
+	DiscardRound func()
 
 	// PriorWork reports work already done FOR this turn before the loop
 	// started, which the loop therefore cannot observe: a machine step that

@@ -1108,7 +1108,11 @@ func (sr *sendRun) synthesize() bool {
 		sr.turn.emitStatus(fmt.Sprintf("Picked up %d user note%s before synthesis.", n, plural(n)))
 	}
 	sr.turn.emitStatus("Composing reply...")
+	// Hybrid: the write-up is held unseen until the lead has read it
+	// (reviewPlannedReply shows it, or the revision it asked for).
+	sr.turn.holdSynth = sr.turn.reviewsReplies()
 	sr.reply, sr.synthErr = sr.turn.runSynthesis(sr.req.Message, sr.steps, synthNotes, nil)
+	sr.turn.holdSynth = false
 	if sr.synthErr != nil {
 		persistIncompleteTurnTrace(&sr.sess, sr.udb, sr.turn, sr.synthErr.Error())
 		sr.sse.Send(map[string]any{"kind": "error", "text": "synthesis: " + sr.synthErr.Error()})
@@ -1126,6 +1130,9 @@ func (sr *sendRun) synthesize() bool {
 // path, and the revision is shown as one. Once: the write-up has no tools,
 // so a second send-back would get the same findings again.
 func (sr *sendRun) reviewPlannedReply() {
+	// A write-up held for the review is shown however the review goes,
+	// except when the lead sends it back and the revision takes its place.
+	defer sr.turn.releaseHeldSynth()
 	review := sr.turn.leadReviewer(sr.ctx)
 	if review == nil || strings.TrimSpace(sr.reply) == "" {
 		return
@@ -1138,22 +1145,34 @@ func (sr *sendRun) reviewPlannedReply() {
 	if !ok || !sendBack || strings.TrimSpace(changes) == "" {
 		return
 	}
-	sr.turn.emitStatus("The lead sent the reply back; revising it.")
-	// The first reply is folded behind a line rather than left open: the
-	// revision says much the same, and the two read as one answer twice.
-	// runSynthesis made its bubble the turn's current one.
-	fold := MessageFold{Line: reviewedDraftLine, Detail: strings.TrimSpace(changes)}
-	if id := sr.turn.getCurrentMsgID(); id != "" {
-		sr.turn.foldBubble(id, sr.reply, fold)
+	held := sr.turn.heldSynth
+	if held != nil {
+		// Never shown: dropped, and the revision is the reply.
+		sr.turn.heldSynth = nil
 	} else {
-		sr.turn.captureFoldedBubble(sr.reply, fold)
+		sr.turn.emitStatus("The lead sent the reply back; revising it.")
+		// The first reply is folded behind a line rather than left open: the
+		// revision says much the same, and the two read as one answer twice.
+		// runSynthesis made its bubble the turn's current one.
+		fold := MessageFold{Line: reviewedDraftLine, Detail: strings.TrimSpace(changes)}
+		if id := sr.turn.getCurrentMsgID(); id != "" {
+			sr.turn.foldBubble(id, sr.reply, fold)
+		} else {
+			sr.turn.captureFoldedBubble(sr.reply, fold)
+		}
 	}
-	revised, err := sr.turn.runSynthesis(sr.req.Message, sr.steps, nil, &synthRevision{previous: sr.reply, changes: changes})
+	revised, err := sr.turn.runSynthesis(sr.req.Message, sr.steps, nil, &synthRevision{previous: sr.reply, changes: changes, unseen: held != nil})
 	if err != nil || strings.TrimSpace(revised) == "" {
 		Log("[lead-review] agent=%s: the revision could not be written (%v); the first reply stands", sr.turn.agent.ID, err)
+		// The held first reply is what there is: shown (by the deferred
+		// release).
+		sr.turn.heldSynth = held
 		return
 	}
-	sr.reply, sr.replyLabel = revised, reviewedReplyLabel
+	sr.reply = revised
+	if held == nil {
+		sr.replyLabel = reviewedReplyLabel
+	}
 }
 
 func (sr *sendRun) saveReply() {

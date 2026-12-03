@@ -119,3 +119,46 @@ func TestALeadReviewIsBoundedAndNeverHoldsAReplyUp(t *testing.T) {
 		t.Errorf("the trail does not say the last version went out unreviewed: %v", diags)
 	}
 }
+
+// A host that held the reply unseen while the lead read it (DiscardRound)
+// has it dropped when the lead sends it back: nothing is folded or labelled
+// as revised, since the person never saw it, and the revision is the reply.
+func TestALeadReviewDiscardsAReplyItsHostHeld(t *testing.T) {
+	stub := &FakeLLM{Turns: []FakeTurn{
+		{ToolCalls: []ToolCall{{ID: "s1", Name: "search", Args: map[string]any{"q": "trains"}}}},
+		{Content: "Your train is on time."},
+		{Content: "The 9:40 is cancelled; take the 10:10, which is on time.", Repeat: true},
+	}}
+	app := &AppCore{LLM: stub, LeadLLM: stub}
+	reviews, discards := 0, 0
+	var labels, folds []string
+	resp, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "is my 9:40 train running?"}}, AgentLoopConfig{
+		MaxRounds: 8,
+		Tools:     []AgentToolDef{searchTool()},
+		TurnReview: func(ev TurnClaimEvidence) (bool, string, bool) {
+			reviews++
+			if reviews == 1 {
+				return true, "1. The search says the 9:40 is cancelled; the reply says it is on time.", true
+			}
+			return false, "", true
+		},
+		SettleRound:    func() {},
+		DiscardRound:   func() { discards++ },
+		LabelNextRound: func(l string) { labels = append(labels, l) },
+		FoldRound:      func(line, detail string) { folds = append(folds, line) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if discards != 1 || len(folds) != 0 {
+		t.Errorf("the held draft was not discarded, or was folded: discards=%d folds=%v", discards, folds)
+	}
+	for _, l := range labels {
+		if l == reviewedLabel {
+			t.Errorf("the revision of a reply nobody saw was labelled: %v", labels)
+		}
+	}
+	if resp == nil || !strings.Contains(resp.Content, "cancelled") {
+		t.Errorf("the revision is not the reply: %+v", resp)
+	}
+}

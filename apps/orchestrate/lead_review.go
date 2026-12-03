@@ -62,8 +62,79 @@ func (t *chatTurn) leadReviewer(ctx context.Context) func(TurnClaimEvidence) (bo
 		return nil
 	}
 	return func(ev TurnClaimEvidence) (bool, string, bool) {
-		return t.app.reviewTurn(ctx, t.leadGate(), ev)
+		// The reply is held unseen while the lead reads it (reviewsReplies),
+		// so the person is shown that it is being checked, as a step.
+		if t.beforeReview != nil {
+			t.beforeReview()
+		}
+		step := t.startReviewStep()
+		sendBack, changes, ok := t.app.reviewTurn(ctx, t.leadGate(), ev)
+		step.done(sendBack, changes, ok)
+		return sendBack, changes, ok
 	}
+}
+
+// reviewsReplies reports whether this turn's replies go past the lead before
+// they are shown: Hybrid, not already on the lead, and allowed to reach it.
+// Such a turn holds each reply unseen until the lead lets it go, so a reply
+// the lead sends back is rewritten out of sight and the person sees one.
+func (t *chatTurn) reviewsReplies() bool {
+	return t != nil && t.app != nil && t.agent.LeadReview && !t.agent.LeadModel && t.leadPermitted()
+}
+
+// leadReviewStepName is the review's step in the turn's step list: running,
+// "Consulting the lead..."; then what came of it (web_assets.html says it).
+const leadReviewStepName = "lead_review"
+
+// reviewStep is the review as a step on the turn's page; zero where nothing
+// is shown (a run with no page).
+type reviewStep struct {
+	t             *chatTurn
+	msgID, callID string
+	start         time.Time
+}
+
+// startReviewStep shows the review starting, with the spinner a running
+// step has.
+func (t *chatTurn) startReviewStep() reviewStep {
+	if t == nil || t.shown() == nil {
+		return reviewStep{}
+	}
+	msgID := t.ensureBubbleForTool()
+	if msgID == "" {
+		return reviewStep{}
+	}
+	return reviewStep{t: t, msgID: msgID, callID: t.emitToolCall(msgID, leadReviewStepName, map[string]any{}, ""), start: time.Now()}
+}
+
+// done shows how the review came out, and keeps it with the turn's steps:
+// approved, the first thing the lead asked for, or that it could not be
+// reached and the reply went as written.
+func (s reviewStep) done(sendBack bool, changes string, ok bool) {
+	if s.callID == "" {
+		return
+	}
+	out := "approved"
+	switch {
+	case !ok:
+		out = "unreachable"
+	case sendBack && strings.TrimSpace(changes) != "":
+		out = "more: " + firstChange(changes)
+	}
+	took := time.Since(s.start)
+	s.t.emitToolResult(s.msgID, s.callID, leadReviewStepName, out, nil, took)
+	s.t.recordToolCall(toolCallRecord{Name: leadReviewStepName, Result: out, Ms: took.Milliseconds(), Framework: true})
+}
+
+// firstChange is the first thing a review asked for, one line, without its
+// list number.
+func firstChange(changes string) string {
+	line := strings.TrimSpace(changes)
+	if i := strings.IndexByte(line, '\n'); i >= 0 {
+		line = strings.TrimSpace(line[:i])
+	}
+	line = strings.TrimLeft(line, "0123456789.)-* ")
+	return truncateObs(line, 160)
 }
 
 // reviewTurn is one review: the brief, the evidence, the lead's verdict.

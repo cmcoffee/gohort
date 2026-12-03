@@ -3640,14 +3640,20 @@ func (lr *loopRun) leadReview(ev TurnClaimEvidence) loopAction {
 	Debug("[agent_loop] lead review: sent back (%q): correction %d/%d",
 		truncForLog(changes, 80), lr.corrections.spend(correctionLeadReview), maxCorrectionsPerKind)
 	lr.emitDiag("lead-review-sent-back", "The lead reviewed the reply and sent it back: "+truncForLog(changes, 400))
-	// Folded, not struck: a reply sent back is unfinished, not false. Left
-	// open it read as the agent answering twice, since the revision says
-	// much the same; folded, it stays one click away, and the revision that
-	// follows is labelled as one (see the grounding correction above for why
-	// settling comes first).
-	lr.foldRound(reviewedDraftLine, changes)
+	if lr.cfg.DiscardRound != nil {
+		// Held unseen while the lead read it: dropped, and the turn goes on
+		// to the revision as if it were the reply's first writing.
+		lr.cfg.DiscardRound()
+	} else {
+		// Folded, not struck: a reply sent back is unfinished, not false.
+		// Left open it read as the agent answering twice, since the
+		// revision says much the same; folded, it stays one click away, and
+		// the revision that follows is labelled as one (see the grounding
+		// correction above for why settling comes first).
+		lr.foldRound(reviewedDraftLine, changes)
+	}
 	lr.history[len(lr.history)-1] = Message{Role: "assistant", Content: lr.rs.resp.Content, Reasoning: lr.rs.resp.Reasoning}
-	if lr.cfg.SettleRound != nil {
+	if lr.cfg.SettleRound != nil && lr.cfg.DiscardRound == nil {
 		lr.labelNextRound(reviewedLabel)
 	}
 	lr.history = append(lr.history, Message{Role: "user", Content: frameworkNoticeTag + leadReviewCorrection(changes)})
