@@ -5847,6 +5847,9 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
 .ui-agent-tool-summary::before { content: '▸ '; color: var(--text-mute); }
 .ui-agent-tool[open] > .ui-agent-tool-summary::before { content: '▾ '; }
 .ui-agent-tool-name { color: var(--accent); font-weight: 600; margin-right: 0.5rem; }
+/* A step's own words (a tool's summary of what it did) keep the same gap
+   before its time as a tool name does. */
+.ui-agent-step-line { margin-right: 0.5rem; }
 .ui-agent-tool-args { color: var(--text-mute); font-size: var(--fs-2xs); }
 .ui-agent-tool-body { padding: 0.2rem 0 0.4rem 0.8rem; }
 .ui-agent-tool-empty { color: var(--text-mute); font-style: italic; font-size: var(--fs-xs); }

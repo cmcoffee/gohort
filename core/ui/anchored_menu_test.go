@@ -453,3 +453,15 @@ console.log('OK');
 		t.Fatalf("uiActionMenu:\n%s", out)
 	}
 }
+
+// A step's summary words ("Tried the page: it has problems") ran into the
+// time after them: the tool name had a gap, the words had none.
+func TestAStepsWordsKeepAGapBeforeItsTime(t *testing.T) {
+	b, err := os.ReadFile(filepath.Join("assets", "runtime.css"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), ".ui-agent-step-line { margin-right: 0.5rem; }") {
+		t.Error("a step's words have no gap before its time")
+	}
+}

@@ -20,6 +20,10 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -120,6 +124,16 @@ func (c *toolCtx) tryPage(ctx context.Context, args map[string]any) (string, err
 		c.publishPage(id, title, "failed", err.Error(), "", start, time.Since(start))
 		return "", err
 	}
+	// A file the page loads that the project lacks is named first: the
+	// browser only saw a request sent to sign-in, which read as the preview's
+	// own trouble and was passed over.
+	var missing []string
+	for _, name := range pageAssetRefs(spec.Page) {
+		if _, err := os.Stat(filepath.Join(c.base, "assets", filepath.FromSlash(name))); err != nil {
+			missing = append(missing, "missing file: the page loads assets/"+name+", which the project does not have (build it, or take out the tag that loads it)")
+		}
+	}
+	r.errs = append(missing, r.errs...)
 	report := r.report(title)
 	if look := strings.TrimSpace(strArg(args, "look_for")); look != "" && len(r.shot) > 0 {
 		report += "\n\n" + lookAt(ctx, r.shot, look)
@@ -177,9 +191,17 @@ func loadWorkingCopy(user string, spec AppSpec, steps []appcheck.Step) (tryPageR
 	var failed []string
 	for _, f := range rep.FailedRequests {
 		// A missing favicon is the browser's, not the app's.
-		if !strings.Contains(f, "favicon") {
-			failed = append(failed, f)
+		if strings.Contains(f, "favicon") {
+			continue
 		}
+		// A request the page's frame makes carries no sign-in, so one for
+		// something the app does not serve lands on the login page, and the
+		// browser blocks that page as a script or stylesheet
+		// (ERR_BLOCKED_BY_ORB). Said that way, it reads as what it is.
+		if strings.Contains(f, "/login") {
+			f = "a request the page made was sent to sign-in instead: a file the page loads that the app does not have, or an address outside the app (" + f + ")"
+		}
+		failed = append(failed, f)
 	}
 	add("failed request", failed)
 	// A request still open when the page settled is a slow one, not an
@@ -206,6 +228,49 @@ func loadWorkingCopy(user string, spec AppSpec, steps []appcheck.Step) (tryPageR
 		r.shows = r.shows[:tryPageText] + "\n...(the rest of the page's text is cut)"
 	}
 	return r, nil
+}
+
+// pageAssetRe finds a reference to one of the app's own files in a script
+// src or a stylesheet href: assets/<name> or ./assets/<name>.
+var pageAssetRe = regexp.MustCompile(`(?i)\b(?:src|href)\s*=\s*["']?(?:\./)?assets/([^"'\s>?#]+)`)
+
+// pageAssetRefs lists, once each in order, the app files page loads by
+// script or stylesheet tag, read from every string in the page's JSON (a
+// frame's html is one).
+func pageAssetRefs(page json.RawMessage) []string {
+	var v any
+	if json.Unmarshal(page, &v) != nil {
+		return nil
+	}
+	var out []string
+	seen := map[string]bool{}
+	var walk func(any)
+	walk = func(x any) {
+		switch t := x.(type) {
+		case string:
+			for _, m := range pageAssetRe.FindAllStringSubmatch(t, -1) {
+				if name := m[1]; !seen[name] && !strings.Contains(name, "..") {
+					seen[name] = true
+					out = append(out, name)
+				}
+			}
+		case []any:
+			for _, e := range t {
+				walk(e)
+			}
+		case map[string]any:
+			keys := make([]string, 0, len(t))
+			for k := range t {
+				keys = append(keys, k)
+			}
+			sort.Strings(keys)
+			for _, k := range keys {
+				walk(t[k])
+			}
+		}
+	}
+	walk(v)
+	return out
 }
 
 // stepsLine says how the steps went, "" with none.

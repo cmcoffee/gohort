@@ -134,3 +134,17 @@ func TestTryPageLoadsTheWorkingCopyAndSaysWhatHappened(t *testing.T) {
 		t.Errorf("bob loaded alice's screenshot: %d", code)
 	}
 }
+
+// The files a page loads by script or stylesheet tag are found in its JSON,
+// so try_page can name one the project lacks: missing, it showed only as a
+// request sent to sign-in, which the agent took for the preview's trouble.
+func TestTryPageFindsTheFilesThePageLoads(t *testing.T) {
+	page := json.RawMessage(`{"sections":[{"body":{"type":"frame","html":"<link rel=\"stylesheet\" href=\"assets/app.css\"><script src='./assets/app.js?v=2'></script><script src=\"assets/app.js\"></script><img src=\"https://cdn.example/x.png\"><script src=\"assets/../secret.js\"></script>"}}],"notes":"load assets/ by hand"}`)
+	got := strings.Join(pageAssetRefs(page), ",")
+	if got != "app.css,app.js" {
+		t.Errorf("pageAssetRefs = %q, want app.css,app.js", got)
+	}
+	if len(pageAssetRefs(json.RawMessage(`not json`))) != 0 {
+		t.Error("a page that is not JSON named files")
+	}
+}
