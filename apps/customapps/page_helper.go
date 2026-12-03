@@ -74,6 +74,7 @@ ask:function(p,o){o=o||{};return post("ask",{prompt:String(p),json:!!o.json}).th
 propose:function(d,p,o){o=o||{};return post("propose",{document:String(d==null?"":d),prompt:String(p),selection:o.selection||null,history:o.history||[]});},
 asset:function(n){return "assets/"+n;},
 me:function(){return fetch("me").then(json);},
+notify:function(t,b){return post("notify",{title:String(t==null?"":t),body:b==null?"":String(b)});},
 database:(function(){function tier(t){function at(table){return "db/"+t+"/"+encodeURIComponent(String(table||""));}
 return {get:function(table,key){return fetch(at(table)+q({key:key})).then(json).then(function(d){return d&&d.found?d.value:null;});},
 set:function(table,key,value){return post(at(table),{key:key==null?"":String(key),value:value}).then(function(d){return d&&d.row;});},

@@ -74,6 +74,12 @@ app.me()                      who is using the app: {id, username, name,
                               records or a shared collection. On a test load
                               (try_page, a page check) it is a stand-in,
                               Test Person, test.person@example.com
+app.notify(title, body)       tell the person using the app something, in
+                              gohort's notifications (the bell), and by
+                              email or phone if they chose that: title is
+                              what happened, in a line. The same title again
+                              folds into one notice with a count; at most 20
+                              an hour; a test load sends nothing
 app.ask(prompt, {json})       a question to the app's agent, its text. A
                               long answer keeps coming when the page is
                               closed: work() finds it
@@ -132,7 +138,7 @@ TOOLS, MCP AND APIS: call_tool(name, ...) runs one of the owner's tools or an MC
 
 FILES, STORES AND KNOWLEDGE: store_path, store_command, store_action and store_pull work on file stores an administrator grants the app; knowledge_add keeps one of the app's own collections current.
 
-RUNNING ON ITS OWN: an action with a schedule runs unattended; notify(title, body) tells the person; an action or ask keeps going when the page closes (app.work finds it).
+RUNNING ON ITS OWN: an action with a schedule runs unattended; notify(title, body) in an action, or app.notify(title, body) in the page, tells the person in gohort's notifications (the bell); an action or ask keeps going when the page closes (app.work finds it).
 
 SETTINGS AND ROLES: settings, the owner's or each user's, on the app's Settings page; managers_only on a data source or action; caller_role in a script.
 
