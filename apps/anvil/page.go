@@ -682,7 +682,7 @@ func (T *Anvil) projectForm(isAdmin, editing bool, others []ui.SelectOption) ui.
 			ui.FormField{Field: "check_manual", Label: "Run the check only when Anvil asks", Type: "toggle",
 				Help: "For a project whose tests are slow: Anvil runs the check with its check tool, and not on its own after every change."},
 			ui.FormField{Field: "run_without_asking", Label: "Run commands without asking", Type: "toggle", ShowWhen: "kind:" + KindClone,
-				Help: "The assistant runs its commands (a build, a test) without asking you first. They run sandboxed, without network, in this checkout only. Asked about either way: deleting a file, and the commands set on this project."},
+				Help: "The assistant runs its commands (a build, a test, an install) without asking you first. They run sandboxed, writing only in this checkout, and reach the internet only as Anvil's Network setting allows. Asked about either way: deleting a file, and the commands set on this project."},
 			dependenciesField(others), commandsField())
 	}
 

@@ -95,8 +95,9 @@ func findToolGrant(udb Database, scope, tool, argValue string) (ToolGrant, bool)
 // then it is asked about whole, as before:
 //
 //   - command or process substitution, variables, subshells or grouping
-//     ($, backticks, parentheses), a backslash, a newline, or a lone &
-//     sending a command to the background;
+//     ($, backticks, parentheses), a line continued with a backslash, a
+//     newline, or a lone & sending a command to the background (a backslash
+//     before anything else makes it text, as the shell reads it);
 //   - a redirect, except 2>&1 (and its kin) and one to /dev/null, which only
 //     move or drop output;
 //   - an unclosed quote.
@@ -121,12 +122,37 @@ func commandParts(cmd string) ([]string, bool) {
 	for i := 0; i < len(rs); i++ {
 		r := rs[i]
 		if quote != 0 {
+			// In double quotes a backslash and what follows are text, as
+			// the shell reads them ("API\.\|apiFetch" in a grep); only
+			// one before a newline continues the line. An unescaped $ or
+			// backtick still expands, and is refused.
+			if quote == '"' && r == '\\' {
+				if i+1 >= len(rs) || rs[i+1] == '\n' || rs[i+1] == '\r' {
+					return nil, false
+				}
+				cur.WriteRune(r)
+				cur.WriteRune(rs[i+1])
+				i++
+				continue
+			}
 			if r == quote {
 				quote = 0
-			} else if quote == '"' && (r == '$' || r == '`' || r == '\\') {
+			} else if quote == '"' && (r == '$' || r == '`') {
 				return nil, false
 			}
 			cur.WriteRune(r)
+			continue
+		}
+		// Outside quotes a backslash makes the next character text (grep
+		// foo\|bar), so it cannot chain, redirect or expand; one before a
+		// newline continues the line, which is refused.
+		if r == '\\' {
+			if i+1 >= len(rs) || rs[i+1] == '\n' || rs[i+1] == '\r' {
+				return nil, false
+			}
+			cur.WriteRune(r)
+			cur.WriteRune(rs[i+1])
+			i++
 			continue
 		}
 		next := rune(0)
@@ -137,7 +163,7 @@ func commandParts(cmd string) ([]string, bool) {
 		case r == '\'' || r == '"':
 			quote = r
 			cur.WriteRune(r)
-		case r == '$' || r == '`' || r == '(' || r == ')' || r == '\\' || r == '\n' || r == '\r' || r == '{' || r == '}':
+		case r == '$' || r == '`' || r == '(' || r == ')' || r == '\n' || r == '\r' || r == '{' || r == '}':
 			return nil, false
 		case r == ';':
 			if !end() {
@@ -230,6 +256,9 @@ var readCommands = map[string]bool{
 	"diff": true, "cmp": true, "cut": true, "tr": true, "sort": true, "basename": true,
 	"dirname": true, "realpath": true, "readlink": true, "date": true, "jq": true,
 	"od": true, "xxd": true, "hexdump": true, "nl": true, "column": true, "true": true,
+	"printf": true, "test": true, "[": true, "tac": true, "rev": true, "fold": true,
+	"expand": true, "md5sum": true, "sha1sum": true, "sha256sum": true, "shasum": true,
+	"uniq": true, "sed": true,
 }
 
 // readCommandWrites are the flags that make a reading program write or run
@@ -238,12 +267,16 @@ var readCommandWrites = map[string][]string{
 	"find": {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"},
 	"sort": {"-o", "--output"},
 	"rg":   {"--pre", "--pre-glob"},
+	"git":  {"--output", "--ext-diff"},
 }
 
 // readSubcommands are the verbs of a program with subcommands that only read.
-// Not git: a project's own git config can name a program for git status or
-// diff to run.
+// git's include status and diff, which a project's own git config can make
+// run a program, as Claude Code allows them: in a sandbox that writes only in
+// the project, that program can do no more than a command already allowed
+// there.
 var readSubcommands = map[string]map[string]bool{
+	"git": {"status": true, "log": true, "diff": true, "show": true, "ls-files": true, "rev-parse": true, "blame": true},
 	"npm": {"ls": true, "list": true, "view": true, "outdated": true},
 	"pip": {"list": true, "show": true, "freeze": true}, "pip3": {"list": true, "show": true, "freeze": true},
 }
@@ -261,21 +294,32 @@ var versionPrograms = map[string]bool{
 // path or a parent folder. Quotes are taken off as the shell would (the
 // split refused anything they could hide), so a quoted flag is still seen.
 func readOnlyCommand(part string) bool {
-	unquote := strings.NewReplacer("'", "", `"`, "")
-	var f []string
-	for _, w := range strings.Fields(part) {
-		f = append(f, unquote.Replace(w))
-	}
+	f := shellWords(part)
 	if len(f) == 0 {
 		return false
 	}
-	for _, a := range f[1:] {
-		if strings.HasPrefix(a, "/") || strings.HasPrefix(a, "~") || strings.Contains(a, "..") ||
-			strings.Contains(a, "=/") || strings.Contains(a, "=~") {
+	prog := f[0]
+	// sed's script is text, not a path: checked as a script, and only its
+	// files held to the folder.
+	if prog == "sed" {
+		files, ok := sedReadOnly(f[1:])
+		return ok && insideFolder(files)
+	}
+	if !insideFolder(f[1:]) {
+		return false
+	}
+	// uniq writes its second file name; with one or none it only prints.
+	if prog == "uniq" {
+		n := 0
+		for _, a := range f[1:] {
+			if !strings.HasPrefix(a, "-") {
+				n++
+			}
+		}
+		if n > 1 {
 			return false
 		}
 	}
-	prog := f[0]
 	if len(f) == 2 && versionPrograms[prog] {
 		switch f[1] {
 		case "--version", "-v", "-V", "version":
@@ -283,7 +327,17 @@ func readOnlyCommand(part string) bool {
 		}
 	}
 	if verbs, ok := readSubcommands[prog]; ok {
-		return len(f) > 1 && verbs[f[1]]
+		if len(f) < 2 || !verbs[f[1]] {
+			return false
+		}
+		for _, a := range f[2:] {
+			for _, w := range readCommandWrites[prog] {
+				if a == w || strings.HasPrefix(a, w+"=") {
+					return false
+				}
+			}
+		}
+		return true
 	}
 	if !readCommands[prog] {
 		return false
@@ -296,6 +350,217 @@ func readOnlyCommand(part string) bool {
 		}
 	}
 	return true
+}
+
+// insideFolder reports whether no argument names an absolute path, a home
+// path or a parent folder.
+func insideFolder(args []string) bool {
+	for _, a := range args {
+		if strings.HasPrefix(a, "/") || strings.HasPrefix(a, "~") || strings.Contains(a, "..") ||
+			strings.Contains(a, "=/") || strings.Contains(a, "=~") {
+			return false
+		}
+	}
+	return true
+}
+
+// shellWords splits one simple command into its words as the shell would,
+// quotes taken off and quoted spaces kept, so a quoted flag is still seen and
+// a quoted sed script is one word. Nil when a quote is left open. (The split
+// into parts has already refused what quotes could hide: $, backticks and
+// backslashes outside single quotes.)
+func shellWords(part string) []string {
+	var out []string
+	var cur strings.Builder
+	in, quote := false, rune(0)
+	rs := []rune(part)
+	for i := 0; i < len(rs); i++ {
+		r := rs[i]
+		switch {
+		case r == '\\' && quote != '\'' && i+1 < len(rs):
+			// The shell's escape: outside quotes the next character is
+			// text; in double quotes only $ ` " and \ lose the backslash.
+			next := rs[i+1]
+			if quote == '"' && !strings.ContainsRune("$`\"\\", next) {
+				cur.WriteRune(r)
+			}
+			cur.WriteRune(next)
+			in = true
+			i++
+		case quote != 0:
+			if r == quote {
+				quote = 0
+			} else {
+				cur.WriteRune(r)
+			}
+		case r == '\'' || r == '"':
+			quote, in = r, true
+		case r == ' ' || r == '\t':
+			if in {
+				out = append(out, cur.String())
+				cur.Reset()
+				in = false
+			}
+		default:
+			cur.WriteRune(r)
+			in = true
+		}
+	}
+	if quote != 0 {
+		return nil
+	}
+	if in {
+		out = append(out, cur.String())
+	}
+	return out
+}
+
+// sedReadOnly reports whether a sed command's arguments only read: no edit
+// in place, no script from a file, and every script one sedScriptReadOnly
+// passes. It returns the files sed reads, for the folder check.
+func sedReadOnly(args []string) (files []string, ok bool) {
+	var scripts []string
+	for i := 0; i < len(args); i++ {
+		a := args[i]
+		switch {
+		case a == "-e" || a == "--expression":
+			if i+1 >= len(args) {
+				return nil, false
+			}
+			scripts = append(scripts, args[i+1])
+			i++
+		case strings.HasPrefix(a, "--expression="):
+			scripts = append(scripts, strings.TrimPrefix(a, "--expression="))
+		case a == "-n" || a == "-E" || a == "-r" || a == "-s" || a == "-u" || a == "-z" ||
+			a == "--quiet" || a == "--silent" || a == "--regexp-extended" || a == "--separate" ||
+			a == "--unbuffered" || a == "--null-data" || a == "--posix" || a == "--debug" ||
+			a == "-nE" || a == "-En" || a == "-nr" || a == "-rn":
+		case strings.HasPrefix(a, "-"):
+			// -i edits in place, -f reads a script from a file, and an
+			// option not known here is not guessed at.
+			return nil, false
+		case len(scripts) == 0:
+			scripts = append(scripts, a)
+		default:
+			files = append(files, a)
+		}
+	}
+	if len(scripts) == 0 {
+		return nil, false
+	}
+	for _, sc := range scripts {
+		if !sedScriptReadOnly(sc) {
+			return nil, false
+		}
+	}
+	return files, true
+}
+
+// sedScriptReadOnly reports whether a sed script only prints or changes the
+// text going by: addresses (a line, $, a range, a /regex/, with !) before
+// commands that print, delete, quit, number, move between the pattern and
+// hold space, substitute (s, its flags only g, p, i, I, m, M and a count) or
+// transliterate (y), grouped in braces and separated by ; or newlines. Not w,
+// W, r, R or e, not s///w or s///e, and nothing else: a command not known
+// here is not guessed at.
+func sedScriptReadOnly(sc string) bool {
+	rs := []rune(sc)
+	i := 0
+	skip := func() {
+		for i < len(rs) && (rs[i] == ' ' || rs[i] == '\t') {
+			i++
+		}
+	}
+	// delimited reads up to the next unescaped d, reporting whether it found it.
+	delimited := func(d rune) bool {
+		for i < len(rs) {
+			switch rs[i] {
+			case '\\':
+				i += 2
+				continue
+			case '\n':
+				return false
+			case d:
+				i++
+				return true
+			}
+			i++
+		}
+		return false
+	}
+	address := func() bool {
+		switch {
+		case i < len(rs) && rs[i] >= '0' && rs[i] <= '9':
+			for i < len(rs) && ((rs[i] >= '0' && rs[i] <= '9') || rs[i] == '~') {
+				i++
+			}
+		case i < len(rs) && rs[i] == '$':
+			i++
+		case i < len(rs) && rs[i] == '/':
+			i++
+			if !delimited('/') {
+				return false
+			}
+			for i < len(rs) && (rs[i] == 'I' || rs[i] == 'M') {
+				i++
+			}
+		}
+		return true
+	}
+	for {
+		for i < len(rs) && (rs[i] == ' ' || rs[i] == '\t' || rs[i] == ';' || rs[i] == '\n' || rs[i] == '{' || rs[i] == '}') {
+			i++
+		}
+		if i >= len(rs) {
+			return true
+		}
+		if !address() {
+			return false
+		}
+		if i < len(rs) && rs[i] == ',' {
+			i++
+			if i < len(rs) && rs[i] == '+' {
+				i++
+			}
+			if !address() {
+				return false
+			}
+		}
+		skip()
+		if i < len(rs) && rs[i] == '!' {
+			i++
+			skip()
+		}
+		if i >= len(rs) {
+			return false
+		}
+		c := rs[i]
+		i++
+		switch c {
+		case 'p', 'P', 'd', 'D', '=', 'q', 'Q', 'n', 'N', 'g', 'G', 'h', 'H', 'x', 'l', 'z', 'F':
+		case '{', '}':
+		case 's', 'y':
+			if i >= len(rs) || rs[i] == '\n' || rs[i] == '\\' {
+				return false
+			}
+			d := rs[i]
+			i++
+			if !delimited(d) || !delimited(d) {
+				return false
+			}
+			if c == 's' {
+				for i < len(rs) && strings.ContainsRune("gpiImM0123456789", rs[i]) {
+					i++
+				}
+			}
+		default:
+			return false
+		}
+		skip()
+		if i < len(rs) && !strings.ContainsRune(";\n}", rs[i]) {
+			return false
+		}
+	}
 }
 
 // isDirChange reports whether a command part only changes directory (cd, or

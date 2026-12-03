@@ -207,6 +207,10 @@ func TestACompoundCommandSplitsIntoWhatItRuns(t *testing.T) {
 		"ls 2> /dev/null || echo none":                 {"ls", "echo none"},
 		"grep -rn 'a|b' .":                             {"grep -rn 'a|b' ."},
 		"ls > /dev/null; rm -rf /":                     {"ls", "rm -rf /"},
+		// A backslash makes the next character text, as the shell reads it.
+		"echo a\\;b": {"echo a\\;b"},
+		`grep -n "API\.\|apiFetch" src/App.js | head`: {`grep -n "API\.\|apiFetch" src/App.js`, "head"},
+		"grep foo\\|bar x.txt":                        {"grep foo\\|bar x.txt"},
 	} {
 		got, ok := commandParts(cmd)
 		if !ok || strings.Join(got, "\x00") != strings.Join(want, "\x00") {
@@ -216,7 +220,10 @@ func TestACompoundCommandSplitsIntoWhatItRuns(t *testing.T) {
 	for _, cmd := range []string{
 		"go build $(cat x)", "echo `id`", "echo \"$HOME\"", "go build > out.txt", "cat < secrets",
 		"sleep 5 &", "(cd x; make)", "{ ls; }", "go build;", "&& ls", "a 'unclosed", "ls\nrm -rf x",
-		"ls >/dev/nullx", "echo a\\;b", "ls >> log.txt", "", "rm -rf $HOME", "go test ./... | tail -n $N",
+		"ls >/dev/nullx", "ls >> log.txt", "", "rm -rf $HOME", "go test ./... | tail -n $N",
+		// A line continued with a backslash, and $ or a backtick a backslash
+		// in double quotes does not reach.
+		"ls \\\nrm -rf x", "ls a\\", `echo "\\$(id)"`, `echo "a\" $(id)"`,
 	} {
 		if got, ok := commandParts(cmd); ok {
 			t.Errorf("%q split as %q; it should be asked about whole", cmd, got)
@@ -248,36 +255,58 @@ func TestACompoundCommandOffersEachPartsPrefix(t *testing.T) {
 // Claude Code's does: Anvil asked about every ls and cat. Anything that can
 // write, run a program, or read outside the folder is still asked about.
 func TestALineThatOnlyReadsRunsUnasked(t *testing.T) {
+	// sed reads when its script only prints or edits the stream (not w, r,
+	// e, -i or -f), uniq with one file, and git's status, log, diff and
+	// show, which Claude Code also runs unasked.
 	for cmd, want := range map[string]bool{
-		"ls node_modules":                      true,
-		"ls -la build | head -20":              true,
-		"cd bundler && cat package.json":       true,
-		"grep -rn 'useState' src 2>&1 | wc -l": true,
-		"find . -name '*.js' | sort":           true,
-		"node -v":                              true,
-		"npm ls react":                         true,
-		"which esbuild":                        true,
-		"rg foo src 2>/dev/null":               true,
-		"cd sub":                               false, // nothing read: the cd alone
-		"npm i esbuild":                        false,
-		"ls > out.txt":                         false,
-		"cat package.json | tee copy.json":     false,
-		"find . -name x -delete":               false,
-		"find . '-delete'":                     false,
-		"find . -exec rm":                      false,
-		"sort -o out.txt in.txt":               false,
-		"sort -oout.txt in.txt":                false,
-		"rg --pre ./x foo":                     false,
-		"cat /etc/passwd":                      false,
-		"cat ~/.ssh/id_rsa":                    false,
-		"cat ../other/secret":                  false,
-		"grep --file=/etc/x foo":               false,
-		"ls $(echo x)":                         false,
-		"git status":                           false, // a project's git config can name a program to run
-		"sed -n 1,5p a.js":                     false,
-		"node build.js":                        false,
-		"./ls":                                 false,
-		"ls & rm -rf x":                        false,
+		"ls node_modules":                              true,
+		"ls -la build | head -20":                      true,
+		"cd bundler && cat package.json":               true,
+		"grep -rn 'useState' src 2>&1 | wc -l":         true,
+		"find . -name '*.js' | sort":                   true,
+		"node -v":                                      true,
+		"npm ls react":                                 true,
+		"which esbuild":                                true,
+		"rg foo src 2>/dev/null":                       true,
+		"cd sub":                                       false, // nothing read: the cd alone
+		"npm i esbuild":                                false,
+		"ls > out.txt":                                 false,
+		"cat package.json | tee copy.json":             false,
+		"find . -name x -delete":                       false,
+		"find . '-delete'":                             false,
+		"find . -exec rm":                              false,
+		"sort -o out.txt in.txt":                       false,
+		"sort -oout.txt in.txt":                        false,
+		"rg --pre ./x foo":                             false,
+		"cat /etc/passwd":                              false,
+		"cat ~/.ssh/id_rsa":                            false,
+		"cat ../other/secret":                          false,
+		"grep --file=/etc/x foo":                       false,
+		"ls $(echo x)":                                 false,
+		"git status":                                   true,
+		"git diff --stat HEAD~1":                       true,
+		"git diff --output=x.patch":                    false,
+		"git commit -m x":                              false,
+		"git -c core.pager=x log":                      false,
+		"sed -n 1,5p a.js":                             true,
+		"sed -n '1546,1606p' src/App.js | cut -c1-400": true,
+		"sed -n '/useEffect/,/^}/p' src/App.js":        true,
+		"sed 's/foo/bar/g' a.js":                       true,
+		"sed -n '$p;1p' a.js":                          true,
+		"sed -i 's/a/b/' a.js":                         false,
+		"sed -n 'w out.txt' a.js":                      false,
+		"sed 's/a/b/w out.txt' a.js":                   false,
+		"sed 's/a/id/e' a.js":                          false,
+		"sed -n 'r /etc/passwd' a.js":                  false,
+		"sed -f script.sed a.js":                       false,
+		"sed -n 1p /etc/passwd":                        false,
+		"grep -o 'fetch(x' src/App.js | sort | uniq -c | head": true,
+		"uniq a.txt":       true,
+		"uniq a.txt b.txt": false,
+		`grep -n "API\\.\\|apiFetch" src/App.js | head`: true,
+		"node build.js": false,
+		"./ls":          false,
+		"ls & rm -rf x": false,
 	} {
 		if got := readOnlyLine(cmd); got != want {
 			t.Errorf("readOnlyLine(%q) = %v, want %v", cmd, got, want)
