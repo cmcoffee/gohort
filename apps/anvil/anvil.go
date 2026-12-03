@@ -237,6 +237,12 @@ func (T *Anvil) Routes() {
 	T.HandleFunc("/eval", T.handleEvalPage)
 	T.HandleFunc("/api/eval/settings", jsonapi.Methods{"GET": jsonapi.Get(T.DB, T.handleEvalSettings)}.Serve)
 	T.HandleFunc("/api/eval/start", jsonapi.Post(T.DB, T.handleEvalStart))
+	// Whether Anvil's workspace may open connections (package installs
+	// through the proxy among them), for all of this person's projects.
+	T.HandleFunc("/api/network", jsonapi.Methods{
+		"GET":  jsonapi.Get(T.DB, T.handleNetworkSetting),
+		"POST": jsonapi.Post(T.DB, T.handleNetworkSave),
+	}.Serve)
 	T.HandleFunc("/api/eval/progress", jsonapi.Methods{"GET": jsonapi.Get(T.DB, T.handleEvalProgress)}.Serve)
 	T.HandleFunc("/api/eval/stop", jsonapi.Post(T.DB, T.handleEvalStop))
 	T.HandleFunc("/api/eval/runs", jsonapi.Methods{"GET": jsonapi.Get(T.DB, T.handleEvalRunList)}.Serve)

@@ -19,8 +19,10 @@ package orchestrate
 // any of them becomes a control. Every row names where its setting lives.
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 
@@ -47,6 +49,44 @@ import (
 // value, and mean the old one - which reads as the control being broken rather
 // than as a ceiling doing its job. The same rule this page applies everywhere
 // else: never offer a state the value cannot be.
+// AppAgentWorkspaceNetwork is, for owner's app agent agentID (one with no
+// Security page of its own, such as Anvil's), whether code in its workspace
+// may open connections: its own answer ("on", "off", or "" to follow the
+// default), the line saying what applies and why, and the choices this
+// deployment allows. ok is false when the agent has no record yet.
+func (T *OrchestrateApp) AppAgentWorkspaceNetwork(owner, agentID string) (own, source string, choices []ui.SelectOption, ok bool) {
+	if T == nil || T.DB == nil || owner == "" {
+		return "", "", nil, false
+	}
+	rec, found := findAgentByNameOrID(UserDB(T.DB, owner), owner, agentID)
+	if !found || rec.OwningApp == "" {
+		return "", "", nil, false
+	}
+	return rec.WorkspaceNetwork, workspaceNetworkSource(RootDB, rec), settingOptions(RootDB, defaultWorkspaceNetwork), true
+}
+
+// SetAppAgentWorkspaceNetwork records owner's answer for their app agent:
+// "on", "off", or "" to follow the default. A value the deployment's limit
+// does not allow is refused rather than stored and silently clamped.
+func (T *OrchestrateApp) SetAppAgentWorkspaceNetwork(owner, agentID, value string) error {
+	if T == nil || T.DB == nil || owner == "" {
+		return fmt.Errorf("no such agent")
+	}
+	value = strings.TrimSpace(value)
+	if value != "" && !slices.Contains(deploymentDefaultChoices(RootDB, defaultWorkspaceNetwork), value) {
+		return fmt.Errorf("this deployment's limit does not allow %s here", strings.ToLower(settingWord(defaultWorkspaceNetwork, value)))
+	}
+	udb := UserDB(T.DB, owner)
+	rec, found := findAgentByNameOrID(udb, owner, agentID)
+	if !found || rec.OwningApp == "" || rec.Owner != owner {
+		return fmt.Errorf("no such agent")
+	}
+	rec.WorkspaceNetwork = value
+	rec.WorkspaceNoNetwork = false
+	_, err := saveAgent(udb, rec)
+	return err
+}
+
 func settingOptions(db Database, key string) []ui.SelectOption {
 	out := []ui.SelectOption{{
 		Value: "",

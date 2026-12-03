@@ -456,10 +456,19 @@ func (h *SandboxHook) handleConn(conn net.Conn) {
 		}
 		if h.Sess != nil && !h.WorkspaceNetExempt && !h.Sess.WorkspaceNetworkAllowed() {
 			Log("[hook/%s] DENIED: this agent's workspace may not open connections", req.Method)
-			h.refuseHookCall(conn, req.Method, fmt.Sprintf("hook %q refused: this agent's workspace may not open connections. "+
+			msg := fmt.Sprintf("hook %q refused: this agent's workspace may not open connections. "+
 				"It can still read and write files and run commands; only reaching the network from in here is off. "+
 				"To test code that fetches, run it the way it will run for real: an app's script through app_def run, "+
-				"a tool through its own test. Those carry the network access the app or tool declares.", req.Method))
+				"a tool through its own test. Those carry the network access the app or tool declares.", req.Method)
+			if req.Method == "relay" {
+				// A command's proxy (npm, pip, git): the advice above is about
+				// testing app scripts, and an agent passed it on for a package
+				// install. Name the setting that decides it instead.
+				msg = "hook \"relay\" refused: network from this agent's workspace is Blocked, so commands here cannot download anything, package installs included. " +
+					"Tell the person: the owner can allow it for this agent under Network on its Security page (for Anvil: Network, on a project's Settings page), " +
+					"or an administrator can change the default for all agents under Admin, Agent security across the deployment. A limit set there can only be lifted by an administrator."
+			}
+			h.refuseHookCall(conn, req.Method, msg)
 			return
 		}
 	}

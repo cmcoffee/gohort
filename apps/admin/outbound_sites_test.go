@@ -79,10 +79,11 @@ func TestTheAdminSiteListIsOnOversight(t *testing.T) {
 	}
 }
 
-// The package sources through the real routes: an administrator only; a
-// built-in removed and put back; a site added; Restore defaults; and what
-// cannot be a source refused. Put back and Restore defaults post no body, as
-// the page's buttons do.
+// The package sources through the real routes: an administrator only; two
+// lists, built-in and added; a removed site leaves its list; adding a removed
+// built-in brings it back to its own list; Restore defaults puts the
+// built-ins back and keeps what was added; and what cannot be a source is
+// refused. Restore posts no body, as the page's button does.
 func TestThePackageSourcesThroughTheirRoutes(t *testing.T) {
 	adb := &DBase{Store: kvlite.MemStore()}
 	adb.Set(AuthTable, "user:alice", AuthUser{Username: "alice"})
@@ -101,23 +102,36 @@ func TestThePackageSourcesThroughTheirRoutes(t *testing.T) {
 		mux.ServeHTTP(w, r)
 		return w.Code, w.Body.String()
 	}
-	if code, _ := do("alice", "DELETE", "/api/package-sources?host=nodejs.org", ""); code < 400 || !AdminSites.PackageSources().Allowed(RootDB, "nodejs.org") {
+	ps := AdminSites.PackageSources()
+	if code, _ := do("alice", "DELETE", "/api/package-sources?host=nodejs.org", ""); code < 400 || !ps.Allowed(RootDB, "nodejs.org") {
 		t.Fatalf("a user who is not an administrator removed a source: %d", code)
 	}
-	if code, body := do("root", "GET", "/api/package-sources", ""); code != 200 || !strings.Contains(body, `"host":"registry.npmjs.org","kind":"Built-in","state":"In use"`) {
-		t.Fatalf("list: %d %s", code, body)
+	if code, body := do("root", "GET", "/api/package-sources/builtin", ""); code != 200 || !strings.Contains(body, `"host":"registry.npmjs.org"`) {
+		t.Fatalf("built-ins: %d %s", code, body)
 	}
-	if code, body := do("root", "DELETE", "/api/package-sources?host=nodejs.org", ""); code >= 300 || AdminSites.PackageSources().Allowed(RootDB, "nodejs.org") {
-		t.Fatalf("remove: %d %s", code, body)
+	if code, body := do("root", "DELETE", "/api/package-sources?host=nodejs.org", ""); code >= 300 || ps.Allowed(RootDB, "nodejs.org") {
+		t.Fatalf("remove a built-in: %d %s", code, body)
 	}
-	if _, body := do("root", "GET", "/api/package-sources", ""); !strings.Contains(body, `"host":"nodejs.org","kind":"Built-in","state":"Removed","removed":true`) {
-		t.Errorf("a removed built-in is not listed as removed: %s", body)
+	if _, body := do("root", "GET", "/api/package-sources/builtin", ""); strings.Contains(body, "nodejs.org") {
+		t.Errorf("a removed built-in is still on the list: %s", body)
 	}
-	if code, body := do("root", "POST", "/api/package-sources?host=nodejs.org", ""); code >= 300 || !AdminSites.PackageSources().Allowed(RootDB, "nodejs.org") {
-		t.Fatalf("put back: %d %s", code, body)
-	}
-	if code, body := do("root", "POST", "/api/package-sources", `{"site":"https://Mirror.Example/simple/"}`); code >= 300 || !AdminSites.PackageSources().Allowed(RootDB, "mirror.example") {
+	if code, body := do("root", "POST", "/api/package-sources", `{"site":"https://Mirror.Example/simple/"}`); code >= 300 || !ps.Allowed(RootDB, "mirror.example") {
 		t.Fatalf("add: %d %s", code, body)
+	}
+	if _, body := do("root", "GET", "/api/package-sources", ""); !strings.Contains(body, `"host":"mirror.example"`) || strings.Contains(body, "registry.npmjs.org") {
+		t.Errorf("the added list holds the built-ins, or not the added site: %s", body)
+	}
+	if _, body := do("root", "GET", "/api/package-sources/builtin", ""); strings.Contains(body, "mirror.example") {
+		t.Errorf("an added site is on the built-in list: %s", body)
+	}
+	if code, _ := do("root", "POST", "/api/package-sources", `{"site":"mirror.example"}`); code != http.StatusBadRequest {
+		t.Errorf("adding a site already on the list: %d, want 400", code)
+	}
+	if code, body := do("root", "POST", "/api/package-sources", `{"site":"nodejs.org"}`); code >= 300 || !ps.Allowed(RootDB, "nodejs.org") {
+		t.Fatalf("adding a removed built-in: %d %s", code, body)
+	}
+	if _, body := do("root", "GET", "/api/package-sources/builtin", ""); !strings.Contains(body, "nodejs.org") {
+		t.Errorf("a built-in added back is not on the built-in list: %s", body)
 	}
 	for _, bad := range []string{`{"site":"192.168.1.5"}`, `{"site":"203.0.113.9"}`, `{"site":"*.example.com"}`, `{"site":"localhost"}`} {
 		if code, _ := do("root", "POST", "/api/package-sources", bad); code != http.StatusBadRequest {
@@ -129,8 +143,14 @@ func TestThePackageSourcesThroughTheirRoutes(t *testing.T) {
 	if code, body := do("root", "POST", "/api/package-sources/restore", ""); code >= 300 || !strings.Contains(body, "Put back 2 built-in package sources") {
 		t.Fatalf("restore: %d %s", code, body)
 	}
-	if !AdminSites.PackageSources().Allowed(RootDB, "pypi.org") || !AdminSites.PackageSources().Allowed(RootDB, "mirror.example") {
+	if !ps.Allowed(RootDB, "pypi.org") || !ps.Allowed(RootDB, "mirror.example") {
 		t.Error("restore lost a built-in or the added site")
+	}
+	if code, body := do("root", "DELETE", "/api/package-sources?host=mirror.example", ""); code >= 300 || ps.Allowed(RootDB, "mirror.example") {
+		t.Fatalf("remove an added site: %d %s", code, body)
+	}
+	if _, body := do("root", "GET", "/api/package-sources", ""); body != "[]\n" && body != "[]" {
+		t.Errorf("a removed added site is still listed: %q", body)
 	}
 	if code, _ := do("root", "DELETE", "/api/package-sources?host=other.example", ""); code != http.StatusNotFound {
 		t.Errorf("removing a site not on the list: %d, want 404", code)

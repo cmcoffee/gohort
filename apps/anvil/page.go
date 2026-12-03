@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
@@ -487,6 +488,7 @@ func (T *Anvil) handleProjectSettingsPage(w http.ResponseWriter, r *http.Request
 			{Title: p.Name, Subtitle: sub, Body: form},
 			{Title: "Actions", Subtitle: "These take effect immediately and are not part of the form above.",
 				Body: ui.Toolbar{Actions: acts}},
+			networkSection(user),
 		},
 		Head: ui.NewHead().
 			CSS(anvilCSS).
@@ -494,6 +496,59 @@ func (T *Anvil) handleProjectSettingsPage(w http.ResponseWriter, r *http.Request
 			ClientAction("anvil_delete_project", anvilDeleteProjectJS),
 	}
 	page.ServeHTTP(w, r)
+}
+
+// networkSection is whether Anvil's workspace may open connections, for all
+// of the person's projects: package installs (npm, pip) reach their
+// registries through gohort's proxy only when it may. Anvil's agent has no
+// Security page of its own, so its setting lives here, stored where every
+// agent's is and held to the deployment's limit.
+func networkSection(user string) ui.Section {
+	field := ui.FormField{Field: "workspace_network", Type: "select", Label: "Network from Anvil's workspace",
+		Detail: "Allowed lets commands Anvil runs reach the internet through gohort's proxy: package installs from the package sources an administrator keeps, and sites you trusted. Blocked keeps every command offline; Anvil can still read, edit and run code, but npm, pip and go cannot download anything.\n\n" +
+			"The default is set for all agents by an administrator. Private mode still blocks a conversation outright."}
+	if orch, err := appHost(); err == nil {
+		if _, source, choices, ok := orch.AppAgentWorkspaceNetwork(user, anvilAgentID); ok {
+			field.Options, field.Help = choices, source
+		}
+	}
+	return ui.Section{
+		Title:    "Network, for all your Anvil projects",
+		Subtitle: "Whether commands Anvil runs may download packages and reach the internet.",
+		Body: ui.FormPanel{
+			Source: "api/network", PostURL: "api/network", Method: "POST", SubmitLabel: "Save",
+			Fields: []ui.FormField{field},
+		},
+	}
+}
+
+// networkSetting is the Network form's one field.
+type networkSetting struct {
+	WorkspaceNetwork string `json:"workspace_network"`
+}
+
+func (T *Anvil) handleNetworkSetting(c *jsonapi.Call) (networkSetting, error) {
+	orch, err := appHost()
+	if err != nil {
+		return networkSetting{}, err
+	}
+	own, _, _, ok := orch.AppAgentWorkspaceNetwork(c.User, anvilAgentID)
+	if !ok {
+		return networkSetting{}, jsonapi.NotFound("Anvil has not run for you yet: start a conversation first")
+	}
+	return networkSetting{WorkspaceNetwork: own}, nil
+}
+
+func (T *Anvil) handleNetworkSave(c *jsonapi.Call, in networkSetting) (networkSetting, error) {
+	orch, err := appHost()
+	if err != nil {
+		return networkSetting{}, err
+	}
+	if err := orch.SetAppAgentWorkspaceNetwork(c.User, anvilAgentID, in.WorkspaceNetwork); err != nil {
+		return networkSetting{}, jsonapi.BadRequest(err.Error())
+	}
+	Log("[anvil] %s set Anvil's workspace network to %q", c.User, in.WorkspaceNetwork)
+	return in, nil
 }
 
 // removeWarning states what removing this project actually destroys.

@@ -2,6 +2,7 @@ package core
 
 import (
 	"bufio"
+	"context"
 	"encoding/base64"
 	"fmt"
 	"io"
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/cmcoffee/gohort/core/deps"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/sandbox"
 )
 
@@ -690,5 +692,27 @@ func TestARefusedRelayCallSaysWhyInHTTP(t *testing.T) {
 	}
 	if got := read("fetch"); !strings.HasPrefix(got, `{"error":`) {
 		t.Errorf("another method's refusal: %q", got)
+	}
+}
+
+// A command's proxy refused because the agent's workspace may not open
+// connections names the setting that decides it and where it is changed: the
+// general advice (run an app's script through app_def run) was passed on by
+// Anvil for an npm install, where it meant nothing.
+func TestAProxyRefusedByTheWorkspaceNamesTheSetting(t *testing.T) {
+	sess := &ToolSession{Username: "alice", Ctx: netgate.WithWorkspaceNetwork(context.Background(), false)}
+	h := &SandboxHook{Capabilities: []string{"proxy"}, Sess: sess}
+	a, b := net.Pipe()
+	go func() { h.handleConn(a) }()
+	go func() { b.Write([]byte(`{"method":"relay","params":{}}` + "\n")) }()
+	out, _ := io.ReadAll(b)
+	got := string(out)
+	for _, want := range []string{"HTTP/1.1 403", "network from this agent's workspace is Blocked", "Security page", "Anvil: Network, on a project's Settings page", "Agent security across the deployment"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in %q", want, got)
+		}
+	}
+	if strings.Contains(got, "app_def run") {
+		t.Errorf("the app script advice reached a proxy refusal: %q", got)
 	}
 }

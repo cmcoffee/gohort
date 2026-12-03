@@ -112,7 +112,7 @@ func (c *toolCtx) packageInstallRefusal(ctx context.Context, command string) str
 	}
 	return fmt.Sprintf("NOT STARTED. Package installs do not work in this sandbox right now: %s could not reach its registry. What it said:\n%s\n"+
 		"Tell the person that, with the reason above, rather than starting the install or waiting on one: it would not finish. "+
-		"They can install on their own machine and bring the result into the project, or have an administrator look at this machine's sandbox network.",
+		"If the reason names a setting, say which and where it is changed. Otherwise they can install on their own machine and bring the result into the project, or have an administrator look at this machine's sandbox network.",
 		manager, clipRunes(r.detail, 1500))
 }
 

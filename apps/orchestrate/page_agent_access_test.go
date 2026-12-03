@@ -197,3 +197,49 @@ func TestTheActionLimitsAreAList(t *testing.T) {
 		t.Error("the limits are typed as lines again")
 	}
 }
+
+// An app's own agent has no Security page, so its app sets whether code in
+// its workspace may open connections (Anvil, for package installs): the
+// agent's own answer, following the default when empty, refusing what the
+// deployment's limit does not allow, and only for an app agent.
+func TestAnAppSetsItsAgentsWorkspaceNetwork(t *testing.T) {
+	orch, udb, user := newTestOrchestrate(t)
+	pinRootDB(t)
+	app := AgentRecord{ID: "app-anvil-test", Name: "Anvil", Owner: user, OwningApp: "Anvil", OrchestratorPrompt: "you build"}
+	app.appEdit = "Anvil" // created as Anvil registers its agent
+	plain := AgentRecord{ID: "ag-plain", Name: "Plain", Owner: user, OrchestratorPrompt: "you help"}
+	for _, a := range []AgentRecord{app, plain} {
+		if _, err := saveAgent(udb, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	reload := func() AgentRecord { r, _ := loadAgent(udb, app.ID); return r }
+
+	setDeploymentSetting(RootDB, deploymentDefault, defaultWorkspaceNetwork, settingOff)
+	if agentWorkspaceNetwork(RootDB, reload()) {
+		t.Fatal("an app agent with no answer of its own does not follow the default")
+	}
+	if err := orch.SetAppAgentWorkspaceNetwork(user, app.ID, settingOn); err != nil {
+		t.Fatal(err)
+	}
+	if !agentWorkspaceNetwork(RootDB, reload()) {
+		t.Error("Allowed for the app agent did not take")
+	}
+	own, source, choices, ok := orch.AppAgentWorkspaceNetwork(user, app.ID)
+	if !ok || own != settingOn || source == "" || len(choices) != 3 {
+		t.Errorf("read back: own=%q source=%q choices=%d ok=%v", own, source, len(choices), ok)
+	}
+	if err := orch.SetAppAgentWorkspaceNetwork(user, app.ID, ""); err != nil || agentWorkspaceNetwork(RootDB, reload()) {
+		t.Errorf("following the default again: %v", err)
+	}
+	if err := orch.SetAppAgentWorkspaceNetwork(user, app.ID, "sometimes"); err == nil {
+		t.Error("a value that is not a choice was stored")
+	}
+	if err := orch.SetAppAgentWorkspaceNetwork(user, plain.ID, settingOn); err == nil {
+		t.Error("an agent with a Security page of its own was set through the app door")
+	}
+	setDeploymentSetting(RootDB, deploymentMaximum, defaultWorkspaceNetwork, settingOff)
+	if err := orch.SetAppAgentWorkspaceNetwork(user, app.ID, settingOn); err == nil || !strings.Contains(err.Error(), "limit") {
+		t.Errorf("Allowed past the deployment's limit: %v", err)
+	}
+}

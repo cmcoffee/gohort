@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/ui"
 )
 
 // tool_script is offered beside the read tools, in plan mode and on a
@@ -89,5 +90,18 @@ func TestTheRunToolLetsReadsGoUnasked(t *testing.T) {
 	c := &toolCtx{project: Project{Name: "kiteline"}}
 	if conf := c.runConfirmation(); conf == nil || !conf.ReadsRunUnasked || conf.GrantArg != "command" {
 		t.Errorf("run's question: %+v", conf)
+	}
+}
+
+// Anvil's agent has no Security page, so whether its workspace may open
+// connections (package installs among them) is set on a project's Settings.
+func TestAnvilsSettingsCarryItsNetwork(t *testing.T) {
+	sec := networkSection("u")
+	form, ok := sec.Body.(ui.FormPanel)
+	if !ok || form.Source != "api/network" || len(form.Fields) != 1 || form.Fields[0].Field != "workspace_network" {
+		t.Fatalf("the network section: %+v", sec)
+	}
+	if !strings.Contains(sec.Title, "all your Anvil projects") {
+		t.Errorf("the section does not say it covers every project: %q", sec.Title)
 	}
 }
