@@ -27,7 +27,7 @@ root POST /api/apps "{}"
 alice GET /api/settings ""
   403 forbidden
 root GET /api/settings ""
-  200 {"_proxy_key_state":"Not set: nothing from another machine gets in.","allow_signup":false,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses... (1068 bytes, sha1 ec8aa41d0dd6bc08d066da7e2996168914deb313)
+  200 {"_proxy_key_state":"Not set: nothing from another machine gets in.","allow_signup":false,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses... (1094 bytes, sha1 56b5d60e9cd88b8787c33e7825018ac6276c9a73)
 (signed out) GET /api/settings?app=/nope ""
   403 forbidden
 alice GET /api/settings?app=/nope ""
@@ -177,7 +177,7 @@ root PATCH /api/settings "{\"tune_account_key_lifetime\":90}"
 root PATCH /api/settings?app=/nope "{\"tune_account_key_lifetime\":3650}"
   200 {"status":"updated"}
 root GET /api/settings ""
-  200 {"_proxy_key_state":"Not set: nothing from another machine gets in.","allow_signup":true,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses ... (1163 bytes, sha1 c02ce5933f93f4d888796f4b54c9539afb2d806c)
+  200 {"_proxy_key_state":"Not set: nothing from another machine gets in.","allow_signup":true,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses ... (1189 bytes, sha1 1db5ebff5e363baeb97ed9bd0c6add88da56377e)
 alice POST /api/settings/reset-tunables ""
   403 forbidden
 root POST /api/settings/reset-tunables?category=nope ""

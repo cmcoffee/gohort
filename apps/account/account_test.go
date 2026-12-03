@@ -10,6 +10,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/look"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -216,4 +217,23 @@ func lookupOwner(secret string) (string, bool) {
 		return tok.Owner, true
 	}
 	return "", false
+}
+
+// Preferences offer Theme and Style, each starting with the default, while
+// the administrator lets people choose, and neither once they do not.
+func TestPreferencesOfferTheirOwnLookWhileAllowed(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	fields := lookFields(db)
+	if len(fields) != 2 || fields[0].Field != "ui_theme" || fields[1].Field != "ui_style" {
+		t.Fatalf("the look fields: %+v", fields)
+	}
+	for _, f := range fields {
+		if len(f.Options) < 2 || f.Options[0].Value != "" || !strings.HasPrefix(f.Options[0].Label, "Default (") || !f.ReloadOnChange {
+			t.Errorf("%s: %+v", f.Field, f)
+		}
+	}
+	look.SetPeopleChoose(db, false)
+	if got := lookFields(db); len(got) != 0 {
+		t.Errorf("offered while people may not choose: %+v", got)
+	}
 }

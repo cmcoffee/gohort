@@ -11,6 +11,7 @@ import (
 	"github.com/cmcoffee/gohort/core/activity"
 	"github.com/cmcoffee/gohort/core/deps"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/look"
 	"github.com/cmcoffee/gohort/core/modelaccess"
 	"github.com/cmcoffee/gohort/core/ui"
 )
@@ -241,6 +242,7 @@ func (a *AdminApp) handleGetSettings(c *jsonapi.Call) (any, error) {
 		"channel_default_wake_rules": AuthGetChannelDefaultWakeRules(a.db),
 		"ui_theme":                   ui_theme,
 		"ui_style":                   ui_style,
+		"people_choose_look":         look.PeopleChoose(a.db),
 		"doc_brand":                  AuthGetDocBrand(a.db),
 		"site_name":                  AuthGetSiteName(a.db),
 		"timezone":                   DeploymentTimezoneName(a.db),
@@ -286,6 +288,7 @@ func (a *AdminApp) handleUpdateSettings(c *jsonapi.Call, raw json.RawMessage) (a
 		ChannelDefaultWakeRules *string   `json:"channel_default_wake_rules,omitempty"`
 		UITheme                 *string   `json:"ui_theme,omitempty"`
 		UIStyle                 *string   `json:"ui_style,omitempty"`
+		PeopleChooseLook        *bool     `json:"people_choose_look,omitempty"`
 		DocBrand                *string   `json:"doc_brand,omitempty"`
 		SiteName                *string   `json:"site_name,omitempty"`
 		Timezone                *string   `json:"timezone,omitempty"`
@@ -409,6 +412,10 @@ func (a *AdminApp) handleUpdateSettings(c *jsonapi.Call, raw json.RawMessage) (a
 		} else {
 			Log("[admin] user %q tried to set unknown ui_theme=%q: ignored", current, t)
 		}
+	}
+	if req.PeopleChooseLook != nil {
+		look.SetPeopleChoose(a.db, *req.PeopleChooseLook)
+		adminChange(r, activity.Settings, "set people_choose_look=%v", *req.PeopleChooseLook)
 	}
 	if req.UIStyle != nil {
 		if s := strings.TrimSpace(*req.UIStyle); ui.IsValidStyle(s) {

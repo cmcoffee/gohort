@@ -408,6 +408,11 @@ type AuthUser struct {
 	// used for the user's turn stamp and the day boundaries of schedules they
 	// own. Set/read through AuthSetUserTimezone / AuthGetUserTimezone.
 	Timezone string `json:"timezone,omitempty"`
+	// UITheme and UIStyle are the person's own theme and style, "" following
+	// the deployment's. Used only while the administrator lets people choose
+	// (core/look).
+	UITheme string `json:"ui_theme,omitempty"`
+	UIStyle string `json:"ui_style,omitempty"`
 	// TimezoneFromBrowser marks a Timezone the person's browser set (me.go),
 	// which the next browser report may move. A Timezone without it was
 	// chosen on the account page and stays put; an empty one is waiting for

@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"net/http"
 	"sort"
 	"strconv"
 	"strings"
@@ -393,6 +394,34 @@ func IsValidStyle(s string) bool {
 		return true
 	}
 	return false
+}
+
+// viewerLook, when set, is the theme and style the person viewing r chose
+// for themselves ("" for either that follows the default). core/look sets it.
+var viewerLook func(r *http.Request) (theme, style string)
+
+// RegisterViewerLook installs the per-person lookup. Call once at startup.
+func RegisterViewerLook(fn func(r *http.Request) (theme, style string)) { viewerLook = fn }
+
+// ThemeFor is the theme a page drawn for r uses: its viewer's own, when they
+// chose one that exists, else the deployment's (ActiveTheme).
+func ThemeFor(r *http.Request) string {
+	if r != nil && viewerLook != nil {
+		if t, _ := viewerLook(r); IsValidTheme(t) {
+			return t
+		}
+	}
+	return ActiveTheme()
+}
+
+// StyleFor is the style a page drawn for r uses, as ThemeFor.
+func StyleFor(r *http.Request) string {
+	if r != nil && viewerLook != nil {
+		if _, s := viewerLook(r); IsValidStyle(s) {
+			return s
+		}
+	}
+	return ActiveStyle()
 }
 
 // ActiveStyle is the resolver's style, or Modern when it has none (or names

@@ -1,6 +1,8 @@
 package ui
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 )
@@ -119,5 +121,48 @@ func TestAnyThemeCanBeWornRetro(t *testing.T) {
 				t.Errorf("theme %q sets %s, which is the style's", th.Name, k)
 			}
 		}
+	}
+}
+
+// A page served to someone is drawn in the theme and style they chose
+// (RegisterViewerLook, set by core/look); one with nobody to ask, or whose
+// viewer chose a theme that does not exist, in the deployment's.
+func TestAPageIsDrawnInItsViewersOwnLook(t *testing.T) {
+	var other string
+	for _, th := range Themes() {
+		if th.Name != ActiveTheme() && th.Dark == "" {
+			other = th.Name
+			break
+		}
+	}
+	RegisterViewerLook(func(r *http.Request) (string, string) {
+		switch r.Header.Get("X-Who") {
+		case "sam":
+			return other, StyleRetro
+		case "gone":
+			return "no-such-theme", "no-such-style"
+		}
+		return "", ""
+	})
+	defer RegisterViewerLook(nil)
+	page := func(who string) string {
+		r := httptest.NewRequest("GET", "/", nil)
+		r.Header.Set("X-Who", who)
+		w := httptest.NewRecorder()
+		Page{Title: "t"}.ServeHTTP(w, r)
+		return w.Body.String()
+	}
+	if b := page("sam"); !strings.Contains(b, `data-theme="`+other+`"`) || !strings.Contains(b, `data-style="`+StyleRetro+`"`) {
+		t.Errorf("sam's page is not in their look: %.200s", b)
+	}
+	for _, who := range []string{"", "gone"} {
+		if b := page(who); !strings.Contains(b, `data-theme="`+ActiveTheme()+`"`) || !strings.Contains(b, `data-style="`+ActiveStyle()+`"`) {
+			t.Errorf("%q's page is not in the default: %.200s", who, b)
+		}
+	}
+	var buf strings.Builder
+	RenderPageJSON(&buf, []byte(`{}`), "", "", "t")
+	if !strings.Contains(buf.String(), `data-theme="`+ActiveTheme()+`"`) {
+		t.Error("a page drawn for nobody in particular is not in the default")
 	}
 }

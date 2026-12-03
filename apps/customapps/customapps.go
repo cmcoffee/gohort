@@ -362,7 +362,7 @@ func (T *CustomApps) route(w http.ResponseWriter, r *http.Request) {
 			page = withFailedRunLink(page, T.WebPath()+"/"+slug, appscript.RecentRuns(ownerUser, slug))
 			page = withOpenReportsLink(page, T.WebPath()+"/"+slug, T.loadReports(ownerUser, slug))
 		}
-		_ = ui.RenderPageJSON(w, page, "", head, spec.Name) // "" → resolved theme (see RegisterThemeResolver)
+		_ = ui.RenderPageJSONFor(w, r, page, "", head, spec.Name) // "" → the viewer's theme, else the deployment's (core/look)
 	case rest == "_view/reset":
 		T.handleViewReset(w, r, appdb, spec)
 	case rest == "_settings":

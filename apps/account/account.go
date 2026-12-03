@@ -17,6 +17,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/apphandlers"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/look"
 	"github.com/cmcoffee/gohort/core/mcppersonal"
 	"github.com/cmcoffee/gohort/core/oidc"
 	"github.com/cmcoffee/gohort/core/ui"
@@ -434,7 +435,64 @@ func (T *Account) handlePrefs(c *jsonapi.Call) (any, error) {
 		// then stores it explicitly, which is how never-chosen becomes a
 		// decision without anybody being surprised by the default.
 		"notify_forward": ResolveNotifyForward(db, user),
+		// "" follows the deployment's (core/look).
+		"ui_theme": chosenTheme(db, user),
+		"ui_style": chosenStyle(db, user),
 	}, nil
+}
+
+// chosenTheme and chosenStyle are the person's own, "" following the
+// deployment's.
+func chosenTheme(db Database, user string) string { t, _ := look.Chosen(db, user); return t }
+func chosenStyle(db Database, user string) string { _, s := look.Chosen(db, user); return s }
+
+// lookFields are the Theme and Style choices on Preferences, while the
+// administrator lets people choose (core/look); none otherwise.
+func lookFields(db Database) []ui.FormField {
+	if !look.PeopleChoose(db) {
+		return nil
+	}
+	defTheme := ui.ActiveTheme()
+	themes := []ui.SelectOption{{Value: "", Label: "Default (" + themeLabel(defTheme) + ")"}}
+	for _, t := range ui.Themes() {
+		themes = append(themes, ui.SelectOption{Value: t.Name, Label: chFirst(t.Label, t.Name)})
+	}
+	styles := []ui.SelectOption{{Value: "", Label: "Default (" + styleLabel(ui.ActiveStyle()) + ")"}}
+	styles = append(styles, ui.StyleOptions()...)
+	return []ui.FormField{
+		{Field: "ui_theme", Label: "Theme", Type: "select", Options: themes, ReloadOnChange: true,
+			Help: "How gohort looks for you. Default follows the one your administrator set. The page reloads in it when you pick one."},
+		{Field: "ui_style", Label: "Style", Type: "select", Options: styles, ReloadOnChange: true,
+			Help: "The shape of the UI in any theme: Modern or Retro. Default follows your administrator's."},
+	}
+}
+
+// themeLabel is a theme's label, or its name.
+func themeLabel(name string) string {
+	for _, t := range ui.Themes() {
+		if t.Name == name {
+			return chFirst(t.Label, t.Name)
+		}
+	}
+	return name
+}
+
+// styleLabel is a style's label, or its name.
+func styleLabel(name string) string {
+	for _, o := range ui.StyleOptions() {
+		if o.Value == name {
+			return chFirst(o.Label, o.Value)
+		}
+	}
+	return name
+}
+
+// chFirst is the first of a and b that is not blank.
+func chFirst(a, b string) string {
+	if strings.TrimSpace(a) != "" {
+		return a
+	}
+	return b
 }
 
 // handlePrefsSave updates whichever fields are present (the FormPanel
@@ -445,8 +503,22 @@ func (T *Account) handlePrefsSave(c *jsonapi.Call, req struct {
 	InferredDisabled *bool   `json:"inferred_disabled,omitempty"`
 	Timezone         *string `json:"timezone,omitempty"`
 	NotifyForward    *string `json:"notify_forward,omitempty"`
+	UITheme          *string `json:"ui_theme,omitempty"`
+	UIStyle          *string `json:"ui_style,omitempty"`
 }) (any, error) {
 	db, user := AuthDB(), c.User
+	if req.UITheme != nil || req.UIStyle != nil {
+		theme, style := look.Chosen(db, user)
+		if req.UITheme != nil {
+			theme = *req.UITheme
+		}
+		if req.UIStyle != nil {
+			style = *req.UIStyle
+		}
+		if err := look.Set(db, user, theme, style); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
+		}
+	}
 	if req.NotifyForward != nil {
 		AuthSetNotifyForward(db, user, *req.NotifyForward)
 	}
@@ -577,7 +649,7 @@ func (T *Account) servePage(w http.ResponseWriter, r *http.Request) {
 			Subtitle: "Personal defaults, applied across your agents. Saved as you toggle.",
 			Body: ui.FormPanel{
 				Source: "api/prefs",
-				Fields: []ui.FormField{
+				Fields: append([]ui.FormField{
 					{Field: "notify", Label: "Email notifications", Type: "toggle",
 						Help: "Receive email when an agent finishes work for you."},
 					{Field: "private_mode", Label: "Private mode by default", Type: "toggle",
@@ -594,7 +666,7 @@ func (T *Account) servePage(w http.ResponseWriter, r *http.Request) {
 						Options: TimezoneSelectOptions(browserZoneLabel(user)),
 						Help:    "Based on your browser follows the zone you are in, wherever that is. Choose a zone to keep it fixed.",
 						Detail:  "It sets the times agents see, and the day boundaries of schedules you own. Following your browser, it changes when your browser's does, and you are told when it does; a zone you choose stays until you change it."},
-				},
+				}, lookFields(AuthDB())...),
 			},
 		},
 	}

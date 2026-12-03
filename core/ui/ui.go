@@ -138,6 +138,9 @@ type Page struct {
 	// renderer an app already ships). Trusted strings only; the
 	// framework does not escape this.
 	ExtraHeadHTML string
+	// viewer is the request the page is drawn for, set by ServeHTTP, so it
+	// is drawn in its viewer's own theme and style (RenderPageJSONFor).
+	viewer *http.Request
 }
 
 // NavLink is one entry in a Page.Nav top menu: a label and the URL it
@@ -157,6 +160,9 @@ type NavLink struct {
 
 // ServeHTTP renders the Page to w. Apps wire it directly into HandleFunc.
 func (p Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	// Drawn for whoever is looking: their own theme and style when they chose
+	// them (core/look), else the deployment's.
+	p.viewer = r
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	if err := p.Render(w); err != nil {
@@ -172,6 +178,9 @@ func (p Page) Render(w http.ResponseWriter) error {
 	}
 	// Typed Head extensions render first, then the raw ExtraHeadHTML escape
 	// hatch — so a page can use both while migrating off hand-written blobs.
+	if p.viewer != nil {
+		return RenderPageJSONFor(w, p.viewer, blob, p.Theme, p.Head.Render()+p.ExtraHeadHTML, p.Title)
+	}
 	return RenderPageJSON(w, blob, p.Theme, p.Head.Render()+p.ExtraHeadHTML, p.Title)
 }
 
@@ -264,6 +273,21 @@ func RenderPageJSON(w io.Writer, pageJSON []byte, theme, extraHead, title string
 	if theme == "" {
 		theme = ActiveTheme() // resolver-or-default; see RegisterThemeResolver
 	}
+	return renderPage(w, pageJSON, theme, ActiveStyle(), extraHead, title)
+}
+
+// RenderPageJSONFor is RenderPageJSON drawn for the person viewing r: their
+// own theme and style when they chose them (ThemeFor, StyleFor). A theme the
+// page pins (theme != "") still wins.
+func RenderPageJSONFor(w io.Writer, r *http.Request, pageJSON []byte, theme, extraHead, title string) error {
+	if theme == "" {
+		theme = ThemeFor(r)
+	}
+	return renderPage(w, pageJSON, theme, StyleFor(r), extraHead, title)
+}
+
+// renderPage writes the page HTML shell in theme and style.
+func renderPage(w io.Writer, pageJSON []byte, theme, style, extraHead, title string) error {
 	fmt.Fprintf(w, `<!doctype html>
 <html lang="en" data-theme=%q data-style=%q>
 <head>
@@ -272,7 +296,7 @@ func RenderPageJSON(w io.Writer, pageJSON []byte, theme, extraHead, title string
 %s<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,%s">
 %s<title>%s</title>
 <link rel="stylesheet" href="/_ui/ui.css">
-%s</head>`, theme, ActiveStyle(), ThemeFirstPaintHead(theme), webui.FaviconSVG, AppHead(theme), htmlEscape(title), extraHead)
+%s</head>`, theme, style, ThemeFirstPaintHead(theme), webui.FaviconSVG, AppHead(theme), htmlEscape(title), extraHead)
 	fmt.Fprintf(w, `
 <body>
 <div id="ui-root"></div>
