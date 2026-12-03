@@ -387,7 +387,7 @@ func TestAFolderLaidOutAsAGitDirectoryIsNotARepositoryOnTheServer(t *testing.T) 
 // dropped from a sandboxed git command's output, and a status line that is
 // not git's porcelain is not read as a change.
 func TestASandboxGitWarningIsNotAChange(t *testing.T) {
-	out := "warning: unable to access '/Users/someone/.config/git/ignore': Operation not permitted\n M app.json\n?? notes.md\n"
+	out := "warning: unable to access '/Users/<you>/.config/git/ignore': Operation not permitted\n M app.json\n?? notes.md\n"
 	if got := dropSandboxGitWarnings(out); got != " M app.json\n?? notes.md\n" {
 		t.Errorf("the warning was kept: %q", got)
 	}
