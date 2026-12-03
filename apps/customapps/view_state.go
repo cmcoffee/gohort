@@ -277,7 +277,7 @@ const (
 	// freshStartChange is what Fix with Builder asks for.
 	freshStartChange = "Every open of an app now starts fresh, a reload included: localStorage lasts one visit. " +
 		"This app keeps where the person was in localStorage, so it now forgets it. " +
-		"Keep what would let them carry on (the step, tab or item they were on, an unsent draft) as a record of theirs (a kind such as \"prefs\", saved with app.records.save), " +
-		"and on load read it with app.records.list({where: {kind: \"prefs\"}}) and offer it (\"Continue where you left off?\") rather than restoring it unasked. " +
+		"Keep what would let them carry on (the step, tab or item they were on, an unsent draft) in the app's database, app.database.user.set(\"prefs\", key, value), " +
+		"and on load read it with app.database.user.get(\"prefs\", key) and offer it (\"Continue where you left off?\") rather than restoring it unasked. " +
 		"Keep localStorage only for what matters within one visit, or drop it."
 )

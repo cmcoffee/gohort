@@ -741,3 +741,24 @@ func TestARewrittenCheckHoldsTheReply(t *testing.T) {
 		t.Errorf("a turn that does not author is not held: %s", n)
 	}
 }
+
+// An app's global tables are declared in app.json as global: [{table,
+// write?}], each a shared collection, the page writing it too where write is
+// "page"; a name that is not a table name is refused. Written back, an older
+// app's name with a hyphen stays under shared_collections, so a checkout
+// round-trips it.
+func TestGlobalTablesAreDeclaredInAppJSON(t *testing.T) {
+	tables, page, err := globalTablesArg([]any{map[string]any{"table": "board", "write": "page"}, map[string]any{"table": "scores"}, "lobby"})
+	if err != nil || strings.Join(tables, ",") != "board,scores,lobby" || strings.Join(page, ",") != "board" {
+		t.Fatalf("global: %v %v %v", tables, page, err)
+	}
+	for _, bad := range []any{[]any{map[string]any{"table": "Board-1"}}, []any{map[string]any{"table": "board", "write": "everyone"}}} {
+		if _, _, err := globalTablesArg(bad); err == nil {
+			t.Errorf("%v was taken", bad)
+		}
+	}
+	legacy, global := folderGlobal(AppSpec{SharedCollections: []string{"board", "team-list", "scores"}, GlobalPageWrite: []string{"board"}})
+	if strings.Join(legacy, ",") != "team-list" || len(global) != 2 || global[0] != (appGlobalTable{Table: "board", Write: "page"}) || global[1] != (appGlobalTable{Table: "scores"}) {
+		t.Errorf("written back: legacy %v, global %v", legacy, global)
+	}
+}

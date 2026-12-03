@@ -104,6 +104,8 @@ func (t *chatTurn) appDefGet(args map[string]any) (string, error) {
 		"assets": appAssetNames(t.user, spec.Slug),
 		// The collections every user of the app reads in common.
 		"shared_collections": spec.SharedCollections,
+		// Which of them the page writes too (global: [{table, write: "page"}]).
+		"global_page_write": spec.GlobalPageWrite,
 		// What a later author most needs and could not know: whether the
 		// revision serving now has ever passed verify.
 		"status": spec.VerifyStatus(),

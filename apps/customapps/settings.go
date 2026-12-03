@@ -30,6 +30,43 @@ import (
 // record base: map[setting name]value.
 const settingsTable = "custom_settings"
 
+// secretSettingsTable holds a secret setting's value (type "secret"), each
+// encrypted on top of the database's own encryption, as gohort's own tokens
+// are (CryptSet): a webhook token or a licence key. Never sent to a page: the
+// Settings page shows whether it is set, and scripts get the value.
+const secretSettingsTable = "custom_settings_secret"
+
+// secretStandIn is what a secret reads as on a test load (person.go).
+const secretStandIn = "stand-in-secret"
+
+// isSecretSetting reports whether s holds a secret.
+func isSecretSetting(s AppSetting) bool {
+	return strings.EqualFold(strings.TrimSpace(s.Type), "secret")
+}
+
+func secretKey(slug, name string) string { return slug + "\x00" + name }
+
+// loadSecret is a secret setting's value in db, and whether one is set.
+func loadSecret(db Database, slug, name string) (string, bool) {
+	var v string
+	if db == nil || !db.Get(secretSettingsTable, secretKey(slug, name), &v) {
+		return "", false
+	}
+	return v, v != ""
+}
+
+// saveSecret sets a secret setting's value, encrypted; "" clears it.
+func saveSecret(db Database, slug, name, v string) {
+	if db == nil {
+		return
+	}
+	if v == "" {
+		db.Unset(secretSettingsTable, secretKey(slug, name))
+		return
+	}
+	db.CryptSet(secretSettingsTable, secretKey(slug, name), v)
+}
+
 // visibleSettings is the subset of an app's declared settings a person may
 // set: the owner sets all of them; anyone else sets only the per-user ones.
 func visibleSettings(spec AppSpec, owner bool) []AppSetting {
@@ -78,6 +115,10 @@ func settingField(s AppSetting) ui.FormField {
 		for _, o := range s.Options {
 			f.Options = append(f.Options, ui.SelectOption{Value: o, Label: o})
 		}
+	case "secret":
+		// Never shown: blank on the page, whatever is set. Typing a value
+		// replaces it; Reset clears it.
+		f.Type = "password"
 	default:
 		f.Type = "text"
 	}
@@ -198,7 +239,15 @@ func (T *CustomApps) handleSettingsPage(w http.ResponseWriter, r *http.Request, 
 	base := T.WebPath() + "/" + spec.Slug
 	fields := []ui.FormField{}
 	for _, s := range visibleSettings(spec, owner) {
-		fields = append(fields, settingField(s))
+		f := settingField(s)
+		if isSecretSetting(s) {
+			state := "Not set."
+			if _, set := loadSecret(T.settingsBase(spec, user), spec.Slug, s.Name); set {
+				state = "Set: kept encrypted and never shown. Type a new value to replace it; Reset clears it."
+			}
+			f.Help = strings.TrimSpace(f.Help + " " + state)
+		}
+		fields = append(fields, f)
 	}
 	var body ui.Component
 	if len(fields) == 0 {
@@ -300,6 +349,10 @@ func (T *CustomApps) settingsValues(a *appCall) (any, error) {
 	stored := loadSettingValues(T.settingsBase(a.spec, a.User), a.spec.Slug)
 	out := map[string]any{}
 	for _, s := range visibleSettings(a.spec, a.mine()) {
+		if isSecretSetting(s) {
+			out[s.Name] = "" // never sent: the field's help says whether it is set
+			continue
+		}
 		v, ok := stored[s.Name]
 		if !ok {
 			v = s.Default
@@ -319,6 +372,14 @@ func (T *CustomApps) saveSettingsValues(a *appCall, in map[string]any) (any, err
 	for _, s := range visibleSettings(spec, a.mine()) {
 		v, ok := in[s.Name]
 		if !ok {
+			continue
+		}
+		if isSecretSetting(s) {
+			// Blank keeps what is set (the form never holds it); a value
+			// replaces it.
+			if val := strings.TrimSpace(fmt.Sprint(v)); val != "" && v != nil {
+				saveSecret(db, spec.Slug, s.Name, val)
+			}
 			continue
 		}
 		val, err := coerceSetting(s, v)
@@ -350,6 +411,9 @@ func (T *CustomApps) resetSettings(a *appCall, _ struct{}) (any, error) {
 	stored := loadSettingValues(db, spec.Slug)
 	for _, s := range visibleSettings(spec, a.mine()) {
 		delete(stored, s.Name)
+		if isSecretSetting(s) {
+			saveSecret(db, spec.Slug, s.Name, "")
+		}
 	}
 	if len(stored) == 0 {
 		db.Unset(settingsTable, spec.Slug)
@@ -382,6 +446,15 @@ func (T *CustomApps) settingsFor(spec AppSpec, uid string) map[string]string {
 		if strings.TrimSpace(s.Name) == "" {
 			continue
 		}
+		if isSecretSetting(s) {
+			who := spec.Owner
+			if s.PerUser() && uid != "" {
+				who = uid
+			}
+			v, _ := loadSecret(T.settingsBase(spec, who), spec.Slug, s.Name)
+			vals[s.Name] = v
+			continue
+		}
 		src := ownerVals
 		if s.PerUser() {
 			src = userVals
@@ -410,8 +483,18 @@ func (T *CustomApps) settingsFor(spec AppSpec, uid string) map[string]string {
 // are (caller_username, caller_name, caller_email) is told beside it, as an
 // agent knows who it is talking to (person.go).
 func (T *CustomApps) applySettings(args map[string]any, spec AppSpec, uid string, r ...*http.Request) {
+	test := len(r) > 0 && isTestLoad(r[0])
 	for k, v := range T.settingsFor(spec, uid) {
 		args[k] = v
+	}
+	// On a test load a secret is a stand-in, so the owner's token never
+	// reaches a check's run or an assistant's (person.go).
+	if test {
+		for _, s := range spec.Settings {
+			if isSecretSetting(s) {
+				args[s.Name] = secretStandIn
+			}
+		}
 	}
 	// Who they are and what they are to the app (AppSpec.Role), set here for
 	// the same reason: a script that lets a manager do more must not take

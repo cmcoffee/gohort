@@ -502,6 +502,8 @@ func (h *SandboxHook) handleConn(conn net.Conn) {
 		h.handleNotify(conn, req.Params)
 	case "query":
 		h.handleQuery(conn, req.Params)
+	case "db":
+		h.handleDB(conn, req.Params)
 	case "store_pull":
 		h.handleStorePull(conn, req.Params)
 	case "relay":
@@ -873,6 +875,23 @@ func (h *SandboxHook) handleQuery(conn net.Conn, params map[string]interface{}) 
 		return
 	}
 	writeHookResult(conn, map[string]any{"records": recs, "next": next})
+}
+
+// handleDB serves gohort.database: an app's database, by tier and table,
+// through the run's AppDatabase. Granted by "db", which an app's data
+// sources and actions carry.
+func (h *SandboxHook) handleDB(conn net.Conn, params map[string]interface{}) {
+	if h.Sess == nil || h.Sess.AppDatabase == nil {
+		writeHookError(conn, "database is for an app's data sources and actions: it reaches the app's database")
+		return
+	}
+	op := stringFromParams(params, "op")
+	out, err := h.Sess.AppDatabase(op, params)
+	if err != nil {
+		writeHookError(conn, "database: "+err.Error())
+		return
+	}
+	writeHookResult(conn, map[string]any{"result": out})
 }
 
 // handleStorePull serves gohort.store_pull: a file or folder copied into a store from
@@ -3069,6 +3088,67 @@ def records():
     environment variable: a large set arrives as a file, and the variable is
     then empty."""
     return json.loads(param("records") or "[]")
+
+class _DatabaseTier:
+    """One tier of an app's database: rows by table and key, as the page's
+    app.database.user / .global has them."""
+
+    def __init__(self, tier):
+        self._tier = tier
+
+    def _op(self, op, table, **kw):
+        params = {"op": op, "tier": self._tier, "table": table}
+        params.update(kw)
+        result = gohort._call("db", params)
+        return result.get("result") if isinstance(result, dict) else result
+
+    def get(self, table, key):
+        """The value under key in table, or None."""
+        return self._op("get", table, key=str(key))
+
+    def set(self, table, key, value):
+        """Keep value under key (None or "" makes a new key); returns the row
+        as stored. In an action only: a data source reads."""
+        return self._op("set", table, key="" if key is None else str(key), value=value)
+
+    def unset(self, table, key):
+        """Remove the row under key. In an action only."""
+        return self._op("unset", table, key=str(key))
+
+    def keys(self, table):
+        """The table's keys."""
+        return self._op("keys", table) or []
+
+    def list(self, table, query=None):
+        """The table's rows that meet query ({where, order, limit, after})."""
+        return self._op("list", table, query=dict(query or {})) or []
+
+    def count(self, table, where=None):
+        """How many rows meet where."""
+        return self._op("count", table, where=dict(where or {})) or 0
+
+
+class _DatabaseSettings:
+    """The app's settings, as the run sees them: the owner's, and the
+    person's own for a per-person one. A secret's value is here."""
+
+    def get(self, name, default=None):
+        v = param(name)
+        return default if v == "" else v
+
+
+class _Database:
+    """An app's database: user (the run's person's rows), global_ (rows every
+    user reads; global is a Python keyword) and settings."""
+
+    def __init__(self):
+        self.user = _DatabaseTier("user")
+        self.global_ = _DatabaseTier("global")
+        self.settings = _DatabaseSettings()
+
+
+database = _Database()
+
 
 def me():
     """Who an app's script runs for: {"id", "username", "name", "email",

@@ -41,6 +41,7 @@ import (
 	"github.com/cmcoffee/gohort/core/appcheck"
 	"github.com/cmcoffee/gohort/core/apppage"
 	"github.com/cmcoffee/gohort/core/recquery"
+	"github.com/cmcoffee/gohort/tools/appscript"
 )
 
 // appFolderScript is one data source or action in app.json; its body is in
@@ -78,6 +79,7 @@ type appFolderManifest struct {
 	AskDailyUSD       float64           `json:"ask_daily_usd,omitempty"`
 	AskUserDailyUSD   float64           `json:"ask_user_daily_usd,omitempty"`
 	SharedCollections []string          `json:"shared_collections,omitempty"`
+	Global            []appGlobalTable  `json:"global,omitempty"`
 	Settings          []AppSetting      `json:"settings,omitempty"`
 	Sections          []map[string]any  `json:"sections"`
 	DataSources       []appFolderScript `json:"data_sources,omitempty"`
@@ -480,7 +482,8 @@ func writeAppFolderOwned(abs string, spec AppSpec, assets map[string][]byte, bas
 		AgentID: spec.AgentID, PipelineID: spec.PipelineID, ExposePipeline: spec.ExposePipeline, FullWidth: spec.FullWidth, Narrow: spec.Narrow,
 		Memory: folderMemory(spec), StartingFacts: spec.StartingFacts,
 		AskDailyUSD: spec.AskDailyUSD, AskUserDailyUSD: spec.AskUserDailyUSD,
-		SharedCollections: spec.SharedCollections, Settings: spec.Settings, Sections: sections}
+		Settings: spec.Settings, Sections: sections}
+	m.SharedCollections, m.Global = folderGlobal(spec)
 	for _, ds := range spec.DataSources {
 		f := "data/" + ds.Name + scriptExt(ds.Language)
 		if err := write(f, []byte(ds.Script)); err != nil {
@@ -632,7 +635,7 @@ const appFolderGuideLayout = `A gohort app is a folder: install reads it, and no
   app.json          {"name", "slug", "description", "sections": [{"id": "page", "kind": "html", "html_file": "page.html", "height": "100vh"}],
                      "data_sources": [{"name", "file": "data/<name>.py", "capabilities"?, "inputs"?}],
                      "actions": [{"name", "label", "file": "actions/<name>.py", "confirm"?, "inputs"?, "schedule"?}],
-                     "settings"?, "shared_collections"?}
+                     "settings"?, "global"?: [{"table", "write"?: "page"}]}
   page.html         the whole page: HTML, CSS and JavaScript, calling its backend through window.app
   data/<name>.py    a data source: reads the records and query params from env vars, PRINTS JSON
   actions/<name>.py an action: reads the records and its inputs, PRINTS {message?, records?, result?}
@@ -853,6 +856,13 @@ func (t *chatTurn) appFolderRead(abs, rel string) (map[string]any, appFolderMani
 			list[i] = c
 		}
 		args["shared_collections"] = list
+	}
+	if m.Global != nil {
+		list := make([]any, len(m.Global))
+		for i, g := range m.Global {
+			list[i] = map[string]any{"table": g.Table, "write": g.Write}
+		}
+		args["global"] = list
 	}
 	if m.Settings != nil {
 		var list []any
@@ -1247,4 +1257,35 @@ func folderMemory(spec AppSpec) string {
 		return ""
 	}
 	return "on"
+}
+
+// appGlobalTable is one of an app's global tables in its app.json: rows every
+// user of the app reads (docs/design/app-database.md), written by its actions
+// and, with write "page", by its page.
+type appGlobalTable struct {
+	Table string `json:"table"`
+	Write string `json:"write,omitempty"`
+}
+
+// folderGlobal is an app's shared collections as its app.json writes them:
+// each one a table name can be under global, with write "page" where the page
+// writes it; any other (an older app's name with a hyphen) under
+// shared_collections, as it was.
+func folderGlobal(spec AppSpec) (legacy []string, global []appGlobalTable) {
+	page := map[string]bool{}
+	for _, n := range spec.GlobalPageWrite {
+		page[n] = true
+	}
+	for _, n := range spec.SharedCollections {
+		if !appscript.ValidTableName(n) {
+			legacy = append(legacy, n)
+			continue
+		}
+		g := appGlobalTable{Table: n}
+		if page[n] {
+			g.Write = "page"
+		}
+		global = append(global, g)
+	}
+	return legacy, global
 }

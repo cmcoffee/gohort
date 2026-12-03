@@ -578,13 +578,14 @@ func floatVal(v any) (float64, bool) {
 }
 
 // appSettingTypes are the control kinds a declared setting may take.
-var appSettingTypes = map[string]bool{"string": true, "number": true, "toggle": true, "choice": true}
+var appSettingTypes = map[string]bool{"string": true, "number": true, "toggle": true, "choice": true, "secret": true}
 
 // appScriptInputs are the env vars the framework hands every script. A
 // setting is applied over the params, so one named records would hand the
 // scripts its value instead of the records, and one named caller would let
 // the owner's Settings page decide who clicked.
-var appScriptInputs = map[string]bool{"records": true, "shared": true, "caller": true, "pipeline_output": true, "pipeline_run": true}
+var appScriptInputs = map[string]bool{"records": true, "shared": true, "caller": true, "caller_role": true, "caller_username": true,
+	"caller_name": true, "caller_email": true, "pipeline_output": true, "pipeline_run": true}
 
 // appSettings coerces the LLM-supplied `settings` array into AppSettings.
 // A setting needs a name; the rest has defaults. Names are slugified with

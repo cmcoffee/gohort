@@ -190,9 +190,10 @@ func (j Job) Run() (string, error) {
 	if kind == "action" {
 		caps = mergeCaps(caps, []string{"notify"})
 	}
-	// Both may ask for the app's records in part (gohort.query).
+	// Both may ask for the app's records in part (gohort.query), and reach
+	// its database (gohort.database: a data source reads, an action writes).
 	if kind == "action" || kind == "data" {
-		caps = mergeCaps(caps, []string{"query"})
+		caps = mergeCaps(caps, []string{"query", "db"})
 	}
 	// log reaches no network and no data, and every check hint tells the
 	// author to log what an API returned: a script that declared only
@@ -353,6 +354,7 @@ func (j Job) Run() (string, error) {
 	}
 	if kind == "action" || kind == "data" {
 		sess.RecordQuery = j.queryRecords
+		sess.AppDatabase = j.appDatabase(kind)
 	}
 	sess.ScriptLog = j.OnLog
 	if j.Check {
@@ -465,6 +467,11 @@ func (j Job) runLong(sess *ToolSession, tt *TempTool, args map[string]any, bindM
 		bindModel(work)
 		work.Notify = sess.Notify
 		work.ScriptLog = sess.ScriptLog
+		// The app's records and database, as the short run has them: left
+		// off, an action that ran long found neither (gohort.query and
+		// gohort.database answered that they were not for its kind).
+		work.RecordQuery = sess.RecordQuery
+		work.AppDatabase = sess.AppDatabase
 		storeFuncs(work, j.storeApp())
 		// The long run works on a session of its own, so a check holds it
 		// as well, after everything above has been bound.

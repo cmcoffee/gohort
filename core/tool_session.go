@@ -95,6 +95,11 @@ type ToolSession struct {
 	// a limit left more. Nil outside an app's run.
 	RecordQuery func(query string) (records []map[string]any, next string, err error)
 
+	// AppDatabase answers gohort.database in an app's script (docs/design/
+	// app-database.md): op is get, set, unset, keys, list or count, over the
+	// params' tier and table. Nil outside an app's run.
+	AppDatabase func(op string, params map[string]any) (any, error)
+
 	// ScriptLog hears what a script sends to gohort.log, besides the server
 	// log it always goes to: an app check shows it to the author, who cannot
 	// read the server log. Nil, and only the server log has it.

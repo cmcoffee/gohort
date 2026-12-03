@@ -181,6 +181,9 @@ func (T *CustomApps) appRoutes() {
 		"DELETE": appDelete(T, T.deleteRecord),
 	}.Serve)
 	T.HandleFunc("/{slug}/files", jsonapi.Methods{"GET": T.appGet(T.listRecordFiles)}.Serve)
+	// The app's database: rows by tier and table, and its settings
+	// (database.go).
+	T.databaseRoutes()
 	T.HandleFunc("/{slug}/changes", jsonapi.Methods{"GET": T.appGet(T.changes)}.Serve)
 	T.HandleFunc("/{slug}/chat/active", appPost(T, T.setActiveRecord))
 	T.HandleFunc("/{slug}/_runs/list", jsonapi.Methods{"GET": T.appGet(T.runsList)}.Serve)

@@ -249,7 +249,7 @@ func TestAnAppProjectRunsItsChecksOnTheWorkingCopy(t *testing.T) {
 
 	ctx := T.projectContext(p, base)
 	// What lasts between visits is kept as a record (app.state is retired).
-	for _, want := range []string{"app_checks", "Install button", "page check:", "shared", `a kind such as "prefs"`} {
+	for _, want := range []string{"app_checks", "Install button", "page check:", "shared", `app.database.user.set("prefs"`} {
 		if !strings.Contains(ctx, want) {
 			t.Errorf("the app project's notes do not say %q:\n%s", want, ctx)
 		}

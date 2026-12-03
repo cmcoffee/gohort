@@ -23,6 +23,37 @@ app.follow(job, opts)         a job from work(), resolving as action or ask
                               would when it ends; opts.onProgress as for
                               action. The same action called again with the
                               same body while it runs joins that run
+app.database.user.get(table, key)
+                              this person's row under key in a table of
+                              theirs, its value (null when none). A table
+                              is a name of the app's: lower case, a letter
+                              first, letters, digits and underscores
+app.database.user.set(table, key, value)
+                              keep value (an object, or any JSON) under key;
+                              key null or "" makes a new one. Resolves to the
+                              row as stored: an object keeps its fields with
+                              id set to the key
+app.database.user.unset(table, key)  remove the row under key
+app.database.user.keys(table) the table's keys
+app.database.user.list(table, query) its rows: {where, order, limit, after}
+                              as records.list takes; .next pages on
+app.database.user.count(table, where) how many rows meet where
+app.database.global.get / set / unset / keys / list / count
+                              the same over a global table: rows every user
+                              of the app reads, declared in app.json
+                              (global: [{"table": "board", "write": "page"}]).
+                              The page writes only a table declared
+                              "write": "page", and a row only when the person
+                              wrote it, or is a manager or the owner; any
+                              other is written by the app's actions. Each
+                              row carries by (its writer's id) and updated
+app.database.settings.all()   the app's settings: the owner's, and the
+                              person's own (scope user). A secret is only
+                              {set: true|false}: its value reaches scripts,
+                              never the page
+app.database.settings.get(name)  one of them
+app.database.settings.set(name, value)  one of the person's own (scope
+                              user); the owner's are set on the Settings page
 app.records.list(query)       this person's rows in the app's own database
                               (its records), oldest first, or the
                               part query asks for: {where: {field: value or
@@ -85,12 +116,13 @@ const Contract = `WHAT A GOHORT APP GETS. An app is part of gohort, as an agent 
 
 WHO IS USING IT: the page's app.me() and a script's me() give {id, username, name, email, role}, and every script also gets them as caller, caller_username, caller_name, caller_email and caller_role, set by gohort so nothing a page sends can change them. id is the person's own in this app and never changes, so key their data on it; name is their display name (their username when they set none); email is "" when their username is not an email address; role is owner, manager or user. A scheduled run is its owner's. On a test load (try_page, a page check) the name and email are a stand-in, Test Person and test.person@example.com, with the owner's id and role, and app.ask answers with a stand-in: seeing them means the page reads who is using it correctly. The app decides what it keeps about the person, and where.
 
-ITS DATABASE: every app has its own database, with nothing to set up. Each kind of data lives in one of two scopes, the app's choice:
-  - a person's own records: app.records in the page, records() and query() in a script, and an action returns the records it changes;
-  - shared collections, which every user of the app reads (app.shared(name) in the page, the shared variable in a script) and actions write ({"shared": {name: [records]}}).
-A record is a JSON object stored under its key field (record_key in app.json, "id" when unset). A query is {where, order, limit, after}: where holds each field to a value or one comparison (= != < <= > >= in contains), order is one field (- first for descending), limit is at most 500, and after pages on. app.records.count(where) counts. Anything kept between sessions is a record too: a person's settings, or where they left off, as a record of theirs (a kind such as "prefs"). There is no other store for it. Files a person adds are kept on a record (app.files); data the app ships with goes in assets/.
+ITS DATABASE: every app has its own database, with nothing to set up, in the three tiers gohort keeps its own data in. In the page, app.database; in a script, from gohort import database:
+  - user: the person's own rows. app.database.user.get(table, key), set(table, key, value), unset(table, key), keys(table), list(table, query), count(table, where). In a script, database.user, the same calls.
+  - global: rows every user of the app reads, such as a message board. Declare each table in app.json, global: [{"table": "board", "write": "page"}]. The app's actions write it; with "write": "page" the page writes it too, each row only by whoever wrote it, a manager or the owner. Each row carries by (its writer's id) and updated. app.database.global, the same calls; database.global_ in a script (global is a Python keyword).
+  - settings: the app's declared settings (settings in app.json: the owner's, scope "owner", and each person's own, scope "user"; type "secret" for a token or key, kept encrypted). app.database.settings.get(name) / all() in the page, which sees a secret only as set or not; set(name, value) for the person's own. database.settings.get(name) in a script, a secret's value included.
+A table is a name of the app's (lower case, a letter first, then letters, digits and underscores); a row is any JSON under a key, an object keeping its fields with id set to the key. A query is {where, order, limit, after}: where holds each field to a value or one comparison (= != < <= > >= in contains), order is one field (- first for descending), limit is at most 500, and after pages on. Anything kept between visits (a person's preferences, where they left off) is a row in their user tables. A data source reads; an action writes, as it goes or by its reply. Files a person adds are kept on a record (app.files); data the app ships with goes in assets/. app.records and app.shared are the older names for the user rows and the global tables, kept for older apps.
 
-PORTING FROM SQLITE, OR ANY DATABASE: each table becomes a kind of record (a kind field naming it); its primary key, the record key; a row, a record; a foreign key, a field holding the other record's key; WHERE, ORDER BY and LIMIT, a query. A join or an aggregate is a data source that reads the kinds it needs: for heavy SQL, load them into an in-memory sqlite3 inside the script and query that, within the run. A table every user should see is a shared collection; anything per person stays their records. Bring existing rows over with an import action: the page picks the .db file (<input type=file>) and sends it, the action opens it with sqlite3 and returns its rows as records.
+PORTING FROM SQLITE, OR ANY DATABASE: each table becomes a table of the same name: a per-person table a user table, a table every user shares a global table (declared in app.json). Its primary key is the row's key; a row, a row; a foreign key, a field holding the other row's key; WHERE, ORDER BY and LIMIT, a query. A join or an aggregate is a data source that reads the tables it needs: for heavy SQL, load them into an in-memory sqlite3 inside the script and query that, within the run. Bring existing rows over with an import action: the page picks the .db file (<input type=file>) and sends it, the action opens it with sqlite3 and writes each row with database.user.set or database.global_.set.
 
 THE MODEL AND AGENTS: app.ask in the page; ask(), run_agent() and run_pipeline() in a script (declare ask, run_agent or run_pipeline in its capabilities). An app with a chat agent lets it press the app's buttons for the person.
 
@@ -108,4 +140,4 @@ OFFERING ITSELF: an action or data source marked expose becomes a tool the owner
 // assistant that always has them in front of it (Anvil's project context):
 // the whole account is in Contract, read only when an assistant asks for it,
 // and one that never did ported a SQLite app as if it had no database.
-const Database = `THE APP'S DATABASE: every app has its own database, with nothing to set up. app.records is it in the page: each person's own rows (list with where, order and limit; count; save; remove). Shared collections are rows every user of the app reads (app.shared in the page) and actions write. A script reads with records() and query() and writes by returning the records it changes. A SQLite table becomes a kind of record (a kind field naming it), its primary key the record key, and an import action can read an existing .db with sqlite3 and return its rows; app_guide has the whole recipe. Anything kept between visits is a record too. WHO IS USING IT: app.me() in the page and me() in a script give their id, username, name, email and role.`
+const Database = `THE APP'S DATABASE: every app has its own database, with nothing to set up, in gohort's three tiers. app.database.user is each person's own rows and app.database.global the rows every user reads (a message board; declared in app.json, global: [{"table": "board", "write": "page"}]): get, set, unset and keys by table and key, list and count with a query. app.database.settings is the app's settings, the owner's and each person's own, with secrets kept encrypted and never sent to the page. A script has the same as from gohort import database (database.user, database.global_, database.settings); a data source reads, an action writes. A SQLite table becomes a table of the same name, and an import action can read an existing .db with sqlite3 and write its rows; app_guide has the whole recipe. Anything kept between visits is a row in the person's user tables. WHO IS USING IT: app.me() in the page and me() in a script give their id, username, name, email and role.`

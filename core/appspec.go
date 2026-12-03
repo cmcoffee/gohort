@@ -130,6 +130,12 @@ type AppSpec struct {
 	// returning {"shared": {"<name>": [records]}}. Undeclared names are
 	// refused, so a script cannot create a collection the review never saw.
 	SharedCollections []string `json:"shared_collections,omitempty"`
+	// GlobalPageWrite names the shared collections, the app's global tables
+	// (docs/design/app-database.md), its page may write as well as its
+	// actions: app.json's global: [{"table": "board", "write": "page"}]. A
+	// row written from the page is changed or removed only by whoever wrote
+	// it, a manager or the owner. Every name here is in SharedCollections.
+	GlobalPageWrite []string `json:"global_page_write,omitempty"`
 	// AskDailyUSD and AskUserDailyUSD cap what the app's page may spend asking
 	// its agent (POST ask), per day, in the whole app and per user. The owner
 	// pays, so a shared app cannot burn their budget; 0 means the default.

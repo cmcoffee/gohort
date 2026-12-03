@@ -477,7 +477,7 @@ func TestEveryPathTheFrameReachesIsBehindTheAppGate(t *testing.T) {
 	for _, p := range appOwnPaths {
 		path := p
 		if strings.HasSuffix(p, "/") {
-			path += map[string]string{"data/": "songs", "action/": "render"}[p]
+			path += map[string]string{"data/": "songs", "action/": "render", "db/": "user/notes"}[p]
 			if strings.HasSuffix(path, "/") {
 				path += "render"
 			}
@@ -510,7 +510,7 @@ func TestEveryPathTheFrameReachesIsBehindTheAppGate(t *testing.T) {
 	for _, p := range appOwnPaths {
 		path := p
 		if strings.HasSuffix(p, "/") {
-			path += map[string]string{"data/": "songs", "action/": "render"}[p]
+			path += map[string]string{"data/": "songs", "action/": "render", "db/": "user/notes"}[p]
 			if strings.HasSuffix(path, "/") {
 				path += "render"
 			}

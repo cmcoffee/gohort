@@ -8,6 +8,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appcheck"
+	"github.com/cmcoffee/gohort/tools/appscript"
 )
 
 func (t *chatTurn) appDefCreateOrUpdate(args map[string]any, isUpdate bool) (string, error) {
@@ -270,7 +271,56 @@ func (aw *appWrite) readMeta() bool {
 		}
 		aw.spec.SharedCollections = names
 	}
+	// global: the app's global tables, [{table, write?}], each a shared
+	// collection by its name, with write "page" where the page writes it too.
+	// Passed wholesale like shared_collections; added to what that names.
+	if raw, ok := args["global"]; ok {
+		tables, page, err := globalTablesArg(raw)
+		if err != nil {
+			return aw.exit("", fmt.Errorf("NOT SAVED: %s", err))
+		}
+		seen := map[string]bool{}
+		for _, n := range aw.spec.SharedCollections {
+			seen[n] = true
+		}
+		for _, n := range tables {
+			if !seen[n] {
+				seen[n] = true
+				aw.spec.SharedCollections = append(aw.spec.SharedCollections, n)
+			}
+		}
+		aw.spec.GlobalPageWrite = page
+	}
 	return true
+}
+
+// globalTablesArg reads app_def's global argument: the tables, and those the
+// page writes. A name that is not a table name is refused, by name.
+func globalTablesArg(raw any) (tables, page []string, err error) {
+	arr, _ := raw.([]any)
+	for _, item := range arr {
+		var name, write string
+		switch v := item.(type) {
+		case string:
+			name = v
+		case map[string]any:
+			name, _ = v["table"].(string)
+			write, _ = v["write"].(string)
+		}
+		name = strings.TrimSpace(name)
+		if !appscript.ValidTableName(name) {
+			return nil, nil, fmt.Errorf("global table %q: a table name is lower case, a letter first, then letters, digits and underscores", name)
+		}
+		tables = append(tables, name)
+		switch strings.ToLower(strings.TrimSpace(write)) {
+		case "page":
+			page = append(page, name)
+		case "", "actions", "action":
+		default:
+			return nil, nil, fmt.Errorf("global table %q: write is \"page\" (the page writes it too) or left out (the app's actions write it)", name)
+		}
+	}
+	return tables, page, nil
 }
 
 // mergeListed is the list an update stores when it passes listed for one of

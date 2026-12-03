@@ -28,8 +28,8 @@ import (
 // maxSharedRecords bounds one collection, and maxSharedRecordBytes one record:
 // an action any user can trigger must not be able to fill the owner's store.
 const (
-	maxSharedRecords     = 5000
-	maxSharedRecordBytes = 32 << 10
+	maxSharedRecords     = appscript.MaxGlobalRows
+	maxSharedRecordBytes = appscript.MaxGlobalRowBytes
 )
 
 func sharedTable(slug, name string) string { return appscript.SharedTable(slug, name) }
@@ -53,14 +53,11 @@ func readShared(ownerDB Database, spec AppSpec, name string) []map[string]any {
 // input scripts read: {"<name>": [records]}.
 func sharedInput(ownerDB Database, spec AppSpec) string { return appscript.SharedInput(ownerDB, spec) }
 
-// sharedWriteMu serializes writes to one app's shared collections, so two
+// sharedLock serializes writes to one app's shared collections, so two
 // players' actions landing together each see a whole collection.
-var sharedWriteMu sync.Map // owner\x00slug -> *sync.Mutex
-
-func sharedLock(owner, slug string) *sync.Mutex {
-	m, _ := sharedWriteMu.LoadOrStore(owner+"\x00"+slug, &sync.Mutex{})
-	return m.(*sync.Mutex)
-}
+// It is the database's lock (appscript.GlobalLock), so an action's reply and
+// a write through app.database never interleave.
+func sharedLock(owner, slug string) *sync.Mutex { return appscript.GlobalLock(owner, slug) }
 
 // applySharedWrites upserts and deletes an action's shared records. Every
 // collection must be declared and every record within the bounds, checked

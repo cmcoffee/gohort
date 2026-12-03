@@ -605,7 +605,7 @@ var (
 func jsPageNotes(html string) []string {
 	out := jsWorkNotes(html)
 	if apppage.KeepsInLocalStorage(html) {
-		out = append(out, "NOTE the page keeps something in localStorage for a next visit, and every open of an app starts fresh, a reload included: it is gone when this visit ends. To let the person carry on where they left off, keep it as a record of theirs (a kind such as \"prefs\", saved with app.records.save) and on load read it with app.records.list({where: {kind: \"prefs\"}}), and offer it.")
+		out = append(out, "NOTE the page keeps something in localStorage for a next visit, and every open of an app starts fresh, a reload included: it is gone when this visit ends. To let the person carry on where they left off, keep it in the app's database: app.database.user.set(\"prefs\", key, value), and on load read it with app.database.user.get(\"prefs\", key), and offer it.")
 	}
 	return out
 }

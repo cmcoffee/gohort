@@ -74,6 +74,16 @@ ask:function(p,o){o=o||{};return post("ask",{prompt:String(p),json:!!o.json}).th
 propose:function(d,p,o){o=o||{};return post("propose",{document:String(d==null?"":d),prompt:String(p),selection:o.selection||null,history:o.history||[]});},
 asset:function(n){return "assets/"+n;},
 me:function(){return fetch("me").then(json);},
+database:(function(){function tier(t){function at(table){return "db/"+t+"/"+encodeURIComponent(String(table||""));}
+return {get:function(table,key){return fetch(at(table)+q({key:key})).then(json).then(function(d){return d&&d.found?d.value:null;});},
+set:function(table,key,value){return post(at(table),{key:key==null?"":String(key),value:value}).then(function(d){return d&&d.row;});},
+unset:function(table,key){return fetch(at(table)+q({key:key}),{method:"DELETE"}).then(json);},
+keys:function(table){return fetch(at(table)+q({keys:1})).then(json).then(function(d){return (d&&d.keys)||[];});},
+list:function(table,query){return fetch(at(table)+(query?q({q:JSON.stringify(query)}):"")).then(json).then(function(d){var rows=(d&&d.rows)||[];rows.next=(d&&d.next)||"";return rows;});},
+count:function(table,where){return fetch(at(table)+q({count:JSON.stringify(where||{})})).then(json).then(function(d){return (d&&d.count)||0;});}};}
+return {user:tier("user"),global:tier("global"),settings:{all:function(){return fetch("db/settings").then(json);},
+get:function(n){return fetch("db/settings").then(json).then(function(m){return m&&Object.prototype.hasOwnProperty.call(m,n)?m[n]:null;});},
+set:function(n,v){return post("db/settings",{name:n,value:v});}}};})(),
 files:{list:function(id){return fetch("files"+q({id:id})).then(json).then(function(d){return (d&&d.files)||[];});},url:function(id,n){return "file"+q({id:id,name:n});},remove:function(id,n){return fetch("file"+q({id:id,name:n}),{method:"DELETE"}).then(json);},add:function(id,f,t){return fetch("file"+q({id:id,name:f&&f.name,title:t}),{method:"POST",body:f}).then(json);}},
 confirm:function(m){return window.uiConfirm(m);},alert:function(m){return window.uiAlert(m);},prompt:function(m,d){return window.uiPrompt(m,d);},
 onChange:function(fn){var v=null,stop=false;

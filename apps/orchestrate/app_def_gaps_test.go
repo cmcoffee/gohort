@@ -148,7 +148,7 @@ func TestAPageKeepingDataInAppStateIsToldToUseRecords(t *testing.T) {
 	if gaps := appGapAppState(appPageTexts(spec, nil)); len(gaps) != 0 {
 		t.Errorf("a page that keeps nothing in app.state was flagged: %v", gaps)
 	}
-	if gaps := appGapAppState(appPageTexts(spec, []string{`const n=await window.app.state.get("prefs");`})); len(gaps) != 1 || !strings.Contains(gaps[0], `kind such as "prefs"`) || !strings.Contains(gaps[0], "app.me()") {
+	if gaps := appGapAppState(appPageTexts(spec, []string{`const n=await window.app.state.get("prefs");`})); len(gaps) != 1 || !strings.Contains(gaps[0], `app.database.user.set("prefs"`) || !strings.Contains(gaps[0], "app.me()") {
 		t.Errorf("a bundle keeping data in app.state: %v", gaps)
 	}
 	html := AppSpec{Sections: json.RawMessage(`[{"id":"page","kind":"html","html":"<script>app.state.set('name', n)</script>"}]`)}

@@ -62,7 +62,7 @@ var appStateRE = regexp.MustCompile(`\bapp\.state\.(?:get|set|remove|clear)\b`)
 func appGapAppState(texts []string) []string {
 	for _, t := range texts {
 		if appStateRE.MatchString(t) {
-			return []string{`the page keeps something in app.state: keep it as a record of the person's instead (a kind such as "prefs", saved with app.records.save and read with app.records.list({where: {kind: "prefs"}})), so it lives in the app's database with the rest of its data, and read their name from app.me() rather than asking for it`}
+			return []string{`the page keeps something in app.state: keep it in the app's database instead, app.database.user.set("prefs", key, value) read back with app.database.user.get("prefs", key), with the rest of its data, and read their name from app.me() rather than asking for it`}
 		}
 	}
 	return nil

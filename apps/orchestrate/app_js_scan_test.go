@@ -614,7 +614,7 @@ func TestVerifyNotesAPageThatKeepsItsPlaceInLocalStorage(t *testing.T) {
 		if strings.Contains(notes, "app.state") {
 			t.Errorf("%s: the note teaches app.state: %q", html, notes)
 		}
-		got := strings.Contains(notes, `as a record of theirs (a kind such as "prefs"`)
+		got := strings.Contains(notes, `app.database.user.set("prefs"`)
 		if got != want {
 			t.Errorf("%s: noted %v, want %v", html, got, want)
 		}
