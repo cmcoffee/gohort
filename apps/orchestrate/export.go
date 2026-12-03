@@ -385,12 +385,20 @@ func renderSessionMarkdownWithDiag(agent AgentRecord, sess ChatSession, udb Data
 		} else if m.Folded != nil && strings.TrimSpace(m.Folded.Line) != "" {
 			fmt.Fprintf(&b, "> %s\n\n", exportText(m.Folded.Line))
 		}
-		if body := strings.TrimSpace(exportText(m.Content)); body != "" {
-			if retracted != "" {
-				body = strikeMarkdown(body)
+		// What was said comes after the steps that led to it: written first,
+		// a reply read as said before the tool calls it reported on (a final
+		// "it still fails" above the page loads and deletes that found it).
+		writeBody := func() {
+			if body := strings.TrimSpace(exportText(m.Content)); body != "" {
+				if retracted != "" {
+					body = strikeMarkdown(body)
+				}
+				b.WriteString(body)
+				b.WriteString("\n\n")
 			}
-			b.WriteString(body)
-			b.WriteString("\n\n")
+		}
+		if m.Role != "assistant" {
+			writeBody()
 		}
 		if m.Role == "assistant" {
 			// Plan snapshot, if any, was indexed by round
@@ -446,6 +454,7 @@ func renderSessionMarkdownWithDiag(agent AgentRecord, sess ChatSession, udb Data
 				}
 				b.WriteString("\n")
 			}
+			writeBody()
 			if m.Usage != nil {
 				// InputTokens is the whole prompt. Name the cached share when
 				// there is one — otherwise a 40k-token prompt and a 40k-token

@@ -166,6 +166,7 @@ func (T *OrchestrateApp) CheckAppFolder(ctx context.Context, user, dir string) (
 	}
 	t := T.personTurn(ctx, user)
 	t.folderChecks = true
+	t.folderAssets = filepath.Join(dir, "assets")
 	return appChecksReport(t.runAppChecks(spec, true)), nil
 }
 
@@ -189,6 +190,7 @@ func (T *OrchestrateApp) ScoreAppFolder(ctx context.Context, user, dir string) (
 	}
 	t := T.personTurn(ctx, user)
 	t.folderChecks = true
+	t.folderAssets = filepath.Join(dir, "assets")
 	results := t.runAppChecks(spec, true)
 	s := AppChecksScore{Report: appChecksReport(results)}
 	for _, r := range results {

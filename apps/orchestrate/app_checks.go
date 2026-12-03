@@ -210,7 +210,7 @@ func (t *chatTurn) runPageCheck(spec AppSpec, c appcheck.Check) appCheckResult {
 			res.Why = "not run: the working copy cannot be previewed here"
 			return res
 		}
-		pv, endPreview, err := appdraft.CheckPreview(t.user, spec, false)
+		pv, endPreview, err := appdraft.CheckPreview(t.user, spec, false, t.folderAssets)
 		if err != nil {
 			res.Why = "not run: the working copy could not be previewed: " + appOneLine(err.Error(), 300)
 			return res

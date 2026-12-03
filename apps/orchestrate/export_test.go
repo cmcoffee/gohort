@@ -537,3 +537,23 @@ func TestTheExportSaysWhenNoReplyWasChanged(t *testing.T) {
 		t.Error("a block changed the reply")
 	}
 }
+
+// A reply is written after the steps that led to it. Written first, the final
+// "it still fails" read as said before the page loads and the delete that
+// found it out.
+func TestExportWritesTheStepsBeforeTheReply(t *testing.T) {
+	agent := AgentRecord{ID: "ag", Name: "Anvil"}
+	sess := ChatSession{ID: "s3", Title: "port", Messages: []ChatMessage{
+		{Role: "user", Content: "build it again"},
+		{Role: "assistant", Content: "It still fails: the preview cannot see the bundle.",
+			ToolCalls: []PersistedToolCall{{Name: "try_page", Result: "Loaded"}, {Name: "delete_file", Result: "Deleted probe.json"}}},
+	}}
+	md := renderSessionMarkdown(agent, sess, true)
+	steps, reply := strings.Index(md, "delete_file"), strings.Index(md, "It still fails")
+	if steps < 0 || reply < 0 || steps > reply {
+		t.Errorf("the reply is not after its steps:\n%s", md)
+	}
+	if q, a := strings.Index(md, "build it again"), strings.Index(md, "try_page"); q < 0 || q > a {
+		t.Errorf("the person's message moved:\n%s", md)
+	}
+}

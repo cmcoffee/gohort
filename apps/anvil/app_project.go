@@ -554,7 +554,7 @@ func previewAppCheckout(ctx context.Context, user string, p Project, base string
 	if err != nil {
 		return "", folderError(base, err)
 	}
-	return customapps.StartAppPreview(user, spec, p.PreviewReal)
+	return customapps.StartAppPreview(user, spec, p.PreviewReal, filepath.Join(base, "assets"))
 }
 
 // appFinish is an app project's part of the turn's ending, after the check:

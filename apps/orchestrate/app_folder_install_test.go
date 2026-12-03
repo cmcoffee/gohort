@@ -266,7 +266,7 @@ func TestCheckAppFolderRunsPageChecksOnTheWorkingCopy(t *testing.T) {
 	var mu sync.Mutex
 	live := map[string]AppSpec{}
 	started, ended := 0, 0
-	appdraft.CheckPreview = func(editor string, spec AppSpec, copyRecords bool) (PageCheckCookie, func(), error) {
+	appdraft.CheckPreview = func(editor string, spec AppSpec, copyRecords bool, assets ...string) (PageCheckCookie, func(), error) {
 		mu.Lock()
 		defer mu.Unlock()
 		if editor != "u" || copyRecords {

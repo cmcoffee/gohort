@@ -42,6 +42,14 @@ type appPreview struct {
 	// (CheckPreview): not the person's preview, so starting, ending or
 	// asking after theirs never finds it, and it ends with its load.
 	oneLoad bool
+	// Assets is the working copy's assets folder, for a preview made from a
+	// project folder (Anvil): its files are served from there, the installed
+	// app's store only for what it lacks (preview_files.go). Without it a
+	// bundle built since the last install was a 404 and the page blank.
+	Assets string
+	// filesID names this preview's files at a path that needs no session,
+	// for the page's script and stylesheet tags (preview_files.go).
+	filesID string
 }
 
 var (
@@ -55,8 +63,11 @@ var (
 // working copy, or refreshes the one they have of it: same address, same
 // copied records, the new build. It returns the link that switches their
 // browser to it. Only the app's owner previews it.
-func StartAppPreview(editor string, spec AppSpec, realRecords bool) (string, error) {
-	tok, err := startAppPreview(editor, spec, realRecords)
+//
+// assets, when given, is the working copy's assets folder: the preview serves
+// its files from there.
+func StartAppPreview(editor string, spec AppSpec, realRecords bool, assets ...string) (string, error) {
+	tok, err := startAppPreview(editor, spec, realRecords, firstOf(assets))
 	if err != nil {
 		return "", err
 	}
@@ -66,7 +77,7 @@ func StartAppPreview(editor string, spec AppSpec, realRecords bool) (string, err
 // startAppPreview is StartAppPreview's preview, by its token. Its owner
 // previews an app, and so does a maintainer changing it (a draft of theirs,
 // core/appdraft).
-func startAppPreview(editor string, spec AppSpec, realRecords bool) (string, error) {
+func startAppPreview(editor string, spec AppSpec, realRecords bool, assets string) (string, error) {
 	T := hostApp
 	if T == nil {
 		return "", fmt.Errorf("the custom apps host is not running")
@@ -80,7 +91,7 @@ func startAppPreview(editor string, spec AppSpec, realRecords bool) (string, err
 	for tok, p := range previews {
 		if p.Editor == editor && p.Spec.Slug == spec.Slug && !p.oneLoad {
 			if (p.Scratch == "") == realRecords {
-				p.Spec = spec
+				p.Spec, p.Assets = spec, assets
 				return tok, nil
 			}
 			if p.end != nil {
@@ -90,7 +101,7 @@ func startAppPreview(editor string, spec AppSpec, realRecords bool) (string, err
 		}
 	}
 	tok := previewToken()
-	p := &appPreview{Editor: editor, Spec: spec}
+	p := &appPreview{Editor: editor, Spec: spec, Assets: assets, filesID: previewFilesID(tok)}
 	if !realRecords {
 		p.Scratch, p.end = T.previewScratch(spec, editor)
 	}
@@ -102,7 +113,7 @@ func startAppPreview(editor string, spec AppSpec, realRecords bool) (string, err
 // draft of an app (core/appdraft): the draft's preview, on a copy of their
 // records, the same one their own browser is shown.
 func draftPreviewCookie(editor string, spec AppSpec) (PageCheckCookie, bool) {
-	tok, err := startAppPreview(editor, spec, false)
+	tok, err := startAppPreview(editor, spec, false, "")
 	if err != nil {
 		return PageCheckCookie{}, false
 	}
@@ -112,7 +123,7 @@ func draftPreviewCookie(editor string, spec AppSpec) (PageCheckCookie, bool) {
 // DraftPreviewLink is the link that shows editor their draft of an app, for
 // a reply to give them; "" where it cannot be previewed.
 func DraftPreviewLink(editor string, spec AppSpec) string {
-	tok, err := startAppPreview(editor, spec, false)
+	tok, err := startAppPreview(editor, spec, false, "")
 	if err != nil {
 		return ""
 	}
@@ -125,7 +136,10 @@ func DraftPreviewLink(editor string, spec AppSpec) string {
 // copy of editor's records when copyRecords, held to a page check's rules.
 // A page check that brings its own scratch records passes false. end ends it
 // and throws the copy away; call it when the load returns.
-func CheckPreview(editor string, spec AppSpec, copyRecords bool) (PageCheckCookie, func(), error) {
+//
+// assets, when given, is the working copy's assets folder, as for
+// StartAppPreview.
+func CheckPreview(editor string, spec AppSpec, copyRecords bool, assets ...string) (PageCheckCookie, func(), error) {
 	T := hostApp
 	if T == nil {
 		return PageCheckCookie{}, nil, fmt.Errorf("the custom apps host is not running")
@@ -134,11 +148,11 @@ func CheckPreview(editor string, spec AppSpec, copyRecords bool) (PageCheckCooki
 	if editor == "" || strings.TrimSpace(spec.Slug) == "" || (spec.Owner != editor && !spec.MaintainedBy(editor)) {
 		return PageCheckCookie{}, nil, fmt.Errorf("only an app's owner, or a maintainer changing it, previews it")
 	}
-	p := &appPreview{Editor: editor, Spec: spec, oneLoad: true}
+	tok := previewToken()
+	p := &appPreview{Editor: editor, Spec: spec, oneLoad: true, Assets: firstOf(assets), filesID: previewFilesID(tok)}
 	if copyRecords {
 		p.Scratch, p.end = T.previewScratch(spec, editor)
 	}
-	tok := previewToken()
 	previewsMu.Lock()
 	previews[tok] = p
 	previewsMu.Unlock()

@@ -130,7 +130,7 @@ func TestWhatFailedAroundTheScriptsIsRecorded(t *testing.T) {
 	prevHost := hostApp
 	hostApp = T
 	t.Cleanup(func() { hostApp = prevHost })
-	tok, err := startAppPreview("alice", working, true)
+	tok, err := startAppPreview("alice", working, true, "")
 	if err != nil {
 		t.Fatal(err)
 	}

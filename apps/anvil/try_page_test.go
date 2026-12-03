@@ -35,7 +35,7 @@ func TestTryPageLoadsTheWorkingCopyAndSaysWhatHappened(t *testing.T) {
 	var mu sync.Mutex
 	previews := map[string]AppSpec{}
 	ended := 0
-	appdraft.CheckPreview = func(editor string, spec AppSpec, copyRecords bool) (PageCheckCookie, func(), error) {
+	appdraft.CheckPreview = func(editor string, spec AppSpec, copyRecords bool, assets ...string) (PageCheckCookie, func(), error) {
 		if editor != "alice" || !copyRecords {
 			t.Errorf("try_page's preview: editor %q, copied records %v", editor, copyRecords)
 		}

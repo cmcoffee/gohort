@@ -289,6 +289,11 @@ func (T *CustomApps) route(w http.ResponseWriter, r *http.Request) {
 			T.handleAssetList(w, user, ownerUser, slug)
 			return
 		}
+		// A preview of a working copy serves the copy's own files first
+		// (preview_files.go), the installed app's only for what it lacks.
+		if inPreview && servePreviewAsset(w, r, pv, name) {
+			return
+		}
 		T.handleAsset(w, r, ownerUser, slug, name)
 		return
 	case rest == "file":
@@ -311,6 +316,9 @@ func (T *CustomApps) route(w http.ResponseWriter, r *http.Request) {
 		page := isolateAppHTML(appPageFor(spec, user), T.WebPath()+"/"+slug+"/")
 		// Its own scripts and stylesheets load as files the frame can reach
 		// without a session, kept by the browser (asset_files.go).
+		if inPreview {
+			page = T.linkPreviewFiles(page, pv)
+		}
 		page = T.linkAppFiles(page, ownerUser, slug)
 		// Every open is a fresh run: each frame's localStorage lasts this
 		// visit only, and what the app keeps between visits it keeps with

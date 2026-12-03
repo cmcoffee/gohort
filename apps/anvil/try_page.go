@@ -119,7 +119,7 @@ func (c *toolCtx) tryPage(ctx context.Context, args map[string]any) (string, err
 	start := time.Now()
 	c.publishPage(id, title, "running", "", "", start, 0)
 
-	r, err := loadWorkingCopy(c.user, spec, steps)
+	r, err := loadWorkingCopy(c.user, spec, steps, filepath.Join(c.base, "assets"))
 	if err != nil {
 		c.publishPage(id, title, "failed", err.Error(), "", start, time.Since(start))
 		return "", err
@@ -152,11 +152,14 @@ func (c *toolCtx) tryPage(ctx context.Context, args map[string]any) (string, err
 
 // loadWorkingCopy loads spec's page as user through a preview made for this
 // load, on a copy of their records, taking steps.
-func loadWorkingCopy(user string, spec AppSpec, steps []appcheck.Step) (tryPageResult, error) {
+//
+// assetsDir is the working copy's assets folder: the preview serves its files
+// from there, so a bundle built since the last install loads.
+func loadWorkingCopy(user string, spec AppSpec, steps []appcheck.Step, assetsDir string) (tryPageResult, error) {
 	if appdraft.CheckPreview == nil {
 		return tryPageResult{}, fmt.Errorf("the working copy cannot be previewed here: the custom apps host is not running")
 	}
-	cookie, end, err := appdraft.CheckPreview(user, spec, true)
+	cookie, end, err := appdraft.CheckPreview(user, spec, true, assetsDir)
 	if err != nil {
 		return tryPageResult{}, fmt.Errorf("the working copy could not be previewed: %w", err)
 	}

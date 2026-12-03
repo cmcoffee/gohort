@@ -140,6 +140,9 @@ type chatTurn struct {
 	// (CheckAppFolder): each page check loads it through a preview made for
 	// that one load, beside any preview the person has open.
 	folderChecks bool
+	// folderAssets is that working copy's assets folder, whose files each
+	// page check's preview serves (customapps preview_files.go).
+	folderAssets string
 	// via names what made this turn's app changes for its person, for the
 	// app's history ("Anvil" for an install from Anvil); empty is the turn's
 	// agent, or nobody for a person's own change (changedVia).

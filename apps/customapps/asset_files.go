@@ -234,6 +234,15 @@ func (T *CustomApps) handleAppFiles(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	// A preview's working copy, not an installed app (preview_files.go).
+	if parts[0] == previewFilesKey {
+		if r.Method != http.MethodGet && r.Method != http.MethodHead {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		handlePreviewFiles(w, r, parts[1], parts[2])
+		return
+	}
 	owner, slug, ok := parseAppFilesID(parts[0])
 	name := parts[2]
 	ctype, served := appFileTypes[strings.ToLower(path.Ext(name))]
