@@ -4,6 +4,7 @@ import (
 	"sort"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/snugforge/kvlite"
@@ -241,4 +242,65 @@ func TestACompoundCommandOffersEachPartsPrefix(t *testing.T) {
 	if !isDirChange("cd sub") || !isDirChange("cd") || isDirChange("cd a b") || isDirChange("cdx") {
 		t.Error("isDirChange")
 	}
+}
+
+// A line that only looks around runs unasked where the tool allows it, as
+// Claude Code's does: Anvil asked about every ls and cat. Anything that can
+// write, run a program, or read outside the folder is still asked about.
+func TestALineThatOnlyReadsRunsUnasked(t *testing.T) {
+	for cmd, want := range map[string]bool{
+		"ls node_modules":                      true,
+		"ls -la build | head -20":              true,
+		"cd bundler && cat package.json":       true,
+		"grep -rn 'useState' src 2>&1 | wc -l": true,
+		"find . -name '*.js' | sort":           true,
+		"node -v":                              true,
+		"npm ls react":                         true,
+		"which esbuild":                        true,
+		"rg foo src 2>/dev/null":               true,
+		"cd sub":                               false, // nothing read: the cd alone
+		"npm i esbuild":                        false,
+		"ls > out.txt":                         false,
+		"cat package.json | tee copy.json":     false,
+		"find . -name x -delete":               false,
+		"find . '-delete'":                     false,
+		"find . -exec rm":                      false,
+		"sort -o out.txt in.txt":               false,
+		"sort -oout.txt in.txt":                false,
+		"rg --pre ./x foo":                     false,
+		"cat /etc/passwd":                      false,
+		"cat ~/.ssh/id_rsa":                    false,
+		"cat ../other/secret":                  false,
+		"grep --file=/etc/x foo":               false,
+		"ls $(echo x)":                         false,
+		"git status":                           false, // a project's git config can name a program to run
+		"sed -n 1,5p a.js":                     false,
+		"node build.js":                        false,
+		"./ls":                                 false,
+		"ls & rm -rf x":                        false,
+	} {
+		if got := readOnlyLine(cmd); got != want {
+			t.Errorf("readOnlyLine(%q) = %v, want %v", cmd, got, want)
+		}
+	}
+
+	udb := grantDB(t)
+	turn := &chatTurn{user: "looker", udb: udb, sse: &sseWriter{live: &syncBuf{}}}
+	spec := &ToolConfirmation{Prompt: "Run a command?", Scope: "p", GrantArg: "command", ReadsRunUnasked: true}
+	ran := make(chan bool, 1)
+	go func() { ran <- turn.confirmAppToolCall("run", spec, "command: ls node_modules | head") }()
+	select {
+	case ok := <-ran:
+		if !ok {
+			t.Error("a look around was refused")
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("a look around asked")
+	}
+	// Without the tool's leave, the same line is asked about.
+	done := answerNextCard("looker", "deny")
+	if turn.confirmAppToolCall("run", &ToolConfirmation{Prompt: "Run a command?", Scope: "p", GrantArg: "command"}, "command: ls node_modules") {
+		t.Error("a tool that did not allow it ran a read unasked")
+	}
+	<-done
 }

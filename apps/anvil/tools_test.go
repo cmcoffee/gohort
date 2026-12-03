@@ -82,3 +82,12 @@ func TestTheRunToolSaysNotToHideOutput(t *testing.T) {
 		}
 	}
 }
+
+// The run tool lets a look around (ls, cat, grep) go unasked: it runs
+// sandboxed, writing only inside the project.
+func TestTheRunToolLetsReadsGoUnasked(t *testing.T) {
+	c := &toolCtx{project: Project{Name: "kiteline"}}
+	if conf := c.runConfirmation(); conf == nil || !conf.ReadsRunUnasked || conf.GrantArg != "command" {
+		t.Errorf("run's question: %+v", conf)
+	}
+}

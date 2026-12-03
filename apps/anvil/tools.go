@@ -903,6 +903,9 @@ func (c *toolCtx) runConfirmation() *ToolConfirmation {
 		Prompt:   "Run a command in " + c.project.Name + "?",
 		Scope:    c.grantScope(),
 		GrantArg: "command",
+		// It runs sandboxed, writing only inside the project: a look around
+		// (ls, cat, grep) changes nothing there and is not asked about.
+		ReadsRunUnasked: true,
 	}
 }
 

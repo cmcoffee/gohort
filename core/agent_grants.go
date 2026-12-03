@@ -215,6 +215,12 @@ type ToolConfirmation struct {
 	// argument that changes what it does.
 	GrantArg string
 
+	// ReadsRunUnasked lets a command line that only reads (ls, cat, grep,
+	// a version check, and pipes of them) run without the question, as
+	// Claude Code does: asking about every look around is friction that buys
+	// nothing. Only for a GrantArg that is a shell command run sandboxed.
+	ReadsRunUnasked bool
+
 	// NeverRemember withholds the "always allow" option, leaving only
 	// once-or-deny. For calls where a standing yes should not be obtainable
 	// by clicking a third button in the middle of something else.
@@ -280,6 +286,7 @@ func CommandIsGrantable(cmd string) bool {
 // "npm run test -- -w"    → "npm run"
 // "make"                  → "make"
 // "./scripts/ci.sh --fast"→ "./scripts/ci.sh"
+// "ls node_modules"      → "ls"
 //
 // Two words at most, because the useful unit is the verb ("go test") and
 // anything past it is the part that legitimately varies between iterations —
@@ -294,14 +301,25 @@ func GrantPrefixFor(cmd string) string {
 		return ""
 	}
 	prefix := fields[0]
-	// A second word joins the verb only when it is a bare subcommand — not a
-	// flag, not a path, not a value. "go build" is a verb; "make -j8" is a
-	// verb plus a setting, and granting "make -j8" would be narrower than the
-	// user expects rather than broader.
-	if len(fields) > 1 && isBareWord(fields[1]) {
+	// A second word joins the verb only for a program that has subcommands,
+	// and only when it is a bare subcommand: not a flag, not a path, not a
+	// value. "go build" is a verb; "make -j8" is a verb plus a setting. For
+	// any other program the second word is what it works on, and granting
+	// "ls node_modules" left "ls build" asking.
+	if len(fields) > 1 && subcommandPrograms[fields[0]] && isBareWord(fields[1]) {
 		prefix += " " + fields[1]
 	}
 	return prefix
+}
+
+// subcommandPrograms are the programs whose second word is a verb of their
+// own (npm install, go build, git commit), so an always-allow names it.
+var subcommandPrograms = map[string]bool{
+	"npm": true, "npx": true, "pnpm": true, "yarn": true, "bun": true, "deno": true,
+	"go": true, "git": true, "cargo": true, "rustup": true, "pip": true, "pip3": true,
+	"uv": true, "poetry": true, "docker": true, "podman": true, "kubectl": true,
+	"gh": true, "dotnet": true, "composer": true, "bundle": true, "gem": true,
+	"brew": true, "apt": true, "dnf": true, "systemctl": true, "terraform": true,
 }
 
 // isBareWord reports whether s is a plain subcommand token.

@@ -198,6 +198,106 @@ func harmlessRedirect(rs []rune) int {
 	return 0
 }
 
+// readOnlyLine reports whether a command line only reads: it splits with
+// certainty (commandParts), and every part is a cd or a command that reads
+// (readOnlyCommand). Such a line runs unasked where the tool allows it
+// (ToolConfirmation.ReadsRunUnasked).
+func readOnlyLine(cmd string) bool {
+	parts, ok := commandParts(cmd)
+	if !ok {
+		return false
+	}
+	read := false
+	for _, p := range parts {
+		if isDirChange(p) {
+			continue
+		}
+		if !readOnlyCommand(p) {
+			return false
+		}
+		read = true
+	}
+	return read
+}
+
+// readCommands are programs that only read or print, whatever they are given,
+// apart from the flags in readCommandWrites. Not sed, awk, tee, uniq or xargs:
+// each can write a file or run a command.
+var readCommands = map[string]bool{
+	"ls": true, "cat": true, "head": true, "tail": true, "wc": true, "grep": true,
+	"egrep": true, "fgrep": true, "rg": true, "find": true, "which": true, "file": true,
+	"stat": true, "du": true, "df": true, "tree": true, "pwd": true, "echo": true,
+	"diff": true, "cmp": true, "cut": true, "tr": true, "sort": true, "basename": true,
+	"dirname": true, "realpath": true, "readlink": true, "date": true, "jq": true,
+	"od": true, "xxd": true, "hexdump": true, "nl": true, "column": true, "true": true,
+}
+
+// readCommandWrites are the flags that make a reading program write or run
+// something: find's actions, sort's output file, ripgrep's preprocessor.
+var readCommandWrites = map[string][]string{
+	"find": {"-exec", "-execdir", "-ok", "-okdir", "-delete", "-fprint", "-fprint0", "-fprintf", "-fls"},
+	"sort": {"-o", "--output"},
+	"rg":   {"--pre", "--pre-glob"},
+}
+
+// readSubcommands are the verbs of a program with subcommands that only read.
+// Not git: a project's own git config can name a program for git status or
+// diff to run.
+var readSubcommands = map[string]map[string]bool{
+	"npm": {"ls": true, "list": true, "view": true, "outdated": true},
+	"pip": {"list": true, "show": true, "freeze": true}, "pip3": {"list": true, "show": true, "freeze": true},
+}
+
+// versionPrograms answer a version flag and nothing more.
+var versionPrograms = map[string]bool{
+	"node": true, "npm": true, "npx": true, "pnpm": true, "yarn": true, "bun": true,
+	"deno": true, "python": true, "python3": true, "pip": true, "pip3": true, "go": true,
+	"git": true, "cargo": true, "rustc": true, "java": true, "javac": true, "ruby": true,
+	"php": true, "tsc": true, "esbuild": true, "make": true, "gcc": true, "cc": true,
+}
+
+// readOnlyCommand reports whether one simple command only reads, and only
+// inside the folder it runs in: no argument names an absolute path, a home
+// path or a parent folder. Quotes are taken off as the shell would (the
+// split refused anything they could hide), so a quoted flag is still seen.
+func readOnlyCommand(part string) bool {
+	unquote := strings.NewReplacer("'", "", `"`, "")
+	var f []string
+	for _, w := range strings.Fields(part) {
+		f = append(f, unquote.Replace(w))
+	}
+	if len(f) == 0 {
+		return false
+	}
+	for _, a := range f[1:] {
+		if strings.HasPrefix(a, "/") || strings.HasPrefix(a, "~") || strings.Contains(a, "..") ||
+			strings.Contains(a, "=/") || strings.Contains(a, "=~") {
+			return false
+		}
+	}
+	prog := f[0]
+	if len(f) == 2 && versionPrograms[prog] {
+		switch f[1] {
+		case "--version", "-v", "-V", "version":
+			return true
+		}
+	}
+	if verbs, ok := readSubcommands[prog]; ok {
+		return len(f) > 1 && verbs[f[1]]
+	}
+	if !readCommands[prog] {
+		return false
+	}
+	for _, a := range f[1:] {
+		for _, w := range readCommandWrites[prog] {
+			if a == w || strings.HasPrefix(a, w+"=") || (w == "-o" && strings.HasPrefix(a, "-o")) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
 // isDirChange reports whether a command part only changes directory (cd, or
 // cd to one place). It needs no grant: it decides where the next part runs,
 // and that part is checked.

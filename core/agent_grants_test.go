@@ -212,3 +212,21 @@ func TestConfirmationStates(t *testing.T) {
 		t.Error("a never-remember confirmation offered a standing grant")
 	}
 }
+
+// Always-allow on "ls node_modules" covered only that folder, so "ls build"
+// asked again: a second word is the verb only for a program with subcommands.
+func TestAGrantNamesTheVerbOnlyForProgramsWithSubcommands(t *testing.T) {
+	for cmd, want := range map[string]string{
+		"ls node_modules":     "ls",
+		"mkdir dist":          "mkdir",
+		"make build":          "make",
+		"npm install esbuild": "npm install",
+		"go build ./...":      "go build",
+		"git commit -m x":     "git commit",
+		"pip install six":     "pip install",
+	} {
+		if got := GrantPrefixFor(cmd); got != want {
+			t.Errorf("GrantPrefixFor(%q) = %q, want %q", cmd, got, want)
+		}
+	}
+}

@@ -381,6 +381,12 @@ func confirmationCoversCall(spec *ToolConfirmation, args string) bool {
 func (t *chatTurn) confirmAppToolCall(name string, spec *ToolConfirmation, args string) bool {
 	argValue := argFromPreview(args, spec.GrantArg)
 
+	// A line that only looks around (ls, cat, grep, a version check) runs
+	// unasked where the tool allows it, as Claude Code does.
+	if spec.ReadsRunUnasked && spec.GrantArg != "" && readOnlyLine(argValue) {
+		return true
+	}
+
 	// A grant the user already gave answers without interrupting them. This
 	// is the entire point of the mechanism: the second `go build` in an
 	// edit-build-fix loop must not stop for the same question the first one
