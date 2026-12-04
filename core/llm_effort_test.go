@@ -9,9 +9,11 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -284,6 +286,127 @@ func TestReasoningEffortRefusalIsRecognizedNarrowly(t *testing.T) {
 		if isUnsupportedReasoningEffortErr(other) {
 			t.Errorf("an unrelated failure was read as a reasoning_effort refusal: %v", other)
 		}
+	}
+}
+
+// Qwen 4's chat template takes xhigh, high, low and off, and raises on
+// anything else, medium included: gohort's everyday level, so every ordinary
+// call to it failed. Its refusal names the words it takes; the client learns
+// them for the model, retries once with the nearest, and sends those from then
+// on. A served name ("local") stays when the model behind it changes, so a
+// template that then refuses a learned word puts it back on gohort's own.
+func TestATemplatesOwnEffortWordsAreLearnedFromItsRefusal(t *testing.T) {
+	forgetAdaptations(fieldTemplateEffort)
+	t.Cleanup(func() { forgetAdaptations(fieldTemplateEffort) })
+
+	var mu sync.Mutex
+	takes := []string{"xhigh", "high", "low", "off"} // Qwen 4
+	refusal := "Unexpected reasoning effort %s. Supported efforts are xhigh, high, low and off."
+	srv, sent := captureServer(t, http.StatusOK, func(b []byte) (int, string) {
+		var body struct {
+			Kw map[string]any `json:"chat_template_kwargs"`
+		}
+		json.Unmarshal(b, &body)
+		w, has := body.Kw["reasoning_effort"].(string)
+		mu.Lock()
+		defer mu.Unlock()
+		if !has || slices.Contains(takes, w) {
+			return http.StatusOK, oaiOKBody
+		}
+		msg, _ := json.Marshal(fmt.Sprintf(refusal, w))
+		return http.StatusBadRequest, `{"error":{"message":` + string(msg) + `}}`
+	})
+	oc := newOpenAILLM("", "local", srv.URL, &apiclient.APIClient{URLScheme: "http"}).(*openAIClient)
+	oc.llamacpp, oc.vllm, oc.noThinkUseKwarg = true, true, true
+	llm := &retryLLM{inner: oc}
+	msgs := []Message{{Role: "user", Content: "hi"}}
+	effortOf := func(b []byte) any {
+		var body struct {
+			Kw map[string]any `json:"chat_template_kwargs"`
+		}
+		json.Unmarshal(b, &body)
+		return body.Kw["reasoning_effort"]
+	}
+	call := func(level string) []any {
+		t.Helper()
+		before := len(sent())
+		if _, err := llm.Chat(t.Context(), msgs, WithEffort(level)); err != nil {
+			t.Fatalf("%s: %v", level, err)
+		}
+		var out []any
+		for _, b := range sent()[before:] {
+			out = append(out, effortOf(b))
+		}
+		return out
+	}
+
+	// The first medium call is refused, learned from and retried once.
+	if got := call("medium"); !slices.Equal(got, []any{"medium", "high"}) {
+		t.Fatalf("first medium call sent %v, want the refused medium then high", got)
+	}
+	// From then on the template's own words, with no refusal.
+	for level, want := range map[string]string{"medium": "high", "high": "xhigh", "low": "low"} {
+		if got := call(level); !slices.Equal(got, []any{want}) {
+			t.Errorf("%s sent %v, want just %q", level, got, want)
+		}
+	}
+	// Thinking off still says so with enable_thinking alone: Qwen 4 raises on a
+	// level beside enable_thinking=false.
+	before := len(sent())
+	if _, err := llm.Chat(t.Context(), msgs, WithThink(false)); err != nil {
+		t.Fatal(err)
+	}
+	if e := effortOf(sent()[before]); e != nil {
+		t.Errorf("a no-think call sent reasoning_effort %v", e)
+	}
+	// The Models page says what it learned.
+	var row *RequestAdaptation
+	for _, a := range ListRequestAdaptations() {
+		if a.Field == fieldTemplateEffort && a.Subject == "local" {
+			row = &a
+		}
+	}
+	if row == nil || row.Step != "xhigh,high,low,off" || !strings.Contains(row.Sends, "medium as high") {
+		t.Errorf("the learned words are not listed as such: %+v", row)
+	}
+
+	// The model behind "local" goes back to one taking gohort's own words
+	// (Qwen 3.8), whose refusal names none: back to the configured words.
+	mu.Lock()
+	takes = []string{"low", "medium", "xhigh"}
+	refusal = "Unexpected reasoning effort %s."
+	mu.Unlock()
+	if got := call("medium"); !slices.Equal(got, []any{"high", "medium"}) {
+		t.Errorf("after the switch back, medium sent %v, want the refused high then medium", got)
+	}
+	if got := call("high"); !slices.Equal(got, []any{"xhigh"}) {
+		t.Errorf("after the switch back, high sent %v", got)
+	}
+}
+
+func TestTemplateEffortRefusalsAreReadNarrowly(t *testing.T) {
+	for msg, want := range map[string][]string{
+		"Unexpected reasoning effort medium. Supported efforts are xhigh, high, low and off.":           {"xhigh", "high", "low", "off"},
+		"unsupported reasoning_effort value: 'medium', expected one of ('xhigh', 'high', 'low', 'off')": {"xhigh", "high", "low", "off"},
+		"Unexpected reasoning effort high.": nil,
+	} {
+		if got := templateEffortsNamed(msg); !slices.Equal(got, want) {
+			t.Errorf("%q: named %v, want %v", msg, got, want)
+		}
+	}
+	f, _ := requestFieldFor(fieldTemplateEffort)
+	for _, other := range []error{
+		&APIError{StatusCode: 400, Message: "max_tokens is too large"},
+		&APIError{StatusCode: 400, Message: "This model's maximum context length is 262144 tokens"},
+		&APIError{StatusCode: 400, Message: "Unrecognized request argument supplied: reasoning_effort"},
+	} {
+		if _, moved := f.next("configured", other); moved {
+			t.Errorf("an unrelated refusal moved the template's effort words: %v", other)
+		}
+	}
+	// Nothing learned leaves gohort's own words.
+	if w, ok := templateEffortWord("never-refused", effortMedium); !ok || w != "medium" {
+		t.Errorf("an unlearned model is sent %q", w)
 	}
 }
 

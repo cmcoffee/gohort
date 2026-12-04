@@ -329,6 +329,125 @@ var templateEffortLevels = map[string]string{
 	effortHigh:   "xhigh",
 }
 
+// fieldTemplateEffort is the words a chat template takes for its reasoning
+// level (chat_template_kwargs.reasoning_effort, on llama.cpp and vLLM):
+// templateEffortLevels ("configured") until a template refuses one and names
+// the ones it takes, then those, kept as the step ("xhigh,high,low,off").
+// Qwen 3.8 takes low, medium and xhigh; Qwen 4 takes xhigh, high, low and off
+// and raises on medium, gohort's everyday level, so every ordinary call to it
+// failed. A served name ("local") stays when the model behind it changes, so
+// a list that is refused in turn goes back to the configured words.
+const fieldTemplateEffort = "template_effort"
+
+// templateEffortPrefer is, for each level, the words to use in order when a
+// template named its own: the level's own word, then the nearest. A thinking
+// level never becomes "off".
+var templateEffortPrefer = map[string][]string{
+	effortLow:    {"low", "minimal", "medium", "high", "xhigh"},
+	effortMedium: {"medium", "high", "low", "xhigh"},
+	effortHigh:   {"xhigh", "high", "max", "medium"},
+}
+
+// templateEffortRefusedRE is a template refusing the reasoning level it was
+// given: Qwen 4's template ("Unexpected reasoning effort medium") and its
+// encoder ("unsupported reasoning_effort value").
+var templateEffortRefusedRE = regexp.MustCompile(`(?i)(unexpected|unsupported|invalid|unknown)\s+reasoning[ _]effort`)
+
+// templateEffortListRE finds the words a refusal says it takes: "Supported
+// efforts are xhigh, high, low and off", "expected one of ('xhigh', 'high')".
+var templateEffortListRE = regexp.MustCompile(`(?i)(?:supported (?:efforts|values|levels) are|expected one of|must be one of)\s*:?\s*([^.\n]*)`)
+
+// templateEffortsNamed is the words a template's refusal names, in its order.
+func templateEffortsNamed(msg string) []string {
+	m := templateEffortListRE.FindStringSubmatch(msg)
+	if m == nil {
+		return nil
+	}
+	var out []string
+	for _, w := range regexp.MustCompile(`[a-z]+`).FindAllString(strings.ToLower(m[1]), -1) {
+		if w == "and" || w == "or" {
+			continue
+		}
+		dup := false
+		for _, o := range out {
+			dup = dup || o == w
+		}
+		if !dup {
+			out = append(out, w)
+		}
+	}
+	if len(out) < 2 {
+		return nil
+	}
+	return out
+}
+
+// templateEffortWord is the word to send model for level, and false when the
+// template takes none that fits, which leaves the template its own default.
+func templateEffortWord(model, level string) (string, bool) {
+	step := adaptedStep(model, fieldTemplateEffort)
+	if step == "" || step == "configured" {
+		w, ok := templateEffortLevels[level]
+		return w, ok
+	}
+	return effortWordFrom(strings.Split(step, ","), level)
+}
+
+// effortWordFrom is the first of level's preferred words that takes holds.
+func effortWordFrom(takes []string, level string) (string, bool) {
+	for _, w := range templateEffortPrefer[level] {
+		for _, t := range takes {
+			if t == w {
+				return w, true
+			}
+		}
+	}
+	return "", false
+}
+
+func init() {
+	registerRequestField(requestField{
+		key: fieldTemplateEffort,
+		top: "configured",
+		next: func(current string, err error) (string, bool) {
+			var api *APIError
+			if !errors.As(err, &api) || api.StatusCode < 400 || !templateEffortRefusedRE.MatchString(api.Message) {
+				return "", false
+			}
+			if takes := templateEffortsNamed(api.Message); takes != nil {
+				if step := strings.Join(takes, ","); step != current {
+					return step, true
+				}
+				return "", false
+			}
+			if current != "configured" {
+				return "configured", true
+			}
+			return "", false
+		},
+		said: func(model, _, to string, _ error) {
+			if to == "configured" {
+				Log("[llm] %s: its chat template refused the reasoning levels it named before: sending gohort's own (low, medium, xhigh) again", model)
+				return
+			}
+			Log("[llm] %s: its chat template takes the reasoning levels %s: sending the nearest of those from now on", model, strings.ReplaceAll(to, ",", ", "))
+		},
+		label: "Reasoning level words (chat template)",
+		sends: func(step string) string {
+			if step == "configured" {
+				return "gohort's own: low, medium, xhigh"
+			}
+			var parts []string
+			for _, lvl := range []string{effortLow, effortMedium, effortHigh} {
+				if w, ok := effortWordFrom(strings.Split(step, ","), lvl); ok {
+					parts = append(parts, lvl+" as "+w)
+				}
+			}
+			return "the template's own: " + strings.Join(parts, ", ")
+		},
+	})
+}
+
 // vllmBudgetEffort is the effort level a thinking budget stands for on vLLM,
 // or "" when there is none to read. A budget outranks effort (resolveEffort),
 // and vLLM ignores the budget, so a call that asked to think briefly (a
@@ -412,6 +531,9 @@ func isUnsupportedReasoningEffortErr(err error) bool {
 func noteIfReasoningEffortRefused(payload oaiRequest, err error) error {
 	if payload.ReasoningEffort != "" {
 		adaptFrom(payload.Model, fieldReasoningEffort, err)
+	}
+	if _, sent := payload.ChatTemplateKwargs["reasoning_effort"]; sent && adaptFrom(payload.Model, fieldTemplateEffort, err) {
+		return adaptedRetry{field: fieldTemplateEffort, error: err}
 	}
 	if payload.MaxTokens > 0 && adaptFrom(payload.Model, fieldMaxTokens, err) {
 		return adaptedRetry{field: fieldMaxTokens, error: err}
@@ -665,10 +787,14 @@ func (c *openAIClient) llamacppChatTemplateKwargs(cfg ChatConfig) map[string]any
 	// costliest, so Low and Medium only shrank the budget while the model was
 	// still told to reason as hard as it can. A template with no such variable
 	// ignores the key, as with lazy_tool_names below.
-	if lvl, ok := templateEffortLevels[cfg.Effort]; ok && (cfg.Think == nil || *cfg.Think) {
-		kw["reasoning_effort"] = lvl
+	if _, ok := templateEffortLevels[cfg.Effort]; ok && (cfg.Think == nil || *cfg.Think) {
+		if w, ok := templateEffortWord(cfg.Model, cfg.Effort); ok {
+			kw["reasoning_effort"] = w
+		}
 	} else if lvl := c.vllmBudgetEffort(cfg); lvl != "" {
-		kw["reasoning_effort"] = templateEffortLevels[lvl]
+		if w, ok := templateEffortWord(cfg.Model, lvl); ok {
+			kw["reasoning_effort"] = w
+		}
 	}
 	// lazy_tool_names: tools flagged RenderLate are rendered at the BOTTOM of
 	// the prompt by the split chat template, so loading one mid-session doesn't
