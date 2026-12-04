@@ -180,6 +180,34 @@ func TestARetitleKeepsWhatLandedWhileItRan(t *testing.T) {
 	}
 }
 
+// A title that arrives as the session is deleted does not bring it back: the
+// title is saved onto the copy it loaded under the append lock, so a delete
+// landing between that load and save waits for it and wins. A measured
+// Builder run deleted its conversation, and the title written for it put it
+// back.
+func TestADeletedSessionStaysDeletedWhenATitleLands(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	s := asked("Hello", "Hello")
+	if _, err := saveChatSession(db, s); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan struct{})
+	withSessionAppend("a1", s.ID, func() {
+		latest, ok := loadChatSession(db, "a1", s.ID)
+		if !ok {
+			t.Fatal("the session was not saved")
+		}
+		go func() { deleteChatSession(db, "a1", s.ID); close(deleted) }()
+		time.Sleep(100 * time.Millisecond)
+		latest.Title = "A title"
+		saveChatSession(db, latest)
+	})
+	<-deleted
+	if _, ok := loadChatSession(db, "a1", s.ID); ok {
+		t.Error("the deleted session came back with its title")
+	}
+}
+
 // A turn with no title due asks the model nothing: a long conversation is
 // not renamed on every turn.
 func TestATurnWithNoTitleDueAsksNothing(t *testing.T) {

@@ -344,7 +344,10 @@ func deleteChatSession(db Database, agentID, sessionID string) {
 	if db == nil || agentID == "" || sessionID == "" {
 		return
 	}
-	db.Unset(sessionTable(agentID), sessionID)
+	// Under the lock a save takes after loading, so a write already in
+	// flight (a title arriving, a turn appending) cannot put back a session
+	// deleted between its load and its save.
+	withSessionAppend(agentID, sessionID, func() { db.Unset(sessionTable(agentID), sessionID) })
 	defer noteSessionsChanged(db)
 	clearAuthoringInProgress(db, sessionID)
 	clearToolVerifications(db, sessionID)
