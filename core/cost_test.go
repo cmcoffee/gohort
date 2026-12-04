@@ -72,18 +72,20 @@ func TestCacheMultipliersAreSettableAndReportEffectiveValues(t *testing.T) {
 		t.Errorf("default write multiplier = %v, want 1.25 (the 5-minute TTL figure)", got)
 	}
 
-	// Set: the override wins, and it actually changes the money.
-	fiveMin := CostRates{LeadInputPer1K: 3.0}
-	oneHour := CostRates{LeadInputPer1K: 3.0, CacheWriteMultiplier: 2.0}
-	if got := oneHour.EffectiveCacheWriteMultiplier(); got != 2.0 {
+	// Set: the form shows what was typed, and a price of the operator's
+	// own changes the money.
+	own := CostRates{LeadInputPer1K: 3.0, CacheWriteMultiplier: 1.4}
+	if got := own.EffectiveCacheWriteMultiplier(); got != 1.4 {
 		t.Fatalf("override ignored: %v", got)
 	}
+	rates := CostRates{LeadInputPer1K: 3.0}
 	d := UsageDiff{LeadCacheWrite: 100000}
-	cheap, dear := fiveMin.Estimate(d), oneHour.Estimate(d)
-	if dear <= cheap {
-		t.Fatalf("1-hour caching must cost more per write: %.4f vs %.4f", dear, cheap)
+	if got, want := own.Estimate(d), rates.Estimate(d)*1.4/1.25; got < want*0.999 || got > want*1.001 {
+		t.Errorf("an own price was not applied: %.4f, want %.4f", got, want)
 	}
-	// 2.0/1.25 = 1.6x exactly — the size of the correction being offered.
+	// A write kept an hour costs 2.0/1.25 = 1.6x one kept 5 minutes, the
+	// figure a deployment on the long cache under-reported by.
+	cheap, dear := rates.Estimate(d), rates.Estimate(UsageDiff{LeadCacheWrite: 100000, LeadCacheWrite1h: 100000})
 	if ratio := dear / cheap; ratio < 1.59 || ratio > 1.61 {
 		t.Errorf("expected a 1.6x difference between the two TTLs, got %.3f", ratio)
 	}

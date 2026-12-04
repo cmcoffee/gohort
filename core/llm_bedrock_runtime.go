@@ -242,7 +242,7 @@ func hoistSystemMessages(messages []Message) (lead string, rest []Message) {
 // buildBody assembles the InvokeModel envelope from the shared builders, so
 // tool marshalling, cache breakpoints, and system blocks stay identical to
 // every other Anthropic-shaped path.
-func (c *bedrockRuntimeClient) buildBody(messages []Message, cfg ChatConfig) ([]byte, error) {
+func (c *bedrockRuntimeClient) buildBody(ctx context.Context, messages []Message, cfg ChatConfig) ([]byte, error) {
 	systemPrompt := cfg.SystemPrompt
 	if cfg.JSONMode {
 		jsonInstr := "You must respond with valid JSON only. No markdown, no explanation, just JSON."
@@ -264,7 +264,8 @@ func (c *bedrockRuntimeClient) buildBody(messages []Message, cfg ChatConfig) ([]
 	if err != nil {
 		return nil, err
 	}
-	addCacheBreakpoint(msgs)
+	plan := promptCachePlanFor(ctx)
+	addCacheBreakpoint(msgs, plan.tail)
 	thinking, outCfg, maxTokens := anthThinkingFor(cfg, cfg.MaxTokens)
 	return json.Marshal(bedrockInvokeRequest{
 		AnthropicVersion: bedrockAnthropicVersion,
@@ -272,9 +273,9 @@ func (c *bedrockRuntimeClient) buildBody(messages []Message, cfg ChatConfig) ([]
 		MaxTokens:        clampMaxTokens(cfg.Model, maxTokens),
 		Thinking:         thinking,
 		OutputConfig:     outCfg,
-		System:           buildSystemBlocks(systemPrompt),
-		Tools:            buildAnthTools(cfg.Tools),
-		AnthropicBeta:    promptCacheBetas(),
+		System:           buildSystemBlocks(systemPrompt, plan.head),
+		Tools:            buildAnthTools(cfg.Tools, plan.head),
+		AnthropicBeta:    plan.betas(),
 	})
 }
 
@@ -282,7 +283,7 @@ func (c *bedrockRuntimeClient) buildBody(messages []Message, cfg ChatConfig) ([]
 func (c *bedrockRuntimeClient) Chat(ctx context.Context, messages []Message, opts ...ChatOption) (*Response, error) {
 	cfg := applyOpts(c.model, anthDefaultMaxTokens, opts)
 	c.effort.resolve(&cfg)
-	body, err := c.buildBody(messages, cfg)
+	body, err := c.buildBody(ctx, messages, cfg)
 	if err != nil {
 		return nil, err
 	}
@@ -361,7 +362,7 @@ func (c *bedrockRuntimeClient) streamPath() string {
 func (c *bedrockRuntimeClient) ChatStream(ctx context.Context, messages []Message, handler StreamHandler, opts ...ChatOption) (*Response, error) {
 	cfg := applyOpts(c.model, anthDefaultStreamMaxTokens, opts)
 	c.effort.resolve(&cfg)
-	body, err := c.buildBody(messages, cfg)
+	body, err := c.buildBody(ctx, messages, cfg)
 	if err != nil {
 		return nil, err
 	}

@@ -80,7 +80,7 @@ func (a *AdminApp) costSections() []ui.Section {
 					{Field: "cache_write_multiplier", Label: "Cache-write weight (× input rate)",
 						Type: "number", Decimals: 4, Min: 0,
 						Help:   "What it costs to WRITE a token into the cache.",
-						Detail: "Anthropic charges 1.25 for the 5-minute TTL and 2.0 for the 1-hour one. Set 2.0 if this deployment uses 1-hour caching, or every write is under-reported by 37.5%.\n\nWrites are the premium side: a fresh long prompt is nearly all writes, so this drives the cost of first messages rather than follow-ups."},
+						Detail: "Anthropic charges 1.25 for a write kept 5 minutes and 2.0 for one kept an hour. Leave this at 1.25 (or 2.0) and each write is priced at its own lifetime, as Claude reports it; the lifetimes are set under Tuning, Prompt cache lifetime. Any other number prices every write at that number, for a provider whose prices differ.\n\nWrites are the premium side: a fresh long prompt is nearly all writes, so this drives the cost of first messages rather than follow-ups."},
 				},
 			},
 		},

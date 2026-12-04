@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -10,7 +11,7 @@ import (
 // and getting either wrong is a 400 that does not say which.
 func TestBedrockInvokeBody(t *testing.T) {
 	c := &bedrockRuntimeClient{model: "us.anthropic.claude-opus-4-8"}
-	body, err := c.buildBody(
+	body, err := c.buildBody(context.Background(),
 		[]Message{{Role: "user", Content: "hi"}},
 		applyOpts(c.model, 1024, nil))
 	if err != nil {
@@ -99,7 +100,7 @@ func TestHoistSystemMessages(t *testing.T) {
 // system content lands in the top-level system field.
 func TestBedrockInvokeBodyHoistsSystemTurns(t *testing.T) {
 	c := &bedrockRuntimeClient{model: "us.anthropic.claude-opus-4-8"}
-	body, err := c.buildBody([]Message{
+	body, err := c.buildBody(context.Background(), []Message{
 		{Role: "system", Content: "You are terse."},
 		{Role: "user", Content: "hi"},
 	}, applyOpts(c.model, 1024, nil))

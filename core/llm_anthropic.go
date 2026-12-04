@@ -154,6 +154,36 @@ func newAnthropicLLM(apiKey string, model string, api *apiclient.APIClient) LLM 
 
 // Anthropic request/response types
 
+// How long a Claude model keeps a cached prompt.
+//
+// A request marks up to three points to cache to (llm_anthropic.go): the end
+// of the tools, the end of the system prompt, and the newest message, each
+// covering everything before it. Each point may keep its cache for 5 minutes
+// or an hour. A read costs a tenth of an input token at either lifetime; a
+// write costs 1.25x input for 5 minutes and 2x for an hour.
+//
+// The start of a prompt, the tools and system prompt, is the same on every
+// call of an agent, so an hour of it is read many times over. The
+// conversation's point pays for an hour only when the next call comes more
+// than 5 minutes later, which is a person reading a reply, not a loop of tool
+// calls seconds apart. A request may mix the two as long as the hour-long
+// points come first, and here they always do: tools, then system, then the
+// conversation.
+
+// tunePromptCache is the setting: promptCacheOff, Auto or Always.
+const tunePromptCache = "tune_prompt_cache"
+
+const (
+	promptCacheOff    = 0 // 5 minutes everywhere
+	promptCacheAuto   = 1 // the start an hour; the conversation an hour when a person is waiting
+	promptCacheAlways = 2 // an hour everywhere
+)
+
+// extendedCacheTTL is the beta the hour-long cache was introduced under,
+// declared whenever a request uses it. Sent as a header on the direct API
+// and inside the body on Bedrock, which passes the Anthropic request through.
+const extendedCacheTTL = "extended-cache-ttl-2025-04-11"
+
 // cacheControl marks a prompt-cache breakpoint. Anthropic prompt caching is
 // opt-in per content block; without it every request is billed as a full
 // uncached prefill regardless of how stable the prefix is.
@@ -162,45 +192,70 @@ type cacheControl struct {
 	TTL  string `json:"ttl,omitempty"` // "1h" for the extended cache; absent = the 5-minute default
 }
 
-// extendedCacheTTL is the beta this deployment declares when the long
-// cache is on. Sent as a header on the direct API and inside the body on
-// Bedrock, which passes the Anthropic request through.
-const extendedCacheTTL = "extended-cache-ttl-2025-04-11"
+var (
+	shortCache = &cacheControl{Type: "ephemeral"}
+	longCache  = &cacheControl{Type: "ephemeral", TTL: "1h"}
+)
 
-// ephemeralCache stamps a cache breakpoint, at whichever lifetime the
-// deployment asked for.
-//
-// The two lifetimes are not a preference, they are an economic choice
-// with a clear break-even. A 5-minute cache is written at 1.25x input
-// and expires between a person reading a reply and typing the next one —
-// so an interactive session re-writes its whole prefix nearly every
-// turn. A 1-hour cache is written at 2x and survives the gap, so the
-// prefix is written once and read at 0.1x thereafter. Over ten turns of
-// a 200k prefix that is 2.5M billable-equivalent tokens against 0.58M.
-//
-// The 5-minute default stands because it is what a batch workload with
-// no human pauses actually wants, and because changing what a deployment
-// is billed is not a thing to do silently on upgrade.
-func ephemeralCache() *cacheControl {
-	if TuneBool("tune_prompt_cache_1h") {
-		return &cacheControl{Type: "ephemeral", TTL: "1h"}
-	}
-	return &cacheControl{Type: "ephemeral"}
+// cachePlan is a request's lifetimes: head for the tools and system prompt,
+// tail for the conversation.
+type cachePlan struct {
+	head, tail *cacheControl
 }
 
-// PromptCache1hOn reports whether the extended cache is enabled, for the
-// providers that must declare the beta and for the cost model, which
-// prices a write differently under it.
-func PromptCache1hOn() bool { return TuneBool("tune_prompt_cache_1h") }
+// long reports whether any point is kept an hour.
+func (p cachePlan) long() bool { return p.head == longCache || p.tail == longCache }
 
-// promptCacheBetas is the body-carried beta list for providers with no
-// header to put it in. Nil when nothing needs declaring, so the field
-// stays absent rather than empty.
-func promptCacheBetas() []string {
-	if PromptCache1hOn() {
+// betas is the body-carried beta list for providers with no header to put
+// it in. Nil when nothing needs declaring, so the field stays absent.
+func (p cachePlan) betas() []string {
+	if p.long() {
 		return []string{extendedCacheTTL}
 	}
 	return nil
+}
+
+// promptCacheSetting is the deployment's setting.
+func promptCacheSetting() int { return TuneInt(tunePromptCache) }
+
+// promptCachePlanFor is the lifetimes for a request made under ctx.
+func promptCachePlanFor(ctx context.Context) cachePlan {
+	switch promptCacheSetting() {
+	case promptCacheOff:
+		return cachePlan{shortCache, shortCache}
+	case promptCacheAlways:
+		return cachePlan{longCache, longCache}
+	}
+	if personPaced(ctx) {
+		return cachePlan{longCache, longCache}
+	}
+	return cachePlan{longCache, shortCache}
+}
+
+// personPacedKey marks work a web request started: someone reads its reply
+// before the next turn, so the next call sharing its prompt may come minutes
+// later.
+type personPacedKey struct{}
+
+// withPersonPaced marks ctx as started by a web request (webapp_middleware).
+func withPersonPaced(ctx context.Context) context.Context {
+	return context.WithValue(ctx, personPacedKey{}, true)
+}
+
+// NotPersonPaced is ctx without the mark, for work that goes on with nobody
+// waiting on it although a request started it: a run left to continue on its
+// own, a dispatch from a schedule.
+func NotPersonPaced(ctx context.Context) context.Context {
+	return context.WithValue(ctx, personPacedKey{}, false)
+}
+
+// personPaced reports whether a person is waiting on the work under ctx.
+func personPaced(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	on, _ := ctx.Value(personPacedKey{}).(bool)
+	return on
 }
 
 // anthRequest carries no sampling params: temperature/top_p/top_k are rejected
@@ -675,10 +730,11 @@ type anthResponse struct {
 	Content []anthContentBlock `json:"content"`
 	Model   string             `json:"model"`
 	Usage   struct {
-		InputTokens              int `json:"input_tokens"`
-		OutputTokens             int `json:"output_tokens"`
-		CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-		CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+		InputTokens              int               `json:"input_tokens"`
+		OutputTokens             int               `json:"output_tokens"`
+		CacheCreationInputTokens int               `json:"cache_creation_input_tokens"`
+		CacheReadInputTokens     int               `json:"cache_read_input_tokens"`
+		CacheCreation            anthCacheCreation `json:"cache_creation"`
 	} `json:"usage"`
 	StopReason  string           `json:"stop_reason"`
 	StopDetails *anthStopDetails `json:"stop_details,omitempty"`
@@ -717,6 +773,12 @@ func anthStopCategory(d *anthStopDetails) string {
 	return strings.TrimSpace(d.Category)
 }
 
+// anthCacheCreation splits a response's cache writes by lifetime.
+type anthCacheCreation struct {
+	Ephemeral5m int `json:"ephemeral_5m_input_tokens"`
+	Ephemeral1h int `json:"ephemeral_1h_input_tokens"`
+}
+
 type anthStreamEvent struct {
 	Type         string            `json:"type"`
 	Index        int               `json:"index,omitempty"`
@@ -724,9 +786,10 @@ type anthStreamEvent struct {
 	Delta        *anthContentBlock `json:"delta,omitempty"`
 	Message      *anthResponse     `json:"message,omitempty"`
 	Usage        *struct {
-		OutputTokens             int `json:"output_tokens"`
-		CacheCreationInputTokens int `json:"cache_creation_input_tokens"`
-		CacheReadInputTokens     int `json:"cache_read_input_tokens"`
+		OutputTokens             int               `json:"output_tokens"`
+		CacheCreationInputTokens int               `json:"cache_creation_input_tokens"`
+		CacheReadInputTokens     int               `json:"cache_read_input_tokens"`
+		CacheCreation            anthCacheCreation `json:"cache_creation"`
 	} `json:"usage,omitempty"`
 }
 
@@ -784,10 +847,10 @@ func (c *anthropicClient) doRequest(ctx context.Context, body []byte, stream boo
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	// The extended cache TTL is behind a beta on the direct API. Declared
-	// only when it is actually in use, so a deployment on the default
-	// lifetime never sends a header naming a feature it is not asking for.
-	if PromptCache1hOn() {
+	// The extended cache TTL was a beta on the direct API. Declared only
+	// when the request asks for it, so a deployment on the default lifetime
+	// never sends a header naming a feature it is not using.
+	if promptCachePlanFor(ctx).long() {
 		req.Header.Set("anthropic-beta", extendedCacheTTL)
 	}
 	if stream {
@@ -939,7 +1002,7 @@ func leadingSystemTurns(msgs []anthMessage) (string, []anthMessage) {
 // buildAnthTools converts generic Tool definitions to Anthropic format and
 // caches the tools block. Tools render first in the prefix, so a breakpoint on
 // the last tool caches the entire (large, stable) tool schema block for reuse.
-func buildAnthTools(tools []Tool) []anthTool {
+func buildAnthTools(tools []Tool, cc *cacheControl) []anthTool {
 	if len(tools) == 0 {
 		return nil
 	}
@@ -951,17 +1014,17 @@ func buildAnthTools(tools []Tool) []anthTool {
 			InputSchema: buildToolParamsSchema(t),
 		})
 	}
-	out[len(out)-1].CacheControl = ephemeralCache()
+	out[len(out)-1].CacheControl = cc
 	return out
 }
 
 // buildSystemBlocks renders the system prompt as a single cached text block.
 // System renders after tools, so this breakpoint caches tools+system together.
-func buildSystemBlocks(system string) []anthSystemBlock {
+func buildSystemBlocks(system string, cc *cacheControl) []anthSystemBlock {
 	if system == "" {
 		return nil
 	}
-	return []anthSystemBlock{{Type: "text", Text: system, CacheControl: ephemeralCache()}}
+	return []anthSystemBlock{{Type: "text", Text: system, CacheControl: cc}}
 }
 
 // addCacheBreakpoint stamps an ephemeral breakpoint on the last content block
@@ -969,14 +1032,14 @@ func buildSystemBlocks(system string) []anthSystemBlock {
 // and read on subsequent turns. Best-effort: on any decode issue it leaves the
 // message untouched. A plain-string message is promoted to a single text block
 // so the marker has somewhere to live.
-func addCacheBreakpoint(msgs []anthMessage) {
+func addCacheBreakpoint(msgs []anthMessage, cc *cacheControl) {
 	if len(msgs) == 0 {
 		return
 	}
 	last := &msgs[len(msgs)-1]
 	var blocks []anthContentBlock
 	if err := json.Unmarshal(last.Content, &blocks); err == nil && len(blocks) > 0 {
-		blocks[len(blocks)-1].CacheControl = ephemeralCache()
+		blocks[len(blocks)-1].CacheControl = cc
 		if raw, err := json.Marshal(blocks); err == nil {
 			last.Content = raw
 		}
@@ -984,7 +1047,7 @@ func addCacheBreakpoint(msgs []anthMessage) {
 	}
 	var text string
 	if err := json.Unmarshal(last.Content, &text); err == nil {
-		wrapped := []anthContentBlock{{Type: "text", Text: text, CacheControl: ephemeralCache()}}
+		wrapped := []anthContentBlock{{Type: "text", Text: text, CacheControl: cc}}
 		if raw, err := json.Marshal(wrapped); err == nil {
 			last.Content = raw
 		}
@@ -1035,17 +1098,18 @@ func parseAnthResponse(result anthResponse) *Response {
 		}
 	}
 	return &Response{
-		Content:          text.String(),
-		ToolCalls:        toolCalls,
-		Model:            result.Model,
-		InputTokens:      result.Usage.InputTokens,
-		CacheReadTokens:  result.Usage.CacheReadInputTokens,
-		CacheWriteTokens: result.Usage.CacheCreationInputTokens,
-		OutputTokens:     result.Usage.OutputTokens,
-		ReasoningTokens:  estimateReasoningTokens(result.Usage.OutputTokens, thinking.String(), text.String(), toolCalls),
-		StopReason:       result.StopReason,
-		StopDetail:       anthStopDetail(result.StopDetails),
-		StopCategory:     anthStopCategory(result.StopDetails),
+		Content:            text.String(),
+		ToolCalls:          toolCalls,
+		Model:              result.Model,
+		InputTokens:        result.Usage.InputTokens,
+		CacheReadTokens:    result.Usage.CacheReadInputTokens,
+		CacheWriteTokens:   result.Usage.CacheCreationInputTokens,
+		CacheWrite1hTokens: result.Usage.CacheCreation.Ephemeral1h,
+		OutputTokens:       result.Usage.OutputTokens,
+		ReasoningTokens:    estimateReasoningTokens(result.Usage.OutputTokens, thinking.String(), text.String(), toolCalls),
+		StopReason:         result.StopReason,
+		StopDetail:         anthStopDetail(result.StopDetails),
+		StopCategory:       anthStopCategory(result.StopDetails),
 	}
 }
 
@@ -1093,7 +1157,8 @@ func (c *anthropicClient) Chat(ctx context.Context, messages []Message, opts ...
 	if lead, rest := leadingSystemTurns(msgs); lead != "" {
 		systemPrompt, msgs = strings.TrimSpace(systemPrompt+"\n\n"+lead), rest
 	}
-	addCacheBreakpoint(msgs)
+	plan := promptCachePlanFor(ctx)
+	addCacheBreakpoint(msgs, plan.tail)
 
 	thinking, outCfg, maxTokens := anthThinkingFor(cfg, cfg.MaxTokens)
 	payload := anthRequest{
@@ -1102,8 +1167,8 @@ func (c *anthropicClient) Chat(ctx context.Context, messages []Message, opts ...
 		MaxTokens:    clampMaxTokens(cfg.Model, maxTokens),
 		Thinking:     thinking,
 		OutputConfig: outCfg,
-		System:       buildSystemBlocks(systemPrompt),
-		Tools:        buildAnthTools(cfg.Tools),
+		System:       buildSystemBlocks(systemPrompt, plan.head),
+		Tools:        buildAnthTools(cfg.Tools, plan.head),
 	}
 
 	body, err := json.Marshal(payload)
@@ -1210,9 +1275,11 @@ type anthStreamState struct {
 	// prompt and history are a cache hit reports a two-token prompt.
 	cacheRead  int
 	cacheWrite int
-	stopReason string
-	stopDetail string // what the provider says beside stopReason (anthStopDetail)
-	toolCalls  []ToolCall
+	// The hour-long share of cacheWrite.
+	cacheWrite1h int
+	stopReason   string
+	stopDetail   string // what the provider says beside stopReason (anthStopDetail)
+	toolCalls    []ToolCall
 
 	// stopCategory is a refusal's kind, alone (anthStopCategory).
 	stopCategory string
@@ -1249,6 +1316,7 @@ func (a *anthStreamState) feed(data []byte) {
 			a.inputTokens = event.Message.Usage.InputTokens
 			a.cacheRead = event.Message.Usage.CacheReadInputTokens
 			a.cacheWrite = event.Message.Usage.CacheCreationInputTokens
+			a.cacheWrite1h = event.Message.Usage.CacheCreation.Ephemeral1h
 		}
 	case "content_block_start":
 		if event.ContentBlock == nil {
@@ -1359,6 +1427,9 @@ func (a *anthStreamState) feed(data []byte) {
 			if n := event.Usage.CacheCreationInputTokens; n > a.cacheWrite {
 				a.cacheWrite = n
 			}
+			if n := event.Usage.CacheCreation.Ephemeral1h; n > a.cacheWrite1h {
+				a.cacheWrite1h = n
+			}
 		}
 		// Terminal stop reason is delivered here on the stream. Without
 		// capturing it, a refusal or a max_tokens truncation is invisible
@@ -1447,17 +1518,18 @@ func (a *anthStreamState) response(tag string) *Response {
 	}
 	warnStopReason(a.stopReason, a.stopDetail)
 	return &Response{
-		Content:          a.textContent.String(),
-		ReasoningTokens:  estimateReasoningTokens(a.outputTokens, a.thinking.String(), a.textContent.String(), a.toolCalls),
-		ToolCalls:        a.toolCalls,
-		Model:            a.model,
-		InputTokens:      a.inputTokens,
-		CacheReadTokens:  a.cacheRead,
-		CacheWriteTokens: a.cacheWrite,
-		OutputTokens:     a.outputTokens,
-		StopReason:       a.stopReason,
-		StopDetail:       a.stopDetail,
-		StopCategory:     a.stopCategory,
+		Content:            a.textContent.String(),
+		ReasoningTokens:    estimateReasoningTokens(a.outputTokens, a.thinking.String(), a.textContent.String(), a.toolCalls),
+		ToolCalls:          a.toolCalls,
+		Model:              a.model,
+		InputTokens:        a.inputTokens,
+		CacheReadTokens:    a.cacheRead,
+		CacheWriteTokens:   a.cacheWrite,
+		CacheWrite1hTokens: a.cacheWrite1h,
+		OutputTokens:       a.outputTokens,
+		StopReason:         a.stopReason,
+		StopDetail:         a.stopDetail,
+		StopCategory:       a.stopCategory,
 
 		PredictedPerSecond: a.clock.rate(a.outputTokens),
 	}
@@ -1491,7 +1563,8 @@ func (c *anthropicClient) ChatStream(ctx context.Context, messages []Message, ha
 	if lead, rest := leadingSystemTurns(msgs); lead != "" {
 		systemPrompt, msgs = strings.TrimSpace(systemPrompt+"\n\n"+lead), rest
 	}
-	addCacheBreakpoint(msgs)
+	plan := promptCachePlanFor(ctx)
+	addCacheBreakpoint(msgs, plan.tail)
 
 	thinking, outCfg, maxTokens := anthThinkingFor(cfg, cfg.MaxTokens)
 	payload := anthRequest{
@@ -1500,9 +1573,9 @@ func (c *anthropicClient) ChatStream(ctx context.Context, messages []Message, ha
 		MaxTokens:    clampMaxTokens(cfg.Model, maxTokens),
 		Thinking:     thinking,
 		OutputConfig: outCfg,
-		System:       buildSystemBlocks(systemPrompt),
+		System:       buildSystemBlocks(systemPrompt, plan.head),
 		Stream:       true,
-		Tools:        buildAnthTools(cfg.Tools),
+		Tools:        buildAnthTools(cfg.Tools, plan.head),
 	}
 
 	body, err := json.Marshal(payload)

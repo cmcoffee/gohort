@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"regexp"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -248,6 +249,21 @@ func tunableFieldsFor(keys ...string) []ui.FormField {
 // bounded number labelled with its unit. Shared by the Tuning tab and an app's
 // pane on the Apps tab, so the two show the same control for the same key.
 func tunableField(s TunableSpec) ui.FormField {
+	// A choice knob renders as a select of its options, valued by index.
+	if s.Kind == KindChoice {
+		opts := make([]ui.SelectOption, len(s.Choices))
+		for i, c := range s.Choices {
+			opts[i] = ui.SelectOption{Value: strconv.Itoa(i), Label: c}
+		}
+		return ui.FormField{
+			Field:   s.Key,
+			Label:   s.Label,
+			Type:    "select",
+			Help:    s.Help,
+			Detail:  s.Detail,
+			Options: opts,
+		}
+	}
 	// Bool knobs render as a real toggle, not a 0/1 number field.
 	if s.Kind == KindBool {
 		return ui.FormField{

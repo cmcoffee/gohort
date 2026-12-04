@@ -84,11 +84,11 @@ func appAskUsage(resp *Response) UsageDiff {
 	if resp == nil {
 		return UsageDiff{}
 	}
-	in, out, cr, cw := int64(resp.InputTokens), int64(resp.OutputTokens), int64(resp.CacheReadTokens), int64(resp.CacheWriteTokens)
+	in, out, cr, cw, cl := int64(resp.InputTokens), int64(resp.OutputTokens), int64(resp.CacheReadTokens), int64(resp.CacheWriteTokens), int64(resp.CacheWrite1hTokens)
 	if resp.Tier == LEAD {
-		return UsageDiff{LeadInput: in, LeadOutput: out, LeadCacheRead: cr, LeadCacheWrite: cw}
+		return UsageDiff{LeadInput: in, LeadOutput: out, LeadCacheRead: cr, LeadCacheWrite: cw, LeadCacheWrite1h: cl}
 	}
-	return UsageDiff{WorkerInput: in, WorkerOutput: out, WorkerCacheRead: cr, WorkerCacheWrite: cw}
+	return UsageDiff{WorkerInput: in, WorkerOutput: out, WorkerCacheRead: cr, WorkerCacheWrite: cw, WorkerCacheWrite1h: cl}
 }
 
 // AppAgentRun runs one of an app's agents WITH its tools, for an app script's

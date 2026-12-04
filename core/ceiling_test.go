@@ -434,7 +434,12 @@ const (
 	// with. The summary is core's (the agent loop renders it) and the check
 	// reading a command out of it is orchestrate's, which must refuse a cut
 	// value rather than grant on what is left (HEAD stood at 2473).
-	coreExportCeiling = 2449
+	// 2450: NotPersonPaced, which a run left to go on by itself takes off its
+	// context so its conversation keeps the 5-minute prompt cache. The cache
+	// lifetimes are the Anthropic client's, here, and the runs that go on
+	// unwatched are orchestrate's (HEAD stood at the edge of the slack, 2474;
+	// PromptCache1hOn went and KindChoice came).
+	coreExportCeiling = 2450
 
 	// coreExportSlack is a small band on the export count only. A file here
 	// legitimately grows an exported helper or two during ordinary work, and a

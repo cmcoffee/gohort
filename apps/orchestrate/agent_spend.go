@@ -108,6 +108,7 @@ func addUsage(a, b UsageDiff) UsageDiff {
 		SearchCalls: a.SearchCalls + b.SearchCalls, ImageCalls: a.ImageCalls + b.ImageCalls,
 		WorkerCacheRead: a.WorkerCacheRead + b.WorkerCacheRead, WorkerCacheWrite: a.WorkerCacheWrite + b.WorkerCacheWrite,
 		LeadCacheRead: a.LeadCacheRead + b.LeadCacheRead, LeadCacheWrite: a.LeadCacheWrite + b.LeadCacheWrite,
+		WorkerCacheWrite1h: a.WorkerCacheWrite1h + b.WorkerCacheWrite1h, LeadCacheWrite1h: a.LeadCacheWrite1h + b.LeadCacheWrite1h,
 	}
 }
 

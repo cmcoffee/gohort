@@ -127,6 +127,10 @@ type Response struct {
 	// the same three numbers.
 	CacheReadTokens  int
 	CacheWriteTokens int
+	// CacheWrite1hTokens is the share of CacheWriteTokens written to the
+	// hour-long cache, which bills at 2x input where a 5-minute write bills
+	// at 1.25x. Part of the writes, not added to them.
+	CacheWrite1hTokens int
 	// StopReason is the provider's terminal signal for the turn (Anthropic:
 	// end_turn / tool_use / max_tokens / refusal / pause_turn). Populated by
 	// the Anthropic client; other backends may leave it empty. Lets callers

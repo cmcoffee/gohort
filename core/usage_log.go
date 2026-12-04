@@ -93,6 +93,8 @@ func recordDailyUsage(diff UsageDiff) {
 	rec.WorkerCacheWrite += diff.WorkerCacheWrite
 	rec.LeadCacheRead += diff.LeadCacheRead
 	rec.LeadCacheWrite += diff.LeadCacheWrite
+	rec.WorkerCacheWrite1h += diff.WorkerCacheWrite1h
+	rec.LeadCacheWrite1h += diff.LeadCacheWrite1h
 	rec.RunCount++
 	// Recompute cost and the whole-prompt totals using the current rates so
 	// the stored row reflects whatever rates were configured at call time. The
@@ -117,6 +119,9 @@ func dailyCostUsage(rec DailyCost) UsageDiff {
 		WorkerCacheWrite: rec.WorkerCacheWrite,
 		LeadCacheRead:    rec.LeadCacheRead,
 		LeadCacheWrite:   rec.LeadCacheWrite,
+
+		WorkerCacheWrite1h: rec.WorkerCacheWrite1h,
+		LeadCacheWrite1h:   rec.LeadCacheWrite1h,
 	}
 }
 

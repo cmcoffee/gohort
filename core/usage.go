@@ -47,6 +47,10 @@ type UsageTracker struct {
 	workerCacheWrite int64
 	leadCacheRead    int64
 	leadCacheWrite   int64
+	// The hour-long share of the writes above (llm_anthropic.go), which
+	// bills at a higher rate than a 5-minute write.
+	workerCacheWrite1h int64
+	leadCacheWrite1h   int64
 }
 
 // UsageSnapshot is an immutable copy of the tracker's counters at
@@ -66,6 +70,10 @@ type UsageSnapshot struct {
 	WorkerCacheWrite int64 `json:"worker_cache_write,omitempty"`
 	LeadCacheRead    int64 `json:"lead_cache_read,omitempty"`
 	LeadCacheWrite   int64 `json:"lead_cache_write,omitempty"`
+	// The hour-long share of each tier's writes: part of the write count
+	// above, not added to it, so a prompt's size is unchanged.
+	WorkerCacheWrite1h int64 `json:"worker_cache_write_1h,omitempty"`
+	LeadCacheWrite1h   int64 `json:"lead_cache_write_1h,omitempty"`
 }
 
 // WorkerPrompt is the whole worker prompt — what the session UI shows as
@@ -195,25 +203,10 @@ func (u *UsageTracker) AddWorker(input, output int) {
 
 // AddWorkerTokens records a worker-tier call including its cached prompt.
 func (u *UsageTracker) AddWorkerTokens(input, output, cacheRead, cacheWrite int) {
-	if input == 0 && output == 0 && cacheRead == 0 && cacheWrite == 0 {
-		return
-	}
-	u.mu.Lock()
-	u.workerInput += int64(input)
-	u.workerOutput += int64(output)
-	u.workerCacheRead += int64(cacheRead)
-	u.workerCacheWrite += int64(cacheWrite)
-	u.mu.Unlock()
-	// Persist only from the process singleton. Request-scoped trackers
-	// (WithRequestUsage) see the same Add calls as the global; without
-	// this guard every call reached the daily rollup twice and the admin
-	// chart doubled.
-	if u == processUsage {
-		recordDailyUsage(UsageDiff{
-			WorkerInput: int64(input), WorkerOutput: int64(output),
-			WorkerCacheRead: int64(cacheRead), WorkerCacheWrite: int64(cacheWrite),
-		})
-	}
+	u.addUsage(UsageDiff{
+		WorkerInput: int64(input), WorkerOutput: int64(output),
+		WorkerCacheRead: int64(cacheRead), WorkerCacheWrite: int64(cacheWrite),
+	})
 }
 
 // AddLead records token consumption from a lead-tier LLM call.
@@ -223,21 +216,46 @@ func (u *UsageTracker) AddLead(input, output int) {
 
 // AddLeadTokens records a lead-tier call including its cached prompt.
 func (u *UsageTracker) AddLeadTokens(input, output, cacheRead, cacheWrite int) {
-	if input == 0 && output == 0 && cacheRead == 0 && cacheWrite == 0 {
+	u.addUsage(UsageDiff{
+		LeadInput: int64(input), LeadOutput: int64(output),
+		LeadCacheRead: int64(cacheRead), LeadCacheWrite: int64(cacheWrite),
+	})
+}
+
+// addUsage adds a call's tokens to the counters.
+func (u *UsageTracker) addUsage(d UsageDiff) {
+	if d == (UsageDiff{}) {
 		return
 	}
 	u.mu.Lock()
-	u.leadInput += int64(input)
-	u.leadOutput += int64(output)
-	u.leadCacheRead += int64(cacheRead)
-	u.leadCacheWrite += int64(cacheWrite)
+	u.workerInput += d.WorkerInput
+	u.workerOutput += d.WorkerOutput
+	u.workerCacheRead += d.WorkerCacheRead
+	u.workerCacheWrite += d.WorkerCacheWrite
+	u.workerCacheWrite1h += d.WorkerCacheWrite1h
+	u.leadInput += d.LeadInput
+	u.leadOutput += d.LeadOutput
+	u.leadCacheRead += d.LeadCacheRead
+	u.leadCacheWrite += d.LeadCacheWrite
+	u.leadCacheWrite1h += d.LeadCacheWrite1h
 	u.mu.Unlock()
+	// Persist only from the process singleton. Request-scoped trackers
+	// (WithRequestUsage) see the same Add calls as the global; without
+	// this guard every call reached the daily rollup twice and the admin
+	// chart doubled.
 	if u == processUsage {
-		recordDailyUsage(UsageDiff{
-			LeadInput: int64(input), LeadOutput: int64(output),
-			LeadCacheRead: int64(cacheRead), LeadCacheWrite: int64(cacheWrite),
-		})
+		recordDailyUsage(d)
 	}
+}
+
+// responseUsage is one call's tokens on the tier that served it.
+func responseUsage(tier LLMTier, resp *Response) UsageDiff {
+	in, out := int64(resp.InputTokens), int64(resp.OutputTokens)
+	read, write, long := int64(resp.CacheReadTokens), int64(resp.CacheWriteTokens), int64(resp.CacheWrite1hTokens)
+	if tier == LEAD {
+		return UsageDiff{LeadInput: in, LeadOutput: out, LeadCacheRead: read, LeadCacheWrite: write, LeadCacheWrite1h: long}
+	}
+	return UsageDiff{WorkerInput: in, WorkerOutput: out, WorkerCacheRead: read, WorkerCacheWrite: write, WorkerCacheWrite1h: long}
 }
 
 // RecordUsage credits one completed LLM call to the process tracker and, when
@@ -268,16 +286,10 @@ func RecordUsage(ctx context.Context, tier LLMTier, resp *Response) {
 	noteLLMCall(ctx, tier, resp)
 	// To the person it ran for, at the deployment's rates (cost_attribution.go).
 	chargeModelUse(ctx, tier, resp)
-	if tier == LEAD {
-		ProcessUsage().AddLeadTokens(resp.InputTokens, resp.OutputTokens, resp.CacheReadTokens, resp.CacheWriteTokens)
-		if t := RequestUsage(ctx); t != nil {
-			t.AddLeadTokens(resp.InputTokens, resp.OutputTokens, resp.CacheReadTokens, resp.CacheWriteTokens)
-		}
-		return
-	}
-	ProcessUsage().AddWorkerTokens(resp.InputTokens, resp.OutputTokens, resp.CacheReadTokens, resp.CacheWriteTokens)
+	d := responseUsage(tier, resp)
+	ProcessUsage().addUsage(d)
 	if t := RequestUsage(ctx); t != nil {
-		t.AddWorkerTokens(resp.InputTokens, resp.OutputTokens, resp.CacheReadTokens, resp.CacheWriteTokens)
+		t.addUsage(d)
 	}
 }
 
@@ -350,6 +362,9 @@ func (u *UsageTracker) Snapshot() UsageSnapshot {
 		WorkerCacheWrite: u.workerCacheWrite,
 		LeadCacheRead:    u.leadCacheRead,
 		LeadCacheWrite:   u.leadCacheWrite,
+
+		WorkerCacheWrite1h: u.workerCacheWrite1h,
+		LeadCacheWrite1h:   u.leadCacheWrite1h,
 	}
 }
 
@@ -369,6 +384,9 @@ func (u *UsageTracker) Diff(start UsageSnapshot) UsageDiff {
 		WorkerCacheWrite: now.WorkerCacheWrite - start.WorkerCacheWrite,
 		LeadCacheRead:    now.LeadCacheRead - start.LeadCacheRead,
 		LeadCacheWrite:   now.LeadCacheWrite - start.LeadCacheWrite,
+
+		WorkerCacheWrite1h: now.WorkerCacheWrite1h - start.WorkerCacheWrite1h,
+		LeadCacheWrite1h:   now.LeadCacheWrite1h - start.LeadCacheWrite1h,
 	}
 }
 

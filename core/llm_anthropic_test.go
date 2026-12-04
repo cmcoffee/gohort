@@ -6,6 +6,7 @@ import (
 	"errors"
 	"github.com/cmcoffee/snugforge/kvlite"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -419,81 +420,148 @@ func mustJSONString(s string) string {
 	return string(b)
 }
 
-// The two cache lifetimes are an economic choice, not a preference, so
-// the tests are about the things that would silently cost money: the
-// default not moving, the beta being declared only when used, and the
-// cost model following the setting.
+// The cache lifetimes are an economic choice, so the tests are about the
+// things that would silently cost money: which point gets which lifetime,
+// the beta being declared only when used, the old switch carrying over, and
+// the cost model pricing each write at its lifetime.
 
-// withLongCache points the tunable store at a scratch DB and sets the
-// knob, restoring both afterwards.
-func withLongCache(t *testing.T, on bool) {
+// withCacheSetting points the tunable store at a scratch DB holding the
+// given stored values, restoring it afterwards.
+func withCacheSetting(t *testing.T, stored map[string]float64) {
 	t.Helper()
 	db := &DBase{Store: kvlite.MemStore()}
-	if on {
-		db.Set(WebTable, "tune_prompt_cache_1h", float64(1))
+	for k, v := range stored {
+		db.Set(WebTable, k, v)
 	}
 	SetTunablesDB(db)
 	t.Cleanup(func() { SetTunablesDB(nil) })
 }
 
-func TestDefaultCacheLifetimeIsUnchanged(t *testing.T) {
-	withLongCache(t, false)
-	cc := ephemeralCache()
-	if cc.TTL != "" {
-		t.Errorf("the default must stay the 5-minute cache — changing what a deployment is billed on upgrade is not a silent act. Got ttl=%q", cc.TTL)
+func ttlOf(cc *cacheControl) string {
+	if cc == nil {
+		return "none"
 	}
-	// And nothing declares a beta it is not using.
-	if betas := promptCacheBetas(); len(betas) != 0 {
-		t.Errorf("beta declared while the feature is off: %v", betas)
+	if cc.TTL == "" {
+		return "5m"
 	}
-	// The write multiplier is the 5-minute figure.
+	return cc.TTL
+}
+
+func TestPromptCacheLifetimesFollowTheSetting(t *testing.T) {
+	waiting := withPersonPaced(context.Background())
+	for _, c := range []struct {
+		name       string
+		stored     map[string]float64
+		ctx        context.Context
+		head, tail string
+	}{
+		{"auto, nobody waiting", nil, context.Background(), "1h", "5m"},
+		{"auto, a person waiting", nil, waiting, "1h", "1h"},
+		{"auto, a run left on its own", nil, NotPersonPaced(waiting), "1h", "5m"},
+		{"off", map[string]float64{tunePromptCache: promptCacheOff}, waiting, "5m", "5m"},
+		{"always, a schedule included", map[string]float64{tunePromptCache: promptCacheAlways}, context.Background(), "1h", "1h"},
+		{"the old switch on reads as always", map[string]float64{"tune_prompt_cache_1h": 1}, context.Background(), "1h", "1h"},
+		{"the old switch off reads as auto", map[string]float64{"tune_prompt_cache_1h": 0}, context.Background(), "1h", "5m"},
+		{"a saved setting beats the old switch", map[string]float64{"tune_prompt_cache_1h": 1, tunePromptCache: promptCacheOff}, context.Background(), "5m", "5m"},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			withCacheSetting(t, c.stored)
+			p := promptCachePlanFor(c.ctx)
+			if ttlOf(p.head) != c.head || ttlOf(p.tail) != c.tail {
+				t.Errorf("head %s tail %s, want %s %s", ttlOf(p.head), ttlOf(p.tail), c.head, c.tail)
+			}
+			if long := c.head == "1h" || c.tail == "1h"; (len(p.betas()) == 1) != long {
+				t.Errorf("betas %v with an hour-long point %v", p.betas(), long)
+			}
+		})
+	}
+}
+
+// On the wire: the tools and system prompt carry the hour, the conversation
+// its own lifetime, and the hour-long points come first, as the API requires
+// of a request that mixes the two.
+func TestAMixedRequestPutsTheHourFirst(t *testing.T) {
+	withCacheSetting(t, nil)
+	c := &bedrockRuntimeClient{model: "us.anthropic.claude-opus-4-8"}
+	body, err := c.buildBody(context.Background(), []Message{{Role: "user", Content: "hi"}},
+		applyOpts(c.model, 1024, []ChatOption{WithSystemPrompt("SYSTEM"), WithTools([]Tool{{Name: "a"}})}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	// The API reads tools, then system, then messages, whatever order the
+	// JSON names them in.
+	var got struct {
+		Tools []struct {
+			CacheControl *cacheControl `json:"cache_control"`
+		} `json:"tools"`
+		System []struct {
+			CacheControl *cacheControl `json:"cache_control"`
+		} `json:"system"`
+		Messages []struct {
+			Content []struct {
+				CacheControl *cacheControl `json:"cache_control"`
+			} `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil || len(got.Tools) != 1 || len(got.System) != 1 || len(got.Messages) != 1 {
+		t.Fatalf("%v: %s", err, body)
+	}
+	last := got.Messages[0].Content
+	order := []string{ttlOf(got.Tools[0].CacheControl), ttlOf(got.System[0].CacheControl), ttlOf(last[len(last)-1].CacheControl)}
+	if strings.Join(order, ",") != "1h,1h,5m" {
+		t.Errorf("tools, system, conversation = %v, want 1h,1h,5m: %s", order, body)
+	}
+	if !strings.Contains(string(body), extendedCacheTTL) {
+		t.Error("the hour-long cache was used without declaring it")
+	}
+}
+
+// Each write is priced at its lifetime, and a 1.25 or 2.0 the cost page
+// saved back is not a price of the operator's own.
+func TestCacheWritesArePricedAtTheirLifetime(t *testing.T) {
+	withCacheSetting(t, nil)
+	d := UsageDiff{LeadCacheWrite: 1000, LeadCacheWrite1h: 400}
+	for _, c := range []struct {
+		name  string
+		rates CostRates
+		want  float64
+	}{
+		{"unset", CostRates{LeadInputPer1K: 1}, 0.6*1.25 + 0.4*2},
+		{"the page saved 1.25", CostRates{LeadInputPer1K: 1, CacheWriteMultiplier: 1.25}, 0.6*1.25 + 0.4*2},
+		{"the page saved 2.0", CostRates{LeadInputPer1K: 1, CacheWriteMultiplier: 2}, 0.6*1.25 + 0.4*2},
+		{"a price of the operator's own", CostRates{LeadInputPer1K: 1, CacheWriteMultiplier: 1.4}, 1.4},
+	} {
+		if got := c.rates.Estimate(d); math.Abs(got-c.want) > 1e-9 {
+			t.Errorf("%s: %v, want %v", c.name, got, c.want)
+		}
+	}
 	if got := (CostRates{}).EffectiveCacheWriteMultiplier(); got != 1.25 {
-		t.Errorf("write multiplier = %v, want 1.25 for the 5-minute cache", got)
+		t.Errorf("the page shows %v, want 1.25", got)
+	}
+	// Always: every write is an hour long, the history recorded before
+	// writes were counted by lifetime included.
+	withCacheSetting(t, map[string]float64{tunePromptCache: promptCacheAlways})
+	if got := (CostRates{LeadInputPer1K: 1}).Estimate(UsageDiff{LeadCacheWrite: 1000}); math.Abs(got-2) > 1e-9 {
+		t.Errorf("always: %v, want 2", got)
 	}
 }
 
-func TestLongCacheStampsTTLAndDeclaresTheBeta(t *testing.T) {
-	withLongCache(t, true)
-	cc := ephemeralCache()
-	if cc.TTL != "1h" {
-		t.Fatalf("ttl = %q, want 1h", cc.TTL)
+// The response says how much of a write went to the hour-long cache, and it
+// reaches the counters the cost is computed from.
+func TestTheHourLongShareOfAWriteIsCounted(t *testing.T) {
+	var res anthResponse
+	json.Unmarshal([]byte(`{"model":"m","content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":5,"output_tokens":2,"cache_creation_input_tokens":900,"cache_read_input_tokens":0,"cache_creation":{"ephemeral_5m_input_tokens":300,"ephemeral_1h_input_tokens":600}}}`), &res)
+	resp := parseAnthResponse(res)
+	if resp.CacheWriteTokens != 900 || resp.CacheWrite1hTokens != 600 {
+		t.Fatalf("writes %d, hour-long %d", resp.CacheWriteTokens, resp.CacheWrite1hTokens)
 	}
-	if cc.Type != "ephemeral" {
-		t.Errorf("type should stay ephemeral: %q", cc.Type)
+	if d := responseUsage(LEAD, resp); d.LeadCacheWrite != 900 || d.LeadCacheWrite1h != 600 {
+		t.Errorf("usage = %+v", d)
 	}
-	// Serialized shape matters — the API reads this, not the struct.
-	raw, _ := json.Marshal(cc)
-	if !strings.Contains(string(raw), `"ttl":"1h"`) {
-		t.Errorf("ttl missing from the wire form: %s", raw)
-	}
-	if betas := promptCacheBetas(); len(betas) != 1 || betas[0] != extendedCacheTTL {
-		t.Errorf("beta not declared for the body-carried path: %v", betas)
-	}
-	// The cost model must follow, or a deployment that just started
-	// writing 2x caches keeps reporting them at 1.25x.
-	if got := (CostRates{}).EffectiveCacheWriteMultiplier(); got != 2.0 {
-		t.Errorf("write multiplier = %v, want 2.0 under the 1-hour cache", got)
-	}
-	// An explicit operator setting still wins over the automatic one.
-	if got := (CostRates{CacheWriteMultiplier: 1.4}).EffectiveCacheWriteMultiplier(); got != 1.4 {
-		t.Errorf("an explicit multiplier must not be overridden: %v", got)
-	}
-}
-
-// Every breakpoint gets the same lifetime — a mixed set writes part of
-// the prefix short-lived and re-primes it while the rest is still warm.
-func TestAllBreakpointsShareTheLifetime(t *testing.T) {
-	withLongCache(t, true)
-	tools := buildAnthTools([]Tool{{Name: "a"}, {Name: "b"}})
-	if len(tools) == 0 || tools[len(tools)-1].CacheControl == nil {
-		t.Fatal("no breakpoint on the tools block")
-	}
-	if tools[len(tools)-1].CacheControl.TTL != "1h" {
-		t.Error("the tools breakpoint kept the short lifetime")
-	}
-	sys := buildSystemBlocks("SYSTEM")
-	if len(sys) == 0 || sys[0].CacheControl == nil || sys[0].CacheControl.TTL != "1h" {
-		t.Error("the system breakpoint kept the short lifetime")
+	var st anthStreamState
+	st.feed([]byte(`{"type":"message_start","message":{"model":"m","usage":{"input_tokens":5,"cache_creation_input_tokens":900,"cache_creation":{"ephemeral_1h_input_tokens":600}}}}`))
+	if st.cacheWrite1h != 600 {
+		t.Errorf("stream: hour-long %d", st.cacheWrite1h)
 	}
 }
 

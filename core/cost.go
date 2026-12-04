@@ -51,8 +51,8 @@ const (
 	// admin field.
 	defaultCacheReadMultiplier  = 0.10
 	defaultCacheWriteMultiplier = 1.25
-	// What a write costs under the 1-hour cache. Applied automatically
-	// when that is on, so the two settings cannot disagree by neglect.
+	// What an hour-long write costs. Applied to the writes made at that
+	// lifetime, so the cache setting and the cost model cannot disagree.
 	extendedCacheWriteMultiplier = 2.0
 )
 
@@ -71,19 +71,46 @@ func (r CostRates) cacheReadMultiplier() float64 {
 	return defaultCacheReadMultiplier
 }
 
-// cacheWriteMultiplier follows the cache LIFETIME when the operator has
-// not set one by hand: 1.25x base input for the 5-minute cache, 2x for
-// the 1-hour one. Turning on the long cache without this would
-// under-report every write by 37.5%, silently, at the exact moment the
-// deployment started writing bigger caches on purpose.
+// cacheWriteMultipliers are what a write costs at each lifetime: 1.25x base
+// input for the 5-minute cache and 2x for the 1-hour one, which a request
+// may now mix (llm_anthropic.go). A multiplier the operator typed by hand
+// prices every write, both lifetimes, unless it is one of Anthropic's two
+// published figures: the cost page saves the whole form, so a 1.25 or a 2.0
+// stored there is the page echoing a default back, not a price, and pinning
+// it would misprice the other lifetime.
+//
+// Under Always every write is an hour-long one, and that includes the
+// history recorded before writes were counted by lifetime, which is why
+// Always prices all of them at 2x rather than by the recorded share.
+func (r CostRates) cacheWriteMultipliers() (short, long float64) {
+	if m := r.CacheWriteMultiplier; m > 0 && m != defaultCacheWriteMultiplier && m != extendedCacheWriteMultiplier {
+		return m, m // a price of the operator's own
+	}
+	if promptCacheSetting() == promptCacheAlways {
+		return extendedCacheWriteMultiplier, extendedCacheWriteMultiplier
+	}
+	return defaultCacheWriteMultiplier, extendedCacheWriteMultiplier
+}
+
+// cacheWriteMultiplier is what the cost page shows: the number typed there,
+// else the price of the default write, a 5-minute one unless every write is
+// an hour long.
 func (r CostRates) cacheWriteMultiplier() float64 {
 	if r.CacheWriteMultiplier > 0 {
-		return r.CacheWriteMultiplier // an explicit setting always wins
+		return r.CacheWriteMultiplier
 	}
-	if PromptCache1hOn() {
-		return extendedCacheWriteMultiplier
+	short, _ := r.cacheWriteMultipliers()
+	return short
+}
+
+// writeCost is a tier's cache writes at their lifetimes' prices: long of
+// all are hour-long writes.
+func (r CostRates) writeCost(all, long int64, inputPer1K float64) float64 {
+	if long > all {
+		long = all
 	}
-	return defaultCacheWriteMultiplier
+	short, longM := r.cacheWriteMultipliers()
+	return float64(all-long)/1000.0*inputPer1K*short + float64(long)/1000.0*inputPer1K*longM
 }
 
 // Estimate computes the estimated dollar cost of a UsageDiff under
@@ -98,9 +125,9 @@ func (r CostRates) Estimate(d UsageDiff) float64 {
 	cost += float64(d.LeadOutput) / 1000.0 * r.LeadOutputPer1K
 	// The cached share of each prompt, at its own weight.
 	cost += float64(d.WorkerCacheRead) / 1000.0 * r.WorkerInputPer1K * r.cacheReadMultiplier()
-	cost += float64(d.WorkerCacheWrite) / 1000.0 * r.WorkerInputPer1K * r.cacheWriteMultiplier()
+	cost += r.writeCost(d.WorkerCacheWrite, d.WorkerCacheWrite1h, r.WorkerInputPer1K)
 	cost += float64(d.LeadCacheRead) / 1000.0 * r.LeadInputPer1K * r.cacheReadMultiplier()
-	cost += float64(d.LeadCacheWrite) / 1000.0 * r.LeadInputPer1K * r.cacheWriteMultiplier()
+	cost += r.writeCost(d.LeadCacheWrite, d.LeadCacheWrite1h, r.LeadInputPer1K)
 	return cost
 }
 
@@ -306,8 +333,10 @@ func BuildDiff(globalStart UsageSnapshot, sessions ...*Session) UsageDiff {
 		// UsageScope.Diff already carried all eight; this was the odd one out.
 		d.WorkerCacheRead += x.WorkerCacheRead
 		d.WorkerCacheWrite += x.WorkerCacheWrite
+		d.WorkerCacheWrite1h += x.WorkerCacheWrite1h
 		d.LeadCacheRead += x.LeadCacheRead
 		d.LeadCacheWrite += x.LeadCacheWrite
+		d.LeadCacheWrite1h += x.LeadCacheWrite1h
 	}
 	g := ProcessUsage().Diff(globalStart)
 	d.SearchCalls = g.SearchCalls
@@ -343,6 +372,9 @@ type DailyCost struct {
 	WorkerCacheWrite int64 `json:"worker_cache_write,omitempty"`
 	LeadCacheRead    int64 `json:"lead_cache_read,omitempty"`
 	LeadCacheWrite   int64 `json:"lead_cache_write,omitempty"`
+	// The hour-long share of each tier's writes, priced at that lifetime.
+	WorkerCacheWrite1h int64 `json:"worker_cache_write_1h,omitempty"`
+	LeadCacheWrite1h   int64 `json:"lead_cache_write_1h,omitempty"`
 	// The WHOLE prompt per tier — fresh input plus cache reads plus cache
 	// writes. Derived, not accumulated: Price() fills them from the counters
 	// above.
@@ -460,8 +492,10 @@ func AggregateDailyCost(records []DatedUsage, days int) []DailyCost {
 		d.ImageCalls += r.Usage.ImageCalls
 		d.WorkerCacheRead += r.Usage.WorkerCacheRead
 		d.WorkerCacheWrite += r.Usage.WorkerCacheWrite
+		d.WorkerCacheWrite1h += r.Usage.WorkerCacheWrite1h
 		d.LeadCacheRead += r.Usage.LeadCacheRead
 		d.LeadCacheWrite += r.Usage.LeadCacheWrite
+		d.LeadCacheWrite1h += r.Usage.LeadCacheWrite1h
 		d.RunCount++
 	}
 	if days > 0 {
@@ -561,8 +595,10 @@ func ReportSessions(label string, sessions ...*Session) func() {
 			d.LeadOutput += x.LeadOutput
 			d.WorkerCacheRead += x.WorkerCacheRead
 			d.WorkerCacheWrite += x.WorkerCacheWrite
+			d.WorkerCacheWrite1h += x.WorkerCacheWrite1h
 			d.LeadCacheRead += x.LeadCacheRead
 			d.LeadCacheWrite += x.LeadCacheWrite
+			d.LeadCacheWrite1h += x.LeadCacheWrite1h
 		}
 		if d == (UsageDiff{}) {
 			return
@@ -629,8 +665,10 @@ func (us *UsageScope) Diff() UsageDiff {
 		d.LeadOutput += cur.LeadOutput - start.LeadOutput
 		d.WorkerCacheRead += cur.WorkerCacheRead - start.WorkerCacheRead
 		d.WorkerCacheWrite += cur.WorkerCacheWrite - start.WorkerCacheWrite
+		d.WorkerCacheWrite1h += cur.WorkerCacheWrite1h - start.WorkerCacheWrite1h
 		d.LeadCacheRead += cur.LeadCacheRead - start.LeadCacheRead
 		d.LeadCacheWrite += cur.LeadCacheWrite - start.LeadCacheWrite
+		d.LeadCacheWrite1h += cur.LeadCacheWrite1h - start.LeadCacheWrite1h
 	}
 	g := ProcessUsage().Diff(us.globalStart)
 	d.SearchCalls = g.SearchCalls

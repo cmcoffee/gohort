@@ -40,6 +40,7 @@ const (
 	KindHours                      // duration, entered in hours
 	KindDays                       // duration, entered in days
 	KindBool                       // on/off flag; stored as 0/1, rendered as a toggle
+	KindChoice                     // one of Choices; stored as its index, rendered as a select
 )
 
 // TunableSpec describes one operator knob: its storage key, the admin category
@@ -59,6 +60,14 @@ type TunableSpec struct {
 	Min      float64
 	Max      float64
 	Decimals int // float display precision (KindFloat only)
+	// Choices are a KindChoice knob's options, in stored-index order.
+	Choices []string
+	// FormerKey is the knob this one replaced. While this one has no
+	// stored value, a value stored under FormerKey that Former maps is
+	// read as this one's, so a setting carried over without rewriting
+	// anything. Saving this knob removes the former one (the admin form).
+	FormerKey string
+	Former    map[float64]float64
 	// App names the app this knob belongs to, as its WebPath. Empty means a
 	// framework-level knob owned by no single app — which is every knob today,
 	// since Category groups them by SUBJECT (Retrieval, Model calls) rather than
@@ -129,11 +138,18 @@ func tuneValue(key string) float64 {
 	val := spec.Default // 0 for an unknown key
 	if known && db != nil {
 		var v float64
-		if db.Get(WebTable, key, &v) && (v != 0 || spec.Min <= 0) && !slices.Contains(spec.PriorDefaults, v) {
-			// Accept a stored 0 only when 0 is a legal value for this knob
-			// (Min <= 0, e.g. "off"); otherwise treat 0 as unset → default.
-			// A stored prior default is unset too (PriorDefaults).
-			val = v
+		switch {
+		case db.Get(WebTable, key, &v):
+			if (v != 0 || spec.Min <= 0) && !slices.Contains(spec.PriorDefaults, v) {
+				// Accept a stored 0 only when 0 is a legal value for this knob
+				// (Min <= 0, e.g. "off"); otherwise treat 0 as unset → default.
+				// A stored prior default is unset too (PriorDefaults).
+				val = v
+			}
+		case spec.FormerKey != "" && db.Get(WebTable, spec.FormerKey, &v):
+			if mapped, ok := spec.Former[v]; ok {
+				val = mapped
+			}
 		}
 	}
 	tunablesMu.Lock()
@@ -300,13 +316,15 @@ func init() {
 		Detail: "Applies to NEW ingestions only. Existing documents keep their chunking until they are re-ingested.", Kind: KindInt, Default: 1000, Min: 200, Max: 8000})
 	RegisterTunable(TunableSpec{Key: TunableLLMMaxRetries, Category: "Model calls", Label: "LLM retry attempts",
 		Help: "Retries for a failed LLM call before giving up (per-call override still applies).", Kind: KindInt, Default: 5, Min: 0, Max: 20})
-	RegisterTunable(TunableSpec{Key: "tune_prompt_cache_1h", Category: "Model calls", Label: "Extended prompt cache (1 hour)",
-		Help: "Keep the cached prompt prefix alive for an hour instead of the 5-minute default.",
-		Detail: "A toggle rather than a number, because those are the only two lifetimes the API has.\n\n" +
-			"Off, a cache expires while somebody reads a reply, so an interactive session re-writes its whole prefix on nearly every turn. Writes are billed at 1.25x input, reads at 0.1x. " +
-			"On, the write costs 2x but happens once. Over ten turns of a 200k prefix that is roughly 2.5M billable-equivalent tokens against 0.58M. " +
-			"Leave it OFF for batch work with no human pauses, where the cache never had time to expire anyway. " +
-			"The cost model follows this setting: with it on, a cache write is priced at 2x unless an operator set the multiplier by hand.", Kind: KindBool, Default: 0})
+	RegisterTunable(TunableSpec{Key: tunePromptCache, Category: "Model calls", Label: "Prompt cache lifetime",
+		Help:    "How long a Claude model keeps the cached start of a prompt: 5 minutes, an hour, or each by what it is.",
+		Choices: []string{"5 minutes everywhere", "Auto", "1 hour everywhere"},
+		Detail: "Claude reads a cached prompt at a tenth of the input price, and writes one at 1.25x input to keep it 5 minutes or 2x to keep it an hour. A conversation whose next turn comes after the cache expired writes its whole prompt again.\n\n" +
+			"Auto keeps the tools and system prompt an hour, since every call of the same agent starts with them, and keeps the conversation an hour when a web request started the work, where a person reads the reply before answering. Work nobody is waiting on, schedules and channel wakes among it, keeps its conversation 5 minutes: its calls come seconds apart and a long cache only costs more to write.\n\n" +
+			"1 hour everywhere puts every call on the long cache, scheduled ones included. 5 minutes everywhere is how gohort cached before this setting. Only Claude models (direct or on Bedrock) cache this way; it changes nothing for other providers. The cost estimate prices each write at its own lifetime.",
+		Kind: KindChoice, Default: promptCacheAuto, Min: 0, Max: 2,
+		// The on/off switch this replaces: on meant an hour everywhere.
+		FormerKey: "tune_prompt_cache_1h", Former: map[float64]float64{1: promptCacheAlways}})
 	RegisterTunable(TunableSpec{Key: TunableRecallHintThreshold, Category: "Retrieval", Label: "Recall-hint threshold",
 		Help:   "Cosine floor a knowledge hit must clear to be surfaced as a per-turn recall hint.",
 		Detail: "It applies to agents with recall hints on. Higher means fewer, more confident hints.", Kind: KindFloat, Default: 0.7, Min: 0, Max: 1, Decimals: 2})

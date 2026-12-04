@@ -256,10 +256,13 @@ func (a *AdminApp) handleGetSettings(c *jsonapi.Call) (any, error) {
 }
 
 // tunableWireValue is a knob's effective value as a form reads it: a bool for a
-// toggle, otherwise the number.
+// toggle, the option's index as text for a select, otherwise the number.
 func tunableWireValue(s TunableSpec) any {
-	if s.Kind == KindBool {
+	switch s.Kind {
+	case KindBool:
 		return TunableEffectiveValue(s.Key) != 0
+	case KindChoice:
+		return strconv.Itoa(int(TunableEffectiveValue(s.Key)))
 	}
 	return TunableEffectiveValue(s.Key)
 }
@@ -479,11 +482,18 @@ func (a *AdminApp) applyTunables(generic map[string]any, specs []TunableSpec, r 
 		if !ok {
 			continue
 		}
-		// Numbers decode as float64; a KindBool toggle POSTs true/false.
+		// Numbers decode as float64; a KindBool toggle POSTs true/false, and
+		// a KindChoice select its option's index as text.
 		var f float64
 		switch val := v.(type) {
 		case float64:
 			f = val
+		case string:
+			n, err := strconv.Atoi(strings.TrimSpace(val))
+			if s.Kind != KindChoice || err != nil {
+				continue
+			}
+			f = float64(n)
 		case bool:
 			if s.Kind != KindBool {
 				continue // a bool for a non-bool knob is malformed; ignore
@@ -496,6 +506,16 @@ func (a *AdminApp) applyTunables(generic map[string]any, specs []TunableSpec, r 
 		}
 		if f < s.Min || f > s.Max {
 			continue
+		}
+		// Saving a knob retires the one it replaced, whose stored value
+		// was being read as this one's until now.
+		if s.FormerKey != "" {
+			var former float64
+			if a.db.Get(WebTable, s.FormerKey, &former) {
+				a.db.Unset(WebTable, s.FormerKey)
+				adminChange(r, activity.Settings, "removed %s, replaced by %s", s.FormerKey, s.Key)
+				tuned = true
+			}
 		}
 		var stored float64
 		has := a.db.Get(WebTable, s.Key, &stored)

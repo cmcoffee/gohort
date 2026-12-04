@@ -308,17 +308,5 @@ func priceResponse(tier LLMTier, resp *Response) float64 {
 	if !RatesConfigured() || resp == nil {
 		return 0
 	}
-	d := UsageDiff{}
-	if tier == LEAD {
-		d.LeadInput = int64(resp.InputTokens)
-		d.LeadOutput = int64(resp.OutputTokens)
-		d.LeadCacheRead = int64(resp.CacheReadTokens)
-		d.LeadCacheWrite = int64(resp.CacheWriteTokens)
-	} else {
-		d.WorkerInput = int64(resp.InputTokens)
-		d.WorkerOutput = int64(resp.OutputTokens)
-		d.WorkerCacheRead = int64(resp.CacheReadTokens)
-		d.WorkerCacheWrite = int64(resp.CacheWriteTokens)
-	}
-	return GetCostRates().Estimate(d)
+	return GetCostRates().Estimate(responseUsage(tier, resp))
 }

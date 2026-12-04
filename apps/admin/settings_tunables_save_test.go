@@ -147,3 +147,45 @@ func formPanelsIn(c ui.Component) []ui.FormPanel {
 }
 
 func jsonNum(f float64) string { b, _ := json.Marshal(f); return string(b) }
+
+// A choice knob is a select valued by its option's index, read and saved as
+// text, and saving it retires the switch it replaced, so picking the default
+// after the old switch was on is not read back as the old switch.
+func TestAChoiceSettingSavesAndRetiresTheSwitchItReplaced(t *testing.T) {
+	a, call := settingsAdmin(t)
+	spec, ok := LookupTunable("tune_prompt_cache")
+	if !ok || spec.Kind != KindChoice || spec.FormerKey == "" {
+		t.Fatalf("the prompt cache setting is not a choice replacing a switch: %+v", spec)
+	}
+	f := tunableField(spec)
+	if f.Type != "select" || len(f.Options) != len(spec.Choices) || f.Options[2].Value != "2" {
+		t.Fatalf("field = %+v", f)
+	}
+
+	a.db.Set(WebTable, spec.FormerKey, float64(1))
+	InvalidateTunables()
+	var rec map[string]any
+	json.Unmarshal(call("GET", "").Body.Bytes(), &rec)
+	if rec[spec.Key] != "2" {
+		t.Fatalf("the old switch on should read as the hour everywhere, got %#v", rec[spec.Key])
+	}
+
+	// The default picked: nothing is stored, and the old switch is gone.
+	if w := call("PATCH", `{"tune_prompt_cache":"1"}`); w.Code != 200 {
+		t.Fatalf("PATCH: %d %s", w.Code, w.Body.String())
+	}
+	var v float64
+	if a.db.Get(WebTable, spec.FormerKey, &v) || a.db.Get(WebTable, spec.Key, &v) {
+		t.Error("something is still stored after picking the default")
+	}
+	if got := TunableEffectiveValue(spec.Key); got != 1 {
+		t.Errorf("reads %v after picking Auto", got)
+	}
+	if w := call("PATCH", `{"tune_prompt_cache":"0"}`); w.Code != 200 || TunableEffectiveValue(spec.Key) != 0 {
+		t.Errorf("Off did not take: %d %v", w.Code, TunableEffectiveValue(spec.Key))
+	}
+	call("PATCH", `{"tune_prompt_cache":"7"}`)
+	if TunableEffectiveValue(spec.Key) != 0 {
+		t.Error("an option that does not exist was stored")
+	}
+}

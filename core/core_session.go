@@ -205,11 +205,13 @@ func (s *Session) recordTokens(resp *Response) {
 		s.counters.LeadOutput += int64(resp.OutputTokens)
 		s.counters.LeadCacheRead += int64(resp.CacheReadTokens)
 		s.counters.LeadCacheWrite += int64(resp.CacheWriteTokens)
+		s.counters.LeadCacheWrite1h += int64(resp.CacheWrite1hTokens)
 	} else {
 		s.counters.WorkerInput += int64(resp.InputTokens)
 		s.counters.WorkerOutput += int64(resp.OutputTokens)
 		s.counters.WorkerCacheRead += int64(resp.CacheReadTokens)
 		s.counters.WorkerCacheWrite += int64(resp.CacheWriteTokens)
+		s.counters.WorkerCacheWrite1h += int64(resp.CacheWrite1hTokens)
 	}
 }
 
