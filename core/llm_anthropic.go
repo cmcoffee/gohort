@@ -181,10 +181,10 @@ const (
 	promptCacheAlways = 2 // an hour everywhere
 )
 
-// extendedCacheTTL is the beta the hour-long cache was introduced under,
-// declared whenever a request uses it. Sent as a header on the direct API
-// and inside the body on Bedrock, which passes the Anthropic request through.
-const extendedCacheTTL = "extended-cache-ttl-2025-04-11"
+// The hour-long cache needs no beta. It was introduced under
+// extended-cache-ttl-2025-04-11, and Bedrock now refuses a request naming
+// that beta ("Unexpected value(s) for the anthropic-beta header"), so a
+// request carries the ttl alone.
 
 // cacheControl marks a prompt-cache breakpoint. Anthropic prompt caching is
 // opt-in per content block; without it every request is billed as a full
@@ -203,18 +203,6 @@ var (
 // tail for the conversation.
 type cachePlan struct {
 	head, tail *cacheControl
-}
-
-// long reports whether any point is kept an hour.
-func (p cachePlan) long() bool { return p.head == longCache || p.tail == longCache }
-
-// betas is the body-carried beta list for providers with no header to put
-// it in. Nil when nothing needs declaring, so the field stays absent.
-func (p cachePlan) betas() []string {
-	if p.long() {
-		return []string{extendedCacheTTL}
-	}
-	return nil
 }
 
 // promptCacheSetting is the deployment's setting.
@@ -820,12 +808,6 @@ func (c *anthropicClient) doRequest(ctx context.Context, body []byte, stream boo
 		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
-	// The extended cache TTL was a beta on the direct API. Declared only
-	// when the request asks for it, so a deployment on the default lifetime
-	// never sends a header naming a feature it is not using.
-	if promptCachePlanFor(ctx).long() {
-		req.Header.Set("anthropic-beta", extendedCacheTTL)
-	}
 	if stream {
 		req.Header.Set("Accept", "text/event-stream")
 	}

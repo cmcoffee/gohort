@@ -467,9 +467,6 @@ func TestPromptCacheLifetimesFollowTheSetting(t *testing.T) {
 			if ttlOf(p.head) != c.head || ttlOf(p.tail) != c.tail {
 				t.Errorf("head %s tail %s, want %s %s", ttlOf(p.head), ttlOf(p.tail), c.head, c.tail)
 			}
-			if long := c.head == "1h" || c.tail == "1h"; (len(p.betas()) == 1) != long {
-				t.Errorf("betas %v with an hour-long point %v", p.betas(), long)
-			}
 		})
 	}
 }
@@ -508,8 +505,34 @@ func TestAMixedRequestPutsTheHourFirst(t *testing.T) {
 	if strings.Join(order, ",") != "1h,1h,5m" {
 		t.Errorf("tools, system, conversation = %v, want 1h,1h,5m: %s", order, body)
 	}
-	if !strings.Contains(string(body), extendedCacheTTL) {
-		t.Error("the hour-long cache was used without declaring it")
+	// No beta: Bedrock refuses a request that names the one the hour-long
+	// cache was introduced under.
+	if strings.Contains(string(body), "anthropic_beta") || strings.Contains(string(body), "extended-cache-ttl") {
+		t.Errorf("a beta was declared: %s", body)
+	}
+}
+
+// Nor on the direct API, as a header.
+func TestTheHourLongCacheDeclaresNoBetaHeader(t *testing.T) {
+	withCacheSetting(t, map[string]float64{tunePromptCache: promptCacheAlways})
+	var beta []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		beta = append(beta, r.Header.Values("anthropic-beta")...)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"m1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":1}}`))
+	}))
+	defer srv.Close()
+	llm, err := NewLLMFromConfig(LLMProviderConfig{Provider: "anthropic", Model: "claude-test-cache-beta", APIKey: "k", Endpoint: srv.URL + "/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := llm.Chat(context.Background(), []Message{{Role: "user", Content: "hi"}}, WithSystemPrompt("SYSTEM")); err != nil {
+		t.Fatal(err)
+	}
+	for _, b := range beta {
+		if strings.Contains(b, "extended-cache-ttl") {
+			t.Errorf("the hour-long cache sent a beta header: %q", beta)
+		}
 	}
 }
 
