@@ -729,24 +729,24 @@ func TestAResultIsHeldToItsShareOfTheWindow(t *testing.T) {
 	}
 
 	paged := []ToolResult{{ID: "a", Content: file}, {ID: "b", Content: "small"}}
-	if n := capIngestedResults(paged, capBytes, true, nil); n != 1 {
+	if n := capIngestedResults(paged, ingestCaps{result: capBytes}, true, nil); n != 1 {
 		t.Fatalf("capped %d", n)
 	}
 	if !strings.Contains(paged[0].Content, "output_id=") || len(paged[0].Content) > capBytes+capNoteSlack || paged[1].Content != "small" {
 		t.Errorf("a large result arrives as a window with an id to read on: %d bytes", len(paged[0].Content))
 	}
 	plain := []ToolResult{{ID: "a", Content: file}}
-	capIngestedResults(plain, capBytes, false, nil)
+	capIngestedResults(plain, ingestCaps{result: capBytes}, false, nil)
 	if !strings.Contains(plain[0].Content, "truncated as it arrived") || !strings.HasSuffix(plain[0].Content, "line of a large file\n") {
 		t.Errorf("without read_output its end is kept with a note: %.100s", plain[0].Content)
 	}
 
 	stored := []Message{{Role: "user", ToolResults: []ToolResult{{ID: "a", Content: file}}}, {Role: "user", ToolResults: paged}}
-	if n := capStoredResults(stored, capBytes, nil); n != 1 {
+	if n := capStoredResults(stored, ingestCaps{result: capBytes}, nil); n != 1 {
 		t.Fatalf("a whole stored result is cut, a capped one left: cut %d", n)
 	}
 	once := stored[0].ToolResults[0].Content
-	if capStoredResults(stored, capBytes, nil) != 0 || stored[0].ToolResults[0].Content != once {
+	if capStoredResults(stored, ingestCaps{result: capBytes}, nil) != 0 || stored[0].ToolResults[0].Content != once {
 		t.Error("cutting is stable: a cut result is not cut again")
 	}
 
@@ -1060,12 +1060,83 @@ func TestEveryCutIsKept(t *testing.T) {
 	kept = nil
 	big := strings.Repeat("line of output\n", 3000)
 	res := []ToolResult{{ID: "x", Content: big}}
-	capIngestedResults(res, 4096, false, keep)
+	capIngestedResults(res, ingestCaps{result: 4096}, false, keep)
 	if !strings.Contains(res[0].Content, fmt.Sprintf("The whole of it: read it back with recall id=res:%d%%.", len(big))) || len(kept) != 1 {
 		t.Errorf("a result cut as it arrived: %q", res[0].Content[:200])
 	}
 	if strings.Contains(res[0].Content, "%!") {
 		t.Error("the pointer broke the note's format")
+	}
+}
+
+// Each result under its own cap still let one round of eight log reads
+// arrive whole together, a 432k-token prompt against a 200k window. A
+// round's results share one budget: the small ones stay whole, the largest
+// are cut to a common size with an id to read on, and a round cut once is
+// not cut again.
+func TestARoundsResultsShareOneBudget(t *testing.T) {
+	caps := ingestCapsFor(200000)
+	if caps.result != 120000 || caps.round != 240000 {
+		t.Fatalf("15%% each and 30%% together of a 200k window: %+v", caps)
+	}
+	if small := ingestCapsFor(10000); small.round != small.result {
+		t.Errorf("a round always carries at least one whole result: %+v", small)
+	}
+	if ingestCapsFor(0) != (ingestCaps{}) {
+		t.Error("no cap when the window is unknown")
+	}
+
+	log := strings.Repeat("2026-12-03T19:27:33Z worker-7 req=4f1c9a ok\n", 2600) // ~114 KB, under the per-result cap
+	round := []ToolResult{{ID: "note", Content: "small"}}
+	for i := 0; i < 8; i++ {
+		round = append(round, ToolResult{ID: fmt.Sprint(i), Content: log})
+	}
+	if n := capIngestedResults(round, caps, true, nil); n != 8 {
+		t.Fatalf("capped %d of the eight reads", n)
+	}
+	total := 0
+	for _, r := range round {
+		total += len(r.Content)
+	}
+	if total > caps.round+9*capNoteSlack {
+		t.Errorf("the round arrived at %d bytes, budget %d", total, caps.round)
+	}
+	if round[0].Content != "small" {
+		t.Error("a small result is kept whole")
+	}
+	for _, r := range round[1:] {
+		if !strings.Contains(r.Content, "output_id=") || len(r.Content) > caps.round/8+capNoteSlack {
+			t.Fatalf("each read arrives as an even share with an id to read on: %d bytes", len(r.Content))
+		}
+	}
+
+	// Rebuilt the next turn with each result whole, the round is held to the
+	// same budget, and once held it stays put.
+	whole := []ToolResult{{ID: "note", Content: "small"}}
+	for i := 0; i < 8; i++ {
+		whole = append(whole, ToolResult{ID: fmt.Sprint(i), Content: log})
+	}
+	msgs := []Message{{Role: "user", ToolResults: whole}}
+	if n := capStoredResults(msgs, caps, nil); n != 8 {
+		t.Fatalf("cut %d stored results", n)
+	}
+	held := make([]string, len(whole))
+	for i, r := range msgs[0].ToolResults {
+		held[i] = r.Content
+	}
+	if capStoredResults(msgs, caps, nil) != 0 {
+		t.Error("a round already held is cut again")
+	}
+	for i, r := range msgs[0].ToolResults {
+		if r.Content != held[i] {
+			t.Errorf("result %d shifted on the second pass", i)
+		}
+	}
+
+	// A round that fits is left alone.
+	fits := []ToolResult{{ID: "a", Content: log}, {ID: "b", Content: "small"}}
+	if capIngestedResults(fits, caps, true, nil) != 0 || fits[0].Content != log {
+		t.Error("a round under its budget was cut")
 	}
 }
 

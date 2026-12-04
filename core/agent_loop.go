@@ -4660,10 +4660,11 @@ func (lr *loopRun) dispatchTools() loopAction {
 	// bookkeeping/OnStep/iteration-restart path. Log-level (not
 	// Debug) so it surfaces regardless of debug flags.
 	Log("[agent_loop] round %d: tool dispatch complete (%d tools, %d errors), appending results to history", lr.round, len(lr.rs.work), lr.rs.toolErrors)
-	// Each result held to its share of the window as it arrives, so one
-	// round of whole-file reads cannot put the next past it (capIngestedResults).
+	// Each result, and the round's results together, held to a share of the
+	// window as they arrive, so one round of whole-file reads cannot put the
+	// next past it (capIngestedResults).
 	_, canPage := lr.handlers["read_output"]
-	if n := capIngestedResults(lr.rs.results, ingestCapBytes(calibratedWindow(effectiveContextSize(lr.cfg.ContextSize), lr.cfg.ContextSize)), canPage, contextKeeper(lr.cfg.KeepDropped)); n > 0 {
+	if n := capIngestedResults(lr.rs.results, ingestCapsFor(calibratedWindow(effectiveContextSize(lr.cfg.ContextSize), lr.cfg.ContextSize)), canPage, contextKeeper(lr.cfg.KeepDropped)); n > 0 {
 		Log("[agent_loop] round %d: %d tool result(s) larger than a round can carry were capped as they arrived", lr.round, n)
 	}
 	lr.nudgeNotes()

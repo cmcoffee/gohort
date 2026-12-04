@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -418,7 +419,7 @@ func compactHistory(msgs []Message, systemPrompt string, toolTokens, contextSize
 	// FIRST round, before any tool ran, by results read the turn before.
 	// Deterministic, so the prompt prefix stays the same round to round.
 	if contextSize > 0 {
-		capStoredResults(msgs, ingestCapBytes(contextSize), keep)
+		capStoredResults(msgs, ingestCapsFor(contextSize), keep)
 	}
 	total := EstimateMessagesTokens(msgs)
 	// Per-round breadcrumb — fires every compaction call so a long
@@ -1229,6 +1230,35 @@ const capNoteSlack = 2048
 // ingestFloorBytes keeps the cap from starving a small window.
 const ingestFloorBytes = 32 << 10
 
+// roundShare is the most of the window one round's results may take between
+// them. The per-result cap alone let a round of eight log reads, each just
+// under it, arrive whole together: 432k-token prompts against a 200k window
+// on a model that accepted them, every round of the turn.
+const roundShare = 0.30
+
+// shareFloorBytes is the least a result is cut to when a round's results are
+// shared out, so a round of many still shows the start of each.
+const shareFloorBytes = 4 << 10
+
+// ingestCaps is what a round's tool results may take as they join the
+// history: each one, and all of them together.
+type ingestCaps struct {
+	result, round int
+}
+
+// ingestCapsFor is the caps for a window (in estimate units, calibrated);
+// zero, meaning no cap, when the window is unknown.
+func ingestCapsFor(window int) ingestCaps {
+	if window <= 0 {
+		return ingestCaps{}
+	}
+	c := ingestCaps{result: ingestCapBytes(window), round: int(float64(window)*roundShare) * 4}
+	if c.round < c.result {
+		c.round = c.result
+	}
+	return c
+}
+
 // ingestCapBytes is the largest tool result a round takes in whole for a
 // window (in estimate units, calibrated); 0 when the window is unknown.
 func ingestCapBytes(window int) int {
@@ -1242,24 +1272,79 @@ func ingestCapBytes(window int) int {
 	return n
 }
 
-// capStoredResults holds every tool result in msgs to capBytes, keeping its
-// end with a note: for results already in the history, whose full text the
-// paged store may no longer hold. Returns how many were cut.
-func capStoredResults(msgs []Message, capBytes int, keep contextKeeper) int {
-	if capBytes <= 0 {
+// shares is how much of each result a round keeps: each whole up to the
+// per-result cap, and when together they come to more than the round can
+// carry, the largest cut to one common size so the small ones stay whole.
+// It depends only on the sizes, so a round cut once is shared out the same
+// way the next time.
+func (c ingestCaps) shares(sizes []int) []int {
+	out := make([]int, len(sizes))
+	total := 0
+	for i, n := range sizes {
+		if c.result > 0 && n > c.result {
+			n = c.result
+		}
+		out[i] = n
+		total += n
+	}
+	if c.round <= 0 || total <= c.round {
+		return out
+	}
+	order := make([]int, len(out))
+	for i := range order {
+		order[i] = i
+	}
+	sort.SliceStable(order, func(a, b int) bool { return out[order[a]] < out[order[b]] })
+	left := c.round
+	for k, i := range order {
+		rest := len(order) - k
+		if out[i]*rest <= left {
+			left -= out[i]
+			continue
+		}
+		level := left / rest
+		if level < shareFloorBytes {
+			level = shareFloorBytes
+		}
+		for _, j := range order[k:] {
+			if out[j] > level {
+				out[j] = level
+			}
+		}
+		break
+	}
+	return out
+}
+
+// sizesOf is the byte length of each result.
+func sizesOf(results []ToolResult) []int {
+	sizes := make([]int, len(results))
+	for i := range results {
+		sizes[i] = len(results[i].Content)
+	}
+	return sizes
+}
+
+// capStoredResults holds every round's tool results in msgs to their shares
+// of caps, keeping each cut one's end with a note: for results already in
+// the history, whose full text the paged store may no longer hold. Returns
+// how many were cut.
+func capStoredResults(msgs []Message, caps ingestCaps, keep contextKeeper) int {
+	if caps.result <= 0 {
 		return 0
 	}
 	n := 0
 	for i := range msgs {
+		shares := caps.shares(sizesOf(msgs[i].ToolResults))
 		for j := range msgs[i].ToolResults {
 			body := msgs[i].ToolResults[j].Content
 			// Room for the note a capped result already carries, so one
 			// that was cut (on arrival or a round ago) is not cut again
 			// every round, shifting the prompt each time.
-			if len(body) <= capBytes+capNoteSlack {
+			if len(body) <= shares[j]+capNoteSlack {
 				continue
 			}
-			msgs[i].ToolResults[j].Content = truncateTail(body, capBytes,
+			msgs[i].ToolResults[j].Content = truncateTail(body, shares[j],
 				"[tool result truncated to fit context: it was %d bytes, the last %d are kept. "+
 					fmtSafe(rerunOr(keep.pointer("the result of "+toolNameFor(msgs, i, msgs[i].ToolResults[j].ID), body),
 						"Re-run the tool with a narrower query if you need the rest."))+"]")
@@ -1269,25 +1354,26 @@ func capStoredResults(msgs []Message, capBytes int, keep contextKeeper) int {
 	return n
 }
 
-// capIngestedResults keeps each of a round's results within capBytes as it
-// joins the history: a larger one is kept whole in the paged-output store
+// capIngestedResults keeps a round's results within their shares of caps as
+// they join the history: a larger one is kept whole in the paged-output store
 // and arrives as its first window with a note naming the id to read on
 // with, when the loop holds read_output; without it, its end is kept with a
 // note saying how much there was. Returns how many were capped.
-func capIngestedResults(results []ToolResult, capBytes int, canPage bool, keep contextKeeper) int {
-	if capBytes <= 0 {
+func capIngestedResults(results []ToolResult, caps ingestCaps, canPage bool, keep contextKeeper) int {
+	if caps.result <= 0 {
 		return 0
 	}
+	shares := caps.shares(sizesOf(results))
 	n := 0
 	for i := range results {
 		body := results[i].Content
-		if len(body) <= capBytes {
+		if len(body) <= shares[i] {
 			continue
 		}
 		if canPage {
-			results[i].Content = SpillOutput(body, capBytes, "read_output")
+			results[i].Content = SpillOutput(body, shares[i], "read_output")
 		} else {
-			results[i].Content = truncateTail(body, capBytes,
+			results[i].Content = truncateTail(body, shares[i],
 				"[tool result truncated as it arrived: it was %d bytes, more than one round can carry, so the last %d are kept. "+
 					fmtSafe(rerunOr(keep.pointer("a tool result", body), "Re-run the tool with a narrower query for the rest."))+"]")
 		}
