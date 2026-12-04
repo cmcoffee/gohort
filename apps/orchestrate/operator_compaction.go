@@ -539,7 +539,7 @@ func (T *OrchestrateApp) trimStoredHistory(udb Database, agent AgentRecord, sess
 const (
 	noteTool        = "note"
 	notesHeader     = "[Your notes from earlier in this conversation, kept word for word:]"
-	noteMaxChars    = 600
+	noteMaxChars    = 1000
 	notesPerTurnMax = 40
 	notesCarriedMax = 40
 )
