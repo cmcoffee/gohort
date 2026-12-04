@@ -108,19 +108,3 @@ func TestTheAccessLogKeepsARelayedPathToItsRelay(t *testing.T) {
 		}
 	}
 }
-
-// Work a web request starts has someone reading its reply, which is what
-// keeps its conversation on the hour-long prompt cache under Auto.
-func TestAWebRequestsWorkIsPersonPaced(t *testing.T) {
-	var paced bool
-	h := UsageReportMiddleware("test")(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		paced = personPaced(r.Context())
-	}))
-	h.ServeHTTP(httptest.NewRecorder(), httptest.NewRequest("GET", "/x", nil))
-	if !paced {
-		t.Error("a web request's work is not marked as a person's")
-	}
-	if personPaced(t.Context()) {
-		t.Error("work no request started is marked as a person's")
-	}
-}

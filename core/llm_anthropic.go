@@ -156,26 +156,28 @@ func newAnthropicLLM(apiKey string, model string, api *apiclient.APIClient) LLM 
 
 // How long a Claude model keeps a cached prompt.
 //
-// A request marks up to three points to cache to (llm_anthropic.go): the end
-// of the tools, the end of the system prompt, and the newest message, each
-// covering everything before it. Each point may keep its cache for 5 minutes
-// or an hour. A read costs a tenth of an input token at either lifetime; a
-// write costs 1.25x input for 5 minutes and 2x for an hour.
+// A request marks up to three points to cache to: the end of the tools, the
+// end of the system prompt, and the newest message, each covering everything
+// before it. Each point may keep its cache for 5 minutes or an hour. A read
+// costs a tenth of an input token at either lifetime; a write costs 1.25x
+// input for 5 minutes and 2x for an hour.
 //
-// The start of a prompt, the tools and system prompt, is the same on every
-// call of an agent, so an hour of it is read many times over. The
-// conversation's point pays for an hour only when the next call comes more
-// than 5 minutes later, which is a person reading a reply, not a loop of tool
-// calls seconds apart. A request may mix the two as long as the hour-long
-// points come first, and here they always do: tools, then system, then the
-// conversation.
+// The tools and system prompt are the same on every call of an agent, so an
+// hour of them is written about once an hour and read many times over. The
+// conversation is another matter: every round of tool calls writes its new
+// content, and on a busy deployment those writes are most of the cache bill,
+// so the hour's 2x on all of them outweighs the rewrites it saves after a
+// person's pause unless pauses are most of the writes. Auto therefore keeps
+// the conversation 5 minutes; Always is there to try the hour on it. A
+// request may mix the two as long as the hour-long points come first, and
+// here they do: tools, then system, then the conversation.
 
 // tunePromptCache is the setting: promptCacheOff, Auto or Always.
 const tunePromptCache = "tune_prompt_cache"
 
 const (
 	promptCacheOff    = 0 // 5 minutes everywhere
-	promptCacheAuto   = 1 // the start an hour; the conversation an hour when a person is waiting
+	promptCacheAuto   = 1 // the tools and system prompt an hour, the conversation 5 minutes
 	promptCacheAlways = 2 // an hour everywhere
 )
 
@@ -226,36 +228,7 @@ func promptCachePlanFor(ctx context.Context) cachePlan {
 	case promptCacheAlways:
 		return cachePlan{longCache, longCache}
 	}
-	if personPaced(ctx) {
-		return cachePlan{longCache, longCache}
-	}
 	return cachePlan{longCache, shortCache}
-}
-
-// personPacedKey marks work a web request started: someone reads its reply
-// before the next turn, so the next call sharing its prompt may come minutes
-// later.
-type personPacedKey struct{}
-
-// withPersonPaced marks ctx as started by a web request (webapp_middleware).
-func withPersonPaced(ctx context.Context) context.Context {
-	return context.WithValue(ctx, personPacedKey{}, true)
-}
-
-// NotPersonPaced is ctx without the mark, for work that goes on with nobody
-// waiting on it although a request started it: a run left to continue on its
-// own, a dispatch from a schedule.
-func NotPersonPaced(ctx context.Context) context.Context {
-	return context.WithValue(ctx, personPacedKey{}, false)
-}
-
-// personPaced reports whether a person is waiting on the work under ctx.
-func personPaced(ctx context.Context) bool {
-	if ctx == nil {
-		return false
-	}
-	on, _ := ctx.Value(personPacedKey{}).(bool)
-	return on
 }
 
 // anthRequest carries no sampling params: temperature/top_p/top_k are rejected

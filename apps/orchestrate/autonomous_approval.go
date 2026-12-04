@@ -31,10 +31,9 @@ import (
 // was written for a person clicking Run.
 type unattendedKey struct{}
 
-// withUnattended marks ctx as unattended. Nobody reads its replies as they
-// come, so its conversation is not worth an hour of prompt cache either.
+// withUnattended marks ctx as unattended.
 func withUnattended(ctx context.Context) context.Context {
-	return context.WithValue(NotPersonPaced(ctx), unattendedKey{}, true)
+	return context.WithValue(ctx, unattendedKey{}, true)
 }
 
 // isUnattended reports whether ctx is, or was started by, a run nobody is

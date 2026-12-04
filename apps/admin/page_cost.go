@@ -41,6 +41,7 @@ func (a *AdminApp) costSections() []ui.Section {
 					{Label: "Lead in", Field: "lead_prompt", Format: "thousands", Mono: true},
 					{Label: "- cached", Field: "lead_cache_read", Format: "thousands", Mono: true},
 					{Label: "- written", Field: "lead_cache_write", Format: "thousands", Mono: true},
+					{Label: "- of it for an hour", Field: "lead_cache_write_1h", Format: "thousands", Mono: true},
 					{Label: "Lead out", Field: "lead_output", Format: "thousands", Mono: true},
 					{Label: "Searches", Field: "search_calls", Format: "thousands", Mono: true},
 					{Label: "Images", Field: "image_calls", Format: "thousands", Mono: true},

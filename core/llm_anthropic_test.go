@@ -448,17 +448,14 @@ func ttlOf(cc *cacheControl) string {
 }
 
 func TestPromptCacheLifetimesFollowTheSetting(t *testing.T) {
-	waiting := withPersonPaced(context.Background())
 	for _, c := range []struct {
 		name       string
 		stored     map[string]float64
 		ctx        context.Context
 		head, tail string
 	}{
-		{"auto, nobody waiting", nil, context.Background(), "1h", "5m"},
-		{"auto, a person waiting", nil, waiting, "1h", "1h"},
-		{"auto, a run left on its own", nil, NotPersonPaced(waiting), "1h", "5m"},
-		{"off", map[string]float64{tunePromptCache: promptCacheOff}, waiting, "5m", "5m"},
+		{"auto", nil, context.Background(), "1h", "5m"},
+		{"off", map[string]float64{tunePromptCache: promptCacheOff}, context.Background(), "5m", "5m"},
 		{"always, a schedule included", map[string]float64{tunePromptCache: promptCacheAlways}, context.Background(), "1h", "1h"},
 		{"the old switch on reads as always", map[string]float64{"tune_prompt_cache_1h": 1}, context.Background(), "1h", "1h"},
 		{"the old switch off reads as auto", map[string]float64{"tune_prompt_cache_1h": 0}, context.Background(), "1h", "5m"},
