@@ -161,7 +161,7 @@ func (t *chatTurn) noteToolDef() AgentToolDef {
 				"Notes stay in view for the rest of the conversation, while older tool results are trimmed to fit the context, so a note means not having to go back for the result. " +
 				"Before recalling or re-running an earlier result, check your notes. For something to keep beyond this conversation, use remember instead.",
 			Parameters: map[string]ToolParam{
-				"text": {Type: "string", Description: fmt.Sprintf("The finding, in a sentence or two (at most %d characters).", noteMaxChars)},
+				"text": {Type: "string", Description: fmt.Sprintf("The finding, in a sentence or two (at most %d characters).", noteAskChars)},
 			},
 			Required: []string{"text"},
 		},
@@ -172,7 +172,7 @@ func (t *chatTurn) noteToolDef() AgentToolDef {
 				return "", errors.New("say what you found in text")
 			}
 			if n := len([]rune(text)); n > noteMaxChars {
-				return "", fmt.Errorf("a note is a sentence or two, at most %d characters, and this one is %d: keep the finding, not the result", noteMaxChars, n)
+				return "", fmt.Errorf("a note is a sentence or two, at most %d characters, and this one is %d: keep the finding, not the result", noteAskChars, n)
 			}
 			if n := t.notesMade.Add(1); n > notesPerTurnMax {
 				return "", fmt.Errorf("this turn already has %d notes, the most it may make: fold several findings into fewer notes", notesPerTurnMax)

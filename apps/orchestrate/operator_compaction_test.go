@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -787,10 +788,18 @@ func TestNotesLastAsLongAsTheConversation(t *testing.T) {
 	if out, err := def.Handler(t.Context(), map[string]any{"text": "node-3 OOM at 02:14"}); err != nil || out != "Noted." {
 		t.Errorf("a note: %q %v", out, err)
 	}
-	if _, err := def.Handler(t.Context(), map[string]any{"text": strings.Repeat("y", noteMaxChars+1)}); err == nil {
-		t.Error("a note past the limit was taken")
+	if _, err := def.Handler(t.Context(), map[string]any{"text": strings.Repeat("y", noteMaxChars+1)}); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("at most %d characters", noteAskChars)) {
+		t.Errorf("a note past the limit was taken, or the refusal named another length: %v", err)
 	}
-	for i := 0; i < notesPerTurnMax-1; i++ {
+	// Told a length, the agent runs past it: a note over what it was asked,
+	// under the limit, is kept.
+	if !strings.Contains(def.Tool.Parameters["text"].Description, fmt.Sprintf("at most %d characters", noteAskChars)) || noteAskChars >= noteMaxChars {
+		t.Errorf("the agent is told %q", def.Tool.Parameters["text"].Description)
+	}
+	if _, err := def.Handler(t.Context(), map[string]any{"text": strings.Repeat("y", noteAskChars+100)}); err != nil {
+		t.Errorf("a note a little over what was asked was refused: %v", err)
+	}
+	for i := 0; i < notesPerTurnMax-2; i++ { // two notes made above
 		def.Handler(t.Context(), map[string]any{"text": "n"})
 	}
 	if _, err := def.Handler(t.Context(), map[string]any{"text": "one too many"}); err == nil {

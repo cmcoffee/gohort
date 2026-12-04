@@ -544,6 +544,11 @@ const (
 	notesCarriedMax = 40
 )
 
+// noteAskChars is the length the agent is told. Told 600 it wrote about 685,
+// so the limit it hears sits under the one that refuses (noteMaxChars), and a
+// note that runs over what it was asked is still kept.
+const noteAskChars = 800
+
 // conversationNotes is the text of every note in msgs, oldest first: each note call
 // the model made, and each line of a block carried across earlier.
 func conversationNotes(msgs []ChatMessage) []string {
