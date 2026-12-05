@@ -354,23 +354,23 @@ func imageSchemaFor(a imageActions) imageSchema {
 	// (the image space is framework-side), so they must not make an
 	// otherwise-unconfigured deployment look like it has an image tool.
 	actions := append(append(make([]string, 0, len(names)+4), names...), "help", "keep", "label", "forget")
-	desc := "Work with images: single entry point; pick the action matching intent. actions: "
+	desc := "Work with images. Actions: "
 	params := map[string]ToolParam{
 		"action": {Type: "string", Enum: actions, Description: strings.Join(actions, " | ") + "."},
 	}
 	if a.find {
-		desc += "find (search the web for a picture/meme/GIF/photo by description and save the best match: use whenever the user wants a picture of something and has no URL), "
-		params["query"] = ToolParam{Type: "string", Description: "(find) Description of the image to find (e.g. 'funny cat meme', 'golden gate bridge sunset', 'surprised pikachu')."}
+		desc += "find (search the web for a picture, meme or photo by description and save the best match), "
+		params["query"] = ToolParam{Type: "string", Description: "(find) What the picture should show."}
 	}
 	if a.fetch {
 		desc += "fetch (download a specific image URL you already have), "
-		params["url"] = ToolParam{Type: "string", Description: "(fetch) Direct URL of the image to download (must resolve to an image file: jpg, png, gif, webp, etc.)."}
+		params["url"] = ToolParam{Type: "string", Description: "(fetch) Direct URL of an image file."}
 	}
 	if a.generate || a.edit {
 		// The two asks, each said as what it is for. Edit's line carries the
 		// rule that decides between them: a request about a picture that
 		// exists is an edit of it.
-		editLine := "edit (change a picture that EXISTS: name it as `picture`, say in `prompt` what to change in it, and pass in `references` any photos to take a face or a thing from. It keeps the picture as it is apart from the change. A request about a picture that already exists, \"this photo\", \"the one you just made\", is always an edit of it), "
+		editLine := "edit (change a picture that EXISTS: name it as `picture`, say in `prompt` what to change, and pass in `references` any photos to take a face or a thing from; the rest stays as it is. A request about a picture that already exists is always an edit of it), "
 		switch {
 		case a.generate && a.edit:
 			desc += "generate (make a NEW picture: from a text prompt alone, or from reference photos you pass in `references`, taking from them the people or things the request names), " + editLine
@@ -394,13 +394,10 @@ func imageSchemaFor(a imageActions) imageSchema {
 		// backend's guess rather than the request.
 		d := "What you want. For a new picture from no photos: a detailed description of the picture to create."
 		if a.edit {
-			d += " For an edit: what should CHANGE in the picture. For a new picture from references: the scene to make, and which reference is which. Give one whenever you pass pictures, unless you genuinely want the backend's default treatment." +
-				" POINT AT THE PICTURES, DO NOT REDESCRIBE THEM. Name the part you mean and which image it comes from: \"the face from the first picture on the body in the second\", \"the background of the second, everything else from the first\", \"make it snowy\"." +
-				" That is the instruction, and a combine that does not say which part comes from where is the backend's guess." +
-				" What must NOT go in is who the subject IS or what they LOOK like: no names, no \"a man with a short beard\", no borrowing the wording of a caption." +
-				"The picture already carries all of that (it is why you passed it), and appearance words compete with it. The renderer draws the words, so \"Milo, a man with a short beard, on a beach\" yields a stranger with a beard next to nothing you supplied," +
-				" where \"on a beach at sunset\" keeps the real person. A name is worse than useless: it means nothing to the renderer at best, and at worst pulls in whoever it thinks that name looks like." +
-				"So refer to people and things by WHERE THEY ARE (\"the person in the first image\", \"the animal on the left\"), never by name and never by description."
+			d += " For an edit: what should CHANGE. For a new picture from references: the scene, and which reference is which. Give one whenever you pass pictures." +
+				" POINT AT THE PICTURES, DO NOT REDESCRIBE THEM: name the part and which image it comes from (\"the face from the first picture on the body in the second\", \"make it snowy\"); a combine that does not say which part comes from where is the backend's guess." +
+				" Leave out who the subject IS and what they LOOK like: no names, no appearance words. The picture carries the likeness and words compete with it; a name can pull in whoever the renderer thinks it looks like." +
+				" Refer to people and things by WHERE THEY ARE (\"the person in the first image\"), never by name and never by description."
 		}
 		params["prompt"] = ToolParam{Type: "string", Description: d}
 		// Declaring a SET up front. One call makes one picture and only one
@@ -415,49 +412,49 @@ func imageSchemaFor(a imageActions) imageSchema {
 		// for.
 		params["deliver"] = ToolParam{
 			Type: "boolean",
-			Description: "Defaults to TRUE. Set FALSE on a pass that is only a step toward a later one: when you blend more pictures than one render takes, every pass but the last. " +
-				"A held pass is kept under its id and NOT sent; you pass that id to the next pass, and only the last pass, left at the default, is sent to the person. Never hold a picture the person asked to see.",
+			Description: "Defaults to TRUE. Set FALSE only on a pass that is a step toward a later one (blending more pictures than one render takes: every pass but the last). " +
+				"A held pass is kept under its id and NOT sent; pass that id on, and only the last pass is sent. Never hold a picture the person asked to see.",
 		}
 		params["variations"] = ToolParam{
 			Type: "integer",
-			Description: "How many pictures you are going to make IN TOTAL, when you are making a set: variations on one idea, a few options to pick from. Say it on the FIRST call only; it carries from there. " +
-				"They render one at a time: you get this one back, deliver it, and are told to start the next. Leave it out for a single picture. " +
-				"Whenever you tell the user you will make several, put the number here: otherwise you get one, and a second call in the same turn is refused.",
+			Description: "How many pictures you will make IN TOTAL when making a set (variations, options to pick from). Say it on the FIRST call only. " +
+				"They render one at a time: deliver each, then you are told to start the next. " +
+				"Whenever you tell the user you will make several, set this, or a second call in the same turn is refused.",
 		}
 	}
 	if a.edit {
 		params["picture"] = ToolParam{Type: "string",
-			Description: "(edit) The ONE picture to change, by id (the same forms as references). The result keeps it as it is apart from the change: its framing, its shape, and everyone in it."}
+			Description: "(edit) The ONE picture to change, by id (the same forms as references). Everything else in it stays: framing, shape, everyone in it."}
 		params["references"] = ToolParam{
 			Type:        "array",
 			Items:       &ToolParam{Type: "string"},
 			Description: a.imagesParamDesc(),
 		}
 		if a.anyEditorTakesMask() {
-			params["mask"] = ToolParam{Type: "string", Description: "Optional black-and-white mask image (the same forms as picture) marking WHICH PART of the picture to change. White = repaint, black = keep. Use for \"change just the sky\"."}
+			params["mask"] = ToolParam{Type: "string", Description: "Optional black-and-white mask (the same forms as picture) marking WHICH PART to change: white = repaint, black = keep."}
 		}
 		if a.canRefineFaces() {
-			params["preserve_faces"] = ToolParam{Type: "boolean", Description: "Defaults to TRUE and you rarely need to send it. When a source picture shows a person, the edit runs a second pass over the face so the result still looks like them: an edit that redraws the whole scene renders the face too small to keep a likeness. Set FALSE only when the instruction is deliberately ABOUT the face and must be free to change it: ageing someone, changing their expression, making them somebody else, or turning them into a statue, a cartoon, an animal. Setting it false on an ordinary edit costs you the likeness; leaving it true on a face-changing one fights the change you asked for. With checking quick it is off unless you send it."}
+			params["preserve_faces"] = ToolParam{Type: "boolean", Description: "Defaults to TRUE; rarely sent. Runs a second pass over each face so a person still looks like themselves. Set FALSE only when the edit is meant to change the face (ageing, expression, a different person, a statue, cartoon or animal); false on an ordinary edit loses the likeness. With checking quick it is off unless sent."}
 		}
 		params["checking"] = ToolParam{Type: "string", Enum: []string{ImageCheckQuick, ImageCheckStandard, ImageCheckThorough},
-			Description: "Leave it out unless the person asks for faster or more careful pictures; it defaults to the deployment's setting (" + ImageChecking() + "). " +
-				"How much an edit from source pictures is checked, and how many pictures the same sources may give: quick (no face pass, no separate check, 1 picture), " +
-				"standard (face pass and a quick check, 2), thorough (face pass and a careful check, about 15 seconds more, 3)."}
+			Description: "Leave out unless the person asks for faster or more careful pictures (default " + ImageChecking() + "). " +
+				"How much an edit from source pictures is checked, and how many pictures it may give: quick (no face pass or check, 1), " +
+				"standard (face pass, quick check, 2), thorough (face pass, careful check, about 15 s more, 3)."}
 	}
 	if len(a.backendNames()) > 1 {
 		params["backend"] = ToolParam{Type: "string", Enum: a.backendNames(), Description: a.backendParamDesc()}
 	}
-	params["name"] = ToolParam{Type: "string", Description: "(keep/label/forget) Short stable name for a reference image you want to still have later: \"brand_mark\", \"house_style\". Letters, digits, - and _; not a bare number. Reuse the same name to replace what it points at."}
-	params["ref"] = ToolParam{Type: "string", Description: "(keep) Which picture to keep, as an image id. Defaults to image#1, the most recent one, so keeping what you just made needs only a name."}
-	params["note"] = ToolParam{Type: "string", Description: "(keep) Optional: why you are keeping it, in one line. Stored with the image and recalled with it later, so write what a future you would need to decide whether this is the right picture."}
-	params["of"] = ToolParam{Type: "string", Description: "(keep/label) Who or what the picture is OF: \"Milo\", \"my dog Bess\", \"the office\". Set this whenever the picture shows a specific subject: it is what lets a later request that NAMES that subject find this picture instead of guessing between filenames. For a person, use the name they go by in this conversation, spelled the way you have seen it."}
-	params["is_person"] = ToolParam{Type: "boolean", Description: "(keep/label) True when \"of\" is a person. A picture of a person is what you must work from when asked to depict them, so these are listed separately and are the only ones offered as a likeness."}
+	params["name"] = ToolParam{Type: "string", Description: "(keep/label/forget) Short stable name for a kept image: letters, digits, - and _, not a bare number. Reusing a name replaces it."}
+	params["ref"] = ToolParam{Type: "string", Description: "(keep) Which picture, as an image id. Defaults to image#1, the most recent."}
+	params["note"] = ToolParam{Type: "string", Description: "(keep) Optional: one line on why, recalled with it later."}
+	params["of"] = ToolParam{Type: "string", Description: "(keep/label) Who or what the picture is OF, by the name used in this conversation. Set it whenever it shows a specific subject: a later request naming them finds it by this."}
+	params["is_person"] = ToolParam{Type: "boolean", Description: "(keep/label) True when \"of\" is a person: these are the ones offered as a likeness."}
 	// Gloss it. A bare "help." reads as boilerplate every schema carries, and
 	// what this one actually does — name the pictures that are still reachable —
 	// is the answer to the question a stalled edit is asking.
-	desc += "help (list the pictures you can still reference, by id, with what each one is), "
-	desc += "keep (save a picture under a NAME so it survives, recent ids shift as new pictures arrive and eventually drop, a kept one answers to image#<name> indefinitely; use it for a reference you expect to want again: a person's face, a logo, a style sample, a chart to match. Say who or what it shows with \"of\", and is_person=true for a person, so a later request that names them finds it), "
-	desc += "label (say who or what an ALREADY-kept image shows, without re-keeping it: use this the moment you notice a kept picture whose subject nobody recorded; an unlabelled picture of a person is one you will end up describing in words instead of passing), "
+	desc += "help (list the pictures you can still reference, by id, with what each is), "
+	desc += "keep (save a picture under a NAME so it stays reachable as image#<name>; recent ids shift and drop. Use for a reference you will want again: a face, a logo, a style. Set \"of\", and is_person=true for a person), "
+	desc += "label (record who or what an already-kept image shows; do it as soon as you notice an unlabelled one), "
 	desc += "forget (drop a kept image by name). "
 	desc += "Each saves into your session workspace and returns the path: it does NOT deliver; follow up with workspace(action=\"attach\", path=...) to ship the file."
 	// Omitting an action hides that the capability EXISTS, and that cuts both
@@ -468,7 +465,7 @@ func imageSchemaFor(a imageActions) imageSchema {
 	// back something that looks like an answer and isn't. Say the capability is
 	// missing so it can say so too.
 	if a.generate && !a.edit {
-		desc += " NOTE: this deployment can only CREATE images from text, nothing here can modify, blend, or combine existing pictures. If the user asks you to edit, blend, composite, or change a photo, tell them image editing is not configured. Do NOT write a prompt describing the combination and generate a new image instead: that is a different picture, not their photo, and presenting it as the edit is worse than saying it can't be done."
+		desc += " NOTE: this deployment can only CREATE images from text, nothing here can modify, blend, or combine existing pictures. If asked to edit, blend or change a photo, say image editing is not configured. Do NOT write a prompt describing the combination and generate a new image instead: that is a different picture, not their photo."
 	}
 	// A photo arrived with THIS request. Said here, in the schema the model
 	// reads before it picks an action, because the media manifest lands further
@@ -513,7 +510,7 @@ func imageSchemaFor(a imageActions) imageSchema {
 		//
 		// What remains is that question, stated once.
 		if a.edit {
-			desc += " Wants a picture and one already exists that the request is ABOUT (\"this photo\", \"the one you just made\", \"swap the guy on the left\") → edit it, as picture. A NEW picture of people or things you hold photos of (\"make x sit in y\", \"combine these\", \"the four of us on a stage\") → generate with those photos in references."
+			desc += " A change to a picture that already exists (\"this photo\", \"the one you just made\", \"swap the guy on the left\") → edit it, as picture. A NEW picture of people or things you hold photos of (\"make x sit in y\", \"combine these\") → generate with those photos in references."
 		}
 		// Text-to-image cannot depict a REAL subject, only invent one that fits
 		// the words. For a specific person that means the wrong face — and a
@@ -525,21 +522,21 @@ func imageSchemaFor(a imageActions) imageSchema {
 			// search reads as "search first, always" — and a search for "a dog
 			// on a skateboard" returns somebody's photo to imitate instead of
 			// the picture that was asked for.
-			desc += "A GENERIC subject (a dog, a mountain, a businessman, a house), has no particular thing to find a picture OF, so generate it directly and do not search first."
+			desc += " A GENERIC subject (a dog, a mountain, a house) has nothing particular to find: generate it directly, do not search first."
 		}
 		if a.generate {
-			desc += "A REAL, specific subject (a named person, someone the user knows, a particular place, product or logo), is depicted FROM A PICTURE OF IT, never from a text prompt: generation invents a likeness, which for a real person is simply somebody else's face."
+			desc += " A REAL, specific subject (a named person, someone the user knows, a particular place, product or logo) is depicted FROM A PICTURE OF IT, never from a text prompt: generation invents a likeness, which for a real person is somebody else's face."
 			switch {
 			case a.edit && a.find:
-				desc += "Use the best picture you have of them (one kept, or one that arrived with the request), and if you have none, find one first and work from that." +
+				desc += " Use the best picture you have (kept, or sent with the request); if none, find one first and work from that." +
 					// Without this the rule dead-ends. Told to find a reference
 					// and finding nothing, the model either stalls or quietly
 					// generates anyway — and an invented likeness delivered
 					// without comment is a picture of somebody else presented
 					// as the person who was asked for.
-					" If the search turns up nothing usable, generate it and SAY you could not find a reference, so nobody takes the likeness for the real person."
+					" If the search turns up nothing usable, generate it and SAY you could not find a reference."
 			case a.edit:
-				desc += "Use the best picture you have of them (one kept, or one that arrived with the request), and if you have none, ask for one rather than inventing it."
+				desc += " Use the best picture you have (kept, or sent with the request); if none, ask for one rather than inventing it."
 			case a.find:
 				desc += " Find a picture of the real subject rather than describing it to a generator."
 			}
@@ -552,12 +549,12 @@ func imageSchemaFor(a imageActions) imageSchema {
 				// used. Offering the choice reads as not having understood the
 				// request, and asking spends a turn on a question with one
 				// answer.
-				desc += " A reference you hold is used by DEFAULT: the person who sent it assumes it will be, so do not ask whether to use their picture and do not offer generating from scratch as an alternative. Use it, then say which reference you worked from."
-				desc += " A scene with several real subjects uses every reference you have and invents only the rest: pass the pictures you hold, name in the prompt which reference is which person, and describe ONLY the ones you have no picture of. Never drop a reference because the set is incomplete: one real face beside one invented is strictly better than two invented, and a group photo counts as a reference for each person in it."
+				desc += " A reference you hold is used by DEFAULT: do not ask whether to use their picture or offer generating from scratch instead; use it, and say which reference you worked from."
+				desc += " A scene with several real subjects uses every reference you have and invents only the rest: name in the prompt which reference is which person, and describe ONLY the ones you have no picture of. Never drop a reference because the set is incomplete: one real face beside one invented beats two invented, and a group photo counts as a reference for each person in it."
 				// Describing a subject you also passed a picture of gives the
 				// backend two sources for one face and invites it to draw from
 				// the words. Say what they DO, not what they look like.
-				desc += " Do NOT describe the appearance of someone you passed a picture of: say what they are doing, wearing or where they are, and let the picture carry the likeness. Words about a face compete with the reference rather than reinforcing it."
+				desc += " Do NOT describe the appearance of someone you passed a picture of: say what they are doing, wearing or where they are, and let the picture carry the likeness."
 				// Several people go in with ONE call carrying every person's
 				// picture. Placeholder passes (a scene of stand-ins, then one
 				// swap per pass) were tried and did worse on live use: each
@@ -569,7 +566,7 @@ func imageSchemaFor(a imageActions) imageSchema {
 				// People only: a blend of two ships that lost one was the edit
 				// model failing to draw it from a small reference, not the prompt's
 				// words, and nothing showed passes would have saved it.
-				desc += " Putting SEVERAL real people into one scene goes in ONE call: with a scene to put them in, edit it as picture with every person's photo in references; with none, generate with every person's photo in references. Name in the prompt which photo is which person and where each one stands. Do NOT build the scene up one person at a time: every pass redraws the whole picture, so a long chain of passes loses more than it fixes. Look at the result. If one person did not come through, make at most one fix pass: edit that result as picture, with EVERY person's photo in references again, saying who to fix and that everyone else stays as they are."
+				desc += " Putting SEVERAL real people into one scene goes in ONE call: with a scene, edit it as picture with every person's photo in references; with none, generate with every person's photo in references. Say in the prompt which photo is which person and where each stands. Do NOT build the scene up one person at a time: each pass redraws the whole picture. If one person did not come through, make at most one fix pass: edit that result as picture with EVERY person's photo in references again, saying who to fix and that everyone else stays."
 			}
 		}
 	}

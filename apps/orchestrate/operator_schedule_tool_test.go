@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 	"testing"
 	"time"
@@ -523,5 +524,27 @@ func TestAMonthlyScheduleIsMade(t *testing.T) {
 	}
 	if got["pattern"] != RecurringDaily || got["daily_at"] != "09:00" {
 		t.Errorf("pattern fields: %v", got)
+	}
+}
+
+// scheduleToolBytes is what the schedule tool costs in the prompt: its
+// description and parameters as sent, in its fullest form (fleet operations
+// and recurring tasks both).
+func scheduleToolBytes() int {
+	ops := map[string]ToolHandlerFunc{"create_standing_agent": func(context.Context, map[string]any) (string, error) { return "", nil }}
+	td := scheduleToolDef(nil, "u", "a1", ops, &recordingRecurring{})
+	p, _ := json.Marshal(td.Tool.Parameters)
+	return len(td.Tool.Description) + len(p)
+}
+
+// The schedule tool rides on every turn of every agent that has it, and was
+// the second largest tool in the catalog at about 10.5 KB; this holds it to its
+// budget, so a new rule is written short or an old one tightened to make room.
+func TestTheScheduleToolStaysWithinItsBudget(t *testing.T) {
+	const budget = 9100
+	if n := scheduleToolBytes(); n > budget {
+		t.Errorf("the schedule tool is %d bytes, over its %d budget", n, budget)
+	} else {
+		t.Logf("schedule tool: %d bytes", n)
 	}
 }

@@ -121,78 +121,72 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 	} else {
 		b.WriteString("Reminders and jobs on a clock; list what exists before offering one. ")
 	}
-	b.WriteString("Anything that should happen LATER or REPEATEDLY: a reminder, a job on a clock")
+	b.WriteString("Anything that should happen LATER or REPEATEDLY. `when` is the whole decision:\n")
+	b.WriteString("  when=\"at\": ONCE, at a time or after a delay (time=\"1:10pm\" / \"in 20 minutes\"); the clock is the trigger.\n")
+	b.WriteString("  when=\"every\": REPEATEDLY on a clock, and you hear from it every time (time=\"daily 08:00\" / \"weekdays 17:00\" / \"every 15 minutes\"). " + runsAs + "\n")
 	if hasOp {
-		b.WriteString(", an alert when something changes")
-	}
-	b.WriteString(". One tool; `when` is the whole decision:\n")
-	b.WriteString("  when=\"at\": ONCE at a time or after a delay. \"tell me at 1:10pm\", \"ping me in 20 minutes\". time=\"1:10pm\" / \"in 20 minutes\". Nothing is fetched or checked: the clock is the trigger.\n")
-	b.WriteString("  when=\"every\": REPEATEDLY on a clock, and you hear from it every time. \"every morning summarize the alerts\", \"every 15 minutes fetch the price and tell me\". time=\"daily 08:00\" / \"weekdays 17:00\" / \"every 15 minutes\". " + runsAs + "\n")
-	if hasOp {
-		b.WriteString("  when=\"value_crosses\": a URL's value crosses a line, silently checked, no LLM. \"tell me when NVDA goes below 150\". url + json_path (or regex) + compare_op + threshold.\n")
-		b.WriteString("  when=\"output_changes\": a tool's output changes, silently checked, no LLM until it does. \"tell me when the chat has a new message\", \"when the page changes\". tool_name (+ tool_args).\n")
+		b.WriteString("  when=\"value_crosses\": a URL's value crosses a line, checked silently with no LLM (url + json_path or regex + compare_op + threshold).\n")
+		b.WriteString("  when=\"output_changes\": a tool's output changes, checked silently, no LLM until it does (tool_name + tool_args).\n")
 		b.WriteString("  when=\"posted\": an external system POSTs to a secret URL you are given. No polling.\n")
-		b.WriteString("  when=\"agent_says\": an agent judges a fuzzy condition each check (the expensive one; only when no value or hash can capture it). check = the question; it fires when the answer begins with match_contains (default YES), and the checker is told to begin with that or NONE.\n")
+		b.WriteString("  when=\"agent_says\": an agent judges a fuzzy condition each check; the expensive one, only when no value or output can capture it (check = the question; fires when the answer begins with match_contains, default YES).\n")
 	}
-	b.WriteString("`then` is what to do when it fires, in plain words: for every it is the mission run each time; for the rest it is handed to you on wake. Everything else has a default: a name is made up")
+	b.WriteString("`then` is what to do when it fires, in plain words: for every, the mission each run; for the rest, handed to you on wake. Other fields default: a name is made up")
 	if hasOp {
-		b.WriteString(", alerts wake you here (notify=\"channel\"; \"direct\" posts the raw change with no LLM, \"text\" texts the owner's phone; ASK the user which they want for a monitor), checks run at a sensible cadence (check_every=\"30s\" / \"5 minutes\" to change it)")
+		b.WriteString(", alerts wake you here (notify; ASK the user which they want for a monitor), checks run at a sensible cadence (check_every)")
 	}
-	b.WriteString(".\nBounds: stop_after=N stops it after N ")
+	b.WriteString(". stop_after=N stops after N ")
 	if hasOp {
-		b.WriteString("alerts (\"just once\" = 1; `at` is always once)")
+		b.WriteString("alerts (`at` is always once)")
 	} else {
-		b.WriteString("runs (\"do this 5 times\")")
+		b.WriteString("runs")
 	}
-	b.WriteString(". until=\"...\" makes it an objective judged after each run and stopped when true (max_attempts bounds the tries).\n")
-	b.WriteString("Other actions: list (everything scheduled, and which schedules are linked), pause / resume (by name; name=<a link group's id> pauses or resumes the whole group, which is how to hold schedules that run together), ")
+	b.WriteString("; until=\"...\" makes it an objective judged after each run, stopped when true (max_attempts bounds the tries).\n")
+	b.WriteString("Other actions: list (everything scheduled, and which are linked), get (one IN FULL; list shortens), edit (name + then to replace what it does, find + replace for one passage, or append a line; timing, link group and goal stay; to add a rule append it, never retype a mission you saw shortened), pause / resume (by name, or a link group's id for the whole group), ")
 	if hasOp {
 		b.WriteString("run_now / ")
 	}
-	b.WriteString("delete (by name)")
-	b.WriteString(", relink (a schedule parked because the agent it ran as was deleted: name + run_by, the agent replacing it; it keeps its mission, timing, goal and notes, so relink rather than create it again)")
-	b.WriteString(", get (name: one scheduled run or monitor with what it does IN FULL; list shortens long ones), edit (name + one of: then, the whole new text; find + replace, one passage changed in place; append, a line added at the end. Changes only WHAT an existing scheduled run or monitor does; its timing, link group and goal stay as they are. To add a rule, append it: never retype a long mission you have only seen shortened)")
-	b.WriteString(". Before you suggest a schedule or create one, call list: when one already does the job, tell the user it exists and offer to change it, rather than proposing a second.")
-	b.WriteString(" Re-issuing create with the SAME name edits that schedule in place, timing included. To run something once right now, don't schedule it: agents(action=\"run\") or machine(action=\"run\"), or do it yourself.")
-	b.WriteString(" Everything scheduled reports into the cortex, not into this conversation, and runs without it: write `then` to stand on its own, naming what it acts on (which repo, which build, whose order) rather than \"this\" or \"it\".")
+	b.WriteString("delete (by name), relink (a schedule parked because its agent was deleted: name + run_by; it keeps mission, timing, goal and notes, so relink rather than create it again).")
+	b.WriteString(" Before you suggest a schedule or create one, call list: if one already does the job, say so and offer to change it.")
+	b.WriteString(" Re-issuing create with the SAME name edits it in place, timing included. To run something once right now, don't schedule it: agents(action=\"run\") or machine(action=\"run\"), or do it yourself.")
+	b.WriteString(" Everything scheduled reports into the cortex and runs without this conversation: write `then` to stand on its own, naming what it acts on rather than \"this\" or \"it\".")
 
 	params := map[string]ToolParam{
 		"action":       {Type: "string", Enum: []string{"create", "list", "get", "edit", "pause", "resume", "run_now", "delete", "relink"}, Description: "create | list | get | edit | pause | resume | run_now | delete | relink."},
-		"run_by":       {Type: "string", Description: "(relink) The agent that runs the parked schedule from now on, by name or id: usually the one made to replace the deleted agent."},
-		"when":         {Type: "string", Enum: []string{"at", "every", "value_crosses", "output_changes", "posted", "agent_says"}, Description: "(create) The trigger: at (once, at a time) | every (on a clock, report each time) | value_crosses (a URL's value crosses a line) | output_changes (a tool's output changes) | posted (an external POST) | agent_says (an agent judges a condition)."},
-		"find":         {Type: "string", Description: "(edit) A passage of what it does now, copied exactly, to change in place with replace. It must appear exactly once."},
+		"run_by":       {Type: "string", Description: "(relink) The agent that runs the parked schedule from now on, by name or id."},
+		"when":         {Type: "string", Enum: []string{"at", "every", "value_crosses", "output_changes", "posted", "agent_says"}, Description: "(create) The trigger; see the description."},
+		"find":         {Type: "string", Description: "(edit) A passage of what it does now, copied exactly and appearing once, to change with replace."},
 		"replace":      {Type: "string", Description: "(edit, with find) What the found passage becomes. Empty removes it."},
-		"append":       {Type: "string", Description: "(edit) A line or paragraph added to the end of what it does, e.g. a new rule. The rest is kept as it is."},
-		"then":         {Type: "string", Description: "(create, edit) What to do when it fires, in plain words. edit with then replaces the WHOLE of what it does: use find/replace or append for a change to part of it. every: the mission run each time (\"fetch the forecast and post it to the family chat\"). at / monitors: handed to you on wake (\"tell the user it's 1:10pm, as they asked\")."},
-		"time":         {Type: "string", Description: "(create) When, as the user said it, in their own zone (the one time_in_zone reports; never convert to UTC). at: \"13:10\", \"1:10pm\", \"in 20 minutes\", or ISO8601. every: \"daily 08:00\", \"weekdays 17:00\", \"FRI 21:30\", \"every 15 minutes\", \"hourly\", set times \"09:00,13:00\", once a month \"monthly on the 28th at 9am\" / \"monthly on the last day at 9am\" / \"monthly on the 2nd to last day at 9am\" (a day a month lacks runs on its last day), or once a year \"DEC-25 09:00\" / \"every year on Dec 25 at 9am\". Monitors: optional set times of day to check, \"08:00\" or \"08:00,18:00\", instead of check_every."},
-		"name":         {Type: "string", Description: "(create: optional, one is made up; pause/resume/run_now/delete: required) Short name, e.g. \"daily-weather\", \"nvda-below\"."},
-		"agent":        {Type: "string", Description: "(at: who is woken to do it, default you; every: who runs it, default you; agent_says: who checks, default you; list / delete: WHOSE schedules to act on, another of your own agents by name or id, or \"all\" for every agent you own, list only) Name or id of an existing agent."},
+		"append":       {Type: "string", Description: "(edit) A line added to the end of what it does; the rest is kept."},
+		"then":         {Type: "string", Description: "(create, edit) What to do when it fires, in plain words: for every, the mission each run; for at and monitors, what you are handed on wake. On edit it replaces the WHOLE of what it does: use find/replace or append for part of it."},
+		"time":         {Type: "string", Description: "(create) When, as the user said it, in their own zone (never convert to UTC). at: \"1:10pm\", \"in 20 minutes\", or ISO8601. every: \"daily 08:00\", \"weekdays 17:00\", \"FRI 21:30\", \"every 15 minutes\", \"hourly\", \"09:00,13:00\", \"monthly on the 28th at 9am\" / \"monthly on the last day at 9am\" / \"monthly on the 2nd to last day at 9am\", \"every year on Dec 25 at 9am\". Monitors: optional times of day to check (\"08:00,18:00\") instead of check_every."},
+		"name":         {Type: "string", Description: "Short name: optional on create (one is made up), required to act on one."},
+		"agent":        {Type: "string", Description: "An existing agent, by name or id, default you: who is woken (at), runs it (every) or checks (agent_says); for list / delete, whose schedules (\"all\" lists every agent you own)."},
 		"pipeline":     {Type: "string", Description: "(every, instead of agent) A stored pipeline to run; `then` becomes its input."},
 		"machine":      {Type: "string", Description: "(every, instead of agent) A stored machine to run; `then` becomes its input."},
-		"start_at":     {Type: "string", Description: "(every with an interval, optional) ISO8601 first run, e.g. 2026-06-10T08:00:00-07:00; then the interval from there."},
-		"stop_after":   {Type: "number", Description: "(every / monitors, optional) Stop after this many runs (every) or alerts (monitors): \"just once\" = 1, \"do this 5 times\" = 5. Omit to keep going until stopped."},
-		"stop_on":      {Type: "string", Description: "(every, optional) The last day it runs, YYYY-MM-DD in the user's zone: \"until the end of November\" = 2026-11-30."},
-		"days":         {Type: "string", Description: "(every, optional) Which days it runs: \"weekdays\", \"weekends\", or day names like \"mon,wed,fri\". Omit for every day, or when time already names the days."},
-		"until":        {Type: "string", Description: "(every / monitors, optional) Makes it an OBJECTIVE rather than a plain cadence: the goal in plain words that makes it DONE (\"the PR is merged\"). Judged after each run or fire from what it actually did; it stops itself when true."},
+		"start_at":     {Type: "string", Description: "(every with an interval, optional) ISO8601 time of the first run; the interval counts from there."},
+		"stop_after":   {Type: "number", Description: "(every / monitors, optional) Stop after this many runs (every) or alerts (monitors). Omit to keep going."},
+		"stop_on":      {Type: "string", Description: "(every, optional) The last day it runs, YYYY-MM-DD in the user's zone."},
+		"days":         {Type: "string", Description: "(every, optional) \"weekdays\", \"weekends\" or day names (\"mon,wed,fri\"). Omit for every day or when time names the days."},
+		"until":        {Type: "string", Description: "(every / monitors, optional) Makes it an OBJECTIVE: the goal in plain words that makes it DONE, judged after each run from what it did; it stops when true."},
 		"max_attempts": {Type: "integer", Description: "(with until, optional) How many runs may end with the goal unmet before it stops trying."},
 	}
 	if hasOp {
 		for k, v := range map[string]ToolParam{
-			"check_every":    {Type: "string", Description: "(monitors) How often to check: \"30s\", \"5 minutes\", \"1 hour\". Minimum 30s. Default: value_crosses 15 minutes, output_changes 1 minute, agent_says 15 minutes. Match how fast the thing can actually change."},
-			"url":            {Type: "string", Description: "(value_crosses) The URL fetched each check, e.g. a finance JSON API."},
-			"json_path":      {Type: "string", Description: "(value_crosses) Dotted path into the JSON response, indices included, e.g. \"quoteResponse.result.0.regularMarketPrice\". Omit json_path and regex to compare the whole body."},
+			"check_every":    {Type: "string", Description: "(monitors) How often to check (\"30s\", \"5 minutes\", minimum 30s). Defaults: value_crosses and agent_says 15 minutes, output_changes 1 minute. Match how fast the thing can change."},
+			"url":            {Type: "string", Description: "(value_crosses) The URL fetched each check."},
+			"json_path":      {Type: "string", Description: "(value_crosses) Dotted path into the JSON response, indices included (\"result.0.price\"). Omit json_path and regex to compare the whole body."},
 			"regex":          {Type: "string", Description: "(value_crosses) Alternative extraction: first capture group against the body."},
-			"compare_op":     {Type: "string", Enum: []string{"<", ">", "<=", ">=", "==", "!=", "contains"}, Description: "(value_crosses) Fires when value <op> threshold. < > <= >= need a numeric threshold; a time of day is when=\"at\", not a comparison."},
-			"threshold":      {Type: "string", Description: "(value_crosses) The value compared against, as a string: \"150\", \"error\"."},
-			"tool_name":      {Type: "string", Description: "(output_changes) The tool run each check; you are woken only when its output changes. read_chat for a chat, fetch_url for a page."},
-			"tool_args":      {Type: "object", Description: "(output_changes) Arguments passed to tool_name every check, e.g. {\"chat_id\":\"any;+;chat123\",\"limit\":10}."},
-			"format_script":  {Type: "string", Description: "(output_changes, optional) Sandboxed python shaping the alert: reads {\"prior\",\"current\"} JSON on stdin, prints the alert; print \"SKIP\" to drop a change. Empty output falls back to the built-in diff."},
-			"check":          {Type: "string", Description: "(agent_says) The question the checking agent answers each check. Tell it to answer the match word only when the event has happened, and a clean NONE otherwise."},
-			"match_contains": {Type: "string", Description: "(agent_says) Fires when the answer begins with this word (case-insensitive). Default \"YES\". The checker is told to begin with it or with NONE."},
-			"notify":         {Type: "string", Enum: []string{"channel", "direct", "text"}, Description: "(at / monitors) channel (default): wake you here so you react in your own words. direct: post the change into this thread with NO LLM. text: text the owner's phone, no LLM."},
-			"deliver_to":     {Type: "string", Description: "(monitors, optional) A chat_id from list_chats: the alert is posted straight to THAT conversation with no LLM instead of waking you."},
-			"bulletin":       {Type: "string", Description: "(monitors, optional) A bulletin board name: each change is posted there with no LLM for every following agent to read."},
-			"wake_agent":     {Type: "string", Description: "(monitors, optional) Another agent to wake instead of you, so the alert lands in its thread. Only when wiring a watch for a different agent."},
+			"compare_op":     {Type: "string", Enum: []string{"<", ">", "<=", ">=", "==", "!=", "contains"}, Description: "(value_crosses) Fires when value <op> threshold; < > <= >= need a number. A time of day is when=\"at\", not a comparison."},
+			"threshold":      {Type: "string", Description: "(value_crosses) The value compared against, as a string."},
+			"tool_name":      {Type: "string", Description: "(output_changes) The tool run each check (read_chat for a chat, fetch_url for a page); you are woken only when its output changes."},
+			"tool_args":      {Type: "object", Description: "(output_changes) Arguments passed to tool_name every check."},
+			"format_script":  {Type: "string", Description: "(output_changes, optional) Sandboxed python shaping the alert: reads {\"prior\",\"current\"} JSON on stdin, prints the alert, or \"SKIP\" to drop the change; empty output uses the built-in diff."},
+			"check":          {Type: "string", Description: "(agent_says) The question checked each time; tell it to answer the match word only when the event has happened, NONE otherwise."},
+			"match_contains": {Type: "string", Description: "(agent_says) Fires when the answer begins with this word (any case). Default YES."},
+			"notify":         {Type: "string", Enum: []string{"channel", "direct", "text"}, Description: "(at / monitors) channel (default): wake you here to react in your own words. direct: post the change into this thread, no LLM. text: text the owner's phone, no LLM."},
+			"deliver_to":     {Type: "string", Description: "(monitors, optional) A chat_id from list_chats: the alert goes straight there with no LLM instead of waking you."},
+			"bulletin":       {Type: "string", Description: "(monitors, optional) A bulletin board: each change is posted there, no LLM, for its followers."},
+			"wake_agent":     {Type: "string", Description: "(monitors, optional) Another agent to wake instead of you, when wiring a watch for it."},
 		} {
 			params[k] = v
 		}
@@ -207,11 +201,11 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 	}
 	if hasRec {
 		for k, v := range map[string]ToolParam{
-			"random":          {Type: "boolean", Description: "(every, optional) Fire at RANDOM moments instead of a fixed cadence: random gaps between min_gap_minutes and max_gap_minutes, or times_per_day moments a day inside the active_from/active_to window."},
+			"random":          {Type: "boolean", Description: "(every, optional) Fire at RANDOM moments: gaps between min_gap_minutes and max_gap_minutes, or times_per_day a day inside the active window."},
 			"times_per_day":   {Type: "integer", Description: "(every, random) Random fires per day inside the window (1-96)."},
 			"min_gap_minutes": {Type: "integer", Description: "(every, random) Minimum minutes between fires."},
 			"max_gap_minutes": {Type: "integer", Description: "(every, random) Maximum minutes between fires."},
-			"active_from":     {Type: "string", Description: "(every at an interval or random, optional) Daily window start, HH:MM local, with active_to; runs that would land outside it wait for the next window."},
+			"active_from":     {Type: "string", Description: "(every at an interval or random, optional) Daily window start, HH:MM local; runs outside the window wait for it."},
 			"active_to":       {Type: "string", Description: "(every at an interval or random, optional) Daily window end, HH:MM local."},
 		} {
 			params[k] = v
