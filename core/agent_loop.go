@@ -1219,6 +1219,12 @@ func (lr *loopRun) setupPrompt() {
 		// Disagreeing covers correcting the user, not going along with them.
 		lr.addClause(prompts.RealPeopleKey, prompts.RealPeopleClause())
 		lr.addClause(prompts.NumbersKey, prompts.NumbersClause())
+		// Conflicting sources: seen live, an agent told a user where an item
+		// drops as if it were settled while its results already named another
+		// source, then reversed itself two turns later. A disagreement goes on
+		// its own marked line so it is seen, and a newer lookup outranks an
+		// older stored copy. [Numbers] used to carry this for figures only.
+		lr.addClause(prompts.ConflictingKey, prompts.ConflictingClause())
 		// False-precision prevention — the behavioral half of the same concern
 		// the [Numbers] / [Grounding] blocks address: stop the model inventing a
 		// percentage / fraction / dollar figure for rhetorical weight. This is

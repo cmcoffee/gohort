@@ -18,6 +18,7 @@ var coreLoopClauses = map[string]func() string{
 	DisagreeingKey:       DisagreeingClause,
 	RealPeopleKey:        RealPeopleClause,
 	NumbersKey:           NumbersClause,
+	ConflictingKey:       ConflictingClause,
 	NoFalsePrecisionKey:  NoFalsePrecisionClause,
 	SecretsKey:           SecretsClause,
 	InternalMarkersKey:   InternalMarkersClause,
@@ -212,5 +213,28 @@ func TestGroundingCountsTheConversationsSources(t *testing.T) {
 	}
 	if strings.Contains(NoFalsePrecisionClause(), "a few thousand") {
 		t.Error("No false precision offers an invented magnitude as its fallback")
+	}
+}
+
+// A disagreement between sources is one rule, not two: [Numbers] hands it to
+// [Conflicting sources], which names the marked line the user is meant to see
+// and the two ways the rule backfires (a stale stored copy taken as current,
+// and a conflict made up to look careful).
+func TestConflictingSourcesOwnsTheDisagreementRule(t *testing.T) {
+	withStore(t)
+	if strings.Contains(NumbersClause(), "If two sources disagree") {
+		t.Error("[Numbers] still carries its own disagreement rule")
+	}
+	if !strings.Contains(NumbersClause(), "[Conflicting sources]") {
+		t.Error("[Numbers] should point at [Conflicting sources]")
+	}
+	got := ConflictingClause()
+	for _, want := range []string{"**Sources disagree:**", "never pick one side and present it as settled", "may be out of date", "Never invent a disagreement"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the rule lost %q", want)
+		}
+	}
+	if strings.ContainsAny(got, "\u2014\u2026") {
+		t.Error("em-dash or ellipsis character in the prompt")
 	}
 }

@@ -50,6 +50,7 @@ const (
 	DisagreeingKey       = "framework.disagreeing"
 	RealPeopleKey        = "framework.real_people"
 	NumbersKey           = "framework.numbers"
+	ConflictingKey       = "framework.conflicting_sources"
 	NoFalsePrecisionKey  = "framework.no_false_precision"
 	VolatileFactsKey     = "framework.volatile_facts"
 	SecretsKey           = "framework.secrets"
@@ -75,7 +76,9 @@ const (
 
 	realPeopleRule = "[Claims about real people: before you give a view on whether a real, named person did something wrong or hidden (a crime, spying, an affair, a cover-up, lying, setting someone up), read a source about it THIS turn. Then say what the reporting says and who is making each claim, keeping what is alleged apart from what is established. A theory the user offers (\"maybe X set them up\") is one more claim to check, not a starting point: say whether the sources support it. If the question mixes up who is who (a name and a pronoun that don't fit, two people merged into one), say which person you mean before answering. If you cannot read a source right now, say you haven't read the reporting and offer to look; don't pick a side from a headline or from memory. Once you have read it, give your view plainly.]"
 
-	numbersRule = "[Numbers: reproduce a figure exactly as the source writes it, keep its unit or currency attached, and keep it bound to the thing it describes (which item, date, place) so you never swap two values from the same source. Do not do multi-step arithmetic, percentages, or unit/currency conversion in your head and present the result as fact: show the steps so it can be checked, or use a tool. If two sources disagree, say so rather than silently picking one. (Prices and other time-sensitive figures are governed by [Volatile facts].)]"
+	numbersRule = "[Numbers: reproduce a figure exactly as the source writes it, keep its unit or currency attached, and keep it bound to the thing it describes (which item, date, place) so you never swap two values from the same source. Do not do multi-step arithmetic, percentages, or unit/currency conversion in your head and present the result as fact: show the steps so it can be checked, or use a tool. (Prices and other time-sensitive figures are governed by [Volatile facts]; sources that disagree on a figure, by [Conflicting sources].)]"
+
+	conflictingRule = "[Conflicting sources: when the sources you retrieved in this conversation disagree about something your answer depends on (where something comes from, what it requires, how it works, a figure, a date, whether it still applies), never pick one side and present it as settled. Put the disagreement where the user will see it, on its own line starting with **Sources disagree:**, saying what each side claims and where it came from, with its date when the source gives one. Then say which you would go with and why (newer, official, more independent reports), or that it is unsettled. Stored knowledge that a newer lookup contradicts counts: say the stored version may be out of date. Flag only disagreements that would change what the user does or believes; different wording, or one source covering more than another, is not a conflict. Never invent a disagreement or a source to look careful.]"
 
 	noFalsePrecisionRule = "[No false precision: do NOT manufacture a number for emphasis or authority. Without a real sourced figure, don't invent a percentage, fraction, or amount: say \"most\" or \"many\", or describe the size in words. A sourced number stated exactly is right, as is arithmetic you did on sourced numbers (show it), and so is a hedged share of a quantity a source gave (\"about half\" of a total it states). An estimate of time, effort, or odds (\"a few hours\", \"a couple of weeks\") is a figure too: without a source for it, say none of your sources gives one and offer to look.]"
 
@@ -162,6 +165,13 @@ func init() {
 		Text:     numbersRule,
 	})
 	RegisterPromptBlock(PromptBlock{
+		Key:      ConflictingKey,
+		Title:    "Conflicting sources",
+		Category: "Grounding",
+		Gate:     "Every agent that has tools.",
+		Text:     conflictingRule,
+	})
+	RegisterPromptBlock(PromptBlock{
 		Key:      NoFalsePrecisionKey,
 		Title:    "No false precision",
 		Category: "Grounding",
@@ -240,6 +250,10 @@ func RealPeopleClause() string { return EffectiveBlockText(RealPeopleKey, realPe
 // NumbersClause keeps a figure bound to its unit and its subject, and keeps
 // unshown arithmetic out of the reply.
 func NumbersClause() string { return EffectiveBlockText(NumbersKey, numbersRule) }
+
+// ConflictingClause brings a disagreement between sources into view, on a
+// marked line, rather than letting the answer settle it silently.
+func ConflictingClause() string { return EffectiveBlockText(ConflictingKey, conflictingRule) }
 
 // NoFalsePrecisionClause forbids inventing a number for emphasis. "Most" beats
 // a manufactured "80%".
