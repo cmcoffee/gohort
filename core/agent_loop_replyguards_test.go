@@ -13,6 +13,7 @@
 package core
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -381,5 +382,98 @@ func TestATurnsReplyIsRewrittenAtMostTwice(t *testing.T) {
 	g.spend(correctionTruncated)
 	if !g.available(correctionUnsourced) {
 		t.Error("a mechanical re-ask used up a rewrite")
+	}
+}
+
+// silentTool stands in for tools/silent's stay_silent, which core cannot
+// import: it marks the turn's session silenced with the reason given.
+func silentTool() AgentToolDef {
+	return AgentToolDef{
+		Tool: Tool{Name: "stay_silent", Description: "Say nothing this turn.", Parameters: map[string]ToolParam{"reason": {Type: "string"}}},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			if sess := ToolSessionFromContext(ctx); sess != nil {
+				sess.Silenced = true
+				sess.SilencedReason, _ = args["reason"].(string)
+			}
+			return "Silence acknowledged.", nil
+		},
+	}
+}
+
+func runSilence(t *testing.T, sess *ToolSession, turns ...FakeTurn) (*Response, *FakeLLM, []string) {
+	t.Helper()
+	stub := &FakeLLM{Turns: turns}
+	var diags []string
+	resp, _, err := (&AppCore{LLM: stub}).RunAgentLoop(sess.ContextWithSession(context.Background()),
+		[]Message{{Role: "user", Content: "How are you doing"}}, AgentLoopConfig{
+			MaxRounds: 4, Tools: []AgentToolDef{silentTool()},
+			OnDiag: func(kind, detail string) { diags = append(diags, kind) },
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, stub, diags
+}
+
+func quiet(id string) []ToolCall {
+	return []ToolCall{{ID: id, Name: "stay_silent", Args: map[string]any{"reason": "a greeting, answered inline above"}}}
+}
+
+// A person waiting in their chat gets the reply the model wrote beside a
+// silence: it read stay_silent as "I have answered, end the turn", and the
+// loop blanked the reply it had just written.
+func TestASilenceBesideAReplySendsTheReplyToAPersonWaiting(t *testing.T) {
+	sess := &ToolSession{PersonWaiting: true}
+	resp, stub, diags := runSilence(t, sess, FakeTurn{Content: "Doing well, thanks for asking!", ToolCalls: quiet("q1")})
+	if resp == nil || resp.Content != "Doing well, thanks for asking!" {
+		t.Fatalf("the reply was not sent: %+v", resp)
+	}
+	if sess.Silenced || sess.SilencedReason != "" || stub.Calls() != 1 {
+		t.Errorf("silenced=%v reason=%q calls=%d", sess.Silenced, sess.SilencedReason, stub.Calls())
+	}
+	if len(diags) != 1 || diags[0] != "silence-kept-reply" {
+		t.Errorf("breadcrumbs: %v", diags)
+	}
+}
+
+// A silence with no reply and nothing made would leave a person waiting with
+// nothing: it is sent back and the model answers on the next round.
+func TestASilenceThatDeliversNothingIsSentBackToTheModel(t *testing.T) {
+	sess := &ToolSession{PersonWaiting: true}
+	resp, stub, diags := runSilence(t, sess, FakeTurn{ToolCalls: quiet("q1")}, FakeTurn{Content: "I'm doing well. You?"})
+	if resp == nil || resp.Content != "I'm doing well. You?" || stub.Calls() != 2 {
+		t.Fatalf("calls=%d resp=%+v", stub.Calls(), resp)
+	}
+	if sess.Silenced {
+		t.Error("the turn was left silenced")
+	}
+	var told bool
+	for _, m := range stub.Sent(1) {
+		for _, r := range m.ToolResults {
+			if r.ID == "q1" && r.IsError && strings.Contains(r.Content, "the person is waiting for your reply") {
+				told = true
+			}
+		}
+	}
+	if !told {
+		t.Error("the model was not told why its silence came back")
+	}
+	if len(diags) != 1 || diags[0] != "silence-sent-back" {
+		t.Errorf("breadcrumbs: %v", diags)
+	}
+}
+
+// Where nobody waits (a room, a fire, a dispatch) a silence still blanks what
+// was written beside it, and one whose reply is a picture stands.
+func TestASilenceStandsWhereNobodyWaitsOrAPictureIsTheReply(t *testing.T) {
+	room := &ToolSession{}
+	resp, _, diags := runSilence(t, room, FakeTurn{Content: "They were talking to someone else.", ToolCalls: quiet("q1")})
+	if resp == nil || resp.Content != "" || !room.Silenced || len(diags) != 0 {
+		t.Errorf("a room's silence: content=%q silenced=%v diags=%v", resp.Content, room.Silenced, diags)
+	}
+	pic := &ToolSession{PersonWaiting: true, Images: []string{"aGk="}}
+	_, stub, diags := runSilence(t, pic, FakeTurn{ToolCalls: quiet("q1")})
+	if !pic.Silenced || stub.Calls() != 1 || len(diags) != 0 {
+		t.Errorf("a picture as the reply: silenced=%v calls=%d diags=%v", pic.Silenced, stub.Calls(), diags)
 	}
 }

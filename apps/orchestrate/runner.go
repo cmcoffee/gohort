@@ -252,6 +252,9 @@ func (t *chatTurn) runPlan(msgs []ChatMessage) (steps []PlanStep, question, dire
 
 	Debug("[orchestrate.orch] runPlan: building tool session")
 	pr.sess = t.newToolSession()
+	// A live send: the person who typed it is waiting for the reply, which a
+	// silence may not drop (fires, dispatches and channel turns stay free to).
+	pr.sess.PersonWaiting = t.prep != nil
 	// Persist any managed-workspace switch this inline turn performs so
 	// the next step/turn's session lands in the same workspace.
 	defer t.captureActiveWorkspace(pr.sess)

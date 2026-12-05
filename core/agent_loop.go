@@ -5078,6 +5078,14 @@ func (lr *loopRun) settleToolRound() loopAction {
 	// loop server-side so no further LLM rounds happen.
 	for _, w := range lr.rs.work {
 		if w.tc.Name == "stay_silent" && !lr.rs.results[w.index].IsError {
+			if sess := ToolSessionFromContext(lr.ctx); sess != nil && sess.PersonWaiting {
+				if !lr.silenceWithPersonWaiting(sess, w.index) {
+					break // sent back: the model answers next round
+				}
+				if !sess.Silenced {
+					return lr.exit(lr.rs.resp, lr.history, nil) // the text beside it is the reply
+				}
+			}
 			Debug("[agent_loop] stay_silent fired: closing turn")
 			// Honor the suppression — stay_silent's whole purpose. Blank the
 			// reply text so every caller (web reply, channel outbound,

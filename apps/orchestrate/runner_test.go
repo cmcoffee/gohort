@@ -298,3 +298,14 @@ func TestTheChatLoopAsksWhetherSideNotesEndTheTurn(t *testing.T) {
 		t.Error("the chat turn's loop no longer ends on a reply beside side notes")
 	}
 }
+
+// A live send marks its session as having a person waiting, which is what
+// lets the loop keep a reply written beside stay_silent and send back a
+// silence that would deliver nothing. Fires, dispatches and channel turns
+// have no prep clock and stay free to be silent.
+func TestALiveSendMarksAPersonWaiting(t *testing.T) {
+	body := funcBody(t, readFile(t, "runner.go"), "func (t *chatTurn) runPlan(msgs []ChatMessage) (steps []PlanStep, question, directReply string, err error) {")
+	if !strings.Contains(body, "pr.sess.PersonWaiting = t.prep != nil") {
+		t.Error("the chat turn no longer marks a live send as having a person waiting")
+	}
+}

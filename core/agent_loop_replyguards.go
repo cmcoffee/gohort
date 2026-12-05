@@ -1483,3 +1483,48 @@ func (lr *loopRun) settleGuardOutcomes(resp *Response) {
 	}
 	lr.guardPending = nil
 }
+
+// silenceSentBack is the tool result a silence gets when a person is waiting
+// and nothing would reach them.
+const silenceSentBack = "Not silenced: the person is waiting for your reply in this conversation, and nothing you made this turn would reach them. Answer them in text now. stay_silent is for a turn whose reply is a picture or file you made, or for rooms and runs where nobody is waiting on you."
+
+// silenceWithPersonWaiting settles a stay_silent call on a turn a person sent
+// from their chat and is waiting on. It reports whether the turn closes.
+//
+// A model can read stay_silent as "I have answered, end the turn": it wrote
+// "Hey! What's up?" and called it in the same response, or called it alone on
+// "How are you doing" with "answered inline above" as its reason. The loop
+// blanks text sent beside a silence (a room it was not addressed in must get
+// nothing), so either way the person got no reply.
+//
+//   - Text written beside the silence is the reply: the silence is lifted and
+//     the turn closes with it.
+//   - With no text and nothing made (no picture, no video, no held reply),
+//     nothing would reach the person: the call is sent back, lifted, and the
+//     model answers next round.
+//   - A silence whose reply is an attachment stands.
+//
+// Each lift leaves a breadcrumb on the turn.
+func (lr *loopRun) silenceWithPersonWaiting(sess *ToolSession, idx int) bool {
+	text := ""
+	if lr.rs.resp != nil {
+		text = strings.TrimSpace(lr.rs.resp.Content)
+	}
+	why := sess.SilencedReason
+	if text != "" {
+		sess.Silenced, sess.SilencedReason = false, ""
+		Log("[agent_loop] round %d: stay_silent came with a %d-character reply and a person is waiting; sent the reply (reason given: %q)", lr.round, len(text), why)
+		lr.emitDiag("silence-kept-reply", "The model called stay_silent with a reply written beside it. The person was waiting, so the reply was sent.")
+		return true
+	}
+	if len(sess.Images)+len(sess.Videos)+len(sess.inThreadReply) > 0 {
+		return true
+	}
+	sess.Silenced, sess.SilencedReason = false, ""
+	// The round's results message in history holds this same slice
+	// (ToolResults: lr.rs.results), so the model reads this next round.
+	lr.rs.results[idx].Content, lr.rs.results[idx].IsError = silenceSentBack, true
+	Log("[agent_loop] round %d: stay_silent would have left a waiting person with nothing; sent back to the model (reason given: %q)", lr.round, why)
+	lr.emitDiag("silence-sent-back", fmt.Sprintf("The model called stay_silent with no reply and nothing to deliver (its reason: %q). The person was waiting, so it was asked to answer.", why))
+	return false
+}
