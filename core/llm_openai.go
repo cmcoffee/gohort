@@ -509,6 +509,80 @@ func init() {
 	})
 }
 
+// fieldContinueFinal is how a decision (ChatConfig.DecidePrefix) is put to a
+// model: its reply pre-started and continued by one token (continue_final_
+// message), until the model's chat template refuses that; vLLM's Qwen4
+// renderers do, Rust and Python alike ("qwen4 renderer does not support
+// continue_final_message"). Then it is asked to begin its reply with the
+// prefix, and the decision is read at the position after it.
+const fieldContinueFinal = "continue_final_message"
+
+func init() {
+	registerRequestField(requestField{
+		key: fieldContinueFinal,
+		top: "continue",
+		next: func(current string, err error) (string, bool) {
+			if current == "continue" && isContinueFinalRefusedErr(err) {
+				return "instruct", true
+			}
+			return "", false
+		},
+		said: func(model, _, _ string, _ error) {
+			Log("[llm] %s cannot continue a pre-started reply: decisions ask it to begin with the prefix instead", model)
+		},
+		label: "A pre-started reply (continue_final_message), for quick decisions",
+		sends: func(string) string {
+			return "an instruction to begin the reply with the same words; the decision is read at the token after them"
+		},
+	})
+}
+
+// decideInstructed reports whether this model's decisions go by instruction
+// rather than a pre-started reply.
+func decideInstructed(model string) bool {
+	return adaptedStep(model, fieldContinueFinal) == "instruct"
+}
+
+// isContinueFinalRefusedErr reports whether a 400 refused continuing the
+// final message.
+func isContinueFinalRefusedErr(err error) bool {
+	var ae *APIError
+	if !errors.As(err, &ae) || ae.StatusCode != http.StatusBadRequest {
+		return false
+	}
+	msg := strings.ToLower(ae.Message)
+	return strings.Contains(msg, "continue_final_message") || strings.Contains(msg, "does not support continuing")
+}
+
+// decideInstructedTokens is how far an instructed decision may run: the
+// prefix, the token after it, and room for a model that adds a word first.
+const decideInstructedTokens = 16
+
+// tokenAfterPrefix is the position, among the reply's tokens, of the token
+// after prefix: where an instructed decision reads its alternatives. When
+// the prefix ends inside a token ("(A" after "Answer: ("), it is that token,
+// whose alternatives then carry the label after the prefix's tail. -1 when
+// the reply never wrote the prefix.
+func tokenAfterPrefix(tokens []string, prefix string) int {
+	want := strings.TrimSpace(prefix)
+	if want == "" {
+		return 0
+	}
+	acc := ""
+	for i, tok := range tokens {
+		acc += tok
+		at := strings.Index(acc, want)
+		if at < 0 {
+			continue
+		}
+		if at+len(want) == len(acc) {
+			return i + 1
+		}
+		return i
+	}
+	return -1
+}
+
 // reasoningEffortRefused reports whether this model has refused the field.
 func reasoningEffortRefused(model string) bool {
 	return adaptedStep(model, fieldReasoningEffort) == "omit"
@@ -529,6 +603,9 @@ func isUnsupportedReasoningEffortErr(err error) bool {
 // request actually carried, then returns the error unchanged for the retry
 // layer (doWithRetry) to rebuild the call without the field.
 func noteIfReasoningEffortRefused(payload oaiRequest, err error) error {
+	if payload.ContinueFinalMessage && adaptFrom(payload.Model, fieldContinueFinal, err) {
+		return adaptedRetry{field: fieldContinueFinal, error: err}
+	}
 	if payload.ReasoningEffort != "" {
 		adaptFrom(payload.Model, fieldReasoningEffort, err)
 	}
@@ -1358,6 +1435,7 @@ type oaiResponse struct {
 		FinishReason string `json:"finish_reason,omitempty"`
 		Logprobs     *struct {
 			Content []struct {
+				Token       string `json:"token"`
 				TopLogprobs []struct {
 					Token   string  `json:"token"`
 					Logprob float64 `json:"logprob"`
@@ -2354,11 +2432,20 @@ func (c *openAIClient) Chat(ctx context.Context, messages []Message, opts ...Cha
 		if !c.vllm {
 			return nil, &APIError{Provider: c.provider(), Message: "a decision needs a vLLM server: this model is served by " + c.provider()}
 		}
-		// The reply is pre-started and continued by one token, whose
-		// alternatives are the decision's answer.
-		no := false
-		payload.Messages = append(payload.Messages, oaiMessage{Role: "assistant", Content: oaiTextContent(cfg.DecidePrefix)})
-		payload.ContinueFinalMessage, payload.AddGenerationPrompt, payload.MaxTokens = true, &no, 1
+		if decideInstructed(cfg.Model) {
+			// This model cannot continue a pre-started reply
+			// (fieldContinueFinal): it is asked to begin with the prefix,
+			// and the decision is read at the token after it
+			// (tokenAfterPrefix).
+			payload.Messages = append(payload.Messages, oaiMessage{Role: "user", Content: oaiTextContent("Begin your reply with exactly: " + cfg.DecidePrefix)})
+			payload.MaxTokens = decideInstructedTokens
+		} else {
+			// The reply is pre-started and continued by one token, whose
+			// alternatives are the decision's answer.
+			no := false
+			payload.Messages = append(payload.Messages, oaiMessage{Role: "assistant", Content: oaiTextContent(cfg.DecidePrefix)})
+			payload.ContinueFinalMessage, payload.AddGenerationPrompt, payload.MaxTokens = true, &no, 1
+		}
 		payload.Logprobs, payload.TopLogprobs = true, max(cfg.TopLogprobs, 1)
 	}
 	c.applySamplers(&payload, cfg)
@@ -2499,11 +2586,25 @@ func (c *openAIClient) Chat(ctx context.Context, messages []Message, opts ...Cha
 		StopReason: finishReason,
 	}
 	if len(result.Choices) > 0 && result.Choices[0].Logprobs != nil && len(result.Choices[0].Logprobs.Content) > 0 {
-		for _, tl := range result.Choices[0].Logprobs.Content[0].TopLogprobs {
-			out.TopLogprobs = append(out.TopLogprobs, struct {
-				Token   string
-				Logprob float64
-			}{tl.Token, tl.Logprob})
+		// A pre-started reply's decision is its first token; an instructed
+		// one's is the token after the prefix the reply was told to begin
+		// with, and none when it did not write it.
+		content := result.Choices[0].Logprobs.Content
+		at := 0
+		if cfg.DecidePrefix != "" && !payload.ContinueFinalMessage {
+			tokens := make([]string, len(content))
+			for i := range content {
+				tokens[i] = content[i].Token
+			}
+			at = tokenAfterPrefix(tokens, cfg.DecidePrefix)
+		}
+		if at >= 0 && at < len(content) {
+			for _, tl := range content[at].TopLogprobs {
+				out.TopLogprobs = append(out.TopLogprobs, struct {
+					Token   string
+					Logprob float64
+				}{tl.Token, tl.Logprob})
+			}
 		}
 	}
 	if result.Timings != nil {

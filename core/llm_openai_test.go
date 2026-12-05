@@ -244,3 +244,81 @@ func TestPrefilledFromCacheReport(t *testing.T) {
 		}
 	}
 }
+
+// vLLM's Qwen4 renderers refuse to continue a pre-started reply, which is how
+// a decision is asked. The refusal is learned for the model and the call
+// retried: the model is told to begin its reply with the prefix, and the
+// decision is read at the token after it.
+func TestADecisionAsksAModelThatCannotContinueByInstruction(t *testing.T) {
+	adaptTestDB(t)
+	forgetAdaptations(fieldContinueFinal)
+	srv, sent := captureServer(t, 200, func(b []byte) (int, string) {
+		if strings.Contains(string(b), `"continue_final_message":true`) {
+			return 400, `{"error":{"message":"qwen4 renderer does not support continue_final_message"}}`
+		}
+		tok := func(s string, alts ...[2]any) map[string]any {
+			var top []map[string]any
+			for _, a := range alts {
+				top = append(top, map[string]any{"token": a[0], "logprob": a[1]})
+			}
+			return map[string]any{"token": s, "top_logprobs": top}
+		}
+		out, _ := json.Marshal(map[string]any{
+			"choices": []any{map[string]any{
+				"message":       map[string]any{"role": "assistant", "content": "Answer: (B)"},
+				"finish_reason": "stop",
+				"logprobs": map[string]any{"content": []any{
+					tok("Answer"), tok(":"), tok(" ("),
+					tok("B", [2]any{"B", -0.1}, [2]any{"A", -2.4}),
+					tok(")"),
+				}},
+			}},
+			"usage": map[string]any{"prompt_tokens": 40, "completion_tokens": 5},
+		})
+		return 200, string(out)
+	})
+	llm, err := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "qwen4-test", Endpoint: srv.URL, SeparateServer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := llm.Chat(context.Background(), []Message{{Role: "user", Content: "(A) yes\n(B) no\n\nAnswer with the letter of one option."}},
+		func(c *ChatConfig) { c.DecidePrefix, c.TopLogprobs = "Answer: (", 5 })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(resp.TopLogprobs) != 2 || resp.TopLogprobs[0].Token != "B" {
+		t.Errorf("the decision's alternatives: %+v; want B then A, read after the prefix", resp.TopLogprobs)
+	}
+	bodies := sent()
+	if len(bodies) != 2 {
+		t.Fatalf("%d requests, want the refused one and its retry", len(bodies))
+	}
+	var retry map[string]any
+	json.Unmarshal(bodies[1], &retry)
+	msgs, _ := retry["messages"].([]any)
+	last, _ := msgs[len(msgs)-1].(map[string]any)
+	if _, cont := retry["continue_final_message"]; cont || last["role"] != "user" || !strings.Contains(fmt.Sprint(last["content"]), "Begin your reply with exactly: Answer: (") {
+		t.Errorf("the retry: continue_final_message present %v, last message %v", cont, last)
+	}
+	if !decideInstructed("qwen4-test") {
+		t.Error("the refusal was not learned for the model")
+	}
+}
+
+// Where an instructed decision reads: the token after the prefix, or the
+// token the prefix ends inside, or nowhere when the reply never wrote it.
+func TestTheTokenAfterThePrefix(t *testing.T) {
+	for _, c := range []struct {
+		tokens []string
+		want   int
+	}{
+		{[]string{"Answer", ":", " (", "B", ")"}, 3},
+		{[]string{"Answer", ":", " (A", ")"}, 2},
+		{[]string{" Answer: (", "C"}, 1},
+		{[]string{"Sure", ",", " B"}, -1},
+	} {
+		if got := tokenAfterPrefix(c.tokens, "Answer: ("); got != c.want {
+			t.Errorf("%q: %d, want %d", c.tokens, got, c.want)
+		}
+	}
+}
