@@ -61,3 +61,40 @@ func TestReadOutputFinishesATruncatedResult(t *testing.T) {
 		t.Error("an unknown id must be an error the agent can act on")
 	}
 }
+
+// The tool takes the search options as an agent passes them: booleans,
+// strings, and times in the forms search_bundle reads, and says which one it
+// could not read.
+func TestReadOutputTakesTheSearchOptions(t *testing.T) {
+	var b strings.Builder
+	for i := 0; i < 50; i++ {
+		b.WriteString("2026-12-03 10:00:")
+		b.WriteString([]string{"0", "1", "2", "3", "4"}[i/10])
+		b.WriteString([]string{"0", "1", "2", "3", "4", "5", "6", "7", "8", "9"}[i%10])
+		if i%10 == 3 {
+			b.WriteString(" ERROR timeout talking to db-7\n")
+		} else {
+			b.WriteString(" INFO request served in 12ms\n")
+		}
+	}
+	reply := SpillOutput(b.String(), 300, "read_output")
+	id := reply[strings.Index(reply, `output_id="`)+11:]
+	id = id[:strings.Index(id, `"`)]
+	tool := new(ReadOutputTool)
+
+	out, err := tool.Run(map[string]any{"output_id": id, "group": true})
+	if err != nil || !strings.Contains(out, "in 2 shape(s)") {
+		t.Errorf("group: %v\n%s", err, out)
+	}
+	out, err = tool.Run(map[string]any{"output_id": id, "grep": "error", "count": true, "since": "2026-12-03 10:00:20"})
+	if err != nil || !strings.HasPrefix(out, `3 of 51 lines match "error"`) {
+		t.Errorf("count in a window: %v %q", err, out)
+	}
+	out, err = tool.Run(map[string]any{"output_id": id, "grep": "served", "exclude": "12ms", "count": true})
+	if err != nil || !strings.HasPrefix(out, "no line") {
+		t.Errorf("exclude: %v %q", err, out)
+	}
+	if _, err := tool.Run(map[string]any{"output_id": id, "grep": "x", "until": "last tuesday"}); err == nil || !strings.Contains(err.Error(), "until") {
+		t.Errorf("an unreadable time should be named: %v", err)
+	}
+}

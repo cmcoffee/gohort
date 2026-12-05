@@ -31,7 +31,7 @@ func (t *ReadOutputTool) Name() string { return "read_output" }
 func (t *ReadOutputTool) IsFrameworkTool() bool { return true }
 
 func (t *ReadOutputTool) Desc() string {
-	return "Read the rest of a result that was truncated. When a tool's reply ends with an output_id, pass it here to continue: offset reads the next window, grep returns only the matching lines (each with its line number and @offset, so offset then reads around a hit). Nothing is re-run: the full result was kept when it overflowed."
+	return "Read the rest of a result that was truncated. When a tool's reply ends with an output_id, pass it here to continue: offset reads the next window, grep returns only the matching lines (each with its line number and @offset, so offset then reads around a hit). exclude, group (lines by shape, with counts), count, since and until narrow or summarize a search, so a long log is read here rather than through grep, sed and uniq in a shell. Nothing is re-run: the full result was kept when it overflowed."
 }
 
 func (t *ReadOutputTool) Caps() []Capability { return []Capability{CapRead} }
@@ -42,6 +42,11 @@ func (t *ReadOutputTool) Params() map[string]ToolParam {
 		"offset":    {Type: "number", Description: "Character offset to read from: the value the truncated reply told you to pass, or the @offset on a grep hit. 0 (default) starts at the beginning."},
 		"grep":      {Type: "string", Description: "Return only the lines matching this pattern (case-insensitive; a regular expression when it compiles as one, else a substring) instead of a window. Use this to find one thing in a long result rather than paging through it."},
 		"context":   {Type: "number", Description: "With grep: lines of context before and after each match (default 0)."},
+		"exclude":   {Type: "string", Description: "Drop the lines this also matches (same rules as grep): the \"but not\"."},
+		"group":     {Type: "boolean", Description: "Return the matching lines grouped by shape (numbers, ids, times masked) with counts, most frequent first, then the rarest. With no grep, every line."},
+		"count":     {Type: "boolean", Description: "Return only how many lines match."},
+		"since":     {Type: "string", Description: "Only lines stamped at or after this, e.g. \"2026-03-14 02:00:00\". Lines with no timestamp are kept."},
+		"until":     {Type: "string", Description: "Only lines stamped at or before this, same formats as since."},
 		"max_chars": {Type: "number", Description: "Window size (default 10000, ceiling 30000)."},
 	}
 }
@@ -74,8 +79,29 @@ func (t *ReadOutputTool) Run(args map[string]any) (string, error) {
 		context = int(v)
 	}
 	grep, _ := args["grep"].(string)
+	exclude, _ := args["exclude"].(string)
+	group, _ := args["group"].(bool)
+	count, _ := args["count"].(bool)
+	since, err := ParseBundleArgTime(strings.TrimSpace(fmt.Sprint(orEmpty(args["since"]))))
+	if err != nil {
+		return "", fmt.Errorf("since: %w", err)
+	}
+	until, err := ParseBundleArgTime(strings.TrimSpace(fmt.Sprint(orEmpty(args["until"]))))
+	if err != nil {
+		return "", fmt.Errorf("until: %w", err)
+	}
 	return OutputPage{
 		ID: id, Offset: offset, Max: max, Tool: "read_output",
 		Grep: grep, Context: context,
+		Exclude: exclude, Group: group, Count: count, Since: since, Until: until,
 	}.Read()
+}
+
+// orEmpty is v, or "" for an argument that was not passed (fmt.Sprint of a
+// nil is "<nil>", which no time parses).
+func orEmpty(v any) any {
+	if v == nil {
+		return ""
+	}
+	return v
 }

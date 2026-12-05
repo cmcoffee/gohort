@@ -116,7 +116,12 @@ func maybeSpillToolResult(sess *ToolSession, toolName, body string) (string, boo
 		return "", false
 	}
 	rel := filepath.Join(spillDirName, fname)
-	stub := renderSpillStub(toolName, rel, body)
+	// The same body is kept for read_output as well, as the tool returned it
+	// (its fence included, which read_output carries onto every reply), so
+	// the agent searches it with grep, exclude, group and a time window
+	// rather than through a shell. The file stays for scripts.
+	id := KeepOutput(body)
+	stub := renderSpillStub(toolName, rel, body, id)
 	switch {
 	case cut:
 		// A cut body is not "ready to parse": decoded, it is a fragment, and
@@ -128,6 +133,11 @@ func maybeSpillToolResult(sess *ToolSession, toolName, body string) (string, boo
 	Log("[spill] %s → %s (%d bytes, stub=%d bytes)", toolName, rel, len(body), len(stub))
 	return stub, true
 }
+
+// spillCaptureBytes is how much of one body read_output keeps
+// (spilledOutputEntryBytes in core/paged_output.go); a larger body is kept
+// from its head, and the stub says the file holds the rest.
+const spillCaptureBytes = 2 << 20
 
 // spillCutMarker opens the line a size cap puts after a body it cut.
 const spillCutMarker = "\n... [TRUNCATED"
@@ -166,7 +176,7 @@ func spillFileBody(body string) (string, bool) {
 // the workspace query actions explicitly so the LLM doesn't have to
 // remember the API surface — the message itself documents the next
 // move.
-func renderSpillStub(toolName, rel, body string) string {
+func renderSpillStub(toolName, rel, body, id string) string {
 	head := body
 	if len(head) > spillHeadBytes {
 		head = head[:spillHeadBytes]
@@ -183,13 +193,16 @@ func renderSpillStub(toolName, rel, body string) string {
 		fmt.Fprintf(&b, "\n--- last %d bytes ---\n%s\n", spillTailBytes, tail)
 	}
 	b.WriteString("\n--- next ---\n")
-	b.WriteString("To explore the rest, use the workspace query actions against this path:\n")
-	fmt.Fprintf(&b, "  workspace(action=\"stat\", path=%q)              → size, mtime, line count, kind hint\n", rel)
-	fmt.Fprintf(&b, "  workspace(action=\"head\", path=%q, lines=N)      → first N lines\n", rel)
-	fmt.Fprintf(&b, "  workspace(action=\"tail\", path=%q, lines=N)      → last N lines\n", rel)
-	fmt.Fprintf(&b, "  workspace(action=\"read_lines\", path=%q, start=A, end=B) → lines A–B\n", rel)
-	fmt.Fprintf(&b, "  workspace(action=\"grep\", path=%q, pattern=\"...\")  → matching lines (RE2)\n", rel)
-	b.WriteString("Pick the action that matches what you need. Don't re-call the original tool: its full output is already on disk.")
+	b.WriteString("Read the rest with read_output, without re-running anything:\n")
+	fmt.Fprintf(&b, "  read_output(output_id=%q, grep=\"...\")      → the matching lines; add exclude=\"...\" for \"but not\", context=N for lines around\n", id)
+	fmt.Fprintf(&b, "  read_output(output_id=%q, group=true)       → every line grouped by shape, with counts (add grep to group only those)\n", id)
+	fmt.Fprintf(&b, "  read_output(output_id=%q, count=true, grep=\"...\") → how many lines match\n", id)
+	fmt.Fprintf(&b, "  read_output(output_id=%q, offset=N)         → a window from character N; since/until narrow any of these by time\n", id)
+	if len(body) > spillCaptureBytes {
+		fmt.Fprintf(&b, "read_output holds the first %d MB of it; the file holds all of it.\n", spillCaptureBytes>>20)
+	}
+	fmt.Fprintf(&b, "The whole body is also the workspace file %q: for a script (parsing JSON, arithmetic) use workspace(action=\"run\") on it, or workspace stat/head/tail/read_lines/grep.\n", rel)
+	b.WriteString("Don't re-call the original tool: its full output is already kept.")
 	return b.String()
 }
 

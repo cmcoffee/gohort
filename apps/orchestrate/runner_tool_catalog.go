@@ -1106,8 +1106,8 @@ func (t *chatTurn) wrapToolsForActivity(sess *ToolSession, tools []AgentToolDef,
 			// Spill-to-workspace guard. When a tool result is larger
 			// than the inline cap, write the full body to the session
 			// workspace and replace `out` with a small stub that points
-			// at it. The LLM then reads slices via workspace(head/tail/
-			// grep/read_lines/stat). Prevents one fat result (a large
+			// at it. The LLM then reads it with read_output (grep, exclude,
+			// group, a time window) or the file with workspace. Prevents one fat result (a large
 			// read_local_file, a verbose agents() dispatch, an unbounded
 			// pipeline output) from blowing the context window.
 			if err == nil {

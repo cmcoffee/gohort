@@ -22,6 +22,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/cmcoffee/gohort/core/bundle"
 )
 
 // WindowText returns up to max bytes of text starting at offset, and the
@@ -185,6 +187,20 @@ type OutputPage struct {
 	Tool    string // the tool name the trailer tells the agent to call
 	Grep    string // when set, return matching lines instead of a window
 	Context int    // lines of context around each match
+	// The rest narrow or reshape a search the way search_bundle does, with
+	// the same engine (core/bundle), so a capture is read as a bundle's file
+	// is rather than through grep, sed and uniq in a shell.
+	Exclude string    // drop the lines this matches too: the "but not"
+	Group   bool      // the matching lines by shape, with counts, instead of the lines
+	Count   bool      // how many lines match, and no lines
+	Since   time.Time // only lines stamped at or after this; unstamped lines are kept
+	Until   time.Time // only lines stamped at or before this
+}
+
+// searching reports whether the page is a search rather than a window.
+func (p OutputPage) searching() bool {
+	return strings.TrimSpace(p.Grep) != "" || strings.TrimSpace(p.Exclude) != "" || p.Group || p.Count ||
+		!p.Since.IsZero() || !p.Until.IsZero()
 }
 
 // ref is the argument the trailer tells the agent to pass to reach this text.
@@ -206,7 +222,18 @@ func (p OutputPage) Read() (string, error) {
 			return "", fmt.Errorf("output_id %q is unknown here: the capture has expired (kept %s), or was made by another instance; re-run the command", p.ID, spilledOutputTTL)
 		}
 	}
-	if strings.TrimSpace(p.Grep) != "" {
+	out, err := p.read(text)
+	// A capture of outside content opened with the untrusted-content fence,
+	// and only the first window carried it: a search or a later window of the
+	// same text came back as plain text, read as the system's own.
+	if err == nil && strings.HasPrefix(text, UntrustedToolResultFence) && !strings.HasPrefix(out, UntrustedToolResultFence) {
+		out = UntrustedToolResultFence + out
+	}
+	return out, err
+}
+
+func (p OutputPage) read(text string) (string, error) {
+	if p.searching() {
 		return p.search(text)
 	}
 	if p.Offset >= len(text) {
@@ -228,30 +255,93 @@ func (p OutputPage) Read() (string, error) {
 // read on through the matches and the way to read around one.
 func (p OutputPage) search(text string) (string, error) {
 	pattern := strings.TrimSpace(p.Grep)
-	match := func(s string) bool { return strings.Contains(strings.ToLower(s), strings.ToLower(pattern)) }
-	if re, err := regexp.Compile("(?i)" + pattern); err == nil {
-		match = re.MatchString
+	match := lineMatcher(pattern)
+	exclude := strings.TrimSpace(p.Exclude)
+	excluded := func(string) bool { return false }
+	if exclude != "" {
+		excluded = lineMatcher(exclude)
 	}
 	lines := strings.Split(text, "\n")
 	starts := make([]int, len(lines)) // character offset each line begins at
 	for i := 1; i < len(lines); i++ {
 		starts[i] = starts[i-1] + len(lines[i-1]) + 1
 	}
-	var hits []int
-	for i, l := range lines {
-		if match(l) {
-			hits = append(hits, i)
+	// A time window and a group's time span read the lines' own timestamps,
+	// in the format most of them share (bundle.DetectFormat).
+	windowed := !p.Since.IsZero() || !p.Until.IsZero()
+	format, year := bundle.FormatText, spilledNow().Year()
+	if windowed || p.Group {
+		sample := lines
+		if len(sample) > 200 {
+			sample = sample[:200]
 		}
+		format = bundle.DetectFormat(sample)
+	}
+	if windowed && format == bundle.FormatText {
+		return "since/until cannot narrow this output: its lines carry no timestamp this reader recognizes. Search it with grep instead.", nil
+	}
+	var hits []int
+	var dropped, outside int
+	for i, l := range lines {
+		if !match(l) {
+			continue
+		}
+		if excluded(l) {
+			dropped++
+			continue
+		}
+		if windowed && !bundle.LineInWindow(format, year, l, p.Since, p.Until) {
+			outside++
+			continue
+		}
+		hits = append(hits, i)
+	}
+	what := "every line"
+	if pattern != "" {
+		what = fmt.Sprintf("%q", pattern)
+	}
+	if exclude != "" {
+		what += fmt.Sprintf(" but not %q", exclude)
+	}
+	var aside []string
+	if dropped > 0 {
+		aside = append(aside, fmt.Sprintf("%d more matched and were excluded", dropped))
+	}
+	if outside > 0 {
+		aside = append(aside, fmt.Sprintf("%d were outside the time window", outside))
+	}
+	asideText := ""
+	if len(aside) > 0 {
+		asideText = " (" + strings.Join(aside, "; ") + ")"
 	}
 	if len(hits) == 0 {
-		return fmt.Sprintf("no line of this output (%d lines) matches %q.", len(lines), pattern), nil
+		return fmt.Sprintf("no line of this output (%d lines) matches %s%s.", len(lines), what, asideText), nil
+	}
+	if p.Count {
+		return fmt.Sprintf("%d of %d lines match %s%s.", len(hits), len(lines), what, asideText), nil
+	}
+	if p.Group {
+		g := bundle.NewGrouper()
+		for _, h := range hits {
+			var when time.Time
+			if format != bundle.FormatText {
+				when, _ = bundle.ParseTime(format, year, lines[h])
+			}
+			g.Add("output", h+1, lines[h], when)
+		}
+		report := fmt.Sprintf("%d of %d lines match %s%s.\n", len(hits), len(lines), what, asideText) + g.Render(300)
+		return p.windowReport(report), nil
 	}
 	ctx := p.Context
 	if ctx < 0 {
 		ctx = 0
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "%d of %d lines match %q:\n", len(hits), len(lines), pattern)
+	if pattern != "" && exclude == "" && !windowed {
+		fmt.Fprintf(&b, "%d of %d lines match %q:\n", len(hits), len(lines), pattern)
+	} else {
+		fmt.Fprintf(&b, "%d of %d lines match %s%s:\n", len(hits), len(lines), what, asideText)
+	}
 	last := -1 // last line index rendered
 	for _, h := range hits {
 		from, to := h-ctx, h+ctx
@@ -285,11 +375,66 @@ func (p OutputPage) search(text string) (string, error) {
 	ref := p.ref()
 	trailer := fmt.Sprintf("\n... [To read around a match: %s(%s, offset=<the @offset on its line>).%s]", p.Tool, ref, p.releaseHint())
 	if end < len(report) {
-		trailer = fmt.Sprintf("\n... [TRUNCATED match list: chars %d–%d of %d. More matches: %s(%s, grep=%q, offset=%d). "+
+		trailer = fmt.Sprintf("\n... [TRUNCATED match list: chars %d–%d of %d. More matches: %s(%s%s, offset=%d). "+
 			"To read around a match: %s(%s, offset=<the @offset on its line>).]",
-			p.Offset, end, len(report), p.Tool, ref, pattern, end, p.Tool, ref)
+			p.Offset, end, len(report), p.Tool, ref, p.filterArgs(), end, p.Tool, ref)
 	}
 	return window + trailer, nil
+}
+
+// lineMatcher matches a line the way search always has: a case-insensitive
+// regular expression when the pattern compiles as one, else a substring, so a
+// bracket in a log line is not a syntax error. An empty pattern matches every
+// line with something on it: a blank line is not a shape or a count.
+func lineMatcher(pattern string) func(string) bool {
+	if pattern == "" {
+		return func(s string) bool { return strings.TrimSpace(s) != "" }
+	}
+	if re, err := regexp.Compile("(?i)" + pattern); err == nil {
+		return re.MatchString
+	}
+	low := strings.ToLower(pattern)
+	return func(s string) bool { return strings.Contains(strings.ToLower(s), low) }
+}
+
+// filterArgs is the search's own arguments as the agent passes them, for a
+// trailer that says how to read on: every filter, so reading on does not
+// quietly widen the search.
+func (p OutputPage) filterArgs() string {
+	var b strings.Builder
+	if g := strings.TrimSpace(p.Grep); g != "" {
+		fmt.Fprintf(&b, ", grep=%q", g)
+	}
+	if e := strings.TrimSpace(p.Exclude); e != "" {
+		fmt.Fprintf(&b, ", exclude=%q", e)
+	}
+	if !p.Since.IsZero() {
+		fmt.Fprintf(&b, ", since=%q", p.Since.Format("2006-01-02 15:04:05"))
+	}
+	if !p.Until.IsZero() {
+		fmt.Fprintf(&b, ", until=%q", p.Until.Format("2006-01-02 15:04:05"))
+	}
+	if p.Group {
+		b.WriteString(", group=true")
+	}
+	if p.Context > 0 {
+		fmt.Fprintf(&b, ", context=%d", p.Context)
+	}
+	return b.String()
+}
+
+// windowReport serves a report (a grouping) by Offset and Max, with a trailer
+// naming how to read on.
+func (p OutputPage) windowReport(report string) string {
+	if p.Offset >= len(report) && p.Offset > 0 {
+		return fmt.Sprintf("offset %d is past the end of this report (%d chars).", p.Offset, len(report))
+	}
+	window, end := WindowText(report, p.Offset, p.Max)
+	if end < len(report) {
+		return window + fmt.Sprintf("\n... [TRUNCATED report: chars %d–%d of %d. More: %s(%s%s, offset=%d).]",
+			p.Offset, end, len(report), p.Tool, p.ref(), p.filterArgs(), end)
+	}
+	return window + p.releaseHint()
 }
 
 // releaseHint is the one sentence that tells the agent it may now let this
