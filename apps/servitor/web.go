@@ -229,6 +229,8 @@ func (T *Servitor) routes(sub *http.ServeMux) {
 	// existing probeSessions queue. See chat_bridge.go / chat_page.go.
 	sub.HandleFunc("/api/chat/v2/events", T.handleChatEvents)
 	sub.HandleFunc("/api/chat/v2/confirm", jsonapi.Post(T.DB, T.handleChatConfirm, jsonapi.MaxBody(1<<16)))
+	// The rules offered on a card's Always (rule_reach.go).
+	sub.HandleFunc("/api/chat/v2/always-options", jsonapi.Get(T.DB, T.handleAlwaysOptions))
 	sub.HandleFunc("/api/profile", jsonapi.Get(T.DB, T.handleProfile))
 	sub.HandleFunc("/api/appliances", jsonapi.Methods{
 		"GET":  jsonapi.Get(T.DB, T.handleApplianceList),

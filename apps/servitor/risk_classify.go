@@ -2322,7 +2322,13 @@ func register_package_rules() {
 	}
 	risk_rules["rpm"] = func(rc *risk_ctx, inv *invocation) {
 		pa := parse_args(inv.args, "--root", "--dbpath", "--define", "-D", "--eval", "--qf", "--queryformat")
-		if pa.has("-i", "--install", "-U", "--upgrade", "-e", "--erase", "-F", "--freshen", "--import", "--rebuilddb", "--initdb", "--setperms", "--setugids", "--restore") {
+		// Every mode that changes the system but install, whose -i is also
+		// query mode's "info": "rpm -qi pkg" reads a package's details.
+		changes := pa.has("--install", "-U", "--upgrade", "-e", "--erase", "-F", "--freshen", "--import", "--rebuilddb", "--initdb", "--setperms", "--setugids", "--restore")
+		if !changes && (pa.has("-q") || pa.has("--query")) {
+			return
+		}
+		if changes || pa.has("-i") {
 			rc.flag(RiskPkgInstall, "rpm installs or removes software")
 			return
 		}

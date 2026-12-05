@@ -82,6 +82,11 @@ type alwaysAllowed struct {
 	// editing there; nil for a rule edited as text.
 	Label string    `json:"label"`
 	Form  *ruleForm `json:"form,omitempty"`
+	// Reach is what the rule lets through of the watched kinds (deleting,
+	// changing data, sending data out, system control, installing), and
+	// Warning says it in a line (rule_reach.go).
+	Reach   []ruleReach `json:"reach,omitempty"`
+	Warning string      `json:"warning,omitempty"`
 }
 
 // listAlwaysAllowed is every Always answer in the user's store, by appliance
@@ -107,7 +112,8 @@ func (T *Servitor) listAlwaysAllowed(user string, udb Database) []alwaysAllowed 
 			}
 			names[appliance] = name
 		}
-		row := alwaysAllowed{ApplianceID: appliance, Appliance: name, Command: cmd, Label: describeRule(cmd)}
+		row := alwaysAllowed{ApplianceID: appliance, Appliance: name, Command: cmd, Label: describeRule(cmd), Reach: reachOfRule(cmd)}
+		row.Warning = describeReach(row.Reach)
 		if f, ok := parseRuleForm(cmd); ok {
 			row.Form = &f
 		}

@@ -383,3 +383,19 @@ func TestLookupScopeEntries(t *testing.T) {
 		t.Error("a system addressed by IP cannot look itself up")
 	}
 }
+
+// rpm's -i is two things: install on its own, and "info" in query mode.
+// A package's details read ungated; installing, upgrading or erasing,
+// bundled or spelled out, still asks.
+func TestRpmQueryInfoIsReadOnly(t *testing.T) {
+	for _, cmd := range []string{"rpm -qi nginx", "rpm -q -i nginx", "rpm -qil openssl 2> /dev/null | head -20", "rpm -qa", "rpm --query --info bash"} {
+		if cat, reason := classify_command(cmd); cat != RiskNone {
+			t.Errorf("%q classified %q (%s); a query reads only", cmd, cat, reason)
+		}
+	}
+	for _, cmd := range []string{"rpm -i pkg.rpm", "rpm -ivh pkg.rpm", "rpm -Uvh pkg.rpm", "rpm -e nginx", "rpm -qi --erase nginx", "rpm -q --import key.asc", "rpm -Uq pkg.rpm"} {
+		if cat, _ := classify_command(cmd); cat != RiskPkgInstall {
+			t.Errorf("%q classified %q; it changes installed software", cmd, cat)
+		}
+	}
+}

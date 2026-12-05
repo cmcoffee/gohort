@@ -738,6 +738,11 @@
         alwaysBox.appendChild(el('div', {class: 'ui-pl-empty', style: 'text-align:left;margin-bottom:6px'},
           ['Rules saved with Always allow, or added below. A command that matches one runs without asking, on that system only. Add a rule by its program, the subcommand that may follow it, whether it may run with sudo, and what may follow it. A rule saved from an approval card that is longer than that (a pipeline, say) is edited as text, where <number> stands for any number, <text> for any word that is not a path, and * for any run of characters within one word. Remove a rule and that command asks again.']));
         alwaysBox.appendChild(addRuleForm());
+        var wide = list.filter(function(it) { return !!it.warning; }).length;
+        if (wide) {
+          alwaysBox.appendChild(el('div', {style: 'text-align:left;margin:6px 0;padding:6px 8px;border:1px solid var(--danger);border-radius:6px;font-size:0.9em'},
+            [wide + (wide === 1 ? ' rule lets' : ' rules let') + ' through commands that delete, change data, send data off the system, control the system or install software, marked below. Edit one to narrow it, or Remove it to have those commands ask again.']));
+        }
         if (!list.length) {
           alwaysBox.appendChild(el('div', {class: 'ui-pl-empty', style: 'text-align:left'},
             ['None yet. Add one above, or answer Always on an approval card.']));
@@ -748,6 +753,13 @@
           var code = el('div', {style: 'margin-top:2px'}, [
             el('div', {style: 'white-space:pre-wrap;word-break:break-word'}, [String(it.label || it.command).replace(/`/g, '')]),
             el('code', {style: 'display:block;white-space:pre-wrap;word-break:break-all;margin-top:2px;font-size:0.8em;opacity:0.7'}, [it.command])]);
+          // What it lets through that is watched for (deleting, changing
+          // data, sending data out, system control, installing), checked by
+          // the server: Edit narrows it, Remove makes it ask again.
+          if (it.warning) {
+            code.appendChild(el('div', {style: 'white-space:pre-wrap;word-break:break-word;margin-top:3px;font-size:0.85em;color:var(--danger)'},
+              ['\u26a0 ' + it.warning]));
+          }
           var info = el('div', {style: 'min-width:0;flex:1'}, [
             el('div', {style: 'font-weight:600'}, [it.appliance]), code]);
           var edit = el('button', {class: 'ui-row-btn', style: 'flex:none'}, ['Edit']);

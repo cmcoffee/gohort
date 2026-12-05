@@ -188,6 +188,7 @@ func (T *Servitor) runMapAppSession(ctx context.Context, id, userID, ownerUser s
 		}
 		pendingCmds.Store(id, cmd)
 		defer pendingCmds.Delete(id)
+		noteAsked(appliance.ID, cmd)
 		card := strings.ReplaceAll(UUIDv4(), "-", "")[:12]
 		emit(id, probeEvent{Kind: "confirm", Text: cmd, Reason: reason, Card: card})
 		settle := func(value, stamp string) {

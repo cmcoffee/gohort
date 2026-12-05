@@ -579,6 +579,7 @@ func (pr *probeRun) awaitApproval(cmd, reason string, wait time.Duration) error 
 	defer pr.confirmMu.Unlock()
 	pendingCmds.Store(pr.id, cmd)
 	defer pendingCmds.Delete(pr.id)
+	noteAsked(pr.appliance.ID, cmd)
 	card := strings.ReplaceAll(UUIDv4(), "-", "")[:12]
 	emit(pr.id, probeEvent{Kind: "confirm", Text: cmd, Reason: reason, Card: card})
 	settle := func(value, stamp string) {

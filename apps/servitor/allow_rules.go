@@ -585,13 +585,19 @@ func wordCovers(r, c allowWord, fixed bool) bool {
 			return false
 		}
 	case !r.quoted && r.text == "<text>":
-		// Any word, but not a path: <text> stands for what a command
-		// searches for or names, and a path reaching anywhere on the
-		// system is what a path pattern is for.
-		if strings.Contains(c.text, "/") {
+		// Any word, but not a path and not a flag: <text> stands for what a
+		// command searches for or names. A path reaching anywhere on the
+		// system is what a path pattern is for, and a flag changes what the
+		// command does ("rpm -qi <text>" is not "rpm -qi --erase").
+		if strings.Contains(c.text, "/") || (strings.HasPrefix(c.text, "-") && !c.quoted) {
 			return false
 		}
 	case !r.quoted && strings.Contains(r.text, "*"):
+		// A glob that does not begin with a dash stands for a name, not a
+		// flag, for the same reason.
+		if !strings.HasPrefix(r.text, "-") && strings.HasPrefix(c.text, "-") && !c.quoted {
+			return false
+		}
 		if m, err := path.Match(r.text, c.text); err != nil || !m {
 			return false
 		}

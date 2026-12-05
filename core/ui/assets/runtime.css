@@ -5780,6 +5780,19 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
 .ui-agent-confirm-input-label { font-size: var(--fs-xs); color: var(--text-hi); }
 .ui-agent-confirm-input { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: var(--fs-sm); width: 100%; box-sizing: border-box; }
 .ui-agent-confirm-input-help { font-size: var(--fs-xs); color: var(--text-mute); white-space: pre-wrap; }
+/* A confirm input's choices (input.choices_url): one per row, the value
+   under its title, a warning in the danger color. */
+.ui-agent-confirm-choices { display: flex; flex-direction: column; gap: 0.3rem; }
+.ui-agent-confirm-choice {
+  display: flex; gap: 0.5rem; align-items: flex-start; cursor: pointer;
+  padding: 0.35rem 0.5rem; border: 1px solid var(--border); border-radius: 6px; min-width: 0;
+}
+.ui-agent-confirm-choice input { margin-top: 0.2rem; flex: none; }
+.ui-agent-confirm-choice.warn { border-color: color-mix(in srgb, var(--danger) 45%, var(--border)); }
+.ui-agent-confirm-choice-b { min-width: 0; display: flex; flex-direction: column; gap: 0.15rem; }
+.ui-agent-confirm-choice-t { font-size: var(--fs-sm); }
+.ui-agent-confirm-choice-v { font-size: var(--fs-xs); white-space: pre-wrap; word-break: break-all; color: var(--text-mute); }
+.ui-agent-confirm-choice-warn { font-size: var(--fs-xs); color: var(--danger); white-space: pre-wrap; }
 .ui-agent-confirm-input-btns { display: flex; gap: 0.4rem; flex-wrap: wrap; }
 /* Resolved confirm card — the operator answered. Drop the warning
  * tint to a neutral/settled look and stamp the chosen disposition so

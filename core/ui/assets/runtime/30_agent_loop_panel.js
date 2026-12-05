@@ -5948,6 +5948,12 @@
     // row gives way to the field, a send button named for the answer, and
     // Back; what was typed rides with the answer as `input`. A refusal from
     // the server leaves the field up with its reason, so it can be fixed.
+    //
+    // input.choices_url, when set, is fetched for values to pick from
+    // ({options: [{value, title, detail, warning, selected}]}), listed above
+    // the field: picking one puts its value in the field, which stays
+    // editable. While they load the list says so and how long; a failure says
+    // so and leaves the field as it was.
     function editConfirmInput(id, action, card, btns) {
       var spec = action.input || {};
       var field = el('input', {type: 'text', class: 'ui-agent-confirm-input',
@@ -5963,6 +5969,7 @@
       });
       var kids = [];
       if (spec.label) kids.push(el('label', {class: 'ui-agent-confirm-input-label'}, [spec.label]));
+      if (spec.choices_url) kids.push(confirmChoices(spec.choices_url, field));
       kids.push(field);
       if (spec.help) kids.push(el('div', {class: 'ui-agent-confirm-input-help'}, [spec.help]));
       kids.push(el('div', {class: 'ui-agent-confirm-input-btns'}, [send, back]));
@@ -5970,6 +5977,53 @@
       btns.replaceWith(row);
       field.focus();
       field.select();
+    }
+
+    // confirmChoices is the list editConfirmInput shows for choices_url.
+    function confirmChoices(url, field) {
+      var box = el('div', {class: 'ui-agent-confirm-choices'});
+      var frames = '\u280b\u2819\u2839\u2838\u283c\u2834\u2826\u2827\u2807\u280f', f = 0, from = Date.now();
+      var line = el('div', {class: 'ui-agent-confirm-input-help'}, ['']);
+      function tick() {
+        var secs = Math.round((Date.now() - from) / 1000);
+        line.textContent = frames.charAt(f++ % frames.length) + ' Working out what to offer' + (secs >= 3 ? ', ' + secs + 's' : '');
+      }
+      tick();
+      var timer = setInterval(tick, 120);
+      box.appendChild(line);
+      var group = 'ui-cc-' + Math.random().toString(36).slice(2);
+      fetchJSON(url).then(function(d) {
+        clearInterval(timer);
+        box.innerHTML = '';
+        var opts = (d && d.options) || [];
+        if (!opts.length) {
+          box.appendChild(el('div', {class: 'ui-agent-confirm-input-help'}, ['Nothing else to offer: edit the one below if you like.']));
+          return;
+        }
+        var radios = [];
+        opts.forEach(function(o) {
+          var r = el('input', {type: 'radio', name: group});
+          r.checked = !!o.selected;
+          if (o.selected) field.value = o.value;
+          r.addEventListener('change', function() { if (r.checked) field.value = o.value; });
+          radios.push({r: r, v: o.value});
+          var text = [el('div', {class: 'ui-agent-confirm-choice-t'}, [o.title || o.value]),
+            el('code', {class: 'ui-agent-confirm-choice-v'}, [o.value])];
+          if (o.warning) text.push(el('div', {class: 'ui-agent-confirm-choice-warn'}, ['\u26a0 ' + o.warning]));
+          if (o.detail) text.push(el('div', {class: 'ui-agent-confirm-input-help'}, [o.detail]));
+          box.appendChild(el('label', {class: 'ui-agent-confirm-choice' + (o.warning ? ' warn' : '')}, [r, el('div', {class: 'ui-agent-confirm-choice-b'}, text)]));
+        });
+        // Typing in the field is a choice of its own: no option stays
+        // marked when the field no longer says it.
+        field.addEventListener('input', function() {
+          radios.forEach(function(x) { x.r.checked = x.v === field.value; });
+        });
+      }).catch(function(err) {
+        clearInterval(timer);
+        box.innerHTML = '';
+        box.appendChild(el('div', {class: 'ui-agent-confirm-input-help'}, ['Could not work out other choices (' + ((err && err.message) || err) + '): the one below still works.']));
+      });
+      return box;
     }
 
     function submitConfirm(id, action, card, btn, input) {

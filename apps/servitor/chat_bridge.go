@@ -16,6 +16,7 @@ package servitor
 import (
 	"errors"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 
@@ -119,10 +120,12 @@ func translateProbeEvent(ev probeEvent) map[string]any {
 				// Always saves a rule, not the exact command: one naming a
 				// file or a date never came round again (allow_rules.go). The
 				// card shows the rule to edit before it is saved.
+				// The rules offered come from choices_url, set once the
+				// card's id names its session (chatEventFor).
 				{"label": "Always", "value": "always", "input": map[string]string{
 					"label": "Always allow commands like",
 					"value": suggestAllowRule(ev.Text),
-					"help":  "<number> is any number, <text> any word without a slash, and * any part of a name inside its folder. The rule has to cover this command.",
+					"help":  "<number> is any number, <text> any word that is not a path or a flag, and * any part of a name inside its folder. The rule has to cover this command.",
 				}},
 				{"label": "Deny", "value": "deny", "variant": "danger"},
 			},
@@ -346,6 +349,16 @@ func chatEventFor(sid string, ev probeEvent) map[string]any {
 	if ev.Kind == "confirm" || ev.Kind == "confirm_resolved" {
 		if cid, ok := out["id"].(string); ok {
 			out["id"] = confirmCardID(sid, ev.Text, cid)
+			// Always offers rules worked out for this card (rule_reach.go):
+			// each checked for what it lets through, the broadest safe one
+			// chosen, one that lets a watched kind through marked.
+			if acts, ok := out["actions"].([]map[string]any); ok {
+				for _, a := range acts {
+					if in, ok := a["input"].(map[string]string); ok && a["value"] == "always" {
+						in["choices_url"] = "api/chat/v2/always-options?id=" + url.QueryEscape(out["id"].(string))
+					}
+				}
+			}
 		}
 	}
 	return out
