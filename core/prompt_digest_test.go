@@ -8,7 +8,7 @@ import (
 )
 
 func TestPromptDigestMeasuresEachPart(t *testing.T) {
-	sys := strings.Repeat("s", 4000) // ~1000 tokens
+	sys := strings.Repeat("s", 4000) // ~909 tokens (EstimateTokens: 4.4 bytes a token of letters)
 	msgs := []Message{
 		{Role: "user", Content: strings.Repeat("u", 400)},
 		{Role: "assistant", ToolResults: []ToolResult{{Content: strings.Repeat("r", 8000)}}},
@@ -17,7 +17,7 @@ func TestPromptDigestMeasuresEachPart(t *testing.T) {
 
 	d := buildPromptDigest(sys, []string{"framework.actions"}, tools, msgs, 100000, 60000)
 
-	if d.SystemBytes != 4000 || d.SystemTokens != 1000 {
+	if d.SystemBytes != 4000 || d.SystemTokens != EstimateTokens(sys) {
 		t.Errorf("system: got %d bytes / %d tokens", d.SystemBytes, d.SystemTokens)
 	}
 	if d.Messages != 2 {
@@ -28,7 +28,7 @@ func TestPromptDigestMeasuresEachPart(t *testing.T) {
 	if d.HistoryChars != 8400 {
 		t.Errorf("history chars should count tool-result bodies, got %d", d.HistoryChars)
 	}
-	if d.HistoryTokens < 2000 {
+	if d.HistoryTokens < EstimateTokens(strings.Repeat("r", 8000)) {
 		t.Errorf("history tokens should count tool-result bodies, got %d", d.HistoryTokens)
 	}
 	if d.ToolCount != 1 || d.ToolTokens <= 0 {
@@ -49,7 +49,7 @@ func TestPromptDigestMeasuresEachPart(t *testing.T) {
 // 523,749 chars against a 131,072-token budget, intermittent because it was
 // close rather than over.
 func TestPromptDigestFlagsATightPrompt(t *testing.T) {
-	msgs := []Message{{Role: "user", Content: strings.Repeat("x", 380000)}} // ~95k tokens
+	msgs := []Message{{Role: "user", Content: strings.Repeat("x", 418000)}} // ~95k tokens
 	d := buildPromptDigest("", nil, nil, msgs, 100000, 60000)
 	if !d.Tight {
 		t.Errorf("a prompt %d tokens into a %d window should be tight (headroom %d)", d.Estimated, d.Window, d.Headroom)

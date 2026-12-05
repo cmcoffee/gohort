@@ -13,17 +13,34 @@ import (
 	"unicode/utf8"
 )
 
-// EstimateTokens approximates the token count of a string using the
-// standard ~4-chars-per-token heuristic. Accurate enough for sizing
-// thinking budgets where exact counts don't matter — DynamicThinkBudget
-// caps at 32K and the formula's slope is gradual, so being off by 20%
-// on the input estimate moves the resulting budget by <1K tokens.
-// For per-billing accuracy, use a real tokenizer.
+// EstimateTokens approximates the token count of a string: a token for every
+// digit, half a token for every ASCII punctuation mark, and a token for every
+// 4.4 bytes of the rest. For per-billing accuracy, use a real tokenizer.
+//
+// It was len/4, which reads prose to within a few percent and everything
+// else low: measured against Qwen4's tokenizer, which makes every digit a
+// token, JSON ran 1.2-1.5x over it, HTML 1.3x, a live gohort log 1.75x, a
+// pasted log 2x and a table of numbers 4x. A 30k-character log paste went
+// out at 108% of the window. Counting digits and punctuation holds every
+// one of those within 0.92-1.24x, prose and code unchanged. A tokenizer that
+// groups digits (OpenAI's, Llama 3's) is over-counted on numbers, the safe
+// direction: a round trims a little sooner, and the per-model correction
+// (tokenRatio) takes up the rest.
 func EstimateTokens(text string) int {
 	if text == "" {
 		return 0
 	}
-	return len(text) / 4
+	digits, punct := 0, 0
+	for i := 0; i < len(text); i++ {
+		switch c := text[i]; {
+		case c >= '0' && c <= '9':
+			digits++
+		case c > ' ' && c < 0x7f && !(c >= 'a' && c <= 'z') && !(c >= 'A' && c <= 'Z'):
+			punct++
+		}
+	}
+	rest := len(text) - digits - punct
+	return rest*5/22 + digits + punct/2
 }
 
 // EstimateMessagesTokens sums the estimated token count across a slice
@@ -53,9 +70,9 @@ func EstimateMessagesTokens(msgs []Message) int {
 // about the same conversation cannot disagree. Unexported — callers outside
 // core size whole histories, never one message.
 func estimateMessageTokens(m Message) int {
-	n := len(m.Content) / 4
+	n := EstimateTokens(m.Content)
 	for _, tr := range m.ToolResults {
-		n += len(tr.Content) / 4
+		n += EstimateTokens(tr.Content)
 	}
 	return n + toolCallArgBytes(m)/4
 }
@@ -564,7 +581,7 @@ func compactHistory(msgs []Message, systemPrompt string, toolTokens, contextSize
 				how = ptr
 			}
 			marker := fmt.Sprintf("[earlier tool result elided to fit context: was %d bytes; %s]", len(body), how)
-			total -= len(body)/4 - len(marker)/4
+			total -= EstimateTokens(body) - EstimateTokens(marker)
 			msgs[i].ToolResults[j].Content = marker
 			elided++
 		}
@@ -610,13 +627,13 @@ func capOversizedResults(msgs []Message, contextSize int, keep contextKeeper) (r
 		// other half of history untouchable, which is what a live failure at
 		// 1.4M tokens of conversation text turned out to be.
 		if len(msgs[i].Content) > limit {
-			was := len(msgs[i].Content)
+			was := EstimateTokens(msgs[i].Content)
 			note := "[message truncated: it was %d bytes, larger than a whole round can hold, so only the last %d are kept]"
 			if ptr := keep.pointer("an earlier message", msgs[i].Content); ptr != "" {
 				note = "[message truncated: it was %d bytes, larger than a whole round can hold, so only the last %d are kept. " + fmtSafe(rerunOr(ptr, "")) + "]"
 			}
 			msgs[i].Content = truncateTail(msgs[i].Content, limit, note)
-			reclaimed += (was - len(msgs[i].Content)) / 4
+			reclaimed += was - EstimateTokens(msgs[i].Content)
 		}
 		for j := range msgs[i].ToolResults {
 			body := msgs[i].ToolResults[j].Content
@@ -627,7 +644,7 @@ func capOversizedResults(msgs []Message, contextSize int, keep contextKeeper) (r
 				"[tool result truncated: it was %d bytes, larger than a whole round can hold, so only the last %d are kept. "+
 					fmtSafe(rerunOr(keep.pointer("the result of "+toolNameFor(msgs, i, msgs[i].ToolResults[j].ID), body),
 						"Re-run the tool with a narrower query if you need the rest."))+"]")
-			reclaimed += (len(body) - len(replaced)) / 4
+			reclaimed += EstimateTokens(body) - EstimateTokens(replaced)
 			msgs[i].ToolResults[j].Content = replaced
 		}
 	}
@@ -743,14 +760,7 @@ func elideOldMessageTextSparing(msgs []Message, budgetTokens, keepWhole, spare i
 	if len(msgs) <= keepWhole {
 		return 0
 	}
-	total := 0
-	for i := range msgs {
-		total += len(msgs[i].Content) / 4
-		for _, tr := range msgs[i].ToolResults {
-			total += len(tr.Content) / 4
-		}
-		total += toolCallArgBytes(msgs[i]) / 4
-	}
+	total := EstimateMessagesTokens(msgs)
 	// What earlier calls sent goes before what was said: it is the bulk of an
 	// authoring thread, and a call keeps its name and short arguments.
 	if total > budgetTokens {
@@ -767,8 +777,9 @@ func elideOldMessageTextSparing(msgs []Message, budgetTokens, keepWhole, spare i
 		if ptr := keep.pointer("an earlier "+roleName(msgs[i].Role)+" message", body); ptr != "" {
 			marker = fmt.Sprintf("[earlier message elided to fit context: was %d bytes; %s]", len(body), ptr)
 		}
-		total -= (len(body) - len(marker)) / 4
-		reclaimed += (len(body) - len(marker)) / 4
+		n := EstimateTokens(body) - EstimateTokens(marker)
+		total -= n
+		reclaimed += n
 		msgs[i].Content = marker
 	}
 	return reclaimed
@@ -802,9 +813,16 @@ func shrinkLargestBodiesSparing(msgs []Message, budgetTokens, spare int, keep co
 	total := EstimateMessagesTokens(msgs)
 	origText := map[int]string{}
 	origResult := map[[2]int]string{}
-	// keepOf is how much of a body of n bytes the next cut keeps.
-	keepOf := func(n int) int {
-		k := n - ((total-reclaimed-budgetTokens)*4 + 512)
+	// keepOf is how many of body's bytes the next cut keeps: the tokens the
+	// history is over by, at this body's own bytes a token (a log of digits
+	// is near 2, prose near 4.4), and a little more, half of it at most.
+	keepOf := func(body string) int {
+		n := len(body)
+		perToken := 4.0
+		if t := EstimateTokens(body); t > 0 {
+			perToken = float64(n) / float64(t)
+		}
+		k := n - int(float64(total-reclaimed-budgetTokens)*perToken) - 512
 		if k < n/2 {
 			k = n / 2
 		}
@@ -828,14 +846,14 @@ func shrinkLargestBodiesSparing(msgs []Message, budgetTokens, spare int, keep co
 				src = body
 				origResult[[2]int{bi, bj}] = src
 			}
-			cut := truncateTail(src, keepOf(len(body)),
+			cut := truncateTail(src, keepOf(body),
 				"[tool result cut to fit context: it was %d bytes, the last %d are kept. "+
 					fmtSafe(rerunOr(keep.pointer("the result of "+toolNameFor(msgs, bi, msgs[bi].ToolResults[bj].ID), src),
 						"Re-run the tool with a narrower query if you need the rest."))+"]")
 			if len(cut) >= len(body) {
 				break // nothing more comes off it
 			}
-			reclaimed += (len(body) - len(cut)) / 4
+			reclaimed += EstimateTokens(body) - EstimateTokens(cut)
 			msgs[bi].ToolResults[bj].Content = cut
 			continue
 		}
@@ -881,11 +899,11 @@ func shrinkLargestBodiesSparing(msgs []Message, budgetTokens, spare int, keep co
 		if ptr := keep.pointer("an earlier "+roleName(msgs[ci].Role)+" message", src); ptr != "" {
 			note = "[message cut to fit context: it was %d bytes; its start and end, %d bytes, are kept. " + fmtSafe(rerunOr(ptr, "")) + "]"
 		}
-		cut := cutMiddle(src, keepOf(len(body)), note)
+		cut := cutMiddle(src, keepOf(body), note)
 		if len(cut) >= len(body) {
 			break // nothing more comes off it
 		}
-		reclaimed += (len(body) - len(cut)) / 4
+		reclaimed += EstimateTokens(body) - EstimateTokens(cut)
 		msgs[ci].Content = cut
 	}
 	return reclaimed
@@ -1871,7 +1889,7 @@ func dropSupersededResults(msgs []Message, touches map[string]func(map[string]an
 			} else {
 				continue
 			}
-			total += len(tr.Content) / 4
+			total += EstimateTokens(tr.Content)
 			break
 		}
 	}

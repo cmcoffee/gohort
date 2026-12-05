@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1025,8 +1026,8 @@ func TestTheCorrectionCountsTheCachedPrompt(t *testing.T) {
 // without this the only sign was a meter reading 310k of 200k.
 func TestAPromptPastTheWindowSaysWhatMadeItUp(t *testing.T) {
 	lines := captureLog(t)
-	lr := &loopRun{cfg: AgentLoopConfig{ContextSize: 204806}, systemPrompt: strings.Repeat("s", 4000),
-		history: []Message{{Role: "user", Content: strings.Repeat("h", 8000)}}, round: 7}
+	lr := &loopRun{cfg: AgentLoopConfig{ContextSize: 204806}, systemPrompt: strings.Repeat("s", 4400),
+		history: []Message{{Role: "user", Content: strings.Repeat("h", 8800)}}, round: 7}
 	lr.rs.budget, lr.rs.window = 102000, 204000
 	lr.noteOverWindow(&Response{Model: "claude-test", InputTokens: 10, CacheReadTokens: 300000, CacheWriteTokens: 10000})
 	got := strings.Join(*lines, "\n")
@@ -1774,14 +1775,15 @@ var regexpNote = regexp.MustCompile(`\[message cut to fit context: it was \d+ by
 // A body a little past the budget keeps most of itself: a cut takes no more
 // than the history is over by, not half of it.
 func TestACutTakesOnlyWhatIsOver(t *testing.T) {
-	body := strings.Repeat("x", 40000) // ~10000 tokens
+	body := strings.Repeat("x", 44000) // ~10000 tokens
 	msgs := []Message{{Role: "user", Content: body}}
-	shrinkLargestBodiesSparing(msgs, 9000, -1, nil)
+	budget := EstimateTokens(body) - 1000
+	shrinkLargestBodiesSparing(msgs, budget, -1, nil)
 	got := len(msgs[0].Content)
-	if got < 30000 || got > 37000 {
+	if got < 34000 || got > 40000 {
 		t.Errorf("a body ~1000 tokens over was cut to %d of %d bytes", got, len(body))
 	}
-	if n := EstimateMessagesTokens(msgs); n > 9000 {
+	if n := EstimateMessagesTokens(msgs); n > budget {
 		t.Errorf("still over: %d", n)
 	}
 }
@@ -1808,10 +1810,13 @@ func TestAToolResultCutTwiceNamesItsRealSize(t *testing.T) {
 // out whole: the earlier messages, the newest included, give way first.
 func TestAQuestionThatFitsAloneIsKeptWhole(t *testing.T) {
 	const w = 23021
-	paste := "QUESTION START: here is a log\n" + strings.Repeat("2026-12-04 host-a service: request handled, status 200\n", 470) + "QUESTION END: what failed?"
 	var diags []string
-	lr := smallWindowRun(w, paste, &diags)
+	lr := smallWindowRun(w, "", &diags)
 	tools := ToolSchemaTokens(lr.toolDefs)
+	// A paste that fits beside the system prompt, the tools and half the
+	// reply's room, with room for the notes the other messages leave.
+	paste := logPaste(w - roundReserve(w, 0)/2 - EstimateTokens(lr.systemPrompt) - tools - 600)
+	lr.history[len(lr.history)-1].Content = paste
 	if EstimateTokens(lr.systemPrompt)+tools+EstimateTokens(paste) > w-roundReserve(w, 0)/2 {
 		t.Fatal("the fixture: the question must fit beside the system prompt, the tools and half the reply's room")
 	}
@@ -1829,10 +1834,12 @@ func TestAQuestionThatFitsAloneIsKeptWhole(t *testing.T) {
 // gives a thinking model nothing to reply with.
 func TestAQuestionThatLeavesTheReplyTooLittleRoomIsCut(t *testing.T) {
 	const w = 23027
-	paste := "QUESTION START: here is a log\n" + strings.Repeat("2026-12-04 host-a service: request handled, status 200\n", 760) + "QUESTION END: what failed?"
 	var diags []string
-	lr := smallWindowRun(w, paste, &diags)
+	lr := smallWindowRun(w, "", &diags)
 	tools := ToolSchemaTokens(lr.toolDefs)
+	// A paste that fits the window but leaves the reply under half its room.
+	paste := logPaste((w+w-roundReserve(w, 0)/2)/2 - EstimateTokens(lr.systemPrompt) - tools)
+	lr.history[len(lr.history)-1].Content = paste
 	whole := EstimateTokens(lr.systemPrompt) + tools + EstimateTokens(paste)
 	if wall := w - roundReserve(w, 0)/2; whole <= wall || whole > w {
 		t.Fatalf("the fixture: system, tools and question (%d) must fit the window %d but not leave half the reply's room (%d)", whole, w, wall)
@@ -1878,5 +1885,73 @@ func TestABodyCutAgainNextRoundKeepsItsFirstSize(t *testing.T) {
 	shrinkLargestBodiesSparing(trs, 2000, -1, nil)
 	if got := trs[1].ToolResults[0].Content; !strings.Contains(got, fmt.Sprintf("it was %d bytes", len(result))) {
 		t.Errorf("the tool result's note lost its first size: %.120q", got)
+	}
+}
+
+// The estimate holds within a quarter of a real tokenizer across content,
+// numbers and punctuation included. The counts are Qwen4's (vLLM /tokenize,
+// 2026-12-04), which makes every digit a token: len/4 read the log at half
+// its size and the numbers at a quarter.
+func TestTheEstimateHoldsAcrossContent(t *testing.T) {
+	var csv, js strings.Builder
+	for i := 0; i < 60; i++ {
+		fmt.Fprintf(&csv, "%d,%d.%02d,%d,2026-11-%02d,%d\n", i, i*37%1000, i%100, i*7919%100000, i%28+1, i*13)
+	}
+	js.WriteString("[")
+	for i := 0; i < 40; i++ {
+		if i > 0 {
+			js.WriteString(", ")
+		}
+		price := strconv.FormatFloat(float64(i)*1.25, 'f', -1, 64)
+		if !strings.Contains(price, ".") {
+			price += ".0" // as the measured sample (Python's json) wrote it
+		}
+		fmt.Fprintf(&js, `{"id": %d, "name": "item %d", "tags": ["a", "b"], "price": %s, "ok": true}`, i, i, price)
+	}
+	js.WriteString("]")
+	for _, c := range []struct {
+		name, text string
+		qwen4      int
+	}{
+		{"prose", strings.Repeat("The fold summarizes the older part of a conversation so it can stay in view as a short account, while the newest messages are kept as they were written. ", 20), 621},
+		{"log", strings.Repeat("2026-12-04T10:00:00Z host-a service[123]: request handled in 12ms, status 200, path /api/items?page=7 bytes=5120\n", 20), 1120},
+		{"numbers", csv.String(), 1822},
+		{"json", js.String(), 1553},
+		{"code", strings.Repeat("func (c *client) Do(ctx context.Context, req *Request) (*Response, error) {\n\tif err := c.check(req); err != nil {\n\t\treturn nil, fmt.Errorf(\"do: %w\", err)\n\t}\n\treturn c.send(ctx, req)\n}\n", 15), 930},
+	} {
+		got := EstimateTokens(c.text)
+		if r := float64(c.qwen4) / float64(got); r < 0.8 || r > 1.25 {
+			t.Errorf("%s: estimate %d against %d real (%.2fx); len/4 gave %d", c.name, got, c.qwen4, r, len(c.text)/4)
+		}
+	}
+}
+
+// logPaste is a pasted log of about tokens estimated tokens, its question
+// at both ends.
+func logPaste(tokens int) string {
+	const line = "2026-12-04 host-a service: request handled, status 200\n"
+	head, tail := "QUESTION START: here is a log\n", "QUESTION END: what failed?"
+	n := (tokens - EstimateTokens(head+tail)) * 100 / EstimateTokens(strings.Repeat(line, 100))
+	if n < 1 {
+		n = 1
+	}
+	return head + strings.Repeat(line, n) + tail
+}
+
+// A log a little past the budget loses only what it is over by: the cut is
+// sized at the log's own bytes a token (near 2.6, a token a digit), not the
+// 4 of prose, which took half again as much as it needed.
+func TestALogCutTakesOnlyWhatIsOver(t *testing.T) {
+	body := logPaste(10000)
+	msgs := []Message{{Role: "user", Content: body}}
+	budget := EstimateTokens(body) - 1000
+	shrinkLargestBodiesSparing(msgs, budget, -1, nil)
+	perToken := float64(len(body)) / float64(EstimateTokens(body))
+	want := len(body) - int(1000*perToken) - 512
+	if got := len(msgs[0].Content); got < want-600 {
+		t.Errorf("a log ~1000 tokens over kept %d of %d bytes, want about %d", got, len(body), want)
+	}
+	if n := EstimateMessagesTokens(msgs); n > budget {
+		t.Errorf("still over: %d of %d", n, budget)
 	}
 }
