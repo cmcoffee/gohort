@@ -215,6 +215,22 @@
   flex: 1 1 auto;
   min-height: 0;
 }
+/* ✨ Get assistance in the New recurring task dialog: the form and the
+   conversation side by side, stacked on a phone. */
+.ui-orch-modal.orch-assist-on { max-width: 64rem; }
+.orch-assist-split { display: flex; gap: 0.85rem; align-items: flex-start; }
+.orch-assist-form { flex: 1 1 55%; min-width: 0; }
+.orch-assist-chat {
+  flex: 1 1 45%; min-width: 0; display: flex; flex-direction: column;
+  height: min(62vh, 32rem); position: sticky; top: 0;
+}
+.orch-assist-chat .ui-assist-right { flex: 1 1 auto; min-height: 0; }
+.orch-assist-filled { outline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 0.3rem; border-radius: 4px; }
+.ui-orch-modal-h .ui-form-assist { margin-left: auto; margin-right: 0.6rem; }
+@media (max-width: 760px) {
+  .orch-assist-split { flex-direction: column; align-items: stretch; }
+  .orch-assist-chat { height: 50vh; position: static; }
+}
 /* View on a Scheduler row (orchestrate_view_task). */
 .orch-view-sec { margin-bottom: 1.1rem; }
 .orch-view-h { font-size: var(--fs-xs); font-weight: 600; text-transform: uppercase; letter-spacing: 0.06em; color: var(--text-mute); margin-bottom: 0.45rem; }
@@ -7547,6 +7563,46 @@
           Object.keys(when).forEach(function(k) { body[k] = when[k]; });
           return body;
         }
+        recurringAssist(m, agentId, {
+          // What the form holds now, without the alerts a half raises over
+          // something unfinished: a half-typed form is what help is for.
+          now: function() {
+            var keep = window.uiAlert;
+            window.uiAlert = function() {};
+            try {
+              var what = collectWhat() || {}, when = collectWhen() || {};
+              return {name: what.name || '', prompt: what.prompt || '', 'for': what['for'],
+                timing: when.timing || null, until: when.until || null};
+            } finally { window.uiAlert = keep; }
+          },
+          // Each half is drawn again from what it proposed and what the form
+          // held, as the editor draws a stored task, so what it fills is what
+          // Create sends.
+          fill: function(fields, now) {
+            var next = {name: fields.name != null ? fields.name : now.name,
+              prompt: fields.prompt != null ? fields.prompt : now.prompt,
+              timing: fields.timing || now.timing || task.timing,
+              until: fields.until || now.until || null,
+              for_options: forOptions, 'for': ''};
+            var changed = [];
+            if (fields.name != null || fields.prompt != null) {
+              whatHost.textContent = '';
+              collectWhat = recurringWhatFields(whatHost, next);
+              // Who does it stays as picked: drawn from '' so Create still
+              // sends a pick that differs from the agent itself.
+              var sel = whatHost.querySelector('select');
+              if (sel && now['for']) sel.value = now['for'];
+              changed.push(whatHost);
+            }
+            if (fields.timing || fields.until) {
+              whenHost.textContent = '';
+              collectWhen = recurringWhenFields(whenHost, next);
+              changed.push(whenHost);
+            }
+            [whatHost, whenHost].forEach(function(h) { h.classList.toggle('orch-assist-filled', changed.indexOf(h) >= 0); });
+            return changed.length > 0;
+          }
+        });
 
         var cancelBtn = document.createElement('button');
         cancelBtn.className = 'ui-orch-modal-btn';
@@ -7576,6 +7632,84 @@
           });
         };
         m.footer.appendChild(createBtn);
+      }
+
+      // recurringAssist puts "✨ Get assistance" in a new recurring task's
+      // dialog: the shared assist conversation (scheduler_fix.go)
+      // beside the form, which it fills for the person to check before
+      // Create. Shown only when a worker is there to help. form.now() is what
+      // the form holds; form.fill(fields, now) draws it again from a
+      // proposal and says whether anything changed.
+      function recurringAssist(m, agentId, form) {
+        var url = 'api/console/recurring/assist?agent_id=' + encodeURIComponent(agentId);
+        var head = m.overlay.querySelector('.ui-orch-modal-h');
+        var closeX = m.overlay.querySelector('.ui-orch-modal-h-close');
+        if (!head || !window.uiAssistChat || !window.uiFormAssistAvailable) return;
+        var pill = document.createElement('button');
+        pill.type = 'button';
+        pill.className = 'ui-form-assist';
+        pill.textContent = '\u2728 Get assistance';
+        pill.title = 'Describe what you want it to do, and it drafts the directive and the timing for you to check';
+        pill.style.display = 'none';
+        head.insertBefore(pill, closeX);
+        window.uiFormAssistAvailable(url).then(function(ok) { if (ok) pill.style.display = ''; });
+        var open = false;
+        pill.onclick = function() {
+          if (open) return;
+          open = true;
+          pill.style.display = 'none';
+          // The form's own children move into a column, the conversation
+          // goes in the other.
+          var col = document.createElement('div');
+          col.className = 'orch-assist-form';
+          while (m.body.firstChild) col.appendChild(m.body.firstChild);
+          var side = document.createElement('div');
+          side.className = 'orch-assist-chat';
+          var split = document.createElement('div');
+          split.className = 'orch-assist-split';
+          split.appendChild(col);
+          split.appendChild(side);
+          m.body.appendChild(split);
+          m.overlay.querySelector('.ui-orch-modal').classList.add('orch-assist-on');
+          var chat = window.uiAssistChat({
+            web: true,
+            intro: 'Say what you want this agent to do on its own, and how often. It drafts the directive, the timing and when it stops, and puts them in the form for you to check; nothing is created until you click Create.',
+            placeholders: {write: 'e.g. every weekday morning, check the build and tell me only if it failed'},
+            send: window.uiAssistPost(url),
+            extra: function() {
+              var now = form.now();
+              return {
+                page: 'New recurring task: a directive this agent runs on a schedule, unattended.',
+                form: [
+                  {field: 'name', label: 'Name'},
+                  {field: 'prompt', label: 'Directive (run each fire)', required: true},
+                  {field: 'time', label: 'When it runs, in words'},
+                  {field: 'days', label: 'Which days'},
+                  {field: 'random', label: 'At random moments', type: 'toggle'},
+                  {field: 'times_per_day', label: 'Random runs a day', type: 'number'},
+                  {field: 'min_gap_minutes', label: 'Shortest random gap, minutes', type: 'number'},
+                  {field: 'max_gap_minutes', label: 'Longest random gap, minutes', type: 'number'},
+                  {field: 'active_from', label: 'Daily window from, HH:MM'},
+                  {field: 'active_to', label: 'Daily window to, HH:MM'},
+                  {field: 'stop_on', label: 'Last day it runs, YYYY-MM-DD'},
+                  {field: 'stop_after', label: 'Stop after this many runs', type: 'number'},
+                  {field: 'goal', label: 'Done when this is true'},
+                  {field: 'max_attempts', label: 'Tries at the goal', type: 'number'},
+                  {field: 'current_timing', label: 'When it runs now, as stored (read only)'},
+                  {field: 'current_until', label: 'When it stops now, as stored (read only)'}
+                ],
+                values: {name: now.name, prompt: now.prompt, current_timing: now.timing, current_until: now.until}
+              };
+            },
+            onResult: function(res) {
+              var got = res && res.fields && typeof res.fields === 'object' ? res.fields : null;
+              if (!got || !form.fill(got, form.now())) return '';
+              return 'Filled in the form, marked: check it, then Create.';
+            }
+          });
+          side.appendChild(chat.right);
+          chat.focus();
+        };
       }
 
       // Point a schedule at a MACHINE, from the rail. The sibling of the

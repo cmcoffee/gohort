@@ -305,6 +305,9 @@ func (T *OrchestrateApp) registerConsoleRoutes() {
 	// own update.
 	T.HandleFunc("/api/console/scheduler/fix-panel", jsonapi.Get(T.DB, T.handleSchedFixPanel))
 	T.registerSchedFixAssist()
+	// ✨ Get assistance in the New recurring task dialog
+	// (scheduler_fix.go).
+	T.registerRecurringAssist()
 	T.HandleFunc("/api/console/scheduler/fix-form", jsonapi.Methods{
 		"GET":  jsonapi.Get(T.DB, T.handleSchedFixFormGet),
 		"POST": T.handleSchedFixFormSave,

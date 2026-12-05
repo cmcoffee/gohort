@@ -39,6 +39,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/assist"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/timing"
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
@@ -530,4 +531,313 @@ func (T *OrchestrateApp) handleSchedFixFormSave(w http.ResponseWriter, r *http.R
 	default:
 		jsonapi.Post(T.DB, T.handleConsoleMonitorUpdate)(w, fwd)
 	}
+}
+
+// ✨ Get assistance in the Scheduler's New recurring task dialog: the shared
+// assist (core/assist) beside the dialog, told what this agent's tools can
+// do and that its runs are unattended, so the directive it drafts is one the
+// agent can carry out with nobody there to answer. It proposes; the person
+// checks the form and clicks Create.
+//
+// The model proposes timing in the words the schedule tool already takes
+// ("weekdays 08:00", "every 15 minutes"), never the dialog's stored shape (a
+// weekday bit mask, minutes after midnight), and Parse turns those words into
+// the shape the dialog's halves are built from, through the same parsers the
+// tool uses. A timing that cannot be read is said in the reply, and the
+// check_timing tool reads one the same way before it is proposed.
+
+// recurringAssistRoute is the assist's route key: its model calls, its turns
+// in the log.
+const recurringAssistRoute = "app.orchestrate.scheduler_new"
+
+// The fields the assistant may propose, in the schedule tool's words.
+var recurringAssistKeys = []string{
+	"name", "prompt",
+	"time", "days", "random", "times_per_day", "min_gap_minutes", "max_gap_minutes", "active_from", "active_to",
+	"stop_on", "stop_after", "goal", "max_attempts",
+}
+
+// Of those, the ones that set when it runs, and the ones that set when it stops.
+var (
+	recurringAssistTimingKeys = []string{"time", "days", "random", "times_per_day", "min_gap_minutes", "max_gap_minutes", "active_from", "active_to"}
+	recurringAssistUntilKeys  = []string{"stop_on", "stop_after", "goal", "max_attempts"}
+)
+
+// registerRecurringAssist puts the assist on its route, outside the console's
+// JSON routes for the same reason as the Fix (registerSchedFixAssist): the
+// assist protocol answers GET as well as POST.
+func (T *OrchestrateApp) registerRecurringAssist() {
+	T.HandleFunc("/api/console/recurring/assist", T.handleRecurringAssist)
+}
+
+// handleRecurringAssist is the assist: POST /api/console/recurring/assist?agent_id=
+// (GET: whether help is available). Signed out is refused before anything.
+func (T *OrchestrateApp) handleRecurringAssist(w http.ResponseWriter, r *http.Request) {
+	user := AuthCurrentUser(r)
+	if user == "" {
+		http.Error(w, "sign in first", http.StatusUnauthorized)
+		return
+	}
+	udb := UserDB(T.DB, user)
+	agentID := strings.TrimSpace(r.URL.Query().Get("agent_id"))
+	assist.Handler(assist.Spec{
+		Route: recurringAssistRoute, Label: "Scheduler: set up a recurring task", App: "/orchestrate",
+		Core: &T.AppCore, Think: assist.Off, Timeout: 3 * time.Minute,
+		Allow: func(w http.ResponseWriter, r *http.Request) bool {
+			if _, ok := loadAgent(udb, agentID); !ok {
+				http.Error(w, "unknown agent", http.StatusNotFound)
+				return false
+			}
+			return true
+		},
+		About: func(*http.Request) (string, error) {
+			rec, ok := loadAgent(udb, agentID)
+			if !ok {
+				return "", assist.Refuse(http.StatusNotFound, "unknown agent")
+			}
+			return recurringAssistAbout(user, rec, agentCatalogPreview(user, rec), T.PreflightAutonomous(user, rec.ID), time.Now()), nil
+		},
+		Tools: func(*http.Request) []AgentToolDef { return []AgentToolDef{recurringAssistCheckTool(user)} },
+		Parse: func(req assist.Request, raw string) assist.Reply { return recurringAssistParse(user, req, raw) },
+	})(w, r)
+}
+
+// recurringAssistAbout is what the assistant is told: what a recurring task
+// is, how a directive for an unwatched run is written, the words each field
+// takes, what this agent's tools can do, and what an unattended run would
+// have held back.
+func recurringAssistAbout(user string, rec AgentRecord, tools []AgentToolDef, preflight []PreflightFinding, now time.Time) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "The owner is setting up a new recurring task for the agent %q: a directive the agent runs on its own on a schedule, with nobody watching, each result posted into its thread. Help them write it and fill in the form.\n\n", chFirst(rec.Name, rec.ID))
+	b.WriteString("Writing the directive (prompt): a run cannot ask anyone anything, so the directive names exactly what to act on (which site, which repo, whose order, never \"this\" or \"it\"), what to check or do, what to report, and when to report nothing or a single line, so a run that finds nothing new does not post a wall of text. Ask only for what the agent's tools below can do; if the job needs something none of them can do, say so rather than drafting a directive that will fail. Timing goes in the timing fields, never in the directive. If what they want is unclear (what counts as worth reporting, how often), ask one short question before filling anything.\n\n")
+	fmt.Fprintf(&b, "It is now %s in the owner's time zone; every time is local to it.\n\n", now.In(UserLocation(user)).Format("Monday 2006-01-02 15:04"))
+	b.WriteString("What each field takes:\n")
+	b.WriteString("- name: short, e.g. \"build-watch\". Optional: the directive's first line is used when it is empty.\n")
+	b.WriteString("- prompt: the directive, run each time it fires.\n")
+	b.WriteString("- time: when it runs, in words: \"daily 08:00\", \"weekdays 17:00\", \"FRI 21:30\", \"every 15 minutes\", \"hourly\", set times \"09:00,13:00\", \"monthly on the 28th at 9am\", \"monthly on the last day at 9am\", \"every year on Dec 25 at 9am\".\n")
+	b.WriteString("- days: which days, when time does not already say: \"weekdays\", \"weekends\", or \"mon,wed,fri\".\n")
+	b.WriteString("- random: true to run at random moments instead: with times_per_day (1 to 96 a day), or with min_gap_minutes and max_gap_minutes between runs.\n")
+	b.WriteString("- active_from, active_to: a daily window, HH:MM, for \"every\" and random timings: a run that would land outside it waits for the next opening.\n")
+	b.WriteString("- stop_on: the last day it runs, YYYY-MM-DD. stop_after: how many runs, then it stops. goal: what must be true for it to be done (\"the PR is merged\"), judged after each run at the cost of one model call a run, with max_attempts optional. Leave all of these out to run until it is stopped; use a goal only when the task has a real finish.\n")
+	b.WriteString("current_timing and current_until show what the form holds now, as stored (days is a weekday mask with Sunday as 1 and 0 for every day; times are minutes after midnight). Never propose those two: propose the fields above, and only the ones that change. Call check_timing on a timing before you propose it.\n")
+
+	if len(tools) > 0 {
+		b.WriteString("\nWhat the agent's tools can do (by name):\n")
+		for _, td := range tools {
+			fmt.Fprintf(&b, "- %s: %s\n", td.Tool.Name, recurringAssistGist(td.Tool.Description))
+		}
+	}
+	if s := strings.TrimSpace(PreflightSummary(preflight)); s != "" {
+		b.WriteString("\n" + s + "\nA directive that leans on one of those will be held back on its runs: say so, and suggest what would work instead.\n")
+	}
+	return b.String()
+}
+
+// recurringAssistGist is a tool's description cut to its first sentence and a
+// line's length, so a long catalogue stays a list rather than a manual.
+func recurringAssistGist(desc string) string {
+	d := strings.Join(strings.Fields(desc), " ")
+	if i := strings.Index(d, ". "); i > 0 {
+		d = d[:i+1]
+	}
+	if len(d) > 140 {
+		cut := strings.LastIndex(d[:140], " ")
+		if cut < 80 {
+			cut = 140
+		}
+		d = strings.TrimRight(d[:cut], " ,;:") + "..."
+	}
+	return d
+}
+
+// recurringAssistCheckTool reads a timing the way the form will, so a
+// proposal can be checked before it is made.
+func recurringAssistCheckTool(user string) AgentToolDef {
+	params := map[string]ToolParam{
+		"time":            {Type: "string", Description: "When it runs, in words: \"weekdays 08:00\", \"every 15 minutes\", \"09:00,13:00\"."},
+		"days":            {Type: "string", Description: "Optional: \"weekdays\", \"weekends\", or \"mon,wed,fri\"."},
+		"random":          {Type: "boolean", Description: "Optional: run at random moments instead."},
+		"times_per_day":   {Type: "integer", Description: "With random: runs a day."},
+		"min_gap_minutes": {Type: "integer", Description: "With random: the shortest gap."},
+		"max_gap_minutes": {Type: "integer", Description: "With random: the longest gap."},
+		"active_from":     {Type: "string", Description: "Optional daily window start, HH:MM."},
+		"active_to":       {Type: "string", Description: "Optional daily window end, HH:MM."},
+	}
+	return AgentToolDef{
+		Tool: Tool{
+			Name:        "check_timing",
+			Description: "Reads a timing the way the form will and says how it reads (\"Weekdays at 08:00\"), or why it cannot be read. Nothing is saved.",
+			Parameters:  params,
+			Caps:        []Capability{CapRead},
+		},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			s, err := recurringAssistTiming(user, args, timing.Spec{})
+			if err != nil {
+				return "", err
+			}
+			return "Reads as: " + s.Label() + ".", nil
+		},
+	}
+}
+
+// recurringAssistParse is the turn's answer: the reply, and the proposal in
+// the shape the dialog's halves are built from.
+func recurringAssistParse(user string, req assist.Request, raw string) assist.Reply {
+	allowed := map[string]bool{}
+	for _, k := range recurringAssistKeys {
+		allowed[k] = true
+	}
+	reply, got, note := assist.SplitFieldsReply(raw, allowed)
+	var cur recurringAssistNow
+	cur.read(req.Values)
+	fields, problems := recurringAssistFields(user, got, cur)
+	if len(problems) > 0 {
+		note = strings.TrimSpace(note + " (Not filled in: " + strings.Join(problems, "; ") + ".)")
+	}
+	if note != "" {
+		reply = strings.TrimSpace(reply + "\n\n" + note)
+	}
+	if len(fields) == 0 {
+		fields = nil
+	}
+	return assist.Reply{Reply: reply, Fields: fields}
+}
+
+// recurringAssistNow is what the form holds now, as the browser sent it.
+type recurringAssistNow struct {
+	Timing timing.Spec
+	Until  untilOut
+}
+
+func (n *recurringAssistNow) read(values map[string]any) {
+	decode := func(key string, into any) {
+		if v, ok := values[key]; ok && v != nil {
+			if b, err := json.Marshal(v); err == nil {
+				_ = json.Unmarshal(b, into)
+			}
+		}
+	}
+	decode("current_timing", &n.Timing)
+	decode("current_until", &n.Until)
+}
+
+// recurringAssistFields turns a proposal in the schedule tool's words into the
+// dialog's own: name and prompt as they are, timing as a core/timing.Spec, and
+// the stops as the Until section holds them. A part that cannot be read is
+// left out and named in problems; the rest is still filled.
+func recurringAssistFields(user string, got map[string]any, cur recurringAssistNow) (map[string]any, []string) {
+	out := map[string]any{}
+	var problems []string
+	for _, k := range []string{"name", "prompt"} {
+		if v, ok := got[k]; ok {
+			if s, isStr := v.(string); isStr {
+				out[k] = s
+			}
+		}
+	}
+	if recurringAssistHasAny(got, recurringAssistTimingKeys) {
+		if s, err := recurringAssistTiming(user, got, cur.Timing); err != nil {
+			problems = append(problems, "the timing, "+err.Error())
+		} else {
+			out["timing"] = s
+		}
+	}
+	if recurringAssistHasAny(got, recurringAssistUntilKeys) {
+		u := cur.Until
+		if _, ok := got["stop_on"]; ok {
+			u.StopOn = strings.TrimSpace(oArgStr(got, "stop_on"))
+		}
+		if _, ok := got["stop_after"]; ok {
+			u.MaxRuns = oArgInt(got, "stop_after")
+		}
+		if _, ok := got["goal"]; ok {
+			u.Goal = strings.TrimSpace(oArgStr(got, "goal"))
+		}
+		if _, ok := got["max_attempts"]; ok {
+			u.MaxAttempts = oArgInt(got, "max_attempts")
+		}
+		if _, err := stopAtFrom(user, u.StopOn); err != nil {
+			problems = append(problems, "when it stops, "+err.Error())
+		} else if u.MaxRuns < 0 || u.MaxAttempts < 0 {
+			problems = append(problems, "when it stops, a count cannot be negative")
+		} else {
+			out["until"] = map[string]any{"stop_on": u.StopOn, "max_runs": u.MaxRuns, "goal": u.Goal, "max_attempts": u.MaxAttempts}
+		}
+	}
+	return out, problems
+}
+
+func recurringAssistHasAny(got map[string]any, keys []string) bool {
+	for _, k := range keys {
+		if _, ok := got[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+// recurringAssistTiming reads a timing in the schedule tool's words. A time
+// or random is a new timing, parsed as the tool parses one; days or a window
+// alone change the one the form holds. The end date is the Until section's,
+// so it is not carried here.
+func recurringAssistTiming(user string, args map[string]any, cur timing.Spec) (timing.Spec, error) {
+	timeSpec := strings.TrimSpace(oArgStr(args, "time"))
+	random := oArgBool(args, "random")
+	var s timing.Spec
+	if timeSpec != "" || random {
+		var cron string
+		var interval int
+		var times []int
+		if mm := timesListRe.FindStringSubmatch(timeSpec); mm != nil {
+			mins, err := parseDailyAt(mm[1])
+			if err != nil {
+				return timing.Spec{}, err
+			}
+			times = mins
+		} else if timeSpec != "" {
+			var err error
+			if cron, interval, err = parseEverySpec(timeSpec); err != nil {
+				return timing.Spec{}, err
+			}
+		}
+		plain := map[string]any{}
+		for _, k := range recurringAssistTimingKeys {
+			if v, ok := args[k]; ok {
+				plain[k] = v
+			}
+		}
+		spec, ok, err := everyTiming(user, plain, cron, interval, times)
+		if err != nil {
+			return timing.Spec{}, err
+		}
+		if !ok {
+			return timing.Spec{}, Error(fmt.Sprintf("%q cannot be set in this dialog", timeSpec))
+		}
+		s = spec
+	} else {
+		if !cur.Set() {
+			return timing.Spec{}, Error("days or a window need a time to go with")
+		}
+		s = cur
+		if d := strings.TrimSpace(oArgStr(args, "days")); d != "" {
+			mask, err := scheduleDaysArg(d)
+			if err != nil {
+				return timing.Spec{}, err
+			}
+			s.Days = mask
+		}
+		if _, f := args["active_from"]; f {
+			has, from, to, err := standingWindowFrom(oArgStr(args, "active_from"), oArgStr(args, "active_to"))
+			if err != nil {
+				return timing.Spec{}, err
+			}
+			s.HasWindow, s.WindowFrom, s.WindowTo = has, from, to
+		}
+		if err := s.Validate(); err != nil {
+			return timing.Spec{}, err
+		}
+	}
+	s.StopAt = time.Time{}
+	s.MaxRuns = 0
+	return s, nil
 }

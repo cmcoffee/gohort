@@ -7,8 +7,11 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/assist"
+	"github.com/cmcoffee/gohort/core/timing"
 )
 
 // schedFixApp is the app schedFixRoutes made, for a signed-out request.
@@ -208,5 +211,173 @@ func TestAnUnflaggedItemIsAskedWhatRepeats(t *testing.T) {
 	MarkStandingAgentBroken(RootDB, "alice", "quiet", "its target agent was deleted")
 	if code, body := do("alice", "GET", "/api/console/scheduler/fix-panel?kind=standing&id=quiet", ""); code != 200 || !strings.Contains(body, schedFixAsk) || !strings.Contains(body, "its target agent was deleted") {
 		t.Fatalf("flagged: %d %s", code, body)
+	}
+}
+
+// The assistant proposes timing in the schedule tool's words, and the dialog
+// gets it back in the shape its halves are drawn from: a weekday mask and
+// minutes after midnight it never had to write.
+func TestANewTasksTimingIsProposedInWords(t *testing.T) {
+	got, problems := recurringAssistFields("alice", map[string]any{
+		"name": "build-watch", "prompt": "check the build", "time": "weekdays 08:00",
+	}, recurringAssistNow{})
+	if len(problems) > 0 {
+		t.Fatalf("problems: %v", problems)
+	}
+	s, ok := got["timing"].(timing.Spec)
+	if !ok {
+		t.Fatalf("no timing: %+v", got)
+	}
+	if s.Days != timing.Weekdays || len(s.Times) != 1 || s.Times[0] != 8*60 {
+		t.Errorf("weekdays 08:00 read as %+v", s)
+	}
+	if got["name"] != "build-watch" || got["prompt"] != "check the build" {
+		t.Errorf("words not carried: %+v", got)
+	}
+
+	got, problems = recurringAssistFields("alice", map[string]any{
+		"time": "every 15 minutes", "active_from": "09:00", "active_to": "17:00",
+	}, recurringAssistNow{})
+	s, _ = got["timing"].(timing.Spec)
+	if len(problems) > 0 || s.How != timing.HowEvery || s.EverySeconds != 900 || !s.HasWindow || s.WindowFrom != 9*60 || s.WindowTo != 17*60 {
+		t.Errorf("an interval in a window read as %+v %v", s, problems)
+	}
+
+	got, _ = recurringAssistFields("alice", map[string]any{"random": true, "times_per_day": 3}, recurringAssistNow{})
+	if s, _ = got["timing"].(timing.Spec); s.How != timing.HowRandomCount || s.PerDay != 3 {
+		t.Errorf("three random runs a day read as %+v", s)
+	}
+}
+
+// Days or a window alone change the timing the form holds rather than
+// replacing it; with nothing in the form there is no time for them to go
+// with, and that is said rather than guessed.
+func TestDaysAloneChangeTheTimingTheFormHolds(t *testing.T) {
+	cur := recurringAssistNow{Timing: timing.Spec{How: timing.HowDaily, Times: []int{9 * 60}}}
+	got, problems := recurringAssistFields("alice", map[string]any{"days": "mon,wed,fri"}, cur)
+	s, _ := got["timing"].(timing.Spec)
+	want := uint8(1<<time.Monday | 1<<time.Wednesday | 1<<time.Friday)
+	if len(problems) > 0 || s.Days != want || s.How != timing.HowDaily || s.Times[0] != 9*60 {
+		t.Errorf("days on a daily timing: %+v %v", s, problems)
+	}
+	if got, problems = recurringAssistFields("alice", map[string]any{"days": "weekends"}, recurringAssistNow{}); len(problems) == 0 || got["timing"] != nil {
+		t.Errorf("days with no time went through: %+v", got)
+	}
+}
+
+// A part that cannot be read is named and left out; the rest is still
+// filled, so one bad timing does not cost the directive it came with.
+func TestAnUnreadableTimingLeavesTheRestFilled(t *testing.T) {
+	got, problems := recurringAssistFields("alice", map[string]any{
+		"prompt": "check the build", "time": "whenever it feels right", "stop_on": "next tuesday",
+	}, recurringAssistNow{})
+	if got["prompt"] != "check the build" {
+		t.Errorf("the directive was lost: %+v", got)
+	}
+	if got["timing"] != nil || got["until"] != nil || len(problems) != 2 {
+		t.Errorf("unreadable parts should be left out and named: %+v %v", got, problems)
+	}
+}
+
+// The stops land in the Until section's shape, over what the form holds,
+// and the timing never carries an end date of its own.
+func TestTheStopsLandInTheUntilSection(t *testing.T) {
+	cur := recurringAssistNow{Until: untilOut{StopOn: "2026-12-31"}}
+	got, problems := recurringAssistFields("alice", map[string]any{
+		"time": "daily 07:30", "stop_after": 5, "goal": "the PR is merged",
+	}, cur)
+	u, _ := got["until"].(map[string]any)
+	if len(problems) > 0 || u["stop_on"] != "2026-12-31" || u["max_runs"] != 5 || u["goal"] != "the PR is merged" {
+		t.Errorf("until: %+v %v", u, problems)
+	}
+	if s, _ := got["timing"].(timing.Spec); !s.StopAt.IsZero() || s.MaxRuns != 0 {
+		t.Errorf("the timing carried a stop: %+v", s)
+	}
+}
+
+// The reply: the proposal's fields in the dialog's shape, and the stored
+// current values it was shown are never taken back as a proposal.
+func TestTheReplyFillsOnlyWhatItMayPropose(t *testing.T) {
+	raw := "Drafted it.\n\n```fields\n{\"prompt\":\"check the build\",\"time\":\"hourly\",\"current_timing\":{\"how\":\"daily\"}}\n```"
+	rp := recurringAssistParse("alice", assist.Request{Values: map[string]any{}}, raw)
+	if rp.Fields["prompt"] != "check the build" || rp.Fields["timing"] == nil {
+		t.Errorf("fields: %+v", rp.Fields)
+	}
+	if _, took := rp.Fields["current_timing"]; took {
+		t.Error("the stored timing was taken as a proposal")
+	}
+	if !strings.HasPrefix(rp.Reply, "Drafted it.") {
+		t.Errorf("reply: %q", rp.Reply)
+	}
+}
+
+// What the assistant is told: an unwatched run, what to name, quiet when
+// nothing is new, timing out of the directive, the words each field takes,
+// and the agent's own tools, cut to a line each.
+func TestTheAssistantIsToldTheRunIsUnwatched(t *testing.T) {
+	long := "Reads a page. " + strings.Repeat("More detail that is not needed here. ", 20)
+	about := recurringAssistAbout("alice", AgentRecord{ID: "a1", Name: "builder-bot"},
+		[]AgentToolDef{{Tool: Tool{Name: "fetch_url", Description: long}}}, nil, time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC))
+	for _, want := range []string{"builder-bot", "nobody watching", "cannot ask anyone", "report nothing", "never in the directive", "\"weekdays 17:00\"", "- fetch_url: Reads a page.\n", "check_timing", "2026-12-05"} {
+		if !strings.Contains(about, want) {
+			t.Errorf("the brief is missing %q", want)
+		}
+	}
+	if strings.Contains(about, "More detail") {
+		t.Error("a tool's description was not cut to its first sentence")
+	}
+	if strings.ContainsAny(about, "—…") {
+		t.Error("em-dash or ellipsis character in the brief")
+	}
+	tool := recurringAssistCheckTool("alice")
+	if out, err := tool.Handler(context.Background(), map[string]any{"time": "weekdays 08:00"}); err != nil || !strings.Contains(out, "08:00") {
+		t.Errorf("check_timing: %v %s", err, out)
+	}
+	if _, err := tool.Handler(context.Background(), map[string]any{"time": "now and then"}); err == nil {
+		t.Error("check_timing read nonsense")
+	}
+}
+
+// The assistant answers only for an agent of the person asking: another
+// user's agent is not found, and signed out is refused first.
+func TestTheNewTaskAssistantIsTheOwnersOnly(t *testing.T) {
+	do := schedFixRoutes(t)
+	rec, err := saveAgent(UserDB(schedFixApp.DB, "alice"), AgentRecord{Name: "builder-bot", Owner: "alice", OrchestratorPrompt: "watch the build"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	path := "/api/console/recurring/assist?agent_id=" + rec.ID
+	if code, body := do("bob", "POST", path, `{"message":"help"}`); code != http.StatusNotFound {
+		t.Errorf("another user reached alice's agent: %d %s", code, body)
+	}
+	r := httptest.NewRequest("POST", path, strings.NewReader("{}"))
+	w := httptest.NewRecorder()
+	routed(schedFixApp)(w, r)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("signed out answered %d, want 401", w.Code)
+	}
+}
+
+// The dialog asks the assist on its own route, shows the button only when a
+// worker can help, sends what the form holds, and draws the form again from
+// what comes back; the machine-run dialog has no assistant.
+func TestTheNewTaskDialogOffersAssistance(t *testing.T) {
+	page := readFile(t, "assets/web_assets.html")
+	at := strings.Index(page, "function newRecurringModal(")
+	end := strings.Index(page, "window.uiRegisterClientAction('orchestrate_new_machine_run'")
+	if at < 0 || end < at {
+		t.Fatal("the dialogs moved")
+	}
+	dialog := page[at:end]
+	for _, want := range []string{"recurringAssist(m, agentId,", "'api/console/recurring/assist?agent_id='", "uiFormAssistAvailable(url)",
+		"current_timing: now.timing", "recurringWhenFields(whenHost, next)", "recurringWhatFields(whatHost, next)"} {
+		if !strings.Contains(dialog, want) {
+			t.Errorf("the dialog is missing %q", want)
+		}
+	}
+	machine := page[end:]
+	machine = machine[:strings.Index(machine, "});")]
+	if strings.Contains(machine, "recurringAssist(") {
+		t.Error("the machine-run dialog should have no assistant")
 	}
 }
