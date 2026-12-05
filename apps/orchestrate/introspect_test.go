@@ -3,6 +3,8 @@ package orchestrate
 import (
 	"strings"
 	"testing"
+
+	. "github.com/cmcoffee/gohort/core"
 )
 
 // Builder's record allowlist genuinely lacks tool_def: the authoring toolset
@@ -63,5 +65,45 @@ func TestIntrospectReportsConductorToolset(t *testing.T) {
 	joined := strings.Join(effectiveExtraToolsets(AgentRecord{ID: "x", Fleet: true}), "\n")
 	if !strings.Contains(joined, "Conductor toolset") {
 		t.Error("a Fleet agent should see its conductor toolset")
+	}
+}
+
+// An agent sees what it or its sub-agents asked for that waits on the owner,
+// read from the queue and worded as the Requests tab words it: a change
+// Builder would make for work it sent, a sub-agent's message, a handoff to
+// it. Another family's requests are not shown, nothing is offered for
+// approval, and a turn run by someone other than the owner sees none.
+func TestIntrospectShowsTheFamilysPendingRequests(t *testing.T) {
+	_, udb := familyFixture(t)
+	if _, err := saveAgent(udb, AgentRecord{ID: "a-other", Name: "Other", Owner: "alice", OrchestratorPrompt: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	SaveAuthorization(RootDB, Authorization{Owner: "alice", Action: changeApprovalAction, Agent: "builder-id", FromAgent: "a-writer",
+		Handle: "tool:opnsense_query", Brief: "change the tool opnsense_query to page through the firewall log"})
+	SaveAuthorization(RootDB, Authorization{Owner: "alice", Action: "send_message", Agent: "a-nit", Handle: "+15550100", Text: "the report is ready"})
+	SaveAuthorization(RootDB, Authorization{Owner: "alice", Agent: "a-writer", FromAgent: "a-other", Brief: "draft the newsletter"})
+	SaveAuthorization(RootDB, Authorization{Owner: "alice", Action: proposeRuleAction, Agent: "a-other", Brief: "never post on weekends"})
+
+	turn := &chatTurn{udb: udb, user: "alice", agent: AgentRecord{ID: "a-writer", Name: "Writer", Owner: "alice"}}
+	got := turn.pendingRequestsSection()
+	for _, want := range []string{"page through the firewall log", "the report is ready", "hand off: draft the newsletter", "3 waiting", "only the owner approves", "Requests tab"} {
+		if !strings.Contains(strings.ToLower(got), strings.ToLower(want)) {
+			t.Errorf("the section is missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "never post on weekends") {
+		t.Errorf("another agent's request was shown:\n%s", got)
+	}
+	if strings.ContainsAny(got, "\u2014\u2026") {
+		t.Error("em-dash or ellipsis character in the section")
+	}
+
+	quiet := &chatTurn{udb: udb, user: "alice", agent: AgentRecord{ID: "a-other-solo", Owner: "alice"}}
+	if got := quiet.pendingRequestsSection(); !strings.Contains(got, "Nothing you or your sub-agents asked for is waiting") {
+		t.Errorf("an agent with nothing queued: %s", got)
+	}
+	guest := &chatTurn{udb: udb, user: "bob", agent: AgentRecord{ID: "a-writer", Owner: "alice"}}
+	if got := guest.pendingRequestsSection(); strings.Contains(got, "firewall") || !strings.Contains(got, "owner's to see") {
+		t.Errorf("someone other than the owner saw the queue: %s", got)
 	}
 }

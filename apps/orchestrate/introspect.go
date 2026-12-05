@@ -19,9 +19,9 @@ func (t *chatTurn) introspectToolDef() AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "introspect",
-			Description: "Get accurate, CURRENT details about YOURSELF and your gohort setup, configuration, capabilities (tools/skills/knowledge), channels + cortex, and memory state, read straight from the framework. Use it to answer \"what can you do?\" / \"how are you set up?\" / \"what are you connected to?\" from FACT instead of guessing, and to check your own config before acting. Read-only.",
+			Description: "Get accurate, CURRENT details about YOURSELF and your gohort setup, configuration, capabilities (tools/skills/knowledge), channels + cortex, memory state, and the requests you or your sub-agents made that are waiting for the owner's approval, read straight from the framework. Use it to answer \"what can you do?\" / \"how are you set up?\" / \"what are you connected to?\" / \"what is waiting on me?\" from FACT instead of guessing, and to check your own config before acting. Pending requests change whenever the owner acts on them: check them here, never from memory or a saved note. Read-only.",
 			Parameters: map[string]ToolParam{
-				"section": {Type: "string", Description: "Optional. Which slice to report: \"identity\", \"capabilities\", \"channels\", \"memory\", \"schedules\", or \"all\" (default). Omit for the full picture."},
+				"section": {Type: "string", Description: "Optional. Which slice to report: \"identity\", \"capabilities\", \"channels\", \"memory\", \"schedules\", \"requests\" (waiting for the owner's approval), or \"all\" (default). Omit for the full picture."},
 			},
 			Caps: []Capability{CapRead},
 		},
@@ -242,9 +242,13 @@ func (t *chatTurn) introspectToolDef() AgentToolDef {
 				b.WriteString("\n")
 			}
 
+			if want("requests") {
+				b.WriteString(t.pendingRequestsSection())
+			}
+
 			out := strings.TrimSpace(b.String())
 			if out == "" {
-				return "Unknown section, use one of: identity, capabilities, channels, memory, schedules, all.", nil
+				return "Unknown section, use one of: identity, capabilities, channels, memory, schedules, requests, all.", nil
 			}
 			return out, nil
 		},
@@ -279,4 +283,60 @@ func effectiveExtraToolsets(a AgentRecord) []string {
 	out = append(out, "Credential-backed fetch tools are added per session for any credential this agent may use; "+
 		"framework tools (plan_set, respond_directly, stay_silent, keep_going) are always present.")
 	return out
+}
+
+// pendingRequestMax is the most of one request's description the section
+// shows: a queued message carries its whole text.
+const pendingRequestMax = 300
+
+// pendingRequestsSection is introspect's "requests": what this agent or one of
+// its sub-agents asked for that is waiting on the owner (a change Builder would
+// make for work it sent, a handoff, a message, a rule), and what was asked in
+// its own conversations, worded as the Requests tab words it
+// (approvalDisplay). Read from the queue itself, so the answer is what is
+// there now rather than a note the agent kept. Only the agent's owner sees
+// them: a request is the owner's to decide, and the queue is the owner's.
+func (t *chatTurn) pendingRequestsSection() string {
+	var b strings.Builder
+	b.WriteString("## Requests waiting for the owner's approval\n")
+	a := t.agent
+	if a.Owner != "" && a.Owner != t.user {
+		b.WriteString("- Pending requests are the agent owner's to see, not shown on this turn.\n\n")
+		return b.String()
+	}
+	family := agentFamilyIDs(t.udb, t.user, a.ID)
+	n := 0
+	for _, r := range ListAuthorizations(RootDB, t.user) {
+		if !requestConcerns(r, family) {
+			continue
+		}
+		who, what := approvalDisplay(t.udb, t.user, r)
+		what = strings.Join(strings.Fields(what), " ")
+		if len(what) > pendingRequestMax {
+			what = strings.TrimSpace(what[:pendingRequestMax]) + "..."
+		}
+		fmt.Fprintf(&b, "- %s: %s (asked %s)\n", chFirst(strings.TrimSpace(who), "an agent"), what, r.Requested.Local().Format("Jan 2 3:04 PM"))
+		n++
+	}
+	if n == 0 {
+		b.WriteString("- Nothing you or your sub-agents asked for is waiting.\n")
+	} else {
+		fmt.Fprintf(&b, "- %d waiting. Only the owner approves or denies these, on the Requests tab; you cannot, so point them there.\n", n)
+	}
+	b.WriteString("\n")
+	return b.String()
+}
+
+// requestConcerns reports whether a queued request belongs to an agent family:
+// asked by one of them (FromAgent: the agent that sent Builder, for a change
+// Builder queued), asked in one of their conversations (FromThreadAgent), or
+// about one of them (Agent: the asking agent for a message or a rule, the
+// target of a handoff).
+func requestConcerns(r Authorization, family map[string]bool) bool {
+	for _, id := range []string{r.FromAgent, r.FromThreadAgent, r.Agent} {
+		if id = strings.TrimSpace(id); id != "" && family[id] {
+			return true
+		}
+	}
+	return false
 }
