@@ -30,7 +30,7 @@ func TestAFoldShowsWhileItRuns(t *testing.T) {
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		T.foldOperatorHistory(db, "u", agent, "s1", CompactionConfig{KeepRecent: 4, Trigger: 6})
+		T.foldOperatorHistory(db, "u", agent, "s1", CompactionConfig{KeepRecent: 4, Trigger: 6}, 0)
 	}()
 	var fold RunSnapshot
 	deadline := time.Now().Add(5 * time.Second)

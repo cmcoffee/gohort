@@ -167,16 +167,32 @@ func (T *OrchestrateApp) compactOperatorHistory(udb Database, owner string, agen
 	if through < 0 {
 		through = 0
 	}
-	if len(cm)-through > cfg.Trigger {
-		T.maybeFoldOperatorHistory(udb, owner, agent, sessID, cfg)
-	}
-
-	block, _ := CompactedView(cm, st, cfg)
 	if through > len(msgs) {
 		through = len(msgs)
 	}
 	tail := collapseMonitorWakes(msgs[through:], 3)
+	whole := len(tail)
 	tail = capTailTokens(tail, T.LeadContextSize(), agent.ID, sessID)
+	// A tail cut to its token budget drops messages the rolling summary does
+	// not cover yet: they are past the fold cursor, and the fold waits for a
+	// MESSAGE count a few large messages never reach. Observed: a 90k paste
+	// left 1 of 17 messages in view, no fold ran at 17 or 19, and the next
+	// turn's "what did we decide?" had nothing to answer from. Fold what was
+	// dropped now, pinned to the history as it stands, so the paste itself
+	// and the reply being written stay out of it; the next turn has the
+	// summary.
+	dropped := whole - len(tail)
+	switch {
+	case dropped > 0:
+		T.maybeFoldOperatorHistory(udb, owner, agent, sessID, CompactionConfig{KeepRecent: len(tail), Trigger: len(tail) + 1}, len(cm))
+	case len(cm)-through > cfg.Trigger:
+		T.maybeFoldOperatorHistory(udb, owner, agent, sessID, cfg, 0)
+	}
+
+	block, _ := CompactedView(cm, st, cfg)
+	if dropped > 0 {
+		block += fmt.Sprintf("\n\n[%d earlier messages of this conversation are out of view this turn: they did not fit the window beside the newest. A summary of them is being written and is part of the next turn.]\n", dropped)
+	}
 	block = withCarriedNotes(block, msgs, tail)
 	out := make([]ChatMessage, 0, len(tail)+1)
 	if strings.TrimSpace(block) != "" {
@@ -307,7 +323,11 @@ func operatorFoldBusy(agentID, sessID string) bool {
 // queue for a shared resource, not a critical section.
 var operatorFoldSlot = make(chan struct{}, 1)
 
-func (T *OrchestrateApp) maybeFoldOperatorHistory(udb Database, owner string, agent AgentRecord, sessID string, cfg CompactionConfig) {
+// maybeFoldOperatorHistory runs a fold for the thread in the background.
+// upTo, when above 0, pins the fold to the first upTo stored messages: a fold
+// of what a trimmed tail dropped must not reach messages stored after it was
+// set off (the turn's own reply), which KeepRecent alone would count from.
+func (T *OrchestrateApp) maybeFoldOperatorHistory(udb Database, owner string, agent AgentRecord, sessID string, cfg CompactionConfig, upTo int) {
 	key := operatorFoldKey(agent.ID, sessID)
 	operatorFoldMu.Lock()
 	if operatorFoldInFlight[key] {
@@ -344,7 +364,7 @@ func (T *OrchestrateApp) maybeFoldOperatorHistory(udb Database, owner string, ag
 		operatorFoldSlot <- struct{}{}
 		defer func() { <-operatorFoldSlot }()
 
-		T.foldOperatorHistory(udb, owner, agent, sessID, cfg)
+		T.foldOperatorHistory(udb, owner, agent, sessID, cfg, upTo)
 	}()
 }
 
@@ -353,10 +373,13 @@ func (T *OrchestrateApp) maybeFoldOperatorHistory(udb Database, owner string, ag
 // tail messages sit beyond the fold window and are harmless; leading indices
 // can't move because trim defers while this runs), summarize the aging span,
 // archive it, persist the new cursor, and store the surfaced facts.
-func (T *OrchestrateApp) foldOperatorHistory(udb Database, owner string, agent AgentRecord, sessID string, cfg CompactionConfig) {
+func (T *OrchestrateApp) foldOperatorHistory(udb Database, owner string, agent AgentRecord, sessID string, cfg CompactionConfig, upTo int) {
 	sess, ok := loadChatSession(udb, agent.ID, sessID)
 	if !ok || len(sess.Messages) == 0 {
 		return
+	}
+	if upTo > 0 && upTo < len(sess.Messages) {
+		sess.Messages = sess.Messages[:upTo]
 	}
 	cm := make([]Message, len(sess.Messages))
 	for i, m := range sess.Messages {

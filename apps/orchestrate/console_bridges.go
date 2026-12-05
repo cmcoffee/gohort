@@ -302,6 +302,6 @@ func (T *OrchestrateApp) handleChannelCompact(c *jsonapi.Call, _ struct{}) (any,
 	}
 	// Trigger=1 forces a fold regardless of how short the unsummarized tail is:
 	// everything older than the KeepRecent verbatim tail folds now.
-	T.maybeFoldOperatorHistory(udb, user, agent, cortexSessionID(agentID), CompactionConfig{KeepRecent: keepRecent, Trigger: 1})
+	T.maybeFoldOperatorHistory(udb, user, agent, cortexSessionID(agentID), CompactionConfig{KeepRecent: keepRecent, Trigger: 1}, 0)
 	return jsonapi.Empty(http.StatusNoContent), nil
 }

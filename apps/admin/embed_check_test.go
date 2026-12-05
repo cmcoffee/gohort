@@ -7,6 +7,8 @@ import (
 	"math"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"unicode"
@@ -14,6 +16,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/notices"
+	"github.com/cmcoffee/gohort/core/staticembed"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -211,4 +214,30 @@ func TestASaveSaysWhenTheVectorsAreWrong(t *testing.T) {
 	if m, _ := save().(map[string]string); strings.Contains(m["message"], "vectors are wrong") {
 		t.Errorf("a working embedder's save: %v", m)
 	}
+}
+
+// The built-in embedder passes the check it is held to every few hours, so an
+// instance that never chose an embedder is not told its vectors are broken.
+// Run when GOHORT_TEST_STATICEMBED names a folder holding the model (a test
+// does not download it), as core/staticembed's real-model test is.
+func TestTheBuiltinEmbedderPassesTheCheck(t *testing.T) {
+	dir := os.Getenv("GOHORT_TEST_STATICEMBED")
+	if dir == "" {
+		t.Skip("GOHORT_TEST_STATICEMBED is not set")
+	}
+	saved, savedCfg := RootDB, GetEmbeddingConfig()
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = saved; SetEmbeddingConfig(savedCfg) })
+	SetBuiltinEmbedderDir(filepath.Dir(dir))
+	SetEmbeddingConfig(BuiltinEmbeddingConfig())
+	problem, dims, err := embedderProblem(context.Background())
+	if err != nil || problem != "" || dims != staticembed.Dims {
+		t.Errorf("the built-in embedder: %q (%d dims, %v)", problem, dims, err)
+	}
+	q, _ := Embed(context.Background(), embedProbeQuestion)
+	o, _ := Embed(context.Background(), embedProbeOther)
+	a, _ := EmbedDocument(context.Background(), embedProbeAnswer)
+	u, _ := EmbedDocument(context.Background(), embedProbeUnrelated)
+	t.Logf("unrelated questions %.3f (fails at %.2f); answer %.3f, unrelated page %.3f, margin %.3f (needs %.2f)",
+		Cosine(q, o), embedSameVector, Cosine(q, a), Cosine(q, u), Cosine(q, a)-Cosine(q, u), embedMinMargin)
 }

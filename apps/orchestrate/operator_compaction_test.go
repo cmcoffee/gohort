@@ -45,7 +45,7 @@ func TestAFoldsFactIsJudgedUnderTheFold(t *testing.T) {
 	T := &OrchestrateApp{AppCore: AppCore{DB: db, LLM: llm}}
 	agent := AgentRecord{ID: "ag", Owner: "u", ContextDepth: 4, MemoryMode: "chatbot"}
 	seedFoldSession(t, db, "ag", "s1", 30)
-	T.foldOperatorHistory(db, "u", agent, "s1", CompactionConfig{KeepRecent: 4, Trigger: 6})
+	T.foldOperatorHistory(db, "u", agent, "s1", CompactionConfig{KeepRecent: 4, Trigger: 6}, 0)
 	if paid := llm.paid(); len(paid) != 1 || paid[0].Person != "u" {
 		t.Errorf("the gate's payers: %+v", paid)
 	}
@@ -64,7 +64,7 @@ func TestFoldOperatorHistoryCycle(t *testing.T) {
 	agent := AgentRecord{ID: "ag", Owner: "u", ContextDepth: 4}
 	seedFoldSession(t, db, "ag", "s1", 30)
 
-	T.foldOperatorHistory(db, "u", agent, "s1", CompactionConfig{KeepRecent: 4, Trigger: 6})
+	T.foldOperatorHistory(db, "u", agent, "s1", CompactionConfig{KeepRecent: 4, Trigger: 6}, 0)
 
 	st := loadCompactState(db, "ag", "s1")
 	if st.SummarizedThrough != 26 || st.FoldSeq != 1 {
@@ -91,7 +91,7 @@ func TestFoldRespectsMemoryToggles(t *testing.T) {
 	agent := AgentRecord{ID: "ag2", Owner: "u", DisableExplicit: true}
 	seedFoldSession(t, db, "ag2", "s1", 30)
 
-	T.foldOperatorHistory(db, "u", agent, "s1", CompactionConfig{KeepRecent: 4, Trigger: 6})
+	T.foldOperatorHistory(db, "u", agent, "s1", CompactionConfig{KeepRecent: 4, Trigger: 6}, 0)
 
 	if st := loadCompactState(db, "ag2", "s1"); st.SummarizedThrough == 0 {
 		t.Fatal("memory-off agent should still get its history folded")
@@ -810,5 +810,67 @@ func TestNotesLastAsLongAsTheConversation(t *testing.T) {
 	src := readFileForTest(t, "../../core/agent_loop_context.go")
 	if !strings.Contains(src, `noteToolName = "`+noteTool+`"`) || !strings.Contains(src, "notesCarriedHeader = \""+notesHeader+"\"") {
 		t.Error("core's note tool name or carried-notes header no longer matches orchestrate's")
+	}
+}
+
+// A fold pinned to the history as it stood folds no further, though more has
+// been stored since: the reply a turn is writing stays out of it.
+func TestAPinnedFoldStopsWhereItWasSetOff(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	T := &OrchestrateApp{AppCore: AppCore{DB: db, LLM: &FakeLLM{Turns: []FakeTurn{{Content: "Summary.\nFACTS: none", Repeat: true}}}}}
+	agent := AgentRecord{ID: "ag5", Owner: "u"}
+	seedFoldSession(t, db, "ag5", "s1", 30)
+	T.foldOperatorHistory(db, "u", agent, "s1", CompactionConfig{KeepRecent: 1, Trigger: 2}, 20)
+	if st := loadCompactState(db, "ag5", "s1"); st.SummarizedThrough != 19 {
+		t.Errorf("folded through %d, want 19: the first 20 messages less the 1 kept", st.SummarizedThrough)
+	}
+}
+
+// A large message that leaves the tail room for itself alone drops messages
+// the rolling summary does not cover, on a thread too short for the message
+// count to fold it. Observed: a 90k paste left 1 of 17 in view, no fold ran,
+// and the next turn's "what did we decide?" had nothing to answer from. The
+// turn is told they are out of view, and they are folded at once, the paste
+// itself left out.
+func TestATailTrimmedByAPasteIsFoldedAtOnce(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	T := &OrchestrateApp{AppCore: AppCore{DB: db, LLM: &FakeLLM{Turns: []FakeTurn{{Content: "We decided on tomatoes for the north bed.\nFACTS: none", Repeat: true}}}}}
+	agent := AgentRecord{ID: "ag6", Owner: "u", ContextDepth: 40}
+	sess := ChatSession{ID: "s1", AgentID: "ag6", Created: time.Now()}
+	for i := 0; i < 16; i++ {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		sess.Messages = append(sess.Messages, ChatMessage{Role: role, Content: fmt.Sprintf("message %d about the north bed", i)})
+	}
+	sess.Messages = append(sess.Messages, ChatMessage{Role: "user", Content: "a pasted log:\n" + strings.Repeat("2026-12-04 host-a request handled, status 200\n", 3000)})
+	if _, err := saveChatSession(db, sess); err != nil {
+		t.Fatal(err)
+	}
+	// Hold the fold's slot so the turn's reply is stored before the fold
+	// reads the thread, as a busy deployment would have it.
+	operatorFoldSlot <- struct{}{}
+	view := T.compactOperatorHistory(db, "u", agent, "s1", sess.Messages)
+	if len(view) != 2 || !strings.Contains(view[0].Content, "16 earlier messages of this conversation are out of view") ||
+		!strings.HasPrefix(view[1].Content, "a pasted log:") {
+		<-operatorFoldSlot
+		t.Fatalf("the view: %d messages, first %.160q", len(view), view[0].Content)
+	}
+	sess.Messages = append(sess.Messages, ChatMessage{Role: "assistant", Content: "the reply to the paste"})
+	if _, err := saveChatSession(db, sess); err != nil {
+		<-operatorFoldSlot
+		t.Fatal(err)
+	}
+	<-operatorFoldSlot
+	deadline := time.Now().Add(5 * time.Second)
+	for operatorFoldBusy("ag6", "s1") || loadCompactState(db, "ag6", "s1").SummarizedThrough == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("no fold ran for the messages the trim dropped")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if st := loadCompactState(db, "ag6", "s1"); st.SummarizedThrough != 16 || !strings.Contains(st.Summary, "north bed") {
+		t.Errorf("folded through %d (want 16, the paste left out): %q", st.SummarizedThrough, st.Summary)
 	}
 }

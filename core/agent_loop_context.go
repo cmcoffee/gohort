@@ -672,7 +672,24 @@ func truncateTail(body string, limit int, noteFormat string) string {
 	if k := strings.IndexByte(kept, '\n'); k >= 0 && k < 200 {
 		kept = kept[k+1:]
 	}
-	return fmt.Sprintf(noteFormat, len(body), len(kept)) + "\n" + kept
+	return fmt.Sprintf(noteFormat, sizeBeforeCuts(body), len(kept)) + "\n" + kept
+}
+
+// priorCutRE finds the note an earlier cut left in a body: every cut note
+// says "it was N bytes".
+var priorCutRE = regexp.MustCompile(`\[(?:message|tool result) (?:cut|truncated)[^\]\n]{0,80}?: it was (\d+) bytes`)
+
+// sizeBeforeCuts is how big body was before any cut: the size an earlier
+// cut's note gives, when it carries one, else its own. A body cut again in a
+// later round (a turn whose model searched before answering) said "it was
+// 42389 bytes" of a 90k paste: the size of the cut before, not of the paste.
+func sizeBeforeCuts(body string) int {
+	if m := priorCutRE.FindStringSubmatch(body); m != nil {
+		if n, err := strconv.Atoi(m[1]); err == nil && n > len(body) {
+			return n
+		}
+	}
+	return len(body)
 }
 
 // cutMiddle keeps the START and the END of an oversized message, about half
@@ -696,7 +713,7 @@ func cutMiddle(body string, limit int, noteFormat string) string {
 	if t <= h {
 		return body
 	}
-	return body[:h] + "\n" + fmt.Sprintf(noteFormat, len(body), h+len(body)-t) + "\n" + body[t:]
+	return body[:h] + "\n" + fmt.Sprintf(noteFormat, sizeBeforeCuts(body), h+len(body)-t) + "\n" + body[t:]
 }
 
 // elideOldMessageText drops the TEXT of older messages, newest-first-preserved,

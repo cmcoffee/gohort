@@ -1852,3 +1852,31 @@ func TestAQuestionThatLeavesTheReplyTooLittleRoomIsCut(t *testing.T) {
 		t.Errorf("sent ~%d tokens: the question was cut past the half-room line (%d)", n, w-roundReserve(w, 0)/2)
 	}
 }
+
+// A body cut in one round and again in the next keeps the size it had before
+// any cut in its note: the next round works from the cut text, and its note
+// said "it was 42389 bytes" of a 90k paste.
+func TestABodyCutAgainNextRoundKeepsItsFirstSize(t *testing.T) {
+	paste := "THE QUESTION START\n" + strings.Repeat("2026-12-04 host-a service: request handled, status 200\n", 1600) + "THE QUESTION END"
+	msgs := []Message{{Role: "user", Content: paste}}
+	shrinkLargestBodiesSparing(msgs, 10000, -1, nil) // round 1
+	shrinkLargestBodiesSparing(msgs, 3000, -1, nil)  // round 2, from the cut text
+	got := msgs[0].Content
+	if !strings.Contains(got, fmt.Sprintf("it was %d bytes", len(paste))) || strings.Count(got, "[message cut to fit context") != 1 {
+		t.Errorf("want one note giving %d bytes: %q", len(paste), regexpNote.FindAllString(got, -1))
+	}
+	if !strings.HasPrefix(got, "THE QUESTION START") || !strings.HasSuffix(got, "THE QUESTION END") {
+		t.Error("the start or end was lost")
+	}
+
+	result := strings.Repeat("row of the result\n", 4000)
+	trs := []Message{
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "c1", Name: "read_log"}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "c1", Content: result}}},
+	}
+	shrinkLargestBodiesSparing(trs, 8000, -1, nil)
+	shrinkLargestBodiesSparing(trs, 2000, -1, nil)
+	if got := trs[1].ToolResults[0].Content; !strings.Contains(got, fmt.Sprintf("it was %d bytes", len(result))) {
+		t.Errorf("the tool result's note lost its first size: %.120q", got)
+	}
+}
