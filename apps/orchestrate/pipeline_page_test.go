@@ -8,6 +8,7 @@ package orchestrate
 // answer outside asking an agent.
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -341,51 +342,76 @@ func TestThereAreThreeWaysToGetAPipeline(t *testing.T) {
 		t.Errorf("what it minted does not run: %v", err)
 	}
 
-	// Describe is a page, not a dialog.
+	// + New pipeline is a page whose conversation opens as it loads.
 	r = httptest.NewRequest("GET", "/orchestrate/pipeline?describe=1", nil)
 	w = httptest.NewRecorder()
 	app.handlePipelinePage(w, asUser(r, user))
 	if w.Code != 200 {
-		t.Fatalf("the describe page does not render: %d", w.Code)
+		t.Fatalf("the New pipeline page does not render: %d", w.Code)
 	}
 	page := w.Body.String()
-	if !strings.Contains(page, `"post_url":"/orchestrate/api/pipelines/draft"`) {
-		t.Error("the describe page does not post to the draft endpoint")
+	if !strings.Contains(page, `"base":"/orchestrate/api/pipelines/new"`) || !strings.Contains(page, `"create":true`) {
+		t.Error("the New pipeline page does not open the create conversation")
 	}
-	if strings.Contains(page, "modal_button") {
-		t.Error("drafting should not happen inside a dialog — its failures would be invisible")
+	if strings.Contains(page, "modal_button") || strings.Contains(page, "api/pipelines/draft") {
+		t.Error("the New pipeline page should not carry the one-shot draft or a native dialog")
 	}
 
-	// And the drafter refuses to store something that would not run,
+	// A draft that would not run is refused, and nothing is stored,
 	// because every other pipeline door refuses too and a stored one
 	// that cannot run is a tool an agent will call and be failed by.
 	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: `{"name":"Broken","stages":[
 		{"name":"a","kind":"worker","prompt":"read {stage:nowhere.thing}"}]}`, Repeat: true}}}
-	r = httptest.NewRequest("POST", "/api/pipelines/draft",
+	r = httptest.NewRequest("POST", "/api/pipelines/new/propose",
 		strings.NewReader(`{"description":"anything"}`))
 	w = httptest.NewRecorder()
 	routed(app)(w, asUser(r, user))
 	if w.Code == 200 {
 		t.Errorf("a draft that would not run must be refused: %s", w.Body.String())
 	}
+	r = httptest.NewRequest("POST", "/api/pipelines/new/revise",
+		strings.NewReader(`{"proposal":{"name":"Broken","stages":[{"name":"a","kind":"worker","prompt":"read {stage:nowhere.thing}"}]}}`))
+	w = httptest.NewRecorder()
+	routed(app)(w, asUser(r, user))
+	if w.Code == 200 {
+		t.Errorf("Create took a pipeline that would not run: %s", w.Body.String())
+	}
 	if len(ListPipelineDefs(udb, user)) != 1 {
 		t.Error("and must not be stored")
 	}
 
-	// A good draft lands, with the id the redirect substitutes.
+	// A good draft is shown, not stored; Create stores it and carries the
+	// id the page goes to.
 	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: `{"name":"Research","description":"d","stages":[
 		{"name":"plan","kind":"worker","prompt":"break it up",
 		 "output":[{"name":"queries","type":"list","desc":"q"}]},
 		{"name":"answer","kind":"worker","prompt":"answer {stage:plan.queries}"}]}`, Repeat: true}}}
-	r = httptest.NewRequest("POST", "/api/pipelines/draft",
+	r = httptest.NewRequest("POST", "/api/pipelines/new/propose",
 		strings.NewReader(`{"description":"research things"}`))
 	w = httptest.NewRecorder()
 	routed(app)(w, asUser(r, user))
 	if w.Code != 200 {
-		t.Fatalf("draft: %d %s", w.Code, w.Body.String())
+		t.Fatalf("propose: %d %s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), `"id":`) {
-		t.Errorf("the response must carry the id the redirect substitutes: %s", w.Body.String())
+	var got struct {
+		Proposal json.RawMessage `json:"proposal"`
+		Changes  []defChange     `json:"changes"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Changes) == 0 {
+		t.Fatalf("the draft is not shown as changes: %v %s", err, w.Body.String())
+	}
+	if len(ListPipelineDefs(udb, user)) != 1 {
+		t.Error("a proposal was stored before Create")
+	}
+	r = httptest.NewRequest("POST", "/api/pipelines/new/revise",
+		strings.NewReader(`{"proposal":`+string(got.Proposal)+`}`))
+	w = httptest.NewRecorder()
+	routed(app)(w, asUser(r, user))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"id":`) {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	if len(ListPipelineDefs(udb, user)) != 2 {
+		t.Error("Create did not store the pipeline")
 	}
 }
 

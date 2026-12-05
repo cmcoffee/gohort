@@ -406,60 +406,157 @@ func samePipelineWiring(a, b PipelineStage) bool {
 	return string(x) == string(y)
 }
 
-// handlePipelineDraft authors a pipeline from a plain-language
-// description — the "describe one" door, and the counterpart to
-// machine_draft.go.
-//
-//	POST /api/pipelines/draft {"description": "..."} → {id, name}
-//
-// Same drafter, same decoder and the same repair discipline as a
-// revision: a pipeline that would not run is not stored, because every
-// other pipeline door refuses too and a stored one that cannot run is
-// a tool an agent will call and be failed by.
-func (T *OrchestrateApp) handlePipelineDraft(c *jsonapi.Call, body struct {
-	Description string `json:"description"`
-}) (any, error) {
-	r := c.R
-	user, udb := c.User, c.UDB
-	if T.LLM == nil {
-		return nil, jsonapi.Status(http.StatusServiceUnavailable, "worker LLM not configured")
-	}
-	desc := strings.TrimSpace(body.Description)
-	if desc == "" {
-		return nil, jsonapi.BadRequest("describe what the pipeline should do")
-	}
-	if len(desc) > maxDraftDescription {
-		desc = desc[:maxDraftDescription]
-	}
-
+// draftNewPipeline designs a pipeline from a description, with one repair
+// pass, and saves nothing. One that would not run is refused, because every
+// other pipeline door refuses too and a stored one that cannot run is a tool
+// an agent will call and be failed by.
+func (T *OrchestrateApp) draftNewPipeline(ctx context.Context, desc string) (PipelineDef, error) {
 	ask := "Design a pipeline for this:\n\n" + desc
-	def, derr := T.draftPipelineOnce(r.Context(), ask)
+	def, derr := T.draftPipelineOnce(ctx, ask)
 	if derr != nil {
-		if def, derr = T.draftPipelineOnce(r.Context(), ask+
+		if def, derr = T.draftPipelineOnce(ctx, ask+
 			"\n\nYour previous reply could not be used: "+derr.Error()+
 			"\nReply with ONLY the JSON object."); derr != nil {
-			return nil, jsonapi.Status(http.StatusBadGateway, "the draft could not be produced: "+derr.Error())
+			return PipelineDef{}, jsonapi.Status(http.StatusBadGateway, "the draft could not be produced: "+derr.Error())
 		}
 	}
 	if verr := def.Validate(); verr != nil {
-		fixed, ferr := T.draftPipelineOnce(r.Context(), ask+
+		fixed, ferr := T.draftPipelineOnce(ctx, ask+
 			"\n\nA previous attempt would not run:\n"+verr.Error()+
 			"\nReturn a corrected pipeline.")
 		if ferr != nil || fixed.Validate() != nil {
-			return nil, jsonapi.Status(http.StatusBadGateway, "the draft would not run, and a second attempt did not fix it:\n"+verr.Error())
+			return PipelineDef{}, jsonapi.Status(http.StatusBadGateway, "the draft would not run, and a second attempt did not fix it:\n"+verr.Error())
 		}
 		def = fixed
 	}
-	def.ID = ""
-	def.Owner = user
+	return def, nil
+}
+
+// pipelineCreateGuidance is what the conversation for a new pipeline is told
+// about making one well.
+const pipelineCreateGuidance = `A pipeline is fixed work run start to finish: stages in order, each handing what it produced to the ones after it. Find out what it is given, what it does with each piece, and what it hands back.
+Fewer stages is better: a stage earns its place by producing something a later stage needs.
+A pipeline that would not run is refused rather than saved, so an unclear hand-off between stages is worth a question before drafting.`
+
+// handleNewPipelineAssist is the conversation that makes a new pipeline
+// (definition_assist.go, its create mode): POST /api/pipelines/new/assist
+// {message, history, values: {draft}}. Nothing is stored until Create.
+func (T *OrchestrateApp) handleNewPipelineAssist(w http.ResponseWriter, r *http.Request) {
+	assist.Handler(assist.Spec{
+		Route: "app.orchestrate.assist", Label: "Pipelines: make a new pipeline", App: "/orchestrate",
+		Core: &T.AppCore, Think: assist.Off, Web: true,
+		Allow: func(w http.ResponseWriter, r *http.Request) bool {
+			if AuthCurrentUser(r) == "" {
+				http.Error(w, "sign in first", http.StatusUnauthorized)
+				return false
+			}
+			return true
+		},
+		Prompt: func(_ *http.Request, req assist.Request) (string, error) {
+			d, ok := heldPipelineDraft(req.Values)
+			if !ok {
+				return definitionCreatePrompt("pipeline", nil, nil, pipelineCreateGuidance), nil
+			}
+			var problems []string
+			if err := d.Validate(); err != nil {
+				problems = append(problems, err.Error())
+			}
+			return definitionCreatePrompt("pipeline", ExportPipeline(d), problems, pipelineCreateGuidance), nil
+		},
+		Parse: func(_ assist.Request, raw string) assist.Reply {
+			reply, change := parseDefinitionAssist(raw)
+			rp := assist.Reply{Reply: reply}
+			if change != "" {
+				rp.Extra = map[string]any{"change": change}
+			}
+			return rp
+		},
+	})(w, r)
+}
+
+// heldPipelineDraft is the draft the page holds, as it sent it: a pipeline
+// with stages, or none.
+func heldPipelineDraft(values map[string]any) (PipelineDef, bool) {
+	v, ok := values["draft"]
+	if !ok || v == nil {
+		return PipelineDef{}, false
+	}
+	b, err := json.Marshal(v)
+	if err != nil {
+		return PipelineDef{}, false
+	}
+	var d PipelineDef
+	if json.Unmarshal(b, &d) != nil || len(d.Stages) == 0 {
+		return PipelineDef{}, false
+	}
+	return d, true
+}
+
+// newPipelinePropose drafts a new pipeline for review, or a change to the
+// draft the page holds, and saves nothing.
+//
+//	POST /api/pipelines/new/propose {"description": "...", "draft": {...}|null} → {proposal, from, changed[], changes[]}
+func (T *OrchestrateApp) newPipelinePropose(c *jsonapi.Call, body struct {
+	Description string       `json:"description"`
+	Draft       *PipelineDef `json:"draft"`
+}) (any, error) {
+	if T.LLM == nil {
+		return nil, jsonapi.Status(http.StatusServiceUnavailable, "worker LLM not configured")
+	}
+	want := strings.TrimSpace(body.Description)
+	if want == "" {
+		return nil, jsonapi.BadRequest("describe what the pipeline should do")
+	}
+	if len(want) > maxDraftDescription {
+		want = want[:maxDraftDescription]
+	}
+	var before, after PipelineDef
+	if body.Draft != nil && len(body.Draft.Stages) > 0 {
+		before = withPipelineRevision(PipelineDef{}, *body.Draft)
+		revised, err := T.draftPipelineRevision(c.R.Context(), before, want)
+		if err != nil {
+			return nil, err
+		}
+		after = withPipelineRevision(before, revised)
+	} else {
+		drafted, err := T.draftNewPipeline(c.R.Context(), want)
+		if err != nil {
+			return nil, err
+		}
+		after = withPipelineRevision(PipelineDef{}, drafted)
+	}
+	changes := pipelineChanges(before, after)
+	changed := describePipelineChange(before, after)
+	if len(changes) == 0 {
+		changed = nil
+	}
+	return map[string]any{"proposal": after, "from": "", "changed": changed, "changes": changes}, nil
+}
+
+// newPipelineCreate saves the draft the person chose to create, as a new
+// pipeline of their own: only what a draft carries (name, description,
+// stages), and refused unless it runs, since it comes back from the page.
+//
+//	POST /api/pipelines/new/revise {"proposal": {...}} → {id, name}
+func (T *OrchestrateApp) newPipelineCreate(c *jsonapi.Call, body struct {
+	Proposal PipelineDef `json:"proposal"`
+}) (any, error) {
+	if len(body.Proposal.Stages) == 0 {
+		return nil, jsonapi.BadRequest("the draft has no stages")
+	}
+	def := withPipelineRevision(PipelineDef{}, body.Proposal)
+	if verr := def.Validate(); verr != nil {
+		return nil, jsonapi.BadRequest("this pipeline would not run, so nothing was saved:\n" + verr.Error())
+	}
+	def.Owner = c.User
 	if strings.TrimSpace(def.Name) == "" {
 		def.Name = "Drafted pipeline"
 	}
-	saved, err := SavePipelineDefBy(udb, def, "update", "")
+	saved, err := SavePipelineDefBy(c.UDB, def, "update", "")
 	if err != nil {
 		return nil, jsonapi.Forbidden(err.Error())
 	}
-	Log("[orchestrate.pipelines] user=%q drafted pipeline %q (id=%s, %d stages)",
-		user, saved.Name, saved.ID, len(saved.Stages))
-	return map[string]any{"id": saved.ID, "name": saved.Name, "stages": len(saved.Stages)}, nil
+	Log("[orchestrate.pipelines] user=%q made pipeline %q with the assistant (id=%s, %d stages)",
+		c.User, saved.Name, saved.ID, len(saved.Stages))
+	return map[string]any{"id": saved.ID, "name": saved.Name}, nil
 }

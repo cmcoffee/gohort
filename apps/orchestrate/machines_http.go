@@ -264,6 +264,12 @@ func (T *OrchestrateApp) registerMachineRoutes() {
 	}.Serve)
 	T.HandleFunc("/api/machines/{id}/try", jsonapi.Post(T.DB, T.machineTry))
 	T.HandleFunc("/api/machines/{id}/duplicate", jsonapi.Post(T.DB, T.machineDuplicate))
+	// + New machine: the conversation that makes one, drafting and
+	// refining it with nothing saved until Create (machine_draft.go). More
+	// specific than {id}, so "new" is never read as an id.
+	T.HandleFunc("/api/machines/new/assist", T.handleNewMachineAssist)
+	T.HandleFunc("/api/machines/new/propose", jsonapi.Post(T.DB, T.newMachinePropose, jsonapi.MaxBody(maxImportBytes)))
+	T.HandleFunc("/api/machines/new/revise", jsonapi.Post(T.DB, T.newMachineCreate, jsonapi.MaxBody(maxImportBytes)))
 	T.HandleFunc("/api/machines/{id}/propose", jsonapi.Post(T.DB, T.machinePropose))
 	T.HandleFunc("/api/machines/{id}/revise", jsonapi.Post(T.DB, T.machineRevise, jsonapi.MaxBody(maxImportBytes)))
 	T.HandleFunc("/api/machines/{id}/undo", jsonapi.Post(T.DB, T.machineUndo))

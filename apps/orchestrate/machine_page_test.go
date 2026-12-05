@@ -1024,30 +1024,27 @@ func TestNeitherDraftingDoorIsADialog(t *testing.T) {
 		t.Error("the dialog must be the stacked modal, and say inside it why a draft failed")
 	}
 
-	// The list's door is a link to a page.
+	// + New machine is a page whose conversation opens as it loads, in the
+	// create mode: nothing saved until Create, which lands in the editor.
 	r := httptest.NewRequest("GET", "/orchestrate/machine?describe=1", nil)
 	w := httptest.NewRecorder()
 	app.handleMachinePage(w, asUser(r, user))
 	if w.Code != 200 {
-		t.Fatalf("the describe page does not render: %d", w.Code)
+		t.Fatalf("the New machine page does not render: %d", w.Code)
 	}
 	page := w.Body.String()
-	if !strings.Contains(page, `"post_url":"/orchestrate/api/machines/draft"`) {
-		t.Error("the describe page does not post to the draft endpoint")
+	if !strings.Contains(page, `"base":"/orchestrate/api/machines/new"`) || !strings.Contains(page, `"create":true`) ||
+		!strings.Contains(page, `"next":"/orchestrate/machine?id="`) {
+		t.Error("the New machine page does not open the create conversation")
 	}
-	if !strings.Contains(page, `"redirect_url":"/orchestrate/machine?id={id}"`) {
-		t.Error("a drafted machine should land in the editor")
+	if strings.Contains(page, "modal_button") || strings.Contains(page, "api/machines/draft") {
+		t.Error("the New machine page should not carry the one-shot draft or a native dialog")
 	}
-	if strings.Contains(page, "modal_button") {
-		t.Error("the describe page should not open a dialog to do its own job")
-	}
-	// And the ways in that do NOT need a model are on it, because
+	// And the way in that does NOT need a model is on it, because
 	// somebody who lands here and does not want to describe anything
-	// should not have to go back to find them.
-	for _, want := range []string{"machine?new=1", "New machine"} {
-		if !strings.Contains(page, want) {
-			t.Errorf("the page is missing %q", want)
-		}
+	// should not have to go back to find it.
+	if !strings.Contains(page, "machine?new=1") {
+		t.Error("the page is missing the blank starter")
 	}
 }
 

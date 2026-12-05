@@ -14,10 +14,10 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 )
 
-func TestDraftMachineSavesAndReportsItsChecklist(t *testing.T) {
+func TestANewMachineIsDraftedShownAndSavedOnlyOnCreate(t *testing.T) {
 	app, udb, user := newTestOrchestrate(t)
 	// A plausible model reply: prose around the JSON, and one problem
-	// left in it (verify names a think mode that does not exist) — the
+	// left in it (verify names a think mode that does not exist): the
 	// draft must survive both.
 	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: "Here is the machine:\n" + `{
 		"name": "Log triage",
@@ -32,36 +32,86 @@ func TestDraftMachineSavesAndReportsItsChecklist(t *testing.T) {
 			{"name": "answer", "desc": "Reply.", "prompt": "Answer plainly.", "resident": true}
 		]}`, Repeat: true}}}
 
-	r := httptest.NewRequest("POST", "/api/machines/draft",
+	r := httptest.NewRequest("POST", "/api/machines/new/propose",
 		strings.NewReader(`{"description": "triage support questions and dig into log bundles"}`))
 	w := httptest.NewRecorder()
 	routed(app)(w, asUser(r, user))
 	if w.Code != 200 {
-		t.Fatalf("draft failed: %d %s", w.Code, w.Body.String())
+		t.Fatalf("propose failed: %d %s", w.Code, w.Body.String())
 	}
-	out := w.Body.String()
-	if !strings.Contains(out, `"id":`) {
-		t.Fatalf("the response must carry the id the redirect substitutes: %s", out)
+	var got struct {
+		Proposal  MachineDef  `json:"proposal"`
+		Changes   []defChange `json:"changes"`
+		Checklist []string    `json:"checklist"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
 	}
 	// The repair pass re-asks with the problem list; the stub returns the
-	// same machine, so the flawed draft must still have been SAVED — an
-	// imperfect draft beats an empty editor, and the checklist carries
-	// what is left.
-	if !strings.Contains(out, "think must be") {
-		t.Errorf("the remaining problem should ride back as the checklist: %s", out)
+	// same machine, so the flawed draft is still offered, with what is
+	// left as its checklist.
+	if !strings.Contains(strings.Join(got.Checklist, " "), "think must be") {
+		t.Errorf("the remaining problem should ride back as the checklist: %v", got.Checklist)
 	}
-	var saved MachineDef
-	for _, d := range ListMachineDefs(udb, user) {
-		if d.Name == "Log triage" {
-			saved = d
-		}
+	if len(got.Changes) == 0 || len(got.Proposal.Phases) != 3 {
+		t.Fatalf("the draft is not shown: %s", w.Body.String())
 	}
-	if len(saved.Phases) != 3 {
-		t.Fatalf("the draft was not stored: %+v", saved)
-	}
-	tri, _ := saved.Phase("triage")
+	tri, _ := got.Proposal.Phase("triage")
 	if strings.Join(tri.Choices, ",") != "dig,answer" {
-		t.Errorf("the decoder should be the machine tool's own — choices lost: %+v", tri)
+		t.Errorf("the decoder should be the machine tool's own: choices lost: %+v", tri)
+	}
+	if len(ListMachineDefs(udb, user)) != 0 {
+		t.Fatal("a draft was stored before Create")
+	}
+
+	// Asking for a change revises the draft the page holds, still unsaved.
+	fake := app.LLM.(*FakeLLM)
+	asked := fake.Calls()
+	draft, _ := json.Marshal(got.Proposal)
+	r = httptest.NewRequest("POST", "/api/machines/new/propose",
+		strings.NewReader(`{"description": "rename it", "draft": `+string(draft)+`}`))
+	w = httptest.NewRecorder()
+	routed(app)(w, asUser(r, user))
+	if w.Code != 200 {
+		t.Fatalf("refine failed: %d %s", w.Code, w.Body.String())
+	}
+	if fake.Calls() <= asked || !strings.Contains(fake.Sent(asked)[0].Content, "Revise this machine") {
+		t.Error("a change to the draft was not asked as a revision of it")
+	}
+	if len(ListMachineDefs(udb, user)) != 0 {
+		t.Fatal("a refined draft was stored before Create")
+	}
+
+	// Create stores it and carries the id the page goes to.
+	r = httptest.NewRequest("POST", "/api/machines/new/revise", strings.NewReader(`{"proposal": `+string(draft)+`}`))
+	w = httptest.NewRecorder()
+	routed(app)(w, asUser(r, user))
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"id":`) {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	defs := ListMachineDefs(udb, user)
+	if len(defs) != 1 || defs[0].Name != "Log triage" || len(defs[0].Phases) != 3 || defs[0].Owner != user {
+		t.Fatalf("the machine was not stored as drafted: %+v", defs)
+	}
+}
+
+// The conversation for a new machine is told it is making one, with the
+// draft the page holds when there is one, and the shape worth suggesting.
+func TestTheNewMachineConversationKnowsItsDraft(t *testing.T) {
+	none := definitionCreatePrompt("machine", nil, nil, machineCreateGuidance)
+	if !strings.Contains(none, "NEW machine") || !strings.Contains(none, "Nothing has been drafted yet") || !strings.Contains(none, "goes and LOOKS") {
+		t.Errorf("before a draft: %s", none)
+	}
+	d, ok := heldMachineDraft(map[string]any{"draft": map[string]any{"name": "Held", "phases": []any{map[string]any{"name": "s", "prompt": "p", "resident": true}}}})
+	if !ok || d.Name != "Held" {
+		t.Fatalf("the held draft was not read: %+v %v", d, ok)
+	}
+	if _, ok := heldMachineDraft(map[string]any{"draft": nil}); ok {
+		t.Error("no draft read as one")
+	}
+	with := definitionCreatePrompt("machine", ExportMachine(d), nil, machineCreateGuidance)
+	if !strings.Contains(with, "The draft so far") || !strings.Contains(with, `"Held"`) {
+		t.Errorf("with a draft: %s", with)
 	}
 }
 

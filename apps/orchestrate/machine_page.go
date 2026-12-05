@@ -56,29 +56,23 @@ func machinesExtensionSection(r *http.Request, user string) (ui.Section, bool) {
 			// alternatives to each other, and stacked they read as three
 			// steps somebody is meant to take in order.
 			ui.Stack{Row: true, Children: []ui.Component{
-				// A create affordance where machines are AUTHORED. Without it
-				// the only "new" lived in the chat modal and opened the JSON
-				// editor — so the page built for authoring could not start one.
+				// + New is the assistant: most people would rather say what
+				// they want than build from a blank, so the conversation that
+				// drafts one is the first way in (definition_assist.go's
+				// create mode, on a page of its own).
 				ui.Toolbar{Actions: []ui.ToolbarAction{{
-					Label:   "New machine",
-					Title:   "Start from a small working machine you can replace entirely",
-					URL:     orchPath("machine?new=1"),
+					Label:   "+ New machine",
+					Title:   "Say what it should do; the assistant asks what it needs and drafts it for you to check before anything is saved",
+					URL:     orchPath("machine?describe=1"),
 					Method:  "GET",
 					Variant: "primary",
 				}}},
-				// The other door: say what you want and review a draft,
-				// instead of building from a blank. A PAGE, like New
-				// machine — not a dialog. ModalButton opens a native
-				// <dialog> with showModal(), which sits in the browser's
-				// top layer above every z-index, so anything the
-				// framework raised from inside it (a failure toast, a
-				// second dialog) was invisible underneath. Drafting runs
-				// a model for up to a minute and can fail; a door that
-				// cannot show you why it failed is the wrong door for it.
+				// The way in that needs no model: a small machine that already
+				// runs, to edit by hand.
 				ui.Toolbar{Actions: []ui.ToolbarAction{{
-					Label:  "Describe one...",
-					Title:  "Draft a machine from a description of what it should do",
-					URL:    orchPath("machine?describe=1"),
+					Label:  "Blank starter",
+					Title:  "Start from a small machine that already runs, and edit it yourself",
+					URL:    orchPath("machine?new=1"),
 					Method: "GET",
 				}}},
 				// The third way in. The endpoint has existed since machines
@@ -238,15 +232,10 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		http.Redirect(w, r, orchPath("machine?id=")+saved.ID, http.StatusSeeOther)
 		return
 	}
-	// ?describe=1 is the drafting form, on its own page.
-	//
-	// It was a dialog until somebody could not tell whether it had
-	// failed. The framework's own failure surfaces — the toast, an
-	// alert — are z-indexed elements, and a native <dialog> opened with
-	// showModal() renders in the TOP LAYER above all of them, so they
-	// landed underneath it. Drafting runs a model for up to a minute and
-	// can come back with nothing usable; that is exactly the door that
-	// has to be able to say so.
+	// ?describe=1 is + New machine: the conversation that makes one, on a
+	// page of its own. Its dialog is the shared stacking modal, not a native
+	// <dialog> (whose top layer hid the failures raised from inside it), and
+	// says inside itself why a draft failed.
 	if r.URL.Query().Get("describe") == "1" {
 		T.serveMachineDescribePage(w, r, user)
 		return
@@ -634,47 +623,50 @@ func withRepairButton(def MachineDef, kind string, body ui.Component) ui.Compone
 	}}
 }
 
-// serveMachineDescribePage is the drafting form: one box, one button,
-// and room for what came back.
+// serveMachineDescribePage is + New machine: the conversation that makes one (definition_assist.go,
+// its create mode), open as the page loads. It asks what it needs, drafts
+// the machine and shows the draft, refines it as asked, and saves nothing until
+// Create, which lands in the editor. Closing it leaves nothing behind, and
+// the button opens it again with the draft kept. The ways in that need no
+// model are beside it.
 func (T *OrchestrateApp) serveMachineDescribePage(w http.ResponseWriter, r *http.Request, user string) {
+	assistCfg := definitionAssist{
+		Noun:        "machine",
+		Base:        orchPath("api/machines/new"),
+		Create:      true,
+		Next:        orchPath("machine?id="),
+		Intro:       "Say what this machine should do: what kinds of turns arrive and what should happen to each. It asks what it needs, then drafts it for you to check; nothing is saved until you choose Create.",
+		Placeholder: "what it should do, in your own words",
+	}
 	page := ui.Page{
-		Title:     "Describe a machine",
+		Title:     "New machine",
 		ShowTitle: true,
 		BackURL:   "/extensions",
 		Nav:       HubNav("/extensions"),
+		Head: ui.NewHead().
+			CSS(definitionAssistCSS).
+			JS(definitionAssistJS).
+			JS(assistCfg.js()),
 		Sections: []ui.Section{{
-			Title:    "What should it do?",
+			Title:    "Make it with the assistant",
 			Wide:     true,
-			Subtitle: "Say what kinds of turns arrive and what should happen to each.",
-			Detail: "What the conversation works out first, what it decides between, where it settles." +
-				"A draft machine opens in the editor for you to adjust; anything the draft got wrong is waiting in its checklist, which beats an empty editor.",
-			Body: ui.FormPanel{
-				PostURL:     orchPath("api/machines/draft"),
-				SubmitLabel: "✨ Draft it",
-				RedirectURL: orchPath("machine?id={id}"),
-				Fields: []ui.FormField{{
-					Field: "description", Type: "textarea", Rows: 8,
-					Label:       "In plain words",
-					Placeholder: "Triage support questions: work out whether there is a log bundle to dig into or just a question, investigate bundles with the log tools, and answer questions from the knowledge base. Stay in the investigation until the person moves to a new problem.",
-					Help:        "It runs a model, so it takes a moment.",
-					Detail: "If it cannot produce something usable, it says so here rather than failing quietly.\n\n" +
-						// One shape named concretely, because it is the one
-						// people arrive wanting and describe badly: they ask
-						// for an agent that "checks first" and get a machine
-						// that reasons about checking.
-						"A shape worth asking for by name: a first step that goes and LOOKS, read-only, and a step that answers only from what it found.",
-				}},
-			},
+			Subtitle: "Say what it should do. It asks what it needs, drafts it, and shows you the draft before anything is saved.",
+			Detail: "The draft opens in the editor once you choose Create, where everything can be changed by hand or by asking again.\n\n" +
+				// One shape named concretely, because it is the one people
+				// arrive wanting and describe badly: they ask for an agent
+				// that "checks first" and get a machine that reasons about
+				// checking. The conversation is told it too.
+				"A shape worth asking for by name: a first step that goes and LOOKS, read-only, and a step that answers only from what it found.",
+			Body: ui.EmptyState{Icon: "✨", Title: "The conversation opens as the page loads", Hint: "If you closed it, Make it with the assistant (above) opens it again, with any draft kept."},
 		}, {
-			Title:    "The other two ways in",
+			Title:    "Other ways in",
 			Wide:     true,
 			Subtitle: "A starter machine that already runs, or a recipe somebody exported. Neither needs a model.",
 			Body: ui.Toolbar{Actions: []ui.ToolbarAction{{
-				Label:   "New machine",
-				Title:   "Start from a small working machine you can replace entirely",
-				URL:     orchPath("machine?new=1"),
-				Method:  "GET",
-				Variant: "primary",
+				Label:  "Blank starter",
+				Title:  "Start from a small machine that already runs, and edit it yourself",
+				URL:    orchPath("machine?new=1"),
+				Method: "GET",
 			}, {
 				Label:  "Back to the list",
 				Title:  "Extensions, where your machines are kept",
@@ -683,7 +675,7 @@ func (T *OrchestrateApp) serveMachineDescribePage(w http.ResponseWriter, r *http
 			}}},
 		}},
 	}
-	Log("[orchestrate.machines] user=%q opened the describe form", user)
+	Log("[orchestrate.machines] user=%q opened New machine", user)
 	page.ServeHTTP(w, r)
 }
 

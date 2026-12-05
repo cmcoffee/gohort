@@ -93,6 +93,48 @@ Reply with a JSON object and nothing else:
 	return b.String()
 }
 
+// definitionCreatePrompt is the conversation's system prompt when nothing is
+// saved yet: making a new one from what the person says. draft is the
+// proposal drafted so far in this conversation (nil before the first), and
+// guidance is what this kind of definition needs to be told about doing its
+// job well.
+func definitionCreatePrompt(noun string, draft any, problems []string, guidance string) string {
+	var b strings.Builder
+	b.WriteString("You are helping someone make a NEW " + noun + ": working out with them what it should do, then having it drafted for them to review. Nothing is saved until they choose Create.\n\n")
+	if strings.TrimSpace(guidance) != "" {
+		b.WriteString("## What makes a good " + noun + "\n\n" + strings.TrimSpace(guidance) + "\n\n")
+	}
+	if draft != nil {
+		b.WriteString("## The draft so far\n\n" + definitionJSON(draft) + "\n")
+		if len(problems) > 0 {
+			b.WriteString("\nStill wrong with it:\n")
+			for _, p := range problems {
+				b.WriteString("- " + p + "\n")
+			}
+		}
+		b.WriteString("\n")
+	} else {
+		b.WriteString("Nothing has been drafted yet.\n\n")
+	}
+	b.WriteString(`## How to answer
+
+Reply with a JSON object and nothing else:
+
+{"reply": "what you say to the person", "change": ""}
+
+- "reply" talks with them. Before anything is drafted, find out what it is for: what arrives, what
+  should happen to it, what comes out. Ask one short question at a time, and only what you need;
+  when you know enough, say what you will draft. Keep it short.
+- "change" is empty until there is something to draft. With nothing drafted yet, it describes the
+  WHOLE ` + noun + ` to build, specific enough to build from: its steps, what each does and how they
+  connect. Once there is a draft, it says the change to make to that draft. One at a time, whole.
+- What you write in "change" is DRAFTED and shown to them before anything is saved, so never say it
+  has been made. Say what you are proposing.
+- If what they want is not something a ` + noun + ` can do, say so plainly rather than drafting
+  something that will not work.`)
+	return b.String()
+}
+
 // parseDefinitionAssist reads the conversation's answer: the reply, and the
 // change it proposes, if any. An answer that is not the JSON asked for is
 // the reply as it stands, with no change, rather than an error: the person
@@ -120,6 +162,11 @@ type definitionAssist struct {
 	Intro       string   `json:"intro"`
 	Placeholder string   `json:"placeholder"`
 	Starters    []string `json:"starters"`
+	// Create is the conversation for a new one, with nothing saved yet:
+	// each draft is refined from the one before, Create saves it, and the
+	// page goes to Next with the new id on the end. It opens at once.
+	Create bool   `json:"create,omitempty"`
+	Next   string `json:"next,omitempty"`
 }
 
 // js mounts the dialog's button on the page.
@@ -163,19 +210,25 @@ const definitionAssistJS = `(function(){
   var frames = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
   var opener = null;
   window.orchDefinitionAssist = function(cfg) {
+    // Making a new one: the draft so far lives here, in the page, until
+    // Create saves it; closing the dialog and opening it again keeps it.
+    var held = null;
     function open(ask) {
       var proposal = null, ctl = null, tick = null;
       function stopTick() { if (tick) { clearInterval(tick); tick = null; } }
+      var applyText = cfg.create ? 'Create this ' + cfg.noun : 'Apply this change';
       window.uiOpenModal({
-        title: '✨ Get assistance with this ' + cfg.noun,
-        subtitle: 'Ask about it, or for a change to any part of it. A change is drafted and shown to you first; nothing is saved until you apply it.',
+        title: cfg.create ? '✨ Make a new ' + cfg.noun : '✨ Get assistance with this ' + cfg.noun,
+        subtitle: cfg.create
+          ? 'Say what it should do. It asks what it needs, drafts it, and shows you the draft; nothing is saved until you choose Create.'
+          : 'Ask about it, or for a change to any part of it. A change is drafted and shown to you first; nothing is saved until you apply it.',
         width: '780px',
         // However the dialog goes (Close, Escape, a click outside), a draft
         // still running is stopped with it.
         onClose: function() { if (ctl) ctl.abort(); stopTick(); },
         mount: function(body, api) {
           var review = el('div', {class: 'da-review'});
-          var apply = el('button', {type: 'button', class: 'ui-row-btn primary', text: 'Apply this change'});
+          var apply = el('button', {type: 'button', class: 'ui-row-btn primary', text: applyText});
           apply.style.display = 'none';
 
           // Drafting runs a model over the whole definition and can take a
@@ -184,17 +237,18 @@ const definitionAssistJS = `(function(){
             if (ctl) ctl.abort();
             stopTick();
             review.innerHTML = ''; proposal = null; apply.style.display = 'none';
-            var line = el('span', {text: frames.charAt(0) + ' Drafting the change'});
+            var what = cfg.create && !held ? ' Drafting the ' + cfg.noun : ' Drafting the change';
+            var line = el('span', {text: frames.charAt(0) + what});
             var stop = el('button', {type: 'button', class: 'ui-row-btn', text: 'Stop'});
             review.appendChild(el('div', {class: 'da-drafting'}, [line, stop]));
             var from = Date.now(), f = 0, mine = ctl = new AbortController();
             stop.onclick = function() { mine.abort(); };
             tick = setInterval(function() {
               var s = Math.round((Date.now() - from) / 1000);
-              line.textContent = frames.charAt(f++ % frames.length) + ' Drafting the change' + (s >= 3 ? ', ' + s + 's' : '');
+              line.textContent = frames.charAt(f++ % frames.length) + what + (s >= 3 ? ', ' + s + 's' : '');
             }, 100);
             fetch(cfg.base + '/propose', {method: 'POST', headers: {'Content-Type': 'application/json'},
-                body: JSON.stringify({description: change}), signal: mine.signal})
+                body: JSON.stringify(cfg.create ? {description: change, draft: held} : {description: change}), signal: mine.signal})
               .then(function(r) {
                 if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); });
                 return r.json();
@@ -219,6 +273,7 @@ const definitionAssistJS = `(function(){
               return;
             }
             proposal = d;
+            if (cfg.create) held = d.proposal;
             var sum = el('ul', {class: 'da-summary'});
             (d.changed || []).forEach(function(s) { sum.appendChild(el('li', {text: s})); });
             review.appendChild(sum);
@@ -239,11 +294,15 @@ const definitionAssistJS = `(function(){
 
           apply.onclick = function() {
             if (!proposal) return;
-            apply.disabled = true; apply.textContent = 'Applying...';
+            apply.disabled = true; apply.textContent = cfg.create ? 'Creating...' : 'Applying...';
             fetch(cfg.base + '/revise', {method: 'POST', headers: {'Content-Type': 'application/json'},
                 body: JSON.stringify({proposal: proposal.proposal, from: proposal.from})})
-              .then(function(r) { if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); }); location.reload(); })
-              .catch(function(e) { apply.disabled = false; apply.textContent = 'Apply this change'; window.uiAlert('Could not apply: ' + ((e && e.message) || e)); });
+              .then(function(r) {
+                if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); });
+                if (!cfg.create) { location.reload(); return; }
+                return r.json().then(function(d) { location.href = cfg.next + encodeURIComponent(d.id); });
+              })
+              .catch(function(e) { apply.disabled = false; apply.textContent = applyText; window.uiAlert((cfg.create ? 'Could not create: ' : 'Could not apply: ') + ((e && e.message) || e)); });
           };
 
           var chat = window.uiAssistChat({
@@ -252,6 +311,9 @@ const definitionAssistJS = `(function(){
             placeholders: {write: cfg.placeholder},
             starters: cfg.starters || [],
             send: window.uiAssistPost(cfg.base + '/assist'),
+            // Making a new one, the draft so far goes with each message, so
+            // the conversation can talk about it and ask for changes to it.
+            extra: cfg.create ? function() { return {values: {draft: held}}; } : undefined,
             // A reply that proposes a change has it drafted below; one that
             // only answers leaves what is shown there alone.
             onResult: function(res) {
@@ -268,14 +330,20 @@ const definitionAssistJS = `(function(){
       });
     }
     opener = open;
-    var b = el('button', {id: 'definition-assist', type: 'button', class: 'ui-form-assist', text: '✨ Get assistance',
-      title: 'Talk about the whole ' + cfg.noun + ' and review the changes it proposes'});
+    var b = el('button', {id: 'definition-assist', type: 'button', class: 'ui-form-assist',
+      text: cfg.create ? '✨ Make it with the assistant' : '✨ Get assistance',
+      title: cfg.create ? 'Say what it should do and review a draft before anything is saved' : 'Talk about the whole ' + cfg.noun + ' and review the changes it proposes'});
     b.onclick = function() { open(''); };
     var tries = 0;
     (function mount() {
       if (document.getElementById('definition-assist')) return;
       var slot = document.querySelector('.ui-section .ui-section-h-r');
-      if (slot) { slot.insertBefore(b, slot.firstChild); return; }
+      if (slot) {
+        slot.insertBefore(b, slot.firstChild);
+        // A new one starts with the conversation open.
+        if (cfg.create) open('');
+        return;
+      }
       if (tries++ < 180) requestAnimationFrame(mount);
     })();
   };

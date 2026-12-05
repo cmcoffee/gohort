@@ -54,21 +54,23 @@ func pipelinesExtensionSection(r *http.Request, user string) (ui.Section, bool) 
 			// alternatives, and stacked they read as three steps
 			// somebody is meant to take in order.
 			ui.Stack{Row: true, Children: []ui.Component{
-				// The list could only IMPORT — there was no way to make
-				// a pipeline from the UI at all, which is the same gap
-				// machines had until v0.6.201: the page built for
-				// keeping them could not start one.
+				// + New is the assistant: most people would rather say what
+				// they want than build from a blank, so the conversation that
+				// drafts one is the first way in (definition_assist.go's
+				// create mode, on a page of its own).
 				ui.Toolbar{Actions: []ui.ToolbarAction{{
-					Label:   "New pipeline",
-					Title:   "Start from a small pipeline that already runs",
-					URL:     orchPath("pipeline?new=1"),
+					Label:   "+ New pipeline",
+					Title:   "Say what it should do; the assistant asks what it needs and drafts it for you to check before anything is saved",
+					URL:     orchPath("pipeline?describe=1"),
 					Method:  "GET",
 					Variant: "primary",
 				}}},
+				// The way in that needs no model: a small pipeline that already
+				// runs, to edit by hand.
 				ui.Toolbar{Actions: []ui.ToolbarAction{{
-					Label:  "Describe one...",
-					Title:  "Draft a pipeline from a description of what it should do",
-					URL:    orchPath("pipeline?describe=1"),
+					Label:  "Blank starter",
+					Title:  "Start from a small pipeline that already runs, and edit it yourself",
+					URL:    orchPath("pipeline?new=1"),
 					Method: "GET",
 				}}},
 				// Import had nothing calling it until v0.6.221. A file
@@ -145,10 +147,9 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 		http.Redirect(w, r, orchPath("pipeline?id=")+saved.ID, http.StatusSeeOther)
 		return
 	}
-	// ?describe=1 is the drafting form, on its own page rather than in a
-	// dialog — drafting runs a model for up to a minute and can come
-	// back with nothing runnable, and a door that cannot show you why it
-	// failed is the wrong door for it (v0.6.220).
+	// ?describe=1 is + New pipeline: the conversation that makes one, on a
+	// page of its own, saying inside its dialog why a draft failed or would
+	// not run (machine_page.go says why that dialog is the stacking one).
 	if r.URL.Query().Get("describe") == "1" {
 		T.servePipelineDescribePage(w, r, user)
 		return
@@ -392,42 +393,45 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 	page.ServeHTTP(w, r)
 }
 
-// servePipelineDescribePage is the drafting form: one box, one button,
-// and room for what came back.
+// servePipelineDescribePage is + New pipeline: the conversation that makes one (definition_assist.go,
+// its create mode), open as the page loads. It asks what it needs, drafts
+// the pipeline and shows the draft, refines it as asked, and saves nothing until
+// Create, which lands in the editor. Closing it leaves nothing behind, and
+// the button opens it again with the draft kept. The ways in that need no
+// model are beside it.
 func (T *OrchestrateApp) servePipelineDescribePage(w http.ResponseWriter, r *http.Request, user string) {
+	assistCfg := definitionAssist{
+		Noun:        "pipeline",
+		Base:        orchPath("api/pipelines/new"),
+		Create:      true,
+		Next:        orchPath("pipeline?id="),
+		Intro:       "Say what this pipeline should do: what the work is, start to finish. It asks what it needs, then drafts it for you to check; nothing is saved until you choose Create.",
+		Placeholder: "what it should do, in your own words",
+	}
 	page := ui.Page{
-		Title:     "Describe a pipeline",
+		Title:     "New pipeline",
 		ShowTitle: true,
 		BackURL:   "/extensions",
 		Nav:       HubNav("/extensions"),
+		Head: ui.NewHead().
+			CSS(definitionAssistCSS).
+			JS(definitionAssistJS).
+			JS(assistCfg.js()),
 		Sections: []ui.Section{{
-			Title:    "What should it do?",
+			Title:    "Make it with the assistant",
 			Wide:     true,
-			Subtitle: "Say what the work is, start to finish.",
-			Detail: "What it works out first, what it does with each piece, what it produces." +
-				"A draft opens for you to adjust. A pipeline that would not run is refused rather than saved, so an empty result means the draft failed, not that it vanished.",
-			Body: ui.FormPanel{
-				PostURL:     orchPath("api/pipelines/draft"),
-				SubmitLabel: "✨ Draft it",
-				RedirectURL: orchPath("pipeline?id={id}"),
-				Fields: []ui.FormField{{
-					Field: "description", Type: "textarea", Rows: 8,
-					Label:       "In plain words",
-					Placeholder: "what the pipeline does, from what it is given to what it hands back, in plain words...",
-					Help:        "It runs a model, so it takes a moment.",
-					Detail:      "If it cannot produce something that runs, it says so here rather than failing quietly.",
-				}},
-			},
+			Subtitle: "Say what it should do. It asks what it needs, drafts it, and shows you the draft before anything is saved.",
+			Detail:   "The draft opens in the editor once you choose Create, where everything can be changed by hand or by asking again.",
+			Body:     ui.EmptyState{Icon: "✨", Title: "The conversation opens as the page loads", Hint: "If you closed it, Make it with the assistant (above) opens it again, with any draft kept."},
 		}, {
-			Title:    "The other two ways in",
+			Title:    "Other ways in",
 			Wide:     true,
 			Subtitle: "A starter pipeline that already runs, or a recipe somebody exported. Neither needs a model.",
 			Body: ui.Toolbar{Actions: []ui.ToolbarAction{{
-				Label:   "New pipeline",
-				Title:   "Start from a small pipeline that already runs",
-				URL:     orchPath("pipeline?new=1"),
-				Method:  "GET",
-				Variant: "primary",
+				Label:  "Blank starter",
+				Title:  "Start from a small pipeline that already runs, and edit it yourself",
+				URL:    orchPath("pipeline?new=1"),
+				Method: "GET",
 			}, {
 				Label:  "Back to the list",
 				Title:  "Extensions, where your pipelines are kept",
@@ -436,7 +440,7 @@ func (T *OrchestrateApp) servePipelineDescribePage(w http.ResponseWriter, r *htt
 			}}},
 		}},
 	}
-	Log("[orchestrate.pipelines] user=%q opened the describe form", user)
+	Log("[orchestrate.pipelines] user=%q opened New pipeline", user)
 	page.ServeHTTP(w, r)
 }
 

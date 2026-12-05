@@ -280,7 +280,7 @@ func (T *OrchestrateApp) webRestrictedLegacy(r *http.Request) bool {
 //	/api/machines              — list / create phase machines
 //	/api/machines/{id}         — read / replace / delete one (+ /export)
 //	/api/machines/import       — POST: create a machine from a recipe
-//	/api/machines/draft        — POST: author one from a plain-language description
+//	/api/machines/new/...      — + New machine: the conversation that makes one
 //	/api/sessions              — list (agent_id query param)
 //	/api/sessions/{sid}        — load / delete (agent_id query param)
 //	/api/send                  — SSE send (agent_id in body)
@@ -771,7 +771,11 @@ func (T *OrchestrateApp) registerHandlers() {
 	// import gets its own handler without colliding with the per-id
 	// routes (get/put/delete/export/run) in handlePipelineOne.
 	T.HandleFunc("/api/pipelines/import", T.handlePipelineImport)
-	T.HandleFunc("/api/pipelines/draft", jsonapi.Post(T.DB, T.handlePipelineDraft))
+	// + New pipeline: the conversation that makes one, nothing saved until
+	// Create (pipeline_revise.go).
+	T.HandleFunc("/api/pipelines/new/assist", T.handleNewPipelineAssist)
+	T.HandleFunc("/api/pipelines/new/propose", jsonapi.Post(T.DB, T.newPipelinePropose, jsonapi.MaxBody(maxImportBytes)))
+	T.HandleFunc("/api/pipelines/new/revise", jsonapi.Post(T.DB, T.newPipelineCreate, jsonapi.MaxBody(maxImportBytes)))
 	T.registerPipelineRoutes()
 	// Phase machines (machines_http.go, docs/design/agent-machines.md). Same
 	// route shape as pipelines, minus /run — a machine only runs inside a
@@ -800,7 +804,6 @@ func (T *OrchestrateApp) registerHandlers() {
 	// The context view for a thread that has folded (session_context.go).
 	T.HandleFunc("/api/session-context", jsonapi.Get(T.DB, T.handleSessionContext))
 	T.HandleFunc("/api/machines/import", T.handleMachineImport)
-	T.HandleFunc("/api/machines/draft", jsonapi.Post(T.DB, T.handleMachineDraft))
 	T.registerMachineRoutes()
 	// The Sources picker (reference_picker.go) — cross-app reference
 	// sources attached to one agent. Its own endpoint rather than the
