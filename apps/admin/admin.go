@@ -97,6 +97,8 @@ func (a *AdminApp) RegisterRoutes(mux *http.ServeMux, prefix string) {
 	if AuthDB != nil {
 		a.db = AuthDB()
 	}
+	// The embedder can go wrong under an unchanged setting (embed_check.go).
+	startEmbedderCheck()
 	// The judge map maps what it is missing on its own (check_tests.go).
 	startCheckMap()
 	// How every maintenance pass ended, the scheduled ones too, is kept

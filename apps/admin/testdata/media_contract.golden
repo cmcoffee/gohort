@@ -99,11 +99,11 @@ root POST /api/embeddings ""
 root POST /api/embeddings/test "{\"provider\":\"none\"}"
   200 {"error":"embeddings are disabled: choose what embeds first","ok":false}
 root POST /api/embeddings/test "{\"enabled\":true,\"model\":\"m\"}"
-  200 {"message":"OK: 3-dim embedding from nomic-embed-text via the service vectors","ok":true}
+  200 {"message":"OK: 256-dim embeddings from nomic-embed-text via the service vectors, and they tell related text from unrelated","ok":true}
 root POST /api/embeddings/test "{\"enabled\":true,\"provider\":\"peer:nope\"}"
   200 {"error":"no peer named \"nope\" is registered: add it under Peers first","ok":false}
 root POST /api/embeddings/test "{\"enabled\":true,\"provider\":\"vectors\"}"
-  200 {"message":"OK: 3-dim embedding from nomic-embed-text via the service vectors","ok":true}
+  200 {"message":"OK: 256-dim embeddings from nomic-embed-text via the service vectors, and they tell related text from unrelated","ok":true}
 root POST /api/embeddings/test "{\"enabled\":true,\"provider\":\"gone\"}"
   200 {"error":"embed through service gone: embed: request failed: Post \"http://127.0.0.1:1/v1/embeddings\": dial tcp 127.0.0.1:1: connect: connection refused","ok":false}
 alice POST /api/transcribe "{\"enabled\":true,\"provider\":\"ears\"}"

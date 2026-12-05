@@ -100,6 +100,20 @@ func (a *AdminApp) handleEmbeddingsSave(c *jsonapi.Call, form withSettings[Embed
 	if req.Enabled && req.Provider == EmbeddingProviderBuiltin && !BuiltinEmbedderReady() {
 		return map[string]string{"message": "Saved. The built-in embedder is downloading its model, once: the progress is below. Stored documents are embedded with it when the download ends."}, nil
 	}
+	// Saved either way; a save that put a broken embedder to use says so
+	// while the person is looking (embed_check.go).
+	if req.Enabled {
+		ctx, cancel := context.WithTimeout(c.R.Context(), 30*time.Second)
+		problem, _, err := embedderProblem(ctx)
+		cancel()
+		if err == nil && problem != "" {
+			msg := "Saved, but the embedder's vectors are wrong. " + problem
+			if repairing {
+				msg += " Stored documents are being re-embedded with it meanwhile: stop that under Maintenance, Vector index, until it is fixed."
+			}
+			return map[string]string{"message": msg}, nil
+		}
+	}
 	if repairing {
 		return map[string]string{"message": "Saved. Stored documents are being re-embedded for the new model or prefix: progress is under Maintenance, Vector index, where it can be stopped."}, nil
 	}
@@ -136,7 +150,8 @@ func (a *AdminApp) handleEmbeddingsTest(c *jsonapi.Call, form withSettings[Embed
 	defer end()
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
-	vec, err := Embed(ctx, "hello from gohort admin connectivity test")
+	// The probe is the connectivity test too: its first embed is a query.
+	problem, dims, err := embedderProblem(ctx)
 	if err != nil {
 		return testResultBody(false, "", err.Error()), nil
 	}
@@ -157,7 +172,10 @@ func (a *AdminApp) handleEmbeddingsTest(c *jsonapi.Call, form withSettings[Embed
 	} else if req.Provider == EmbeddingProviderBuiltin {
 		where = "the built-in embedder"
 	}
-	return testResultBody(true, fmt.Sprintf("OK: %d-dim embedding from %s via %s", len(vec), modelLabel, where), ""), nil
+	if problem != "" {
+		return testResultBody(false, "", fmt.Sprintf("It answers (%d-dim embeddings from %s via %s), but the vectors are wrong. %s", dims, modelLabel, where, problem)), nil
+	}
+	return testResultBody(true, fmt.Sprintf("OK: %d-dim embeddings from %s via %s, and they tell related text from unrelated", dims, modelLabel, where), ""), nil
 }
 
 // handleTranscribe serves /api/transcribe; registerMediaRoutes says what it is for.

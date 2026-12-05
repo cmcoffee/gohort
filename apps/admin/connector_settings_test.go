@@ -2,7 +2,6 @@ package admin
 
 import (
 	"encoding/json"
-	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -26,15 +25,10 @@ func settingsWorld(t *testing.T) (*httptest.Server, *[]string) {
 	adb := &DBase{Store: kvlite.MemStore()}
 	AuthDB = func() Database { return adb }
 	t.Cleanup(func() { RootDB, AuthDB = saved, savedAuth; SetEmbeddingConfig(savedCfg) })
+	// Vectors that tell texts apart (embed_check_test.go), since the Test
+	// checks that as well as the connection.
 	var got []string
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		json.NewDecoder(r.Body).Decode(&body)
-		got = append(got, r.URL.Path+" "+r.Header.Get("Authorization")+" "+body["model"].(string))
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"data":[{"embedding":[0.1,0.2,0.3]}]}`))
-	}))
-	t.Cleanup(srv.Close)
+	srv := wordEmbedServer(t, false, &got)
 	return srv, &got
 }
 
@@ -123,6 +117,7 @@ func TestAPageSetsUpItsConnector(t *testing.T) {
 		read["config/vec/api_key@keystore"] != service.KeystoreOf(mustConnector(t, "vec"), "api_key") || read["config"] != nil {
 		t.Errorf("read back: %v", read)
 	}
+	*got = nil // a save checks the vectors (embed_check.go); this is about the call after
 	if _, err := Embed(t.Context(), "hello"); err != nil {
 		t.Fatalf("embedding on the page's settings: %v", err)
 	}
@@ -136,8 +131,9 @@ func TestAPageSetsUpItsConnector(t *testing.T) {
 	if _, err := a.handleEmbeddingsSave(call, form); err != nil {
 		t.Fatal(err)
 	}
+	*got = nil
 	Embed(t.Context(), "again")
-	if len(*got) != 2 || (*got)[1] != "/embeddings Bearer sk-new small-embed" {
+	if len(*got) != 1 || (*got)[0] != "/embeddings Bearer sk-new small-embed" {
 		t.Errorf("a kept key and a model left blank (its default): %v", *got)
 	}
 }
@@ -166,6 +162,7 @@ func TestAConnectorTakesItsKeyFromTheKeystore(t *testing.T) {
 	if sec, _ := GetConnectionSecret(RootDB, mustConnector(t, "vec"), "api_key"); sec.Value != "" || sec.Keystore != e.ID {
 		t.Errorf("the connection kept a copy of the key, or does not name the entry: %+v", sec)
 	}
+	*got = nil // a save checks the vectors (embed_check.go); this is about the calls after
 	Embed(t.Context(), "hello")
 	keystore.Save(RootDB, e, "sk-keystore-2")
 	Embed(t.Context(), "again")
@@ -189,8 +186,9 @@ func TestAConnectorTakesItsKeyFromTheKeystore(t *testing.T) {
 	if err := save(`"config/vec/api_key@keystore":"own","config/vec/api_key":"sk-own"`); err != nil {
 		t.Fatal(err)
 	}
+	*got = nil
 	Embed(t.Context(), "own")
-	if n := len(*got); n != 3 || !strings.Contains((*got)[2], "Bearer sk-own") {
+	if n := len(*got); n != 1 || !strings.Contains((*got)[0], "Bearer sk-own") {
 		t.Errorf("back on its own key, sent: %v", *got)
 	}
 	if err := keystore.Delete(RootDB, e.ID); err != nil {
@@ -206,7 +204,7 @@ func TestAPagesTestRunsOnItsForm(t *testing.T) {
 	call := &jsonapi.Call{R: httptest.NewRequest("POST", "/api/embeddings/test", nil)}
 	form := postedForm[EmbeddingConfig](t, `{"enabled":true,"provider":"vec","config/vec/endpoint":"`+srv.URL+`","config/vec/model":"tried-embed"}`)
 	out, _ := a.handleEmbeddingsTest(call, form)
-	if body, _ := out.(map[string]any); body["ok"] != true || len(*got) != 1 || !strings.HasSuffix((*got)[0], " tried-embed") {
+	if body, _ := out.(map[string]any); body["ok"] != true || !everySent(*got, func(s string) bool { return strings.HasSuffix(s, " tried-embed") }) {
 		t.Errorf("the Test: %v, sent %v", out, *got)
 	}
 	var stored EmbeddingConfig
@@ -229,7 +227,7 @@ func TestAPagesTestSendsTheKeystoreKeyItsFormChose(t *testing.T) {
 	call := &jsonapi.Call{R: httptest.NewRequest("POST", "/api/embeddings/test", nil)}
 	form := postedForm[EmbeddingConfig](t, `{"enabled":true,"provider":"vec","config/vec/endpoint":"`+srv.URL+`","config/vec/api_key@keystore":"`+e.ID+`"}`)
 	out, _ := a.handleEmbeddingsTest(call, form)
-	if body, _ := out.(map[string]any); body["ok"] != true || len(*got) != 1 || !strings.Contains((*got)[0], "Bearer sk-from-keystore") {
+	if body, _ := out.(map[string]any); body["ok"] != true || !everySent(*got, func(s string) bool { return strings.Contains(s, "Bearer sk-from-keystore") }) {
 		t.Errorf("the Test: %v, sent %v", out, *got)
 	}
 }

@@ -487,11 +487,8 @@ func TestATestTriesTheChoiceBeforeItIsSaved(t *testing.T) {
 	adb := &DBase{Store: kvlite.MemStore()}
 	AuthDB = func() Database { return adb }
 	t.Cleanup(func() { RootDB, AuthDB = saved, savedAuth; SetEmbeddingConfig(savedCfg) })
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		w.Write([]byte(`{"data":[{"embedding":[0.1,0.2,0.3]}]}`))
-	}))
-	defer srv.Close()
+	// An embedder whose vectors tell texts apart: the Test checks that too.
+	srv := wordEmbedServer(t, false, nil)
 	embedConnector(t, "vec", srv.URL, "m")
 	service.MarkChanged(RootDB, "vec", "someone")
 	SetEmbeddingConfig(EmbeddingConfig{})

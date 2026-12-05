@@ -41,7 +41,8 @@ func TestMediaRoutesContract(t *testing.T) {
 	// transcriber that refuses, and a speech server with a voice list.
 	stub := http.NewServeMux()
 	stub.HandleFunc("/embed/v1/embeddings", func(w http.ResponseWriter, r *http.Request) {
-		w.Write([]byte(`{"data":[{"embedding":[0.1,0.2,0.3]}]}`))
+		// Vectors that tell texts apart, as the Test and Save now check.
+		writeWordVectors(w, r, false)
 	})
 	stub.HandleFunc("/stt-ok/v1/audio/transcriptions", func(w http.ResponseWriter, r *http.Request) {
 		if f, h, err := r.FormFile("file"); err != nil || !strings.HasSuffix(h.Filename, ".wav") || r.FormValue("model") != "whisper-1" {
