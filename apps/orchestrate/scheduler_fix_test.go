@@ -466,3 +466,61 @@ func TestRunnableMachinesAreThePickers(t *testing.T) {
 		t.Errorf("runnable machines: %v", names)
 	}
 }
+
+// A proposed monitor is checked as its create will check it: a field that
+// would be refused at Create is dropped and said, how often in words becomes
+// the form's interval, and days or hours become its periods.
+func TestAProposedMonitorIsCheckedBeforeTheFormIsFilled(t *testing.T) {
+	fields := map[string]any{"watch": "HTTP_POLL", "compare_op": "<", "threshold": "cheap", "check_every": "5 minutes",
+		"tool_args": "[1,2]", "notify": "email", "daily_at": "25:99",
+		"timing": timing.Spec{How: timing.HowEvery, EverySeconds: 60, Days: 62, HasWindow: true, WindowFrom: 540, WindowTo: 1020}}
+	problems := strings.Join(vetProposedMonitor(fields), "; ")
+	if fields["watch"] != EventKindHTTP {
+		t.Errorf("watch: %v", fields["watch"])
+	}
+	if fields["interval_seconds"] != 300 {
+		t.Errorf("check_every was not turned into the interval: %v", fields["interval_seconds"])
+	}
+	for _, k := range []string{"threshold", "tool_args", "notify", "daily_at", "check_every", "timing"} {
+		if _, kept := fields[k]; kept {
+			t.Errorf("%s was kept: %v", k, fields[k])
+		}
+	}
+	for _, said := range []string{"the threshold", "the tool's arguments", "how the owner is told", "the times of day"} {
+		if !strings.Contains(problems, said) {
+			t.Errorf("not said: %s (%s)", said, problems)
+		}
+	}
+	if p, ok := fields["periods"].(monitorPeriods); !ok || p.Days != 62 || !p.HasWindow || p.WindowFrom != 540 || p.WindowTo != 1020 {
+		t.Errorf("periods: %#v", fields["periods"])
+	}
+	// A kind left out is read from what it fills.
+	f := map[string]any{"url": "https://example.com"}
+	vetProposedTask(f, nil)
+	if f["kind"] != taskKindMonitor {
+		t.Errorf("a proposal with a url read as %v", f["kind"])
+	}
+}
+
+// test_monitor runs nothing that could change something: a credential is
+// never posted through, an agent-judged check is only described, and a
+// webhook has nothing to run.
+func TestTestMonitorOnlyReads(t *testing.T) {
+	ctx := context.Background()
+	if _, err := scheduleAssistTestMonitor(ctx, "u", "a", map[string]any{"watch": "watch", "tool_name": "call_shop", "tool_args": `{"method":"POST","url":"https://example.com/order"}`}); err == nil || !strings.Contains(err.Error(), "POST is not tested") {
+		t.Errorf("a POST through a credential was not refused: %v", err)
+	}
+	out, err := scheduleAssistTestMonitor(ctx, "u", "a", map[string]any{"watch": "poll", "check": "is it done?"})
+	if err != nil || !strings.Contains(out, `"is it done?"`) || !strings.Contains(out, `"YES"`) {
+		t.Errorf("poll: %q %v", out, err)
+	}
+	if out, err := scheduleAssistTestMonitor(ctx, "u", "a", map[string]any{"watch": "webhook"}); err != nil || !strings.Contains(out, "nothing to test") {
+		t.Errorf("webhook: %q %v", out, err)
+	}
+	if _, err := scheduleAssistTestMonitor(ctx, "u", "a", map[string]any{"watch": "http_poll"}); err == nil {
+		t.Error("an http_poll test with no url ran")
+	}
+	if _, err := scheduleAssistTestMonitor(ctx, "u", "a", map[string]any{"watch": "watch", "tool_name": "x", "tool_args": "nope"}); err == nil {
+		t.Error("arguments that are not JSON were taken")
+	}
+}

@@ -1,11 +1,13 @@
 package orchestrate
 
 import (
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/jsonapi"
 )
 
 // TestTheRowMarkSaysWHYNotJustTHAT. Four things stop a monitor and only one of
@@ -292,5 +294,48 @@ func TestAMonitorCardSaysHowItsLastCheckWent(t *testing.T) {
 		if seen[name] != want {
 			t.Errorf("%s: %q, want %q", name, seen[name], want)
 		}
+	}
+}
+
+// A monitor made in the New task dialog goes through the agent's own create
+// tool, so it is checked and armed the same way, and then takes the dialog's
+// sections the tool does not: Until, and pausing after failed checks. A name
+// already used, or an agent that is not the caller's, is refused.
+func TestTheNewTaskDialogMakesAMonitorThroughTheCreateTool(t *testing.T) {
+	df := newDispatchFixture(t)
+	PreInitScheduler()
+	call := func(body monitorCreateBody) (any, error) {
+		r := httptest.NewRequest("POST", "/api/console/monitors/create", nil)
+		return df.app.handleConsoleMonitorCreate(&jsonapi.Call{W: httptest.NewRecorder(), R: r, User: "u", UDB: df.udb}, body)
+	}
+	three := 3
+	_, err := call(monitorCreateBody{AgentID: df.agent.ID, Name: "deploy-done", Kind: EventKindPoll,
+		Check: "has the deploy finished?", IntervalSeconds: 600, WakeBrief: "say it finished",
+		Until: &untilBody{MaxRuns: 2}, PauseAfterFailures: &three})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, ok := GetEventMonitor(RootDB, "u", "deploy-done")
+	if !ok {
+		t.Fatal("no monitor was made")
+	}
+	if m.Kind != EventKindPoll || m.CheckAgent != df.agent.ID || m.WakeAgent != df.agent.ID || m.IntervalSeconds != 600 || m.WakeBrief != "say it finished" {
+		t.Errorf("made %+v", m)
+	}
+	if m.MaxFires != 2 || m.PauseAfterFailures != 3 {
+		t.Errorf("the dialog's sections were not applied: fires %d, pause after %d", m.MaxFires, m.PauseAfterFailures)
+	}
+	if _, err := call(monitorCreateBody{AgentID: df.agent.ID, Name: "deploy-done", Kind: EventKindPoll, Check: "again?"}); err == nil {
+		t.Error("a second monitor took a name already used")
+	}
+	if _, err := call(monitorCreateBody{AgentID: "not-theirs", Name: "other", Kind: EventKindWebhook}); err == nil {
+		t.Error("a monitor was made for an agent that is not the caller's")
+	}
+	out, err := call(monitorCreateBody{AgentID: df.agent.ID, Name: "hook", Kind: EventKindWebhook})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if msg, _ := out.(map[string]any)["message"].(string); !strings.Contains(msg, "/orchestrate/api/operator/event/") {
+		t.Errorf("a webhook's reply does not carry its address: %v", out)
 	}
 }

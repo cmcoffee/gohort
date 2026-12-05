@@ -17,6 +17,7 @@
 package core
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/gob"
 	"encoding/hex"
@@ -75,15 +76,15 @@ type WatchToolInvoker func(owner, agentID, toolName string, toolArgs map[string]
 
 var watchToolInvoker WatchToolInvoker
 
-// WatchCredentialScope returns the credentials an owner's agent has switched
+// watchCredentialScope returns the credentials an owner's agent has switched
 // off (its credential scope), for a watch polling on that agent's behalf.
-type WatchCredentialScope func(owner, agentID string) map[string]bool
-
-var watchCredentialScope WatchCredentialScope
+var watchCredentialScope func(owner, agentID string) map[string]bool
 
 // RegisterWatchCredentialScope installs the agent credential-scope lookup the
 // watch paths apply. The app that owns agents registers it at startup.
-func RegisterWatchCredentialScope(fn WatchCredentialScope) { watchCredentialScope = fn }
+func RegisterWatchCredentialScope(fn func(owner, agentID string) map[string]bool) {
+	watchCredentialScope = fn
+}
 
 // RegisterWatchToolInvoker installs the owner-aware invoker. Call once at
 // startup. Optional — without it, watch monitors can only poll globally
@@ -149,3 +150,16 @@ func sha256Sum(s string) string {
 // callers that pre-seed a watch monitor's baseline (the create handler, using
 // its probe response) compute the hash the same way the poll loop will.
 func HashWatcherBody(s string) string { return sha256Sum(s) }
+
+// ProbeMonitorValue reads a URL the way an http_poll monitor of owner's would
+// (the same reach, extraction and comparison) and reports the value and
+// whether it would fire now, without saving, arming or firing anything: what
+// a person or an assistant setting one up checks before relying on it.
+func ProbeMonitorValue(ctx context.Context, owner, url, jsonPath, regex, op, threshold string) (value string, fires bool, err error) {
+	value, err = fetchExtractURLFor(ctx, url, jsonPath, regex, monitorMayReachInternal(owner))
+	if err != nil || strings.TrimSpace(op) == "" {
+		return value, false, err
+	}
+	fires, err = compareValues(value, op, threshold)
+	return value, fires, err
+}

@@ -2,8 +2,11 @@ package core
 
 import (
 	"bytes"
+	"context"
 	"encoding/gob"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"testing"
 )
 
@@ -40,5 +43,38 @@ func TestToolArgsSurviveGobForAnythingJSONCanProduce(t *testing.T) {
 	deep, _ := nested["deep"].(map[string]any)
 	if got, ok := deep["deeper"].([]any); !ok || len(got) != 4 || got[1] != "two" {
 		t.Errorf("a nested argument did not survive the round trip: %#v", out.ToolArgs["nested"])
+	}
+}
+
+// ProbeMonitorValue reads a value the way the monitor would and says whether
+// it would fire now, saving nothing; a value that cannot be compared says so.
+func TestProbeMonitorValueReadsWithoutArming(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Write([]byte(`{"result":[{"price":"142.5"}]}`))
+	}))
+	defer srv.Close()
+	prev := monitorMayReachInternal
+	monitorMayReachInternal = func(string) bool { return true }
+	t.Cleanup(func() { monitorMayReachInternal = prev })
+	ctx := context.Background()
+	v, fires, err := ProbeMonitorValue(ctx, "u", srv.URL, "result.0.price", "", "<", "150")
+	if err != nil || v != "142.5" || !fires {
+		t.Errorf("below the line: %q %v %v", v, fires, err)
+	}
+	if _, fires, _ := ProbeMonitorValue(ctx, "u", srv.URL, "result.0.price", "", ">", "150"); fires {
+		t.Error("fired on a comparison that does not hold")
+	}
+	if v, fires, err := ProbeMonitorValue(ctx, "u", srv.URL, "result.0.price", "", "", ""); err != nil || fires || v != "142.5" {
+		t.Errorf("with no comparison it reads the value only: %q %v %v", v, fires, err)
+	}
+	if _, _, err := ProbeMonitorValue(ctx, "u", srv.URL, "result.0.price", "", "<", "cheap"); err == nil {
+		t.Error("a value that cannot be compared was not said")
+	}
+	monitorMayReachInternal = func(string) bool { return false }
+	if _, _, err := ProbeMonitorValue(ctx, "u", srv.URL, "", "", "", ""); err == nil {
+		t.Error("a probe reached a loopback address for someone a monitor may not")
+	}
+	if len(ListEventMonitors(RootDB, "u")) != 0 {
+		t.Error("a probe saved a monitor")
 	}
 }

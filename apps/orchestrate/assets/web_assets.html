@@ -227,9 +227,14 @@
 .orch-assist-chat .ui-assist-right { flex: 1 1 auto; min-height: 0; }
 .orch-assist-filled { outline: 1px solid color-mix(in srgb, var(--accent) 55%, transparent); outline-offset: 0.3rem; border-radius: 4px; }
 .ui-orch-modal-h .ui-form-assist { margin-left: auto; margin-right: 0.6rem; }
+.orch-assist-review { display: none; }
+/* The monitor kind's summary: what it will do, in words, as the form fills. */
+.orch-mon-summary { font-size: 0.85rem; padding: 0.5rem 0.65rem; margin: 0.2rem 0 0.6rem; border-radius: 6px; background: color-mix(in srgb, var(--accent) 10%, transparent); }
 @media (max-width: 760px) {
   .orch-assist-split { flex-direction: column; align-items: stretch; }
-  .orch-assist-chat { height: 50vh; position: static; }
+  /* On a phone the conversation comes first; Review the form goes down to it. */
+  .orch-assist-chat { height: 50vh; position: static; order: -1; }
+  .orch-assist-review { display: inline-block; align-self: flex-start; margin-top: 0.4rem; }
 }
 /* View on a Scheduler row (orchestrate_view_task). */
 .orch-view-sec { margin-bottom: 1.1rem; }
@@ -7524,14 +7529,18 @@
         }
       });
 
-      // + New task, on the Scheduler: one dialog for both kinds of work that
-      // runs on its own. "This agent works on something" makes a recurring task
-      // (a directive the agent runs, posted into its thread: the open one, or
-      // its home thread when none is open); "A machine runs" schedules one of
-      // the owner's machines marked to run, with the subject each run works on.
-      // The machine choice shows only when there is a machine to pick. Name,
-      // When it runs and Until are shared, so switching kinds keeps them. Each
-      // kind saves through its own create route.
+      // + New task, on the Scheduler: one dialog for the three kinds of work
+      // that runs on its own. "This agent works on something" makes a recurring
+      // task (a directive the agent runs, posted into its thread: the open one,
+      // or its home thread when none is open); "A machine runs" schedules one of
+      // the owner's machines marked to run, with the subject each run works on;
+      // "Watch for a change" makes a monitor, silent until what it watches
+      // changes. The machine choice shows only when there is a machine to pick.
+      // Name is shared; the agent and machine kinds share When it runs and
+      // Until, and a monitor has its own how often and Until. Each kind saves
+      // through its own create route. Creating starts with the assistant open:
+      // most people say what they want rather than fill in the fields, which
+      // are there to check what it filled.
       window.uiRegisterClientAction('orchestrate_new_task', function(ctx) {
         var agentId = window.GOHORT_AGENT_ID || '';
         if (!agentId) { window.uiAlert('Pick an agent first.'); return; }
@@ -7551,18 +7560,21 @@
         var m = openOrchModal('New task');
         var help = document.createElement('div');
         help.className = 'ui-orch-modal-help';
-        help.textContent = 'Work that runs on its own, on a timetable, with nobody watching. Choose what it does, then when it runs.';
+        help.textContent = 'Work that runs on its own with nobody watching: on a timetable, or when something changes. Choose what it does, then when.';
         m.body.appendChild(help);
 
-        // The kind: two radios, both choices in view. Without a machine to
-        // run there is only the one kind, and no choice to show.
+        // The kind: radios, every choice in view. The machine choice is there
+        // only when there is a machine to run.
         var kind = 'agent';
         var kindRadios = {};
-        if (machines.length) {
+        var kinds = [['agent', 'This agent works on something']];
+        if (machines.length) kinds.push(['machine', 'A machine runs']);
+        kinds.push(['monitor', 'Watch for a change']);
+        {
           var group = 'task-kind-' + Math.random().toString(36).slice(2);
           var kindWrap = document.createElement('div');
           kindWrap.style.cssText = 'display:flex;align-items:center;gap:1rem;flex-wrap:wrap';
-          [['agent', 'This agent works on something'], ['machine', 'A machine runs']].forEach(function(k) {
+          kinds.forEach(function(k) {
             var w = document.createElement('label');
             w.style.cssText = 'display:inline-flex;align-items:center;gap:0.35rem;font-size:0.85rem;cursor:pointer';
             var r = document.createElement('input');
@@ -7575,7 +7587,7 @@
           m.body.appendChild(schedLabeled('What should it do?', kindWrap));
         }
 
-        var nameIn = schedTxt('', "e.g. build-watch (for the agent, defaults to the directive's first line)");
+        var nameIn = schedTxt('', "short and unused (for the agent, defaults to the directive's first line)");
         m.body.appendChild(schedLabeled('Name', nameIn));
 
         // This agent works on something: who does it, and the directive.
@@ -7593,17 +7605,138 @@
         machinePane.appendChild(schedLabeled('What the run is about', subjectIn));
         m.body.appendChild(machinePane);
 
+        // Watch for a change: a monitor. What it watches, what the agent does
+        // when it fires and how you are told, then how often it looks. The
+        // line at the top says it back in words as the fields fill.
+        var monPane = document.createElement('div');
+        var monSummary = document.createElement('div');
+        monSummary.className = 'orch-mon-summary';
+        monPane.appendChild(monSummary);
+        var watchSel = schedSelect([
+          ['http_poll', 'A value on a page or API crosses a line'],
+          ['watch', "What one of this agent's tools returns changes"],
+          ['poll', 'This agent decides whether something has happened'],
+          ['webhook', 'An outside system calls a secret URL']], 'http_poll');
+        monPane.appendChild(schedLabeled('Watch for', watchSel));
+        var MON_OPS = [['<', 'is less than'], ['>', 'is greater than'], ['<=', 'is at most'],
+          ['>=', 'is at least'], ['==', 'equals'], ['!=', 'does not equal'], ['contains', 'contains']];
+        var httpBox = document.createElement('div');
+        var urlIn = schedTxt('', 'the address read each check');
+        var pathIn = schedTxt('', 'where the value is in the JSON, a dotted path (optional)');
+        var regexIn = schedTxt('', 'or a regex whose first group is the value (optional)');
+        var opSel = schedSelect(MON_OPS, '<');
+        var threshIn = schedTxt('', 'the value compared against');
+        httpBox.appendChild(schedLabeled('URL', urlIn));
+        httpBox.appendChild(schedLabeled('Value at (JSON path)', pathIn));
+        httpBox.appendChild(schedLabeled('Or found by (regex)', regexIn));
+        httpBox.appendChild(schedLabeled('Fire when the value', opSel));
+        httpBox.appendChild(schedLabeled('...this value', threshIn));
+        var watchBox = document.createElement('div');
+        var toolIn = schedTxt('', "the name of one of this agent's tools that only reads");
+        var toolArgsIn = schedArea('', 3, 'its arguments, as a JSON object');
+        var scriptIn = schedArea('', 3, 'Optional sandboxed python: reads {"prior","current"} on stdin, prints the alert, or SKIP. Blank = the built-in diff.');
+        watchBox.appendChild(schedLabeled('Tool', toolIn));
+        watchBox.appendChild(schedLabeled('Its arguments', toolArgsIn));
+        watchBox.appendChild(schedLabeled('Format script (optional)', scriptIn));
+        var pollBox = document.createElement('div');
+        var checkIn = schedArea('', 3, 'the question asked each check');
+        var matchIn = schedTxt('', 'YES');
+        pollBox.appendChild(schedLabeled('The question', checkIn));
+        pollBox.appendChild(schedLabeled('Fires when the answer begins with', matchIn));
+        var hookBox = document.createElement('div');
+        hookBox.className = 'ui-orch-modal-help';
+        hookBox.textContent = 'After Create you are shown a secret URL to give the outside system. It is shown once.';
+        [httpBox, watchBox, pollBox, hookBox].forEach(function(b) { monPane.appendChild(b); });
+        var briefIn = schedArea('', 3, 'what the agent does when it fires');
+        monPane.appendChild(schedLabeled('When it fires, the agent should', briefIn));
+        var notifySel = schedSelect([['channel', 'Wake this agent to tell me in its own words'],
+          ['direct', 'Post the change in the thread, no model'], ['text', 'Text my phone, no model']], 'channel');
+        monPane.appendChild(schedLabeled('How you are told', notifySel));
+        var monWhenHost = document.createElement('div');
+        monPane.appendChild(monWhenHost);
+        m.body.appendChild(monPane);
+
+        // How often it looks, with its Until (counting alerts), drawn again
+        // from a proposal or when a webhook (no clock) comes or goes.
+        var MON_DEFAULT_SECS = {http_poll: 900, watch: 60, poll: 900};
+        var collectMonWhen = null, monWhenIsHook = null;
+        function drawMonWhen(w, until) {
+          w = w || {};
+          monWhenHost.textContent = '';
+          var h = document.createElement('div');
+          h.className = 'ui-orch-sec-h';
+          h.textContent = 'How often it looks';
+          monWhenHost.appendChild(h);
+          monWhenIsHook = watchSel.value === 'webhook';
+          if (monWhenIsHook) {
+            monWhenHost.appendChild(schedReadOnly('Trigger', 'when something posts to it; there is no clock'));
+            var cu = schedUntilFields(monWhenHost, until || null, {unit: 'alerts', noAttempts: true});
+            collectMonWhen = function() { var u = cu(); return u ? {until: u.until} : null; };
+            return;
+          }
+          collectMonWhen = monitorWhenFields(monWhenHost, {schedulable: true,
+            interval_seconds: w.interval_seconds || MON_DEFAULT_SECS[watchSel.value] || 900,
+            daily_at: w.daily_at || '', periods: w.periods || null, until: until || null, pause_after_failures: 0});
+        }
+        function syncWatch() {
+          var w = watchSel.value;
+          httpBox.style.display = w === 'http_poll' ? '' : 'none';
+          watchBox.style.display = w === 'watch' ? '' : 'none';
+          pollBox.style.display = w === 'poll' ? '' : 'none';
+          hookBox.style.display = w === 'webhook' ? '' : 'none';
+          if (monWhenIsHook !== (w === 'webhook')) drawMonWhen(null, null);
+          monSay();
+        }
+        function monEvery(secs) {
+          if (secs % 3600 === 0) return secs === 3600 ? 'every hour' : 'every ' + (secs / 3600) + ' hours';
+          if (secs % 60 === 0) return secs === 60 ? 'every minute' : 'every ' + (secs / 60) + ' minutes';
+          return 'every ' + secs + ' seconds';
+        }
+        function monSay() {
+          var w = watchSel.value;
+          var c = schedQuietly(function() { return collectMonWhen ? collectMonWhen() : null; }) || {};
+          var when = c.daily_at ? 'at ' + c.daily_at + ' each day' : (c.interval_seconds ? monEvery(c.interval_seconds) : '');
+          var tell = {direct: 'posts the change in the thread', text: 'texts your phone'}[notifySel.value] || 'wakes this agent to tell you';
+          function v(el, none) { var t = (el.value || '').trim(); return t || none; }
+          var op = '';
+          MON_OPS.forEach(function(o) { if (o[0] === opSel.value) op = o[1]; });
+          var said;
+          if (w === 'http_poll') {
+            said = 'Reads ' + v(urlIn, 'a URL (not set yet)') + ' ' + when + ', and ' + tell + ' when ' +
+              (pathIn.value.trim() ? 'the value at ' + pathIn.value.trim() : 'the value') + ' ' + op + ' ' + v(threshIn, '(not set yet)') + '.';
+          } else if (w === 'watch') {
+            said = 'Runs ' + v(toolIn, 'a tool (not set yet)') + ' ' + when + ', and ' + tell + ' only when what it returns changes.';
+          } else if (w === 'poll') {
+            said = 'Asks this agent ' + when + ': "' + v(checkIn, '(no question yet)') + '", and ' + tell + ' when the answer begins with ' + v(matchIn, 'YES') + '. A model call every check.';
+          } else {
+            said = 'Gives you a secret URL, and ' + tell + ' each time an outside system posts to it.';
+          }
+          monSummary.textContent = said.replace(/ +/g, ' ').replace(' ,', ',');
+        }
+        monPane.addEventListener('input', monSay);
+        monPane.addEventListener('change', monSay);
+        watchSel.addEventListener('change', syncWatch);
+
         function setKind(k) {
-          kind = k === 'machine' && machines.length ? 'machine' : 'agent';
+          kind = k === 'monitor' ? 'monitor' : (k === 'machine' && machines.length ? 'machine' : 'agent');
           agentPane.style.display = kind === 'agent' ? '' : 'none';
           machinePane.style.display = kind === 'machine' ? '' : 'none';
+          monPane.style.display = kind === 'monitor' ? '' : 'none';
+          var timed = kind !== 'monitor';
+          if (whenHost) {
+            whenHost.style.display = timed ? '' : 'none';
+            if (whenHost._heading) whenHost._heading.style.display = timed ? '' : 'none';
+          }
           if (kindRadios[kind]) kindRadios[kind].checked = true;
+          if (kind === 'monitor') monSay();
         }
+        var whenHost = null;
+        syncWatch();
         setKind('agent');
 
         // When it runs, and when it stops: the shared sections, the same for
         // both kinds and for every other kind on the Scheduler.
-        var whenHost = schedHalf(m, 'When it runs');
+        whenHost = schedHalf(m, 'When it runs');
         var collectTiming, collectUntil;
         function drawWhen(timing, until) {
           whenHost.textContent = '';
@@ -7612,28 +7745,51 @@
         }
         drawWhen({how: 'every', every_seconds: 1800}, null);
         schedAttachHalf(m, whenHost);
+        setKind(kind);
 
         schedAssist(m, {
           url: 'api/console/schedule/assist?agent_id=' + encodeURIComponent(agentId),
-          intro: 'Say what you want done on its own, and how often. It chooses whether this agent does it or one of your machines runs it, drafts the directive or the subject, and fills in when it runs and when it stops, for you to check; nothing is created until you click Create.',
-          placeholder: 'e.g. every weekday morning, check the build and tell me only if it failed',
-          page: 'New task: work that runs on a schedule, unattended: this agent working on something, or one of the owner’s machines running.',
+          open: true,
+          intro: 'Say what you want done on its own: on a timetable, or only when something changes. It chooses whether this agent does it, one of your machines runs it, or a monitor watches for it, tests what it can, and fills in the form for you to check; nothing is created until you click Create.',
+          placeholder: 'describe what should happen, and when',
+          page: 'New task: work that runs unattended: this agent working on something on a schedule, one of the owner’s machines running, or a monitor watching for a change.',
           fields: [
-            {field: 'kind', label: 'What should it do', options: machines.length ? ['agent', 'machine'] : ['agent']},
+            {field: 'kind', label: 'What should it do', options: machines.length ? ['agent', 'machine', 'monitor'] : ['agent', 'monitor']},
             {field: 'name', label: 'Name'},
             {field: 'prompt', label: 'Directive (agent)'},
             {field: 'machine_id', label: 'Which machine (its id)'},
-            {field: 'subject', label: 'What the run is about (machine)'}
+            {field: 'subject', label: 'What the run is about (machine)'},
+            {field: 'watch', label: 'Watch for (monitor)', options: ['http_poll', 'watch', 'poll', 'webhook']},
+            {field: 'url', label: 'URL (monitor, http_poll)'},
+            {field: 'json_path', label: 'Value at, JSON path (http_poll)'},
+            {field: 'regex', label: 'Or found by, regex (http_poll)'},
+            {field: 'compare_op', label: 'Comparison (http_poll)', options: ['<', '>', '<=', '>=', '==', '!=', 'contains']},
+            {field: 'threshold', label: 'Compared against (http_poll)'},
+            {field: 'tool_name', label: 'Tool (monitor, watch)'},
+            {field: 'tool_args', label: 'Its arguments, JSON (watch)'},
+            {field: 'format_script', label: 'Format script (watch)'},
+            {field: 'check', label: 'The question (monitor, poll)'},
+            {field: 'match_contains', label: 'Answer begins with (poll)'},
+            {field: 'check_every', label: 'How often it looks, in words (monitor)'},
+            {field: 'daily_at', label: 'Or at times of day (monitor)'},
+            {field: 'wake_brief', label: 'When it fires, the agent should (monitor)'},
+            {field: 'notify', label: 'How you are told (monitor)', options: ['channel', 'direct', 'text']}
           ],
           now: function() {
             return schedQuietly(function() {
               var t = collectTiming() || {}, u = collectUntil() || {};
+              var mw = kind === 'monitor' && collectMonWhen ? (collectMonWhen() || {}) : {};
               return {kind: kind, name: nameIn.value || '', prompt: promptIn.value || '',
                 machine_id: kind === 'machine' ? (machineSel.value || '') : '', subject: subjectIn.value || '',
-                timing: t.timing || null, until: u.until || null};
+                monitor: kind === 'monitor' ? monValues() : null, mon_when: mw,
+                timing: t.timing || null, until: kind === 'monitor' ? (mw.until || null) : (u.until || null)};
             });
           },
-          values: function(now) { return {kind: now.kind, name: now.name, prompt: now.prompt, machine_id: now.machine_id, subject: now.subject}; },
+          values: function(now) {
+            var v = {kind: now.kind, name: now.name, prompt: now.prompt, machine_id: now.machine_id, subject: now.subject};
+            if (now.monitor) Object.keys(now.monitor).forEach(function(k) { v[k] = now.monitor[k]; });
+            return v;
+          },
           // The kind first, then the words into their boxes; the timing and
           // Until are drawn again from the proposal, as the editor draws a
           // stored one.
@@ -7650,16 +7806,101 @@
             if (fields.machine_id != null && machines.some(function(o) { return o.value === fields.machine_id; })) {
               put(machineSel, fields.machine_id);
             }
-            if (fields.timing || fields.until) {
+            if (kind === 'monitor') {
+              if (fields.watch && fields.watch !== watchSel.value) { put(watchSel, fields.watch); syncWatch(); }
+              [[urlIn, 'url'], [pathIn, 'json_path'], [regexIn, 'regex'], [threshIn, 'threshold'], [toolIn, 'tool_name'],
+                [toolArgsIn, 'tool_args'], [scriptIn, 'format_script'], [checkIn, 'check'], [matchIn, 'match_contains'],
+                [briefIn, 'wake_brief']].forEach(function(p) { put(p[0], fields[p[1]]); });
+              if (fields.compare_op) put(opSel, fields.compare_op);
+              if (fields.notify) put(notifySel, fields.notify);
+              if (fields.interval_seconds || fields.daily_at || fields.periods || fields.until) {
+                var mw = now.mon_when || {};
+                drawMonWhen({interval_seconds: fields.interval_seconds || (fields.daily_at ? 0 : mw.interval_seconds),
+                  daily_at: fields.daily_at || (fields.interval_seconds ? '' : mw.daily_at),
+                  periods: fields.periods || mw.periods || null}, fields.until || now.until || null);
+                changed.push(monWhenHost);
+              }
+              monSay();
+            } else if (fields.timing || fields.until) {
               drawWhen(fields.timing || now.timing || {how: 'every', every_seconds: 1800}, fields.until || now.until || null);
               changed.push(whenHost);
             }
-            [nameIn, promptIn, subjectIn, machineSel, agentPane, machinePane, whenHost].forEach(function(el) {
+            [nameIn, promptIn, subjectIn, machineSel, agentPane, machinePane, whenHost, watchSel, urlIn, pathIn, regexIn,
+              opSel, threshIn, toolIn, toolArgsIn, scriptIn, checkIn, matchIn, briefIn, notifySel, monWhenHost].forEach(function(el) {
               el.classList.toggle('orch-assist-filled', changed.indexOf(el) >= 0);
             });
             return changed.length > 0;
           }
         });
+
+        // The monitor's fields as the create route and the assistant take
+        // them; only the chosen watch's own.
+        function monValues() {
+          var w = watchSel.value, v = {watch: w, wake_brief: briefIn.value || '', notify: notifySel.value};
+          if (w === 'http_poll') {
+            v.url = urlIn.value.trim(); v.json_path = pathIn.value.trim(); v.regex = regexIn.value.trim();
+            v.compare_op = opSel.value; v.threshold = threshIn.value.trim();
+          } else if (w === 'watch') {
+            v.tool_name = toolIn.value.trim(); v.tool_args = toolArgsIn.value.trim(); v.format_script = scriptIn.value;
+          } else if (w === 'poll') {
+            v.check = checkIn.value.trim(); v.match_contains = matchIn.value.trim();
+          }
+          return v;
+        }
+
+        // A monitor is created through the agent's own create tool
+        // (console_monitors.go); its reply is shown when it carries something
+        // to keep, a webhook's secret URL.
+        function createMonitor(name) {
+          if (!name) { window.uiAlert('Name the monitor.'); return; }
+          var v = monValues();
+          if (v.watch === 'http_poll' && (!v.url || !v.threshold)) { window.uiAlert('Enter the URL and the value to compare against.'); return; }
+          if (v.watch === 'watch' && !v.tool_name) { window.uiAlert('Enter the tool to watch.'); return; }
+          if (v.watch === 'poll' && !v.check) { window.uiAlert('Enter the question asked each check.'); return; }
+          var body = {agent_id: agentId, session_id: (ctx && ctx.sessionId) || '', name: name, kind: v.watch,
+            url: v.url || '', json_path: v.json_path || '', regex: v.regex || '', compare_op: v.compare_op || '', threshold: v.threshold || '',
+            tool_name: v.tool_name || '', format_script: v.format_script || '', check: v.check || '', match_contains: v.match_contains || '',
+            wake_brief: v.wake_brief, notify: v.notify};
+          if (v.tool_args) {
+            try { body.tool_args = JSON.parse(v.tool_args); } catch (e) { window.uiAlert('The tool arguments are not valid JSON.'); return; }
+            if (!body.tool_args || typeof body.tool_args !== 'object' || Array.isArray(body.tool_args)) { window.uiAlert('The tool arguments must be a JSON object.'); return; }
+          }
+          var w = collectMonWhen ? collectMonWhen() : {};
+          if (!w) return;
+          body.interval_seconds = w.interval_seconds || 0;
+          body.daily_at = w.daily_at || '';
+          if (w.periods) body.periods = w.periods;
+          if (w.until) body.until = w.until;
+          if (w.pause_after_failures != null) body.pause_after_failures = w.pause_after_failures;
+          createBtn.disabled = true;
+          fetch('api/console/monitors/create', {
+            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
+          }).then(function(r) {
+            if (!r.ok) return r.text().then(function(t) { throw new Error(t); });
+            return r.json();
+          }).then(function(d) {
+            m.close();
+            if (ctx && ctx.reload) ctx.reload();
+            if (v.watch === 'webhook' && d && d.message) {
+              var shown = openOrchModal('Webhook created');
+              var note = document.createElement('div');
+              note.className = 'ui-orch-modal-help';
+              note.textContent = 'Copy the address now: it is not shown again.';
+              shown.body.appendChild(note);
+              var ta = schedArea(d.message, 6, '');
+              ta.readOnly = true;
+              shown.body.appendChild(ta);
+              var done = document.createElement('button');
+              done.className = 'ui-orch-modal-btn primary';
+              done.textContent = 'Done';
+              done.onclick = shown.close;
+              shown.footer.appendChild(done);
+            }
+          }).catch(function(err) {
+            createBtn.disabled = false;
+            window.uiAlert('Create failed: ' + (err && err.message || err));
+          });
+        }
 
         var cancelBtn = document.createElement('button');
         cancelBtn.className = 'ui-orch-modal-btn';
@@ -7673,6 +7914,7 @@
         createBtn.onclick = function() {
           var name = (nameIn.value || '').trim();
           var url, body;
+          if (kind === 'monitor') { createMonitor(name); return; }
           if (kind === 'machine') {
             if (!name) { window.uiAlert('Name the schedule.'); return; }
             if (!machineSel.value) { window.uiAlert('Pick a machine.'); return; }
@@ -7705,7 +7947,8 @@
         m.footer.appendChild(createBtn);
       }
 
-      // schedAssist puts "✨ Get assistance" in a New dialog on the Scheduler:
+      // schedAssist puts "✨ Get assistance" in a New dialog on the Scheduler
+      // (open from the start when o.open):
       // the shared assist conversation (scheduler_fix.go) beside the form,
       // which it fills for the person to check before Create. Shown only when
       // a worker is there to help. o: {url, intro, placeholder, page, fields
@@ -7744,7 +7987,13 @@
         pill.title = 'Say what you want in your own words, and it drafts the form for you to check';
         pill.style.display = 'none';
         head.insertBefore(pill, closeX);
-        window.uiFormAssistAvailable(o.url).then(function(ok) { if (ok) pill.style.display = ''; });
+        // o.open: a create dialog starts with the conversation open, since
+        // most people would rather say what they want than fill in fields.
+        window.uiFormAssistAvailable(o.url).then(function(ok) {
+          if (!ok) return;
+          pill.style.display = '';
+          if (o.open) pill.onclick();
+        });
         var open = false;
         pill.onclick = function() {
           if (open) return;
@@ -7782,6 +8031,13 @@
             }
           });
           side.appendChild(chat.right);
+          // On a phone the conversation is first; this goes down to the form.
+          var review = document.createElement('button');
+          review.type = 'button';
+          review.className = 'ui-orch-modal-btn orch-assist-review';
+          review.textContent = 'Review the form';
+          review.onclick = function() { col.scrollIntoView({behavior: 'smooth', block: 'start'}); };
+          side.appendChild(review);
           chat.focus();
         };
       }

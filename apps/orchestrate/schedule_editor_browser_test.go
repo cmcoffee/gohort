@@ -496,6 +496,9 @@ func TestTheNewTaskDialogSendsEachKind(t *testing.T) {
 		// The dialog's ✨ Get assistance, which steps aside where there is
 		// no assist to offer, as here: Create works the same without it.
 		"function schedAssist(m, o) {", "function schedQuietly(fn) {",
+		// The monitor kind's how often, shared with the monitor editor.
+		"function schedReadOnly(labelText, value) {", "function monitorWhenFields(host, mon) {",
+		"function schedPeriodsFields(host, periods) {", "function monitorFailureFields(host, stored) {",
 		"function newTaskModal(ctx, agentId, forOptions, machines) {",
 	} {
 		parts = append(parts, jsSpan(t, src, "      "+fn))
@@ -536,18 +539,22 @@ global.fetch = function(url, opts) {
     return Promise.resolve({ok: true, json: function() { return Promise.resolve(list); }});
   }
   postedTo = url; posted = JSON.parse(opts.body);
-  return Promise.resolve({ok: true, text: function() { return Promise.resolve(''); }});
+  return Promise.resolve({ok: true, text: function() { return Promise.resolve(''); }, json: function() { return Promise.resolve({message: 'made'}); }});
 };
 ` + strings.Join(parts, "\n\n") + `
 function create() { return modal.footer.children[modal.footer.children.length - 1]; }
+function byHolder(p) { return global.made.input.filter(function(x) { return x.placeholder === p; })[0]; }
+function last(a) { return a[a.length - 1]; }
 global.actions['orchestrate_new_task']({reload: function() {}});
 setTimeout(function() {
   // The machine kind: the radio, then the form.
   var kindRadio = global.made.input.filter(function(x) { return x.type === 'radio' && x.value === 'machine'; })[0];
   if (!kindRadio) fail('no machine choice with a machine to run');
   kindRadio.checked = true; kindRadio.on.change();
-  global.made.input[2].value = 'nightly digest'; // the name, after the two kind radios
-  global.made.input.filter(function(x) { return x.type === 'radio' && x.value === 'until'; })[0].checked = true;
+  global.made.input[3].value = 'nightly digest'; // the name, after the three kind radios
+  // The agent and machine kinds' Until is the last one drawn; the monitor's
+  // comes first.
+  last(global.made.input.filter(function(x) { return x.type === 'radio' && x.value === 'until'; })).checked = true;
   var cbs = global.made.input.filter(function(x) { return x.type === 'checkbox'; });
   cbs[cbs.length - 2].checked = true; // It has run a number of times
   var nums = global.made.input.filter(function(x) { return x.type === 'number'; });
@@ -568,7 +575,30 @@ setTimeout(function() {
     setTimeout(function() {
       if (!posted || postedTo !== 'api/console/recurring/create') fail('agent sent to ' + postedTo + ': ' + alerted);
       if (posted.prompt !== 'check the build, post if it is red' || posted.agent_id !== 'agent-1' || !posted.timing) fail('agent: ' + JSON.stringify(posted));
-      console.log('OK');
+      // The monitor kind: what it watches, sent to the monitor route with
+      // its own how often, and its summary saying it back.
+      posted = null;
+      var monRadio = global.made.input.filter(function(x) { return x.type === 'radio' && x.value === 'monitor'; })[0];
+      if (!monRadio) fail('no monitor choice');
+      monRadio.checked = true; monRadio.on.change();
+      byHolder('the address read each check').value = 'https://example.com/price.json';
+      byHolder('the value compared against').value = '150';
+      byHolder('where the value is in the JSON, a dotted path (optional)').value = 'result.0.price';
+      var summary = global.made.div.filter(function(x) { return x.className === 'orch-mon-summary'; })[0];
+      summary.parent = null;
+      create().disabled = false;
+      create().onclick();
+      setTimeout(function() {
+        if (!posted || postedTo !== 'api/console/monitors/create') fail('monitor sent to ' + postedTo + ': ' + alerted);
+        if (posted.kind !== 'http_poll' || posted.url !== 'https://example.com/price.json' || posted.threshold !== '150' ||
+          posted.json_path !== 'result.0.price' || posted.compare_op !== '<' || posted.interval_seconds !== 900 ||
+          posted.notify !== 'channel' || posted.agent_id !== 'agent-1') fail('monitor: ' + JSON.stringify(posted));
+        if (posted.prompt !== undefined || posted.timing !== undefined) fail('the monitor carried a task field: ' + JSON.stringify(posted));
+        // The summary is redrawn on input; the harness has no events, so
+        // the last drawing is from the kind switch, which names the defaults.
+        if (summary.textContent.indexOf('every 15 minutes') < 0) fail('summary: ' + summary.textContent);
+        console.log('OK');
+      }, 5);
     }, 5);
   }, 5);
 }, 20);

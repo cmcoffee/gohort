@@ -198,6 +198,9 @@ func (T *OrchestrateApp) registerConsoleRoutes() {
 	T.HandleFunc("/api/console/monitors/checks", jsonapi.Get(T.DB, T.handleConsoleMonitorChecks))
 	T.HandleFunc("/api/console/monitors/get", jsonapi.Get(T.DB, T.handleConsoleMonitorGet))
 	T.HandleFunc("/api/console/monitors/update", jsonapi.Post(T.DB, T.handleConsoleMonitorUpdate))
+	// A monitor made in the New task dialog, through the create tool's own
+	// handler (console_monitors.go).
+	T.HandleFunc("/api/console/monitors/create", jsonapi.Post(T.DB, T.handleConsoleMonitorCreate))
 	T.HandleFunc("/api/console/agents/get", jsonapi.Get(T.DB, T.handleConsoleAgentGet))
 	T.HandleFunc("/api/console/agents/update", jsonapi.Post(T.DB, T.handleConsoleAgentUpdate))
 	T.HandleFunc("/api/console/activity", jsonapi.Get(T.DB, T.handleConsoleActivity))

@@ -887,3 +887,90 @@ func monitorCadence(m EventMonitor) string {
 	}
 	return fmt.Sprintf("every %ds", m.IntervalSeconds) + periods
 }
+
+// monitorCreateBody is the New task dialog's monitor: the agent and thread it
+// belongs to, who is woken (For, a sub-agent), and the fields the
+// create_event_monitor tool takes, by the same names.
+type monitorCreateBody struct {
+	AgentID   string `json:"agent_id"`
+	SessionID string `json:"session_id"`
+	For       string `json:"for"`
+
+	Name          string         `json:"name"`
+	Kind          string         `json:"kind"` // http_poll | watch | poll | webhook
+	URL           string         `json:"url"`
+	JSONPath      string         `json:"json_path"`
+	Regex         string         `json:"regex"`
+	CompareOp     string         `json:"compare_op"`
+	Threshold     string         `json:"threshold"`
+	ToolName      string         `json:"tool_name"`
+	ToolArgs      map[string]any `json:"tool_args"`
+	FormatScript  string         `json:"format_script"`
+	Check         string         `json:"check"`
+	MatchContains string         `json:"match_contains"`
+	CheckAgent    string         `json:"check_agent"`
+
+	IntervalSeconds int    `json:"interval_seconds"`
+	DailyAt         string `json:"daily_at"`
+	WakeBrief       string `json:"wake_brief"`
+	Notify          string `json:"notify"`
+
+	Periods            *monitorPeriods `json:"periods"`
+	Until              *untilBody      `json:"until"`
+	PauseAfterFailures *int            `json:"pause_after_failures"`
+}
+
+// handleConsoleMonitorCreate makes a monitor from the Scheduler's New task
+// dialog. It runs the create_event_monitor tool's own handler, so a monitor
+// made here is checked, baselined and armed exactly as one an agent makes:
+// one path, one set of refusals. The "when it checks" and Until sections the
+// tool does not take are then applied as the editor applies them. The reply
+// carries the tool's own words, which for a webhook include its secret URL,
+// shown this once.
+//
+//	POST /api/console/monitors/create
+func (T *OrchestrateApp) handleConsoleMonitorCreate(c *jsonapi.Call, body monitorCreateBody) (any, error) {
+	user := c.User
+	udb := UserDB(T.DB, user)
+	agentID := strings.TrimSpace(body.AgentID)
+	if _, ok := loadAgent(udb, agentID); !ok {
+		return nil, jsonapi.BadRequest("unknown agent")
+	}
+	args := map[string]any{
+		"name": strings.TrimSpace(body.Name), "kind": strings.TrimSpace(body.Kind),
+		"url": body.URL, "json_path": body.JSONPath, "regex": body.Regex, "compare_op": body.CompareOp, "threshold": body.Threshold,
+		"tool_name": body.ToolName, "format_script": body.FormatScript,
+		"check": body.Check, "match_contains": body.MatchContains,
+		"interval_seconds": float64(body.IntervalSeconds), "daily_at": body.DailyAt,
+		"wake_brief": body.WakeBrief, "notify": body.Notify,
+	}
+	if body.ToolArgs != nil {
+		args["tool_args"] = body.ToolArgs
+	}
+	if forID := strings.TrimSpace(body.For); forID != "" && forID != agentID {
+		args["wake_agent"] = forID
+	}
+	if strings.TrimSpace(body.Kind) == EventKindPoll {
+		args["check_agent"] = chFirst(strings.TrimSpace(body.CheckAgent), chFirst(strings.TrimSpace(body.For), agentID))
+	}
+	sess := &ToolSession{DB: udb, Username: user, ChatSessionID: strings.TrimSpace(body.SessionID)}
+	out, err := createEventMonitorToolDef(sess, user, agentID).Handler(c.R.Context(), args)
+	if err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	if body.Periods != nil || body.Until != nil || body.PauseAfterFailures != nil {
+		m, found := GetEventMonitor(RootDB, user, strings.TrimSpace(body.Name))
+		if !found {
+			return map[string]any{"message": out}, nil
+		}
+		if err := applyMonitorUpdate(&m, monitorUpdateBody{Periods: body.Periods, Until: body.Until, PauseAfterFailures: body.PauseAfterFailures}); err != nil {
+			return nil, jsonapi.BadRequest("created, but its timing or Until could not be set: " + err.Error() + ". Edit it on the Scheduler.")
+		}
+		if m.Paused || !IsScheduledEventKind(m.Kind) {
+			SaveEventMonitor(RootDB, m)
+		} else if err := ScheduleEventMonitor(RootDB, m); err != nil {
+			return nil, jsonapi.BadRequest("created, but rearming it failed: " + err.Error())
+		}
+	}
+	return map[string]any{"message": out}, nil
+}

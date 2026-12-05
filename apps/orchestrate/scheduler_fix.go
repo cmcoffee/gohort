@@ -35,6 +35,7 @@ import (
 	"net/url"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/assist"
@@ -554,15 +555,18 @@ func (T *OrchestrateApp) handleSchedFixFormSave(w http.ResponseWriter, r *http.R
 // the log.
 const scheduleAssistRoute = "app.orchestrate.scheduler_new"
 
-// The two kinds of task, as the dialog and a proposal name them.
+// The three kinds of task, as the dialog and a proposal name them.
 const (
 	taskKindAgent   = "agent"
 	taskKindMachine = "machine"
+	taskKindMonitor = "monitor"
 )
 
 // scheduleAssistWords are the fields a proposal carries as they are: the kind
-// and each kind's own; the timing and stop fields below are both kinds'.
-var scheduleAssistWords = []string{"kind", "name", "prompt", "machine_id", "subject"}
+// and each kind's own; the timing and stop fields below are shared.
+var scheduleAssistWords = []string{"kind", "name", "prompt", "machine_id", "subject",
+	"watch", "url", "json_path", "regex", "compare_op", "threshold", "tool_name", "tool_args", "format_script",
+	"check", "match_contains", "check_every", "daily_at", "wake_brief", "notify"}
 
 // Of the shared fields, the ones that set when it runs, and the ones that set
 // when it stops.
@@ -607,7 +611,9 @@ func (T *OrchestrateApp) handleScheduleAssist(w http.ResponseWriter, r *http.Req
 			}
 			return scheduleAssistAbout(user, rec, agentCatalogPreview(user, rec), T.PreflightAutonomous(user, rec.ID), runnableMachinesFor(udb, user), time.Now()), nil
 		},
-		Tools: func(*http.Request) []AgentToolDef { return []AgentToolDef{scheduleAssistCheckTool(user)} },
+		Tools: func(*http.Request) []AgentToolDef {
+			return []AgentToolDef{scheduleAssistCheckTool(user), scheduleAssistTestMonitorTool(user, agentID)}
+		},
 		Parse: func(req assist.Request, raw string) assist.Reply {
 			return scheduleAssistParse(user, req, raw, scheduleAssistWords, func(fields map[string]any) []string {
 				return vetProposedTask(fields, runnableMachinesFor(udb, user))
@@ -624,20 +630,23 @@ func (T *OrchestrateApp) handleScheduleAssist(w http.ResponseWriter, r *http.Req
 func scheduleAssistAbout(user string, rec AgentRecord, tools []AgentToolDef, preflight []PreflightFinding, machines []runnableMachine, now time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "The owner is setting up a new task on the agent %q's Scheduler: work that runs on its own on a schedule, with nobody watching. Help them choose and fill in the form.\n\n", chFirst(rec.Name, rec.ID))
-	b.WriteString("A task is one of two kinds, the form's kind field:\n")
+	b.WriteString("A task is one of three kinds, the form's kind field:\n")
 	b.WriteString("- agent: the agent works on something. It runs a directive (prompt) each time, with its own tools, and posts each result into its thread.\n")
 	b.WriteString("- machine: one of the owner's machines runs. A machine has a fixed job; each run is handed a subject, which its first step reads as its input.\n")
-	b.WriteString("Choose the machine kind when what they describe is the job of a machine listed below; otherwise the agent kind. Say which you chose. If it is unclear, ask one short question before filling anything.\n\n")
+	b.WriteString("- monitor: watch for a change. It stays silent until what it watches changes or crosses a line, and only then is anyone told.\n")
+	b.WriteString("Choose the monitor kind when they want to hear only when something happens (\"tell me when\", \"only if it changes\", \"alert me if\"); the agent kind when they want a result every time it runs; the machine kind when what they describe is the job of a machine listed below. Say which you chose. If it is unclear, ask one short question before filling anything.\n\n")
 	b.WriteString("Writing the directive (agent kind): a run cannot ask anyone anything, so the directive names exactly what to act on (which site, which repo, whose order, never \"this\" or \"it\"), what to check or do, what to report, and when to report nothing or a single line, so a run that finds nothing new does not post a wall of text. Ask only for what the agent's tools below can do; if the job needs something none of them can do, say so rather than drafting a directive that will fail. Timing goes in the timing fields, never in the directive.\n\n")
 	b.WriteString("Writing the subject (machine kind): what each run is about, the input its first step works on. Read how that machine uses its input below and write what that use expects, naming exactly what it acts on. When the machine needs no real input, leave it empty and the machine's name is used.\n\n")
 	fmt.Fprintf(&b, "It is now %s in the owner's time zone; every time is local to it.\n\n", now.In(UserLocation(user)).Format("Monday 2006-01-02 15:04"))
 	b.WriteString("What each field takes:\n")
 	b.WriteString("- kind: agent or machine.\n")
-	b.WriteString("- name: short and not already used by one of their schedules, e.g. \"build-watch\". Required for a machine; for an agent task the directive's first line is used when it is empty.\n")
+	b.WriteString("- kind: agent, machine or monitor.\n")
+	b.WriteString("- name: short and not already used by one of their schedules or monitors. Required for a machine and a monitor; for an agent task the directive's first line is used when it is empty.\n")
 	b.WriteString("- prompt: (agent) the directive, run each time it fires.\n")
 	b.WriteString("- machine_id: (machine) the id of one machine below, never a name.\n")
 	b.WriteString("- subject: (machine) what each run is about.\n")
 	writeScheduleAssistTimingWords(&b)
+	writeScheduleAssistMonitorWords(&b)
 
 	if len(tools) > 0 {
 		b.WriteString("\nWhat the agent's tools can do (by name):\n")
@@ -668,17 +677,19 @@ func scheduleAssistAbout(user string, rec AgentRecord, tools []AgentToolDef, pre
 	return b.String()
 }
 
-// vetProposedTask settles a proposal's kind and checks its machine: a kind
-// left out is read from the fields it fills (a machine or a subject is the
-// machine kind, a directive the agent kind), an unknown kind is dropped, and
-// a machine_id that is not one this person may schedule is dropped and said.
+// vetProposedTask settles a proposal's kind and checks it: a kind left out is
+// read from the fields it fills (what to watch is the monitor kind, a machine
+// or a subject the machine kind, a directive the agent kind), an unknown kind
+// is dropped, a machine_id that is not one this person may schedule is
+// dropped and said, and a monitor's fields are checked as its create checks
+// them (vetProposedMonitor).
 func vetProposedTask(fields map[string]any, machines []runnableMachine) []string {
 	var problems []string
 	if k, ok := fields["kind"].(string); ok {
 		k = strings.ToLower(strings.TrimSpace(k))
-		if k != taskKindAgent && k != taskKindMachine {
+		if k != taskKindAgent && k != taskKindMachine && k != taskKindMonitor {
 			delete(fields, "kind")
-			problems = append(problems, fmt.Sprintf("the kind, %q is neither agent nor machine", k))
+			problems = append(problems, fmt.Sprintf("the kind, %q is not agent, machine or monitor", k))
 		} else {
 			fields["kind"] = k
 		}
@@ -688,11 +699,16 @@ func vetProposedTask(fields map[string]any, machines []runnableMachine) []string
 		_, subject := fields["subject"]
 		_, prompt := fields["prompt"]
 		switch {
+		case scheduleAssistHasAny(fields, []string{"watch", "url", "tool_name", "check"}):
+			fields["kind"] = taskKindMonitor
 		case machine || subject:
 			fields["kind"] = taskKindMachine
 		case prompt:
 			fields["kind"] = taskKindAgent
 		}
+	}
+	if fields["kind"] == taskKindMonitor {
+		problems = append(problems, vetProposedMonitor(fields)...)
 	}
 	return append(problems, vetProposedMachine(fields, machines)...)
 }
@@ -1012,4 +1028,178 @@ func scheduleAssistTiming(user string, args map[string]any, cur timing.Spec) (ti
 	s.StopAt = time.Time{}
 	s.MaxRuns = 0
 	return s, nil
+}
+
+// writeScheduleAssistMonitorWords is the monitor kind's fields, in the words
+// the create_event_monitor tool takes them.
+func writeScheduleAssistMonitorWords(b *strings.Builder) {
+	b.WriteString("\nThe monitor kind's fields (time, days and random are not used for a monitor; check_every or daily_at say how often it looks):\n")
+	b.WriteString("- watch: what it watches, the cheapest that can tell: http_poll, a value at a URL crossing a line (no model); watch, the output of one of the agent's tools changing (no model until it does); poll, the agent asked a question each check (a model call every check, so only when no value or output can tell); webhook, an outside system posts to a secret URL the owner is shown after Create (no checking).\n")
+	b.WriteString("- url, json_path or regex, compare_op, threshold: (http_poll) the address fetched, where the value is (a dotted path into JSON, indices included, or a regex whose first group is the value; neither compares the whole body), the comparison (< > <= >= == != contains) and the value compared against.\n")
+	b.WriteString("- tool_name, tool_args, format_script: (watch) one of the agent's tools that only reads, its arguments as a JSON object written as text, and optional python shaping the alert (reads {\"prior\",\"current\"} on stdin, prints the alert, or SKIP).\n")
+	b.WriteString("- check, match_contains: (poll) the question asked each check, and the word its answer begins with when it has happened (YES by default).\n")
+	b.WriteString("- check_every: how often it looks, \"30 seconds\" at least, \"5 minutes\", \"1 hour\"; match how fast the thing can change. Or daily_at: set times of day, \"08:00,18:00\". days, active_from, active_to: look only on those days or between those hours.\n")
+	b.WriteString("- wake_brief: what the agent does when it fires, naming what it acts on.\n")
+	b.WriteString("- notify: channel (wake the agent to react in its own words, the default), direct (post the change into the thread, no model), text (text the owner's phone, no model).\n")
+	b.WriteString("- stop_after counts alerts for a monitor; goal stops it when true; stop_on is its last day.\n")
+	b.WriteString("Before you propose a monitor, call test_monitor with it and tell the owner what it found: the value now and whether it would fire, or what the tool returns now. A path or argument that reads nothing is fixed before you propose it.\n")
+}
+
+// vetProposedMonitor checks a proposed monitor the way its create will, so a
+// field that would be refused at Create is dropped and said now instead:
+// check_every becomes the form's interval_seconds, and a days or hours limit
+// read as a timing becomes the monitor's periods.
+func vetProposedMonitor(fields map[string]any) []string {
+	var problems []string
+	drop := func(key, why string) {
+		delete(fields, key)
+		problems = append(problems, why)
+	}
+	str := func(key string) string { v, _ := fields[key].(string); return strings.TrimSpace(v) }
+	if w := strings.ToLower(str("watch")); w != "" {
+		switch w {
+		case EventKindHTTP, EventKindWatch, EventKindPoll, EventKindWebhook:
+			fields["watch"] = w
+		default:
+			drop("watch", fmt.Sprintf("what it watches, %q is not http_poll, watch, poll or webhook", w))
+		}
+	}
+	if op := str("compare_op"); op != "" && !ValidCompareOp(op) {
+		drop("compare_op", fmt.Sprintf("the comparison, %q is not one of < > <= >= == != contains", op))
+	}
+	if op, th := str("compare_op"), str("threshold"); op != "" && th != "" {
+		if err := ValidateThreshold(op, th); err != nil {
+			drop("threshold", "the threshold, "+err.Error())
+		}
+	}
+	if ce := str("check_every"); ce != "" {
+		delete(fields, "check_every")
+		if secs, err := parseCheckEvery(ce); err != nil {
+			problems = append(problems, "how often it checks, "+err.Error())
+		} else {
+			fields["interval_seconds"] = secs
+		}
+	}
+	if at := str("daily_at"); at != "" {
+		if _, err := parseDailyAt(at); err != nil {
+			drop("daily_at", "the times of day, "+err.Error())
+		}
+	}
+	if ta := str("tool_args"); ta != "" {
+		var obj map[string]any
+		if json.Unmarshal([]byte(ta), &obj) != nil || obj == nil {
+			drop("tool_args", "the tool's arguments, which are not a JSON object")
+		}
+	}
+	if n := strings.ToLower(str("notify")); n != "" {
+		switch n {
+		case EventNotifyChannel, EventNotifyDirect, EventNotifyText:
+			fields["notify"] = n
+		default:
+			drop("notify", fmt.Sprintf("how the owner is told, %q is not channel, direct or text", n))
+		}
+	}
+	if t, ok := fields["timing"].(timing.Spec); ok {
+		delete(fields, "timing")
+		if t.Days != 0 || t.HasWindow {
+			fields["periods"] = monitorPeriods{Days: t.Days, HasWindow: t.HasWindow, WindowFrom: t.WindowFrom, WindowTo: t.WindowTo}
+		}
+	}
+	return problems
+}
+
+// scheduleAssistTestMonitorTool runs a proposed monitor's check once, for the
+// assistant to see what it would see: the value a URL reads now and whether it
+// would fire, or what a tool returns now. Nothing is saved or armed. A tool
+// that makes changes is refused, as a monitor refuses it, and a credential is
+// only read through, never posted to.
+func scheduleAssistTestMonitorTool(user, agentID string) AgentToolDef {
+	return AgentToolDef{
+		Tool: Tool{
+			Name:        "test_monitor",
+			Description: "Runs a monitor's check once, without creating or arming it, and says what it found: for http_poll the value read now and whether it would fire, for watch what the tool returns now. Call it before proposing a monitor.",
+			Parameters: map[string]ToolParam{
+				"watch":          {Type: "string", Description: "http_poll, watch, poll or webhook."},
+				"url":            {Type: "string", Description: "(http_poll) The address fetched."},
+				"json_path":      {Type: "string", Description: "(http_poll) Dotted path into the JSON response."},
+				"regex":          {Type: "string", Description: "(http_poll) Regex whose first group is the value."},
+				"compare_op":     {Type: "string", Description: "(http_poll) < > <= >= == != contains."},
+				"threshold":      {Type: "string", Description: "(http_poll) The value compared against."},
+				"tool_name":      {Type: "string", Description: "(watch) The tool run each check."},
+				"tool_args":      {Type: "string", Description: "(watch) Its arguments, a JSON object as text."},
+				"check":          {Type: "string", Description: "(poll) The question asked each check."},
+				"match_contains": {Type: "string", Description: "(poll) The word its answer begins with when it has happened."},
+			},
+			Required: []string{"watch"},
+			Caps:     []Capability{CapRead, CapNetwork},
+		},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			return scheduleAssistTestMonitor(ctx, user, agentID, args)
+		},
+	}
+}
+
+// scheduleAssistTestMonitor is test_monitor's work, apart from the tool so a
+// test can call it.
+func scheduleAssistTestMonitor(ctx context.Context, user, agentID string, args map[string]any) (string, error) {
+	arg := func(k string) string { return strings.TrimSpace(oArgStr(args, k)) }
+	switch w := strings.ToLower(arg("watch")); w {
+	case EventKindHTTP:
+		if arg("url") == "" {
+			return "", fmt.Errorf("url is required")
+		}
+		val, fires, err := ProbeMonitorValue(ctx, user, arg("url"), arg("json_path"), arg("regex"), arg("compare_op"), arg("threshold"))
+		if err != nil {
+			return "", fmt.Errorf("the check failed: %v", err)
+		}
+		out := fmt.Sprintf("It reads %q now.", scheduleAssistCut(val, 400))
+		if arg("compare_op") != "" {
+			if fires {
+				out += fmt.Sprintf(" %s %s holds now, so it would fire on its first check.", arg("compare_op"), arg("threshold"))
+			} else {
+				out += fmt.Sprintf(" %s %s does not hold now, so it would stay quiet until it does.", arg("compare_op"), arg("threshold"))
+			}
+		}
+		return out, nil
+	case EventKindWatch:
+		name := arg("tool_name")
+		if name == "" {
+			return "", fmt.Errorf("tool_name is required")
+		}
+		var targs map[string]any
+		if raw := arg("tool_args"); raw != "" {
+			if err := json.Unmarshal([]byte(raw), &targs); err != nil {
+				return "", fmt.Errorf("tool_args is not a JSON object: %v", err)
+			}
+		}
+		if strings.HasPrefix(name, "call_") {
+			if m := strings.ToUpper(StringArg(targs, "method")); m != "" && m != "GET" && m != "HEAD" {
+				return "", fmt.Errorf("a monitor only reads: %s is not tested", m)
+			}
+		}
+		body, err := InvokeWatchTool(user, agentID, name, targs)
+		if err != nil {
+			return "", fmt.Errorf("the tool failed: %v", err)
+		}
+		return "What it returns now (a change from this is what fires it):\n" + scheduleAssistCut(body, 3000), nil
+	case EventKindPoll:
+		match := chFirst(arg("match_contains"), "YES")
+		return fmt.Sprintf("Nothing is run for a test: each check the agent is asked %q, and it fires when the answer begins with %q.", arg("check"), match), nil
+	case EventKindWebhook:
+		return "A webhook has nothing to test: after Create the owner is shown its secret URL, once.", nil
+	default:
+		return "", fmt.Errorf("watch must be http_poll, watch, poll or webhook")
+	}
+}
+
+// scheduleAssistCut keeps the first n bytes of s, at a rune boundary, saying
+// when it cut.
+func scheduleAssistCut(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "\n(cut here; it goes on)"
 }
