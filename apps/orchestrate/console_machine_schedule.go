@@ -114,11 +114,12 @@ func (T *OrchestrateApp) handleConsoleMachineScheduleCreate(c *jsonapi.Call, bod
 	}, nil
 }
 
-// machineRunCreatorAction names the client action that opens the "schedule a
-// machine run" form. Here rather than in the page literal so the action's name
-// sits with the handler it reaches; the LABEL stays a literal in the nav, which
-// is how the nav guard finds it.
-const machineRunCreatorAction = "orchestrate_new_machine_run"
+// newTaskAction names the client action that opens the Scheduler's New task
+// dialog, which makes either kind of schedule: an agent's recurring task, or a
+// machine run (handleConsoleMachineScheduleCreate). Here rather than in the
+// page literal so the action's name sits with a handler it reaches; the LABEL
+// stays a literal in the nav, which is how the nav guard finds it.
+const newTaskAction = "orchestrate_new_task"
 
 // buildMachineSchedule turns a form into the record, or says what is wrong
 // with it.

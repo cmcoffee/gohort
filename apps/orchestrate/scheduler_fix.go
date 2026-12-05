@@ -533,11 +533,14 @@ func (T *OrchestrateApp) handleSchedFixFormSave(w http.ResponseWriter, r *http.R
 	}
 }
 
-// ✨ Get assistance in the Scheduler's two New dialogs, a recurring task and
-// a machine run: the shared assist (core/assist) beside the dialog, told the
-// runs are unattended and what the agent's tools or the owner's machines can
-// do, so what it drafts can be carried out with nobody there to answer. It
-// proposes; the person checks the form and clicks Create.
+// ✨ Get assistance in the Scheduler's New task dialog: the shared assist
+// (core/assist) beside the dialog, told the runs are unattended, what the
+// agent's tools can do and which machines can be scheduled, so what it drafts
+// can be carried out with nobody there to answer. A task is one of two kinds:
+// the agent works on something (a recurring task, a directive) or a machine
+// runs (a machine and the subject each run works on). The assistant picks the
+// kind from what the person asks for. It proposes; the person checks the form
+// and clicks Create.
 //
 // The model proposes timing in the words the schedule tool already takes
 // ("weekdays 08:00", "every 15 minutes"), never the dialog's stored shape (a
@@ -547,18 +550,19 @@ func (T *OrchestrateApp) handleSchedFixFormSave(w http.ResponseWriter, r *http.R
 // reply, and the check_timing tool reads a timing the same way before it is
 // proposed.
 
-// The assists' route keys: their model calls, their turns in the log.
+// scheduleAssistRoute is the assist's route key: its model calls, its turns in
+// the log.
+const scheduleAssistRoute = "app.orchestrate.scheduler_new"
+
+// The two kinds of task, as the dialog and a proposal name them.
 const (
-	recurringAssistRoute  = "app.orchestrate.scheduler_new"
-	machineRunAssistRoute = "app.orchestrate.scheduler_new_machine"
+	taskKindAgent   = "agent"
+	taskKindMachine = "machine"
 )
 
-// The fields each dialog's proposal carries as they are; the timing and stop
-// fields below are both dialogs'.
-var (
-	recurringAssistWords  = []string{"name", "prompt"}
-	machineRunAssistWords = []string{"name", "machine_id", "subject"}
-)
+// scheduleAssistWords are the fields a proposal carries as they are: the kind
+// and each kind's own; the timing and stop fields below are both kinds'.
+var scheduleAssistWords = []string{"kind", "name", "prompt", "machine_id", "subject"}
 
 // Of the shared fields, the ones that set when it runs, and the ones that set
 // when it stops.
@@ -567,18 +571,18 @@ var (
 	scheduleAssistUntilKeys  = []string{"stop_on", "stop_after", "goal", "max_attempts"}
 )
 
-// registerScheduleAssists puts the assists on their routes, outside the
-// console's JSON routes for the same reason as the Fix (registerSchedFixAssist):
-// the assist protocol answers GET as well as POST.
+// registerScheduleAssists puts the assist on its route, outside the console's
+// JSON routes for the same reason as the Fix (registerSchedFixAssist): the
+// assist protocol answers GET as well as POST.
 func (T *OrchestrateApp) registerScheduleAssists() {
-	T.HandleFunc("/api/console/recurring/assist", T.handleRecurringAssist)
-	T.HandleFunc("/api/console/machine-schedule/assist", T.handleMachineRunAssist)
+	T.HandleFunc("/api/console/schedule/assist", T.handleScheduleAssist)
 }
 
-// handleRecurringAssist is the recurring task's assist:
-// POST /api/console/recurring/assist?agent_id= (GET: whether help is
-// available). Signed out is refused before anything.
-func (T *OrchestrateApp) handleRecurringAssist(w http.ResponseWriter, r *http.Request) {
+// handleScheduleAssist is the New task assist:
+// POST /api/console/schedule/assist?agent_id= (GET: whether help is
+// available). Signed out is refused before anything, and another person's
+// agent is not found.
+func (T *OrchestrateApp) handleScheduleAssist(w http.ResponseWriter, r *http.Request) {
 	user := AuthCurrentUser(r)
 	if user == "" {
 		http.Error(w, "sign in first", http.StatusUnauthorized)
@@ -587,7 +591,7 @@ func (T *OrchestrateApp) handleRecurringAssist(w http.ResponseWriter, r *http.Re
 	udb := UserDB(T.DB, user)
 	agentID := strings.TrimSpace(r.URL.Query().Get("agent_id"))
 	assist.Handler(assist.Spec{
-		Route: recurringAssistRoute, Label: "Scheduler: set up a recurring task", App: "/orchestrate",
+		Route: scheduleAssistRoute, Label: "Scheduler: set up a task", App: "/orchestrate",
 		Core: &T.AppCore, Think: assist.Off, Timeout: 3 * time.Minute,
 		Allow: func(w http.ResponseWriter, r *http.Request) bool {
 			if _, ok := loadAgent(udb, agentID); !ok {
@@ -601,53 +605,38 @@ func (T *OrchestrateApp) handleRecurringAssist(w http.ResponseWriter, r *http.Re
 			if !ok {
 				return "", assist.Refuse(http.StatusNotFound, "unknown agent")
 			}
-			return recurringAssistAbout(user, rec, agentCatalogPreview(user, rec), T.PreflightAutonomous(user, rec.ID), time.Now()), nil
+			return scheduleAssistAbout(user, rec, agentCatalogPreview(user, rec), T.PreflightAutonomous(user, rec.ID), runnableMachinesFor(udb, user), time.Now()), nil
 		},
 		Tools: func(*http.Request) []AgentToolDef { return []AgentToolDef{scheduleAssistCheckTool(user)} },
 		Parse: func(req assist.Request, raw string) assist.Reply {
-			return scheduleAssistParse(user, req, raw, recurringAssistWords, nil)
-		},
-	})(w, r)
-}
-
-// handleMachineRunAssist is the machine run's assist:
-// POST /api/console/machine-schedule/assist (GET: whether help is available).
-// It knows the machines this person may schedule, and a proposal can name
-// only one of those.
-func (T *OrchestrateApp) handleMachineRunAssist(w http.ResponseWriter, r *http.Request) {
-	user := AuthCurrentUser(r)
-	if user == "" {
-		http.Error(w, "sign in first", http.StatusUnauthorized)
-		return
-	}
-	udb := UserDB(T.DB, user)
-	assist.Handler(assist.Spec{
-		Route: machineRunAssistRoute, Label: "Scheduler: set up a machine run", App: "/orchestrate",
-		Core: &T.AppCore, Think: assist.Off, Timeout: 3 * time.Minute,
-		About: func(*http.Request) (string, error) {
-			return machineRunAssistAbout(user, runnableMachinesFor(udb, user), time.Now()), nil
-		},
-		Tools: func(*http.Request) []AgentToolDef { return []AgentToolDef{scheduleAssistCheckTool(user)} },
-		Parse: func(req assist.Request, raw string) assist.Reply {
-			return scheduleAssistParse(user, req, raw, machineRunAssistWords, func(fields map[string]any) []string {
-				return vetProposedMachine(fields, runnableMachinesFor(udb, user))
+			return scheduleAssistParse(user, req, raw, scheduleAssistWords, func(fields map[string]any) []string {
+				return vetProposedTask(fields, runnableMachinesFor(udb, user))
 			})
 		},
 	})(w, r)
 }
 
-// recurringAssistAbout is what the recurring task's assistant is told: what
-// a recurring task is, how a directive for an unwatched run is written, the
-// words each field takes, what this agent's tools can do, and what an
-// unattended run would have held back.
-func recurringAssistAbout(user string, rec AgentRecord, tools []AgentToolDef, preflight []PreflightFinding, now time.Time) string {
+// scheduleAssistAbout is what the assistant is told: the two kinds and how to
+// tell which is wanted, how a directive and a subject are written for an
+// unwatched run, the words each field takes, what this agent's tools can do,
+// what an unattended run would have held back, and the machines that can be
+// scheduled with how each uses its subject.
+func scheduleAssistAbout(user string, rec AgentRecord, tools []AgentToolDef, preflight []PreflightFinding, machines []runnableMachine, now time.Time) string {
 	var b strings.Builder
-	fmt.Fprintf(&b, "The owner is setting up a new recurring task for the agent %q: a directive the agent runs on its own on a schedule, with nobody watching, each result posted into its thread. Help them write it and fill in the form.\n\n", chFirst(rec.Name, rec.ID))
-	b.WriteString("Writing the directive (prompt): a run cannot ask anyone anything, so the directive names exactly what to act on (which site, which repo, whose order, never \"this\" or \"it\"), what to check or do, what to report, and when to report nothing or a single line, so a run that finds nothing new does not post a wall of text. Ask only for what the agent's tools below can do; if the job needs something none of them can do, say so rather than drafting a directive that will fail. Timing goes in the timing fields, never in the directive. If what they want is unclear (what counts as worth reporting, how often), ask one short question before filling anything.\n\n")
+	fmt.Fprintf(&b, "The owner is setting up a new task on the agent %q's Scheduler: work that runs on its own on a schedule, with nobody watching. Help them choose and fill in the form.\n\n", chFirst(rec.Name, rec.ID))
+	b.WriteString("A task is one of two kinds, the form's kind field:\n")
+	b.WriteString("- agent: the agent works on something. It runs a directive (prompt) each time, with its own tools, and posts each result into its thread.\n")
+	b.WriteString("- machine: one of the owner's machines runs. A machine has a fixed job; each run is handed a subject, which its first step reads as its input.\n")
+	b.WriteString("Choose the machine kind when what they describe is the job of a machine listed below; otherwise the agent kind. Say which you chose. If it is unclear, ask one short question before filling anything.\n\n")
+	b.WriteString("Writing the directive (agent kind): a run cannot ask anyone anything, so the directive names exactly what to act on (which site, which repo, whose order, never \"this\" or \"it\"), what to check or do, what to report, and when to report nothing or a single line, so a run that finds nothing new does not post a wall of text. Ask only for what the agent's tools below can do; if the job needs something none of them can do, say so rather than drafting a directive that will fail. Timing goes in the timing fields, never in the directive.\n\n")
+	b.WriteString("Writing the subject (machine kind): what each run is about, the input its first step works on. Read how that machine uses its input below and write what that use expects, naming exactly what it acts on. When the machine needs no real input, leave it empty and the machine's name is used.\n\n")
 	fmt.Fprintf(&b, "It is now %s in the owner's time zone; every time is local to it.\n\n", now.In(UserLocation(user)).Format("Monday 2006-01-02 15:04"))
 	b.WriteString("What each field takes:\n")
-	b.WriteString("- name: short, e.g. \"build-watch\". Optional: the directive's first line is used when it is empty.\n")
-	b.WriteString("- prompt: the directive, run each time it fires.\n")
+	b.WriteString("- kind: agent or machine.\n")
+	b.WriteString("- name: short and not already used by one of their schedules, e.g. \"build-watch\". Required for a machine; for an agent task the directive's first line is used when it is empty.\n")
+	b.WriteString("- prompt: (agent) the directive, run each time it fires.\n")
+	b.WriteString("- machine_id: (machine) the id of one machine below, never a name.\n")
+	b.WriteString("- subject: (machine) what each run is about.\n")
 	writeScheduleAssistTimingWords(&b)
 
 	if len(tools) > 0 {
@@ -659,25 +648,8 @@ func recurringAssistAbout(user string, rec AgentRecord, tools []AgentToolDef, pr
 	if s := strings.TrimSpace(PreflightSummary(preflight)); s != "" {
 		b.WriteString("\n" + s + "\nA directive that leans on one of those will be held back on its runs: say so, and suggest what would work instead.\n")
 	}
-	return b.String()
-}
-
-// machineRunAssistAbout is what the machine run's assistant is told: what a
-// scheduled machine run is, what the subject is for, the words each field
-// takes, and each machine that can be scheduled with how its first step uses
-// the subject.
-func machineRunAssistAbout(user string, machines []runnableMachine, now time.Time) string {
-	var b strings.Builder
-	b.WriteString("The owner is scheduling a machine run: one of their machines, marked to run on its own, started on a timetable with nobody watching. A machine has a fixed job; each run is handed a subject, which its first step reads as its input. Help them pick the machine, write the subject, and fill in the form. If what they want fits none of the machines below, say so: an agent's recurring task may be the better fit, and only machines marked to run rather than converse can be scheduled.\n\n")
-	fmt.Fprintf(&b, "It is now %s in the owner's time zone; every time is local to it.\n\n", now.In(UserLocation(user)).Format("Monday 2006-01-02 15:04"))
-	b.WriteString("What each field takes:\n")
-	b.WriteString("- name: required, short and not already used by one of their schedules, e.g. \"nightly-digest\".\n")
-	b.WriteString("- machine_id: the id of one machine below, never a name.\n")
-	b.WriteString("- subject: what each run is about, the input its first step works on. Read how that machine uses its input below and write what that use expects, naming exactly what it acts on, since no one is there to ask. When the machine needs no real input, leave it empty and the machine's name is used.\n")
-	writeScheduleAssistTimingWords(&b)
-
 	if len(machines) == 0 {
-		b.WriteString("\nThey have no machine that can be scheduled yet: a machine becomes schedulable when its own page marks it to run rather than converse. Say so; there is nothing to pick.\n")
+		b.WriteString("\nThere is no machine that can be scheduled yet (a machine becomes schedulable when its own page marks it to run rather than converse), so every task here is the agent kind.\n")
 		return b.String()
 	}
 	b.WriteString("\nThe machines that can be scheduled:\n")
@@ -694,6 +666,35 @@ func machineRunAssistAbout(user string, machines []runnableMachine, now time.Tim
 		}
 	}
 	return b.String()
+}
+
+// vetProposedTask settles a proposal's kind and checks its machine: a kind
+// left out is read from the fields it fills (a machine or a subject is the
+// machine kind, a directive the agent kind), an unknown kind is dropped, and
+// a machine_id that is not one this person may schedule is dropped and said.
+func vetProposedTask(fields map[string]any, machines []runnableMachine) []string {
+	var problems []string
+	if k, ok := fields["kind"].(string); ok {
+		k = strings.ToLower(strings.TrimSpace(k))
+		if k != taskKindAgent && k != taskKindMachine {
+			delete(fields, "kind")
+			problems = append(problems, fmt.Sprintf("the kind, %q is neither agent nor machine", k))
+		} else {
+			fields["kind"] = k
+		}
+	}
+	if _, set := fields["kind"]; !set {
+		_, machine := fields["machine_id"]
+		_, subject := fields["subject"]
+		_, prompt := fields["prompt"]
+		switch {
+		case machine || subject:
+			fields["kind"] = taskKindMachine
+		case prompt:
+			fields["kind"] = taskKindAgent
+		}
+	}
+	return append(problems, vetProposedMachine(fields, machines)...)
 }
 
 // writeScheduleAssistTimingWords is the timing and stop fields' words, the

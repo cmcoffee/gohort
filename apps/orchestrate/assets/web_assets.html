@@ -215,7 +215,7 @@
   flex: 1 1 auto;
   min-height: 0;
 }
-/* ✨ Get assistance in the New recurring task dialog: the form and the
+/* ✨ Get assistance in the New task dialog: the form and the
    conversation side by side, stacked on a phone. */
 .ui-orch-modal.orch-assist-on { max-width: 64rem; }
 .orch-assist-split { display: flex; gap: 0.85rem; align-items: flex-start; }
@@ -7524,87 +7524,139 @@
         }
       });
 
-      // Create a NEW recurring task from the Scheduler modal's "New recurring
-      // task" button (cfg.schedule_creators → this client action). The agent is
-      // the rail's current agent (window.GOHORT_AGENT_ID); the task attaches to
-      // the open thread (ctx.sessionId), or the agent's home thread when none is
-      // open (the server defaults it). Posts to the create route.
-      window.uiRegisterClientAction('orchestrate_new_recurring', function(ctx) {
+      // + New task, on the Scheduler: one dialog for both kinds of work that
+      // runs on its own. "This agent works on something" makes a recurring task
+      // (a directive the agent runs, posted into its thread: the open one, or
+      // its home thread when none is open); "A machine runs" schedules one of
+      // the owner's machines marked to run, with the subject each run works on.
+      // The machine choice shows only when there is a machine to pick. Name,
+      // When it runs and Until are shared, so switching kinds keeps them. Each
+      // kind saves through its own create route.
+      window.uiRegisterClientAction('orchestrate_new_task', function(ctx) {
         var agentId = window.GOHORT_AGENT_ID || '';
         if (!agentId) { window.uiAlert('Pick an agent first.'); return; }
-        // Who the task can be for, before the modal is drawn: the picker sits
-        // in the middle of the first half. A failed read draws no picker and
-        // the task is this agent's, as it was before there was one.
-        fetch('api/console/recurring/for-options?agent=' + encodeURIComponent(agentId))
-          .then(function(r) { return r.ok ? r.json() : []; })
-          .catch(function() { return []; })
-          .then(function(opts) { newRecurringModal(ctx, agentId, opts || []); });
+        // Who an agent task can be for, and the machines that can run, before
+        // the dialog is drawn. A failed read is an empty list: no picker, and
+        // no machine choice.
+        function list(url) {
+          return fetch(url).then(function(r) { return r.ok ? r.json() : []; }).catch(function() { return []; });
+        }
+        Promise.all([
+          list('api/console/recurring/for-options?agent=' + encodeURIComponent(agentId)),
+          list('api/console/machine-options')
+        ]).then(function(got) { newTaskModal(ctx, agentId, got[0] || [], got[1] || []); });
       });
 
-      function newRecurringModal(ctx, agentId, forOptions) {
-        var m = openOrchModal('New recurring task');
+      function newTaskModal(ctx, agentId, forOptions, machines) {
+        var m = openOrchModal('New task');
         var help = document.createElement('div');
         help.className = 'ui-orch-modal-help';
-        help.textContent = 'Runs this agent on a timer, posting each result into its thread. Give it a directive and a cadence.';
+        help.textContent = 'Work that runs on its own, on a timetable, with nobody watching. Choose what it does, then when it runs.';
         m.body.appendChild(help);
 
-        // The same two halves the editor draws, in the same order, so what you
-        // fill in to create a task is what you come back to to change it.
-        var task = {timing: {how: 'every', every_seconds: 1800}, for_options: forOptions, 'for': ''};
-        var whatHost = schedHalf(m, 'What it does');
-        var collectWhat = recurringWhatFields(whatHost, task);
-        schedAttachHalf(m, whatHost);
-        var whenHost = schedHalf(m, 'When it runs');
-        var collectWhen = recurringWhenFields(whenHost, task);
-        schedAttachHalf(m, whenHost);
-        function collect() {
-          var body = collectWhat(), when = collectWhen();
-          if (!when) return null;
-          Object.keys(when).forEach(function(k) { body[k] = when[k]; });
-          return body;
+        // The kind: two radios, both choices in view. Without a machine to
+        // run there is only the one kind, and no choice to show.
+        var kind = 'agent';
+        var kindRadios = {};
+        if (machines.length) {
+          var group = 'task-kind-' + Math.random().toString(36).slice(2);
+          var kindWrap = document.createElement('div');
+          kindWrap.style.cssText = 'display:flex;align-items:center;gap:1rem;flex-wrap:wrap';
+          [['agent', 'This agent works on something'], ['machine', 'A machine runs']].forEach(function(k) {
+            var w = document.createElement('label');
+            w.style.cssText = 'display:inline-flex;align-items:center;gap:0.35rem;font-size:0.85rem;cursor:pointer';
+            var r = document.createElement('input');
+            r.type = 'radio'; r.name = group; r.value = k[0]; r.checked = k[0] === kind;
+            r.addEventListener('change', function() { if (r.checked) setKind(k[0]); });
+            kindRadios[k[0]] = r;
+            w.appendChild(r); w.appendChild(document.createTextNode(k[1]));
+            kindWrap.appendChild(w);
+          });
+          m.body.appendChild(schedLabeled('What should it do?', kindWrap));
         }
+
+        var nameIn = schedTxt('', "e.g. build-watch (for the agent, defaults to the directive's first line)");
+        m.body.appendChild(schedLabeled('Name', nameIn));
+
+        // This agent works on something: who does it, and the directive.
+        var agentPane = document.createElement('div');
+        var addFor = schedForField(agentPane, {for_options: forOptions, 'for': ''});
+        var promptIn = schedArea('', 6, 'What the agent should do each time it fires (no timing here). e.g. "check the build, post if it is red"');
+        agentPane.appendChild(schedLabeled('Directive (run each fire)', promptIn));
+        m.body.appendChild(agentPane);
+
+        // A machine runs: which, and what each run is about.
+        var machinePane = document.createElement('div');
+        var machineSel = schedSelect(machines.map(function(o) { return [o.value, o.label]; }), machines.length ? machines[0].value : '');
+        machinePane.appendChild(schedLabeled('Which machine', machineSel));
+        var subjectIn = schedTxt('', 'what each run is about');
+        machinePane.appendChild(schedLabeled('What the run is about', subjectIn));
+        m.body.appendChild(machinePane);
+
+        function setKind(k) {
+          kind = k === 'machine' && machines.length ? 'machine' : 'agent';
+          agentPane.style.display = kind === 'agent' ? '' : 'none';
+          machinePane.style.display = kind === 'machine' ? '' : 'none';
+          if (kindRadios[kind]) kindRadios[kind].checked = true;
+        }
+        setKind('agent');
+
+        // When it runs, and when it stops: the shared sections, the same for
+        // both kinds and for every other kind on the Scheduler.
+        var whenHost = schedHalf(m, 'When it runs');
+        var collectTiming, collectUntil;
+        function drawWhen(timing, until) {
+          whenHost.textContent = '';
+          collectTiming = schedTimingFields(whenHost, timing);
+          collectUntil = schedUntilFields(whenHost, until, {unit: 'runs'});
+        }
+        drawWhen({how: 'every', every_seconds: 1800}, null);
+        schedAttachHalf(m, whenHost);
+
         schedAssist(m, {
-          url: 'api/console/recurring/assist?agent_id=' + encodeURIComponent(agentId),
-          intro: 'Say what you want this agent to do on its own, and how often. It drafts the directive, the timing and when it stops, and puts them in the form for you to check; nothing is created until you click Create.',
+          url: 'api/console/schedule/assist?agent_id=' + encodeURIComponent(agentId),
+          intro: 'Say what you want done on its own, and how often. It chooses whether this agent does it or one of your machines runs it, drafts the directive or the subject, and fills in when it runs and when it stops, for you to check; nothing is created until you click Create.',
           placeholder: 'e.g. every weekday morning, check the build and tell me only if it failed',
-          page: 'New recurring task: a directive this agent runs on a schedule, unattended.',
+          page: 'New task: work that runs on a schedule, unattended: this agent working on something, or one of the owner’s machines running.',
           fields: [
+            {field: 'kind', label: 'What should it do', options: machines.length ? ['agent', 'machine'] : ['agent']},
             {field: 'name', label: 'Name'},
-            {field: 'prompt', label: 'Directive (run each fire)', required: true}
+            {field: 'prompt', label: 'Directive (agent)'},
+            {field: 'machine_id', label: 'Which machine (its id)'},
+            {field: 'subject', label: 'What the run is about (machine)'}
           ],
           now: function() {
             return schedQuietly(function() {
-              var what = collectWhat() || {}, when = collectWhen() || {};
-              return {name: what.name || '', prompt: what.prompt || '', 'for': what['for'],
-                timing: when.timing || null, until: when.until || null};
+              var t = collectTiming() || {}, u = collectUntil() || {};
+              return {kind: kind, name: nameIn.value || '', prompt: promptIn.value || '',
+                machine_id: kind === 'machine' ? (machineSel.value || '') : '', subject: subjectIn.value || '',
+                timing: t.timing || null, until: u.until || null};
             });
           },
-          values: function(now) { return {name: now.name, prompt: now.prompt}; },
-          // Each half is drawn again from what it proposed and what the form
-          // held, as the editor draws a stored task, so what it fills is what
-          // Create sends.
+          values: function(now) { return {kind: now.kind, name: now.name, prompt: now.prompt, machine_id: now.machine_id, subject: now.subject}; },
+          // The kind first, then the words into their boxes; the timing and
+          // Until are drawn again from the proposal, as the editor draws a
+          // stored one.
           fill: function(fields, now) {
-            var next = {name: fields.name != null ? fields.name : now.name,
-              prompt: fields.prompt != null ? fields.prompt : now.prompt,
-              timing: fields.timing || now.timing || task.timing,
-              until: fields.until || now.until || null,
-              for_options: forOptions, 'for': ''};
             var changed = [];
-            if (fields.name != null || fields.prompt != null) {
-              whatHost.textContent = '';
-              collectWhat = recurringWhatFields(whatHost, next);
-              // Who does it stays as picked: drawn from '' so Create still
-              // sends a pick that differs from the agent itself.
-              var sel = whatHost.querySelector('select');
-              if (sel && now['for']) sel.value = now['for'];
-              changed.push(whatHost);
+            if (fields.kind && fields.kind !== kind) {
+              setKind(fields.kind);
+              if (kind === fields.kind) changed.push(fields.kind === 'machine' ? machinePane : agentPane);
+            }
+            function put(el, v) { if (v != null && el.value !== v) { el.value = v; changed.push(el); } }
+            put(nameIn, fields.name);
+            put(promptIn, fields.prompt);
+            put(subjectIn, fields.subject);
+            if (fields.machine_id != null && machines.some(function(o) { return o.value === fields.machine_id; })) {
+              put(machineSel, fields.machine_id);
             }
             if (fields.timing || fields.until) {
-              whenHost.textContent = '';
-              collectWhen = recurringWhenFields(whenHost, next);
+              drawWhen(fields.timing || now.timing || {how: 'every', every_seconds: 1800}, fields.until || now.until || null);
               changed.push(whenHost);
             }
-            [whatHost, whenHost].forEach(function(h) { h.classList.toggle('orch-assist-filled', changed.indexOf(h) >= 0); });
+            [nameIn, promptIn, subjectIn, machineSel, agentPane, machinePane, whenHost].forEach(function(el) {
+              el.classList.toggle('orch-assist-filled', changed.indexOf(el) >= 0);
+            });
             return changed.length > 0;
           }
         });
@@ -7619,13 +7671,27 @@
         createBtn.className = 'ui-orch-modal-btn primary';
         createBtn.textContent = 'Create';
         createBtn.onclick = function() {
-          var body = collect();
-          if (!body) return;
-          if (!body.prompt.trim()) { window.uiAlert('Enter a directive for the task.'); return; }
-          body.agent_id = agentId;
-          body.session_id = (ctx && ctx.sessionId) || '';
+          var name = (nameIn.value || '').trim();
+          var url, body;
+          if (kind === 'machine') {
+            if (!name) { window.uiAlert('Name the schedule.'); return; }
+            if (!machineSel.value) { window.uiAlert('Pick a machine.'); return; }
+            url = 'api/console/machine-schedule/create';
+            body = {name: name, machine_id: machineSel.value, mission: (subjectIn.value || '').trim(), agent_id: agentId};
+          } else {
+            if (!(promptIn.value || '').trim()) { window.uiAlert('Enter a directive for the task.'); return; }
+            url = 'api/console/recurring/create';
+            body = {name: name, prompt: promptIn.value, agent_id: agentId, session_id: (ctx && ctx.sessionId) || ''};
+            addFor(body);
+          }
+          var t = collectTiming();
+          if (!t) return;
+          var u = collectUntil();
+          if (!u) return;
+          body.timing = t.timing;
+          body.until = u.until;
           createBtn.disabled = true;
-          fetch('api/console/recurring/create', {
+          fetch(url, {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
           }).then(function(r) {
             if (!r.ok) return r.text().then(function(t) { throw new Error(t); });
@@ -7727,147 +7793,6 @@
         window.uiAlert = function() {};
         try { return fn(); } finally { window.uiAlert = keep; }
       }
-
-      // Point a schedule at a MACHINE, from the rail. The sibling of the
-      // recurring-task creator above, and deliberately a different form: a
-      // recurring task wants a directive for an agent, this wants a machine,
-      // a subject, and a cadence.
-      window.uiRegisterClientAction('orchestrate_new_machine_run', function(ctx) {
-        var m = openOrchModal('New machine run');
-        var help = document.createElement('div');
-        help.className = 'ui-orch-modal-help';
-        help.textContent = 'Runs a machine on a timetable, with nobody watching. Only machines marked "this RUNS instead of converses" can be scheduled.';
-        m.body.appendChild(help);
-
-        var nameIn = schedTxt('', 'e.g. nightly digest');
-        m.body.appendChild(schedLabeled('Name this schedule', nameIn));
-
-        var machineSel = document.createElement('select');
-        machineSel.className = 'ui-orch-sec-filter';
-        var loading = document.createElement('option');
-        loading.textContent = 'Loading...';
-        machineSel.appendChild(loading);
-        m.body.appendChild(schedLabeled('Which machine', machineSel));
-
-        var subjectIn = schedTxt('', 'what each run is about');
-        m.body.appendChild(schedLabeled('What the run is about', subjectIn));
-
-        // When it runs: the shared timing section, the same as every other
-        // kind on the Scheduler.
-        var whenHost = document.createElement('div');
-        m.body.appendChild(whenHost);
-        var collectTiming = schedTimingFields(whenHost, {how: 'daily', times: [480]});
-        // And when it stops, the same Until every other kind has.
-        var collectUntil = schedUntilFields(whenHost, {has_goal: true}, {unit: 'runs'});
-
-        var createBtn = document.createElement('button');
-        createBtn.className = 'ui-orch-modal-btn primary';
-        createBtn.textContent = 'Create';
-        createBtn.disabled = true;
-
-        fetch('api/console/machine-options').then(function(r) {
-          return r.ok ? r.json() : [];
-        }).then(function(opts) {
-          machineSel.textContent = '';
-          if (!opts.length) {
-            var none = document.createElement('option');
-            none.value = '';
-            none.textContent = 'No machines are marked to run';
-            machineSel.appendChild(none);
-            help.textContent = 'No machine here is marked "this RUNS instead of converses" yet. Turn that on in a machine\u2019s own page and it becomes schedulable.';
-            return;
-          }
-          opts.forEach(function(o) {
-            var opt = document.createElement('option');
-            opt.value = o.value;
-            opt.textContent = o.label;
-            machineSel.appendChild(opt);
-          });
-          createBtn.disabled = false;
-        }).catch(function() {
-          machineSel.textContent = '';
-          var err = document.createElement('option');
-          err.textContent = 'Could not load machines';
-          machineSel.appendChild(err);
-        });
-
-        schedAssist(m, {
-          url: 'api/console/machine-schedule/assist',
-          intro: 'Say what you want run, on what, and how often. It suggests the machine, writes the subject each run works on, and fills in the timing and when it stops for you to check; nothing is created until you click Create.',
-          placeholder: 'e.g. run the digest on the support inbox every weekday at 7am',
-          page: 'New machine run: one of the owner’s machines, started on a timetable with nobody watching.',
-          fields: [
-            {field: 'name', label: 'Name this schedule', required: true},
-            {field: 'machine_id', label: 'Which machine (its id)', required: true},
-            {field: 'subject', label: 'What the run is about'}
-          ],
-          now: function() {
-            return schedQuietly(function() {
-              var t = collectTiming() || {}, u = collectUntil() || {};
-              return {name: nameIn.value || '', machine_id: machineSel.value || '', subject: subjectIn.value || '',
-                timing: t.timing || null, until: u.until || null};
-            });
-          },
-          values: function(now) { return {name: now.name, machine_id: now.machine_id, subject: now.subject}; },
-          // The words go into their boxes; the timing and Until are drawn
-          // again from the proposal, as the editor draws a stored one.
-          fill: function(fields, now) {
-            var changed = [];
-            function put(el, v) { if (v != null && el.value !== v) { el.value = v; changed.push(el); } }
-            put(nameIn, fields.name);
-            put(subjectIn, fields.subject);
-            if (fields.machine_id != null && machineSel.querySelector('option[value="' + String(fields.machine_id).replace(/"/g, '') + '"]')) {
-              put(machineSel, fields.machine_id);
-            }
-            if (fields.timing || fields.until) {
-              whenHost.textContent = '';
-              collectTiming = schedTimingFields(whenHost, fields.timing || now.timing || {how: 'daily', times: [480]});
-              var until = fields.until || now.until || {};
-              until.has_goal = true;
-              collectUntil = schedUntilFields(whenHost, until, {unit: 'runs'});
-              changed.push(whenHost);
-            }
-            [nameIn, subjectIn, machineSel, whenHost].forEach(function(el) { el.classList.toggle('orch-assist-filled', changed.indexOf(el) >= 0); });
-            return changed.length > 0;
-          }
-        });
-
-        var cancelBtn = document.createElement('button');
-        cancelBtn.className = 'ui-orch-modal-btn';
-        cancelBtn.textContent = 'Cancel';
-        cancelBtn.onclick = m.close;
-        m.footer.appendChild(cancelBtn);
-
-        createBtn.onclick = function() {
-          var name = (nameIn.value || '').trim();
-          if (!name) { window.uiAlert('Name the schedule.'); return; }
-          if (!machineSel.value) { window.uiAlert('Pick a machine.'); return; }
-          var body = {
-            name: name,
-            machine_id: machineSel.value,
-            mission: (subjectIn.value || '').trim(),
-            agent_id: window.GOHORT_AGENT_ID || '',
-          };
-          var t = collectTiming();
-          if (!t) return;
-          var u = collectUntil();
-          if (!u) return;
-          body.timing = t.timing;
-          body.until = u.until;
-          createBtn.disabled = true;
-          fetch('api/console/machine-schedule/create', {
-            method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
-          }).then(function(r) {
-            if (!r.ok) return r.text().then(function(t) { throw new Error(t); });
-            m.close();
-            if (ctx && ctx.reload) ctx.reload();
-          }).catch(function(err) {
-            createBtn.disabled = false;
-            window.uiAlert('Create failed: ' + (err && err.message || err));
-          });
-        };
-        m.footer.appendChild(createBtn);
-      });
 
       // Small shared field helpers for the schedule edit modals below.
       function schedLabeled(labelText, inputEl) {

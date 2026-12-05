@@ -531,8 +531,9 @@ func chatAgentNav() []ui.OrchestratorNavItem {
 			SearchPlaceholder: schedulerSearchHint,
 			Filters:           schedulerFilters(),
 			ViewActions: []ui.OrchestratorRowAction{
-				{Label: "New recurring task", Method: "client", URL: "orchestrate_new_recurring"},
-				{Label: "New machine run", Method: "client", URL: machineRunCreatorAction},
+				// One button for both kinds: the dialog asks what it should
+				// do (this agent works on something, or a machine runs).
+				{Label: "+ New task", Method: "client", URL: newTaskAction},
 			},
 			RowActions: []ui.OrchestratorRowAction{
 				// View: this item's overview, read only: how it has been going

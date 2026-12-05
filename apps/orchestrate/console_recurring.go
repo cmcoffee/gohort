@@ -549,7 +549,7 @@ func (T *OrchestrateApp) handleConsoleRecurringForOptions(c *jsonapi.Call) (any,
 }
 
 // handleConsoleRecurringCreate creates a NEW recurring task from the Scheduler
-// modal's "New recurring task" button. Unlike update (which edits an existing
+// "+ New task" dialog, its agent kind. Unlike update (which edits an existing
 // task by id), this needs a target: agent_id (the rail's current agent) and
 // session_id (the open thread), defaulting to the agent's home thread when none
 // is open so an agent-level task always lands somewhere sensible. The per-session

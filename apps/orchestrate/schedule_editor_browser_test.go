@@ -476,9 +476,11 @@ setTimeout(function() {
 	}
 }
 
-// The machine-run creator sends the shared timing and Until like every other
-// dialog. Driven: the machine list loads, the form is filled in, Create sends.
-func TestTheMachineRunCreatorSendsTimingAndUntil(t *testing.T) {
+// The New task dialog, its machine kind chosen, sends the shared timing and
+// Until like every other dialog, to the machine-run route; its agent kind
+// sends the directive to the recurring route. Driven: the lists load, the
+// kind is picked, the form is filled in, Create sends.
+func TestTheNewTaskDialogSendsEachKind(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not installed")
 	}
@@ -489,9 +491,12 @@ func TestTheMachineRunCreatorSendsTimingAndUntil(t *testing.T) {
 		"function schedSelect(options, selected) {", "function schedTime(val) {", "function schedHHMM(m) {",
 		"function schedMinutes(v) {", "function schedDaysRow(mask) {", "function schedWindowRow(spec, label) {",
 		"function schedTimingFields(host, spec) {", "function schedUntilFields(host, until, opts) {",
+		"function schedArea(val, rows, placeholder) {", "function schedForField(host, rec) {",
+		"function schedHalf(m, title, note) {", "function schedAttachHalf(m, host) {",
 		// The dialog's ✨ Get assistance, which steps aside where there is
 		// no assist to offer, as here: Create works the same without it.
 		"function schedAssist(m, o) {", "function schedQuietly(fn) {",
+		"function newTaskModal(ctx, agentId, forOptions, machines) {",
 	} {
 		parts = append(parts, jsSpan(t, src, "      "+fn))
 	}
@@ -499,10 +504,10 @@ func TestTheMachineRunCreatorSendsTimingAndUntil(t *testing.T) {
 		i := strings.Index(src, "      "+v)
 		parts = append(parts, src[i:i+strings.Index(src[i:], "\n")])
 	}
-	open := "      window.uiRegisterClientAction('orchestrate_new_machine_run', function(ctx) {"
+	open := "      window.uiRegisterClientAction('orchestrate_new_task', function(ctx) {"
 	i := strings.Index(src, open)
 	if i < 0 {
-		t.Fatal("the machine-run creator is gone")
+		t.Fatal("the New task dialog is gone")
 	}
 	parts = append(parts, src[i:i+strings.Index(src[i:], "\n      });")+len("\n      });")])
 
@@ -510,15 +515,15 @@ func TestTheMachineRunCreatorSendsTimingAndUntil(t *testing.T) {
 function fail(m) { console.log('FAIL ' + m); process.exit(1); }
 function node(tag) {
   var n = {tagName: tag, value: '', textContent: '', className: '', disabled: false, type: '', checked: false,
-    style: {cssText: ''}, children: [], options: [],
+    style: {cssText: ''}, children: [], options: [], on: {},
     appendChild: function(c) { this.children.push(c); if (c && c.selected && this.value === '') this.value = c.value; return c; },
-    setAttribute: function() {}, addEventListener: function() {}};
+    setAttribute: function() {}, addEventListener: function(ev, fn) { this.on[ev] = fn; }};
   (global.made = global.made || {});
   (global.made[tag] = global.made[tag] || []).push(n);
   return n;
 }
 global.document = {createElement: node, createTextNode: function(t) { return {text: t}; }};
-var alerted = null, posted = null, modal = null;
+var alerted = null, posted = null, postedTo = null, modal = null;
 global.window = {
   uiAlert: function(m) { alerted = String(m); },
   uiRegisterClientAction: function(name, fn) { (global.actions = global.actions || {})[name] = fn; },
@@ -526,29 +531,47 @@ global.window = {
 };
 function openOrchModal(title) { modal = {body: node('div'), footer: node('div'), close: function() {}}; return modal; }
 global.fetch = function(url, opts) {
-  if (!opts || !opts.method) return Promise.resolve({ok: true, json: function() { return Promise.resolve([{value: 'm1', label: 'Digest'}]); }});
-  posted = JSON.parse(opts.body);
+  if (!opts || !opts.method) {
+    var list = url.indexOf('machine-options') >= 0 ? [{value: 'm1', label: 'Digest'}] : [];
+    return Promise.resolve({ok: true, json: function() { return Promise.resolve(list); }});
+  }
+  postedTo = url; posted = JSON.parse(opts.body);
   return Promise.resolve({ok: true, text: function() { return Promise.resolve(''); }});
 };
 ` + strings.Join(parts, "\n\n") + `
-global.actions['orchestrate_new_machine_run']({reload: function() {}});
+function create() { return modal.footer.children[modal.footer.children.length - 1]; }
+global.actions['orchestrate_new_task']({reload: function() {}});
 setTimeout(function() {
-  var create = modal.footer.children[modal.footer.children.length - 1];
-  global.made.input[0].value = 'nightly digest';
-  global.made.select.filter(function(x) { return x.children.some(function(o) { return o.value === 'm1'; }); })[0].value = 'm1';
-  var cbs = global.made.input.filter(function(x) { return x.type === 'checkbox'; });
+  // The machine kind: the radio, then the form.
+  var kindRadio = global.made.input.filter(function(x) { return x.type === 'radio' && x.value === 'machine'; })[0];
+  if (!kindRadio) fail('no machine choice with a machine to run');
+  kindRadio.checked = true; kindRadio.on.change();
+  global.made.input[2].value = 'nightly digest'; // the name, after the two kind radios
   global.made.input.filter(function(x) { return x.type === 'radio' && x.value === 'until'; })[0].checked = true;
-  cbs[8].checked = true; // It has run a number of times
+  var cbs = global.made.input.filter(function(x) { return x.type === 'checkbox'; });
+  cbs[cbs.length - 2].checked = true; // It has run a number of times
   var nums = global.made.input.filter(function(x) { return x.type === 'number'; });
   nums[nums.length - 2].value = '5'; // the runs field, before the goal's tries
-  create.onclick();
+  create().onclick();
   setTimeout(function() {
     if (!posted) fail('nothing was sent: ' + alerted);
-    if (posted.machine_id !== 'm1' || !posted.timing || posted.timing.how !== 'daily') fail('timing: ' + JSON.stringify(posted));
+    if (postedTo !== 'api/console/machine-schedule/create') fail('machine sent to ' + postedTo);
+    if (posted.machine_id !== 'm1' || posted.name !== 'nightly digest' || !posted.timing || posted.timing.how !== 'every') fail('machine: ' + JSON.stringify(posted));
     if (!posted.until || posted.until.max_runs !== 5) fail('until: ' + JSON.stringify(posted.until));
-    console.log('OK');
+    // Back to the agent kind: the directive goes to the recurring route.
+    var agentRadio = global.made.input.filter(function(x) { return x.type === 'radio' && x.value === 'agent'; })[0];
+    agentRadio.checked = true; agentRadio.on.change();
+    posted = null;
+    global.made.textarea[0].value = 'check the build, post if it is red';
+    create().disabled = false;
+    create().onclick();
+    setTimeout(function() {
+      if (!posted || postedTo !== 'api/console/recurring/create') fail('agent sent to ' + postedTo + ': ' + alerted);
+      if (posted.prompt !== 'check the build, post if it is red' || posted.agent_id !== 'agent-1' || !posted.timing) fail('agent: ' + JSON.stringify(posted));
+      console.log('OK');
+    }, 5);
   }, 5);
-}, 5);
+}, 20);
 `
 	tmp := filepath.Join(t.TempDir(), "machine.js")
 	if err := os.WriteFile(tmp, []byte(harness), 0644); err != nil {

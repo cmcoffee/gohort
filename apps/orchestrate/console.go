@@ -305,8 +305,7 @@ func (T *OrchestrateApp) registerConsoleRoutes() {
 	// own update.
 	T.HandleFunc("/api/console/scheduler/fix-panel", jsonapi.Get(T.DB, T.handleSchedFixPanel))
 	T.registerSchedFixAssist()
-	// ✨ Get assistance in the New recurring task and New machine run
-	// dialogs (scheduler_fix.go).
+	// ✨ Get assistance in the New task dialog (scheduler_fix.go).
 	T.registerScheduleAssists()
 	T.HandleFunc("/api/console/scheduler/fix-form", jsonapi.Methods{
 		"GET":  jsonapi.Get(T.DB, T.handleSchedFixFormGet),
@@ -334,7 +333,7 @@ func (T *OrchestrateApp) registerConsoleRoutes() {
 	// update its schedule in place (re-validate + reschedule, prompt preserved).
 	T.HandleFunc("/api/console/recurring/get", jsonapi.Get(T.DB, T.handleConsoleRecurringGet))
 	T.HandleFunc("/api/console/recurring/update", jsonapi.Post(T.DB, T.handleConsoleRecurringUpdate))
-	// Create a NEW recurring task from the Scheduler modal's "New recurring task"
+	// Create a NEW recurring task from the Scheduler's "+ New task" dialog
 	// button (agent + session supplied in the body; timing same shape as update).
 	T.HandleFunc("/api/console/recurring/create", jsonapi.Post(T.DB, T.handleConsoleRecurringCreate))
 	// Who a new task can be for: the agent itself or one of its sub-agents.

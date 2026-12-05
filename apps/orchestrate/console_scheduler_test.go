@@ -169,19 +169,19 @@ func TestRetiringTheRailKeptWhatItCouldDo(t *testing.T) {
 	// nav naming an action and this app's JS registering it are each a button
 	// that does nothing on their own.
 	assets := readFile(t, "assets/web_assets.html")
-	for _, create := range []string{"orchestrate_new_recurring", machineRunCreatorAction} {
+	for _, create := range []string{newTaskAction} {
 		if !strings.Contains(assets, `uiRegisterClientAction('`+create+`'`) {
 			t.Errorf("%s is not registered, so the button opens nothing", create)
 		}
 	}
 	viewActions := page[strings.Index(page, "ViewActions: []ui.OrchestratorRowAction{"):]
 	viewActions = viewActions[:strings.Index(viewActions, "RowActions:")]
-	for _, named := range []string{`URL: "orchestrate_new_recurring"`, "URL: machineRunCreatorAction"} {
+	for _, named := range []string{"URL: newTaskAction"} {
 		if !strings.Contains(viewActions, named) {
 			t.Errorf("no way to create a schedule from the page that lists them: %s is not a view action", named)
 		}
 	}
-	if n := strings.Count(viewActions, `Method: "client"`); n < 2 {
+	if n := strings.Count(viewActions, `Method: "client"`); n < 1 {
 		t.Errorf("the create buttons must invoke their form rather than POST: found %d", n)
 	}
 	// And the page they sit on is reachable in one click, not through a menu —
