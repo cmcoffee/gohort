@@ -126,6 +126,9 @@ func composeRule(f ruleForm) (string, error) {
 // could have written: [sudo] program [subcommand] [flags]. ok false for any
 // other rule, which is then edited as text.
 func parseRuleForm(rule string) (ruleForm, bool) {
+	if isScriptRule(rule) {
+		return ruleForm{}, false // edited as text
+	}
 	ws, ok := splitAllowWords(strings.TrimSpace(rule))
 	if !ok || len(ws) == 0 {
 		return ruleForm{}, false
@@ -186,6 +189,9 @@ func parseRuleForm(rule string) (ruleForm, bool) {
 // investigator: the form's choices when it fits the form, the rule as written
 // otherwise.
 func describeRule(rule string) string {
+	if isScriptRule(rule) {
+		return describeScriptRule(rule)
+	}
 	f, ok := parseRuleForm(rule)
 	if !ok {
 		return "`" + rule + "`"

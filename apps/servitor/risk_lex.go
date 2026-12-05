@@ -42,7 +42,10 @@ type sh_command struct {
 	redirects []sh_redirect
 	piped_in  bool   // stdin is the previous command's output
 	stdin     string // heredoc / herestring body, when there is one
-	has_stdin bool   // a heredoc, herestring or "< file" feeds stdin
+	// stdin_expands: the shell rewrites part of stdin at run time (a $ in an
+	// unquoted heredoc, an expanded herestring), so its text is not what runs.
+	stdin_expands bool
+	has_stdin     bool // a heredoc, herestring or "< file" feeds stdin
 }
 
 // sh_parse is what the lexer made of one line.
@@ -248,6 +251,7 @@ func (l *sh_lexer) end_word() {
 	case "<<<":
 		l.cur.stdin += w.text + "\n"
 		l.cur.has_stdin = true
+		l.cur.stdin_expands = l.cur.stdin_expands || w.expanded
 	case "<":
 		l.cur.has_stdin = true
 	}
@@ -504,6 +508,9 @@ func (l *sh_lexer) read_heredocs() {
 		}
 		if h.owner < len(l.out.cmds) {
 			l.out.cmds[h.owner].stdin += text
+			if !h.quoted && strings.Contains(text, "$") {
+				l.out.cmds[h.owner].stdin_expands = true
+			}
 		}
 	}
 	l.heredocs = nil

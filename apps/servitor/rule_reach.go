@@ -74,6 +74,9 @@ var (
 // each, in watchedReach's order. A rule that cannot be read reaches nothing:
 // it matches nothing but itself, and that one command was asked about.
 func reachOfRule(rule string) []ruleReach {
+	if isScriptRule(rule) {
+		return reachOfScriptRule(rule)
+	}
 	rw, ok := splitAllowWords(rule)
 	if !ok || len(rw) == 0 {
 		return nil
@@ -283,6 +286,12 @@ type alwaysOption struct {
 // is chosen; when every one does, none is.
 func alwaysOptions(cmd string, asked []string, proposed []proposedRule) []alwaysOption {
 	cands := []proposedRule{{Rule: suggestAllowRule(cmd)}}
+	if r := suggestScriptRule(cmd); r != "" {
+		// A script: the rule by what it does, and the script exactly as it
+		// is. Command rules over earlier asks are not about scripts.
+		cands = append(cands, proposedRule{Rule: r})
+		asked, proposed = nil, nil
+	}
 	if r := ruleOverAsked(cmd, asked); r != "" {
 		cands = append(cands, proposedRule{Rule: r})
 	}
@@ -494,6 +503,10 @@ func (T *Servitor) handleAlwaysOptions(c *jsonapi.Call) (any, error) {
 	if appliance != "" {
 		rules = rulesFor(c.UDB, appliance)
 	}
-	options := alwaysOptions(cmd, asked, T.proposeAllowRules(c.R.Context(), cmd, asked, rules))
+	var proposed []proposedRule
+	if _, script := lineScript(cmd); !script {
+		proposed = T.proposeAllowRules(c.R.Context(), cmd, asked, rules)
+	}
+	options := alwaysOptions(cmd, asked, proposed)
 	return map[string]any{"options": options}, nil
 }

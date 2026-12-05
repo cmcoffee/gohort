@@ -492,6 +492,10 @@ func matchAllowRule(rule, cmd string) bool {
 	if strings.TrimSpace(rule) == strings.TrimSpace(cmd) {
 		return true
 	}
+	// A script rule allows a Python script by what it does (script_gate.go).
+	if isScriptRule(rule) {
+		return matchScriptRule(rule, cmd)
+	}
 	rw, ok := splitAllowWords(rule)
 	if !ok {
 		return false
@@ -632,6 +636,15 @@ func validAllowRule(rule, cmd string) error {
 	rule = strings.TrimSpace(rule)
 	if rule == "" {
 		return errors.New("the rule is empty")
+	}
+	if isScriptRule(rule) {
+		if _, err := parseScriptRule(rule); err != nil {
+			return err
+		}
+		if !matchScriptRule(rule, cmd) {
+			return errors.New("that rule does not cover what this script does: name each write, delete, host, command, data change or process stop it makes")
+		}
+		return nil
 	}
 	if !matchAllowRule(rule, cmd) {
 		return errors.New("that rule does not cover the command it was made from: keep its program and its words, and use <number>, <text> or * only where the command varies")
@@ -813,6 +826,10 @@ func flagsLastOnly(ws []allowWord) error {
 // a placeholder or a pattern; it has no $ or backtick; and <flags> comes only
 // last.
 func validNewRule(rule string) error {
+	if isScriptRule(rule) {
+		_, err := parseScriptRule(rule)
+		return err
+	}
 	ws, ok := splitAllowWords(strings.TrimSpace(rule))
 	if !ok || len(ws) == 0 {
 		return errors.New("the rule could not be read: check its quotes")
@@ -893,6 +910,13 @@ func flagsNameTheProgram(ws []allowWord) error {
 // words, the same operators, and the same program and redirect targets, with
 // only the other words free to narrow or widen.
 func validEditedRule(old, rule string) error {
+	if isScriptRule(old) || isScriptRule(rule) {
+		if !isScriptRule(old) || !isScriptRule(rule) {
+			return errors.New("a script rule stays a script rule, and a command rule a command rule")
+		}
+		_, err := parseScriptRule(rule)
+		return err
+	}
 	ow, ok := splitAllowWords(old)
 	if !ok {
 		return errors.New("the saved rule could not be read")

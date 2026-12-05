@@ -2820,6 +2820,11 @@ func interpreter_rule(rc *risk_ctx, inv *invocation) {
 			return
 		}
 	}
+	// A Python script on the line itself is read and judged by what it does
+	// (script_gate.go); a script file, or one the shell rewrites, asks.
+	if inv.name == "python" && rc.classifyPythonScript(inv) {
+		return
+	}
 	rc.unverified(inv.name + " runs code the gate cannot read")
 }
 

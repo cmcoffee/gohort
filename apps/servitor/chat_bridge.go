@@ -114,7 +114,7 @@ func translateProbeEvent(ev probeEvent) map[string]any {
 			"kind":   "confirm",
 			"id":     "c-" + card,
 			"prompt": "Command needs approval",
-			"detail": ev.Text + "\n\nReason: " + ev.Reason,
+			"detail": scriptLine(ev.Text) + ev.Text + "\n\nReason: " + ev.Reason,
 			"actions": []map[string]any{
 				{"label": "Allow", "value": "allow", "variant": "primary"},
 				// Always saves a rule, not the exact command: one naming a
@@ -124,7 +124,7 @@ func translateProbeEvent(ev probeEvent) map[string]any {
 				// card's id names its session (chatEventFor).
 				{"label": "Always", "value": "always", "input": map[string]string{
 					"label": "Always allow commands like",
-					"value": suggestAllowRule(ev.Text),
+					"value": chFirstWord(suggestScriptRule(ev.Text), suggestAllowRule(ev.Text)),
 					"help":  "<number> is any number, <text> any word that is not a path or a flag, and * any part of a name inside its folder. The rule has to cover this command.",
 				}},
 				{"label": "Deny", "value": "deny", "variant": "danger"},
