@@ -1072,9 +1072,14 @@ func (c *openAIClient) ollamaNumCtx() int {
 	return ollamaDefaultCtx
 }
 
-// ContextSize implements the ContextSizer interface.
+// ContextSize implements the ContextSizer interface: the configured size; on a
+// local server (Ollama, llama.cpp, vLLM, MLX) the num_ctx default when none is
+// set; on a cloud API, which does not say its windows, the cloud default.
 func (c *openAIClient) ContextSize() int {
-	return c.ollamaNumCtx()
+	if c.contextSize > 0 || c.ollama || c.llamacpp || c.mlx {
+		return c.ollamaNumCtx()
+	}
+	return cloudUnknownContextSize
 }
 
 // warmupContext sends a minimal request to Ollama's native /api/chat endpoint

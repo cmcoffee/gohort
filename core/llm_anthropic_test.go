@@ -979,3 +979,11 @@ func TestAModelThatThinksUnaskedIsOnTheAdaptiveShape(t *testing.T) {
 		t.Error("unaskedThinking: want the model only when thinking was left unasked")
 	}
 }
+
+// orchestrate's thread warmth (conversationCacheLifetime) reads this setting
+// by its key and its Always value, so neither can move without it.
+func TestThePromptCacheSettingKeepsItsKeyAndAlwaysValue(t *testing.T) {
+	if tunePromptCache != "tune_prompt_cache" || promptCacheAlways != 2 {
+		t.Error("the prompt cache setting's key or its Always value changed: update apps/orchestrate conversationCacheLifetime")
+	}
+}

@@ -27,6 +27,28 @@ type geminiClient struct {
 	disableThinking bool
 	thinkingBudget  int        // 0 = default (16384); positive = cap at that many tokens
 	effort          effortTier // the tier's default and maximum effort; see resolveEffort.
+	contextSize     int        // the configured working window; 0 reads the model's own (ContextSize)
+}
+
+// ContextSize implements ContextSizer: the configured size, else the model's
+// inputTokenLimit from the Gemini API held to the working cap (cloudWindow).
+// Without it a Gemini worker had no window and its loops no compaction.
+func (c *geminiClient) ContextSize() int {
+	if c.contextSize > 0 {
+		return c.contextSize
+	}
+	if c.apiKey == "" || c.model == "" {
+		return cloudUnknownContextSize
+	}
+	key := "gemini\x00" + c.api.Server + "\x00" + c.model
+	return cloudWindow(lookupWindow(key, func(ctx context.Context) (int, error) {
+		var m struct {
+			InputTokenLimit int `json:"inputTokenLimit"`
+		}
+		auth := func(req *http.Request) { req.Header.Set("x-goog-api-key", c.apiKey) }
+		err := getModelList(ctx, "gemini", "https://"+c.api.Server+"/v1beta/models/"+url.PathEscape(strings.TrimPrefix(c.model, "models/")), auth, &m)
+		return m.InputTokenLimit, err
+	}), cloudUnknownContextSize)
 }
 
 // geminiEffortBudgets is what an effort level buys as a thinkingBudget. Low

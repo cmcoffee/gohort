@@ -874,3 +874,124 @@ func TestATailTrimmedByAPasteIsFoldedAtOnce(t *testing.T) {
 		t.Errorf("folded through %d (want 16, the paste left out): %q", st.SummarizedThrough, st.Summary)
 	}
 }
+
+// windowedFake is the scripted model with a context window.
+type windowedFake struct {
+	*FakeLLM
+	window int
+}
+
+func (w windowedFake) ContextSize() int { return w.window }
+
+// The tail a thread carries depends on whether it is warm: a turn right after
+// the last keeps up to the window's share verbatim, because resending it is
+// cheap and it is still being worked on; a cold one is held to the cold
+// budget. A small window holds both to its share.
+func TestAWarmThreadKeepsMoreOfItsTail(t *testing.T) {
+	if b, why := tailBudget(400_000, true); b != 140_000 || why != "warm share" {
+		t.Errorf("warm on a 400k window: %d (%s)", b, why)
+	}
+	if b, why := tailBudget(400_000, false); b != 24_000 || why != "cold budget" {
+		t.Errorf("cold on a 400k window: %d (%s)", b, why)
+	}
+	if b, _ := tailBudget(32_000, true); b != 11_200 {
+		t.Errorf("warm on a 32k window should stay within the share: %d", b)
+	}
+	if b, _ := tailBudget(0, true); b != 24_000 {
+		t.Errorf("no window known: the cold budget, got %d", b)
+	}
+	tail := msgsOf(30000, 30000, 30000, 30000)
+	if got := capTail(tail, 400_000, true, "ag", "s"); len(got) != 4 {
+		t.Errorf("warm kept %d of 4 messages that fit its share", len(got))
+	}
+	if got := capTail(tail, 400_000, false, "ag", "s"); len(got) != 1 {
+		t.Errorf("cold kept %d, want only the newest", len(got))
+	}
+}
+
+// Warm is the last reply inside the prompt cache's lifetime; no reply, or one
+// with no time, is cold.
+func TestAThreadIsWarmWhileItsCacheLasts(t *testing.T) {
+	now := time.Now()
+	msgs := func(ago time.Duration) []ChatMessage {
+		return []ChatMessage{{Role: "user", Content: "q"}, {Role: "assistant", Content: "a", Created: now.Add(-ago)}, {Role: "user", Content: "next", Created: now}}
+	}
+	if !threadWarm(msgs(time.Minute), now) {
+		t.Error("a reply a minute ago is warm")
+	}
+	if threadWarm(msgs(20*time.Minute), now) {
+		t.Error("a reply twenty minutes ago is cold")
+	}
+	if threadWarm([]ChatMessage{{Role: "assistant", Content: "a"}}, now) || threadWarm([]ChatMessage{{Role: "user", Content: "q"}}, now) {
+		t.Error("a reply with no time, or none at all, is cold")
+	}
+}
+
+// A thread's tail is sized to the tier its turns run on: the lead's window for
+// an agent the lead runs, the worker's for the rest.
+func TestAThreadIsSizedToItsTier(t *testing.T) {
+	T := &OrchestrateApp{AppCore: AppCore{LLM: windowedFake{&FakeLLM{}, 130_000}, LeadLLM: windowedFake{&FakeLLM{}, 400_000}}}
+	if w := T.threadWindow(AgentRecord{LeadModel: true}); w != 400_000 {
+		t.Errorf("an agent the lead runs: %d", w)
+	}
+	if w := T.threadWindow(AgentRecord{}); w != 130_000 {
+		t.Errorf("a worker agent: %d", w)
+	}
+}
+
+// A warm thread past its message-count trigger is not folded while its tail
+// fits: those turns are the ones in use. The same thread gone cold folds.
+func TestAWarmThreadIsNotFoldedByCount(t *testing.T) {
+	run := func(ago time.Duration) CompactState {
+		db := &DBase{Store: kvlite.MemStore()}
+		T := &OrchestrateApp{AppCore: AppCore{DB: db, LLM: windowedFake{&FakeLLM{Turns: []FakeTurn{{Content: "We chose the north bed.\nFACTS: none", Repeat: true}}}, 130_000}}}
+		agent := AgentRecord{ID: "agw", Owner: "u", ContextDepth: 6}
+		sess := ChatSession{ID: "s1", AgentID: "agw", Created: time.Now()}
+		for i := 0; i < 14; i++ {
+			m := ChatMessage{Role: "user", Content: fmt.Sprintf("message %d about the north bed", i)}
+			if i%2 == 1 {
+				m = ChatMessage{Role: "assistant", Content: fmt.Sprintf("reply %d", i), Created: time.Now().Add(-ago)}
+			}
+			sess.Messages = append(sess.Messages, m)
+		}
+		if _, err := saveChatSession(db, sess); err != nil {
+			t.Fatal(err)
+		}
+		T.compactOperatorHistory(db, "u", agent, "s1", sess.Messages)
+		deadline := time.Now().Add(3 * time.Second)
+		for operatorFoldBusy("agw", "s1") && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		time.Sleep(100 * time.Millisecond)
+		for operatorFoldBusy("agw", "s1") && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+		return loadCompactState(db, "agw", "s1")
+	}
+	if st := run(time.Minute); st.SummarizedThrough != 0 {
+		t.Errorf("a warm thread was folded by count, through %d", st.SummarizedThrough)
+	}
+	if st := run(30 * time.Minute); st.SummarizedThrough == 0 {
+		t.Error("a cold thread past its trigger was not folded")
+	}
+}
+
+// An ordinary chat picked up after its cache has gone, with more history than
+// the cold budget, gets the folded view for the turn; a warm one, or one
+// small enough, goes whole.
+func TestAColdChatPastItsBudgetIsFolded(t *testing.T) {
+	now := time.Now()
+	big := msgsOf(60000, 60000)
+	big = append(big, ChatMessage{Role: "assistant", Content: "a reply", Created: now.Add(-time.Hour)}, ChatMessage{Role: "user", Content: "back again"})
+	if !coldPastItsBudget(big, 200_000, now) {
+		t.Error("a cold chat past its budget should be folded for the turn")
+	}
+	big[len(big)-2].Created = now.Add(-time.Minute)
+	if coldPastItsBudget(big, 200_000, now) {
+		t.Error("a warm chat goes whole")
+	}
+	small := []ChatMessage{{Role: "user", Content: "q"}, {Role: "assistant", Content: "a", Created: now.Add(-time.Hour)}}
+	if coldPastItsBudget(small, 200_000, now) {
+		t.Error("a cold chat within its budget goes whole")
+	}
+}

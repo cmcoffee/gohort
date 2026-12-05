@@ -653,7 +653,8 @@ func (sr *sendRun) recordUserMessage() {
 	// downstream — the loop's own salvage can fold history, but a thread that
 	// arrives that large has already cost the turn. Small sessions still skip
 	// this entirely and stay verbatim, which is what the gate was protecting.
-	if strings.HasPrefix(sr.sess.ID, "channel:") || historyOutgrewItsSession(sr.sess.Messages, sr.T.LeadContextSize()) {
+	window := sr.T.threadWindow(sr.agent)
+	if strings.HasPrefix(sr.sess.ID, "channel:") || historyOutgrewItsSession(sr.sess.Messages, window) {
 		sr.planMsgs = sr.T.compactOperatorHistory(sr.udb, sr.user, sr.agent, sr.sess.ID, sr.sess.Messages)
 		// Bound STORAGE too (not just the run-view): drop leading messages already
 		// folded into the summary AND archived to the recall index, keeping the
@@ -661,6 +662,14 @@ func (sr *sendRun) recordUserMessage() {
 		// load of this long-lived thread instead of growing it forever; older
 		// content stays recoverable via recall_history. Cursor stays consistent.
 		sr.sess.Messages = sr.T.trimStoredHistory(sr.udb, sr.agent, sr.sess.ID, sr.sess.Messages)
+	} else if coldPastItsBudget(sr.sess.Messages, window, time.Now()) {
+		// A conversation picked up after its prompt cache has gone would be
+		// paid for whole on the first round: this turn runs on the folded
+		// view (the cold budget's tail and a summary of the rest), as a
+		// persistent thread's would. Storage is left as it is: this is a
+		// conversation the person reads, and a warm turn after this one
+		// reads it all again.
+		sr.planMsgs = sr.T.compactOperatorHistory(sr.udb, sr.user, sr.agent, sr.sess.ID, sr.sess.Messages)
 	}
 	sr.planMsgs = withHostTurnContext(sr.planMsgs, agenthost.TurnContext(sr.r.Context()))
 }

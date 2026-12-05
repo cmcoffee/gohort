@@ -104,3 +104,44 @@ func TestTheLoopWindowIsShrunkByTheMeasuredCorrection(t *testing.T) {
 		t.Errorf("a 1.8x model: window %d, want %d", got, want)
 	}
 }
+
+// Each round is fitted to the window of the tier it is sent to: a lead round
+// gets the lead's room though a smaller worker sits beside it, a worker round
+// (and a round de-escalated to the worker) gets the worker's, and the switch
+// down reports that history has to be fitted again. A window a caller set
+// itself is left as it is.
+func TestEachRoundFitsTheWindowOfItsTier(t *testing.T) {
+	app := &AppCore{}
+	app.LLM = sizedLLM{130000}
+	app.LeadLLM = sizedLLM{400000}
+	if app.tierContextSize(true) != 400000 || app.tierContextSize(false) != 130000 {
+		t.Fatalf("tier windows: lead %d, worker %d", app.tierContextSize(true), app.tierContextSize(false))
+	}
+	lr := &loopRun{T: app, cfg: AgentLoopConfig{ContextSize: app.loopContextSize(), windowFollowsTier: true, TierOverride: LEAD}}
+	if lr.fitWindowToTier(lr.roundWantsLead()); lr.cfg.ContextSize != 400000 {
+		t.Errorf("a lead round planned against %d, want the lead's 400000", lr.cfg.ContextSize)
+	}
+	if shrank := lr.fitWindowToTier(false); !shrank || lr.cfg.ContextSize != 130000 {
+		t.Errorf("falling back to the worker: shrank=%v window=%d", shrank, lr.cfg.ContextSize)
+	}
+	lr.cfg.ContextSize = 400000
+	lr.deescalated = "budget"
+	if lr.fitWindowToTier(lr.roundWantsLead()); lr.cfg.ContextSize != 130000 {
+		t.Errorf("a de-escalated round planned against %d, want the worker's", lr.cfg.ContextSize)
+	}
+	// The route a caller sends in its options (orchestrate does) counts the
+	// same as one in the config.
+	viaOpts := &loopRun{T: app, cfg: AgentLoopConfig{ContextSize: 130000, windowFollowsTier: true, ChatOptions: []ChatOption{WithTierOverride(LEAD)}}}
+	if viaOpts.fitWindowToTier(viaOpts.roundWantsLead()); viaOpts.cfg.ContextSize != 400000 {
+		t.Errorf("a lead round named in the call options planned against %d", viaOpts.cfg.ContextSize)
+	}
+	own := &loopRun{T: app, cfg: AgentLoopConfig{ContextSize: 50000, TierOverride: LEAD}}
+	if own.fitWindowToTier(true); own.cfg.ContextSize != 50000 {
+		t.Errorf("a caller's own window was replaced: %d", own.cfg.ContextSize)
+	}
+	solo := &AppCore{}
+	solo.LLM = sizedLLM{65536}
+	if solo.tierContextSize(true) != 65536 {
+		t.Errorf("with no lead, the lead tier is the worker: %d", solo.tierContextSize(true))
+	}
+}

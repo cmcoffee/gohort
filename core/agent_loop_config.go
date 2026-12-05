@@ -516,6 +516,10 @@ type AgentLoopConfig struct {
 	// the turn is in place when the caller reads it.
 	FirstRoundGate func() FirstRoundVerdict
 	firstRound     *firstRoundGate // the running gate; set by RunAgentLoop
+	// windowFollowsTier: ContextSize was filled by RunAgentLoop, so each
+	// round fits the window of the tier it is sent to (roundWindow) rather
+	// than the smaller of the two for the whole turn.
+	windowFollowsTier bool
 
 	// InterimContentHidden tells the loop that assistant prose from NON-FINAL
 	// rounds is neither shown to anyone nor stored by this host — only the final

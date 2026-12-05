@@ -1552,3 +1552,39 @@ func TestALocalModelKeepsACheckOutputCap(t *testing.T) {
 		t.Errorf("an ordinary call to a local model was capped: %s", bodies[1])
 	}
 }
+
+// A cloud model is planned against its own window, held to the working cap;
+// one whose provider does not say is planned against the cloud default; a
+// configured size wins. OpenAI and Gemini take the configured size from the
+// provider settings, where it used to stop short of the client and leave
+// both at Ollama's 64k.
+func TestCloudWindowsComeFromTheModel(t *testing.T) {
+	if cloudWindow(1_000_000, 1) != cloudWorkingContextCap || cloudWindow(200_000, 1) != 200_000 || cloudWindow(0, 7) != 7 {
+		t.Error("cloudWindow: a 1M window is held to the cap, a smaller one kept, an unknown one falls back")
+	}
+	if (&anthropicClient{}).ContextSize() != anthropicDefaultContextSize {
+		t.Error("a Claude model whose window is not known yet plans against the default")
+	}
+	if (&anthropicClient{contextSize: 700_000}).ContextSize() != 700_000 {
+		t.Error("a configured Claude window is kept")
+	}
+	if (&openAIClient{}).ContextSize() != cloudUnknownContextSize {
+		t.Errorf("an OpenAI model with no configured window: %d", (&openAIClient{}).ContextSize())
+	}
+	if (&openAIClient{ollama: true}).ContextSize() != ollamaDefaultCtx {
+		t.Error("a local Ollama server keeps its num_ctx default")
+	}
+	if (&geminiClient{}).ContextSize() != cloudUnknownContextSize {
+		t.Error("a Gemini model now reports a window, so its loops compact")
+	}
+	for _, p := range []string{"openai", "gemini"} {
+		l, err := NewLLMFromConfig(LLMProviderConfig{Provider: p, APIKey: "test-key", Model: "some-model", ContextSize: 300_000})
+		if err != nil {
+			t.Fatalf("%s: %v", p, err)
+		}
+		cs, ok := l.(ContextSizer)
+		if !ok || cs.ContextSize() != 300_000 {
+			t.Errorf("%s: the configured window did not reach the client", p)
+		}
+	}
+}

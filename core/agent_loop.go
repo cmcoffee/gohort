@@ -355,6 +355,10 @@ func (T *AppCore) RunAgentLoop(ctx context.Context, messages []Message, cfg Agen
 	// dropped server-side.
 	if cfg.ContextSize == 0 {
 		cfg.ContextSize = T.loopContextSize()
+		// Each round then fits the window of the tier it goes to: a round
+		// on a large-window lead keeps what a worker round would have had to
+		// shed (roundWindow).
+		cfg.windowFollowsTier = cfg.ContextSize > 0
 	}
 	// Listed among the running work unless whatever started it lists it
 	// already (see listLoop).
@@ -562,6 +566,62 @@ const keepGoingSpinLimit = 3
 // nothing useful is in that window, surface the empty response and
 // let the caller decide (e.g. "I ran out of rounds, please retry").
 const rescueLookback = 4
+
+// roundWantsLead reports whether this round goes to the lead tier, read the
+// way the call reads it (ChatStreamWithReport): a de-escalated turn, or a lead
+// denied to this run, stays on the worker; otherwise a pin, then the route key
+// of the options this round sends (ChatOptions, or ToolRoundOptions after a
+// tool round), then the loop's own route and tier. The options come first
+// because that is where a caller like orchestrate puts its route: read from
+// the config alone, a lead-run agent's rounds looked like worker rounds and
+// were fitted to the worker's window.
+func (lr *loopRun) roundWantsLead() bool {
+	if lr.deescalated != "" || lr.T.LeadDenied() {
+		return false
+	}
+	if lr.cfg.TierOverride != TierUnset {
+		return lr.cfg.TierOverride == LEAD
+	}
+	opts := lr.cfg.ChatOptions
+	if lr.prevHadToolCalls && len(lr.cfg.ToolRoundOptions) > 0 {
+		opts = lr.cfg.ToolRoundOptions
+	}
+	var probe ChatConfig
+	for _, opt := range opts {
+		opt(&probe)
+	}
+	if probe.TierOverride != TierUnset {
+		return probe.TierOverride == LEAD
+	}
+	if probe.RouteKey != "" {
+		return RouteToLead(probe.RouteKey)
+	}
+	// Privacy-gated here as at every tier decision (see
+	// TestEveryTierDecisionIsPrivacyGated), though checked above too.
+	return !lr.T.LeadDenied() && lr.cfg.wantsLead()
+}
+
+// fitWindowToTier sets the window this round is fitted to: the tier's own
+// when the loop's window follows the tier, unchanged otherwise. It reports
+// whether the window shrank, which leaves history to be fitted again.
+//
+// Per round, not per turn, because a turn can move between tiers and the
+// smaller window held for the whole turn cost a 1M-window lead most of its
+// room whenever a local worker sat beside it. History a worker round sheds
+// stays shed for the turn (compaction is cumulative), which costs a later
+// lead round only bodies the model can re-run.
+func (lr *loopRun) fitWindowToTier(lead bool) bool {
+	if !lr.cfg.windowFollowsTier || lr.T == nil {
+		return false
+	}
+	w := lr.T.tierContextSize(lead)
+	if w <= 0 || w == lr.cfg.ContextSize {
+		return false
+	}
+	shrank := w < lr.cfg.ContextSize
+	lr.cfg.ContextSize = w
+	return shrank
+}
 
 // primaryCall is the round's model call, on whichever tier the round settled.
 // The context is a parameter because round 1 may run on one a request check
@@ -2180,6 +2240,7 @@ func (lr *loopRun) prepareCall() loopAction {
 	// this and later rounds stay under the window. Runs after
 	// round-start injections so it sees the full assembled history.
 	lr.rs.forceCompact = lr.cfg.RoundCompactNow != nil && lr.cfg.RoundCompactNow()
+	lr.fitWindowToTier(lr.roundWantsLead())
 	// effectiveContextSize, not cfg.ContextSize: if this window has recently
 	// refused a prompt, the next one has to be built against what the
 	// worker actually granted. Otherwise every turn rebuilds to the claim
@@ -2488,6 +2549,13 @@ func (lr *loopRun) callModel() loopAction {
 				lr.cfg.OnDiag("tier_deescalated", diag+", this turn continued on the local worker model instead of stopping.")
 			}
 			workerOpts := append(append([]ChatOption{}, lr.rs.opts...), WithRouteKey(""))
+			// The history was fitted to the lead's window: fit it to the
+			// worker's before the worker reads it.
+			if lr.fitWindowToTier(false) {
+				lr.rs.window = calibratedWindow(effectiveContextSize(lr.cfg.ContextSize), lr.cfg.ContextSize)
+				lr.rs.budget = compactHistory(lr.history, lr.systemPrompt, ToolSchemaTokens(lr.toolDefs), lr.rs.window, false, lr.keeper())
+				lr.fitBeforeSending()
+			}
 			if lr.rs.streamHandler != nil {
 				lr.rs.resp, lr.rs.err = lr.T.ChatStreamWithReport(lr.ctx, lr.history, lr.rs.streamHandler, workerOpts...)
 			} else {

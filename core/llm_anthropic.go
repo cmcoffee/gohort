@@ -73,18 +73,15 @@ type anthropicClient struct {
 	effort effortTier
 }
 
-// anthropicDefaultContextSize is the working context cap reported when the
-// operator hasn't set one. Current Claude models accept a 1M-token window,
-// but this is deliberately NOT that number: it's the budget the agent loop's
-// compactHistory keys on, and the reasons to stay well under the true window
-// are cost (input tokens bill per turn — a history that crawls toward 1M is
-// dollars of input on every round even with cache reads at 0.1x), prompt-cache
-// economics (a growing prefix re-writes at 1.25-2x), and prefill latency.
-// 200K leaves the compactor's 50% steady-state cap targeting ~100K of
-// history — roomy for any real session, cheap enough to run all day.
-// Operators who genuinely want long-context work raise context_size in the
-// admin LLM form; the true API ceiling is the model's max_input_tokens (1M
-// on current Opus/Sonnet/Fable, 200K on Haiku 4.5).
+// anthropicDefaultContextSize is the working window when none is configured
+// and the model's own is not known: Bedrock, which has no Models API here, and
+// the first rounds before the lookup answers. Every current Claude model has
+// at least this. Where the Models API says the model's max_input_tokens (1M on
+// current models, 200K on Haiku 4.5), that is used instead, held to
+// cloudWorkingContextCap: past that, each round costs more (input bills every
+// round, and a cache miss bills it whole) and the model reads a long history
+// less well. How much of the window a conversation keeps, and when it is
+// folded, is the compaction's job, not this number's.
 const anthropicDefaultContextSize = 200_000
 
 // ContextSize implements ContextSizer. Before this existed, the Anthropic
@@ -117,7 +114,31 @@ func (c *anthropicClient) ContextSize() int {
 	if c.contextSize > 0 {
 		return c.contextSize
 	}
-	return anthropicDefaultContextSize
+	return cloudWindow(c.modelWindow(), anthropicDefaultContextSize)
+}
+
+// modelWindow is the model's max_input_tokens from the Models API, 0 until it
+// is known or where it cannot be asked (Bedrock, no key).
+func (c *anthropicClient) modelWindow() int {
+	if c.pathPrefix == bedrockPathPrefix || c.apiKey == "" || c.model == "" {
+		return 0
+	}
+	scheme := c.api.URLScheme
+	if scheme == "" {
+		scheme = "https"
+	}
+	base := scheme + "://" + c.api.Server + c.pathPrefix + "/v1"
+	return lookupWindow("anthropic\x00"+base+"\x00"+c.model, func(ctx context.Context) (int, error) {
+		var m struct {
+			MaxInputTokens int `json:"max_input_tokens"`
+		}
+		auth := func(req *http.Request) {
+			req.Header.Set("x-api-key", c.apiKey)
+			req.Header.Set("anthropic-version", anthropicAPIVersion)
+		}
+		err := getModelList(ctx, "anthropic", base+"/models/"+url.PathEscape(c.model), auth, &m)
+		return m.MaxInputTokens, err
+	})
 }
 
 // newAnthropicLLM creates an LLM client with optional APIClient.

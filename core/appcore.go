@@ -336,6 +336,20 @@ func (T *AppCore) LoopContextWindow() int {
 	return calibratedWindow(effectiveContextSize(configured), configured)
 }
 
+// tierContextSize is the window of one tier: the lead's (the worker's when no
+// lead is configured, LeadContextSize) or the worker's, the other when that
+// one reports none.
+func (T *AppCore) tierContextSize(lead bool) int {
+	w, other := T.WorkerContextSize(), T.LeadContextSize()
+	if lead {
+		w, other = other, w
+	}
+	if w <= 0 {
+		return other
+	}
+	return w
+}
+
 func (T *AppCore) loopContextSize() int {
 	worker, lead := T.WorkerContextSize(), T.LeadContextSize()
 	switch {

@@ -43,9 +43,9 @@ func init() {
 		Key:      "tune_persistent_tail_tokens",
 		App:      "/orchestrate",
 		Category: "Turns & context",
-		Label:    "Persistent-thread tail budget (tokens)",
-		Help:     "How much verbatim conversation a persistent thread carries into each turn.",
-		Detail: "Older messages in it are left to the rolling summary.\n\n" +
+		Label:    "Persistent-thread tail budget, cold (tokens)",
+		Help:     "How much verbatim conversation a persistent thread carries into a turn that starts cold.",
+		Detail: "Older messages in it are left to the rolling summary. A turn is cold when the thread's last reply is older than the prompt cache lasts (five minutes, or an hour with the cache set to Always), so the whole history would be paid for again. A warm turn, one following soon after the last, may carry up to 35% of the model's window instead, because resending it is cheap and the detail is still in use.\n\n" +
 			"This is the only bound here measured in TOKENS: Context Depth and the fold trigger count MESSAGES, which works until a message stops being a chat turn. " +
 			"On a Cortex or channel thread the messages are standing reports, monitor wakes and daily briefs, so a thread sitting exactly at depth 12 can still arrive having eaten most of the window while every message-shaped setting reads as healthy. " +
 			"An absolute number rather than a share of the window, because this is what a turn COSTS: a share of a 200k model is a slow turn and a share of a 1M model is a slower one, while 24000 tokens takes the same time to process on either. " +
@@ -172,7 +172,11 @@ func (T *OrchestrateApp) compactOperatorHistory(udb Database, owner string, agen
 	}
 	tail := collapseMonitorWakes(msgs[through:], 3)
 	whole := len(tail)
-	tail = capTailTokens(tail, T.LeadContextSize(), agent.ID, sessID)
+	// Sized to the window of the tier the turn runs on, and to whether the
+	// thread is warm: a turn right after the last keeps more of it verbatim,
+	// one starting cold is folded down to the cold budget (capTail).
+	warm := threadWarm(msgs, time.Now())
+	tail = capTail(tail, T.threadWindow(agent), warm, agent.ID, sessID)
 	// A tail cut to its token budget drops messages the rolling summary does
 	// not cover yet: they are past the fold cursor, and the fold waits for a
 	// MESSAGE count a few large messages never reach. Observed: a 90k paste
@@ -185,7 +189,11 @@ func (T *OrchestrateApp) compactOperatorHistory(udb Database, owner string, agen
 	switch {
 	case dropped > 0:
 		T.maybeFoldOperatorHistory(udb, owner, agent, sessID, CompactionConfig{KeepRecent: len(tail), Trigger: len(tail) + 1}, len(cm))
-	case len(cm)-through > cfg.Trigger:
+	case len(cm)-through > cfg.Trigger && !(warm && len(cm)-through <= warmFoldLimit*effectiveKeep):
+		// A warm thread whose tail still fits its budget is not folded by
+		// count: the turns in it are the ones being worked on, and folding
+		// them now trades their detail for nothing. Past warmFoldLimit times
+		// the depth, or once it is cold, it folds as before.
 		T.maybeFoldOperatorHistory(udb, owner, agent, sessID, cfg, 0)
 	}
 
@@ -200,6 +208,73 @@ func (T *OrchestrateApp) compactOperatorHistory(udb Database, owner string, agen
 	}
 	out = append(out, tail...)
 	return out
+}
+
+// warmFoldLimit is how many times its depth a warm thread's unfolded tail may
+// reach before it folds by count anyway, so the rolling summary and the facts
+// it keeps still come round on a long busy session.
+const warmFoldLimit = 4
+
+// conversationCacheLifetime is how long a conversation's cached prompt lasts
+// after its last call, as the deployment's prompt cache setting asks for it
+// (core's tune_prompt_cache: Always, 2, keeps it an hour; Off and Auto keep
+// the conversation five minutes). Inside it, sending a long history again
+// costs a tenth of its price; past it, the next call pays for all of it. A
+// local server's prefix cache holds for about as long on a busy GPU.
+func conversationCacheLifetime() time.Duration {
+	if TuneInt("tune_prompt_cache") == 2 {
+		return time.Hour
+	}
+	return 5 * time.Minute
+}
+
+// threadWarm reports whether a thread's last reply is recent enough that its
+// prompt is still cached (conversationCacheLifetime): the newest assistant
+// message, the turn's own message aside. A message with no time is cold.
+func threadWarm(msgs []ChatMessage, now time.Time) bool {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role != "assistant" {
+			continue
+		}
+		at := msgs[i].Created
+		return !at.IsZero() && now.Sub(at) <= conversationCacheLifetime()
+	}
+	return false
+}
+
+// coldPastItsBudget reports whether a conversation starts this turn cold
+// (threadWarm) with more history than the cold budget allows (tailBudget), so
+// sending it whole would pay for all of it again.
+func coldPastItsBudget(msgs []ChatMessage, contextSize int, now time.Time) bool {
+	if threadWarm(msgs, now) {
+		return false
+	}
+	budget, _ := tailBudget(contextSize, false)
+	if budget <= 0 {
+		return false
+	}
+	total := 0
+	for i := range msgs {
+		if total += chatMessageTokens(msgs[i]); total > budget {
+			return true
+		}
+	}
+	return false
+}
+
+// threadWindow is the window of the tier an agent's turns run on: the lead's
+// for an agent the lead runs (Lead only, Lead orchestrates) where the lead may
+// be used, the worker's otherwise, either one when the other reports none.
+func (T *OrchestrateApp) threadWindow(agent AgentRecord) int {
+	if agent.LeadModel && !T.LeadDenied() {
+		if w := T.LeadContextSize(); w > 0 {
+			return w
+		}
+	}
+	if w := T.WorkerContextSize(); w > 0 {
+		return w
+	}
+	return T.LeadContextSize()
 }
 
 // tailWindowShareCapPct is the most of the model's window the verbatim tail may
@@ -249,15 +324,37 @@ const tailWindowShareCapPct = 35
 // model at 151k, so the budget never bound and the setting looked applied for a
 // second time. See chatMessageTokens.
 func capTailTokens(tail []ChatMessage, contextSize int, agentID, sessID string) []ChatMessage {
-	budget := TuneInt("tune_persistent_tail_tokens")
-	if budget <= 0 || len(tail) <= 1 {
-		return tail // operator turned the budget off, or there is nothing to trim to
+	return capTail(tail, contextSize, false, agentID, sessID)
+}
+
+// tailBudget is how much verbatim tail a turn carries: the configured cold
+// budget, or on a warm thread up to the window's share, which is more on any
+// window large enough to hold it; never past the share, so a small window
+// keeps room for the system prompt. why names which bound it is. 0 is off.
+func tailBudget(contextSize int, warm bool) (budget int, why string) {
+	budget = TuneInt("tune_persistent_tail_tokens")
+	if budget <= 0 {
+		return 0, "off"
 	}
-	why := "budget"
-	if ceiling := contextSize * tailWindowShareCapPct / 100; contextSize > 0 && ceiling < budget {
+	why = "cold budget"
+	share := contextSize * tailWindowShareCapPct / 100
+	switch {
+	case contextSize <= 0:
+	case warm && share > budget:
+		budget, why = share, "warm share"
+	case share < budget:
 		// The window is too small for the configured budget. Better a shorter
 		// tail than a turn whose system prompt gets dropped to fit it.
-		budget, why = ceiling, "window cap"
+		budget, why = share, "window cap"
+	}
+	return budget, why
+}
+
+// capTail is capTailTokens for a warm or a cold thread (tailBudget).
+func capTail(tail []ChatMessage, contextSize int, warm bool, agentID, sessID string) []ChatMessage {
+	budget, why := tailBudget(contextSize, warm)
+	if budget <= 0 || len(tail) <= 1 {
+		return tail // operator turned the budget off, or there is nothing to trim to
 	}
 	kept, total := 0, 0
 	for i := len(tail) - 1; i >= 0; i-- {

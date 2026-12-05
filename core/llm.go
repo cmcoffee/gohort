@@ -16,6 +16,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/cmcoffee/gohort/core/keystore"
@@ -2440,6 +2441,9 @@ func NewLLMFromConfig(cfg LLMProviderConfig) (LLM, error) {
 		// OpenRouter, a local server speaking OpenAI's API).
 		inner = newOpenAILLM(cfg.APIKey, model, chooseStr(cfg.Endpoint, openAIEndpoint), api)
 		inner.(*openAIClient).streamIdleTimeout = cfg.StreamIdleTimeout
+		// The configured window: before this it never reached the client, so
+		// every OpenAI model was planned against Ollama's 64k default.
+		inner.(*openAIClient).contextSize = cfg.ContextSize
 	case "gemini":
 		if cfg.APIKey == "" {
 			return nil, Error("gemini API key is not configured: set it in the web UI under Admin → Models → Worker LLM")
@@ -2449,6 +2453,7 @@ func NewLLMFromConfig(cfg LLMProviderConfig) (LLM, error) {
 			model = "gemini-2.5-flash"
 		}
 		inner = newGeminiLLM(cfg.APIKey, model, cfg.DisableThinking, cfg.ThinkingBudget, api)
+		inner.(*geminiClient).contextSize = cfg.ContextSize
 	case "ollama":
 		model := cfg.Model
 		if model == "" {
@@ -2613,6 +2618,70 @@ func ListModels(ctx context.Context, cfg LLMProviderConfig) ([]string, error) {
 // as the provider's own message, which is the whole of what an operator needs
 // to see under the field ("API key not valid", "not authorized to perform
 // bedrock:ListFoundationModels").
+// Context windows for cloud models. A conversation is fitted to the model's
+// own window, read from its provider where the provider says it, and held to
+// cloudWorkingContextCap however large that window is: past a few hundred
+// thousand tokens every round costs more and a model reads a long history
+// less well, while the turns that need more than that are rare. Where the
+// provider does not say (OpenAI, a compatible API), cloudUnknownContextSize
+// is a window every current flagship model has, and a configured size wins
+// over both. A provider that refuses a prompt as too long lowers the window
+// it is planned against on its own (effectiveContextSize).
+const (
+	cloudWorkingContextCap  = 400_000
+	cloudUnknownContextSize = 128_000
+)
+
+// cloudWindow is a discovered window held to the working cap, or otherwise
+// when the provider has not said (yet).
+func cloudWindow(discovered, otherwise int) int {
+	if discovered <= 0 {
+		return otherwise
+	}
+	return min(discovered, cloudWorkingContextCap)
+}
+
+// windowLookup is one model's window as its provider reported it.
+type windowLookup struct {
+	tokens int
+	failed bool
+	at     time.Time
+}
+
+// providerWindows caches windows by provider address and model.
+var providerWindows sync.Map
+
+// windowDiscovery asks providers for windows; off under go test, where a
+// client built with a made-up key would otherwise reach out.
+var windowDiscovery = !testing.Testing()
+
+// lookupWindow is the window cached under key, 0 while it is not known. The
+// first call, and the first an hour after a failed one, fetch it in the
+// background: a round never waits on a lookup, it plans against the fallback
+// until the answer is in.
+func lookupWindow(key string, fetch func(context.Context) (int, error)) int {
+	if !windowDiscovery {
+		return 0
+	}
+	v, loaded := providerWindows.LoadOrStore(key, windowLookup{at: time.Now()})
+	wl := v.(windowLookup)
+	if loaded && !(wl.failed && time.Since(wl.at) > time.Hour) {
+		return wl.tokens
+	}
+	if loaded {
+		providerWindows.Store(key, windowLookup{at: time.Now()})
+	}
+	go func() {
+		n, err := fetch(context.Background())
+		if err != nil || n <= 0 {
+			providerWindows.Store(key, windowLookup{failed: true, at: time.Now()})
+			return
+		}
+		providerWindows.Store(key, windowLookup{tokens: n, at: time.Now()})
+	}()
+	return 0
+}
+
 func getModelList(ctx context.Context, provider, rawURL string, auth func(*http.Request), out any) error {
 	ctx, cancel := context.WithTimeout(ctx, 15*time.Second)
 	defer cancel()
