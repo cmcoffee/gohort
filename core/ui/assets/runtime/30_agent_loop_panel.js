@@ -6154,9 +6154,10 @@
       }
     }
 
-    // setMeter shows a turn's meter event on the status line: "Worker · 12k
-    // of 32k context", the model and the share used on hover, in the warning
-    // colour from four fifths full. A null clears it.
+    // setMeter shows a turn's meter event on the status line, short enough to
+    // sit beside the input buttons on a phone: "worker: 12k [39%]", the tier,
+    // the prompt's size and how full the window is. The model and the window
+    // are on hover. Warning colour from four fifths full. A null clears it.
     function setMeter(ev) {
       if (!meterEl) return;
       if (!ev || !(ev.context_tokens > 0)) {
@@ -6164,12 +6165,12 @@
         return;
       }
       function k(n) { return n >= 10000 ? Math.round(n / 1000) + 'k' : n >= 1000 ? (n / 1000).toFixed(1) + 'k' : String(n); }
-      var tier = ev.tier === 'lead' ? 'Lead' : ev.tier === 'worker' ? 'Worker' : '';
-      var used = k(ev.context_tokens) + (ev.context_size > 0 ? ' of ' + k(ev.context_size) : '') + ' context';
-      meterEl.textContent = tier ? tier + ' \u00b7 ' + used : used;
+      var tier = ev.tier === 'lead' || ev.tier === 'worker' ? ev.tier : 'context';
       var share = ev.context_size > 0 ? ev.context_tokens / ev.context_size : 0;
+      var pct = share ? Math.round(share * 100) + '%' : '';
+      meterEl.textContent = tier + ': ' + k(ev.context_tokens) + (pct ? ' [' + pct + ']' : '');
       meterEl.title = (ev.model ? ev.model + ': ' : '') + ev.context_tokens.toLocaleString() + ' tokens' +
-        (share ? ', ' + Math.round(share * 100) + '% of the window' : '');
+        (share ? ' of ' + ev.context_size.toLocaleString() + ', ' + pct + ' of the window' : '');
       meterEl.style.color = share >= 0.8 ? 'var(--warning, #d29922)' : 'var(--text-mute)';
     }
 
