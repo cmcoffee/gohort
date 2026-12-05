@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -10,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmcoffee/gohort/core/reqoverride"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -348,4 +350,71 @@ func (c countingLLM) Chat(context.Context, []Message, ...ChatOption) (*Response,
 
 func (c countingLLM) ChatStream(ctx context.Context, m []Message, _ StreamHandler, o ...ChatOption) (*Response, error) {
 	return c.Chat(ctx, m, o...)
+}
+
+// A vLLM model whose chat template cannot continue a pre-started reply is
+// found by the decision probe at setup, so its first live decision is asked
+// the way it takes.
+func TestTheProbesFindAModelThatCannotContinueAReply(t *testing.T) {
+	adaptTestDB(t)
+	t.Cleanup(func() { forgetAdaptations(fieldContinueFinal) })
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		w.Header().Set("Content-Type", "application/json")
+		if strings.Contains(string(b), `"continue_final_message":true`) {
+			w.WriteHeader(http.StatusBadRequest)
+			w.Write([]byte(`{"error":{"message":"qwen4 renderer does not support continue_final_message"}}`))
+			return
+		}
+		w.Write([]byte(`{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+	}))
+	defer srv.Close()
+	llm, err := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "qwen4-probe", Endpoint: srv.URL, SeparateServer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := ProbeRequestFields(context.Background(), llm, nil)
+	if got := strings.Join(lines, " | "); !strings.Contains(got, "pre-started reply") || !decideInstructed("qwen4-probe") {
+		t.Errorf("after the probes, adapted: %q; decisions by instruction: %v", got, decideInstructed("qwen4-probe"))
+	}
+}
+
+// A model's stored override, keyed by the client's identity ("provider/
+// model", the name its refusals are learned under), edits every request the
+// client sends it; a trial on the context stands in for it; another model's
+// requests are not touched.
+func TestTheRequestCarriesItsModelsOverride(t *testing.T) {
+	adaptTestDB(t)
+	srv, sent := captureServer(t, 200, func([]byte) (int, string) { return 200, oaiOKBody })
+	llm, err := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "ov-model", Endpoint: srv.URL, SeparateServer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := reqoverride.Set(RootDB, reqoverride.Override{Model: "vllm/ov-model", Ops: []reqoverride.Op{
+		{Op: "omit", Path: "temperature"}, {Op: "set", Path: "chat_template_kwargs.flag", Value: true}}}); err != nil {
+		t.Fatal(err)
+	}
+	ask := func(ctx context.Context) map[string]any {
+		if _, err := llm.Chat(ctx, []Message{{Role: "user", Content: "hi"}}, WithTemperature(0.3)); err != nil {
+			t.Fatal(err)
+		}
+		bodies := sent()
+		var got map[string]any
+		json.Unmarshal(bodies[len(bodies)-1], &got)
+		return got
+	}
+	got := ask(context.Background())
+	if _, left := got["temperature"]; left || got["chat_template_kwargs"].(map[string]any)["flag"] != true {
+		t.Errorf("the stored override: %v", got)
+	}
+	got = ask(reqoverride.WithTrial(context.Background(), "vllm/ov-model", []reqoverride.Op{{Op: "omit", Path: "messages"}}))
+	if _, left := got["messages"]; left || got["temperature"] == nil {
+		t.Errorf("a trial did not stand in for the stored override: %v", got)
+	}
+	other, _ := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "other-model", Endpoint: srv.URL, SeparateServer: true})
+	other.Chat(context.Background(), []Message{{Role: "user", Content: "hi"}}, WithTemperature(0.3))
+	bodies := sent()
+	if !strings.Contains(string(bodies[len(bodies)-1]), `"temperature"`) {
+		t.Error("another model's request was edited")
+	}
 }

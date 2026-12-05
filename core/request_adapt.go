@@ -27,6 +27,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cmcoffee/gohort/core/reqoverride"
 )
 
 // requestField is one part of a request a model may refuse.
@@ -466,6 +468,12 @@ var requestProbes = []struct {
 	{name: "a sampling setting", opts: []ChatOption{WithTemperature(0.2), WithMaxTokens(16)}},
 	{name: "a large output allowance", opts: []ChatOption{WithThink(false), WithMaxTokens(200000)}},
 	{name: "a picture", images: true, opts: []ChatOption{WithThink(false), WithMaxTokens(16)}},
+	// A quick decision (core/decide) pre-starts the reply, which a chat
+	// template may refuse (vLLM's Qwen4 renderers do): learned here, at setup,
+	// rather than on the first live decision. Only a vLLM client asks it; any
+	// other stops before sending.
+	{name: "a quick decision", opts: []ChatOption{WithThink(false), WithTemperature(0), WithMaxTokens(16),
+		func(c *ChatConfig) { c.DecidePrefix, c.TopLogprobs = "Answer: (", 1 }}},
 }
 
 // probePicture is a one-pixel PNG, the least a picture probe can carry.
@@ -540,4 +548,23 @@ func ProbeOnce(identity string, llm LLM) {
 			Debug("[llm] probing %s: it took every request as configured", identity)
 		}
 	}()
+}
+
+// overrideBody is body with the request override the call carries applied
+// (retryLLM.withOverride, core/reqoverride). Applied as the request goes on
+// the wire, after every learned step, so it has the last word. body
+// unchanged when the call carries none.
+func overrideBody(ctx context.Context, body []byte) []byte {
+	return reqoverride.ApplyJSON(body, reqoverride.Applied(ctx))
+}
+
+// withOverride is ctx carrying the edits for this client's model: a trial
+// under ctx for it, else its stored override, keyed by the client's
+// identity, the name its refusals are learned under.
+func (r *retryLLM) withOverride(ctx context.Context) context.Context {
+	ops, ok := reqoverride.Trial(ctx, r.model)
+	if !ok && RootDB != nil {
+		ops = reqoverride.Load(RootDB, r.model)
+	}
+	return reqoverride.Applying(ctx, ops)
 }

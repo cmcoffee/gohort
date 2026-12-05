@@ -33,6 +33,9 @@ func (a *AdminApp) registerLLMRoutes(sub *http.ServeMux) {
 	// (core/request_adapt.go), with Forget.
 	sub.HandleFunc("/api/llm-adaptations", jsonapi.Get(a.db, a.handleLLMAdaptations, a.gate()))
 	sub.HandleFunc("/api/llm-adaptations/forget", jsonapi.Post(a.db, a.handleLLMAdaptationForget, a.gate()))
+	// What an administrator edits in one model's requests (core/reqoverride),
+	// with Need help? on a refusal gohort cannot adapt to (llm_override.go).
+	a.registerLLMOverrideRoutes(sub)
 	// Dismiss on the dashboard's lead notice: the failures so far are
 	// acknowledged (still counted), and only a newer one brings it back.
 	sub.HandleFunc("/api/lead-llm/dismiss", jsonapi.Post(a.db, func(c *jsonapi.Call, _ struct{}) (any, error) {
@@ -988,6 +991,9 @@ type llmAdaptationRow struct {
 	Since   string `json:"since"`
 	Refusal string `json:"refusal,omitempty"`
 	ID      string `json:"_id"`
+	// Repairable marks a refusal gohort cannot adapt to on its own, which
+	// gets Need help? (llm_override.go).
+	Repairable bool `json:"repairable,omitempty"`
 }
 
 // handleLLMAdaptations lists every model moved off part of a request.
@@ -997,7 +1003,7 @@ func (a *AdminApp) handleLLMAdaptations(c *jsonapi.Call) (any, error) {
 		rows = append(rows, llmAdaptationRow{
 			Model: ad.Subject, What: ad.What, Sends: ad.Sends,
 			Since: ad.Since.Format(time.RFC3339), Refusal: ad.Refusal,
-			ID: ad.Field + "|" + ad.Subject,
+			ID: ad.Field + "|" + ad.Subject, Repairable: ad.Field == unmappedField,
 		})
 	}
 	return rows, nil

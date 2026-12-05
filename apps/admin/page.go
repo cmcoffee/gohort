@@ -48,7 +48,7 @@ var adminLayout = []struct {
 		"Sign-in", "Microsoft sign-in", "Users", "External contacts", "Teams", "Default Apps", "User profiles",
 		"Feature Access", "Personal integrations",
 	}},
-	{"Models", []string{"Worker LLM", "Lead LLM", "Decision Offloading", "Model Privacy", "Learned from model refusals", "LLM Routing", "Local Model Scheduler"}},
+	{"Models", []string{"Worker LLM", "Lead LLM", "Decision Offloading", "Model Privacy", "Learned from model refusals", "Request overrides", "LLM Routing", "Local Model Scheduler"}},
 	// System Hooks first: the settings below it are what some of its rows
 	// point to. The Keystore next: the keys every page below names.
 	{"Services", []string{

@@ -1180,6 +1180,7 @@ func (c *anthropicClient) Chat(ctx context.Context, messages []Message, opts ...
 	if err != nil {
 		return nil, err
 	}
+	body = overrideBody(ctx, body)
 
 	resp, err := c.doRequest(ctx, body, false)
 	if err != nil {
@@ -1611,6 +1612,7 @@ func (c *anthropicClient) ChatStream(ctx context.Context, messages []Message, ha
 	if err != nil {
 		return nil, err
 	}
+	body = overrideBody(ctx, body)
 
 	resp, err := c.doRequest(ctx, body, true)
 	if err != nil {

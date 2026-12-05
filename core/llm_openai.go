@@ -2469,6 +2469,7 @@ func (c *openAIClient) Chat(ctx context.Context, messages []Message, opts ...Cha
 	if err != nil {
 		return nil, err
 	}
+	body = overrideBody(ctx, body)
 
 	c.snoopRequest(body, false)
 
@@ -2718,6 +2719,7 @@ func (c *openAIClient) ChatStream(ctx context.Context, messages []Message, handl
 	if err != nil {
 		return nil, err
 	}
+	body = overrideBody(ctx, body)
 
 	c.snoopRequest(body, true)
 

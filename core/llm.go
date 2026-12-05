@@ -1969,6 +1969,7 @@ func (r *retryLLM) Chat(ctx context.Context, messages []Message, opts ...ChatOpt
 }
 
 func (r *retryLLM) chat(ctx context.Context, messages []Message, opts ...ChatOption) (*Response, error) {
+	ctx = r.withOverride(ctx)
 	messages = r.withinImageLimit(ctx, r.withoutImages(ctx, messages))
 	resp, err := doWithRetry(ctx, LLMMaxRetries(), opts, func() (*Response, error) {
 		// First attempt: original opts, original messages.
@@ -2030,6 +2031,7 @@ func (r *retryLLM) ChatStream(ctx context.Context, messages []Message, handler S
 }
 
 func (r *retryLLM) chatStream(ctx context.Context, messages []Message, handler StreamHandler, opts ...ChatOption) (*Response, error) {
+	ctx = r.withOverride(ctx)
 	messages = r.withinImageLimit(ctx, r.withoutImages(ctx, messages))
 	var handlerCalled bool
 	var chunks int

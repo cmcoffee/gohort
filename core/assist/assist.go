@@ -66,6 +66,10 @@ type Spec struct {
 	Attach bool
 	// LLM is the model, for a test; nil is the shared worker.
 	LLM LLM
+	// PickLLM chooses the model per request, where it depends on what the
+	// window is about (a repair that must not run on the model it repairs);
+	// nil, or a nil answer, falls back to LLM, Core and the shared worker.
+	PickLLM func(r *http.Request) LLM
 	// Core is the app's own model handle (its worker, its name on the usage
 	// report), where it has one; nil is the shared worker.
 	Core *AppCore
@@ -279,6 +283,11 @@ func Handler(s Spec) http.HandlerFunc {
 			}
 		}
 		llm := s.LLM
+		if s.PickLLM != nil {
+			if picked := s.PickLLM(r); picked != nil {
+				llm = picked
+			}
+		}
 		if llm == nil && s.Core != nil {
 			llm = s.Core.LLM
 		}

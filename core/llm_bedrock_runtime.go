@@ -279,6 +279,9 @@ func (c *bedrockRuntimeClient) Chat(ctx context.Context, messages []Message, opt
 	cfg := applyOpts(c.model, anthDefaultMaxTokens, opts)
 	c.effort.resolve(&cfg)
 	body, err := c.buildBody(ctx, messages, cfg)
+	if err == nil {
+		body = overrideBody(ctx, body)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -358,6 +361,9 @@ func (c *bedrockRuntimeClient) ChatStream(ctx context.Context, messages []Messag
 	cfg := applyOpts(c.model, anthDefaultStreamMaxTokens, opts)
 	c.effort.resolve(&cfg)
 	body, err := c.buildBody(ctx, messages, cfg)
+	if err == nil {
+		body = overrideBody(ctx, body)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -994,6 +1000,7 @@ func (c *bedrockConverseClient) post(ctx context.Context, path, accept string, m
 		if err != nil {
 			return nil, err
 		}
+		body = overrideBody(ctx, body)
 		Debug("[bedrock-converse]: Sending request to %s%s", c.rt.api.Server, path)
 		resp, retry, err := c.send(ctx, path, accept, body)
 		if err != nil || !retry {

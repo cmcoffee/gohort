@@ -216,6 +216,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 					{Field: "refusal", Label: "Its refusal", Flex: 3, Mute: true},
 				},
 				RowActions: []ui.RowAction{
+					llmOverrideRepairAction(),
 					// The refusal whole, as text that can be selected and
 					// copied: the row shows two lines of it, and the rest
 					// only as a hover title, which nothing can copy and a
@@ -231,6 +232,28 @@ func (a *AdminApp) llmSections() []ui.Section {
 					}),
 					{Type: "button", Label: "Forget", Method: "POST", PostTo: "api/llm-adaptations/forget?id={_id}", Compact: true,
 						Confirm: "Send this model the request as configured again? If it refuses again, gohort learns it again from that refusal."},
+				},
+			},
+		},
+		{
+			Title:    "Request overrides",
+			Subtitle: "Edits made to every request sent to a model, where a refusal had no automatic fix.",
+			Detail: "An override leaves a field out, sets one, or renames one, in every request sent to that model. " +
+				"It is made from a refusal's Need help? above, where an assistant works out the edit and tries it on the model before you save it. " +
+				"Forget sends the model its requests as gohort builds them again.",
+			Body: ui.Table{
+				Source:    "api/llm-overrides",
+				RowKey:    "model",
+				EmptyText: "No model has an override: every request is sent as gohort builds it.",
+				Columns: []ui.Col{
+					{Field: "model", Label: "Model", Flex: 2},
+					{Field: "edits", Label: "Edits", Flex: 3},
+					{Field: "reason", Label: "Why", Flex: 2, Mute: true},
+					{Field: "since", Label: "Since", Format: "reltime", Mute: true},
+				},
+				RowActions: []ui.RowAction{
+					{Type: "button", Label: "Forget", Method: "POST", PostTo: "api/llm-overrides/forget?model={model}", Compact: true,
+						Confirm: "Send this model its requests as gohort builds them again?"},
 				},
 			},
 		},
