@@ -921,6 +921,85 @@ func TestACallCarryingACompactionPlaceholderIsRefused(t *testing.T) {
 	}
 }
 
+// A call whose argument is nothing but the placeholder for text the run sent
+// before runs with that text: the model built it from its history and meant
+// "the same script as before". Seen as two refusals in one round (a
+// workspace run and a report), each costing a round to resend what gohort
+// already had. A placeholder it cannot answer is still refused.
+func TestAPlaceholderForTextTheRunSentRunsWithTheText(t *testing.T) {
+	script := "#!/bin/sh\n" + strings.Repeat("echo checking the service log\n", 30)
+	report := strings.Repeat("Findings: the service restarted at 08:12. ", 20)
+	earlier := strings.Repeat("an earlier turn's long body. ", 20)
+	twinA, twinB := strings.Repeat("a", 500), strings.Repeat("b", 500)
+	ph := func(s string) string { return elideLongArgs(s, nil, "").(string) }
+	kept := func(_, _ string) string { return "read it back with recall id=7" }
+	var got []map[string]any
+	tool := AgentToolDef{
+		Tool:    Tool{Name: "run", Description: "Run.", Parameters: map[string]ToolParam{"script": {Type: "string"}, "body": {Type: "string"}}},
+		Handler: func(_ context.Context, a map[string]any) (string, error) { got = append(got, a); return "ok", nil },
+	}
+	fake := &FakeLLM{Turns: []FakeTurn{
+		{ToolCalls: []ToolCall{
+			{ID: "1", Name: "run", Args: map[string]any{"script": script, "body": report}},
+			{ID: "2", Name: "run", Args: map[string]any{"script": twinA}},
+			{ID: "3", Name: "run", Args: map[string]any{"script": twinB}},
+		}},
+		{ToolCalls: []ToolCall{
+			// The whole value is the placeholder, with and without the
+			// pointer, at the top and nested: run with the text.
+			{ID: "4", Name: "run", Args: map[string]any{"script": ph(script), "body": elideLongArgs(report, kept, "run.body").(string)}},
+			{ID: "5", Name: "run", Args: map[string]any{"script": "x", "body": []any{" " + ph(earlier) + "\n"}}},
+			// Two texts of that length: which one is not known.
+			{ID: "6", Name: "run", Args: map[string]any{"script": ph(twinA)}},
+			// The placeholder inside other text: refused as before.
+			{ID: "7", Name: "run", Args: map[string]any{"script": "set -e\n" + ph(script)}},
+		}},
+		{Content: "Done."},
+	}}
+	var diags []string
+	in := []Message{
+		{Role: "user", Content: "earlier"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "0", Name: "run", Args: map[string]any{"script": earlier}}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "0", Content: "ok"}}},
+		{Role: "user", Content: "check the service"},
+	}
+	app := &AppCore{LLM: fake}
+	_, history, err := app.RunAgentLoop(context.Background(), in, AgentLoopConfig{MaxRounds: 5, Tools: []AgentToolDef{tool},
+		OnDiag: func(kind, _ string) { diags = append(diags, kind) }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(got) != 5 {
+		t.Fatalf("the tool ran %d times, want 5 (three originals, two restored)", len(got))
+	}
+	if got[3]["script"] != script || got[3]["body"] != report {
+		t.Errorf("the placeholders were not replaced by the text sent before: %.60q / %.60q", got[3]["script"], got[3]["body"])
+	}
+	if b, _ := got[4]["body"].([]any); len(b) != 1 || b[0] != earlier {
+		t.Errorf("a placeholder for an earlier turn's argument, in a list, was not restored: %.60q", got[4]["body"])
+	}
+	results := map[string]string{}
+	for _, m := range history {
+		for _, r := range m.ToolResults {
+			results[r.ID] = r.Content
+		}
+	}
+	for _, id := range []string{"6", "7"} {
+		if !strings.HasPrefix(results[id], "Not run") {
+			t.Errorf("call %s ran or was not refused: %q", id, results[id])
+		}
+	}
+	restored := 0
+	for _, d := range diags {
+		if d == "placeholder-arg-restored" {
+			restored++
+		}
+	}
+	if restored != 2 {
+		t.Errorf("%d restore breadcrumbs, want 2: %v", restored, diags)
+	}
+}
+
 // A reply's count is the whole prompt, cached part included: on Anthropic
 // InputTokens is only the uncached remainder, and alone it kept the
 // correction at its floor however far the estimate ran under.

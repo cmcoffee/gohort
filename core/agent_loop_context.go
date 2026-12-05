@@ -311,6 +311,89 @@ func elisionMarkerIn(v any) string {
 	return ""
 }
 
+// sentArgIndex is every long string a run's tool calls sent, by length in
+// bytes: what an argument placeholder ("[sent in this earlier call, elided
+// to fit context: N characters...]") stood for. A model building a new call
+// from its history copies the placeholder where it meant "the same text as
+// before", and the index puts that text back (restore). The strings are the
+// history's own, so keeping them costs only the index.
+type sentArgIndex map[int][]string
+
+// add indexes every string in v long enough for compaction to elide.
+func (ix sentArgIndex) add(v any) {
+	switch t := v.(type) {
+	case string:
+		if len(t) <= elideLongArgMin || elisionMarkerIn(t) != "" {
+			return
+		}
+		for _, s := range ix[len(t)] {
+			if s == t {
+				return
+			}
+		}
+		ix[len(t)] = append(ix[len(t)], t)
+	case map[string]any:
+		for _, x := range t {
+			ix.add(x)
+		}
+	case []any:
+		for _, x := range t {
+			ix.add(x)
+		}
+	}
+}
+
+// argPlaceholderRE is a whole value that is nothing but an argument
+// placeholder (elideLongArgs), with the length it gives.
+var argPlaceholderRE = regexp.MustCompile(`^\[sent in this earlier call, elided to fit context: (\d+) characters(?:; .*)?\]$`)
+
+// original is the text s stood for when s is nothing but an argument
+// placeholder and the run sent exactly one text of its length. Two texts of
+// the same length leave it unknown, and the call is refused as before.
+func (ix sentArgIndex) original(s string) (string, bool) {
+	m := argPlaceholderRE.FindStringSubmatch(strings.TrimSpace(s))
+	if m == nil {
+		return "", false
+	}
+	n, err := strconv.Atoi(m[1])
+	if err != nil || len(ix[n]) != 1 {
+		return "", false
+	}
+	return ix[n][0], true
+}
+
+// restore replaces, in place and at any depth, every value of v that is
+// nothing but an argument placeholder the index can answer, and returns how
+// many it replaced. A placeholder inside other text is left for the refusal:
+// what the rest of that text meant around it is not known.
+func (ix sentArgIndex) restore(v any) (n int) {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, x := range t {
+			if s, ok := x.(string); ok {
+				if orig, ok := ix.original(s); ok {
+					t[k] = orig
+					n++
+				}
+				continue
+			}
+			n += ix.restore(x)
+		}
+	case []any:
+		for i, x := range t {
+			if s, ok := x.(string); ok {
+				if orig, ok := ix.original(s); ok {
+					t[i] = orig
+					n++
+				}
+				continue
+			}
+			n += ix.restore(x)
+		}
+	}
+	return n
+}
+
 // elideLongArgMin is the shortest argument value worth replacing.
 const elideLongArgMin = 400
 

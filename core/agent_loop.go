@@ -661,7 +661,10 @@ type loopRun struct {
 	serialFireTools map[string]bool
 	batchLaneFns    map[string]func(map[string]any) string
 	history         []Message
-	systemPrompt    string
+	// sentArgs is every long argument the run's calls sent, so a call that
+	// sends compaction's placeholder for one gets the text back (restore).
+	sentArgs     sentArgIndex
+	systemPrompt string
 	// Every framework clause below arrives through the prompts registry, which
 	// hands back "" for a block an operator has switched off. One conditional
 	// append here beats fifteen at the call sites.
@@ -1060,6 +1063,12 @@ func (lr *loopRun) setupTools() {
 func (lr *loopRun) setupHistory() {
 	lr.history = make([]Message, len(lr.messages))
 	copy(lr.history, lr.messages)
+	lr.sentArgs = sentArgIndex{}
+	for _, m := range lr.history {
+		for _, tc := range m.ToolCalls {
+			lr.sentArgs.add(map[string]any(tc.Args))
+		}
+	}
 	// Damp prior-turn failure storms before the model re-reads them: rebuilt
 	// tool rounds carry every old error verbatim, and a wall of identical
 	// failures is in-context training data for producing more of them. Keeps
@@ -3978,7 +3987,20 @@ func (lr *loopRun) toolRoundPlanCalls() loopAction {
 		}
 		// A placeholder compaction left in history, sent back as if it were
 		// the text: run, it writes the placeholder over the real content (an
-		// app's notes became the line, and stayed it).
+		// app's notes became the line, and stayed it). A value that is only
+		// the placeholder for an argument this run sent means "the same text
+		// as before", so that text goes back in and the call runs; anything
+		// left over is refused.
+		if lr.sentArgs == nil {
+			lr.sentArgs = sentArgIndex{}
+		}
+		if elisionMarkerIn(map[string]any(tc.Args)) != "" {
+			if n := lr.sentArgs.restore(map[string]any(tc.Args)); n > 0 {
+				Log("[agent_loop] round %d: %s sent %d compaction placeholder(s) for text this run sent earlier; put the text back", lr.round, toolCallLabel(tc), n)
+				lr.emitDiag("placeholder-arg-restored", fmt.Sprintf("%s sent the placeholder for text compaction had taken out of the conversation; it ran with the text this run had sent before.", toolCallLabel(tc)))
+			}
+		}
+		lr.sentArgs.add(map[string]any(tc.Args))
 		if marker := elisionMarkerIn(map[string]any(tc.Args)); marker != "" {
 			Log("[agent_loop] round %d: refused %s: an argument is a compaction placeholder, %s", lr.round, toolCallLabel(tc), marker)
 			lr.emitDiag("placeholder-arg-refused", fmt.Sprintf("Refused %s: an argument was the placeholder for text compaction had taken out of the conversation, not the text.", toolCallLabel(tc)))
