@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -1559,7 +1560,7 @@ func TestTrimmingBeforeSendingNeverCutsTheQuestion(t *testing.T) {
 	const w = 30011 // a window no other test uses: the ratios are shared
 	ask := "Which of these servers should I retire first?\n\n[Recalled notes]\n" + strings.Repeat("a note recalled for this turn. ", 700)
 	lr := &loopRun{cfg: AgentLoopConfig{ContextSize: w}, round: 1, history: []Message{
-		{Role: "assistant", Content: strings.Repeat("an earlier long answer. ", 900)},
+		{Role: "assistant", Content: strings.Repeat("an earlier long answer. ", 3600)},
 		{Role: "user", Content: ask},
 	}}
 	lr.rs.window = w
@@ -1592,22 +1593,22 @@ func TestAMessageCutKeepsItsStartAndEnd(t *testing.T) {
 	}
 }
 
-// When the system prompt, the tools and the reply's room fill the window on
-// their own, trimming history cannot help: it is left alone, and the turn is
-// told why once, not on every round.
+// When the system prompt and the tools fill the window on their own,
+// trimming history cannot help: it is left alone, and the turn is told why
+// once, not on every round.
 func TestTrimmingIsSkippedWhenTheToolsFillTheWindow(t *testing.T) {
 	const w = 30013 // a window no other test uses: the ratios are shared
 	ask := "What is on my calendar today?\n\n[Recalled notes]\n" + strings.Repeat("a note. ", 600)
 	var tools []Tool
-	for i := 0; i < 40; i++ {
+	for i := 0; i < 150; i++ {
 		tools = append(tools, Tool{Name: fmt.Sprintf("tool_%d", i), Description: strings.Repeat("does a thing. ", 60)})
 	}
 	var diags []string
 	lr := &loopRun{cfg: AgentLoopConfig{ContextSize: w, OnDiag: func(kind, detail string) { diags = append(diags, kind) }},
 		round: 1, toolDefs: tools, history: []Message{{Role: "user", Content: ask}}}
 	lr.rs.window = w
-	if w-roundReserve(ToolSchemaTokens(tools)) > 0 {
-		t.Fatalf("the fixture's tools must fill the window: reserve %d", roundReserve(ToolSchemaTokens(tools)))
+	if ToolSchemaTokens(tools) < w {
+		t.Fatalf("the fixture's tools must fill the window: %d", ToolSchemaTokens(tools))
 	}
 	lr.fitBeforeSending()
 	if lr.history[0].Content != ask {
@@ -1680,5 +1681,174 @@ func TestARunSaysWhatItCutAndWhetherItWasMissed(t *testing.T) {
 	}
 	if len(diags) != 0 {
 		t.Errorf("a run that cut nothing reported: %v", diags)
+	}
+}
+
+// The room a round holds back for the thinking and the reply is 26k or a
+// quarter of the window, whichever is less: a fixed 26k left a 32k window no
+// room for any history.
+func TestTheReplysRoomScalesWithTheWindow(t *testing.T) {
+	for _, c := range []struct{ window, tools, want int }{
+		{32000, 0, 8000}, {32000, 4000, 12000}, {131072, 0, genHeadroom}, {200000, 500, genHeadroom + 500}, {0, 7, genHeadroom + 7},
+	} {
+		if got := roundReserve(c.window, c.tools); got != c.want {
+			t.Errorf("roundReserve(%d, %d) = %d, want %d", c.window, c.tools, got, c.want)
+		}
+	}
+}
+
+// smallWindowRun is a round on a 32k-style window: a system prompt and tools
+// that, with a fixed 26k reply room, left no room for history, and a long
+// conversation before the turn's question.
+func smallWindowRun(window int, ask string, diags *[]string) *loopRun {
+	var tools []Tool
+	for i := 0; i < 20; i++ {
+		tools = append(tools, Tool{Name: fmt.Sprintf("tool_%d", i), Description: strings.Repeat("does a thing. ", 60)})
+	}
+	var hist []Message
+	for i := 0; i < 8; i++ {
+		hist = append(hist, Message{Role: "user", Content: fmt.Sprintf("question %d", i)},
+			Message{Role: "assistant", Content: fmt.Sprintf("answer %d: ", i) + strings.Repeat("a long reply. ", 450)})
+	}
+	hist = append(hist, Message{Role: "user", Content: ask})
+	lr := &loopRun{cfg: AgentLoopConfig{ContextSize: window, OnDiag: func(kind, detail string) { *diags = append(*diags, kind) }},
+		round: 1, toolDefs: tools, history: hist, systemPrompt: strings.Repeat("You are a helpful agent. ", 1200)}
+	lr.rs.window = window
+	return lr
+}
+
+// On a small window, where the system prompt, the tools and the reply's room
+// once left no room and nothing was trimmed, the conversation is trimmed to
+// fit before sending and the turn's question goes out whole.
+func TestASmallWindowIsTrimmedBeforeSending(t *testing.T) {
+	const w = 23011 // a window no other test uses: the ratios are shared
+	ask := "QUESTION START: what did we decide? " + strings.Repeat("detail. ", 200) + "QUESTION END"
+	var diags []string
+	lr := smallWindowRun(w, ask, &diags)
+	sys, tools := EstimateTokens(lr.systemPrompt), ToolSchemaTokens(lr.toolDefs)
+	if sys+tools+genHeadroom < w || sys+tools >= w {
+		t.Fatalf("the fixture: system %d + tools %d must fit, and not with a fixed reply room", sys, tools)
+	}
+	if !stillTooBig(lr.history, lr.systemPrompt, tools, w) {
+		t.Fatal("the fixture must start past the window")
+	}
+	lr.fitBeforeSending()
+	if got := lr.history[len(lr.history)-1].Content; got != ask {
+		t.Errorf("the question was cut: %.80q", got)
+	}
+	if n := estimatePromptTokens(lr.history, lr.systemPrompt) + tools; n > w {
+		t.Errorf("sent ~%d tokens into a %d window", n, w)
+	}
+	if len(diags) != 1 || diags[0] != "over-window-trimmed" {
+		t.Errorf("breadcrumbs: %v", diags)
+	}
+}
+
+// A question too large for the window with the rest of the prompt is cut
+// before sending rather than sent past the window: once, keeping its start
+// and end, with a note that gives its real size.
+func TestAQuestionLargerThanTheWindowIsCutOnceBeforeSending(t *testing.T) {
+	const w = 23017
+	paste := "QUESTION START: here is a log\n" + strings.Repeat("2026-12-04 host-a service: request handled, status 200\n", 1600) + "QUESTION END: what failed?"
+	var diags []string
+	lr := smallWindowRun(w, paste, &diags)
+	tools := ToolSchemaTokens(lr.toolDefs)
+	lr.fitBeforeSending()
+	got := lr.history[len(lr.history)-1].Content
+	if !strings.HasPrefix(got, "QUESTION START") || !strings.HasSuffix(got, "QUESTION END: what failed?") {
+		t.Errorf("start or end lost: %.60q ... %.60q", got, got[len(got)-60:])
+	}
+	if strings.Count(got, "[message cut to fit context") != 1 || !strings.Contains(got, fmt.Sprintf("it was %d bytes", len(paste))) {
+		t.Errorf("want one note with the real size %d: %q", len(paste), regexpNote.FindAllString(got, -1))
+	}
+	if n := estimatePromptTokens(lr.history, lr.systemPrompt) + tools; n > w-roundReserve(w, 0)/2 {
+		t.Errorf("sent ~%d tokens into a %d window, past half the reply's room", n, w)
+	}
+	if !containsStr(diags, "over-window-question-cut") {
+		t.Errorf("breadcrumbs: %v", diags)
+	}
+}
+
+var regexpNote = regexp.MustCompile(`\[message cut to fit context: it was \d+ bytes`)
+
+// A body a little past the budget keeps most of itself: a cut takes no more
+// than the history is over by, not half of it.
+func TestACutTakesOnlyWhatIsOver(t *testing.T) {
+	body := strings.Repeat("x", 40000) // ~10000 tokens
+	msgs := []Message{{Role: "user", Content: body}}
+	shrinkLargestBodiesSparing(msgs, 9000, -1, nil)
+	got := len(msgs[0].Content)
+	if got < 30000 || got > 37000 {
+		t.Errorf("a body ~1000 tokens over was cut to %d of %d bytes", got, len(body))
+	}
+	if n := EstimateMessagesTokens(msgs); n > 9000 {
+		t.Errorf("still over: %d", n)
+	}
+}
+
+// A tool result cut more than once is cut from what it was, so its one note
+// gives its real size, not the size of the cut before.
+func TestAToolResultCutTwiceNamesItsRealSize(t *testing.T) {
+	result := strings.Repeat("row of the result\n", 4000) // 72000 bytes
+	msgs := []Message{
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "c1", Name: "read_log"}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "c1", Content: result}}},
+	}
+	shrinkLargestBodiesSparing(msgs, 2000, -1, nil)
+	got := msgs[1].ToolResults[0].Content
+	if strings.Count(got, "[tool result cut to fit context") != 1 || !strings.Contains(got, fmt.Sprintf("it was %d bytes", len(result))) {
+		t.Errorf("want one note with the real size %d: %.160q", len(result), got)
+	}
+	if n := EstimateMessagesTokens(msgs); n > 2000 {
+		t.Errorf("still over: %d", n)
+	}
+}
+
+// A question that fits once the rest of the conversation's text is gone goes
+// out whole: the earlier messages, the newest included, give way first.
+func TestAQuestionThatFitsAloneIsKeptWhole(t *testing.T) {
+	const w = 23021
+	paste := "QUESTION START: here is a log\n" + strings.Repeat("2026-12-04 host-a service: request handled, status 200\n", 470) + "QUESTION END: what failed?"
+	var diags []string
+	lr := smallWindowRun(w, paste, &diags)
+	tools := ToolSchemaTokens(lr.toolDefs)
+	if EstimateTokens(lr.systemPrompt)+tools+EstimateTokens(paste) > w-roundReserve(w, 0)/2 {
+		t.Fatal("the fixture: the question must fit beside the system prompt, the tools and half the reply's room")
+	}
+	lr.fitBeforeSending()
+	if got := lr.history[len(lr.history)-1].Content; got != paste {
+		t.Errorf("the question was cut: %.80q", got)
+	}
+	if n := estimatePromptTokens(lr.history, lr.systemPrompt) + tools; n > w {
+		t.Errorf("sent ~%d tokens into a %d window", n, w)
+	}
+}
+
+// A question that fits the window but leaves the reply less than half its
+// room is cut, once, to leave that room: a prompt 1.5k tokens from the wall
+// gives a thinking model nothing to reply with.
+func TestAQuestionThatLeavesTheReplyTooLittleRoomIsCut(t *testing.T) {
+	const w = 23027
+	paste := "QUESTION START: here is a log\n" + strings.Repeat("2026-12-04 host-a service: request handled, status 200\n", 760) + "QUESTION END: what failed?"
+	var diags []string
+	lr := smallWindowRun(w, paste, &diags)
+	tools := ToolSchemaTokens(lr.toolDefs)
+	whole := EstimateTokens(lr.systemPrompt) + tools + EstimateTokens(paste)
+	if wall := w - roundReserve(w, 0)/2; whole <= wall || whole > w {
+		t.Fatalf("the fixture: system, tools and question (%d) must fit the window %d but not leave half the reply's room (%d)", whole, w, wall)
+	}
+	lr.fitBeforeSending()
+	got := lr.history[len(lr.history)-1].Content
+	if got == paste || !strings.HasPrefix(got, "QUESTION START") || !strings.HasSuffix(got, "QUESTION END: what failed?") {
+		t.Errorf("want the question cut, start and end kept: %.60q ... %.40q", got, got[len(got)-40:])
+	}
+	n := estimatePromptTokens(lr.history, lr.systemPrompt) + tools
+	if n > w-roundReserve(w, 0)/2 {
+		t.Errorf("sent ~%d tokens, past half the reply's room in a %d window", n, w)
+	}
+	// It loses only what it must: cut to the half-room line, not to the
+	// whole reply's room.
+	if n <= w-roundReserve(w, 0) {
+		t.Errorf("sent ~%d tokens: the question was cut past the half-room line (%d)", n, w-roundReserve(w, 0)/2)
 	}
 }

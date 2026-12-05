@@ -482,7 +482,7 @@ func compactHistory(msgs []Message, systemPrompt string, toolTokens, contextSize
 		keepRecentToolMsgs = 1
 		budget = 0 // elide every elidable old body
 	} else {
-		budget = contextSize - EstimateTokens(systemPrompt) - roundReserve(toolTokens)
+		budget = contextSize - EstimateTokens(systemPrompt) - roundReserve(contextSize, toolTokens)
 		// Steady-state cap layered ON TOP of the window-minus-sysprompt
 		// budget — whichever is tighter. Long sessions with a small
 		// sysprompt would otherwise let history fill 75-85% of the
@@ -774,8 +774,25 @@ func shrinkLargestBodies(msgs []Message, budgetTokens int, keep contextKeeper) (
 
 // shrinkLargestBodiesSparing is shrinkLargestBodies that never cuts the text
 // of msgs[spare] (-1 spares nothing).
+//
+// A body cut more than once is cut again from what it was before the first
+// cut, so it carries one note that gives its real size; halving the cut text
+// put a note inside a note and the kept one named the size of the last cut
+// ("it was 7674 bytes" on a 30k paste). A cut takes half at most and no more
+// than the history is over by, so a body a little past the budget keeps most
+// of itself.
 func shrinkLargestBodiesSparing(msgs []Message, budgetTokens, spare int, keep contextKeeper) (reclaimed int) {
 	total := EstimateMessagesTokens(msgs)
+	origText := map[int]string{}
+	origResult := map[[2]int]string{}
+	// keepOf is how much of a body of n bytes the next cut keeps.
+	keepOf := func(n int) int {
+		k := n - ((total-reclaimed-budgetTokens)*4 + 512)
+		if k < n/2 {
+			k = n / 2
+		}
+		return k
+	}
 	for total-reclaimed > budgetTokens {
 		// The largest tool result, else the largest argument-heavy call,
 		// else the largest message text, of what is still above the floor.
@@ -789,10 +806,18 @@ func shrinkLargestBodiesSparing(msgs []Message, budgetTokens, spare int, keep co
 		}
 		if bi >= 0 {
 			body := msgs[bi].ToolResults[bj].Content
-			cut := truncateTail(body, len(body)/2,
+			src, ok := origResult[[2]int{bi, bj}]
+			if !ok {
+				src = body
+				origResult[[2]int{bi, bj}] = src
+			}
+			cut := truncateTail(src, keepOf(len(body)),
 				"[tool result cut to fit context: it was %d bytes, the last %d are kept. "+
-					fmtSafe(rerunOr(keep.pointer("the result of "+toolNameFor(msgs, bi, msgs[bi].ToolResults[bj].ID), body),
+					fmtSafe(rerunOr(keep.pointer("the result of "+toolNameFor(msgs, bi, msgs[bi].ToolResults[bj].ID), src),
 						"Re-run the tool with a narrower query if you need the rest."))+"]")
+			if len(cut) >= len(body) {
+				break // nothing more comes off it
+			}
 			reclaimed += (len(body) - len(cut)) / 4
 			msgs[bi].ToolResults[bj].Content = cut
 			continue
@@ -830,11 +855,19 @@ func shrinkLargestBodiesSparing(msgs []Message, budgetTokens, spare int, keep co
 			break // nothing left above the floor
 		}
 		body := msgs[ci].Content
+		src, ok := origText[ci]
+		if !ok {
+			src = body
+			origText[ci] = src
+		}
 		note := "[message cut to fit context: it was %d bytes; its start and end, %d bytes, are kept]"
-		if ptr := keep.pointer("an earlier "+roleName(msgs[ci].Role)+" message", body); ptr != "" {
+		if ptr := keep.pointer("an earlier "+roleName(msgs[ci].Role)+" message", src); ptr != "" {
 			note = "[message cut to fit context: it was %d bytes; its start and end, %d bytes, are kept. " + fmtSafe(rerunOr(ptr, "")) + "]"
 		}
-		cut := cutMiddle(body, len(body)/2, note)
+		cut := cutMiddle(src, keepOf(len(body)), note)
+		if len(cut) >= len(body) {
+			break // nothing more comes off it
+		}
 		reclaimed += (len(body) - len(cut)) / 4
 		msgs[ci].Content = cut
 	}
@@ -1053,7 +1086,7 @@ func stillTooBig(msgs []Message, systemPrompt string, toolTokens, contextSize in
 	if contextSize <= 0 {
 		return false
 	}
-	return estimatePromptTokens(msgs, systemPrompt) > contextSize-roundReserve(toolTokens)
+	return estimatePromptTokens(msgs, systemPrompt) > contextSize-roundReserve(contextSize, toolTokens)
 }
 
 // turnAsk is the index of the turn's own question: the newest user message
@@ -1103,7 +1136,7 @@ func (lr *loopRun) shrinkToWindow(window int, recovering bool) {
 		spare = turnAsk(lr.history)
 	}
 	if stillTooBig(lr.history, lr.systemPrompt, toolTokens, window) {
-		budget := window - EstimateTokens(lr.systemPrompt) - roundReserve(toolTokens)
+		budget := window - EstimateTokens(lr.systemPrompt) - roundReserve(window, toolTokens)
 		if n := elideOldMessageTextSparing(lr.history, budget, contextRecoveryKeepWhole, spare, keep); n > 0 {
 			Log("[agent_loop] round %d: elided ~%d tokens of older message text to fit the window", lr.round, n)
 		}
@@ -1113,7 +1146,7 @@ func (lr *loopRun) shrinkToWindow(window int, recovering bool) {
 	// did not fit. Observed: 25 of 31 messages folded into a 3.7 KB summary
 	// and the retry still went out at 770 KB.
 	if stillTooBig(lr.history, lr.systemPrompt, toolTokens, window) {
-		budget := window - EstimateTokens(lr.systemPrompt) - roundReserve(toolTokens)
+		budget := window - EstimateTokens(lr.systemPrompt) - roundReserve(window, toolTokens)
 		if n := shrinkLargestBodiesSparing(lr.history, budget, spare, keep); n > 0 {
 			Log("[agent_loop] round %d: the newest messages were the bulk, cut ~%d tokens from their largest bodies", lr.round, n)
 		}
@@ -1144,20 +1177,48 @@ func (lr *loopRun) fitBeforeSending() {
 	}
 	// Measured as stillTooBig measures: the system prompt and history against
 	// what the window leaves after the tools and the reply.
-	limit := window - roundReserve(toolTokens)
-	// The system prompt, the tools and the reply's room fill the window on
-	// their own: no history fits, and trimming toward that cut every message
-	// to the floor on every round. Say so once a turn and leave history alone.
-	if room := limit - EstimateTokens(lr.systemPrompt); room <= 0 {
+	limit := window - roundReserve(window, toolTokens)
+	// The system prompt and the tools fill the window on their own: no
+	// history fits, and nothing cut from it makes the prompt fit. Say so once
+	// a turn and leave history alone.
+	//
+	// Only then. This used to give up when the reply's room did not fit
+	// either, and that room was a fixed 26k: on a 32k window the system
+	// prompt and tools always left none, so nothing was ever trimmed and a
+	// 30k paste went out at 138% of the window. Trimming as far as it goes
+	// still sends the smallest prompt the turn can have, and the most room
+	// for the reply.
+	if EstimateTokens(lr.systemPrompt)+toolTokens >= window {
 		if lr.round <= 1 {
-			Log("[agent_loop] the system prompt (~%d tokens) and tools (~%d) with room for the reply fill the %d-token window (estimate units) before any history: not trimming history, which cannot make it fit",
+			Log("[agent_loop] the system prompt (~%d tokens) and tools (~%d) fill the %d-token window (estimate units) before any history: not trimming history, which cannot make it fit",
 				EstimateTokens(lr.systemPrompt), toolTokens, window)
-			lr.emitDiag("over-window-untrimmable", fmt.Sprintf("The system prompt, the tool definitions and room for the reply fill the model's %d-token window on their own, so trimming the conversation cannot make the prompt fit. Give this agent fewer tools or use a model with a larger window.", lr.cfg.ContextSize))
+			lr.emitDiag("over-window-untrimmable", fmt.Sprintf("The system prompt and the tool definitions fill the model's %d-token window on their own, so trimming the conversation cannot make the prompt fit. Give this agent fewer tools or use a model with a larger window.", lr.cfg.ContextSize))
 		}
 		return
 	}
 	before := estimatePromptTokens(lr.history, lr.systemPrompt)
 	lr.shrinkToWindow(window, false)
+	// The turn's question is spared above, because the round exists to
+	// answer it. When the prompt still leaves less than half the reply's room,
+	// the other messages' text goes first, the newest included (each leaves a
+	// pointer recall can read back): a 30k paste was cut while 6k of earlier
+	// answers stayed. Only then is the question cut, once, keeping its start
+	// and end. Sparing it past that sends a prompt the provider refuses, bills
+	// past the window and reads past 100% on the meter, or leaves a thinking
+	// model ~1.5k tokens, which its thinking spends before any reply.
+	// Both cut to that line, not to the whole reply's room: the question
+	// loses only what it must.
+	wall := window - (roundReserve(window, 0) / 2)
+	budget := wall - EstimateTokens(lr.systemPrompt) - toolTokens
+	if estimatePromptTokens(lr.history, lr.systemPrompt)+toolTokens > wall {
+		elideOldMessageTextSparing(lr.history, budget, 0, turnAsk(lr.history), lr.keeper())
+	}
+	if estimatePromptTokens(lr.history, lr.systemPrompt)+toolTokens > wall {
+		if n := shrinkLargestBodiesSparing(lr.history, budget, -1, lr.keeper()); n > 0 {
+			Log("[agent_loop] round %d: the turn's own message leaves the reply too little of the window; cut ~%d tokens from its middle before sending", lr.round, n)
+			lr.emitDiag("over-window-question-cut", fmt.Sprintf("The message this turn answers is too large for the model's %d-token window with the rest of the prompt, so its middle was cut before sending; its start and end were kept.", lr.cfg.ContextSize))
+		}
+	}
 	after := estimatePromptTokens(lr.history, lr.systemPrompt)
 	Log("[agent_loop] round %d: the system prompt and history were ~%d tokens after compaction, past the ~%d a %d-token window leaves after the tools and the reply (estimate units); trimmed to ~%d before sending",
 		lr.round, before, limit, window, after)
@@ -1174,8 +1235,18 @@ func (lr *loopRun) fitBeforeSending() {
 const genHeadroom = 26000
 
 // roundReserve is what a round holds back from history on top of the system
-// prompt: this turn's tool schemas, as measured, plus genHeadroom.
-func roundReserve(toolTokens int) int { return genHeadroom + toolTokens }
+// prompt in a window of contextSize: this turn's tool schemas, as measured,
+// plus room for the thinking and the reply, genHeadroom or a quarter of the
+// window, whichever is less. A fixed 26k on a 32k window left no room for
+// any history at all, so a small window was never trimmed and every
+// recovery cut to the floor, the turn's own question with it.
+func roundReserve(contextSize, toolTokens int) int {
+	gen := genHeadroom
+	if q := contextSize / 4; contextSize > 0 && q < gen {
+		gen = q
+	}
+	return gen + toolTokens
+}
 
 // ToolSchemaTokens estimates what a catalog's schemas cost in every call: each
 // tool as serialized, at the ~4 bytes a token EstimateTokens uses.
