@@ -185,6 +185,9 @@ func TestClaudeAdaptiveModelsGetTheEffortItself(t *testing.T) {
 
 func TestClaudeBudgetedModelsGetTheBudgetTable(t *testing.T) {
 	clearAdaptive(t)
+	// A model on the budget: adaptive goes first, so the budget is a step a
+	// model is moved to by refusing adaptive.
+	setAdaptedStep("us.anthropic.claude-test-budgeted", fieldThinkingShape, anthThinkBudgeted, nil)
 	want := map[string]float64{"low": 1024, "medium": 4096, "high": 12288}
 	for _, path := range []string{"direct", "bedrock-messages", "bedrock-invoke"} {
 		for level, budget := range want {

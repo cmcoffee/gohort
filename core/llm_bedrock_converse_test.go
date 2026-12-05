@@ -101,7 +101,8 @@ func TestConverseChatRequestAndReply(t *testing.T) {
 		`"toolUseId":"t1"`, `"(no output)"`, `"status":"success"`,
 		`"toolSpec":{"description":"get_time"`, // a blank description is refused; the name stands in
 		`"cachePoint":{"type":"default"}`,
-		`"thinking":{"budget_tokens"`,
+		`"type":"adaptive"`, // a current model: adaptive goes first, with its effort
+		`"output_config":{"effort"`,
 		`"maxTokens":`,
 	} {
 		if !strings.Contains(s, want) {

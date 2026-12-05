@@ -90,8 +90,10 @@ const adaptTable = "request_adaptations"
 // add them, and a fallback kept for ever runs worse than it needs to.
 const adaptRecheckAfter = 30 * 24 * time.Hour
 
-// adaptRefusalMax is how much of a refusal is kept beside its step.
-const adaptRefusalMax = 300
+// adaptRefusalMax is how much of a refusal is kept beside its step. It is the
+// reason a step was taken, read whole in the admin's Details: 300 kept the
+// opening of a provider's error and cut the list of what the model does take.
+const adaptRefusalMax = 4000
 
 // adaptState is the stored adaptations, read once from RootDB and kept in
 // memory, since a step is read on every request. Read again when RootDB is
@@ -124,6 +126,13 @@ func adaptEnsure() {
 		for _, k := range RootDB.Keys(adaptTable) {
 			var a RequestAdaptation
 			if RootDB.Get(adaptTable, k, &a) && a.Field != "" && a.Subject != "" {
+				// A step that is now the field's first (thinking.shape's
+				// adaptive, once adaptive went first) records nothing: the
+				// model is sent it anyway. Dropped, so its row goes.
+				if f, ok := requestFieldFor(a.Field); ok && a.Step == f.top {
+					RootDB.Unset(adaptTable, k)
+					continue
+				}
 				if steps[a.Field] == nil {
 					steps[a.Field] = map[string]RequestAdaptation{}
 				}

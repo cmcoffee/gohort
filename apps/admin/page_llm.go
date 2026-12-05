@@ -216,6 +216,19 @@ func (a *AdminApp) llmSections() []ui.Section {
 					{Field: "refusal", Label: "Its refusal", Flex: 3, Mute: true},
 				},
 				RowActions: []ui.RowAction{
+					// The refusal whole, as text that can be selected and
+					// copied: the row shows two lines of it, and the rest
+					// only as a hover title, which nothing can copy and a
+					// phone cannot show.
+					ui.Expand("Details", ui.RecordView{
+						Pairs: []ui.DisplayPair{
+							{Label: "Model", Field: "model"},
+							{Label: "Refused", Field: "what"},
+							{Label: "Sent instead", Field: "sends"},
+							{Label: "Since", Field: "since", Format: "reltime"},
+							{Label: "Its refusal", Field: "refusal"},
+						},
+					}),
 					{Type: "button", Label: "Forget", Method: "POST", PostTo: "api/llm-adaptations/forget?id={_id}", Compact: true,
 						Confirm: "Send this model the request as configured again? If it refuses again, gohort learns it again from that refusal."},
 				},

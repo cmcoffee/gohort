@@ -12,6 +12,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 // Thinking was honoured by llama.cpp, ollama and Gemini and silently dropped on
@@ -76,8 +77,8 @@ func TestTheThinkingOffSwitchIsLearned(t *testing.T) {
 		if _, _, max := sent(model, 20000); max != 20000 {
 			t.Errorf("%s: a larger allowance was cut to %d", name, max)
 		}
-		if thinkingStyleFor(model) == anthThinkAdaptive {
-			t.Errorf("%s: an off-switch refusal marked it adaptive", name)
+		if thinkingStyleFor(model) != anthThinkAdaptive {
+			t.Errorf("%s: an off-switch refusal moved the thinking shape", name)
 		}
 	}
 	opus := "claude-test-opus-off"
@@ -106,22 +107,87 @@ func TestTheThinkingOffSwitchIsLearned(t *testing.T) {
 	}
 }
 
-// TestAskingForThinkingSendsIt — with the framework's own default budget when
-// none is named, so a Claude call and a llama.cpp call asked for the same thing
-// get the same thing.
+// TestAskingForThinkingSendsIt — adaptive thinking with an effort level, the
+// shape every current model takes. A model on the budget gets the framework's
+// own default budget when none is named, so a Claude call and a llama.cpp call
+// asked for the same thing get the same thing.
 func TestAskingForThinkingSendsIt(t *testing.T) {
-	blk, _, _ := anthThinkingFor(thinkOn(0), 32000)
-	if blk == nil {
-		t.Fatal("asking for thinking produced no thinking block")
+	adaptTestDB(t)
+	blk, out, _ := anthThinkingFor(thinkOn(0), 32000)
+	if blk == nil || blk.Type != "adaptive" || out == nil || out.Effort == "" {
+		t.Fatalf("asking for thinking: sent %+v %+v; want adaptive with an effort", blk, out)
 	}
-	if blk.Type != "enabled" {
-		t.Errorf("type = %q, want enabled", blk.Type)
+	const older = "claude-test-takes-a-budget"
+	setAdaptedStep(older, fieldThinkingShape, anthThinkBudgeted, nil)
+	cfg := thinkOn(0)
+	cfg.Model = older
+	blk, _, _ = anthThinkingFor(cfg, 32000)
+	if blk == nil || blk.Type != "enabled" {
+		t.Fatalf("a model on the budget: sent %+v; want enabled", blk)
 	}
 	if blk.BudgetTokens != anthDefaultThinkBudget {
 		t.Errorf("budget = %d, want the framework default %d", blk.BudgetTokens, anthDefaultThinkBudget)
 	}
-	if blk, _, _ := anthThinkingFor(thinkOn(12000), 32000); blk.BudgetTokens != 12000 {
+	cfg = thinkOn(12000)
+	cfg.Model = older
+	if blk, _, _ := anthThinkingFor(cfg, 32000); blk.BudgetTokens != 12000 {
 		t.Errorf("an explicit budget was not honoured: %d", blk.BudgetTokens)
+	}
+}
+
+// Adaptive goes first, so a current model is never refused for the budget. An
+// older model's refusal of adaptive (its thinking type, or the effort that
+// goes with it) moves it to the budget and the call is retried; a model on the
+// budget that refuses it ("use thinking.type.adaptive") goes back. A
+// refusal pointing TO adaptive never reads as a refusal OF it.
+func TestAdaptiveThinkingGoesFirstAndABudgetIsLearned(t *testing.T) {
+	adaptTestDB(t)
+	refuse := func(model, msg string) error {
+		return noteIfAdaptiveThinking(model, &APIError{Provider: "anthropic", StatusCode: 400, Message: msg})
+	}
+	const fresh = "claude-test-current"
+	if thinkingStyleFor(fresh) != anthThinkAdaptive {
+		t.Fatalf("a model never seen: %q, want adaptive first", thinkingStyleFor(fresh))
+	}
+	for name, msg := range map[string]string{
+		"type":   `thinking.type: Input tag 'adaptive' found using 'type' does not match any of the expected tags: 'disabled', 'enabled'`,
+		"effort": `output_config: Extra inputs are not permitted`,
+	} {
+		model := "claude-test-older-" + name
+		if field, moved := adaptedField(refuse(model, msg)); !moved || field != fieldThinkingShape {
+			t.Errorf("%s: the refusal of adaptive is not marked for a retry on the shape: %q %v", name, field, moved)
+		}
+		if got := thinkingStyleFor(model); got != anthThinkBudgeted {
+			t.Errorf("%s: shape %q, want the budget", name, got)
+		}
+	}
+	back := "claude-test-older-type"
+	if _, moved := adaptedField(refuse(back, `"thinking.type.enabled" is not supported for this model. Use "thinking.type.adaptive" and "output_config.effort" to control thinking behavior.`)); !moved || thinkingStyleFor(back) != anthThinkAdaptive {
+		t.Errorf("a model on the budget that refused it: shape %q, moved %v; want adaptive", thinkingStyleFor(back), moved)
+	}
+	if _, moved := adaptedField(refuse(fresh, `"thinking.type.enabled" is not supported for this model. Use "thinking.type.adaptive"`)); moved || thinkingStyleFor(fresh) != anthThinkAdaptive {
+		t.Error("a refusal of the budget, which adaptive never sends, moved a model on adaptive")
+	}
+	if isAdaptiveThinkingRefusedErr(errors.New(`thinking.type.enabled is not supported for this model. Use thinking.type.adaptive and output_config.effort`)) {
+		t.Error("a refusal pointing to adaptive read as a refusal of it")
+	}
+}
+
+// A stored step that is now the field's first records nothing (adaptive, for
+// a model learned when the budget went first): it is dropped as the store
+// loads, so its row leaves the admin's list.
+func TestAStoredStepThatIsNowTheDefaultIsDropped(t *testing.T) {
+	adaptTestDB(t)
+	RootDB.Set(adaptTable, adaptKey(fieldThinkingShape, "claude-test-was-learned"), RequestAdaptation{
+		Field: fieldThinkingShape, Subject: "claude-test-was-learned", Step: anthThinkAdaptive, Since: time.Now()})
+	reloadAdaptations()
+	adaptEnsure()
+	adaptState.RLock()
+	_, kept := adaptState.steps[fieldThinkingShape]["claude-test-was-learned"]
+	adaptState.RUnlock()
+	var a RequestAdaptation
+	if kept || RootDB.Get(adaptTable, adaptKey(fieldThinkingShape, "claude-test-was-learned"), &a) {
+		t.Error("a stored step equal to the default was kept")
 	}
 }
 
@@ -130,8 +196,13 @@ func TestAskingForThinkingSendsIt(t *testing.T) {
 // and one only slightly above it spends the whole turn thinking and returns
 // nothing, which reads as the model having failed.
 func TestMaxTokensMakesRoomForAnAnswer(t *testing.T) {
+	adaptTestDB(t)
+	// A model on the budget: adaptive has no budget to make room for.
+	const older = "claude-test-budget-room"
+	setAdaptedStep(older, fieldThinkingShape, anthThinkBudgeted, nil)
+	on := func(budget int) ChatConfig { c := thinkOn(budget); c.Model = older; return c }
 	// The default ceiling is BELOW a large budget — the case that would 400.
-	blk, _, max := anthThinkingFor(thinkOn(16000), anthDefaultMaxTokens)
+	blk, _, max := anthThinkingFor(on(16000), anthDefaultMaxTokens)
 	if max <= blk.BudgetTokens {
 		t.Fatalf("max_tokens %d does not exceed the budget %d — the request is rejected outright",
 			max, blk.BudgetTokens)
@@ -140,7 +211,7 @@ func TestMaxTokensMakesRoomForAnAnswer(t *testing.T) {
 		t.Errorf("max_tokens = %d, want budget + headroom", max)
 	}
 	// A caller whose ceiling is already generous keeps it.
-	if _, _, max := anthThinkingFor(thinkOn(4096), 64000); max != 64000 {
+	if _, _, max := anthThinkingFor(on(4096), 64000); max != 64000 {
 		t.Errorf("a generous ceiling was lowered to %d", max)
 	}
 }
@@ -205,14 +276,10 @@ func TestTheProviderIsBelievedAboutItsOwnShape(t *testing.T) {
 	cfg := thinkOn(4096)
 	cfg.Model = "us.anthropic.claude-opus-4-8"
 
+	// The first attempt is adaptive, the shape every current model takes.
 	blk, out, _ := anthThinkingFor(cfg, 32000)
-	if blk.Type != anthThinkBudgeted || out != nil {
-		t.Fatalf("the first attempt should use the budgeted shape, got %+v / %+v", blk, out)
-	}
-	noteAdaptiveThinking(cfg.Model)
-	blk, out, _ = anthThinkingFor(cfg, 32000)
 	if blk.Type != anthThinkAdaptive {
-		t.Errorf("after the model said adaptive, the shape is still %q", blk.Type)
+		t.Fatalf("the first attempt should use the adaptive shape, got %+v / %+v", blk, out)
 	}
 	if out == nil || out.Effort == "" {
 		t.Error("adaptive thinking carries no effort — the model has no dial at all then")
@@ -221,11 +288,17 @@ func TestTheProviderIsBelievedAboutItsOwnShape(t *testing.T) {
 	if blk.BudgetTokens != 0 {
 		t.Errorf("a token budget rode along with adaptive thinking: %d", blk.BudgetTokens)
 	}
+	// An older model that refuses adaptive is believed, and sent the budget.
+	older := thinkOn(4096)
+	older.Model = "anthropic.claude-3-5-sonnet"
+	noteIfAdaptiveThinking(older.Model, &APIError{StatusCode: 400,
+		Message: "thinking.type: Input tag 'adaptive' found using 'type' does not match any of the expected tags: 'disabled', 'enabled'"})
+	if b, o, _ := anthThinkingFor(older, 32000); b.Type != anthThinkBudgeted || o != nil {
+		t.Errorf("after the model refused adaptive, sent %+v / %+v; want the budget and no effort", b, o)
+	}
 	// One model's answer must not speak for another.
-	other := thinkOn(4096)
-	other.Model = "anthropic.claude-3-5-sonnet"
-	if b, _, _ := anthThinkingFor(other, 32000); b.Type != anthThinkBudgeted {
-		t.Error("one model's rejection changed the shape used for a different model")
+	if b, _, _ := anthThinkingFor(cfg, 32000); b.Type != anthThinkAdaptive {
+		t.Error("one model's refusal changed the shape used for a different model")
 	}
 }
 
@@ -294,12 +367,14 @@ func TestTheClientRecordsItsOwnModelName(t *testing.T) {
 		`Use "thinking.type.adaptive" and "output_config.effort"`)
 
 	// The id the CLIENT sends, which may differ from the configured string.
+	// On the budget, so its refusal of the budget is the lesson.
 	sent := bedrockModelID("claude-opus-4-8")
 	if sent == "claude-opus-4-8" {
 		t.Fatalf("the fixture no longer exercises a transformed id: %q", sent)
 	}
-	if err := noteIfAdaptiveThinking(sent, refusal); err != refusal {
-		t.Error("the error was altered on its way out — callers match on it")
+	setAdaptedStep(sent, fieldThinkingShape, anthThinkBudgeted, nil)
+	if err := noteIfAdaptiveThinking(sent, refusal); !errors.Is(err, refusal) {
+		t.Error("the error was lost on its way out — callers match on it")
 	}
 	cfg := thinkOn(4096)
 	cfg.Model = sent
@@ -309,6 +384,7 @@ func TestTheClientRecordsItsOwnModelName(t *testing.T) {
 	}
 	// An unrelated error records nothing.
 	clearAdaptive(t)
+	setAdaptedStep(sent, fieldThinkingShape, anthThinkBudgeted, nil)
 	noteIfAdaptiveThinking(sent, errors.New("api error (429): slow down"))
 	cfg2 := thinkOn(4096)
 	cfg2.Model = sent
@@ -786,7 +862,8 @@ func TestEveryAdaptiveCallAsksToSeeTheThinking(t *testing.T) {
 	on, off := true, false
 	watch := func(string) {}
 	const adaptive, budgeted = "claude-test-display-adaptive", "claude-test-display-budgeted"
-	noteAdaptiveThinking(adaptive)
+	noteThinkingUnasked(adaptive) // seen thinking unasked, so unasked calls carry the display
+	setAdaptedStep(budgeted, fieldThinkingShape, anthThinkBudgeted, nil)
 
 	cases := []struct {
 		name    string
@@ -876,19 +953,26 @@ func TestAModelThatThinksUnaskedIsOnTheAdaptiveShape(t *testing.T) {
 		st.finish("test", nil)
 	}
 
+	setAdaptedStep("claude-test-budget-thinks", fieldThinkingShape, anthThinkBudgeted, nil)
 	messages("claude-test-thinks-unasked", true)
 	converse("claude-test-thinks-unasked-converse")
 	messages("claude-test-thinks-not", false)
+	messages("claude-test-budget-thinks", true)
 	messages("", true) // the call asked about thinking
 
-	for model, want := range map[string]string{
-		"claude-test-thinks-unasked":          anthThinkAdaptive,
-		"claude-test-thinks-unasked-converse": anthThinkAdaptive,
-		"claude-test-thinks-not":              anthThinkBudgeted,
+	for model, want := range map[string]bool{
+		"claude-test-thinks-unasked":          true,
+		"claude-test-thinks-unasked-converse": true,
+		"claude-test-budget-thinks":           true,
+		"claude-test-thinks-not":              false,
 	} {
-		if got := thinkingStyleFor(model); got != want {
-			t.Errorf("%s: shape %q, want %q", model, got, want)
+		if got := thinksUnasked(model); got != want {
+			t.Errorf("%s: seen thinking unasked %v, want %v", model, got, want)
 		}
+	}
+	// A model stored on the budget that thinks unasked takes adaptive.
+	if got := thinkingStyleFor("claude-test-budget-thinks"); got != anthThinkAdaptive {
+		t.Errorf("a model on the budget seen thinking unasked: shape %q, want adaptive", got)
 	}
 	on := true
 	if unaskedThinking(ChatConfig{Model: "m", Think: &on}) != "" || unaskedThinking(ChatConfig{Model: "m"}) != "m" {

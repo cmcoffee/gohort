@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"regexp"
 	"strings"
+	"sync"
 
 	"github.com/cmcoffee/snugforge/apiclient"
 )
@@ -271,34 +272,50 @@ type anthOutputConfig struct {
 // Which a given model wants is not derivable from its id in any way that will
 // keep working: Bedrock ids move constantly and a hardcoded list is a
 // maintenance trap that fails closed on every model released after it was
-// written. So the budgeted shape is tried first and the model is BELIEVED when
-// it says otherwise — see noteAdaptiveThinking. One 400, once per model per
-// process, and every call after it is correct.
+// written. So one shape is tried first and the model is BELIEVED when it says
+// otherwise (fieldThinkingShape). The adaptive shape goes first: every current
+// model takes it and refuses the budget, so trying the budget first cost each
+// of them a refused call and a row under the admin's "Learned from model
+// refusals" that came back every time it was forgotten. An older model that
+// refuses adaptive is moved to the budget the same way, once.
 const (
 	anthThinkBudgeted = "enabled"
 	anthThinkAdaptive = "adaptive"
 )
 
 // fieldThinkingShape is the thinking shape a model takes, a request field
-// (request_adapt.go): the budgeted shape until the model refuses it for the
-// adaptive one.
+// (request_adapt.go): the adaptive shape until the model refuses it for the
+// budget. Each step answers only a refusal of what it sent, so a model stored
+// on the budget that later refuses it goes back to adaptive.
 const fieldThinkingShape = "thinking.shape"
 
 func init() {
 	registerRequestField(requestField{
 		key: fieldThinkingShape,
-		top: anthThinkBudgeted,
+		top: anthThinkAdaptive,
 		next: func(current string, err error) (string, bool) {
-			if current == anthThinkBudgeted && isUnsupportedThinkingTypeErr(err) {
+			switch {
+			case current == anthThinkAdaptive && isAdaptiveThinkingRefusedErr(err):
+				return anthThinkBudgeted, true
+			case current == anthThinkBudgeted && isUnsupportedThinkingTypeErr(err) && !isAdaptiveThinkingRefusedErr(err):
 				return anthThinkAdaptive, true
 			}
 			return "", false
 		},
-		said: func(model, _, _ string, _ error) {
+		said: func(model, _, step string, _ error) {
+			if step == anthThinkBudgeted {
+				Log("[llm] %s takes a thinking token budget rather than adaptive thinking: switching for this model", model)
+				return
+			}
 			Log("[llm] %s takes adaptive thinking rather than a token budget: switching for this model", model)
 		},
 		label: "Thinking, when asked for",
-		sends: func(string) string { return "adaptive thinking with an effort level, not a token budget" },
+		sends: func(step string) string {
+			if step == anthThinkBudgeted {
+				return "a thinking token budget, not adaptive thinking with an effort level"
+			}
+			return "adaptive thinking with an effort level, not a token budget"
+		},
 	})
 }
 
@@ -555,6 +572,37 @@ func isUnsupportedThinkingTypeErr(err error) bool {
 		(strings.Contains(msg, "adaptive") || strings.Contains(msg, "not supported"))
 }
 
+// isAdaptiveThinkingRefusedErr reports whether a model refused the adaptive
+// shape: adaptive named as what it does not take, or output_config refused as
+// a field it does not know (a model older than adaptive thinking).
+//
+// Strict, because adaptive is named in other refusals too. The newer models'
+// refusal of the budget and of thinking "disabled" both SUGGEST it ("use
+// thinking.type.adaptive"), and "output_config.effort is not supported" is a
+// model that knows the field refusing low effort as an off-switch. None of
+// those is this, and reading one as this would move a current model to a
+// budget it refuses.
+func isAdaptiveThinkingRefusedErr(err error) bool {
+	if err == nil {
+		return false
+	}
+	msg := strings.ToLower(err.Error())
+	for _, w := range []string{`"thinking.type.adaptive" is not supported`, "thinking.type.adaptive is not supported",
+		"input tag 'adaptive'", `input tag "adaptive"`, "adaptive thinking is not supported"} {
+		if strings.Contains(msg, w) {
+			return true
+		}
+	}
+	if strings.Contains(msg, "output_config") {
+		for _, w := range []string{"extra inputs", "not permitted", "unrecognized", "unknown field"} {
+			if strings.Contains(msg, w) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // anthThinkingFor builds the thinking block for a call, and returns the
 // max_tokens that must accompany it.
 //
@@ -579,11 +627,13 @@ func anthThinkingFor(cfg ChatConfig, maxTokens int) (*anthThinking, *anthOutputC
 		return anthThinkingOff(cfg.Model, maxTokens)
 	}
 	if cfg.Think == nil {
-		// A model on the adaptive shape thinks when the setting is left out
-		// (noteThinksUnasked learns it from the reply). Sending its default,
-		// {type: adaptive}, is the same call; it is sent only to carry the
-		// display, so the thinking streams (and a page watching sees it).
-		if display := anthShowsThinking(cfg); display != "" && thinkingStyleFor(cfg.Model) == anthThinkAdaptive {
+		// A model seen thinking when the setting was left out
+		// (noteThinksUnasked) is sent its default, {type: adaptive}: the same
+		// call, sent only to carry the display, so the thinking streams (and a
+		// page watching sees it). Only such a model: adaptive is every model's
+		// first shape now, and a model never seen thinking unasked is sent
+		// nothing, so no call that left thinking alone changes.
+		if display := anthShowsThinking(cfg); display != "" && thinksUnasked(cfg.Model) && thinkingStyleFor(cfg.Model) == anthThinkAdaptive {
 			return &anthThinking{Type: anthThinkAdaptive, Display: display}, nil, maxTokens
 		}
 		return nil, nil, maxTokens
@@ -1440,9 +1490,33 @@ func (a *anthStreamState) finish(tag string, cause error) (*Response, error) {
 // to see the thinking (anthThinkingFor). Keyed by the id sent, as
 // noteIfAdaptiveThinking is.
 func (a *anthStreamState) noteThinksUnasked() {
-	if a.thought && a.unasked != "" && thinkingStyleFor(a.unasked) != anthThinkAdaptive {
+	if !a.thought || a.unasked == "" {
+		return
+	}
+	noteThinkingUnasked(a.unasked)
+	if thinkingStyleFor(a.unasked) != anthThinkAdaptive {
 		noteAdaptiveThinking(a.unasked)
 	}
+}
+
+// thinksUnaskedModels is the models seen thinking on a call that left
+// thinking unasked, for this process. Held apart from the thinking shape: the
+// shape said it while the budget went first, and with adaptive first it says
+// nothing about whether a model thinks unasked.
+var thinksUnaskedModels sync.Map
+
+// noteThinkingUnasked records that model thought on a call that left
+// thinking unasked.
+func noteThinkingUnasked(model string) {
+	if model = strings.TrimSpace(model); model != "" {
+		thinksUnaskedModels.Store(model, true)
+	}
+}
+
+// thinksUnasked reports whether model has been seen thinking unasked.
+func thinksUnasked(model string) bool {
+	_, ok := thinksUnaskedModels.Load(strings.TrimSpace(model))
+	return ok
 }
 
 // unaskedThinking is the model id to learn from (anthStreamState.unasked):
@@ -1588,14 +1662,15 @@ func noteIfAdaptiveThinking(model string, err error) error {
 	// A refused off-switch is its own lesson: it says how this model turns
 	// thinking off, not that it wants adaptive thinking when asked to think.
 	if strings.TrimSpace(model) != "" {
-		for _, field := range []string{fieldThinkingOff, fieldThinkingDisplay, fieldMaxTokens} {
+		// The shape first: an older model's refusal of adaptive lists the
+		// types it takes ('disabled', 'enabled'), which the off-switch would
+		// otherwise read as a refusal of its own "disabled". Its own matcher
+		// is strict enough that no off-switch refusal reads as one of adaptive.
+		for _, field := range []string{fieldThinkingShape, fieldThinkingOff, fieldThinkingDisplay, fieldMaxTokens} {
 			if adaptFrom(model, field, err) {
 				return adaptedRetry{field: field, error: err}
 			}
 		}
-	}
-	if isUnsupportedThinkingTypeErr(err) {
-		noteAdaptiveThinking(model)
 	}
 	return err
 }
