@@ -251,7 +251,9 @@ func inspectRunToolDef(sess *ToolSession, owner string) AgentToolDef {
 				if d.InputTokens > 0 {
 					line += fmt.Sprintf(", provider charged %d", d.InputTokens)
 				}
-				if d.Tight {
+				if d.Window > 0 && d.Headroom < 0 {
+					line += ", OVER: this prompt went past the window and the provider took it"
+				} else if d.Tight {
 					line += ", TIGHT: this prompt was within a tenth of the window, which fails intermittently rather than cleanly"
 				}
 				task += line + "\n"

@@ -1034,6 +1034,13 @@ type AgentLoopConfig struct {
 	// placeholder is part of the prompt.
 	KeepDropped func(label, text string) string
 
+	// ReadsBackCut reports whether a call reads back text the loop cut to fit
+	// the window (recall of a kept id, paging a capped result): each such call
+	// says the model needed something that was cut, and the run's record of
+	// its cuts counts them. Nil counts none; re-running a tool whose result
+	// was cut is counted either way.
+	ReadsBackCut func(name string, args map[string]any) bool
+
 	// TurnNotes supplies volatile, turn-scoped context to append to the newest
 	// user message. Called once with that message's text, before the first LLM
 	// call; return "" to add nothing.

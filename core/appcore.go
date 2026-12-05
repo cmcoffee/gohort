@@ -323,8 +323,18 @@ func (T *AppCore) LeadContextSize() int {
 // leaves compaction off exactly as before — no invented number.
 // LoopContextWindow is the window an agent loop on this app plans against:
 // the smaller tier's configured size, lowered to what the provider actually
-// granted if it recently refused a prompt. 0 when no provider reports one.
-func (T *AppCore) LoopContextWindow() int { return effectiveContextSize(T.loopContextSize()) }
+// granted if it recently refused a prompt, in the estimate's own units (shrunk
+// by what the estimate is measured to miss, tokenRatio) as compaction plans.
+// 0 when no provider reports one.
+//
+// In estimate units because its one caller compares estimates with it: the
+// catalog fit held tools back past 40% of the window, measured 63k of 200k
+// (32%) and held none, while Claude counted those 63k as 113k, 57% of the
+// window before a word of history.
+func (T *AppCore) LoopContextWindow() int {
+	configured := T.loopContextSize()
+	return calibratedWindow(effectiveContextSize(configured), configured)
+}
 
 func (T *AppCore) loopContextSize() int {
 	worker, lead := T.WorkerContextSize(), T.LeadContextSize()

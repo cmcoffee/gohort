@@ -309,3 +309,24 @@ func TestALiveSendMarksAPersonWaiting(t *testing.T) {
 		t.Error("the chat turn no longer marks a live send as having a person waiting")
 	}
 }
+
+// The calls that read back what the loop cut: recall of a kept id and paging
+// a capped result. Recall of anything else is ordinary recall.
+func TestTheReadBacksOfCutText(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		args map[string]any
+		want bool
+	}{
+		{"recall", map[string]any{"id": "res:3f9a"}, true},
+		{"recall", map[string]any{"id": " res:3f9a@8000"}, true},
+		{"read_output", map[string]any{"handle": "out-1"}, true},
+		{"recall", map[string]any{"id": "doc:1234"}, false},
+		{"recall", map[string]any{"query": "the firewall"}, false},
+		{"fetch_url", map[string]any{"url": "https://example.com"}, false},
+	} {
+		if got := readsBackCut(c.name, c.args); got != c.want {
+			t.Errorf("%s %v: %v, want %v", c.name, c.args, got, c.want)
+		}
+	}
+}

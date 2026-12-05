@@ -321,3 +321,30 @@ func TestTheHistoryBudgetLeavesRoomForTheMeasuredSchemas(t *testing.T) {
 		t.Errorf("ToolSchemaTokens = %d, want ~1000 for a 4k-byte schema", got)
 	}
 }
+
+// The digest's headroom is judged by the provider's count of the whole prompt
+// once there is one. On a Claude model behind a cache the estimate's headroom
+// said 9159 tokens from a 200k window and "provider charged 4" (the uncached
+// remainder) of a prompt that went out at 343k; that is now said as over.
+func TestTheDigestJudgesHeadroomByTheProvidersCount(t *testing.T) {
+	d := PromptDigest{Window: 200000, Estimated: 190841, Headroom: 9159, Tight: true}
+	d.measured(343529, 200000)
+	if d.InputTokens != 343529 || d.Headroom != 200000-343529 || !d.Tight || d.Window != 200000 {
+		t.Errorf("measured: %+v", d)
+	}
+	lines := captureLog(t)
+	emitPromptDigest(context.Background(), AgentLoopConfig{}, d)
+	if got := strings.Join(*lines, "\n"); !strings.Contains(got, "OVER WINDOW") || !strings.Contains(got, "143529 tokens past the window") || !strings.Contains(got, "provider charged 343529") {
+		t.Errorf("log: %s", got)
+	}
+	roomy := PromptDigest{Window: 180000, Estimated: 170000, Headroom: 10000, Tight: true}
+	roomy.measured(120000, 200000)
+	if roomy.Tight || roomy.Headroom != 80000 {
+		t.Errorf("a measured prompt well inside the window: %+v", roomy)
+	}
+	none := PromptDigest{Window: 200000, Estimated: 190000, Headroom: 10000}
+	none.measured(0, 200000)
+	if none.Headroom != 10000 || none.InputTokens != 0 {
+		t.Errorf("no count leaves the estimate's judgement: %+v", none)
+	}
+}

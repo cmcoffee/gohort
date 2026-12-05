@@ -29,8 +29,9 @@ import (
 // separate, per-agent, off-by-default thing and is deliberately not here.
 //
 // Token counts are estimates (EstimateTokens is chars/4) EXCEPT InputTokens,
-// which is what the provider actually charged. When the two disagree badly, the
-// provider is right and the estimator is the thing to fix.
+// which is the whole prompt as the provider counted it, cached part included.
+// When the two disagree badly, the provider is right and the estimator is the
+// thing to fix.
 type PromptDigest struct {
 	SystemBytes   int      `json:"system_bytes"`
 	SystemTokens  int      `json:"system_tokens"`
@@ -45,8 +46,8 @@ type PromptDigest struct {
 	InputTokens   int      `json:"input_tokens,omitempty"`
 	Prefilled     int      `json:"prefilled,omitempty"` // prompt tokens the provider re-prefilled (the rest was cached)
 	PrefillMS     float64  `json:"prefill_ms,omitempty"`
-	Headroom      int      `json:"headroom,omitempty"` // window minus the estimated prompt; negative means over
-	Tight         bool     `json:"tight,omitempty"`    // estimated prompt is within a tenth of the window
+	Headroom      int      `json:"headroom,omitempty"` // window minus the prompt (the provider's count once there is one); negative means over
+	Tight         bool     `json:"tight,omitempty"`    // the prompt is within a tenth of the window
 
 	// Estimated is the whole prompt as the loop measured it before the call.
 	// A stored FIELD rather than a method over the parts: this is a record of
@@ -162,7 +163,9 @@ func emitPromptDigest(ctx context.Context, cfg AgentLoopConfig, d PromptDigest) 
 	if d.InputTokens > 0 {
 		line += fmt.Sprintf(", provider charged %d", d.InputTokens)
 	}
-	if d.Tight {
+	if d.Headroom < 0 {
+		Log("[agent_loop] OVER WINDOW: %s, %d tokens past the window. The provider took it, so nothing refused it; compaction planned for a smaller prompt.", line, -d.Headroom)
+	} else if d.Tight {
 		Log("[agent_loop] HEADROOM: %s, %d tokens from the window. A prompt this close to the wall fails intermittently rather than cleanly.", line, d.Headroom)
 	} else {
 		Debug("[agent_loop] %s", line)
@@ -216,6 +219,21 @@ func buildPromptDigest(systemPrompt string, clauseKeys []string, tools []AgentTo
 		d.Tight = d.Headroom < window/10
 	}
 	return d
+}
+
+// measured completes the digest with the provider's count of the whole
+// prompt, cached part included, and judges the headroom by it against the
+// configured window. The estimate's headroom said "9159 tokens from the window"
+// of a prompt that went out 136k past it, and its "provider charged 4" was the
+// uncached remainder of a 343k cache write.
+func (d *PromptDigest) measured(prompt, window int) {
+	d.InputTokens = prompt
+	if prompt <= 0 || window <= 0 {
+		return
+	}
+	d.Window = window
+	d.Headroom = window - prompt
+	d.Tight = d.Headroom < window/10
 }
 
 // promptReuseNote renders the prompt-cache read for the round breadcrumb, or

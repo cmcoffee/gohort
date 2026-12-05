@@ -87,3 +87,20 @@ func TestCompactionIsOnByDefaultAndOptOutIsExplicit(t *testing.T) {
 		t.Error("a negative context size must disable compaction — it is the explicit opt-out")
 	}
 }
+
+// The loop's window is in the estimate's units, shrunk by what the provider
+// is measured to count beyond the estimate, which is what its caller (the
+// tool catalog's fit) compares it with: 63k estimated tokens of prompt and
+// tools read as 32% of a 200k window while Claude counted them as 57%.
+func TestTheLoopWindowIsShrunkByTheMeasuredCorrection(t *testing.T) {
+	const w = 204808 // a window no other test uses: the ratios are shared
+	app := &AppCore{}
+	app.LLM = sizedLLM{w}
+	if got := app.LoopContextWindow(); got != w {
+		t.Fatalf("nothing measured: %d", got)
+	}
+	noteTokenRatio(w, "dense", 100000, 180000)
+	if got, want := app.LoopContextWindow(), calibratedWindow(w, w); got != want || got >= w*3/4 {
+		t.Errorf("a 1.8x model: window %d, want %d", got, want)
+	}
+}

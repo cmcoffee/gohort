@@ -675,6 +675,30 @@ func truncateTail(body string, limit int, noteFormat string) string {
 	return fmt.Sprintf(noteFormat, len(body), len(kept)) + "\n" + kept
 }
 
+// cutMiddle keeps the START and the END of an oversized message, about half
+// of limit each, with the caller's note between them. A message carries its
+// point at the start (what was asked) and, on the user's turn, gohort's
+// recalled notes at the end: a tail-only cut kept the notes and lost the
+// question, and the model answered "your message came through cut off, I only
+// got recall notes". Cuts on rune boundaries.
+func cutMiddle(body string, limit int, noteFormat string) string {
+	if limit <= 0 || len(body) <= limit {
+		return body
+	}
+	h := limit / 2
+	for h > 0 && !utf8.RuneStart(body[h]) {
+		h--
+	}
+	t := len(body) - (limit - h)
+	for t < len(body) && !utf8.RuneStart(body[t]) {
+		t++
+	}
+	if t <= h {
+		return body
+	}
+	return body[:h] + "\n" + fmt.Sprintf(noteFormat, len(body), h+len(body)-t) + "\n" + body[t:]
+}
+
 // elideOldMessageText drops the TEXT of older messages, newest-first-preserved,
 // until history fits. Returns the estimated tokens reclaimed.
 //
@@ -691,6 +715,14 @@ func truncateTail(body string, limit int, noteFormat string) string {
 // keepWhole messages are never touched, because those are the ones the round
 // is actually about.
 func elideOldMessageText(msgs []Message, budgetTokens, keepWhole int, keep contextKeeper) (reclaimed int) {
+	return elideOldMessageTextSparing(msgs, budgetTokens, keepWhole, -1, keep)
+}
+
+// elideOldMessageTextSparing is elideOldMessageText that also never touches
+// msgs[spare] (-1 spares nothing): the turn's own question, which several tool
+// rounds can push out of the newest keepWhole while it is still what the turn
+// is answering.
+func elideOldMessageTextSparing(msgs []Message, budgetTokens, keepWhole, spare int, keep contextKeeper) (reclaimed int) {
 	if len(msgs) <= keepWhole {
 		return 0
 	}
@@ -711,7 +743,7 @@ func elideOldMessageText(msgs []Message, budgetTokens, keepWhole int, keep conte
 	}
 	for i := 0; i < len(msgs)-keepWhole && total > budgetTokens; i++ {
 		body := msgs[i].Content
-		if len(body) <= 400 {
+		if len(body) <= 400 || i == spare {
 			continue
 		}
 		marker := fmt.Sprintf("[earlier message elided to fit context: was %d bytes]", len(body))
@@ -737,6 +769,12 @@ const shrinkBodyFloor = 4096
 // tokens reclaimed. Recovery's last rung: every other one spares the newest
 // messages, which is right until they are what does not fit.
 func shrinkLargestBodies(msgs []Message, budgetTokens int, keep contextKeeper) (reclaimed int) {
+	return shrinkLargestBodiesSparing(msgs, budgetTokens, -1, keep)
+}
+
+// shrinkLargestBodiesSparing is shrinkLargestBodies that never cuts the text
+// of msgs[spare] (-1 spares nothing).
+func shrinkLargestBodiesSparing(msgs []Message, budgetTokens, spare int, keep contextKeeper) (reclaimed int) {
 	total := EstimateMessagesTokens(msgs)
 	for total-reclaimed > budgetTokens {
 		// The largest tool result, else the largest argument-heavy call,
@@ -784,7 +822,7 @@ func shrinkLargestBodies(msgs []Message, budgetTokens int, keep contextKeeper) (
 		}
 		ci, cbest := -1, shrinkBodyFloor
 		for i := range msgs {
-			if len(msgs[i].Content) > cbest {
+			if i != spare && len(msgs[i].Content) > cbest {
 				ci, cbest = i, len(msgs[i].Content)
 			}
 		}
@@ -792,11 +830,11 @@ func shrinkLargestBodies(msgs []Message, budgetTokens int, keep contextKeeper) (
 			break // nothing left above the floor
 		}
 		body := msgs[ci].Content
-		note := "[message cut to fit context: it was %d bytes, the last %d are kept]"
+		note := "[message cut to fit context: it was %d bytes; its start and end, %d bytes, are kept]"
 		if ptr := keep.pointer("an earlier "+roleName(msgs[ci].Role)+" message", body); ptr != "" {
-			note = "[message cut to fit context: it was %d bytes, the last %d are kept. " + fmtSafe(rerunOr(ptr, "")) + "]"
+			note = "[message cut to fit context: it was %d bytes; its start and end, %d bytes, are kept. " + fmtSafe(rerunOr(ptr, "")) + "]"
 		}
-		cut := truncateTail(body, len(body)/2, note)
+		cut := cutMiddle(body, len(body)/2, note)
 		reclaimed += (len(body) - len(cut)) / 4
 		msgs[ci].Content = cut
 	}
@@ -1018,6 +1056,115 @@ func stillTooBig(msgs []Message, systemPrompt string, toolTokens, contextSize in
 	return estimatePromptTokens(msgs, systemPrompt) > contextSize-roundReserve(toolTokens)
 }
 
+// turnAsk is the index of the turn's own question: the newest user message
+// that is a message and not tool results. -1 when there is none.
+func turnAsk(msgs []Message) int {
+	for i := len(msgs) - 1; i >= 0; i-- {
+		if msgs[i].Role == "user" && len(msgs[i].ToolResults) == 0 && strings.TrimSpace(msgs[i].Content) != "" {
+			return i
+		}
+	}
+	return -1
+}
+
+// shrinkToWindow brings the round's history inside window (estimate units),
+// each step only while the round still does not fit. Recovering from a
+// refusal, it first cuts every old tool-result body but the newest and then
+// summarizes the older conversation; both, and always, then older message text
+// and then the largest bodies anywhere. Order matters: cheap-and-lossless,
+// then costly-and-faithful, then cheap-and-lossy. Every cut leaves a pointer
+// through the run's keeper.
+//
+// The first two are recovery's alone. Cutting every result but the newest
+// mid-turn took the results this turn had just read, and the agent went back
+// for them: a recall, the trim, and two more recalls six seconds later. Before
+// sending, routine compaction has already cut the old results, so what is left
+// to trim is older text, and the results the turn is working from stay.
+func (lr *loopRun) shrinkToWindow(window int, recovering bool) {
+	keep := lr.keeper()
+	toolTokens := ToolSchemaTokens(lr.toolDefs)
+	if recovering {
+		compactHistory(lr.history, lr.systemPrompt, toolTokens, window, true, keep)
+	}
+	// Compaction only cuts bodies. If the bulk is ordinary conversation it is
+	// still there, so SUMMARIZE the older span before throwing any of it away.
+	if recovering && stillTooBig(lr.history, lr.systemPrompt, toolTokens, window) {
+		if folded, ok := lr.T.summarizeOldHistory(lr.ctx, lr.history, window, contextRecoveryKeepWhole, keep); ok {
+			lr.history = folded
+		}
+	}
+	// A summarizer that is unavailable, failing or not asked for must not
+	// leave the turn dead when dropping old text would let it run.
+	// Before sending, the turn's own question is never cut: the round exists
+	// to answer it. Recovery may cut it, keeping its start and end, because
+	// a refused turn that cannot shrink is dead.
+	spare := -1
+	if !recovering {
+		spare = turnAsk(lr.history)
+	}
+	if stillTooBig(lr.history, lr.systemPrompt, toolTokens, window) {
+		budget := window - EstimateTokens(lr.systemPrompt) - roundReserve(toolTokens)
+		if n := elideOldMessageTextSparing(lr.history, budget, contextRecoveryKeepWhole, spare, keep); n > 0 {
+			Log("[agent_loop] round %d: elided ~%d tokens of older message text to fit the window", lr.round, n)
+		}
+	}
+	// Every step above spares the newest messages, and when THEY are the bulk
+	// (a few whole files read the round before) the round re-sent most of what
+	// did not fit. Observed: 25 of 31 messages folded into a 3.7 KB summary
+	// and the retry still went out at 770 KB.
+	if stillTooBig(lr.history, lr.systemPrompt, toolTokens, window) {
+		budget := window - EstimateTokens(lr.systemPrompt) - roundReserve(toolTokens)
+		if n := shrinkLargestBodiesSparing(lr.history, budget, spare, keep); n > 0 {
+			Log("[agent_loop] round %d: the newest messages were the bulk, cut ~%d tokens from their largest bodies", lr.round, n)
+		}
+	}
+}
+
+// fitBeforeSending trims a round that routine compaction left past the window
+// before it goes out, rather than after the provider refuses it.
+//
+// Routine compaction cuts old tool results and old call arguments, and spares
+// the newest results, all message text, the system prompt and the tools; a
+// history whose weight is in those stays over. A model that refuses at its
+// window then sends the turn through recovery, but one that takes far more
+// than the window it is configured with (Claude takes 1M against gohort's
+// 200k) never refuses, and the whole prompt went out and was billed: 336k
+// tokens on a turn that said "thanks".
+//
+// No summary here. Recovery summarizes because the turn is otherwise dead;
+// this runs on every round of a long thread past its window, and up to
+// twelve fold calls a round is a minute of waiting and their cost each time.
+// The cuts are deterministic, so a thread trimmed the same way round after
+// round keeps its cached prefix.
+func (lr *loopRun) fitBeforeSending() {
+	window := lr.rs.window
+	toolTokens := ToolSchemaTokens(lr.toolDefs)
+	if !stillTooBig(lr.history, lr.systemPrompt, toolTokens, window) {
+		return
+	}
+	// Measured as stillTooBig measures: the system prompt and history against
+	// what the window leaves after the tools and the reply.
+	limit := window - roundReserve(toolTokens)
+	// The system prompt, the tools and the reply's room fill the window on
+	// their own: no history fits, and trimming toward that cut every message
+	// to the floor on every round. Say so once a turn and leave history alone.
+	if room := limit - EstimateTokens(lr.systemPrompt); room <= 0 {
+		if lr.round <= 1 {
+			Log("[agent_loop] the system prompt (~%d tokens) and tools (~%d) with room for the reply fill the %d-token window (estimate units) before any history: not trimming history, which cannot make it fit",
+				EstimateTokens(lr.systemPrompt), toolTokens, window)
+			lr.emitDiag("over-window-untrimmable", fmt.Sprintf("The system prompt, the tool definitions and room for the reply fill the model's %d-token window on their own, so trimming the conversation cannot make the prompt fit. Give this agent fewer tools or use a model with a larger window.", lr.cfg.ContextSize))
+		}
+		return
+	}
+	before := estimatePromptTokens(lr.history, lr.systemPrompt)
+	lr.shrinkToWindow(window, false)
+	after := estimatePromptTokens(lr.history, lr.systemPrompt)
+	Log("[agent_loop] round %d: the system prompt and history were ~%d tokens after compaction, past the ~%d a %d-token window leaves after the tools and the reply (estimate units); trimmed to ~%d before sending",
+		lr.round, before, limit, window, after)
+	lr.emitDiag("over-window-trimmed", fmt.Sprintf("The prompt was past the model's %d-token window after the usual compaction, so older message text and the largest bodies were cut before it was sent (about %d to %d tokens, estimated).",
+		lr.cfg.ContextSize, before, after))
+}
+
 // genHeadroom is what a round needs beyond its prompt: the thinking and the
 // reply. The reserve was one constant, 34k, "for tool schemas + thinking +
 // reply", sized on a turn carrying ~7.5k tokens of schemas. Builder carries
@@ -1187,11 +1334,23 @@ func noteContextRefusal(configured, refusedTokens int) {
 // tokens was over 208k at the provider, and compaction had been holding the
 // conversation to a budget that was a quarter too generous all along. The
 // provider counts the real number on every reply; comparing it with the
-// estimate for the same prompt gives the correction, kept per configured
-// window (one model, as observedCeilings is kept), and compaction works from
-// a window shrunk by it.
+// estimate for the same prompt gives the correction, and compaction works
+// from a window shrunk by it.
+//
+// Kept per model under each configured window, and the window's correction is
+// the largest of them. Kept per window alone, every model sharing a size fed
+// one number: one whose text runs near four bytes a token held it near 1 while
+// a Claude model's prompts ran 1.76x the estimate, and compaction planned a
+// 191k prompt that went out at 336k. A loop can run on either tier in one
+// turn, so it plans for the model that counts highest, as loopContextSize
+// plans for the smaller window.
 
-var tokenRatios sync.Map // configured window -> float64: real tokens per estimated token
+type ratioKey struct {
+	window int
+	model  string // "" for a count that named no model (a refusal's)
+}
+
+var tokenRatios sync.Map // ratioKey -> float64: real tokens per estimated token
 
 // Bounds on the ratio. Never below 1: a provider that leaves cached tokens
 // out of its count would otherwise read as the estimate running HIGH, and
@@ -1205,7 +1364,7 @@ const (
 // prompt estimated at estimated. It rises quickly and falls slowly, since the
 // cost of guessing low is a refused turn and the cost of guessing high is
 // some history compacted early. Small prompts say little and are skipped.
-func noteTokenRatio(configured, estimated, actual int) {
+func noteTokenRatio(configured int, model string, estimated, actual int) {
 	if configured <= 0 || estimated < 4000 || actual <= 0 {
 		return
 	}
@@ -1216,12 +1375,16 @@ func noteTokenRatio(configured, estimated, actual int) {
 	if r > tokenRatioMax {
 		r = tokenRatioMax
 	}
-	prev := tokenRatio(configured)
+	key := ratioKey{configured, model}
+	prev := tokenRatioMin
+	if v, ok := tokenRatios.Load(key); ok {
+		prev = v.(float64)
+	}
 	next := prev + (r-prev)*0.1
 	if r > prev {
 		next = prev + (r-prev)*0.5
 	}
-	tokenRatios.Store(configured, next)
+	tokenRatios.Store(key, next)
 }
 
 // noteResponseRatio folds in what a reply says its prompt took: the whole
@@ -1234,7 +1397,7 @@ func noteResponseRatio(configured, estimated int, resp *Response) {
 		return
 	}
 	if actual := resp.InputTokens + resp.CacheReadTokens + resp.CacheWriteTokens; actual > 0 {
-		noteTokenRatio(configured, estimated, actual)
+		noteTokenRatio(configured, resp.Model, estimated, actual)
 	}
 }
 
@@ -1267,13 +1430,17 @@ func (lr *loopRun) noteOverWindow(resp *Response) {
 		lr.rs.budget, lr.rs.window, tokenRatio(window))
 }
 
-// tokenRatio is the measured correction for a configured window, 1 when
-// nothing has been measured.
+// tokenRatio is the measured correction for a configured window: the largest
+// any model under it has measured, 1 when none has.
 func tokenRatio(configured int) float64 {
-	if v, ok := tokenRatios.Load(configured); ok {
-		return v.(float64)
-	}
-	return tokenRatioMin
+	r := tokenRatioMin
+	tokenRatios.Range(func(k, v any) bool {
+		if k.(ratioKey).window == configured && v.(float64) > r {
+			r = v.(float64)
+		}
+		return true
+	})
+	return r
 }
 
 // calibratedWindow is window in the estimate's own units: the real window
@@ -1661,4 +1828,121 @@ func transcriptText(msgs []Message) string {
 		}
 	}
 	return strings.TrimSpace(b.String())
+}
+
+// --- what a run cut, and whether it was missed -------------------------------
+//
+// Cuts made to fit the window were visible only as log lines, and whether the
+// model needed what was cut was visible not at all: the one case that showed
+// was a model saying its question had been cut. Every cut goes through the
+// run's keeper (it offers the text to be kept before it goes), so counting
+// there sees all of them; and a call that reads cut text back, or re-runs a
+// tool whose result was cut, is the direct sign that something cut was
+// needed. One record a run, on the turn and in the log, when anything was cut.
+
+// cutTally is what one run cut, by kind, and how often the model came back
+// for something cut.
+type cutTally struct {
+	results, args, messages, folds int
+	bytes                          int
+	readBacks, reruns              int
+}
+
+// count files one cut, sorted by the label its cutter gave the keeper.
+func (c *cutTally) count(label, text string) {
+	switch {
+	case strings.HasPrefix(label, "the result of"), strings.HasPrefix(label, "a tool result"):
+		c.results++
+	case strings.HasPrefix(label, "what "):
+		c.args++
+	case strings.HasPrefix(label, "the conversation before"):
+		c.folds++
+	default:
+		c.messages++
+	}
+	c.bytes += len(text)
+}
+
+// keeper is the run's keeper (AgentLoopConfig.KeepDropped) with every cut
+// counted on the way through. It keeps what the host's keeper keeps and
+// answers what it answers; with no host keeper it keeps nothing, as before.
+func (lr *loopRun) keeper() contextKeeper {
+	inner := contextKeeper(lr.cfg.KeepDropped)
+	return func(label, text string) string {
+		lr.cuts.count(label, text)
+		if inner == nil {
+			return ""
+		}
+		return inner(label, text)
+	}
+}
+
+// noteReadBack counts a call that reads back cut text (the host's
+// ReadsBackCut), or that repeats a call whose result was cut.
+func (lr *loopRun) noteReadBack(tc ToolCall) {
+	if lr.cfg.ReadsBackCut != nil && lr.cfg.ReadsBackCut(tc.Name, tc.Args) {
+		lr.cuts.readBacks++
+		return
+	}
+	if rerunsACutResult(lr.history, tc) {
+		lr.cuts.reruns++
+	}
+}
+
+// rerunsACutResult reports whether an earlier call in msgs has tc's name and
+// arguments and a result that was cut.
+func rerunsACutResult(msgs []Message, tc ToolCall) bool {
+	want := tc.Name + "\x00" + toolArgsJSON(tc.Args)
+	same := map[string]bool{}
+	for _, m := range msgs {
+		for _, c := range m.ToolCalls {
+			if c.ID != tc.ID && c.Name+"\x00"+toolArgsJSON(c.Args) == want {
+				same[c.ID] = true
+			}
+		}
+	}
+	if len(same) == 0 {
+		return false
+	}
+	for _, m := range msgs {
+		for _, r := range m.ToolResults {
+			if same[r.ID] && (strings.HasPrefix(r.Content, "[earlier tool result elided") || strings.HasPrefix(r.Content, "[tool result ")) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// reportCuts puts the run's record of its cuts on the turn and in the log,
+// once, when anything was cut or came back.
+func (lr *loopRun) reportCuts() {
+	c := lr.cuts
+	if c.results+c.args+c.messages+c.folds == 0 && c.readBacks+c.reruns == 0 {
+		return
+	}
+	lr.cuts = cutTally{}
+	var parts []string
+	for _, p := range []struct {
+		n    int
+		what string
+	}{{c.results, "tool result"}, {c.args, "call argument"}, {c.messages, "message"}, {c.folds, "span summarized"}} {
+		if p.n == 1 {
+			parts = append(parts, "1 "+p.what)
+		} else if p.n > 1 {
+			parts = append(parts, fmt.Sprintf("%d %ss", p.n, strings.Replace(p.what, "span summarized", "span", 1)))
+		}
+	}
+	cut := "nothing"
+	if len(parts) > 0 {
+		cut = strings.Join(parts, ", ") + fmt.Sprintf(" (%s)", HumanSize(int64(c.bytes)))
+	}
+	Log("[agent_loop] context cuts this run: %s; read back %d, re-ran %d tool(s) whose result was cut", cut, c.readBacks, c.reruns)
+	detail := "Cut to fit the context window this turn: " + cut + "."
+	if c.readBacks+c.reruns > 0 {
+		detail += fmt.Sprintf(" The model came back for cut text %d time(s) and re-ran %d tool(s) whose result was cut: it needed some of what was cut.", c.readBacks, c.reruns)
+	} else {
+		detail += " The model did not come back for any of it."
+	}
+	lr.emitDiag("context-cuts", detail)
 }

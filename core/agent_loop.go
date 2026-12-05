@@ -665,6 +665,11 @@ type loopRun struct {
 	// sends compaction's placeholder for one gets the text back (restore).
 	sentArgs     sentArgIndex
 	systemPrompt string
+
+	// cuts tallies what the run cut to fit the window and how often the
+	// model came back for something cut (cutTally).
+	cuts cutTally
+
 	// Every framework clause below arrives through the prompts registry, which
 	// hands back "" for a block an operator has switched off. One conditional
 	// append here beats fifteen at the call sites.
@@ -847,6 +852,7 @@ func (lr *loopRun) noteUnshownPictures() {
 }
 
 func (lr *loopRun) exit(resp *Response, history []Message, err error) loopAction {
+	lr.reportCuts()
 	if err == nil {
 		lr.guardOutgoing(resp)
 		lr.settleGuardOutcomes(resp)
@@ -2176,7 +2182,8 @@ func (lr *loopRun) prepareCall() loopAction {
 	// In the estimate's own units: compaction measures history at four
 	// bytes a token, and the real count runs higher (tokenRatio).
 	lr.rs.window = calibratedWindow(lr.rs.window, lr.cfg.ContextSize)
-	lr.rs.budget = compactHistory(lr.history, lr.systemPrompt, ToolSchemaTokens(lr.toolDefs), lr.rs.window, lr.rs.forceCompact, contextKeeper(lr.cfg.KeepDropped))
+	lr.rs.budget = compactHistory(lr.history, lr.systemPrompt, ToolSchemaTokens(lr.toolDefs), lr.rs.window, lr.rs.forceCompact, lr.keeper())
+	lr.fitBeforeSending()
 	// One digest per TURN, measured on the prompt of the first round after
 	// compaction has run — the prompt that is actually sent. Later rounds
 	// grow history with results the model asked for; round 1 is the part a
@@ -2409,40 +2416,11 @@ func (lr *loopRun) callModel() loopAction {
 		noteContextRefusal(lr.cfg.ContextSize, refused)
 		// A refusal states the real size too: the next turn's compaction
 		// learns from it before it is refused again.
-		noteTokenRatio(lr.cfg.ContextSize, refused+ToolSchemaTokens(lr.toolDefs), promptTokensInRefusal(lr.rs.err))
+		noteTokenRatio(lr.cfg.ContextSize, "", refused+ToolSchemaTokens(lr.toolDefs), promptTokensInRefusal(lr.rs.err))
 		window := recoveryWindow(lr.cfg.ContextSize, lr.rs.err, refused)
 		Debug("[agent_loop] round %d: context exceeded, recovering into a %d-token window (refused prompt ~%d tokens)", lr.round, window, refused)
 
-		toolTokens := ToolSchemaTokens(lr.toolDefs)
-		compactHistory(lr.history, lr.systemPrompt, toolTokens, window, true, contextKeeper(lr.cfg.KeepDropped))
-		// Compaction only cuts bodies. If the bulk is ordinary
-		// conversation it is still there, so SUMMARIZE the older span
-		// before considering throwing any of it away — the recovery
-		// ladder is cheap-and-lossless, then costly-and-faithful, then
-		// cheap-and-lossy, in that order.
-		if stillTooBig(lr.history, lr.systemPrompt, toolTokens, window) {
-			if folded, ok := lr.T.summarizeOldHistory(lr.ctx, lr.history, window, contextRecoveryKeepWhole, contextKeeper(lr.cfg.KeepDropped)); ok {
-				lr.history = folded
-			}
-		}
-		// Last resort. A summarizer that is unavailable or failing must
-		// not leave the turn dead when dropping old text would let it run.
-		if stillTooBig(lr.history, lr.systemPrompt, toolTokens, window) {
-			budget := window - EstimateTokens(lr.systemPrompt) - roundReserve(toolTokens)
-			if n := elideOldMessageText(lr.history, budget, contextRecoveryKeepWhole, contextKeeper(lr.cfg.KeepDropped)); n > 0 {
-				Log("[agent_loop] context recovery: summarization unavailable, elided ~%d tokens of older message text", n)
-			}
-		}
-		// Every rung above spares the newest messages, and when THEY are the
-		// bulk (a few whole files read the round before) the retry re-sent
-		// most of what was refused. Observed: 25 of 31 messages folded into a
-		// 3.7 KB summary and the retry still went out at 770 KB.
-		if stillTooBig(lr.history, lr.systemPrompt, toolTokens, window) {
-			budget := window - EstimateTokens(lr.systemPrompt) - roundReserve(toolTokens)
-			if n := shrinkLargestBodies(lr.history, budget, contextKeeper(lr.cfg.KeepDropped)); n > 0 {
-				Log("[agent_loop] context recovery: the newest messages were the bulk, cut ~%d tokens from their largest bodies", n)
-			}
-		}
+		lr.shrinkToWindow(window, true)
 		if lr.rs.streamHandler != nil {
 			lr.rs.resp, lr.rs.err = lr.T.ChatStreamWithReport(lr.ctx, lr.history, lr.rs.streamHandler, lr.rs.callOpts...)
 		} else {
@@ -2577,7 +2555,7 @@ func (lr *loopRun) callModel() loopAction {
 		lr.noteOverWindow(lr.rs.resp)
 	}
 	if lr.digestBuilt && !lr.digestSent {
-		lr.digest.InputTokens = lr.rs.resp.InputTokens
+		lr.digest.measured(lr.rs.resp.InputTokens+lr.rs.resp.CacheReadTokens+lr.rs.resp.CacheWriteTokens, lr.cfg.ContextSize)
 		lr.digest.Prefilled = lr.rs.resp.PromptTokensPrefilled
 		lr.digest.PrefillMS = lr.rs.resp.PrefillMS
 		lr.digestSent = true
@@ -4001,6 +3979,7 @@ func (lr *loopRun) toolRoundPlanCalls() loopAction {
 			}
 		}
 		lr.sentArgs.add(map[string]any(tc.Args))
+		lr.noteReadBack(tc)
 		if marker := elisionMarkerIn(map[string]any(tc.Args)); marker != "" {
 			Log("[agent_loop] round %d: refused %s: an argument is a compaction placeholder, %s", lr.round, toolCallLabel(tc), marker)
 			lr.emitDiag("placeholder-arg-refused", fmt.Sprintf("Refused %s: an argument was the placeholder for text compaction had taken out of the conversation, not the text.", toolCallLabel(tc)))
@@ -4686,7 +4665,7 @@ func (lr *loopRun) dispatchTools() loopAction {
 	// window as they arrive, so one round of whole-file reads cannot put the
 	// next past it (capIngestedResults).
 	_, canPage := lr.handlers["read_output"]
-	if n := capIngestedResults(lr.rs.results, ingestCapsFor(calibratedWindow(effectiveContextSize(lr.cfg.ContextSize), lr.cfg.ContextSize)), canPage, contextKeeper(lr.cfg.KeepDropped)); n > 0 {
+	if n := capIngestedResults(lr.rs.results, ingestCapsFor(calibratedWindow(effectiveContextSize(lr.cfg.ContextSize), lr.cfg.ContextSize)), canPage, lr.keeper()); n > 0 {
 		Log("[agent_loop] round %d: %d tool result(s) larger than a round can carry were capped as they arrived", lr.round, n)
 	}
 	lr.nudgeNotes()

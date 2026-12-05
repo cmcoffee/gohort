@@ -1,6 +1,8 @@
 package orchestrate
 
 import (
+	"strings"
+
 	. "github.com/cmcoffee/gohort/core"
 )
 
@@ -49,5 +51,24 @@ func (t *chatTurn) withLoopBase(cfg AgentLoopConfig) AgentLoopConfig {
 	if cfg.KeepDropped == nil {
 		cfg.KeepDropped = t.contextKeeper(cfg.Tools)
 	}
+	// Which calls read back what was cut, for the run's record of its cuts:
+	// recall of a kept id (res:, the placeholder's pointer) and read_output
+	// paging a result capped as it arrived.
+	if cfg.ReadsBackCut == nil {
+		cfg.ReadsBackCut = readsBackCut
+	}
 	return cfg
+}
+
+// readsBackCut reports whether a call reads back text the loop cut to fit the
+// window (AgentLoopConfig.ReadsBackCut).
+func readsBackCut(name string, args map[string]any) bool {
+	switch name {
+	case "read_output":
+		return true
+	case "recall":
+		id, _ := args["id"].(string)
+		return strings.HasPrefix(strings.TrimSpace(id), "res:")
+	}
+	return false
 }

@@ -676,7 +676,7 @@ func TestTheEstimateIsCorrectedByWhatTheProviderCounts(t *testing.T) {
 	if tokenRatio(w) != 1 || calibratedWindow(100000, w) != 100000 {
 		t.Fatal("nothing measured is no correction")
 	}
-	noteTokenRatio(w, 165510, 208401)
+	noteTokenRatio(w, "m", 165510, 208401)
 	r := tokenRatio(w)
 	if r < 1.1 || r > 1.26 {
 		t.Fatalf("one measurement moves it most of the way up: %.3f", r)
@@ -684,25 +684,25 @@ func TestTheEstimateIsCorrectedByWhatTheProviderCounts(t *testing.T) {
 	if got := calibratedWindow(204800, w); got >= 204800*10/11 {
 		t.Errorf("the window shrinks by it: %d", got)
 	}
-	noteTokenRatio(w, 165510, 208401)
+	noteTokenRatio(w, "m", 165510, 208401)
 	up := tokenRatio(w)
-	noteTokenRatio(w, 100000, 100000)
+	noteTokenRatio(w, "m", 100000, 100000)
 	if down := tokenRatio(w); down >= up || down < up-0.05 {
 		t.Errorf("it falls slowly: %.3f -> %.3f", up, down)
 	}
-	noteTokenRatio(w, 100000, 10) // a count that leaves cache out
+	noteTokenRatio(w, "m", 100000, 10) // a count that leaves cache out
 	if tokenRatio(w) < 1 {
 		t.Error("never below 1")
 	}
 	const big = 204802
 	for i := 0; i < 20; i++ {
-		noteTokenRatio(big, 10000, 90000)
+		noteTokenRatio(big, "m", 10000, 90000)
 	}
 	if tokenRatio(big) > 2 {
 		t.Error("never above 2")
 	}
 	const small = 204803
-	noteTokenRatio(small, 500, 2000)
+	noteTokenRatio(small, "m", 500, 2000)
 	if tokenRatio(small) != 1 {
 		t.Error("a small prompt says too little to learn from")
 	}
@@ -1401,5 +1401,284 @@ func TestALargeResultRemindsTheAgentToNote(t *testing.T) {
 		{ID: "n", Name: noteToolName, Args: map[string]any{"text": "node-3 kernel lines at 21:41"}}}}
 	if stub := run([]AgentToolDef{big, note}, both); reminded(stub, 1) {
 		t.Error("a round that already noted something was reminded to")
+	}
+}
+
+// The correction is kept per model under a window, and the window's is the
+// largest of them. Kept per window alone, a model whose text runs near four
+// bytes a token pulled the number down while a Claude model's prompts ran
+// 1.76x the estimate, and compaction planned a 191k prompt that went out at
+// 336k.
+func TestEachModelKeepsItsOwnCorrection(t *testing.T) {
+	const w = 204807 // a window no other test uses: the ratios are shared
+	noteTokenRatio(w, "dense", 100000, 176000)
+	dense := tokenRatio(w)
+	if dense < 1.3 {
+		t.Fatalf("one dense measurement: %.3f", dense)
+	}
+	for i := 0; i < 30; i++ {
+		noteTokenRatio(w, "prose", 100000, 100000)
+	}
+	if got := tokenRatio(w); got != dense {
+		t.Errorf("another model's counts moved the window's correction: %.3f -> %.3f", dense, got)
+	}
+	noteResponseRatio(w, 100000, &Response{Model: "denser", InputTokens: 4, CacheWriteTokens: 199996})
+	if tokenRatio(w) <= dense {
+		t.Errorf("a model counting higher raises it: %.3f", tokenRatio(w))
+	}
+	if tokenRatio(w+1) != 1 {
+		t.Error("a window's models do not reach another window")
+	}
+}
+
+// A round still past the window after routine compaction is trimmed before it
+// goes out. Routine compaction spares message text, and a model that takes far
+// more than its configured window never refuses, so recovery never ran and the
+// whole prompt was billed. Trimmed without a summary (no extra model call),
+// the newest messages whole, the cut text kept, and a breadcrumb saying so.
+func TestAPromptPastTheWindowIsTrimmedBeforeItIsSent(t *testing.T) {
+	const w = 40007 // a window no other test uses: the ratios are shared
+	var msgs []Message
+	for i := 0; i < 20; i++ {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		msgs = append(msgs, Message{Role: role, Content: fmt.Sprintf("message %d: %s", i, strings.Repeat("a long line of talk ", 400))})
+	}
+	ask := "and so, what now?"
+	msgs = append(msgs, Message{Role: "user", Content: ask})
+	stub := &FakeLLM{Turns: []FakeTurn{{Content: "Here is what now."}}}
+	app := &AppCore{LLM: stub}
+	var kept []keptText
+	var diags []string
+	_, _, err := app.RunAgentLoop(context.Background(), msgs, AgentLoopConfig{
+		MaxRounds: 2, ContextSize: w,
+		KeepDropped: func(label, text string) string {
+			kept = append(kept, keptText{label, text})
+			return "read it back with recall id=res:m"
+		},
+		OnDiag: func(kind, detail string) { diags = append(diags, kind+": "+detail) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stub.Calls() != 1 {
+		t.Fatalf("%d model calls: the trim must not summarize", stub.Calls())
+	}
+	sent := stub.Sent(0)
+	if stillTooBig(sent, "", 0, w) {
+		t.Errorf("the sent prompt is still past the window: ~%d tokens", estimatePromptTokens(sent, ""))
+	}
+	if last := sent[len(sent)-1]; !strings.HasSuffix(last.Content, ask) { // the loop dates the user's turn
+		t.Errorf("the newest message was changed: %q", last.Content)
+	}
+	elided := 0
+	for _, m := range sent {
+		if strings.HasPrefix(m.Content, "[earlier message elided to fit context:") && strings.Contains(m.Content, "recall id=res:m") {
+			elided++
+		}
+	}
+	if elided == 0 || len(kept) == 0 {
+		t.Errorf("elided %d, kept %d: older text is cut and kept", elided, len(kept))
+	}
+	// The trim's own breadcrumb, then the run's record of what it cut.
+	if len(diags) != 2 || !strings.HasPrefix(diags[0], "over-window-trimmed: ") || !strings.HasPrefix(diags[1], "context-cuts: ") {
+		t.Errorf("breadcrumbs: %v", diags)
+	}
+
+	// Inside the window nothing is touched.
+	small := &FakeLLM{Turns: []FakeTurn{{Content: "ok"}}}
+	diags = nil
+	if _, _, err := (&AppCore{LLM: small}).RunAgentLoop(context.Background(), msgs[len(msgs)-3:], AgentLoopConfig{
+		MaxRounds: 2, ContextSize: w, OnDiag: func(kind, detail string) { diags = append(diags, kind) },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	got := small.Sent(0)[len(small.Sent(0))-3:]
+	for i, m := range got[:2] {
+		if m.Content != msgs[len(msgs)-3+i].Content {
+			t.Errorf("message %d changed inside the window", i)
+		}
+	}
+	if !strings.HasSuffix(got[2].Content, ask) {
+		t.Errorf("the newest message changed inside the window: %q", got[2].Content)
+	}
+	if len(diags) != 0 {
+		t.Errorf("breadcrumbs inside the window: %v", diags)
+	}
+}
+
+// Trimming before sending keeps the results the turn is working from. It
+// first cut every tool result but the newest, as recovery does, so results
+// read earlier in the same turn went and the agent recalled them again: a
+// recall, the trim, two more recalls six seconds later. Old text goes instead.
+func TestTrimmingBeforeSendingKeepsTheTurnsResults(t *testing.T) {
+	const w = 40009 // a window no other test uses: the ratios are shared
+	var hist []Message
+	for i := 0; i < 20; i++ {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		hist = append(hist, Message{Role: role, Content: fmt.Sprintf("older talk %d: %s", i, strings.Repeat("words said a while ago ", 360))})
+	}
+	result := strings.Repeat("a line the turn just read\n", 160) // ~4 KB, well under any cap
+	for i := 0; i < 3; i++ {
+		id := fmt.Sprintf("r%d", i)
+		hist = append(hist,
+			Message{Role: "assistant", ToolCalls: []ToolCall{{ID: id, Name: "recall", Args: map[string]any{"query": "q"}}}},
+			Message{Role: "user", ToolResults: []ToolResult{{ID: id, Content: result}}})
+	}
+	lr := &loopRun{cfg: AgentLoopConfig{ContextSize: w}, history: hist, round: 3}
+	lr.rs.window = w
+	if !stillTooBig(lr.history, "", 0, w) {
+		t.Fatal("the fixture must start past the window")
+	}
+	lr.fitBeforeSending()
+	if stillTooBig(lr.history, "", 0, w) {
+		t.Errorf("still past the window: ~%d", estimatePromptTokens(lr.history, ""))
+	}
+	for _, m := range lr.history {
+		for _, r := range m.ToolResults {
+			if r.Content != result {
+				t.Errorf("a result this turn read was cut: %.80s", r.Content)
+			}
+		}
+	}
+	if !strings.HasPrefix(lr.history[0].Content, "[earlier message elided to fit context:") {
+		t.Errorf("the oldest text goes first: %.80s", lr.history[0].Content)
+	}
+}
+
+// The trim before sending never cuts the turn's own question. gohort appends
+// the recalled notes to the user's message, and a cut that kept only the end
+// of the largest message sent the notes without the question: "your message
+// came through cut off, I only got recall notes".
+func TestTrimmingBeforeSendingNeverCutsTheQuestion(t *testing.T) {
+	const w = 30011 // a window no other test uses: the ratios are shared
+	ask := "Which of these servers should I retire first?\n\n[Recalled notes]\n" + strings.Repeat("a note recalled for this turn. ", 700)
+	lr := &loopRun{cfg: AgentLoopConfig{ContextSize: w}, round: 1, history: []Message{
+		{Role: "assistant", Content: strings.Repeat("an earlier long answer. ", 900)},
+		{Role: "user", Content: ask},
+	}}
+	lr.rs.window = w
+	if !stillTooBig(lr.history, "", 0, w) {
+		t.Fatal("the fixture must start past the window")
+	}
+	lr.fitBeforeSending()
+	if lr.history[1].Content != ask {
+		t.Errorf("the turn's question was cut: %.120q", lr.history[1].Content)
+	}
+	if !strings.Contains(lr.history[0].Content, "cut to fit context") {
+		t.Errorf("the other message was not cut: %.80q", lr.history[0].Content)
+	}
+}
+
+// A message that has to be cut keeps its start and its end: what was asked
+// and what came after it.
+func TestAMessageCutKeepsItsStartAndEnd(t *testing.T) {
+	body := "THE QUESTION: what failed overnight?\n" + strings.Repeat("filler line in the middle\n", 2000) + "THE NOTES END HERE"
+	msgs := []Message{{Role: "user", Content: body}}
+	if n := shrinkLargestBodies(msgs, 0, nil); n <= 0 {
+		t.Fatal("nothing was cut")
+	}
+	got := msgs[0].Content
+	if !strings.HasPrefix(got, "THE QUESTION") || !strings.HasSuffix(got, "THE NOTES END HERE") || !strings.Contains(got, "its start and end") {
+		t.Errorf("the cut: %.100q ... %.60q", got, got[len(got)-60:])
+	}
+	if len(got) >= len(body) {
+		t.Error("nothing was taken out")
+	}
+}
+
+// When the system prompt, the tools and the reply's room fill the window on
+// their own, trimming history cannot help: it is left alone, and the turn is
+// told why once, not on every round.
+func TestTrimmingIsSkippedWhenTheToolsFillTheWindow(t *testing.T) {
+	const w = 30013 // a window no other test uses: the ratios are shared
+	ask := "What is on my calendar today?\n\n[Recalled notes]\n" + strings.Repeat("a note. ", 600)
+	var tools []Tool
+	for i := 0; i < 40; i++ {
+		tools = append(tools, Tool{Name: fmt.Sprintf("tool_%d", i), Description: strings.Repeat("does a thing. ", 60)})
+	}
+	var diags []string
+	lr := &loopRun{cfg: AgentLoopConfig{ContextSize: w, OnDiag: func(kind, detail string) { diags = append(diags, kind) }},
+		round: 1, toolDefs: tools, history: []Message{{Role: "user", Content: ask}}}
+	lr.rs.window = w
+	if w-roundReserve(ToolSchemaTokens(tools)) > 0 {
+		t.Fatalf("the fixture's tools must fill the window: reserve %d", roundReserve(ToolSchemaTokens(tools)))
+	}
+	lr.fitBeforeSending()
+	if lr.history[0].Content != ask {
+		t.Error("history was trimmed although nothing could fit")
+	}
+	if len(diags) != 1 || diags[0] != "over-window-untrimmable" {
+		t.Errorf("breadcrumbs on round 1: %v", diags)
+	}
+	lr.round = 2
+	lr.fitBeforeSending()
+	if len(diags) != 1 {
+		t.Errorf("told again on round 2: %v", diags)
+	}
+}
+
+// A run that cut things to fit says so once, on the turn: what it cut, and
+// whether the model came back for any of it (a read-back the host names, or a
+// repeat of a call whose result was cut). A run that cut nothing says nothing.
+func TestARunSaysWhatItCutAndWhetherItWasMissed(t *testing.T) {
+	bigPage := strings.Repeat("content of a long page ", 800)
+	fetch := AgentToolDef{
+		Tool:    Tool{Name: "fetch_page", Description: "Fetch a page.", Parameters: map[string]ToolParam{"n": {Type: "number"}}},
+		Handler: func(context.Context, map[string]any) (string, error) { return bigPage, nil },
+	}
+	recall := AgentToolDef{
+		Tool:    Tool{Name: "recall", Description: "Read back.", Parameters: map[string]ToolParam{"id": {Type: "string"}}},
+		Handler: func(context.Context, map[string]any) (string, error) { return "the kept text", nil },
+	}
+	var turns []FakeTurn
+	for i := 0; i < 8; i++ {
+		turns = append(turns, FakeTurn{ToolCalls: []ToolCall{{ID: fmt.Sprintf("c%d", i), Name: "fetch_page", Args: map[string]any{"n": float64(i)}}}})
+	}
+	turns = append(turns,
+		FakeTurn{ToolCalls: []ToolCall{{ID: "again", Name: "fetch_page", Args: map[string]any{"n": float64(0)}}}},
+		FakeTurn{ToolCalls: []ToolCall{{ID: "back", Name: "recall", Args: map[string]any{"id": "res:abc"}}}},
+		FakeTurn{Content: "Done."})
+	var diags []string
+	_, _, err := (&AppCore{LLM: &FakeLLM{Turns: turns}}).RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "read eight pages"}}, AgentLoopConfig{
+		MaxRounds: 14, Tools: []AgentToolDef{fetch, recall}, ContextSize: 40000,
+		KeepDropped:  func(label, text string) string { return "read it back with recall id=res:p" },
+		ReadsBackCut: func(name string, args map[string]any) bool { return name == "recall" },
+		OnDiag: func(kind, detail string) {
+			if kind == "context-cuts" {
+				diags = append(diags, detail)
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(diags) != 1 {
+		t.Fatalf("context-cuts breadcrumbs: %v", diags)
+	}
+	for _, want := range []string{"tool results", "came back for cut text 1 time(s)", "re-ran 1 tool(s)"} {
+		if !strings.Contains(diags[0], want) {
+			t.Errorf("missing %q in %q", want, diags[0])
+		}
+	}
+
+	diags = nil
+	if _, _, err := (&AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Content: "Hi."}}}}).RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "hello"}}, AgentLoopConfig{
+		MaxRounds: 2, ContextSize: 40000,
+		OnDiag: func(kind, detail string) {
+			if kind == "context-cuts" {
+				diags = append(diags, detail)
+			}
+		},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if len(diags) != 0 {
+		t.Errorf("a run that cut nothing reported: %v", diags)
 	}
 }
