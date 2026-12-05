@@ -218,9 +218,9 @@ func TestAnUnflaggedItemIsAskedWhatRepeats(t *testing.T) {
 // gets it back in the shape its halves are drawn from: a weekday mask and
 // minutes after midnight it never had to write.
 func TestANewTasksTimingIsProposedInWords(t *testing.T) {
-	got, problems := recurringAssistFields("alice", map[string]any{
+	got, problems := scheduleAssistFields("alice", map[string]any{
 		"name": "build-watch", "prompt": "check the build", "time": "weekdays 08:00",
-	}, recurringAssistNow{})
+	}, scheduleAssistNow{}, recurringAssistWords)
 	if len(problems) > 0 {
 		t.Fatalf("problems: %v", problems)
 	}
@@ -235,15 +235,15 @@ func TestANewTasksTimingIsProposedInWords(t *testing.T) {
 		t.Errorf("words not carried: %+v", got)
 	}
 
-	got, problems = recurringAssistFields("alice", map[string]any{
+	got, problems = scheduleAssistFields("alice", map[string]any{
 		"time": "every 15 minutes", "active_from": "09:00", "active_to": "17:00",
-	}, recurringAssistNow{})
+	}, scheduleAssistNow{}, recurringAssistWords)
 	s, _ = got["timing"].(timing.Spec)
 	if len(problems) > 0 || s.How != timing.HowEvery || s.EverySeconds != 900 || !s.HasWindow || s.WindowFrom != 9*60 || s.WindowTo != 17*60 {
 		t.Errorf("an interval in a window read as %+v %v", s, problems)
 	}
 
-	got, _ = recurringAssistFields("alice", map[string]any{"random": true, "times_per_day": 3}, recurringAssistNow{})
+	got, _ = scheduleAssistFields("alice", map[string]any{"random": true, "times_per_day": 3}, scheduleAssistNow{}, recurringAssistWords)
 	if s, _ = got["timing"].(timing.Spec); s.How != timing.HowRandomCount || s.PerDay != 3 {
 		t.Errorf("three random runs a day read as %+v", s)
 	}
@@ -253,14 +253,14 @@ func TestANewTasksTimingIsProposedInWords(t *testing.T) {
 // replacing it; with nothing in the form there is no time for them to go
 // with, and that is said rather than guessed.
 func TestDaysAloneChangeTheTimingTheFormHolds(t *testing.T) {
-	cur := recurringAssistNow{Timing: timing.Spec{How: timing.HowDaily, Times: []int{9 * 60}}}
-	got, problems := recurringAssistFields("alice", map[string]any{"days": "mon,wed,fri"}, cur)
+	cur := scheduleAssistNow{Timing: timing.Spec{How: timing.HowDaily, Times: []int{9 * 60}}}
+	got, problems := scheduleAssistFields("alice", map[string]any{"days": "mon,wed,fri"}, cur, recurringAssistWords)
 	s, _ := got["timing"].(timing.Spec)
 	want := uint8(1<<time.Monday | 1<<time.Wednesday | 1<<time.Friday)
 	if len(problems) > 0 || s.Days != want || s.How != timing.HowDaily || s.Times[0] != 9*60 {
 		t.Errorf("days on a daily timing: %+v %v", s, problems)
 	}
-	if got, problems = recurringAssistFields("alice", map[string]any{"days": "weekends"}, recurringAssistNow{}); len(problems) == 0 || got["timing"] != nil {
+	if got, problems = scheduleAssistFields("alice", map[string]any{"days": "weekends"}, scheduleAssistNow{}, recurringAssistWords); len(problems) == 0 || got["timing"] != nil {
 		t.Errorf("days with no time went through: %+v", got)
 	}
 }
@@ -268,9 +268,9 @@ func TestDaysAloneChangeTheTimingTheFormHolds(t *testing.T) {
 // A part that cannot be read is named and left out; the rest is still
 // filled, so one bad timing does not cost the directive it came with.
 func TestAnUnreadableTimingLeavesTheRestFilled(t *testing.T) {
-	got, problems := recurringAssistFields("alice", map[string]any{
+	got, problems := scheduleAssistFields("alice", map[string]any{
 		"prompt": "check the build", "time": "whenever it feels right", "stop_on": "next tuesday",
-	}, recurringAssistNow{})
+	}, scheduleAssistNow{}, recurringAssistWords)
 	if got["prompt"] != "check the build" {
 		t.Errorf("the directive was lost: %+v", got)
 	}
@@ -282,10 +282,10 @@ func TestAnUnreadableTimingLeavesTheRestFilled(t *testing.T) {
 // The stops land in the Until section's shape, over what the form holds,
 // and the timing never carries an end date of its own.
 func TestTheStopsLandInTheUntilSection(t *testing.T) {
-	cur := recurringAssistNow{Until: untilOut{StopOn: "2026-12-31"}}
-	got, problems := recurringAssistFields("alice", map[string]any{
+	cur := scheduleAssistNow{Until: untilOut{StopOn: "2026-12-31"}}
+	got, problems := scheduleAssistFields("alice", map[string]any{
 		"time": "daily 07:30", "stop_after": 5, "goal": "the PR is merged",
-	}, cur)
+	}, cur, recurringAssistWords)
 	u, _ := got["until"].(map[string]any)
 	if len(problems) > 0 || u["stop_on"] != "2026-12-31" || u["max_runs"] != 5 || u["goal"] != "the PR is merged" {
 		t.Errorf("until: %+v %v", u, problems)
@@ -299,7 +299,7 @@ func TestTheStopsLandInTheUntilSection(t *testing.T) {
 // current values it was shown are never taken back as a proposal.
 func TestTheReplyFillsOnlyWhatItMayPropose(t *testing.T) {
 	raw := "Drafted it.\n\n```fields\n{\"prompt\":\"check the build\",\"time\":\"hourly\",\"current_timing\":{\"how\":\"daily\"}}\n```"
-	rp := recurringAssistParse("alice", assist.Request{Values: map[string]any{}}, raw)
+	rp := scheduleAssistParse("alice", assist.Request{Values: map[string]any{}}, raw, recurringAssistWords, nil)
 	if rp.Fields["prompt"] != "check the build" || rp.Fields["timing"] == nil {
 		t.Errorf("fields: %+v", rp.Fields)
 	}
@@ -329,7 +329,7 @@ func TestTheAssistantIsToldTheRunIsUnwatched(t *testing.T) {
 	if strings.ContainsAny(about, "—…") {
 		t.Error("em-dash or ellipsis character in the brief")
 	}
-	tool := recurringAssistCheckTool("alice")
+	tool := scheduleAssistCheckTool("alice")
 	if out, err := tool.Handler(context.Background(), map[string]any{"time": "weekdays 08:00"}); err != nil || !strings.Contains(out, "08:00") {
 		t.Errorf("check_timing: %v %s", err, out)
 	}
@@ -358,26 +358,95 @@ func TestTheNewTaskAssistantIsTheOwnersOnly(t *testing.T) {
 	}
 }
 
-// The dialog asks the assist on its own route, shows the button only when a
-// worker can help, sends what the form holds, and draws the form again from
-// what comes back; the machine-run dialog has no assistant.
-func TestTheNewTaskDialogOffersAssistance(t *testing.T) {
+// Both New dialogs ask their assist on its own route through one helper,
+// which shows the button only when a worker can help, sends what the form
+// holds with the stored timing read only, and lets each dialog draw itself
+// again from what comes back.
+func TestTheNewDialogsOfferAssistance(t *testing.T) {
 	page := readFile(t, "assets/web_assets.html")
-	at := strings.Index(page, "function newRecurringModal(")
-	end := strings.Index(page, "window.uiRegisterClientAction('orchestrate_new_machine_run'")
-	if at < 0 || end < at {
-		t.Fatal("the dialogs moved")
+	cut := func(from, to string) string {
+		at := strings.Index(page, from)
+		if at < 0 {
+			t.Fatalf("%q moved", from)
+		}
+		rest := page[at:]
+		end := strings.Index(rest, to)
+		if end < 0 {
+			t.Fatalf("%q has no end at %q", from, to)
+		}
+		return rest[:end]
 	}
-	dialog := page[at:end]
-	for _, want := range []string{"recurringAssist(m, agentId,", "'api/console/recurring/assist?agent_id='", "uiFormAssistAvailable(url)",
-		"current_timing: now.timing", "recurringWhenFields(whenHost, next)", "recurringWhatFields(whatHost, next)"} {
-		if !strings.Contains(dialog, want) {
-			t.Errorf("the dialog is missing %q", want)
+	helper := cut("function schedAssist(m, o)", "function schedQuietly(")
+	recurring := cut("function newRecurringModal(", "function schedAssist(")
+	machine := cut("window.uiRegisterClientAction('orchestrate_new_machine_run'", "// Small shared field helpers")
+	for where, wants := range map[string][]string{
+		helper:    {"uiFormAssistAvailable(o.url)", "values.current_timing = now.timing", "o.fields.concat(SCHED_ASSIST_TIMING_FIELDS)", "o.fill(got, o.now())"},
+		recurring: {"schedAssist(m, {", "'api/console/recurring/assist?agent_id='", "recurringWhenFields(whenHost, next)", "recurringWhatFields(whatHost, next)"},
+		machine:   {"schedAssist(m, {", "'api/console/machine-schedule/assist'", "collectTiming = schedTimingFields(whenHost,", "collectUntil = schedUntilFields(whenHost,", "put(machineSel, fields.machine_id)"},
+	} {
+		for _, want := range wants {
+			if !strings.Contains(where, want) {
+				t.Errorf("missing %q", want)
+			}
 		}
 	}
-	machine := page[end:]
-	machine = machine[:strings.Index(machine, "});")]
-	if strings.Contains(machine, "recurringAssist(") {
-		t.Error("the machine-run dialog should have no assistant")
+}
+
+// The machine run's assistant is told the machines that can be scheduled,
+// each with how its first step uses the subject, and can name only one of
+// those: an id it made up, or a machine that converses, is dropped and said.
+func TestTheMachineRunAssistantKnowsTheMachines(t *testing.T) {
+	digest := MachineDef{ID: "m1", Name: "digest", Description: "Summarises a mailbox. Long detail here.", Unattended: true,
+		Phases: []MachinePhase{{Name: "read", Prompt: "Open the mailbox named in {input} and list what arrived since yesterday."}}}
+	plain := MachineDef{ID: "m2", Name: "tidy", Unattended: true, Phases: []MachinePhase{{Name: "go", Prompt: "Tidy the workspace."}}}
+	machines := []runnableMachine{{Def: digest, Label: "digest"}, {Def: plain, Label: "tidy (shared by bob)"}}
+	about := machineRunAssistAbout("alice", machines, time.Date(2026, 12, 5, 9, 0, 0, 0, time.UTC))
+	for _, want := range []string{"nobody watching", "- digest (machine_id m1): Summarises a mailbox.", "Open the mailbox named in {input}", "tidy (shared by bob)", "does not name its input", "\"weekdays 17:00\"", "check_timing"} {
+		if !strings.Contains(about, want) {
+			t.Errorf("the brief is missing %q", want)
+		}
+	}
+	if strings.ContainsAny(about, "—…") {
+		t.Error("em-dash or ellipsis character in the brief")
+	}
+	if !strings.Contains(machineRunAssistAbout("alice", nil, time.Now()), "no machine that can be scheduled") {
+		t.Error("with no machine, the brief should say there is nothing to pick")
+	}
+
+	raw := "Set.\n\n```fields\n{\"name\":\"inbox-digest\",\"machine_id\":\"m9\",\"subject\":\"the support inbox\",\"time\":\"weekdays 07:00\"}\n```"
+	rp := scheduleAssistParse("alice", assist.Request{Values: map[string]any{}}, raw, machineRunAssistWords, func(f map[string]any) []string {
+		return vetProposedMachine(f, machines)
+	})
+	if _, kept := rp.Fields["machine_id"]; kept || rp.Fields["subject"] != "the support inbox" || rp.Fields["timing"] == nil {
+		t.Errorf("an unknown machine should be dropped and the rest kept: %+v", rp.Fields)
+	}
+	if !strings.Contains(rp.Reply, `"m9" is not one that can be scheduled`) {
+		t.Errorf("the reply should say the machine was dropped: %q", rp.Reply)
+	}
+	f := map[string]any{"machine_id": " m1 "}
+	if probs := vetProposedMachine(f, machines); len(probs) > 0 || f["machine_id"] != "m1" {
+		t.Errorf("a listed machine was refused: %v %+v", probs, f)
+	}
+}
+
+// The machines the assistant is offered are the picker's: run-marked only,
+// never an app's own.
+func TestRunnableMachinesAreThePickers(t *testing.T) {
+	schedFixRoutes(t)
+	udb := UserDB(schedFixApp.DB, "alice")
+	for _, d := range []MachineDef{
+		{Name: "runs", Unattended: true, Phases: []MachinePhase{{Name: "a", Prompt: "x"}}},
+		{Name: "talks", Phases: []MachinePhase{{Name: "a", Prompt: "x"}}},
+		{Name: "apps-own", Unattended: true, OwningApp: "someapp", Phases: []MachinePhase{{Name: "a", Prompt: "x"}}},
+	} {
+		d.Owner = "alice"
+		SaveMachineDef(udb, d)
+	}
+	var names []string
+	for _, m := range runnableMachinesFor(udb, "alice") {
+		names = append(names, m.Def.Name)
+	}
+	if strings.Join(names, ",") != "runs" {
+		t.Errorf("runnable machines: %v", names)
 	}
 }

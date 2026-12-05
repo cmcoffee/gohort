@@ -533,45 +533,51 @@ func (T *OrchestrateApp) handleSchedFixFormSave(w http.ResponseWriter, r *http.R
 	}
 }
 
-// ✨ Get assistance in the Scheduler's New recurring task dialog: the shared
-// assist (core/assist) beside the dialog, told what this agent's tools can
-// do and that its runs are unattended, so the directive it drafts is one the
-// agent can carry out with nobody there to answer. It proposes; the person
-// checks the form and clicks Create.
+// ✨ Get assistance in the Scheduler's two New dialogs, a recurring task and
+// a machine run: the shared assist (core/assist) beside the dialog, told the
+// runs are unattended and what the agent's tools or the owner's machines can
+// do, so what it drafts can be carried out with nobody there to answer. It
+// proposes; the person checks the form and clicks Create.
 //
 // The model proposes timing in the words the schedule tool already takes
 // ("weekdays 08:00", "every 15 minutes"), never the dialog's stored shape (a
 // weekday bit mask, minutes after midnight), and Parse turns those words into
-// the shape the dialog's halves are built from, through the same parsers the
-// tool uses. A timing that cannot be read is said in the reply, and the
-// check_timing tool reads one the same way before it is proposed.
+// the shape the dialog's timing and Until sections are built from, through
+// the same parsers the tool uses. A part that cannot be read is said in the
+// reply, and the check_timing tool reads a timing the same way before it is
+// proposed.
 
-// recurringAssistRoute is the assist's route key: its model calls, its turns
-// in the log.
-const recurringAssistRoute = "app.orchestrate.scheduler_new"
-
-// The fields the assistant may propose, in the schedule tool's words.
-var recurringAssistKeys = []string{
-	"name", "prompt",
-	"time", "days", "random", "times_per_day", "min_gap_minutes", "max_gap_minutes", "active_from", "active_to",
-	"stop_on", "stop_after", "goal", "max_attempts",
-}
-
-// Of those, the ones that set when it runs, and the ones that set when it stops.
-var (
-	recurringAssistTimingKeys = []string{"time", "days", "random", "times_per_day", "min_gap_minutes", "max_gap_minutes", "active_from", "active_to"}
-	recurringAssistUntilKeys  = []string{"stop_on", "stop_after", "goal", "max_attempts"}
+// The assists' route keys: their model calls, their turns in the log.
+const (
+	recurringAssistRoute  = "app.orchestrate.scheduler_new"
+	machineRunAssistRoute = "app.orchestrate.scheduler_new_machine"
 )
 
-// registerRecurringAssist puts the assist on its route, outside the console's
-// JSON routes for the same reason as the Fix (registerSchedFixAssist): the
-// assist protocol answers GET as well as POST.
-func (T *OrchestrateApp) registerRecurringAssist() {
+// The fields each dialog's proposal carries as they are; the timing and stop
+// fields below are both dialogs'.
+var (
+	recurringAssistWords  = []string{"name", "prompt"}
+	machineRunAssistWords = []string{"name", "machine_id", "subject"}
+)
+
+// Of the shared fields, the ones that set when it runs, and the ones that set
+// when it stops.
+var (
+	scheduleAssistTimingKeys = []string{"time", "days", "random", "times_per_day", "min_gap_minutes", "max_gap_minutes", "active_from", "active_to"}
+	scheduleAssistUntilKeys  = []string{"stop_on", "stop_after", "goal", "max_attempts"}
+)
+
+// registerScheduleAssists puts the assists on their routes, outside the
+// console's JSON routes for the same reason as the Fix (registerSchedFixAssist):
+// the assist protocol answers GET as well as POST.
+func (T *OrchestrateApp) registerScheduleAssists() {
 	T.HandleFunc("/api/console/recurring/assist", T.handleRecurringAssist)
+	T.HandleFunc("/api/console/machine-schedule/assist", T.handleMachineRunAssist)
 }
 
-// handleRecurringAssist is the assist: POST /api/console/recurring/assist?agent_id=
-// (GET: whether help is available). Signed out is refused before anything.
+// handleRecurringAssist is the recurring task's assist:
+// POST /api/console/recurring/assist?agent_id= (GET: whether help is
+// available). Signed out is refused before anything.
 func (T *OrchestrateApp) handleRecurringAssist(w http.ResponseWriter, r *http.Request) {
 	user := AuthCurrentUser(r)
 	if user == "" {
@@ -597,15 +603,43 @@ func (T *OrchestrateApp) handleRecurringAssist(w http.ResponseWriter, r *http.Re
 			}
 			return recurringAssistAbout(user, rec, agentCatalogPreview(user, rec), T.PreflightAutonomous(user, rec.ID), time.Now()), nil
 		},
-		Tools: func(*http.Request) []AgentToolDef { return []AgentToolDef{recurringAssistCheckTool(user)} },
-		Parse: func(req assist.Request, raw string) assist.Reply { return recurringAssistParse(user, req, raw) },
+		Tools: func(*http.Request) []AgentToolDef { return []AgentToolDef{scheduleAssistCheckTool(user)} },
+		Parse: func(req assist.Request, raw string) assist.Reply {
+			return scheduleAssistParse(user, req, raw, recurringAssistWords, nil)
+		},
 	})(w, r)
 }
 
-// recurringAssistAbout is what the assistant is told: what a recurring task
-// is, how a directive for an unwatched run is written, the words each field
-// takes, what this agent's tools can do, and what an unattended run would
-// have held back.
+// handleMachineRunAssist is the machine run's assist:
+// POST /api/console/machine-schedule/assist (GET: whether help is available).
+// It knows the machines this person may schedule, and a proposal can name
+// only one of those.
+func (T *OrchestrateApp) handleMachineRunAssist(w http.ResponseWriter, r *http.Request) {
+	user := AuthCurrentUser(r)
+	if user == "" {
+		http.Error(w, "sign in first", http.StatusUnauthorized)
+		return
+	}
+	udb := UserDB(T.DB, user)
+	assist.Handler(assist.Spec{
+		Route: machineRunAssistRoute, Label: "Scheduler: set up a machine run", App: "/orchestrate",
+		Core: &T.AppCore, Think: assist.Off, Timeout: 3 * time.Minute,
+		About: func(*http.Request) (string, error) {
+			return machineRunAssistAbout(user, runnableMachinesFor(udb, user), time.Now()), nil
+		},
+		Tools: func(*http.Request) []AgentToolDef { return []AgentToolDef{scheduleAssistCheckTool(user)} },
+		Parse: func(req assist.Request, raw string) assist.Reply {
+			return scheduleAssistParse(user, req, raw, machineRunAssistWords, func(fields map[string]any) []string {
+				return vetProposedMachine(fields, runnableMachinesFor(udb, user))
+			})
+		},
+	})(w, r)
+}
+
+// recurringAssistAbout is what the recurring task's assistant is told: what
+// a recurring task is, how a directive for an unwatched run is written, the
+// words each field takes, what this agent's tools can do, and what an
+// unattended run would have held back.
 func recurringAssistAbout(user string, rec AgentRecord, tools []AgentToolDef, preflight []PreflightFinding, now time.Time) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "The owner is setting up a new recurring task for the agent %q: a directive the agent runs on its own on a schedule, with nobody watching, each result posted into its thread. Help them write it and fill in the form.\n\n", chFirst(rec.Name, rec.ID))
@@ -614,17 +648,12 @@ func recurringAssistAbout(user string, rec AgentRecord, tools []AgentToolDef, pr
 	b.WriteString("What each field takes:\n")
 	b.WriteString("- name: short, e.g. \"build-watch\". Optional: the directive's first line is used when it is empty.\n")
 	b.WriteString("- prompt: the directive, run each time it fires.\n")
-	b.WriteString("- time: when it runs, in words: \"daily 08:00\", \"weekdays 17:00\", \"FRI 21:30\", \"every 15 minutes\", \"hourly\", set times \"09:00,13:00\", \"monthly on the 28th at 9am\", \"monthly on the last day at 9am\", \"every year on Dec 25 at 9am\".\n")
-	b.WriteString("- days: which days, when time does not already say: \"weekdays\", \"weekends\", or \"mon,wed,fri\".\n")
-	b.WriteString("- random: true to run at random moments instead: with times_per_day (1 to 96 a day), or with min_gap_minutes and max_gap_minutes between runs.\n")
-	b.WriteString("- active_from, active_to: a daily window, HH:MM, for \"every\" and random timings: a run that would land outside it waits for the next opening.\n")
-	b.WriteString("- stop_on: the last day it runs, YYYY-MM-DD. stop_after: how many runs, then it stops. goal: what must be true for it to be done (\"the PR is merged\"), judged after each run at the cost of one model call a run, with max_attempts optional. Leave all of these out to run until it is stopped; use a goal only when the task has a real finish.\n")
-	b.WriteString("current_timing and current_until show what the form holds now, as stored (days is a weekday mask with Sunday as 1 and 0 for every day; times are minutes after midnight). Never propose those two: propose the fields above, and only the ones that change. Call check_timing on a timing before you propose it.\n")
+	writeScheduleAssistTimingWords(&b)
 
 	if len(tools) > 0 {
 		b.WriteString("\nWhat the agent's tools can do (by name):\n")
 		for _, td := range tools {
-			fmt.Fprintf(&b, "- %s: %s\n", td.Tool.Name, recurringAssistGist(td.Tool.Description))
+			fmt.Fprintf(&b, "- %s: %s\n", td.Tool.Name, scheduleAssistGist(td.Tool.Description))
 		}
 	}
 	if s := strings.TrimSpace(PreflightSummary(preflight)); s != "" {
@@ -633,9 +662,54 @@ func recurringAssistAbout(user string, rec AgentRecord, tools []AgentToolDef, pr
 	return b.String()
 }
 
-// recurringAssistGist is a tool's description cut to its first sentence and a
-// line's length, so a long catalogue stays a list rather than a manual.
-func recurringAssistGist(desc string) string {
+// machineRunAssistAbout is what the machine run's assistant is told: what a
+// scheduled machine run is, what the subject is for, the words each field
+// takes, and each machine that can be scheduled with how its first step uses
+// the subject.
+func machineRunAssistAbout(user string, machines []runnableMachine, now time.Time) string {
+	var b strings.Builder
+	b.WriteString("The owner is scheduling a machine run: one of their machines, marked to run on its own, started on a timetable with nobody watching. A machine has a fixed job; each run is handed a subject, which its first step reads as its input. Help them pick the machine, write the subject, and fill in the form. If what they want fits none of the machines below, say so: an agent's recurring task may be the better fit, and only machines marked to run rather than converse can be scheduled.\n\n")
+	fmt.Fprintf(&b, "It is now %s in the owner's time zone; every time is local to it.\n\n", now.In(UserLocation(user)).Format("Monday 2006-01-02 15:04"))
+	b.WriteString("What each field takes:\n")
+	b.WriteString("- name: required, short and not already used by one of their schedules, e.g. \"nightly-digest\".\n")
+	b.WriteString("- machine_id: the id of one machine below, never a name.\n")
+	b.WriteString("- subject: what each run is about, the input its first step works on. Read how that machine uses its input below and write what that use expects, naming exactly what it acts on, since no one is there to ask. When the machine needs no real input, leave it empty and the machine's name is used.\n")
+	writeScheduleAssistTimingWords(&b)
+
+	if len(machines) == 0 {
+		b.WriteString("\nThey have no machine that can be scheduled yet: a machine becomes schedulable when its own page marks it to run rather than converse. Say so; there is nothing to pick.\n")
+		return b.String()
+	}
+	b.WriteString("\nThe machines that can be scheduled:\n")
+	for _, m := range machines {
+		fmt.Fprintf(&b, "- %s (machine_id %s)", m.Label, m.Def.ID)
+		if d := scheduleAssistGist(m.Def.Description); d != "" {
+			b.WriteString(": " + d)
+		}
+		b.WriteString("\n")
+		if use := machineInputUse(m.Def); use != "" {
+			fmt.Fprintf(&b, "  Its first step uses the subject: %q\n", use)
+		} else {
+			b.WriteString("  Its first step does not name its input.\n")
+		}
+	}
+	return b.String()
+}
+
+// writeScheduleAssistTimingWords is the timing and stop fields' words, the
+// same for both dialogs.
+func writeScheduleAssistTimingWords(b *strings.Builder) {
+	b.WriteString("- time: when it runs, in words: \"daily 08:00\", \"weekdays 17:00\", \"FRI 21:30\", \"every 15 minutes\", \"hourly\", set times \"09:00,13:00\", \"monthly on the 28th at 9am\", \"monthly on the last day at 9am\", \"every year on Dec 25 at 9am\".\n")
+	b.WriteString("- days: which days, when time does not already say: \"weekdays\", \"weekends\", or \"mon,wed,fri\".\n")
+	b.WriteString("- random: true to run at random moments instead: with times_per_day (1 to 96 a day), or with min_gap_minutes and max_gap_minutes between runs.\n")
+	b.WriteString("- active_from, active_to: a daily window, HH:MM, for \"every\" and random timings: a run that would land outside it waits for the next opening.\n")
+	b.WriteString("- stop_on: the last day it runs, YYYY-MM-DD. stop_after: how many runs, then it stops. goal: what must be true for it to be done (\"the PR is merged\"), judged after each run at the cost of one model call a run, with max_attempts optional. Leave all of these out to run until it is stopped; use a goal only when the work has a real finish.\n")
+	b.WriteString("current_timing and current_until show what the form holds now, as stored (days is a weekday mask with Sunday as 1 and 0 for every day; times are minutes after midnight). Never propose those two: propose the fields above, and only the ones that change. Call check_timing on a timing before you propose it.\n")
+}
+
+// scheduleAssistGist is a description cut to its first sentence and a line's
+// length, so a long catalogue stays a list rather than a manual.
+func scheduleAssistGist(desc string) string {
 	d := strings.Join(strings.Fields(desc), " ")
 	if i := strings.Index(d, ". "); i > 0 {
 		d = d[:i+1]
@@ -650,9 +724,100 @@ func recurringAssistGist(desc string) string {
 	return d
 }
 
-// recurringAssistCheckTool reads a timing the way the form will, so a
+// machineInputUse is the passage of a machine's first step that uses its
+// input ({input} or {original_input}), so the subject can be written for what
+// that step does with it. "" when the step does not name its input.
+func machineInputUse(def MachineDef) string {
+	if len(def.Phases) == 0 {
+		return ""
+	}
+	first := def.Phases[0]
+	for _, ph := range def.Phases {
+		if def.Start != "" && ph.Name == def.Start {
+			first = ph
+			break
+		}
+	}
+	p := strings.Join(strings.Fields(first.Prompt), " ")
+	at := strings.Index(p, "{input}")
+	if at < 0 {
+		at = strings.Index(p, "{original_input}")
+	}
+	if at < 0 {
+		return ""
+	}
+	from, to := max(0, at-120), min(len(p), at+120)
+	for from > 0 && p[from-1] != ' ' {
+		from++
+		if from >= at {
+			break
+		}
+	}
+	for to < len(p) && p[to] != ' ' && to < at+160 {
+		to++
+	}
+	out := strings.TrimSpace(p[from:to])
+	if from > 0 {
+		out = "..." + out
+	}
+	if to < len(p) {
+		out += "..."
+	}
+	return out
+}
+
+// runnableMachine is a machine this person may schedule, labelled as the
+// dialog's picker shows it.
+type runnableMachine struct {
+	Def   MachineDef
+	Label string
+}
+
+// runnableMachinesFor is the machines a schedule may fire for this person:
+// their own and those shared with them, marked to RUN, and not an app's own
+// (scheduled from inside the app). One list for the dialog's picker and its
+// assistant, so the assistant never offers what the picker does not.
+func runnableMachinesFor(udb Database, user string) []runnableMachine {
+	var out []runnableMachine
+	for _, d := range ListMachineDefs(udb, user) {
+		if d.OwningApp != "" || !d.Unattended {
+			// A conversational machine has a step that waits for a person,
+			// and a schedule fires with nobody there.
+			continue
+		}
+		out = append(out, runnableMachine{Def: d, Label: chFirst(strings.TrimSpace(d.Name), d.ID)})
+	}
+	// And the ones somebody shared, labelled with whose they are: two people
+	// can name a machine the same thing.
+	for _, sm := range sharedMachinesFor(user) {
+		if !sm.Def.Unattended {
+			continue
+		}
+		out = append(out, runnableMachine{Def: sm.Def, Label: chFirst(strings.TrimSpace(sm.Def.Name), sm.Def.ID) + " (shared by " + sm.Owner + ")"})
+	}
+	return out
+}
+
+// vetProposedMachine drops a proposed machine_id that is not one this person
+// may schedule, and says so.
+func vetProposedMachine(fields map[string]any, machines []runnableMachine) []string {
+	id, proposed := fields["machine_id"].(string)
+	if !proposed {
+		return nil
+	}
+	for _, m := range machines {
+		if m.Def.ID == strings.TrimSpace(id) {
+			fields["machine_id"] = m.Def.ID
+			return nil
+		}
+	}
+	delete(fields, "machine_id")
+	return []string{fmt.Sprintf("the machine, %q is not one that can be scheduled here", id)}
+}
+
+// scheduleAssistCheckTool reads a timing the way the form will, so a
 // proposal can be checked before it is made.
-func recurringAssistCheckTool(user string) AgentToolDef {
+func scheduleAssistCheckTool(user string) AgentToolDef {
 	params := map[string]ToolParam{
 		"time":            {Type: "string", Description: "When it runs, in words: \"weekdays 08:00\", \"every 15 minutes\", \"09:00,13:00\"."},
 		"days":            {Type: "string", Description: "Optional: \"weekdays\", \"weekends\", or \"mon,wed,fri\"."},
@@ -671,7 +836,7 @@ func recurringAssistCheckTool(user string) AgentToolDef {
 			Caps:        []Capability{CapRead},
 		},
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
-			s, err := recurringAssistTiming(user, args, timing.Spec{})
+			s, err := scheduleAssistTiming(user, args, timing.Spec{})
 			if err != nil {
 				return "", err
 			}
@@ -680,17 +845,23 @@ func recurringAssistCheckTool(user string) AgentToolDef {
 	}
 }
 
-// recurringAssistParse is the turn's answer: the reply, and the proposal in
-// the shape the dialog's halves are built from.
-func recurringAssistParse(user string, req assist.Request, raw string) assist.Reply {
+// scheduleAssistParse is the turn's answer: the reply, and the proposal in
+// the shape the dialog is built from. words are the dialog's own fields,
+// carried as they are; vet, when set, checks them and says what it dropped.
+func scheduleAssistParse(user string, req assist.Request, raw string, words []string, vet func(map[string]any) []string) assist.Reply {
 	allowed := map[string]bool{}
-	for _, k := range recurringAssistKeys {
-		allowed[k] = true
+	for _, keys := range [][]string{words, scheduleAssistTimingKeys, scheduleAssistUntilKeys} {
+		for _, k := range keys {
+			allowed[k] = true
+		}
 	}
 	reply, got, note := assist.SplitFieldsReply(raw, allowed)
-	var cur recurringAssistNow
+	var cur scheduleAssistNow
 	cur.read(req.Values)
-	fields, problems := recurringAssistFields(user, got, cur)
+	fields, problems := scheduleAssistFields(user, got, cur, words)
+	if vet != nil {
+		problems = append(problems, vet(fields)...)
+	}
 	if len(problems) > 0 {
 		note = strings.TrimSpace(note + " (Not filled in: " + strings.Join(problems, "; ") + ".)")
 	}
@@ -703,13 +874,13 @@ func recurringAssistParse(user string, req assist.Request, raw string) assist.Re
 	return assist.Reply{Reply: reply, Fields: fields}
 }
 
-// recurringAssistNow is what the form holds now, as the browser sent it.
-type recurringAssistNow struct {
+// scheduleAssistNow is what the form holds now, as the browser sent it.
+type scheduleAssistNow struct {
 	Timing timing.Spec
 	Until  untilOut
 }
 
-func (n *recurringAssistNow) read(values map[string]any) {
+func (n *scheduleAssistNow) read(values map[string]any) {
 	decode := func(key string, into any) {
 		if v, ok := values[key]; ok && v != nil {
 			if b, err := json.Marshal(v); err == nil {
@@ -721,28 +892,28 @@ func (n *recurringAssistNow) read(values map[string]any) {
 	decode("current_until", &n.Until)
 }
 
-// recurringAssistFields turns a proposal in the schedule tool's words into the
-// dialog's own: name and prompt as they are, timing as a core/timing.Spec, and
-// the stops as the Until section holds them. A part that cannot be read is
-// left out and named in problems; the rest is still filled.
-func recurringAssistFields(user string, got map[string]any, cur recurringAssistNow) (map[string]any, []string) {
+// scheduleAssistFields turns a proposal in the schedule tool's words into the
+// dialog's own: its words as they are, timing as a core/timing.Spec, and the
+// stops as the Until section holds them. A part that cannot be read is left
+// out and named in problems; the rest is still filled.
+func scheduleAssistFields(user string, got map[string]any, cur scheduleAssistNow, words []string) (map[string]any, []string) {
 	out := map[string]any{}
 	var problems []string
-	for _, k := range []string{"name", "prompt"} {
+	for _, k := range words {
 		if v, ok := got[k]; ok {
 			if s, isStr := v.(string); isStr {
 				out[k] = s
 			}
 		}
 	}
-	if recurringAssistHasAny(got, recurringAssistTimingKeys) {
-		if s, err := recurringAssistTiming(user, got, cur.Timing); err != nil {
+	if scheduleAssistHasAny(got, scheduleAssistTimingKeys) {
+		if s, err := scheduleAssistTiming(user, got, cur.Timing); err != nil {
 			problems = append(problems, "the timing, "+err.Error())
 		} else {
 			out["timing"] = s
 		}
 	}
-	if recurringAssistHasAny(got, recurringAssistUntilKeys) {
+	if scheduleAssistHasAny(got, scheduleAssistUntilKeys) {
 		u := cur.Until
 		if _, ok := got["stop_on"]; ok {
 			u.StopOn = strings.TrimSpace(oArgStr(got, "stop_on"))
@@ -767,7 +938,7 @@ func recurringAssistFields(user string, got map[string]any, cur recurringAssistN
 	return out, problems
 }
 
-func recurringAssistHasAny(got map[string]any, keys []string) bool {
+func scheduleAssistHasAny(got map[string]any, keys []string) bool {
 	for _, k := range keys {
 		if _, ok := got[k]; ok {
 			return true
@@ -776,11 +947,11 @@ func recurringAssistHasAny(got map[string]any, keys []string) bool {
 	return false
 }
 
-// recurringAssistTiming reads a timing in the schedule tool's words. A time
+// scheduleAssistTiming reads a timing in the schedule tool's words. A time
 // or random is a new timing, parsed as the tool parses one; days or a window
 // alone change the one the form holds. The end date is the Until section's,
 // so it is not carried here.
-func recurringAssistTiming(user string, args map[string]any, cur timing.Spec) (timing.Spec, error) {
+func scheduleAssistTiming(user string, args map[string]any, cur timing.Spec) (timing.Spec, error) {
 	timeSpec := strings.TrimSpace(oArgStr(args, "time"))
 	random := oArgBool(args, "random")
 	var s timing.Spec
@@ -801,7 +972,7 @@ func recurringAssistTiming(user string, args map[string]any, cur timing.Spec) (t
 			}
 		}
 		plain := map[string]any{}
-		for _, k := range recurringAssistTimingKeys {
+		for _, k := range scheduleAssistTimingKeys {
 			if v, ok := args[k]; ok {
 				plain[k] = v
 			}

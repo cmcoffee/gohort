@@ -489,6 +489,9 @@ func TestTheMachineRunCreatorSendsTimingAndUntil(t *testing.T) {
 		"function schedSelect(options, selected) {", "function schedTime(val) {", "function schedHHMM(m) {",
 		"function schedMinutes(v) {", "function schedDaysRow(mask) {", "function schedWindowRow(spec, label) {",
 		"function schedTimingFields(host, spec) {", "function schedUntilFields(host, until, opts) {",
+		// The dialog's ✨ Get assistance, which steps aside where there is
+		// no assist to offer, as here: Create works the same without it.
+		"function schedAssist(m, o) {", "function schedQuietly(fn) {",
 	} {
 		parts = append(parts, jsSpan(t, src, "      "+fn))
 	}

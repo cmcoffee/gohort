@@ -7563,18 +7563,23 @@
           Object.keys(when).forEach(function(k) { body[k] = when[k]; });
           return body;
         }
-        recurringAssist(m, agentId, {
-          // What the form holds now, without the alerts a half raises over
-          // something unfinished: a half-typed form is what help is for.
+        schedAssist(m, {
+          url: 'api/console/recurring/assist?agent_id=' + encodeURIComponent(agentId),
+          intro: 'Say what you want this agent to do on its own, and how often. It drafts the directive, the timing and when it stops, and puts them in the form for you to check; nothing is created until you click Create.',
+          placeholder: 'e.g. every weekday morning, check the build and tell me only if it failed',
+          page: 'New recurring task: a directive this agent runs on a schedule, unattended.',
+          fields: [
+            {field: 'name', label: 'Name'},
+            {field: 'prompt', label: 'Directive (run each fire)', required: true}
+          ],
           now: function() {
-            var keep = window.uiAlert;
-            window.uiAlert = function() {};
-            try {
+            return schedQuietly(function() {
               var what = collectWhat() || {}, when = collectWhen() || {};
               return {name: what.name || '', prompt: what.prompt || '', 'for': what['for'],
                 timing: when.timing || null, until: when.until || null};
-            } finally { window.uiAlert = keep; }
+            });
           },
+          values: function(now) { return {name: now.name, prompt: now.prompt}; },
           // Each half is drawn again from what it proposed and what the form
           // held, as the editor draws a stored task, so what it fills is what
           // Create sends.
@@ -7634,25 +7639,46 @@
         m.footer.appendChild(createBtn);
       }
 
-      // recurringAssist puts "✨ Get assistance" in a new recurring task's
-      // dialog: the shared assist conversation (scheduler_fix.go)
-      // beside the form, which it fills for the person to check before
-      // Create. Shown only when a worker is there to help. form.now() is what
-      // the form holds; form.fill(fields, now) draws it again from a
-      // proposal and says whether anything changed.
-      function recurringAssist(m, agentId, form) {
-        var url = 'api/console/recurring/assist?agent_id=' + encodeURIComponent(agentId);
+      // schedAssist puts "✨ Get assistance" in a New dialog on the Scheduler:
+      // the shared assist conversation (scheduler_fix.go) beside the form,
+      // which it fills for the person to check before Create. Shown only when
+      // a worker is there to help. o: {url, intro, placeholder, page, fields
+      // (what the assistant may fill, as core/assist fields), now() (what the
+      // form holds), values(now) (what it is shown), fill(fields, now) (draws
+      // the form from a proposal, and says whether anything changed)}.
+      // current_timing and current_until are shown read only: it proposes
+      // timing in words, and the server turns them into the form's shape.
+      var SCHED_ASSIST_TIMING_FIELDS = [
+        {field: 'time', label: 'When it runs, in words'},
+        {field: 'days', label: 'Which days'},
+        {field: 'random', label: 'At random moments', type: 'toggle'},
+        {field: 'times_per_day', label: 'Random runs a day', type: 'number'},
+        {field: 'min_gap_minutes', label: 'Shortest random gap, minutes', type: 'number'},
+        {field: 'max_gap_minutes', label: 'Longest random gap, minutes', type: 'number'},
+        {field: 'active_from', label: 'Daily window from, HH:MM'},
+        {field: 'active_to', label: 'Daily window to, HH:MM'},
+        {field: 'stop_on', label: 'Last day it runs, YYYY-MM-DD'},
+        {field: 'stop_after', label: 'Stop after this many runs', type: 'number'},
+        {field: 'goal', label: 'Done when this is true'},
+        {field: 'max_attempts', label: 'Tries at the goal', type: 'number'},
+        {field: 'current_timing', label: 'When it runs now, as stored (read only)'},
+        {field: 'current_until', label: 'When it stops now, as stored (read only)'}
+      ];
+      function schedAssist(m, o) {
+        // No title bar to sit in, or no assist on this page: the dialog
+        // works as it always did, without the button.
+        if (!m.overlay || !window.uiAssistChat || !window.uiFormAssistAvailable) return;
         var head = m.overlay.querySelector('.ui-orch-modal-h');
         var closeX = m.overlay.querySelector('.ui-orch-modal-h-close');
-        if (!head || !window.uiAssistChat || !window.uiFormAssistAvailable) return;
+        if (!head) return;
         var pill = document.createElement('button');
         pill.type = 'button';
         pill.className = 'ui-form-assist';
-        pill.textContent = '\u2728 Get assistance';
-        pill.title = 'Describe what you want it to do, and it drafts the directive and the timing for you to check';
+        pill.textContent = '✨ Get assistance';
+        pill.title = 'Say what you want in your own words, and it drafts the form for you to check';
         pill.style.display = 'none';
         head.insertBefore(pill, closeX);
-        window.uiFormAssistAvailable(url).then(function(ok) { if (ok) pill.style.display = ''; });
+        window.uiFormAssistAvailable(o.url).then(function(ok) { if (ok) pill.style.display = ''; });
         var open = false;
         pill.onclick = function() {
           if (open) return;
@@ -7673,43 +7699,33 @@
           m.overlay.querySelector('.ui-orch-modal').classList.add('orch-assist-on');
           var chat = window.uiAssistChat({
             web: true,
-            intro: 'Say what you want this agent to do on its own, and how often. It drafts the directive, the timing and when it stops, and puts them in the form for you to check; nothing is created until you click Create.',
-            placeholders: {write: 'e.g. every weekday morning, check the build and tell me only if it failed'},
-            send: window.uiAssistPost(url),
+            intro: o.intro,
+            placeholders: {write: o.placeholder},
+            send: window.uiAssistPost(o.url),
             extra: function() {
-              var now = form.now();
-              return {
-                page: 'New recurring task: a directive this agent runs on a schedule, unattended.',
-                form: [
-                  {field: 'name', label: 'Name'},
-                  {field: 'prompt', label: 'Directive (run each fire)', required: true},
-                  {field: 'time', label: 'When it runs, in words'},
-                  {field: 'days', label: 'Which days'},
-                  {field: 'random', label: 'At random moments', type: 'toggle'},
-                  {field: 'times_per_day', label: 'Random runs a day', type: 'number'},
-                  {field: 'min_gap_minutes', label: 'Shortest random gap, minutes', type: 'number'},
-                  {field: 'max_gap_minutes', label: 'Longest random gap, minutes', type: 'number'},
-                  {field: 'active_from', label: 'Daily window from, HH:MM'},
-                  {field: 'active_to', label: 'Daily window to, HH:MM'},
-                  {field: 'stop_on', label: 'Last day it runs, YYYY-MM-DD'},
-                  {field: 'stop_after', label: 'Stop after this many runs', type: 'number'},
-                  {field: 'goal', label: 'Done when this is true'},
-                  {field: 'max_attempts', label: 'Tries at the goal', type: 'number'},
-                  {field: 'current_timing', label: 'When it runs now, as stored (read only)'},
-                  {field: 'current_until', label: 'When it stops now, as stored (read only)'}
-                ],
-                values: {name: now.name, prompt: now.prompt, current_timing: now.timing, current_until: now.until}
-              };
+              var now = o.now();
+              var values = o.values(now);
+              values.current_timing = now.timing || null;
+              values.current_until = now.until || null;
+              return {page: o.page, form: o.fields.concat(SCHED_ASSIST_TIMING_FIELDS), values: values};
             },
             onResult: function(res) {
               var got = res && res.fields && typeof res.fields === 'object' ? res.fields : null;
-              if (!got || !form.fill(got, form.now())) return '';
+              if (!got || !o.fill(got, o.now())) return '';
               return 'Filled in the form, marked: check it, then Create.';
             }
           });
           side.appendChild(chat.right);
           chat.focus();
         };
+      }
+
+      // schedQuietly runs a form's collect() without the alerts it raises
+      // over something unfinished: a half-typed form is what help is for.
+      function schedQuietly(fn) {
+        var keep = window.uiAlert;
+        window.uiAlert = function() {};
+        try { return fn(); } finally { window.uiAlert = keep; }
       }
 
       // Point a schedule at a MACHINE, from the rail. The sibling of the
@@ -7773,6 +7789,47 @@
           var err = document.createElement('option');
           err.textContent = 'Could not load machines';
           machineSel.appendChild(err);
+        });
+
+        schedAssist(m, {
+          url: 'api/console/machine-schedule/assist',
+          intro: 'Say what you want run, on what, and how often. It suggests the machine, writes the subject each run works on, and fills in the timing and when it stops for you to check; nothing is created until you click Create.',
+          placeholder: 'e.g. run the digest on the support inbox every weekday at 7am',
+          page: 'New machine run: one of the owner’s machines, started on a timetable with nobody watching.',
+          fields: [
+            {field: 'name', label: 'Name this schedule', required: true},
+            {field: 'machine_id', label: 'Which machine (its id)', required: true},
+            {field: 'subject', label: 'What the run is about'}
+          ],
+          now: function() {
+            return schedQuietly(function() {
+              var t = collectTiming() || {}, u = collectUntil() || {};
+              return {name: nameIn.value || '', machine_id: machineSel.value || '', subject: subjectIn.value || '',
+                timing: t.timing || null, until: u.until || null};
+            });
+          },
+          values: function(now) { return {name: now.name, machine_id: now.machine_id, subject: now.subject}; },
+          // The words go into their boxes; the timing and Until are drawn
+          // again from the proposal, as the editor draws a stored one.
+          fill: function(fields, now) {
+            var changed = [];
+            function put(el, v) { if (v != null && el.value !== v) { el.value = v; changed.push(el); } }
+            put(nameIn, fields.name);
+            put(subjectIn, fields.subject);
+            if (fields.machine_id != null && machineSel.querySelector('option[value="' + String(fields.machine_id).replace(/"/g, '') + '"]')) {
+              put(machineSel, fields.machine_id);
+            }
+            if (fields.timing || fields.until) {
+              whenHost.textContent = '';
+              collectTiming = schedTimingFields(whenHost, fields.timing || now.timing || {how: 'daily', times: [480]});
+              var until = fields.until || now.until || {};
+              until.has_goal = true;
+              collectUntil = schedUntilFields(whenHost, until, {unit: 'runs'});
+              changed.push(whenHost);
+            }
+            [nameIn, subjectIn, machineSel, whenHost].forEach(function(el) { el.classList.toggle('orch-assist-filled', changed.indexOf(el) >= 0); });
+            return changed.length > 0;
+          }
         });
 
         var cancelBtn = document.createElement('button');

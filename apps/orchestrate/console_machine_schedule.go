@@ -31,40 +31,13 @@ import (
 //
 //	GET /api/console/machine-options → [{value, label}]
 func (T *OrchestrateApp) handleConsoleMachineOptions(c *jsonapi.Call) (any, error) {
-	user, udb := c.User, c.UDB
 	type opt struct {
 		Value string `json:"value"`
 		Label string `json:"label"`
 	}
 	opts := []opt{}
-	for _, d := range ListMachineDefs(udb, user) {
-		if d.OwningApp != "" {
-			continue // the app's own, scheduled from inside it
-		}
-		if !d.Unattended {
-			// A conversational machine has a step that waits for a person,
-			// and a schedule fires with nobody there. Offering it would be
-			// offering a choice the create below refuses.
-			continue
-		}
-		label := strings.TrimSpace(d.Name)
-		if label == "" {
-			label = d.ID
-		}
-		opts = append(opts, opt{Value: d.ID, Label: label})
-	}
-	// And the ones somebody shared, labelled with whose they are: a share that
-	// cannot be armed is a share that stops at reading, and two people can name
-	// a machine the same thing.
-	for _, sm := range sharedMachinesFor(user) {
-		if !sm.Def.Unattended {
-			continue
-		}
-		label := strings.TrimSpace(sm.Def.Name)
-		if label == "" {
-			label = sm.Def.ID
-		}
-		opts = append(opts, opt{Value: sm.Def.ID, Label: label + " (shared by " + sm.Owner + ")"})
+	for _, m := range runnableMachinesFor(c.UDB, c.User) {
+		opts = append(opts, opt{Value: m.Def.ID, Label: m.Label})
 	}
 	return opts, nil
 }
