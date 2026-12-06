@@ -677,7 +677,7 @@
       var cfg = formEl.uiForm.cfg || {};
       ask = String(cfg.assist_ask == null ? '' : cfg.assist_ask).trim();
       formEl.__assist = assistHelper(formEl, {url: cfg.assist_url || FORM_ASSIST_URL, web: true, starters: !ask,
-        attach: !!cfg.assist_attach, create: !!cfg.assist_open});
+        attach: !!cfg.assist_attach, create: !!cfg.assist_open, beside: !!cfg.assist_beside});
     }
     formEl.__assist.open();
     if (ask) formEl.__assist.say(ask);
@@ -745,8 +745,17 @@
 
   // assistHelper makes the helper for a form panel: inserted beside it,
   // swapped with it by open() and close().
-  //   opts: url, web, attach, intro, placeholder, starters
+  //   opts: url, web, attach, intro, placeholder, starters, create, beside
+  //
+  // beside (FormPanel.AssistBeside) keeps the form in view instead of
+  // swapping: the form on the left and the conversation on the right, the
+  // dialog twice as wide, so what it fills lands in the fields as the person
+  // watches and they can type into them between turns. The small copy of the
+  // form is not drawn, the form itself being there. A narrow screen has no
+  // room for two columns, so the two take turns under Conversation | Form.
+  // Closing the conversation leaves the form alone at its own width.
   function assistHelper(formEl, opts) {
+    var beside = !!opts.beside;
     var f = formEl.uiForm;
     var parent = formEl.parentNode;
     var formDoc = describeForm(f.cfg || {});
@@ -784,7 +793,10 @@
     // On a form that creates something the way back reads as what it is,
     // the hand-built way in, since the helper opened on its own and the
     // form behind it is easy to miss.
-    var backBtn = el('button', {type: 'button', class: 'ui-row-btn compact'}, [opts.create ? 'Create manually' : 'Back to the form']);
+    // Beside the form there is nothing to go back to: the button puts the
+    // conversation away.
+    var backBtn = el('button', {type: 'button', class: 'ui-row-btn compact'},
+      [beside ? 'Hide the assistant' : opts.create ? 'Create manually' : 'Back to the form']);
     var helperHead = el('div', {class: 'ui-assist-helper-h'}, [
       el('span', {class: 'ui-assist-helper-t'}, ['✨ Assistance']), backBtn]);
     var chat = window.uiAssistChat({
@@ -813,10 +825,15 @@
         f.fill(next, changed);
         drawMini();
         drawBar();
-        return 'Filled in ' + changed.map(function(k) { return byField[k].label || k; }).join(', ') + '. Back to the form to check it.';
+        var names = changed.map(function(k) { return byField[k].label || k; }).join(', ');
+        if (beside) {
+          if (tabs) tabs.markNew();
+          return 'Filled in ' + names + ', marked in the form.';
+        }
+        return 'Filled in ' + names + '. Back to the form to check it.';
       },
     });
-    var body = el('div', {class: 'ui-assist-helper-b'}, [mini, chat.right]);
+    var body = el('div', {class: 'ui-assist-helper-b'}, beside ? [chat.right] : [mini, chat.right]);
     var helper = el('div', {class: 'ui-assist-helper'}, [helperHead, body]);
 
     // The bar over the form once the helper exists: back to it, and what it
@@ -844,6 +861,12 @@
         });
         bar.appendChild(undo);
       }
+      if (beside && isOpen) {
+        // The conversation is beside the form: the bar is only what it
+        // filled, and goes when there is nothing to say.
+        bar.style.display = n ? '' : 'none';
+        return;
+      }
       var again = el('button', {type: 'button', class: 'ui-row-btn compact'}, ['Back to the helper']);
       again.addEventListener('click', open);
       bar.appendChild(again);
@@ -856,22 +879,66 @@
     for (var up = parent; up; up = up.parentNode) {
       if (up.className && (' ' + up.className + ' ').indexOf(' ui-modal-box ') >= 0) { box = up; break; }
     }
+    // Beside the form it widens further, to two columns of a form's width,
+    // and on a phone takes the screen as the drafting window does.
+    var overlay = box && box.parentNode;
     function widen(on) {
       if (!box) return;
-      if (on && boxWidth === null) { boxWidth = box.style.maxWidth || ''; box.style.maxWidth = 'min(1000px, 96vw)'; }
-      if (!on && boxWidth !== null) { box.style.maxWidth = boxWidth; boxWidth = null; }
+      if (on && boxWidth === null) {
+        boxWidth = box.style.maxWidth || '';
+        box.style.maxWidth = beside ? 'min(1120px, 96vw)' : 'min(1000px, 96vw)';
+        if (beside) {
+          box.classList.add('ui-assist-modal');
+          if (overlay && overlay.classList) overlay.classList.add('ui-assist-overlay');
+        }
+      }
+      if (!on && boxWidth !== null) {
+        box.style.maxWidth = boxWidth;
+        boxWidth = null;
+        if (beside) {
+          box.classList.remove('ui-assist-modal');
+          if (overlay && overlay.classList) overlay.classList.remove('ui-assist-overlay');
+        }
+      }
+    }
+    var isOpen = false;
+    // Beside: the form and the conversation in two columns, and the tabs a
+    // narrow screen shows in their place.
+    var wrap = null, tabs = null;
+    if (beside) {
+      wrap = el('div', {class: 'ui-assist-beside'});
+      tabs = assistTabs(wrap, 'Form');
+      var formCol = el('div', {class: 'ui-assist-beside-form'});
+      parent.insertBefore(wrap, formEl);
+      wrap.appendChild(tabs.row);
+      wrap.appendChild(formCol);
+      wrap.appendChild(helper);
+      formCol.appendChild(bar);
+      formCol.appendChild(formEl);
     }
     function open() {
-      bar.style.display = 'none';
-      formEl.style.display = 'none';
+      isOpen = true;
       helper.style.display = '';
       widen(true);
-      drawMini();
+      if (beside) {
+        wrap.classList.add('ui-assist-beside-on');
+        tabs.show('chat');
+        drawBar();
+      } else {
+        bar.style.display = 'none';
+        formEl.style.display = 'none';
+        drawMini();
+      }
       chat.focus();
     }
     function close() {
+      isOpen = false;
       helper.style.display = 'none';
       formEl.style.display = '';
+      if (beside) {
+        wrap.classList.remove('ui-assist-beside-on');
+        tabs.show('draft');
+      }
       widen(false);
       drawBar();
       bar.style.display = '';
@@ -879,7 +946,12 @@
     backBtn.addEventListener('click', close);
     // A submit that went through ends the help: the form has done its job.
     f.onSaved = function() {
+      isOpen = false;
       widen(false);
+      if (beside) {
+        wrap.classList.remove('ui-assist-beside-on');
+        tabs.show('draft');
+      }
       helper.style.display = 'none';
       bar.style.display = 'none';
       formEl.style.display = '';
@@ -887,8 +959,10 @@
     };
     helper.style.display = 'none';
     bar.style.display = 'none';
-    parent.insertBefore(bar, formEl);
-    parent.insertBefore(helper, formEl);
+    if (!beside) {
+      parent.insertBefore(bar, formEl);
+      parent.insertBefore(helper, formEl);
+    }
     return {open: open, close: close, say: chat.say, helper: helper, bar: bar};
   }
 

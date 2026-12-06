@@ -594,3 +594,70 @@ console.log('OK');
 		t.Fatalf("the form helper in a dialog:\n%s", out)
 	}
 }
+
+// Beside its form (AssistBeside) the helper leaves the form showing: the two
+// sit in one two-column wrap in a wider dialog, there is no small copy of
+// the form, what it fills goes into the form and the bar offers Undo without
+// a way "back", and hiding the conversation gives the dialog its width back
+// and leaves the form with a way to bring the helper back.
+func TestTheFormHelperBesideItsForm(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	src := readRuntimeFile(t, "06_assist_editor.js")
+	script := assistStubDOM + src + formStub + `
+global.fetch = function() { return Promise.resolve({ok: true, text: function() { return Promise.resolve('{"reply":"","fields":{"name":"Greeter"}}\n'); }}); };
+function byText(n, t) {
+  if ((n.children || []).indexOf(t) >= 0) return n;
+  for (var i = 0; i < (n.children || []).length; i++) { var c = n.children[i]; if (c && typeof c === 'object') { var f = byText(c, t); if (f) return f; } }
+  return null;
+}
+function shown(n) { return n.style.display !== 'none'; }
+var box = node('div'); box.className = 'ui-modal-box'; box.style.maxWidth = '640px';
+var body = node('div'); box.appendChild(body);
+var formEl = components.fake_form({});
+formEl.uiForm.cfg.assist_open = true;
+formEl.uiForm.cfg.assist_beside = true;
+body.appendChild(formEl);
+window.uiFormAssist(formEl);
+var wrap = find(body, 'ui-assist-beside');
+if (!wrap) throw new Error('no two-column wrap was made');
+var formCol = find(wrap, 'ui-assist-beside-form');
+if (!formCol || formCol.children.indexOf(formEl) < 0) throw new Error('the form should sit in the left column');
+var helper = find(wrap, 'ui-assist-helper');
+if (!helper || !shown(helper)) throw new Error('the conversation should be open beside the form');
+if (!shown(formEl)) throw new Error('the form should stay in view while the helper is open');
+if (find(wrap, 'ui-assist-mini')) throw new Error('beside the form there is no small copy of it');
+if (!wrap.classList.contains('ui-assist-beside-on')) throw new Error('the wrap should be in its two-column state');
+if (box.style.maxWidth !== 'min(1120px, 96vw)') throw new Error('the dialog did not widen to two columns: ' + box.style.maxWidth);
+if (!box.classList.contains('ui-assist-modal')) throw new Error('the dialog should take the phone screen as the drafting window does');
+if (!find(wrap, 'ui-assist-tabs')) throw new Error('a narrow screen needs its Conversation | Form tabs');
+if (byText(wrap, 'Create manually') || byText(wrap, 'Back to the form')) throw new Error('with the form in view there is no way back to offer');
+var bar = find(formCol, 'ui-assist-bar');
+if (!bar || shown(bar)) throw new Error('the bar should be hidden until something is filled');
+formEl.__assist.say('a skill that greets people');
+setImmediate(function() { setImmediate(function() { setImmediate(function() {
+  if (formVals.name !== 'Greeter') throw new Error('the reply should fill the form: ' + JSON.stringify(formVals));
+  if (!shown(formEl) || !shown(helper)) throw new Error('filling should leave both columns in view');
+  if (!shown(bar) || !byText(bar, 'Undo')) throw new Error('the bar should show what it filled, with Undo');
+  if (byText(bar, 'Back to the helper')) throw new Error('the helper is already beside the form');
+  if (texts(helper).join(' ').indexOf('marked in the form') < 0) throw new Error('the reply should point at the form beside it: ' + texts(helper).join(' | '));
+  fire(byText(wrap, 'Hide the assistant'));
+  if (shown(helper)) throw new Error('hiding should put the conversation away');
+  if (wrap.classList.contains('ui-assist-beside-on')) throw new Error('hidden, the form should have the width to itself');
+  if (box.style.maxWidth !== '640px' || box.classList.contains('ui-assist-modal')) throw new Error('hidden, the dialog should give its width back: ' + box.style.maxWidth);
+  var again = byText(bar, 'Back to the helper');
+  if (!again || !shown(bar)) throw new Error('hidden, the form needs a way to bring the helper back');
+  fire(again);
+  if (!shown(helper) || box.style.maxWidth !== 'min(1120px, 96vw)') throw new Error('it should open beside the form again');
+  console.log('OK');
+}); }); });
+`
+	tmp := filepath.Join(t.TempDir(), "beside.js")
+	if err := os.WriteFile(tmp, []byte(script), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("the form helper beside its form:\n%s", out)
+	}
+}
