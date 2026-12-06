@@ -5,6 +5,7 @@ package orchestrate
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -221,5 +222,62 @@ func TestAStreamedRunEmitsABlockPerStep(t *testing.T) {
 	}
 	if opened == 0 || opened != closed {
 		t.Errorf("every block opened must be closed: %d opened, %d closed (%v)", opened, closed, kinds)
+	}
+}
+
+// A rehearsal is multi-turn: the cursor rides back to the browser and
+// returns with the next message, so the second turn RESUMES the parked
+// step — which is the only way a guard can ever be watched firing.
+func TestTryPanelHoldsAConversationAndTheGuardFires(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	// The stub answers every call with a guard-shaped verdict that says
+	// "this is a new problem, go back to triage". The transient step
+	// declares no output, so the same reply is just text there.
+	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: `{"stay": false, "why": "different problem", "to": "triage"}`, Repeat: true}}}
+	def := SaveMachineDef(udb, MachineDef{
+		Owner: user, Name: "Guarded", Start: "triage",
+		Phases: []MachinePhase{
+			{Name: "triage", Desc: "route", Prompt: "Route it.", Next: "answer"},
+			{Name: "answer", Desc: "reply", Prompt: "Answer.", Resident: true,
+				Guard: "the person has moved to a different problem", GuardTo: "triage"},
+		},
+	})
+
+	post := func(body string) map[string]any {
+		r := httptest.NewRequest("POST", "/api/machines/"+def.ID+"/try", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		routed(app)(w, asUser(r, user))
+		if w.Code != 200 {
+			t.Fatalf("try failed: %d %s", w.Code, w.Body.String())
+		}
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("bad reply: %v", err)
+		}
+		return out
+	}
+
+	one := post(`{"message": "why is the export failing?"}`)
+	if one["landed"] != "answer" {
+		t.Fatalf("turn 1 should land in answer: %v", one)
+	}
+	curJSON, _ := json.Marshal(one["cursor"])
+	if len(curJSON) == 0 || string(curJSON) == "null" {
+		t.Fatal("the cursor must ride back to the client")
+	}
+
+	// Turn 2 resumes the parked step; the guard judges it and trips.
+	two := post(`{"message": "unrelated: the printer is on fire", "cursor": ` + string(curJSON) + `}`)
+	hops, _ := json.Marshal(two["path"])
+	if !strings.Contains(string(hops), `"from":"answer"`) || !strings.Contains(string(hops), `"to":"triage"`) {
+		t.Errorf("turn 2 should show the guard moving answer → triage: %s", hops)
+	}
+	notes, _ := json.Marshal(two["notes"])
+	if !strings.Contains(string(notes), "machine_guard_tripped") {
+		t.Errorf("the guard's decision should be narrated: %s", notes)
+	}
+	// Only THIS turn's hops are reported — turn 1 already reported its own.
+	if strings.Contains(string(hops), `"from":""`) {
+		t.Errorf("turn 2 must not replay turn 1's entry hop: %s", hops)
 	}
 }

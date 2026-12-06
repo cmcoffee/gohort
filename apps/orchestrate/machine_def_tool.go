@@ -113,6 +113,14 @@ func (t *chatTurn) machineGroupedToolDef() AgentToolDef {
 		},
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
 			action := strings.ToLower(strings.TrimSpace(stringArg(args, "action")))
+			// From a record's window a change is a proposal, for the person
+			// to review there (definition_assist.go).
+			switch action {
+			case "create", "update", "update_phase", "repair", "delete":
+				if t.recordWindowTurn("machine") {
+					return recordWindowRefusal("machine"), nil
+				}
+			}
 			// A change to a machine that already exists asks the owner first,
 			// once per machine per session (change_approval.go).
 			switch action {
@@ -203,6 +211,15 @@ step's result is the run's result. No step may be resident. Tool steps chain che
 the output fields a later step reads as {state:STEP.field}. It runs from action="run", the Run
 button, a schedule, another machine's step or a dispatch, and attach_to_agents is not needed for
 that. Build it, then machine(action="run", name, input) to try it with the person's example.
+
+=== DESIGNING ONE ===
+Find out first what kinds of turns arrive and what should happen to each. Fewer steps is better:
+most ideas fit the canonical three (work it out once, decide a lane once, settle), and a step earns
+its place only when the conversation genuinely needs another position to hold. When someone wants a
+thing checked before it is answered, suggest this shape by name: a first step that goes and LOOKS,
+read-only, and a step that answers only from what it found. Name steps in lowercase and short
+(triage, verify, answer), and give every step a one-line desc: it is the routing instruction the
+other steps see.
 
 === PHASE FIELDS ===
 name       unique label; also the key others read as {state:NAME}. No dots.

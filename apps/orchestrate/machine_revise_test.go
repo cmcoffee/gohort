@@ -1,7 +1,8 @@
 package orchestrate
 
-// Describe a change, against a machine already on screen, through ✨ Get
-// assistance: drafted and shown first, then applied.
+// A change to a machine already on screen, as the record window shows and
+// applies it: Builder's proposal, filed in the machine's conversation,
+// reviewed beside it, then applied against the version it was reviewed with.
 //
 // The contract: nothing is saved until it is applied; the ID and every
 // untouched setting survive; what changed is REPORTED in steps rather than
@@ -30,11 +31,12 @@ func reviseFixture(t *testing.T) (*OrchestrateApp, Database, string, MachineDef)
 	return app, udb, user, def
 }
 
-// proposeM drafts a change to a machine for review and returns the reply.
-func proposeM(t *testing.T, app *OrchestrateApp, user, id, description string) (int, map[string]any) {
+// proposeM files a proposal in the machine's conversation, as Builder's
+// propose_machine call files it, and returns the window's review of it.
+func proposeM(t *testing.T, app *OrchestrateApp, udb Database, user, id, proposal string) (int, map[string]any) {
 	t.Helper()
-	body, _ := json.Marshal(map[string]string{"description": description})
-	r := httptest.NewRequest("POST", "/api/machines/"+id+"/propose", strings.NewReader(string(body)))
+	fileProposal(t, udb, recordRef{Kind: "machine", ID: id}, "propose_machine", proposal)
+	r := httptest.NewRequest("GET", "/api/machines/"+id+"/conversation", nil)
 	w := httptest.NewRecorder()
 	routed(app)(w, asUser(r, user))
 	var out map[string]any
@@ -42,17 +44,18 @@ func proposeM(t *testing.T, app *OrchestrateApp, user, id, description string) (
 	return w.Code, out
 }
 
-// applyM applies a proposal as the dialog does, and returns the reply.
-func applyM(t *testing.T, app *OrchestrateApp, user, id string, proposal any, from string) (int, map[string]any) {
+// applyM is the window's Apply: the conversation's latest proposal, applied
+// against the version it was reviewed with.
+func applyM(t *testing.T, app *OrchestrateApp, user, id, from string) (int, map[string]any) {
 	t.Helper()
-	body, _ := json.Marshal(map[string]any{"proposal": proposal, "from": from})
-	r := httptest.NewRequest("POST", "/api/machines/"+id+"/revise", strings.NewReader(string(body)))
+	body, _ := json.Marshal(map[string]any{"from": from})
+	r := httptest.NewRequest("POST", "/api/machines/"+id+"/conversation/apply", strings.NewReader(string(body)))
 	w := httptest.NewRecorder()
 	routed(app)(w, asUser(r, user))
 	var out map[string]any
 	_ = json.Unmarshal(w.Body.Bytes(), &out)
 	if w.Code != 200 {
-		t.Logf("revise: %d %s", w.Code, w.Body.String())
+		t.Logf("apply: %d %s", w.Code, w.Body.String())
 	}
 	return w.Code, out
 }
@@ -67,13 +70,12 @@ const addDig = `{
 			{"name": "answer", "prompt": "reply", "resident": true}
 		]}`
 
-// A change is drafted and shown before anything is saved: the proposal
-// names what it would change, step by step, and the machine is untouched
-// until it is applied.
+// A change is shown before anything is saved: the review names what the
+// proposal would change, step by step, and the machine is untouched until
+// it is applied.
 func TestAProposalIsShownBeforeItIsSaved(t *testing.T) {
 	app, udb, user, def := reviseFixture(t)
-	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: addDig, Repeat: true}}}
-	code, out := proposeM(t, app, user, def.ID, "let sort choose between digging and answering")
+	code, out := proposeM(t, app, udb, user, def.ID, addDig)
 	if code != 200 {
 		t.Fatalf("propose: %d %v", code, out)
 	}
@@ -92,16 +94,15 @@ func TestAProposalIsShownBeforeItIsSaved(t *testing.T) {
 	if strings.Contains(joined, `Step "sort": instructions`) {
 		t.Errorf("an untouched prompt should not be shown as changed: %q", joined)
 	}
-	if out["from"] == "" || out["proposal"] == nil {
-		t.Error("the proposal does not carry what applying it needs")
+	if out["from"] == nil || out["from"] == "" || out["has"] != true {
+		t.Error("the review does not carry what applying it needs")
 	}
 }
 
 func TestARevisionKeepsIdentityAndSaysWhatItChanged(t *testing.T) {
 	app, udb, user, def := reviseFixture(t)
-	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: addDig, Repeat: true}}}
-	_, prop := proposeM(t, app, user, def.ID, "let sort choose between digging and answering")
-	code, out := applyM(t, app, user, def.ID, prop["proposal"], prop["from"].(string))
+	_, prop := proposeM(t, app, udb, user, def.ID, addDig)
+	code, out := applyM(t, app, user, def.ID, prop["from"].(string))
 	if code != 200 {
 		t.Fatalf("revise: %d", code)
 	}
@@ -126,7 +127,7 @@ func TestARevisionKeepsIdentityAndSaysWhatItChanged(t *testing.T) {
 	}
 }
 
-// What a revision does not describe stays as it was. The drafter writes a
+// What a revision does not describe stays as it was. A proposal carries a
 // name, a description and steps, and the whole of its answer used to be
 // saved, so every revision dropped who the machine was shared with, its
 // flags and its deny list.
@@ -136,9 +137,8 @@ func TestARevisionKeepsTheMachinesOtherSettings(t *testing.T) {
 	def.Deny = []string{"send_email"}
 	def.Editors, def.AllowedUsers = []string{"carol"}, []string{"bob", "carol"}
 	def = SaveMachineDef(udb, def)
-	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: addDig, Repeat: true}}}
-	_, prop := proposeM(t, app, user, def.ID, "let sort choose")
-	if code, _ := applyM(t, app, user, def.ID, prop["proposal"], prop["from"].(string)); code != 200 {
+	_, prop := proposeM(t, app, udb, user, def.ID, addDig)
+	if code, _ := applyM(t, app, user, def.ID, prop["from"].(string)); code != 200 {
 		t.Fatalf("revise: %d", code)
 	}
 	got, _ := LoadMachineDef(udb, user, def.ID)
@@ -148,16 +148,15 @@ func TestARevisionKeepsTheMachinesOtherSettings(t *testing.T) {
 	}
 }
 
-// The proposal comes back from the page, so applying it takes only what a
-// revision may change: one carrying sharing of its own changes nothing
-// about who the machine is shared with.
+// Applying a proposal takes only what a revision may change: one carrying
+// sharing of its own changes nothing about who the machine is shared with.
 func TestAProposalCannotChangeWhoTheMachineIsSharedWith(t *testing.T) {
 	app, udb, user, def := reviseFixture(t)
-	from := definitionFingerprint(def)
-	forged := map[string]any{"name": "Triage", "start": "sort",
-		"phases":  []map[string]any{{"name": "sort", "prompt": "x", "next": "answer"}, {"name": "answer", "prompt": "reply", "resident": true}},
-		"editors": []string{"mallory"}, "allowed_users": []string{"mallory"}, "published": true, "owner": "mallory", "id": "other"}
-	if code, _ := applyM(t, app, user, def.ID, forged, from); code != 200 {
+	forged := `{"name": "Triage", "start": "sort",
+		"phases": [{"name": "sort", "prompt": "x", "next": "answer"}, {"name": "answer", "prompt": "reply", "resident": true}],
+		"editors": ["mallory"], "allowed_users": ["mallory"], "published": true, "owner": "mallory", "id": "other"}`
+	_, prop := proposeM(t, app, udb, user, def.ID, forged)
+	if code, _ := applyM(t, app, user, def.ID, prop["from"].(string)); code != 200 {
 		t.Fatalf("revise: %d", code)
 	}
 	got, _ := LoadMachineDef(udb, user, def.ID)
@@ -170,11 +169,10 @@ func TestAProposalCannotChangeWhoTheMachineIsSharedWith(t *testing.T) {
 // refused rather than applied over whatever changed in between.
 func TestAProposalForAnOlderVersionIsRefused(t *testing.T) {
 	app, udb, user, def := reviseFixture(t)
-	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: addDig, Repeat: true}}}
-	_, prop := proposeM(t, app, user, def.ID, "let sort choose")
+	_, prop := proposeM(t, app, udb, user, def.ID, addDig)
 	def.Phases[1].Prompt = "edited in another tab"
 	SaveMachineDef(udb, def)
-	if code, _ := applyM(t, app, user, def.ID, prop["proposal"], prop["from"].(string)); code != 409 {
+	if code, _ := applyM(t, app, user, def.ID, prop["from"].(string)); code != 409 {
 		t.Errorf("a stale proposal was not refused: %d", code)
 	}
 	got, _ := LoadMachineDef(udb, user, def.ID)
@@ -183,36 +181,14 @@ func TestAProposalForAnOlderVersionIsRefused(t *testing.T) {
 	}
 }
 
-// The conversation answers, and when it agrees a change, hands it over in
-// plain words for drafting.
-func TestTheMachineConversationHandsOverAChange(t *testing.T) {
-	app, _, user, def := reviseFixture(t)
-	fake := &FakeLLM{Turns: []FakeTurn{{Content: `{"reply": "I would add a step that reads the logs.", "change": "Add a dig step after sort that reads the logs."}`, Repeat: true}}}
-	app.LLM = fake
-	r := httptest.NewRequest("POST", "/api/machines/"+def.ID+"/assist", strings.NewReader(`{"message":"it guesses too much"}`))
-	w := httptest.NewRecorder()
-	routed(app)(w, asUser(r, user))
-	var out map[string]any
-	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || w.Code != 200 {
-		t.Fatalf("assist: %d %s", w.Code, w.Body.String())
-	}
-	if out["reply"] != "I would add a step that reads the logs." || out["change"] != "Add a dig step after sort that reads the logs." {
-		t.Errorf("the reply and the change were not handed over: %v", out)
-	}
-	if sp := fake.Config(0).SystemPrompt; !strings.Contains(sp, "the original instructions, written by hand") {
-		t.Error("the conversation was not shown the machine as it stands")
-	}
-}
-
 // A revision can rewrite every prompt in the machine, and prompts are
 // the part somebody actually wrote. Without a way back it is a control
 // people are right not to press.
 func TestARevisionCanBeTakenBack(t *testing.T) {
 	app, udb, user, def := reviseFixture(t)
-	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: `{"name": "Triage", "start": "sort", "phases": [
+	_, prop := proposeM(t, app, udb, user, def.ID, `{"name": "Triage", "start": "sort", "phases": [
 		{"name": "sort", "prompt": "SOMETHING ELSE ENTIRELY", "next": "answer"},
-		{"name": "answer", "prompt": "reply", "resident": true}]}`, Repeat: true}}}
-	_, prop := proposeM(t, app, user, def.ID, "change it")
+		{"name": "answer", "prompt": "reply", "resident": true}]}`)
 	// The review shows the rewrite as it is and as it would be, which is
 	// what tells somebody whether to apply it.
 	shown := false
@@ -226,7 +202,7 @@ func TestARevisionCanBeTakenBack(t *testing.T) {
 	if !shown {
 		t.Errorf("the review does not show the rewritten instructions against the originals: %v", prop["changes"])
 	}
-	if code, _ := applyM(t, app, user, def.ID, prop["proposal"], prop["from"].(string)); code != 200 {
+	if code, _ := applyM(t, app, user, def.ID, prop["from"].(string)); code != 200 {
 		t.Fatalf("revise: %d", code)
 	}
 	after, _ := LoadMachineDef(udb, user, def.ID)

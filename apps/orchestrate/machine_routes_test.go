@@ -38,20 +38,20 @@ func TestEveryMachineRouteTakesItsMethodsAndKeepsItsGates(t *testing.T) {
 	}
 
 	takes := map[string]string{
-		"":          "GET PUT DELETE",
-		"editor":    "GET",
-		"meta":      "GET POST PUT PATCH",
-		"phases":    "GET POST PUT PATCH DELETE",
-		"try":       "POST",
-		"duplicate": "POST",
-		"revise":    "POST",
-		"undo":      "POST",
-		"repair":    "POST",
-		"move":      "POST",
-		"agents":    "GET POST PUT",
-		"share":     "GET POST",
-		"publish":   "POST",
-		"unpublish": "POST",
+		"":                   "GET PUT DELETE",
+		"editor":             "GET",
+		"meta":               "GET POST PUT PATCH",
+		"phases":             "GET POST PUT PATCH DELETE",
+		"try":                "POST",
+		"duplicate":          "POST",
+		"conversation/apply": "POST",
+		"undo":               "POST",
+		"repair":             "POST",
+		"move":               "POST",
+		"agents":             "GET POST PUT",
+		"share":              "GET POST",
+		"publish":            "POST",
+		"unpublish":          "POST",
 	}
 	for action, methods := range takes {
 		path := "/api/machines/m-a"
@@ -73,7 +73,7 @@ func TestEveryMachineRouteTakesItsMethodsAndKeepsItsGates(t *testing.T) {
 			}
 		}
 	}
-	for _, action := range []string{"assist", "block?name=x", "graph", "export", "revisions", "runs", "runs/sessions"} {
+	for _, action := range []string{"conversation", "block?name=x", "graph", "export", "revisions", "runs", "runs/sessions"} {
 		if w := do("", "GET", "/api/machines/m-a/"+action, ""); w.Code != http.StatusUnauthorized {
 			t.Errorf("signed out, GET %s answered %d, want 401", action, w.Code)
 		}
@@ -100,9 +100,9 @@ func TestEveryMachineRouteTakesItsMethodsAndKeepsItsGates(t *testing.T) {
 		{"POST", "/api/machines/m-a/move", `{"name":"answer","dir":"up"}`},
 		{"POST", "/api/machines/m-a/repair?kind=problems", ""},
 		{"POST", "/api/machines/m-a/undo", "{}"},
-		{"POST", "/api/machines/m-a/assist", "{}"},
-		{"POST", "/api/machines/m-a/propose", `{"description":"mine"}`},
-		{"POST", "/api/machines/m-a/revise", "{}"},
+		{"GET", "/api/machines/m-a/conversation", ""},
+		{"POST", "/api/machines/m-a/conversation/send", `{"message":"mine"}`},
+		{"POST", "/api/machines/m-a/conversation/apply", "{}"},
 	} {
 		if w := do("bob", c.method, c.path, c.body); w.Code != http.StatusForbidden {
 			t.Errorf("bob, a reader, %s %s answered %d, want 403", c.method, c.path, w.Code)

@@ -1,33 +1,25 @@
 package orchestrate
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 )
 
-// The ✨ Get assistance dialog on a machine's or a pipeline's editor, run:
-// its real script under node, over a stand-in page and conversation pane.
-// An answer drafts nothing; a change is drafted (moving, and stoppable),
-// shown as a diff per part, and applied with the fingerprint it was drafted
-// against; a finding opens it with its request already sent. Skips where
-// node is not installed or too old for AbortController.
-func TestTheDefinitionDialogDraftsShowsAndApplies(t *testing.T) {
-	node, err := exec.LookPath("node")
-	if err != nil {
-		t.Skip("node not installed")
-	}
-	if out, err := exec.Command(node, "-p", "process.versions.node.split('.')[0]").Output(); err == nil {
-		if major, _ := strconv.Atoi(strings.TrimSpace(string(out))); major < 16 {
-			t.Skipf("node %s has no AbortController; CI runs 20", strings.TrimSpace(string(out)))
-		}
-	}
-	harness := `
+// windowHarness is a stand-in page for the record window: a header slot for
+// its button, a modal that records what it mounts, fetch calls answered by
+// the test, and the window events the conversation pane raises.
+const windowHarness = `
 function node(tag) {
   var n = {tag: tag, kids: [], attrs: {}, style: {}, textContent: '', className: '',
     set innerHTML(v) { this.kids = []; this.html = v; },
@@ -41,188 +33,171 @@ var slot = node('span');
 var document = {createElement: node, getElementById: function() { return null; },
   querySelector: function(sel) { return sel === '.ui-section .ui-section-h-r' ? slot : null; }};
 function requestAnimationFrame() {}
-var modal = null, chatOpts = null, said = [], calls = [], reloaded = false;
-var location = {reload: function() { reloaded = true; }};
+var modal = null, panels = [], calls = [], listeners = {};
+var location = {href: '', reload: function() { location.reloaded = true; }};
 function fetch(url, o) {
-  return new Promise(function(res, rej) {
-    var c = {url: url, body: JSON.parse(o.body), res: res};
-    calls.push(c);
-    if (o.signal) o.signal.addEventListener('abort', function() { var e = new Error('aborted'); e.name = 'AbortError'; rej(e); });
-  });
+  return new Promise(function(res) { calls.push({url: url, method: (o && o.method) || 'GET', body: o && o.body ? JSON.parse(o.body) : null, res: res}); });
 }
 function answer(v) { return {ok: true, json: function() { return Promise.resolve(v); }}; }
 var window = {
   uiOpenModal: function(o) { modal = o; },
-  uiAssistChat: function(o) { chatOpts = o; return {right: node('div'), focus: function() {}, say: function(t) { said.push(t); }}; },
-  uiAssistPost: function(url) { return url; },
-  uiAlert: function() {},
+  uiMountComponent: function(cfg, parent) { panels.push(cfg); },
+  uiAlert: function(m) { console.log('ALERT ' + m); },
   editorDiffRender: function(a, b) { return 'DIFF[' + a + '|' + b + ']'; },
+  addEventListener: function(k, fn) { (listeners[k] = listeners[k] || []).push(fn); },
+  removeEventListener: function(k, fn) { listeners[k] = (listeners[k] || []).filter(function(f) { return f !== fn; }); },
 };
-` + definitionAssistJS + "\n" + machineAssist(MachineDef{ID: "m1"}).js() + `
+function fire(k) { (listeners[k] || []).forEach(function(f) { f({}); }); }
 function sleep(ms) { return new Promise(function(r) { setTimeout(r, ms); }); }
 var fail = 0;
 function check(label, cond) { if (!cond) { fail++; console.log('FAIL ' + label); } }
-(async function() {
-  await sleep(80);
-  var b = slot.kids[0];
-  check('the button is in the header, labelled', b && b.textContent === '✨ Get assistance');
-  b.onclick();
+function opened() {
   var body = node('div'), footer = [];
   modal.mount(body, {close: function() {}, addAction: function(btn) { footer.push(btn); return btn; }});
-  var review = body.kids[1], apply = footer[0];
-  check('Apply is in the footer beside Close, the dialog keeping its own Close', apply && apply.textContent === 'Apply this change' && !('actions' in modal) && body.kids.length === 2);
-  check('the conversation is the machine\'s', chatOpts.send === 'api/machines/m1/assist');
-  check('nothing proposed yet: no Apply', apply.style.display === 'none');
-  check('an answer drafts nothing', chatOpts.onResult({reply: 'It has three steps.'}) === '' && calls.length === 0);
-
-  chatOpts.onResult({reply: 'Adding a dig step.', change: 'Add a dig step after sort.'});
-  check('a change is drafted from what was agreed', calls.length === 1 && calls[0].url === 'api/machines/m1/propose' &&
-    calls[0].body.description === 'Add a dig step after sort.');
-  check('and the draft shows it is working', /Drafting the change/.test(text(review)) && /Stop/.test(text(review)));
-  calls[0].res(answer({proposal: {name: 'Triage', phases: [{name: 'sort'}]}, from: 'f1', changed: ['added dig'],
-    changes: [{label: 'New step "dig"', current: '', value: 'look at the logs'}], checklist: ['step dig: no way out']}));
-  await sleep(20);
-  var shown = text(review);
-  check('the proposal is shown: what was asked, the summary, each part as a diff, what is still to fix',
-    /Proposed: Add a dig step after sort\./.test(shown) && /added dig/.test(shown) &&
-    JSON.stringify(review).indexOf('DIFF[|look at the logs]') >= 0 && /Still to fix/.test(shown));
-  check('and only now can it be applied', apply.style.display === '');
-  apply.onclick();
-  check('Apply sends the proposal and what it was drafted against', calls.length === 2 && calls[1].url === 'api/machines/m1/revise' &&
-    calls[1].body.from === 'f1' && calls[1].body.proposal.name === 'Triage');
-  calls[1].res({ok: true});
-  await sleep(10);
-  check('and reloads to show what was stored', reloaded);
-
-  // A draft can be stopped, and saying so leaves nothing changed.
-  chatOpts.onResult({change: 'Something slow.'});
-  var stop = review.kids[0].kids[1];
-  stop.onclick();
-  await sleep(10);
-  check('a stopped draft says nothing was changed', /Stopped\. Nothing was changed\./.test(text(review)) && apply.style.display === 'none');
-
-  // A finding opens the dialog with its request already sent.
-  window.orchDefinitionAssistOpen('Rewrite the instructions of the step "sort".');
-  var again = node('div');
-  modal.mount(again, {close: function() {}, addAction: function(btn) { return btn; }});
-  check('a finding opens it with its request sent', said[said.length - 1] === 'Rewrite the instructions of the step "sort".');
-  if (fail) process.exit(1);
-  console.log('ok');
-})();
-`
-	f := filepath.Join(t.TempDir(), "definition_dialog.js")
-	if err := os.WriteFile(f, []byte(harness), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	out, err := exec.Command(node, f).CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "ok") {
-		t.Fatalf("%v\n%s", err, out)
-	}
+  return {body: body, pane: body.kids[0].kids[1], footer: footer};
 }
+`
 
-// + New machine and + New pipeline: the same dialog in its create mode,
-// open as the page loads. Each message carries the draft so far, a second
-// change revises that draft, and Create saves it and goes to the editor.
-// Nothing here is stopped, so it runs on a node without AbortController.
-func TestTheCreateDialogHoldsItsDraftUntilCreate(t *testing.T) {
+// runWindow runs the window's script with js (a page's mount call) and the
+// test's steps under node.
+func runWindow(t *testing.T, js, steps string) {
+	t.Helper()
 	node, err := exec.LookPath("node")
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	cfg := definitionAssist{Noun: "machine", Base: "/o/api/machines/new", Create: true, Next: "/o/machine?id=", Blank: "/o/machine?new=1"}
-	harness := `
-function node(tag) {
-  var n = {tag: tag, kids: [], attrs: {}, style: {}, textContent: '', className: '',
-    set innerHTML(v) { this.kids = []; this.html = v; },
-    appendChild: function(c) { this.kids.push(c); return c; },
-    insertBefore: function(c) { this.kids.unshift(c); return c; },
-    setAttribute: function(k, v) { this.attrs[k] = v; }};
-  return n;
-}
-function text(n) { return (n.textContent || '') + n.kids.map(text).join(' '); }
-var slot = node('span');
-var document = {createElement: node, getElementById: function() { return null; },
-  querySelector: function(sel) { return sel === '.ui-section .ui-section-h-r' ? slot : null; }};
-function requestAnimationFrame() {}
-// Old node has no AbortController; nothing here is stopped, so a stand-in does.
-if (typeof AbortController === 'undefined') global.AbortController = function() { this.signal = {}; this.abort = function() {}; };
-var modal = null, chatOpts = null, calls = [], opened = 0;
-var location = {reload: function() {}, href: ''};
-function fetch(url, o) {
-  return new Promise(function(res) { calls.push({url: url, body: JSON.parse(o.body), res: res}); });
-}
-function answer(v) { return {ok: true, json: function() { return Promise.resolve(v); }}; }
-var window = {
-  uiOpenModal: function(o) { modal = o; opened++; },
-  uiAssistChat: function(o) { chatOpts = o; return {right: node('div'), focus: function() {}, say: function() {}}; },
-  uiAssistPost: function(url) { return url; },
-  uiAlert: function() {},
-  editorDiffRender: function(a, b) { return 'DIFF'; },
-};
-` + definitionAssistJS + "\n" + cfg.js() + `
-function sleep(ms) { return new Promise(function(r) { setTimeout(r, ms); }); }
-var fail = 0;
-function check(label, cond) { if (!cond) { fail++; console.log('FAIL ' + label); } }
-(async function() {
-  await sleep(80);
-  check('it opens as the page loads', opened === 1 && /Make a new machine/.test(modal.title));
-  check('and leaves a button to open it again', slot.kids[0] && /Make it with the assistant/.test(slot.kids[0].textContent));
-  var body = node('div'), footer = [];
-  modal.mount(body, {close: function() {}, addAction: function(btn) { footer.push(btn); return btn; }});
-  var blank = footer[0], create = footer[1], review = body.kids[1];
-  check('Start blank instead is in the footer, before Create', blank && blank.textContent === 'Start blank instead');
-  check('Create is the footer button', create && create.textContent === 'Create this machine');
-  check('the conversation is the create one', chatOpts.send === '/o/api/machines/new/assist');
-  check('with no draft yet, none goes with a message', JSON.stringify(chatOpts.extra()) === '{"values":{"draft":null}}');
-
-  chatOpts.onResult({reply: 'Drafting it.', change: 'A triage machine with three steps.'});
-  check('the first change drafts the machine', calls.length === 1 && calls[0].url === '/o/api/machines/new/propose' &&
-    calls[0].body.draft === null && /Drafting the machine/.test(text(review)));
-  calls[0].res(answer({proposal: {name: 'Triage', phases: [{name: 'sort'}]}, from: '', changed: ['added sort'],
-    changes: [{label: 'New step "sort"', current: '', value: 'sort it'}], checklist: []}));
-  await sleep(20);
-  check('the draft goes with the next message', chatOpts.extra().values.draft.name === 'Triage');
-
-  chatOpts.onResult({change: 'Rename it to Sorter.'});
-  check('a second change revises the draft held', calls.length === 2 && calls[1].body.draft.name === 'Triage' &&
-    /Drafting the change/.test(text(review)));
-  calls[1].res(answer({proposal: {name: 'Sorter', phases: [{name: 'sort'}]}, from: '', changed: ['renamed'],
-    changes: [{label: 'Name', current: 'Triage', value: 'Sorter'}], checklist: []}));
-  await sleep(20);
-  create.onclick();
-  check('Create sends the latest draft', calls.length === 3 && calls[2].url === '/o/api/machines/new/revise' && calls[2].body.proposal.name === 'Sorter');
-  calls[2].res(answer({id: 'm9', name: 'Sorter'}));
-  await sleep(20);
-  check('and goes to the new machine', location.href === '/o/machine?id=m9');
-  blank.onclick();
-  check('Start blank instead goes to a blank starter', location.href === '/o/machine?new=1');
-  if (fail) process.exit(1);
-  console.log('ok');
-})();
-`
-	f := filepath.Join(t.TempDir(), "create_dialog.js")
-	if err := os.WriteFile(f, []byte(harness), 0o644); err != nil {
+	f := filepath.Join(t.TempDir(), "window.js")
+	src := windowHarness + definitionAssistJS + "\n" + js + "\n(async function() {\n" + steps + "\n  if (fail) process.exit(1);\n  console.log('ok');\n})();\n"
+	if err := os.WriteFile(f, []byte(src), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	out, err := exec.Command(node, f).CombinedOutput()
-	if err != nil || !strings.Contains(string(out), "ok") {
+	if out, err := exec.Command(node, f).CombinedOutput(); err != nil || !strings.Contains(string(out), "ok") {
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
 
-// The conversation's answer: the reply, and the change it hands over, if
-// any. One that is not the JSON asked for is a reply with no change.
-func TestTheDefinitionConversationIsRead(t *testing.T) {
-	for _, c := range []struct{ raw, reply, change string }{
-		{`{"reply": "Done thinking.", "change": "Add a step."}`, "Done thinking.", "Add a step."},
-		{"```json\n{\"reply\": \"Fenced.\", \"change\": \"\"}\n```", "Fenced.", ""},
-		{"Just words, no JSON.", "Just words, no JSON.", ""},
-	} {
-		reply, change := parseDefinitionAssist(c.raw)
-		if reply != c.reply || change != c.change {
-			t.Errorf("%q: got (%q, %q), want (%q, %q)", c.raw, reply, change, c.reply, c.change)
-		}
+// The ✨ window on a machine's editor, run: Builder's conversation about the
+// machine, opened on the machine's own conversation; each turn's proposal
+// shown as a diff against what is saved; Apply saving it with what it was
+// reviewed against; and a finding opening it with its request sent.
+func TestTheRecordWindowReviewsAndApplies(t *testing.T) {
+	runWindow(t, machineAssist(MachineDef{ID: "m1"}).js(), `
+  await sleep(80);
+  var b = slot.kids[0];
+  check('the button is in the header, labelled', b && b.textContent === '✨ Get assistance');
+  b.onclick();
+  check('it asks for the machine\'s conversation', calls.length === 1 && calls[0].url === '/orchestrate/api/machines/m1/conversation');
+  calls[0].res(answer({session_id: 's1', agents_url: '/orchestrate/?agent=seed-builder&session=s1', has: false}));
+  await sleep(10);
+  var w = opened(), p = panels[0], apply = w.footer[1], agents = w.footer[0];
+  check('the conversation is Builder\'s, sent through the machine\'s window and opened on its conversation',
+    p && p.type === 'agent_loop_panel' && p.send_url === '/orchestrate/api/machines/m1/conversation/send' &&
+    p.session_id === 's1' && /agent_id=seed-builder/.test(p.load_url) && p.confirm_url === '/orchestrate/api/confirm');
+  check('Open in Agents goes to it', agents.textContent === 'Open in Agents' && agents.href === '/orchestrate/?agent=seed-builder&session=s1');
+  check('nothing proposed yet: no Apply', apply.textContent === 'Apply this change' && apply.style.display === 'none' && /Nothing proposed yet/.test(text(w.pane)));
+
+  fire('ui-agent-turn-done');
+  check('a turn ending reads the review again', calls.length === 2 && calls[1].url === '/orchestrate/api/machines/m1/conversation');
+  calls[1].res(answer({session_id: 's1', has: true, name: 'Triage', from: 'f1', changed: ['added dig'],
+    changes: [{label: 'New step "dig"', current: '', value: 'look at the logs'}], checklist: ['step dig: no way out']}));
+  await sleep(10);
+  var shown = text(w.pane);
+  check('the proposal is shown: what it is, the summary, each part as a diff, what is still to fix',
+    /Proposed change to Triage/.test(shown) && /added dig/.test(shown) && JSON.stringify(w.pane).indexOf('DIFF[|look at the logs]') >= 0 && /Still to fix/.test(shown));
+  check('and only now can it be applied', apply.style.display === '');
+  apply.onclick();
+  check('Apply sends what it was reviewed against', calls.length === 3 && calls[2].method === 'POST' &&
+    calls[2].url === '/orchestrate/api/machines/m1/conversation/apply' && calls[2].body.from === 'f1');
+  calls[2].res(answer({id: 'm1'}));
+  await sleep(10);
+  check('and reloads to show what was stored', location.reloaded);
+
+  modal.onClose();
+  fire('ui-agent-turn-done');
+  check('a closed window stops following turns', calls.length === 3);
+
+  window.orchDefinitionAssistOpen('Rewrite the instructions of the step "sort".');
+  calls[3].res(answer({session_id: 's1'}));
+  await sleep(10);
+  opened();
+  check('a finding opens it with its request sent', panels[1].auto_send === 'Rewrite the instructions of the step "sort".');
+`)
+}
+
+// extensionsPage is the Extensions page as the create windows see it: the
+// script the machines and pipelines sections add to its head, on a page whose
+// address carries search (the ?new= an old + New link arrives with).
+func extensionsPage(t *testing.T, search string) string {
+	t.Helper()
+	head := createHead()
+	i, j := strings.Index(head, "<script>\n"), strings.LastIndex(head, "\n</script>")
+	if i < 0 || j < i {
+		t.Fatalf("the head carries no script: %q", head)
 	}
+	return `
+var actions = {};
+window.uiRegisterClientAction = function(k, fn) { actions[k] = fn; };
+location.search = ` + strconv.Quote(search) + `; location.pathname = '/extensions'; location.hash = '#machines';
+var history = {replaceState: function(a, b, u) { location.replaced = u; }};
+document.readyState = 'complete';
+` + head[i+len("<script>\n"):j]
+}
+
+// + New machine opens its window over the list, in the create mode, and
+// nothing exists until Create: the conversation is keyed for this page (+ New
+// again continues it), sends as a new conversation under that key, offers
+// Start blank instead, and Create saves the draft and lands in the new
+// machine's editor. + New pipeline on the same page is a conversation of its
+// own.
+func TestTheCreateWindowHoldsItsConversationUntilCreate(t *testing.T) {
+	runWindow(t, extensionsPage(t, ""), `
+  await sleep(80);
+  check('nothing opens on its own, and there is no page button', calls.length === 0 && slot.kids.length === 0);
+  actions.orchestrate_new_machine();
+  check('+ New opens the create conversation', calls.length === 1 && /^\/orchestrate\/api\/machines\/new\/conversation\?n=[a-z0-9]+$/.test(calls[0].url));
+  var key = calls[0].url.split('?n=')[1];
+  calls[0].res(answer({has: false}));
+  await sleep(10);
+  var w = opened(), p = panels[0], blank = w.footer[0], agents = w.footer[1], create = w.footer[2];
+  check('it sends under the same key, as a new conversation', p.send_url === '/orchestrate/api/machines/new/conversation/send?n=' + key && !p.session_id);
+  check('Start blank instead, then Create, in the footer', blank.textContent === 'Start blank instead' && create.textContent === 'Create this machine');
+  check('no conversation yet: nothing to open in Agents', agents.style.display === 'none');
+  blank.onclick();
+  check('Start blank instead goes to a blank starter', location.href === '/orchestrate/machine?new=1');
+
+  fire('ui-agent-turn-done');
+  calls[1].res(answer({session_id: 's2', agents_url: '/orchestrate/?agent=seed-builder&session=s2', has: true, name: 'Porter',
+    changes: [{label: 'New step "carry"', current: '', value: 'carry it'}]}));
+  await sleep(10);
+  check('the draft shows, and Create with it', /Proposed: Porter/.test(text(w.pane)) && create.style.display === '' && agents.style.display === '');
+  create.onclick();
+  check('Create saves the draft of this window', calls[2].method === 'POST' && calls[2].url === '/orchestrate/api/machines/new/conversation/apply?n=' + key);
+  calls[2].res(answer({id: 'm9'}));
+  await sleep(10);
+  check('and lands in the new machine\'s editor', location.href === '/orchestrate/machine?id=m9');
+
+  modal.onClose();
+  actions.orchestrate_new_machine();
+  check('+ New again on this page is the same conversation', calls[3].url === '/orchestrate/api/machines/new/conversation?n=' + key);
+  actions.orchestrate_new_pipeline();
+  check('+ New pipeline is a conversation of its own',
+    calls[4].url.indexOf('/orchestrate/api/pipelines/new/conversation?n=') === 0 && calls[4].url.split('?n=')[1] !== key);
+`)
+}
+
+// An old + New link (?describe=1, now a redirect) arrives with ?new=: that
+// kind's window opens as the page loads, once, and the ?new= comes off so a
+// reload does not open it again.
+func TestAnOldNewLinkOpensTheWindowOnExtensions(t *testing.T) {
+	runWindow(t, extensionsPage(t, "?new=pipeline"), `
+  await sleep(80);
+  check('the pipeline window opens as the page loads', calls.length === 1 && calls[0].url.indexOf('/orchestrate/api/pipelines/new/conversation?n=') === 0);
+  check('and the address loses its ?new=', location.replaced === '/extensions#machines');
+`)
+	runWindow(t, extensionsPage(t, ""), `
+  await sleep(80);
+  check('without ?new= nothing opens', calls.length === 0);
+`)
 }
 
 // One ✨ per page, as on the agent editor: the machine's and the pipeline's
@@ -236,5 +211,239 @@ func TestTheDefinitionEditorsHaveOneAssistant(t *testing.T) {
 				t.Errorf("%s still gives a form or field its own ✨ (%s)", f, helper)
 			}
 		}
+	}
+}
+
+// A record conversation is filed under its record, and only a record
+// context reads back as one.
+func TestARecordConversationIsFiledUnderItsRecord(t *testing.T) {
+	for _, rr := range []recordRef{{Kind: "machine", ID: "m1"}, {Kind: "pipeline", New: "k-1"}} {
+		got, ok := parseRecordContext(rr.context())
+		if !ok || got != rr {
+			t.Errorf("%+v filed as %q read back as %+v %v", rr, rr.context(), got, ok)
+		}
+	}
+	for _, bad := range []string{"", "filestore-map:x", "record:", "record:machine", "record:machine:new:"} {
+		if _, ok := parseRecordContext(bad); ok {
+			t.Errorf("%q read as a record conversation", bad)
+		}
+	}
+}
+
+// proposalSession is a Builder conversation filed under rr whose turns made
+// these proposals, in order; an entry with err set was refused.
+func proposalSession(t *testing.T, udb Database, id string, rr recordRef, calls ...PersistedToolCall) ChatSession {
+	t.Helper()
+	s, err := saveChatSession(udb, ChatSession{ID: id, AgentID: builderID, AppContext: rr.context(), LastAt: time.Now(),
+		Messages: []ChatMessage{{Role: "user", Content: "make it"}, {Role: "assistant", Content: "proposed", ToolCalls: calls}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+// fileProposal files proposal (the tool's arguments, as JSON) in rr's
+// conversation as the latest proposal, the way Builder's propose_<kind> call
+// is kept.
+func fileProposal(t *testing.T, udb Database, rr recordRef, tool, proposal string) {
+	t.Helper()
+	var args map[string]any
+	if err := json.Unmarshal([]byte(proposal), &args); err != nil {
+		t.Fatalf("proposal is not JSON: %v", err)
+	}
+	filedProposals++
+	proposalSession(t, udb, fmt.Sprintf("filed-%d", filedProposals), rr, PersistedToolCall{Name: tool, Args: args})
+}
+
+var filedProposals int
+
+func machineProposal(name, prompt string) PersistedToolCall {
+	return PersistedToolCall{Name: "propose_machine", Args: map[string]any{"name": name,
+		"phases": []any{map[string]any{"name": "talk", "prompt": prompt, "resident": true}}}}
+}
+
+// The draft is the latest proposal that went through: a refused one is not
+// a draft, and a later one replaces an earlier.
+func TestTheRecordDraftIsTheLatestProposalThatWentThrough(t *testing.T) {
+	refused := machineProposal("Bad", "x")
+	refused.Err = "NOT PROPOSED: no"
+	s := ChatSession{Messages: []ChatMessage{
+		{Role: "assistant", ToolCalls: []PersistedToolCall{machineProposal("First", "a")}},
+		{Role: "assistant", ToolCalls: []PersistedToolCall{refused, {Name: "machine", Args: map[string]any{"action": "get"}}}},
+	}}
+	if got := latestProposal(s, "propose_machine"); got == nil || got["name"] != "First" {
+		t.Fatalf("draft = %v, want First (the refused one is not a draft)", got)
+	}
+	s.Messages = append(s.Messages, ChatMessage{Role: "assistant", ToolCalls: []PersistedToolCall{machineProposal("Second", "b")}})
+	if got := latestProposal(s, "propose_machine"); got["name"] != "Second" {
+		t.Errorf("draft = %v, want Second", got)
+	}
+	if latestProposal(ChatSession{}, "propose_machine") != nil {
+		t.Error("an empty conversation has a draft")
+	}
+}
+
+// Editing: the window reviews the conversation's draft against the machine
+// as stored, and Apply saves it through the page's own revise, with the
+// version before kept and a stale review refused.
+func TestARecordConversationAppliesItsLatestProposal(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	def, err := SaveMachineDefBy(udb, MachineDef{Name: "Greeter", Owner: user,
+		Phases: []MachinePhase{{Name: "talk", Prompt: "greet", Resident: true}}}, "update", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rr := recordRef{Kind: "machine", ID: def.ID}
+	proposalSession(t, udb, "s1", rr, machineProposal("Greeter", "greet warmly"))
+
+	r := httptest.NewRequest("GET", "/api/machines/"+def.ID+"/conversation", nil)
+	w := httptest.NewRecorder()
+	routed(app)(w, asUser(r, user))
+	var rv recordReview
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &rv) != nil {
+		t.Fatalf("review: %d %s", w.Code, w.Body.String())
+	}
+	if !rv.Has || rv.SessionID != "s1" || len(rv.Changes) == 0 || rv.From == "" || !strings.Contains(rv.AgentsURL, "session=s1") {
+		t.Fatalf("the review does not show the draft: %+v", rv)
+	}
+	if got, _ := LoadMachineDef(udb, user, def.ID); got.Phases[0].Prompt != "greet" {
+		t.Fatal("reviewing saved the draft")
+	}
+
+	stale := httptest.NewRecorder()
+	routed(app)(stale, asUser(httptest.NewRequest("POST", "/api/machines/"+def.ID+"/conversation/apply", strings.NewReader(`{"from":"old"}`)), user))
+	if stale.Code != 409 {
+		t.Errorf("a review of another version applied: %d %s", stale.Code, stale.Body.String())
+	}
+
+	w = httptest.NewRecorder()
+	routed(app)(w, asUser(httptest.NewRequest("POST", "/api/machines/"+def.ID+"/conversation/apply", strings.NewReader(`{"from":"`+rv.From+`"}`)), user))
+	if w.Code != 200 {
+		t.Fatalf("apply: %d %s", w.Code, w.Body.String())
+	}
+	got, _ := LoadMachineDef(udb, user, def.ID)
+	if got.Phases[0].Prompt != "greet warmly" || got.Previous == nil || got.Previous.Phases[0].Prompt != "greet" {
+		t.Fatalf("not saved as proposed, with the version before kept: %+v", got)
+	}
+}
+
+// Making one: the window's conversation is filed under its key until
+// Create, which saves the draft as a new machine and files the conversation
+// under it, so the machine's own window finds it.
+func TestCreatingFromARecordConversationFilesItUnderTheNewRecord(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	proposalSession(t, udb, "s2", recordRef{Kind: "machine", New: "k1"}, machineProposal("Porter", "carry"))
+
+	r := httptest.NewRequest("GET", "/api/machines/new/conversation?n=k1", nil)
+	w := httptest.NewRecorder()
+	routed(app)(w, asUser(r, user))
+	var rv recordReview
+	if json.Unmarshal(w.Body.Bytes(), &rv) != nil || !rv.Has || rv.Name != "Porter" || rv.SessionID != "s2" {
+		t.Fatalf("the new window's review: %d %s", w.Code, w.Body.String())
+	}
+	if len(ListMachineDefs(udb, user)) != 0 {
+		t.Fatal("a draft was stored before Create")
+	}
+
+	w = httptest.NewRecorder()
+	routed(app)(w, asUser(httptest.NewRequest("POST", "/api/machines/new/conversation/apply?n=k1", strings.NewReader(`{}`)), user))
+	var made struct {
+		ID string `json:"id"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &made) != nil || made.ID == "" {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	if def, ok := LoadMachineDef(udb, user, made.ID); !ok || def.Name != "Porter" {
+		t.Fatalf("not created as drafted: %+v", def)
+	}
+	s, _ := loadChatSession(udb, builderID, "s2")
+	if s.AppContext != (recordRef{Kind: "machine", ID: made.ID}).context() {
+		t.Errorf("the conversation is filed under %q, not the new machine", s.AppContext)
+	}
+	// A window key that could reach into another context is refused.
+	w = httptest.NewRecorder()
+	routed(app)(w, asUser(httptest.NewRequest("GET", "/api/machines/new/conversation?n=k1:x", nil), user))
+	if w.Code != 400 {
+		t.Errorf("a key with a colon was taken: %d", w.Code)
+	}
+}
+
+// Pipelines, the same way: a proposal that would not run is refused by the
+// tool, and Create saves the draft and files the conversation.
+func TestAPipelineRecordConversationCreates(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	tool := proposePipelineToolDef(PipelineDef{}, true)
+	if _, err := tool.Handler(context.Background(), map[string]any{"name": "Empty"}); err == nil {
+		t.Error("a pipeline with no stages was proposed")
+	}
+	args := map[string]any{"name": "Summer", "stages": []any{map[string]any{"name": "s", "kind": "worker", "prompt": "sum it"}}}
+	if out, err := tool.Handler(context.Background(), args); err != nil || !strings.Contains(out, "NOTHING SAVED") {
+		t.Fatalf("propose: %q %v", out, err)
+	}
+	proposalSession(t, udb, "s3", recordRef{Kind: "pipeline", New: "k2"}, PersistedToolCall{Name: "propose_pipeline", Args: args})
+	w := httptest.NewRecorder()
+	routed(app)(w, asUser(httptest.NewRequest("POST", "/api/pipelines/new/conversation/apply?n=k2", strings.NewReader(`{}`)), user))
+	var made struct {
+		ID string `json:"id"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &made) != nil || made.ID == "" {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	if def, ok := LoadPipelineDef(udb, user, made.ID); !ok || def.Name != "Summer" {
+		t.Fatalf("not created as drafted: %+v", def)
+	}
+	if s, _ := loadChatSession(udb, builderID, "s3"); s.AppContext != "record:pipeline:"+made.ID {
+		t.Errorf("filed under %q", s.AppContext)
+	}
+}
+
+// From the window, Builder's own machine and pipeline tools do not write: a
+// change is a proposal there. The same conversation continued in Agents has
+// no proposal tool, and works as any chat does.
+func TestAWindowTurnProposesInsteadOfSaving(t *testing.T) {
+	_, udb, user := newTestOrchestrate(t)
+	window := &chatTurn{user: user, udb: udb, ctx: context.Background(),
+		appTools: []AgentToolDef{proposeMachineToolDef(MachineDef{}, true), proposePipelineToolDef(PipelineDef{}, true)}}
+	out, err := window.machineGroupedToolDef().Handler(context.Background(), map[string]any{"action": "create", "name": "X",
+		"phases": []any{map[string]any{"name": "talk", "prompt": "p", "resident": true}}})
+	if err != nil || !strings.Contains(out, "propose_machine") || len(ListMachineDefs(udb, user)) != 0 {
+		t.Errorf("machine create from the window: %q %v, stored %d", out, err, len(ListMachineDefs(udb, user)))
+	}
+	out, err = window.pipelineGroupedToolDef().Handler(context.Background(), map[string]any{"action": "create", "name": "Y",
+		"stages": []any{map[string]any{"name": "s", "kind": "worker", "prompt": "p"}}})
+	if err != nil || !strings.Contains(out, "propose_pipeline") {
+		t.Errorf("pipeline create from the window: %q %v", out, err)
+	}
+	// Reading is not writing.
+	if out, _ := window.machineGroupedToolDef().Handler(context.Background(), map[string]any{"action": "list"}); strings.Contains(out, "NOT DONE") {
+		t.Errorf("list was refused: %q", out)
+	}
+	chat := &chatTurn{user: user, udb: udb, ctx: context.Background()}
+	if chat.recordWindowTurn("machine") {
+		t.Error("a turn without the proposal tool read as a window turn")
+	}
+}
+
+// Builder may run the record its conversation is about, to test it, before
+// it has changed it; not another, and not one that does not exist yet.
+func TestBuilderMayRunTheRecordItsConversationIsAbout(t *testing.T) {
+	_, udb, user := newTestOrchestrate(t)
+	def, err := SaveMachineDefBy(udb, MachineDef{Name: "Greeter", Owner: user,
+		Phases: []MachinePhase{{Name: "talk", Prompt: "greet", Resident: true}}}, "update", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	on := func(ctx string) *chatTurn {
+		return &chatTurn{user: user, udb: udb, agent: AgentRecord{ID: builderID}, session: &ChatSession{ID: "s9", AppContext: ctx}}
+	}
+	about := on((recordRef{Kind: "machine", ID: def.ID}).context())
+	if !about.builderBuilt("machine", def.ID, "") || !about.builderBuilt("machine", "", "greeter") {
+		t.Error("the record the conversation is about may not be run")
+	}
+	if about.builderBuilt("machine", "other", "Other") || about.builderBuilt("pipeline", def.ID, "") {
+		t.Error("another record may be run")
+	}
+	if on("record:machine:new:k").builderBuilt("machine", def.ID, "") || on("").builderBuilt("machine", def.ID, "") {
+		t.Error("a conversation not about this record may run it")
 	}
 }

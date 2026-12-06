@@ -8,6 +8,7 @@ package orchestrate
 // answer outside asking an agent.
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -342,37 +343,33 @@ func TestThereAreThreeWaysToGetAPipeline(t *testing.T) {
 		t.Errorf("what it minted does not run: %v", err)
 	}
 
-	// + New pipeline is a page whose conversation opens as it loads.
+	// + New pipeline opens its window over the list on Extensions; an old
+	// link to the page it used to be opens it there.
+	head := createHead()
+	if !strings.Contains(head, `uiRegisterClientAction("orchestrate_new_pipeline"`) ||
+		!strings.Contains(head, `orchDefinitionCreate({"noun":"pipeline","base":"/orchestrate/api/pipelines/new/conversation"`) ||
+		!strings.Contains(head, `"create":true,"next":"/orchestrate/pipeline?id="`) {
+		t.Error("+ New pipeline does not open the create conversation over the list")
+	}
 	r = httptest.NewRequest("GET", "/orchestrate/pipeline?describe=1", nil)
 	w = httptest.NewRecorder()
 	app.handlePipelinePage(w, asUser(r, user))
-	if w.Code != 200 {
-		t.Fatalf("the New pipeline page does not render: %d", w.Code)
-	}
-	page := w.Body.String()
-	if !strings.Contains(page, `"base":"/orchestrate/api/pipelines/new"`) || !strings.Contains(page, `"create":true`) {
-		t.Error("the New pipeline page does not open the create conversation")
-	}
-	if strings.Contains(page, "modal_button") || strings.Contains(page, "api/pipelines/draft") {
-		t.Error("the New pipeline page should not carry the one-shot draft or a native dialog")
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/extensions?new=pipeline#pipelines" {
+		t.Errorf("an old New pipeline link should open the window on Extensions: %d %q", w.Code, w.Header().Get("Location"))
 	}
 
 	// A draft that would not run is refused, and nothing is stored,
 	// because every other pipeline door refuses too and a stored one
 	// that cannot run is a tool an agent will call and be failed by.
-	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: `{"name":"Broken","stages":[
-		{"name":"a","kind":"worker","prompt":"read {stage:nowhere.thing}"}]}`, Repeat: true}}}
-	r = httptest.NewRequest("POST", "/api/pipelines/new/propose",
-		strings.NewReader(`{"description":"anything"}`))
-	w = httptest.NewRecorder()
-	routed(app)(w, asUser(r, user))
-	if w.Code == 200 {
-		t.Errorf("a draft that would not run must be refused: %s", w.Body.String())
+	broken := `{"name":"Broken","stages":[{"name":"a","kind":"worker","prompt":"read {stage:nowhere.thing}"}]}`
+	var brokenArgs map[string]any
+	_ = json.Unmarshal([]byte(broken), &brokenArgs)
+	if out, err := proposePipelineToolDef(PipelineDef{}, true).Handler(context.Background(), brokenArgs); err == nil && !strings.Contains(out, "NOT PROPOSED") {
+		t.Errorf("a draft that would not run must be refused when proposed: %q", out)
 	}
-	r = httptest.NewRequest("POST", "/api/pipelines/new/revise",
-		strings.NewReader(`{"proposal":{"name":"Broken","stages":[{"name":"a","kind":"worker","prompt":"read {stage:nowhere.thing}"}]}}`))
+	fileProposal(t, udb, recordRef{Kind: "pipeline", New: "kb"}, "propose_pipeline", broken)
 	w = httptest.NewRecorder()
-	routed(app)(w, asUser(r, user))
+	routed(app)(w, asUser(httptest.NewRequest("POST", "/api/pipelines/new/conversation/apply?n=kb", strings.NewReader(`{}`)), user))
 	if w.Code == 200 {
 		t.Errorf("Create took a pipeline that would not run: %s", w.Body.String())
 	}
@@ -382,31 +379,21 @@ func TestThereAreThreeWaysToGetAPipeline(t *testing.T) {
 
 	// A good draft is shown, not stored; Create stores it and carries the
 	// id the page goes to.
-	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: `{"name":"Research","description":"d","stages":[
+	fileProposal(t, udb, recordRef{Kind: "pipeline", New: "kg"}, "propose_pipeline", `{"name":"Research","description":"d","stages":[
 		{"name":"plan","kind":"worker","prompt":"break it up",
 		 "output":[{"name":"queries","type":"list","desc":"q"}]},
-		{"name":"answer","kind":"worker","prompt":"answer {stage:plan.queries}"}]}`, Repeat: true}}}
-	r = httptest.NewRequest("POST", "/api/pipelines/new/propose",
-		strings.NewReader(`{"description":"research things"}`))
+		{"name":"answer","kind":"worker","prompt":"answer {stage:plan.queries}"}]}`)
 	w = httptest.NewRecorder()
-	routed(app)(w, asUser(r, user))
-	if w.Code != 200 {
-		t.Fatalf("propose: %d %s", w.Code, w.Body.String())
-	}
-	var got struct {
-		Proposal json.RawMessage `json:"proposal"`
-		Changes  []defChange     `json:"changes"`
-	}
-	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || len(got.Changes) == 0 {
+	routed(app)(w, asUser(httptest.NewRequest("GET", "/api/pipelines/new/conversation?n=kg", nil), user))
+	var got recordReview
+	if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || !got.Has || len(got.Changes) == 0 {
 		t.Fatalf("the draft is not shown as changes: %v %s", err, w.Body.String())
 	}
 	if len(ListPipelineDefs(udb, user)) != 1 {
 		t.Error("a proposal was stored before Create")
 	}
-	r = httptest.NewRequest("POST", "/api/pipelines/new/revise",
-		strings.NewReader(`{"proposal":`+string(got.Proposal)+`}`))
 	w = httptest.NewRecorder()
-	routed(app)(w, asUser(r, user))
+	routed(app)(w, asUser(httptest.NewRequest("POST", "/api/pipelines/new/conversation/apply?n=kg", strings.NewReader(`{}`)), user))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"id":`) {
 		t.Fatalf("create: %d %s", w.Code, w.Body.String())
 	}

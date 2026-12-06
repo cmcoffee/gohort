@@ -320,6 +320,11 @@ type AgentLoopPanel struct {
 	// context id into the URL query string (e.g. ?session=abc).
 	// Reloading the page picks up the parameter and reconnects.
 	DeepLinkParam string `json:"deep_link_param,omitempty"`
+	// SessionID opens this conversation as the panel mounts, as a deep link
+	// would, without reading or writing the page's URL: for a panel bound
+	// to one conversation, such as the one about a record opened in a
+	// dialog. Empty starts a new conversation.
+	SessionID string `json:"session_id,omitempty"`
 	// AutoSend — a message the panel sends ONCE, automatically, after it
 	// mounts and is ready (via its own send path, not a simulated click).
 	// Used for deep-link handoffs that pre-load a first message (e.g. the

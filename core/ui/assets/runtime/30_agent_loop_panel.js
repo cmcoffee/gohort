@@ -8941,10 +8941,12 @@
         if (hasList) loadSessions();
         return;
       }
-      if (!hasList) {
-        // Without a list URL, there's nothing to load from. The
+      if (!cfg.load_url) {
+        // Without a load URL, there's nothing to load from. The
         // app is treating sessions as ephemeral; just clear the
-        // pane and let the next send carry the session forward.
+        // pane and let the next send carry the session forward. A
+        // panel with no list but a load URL (one bound to a single
+        // conversation) loads it like any other.
         if (cfg.deep_link_param) updateURLParam(cfg.deep_link_param, sid);
         return;
       }
@@ -9404,6 +9406,13 @@
           tryOpenFromDeepLink();
         }
       } catch (_) {}
+    }
+    // SessionID: a panel bound to one conversation (the one about a
+    // record, in a dialog) opens it on mount as a deep link would, without
+    // touching the page's URL.
+    if (cfg.session_id && !cfg.list_is_context) {
+      activeSessionId = cfg.session_id;
+      openSession(cfg.session_id);
     }
     // Live-reconnect bootstrapping: if the URL carries
     // ?reconnect=<id> and EventsURL is configured, hop straight

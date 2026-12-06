@@ -346,3 +346,161 @@ func TestMachinesHTTP_EditKeepsIdentityAndExplainsRejections(t *testing.T) {
 		t.Errorf("a rejected edit must leave the stored machine alone, got start=%q", again.Start)
 	}
 }
+
+// Attaching lives where you are standing when the question comes up.
+func TestMachineAgentsAttachAndDetachFromTheEditor(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	def := SaveMachineDef(udb, MachineDef{Owner: user, Name: "M", Start: "s",
+		Phases: []MachinePhase{{Name: "s", Prompt: "p", Resident: true}}})
+	wren, _ := saveAgent(udb, AgentRecord{Name: "Wren", Owner: user, OrchestratorPrompt: "hi"})
+	crow, _ := saveAgent(udb, AgentRecord{Name: "Crow", Owner: user, OrchestratorPrompt: "hi"})
+
+	r := httptest.NewRequest("POST", "/api/machines/"+def.ID+"/agents", strings.NewReader(`{"agents": ["`+wren.ID+`"]}`))
+	w := httptest.NewRecorder()
+	routed(app)(w, asUser(r, user))
+	if w.Code != 200 {
+		t.Fatalf("attach failed: %d %s", w.Code, w.Body.String())
+	}
+	got, _ := loadAgent(udb, wren.ID)
+	if got.Machine != def.ID {
+		t.Errorf("Wren should now run the machine, got %q", got.Machine)
+	}
+	if other, _ := loadAgent(udb, crow.ID); other.Machine != "" {
+		t.Errorf("Crow was never in the set and must be untouched: %q", other.Machine)
+	}
+
+	// The whole-set POST detaches what is no longer checked.
+	r = httptest.NewRequest("POST", "/api/machines/"+def.ID+"/agents", strings.NewReader(`{"agents": []}`))
+	routed(app)(httptest.NewRecorder(), asUser(r, user))
+	if got, _ = loadAgent(udb, wren.ID); got.Machine != "" {
+		t.Errorf("unchecking should detach, got %q", got.Machine)
+	}
+}
+
+// The small conveniences: a copy to experiment on, an order you can
+// change, and a price derived from the definition.
+func TestDuplicateAndMoveAndCost(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	def := SaveMachineDef(udb, MachineDef{Owner: user, Name: "Inv", Start: "a",
+		Phases: []MachinePhase{
+			{Name: "a", Prompt: "p", Next: "c"},
+			{Name: "b", Prompt: "p", Resident: true, Guard: "moved on"},
+			{Name: "c", Prompt: "p", Resident: true},
+		}})
+
+	// Duplicate: a new id, a name that cannot be confused with the
+	// original, same steps.
+	r := httptest.NewRequest("POST", "/api/machines/"+def.ID+"/duplicate", nil)
+	w := httptest.NewRecorder()
+	routed(app)(w, asUser(r, user))
+	if w.Code != 200 {
+		t.Fatalf("duplicate failed: %d %s", w.Code, w.Body.String())
+	}
+	var dup struct{ ID, Name string }
+	_ = json.Unmarshal(w.Body.Bytes(), &dup)
+	if dup.ID == def.ID || dup.ID == "" {
+		t.Fatalf("the copy needs its own id: %+v", dup)
+	}
+	if dup.Name != "Inv (copy)" {
+		t.Errorf("the copy should say it is one, got %q", dup.Name)
+	}
+	// A second copy cannot collide with the first.
+	r = httptest.NewRequest("POST", "/api/machines/"+def.ID+"/duplicate", nil)
+	w = httptest.NewRecorder()
+	routed(app)(w, asUser(r, user))
+	var dup2 struct{ Name string }
+	_ = json.Unmarshal(w.Body.Bytes(), &dup2)
+	if dup2.Name != "Inv (copy 2)" {
+		t.Errorf("copies should number themselves, got %q", dup2.Name)
+	}
+
+	// Move: b up swaps a and b; moving the first up is refused.
+	r = httptest.NewRequest("POST", "/api/machines/"+def.ID+"/move",
+		strings.NewReader(`{"name": "b", "dir": "up"}`))
+	w = httptest.NewRecorder()
+	routed(app)(w, asUser(r, user))
+	if w.Code != 200 {
+		t.Fatalf("move failed: %d %s", w.Code, w.Body.String())
+	}
+	moved, _ := LoadMachineDef(udb, user, def.ID)
+	if got := strings.Join(moved.PhaseNames(), ","); got != "b,a,c" {
+		t.Errorf("expected b,a,c after the move, got %s", got)
+	}
+	r = httptest.NewRequest("POST", "/api/machines/"+def.ID+"/move",
+		strings.NewReader(`{"name": "b", "dir": "up"}`))
+	w = httptest.NewRecorder()
+	routed(app)(w, asUser(r, user))
+	if w.Code != 400 {
+		t.Errorf("moving the first step up should be refused, got %d", w.Code)
+	}
+
+	// Cost: derived per piece — the transient step, and the guard.
+	text := costText(moved)
+	for _, want := range []string{"a each cost one model call", "arriving in b", "guard"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("the cost line should mention %q: %s", want, text)
+		}
+	}
+}
+
+// The checklist never shows hidden or app agents, so its whole-set save
+// must never touch them — without this, a hidden agent legitimately
+// running the machine is silently unplugged by every save.
+func TestAgentsSaveLeavesHiddenAgentsAlone(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	def := SaveMachineDef(udb, MachineDef{Owner: user, Name: "M", Start: "s",
+		Phases: []MachinePhase{{Name: "s", Prompt: "p", Resident: true}}})
+	ghost, _ := saveAgent(udb, AgentRecord{Name: "Ghost", Owner: user,
+		OrchestratorPrompt: "hi", Hidden: true, Machine: def.ID})
+	wren, _ := saveAgent(udb, AgentRecord{Name: "Wren", Owner: user, OrchestratorPrompt: "hi"})
+
+	r := httptest.NewRequest("POST", "/api/machines/"+def.ID+"/agents", strings.NewReader(`{"agents": ["`+wren.ID+`"]}`))
+	routed(app)(httptest.NewRecorder(), asUser(r, user))
+
+	if got, _ := loadAgent(udb, ghost.ID); got.Machine != def.ID {
+		t.Errorf("a hidden agent the checklist never showed must keep its machine, got %q", got.Machine)
+	}
+	if got, _ := loadAgent(udb, wren.ID); got.Machine != def.ID {
+		t.Errorf("the checked agent should still attach, got %q", got.Machine)
+	}
+}
+
+// Reordering must not move where a conversation BEGINS. An unset start
+// resolves to the first step, and the editor shows that resolved value
+// — so a machine that never chose one looks settled while actually
+// being positional. Moving a step would then change the entry point
+// with nobody touching the control that claims to say so.
+func TestReorderingDoesNotMoveTheEntryPoint(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	// No start: the shape an imported or drafted machine can arrive in
+	// (the field is optional in the tool's spec).
+	def := SaveMachineDef(udb, MachineDef{Owner: user, Name: "M", Phases: []MachinePhase{
+		{Name: "triage", Prompt: "decide", Next: "answer"},
+		{Name: "answer", Prompt: "reply", Resident: true},
+	}})
+	if def.Start != "" {
+		t.Fatal("fixture should have no explicit start")
+	}
+	if def.StartPhase() != "triage" {
+		t.Fatalf("an unset start resolves to the first step, got %q", def.StartPhase())
+	}
+
+	r := httptest.NewRequest("POST", "/api/machines/"+def.ID+"/move",
+		strings.NewReader(`{"name": "answer", "dir": "up"}`))
+	w := httptest.NewRecorder()
+	routed(app)(w, asUser(r, user))
+	if w.Code != 200 {
+		t.Fatalf("move failed: %d %s", w.Code, w.Body.String())
+	}
+
+	moved, _ := LoadMachineDef(udb, user, def.ID)
+	if got := strings.Join(moved.PhaseNames(), ","); got != "answer,triage" {
+		t.Fatalf("the move should have happened: %s", got)
+	}
+	if moved.Start != "triage" {
+		t.Errorf("the entry point should have been pinned before the move, got %q", moved.Start)
+	}
+	if moved.StartPhase() != "triage" {
+		t.Errorf("a conversation should still begin where it did, got %q", moved.StartPhase())
+	}
+}

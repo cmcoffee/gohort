@@ -771,11 +771,6 @@ func (T *OrchestrateApp) registerHandlers() {
 	// import gets its own handler without colliding with the per-id
 	// routes (get/put/delete/export/run) in handlePipelineOne.
 	T.HandleFunc("/api/pipelines/import", T.handlePipelineImport)
-	// + New pipeline: the conversation that makes one, nothing saved until
-	// Create (pipeline_revise.go).
-	T.HandleFunc("/api/pipelines/new/assist", T.handleNewPipelineAssist)
-	T.HandleFunc("/api/pipelines/new/propose", jsonapi.Post(T.DB, T.newPipelinePropose, jsonapi.MaxBody(maxImportBytes)))
-	T.HandleFunc("/api/pipelines/new/revise", jsonapi.Post(T.DB, T.newPipelineCreate, jsonapi.MaxBody(maxImportBytes)))
 	T.registerPipelineRoutes()
 	// Phase machines (machines_http.go, docs/design/agent-machines.md). Same
 	// route shape as pipelines, minus /run — a machine only runs inside a
