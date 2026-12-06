@@ -350,12 +350,14 @@ var templateEffortPrefer = map[string][]string{
 
 // templateEffortRefusedRE is a template refusing the reasoning level it was
 // given: Qwen 4's template ("Unexpected reasoning effort medium") and its
-// encoder ("unsupported reasoning_effort value").
-var templateEffortRefusedRE = regexp.MustCompile(`(?i)(unexpected|unsupported|invalid|unknown)\s+reasoning[ _]effort`)
+// encoder ("unsupported reasoning_effort value", and with the model named
+// between: "unsupported Qwen4 reasoning_effort").
+var templateEffortRefusedRE = regexp.MustCompile(`(?i)(unexpected|unsupported|invalid|unknown)\s+(?:[\w.-]+\s+)?reasoning[ _]effort`)
 
 // templateEffortListRE finds the words a refusal says it takes: "Supported
-// efforts are xhigh, high, low and off", "expected one of ('xhigh', 'high')".
-var templateEffortListRE = regexp.MustCompile(`(?i)(?:supported (?:efforts|values|levels) are|expected one of|must be one of)\s*:?\s*([^.\n]*)`)
+// efforts are xhigh, high, low and off", "expected one of ('xhigh', 'high')",
+// "expected xhigh, high, low, or off".
+var templateEffortListRE = regexp.MustCompile(`(?i)(?:supported (?:efforts|values|levels) are|\bexpected(?: one of)?|must be one of)\s*:?\s*([^.\n]*)`)
 
 // templateEffortsNamed is the words a template's refusal names, in its order.
 func templateEffortsNamed(msg string) []string {
