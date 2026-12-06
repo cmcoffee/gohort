@@ -323,6 +323,7 @@ func (T *FileStoreApp) adminSection() ui.Section {
 							Width:    "620px",
 							Body: ui.FormPanel{
 								Assist:      true,
+								AssistOpen:  true,
 								PostURL:     "/filestore/api/commands?slug={slug}",
 								SubmitLabel: "Add command",
 								Fields:      actionFormFields(),
@@ -427,6 +428,7 @@ func (T *FileStoreApp) adminSection() ui.Section {
 				Width:    "560px",
 				Body: ui.FormPanel{
 					Assist:      true,
+					AssistOpen:  true,
 					PostURL:     "/filestore/api/stores",
 					SubmitLabel: "Add store",
 					// Who may reach it, first: a store made without it

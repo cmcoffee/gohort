@@ -4732,7 +4732,13 @@
       row.style.display = 'none';
       b.addEventListener('click', function() { window.uiFormAssist(wrap, ctx); });
       wrap.appendChild(row);
-      window.uiFormAssistAvailable(cfg.assist_url).then(function(ok) { if (ok) row.style.display = ''; });
+      window.uiFormAssistAvailable(cfg.assist_url).then(function(ok) {
+        if (!ok) return;
+        row.style.display = '';
+        // A create form starts with the helper open (FormPanel.AssistOpen),
+        // once: a later redraw does not reopen one the person closed.
+        if (cfg.assist_open && !wrap.__assistOpened) { wrap.__assistOpened = true; window.uiFormAssist(wrap, ctx); }
+      });
     }
     function render() {
       wrap.innerHTML = '';

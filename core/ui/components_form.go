@@ -85,6 +85,13 @@ type FormPanel struct {
 	// up") rather than on an empty box.
 	AssistLabel string `json:"assist_label,omitempty"`
 	AssistAsk   string `json:"assist_ask,omitempty"`
+	// AssistOpen starts the form with the helper already open, for a form
+	// that CREATES something: most people would rather say what they want
+	// than fill in fields, which are there to check what it filled. It opens
+	// as the form is drawn, so put it on a form in a dialog or on a page of
+	// its own, never on one drawn with a page nobody opened it on. Forms
+	// that edit something stay closed until ✨ is clicked.
+	AssistOpen bool `json:"assist_open,omitempty"`
 	// PostURL — destination for saves when it differs from Source.
 	// Defaults to Source. Use when the GET endpoint that returns the
 	// current record shape isn't the right write target — e.g. an

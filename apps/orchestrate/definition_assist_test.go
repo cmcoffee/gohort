@@ -129,7 +129,7 @@ func TestTheCreateDialogHoldsItsDraftUntilCreate(t *testing.T) {
 	if err != nil {
 		t.Skip("node not installed")
 	}
-	cfg := definitionAssist{Noun: "machine", Base: "/o/api/machines/new", Create: true, Next: "/o/machine?id="}
+	cfg := definitionAssist{Noun: "machine", Base: "/o/api/machines/new", Create: true, Next: "/o/machine?id=", Blank: "/o/machine?new=1"}
 	harness := `
 function node(tag) {
   var n = {tag: tag, kids: [], attrs: {}, style: {}, textContent: '', className: '',
@@ -169,7 +169,8 @@ function check(label, cond) { if (!cond) { fail++; console.log('FAIL ' + label);
   check('and leaves a button to open it again', slot.kids[0] && /Make it with the assistant/.test(slot.kids[0].textContent));
   var body = node('div'), footer = [];
   modal.mount(body, {close: function() {}, addAction: function(btn) { footer.push(btn); return btn; }});
-  var review = body.kids[1], create = footer[0];
+  var blank = footer[0], create = footer[1], review = body.kids[1];
+  check('Start blank instead is in the footer, before Create', blank && blank.textContent === 'Start blank instead');
   check('Create is the footer button', create && create.textContent === 'Create this machine');
   check('the conversation is the create one', chatOpts.send === '/o/api/machines/new/assist');
   check('with no draft yet, none goes with a message', JSON.stringify(chatOpts.extra()) === '{"values":{"draft":null}}');
@@ -193,6 +194,8 @@ function check(label, cond) { if (!cond) { fail++; console.log('FAIL ' + label);
   calls[2].res(answer({id: 'm9', name: 'Sorter'}));
   await sleep(20);
   check('and goes to the new machine', location.href === '/o/machine?id=m9');
+  blank.onclick();
+  check('Start blank instead goes to a blank starter', location.href === '/o/machine?new=1');
   if (fail) process.exit(1);
   console.log('ok');
 })();

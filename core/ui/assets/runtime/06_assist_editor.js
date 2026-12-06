@@ -35,7 +35,7 @@
   //               returning what to say when the reply is empty, or ''.
   //   discuss   — whether it starts by talking it through.
   //   switchable — show the "Talk it through | Just write" switch.
-  //   web       — offer "Look things up on the web", off until turned on.
+  //   web       — offer "Let the assistant use the internet", off until turned on.
   //   attach    — offer a 📎 to attach files, for the endpoint's tools.
   //   starters  — opening requests offered as buttons, before anything is
   //               said: the two things most people came to ask.
@@ -159,14 +159,21 @@
     }
     showMode();
 
-    // Looking things up on the web: offered by the caller, off until the
-    // person turns it on, because a search sends their words to an outside
-    // engine. It rides on each send, like the mode.
+    // Looking things up on the web: offered by the caller, and on unless
+    // the person has turned it off. Most of what people ask help with is
+    // the shape of a job, not a secret, and the web is often what answers
+    // it (an API's docs, a tool's syntax). Their choice is kept in this
+    // browser, so unticking it once keeps it off until they tick it again.
+    // It rides on each send, like the mode.
     var webBox = null, webRow = null;
     if (opts.web) {
       webBox = el('input', {type: 'checkbox', class: 'ui-assist-web-box'});
-      webRow = el('label', {class: 'ui-assist-web', title: 'Lets it search the web and read pages, sending what it searches for to a search engine'},
-        [webBox, el('span', {}, ['Look things up on the web'])]);
+      webBox.checked = assistWebChoice() !== 'off';
+      webBox.addEventListener('change', function() { assistWebChoice(webBox.checked ? 'on' : 'off'); });
+      // Named for who uses it: beside "Create this machine" a bare "allow
+      // internet use" read as a setting on what is being made.
+      webRow = el('label', {class: 'ui-assist-web', title: 'For this conversation only: it can search the web and read pages while helping you. Searches go to an outside search engine. This gives nothing you create any internet access.'},
+        [webBox, el('span', {}, ['Let the assistant use the internet'])]);
     }
 
     // Files for the endpoint's tools (a sample to try a conversion on):
@@ -425,7 +432,7 @@
   //               picked — or done(null, "error text") on failure.
   //   url       — instead of send: an endpoint speaking the core assist
   //               protocol (uiAssistPost).
-  //   web       — offer "Look things up on the web" (an endpoint that can).
+  //   web       — offer "Let the assistant use the internet" (an endpoint that can).
   //   ask       — an opening request, sent automatically on open, as
   //               though the caller had typed it. For a workbench opened
   //               with a specific brief ("settle this finding", "make it
@@ -648,6 +655,16 @@
     }
     return assistAvail[url];
   };
+
+  // assistWebChoice reads the person's internet choice for the assistant
+  // (no argument) or keeps it ('on' / 'off'), in this browser only. Read
+  // as unset where storage is not available, so the default holds.
+  function assistWebChoice(v) {
+    try {
+      if (v) window.localStorage.setItem('gohort.assist.web', v);
+      return window.localStorage.getItem('gohort.assist.web') || '';
+    } catch (e) { return ''; }
+  }
 
   // uiFormAssist(formEl) swaps the helper in for a form panel, making it the
   // first time and keeping its conversation after. A form with an opening

@@ -36,7 +36,7 @@ setImmediate(function() { setImmediate(function() {
   if (sent.url !== 'api/assist?id=read.heic') throw new Error('sent to ' + sent.url);
   var b = sent.body;
   if (b.message !== 'Why does it fail?') throw new Error('message: ' + b.message);
-  if (b.web !== false) throw new Error('web should go out off until ticked: ' + b.web);
+  if (b.web !== true) throw new Error('web should go out on unless unticked: ' + b.web);
   if (!b.form || b.form.length !== 4) throw new Error('the form should travel without its hidden field: ' + JSON.stringify(b.form));
   var steps = b.form.filter(function(d) { return d.field === 'steps'; })[0];
   if (steps.columns[0].field !== 'command' || !steps.required) throw new Error('a list field carries its columns, and required: ' + JSON.stringify(steps));
@@ -443,5 +443,110 @@ func TestTheConversationScrollsInItsOwnBox(t *testing.T) {
 	}
 	if r := rule(".ui-assist-log"); !strings.Contains(r, "overflow-y: auto") || !strings.Contains(r, "min-height: 0") {
 		t.Errorf("the log should scroll inside its box:%s", r)
+	}
+}
+
+// A create form (FormPanel.AssistOpen) starts with its helper open, once:
+// a redraw does not reopen one the person closed, a form without it stays
+// closed, and nothing opens where no worker can help. Run on the runtime's
+// own appendAssistButton, cut out of 10_basics.js.
+func TestACreateFormStartsWithItsHelperOpen(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	src := readRuntimeFile(t, "10_basics.js")
+	const head = "    function appendAssistButton() {"
+	i := strings.Index(src, head)
+	if i < 0 {
+		t.Fatal("appendAssistButton is gone from 10_basics.js")
+	}
+	end := strings.Index(src[i:], "\n    }\n")
+	if end < 0 {
+		t.Fatal("appendAssistButton has no end")
+	}
+	fn := src[i : i+end+len("\n    }\n")]
+	script := `
+function el(tag, attrs, kids) { return {style: {}, addEventListener: function() {}, kids: kids || []}; }
+function run(cfg, available, draws) {
+  var opened = 0;
+  var window = {
+    uiFormAssistAvailable: function() { return Promise.resolve(available); },
+    uiFormAssist: function() { opened++; },
+  };
+  var wrap = {appendChild: function() {}}, ctx = {}, stepsMode = false;
+  ` + fn + `
+  for (var i = 0; i < draws; i++) appendAssistButton();
+  return new Promise(function(r) { setTimeout(function() { r(opened); }, 10); });
+}
+(async function() {
+  var fail = [];
+  if (await run({assist: true, assist_open: true}, true, 1) !== 1) fail.push('a create form did not open its helper');
+  if (await run({assist: true, assist_open: true}, true, 3) !== 1) fail.push('a redraw reopened the helper');
+  if (await run({assist: true}, true, 1) !== 0) fail.push('a form without AssistOpen opened its helper');
+  if (await run({assist: true, assist_open: true}, false, 1) !== 0) fail.push('the helper opened with no worker to help');
+  if (fail.length) { console.log('FAIL ' + fail.join('; ')); process.exit(1); }
+  console.log('OK');
+})();
+`
+	tmp := filepath.Join(t.TempDir(), "open.js")
+	if err := os.WriteFile(tmp, []byte(script), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("a create form's helper:\n%s", out)
+	}
+}
+
+// "Let the assistant use the internet" is on unless the person turned it
+// off, and their choice is kept in this browser: unticked once, the next
+// conversation starts unticked, and it goes with each message as web. Where
+// the browser keeps nothing, the default holds.
+func TestTheAssistantsInternetChoiceIsOnAndRemembered(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	src := readRuntimeFile(t, "06_assist_editor.js")
+	script := assistStubDOM + `
+var store = {};
+window.localStorage = {getItem: function(k) { return k in store ? store[k] : null; }, setItem: function(k, v) { store[k] = String(v); }};
+` + src + `
+function find(n, pred) {
+  if (pred(n)) return n;
+  for (var i = 0; i < (n.children || []).length; i++) { var f = find(n.children[i], pred); if (f) return f; }
+  return null;
+}
+function box(chat) { return find(chat.right, function(n) { return n.className === 'ui-assist-web-box'; }); }
+var reqs = [];
+function open() { return window.uiAssistChat({web: true, send: function(req, done) { reqs.push(req); done({reply: 'ok'}); }}); }
+var first = open();
+var b = box(first);
+if (!b || !b.checked) throw new Error('the internet box should start ticked');
+var label = find(first.right, function(n) { return n.textContent === 'Let the assistant use the internet' || (n.children || []).indexOf('Let the assistant use the internet') >= 0; });
+if (!label) throw new Error('the box is not labelled for whose internet use it is');
+first.say('what can it do');
+setImmediate(function() {
+  if (reqs[0].web !== true) throw new Error('a ticked box should send web: ' + JSON.stringify(reqs[0]));
+  b.checked = false;
+  (b.__change || []).forEach(function(f) { f(); });
+  var second = open();
+  if (box(second).checked) throw new Error('unticked once, the next conversation should start unticked');
+  second.say('again');
+  setImmediate(function() {
+    if (reqs[1].web !== false) throw new Error('an unticked box should not send web');
+    box(second).checked = true;
+    (box(second).__change || []).forEach(function(f) { f(); });
+    if (!box(open()).checked) throw new Error('ticked again, it should stay ticked');
+    window.localStorage = undefined;
+    if (!box(open()).checked) throw new Error('with no storage the default should hold');
+    console.log('OK');
+  });
+});
+`
+	tmp := filepath.Join(t.TempDir(), "web.js")
+	if err := os.WriteFile(tmp, []byte(script), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("the assistant's internet choice:\n%s", out)
 	}
 }

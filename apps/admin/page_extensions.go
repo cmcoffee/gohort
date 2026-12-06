@@ -110,6 +110,7 @@ func (a *AdminApp) extensionsSections() []ui.Section {
 						Width:    "640px",
 						Body: ui.FormPanel{
 							Assist:      true,
+							AssistOpen:  true,
 							PostURL:     "api/mcp-servers",
 							TestURL:     "api/mcp-servers/test",
 							TestLabel:   "Test connection",
@@ -400,8 +401,9 @@ func templateSaveButton() ui.ModalButton {
 		Subtitle: "Pick what goes in, then turn the values that differ between deployments into questions.",
 		Width:    "720px",
 		Body: ui.FormPanel{
-			Assist:  true,
-			PostURL: "api/templates/save", SubmitLabel: "Save template",
+			Assist:     true,
+			AssistOpen: true,
+			PostURL:    "api/templates/save", SubmitLabel: "Save template",
 			Invalidate: []string{"api/templates"},
 			Fields: []ui.FormField{
 				{Field: "title", Label: "Title", Type: "text", Required: true, Placeholder: "Acme wiki"},

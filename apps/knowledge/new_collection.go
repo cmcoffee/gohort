@@ -88,6 +88,7 @@ func newCollectionForm(user string) ui.FormPanel {
 		RedirectURL:    "/knowledge/c/{id}",
 		RedirectTarget: "_self",
 		Assist:         true,
+		AssistOpen:     true,
 		AssistLabel:    "Draft with AI",
 		AssistAsk:      "Assist me with setting up a knowledge store.",
 		Steps:          steps,

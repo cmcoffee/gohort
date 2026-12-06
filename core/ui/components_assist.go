@@ -27,7 +27,7 @@ type AssistPanel struct {
 	// the person had typed it: a window opened to fix something starts on
 	// the fixing, rather than on an empty conversation.
 	Ask string `json:"ask,omitempty"`
-	// Web offers "Look things up on the web", off until the person turns it
+	// Web offers "Let the assistant use the internet", off until the person turns it
 	// on: a search sends what is searched for to an outside engine. The
 	// endpoint must allow it too (assist.Spec.Web).
 	Web bool `json:"web,omitempty"`

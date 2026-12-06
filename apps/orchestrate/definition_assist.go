@@ -167,6 +167,9 @@ type definitionAssist struct {
 	// page goes to Next with the new id on the end. It opens at once.
 	Create bool   `json:"create,omitempty"`
 	Next   string `json:"next,omitempty"`
+	// Blank is where Start blank instead goes, in the create dialog's
+	// footer: a small one that already runs, to edit by hand.
+	Blank string `json:"blank,omitempty"`
 }
 
 // js mounts the dialog's button on the page.
@@ -323,7 +326,15 @@ const definitionAssistJS = `(function(){
           });
           body.appendChild(el('div', {class: 'da-chat'}, [chat.right]));
           body.appendChild(review);
-          // In the footer beside the dialog's own Close.
+          // In the footer beside the dialog's own Close. Making a new one,
+          // starting blank is offered there too, for someone who would
+          // rather build it by hand.
+          if (cfg.create && cfg.blank) {
+            var blank = el('button', {type: 'button', class: 'ui-row-btn', text: 'Start blank instead',
+              title: 'A small ' + cfg.noun + ' that already runs, to edit by hand'});
+            blank.onclick = function() { location.href = cfg.blank; };
+            api.addAction(blank);
+          }
           api.addAction(apply);
           if (ask) chat.say(ask); else chat.focus();
         }

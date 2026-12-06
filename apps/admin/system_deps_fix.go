@@ -461,7 +461,7 @@ func addForm() ui.FormPanel {
 		SubmitLabel: "Save",
 		Fields:      flowFields(true, true),
 		Invalidate:  depsSources,
-		Assist:      true, AssistURL: "api/system-deps/fix", AssistAttach: true,
+		Assist:      true, AssistURL: "api/system-deps/fix", AssistAttach: true, AssistOpen: true,
 	}
 }
 

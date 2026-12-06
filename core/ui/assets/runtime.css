@@ -2798,7 +2798,7 @@ input[type="checkbox"].ui-input { width: auto; }
 .ui-assist-choice:hover { background: color-mix(in srgb, var(--accent) 12%, transparent); }
 /* While a turn runs, Send is its Stop. */
 .ui-assist-send.ui-assist-stop { background: var(--bg-2); color: var(--text); border: 1px solid var(--border); }
-/* Look things up on the web: off until ticked. */
+/* Let the assistant use the internet: on unless the person unticks it. */
 .ui-assist-web {
   display: inline-flex; align-items: center; gap: 0.4rem; align-self: flex-start;
   font-size: var(--fs-xs); color: var(--text-mute); cursor: pointer;

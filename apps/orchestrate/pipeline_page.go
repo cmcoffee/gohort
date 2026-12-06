@@ -50,28 +50,20 @@ func pipelinesExtensionSection(r *http.Request, user string) (ui.Section, bool) 
 			"A pipeline attaches to an agent as a callable tool (run_<name>), so one that is attached to nothing is inert. " +
 			"Author them from chat with the pipeline tool; this is where you see what you have.",
 		Body: ui.Stack{Children: []ui.Component{
-			// The three ways to get one, on a line: they are
-			// alternatives, and stacked they read as three steps
-			// somebody is meant to take in order.
+			// The ways to get one, on a line: they are alternatives, and
+			// stacked they read as steps somebody is meant to take in order.
 			ui.Stack{Row: true, Children: []ui.Component{
 				// + New is the assistant: most people would rather say what
 				// they want than build from a blank, so the conversation that
-				// drafts one is the first way in (definition_assist.go's
-				// create mode, on a page of its own).
+				// drafts one is the way in (definition_assist.go's create
+				// mode, on a page of its own), with Start blank instead in
+				// its footer.
 				ui.Toolbar{Actions: []ui.ToolbarAction{{
 					Label:   "+ New pipeline",
 					Title:   "Say what it should do; the assistant asks what it needs and drafts it for you to check before anything is saved",
 					URL:     orchPath("pipeline?describe=1"),
 					Method:  "GET",
 					Variant: "primary",
-				}}},
-				// The way in that needs no model: a small pipeline that already
-				// runs, to edit by hand.
-				ui.Toolbar{Actions: []ui.ToolbarAction{{
-					Label:  "Blank starter",
-					Title:  "Start from a small pipeline that already runs, and edit it yourself",
-					URL:    orchPath("pipeline?new=1"),
-					Method: "GET",
 				}}},
 				// Import had nothing calling it until v0.6.221. A file
 				// field reads the file as TEXT in the browser and submits
@@ -397,14 +389,15 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 // its create mode), open as the page loads. It asks what it needs, drafts
 // the pipeline and shows the draft, refines it as asked, and saves nothing until
 // Create, which lands in the editor. Closing it leaves nothing behind, and
-// the button opens it again with the draft kept. The ways in that need no
-// model are beside it.
+// the button opens it again with the draft kept. Start blank instead is in
+// its footer.
 func (T *OrchestrateApp) servePipelineDescribePage(w http.ResponseWriter, r *http.Request, user string) {
 	assistCfg := definitionAssist{
 		Noun:        "pipeline",
 		Base:        orchPath("api/pipelines/new"),
 		Create:      true,
 		Next:        orchPath("pipeline?id="),
+		Blank:       orchPath("pipeline?new=1"),
 		Intro:       "Say what this pipeline should do: what the work is, start to finish. It asks what it needs, then drafts it for you to check; nothing is saved until you choose Create.",
 		Placeholder: "what it should do, in your own words",
 	}
@@ -422,22 +415,12 @@ func (T *OrchestrateApp) servePipelineDescribePage(w http.ResponseWriter, r *htt
 			Wide:     true,
 			Subtitle: "Say what it should do. It asks what it needs, drafts it, and shows you the draft before anything is saved.",
 			Detail:   "The draft opens in the editor once you choose Create, where everything can be changed by hand or by asking again.",
-			Body:     ui.EmptyState{Icon: "✨", Title: "The conversation opens as the page loads", Hint: "If you closed it, Make it with the assistant (above) opens it again, with any draft kept."},
-		}, {
-			Title:    "Other ways in",
-			Wide:     true,
-			Subtitle: "A starter pipeline that already runs, or a recipe somebody exported. Neither needs a model.",
-			Body: ui.Toolbar{Actions: []ui.ToolbarAction{{
-				Label:  "Blank starter",
-				Title:  "Start from a small pipeline that already runs, and edit it yourself",
-				URL:    orchPath("pipeline?new=1"),
-				Method: "GET",
-			}, {
-				Label:  "Back to the list",
-				Title:  "Extensions, where your pipelines are kept",
-				URL:    "/extensions",
-				Method: "GET",
-			}}},
+			// Start blank instead lives in the conversation's footer; this
+			// link is for when there is no conversation to be had (no worker
+			// model set up), so the page is never a dead end.
+			Body: ui.EmptyState{Icon: "✨", Title: "The conversation opens as the page loads",
+				Hint:        "If you closed it, Make it with the assistant (above) opens it again, with any draft kept.",
+				ActionLabel: "Start blank instead", ActionURL: orchPath("pipeline?new=1")},
 		}},
 	}
 	Log("[orchestrate.pipelines] user=%q opened New pipeline", user)

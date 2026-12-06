@@ -28,3 +28,35 @@ func TestSkillTriggersTakeAListOrLines(t *testing.T) {
 		}
 	}
 }
+
+// Adding a skill starts with the assistant open, since most people would
+// rather say what the skill is for than fill in its fields; editing one keeps
+// the button closed until it is clicked.
+func TestAddingASkillStartsWithTheAssistant(t *testing.T) {
+	raw, err := json.Marshal((&Extensions{}).skillsSection())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(raw)
+	add := strings.Index(s, `"post_url":"api/skills"`)
+	if add < 0 {
+		t.Fatal("the Add skill form is gone")
+	}
+	if !strings.Contains(s[maxInt0(add-400):add+400], `"assist_open":true`) {
+		t.Error("Add skill does not start with the assistant open")
+	}
+	edit := strings.Index(s, `"post_url":"api/skills?id={id}"`)
+	if edit < 0 {
+		t.Fatal("the skill edit form is gone")
+	}
+	if strings.Contains(s[maxInt0(edit-400):edit+400], `"assist_open":true`) {
+		t.Error("editing a skill opened the assistant")
+	}
+}
+
+func maxInt0(n int) int {
+	if n < 0 {
+		return 0
+	}
+	return n
+}

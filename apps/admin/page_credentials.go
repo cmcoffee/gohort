@@ -216,6 +216,7 @@ func (a *AdminApp) credentialsSections() []ui.Section {
 						Width:    "640px",
 						Body: ui.FormPanel{
 							Assist:       true,
+							AssistOpen:   true,
 							PostURL:      "api/secure-api",
 							TestURL:      "api/secure-api/test",
 							TestLabel:    "Test token (oauth2)",
