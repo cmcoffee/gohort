@@ -391,7 +391,8 @@ func TestTemplateEffortRefusalsAreReadNarrowly(t *testing.T) {
 	for msg, want := range map[string][]string{
 		"Unexpected reasoning effort medium. Supported efforts are xhigh, high, low and off.":           {"xhigh", "high", "low", "off"},
 		"unsupported reasoning_effort value: 'medium', expected one of ('xhigh', 'high', 'low', 'off')": {"xhigh", "high", "low", "off"},
-		"Unexpected reasoning effort high.": nil,
+		"Unexpected reasoning effort high.":                                              nil,
+		`unsupported Qwen4 reasoning_effort "medium"; expected xhigh, high, low, or off`: {"xhigh", "high", "low", "off"},
 	} {
 		if got := templateEffortsNamed(msg); !slices.Equal(got, want) {
 			t.Errorf("%q: named %v, want %v", msg, got, want)
@@ -402,10 +403,15 @@ func TestTemplateEffortRefusalsAreReadNarrowly(t *testing.T) {
 		&APIError{StatusCode: 400, Message: "max_tokens is too large"},
 		&APIError{StatusCode: 400, Message: "This model's maximum context length is 262144 tokens"},
 		&APIError{StatusCode: 400, Message: "Unrecognized request argument supplied: reasoning_effort"},
+		&APIError{StatusCode: 400, Message: "unsupported value for temperature; expected a number"},
 	} {
 		if _, moved := f.next("configured", other); moved {
 			t.Errorf("an unrelated refusal moved the template's effort words: %v", other)
 		}
+	}
+	// vLLM's encoder names the model between the words.
+	if step, moved := f.next("configured", &APIError{StatusCode: 400, Message: `unsupported Qwen4 reasoning_effort "medium"; expected xhigh, high, low, or off`}); !moved || step != "xhigh,high,low,off" {
+		t.Errorf("a refusal naming the model was not learned from: %q %v", step, moved)
 	}
 	// Nothing learned leaves gohort's own words.
 	if w, ok := templateEffortWord("never-refused", effortMedium); !ok || w != "medium" {
