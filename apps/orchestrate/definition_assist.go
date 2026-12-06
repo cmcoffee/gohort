@@ -1,26 +1,17 @@
-// ✨ Get assistance on a machine's or a pipeline's editor.
+// ✨ Get assistance on a machine's or a pipeline's editor, and + New on their
+// lists: Builder's conversation about one record, beside a review of what it
+// proposes (docs/design/record-conversations.md).
 //
-// It replaces the "Describe a change" form those pages had, which was one
-// shot: a sentence in, the whole definition redrafted and SAVED, and the
-// first look at what it did was after it had done it. Here the worker talks
-// it through first (what a step does, why a run went the way it did, what a
-// change would mean), and a change it agrees to is DRAFTED and shown, step by
-// step against what is there, before anything is saved.
-//
-// Three calls, because drafting a revision takes up to a minute and the
-// conversation's reply cannot wait on it:
-//
-//	POST .../assist  {message, history} → {reply, change?}   the conversation
-//	POST .../propose {description}      → {proposal, from, changed, changes, checklist}
-//	POST .../revise  {proposal, from}   → saved, the version before kept for Undo
+// It replaced a drafter of its own: a worker that talked a change through
+// and then had it redrafted in one shot, with no tools and nothing kept once
+// the page closed. Builder has the reach the drafter lacked (a tool the
+// machine needs, a step worth trying), and the conversation is a Builder
+// session, kept and continued in Agents.
 //
 // Apply starts from the definition AS STORED and takes only what a revision
-// may change (name, description, and the steps or stages). The drafter knows
-// nothing else, so taking its whole answer, as the form used to, saved a
-// definition without its sharing, its deny list, its flags: every revision
-// quietly dropped them. And the proposal comes back from the page, so taking
-// only those parts is also what keeps a posted proposal from touching who the
-// definition is shared with.
+// may change (name, description, and the steps or stages), so a proposal
+// never drops the definition's sharing, its deny list or its flags, and
+// never touches who it is shared with.
 //
 // One ✨ per page, as on the agent editor: the per-step and per-stage helpers
 // are gone, and a step is reached through this one ("rewrite the triage
@@ -73,98 +64,6 @@ func definitionJSON(v any) string {
 		return ""
 	}
 	return string(b)
-}
-
-// definitionAssistPrompt is the conversation's system prompt: the definition
-// as it stands, what is still wrong with it, and how to answer.
-func definitionAssistPrompt(noun string, current any, problems []string) string {
-	var b strings.Builder
-	b.WriteString("You are helping someone with ONE " + noun + " they own: explaining it, and working out changes to it.\n\n")
-	b.WriteString("## The " + noun + " as it stands\n\n")
-	b.WriteString(definitionJSON(current) + "\n")
-	if len(problems) > 0 {
-		b.WriteString("\n## What is still wrong with it\n\n")
-		for _, p := range problems {
-			b.WriteString("- " + p + "\n")
-		}
-	}
-	b.WriteString(`
-## How to answer
-
-Reply with a JSON object and nothing else:
-
-{"reply": "what you say to the person", "change": ""}
-
-- "reply" answers them: what a part does, why, what a change would mean. Keep it short.
-- "change" is empty unless they asked for a change, or agreed to one you suggested. Then it says
-  the change to make, in plain words, specific enough for someone editing the ` + noun + ` to act on:
-  which steps, what to add, remove or rewire, and what instructions should say. One change, whole.
-- A change is DRAFTED from what you write there and shown to them before anything is saved, so
-  never say it has been made. Say what you are proposing.
-- Only what a ` + noun + ` describes: its name, its description and its steps. Who it is shared
-  with and its other settings are not yours to change.`)
-	return b.String()
-}
-
-// definitionCreatePrompt is the conversation's system prompt when nothing is
-// saved yet: making a new one from what the person says. draft is the
-// proposal drafted so far in this conversation (nil before the first), and
-// guidance is what this kind of definition needs to be told about doing its
-// job well.
-func definitionCreatePrompt(noun string, draft any, problems []string, guidance string) string {
-	var b strings.Builder
-	b.WriteString("You are helping someone make a NEW " + noun + ": working out with them what it should do, then having it drafted for them to review. Nothing is saved until they choose Create.\n\n")
-	if strings.TrimSpace(guidance) != "" {
-		b.WriteString("## What makes a good " + noun + "\n\n" + strings.TrimSpace(guidance) + "\n\n")
-	}
-	if draft != nil {
-		b.WriteString("## The draft so far\n\n" + definitionJSON(draft) + "\n")
-		if len(problems) > 0 {
-			b.WriteString("\nStill wrong with it:\n")
-			for _, p := range problems {
-				b.WriteString("- " + p + "\n")
-			}
-		}
-		b.WriteString("\n")
-	} else {
-		b.WriteString("Nothing has been drafted yet.\n\n")
-	}
-	b.WriteString(`## How to answer
-
-Reply with a JSON object and nothing else:
-
-{"reply": "what you say to the person", "change": ""}
-
-- "reply" talks with them. Before anything is drafted, find out what it is for: what arrives, what
-  should happen to it, what comes out. Ask one short question at a time, and only what you need;
-  when you know enough, say what you will draft. Keep it short.
-- "change" is empty until there is something to draft. With nothing drafted yet, it describes the
-  WHOLE ` + noun + ` to build, specific enough to build from: its steps, what each does and how they
-  connect. Once there is a draft, it says the change to make to that draft. One at a time, whole.
-- What you write in "change" is DRAFTED and shown to them before anything is saved, so never say it
-  has been made. Say what you are proposing.
-- If what they want is not something a ` + noun + ` can do, say so plainly rather than drafting
-  something that will not work.`)
-	return b.String()
-}
-
-// parseDefinitionAssist reads the conversation's answer: the reply, and the
-// change it proposes, if any. An answer that is not the JSON asked for is
-// the reply as it stands, with no change, rather than an error: the person
-// asked something and was answered.
-func parseDefinitionAssist(raw string) (reply, change string) {
-	text := strings.TrimSpace(raw)
-	if fenced := stripJSONFence(text); fenced != "" {
-		text = fenced
-	}
-	var out struct {
-		Reply  string `json:"reply"`
-		Change string `json:"change"`
-	}
-	if obj := extractJSONObject(text); obj != "" && json.Unmarshal([]byte(obj), &out) == nil && (out.Reply != "" || out.Change != "") {
-		return strings.TrimSpace(out.Reply), strings.TrimSpace(out.Change)
-	}
-	return strings.TrimSpace(raw), ""
 }
 
 // definitionAssist is one page's window: the record conversation's endpoints,
@@ -437,8 +336,8 @@ const definitionAssistJS = `(function(){
 // A change to the record arrives as a proposal (propose_machine /
 // propose_pipeline, tools the window's send adds), never as a save: the draft
 // is the latest proposal in the conversation, read back from its own tool
-// calls, and the person saves it with Create or Apply through the same
-// handlers the page's revise and create use. Nothing else is stored.
+// calls, and the person saves it with Create or Apply (machineRevise,
+// newMachineCreate and their pipeline twins). Nothing else is stored.
 // ---------------------------------------------------------------------------
 
 // recordContextPrefix opens a record conversation's AppContext.
@@ -696,7 +595,7 @@ func proposeMachineToolDef(before MachineDef, isNew bool) AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "propose_machine",
-			Description: "Propose the WHOLE machine this window is about, for the person to review: its name, description, start and phases, in the same shape as machine(action=\"create\"). Nothing is saved: the person sees what it changes beside this conversation and saves it with " + saveWith + ". For a further change, propose the whole machine again; the latest proposal is the one they see. Who it is shared with, its flags and the agents it is attached to are not part of a proposal. machine(action=\"help\") has the full phase spec.",
+			Description: "Propose the WHOLE machine this window is about, for the person to review: its name, description, start and phases, in the same shape as machine(action=\"create\"). Nothing is saved: the person sees what it changes beside this conversation and saves it with " + saveWith + ". For a further change, propose the whole machine again, every step the change does not concern exactly as it is; the latest proposal is the one they see. Who it is shared with, its flags and the agents it is attached to are not part of a proposal. machine(action=\"help\") has the full phase spec and how to design one.",
 			Parameters: map[string]ToolParam{
 				"name":        {Type: "string", Description: "The machine's name."},
 				"description": {Type: "string", Description: "One line on what the machine is for."},
@@ -896,7 +795,7 @@ func proposePipelineToolDef(before PipelineDef, isNew bool) AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "propose_pipeline",
-			Description: "Propose the WHOLE pipeline this window is about, for the person to review: its name, description and stages, in the same shape as pipeline(action=\"create\"). Nothing is saved: the person sees what it changes beside this conversation and saves it with " + saveWith + ". For a further change, propose the whole pipeline again; the latest proposal is the one they see. Who it is shared with, its follow-ups and its flags are not part of a proposal.",
+			Description: "Propose the WHOLE pipeline this window is about, for the person to review: its name, description and stages, in the same shape as pipeline(action=\"create\"). Nothing is saved: the person sees what it changes beside this conversation and saves it with " + saveWith + ". For a further change, propose the whole pipeline again, every stage the change does not concern exactly as it is; the latest proposal is the one they see. Who it is shared with, its follow-ups and its flags are not part of a proposal. pipeline(action=\"help\") has the full stage spec and how to design one.",
 			Parameters: map[string]ToolParam{
 				"name":        {Type: "string", Description: "The pipeline's name."},
 				"description": {Type: "string", Description: "One line on what the pipeline is for."},

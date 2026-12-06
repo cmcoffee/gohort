@@ -204,8 +204,9 @@ as today.
 - `core/assist` stays for plain forms (credentials, MCP servers, settings). Form ✨ on a record
   Builder authors (skills, tools, tasks) moves to the record conversation in a later phase.
 - `definition_assist.go`'s create and edit windows are replaced by the record conversation in
-  phase 1; its prompt guidance moves into the one place Builder reads machine and pipeline design
-  rules, so the page and chat cannot disagree.
+  phase 1, and the drafter behind them is gone; its design guidance is in the machine and pipeline
+  tools' help (DESIGNING ONE), the one place Builder reads it, so the page and chat cannot
+  disagree.
 
 ## Phases
 

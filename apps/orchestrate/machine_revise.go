@@ -1,28 +1,17 @@
-// Describe a CHANGE to a machine that already exists, through the page's
-// ✨ Get assistance (definition_assist.go): the conversation settles what
-// should change, propose drafts it for review, revise applies it.
+// Applying a change to a machine already on screen, and making a new one:
+// the save path the record conversation's Apply and Create use
+// (definition_assist.go). Builder proposes the whole machine; the person
+// reviews it beside the conversation (machineChanges) and applies it here.
 //
-// The draft endpoint (machine_draft.go) turns a paragraph into a machine,
-// and it is one shot: if the draft misses, the only recourse is editing
-// twelve fields by hand. That is the wrong recourse for "make triage
-// decide between three lanes instead of two" — a sentence somebody can
-// say, against a machine already on screen.
-//
-// It reuses the drafter whole: same spec, same decoder, same repair
-// pass. The only difference is what it is asked — the current machine
-// goes in as the thing being revised, so the model edits rather than
-// invents, and the ID stays put so every agent pointing at this machine
-// keeps pointing at it.
-//
-// Undoable, and that is not a nicety. A revision can rewrite every
-// prompt in the machine, and the prompts are the part somebody actually
-// wrote; a control that can silently eat an afternoon's work is one
-// nobody dares press.
+// The contract: nothing is saved until it is applied; the ID and every
+// setting a proposal does not describe survive; what changed is REPORTED in
+// steps rather than as the word "revised"; and the version it replaced can
+// be put back. A new machine with problems still saves: the editor's
+// checklist is where they belong.
 
 package orchestrate
 
 import (
-	"context"
 	"encoding/json"
 	"net/http"
 	"sort"
@@ -30,45 +19,8 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
-	"github.com/cmcoffee/gohort/core/assist"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 )
-
-// draftMachineRevision redrafts a machine with a change made, through the
-// drafter and its repair pass. Nothing is saved; the result carries only
-// what the drafter writes (name, description, start, steps).
-func (T *OrchestrateApp) draftMachineRevision(ctx context.Context, def MachineDef, want string) (MachineDef, error) {
-	// The machine as it stands, in the same dialect the drafter writes.
-	// Its own export shape rather than a description of it: the model is
-	// being asked to return this document edited, and handing it prose
-	// about the document invites a rewrite from scratch.
-	current, err := json.MarshalIndent(ExportMachine(def), "", "  ")
-	if err != nil {
-		return MachineDef{}, jsonapi.Status(http.StatusInternalServerError, "could not read the machine")
-	}
-	ask := "Revise this machine.\n\nWHAT SHOULD CHANGE:\n" + want +
-		"\n\nTHE MACHINE AS IT STANDS:\n" + string(current) +
-		"\n\nReturn the WHOLE machine with that change made. Keep every step, prompt, and setting the " +
-		"change does not touch, byte for byte: an edit that rewrites what nobody asked about is a " +
-		"worse answer than one that refuses. Keep the name unless the change is about the name."
-
-	revised, derr := T.draftMachineOnce(ctx, ask)
-	if derr != nil {
-		if revised, derr = T.draftMachineOnce(ctx, ask+
-			"\n\nYour previous reply could not be used: "+derr.Error()+
-			"\nReply with ONLY the JSON object."); derr != nil {
-			return MachineDef{}, jsonapi.Status(http.StatusBadGateway, "the revision could not be produced: "+derr.Error())
-		}
-	}
-	if probs := revised.Problems(); len(probs) > 0 {
-		if fixed, ferr := T.draftMachineOnce(ctx, ask+
-			"\n\nA previous attempt had these problems, return a corrected machine:\n- "+
-			strings.Join(probs, "\n- ")); ferr == nil && len(fixed.Problems()) < len(probs) {
-			revised = fixed
-		}
-	}
-	return revised, nil
-}
 
 // withMachineRevision is def with a revision's parts in place of its own:
 // name, description, start and steps. Everything else (who it is shared
@@ -84,50 +36,6 @@ func withMachineRevision(def, rev MachineDef) MachineDef {
 	out.Start = rev.Start
 	out.Phases = rev.Phases
 	return out
-}
-
-// machinePropose drafts a change to a machine for review, without saving
-// it (definition_assist.go).
-//
-//	POST /api/machines/{id}/propose {"description": "..."} → {proposal, from, changed[], changes[], checklist}
-func (T *OrchestrateApp) machinePropose(c *jsonapi.Call, body struct {
-	Description string `json:"description"`
-}) (any, error) {
-	mc, perr := T.machineAt(c)
-	if perr != nil {
-		return nil, perr
-	}
-	if err := mc.editable("revise"); err != nil {
-		return nil, err
-	}
-	if T.LLM == nil {
-		return nil, jsonapi.Status(http.StatusServiceUnavailable, "worker LLM not configured")
-	}
-	want := strings.TrimSpace(body.Description)
-	if want == "" {
-		return nil, jsonapi.BadRequest("say what should change")
-	}
-	if len(want) > maxDraftDescription {
-		want = want[:maxDraftDescription]
-	}
-	def := mc.def
-	revised, err := T.draftMachineRevision(c.R.Context(), def, want)
-	if err != nil {
-		return nil, err
-	}
-	after := withMachineRevision(def, revised)
-	changes := machineChanges(def, after)
-	changed := describeMachineChange(def, after)
-	if len(changes) == 0 {
-		changed = nil
-	}
-	return map[string]any{
-		"proposal":  revised,
-		"from":      definitionFingerprint(def),
-		"changed":   changed,
-		"changes":   changes,
-		"checklist": after.Problems(),
-	}, nil
 }
 
 // machineRevise applies a proposal: the machine as stored with the
@@ -172,28 +80,6 @@ func (T *OrchestrateApp) machineRevise(c *jsonapi.Call, body struct {
 		"changed":   changed,
 		"checklist": saved.Problems(),
 	}, nil
-}
-
-// handleMachineAssist is the conversation about a whole machine
-// (definition_assist.go): POST /api/machines/{id}/assist {message, history}.
-func (T *OrchestrateApp) handleMachineAssist(w http.ResponseWriter, r *http.Request, def MachineDef) {
-	assist.Handler(assist.Spec{
-		Route: "app.orchestrate.assist", Label: "Machines: whole-machine assist", App: "/orchestrate",
-		Core: &T.AppCore, Think: assist.Off, Web: true,
-		// The machine's route checked who is asking before it got here.
-		Allow: func(http.ResponseWriter, *http.Request) bool { return true },
-		Prompt: func(*http.Request, assist.Request) (string, error) {
-			return definitionAssistPrompt("machine", ExportMachine(def), def.Problems()), nil
-		},
-		Parse: func(_ assist.Request, raw string) assist.Reply {
-			reply, change := parseDefinitionAssist(raw)
-			rp := assist.Reply{Reply: reply}
-			if change != "" {
-				rp.Extra = map[string]any{"change": change}
-			}
-			return rp
-		},
-	})(w, r)
 }
 
 // machineChanges is a proposal's review: each step it adds, removes or
@@ -338,4 +224,30 @@ func samePhaseWiring(a, b MachinePhase) bool {
 	x, _ := json.Marshal(a)
 	y, _ := json.Marshal(b)
 	return string(x) == string(y)
+}
+
+// newMachineCreate saves the draft the person chose to create, as a new
+// machine of their own. Only what a draft carries is taken (name,
+// description, start, steps), since it comes back from the page. A draft
+// with problems still saves: the editor's checklist is where they belong.
+//
+//	POST /api/machines/new/revise {"proposal": {...}} → {id, name, checklist}
+func (T *OrchestrateApp) newMachineCreate(c *jsonapi.Call, body struct {
+	Proposal MachineDef `json:"proposal"`
+}) (any, error) {
+	if len(body.Proposal.Phases) == 0 {
+		return nil, jsonapi.BadRequest("the draft has no steps")
+	}
+	def := withMachineRevision(MachineDef{}, body.Proposal)
+	def.Owner = c.User
+	if strings.TrimSpace(def.Name) == "" {
+		def.Name = "Drafted machine"
+	}
+	saved, err := SaveMachineDefBy(c.UDB, def, "update", "")
+	if err != nil {
+		return nil, jsonapi.Forbidden(err.Error())
+	}
+	Log("[orchestrate.machines] user=%q made machine %q with the assistant (id=%s, %d steps, %d problems left)",
+		c.User, saved.Name, saved.ID, len(saved.Phases), len(saved.Problems()))
+	return map[string]any{"id": saved.ID, "name": saved.Name, "checklist": saved.Problems()}, nil
 }

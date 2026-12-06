@@ -158,6 +158,13 @@ When building a pipeline FOR an agent, pass attach_to_agents in the same call, t
 
 In-place edit vs retire-and-replace: use action=update when iterating on the SAME pipeline (attachments stay). Use action=create with replaces=<old-name|id> when the new pipeline has a different name/design and the old should be retired. Don't create a v2 without replaces, that leaves v1 attached as dead weight.
 
+=== DESIGNING ONE ===
+Find out first what it is given, what it does with each piece, and what it hands back. Fewer stages
+is better: a stage earns its place by producing something a later stage needs. A pipeline that would
+not run is refused rather than saved, so an unclear hand-off between stages is worth a question
+before building. Changing one, every stage, prompt and setting the change does not concern comes
+back exactly as it was.
+
 === STAGE FIELDS ===
 name       unique label; also the key later stages read as {stage:NAME}. No dots.
 kind       worker (default) | agent | fanout | panel | loop | branch | tool | machine | gather | verify

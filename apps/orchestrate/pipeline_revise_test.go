@@ -1,12 +1,12 @@
 package orchestrate
 
-// Describe a change, against a pipeline that already exists, through ✨ Get
-// assistance: drafted and shown first, then applied.
+// A change to a pipeline that already exists, as the record window applies
+// it: Builder's proposal, filed in the pipeline's conversation, applied
+// against the version it was reviewed with.
 //
-// The machine version with one real difference: a pipeline is
-// VALIDATED at every door, so a revision that would not run is refused
-// rather than stored — which makes the repair pass load-bearing instead
-// of a polish step.
+// The machine version with one real difference: a pipeline is VALIDATED at
+// every door, so a revision that would not run is refused rather than
+// stored.
 
 import (
 	"bytes"
@@ -20,30 +20,23 @@ import (
 	"github.com/cmcoffee/gohort/core/revisions"
 )
 
-// reviseP asks for a change the way the page's ✨ Get assistance does:
-// drafted for review (propose), then applied (revise). The reply is the
-// apply's, or the draft's when drafting failed.
-func reviseP(t *testing.T, app *OrchestrateApp, user, id, body string) *httptest.ResponseRecorder {
+// reviseP applies a change the way the record window does: the proposal
+// filed in the pipeline's conversation as Builder's propose_pipeline call
+// files it, then Apply against the version on screen.
+func reviseP(t *testing.T, app *OrchestrateApp, udb Database, user, id, proposal string) *httptest.ResponseRecorder {
 	t.Helper()
-	r := httptest.NewRequest("POST", "/api/pipelines/"+id+"/propose", strings.NewReader(body))
-	w := httptest.NewRecorder()
-	routed(app)(w, asUser(r, user))
-	if w.Code != 200 {
-		return w
-	}
-	var prop struct {
-		Proposal json.RawMessage `json:"proposal"`
-		From     string          `json:"from"`
-	}
-	_ = json.Unmarshal(w.Body.Bytes(), &prop)
-	return applyP(t, app, user, id, string(prop.Proposal), prop.From)
+	def, _ := LoadPipelineDef(udb, user, id)
+	from := definitionFingerprint(def)
+	fileProposal(t, udb, recordRef{Kind: "pipeline", ID: id}, "propose_pipeline", proposal)
+	return applyP(t, app, user, id, from)
 }
 
-// applyP applies a proposal as the dialog does.
-func applyP(t *testing.T, app *OrchestrateApp, user, id, proposal, from string) *httptest.ResponseRecorder {
+// applyP is the window's Apply: the conversation's latest proposal, applied
+// against the version it was reviewed with.
+func applyP(t *testing.T, app *OrchestrateApp, user, id, from string) *httptest.ResponseRecorder {
 	t.Helper()
-	body, _ := json.Marshal(map[string]any{"proposal": json.RawMessage(proposal), "from": from})
-	r := httptest.NewRequest("POST", "/api/pipelines/"+id+"/revise", strings.NewReader(string(body)))
+	body, _ := json.Marshal(map[string]any{"from": from})
+	r := httptest.NewRequest("POST", "/api/pipelines/"+id+"/conversation/apply", strings.NewReader(string(body)))
 	w := httptest.NewRecorder()
 	routed(app)(w, asUser(r, user))
 	return w
@@ -54,15 +47,15 @@ func TestAPipelineRevisionKeepsIdentityAndSaysWhatItChanged(t *testing.T) {
 	// A well-behaved revision: one stage added, everything else back
 	// exactly as it went in — including plan's model, which is the sort
 	// of setting a careless rewrite drops silently.
-	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: `{"name":"Research","stages":[
+	proposal := `{"name":"Research","stages":[
 		{"name":"plan","kind":"worker","prompt":"break it up","model":"lead",
 		 "output":[{"name":"queries","type":"list","desc":"q"}]},
 		{"name":"dig","kind":"fanout","fan_over":"plan.queries","prompt":"research {item}",
 		 "tools":["web_search"]},
 		{"name":"check","kind":"worker","prompt":"verify {stage:dig}"},
-		{"name":"answer","kind":"worker","prompt":"from {stage:dig}"}]}`, Repeat: true}}}
+		{"name":"answer","kind":"worker","prompt":"from {stage:dig}"}]}`
 
-	w := reviseP(t, app, user, def.ID, `{"description":"add a stage that checks the sources"}`)
+	w := reviseP(t, app, udb, user, def.ID, proposal)
 	if w.Code != 200 {
 		t.Fatalf("revise: %d %s", w.Code, w.Body.String())
 	}
@@ -91,40 +84,17 @@ func TestAPipelineRevisionKeepsIdentityAndSaysWhatItChanged(t *testing.T) {
 	}
 }
 
-// The difference from machines: a pipeline that would not run is not
-// stored. Machines keep an imperfect draft because their checklist is
-// where problems belong; a pipeline has no such place, and every other
-// door refuses too.
-func TestAPipelineRevisionThatWouldNotRunChangesNothing(t *testing.T) {
-	app, udb, user, def := stageEditFixture(t)
-	// Both attempts come back referencing a stage that does not exist.
-	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: `{"name":"Research","stages":[
-		{"name":"plan","kind":"worker","prompt":"read {stage:nowhere.at_all}"}]}`, Repeat: true}}}
-
-	w := reviseP(t, app, user, def.ID, `{"description":"break it"}`)
-	if w.Code == 200 {
-		t.Fatalf("a revision that would not run must be refused, got 200: %s", w.Body.String())
-	}
-	if !strings.Contains(w.Body.String(), "Nothing was changed") {
-		t.Errorf("the refusal should say the pipeline is untouched: %s", w.Body.String())
-	}
-	stored, _ := LoadPipelineDef(udb, user, def.ID)
-	if len(stored.Stages) != 3 || stored.Previous != nil {
-		t.Errorf("a refused revision must leave the pipeline exactly as it was: %d stages", len(stored.Stages))
-	}
-}
-
 // A revision can rewrite every prompt in the pipeline, and prompts are
 // the part somebody actually wrote.
 func TestAPipelineRevisionCanBeTakenBack(t *testing.T) {
 	app, udb, user, def := stageEditFixture(t)
-	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: `{"name":"Research","stages":[
+	proposal := `{"name":"Research","stages":[
 		{"name":"plan","kind":"worker","prompt":"SOMETHING ELSE ENTIRELY",
 		 "output":[{"name":"queries","type":"list","desc":"q"}]},
 		{"name":"dig","kind":"fanout","fan_over":"plan.queries","prompt":"research {item}"},
-		{"name":"answer","kind":"worker","prompt":"from {stage:dig}"}]}`, Repeat: true}}}
+		{"name":"answer","kind":"worker","prompt":"from {stage:dig}"}]}`
 
-	if w := reviseP(t, app, user, def.ID, `{"description":"change it"}`); w.Code != 200 {
+	if w := reviseP(t, app, udb, user, def.ID, proposal); w.Code != 200 {
 		t.Fatalf("revise: %d %s", w.Code, w.Body.String())
 	}
 	after, _ := LoadPipelineDef(udb, user, def.ID)
@@ -189,15 +159,15 @@ func TestAnExportedPipelineLeavesTheSnapshotBehind(t *testing.T) {
 // mentioned is exactly the failure this door risks, and "revised" as a
 // reply would have hidden it.
 func TestARevisionThatDropsASettingIsReported(t *testing.T) {
-	app, _, user, def := stageEditFixture(t)
-	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: `{"name":"Research","stages":[
+	app, udb, user, def := stageEditFixture(t)
+	proposal := `{"name":"Research","stages":[
 		{"name":"plan","kind":"worker","prompt":"break it up",
 		 "output":[{"name":"queries","type":"list","desc":"q"}]},
 		{"name":"dig","kind":"fanout","fan_over":"plan.queries","prompt":"research {item}",
 		 "tools":["web_search"]},
-		{"name":"answer","kind":"worker","prompt":"from {stage:dig}"}]}`, Repeat: true}}}
+		{"name":"answer","kind":"worker","prompt":"from {stage:dig}"}]}`
 
-	w := reviseP(t, app, user, def.ID, `{"description":"tidy it up"}`)
+	w := reviseP(t, app, udb, user, def.ID, proposal)
 	if w.Code != 200 {
 		t.Fatalf("revise: %d %s", w.Code, w.Body.String())
 	}
@@ -217,7 +187,7 @@ func TestARevisionThatDropsASettingIsReported(t *testing.T) {
 	}
 }
 
-// What a revision does not describe stays as it was: the drafter writes a
+// What a revision does not describe stays as it was: a proposal carries a
 // name, a description and stages, and the whole of its answer used to be
 // saved, dropping sharing, flags and follow-ups on every revision.
 func TestAPipelineRevisionKeepsItsOtherSettings(t *testing.T) {
@@ -225,12 +195,12 @@ func TestAPipelineRevisionKeepsItsOtherSettings(t *testing.T) {
 	def.Published, def.Editors, def.AllowedUsers = true, []string{"carol"}, []string{"bob"}
 	def.SessionMeta = []string{"plan.queries"}
 	def = SavePipelineDef(udb, def)
-	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: `{"name":"Research","stages":[
+	proposal := `{"name":"Research","stages":[
 		{"name":"plan","kind":"worker","prompt":"break it up","model":"lead",
 		 "output":[{"name":"queries","type":"list","desc":"q"}]},
 		{"name":"dig","kind":"fanout","fan_over":"plan.queries","prompt":"research {item}","tools":["web_search"]},
-		{"name":"answer","kind":"worker","prompt":"from {stage:dig}, briefly"}]}`, Repeat: true}}}
-	if w := reviseP(t, app, user, def.ID, `{"description":"answer briefly"}`); w.Code != 200 {
+		{"name":"answer","kind":"worker","prompt":"from {stage:dig}, briefly"}]}`
+	if w := reviseP(t, app, udb, user, def.ID, proposal); w.Code != 200 {
 		t.Fatalf("revise: %d %s", w.Code, w.Body.String())
 	}
 	got, _ := LoadPipelineDef(udb, user, def.ID)
@@ -248,13 +218,14 @@ func TestAPipelineProposalIsCheckedWhenApplied(t *testing.T) {
 	app, udb, user, def := stageEditFixture(t)
 	from := definitionFingerprint(def)
 	broken := `{"name":"Research","stages":[{"name":"plan","kind":"worker","prompt":"read {stage:nowhere.at_all}"}]}`
-	if w := applyP(t, app, user, def.ID, broken, from); w.Code != 400 || !strings.Contains(w.Body.String(), "would not run") {
+	if w := reviseP(t, app, udb, user, def.ID, broken); w.Code != 400 || !strings.Contains(w.Body.String(), "would not run") {
 		t.Errorf("a proposal that would not run was not refused: %d %s", w.Code, w.Body.String())
 	}
 	def.Stages[0].Prompt = "edited in another tab"
 	SavePipelineDef(udb, def)
-	fine := `{"name":"Research","stages":[{"name":"plan","kind":"worker","prompt":"x"}]}`
-	if w := applyP(t, app, user, def.ID, fine, from); w.Code != 409 {
+	fileProposal(t, udb, recordRef{Kind: "pipeline", ID: def.ID}, "propose_pipeline",
+		`{"name":"Research","stages":[{"name":"plan","kind":"worker","prompt":"x"}]}`)
+	if w := applyP(t, app, user, def.ID, from); w.Code != 409 {
 		t.Errorf("a stale proposal was not refused: %d %s", w.Code, w.Body.String())
 	}
 	got, _ := LoadPipelineDef(udb, user, def.ID)

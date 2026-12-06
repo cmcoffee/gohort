@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http/httptest"
 	"os"
 	"os/exec"
@@ -199,21 +200,6 @@ func TestAnOldNewLinkOpensTheWindowOnExtensions(t *testing.T) {
 `)
 }
 
-// The conversation's answer: the reply, and the change it hands over, if
-// any. One that is not the JSON asked for is a reply with no change.
-func TestTheDefinitionConversationIsRead(t *testing.T) {
-	for _, c := range []struct{ raw, reply, change string }{
-		{`{"reply": "Done thinking.", "change": "Add a step."}`, "Done thinking.", "Add a step."},
-		{"```json\n{\"reply\": \"Fenced.\", \"change\": \"\"}\n```", "Fenced.", ""},
-		{"Just words, no JSON.", "Just words, no JSON.", ""},
-	} {
-		reply, change := parseDefinitionAssist(c.raw)
-		if reply != c.reply || change != c.change {
-			t.Errorf("%q: got (%q, %q), want (%q, %q)", c.raw, reply, change, c.reply, c.change)
-		}
-	}
-}
-
 // One ✨ per page, as on the agent editor: the machine's and the pipeline's
 // editors carry no form or field helper of their own beside the page's
 // ✨ Get assistance, which reaches every step and stage.
@@ -255,6 +241,21 @@ func proposalSession(t *testing.T, udb Database, id string, rr recordRef, calls 
 	}
 	return s
 }
+
+// fileProposal files proposal (the tool's arguments, as JSON) in rr's
+// conversation as the latest proposal, the way Builder's propose_<kind> call
+// is kept.
+func fileProposal(t *testing.T, udb Database, rr recordRef, tool, proposal string) {
+	t.Helper()
+	var args map[string]any
+	if err := json.Unmarshal([]byte(proposal), &args); err != nil {
+		t.Fatalf("proposal is not JSON: %v", err)
+	}
+	filedProposals++
+	proposalSession(t, udb, fmt.Sprintf("filed-%d", filedProposals), rr, PersistedToolCall{Name: tool, Args: args})
+}
+
+var filedProposals int
 
 func machineProposal(name, prompt string) PersistedToolCall {
 	return PersistedToolCall{Name: "propose_machine", Args: map[string]any{"name": name,

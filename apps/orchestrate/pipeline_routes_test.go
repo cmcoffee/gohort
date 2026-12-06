@@ -38,16 +38,16 @@ func TestEveryPipelineRouteTakesItsMethodsAndKeepsItsGates(t *testing.T) {
 	}
 
 	takes := map[string]string{
-		"":          "GET PUT DELETE",
-		"agents":    "GET POST PUT",
-		"duplicate": "POST",
-		"revise":    "POST",
-		"undo":      "POST",
-		"stages":    "GET POST PUT PATCH DELETE",
-		"share":     "GET POST",
-		"publish":   "POST",
-		"unpublish": "POST",
-		"run":       "POST",
+		"":                   "GET PUT DELETE",
+		"agents":             "GET POST PUT",
+		"duplicate":          "POST",
+		"conversation/apply": "POST",
+		"undo":               "POST",
+		"stages":             "GET POST PUT PATCH DELETE",
+		"share":              "GET POST",
+		"publish":            "POST",
+		"unpublish":          "POST",
+		"run":                "POST",
 	}
 	for action, methods := range takes {
 		path := "/api/pipelines/pl-a"
