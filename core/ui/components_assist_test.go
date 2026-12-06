@@ -550,3 +550,47 @@ setImmediate(function() {
 		t.Fatalf("the assistant's internet choice:\n%s", out)
 	}
 }
+
+// In a dialog the helper widens it while open, since the conversation and
+// the small form side by side do not fit a form-sized dialog, and gives the
+// width back when the person returns to the form. On a form that creates
+// something, the way back reads as the hand-built way in.
+func TestTheFormHelperWidensItsDialog(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	src := readRuntimeFile(t, "06_assist_editor.js")
+	script := assistStubDOM + src + formStub + `
+global.fetch = function() { return Promise.resolve({ok: true, text: function() { return Promise.resolve('{"reply":"ok"}\n'); }}); };
+function byText(n, t) {
+  if ((n.children || []).indexOf(t) >= 0) return n;
+  for (var i = 0; i < (n.children || []).length; i++) { var c = n.children[i]; if (c && typeof c === 'object') { var f = byText(c, t); if (f) return f; } }
+  return null;
+}
+function inDialog(cfg) {
+  var box = node('div'); box.className = 'ui-modal-box'; box.style.maxWidth = '640px';
+  var body = node('div'); box.appendChild(body);
+  var formEl = components.fake_form({});
+  Object.keys(cfg).forEach(function(k) { formEl.uiForm.cfg[k] = cfg[k]; });
+  body.appendChild(formEl);
+  window.uiFormAssist(formEl);
+  return {box: box, body: body};
+}
+var made = inDialog({assist_open: true});
+if (made.box.style.maxWidth !== 'min(1000px, 96vw)') throw new Error('the dialog did not widen: ' + made.box.style.maxWidth);
+var manual = byText(made.body, 'Create manually');
+if (!manual) throw new Error('a create form offers no way to create it by hand');
+fire(manual);
+if (made.box.style.maxWidth !== '640px') throw new Error('back at the form, the dialog kept its width: ' + made.box.style.maxWidth);
+var edit = inDialog({});
+if (!byText(edit.body, 'Back to the form') || byText(edit.body, 'Create manually')) throw new Error('an edit form should offer Back to the form');
+console.log('OK');
+`
+	tmp := filepath.Join(t.TempDir(), "widen.js")
+	if err := os.WriteFile(tmp, []byte(script), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("the form helper in a dialog:\n%s", out)
+	}
+}

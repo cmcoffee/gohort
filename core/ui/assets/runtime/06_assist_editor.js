@@ -677,7 +677,7 @@
       var cfg = formEl.uiForm.cfg || {};
       ask = String(cfg.assist_ask == null ? '' : cfg.assist_ask).trim();
       formEl.__assist = assistHelper(formEl, {url: cfg.assist_url || FORM_ASSIST_URL, web: true, starters: !ask,
-        attach: !!cfg.assist_attach});
+        attach: !!cfg.assist_attach, create: !!cfg.assist_open});
     }
     formEl.__assist.open();
     if (ask) formEl.__assist.say(ask);
@@ -781,7 +781,10 @@
       });
     }
 
-    var backBtn = el('button', {type: 'button', class: 'ui-row-btn compact'}, ['Back to the form']);
+    // On a form that creates something the way back reads as what it is,
+    // the hand-built way in, since the helper opened on its own and the
+    // form behind it is easy to miss.
+    var backBtn = el('button', {type: 'button', class: 'ui-row-btn compact'}, [opts.create ? 'Create manually' : 'Back to the form']);
     var helperHead = el('div', {class: 'ui-assist-helper-h'}, [
       el('span', {class: 'ui-assist-helper-t'}, ['✨ Assistance']), backBtn]);
     var chat = window.uiAssistChat({
@@ -846,22 +849,37 @@
       bar.appendChild(again);
     }
 
+    // In a dialog the helper puts the conversation beside a small copy of
+    // the form, which a form-sized dialog squeezes to two slivers: the
+    // dialog widens while the helper is open and goes back after.
+    var box = null, boxWidth = null;
+    for (var up = parent; up; up = up.parentNode) {
+      if (up.className && (' ' + up.className + ' ').indexOf(' ui-modal-box ') >= 0) { box = up; break; }
+    }
+    function widen(on) {
+      if (!box) return;
+      if (on && boxWidth === null) { boxWidth = box.style.maxWidth || ''; box.style.maxWidth = 'min(1000px, 96vw)'; }
+      if (!on && boxWidth !== null) { box.style.maxWidth = boxWidth; boxWidth = null; }
+    }
     function open() {
       bar.style.display = 'none';
       formEl.style.display = 'none';
       helper.style.display = '';
+      widen(true);
       drawMini();
       chat.focus();
     }
     function close() {
       helper.style.display = 'none';
       formEl.style.display = '';
+      widen(false);
       drawBar();
       bar.style.display = '';
     }
     backBtn.addEventListener('click', close);
     // A submit that went through ends the help: the form has done its job.
     f.onSaved = function() {
+      widen(false);
       helper.style.display = 'none';
       bar.style.display = 'none';
       formEl.style.display = '';
