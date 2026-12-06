@@ -342,19 +342,19 @@ func TestThereAreThreeWaysToGetAPipeline(t *testing.T) {
 		t.Errorf("what it minted does not run: %v", err)
 	}
 
-	// + New pipeline is a page whose conversation opens as it loads.
+	// + New pipeline opens its window over the list on Extensions; an old
+	// link to the page it used to be opens it there.
+	head := createHead()
+	if !strings.Contains(head, `uiRegisterClientAction("orchestrate_new_pipeline"`) ||
+		!strings.Contains(head, `orchDefinitionCreate({"noun":"pipeline","base":"/orchestrate/api/pipelines/new/conversation"`) ||
+		!strings.Contains(head, `"create":true,"next":"/orchestrate/pipeline?id="`) {
+		t.Error("+ New pipeline does not open the create conversation over the list")
+	}
 	r = httptest.NewRequest("GET", "/orchestrate/pipeline?describe=1", nil)
 	w = httptest.NewRecorder()
 	app.handlePipelinePage(w, asUser(r, user))
-	if w.Code != 200 {
-		t.Fatalf("the New pipeline page does not render: %d", w.Code)
-	}
-	page := w.Body.String()
-	if !strings.Contains(page, `"base":"/orchestrate/api/pipelines/new/conversation"`) || !strings.Contains(page, `"create":true`) {
-		t.Error("the New pipeline page does not open the create conversation")
-	}
-	if strings.Contains(page, "modal_button") || strings.Contains(page, "api/pipelines/draft") {
-		t.Error("the New pipeline page should not carry the one-shot draft or a native dialog")
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/extensions?new=pipeline#pipelines" {
+		t.Errorf("an old New pipeline link should open the window on Extensions: %d %q", w.Code, w.Header().Get("Location"))
 	}
 
 	// A draft that would not run is refused, and nothing is stored,

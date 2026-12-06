@@ -371,7 +371,7 @@ func TestYouCanStartAndFinishWithoutLeavingThePage(t *testing.T) {
 		t.Fatal("the section did not build for a user who can reach the app")
 	}
 	raw, _ := json.Marshal(sec)
-	if !strings.Contains(string(raw), "/orchestrate/machine?describe=1") {
+	if !strings.Contains(string(raw), `"orchestrate_new_machine"`) {
 		t.Error("no way to create a machine from the page that authors them")
 	}
 	// + New opens the assistant; building by hand is one click from there
@@ -379,10 +379,8 @@ func TestYouCanStartAndFinishWithoutLeavingThePage(t *testing.T) {
 	if strings.Contains(string(raw), "/orchestrate/machine?new=1") {
 		t.Error("the list still carries a separate blank starter beside + New")
 	}
-	dw := httptest.NewRecorder()
-	app.handleMachinePage(dw, asUser(httptest.NewRequest("GET", "/orchestrate/machine?describe=1", nil), user))
-	if !strings.Contains(dw.Body.String(), "/orchestrate/machine?new=1") {
-		t.Error("the create page offers no way to start blank")
+	if !strings.Contains(createHead(), `"blank":"/orchestrate/machine?new=1"`) {
+		t.Error("the create window offers no way to start blank")
 	}
 
 	// And that link has to land IN the editor, on a machine that would

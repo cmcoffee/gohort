@@ -29,7 +29,7 @@ import (
 func init() {
 	RegisterExtensionSection(ExtensionSectionEntry{
 		Build: pipelinesExtensionSection,
-		Head:  orchJS(assignPillsHead) + artifactExportHead(),
+		Head:  orchJS(assignPillsHead) + artifactExportHead() + createHead(),
 		// Directly after Machines: they are the same kind of thing to
 		// somebody looking for one, and a workflow that runs to an end
 		// belongs next to a workflow a conversation sits in.
@@ -56,13 +56,13 @@ func pipelinesExtensionSection(r *http.Request, user string) (ui.Section, bool) 
 				// + New is the assistant: most people would rather say what
 				// they want than build from a blank, so the conversation that
 				// drafts one is the way in (definition_assist.go's create
-				// mode, on a page of its own), with Start blank instead in
+				// window, opened over this list), with Start blank instead in
 				// its footer.
 				ui.Toolbar{Actions: []ui.ToolbarAction{{
 					Label:   "+ New pipeline",
 					Title:   "Say what it should do; the assistant asks what it needs and drafts it for you to check before anything is saved",
-					URL:     orchPath("pipeline?describe=1"),
-					Method:  "GET",
+					URL:     "orchestrate_new_pipeline",
+					Method:  "client",
 					Variant: "primary",
 				}}},
 				// Import had nothing calling it until v0.6.221. A file
@@ -139,11 +139,11 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 		http.Redirect(w, r, orchPath("pipeline?id=")+saved.ID, http.StatusSeeOther)
 		return
 	}
-	// ?describe=1 is + New pipeline: the conversation that makes one, on a
-	// page of its own, saying inside its dialog why a draft failed or would
-	// not run (machine_page.go says why that dialog is the stacking one).
+	// ?describe=1 was + New pipeline's page of its own. + New now opens its
+	// window over the list on Extensions, so an old link or bookmark goes
+	// there with the window opening.
 	if r.URL.Query().Get("describe") == "1" {
-		T.servePipelineDescribePage(w, r, user)
+		http.Redirect(w, r, "/extensions?new=pipeline#pipelines", http.StatusSeeOther)
 		return
 	}
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
@@ -382,48 +382,6 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	page.Sections = withoutEmptySections(page.Sections)
-	page.ServeHTTP(w, r)
-}
-
-// servePipelineDescribePage is + New pipeline: the conversation that makes one (definition_assist.go,
-// its create mode), open as the page loads. It asks what it needs, drafts
-// the pipeline and shows the draft, refines it as asked, and saves nothing until
-// Create, which lands in the editor. Closing it leaves nothing behind, and
-// the button opens it again with the draft kept. Start blank instead is in
-// its footer.
-func (T *OrchestrateApp) servePipelineDescribePage(w http.ResponseWriter, r *http.Request, user string) {
-	assistCfg := definitionAssist{
-		Noun:        "pipeline",
-		Base:        orchPath("api/pipelines/new/conversation"),
-		Create:      true,
-		Next:        orchPath("pipeline?id="),
-		Blank:       orchPath("pipeline?new=1"),
-		Intro:       "Say what this pipeline should do: what the work is, start to finish. It asks what it needs, then drafts it for you to check; nothing is saved until you choose Create.",
-		Placeholder: "what it should do, in your own words",
-	}
-	page := ui.Page{
-		Title:     "New pipeline",
-		ShowTitle: true,
-		BackURL:   "/extensions",
-		Nav:       HubNav("/extensions"),
-		Head: ui.NewHead().
-			CSS(definitionAssistCSS).
-			JS(definitionAssistJS).
-			JS(assistCfg.js()),
-		Sections: []ui.Section{{
-			Title:    "Make it with the assistant",
-			Wide:     true,
-			Subtitle: "Say what it should do. It asks what it needs, drafts it, and shows you the draft before anything is saved.",
-			Detail:   "The draft opens in the editor once you choose Create, where everything can be changed by hand or by asking again.",
-			// Start blank instead lives in the conversation's footer; this
-			// link is for when there is no conversation to be had (no worker
-			// model set up), so the page is never a dead end.
-			Body: ui.EmptyState{Icon: "✨", Title: "The conversation opens as the page loads",
-				Hint:        "If you closed it, Make it with the assistant (above) opens it again, with any draft kept.",
-				ActionLabel: "Start blank instead", ActionURL: orchPath("pipeline?new=1")},
-		}},
-	}
-	Log("[orchestrate.pipelines] user=%q opened New pipeline", user)
 	page.ServeHTTP(w, r)
 }
 
@@ -994,4 +952,17 @@ func pluralOf(n int) string {
 		return ""
 	}
 	return "s"
+}
+
+// pipelineCreateAssist is + New pipeline's window, as machineCreateAssist.
+func pipelineCreateAssist() definitionAssist {
+	return definitionAssist{
+		Noun:        "pipeline",
+		Base:        orchPath("api/pipelines/new/conversation"),
+		Create:      true,
+		Next:        orchPath("pipeline?id="),
+		Blank:       orchPath("pipeline?new=1"),
+		Intro:       "Say what this pipeline should do: what the work is, start to finish. It asks what it needs, then drafts it for you to check; nothing is saved until you choose Create.",
+		Placeholder: "what it should do, in your own words",
+	}
 }

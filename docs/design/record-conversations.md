@@ -1,7 +1,7 @@
 # Record conversations: Builder in the window, one conversation per record
 
-Status: design, 2026-12-05; open questions decided 2026-12-06. Not built. Phase 1 starts with
-the compact-chat spike, on a branch.
+Status: design, 2026-12-05; open questions decided 2026-12-06. Phase 1 built on the branch
+record-conversations, not merged.
 
 ## Why it exists
 
@@ -83,6 +83,11 @@ their own conversation about it. Nobody reads another's.
 The create and edit windows (and every section ✨) open a compact chat bound to Builder and to
 the record's session:
 
+- **Where it opens.** Creating: + New on the Extensions list opens the window as a dialog over
+  the list, with no page of its own; Create lands in the new record's editor, and Start blank
+  instead goes to the blank editor. An old link to the New page redirects to the list with the
+  window opening. Editing: on the record's page, docked beside it (below).
+
 - **No session list, no agent picker, no channels.** The conversation, the composer, and the
   review pane beside it (the draft as it would be saved, as today).
 - **Approvals render in the window** with the same cards as chat: the SSE `confirm` event,
@@ -101,6 +106,27 @@ Generic parts go in `core/ui` with no knowledge of Builder or machines: a compac
 agent chat (fixed agent, fixed session, no sidebar) and a "record proposal" block renderer with
 Apply. What a proposal means, and how Apply saves it, is the orchestrate app's, through the
 existing registries.
+
+### Docked on the record's page
+
+Decided 2026-12-06. A record's page is several sections, each its own form with its own Save,
+so editing does not open a copy of the record in a dialog: the conversation docks beside the
+page itself.
+
+- **The page is the form.** The conversation docks on the right and the page narrows to the
+  left. On a phone the two take turns (Form | Assistant).
+- **A proposal fills the page's fields,** each changed field marked with what it had before.
+  Nothing saves on its own.
+- **One "Save these changes"** in the conversation's pane saves the whole proposal through the
+  apply path, so a change that spans sections is never half saved.
+- **Hand edits not yet saved ride along** with each message, so Builder works from what is on
+  the screen rather than the stored copy. They live in the browser only: leaving the page drops
+  them, as it does any form's.
+
+Records that are a single form (skills, integrations) have the same shape in their dialog:
+`FormPanel.AssistBeside` (0.9.900, 0.9.901), the form on the left and its assistant on the right,
+the assistant's fills landing in the fields and the form's own Save the only one. Their
+assistant is the form helper (`core/assist`) until phase 6 moves them to a record conversation.
 
 ### Authorizations
 
@@ -186,12 +212,15 @@ as today.
 1. **Machines and pipelines, whole record.** Filing by AppContext, the compact chat in the
    create and edit windows, `propose_record_change` and the review pane, approvals in the window,
    Open in Agents, the hand-built way in carrying the draft. Light scope fixed; no Bring in more
-   yet (the window can say "continue in Agents" instead).
-2. **Sections.** Section ✨ on machine and pipeline editors; focus on every turn.
-3. **Light and full.** Session scope, Bring in more.
-4. **Builder chat to the page.** When Builder, in an ordinary chat, creates or changes a record,
+   yet (the window can say "continue in Agents" instead). The create window opens over the
+   Extensions list.
+2. **Docked on the page.** The edit window becomes the conversation docked beside the record's
+   page, its proposals filling the page's fields.
+3. **Sections.** Section ✨ on machine and pipeline editors; focus on every turn.
+4. **Light and full.** Session scope, Bring in more.
+5. **Builder chat to the page.** When Builder, in an ordinary chat, creates or changes a record,
    the session is filed under it (AppContext back-filled), so the record's ✨ finds it.
-5. **More kinds.** Skills, tools (+ New tool), scheduled tasks and monitors.
+6. **More kinds.** Skills, tools (+ New tool), scheduled tasks and monitors.
 
 Each phase on its own branch, merged when checked live.
 
@@ -208,3 +237,9 @@ Each phase on its own branch, merged when checked live.
 5. **Several conversations about one record:** the record opens the latest. No list of others.
 6. **The Monitor and cost caps** show a record conversation as a Builder session, with the
    record named.
+7. **Creating opens over the list.** + New machine and + New pipeline open the window as a
+   dialog on Extensions; Create lands in the editor. The New pages are gone.
+8. **Editing docks the conversation on the record's page,** not in a dialog (see Docked on the
+   record's page).
+9. **Unsaved hand edits stay in the browser,** sent with each message, never stored with the
+   draft.

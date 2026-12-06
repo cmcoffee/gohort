@@ -1024,27 +1024,30 @@ func TestNeitherDraftingDoorIsADialog(t *testing.T) {
 		t.Error("the window must be the stacked modal, holding the conversation pane")
 	}
 
-	// + New machine is a page whose conversation opens as it loads, in the
-	// create mode: nothing saved until Create, which lands in the editor.
+	// + New machine opens its window over the list on Extensions, in the
+	// create mode: nothing saved until Create, which lands in the editor. The
+	// section's head carries the window and the action that opens it.
+	head := machinesHeadForTest()
+	if !strings.Contains(head, `uiRegisterClientAction("orchestrate_new_machine"`) ||
+		!strings.Contains(head, `orchDefinitionCreate({"noun":"machine","base":"/orchestrate/api/machines/new/conversation"`) {
+		t.Error("+ New machine does not open the create conversation over the list")
+	}
+	if !strings.Contains(head, `"create":true,"next":"/orchestrate/machine?id="`) {
+		t.Error("Create should land in the new machine's editor")
+	}
+	if !strings.Contains(head, "window.orchDefinitionCreate = function") || !strings.Contains(head, ".da-wrap{") {
+		t.Error("the Extensions page is missing the window itself")
+	}
+	// And the way in that does NOT need a model is in it.
+	if !strings.Contains(head, `"blank":"/orchestrate/machine?new=1"`) {
+		t.Error("the create window is missing the blank starter")
+	}
+	// The page it used to be is gone; an old link opens the window there.
 	r := httptest.NewRequest("GET", "/orchestrate/machine?describe=1", nil)
 	w := httptest.NewRecorder()
 	app.handleMachinePage(w, asUser(r, user))
-	if w.Code != 200 {
-		t.Fatalf("the New machine page does not render: %d", w.Code)
-	}
-	page := w.Body.String()
-	if !strings.Contains(page, `"base":"/orchestrate/api/machines/new/conversation"`) || !strings.Contains(page, `"create":true`) ||
-		!strings.Contains(page, `"next":"/orchestrate/machine?id="`) {
-		t.Error("the New machine page does not open the create conversation")
-	}
-	if strings.Contains(page, "modal_button") || strings.Contains(page, "api/machines/draft") {
-		t.Error("the New machine page should not carry the one-shot draft or a native dialog")
-	}
-	// And the way in that does NOT need a model is on it, because
-	// somebody who lands here and does not want to describe anything
-	// should not have to go back to find it.
-	if !strings.Contains(page, "machine?new=1") {
-		t.Error("the page is missing the blank starter")
+	if w.Code != http.StatusSeeOther || w.Header().Get("Location") != "/extensions?new=machine#machines" {
+		t.Errorf("an old New machine link should open the window on Extensions: %d %q", w.Code, w.Header().Get("Location"))
 	}
 }
 

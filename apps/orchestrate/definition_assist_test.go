@@ -7,6 +7,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -122,39 +123,79 @@ func TestTheRecordWindowReviewsAndApplies(t *testing.T) {
 `)
 }
 
-// + New machine and + New pipeline: the window opens as the page loads, its
-// conversation keyed for this page (closed and opened again, the same one),
-// with nothing saved until Create, which goes to the new one's editor. Start
-// blank instead is beside it.
+// extensionsPage is the Extensions page as the create windows see it: the
+// script the machines and pipelines sections add to its head, on a page whose
+// address carries search (the ?new= an old + New link arrives with).
+func extensionsPage(t *testing.T, search string) string {
+	t.Helper()
+	head := createHead()
+	i, j := strings.Index(head, "<script>\n"), strings.LastIndex(head, "\n</script>")
+	if i < 0 || j < i {
+		t.Fatalf("the head carries no script: %q", head)
+	}
+	return `
+var actions = {};
+window.uiRegisterClientAction = function(k, fn) { actions[k] = fn; };
+location.search = ` + strconv.Quote(search) + `; location.pathname = '/extensions'; location.hash = '#machines';
+var history = {replaceState: function(a, b, u) { location.replaced = u; }};
+document.readyState = 'complete';
+` + head[i+len("<script>\n"):j]
+}
+
+// + New machine opens its window over the list, in the create mode, and
+// nothing exists until Create: the conversation is keyed for this page (+ New
+// again continues it), sends as a new conversation under that key, offers
+// Start blank instead, and Create saves the draft and lands in the new
+// machine's editor. + New pipeline on the same page is a conversation of its
+// own.
 func TestTheCreateWindowHoldsItsConversationUntilCreate(t *testing.T) {
-	cfg := definitionAssist{Noun: "machine", Base: "/o/api/machines/new/conversation", Create: true, Next: "/o/machine?id=", Blank: "/o/machine?new=1"}
-	runWindow(t, cfg.js(), `
+	runWindow(t, extensionsPage(t, ""), `
   await sleep(80);
-  check('it opens as the page loads', calls.length === 1 && /^\/o\/api\/machines\/new\/conversation\?n=[a-z0-9]+$/.test(calls[0].url));
+  check('nothing opens on its own, and there is no page button', calls.length === 0 && slot.kids.length === 0);
+  actions.orchestrate_new_machine();
+  check('+ New opens the create conversation', calls.length === 1 && /^\/orchestrate\/api\/machines\/new\/conversation\?n=[a-z0-9]+$/.test(calls[0].url));
   var key = calls[0].url.split('?n=')[1];
   calls[0].res(answer({has: false}));
   await sleep(10);
   var w = opened(), p = panels[0], blank = w.footer[0], agents = w.footer[1], create = w.footer[2];
-  check('it sends under the same key, as a new conversation', p.send_url === '/o/api/machines/new/conversation/send?n=' + key && !p.session_id);
+  check('it sends under the same key, as a new conversation', p.send_url === '/orchestrate/api/machines/new/conversation/send?n=' + key && !p.session_id);
   check('Start blank instead, then Create, in the footer', blank.textContent === 'Start blank instead' && create.textContent === 'Create this machine');
   check('no conversation yet: nothing to open in Agents', agents.style.display === 'none');
   blank.onclick();
-  check('Start blank instead goes to a blank starter', location.href === '/o/machine?new=1');
+  check('Start blank instead goes to a blank starter', location.href === '/orchestrate/machine?new=1');
 
   fire('ui-agent-turn-done');
-  calls[1].res(answer({session_id: 's2', agents_url: '/o/?agent=seed-builder&session=s2', has: true, name: 'Porter',
+  calls[1].res(answer({session_id: 's2', agents_url: '/orchestrate/?agent=seed-builder&session=s2', has: true, name: 'Porter',
     changes: [{label: 'New step "carry"', current: '', value: 'carry it'}]}));
   await sleep(10);
   check('the draft shows, and Create with it', /Proposed: Porter/.test(text(w.pane)) && create.style.display === '' && agents.style.display === '');
   create.onclick();
-  check('Create saves the draft of this window', calls[2].method === 'POST' && calls[2].url === '/o/api/machines/new/conversation/apply?n=' + key);
+  check('Create saves the draft of this window', calls[2].method === 'POST' && calls[2].url === '/orchestrate/api/machines/new/conversation/apply?n=' + key);
   calls[2].res(answer({id: 'm9'}));
   await sleep(10);
-  check('and goes to the new machine', location.href === '/o/machine?id=m9');
+  check('and lands in the new machine\'s editor', location.href === '/orchestrate/machine?id=m9');
 
   modal.onClose();
-  slot.kids[0].onclick();
-  check('opened again on this page, it is the same conversation', calls[3].url === '/o/api/machines/new/conversation?n=' + key);
+  actions.orchestrate_new_machine();
+  check('+ New again on this page is the same conversation', calls[3].url === '/orchestrate/api/machines/new/conversation?n=' + key);
+  actions.orchestrate_new_pipeline();
+  check('+ New pipeline is a conversation of its own',
+    calls[4].url.indexOf('/orchestrate/api/pipelines/new/conversation?n=') === 0 && calls[4].url.split('?n=')[1] !== key);
+`)
+}
+
+// An old + New link (?describe=1, now a redirect) arrives with ?new=: that
+// kind's window opens as the page loads, once, and the ?new= comes off so a
+// reload does not open it again.
+func TestAnOldNewLinkOpensTheWindowOnExtensions(t *testing.T) {
+	runWindow(t, extensionsPage(t, "?new=pipeline"), `
+  await sleep(80);
+  check('the pipeline window opens as the page loads', calls.length === 1 && calls[0].url.indexOf('/orchestrate/api/pipelines/new/conversation?n=') === 0);
+  check('and the address loses its ?new=', location.replaced === '/extensions#machines');
+`)
+	runWindow(t, extensionsPage(t, ""), `
+  await sleep(80);
+  check('without ?new= nothing opens', calls.length === 0);
 `)
 }
 

@@ -39,6 +39,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -190,6 +191,32 @@ type definitionAssist struct {
 	Panel ui.AgentLoopPanel `json:"panel"`
 }
 
+// createHead is the Extensions page's part of + New machine and + New
+// pipeline: the window itself, opened in a dialog over the list by the client
+// actions orchestrate_new_machine and orchestrate_new_pipeline, so making one
+// starts where the list is rather than on a page of its own. Create lands in
+// the new one's editor. Arriving with ?new=machine or ?new=pipeline (an old
+// + New link, which now redirects here) opens that window as the page loads.
+//
+// Both sections carry it, so either one alone still works; with both on the
+// page the second copy finds the ?new= already taken off by the first, and
+// the window script returns at once when it is already there.
+func createHead() string {
+	h := ui.NewHead().CSS(definitionAssistCSS).JS(definitionAssistJS)
+	for _, d := range []definitionAssist{machineCreateAssist(), pipelineCreateAssist()} {
+		d.Panel = d.panel()
+		cfg, _ := json.Marshal(d)
+		h.ClientAction("orchestrate_new_"+d.Noun, "function(){ window.orchDefinitionCreate("+string(cfg)+"); }")
+		// Once the page is there to open it over; the ?new= comes off so a
+		// reload does not open it again.
+		h.JS("if (new URLSearchParams(location.search).get('new') === " + strconv.Quote(d.Noun) + ") {" +
+			" history.replaceState(null, '', location.pathname + location.hash);" +
+			" var go = function(){ window.orchDefinitionCreate(" + string(cfg) + "); };" +
+			" if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', go); else go(); }")
+	}
+	return h.Render()
+}
+
 // js mounts the window's button on the page.
 func (d definitionAssist) js() string {
 	d.Panel = d.panel()
@@ -259,7 +286,8 @@ const definitionAssistJS = `(function(){
     return n;
   }
   var opener = null;
-  window.orchDefinitionAssist = function(cfg) {
+  // makeWindow builds one record's window and returns its open(ask).
+  function makeWindow(cfg) {
     // A new one's window is keyed for this page: closed and opened again it
     // continues the same conversation. A new page starts a new one; the
     // last is kept with Builder in Agents.
@@ -362,6 +390,11 @@ const definitionAssistJS = `(function(){
         });
       });
     }
+    return open;
+  }
+  // The record page's window: its ✨ button in the first section's head.
+  window.orchDefinitionAssist = function(cfg) {
+    var open = makeWindow(cfg);
     opener = open;
     var b = el('button', {id: 'definition-assist', type: 'button', class: 'ui-form-assist',
       text: cfg.create ? '✨ Make it with the assistant' : '✨ Get assistance',
@@ -373,8 +406,6 @@ const definitionAssistJS = `(function(){
       var slot = document.querySelector('.ui-section .ui-section-h-r');
       if (slot) {
         slot.insertBefore(b, slot.firstChild);
-        // A new one starts with the conversation open.
-        if (cfg.create) open('');
         return;
       }
       if (tries++ < 180) requestAnimationFrame(mount);
@@ -383,6 +414,14 @@ const definitionAssistJS = `(function(){
   // Opens the window with a request already sent: a finding that names its
   // own fix.
   window.orchDefinitionAssistOpen = function(ask) { if (opener) opener(ask || ''); };
+  // + New on a list: a create window opened where the list is, one per kind
+  // for the page, so closing it and pressing + New again carries on the same
+  // conversation.
+  var creators = {};
+  window.orchDefinitionCreate = function(cfg) {
+    if (!creators[cfg.noun]) creators[cfg.noun] = makeWindow(cfg);
+    creators[cfg.noun]('');
+  };
 })();`
 
 // ---------------------------------------------------------------------------

@@ -32,7 +32,7 @@ import (
 func init() {
 	RegisterExtensionSection(ExtensionSectionEntry{
 		Build: machinesExtensionSection,
-		Head:  orchJS(assignPillsHead) + artifactExportHead(),
+		Head:  orchJS(assignPillsHead) + artifactExportHead() + createHead(),
 		// After the page's own tools and credentials, which are what
 		// somebody reaches for constantly.
 		Order: 10,
@@ -59,13 +59,13 @@ func machinesExtensionSection(r *http.Request, user string) (ui.Section, bool) {
 				// + New is the assistant: most people would rather say what
 				// they want than build from a blank, so the conversation that
 				// drafts one is the way in (definition_assist.go's create
-				// mode, on a page of its own), with Start blank instead in
+				// window, opened over this list), with Start blank instead in
 				// its footer.
 				ui.Toolbar{Actions: []ui.ToolbarAction{{
 					Label:   "+ New machine",
 					Title:   "Say what it should do; the assistant asks what it needs and drafts it for you to check before anything is saved",
-					URL:     orchPath("machine?describe=1"),
-					Method:  "GET",
+					URL:     "orchestrate_new_machine",
+					Method:  "client",
 					Variant: "primary",
 				}}},
 				// The third way in. The endpoint has existed since machines
@@ -225,12 +225,11 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		http.Redirect(w, r, orchPath("machine?id=")+saved.ID, http.StatusSeeOther)
 		return
 	}
-	// ?describe=1 is + New machine: the conversation that makes one, on a
-	// page of its own. Its dialog is the shared stacking modal, not a native
-	// <dialog> (whose top layer hid the failures raised from inside it), and
-	// says inside itself why a draft failed.
+	// ?describe=1 was + New machine's page of its own. + New now opens its
+	// window over the list on Extensions, so an old link or bookmark goes
+	// there with the window opening.
 	if r.URL.Query().Get("describe") == "1" {
-		T.serveMachineDescribePage(w, r, user)
+		http.Redirect(w, r, "/extensions?new=machine#machines", http.StatusSeeOther)
 		return
 	}
 	id := strings.TrimSpace(r.URL.Query().Get("id"))
@@ -614,53 +613,6 @@ func withRepairButton(def MachineDef, kind string, body ui.Component) ui.Compone
 			Data:   kind,
 		}}},
 	}}
-}
-
-// serveMachineDescribePage is + New machine: the conversation that makes one (definition_assist.go,
-// its create mode), open as the page loads. It asks what it needs, drafts
-// the machine and shows the draft, refines it as asked, and saves nothing until
-// Create, which lands in the editor. Closing it leaves nothing behind, and
-// the button opens it again with the draft kept. Start blank instead is in
-// its footer.
-func (T *OrchestrateApp) serveMachineDescribePage(w http.ResponseWriter, r *http.Request, user string) {
-	assistCfg := definitionAssist{
-		Noun:        "machine",
-		Base:        orchPath("api/machines/new/conversation"),
-		Create:      true,
-		Next:        orchPath("machine?id="),
-		Blank:       orchPath("machine?new=1"),
-		Intro:       "Say what this machine should do: what kinds of turns arrive and what should happen to each. It asks what it needs, then drafts it for you to check; nothing is saved until you choose Create.",
-		Placeholder: "what it should do, in your own words",
-	}
-	page := ui.Page{
-		Title:     "New machine",
-		ShowTitle: true,
-		BackURL:   "/extensions",
-		Nav:       HubNav("/extensions"),
-		Head: ui.NewHead().
-			CSS(definitionAssistCSS).
-			JS(definitionAssistJS).
-			JS(assistCfg.js()),
-		Sections: []ui.Section{{
-			Title:    "Make it with the assistant",
-			Wide:     true,
-			Subtitle: "Say what it should do. It asks what it needs, drafts it, and shows you the draft before anything is saved.",
-			Detail: "The draft opens in the editor once you choose Create, where everything can be changed by hand or by asking again.\n\n" +
-				// One shape named concretely, because it is the one people
-				// arrive wanting and describe badly: they ask for an agent
-				// that "checks first" and get a machine that reasons about
-				// checking. The conversation is told it too.
-				"A shape worth asking for by name: a first step that goes and LOOKS, read-only, and a step that answers only from what it found.",
-			// Start blank instead lives in the conversation's footer; this
-			// link is for when there is no conversation to be had (no worker
-			// model set up), so the page is never a dead end.
-			Body: ui.EmptyState{Icon: "✨", Title: "The conversation opens as the page loads",
-				Hint:        "If you closed it, Make it with the assistant (above) opens it again, with any draft kept.",
-				ActionLabel: "Start blank instead", ActionURL: orchPath("machine?new=1")},
-		}},
-	}
-	Log("[orchestrate.machines] user=%q opened New machine", user)
-	page.ServeHTTP(w, r)
 }
 
 // machineRepairJS applies one panel's mechanical fixes and reloads.
@@ -1228,4 +1180,23 @@ func costText(def MachineDef) string {
 		return "Nothing beyond the reply itself: no step runs before it and no guard checks it."
 	}
 	return "Beyond the reply itself: " + strings.Join(parts, "; ") + ". The reply step is the turn you were paying for anyway."
+}
+
+// machineCreateAssist is + New machine's window: nothing saved until
+// Create, which lands in the editor, and Start blank instead in its footer.
+func machineCreateAssist() definitionAssist {
+	return definitionAssist{
+		Noun:   "machine",
+		Base:   orchPath("api/machines/new/conversation"),
+		Create: true,
+		Next:   orchPath("machine?id="),
+		Blank:  orchPath("machine?new=1"),
+		// One shape named concretely, because it is the one people arrive
+		// wanting and describe badly: they ask for an agent that "checks
+		// first" and get a machine that reasons about checking. Builder is
+		// told it too.
+		Intro: "Say what this machine should do: what kinds of turns arrive and what should happen to each. It asks what it needs, then drafts it for you to check; nothing is saved until you choose Create. " +
+			"A shape worth asking for by name: a first step that goes and LOOKS, read-only, and a step that answers only from what it found.",
+		Placeholder: "what it should do, in your own words",
+	}
 }
