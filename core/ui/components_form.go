@@ -92,6 +92,13 @@ type FormPanel struct {
 	// its own, never on one drawn with a page nobody opened it on. Forms
 	// that edit something stay closed until ✨ is clicked.
 	AssistOpen bool `json:"assist_open,omitempty"`
+	// AssistBeside keeps the form in view while the helper is open, instead
+	// of swapping it out: the form on the left and the conversation on the
+	// right, in a dialog twice a form's width. What the helper fills lands in
+	// the fields as the person watches, and what they type there between
+	// turns is what the helper sees next. On a narrow screen the two take
+	// turns under Conversation | Form.
+	AssistBeside bool `json:"assist_beside,omitempty"`
 	// PostURL — destination for saves when it differs from Source.
 	// Defaults to Source. Use when the GET endpoint that returns the
 	// current record shape isn't the right write target — e.g. an

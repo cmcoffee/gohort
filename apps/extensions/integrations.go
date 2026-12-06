@@ -326,13 +326,14 @@ func (T *Extensions) integrationsSection(r *http.Request, user string) ui.Sectio
 			Variant:  "primary",
 			Width:    "600px",
 			Body: ui.FormPanel{
-				Assist:      true,
-				AssistOpen:  true,
-				Source:      "api/integrations?options=new",
-				PostURL:     "api/integrations",
-				SubmitLabel: "Add",
-				Fields:      append([]ui.FormField{picker}, fields...),
-				Invalidate:  []string{"api/integrations"},
+				Assist:       true,
+				AssistOpen:   true,
+				AssistBeside: true,
+				Source:       "api/integrations?options=new",
+				PostURL:      "api/integrations",
+				SubmitLabel:  "Add",
+				Fields:       append([]ui.FormField{picker}, fields...),
+				Invalidate:   []string{"api/integrations"},
 			},
 		})
 	}

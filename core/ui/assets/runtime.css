@@ -2939,6 +2939,24 @@ input[type="checkbox"].ui-input { width: auto; }
     -webkit-mask: none; mask: none; width: 0.75rem; height: 0.75rem; border-radius: 2px;
   }
 }
+/* The form helper beside its form (FormPanel.AssistBeside): the form on the
+   left, scrolling in its own column, and the conversation on the right.
+   Narrow, the two take turns under Conversation | Form. */
+.ui-assist-beside > .ui-assist-tabs { display: none; }
+.ui-assist-beside-on {
+  display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr);
+  gap: 1rem; align-items: start;
+}
+.ui-assist-beside-on > .ui-assist-beside-form {
+  max-height: min(70vh, 44rem); overflow-y: auto; padding-right: 0.25rem;
+}
+@media (max-width: 760px) {
+  .ui-assist-beside-on { display: flex; flex-direction: column; align-items: stretch; gap: 0.5rem; }
+  .ui-assist-beside-on > .ui-assist-tabs { display: flex; flex-wrap: wrap; }
+  .ui-assist-beside-on > .ui-assist-beside-form { max-height: none; padding-right: 0; }
+  .ui-assist-beside-on.ui-assist-on-chat > .ui-assist-beside-form { display: none; }
+  .ui-assist-beside-on.ui-assist-on-draft > .ui-assist-helper { display: none; }
+}
 /* Structured "sections" field — an outline of headed blocks over one
    markdown string. List/steps bodies reuse the .ui-rules-* rows above so
    the +/- editor looks identical wherever it appears. */
