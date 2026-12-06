@@ -268,6 +268,9 @@ func (T *OrchestrateApp) registerMachineRoutes() {
 	// refining it with nothing saved until Create (machine_draft.go). More
 	// specific than {id}, so "new" is never read as an id.
 	T.HandleFunc("/api/machines/new/assist", T.handleNewMachineAssist)
+	// The record windows: Builder about this machine or pipeline
+	// (definition_assist.go, docs/design/record-conversations.md).
+	T.registerRecordConversationRoutes()
 	T.HandleFunc("/api/machines/new/propose", jsonapi.Post(T.DB, T.newMachinePropose, jsonapi.MaxBody(maxImportBytes)))
 	T.HandleFunc("/api/machines/new/revise", jsonapi.Post(T.DB, T.newMachineCreate, jsonapi.MaxBody(maxImportBytes)))
 	T.HandleFunc("/api/machines/{id}/propose", jsonapi.Post(T.DB, T.machinePropose))

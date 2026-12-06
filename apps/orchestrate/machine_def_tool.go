@@ -113,6 +113,14 @@ func (t *chatTurn) machineGroupedToolDef() AgentToolDef {
 		},
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
 			action := strings.ToLower(strings.TrimSpace(stringArg(args, "action")))
+			// From a record's window a change is a proposal, for the person
+			// to review there (definition_assist.go).
+			switch action {
+			case "create", "update", "update_phase", "repair", "delete":
+				if t.recordWindowTurn("machine") {
+					return recordWindowRefusal("machine"), nil
+				}
+			}
 			// A change to a machine that already exists asks the owner first,
 			// once per machine per session (change_approval.go).
 			switch action {

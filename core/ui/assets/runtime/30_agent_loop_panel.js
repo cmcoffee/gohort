@@ -9405,6 +9405,13 @@
         }
       } catch (_) {}
     }
+    // SessionID: a panel bound to one conversation (the one about a
+    // record, in a dialog) opens it on mount as a deep link would, without
+    // touching the page's URL.
+    if (cfg.session_id && !cfg.list_is_context) {
+      activeSessionId = cfg.session_id;
+      openSession(cfg.session_id);
+    }
     // Live-reconnect bootstrapping: if the URL carries
     // ?reconnect=<id> and EventsURL is configured, hop straight
     // into a running session's stream. Used by the global "live

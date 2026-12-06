@@ -625,7 +625,7 @@ func withRepairButton(def MachineDef, kind string, body ui.Component) ui.Compone
 func (T *OrchestrateApp) serveMachineDescribePage(w http.ResponseWriter, r *http.Request, user string) {
 	assistCfg := definitionAssist{
 		Noun:        "machine",
-		Base:        orchPath("api/machines/new"),
+		Base:        orchPath("api/machines/new/conversation"),
 		Create:      true,
 		Next:        orchPath("machine?id="),
 		Blank:       orchPath("machine?new=1"),
@@ -702,7 +702,7 @@ const machineRepairJS = `function(ctx) {
 func machineAssist(def MachineDef) definitionAssist {
 	return definitionAssist{
 		Noun:        "machine",
-		Base:        machineAPIBase(def),
+		Base:        orchPath(machineAPIBase(def) + "/conversation"),
 		Intro:       "Ask about this machine, or for a change to any part of it: a step, the way they connect, the instructions. A change is drafted and shown before anything is saved.",
 		Placeholder: "What should be different? For example: let triage choose between three lanes, and give the config lane its own step.",
 		Starters:    []string{"Look it over: what would you change?", "Walk me through what it does."},

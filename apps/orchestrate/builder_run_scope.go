@@ -40,6 +40,11 @@ func (t *chatTurn) builderRunRefusal(kind, id, name string) string {
 // builderBuilt reports whether this conversation created or changed the
 // target, directly or as part of an app.
 func (t *chatTurn) builderBuilt(kind, id, name string) bool {
+	// A record conversation is about the one being built: Builder may run
+	// it to test it, opened on it or not changed yet (definition_assist.go).
+	if t.recordConversationRun(kind, id, name) {
+		return true
+	}
 	set := changeApprovalsFor(t.user, t.changeSessionID())
 	refs := []string{name, id}
 	if kind == "agent" {

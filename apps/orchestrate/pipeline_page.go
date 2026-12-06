@@ -394,7 +394,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 func (T *OrchestrateApp) servePipelineDescribePage(w http.ResponseWriter, r *http.Request, user string) {
 	assistCfg := definitionAssist{
 		Noun:        "pipeline",
-		Base:        orchPath("api/pipelines/new"),
+		Base:        orchPath("api/pipelines/new/conversation"),
 		Create:      true,
 		Next:        orchPath("pipeline?id="),
 		Blank:       orchPath("pipeline?new=1"),
@@ -450,7 +450,7 @@ const pipelineDuplicateJS = `function(ctx) {
 func pipelineAssist(def PipelineDef) definitionAssist {
 	return definitionAssist{
 		Noun:        "pipeline",
-		Base:        orchPath("api/pipelines/") + url_(def.ID),
+		Base:        orchPath("api/pipelines/") + url_(def.ID) + "/conversation",
 		Intro:       "Ask about this pipeline, or for a change to any part of it: a stage, the order, the instructions. A change is drafted and shown before anything is saved, and one that would not run is not saved.",
 		Placeholder: "what you want changed, or a question about how it works...",
 		Starters:    []string{"Look it over: what would you change?", "Walk me through what it does."},

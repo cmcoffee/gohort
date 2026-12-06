@@ -350,7 +350,7 @@ func TestThereAreThreeWaysToGetAPipeline(t *testing.T) {
 		t.Fatalf("the New pipeline page does not render: %d", w.Code)
 	}
 	page := w.Body.String()
-	if !strings.Contains(page, `"base":"/orchestrate/api/pipelines/new"`) || !strings.Contains(page, `"create":true`) {
+	if !strings.Contains(page, `"base":"/orchestrate/api/pipelines/new/conversation"`) || !strings.Contains(page, `"create":true`) {
 		t.Error("the New pipeline page does not open the create conversation")
 	}
 	if strings.Contains(page, "modal_button") || strings.Contains(page, "api/pipelines/draft") {

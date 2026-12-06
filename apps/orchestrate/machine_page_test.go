@@ -1011,17 +1011,17 @@ func TestNeitherDraftingDoorIsADialog(t *testing.T) {
 	adminAuth(t, user)
 
 	// The editor's own door is ✨ Get assistance (definition_assist.go): the
-	// framework's stacked modal rather than a native <dialog>, and a draft
-	// that fails says so inside it, where it is being read.
+	// framework's stacked modal rather than a native <dialog>, holding
+	// Builder's conversation about this machine.
 	editor := renderMachinePage(t, app, user, def.ID)
-	if !strings.Contains(editor, `orchDefinitionAssist({"noun":"machine","base":"api/machines/`+def.ID+`"`) {
+	if !strings.Contains(editor, `orchDefinitionAssist({"noun":"machine","base":"/orchestrate/api/machines/`+def.ID+`/conversation"`) {
 		t.Error("the editor does not offer ✨ Get assistance on this machine")
 	}
 	if strings.Contains(editor, "Describe a change") || strings.Contains(editor, `"post_url":"api/machines/`+def.ID+`/revise"`) {
 		t.Error("the one-shot describe-a-change form is still on the page")
 	}
-	if !strings.Contains(definitionAssistJS, "window.uiOpenModal(") || !strings.Contains(definitionAssistJS, "The change could not be drafted: ") {
-		t.Error("the dialog must be the stacked modal, and say inside it why a draft failed")
+	if !strings.Contains(definitionAssistJS, "window.uiOpenModal(") || !strings.Contains(definitionAssistJS, "window.uiMountComponent(pcfg, chat)") {
+		t.Error("the window must be the stacked modal, holding the conversation pane")
 	}
 
 	// + New machine is a page whose conversation opens as it loads, in the
@@ -1033,7 +1033,7 @@ func TestNeitherDraftingDoorIsADialog(t *testing.T) {
 		t.Fatalf("the New machine page does not render: %d", w.Code)
 	}
 	page := w.Body.String()
-	if !strings.Contains(page, `"base":"/orchestrate/api/machines/new"`) || !strings.Contains(page, `"create":true`) ||
+	if !strings.Contains(page, `"base":"/orchestrate/api/machines/new/conversation"`) || !strings.Contains(page, `"create":true`) ||
 		!strings.Contains(page, `"next":"/orchestrate/machine?id="`) {
 		t.Error("the New machine page does not open the create conversation")
 	}
