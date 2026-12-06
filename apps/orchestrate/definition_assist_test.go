@@ -187,7 +187,6 @@ func TestTheDefinitionEditorsHaveOneAssistant(t *testing.T) {
 	}
 }
 
-
 // A record conversation is filed under its record, and only a record
 // context reads back as one.
 func TestARecordConversationIsFiledUnderItsRecord(t *testing.T) {

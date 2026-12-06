@@ -8941,10 +8941,12 @@
         if (hasList) loadSessions();
         return;
       }
-      if (!hasList) {
-        // Without a list URL, there's nothing to load from. The
+      if (!cfg.load_url) {
+        // Without a load URL, there's nothing to load from. The
         // app is treating sessions as ephemeral; just clear the
-        // pane and let the next send carry the session forward.
+        // pane and let the next send carry the session forward. A
+        // panel with no list but a load URL (one bound to a single
+        // conversation) loads it like any other.
         if (cfg.deep_link_param) updateURLParam(cfg.deep_link_param, sid);
         return;
       }

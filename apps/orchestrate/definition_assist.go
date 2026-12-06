@@ -208,10 +208,18 @@ func (d definitionAssist) panel() ui.AgentLoopPanel {
 		ConfirmURL:      orchPath("api/confirm"),
 		RunsURLBase:     orchPath("api/runs/"),
 		BlockResolveURL: orchPath("api/sessions/{id}/blocks/{block_id}/resolve?agent_id=" + builderID),
-		Markdown:        true,
-		Height:          "min(58vh, 34rem)",
-		EmptyText:       d.Intro,
-		Placeholder:     d.Placeholder,
+		InjectURL:       orchPath("api/inject"),
+		// As in Agents: a note sent mid-turn goes on as the next message,
+		// and each tool call is a line in the conversation, so there is no
+		// activity pane taking half the window.
+		ResendUnreadNotes: true,
+		ShowSteps:         true,
+		LockActivity:      true,
+		AgentLabel:        "Builder",
+		Markdown:          true,
+		Height:            "min(58vh, 34rem)",
+		EmptyText:         d.Intro,
+		Placeholder:       d.Placeholder,
 	}
 	for _, s := range d.Starters {
 		p.Actions = append(p.Actions, ui.ToolbarAction{Label: s, Prompt: s})
@@ -231,6 +239,7 @@ const definitionAssistCSS = `
 .da-change{border:1px solid var(--border);border-radius:6px;padding:.5rem .6rem;margin:.4rem 0;background:var(--bg-2)}
 .da-change-label{font-weight:600;margin-bottom:.3rem}
 .da-change .editor-diff{margin:0;max-height:14rem}
+.da-change .editor-diff-text{white-space:pre-wrap;overflow-wrap:anywhere}
 .da-val{font-size:var(--fs-sm, .85rem);white-space:pre-wrap;max-height:9rem;overflow:auto;padding:.4rem;background:var(--bg-1);border:1px solid var(--border);border-radius:4px}
 .da-warn{color:var(--text-mute);font-size:var(--fs-sm, .85rem)}
 .da-error{color:var(--danger, #c33)}
