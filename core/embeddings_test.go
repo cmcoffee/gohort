@@ -398,18 +398,24 @@ func TestTheBuiltinDownloadsBeforeItEmbeds(t *testing.T) {
 	t.Cleanup(func() { startVectorUpkeep = prevUpkeep })
 
 	SetEmbeddingConfig(BuiltinEmbeddingConfig())
+	// Each step is checked by whether the count went up across it, not by an
+	// exact total: another test of the package running alongside can embed
+	// once the built-in is configured, and that rightly starts a download of
+	// its own (the counter is package-wide).
+	before := starts.Load()
 	if _, err := Embed(context.Background(), "a question"); err == nil || !strings.Contains(err.Error(), "downloading") {
 		t.Fatalf("an embed with no model: %v, want it to say it is downloading", err)
 	}
-	if starts.Load() != 1 {
-		t.Errorf("the download was started %d times, want 1", starts.Load())
+	if starts.Load() == before {
+		t.Error("an embed with no model did not start the download")
 	}
 	was := EmbeddingConfig{Enabled: true, Model: "nomic-embed-text", Endpoint: "http://embed.example.test/v1"}
+	before = starts.Load()
 	if RepairAfterSpaceChange(was, BuiltinEmbeddingConfig()) || len(repairs) != 0 {
 		t.Errorf("the repair started before the model was here: %v", repairs)
 	}
-	if starts.Load() != 2 {
-		t.Errorf("saving the built-in did not start its download (%d starts)", starts.Load())
+	if starts.Load() == before {
+		t.Error("saving the built-in did not start its download")
 	}
 }
 
