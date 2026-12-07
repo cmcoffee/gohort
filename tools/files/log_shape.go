@@ -197,17 +197,107 @@ var (
 	logFrameRE = regexp.MustCompile(`^\s*(at |File "|\.\.\. \d+ more|#\d+ |goroutine \d+|[a-zA-Z0-9_./]+\.go:\d+)`)
 )
 
+// logLevelWords are logLevelRE's words, for upperLevelWord.
+var logLevelWords = map[string]bool{}
+
+func init() {
+	for _, w := range strings.Split("TRACE DEBUG INFO NOTICE WARN WARNING ERROR ERR CRIT CRITICAL FATAL PANIC ALERT EMERG SEVERE", " ") {
+		logLevelWords[w] = true
+	}
+}
+
+// upperLevelWord is the first whole word of s that is a level, as
+// logLevelRE would find it, without the regex.
+func upperLevelWord(s string) string {
+	for i := 0; i < len(s); {
+		if !isWordByte(s[i]) {
+			i++
+			continue
+		}
+		j := i
+		for j < len(s) && isWordByte(s[j]) {
+			j++
+		}
+		if j-i >= 3 && j-i <= 8 && logLevelWords[s[i:j]] {
+			return s[i:j]
+		}
+		i = j
+	}
+	return ""
+}
+
+// bracketLevelWord is a level written in lower case inside brackets, as
+// nginx's error log writes [error] and [warn] and a syslog priority reads
+// <warning>: in capitals, as levelOf compares them. A bare lower-case
+// "error" is a word in a sentence, not a level, so only bracketed ones count.
+func bracketLevelWord(s string) string {
+	for i := 0; i < len(s); i++ {
+		if s[i] != '[' && s[i] != '<' {
+			continue
+		}
+		closer := byte(']')
+		if s[i] == '<' {
+			closer = '>'
+		}
+		j := i + 1
+		for j < len(s) && j-i <= 9 && s[j] >= 'a' && s[j] <= 'z' {
+			j++
+		}
+		if j < len(s) && s[j] == closer && j > i+1 {
+			if w := strings.ToUpper(s[i+1 : j]); logLevelWords[w] {
+				return w
+			}
+		}
+	}
+	return ""
+}
+
+func isWordByte(c byte) bool {
+	return c == '_' || (c >= '0' && c <= '9') || (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')
+}
+
+// The words logFailRE and logWarnRE look for, lower case, as a cheap first
+// test: a line with none of them cannot match.
+var (
+	logFailWords = []string{"panic", "fatal", "exception", "traceback", "segfault", "segmentation", "out of memory", "oom", "killed process", "core dumped", "unhandled", "stack overflow"}
+	logWarnWords = []string{"fail", "refused", "denied", "timed out", "timeout", "unreachable", "retrying"}
+)
+
+// containsAny is whether s holds any of subs.
+func containsAny(s string, subs ...string) bool {
+	for _, sub := range subs {
+		if strings.Contains(s, sub) {
+			return true
+		}
+	}
+	return false
+}
+
+// mayHaveStatus is whether a line could hold an HTTP status where
+// statusAt looks, as a cheap first test.
+func mayHaveStatus(s string) bool {
+	return containsAny(s, "HTTP/", "GET /", "POST /", "PUT /", "DELETE /", "PATCH /", "HEAD /", "OPTIONS /", "CONNECT /", "TRACE /", "tatus", "TATUS", "_code", "_CODE")
+}
+
 // levelOf reads a line's level, and its word for it.
 func levelOf(line string) (sev int, word string) {
 	head := line
 	if len(head) > 200 {
 		head = head[:200]
 	}
-	if m := logLevelRE.FindString(head); m != "" {
+	// Each pattern runs only on a line that has one of its words: most lines
+	// of an access log have none, and five case-blind patterns over every
+	// line were most of a skim's time.
+	if m := upperLevelWord(head); m != "" {
 		word = m
-	} else if m := logLevelKVRE.FindStringSubmatch(head); m != nil {
-		word = strings.ToUpper(m[1])
-	} else if len(line) > 5 && strings.IndexByte("IWEF", line[0]) >= 0 && line[1] >= '0' && line[1] <= '9' {
+	} else if m := bracketLevelWord(head); m != "" {
+		word = m
+	} else if containsAny(strings.ToLower(head), "level", "severity", "lvl") {
+		if m := logLevelKVRE.FindStringSubmatch(head); m != nil {
+			word = strings.ToUpper(m[1])
+		}
+	}
+	if word == "" && len(line) > 5 && strings.IndexByte("IWEF", line[0]) >= 0 && line[1] >= '0' && line[1] <= '9' {
 		// glog: I1207 00:12:32.123456 ...
 		word = map[byte]string{'I': "INFO", 'W': "WARN", 'E': "ERROR", 'F': "FATAL"}[line[0]]
 	}
@@ -218,10 +308,14 @@ func levelOf(line string) (sev int, word string) {
 		sev = sevError
 	}
 	if sev == sevNone && word == "" {
+		low := strings.ToLower(line)
 		switch {
-		case logFailRE.MatchString(line):
+		case httpStatus(head) >= 500:
+			// An access log has no level: its status is the level.
 			sev = sevError
-		case logWarnRE.MatchString(line):
+		case containsAny(low, logFailWords...) && logFailRE.MatchString(line):
+			sev = sevError
+		case containsAny(low, logWarnWords...) && logWarnRE.MatchString(line):
 			sev = sevWarn
 		}
 	}
@@ -233,6 +327,16 @@ func levelOf(line string) (sev int, word string) {
 // that mix letters with digits; words are kept, since the words are what
 // make it the kind of line it is.
 func maskLine(s string) string {
+	// An HTTP status is what an access line says happened, so it is kept: a
+	// 502 is not the same kind of line as a 200. Marked so the tokenizer
+	// leaves it alone, and unmarked at the end.
+	//
+	// An access line's referrer and user agent are masked like an id: which
+	// browser asked says nothing about what broke, and kept, each agent made
+	// every status of every path a kind of its own.
+	if mayHaveStatus(s) {
+		s = keepStatuses(accessTailRE.ReplaceAllString(s, `$1"<ref>" "<agent>"`))
+	}
 	var b strings.Builder
 	b.Grow(len(s))
 	tok := 0 // start of the current token
@@ -257,12 +361,191 @@ func maskLine(s string) string {
 			out = strings.ReplaceAll(out, m+" "+m, m)
 		}
 	}
-	return strings.Join(strings.Fields(out), " ")
+	return strings.ReplaceAll(strings.Join(strings.Fields(out), " "), string(keepMark), "")
+}
+
+// keepStatuses marks each HTTP status in s with keepMark.
+func keepStatuses(s string) string {
+	at := statusAt(s)
+	if len(at) == 0 {
+		return s
+	}
+	sort.Ints(at)
+	var p strings.Builder
+	last := 0
+	for _, i := range at {
+		if i < last {
+			continue
+		}
+		p.WriteString(s[last:i])
+		p.WriteByte(keepMark)
+		last = i
+	}
+	p.WriteString(s[last:])
+	return p.String()
+}
+
+// keepMark marks a token maskLine keeps as it is. maskToken leaves anything
+// that carries it alone: it is no number, hex, id or address.
+const keepMark = '\x01'
+
+// statusAt finds where a log writes an HTTP status, and returns the index of
+// each (at most four): after the request in an access log ("GET /x
+// HTTP/1.1" 502), after a method and path (GET /x 200 34ms), and as
+// status=502 or "status":502. A scan, not a regex: it runs on every line of
+// an access log, and the regex was most of a skim's time.
+func statusAt(s string) []int {
+	var at []int
+	add := func(i int) {
+		if i >= 0 && len(at) < 4 {
+			at = append(at, i)
+		}
+	}
+	// "... HTTP/1.1" 502
+	for from := 0; ; {
+		i := strings.Index(s[from:], "HTTP/")
+		if i < 0 {
+			break
+		}
+		j := from + i + 5
+		for j < len(s) && (s[j] == '.' || (s[j] >= '0' && s[j] <= '9')) {
+			j++
+		}
+		if j < len(s) && s[j] == '"' {
+			add(threeDigitStatus(s, skipSpaces(s, j+1), true))
+		}
+		from = j
+	}
+	// GET /path 200
+	for _, m := range httpMethods {
+		for from := 0; ; {
+			i := strings.Index(s[from:], m)
+			if i < 0 {
+				break
+			}
+			i += from
+			from = i + len(m)
+			if i > 0 && isWordByte(s[i-1]) {
+				continue
+			}
+			j := i + len(m)
+			for j < len(s) && s[j] != ' ' && s[j] != '\t' && s[j] != '"' {
+				j++
+			}
+			add(threeDigitStatus(s, skipSpaces(s, j), true))
+		}
+	}
+	// status=502, "status":502
+	low := strings.ToLower(s)
+	for _, key := range []string{"status", "response_code"} {
+		for from := 0; ; {
+			i := strings.Index(low[from:], key)
+			if i < 0 {
+				break
+			}
+			i += from
+			from = i + len(key)
+			if i > 0 && isWordByte(low[i-1]) && !strings.HasPrefix(low[max(0, i-5):], "http_") {
+				continue
+			}
+			j := i + len(key)
+			if strings.HasPrefix(low[j:], "_code") {
+				j += 5
+			} else if strings.HasPrefix(low[j:], "code") {
+				j += 4
+			}
+			if j < len(s) && (s[j] == '"' || s[j] == '\'') {
+				j++
+			}
+			j = skipSpaces(s, j)
+			if j >= len(s) || (s[j] != '=' && s[j] != ':') {
+				continue
+			}
+			j = skipSpaces(s, j+1)
+			if j < len(s) && (s[j] == '"' || s[j] == '\'') {
+				j++
+			}
+			add(threeDigitStatus(s, j, false))
+		}
+	}
+	return at
+}
+
+// httpMethods are the request methods a request log starts its request with.
+var httpMethods = []string{"GET /", "POST /", "PUT /", "DELETE /", "PATCH /", "HEAD /", "OPTIONS /", "CONNECT /", "TRACE /"}
+
+// skipSpaces is the first index from i that is not a space or tab.
+func skipSpaces(s string, i int) int {
+	for i < len(s) && (s[i] == ' ' || s[i] == '\t') {
+		i++
+	}
+	return i
+}
+
+// threeDigitStatus is i when s has a status (100-599) there, standing on its
+// own, and -1 when it has not. spaced asks for a space or the end after it.
+func threeDigitStatus(s string, i int, spaced bool) int {
+	if i+3 > len(s) || s[i] < '1' || s[i] > '5' || s[i+1] < '0' || s[i+1] > '9' || s[i+2] < '0' || s[i+2] > '9' {
+		return -1
+	}
+	if i+3 < len(s) {
+		c := s[i+3]
+		if isWordByte(c) || c == '.' || (spaced && c != ' ' && c != '\t') {
+			return -1
+		}
+	}
+	return i
+}
+
+// accessTailRE is an access log's status and size, then its quoted
+// referrer and user agent (the combined log format).
+var accessTailRE = regexp.MustCompile(`(HTTP/[0-9.]+"\s+[1-5][0-9][0-9]\s+(?:[0-9]+|-)\s+)"[^"]*"\s+"[^"]*"`)
+
+// httpStatus is the first HTTP status in a line, or 0.
+func httpStatus(line string) int {
+	if !mayHaveStatus(line) {
+		return 0
+	}
+	at := statusAt(line)
+	if len(at) == 0 {
+		return 0
+	}
+	sort.Ints(at)
+	n, _ := strconv.Atoi(line[at[0] : at[0]+3])
+	return n
+}
+
+// kindKey is what kinds of line are told apart by. The masks for a varying
+// value are one: an id that happened to draw only digits (<n>) is the same
+// field as one that drew letters (<hex>, <id>), and a line is one kind
+// whichever it drew. The page shows the first line's own masks.
+func kindKey(tmpl string) string {
+	k := strings.NewReplacer("<hex>", "<n>", "<id>", "<n>").Replace(tmpl)
+	for strings.Contains(k, "<n> <n>") {
+		k = strings.ReplaceAll(k, "<n> <n>", "<n>")
+	}
+	return k
+}
+
+// cutTime is a line with its time taken out, and the brackets round it when
+// the time was all they held ([06/Dec/2026:02:41:09 +0000]).
+func cutTime(line string, ts, te int) string {
+	if ts > 0 && te < len(line) && line[ts-1] == '[' && line[te] == ']' {
+		ts, te = ts-1, te+1
+	}
+	return line[:ts] + " " + line[te:]
 }
 
 // maskToken masks one token, or returns it as it is.
 func maskToken(t string) string {
 	// A trailing colon or period is punctuation, not part of the value.
+	if strings.IndexByte(t, keepMark) >= 0 {
+		return t
+	}
+	// A leading colon is the end of a key ("took":12), not part of the value.
+	if len(t) > 1 && t[0] == ':' {
+		return ":" + maskToken(t[1:])
+	}
 	trail := ""
 	for len(t) > 1 && (t[len(t)-1] == ':' || t[len(t)-1] == '.') {
 		trail = t[len(t)-1:] + trail
@@ -572,7 +855,7 @@ func readLogShape(path, name string, match *regexp.Regexp) (*logShape, error) {
 		ls.records++
 		rest := line
 		if hasTime {
-			rest = line[:ts] + " " + line[te:]
+			rest = cutTime(line, ts, te)
 			if ls.first.kind == 0 {
 				ls.first = lt
 			}
@@ -592,7 +875,8 @@ func readLogShape(path, name string, match *regexp.Regexp) (*logShape, error) {
 			ls.warnings++
 		}
 		tmpl := clipRunes(maskLine(rest), 240)
-		k := ls.kinds[tmpl]
+		key := kindKey(tmpl)
+		k := ls.kinds[key]
 		if k == nil {
 			if len(ls.kinds) >= maxLogPatterns {
 				if ls.overflow == nil {
@@ -601,7 +885,7 @@ func readLogShape(path, name string, match *regexp.Regexp) (*logShape, error) {
 				k = ls.overflow
 			} else {
 				k = &logKind{tmpl: tmpl, firstLine: lineNo, first: lt}
-				ls.kinds[tmpl] = k
+				ls.kinds[key] = k
 				ls.order = append(ls.order, k)
 			}
 		}
@@ -907,6 +1191,7 @@ type timelineEntry struct {
 	line int
 	text string
 	kind string
+	sev  int
 	cont int
 }
 
@@ -914,18 +1199,70 @@ type timelineEntry struct {
 // built, so a window over a flood of lines stays affordable.
 const maxTimelineEntries = 200000
 
-// TimelineWS is what several files said around one moment, merged in time
-// order. around is the moment, in any of the forms a log line starts with;
-// minutes is how far either side (0 for 5). A kind of line seen many times
-// in the window is shown twice and then as one row that counts the rest,
-// so a flood does not hide the line that matters.
+// timelineBackgroundRows is how many background kinds the page counts.
+const timelineBackgroundRows = 15
+
+// timelineContext is how many windows' worth either side of the window is
+// read, not shown, to judge the window by: whether a kind is rare, whether
+// it was there before or goes on after. A ten-minute window alone cannot
+// tell a line that is unusual from one that is merely sparse.
+const timelineContext = 4
+
+// timelineFile is what one file said in and around the window.
+type timelineFile struct {
+	entries []timelineEntry
+	timed   bool
+	// How often each kind was seen in the context before and after the
+	// window, and how much of the context the file covers each side (a log
+	// that starts inside the window has nothing before it to judge by).
+	pre, post         map[string]int
+	preSpan, postSpan float64
+}
+
+// timelineKind is one kind of line of one file, across the window.
+type timelineKind struct {
+	count       int
+	first, last logTime
+	firstAt     int // index in the merged entries
+	lastAt      int
+	sev         int
+	pre, post   int
+	note        string // why it is in time order, when it is
+	stops       bool   // shown at its last line, where it stopped
+}
+
+// timelineAround reads the moment: as a log writes it, or a clock time
+// without seconds (02:41, 2:41).
+func timelineAround(around string) (logTime, bool) {
+	around = strings.TrimSpace(around)
+	for _, try := range []string{around, around + ":00", "0" + around + ":00"} {
+		if at, start, end, ok := findLogTime(try); ok && start == 0 && end == len(try) {
+			return at, true
+		}
+	}
+	at, _, _, ok := findLogTime(around)
+	return at, ok
+}
+
+// TimelineWS is what several files said around one moment. around is the
+// moment, in any of the forms a log line starts with; minutes is how far
+// either side (0 for 5).
+//
+// A busy window is mostly background, and listing it in time order spends
+// the page on the first seconds of it. So the page is in two parts. In time
+// order, the lines that say something happened: errors and warnings, kinds
+// rare around the window, kinds that start in it, and kinds that stop in it
+// (shown at their last line). A kind seen often is shown twice and then
+// counted. After that, the background, one row per kind with how many and
+// over what span. Each judgement is made against what the files said for
+// timelineContext windows either side, which the page does not show.
 func TimelineWS(sess *ToolSession, rels []string, around string, minutes int, match string) (string, error) {
 	if len(rels) == 0 {
 		return "", fmt.Errorf("paths is required")
 	}
-	at, _, _, ok := findLogTime(strings.TrimSpace(around))
+	at, ok := timelineAround(around)
 	if !ok {
-		return "", fmt.Errorf("around %q is not a time: give one as the log writes it, such as 2026-12-06T07:40:58, Dec  6 07:40:58 or 07:40:58", around)
+		return "", fmt.Errorf("around %q is not a time: give one as the log writes it, such as 2026-12-06T07:40:58, Dec  6 07:40:58, 07:40:58 or 07:40", around)
 	}
 	if minutes <= 0 {
 		minutes = 5
@@ -940,71 +1277,171 @@ func TimelineWS(sess *ToolSession, rels []string, around string, minutes int, ma
 	window := float64(minutes * 60)
 	var all []timelineEntry
 	var untimed []string
+	files := map[string]*timelineFile{}
 	for _, rel := range rels {
 		abs, err := resolveFor(sess, rel)
 		if err != nil {
 			return "", err
 		}
-		got, timed, err := readTimeline(abs, rel, at, window, re)
+		tf, err := readTimeline(abs, rel, at, window, re)
 		if err != nil {
 			return "", fmt.Errorf("read %q: %w", rel, err)
 		}
-		if !timed {
+		if !tf.timed {
 			untimed = append(untimed, rel)
 		}
-		all = append(all, got...)
+		files[rel] = tf
+		all = append(all, tf.entries...)
 	}
 	sort.SliceStable(all, func(i, j int) bool { return all[i].at.sub(all[j].at) < 0 })
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s, %d minutes either side, from %s: %s lines.\n", at, minutes, strings.Join(rels, ", "), commas(len(all)))
-	if len(untimed) > 0 {
-		fmt.Fprintf(&b, "No times found in %s, so nothing from it is placed.\n", strings.Join(untimed, ", "))
+
+	kinds := map[string]*timelineKind{}
+	var order []string
+	for i, e := range all {
+		key := e.file + "\x00" + e.kind
+		k := kinds[key]
+		if k == nil {
+			tf := files[e.file]
+			k = &timelineKind{first: e.at, firstAt: i, pre: tf.pre[e.kind], post: tf.post[e.kind]}
+			kinds[key] = k
+			order = append(order, key)
+		}
+		k.count++
+		k.last, k.lastAt = e.at, i
+		k.sev = max(k.sev, e.sev)
 	}
-	// How often each kind occurs in the window, per file, to fold floods.
-	total := map[string]int{}
-	for _, e := range all {
-		total[e.file+"\x00"+e.kind]++
+	ctxMin := minutes * timelineContext
+	for _, key := range order {
+		k := kinds[key]
+		tf := files[key[:strings.IndexByte(key, 0)]]
+		// The kind's rate in the window, and so how many it would have had
+		// in the context either side had it gone on as it did here.
+		rate := float64(k.count) / (2 * window)
+		before := rate * tf.preSpan
+		after := rate * (tf.postSpan + max(0, window-k.last.sub(at)))
+		switch {
+		case k.sev != sevNone:
+			k.note = "error"
+			if k.sev == sevWarn {
+				k.note = "warning"
+			}
+			if k.pre > 0 {
+				k.note += fmt.Sprintf("; already %s in the %d minutes before", commas(k.pre), ctxMin)
+			}
+		case k.pre+k.count+k.post <= 3:
+			k.note = "rare"
+		// A start or a stop needs enough lines to be one: a kind seen twice
+		// in ten minutes that is not seen after is just sparse.
+		case k.count >= 5 && k.pre == 0 && before >= 5:
+			k.note = "starts here"
+		case k.count >= 5 && k.post == 0 && after >= 5:
+			k.note = fmt.Sprintf("stops: the last of %s in the window, none in the %d minutes after", commas(k.count), ctxMin)
+			k.stops = true
+		}
+	}
+
+	var head, timed, bg strings.Builder
+	fmt.Fprintf(&head, "%s, %d minutes either side, from %s: %s lines in %s kinds.\n", at, minutes, strings.Join(rels, ", "), commas(len(all)), commas(len(kinds)))
+	if len(untimed) > 0 {
+		fmt.Fprintf(&head, "No times found in %s, so nothing from it is placed.\n", strings.Join(untimed, ", "))
+	}
+	row := func(b *strings.Builder, e timelineEntry) {
+		fmt.Fprintf(b, "%s  %s:%d  %s", e.at, e.file, e.line, e.text)
+		if e.cont > 0 {
+			fmt.Fprintf(b, "  [+%d trace lines]", e.cont)
+		}
 	}
 	shown := map[string]int{}
-	for _, e := range all {
+	notable := 0
+	for i, e := range all {
 		key := e.file + "\x00" + e.kind
-		shown[key]++
-		n := shown[key]
-		switch {
-		case n <= 2:
-			fmt.Fprintf(&b, "%s  %s:%d  %s", e.at, e.file, e.line, e.text)
-			if e.cont > 0 {
-				fmt.Fprintf(&b, "  [+%d trace lines]", e.cont)
-			}
-			b.WriteString("\n")
-		case n == 3 && total[key] > 3:
-			fmt.Fprintf(&b, "%s  %s  ... %s more like L%d in this window\n", e.at, e.file, commas(total[key]-2), e.line)
-		case n == 3:
-			fmt.Fprintf(&b, "%s  %s:%d  %s\n", e.at, e.file, e.line, e.text)
+		k := kinds[key]
+		if k.note == "" {
+			continue
 		}
-		if b.Len() > maxQueryReturnBytes {
-			break
+		if k.stops {
+			if i == k.lastAt {
+				notable++
+				row(&timed, e)
+				fmt.Fprintf(&timed, "  (%s)\n", k.note)
+			}
+			continue
+		}
+		shown[key]++
+		switch n := shown[key]; {
+		case n == 1:
+			notable++
+			row(&timed, e)
+			switch {
+			case k.count > 1:
+				fmt.Fprintf(&timed, "  (%s; %s in the window)", k.note, commas(k.count))
+			case k.note != "rare":
+				fmt.Fprintf(&timed, "  (%s)", k.note)
+			}
+			timed.WriteString("\n")
+		case n <= 3 && k.count <= 3:
+			row(&timed, e)
+			timed.WriteString("\n")
+		case n == 2:
+			fmt.Fprintf(&timed, "%s  %s  ... %s more like L%d, to %s\n", e.at, e.file, commas(k.count-1), all[k.firstAt].line, k.last)
 		}
 	}
-	return capQuery(b.String()), nil
+	var quiet []string
+	for _, key := range order {
+		if kinds[key].note == "" {
+			quiet = append(quiet, key)
+		}
+	}
+	sort.SliceStable(quiet, func(i, j int) bool { return kinds[quiet[i]].count > kinds[quiet[j]].count })
+	if len(quiet) > 0 {
+		fmt.Fprintf(&bg, "\nBackground through the window (%s kinds, the most frequent first; each row: how many, file and first line, span, the line with what varies masked):\n", commas(len(quiet)))
+		for i, key := range quiet {
+			if i == timelineBackgroundRows {
+				fmt.Fprintf(&bg, "  ... and %s more kinds\n", commas(len(quiet)-i))
+				break
+			}
+			k := kinds[key]
+			e := all[k.firstAt]
+			fmt.Fprintf(&bg, "  %7s  %s:%d  %s to %s  %s\n", commas(k.count), e.file, e.line, k.first, k.last, clipRunes(maskLine(e.text), 200))
+		}
+	}
+	if notable > 0 {
+		fmt.Fprintf(&head, "\nIn time order: errors, warnings, lines rare around the window, and kinds that start or stop in it, each judged against the %d minutes either side (%s kinds):\n", ctxMin, commas(notable))
+	} else {
+		head.WriteString("\nNothing in the window stands out: no errors or warnings, no rare lines, and no kind starts or stops in it.\n")
+	}
+	// The background is short and always shown; time order gets the rest.
+	room := maxQueryReturnBytes - head.Len() - bg.Len() - 200
+	body := timed.String()
+	if len(body) > room && room > 0 {
+		cut := body[:room]
+		if i := strings.LastIndexByte(cut, '\n'); i > 0 {
+			cut = cut[:i+1]
+		}
+		body = cut + "... [cut: narrow the window with minutes, or filter with match]\n"
+	}
+	return capQuery(head.String() + body + bg.String()), nil
 }
 
-// readTimeline is one file's lines inside the window.
-func readTimeline(path, rel string, at logTime, window float64, match *regexp.Regexp) ([]timelineEntry, bool, error) {
+// readTimeline is one file's lines inside the window, and its kinds counted
+// in the context either side.
+func readTimeline(path, rel string, at logTime, window float64, match *regexp.Regexp) (*timelineFile, error) {
 	_, timedShare, err := countLogLines(path)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	f, err := os.Open(path)
 	if err != nil {
-		return nil, false, err
+		return nil, err
 	}
 	defer f.Close()
 	ls := &logShape{timed: timedShare >= 0.5}
+	tf := &timelineFile{pre: map[string]int{}, post: map[string]int{}}
+	ctx := window * (1 + timelineContext)
+	var firstD, lastD float64
+	seen := false
 	sc := bufio.NewScanner(f)
 	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
-	var out []timelineEntry
-	anyTime := false
 	inWindow := false
 	lineNo := 0
 	for sc.Scan() {
@@ -1018,8 +1455,8 @@ func readTimeline(path, rel string, at logTime, window float64, match *regexp.Re
 		}
 		lt, ts, te, hasTime := findLogTime(line)
 		if ls.isContinuation(line, hasTime, ts) {
-			if inWindow && len(out) > 0 {
-				out[len(out)-1].cont++
+			if inWindow && len(tf.entries) > 0 {
+				tf.entries[len(tf.entries)-1].cont++
 			}
 			continue
 		}
@@ -1027,20 +1464,43 @@ func readTimeline(path, rel string, at logTime, window float64, match *regexp.Re
 		if !hasTime {
 			continue
 		}
-		anyTime = true
+		tf.timed = true
 		d := lt.sub(at)
-		if d < -window || d > window {
+		if d < -ctx || d > ctx {
 			continue
 		}
+		if !seen || d < firstD {
+			firstD = d
+		}
+		if !seen || d > lastD {
+			lastD = d
+		}
+		seen = true
 		if match != nil && !match.MatchString(line) {
 			continue
 		}
-		if len(out) >= maxTimelineEntries {
+		rest := strings.TrimSpace(cutTime(line, ts, te))
+		if d < -window || d > window {
+			if len(tf.pre)+len(tf.post) < maxLogPatterns {
+				k := kindKey(maskLine(rest))
+				if d < 0 {
+					tf.pre[k]++
+				} else {
+					tf.post[k]++
+				}
+			}
 			continue
 		}
-		rest := strings.TrimSpace(line[:ts] + " " + line[te:])
-		out = append(out, timelineEntry{at: lt, file: rel, line: lineNo, text: clipRunes(rest, 300), kind: maskLine(rest)})
+		if len(tf.entries) >= maxTimelineEntries {
+			continue
+		}
+		sev, _ := levelOf(rest)
+		tf.entries = append(tf.entries, timelineEntry{at: lt, file: rel, line: lineNo, text: clipRunes(rest, 300), kind: kindKey(maskLine(rest)), sev: sev})
 		inWindow = true
 	}
-	return out, anyTime, sc.Err()
+	if seen {
+		tf.preSpan = max(0, -window-firstD)
+		tf.postSpan = max(0, lastD-window)
+	}
+	return tf, sc.Err()
 }

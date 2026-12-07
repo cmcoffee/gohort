@@ -39,16 +39,21 @@ One file's shape, in four steps:
 
 1. **Each line's parts.** Its time (ISO 8601, Apache, syslog, a bare time of
    day, epoch seconds or milliseconds), its level (the word, `level=`, glog's
-   letter, or failure words such as panic and out of memory when the log has
-   no levels) and its message. A line that carries on the one before, such as a
+   letter, a lower-case level in brackets as nginx writes `[error]` and syslog
+   `<warning>`, an access line's HTTP status with 5xx as an error, or failure
+   words such as panic and out of memory when the log has no levels) and its
+   message. A line that carries on the one before, such as a
    stack trace, is grouped with it rather than counted on its own, and the
    first line of the trace that says something (the exception, not a frame)
    is shown with it.
 2. **Kinds of line.** What varies between occurrences is masked: times,
    numbers with their units, IPv4 and IPv6 addresses, UUIDs, hex, ids that mix
    letters and digits, and the id part of a name such as `worker-3` or
-   `user-3dfcef`. The words stay. Millions of lines come down to a few
-   thousand kinds, usually far fewer.
+   `user-3dfcef`. The words stay, and so does an HTTP status (a 502 is not the
+   kind of line a 200 is); an access line's referrer and user agent are masked,
+   since which browser asked says nothing about what broke. An id that drew
+   only digits is the same kind as one that drew letters. Millions of lines come
+   down to a few thousand kinds, usually far fewer.
 3. **Where each kind appears.** Counted across twenty equal slices of the file.
 4. **Ranked by how unusual.** Each kind goes in the first section that fits:
    errors and failures; started partway through (absent from the first 20%);
@@ -58,16 +63,35 @@ One file's shape, in four steps:
 
 Each row: the count, the first line number (for `read_lines`), its time, its
 level and the masked line. On a planted test log of 200,000 lines the page is
-eight kinds of line and every planted fault lands in its section; on 2 million
-lines (112 MB) it takes about 7 seconds and the page is 1.3 KB.
+seven kinds of line and every planted fault lands in its section; on 2 million
+lines (112 MB) it takes about 7 seconds and the page is 1.3 KB. A 48 MB access
+log, whose lines carry no level, takes about 7 seconds: the level patterns run
+only on a line that has one of their words, and the status is found by a scan,
+not a regex (the two were 32 seconds between them).
 
 ### `workspace(action="timeline", paths, around, minutes?, match?)`
 
-What several logs said around one moment, merged in time order, each line with
-its file and line number. A kind of line repeated in the window is shown twice
-and then folded into one row with its count, so a flood of connection resets
-does not hide the one FATAL between them. Times are compared on what both
-sides say: a time of day against a time of day when one file has no dates.
+What several logs said around one moment, each line with its file and line
+number, in two parts. In time order, the lines that say something happened:
+errors and warnings, kinds rare around the window, kinds that start in it, and
+kinds that stop in it (shown at their last line, where they stopped). A kind
+seen often is shown twice and then counted. Then the background, one row per
+kind with its count and span. Each judgement is made against what the files
+said for four windows' worth either side, read but not shown: a ten-minute
+window alone cannot tell an unusual line from a sparse one, and an error that
+was already happening before the window says so. A start or a stop needs five
+lines. Times are compared on what both sides say: a time of day against a time
+of day when one file has no dates; the moment may be given without seconds.
+
+**Tried on a built incident (2026-12-07).** Four logs from three machines,
+600k lines and 99 MB, with a backup filling the database's disk, a crash loop,
+pool timeouts, an in-memory retry queue, an OOM kill and red herrings. The
+first version hid the outage in the access log (the status was masked, and an
+access line had no level), split one kind into many by user agent and by ids
+that drew only digits, and its timeline spent its 32 KB on the window's first
+seconds of routine traffic. The changes above came from that; the timeline at
+the crash is now 17 KB and reads as the incident. The generator and its answer
+key live outside the tree.
 
 Both are read-only and deterministic, store nothing, and cap their page at
 32 KB like the other read actions. No migration.

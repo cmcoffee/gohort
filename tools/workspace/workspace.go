@@ -237,10 +237,10 @@ func init() {
 
 	gt.AddAction("timeline", &GroupedToolAction{
 		Touches:     wsTimeline,
-		Description: "What several logs said around one moment, merged in time order, each line with its file and line number. A kind of line repeated in the window is folded into one row. Use it once patterns or grep has shown when something happened.",
+		Description: "What several logs said around one moment: in time order, each with its file and line number, the lines that say something happened (errors, warnings, rare lines, kinds that start or stop in the window); then the steady background, counted. Use it once patterns or grep has shown when something happened.",
 		Params: map[string]ToolParam{
 			"paths":   {Type: "array", Items: &ToolParam{Type: "string"}, Description: "Workspace-relative paths of the logs."},
-			"around":  {Type: "string", Description: "The moment, as the log writes it: 2026-12-06T07:40:58, Dec  6 07:40:58 or 07:40:58."},
+			"around":  {Type: "string", Description: "The moment, as the log writes it: 2026-12-06T07:40:58, Dec  6 07:40:58, 07:40:58 or 07:40."},
 			"minutes": {Type: "integer", Description: "Minutes either side (default 5)."},
 			"match":   {Type: "string", Description: "Optional RE2 regex: show only the lines it matches."},
 		},
