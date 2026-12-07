@@ -1,0 +1,175 @@
+# Log triage: reading more than fits
+
+Status: 2026-12-07. Part 1 built (`workspace` actions `patterns` and `timeline`,
+`tools/files/log_shape.go`), not yet committed. Part 2 held until Part 1 has been
+tried on real logs. Part 3 (evidence) is a proposal.
+
+## The problem
+
+An agent investigating logs reads them in its own context. A few large files
+reach the top of the window, and most of what they hold does not matter to the
+question. What happens today is clean-up after the fact: old tool results are
+trimmed, old history is folded into summaries, and only what the agent wrote
+down with `note` is carried across word for word. Anything it did not note in
+time is summarised away. The bulk was in the window before any of that ran.
+
+Servitor does not have this problem because its lead never holds raw output.
+A probe reads in its own context, with a budget, and hands back findings. The
+lead decides what to look at and what it means.
+
+The aim here is the same split for any agent, with logs as the first case:
+throw most of the text away before it reaches the agent, and say in a sentence
+what was looked at and ruled out, so the agent knows the ground was covered
+without carrying it.
+
+Two parts. The first is useful on its own and needs no model.
+
+## Part 1: read a log the way a person skims one (built)
+
+Someone good at this does not read a log top to bottom. They look at its shape,
+find what is unusual and when it started, and read closely only around that.
+Most of that skim needs no model, so the tool does it, and the model's
+judgement goes into what the unusual parts mean. (Owner, 2026-12-07: "the
+question is how do we make it parse log files intelligently".)
+
+### `workspace(action="patterns", path, match?, top?)`
+
+One file's shape, in four steps:
+
+1. **Each line's parts.** Its time (ISO 8601, Apache, syslog, a bare time of
+   day, epoch seconds or milliseconds), its level (the word, `level=`, glog's
+   letter, or failure words such as panic and out of memory when the log has
+   no levels) and its message. A line that carries on the one before, such as a
+   stack trace, is grouped with it rather than counted on its own, and the
+   first line of the trace that says something (the exception, not a frame)
+   is shown with it.
+2. **Kinds of line.** What varies between occurrences is masked: times,
+   numbers with their units, IPv4 and IPv6 addresses, UUIDs, hex, ids that mix
+   letters and digits, and the id part of a name such as `worker-3` or
+   `user-3dfcef`. The words stay. Millions of lines come down to a few
+   thousand kinds, usually far fewer.
+3. **Where each kind appears.** Counted across twenty equal slices of the file.
+4. **Ranked by how unusual.** Each kind goes in the first section that fits:
+   errors and failures; started partway through (absent from the first 20%);
+   bursts (one slice at 4 times its usual rate or more); stopped (steady, then
+   gone before the last 20%); warnings; rare (3 times or fewer); and the
+   background, the most frequent, last and shortest.
+
+Each row: the count, the first line number (for `read_lines`), its time, its
+level and the masked line. On a planted test log of 200,000 lines the page is
+eight kinds of line and every planted fault lands in its section; on 2 million
+lines (112 MB) it takes about 7 seconds and the page is 1.3 KB.
+
+### `workspace(action="timeline", paths, around, minutes?, match?)`
+
+What several logs said around one moment, merged in time order, each line with
+its file and line number. A kind of line repeated in the window is shown twice
+and then folded into one row with its count, so a flood of connection resets
+does not hide the one FATAL between them. Times are compared on what both
+sides say: a time of day against a time of day when one file has no dates.
+
+Both are read-only and deterministic, store nothing, and cap their page at
+32 KB like the other read actions. No migration.
+
+## Part 2: a worker that reads for the agent (`examine`), held
+
+Held until Part 1 has been tried on real logs: with a page like the one above,
+the agent may not need a worker to keep the bulk out of its window. Built only
+if agents still reach the top of the window, and against where they do.
+
+The agent hands over files and a question. A worker reads them in its own
+context and returns only what bears on the question.
+
+```
+examine(paths=["logs/app.log", "logs/db.log"],
+        question="When did the restarts start, and what came right before them?")
+```
+
+**The worker.** Runs on the Worker tier, through the sub-agent runner the
+session already has for pipeline tools (`runPipelineSubAgent`). Its tools are
+the read-only workspace actions only: `patterns`, `grep`, `read_lines`, `stat`,
+`head`, `tail`. No writes, no network, no other tools. A round budget (about
+10). Its instructions: start from each file's patterns, follow what bears on
+the question, quote what you rely on.
+
+**What comes back.** A fixed shape, short by construction:
+
+```
+Found:
+- logs/db.log:88,412 "FATAL: remaining connection slots are reserved" (07:40:51)
+- logs/app.log:1,204,117 "disk quota exceeded on /var/lib/pgsql" (07:40:58)
+- logs/app.log:1,206,902 "OOM killer invoked for pid 4411 (java)" (07:41:10); restarts follow every 6 to 8 minutes after this
+Ruled out:
+- No errors in either file before 07:40; connection resets are steady background from 03:12 onward.
+Not checked:
+- db.log after 07:50 (round budget).
+```
+
+"Ruled out" is the part that replaces reading everything: the unimportant bulk
+becomes one sentence the agent can trust. "Not checked" keeps a budget running
+out from reading as "nothing there".
+
+**Quotes are checked.** Before the result goes back, each quote is compared
+with the file at that line. One that does not match is marked as unverified
+rather than passed on as fact. This is deterministic and cheap, and it is the
+same discipline as Servitor checking identifiers against findings.
+
+**Several at once.** One call per file or per question; independent calls in
+the same round run together, so six files cost one round of the agent's time.
+(To confirm: that the loop runs these concurrently.)
+
+**Storage.** None new. The findings are the tool result. An agent with a plan
+files them with `record_step_findings` as it does today, and an agent with
+`note` notes them. Optional: the worker also writes its findings to a file in
+the workspace, so they can be re-read after the result is trimmed. That is a
+file, not a database record, so there is still no migration.
+
+**Progress and cancel.** The call shows in the conversation while it runs, as
+any tool call does. Because it can run for a minute, it reports which file and
+round it is on, and it stops at its next round when the turn is cancelled.
+
+## Gaps found while outlining
+
+- The pipeline sub-agent's session does not carry the parent's workspace
+  directory, so a worker started that way cannot see the agent's files. The
+  worker needs the parent's workspace, read-only.
+- Concurrency of independent tool calls in one round: check before promising it.
+
+## Part 3: marking evidence instead of writing notes (proposal)
+
+Owner, 2026-12-07: "instead of note mark as evidence type of thing".
+
+Today an agent keeps what matters by retyping it with `note`: a sentence in its
+own words that is never trimmed and is carried across folds. That works, but a
+note is a paraphrase (it can drift from what the log said), it costs output to
+write, and it carries no source.
+
+Evidence would be kept by pointing rather than retyping: the agent names a file
+and a line range (or a tool result and a range), and the framework copies those
+lines word for word into a block that is never trimmed and is carried across
+folds the way notes are, each piece with where it came from and the agent's one
+line on why it matters. The pages above already give line numbers, so marking
+is cheap: `evidence(path="logs/app.log", lines="140001-140004", why="the OOM
+that starts the restarts")`. The result it came from can then be released.
+
+Notes stay, for conclusions ("the restarts follow the OOM kills"); evidence is
+for what the conclusion rests on. A reply can quote evidence exactly, and a
+check can hold a reply to it, as Servitor checks identifiers against findings.
+
+Riding the same path as notes (a tool call in the conversation, carried across
+folds), it needs no stored shape of its own and no migration.
+
+## Decisions for the owner
+
+Part 1 needed none. Part 3, before it is built:
+
+1. The tool's name: `evidence`, `keep`, or `mark_evidence`.
+2. Whether marking evidence from a tool result (not only a file) is wanted.
+3. Whether a reply that quotes something not in the evidence is flagged.
+
+Part 2 (held), if it is built:
+
+1. Name of the worker tool: `examine`, `probe`, or `read_with_worker`.
+2. Worker tier only, or the agent's own tier.
+3. On by default for every agent that has `workspace`, or switched on per agent.
+4. An unverified quote: marked and kept, or dropped.

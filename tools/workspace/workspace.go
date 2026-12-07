@@ -220,6 +220,37 @@ func init() {
 		},
 	})
 
+	gt.AddAction("patterns", &GroupedToolAction{
+		Touches:     wsRead("patterns"),
+		Description: "A log's shape in one small page: its lines grouped into kinds, with what varies masked, the unusual ones first (errors, kinds that started partway, bursts, kinds that stopped, rare lines) and the steady background last. Each row gives a line number for read_lines. Start a large log here rather than reading it.",
+		Params: map[string]ToolParam{
+			"path":  {Type: "string", Description: "Workspace-relative path of the log."},
+			"match": {Type: "string", Description: "Optional RE2 regex: count only the lines it matches."},
+			"top":   {Type: "integer", Description: "Rows per section (default 25)."},
+		},
+		Required: []string{"path"},
+		Caps:     []Capability{CapRead},
+		Handler: func(args map[string]any, sess *ToolSession) (string, error) {
+			return files.PatternsFileWS(sess, StringArg(args, "path"), StringArg(args, "match"), intArgOr(args, "top", 0))
+		},
+	})
+
+	gt.AddAction("timeline", &GroupedToolAction{
+		Touches:     wsTimeline,
+		Description: "What several logs said around one moment, merged in time order, each line with its file and line number. A kind of line repeated in the window is folded into one row. Use it once patterns or grep has shown when something happened.",
+		Params: map[string]ToolParam{
+			"paths":   {Type: "array", Items: &ToolParam{Type: "string"}, Description: "Workspace-relative paths of the logs."},
+			"around":  {Type: "string", Description: "The moment, as the log writes it: 2026-12-06T07:40:58, Dec  6 07:40:58 or 07:40:58."},
+			"minutes": {Type: "integer", Description: "Minutes either side (default 5)."},
+			"match":   {Type: "string", Description: "Optional RE2 regex: show only the lines it matches."},
+		},
+		Required: []string{"paths", "around"},
+		Caps:     []Capability{CapRead},
+		Handler: func(args map[string]any, sess *ToolSession) (string, error) {
+			return files.TimelineWS(sess, timelinePaths(args), StringArg(args, "around"), intArgOr(args, "minutes", 0), StringArg(args, "match"))
+		},
+	})
+
 	gt.AddAction("stat", &GroupedToolAction{
 		Touches:         wsRead("stat"),
 		FrameworkOutput: true,
@@ -1399,6 +1430,46 @@ func wsRead(action string) func(map[string]any) (string, bool) {
 		}
 		return "file|" + p + "|" + how, false
 	}
+}
+
+// timelinePaths reads timeline's paths: a list, or one path given as a
+// string.
+func timelinePaths(args map[string]any) []string {
+	var out []string
+	switch v := args["paths"].(type) {
+	case []any:
+		for _, p := range v {
+			if s, ok := p.(string); ok && strings.TrimSpace(s) != "" {
+				out = append(out, strings.TrimSpace(s))
+			}
+		}
+	case []string:
+		out = append(out, v...)
+	case string:
+		for _, p := range strings.Split(v, ",") {
+			if p = strings.TrimSpace(p); p != "" {
+				out = append(out, p)
+			}
+		}
+	}
+	return out
+}
+
+// wsTimeline is what a timeline call reads: every file it names.
+func wsTimeline(args map[string]any) (string, bool) {
+	paths := timelinePaths(args)
+	if len(paths) == 0 {
+		return "", false
+	}
+	sort.Strings(paths)
+	rest := map[string]any{}
+	for k, v := range args {
+		if k != "action" && k != "paths" {
+			rest[k] = v
+		}
+	}
+	b, _ := json.Marshal(rest)
+	return "file|" + strings.Join(paths, ",") + "|timeline:" + string(b), false
 }
 
 func wsWrite(args map[string]any) (string, bool) {
