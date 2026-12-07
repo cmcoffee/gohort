@@ -1376,7 +1376,7 @@ func fetchArticleInternal(target_url string, max_chars int) (string, SourceMeta,
 	if err != nil {
 		return "", meta, fmt.Errorf("creating request: %w", err)
 	}
-	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/pdf")
+	req.Header.Set("Accept", fetchAccept)
 
 	resp, err := client.SendRawRequest("", req)
 	if err != nil {
@@ -1408,6 +1408,11 @@ func fetchArticleInternal(target_url string, max_chars int) (string, SourceMeta,
 		text = extractPDFText(body)
 	} else if feed, ok := feedText(content_type, body); ok {
 		text = feed
+	} else if isJSONType(content_type) {
+		// An API's answer, kept as it came. Read as a page, the HTML inside
+		// its string values (an issue's body, a release's notes) was
+		// stripped out of the JSON.
+		text = strings.TrimSpace(string(body))
 	} else {
 		html_str := string(body)
 		meta = extractMeta(html_str, meta)
@@ -1456,6 +1461,22 @@ func fetchArticleInternal(target_url string, max_chars int) (string, SourceMeta,
 		text += "..."
 	}
 	return text, meta, nil
+}
+
+// fetchAccept is what fetch_url asks for: a page first, and after it
+// anything. It used to name only HTML, XHTML and PDF, and an API that serves
+// JSON alone answered that with HTTP 415: every api.github.com read failed
+// until the agent tried the browser (an agent's vLLM check, 2026-12-07).
+const fetchAccept = "text/html,application/xhtml+xml,application/pdf,application/json;q=0.9,*/*;q=0.8"
+
+// isJSONType reports a JSON content type: application/json, or any +json.
+func isJSONType(contentType string) bool {
+	ct := strings.ToLower(contentType)
+	if i := strings.IndexByte(ct, ';'); i >= 0 {
+		ct = ct[:i]
+	}
+	ct = strings.TrimSpace(ct)
+	return ct == "application/json" || strings.HasSuffix(ct, "+json")
 }
 
 // feedText reads an RSS or Atom feed as text (textutil.FeedText), when the
