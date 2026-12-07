@@ -186,10 +186,6 @@ type recordPage struct {
 	Picture ui.Component
 	Tools   []ui.ToolbarAction
 	Keep    []string
-	// Parts is what each box in the picture points at and how it is named
-	// (machineParts, pipelineParts): a click on one puts the conversation's
-	// focus on it.
-	Parts map[string]string
 }
 
 // recordPageWanted is whether a request for a record's page gets the
@@ -229,8 +225,6 @@ func (rp recordPage) from(editor ui.Page) ui.Page {
 			"name":     rp.Name,
 			"tools":    ui.Toolbar{Actions: tools},
 			"picture":  rp.Picture,
-			"parts":    rp.Parts,
-			"map_cap":  "Click a " + part + " to talk about it with Builder.",
 		}}}},
 	}
 	keep := map[string]bool{}
@@ -254,12 +248,6 @@ const recordPageCSS = `
 .rp-review.da-review{max-height:min(60vh, 36rem);margin-top:.6rem}
 .da-actions{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:flex-end;margin-top:.5rem}
 .da-actions:empty{display:none}
-.rp-wrap .machine-map-cap{display:none}
-.rp-map-cap{font-size:var(--fs-sm, .85rem);color:var(--text-mute);margin:.8rem 0 .2rem;text-align:center}
-.rp-focus{display:flex;flex-wrap:wrap;align-items:center;gap:.5rem;margin:0 0 .5rem;padding:.35rem .6rem;border:1px solid var(--accent, #6366f1);border-radius:6px;background:var(--bg-2)}
-.rp-focus[hidden]{display:none}
-.rp-focus-text{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
-.machine-map a.rp-here rect{stroke:var(--accent, #6366f1);stroke-width:3}
 `
 
 // definitionAssistCSS styles the window: the conversation beside the review,
@@ -415,8 +403,7 @@ const definitionAssistJS = `(function(){
   // The record's own page (a client region): Builder's conversation in the
   // wide column; beside it the record's name and description, its tools, the
   // review with its buttons, and the picture. A step clicked in the picture
-  // becomes the conversation's focus: named above it, sent with every message
-  // (the chat panel's host send context), and one click from the editor.
+  // opens in the hand-built editor, where it has a section to open.
   window.orchRecordPage = function(a, host) {
     var cfg = a.cfg || {};
     function col(title, sub, kids) {
@@ -425,32 +412,9 @@ const definitionAssistJS = `(function(){
     }
     var chat = el('div', {class: 'rp-chat'}), name = el('div'), tools = el('div'),
       pane = el('div', {class: 'da-review rp-review'}), bar = el('div', {class: 'da-actions'}), picture = el('div');
-    var parts = a.parts || {}, focus = '';
-    var focusText = el('span', {class: 'rp-focus-text'});
-    var byHand = el('a', {class: 'ui-row-btn', text: 'Edit by hand', title: 'Open this part in the full editor'});
-    var clear = el('button', {type: 'button', class: 'ui-row-btn', text: 'Clear', title: 'Talk about the whole ' + cfg.noun + ' again'});
-    var focusBar = el('div', {class: 'rp-focus', hidden: ''}, [focusText, byHand, clear]);
-    function setFocus(href) {
-      focus = parts[href] ? href : '';
-      if (focus) {
-        focusText.textContent = 'Talking about ' + parts[focus];
-        byHand.href = cfg.hand + focus;
-        focusBar.removeAttribute('hidden');
-      } else focusBar.setAttribute('hidden', '');
-      var links = picture.querySelectorAll('.machine-map a');
-      for (var i = 0; i < links.length; i++) {
-        var h = links[i].getAttribute('href') || links[i].getAttribute('xlink:href') || '';
-        links[i].classList.toggle('rp-here', !!focus && h === focus);
-      }
-    }
-    clear.onclick = function() { setFocus(''); };
-    // Every message carries the focus, read when it is sent.
-    chat.setAttribute('data-ui-send-context', '');
-    chat.uiSendContext = function() { return focus ? {focus: focus} : {}; };
-    var cap = Object.keys(parts).length ? [el('div', {class: 'rp-map-cap', text: a.map_cap || ''})] : [];
     host.appendChild(el('div', {class: 'rp-wrap'}, [
-      col('Builder', a.chat_sub, [focusBar, chat]),
-      col('This ' + cfg.noun, a.side_sub, [name, tools, pane, bar].concat(cap, [picture]))]));
+      col('Builder', a.chat_sub, [chat]),
+      col('This ' + cfg.noun, a.side_sub, [name, tools, pane, bar, picture])]));
     if (a.name) window.uiMountComponent(a.name, name);
     if (a.tools) window.uiMountComponent(a.tools, tools);
     if (a.picture) window.uiMountComponent(a.picture, picture);
@@ -463,10 +427,7 @@ const definitionAssistJS = `(function(){
       var href = link && (link.getAttribute('href') || link.getAttribute('xlink:href'));
       if (!href || href.charAt(0) !== '#') return;
       ev.preventDefault();
-      if (!parts[href]) { location.href = cfg.hand + href; return; }
-      setFocus(href);
-      var box = chat.querySelector('textarea');
-      if (box) box.focus();
+      location.href = cfg.hand + href;
     });
   };
   // The record page's window: its ✨ button in the first section's head.
@@ -667,10 +628,10 @@ func (t *chatTurn) recordConversationRun(kind, id, name string) bool {
 	return false
 }
 
-// editSendBody changes the send body on the way past, as the file-store
-// mapping files its conversations (filestore/mapping.go): the first send
-// creates the session, and no page could name it yet.
-func editSendBody(r *http.Request, edit func(body map[string]any)) error {
+// stampSendField writes key into the send body on the way past, as the
+// file-store mapping files its conversations (filestore/mapping.go): the
+// first send creates the session, and no page could name it yet.
+func stampSendField(r *http.Request, key string, val any) error {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, 8<<20))
 	r.Body.Close()
 	if err != nil {
@@ -682,7 +643,7 @@ func editSendBody(r *http.Request, edit func(body map[string]any)) error {
 			return err
 		}
 	}
-	edit(body)
+	body[key] = val
 	out, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -694,45 +655,18 @@ func editSendBody(r *http.Request, edit func(body map[string]any)) error {
 
 // recordSend is a window's message: to Builder, filed under the record, with
 // its proposal tool, and the record named on the turn.
-func (T *OrchestrateApp) recordSend(w http.ResponseWriter, r *http.Request, user string, udb Database, rt recordTurn) {
+func (T *OrchestrateApp) recordSend(w http.ResponseWriter, r *http.Request, user string, udb Database, rr recordRef, about string, tool AgentToolDef) {
 	builder, ok := loadAgent(udb, builderID)
 	if !ok {
 		http.Error(w, "Builder is not available", http.StatusServiceUnavailable)
 		return
 	}
-	focus := ""
-	if err := editSendBody(r, func(body map[string]any) {
-		body["app_context"] = rt.Ref.context()
-		focus, _ = body["focus"].(string)
-		delete(body, "focus")
-	}); err != nil {
+	if err := stampSendField(r, "app_context", rr.context()); err != nil {
 		http.Error(w, "the message could not be read", http.StatusBadRequest)
 		return
 	}
-	r = agenthost.WithTurnContext(r, rt.about(focus))
-	T.handleSendWithAppTools(w, r, udb, user, builder, []AgentToolDef{rt.Tool})
-}
-
-// recordTurn is what a record's window or page sends Builder with: the record,
-// what the turn is told about it, its proposal tool, and the parts of it the
-// person can put the conversation's focus on (machineParts, pipelineParts).
-type recordTurn struct {
-	Ref   recordRef
-	About string
-	Tool  AgentToolDef
-	Parts map[string]string
-}
-
-// about is the turn's note about the record, naming the part the person has
-// in view when focus is one of the record's own: anything else the page sends
-// is not passed on. Builder still sees the whole record, so a change may reach
-// past the part (a renamed step rewrites the routes to it).
-func (rt recordTurn) about(focus string) string {
-	phrase, ok := rt.Parts[focus]
-	if !ok || !strings.HasSuffix(rt.About, "]") {
-		return rt.About
-	}
-	return strings.TrimSuffix(rt.About, "]") + " The person has " + phrase + " in view. A request that names no other part is about that part only: change it and leave the rest as it is, unless the person asks for more. When a change to it has to reach another part (a renamed step's routes), say so.]"
+	r = agenthost.WithTurnContext(r, about)
+	T.handleSendWithAppTools(w, r, udb, user, builder, []AgentToolDef{tool})
 }
 
 // recordReview is the window's review of the draft: what it changes against
@@ -932,8 +866,8 @@ func (T *OrchestrateApp) registerRecordConversationRoutes() {
 			jsonapi.Fail(w, r, err)
 			return
 		}
-		T.recordSend(w, r, mc.call.User, mc.call.UDB, recordTurn{Ref: recordRef{Kind: "machine", ID: mc.def.ID},
-			About: machineRecordAbout(mc.def, false), Tool: proposeMachineToolDef(mc.def, false), Parts: machineParts(mc.def)})
+		T.recordSend(w, r, mc.call.User, mc.call.UDB, recordRef{Kind: "machine", ID: mc.def.ID},
+			machineRecordAbout(mc.def, false), proposeMachineToolDef(mc.def, false))
 	}))
 	T.HandleFunc("/api/machines/{id}/conversation/apply", jsonapi.Post(T.DB, func(c *jsonapi.Call, body struct {
 		From string `json:"from"`
@@ -968,7 +902,7 @@ func (T *OrchestrateApp) registerRecordConversationRoutes() {
 			jsonapi.Fail(w, r, err)
 			return
 		}
-		T.recordSend(w, r, user, udb, recordTurn{Ref: recordRef{Kind: "machine", New: key}, About: machineRecordAbout(MachineDef{}, true), Tool: proposeMachineToolDef(MachineDef{}, true)})
+		T.recordSend(w, r, user, udb, recordRef{Kind: "machine", New: key}, machineRecordAbout(MachineDef{}, true), proposeMachineToolDef(MachineDef{}, true))
 	}))
 	T.HandleFunc("/api/machines/new/conversation/apply", jsonapi.Post(T.DB, func(c *jsonapi.Call, _ struct{}) (any, error) {
 		key, err := newRecordKey(c.R)
@@ -1136,8 +1070,8 @@ func (T *OrchestrateApp) registerPipelineRecordRoutes() {
 			jsonapi.Fail(w, r, err)
 			return
 		}
-		T.recordSend(w, r, p.call.User, p.call.UDB, recordTurn{Ref: recordRef{Kind: "pipeline", ID: p.def.ID},
-			About: pipelineRecordAbout(p.def, false), Tool: proposePipelineToolDef(p.def, false), Parts: pipelineParts(p.def)})
+		T.recordSend(w, r, p.call.User, p.call.UDB, recordRef{Kind: "pipeline", ID: p.def.ID},
+			pipelineRecordAbout(p.def, false), proposePipelineToolDef(p.def, false))
 	}))
 	T.HandleFunc("/api/pipelines/{id}/conversation/apply", jsonapi.Post(T.DB, func(c *jsonapi.Call, body struct {
 		From string `json:"from"`
@@ -1172,7 +1106,7 @@ func (T *OrchestrateApp) registerPipelineRecordRoutes() {
 			jsonapi.Fail(w, r, err)
 			return
 		}
-		T.recordSend(w, r, user, udb, recordTurn{Ref: recordRef{Kind: "pipeline", New: key}, About: pipelineRecordAbout(PipelineDef{}, true), Tool: proposePipelineToolDef(PipelineDef{}, true)})
+		T.recordSend(w, r, user, udb, recordRef{Kind: "pipeline", New: key}, pipelineRecordAbout(PipelineDef{}, true), proposePipelineToolDef(PipelineDef{}, true))
 	}))
 	T.HandleFunc("/api/pipelines/new/conversation/apply", jsonapi.Post(T.DB, func(c *jsonapi.Call, _ struct{}) (any, error) {
 		key, err := newRecordKey(c.R)

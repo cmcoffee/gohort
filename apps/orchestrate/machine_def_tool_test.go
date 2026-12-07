@@ -76,14 +76,31 @@ func TestMachineTool_CreateAttachesAndReports(t *testing.T) {
 func TestMachineTool_UnattachedCreateSaysSo(t *testing.T) {
 	// An unattached machine is inert — it has nowhere to run. Saying
 	// nothing here is how someone builds one and then wonders why the
-	// agent behaves exactly as before.
+	// agent behaves exactly as before. But which agent runs it is the
+	// person's: told only that nothing ran it, Builder made an agent nobody
+	// asked for and attached the machine to it.
 	turn := machineToolFixture(t)
 	out, err := turn.machineCreateOrUpdate(map[string]any{"name": "Triage", "phases": toolPhases()}, false)
 	if err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if !strings.Contains(out, "NOT attached") {
-		t.Errorf("expected the result to flag that nothing runs it: %s", out)
+	for _, want := range []string{"Not attached to an agent yet", "the person's choice", "do not make an agent they did not ask for"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the result lacks %q: %s", want, out)
+		}
+	}
+	// An unattended machine runs from its button, a schedule or a dispatch:
+	// not being attached is no gap, and saying so sent Builder to attach it.
+	steps := []any{
+		map[string]any{"name": "locate", "desc": "Look the place up", "prompt": "Find {input}", "next": "report"},
+		map[string]any{"name": "report", "desc": "Say what was found", "prompt": "Report it."},
+	}
+	out, err = turn.machineCreateOrUpdate(map[string]any{"name": "Runner", "phases": steps, "unattended": true}, false)
+	if err != nil {
+		t.Fatalf("create unattended: %v", err)
+	}
+	if strings.Contains(out, "attached") {
+		t.Errorf("an unattended machine was told about attaching: %s", out)
 	}
 }
 

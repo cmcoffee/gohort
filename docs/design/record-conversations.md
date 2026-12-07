@@ -1,8 +1,8 @@
 # Record conversations: Builder in the window, one conversation per record
 
 Status: design, 2026-12-05; open questions decided 2026-12-06. Phase 1 merged in 0.9.902;
-phase 2 (the record's page) shipped in 0.9.904; phase 5 (Builder chat to the page) in 0.9.905;
-phase 3 (focus from the picture) built on main.
+phase 2 (the record's page) shipped in 0.9.904; phase 5 (Builder chat to the page) built on
+main for machines and pipelines.
 
 ## Why it exists
 
@@ -37,9 +37,9 @@ What exists today does not add up to that:
 3. **The session lives in Agents.** It is a Builder session like any other, kept, listed, and
    opened from Agents. Browse away mid-way and the only way back is Agents (or the record's ✨,
    once the record exists), but nothing is lost.
-4. **One conversation per record.** ✨ on a record, or on any section of it, opens the same
-   conversation. A section's ✨ moves the conversation's focus ("Now looking at: step 3"); it
-   does not start a new one.
+4. **One conversation per record, about all of it.** ✨ on a record opens the same
+   conversation every time, and it is an open discussion of the whole machine or pipeline: no
+   part of it is put in focus (see Focus, removed).
 5. **The person keeps the final say.** Changes to the record arrive as a proposal in a review
    pane; nothing is saved until Create or Apply. Anything Builder does beyond the record (making a
    tool it needs) asks for approval in the window, as it does in chat.
@@ -99,7 +99,7 @@ the record's session:
   `propose_record_change {kind, id, section, definition, summary}`. The window shows it in the
   review pane, validated against the whole record (`Validate()` as Create does today), and Apply
   saves it with the same save path the page's own editor uses. Builder in ordinary chat keeps its
-  direct tools; in a record conversation, changes to the focused record go through the proposal.
+  direct tools; in a record conversation, changes to the record go through the proposal.
 - **Footer:** Close, the hand-built way in (Start blank instead / Create manually, carrying the
   draft), Open in Agents, and Create or Apply.
 
@@ -168,25 +168,18 @@ Builder has in their own chat. The window adds no permission and removes no chec
   the credential's own form. Light scope leaves the credential tools out; full has them as in
   chat.
 
-### Focus and sections
+### Focus, removed
 
-- On the record's page, a step or stage clicked in the picture becomes the conversation's focus:
-  named above the conversation (Talking about the step "look"), its box marked, with Edit by
-  hand opening that part in the editor and Clear putting the focus back on the whole record.
-- The focus rides on every message sent while it is set: the page sends the box's anchor, and the
-  server names the part in the turn's note about the record (The person has the step "look" in
-  view. A request that names no other part is about that part only: change it and leave the rest
-  as it is, unless the person asks for more.). Only an anchor of one of the record's
-  own parts is taken (machineParts, pipelineParts); anything else the page sends is dropped.
-- Builder sees the whole record every turn; the focus says where the person is. A proposal may
-  touch other parts (renaming a step rewrites the routes to it), and the review pane shows all of
-  it.
-- The editor (Edit by hand) keeps its own sections and its ✨ window without a focus: the page is
-  where a conversation about one part starts.
+Built in phase 3 (0.9.906, tightened in 0.9.907) and taken out the same day at the owner's
+request. A box clicked in the record page's picture put that part in focus: a bar above the
+conversation named it, and every message told Builder the person had it in view, so a request
+that named no other part changed that part only. The owner found it got in the way: talking to
+Builder about a machine or pipeline should be an open discussion of the whole thing. A box in the
+picture opens the hand-built editor at that part, as it did before phase 3.
 
 ### Light and full
 
-The window starts **light**: Builder's full persona and model, the record and its focus, and a
+The window starts **light**: Builder's full persona and model, the record, and a
 small tool set
 for that kind of record (the existing machine-phase mechanism, `PhaseTools` with a tool list and
 Reach, applied as a session scope rather than a phase). That keeps a simple "check this page every
@@ -236,8 +229,8 @@ as today.
    Extensions list.
 2. **The record's page.** Opening a machine or pipeline is the conversation, beside its name,
    description, the latest proposal and the picture; the full editor is Edit by hand.
-3. **Focus.** A step or stage clicked in the record page's picture is the conversation's focus,
-   sent with every turn; the editor keeps its own sections.
+3. ~~**Sections.** Section ✨ on machine and pipeline editors; focus on every turn.~~ Built as
+   a focus picked from the picture, then removed (see Focus, removed).
 4. **Light and full.** Session scope, Bring in more.
 5. **Builder chat to the page.** When Builder, in an ordinary chat, creates or changes a record,
    the session is filed under it (AppContext back-filled), so the record's ✨ finds it.
@@ -265,3 +258,5 @@ Each phase on its own branch, merged when checked live.
    record's page). This replaces docking the conversation beside the full editor.
 9. **Unsaved edits to the name and description stay in the browser,** saved with their own
    Save, never stored with the draft.
+10. **No focus.** A record's conversation is about the whole record. Phase 3's focus was built
+    and removed (see Focus, removed); a box in the picture opens the editor at that part.

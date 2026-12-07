@@ -221,6 +221,12 @@ func TestGraphSVG_StructureAndEscaping(t *testing.T) {
 	if !strings.Contains(svg, "var(--text") || !strings.Contains(svg, "var(--surface") {
 		t.Error("colors should reference CSS variables with fallbacks")
 	}
+	// gohort's dark theme defines --text (light) but not --surface: a box
+	// that fell back to white put light labels on white. Its panel colour
+	// comes before the white fallback.
+	if !strings.Contains(svg, `fill="var(--surface,var(--bg-1,#ffffff))"`) {
+		t.Error("a box should take the theme's panel colour before white")
+	}
 }
 
 // A guard returning across the same rank gap a forward edge crosses put

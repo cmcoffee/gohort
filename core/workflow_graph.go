@@ -332,7 +332,10 @@ func nodeSVG(n WorkflowNode, p point, overlay *WorkflowOverlay) string {
 	// where a conversation can actually be sitting.
 	stroke := "var(--border,#d4d4d8)"
 	strokeW := "1"
-	fill := "var(--surface,#ffffff)"
+	// The box under the label's --text. A theme defining --text but not
+	// --surface (gohort's dark one) drew light text on the white fallback;
+	// its panel colour, --bg-1, comes before that fallback.
+	fill := "var(--surface,var(--bg-1,#ffffff))"
 	switch n.Kind {
 	case NodeRest, NodeExit, NodeEntry:
 		strokeW = "2"

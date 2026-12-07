@@ -189,7 +189,9 @@ const machineHelpText = `machine actions:
            defensible answers is left alone and still reported.
 - delete  {name|id}.
 
-An unattached machine does nothing: pass attach_to_agents, or the agent never enters it.
+A conversational machine runs only inside an agent it is attached to. Attach it to the agent the
+person names (attach_to_agents). If they named none, say which agent could run it, or ask; do not
+make an agent, or change one, that they did not ask for. An unattended machine needs no agent.
 
 === WHAT A MACHINE IS ===
 A pipeline runs start-to-finish and returns a result. A machine is where a conversation SITS. The
@@ -664,10 +666,15 @@ func (t *chatTurn) machineCreateOrUpdate(args map[string]any, isUpdate bool) (st
 		// "Not attached" used to mean only that this call attached nothing,
 		// so every edit to a machine in use said nothing ran it, and an
 		// author told the owner to attach a machine their agent was running.
+		//
+		// An unattended machine runs from its Run button, a schedule or a
+		// dispatch, so not being attached is no gap. A conversational one not
+		// yet attached is the person's to place: told only "nothing runs it",
+		// Builder made an agent nobody asked for and attached it.
 		if users := t.machineUsers(saved.ID); len(users) > 0 {
 			fmt.Fprintf(&b, " Already run by %s: new sessions there run this version (sessions already open keep what they started with).", strings.Join(users, ", "))
-		} else {
-			b.WriteString(" NOT attached to any agent yet, so nothing runs it: pass attach_to_agents, or point an agent at it.")
+		} else if !saved.Unattended {
+			b.WriteString(" Not attached to an agent yet, so no conversation enters it. Which agent runs it is the person's choice: attach it to one they name, or tell them it is ready to attach; do not make an agent they did not ask for.")
 		}
 	}
 	if len(unknown) > 0 {
