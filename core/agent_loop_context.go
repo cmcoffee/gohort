@@ -201,11 +201,50 @@ func (lr *loopRun) nudgeNotes() {
 	}
 	keepWith := "write it down with note now: what you found and where"
 	if _, ok := lr.handlers[evidenceToolName]; ok {
-		keepWith = "write the finding down with note, or keep the exact lines it rests on with evidence"
+		keepWith = "keep any line you will quote with evidence (a note is a paraphrase, and a line quoted from memory comes out wrong), and write findings down with note"
 	}
 	lr.rs.results[best].Content += fmt.Sprintf("\n\n[This result is %dk characters; older tool results are trimmed to fit the context a few rounds from now. If you will need something from it later, %s.]",
 		len(lr.rs.results[best].Content)/1000, keepWith)
 	lr.lastNoteNudge = lr.round
+	Log("[agent_loop] round %d: reminded the agent to keep what it needs from a %dk-character result", lr.round, len(lr.rs.results[best].Content)/1000)
+}
+
+// trimNudgeShare is how full of its budget the history is, in percent, when
+// the reminder that trimming is about to start is given.
+const trimNudgeShare = 80
+
+// nudgeBeforeTrim ends this round's last result, once a turn, with a reminder
+// that older results are about to be trimmed, when the history with this
+// round's results is near the budget compaction holds it to. nudgeNotes
+// speaks only of one large result; an agent working in many small ones (a
+// 32k trial, a dozen shell greps under 4k each) never heard it, was trimmed
+// five times, and kept nothing, losing two findings it had read. Only for an
+// agent that has the note tool, and not in a round that already noted.
+func (lr *loopRun) nudgeBeforeTrim() {
+	if lr.trimNudged || lr.rs.budget <= 0 || len(lr.rs.results) == 0 {
+		return
+	}
+	if _, ok := lr.handlers[noteToolName]; !ok {
+		return
+	}
+	for _, w := range lr.rs.work {
+		if keptCall(w.tc.Name) {
+			return
+		}
+	}
+	est := EstimateMessagesTokens(lr.history) + EstimateMessagesTokens([]Message{{Role: "user", ToolResults: lr.rs.results}})
+	if est*100 < lr.rs.budget*trimNudgeShare {
+		return
+	}
+	keepWith := "write each finding down with note"
+	if _, ok := lr.handlers[evidenceToolName]; ok {
+		keepWith = "keep every line you will quote with evidence (a note is a paraphrase, and a line quoted from memory comes out wrong), and write each finding down with note"
+	}
+	last := &lr.rs.results[len(lr.rs.results)-1]
+	last.Content += "\n\n[Older tool results in this conversation are about to be trimmed to fit the context. Anything you will need from them later is lost unless kept: " + keepWith + ", now.]"
+	lr.trimNudged = true
+	lr.lastNoteNudge = lr.round
+	Log("[agent_loop] round %d: told the agent older results are about to be trimmed (history ~%d of a %d-token budget)", lr.round, est, lr.rs.budget)
 }
 
 // notesKeptMax is the most notes carried across a fold, the newest ones.
@@ -2256,7 +2295,7 @@ func replyQuotes(reply string) []string {
 	add := func(s string) {
 		s = strings.Trim(strings.TrimSpace(s), ".,;:")
 		s = strings.TrimSuffix(s, "...")
-		if len(s) >= 12 {
+		if len(s) >= 12 && !quoteIsLocationRE.MatchString(s) {
 			out = append(out, s)
 		}
 	}
@@ -2275,6 +2314,11 @@ func replyQuotes(reply string) []string {
 	}
 	return out
 }
+
+// quoteIsLocationRE is a span that only says where something is, written as
+// code: "logs/syslog:13106, 13580", "app.log:88-92", ":35279". It points at
+// lines rather than quoting them, and is not held to what was read.
+var quoteIsLocationRE = regexp.MustCompile(`^[\w./-]*:\d+(?:\s*[-,]\s*\d+)*(?:\s+onward)?$`)
 
 // squash collapses whitespace, so a quote that rewrapped a line still matches.
 func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
@@ -2296,16 +2340,35 @@ func hasEvidence(msgs []Message) bool {
 	return false
 }
 
+// cutThisTurn is whether this turn cut a tool result, a message or a span to
+// fit the context.
+func (lr *loopRun) cutThisTurn() bool {
+	if lr.cuts.results+lr.cuts.messages+lr.cuts.folds > 0 {
+		return true
+	}
+	for _, m := range lr.history {
+		for _, r := range m.ToolResults {
+			if strings.HasPrefix(r.Content, "[earlier tool result elided") || strings.HasPrefix(r.Content, "[tool result ") {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 // evidenceEntryPrefix opens every evidence entry the host's tool writes, so
 // a carried block says which of its entries are evidence.
 const evidenceEntryPrefix = "[evidence] "
 
 // unsupportedQuotes is the reply's quotes that appear nowhere the agent read:
 // not in its evidence, not in a tool result still in the history, not in
-// what this turn's tools returned, not in a message. Empty when the
-// conversation has kept no evidence.
+// what this turn's tools returned, not in a message. Checked when the
+// conversation has kept evidence, or when this turn cut tool results or
+// messages to fit: an agent whose reads were trimmed quotes from memory, and
+// in a 32k trial it quoted Postgres lines that were never in the log, a PID
+// and a file name made up, with no evidence kept to trip the check.
 func (lr *loopRun) unsupportedQuotes(reply string) []string {
-	if !hasEvidence(lr.history) {
+	if !hasEvidence(lr.history) && !lr.cutThisTurn() {
 		return nil
 	}
 	quotes := replyQuotes(reply)

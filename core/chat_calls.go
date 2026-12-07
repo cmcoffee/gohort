@@ -91,7 +91,7 @@ func (T *AppCore) LeadChat(ctx context.Context, messages []Message, opts ...Chat
 			Debug("[llm] primary fallback also failed after %s: %s", elapsed.Round(time.Millisecond), err)
 			return nil, err
 		}
-		Debug("[llm] primary fallback completed in %s (input: %d, output: %d tokens)", elapsed.Round(time.Millisecond), resp.InputTokens, resp.OutputTokens)
+		Debug("[llm] primary fallback completed in %s (%s)", elapsed.Round(time.Millisecond), tokenNote(resp))
 	} else if err != nil {
 		Debug("[llm] lead chat failed after %s: %s", elapsed.Round(time.Millisecond), err)
 		return nil, err
@@ -107,9 +107,9 @@ func (T *AppCore) LeadChat(ctx context.Context, messages []Message, opts ...Chat
 			Debug("[llm] primary fallback also failed after %s: %s", elapsed.Round(time.Millisecond), err)
 			return nil, err
 		}
-		Debug("[llm] primary fallback completed in %s (input: %d, output: %d tokens)", elapsed.Round(time.Millisecond), resp.InputTokens, resp.OutputTokens)
+		Debug("[llm] primary fallback completed in %s (%s)", elapsed.Round(time.Millisecond), tokenNote(resp))
 	} else {
-		Debug("[llm] lead chat completed in %s (input: %d, output: %d tokens)", elapsed.Round(time.Millisecond), resp.InputTokens, resp.OutputTokens)
+		Debug("[llm] lead chat completed in %s (%s)", elapsed.Round(time.Millisecond), tokenNote(resp))
 	}
 	// Track the response against the tier that actually served it.
 	//
@@ -188,7 +188,7 @@ func (T *AppCore) WorkerChat(ctx context.Context, messages []Message, opts ...Ch
 	if resp != nil {
 		resp.Tier = WORKER
 	}
-	Debug("[llm] chat completed in %s (input: %d, output: %d tokens)", elapsed.Round(time.Millisecond), resp.InputTokens, resp.OutputTokens)
+	Debug("[llm] chat completed in %s (%s)", elapsed.Round(time.Millisecond), tokenNote(resp))
 	T.trackTokens(ctx, resp)
 	return resp, nil
 }
@@ -541,4 +541,18 @@ func (T *AppCore) trackLeadTokens(ctx context.Context, resp *Response) {
 	}
 	// See trackTokens: a no-op when the lead handle already claimed it.
 	RecordUsage(ctx, LEAD, resp)
+}
+
+// tokenNote is the token count of one call for the [llm] log lines. A cached
+// prompt reports only its uncached tail as input, so "input: 4" read as a
+// four-token prompt; the cached part is said beside it.
+func tokenNote(resp *Response) string {
+	in := fmt.Sprintf("input: %d", resp.InputTokens)
+	if resp.CacheReadTokens > 0 {
+		in += fmt.Sprintf(" + %d read from cache", resp.CacheReadTokens)
+	}
+	if resp.CacheWriteTokens > 0 {
+		in += fmt.Sprintf(" + %d written to cache", resp.CacheWriteTokens)
+	}
+	return fmt.Sprintf("%s, output: %d tokens", in, resp.OutputTokens)
 }

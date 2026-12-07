@@ -325,7 +325,9 @@ func init() {
 		Required:     []string{"command"},
 		Caps:         []Capability{CapExecute, CapRead, CapWrite, CapNetwork},
 		NeedsConfirm: true,
-		Handler:      handleRun,
+		Handler: func(args map[string]any, sess *ToolSession) (string, error) {
+			return withRunSkimHint(sess, StringArg(args, "command"))(handleRun(args, sess))
+		},
 	})
 
 	gt.AddAction("probe", &GroupedToolAction{
@@ -1543,22 +1545,94 @@ func withSkimHint(sess *ToolSession, rel string) func(string, error) (string, er
 		if serr != nil || fi.IsDir() || fi.Size() < skimHintBytes {
 			return out, err
 		}
-		key := fmt.Sprintf("%p|%s", sess, abs)
-		skimHinted.Lock()
-		said := skimHinted.seen[key]
-		if !said {
-			if len(skimHinted.seen) > 10000 {
-				skimHinted.seen = map[string]bool{}
-			}
-			skimHinted.seen[key] = true
-		}
-		skimHinted.Unlock()
-		if said {
+		if !firstSkim(sess, abs) {
 			return out, err
 		}
-		return out + fmt.Sprintf("\n\n[%s is %s: rather than reading it a slice at a time, workspace patterns gives its shape in one page (its kinds of line, the unusual ones first, each with a line number), and timeline shows what several logs said around one moment.]",
-			rel, humanBytes(fi.Size())), err
+		return out + skimLine([]string{rel + " is " + humanBytes(fi.Size())}), err
 	}
+}
+
+// firstSkim marks abs as told to sess, and reports whether this is the first
+// time.
+func firstSkim(sess *ToolSession, abs string) bool {
+	key := fmt.Sprintf("%p|%s", sess, abs)
+	skimHinted.Lock()
+	defer skimHinted.Unlock()
+	if skimHinted.seen[key] {
+		return false
+	}
+	if len(skimHinted.seen) > 10000 {
+		skimHinted.seen = map[string]bool{}
+	}
+	skimHinted.seen[key] = true
+	return true
+}
+
+// skimLine is the hint, for files named with their sizes ("logs/app.log is
+// 40 MB").
+func skimLine(sized []string) string {
+	return "\n\n[" + strings.Join(sized, ", ") + ": rather than reading a large log a slice at a time, workspace patterns gives its shape in one page (its kinds of line, the unusual ones first, each with a line number), and timeline shows what several logs said around one moment.]"
+}
+
+// withRunSkimHint is the hint for a shell command: the large files in the
+// workspace the command names, by path, by file name, or by a folder they
+// are in ("cd logs && grep ... *" names everything in logs/). An agent
+// working through run never touched the read actions, so never heard of
+// patterns. Said once per file per session, and only when the command ran.
+func withRunSkimHint(sess *ToolSession, command string) func(string, error) (string, error) {
+	return func(out string, err error) (string, error) {
+		if err != nil || sess == nil || sess.WorkspaceDir == "" || strings.TrimSpace(command) == "" {
+			return out, err
+		}
+		words := map[string]bool{}
+		for _, w := range strings.FieldsFunc(command, func(r rune) bool {
+			return strings.ContainsRune(" \t\n;&|<>()'\"=`$", r)
+		}) {
+			words[strings.Trim(strings.TrimPrefix(w, "./"), "/")] = true
+		}
+		var sized []string
+		seen := 0
+		filepath.WalkDir(sess.WorkspaceDir, func(path string, d os.DirEntry, werr error) error {
+			if werr != nil || seen > 2000 {
+				return filepath.SkipDir
+			}
+			seen++
+			rel, _ := filepath.Rel(sess.WorkspaceDir, path)
+			if d.IsDir() {
+				if rel != "." && (strings.HasPrefix(d.Name(), ".") || strings.Count(rel, string(filepath.Separator)) >= 3) {
+					return filepath.SkipDir
+				}
+				return nil
+			}
+			if !runNames(words, rel) {
+				return nil
+			}
+			fi, ierr := d.Info()
+			if ierr != nil || fi.Size() < skimHintBytes || !firstSkim(sess, path) {
+				return nil
+			}
+			sized = append(sized, rel+" is "+humanBytes(fi.Size()))
+			return nil
+		})
+		if len(sized) == 0 {
+			return out, err
+		}
+		return out + skimLine(sized), err
+	}
+}
+
+// runNames is whether a command's words name a workspace file: its path, its
+// name, or one of the folders it is in.
+func runNames(words map[string]bool, rel string) bool {
+	if words[rel] || words[filepath.Base(rel)] {
+		return true
+	}
+	for dir := filepath.Dir(rel); dir != "." && dir != "/"; dir = filepath.Dir(dir) {
+		if words[dir] {
+			return true
+		}
+	}
+	return false
 }
 
 // humanBytes is 42 MB, 1.3 GB.

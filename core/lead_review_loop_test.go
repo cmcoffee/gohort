@@ -1,9 +1,13 @@
 package core
 
 import (
+	"bytes"
 	"context"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/cmcoffee/snugforge/nfo"
 )
 
 func searchTool() AgentToolDef {
@@ -160,5 +164,57 @@ func TestALeadReviewDiscardsAReplyItsHostHeld(t *testing.T) {
 	}
 	if resp == nil || !strings.Contains(resp.Content, "cancelled") {
 		t.Errorf("the revision is not the reply: %+v", resp)
+	}
+}
+
+// The lead's review is a model call the turn waits on, and the turn-time line
+// counts it as one. It was put on gohort's own time: a live turn read "8.598s
+// gohort (15%)" when gohort's part was about 30ms and the rest was the review.
+func TestTheLeadReviewIsCountedAsAModelCall(t *testing.T) {
+	buf := &bytes.Buffer{}
+	prev := nfo.GetOutput(nfo.INFO)
+	nfo.SetOutput(nfo.INFO, buf)
+	t.Cleanup(func() { nfo.SetOutput(nfo.INFO, prev) })
+	stub := &FakeLLM{Turns: []FakeTurn{
+		{ToolCalls: []ToolCall{{ID: "s", Name: "search", Args: map[string]any{"q": "9:40"}}}},
+		{Content: "The 9:40 is cancelled; take the 10:10.", Repeat: true},
+	}}
+	app := &AppCore{LLM: stub, LeadLLM: stub}
+	_, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "is my 9:40 train running?"}}, AgentLoopConfig{
+		MaxRounds: 8,
+		Tools:     []AgentToolDef{searchTool()},
+		TurnReview: func(ev TurnClaimEvidence) (bool, string, bool) {
+			time.Sleep(300 * time.Millisecond)
+			return false, "", true
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var line string
+	for _, l := range strings.Split(buf.String(), "\n") {
+		if strings.Contains(l, "turn time:") {
+			line = l
+		}
+	}
+	if !strings.Contains(line, "in 3 LLM call(s)") {
+		t.Errorf("the review is not counted as a model call: %q", line)
+	}
+	at := strings.Index(line, "+ ")
+	own, err := time.ParseDuration(strings.Fields(line[at+2:])[0])
+	if at < 0 || err != nil || own >= 300*time.Millisecond {
+		t.Errorf("the review's time is on gohort: %q", line)
+	}
+}
+
+// A cached prompt reports only its uncached tail as input; the [llm] line
+// says the cached part beside it, or a lead call read as a 4-token prompt.
+func TestTheLLMLineSaysWhatCameFromCache(t *testing.T) {
+	got := tokenNote(&Response{InputTokens: 4, CacheReadTokens: 12000, CacheWriteTokens: 300, OutputTokens: 483})
+	if got != "input: 4 + 12000 read from cache + 300 written to cache, output: 483 tokens" {
+		t.Errorf("got %q", got)
+	}
+	if got := tokenNote(&Response{InputTokens: 900, OutputTokens: 20}); got != "input: 900, output: 20 tokens" {
+		t.Errorf("an uncached call: %q", got)
 	}
 }

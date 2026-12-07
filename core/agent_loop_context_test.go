@@ -2188,3 +2188,99 @@ func TestAQuoteWithItsLocationOrACutIsFound(t *testing.T) {
 		t.Errorf("want only the reworded line flagged, got %q", bad)
 	}
 }
+
+// Many small results that together fill the history get one reminder, before
+// trimming starts. In a 32k trial a dozen shell greps under 4k each never
+// tripped the large-result reminder; the history was trimmed five times and
+// the agent kept nothing, losing two findings it had read.
+func TestManySmallResultsRemindOnceBeforeTrimming(t *testing.T) {
+	small := AgentToolDef{
+		Tool: Tool{Name: "grep_log", Description: "greps a log", Parameters: map[string]ToolParam{"p": {Type: "string"}}},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			return strings.Repeat("Dec  6 02:41:07 db-01 postgres: PANIC no space\n", 40), nil
+		},
+	}
+	note := AgentToolDef{
+		Tool:    Tool{Name: noteToolName, Description: "note", Parameters: map[string]ToolParam{"text": {Type: "string"}}},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) { return "Noted.", nil },
+	}
+	const said = "are about to be trimmed"
+	run := func(window int, tools []AgentToolDef) (*FakeLLM, int) {
+		var turns []FakeTurn
+		for i := 0; i < 12; i++ {
+			id := fmt.Sprintf("g%d", i)
+			turns = append(turns, FakeTurn{ToolCalls: []ToolCall{{ID: id, Name: "grep_log", Args: map[string]any{"p": id}}}})
+		}
+		stub := &FakeLLM{Turns: append(turns, FakeTurn{Content: "done", Repeat: true})}
+		app := &AppCore{LLM: stub, LeadLLM: stub}
+		if _, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "find the outage"}}, AgentLoopConfig{MaxRounds: 14, Tools: tools, ContextSize: window}); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, m := range stub.Sent(stub.Calls() - 1) {
+			for _, r := range m.ToolResults {
+				n += strings.Count(r.Content, said)
+			}
+		}
+		return stub, n
+	}
+	if _, n := run(12000, []AgentToolDef{small, note}); n != 1 {
+		t.Errorf("the reminder before trimming was given %d times, want once", n)
+	}
+	if _, n := run(0, []AgentToolDef{small, note}); n != 0 {
+		t.Errorf("with no window to fill the reminder was given %d times", n)
+	}
+	if _, n := run(12000, []AgentToolDef{small}); n != 0 {
+		t.Error("an agent without the note tool was told to use it")
+	}
+}
+
+// A turn that cut results to fit is held to what it read, evidence or not: an
+// agent whose reads were trimmed quotes from memory. In a 32k trial it quoted
+// a Postgres PANIC with a made-up PID and file name. The full output of the
+// cut result still counts as read.
+func TestATrimmedTurnsQuotesAreChecked(t *testing.T) {
+	var flags []string
+	read := "35274:2026-12-06 02:41:07.412 UTC [4711] PANIC:  could not write to file \"pg_wal/xlogtemp.4711\": No space left on device"
+	lr := &loopRun{cfg: AgentLoopConfig{OnDiag: func(kind, detail string) { flags = append(flags, detail) }}}
+	lr.history = []Message{
+		{Role: "user", Content: "what failed?"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "1", Name: "workspace"}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: "[earlier tool result elided to fit the context]"}}},
+	}
+	lr.turnToolOutputs = []string{read}
+	reply := "```\n2026-12-06 02:41:07.412 UTC [4711] PANIC:  could not write to file \"pg_wal/xlogtemp.4711\": No space left on device\n" +
+		"2026-12-06 02:41:07.315 UTC LOG:  could not open file \"pg_wal/xlogtemp.2601\": No space left on device\n```"
+	lr.flagUnsupportedQuotes(reply)
+	if len(flags) != 1 || !strings.Contains(flags[0], "xlogtemp.2601") || strings.Contains(flags[0], "[4711]") {
+		t.Fatalf("flags = %v", flags)
+	}
+	untrimmed := &loopRun{history: []Message{{Role: "user", Content: "what failed?"}}, turnToolOutputs: []string{read}}
+	if q := untrimmed.unsupportedQuotes(reply); len(q) != 0 {
+		t.Errorf("a turn that cut nothing and kept no evidence was checked: %q", q)
+	}
+}
+
+// A location written as code says where lines are and quotes nothing: in the
+// 32k trial six of fourteen flags were "logs/syslog:13106, 13580" and the like.
+func TestALocationInCodeIsNotAQuote(t *testing.T) {
+	reply := "See `logs/syslog:13106, 13580, 14030`, `logs/db-01-postgresql.log:35274-35278` and `:35279-35290` onward; the line was `FATAL: made up for this test`."
+	got := replyQuotes(reply)
+	if len(got) != 1 || got[0] != "FATAL: made up for this test" {
+		t.Errorf("quotes = %q, want only the quoted line", got)
+	}
+}
+
+// With evidence at hand the reminder sends lines to be quoted to evidence: in
+// the 32k trial an agent told "note, or evidence" wrote four notes and then
+// quoted five diskmon lines from memory with the numbers wrong.
+func TestTheTrimReminderSendsQuotesToEvidence(t *testing.T) {
+	lr := &loopRun{handlers: map[string]ToolHandlerFunc{noteToolName: nil, evidenceToolName: nil}}
+	lr.rs.budget = 100
+	lr.history = []Message{{Role: "user", Content: strings.Repeat("diskmon 75% used ", 200)}}
+	lr.rs.results = []ToolResult{{ID: "1", Content: "ok"}}
+	lr.nudgeBeforeTrim()
+	if got := lr.rs.results[0].Content; !strings.Contains(got, "keep every line you will quote with evidence") {
+		t.Errorf("the reminder does not send quotes to evidence:\n%s", got)
+	}
+}

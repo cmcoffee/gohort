@@ -143,3 +143,34 @@ func TestALargeFileReadNamesTheSkim(t *testing.T) {
 		t.Error("the summary does not say where a large log starts")
 	}
 }
+
+// A shell command that names a large log, by path, by name or by its folder,
+// gets the hint once. In a 32k trial the agent worked through run alone, so
+// the read actions' hint never reached it and it never skimmed.
+func TestAShellCommandOnALargeLogNamesTheSkim(t *testing.T) {
+	dir := t.TempDir()
+	os.MkdirAll(filepath.Join(dir, "logs"), 0700)
+	big := strings.Repeat("x", skimHintBytes+1)
+	os.WriteFile(filepath.Join(dir, "logs", "app.log"), []byte(big), 0600)
+	os.WriteFile(filepath.Join(dir, "logs", "web.log"), []byte(big), 0600)
+	os.WriteFile(filepath.Join(dir, "other.log"), []byte(big), 0600)
+	os.WriteFile(filepath.Join(dir, "logs", "small.log"), []byte("x\n"), 0600)
+	sess := &ToolSession{Username: "alice", WorkspaceDir: dir}
+
+	out, _ := withRunSkimHint(sess, `cd logs && for f in *; do grep -c ERROR "$f"; done`)("3\n", nil)
+	if !strings.Contains(out, "logs/app.log is 5 MB") || !strings.Contains(out, "logs/web.log is 5 MB") || !strings.Contains(out, "workspace patterns") {
+		t.Errorf("a command on the logs folder did not name the skim:\n%s", out)
+	}
+	if strings.Contains(out, "other.log") || strings.Contains(out, "small.log") {
+		t.Errorf("named a file the command did not touch, or a small one:\n%s", out)
+	}
+	if again, _ := withRunSkimHint(sess, "grep ERROR logs/app.log")("", nil); strings.Contains(again, "patterns") {
+		t.Errorf("said twice for one file:\n%s", again)
+	}
+	if byName, _ := withRunSkimHint(sess, "wc -l ./other.log")("", nil); !strings.Contains(byName, "other.log is 5 MB") {
+		t.Errorf("a file named by its path got no hint:\n%s", byName)
+	}
+	if failed, err := withRunSkimHint(&ToolSession{WorkspaceDir: dir}, "grep x logs/app.log")("", os.ErrPermission); err == nil || strings.Contains(failed, "patterns") {
+		t.Errorf("a command that failed got the hint: %q %v", failed, err)
+	}
+}

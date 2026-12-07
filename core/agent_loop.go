@@ -713,6 +713,9 @@ type loopRun struct {
 	// lastNoteNudge is the round a large result last carried the reminder to
 	// note what is needed from it (nudgeNotes); 0 for none yet.
 	lastNoteNudge int
+	// trimNudged is set once this turn's history has carried the reminder
+	// that trimming is about to start (nudgeBeforeTrim).
+	trimNudged bool
 	// quotesFlagged is set once a reply's unsupported quotes have been
 	// flagged (flagUnsupportedQuotes), so a re-checked reply is not flagged
 	// twice in one turn.
@@ -3732,7 +3735,12 @@ func (lr *loopRun) leadReview(ev TurnClaimEvidence) loopAction {
 		}
 		return actNone
 	}
+	// The review is a model call the turn waits on: counted with the
+	// loop's own calls, or the turn-time line puts its seconds on gohort.
+	reviewStarted := time.Now()
 	sendBack, changes, ok := lr.cfg.TurnReview(ev)
+	lr.llmWall += time.Since(reviewStarted)
+	lr.llmCalls++
 	changes = strings.TrimSpace(changes)
 	if !ok {
 		Debug("[agent_loop] lead review: no review could be had; the reply goes out as written")
@@ -4753,6 +4761,7 @@ func (lr *loopRun) dispatchTools() loopAction {
 		Log("[agent_loop] round %d: %d tool result(s) larger than a round can carry were capped as they arrived", lr.round, n)
 	}
 	lr.nudgeNotes()
+	lr.nudgeBeforeTrim()
 	// Add tool results to history for the next LLM round.
 	lr.history = append(lr.history, Message{
 		Role:        "user",
