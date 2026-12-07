@@ -395,7 +395,11 @@ func TestYouCanStartAndFinishWithoutLeavingThePage(t *testing.T) {
 	if !strings.HasPrefix(loc, "/orchestrate/machine?id=") {
 		t.Fatalf("redirect went somewhere else: %q", loc)
 	}
-	id := strings.TrimPrefix(loc, "/orchestrate/machine?id=")
+	// In the editor, being the hand-built way in, not the record's page.
+	if !strings.HasSuffix(loc, "&hand=1") {
+		t.Errorf("starting blank should land in the editor: %q", loc)
+	}
+	id := strings.TrimSuffix(strings.TrimPrefix(loc, "/orchestrate/machine?id="), "&hand=1")
 	made, found := LoadMachineDef(udb, user, id)
 	if !found {
 		t.Fatal("the new machine was not saved")

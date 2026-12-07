@@ -1293,11 +1293,17 @@
   // thing it mounts routinely measures or focuses, and neither works on an
   // element with no layout. mountComponent appends what this returns, so the
   // call has to wait a tick rather than run inline.
+  //
+  // A page's head registers its handlers once the runtime is up, retrying
+  // until it is, so a region can be drawn before its handler arrives: it
+  // waits a few seconds for one before saying there is none.
   components.client_region = function(cfg, ctx) {
     var host = el('div', {class: 'ui-client-region'});
-    setTimeout(function() {
+    var waited = 0;
+    setTimeout(function draw() {
       var fn = (window.UIClientActions || {})[cfg.action];
       if (typeof fn !== 'function') {
+        if (waited++ < 100) { setTimeout(draw, 30); return; }
         host.appendChild(el('div', {class: 'ui-card', text: 'This area is not available: no handler named ' + (cfg.action || '(none)') + ' is registered.'}));
         return;
       }

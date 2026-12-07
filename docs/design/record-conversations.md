@@ -1,7 +1,7 @@
 # Record conversations: Builder in the window, one conversation per record
 
-Status: design, 2026-12-05; open questions decided 2026-12-06. Phase 1 built on the branch
-record-conversations, not merged.
+Status: design, 2026-12-05; open questions decided 2026-12-06. Phase 1 merged in 0.9.902;
+phase 2 (the record's page) built on main.
 
 ## Why it exists
 
@@ -86,7 +86,7 @@ the record's session:
 - **Where it opens.** Creating: + New on the Extensions list opens the window as a dialog over
   the list, with no page of its own; Create lands in the new record's editor, and Start blank
   instead goes to the blank editor. An old link to the New page redirects to the list with the
-  window opening. Editing: on the record's page, docked beside it (below).
+  window opening. Editing: the record's page is the conversation (below).
 
 - **No session list, no agent picker, no channels.** The conversation, the composer, and the
   review pane beside it (the draft as it would be saved, as today).
@@ -107,23 +107,30 @@ agent chat (fixed agent, fixed session, no sidebar) and a "record proposal" bloc
 Apply. What a proposal means, and how Apply saves it, is the orchestrate app's, through the
 existing registries.
 
-### Docked on the record's page
+### The record's page
 
-Decided 2026-12-06. A record's page is several sections, each its own form with its own Save,
-so editing does not open a copy of the record in a dialog: the conversation docks beside the
-page itself.
+Decided 2026-12-06, replacing an earlier plan to dock the conversation beside the full editor.
+A machine or a pipeline is many parts wired together, unlike a skill or an integration, which is
+one form. Showing every part as a form beside the conversation puts the complexity back on the
+screen, so the conversation is the way they are built, and the page shows only what a person
+needs beside it.
 
-- **The page is the form.** The conversation docks on the right and the page narrows to the
-  left. On a phone the two take turns (Form | Assistant).
-- **A proposal fills the page's fields,** each changed field marked with what it had before.
-  Nothing saves on its own.
-- **One "Save these changes"** in the conversation's pane saves the whole proposal through the
-  apply path, so a change that spans sections is never half saved.
-- **Hand edits not yet saved ride along** with each message, so Builder works from what is on
-  the screen rather than the stored copy. They live in the browser only: leaving the page drops
-  them, as it does any form's.
+- **Opening a machine or pipeline shows Builder's conversation about it,** the record's
+  conversation, as the main column. Beside it: the **name and description**, editable in place
+  with their own Save (unsaved edits stay in the browser, as any form's do); **Edit by hand**,
+  Export and Duplicate; the **latest proposal's review** with Apply and Open in Agents; and the
+  **picture**, where a step or stage clicked opens in the editor.
+- **Below them, the sections that are not building it,** taken from the editor as they are:
+  Try it or Run it, the last change's Undo, Assign to agents, and who may run it.
+- **The full editor is one click away** (Edit by hand, `?hand=1`), and links back with Work on
+  it with Builder. It keeps its ✨ dialog: the same conversation, for someone editing by hand.
+- **Start blank lands in the editor,** being the hand-built way in. Create lands on the record's
+  page.
+- **With no model to answer,** the page is the editor, as before. Someone a record is shared
+  with only to run gets the read-only page, unchanged.
+- On a phone the two columns stack: the conversation, then the record.
 
-Records that are a single form (skills, integrations) have the same shape in their dialog:
+Records that are a single form (skills, integrations) are the other shape:
 `FormPanel.AssistBeside` (0.9.900, 0.9.901), the form on the left and its assistant on the right,
 the assistant's fills landing in the fields and the form's own Save the only one. Their
 assistant is the form helper (`core/assist`) until phase 6 moves them to a record conversation.
@@ -215,8 +222,8 @@ as today.
    Open in Agents, the hand-built way in carrying the draft. Light scope fixed; no Bring in more
    yet (the window can say "continue in Agents" instead). The create window opens over the
    Extensions list.
-2. **Docked on the page.** The edit window becomes the conversation docked beside the record's
-   page, its proposals filling the page's fields.
+2. **The record's page.** Opening a machine or pipeline is the conversation, beside its name,
+   description, the latest proposal and the picture; the full editor is Edit by hand.
 3. **Sections.** Section ✨ on machine and pipeline editors; focus on every turn.
 4. **Light and full.** Session scope, Bring in more.
 5. **Builder chat to the page.** When Builder, in an ordinary chat, creates or changes a record,
@@ -240,7 +247,8 @@ Each phase on its own branch, merged when checked live.
    record named.
 7. **Creating opens over the list.** + New machine and + New pipeline open the window as a
    dialog on Extensions; Create lands in the editor. The New pages are gone.
-8. **Editing docks the conversation on the record's page,** not in a dialog (see Docked on the
-   record's page).
-9. **Unsaved hand edits stay in the browser,** sent with each message, never stored with the
-   draft.
+8. **The record's page is the conversation,** with only the name and description as fields
+   beside it; the parts are built in the conversation or by hand in the editor (see The
+   record's page). This replaces docking the conversation beside the full editor.
+9. **Unsaved edits to the name and description stay in the browser,** saved with their own
+   Save, never stored with the draft.

@@ -110,6 +110,12 @@ func machineChanges(before, after MachineDef) []defChange {
 			if old.Prompt != p.Prompt {
 				out = append(out, defChange{Label: "Step " + strconv.Quote(p.Name) + ": instructions", Current: old.Prompt, Value: p.Prompt})
 			}
+			// Not wiring, and not instructions, so neither of the others
+			// shows it: a change to a step's one line alone was reviewed
+			// as no change at all, with nothing to apply.
+			if old.Desc != p.Desc {
+				out = append(out, defChange{Label: "Step " + strconv.Quote(p.Name) + ": description", Current: old.Desc, Value: p.Desc})
+			}
 			if !samePhaseWiring(old, p) {
 				ow, nw := old, p
 				ow.Prompt, nw.Prompt = "", ""
@@ -183,6 +189,8 @@ func describeMachineChange(before, after MachineDef) []string {
 			edited = append(edited, name+" (instructions)")
 		case !samePhaseWiring(old, p):
 			edited = append(edited, name+" (wiring)")
+		case old.Desc != p.Desc:
+			edited = append(edited, name+" (description)")
 		}
 	}
 	for name := range was {

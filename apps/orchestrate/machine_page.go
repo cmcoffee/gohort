@@ -222,7 +222,8 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		fresh.ID = ""
 		saved := SaveMachineDef(udb, fresh)
 		Log("[orchestrate.machines] user=%q started a new machine (id=%s)", user, saved.ID)
-		http.Redirect(w, r, orchPath("machine?id=")+saved.ID, http.StatusSeeOther)
+		// Starting blank is building it by hand, so it lands in the editor.
+		http.Redirect(w, r, orchPath("machine?id=")+saved.ID+"&hand=1", http.StatusSeeOther)
 		return
 	}
 	// ?describe=1 was + New machine's page of its own. + New now opens its
@@ -297,7 +298,6 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 			CSS(machineMapCSS).
 			CSS(definitionAssistCSS).
 			JS(definitionAssistJS).
-			JS(machineAssist(def).js()).
 			JS(machineMapHereJS).
 			JS(machineRewriteJS).
 			JS(machineTryEnterJS).
@@ -315,14 +315,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 					// you author. Export downloads the same JSON the
 					// bundle carries; Duplicate lands in the copy, so
 					// trying something drastic never costs the original.
-					ui.Toolbar{Actions: []ui.ToolbarAction{exportToolbarAction("machine", def.ID, def.Name,
-						orchPath("api/machines/")+url_(def.ID)+"/export", mine), {
-						Label:  "Duplicate",
-						Title:  "Make a copy to experiment on, and open it",
-						Method: "client",
-						URL:    "machine_duplicate",
-						Data:   def.ID,
-					}}},
+					ui.Toolbar{Actions: T.withBuilderLink(machineTools(def, mine), orchPath("machine?id=")+url_(def.ID))},
 				}},
 			},
 		},
@@ -461,8 +454,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		if T.serveAppOwnedPage(w, r, user, def.Owner, def.OwningApp, "machine", def.Name) {
 			return
 		}
-		page.Sections = withoutEmptySections(page.Sections)
-		page.ServeHTTP(w, r)
+		T.serveMachineEditor(w, r, page, def, mine)
 		return
 	}
 	// Share with users — the owner's decision, so the section exists only on
@@ -491,8 +483,54 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 	if T.serveAppOwnedPage(w, r, user, def.Owner, def.OwningApp, "machine", def.Name) {
 		return
 	}
+	T.serveMachineEditor(w, r, page, def, mine)
+}
+
+// serveMachineEditor serves the machine's page: the conversation with
+// Builder (recordPage), or with ?hand=1 or no model to answer, the editor.
+func (T *OrchestrateApp) serveMachineEditor(w http.ResponseWriter, r *http.Request, page ui.Page, def MachineDef, mine bool) {
 	page.Sections = withoutEmptySections(page.Sections)
+	if T.recordPageWanted(r) {
+		page = recordPage{
+			Chat: machineAssist(def),
+			Hand: orchPath("machine?id=") + url_(def.ID) + "&hand=1",
+			Name: ui.FormPanel{
+				Source: machineAPIBase(def) + "/meta", PostURL: machineAPIBase(def) + "/meta",
+				HistoryURL: machineAPIBase(def) + "/revisions", HistoryLabel: "Version history",
+				Fields: machineNameFields(),
+			},
+			Picture: machineMapCard(def),
+			Tools:   machineTools(def, mine),
+			Keep:    []string{"Try it", "Run it", "Last change", "Assign to agents", "Who may run this machine", "Shared with you to edit"},
+		}.from(page)
+	} else {
+		// The editor's ✨: the same conversation, in a dialog.
+		page.Head.JS(machineAssist(def).js())
+	}
 	page.ServeHTTP(w, r)
+}
+
+// machineTools are Export (the portable recipe) and Duplicate (a copy to
+// experiment on, opened), on the editor and the record page alike.
+func machineTools(def MachineDef, mine bool) []ui.ToolbarAction {
+	return []ui.ToolbarAction{exportToolbarAction("machine", def.ID, def.Name,
+		orchPath("api/machines/")+url_(def.ID)+"/export", mine), {
+		Label:  "Duplicate",
+		Title:  "Make a copy to experiment on, and open it",
+		Method: "client",
+		URL:    "machine_duplicate",
+		Data:   def.ID,
+	}}
+}
+
+// withBuilderLink adds the way back from the editor to the record's page,
+// where Builder is, when there is a model for Builder to answer with.
+func (T *OrchestrateApp) withBuilderLink(tools []ui.ToolbarAction, page string) []ui.ToolbarAction {
+	if T.LLM == nil {
+		return tools
+	}
+	return append([]ui.ToolbarAction{{Label: "Work on it with Builder", Method: "GET", URL: page,
+		Title: "Back to the conversation with Builder about it"}}, tools...)
 }
 
 // serveSharedMachinePage is what a RECIPIENT sees: the same machine, with
@@ -671,7 +709,7 @@ func machineLastChangeSection(def MachineDef) ui.Section {
 	return ui.Section{
 		Title:    "Last change",
 		Wide:     true,
-		Subtitle: "The last change made with ✨ Get assistance is applied, and the version before it is kept.",
+		Subtitle: "The last change Builder proposed and you applied is in place, and the version before it is kept.",
 		Detail:   "Undo puts that version back. Every version is also in the machine's history.",
 		Body:     undoRevisionToolbar(def),
 	}

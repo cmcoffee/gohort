@@ -321,3 +321,27 @@ func TestReachIsNeverBroughtBackByUndoOrRestore(t *testing.T) {
 		t.Errorf("restoring a version re-shared it: %v", back.AllowedUsers)
 	}
 }
+
+// A step's one-line description is neither its instructions nor its wiring,
+// and a change to it alone was reviewed as no change, leaving nothing to
+// apply: found asking Builder to describe every step.
+func TestAChangeToAStepsDescriptionIsShownAndApplied(t *testing.T) {
+	app, udb, user, def := reviseFixture(t)
+	_, prop := proposeM(t, app, udb, user, def.ID, `{"name": "Triage", "start": "sort", "phases": [
+		{"name": "sort", "prompt": "the original instructions, written by hand", "next": "answer", "desc": "works out what is being asked"},
+		{"name": "answer", "prompt": "reply", "resident": true}]}`)
+	raw, _ := json.Marshal(prop["changes"])
+	if !strings.Contains(string(raw), `Step \"sort\": description`) {
+		t.Fatalf("the description change is not shown: %s", raw)
+	}
+	code, out := applyM(t, app, user, def.ID, prop["from"].(string))
+	if code != 200 {
+		t.Fatalf("apply: %d", code)
+	}
+	if got, _ := LoadMachineDef(udb, user, def.ID); got.Phases[0].Desc != "works out what is being asked" {
+		t.Errorf("not applied: %+v", got.Phases[0])
+	}
+	if changed, _ := json.Marshal(out["changed"]); !strings.Contains(string(changed), "sort (description)") {
+		t.Errorf("the report should name it: %s", changed)
+	}
+}

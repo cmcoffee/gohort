@@ -136,7 +136,8 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 		fresh.ID = ""
 		saved := SavePipelineDef(udb, fresh)
 		Log("[orchestrate.pipelines] user=%q started a new pipeline (id=%s)", user, saved.ID)
-		http.Redirect(w, r, orchPath("pipeline?id=")+saved.ID, http.StatusSeeOther)
+		// Starting blank is building it by hand, so it lands in the editor.
+		http.Redirect(w, r, orchPath("pipeline?id=")+saved.ID+"&hand=1", http.StatusSeeOther)
 		return
 	}
 	// ?describe=1 was + New pipeline's page of its own. + New now opens its
@@ -164,6 +165,10 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 		catDB, catUser = ed.db, ed.owner
 	}
 
+	tools := pipelineTools(def, mine)
+	if ed.ok {
+		tools = T.withBuilderLink(tools, orchPath("pipeline?id=")+url_(def.ID))
+	}
 	page := ui.Page{
 		Title:     def.Name,
 		ShowTitle: true,
@@ -182,7 +187,6 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 		Head: ui.NewHead().CSS(pipelineStageCSS).
 			CSS(definitionAssistCSS).
 			JS(definitionAssistJS).
-			JS(pipelineAssist(def).js()).
 			JS(ArtifactClientJS).
 			ClientAction("export_pipeline", `function(ctx){ window.gohortArtifacts.exportAction('pipeline', 'id', 'name')(ctx); }`).
 			JS(pipelineMapHereJS).
@@ -193,33 +197,8 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 			Subtitle: "Its name and what it is for.",
 			Detail:   "Both are what an agent reads when deciding whether to call it, so the description is not decoration.",
 			Body: ui.Stack{Children: []ui.Component{
-				ui.FormPanel{
-					Source:  orchPath("api/pipelines/") + url_(def.ID),
-					PostURL: orchPath("api/pipelines/") + url_(def.ID),
-					Method:  "PUT",
-					// The last few edits, each readable without applying it.
-					// On the pipeline's own fields rather than on a stage's:
-					// history is a fact about the whole definition.
-					HistoryURL:   orchPath("api/pipelines/") + url_(def.ID) + "/revisions",
-					HistoryLabel: "Version history",
-					Fields: []ui.FormField{
-						{Field: "name", Type: "text", Label: "Name"},
-						{Field: "description", Type: "textarea", Rows: 2, Label: "What it is for",
-							Help:   "One line. This is what an agent sees in its tool list.",
-							Detail: "It is the difference between a pipeline that gets called and one that does not."},
-					},
-				},
-				ui.Toolbar{Actions: []ui.ToolbarAction{exportToolbarAction("pipeline", def.ID, def.Name,
-					orchPath("api/pipelines/")+url_(def.ID)+"/export", mine), {
-					// A client action, not a POST toolbar button: the
-					// toolbar fires the request and stays put, and the
-					// point of duplicating is to work on the COPY.
-					Label:  "Duplicate",
-					Title:  "Make a copy to experiment on, and open it",
-					Method: "client",
-					URL:    "pipeline_duplicate",
-					Data:   def.ID,
-				}}},
+				pipelineNameForm(def),
+				ui.Toolbar{Actions: tools},
 			}},
 		}},
 	}
@@ -382,7 +361,60 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	page.Sections = withoutEmptySections(page.Sections)
+	// Someone who may change it gets the conversation with Builder
+	// (recordPage), unless they asked for the editor or there is no model to
+	// answer; the editor links back to it.
+	if ed.ok && T.recordPageWanted(r) {
+		page = recordPage{
+			Chat:    pipelineAssist(def),
+			Hand:    orchPath("pipeline?id=") + url_(def.ID) + "&hand=1",
+			Name:    pipelineNameForm(def),
+			Picture: pipelineMapCard(def),
+			Tools:   pipelineTools(def, mine),
+			Keep:    []string{"Run it", "Last change", "Assign to agents", "Who may run this pipeline", "Shared with you"},
+		}.from(page)
+	} else {
+		// The editor's ✨: the same conversation, in a dialog.
+		page.Head.JS(pipelineAssist(def).js())
+	}
 	page.ServeHTTP(w, r)
+}
+
+// pipelineNameForm is a pipeline's name and what it is for, on the editor
+// and the record page alike.
+func pipelineNameForm(def PipelineDef) ui.FormPanel {
+	return ui.FormPanel{
+		Source:  orchPath("api/pipelines/") + url_(def.ID),
+		PostURL: orchPath("api/pipelines/") + url_(def.ID),
+		Method:  "PUT",
+		// The last few edits, each readable without applying it.
+		// On the pipeline's own fields rather than on a stage's:
+		// history is a fact about the whole definition.
+		HistoryURL:   orchPath("api/pipelines/") + url_(def.ID) + "/revisions",
+		HistoryLabel: "Version history",
+		Fields: []ui.FormField{
+			{Field: "name", Type: "text", Label: "Name"},
+			{Field: "description", Type: "textarea", Rows: 2, Label: "What it is for",
+				Help:   "One line. This is what an agent sees in its tool list.",
+				Detail: "It is the difference between a pipeline that gets called and one that does not."},
+		},
+	}
+}
+
+// pipelineTools are Export and Duplicate, on the editor and the record page
+// alike.
+func pipelineTools(def PipelineDef, mine bool) []ui.ToolbarAction {
+	return []ui.ToolbarAction{exportToolbarAction("pipeline", def.ID, def.Name,
+		orchPath("api/pipelines/")+url_(def.ID)+"/export", mine), {
+		// A client action, not a POST toolbar button: the
+		// toolbar fires the request and stays put, and the
+		// point of duplicating is to work on the COPY.
+		Label:  "Duplicate",
+		Title:  "Make a copy to experiment on, and open it",
+		Method: "client",
+		URL:    "pipeline_duplicate",
+		Data:   def.ID,
+	}}
 }
 
 // pipelineDuplicateJS copies the pipeline and opens the copy — the
@@ -424,7 +456,7 @@ func pipelineLastChangeSection(def PipelineDef) ui.Section {
 	return ui.Section{
 		Title:    "Last change",
 		Wide:     true,
-		Subtitle: "The last change made with ✨ Get assistance is applied, and the version before it is kept.",
+		Subtitle: "The last change Builder proposed and you applied is in place, and the version before it is kept.",
 		Detail:   "Undo puts that version back. Every version is also in the pipeline's history.",
 		Body:     undoPipelineRevisionToolbar(def),
 	}

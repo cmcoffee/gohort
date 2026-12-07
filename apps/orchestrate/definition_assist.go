@@ -30,6 +30,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 
@@ -54,6 +55,23 @@ func definitionFingerprint(v any) string {
 	b, _ := json.Marshal(v)
 	sum := sha256.Sum256(b)
 	return hex.EncodeToString(sum[:12])
+}
+
+// blankedInstructions names the parts (steps or stages, by name) whose
+// instructions a proposal would empty: written now, and missing from what was
+// proposed. A proposal is the whole record, so a prompt left out of it reads
+// as a prompt removed, and a model asked to change one line of one step has
+// left out another step's prompt and proposed it blank. Refused, as any edit
+// path refuses blanking a value that is set.
+func blankedInstructions(was, is map[string]string) []string {
+	var out []string
+	for name, prompt := range is {
+		if strings.TrimSpace(prompt) == "" && strings.TrimSpace(was[name]) != "" {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
+	return out
 }
 
 // definitionJSON is a part of a definition as indented JSON, for a review
@@ -153,6 +171,85 @@ func (d definitionAssist) panel() ui.AgentLoopPanel {
 	return p
 }
 
+// recordPage is a machine's or a pipeline's own page while Builder can be
+// asked (docs/design/record-conversations.md, The record's page): Builder's
+// conversation, and beside it the record's name and description, the latest
+// proposal with Apply, and the picture. Under them, the editor's sections
+// that are not building it (Keep, by title): trying or running it, Undo, the
+// agents that carry it and who may run it. A machine or pipeline is many
+// parts wired together, so the parts are not on this page: they are built in
+// the conversation, and the full editor (Hand) is one click away.
+type recordPage struct {
+	Chat    definitionAssist
+	Hand    string
+	Name    ui.FormPanel
+	Picture ui.Component
+	Tools   []ui.ToolbarAction
+	Keep    []string
+}
+
+// recordPageWanted is whether a request for a record's page gets the
+// conversation: Builder has a model to answer with, and the person did not
+// ask for the editor (?hand=1).
+func (T *OrchestrateApp) recordPageWanted(r *http.Request) bool {
+	return T.LLM != nil && r.URL.Query().Get("hand") != "1"
+}
+
+// from is the record's page made from its editor's: the same title, way
+// back and head (the client actions Try, Undo, Export and Duplicate use),
+// and the sections Keep names, in the editor's order. The conversation and
+// the record beside it are one region the window script lays out, above the
+// kept sections, which stack as they do on the editor.
+func (rp recordPage) from(editor ui.Page) ui.Page {
+	head := editor.Head
+	if head == nil {
+		head = ui.NewHead()
+	}
+	d := rp.Chat
+	d.Panel = d.panel()
+	d.Panel.Height = "min(70vh, 46rem)"
+	part := map[string]string{"machine": "step", "pipeline": "stage"}[d.Noun]
+	tools := append([]ui.ToolbarAction{{Label: "Edit by hand", Method: "GET", URL: rp.Hand,
+		Title: "The full editor: every " + part + " and setting as a form"}}, rp.Tools...)
+	head.CSS(recordPageCSS).ClientAction("orchestrate_record_page", "function(ctx){ window.orchRecordPage(ctx.args, ctx.host); }")
+	page := ui.Page{
+		Title: editor.Title, ShowTitle: true, BackURL: editor.BackURL, Nav: editor.Nav,
+		MaxWidth: "100%", Head: head,
+		Sections: []ui.Section{{NoChrome: true, Body: ui.ClientRegion{Action: "orchestrate_record_page", Args: map[string]any{
+			"cfg": struct {
+				definitionAssist
+				Hand string `json:"hand"`
+			}{d, rp.Hand},
+			"chat_sub": "Ask about this " + d.Noun + ", or for a change to any part of it. A change is shown beside the conversation first; nothing is saved until you apply it.",
+			"side_sub": "Its name and what it is for. Everything else, ask Builder, or edit it by hand.",
+			"name":     rp.Name,
+			"tools":    ui.Toolbar{Actions: tools},
+			"picture":  rp.Picture,
+		}}}},
+	}
+	keep := map[string]bool{}
+	for _, t := range rp.Keep {
+		keep[t] = true
+	}
+	for _, sec := range editor.Sections {
+		if keep[sec.Title] {
+			page.Sections = append(page.Sections, sec)
+		}
+	}
+	return page
+}
+
+// recordPageCSS lays the region out: the conversation in the wider column,
+// the record beside it, stacked on a narrow screen.
+const recordPageCSS = `
+.rp-wrap{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:1rem;align-items:start;margin-bottom:1rem}
+.rp-wrap > .ui-section{margin-bottom:0;min-width:0}
+@media (max-width: 900px){.rp-wrap{grid-template-columns:1fr}}
+.rp-review.da-review{max-height:min(60vh, 36rem);margin-top:.6rem}
+.da-actions{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:flex-end;margin-top:.5rem}
+.da-actions:empty{display:none}
+`
+
 // definitionAssistCSS styles the window: the conversation beside the review,
 // stacked on a phone.
 const definitionAssistCSS = `
@@ -185,22 +282,105 @@ const definitionAssistJS = `(function(){
     return n;
   }
   var opener = null;
+  // endpoints are a record conversation's: at(path) under its base, and
+  // review() reading the latest proposal. q keys a new one's conversation.
+  function endpoints(base, q) {
+    var at = function(path) { return base + (path || '') + q; };
+    return {at: at, review: function() {
+      return fetch(at(''), {headers: {'Accept': 'application/json'}})
+        .then(function(r) { return r.ok ? r.json() : {}; })
+        .catch(function() { return {}; });
+    }};
+  }
+  // conversation puts Builder's conversation about the record in chat and
+  // the review of its latest proposal in pane, starting from rv, and hands
+  // its buttons (Open in Agents, Create or Apply) to addAction. It returns
+  // the listener that keeps the review following each turn, for a window to
+  // remove when it closes. The window and the record's page both use it.
+  function conversation(cfg, ep, rv, chat, pane, addAction, ask) {
+    var applyText = cfg.create ? 'Create this ' + cfg.noun : 'Apply this change';
+    var apply = el('button', {type: 'button', class: 'ui-row-btn primary', text: applyText});
+    var agents = el('a', {class: 'ui-row-btn', text: 'Open in Agents', title: 'This conversation, kept with Builder: carry on there'});
+
+    function render() {
+      pane.innerHTML = '';
+      apply.style.display = 'none';
+      if (rv.agents_url) { agents.href = rv.agents_url; agents.style.display = ''; } else agents.style.display = 'none';
+      if (rv.error) { pane.appendChild(el('div', {class: 'da-error', text: rv.error})); return; }
+      if (!rv.has) {
+        pane.appendChild(el('div', {class: 'da-warn', text: cfg.create
+          ? 'Nothing proposed yet. When Builder proposes the ' + cfg.noun + ', it shows here for you to check before anything is saved.'
+          : 'Nothing proposed yet. A change Builder proposes shows here against what is saved, before anything changes.'}));
+        return;
+      }
+      var changes = rv.changes || [];
+      pane.appendChild(el('div', {class: 'da-head', text: (cfg.create ? 'Proposed: ' : 'Proposed change to ') + (rv.name || ('the ' + cfg.noun))}));
+      if (!changes.length) {
+        pane.appendChild(el('div', {class: 'da-warn', text: 'It is the same as what is saved, so there is nothing to apply.'}));
+        return;
+      }
+      var sum = el('ul', {class: 'da-summary'});
+      (rv.changed || []).forEach(function(s) { sum.appendChild(el('li', {text: s})); });
+      pane.appendChild(sum);
+      for (var i = 0; i < changes.length; i++) {
+        var c = changes[i], box = el('div', {class: 'da-change'});
+        box.appendChild(el('div', {class: 'da-change-label', text: c.label}));
+        if (typeof window.editorDiffRender === 'function') {
+          var dd = el('div'); dd.innerHTML = window.editorDiffRender(c.current || '', c.value || '');
+          box.appendChild(dd);
+        } else box.appendChild(el('div', {class: 'da-val', text: c.value || '(removed)'}));
+        pane.appendChild(box);
+      }
+      if (rv.checklist && rv.checklist.length) {
+        pane.appendChild(el('div', {class: 'da-warn', text: 'Still to fix after this: ' + rv.checklist.join('; ')}));
+      }
+      apply.style.display = '';
+    }
+    // Each turn may have proposed: the review follows it.
+    var refresh = function() { ep.review().then(function(d) { rv = d || {}; render(); }); };
+    window.addEventListener('ui-agent-turn-done', refresh);
+
+    apply.onclick = function() {
+      apply.disabled = true; apply.textContent = cfg.create ? 'Creating...' : 'Applying...';
+      fetch(ep.at('/apply'), {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({from: rv.from || ''})})
+        .then(function(r) {
+          if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); });
+          return r.json().then(function(d) {
+            if (cfg.create) location.href = cfg.next + encodeURIComponent(d.id);
+            else location.reload();
+          });
+        })
+        .catch(function(e) { apply.disabled = false; apply.textContent = applyText; window.uiAlert((cfg.create ? 'Could not create: ' : 'Could not apply: ') + ((e && e.message) || e)); });
+    };
+
+    // The conversation: Builder, filed under this record. It opens the
+    // record's conversation when there is one.
+    var pcfg = JSON.parse(JSON.stringify(cfg.panel || {}));
+    pcfg.send_url = ep.at('/send');
+    if (rv.session_id) pcfg.session_id = rv.session_id;
+    if (ask) pcfg.auto_send = ask;
+    window.uiMountComponent(pcfg, chat);
+    render();
+
+    // Making a new one, building it by hand is one click away.
+    if (cfg.create && cfg.blank) {
+      var blank = el('button', {type: 'button', class: 'ui-row-btn', text: 'Start blank instead',
+        title: 'A small ' + cfg.noun + ' that already runs, to edit by hand. This conversation stays in Agents.'});
+      blank.onclick = function() { location.href = cfg.blank; };
+      addAction(blank);
+    }
+    addAction(agents);
+    addAction(apply);
+    return refresh;
+  }
   // makeWindow builds one record's window and returns its open(ask).
   function makeWindow(cfg) {
     // A new one's window is keyed for this page: closed and opened again it
     // continues the same conversation. A new page starts a new one; the
     // last is kept with Builder in Agents.
-    var q = cfg.create ? '?n=' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36) : '';
-    function at(path) { return cfg.base + (path || '') + q; }
-    function review() {
-      return fetch(at(''), {headers: {'Accept': 'application/json'}})
-        .then(function(r) { return r.ok ? r.json() : {}; })
-        .catch(function() { return {}; });
-    }
+    var ep = endpoints(cfg.base, cfg.create ? '?n=' + Math.random().toString(36).slice(2, 10) + Date.now().toString(36) : '');
     function open(ask) {
-      review().then(function(first) {
-        var rv = first || {};
-        var applyText = cfg.create ? 'Create this ' + cfg.noun : 'Apply this change';
+      ep.review().then(function(first) {
         var refresh = null;
         window.uiOpenModal({
           title: cfg.create ? '✨ Make a new ' + cfg.noun : '✨ Get assistance with this ' + cfg.noun,
@@ -212,85 +392,44 @@ const definitionAssistJS = `(function(){
           mount: function(body, api) {
             var chat = el('div', {class: 'da-chat'}), pane = el('div', {class: 'da-review'});
             body.appendChild(el('div', {class: 'da-wrap'}, [chat, pane]));
-            var apply = el('button', {type: 'button', class: 'ui-row-btn primary', text: applyText});
-            var agents = el('a', {class: 'ui-row-btn', text: 'Open in Agents', title: 'This conversation, kept with Builder: carry on there'});
-
-            function render() {
-              pane.innerHTML = '';
-              apply.style.display = 'none';
-              if (rv.agents_url) { agents.href = rv.agents_url; agents.style.display = ''; } else agents.style.display = 'none';
-              if (rv.error) { pane.appendChild(el('div', {class: 'da-error', text: rv.error})); return; }
-              if (!rv.has) {
-                pane.appendChild(el('div', {class: 'da-warn', text: cfg.create
-                  ? 'Nothing proposed yet. When Builder proposes the ' + cfg.noun + ', it shows here for you to check before anything is saved.'
-                  : 'Nothing proposed yet. A change Builder proposes shows here against what is saved, before anything changes.'}));
-                return;
-              }
-              var changes = rv.changes || [];
-              pane.appendChild(el('div', {class: 'da-head', text: (cfg.create ? 'Proposed: ' : 'Proposed change to ') + (rv.name || ('the ' + cfg.noun))}));
-              if (!changes.length) {
-                pane.appendChild(el('div', {class: 'da-warn', text: 'It is the same as what is saved, so there is nothing to apply.'}));
-                return;
-              }
-              var sum = el('ul', {class: 'da-summary'});
-              (rv.changed || []).forEach(function(s) { sum.appendChild(el('li', {text: s})); });
-              pane.appendChild(sum);
-              for (var i = 0; i < changes.length; i++) {
-                var c = changes[i], box = el('div', {class: 'da-change'});
-                box.appendChild(el('div', {class: 'da-change-label', text: c.label}));
-                if (typeof window.editorDiffRender === 'function') {
-                  var dd = el('div'); dd.innerHTML = window.editorDiffRender(c.current || '', c.value || '');
-                  box.appendChild(dd);
-                } else box.appendChild(el('div', {class: 'da-val', text: c.value || '(removed)'}));
-                pane.appendChild(box);
-              }
-              if (rv.checklist && rv.checklist.length) {
-                pane.appendChild(el('div', {class: 'da-warn', text: 'Still to fix after this: ' + rv.checklist.join('; ')}));
-              }
-              apply.style.display = '';
-            }
-            // Each turn may have proposed: the review follows it.
-            refresh = function() { review().then(function(d) { rv = d || {}; render(); }); };
-            window.addEventListener('ui-agent-turn-done', refresh);
-
-            apply.onclick = function() {
-              apply.disabled = true; apply.textContent = cfg.create ? 'Creating...' : 'Applying...';
-              fetch(at('/apply'), {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({from: rv.from || ''})})
-                .then(function(r) {
-                  if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); });
-                  return r.json().then(function(d) {
-                    if (cfg.create) location.href = cfg.next + encodeURIComponent(d.id);
-                    else location.reload();
-                  });
-                })
-                .catch(function(e) { apply.disabled = false; apply.textContent = applyText; window.uiAlert((cfg.create ? 'Could not create: ' : 'Could not apply: ') + ((e && e.message) || e)); });
-            };
-
-            // The conversation: Builder, filed under this record. It opens
-            // the record's conversation when there is one.
-            var pcfg = JSON.parse(JSON.stringify(cfg.panel || {}));
-            pcfg.send_url = at('/send');
-            if (rv.session_id) pcfg.session_id = rv.session_id;
-            if (ask) pcfg.auto_send = ask;
-            window.uiMountComponent(pcfg, chat);
-            render();
-
-            // In the footer beside the window's own Close. Making a new one,
-            // building it by hand is one click away.
-            if (cfg.create && cfg.blank) {
-              var blank = el('button', {type: 'button', class: 'ui-row-btn', text: 'Start blank instead',
-                title: 'A small ' + cfg.noun + ' that already runs, to edit by hand. This conversation stays in Agents.'});
-              blank.onclick = function() { location.href = cfg.blank; };
-              api.addAction(blank);
-            }
-            api.addAction(agents);
-            api.addAction(apply);
+            // In the footer beside the window's own Close.
+            refresh = conversation(cfg, ep, first || {}, chat, pane, function(b) { api.addAction(b); }, ask);
           }
         });
       });
     }
     return open;
   }
+  // The record's own page (a client region): Builder's conversation in the
+  // wide column; beside it the record's name and description, its tools, the
+  // review with its buttons, and the picture. A step clicked in the picture
+  // opens in the hand-built editor, where it has a section to open.
+  window.orchRecordPage = function(a, host) {
+    var cfg = a.cfg || {};
+    function col(title, sub, kids) {
+      return el('div', {class: 'ui-section'}, [el('div', {class: 'ui-section-h'}, [el('span', {text: title})]),
+        el('div', {class: 'ui-section-sub', text: sub || ''})].concat(kids));
+    }
+    var chat = el('div', {class: 'rp-chat'}), name = el('div'), tools = el('div'),
+      pane = el('div', {class: 'da-review rp-review'}), bar = el('div', {class: 'da-actions'}), picture = el('div');
+    host.appendChild(el('div', {class: 'rp-wrap'}, [
+      col('Builder', a.chat_sub, [chat]),
+      col('This ' + cfg.noun, a.side_sub, [name, tools, pane, bar, picture])]));
+    if (a.name) window.uiMountComponent(a.name, name);
+    if (a.tools) window.uiMountComponent(a.tools, tools);
+    if (a.picture) window.uiMountComponent(a.picture, picture);
+    var ep = endpoints(cfg.base, '');
+    ep.review().then(function(rv) {
+      conversation(cfg, ep, rv || {}, chat, pane, function(b) { bar.appendChild(b); }, '');
+    });
+    document.addEventListener('click', function(ev) {
+      var link = ev.target && ev.target.closest && ev.target.closest('.machine-map a');
+      var href = link && (link.getAttribute('href') || link.getAttribute('xlink:href'));
+      if (!href || href.charAt(0) !== '#') return;
+      ev.preventDefault();
+      location.href = cfg.hand + href;
+    });
+  };
   // The record page's window: its ✨ button in the first section's head.
   window.orchDefinitionAssist = function(cfg) {
     var open = makeWindow(cfg);
@@ -611,6 +750,16 @@ func proposeMachineToolDef(before MachineDef, isNew bool) AgentToolDef {
 				return "", fmt.Errorf("NOT PROPOSED: %w", err)
 			}
 			after := withMachineRevision(before, rev)
+			was, is := map[string]string{}, map[string]string{}
+			for _, p := range before.Phases {
+				was[p.Name] = p.Prompt
+			}
+			for _, p := range after.Phases {
+				is[p.Name] = p.Prompt
+			}
+			if blank := blankedInstructions(was, is); len(blank) > 0 {
+				return "", fmt.Errorf("NOT PROPOSED: it would empty the instructions of %s, which have instructions now. Propose the whole machine again with every step's prompt as it is, changing only what was asked", strings.Join(blank, ", "))
+			}
 			changed := describeMachineChange(before, after)
 			var b strings.Builder
 			if len(machineChanges(before, after)) == 0 {
@@ -810,6 +959,16 @@ func proposePipelineToolDef(before PipelineDef, isNew bool) AgentToolDef {
 				return "", fmt.Errorf("NOT PROPOSED: %w", err)
 			}
 			after := withPipelineRevision(before, rev)
+			was, is := map[string]string{}, map[string]string{}
+			for _, st := range before.Stages {
+				was[st.Name] = st.Prompt
+			}
+			for _, st := range after.Stages {
+				is[st.Name] = st.Prompt
+			}
+			if blank := blankedInstructions(was, is); len(blank) > 0 {
+				return "", fmt.Errorf("NOT PROPOSED: it would empty the instructions of %s, which have instructions now. Propose the whole pipeline again with every stage's prompt as it is, changing only what was asked", strings.Join(blank, ", "))
+			}
 			if verr := after.Validate(); verr != nil {
 				return "", fmt.Errorf("NOT PROPOSED: this pipeline would not run, so it could not be saved: %w", verr)
 			}

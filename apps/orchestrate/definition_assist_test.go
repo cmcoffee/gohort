@@ -25,15 +25,18 @@ function node(tag) {
     set innerHTML(v) { this.kids = []; this.html = v; },
     appendChild: function(c) { this.kids.push(c); return c; },
     insertBefore: function(c) { this.kids.unshift(c); return c; },
-    setAttribute: function(k, v) { this.attrs[k] = v; }};
+    setAttribute: function(k, v) { this.attrs[k] = v; },
+    getAttribute: function(k) { return this.attrs[k]; }};
   return n;
 }
 function text(n) { return (n.textContent || '') + n.kids.map(text).join(' '); }
 var slot = node('span');
+var found = {}, docListeners = {};
 var document = {createElement: node, getElementById: function() { return null; },
-  querySelector: function(sel) { return sel === '.ui-section .ui-section-h-r' ? slot : null; }};
+  querySelector: function(sel) { return found[sel] || (sel === '.ui-section .ui-section-h-r' ? slot : null); },
+  addEventListener: function(k, fn) { (docListeners[k] = docListeners[k] || []).push(fn); }};
 function requestAnimationFrame() {}
-var modal = null, panels = [], calls = [], listeners = {};
+var modal = null, panels = [], mountedIn = [], calls = [], listeners = {};
 var location = {href: '', reload: function() { location.reloaded = true; }};
 function fetch(url, o) {
   return new Promise(function(res) { calls.push({url: url, method: (o && o.method) || 'GET', body: o && o.body ? JSON.parse(o.body) : null, res: res}); });
@@ -41,7 +44,7 @@ function fetch(url, o) {
 function answer(v) { return {ok: true, json: function() { return Promise.resolve(v); }}; }
 var window = {
   uiOpenModal: function(o) { modal = o; },
-  uiMountComponent: function(cfg, parent) { panels.push(cfg); },
+  uiMountComponent: function(cfg, parent) { panels.push(cfg); mountedIn.push(parent); },
   uiAlert: function(m) { console.log('ALERT ' + m); },
   editorDiffRender: function(a, b) { return 'DIFF[' + a + '|' + b + ']'; },
   addEventListener: function(k, fn) { (listeners[k] = listeners[k] || []).push(fn); },
@@ -445,5 +448,155 @@ func TestBuilderMayRunTheRecordItsConversationIsAbout(t *testing.T) {
 	}
 	if on("record:machine:new:k").builderBuilt("machine", def.ID, "") || on("").builderBuilt("machine", def.ID, "") {
 		t.Error("a conversation not about this record may run it")
+	}
+}
+
+// onRecordPage is whether a served page is the record's conversation: the
+// region that lays it out.
+func onRecordPage(body string) bool {
+	return strings.Contains(body, `"action":"orchestrate_record_page"`)
+}
+
+// A machine's page is the conversation with Builder, beside its name and
+// description, the latest proposal and the picture; the steps are built in
+// the conversation, and the full editor is one click away. With no model to
+// answer, or asked for (?hand=1), the page is the editor, which links back.
+// Starting blank is building by hand, so it lands in the editor.
+func TestAMachinesPageIsTheConversation(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	def := SaveMachineDef(udb, MachineDef{Owner: user, Name: "Triage", Start: "sort",
+		Phases: []MachinePhase{{Name: "sort", Prompt: "decide", Next: "answer"}, {Name: "answer", Prompt: "reply", Resident: true}}})
+	get := func(q string) string {
+		w := httptest.NewRecorder()
+		app.handleMachinePage(w, asUser(httptest.NewRequest("GET", "/orchestrate/machine?id="+def.ID+q, nil), user))
+		return w.Body.String()
+	}
+	if body := get(""); onRecordPage(body) || !strings.Contains(body, "Add a step") {
+		t.Error("with no model to answer, the page should be the editor")
+	}
+	app.LLM = &FakeLLM{}
+	body := get("")
+	if !onRecordPage(body) {
+		t.Fatal("with a model, the machine's page should be the conversation")
+	}
+	for _, want := range []string{`"base":"/orchestrate/api/machines/` + def.ID + `/conversation"`, "Edit by hand", "When to use this", "machine-map",
+		"Try it", "Assign to agents", "Who may run this machine"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the machine's page is missing %q", want)
+		}
+	}
+	for _, not := range []string{"Starts at", "Add a step", "What is still missing", "Work on it with Builder", "window.orchDefinitionAssist("} {
+		if strings.Contains(body, not) {
+			t.Errorf("the machine's page shows %q, which is the editor's", not)
+		}
+	}
+	hand := get("&hand=1")
+	if onRecordPage(hand) || !strings.Contains(hand, "Add a step") || !strings.Contains(hand, "Work on it with Builder") || !strings.Contains(hand, "window.orchDefinitionAssist(") {
+		t.Error("?hand=1 should be the editor, with the way back to Builder")
+	}
+	w := httptest.NewRecorder()
+	app.handleMachinePage(w, asUser(httptest.NewRequest("GET", "/orchestrate/machine?new=1", nil), user))
+	if loc := w.Header().Get("Location"); !strings.HasSuffix(loc, "&hand=1") {
+		t.Errorf("starting blank should land in the editor: %q", loc)
+	}
+}
+
+// The same for a pipeline: the conversation beside its name and description,
+// running it below, the stages in the editor.
+func TestAPipelinesPageIsTheConversation(t *testing.T) {
+	app, _, user, def := stageEditFixture(t)
+	get := func(q string) string {
+		w := httptest.NewRecorder()
+		app.handlePipelinePage(w, asUser(httptest.NewRequest("GET", "/orchestrate/pipeline?id="+def.ID+q, nil), user))
+		return w.Body.String()
+	}
+	if body := get(""); onRecordPage(body) || !strings.Contains(body, "What it will do") {
+		t.Error("with no model to answer, the page should be the editor")
+	}
+	app.LLM = &FakeLLM{}
+	body := get("")
+	if !onRecordPage(body) {
+		t.Fatal("with a model, the pipeline's page should be the conversation")
+	}
+	for _, want := range []string{`"base":"/orchestrate/api/pipelines/` + def.ID + `/conversation"`,
+		"Edit by hand", "What it is for", "Run it", "Assign to agents", "Who may run this pipeline"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("the pipeline's page is missing %q", want)
+		}
+	}
+	for _, not := range []string{"What it will do", "Worth a look", "Work on it with Builder", "window.orchDefinitionAssist("} {
+		if strings.Contains(body, not) {
+			t.Errorf("the pipeline's page shows %q, which is the editor's", not)
+		}
+	}
+	if hand := get("&hand=1"); onRecordPage(hand) || !strings.Contains(hand, "Work on it with Builder") || !strings.Contains(hand, "window.orchDefinitionAssist(") {
+		t.Error("?hand=1 should be the editor, with the way back to Builder")
+	}
+	w := httptest.NewRecorder()
+	app.handlePipelinePage(w, asUser(httptest.NewRequest("GET", "/orchestrate/pipeline?new=1", nil), user))
+	if loc := w.Header().Get("Location"); !strings.HasSuffix(loc, "&hand=1") {
+		t.Errorf("starting blank should land in the editor: %q", loc)
+	}
+}
+
+// The page's region, run: the conversation in the wide column on the
+// record's own conversation; beside it the name and description, the tools
+// and the picture, and the latest proposal with Apply under it; and a step
+// clicked in the picture opening in the editor.
+func TestTheRecordPageMountsTheConversation(t *testing.T) {
+	runWindow(t, "", `
+  var host = node('div');
+  var cfg = {noun: 'machine', base: '/orchestrate/api/machines/m1/conversation', hand: '/orchestrate/machine?id=m1&hand=1', panel: {type: 'agent_loop_panel'}};
+  window.orchRecordPage({cfg: cfg, chat_sub: 'ask', side_sub: 'name', name: {type: 'form_panel'}, tools: {type: 'toolbar'}, picture: {type: 'card'}}, host);
+  var wrap = host.kids[0], left = wrap.kids[0], right = wrap.kids[1];
+  check('two columns, Builder and the machine', /Builder/.test(text(left)) && /This machine/.test(text(right)));
+  check('the name, tools and picture are mounted beside it',
+    mountedIn[0] === right.kids[2] && panels[0].type === 'form_panel' && mountedIn[1] === right.kids[3] && panels[1].type === 'toolbar' &&
+    mountedIn[2] === right.kids[6] && panels[2].type === 'card');
+  check('it reads the machine\'s conversation', calls.length === 1 && calls[0].url === '/orchestrate/api/machines/m1/conversation');
+  calls[0].res(answer({session_id: 's1', agents_url: '/orchestrate/?agent=seed-builder&session=s1', has: true, name: 'Triage', from: 'f1',
+    changed: ['added dig'], changes: [{label: 'New step "dig"', current: '', value: 'look'}]}));
+  await sleep(10);
+  check('the conversation is in the wide column, on the record\'s conversation',
+    panels.length === 4 && mountedIn[3] === left.kids[2] && panels[3].session_id === 's1' &&
+    panels[3].send_url === '/orchestrate/api/machines/m1/conversation/send');
+  var pane = right.kids[4], bar = right.kids[5], apply = bar.kids[1];
+  check('the proposal is in the review', /Proposed change to Triage/.test(text(pane)));
+  check('Open in Agents and Apply are under it', bar.kids[0].textContent === 'Open in Agents' && apply.textContent === 'Apply this change' && apply.style.display === '');
+  apply.onclick();
+  check('Apply sends what it was reviewed against', calls[1].url === '/orchestrate/api/machines/m1/conversation/apply' && calls[1].body.from === 'f1');
+  calls[1].res(answer({id: 'm1'}));
+  await sleep(10);
+  check('and reloads to show what was stored', location.reloaded);
+
+  var step = {getAttribute: function(k) { return k === 'href' ? '#dig' : null; }};
+  docListeners.click[0]({target: {closest: function(sel) { return sel === '.machine-map a' ? step : null; }}, preventDefault: function() {}});
+  check('a step in the picture opens in the editor', location.href === '/orchestrate/machine?id=m1&hand=1#dig');`)
+}
+
+// A proposal is the whole record, so a step's prompt left out of it reads as
+// the prompt removed. Asked to change one step's description, a model left
+// another step's prompt out and proposed it blank; the review showed it, and
+// Apply would have saved it. A set prompt is never emptied by a proposal.
+func TestAProposalCannotEmptyInstructionsThatAreWritten(t *testing.T) {
+	m := MachineDef{Name: "M", Start: "look", Phases: []MachinePhase{
+		{Name: "look", Prompt: "work out what is asked", Next: "reply"}, {Name: "reply", Prompt: "answer", Resident: true}}}
+	_, err := proposeMachineToolDef(m, false).Handler(context.Background(), map[string]any{"name": "M", "start": "look", "phases": []any{
+		map[string]any{"name": "look", "next": "reply", "desc": "works out what is asked"},
+		map[string]any{"name": "reply", "prompt": "answer", "resident": true, "desc": "answers"}}})
+	if err == nil || !strings.Contains(err.Error(), "instructions of look") {
+		t.Errorf("a proposal emptying look's prompt was taken: %v", err)
+	}
+	// A new step with no prompt yet is not emptying anything.
+	if _, err := proposeMachineToolDef(m, false).Handler(context.Background(), map[string]any{"name": "M", "start": "look", "phases": []any{
+		map[string]any{"name": "look", "prompt": "work out what is asked", "next": "reply"},
+		map[string]any{"name": "reply", "prompt": "answer", "resident": true}, map[string]any{"name": "spare"}}}); err != nil {
+		t.Errorf("a new step without instructions was refused: %v", err)
+	}
+	p := PipelineDef{Name: "P", Stages: []PipelineStage{{Name: "plan", Kind: StageWorker, Prompt: "break it up"}, {Name: "answer", Kind: StageWorker, Prompt: "answer {stage:plan}"}}}
+	_, err = proposePipelineToolDef(p, false).Handler(context.Background(), map[string]any{"name": "P", "stages": []any{
+		map[string]any{"name": "plan", "kind": "worker"}, map[string]any{"name": "answer", "kind": "worker", "prompt": "answer {stage:plan}"}}})
+	if err == nil || !strings.Contains(err.Error(), "instructions of plan") {
+		t.Errorf("a proposal emptying plan's prompt was taken: %v", err)
 	}
 }

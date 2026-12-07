@@ -39,14 +39,20 @@ func TestTheRegionMountsItsHandlerAfterTheElementIsInTheDocument(t *testing.T) {
 	if i < 0 {
 		t.Fatal("the renderer is gone")
 	}
-	body := src[i : i+1200]
-	if !strings.Contains(body, "setTimeout(function()") {
+	body := src[i : i+1500]
+	if !strings.Contains(body, "setTimeout(function draw()") {
 		t.Error("the handler runs inline, against an element not yet in the document")
 	}
 	// A missing handler says so in place rather than leaving a blank area that
 	// reads as a surface with nothing in it.
 	if !strings.Contains(body, "no handler named") {
 		t.Error("an unregistered handler fails silently, leaving an empty region")
+	}
+	// A head registers its handlers once the runtime is up, which can be after
+	// the region is drawn: a region that looked once said "no handler" on a
+	// page whose handler arrived a moment later.
+	if !strings.Contains(body, "setTimeout(draw, 30)") {
+		t.Error("the region gives up on its handler at the first look")
 	}
 	// It goes through the SAME registry as row and view actions, so an app has
 	// one way to expose a handler rather than one per component.

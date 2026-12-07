@@ -91,6 +91,21 @@ func machineEditorSpec(def MachineDef, cat editorCatalog) map[string]any {
 	}
 }
 
+// machineNameFields are a machine's name and what it is for: the start of
+// the editor's form, and the whole of the record page's.
+func machineNameFields() []ui.FormField {
+	return []ui.FormField{
+		// The page is titled with this, and so is the browser tab.
+		// Renaming without a rebuild leaves both showing the old
+		// name — the same staleness a step's rename had, and safe
+		// for the same reason: ReloadOnChange commits on blur, never
+		// mid-word.
+		{Field: "name", Type: "text", Label: "Name", ReloadOnChange: true},
+		{Field: "description", Type: "textarea", Rows: 2, Label: "When to use this",
+			Help: "Shown wherever someone picks a machine. Say what kind of conversation it is for, not how it works."},
+	}
+}
+
 // metaPanel is the machine's own fields — name, when to use it, where a
 // conversation starts.
 //
@@ -105,15 +120,7 @@ func metaPanel(def MachineDef, base string, cat editorCatalog) ui.FormPanel {
 		// fact about the whole definition and one button is enough.
 		HistoryURL:   base + "/revisions",
 		HistoryLabel: "Version history",
-		Fields: []ui.FormField{
-			// The page is titled with this, and so is the browser tab.
-			// Renaming without a rebuild leaves both showing the old
-			// name — the same staleness a step's rename had, and safe
-			// for the same reason: ReloadOnChange commits on blur, never
-			// mid-word.
-			{Field: "name", Type: "text", Label: "Name", ReloadOnChange: true},
-			{Field: "description", Type: "textarea", Rows: 2, Label: "When to use this",
-				Help: "Shown wherever someone picks a machine. Say what kind of conversation it is for, not how it works."},
+		Fields: append(machineNameFields(), []ui.FormField{
 			{Field: "start", Type: "select", Label: "Starts at", Options: phaseOptions(def, false),
 				Help: "The step a new conversation begins in. Usually the one that decides what kind of turn this is."},
 			// No ReloadOnChange, though this DOES invert the checklist (the
@@ -143,7 +150,7 @@ func metaPanel(def MachineDef, base string, cat editorCatalog) ui.FormPanel {
 				Detail: "A run with nobody watching (its Run button, a schedule, a pipeline stage) reaches your own tools the way an agent does, " +
 					"except ones turned off, marked never to run unattended, or behind a credential that asks before every call. " +
 					"This takes a tool away from the whole machine; each step's own \"Never in this step\" takes one away from that step."},
-		},
+		}...),
 	}
 }
 
