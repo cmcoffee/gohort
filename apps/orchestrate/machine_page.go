@@ -500,6 +500,7 @@ func (T *OrchestrateApp) serveMachineEditor(w http.ResponseWriter, r *http.Reque
 				Fields: machineNameFields(),
 			},
 			Picture: machineMapCard(def),
+			Parts:   machineParts(def),
 			Tools:   machineTools(def, mine),
 			Keep:    []string{"Try it", "Run it", "Last change", "Assign to agents", "Who may run this machine", "Shared with you to edit"},
 		}.from(page)
@@ -1171,6 +1172,20 @@ func machineGraphSVG(def MachineDef) string {
 		g.Nodes[i].Href = "#" + ui.SectionSlug(g.Nodes[i].ID)
 	}
 	return g.SVG(nil)
+}
+
+// machineParts is what each step's box in the picture points at, its anchor
+// in machineGraphSVG, and how the person and Builder are told about it: the
+// record's page sends the anchor of the step clicked, and only one of these
+// is taken as the conversation's focus.
+func machineParts(def MachineDef) map[string]string {
+	out := map[string]string{}
+	for _, p := range def.Phases {
+		if n := strings.TrimSpace(p.Name); n != "" {
+			out["#"+ui.SectionSlug(p.ID())] = "the step " + strconv.Quote(n)
+		}
+	}
+	return out
 }
 
 // costText derives the machine's price in model calls. Per PIECE rather

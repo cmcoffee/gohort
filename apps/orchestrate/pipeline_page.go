@@ -370,6 +370,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 			Hand:    orchPath("pipeline?id=") + url_(def.ID) + "&hand=1",
 			Name:    pipelineNameForm(def),
 			Picture: pipelineMapCard(def),
+			Parts:   pipelineParts(def),
 			Tools:   pipelineTools(def, mine),
 			Keep:    []string{"Run it", "Last change", "Assign to agents", "Who may run this pipeline", "Shared with you"},
 		}.from(page)
@@ -579,6 +580,28 @@ func pipelineGraphSVG(def PipelineDef) string {
 		}
 	}
 	return g.SVG(nil)
+}
+
+// pipelineParts is what each stage's box in the picture points at, its
+// anchor in pipelineGraphSVG, and how the person and Builder are told about
+// it, a stage inside a loop or fanout named with the stage it is in. The
+// record's page sends the anchor of the stage clicked, and only one of these
+// is taken as the conversation's focus.
+func pipelineParts(def PipelineDef) map[string]string {
+	out := map[string]string{}
+	for i, s := range def.Stages {
+		name := strings.TrimSpace(s.Name)
+		if name == "" {
+			continue
+		}
+		out["#"+ui.SectionSlug(stageSectionTitle(i, s.Name))] = "the stage " + strconv.Quote(name)
+		for _, b := range s.Body {
+			if bn := strings.TrimSpace(b.Name); bn != "" {
+				out["#"+ui.SectionSlug(bodyStageSectionTitle(s.Name, b.Name))] = "the stage " + strconv.Quote(bn) + " inside " + strconv.Quote(name)
+			}
+		}
+	}
+	return out
 }
 
 // stageSectionTitle is the ONE place a stage's section title is written,

@@ -1,8 +1,8 @@
 # Record conversations: Builder in the window, one conversation per record
 
 Status: design, 2026-12-05; open questions decided 2026-12-06. Phase 1 merged in 0.9.902;
-phase 2 (the record's page) shipped in 0.9.904; phase 5 (Builder chat to the page) built on
-main for machines and pipelines.
+phase 2 (the record's page) shipped in 0.9.904; phase 5 (Builder chat to the page) in 0.9.905;
+phase 3 (focus from the picture) built on main.
 
 ## Why it exists
 
@@ -170,13 +170,18 @@ Builder has in their own chat. The window adds no permission and removes no chec
 
 ### Focus and sections
 
-- The record and section ride on every turn and are shown on the window's head
-  ("Now looking at: step 3").
-- Builder sees the whole record every turn; the section says where the person is. A proposal may
+- On the record's page, a step or stage clicked in the picture becomes the conversation's focus:
+  named above the conversation (Talking about the step "look"), its box marked, with Edit by
+  hand opening that part in the editor and Clear putting the focus back on the whole record.
+- The focus rides on every message sent while it is set: the page sends the box's anchor, and the
+  server names the part in the turn's note about the record (The person has the step "look" in
+  view: a request that names no other part is about it.). Only an anchor of one of the record's
+  own parts is taken (machineParts, pipelineParts); anything else the page sends is dropped.
+- Builder sees the whole record every turn; the focus says where the person is. A proposal may
   touch other parts (renaming a step rewrites the routes to it), and the review pane shows all of
   it.
-- A page marks its sections with a quiet ✨ on each section heading, not one per field. Clicking
-  one opens the record's conversation with the focus moved.
+- The editor (Edit by hand) keeps its own sections and its ✨ window without a focus: the page is
+  where a conversation about one part starts.
 
 ### Light and full
 
@@ -230,7 +235,8 @@ as today.
    Extensions list.
 2. **The record's page.** Opening a machine or pipeline is the conversation, beside its name,
    description, the latest proposal and the picture; the full editor is Edit by hand.
-3. **Sections.** Section ✨ on machine and pipeline editors; focus on every turn.
+3. **Focus.** A step or stage clicked in the record page's picture is the conversation's focus,
+   sent with every turn; the editor keeps its own sections.
 4. **Light and full.** Session scope, Bring in more.
 5. **Builder chat to the page.** When Builder, in an ordinary chat, creates or changes a record,
    the session is filed under it (AppContext back-filled), so the record's ✨ finds it.
