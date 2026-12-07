@@ -2558,27 +2558,39 @@ func NewLLMFromConfig(cfg LLMProviderConfig) (LLM, error) {
 		model: strings.ToLower(strings.TrimSpace(cfg.Provider)) + "/" + chFirstNonEmpty(strings.TrimSpace(cfg.Model), "(provider default)")}, nil
 }
 
+// ModelChoice is one model a provider offers, as the Model field's picker
+// shows it: the id the field takes, and where the id says nothing a reader
+// can use (a Bedrock application inference profile's ARN), a name and a line
+// on what it runs.
+type ModelChoice struct {
+	Value string `json:"value"`
+	Label string `json:"label,omitempty"`
+	Help  string `json:"help,omitempty"`
+}
+
 // ListModels asks a provider which models it offers, from the same settings a
 // client is built from, so the admin form can offer them instead of asking
 // for an id typed from memory. The answer is ids exactly as the Model field
-// takes them, sorted, and an error carries the provider's own reason: a key
+// takes them: the named ones (Bedrock's application profiles) first, by name,
+// then the rest, sorted. An error carries the provider's own reason: a key
 // it refused, a permission the account lacks, an endpoint that is not there.
 //
 // A provider that serves models other than the chat ones (OpenAI lists its
 // speech and image models beside them; Bedrock lists every vendor's) is
 // narrowed to what a client of that provider here can actually talk to.
-func ListModels(ctx context.Context, cfg LLMProviderConfig) ([]string, error) {
+func ListModels(ctx context.Context, cfg LLMProviderConfig) ([]ModelChoice, error) {
 	resolved, err := ResolveModelProvider(cfg, cfg.Provider)
 	if err != nil {
 		return nil, err
 	}
 	cfg = resolved
 	var ids []string
+	var named []ModelChoice
 	switch cfg.Provider {
 	case "anthropic":
 		ids, err = anthropicModelList(ctx, cfg.APIKey, cfg.Endpoint)
 	case "bedrock":
-		ids, err = bedrockModelList(ctx, cfg)
+		ids, named, err = bedrockModelList(ctx, cfg)
 	case "gemini":
 		ids, err = geminiModelList(ctx, cfg.APIKey)
 	case "openai":
@@ -2603,14 +2615,25 @@ func ListModels(ctx context.Context, cfg LLMProviderConfig) ([]string, error) {
 		return nil, err
 	}
 	seen := map[string]bool{}
-	out := ids[:0]
+	sort.SliceStable(named, func(i, j int) bool { return strings.ToLower(named[i].Label) < strings.ToLower(named[j].Label) })
+	var out []ModelChoice
+	for _, c := range named {
+		if !seen[c.Value] {
+			seen[c.Value] = true
+			out = append(out, c)
+		}
+	}
+	plain := ids[:0]
 	for _, id := range ids {
 		if id = strings.TrimSpace(id); id != "" && !seen[id] {
 			seen[id] = true
-			out = append(out, id)
+			plain = append(plain, id)
 		}
 	}
-	sort.Strings(out)
+	sort.Strings(plain)
+	for _, id := range plain {
+		out = append(out, ModelChoice{Value: id})
+	}
 	return out, nil
 }
 

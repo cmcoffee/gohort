@@ -75,21 +75,23 @@ type bedrockRuntimeClient struct {
 	region string
 	api    *apiclient.APIClient
 	creds  *bedrockCreds
+	// ctl asks Bedrock's control plane about the model (its window).
+	ctl *bedrockControl
 	// contextSize is the operator-configured working context cap (tokens);
-	// 0 falls back to anthropicDefaultContextSize (same Claude models, same
-	// economics — see the const in llm_anthropic.go).
+	// 0 is the model's window where its id says it, else
+	// anthropicDefaultContextSize (see the const in llm_anthropic.go).
 	contextSize int
 	// effort is the tier's default and maximum effort; see resolveEffort.
 	effort effortTier
 }
 
-// ContextSize implements ContextSizer — see anthropicClient.ContextSize for
-// why this is a working cap rather than the model's true 1M window.
+// ContextSize implements ContextSizer: the model's window, read from its id
+// (bedrockControl.window), held to the working cap as on the direct API.
 func (c *bedrockRuntimeClient) ContextSize() int {
 	if c.contextSize > 0 {
 		return c.contextSize
 	}
-	return anthropicDefaultContextSize
+	return cloudWindow(c.ctl.window(c.model), anthropicDefaultContextSize)
 }
 
 // newBedrockRuntimeLLM builds a client for the legacy InvokeModel endpoint.
@@ -131,6 +133,7 @@ func newBedrockRuntimeLLM(auth bedrockAuth, model, region, endpoint string, api 
 		return nil, err
 	}
 	c.creds = creds
+	c.ctl = &bedrockControl{region: region, bearer: bearer, creds: creds}
 
 	api.AuthFunc = func(req *http.Request) {
 		if bearer != "" {
@@ -494,39 +497,91 @@ const bedrockMetricsKey = "amazon-bedrock-invocationMetrics"
 
 // bedrockModelList reads the account's Claude models from the Bedrock control
 // plane (bedrock.{region}.amazonaws.com, the same for either API setting):
-// the inference profiles, which most accounts must call newer models through,
-// then the foundation models that can be called by bare id. Only Anthropic's
-// are kept on the two modes that speak Claude's format; Converse keeps all. The
-// listing needs bedrock:ListInferenceProfiles and bedrock:ListFoundationModels,
-// which a role that may only invoke will not have; either one is enough to
-// offer something, and the error comes back only when both are refused.
-func bedrockModelList(ctx context.Context, cfg LLMProviderConfig) ([]string, error) {
-	region := bedrockRegion(cfg.Region)
-	host := fmt.Sprintf("https://bedrock.%s.amazonaws.com", region)
-	creds, err := cfg.bedrockAuth().creds()
+// the system inference profiles, which most accounts must call newer models
+// through, then the foundation models that can be called by bare id. Only
+// Anthropic's are kept on the two modes that speak Claude's format; Converse
+// keeps all. The account's own APPLICATION profiles come back apart, named:
+// their ARNs say nothing, so each is offered by its name and the model it
+// runs. The listing needs bedrock:ListInferenceProfiles and
+// bedrock:ListFoundationModels, which a role that may only invoke will not
+// have; any one listing is enough to offer something, and the error comes
+// back only when all are refused.
+func bedrockModelList(ctx context.Context, cfg LLMProviderConfig) (ids []string, named []ModelChoice, err error) {
+	ctl, err := cfg.bedrockControl()
 	if err != nil {
-		return nil, err
-	}
-	auth := func(req *http.Request) {
-		if cfg.APIKey != "" {
-			req.Header.Set("Authorization", "Bearer "+cfg.APIKey)
-			return
-		}
-		c, err := creds.get()
-		if err != nil {
-			return
-		}
-		// Content-Type is among the headers SigV4 signs here; a GET has
-		// none, so it is set rather than signed as blank.
-		req.Header.Set("Content-Type", "application/json")
-		signAWSV4(req, nil, c, region, bedrockRuntimeService, time.Now().UTC())
+		return nil, nil, err
 	}
 	// Claude's only, unless the Converse API is in use: the other two modes
 	// speak Claude's format, Converse speaks every model's.
 	claude := func(id string) bool { return cfg.BedrockAPI == "converse" || strings.Contains(id, "anthropic.") }
 
-	var ids []string
-	var profileErr error
+	profileErr := ctl.listProfiles(ctx, "SYSTEM_DEFINED", func(p bedrockProfileSummary) {
+		if claude(p.ID) {
+			ids = append(ids, p.ID)
+		}
+	})
+	appErr := ctl.listProfiles(ctx, "APPLICATION", func(p bedrockProfileSummary) {
+		under := p.model()
+		if p.ARN == "" || !claude(under) {
+			return
+		}
+		help := "Application inference profile"
+		if under != "" {
+			help += ", runs " + under
+		}
+		named = append(named, ModelChoice{Value: p.ARN, Label: chFirstNonEmpty(p.Name, p.ID), Help: help})
+	})
+
+	var result struct {
+		Models []struct {
+			ID        string   `json:"modelId"`
+			Inference []string `json:"inferenceTypesSupported"`
+		} `json:"modelSummaries"`
+	}
+	q := url.Values{"byOutputModality": {"TEXT"}}
+	modelErr := getModelList(ctx, "bedrock", ctl.host()+"/foundation-models?"+q.Encode(), ctl.sign, &result)
+	for _, m := range result.Models {
+		if !claude(m.ID) {
+			continue
+		}
+		for _, t := range m.Inference {
+			if t == "ON_DEMAND" {
+				ids = append(ids, m.ID)
+				break
+			}
+		}
+	}
+	if profileErr != nil && modelErr != nil && appErr != nil {
+		return nil, nil, profileErr
+	}
+	return ids, named, nil
+}
+
+// bedrockProfileSummary is one inference profile as Bedrock lists it.
+type bedrockProfileSummary struct {
+	ID     string `json:"inferenceProfileId"`
+	ARN    string `json:"inferenceProfileArn"`
+	Name   string `json:"inferenceProfileName"`
+	Status string `json:"status"`
+	Models []struct {
+		ARN string `json:"modelArn"`
+	} `json:"models"`
+}
+
+// model is the id of the foundation model the profile runs, "" when it
+// lists none. A cross-region profile lists it once per destination region.
+func (p bedrockProfileSummary) model() string {
+	for _, m := range p.Models {
+		if id := m.ARN[strings.LastIndex(m.ARN, "/")+1:]; id != "" {
+			return id
+		}
+	}
+	return ""
+}
+
+// listProfiles hands each active inference profile of one type
+// (SYSTEM_DEFINED or APPLICATION) to fn, a page at a time.
+func (b *bedrockControl) listProfiles(ctx context.Context, kind string, fn func(bedrockProfileSummary)) error {
 	next := ""
 	for i := 0; i < 10; i++ {
 		// The wire parameter is "type". NOT "typeEquals" - that is the name in
@@ -540,53 +595,27 @@ func bedrockModelList(ctx context.Context, cfg LLMProviderConfig) ([]string, err
 		// a plausible list, and not one profile their account can invoke.
 		// Confirmed against `aws bedrock list-inference-profiles --debug`,
 		// which builds "?maxResults=100&type=APPLICATION".
-		q := url.Values{"maxResults": {"1000"}, "type": {"SYSTEM_DEFINED"}}
+		q := url.Values{"maxResults": {"1000"}, "type": {kind}}
 		if next != "" {
 			q.Set("nextToken", next)
 		}
 		var result struct {
-			Profiles []struct {
-				ID     string `json:"inferenceProfileId"`
-				Status string `json:"status"`
-			} `json:"inferenceProfileSummaries"`
-			Next string `json:"nextToken"`
+			Profiles []bedrockProfileSummary `json:"inferenceProfileSummaries"`
+			Next     string                  `json:"nextToken"`
 		}
-		if profileErr = getModelList(ctx, "bedrock", host+"/inference-profiles?"+q.Encode(), auth, &result); profileErr != nil {
-			break
+		if err := getModelList(ctx, "bedrock", b.host()+"/inference-profiles?"+q.Encode(), b.sign, &result); err != nil {
+			return err
 		}
 		for _, p := range result.Profiles {
-			if claude(p.ID) && (p.Status == "" || p.Status == "ACTIVE") {
-				ids = append(ids, p.ID)
+			if p.Status == "" || p.Status == "ACTIVE" {
+				fn(p)
 			}
 		}
 		if next = result.Next; next == "" {
-			break
+			return nil
 		}
 	}
-
-	var result struct {
-		Models []struct {
-			ID        string   `json:"modelId"`
-			Inference []string `json:"inferenceTypesSupported"`
-		} `json:"modelSummaries"`
-	}
-	q := url.Values{"byOutputModality": {"TEXT"}}
-	modelErr := getModelList(ctx, "bedrock", host+"/foundation-models?"+q.Encode(), auth, &result)
-	for _, m := range result.Models {
-		if !claude(m.ID) {
-			continue
-		}
-		for _, t := range m.Inference {
-			if t == "ON_DEMAND" {
-				ids = append(ids, m.ID)
-				break
-			}
-		}
-	}
-	if profileErr != nil && modelErr != nil {
-		return nil, profileErr
-	}
-	return ids, nil
+	return nil
 }
 
 // ==== Converse API =========================================================
@@ -659,7 +688,7 @@ func (c *bedrockConverseClient) ContextSize() int {
 		return c.rt.contextSize
 	}
 	if converseIsClaude(c.rt.model) {
-		return anthropicDefaultContextSize
+		return cloudWindow(c.rt.ctl.window(c.rt.model), anthropicDefaultContextSize)
 	}
 	return converseDefaultContextSize
 }

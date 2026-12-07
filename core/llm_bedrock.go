@@ -45,6 +45,7 @@ import (
 	"os/exec"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"sort"
 	"strconv"
@@ -823,6 +824,7 @@ func newBedrockLLM(auth bedrockAuth, model, region, endpoint string, api *apicli
 		api:         api,
 		pathPrefix:  bedrockPathPrefix,
 		hoistSystem: true,
+		bedrock:     &bedrockControl{region: region, bearer: bearer, creds: provider},
 	}, nil
 }
 
@@ -1088,6 +1090,142 @@ func bedrockIsProfile(model string) bool {
 		}
 	}
 	return false
+}
+
+// ---- the model behind an id, and its window ------------------------------
+//
+// Bedrock has no call that says how large a model's window is, so a Bedrock
+// client read as 200K whatever it ran, though every current Claude model has
+// 1M. The model's id says which model it is ("us.anthropic.claude-sonnet-5-5-
+// v1:0"), and that is enough. An APPLICATION inference profile is named by an
+// ARN that says nothing about its model, and there Bedrock is asked once which
+// model the profile runs.
+
+// bedrockControl is what a Bedrock client needs to ask Bedrock's control
+// plane (bedrock.{region}.amazonaws.com) about a model: the region and how to
+// sign. The control plane is always the region's, whatever Endpoint the chat
+// calls go to.
+type bedrockControl struct {
+	region string
+	bearer string
+	creds  *bedrockCreds
+}
+
+// bedrockControl is the control-plane handle this config signs with.
+func (cfg LLMProviderConfig) bedrockControl() (*bedrockControl, error) {
+	creds, err := cfg.bedrockAuth().creds()
+	if err != nil {
+		return nil, err
+	}
+	return &bedrockControl{region: bedrockRegion(cfg.Region), bearer: cfg.APIKey, creds: creds}, nil
+}
+
+func (b *bedrockControl) host() string {
+	return fmt.Sprintf("https://bedrock.%s.amazonaws.com", b.region)
+}
+
+// sign authorizes a control-plane GET: the bearer token, or SigV4 as the
+// "bedrock" service.
+func (b *bedrockControl) sign(req *http.Request) {
+	if b.bearer != "" {
+		req.Header.Set("Authorization", "Bearer "+b.bearer)
+		return
+	}
+	if b.creds == nil {
+		return
+	}
+	c, err := b.creds.get()
+	if err != nil {
+		return
+	}
+	// Content-Type is among the headers SigV4 signs here; a GET has none, so
+	// it is set rather than signed as blank.
+	req.Header.Set("Content-Type", "application/json")
+	signAWSV4(req, nil, c, b.region, bedrockRuntimeService, time.Now().UTC())
+}
+
+// claudeWindowRE reads the family and version out of a Claude model id in
+// any form Bedrock takes ("anthropic.claude-sonnet-5-5", "us.anthropic.claude-
+// opus-4-6-v1:0", a foundation-model ARN). The minor version is one or two
+// digits, so a dated id ("claude-sonnet-4-20250514") reads as 4, not as
+// 4.20250514.
+var claudeWindowRE = regexp.MustCompile(`claude-(opus|sonnet|haiku|fable|mythos)-(\d+)(?:-(\d{1,2}))?(?:\D|$)`)
+
+// claudeIDWindow is the window of the Claude model an id names, or 0 where
+// the id names none known to have more than 200K. 1M from Opus and Sonnet
+// 4.6, from Haiku 5, and on every Fable and Mythos; a later version of a
+// family is taken to keep it, so a new model needs no entry here. Haiku 4.5
+// and the older models are 0, and get the 200K every Claude model has.
+func claudeIDWindow(id string) int {
+	m := claudeWindowRE.FindStringSubmatch(strings.ToLower(id))
+	if m == nil {
+		return 0
+	}
+	major, _ := strconv.Atoi(m[2])
+	minor, _ := strconv.Atoi(m[3])
+	switch m[1] {
+	case "fable", "mythos":
+		return 1_000_000
+	case "haiku":
+		if major >= 5 {
+			return 1_000_000
+		}
+	default:
+		if major >= 5 || (major == 4 && minor >= 6) {
+			return 1_000_000
+		}
+	}
+	return 0
+}
+
+// isApplicationProfile reports whether model is an application inference
+// profile's ARN, the one form of id that does not say its model.
+func isApplicationProfile(model string) bool {
+	return strings.HasPrefix(model, "arn:") && strings.Contains(model, ":application-inference-profile/")
+}
+
+// window is the window of the model a Bedrock id names, 0 while it is not
+// known: read from the id where it says, and for an application profile from
+// the model the profile runs, asked of Bedrock in the background
+// (lookupWindow). Nil-safe: with no control-plane handle only the id is read.
+func (b *bedrockControl) window(model string) int {
+	if w := claudeIDWindow(model); w > 0 || b == nil || !isApplicationProfile(model) {
+		return w
+	}
+	return lookupWindow("bedrock\x00"+b.region+"\x00"+model, func(ctx context.Context) (int, error) {
+		under, err := b.profileModel(ctx, model)
+		if err != nil {
+			if _, told := bedrockProfileTold.LoadOrStore(model, true); !told {
+				Log("[bedrock] could not read which model %s runs, so it is planned at the %d-token window every Claude model has. Set the tier's context size, or allow bedrock:GetInferenceProfile: %v",
+					model, anthropicDefaultContextSize, err)
+			}
+			return 0, err
+		}
+		Debug("[bedrock] %s runs %s", model, under)
+		if w := claudeIDWindow(under); w > 0 {
+			return w, nil
+		}
+		return anthropicDefaultContextSize, nil
+	})
+}
+
+// bedrockProfileTold keeps the failed-lookup line to once per profile: the
+// lookup is retried hourly, and a missing permission stays missing.
+var bedrockProfileTold sync.Map
+
+// profileModel is the id of the foundation model an inference profile runs
+// ("anthropic.claude-sonnet-5-5-v1:0"). Asked by the profile's id, the ARN's
+// last part, which needs no escaping in a path that is signed.
+func (b *bedrockControl) profileModel(ctx context.Context, profile string) (string, error) {
+	id := profile[strings.LastIndex(profile, "/")+1:]
+	var out bedrockProfileSummary
+	if err := getModelList(ctx, "bedrock", b.host()+"/inference-profiles/"+url.PathEscape(id), b.sign, &out); err != nil {
+		return "", err
+	}
+	if under := out.model(); under != "" {
+		return under, nil
+	}
+	return "", Error("Bedrock named no model for the profile")
 }
 
 // bedrockARNRegion pulls the region out of an AWS resource ARN in an error

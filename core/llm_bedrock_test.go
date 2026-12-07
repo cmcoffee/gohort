@@ -1246,3 +1246,175 @@ func TestAFailedSignInSaysWhatTheCommandPrinted(t *testing.T) {
 		t.Errorf("a sign-in that worked: %v", err)
 	}
 }
+
+// A Claude model's id says which model it is, and so its window: 1M from
+// Opus and Sonnet 4.6, Haiku 5, and every Fable and Mythos, in any form
+// Bedrock takes. A dated id is not read as a minor version, and an id that
+// names nothing known stays 0, which is the 200K every Claude model has.
+func TestAClaudeIDSaysItsWindow(t *testing.T) {
+	for id, want := range map[string]int{
+		"us.anthropic.claude-sonnet-5-5-v1:0": 1_000_000,
+		"anthropic.claude-opus-4-6-v1":        1_000_000,
+		"global.anthropic.claude-haiku-5-5":   1_000_000,
+		"claude-fable-5-2":                    1_000_000,
+		"claude-opus-6":                       1_000_000,
+		"arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-sonnet-4-6":     1_000_000,
+		"anthropic.claude-opus-4-5-20251101-v1:0":                                     0,
+		"anthropic.claude-sonnet-4-20250514-v1:0":                                     0,
+		"anthropic.claude-haiku-4-5-20251001-v1:0":                                    0,
+		"anthropic.claude-3-5-sonnet-20240620-v1:0":                                   0,
+		"meta.llama3-70b-instruct-v1:0":                                               0,
+		"arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/abc123": 0,
+	} {
+		if got := claudeIDWindow(id); got != want {
+			t.Errorf("claudeIDWindow(%q) = %d, want %d", id, got, want)
+		}
+	}
+}
+
+// Every Bedrock mode plans a 1M-window model at the 400K working cap, as the
+// direct API does, where it planned 200K whatever it ran. A model whose id
+// says less stays at 200K, and a configured size still wins.
+func TestABedrockClaudeModelGetsItsWindow(t *testing.T) {
+	rt := &bedrockRuntimeClient{model: "us.anthropic.claude-sonnet-5-5-v1:0"}
+	if got := rt.ContextSize(); got != cloudWorkingContextCap {
+		t.Errorf("InvokeModel: %d, want %d", got, cloudWorkingContextCap)
+	}
+	msgs := &anthropicClient{model: "us.anthropic.claude-opus-5-5-v1:0", pathPrefix: bedrockPathPrefix, apiKey: "tok"}
+	if got := msgs.ContextSize(); got != cloudWorkingContextCap {
+		t.Errorf("Messages API: %d, want %d", got, cloudWorkingContextCap)
+	}
+	conv := &bedrockConverseClient{rt: &bedrockRuntimeClient{model: "us.anthropic.claude-haiku-5-5-v1:0"}}
+	if got := conv.ContextSize(); got != cloudWorkingContextCap {
+		t.Errorf("Converse: %d, want %d", got, cloudWorkingContextCap)
+	}
+	old := &bedrockRuntimeClient{model: "anthropic.claude-haiku-4-5-20251001-v1:0"}
+	if got := old.ContextSize(); got != anthropicDefaultContextSize {
+		t.Errorf("Haiku 4.5: %d, want %d", got, anthropicDefaultContextSize)
+	}
+	set := &bedrockRuntimeClient{model: "us.anthropic.claude-sonnet-5-5-v1:0", contextSize: 300_000}
+	if got := set.ContextSize(); got != 300_000 {
+		t.Errorf("configured: %d, want 300000", got)
+	}
+	llama := &bedrockConverseClient{rt: &bedrockRuntimeClient{model: "meta.llama3-70b-instruct-v1:0"}}
+	if got := llama.ContextSize(); got != converseDefaultContextSize {
+		t.Errorf("a non-Claude model: %d, want %d", got, converseDefaultContextSize)
+	}
+}
+
+// handlerTransport answers every request from h, whatever its host, so a
+// test can stand in for Bedrock's control plane without the network.
+type handlerTransport struct{ h http.Handler }
+
+func (t handlerTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	rec := httptest.NewRecorder()
+	t.h.ServeHTTP(rec, r)
+	return rec.Result(), nil
+}
+
+// fakeBedrockControl serves h as Bedrock's control plane for one test.
+func fakeBedrockControl(t *testing.T, h http.HandlerFunc) {
+	prev := http.DefaultTransport
+	http.DefaultTransport = handlerTransport{h}
+	t.Cleanup(func() { http.DefaultTransport = prev })
+}
+
+const (
+	testProfileARN    = "arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/abc123"
+	testProfileDenied = "arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/def456"
+)
+
+// An application inference profile's ARN says nothing about its model, so
+// Bedrock is asked which model it runs: by the profile's id, signed, once.
+// Until the answer is in, and where Bedrock refuses to say, the window is the
+// 200K every Claude model has.
+func TestAnApplicationProfileIsAskedForItsModel(t *testing.T) {
+	var mu sync.Mutex
+	asked := map[string]int{}
+	var auth string
+	fakeBedrockControl(t, func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		asked[r.Host+r.URL.Path]++
+		auth = r.Header.Get("Authorization")
+		mu.Unlock()
+		switch r.URL.Path {
+		case "/inference-profiles/abc123":
+			w.Write([]byte(`{"inferenceProfileName":"log triage","models":[
+				{"modelArn":"arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-sonnet-5-5-v1:0"},
+				{"modelArn":"arn:aws:bedrock:us-west-2::foundation-model/anthropic.claude-sonnet-5-5-v1:0"}]}`))
+		default:
+			w.WriteHeader(403)
+			w.Write([]byte(`{"message":"not authorized to perform: bedrock:GetInferenceProfile"}`))
+		}
+	})
+	windowDiscovery = true
+	t.Cleanup(func() {
+		windowDiscovery = false
+		providerWindows.Range(func(k, _ any) bool { providerWindows.Delete(k); return true })
+	})
+
+	ctl := &bedrockControl{region: "us-east-1", bearer: "tok"}
+	c := &bedrockRuntimeClient{model: testProfileARN, ctl: ctl}
+	if got := c.ContextSize(); got != anthropicDefaultContextSize {
+		t.Errorf("before the answer: %d, want %d", got, anthropicDefaultContextSize)
+	}
+	waitFor(t, func() bool { return c.ContextSize() == cloudWorkingContextCap })
+	c.ContextSize()
+	mu.Lock()
+	if n := asked["bedrock.us-east-1.amazonaws.com/inference-profiles/abc123"]; n != 1 {
+		t.Errorf("asked %d times, want once: %v", n, asked)
+	}
+	if auth != "Bearer tok" {
+		t.Errorf("auth = %q, want the bearer token", auth)
+	}
+	mu.Unlock()
+
+	denied := &bedrockRuntimeClient{model: testProfileDenied, ctl: ctl}
+	denied.ContextSize()
+	waitFor(t, func() bool {
+		v, ok := providerWindows.Load("bedrock\x00us-east-1\x00" + testProfileDenied)
+		return ok && v.(windowLookup).failed
+	})
+	if got := denied.ContextSize(); got != anthropicDefaultContextSize {
+		t.Errorf("refused: %d, want %d", got, anthropicDefaultContextSize)
+	}
+}
+
+// The picker lists the account's application profiles by name, with the
+// model each runs, ahead of the plain ids; a profile running a model the mode
+// cannot speak is left out, as a foundation model would be.
+func TestApplicationProfilesAreListedByName(t *testing.T) {
+	fakeBedrockControl(t, func(w http.ResponseWriter, r *http.Request) {
+		switch {
+		case r.URL.Path == "/inference-profiles" && r.URL.Query().Get("type") == "APPLICATION":
+			w.Write([]byte(`{"inferenceProfileSummaries":[
+				{"inferenceProfileId":"abc123","inferenceProfileArn":"` + testProfileARN + `","inferenceProfileName":"log triage","status":"ACTIVE",
+				 "models":[{"modelArn":"arn:aws:bedrock:us-east-1::foundation-model/anthropic.claude-sonnet-5-5-v1:0"}]},
+				{"inferenceProfileId":"zzz999","inferenceProfileArn":"arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/zzz999","inferenceProfileName":"llama","status":"ACTIVE",
+				 "models":[{"modelArn":"arn:aws:bedrock:us-east-1::foundation-model/meta.llama3-70b-instruct-v1:0"}]}]}`))
+		case r.URL.Path == "/inference-profiles":
+			w.Write([]byte(`{"inferenceProfileSummaries":[{"inferenceProfileId":"us.anthropic.claude-opus-5-5-v1:0","status":"ACTIVE"}]}`))
+		case r.URL.Path == "/foundation-models":
+			w.Write([]byte(`{"modelSummaries":[{"modelId":"anthropic.claude-haiku-4-5-20251001-v1:0","inferenceTypesSupported":["ON_DEMAND"]}]}`))
+		default:
+			http.NotFound(w, r)
+		}
+	})
+	got, err := ListModels(context.Background(), LLMProviderConfig{Provider: "bedrock", APIKey: "tok", Region: "us-east-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []ModelChoice{
+		{Value: testProfileARN, Label: "log triage", Help: "Application inference profile, runs anthropic.claude-sonnet-5-5-v1:0"},
+		{Value: "anthropic.claude-haiku-4-5-20251001-v1:0"},
+		{Value: "us.anthropic.claude-opus-5-5-v1:0"},
+	}
+	if len(got) != len(want) {
+		t.Fatalf("choices = %+v, want %+v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("choice %d = %+v, want %+v", i, got[i], want[i])
+		}
+	}
+}

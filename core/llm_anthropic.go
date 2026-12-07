@@ -60,6 +60,9 @@ type anthropicClient struct {
 	// pathPrefix sits in front of /v1/messages. Empty for api.anthropic.com;
 	// "/anthropic" for Bedrock.
 	pathPrefix string
+	// bedrock asks Bedrock's control plane about the model, on the Bedrock
+	// mode only; nil on api.anthropic.com.
+	bedrock *bedrockControl
 	// hoistSystem folds system-role turns out of the message list. Bedrock
 	// rejects them on BOTH its endpoints ("use the top-level 'system'
 	// parameter"), while the first-party API accepts them mid-conversation on
@@ -74,8 +77,8 @@ type anthropicClient struct {
 }
 
 // anthropicDefaultContextSize is the working window when none is configured
-// and the model's own is not known: Bedrock, which has no Models API here, and
-// the first rounds before the lookup answers. Every current Claude model has
+// and the model's own is not known: a Bedrock model its id does not name, and
+// the first rounds before a lookup answers. Every current Claude model has
 // at least this. Where the Models API says the model's max_input_tokens (1M on
 // current models, 200K on Haiku 4.5), that is used instead, held to
 // cloudWorkingContextCap: past that, each round costs more (input bills every
@@ -118,9 +121,13 @@ func (c *anthropicClient) ContextSize() int {
 }
 
 // modelWindow is the model's max_input_tokens from the Models API, 0 until it
-// is known or where it cannot be asked (Bedrock, no key).
+// is known or where it cannot be asked (no key). Bedrock has no such call; its
+// window comes from the model id (bedrockControl.window).
 func (c *anthropicClient) modelWindow() int {
-	if c.pathPrefix == bedrockPathPrefix || c.apiKey == "" || c.model == "" {
+	if c.pathPrefix == bedrockPathPrefix {
+		return c.bedrock.window(c.model)
+	}
+	if c.apiKey == "" || c.model == "" {
 		return 0
 	}
 	scheme := c.api.URLScheme

@@ -209,3 +209,22 @@ func TestTheCheckReportSaysWhatModelsRefused(t *testing.T) {
 		t.Errorf("a model moved off thinking off: %s", head)
 	}
 }
+
+// An application profile's ARN says nothing, so the picker names it and the
+// model it runs; a plain id still goes as itself, and a value not listed is
+// said to be so.
+func TestTheCurrentProfileIsNamed(t *testing.T) {
+	choices := []ModelChoice{
+		{Value: "arn:aws:bedrock:us-east-1:111122223333:application-inference-profile/abc123", Label: "log triage", Help: "Application inference profile, runs anthropic.claude-sonnet-5-5-v1:0"},
+		{Value: "us.anthropic.claude-opus-5-5-v1:0"},
+	}
+	if got := currentModelNote(choices, choices[0].Value); !strings.Contains(got, "log triage") || !strings.Contains(got, "claude-sonnet-5-5") {
+		t.Errorf("profile note = %q", got)
+	}
+	if got := currentModelNote(choices, choices[1].Value); got != "" {
+		t.Errorf("a listed plain id needs no note: %q", got)
+	}
+	if got := currentModelNote(choices, "something-else"); !strings.Contains(got, "not in this list") {
+		t.Errorf("unlisted note = %q", got)
+	}
+}

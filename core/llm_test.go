@@ -438,9 +438,13 @@ func TestListModelsOllamaAndRefusal(t *testing.T) {
 		w.Write([]byte(`{"models":[{"name":"llama3:8b"},{"name":"gemma:2b"},{"name":"llama3:8b"}]}`))
 	}))
 	defer srv.Close()
-	ids, err := ListModels(context.Background(), LLMProviderConfig{Provider: "ollama", Endpoint: srv.URL + "/v1"})
+	choices, err := ListModels(context.Background(), LLMProviderConfig{Provider: "ollama", Endpoint: srv.URL + "/v1"})
 	if err != nil {
 		t.Fatal(err)
+	}
+	var ids []string
+	for _, c := range choices {
+		ids = append(ids, c.Value)
 	}
 	if strings.Join(ids, ",") != "gemma:2b,llama3:8b" {
 		t.Errorf("ids = %v, want sorted and de-duplicated", ids)

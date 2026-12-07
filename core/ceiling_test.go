@@ -434,7 +434,11 @@ const (
 	// with. The summary is core's (the agent loop renders it) and the check
 	// reading a command out of it is orchestrate's, which must refuse a cut
 	// value rather than grant on what is left (HEAD stood at 2473).
-	coreExportCeiling = 2449
+	// 2450: ModelChoice, what ListModels now answers: an id, and for one
+	// that says nothing (a Bedrock application profile's ARN) a name and the
+	// model it runs, which the admin picker shows (HEAD stood at the edge of
+	// the slack, 2474).
+	coreExportCeiling = 2450
 
 	// coreExportSlack is a small band on the export count only. A file here
 	// legitimately grows an exported helper or two during ordinary work, and a

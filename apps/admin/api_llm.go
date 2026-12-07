@@ -797,16 +797,42 @@ func (a *AdminApp) handleLLMModels(table string) func(c *jsonapi.Call, req llmMo
 		if err := a.formTierKey(table, req.APIKey, &cfg); err != nil {
 			return map[string]any{"error": err.Error()}, nil
 		}
-		ids, err := ListModels(c.R.Context(), cfg)
+		choices, err := ListModels(c.R.Context(), cfg)
 		if err != nil {
 			return map[string]any{"error": "Could not list the models: " + err.Error()}, nil
 		}
 		note := fmt.Sprintf("What %s offers. Pick one, or type any id in the field.", ProviderTitle(req.Provider))
-		if req.Model != "" && !containsString(ids, req.Model) {
-			note += fmt.Sprintf(" The current value, %s, is not in this list.", req.Model)
+		if cur := strings.TrimSpace(req.Model); cur != "" {
+			note += currentModelNote(choices, cur)
 		}
-		return map[string]any{"suggestions": ids, "note": note}, nil
+		// A plain id goes as itself, as it always has; only a named choice
+		// needs the {value, label, help} the picker also reads.
+		list := make([]any, len(choices))
+		for i, ch := range choices {
+			if ch.Label == "" {
+				list[i] = ch.Value
+			} else {
+				list[i] = ch
+			}
+		}
+		return map[string]any{"suggestions": list, "note": note}, nil
 	}
+}
+
+// currentModelNote is what the picker says of the field's current value:
+// what a named choice (an application profile, whose ARN says nothing) is and
+// runs, or that the value is not in the list.
+func currentModelNote(choices []ModelChoice, cur string) string {
+	for _, c := range choices {
+		if c.Value != cur {
+			continue
+		}
+		if c.Label == "" {
+			return ""
+		}
+		return fmt.Sprintf(" The current value is %s (%s).", c.Label, c.Help)
+	}
+	return fmt.Sprintf(" The current value, %s, is not in this list.", cur)
 }
 
 // llmModelsQuery is the LLM form's current values a model list is asked
@@ -835,15 +861,6 @@ func (q llmModelsQuery) config() LLMProviderConfig {
 		Profile:    strings.TrimSpace(q.AWSProfile),
 		BedrockAPI: strings.TrimSpace(q.BedrockAPI),
 	}
-}
-
-func containsString(list []string, s string) bool {
-	for _, x := range list {
-		if x == s {
-			return true
-		}
-	}
-	return false
 }
 
 // tierKeyFrom is what the tier's "API key from" shows: the Keystore key it
