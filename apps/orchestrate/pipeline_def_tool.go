@@ -403,6 +403,7 @@ func (t *chatTurn) pipelineCreateOrUpdate(args map[string]any, isUpdate bool) (s
 	if err != nil {
 		return "", err
 	}
+	t.fileUnderRecord("pipeline", saved.ID, saved.OwningApp)
 	verb := "Created"
 	if isUpdate {
 		verb = "Updated"

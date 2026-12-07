@@ -1,7 +1,8 @@
 # Record conversations: Builder in the window, one conversation per record
 
 Status: design, 2026-12-05; open questions decided 2026-12-06. Phase 1 merged in 0.9.902;
-phase 2 (the record's page) built on main.
+phase 2 (the record's page) shipped in 0.9.904; phase 5 (Builder chat to the page) built on
+main for machines and pipelines.
 
 ## Why it exists
 
@@ -192,10 +193,15 @@ still deferred as today). Opened from Agents, a record conversation is always fu
 
 ### Builder chat to the page
 
-When Builder, in an ordinary chat, creates or changes a machine, pipeline, skill or tool, the
-session is filed under that record (its AppContext back-filled, only while it has none, so a
-chat that touched two records stays filed under the first). The record's page then opens that
-conversation in ✨, picking up where the chat left off. The chat itself is unchanged.
+When Builder, in an ordinary chat, creates or changes a machine or pipeline, the session is
+filed under that record (its AppContext set, only while it has none, so a chat that touched two
+records stays filed under the first). The record's page then opens that conversation, picking up
+where the chat left off. The chat itself is unchanged and stays in Builder's list in Agents.
+
+Only a person's own chat with Builder is filed: a Builder run another agent sent, a turn with
+nobody sending it, another agent's chat, and a chat already filed under something are left where
+they are. A record an app owns is not filed under, since its page is the app's. Skills and tools
+follow with phase 6.
 
 ### The hand-built path
 

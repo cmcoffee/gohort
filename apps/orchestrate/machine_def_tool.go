@@ -637,6 +637,7 @@ func (t *chatTurn) machineCreateOrUpdate(args map[string]any, isUpdate bool) (st
 	if err != nil {
 		return "", err
 	}
+	t.fileUnderRecord("machine", saved.ID, saved.OwningApp)
 
 	verb := "Created"
 	if isUpdate {
@@ -1110,6 +1111,7 @@ func (t *chatTurn) machineUpdatePhase(args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	t.fileUnderRecord("machine", saved.ID, saved.OwningApp)
 	Log("[orchestrate.machines] user=%q updated phase %q of machine %q: %s",
 		t.user, saved.Phases[idx].Name, saved.Name, strings.Join(changed, "; "))
 	out := fmt.Sprintf("Updated step %q of %q: changed %s. Every other step is untouched.",
@@ -1142,6 +1144,7 @@ func (t *chatTurn) machineRepair(args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	t.fileUnderRecord("machine", saved.ID, saved.OwningApp)
 	Log("[orchestrate.machines] user=%q repaired machine %q via tool: %s", t.user, saved.Name,
 		strings.Join(RepairLines(fixed), "; "))
 	out := fmt.Sprintf("Repaired %d thing%s in %q:\n- %s",

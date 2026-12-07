@@ -600,3 +600,102 @@ func TestAProposalCannotEmptyInstructionsThatAreWritten(t *testing.T) {
 		t.Errorf("a proposal emptying plan's prompt was taken: %v", err)
 	}
 }
+
+// Builder's own chat that creates or changes a machine or pipeline is filed
+// under it, so the record's page opens on the conversation that made it. The
+// first record a chat makes is the one: a conversation belongs to where it
+// started. A run another agent sent, another agent's chat, and a chat already
+// about something are left where they are.
+func TestBuildersChatIsFiledUnderTheRecordItMakes(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	turn := func(agent string, sess *ChatSession) *chatTurn {
+		return &chatTurn{app: app, user: user, udb: udb, ctx: context.Background(), agent: AgentRecord{ID: agent},
+			session: sess, sse: &sseWriter{live: &syncBuf{}}}
+	}
+	machine := func(tt *chatTurn, name string) string {
+		out, err := tt.machineGroupedToolDef().Handler(context.Background(), map[string]any{"action": "create", "name": name,
+			"phases": []any{map[string]any{"name": "talk", "prompt": "p", "resident": true}}})
+		if err != nil || !strings.Contains(out, "Created") {
+			t.Fatalf("create %s: %q %v", name, out, err)
+		}
+		def, _ := tt.findMachine(map[string]any{"name": name})
+		return def.ID
+	}
+
+	chat := &ChatSession{ID: "c1"}
+	b := turn(builderID, chat)
+	first := machine(b, "First")
+	if chat.AppContext != "record:machine:"+first {
+		t.Fatalf("Builder's chat that made a machine is filed under %q", chat.AppContext)
+	}
+	machine(b, "Second")
+	if chat.AppContext != "record:machine:"+first {
+		t.Errorf("a second machine re-filed the chat: %q", chat.AppContext)
+	}
+
+	p := &ChatSession{ID: "c2"}
+	if out, err := turn(builderID, p).pipelineGroupedToolDef().Handler(context.Background(), map[string]any{"action": "create", "name": "Summer",
+		"stages": []any{map[string]any{"name": "s", "kind": "worker", "prompt": "sum it"}}}); err != nil || !strings.Contains(out, "Created") {
+		t.Fatalf("pipeline create: %q %v", out, err)
+	}
+	if !strings.HasPrefix(p.AppContext, "record:pipeline:") {
+		t.Errorf("Builder's chat that made a pipeline is filed under %q", p.AppContext)
+	}
+
+	sent := &ChatSession{ID: "c3"}
+	st := turn(builderID, sent)
+	st.sentBy = "helper"
+	machine(st, "Sent")
+	other := &ChatSession{ID: "c4"}
+	machine(turn("someone-else", other), "Theirs")
+	about := &ChatSession{ID: "c5", AppContext: "guide:g1"}
+	machine(turn(builderID, about), "Elsewhere")
+	nobody := &ChatSession{ID: "c6"}
+	nt := turn(builderID, nobody)
+	nt.sse = nil
+	machine(nt, "Unwatched")
+	owned := &ChatSession{ID: "c7"}
+	turn(builderID, owned).fileUnderRecord("machine", "m-app", "some-app")
+	if owned.AppContext != "" {
+		t.Errorf("a machine an app owns took the chat: %q", owned.AppContext)
+	}
+	if sent.AppContext != "" || other.AppContext != "" || about.AppContext != "guide:g1" || nobody.AppContext != "" {
+		t.Errorf("filed where it should not be: sent %q, another agent %q, already about something %q, no person %q",
+			sent.AppContext, other.AppContext, about.AppContext, nobody.AppContext)
+	}
+}
+
+// Through a real send in Agents: the conversation Builder made a machine in
+// is stored filed under it, so the machine's page opens on it, and it is
+// still Builder's conversation in Agents.
+func TestTheMachinesPageOpensOnTheChatThatMadeIt(t *testing.T) {
+	T, udb, user := newTestOrchestrate(t)
+	pinRootDB(t)
+	T.LLM = &FakeLLM{Turns: []FakeTurn{
+		{ToolCalls: []ToolCall{{ID: "1", Name: "machine", Args: map[string]any{"action": "create", "name": "Greeter",
+			"phases": []any{map[string]any{"name": "talk", "prompt": "Greet them.", "resident": true}}}}}},
+		{Content: "Built Greeter."},
+	}}
+	builder, ok := loadAgent(udb, builderID)
+	if !ok {
+		t.Fatal("no Builder")
+	}
+	body, _ := json.Marshal(map[string]any{"message": "build me a greeter machine", "session_id": "s-build"})
+	T.handleSend(httptest.NewRecorder(), asUser(httptest.NewRequest("POST", "/api/send?agent_id="+builderID, strings.NewReader(string(body))), user), udb, user, builder)
+
+	def, found := (&chatTurn{user: user, udb: udb}).findMachine(map[string]any{"name": "Greeter"})
+	if !found {
+		t.Fatal("the machine was not made")
+	}
+	got, ok := recordSession(udb, recordRef{Kind: "machine", ID: def.ID})
+	if !ok || got.ID != "s-build" {
+		t.Fatalf("the machine's page opens on %q (found %v), not the chat that made it", got.ID, ok)
+	}
+	inAgents := false
+	for _, s := range listChatSessions(udb, builderID) {
+		inAgents = inAgents || s.ID == "s-build"
+	}
+	if !inAgents {
+		t.Error("filing it took the chat out of Builder's list in Agents")
+	}
+}

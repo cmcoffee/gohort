@@ -576,6 +576,25 @@ func (t *chatTurn) recordWindowTurn(kind string) bool {
 	return false
 }
 
+// fileUnderRecord files this conversation under the machine or pipeline it
+// just created or changed, so the record's page opens on the conversation
+// that made it rather than on an empty one (phase 5 of
+// docs/design/record-conversations.md). Only Builder's own chat with a person
+// sending: a run another agent sent, a channel or a scheduled fire is not the
+// person's conversation about the record. Never re-filed: a conversation
+// belongs to where it started, so one already about a record (or anything
+// else) stays where it is, and the first record a chat makes or changes is
+// the one it is filed under. A record an app owns has the app's page instead.
+func (t *chatTurn) fileUnderRecord(kind, id, owningApp string) {
+	if t == nil || t.session == nil || t.sse == nil || t.sentBy != "" || t.agent.ID != builderID {
+		return
+	}
+	if id == "" || owningApp != "" || strings.TrimSpace(t.session.AppContext) != "" {
+		return
+	}
+	t.session.AppContext = recordRef{Kind: kind, ID: id}.context()
+}
+
 // recordWindowRefusal is what Builder's own machine or pipeline tool says
 // when it is asked to write from a record's window, where a change is a
 // proposal for the person to review.
