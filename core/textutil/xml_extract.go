@@ -121,6 +121,17 @@ func ExtractXML(data []byte, spec ExtractSpec) ([]byte, error) {
 // (dec.Strict = false) so quirky-but-real server XML still parses, and a
 // pass-through CharsetReader so a declared non-utf8 charset doesn't hard-fail.
 func parseXMLTree(data []byte) (*xmlNode, error) {
+	root, err := parseXMLTreePartial(data)
+	if err != nil {
+		return nil, err
+	}
+	return root, nil
+}
+
+// parseXMLTreePartial is parseXMLTree that also hands back what it built
+// before an error: a document cut off by a read limit is still a tree up to
+// the cut, which is how FeedText reads the entries before it.
+func parseXMLTreePartial(data []byte) (*xmlNode, error) {
 	dec := xml.NewDecoder(bytes.NewReader(data))
 	dec.Strict = false
 	dec.CharsetReader = func(_ string, input io.Reader) (io.Reader, error) { return input, nil }
@@ -132,7 +143,11 @@ func parseXMLTree(data []byte) (*xmlNode, error) {
 			break
 		}
 		if err != nil {
-			return nil, fmt.Errorf("invalid XML: %w", err)
+			var root *xmlNode
+			if len(shadow.children) > 0 {
+				root = shadow.children[0]
+			}
+			return root, fmt.Errorf("invalid XML: %w", err)
 		}
 		switch t := tok.(type) {
 		case xml.StartElement:

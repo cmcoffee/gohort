@@ -1406,6 +1406,8 @@ func fetchArticleInternal(target_url string, max_chars int) (string, SourceMeta,
 	var text string
 	if is_pdf {
 		text = extractPDFText(body)
+	} else if feed, ok := feedText(content_type, body); ok {
+		text = feed
 	} else {
 		html_str := string(body)
 		meta = extractMeta(html_str, meta)
@@ -1454,6 +1456,19 @@ func fetchArticleInternal(target_url string, max_chars int) (string, SourceMeta,
 		text += "..."
 	}
 	return text, meta, nil
+}
+
+// feedText reads an RSS or Atom feed as text (textutil.FeedText), when the
+// response is one. Read as a page, its entries' escaped HTML came back as
+// markup, so a search of the saved copy matched tags instead of the notes.
+func feedText(contentType string, body []byte) (string, bool) {
+	ct := strings.ToLower(contentType)
+	head := strings.TrimSpace(string(body[:min(len(body), 512)]))
+	if !strings.Contains(ct, "xml") && !strings.Contains(ct, "rss") && !strings.Contains(ct, "atom") &&
+		!strings.HasPrefix(head, "<?xml") && !strings.HasPrefix(head, "<rss") && !strings.HasPrefix(head, "<feed") {
+		return "", false
+	}
+	return textutil.FeedText(body)
 }
 
 // extractMetaContent finds a <meta> tag by name or property and returns its content.

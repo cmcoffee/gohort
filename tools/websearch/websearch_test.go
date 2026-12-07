@@ -169,3 +169,29 @@ func TestAPrivateSearchIsWatched(t *testing.T) {
 		t.Fatalf("the record: %+v", ev)
 	}
 }
+
+// A feed is read as a feed by its content type or, served as anything, by
+// how it opens; a page is left to the page reader.
+func TestAFetchedFeedIsReadAsText(t *testing.T) {
+	atom := []byte(`<feed xmlns="http://www.w3.org/2005/Atom"><title>F</title><entry><title>v1</title><content type="html">&lt;p&gt;Notes.&lt;/p&gt;</content></entry></feed>`)
+	rss := []byte(`<?xml version="1.0"?><rss version="2.0"><channel><title>R</title><item><title>i</title><description>d</description></item></channel></rss>`)
+	for name, c := range map[string]struct {
+		ct   string
+		body []byte
+		ok   bool
+	}{
+		"atom by type":        {"application/atom+xml; charset=utf-8", atom, true},
+		"atom served as text": {"text/plain", atom, true},
+		"rss by how it opens": {"", rss, true},
+		"a page":              {"text/html", []byte(`<html><body><p>hi</p></body></html>`), false},
+		"xml that is no feed": {"application/xml", []byte(`<multistatus xmlns="DAV:"/>`), false},
+	} {
+		got, ok := feedText(c.ct, c.body)
+		if ok != c.ok {
+			t.Errorf("%s: read as a feed = %v", name, ok)
+		}
+		if ok && strings.Contains(got, "<") {
+			t.Errorf("%s: markup survived: %s", name, got)
+		}
+	}
+}
