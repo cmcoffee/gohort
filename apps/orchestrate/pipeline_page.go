@@ -166,9 +166,6 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 	}
 
 	tools := pipelineTools(def, mine)
-	if ed.ok {
-		tools = T.withBuilderLink(tools, orchPath("pipeline?id=")+url_(def.ID))
-	}
 	page := ui.Page{
 		Title:     def.Name,
 		ShowTitle: true,
@@ -361,27 +358,15 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 		return
 	}
 	page.Sections = withoutEmptySections(page.Sections)
-	// Someone who may change it gets the conversation with Builder
-	// (recordPage), unless they asked for the editor or there is no model to
-	// answer; the editor links back to it.
-	if ed.ok && T.recordPageWanted(r) {
-		page = recordPage{
-			Chat:    pipelineAssist(def),
-			Hand:    orchPath("pipeline?id=") + url_(def.ID) + "&hand=1",
-			Name:    pipelineNameForm(def),
-			Picture: pipelineMapCard(def),
-			Tools:   pipelineTools(def, mine),
-			Keep:    []string{"Run it", "Last change", "Assign to agents", "Who may run this pipeline", "Shared with you"},
-		}.from(page)
-	} else {
-		// The editor's ✨: the same conversation, in a dialog.
+	// Someone who may change it gets ✨ Use Builder over the editor, when
+	// there is a model to answer.
+	if ed.ok && T.builderOnEditor() {
 		page.Head.JS(pipelineAssist(def).js())
 	}
 	page.ServeHTTP(w, r)
 }
 
-// pipelineNameForm is a pipeline's name and what it is for, on the editor
-// and the record page alike.
+// pipelineNameForm is a pipeline's name and what it is for, on the editor.
 func pipelineNameForm(def PipelineDef) ui.FormPanel {
 	return ui.FormPanel{
 		Source:  orchPath("api/pipelines/") + url_(def.ID),
@@ -401,8 +386,7 @@ func pipelineNameForm(def PipelineDef) ui.FormPanel {
 	}
 }
 
-// pipelineTools are Export and Duplicate, on the editor and the record page
-// alike.
+// pipelineTools are Export and Duplicate, on the editor.
 func pipelineTools(def PipelineDef, mine bool) []ui.ToolbarAction {
 	return []ui.ToolbarAction{exportToolbarAction("pipeline", def.ID, def.Name,
 		orchPath("api/pipelines/")+url_(def.ID)+"/export", mine), {

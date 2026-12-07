@@ -87,7 +87,7 @@ the record's session:
 - **Where it opens.** Creating: + New on the Extensions list opens the window as a dialog over
   the list, with no page of its own; Create lands in the new record's editor, and Start blank
   instead goes to the blank editor. An old link to the New page redirects to the list with the
-  window opening. Editing: the record's page is the conversation (below).
+  window opening. Editing: ✨ Use Builder on the record's editor opens the window (see The record's page).
 
 - **No session list, no agent picker, no channels.** The conversation, the composer, and the
   review pane beside it (the draft as it would be saved, as today).
@@ -114,26 +114,25 @@ existing registries.
 
 ### The record's page
 
-Decided 2026-12-06, replacing an earlier plan to dock the conversation beside the full editor.
-A machine or a pipeline is many parts wired together, unlike a skill or an integration, which is
-one form. Showing every part as a form beside the conversation puts the complexity back on the
-screen, so the conversation is the way they are built, and the page shows only what a person
-needs beside it.
+**Revised 2026-12-07 at the owner's request: the record's page is its editor.** The owner found
+the editor, with the flow chart on top, a clearer picture of what happens than the
+conversation page, and asked for Builder as a button on it instead.
 
-- **Opening a machine or pipeline shows Builder's conversation about it,** the record's
-  conversation, as the main column. Beside it: the **name and description**, editable in place
-  with their own Save (unsaved edits stay in the browser, as any form's do); **Edit by hand**,
-  Export and Duplicate; the **latest proposal's review** with Apply and Open in Agents; and the
-  **picture**, where a step or stage clicked opens in the editor.
-- **Below them, the sections that are not building it,** taken from the editor as they are:
-  Try it or Run it, the last change's Undo, Assign to agents, and who may run it.
-- **The full editor is one click away** (Edit by hand, `?hand=1`), and links back with Work on
-  it with Builder. It keeps its ✨ dialog: the same conversation, for someone editing by hand.
-- **Start blank lands in the editor,** being the hand-built way in. Create lands on the record's
-  page.
-- **With no model to answer,** the page is the editor, as before. Someone a record is shared
-  with only to run gets the read-only page, unchanged.
-- On a phone the two columns stack: the conversation, then the record.
+- **Opening a machine or pipeline shows its editor,** the flow chart on top and the rail of its
+  parts on the left, as when it was built by hand.
+- **✨ Use Builder** sits at the top of that rail and opens Builder's conversation about the
+  record in a dialog: the same conversation, proposals reviewed beside it, Apply, Open in Agents.
+  On a phone, where the rail is one row, it is the row's first entry. With no model to answer
+  there is no button.
+- **There is one way in to Builder on the page.** The conversation page (built in phase 2), its
+  Edit by hand, the editor's Work on it with Builder and the ✨ in the first card's corner are
+  gone. `?hand=1` in an old link still opens the editor.
+- **Start blank and Create both land in the editor.** Someone a record is shared with only to
+  run gets the read-only page, unchanged.
+
+Phase 2 (2026-12-06) had made the conversation the page, with the name and description beside
+it and the parts built in the conversation. It read as a different tool from the editor, and
+the editor was where the picture of the record was.
 
 Records that are a single form (skills, integrations) are the other shape:
 `FormPanel.AssistBeside` (0.9.900, 0.9.901), the form on the left and its assistant on the right,
@@ -250,8 +249,9 @@ as today.
    create and edit windows, `propose_record_change` and the review pane, approvals in the window,
    Open in Agents, the hand-built way in carrying the draft. The create window opens over the
    Extensions list.
-2. **The record's page.** Opening a machine or pipeline is the conversation, beside its name,
-   description, the latest proposal and the picture; the full editor is Edit by hand.
+2. ~~**The record's page.** Opening a machine or pipeline is the conversation, beside its name,
+   description, the latest proposal and the picture; the full editor is Edit by hand.~~ Built,
+   then revised: the page is the editor, with ✨ Use Builder (see The record's page).
 3. ~~**Sections.** Section ✨ on machine and pipeline editors; focus on every turn.~~ Built as
    a focus picked from the picture, then removed (see Focus, removed).
 4. **Light and full.** Built as held-back tools: a record send gets the light set and the rest
@@ -279,9 +279,8 @@ Each phase on its own branch, merged when checked live.
    record named.
 7. **Creating opens over the list.** + New machine and + New pipeline open the window as a
    dialog on Extensions; Create lands in the editor. The New pages are gone.
-8. **The record's page is the conversation,** with only the name and description as fields
-   beside it; the parts are built in the conversation or by hand in the editor (see The
-   record's page). This replaces docking the conversation beside the full editor.
+8. **The record's page is its editor,** with ✨ Use Builder at the top of the rail opening the
+   conversation in a dialog (revised 2026-12-07; the conversation page is gone).
 9. **Unsaved edits to the name and description stay in the browser,** saved with their own
    Save, never stored with the draft.
 10. **No focus.** A record's conversation is about the whole record. Phase 3's focus was built

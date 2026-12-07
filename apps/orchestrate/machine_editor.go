@@ -92,7 +92,7 @@ func machineEditorSpec(def MachineDef, cat editorCatalog) map[string]any {
 }
 
 // machineNameFields are a machine's name and what it is for: the start of
-// the editor's form, and the whole of the record page's.
+// the editor's form.
 func machineNameFields() []ui.FormField {
 	return []ui.FormField{
 		// The page is titled with this, and so is the browser tab.

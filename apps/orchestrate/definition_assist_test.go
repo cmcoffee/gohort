@@ -16,8 +16,8 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 )
 
-// windowHarness is a stand-in page for the record window: a header slot for
-// its button, a modal that records what it mounts, fetch calls answered by
+// windowHarness is a stand-in page for the record window: the left rail and
+// a header slot for its button (noRail = true takes the rail away), a modal that records what it mounts, fetch calls answered by
 // the test, and the window events the conversation pane raises.
 const windowHarness = `
 function node(tag) {
@@ -30,10 +30,14 @@ function node(tag) {
   return n;
 }
 function text(n) { return (n.textContent || '') + n.kids.map(text).join(' '); }
-var slot = node('span');
+var slot = node('span'), rail = node('div'), noRail = false;
 var found = {}, docListeners = {};
 var document = {createElement: node, getElementById: function() { return null; },
-  querySelector: function(sel) { return found[sel] || (sel === '.ui-section .ui-section-h-r' ? slot : null); },
+  querySelector: function(sel) {
+    if (found[sel]) return found[sel];
+    if (sel === '.ui-secnav-rail') return noRail ? null : rail;
+    return sel === '.ui-section .ui-section-h-r' ? slot : null;
+  },
   addEventListener: function(k, fn) { (docListeners[k] = docListeners[k] || []).push(fn); }};
 function requestAnimationFrame() {}
 var modal = null, panels = [], mountedIn = [], calls = [], listeners = {};
@@ -86,8 +90,8 @@ func runWindow(t *testing.T, js, steps string) {
 func TestTheRecordWindowReviewsAndApplies(t *testing.T) {
 	runWindow(t, machineAssist(MachineDef{ID: "m1"}).js(), `
   await sleep(80);
-  var b = slot.kids[0];
-  check('the button is in the header, labelled', b && b.textContent === '✨ Get assistance');
+  var b = rail.kids[0];
+  check('the button is at the top of the left rail, labelled', b && b.textContent === '✨ Use Builder' && slot.kids.length === 0);
   b.onclick();
   check('it asks for the machine\'s conversation', calls.length === 1 && calls[0].url === '/orchestrate/api/machines/m1/conversation');
   calls[0].res(answer({session_id: 's1', agents_url: '/orchestrate/?agent=seed-builder&session=s1', has: false}));
@@ -523,18 +527,18 @@ func TestBuilderMayRunTheRecordItsConversationIsAbout(t *testing.T) {
 	}
 }
 
-// onRecordPage is whether a served page is the record's conversation: the
-// region that lays it out.
-func onRecordPage(body string) bool {
-	return strings.Contains(body, `"action":"orchestrate_record_page"`)
+// A page with no left rail puts ✨ Use Builder in the first section's head.
+func TestUseBuilderWithoutARailGoesInTheFirstSection(t *testing.T) {
+	runWindow(t, "noRail = true;\n"+machineAssist(MachineDef{ID: "m1"}).js(), `
+  check('the button is in the first section\'s head', slot.kids.length === 1 && slot.kids[0].textContent === '✨ Use Builder' && rail.kids.length === 0);`)
 }
 
-// A machine's page is the conversation with Builder, beside its name and
-// description, the latest proposal and the picture; the steps are built in
-// the conversation, and the full editor is one click away. With no model to
-// answer, or asked for (?hand=1), the page is the editor, which links back.
-// Starting blank is building by hand, so it lands in the editor.
-func TestAMachinesPageIsTheConversation(t *testing.T) {
+// A machine's page is its editor, with the flow chart on top; ✨ Use Builder
+// opens Builder's conversation about it in a dialog. With no model to answer
+// there is no button. The conversation page that opened by default (phase 2)
+// is gone, at the owner's request: the editor reads better. Starting blank
+// lands in the editor too.
+func TestAMachinesPageIsTheEditor(t *testing.T) {
 	app, udb, user := newTestOrchestrate(t)
 	def := SaveMachineDef(udb, MachineDef{Owner: user, Name: "Triage", Start: "sort",
 		Phases: []MachinePhase{{Name: "sort", Prompt: "decide", Next: "answer"}, {Name: "answer", Prompt: "reply", Resident: true}}})
@@ -543,107 +547,53 @@ func TestAMachinesPageIsTheConversation(t *testing.T) {
 		app.handleMachinePage(w, asUser(httptest.NewRequest("GET", "/orchestrate/machine?id="+def.ID+q, nil), user))
 		return w.Body.String()
 	}
-	if body := get(""); onRecordPage(body) || !strings.Contains(body, "Add a step") {
-		t.Error("with no model to answer, the page should be the editor")
+	if body := get(""); !strings.Contains(body, "Add a step") || strings.Contains(body, "window.orchDefinitionAssist(") {
+		t.Error("with no model to answer, the page should be the editor with no Builder button")
 	}
 	app.LLM = &FakeLLM{}
-	body := get("")
-	if !onRecordPage(body) {
-		t.Fatal("with a model, the machine's page should be the conversation")
-	}
-	for _, want := range []string{`"base":"/orchestrate/api/machines/` + def.ID + `/conversation"`, "Edit by hand", "When to use this", "machine-map",
-		"Try it", "Assign to agents", "Who may run this machine"} {
-		if !strings.Contains(body, want) {
-			t.Errorf("the machine's page is missing %q", want)
+	for _, q := range []string{"", "&hand=1"} {
+		body := get(q)
+		for _, want := range []string{"Add a step", "machine-map", "window.orchDefinitionAssist(", `"base":"/orchestrate/api/machines/` + def.ID + `/conversation"`} {
+			if !strings.Contains(body, want) {
+				t.Errorf("the machine's page (%q) is missing %q", q, want)
+			}
 		}
-	}
-	for _, not := range []string{"Starts at", "Add a step", "What is still missing", "Work on it with Builder", "window.orchDefinitionAssist("} {
-		if strings.Contains(body, not) {
-			t.Errorf("the machine's page shows %q, which is the editor's", not)
+		for _, not := range []string{"orchestrate_record_page", "Work on it with Builder", "Edit by hand"} {
+			if strings.Contains(body, not) {
+				t.Errorf("the machine's page (%q) still has %q", q, not)
+			}
 		}
-	}
-	hand := get("&hand=1")
-	if onRecordPage(hand) || !strings.Contains(hand, "Add a step") || !strings.Contains(hand, "Work on it with Builder") || !strings.Contains(hand, "window.orchDefinitionAssist(") {
-		t.Error("?hand=1 should be the editor, with the way back to Builder")
 	}
 	w := httptest.NewRecorder()
 	app.handleMachinePage(w, asUser(httptest.NewRequest("GET", "/orchestrate/machine?new=1", nil), user))
-	if loc := w.Header().Get("Location"); !strings.HasSuffix(loc, "&hand=1") {
+	if loc := w.Header().Get("Location"); !strings.Contains(loc, "machine?id=") {
 		t.Errorf("starting blank should land in the editor: %q", loc)
 	}
 }
 
-// The same for a pipeline: the conversation beside its name and description,
-// running it below, the stages in the editor.
-func TestAPipelinesPageIsTheConversation(t *testing.T) {
+// The same for a pipeline.
+func TestAPipelinesPageIsTheEditor(t *testing.T) {
 	app, _, user, def := stageEditFixture(t)
-	get := func(q string) string {
+	get := func() string {
 		w := httptest.NewRecorder()
-		app.handlePipelinePage(w, asUser(httptest.NewRequest("GET", "/orchestrate/pipeline?id="+def.ID+q, nil), user))
+		app.handlePipelinePage(w, asUser(httptest.NewRequest("GET", "/orchestrate/pipeline?id="+def.ID, nil), user))
 		return w.Body.String()
 	}
-	if body := get(""); onRecordPage(body) || !strings.Contains(body, "What it will do") {
-		t.Error("with no model to answer, the page should be the editor")
+	if body := get(); !strings.Contains(body, "What it will do") || strings.Contains(body, "window.orchDefinitionAssist(") {
+		t.Error("with no model to answer, the page should be the editor with no Builder button")
 	}
 	app.LLM = &FakeLLM{}
-	body := get("")
-	if !onRecordPage(body) {
-		t.Fatal("with a model, the pipeline's page should be the conversation")
-	}
-	for _, want := range []string{`"base":"/orchestrate/api/pipelines/` + def.ID + `/conversation"`,
-		"Edit by hand", "What it is for", "Run it", "Assign to agents", "Who may run this pipeline"} {
+	body := get()
+	for _, want := range []string{"What it will do", "window.orchDefinitionAssist(", `"base":"/orchestrate/api/pipelines/` + def.ID + `/conversation"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the pipeline's page is missing %q", want)
 		}
 	}
-	for _, not := range []string{"What it will do", "Worth a look", "Work on it with Builder", "window.orchDefinitionAssist("} {
+	for _, not := range []string{"orchestrate_record_page", "Work on it with Builder", "Edit by hand"} {
 		if strings.Contains(body, not) {
-			t.Errorf("the pipeline's page shows %q, which is the editor's", not)
+			t.Errorf("the pipeline's page still has %q", not)
 		}
 	}
-	if hand := get("&hand=1"); onRecordPage(hand) || !strings.Contains(hand, "Work on it with Builder") || !strings.Contains(hand, "window.orchDefinitionAssist(") {
-		t.Error("?hand=1 should be the editor, with the way back to Builder")
-	}
-	w := httptest.NewRecorder()
-	app.handlePipelinePage(w, asUser(httptest.NewRequest("GET", "/orchestrate/pipeline?new=1", nil), user))
-	if loc := w.Header().Get("Location"); !strings.HasSuffix(loc, "&hand=1") {
-		t.Errorf("starting blank should land in the editor: %q", loc)
-	}
-}
-
-// The page's region, run: the conversation in the wide column on the
-// record's own conversation; beside it the name and description, the tools
-// and the picture, and the latest proposal with Apply under it; and a step
-// clicked in the picture opening in the editor.
-func TestTheRecordPageMountsTheConversation(t *testing.T) {
-	runWindow(t, "", `
-  var host = node('div');
-  var cfg = {noun: 'machine', base: '/orchestrate/api/machines/m1/conversation', hand: '/orchestrate/machine?id=m1&hand=1', panel: {type: 'agent_loop_panel'}};
-  window.orchRecordPage({cfg: cfg, chat_sub: 'ask', side_sub: 'name', name: {type: 'form_panel'}, tools: {type: 'toolbar'}, picture: {type: 'card'}}, host);
-  var wrap = host.kids[0], left = wrap.kids[0], right = wrap.kids[1];
-  check('two columns, Builder and the machine', /Builder/.test(text(left)) && /This machine/.test(text(right)));
-  check('the name, tools and picture are mounted beside it',
-    mountedIn[0] === right.kids[2] && panels[0].type === 'form_panel' && mountedIn[1] === right.kids[3] && panels[1].type === 'toolbar' &&
-    mountedIn[2] === right.kids[6] && panels[2].type === 'card');
-  check('it reads the machine\'s conversation', calls.length === 1 && calls[0].url === '/orchestrate/api/machines/m1/conversation');
-  calls[0].res(answer({session_id: 's1', agents_url: '/orchestrate/?agent=seed-builder&session=s1', has: true, name: 'Triage', from: 'f1',
-    changed: ['added dig'], changes: [{label: 'New step "dig"', current: '', value: 'look'}]}));
-  await sleep(10);
-  check('the conversation is in the wide column, on the record\'s conversation',
-    panels.length === 4 && mountedIn[3] === left.kids[2] && panels[3].session_id === 's1' &&
-    panels[3].send_url === '/orchestrate/api/machines/m1/conversation/send');
-  var pane = right.kids[4], bar = right.kids[5], apply = bar.kids[1];
-  check('the proposal is in the review', /Proposed change to Triage/.test(text(pane)));
-  check('Open in Agents and Apply are under it', bar.kids[0].textContent === 'Open in Agents' && apply.textContent === 'Apply this change' && apply.style.display === '');
-  apply.onclick();
-  check('Apply sends what it was reviewed against', calls[1].url === '/orchestrate/api/machines/m1/conversation/apply' && calls[1].body.from === 'f1');
-  calls[1].res(answer({id: 'm1'}));
-  await sleep(10);
-  check('and reloads to show what was stored', location.reloaded);
-
-  var step = {getAttribute: function(k) { return k === 'href' ? '#dig' : null; }};
-  docListeners.click[0]({target: {closest: function(sel) { return sel === '.machine-map a' ? step : null; }}, preventDefault: function() {}});
-  check('a step in the picture opens in the editor', location.href === '/orchestrate/machine?id=m1&hand=1#dig');`)
 }
 
 // A proposal is the whole record, so a step's prompt left out of it reads as

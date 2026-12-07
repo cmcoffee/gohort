@@ -1010,12 +1010,14 @@ func TestNeitherDraftingDoorIsADialog(t *testing.T) {
 		Phases: []MachinePhase{{Name: "s", Prompt: "p", Resident: true}}})
 	adminAuth(t, user)
 
-	// The editor's own door is ✨ Get assistance (definition_assist.go): the
+	// The editor's own door is ✨ Use Builder (definition_assist.go): the
 	// framework's stacked modal rather than a native <dialog>, holding
-	// Builder's conversation about this machine.
+	// Builder's conversation about this machine. Offered when there is a
+	// model to answer.
+	app.LLM = &FakeLLM{}
 	editor := renderMachinePage(t, app, user, def.ID)
 	if !strings.Contains(editor, `orchDefinitionAssist({"noun":"machine","base":"/orchestrate/api/machines/`+def.ID+`/conversation"`) {
-		t.Error("the editor does not offer ✨ Get assistance on this machine")
+		t.Error("the editor does not offer ✨ Use Builder on this machine")
 	}
 	if strings.Contains(editor, "Describe a change") || strings.Contains(editor, `"post_url":"api/machines/`+def.ID+`/revise"`) {
 		t.Error("the one-shot describe-a-change form is still on the page")

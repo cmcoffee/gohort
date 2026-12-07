@@ -315,7 +315,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 					// you author. Export downloads the same JSON the
 					// bundle carries; Duplicate lands in the copy, so
 					// trying something drastic never costs the original.
-					ui.Toolbar{Actions: T.withBuilderLink(machineTools(def, mine), orchPath("machine?id=")+url_(def.ID))},
+					ui.Toolbar{Actions: machineTools(def, mine)},
 				}},
 			},
 		},
@@ -486,32 +486,18 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 	T.serveMachineEditor(w, r, page, def, mine)
 }
 
-// serveMachineEditor serves the machine's page: the conversation with
-// Builder (recordPage), or with ?hand=1 or no model to answer, the editor.
+// serveMachineEditor serves the machine's page, the editor, with ✨ Use
+// Builder over it when there is a model to answer.
 func (T *OrchestrateApp) serveMachineEditor(w http.ResponseWriter, r *http.Request, page ui.Page, def MachineDef, mine bool) {
 	page.Sections = withoutEmptySections(page.Sections)
-	if T.recordPageWanted(r) {
-		page = recordPage{
-			Chat: machineAssist(def),
-			Hand: orchPath("machine?id=") + url_(def.ID) + "&hand=1",
-			Name: ui.FormPanel{
-				Source: machineAPIBase(def) + "/meta", PostURL: machineAPIBase(def) + "/meta",
-				HistoryURL: machineAPIBase(def) + "/revisions", HistoryLabel: "Version history",
-				Fields: machineNameFields(),
-			},
-			Picture: machineMapCard(def),
-			Tools:   machineTools(def, mine),
-			Keep:    []string{"Try it", "Run it", "Last change", "Assign to agents", "Who may run this machine", "Shared with you to edit"},
-		}.from(page)
-	} else {
-		// The editor's ✨: the same conversation, in a dialog.
+	if T.builderOnEditor() {
 		page.Head.JS(machineAssist(def).js())
 	}
 	page.ServeHTTP(w, r)
 }
 
 // machineTools are Export (the portable recipe) and Duplicate (a copy to
-// experiment on, opened), on the editor and the record page alike.
+// experiment on, opened), on the editor.
 func machineTools(def MachineDef, mine bool) []ui.ToolbarAction {
 	return []ui.ToolbarAction{exportToolbarAction("machine", def.ID, def.Name,
 		orchPath("api/machines/")+url_(def.ID)+"/export", mine), {
@@ -521,16 +507,6 @@ func machineTools(def MachineDef, mine bool) []ui.ToolbarAction {
 		URL:    "machine_duplicate",
 		Data:   def.ID,
 	}}
-}
-
-// withBuilderLink adds the way back from the editor to the record's page,
-// where Builder is, when there is a model for Builder to answer with.
-func (T *OrchestrateApp) withBuilderLink(tools []ui.ToolbarAction, page string) []ui.ToolbarAction {
-	if T.LLM == nil {
-		return tools
-	}
-	return append([]ui.ToolbarAction{{Label: "Work on it with Builder", Method: "GET", URL: page,
-		Title: "Back to the conversation with Builder about it"}}, tools...)
 }
 
 // serveSharedMachinePage is what a RECIPIENT sees: the same machine, with

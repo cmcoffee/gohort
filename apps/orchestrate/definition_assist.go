@@ -171,89 +171,18 @@ func (d definitionAssist) panel() ui.AgentLoopPanel {
 	return p
 }
 
-// recordPage is a machine's or a pipeline's own page while Builder can be
-// asked (docs/design/record-conversations.md, The record's page): Builder's
-// conversation, and beside it the record's name and description, the latest
-// proposal with Apply, and the picture. Under them, the editor's sections
-// that are not building it (Keep, by title): trying or running it, Undo, the
-// agents that carry it and who may run it. A machine or pipeline is many
-// parts wired together, so the parts are not on this page: they are built in
-// the conversation, and the full editor (Hand) is one click away.
-type recordPage struct {
-	Chat    definitionAssist
-	Hand    string
-	Name    ui.FormPanel
-	Picture ui.Component
-	Tools   []ui.ToolbarAction
-	Keep    []string
-}
-
-// recordPageWanted is whether a request for a record's page gets the
-// conversation: Builder has a model to answer with, and the person did not
-// ask for the editor (?hand=1).
-func (T *OrchestrateApp) recordPageWanted(r *http.Request) bool {
-	return T.LLM != nil && r.URL.Query().Get("hand") != "1"
-}
-
-// from is the record's page made from its editor's: the same title, way
-// back and head (the client actions Try, Undo, Export and Duplicate use),
-// and the sections Keep names, in the editor's order. The conversation and
-// the record beside it are one region the window script lays out, above the
-// kept sections, which stack as they do on the editor.
-func (rp recordPage) from(editor ui.Page) ui.Page {
-	head := editor.Head
-	if head == nil {
-		head = ui.NewHead()
-	}
-	d := rp.Chat
-	d.Panel = d.panel()
-	d.Panel.Height = "min(70vh, 46rem)"
-	part := map[string]string{"machine": "step", "pipeline": "stage"}[d.Noun]
-	tools := append([]ui.ToolbarAction{{Label: "Edit by hand", Method: "GET", URL: rp.Hand,
-		Title: "The full editor: every " + part + " and setting as a form"}}, rp.Tools...)
-	head.CSS(recordPageCSS).ClientAction("orchestrate_record_page", "function(ctx){ window.orchRecordPage(ctx.args, ctx.host); }")
-	page := ui.Page{
-		Title: editor.Title, ShowTitle: true, BackURL: editor.BackURL, Nav: editor.Nav,
-		MaxWidth: "100%", Head: head,
-		Sections: []ui.Section{{NoChrome: true, Body: ui.ClientRegion{Action: "orchestrate_record_page", Args: map[string]any{
-			"cfg": struct {
-				definitionAssist
-				Hand string `json:"hand"`
-			}{d, rp.Hand},
-			"chat_sub": "Ask about this " + d.Noun + ", or for a change to any part of it. A change is shown beside the conversation first; nothing is saved until you apply it.",
-			"side_sub": "Its name and what it is for. Everything else, ask Builder, or edit it by hand.",
-			"name":     rp.Name,
-			"tools":    ui.Toolbar{Actions: tools},
-			"picture":  rp.Picture,
-		}}}},
-	}
-	keep := map[string]bool{}
-	for _, t := range rp.Keep {
-		keep[t] = true
-	}
-	for _, sec := range editor.Sections {
-		if keep[sec.Title] {
-			page.Sections = append(page.Sections, sec)
-		}
-	}
-	return page
-}
-
-// recordPageCSS lays the region out: the conversation in the wider column,
-// the record beside it, stacked on a narrow screen.
-const recordPageCSS = `
-.rp-wrap{display:grid;grid-template-columns:minmax(0,1.4fr) minmax(0,1fr);gap:1rem;align-items:start;margin-bottom:1rem}
-.rp-wrap > .ui-section{margin-bottom:0;min-width:0}
-@media (max-width: 900px){.rp-wrap{grid-template-columns:1fr}}
-.rp-review.da-review{max-height:min(60vh, 36rem);margin-top:.6rem}
-.da-actions{display:flex;flex-wrap:wrap;gap:.5rem;justify-content:flex-end;margin-top:.5rem}
-.da-actions:empty{display:none}
-`
+// builderOnEditor reports whether a record's editor offers ✨ Use Builder:
+// there is a model for Builder to answer with. The editor is the record's
+// page; Builder is a dialog over it (docs/design/record-conversations.md,
+// The record's page).
+func (T *OrchestrateApp) builderOnEditor() bool { return T.LLM != nil }
 
 // definitionAssistCSS styles the window: the conversation beside the review,
 // stacked on a phone.
 const definitionAssistCSS = `
 @media (pointer: coarse){#definition-assist{min-height:var(--btn-h-sm, 2.25rem)}}
+.ui-secnav-rail > .da-use-builder{flex:0 0 auto;white-space:nowrap;text-align:left;font-size:var(--fs-sm);font-weight:600;padding:.45rem .7rem;border-radius:var(--btn-radius);margin-bottom:.5rem}
+@media (max-width: 720px){.ui-secnav-rail > .da-use-builder{margin-bottom:0}}
 .da-wrap{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:.85rem;align-items:start}
 .da-chat{min-width:0}
 .da-review{min-width:0;max-height:min(58vh, 34rem);overflow-y:auto;border:1px solid var(--border);border-radius:8px;padding:.55rem .65rem;background:var(--bg-0)}
@@ -383,7 +312,7 @@ const definitionAssistJS = `(function(){
       ep.review().then(function(first) {
         var refresh = null;
         window.uiOpenModal({
-          title: cfg.create ? '✨ Make a new ' + cfg.noun : '✨ Get assistance with this ' + cfg.noun,
+          title: cfg.create ? '✨ Make a new ' + cfg.noun : '✨ Builder: this ' + cfg.noun,
           subtitle: cfg.create
             ? 'Say what it should do. Builder asks what it needs and proposes it; you check it here, and nothing is saved until you choose Create.'
             : 'Ask Builder about it, or for a change to any part of it. A change is proposed and shown here first; nothing is saved until you apply it.',
@@ -400,47 +329,24 @@ const definitionAssistJS = `(function(){
     }
     return open;
   }
-  // The record's own page (a client region): Builder's conversation in the
-  // wide column; beside it the record's name and description, its tools, the
-  // review with its buttons, and the picture. A step clicked in the picture
-  // opens in the hand-built editor, where it has a section to open.
-  window.orchRecordPage = function(a, host) {
-    var cfg = a.cfg || {};
-    function col(title, sub, kids) {
-      return el('div', {class: 'ui-section'}, [el('div', {class: 'ui-section-h'}, [el('span', {text: title})]),
-        el('div', {class: 'ui-section-sub', text: sub || ''})].concat(kids));
-    }
-    var chat = el('div', {class: 'rp-chat'}), name = el('div'), tools = el('div'),
-      pane = el('div', {class: 'da-review rp-review'}), bar = el('div', {class: 'da-actions'}), picture = el('div');
-    host.appendChild(el('div', {class: 'rp-wrap'}, [
-      col('Builder', a.chat_sub, [chat]),
-      col('This ' + cfg.noun, a.side_sub, [name, tools, pane, bar, picture])]));
-    if (a.name) window.uiMountComponent(a.name, name);
-    if (a.tools) window.uiMountComponent(a.tools, tools);
-    if (a.picture) window.uiMountComponent(a.picture, picture);
-    var ep = endpoints(cfg.base, '');
-    ep.review().then(function(rv) {
-      conversation(cfg, ep, rv || {}, chat, pane, function(b) { bar.appendChild(b); }, '');
-    });
-    document.addEventListener('click', function(ev) {
-      var link = ev.target && ev.target.closest && ev.target.closest('.machine-map a');
-      var href = link && (link.getAttribute('href') || link.getAttribute('xlink:href'));
-      if (!href || href.charAt(0) !== '#') return;
-      ev.preventDefault();
-      location.href = cfg.hand + href;
-    });
-  };
-  // The record page's window: its ✨ button in the first section's head.
+  // The editor's ✨ Use Builder: at the top of the left rail, above the
+  // record's parts, opening Builder's conversation about the record in a
+  // dialog. A page with no rail puts it in the first section's head.
   window.orchDefinitionAssist = function(cfg) {
     var open = makeWindow(cfg);
     opener = open;
-    var b = el('button', {id: 'definition-assist', type: 'button', class: 'ui-form-assist',
-      text: cfg.create ? '✨ Make it with the assistant' : '✨ Get assistance',
-      title: cfg.create ? 'Say what it should do and check what Builder proposes before anything is saved' : 'Talk with Builder about this ' + cfg.noun + ' and review what it proposes'});
+    var b = el('button', {id: 'definition-assist', type: 'button', class: 'ui-form-assist da-use-builder',
+      text: cfg.create ? '✨ Make it with the assistant' : '✨ Use Builder',
+      title: cfg.create ? 'Say what it should do and check what Builder proposes before anything is saved' : 'Talk with Builder about this ' + cfg.noun + ' and review what it proposes before anything is saved'});
     b.onclick = function() { open(''); };
     var tries = 0;
     (function mount() {
       if (document.getElementById('definition-assist')) return;
+      var rail = document.querySelector('.ui-secnav-rail');
+      if (rail) {
+        rail.insertBefore(b, rail.firstChild);
+        return;
+      }
       var slot = document.querySelector('.ui-section .ui-section-h-r');
       if (slot) {
         slot.insertBefore(b, slot.firstChild);
