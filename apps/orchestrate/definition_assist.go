@@ -732,7 +732,7 @@ func (rt recordTurn) about(focus string) string {
 	if !ok || !strings.HasSuffix(rt.About, "]") {
 		return rt.About
 	}
-	return strings.TrimSuffix(rt.About, "]") + " The person has " + phrase + " in view: a request that names no other part is about it.]"
+	return strings.TrimSuffix(rt.About, "]") + " The person has " + phrase + " in view. A request that names no other part is about that part only: change it and leave the rest as it is, unless the person asks for more. When a change to it has to reach another part (a renamed step's routes), say so.]"
 }
 
 // recordReview is the window's review of the draft: what it changes against

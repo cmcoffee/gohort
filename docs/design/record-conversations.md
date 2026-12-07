@@ -175,7 +175,8 @@ Builder has in their own chat. The window adds no permission and removes no chec
   hand opening that part in the editor and Clear putting the focus back on the whole record.
 - The focus rides on every message sent while it is set: the page sends the box's anchor, and the
   server names the part in the turn's note about the record (The person has the step "look" in
-  view: a request that names no other part is about it.). Only an anchor of one of the record's
+  view. A request that names no other part is about that part only: change it and leave the rest
+  as it is, unless the person asks for more.). Only an anchor of one of the record's
   own parts is taken (machineParts, pipelineParts); anything else the page sends is dropped.
 - Builder sees the whole record every turn; the focus says where the person is. A proposal may
   touch other parts (renaming a step rewrites the routes to it), and the review pane shows all of
