@@ -163,7 +163,12 @@ func startOrJoinJob(key, name, inputs string, info appWork, work func(ctx contex
 		}
 	}
 	ctx, cancel := context.WithCancel(context.Background())
-	j = &actionJob{id: UUIDv4(), key: key, name: name, inputs: inputs, work: info, cancel: cancel, done: make(chan struct{}), started: time.Now()}
+	// Seen as it starts: the request starting it is its first watcher. With
+	// no time seen, work that ended before that request began waiting on it
+	// read as long unwatched, and the person waiting for it was sent a
+	// notice that it had finished.
+	now := time.Now()
+	j = &actionJob{id: UUIDv4(), key: key, name: name, inputs: inputs, work: info, cancel: cancel, done: make(chan struct{}), started: now, seen: now}
 	actionJobs.byID[j.id] = j
 	actionJobs.byKey[key] = j
 	actionJobs.Unlock()

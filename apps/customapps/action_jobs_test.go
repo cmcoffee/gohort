@@ -1,6 +1,7 @@
 package customapps
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
@@ -594,5 +595,28 @@ var ticks = 0;
 	}
 	if got := run("?work=gone", `[{}]`); !strings.Contains(got, "no longer kept") {
 		t.Errorf("an outcome no longer kept: %s", got)
+	}
+}
+
+// Work that ends at once, before the request that started it has begun
+// waiting on it, was watched: the person is there. It read as long
+// unwatched, because a job had no time it was last seen until a request
+// finished waiting, and its person was told it had finished. Seen in CI,
+// where the race is lost more often.
+func TestWorkEndingBeforeItsRequestWaitsIsNotToldAbout(t *testing.T) {
+	freshJobs(t)
+	prevAfter := unwatchedAfter
+	unwatchedAfter = time.Hour
+	t.Cleanup(func() { unwatchedAfter = prevAfter })
+	j, _ := startOrJoinJob("alice/prep/alice/quick", "quick", "", appWork{UID: "alice", Owner: "alice", Slug: "prep", What: "Quick", Tell: true},
+		func(context.Context, func(string)) (actionOutcome, error) {
+			return actionOutcome{Message: "done at once"}, nil
+		})
+	<-j.done
+	j.mu.Lock()
+	told := j.told
+	j.mu.Unlock()
+	if told {
+		t.Error("work that ended as it started was told about as unwatched")
 	}
 }
