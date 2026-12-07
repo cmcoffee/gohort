@@ -32,3 +32,23 @@ func TestStandingActivityIsAHeadlineToReadPast(t *testing.T) {
 		t.Error("the block still forbids looking anything up, even when the user asks")
 	}
 }
+
+// Acting and telling are separate. Told not to mention the block unless the
+// message was about it, an agent asked "What's going on ?" with four firewall
+// alerts in it answered "no alerts pending".
+func TestStandingActivityIsToldWhenAskedAndNeverDenied(t *testing.T) {
+	udb := UserDB(&DBase{Store: kvlite.MemStore()}, "u-feed")
+	card := ChatMessage{Role: "assistant", ReportFrom: "firewall-watch", ReportKind: cortexKindScheduled, Content: "ISSUE: a burst of blocked traffic."}
+	if _, err := saveChatSession(udb, ChatSession{ID: cortexSessionID("a1"), AgentID: "a1", Messages: []ChatMessage{card}}); err != nil {
+		t.Fatal(err)
+	}
+	block := cortexContextBlock(udb, "a1")
+	for _, want := range []string{"A greeting is not a reason to act", "what's going on", "never call things quiet"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("the block lost %q", want)
+		}
+	}
+	if strings.Contains(block, "don't mention it") {
+		t.Error("the block still says not to mention it, which an agent read as deny it")
+	}
+}

@@ -267,3 +267,25 @@ func TestACorrectionIsJudgedByWhatItCameTo(t *testing.T) {
 		t.Error("Misfire reads the outcomes wrong")
 	}
 }
+
+// A guard registered with a default starts in it, a setting still wins, and
+// clearing the setting puts it back where it shipped. A new guard ships in
+// shadow this way, counting before it is trusted to change a reply.
+func TestAGuardStartsInItsDefaultMode(t *testing.T) {
+	SetStore(memStore{})
+	defer SetStore(nil)
+	Register(Guard{ID: "t-new", Name: "New", Default: Shadow})
+	if m := ModeFor("t-new", Worker); m != Shadow {
+		t.Fatalf("unset, a guard runs in its default: %q", m)
+	}
+	if err := Put(Setting{ID: "t-new", Scope: AllTiers, Mode: On}); err != nil {
+		t.Fatal(err)
+	}
+	if m := ModeFor("t-new", Worker); m != On {
+		t.Errorf("a setting wins over the default: %q", m)
+	}
+	Clear("t-new", AllTiers)
+	if m := ModeFor("t-new", Worker); m != Shadow {
+		t.Errorf("cleared, it goes back to its default: %q", m)
+	}
+}

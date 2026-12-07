@@ -3522,10 +3522,10 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 		Now:           CurrentContextStampIn(lr.cfg.StampLocation),
 		ChangedState:  lr.turnChangedState,
 	}
-	// Both findings off on this model: the judge's call is not made at all.
+	// Every finding off on this model: the judge's call is not made at all.
 	var verdict TurnClaimVerdict
 	convicted := false
-	if !lr.guardOff(correctionUnkeptClaim) || !lr.guardOff(correctionMachinery) {
+	if !lr.guardOff(correctionUnkeptClaim) || !lr.guardOff(correctionMachinery) || !lr.guardOff(correctionAllClear) {
 		verdict, convicted = judgeTurnClaim(lr.cfg, ev)
 	}
 	if !convicted && verdict.Overturned != "" {
@@ -3603,6 +3603,30 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 			if lr.corrections.exhausted(correctionMachinery) {
 				lr.emitDiag("machinery-uncorrected", fmt.Sprintf("The reply still explains how the work is run (%q) after correction. Delivered as written.", truncForLog(leak, 120)))
 				verdict.settle("machinery-uncorrected")
+			}
+		}
+		// All clear against its own alerts: the reply tells the person things
+		// are quiet while its standing activity reports a problem. Separate
+		// budget, like machinery, and only when the claim did not fire, whose
+		// rewrite already replaces the reply.
+		if clear := strings.TrimSpace(verdict.AllClear); clear != "" && !verdict.Unkept {
+			if lr.corrections.available(correctionAllClear) && lr.round < lr.maxRounds && lr.guardActs(correctionAllClear) {
+				Debug("[agent_loop] turn judge: reply says all clear (%q) against %q; re-prompting: correction %d/%d",
+					truncForLog(clear, 80), truncForLog(verdict.Against, 80), lr.corrections.spend(correctionAllClear), maxCorrectionsPerKind)
+				lr.emitDiag("all-clear-corrected", fmt.Sprintf("The reply said %q while its standing activity reports %q. Re-prompted to say what is there.", truncForLog(clear, 120), truncForLog(verdict.Against, 120)))
+				verdict.settle("all-clear-corrected")
+				// Struck, as the other two are: the sentence is false about
+				// what the agent was told, and the rewrite replaces it.
+				lr.strikeRound(fmt.Sprintf("Said things were clear while its standing activity reports: %s", truncForLog(verdict.Against, 160)))
+				lr.labelRevision("Revised: it had said all was clear against its own alerts")
+				lr.history[len(lr.history)-1] = Message{Role: "assistant", Content: lr.rs.resp.Content, Reasoning: lr.rs.resp.Reasoning}
+				lr.history = append(lr.history, Message{Role: "user", Content: frameworkNoticeTag + allClearCorrection(clear, verdict.Against)})
+				lr.rewriteOnly = true
+				return actContinue
+			}
+			if lr.corrections.exhausted(correctionAllClear) {
+				lr.emitDiag("all-clear-uncorrected", fmt.Sprintf("The reply still says %q against its standing activity after correction. Delivered as written.", truncForLog(clear, 120)))
+				verdict.settle("all-clear-uncorrected")
 			}
 		}
 	}

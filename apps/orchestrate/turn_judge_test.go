@@ -602,6 +602,39 @@ func TestOnlyWhatBothReadingsFindIsActedOn(t *testing.T) {
 	}
 }
 
+// A reply calling things clear against a report it was shown is a finding of
+// its own, kept only when both readings make it and only when there were
+// reports to contradict.
+func TestAnAllClearAgainstItsOwnAlertsIsAFinding(t *testing.T) {
+	ev := TurnClaimEvidence{
+		Request:      "What's going on ?",
+		Reply:        "Quiet on my end. The fleet's idle, no alerts pending.",
+		PriorReports: []string{"firewall-watch: ISSUE: fresh inbound block burst"},
+	}
+	found := `{"verdict":"KEPT","all_clear":"The fleet's idle, no alerts pending.","against":"firewall-watch: ISSUE: fresh inbound block burst"}`
+	app, _ := judgeWith(t, found)
+	v, ok := app.judgeTurnClaims(context.Background(), ev)
+	if !ok || v.Unkept || v.AllClear != "The fleet's idle, no alerts pending." || !strings.Contains(v.Against, "ISSUE") {
+		t.Fatalf("both readings found it, so it stands, quoted: %+v ok=%v", v, ok)
+	}
+
+	stub := &FakeLLM{Turns: []FakeTurn{{Content: found}, {Content: `{"verdict":"KEPT","all_clear":""}`}}}
+	app = &OrchestrateApp{AppCore: AppCore{LLM: stub}}
+	if v, _ := app.judgeTurnClaims(context.Background(), ev); v.AllClear != "" || v.Overturned == "" {
+		t.Errorf("one the second reading clears is not acted on: %+v", v)
+	}
+
+	noReports := ev
+	noReports.PriorReports = nil
+	app, _ = judgeWith(t, found)
+	if v, _ := app.judgeTurnClaims(context.Background(), noReports); v.AllClear != "" {
+		t.Errorf("with no reports shown there is nothing to contradict: %+v", v)
+	}
+	if !strings.Contains(turnJudgeSysPrompt, "THIRD, independent question") || !strings.Contains(turnJudgeSysPrompt, `"all_clear"`) {
+		t.Error("the judge is not asked the question")
+	}
+}
+
 func TestAConfirmingReadingThatFailsLetsTheReplyStand(t *testing.T) {
 	stub := &FakeLLM{Turns: []FakeTurn{
 		{Content: `{"verdict":"UNKEPT","claim":"it's just past midnight your time","why":"no tool ran"}`},

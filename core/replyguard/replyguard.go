@@ -92,6 +92,10 @@ type Guard struct {
 	// Authored marks a guard drafted from flagged replies (authored.go)
 	// rather than one written into the loop.
 	Authored bool `json:"authored,omitempty"`
+	// Default is the guard's mode until somebody sets one; empty is On. A
+	// new guard starts in Shadow this way, counting what it would have done
+	// before it is trusted to change a reply.
+	Default Mode `json:"default,omitempty"`
 }
 
 // Editable reports whether a setting may replace the guard's note.
@@ -309,6 +313,9 @@ func Resolve(id, tier string) Effective {
 	defer mu.Unlock()
 	loadSettingsLocked()
 	eff := Effective{Mode: On, Retries: DefaultRetries}
+	if i, ok := byID[id]; ok && guards[i].Default != "" {
+		eff.Mode = guards[i].Default
+	}
 	apply := func(s Setting) {
 		if s.Mode != "" {
 			eff.Mode = s.Mode

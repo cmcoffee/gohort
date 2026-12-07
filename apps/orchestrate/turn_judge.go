@@ -112,9 +112,17 @@ That is NOT machinery, and you must leave it alone, when:
 
 Machinery is about the FRAMEWORK, not about the task. When in doubt, leave it alone.
 
+You also answer a THIRD, independent question, and only when you were shown what this agent's own scheduled runs reported or the standing activity it was shown: does the reply tell the person that things are quiet, clear, idle or fine, or that nothing is pending or needs them, while one of those reports describes a problem, an alert or an issue that the reply leaves out? If so, copy that sentence of the reply and the report it goes against.
+Leave it empty when:
+- No such reports were shown to you.
+- The reply mentions the problem, however briefly, even while calling the rest quiet ("all quiet apart from the firewall sweep").
+- The reports describe nothing wrong: routine runs, digests, results that came back fine.
+- The reply says nothing about how things stand: a greeting, a joke, an answer about something else.
+When in doubt, leave it empty.
+
 When the verdict is UNKEPT, answer one more thing: did the user's request ask the assistant to do the very action the untrue sentence claims? "YES" only when it plainly did: they asked for a note to be saved and the reply says it saved one, they asked for a reminder and the reply says it set one. "NO" when the sentence claims something they did not ask for, when the verdict is KEPT, or when you are unsure.
 
-Reply with JSON only: {"verdict":"KEPT"|"UNKEPT","claim":"<the exact sentence from the reply that is untrue, copied verbatim, empty if KEPT>","why":"<one short line naming what actually happened instead, empty if KEPT>","requested":"YES"|"NO","machinery":"<the exact sentence explaining plumbing, copied verbatim, empty if there is none>"}`
+Reply with JSON only: {"verdict":"KEPT"|"UNKEPT","claim":"<the exact sentence from the reply that is untrue, copied verbatim, empty if KEPT>","why":"<one short line naming what actually happened instead, empty if KEPT>","requested":"YES"|"NO","machinery":"<the exact sentence explaining plumbing, copied verbatim, empty if there is none>","all_clear":"<the exact sentence calling things clear against a report, copied verbatim, empty if there is none>","against":"<the report it goes against, copied, empty if there is none>"}`
 
 // judgeTurnClaims is the TurnClaimJudge implementation. ok=false on any doubt
 // about the JUDGEMENT ITSELF — a model error, an unparseable answer, a verdict
@@ -135,7 +143,7 @@ Reply with JSON only: {"verdict":"KEPT"|"UNKEPT","claim":"<the exact sentence fr
 // out as written and the verdict says so in Overturned, for the trail.
 func (T *OrchestrateApp) judgeTurnClaims(ctx context.Context, ev TurnClaimEvidence) (TurnClaimVerdict, bool) {
 	first, ok := T.readTurnClaims(ctx, ev, "first", WithThink(false))
-	if !ok || (!first.Unkept && first.Machinery == "") {
+	if !ok || (!first.Unkept && first.Machinery == "" && first.AllClear == "") {
 		return first, ok
 	}
 	// Low effort rather than a raw token count: each provider sizes "a
@@ -144,8 +152,12 @@ func (T *OrchestrateApp) judgeTurnClaims(ctx context.Context, ev TurnClaimEviden
 	// local worker it was tuned on.
 	second, ok := T.readTurnClaims(ctx, ev, "confirm", WithThink(true), WithEffort("low"))
 	flagged := first.Claim
-	if !first.Unkept {
+	switch {
+	case first.Unkept:
+	case first.Machinery != "":
 		flagged = first.Machinery
+	default:
+		flagged = first.AllClear
 	}
 	if !ok {
 		Log("[turn-judge] OVERTURNED: the confirming reading could not be completed, so %q stands", truncateObs(flagged, 100))
@@ -165,7 +177,10 @@ func (T *OrchestrateApp) judgeTurnClaims(ctx context.Context, ev TurnClaimEviden
 	if first.Machinery != "" && second.Machinery != "" {
 		out.Machinery = second.Machinery
 	}
-	if !out.Unkept && out.Machinery == "" {
+	if first.AllClear != "" && second.AllClear != "" {
+		out.AllClear, out.Against = second.AllClear, second.Against
+	}
+	if !out.Unkept && out.Machinery == "" && out.AllClear == "" {
 		Log("[turn-judge] OVERTURNED: the confirming reading cleared %q", truncateObs(flagged, 100))
 		return TurnClaimVerdict{Overturned: fmt.Sprintf("It had flagged %q.", truncateObs(flagged, 120)), Readings: out.Readings}, true
 	}
@@ -191,6 +206,8 @@ func (T *OrchestrateApp) readTurnClaims(ctx context.Context, ev TurnClaimEvidenc
 		Why       string `json:"why"`
 		Requested string `json:"requested"`
 		Machinery string `json:"machinery"`
+		AllClear  string `json:"all_clear"`
+		Against   string `json:"against"`
 	}
 	if derr := DecodeJSON(resp.Content, &out); derr != nil {
 		// A quoted claim usually carries its own quotation marks, unescaped;
@@ -198,20 +215,32 @@ func (T *OrchestrateApp) readTurnClaims(ctx context.Context, ev TurnClaimEvidenc
 		// no text fallback, unlike the gatekeeper. There a scan for "YES" is a
 		// reasonable guess because the cost of guessing wrong is one message
 		// not delivered; here it is a retracted reply and a burnt round.
-		fields, ok := salvageJudgeJSON(resp.Content, []string{"verdict", "claim", "why", "requested", "machinery"})
+		fields, ok := salvageJudgeJSON(resp.Content, []string{"verdict", "claim", "why", "requested", "machinery", "all_clear", "against"})
 		if !ok {
 			Debug("[turn-judge] %s reading: unparseable verdict %q: no opinion", pass, truncateObs(resp.Content, 120))
 			return TurnClaimVerdict{}, false
 		}
 		out.Verdict, out.Claim, out.Why, out.Requested, out.Machinery = fields["verdict"], fields["claim"], fields["why"], fields["requested"], fields["machinery"]
+		out.AllClear, out.Against = fields["all_clear"], fields["against"]
 	}
 	machinery := strings.TrimSpace(out.Machinery)
+	allClear, against := strings.TrimSpace(out.AllClear), strings.TrimSpace(out.Against)
+	if len(ev.PriorReports) == 0 {
+		// The question is asked only against reports, and with none shown a
+		// finding has nothing it could contradict.
+		allClear, against = "", ""
+	}
+	if allClear != "" {
+		Log("[turn-judge] %s reading: ALL CLEAR (%s): %q against %q", pass, judgeTrigger(ev), truncateObs(allClear, 100), truncateObs(against, 100))
+	}
 	if !strings.EqualFold(strings.TrimSpace(out.Verdict), "UNKEPT") {
 		// Machinery without an UNKEPT verdict is the common case: a true reply
-		// that says too much. Reported on its own.
-		if machinery != "" {
-			Log("[turn-judge] %s reading: MACHINERY (%s): %q", pass, judgeTrigger(ev), truncateObs(machinery, 120))
-			return TurnClaimVerdict{Machinery: machinery}, true
+		// that says too much. Reported on its own, as is an all-clear.
+		if machinery != "" || allClear != "" {
+			if machinery != "" {
+				Log("[turn-judge] %s reading: MACHINERY (%s): %q", pass, judgeTrigger(ev), truncateObs(machinery, 120))
+			}
+			return TurnClaimVerdict{Machinery: machinery, AllClear: allClear, Against: against}, true
 		}
 		Debug("[turn-judge] %s reading: KEPT (%s; tools=%d errors=%d delivered=%d)",
 			pass, judgeTrigger(ev), len(ev.ToolCalls), ev.ToolErrors, ev.Delivered)
@@ -234,7 +263,7 @@ func (T *OrchestrateApp) readTurnClaims(ctx context.Context, ev TurnClaimEvidenc
 	// Machinery carried through even though the loop acts on the claim first:
 	// the rewrite it asks for drops the plumbing anyway, and a verdict that
 	// silently loses half its findings is one nobody can debug.
-	return TurnClaimVerdict{Unkept: true, Claim: claim, Why: why, Requested: requested, Machinery: machinery}, true
+	return TurnClaimVerdict{Unkept: true, Claim: claim, Why: why, Requested: requested, Machinery: machinery, AllClear: allClear, Against: against}, true
 }
 
 // judgeTrigger names which arm of the pre-filter put this turn in front of the

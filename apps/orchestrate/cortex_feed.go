@@ -250,12 +250,19 @@ const sessionNoteLabel = "Agent note from session"
 // agent may say from it alone and that anything more is read from the source.
 // It used to forbid lookups outright, and an agent asked about a news item gave
 // its view of the story from the headline.
+//
+// Acting and telling are separate. It used to say not to mention the block
+// unless the message was about it, and asked "What's going on ?" with four
+// firewall alerts here, an agent took the question for a greeting and
+// answered "no alerts pending". A greeting is still no reason to act; a
+// question about how things are is answered from these lines, and nothing
+// may be called clear while one reports a problem.
 func cortexContextBlock(db Database, agentID string) string {
 	lines := cortexContextLines(db, agentID)
 	if len(lines) == 0 {
 		return ""
 	}
-	return "\n\n## Recent standing activity (your cortex)\n\nBackground awareness: recent events on your channels / monitors. This is PASSIVE context, NOT a to-do list: nothing here is a reason to call a tool or take an action on your own. Use it only when the user's current message is about it; otherwise ignore it and don't mention it. (A bare greeting is not a request to act on this.) Each line is only the first line of what came in, not the whole report. You may repeat what a line says, but when the user asks about an item beyond that (details, who, why, or what you make of it), read the source first and answer from it: the report itself (list_runs finds the run that sent it), or a search or fetch for a news item. These are notes, NOT run records: they have no run id, so don't call inspect_run on them (use list_runs first for a real id).\n\n" + strings.Join(lines, "\n") + "\n"
+	return "\n\n## Recent standing activity (your cortex)\n\nBackground awareness: recent events on your channels / monitors. This is PASSIVE context, NOT a to-do list: nothing here is a reason to call a tool or take an action on your own. Use it when the user's current message is about it. A greeting is not a reason to act on any of it. A question about how things are (\"what's going on\", \"anything I should know\") is about it: say briefly what these lines report. Whatever the message, never call things quiet or say nothing is pending while a line here reports a problem. Each line is only the first line of what came in, not the whole report. You may repeat what a line says, but when the user asks about an item beyond that (details, who, why, or what you make of it), read the source first and answer from it: the report itself (list_runs finds the run that sent it), or a search or fetch for a news item. These are notes, NOT run records: they have no run id, so don't call inspect_run on them (use list_runs first for a real id).\n\n" + strings.Join(lines, "\n") + "\n"
 }
 
 // cortexContextLines is the block's content: one "- producer: first line"

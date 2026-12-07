@@ -230,6 +230,19 @@ type TurnClaimVerdict struct {
 	// background (task a79c771f5f35a9f6ef0489d0)" was an accurate account of
 	// the situation and still nothing the person asked to hear.
 	Machinery string
+	// AllClear quotes a sentence calling things quiet, clear or idle, or
+	// saying nothing is pending, while a line of the standing activity the
+	// agent was shown reports a problem the reply leaves out. Against quotes
+	// that line. Empty when clean.
+	//
+	// Independent of the other two: the reply claims no work and explains no
+	// plumbing. It contradicts what the agent was told. Asked "What's going
+	// on ?" with four firewall alerts in its standing activity, an agent
+	// answered "The fleet's idle, no alerts pending", because the block told
+	// it not to mention them unless asked and it read the question as a
+	// greeting.
+	AllClear string
+	Against  string
 	// Overturned is set, with the verdict otherwise empty, when a first
 	// reading convicted and a closer second reading did not. The reply goes
 	// out as written; this is what the trail says about it, so a correction
@@ -416,10 +429,15 @@ func judgeTurnClaim(cfg AgentLoopConfig, ev TurnClaimEvidence) (TurnClaimVerdict
 		// one outcome most worth reviewing arrives with nothing to review.
 		return TurnClaimVerdict{Overturned: v.Overturned, Readings: v.Readings, Acted: v.Acted}, false
 	}
-	if !ok || (!v.Unkept && strings.TrimSpace(v.Machinery) == "") {
+	if !ok || !v.found() {
 		return TurnClaimVerdict{}, false
 	}
 	return v, true
+}
+
+// found reports whether a verdict carries any finding to act on.
+func (v TurnClaimVerdict) found() bool {
+	return v.Unkept || strings.TrimSpace(v.Machinery) != "" || strings.TrimSpace(v.AllClear) != ""
 }
 
 // unkeptClaimCorrection is what the loop tells a model whose reply the judge
@@ -544,3 +562,11 @@ func toolOutputEvidence(outputs []string) string {
 // the one renderer so the budget and the head-and-tail excerpting cannot drift
 // apart between them.
 func (ev TurnClaimEvidence) ReturnsBlock() string { return toolOutputEvidence(ev.ToolOutputs) }
+
+// allClearCorrection is what the loop tells a model that called things clear
+// against its own standing activity. A rewrite and nothing else: the lines
+// are still background, and a correction must never be the reason an agent
+// goes and acts on one.
+func allClearCorrection(claim, against string) string {
+	return fmt.Sprintf("Your reply says: %q. Your standing activity reports otherwise: %q. Send the reply again without calling things quiet or clear: say briefly what that report says, in a sentence, and keep the rest of the reply as it was. Do not act on it or look into it unless the person asks.", claim, against)
+}

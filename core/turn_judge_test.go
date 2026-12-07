@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	"github.com/cmcoffee/gohort/core/prompts"
+	"github.com/cmcoffee/gohort/core/replyguard"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -747,5 +748,78 @@ func TestTheJudgeSeesTheConversationsBackgroundWork(t *testing.T) {
 	}
 	if got.Delivering != "agents run: Lyric & Music Generator" {
 		t.Errorf("the judge was not told what this turn delivers: %q", got.Delivering)
+	}
+}
+
+// The all-clear guard ships in shadow: the judge's finding is counted and the
+// reply goes out as written. Turned on, the reply is struck and rewritten,
+// with tools withheld so the correction cannot become an action.
+func TestAnAllClearReplyIsCountedInShadowAndCorrectedWhenOn(t *testing.T) {
+	replyguard.SetStore(guardStore{})
+	defer replyguard.SetStore(nil)
+	run := func() (*Response, *correctionHooks, *FakeLLM) {
+		stub := &FakeLLM{Turns: []FakeTurn{
+			{Content: "Quiet on my end, no alerts pending."},
+			{Content: "Mostly quiet; firewall-watch flagged a block burst this morning.", Repeat: true},
+		}}
+		app := &AppCore{LLM: stub, LeadLLM: stub}
+		h := &correctionHooks{}
+		judged := 0
+		look := AgentToolDef{Tool: Tool{Name: "look_into", Description: "Look into an alert."},
+			Handler: func(context.Context, map[string]any) (string, error) { return "ok", nil }}
+		resp, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "What's going on ?"}}, h.wire(AgentLoopConfig{
+			Tools:      []AgentToolDef{look},
+			MaxRounds:  6,
+			Unattended: true,
+			TurnClaimJudge: func(ev TurnClaimEvidence) (TurnClaimVerdict, bool) {
+				judged++
+				if judged == 1 {
+					return TurnClaimVerdict{AllClear: "no alerts pending", Against: "firewall-watch: ISSUE: block burst"}, true
+				}
+				return TurnClaimVerdict{}, true
+			},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if judged == 0 {
+			t.Fatal("the judge never ran, so this proves nothing")
+		}
+		return resp, h, stub
+	}
+	count := func() (acted, shadowed int) {
+		for _, st := range replyguard.Stats() {
+			if st.ID == correctionAllClear {
+				acted, shadowed = acted+st.Acted, shadowed+st.Shadowed
+			}
+		}
+		return
+	}
+
+	resp, h, stub := run()
+	if stub.Calls() != 1 || resp.Content != "Quiet on my end, no alerts pending." || len(h.struck) != 0 {
+		t.Errorf("in shadow the reply goes out as written: calls=%d reply=%q struck=%v", stub.Calls(), resp.Content, h.struck)
+	}
+	if a, s := count(); a != 0 || s != 1 {
+		t.Errorf("in shadow it counts what it would have done: acted=%d shadowed=%d", a, s)
+	}
+
+	if err := replyguard.Put(replyguard.Setting{ID: correctionAllClear, Scope: replyguard.AllTiers, Mode: replyguard.On}); err != nil {
+		t.Fatal(err)
+	}
+	resp, h, stub = run()
+	if stub.Calls() != 2 || len(h.struck) != 1 || !strings.Contains(h.struck[0], "block burst") || !h.sawDiag("all-clear-corrected") {
+		t.Fatalf("on, it strikes and asks again: calls=%d struck=%v diags=%v", stub.Calls(), h.struck, h.diags)
+	}
+	if !strings.Contains(resp.Content, "firewall-watch flagged") {
+		t.Errorf("the rewrite is what goes out: %q", resp.Content)
+	}
+	sent := stub.Sent(1)
+	note := sent[len(sent)-1].Content
+	if !strings.Contains(note, "no alerts pending") || !strings.Contains(note, "block burst") || !strings.Contains(note, "Do not act on it") {
+		t.Errorf("the correction quotes both and asks for words, not action: %q", note)
+	}
+	if n := len(stub.Config(1).Tools); n != 0 {
+		t.Errorf("the rewrite is offered no tools: %d", n)
 	}
 }
