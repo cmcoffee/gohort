@@ -533,6 +533,24 @@ func (sd *shellDispatch) resolveCommand() bool {
 	return true
 }
 
+// currentScriptRef points a command that names one of its tool's earlier
+// script files (<tool>_<hash>.<ext>, the name a previous script body was
+// deployed under) at the current one. A command template written with the
+// hashed name instead of script_name kept running that version: every later
+// edit was deployed beside it and never ran, and a test of the edit ran the
+// old script too and passed.
+func currentScriptRef(cmd, canonical string) string {
+	i := strings.LastIndexByte(canonical, '_')
+	if i <= 0 {
+		return cmd
+	}
+	re, err := regexp.Compile(`\b` + regexp.QuoteMeta(canonical[:i]) + `_[0-9a-f]{8}\.[A-Za-z]+\b`)
+	if err != nil {
+		return cmd
+	}
+	return re.ReplaceAllLiteralString(cmd, canonical)
+}
+
 func (sd *shellDispatch) deployScripts() bool {
 	tt := sd.tt
 	// Redeploy ScriptBody to {workspace_dir}/<CanonicalScriptName>
@@ -589,6 +607,7 @@ func (sd *shellDispatch) deployScripts() bool {
 		if tt.CanonicalScriptName != "" && tt.ScriptName != "" && tt.CanonicalScriptName != tt.ScriptName {
 			sd.cmd = strings.ReplaceAll(sd.cmd, tt.ScriptName, tt.CanonicalScriptName)
 		}
+		sd.cmd = currentScriptRef(sd.cmd, tt.CanonicalScriptName)
 	}
 
 	// Redeploy bundled helper files (imported modules, sourced scripts)

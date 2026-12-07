@@ -302,6 +302,34 @@ func TestRedeployDoesNotWriteThroughALink(t *testing.T) {
 	}
 }
 
+// A command naming an earlier script file of its tool runs the current
+// script. A template written with the hashed name kept running the version
+// it named while every edit after it was deployed beside it and never ran.
+func TestACommandNamingAnOldScriptRunsTheCurrentOne(t *testing.T) {
+	ws := t.TempDir()
+	sd := &shellDispatch{sess: &ToolSession{}, workspaceDir: ws, tt: &TempTool{
+		Name: "log_tool", ScriptBody: "print('new')\n", ScriptName: "dump.py", CanonicalScriptName: "log_tool_3d36ea47.py",
+	}, cmd: "python3 '" + ws + "'/log_tool_c36fb287.py && cat other_log_tool_c36fb287.py"}
+	if !sd.deployScripts() {
+		t.Fatalf("deploy: %v", sd.retErr)
+	}
+	if want := "python3 '" + ws + "'/log_tool_3d36ea47.py && cat other_log_tool_c36fb287.py"; sd.cmd != want {
+		t.Errorf("the command:\n got %s\nwant %s", sd.cmd, want)
+	}
+	for cmd, want := range map[string]string{
+		"python3 {ws}/dump.py":         "python3 {ws}/dump.py",
+		"sh log_tool_0123abcd.sh -x":   "sh log_tool_3d36ea47.py -x",
+		"python3 log_tool_3d36ea47.py": "python3 log_tool_3d36ea47.py",
+	} {
+		if got := currentScriptRef(cmd, "log_tool_3d36ea47.py"); got != want {
+			t.Errorf("currentScriptRef(%q) = %q, want %q", cmd, got, want)
+		}
+	}
+	if got := currentScriptRef("python3 x_0123abcd.py", ""); got != "python3 x_0123abcd.py" {
+		t.Errorf("a tool with no current script file changed its command: %q", got)
+	}
+}
+
 // A tool's argument names become its script's variables, and the model chose
 // them, so the ones reserved for the framework or read by a shell or an
 // interpreter are left out. An undeclared GOHORT_HOOK_PATH mounted a host
