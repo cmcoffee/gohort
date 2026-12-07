@@ -1452,7 +1452,9 @@ func (t *chatTurn) deferBuilderOnDemandTools(tools []AgentToolDef, names []strin
 	moved := map[string]bool{}
 	for _, td := range tools {
 		n := td.Tool.Name
-		if !builderOnDemandTools[n] && !onDemandTools[n] {
+		// A record conversation carries its record's tool in full: machine
+		// is on demand for Builder, and the conversation is about a machine.
+		if (!builderOnDemandTools[n] && !onDemandTools[n]) || (t.recordKind != "" && n == t.recordKind) {
 			kept = append(kept, td)
 			continue
 		}

@@ -371,6 +371,78 @@ func TestCreatingFromARecordConversationFilesItUnderTheNewRecord(t *testing.T) {
 	}
 }
 
+// Whether a machine runs unattended or routes each message decides what kind
+// of machine it is, so a proposal carries both. Asked for an unattended Tip
+// machine, Builder validated it unattended and the proposal saved it
+// conversing, with a checklist saying no step waits for the person. Left out
+// of a proposal, the stored value stays.
+func TestAProposalCarriesTheSettingsThatDecideTheKindOfMachine(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	unattended := PersistedToolCall{Name: "propose_machine", Args: map[string]any{"name": "Tip", "unattended": "True",
+		"phases": []any{
+			map[string]any{"name": "compute", "prompt": "Work out 17.5 percent of {input}.", "next": "report"},
+			map[string]any{"name": "report", "prompt": "Say it in one sentence."},
+		}}}
+	proposalSession(t, udb, "s-tip", recordRef{Kind: "machine", New: "k-tip"}, unattended)
+
+	w := httptest.NewRecorder()
+	routed(app)(w, asUser(httptest.NewRequest("GET", "/api/machines/new/conversation?n=k-tip", nil), user))
+	var rv recordReview
+	if json.Unmarshal(w.Body.Bytes(), &rv) != nil || !rv.Has || len(rv.Checklist) != 0 {
+		t.Fatalf("an unattended proposal reviewed as a conversing one: %s", w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	routed(app)(w, asUser(httptest.NewRequest("POST", "/api/machines/new/conversation/apply?n=k-tip", strings.NewReader(`{}`)), user))
+	var made struct {
+		ID string `json:"id"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &made) != nil {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	if def, _ := LoadMachineDef(udb, user, made.ID); !def.Unattended {
+		t.Fatal("Create dropped unattended")
+	}
+
+	// An existing router: a proposal that leaves the setting out keeps it,
+	// one that states it changes it, and the review says so.
+	def, err := SaveMachineDefBy(udb, MachineDef{Name: "Router", Owner: user, RouteEachMessage: true,
+		Phases: []MachinePhase{{Name: "talk", Prompt: "route", Resident: true}}}, "update", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	apply := func(session string, call PersistedToolCall) (recordReview, MachineDef) {
+		t.Helper()
+		proposalSession(t, udb, session, recordRef{Kind: "machine", ID: def.ID}, call)
+		w := httptest.NewRecorder()
+		routed(app)(w, asUser(httptest.NewRequest("GET", "/api/machines/"+def.ID+"/conversation", nil), user))
+		var rv recordReview
+		json.Unmarshal(w.Body.Bytes(), &rv)
+		w = httptest.NewRecorder()
+		routed(app)(w, asUser(httptest.NewRequest("POST", "/api/machines/"+def.ID+"/conversation/apply", strings.NewReader(`{"from":"`+rv.From+`"}`)), user))
+		if w.Code != 200 {
+			t.Fatalf("apply: %d %s", w.Code, w.Body.String())
+		}
+		got, _ := LoadMachineDef(udb, user, def.ID)
+		return rv, got
+	}
+	if _, got := apply("s-r1", machineProposal("Router", "route warmly")); !got.RouteEachMessage {
+		t.Error("a proposal that left route_each_message out turned it off")
+	}
+	off := machineProposal("Router", "route warmly")
+	off.Args["route_each_message"] = false
+	rv, got := apply("s-r2", off)
+	if got.RouteEachMessage {
+		t.Error("a proposal that turned route_each_message off left it on")
+	}
+	shown := false
+	for _, c := range rv.Changes {
+		shown = shown || (strings.Contains(c.Label, "first step") && c.Current == "yes" && c.Value == "no")
+	}
+	if !shown || !strings.Contains(strings.Join(rv.Changed, "; "), "no longer starts at the first step") {
+		t.Errorf("the review does not show the setting changing: %+v / %v", rv.Changes, rv.Changed)
+	}
+}
+
 // Pipelines, the same way: a proposal that would not run is refused by the
 // tool, and Create saves the draft and files the conversation.
 func TestAPipelineRecordConversationCreates(t *testing.T) {

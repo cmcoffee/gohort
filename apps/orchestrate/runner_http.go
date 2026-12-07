@@ -816,6 +816,7 @@ func (sr *sendRun) buildTurn() {
 		userDocsThisTurn: len(sr.req.Documents) > 0,
 		deliveredSkills:  map[string]bool{},
 		appTools:         sr.appTools,
+		recordKind:       recordLightFrom(sr.r.Context()),
 	}
 	// Bound before anything can run, so a card emitted by the very first
 	// tool call still has somewhere to go.

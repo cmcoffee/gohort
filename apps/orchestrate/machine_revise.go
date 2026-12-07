@@ -13,6 +13,7 @@ package orchestrate
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -38,13 +39,58 @@ func withMachineRevision(def, rev MachineDef) MachineDef {
 	return out
 }
 
+// machineSettings are the two settings a proposal may carry that decide what
+// kind of machine it is: whether it runs unattended, and whether every
+// message starts at the first step. Left out of a proposal (nil), the stored
+// value stays, as with the machine tool's own update. Without them a machine
+// made in a record conversation could not be unattended: Builder validated it
+// unattended, and the proposal saved it conversing, with a checklist saying no
+// step waits for the person.
+type machineSettings struct {
+	Unattended       *bool `json:"unattended,omitempty"`
+	RouteEachMessage *bool `json:"route_each_message,omitempty"`
+}
+
+// machineSettingsOf reads the settings a proposal's arguments state.
+func machineSettingsOf(args map[string]any) machineSettings {
+	flag := func(key string) *bool {
+		v, present := args[key]
+		if !present || v == nil {
+			return nil
+		}
+		on := v == true || strings.EqualFold(strings.TrimSpace(fmt.Sprint(v)), "true")
+		return &on
+	}
+	return machineSettings{Unattended: flag("unattended"), RouteEachMessage: flag("route_each_message")}
+}
+
+// yesNo is a setting's value as the review shows it.
+func yesNo(on bool) string {
+	if on {
+		return "yes"
+	}
+	return "no"
+}
+
+// apply is def with the stated settings in place.
+func (ms machineSettings) apply(def MachineDef) MachineDef {
+	if ms.Unattended != nil {
+		def.Unattended = *ms.Unattended
+	}
+	if ms.RouteEachMessage != nil {
+		def.RouteEachMessage = *ms.RouteEachMessage
+	}
+	return def
+}
+
 // machineRevise applies a proposal: the machine as stored with the
 // proposal's parts in place, the version before kept for Undo.
 //
 //	POST /api/machines/{id}/revise {"proposal": {...}, "from": "..."} → {id, name, changed[], checklist}
 func (T *OrchestrateApp) machineRevise(c *jsonapi.Call, body struct {
-	Proposal MachineDef `json:"proposal"`
-	From     string     `json:"from"`
+	Proposal MachineDef      `json:"proposal"`
+	Settings machineSettings `json:"settings"`
+	From     string          `json:"from"`
 }) (any, error) {
 	mc, perr := T.machineAt(c)
 	if perr != nil {
@@ -64,7 +110,7 @@ func (T *OrchestrateApp) machineRevise(c *jsonapi.Call, body struct {
 	}
 	before := def
 	before.Previous = nil // one deep: the snapshot must not carry its own
-	after := withMachineRevision(def, body.Proposal)
+	after := body.Settings.apply(withMachineRevision(def, body.Proposal))
 	after.Owner = user
 	after.Previous = &before
 
@@ -94,6 +140,12 @@ func machineChanges(before, after MachineDef) []defChange {
 	}
 	if before.StartPhase() != after.StartPhase() {
 		out = append(out, defChange{Label: "Where it starts", Current: before.StartPhase(), Value: after.StartPhase()})
+	}
+	if before.Unattended != after.Unattended {
+		out = append(out, defChange{Label: "Runs unattended", Current: yesNo(before.Unattended), Value: yesNo(after.Unattended)})
+	}
+	if before.RouteEachMessage != after.RouteEachMessage {
+		out = append(out, defChange{Label: "Every message starts at the first step", Current: yesNo(before.RouteEachMessage), Value: yesNo(after.RouteEachMessage)})
 	}
 	was := map[string]MachinePhase{}
 	for _, p := range before.Phases {
@@ -218,6 +270,12 @@ func describeMachineChange(before, after MachineDef) []string {
 	if before.StartPhase() != after.StartPhase() {
 		out = append(out, "it now starts in "+after.StartPhase())
 	}
+	if before.Unattended != after.Unattended {
+		out = append(out, map[bool]string{true: "it now runs unattended", false: "it no longer runs unattended"}[after.Unattended])
+	}
+	if before.RouteEachMessage != after.RouteEachMessage {
+		out = append(out, map[bool]string{true: "every message now starts at the first step", false: "a message no longer starts at the first step"}[after.RouteEachMessage])
+	}
 	if len(out) == 0 {
 		out = append(out, "nothing: the revision came back identical to what was there")
 	}
@@ -241,12 +299,13 @@ func samePhaseWiring(a, b MachinePhase) bool {
 //
 //	POST /api/machines/new/revise {"proposal": {...}} → {id, name, checklist}
 func (T *OrchestrateApp) newMachineCreate(c *jsonapi.Call, body struct {
-	Proposal MachineDef `json:"proposal"`
+	Proposal MachineDef      `json:"proposal"`
+	Settings machineSettings `json:"settings"`
 }) (any, error) {
 	if len(body.Proposal.Phases) == 0 {
 		return nil, jsonapi.BadRequest("the draft has no steps")
 	}
-	def := withMachineRevision(MachineDef{}, body.Proposal)
+	def := body.Settings.apply(withMachineRevision(MachineDef{}, body.Proposal))
 	def.Owner = c.User
 	if strings.TrimSpace(def.Name) == "" {
 		def.Name = "Drafted machine"

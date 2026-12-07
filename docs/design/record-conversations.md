@@ -33,7 +33,7 @@ What exists today does not add up to that:
    want). All three lead to the same record, and the two conversational ones to the same
    conversation.
 2. **The page window is a Builder session.** Not a separate small assistant: a Builder session
-   started small (a short focus, a light set of tools) that can grow to full Builder in place.
+   started small (a light set of tools), loading the rest of Builder's tools as the work needs them.
 3. **The session lives in Agents.** It is a Builder session like any other, kept, listed, and
    opened from Agents. Browse away mid-way and the only way back is Agents (or the record's ✨,
    once the record exists), but nothing is lost.
@@ -100,6 +100,10 @@ the record's session:
   review pane, validated against the whole record (`Validate()` as Create does today), and Apply
   saves it with the same save path the page's own editor uses. Builder in ordinary chat keeps its
   direct tools; in a record conversation, changes to the record go through the proposal.
+  A proposal is the whole record's content: for a machine, its name, description, start and
+  steps, and the two settings that decide what kind of machine it is (`unattended`,
+  `route_each_message`; left out, the stored value stays). Who it is shared with, its deny list
+  and the agents it is attached to are not part of one.
 - **Footer:** Close, the hand-built way in (Start blank instead / Create manually, carrying the
   draft), Open in Agents, and Create or Apply.
 
@@ -179,16 +183,36 @@ picture opens the hand-built editor at that part, as it did before phase 3.
 
 ### Light and full
 
-The window starts **light**: Builder's full persona and model, the record, and a
-small tool set
-for that kind of record (the existing machine-phase mechanism, `PhaseTools` with a tool list and
-Reach, applied as a session scope rather than a phase). That keeps a simple "check this page every
-30 seconds" cheap and quick.
+A message sent from a record's page or window reaches Builder **light**: Builder's full persona
+and model, the record, and a small tool set sent in full. The rest of Builder's catalogue is not
+taken away, only held back: listed one line each under "More tools (load before use)" and
+loadable with `load_tool`, the same index a small model's window already uses
+(`catalog_window_fit.go`). That keeps a simple "check this page every 30 seconds" cheap and quick:
+a record turn sends a handful of schemas instead of Builder's whole catalogue.
 
-When the job outgrows it (a tool that does not exist, a step to try against the real system,
-several records at once) Builder says so and the window offers **Bring in more**: the scope
-becomes full and the same conversation carries on with Builder's whole catalogue (on-demand tools
-still deferred as today). Opened from Agents, a record conversation is always full.
+The light set (`recordLightTools`, plus every turn's `catalogKeepAlways`):
+
+- the change itself: the host's proposal tool, `propose_machine` or `propose_pipeline`;
+- the record's own kind's tool, `machine` or `pipeline`, for get, validate, run and repair (it
+  refuses to save from a record conversation and points at the proposal); the other kind's
+  waits behind `load_tool` with the rest;
+- reaching the person and pacing the turn: `ask_user`, `ask_user_form`, `send_status`,
+  `keep_going`, `stay_silent`;
+- getting more: `load_tool`, `find_tools`;
+- reading a long result: `read_output`, `release_output`;
+- `agents`, since a step hands its work to one.
+
+Also kept: a tool the message names, and any tool Builder has already used in this conversation,
+so one loaded to try a step is still there on the next message.
+
+There is **no Bring in more** button and no stored scope. When the job outgrows the light set (a
+step to try against the real system, a fetch, a tool that does not exist yet) Builder loads what
+it needs in the same turn. Nothing is stored, so there is nothing to migrate and nothing for the
+person to choose. Ask-first marks, change approval and caps apply exactly as before: `load_tool`
+only shows a tool the agent already has.
+
+Opened from Agents, a record conversation is always full: the light set applies only to messages
+sent from the record's page or window (`recordSend`).
 
 ### Builder chat to the page
 
@@ -224,14 +248,14 @@ as today.
 
 1. **Machines and pipelines, whole record.** Filing by AppContext, the compact chat in the
    create and edit windows, `propose_record_change` and the review pane, approvals in the window,
-   Open in Agents, the hand-built way in carrying the draft. Light scope fixed; no Bring in more
-   yet (the window can say "continue in Agents" instead). The create window opens over the
+   Open in Agents, the hand-built way in carrying the draft. The create window opens over the
    Extensions list.
 2. **The record's page.** Opening a machine or pipeline is the conversation, beside its name,
    description, the latest proposal and the picture; the full editor is Edit by hand.
 3. ~~**Sections.** Section ✨ on machine and pipeline editors; focus on every turn.~~ Built as
    a focus picked from the picture, then removed (see Focus, removed).
-4. **Light and full.** Session scope, Bring in more.
+4. **Light and full.** Built as held-back tools: a record send gets the light set and the rest
+   behind `load_tool`; no button, no stored scope (see Light and full).
 5. **Builder chat to the page.** When Builder, in an ordinary chat, creates or changes a record,
    the session is filed under it (AppContext back-filled), so the record's ✨ finds it.
 6. **More kinds.** Skills, tools (+ New tool), scheduled tasks and monitors.
@@ -245,8 +269,10 @@ Each phase on its own branch, merged when checked live.
    without its sidebar before the rest of phase 1 is built on it.
 2. **Builder's model throughout,** light and full alike.
 3. **Builder's full persona on every turn,** light or full. Light differs only in its tool set.
-   One Builder, one set of rules, and the same prompt prefix as Builder chat, so the cache is
-   shared.
+   One Builder, one set of rules. The cache is no longer shared with Builder chat, since a
+   different tool set changes the prefix; the owner accepted that for a fixed part about half the
+   size on every round. Within one record conversation the prefix is reused round to round,
+   except the round after Builder loads a tool.
 4. **"Always" chosen in a window applies everywhere,** as in chat. One rule.
 5. **Several conversations about one record:** the record opens the latest. No list of others.
 6. **The Monitor and cost caps** show a record conversation as a Builder session, with the

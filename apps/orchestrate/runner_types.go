@@ -440,6 +440,11 @@ type chatTurn struct {
 	// them; the host builds them as closures with its own data access, so core/
 	// orchestrate stays ignorant of the app's storage. Empty for ordinary runs.
 	appTools    []AgentToolDef
+	// recordKind: sent from a record's page or window (recordSend), the
+	// record's kind ("machine", "pipeline"), so the tools beyond the record's
+	// own step down behind load_tool (catalog_window_fit.go). "" for any
+	// other send: the same conversation opened in Agents is full.
+	recordKind  string
 	queue       *injectionQueue   // pending mid-flight user notes for this session
 	session     *ChatSession      // mutable session pointer so drained notes can be persisted
 	privateMode bool              // per-turn: drop internet tools from worker pool

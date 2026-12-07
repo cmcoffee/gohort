@@ -666,7 +666,20 @@ func (T *OrchestrateApp) recordSend(w http.ResponseWriter, r *http.Request, user
 		return
 	}
 	r = agenthost.WithTurnContext(r, about)
+	r = r.WithContext(context.WithValue(r.Context(), recordLightKey{}, rr.Kind))
 	T.handleSendWithAppTools(w, r, udb, user, builder, []AgentToolDef{tool})
+}
+
+// recordLightKey marks a send from a record's page or window: Builder gets
+// the record's own tools in full and the rest of its catalog behind load_tool
+// (chatTurn.recordKind). A send from Agents carries no mark and stays full.
+type recordLightKey struct{}
+
+// recordLightFrom is the record kind recordSend marked the request with, or
+// "" for a send not from a record's page or window.
+func recordLightFrom(ctx context.Context) string {
+	v, _ := ctx.Value(recordLightKey{}).(string)
+	return v
 }
 
 // recordReview is the window's review of the draft: what it changes against
@@ -753,12 +766,14 @@ func proposeMachineToolDef(before MachineDef, isNew bool) AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "propose_machine",
-			Description: "Propose the WHOLE machine this window is about, for the person to review: its name, description, start and phases, in the same shape as machine(action=\"create\"). Nothing is saved: the person sees what it changes beside this conversation and saves it with " + saveWith + ". For a further change, propose the whole machine again, every step the change does not concern exactly as it is; the latest proposal is the one they see. Who it is shared with, its flags and the agents it is attached to are not part of a proposal. machine(action=\"help\") has the full phase spec and how to design one.",
+			Description: "Propose the WHOLE machine this window is about, for the person to review: its name, description, start and phases, and whether it runs unattended or routes each message, in the same shape as machine(action=\"create\"). Nothing is saved: the person sees what it changes beside this conversation and saves it with " + saveWith + ". For a further change, propose the whole machine again, every step the change does not concern exactly as it is; the latest proposal is the one they see. Who it is shared with, its deny list and the agents it is attached to are not part of a proposal. machine(action=\"help\") has the full phase spec and how to design one.",
 			Parameters: map[string]ToolParam{
-				"name":        {Type: "string", Description: "The machine's name."},
-				"description": {Type: "string", Description: "One line on what the machine is for."},
-				"start":       {Type: "string", Description: "The phase a fresh session enters. Defaults to the first."},
-				"phases":      spec["phases"],
+				"name":               {Type: "string", Description: "The machine's name."},
+				"description":        {Type: "string", Description: "One line on what the machine is for."},
+				"start":              {Type: "string", Description: "The phase a fresh session enters. Defaults to the first."},
+				"phases":             spec["phases"],
+				"unattended":         spec["unattended"],
+				"route_each_message": spec["route_each_message"],
 			},
 			Required: []string{"name", "phases"},
 			Caps:     []Capability{CapRead},
@@ -768,7 +783,7 @@ func proposeMachineToolDef(before MachineDef, isNew bool) AgentToolDef {
 			if err != nil {
 				return "", fmt.Errorf("NOT PROPOSED: %w", err)
 			}
-			after := withMachineRevision(before, rev)
+			after := machineSettingsOf(args).apply(withMachineRevision(before, rev))
 			was, is := map[string]string{}, map[string]string{}
 			for _, p := range before.Phases {
 				was[p.Name] = p.Prompt
@@ -820,7 +835,7 @@ func machineRecordReview(udb Database, rr recordRef, before MachineDef) recordRe
 		rv.Error = "The latest proposal can no longer be read: ask for it again. (" + err.Error() + ")"
 		return rv
 	}
-	after := withMachineRevision(before, rev)
+	after := machineSettingsOf(args).apply(withMachineRevision(before, rev))
 	rv.Has = true
 	rv.Name = after.Name
 	rv.Changes = machineChanges(before, after)
@@ -830,21 +845,22 @@ func machineRecordReview(udb Database, rr recordRef, before MachineDef) recordRe
 	return rv
 }
 
-// machineDraftOf is the conversation's draft, for Apply.
-func machineDraftOf(udb Database, rr recordRef) (MachineDef, error) {
+// machineDraftOf is the conversation's draft, for Apply, and the settings it
+// states.
+func machineDraftOf(udb Database, rr recordRef) (MachineDef, machineSettings, error) {
 	s, ok := recordSession(udb, rr)
 	if !ok {
-		return MachineDef{}, jsonapi.BadRequest("there is no conversation about this machine yet")
+		return MachineDef{}, machineSettings{}, jsonapi.BadRequest("there is no conversation about this machine yet")
 	}
 	args := latestProposal(s, rr.tool())
 	if args == nil {
-		return MachineDef{}, jsonapi.BadRequest("nothing has been proposed yet")
+		return MachineDef{}, machineSettings{}, jsonapi.BadRequest("nothing has been proposed yet")
 	}
 	rev, err := machineFromProposal(args)
 	if err != nil {
-		return MachineDef{}, jsonapi.BadRequest("the latest proposal can no longer be read: ask for it again")
+		return MachineDef{}, machineSettings{}, jsonapi.BadRequest("the latest proposal can no longer be read: ask for it again")
 	}
-	return rev, nil
+	return rev, machineSettingsOf(args), nil
 }
 
 // registerRecordConversationRoutes mounts the record windows' endpoints:
@@ -879,14 +895,15 @@ func (T *OrchestrateApp) registerRecordConversationRoutes() {
 		if err := mc.editable("revise"); err != nil {
 			return nil, err
 		}
-		rev, err := machineDraftOf(c.UDB, recordRef{Kind: "machine", ID: mc.def.ID})
+		rev, settings, err := machineDraftOf(c.UDB, recordRef{Kind: "machine", ID: mc.def.ID})
 		if err != nil {
 			return nil, err
 		}
 		return T.machineRevise(c, struct {
-			Proposal MachineDef `json:"proposal"`
-			From     string     `json:"from"`
-		}{rev, body.From})
+			Proposal MachineDef      `json:"proposal"`
+			Settings machineSettings `json:"settings"`
+			From     string          `json:"from"`
+		}{rev, settings, body.From})
 	}))
 	T.HandleFunc("/api/machines/new/conversation", T.signedIn(func(w http.ResponseWriter, r *http.Request, user string, udb Database) {
 		key, err := newRecordKey(r)
@@ -910,13 +927,14 @@ func (T *OrchestrateApp) registerRecordConversationRoutes() {
 			return nil, err
 		}
 		from := recordRef{Kind: "machine", New: key}
-		rev, err := machineDraftOf(c.UDB, from)
+		rev, settings, err := machineDraftOf(c.UDB, from)
 		if err != nil {
 			return nil, err
 		}
 		out, err := T.newMachineCreate(c, struct {
-			Proposal MachineDef `json:"proposal"`
-		}{rev})
+			Proposal MachineDef      `json:"proposal"`
+			Settings machineSettings `json:"settings"`
+		}{rev, settings})
 		if err != nil {
 			return nil, err
 		}

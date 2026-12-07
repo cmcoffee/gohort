@@ -211,6 +211,26 @@ func toolLastUsed(db Database, agentID string) (map[string]time.Time, time.Time)
 	return last, since
 }
 
+// toolsUsedInSession is the tools the agent called successfully in one
+// session, from the same success history toolLastUsed reads.
+func toolsUsedInSession(db Database, agentID, sessionID string) map[string]bool {
+	used := map[string]bool{}
+	if db == nil || agentID == "" || sessionID == "" {
+		return used
+	}
+	hist := map[string][]toolLoadEntry{}
+	db.Get(toolSuccessHistoryTable, agentID, &hist)
+	for name, entries := range hist {
+		for _, e := range entries {
+			if name != toolUseSinceKey && e.Session == sessionID {
+				used[name] = true
+				break
+			}
+		}
+	}
+	return used
+}
+
 // noteToolUsed records a successful call in this agent's success history. A
 // call made on another agent's behalf (a sub-agent's turn wraps its tools with
 // that agent as receiver) is that agent's use, not this one's, so only custom

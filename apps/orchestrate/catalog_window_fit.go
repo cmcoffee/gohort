@@ -57,6 +57,22 @@ var catalogKeepAlways = map[string]bool{
 	"keep_going": true, "stay_silent": true,
 }
 
+// recordLightTools are what a record conversation sent from the record's page
+// or window carries in full besides catalogKeepAlways, the host's own tools
+// (the proposal) and the record's own kind's tool (machine or pipeline, for
+// get, validate, run and repair; chatTurn.recordKind): agents (a step hands
+// its work to one) and the way to read a long result. The other kind's tool,
+// ~9 KB, waits behind load_tool like the rest.
+// Everything else Builder has is held back behind load_tool, so a short
+// question about one record does not prefill ~25k tokens of schemas for
+// weather, flights and music. Phase 4 of docs/design/record-conversations.md.
+var recordLightTools = map[string]bool{
+	"agents": true, "read_output": true, "release_output": true,
+}
+
+const recordLightIndexHeader = "\n\n## More tools (load before use)\n" +
+	"This conversation is about one record, so only the tools for it are loaded. These exist too, with their parameters not loaded yet. When the work calls for one (trying a step against a real system, a fetch, a tool that does not exist yet), call `load_tool(names=[\"<name>\", ...])` with every one you expect to need, then use them normally.\n\n"
+
 const heldBackToolIndexHeader = "\n\n## Tools held back for this model's context (load before use)\n" +
 	"These exist but their parameters aren't loaded, so the conversation fits this model. When a request calls for one, first call `load_tool(names=[\"<name>\"])`, then use it normally.\n\n"
 
@@ -163,13 +179,23 @@ func (f catalogFit) fit(tools []AgentToolDef) (sent, held []AgentToolDef, over i
 // names stay, as do catalogKeepAlways.
 func (pr *planRun) fitCatalogToWindow() {
 	t := pr.t
-	if t.app == nil {
-		return
-	}
-	window := t.app.LoopContextWindow()
 	intent := strings.ToLower(t.intentText)
 	keep := func(name string) bool {
 		return catalogKeepAlways[name] || (intent != "" && intentMentionsTool(intent, name, ""))
+	}
+	// A record conversation's light set first; what the window then needs
+	// held back comes from what is left.
+	var held []AgentToolDef
+	header := heldBackToolIndexHeader
+	if t.recordKind != "" {
+		pr.allTools, held = recordLightSplit(pr.allTools, t.recordLightKeep(keep))
+		header = recordLightIndexHeader
+		Log("[orchestrate.tools] agent=%s: record conversation: %d tool(s) sent, %d held back behind load_tool",
+			t.agent.ID, len(pr.allTools), len(held))
+	}
+	window := 0
+	if t.app != nil {
+		window = t.app.LoopContextWindow()
 	}
 	lastUsed, since := toolLastUsed(t.udb, t.agent.ID)
 	// What joins the system prompt after this is counted here: the blocks
@@ -183,7 +209,8 @@ func (pr *planRun) fitCatalogToWindow() {
 	clauses := new(AgentLoopConfig).PromptClauses(pr.allTools)
 	sysTokens := EstimateTokens(pr.sys + catalogPromptBlocks(pr.allTools) + clauses)
 	f := catalogFit{sysTokens: sysTokens, window: window, keep: keep, lastUsed: lastUsed, since: since, now: time.Now()}
-	sent, held, over := f.fit(pr.allTools)
+	sent, fitHeld, over := f.fit(pr.allTools)
+	held = append(held, fitHeld...)
 	if len(held) == 0 {
 		return
 	}
@@ -192,14 +219,19 @@ func (pr *planRun) fitCatalogToWindow() {
 		t.deferredAuthoringLoaded = map[string]bool{}
 	}
 	var index strings.Builder
-	names := make([]string, 0, len(held))
 	for _, td := range held {
 		t.deferredAuthoringDefs[td.Tool.Name] = td
 		index.WriteString(deferredIndexLine(td))
-		names = append(names, td.Tool.Name)
 	}
 	pr.allTools = sent
-	pr.sys += heldBackToolIndexHeader + index.String()
+	pr.sys += header + index.String()
+	if len(fitHeld) == 0 {
+		return
+	}
+	names := make([]string, 0, len(fitHeld))
+	for _, td := range fitHeld {
+		names = append(names, td.Tool.Name)
+	}
 	note := ""
 	if over > 0 {
 		note = fmt.Sprintf("; still ~%d tokens over, the system prompt is the bulk", over)
@@ -209,5 +241,37 @@ func (pr *planRun) fitCatalogToWindow() {
 		tight = fmt.Sprintf(", unused ones to %d%%", tightCatalogShare)
 	}
 	Log("[orchestrate.tools] agent=%s: catalog fitted to a %d-token window%s: %d tool(s) held back behind load_tool, unused then largest first: %v%s",
-		t.agent.ID, window, tight, len(held), names, note)
+		t.agent.ID, window, tight, len(fitHeld), names, note)
+}
+
+// recordLightKeep is what a record conversation sends in full: what every turn
+// keeps, the light set, the record's own tool, the host's own tools (the
+// proposal), and any tool
+// already used in this conversation, so a tool Builder loaded to try a step is
+// still there on the next message instead of costing another load.
+func (t *chatTurn) recordLightKeep(keep func(string) bool) func(string) bool {
+	host := map[string]bool{}
+	for _, td := range t.appTools {
+		host[td.Tool.Name] = true
+	}
+	used := map[string]bool{}
+	if t.session != nil {
+		used = toolsUsedInSession(t.udb, t.agent.ID, t.session.ID)
+	}
+	return func(name string) bool {
+		return keep(name) || recordLightTools[name] || name == t.recordKind || host[name] || used[name]
+	}
+}
+
+// recordLightSplit returns the tools to send and the tools to hold back, in
+// the catalog's own order.
+func recordLightSplit(tools []AgentToolDef, keep func(string) bool) (sent, held []AgentToolDef) {
+	for _, td := range tools {
+		if keep(td.Tool.Name) {
+			sent = append(sent, td)
+		} else {
+			held = append(held, td)
+		}
+	}
+	return sent, held
 }
