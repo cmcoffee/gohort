@@ -319,6 +319,12 @@ func TestTheSuggestedNextMessage(t *testing.T) {
 		"  ":                        "",
 		"User: run the build":       "run the build",
 		strings.Repeat("word ", 25): "",
+		"The conversation is just a greeting exchange with no clear next step. NONE": "",
+		"No clear next step (NONE)": "",
+		"The conversation is just a greeting with no established topic. The person has no clear next step.": "",
+		"The person will probably say thanks":    "",
+		"none of them worked, try the other one": "none of them worked, try the other one",
+		"The build passed, push it":              "The build passed, push it",
 	} {
 		if got := cleanNextMessage(raw); got != want {
 			t.Errorf("cleanNextMessage(%q) = %q, want %q", raw, got, want)

@@ -694,6 +694,11 @@ func suggestPart(msg string) string {
 // cleanNextMessage is the model's answer as a suggestion: one line, without
 // quotes or a label, "" for NONE or for anything that is not a short
 // message.
+//
+// NONE counts anywhere as a word of its own, in capitals: a model explaining
+// itself first ("The conversation is just a greeting exchange with no clear
+// next step. NONE") was offered as the person's next message. So is an
+// answer that describes the chat instead of speaking in it.
 func cleanNextMessage(raw string) string {
 	text := strings.TrimSpace(raw)
 	if i := strings.IndexByte(text, '\n'); i >= 0 {
@@ -708,5 +713,19 @@ func cleanNextMessage(raw string) string {
 	if text == "" || strings.EqualFold(strings.Trim(text, "."), "none") || len(strings.Fields(text)) > suggestWords || len(text) > 200 {
 		return ""
 	}
+	for _, w := range strings.Fields(text) {
+		if strings.Trim(w, ".,;:!?()-") == "NONE" {
+			return ""
+		}
+	}
+	for _, p := range suggestNarration {
+		if len(text) >= len(p) && strings.EqualFold(text[:len(p)], p) {
+			return ""
+		}
+	}
 	return text
 }
+
+// suggestNarration opens an answer about the conversation rather than a
+// message in it.
+var suggestNarration = []string{"The conversation", "This conversation", "The person", "The user", "The assistant"}
