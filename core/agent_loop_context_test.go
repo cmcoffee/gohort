@@ -2284,3 +2284,89 @@ func TestTheTrimReminderSendsQuotesToEvidence(t *testing.T) {
 		t.Errorf("the reminder does not send quotes to evidence:\n%s", got)
 	}
 }
+
+// A reply quoting a line the agent never read goes back once to be re-read;
+// the corrected reply goes out without the flag. In the 32k trials the person
+// was only told afterwards that 3 to 6 quoted lines might be made up.
+func TestAQuoteNeverReadIsSentBackOnce(t *testing.T) {
+	real := "2026-12-06 02:41:07.412 UTC [4711] PANIC:  could not write to file \"pg_wal/xlogtemp.4711\": No space left on device"
+	made := "2026-12-06 02:41:07.315 UTC [2601] LOG:  could not open file \"pg_wal/xlogtemp.2601\": No space left on device"
+	grep := AgentToolDef{
+		Tool: Tool{Name: "grep_log", Description: "greps a log", Parameters: map[string]ToolParam{"p": {Type: "string"}}},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			return strings.Repeat("35274:"+real+"\n", 30), nil
+		},
+	}
+	run := func(replies ...string) (*Response, *FakeLLM, []string) {
+		var turns []FakeTurn
+		for i := 0; i < 10; i++ {
+			id := fmt.Sprintf("g%d", i)
+			turns = append(turns, FakeTurn{ToolCalls: []ToolCall{{ID: id, Name: "grep_log", Args: map[string]any{"p": id}}}})
+		}
+		for i, r := range replies {
+			turns = append(turns, FakeTurn{Content: r, Repeat: i == len(replies)-1})
+		}
+		stub := &FakeLLM{Turns: turns}
+		var diags []string
+		app := &AppCore{LLM: stub, LeadLLM: stub}
+		resp, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "what failed first?"}}, AgentLoopConfig{
+			MaxRounds: 16, Tools: []AgentToolDef{grep}, ContextSize: 12000,
+			OnDiag: func(kind, detail string) { diags = append(diags, kind) },
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, stub, diags
+	}
+	resp, stub, diags := run("It crashed:\n```\n"+made+"\n```", "It crashed:\n```\n"+real+"\n```")
+	if resp == nil || !strings.Contains(resp.Content, "[4711]") {
+		t.Fatalf("the corrected reply did not go out: %+v", resp)
+	}
+	told := false
+	for _, m := range stub.Sent(stub.Calls() - 1) {
+		told = told || (strings.Contains(m.Content, "xlogtemp.2601") && strings.Contains(m.Content, "quote it exactly as it is"))
+	}
+	if !told {
+		t.Error("the model was not sent the line to re-read")
+	}
+	if strings.Contains(strings.Join(diags, ","), "evidence_unsupported") || !strings.Contains(strings.Join(diags, ","), "unread-quote-corrected") {
+		t.Errorf("diags = %v, want the send-back and no flag", diags)
+	}
+	// Too late in the turn to read anything again: not sent back, flagged.
+	{
+		var turns []FakeTurn
+		for i := 0; i < 10; i++ {
+			id := fmt.Sprintf("g%d", i)
+			turns = append(turns, FakeTurn{ToolCalls: []ToolCall{{ID: id, Name: "grep_log", Args: map[string]any{"p": id}}}})
+		}
+		stub := &FakeLLM{Turns: append(turns, FakeTurn{Content: "It crashed:\n```\n" + made + "\n```", Repeat: true})}
+		var late []string
+		app := &AppCore{LLM: stub, LeadLLM: stub}
+		if _, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "what failed first?"}}, AgentLoopConfig{
+			MaxRounds: 12, Tools: []AgentToolDef{grep}, ContextSize: 12000,
+			OnDiag: func(kind, detail string) { late = append(late, kind) },
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Join(late, ","); strings.Contains(got, "unread-quote-corrected") || !strings.Contains(got, "evidence_unsupported") {
+			t.Errorf("a reply on the second-to-last round: diags = %v, want the flag and no send-back", late)
+		}
+	}
+	// Made up again after the send-back: no second one; the person is told.
+	_, stub, diags = run("It crashed:\n```\n" + made + "\n```")
+	if n := strings.Count(strings.Join(diags, ","), "unread-quote-corrected"); n != 1 || !strings.Contains(strings.Join(diags, ","), "evidence_unsupported") {
+		t.Errorf("diags = %v, want one send-back and then the flag", diags)
+	}
+}
+
+// Code and quote marks pair as written: a short span's closing mark does not
+// pair with the next span's opening one. In the trial "`WARNING` on a
+// relation file, `base/16384/t5_88213`" was flagged as quoting " on a
+// relation file".
+func TestShortCodeSpansDoNotPairAcrossProse(t *testing.T) {
+	reply := "It is a `WARNING` on a relation file, `base/16384/t5_88213`, and \"est\" is a \"figure from the dump script\"."
+	got := replyQuotes(reply)
+	if len(got) != 2 || got[0] != "base/16384/t5_88213" || got[1] != "figure from the dump script" {
+		t.Errorf("quotes = %q", got)
+	}
+}

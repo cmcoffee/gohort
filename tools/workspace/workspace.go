@@ -1548,7 +1548,7 @@ func withSkimHint(sess *ToolSession, rel string) func(string, error) (string, er
 		if !firstSkim(sess, abs) {
 			return out, err
 		}
-		return out + skimLine([]string{rel + " is " + humanBytes(fi.Size())}), err
+		return skimLine([]string{rel + " is " + humanBytes(fi.Size())}) + out, err
 	}
 }
 
@@ -1569,9 +1569,10 @@ func firstSkim(sess *ToolSession, abs string) bool {
 }
 
 // skimLine is the hint, for files named with their sizes ("logs/app.log is
-// 40 MB").
+// 40 MB). It goes in front of the result: at the end it was the first thing
+// cut when a small context window held a result to 4KB.
 func skimLine(sized []string) string {
-	return "\n\n[" + strings.Join(sized, ", ") + ": rather than reading a large log a slice at a time, workspace patterns gives its shape in one page (its kinds of line, the unusual ones first, each with a line number), and timeline shows what several logs said around one moment.]"
+	return "[" + strings.Join(sized, ", ") + ": rather than reading a large log a slice at a time, workspace patterns gives its shape in one page (its kinds of line, the unusual ones first, each with a line number), and timeline shows what several logs said around one moment.]\n\n"
 }
 
 // withRunSkimHint is the hint for a shell command: the large files in the
@@ -1617,7 +1618,7 @@ func withRunSkimHint(sess *ToolSession, command string) func(string, error) (str
 		if len(sized) == 0 {
 			return out, err
 		}
-		return out + skimLine(sized), err
+		return skimLine(sized) + out, err
 	}
 }
 

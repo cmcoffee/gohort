@@ -2283,8 +2283,8 @@ func (lr *loopRun) keepEvidence() {
 // blockquote line, a line of a fenced block. Short ones are words, not
 // quotes, and are left alone.
 var (
-	replyQuoteInlineRE = regexp.MustCompile("`([^`\\n]{12,})`")
-	replyQuoteDoubleRE = regexp.MustCompile(`["“]([^"”\n]{15,})["”]`)
+	replyQuoteInlineRE = regexp.MustCompile("`([^`\\n]+)`")
+	replyQuoteDoubleRE = regexp.MustCompile(`["“]([^"”\n]+)["”]`)
 	replyQuoteBlockRE  = regexp.MustCompile(`(?m)^>\s?(.{15,})$`)
 	replyFenceRE       = regexp.MustCompile("(?s)```[a-zA-Z0-9_-]*\\n(.*?)```")
 )
@@ -2307,9 +2307,17 @@ func replyQuotes(reply string) []string {
 		}
 	}
 	bare := replyFenceRE.ReplaceAllString(reply, "")
-	for _, re := range []*regexp.Regexp{replyQuoteInlineRE, replyQuoteDoubleRE, replyQuoteBlockRE} {
-		for _, m := range re.FindAllStringSubmatch(bare, -1) {
-			add(m[1])
+	// Each pair matched whole and the short ones dropped after: a length in
+	// the pattern let a closing mark pair with the next opening one, and
+	// "`WARNING` on a relation file, `base/...`" quoted " on a relation file".
+	for _, q := range []struct {
+		re  *regexp.Regexp
+		min int
+	}{{replyQuoteInlineRE, 12}, {replyQuoteDoubleRE, 15}, {replyQuoteBlockRE, 15}} {
+		for _, m := range q.re.FindAllStringSubmatch(bare, -1) {
+			if len(strings.TrimSpace(m[1])) >= q.min {
+				add(m[1])
+			}
 		}
 	}
 	return out
@@ -2377,7 +2385,9 @@ func (lr *loopRun) unsupportedQuotes(reply string) []string {
 	}
 	var hay strings.Builder
 	for _, m := range lr.history {
-		if m.Role == "assistant" && m.Content == reply {
+		// The reply itself, and a framework notice: a send-back lists the
+		// unread quotes, and must not make them read.
+		if (m.Role == "assistant" && m.Content == reply) || (strings.HasPrefix(m.Content, frameworkNoticeTag) && !strings.Contains(m.Content, notesCarriedHeader)) {
 			continue
 		}
 		hay.WriteString(m.Content)
@@ -2453,6 +2463,54 @@ func (lr *loopRun) flagUnsupportedQuotes(reply string) {
 	Log("[agent_loop] evidence: %d quote(s) in the reply are not in anything the agent kept or read", len(bad))
 	lr.cfg.OnDiag("evidence_unsupported", fmt.Sprintf("This reply quotes %d passage(s) that are not in the evidence the agent kept or in anything it read: %s%s. Check them before relying on them; they may be reworded or made up.",
 		len(bad), strings.Join(shown, ", "), more))
+}
+
+// unreadQuotesShown is the most quotes a send-back lists.
+const unreadQuotesShown = 8
+
+// sendBackUnreadQuotes sends the reply back, once a turn, when it quotes lines
+// that are in nothing the agent read or kept. The flag alone came after the
+// reply: in the 32k trials the person was told 3 to 6 quoted lines might be
+// made up (a PID, a file name, a disk figure), when the agent could have read
+// them again by their line numbers. Struck, not folded: a made-up line must
+// not stand as the answer.
+//
+// Only with two rounds left, one to read the lines again and one to answer: a
+// reply sent back on the second-to-last round was rewritten in the last with
+// no tool to read with, and quoted three new lines from memory.
+func (lr *loopRun) sendBackUnreadQuotes() loopAction {
+	if lr.quotesFlagged || lr.round >= lr.maxRounds-1 || lr.corrections.spentByKind[correctionUnreadQuote] > 0 || !lr.corrections.available(correctionUnreadQuote) {
+		return actNone
+	}
+	bad := lr.unsupportedQuotes(lr.rs.resp.Content)
+	if len(bad) == 0 || !lr.guardActs(correctionUnreadQuote) {
+		return actNone
+	}
+	Debug("[agent_loop] unread quotes: %d quoted line(s) are in nothing the agent read (first %q); re-prompting: correction %d/1",
+		len(bad), truncForLog(bad[0], 80), lr.corrections.spend(correctionUnreadQuote))
+	reason := fmt.Sprintf("It quoted %d line(s) that are in nothing the agent read this turn, such as \"%s\".", len(bad), clipQuote(bad[0], 120))
+	lr.emitDiag("unread-quote-corrected", reason+" Sent back to re-read them.")
+	lr.strikeRound(reason)
+	lr.labelRevision("Revised: quoted lines checked against what was read")
+	lr.history[len(lr.history)-1] = Message{Role: "assistant", Content: lr.rs.resp.Content, Reasoning: lr.rs.resp.Reasoning}
+	lr.history = append(lr.history, Message{Role: "user", Content: frameworkNoticeTag + unreadQuotesCorrection(bad)})
+	return actContinue
+}
+
+// unreadQuotesCorrection is what the model is told when its reply quotes lines
+// it never read.
+func unreadQuotesCorrection(bad []string) string {
+	var b strings.Builder
+	b.WriteString("Your reply quotes these as exact lines, but they are in nothing you read this turn. Older results were trimmed, so they were likely written from memory, and a number, an id or a name in them may be wrong:\n")
+	for i, q := range bad {
+		if i == unreadQuotesShown {
+			fmt.Fprintf(&b, "(and %d more)\n", len(bad)-unreadQuotesShown)
+			break
+		}
+		fmt.Fprintf(&b, "- %s\n", clipQuote(q, 200))
+	}
+	b.WriteString("\nRead each one again with your tools (the file and line number, or a search for a distinctive part of it) and quote it exactly as it is, or take it out. Only these lines are in question: keep the rest of the reply, and the other lines it quotes, as they were. Then give the complete reply again. Do not mention this note or an earlier draft, and do not apologize.")
+	return b.String()
 }
 
 func clipQuote(s string, n int) string {

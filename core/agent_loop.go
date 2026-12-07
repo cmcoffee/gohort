@@ -3493,8 +3493,12 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 	// Placed before the guardrail gate on purpose: a reply that claims work
 	// it never did should be fixed before a warden spends a call judging
 	// its content, and the correction below re-prompts anyway.
-	// A quote in the reply that is in nothing the agent kept or read is
-	// flagged to the person (flagUnsupportedQuotes).
+	// A quote in the reply that is in nothing the agent kept or read is sent
+	// back once to be re-read (sendBackUnreadQuotes); one still there after
+	// that is flagged to the person (flagUnsupportedQuotes).
+	if act := lr.sendBackUnreadQuotes(); act != actNone {
+		return act
+	}
 	lr.flagUnsupportedQuotes(lr.rs.resp.Content)
 	running, delivering := lr.cfg.backgroundWork()
 	ev := TurnClaimEvidence{

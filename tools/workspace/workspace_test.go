@@ -158,6 +158,9 @@ func TestAShellCommandOnALargeLogNamesTheSkim(t *testing.T) {
 	sess := &ToolSession{Username: "alice", WorkspaceDir: dir}
 
 	out, _ := withRunSkimHint(sess, `cd logs && for f in *; do grep -c ERROR "$f"; done`)("3\n", nil)
+	if !strings.HasPrefix(out, "[") {
+		t.Errorf("the hint is not in front, where a cut result keeps it:\n%s", out)
+	}
 	if !strings.Contains(out, "logs/app.log is 5 MB") || !strings.Contains(out, "logs/web.log is 5 MB") || !strings.Contains(out, "workspace patterns") {
 		t.Errorf("a command on the logs folder did not name the skim:\n%s", out)
 	}
