@@ -27,6 +27,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -53,7 +54,7 @@ const (
 
 func init() {
 	gt := NewGroupedTool("workspace",
-		"Sandboxed scratch space for tasks that need files or shell. Lifecycle actions (create / use / list / pin / unpin / delete / info) manage the workspace itself; file actions (ls / cat / write / rm / run) operate inside the active workspace. Workspaces are ephemeral by default: auto-cleaned 24h after last use; pin to keep. Use only when the user has explicitly asked to write a script, run code, build a custom tool, or save work product, for information lookup use web_search or fetch_url instead.")
+		"Sandboxed space for files and shell. Lifecycle actions (create / use / list / pin / unpin / delete / info) manage the workspace itself; file actions (ls / cat / head / tail / read_lines / grep / write / rm / run) work inside it. Workspaces are ephemeral by default: auto-cleaned 24h after last use; pin to keep. For a large log, start with patterns (its kinds of line, the unusual ones first, each with a line number) and timeline (what several logs said around one moment) rather than reading or grepping it. Create a workspace only when the task needs files, code or saved work; for information lookup use web_search or fetch_url instead.")
 	gt.SetFrameworkTool(true) // owns the universal attach action; auto-wired by the runner
 
 	// ---- lifecycle actions ----
@@ -75,7 +76,7 @@ func init() {
 		FrameworkOutput: true,
 		Description:     "Switch the session's active workspace to an existing one. Subsequent file actions read/write here for the rest of this turn. Touches the workspace's last-used time so the cleanup reconciler doesn't reap it.",
 		Params: map[string]ToolParam{
-			"id": {Type: "string", Description: "Workspace ID (from list or create)."},
+			"id": {Type: "string", Description: "Workspace ID (from list or create), or \"own\" to go back to your own folder."},
 		},
 		Required: []string{"id"},
 		Caps:     []Capability{CapWrite},
@@ -156,7 +157,7 @@ func init() {
 		Required: []string{"path"},
 		Caps:     []Capability{CapRead},
 		Handler: func(args map[string]any, sess *ToolSession) (string, error) {
-			return (&files.ReadFileTool{}).RunWithSession(args, sess)
+			return withSkimHint(sess, StringArg(args, "path"))((&files.ReadFileTool{}).RunWithSession(args, sess))
 		},
 	})
 
@@ -170,7 +171,7 @@ func init() {
 		Required: []string{"path"},
 		Caps:     []Capability{CapRead},
 		Handler: func(args map[string]any, sess *ToolSession) (string, error) {
-			return files.HeadFileWS(sess, StringArg(args, "path"), intArgOr(args, "lines", 0))
+			return withSkimHint(sess, StringArg(args, "path"))(files.HeadFileWS(sess, StringArg(args, "path"), intArgOr(args, "lines", 0)))
 		},
 	})
 
@@ -184,7 +185,7 @@ func init() {
 		Required: []string{"path"},
 		Caps:     []Capability{CapRead},
 		Handler: func(args map[string]any, sess *ToolSession) (string, error) {
-			return files.TailFileWS(sess, StringArg(args, "path"), intArgOr(args, "lines", 0))
+			return withSkimHint(sess, StringArg(args, "path"))(files.TailFileWS(sess, StringArg(args, "path"), intArgOr(args, "lines", 0)))
 		},
 	})
 
@@ -199,7 +200,7 @@ func init() {
 		Required: []string{"path", "start"},
 		Caps:     []Capability{CapRead},
 		Handler: func(args map[string]any, sess *ToolSession) (string, error) {
-			return files.ReadLinesWS(sess, StringArg(args, "path"), intArgOr(args, "start", 0), intArgOr(args, "end", 0))
+			return withSkimHint(sess, StringArg(args, "path"))(files.ReadLinesWS(sess, StringArg(args, "path"), intArgOr(args, "start", 0), intArgOr(args, "end", 0)))
 		},
 	})
 
@@ -215,8 +216,8 @@ func init() {
 		Required: []string{"path", "pattern"},
 		Caps:     []Capability{CapRead},
 		Handler: func(args map[string]any, sess *ToolSession) (string, error) {
-			return files.GrepFileWS(sess, StringArg(args, "path"), StringArg(args, "pattern"),
-				intArgOr(args, "context", 0), intArgOr(args, "max_matches", 0))
+			return withSkimHint(sess, StringArg(args, "path"))(files.GrepFileWS(sess, StringArg(args, "path"), StringArg(args, "pattern"),
+				intArgOr(args, "context", 0), intArgOr(args, "max_matches", 0)))
 		},
 	})
 
@@ -402,6 +403,10 @@ func handleCreate(args map[string]any, sess *ToolSession) (string, error) {
 	}
 	// The agent family that made it is the only one that may switch into it.
 	w = w.ClaimFor(sess)
+	prior := ""
+	if sess != nil {
+		prior = sess.WorkspaceDir
+	}
 	// Switch the session's active workspace dir to the new one for
 	// the remainder of this turn. Tools that resolve paths against
 	// sess.WorkspaceDir will land here automatically. WorkspaceID is
@@ -416,11 +421,20 @@ func handleCreate(args map[string]any, sess *ToolSession) (string, error) {
 		pinNote = " (PINNED: survives session end)"
 	}
 	return fmt.Sprintf("Workspace created (id=%s, name=%q)%s. Active for this session: file-writing tools will land here. Path: %s",
-		w.ID, w.Name, pinNote, dir), nil
+		w.ID, w.Name, pinNote, dir) + setAsideNote(sess, prior), nil
 }
 
 func handleUse(args map[string]any, sess *ToolSession) (string, error) {
 	id := strings.TrimSpace(StringArg(args, "id"))
+	if id == ownFolderID {
+		dir, ok := ownFolder(sess)
+		if !ok {
+			return "", fmt.Errorf("this session has no folder of its own")
+		}
+		sess.WorkspaceDir = dir
+		sess.WorkspaceID = ""
+		return "Switched back to your own folder (path=" + dir + ").", nil
+	}
 	w, ok := LoadManagedWorkspace(id)
 	if !ok {
 		return "", fmt.Errorf("workspace %q not found", id)
@@ -453,8 +467,11 @@ func handleList(args map[string]any, sess *ToolSession) (string, error) {
 			ws = append(ws, w)
 		}
 	}
+	var b strings.Builder
+	b.WriteString(ownFolderLine(sess))
 	if len(ws) == 0 {
-		return "No workspaces: use action=create to mint one.", nil
+		b.WriteString("No other workspaces.")
+		return b.String(), nil
 	}
 	sort.Slice(ws, func(i, j int) bool {
 		// Pinned first, then most-recently-used.
@@ -463,7 +480,6 @@ func handleList(args map[string]any, sess *ToolSession) (string, error) {
 		}
 		return ws[i].LastUsedAt.After(ws[j].LastUsedAt)
 	})
-	var b strings.Builder
 	for _, w := range ws {
 		size := ManagedWorkspaceSize(w.Owner, w.ID)
 		state := "ephemeral"
@@ -1493,4 +1509,154 @@ func readWorkspaceFile(root, path string, max int64) ([]byte, error) {
 		return nil, fmt.Errorf("file too large: %d bytes (cap %d)", info.Size(), max)
 	}
 	return io.ReadAll(io.LimitReader(f, max+1))
+}
+
+// --- the skim hint ----------------------------------------------------------
+
+// skimHintBytes is the size past which a file read line by line gets the
+// skim hint: a log this big is not read, it is skimmed.
+const skimHintBytes = 5 << 20
+
+// skimHinted remembers, per session, the files that have had the hint, so it
+// is said once a file and not on every grep of it. Cleared whole when it
+// grows past a bound: a session that outlives that only hears it again.
+var skimHinted = struct {
+	sync.Mutex
+	seen map[string]bool
+}{seen: map[string]bool{}}
+
+// withSkimHint adds, to a read of a large file, one line saying patterns and
+// timeline exist. A model reaches for head and grep because it knows them;
+// patterns is a name in a list of actions until it is said at the moment
+// the agent is doing the slow thing. Said once per file per session, and only
+// on a read that worked.
+func withSkimHint(sess *ToolSession, rel string) func(string, error) (string, error) {
+	return func(out string, err error) (string, error) {
+		if err != nil || sess == nil || strings.TrimSpace(rel) == "" {
+			return out, err
+		}
+		abs, rerr := ResolveWorkspacePath(sess.WorkspaceDir, rel)
+		if rerr != nil {
+			return out, err
+		}
+		fi, serr := os.Stat(abs)
+		if serr != nil || fi.IsDir() || fi.Size() < skimHintBytes {
+			return out, err
+		}
+		key := fmt.Sprintf("%p|%s", sess, abs)
+		skimHinted.Lock()
+		said := skimHinted.seen[key]
+		if !said {
+			if len(skimHinted.seen) > 10000 {
+				skimHinted.seen = map[string]bool{}
+			}
+			skimHinted.seen[key] = true
+		}
+		skimHinted.Unlock()
+		if said {
+			return out, err
+		}
+		return out + fmt.Sprintf("\n\n[%s is %s: rather than reading it a slice at a time, workspace patterns gives its shape in one page (its kinds of line, the unusual ones first, each with a line number), and timeline shows what several logs said around one moment.]",
+			rel, humanBytes(fi.Size())), err
+	}
+}
+
+// humanBytes is 42 MB, 1.3 GB.
+func humanBytes(n int64) string {
+	switch {
+	case n >= 1<<30:
+		return fmt.Sprintf("%.1f GB", float64(n)/(1<<30))
+	case n >= 1<<20:
+		return fmt.Sprintf("%d MB", n>>20)
+	}
+	return fmt.Sprintf("%d KB", n>>10)
+}
+
+// --- the agent's own folder ---------------------------------------------------
+
+// ownFolderID is what workspace use takes to go back to the agent's own
+// folder after switching away from it.
+const ownFolderID = "own"
+
+// ownFolder is the folder an agent's turns run in when no workspace has been
+// switched to: its family's (core/workspace_agent.go). None for a session
+// working for no agent.
+func ownFolder(sess *ToolSession) (string, bool) {
+	if sess == nil || strings.TrimSpace(sess.Username) == "" {
+		return "", false
+	}
+	f := sess.WorkspaceFamily()
+	if f == "" {
+		return "", false
+	}
+	dir, err := EnsureAgentWorkspaceDir(sess.Username, f)
+	if err != nil {
+		return "", false
+	}
+	return dir, true
+}
+
+// ownFolderLine is the first line of list: the agent's own folder, whether
+// it is the active one, and what is in it. list used to say "No workspaces:
+// use action=create" while the agent's own folder held the files it was
+// asked about; the agent made a new, empty workspace, switched into it, and
+// went looking for the files across the whole machine.
+func ownFolderLine(sess *ToolSession) string {
+	dir, ok := ownFolder(sess)
+	if !ok {
+		return ""
+	}
+	state := "not active: use id=own goes back to it"
+	if filepath.Clean(sess.WorkspaceDir) == filepath.Clean(dir) {
+		state = "active now"
+	}
+	return fmt.Sprintf("- id=own  your own folder (%s)  holds: %s\n", state, folderContents(dir))
+}
+
+// setAsideNote is added to create's result when switching away left files
+// behind in the folder the agent was working in: they are not visible from
+// the new workspace.
+func setAsideNote(sess *ToolSession, prior string) string {
+	dir, ok := ownFolder(sess)
+	if !ok || filepath.Clean(prior) != filepath.Clean(dir) {
+		return ""
+	}
+	if got := folderContents(dir); got != "nothing" {
+		return " Your own folder, which holds " + got + ", is not visible from here; workspace use id=own goes back to it."
+	}
+	return ""
+}
+
+// folderContents names the top of a folder: "logs/ (4 files), notes.md", or
+// "nothing". Ten entries at most, folders first.
+func folderContents(dir string) string {
+	ents, err := os.ReadDir(dir)
+	if err != nil {
+		return "nothing"
+	}
+	var dirs, files []string
+	for _, e := range ents {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue
+		}
+		if e.IsDir() {
+			n := 0
+			if sub, err := os.ReadDir(filepath.Join(dir, e.Name())); err == nil {
+				n = len(sub)
+			}
+			dirs = append(dirs, fmt.Sprintf("%s/ (%d entries)", e.Name(), n))
+			continue
+		}
+		files = append(files, e.Name())
+	}
+	all := append(dirs, files...)
+	if len(all) == 0 {
+		return "nothing"
+	}
+	more := ""
+	if len(all) > 10 {
+		more = fmt.Sprintf(" and %d more", len(all)-10)
+		all = all[:10]
+	}
+	return strings.Join(all, ", ") + more
 }

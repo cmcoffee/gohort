@@ -2169,3 +2169,22 @@ func TestAQuoteFoundNowhereIsFlagged(t *testing.T) {
 		t.Errorf("a quote that matches but for whitespace was flagged: %q", q)
 	}
 }
+
+// A quoted line is found with the location an agent writes in front of it
+// ("syslog:12037") and across a cut marked "...": in the trial, 37 real
+// lines were flagged for their prefix. A reworded line is still flagged.
+func TestAQuoteWithItsLocationOrACutIsFound(t *testing.T) {
+	line := "Dec  6 02:13:00 db-01 CRON[28817]: (postgres) CMD (/opt/backup/run-dump.sh --full --target /var/lib/postgresql/dumps)"
+	lr := &loopRun{history: []Message{
+		{Role: "user", Content: "what happened?"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "1", Name: "workspace"}, {ID: "2", Name: evidenceToolName, Args: map[string]any{evidenceKeptArg: "[evidence] syslog line 12037 (why: w)\n12037: " + line}}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: "12037:" + line + "\n14515:Dec  6 02:40:00 db-01 diskmon[1022]: <warning> /var/lib/postgresql (/dev/nvme1n1p1) 100% used, 0.0 GiB free"}}},
+	}}
+	reply := "```\nsyslog:12037  " + line + "\n" +
+		"syslog:14515  Dec  6 02:40:00 db-01 diskmon[1022]: <warning> /var/lib/postgresql ... 100% used, 0.0 GiB free\n" +
+		"syslog:14515  02:40:00 db-01 diskmon <warning> 100% used, 0.0 GiB free\n```"
+	bad := lr.unsupportedQuotes(reply)
+	if len(bad) != 1 || !strings.Contains(bad[0], "02:40:00 db-01 diskmon <warning>") {
+		t.Errorf("want only the reworded line flagged, got %q", bad)
+	}
+}

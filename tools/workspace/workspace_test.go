@@ -107,3 +107,39 @@ func TestViewImageTakesAPictureSentToTheAgent(t *testing.T) {
 		t.Errorf("a miss must list what can be looked at, got %v", err)
 	}
 }
+
+// A read of a large file says, once, that patterns and timeline exist: a
+// model reaches for head and grep because it knows them, and in the trial on
+// a 99 MB incident it never looked further than the action list.
+func TestALargeFileReadNamesTheSkim(t *testing.T) {
+	dir := t.TempDir()
+	big := strings.Repeat("2026-12-06T02:41:07Z INFO all fine here\n", (skimHintBytes/40)+10)
+	os.WriteFile(filepath.Join(dir, "app.log"), []byte(big), 0600)
+	os.WriteFile(filepath.Join(dir, "small.log"), []byte("2026-12-06T02:41:07Z ERROR one\n"), 0600)
+	ws, ok := LookupChatTool("workspace")
+	if !ok {
+		t.Fatal("no workspace tool")
+	}
+	gt := ws.(*GroupedTool)
+	sess := &ToolSession{Username: "alice", WorkspaceDir: dir}
+	run := func(args map[string]any) string {
+		out, err := gt.RunWithSession(args, sess)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	first := run(map[string]any{"action": "grep", "path": "app.log", "pattern": "fine", "max_matches": 1})
+	if !strings.Contains(first, "app.log is 5 MB") || !strings.Contains(first, "workspace patterns") {
+		t.Errorf("the first read of a large file did not name the skim:\n%s", first)
+	}
+	if again := run(map[string]any{"action": "head", "path": "app.log", "lines": 1}); strings.Contains(again, "workspace patterns") {
+		t.Errorf("the hint was said twice for one file:\n%s", again)
+	}
+	if small := run(map[string]any{"action": "head", "path": "small.log"}); strings.Contains(small, "workspace patterns") {
+		t.Errorf("a small file got the hint:\n%s", small)
+	}
+	if !strings.Contains(gt.Desc(), "For a large log, start with patterns") {
+		t.Error("the summary does not say where a large log starts")
+	}
+}

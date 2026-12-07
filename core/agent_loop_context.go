@@ -2335,11 +2335,32 @@ func (lr *loopRun) unsupportedQuotes(reply string) []string {
 	seen := squash(hay.String())
 	var out []string
 	for _, q := range quotes {
-		if !strings.Contains(seen, squash(q)) {
+		if !quoteFound(seen, q) {
 			out = append(out, q)
 		}
 	}
 	return out
+}
+
+// quoteLocationRE is a location an agent writes in front of a line it quotes
+// from a file: "syslog:12037", "app.log:88", "L88:", "88:". It is the agent's
+// note of where the line is, not part of the line.
+var quoteLocationRE = regexp.MustCompile(`^(?:[\w./-]+:\d+:?|L?\d+:)\s+`)
+
+// quoteFound is whether a quoted passage is in what the agent read: with a
+// leading location taken off, and with a cut marked "..." allowed, so long
+// as every piece of 12 characters or more is there. A quote whose pieces are
+// all shorter than that says too little to check, and is not held to it.
+func quoteFound(seen, q string) bool {
+	q = quoteLocationRE.ReplaceAllString(strings.TrimSpace(q), "")
+	q = strings.ReplaceAll(q, "\u2026", "...")
+	for _, piece := range strings.Split(q, "...") {
+		piece = squash(strings.Trim(piece, " .,;:"))
+		if len(piece) >= 12 && !strings.Contains(seen, piece) {
+			return false
+		}
+	}
+	return true
 }
 
 // flagUnsupportedQuotes tells the person, once a turn, when the reply quotes
