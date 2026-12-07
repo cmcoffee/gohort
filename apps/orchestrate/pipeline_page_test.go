@@ -674,3 +674,30 @@ func TestThePipelineMapIsRedrawnWhenAStageChangesTheShape(t *testing.T) {
 		t.Errorf("an unknown block should 404, got %d", w.Code)
 	}
 }
+
+// A pipeline's flow line: each stage with the start of its instructions, or
+// what runs it when it has none, a loop's stages inside it, and where the
+// result comes from.
+func TestThePipelineFlowLineSaysWhatARunDoes(t *testing.T) {
+	def := PipelineDef{Stages: []PipelineStage{
+		{Name: "plan", Kind: StageWorker, Prompt: "Work out what is being asked. Then list it."},
+		{Name: "fetch", Kind: StageTool, Tool: "web_search"},
+		{Name: "ask", Kind: StageAgent, Agent: "Wren", Prompt: "Check {stage:plan.focus} against {prev}."},
+		{Name: "polish", Kind: StageLoop, Count: 2, Body: []PipelineStage{{Name: "draft", Kind: StageWorker, Prompt: "x"}, {Name: "check", Kind: StageWorker, Prompt: "y"}}},
+	}}
+	got := pipelineFlowHTML(def)
+	for _, want := range []string{
+		"Given an input: <b>plan</b> (Work out what is being asked) &rarr; ",
+		"<b>fetch</b> (no model: calls web_search directly) &rarr; ",
+		"<b>ask</b> (agent Wren: Check plan's focus against the previous result) &rarr; ",
+		"<b>polish</b> (", ", each time: <b>draft</b> &rarr; <b>check</b>",
+		". Its result is what <b>polish</b> produces.",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the flow line lacks %q:\n%s", want, got)
+		}
+	}
+	if pipelineFlowHTML(PipelineDef{}) != "No stages yet." {
+		t.Error("an empty pipeline")
+	}
+}

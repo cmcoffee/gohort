@@ -21,6 +21,7 @@ package orchestrate
 
 import (
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -988,9 +989,147 @@ func machineMapCard(def MachineDef) ui.Component {
 // so what the page renders and what a refresh fetches cannot drift.
 func machineMapHTML(def MachineDef) string {
 	return `<div class="machine-map">` +
-		`<div class="machine-map-cap">Map: click a step to open it. Its shape follows the arrows, not the step order.</div>` +
+		`<div class="machine-map-flow">` + machineFlowHTML(def) + `</div>` +
+		`<div class="machine-map-cap">Click a step to open it.</div>` +
 		`<div class="machine-map-body">` + machineGraphSVG(def) + `</div>` +
 		`</div>`
+}
+
+// machineFlowHTML says what happens when the machine runs, walked from where
+// it starts along the arrows: the picture's story in a sentence or two, for
+// someone who cannot read the picture yet. The owner found the editor hard to
+// follow, and the caption it replaces ("its shape follows the arrows, not the
+// step order") explained the drawing, not the machine. Built from the
+// definition, so it changes as the machine does; it stops at a step that
+// decides, whose choices the picture shows.
+func machineFlowHTML(def MachineDef) string {
+	start := def.StartPhase()
+	if _, ok := def.Phase(start); !ok {
+		return "No steps yet."
+	}
+	var parts []string
+	ending, tail := ".", ""
+	seen := map[string]bool{}
+	for cur := start; ; {
+		p, ok := def.Phase(cur)
+		if !ok {
+			break
+		}
+		if seen[cur] {
+			parts = append(parts, "back to "+flowName(cur))
+			break
+		}
+		seen[cur] = true
+		parts = append(parts, flowName(p.Name)+flowNote(machineStepNote(p)))
+		if p.RoutesBy() != "" {
+			var choices []string
+			for _, c := range p.RoutingChoices() {
+				if _, ok := def.Phase(strings.TrimSpace(c)); ok {
+					choices = append(choices, flowName(strings.TrimSpace(c)))
+				}
+			}
+			switch len(choices) {
+			case 0:
+				ending = ", which decides which step comes next."
+			case 1:
+				ending = ", which goes on to " + choices[0] + "."
+			default:
+				ending = ", which decides between " + flowAnd(choices) + "."
+			}
+			break
+		}
+		if p.Next != "" {
+			if p.Resident {
+				parts[len(parts)-1] += " (replies once)"
+			}
+			cur = p.Next
+			continue
+		}
+		switch {
+		case p.Resident && def.RouteEachMessage:
+			tail = " The next message starts again at " + flowName(start) + "."
+		case p.Resident:
+			tail = " Later messages come back to " + flowName(p.Name) + "."
+		case def.Unattended:
+			tail = " Its result is what " + flowName(p.Name) + " produces."
+		default:
+			tail = " The turn ends after " + flowName(p.Name) + "."
+		}
+		break
+	}
+	opening := "A conversation starts at "
+	switch {
+	case def.Unattended:
+		opening = "Given an input: "
+	case def.RouteEachMessage:
+		opening = "Every message starts at "
+	}
+	return opening + strings.Join(parts, " &rarr; ") + ending + tail
+}
+
+// machineStepNote is a step's one line for the flow: its description, or
+// failing that who does its work, or the start of its instructions.
+func machineStepNote(p MachinePhase) string {
+	switch {
+	case strings.TrimSpace(p.Desc) != "":
+		return p.Desc
+	case p.Agent != "":
+		return "handed to agent " + p.Agent
+	case p.Pipeline != "":
+		return "runs pipeline " + p.Pipeline
+	case p.Machine != "":
+		return "runs machine " + p.Machine
+	case p.Tool != "":
+		return "calls " + p.Tool
+	}
+	return indexLead(plainTemplates(p.Prompt), 90)
+}
+
+// flowName is a step's or stage's name as the flow line shows it.
+func flowName(name string) string { return "<b>" + HTMLEscape(name) + "</b>" }
+
+// flowNote is a part's one line in brackets, without its closing period (a
+// cut one keeps its "..."), and with any template in it read out in words.
+func flowNote(note string) string {
+	note = strings.TrimSpace(plainTemplates(note))
+	if !strings.HasSuffix(note, "...") {
+		note = strings.TrimSuffix(note, ".")
+	}
+	if note == "" {
+		return ""
+	}
+	return " (" + HTMLEscape(note) + ")"
+}
+
+// flowTemplate matches the templates instructions carry: {input}, {prev},
+// {stage:NAME}, {stage:NAME.field}, {state:STEP.field} and the like.
+var flowTemplate = regexp.MustCompile(`\{(?:(stage|state):)?([A-Za-z0-9_ -]+?)(?:\.([A-Za-z0-9_]+))?\}`)
+
+// plainTemplates reads a line's templates out in words, so the flow line
+// says "keeping to plan's focus" rather than "keeping to {stage:plan.focus}".
+func plainTemplates(s string) string {
+	return flowTemplate.ReplaceAllStringFunc(s, func(m string) string {
+		g := flowTemplate.FindStringSubmatch(m)
+		ref, name, field := g[1], g[2], g[3]
+		switch {
+		case ref != "" && field != "":
+			return name + "'s " + strings.ReplaceAll(field, "_", " ")
+		case ref != "":
+			return name + "'s result"
+		case name == "input" || name == "original_input":
+			return "the input"
+		case name == "prev":
+			return "the previous result"
+		case name == "established":
+			return "what earlier steps worked out"
+		}
+		return m
+	})
+}
+
+// flowAnd joins two or more names as "a and b", "a, b and c".
+func flowAnd(names []string) string {
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
 }
 
 // machineDerivedFrom is what these blocks are worked out from: a step,
@@ -1032,6 +1171,12 @@ func machinePageBlock(udb Database, user string, def MachineDef, name string) (s
 // the reader is on.
 const machineMapCSS = `
 .machine-map { padding: 0.3rem 0.5rem; }
+/* What happens, in words, above the picture of it. */
+.machine-map-flow {
+  max-width: 62rem; margin: 0 auto 0.3rem; text-align: center;
+  font-size: var(--fs-sm, 0.85rem); line-height: 1.55; color: var(--text);
+}
+.machine-map-flow b { font-weight: 600; }
 .machine-map-cap {
   font-size: var(--fs-2xs, 0.72rem); letter-spacing: 0.04em;
   text-transform: uppercase; color: var(--text-mute);
@@ -1079,6 +1224,11 @@ const machineMapCSS = `
 .machine-map svg a { text-decoration: none; }
 /* You are here. The fill is what carries it: a border alone is lost
    among the boxes that are already drawn heavier for holding a turn. */
+/* Colour is for "you are here" only. The picture marks where a run starts
+   in the accent too, which beside the open step read as two selected boxes
+   (owner, 2026-12-07); the start keeps its heavier border, and the flow
+   line above says where it starts. */
+.machine-map [data-node]:not(.here) rect { stroke: var(--border, #d4d4d8); }
 .machine-map [data-node].here rect {
   fill: var(--accent-soft, rgba(99,102,241,0.16));
   stroke: var(--accent, #6366f1);

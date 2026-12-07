@@ -1087,3 +1087,62 @@ func TestANewOneIsNotMadeFromAnotherSite(t *testing.T) {
 		t.Error("gohort's own New link stopped making one")
 	}
 }
+
+// The flow line says what happens when the machine runs, in words, above the
+// picture: the owner found the editor hard to follow, and the caption it
+// replaced explained the drawing, not the machine. Walked from the start
+// along the arrows, it says how each shape ends.
+func TestTheFlowLineSaysWhatHappens(t *testing.T) {
+	look := MachinePhase{Name: "look", Desc: "Work out what is actually being asked.", Next: "reply"}
+	reply := MachinePhase{Name: "reply", Desc: "Answer, and keep answering.", Resident: true}
+	cases := []struct {
+		name string
+		def  MachineDef
+		want string
+	}{
+		{"conversation", MachineDef{Phases: []MachinePhase{look, reply}},
+			"A conversation starts at <b>look</b> (Work out what is actually being asked) &rarr; <b>reply</b> (Answer, and keep answering). Later messages come back to <b>reply</b>."},
+		{"router", MachineDef{RouteEachMessage: true, Phases: []MachinePhase{
+			{Name: "sort", Desc: "Pick who answers", Choices: []string{"jokes", "facts", "gone"}},
+			{Name: "jokes", Resident: true}, {Name: "facts", Resident: true}}},
+			"Every message starts at <b>sort</b> (Pick who answers), which decides between <b>jokes</b> and <b>facts</b>."},
+		{"one choice", MachineDef{Phases: []MachinePhase{
+			{Name: "sort", Choices: []string{"facts"}}, {Name: "facts", Resident: true}}},
+			"A conversation starts at <b>sort</b>, which goes on to <b>facts</b>."},
+		{"unattended", MachineDef{Unattended: true, Phases: []MachinePhase{
+			{Name: "locate", Prompt: "Find {input} on a map. Then more.", Next: "report"}, {Name: "report", Agent: "Wren"}}},
+			"Given an input: <b>locate</b> (Find the input on a map) &rarr; <b>report</b> (handed to agent Wren). Its result is what <b>report</b> produces."},
+		{"replies once, then a loop", MachineDef{Phases: []MachinePhase{
+			{Name: "greet", Resident: true, Next: "work"}, {Name: "work", Next: "greet"}}},
+			"A conversation starts at <b>greet</b> (replies once) &rarr; <b>work</b> &rarr; back to <b>greet</b>."},
+		{"dead end", MachineDef{Phases: []MachinePhase{{Name: "once"}}},
+			"A conversation starts at <b>once</b>. The turn ends after <b>once</b>."},
+		{"escaped", MachineDef{Phases: []MachinePhase{{Name: "a<b>", Desc: "Tom & <i>Jerry</i>", Resident: true}}},
+			"A conversation starts at <b>a&lt;b&gt;</b> (Tom &amp; &lt;i&gt;Jerry&lt;/i&gt;). Later messages come back to <b>a&lt;b&gt;</b>."},
+		{"templates read out, a cut line keeps its dots", MachineDef{Phases: []MachinePhase{{Name: "say", Resident: true,
+			Prompt: "Answer keeping to {state:look.focus} and {stage:plan}, after {prev}, with what {established} says about {custom}, and then go on for long enough that this line has to be cut somewhere"}}},
+			"A conversation starts at <b>say</b> (Answer keeping to look's focus and plan's result, after the previous result, with what...). Later messages come back to <b>say</b>."},
+		{"a template it does not know stays as written", MachineDef{Phases: []MachinePhase{{Name: "say", Resident: true, Prompt: "Use {established} and {custom}."}}},
+			"A conversation starts at <b>say</b> (Use what earlier steps worked out and {custom}). Later messages come back to <b>say</b>."},
+		{"empty", MachineDef{}, "No steps yet."},
+	}
+	for _, c := range cases {
+		if got := machineFlowHTML(c.def); got != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", c.name, got, c.want)
+		}
+	}
+	if html := machineMapHTML(MachineDef{Phases: []MachinePhase{look, reply}}); !strings.Contains(html, `<div class="machine-map-flow">A conversation starts at`) || strings.Contains(html, "shape follows the arrows") {
+		t.Error("the map does not lead with the flow line")
+	}
+}
+
+// Only the open step is coloured on the map. The picture draws where a run
+// starts in the accent too, which beside the open step read as two selected
+// boxes (owner, 2026-12-07).
+func TestOnlyTheOpenStepIsColouredOnTheMap(t *testing.T) {
+	for name, css := range map[string]string{"machine": machineMapCSS, "pipeline": pipelineStageCSS} {
+		if !strings.Contains(css, ".machine-map [data-node]:not(.here) rect { stroke: var(--border") {
+			t.Errorf("the %s map still colours a box that is not open", name)
+		}
+	}
+}

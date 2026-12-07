@@ -484,9 +484,54 @@ func pipelineMapCard(def PipelineDef) ui.Component {
 // drift into two different blocks.
 func pipelineMapHTML(def PipelineDef) string {
 	return `<div class="machine-map">` +
-		`<div class="machine-map-cap">Map: click a stage to open it. A fanout is one box and many calls; a loop's body is drawn inside it.</div>` +
+		`<div class="machine-map-flow">` + pipelineFlowHTML(def) + `</div>` +
+		`<div class="machine-map-cap">Click a stage to open it. A loop's or a fanout's own stages are drawn inside it.</div>` +
 		`<div class="machine-map-body">` + pipelineGraphSVG(def) + `</div>` +
 		`</div>`
+}
+
+// pipelineFlowHTML says what a run does, stage by stage, the pipeline's
+// counterpart of machineFlowHTML: each stage with the start of its
+// instructions, or what runs it (PipelinePlan's words) when it has none, and
+// a loop's or a fanout's own stages inside it.
+func pipelineFlowHTML(def PipelineDef) string {
+	if len(def.Stages) == 0 {
+		return "No stages yet."
+	}
+	var runBy []string
+	for _, s := range def.Plan().Steps {
+		if s.Depth == 0 {
+			runBy = append(runBy, s.RunBy)
+		}
+	}
+	var parts []string
+	for i, s := range def.Stages {
+		note := ""
+		if i < len(runBy) {
+			note = runBy[i]
+		}
+		switch s.Kind {
+		case StageWorker, StageSynthesize, "":
+			if lead := indexLead(plainTemplates(s.Prompt), 90); lead != "" {
+				note = lead
+			}
+		case StageAgent:
+			if lead := indexLead(plainTemplates(s.Prompt), 90); lead != "" {
+				note += ": " + lead
+			}
+		}
+		part := flowName(s.Name) + flowNote(note)
+		if len(s.Body) > 0 {
+			var body []string
+			for _, b := range s.Body {
+				body = append(body, flowName(b.Name))
+			}
+			part += ", each time: " + strings.Join(body, " &rarr; ")
+		}
+		parts = append(parts, part)
+	}
+	last := def.Stages[len(def.Stages)-1].Name
+	return "Given an input: " + strings.Join(parts, " &rarr; ") + ". Its result is what " + flowName(last) + " produces."
 }
 
 // pipelineStagesBase is the route every stage save posts to, top-level
@@ -794,6 +839,12 @@ const pipelineStageCSS = `
    it fits, scrolling from its left edge (where the first stage is) when
    it does not. */
 .machine-map { padding: 0.3rem 0.5rem; }
+/* What happens, in words, above the picture of it (machineFlowHTML). */
+.machine-map-flow {
+  max-width: 62rem; margin: 0 auto 0.3rem; text-align: center;
+  font-size: var(--fs-sm, 0.85rem); line-height: 1.55; color: var(--text);
+}
+.machine-map-flow b { font-weight: 600; }
 .machine-map-cap {
   font-size: var(--fs-2xs, 0.72rem); letter-spacing: 0.04em; text-transform: uppercase;
   color: var(--text-mute); text-align: center;
@@ -807,6 +858,11 @@ const pipelineStageCSS = `
 /* You are here. The fill is what carries it: a border alone is lost
    among the boxes already drawn heavier for being the entry or the
    result. */
+/* Colour is for "you are here" only. The picture marks where a run starts
+   in the accent too, which beside the open step read as two selected boxes
+   (owner, 2026-12-07); the start keeps its heavier border, and the flow
+   line above says where it starts. */
+.machine-map [data-node]:not(.here) rect { stroke: var(--border, #d4d4d8); }
 .machine-map [data-node].here rect {
   fill: var(--accent-soft, rgba(99,102,241,0.16));
   stroke: var(--accent, #6366f1);
