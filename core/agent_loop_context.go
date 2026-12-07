@@ -1165,6 +1165,19 @@ func (lr *loopRun) addRoundNotes(notes []Message) {
 	lr.history = append(lr.history, notes...)
 }
 
+// PromptClauses is what a loop run with this config and these tools adds to
+// cfg.SystemPrompt: its standing clauses (grounding, actions, numbers, and the
+// rest of setupPrompt). An app fitting its catalog to the window counts it
+// before the loop starts: left out, Chat's fixed part read 12 KB under what was
+// sent. The round budget line (a few dozen tokens, set by the round cap) is not
+// in it.
+func (cfg AgentLoopConfig) PromptClauses(tools []AgentToolDef) string {
+	cfg.SystemPrompt = ""
+	lr := &loopRun{cfg: cfg, tools: tools}
+	lr.setupPrompt()
+	return lr.systemPrompt
+}
+
 // turnAsk is the turn's question in this run's history, past the notes the
 // loop added to it.
 func (lr *loopRun) turnAsk() int {

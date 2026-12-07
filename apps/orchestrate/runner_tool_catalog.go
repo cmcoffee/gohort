@@ -1153,18 +1153,12 @@ func (t *chatTurn) wrapToolsForActivity(sess *ToolSession, tools []AgentToolDef,
 				})
 			}
 			t.recordToolCall(rec)
-			// Tier-3 elevation evidence: a CUSTOM tool that returned a result
-			// for this agent joins its working set, so the next session's
-			// catalog carries the schema instead of leaving the model to
-			// discover it cannot reach the tool. Registered tools are never
-			// lazy, so recording them would be noise. The turn-local set keeps
-			// a loop that calls one tool repeatedly to a single store read.
-			if err == nil && !t.toolSuccessNoted[name] && sess.LookupTempTool(name) != nil {
-				if t.toolSuccessNoted == nil {
-					t.toolSuccessNoted = map[string]bool{}
-				}
-				t.toolSuccessNoted[name] = true
-				recordToolSuccess(t.udb, t.agent.ID, sess.ChatSessionID, name)
+			// A tool that returned a result is in this agent's use: a custom
+			// one joins its working set (Tier-3 elevation), and any one is
+			// kept in the catalog ahead of tools it never calls when the
+			// window is tight (catalog_window_fit.go).
+			if err == nil {
+				t.noteToolUsed(sess, name, receiver.ID)
 			}
 			return out, err
 		}

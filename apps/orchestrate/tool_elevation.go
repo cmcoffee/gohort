@@ -33,6 +33,7 @@ import (
 	"net/url"
 	"sort"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -133,29 +134,110 @@ func promotedByLoadHistory(db Database, agentID string) map[string]bool {
 }
 
 // recordToolSuccess notes that this agent called toolName and got a result
-// back (no error) in this session. One entry per (tool, session), same as the
-// load history — a turn that calls the same tool five times is one signal.
+// back (no error) in this session. One entry per (tool, session): a turn that
+// calls the same tool five times is one signal. A later call in a session
+// already recorded moves its time up, so a tool used every day in one long
+// thread reads as in use, not as last used the day the thread began.
 //
-// Only custom tools are recorded: elevation is a question about the lazy
-// schema split, and registered tools are never lazy.
+// Every tool the agent calls is recorded, its built-in tools too (see
+// noteToolUsed): Tier 3 promotes only the lazy custom ones, and the window fit
+// (catalog_window_fit.go) holds back the tools an agent has not used before the
+// ones it has. The first record after built-ins were counted sets
+// toolUseSinceKey, which says from when the absence of a tool means anything.
 func recordToolSuccess(db Database, agentID, sessionID, toolName string) {
 	if db == nil || agentID == "" || toolName == "" {
 		return
 	}
+	toolHistoryMu.Lock()
+	defer toolHistoryMu.Unlock()
 	hist := map[string][]toolLoadEntry{}
 	db.Get(toolSuccessHistoryTable, agentID, &hist)
+	now := time.Now()
+	if len(hist[toolUseSinceKey]) == 0 {
+		hist[toolUseSinceKey] = []toolLoadEntry{{At: now}}
+	}
 	entries := hist[toolName]
-	for _, e := range entries {
-		if e.Session == sessionID {
-			return // already counted this session
+	found := false
+	for i := range entries {
+		if entries[i].Session == sessionID {
+			entries[i].At = now
+			found = true
+			break
 		}
 	}
-	entries = append(entries, toolLoadEntry{Session: sessionID, At: time.Now()})
-	if len(entries) > toolLoadHistoryCap {
-		entries = entries[len(entries)-toolLoadHistoryCap:]
+	if !found {
+		entries = append(entries, toolLoadEntry{Session: sessionID, At: now})
+		if len(entries) > toolLoadHistoryCap {
+			entries = entries[len(entries)-toolLoadHistoryCap:]
+		}
 	}
 	hist[toolName] = entries
 	db.Set(toolSuccessHistoryTable, agentID, hist)
+}
+
+// toolUseSinceKey is the entry in an agent's success history that holds when
+// every tool's use began to be recorded. Not a tool name (names never start
+// with "#"); readers skip it.
+const toolUseSinceKey = "#since"
+
+// toolHistoryMu serializes the read-modify-write of a success history:
+// parallel tool calls in one turn otherwise lose each other's entries.
+var toolHistoryMu sync.Mutex
+
+// toolLastUsed is when the agent last called each tool successfully, and from
+// when all of its tools were being recorded (zero: not yet, so a tool missing
+// from the map may have been used before recording began).
+func toolLastUsed(db Database, agentID string) (map[string]time.Time, time.Time) {
+	if db == nil || agentID == "" {
+		return nil, time.Time{}
+	}
+	hist := map[string][]toolLoadEntry{}
+	db.Get(toolSuccessHistoryTable, agentID, &hist)
+	var since time.Time
+	if e := hist[toolUseSinceKey]; len(e) > 0 {
+		since = e[0].At
+	}
+	last := make(map[string]time.Time, len(hist))
+	for name, entries := range hist {
+		if name == toolUseSinceKey {
+			continue
+		}
+		for _, e := range entries {
+			if e.At.After(last[name]) {
+				last[name] = e.At
+			}
+		}
+	}
+	return last, since
+}
+
+// noteToolUsed records a successful call in this agent's success history. A
+// call made on another agent's behalf (a sub-agent's turn wraps its tools with
+// that agent as receiver) is that agent's use, not this one's, so only custom
+// tools are recorded for it, as Tier 3 always did. Once per tool per turn.
+func (t *chatTurn) noteToolUsed(sess *ToolSession, name, receiverID string) {
+	custom := sess != nil && sess.LookupTempTool(name) != nil
+	if !custom && receiverID != t.agent.ID {
+		return
+	}
+	t.toolMu.Lock()
+	if t.toolSuccessNoted[name] {
+		t.toolMu.Unlock()
+		return
+	}
+	if t.toolSuccessNoted == nil {
+		t.toolSuccessNoted = map[string]bool{}
+	}
+	t.toolSuccessNoted[name] = true
+	t.toolMu.Unlock()
+	sessID := ""
+	if sess != nil {
+		sessID = sess.ChatSessionID
+	}
+	if sessID == "" && t.session != nil {
+		sessID = t.session.ID
+	}
+	recordToolSuccess(t.udb, t.agent.ID, sessID, name)
 }
 
 // promotedByPriorSuccess returns the tools Tier 3 elevates, most-recent
@@ -176,6 +258,9 @@ func promotedByPriorSuccess(db Database, agentID string) []string {
 	}
 	var uses []lastUse
 	for name, entries := range hist {
+		if name == toolUseSinceKey {
+			continue
+		}
 		var newest time.Time
 		for _, e := range entries {
 			if e.At.After(newest) {

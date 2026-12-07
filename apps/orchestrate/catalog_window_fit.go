@@ -9,11 +9,19 @@ package orchestrate
 // schemas step down behind load_tool until the fixed part fits, through the
 // same index and lazy fallback the deferred authoring tools use. A model with
 // room for the whole catalog gets it unchanged.
+//
+// What steps down first is what the agent does not use: a tool it has not
+// called in toolUnusedAfter goes before one it has, however large, so a Chat
+// that never schedules anything stops carrying schedule's 8 KB while workspace
+// (its most used tool, and among the largest) stays. On a small window the
+// fixed part's share is tighter too, once the agent's use has been recorded
+// long enough (toolUseSettleIn) that a tool's absence means it is not used.
 
 import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -22,6 +30,23 @@ import (
 // prompt and the tool schemas together may take. The rest is history, the
 // thinking and the reply, which is what the history budget already assumes.
 const catalogWindowShare = 40
+
+// tightWindowTokens and tightCatalogShare: at or under this window, once the
+// agent's use is known, tools it does not use step down until the system
+// prompt and the schemas take this share of it. Measured on a 60k window, Chat's fixed part was 45%,
+// leaving a long troubleshooting thread little more than half the window.
+const (
+	tightWindowTokens = 65536
+	tightCatalogShare = 30
+)
+
+// toolUnusedAfter is how long without a successful call before a tool counts
+// as unused; toolUseSettleIn is how long an agent's every tool must have been
+// recorded before the absence of one says it is unused.
+const (
+	toolUnusedAfter = 30 * 24 * time.Hour
+	toolUseSettleIn = 7 * 24 * time.Hour
+)
 
 // catalogKeepAlways are the tools a turn cannot do without, so none of them is
 // ever held back: the way to load the rest, the ways to reach the person, and
@@ -35,42 +60,85 @@ var catalogKeepAlways = map[string]bool{
 const heldBackToolIndexHeader = "\n\n## Tools held back for this model's context (load before use)\n" +
 	"These exist but their parameters aren't loaded, so the conversation fits this model. When a request calls for one, first call `load_tool(names=[\"<name>\"])`, then use it normally.\n\n"
 
-// fitToolsToWindow returns the tools to send and the tools to hold back, so
-// that sysTokens plus the sent schemas take at most catalogWindowShare of
-// window. The largest schemas go first, ties by name so a turn's catalog is
-// the same every time it is built. keep names tools never held back. A window
-// of 0 (unknown) holds nothing back.
+// catalogFit is what fitting a catalog to a window weighs: the system
+// prompt's tokens, the window (0: unknown, nothing held back), the tools never
+// held back, and the agent's use (toolLastUsed; nil when there is no record,
+// which holds back by size alone, as before use was counted).
+type catalogFit struct {
+	sysTokens int
+	window    int
+	keep      func(string) bool
+	lastUsed  map[string]time.Time
+	since     time.Time
+	now       time.Time
+}
+
+// fitToolsToWindow is catalogFit.fit with no record of use: largest first.
 func fitToolsToWindow(tools []AgentToolDef, sysTokens, window int, keep func(string) bool) (sent, held []AgentToolDef, over int) {
-	if window <= 0 {
+	return catalogFit{sysTokens: sysTokens, window: window, keep: keep}.fit(tools)
+}
+
+// tight reports whether the fixed part is held to tightCatalogShare: a small
+// window, once the agent's use has been recorded long enough to trust.
+func (f catalogFit) tight() bool {
+	return f.window <= tightWindowTokens && !f.since.IsZero() && f.now.Sub(f.since) >= toolUseSettleIn
+}
+
+// unused reports whether the agent has not called the tool successfully in
+// toolUnusedAfter. With no record of use every tool is, which leaves size
+// alone to order them.
+func (f catalogFit) unused(name string) bool {
+	at, ok := f.lastUsed[name]
+	return !ok || f.now.Sub(at) > toolUnusedAfter
+}
+
+// fit returns the tools to send and the tools to hold back, so that the
+// system prompt plus the sent schemas take at most catalogWindowShare of the
+// window. Unused tools go first, then the rest; the largest first within
+// each, ties by name so a turn's catalog is the same every time it is built.
+//
+// On a tight window unused tools go on stepping down to tightCatalogShare,
+// but a tool in use steps down only to reach catalogWindowShare: Chat's
+// system prompt alone is ~9k tokens, so 30% of 60k held back workspace and
+// recall too, and a tool in use held back costs a load_tool every turn.
+func (f catalogFit) fit(tools []AgentToolDef) (sent, held []AgentToolDef, over int) {
+	if f.window <= 0 {
 		return tools, nil, 0
 	}
-	limit := window * catalogWindowShare / 100
+	limit := f.window * catalogWindowShare / 100
+	floor := limit
+	if f.tight() {
+		floor = f.window * tightCatalogShare / 100
+	}
 	size := make(map[string]int, len(tools))
-	total := sysTokens
+	total := f.sysTokens
 	for _, td := range tools {
 		n := ToolSchemaTokens([]Tool{td.Tool})
 		size[td.Tool.Name] = n
 		total += n
 	}
-	if total <= limit {
+	if total <= floor {
 		return tools, nil, 0
 	}
 	order := make([]AgentToolDef, 0, len(tools))
 	for _, td := range tools {
-		if !keep(td.Tool.Name) {
+		if !f.keep(td.Tool.Name) {
 			order = append(order, td)
 		}
 	}
 	sort.SliceStable(order, func(i, j int) bool {
-		a, b := size[order[i].Tool.Name], size[order[j].Tool.Name]
-		if a != b {
+		ni, nj := order[i].Tool.Name, order[j].Tool.Name
+		if ui, uj := f.unused(ni), f.unused(nj); ui != uj {
+			return ui
+		}
+		if a, b := size[ni], size[nj]; a != b {
 			return a > b
 		}
-		return order[i].Tool.Name < order[j].Tool.Name
+		return ni < nj
 	})
 	hold := map[string]bool{}
 	for _, td := range order {
-		if total <= limit {
+		if total <= floor || (total <= limit && !f.unused(td.Tool.Name)) {
 			break
 		}
 		hold[td.Tool.Name] = true
@@ -88,9 +156,9 @@ func fitToolsToWindow(tools []AgentToolDef, sysTokens, window int, keep func(str
 	return sent, held, over
 }
 
-// fitCatalogToWindow holds back the largest schemas behind load_tool when the
-// system prompt and the catalog would take more than catalogWindowShare of the
-// model's window. Run once the catalog is final and before the blocks that
+// fitCatalogToWindow holds back schemas behind load_tool, unused then largest
+// first, when the system prompt and the catalog would take more than their
+// share of the model's window (catalogFit.fit). Run once the catalog is final and before the blocks that
 // list it, so the roster names only what was sent. Tools the turn's message
 // names stay, as do catalogKeepAlways.
 func (pr *planRun) fitCatalogToWindow() {
@@ -103,7 +171,19 @@ func (pr *planRun) fitCatalogToWindow() {
 	keep := func(name string) bool {
 		return catalogKeepAlways[name] || (intent != "" && intentMentionsTool(intent, name, ""))
 	}
-	sent, held, over := fitToolsToWindow(pr.allTools, EstimateTokens(pr.sys), window, keep)
+	lastUsed, since := toolLastUsed(t.udb, t.agent.ID)
+	// What joins the system prompt after this is counted here: the blocks
+	// describing the catalog (appendCatalogPromptBlocks) and the loop's own
+	// clauses (AgentLoopConfig.PromptClauses). Measured without them, Chat's fixed part read
+	// 4.8k tokens of system prompt where 7.6k was sent, so it seemed just over
+	// 40% of a 60k window while near 48% went, and only schedule stepped down.
+	// Counted for the whole catalog, at most what the sent part will need. The
+	// config here is never run, only read for the clauses it would add, so it
+	// is not built from the loop base (withLoopBase).
+	clauses := new(AgentLoopConfig).PromptClauses(pr.allTools)
+	sysTokens := EstimateTokens(pr.sys + catalogPromptBlocks(pr.allTools) + clauses)
+	f := catalogFit{sysTokens: sysTokens, window: window, keep: keep, lastUsed: lastUsed, since: since, now: time.Now()}
+	sent, held, over := f.fit(pr.allTools)
 	if len(held) == 0 {
 		return
 	}
@@ -124,6 +204,10 @@ func (pr *planRun) fitCatalogToWindow() {
 	if over > 0 {
 		note = fmt.Sprintf("; still ~%d tokens over, the system prompt is the bulk", over)
 	}
-	Log("[orchestrate.tools] agent=%s: catalog fitted to a %d-token window: %d tool(s) held back behind load_tool, largest first: %v%s",
-		t.agent.ID, window, len(held), names, note)
+	tight := ""
+	if f.tight() {
+		tight = fmt.Sprintf(", unused ones to %d%%", tightCatalogShare)
+	}
+	Log("[orchestrate.tools] agent=%s: catalog fitted to a %d-token window%s: %d tool(s) held back behind load_tool, unused then largest first: %v%s",
+		t.agent.ID, window, tight, len(held), names, note)
 }

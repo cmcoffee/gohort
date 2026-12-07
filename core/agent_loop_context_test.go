@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cmcoffee/gohort/core/media"
+	"github.com/cmcoffee/gohort/core/prompts"
 )
 
 // clearObservedCeilings keeps cases from leaking into one another — the store
@@ -2068,5 +2069,23 @@ func TestARoundsNoteIsTheLoopsOwn(t *testing.T) {
 	lr.addRoundNotes(nil)
 	if len(lr.history) != 2 {
 		t.Error("no notes added something")
+	}
+}
+
+// What the loop adds to a system prompt can be counted before the loop runs:
+// an app fitting its catalog to the window left it out and read Chat's fixed
+// part 12 KB under what was sent.
+func TestTheLoopsClausesCanBeCountedAhead(t *testing.T) {
+	web := []AgentToolDef{{Tool: Tool{Name: "web_search"}}}
+	got := AgentLoopConfig{SystemPrompt: "the app's own prompt"}.PromptClauses(web)
+	for _, want := range []string{prompts.GroundingClause(), prompts.ActionsClause(), prompts.VolatileFactsClause(true)} {
+		if want == "" || !strings.Contains(got, want) {
+			t.Errorf("the clauses for a tool-using run lack %.60q", want)
+		}
+	}
+	lr := &loopRun{cfg: AgentLoopConfig{SystemPrompt: ""}, tools: web}
+	lr.setupPrompt()
+	if lr.systemPrompt != got {
+		t.Error("the count differs from what the loop adds")
 	}
 }

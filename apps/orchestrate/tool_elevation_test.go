@@ -243,3 +243,43 @@ func TestTierTwoKeepsItsReason(t *testing.T) {
 		t.Errorf("reason = %q, want repeated-load", elevated["get_top_stories"])
 	}
 }
+
+// An agent's own call of a built-in tool is recorded, so the window fit can
+// tell its tools from the ones it never uses; a call made in a sub-agent's turn
+// is that agent's, not this one's. The first record says when counting began.
+func TestABuiltInToolsUseIsRecordedForTheAgentThatCalledIt(t *testing.T) {
+	turn, udb := tier3Turn(t)
+	turn.session = &ChatSession{ID: "s1"}
+	turn.noteToolUsed(nil, "workspace", turn.agent.ID)
+	turn.noteToolUsed(nil, "schedule", "another-agent")
+	last, since := toolLastUsed(udb, turn.agent.ID)
+	if last["workspace"].IsZero() || !last["schedule"].IsZero() {
+		t.Errorf("recorded %v", last)
+	}
+	if since.IsZero() || len(last) != 1 {
+		t.Errorf("since %v, %d tools (the since entry is not a tool)", since, len(last))
+	}
+	for _, n := range promotedByPriorSuccess(udb, turn.agent.ID) {
+		if n == toolUseSinceKey {
+			t.Error("the since entry was offered as a tool to promote")
+		}
+	}
+}
+
+// A tool used every day in one long thread is in use, not last used the day
+// the thread began: a later call in a recorded session moves its time up.
+func TestAToolUsedAgainInTheSameSessionIsRecentlyUsed(t *testing.T) {
+	turn, udb := tier3Turn(t)
+	old := time.Now().Add(-60 * 24 * time.Hour)
+	udb.Set(toolSuccessHistoryTable, turn.agent.ID, map[string][]toolLoadEntry{"workspace": {{Session: "channel", At: old}}})
+	recordToolSuccess(udb, turn.agent.ID, "channel", "workspace")
+	last, _ := toolLastUsed(udb, turn.agent.ID)
+	if time.Since(last["workspace"]) > time.Minute {
+		t.Errorf("last used %v, want now", last["workspace"])
+	}
+	hist := map[string][]toolLoadEntry{}
+	udb.Get(toolSuccessHistoryTable, turn.agent.ID, &hist)
+	if len(hist["workspace"]) != 1 {
+		t.Errorf("%d entries for one session", len(hist["workspace"]))
+	}
+}

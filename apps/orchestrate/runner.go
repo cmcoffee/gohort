@@ -1175,10 +1175,8 @@ func (pr *planRun) appendCatalogPromptBlocks() {
 	// are named on the turn rather than in the roster: in the system prompt
 	// they made it differ between the desktop and the browser, and every
 	// tool definition after it was prefilled again on each switch.
-	stable, client := splitClientTools(pr.allTools)
-	if len(stable) > 0 {
-		pr.sys += "\n\n" + buildToolUseDirective(stable)
-	}
+	pr.sys += catalogPromptBlocks(pr.allTools)
+	_, client := splitClientTools(pr.allTools)
 	if note := clientToolsNote(client); note != "" {
 		for i := len(pr.llmMsgs) - 1; i >= 0; i-- {
 			if pr.llmMsgs[i].Role == "user" {
@@ -1187,13 +1185,23 @@ func (pr *planRun) appendCatalogPromptBlocks() {
 			}
 		}
 	}
-	pr.sys += noWebAccessNotice(pr.allTools)
-	// Per-tool prompt fragments (opt-in via AgentToolDef.Prompt). Kept
-	// adjacent to the roster so the model reads per-tool usage notes
-	// alongside the tool list.
-	if frag := RenderToolPromptFragments(pr.allTools); frag != "" {
-		pr.sys += "\n\n" + frag
+}
+
+// catalogPromptBlocks is what the system prompt says about a catalog: the
+// roster and how to use tools, the no-web-access notice, and the per-tool
+// fragments (AgentToolDef.Prompt), kept adjacent to the roster so the model
+// reads per-tool usage notes alongside the tool list. Built from the tools
+// alone, so the window fit can count it before it is written.
+func catalogPromptBlocks(tools []AgentToolDef) string {
+	var b strings.Builder
+	if stable, _ := splitClientTools(tools); len(stable) > 0 {
+		b.WriteString("\n\n" + buildToolUseDirective(stable))
 	}
+	b.WriteString(noWebAccessNotice(tools))
+	if frag := RenderToolPromptFragments(tools); frag != "" {
+		b.WriteString("\n\n" + frag)
+	}
+	return b.String()
 }
 
 func (pr *planRun) resolveRouting() {

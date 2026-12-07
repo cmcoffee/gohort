@@ -504,10 +504,8 @@ type chatTurn struct {
 	// "group:" name load_tool takes (tool_groups.go).
 	lazyToolGroups map[string]toolGroup
 
-	// toolSuccessNoted dedupes Tier-3 elevation recording within a turn:
-	// recordToolSuccess is already idempotent per (tool, session), but it
-	// reads the store to find that out, and a loop calling one tool twenty
-	// times should not pay for that twenty times.
+	// toolSuccessNoted dedupes use recording within a turn (noteToolUsed,
+	// under toolMu): a loop calling one tool twenty times records once.
 	toolSuccessNoted map[string]bool
 
 	// loadedCustomTools tracks which lazy custom tools the LLM has
