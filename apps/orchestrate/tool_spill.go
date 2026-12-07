@@ -24,6 +24,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/media"
 )
 
 // spillThresholdBytes is the inline cap. Anything above this gets
@@ -283,43 +284,67 @@ const attachmentSpillDirName = ".attachments"
 // worse outcome than the spill stub, but it's better than dropping
 // the user's content entirely.
 func buildAttachmentPreamble(sess *ToolSession, name, mime, text string) string {
-	if len(text) <= attachmentSpillThresholdBytes() {
-		return FormatAttachmentPreamble(name, mime, text)
+	// Every attachment's text is saved, the small ones too: inlined, it lives
+	// in this one message, and when the message leaves the window the file
+	// goes with it. Observed: a 55 KB log attached beside two large ones was
+	// gone by the second turn; the agent said it was never sent, and asked
+	// again, quoted a line from it that it never had. Saved, the message names
+	// the copy, and a tight window can cut the inlined text and keep the path
+	// (media.ShrinkAttachmentPreviews).
+	rel, saved := saveAttachmentText(sess, name, text)
+	small := len(text) <= attachmentSpillThresholdBytes()
+	// Audio transcripts are special: even when long, the agent prompt in
+	// FormatAttachmentPreamble specifically tells the LLM "this IS the
+	// complete transcript, don't try to re-transcribe." Spilling would lose
+	// that directive, so a transcript stays inline at any length.
+	if small || isAudioMime(mime, name) || !saved {
+		block := FormatAttachmentPreamble(name, mime, text)
+		if saved {
+			block = withAttachmentSavedNote(block, rel)
+		}
+		return block
 	}
-	// Audio transcripts are special — even when long, the agent prompt
-	// in FormatAttachmentPreamble specifically tells the LLM "this IS
-	// the complete transcript, don't try to re-transcribe." Spilling
-	// would lose that directive. For audio, fall through to inline so
-	// the audio-specific framing stays intact. (Audio transcripts that
-	// are huge will trigger the regular history-compaction path on
-	// later rounds; the user has already paid for the transcription.)
-	if isAudioMime(mime, name) {
-		return FormatAttachmentPreamble(name, mime, text)
-	}
+	stub := renderAttachmentStub(name, mime, rel, text)
+	Log("[attachment_spill] %q → %s (%d bytes extracted, stub=%d bytes)", name, rel, len(text), len(stub))
+	return stub
+}
+
+// saveAttachmentText writes an attachment's extracted text to the
+// conversation's workspace (.attachments/) and says where, relative to it.
+// false when it could not be saved: the caller inlines the text, since a
+// failed save must not discard the person's file.
+func saveAttachmentText(sess *ToolSession, name, text string) (string, bool) {
 	wsDir := strings.TrimSpace(sess.WorkspaceDir)
 	if wsDir == "" {
 		dir, err := EnsureSessionWorkspace(sess)
 		if err != nil {
 			Log("[attachment_spill] no workspace for %q and auto-mint failed: %v, inlining %d bytes", name, err, len(text))
-			return FormatAttachmentPreamble(name, mime, text)
+			return "", false
 		}
 		wsDir = dir
 	}
 	spillDir := filepath.Join(wsDir, attachmentSpillDirName)
 	if err := os.MkdirAll(spillDir, 0700); err != nil {
 		Log("[attachment_spill] mkdir %s failed: %v, inlining", spillDir, err)
-		return FormatAttachmentPreamble(name, mime, text)
+		return "", false
 	}
 	fname := attachmentSpillFilename(name)
 	abs := filepath.Join(spillDir, fname)
 	if err := os.WriteFile(abs, []byte(text), 0600); err != nil {
 		Log("[attachment_spill] write %s failed: %v, inlining", abs, err)
-		return FormatAttachmentPreamble(name, mime, text)
+		return "", false
 	}
-	rel := filepath.Join(attachmentSpillDirName, fname)
-	stub := renderAttachmentStub(name, mime, rel, text)
-	Log("[attachment_spill] %q → %s (%d bytes extracted, stub=%d bytes)", name, rel, len(text), len(stub))
-	return stub
+	return filepath.Join(attachmentSpillDirName, fname), true
+}
+
+// withAttachmentSavedNote puts the saved copy's line under an inlined block's
+// heading, where media.ParseAttachments looks for it.
+func withAttachmentSavedNote(block, rel string) string {
+	head, body, ok := strings.Cut(block, "\n\n")
+	if !ok {
+		return block
+	}
+	return head + "\n\n" + media.AttachmentSavedNote(rel) + "\n\n" + body
 }
 
 // renderAttachmentStub formats the inline block for a spilled

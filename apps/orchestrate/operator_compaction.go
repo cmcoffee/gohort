@@ -20,8 +20,10 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/media"
 )
 
 const operatorCompactStateTable = "operator_compact_state"
@@ -176,6 +178,7 @@ func (T *OrchestrateApp) compactOperatorHistory(udb Database, owner string, agen
 	// thread is warm: a turn right after the last keeps more of it verbatim,
 	// one starting cold is folded down to the cold budget (capTail).
 	warm := threadWarm(msgs, time.Now())
+	uncut := tail
 	tail = capTail(tail, T.threadWindow(agent), warm, agent.ID, sessID)
 	// A tail cut to its token budget drops messages the rolling summary does
 	// not cover yet: they are past the fold cursor, and the fold waits for a
@@ -199,7 +202,7 @@ func (T *OrchestrateApp) compactOperatorHistory(udb Database, owner string, agen
 
 	block, _ := CompactedView(cm, st, cfg)
 	if dropped > 0 {
-		block += fmt.Sprintf("\n\n[%d earlier messages of this conversation are out of view this turn: they did not fit the window beside the newest. A summary of them is being written and is part of the next turn.]\n", dropped)
+		block += outOfViewNote(uncut[:dropped])
 	}
 	block = withCarriedNotes(block, msgs, tail)
 	out := make([]ChatMessage, 0, len(tail)+1)
@@ -356,6 +359,7 @@ func capTail(tail []ChatMessage, contextSize int, warm bool, agentID, sessID str
 	if budget <= 0 || len(tail) <= 1 {
 		return tail // operator turned the budget off, or there is nothing to trim to
 	}
+	tail = withoutAttachmentPreviews(tail, budget)
 	kept, total := 0, 0
 	for i := len(tail) - 1; i >= 0; i-- {
 		n := chatMessageTokens(tail[i])
@@ -372,6 +376,99 @@ func capTail(tail []ChatMessage, contextSize int, warm bool, agentID, sessID str
 	Log("[operator.compact] %s:%s tail trimmed to %d of %d messages (~%d tokens, %s %d), a persistent thread's messages are reports, not turns",
 		agentID, sessID, kept, len(tail), total, why, budget)
 	return tail[len(tail)-kept:]
+}
+
+// withoutAttachmentPreviews is tail with the attached files' text cut from
+// its older messages, oldest first, while it is past budget: each file is
+// whole in the workspace, so this loses nothing, and it goes before a whole
+// message is dropped. The message keeps the person's words and where each
+// file is. Observed: a first message carrying a question and three files'
+// previews was dropped whole on the second turn. The newest message is the
+// turn and is left as it is; the stored thread is never changed (a copy).
+func withoutAttachmentPreviews(tail []ChatMessage, budget int) []ChatMessage {
+	total := 0
+	for i := range tail {
+		total += chatMessageTokens(tail[i])
+	}
+	if total <= budget {
+		return tail
+	}
+	out := append([]ChatMessage(nil), tail...)
+	for i := 0; i < len(out)-1 && total > budget; i++ {
+		if out[i].Role != "user" {
+			continue
+		}
+		cut, ok := media.ShrinkAttachmentPreviews(out[i].Content)
+		if !ok {
+			continue
+		}
+		total -= EstimateTokens(out[i].Content) - EstimateTokens(cut)
+		out[i].Content = cut
+	}
+	return out
+}
+
+// outOfViewNote says that dropped, the oldest messages of the tail, are out
+// of view this turn, and what of them the turn should not lose before their
+// summary arrives (written in the background, it can take a turn or two):
+// what was said to the agent in them, cut short, and every file attached in
+// them with where it is whole. Observed: two turns ran with neither the
+// dropped message nor its summary, and the agent said a file attached in it
+// had never been sent.
+func outOfViewNote(dropped []ChatMessage) string {
+	var said []string
+	var files []string
+	seen := map[string]bool{}
+	for _, m := range dropped {
+		if m.Role != "user" {
+			continue
+		}
+		words := m.Content
+		if _, refs, w, ok := media.ParseAttachments(m.Content); ok {
+			words = w
+			for _, r := range refs {
+				if !seen[r.Path] {
+					seen[r.Path] = true
+					files = append(files, fmt.Sprintf("%s at %q", r.Name, r.Path))
+				}
+			}
+		}
+		if w := strings.TrimSpace(words); w != "" {
+			said = append(said, strconv.Quote(clipRunes(w, outOfViewQuote)))
+		}
+	}
+	if len(said) > outOfViewSaid {
+		said = said[len(said)-outOfViewSaid:]
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "\n\n[%d earlier messages of this conversation are out of view this turn: they did not fit the window beside the newest. A summary of them is being written and comes with a later turn.", len(dropped))
+	if len(said) > 0 {
+		b.WriteString(" Said to you in them, cut short: " + strings.Join(said, "; ") + ".")
+	}
+	if len(files) > 0 {
+		b.WriteString(" Files attached in them, each whole in the workspace, to read there: " + strings.Join(files, "; ") + ".")
+	}
+	b.WriteString("]\n")
+	return b.String()
+}
+
+// outOfViewQuote and outOfViewSaid bound outOfViewNote: how much of each
+// message it quotes, and how many of the newest it quotes.
+const (
+	outOfViewQuote = 300
+	outOfViewSaid  = 4
+)
+
+// clipRunes is s cut to at most n bytes on a rune boundary, marked "..." when
+// cut.
+func clipRunes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n] + "..."
 }
 
 // chatMessageTokens estimates one stored message the way the model will see it:

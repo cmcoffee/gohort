@@ -11,6 +11,8 @@ import (
 	"testing"
 	"time"
 	"unicode/utf8"
+
+	"github.com/cmcoffee/gohort/core/media"
 )
 
 // clearObservedCeilings keeps cases from leaking into one another — the store
@@ -1953,5 +1955,118 @@ func TestALogCutTakesOnlyWhatIsOver(t *testing.T) {
 	}
 	if n := EstimateMessagesTokens(msgs); n > budget {
 		t.Errorf("still over: %d of %d", n, budget)
+	}
+}
+
+// With files attached, a turn's question stays whole through a long turn. Two
+// things lost it: a round's pacing note, taken for the question, left the
+// question unspared, and once the window was tight the whole message, files'
+// previews and question together, was elided. The previews go first now
+// (each file is whole in the workspace), and the question is spared past the
+// loop's own notes.
+func TestTheQuestionWithFilesAttachedSurvivesALongTurn(t *testing.T) {
+	const w = 30029 // a window no other test uses: the ratios are shared
+	words := "Checkout has been failing since this afternoon. What broke, and why?"
+	ask := attachedMessage(words)
+	ask = strings.Replace(ask, strings.Repeat("host-7 cron: rotate-logs\n", 400), strings.Repeat("host-7 cron: rotate-logs\n", 3000), 1)
+	pacing := "[Round 10/18: 8 rounds left before this turn ends. Pace accordingly.]"
+	hist := []Message{{Role: "user", Content: ask}}
+	result := strings.Repeat("a line the turn read\n", 300)
+	for i := 0; i < 6; i++ {
+		id := fmt.Sprintf("r%d", i)
+		hist = append(hist,
+			Message{Role: "assistant", ToolCalls: []ToolCall{{ID: id, Name: "workspace", Args: map[string]any{"action": "grep"}}}},
+			Message{Role: "user", ToolResults: []ToolResult{{ID: id, Content: result}}})
+	}
+	hist = append(hist, Message{Role: "user", Content: pacing})
+	lr := &loopRun{cfg: AgentLoopConfig{ContextSize: w}, history: hist, round: 10, loopNotes: map[string]bool{pacing: true}}
+	lr.rs.window = w
+	if !stillTooBig(lr.history, "", 0, w) {
+		t.Fatal("the fixture must start past the window")
+	}
+	lr.fitBeforeSending()
+	q := lr.history[0].Content
+	for _, want := range []string{words, `".attachments/api_1.txt"`, `".attachments/host_3.txt"`} {
+		if !strings.Contains(q, want) {
+			t.Errorf("the question lost %s: %.200s", want, q)
+		}
+	}
+	if strings.Contains(q, "rotate-logs") {
+		t.Error("the files' previews were kept while the window was tight")
+	}
+	if lr.history[len(lr.history)-1].Content != pacing {
+		t.Error("the round's note changed")
+	}
+}
+
+// Late in a turn, the person's question is spared past the round's notes: a
+// pacing note taken for the question left the question to be elided by the
+// trim before sending, while it was still what the turn answered.
+func TestTheQuestionIsSparedPastTheRoundsNotes(t *testing.T) {
+	const w = 30047 // a window no other test uses: the ratios are shared
+	ask := "Go through these records and tell me which accounts look wrong: " + strings.Repeat("account detail the person pasted. ", 300)
+	pacing := "[Round 10/18: 8 rounds left before this turn ends.]"
+	hist := []Message{{Role: "user", Content: ask}}
+	for i := 0; i < 10; i++ {
+		id := fmt.Sprintf("r%d", i)
+		hist = append(hist,
+			Message{Role: "assistant", Content: strings.Repeat("what this round found. ", 200), ToolCalls: []ToolCall{{ID: id, Name: "lookup"}}},
+			Message{Role: "user", ToolResults: []ToolResult{{ID: id, Content: strings.Repeat("a record\n", 900)}}})
+	}
+	hist = append(hist, Message{Role: "user", Content: pacing})
+	lr := &loopRun{cfg: AgentLoopConfig{ContextSize: w}, history: hist, round: 10, loopNotes: map[string]bool{pacing: true}}
+	lr.rs.window = w
+	if !stillTooBig(lr.history, "", 0, w) {
+		t.Fatal("the fixture must start past the window")
+	}
+	lr.fitBeforeSending()
+	if lr.history[0].Content != ask {
+		t.Errorf("the turn's question was cut: %.120s", lr.history[0].Content)
+	}
+}
+
+// attachedMessage is a person's message as gohort stores it: one block per
+// attached file, then their own words. Each file's whole text is in the
+// workspace at the path its block names.
+func attachedMessage(words string) string {
+	inline := "## Attached document: host.log\n\n" + media.AttachmentSavedNote(".attachments/host_3.txt") + "\n\n" +
+		strings.Repeat("host-7 cron: rotate-logs\n", 400) + "\n\n---\n\n"
+	spilled := "## Attached document: api.log\n\n[Document text is 1323936 characters: too large to inline. Full extracted text saved to workspace as \".attachments/api_1.txt\".]\n" +
+		"\n--- first 4000 characters ---\n" + strings.Repeat("gateway 200\n", 300) + "\n\n--- last 2000 characters ---\n" + strings.Repeat("gateway 504\n", 150) +
+		"\n--- query the rest with these workspace actions ---\n  workspace(action=\"grep\", path=\".attachments/api_1.txt\", pattern=\"...\")\n\n---\n\n"
+	return spilled + inline + words
+}
+
+// The question a turn answers is found past the notes the loop adds to the
+// history, so a round's pacing note does not take its place.
+func TestTheTurnsQuestionIsNotARoundNote(t *testing.T) {
+	pacing := "[Round 10/18: 8 rounds left before this turn ends.]"
+	msgs := []Message{
+		{Role: "user", Content: "What broke?"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "1", Name: "workspace"}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: "lines"}}},
+		{Role: "user", Content: frameworkNoticeTag + "Halfway checkpoint."},
+		{Role: "user", Content: pacing},
+	}
+	if got := turnAskSkipping(msgs, map[string]bool{pacing: true}); got != 0 {
+		t.Errorf("the turn's question is message %d, want 0", got)
+	}
+	msgs = append(msgs, Message{Role: "user", Content: "Also check the host log."})
+	if got := turnAskSkipping(msgs, map[string]bool{pacing: true}); got != 5 {
+		t.Errorf("the person's own note sent mid-turn is the question, got %d", got)
+	}
+}
+
+// A note a round starts with is the loop's own, and is never the turn's
+// question.
+func TestARoundsNoteIsTheLoopsOwn(t *testing.T) {
+	lr := &loopRun{history: []Message{{Role: "user", Content: "What broke?"}}}
+	lr.addRoundNotes([]Message{{Role: "user", Content: "[Round 10/18: 8 rounds left.]"}})
+	if len(lr.history) != 2 || lr.turnAsk() != 0 {
+		t.Errorf("history %d messages, the question at %d", len(lr.history), lr.turnAsk())
+	}
+	lr.addRoundNotes(nil)
+	if len(lr.history) != 2 {
+		t.Error("no notes added something")
 	}
 }

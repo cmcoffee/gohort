@@ -11,6 +11,8 @@ import (
 	"sync"
 	"time"
 	"unicode/utf8"
+
+	"github.com/cmcoffee/gohort/core/media"
 )
 
 // EstimateTokens approximates the token count of a string: a token for every
@@ -1127,12 +1129,46 @@ func stillTooBig(msgs []Message, systemPrompt string, toolTokens, contextSize in
 // turnAsk is the index of the turn's own question: the newest user message
 // that is a message and not tool results. -1 when there is none.
 func turnAsk(msgs []Message) int {
+	return turnAskSkipping(msgs, nil)
+}
+
+// turnAskSkipping is turnAsk past the notes the loop added itself (notes, and
+// any framework notice): a round's pacing note is a user message too, and
+// taken for the question it left the person's own message unspared, so round
+// 10 of a turn elided the question it was still answering.
+func turnAskSkipping(msgs []Message, notes map[string]bool) int {
 	for i := len(msgs) - 1; i >= 0; i-- {
-		if msgs[i].Role == "user" && len(msgs[i].ToolResults) == 0 && strings.TrimSpace(msgs[i].Content) != "" {
-			return i
+		m := msgs[i]
+		if m.Role != "user" || len(m.ToolResults) > 0 || strings.TrimSpace(m.Content) == "" {
+			continue
 		}
+		if notes[m.Content] || strings.HasPrefix(m.Content, frameworkNoticeTag) {
+			continue
+		}
+		return i
 	}
 	return -1
+}
+
+// addRoundNotes puts the notes a round starts with (OnRoundStart) on the
+// history and remembers them as the loop's own, not the person's.
+func (lr *loopRun) addRoundNotes(notes []Message) {
+	if len(notes) == 0 {
+		return
+	}
+	if lr.loopNotes == nil {
+		lr.loopNotes = map[string]bool{}
+	}
+	for _, m := range notes {
+		lr.loopNotes[m.Content] = true
+	}
+	lr.history = append(lr.history, notes...)
+}
+
+// turnAsk is the turn's question in this run's history, past the notes the
+// loop added to it.
+func (lr *loopRun) turnAsk() int {
+	return turnAskSkipping(lr.history, lr.loopNotes)
 }
 
 // shrinkToWindow brings the round's history inside window (estimate units),
@@ -1168,7 +1204,16 @@ func (lr *loopRun) shrinkToWindow(window int, recovering bool) {
 	// a refused turn that cannot shrink is dead.
 	spare := -1
 	if !recovering {
-		spare = turnAsk(lr.history)
+		spare = lr.turnAsk()
+	}
+	// An attached file's text is whole in the workspace, so its preview in a
+	// message goes before anything that cannot be read back, the turn's own
+	// question included: that message keeps the person's words and the path.
+	if stillTooBig(lr.history, lr.systemPrompt, toolTokens, window) {
+		budget := window - EstimateTokens(lr.systemPrompt) - roundReserve(window, toolTokens)
+		if n := shrinkAttachmentPreviewsIn(lr.history, budget); n > 0 {
+			Log("[agent_loop] round %d: cut ~%d tokens of attachment previews, each file whole in the workspace, to fit the window", lr.round, n)
+		}
 	}
 	if stillTooBig(lr.history, lr.systemPrompt, toolTokens, window) {
 		budget := window - EstimateTokens(lr.systemPrompt) - roundReserve(window, toolTokens)
@@ -1246,7 +1291,7 @@ func (lr *loopRun) fitBeforeSending() {
 	wall := window - (roundReserve(window, 0) / 2)
 	budget := wall - EstimateTokens(lr.systemPrompt) - toolTokens
 	if estimatePromptTokens(lr.history, lr.systemPrompt)+toolTokens > wall {
-		elideOldMessageTextSparing(lr.history, budget, 0, turnAsk(lr.history), lr.keeper())
+		elideOldMessageTextSparing(lr.history, budget, 0, lr.turnAsk(), lr.keeper())
 	}
 	if estimatePromptTokens(lr.history, lr.systemPrompt)+toolTokens > wall {
 		if n := shrinkLargestBodiesSparing(lr.history, budget, -1, lr.keeper()); n > 0 {
@@ -2051,4 +2096,26 @@ func (lr *loopRun) reportCuts() {
 		detail += " The model did not come back for any of it."
 	}
 	lr.emitDiag("context-cuts", detail)
+}
+
+// shrinkAttachmentPreviewsIn cuts attachment previews from the person's
+// messages in msgs, oldest first, until the history fits budgetTokens. It
+// loses nothing (every cut file is whole in the workspace), so it goes before
+// any cut that does. Returns the estimated tokens reclaimed.
+func shrinkAttachmentPreviewsIn(msgs []Message, budgetTokens int) (reclaimed int) {
+	total := EstimateMessagesTokens(msgs)
+	for i := 0; i < len(msgs) && total > budgetTokens; i++ {
+		if msgs[i].Role != "user" {
+			continue
+		}
+		cut, ok := media.ShrinkAttachmentPreviews(msgs[i].Content)
+		if !ok {
+			continue
+		}
+		n := EstimateTokens(msgs[i].Content) - EstimateTokens(cut)
+		msgs[i].Content = cut
+		total -= n
+		reclaimed += n
+	}
+	return reclaimed
 }

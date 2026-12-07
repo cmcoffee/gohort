@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/media"
 )
 
 // A spill file holds the response itself. The banner and the status line in
@@ -103,5 +104,36 @@ func TestASpillCanBeReadWithReadOutput(t *testing.T) {
 	}
 	if !strings.Contains(stub, "Don't re-call the original tool") || !strings.Contains(stub, ".tool_spill/") {
 		t.Errorf("the stub should still name the file and say not to re-run:\n%s", stub[len(stub)-600:])
+	}
+}
+
+// Every attached file's text is saved in the workspace, the small ones too,
+// and the message names the copy. Inlined only, a small file lived in one
+// message and went with it when the message left the window: the agent then
+// said it was never sent, and asked again, quoted a line it never had.
+func TestEveryAttachmentIsSavedAndNamed(t *testing.T) {
+	ws := t.TempDir()
+	sess := &ToolSession{WorkspaceDir: ws}
+	small := strings.Repeat("host-7 cron: rotate-logs\n", 200)
+	block := buildAttachmentPreamble(sess, "host-syslog.log", "text/plain", small)
+	_, refs, words, ok := media.ParseAttachments(block + "What broke?")
+	if !ok || len(refs) != 1 || refs[0].Name != "host-syslog.log" || words != "What broke?" {
+		t.Fatalf("a small file's block does not name its copy: %v %q %v\n%.300s", refs, words, ok, block)
+	}
+	if !strings.Contains(block, "rotate-logs") {
+		t.Error("a small file is no longer inlined")
+	}
+	if got, err := os.ReadFile(filepath.Join(ws, refs[0].Path)); err != nil || strings.TrimSpace(string(got)) != strings.TrimSpace(small) {
+		t.Errorf("the saved copy is not the file's text: %v", err)
+	}
+
+	large := strings.Repeat("gateway status=200 path=/api/cart\n", 6000)
+	stub := buildAttachmentPreamble(sess, "api-gateway.log", "text/plain", large)
+	_, refs, _, ok = media.ParseAttachments(stub + "What broke?")
+	if !ok || len(refs) != 1 || len(stub) > len(large)/10 {
+		t.Fatalf("a large file is not a stub naming its copy: %v %v %d", refs, ok, len(stub))
+	}
+	if got, err := os.ReadFile(filepath.Join(ws, refs[0].Path)); err != nil || string(got) != large {
+		t.Errorf("the large file's copy is not its text: %v", err)
 	}
 }

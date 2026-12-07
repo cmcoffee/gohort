@@ -765,6 +765,11 @@ type loopRun struct {
 	// a reply to the correction itself.
 	toolsRun     int
 	guardPending []guardPending
+	// loopNotes is the text of the notes this run added to the history at a
+	// round's start (OnRoundStart), so turnAsk can tell them from the
+	// person's question.
+	loopNotes map[string]bool
+
 	wrapUpWarningFired         bool
 	midpointNudgeFired         bool
 	baseRound                  int
@@ -2129,9 +2134,7 @@ func (lr *loopRun) roundHead() loopAction {
 	// May return content every round; that's fine here — it's only
 	// called at round start, never in the pre-finalize re-check.
 	if lr.cfg.OnRoundStart != nil {
-		if injected := lr.cfg.OnRoundStart(); len(injected) > 0 {
-			lr.history = append(lr.history, injected...)
-		}
+		lr.addRoundNotes(lr.cfg.OnRoundStart())
 	}
 	// Drain any mid-flight injections (user notes interjected into a
 	// running orchestrator). Separate from OnRoundStart because the

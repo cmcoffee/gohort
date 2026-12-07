@@ -14,6 +14,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/media"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -993,5 +994,52 @@ func TestAColdChatPastItsBudgetIsFolded(t *testing.T) {
 	small := []ChatMessage{{Role: "user", Content: "q"}, {Role: "assistant", Content: "a", Created: now.Add(-time.Hour)}}
 	if coldPastItsBudget(small, 200_000, now) {
 		t.Error("a cold chat within its budget goes whole")
+	}
+}
+
+// attachedChat is a stored message carrying an attached file, saved in the
+// workspace at path, and the person's words.
+func attachedChat(name, path, words string, previewLines int) ChatMessage {
+	return ChatMessage{Role: "user", Content: "## Attached document: " + name + "\n\n" + media.AttachmentSavedNote(path) + "\n\n" +
+		strings.Repeat("host-7 cron: rotate-logs\n", previewLines) + "\n\n---\n\n" + words}
+}
+
+// A message too large for the window keeps its words and where its files are:
+// its files' text goes first, before the message is dropped whole. Observed,
+// a first message carrying a question and three files was dropped on the
+// second turn. The stored thread is not changed.
+func TestAMessageWithFilesLosesItsPreviewsBeforeItIsDropped(t *testing.T) {
+	words := "Checkout is failing. What broke, and why?"
+	first := attachedChat("host-syslog.log", ".attachments/host-syslog_3.txt", words, 4000)
+	tail := []ChatMessage{first, {Role: "assistant", Content: "The pool was cut from 64 to 4."}, {Role: "user", Content: "When did it start?"}}
+	got := capTailTokens(tail, 32000, "ag", "s")
+	if len(got) != 3 {
+		t.Fatalf("kept %d of 3 messages: the first was dropped, not cut", len(got))
+	}
+	if !strings.Contains(got[0].Content, words) || !strings.Contains(got[0].Content, `".attachments/host-syslog_3.txt"`) || strings.Contains(got[0].Content, "rotate-logs") {
+		t.Errorf("the first message is not its words and its file's path: %.300s", got[0].Content)
+	}
+	if tail[0].Content != first.Content {
+		t.Error("cutting for the window changed the stored message")
+	}
+}
+
+// Messages out of view are named in the note that says so: what was said in
+// them and every file attached, with where it is whole. Their summary is
+// written in the background and can take a turn or two; until then, two turns
+// ran with neither, and the agent said a file attached in them was never sent.
+func TestTheOutOfViewNoteNamesWhatWasDropped(t *testing.T) {
+	note := outOfViewNote([]ChatMessage{
+		attachedChat("host-syslog.log", ".attachments/host-syslog_3.txt", "Checkout is failing. What broke, and why?", 10),
+		{Role: "assistant", Content: "The pool was cut from 64 to 4."},
+		{Role: "user", Content: strings.Repeat("a long follow-up ", 60)},
+	})
+	for _, want := range []string{"3 earlier messages", `"Checkout is failing. What broke, and why?"`, `host-syslog.log at ".attachments/host-syslog_3.txt"`, "comes with a later turn"} {
+		if !strings.Contains(note, want) {
+			t.Errorf("the note lacks %s:\n%s", want, note)
+		}
+	}
+	if strings.Contains(note, "rotate-logs") || strings.Contains(note, "64 to 4") || len(note) > 1200 {
+		t.Errorf("the note carries more than it should (%d bytes):\n%s", len(note), note)
 	}
 }
