@@ -123,8 +123,8 @@ func elideOldToolArgs(msgs []Message, total, budget, keepRecent int, keep contex
 		next := append([]ToolCall(nil), msgs[i].ToolCalls...)
 		changed := false
 		for j := range next {
-			if next[j].Name == noteToolName {
-				continue // a note is the agent's own record of what it found: never trimmed
+			if keptCall(next[j].Name) {
+				continue // a note or evidence is the agent's own record of what it found: never trimmed
 			}
 			if a, ok := elideLongArgs(next[j].Args, keep, next[j].Name).(map[string]any); ok && !sameArgs(a, next[j].Args) {
 				next[j].Args = a
@@ -146,6 +146,20 @@ func elideOldToolArgs(msgs []Message, total, budget, keepRecent int, keep contex
 // window; it never trims a note, and a fold carries notes across word for
 // word, since they are what stands in for what was trimmed.
 const noteToolName = "note"
+
+// evidenceToolName is the tool an agent keeps the exact lines a finding rests
+// on with (orchestrate's evidence tool): it points at a file and its line
+// numbers, or quotes a tool result, and the lines are checked against where
+// they came from. Once the round is in, the lines move into the call itself
+// (keepEvidence), so from there on evidence is kept exactly as a note is:
+// never trimmed, and carried across a fold word for word.
+const evidenceToolName = "evidence"
+
+// keptCall is a call compaction never trims: a note or evidence.
+func keptCall(name string) bool { return name == noteToolName || name == evidenceToolName }
+
+// evidenceKeptArg is the argument keepEvidence puts the lines in.
+const evidenceKeptArg = "kept"
 
 // noteNudgeChars is the size from which a tool result carries the reminder to
 // note what is needed from it, and noteNudgeEvery the fewest rounds between
@@ -185,8 +199,12 @@ func (lr *loopRun) nudgeNotes() {
 	if best < 0 {
 		return
 	}
-	lr.rs.results[best].Content += fmt.Sprintf("\n\n[This result is %dk characters; older tool results are trimmed to fit the context a few rounds from now. If you will need something from it later, write it down with note now: what you found and where.]",
-		len(lr.rs.results[best].Content)/1000)
+	keepWith := "write it down with note now: what you found and where"
+	if _, ok := lr.handlers[evidenceToolName]; ok {
+		keepWith = "write the finding down with note, or keep the exact lines it rests on with evidence"
+	}
+	lr.rs.results[best].Content += fmt.Sprintf("\n\n[This result is %dk characters; older tool results are trimmed to fit the context a few rounds from now. If you will need something from it later, %s.]",
+		len(lr.rs.results[best].Content)/1000, keepWith)
 	lr.lastNoteNudge = lr.round
 }
 
@@ -204,23 +222,48 @@ func notesIn(msgs []Message) []string {
 	var out []string
 	for i := range msgs {
 		if at := strings.Index(msgs[i].Content, notesCarriedHeader); at >= 0 {
-			for _, line := range strings.Split(msgs[i].Content[at+len(notesCarriedHeader):], "\n")[1:] {
-				text, ok := strings.CutPrefix(line, "- ")
-				if !ok {
-					break
-				}
-				if text = strings.TrimSpace(text); text != "" {
-					out = append(out, text)
-				}
-			}
+			out = append(out, carriedEntries(msgs[i].Content[at+len(notesCarriedHeader):])...)
 		}
 		for _, tc := range msgs[i].ToolCalls {
-			if tc.Name != noteToolName {
-				continue
+			if text := keptCallText(tc.Name, tc.Args); text != "" {
+				out = append(out, text)
 			}
-			if text, ok := tc.Args["text"].(string); ok && strings.TrimSpace(text) != "" {
-				out = append(out, strings.TrimSpace(text))
-			}
+		}
+	}
+	return out
+}
+
+// keptCallText is what a note or evidence call keeps: a note's text, or the
+// lines keepEvidence put in an evidence call. "" for any other call, and for
+// evidence whose lines never arrived (the call failed).
+func keptCallText(name string, args map[string]any) string {
+	key := "text"
+	switch name {
+	case noteToolName:
+	case evidenceToolName:
+		key = evidenceKeptArg
+	default:
+		return ""
+	}
+	text, _ := args[key].(string)
+	return strings.TrimSpace(text)
+}
+
+// carriedEntries reads the entries of a carried block: each starts "- ",
+// and a line indented under it continues it (evidence is several lines).
+func carriedEntries(block string) []string {
+	var out []string
+	for _, line := range strings.Split(block, "\n")[1:] {
+		if more, ok := strings.CutPrefix(line, "  "); ok && len(out) > 0 {
+			out[len(out)-1] += "\n" + more
+			continue
+		}
+		text, ok := strings.CutPrefix(line, "- ")
+		if !ok {
+			break
+		}
+		if text = strings.TrimSpace(text); text != "" {
+			out = append(out, text)
 		}
 	}
 	return out
@@ -239,7 +282,7 @@ func carriedNotes(notes []string) string {
 	b.WriteString(notesCarriedHeader)
 	for _, n := range notes {
 		b.WriteString("\n- ")
-		b.WriteString(n)
+		b.WriteString(strings.ReplaceAll(n, "\n", "\n  "))
 	}
 	return b.String()
 }
@@ -869,7 +912,7 @@ func shrinkLargestBodiesSparing(msgs []Message, budgetTokens, spare int, keep co
 			before := abest
 			next := append([]ToolCall(nil), msgs[ai].ToolCalls...)
 			for j := range next {
-				if next[j].Name == noteToolName {
+				if keptCall(next[j].Name) {
 					continue
 				}
 				if a, ok := elideLongArgs(next[j].Args, keep, next[j].Name).(map[string]any); ok {
@@ -2131,4 +2174,207 @@ func shrinkAttachmentPreviewsIn(msgs []Message, budgetTokens int) (reclaimed int
 		reclaimed += n
 	}
 	return reclaimed
+}
+
+// --- evidence ------------------------------------------------------------------
+//
+// Evidence: the exact lines a finding rests on, kept word for word. An agent
+// keeps what matters with note, in its own words. Evidence is the other half:
+// the lines themselves, pointed at in a file or quoted from a tool result,
+// checked against where they came from by the tool (the host app's evidence
+// tool), and from then on carried as a note is. A note says what the agent
+// concluded; evidence is what a conclusion rests on, and a reply that quotes
+// something can be held to it (docs/design/log-triage.md, part 3).
+
+// evidenceKeptReply is what the model sees in place of an evidence result
+// once its lines are in the call: they are there, so the result would only
+// say them twice.
+const evidenceKeptReply = "Kept as evidence, word for word, in this call's arguments: it stays in view for the rest of the conversation."
+
+// keepEvidence moves this round's evidence lines from each result into its
+// call, where compaction leaves them alone and a fold carries them, as it
+// does a note's text. Called once the round's results are in the history.
+// A call whose result is an error kept nothing, and stays as it was.
+func (lr *loopRun) keepEvidence() {
+	ri := len(lr.history) - 1
+	if ri < 1 || len(lr.history[ri].ToolResults) == 0 {
+		return
+	}
+	ai := -1
+	for i := ri - 1; i >= 0; i-- {
+		if len(lr.history[i].ToolCalls) > 0 {
+			ai = i
+			break
+		}
+	}
+	if ai < 0 {
+		return
+	}
+	results := lr.history[ri].ToolResults
+	var calls []ToolCall
+	var kept []ToolResult
+	for j, tc := range lr.history[ai].ToolCalls {
+		if tc.Name != evidenceToolName {
+			continue
+		}
+		for k, r := range results {
+			if r.ID != tc.ID || r.IsError || strings.TrimSpace(r.Content) == "" {
+				continue
+			}
+			if calls == nil {
+				calls = append([]ToolCall(nil), lr.history[ai].ToolCalls...)
+				kept = append([]ToolResult(nil), results...)
+			}
+			args := make(map[string]any, len(tc.Args)+1)
+			for key, v := range tc.Args {
+				args[key] = v
+			}
+			args[evidenceKeptArg] = strings.TrimSpace(r.Content)
+			calls[j].Args = args
+			kept[k].Content = evidenceKeptReply
+		}
+	}
+	if calls != nil {
+		lr.history[ai].ToolCalls = calls
+		lr.history[ri].ToolResults = kept
+	}
+}
+
+// Quoted passages in a reply: inline code, a double-quoted run, a
+// blockquote line, a line of a fenced block. Short ones are words, not
+// quotes, and are left alone.
+var (
+	replyQuoteInlineRE = regexp.MustCompile("`([^`\\n]{12,})`")
+	replyQuoteDoubleRE = regexp.MustCompile(`["“]([^"”\n]{15,})["”]`)
+	replyQuoteBlockRE  = regexp.MustCompile(`(?m)^>\s?(.{15,})$`)
+	replyFenceRE       = regexp.MustCompile("(?s)```[a-zA-Z0-9_-]*\\n(.*?)```")
+)
+
+// replyQuotes is every passage a reply presents as quoted.
+func replyQuotes(reply string) []string {
+	var out []string
+	add := func(s string) {
+		s = strings.Trim(strings.TrimSpace(s), ".,;:")
+		s = strings.TrimSuffix(s, "...")
+		if len(s) >= 12 {
+			out = append(out, s)
+		}
+	}
+	for _, m := range replyFenceRE.FindAllStringSubmatch(reply, -1) {
+		for _, line := range strings.Split(m[1], "\n") {
+			if len(strings.TrimSpace(line)) >= 15 {
+				add(line)
+			}
+		}
+	}
+	bare := replyFenceRE.ReplaceAllString(reply, "")
+	for _, re := range []*regexp.Regexp{replyQuoteInlineRE, replyQuoteDoubleRE, replyQuoteBlockRE} {
+		for _, m := range re.FindAllStringSubmatch(bare, -1) {
+			add(m[1])
+		}
+	}
+	return out
+}
+
+// squash collapses whitespace, so a quote that rewrapped a line still matches.
+func squash(s string) string { return strings.Join(strings.Fields(s), " ") }
+
+// hasEvidence is whether the conversation has kept any evidence: the check
+// below holds a reply to it only then, so an agent that never used evidence
+// is not flagged for quoting.
+func hasEvidence(msgs []Message) bool {
+	for _, m := range msgs {
+		if strings.Contains(m.Content, notesCarriedHeader) && strings.Contains(m.Content, "- "+evidenceEntryPrefix) {
+			return true
+		}
+		for _, tc := range m.ToolCalls {
+			if tc.Name == evidenceToolName && keptCallText(tc.Name, tc.Args) != "" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// evidenceEntryPrefix opens every evidence entry the host's tool writes, so
+// a carried block says which of its entries are evidence.
+const evidenceEntryPrefix = "[evidence] "
+
+// unsupportedQuotes is the reply's quotes that appear nowhere the agent read:
+// not in its evidence, not in a tool result still in the history, not in
+// what this turn's tools returned, not in a message. Empty when the
+// conversation has kept no evidence.
+func (lr *loopRun) unsupportedQuotes(reply string) []string {
+	if !hasEvidence(lr.history) {
+		return nil
+	}
+	quotes := replyQuotes(reply)
+	if len(quotes) == 0 {
+		return nil
+	}
+	var hay strings.Builder
+	for _, m := range lr.history {
+		if m.Role == "assistant" && m.Content == reply {
+			continue
+		}
+		hay.WriteString(m.Content)
+		hay.WriteByte('\n')
+		for _, tc := range m.ToolCalls {
+			hay.WriteString(keptCallText(tc.Name, tc.Args))
+			hay.WriteByte('\n')
+		}
+		for _, r := range m.ToolResults {
+			hay.WriteString(r.Content)
+			hay.WriteByte('\n')
+		}
+	}
+	for _, o := range lr.turnToolOutputs {
+		hay.WriteString(o)
+		hay.WriteByte('\n')
+	}
+	seen := squash(hay.String())
+	var out []string
+	for _, q := range quotes {
+		if !strings.Contains(seen, squash(q)) {
+			out = append(out, q)
+		}
+	}
+	return out
+}
+
+// flagUnsupportedQuotes tells the person, once a turn, when the reply quotes
+// something that is in none of what the agent kept or read: a quote it may
+// have reworded or made up. A flag, not a correction: the reply stands, and
+// the person sees which passages to check.
+func (lr *loopRun) flagUnsupportedQuotes(reply string) {
+	if lr.quotesFlagged || lr.cfg.OnDiag == nil {
+		return
+	}
+	bad := lr.unsupportedQuotes(reply)
+	if len(bad) == 0 {
+		return
+	}
+	lr.quotesFlagged = true
+	shown := bad
+	if len(shown) > 3 {
+		shown = shown[:3]
+	}
+	for i, q := range shown {
+		shown[i] = "\"" + clipQuote(q, 120) + "\""
+	}
+	more := ""
+	if len(bad) > 3 {
+		more = fmt.Sprintf(" and %d more", len(bad)-3)
+	}
+	Log("[agent_loop] evidence: %d quote(s) in the reply are not in anything the agent kept or read", len(bad))
+	lr.cfg.OnDiag("evidence_unsupported", fmt.Sprintf("This reply quotes %d passage(s) that are not in the evidence the agent kept or in anything it read: %s%s. Check them before relying on them; they may be reworded or made up.",
+		len(bad), strings.Join(shown, ", "), more))
+}
+
+func clipQuote(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n]) + "..."
 }

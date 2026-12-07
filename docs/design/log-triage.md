@@ -2,7 +2,8 @@
 
 Status: 2026-12-07. Part 1 built (`workspace` actions `patterns` and `timeline`,
 `tools/files/log_shape.go`), not yet committed. Part 2 held until Part 1 has been
-tried on real logs. Part 3 (evidence) is a proposal.
+tried on real logs. Part 3 (evidence) built 2026-12-07, owner's decisions:
+named `evidence`, from files and from tool results, and replies are flagged.
 
 ## The problem
 
@@ -135,7 +136,7 @@ round it is on, and it stops at its next round when the turn is cancelled.
   worker needs the parent's workspace, read-only.
 - Concurrency of independent tool calls in one round: check before promising it.
 
-## Part 3: marking evidence instead of writing notes (proposal)
+## Part 3: marking evidence instead of writing notes (built)
 
 Owner, 2026-12-07: "instead of note mark as evidence type of thing".
 
@@ -159,13 +160,22 @@ check can hold a reply to it, as Servitor checks identifiers against findings.
 Riding the same path as notes (a tool call in the conversation, carried across
 folds), it needs no stored shape of its own and no migration.
 
+**As built.** `evidence(path, lines, why)` reads up to 40 lines of a workspace
+file; `evidence(quote, why)` checks the passage, whitespace aside, against
+what the agent's tools returned in this conversation and names the tool. Both
+return one entry, `[evidence] <where> (why: ...)` and the lines. Once the
+round is in, core moves the lines from the result into the call
+(`keepEvidence`), so compaction leaves them alone and a fold carries them as
+it does a note's text; across turns they are carried from the stored result.
+Once a conversation has kept any evidence, a reply's quotes (inline code,
+double-quoted runs, blockquotes, fenced lines) are held to everything the
+agent kept or read, and any found nowhere are flagged to the person once a
+turn as a notice (`evidence_unsupported`). A flag, not a correction: the reply
+stands. The large-result reminder offers evidence beside note.
+
 ## Decisions for the owner
 
-Part 1 needed none. Part 3, before it is built:
-
-1. The tool's name: `evidence`, `keep`, or `mark_evidence`.
-2. Whether marking evidence from a tool result (not only a file) is wanted.
-3. Whether a reply that quotes something not in the evidence is flagged.
+Parts 1 and 3 are decided and built.
 
 Part 2 (held), if it is built:
 

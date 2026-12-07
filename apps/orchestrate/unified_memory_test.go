@@ -565,3 +565,84 @@ console.log('OK');
 		t.Fatalf("%v\n%s", err, out)
 	}
 }
+
+// Evidence is the lines themselves: pointed at in a workspace file, or
+// quoted from a tool result, and checked against where they came from.
+func TestEvidenceIsCheckedAgainstWhereItCameFrom(t *testing.T) {
+	prevRoot, prevWS := RootDB, WorkspacesDir()
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	SetWorkspacesDir(t.TempDir())
+	t.Cleanup(func() { RootDB = prevRoot; SetWorkspacesDir(prevWS) })
+
+	turn := &chatTurn{user: "u", agent: AgentRecord{ID: "a1"}}
+	dir, _ := turn.turnWorkspace()
+	os.MkdirAll(filepath.Join(dir, "logs"), 0o755)
+	var log strings.Builder
+	for i := 1; i <= 100; i++ {
+		if i == 42 {
+			log.WriteString("07:41:10 ERROR OOM killer invoked for pid 4411 (java)\n")
+			continue
+		}
+		log.WriteString("07:40:00 INFO all fine\n")
+	}
+	os.WriteFile(filepath.Join(dir, "logs", "app.log"), []byte(log.String()), 0o644)
+	run := func(args map[string]any) (string, error) {
+		return turn.evidenceToolDef().Handler(context.Background(), args)
+	}
+
+	got, err := run(map[string]any{"path": "logs/app.log", "lines": "41-42", "why": "the OOM kill"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "[evidence] logs/app.log lines 41-42 (why: the OOM kill)\n41: 07:40:00 INFO all fine\n42: 07:41:10 ERROR OOM killer invoked for pid 4411 (java)"
+	if got != want {
+		t.Errorf("from a file:\n got %q\nwant %q", got, want)
+	}
+	for _, c := range []struct {
+		args map[string]any
+		want string
+	}{
+		{map[string]any{"path": "logs/app.log", "lines": "1-200", "why": "w"}, "at most 40"},
+		{map[string]any{"path": "logs/app.log", "lines": "500", "why": "w"}, "100 lines, so there is no line 500"},
+		{map[string]any{"path": "../../etc/passwd", "lines": "1", "why": "w"}, ""},
+		{map[string]any{"path": "logs/app.log", "lines": "42"}, "why"},
+		{map[string]any{"why": "w"}, "path and lines"},
+	} {
+		if _, err := run(c.args); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%v: want an error with %q, got %v", c.args, c.want, err)
+		}
+	}
+
+	// A quote is found in what a tool returned, whitespace aside, and the
+	// tool is named; one found nowhere is refused.
+	turn.recordToolCall(toolCallRecord{Name: "fetch_url", Result: "Release notes:\n  remove gpu_memory_utilization\n  from your flags"})
+	got, err = run(map[string]any{"quote": "remove gpu_memory_utilization from your flags", "why": "the upgrade note"})
+	if err != nil || got != "[evidence] from a fetch_url result (why: the upgrade note)\nremove gpu_memory_utilization from your flags" {
+		t.Errorf("from a quote: %q, %v", got, err)
+	}
+	if _, err := run(map[string]any{"quote": "set gpu_memory_utilization to 0.95", "why": "w"}); err == nil || !strings.Contains(err.Error(), "word for word") {
+		t.Errorf("a quote found nowhere was kept: %v", err)
+	}
+}
+
+// Evidence carries across turns as notes do, all its lines with it.
+func TestEvidenceIsCarriedWithItsLines(t *testing.T) {
+	ev := "[evidence] logs/app.log line 42 (why: the OOM kill)\n42: 07:41:10 ERROR OOM killer invoked"
+	all := []ChatMessage{
+		{Role: "user", Content: "scan the logs"},
+		{Role: "assistant", ToolCalls: []PersistedToolCall{
+			{Name: noteTool, Args: map[string]any{"text": "node-3 OOM at 07:41"}, Result: "Noted."},
+			{Name: evidenceTool, Args: map[string]any{"path": "logs/app.log", "lines": "42", "why": "the OOM kill"}, Result: ev},
+			{Name: evidenceTool, Args: map[string]any{"quote": "x"}, Err: "not found"},
+		}},
+		{Role: "user", Content: "and now?"},
+	}
+	block := withCarriedNotes("", all, all[2:])
+	if !strings.Contains(block, "- [evidence] logs/app.log line 42 (why: the OOM kill)\n  42: 07:41:10 ERROR OOM killer invoked") {
+		t.Errorf("evidence was not carried with its lines:\n%s", block)
+	}
+	back := conversationNotes([]ChatMessage{{Role: "user", Content: block}})
+	if len(back) != 2 || back[0] != "node-3 OOM at 07:41" || back[1] != ev {
+		t.Errorf("the carried block did not read back as it went in: %q", back)
+	}
+}

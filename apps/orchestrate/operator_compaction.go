@@ -773,6 +773,12 @@ func conversationNotes(msgs []ChatMessage) []string {
 	for _, m := range msgs {
 		if at := strings.Index(m.Content, notesHeader); at >= 0 {
 			for _, line := range strings.Split(m.Content[at+len(notesHeader):], "\n")[1:] {
+				// A line indented under an entry continues it: evidence is
+				// several lines.
+				if more, ok := strings.CutPrefix(line, "  "); ok && len(out) > 0 {
+					out[len(out)-1] += "\n" + more
+					continue
+				}
 				text, ok := strings.CutPrefix(line, "- ")
 				if !ok {
 					break
@@ -783,11 +789,19 @@ func conversationNotes(msgs []ChatMessage) []string {
 			}
 		}
 		for _, tc := range m.ToolCalls {
-			if tc.Name != noteTool || tc.Framework || tc.Err != "" {
+			if tc.Framework || tc.Err != "" {
 				continue
 			}
-			if text, ok := tc.Args["text"].(string); ok && strings.TrimSpace(text) != "" {
-				out = append(out, strings.TrimSpace(text))
+			switch tc.Name {
+			case noteTool:
+				if text, ok := tc.Args["text"].(string); ok && strings.TrimSpace(text) != "" {
+					out = append(out, strings.TrimSpace(text))
+				}
+			case evidenceTool:
+				// The lines are the call's result as the tool returned them.
+				if text := strings.TrimSpace(tc.Result); strings.HasPrefix(text, evidenceEntryPrefix) {
+					out = append(out, text)
+				}
 			}
 		}
 	}
@@ -811,7 +825,7 @@ func withCarriedNotes(block string, all, tail []ChatMessage) string {
 	b.WriteString(notesHeader)
 	for _, n := range notes {
 		b.WriteString("\n- ")
-		b.WriteString(n)
+		b.WriteString(strings.ReplaceAll(n, "\n", "\n  "))
 	}
 	if strings.TrimSpace(block) == "" {
 		return b.String()

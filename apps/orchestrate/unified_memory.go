@@ -29,9 +29,11 @@
 package orchestrate
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"os"
 	"regexp"
 	"sort"
 	"strconv"
@@ -143,6 +145,170 @@ func rewriteMemoryToolNames(s string) string {
 // so a generous per-layer k would blow the round's context budget. The caller
 // can raise it via k= up to KnowledgeMaxK.
 const unifiedRecallPerLayer = 4
+
+// The evidence tool: the exact lines a finding rests on, kept word for word.
+// A note is the agent's own words for what it found; evidence is the lines
+// themselves, pointed at in a workspace file or quoted from a tool result,
+// checked here against where they came from. Core moves the lines into the
+// call once the round is in (keepEvidence), so from then on they are kept as
+// a note is, and a reply that quotes something outside everything the agent
+// kept or read is flagged to the person (docs/design/log-triage.md, part 3).
+const (
+	evidenceTool        = "evidence"
+	evidenceEntryPrefix = "[evidence] " // the same words as core's evidenceEntryPrefix, which finds evidence in a carried block
+	evidenceMaxLines    = 40
+	evidenceMaxChars    = 4000
+	evidenceMinQuote    = 8
+)
+
+func (t *chatTurn) evidenceToolDef() AgentToolDef {
+	return AgentToolDef{
+		Tool: Tool{
+			Name: evidenceTool,
+			Description: "Keep the exact lines a finding rests on, so they stay in view word for word for the rest of the conversation while older results are trimmed. " +
+				"Point at a workspace file and its line numbers with path and lines (workspace patterns, grep and read_lines give line numbers), or copy a passage from a tool result into quote. " +
+				"Either way the lines are checked against where they came from. Use note for what you concluded and evidence for what it rests on; quote from evidence when you answer.",
+			Parameters: map[string]ToolParam{
+				"path":  {Type: "string", Description: "Workspace-relative path of the file the lines are in."},
+				"lines": {Type: "string", Description: fmt.Sprintf("The line or range in that file, as 140001 or 140001-140004 (at most %d lines).", evidenceMaxLines)},
+				"quote": {Type: "string", Description: "Instead of path and lines: the passage, copied exactly from a tool result in this conversation."},
+				"why":   {Type: "string", Description: "In a few words, what the lines show."},
+			},
+			Required: []string{"why"},
+		},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			why := strings.TrimSpace(stringArg(args, "why"))
+			if why == "" {
+				return "", errors.New("say in why what the lines show")
+			}
+			path, quote := strings.TrimSpace(stringArg(args, "path")), strings.TrimSpace(stringArg(args, "quote"))
+			switch {
+			case path != "":
+				return t.evidenceFromFile(path, stringArg(args, "lines"), why)
+			case quote != "":
+				return t.evidenceFromQuote(quote, why)
+			}
+			return "", errors.New("point at the lines with path and lines, or copy them from a tool result into quote")
+		},
+	}
+}
+
+// evidenceFromFile reads lines from a file in the turn's workspace.
+func (t *chatTurn) evidenceFromFile(path, lines, why string) (string, error) {
+	from, to, err := evidenceRange(lines)
+	if err != nil {
+		return "", err
+	}
+	dir, _ := t.turnWorkspace()
+	if dir == "" {
+		return "", errors.New("there is no workspace in this conversation to read the file from: copy the passage into quote instead")
+	}
+	abs, err := ResolveWorkspacePath(dir, path)
+	if err != nil {
+		return "", err
+	}
+	f, err := os.Open(abs)
+	if err != nil {
+		return "", fmt.Errorf("open %s: %w", path, err)
+	}
+	defer f.Close()
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 4*1024*1024)
+	var b strings.Builder
+	n := 0
+	for sc.Scan() {
+		n++
+		if n < from {
+			continue
+		}
+		if n > to {
+			break
+		}
+		line := sc.Text()
+		if r := []rune(line); len(r) > 500 {
+			line = string(r[:500]) + "..."
+		}
+		fmt.Fprintf(&b, "\n%d: %s", n, line)
+	}
+	if err := sc.Err(); err != nil {
+		return "", fmt.Errorf("read %s: %w", path, err)
+	}
+	if n < from {
+		return "", fmt.Errorf("%s has %d lines, so there is no line %d", path, n, from)
+	}
+	if to > n {
+		to = n
+	}
+	where := fmt.Sprintf("%s line %d", path, from)
+	if to > from {
+		where = fmt.Sprintf("%s lines %d-%d", path, from, to)
+	}
+	return evidenceEntry(where, why, b.String()), nil
+}
+
+// evidenceRange reads "140001" or "140001-140004", commas allowed.
+func evidenceRange(lines string) (from, to int, err error) {
+	s := strings.ReplaceAll(strings.TrimSpace(lines), ",", "")
+	if s == "" {
+		return 0, 0, errors.New("say which lines, as 140001 or 140001-140004")
+	}
+	a, b, isRange := strings.Cut(s, "-")
+	if from, err = strconv.Atoi(strings.TrimSpace(a)); err != nil || from < 1 {
+		return 0, 0, fmt.Errorf("%q is not a line number", a)
+	}
+	to = from
+	if isRange {
+		if to, err = strconv.Atoi(strings.TrimSpace(b)); err != nil || to < from {
+			return 0, 0, fmt.Errorf("%q is not a range of lines", lines)
+		}
+	}
+	if to-from+1 > evidenceMaxLines {
+		return 0, 0, fmt.Errorf("that is %d lines; evidence is the few that matter, at most %d: keep the ones the finding rests on", to-from+1, evidenceMaxLines)
+	}
+	return from, to, nil
+}
+
+// evidenceFromQuote checks a quoted passage against what the agent's tools
+// returned in this conversation, and names the tool it came from.
+func (t *chatTurn) evidenceFromQuote(quote, why string) (string, error) {
+	if len(quote) < evidenceMinQuote {
+		return "", errors.New("quote the passage itself, not a word or two")
+	}
+	if len(quote) > evidenceMaxChars {
+		return "", fmt.Errorf("that quote is %d characters; evidence is the few lines that matter, at most %d", len(quote), evidenceMaxChars)
+	}
+	want := strings.Join(strings.Fields(quote), " ")
+	from := ""
+	t.toolMu.Lock()
+	calls := append([]toolCallRecord(nil), t.toolCalls...)
+	t.toolMu.Unlock()
+	for i := len(calls) - 1; i >= 0 && from == ""; i-- {
+		c := calls[i]
+		if c.Err == "" && c.Name != evidenceTool && c.Name != noteTool && strings.Contains(strings.Join(strings.Fields(c.Result), " "), want) {
+			from = c.Name
+		}
+	}
+	if from == "" && t.session != nil {
+		for i := len(t.session.Messages) - 1; i >= 0 && from == ""; i-- {
+			for _, c := range t.session.Messages[i].ToolCalls {
+				if c.Err == "" && c.Name != evidenceTool && c.Name != noteTool && strings.Contains(strings.Join(strings.Fields(c.Result), " "), want) {
+					from = c.Name
+					break
+				}
+			}
+		}
+	}
+	if from == "" {
+		return "", errors.New("that passage is not in any tool result in this conversation, word for word: copy it exactly, or point at the file with path and lines")
+	}
+	return evidenceEntry("from a "+from+" result", why, "\n"+strings.TrimSpace(quote)), nil
+}
+
+// evidenceEntry is one piece of evidence as it is kept: where it came from,
+// why it matters, then the lines.
+func evidenceEntry(where, why, lines string) string {
+	return evidenceEntryPrefix + where + " (why: " + strings.Join(strings.Fields(why), " ") + ")" + lines
+}
 
 // noteToolDef is the agent's scratchpad for the conversation: a finding
 // written down in a sentence or two right after reading the result it came

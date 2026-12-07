@@ -713,6 +713,10 @@ type loopRun struct {
 	// lastNoteNudge is the round a large result last carried the reminder to
 	// note what is needed from it (nudgeNotes); 0 for none yet.
 	lastNoteNudge int
+	// quotesFlagged is set once a reply's unsupported quotes have been
+	// flagged (flagUnsupportedQuotes), so a re-checked reply is not flagged
+	// twice in one turn.
+	quotesFlagged bool
 	premise         premiseGate
 	needsConfirm    map[string]bool
 	writeTools      map[string]bool
@@ -3486,6 +3490,9 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 	// Placed before the guardrail gate on purpose: a reply that claims work
 	// it never did should be fixed before a warden spends a call judging
 	// its content, and the correction below re-prompts anyway.
+	// A quote in the reply that is in nothing the agent kept or read is
+	// flagged to the person (flagUnsupportedQuotes).
+	lr.flagUnsupportedQuotes(lr.rs.resp.Content)
 	running, delivering := lr.cfg.backgroundWork()
 	ev := TurnClaimEvidence{
 		RunningHere:   running,
@@ -4751,6 +4758,8 @@ func (lr *loopRun) dispatchTools() loopAction {
 		Role:        "user",
 		ToolResults: lr.rs.results,
 	})
+	// Evidence lines move into their calls, where they are kept as a note is.
+	lr.keepEvidence()
 	// Now the deferred corrections — after the results, where a plain user
 	// turn is legal and the model reads them as commentary on what it just
 	// saw rather than as an interruption of the tool exchange.

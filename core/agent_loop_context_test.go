@@ -2089,3 +2089,83 @@ func TestTheLoopsClausesCanBeCountedAhead(t *testing.T) {
 		t.Error("the count differs from what the loop adds")
 	}
 }
+
+// Once a round is in, evidence lines move from the result into the call,
+// where compaction leaves them alone and a fold carries them, as it does a
+// note's text. A failed call keeps nothing.
+func TestEvidenceMovesIntoItsCall(t *testing.T) {
+	lines := "[evidence] app.log line 42 (why: the OOM kill)\n42: ERROR OOM killer invoked for pid 4411"
+	lr := &loopRun{history: []Message{
+		{Role: "user", Content: "scan the logs"},
+		{Role: "assistant", ToolCalls: []ToolCall{
+			{ID: "1", Name: evidenceToolName, Args: map[string]any{"path": "app.log", "lines": "42", "why": "the OOM kill"}},
+			{ID: "2", Name: evidenceToolName, Args: map[string]any{"quote": "nope", "why": "w"}},
+			{ID: "3", Name: "workspace", Args: map[string]any{"action": "grep"}},
+		}},
+		{Role: "user", ToolResults: []ToolResult{
+			{ID: "1", Content: lines},
+			{ID: "2", Content: "that passage is not in any tool result", IsError: true},
+			{ID: "3", Content: "42:ERROR OOM killer invoked for pid 4411"},
+		}},
+	}}
+	lr.keepEvidence()
+	calls, results := lr.history[1].ToolCalls, lr.history[2].ToolResults
+	if calls[0].Args[evidenceKeptArg] != lines || results[0].Content != evidenceKeptReply {
+		t.Errorf("the lines did not move into the call: %v / %q", calls[0].Args, results[0].Content)
+	}
+	if _, ok := calls[1].Args[evidenceKeptArg]; ok || results[1].Content == evidenceKeptReply {
+		t.Error("a failed evidence call kept something")
+	}
+	if results[2].Content != "42:ERROR OOM killer invoked for pid 4411" {
+		t.Error("another tool's result was touched")
+	}
+	// Carried across a fold with its lines, and read back the same.
+	notes := notesIn(lr.history)
+	if len(notes) != 1 || notes[0] != lines {
+		t.Fatalf("notesIn = %q", notes)
+	}
+	if back := notesIn([]Message{{Role: "user", Content: carriedNotes(notes)}}); len(back) != 1 || back[0] != lines {
+		t.Errorf("a carried block did not read back as it went in: %q", back)
+	}
+	// And compaction does not elide it, however long.
+	lr.history[1].ToolCalls[0].Args[evidenceKeptArg] = lines + strings.Repeat("\n43: ERROR more of the trace", 300)
+	lr.history[1].ToolCalls[2].Args["pattern"] = strings.Repeat("x", 9000)
+	before := lr.history[1].ToolCalls[0].Args[evidenceKeptArg]
+	if elideOldToolArgs(lr.history, 1<<20, 1, 0, nil) == 0 {
+		t.Fatal("nothing was elided, so the check below shows nothing")
+	}
+	if lr.history[1].ToolCalls[0].Args[evidenceKeptArg] != before {
+		t.Error("compaction trimmed evidence")
+	}
+}
+
+// Once a conversation has evidence, a reply's quotes are held to what the
+// agent kept or read; one found nowhere is flagged to the person, once.
+func TestAQuoteFoundNowhereIsFlagged(t *testing.T) {
+	var flags []string
+	lr := &loopRun{cfg: AgentLoopConfig{OnDiag: func(kind, detail string) { flags = append(flags, kind+": "+detail) }}}
+	lr.history = []Message{
+		{Role: "user", Content: "why did it restart?"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "1", Name: "workspace"}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: "88412:FATAL remaining connection slots are reserved"}}},
+	}
+	reply := "It ran out of connections: `FATAL remaining connection slots are reserved`, then \"OOM killer invoked for pid 9999\"."
+	lr.flagUnsupportedQuotes(reply)
+	if len(flags) != 0 {
+		t.Fatalf("a conversation with no evidence was held to it: %v", flags)
+	}
+	lr.history = append(lr.history,
+		Message{Role: "assistant", ToolCalls: []ToolCall{{ID: "2", Name: evidenceToolName, Args: map[string]any{evidenceKeptArg: "[evidence] db.log line 88412 (why: w)\n88412: FATAL remaining connection slots are reserved"}}}})
+	lr.flagUnsupportedQuotes(reply)
+	if len(flags) != 1 || !strings.Contains(flags[0], "evidence_unsupported") || !strings.Contains(flags[0], `"OOM killer invoked for pid 9999"`) || strings.Contains(flags[0], "connection slots") {
+		t.Fatalf("flags = %v", flags)
+	}
+	lr.flagUnsupportedQuotes(reply)
+	if len(flags) != 1 {
+		t.Error("flagged twice in one turn")
+	}
+	// Rewrapped, it still matches.
+	if q := (&loopRun{history: lr.history}).unsupportedQuotes("```\nFATAL remaining connection\n```\n> FATAL remaining   connection slots are reserved"); len(q) != 0 {
+		t.Errorf("a quote that matches but for whitespace was flagged: %q", q)
+	}
+}
