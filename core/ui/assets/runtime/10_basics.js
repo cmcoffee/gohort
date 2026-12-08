@@ -3068,8 +3068,11 @@
         // Rendered only when the caller named its columns, so an
         // unlabelled rows field is untouched, and only over the cells
         // that share the top line (an own_line cell labels itself).
+        // Hidden while the list is empty: headers over "None yet" are a
+        // table of nothing (drawRows shows them with the first row).
+        var headRow = null;
         if (cols.some(function(c) { return c.label && !c.own_line; })) {
-          var headRow = el('div', {class: 'ui-rows-head'});
+          headRow = el('div', {class: 'ui-rows-head'});
           cols.forEach(function(c) {
             if (c.own_line) return;
             headRow.appendChild(el('div', {
@@ -3138,6 +3141,7 @@
         function drawRows() {
           body.innerHTML = '';
           syncAddBlocked();
+          if (headRow) headRow.style.display = rowsVal.length ? '' : 'none';
           if (rowsVal.length === 0) {
             body.appendChild(el('div', {
               style: 'color:var(--text-mute);font-style:italic;font-size:var(--fs-xs, 0.78rem);padding:0.3rem 0',

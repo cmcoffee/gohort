@@ -153,5 +153,10 @@ check('only complete rows are saved', /return cols\.some\(function\(c\) \{ retur
 check('an emptied number box is empty, not 0', /\(ctl\.value === '' \? '' : Number\(ctl\.value\)\)/.test(src));
 check('a waiting row says what it waits on', /'Not saved until ' \+ gone\.join\(' and '\)/.test(src));
 
+// Column headers wait for the first row: over "None yet" they label nothing.
+check('headers are hidden while the list is empty', /if \(headRow\) headRow\.style\.display = rowsVal\.length \? '' : 'none';/.test(src));
+// An empty tag box's prompt reads as a hint, not as a tag already there.
+check('the empty tag prompt is italic and faint', /\.ui-tags-empty \{[^}]*font-style: italic; opacity: 0\.8;/.test(css));
+
 console.log(fail === 0 ? '\nALL ROWS CASES TESTS PASS' : '\n' + fail + ' FAILURES');
 process.exit(fail ? 1 : 0);
