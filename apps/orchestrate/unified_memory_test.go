@@ -646,3 +646,22 @@ func TestEvidenceIsCarriedWithItsLines(t *testing.T) {
 		t.Errorf("the carried block did not read back as it went in: %q", back)
 	}
 }
+
+// A recall with a layer or a topic and no query is told those only narrow a
+// search, not left with "query or id is required"; seen live as a batch beside
+// a recall that worked. Nothing given at all keeps the plain refusal.
+func TestARecallWithOnlyALayerIsToldToAddAQuery(t *testing.T) {
+	recall := (&chatTurn{agent: AgentRecord{Name: "Wren"}}).recallToolDef().Handler
+	for _, args := range []map[string]any{{"layer": "pinned"}, {"topic": "local_models"}, {"layer": "finding", "k": 8.0}} {
+		_, err := recall(context.Background(), args)
+		if err == nil || !strings.Contains(err.Error(), "only narrow a search") || !strings.Contains(err.Error(), "`query`") {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+	for _, args := range []map[string]any{{}, {"k": 3.0}, {"layer": "  "}} {
+		_, err := recall(context.Background(), args)
+		if err == nil || err.Error() != "query or id is required" {
+			t.Errorf("%v: %v", args, err)
+		}
+	}
+}

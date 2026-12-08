@@ -420,6 +420,24 @@ func (t *chatTurn) rememberToolDef() AgentToolDef {
 
 // --- recall ---------------------------------------------------------------
 
+// recallMissingQuery is the refusal of a recall with neither a query nor an
+// id. Seen live as a first-round batch beside a recall that worked, the other
+// calls carrying 18 to 25 bytes of arguments: most likely a layer or a topic
+// alone, asked for as if it listed that source. The log names the arguments
+// that came (never their values), so the next one says what was sent.
+func recallMissingQuery(args map[string]any) error {
+	names := make([]string, 0, len(args))
+	for k := range args {
+		names = append(names, k)
+	}
+	sort.Strings(names)
+	Debug("[recall] refused: no query or id (arguments: %s)", strings.Join(names, ", "))
+	if strings.TrimSpace(stringArg(args, "layer")) != "" || strings.TrimSpace(stringArg(args, "topic")) != "" {
+		return errors.New("recall needs `query` (what to look for) or an `id` to read. `layer` and `topic` only narrow a search: call again with `query` and keep them.")
+	}
+	return errors.New("query or id is required")
+}
+
 func (t *chatTurn) recallToolDef() AgentToolDef {
 	// A corpus-only agent (recallCorpusOnly) gets a tool that IS corpus search —
 	// no multi-layer framing, no `layer` knob — so what the model is told matches
@@ -464,7 +482,7 @@ func (t *chatTurn) recallToolDef() AgentToolDef {
 			}
 			query := strings.TrimSpace(stringArg(args, "query"))
 			if query == "" {
-				return "", errors.New("query or id is required")
+				return "", recallMissingQuery(args)
 			}
 			out, err := t.recallSearch(query, args)
 			t.noteIssuedRecallIDs(out)
