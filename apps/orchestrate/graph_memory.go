@@ -177,14 +177,85 @@ func (t *chatTurn) linkEntitiesToolDef() AgentToolDef {
 			}
 			replace := oArgBool(args, "replace")
 			edge := LinkGraphEdge(t.memStore(), ns, subj.ID, relation, obj.ID, stringArg(args, "note"), replace)
-			rel := strings.ReplaceAll(edge.Rel, "_", " ")
-			msg := fmt.Sprintf("Linked: %s → %s → %s.", subj.Name, rel, obj.Name)
+			msg := fmt.Sprintf("Linked: %s → %s → %s.", subj.Name, graphRelWords(edge.Rel), obj.Name)
 			if replace {
-				msg += " Replaced any prior value for that relation."
+				msg += replacedNote(t.memStore(), ns, subj, edge)
+			}
+			if others := pairLinks(t.memStore(), ns, subj, obj, edge); len(others) > 0 {
+				msg += " Already linked between them: " + strings.Join(others, "; ") +
+					". If one of those says the same thing in other words, remove the one you no longer want with forget_graph, passing its relation as written here."
 			}
 			return msg, nil
 		},
 	}
+}
+
+// graphPairLinksCap bounds how many links a reply lists.
+const graphPairLinksCap = 8
+
+// graphRelWords is a stored relation slug as words ("works_at" -> "works at"),
+// the form a reply names it in and the agent can pass back.
+func graphRelWords(rel string) string { return strings.ReplaceAll(rel, "_", " ") }
+
+// pairLinks is every live link between a and b, either way round, written
+// "A → relation → B", except skip (the link just made). A relation is stored
+// by its wording, so "licensed under" and "has license" are two links between
+// the same pair; listing what is there is how the agent sees that and
+// removes the one it no longer wants.
+func pairLinks(db Database, ns string, a, b GraphEntity, skip GraphEdge) []string {
+	var out []string
+	add := func(from, to GraphEntity) {
+		for _, e := range GraphEdgesFrom(db, ns, from.ID) {
+			if e.To != to.ID || (e.From == skip.From && e.Rel == skip.Rel && e.To == skip.To) {
+				continue
+			}
+			out = append(out, fmt.Sprintf("%s → %s → %s", from.Name, graphRelWords(e.Rel), to.Name))
+		}
+	}
+	add(a, b)
+	if a.ID != b.ID {
+		add(b, a)
+	}
+	sort.Strings(out)
+	if len(out) > graphPairLinksCap {
+		out = append(out[:graphPairLinksCap], fmt.Sprintf("and %d more", len(out)-graphPairLinksCap))
+	}
+	return out
+}
+
+// replacedNote says what a replace did. It retires only an earlier value
+// under the same wording, so when it retired nothing the subject's other
+// links are listed: the old value may be there in other words.
+func replacedNote(db Database, ns string, subj GraphEntity, edge GraphEdge) string {
+	retired := 0
+	for _, e := range RetiredGraphEdgesFrom(db, ns, subj.ID) {
+		if e.Rel == edge.Rel && e.Reason == RetireSuperseded && e.RetiredAt.Equal(edge.Updated) {
+			retired++
+		}
+	}
+	if retired > 0 {
+		return fmt.Sprintf(" Replaced the earlier %s value.", graphRelWords(edge.Rel))
+	}
+	var others []string
+	for _, e := range GraphEdgesFrom(db, ns, subj.ID) {
+		if e.Rel == edge.Rel {
+			continue
+		}
+		name := e.To
+		if to, ok := GetGraphEntity(db, ns, e.To); ok {
+			name = to.Name
+		}
+		others = append(others, fmt.Sprintf("%s → %s → %s", subj.Name, graphRelWords(e.Rel), name))
+	}
+	if len(others) == 0 {
+		return fmt.Sprintf(" Nothing was replaced: %s had no earlier %s value.", subj.Name, graphRelWords(edge.Rel))
+	}
+	sort.Strings(others)
+	if len(others) > graphPairLinksCap {
+		others = append(others[:graphPairLinksCap], fmt.Sprintf("and %d more", len(others)-graphPairLinksCap))
+	}
+	return fmt.Sprintf(" Nothing was replaced: %s had no earlier %s value under that wording. Its other links: %s. If one of those is the old value in other words, remove it with forget_graph.",
+		subj.Name, graphRelWords(edge.Rel), strings.Join(others, "; "))
 }
 
 // forgetGraphToolDef lets the model delete from graph memory in-band — either a
@@ -232,7 +303,14 @@ func (t *chatTurn) forgetGraphToolDef() AgentToolDef {
 					return fmt.Sprintf("No entity named %q in your graph memory: nothing to unlink.", object), nil
 				}
 				if !DeleteGraphEdge(t.memStore(), ns, subj.ID, relation, obj.ID) {
-					return fmt.Sprintf("No %q relationship from %s to %s to remove: it may already be gone.", relation, subj.Name, obj.Name), nil
+					// A relation is matched by its wording, so a link recorded in
+					// other words is a miss here. Say what IS there, rather than
+					// "it may already be gone" while it sits between them.
+					others := pairLinks(t.memStore(), ns, subj, obj, GraphEdge{})
+					if len(others) == 0 {
+						return fmt.Sprintf("No %q relationship from %s to %s, and nothing else links them: there is nothing between them to remove.", relation, subj.Name, obj.Name), nil
+					}
+					return fmt.Sprintf("No %q relationship from %s to %s. Between them there is: %s. To remove one of those, pass its relation as written here.", relation, subj.Name, obj.Name, strings.Join(others, "; ")), nil
 				}
 				return fmt.Sprintf("Removed relationship: %s → %s → %s. Both entities remain.", subj.Name, relation, obj.Name), nil
 			}
