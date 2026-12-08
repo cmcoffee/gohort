@@ -176,6 +176,79 @@ func TestPanelVoicesResearchBeforeTheySpeak(t *testing.T) {
 	}
 }
 
+// A voice whose ask for searches comes back with none falls back on the run's
+// input only when that is itself a search. A structured input (a dispute with
+// headings and a fenced page) split into lines sent its markup and the page's
+// own words to the search provider as queries.
+func TestAVoiceWithNoSearchesDoesNotSearchTheInputsLines(t *testing.T) {
+	run := func(input string) (searched []string, prompt string) {
+		t.Helper()
+		var mu sync.Mutex
+		seen := map[string]bool{}
+		search := func(_ context.Context, args map[string]any) (string, error) {
+			mu.Lock()
+			if q := fmt.Sprint(args["query"]); !seen[q] {
+				seen[q] = true
+				searched = append(searched, q)
+			}
+			mu.Unlock()
+			return "", nil
+		}
+		fetch := func(context.Context, map[string]any) (string, error) { return "", errors.New("no pages here") }
+		tools := []AgentToolDef{{Tool: Tool{Name: "web_search"}, Handler: search}, {Tool: Tool{Name: "fetch_url"}, Handler: fetch}}
+		def := PipelineDef{Name: "p", Stages: []PipelineStage{{
+			Name: "argue", Kind: StagePanel, Panel: []string{"Pro", "Con"}, Research: 1,
+			Prompt: "As {voice}: {input}",
+		}}}
+		// The ask for searches answers in prose, not a JSON list.
+		app := &AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Content: "I would look into the crafting cost.", Repeat: true}}}}
+		_, _, err := app.RunPipelineDefHooks(context.Background(), def, input, PipelineHooks{Tools: tools,
+			Dispatch: func(_ context.Context, _, p string) (string, error) {
+				mu.Lock()
+				prompt = p
+				mu.Unlock()
+				return "said", nil
+			}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return searched, prompt
+	}
+
+	dispute := "## The point in dispute\nThe crafting cost of the item.\n\n## The new page: Loadouts (https://page.example/x)\n" +
+		UntrustedFence("the new page", "Crafting takes 8 parts and 4 rubber.") + "\n\n## The collection's document\n" +
+		UntrustedFence("the collection's document", "Crafting takes 6 parts.")
+	searched, prompt := run(dispute)
+	if len(searched) != 0 {
+		t.Errorf("a structured input was searched line by line: %q", searched)
+	}
+	if !strings.Contains(prompt, "nothing could be looked up this round") {
+		t.Errorf("the voice must be told it has nothing looked up:\n%s", prompt)
+	}
+
+	// A plain question as the input is still a search worth running.
+	searched, _ = run("home solar payback in cold climates")
+	if len(searched) != 1 || searched[0] != "home solar payback in cold climates" {
+		t.Errorf("a one-line question should be the fallback search, got %q", searched)
+	}
+
+	for _, c := range []struct {
+		in string
+		ok bool
+	}{
+		{"home solar payback", true},
+		{"", false},
+		{"two\nlines", false},
+		{"## a heading", false},
+		{"=== BEGIN UNTRUSTED: x ===", false},
+		{strings.Repeat("word ", 50), false},
+	} {
+		if _, ok := plainSearch(c.in); ok != c.ok {
+			t.Errorf("plainSearch(%q) = %v, want %v", c.in, ok, c.ok)
+		}
+	}
+}
+
 // gather and research are checked when the pipeline is saved, and a gather's
 // fields are usable by what follows.
 func TestGatherAndResearchAreCheckedOnSave(t *testing.T) {

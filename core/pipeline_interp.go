@@ -1844,10 +1844,22 @@ func (r *pipelineRun) voiceResearch(ctx context.Context, stage PipelineStage, vo
 	if len(queries) > 2 {
 		queries = queries[:2]
 	}
+	// Without queries of its own, the voice falls back on the run's input only
+	// when that input is itself a search: one plain line. A structured input
+	// split into lines sent its headings, its fence markers and the fenced
+	// page's own words to the search provider as queries.
 	if len(queries) == 0 {
-		queries = gatherQueries(r.input)
+		if q, ok := plainSearch(r.input); ok {
+			queries = []string{q}
+		}
 	}
-	read, err := r.gatherPages(ctx, label, queries, pages, catalog, status)
+	var read []gatheredPage
+	var err error
+	if len(queries) == 0 {
+		err = Error("no search came out of asking what to look up")
+	} else {
+		read, err = r.gatherPages(ctx, label, queries, pages, catalog, status)
+	}
 	found := renderGathered(read)
 	if err != nil {
 		found = "(nothing could be looked up this round: " + err.Error() + ")"
@@ -2532,6 +2544,19 @@ func renderGathered(read []gatheredPage) string {
 
 // listMarkerRE is a line's list marker: "- ", "* ", "1. ", "2) ".
 var listMarkerRE = regexp.MustCompile(`^\s*(?:[-*•]|\d+[.)])\s+`)
+
+// plainSearch is text that can be sent as a search as it stands: one line, no
+// markup, short enough to be a query rather than a document.
+func plainSearch(text string) (string, bool) {
+	text = strings.TrimSpace(text)
+	if text == "" || len(text) > 200 || strings.ContainsAny(text, "\n\r") {
+		return "", false
+	}
+	if strings.HasPrefix(text, "#") || strings.HasPrefix(text, "=") || strings.HasPrefix(text, "```") || strings.HasPrefix(text, "<") {
+		return "", false
+	}
+	return text, true
+}
 
 // gatherQueries is the searches a prompt names: a JSON list of strings, or
 // one per non-empty line (list markers dropped), at most gatherMaxQueries.
