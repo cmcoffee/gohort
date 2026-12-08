@@ -52,8 +52,11 @@ func (in Install) Writable() string {
 	return ""
 }
 
-// proveTimeout bounds the new binary's one run.
-var proveTimeout = 30 * time.Second
+// proveTimeout bounds the new binary's one run. The binary itself answers
+// --version in well under a second, but its first start can wait on the
+// machine: an antivirus or the system checking a program it has not seen
+// before it lets it run. At 30 seconds an update was refused that way.
+var proveTimeout = 3 * time.Minute
 
 // Prove runs a downloaded binary once with --version: it must start, and say
 // the version the release list says. This catches a binary for the wrong
@@ -68,8 +71,12 @@ func (in Install) Prove(ctx context.Context, path, version string) error {
 	err := cmd.Run()
 	text := out.String()
 	switch {
+	case ctx.Err() != nil && strings.TrimSpace(text) == "":
+		// Nothing at all: it never got going, the system holding it back or
+		// the program stuck before its first line.
+		return fmt.Errorf("the new binary said nothing in %s: not installing it", proveTimeout)
 	case ctx.Err() != nil:
-		return errors.New("the new binary did not finish saying its version: not installing it")
+		return fmt.Errorf("the new binary started but did not exit in %s: not installing it", proveTimeout)
 	case err != nil:
 		return fmt.Errorf("the new binary did not start (%v): not installing it: %s", err, clip(strings.TrimSpace(text)))
 	case !strings.Contains(text, "v"+version):

@@ -298,8 +298,13 @@ func TestProveRunsTheNewBinaryOnce(t *testing.T) {
 	prev := proveTimeout
 	proveTimeout = 200 * time.Millisecond
 	t.Cleanup(func() { proveTimeout = prev })
-	if err := in.Prove(context.Background(), write("hangs", []byte("#!/bin/sh\nexec sleep 5\n")), "0.9.380"); err == nil {
-		t.Error("a binary that never answers passed")
+	// The two ways to run out of time say which: never starting (a system
+	// holding a new program back) is not starting and then hanging.
+	if err := in.Prove(context.Background(), write("hangs", []byte("#!/bin/sh\nexec sleep 5\n")), "0.9.380"); err == nil || !strings.Contains(err.Error(), "said nothing") {
+		t.Errorf("a binary that never answers: %v", err)
+	}
+	if err := in.Prove(context.Background(), write("lingers", []byte("#!/bin/sh\necho v0.9.380\nexec sleep 5\n")), "0.9.380"); err == nil || !strings.Contains(err.Error(), "did not exit") {
+		t.Errorf("a binary that answers and does not exit: %v", err)
 	}
 }
 
