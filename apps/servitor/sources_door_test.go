@@ -232,6 +232,9 @@ func TestEachSystemHasOneWayToAsk(t *testing.T) {
 		if d.Tool.Name == "investigate_lab_box" && !strings.Contains(d.Tool.Description, "health pass over EVERY Servitor system") {
 			t.Errorf("the investigate tool does not say what checking Servitor means: %s", d.Tool.Description)
 		}
+		if d.Tool.Name == "investigate_lab_box" && !strings.Contains(d.Tool.Description, lookupHandBackNote) {
+			t.Errorf("the investigate tool does not say what a To look up list is for: %s", d.Tool.Description)
+		}
 	}
 }
 

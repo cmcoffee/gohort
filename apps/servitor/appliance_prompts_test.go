@@ -75,3 +75,19 @@ func TestRepoWorkerIgnoresMapping(t *testing.T) {
 		t.Error("repo worker prompt should carry neither shell execution protocol")
 	}
 }
+
+// The investigator reaches nothing outside the system, so a question only the
+// outside world can answer goes back to whoever asked, as a To look up list
+// written without the system's own details. Every kind of system's lead is
+// told, and both tools an agent asks Servitor with say what the list is for.
+func TestAnOutsideQuestionIsHandedBackToWhoeverAsked(t *testing.T) {
+	for _, typ := range []string{"", "repo", "bundle", "toolset"} {
+		got := buildLeadSystemPrompt(nil, Appliance{Name: "box", Type: typ}, map[string]string{"overview": "x"}, "", "", "", "", "", false)
+		if !strings.Contains(got, "## Questions for outside this system") || !strings.Contains(got, "no hostnames, addresses, user names, paths") {
+			t.Errorf("type %q: the lead is not told to hand outside questions back without the system's details", typ)
+		}
+	}
+	if d := AskSystemToolDef(nil, nil, "dale", "a1", vocabAppliances(), nil); !strings.Contains(d.Tool.Description, lookupHandBackNote) {
+		t.Errorf("ask_system does not say what a To look up list is for: %s", d.Tool.Description)
+	}
+}

@@ -57,6 +57,7 @@ func AskSystemToolDef(sess *ToolSession, udb Database, owner, agentID string, co
 	if list := connectedSystemList(connected, via); list != "" {
 		desc += " Systems you may ask Servitor about: " + list + "."
 	}
+	desc += lookupHandBackNote
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "ask_system",

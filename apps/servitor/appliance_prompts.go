@@ -428,8 +428,22 @@ func leadStaticGuidance(b *strings.Builder) {
 	b.WriteString("- For live state questions (running processes, logged-in users, open ports, disk usage), always probe: docs alone are never sufficient.\n")
 	b.WriteString("- Synthesize clearly: do not dump raw command output at the user. Exact verified values only.\n\n")
 
+	b.WriteString(outsideLookupSection)
 	b.WriteString(asciiDiagramRule)
 }
+
+// outsideLookupSection hands a question only the outside world can answer to
+// whoever asked: the investigator reaches nothing outside the system, and an
+// agent that asked may search the web under its own guards, then ask again.
+const outsideLookupSection = "## Questions for outside this system\n\n" +
+	"You cannot search the web, and you do not answer from training knowledge. When a fact from outside this system would settle the question (what an error code means, a product's default, a known issue in a version) and neither the system nor linked knowledge holds it, end your answer with a **To look up** list: one general question per line, saying what you need to know. " +
+	"Write each one without this system's own details: no hostnames, addresses, user names, paths, customer or project names, and no pasted output; name the product, version and error in general terms. " +
+	"Whoever asked can look it up and ask you again with what they found.\n\n"
+
+// lookupHandBackNote tells an agent asking Servitor what a To look up list in
+// the answer is for (outsideLookupSection). On investigate_<system> and
+// ask_system.
+const lookupHandBackNote = " An answer may end with a To look up list: questions about the outside world (vendor docs, error meanings, known issues) the system could not answer, written without its own details. If you can search the web, look them up, keeping them as general as they are written, and call again with what you found."
 
 // linkedKnowledgeNote tells the lead that curated knowledge collections are
 // linked to this appliance, so it dispatches search_knowledge lookups and

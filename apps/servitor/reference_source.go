@@ -315,7 +315,7 @@ func (s servitorSource) ItemToolsWithSession(sess *ToolSession, user, itemID str
 	investigateTool := AgentToolDef{
 		Tool: Tool{
 			Name:        "investigate_" + slug,
-			Description: fmt.Sprintf("Investigate %s %q, one of the user's Servitor systems, to answer a specific question, by dispatching Servitor's investigator %s. Use this only when the gathered knowledge (search_%s_knowledge / get_%s_facts) does not already hold what you need. Slow (tens of seconds). %s Call it deliberately, then ground what you write strictly in what it returns.%s", noun, name, live.dispatchPhrase, slug, slug, live.safetyNote, live.checkNote),
+			Description: fmt.Sprintf("Investigate %s %q, one of the user's Servitor systems, to answer a specific question, by dispatching Servitor's investigator %s. Use this only when the gathered knowledge (search_%s_knowledge / get_%s_facts) does not already hold what you need. Slow (tens of seconds). %s Call it deliberately, then ground what you write strictly in what it returns.%s", noun, name, live.dispatchPhrase, slug, slug, live.safetyNote, live.checkNote) + lookupHandBackNote,
 			Parameters: map[string]ToolParam{
 				"question": {Type: "string", Description: "The specific thing to find out on the live system, e.g. 'which TLS versions does the nginx config enable?'"},
 			},
