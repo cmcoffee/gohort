@@ -35,7 +35,9 @@ import (
 	"image/color"
 	"image/draw"
 	"image/png"
+	"path"
 	"sort"
+	"strings"
 
 	"github.com/cmcoffee/gohort/core/media"
 	xdraw "golang.org/x/image/draw"
@@ -83,6 +85,14 @@ const (
 		"Output image 1, changed in exactly one respect: the face of the person in image 1 becomes the face of the person in the reference photograph, matching their facial structure, features and likeness. " +
 		"Keep everything else in image 1 identical: the head angle, the gaze direction, the expression, the lighting, the shadows, the skin tone, the image grain, the hair, the clothing, the background and the framing."
 )
+
+// faceRefinePromptQwen is faceRefinePrompt in the words Qwen-Image-Edit was
+// trained on. Its encoder labels the inputs Picture 1, Picture 2 itself, and
+// handed the long "Image 1 ... every other image" paragraph it answered by
+// returning the reference photo, every time but one in a night of face swaps.
+const faceRefinePromptQwen = "Replace the face of the person in Picture 1 with the face of the person in Picture 2. " +
+	"Keep Picture 1's head angle, gaze, expression, lighting, skin tone, hair, clothing, background and framing unchanged. " +
+	"The output is Picture 1 with only the face changed."
 
 func init() {
 	RegisterTunable(TunableSpec{
@@ -152,7 +162,24 @@ func (f faceRefine) run(out restImageOutcome) restImageOutcome {
 		Debug("[face_refine] no face found in the render: leaving it alone")
 		return out
 	}
-	if len(faces) > maxFaceRefines {
+	// An edit that kept the picture it edited (a face swap, a hat, a new
+	// shirt) changed one face at most, and that face is the one to refine: the
+	// largest faces of a group shot are not the swapped one, and refining them
+	// puts the reference's face on people the edit never touched. The picture
+	// edited is then the scene, never the identity, however big its faces are.
+	// A full redraw ("put him on a beach") keeps nothing to compare against,
+	// and keeps the largest-first rule.
+	candidates := f.refs
+	if edited, kept := f.keptEdited(src); kept {
+		i, change, ok := mostChangedFace(edited, src, faces)
+		if !ok {
+			Debug("[face_refine] the edit kept the picture and changed none of its %d face(s) clearly (most %.0f%%): nothing to refine", len(faces), change*100)
+			return out
+		}
+		Log("[face_refine] the edit kept the picture: refining only the face it changed (face %d of %d, %.0f%% changed)", i+1, len(faces), change*100)
+		faces = faces[i : i+1]
+		candidates = f.refs[1:]
+	} else if len(faces) > maxFaceRefines {
 		Log("[face_refine] %d faces found, refining the %d largest", len(faces), maxFaceRefines)
 		faces = faces[:maxFaceRefines]
 	}
@@ -162,10 +189,16 @@ func (f faceRefine) run(out restImageOutcome) restImageOutcome {
 	// face swap passes the picture being EDITED first and the face second, so
 	// filling the spare slot in order sends the model the very image the crop
 	// was cut out of and drops the only photo that says who the person is.
-	ids := f.identityRefs()
+	ids := identityRefs(candidates)
 	if len(ids) == 0 {
-		Debug("[face_refine] no face in any of the %d source photo(s): nothing to take an identity from, skipping", len(f.refs))
+		Debug("[face_refine] no face in any of the %d source photo(s): nothing to take an identity from, skipping", len(candidates))
 		return out
+	}
+	// The reference cut to its face: a selfie or a group photo gives the model
+	// a face a few hundred pixels across, where the crop it is editing is a
+	// face filling 1024. Like for like is what it can copy.
+	for i := range ids {
+		ids[i] = cropToFace(ids[i])
 	}
 	f.refs = ids
 
@@ -216,7 +249,7 @@ func (f faceRefine) render(canvas image.Image, box image.Rectangle) (image.Image
 	}
 	out, err := timeImageRender(f.backend, func() (restImageOutcome, error) {
 		return f.spec.generate(f.sess, restImageParams{
-			prompt:   faceRefinePrompt,
+			prompt:   f.prompt(),
 			negative: f.spec.DefaultNegative,
 			steps:    f.steps(),
 			seed:     f.seed,
@@ -257,18 +290,18 @@ func (f faceRefine) render(canvas image.Image, box image.Rectangle) (image.Image
 // caller having to know a slot convention.
 //
 // Ties keep caller order, so a genuine two-portrait composite is unchanged.
-func (f faceRefine) identityRefs() []inputImage {
-	fracs := make([]float64, len(f.refs))
-	for i, ref := range f.refs {
+func identityRefs(refs []inputImage) []inputImage {
+	fracs := make([]float64, len(refs))
+	for i, ref := range refs {
 		if fracs[i] = faceFraction(ref); fracs[i] <= 0 {
 			Debug("[face_refine] source photo %q has no detectable face: not an identity reference", ref.name)
 		}
 	}
-	refs := pickIdentityRefs(f.refs, fracs)
-	if len(refs) > 0 && len(f.refs) > 1 {
-		Debug("[face_refine] identity reference: %q", refs[0].name)
+	picked := pickIdentityRefs(refs, fracs)
+	if len(picked) > 0 {
+		Debug("[face_refine] identity reference: %q", picked[0].name)
 	}
-	return refs
+	return picked
 }
 
 // pickIdentityRefs drops the faceless references and orders the rest most
@@ -411,12 +444,160 @@ func (f faceRefine) slots(face inputImage) []inputImage {
 	return out
 }
 
+// prompt is the refinement instruction in the conventions of the model the
+// backend runs, where it is recognised.
+func (f faceRefine) prompt() string {
+	if comfyEditModel(f.spec.ComfyWorkflow) == comfyQwenImageEdit {
+		return faceRefinePromptQwen
+	}
+	return faceRefinePrompt
+}
+
 // steps is the refinement step count: the request's own value never applies
 // here. That number was chosen for a full-frame redraw and is usually low on
 // purpose — carrying it into this pass would reproduce the exact problem the
 // pass exists to fix.
 func (f faceRefine) steps() int {
 	return TuneInt("tune_image_face_steps")
+}
+
+// --- which face, and from where -------------------------------------------------
+
+const (
+	// keptEditMaxDiff is the mean per-pixel difference, at frameGuardSize,
+	// under which a render is the picture it edited with something changed in
+	// it, rather than a new picture. Measured on real renders: two face swaps
+	// 2% and 3%; a selfie, a costume and a motorcycle redrawn into one scene
+	// 37%, and an edit model handing back its reference photo 32%.
+	keptEditMaxDiff = 0.10
+
+	// faceChangeGrid is the size a face's box is reduced to when it is
+	// compared with the same box in the picture edited.
+	faceChangeGrid = 16
+
+	// faceChangeMin is how different a face has to be from the picture edited
+	// to count as the one the edit changed. Measured: a swapped face 35%;
+	// faces a swap never touched 1% and 2%; the most-changed face of a swap
+	// that failed (the model left every face as it was) 6%.
+	faceChangeMin = 0.12
+
+	// identityCropMargin grows a reference's face box before it is cut out:
+	// wider than faceCropMargin, because the beard, the hair and the line of
+	// the jaw are part of who someone is.
+	identityCropMargin = 2.2
+
+	// identityCropMaxFraction is the face share of a reference above which it
+	// is left whole: it is already a portrait.
+	identityCropMaxFraction = 0.2
+)
+
+// keptEdited is the picture this edit was made from, decoded, and whether the
+// render kept it: the same scene with something changed, rather than a new
+// picture. Only an edit with a picture being edited AND another source can
+// say; a single source is both the scene and the identity.
+func (f faceRefine) keptEdited(render image.Image) (image.Image, bool) {
+	if len(f.refs) < 2 {
+		return nil, false
+	}
+	edited, _, err := media.DecodeImage(f.refs[0].data)
+	if err != nil {
+		return nil, false
+	}
+	diff := frameDiff(edited, render)
+	Debug("[face_refine] render differs from the picture edited by %.0f%%", diff*100)
+	return edited, diff <= keptEditMaxDiff
+}
+
+// frameDiff is the mean per-pixel difference between two pictures reduced to
+// frameGuardSize, as a fraction of full scale. Reduced, a picture and its
+// render at another size or a slightly different aspect still line up.
+func frameDiff(a, b image.Image) float64 {
+	return gridDiff(grayGrid(a, frameGuardSize), grayGrid(b, frameGuardSize))
+}
+
+func gridDiff(a, b []float64) float64 {
+	if len(a) == 0 || len(a) != len(b) {
+		return 1
+	}
+	var sum float64
+	for i := range a {
+		d := a[i] - b[i]
+		if d < 0 {
+			d = -d
+		}
+		sum += d
+	}
+	return sum / float64(len(a)) / 255
+}
+
+// mostChangedFace is the face in the render that differs most from the same
+// place in the picture edited, how much, and whether that is enough to be the
+// face the edit changed. Each box is mapped into the picture edited by scale,
+// so a render at another size still compares like with like.
+func mostChangedFace(edited, render image.Image, faces []faceRegion) (int, float64, bool) {
+	eb, rb := edited.Bounds(), render.Bounds()
+	if len(faces) == 0 || rb.Dx() == 0 || rb.Dy() == 0 {
+		return 0, 0, false
+	}
+	sx := float64(eb.Dx()) / float64(rb.Dx())
+	sy := float64(eb.Dy()) / float64(rb.Dy())
+	best, bestDiff := 0, -1.0
+	for i, face := range faces {
+		r := face.box
+		e := image.Rect(
+			eb.Min.X+int(float64(r.Min.X-rb.Min.X)*sx), eb.Min.Y+int(float64(r.Min.Y-rb.Min.Y)*sy),
+			eb.Min.X+int(float64(r.Max.X-rb.Min.X)*sx), eb.Min.Y+int(float64(r.Max.Y-rb.Min.Y)*sy),
+		).Intersect(eb)
+		if e.Empty() {
+			continue
+		}
+		d := gridDiff(grayGrid(subImage(render, r), faceChangeGrid), grayGrid(subImage(edited, e), faceChangeGrid))
+		if d > bestDiff {
+			best, bestDiff = i, d
+		}
+	}
+	if bestDiff < 0 {
+		return 0, 0, false
+	}
+	return best, bestDiff, bestDiff >= faceChangeMin
+}
+
+// cropToFace cuts a reference photo down to its largest face, with room for
+// hair and beard, or returns it as it was: no face, already a portrait, or
+// anything that does not decode or encode.
+func cropToFace(ref inputImage) inputImage {
+	img, _, err := media.DecodeImage(ref.data)
+	if err != nil {
+		return ref
+	}
+	faces := detectFaces(img)
+	if len(faces) == 0 {
+		return ref
+	}
+	b := img.Bounds()
+	if float64(area(faces[0].box))/float64(area(b)) >= identityCropMaxFraction {
+		return ref
+	}
+	box := expandFaceBox(faces[0].box, b, identityCropMargin)
+	if box.Empty() {
+		return ref
+	}
+	// No bigger than the working size: the backend scales to about a
+	// megapixel anyway, and a phone photo's face crop is twice that.
+	var cut image.Image = subImage(img, box)
+	if box.Dx() > faceWorkPixels {
+		cut = scaleImageTo(cut, faceWorkPixels, faceWorkPixels)
+	}
+	var buf bytes.Buffer
+	if err := png.Encode(&buf, cut); err != nil {
+		return ref
+	}
+	face, err := verifyInputImage(strings.TrimSuffix(ref.name, path.Ext(ref.name))+"-face.png", buf.Bytes())
+	if err != nil {
+		return ref
+	}
+	Debug("[face_refine] reference %q cut to its face (%dx%d of %dx%d)", ref.name, box.Dx(), box.Dy(), b.Dx(), b.Dy())
+	return face
 }
 
 // --- geometry ----------------------------------------------------------------

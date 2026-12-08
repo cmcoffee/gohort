@@ -387,6 +387,30 @@ func (s RestImageSpec) promptGuidance() string {
 // first: its workflows borrow Kontext's helper nodes (FluxKontextImageScale,
 // FluxKontextMultiReferenceLatentMethod) without being Kontext.
 func suggestedComfyGuidance(workflow string) string {
+	switch comfyEditModel(workflow) {
+	case comfyQwenImageEdit:
+		return "This backend runs Qwen-Image-Edit. Refer to the inputs as Picture 1, Picture 2 and so on, in the order passed. " +
+			"Write one short instruction: what to change, from which picture, and what to keep. " +
+			"For a face swap: \"Replace the face of the person in Picture 1 with the face of the person in Picture 2. Keep Picture 1's pose, hair, clothing, lighting and background unchanged.\" " +
+			"Never describe in words a face you passed a picture of."
+	case comfyFluxKontext:
+		return "This backend runs FLUX Kontext. Write the change as an instruction that names what to keep: " +
+			"\"Change X to Y while keeping the face, pose and background the same.\" " +
+			"Make one change per instruction, and refer to a subject by where it is (\"the person on the left\"), not by describing it."
+	}
+	return ""
+}
+
+// The edit models a workflow is recognised as running, by comfyEditModel.
+const (
+	comfyQwenImageEdit = "qwen-image-edit"
+	comfyFluxKontext   = "flux-kontext"
+)
+
+// comfyEditModel names the edit model a workflow runs, recognised by its
+// nodes, or "" for one it does not recognise. Qwen is checked first: its
+// workflows borrow Kontext's helper nodes without being Kontext.
+func comfyEditModel(workflow string) string {
 	graph, err := parseComfyGraph(workflow)
 	if err != nil {
 		return ""
@@ -396,14 +420,9 @@ func suggestedComfyGuidance(workflow string) string {
 	}
 	switch {
 	case has("TextEncodeQwenImageEdit"):
-		return "This backend runs Qwen-Image-Edit. Refer to the inputs as Picture 1, Picture 2 and so on, in the order passed. " +
-			"Write one short instruction: what to change, from which picture, and what to keep. " +
-			"For a face swap: \"Replace the face of the person in Picture 1 with the face of the person in Picture 2. Keep Picture 1's pose, hair, clothing, lighting and background unchanged.\" " +
-			"Never describe in words a face you passed a picture of."
+		return comfyQwenImageEdit
 	case has("FluxKontext") || has("ReferenceLatent"):
-		return "This backend runs FLUX Kontext. Write the change as an instruction that names what to keep: " +
-			"\"Change X to Y while keeping the face, pose and background the same.\" " +
-			"Make one change per instruction, and refer to a subject by where it is (\"the person on the left\"), not by describing it."
+		return comfyFluxKontext
 	}
 	return ""
 }

@@ -30,7 +30,8 @@ func CheckImageDimensions(width, height int) error {
 // DecodeImage is image.Decode with the size read first. DecodeConfig parses
 // only the header, so an image that would not fit is refused before anything
 // is allocated for it. Use it for every image from outside the process: an
-// upload, a download, a backend's render, a page capture.
+// upload, a download, a backend's render, a page capture. A JPEG comes back
+// upright by its EXIF orientation, the way it is shown everywhere else.
 func DecodeImage(data []byte) (image.Image, string, error) {
 	cfg, _, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
@@ -39,5 +40,10 @@ func DecodeImage(data []byte) (image.Image, string, error) {
 	if err := CheckImageDimensions(cfg.Width, cfg.Height); err != nil {
 		return nil, "", err
 	}
-	return image.Decode(bytes.NewReader(data))
+	img, format, err := image.Decode(bytes.NewReader(data))
+	if err != nil || format != "jpeg" {
+		return img, format, err
+	}
+	// Upright, as every viewer and backend shows it (image_orient.go).
+	return orientImage(img, exifOrientation(data)), format, nil
 }

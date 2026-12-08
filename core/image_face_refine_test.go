@@ -5,7 +5,9 @@ import (
 	"encoding/base64"
 	"image"
 	"image/color"
+	"image/draw"
 	"image/png"
+	"strings"
 	"testing"
 )
 
@@ -398,5 +400,108 @@ func TestSlotsTrimsSurplusReferences(t *testing.T) {
 	// identityRefs, and slots must not second-guess it.
 	if got[1].name != "one.png" {
 		t.Errorf("slot 1 = %q, want the first reference it was handed", got[1].name)
+	}
+}
+
+// --- which face an in-place edit changed ---------------------------------------
+
+// patterned is a picture with broad structure, coarse enough to survive the
+// reductions the comparisons make: a gradient one way, or (seed odd) a
+// gradient the other way with bands across it, so two seeds are two
+// different pictures.
+func patterned(w, h, seed int) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, w, h))
+	for y := 0; y < h; y++ {
+		for x := 0; x < w; x++ {
+			v := uint8(x * 255 / w)
+			if seed%2 == 1 {
+				v = uint8(255 - y*255/h)
+				if (y*6/h)%2 == 0 {
+					v /= 3
+				}
+			}
+			img.SetRGBA(x, y, color.RGBA{R: v, G: v, B: v, A: 255})
+		}
+	}
+	return img
+}
+
+// A face swap in a group shot changes one face, and only that face is
+// refined: the largest faces of the frame are not the swapped one, and
+// refining them put the reference's face on people the edit never touched.
+// The render is at another size than the picture edited, as a backend's
+// scaling makes it; boxes are mapped by scale.
+func TestAKeptEditFindsTheOneFaceItChanged(t *testing.T) {
+	edited := patterned(400, 300, 0)
+	render := scaleImageTo(edited, 800, 600)
+	faces := []faceRegion{
+		{box: image.Rect(600, 100, 720, 220)}, // the largest-first order: biggest first
+		{box: image.Rect(100, 150, 200, 250)},
+		{box: image.Rect(350, 200, 440, 290)},
+	}
+	// The swap: the third face replaced with something else entirely.
+	draw.Draw(render, faces[2].box, patterned(90, 90, 1), image.Point{}, draw.Src)
+
+	if d := frameDiff(edited, render); d > keptEditMaxDiff {
+		t.Fatalf("an edit that changed one face reads as a new picture: %.3f", d)
+	}
+	i, change, ok := mostChangedFace(edited, render, faces)
+	if !ok || i != 2 {
+		t.Fatalf("most changed = face %d (%.3f, ok %v), want face 2", i, change, ok)
+	}
+
+	// Nothing changed: no face is the edit's, and nothing is refined.
+	if _, change, ok := mostChangedFace(edited, scaleImageTo(edited, 800, 600), faces); ok {
+		t.Errorf("an untouched picture named a changed face (%.3f)", change)
+	}
+}
+
+// A full redraw keeps nothing of the picture it was made from, and goes on
+// refining the largest faces.
+func TestAFullRedrawIsNotAKeptEdit(t *testing.T) {
+	if d := frameDiff(patterned(400, 300, 0), patterned(300, 400, 1)); d <= keptEditMaxDiff {
+		t.Errorf("a new picture reads as the one edited: %.3f", d)
+	}
+	// With a picture edited and another source, the render is judged against
+	// the picture edited: kept when it is that picture, not when it is new.
+	var ed bytes.Buffer
+	png.Encode(&ed, patterned(400, 300, 0))
+	two := faceRefine{refs: []inputImage{{name: "scene.png", data: ed.Bytes()}, {name: "face.png"}}}
+	if _, kept := two.keptEdited(scaleImageTo(patterned(400, 300, 0), 800, 600)); !kept {
+		t.Error("the picture edited, rescaled, was not judged kept")
+	}
+	if _, kept := two.keptEdited(patterned(300, 400, 1)); kept {
+		t.Error("a new picture was judged kept")
+	}
+	// A single source is the scene and the identity at once: nothing to
+	// compare it against.
+	f := faceRefine{refs: []inputImage{{name: "a.png", data: []byte("x")}}}
+	if _, kept := f.keptEdited(patterned(10, 10, 1)); kept {
+		t.Error("a one-source edit was judged in place")
+	}
+}
+
+// Qwen-Image-Edit is asked in its own words. The generic paragraph made it
+// hand back the reference photo on every face refine but one in a night.
+func TestTheRefinePromptFollowsTheModel(t *testing.T) {
+	qwen := faceRefine{spec: RestImageSpec{ComfyWorkflow: `{"1": {"class_type": "TextEncodeQwenImageEditPlus", "inputs": {"prompt": "x"}}}`}}
+	if p := qwen.prompt(); p != faceRefinePromptQwen || !strings.Contains(p, "Picture 1") || !strings.Contains(p, "Picture 2") {
+		t.Errorf("a Qwen workflow got %q", p)
+	}
+	for _, other := range []string{"", `{"1": {"class_type": "KSampler", "inputs": {}}}`} {
+		if p := (faceRefine{spec: RestImageSpec{ComfyWorkflow: other}}).prompt(); p != faceRefinePrompt {
+			t.Errorf("workflow %q got the Qwen prompt", other)
+		}
+	}
+}
+
+// A reference with no face, or one that is not a picture, goes as it came.
+func TestCropToFaceLeavesWhatHasNoFace(t *testing.T) {
+	var buf bytes.Buffer
+	png.Encode(&buf, patterned(300, 200, 3))
+	for _, ref := range []inputImage{{name: "scene.png", data: buf.Bytes()}, {name: "junk.png", data: []byte("not a picture")}} {
+		if got := cropToFace(ref); got.name != ref.name || !bytes.Equal(got.data, ref.data) {
+			t.Errorf("%s was changed: %s", ref.name, got.name)
+		}
 	}
 }
