@@ -295,3 +295,47 @@ func TestTheDashboardEscapesTheSignedInName(t *testing.T) {
 		t.Errorf("the name went into the page as markup: %s", out)
 	}
 }
+
+// The admin test of a per-user OAuth server checks the sign-in setup instead of
+// attempting a handshake that, with no one signed in, can only answer 401.
+func TestMCPTestOAuthChecksSignInNotHandshake(t *testing.T) {
+	as := newStubAS(t)
+	defer as.Close()
+	noReg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{
+			"authorization_endpoint": "https://idp.example/authorize",
+			"token_endpoint":         "https://idp.example/token",
+		})
+	}))
+	defer noReg.Close()
+
+	server := func(asURL string) *httptest.Server {
+		mux := http.NewServeMux()
+		rs := httptest.NewServer(mux)
+		mux.HandleFunc("/.well-known/oauth-protected-resource", func(w http.ResponseWriter, r *http.Request) {
+			json.NewEncoder(w).Encode(map[string]any{"resource": rs.URL + "/mcp", "authorization_servers": []string{asURL}})
+		})
+		mux.HandleFunc("/mcp", func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusUnauthorized)
+		})
+		return rs
+	}
+	m := &MCPManager{}
+
+	rs := server(as.URL)
+	defer rs.Close()
+	msg, err := m.TestOAuthSignIn(context.Background(), MCPServerConfig{Name: "x", URL: rs.URL + "/mcp", AuthMode: MCPAuthOAuth})
+	if err != nil || !strings.Contains(msg, "registers gohort itself") {
+		t.Fatalf("auto-registering provider: msg=%q err=%v", msg, err)
+	}
+
+	rs2 := server(noReg.URL)
+	defer rs2.Close()
+	if _, err := m.TestOAuthSignIn(context.Background(), MCPServerConfig{Name: "x", URL: rs2.URL + "/mcp", AuthMode: MCPAuthOAuth}); err == nil || !strings.Contains(err.Error(), "Client ID") {
+		t.Fatalf("provider without registration should ask for a Client ID, got %v", err)
+	}
+	msg, err = m.TestOAuthSignIn(context.Background(), MCPServerConfig{Name: "x", URL: rs2.URL + "/mcp", AuthMode: MCPAuthOAuth, OAuthClientID: "mine"})
+	if err != nil || !strings.Contains(msg, "Client ID given here") {
+		t.Fatalf("manual client: msg=%q err=%v", msg, err)
+	}
+}

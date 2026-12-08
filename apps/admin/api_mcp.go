@@ -171,7 +171,13 @@ func (a *AdminApp) handleMCPServerTest(c *jsonapi.Call, body struct {
 	// Under the request's context: the form's Cancel closes the request
 	// and the handshake is dropped with it.
 	ctx := c.R.Context()
-	msg, err := MCP().Test(ctx, body.MCPServerConfig, body.Token)
+	test := func() (string, error) { return MCP().Test(ctx, body.MCPServerConfig, body.Token) }
+	if body.AuthMode == MCPAuthOAuth {
+		// Each person signs in with their own account, so there is nobody
+		// to connect as here: check the sign-in setup instead.
+		test = func() (string, error) { return MCP().TestOAuthSignIn(ctx, body.MCPServerConfig) }
+	}
+	msg, err := test()
 	if err != nil {
 		if ctx.Err() != nil {
 			err = errors.New("cancelled before the server finished the handshake")

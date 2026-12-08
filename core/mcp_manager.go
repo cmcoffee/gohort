@@ -1051,6 +1051,43 @@ func (m *MCPManager) Test(ctx context.Context, cfg MCPServerConfig, token string
 	return fmt.Sprintf("Connected to %s: %d tool(s) available.", name, len(tools)), nil
 }
 
+// TestOAuthSignIn is the admin form's test for a per-user OAuth server.
+// Nobody is signed in on a test, so a handshake could only answer 401. It
+// checks what Connect will need instead: the server's sign-in endpoints
+// (discovered, or set by hand) and a client, registered by the provider or
+// given as a Client ID.
+func (m *MCPManager) TestOAuthSignIn(ctx context.Context, cfg MCPServerConfig) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, mcpHandshakeTimeout())
+	defer cancel()
+	disc, discErr := mcpDiscover(ctx, strings.TrimSpace(cfg.URL))
+	if u := strings.TrimSpace(cfg.OAuthAuthorizeURL); u != "" {
+		disc.AuthEndpoint = u
+	}
+	if u := strings.TrimSpace(cfg.OAuthTokenURL); u != "" {
+		disc.TokenEndpoint = u
+	}
+	if disc.AuthEndpoint == "" || disc.TokenEndpoint == "" {
+		if discErr != nil {
+			return "", fmt.Errorf("could not find the server's OAuth sign-in (%w): set Authorize URL and Token URL for a provider that does not publish them", discErr)
+		}
+		return "", fmt.Errorf("the server names no OAuth sign-in endpoints: set Authorize URL and Token URL")
+	}
+	var client string
+	switch {
+	case strings.TrimSpace(cfg.OAuthClientID) != "":
+		client = "it uses the Client ID given here"
+	case disc.RegistrationEndpoint != "":
+		client = "the provider registers gohort itself, so no Client ID is needed"
+	default:
+		return "", fmt.Errorf("found the sign-in, but the provider does not register clients itself: register an OAuth app with it and fill in Client ID")
+	}
+	host := disc.AuthEndpoint
+	if u, err := url.Parse(disc.AuthEndpoint); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	return fmt.Sprintf("Sign-in found at %s, and %s. Each person signs in with their own account: save, then press Connect.", host, client), nil
+}
+
 // --- oauth storage + flow (manager side; pure protocol is in mcp_oauth.go) ---
 
 func (m *MCPManager) loadOAuthCfg(server string) (mcpOAuthConfig, bool) {
