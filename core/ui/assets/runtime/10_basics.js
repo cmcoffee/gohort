@@ -5090,6 +5090,13 @@
         // beside Close and sized like it; its outcome note stays by the fields.
         var footer = !stepsMode && ctx && ctx.__modalFooter;
         if (footer) {
+          // Each draw takes back what the one before it put there, or a
+          // redraw (the assistant filling the form) leaves two submits.
+          Array.prototype.slice.call(footer.children || []).forEach(function(n) {
+            if (n.dataset && n.dataset.formFoot) n.remove();
+          });
+          submitBtn.dataset.formFoot = '1';
+          unsavedEl.dataset.formFoot = '1';
           submitBtn.className = 'ui-row-btn primary';
           footer.insertBefore(unsavedEl, footer.firstChild);
           footer.appendChild(submitBtn);

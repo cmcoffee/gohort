@@ -25,6 +25,12 @@ check('the form puts its submit in that footer, its outcome note by the fields',
   src.indexOf('var footer = !stepsMode && ctx && ctx.__modalFooter;') >= 0 &&
   /footer\.appendChild\(submitBtn\);[\s\S]{0,120}host\.appendChild\(msgEl\);/.test(src));
 
+// A redraw of a plain form (the assistant filling it) takes back the submit
+// and the unsaved note the last draw put in the footer, or the dialog ends
+// with two "Create" buttons.
+check('a plain form redraw does not leave two submits',
+  /if \(footer\) \{[\s\S]{0,400}if \(n\.dataset && n\.dataset\.formFoot\) n\.remove\(\);[\s\S]{0,40}submitBtn\.dataset\.formFoot = '1';\s*unsavedEl\.dataset\.formFoot = '1';/.test(src));
+
 // A wizard in a dialog: Back, Close, then Next or the submit, in one footer
 // row, the main button last; a redraw takes back what the last draw put there.
 var stepper = src.slice(src.indexOf('function renderStepper(host) {'), src.indexOf('if (!stepsMode) {\n        appendTestRow(wrap);'));
