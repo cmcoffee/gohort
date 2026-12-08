@@ -204,7 +204,8 @@ func (t *chatTurn) appDefRequestStore(args map[string]any) (string, error) {
 }
 
 // appStoresScriptUse is how an app's script reaches its stores, for Builder.
-const appStoresScriptUse = "In a script: from gohort import store_path, store_action, store_command, store_pull. store_path(\"<store>\") is its folder (read-only, or read-write with write). " +
+const appStoresScriptUse = "In a script: from gohort import store_path, store_action, store_command, store_pull, store_space. store_path(\"<store>\") is its folder (read-only, or read-write with write). " +
 	"A command with mapped actions is run ONLY through them: store_action(\"<store>\", \"<command>\", \"<action>\", {\"<value>\": ...}) runs the line an admin approved, with your values in its {placeholders} (a list fills its placeholder once per item; an optional value left out takes its option with it), and nothing else about the command can change. " +
 	"store_command(\"<store>\", \"<folder>\", \"<command>\") is for a command with no mapped actions: it runs `<binary> <folder>`; a two-phase one returns its challenge, and store_command(..., input=<response>) finishes it as `<binary> <folder> <input>`. " +
-	"store_pull(\"<store>\", \"<item>\") copies a file or folder in from the store it pulls from."
+	"store_pull(\"<store>\", \"<item>\") copies a file or folder in from the store it pulls from. " +
+	"store_space(\"<store>\") is how full it is, in bytes: {\"used\", \"cap\", \"left\"} (cap 0: none set; left -1: not known), the figures a write into it is checked against."

@@ -81,6 +81,23 @@ type Host interface {
 // Provider is the registered host, nil where no file-store app is compiled in.
 var Provider Host
 
+// Space is how full a store is, in bytes, by the figures a write into it is
+// checked against. Used is the whole store, for a store that gives each
+// person their own folder too, since its cap counts the whole store. Cap is
+// 0 when none is set; Left is -1 when neither the cap nor the disk can say.
+type Space struct {
+	Used int64 `json:"used"`
+	Cap  int64 `json:"cap"`
+	Left int64 `json:"left"`
+}
+
+// SpaceReader is the file-store side's answer to gohort.store_space. Optional
+// beside Host, like Catalog: a host without it answers no such call.
+type SpaceReader interface {
+	// Space is how full store is, when the app has a grant on it.
+	Space(app App, store string) (Space, error)
+}
+
 // StoreInfo is one file store as an app's author sees it before building:
 // what it holds, the commands registered on it, where it pulls from, and what
 // the app (if one is named) is granted on it.

@@ -506,6 +506,8 @@ func (h *SandboxHook) handleConn(conn net.Conn) {
 		h.handleDB(conn, req.Params)
 	case "store_pull":
 		h.handleStorePull(conn, req.Params)
+	case "store_space":
+		h.handleStoreSpace(conn, req.Params)
 	case "relay":
 		h.handleRelay(conn, br)
 	case "describe":
@@ -563,6 +565,10 @@ func hookMethodDeadline(method string, params map[string]interface{}) time.Durat
 		return 90 * time.Second
 	case "secret", "log":
 		return 10 * time.Second
+	case "store_space":
+		// Measuring walks the whole store (at most once a minute), which for
+		// a store of captures can take a while.
+		return 120 * time.Second
 	case "tool", "ask", "knowledge_add":
 		// A tool can fetch, browse or run its own sandbox, and a model call
 		// can be slow; a script's whole run is capped well under this, which
@@ -908,6 +914,21 @@ func (h *SandboxHook) handleStorePull(conn net.Conn, params map[string]interface
 		return
 	}
 	writeHookResult(conn, map[string]any{"text": out})
+}
+
+// handleStoreSpace serves gohort.store_space: how full a store the app was
+// granted is, by the figures a write into it is checked against.
+func (h *SandboxHook) handleStoreSpace(conn net.Conn, params map[string]interface{}) {
+	if h.Sess == nil || h.Sess.StoreSpace == nil {
+		writeHookError(conn, "store_space is only for an app an admin has granted a file store")
+		return
+	}
+	used, limit, left, err := h.Sess.StoreSpace(stringFromParams(params, "store"))
+	if err != nil {
+		writeHookError(conn, "store_space: "+err.Error())
+		return
+	}
+	writeHookResult(conn, map[string]any{"used": used, "cap": limit, "left": left})
 }
 
 // --- method handlers ---
@@ -2903,6 +2924,17 @@ class _Gohort:
         result = self._call("store_pull", {"store": str(store), "item": str(item), "replace": bool(replace)})
         return result.get("text", "") if isinstance(result, dict) else result
 
+    def store_space(self, store):
+        """How full a store this app was granted is, as a dict of bytes:
+        used (the whole store, even where each person has their own
+        folder), cap (0: none set) and left (what may still be written
+        before the cap or the disk's floor; -1: not known). These are the
+        figures a write into the store is checked against."""
+        result = self._call("store_space", {"store": str(store)})
+        if not isinstance(result, dict):
+            raise HookError("store_space: unexpected reply %r" % (result,))
+        return {"used": int(result.get("used", 0)), "cap": int(result.get("cap", 0)), "left": int(result.get("left", -1))}
+
     def describe(self, path, title):
         """Say what a file this script made is, in a few words: a song's
         title, what a picture shows. Kept with the file and shown wherever
@@ -3062,6 +3094,10 @@ def describe(path, title):
 
 def store_pull(store, item, replace=False):
     return gohort.store_pull(store, item, replace=replace)
+
+
+def store_space(store):
+    return gohort.store_space(store)
 
 
 def fetch_via(credential, url, method="GET", body=None, headers=None, request_headers=None, timeout=None, save_to=None):

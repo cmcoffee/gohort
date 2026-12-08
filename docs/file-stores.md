@@ -204,8 +204,9 @@ Which apps may use a store is an administrator's choice, under **Apps that may
 use it** on the store's row. Reading always comes with the grant; **Write into
 it**, **Run its commands** and **Pull files and folders in** are granted
 separately. An app's scripts then reach the store with `store_path`,
-`store_action`, `store_command` and `store_pull`. Ask Builder; it lists what
-each granted store offers.
+`store_action`, `store_command` and `store_pull`, and `store_space` tells
+them how full it is (used, cap and what is left, in bytes). Ask Builder; it
+lists what each granted store offers.
 
 ## Handing a folder to a conversation
 

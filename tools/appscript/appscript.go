@@ -200,7 +200,7 @@ func (j Job) Run() (string, error) {
 	// ["fetch"] lost it with the defaults, and that advice then raised.
 	caps = mergeCaps(caps, []string{"log"})
 	if len(grants) > 0 {
-		caps = mergeCaps(caps, []string{"store_command", "store_action", "store_pull"})
+		caps = mergeCaps(caps, []string{"store_command", "store_action", "store_pull", "store_space"})
 		byStore := map[string]appstores.Grant{}
 		for _, g := range grants {
 			byStore[g.Store] = g
@@ -422,6 +422,16 @@ func storeFuncs(sess *ToolSession, app appstores.App) {
 			return "", err
 		}
 		return appstores.Provider.Pull(sess.Context(), app, store, item, replace)
+	}
+	if sr, ok := appstores.Provider.(appstores.SpaceReader); ok {
+		sess.StoreSpace = func(store string) (int64, int64, int64, error) {
+			store, err := mapped(store)
+			if err != nil {
+				return 0, 0, 0, err
+			}
+			sp, err := sr.Space(app, store)
+			return sp.Used, sp.Cap, sp.Left, err
+		}
 	}
 }
 

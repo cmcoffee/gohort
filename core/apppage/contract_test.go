@@ -13,7 +13,7 @@ import (
 // contract naming a call that was renamed or removed would send an author
 // after nothing.
 func TestTheAppContractNamesOnlyCallsThatExist(t *testing.T) {
-	for _, fn := range regexp.MustCompile(`\b(me|records|query|ask|run_agent|run_pipeline|call_tool|fetch_url|fetch_via|notify|knowledge_add|store_path|store_command|store_action|store_pull)\(`).FindAllStringSubmatch(Contract, -1) {
+	for _, fn := range regexp.MustCompile(`\b(me|records|query|ask|run_agent|run_pipeline|call_tool|fetch_url|fetch_via|notify|knowledge_add|store_path|store_command|store_action|store_pull|store_space)\(`).FindAllStringSubmatch(Contract, -1) {
 		if !strings.Contains(core.SandboxHookPythonShim, "def "+fn[1]+"(") {
 			t.Errorf("the contract names %s(), which the gohort Python module does not have", fn[1])
 		}

@@ -87,6 +87,10 @@ type ToolSession struct {
 	// StoreAction is what gohort.store_action reaches: one of a store
 	// command's mapped actions, its approved line with values filled in.
 	StoreAction func(store, command, action string, values map[string]any) (string, error)
+	// StoreSpace is what gohort.store_space reaches: how full a granted
+	// store is, in bytes (cap 0: none set; left -1: not known). Set beside
+	// the other store calls; nil: refused.
+	StoreSpace func(store string) (used, cap, left int64, err error)
 	// Notify is what gohort.notify reaches: a notice to the person an app's
 	// action ran for. Set only on an action's run; nil, and refused.
 	Notify func(title, body string) (string, error)

@@ -47,6 +47,10 @@ func (f *fakeStores) RunAction(ctx context.Context, app appstores.App, store, co
 func (f *fakeStores) Pull(ctx context.Context, app appstores.App, store, caseName string, replace bool) (string, error) {
 	return "Copied " + caseName, nil
 }
+func (f *fakeStores) Space(app appstores.App, store string) (appstores.Space, error) {
+	f.callers = append(f.callers, app.Caller)
+	return appstores.Space{Used: 3 << 30, Cap: 10 << 30, Left: 7 << 30}, nil
+}
 
 // A real script in the real sandbox: it finds its stores in GOHORT_STORES,
 // writes into the one it may write, cannot write into the one it may only
@@ -75,7 +79,7 @@ func TestAnAppScriptWorksInTheStoresItWasGranted(t *testing.T) {
 
 	script := `
 import json, os
-from gohort import store_path, store_command, store_action
+from gohort import store_path, store_command, store_action, store_space
 stores = json.loads(os.environ["GOHORT_STORES"])
 intake = store_path("intake")
 open(os.path.join(intake, "CASE-1", "dump.zip"), "w").write("raw")
@@ -87,7 +91,8 @@ except OSError:
 challenge = store_command("intake", "CASE-1", "extract")
 done = store_command("intake", "CASE-1", "extract", input="s3cret")
 fetched = store_action("intake", "kb", "download", {"id": 12345678, "files": ["a.zip", "b.zip"]})
-print(json.dumps({"message": "ok", "result": {"challenge": str(challenge), "done": str(done), "fetched": str(fetched), "wrote_read_only": wrote_read_only, "rights": stores["analysis"]["pull"]}}))
+space = store_space("intake")
+print(json.dumps({"message": "ok", "result": {"challenge": str(challenge), "done": str(done), "fetched": str(fetched), "wrote_read_only": wrote_read_only, "rights": stores["analysis"]["pull"], "left": space["left"], "cap": space["cap"], "used": space["used"]}}))
 `
 	out, err := Job{Owner: "alice", Slug: "kwprep", Kind: "action", Name: "prep", Script: script, Args: map[string]any{}, Caller: "bob"}.Run()
 	if err != nil {
@@ -96,7 +101,7 @@ print(json.dumps({"message": "ok", "result": {"challenge": str(challenge), "done
 	if strings.Contains(out, "sandbox") && strings.Contains(out, "not") && !strings.Contains(out, "CHALLENGE") {
 		t.Skipf("no sandbox here: %s", out)
 	}
-	for _, want := range []string{`"challenge": "CHALLENGE 4711"`, `"done": "extracted"`, `"fetched": "fetched"`, `"wrote_read_only": false`, `"rights": true`} {
+	for _, want := range []string{`"challenge": "CHALLENGE 4711"`, `"done": "extracted"`, `"fetched": "fetched"`, `"wrote_read_only": false`, `"rights": true`, `"left": 7516192768`, `"cap": 10737418240`, `"used": 3221225472`} {
 		if !strings.Contains(out, want) {
 			t.Errorf("missing %s in %s", want, out)
 		}
@@ -110,8 +115,8 @@ print(json.dumps({"message": "ok", "result": {"challenge": str(challenge), "done
 	if len(f.ran) != 3 || f.ran[1] != "intake/CASE-1/extract/s3cret" || f.ran[2] != `intake/kb/download/{"files":["a.zip","b.zip"],"id":12345678}` {
 		t.Errorf("commands asked for: %v", f.ran)
 	}
-	if len(f.callers) != 4 {
-		t.Errorf("calls to the stores: %v, want the grants and three commands", f.callers)
+	if len(f.callers) != 5 {
+		t.Errorf("calls to the stores: %v, want the grants, three commands and the space", f.callers)
 	}
 	for _, c := range f.callers {
 		if c != "bob" {

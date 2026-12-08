@@ -153,6 +153,17 @@ func (h storeHost) grantedStore(app appstores.App, store string) (Store, AppGran
 	return st, g, nil
 }
 
+// Space is how full a granted store is, by the same figures a write into it
+// is refused on (roomFor): any grant may ask, since reading is part of every
+// grant.
+func (h storeHost) Space(app appstores.App, store string) (appstores.Space, error) {
+	st, _, err := h.grantedStore(app, store)
+	if err != nil {
+		return appstores.Space{}, err
+	}
+	return appstores.Space{Used: st.usage(), Cap: st.capBytes(), Left: st.spaceLeft()}, nil
+}
+
 func (h storeHost) RunCommand(ctx context.Context, app appstores.App, store, folder, command, input string) (string, error) {
 	owner, slug := app.Owner, app.Slug
 	st, g, err := h.grantedStore(app, store)

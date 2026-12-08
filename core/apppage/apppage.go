@@ -139,7 +139,7 @@ THE MODEL AND AGENTS: app.ask in the page; ask(), run_agent() and run_pipeline()
 
 TOOLS, MCP AND APIS: call_tool(name, ...) runs one of the owner's tools or an MCP tool (declare tool:<name>), for tools that never stop to ask first. A tool of the deployment's MCP servers runs as the person using the app, so a server with a sign-in per person answers with what that person may see. A tool of one of the owner's own MCP servers (one they added for themselves) runs as the owner: always when the owner uses the app, and for anyone else only when the owner lends it under What it reaches on the app's Settings page. fetch_url reaches the web; fetch_via(credential, url) reaches an API behind one of the owner's credentials, which the owner lends to the app's users as a shared agent does.
 
-FILES, STORES AND KNOWLEDGE: store_path, store_command, store_action and store_pull work on file stores an administrator grants the app; knowledge_add keeps one of the app's own collections current.
+FILES, STORES AND KNOWLEDGE: store_path, store_command, store_action, store_pull and store_space (how full a store is) work on file stores an administrator grants the app; knowledge_add keeps one of the app's own collections current.
 
 RUNNING ON ITS OWN: an action with a schedule runs unattended; notify(title, body) in an action, or app.notify(title, body) in the page, tells the person in gohort's notifications (the bell); an action or ask keeps going when the page closes (app.work finds it).
 

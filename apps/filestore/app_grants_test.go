@@ -185,3 +185,35 @@ func TestAStoresAppGrantNamesWhoReachesItThroughTheApp(t *testing.T) {
 		}
 	}
 }
+
+// An app may ask how full a store it was granted is, on a read-only grant
+// too, and gets the figures a write into it is checked against; an app with
+// no grant on the store is refused.
+func TestAnAppAsksHowFullAStoreItWasGranted(t *testing.T) {
+	withTunables(t, nil) // a 1 GB floor, so the test disk does not decide what is left
+	var _ appstores.SpaceReader = storeHost{}
+	app, intake, _ := pullFixture(t)
+	intake.MaxGB = 1
+	intake.AppGrants = []AppGrant{{App: "alice/kwprep"}}
+	SaveStore(app.DB, intake)
+	pretendUsage(t, intake, 900<<20)
+	host := storeHost{app}
+
+	sp, err := host.Space(appstores.App{Owner: "alice", Slug: "kwprep"}, intake.Slug)
+	if err != nil {
+		t.Fatalf("a granted store: %v", err)
+	}
+	if sp.Used != 900<<20 || sp.Cap != 1<<30 || sp.Left != 124<<20 {
+		t.Errorf("space = %+v, want 900 MB used of a 1 GB cap with 124 MB left", sp)
+	}
+	// With no cap, what is left is the disk's free space above its floor.
+	intake.MaxGB = 0
+	SaveStore(app.DB, intake)
+	sp, err = host.Space(appstores.App{Owner: "alice", Slug: "kwprep"}, intake.Slug)
+	if err != nil || sp.Cap != 0 || sp.Left <= 0 {
+		t.Errorf("a store with no cap: %+v %v, want cap 0 and the disk's room left", sp, err)
+	}
+	if _, err := host.Space(appstores.App{Owner: "alice", Slug: "other"}, intake.Slug); err == nil || !strings.Contains(err.Error(), "no grant") {
+		t.Errorf("an app with no grant was answered: %v", err)
+	}
+}
