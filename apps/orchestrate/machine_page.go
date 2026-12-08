@@ -290,7 +290,6 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 			JS(ArtifactClientJS).
 			ClientAction("export_machine", `function(ctx){ window.gohortArtifacts.exportAction('machine', 'id', 'name')(ctx); }`).
 			ClientAction("machine_remove_step", machineRemoveStepJS).
-			ClientAction("machine_move_step", orchJS(machineMoveStepJS)).
 			ClientAction("machine_try", orchJS(machineTryJS)).
 			ClientAction("machine_try_reset", machineTryResetJS).
 			ClientAction("machine_duplicate", orchJS(machineDuplicateJS)).
@@ -810,27 +809,6 @@ const machineDuplicateJS = `function(ctx) {
     .catch(function(err) {
       window.uiAlert && window.uiAlert('Could not duplicate it: ' + (err && err.message || err));
     });
-}`
-
-// machineMoveStepJS reorders one step and reloads — the rail, the
-// sections and every "then go to" summary are ordered by the list this
-// changes, so a stale page would disagree with the machine.
-const machineMoveStepJS = `function(ctx) {
-  var data = ctx && ctx.action && ctx.action.data;
-  var id = new URLSearchParams(window.location.search).get('id');
-  if (!data || !id) return;
-  var cut = data.lastIndexOf('|');
-  var step = data.slice(0, cut), dir = data.slice(cut + 1);
-  fetch(ORCH_BASE + '/api/machines/' + encodeURIComponent(id) + '/move', {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json'},
-    body: JSON.stringify({name: step, dir: dir})
-  }).then(function(r) {
-    if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); });
-    window.location.reload();
-  }).catch(function(err) {
-    window.uiAlert && window.uiAlert('Could not move it: ' + (err && err.message || err));
-  });
 }`
 
 // branchAlternatives maps each step to the steps that CHOOSE it — but

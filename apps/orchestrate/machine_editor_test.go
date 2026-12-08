@@ -1221,7 +1221,7 @@ func TestTheWholeEditorPageRenders(t *testing.T) {
 		t.Error("the diagram should be inlined with a link per step")
 	}
 	// Every client action the page's buttons name is registered on it.
-	for _, action := range []string{"machine_try", "machine_try_reset", "machine_move_step",
+	for _, action := range []string{"machine_try", "machine_try_reset",
 		"machine_remove_step", "machine_duplicate"} {
 		if strings.Count(body, action) < 2 {
 			t.Errorf("%s is named or registered but not both", action)

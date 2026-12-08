@@ -237,8 +237,7 @@ func (g WorkflowGraph) layout() (map[string]point, [][]string) {
 	//
 	// Declaration order survives where it is the only answer: two steps
 	// with the SAME parent — the arms of one split — genuinely tie, and
-	// there the author's order decides which is on the left. That is the
-	// case the ↑↓ buttons speak to.
+	// there the author's order decides which is on the left.
 	ranks := make([][]string, top+1)
 	for r := 0; r <= top; r++ {
 		ids := rows[r]

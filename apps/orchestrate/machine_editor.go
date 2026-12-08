@@ -403,23 +403,6 @@ func phasePanels(def MachineDef, base string, cat editorCatalog) []ui.Component 
 	for _, p := range def.Phases {
 		q := base + "/phases?name=" + url_(p.Name)
 		children := []ui.Component{
-			// Order IS the reading order here — the rail, and which waiting
-			// step catches a hand-off — so moving a step is frequent work.
-			// It sat under the collapsed reference block at the very bottom,
-			// which is where you put something nobody needs twice.
-			ui.Toolbar{Actions: []ui.ToolbarAction{{
-				Label:  "↑ Move up",
-				Title:  "Move " + p.Name + " one place earlier. Order is the reading order and which waiting step catches a step that hands off nowhere. In the map it only swaps steps that sit at the same depth AND come from the same step: everything else is placed under whatever leads to it.",
-				Method: "client",
-				URL:    "machine_move_step",
-				Data:   p.Name + "|up",
-			}, {
-				Label:  "↓ Move down",
-				Title:  "Move " + p.Name + " one place later. Order is the reading order and which waiting step catches a step that hands off nowhere. In the map it only swaps steps that sit at the same depth AND come from the same step: everything else is placed under whatever leads to it.",
-				Method: "client",
-				URL:    "machine_move_step",
-				Data:   p.Name + "|down",
-			}}},
 			ui.FormPanel{Source: q, PostURL: q, Fields: phaseFieldsFor(def, p, cat)},
 		}
 		// The tool limit saves on its own, so no other setting on this step

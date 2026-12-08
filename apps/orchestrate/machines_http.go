@@ -269,7 +269,6 @@ func (T *OrchestrateApp) registerMachineRoutes() {
 	T.registerRecordConversationRoutes()
 	T.HandleFunc("/api/machines/{id}/undo", jsonapi.Post(T.DB, T.machineUndo))
 	T.HandleFunc("/api/machines/{id}/repair", jsonapi.Post(T.DB, T.machineRepair))
-	T.HandleFunc("/api/machines/{id}/move", jsonapi.Post(T.DB, T.machineMove))
 	T.HandleFunc("/api/machines/{id}/agents", jsonapi.Methods{
 		"GET":  jsonapi.Get(T.DB, T.machineAgents),
 		"POST": jsonapi.Post(T.DB, T.machineAgentsSave, jsonapi.MaxBody(maxImportBytes)),
@@ -487,49 +486,6 @@ func (T *OrchestrateApp) machineRepair(c *jsonapi.Call, _ struct{}) (any, error)
 	Log("[orchestrate.machines] user=%q repaired machine %q: %s", user, saved.Name,
 		strings.Join(RepairLines(fixed), "; "))
 	return map[string]any{"fixed": RepairLines(fixed), "id": saved.ID}, nil
-}
-
-// machineMove moves a step up or down. Reordering is cosmetic to the DRIVER (routing is by name) but
-// not to the person: the order is the rail, the reading order,
-// and the first-resident fallback.
-func (T *OrchestrateApp) machineMove(c *jsonapi.Call, mv struct {
-	Name string `json:"name"`
-	Dir  string `json:"dir"`
-}) (any, error) {
-	mc, perr := T.machineAt(c)
-	if perr != nil {
-		return nil, perr
-	}
-	if err := mc.editable("reorder"); err != nil {
-		return nil, err
-	}
-	def, ed := mc.def, mc.ed
-	idx := -1
-	for i, p := range def.Phases {
-		if p.Name == strings.TrimSpace(mv.Name) {
-			idx = i
-		}
-	}
-	to := idx - 1
-	if mv.Dir == "down" {
-		to = idx + 1
-	}
-	if idx < 0 || to < 0 || to >= len(def.Phases) {
-		return nil, jsonapi.BadRequest("nowhere to move it")
-	}
-	// Pin the entry point before moving anything. An unset start
-	// RESOLVES to the first step (StartPhase), and the editor shows
-	// that resolved value — so a machine that never chose one looks
-	// settled while actually being positional, and reordering would
-	// move where conversations begin without anyone touching the
-	// control that claims to say so. Writing it down first makes the
-	// displayed answer the stored one and this move a no-op for it.
-	if strings.TrimSpace(def.Start) == "" {
-		def.Start = def.StartPhase()
-	}
-	def.Phases[idx], def.Phases[to] = def.Phases[to], def.Phases[idx]
-	SaveMachineDef(ed.db, def)
-	return map[string]any{"ok": true, "start": def.Start}, nil
 }
 
 // machineShareOf is the share door's list of who can see the machine: the

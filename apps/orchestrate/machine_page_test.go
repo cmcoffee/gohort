@@ -387,7 +387,7 @@ func TestEveryMachineScriptParses(t *testing.T) {
 		}
 		found = append(found, decl.FindAllStringSubmatch(string(src), -1)...)
 	}
-	if len(found) < 11 {
+	if len(found) < 10 {
 		t.Fatalf("expected every machine script, found %d — the declaration shape changed", len(found))
 	}
 	// Enough of a browser for a top-level statement to attach itself to.
@@ -435,8 +435,8 @@ func TestMachineScriptsOnlyCallFrameworkNamesThatExist(t *testing.T) {
 	runtime := assembledRuntimeForTest(t)
 	scripts := map[string]string{
 		"machineTryJS": machineTryJS, "machineTryResetJS": machineTryResetJS,
-		"machineRemoveStepJS": machineRemoveStepJS, "machineMoveStepJS": machineMoveStepJS,
-		"machineDuplicateJS": machineDuplicateJS, "machineTryEnterJS": machineTryEnterJS,
+		"machineRemoveStepJS": machineRemoveStepJS,
+		"machineDuplicateJS":  machineDuplicateJS, "machineTryEnterJS": machineTryEnterJS,
 		"machinePreviewRefreshJS": machinePreviewRefreshJS,
 	}
 	ref := regexp.MustCompile(`window\.([A-Za-z_][A-Za-z0-9_]*)`)
