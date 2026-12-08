@@ -45,6 +45,17 @@ func TestTheHeaderSaysWhoKeepsTheCollection(t *testing.T) {
 	}
 }
 
+// The Knowledge pages speak to people: no "chunks", no "RAG", no "LLM judge".
+func TestKnowledgeSaysPassagesNotChunks(t *testing.T) {
+	for name, page := range map[string]string{"list": documentsListBody, "detail": documentsDetailBody + documentsDetailAssets} {
+		for _, jargon := range []string{" chunks'", "' chunks", "RAG", "LLM judge", "cited synthesis", "judge will decide"} {
+			if strings.Contains(page, jargon) {
+				t.Errorf("the %s page still says %q", name, jargon)
+			}
+		}
+	}
+}
+
 // The collection pages' scripts parse. One stray quote in a string stops the
 // whole script, and with it everything the page draws by hand: the documents
 // list went blank when a "plan's" closed a single-quoted string early.

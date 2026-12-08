@@ -56,6 +56,17 @@ func init() {
 // MCPFeatureKey gates the /mcp/ endpoint per admin policy and per key scope.
 const MCPFeatureKey = "mcp"
 
+// defaultAgentLabel is the default agent as a person knows it: its name, with
+// the id a client passes beside it.
+func defaultAgentLabel(user string) string {
+	for _, o := range AgentNameOptions(user) {
+		if o.Value == defaultAgent && strings.TrimSpace(o.Label) != "" && o.Label != defaultAgent {
+			return o.Label + " (" + defaultAgent + ")"
+		}
+	}
+	return defaultAgent
+}
+
 // defaultAgent is where an un-targeted ask lands. seed-chat absorbed the
 // Operator, so it carries the scheduling tool (schedule).
 const defaultAgent = "seed-chat"
@@ -154,7 +165,7 @@ func (T *MCPServer) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 					{Label: "Transport", Field: "transport"},
 					{Label: "Auth", Field: "auth"},
 					{Label: "Exposed tools", Field: "tools"},
-					{Label: "Default agent", Field: "agent", Mono: true},
+					{Label: "Default agent", Field: "agent"},
 				},
 			},
 		}},
@@ -163,7 +174,8 @@ func (T *MCPServer) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 
 // handleStatus is the JSON feed behind the status page's DisplayPanel.
 func (T *MCPServer) handleStatus(w http.ResponseWriter, r *http.Request) {
-	if _, _, ok := RequireUser(w, r, T.DB); !ok {
+	user, _, ok := RequireUser(w, r, T.DB)
+	if !ok {
 		return
 	}
 	names := make([]string, 0)
@@ -182,7 +194,7 @@ func (T *MCPServer) handleStatus(w http.ResponseWriter, r *http.Request) {
 		"transport": "Streamable HTTP (GET opens an SSE stream, POST carries JSON-RPC)",
 		"auth":      "X-API-Key header, an MCP key (Account > API keys > + New API key)",
 		"tools":     strings.Join(names, ", "),
-		"agent":     defaultAgent,
+		"agent":     defaultAgentLabel(user),
 	})
 }
 

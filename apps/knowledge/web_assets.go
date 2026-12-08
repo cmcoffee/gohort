@@ -12,7 +12,7 @@ package knowledge
 const documentsListBody = `
 <div class="docs-page">
   <div class="docs-hdr">
-    <p class="docs-intro">Reusable document collections. Create a named bundle of documents, then attach it to whichever agents or experts need it via their Knowledge picker. The chunks merge into RAG at consult / recall time. Use this for domain-scoped reference material that more than one agent might want; for files private to a single agent, use that agent's own Knowledge button instead.</p>
+    <p class="docs-intro">Reusable document collections. Create a named bundle of documents, then attach it to whichever agents or experts need it via their Knowledge picker. When one of them answers, it searches the collection and works from what it finds. Use this for domain-scoped reference material that more than one agent might want; for files private to a single agent, use that agent's own Knowledge button instead.</p>
     <button id="docs-import" class="ui-row-btn" title="Preview a collection somebody exported, then bring it into your own knowledge">Import...</button>
     <button id="docs-new" class="ui-row-btn primary">+ New collection</button>
   </div>
@@ -170,7 +170,7 @@ const documentsListAssets = `<style>
 
     var foot = el('div', 'docs-card-foot');
     foot.appendChild(stat(c.documents, 'document', 'documents'));
-    foot.appendChild(stat(c.chunks, 'chunk', 'chunks'));
+    foot.appendChild(stat(c.chunks, 'passage', 'passages'));
     var when = ago(c.updated || c.created);
     if (when) foot.appendChild(el('span', 'docs-card-when', when));
     a.appendChild(foot);
@@ -254,7 +254,7 @@ const documentsDetailBody = `
     </div>
     <div id="docs-find-sources" style="margin-top:0.8rem;padding-top:0.6rem;border-top:1px solid var(--border)"></div>
     <div class="docs-upload-row" style="margin-top:0.8rem;align-items:center;gap:0.5rem;padding-top:0.6rem;border-top:1px solid var(--border);flex-wrap:wrap">
-      <input id="docs-research-topic" type="text" placeholder="Research a topic (cited synthesis): e.g. RKE2 agent join + ports"
+      <input id="docs-research-topic" type="text" placeholder="Research a topic and add the write-up, with its sources: e.g. RKE2 agent join + ports"
         style="flex:1;min-width:16rem;background:var(--bg-0);color:var(--text);border:1px solid var(--border);border-radius:4px;padding:0.3rem 0.5rem;font:inherit;font-size:var(--fs-sm, 0.85rem)">
       <button id="docs-research" class="ui-row-btn">Research &amp; add</button>
       <span id="docs-research-status"></span>
@@ -397,7 +397,7 @@ const documentsDetailAssets = `<style>
           ta.dataset.lastLoaded = loadedDescription;
           $('#docs-desc-save').disabled = (ta.value === loadedDescription);
         }
-        $('#docs-meta').textContent = (c.documents || 0) + ' documents - ' + (c.chunks || 0) + ' chunks';
+        $('#docs-meta').textContent = (c.documents || 0) + ' documents - ' + (c.chunks || 0) + ' passages';
         // Who keeps it current, said at the top: the setting itself is far
         // down the page, under everything you can do by hand.
         var keeper = $('#docs-keeper');
@@ -746,7 +746,7 @@ const documentsDetailAssets = `<style>
           nm.textContent = (s.name || s.id || '(unnamed)').replace(/^#+\s*/, '');
           nm.title = nm.textContent;
           var meta = document.createElement('span'); meta.className = 'docs-row-meta';
-          meta.textContent = (s.chunks || 0) + ' chunk' + (s.chunks === 1 ? '' : 's');
+          meta.textContent = (s.chunks || 0) + ' passage' + (s.chunks === 1 ? '' : 's');
           var del = document.createElement('button'); del.className = 'ui-row-btn danger ui-btn-sm';
           del.textContent = 'Remove';
           del.setAttribute('data-need', 'maintain');
@@ -798,7 +798,7 @@ const documentsDetailAssets = `<style>
     if (!ev.target || ev.target.id !== 'docs-bulk-delete') return;
     var ids = Object.keys(selectedSources);
     if (ids.length === 0) return;
-    if (!(await window.uiConfirm('Remove ' + ids.length + ' document' + (ids.length === 1 ? '' : 's') + ' from this collection? This deletes their chunks permanently.'))) return;
+    if (!(await window.uiConfirm('Remove ' + ids.length + ' document' + (ids.length === 1 ? '' : 's') + ' from this collection? This deletes them permanently.'))) return;
     var btn = ev.target;
     var st = $('#docs-bulk-status');
     btn.disabled = true;
@@ -905,7 +905,7 @@ const documentsDetailAssets = `<style>
         return r.json();
       }).then(function(out) {
         st.style.color = 'var(--accent,#56d364)';
-        st.textContent = 'Added ' + (out.chunks || 0) + ' chunks';
+        st.textContent = 'Added ' + (out.chunks || 0) + ' passages';
         $('#docs-file').value = '';
         loadSources(); loadDetail();
       }).catch(function(err){
@@ -964,7 +964,7 @@ const documentsDetailAssets = `<style>
             modal.close();
             var st = $('#docs-paste-status');
             st.style.color = 'var(--accent,#56d364)';
-            st.textContent = (out.replaced ? 'Replaced ' : 'Added ') + JSON.stringify(out.name) + ' (' + out.format + ', ' + (out.chunks || 0) + ' chunks)';
+            st.textContent = (out.replaced ? 'Replaced ' : 'Added ') + JSON.stringify(out.name) + ' (' + out.format + ', ' + (out.chunks || 0) + ' passages)';
             setTimeout(function(){ st.textContent = ''; }, 4000);
             loadSources(); loadDetail();
           }).catch(function(err) {
@@ -979,7 +979,7 @@ const documentsDetailAssets = `<style>
     setTimeout(function(){ inpT.focus(); }, 0);
   });
 
-  // Research a topic with the seed-research agent (web search + cited synthesis)
+  // Research a topic with the seed-research agent (web search, then a write-up with its sources)
   // and ingest the distilled report into this collection. Higher-quality than
   // a run of the plan (which ingests raw pages); slower (an agent loop per topic).
   $('#docs-research').addEventListener('click', async function() {

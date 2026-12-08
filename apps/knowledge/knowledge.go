@@ -399,7 +399,7 @@ func (T *KnowledgeApp) sharingSection(user, collectionID string) (ui.Section, bo
 			// carry whatever else it happened to have read.
 			Method:    "PATCH",
 			Noun:      "user",
-			Intro:     "People, or a team you are on, who may use this collection. Everybody starts at Read.",
+			Intro:     "Everybody starts at Read; change it on their chip.",
 			EmptyText: "No other users to share with yet.",
 			// One list with a level per person: Read, Add documents or
 			// Maintain. Pickers over overlapping sets (this list and the

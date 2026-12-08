@@ -42,7 +42,7 @@ func (T *Bridges) handleDashboard(w http.ResponseWriter, r *http.Request) {
 					ui.ToggleGroup{
 						Source: "/bridges/api/config",
 						Toggles: []ui.Toggle{
-							{Field: "enabled", Label: "Bridges enabled (route inbound + deliver replies)"},
+							{Field: "enabled", Label: "Bridges on (messages come in, replies go out)"},
 						},
 					},
 					// Your own messages arrive over the bridge with no handle; this
@@ -54,7 +54,7 @@ func (T *Bridges) handleDashboard(w http.ResponseWriter, r *http.Request) {
 							{Field: "self_name", Label: "Your name", Type: "text", Placeholder: "e.g. Sam",
 								Help: "How your own messages are labeled in group chats."},
 							{Field: "self_handle", Label: "Your handle", Type: "text", Placeholder: "e.g. +15551234567",
-								Help: "Your own phone/email: lets the agent text you directly (notify_me) and resolve \"me\" as a recipient."},
+								Help: "Your own phone number or email: lets an agent message you directly, and is who \"me\" means when you ask it to send something."},
 							{Field: "tag_override", Label: "Outbound name tag (global override)", Type: "text", Placeholder: "(agent's own name)",
 								Help:   "Optional. A deployment-wide signing name, so all agents present as one identity.",
 								Detail: "When set, every agent that signs its outbound messages uses THIS name instead of its own. Leave it blank to let each agent sign with its own name. A per-channel override still wins over this, and whether an agent tags at all is set per-agent in the agent editor."},
@@ -64,7 +64,7 @@ func (T *Bridges) handleDashboard(w http.ResponseWriter, r *http.Request) {
 			},
 			{
 				Title:    "Message bridges",
-				Subtitle: "PUSH sources: a messaging connector delivers inbound into a channel. A Teams bot or a linked service is added under Extensions > Integrations.",
+				Subtitle: "Services that send messages in as they arrive, such as a Teams bot or iMessage. Each brings its messages into a channel an agent answers.",
 				Detail:   "iMessage runs as the gohort-desktop daemon; others, Telegram and Slack, are server-side. Toggle one off to pause just that bridge; status shows the last check-in.",
 				// The way to add one, right here: the setup is on another page,
 				// and a sentence naming it left the person to find it.
@@ -107,7 +107,7 @@ func (T *Bridges) handleDashboard(w http.ResponseWriter, r *http.Request) {
 							EmptyText: "Nothing from this connector yet. The iMessage relay sends what it logs on each poll, newest first here; the last few hundred lines are kept until the server restarts.",
 						}),
 					},
-					EmptyText: "No message bridges yet. The gohort-desktop daemon registers itself automatically the first time it connects to /bridges/api/hook.",
+					EmptyText: "No message bridges yet. The gohort desktop app adds itself here the first time it connects.",
 				}}},
 			},
 			{
@@ -120,7 +120,7 @@ func (T *Bridges) handleDashboard(w http.ResponseWriter, r *http.Request) {
 				// storage. (Poll → CHANNEL target and unified creation are
 				// Stages B/C; today a poll bridge wakes its agent's thread.)
 				Title:    "Polling bridges",
-				Subtitle: "POLL sources: gohort calls an API on a schedule and delivers what changed.",
+				Subtitle: "Services gohort checks on a schedule, passing on what changed.",
 				Detail:   "The call goes through a saved credential, and when the response changes it delivers into the target: a channel, where its agent reacts in that conversation, or an agent's own thread.\n\nAgents create these with the bridge tool; pause or delete one here. Zero LLM cost until something changes.",
 				Body: ui.Table{
 					Source: "/orchestrate/api/console/bridges",
@@ -345,7 +345,7 @@ func (T *Bridges) handleDashboard(w http.ResponseWriter, r *http.Request) {
 						{Label: "Transport", Field: "transport"},
 						{Label: "Auth", Field: "auth"},
 						{Label: "Exposed tools", Field: "tools"},
-						{Label: "Default agent", Field: "agent", Mono: true},
+						{Label: "Default agent", Field: "agent"},
 					},
 				},
 			},

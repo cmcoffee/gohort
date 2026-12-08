@@ -34,3 +34,17 @@ func TestMessageBridgesLinksToWhereOneIsAdded(t *testing.T) {
 		t.Error("the link is not on the Message bridges section")
 	}
 }
+
+// The Bridges page speaks to people: no PUSH and POLL sources, no tool names,
+// no daemon paths.
+func TestBridgesSaysWhatThingsAre(t *testing.T) {
+	src, err := os.ReadFile("page.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, jargon := range []string{"PUSH sources", "POLL sources", "(notify_me)", "/bridges/api/hook.", "route inbound + deliver replies"} {
+		if strings.Contains(string(src), jargon) {
+			t.Errorf("the Bridges page still says %q", jargon)
+		}
+	}
+}
