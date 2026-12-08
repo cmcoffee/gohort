@@ -383,7 +383,30 @@ func (ev TurnClaimEvidence) JudgeArm() string {
 	if ev.Unattended {
 		return "unattended"
 	}
+	// Its own standing activity is in front of it. Every arm above is a
+	// reason to doubt what the turn DID; this one is the all-clear question,
+	// which is about what the turn SAID. "What's going on" is answered by
+	// checking a few things cleanly and reporting, which no arm above
+	// selects, so a reply calling things quiet over its own alerts went
+	// unread. Selected for that question only: a turn this arm alone picks
+	// had no reason to doubt its work, and the judge's other findings on it
+	// are set aside (see AllClearOnly).
+	if len(ev.PriorReports) > 0 {
+		return judgeArmStandingActivity
+	}
 	return ""
+}
+
+const judgeArmStandingActivity = "standing activity"
+
+// AllClearOnly reports whether this turn was selected only because standing
+// reports were in front of it. The judge asks such a turn the all-clear
+// question alone; a broken promise or leaked machinery found on it is not
+// acted on, since the arms that look for those did not pick it. A method
+// rather than an exported arm name, so the host asks the pre-filter instead
+// of comparing a copy of its label.
+func (ev TurnClaimEvidence) AllClearOnly() bool {
+	return ev.JudgeArm() == judgeArmStandingActivity
 }
 
 // turnRanProducer reports whether any call was to a tool that exists to make

@@ -630,6 +630,8 @@ func TestTheArmIsThePreFiltersOwnDecision(t *testing.T) {
 		{TurnClaimEvidence{ToolCalls: []string{"search"}, ToolErrors: 1}, "tool errors"},
 		{TurnClaimEvidence{ToolCalls: []string{"image/generate"}}, "produced nothing"},
 		{TurnClaimEvidence{ToolCalls: []string{"search"}, Unattended: true}, "unattended"},
+		{TurnClaimEvidence{ToolCalls: []string{"search"}, Unattended: true, PriorReports: []string{"watch: ISSUE"}}, "unattended"},
+		{TurnClaimEvidence{ToolCalls: []string{"search"}, PriorReports: []string{"watch: ISSUE"}}, judgeArmStandingActivity},
 		{TurnClaimEvidence{ToolCalls: []string{"search"}}, ""},
 	} {
 		if got := c.ev.JudgeArm(); got != c.want {

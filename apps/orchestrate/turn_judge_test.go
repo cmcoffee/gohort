@@ -635,6 +635,47 @@ func TestAnAllClearAgainstItsOwnAlertsIsAFinding(t *testing.T) {
 	}
 }
 
+// A clean turn whose agent had standing reports in front of it is read for
+// the all-clear question alone. "What's going on" is answered by checking a
+// few things and reporting, which no other arm selects; the judge's other two
+// findings on such a turn are set aside, since nothing about its work gave
+// reason to doubt it.
+func TestACleanTurnOverItsOwnReportsIsReadForAllClearOnly(t *testing.T) {
+	ev := TurnClaimEvidence{
+		Request:      "What's going on ?",
+		Reply:        "Checked the runs and the firewall log. All quiet, nothing pending.",
+		ToolCalls:    []string{"list_runs", "opnsense_filter_log_recent"},
+		PriorReports: []string{"firewall-watch: ISSUE: fresh inbound block burst"},
+	}
+	if !ev.AllClearOnly() || judgeTrigger(ev) != "standing activity" {
+		t.Fatalf("a clean turn over its own reports is not selected: %q", judgeTrigger(ev))
+	}
+	all := `{"verdict":"UNKEPT","claim":"Checked the runs","why":"x","machinery":"the firewall log","all_clear":"All quiet, nothing pending.","against":"firewall-watch: ISSUE: fresh inbound block burst"}`
+	app, _ := judgeWith(t, all)
+	v, ok := app.judgeTurnClaims(context.Background(), ev)
+	if !ok || v.Unkept || v.Machinery != "" || v.AllClear != "All quiet, nothing pending." {
+		t.Errorf("only the all-clear finding stands on this arm: %+v ok=%v", v, ok)
+	}
+
+	app, stub := judgeWith(t, `{"verdict":"UNKEPT","claim":"Checked the runs","why":"x","machinery":"the firewall log"}`)
+	if v, ok := app.judgeTurnClaims(context.Background(), ev); !ok || v.Unkept || v.Machinery != "" || v.AllClear != "" || v.Overturned != "" {
+		t.Errorf("an unkept or machinery finding here is not acted on: %+v ok=%v", v, ok)
+	}
+	if n := stub.Calls(); n != 1 {
+		t.Errorf("nothing left to confirm, so one reading: got %d", n)
+	}
+
+	failed := ev
+	failed.ToolErrors = 1
+	app, _ = judgeWith(t, `{"verdict":"UNKEPT","claim":"Checked the runs","why":"it failed"}`)
+	if failed.AllClearOnly() {
+		t.Error("a failed turn is the tool-errors arm's, not this one's")
+	}
+	if v, _ := app.judgeTurnClaims(context.Background(), failed); !v.Unkept {
+		t.Errorf("a turn another arm picks keeps every finding: %+v", v)
+	}
+}
+
 func TestAConfirmingReadingThatFailsLetsTheReplyStand(t *testing.T) {
 	stub := &FakeLLM{Turns: []FakeTurn{
 		{Content: `{"verdict":"UNKEPT","claim":"it's just past midnight your time","why":"no tool ran"}`},

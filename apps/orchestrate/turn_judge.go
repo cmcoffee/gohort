@@ -233,6 +233,15 @@ func (T *OrchestrateApp) readTurnClaims(ctx context.Context, ev TurnClaimEvidenc
 	if allClear != "" {
 		Log("[turn-judge] %s reading: ALL CLEAR (%s): %q against %q", pass, judgeTrigger(ev), truncateObs(allClear, 100), truncateObs(against, 100))
 	}
+	if ev.AllClearOnly() {
+		// Picked only for the all-clear question: nothing about the work
+		// gave reason to doubt it, so the other two findings are set aside
+		// rather than let a wider net reach the guards that act on them.
+		if machinery != "" || strings.EqualFold(strings.TrimSpace(out.Verdict), "UNKEPT") {
+			Debug("[turn-judge] %s reading: unkept/machinery set aside (%s selects for all-clear only)", pass, judgeTrigger(ev))
+		}
+		machinery, out.Verdict = "", "KEPT"
+	}
 	if !strings.EqualFold(strings.TrimSpace(out.Verdict), "UNKEPT") {
 		// Machinery without an UNKEPT verdict is the common case: a true reply
 		// that says too much. Reported on its own, as is an all-clear.
