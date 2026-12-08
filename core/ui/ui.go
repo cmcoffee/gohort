@@ -404,10 +404,13 @@ type Section struct {
 	// as stretched at full screen width — a chart, a short table. The
 	// card stays left-aligned in its slot. Empty = no cap.
 	MaxWidth string
-	// Group names the category this section belongs to when the Page is in
-	// Tabbed mode; sections sharing a Group appear under the same top tab,
-	// tabs ordered by first appearance. Empty = "General". No effect when
-	// Page.Tabbed is false.
+	// Group names the category this section belongs to. In Tabbed mode,
+	// sections sharing a Group appear under the same top tab, tabs ordered
+	// by first appearance, and empty means "General". On a page that is not
+	// tabbed but has a SectionNav rail, the rail draws the group's name
+	// above the first section of each run that shares it (not on a phone,
+	// where the rail is one sideways row); keep a group's sections together.
+	// No effect otherwise.
 	Group string
 	// Indent nests this section under the one above it in a SectionNav
 	// rail — one step of indentation per level.

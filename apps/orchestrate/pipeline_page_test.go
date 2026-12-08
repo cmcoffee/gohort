@@ -516,6 +516,35 @@ func TestBothEditorsPresentTheSameOrder(t *testing.T) {
 	if len(got) < 7 {
 		t.Errorf("expected every shared section, found %v — a title changed and this test stopped checking", got)
 	}
+	// And in the same groups, each drawn once, in the same order: a group
+	// split in two would draw its heading twice.
+	groups := func(name, url string) string {
+		r := httptest.NewRequest("GET", url, nil)
+		w := httptest.NewRecorder()
+		if name == "machine" {
+			app.handleMachinePage(w, asUser(r, user))
+		} else {
+			app.handlePipelinePage(w, asUser(r, user))
+		}
+		var runs []string
+		// Option lists carry groups of their own; only the rail's count.
+		rail := map[string]bool{railSteps: true, railTry: true, railChecks: true, railSharing: true}
+		for _, mm := range regexp.MustCompile(`"group":"([^"]+)"`).FindAllStringSubmatch(w.Body.String(), -1) {
+			if !rail[mm[1]] {
+				continue
+			}
+			if len(runs) == 0 || runs[len(runs)-1] != mm[1] {
+				runs = append(runs, mm[1])
+			}
+		}
+		return strings.Join(runs, " / ")
+	}
+	wantGroups := strings.Join([]string{railSteps, railTry, railChecks, railSharing}, " / ")
+	for _, page := range [][2]string{{"machine", "/orchestrate/machine?id=" + m.ID}, {"pipeline", "/orchestrate/pipeline?id=" + p.ID}} {
+		if got := groups(page[0], page[1]); got != wantGroups {
+			t.Errorf("the %s rail is grouped %q, want %q", page[0], got, wantGroups)
+		}
+	}
 }
 
 // The editor page's ?id= is the PIPELINE. The run panel's deep-link

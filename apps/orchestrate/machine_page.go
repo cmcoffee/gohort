@@ -261,7 +261,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 	spec := machineEditorSpec(def, editorCatalog{
 		agents: agentOptions(udb, user), tools: phaseToolOptions(user),
 		pipelines: pipelineOptions(udb, user), machines: childMachineOptions(udb, user, def),
-		checklist: checklist,
+		checklist: checklist, runners: T.stepRunners(def),
 	})
 	meta, _ := spec["meta"].(ui.FormPanel)
 	panels, _ := spec["phases"].([]ui.Component)
@@ -306,6 +306,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		Sections: []ui.Section{
 			{
 				Title:    "The machine",
+				Group:    railSteps,
 				Wide:     true,
 				Subtitle: "Its name, and where a new conversation begins.",
 				Body: ui.Stack{Children: []ui.Component{
@@ -339,25 +340,35 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		}
 		page.Sections = append(page.Sections, ui.Section{
 			Title:    p.Name,
+			Group:    railSteps,
 			Wide:     true,
 			Indent:   len(forks[p.Name]),
 			Subtitle: phaseSubtitle(p) + forkNote(forks[p.Name]),
 			Body:     panels[i],
 		})
 	}
+	// The rail in four parts (Section.Group): the steps and what shapes
+	// them, trying and running it, what is wrong or worth a look, and who
+	// else has it. A group's sections stay together, which is why the
+	// rehearsal and the agents that carry it sit apart from the cost.
 	page.Sections = append(page.Sections, []ui.Section{
 		{
 			Title:    "Add a step",
+			Group:    railSteps,
 			Wide:     true,
 			Subtitle: "Name it and say what it does; wire it up in its own section afterwards, where every option is real.",
 			Body:     add,
 		},
+		// The change ✨ Get assistance last applied, and the way back
+		// from it. Empty when there is none, and dropped below.
+		inRailGroup(railSteps, machineLastChangeSection(def)),
 		// Behaviour, next to shape. Everything a machine is about
 		// happens ACROSS turns, and until this the editor could only
 		// ever show its configuration — you authored twelve fields per
 		// step and then opened a chat and hoped.
 		{
 			Title:    "Try it",
+			Group:    railTry,
 			Wide:     true,
 			Subtitle: "Hold a rehearsal conversation with it: send a message and watch where it goes.",
 			Detail:   "Keep sending and later turns resume the parked step, so you can watch a guard fire or a handoff happen.\n\nReal driver, no tools, and the step it lands in is not run: it shows the PATH, not the answer.",
@@ -368,19 +379,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		// land, and a button that always refuses is worse than no button.
 		// Empty for those, and dropped below rather than rendered — see
 		// withoutEmptySections.
-		unattendedRunSection(def),
-		// The change ✨ Get assistance last applied, and the way back
-		// from it. Empty when there is none, and dropped below.
-		machineLastChangeSection(def),
-		{
-			// Derived, not written: the definition knows exactly which
-			// steps cost a model call and which turns pay a guard check,
-			// and the person choosing between one step and three should
-			// see the price where they are choosing.
-			Title:    "What a turn costs",
-			Wide:     true,
-			Subtitle: costText(def),
-		},
+		inRailGroup(railTry, unattendedRunSection(def)),
 		{
 			// "Assign to agents", matching the button that does the
 			// same job from the list. The heading used to ask a
@@ -388,6 +387,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 			// leaves you to work out that the checklist under it
 			// CHANGES that state.
 			Title: "Assign to agents",
+			Group: railTry,
 			Wide:  true,
 			Subtitle: "An unattached machine does nothing: an agent has to carry it into its conversations. " +
 				"Checking an agent points it at this machine; an agent can only run one at a time, so checking one that runs another moves it.",
@@ -401,6 +401,16 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 				}},
 			},
 		},
+		{
+			// Derived, not written: the definition knows exactly which
+			// steps cost a model call and which turns pay a guard check,
+			// and the person choosing between one step and three should
+			// see the price where they are choosing.
+			Title:    "What a turn costs",
+			Group:    railChecks,
+			Wide:     true,
+			Subtitle: costText(def),
+		},
 		// The criticism goes AFTER the work. Landing on two lists of
 		// what is wrong before seeing the thing you are building reads
 		// as a rebuke; the list is still one scroll away, and the
@@ -408,6 +418,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		// you opened it.
 		{
 			Title: "Worth a look",
+			Group: railChecks,
 			// Separate from the checklist below, and phrased as a
 			// suggestion: this reads prompt wording, which is a guess
 			// about intent. A guess that looked like a defect would
@@ -422,6 +433,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		},
 		{
 			Title: "What is still missing",
+			Group: railChecks,
 			// Validate's own findings, phrased as work remaining. A
 			// machine mid-build has problems by definition; reporting
 			// them as failure argues with somebody who is not finished.
@@ -450,6 +462,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		}
 		page.Sections = append(kept, ui.Section{
 			Title:    "Shared with you to edit",
+			Group:    railSharing,
 			Subtitle: defOwner + " shared this machine with you and lets you change it. Your changes are to " + defOwner + "'s copy, which everyone it is shared with runs; who it is shared with, the agents that carry it, and deleting it stay " + defOwner + "'s.",
 		})
 		if T.serveAppOwnedPage(w, r, user, def.Owner, def.OwningApp, "machine", def.Name) {
@@ -462,6 +475,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 	// the owner's page. A recipient gets the note on theirs instead.
 	page.Sections = append(page.Sections, ui.Section{
 		Title:    "Who may run this machine",
+		Group:    railSharing,
 		Subtitle: recipeShareSubtitle("machine", def.Published, publishPending(machinePromotionKind, def.Owner, def.Name)),
 		Detail: "They run YOUR procedure against THEIR agents, tools and credentials: nothing of yours travels with the share, and nothing of theirs comes back. " +
 			"A recipient can run it, put it on a timetable, hand it to their agents, and take a copy. Making one of them a maintainer lets them change its steps too, in your copy; who it is shared with, the agents that carry it, and deleting it stay yours. Everyone can run it and never maintain it. An admin can audit or revoke shares.\n\n" + recipeEveryoneDetail,
@@ -1363,4 +1377,19 @@ func machineCreateAssist() definitionAssist {
 			"A shape worth asking for by name: a first step that goes and LOOKS, read-only, and a step that answers only from what it found.",
 		Placeholder: "what it should do, in your own words",
 	}
+}
+
+// The groups a machine's or pipeline's rail is drawn in (Section.Group).
+const (
+	railSteps   = "Steps"
+	railTry     = "Try and run"
+	railChecks  = "Checks"
+	railSharing = "Sharing"
+)
+
+// inRailGroup files a section that may come back empty (and is then dropped)
+// under a rail group.
+func inRailGroup(group string, sec ui.Section) ui.Section {
+	sec.Group = group
+	return sec
 }

@@ -242,17 +242,6 @@ func TestAPhaseWithMoreThanOneRunnerIsReported(t *testing.T) {
 	}
 }
 
-// The control is visible when it is usable, and stays visible when a
-// value is stored so it can be taken back out.
-func TestPipelineControlHidesUnderADelegate(t *testing.T) {
-	if got := pipelineShowWhen(MachinePhase{Name: "s"}); got != "!agent" {
-		t.Errorf("an undelegated step should offer the choice, got %q", got)
-	}
-	if got := pipelineShowWhen(MachinePhase{Name: "s", Pipeline: "Fact check"}); got != "" {
-		t.Errorf("a stored pipeline must stay visible so it can be removed, got %q", got)
-	}
-}
-
 // --- a phase that runs a whole machine ---------------------------------
 
 // Only machines that RUN can be offered: a conversational one has a step
@@ -298,16 +287,5 @@ func TestChildMachineResolvesByNameThenID(t *testing.T) {
 	}
 	if _, ok := findMachineByNameOrID(udb, user, "nothing here"); ok {
 		t.Error("an unknown reference must report itself missing so the step can run inline")
-	}
-}
-
-// The three runners hide each other while only one is in use, and a
-// stored value stays visible so it can be taken back out.
-func TestChildMachineControlHidesBehindTheOtherRunners(t *testing.T) {
-	if got := childMachineShowWhen(MachinePhase{Name: "s"}); got != "!agent;!pipeline" {
-		t.Errorf("the choice should hide once something else runs the step, got %q", got)
-	}
-	if got := childMachineShowWhen(MachinePhase{Name: "s", Machine: "Gap filler"}); got != "" {
-		t.Errorf("a stored child must stay visible so it can be removed, got %q", got)
 	}
 }

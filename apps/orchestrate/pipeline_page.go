@@ -190,6 +190,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 			ClientAction("pipeline_duplicate", orchJS(pipelineDuplicateJS)),
 		Sections: []ui.Section{{
 			Title:    "The pipeline",
+			Group:    railSteps,
 			Wide:     true,
 			Subtitle: "Its name and what it is for.",
 			Detail:   "Both are what an agent reads when deciding whether to call it, so the description is not decoration.",
@@ -201,18 +202,27 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 	}
 	// The order matches the machine editor's, section for section, so
 	// somebody moving between the two finds the same things in the same
-	// places: identity, then the parts, then running it, then the last
-	// change applied (while there is one to undo), what it costs, who gets
-	// it, and what is worth a look. They had drifted into two different
+	// places, in the same four rail groups: identity, the parts and the last
+	// change applied (while there is one to undo); running it and who gets
+	// it; what it costs and what is worth a look; who else has it. They had
+	// drifted into two different
 	// orders within a day of each other, and the pinned test is what keeps
 	// them from doing it again (TestBothEditorsPresentTheSameOrder).
 	//
-	// A change is asked for in ✨ Get assistance, at the top of the page
+	// A change is asked for in ✨ Use Builder, at the top of the page
 	// (definition_assist.go), not in a section of its own.
-	page.Sections = append(page.Sections, pipelineStageSections(def,
+	stageSecs := pipelineStageSections(def,
 		editorCatalog{agents: agentOptions(catDB, catUser), tools: phaseToolOptions(catUser),
-			machines: childMachineOptions(catDB, catUser, MachineDef{})})...)
+			machines: childMachineOptions(catDB, catUser, MachineDef{})})
+	for i := range stageSecs {
+		stageSecs[i].Group = railSteps
+	}
+	page.Sections = append(page.Sections, stageSecs...)
+	// Grouped as the machine editor's rail is (railSteps and the rest).
 	page.Sections = append(page.Sections,
+		// The change ✨ Get assistance last applied, and the way back
+		// from it. Empty when there is none, and dropped below.
+		inRailGroup(railSteps, pipelineLastChangeSection(def)),
 		// Run it, here. The streaming endpoints have existed since a
 		// PipelineDef could back an app (core/pipeline_runs.go), and
 		// nothing on any page for the pipeline ITSELF called them — the
@@ -227,6 +237,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 		// second, worse version of them.
 		ui.Section{
 			Title:    "Run it",
+			Group:    railTry,
 			Wide:     true,
 			NoChrome: true, // the panel manages its own layout
 			Body: ui.PipelinePanel{
@@ -258,28 +269,13 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 				EmptyText:  "No runs yet. This is the fastest way to find out whether a stage is doing what its prompt says.",
 			},
 		},
-		// The change ✨ Get assistance last applied, and the way back
-		// from it. Empty when there is none, and dropped below.
-		pipelineLastChangeSection(def),
-		ui.Section{
-			// Derived, not written: the definition knows which stages
-			// call a model, and a fanout or a loop turns one line of a
-			// stage list into twelve calls.
-			Title:    "What a run costs",
-			Wide:     true,
-			Subtitle: "Before you pay for one: worked out from the definition, not from a run.",
-			Body: ui.Card{
-				HTML:      costCardHTML(def),
-				Source:    pipelineBlockURL(def.ID, "cost"),
-				RefreshOn: []string{pipelineStagesBase(def.ID)},
-			},
-		},
 		// Assign to agents. The list has said "callable by" since it
 		// existed and nothing could change it — a pipeline attached to
 		// nothing is a tool no agent has, which is the single most
 		// useful fact about one and was read-only.
 		ui.Section{
 			Title: "Assign to agents",
+			Group: railTry,
 			Wide:  true,
 			Subtitle: "A pipeline reaches an agent as a tool named run_" + strings.ToLower(strings.ReplaceAll(def.Name, " ", "_")) + ". " +
 				"Unlike a machine, an agent can hold several: checking one here adds this pipeline to that agent's list rather than replacing what it already has.",
@@ -294,7 +290,22 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 			},
 		},
 		ui.Section{
+			// Derived, not written: the definition knows which stages
+			// call a model, and a fanout or a loop turns one line of a
+			// stage list into twelve calls.
+			Title:    "What a run costs",
+			Group:    railChecks,
+			Wide:     true,
+			Subtitle: "Before you pay for one: worked out from the definition, not from a run.",
+			Body: ui.Card{
+				HTML:      costCardHTML(def),
+				Source:    pipelineBlockURL(def.ID, "cost"),
+				RefreshOn: []string{pipelineStagesBase(def.ID)},
+			},
+		},
+		ui.Section{
 			Title:    "What it will do",
+			Group:    railChecks,
 			Wide:     true,
 			Subtitle: "Worked out from the definition, without running anything.",
 			Detail:   "The order, what each stage is handed, and what a run costs before you pay for one.",
@@ -306,6 +317,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 		},
 		ui.Section{
 			Title:    "Worth a look",
+			Group:    railChecks,
 			Wide:     true,
 			Subtitle: "Nothing here refuses a save. It is what the pipeline looks like it might not have meant.",
 			Body: ui.Card{
@@ -321,6 +333,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 	if mine {
 		page.Sections = append(page.Sections, ui.Section{
 			Title:    "Who may run this pipeline",
+			Group:    railSharing,
 			Subtitle: recipeShareSubtitle("pipeline", def.Published, publishPending(pipelinePromotionKind, def.Owner, def.Name)),
 			Detail: "They run YOUR recipe against THEIR agents, tools and credentials: nothing of yours travels with the share, and nothing of theirs comes back. " +
 				"A recipient can run it and take a copy. Making one of them a maintainer lets them change its stages too, in your copy; who it is shared with, the agents that carry it, and deleting it stay yours. Everyone can run it and never maintain it. An admin can audit or revoke shares.\n\n" + recipeEveryoneDetail,
@@ -351,6 +364,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 		}
 		page.Sections = append(page.Sections, ui.Section{
 			Title:    "Shared with you",
+			Group:    railSharing,
 			Subtitle: who + can + ", and it runs against your own agents, tools and credentials rather than " + defOwner + "'s.",
 		})
 	}

@@ -789,6 +789,12 @@ select:-webkit-autofill {
   left: 0.55rem; top: 0.35rem; bottom: 0.35rem;
   border-left: 2px solid var(--border);
 }
+/* A group's name above its entries (Section.Group on a page-level rail). */
+.ui-secnav-group {
+  padding: 0.7rem 0.7rem 0.15rem; font-size: var(--fs-2xs); font-weight: 600;
+  letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-mute);
+}
+.ui-secnav-group:first-child { padding-top: 0.1rem; }
 .ui-secnav-item.active {
   background: var(--accent-soft, color-mix(in srgb, var(--accent) 16%, transparent));
   border-color: var(--accent, #4a9eff); color: var(--text);
@@ -806,6 +812,8 @@ select:-webkit-autofill {
   }
   .ui-secnav-rail::-webkit-scrollbar { height: 0; }
   .ui-secnav-item { flex: 0 0 auto; white-space: nowrap; }
+  /* A sideways row has no room for a heading between its pills. */
+  .ui-secnav-group { display: none; }
   .ui-secnav-item.nested { padding-left: 0.7rem !important; }
   .ui-secnav-item.nested::before { position: static; content: "\21B3\00a0"; border: 0; color: var(--text-mute); }
 }

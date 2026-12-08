@@ -30,6 +30,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
@@ -52,6 +53,161 @@ type editorCatalog struct {
 	// the user's own pool and the agents attached to this machine, which the
 	// definition alone cannot know.
 	checklist []string
+	// runners is what does each step's work, by step name, where it is
+	// not simply read off the step (see stepRunner). Empty for the most
+	// part; a step missing from it is read off the step.
+	runners map[string]string
+}
+
+// runnerOf is what does this step's work: the catalog's answer when it has
+// one, else what the step stores.
+func (cat editorCatalog) runnerOf(p MachinePhase) string {
+	if r, ok := cat.runners[p.Name]; ok {
+		return r
+	}
+	return storedRunner(p)
+}
+
+// What does a step's work. One answer, held in whichever of four fields is
+// set, so the editor asks it once rather than four times over.
+const (
+	runnerSelf     = "self"
+	runnerAgent    = "agent"
+	runnerPipeline = "pipeline"
+	runnerMachine  = "machine"
+	runnerTool     = "tool"
+)
+
+// storedRunner reads the answer off the step, in the order the runtime
+// tries them: a tool, a pipeline, a child machine, a delegate.
+func storedRunner(p MachinePhase) string {
+	switch {
+	case strings.TrimSpace(p.Tool) != "":
+		return runnerTool
+	case strings.TrimSpace(p.Pipeline) != "":
+		return runnerPipeline
+	case strings.TrimSpace(p.Machine) != "":
+		return runnerMachine
+	case strings.TrimSpace(p.Agent) != "":
+		return runnerAgent
+	}
+	return runnerSelf
+}
+
+// pendingRunnerTTL is how long a picked kind with nothing of it chosen is
+// remembered. Long enough to go and make the pipeline it needs.
+const pendingRunnerTTL = time.Hour
+
+type pendingRunner struct {
+	kind string
+	at   time.Time
+}
+
+func pendingRunnerKey(machineID, step string) string { return machineID + "\x00" + step }
+
+// stepRunner is what does a step's work as the editor shows it.
+//
+// Picking "A pipeline" chooses a kind before any pipeline, and the step
+// stores nothing for a kind alone: its four fields hold a pipeline, not the
+// wish for one. The choice reloads the page (the tool section beneath is
+// its own form and is only rebuilt then), so without this the reload read
+// the empty step back as "This agent" and the pick undid itself. Remembered
+// here, in memory, until something of that kind is chosen, another kind is
+// picked, or an hour passes. Until then this agent does the work, which
+// the help says. Whatever the step stores wins over it.
+func (T *OrchestrateApp) stepRunner(machineID string, p MachinePhase) string {
+	if r := storedRunner(p); r != runnerSelf {
+		return r
+	}
+	key := pendingRunnerKey(machineID, p.Name)
+	v, ok := T.pendingRunners.Load(key)
+	if !ok {
+		return runnerSelf
+	}
+	if pr := v.(pendingRunner); time.Since(pr.at) < pendingRunnerTTL {
+		return pr.kind
+	}
+	T.pendingRunners.Delete(key)
+	return runnerSelf
+}
+
+// stepRunners is stepRunner for every step whose answer is not what it
+// stores, for the catalog.
+func (T *OrchestrateApp) stepRunners(def MachineDef) map[string]string {
+	var out map[string]string
+	for _, p := range def.Phases {
+		if r := T.stepRunner(def.ID, p); r != storedRunner(p) {
+			if out == nil {
+				out = map[string]string{}
+			}
+			out[p.Name] = r
+		}
+	}
+	return out
+}
+
+// applyRunner applies a "what does this step's work" answer to the step.
+// Changing the kind clears the other three fields, since only one runs. The
+// same kind posted again (every save of this form posts it) changes nothing,
+// so a step an import left holding two keeps both, each visible, until
+// somebody clears one. A kind with nothing of it chosen yet is remembered
+// (see stepRunner).
+func (T *OrchestrateApp) applyRunner(machineID string, before MachinePhase, ph *MachinePhase, kind string) error {
+	switch kind {
+	case runnerSelf, runnerAgent, runnerPipeline, runnerMachine, runnerTool:
+	default:
+		return fmt.Errorf("unknown kind %q", kind)
+	}
+	if kind != T.stepRunner(machineID, before) {
+		if kind != runnerTool {
+			ph.Tool, ph.Args = "", nil
+		}
+		if kind != runnerPipeline {
+			ph.Pipeline = ""
+		}
+		if kind != runnerMachine {
+			ph.Machine = ""
+		}
+		if kind != runnerAgent {
+			ph.Agent = ""
+		}
+	}
+	T.pendingRunners.Delete(pendingRunnerKey(machineID, before.Name))
+	key := pendingRunnerKey(machineID, ph.Name)
+	if kind != runnerSelf && storedRunner(*ph) == runnerSelf {
+		T.pendingRunners.Store(key, pendingRunner{kind: kind, at: time.Now()})
+	} else {
+		T.pendingRunners.Delete(key)
+	}
+	return nil
+}
+
+// runnerOptions are the kinds a step can be handed to. A kind with nothing
+// to pick from is left out, unless it is the step's answer already.
+func runnerOptions(cat editorCatalog, current string) []ui.SelectOption {
+	has := func(opts []ui.SelectOption) bool {
+		for _, o := range opts {
+			if o.Value != "" && o.Value != noToolsSentinel {
+				return true
+			}
+		}
+		return false
+	}
+	out := []ui.SelectOption{{Value: runnerSelf, Label: "This agent"}}
+	for _, k := range []struct {
+		kind, label string
+		opts        []ui.SelectOption
+	}{
+		{runnerAgent, "Another agent", cat.agents},
+		{runnerPipeline, "A pipeline", cat.pipelines},
+		{runnerMachine, "A whole machine", cat.machines},
+		{runnerTool, "One tool call, no model", cat.tools},
+	} {
+		if has(k.opts) || current == k.kind {
+			out = append(out, ui.SelectOption{Value: k.kind, Label: k.label})
+		}
+	}
+	return out
 }
 
 func machineEditorSpec(def MachineDef, cat editorCatalog) map[string]any {
@@ -130,8 +286,9 @@ func metaPanel(def MachineDef, base string, cat editorCatalog) ui.FormPanel {
 			// Nothing on the page is TITLED by this flag, which is what the
 			// name field's reload is for.
 			{Field: "unattended", Type: "toggle", Label: "This RUNS instead of converses",
-				Help: "OFF: a conversation. Somebody talks to it, and one step waits for their replies. " +
-					"ON: a job, started once, with nobody watching. Two things change, and they are the inverse of a conversation: " +
+				Help: "OFF: a conversation somebody talks to. ON: a job, started once, with nobody watching.",
+				Detail: "OFF, one step waits for the person's replies. " +
+					"ON, two things change, and they are the inverse of a conversation: " +
 					"NO step may wait for the person (turn off \"the conversation waits here\" on every one), and ONE step must finish it " +
 					"by handing off nowhere, that step's result is the run's result. " +
 					"An existing conversational machine will not simply flip: its waiting steps are what a run cannot use. " +
@@ -267,7 +424,7 @@ func phasePanels(def MachineDef, base string, cat editorCatalog) []ui.Component 
 		}
 		// The tool limit saves on its own, so no other setting on this step
 		// can carry it (see phaseToolFields).
-		if phaseShowsTools(p) {
+		if phaseShowsToolsAs(p, cat.runnerOf(p)) {
 			children = append(children, ui.FormPanel{Source: q, PostURL: q, Fields: phaseToolFields(p, cat)})
 		}
 		children = append(children,
@@ -391,7 +548,7 @@ const customFieldKind = "custom"
 // tool — this step runs".
 func toolRunnerOptions(pool []ui.SelectOption) []ui.SelectOption {
 	out := make([]ui.SelectOption, 0, len(pool)+1)
-	out = append(out, ui.SelectOption{Value: "", Label: "(this step runs, and decides)"})
+	out = append(out, ui.SelectOption{Value: "", Label: "(none picked: this agent does the work)"})
 	for _, o := range pool {
 		if o.Value == noToolsSentinel {
 			continue // a runner cannot be "nothing"; that is what empty means
@@ -415,36 +572,6 @@ func toolsLabel(p MachinePhase) string {
 		return "Only these tools"
 	}
 	return "Tools this step may use"
-}
-
-// toolsShowWhen hides the list under a delegate only while there is
-// nothing in it to take back out.
-func toolsShowWhen(p MachinePhase) string {
-	if len(p.Tools) > 0 {
-		return ""
-	}
-	return "!agent"
-}
-
-// pipelineShowWhen hides the pipeline choice while a delegate owns the
-// step, and keeps it visible when one is already stored so it can be
-// removed. Same rule as toolsShowWhen, same reason: a stored value behind
-// a control nothing can open is a finding nobody can act on.
-func pipelineShowWhen(p MachinePhase) string {
-	if strings.TrimSpace(p.Pipeline) != "" {
-		return ""
-	}
-	return "!agent"
-}
-
-// childMachineShowWhen hides the child-run choice while something else
-// already runs the step, and keeps it visible when one is stored so it can
-// be removed. Same rule as its two siblings.
-func childMachineShowWhen(p MachinePhase) string {
-	if strings.TrimSpace(p.Machine) != "" {
-		return ""
-	}
-	return "!agent;!pipeline"
 }
 
 // routingShowWhen keeps the two routing mechanisms exclusive while only
@@ -720,29 +847,35 @@ func childMachineOptions(udb Database, user string, self MachineDef) []ui.Select
 // state it can read. Nothing here is typed from memory.
 func phaseFieldsFor(def MachineDef, p MachinePhase, cat editorCatalog) []ui.FormField {
 	refs := stateRefsAvailableTo(def, p.Name)
+	// One line under the box; the rest behind its ⓘ. This was one paragraph
+	// of up to nine lines (the method, what is composed for you, every
+	// variable, every field reference) sitting between the box and the
+	// controls under it, which buried both.
 	promptLabel := "How to go about it"
-	promptHelp := "The METHOD, not the output. What each field below should contain is already an instruction (the framework sends every field you declare, with the description you gave it), so this is for what a list of fields cannot say: where to look first, what a good answer requires, and the mistake this step tends to make. " +
-		"\"Read enough to have a real hypothesis rather than a plausible one\" belongs here; \"return a hypothesis field\" does not. " +
-		"Open \"What this step actually receives\" below to read exactly what it gets."
+	promptHelp := "The method: where to look first, what a good answer needs, what this step tends to get wrong."
+	detail := []string{"What each field below should contain is already an instruction (the framework sends every field you declare, with the description you gave it), so this is for what a list of fields cannot say. " +
+		"\"Read enough to have a real hypothesis rather than a plausible one\" belongs here; \"return a hypothesis field\" does not."}
 	if p.Resident {
 		promptLabel = "Instructions for this step"
-		promptHelp = "What the agent should be doing HERE, layered on top of its own persona. Write the JOB, not the identity, and write it to a person. " +
-			"What earlier steps established and where else the conversation can go are composed for you: do not paste them in. " +
-			"Open \"What this step actually receives\" below to read exactly what it gets."
+		promptHelp = "What the agent should be doing here, on top of its own persona."
+		detail = []string{"Write the JOB, not the identity, and write it to a person. " +
+			"What earlier steps established and where else the conversation can go are composed for you: do not paste them in."}
 	} else if len(p.Output) == 0 {
-		promptHelp = "What this step should do. It declares no fields yet, so this text is the whole instruction: " +
-			"once you add fields below, each one becomes an instruction of its own and this can shrink to the method: where to look, what a good answer requires, what usually goes wrong."
+		promptHelp = "What this step should do. With no fields declared yet, this is the whole instruction."
+		detail = []string{"Once you add fields below, each one becomes an instruction of its own and this can shrink to the method: where to look, what a good answer requires, what usually goes wrong."}
 	}
 	if p.Resident {
-		promptHelp += " This prompt is pinned across turns, so {input}, {prev} and {now} do not exist here: the person's message is already in the conversation, and what earlier steps established is composed for you. The stable variables work: {original_input}, {user}, {agent}, {step}, {machine}."
+		detail = append(detail, "This prompt is pinned across turns, so {input}, {prev} and {now} do not exist here: the person's message is already in the conversation, and what earlier steps established is composed for you. The stable variables work: {original_input}, {user}, {agent}, {step}, {machine}.")
 	} else {
-		promptHelp += " You do not have to ask for the person's message or for what earlier steps worked out: both are handed to this step whether you mention them or not. " +
-			"Place a variable only when you want the value INSIDE a sentence. " + builtinVarHelp()
+		detail = append(detail, "You do not have to ask for the person's message or for what earlier steps worked out: both are handed to this step whether you mention them or not. "+
+			"Place a variable only when you want the value INSIDE a sentence.", builtinVarHelp())
 	}
 	if len(refs) > 0 {
-		promptHelp += " One field at a time, if you need it that way: " + strings.Join(refs, "  ") +
-			", but the same values already arrive pinned, so reach for one only when the phrasing genuinely matters."
+		detail = append(detail, "One field at a time, if you need it that way: "+strings.Join(refs, "  ")+
+			", but the same values already arrive pinned, so reach for one only when the phrasing genuinely matters.")
 	}
+	detail = append(detail, "Open \"What this step actually receives\" below to read exactly what it gets.")
+	promptDetail := strings.Join(detail, "\n\n")
 
 	fields := []ui.FormField{
 		// Renaming rewrites every reference machine-wide (RenameStep) and
@@ -782,33 +915,57 @@ func phaseFieldsFor(def MachineDef, p MachinePhase, cat editorCatalog) []ui.Form
 				"Turn this on where skipping would leave the result wrong."})
 		// Filed WITH the kind toggle, because it is the same class of
 		// question: both reshape the form rather than fill it in. A
-		// delegate takes over the model, the reasoning and the tools —
-		// which is why those controls disappear under one — so an author
-		// who answers this last has configured three things that stopped
+		// delegate takes over the model, the reasoning and the tools, which
+		// is why those controls disappear under one, so an author who
+		// answers this last has configured three things that stopped
 		// applying while they were doing it.
+		//
+		// ONE question. It was four selects ("Or run it through a pipeline",
+		// "Or run a whole machine for it", "Or just call a tool", "Who runs
+		// this step"), each hiding once another was set and each with its
+		// own paragraph, which asked the same thing four times. The pipeline
+		// editor already asks it once ("What it does"). The answer is read
+		// off whichever field is set (storedRunner); nothing new is stored.
+		//
+		// It reloads because the tool section below is a separate form,
+		// built only with the page, and whether it applies is part of the
+		// answer. A kind picked with nothing of it chosen survives the
+		// reload (stepRunner).
+		runner := cat.runnerOf(p)
 		fields = append(fields,
-			ui.FormField{Field: "pipeline", Type: "select", Label: "Or run it through a pipeline",
-				Options: cat.pipelines, ShowWhen: pipelineShowWhen(p),
-				Help: "A pipeline is a RECIPE rather than an agent: fixed stages, fan out over a list, loop until something is true. " +
-					"Reach for it when the step is a procedure you want run the same way every time, and for an agent when it needs judgement and its own tools. " +
+			ui.FormField{Field: "runner", Type: "select", Label: "What does this step's work",
+				Options: runnerOptions(cat, runner), ReloadOnChange: true,
+				Help: "This agent, unless you hand the step to something else.",
+				Detail: "Another agent works with its own persona, tools and memory, for work that needs different reach. " +
+					"A pipeline is a fixed recipe, run the same way every time. A whole machine is a smaller run of the same shape. " +
+					"One tool call spends no model at all, for a step that only fetches, posts or checks one thing. " +
+					"Until one of them is picked below, this agent does the work."},
+			ui.FormField{Field: "agent", Type: "select", Label: "Which agent", Options: cat.agents,
+				ShowWhen: keepWhileSet(p.Agent, "runner:agent"),
+				Help:     "It gets the instructions below, works, and reports back.",
+				Detail:   "A delegate has its own persona, tools and memory, and what it reports is recorded further down. Use it when the work needs different REACH, not different wording. How the step runs, meaning model, reasoning and tools, becomes the delegate's own configuration."},
+			ui.FormField{Field: "pipeline", Type: "select", Label: "Which pipeline",
+				Options: cat.pipelines, ShowWhen: keepWhileSet(p.Pipeline, "runner:pipeline"),
+				Help: "A recipe: fixed stages, run the same way every time.",
+				Detail: "Fan out over a list, loop until something is true. Reach for it when the step is a procedure, and for an agent when it needs judgement and its own tools. " +
 					"A pipeline whose last stage declares the same fields this step declares costs one model call instead of two, because the shape it produced is taken as the step's own."},
-			ui.FormField{Field: "machine", Type: "select", Label: "Or run a whole machine for it",
-				Options: cat.machines, ShowWhen: childMachineShowWhen(p),
-				Help: "A CHILD RUN: another machine, started for this step, with its own steps and its own working set, " +
-					"and its result comes back as this step's. Only machines marked \"this RUNS instead of converses\" can be run this way, " +
-					"because nobody is waiting inside a step. Depth is capped at one, so a child may not run a child. " +
-					"Reach for it when the work is a smaller version of the same shape."},
-			// The cheap runner, and the only one that spends nothing. It
-			// answers a different question from the other three: they ask
-			// WHO thinks about this step, and this one says nobody has to.
-			ui.FormField{Field: "tool", Type: "select", Label: "Or just call a tool",
-				Options: toolRunnerOptions(cat.tools), ShowWhen: keepWhileSet(p.Tool, "!agent;!pipeline;!machine"),
-				Help: "No model, no tokens: the step calls this tool with the arguments below and hands the result on. " +
-					"For the steps that fetch one thing, post one thing, or check one thing, where a model call would only " +
+			ui.FormField{Field: "machine", Type: "select", Label: "Which machine",
+				Options: cat.machines, ShowWhen: keepWhileSet(p.Machine, "runner:machine"),
+				Help: "A child run, whose result comes back as this step's.",
+				Detail: "Another machine, started for this step, with its own steps and its own working set. " +
+					"Only machines marked \"this RUNS instead of converses\" can be run this way, because nobody is waiting inside a step. " +
+					"Depth is capped at one, so a child may not run a child. Reach for it when the work is a smaller version of the same shape."},
+			// The cheap runner, and the only one that spends nothing: the
+			// others say WHO thinks about this step, and this one says
+			// nobody has to.
+			ui.FormField{Field: "tool", Type: "select", Label: "Which tool",
+				Options: toolRunnerOptions(cat.tools), ShowWhen: keepWhileSet(p.Tool, "runner:tool"),
+				Help: "Called with the arguments below; the result is handed on.",
+				Detail: "No model, no tokens. For the steps that fetch one thing, post one thing, or check one thing, where a model call would only " +
 					"decide to do the only thing it could do. A step that has to CHOOSE which tool, or read the result and " +
-					"judge it, is not this: leave it empty and let the step run."},
+					"judge it, is not this: leave it to this agent."},
 			ui.FormField{Field: "args", Type: "rows", Label: "Arguments",
-				ShowWhen: keepWhileMap(p.Args, "tool"),
+				ShowWhen: keepWhileMap(p.Args, "runner:tool"),
 				Columns: []ui.FormField{
 					{Field: "name", Type: "text", Label: "Name", Width: 4, Placeholder: "e.g. url"},
 					{Field: "value", Type: "text", Label: "Value", Width: 8, Placeholder: "e.g. {state:plan.url}"},
@@ -816,12 +973,6 @@ func phaseFieldsFor(def MachineDef, p MachinePhase, cat editorCatalog) []ui.Form
 				Help: "One row per argument the tool takes.",
 				Detail: "A value may template what earlier steps produced: {input}, {prev}, {state:STEP.field}. " +
 					"A placeholder fills a VALUE only: the names are yours, and nothing a model wrote upstream can add or rename one."},
-			// Last in the runner's order (tool, pipeline, machine, delegate),
-			// so it steps aside while any of the others is picked.
-			ui.FormField{Field: "agent", Type: "select", Label: "Who runs this step", Options: cat.agents,
-				ShowWhen: keepWhileSet(p.Agent, "!tool;!pipeline;!machine"),
-				Help:     "Leave it with this agent, or hand it to another one.",
-				Detail:   "A delegate has its own persona, tools and memory. It gets the instructions below, works, and reports back; what it reports is recorded further down. Use it when the work needs different REACH, not different wording. How the step runs, meaning model, reasoning and tools, becomes the delegate's own configuration."},
 		)
 	}
 	// The instructions come AFTER the two questions that decide what they
@@ -833,7 +984,7 @@ func phaseFieldsFor(def MachineDef, p MachinePhase, cat editorCatalog) []ui.Form
 		// Markdown, read as a document and edited on Edit (Markdown or Raw):
 		// a step's instructions are what its model follows, and headings and
 		// lists are how a long one stays readable.
-		ui.FormField{Field: "prompt", Type: "sections", SectionsAllowFree: true, Rows: 10, Label: promptLabel, Help: promptHelp},
+		ui.FormField{Field: "prompt", Type: "sections", SectionsAllowFree: true, Rows: 10, Label: promptLabel, Help: promptHelp, Detail: promptDetail},
 	)
 	if p.Resident {
 		fields = append(fields,
@@ -933,8 +1084,8 @@ func phaseFieldsFor(def MachineDef, p MachinePhase, cat editorCatalog) []ui.Form
 				}},
 
 			ui.FormField{Type: "header", Label: "What it adds to the running lists", Collapsed: true,
-				Help: "Most steps decide something and hand it on. Some CONTRIBUTE to a list the whole run is building: " +
-					"the answers so far, the sources, the questions still open. A list lives under its own name, so several steps can add to one, " +
+				Help: "For a step that adds to a list the whole run is building: the answers so far, the sources, the questions still open.",
+				Detail: "Most steps decide something and hand it on; these CONTRIBUTE. A list lives under its own name, so several steps can add to one, " +
 					"and it survives coming back here (\"keep only\" prunes step findings, never the lists). Read one in a prompt with {state:LIST}."},
 			ui.FormField{Field: "accumulates", Type: "rows", Label: "", AddLabel: "+ Add to a list",
 				Placeholder: "(this step adds to nothing)",
@@ -1018,13 +1169,13 @@ func phaseFieldsFor(def MachineDef, p MachinePhase, cat editorCatalog) []ui.Form
 		// Kept while set: a stored value is not even inert under a
 		// delegate, since a delegate missing from this deployment runs the
 		// step INLINE with exactly these.
-		ui.FormField{Field: "model", Type: "select", Label: "Which model", ShowWhen: keepWhileSet(p.Model, "!agent;!tool"), Options: []ui.SelectOption{
+		ui.FormField{Field: "model", Type: "select", Label: "Which model", ShowWhen: keepWhileSet(p.Model, "runner:!agent|tool"), Options: []ui.SelectOption{
 			{Value: "", Label: "Inherit the agent's routing"},
 			{Value: "worker", Label: "Worker: the cheap, local one"},
 			{Value: "lead", Label: "Lead: the precise, remote one"},
 		},
 			Help: "A routing decision or a transform is worker work; a step that commits to an explanation is usually lead."},
-		ui.FormField{Field: "think", Type: "select", Label: "Reasoning", ShowWhen: keepWhileSet(p.Think, "!agent;!tool"), Options: []ui.SelectOption{
+		ui.FormField{Field: "think", Type: "select", Label: "Reasoning", ShowWhen: keepWhileSet(p.Think, "runner:!agent|tool"), Options: []ui.SelectOption{
 			{Value: "", Label: "Inherit the agent's setting"},
 			{Value: "on", Label: "On: this step is a judgement"},
 			{Value: "off", Label: "Off: this step is a transform"},
@@ -1163,7 +1314,12 @@ func nameNarrowingLabel(p MachinePhase) string {
 // Then hiding it is how a finding becomes unactionable: the checklist says
 // "it names tools AND delegates, keep one" and one of the two ways to keep
 // one is behind a control nothing can open.
-func phaseShowsTools(p MachinePhase) bool {
+func phaseShowsTools(p MachinePhase) bool { return phaseShowsToolsAs(p, storedRunner(p)) }
+
+// phaseShowsToolsAs is phaseShowsTools for the step's answer to "what does
+// this step's work", which may be a kind picked with nothing of it chosen
+// yet (see stepRunner).
+func phaseShowsToolsAs(p MachinePhase, runner string) bool {
 	// A TOOL step has no model, so nothing in this panel can apply to it:
 	// runToolPhase builds its own pool holding exactly the one tool the author
 	// named, whatever the reach says. machine_try.go has said so for as long as
@@ -1178,10 +1334,10 @@ func phaseShowsTools(p MachinePhase) bool {
 	// would come back the moment the tool is cleared, and this panel exists
 	// because a restriction you cannot see is worse than one you can. It says
 	// it is not in effect instead of pretending it is.
-	if strings.TrimSpace(p.Tool) != "" {
+	if runner == runnerTool {
 		return len(p.Tools) > 0 || strings.TrimSpace(p.Reach) != ""
 	}
-	return len(p.Tools) > 0 || strings.TrimSpace(p.Agent) == ""
+	return len(p.Tools) > 0 || runner != runnerAgent
 }
 
 // phaseFormFields is the ADD form — a phase that does not exist yet, so
@@ -1258,7 +1414,7 @@ func (T *OrchestrateApp) machineEditor(c *jsonapi.Call) (any, error) {
 	return machineEditorSpec(def, editorCatalog{
 		agents: agentOptions(udb, user), tools: phaseToolOptions(user),
 		pipelines: pipelineOptions(udb, user), machines: childMachineOptions(udb, user, def),
-		checklist: machineChecklist(udb, user, def),
+		checklist: machineChecklist(udb, user, def), runners: T.stepRunners(def),
 	}), nil
 }
 
@@ -1351,6 +1507,7 @@ func (T *OrchestrateApp) machinePhases(c *jsonapi.Call) (any, error) {
 		}
 		rec := phaseRecord(ph)
 		rec["reply_with"] = replyWithChoice(def, ph.ReplyWith) // the picker holds a step's name
+		rec["runner"] = T.stepRunner(def.ID, ph)
 		return rec, nil
 	}
 	rows := make([]map[string]any, 0, len(def.Phases))
@@ -1406,7 +1563,15 @@ func (T *OrchestrateApp) machinePhaseSave(c *jsonapi.Call, body map[string]any) 
 	} else {
 		ph = MachinePhase{Name: target}
 	}
+	before := ph
 	applyPhaseEdit(&ph, body)
+	// Every save of the step form posts the runner; a body without one (the
+	// add form, Builder, an older page) leaves the four fields as it set them.
+	if v, sent := body["runner"]; sent && v != nil && strings.TrimSpace(fmt.Sprint(v)) != "" {
+		if err := T.applyRunner(def.ID, before, &ph, strings.TrimSpace(fmt.Sprint(v))); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
+		}
+	}
 	// The picker posts a step's name; stored, it is that step's answer.
 	if _, sent := body["reply_with"]; sent {
 		ph.ReplyWith = replyWithFromChoice(def, ph.ReplyWith)

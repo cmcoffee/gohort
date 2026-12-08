@@ -176,6 +176,11 @@ type OrchestrateApp struct {
 	// skipped it.
 	runsOnce sync.Once
 	runs     *RunRegistry
+
+	// pendingRunners holds, per machine step, a "what does this step's
+	// work" kind picked before anything of that kind was (see
+	// stepRunner). In memory only: nothing about it is stored.
+	pendingRunners sync.Map
 }
 
 // runsRegistry returns the lazily-initialized RunRegistry. Goroutine-

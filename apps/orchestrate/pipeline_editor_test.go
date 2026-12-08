@@ -441,3 +441,23 @@ func TestAStagesInstructionsAreMarkdownExceptASearchList(t *testing.T) {
 		t.Errorf("a gather stage's searches are a %q field", got)
 	}
 }
+
+// Count is a loop's passes, a panel's rounds and a gather's pages. A panel's
+// three rounds are not three passes: the loop's field stays a loop's.
+func TestAPanelsRoundsAreNotShownAsALoopsPasses(t *testing.T) {
+	def := PipelineDef{Name: "P"}
+	for _, c := range []struct {
+		s    PipelineStage
+		want string
+	}{
+		{PipelineStage{Name: "v", Kind: StagePanel, Count: 3}, "kind:loop"},
+		{PipelineStage{Name: "g", Kind: StageGather, Count: 6}, "kind:loop"},
+		{PipelineStage{Name: "l", Kind: StageLoop, Count: 4}, ""},
+	} {
+		for _, f := range stageFormFields(def, c.s, editorCatalog{}) {
+			if f.Label == "At most this many passes" && f.ShowWhen != c.want {
+				t.Errorf("%s stage: passes shown under %q, want %q", c.s.Kind, f.ShowWhen, c.want)
+			}
+		}
+	}
+}

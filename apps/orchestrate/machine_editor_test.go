@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -10,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/ui"
@@ -668,7 +670,7 @@ func TestPhaseFormReadsInTheOrderTheStepRuns(t *testing.T) {
 		// and the group beneath it — so asking for the prose first was
 		// asking somebody to write against a spec they had not seen.
 		"What kind of step is this?",
-		"Who runs this step",
+		"What does this step's work",
 		// A step that passes through asks HOW to go about it — the fields
 		// carry what to produce.
 		"How to go about it",
@@ -1709,7 +1711,7 @@ func TestADelegatesStoredModelAndReasoningStayVisible(t *testing.T) {
 	// tool step, which runs no model at all.
 	bare := MachinePhase{Name: "dig", Prompt: "look", Next: "answer", Agent: "ag-1"}
 	for _, f := range phaseFieldsFor(def, bare, editorCatalog{}) {
-		if (f.Field == "model" || f.Field == "think") && f.ShowWhen != "!agent;!tool" {
+		if (f.Field == "model" || f.Field == "think") && f.ShowWhen != "runner:!agent|tool" {
 			t.Errorf("%s should stay hidden when empty, got %q", f.Field, f.ShowWhen)
 		}
 	}
@@ -1964,8 +1966,8 @@ func TestStepControlsHideWhereTheRunnerIgnoresThem(t *testing.T) {
 		return out
 	}
 	pass := rules(def.Phases[0])
-	if got := pass["agent"].ShowWhen; got != "!tool;!pipeline;!machine" {
-		t.Errorf("an empty delegate should step aside for the other runners, got %q", got)
+	if got := pass["agent"].ShowWhen; got != "runner:agent" {
+		t.Errorf("an empty delegate should show only once a delegate is the answer, got %q", got)
 	}
 	if got := rules(MachinePhase{Name: "dig", Prompt: "look", Agent: "ag-1", Tool: "calc"})["agent"].ShowWhen; got != "" {
 		t.Errorf("a stored delegate must stay visible so it can be cleared, got %q", got)
@@ -2119,5 +2121,132 @@ func TestAStepsInstructionsAreAMarkdownDocument(t *testing.T) {
 	}
 	if got := typeOf(phaseFormFields(def)); got != "textarea" {
 		t.Errorf("the add form's instructions are a %q field", got)
+	}
+}
+
+// A step asks once what does its work. Picking a kind clears the other
+// three; a kind picked before anything of it is chosen survives the reload
+// the choice makes; the same kind posted again (every save posts it) leaves
+// a step holding two with both; and the tool section follows the answer.
+func TestAStepAsksOnceWhatDoesItsWork(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	def := SaveMachineDef(udb, MachineDef{
+		Owner: user, Name: "Runners", Start: "work", Unattended: true,
+		Phases: []MachinePhase{{Name: "work", Prompt: "do", Tool: "calc", Args: map[string]string{"x": "1"}}},
+	})
+	post := func(body string) MachinePhase {
+		t.Helper()
+		r := httptest.NewRequest("POST", "/api/machines/"+def.ID+"/phases?name=work", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		routed(app)(w, asUser(r, user))
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", body, w.Code, w.Body.String())
+		}
+		after, _ := LoadMachineDef(udb, user, def.ID)
+		ph, _ := after.Phase("work")
+		return ph
+	}
+	runnerOnLoad := func() string {
+		t.Helper()
+		r := httptest.NewRequest("GET", "/api/machines/"+def.ID+"/phases?name=work", nil)
+		w := httptest.NewRecorder()
+		routed(app)(w, asUser(r, user))
+		var rec map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &rec); err != nil {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
+		return fmt.Sprint(rec["runner"])
+	}
+
+	if got := runnerOnLoad(); got != runnerTool {
+		t.Fatalf("a step calling a tool reads as %q", got)
+	}
+	// The whole record is posted, the stale tool with it: the change of
+	// kind is what clears it.
+	ph := post(`{"runner":"pipeline","tool":"calc","prompt":"do"}`)
+	if ph.Tool != "" || len(ph.Args) != 0 || ph.Pipeline != "" {
+		t.Fatalf("picking a pipeline should clear the tool and choose nothing yet: %+v", ph)
+	}
+	if got := runnerOnLoad(); got != runnerPipeline {
+		t.Errorf("the picked kind did not survive the reload: %q", got)
+	}
+	if cur, _ := LoadMachineDef(udb, user, def.ID); app.stepRunners(cur)["work"] != runnerPipeline {
+		t.Errorf("the page's catalog does not carry the picked kind: %v", app.stepRunners(cur))
+	}
+
+	ph = post(`{"runner":"pipeline","pipeline":"Fact check"}`)
+	if ph.Pipeline != "Fact check" {
+		t.Fatalf("choosing the pipeline did not save: %+v", ph)
+	}
+	if _, pending := app.pendingRunners.Load(pendingRunnerKey(def.ID, "work")); pending {
+		t.Error("once one is chosen the step answers for itself")
+	}
+
+	// A step an import left holding two: the same kind posted again keeps
+	// both, so the second stays visible to be cleared.
+	ph = post(`{"agent":"ag-1"}`)
+	ph = post(`{"runner":"pipeline","pipeline":"Fact check","agent":"ag-1","prompt":"again"}`)
+	if ph.Pipeline != "Fact check" || ph.Agent != "ag-1" {
+		t.Errorf("a save that did not change the kind dropped a value: %+v", ph)
+	}
+	for _, f := range phaseFieldsFor(def, ph, editorCatalog{}) {
+		if f.Field == "agent" && f.ShowWhen != "" {
+			t.Errorf("a stored delegate must stay visible beside the pipeline, got %q", f.ShowWhen)
+		}
+	}
+
+	ph = post(`{"runner":"self","pipeline":"Fact check","agent":"ag-1"}`)
+	if ph.Pipeline != "" || ph.Agent != "" || runnerOnLoad() != runnerSelf {
+		t.Errorf("back to this agent should clear what did the work: %+v", ph)
+	}
+	r := httptest.NewRequest("POST", "/api/machines/"+def.ID+"/phases?name=work", strings.NewReader(`{"runner":"someone"}`))
+	w := httptest.NewRecorder()
+	routed(app)(w, asUser(r, user))
+	if w.Code != 400 {
+		t.Errorf("an unknown kind should be refused, got %d", w.Code)
+	}
+
+	// A kind left unchosen is forgotten after a while, not kept forever.
+	app.pendingRunners.Store(pendingRunnerKey(def.ID, "work"), pendingRunner{kind: runnerAgent, at: time.Now().Add(-2 * pendingRunnerTTL)})
+	if got := runnerOnLoad(); got != runnerSelf {
+		t.Errorf("a stale pick still answers: %q", got)
+	}
+
+	// The form: one question, the "which one" under it only for its kind,
+	// and the tool section only where a model of this step's own runs.
+	fields := map[string]ui.FormField{}
+	for _, f := range phaseFieldsFor(def, MachinePhase{Name: "work", Prompt: "do"}, editorCatalog{}) {
+		fields[f.Field] = f
+	}
+	if f := fields["runner"]; !f.ReloadOnChange || len(f.Options) == 0 {
+		t.Errorf("the question should be asked, and reload: %+v", f)
+	}
+	for field, kind := range map[string]string{"agent": "agent", "pipeline": "pipeline", "machine": "machine", "tool": "tool", "args": "tool"} {
+		if got := fields[field].ShowWhen; got != "runner:"+kind {
+			t.Errorf("%s should show only for %s, got %q", field, kind, got)
+		}
+	}
+	bare := MachinePhase{Name: "work", Prompt: "do"}
+	if !phaseShowsToolsAs(bare, runnerSelf) || phaseShowsToolsAs(bare, runnerAgent) || phaseShowsToolsAs(bare, runnerTool) {
+		t.Error("the tool section should follow the answer, picked kinds included")
+	}
+}
+
+// A kind with nothing to pick from is not offered, unless it is the answer.
+func TestOnlyKindsWithSomethingToPickAreOffered(t *testing.T) {
+	values := func(opts []ui.SelectOption) string {
+		var v []string
+		for _, o := range opts {
+			v = append(v, o.Value)
+		}
+		return strings.Join(v, ",")
+	}
+	none := []ui.SelectOption{{Value: "", Label: "(this agent runs the step)"}}
+	cat := editorCatalog{agents: none, pipelines: append(none, ui.SelectOption{Value: "Fact check"}), machines: none}
+	if got := values(runnerOptions(cat, runnerSelf)); got != "self,pipeline" {
+		t.Errorf("offered %q", got)
+	}
+	if got := values(runnerOptions(cat, runnerMachine)); got != "self,pipeline,machine" {
+		t.Errorf("the step's own answer must stay offered: %q", got)
 	}
 }

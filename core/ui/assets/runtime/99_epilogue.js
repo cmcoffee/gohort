@@ -425,7 +425,7 @@
     mountEl.appendChild(el('div', {class: 'ui-secnav'}, [rail, content]));
     // A phone lays the rail out as one row that scrolls sideways.
     if (window.uiEdgeFade) window.uiEdgeFade(rail);
-    var subPanels = [], items = [], slugs = [];
+    var subPanels = [], items = [], slugs = [], lastGroup = '';
     function activate(si) {
       for (var k = 0; k < subPanels.length; k++) subPanels[k].classList.toggle('ui-tab-hidden', k !== si);
       for (var m = 0; m < items.length; m++) items[m].classList.toggle('active', m === si);
@@ -442,6 +442,14 @@
       content.appendChild(sp);
       subPanels.push(sp);
       slugs.push(secnavSlug(s.title));
+      // A page-level rail whose sections name a group says where each group
+      // starts, so a long list reads as a few parts rather than one run of
+      // entries. On a tabbed page the group is the tab, so a rail inside a
+      // tab (groupSlug set) has nothing to add.
+      if (groupSlug == null && s.group && s.group !== lastGroup) {
+        rail.appendChild(el('div', {class: 'ui-secnav-group'}, [s.group]));
+      }
+      lastGroup = s.group || '';
       var ib = el('button', {type: 'button', class: 'ui-secnav-item' + (si === 0 ? ' active' : '')}, [s.title || ('Section ' + (si + 1))]);
       // Nesting: a rail whose sections are not a flat list says so.
       // Two entries that are ALTERNATIVES read exactly like two in

@@ -114,7 +114,10 @@ func stageFormFields(def PipelineDef, s PipelineStage, cat editorCatalog) []ui.F
 			Help:     "An earlier stage whose prompt emits a JSON array, or one of its declared list fields.",
 			Detail:   "For example \"plan.queries\". Capped at 12 items, 6 at a time."},
 		ui.FormField{Field: "count", Type: "number", Label: "At most this many passes",
-			ShowWhen: keepWhileSet(strconv.Itoa(s.Count), "kind:loop"),
+			// Count is shared with a panel's rounds and a gather's pages, so a
+			// count stored by either is not a loop's passes: kept visible only
+			// on a loop, as its two siblings are on theirs.
+			ShowWhen: keepWhileSet(chIf(s.Kind == StageLoop && s.Count > 0, strconv.Itoa(s.Count), ""), "kind:loop"),
 			Help:     "1-25. The hard ceiling: a loop that never satisfies its stop condition ends here."},
 		ui.FormField{Field: "until", Type: "text", Label: "Stop early when",
 			ShowWhen: keepWhileSet(s.Until, "kind:loop"),
@@ -200,8 +203,9 @@ func stageFormFields(def PipelineDef, s PipelineStage, cat editorCatalog) []ui.F
 			Detail:   "Needs web_search and fetch_url. Returns each page's [N], title and the passage most about the searches, with found and sources as fields."},
 		ui.FormField{Field: "count", Type: "number", Label: "Rounds", Min: 1, Max: PanelMaxRounds,
 			ShowWhen: keepWhileSet(chIf(s.Kind == StagePanel && s.Count > 0, strconv.Itoa(s.Count), ""), "kind:panel"),
-			Help: "One round is a poll: nobody has replied to anybody. Two is the smallest thing worth calling a debate. " +
-				"Voices times rounds is model calls, so three voices over three rounds is nine before anything is synthesized."},
+			Help:     "Voices times rounds is model calls: three voices over three rounds is nine.",
+			Detail: "One round is a poll: nobody has replied to anybody. Two is the smallest thing worth calling a debate. " +
+				"The nine calls of three voices over three rounds come before anything is synthesized."},
 		ui.FormField{Field: "reach", Type: "select", Label: "Tools this stage may reach",
 			// "all" is the default, not a stored choice: kept by it, the gate
 			// never closed and every kind showed a reach it ignores.
