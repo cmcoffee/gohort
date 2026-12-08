@@ -228,7 +228,16 @@ func phaseTags(p MachinePhase) []string {
 	// runs itself — which is the largest behavioural difference a box can
 	// hide. The name is not shown because the reference is stored as an
 	// id, and an id in a picture is noise.
-	if strings.TrimSpace(p.Agent) != "" {
+	//
+	// A pipeline or a child machine hides the same difference, so it is
+	// drawn too. One tag, picked in the order the runner checks them, so a
+	// box never claims two things run it.
+	switch {
+	case strings.TrimSpace(p.Pipeline) != "":
+		tags = append(tags, "pipeline")
+	case strings.TrimSpace(p.Machine) != "":
+		tags = append(tags, "machine")
+	case strings.TrimSpace(p.Agent) != "":
 		tags = append(tags, "delegated")
 	}
 	return tags

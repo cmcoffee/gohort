@@ -99,6 +99,49 @@ func TestTheGraphSaysWhenAStepIsNotRunByTheAgent(t *testing.T) {
 	}
 }
 
+// A pipeline or a child machine running a step is the same hidden
+// difference as another agent, and the box names which one kind it is:
+// the kind that runs, when an old record holds more than one.
+func TestTheGraphSaysWhenAPipelineOrAMachineRunsAStep(t *testing.T) {
+	for _, c := range []struct {
+		name      string
+		p         MachinePhase
+		want      string
+		forbidden []string
+	}{
+		{"pipeline", MachinePhase{Pipeline: "Summarize"}, "pipeline", []string{"machine", "delegated"}},
+		{"machine", MachinePhase{Machine: "Child"}, "machine", []string{"pipeline", "delegated"}},
+		{"pipeline over agent", MachinePhase{Pipeline: "Summarize", Agent: "ag-1"}, "pipeline", []string{"delegated"}},
+		{"machine over agent", MachinePhase{Machine: "Child", Agent: "ag-1"}, "machine", []string{"delegated"}},
+		{"pipeline over machine", MachinePhase{Pipeline: "Summarize", Machine: "Child"}, "pipeline", []string{"machine"}},
+		{"tool over all", MachinePhase{Tool: "fetch_url", Pipeline: "Summarize", Machine: "Child", Agent: "ag-1"}, "calls fetch_url", []string{"pipeline", "machine", "delegated"}},
+	} {
+		tags := phaseTags(c.p)
+		has := func(s string) bool {
+			for _, t := range tags {
+				if t == s {
+					return true
+				}
+			}
+			return false
+		}
+		if !has(c.want) {
+			t.Errorf("%s: want tag %q, got %q", c.name, c.want, tags)
+		}
+		for _, f := range c.forbidden {
+			if has(f) {
+				t.Errorf("%s: a box claims %q too, but that is not what runs it: %q", c.name, f, tags)
+			}
+		}
+		// The name is not drawn; the caption above the picture says it.
+		for _, ref := range []string{"Summarize", "Child", "ag-1"} {
+			if strings.Contains(strings.Join(tags, " "), ref) {
+				t.Errorf("%s: the reference %q should not be drawn: %q", c.name, ref, tags)
+			}
+		}
+	}
+}
+
 // exits_to bounds change_phase, which happens during a turn. A step that
 // passes on never holds one, so it bounds nothing there — reported, and
 // not drawn, because a drawn arrow would argue with the report.
