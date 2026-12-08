@@ -1103,14 +1103,14 @@ func applyTurnNotes(cfg AgentLoopConfig, history []Message) {
 	}
 	Debug("[agent_loop] turn note appended to the user turn (%d chars)", len(note))
 	if len(note) > turnNoteWarnChars && firstLongTurnNote(cfg) {
-		Warn("[agent_loop] turn note is %d chars: a long per-turn tail can cost the prompt cache on a hybrid model (Qwen 3.8 on vLLM keeps one restart point per request, at the last 1600-token boundary of its prompt, and a long tail can put that point past what the next conversation shares). Standing context (facts, notes, activity) belongs in the system prompt; keep turn notes short. Whether it cost anything shows in the first-token times of new conversations, beside the prefix-watch line saying whether their prompt matched the last one. Said once per agent until the server restarts.", len(note))
+		Warn("[agent_loop] turn note is %d chars: a long per-turn tail can cost the prompt cache (the next conversation shares only the prefix before it, and a server that keeps restart points at block boundaries, as vLLM does for hybrid models, can be left with none inside that prefix). Standing context (facts, notes, activity) belongs in the system prompt; keep turn notes short. Whether it cost anything shows in the first-token times of new conversations, beside the prefix-watch line saying whether their prompt matched the last one. Said once per agent until the server restarts.", len(note))
 	}
 	history[n-1].Content += "\n\n" + note
 }
 
 // turnNoteWarnChars is the length past which a turn note is warned about
-// (applyTurnNotes): about 500 tokens, a third of a vLLM cache block on the
-// hybrid worker model. Mirrored in apps/orchestrate's
+// (applyTurnNotes): about 500 tokens, a third of a 1600-token cache block on
+// Qwen 3.8, the hybrid model it was measured on. Mirrored in apps/orchestrate's
 // TestSavedFactsStayInTheSystemPrompt.
 const turnNoteWarnChars = 2000
 
