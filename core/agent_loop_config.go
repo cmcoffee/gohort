@@ -1103,7 +1103,7 @@ func applyTurnNotes(cfg AgentLoopConfig, history []Message) {
 	}
 	Debug("[agent_loop] turn note appended to the user turn (%d chars)", len(note))
 	if len(note) > turnNoteWarnChars && firstLongTurnNote(cfg) {
-		Warn("[agent_loop] turn note is %d chars: a long per-turn tail costs the prompt cache on a hybrid model (Qwen 3.8 on vLLM restarts only from the last 1600-token boundary of a previous prompt, so the next conversation starts cold). Standing context (facts, notes, activity) belongs in the system prompt; keep turn notes short. Said once per agent until the server restarts.", len(note))
+		Warn("[agent_loop] turn note is %d chars: a long per-turn tail can cost the prompt cache on a hybrid model (Qwen 3.8 on vLLM keeps one restart point per request, at the last 1600-token boundary of its prompt, and a long tail can put that point past what the next conversation shares). Standing context (facts, notes, activity) belongs in the system prompt; keep turn notes short. Whether it cost anything shows in the first-token times of new conversations, beside the prefix-watch line saying whether their prompt matched the last one. Said once per agent until the server restarts.", len(note))
 	}
 	history[n-1].Content += "\n\n" + note
 }
