@@ -438,24 +438,8 @@ func (T *Servitor) InvestigateSync(ctx context.Context, user, applianceID, quest
 	}()
 	// Synchronous: run the session INLINE (not `go`) so it blocks until the
 	// investigation finishes, then pull the final reply from its recorded events.
-	T.runSession(runCtx, sid, user, ownerUser, appliance, confirm, []Message{{Role: "user", Content: q}}, udb, false)
-	events, _ := probeSessions.SnapshotEvents(sid)
-	var reply, errText string
-	for _, ev := range events {
-		switch ev.Kind {
-		case "reply":
-			reply = ev.Text
-		case "error":
-			errText = ev.Text
-		}
-	}
-	if strings.TrimSpace(reply) == "" {
-		if strings.TrimSpace(errText) != "" {
-			return "", fmt.Errorf("investigate: %s", errText)
-		}
-		return "", fmt.Errorf("investigate: no answer produced")
-	}
-	return reply, nil
+	runInvestigation(T, runCtx, sid, user, ownerUser, appliance, confirm, []Message{{Role: "user", Content: q}}, udb)
+	return investigationAnswer(sid, nil)
 }
 
 // refQueryMatch reports whether text mentions any meaningful term (>=3 chars)

@@ -212,9 +212,10 @@ func TestWithNobodyWatchingTheInvestigationRunsInline(t *testing.T) {
 	app, _ := sourcesApp(t)
 	prevInv := runInvestigation
 	t.Cleanup(func() { runInvestigation = prevInv })
-	ran := false
-	runInvestigation = func(*Servitor, context.Context, string, string, string, Appliance, chan bool, []Message, Database) {
-		ran = true
+	ran, couldPark, actedFor := false, false, ""
+	runInvestigation = func(_ *Servitor, ctx context.Context, sid, _, _ string, _ Appliance, _ chan bool, _ []Message, _ Database) {
+		ran, couldPark, actedFor = true, approvalByLink(ctx) != nil, ActingAgent(ctx)
+		emit(sid, probeEvent{Kind: "reply", Text: "fine"})
 	}
 	prevRun, prevLink := TaskRunnerFunc, ConversationLinkFunc
 	t.Cleanup(func() { TaskRunnerFunc, ConversationLinkFunc = prevRun, prevLink })
@@ -228,12 +229,16 @@ func TestWithNobodyWatchingTheInvestigationRunsInline(t *testing.T) {
 		"a schedule, no live prompt":          {Username: "alice", ChatSessionID: "c1"},
 		"someone else in a shared agent chat": {Username: "bob", ChatSessionID: "c1", PendingApprovalPrompt: func(Authorization) {}},
 	} {
-		ran = false
-		// InvestigateSync tries the system for real here, and the fixture's
-		// has no host, so it ends at once; what matters is which path ran.
-		app.InvestigateForAgent(context.Background(), sess, "alice", "lab-box", "status?", "agent-1")
-		if ran {
+		ran, couldPark, actedFor = false, false, ""
+		out, err := app.InvestigateForAgent(context.Background(), sess, "alice", "lab-box", "status?", "agent-1")
+		if !ran || err != nil || out != "fine" {
+			t.Errorf("%s: the read-only run should answer: %q %v", name, out, err)
+		}
+		if couldPark {
 			t.Errorf("%s: should not start a session that can park", name)
+		}
+		if actedFor != "agent-1" {
+			t.Errorf("%s: the run should act for the agent, got %q", name, actedFor)
 		}
 	}
 }

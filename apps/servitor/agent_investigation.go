@@ -136,7 +136,15 @@ func (T *Servitor) InvestigateForAgent(ctx context.Context, sess *ToolSession, u
 	// link is for them: someone else in a shared agent's conversation gets
 	// the refusal, not a session they cannot open.
 	if !approvalByLinkPossible(sess) || sess.Username != user {
-		return T.InvestigateSync(WithActingAgent(ctx, agentID), user, applianceID, question)
+		answer, err := T.InvestigateSync(WithActingAgent(ctx, agentID), user, applianceID, question)
+		if err != nil {
+			return answer, err
+		}
+		udb := UserDB(T.DB, user)
+		if a, _, _, ok := T.resolveAppliance(user, udb, applianceID); ok {
+			answer = scrubLookupList(answer, T.lookupTerms(user, udb, a))
+		}
+		return answer, nil
 	}
 	if T == nil || T.DB == nil || user == "" || applianceID == "" {
 		return "", fmt.Errorf("investigate: missing user or system")
@@ -151,6 +159,7 @@ func (T *Servitor) InvestigateForAgent(ctx context.Context, sess *ToolSession, u
 		return "", fmt.Errorf("investigate: system %q not found", applianceID)
 	}
 	name := applianceLabel(appliance.Name, appliance.ID)
+	terms := T.lookupTerms(user, udb, appliance)
 	label := name + ": " + q
 	if len(label) > 80 {
 		label = label[:80]
@@ -194,7 +203,7 @@ func (T *Servitor) InvestigateForAgent(ctx context.Context, sess *ToolSession, u
 	for cmd == "" {
 		select {
 		case <-done:
-			return investigationAnswer(sid)
+			return investigationAnswer(sid, terms)
 		case <-ctx.Done():
 			cancel()
 			<-done
@@ -221,7 +230,7 @@ func (T *Servitor) InvestigateForAgent(ctx context.Context, sess *ToolSession, u
 			<-done
 			return TaskProduct{}, tctx.Err()
 		}
-		answer, err := investigationAnswer(sid)
+		answer, err := investigationAnswer(sid, terms)
 		if err != nil {
 			return TaskProduct{}, err
 		}
@@ -238,7 +247,7 @@ func (T *Servitor) InvestigateForAgent(ctx context.Context, sess *ToolSession, u
 		}
 		select {
 		case <-done:
-			return investigationAnswer(sid)
+			return investigationAnswer(sid, terms)
 		case <-ctx.Done():
 			cancel()
 			<-done
@@ -280,8 +289,9 @@ func humanizeWait(d time.Duration) string {
 	return fmt.Sprintf("%d minutes", int(d/time.Minute))
 }
 
-// investigationAnswer is the investigation's final reply, from its events.
-func investigationAnswer(sid string) (string, error) {
+// investigationAnswer is the investigation's final reply, from its events,
+// with terms taken out of its To look up list (lookup_scrub.go).
+func investigationAnswer(sid string, terms []string) (string, error) {
 	events, _ := probeSessions.SnapshotEvents(sid)
 	var reply, errText string
 	for _, ev := range events {
@@ -298,7 +308,7 @@ func investigationAnswer(sid string) (string, error) {
 		}
 		return "", fmt.Errorf("investigate: no answer produced")
 	}
-	return reply, nil
+	return scrubLookupList(reply, terms), nil
 }
 
 // noteOrigin adds who asked to the session's stored answer, so it says where
