@@ -124,8 +124,28 @@ func TestSpilledOutputExpires(t *testing.T) {
 		t.Fatalf("fresh capture must page: %v", err)
 	}
 	spilledNow = func() time.Time { return base.Add(spilledOutputTTL + time.Minute) }
-	if _, err := (OutputPage{ID: id, Offset: 100, Max: 100, Tool: "run_command"}).Read(); err == nil {
+	_, err := (OutputPage{ID: id, Offset: 100, Max: 100, Tool: "run_command"}).Read()
+	if err == nil {
 		t.Fatal("an expired capture must not page")
+	}
+	if !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("an expired capture is told it expired: %v", err)
+	}
+}
+
+// An id the agent made up is told no such id was given out, not that a
+// capture expired: it was asked for seconds after a result that was never cut.
+func TestAMadeUpOutputIDIsNotCalledExpired(t *testing.T) {
+	_, err := (OutputPage{ID: "turn1_some_query_1", Max: 100, Tool: "read_output"}).Read()
+	if err == nil {
+		t.Fatal("a made-up id must be an error")
+	}
+	if !strings.Contains(err.Error(), "not one this system gave out") || strings.Contains(err.Error(), "expired") {
+		t.Fatalf("a made-up id is told it was never given out: %v", err)
+	}
+	_, err = (OutputPage{ID: UUIDv4(), Max: 100, Tool: "read_output"}).Read()
+	if err == nil || !strings.Contains(err.Error(), "expired") {
+		t.Fatalf("an id of the issued shape that is not held reads as expired: %v", err)
 	}
 }
 

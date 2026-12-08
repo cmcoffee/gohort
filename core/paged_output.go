@@ -211,6 +211,11 @@ func (p OutputPage) ref() string {
 	return fmt.Sprintf("output_id=%q", p.ID)
 }
 
+// issuedOutputID is the shape of an id keepSpilled hands out. An id of any
+// other shape was made up by the agent (seen: "turn1_<tool>_1" for a result
+// that was never cut), so it is told that, not that a capture expired.
+var issuedOutputID = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
+
 // Read serves the page. An unknown id is an error the agent can act on: the
 // capture expired, or was made by another instance (a peer's exec keeps its
 // own store).
@@ -219,6 +224,9 @@ func (p OutputPage) Read() (string, error) {
 	if text == "" {
 		var ok bool
 		if text, ok = lookupSpilled(strings.TrimSpace(p.ID)); !ok {
+			if !issuedOutputID.MatchString(strings.TrimSpace(p.ID)) {
+				return "", fmt.Errorf("output_id %q is not one this system gave out: an id comes only from a TRUNCATED note on a result, as output_id=\"...\". A result without that note is already in the conversation in full; read it there.", p.ID)
+			}
 			return "", fmt.Errorf("output_id %q is unknown here: the capture has expired (kept %s), or was made by another instance; re-run the command", p.ID, spilledOutputTTL)
 		}
 	}
