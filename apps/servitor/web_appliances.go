@@ -36,6 +36,7 @@ func (T *Servitor) handleApplianceList(c *jsonapi.Call) (any, error) {
 				a.HasKey, a.PrivateKey = a.PrivateKey != "", ""
 				a.blankElevation()
 				a.LeadTierAvailable = AllLLMsPrivate()
+				a.IsolatedAvailable = isolatedAllowedFor(a.Owner)
 				items = append(items, a)
 				seen[a.ID] = true
 			}
@@ -63,6 +64,7 @@ func (T *Servitor) handleApplianceList(c *jsonapi.Call) (any, error) {
 					a.EnvVars = redactEnvVars(a.EnvVars)
 				}
 				a.LeadTierAvailable = AllLLMsPrivate()
+				a.IsolatedAvailable = isolatedAllowedFor(a.Owner)
 				items = append(items, a)
 				seen[id] = true
 			}
@@ -213,6 +215,7 @@ func (T *Servitor) handleApplianceSave(c *jsonapi.Call, req Appliance) (any, err
 	// snapshot of a deployment setting and go stale the moment that setting
 	// changed.
 	req.LeadTierAvailable = false
+	req.IsolatedAvailable = false
 	if !AllLLMsPrivate() && (req.OrchestratorTier == "lead" || req.WorkerTier == "lead") {
 		return nil, jsonapi.BadRequest("pinning this system to the lead model needs Admin → Models → Model Privacy turned on: " +
 			"Servitor handles credentials and log contents, so it stays on the worker until every configured model is private")
@@ -224,6 +227,7 @@ func (T *Servitor) handleApplianceSave(c *jsonapi.Call, req Appliance) (any, err
 	// an admin).
 	targetUDB := udb
 	owner := userID
+	wasIsolated := false
 	// Preserve sensitive/derived fields when updating without re-supplying them.
 	if !isNew {
 		existing, exOwner, exUDB, found := T.resolveAppliance(userID, udb, req.ID)
@@ -243,6 +247,12 @@ func (T *Servitor) handleApplianceSave(c *jsonapi.Call, req Appliance) (any, err
 		}
 		targetUDB = exUDB
 		owner = exOwner
+		wasIsolated = existing.Isolated
+		// Only the owner marks their system isolated: an admin who may edit
+		// it does not decide that the owner's commands stop asking.
+		if userID != exOwner {
+			req.Isolated, req.IsolatedEgress = existing.Isolated, existing.IsolatedEgress
+		}
 		// Write-only secrets. Every read path blanks these before the
 		// record leaves the server, so the edit form ALWAYS loads with
 		// them empty and an empty field on save means "not shown", never
@@ -323,6 +333,16 @@ func (T *Servitor) handleApplianceSave(c *jsonapi.Call, req Appliance) (any, err
 		req.LinkedRepos = kept
 	}
 	req.Owner = owner
+	// Isolated means something only where commands run, and sending data out
+	// is ticked only on top of it (isolated.go). Turning it on is refused
+	// where the deployment does not allow it for this owner; one already on
+	// is kept, and the run-time check is what stops it.
+	if !runsCommands(req.Type) || !req.Isolated {
+		req.Isolated, req.IsolatedEgress = false, false
+	}
+	if req.Isolated && !wasIsolated && !isolatedAllowedFor(owner) {
+		return nil, jsonapi.BadRequest("marking a system isolated is not allowed here: an administrator decides who may, under Site settings, Servitor")
+	}
 	// A repo is cloned on THIS server; refuse a source it must not reach
 	// before the record exists to be cloned (see validateRepoSource).
 	if req.Type == "repo" {
@@ -441,6 +461,7 @@ func (T *Servitor) handleAppliance(c *jsonapi.Call) (any, error) {
 		a.EnvVars = redactEnvVars(a.EnvVars)
 	}
 	a.LeadTierAvailable = AllLLMsPrivate()
+	a.IsolatedAvailable = isolatedAllowedFor(a.Owner)
 	return a, nil
 }
 

@@ -770,9 +770,9 @@ const allowedCommandsCap = 40
 // (or the owner) has allowed. Told nothing, an agent wrote the command in a
 // shape of its own ("sudo -n", an interpreter in front), was refused, and
 // reported Servitor as locked down. Empty when nothing is allowed.
-func allowedCommandsBlock(udb Database, agentID, applianceID string) string {
-	rules := rulesFor(udb, applianceID)
-	set, _ := ResolveCommandGrant(udb, agentID, applianceID)
+func allowedCommandsBlock(udb Database, agentID string, a Appliance, user string) string {
+	rules := rulesFor(udb, a.ID)
+	set, _ := resolveRunGrant(udb, agentID, a, user)
 	var cats []string
 	for _, c := range []RiskCategory{RiskDataMutate, RiskFileDelete, RiskNetEgress, RiskSysControl, RiskPkgInstall, RiskUnverified} {
 		if set[c] {

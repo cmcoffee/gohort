@@ -525,7 +525,7 @@ func (pr *probeRun) gateLine(cmd string, hits []risk_hit, shell bool) error {
 		// The scope is named in the status line because "why did that run
 		// without asking me" is the question anyone reads this for, and a
 		// bare "auto-allowed" cannot answer it.
-		set, scope := ResolveCommandGrant(pr.udb, ActingAgent(pr.ctx), pr.appliance.ID)
+		set, scope := resolveRunGrant(pr.udb, ActingAgent(pr.ctx), pr.appliance, pr.userID)
 		need, why := risk_needing_approval(hits, func(c RiskCategory) bool { return set[c] })
 		if need == RiskNone {
 			emit(pr.id, probeEvent{Kind: "status", Text: "Auto-allowed (" + hit_categories(hits) + " via " + string(scope) + "): " + cmd})
@@ -2222,7 +2222,7 @@ func (pr *probeRun) mapProbeTool() probeAction {
 						// mapping=true: this is the reconnaissance pass, so the
 						// worker persists through failures rather than handing
 						// the first dead end back to the investigator.
-						SystemPrompt:    buildProbeWorkerPrompt(pr.appliance, pr.scratch, true, pr.resolvedTools) + allowedCommandsBlock(pr.udb, ActingAgent(pr.ctx), pr.appliance.ID),
+						SystemPrompt:    buildProbeWorkerPrompt(pr.appliance, pr.scratch, true, pr.resolvedTools) + allowedCommandsBlock(pr.udb, ActingAgent(pr.ctx), pr.appliance, pr.userID),
 						Tools:           pr.workerLanes(pr.withFreshRunTool(pr.workerTools)),
 						MaxRounds:       12,
 						RouteKey:        "app.servitor",
@@ -2564,7 +2564,7 @@ func (pr *probeRun) mapInvestigate() probeAction {
 	pr.m.softNudgeFired = false
 	pr.m.firmNudgeFired = false
 	pr.m.invCfg = pr.guard.Apply(AgentLoopConfig{
-		SystemPrompt: buildInvestigatorSystemPrompt(pr.appliance, pr.resolvedTools) + allowedCommandsBlock(pr.udb, ActingAgent(pr.ctx), pr.appliance.ID),
+		SystemPrompt: buildInvestigatorSystemPrompt(pr.appliance, pr.resolvedTools) + allowedCommandsBlock(pr.udb, ActingAgent(pr.ctx), pr.appliance, pr.userID),
 		Tools:        pr.m.investigatorTools,
 		MaxRounds:    investigatorRoundBudget,
 		// The investigator's OWN stage, not the worker one. It borrowed
@@ -2865,7 +2865,7 @@ func (pr *probeRun) chatProbeTool() probeAction {
 					pr.guard.Apply(AgentLoopConfig{
 						// mapping=false: a chat probe stops at the first dead end and
 						// lets the investigator pick the next angle.
-						SystemPrompt:    buildProbeWorkerPrompt(pr.appliance, pr.scratch, false, pr.resolvedTools) + allowedCommandsBlock(pr.udb, ActingAgent(pr.ctx), pr.appliance.ID),
+						SystemPrompt:    buildProbeWorkerPrompt(pr.appliance, pr.scratch, false, pr.resolvedTools) + allowedCommandsBlock(pr.udb, ActingAgent(pr.ctx), pr.appliance, pr.userID),
 						Tools:           pr.workerLanes(pr.withFreshRunTool(pr.workerTools)),
 						MaxRounds:       15,
 						RouteKey:        "app.servitor",

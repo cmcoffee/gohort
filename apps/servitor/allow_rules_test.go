@@ -436,13 +436,13 @@ func TestSudoNonInteractiveIsHarmless(t *testing.T) {
 // refused, and reported Servitor as locked down.
 func TestTheInvestigatorIsToldWhatRunsWithoutAsking(t *testing.T) {
 	udb := &DBase{Store: kvlite.MemStore()}
-	if got := allowedCommandsBlock(udb, "", "box-1"); got != "" {
+	if got := allowedCommandsBlock(udb, "", Appliance{ID: "box-1"}, ""); got != "" {
 		t.Errorf("with nothing allowed: %q", got)
 	}
 	udb.Set(alwaysAllowTable, alwaysAllowKey("box-1", "sudo /opt/tool.py <flags>"), true)
 	udb.Set(alwaysAllowTable, alwaysAllowKey("box-2", "rm -rf /srv/cache"), true)
 	saveAllowedCategories(udb, map[string]bool{string(RiskSysControl): true})
-	got := allowedCommandsBlock(udb, "", "box-1")
+	got := allowedCommandsBlock(udb, "", Appliance{ID: "box-1"}, "")
 	for _, want := range []string{"Commands that run without asking here", "- `/opt/tool.py`, with anything after it (with or without sudo)", "no interpreter, no cd", "system control"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the block lacks %q:\n%s", want, got)
@@ -452,7 +452,7 @@ func TestTheInvestigatorIsToldWhatRunsWithoutAsking(t *testing.T) {
 		t.Error("another system's rule is in this one's block")
 	}
 	src, _ := os.ReadFile("probe_session.go")
-	if n := strings.Count(string(src), "+ allowedCommandsBlock(pr.udb, ActingAgent(pr.ctx), pr.appliance.ID)"); n != 3 {
+	if n := strings.Count(string(src), "+ allowedCommandsBlock(pr.udb, ActingAgent(pr.ctx), pr.appliance, pr.userID)"); n != 3 {
 		t.Errorf("the block reaches %d of the 3 prompts that write commands (two worker prompts, the investigator)", n)
 	}
 }

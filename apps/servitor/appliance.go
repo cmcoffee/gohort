@@ -71,6 +71,14 @@ type Appliance struct {
 	// addresses and networks, on top of the built-in local ones and the
 	// domain of Host (lookup_scope.go). Anywhere else asks as net_egress.
 	LookupAllow []string `json:"lookup_allow,omitempty"`
+	// Isolated marks a machine nothing can reach out of: on it the owner's
+	// own runs and agents run commands without asking, except sending data
+	// out unless IsolatedEgress is set too (isolated.go). Only the owner sets
+	// it, and only where the deployment allows; IsolatedAvailable says
+	// whether it does, for the form, and is never stored.
+	Isolated          bool `json:"isolated,omitempty"`
+	IsolatedEgress    bool `json:"isolated_egress,omitempty"`
+	IsolatedAvailable bool `json:"isolated_available,omitempty"`
 
 	// Command fields (Type == "command")
 	Command string   `json:"command"`  // local command name or path

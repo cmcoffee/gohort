@@ -1092,6 +1092,31 @@
            'Private addresses, names with no dot, .local and .internal names, and the domain of this system\'s host are always included. ' +
            'A lookup anywhere else asks first, because the name it sends can carry data off the system.']),
       ]);
+      // Isolated machine (isolated.go): the owner's own commands run without
+      // asking, sending data out only when ticked too. Shown where the
+      // deployment allows it for the owner, or where it is already on, so
+      // it can be turned off.
+      var isoIn = el('input', {type: 'checkbox'});
+      isoIn.checked = !!rec.isolated;
+      var isoEgressIn = el('input', {type: 'checkbox'});
+      isoEgressIn.checked = !!rec.isolated_egress;
+      var isoEgressRow = el('label', {class: 'ui-servitor-inline'}, [isoEgressIn, ' Let commands send data out too']);
+      function syncIso() {
+        isoEgressRow.style.display = isoIn.checked ? '' : 'none';
+        if (!isoIn.checked) isoEgressIn.checked = false;
+      }
+      isoIn.addEventListener('change', syncIso);
+      syncIso();
+      var isolatedSection = el('div', {class: 'ui-servitor-app-section'}, [
+        el('label', {class: 'ui-servitor-inline'}, [isoIn, ' Isolated machine: commands run without asking']),
+        isoEgressRow,
+        el('div', {class: 'ui-form-hint'},
+          ['Only for a lab or throwaway machine nothing can reach out of. Your own commands and your own agents\' commands run here without asking, ' +
+           'and each still shows in the session. Sending data out keeps asking unless you tick it too: gohort cannot check the machine is isolated, ' +
+           'and if it is not, that is how data leaves. People and agents you share this system with are asked as before. Only the system\'s owner can change this.' +
+           (rec.isolated && !rec.isolated_available ? ' The administrator no longer allows isolated systems, so this has no effect.' : '')]),
+      ]);
+      var isolatedShown = !!(rec.isolated_available || rec.isolated);
       var cmdSection = el('div', {class: 'ui-servitor-app-section'}, [
         el('label', {}, ['Command *']), cmdIn,
         el('div', {class: 'ui-form-hint'},
@@ -1684,6 +1709,7 @@
         sshSection.style.display = t === 'ssh' ? '' : 'none';
         cmdSection.style.display = t === 'command' ? '' : 'none';
         lookupSection.style.display = (t === 'ssh' || t === 'command') ? '' : 'none';
+        isolatedSection.style.display = (isolatedShown && t === 'ssh') ? '' : 'none';
         repoSection.style.display = t === 'repo' ? '' : 'none';
         bundleSection.style.display = t === 'bundle' ? '' : 'none';
         toolsetSection.style.display = t === 'toolset' ? '' : 'none';
@@ -1866,7 +1892,7 @@
 
       var body = el('div', {class: 'ui-pl-modal-body'}, [
         el('label', {}, ['Name *']), nameIn,
-        typeRow, sshSection, cmdSection, lookupSection, repoSection, bundleSection, toolsetSection, remoteSection, workspaceSection,
+        typeRow, sshSection, cmdSection, lookupSection, isolatedSection, repoSection, bundleSection, toolsetSection, remoteSection, workspaceSection,
         el('label', {}, ['Custom Instructions']), instrIn,
         el('label', {}, ['Persona']),
         personaNameIn, personaPromptIn,
@@ -1899,6 +1925,8 @@
             command:        cmdIn.value.trim(),
             work_dir:       workIn.value.trim(),
             tools_only:     toolsOnlyIn.checked,
+            isolated:       isoIn.checked,
+            isolated_egress: isoIn.checked && isoEgressIn.checked,
             lookup_allow:   lookupIn.value.split('\n').map(function(s){return s.trim();}).filter(Boolean),
             env_vars:       envIn.value.split('\n').map(function(s){return s.trim();}).filter(Boolean),
             repo_url:       repoSourceIn.value === 'local' ? '' : repoUrlIn.value.trim(),

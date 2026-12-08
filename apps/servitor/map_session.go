@@ -167,7 +167,7 @@ func (T *Servitor) runMapAppSession(ctx context.Context, id, userID, ownerUser s
 			// without asking me" is the question anyone reads this for, and a
 			// bare "auto-allowed" cannot answer it.
 			// Every risk on the line must be covered, not just the first.
-			set, scope := ResolveCommandGrant(udb, ActingAgent(ctx), appliance.ID)
+			set, scope := resolveRunGrant(udb, ActingAgent(ctx), appliance, userID)
 			need, why := risk_needing_approval(hits, func(c RiskCategory) bool { return set[c] })
 			if need == RiskNone {
 				emit(id, probeEvent{Kind: "status", Text: "Auto-allowed (" + hit_categories(hits) + " via " + string(scope) + "): " + cmd})
