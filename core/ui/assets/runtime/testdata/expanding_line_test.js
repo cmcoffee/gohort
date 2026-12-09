@@ -179,6 +179,6 @@ var basics = fs.readFileSync(__dirname + '/../10_basics.js', 'utf8');
 var branch = basics.match(/if \(useExpand\) \{[\s\S]*?\n        \} else \{([\s\S]*?)\n        \}\n      \} else if \(t === 'select'\)/);
 check('an inline form textarea goes through uiExpandingLine at its rows',
   !!branch && /window\.uiExpandingLine\(input, \{openRows: f\.rows \|\| 3\}\)/.test(branch[1]));
-check('its row is what the field appends', /fieldWrap\.appendChild\(xlineRow \|\| input\)/.test(basics));
+check('its row is what the field appends', /fieldWrap\.appendChild\(xlineRow \|\| (browseRow \|\| )?input\)/.test(basics));
 
 if (fail) { console.log(fail + ' FAIL'); process.exit(1); }

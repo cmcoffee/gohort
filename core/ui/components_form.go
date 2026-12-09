@@ -750,6 +750,21 @@ type FormField struct {
 	// sits on the last step. TestLabel is the button's text.
 	TestURL   string `json:"test_url,omitempty"`
 	TestLabel string `json:"test_label,omitempty"`
+	// Browse puts a Browse... button beside a text field that holds a path
+	// on the server: "folder" picks a folder, "file" a file. It opens a
+	// picker over BrowseURL, which answers GET ?path=<folder>[&mode=folder]
+	// with {path, parent, entries: [{name, path, dir, exec, link}], more,
+	// writable, free, can_find, can_preview}. can_find lets the picker search
+	// by name (GET ?find=<name>, the same shape, entries holding full paths);
+	// can_preview shows a picked file's {text} from GET ?preview=<path>, for
+	// what a program prints for --help. The box stays a box: a typed path
+	// works, and the picker opens on it. What may be listed, and who may ask,
+	// is the endpoint's to decide.
+	Browse    string `json:"browse,omitempty"`
+	BrowseURL string `json:"browse_url,omitempty"`
+	// BrowseMkdir adds New folder to the picker: it POSTs {path, name} to
+	// BrowseURL and opens the {path} it answers with.
+	BrowseMkdir bool `json:"browse_mkdir,omitempty"`
 	// Invert shows and writes the OPPOSITE of the stored value, for a toggle
 	// whose field is negative: no_network, hold_this, disabled_that.
 	//

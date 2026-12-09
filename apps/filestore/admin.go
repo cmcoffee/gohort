@@ -323,7 +323,6 @@ func (T *FileStoreApp) adminSection() ui.Section {
 							Width:    "620px",
 							Body: ui.FormPanel{
 								Assist:      true,
-								AssistOpen:  true,
 								PostURL:     "/filestore/api/commands?slug={slug}",
 								SubmitLabel: "Add command",
 								Fields:      actionFormFields(),
@@ -428,7 +427,6 @@ func (T *FileStoreApp) adminSection() ui.Section {
 				Width:    "560px",
 				Body: ui.FormPanel{
 					Assist:      true,
-					AssistOpen:  true,
 					PostURL:     "/filestore/api/stores",
 					SubmitLabel: "Add store",
 					// Who may reach it, first: a store made without it
@@ -454,7 +452,8 @@ func actionFormFields() []ui.FormField {
 			Help:   "What the button says.",
 			Detail: "Name it for what it DOES to the folder, since that is what the person clicking it is deciding."},
 		{Field: "command", Type: "text", Label: "Command", Placeholder: "/opt/bin/unpack",
-			Help:   "Absolute path. It is called as `<command> <folder>`. A link is followed when you save, and the command stops running if it later leads elsewhere.",
+			Browse: "file", BrowseURL: "/filestore/api/browse",
+			Help:   "Absolute path: Browse finds a program by name and shows what it prints for --help. It is called as `<command> <folder>`. A link is followed when you save, and the command stops running if it later leads elsewhere.",
 			Detail: "For a two-phase command it is called a second time as `<command> <folder> <input>`. It runs with NO shell, so quoting and metacharacters have nowhere to happen."},
 		{Field: "two_phase", Type: "toggle", Label: "Two phases (asks for input)",
 			Help:   "Whether the command runs once, or twice with a value from the person in between.",
@@ -493,7 +492,8 @@ func storeFormFields() []ui.FormField {
 			Help:   "Shown in the agent's Sources picker, and in the tool descriptions an attached agent reads.",
 			Detail: "The tool NAMES come from a handle minted from this name the first time the store is saved (\"Build logs\" becomes search_build_logs), and that handle does not change afterwards. RENAMING A STORE CHANGES THE LABEL, NOT THE TOOL NAMES.\n\nIt has to work that way: the handle is what agent attachments are keyed on and what a minted command tool's frozen path_scope names, so moving it would break every approved tool pointed at this store. The Agent tools column shows the names in force."},
 		{Field: "path", Type: "text", Label: "Folder", Placeholder: "/var/log/builds",
-			Help:   "Absolute path on this server. Temporary and a retention window delete from it, and need write access here.",
+			Browse: "folder", BrowseURL: "/filestore/api/browse", BrowseMkdir: true,
+			Help:   "Absolute path on this server: Browse to pick one or make a new one. Temporary and a retention window delete from it, and need write access here.",
 			Detail: "The folder itself is what an agent attaches to; its subfolders, if any, are what a search can be scoped to."},
 		{Field: "evidence", Type: "toggle", Label: "Index folders as evidence",
 			Help:   "Index each subfolder like an evidence bundle, and give attached agents a summary and a timeline of it. Off by default.",
@@ -562,6 +562,10 @@ func (T *FileStoreApp) registerRoutes() {
 	}.Serve)
 	T.HandleFunc("/api/upload", T.handleUpload)
 	T.HandleFunc("/api/commands/run", jsonapi.Post(T.DB, T.handleCommand))
+	T.HandleFunc("/api/browse", jsonapi.Methods{
+		"GET":  jsonapi.Get(T.DB, T.handleBrowse),
+		"POST": jsonapi.Post(T.DB, T.handleMkdir),
+	}.Serve)
 	T.HandleFunc("/api/commands", jsonapi.Methods{
 		"GET":    jsonapi.Get(T.DB, T.handleCommands),
 		"POST":   jsonapi.Post(T.DB, T.handleCommandSave),

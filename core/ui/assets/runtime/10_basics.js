@@ -2501,6 +2501,253 @@
       });
     }
 
+    // openPathBrowser is a text field's Browse... (FormField.Browse): a
+    // picker over f.browse_url for a folder or a file on the server, which
+    // calls pick with the path chosen. The endpoint says what it can do
+    // (can_find, can_preview); the picker only offers that.
+    function openPathBrowser(f, start, pick) {
+      var mode = f.browse === 'file' ? 'file' : 'folder';
+      var base = f.browse_url + (f.browse_url.indexOf('?') >= 0 ? '&' : '?');
+      function getJSON(query, ctl) {
+        return fetch(base + query, {cache: 'no-store', signal: ctl ? ctl.signal : undefined}).then(function(r) {
+          return r.text().then(function(t) {
+            var d = null;
+            try { d = JSON.parse(t); } catch (_) {}
+            if (!r.ok) throw new Error((d && (d.error || d.message)) || String(t || '').trim() || ('HTTP ' + r.status));
+            return d || {};
+          });
+        });
+      }
+      // spin shows that a wait is alive: braille frames, and the seconds
+      // once it passes three.
+      function spin(node, label) {
+        var frames = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏', fi = 0, started = Date.now();
+        function paint() {
+          var secs = Math.round((Date.now() - started) / 1000);
+          node.textContent = frames.charAt(fi++ % frames.length) + ' ' + label + (secs >= 3 ? ' - ' + secs + 's' : '');
+        }
+        paint();
+        var timer = setInterval(paint, 120);
+        return function() { clearInterval(timer); };
+      }
+      window.uiOpenModal({
+        title: mode === 'file' ? 'Choose a file' : 'Choose a folder',
+        width: '42rem',
+        actions: [{label: 'Cancel'}],
+        mount: function(body, modal) {
+          var crumbs = el('div', {class: 'ui-browse-crumbs'});
+          var status = el('div', {class: 'ui-browse-status'});
+          var filter = el('input', {type: 'text', class: 'ui-form-input', placeholder: 'Filter this folder'});
+          filter.setAttribute('autocomplete', 'off');
+          var list = el('div', {class: 'ui-browse-list'});
+          var preview = el('div', {class: 'ui-browse-preview'});
+          preview.style.display = 'none';
+          [crumbs, status, filter, list, preview].forEach(function(n) { body.appendChild(n); });
+          var mk = null;
+          if (f.browse_mkdir) {
+            mk = modal.addAction(el('button', {type: 'button', class: 'ui-row-btn'}, ['New folder']));
+          }
+          var use = modal.addAction(el('button', {type: 'button', class: 'ui-row-btn primary'},
+            [mode === 'file' ? 'Use this file' : 'Use this folder']));
+          var data = null, found = null, picked = null, ctl = null, previewCtl = null, stopSpin = null;
+          function abortAll() {
+            if (ctl) ctl.abort();
+            if (previewCtl) previewCtl.abort();
+            if (stopSpin) stopSpin();
+          }
+          function setUse() {
+            use.disabled = mode === 'file' ? !picked : !data;
+          }
+          function fail(msg) {
+            list.innerHTML = '';
+            list.appendChild(el('div', {class: 'ui-suggest-empty', style: 'color:var(--danger, #e06c75);white-space:pre-line'}, [msg]));
+          }
+          function request(query, label, then) {
+            abortAll();
+            ctl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+            list.innerHTML = '';
+            var wait = el('div', {class: 'ui-suggest-empty'});
+            list.appendChild(wait);
+            stopSpin = spin(wait, label);
+            getJSON(query, ctl).then(function(d) {
+              if (stopSpin) stopSpin();
+              then(d);
+            }).catch(function(err) {
+              if (stopSpin) stopSpin();
+              if (err && err.name === 'AbortError') return;
+              fail(String((err && err.message) || err));
+            });
+          }
+          function load(path) {
+            request('path=' + encodeURIComponent(path || '') + (mode === 'folder' ? '&mode=folder' : ''), 'Opening', function(d) {
+              data = d; found = null; picked = null;
+              filter.value = '';
+              filter.placeholder = (mode === 'file' && d.can_find)
+                ? 'Filter this folder, or press Enter to search for a program by name'
+                : 'Filter this folder';
+              hidePreview();
+              paintCrumbs();
+              paint();
+              // A file already in the box is picked again, so Use keeps it.
+              if (mode === 'file' && start) {
+                (d.entries || []).forEach(function(e) { if (e.path === start && !e.dir) choose(e); });
+              }
+            });
+          }
+          function paintCrumbs() {
+            crumbs.innerHTML = '';
+            if (found) {
+              var back = el('button', {type: 'button', class: 'ui-browse-crumb'}, ['Back to ' + data.path]);
+              back.addEventListener('click', function() { found = null; picked = null; hidePreview(); paintCrumbs(); paint(); });
+              crumbs.appendChild(back);
+              status.textContent = found.entries.length
+                ? 'Programs whose names hold "' + found.query + '"' + (found.more ? ', the first ' + found.entries.length : '')
+                : '';
+              setUse();
+              return;
+            }
+            var p = data.path || '';
+            var sep = (p.indexOf('\\') >= 0 && p.indexOf('/') < 0) ? '\\' : '/';
+            var parts = p.split(sep).filter(function(x) { return x !== ''; });
+            var acc = '';
+            if (data.parent) {
+              var up = el('button', {type: 'button', class: 'ui-row-btn compact', title: 'Up to ' + data.parent}, ['Up']);
+              up.addEventListener('click', function() { load(data.parent); });
+              crumbs.appendChild(up);
+            }
+            var root = el('button', {type: 'button', class: 'ui-browse-crumb'}, [sep === '/' ? '/' : (parts[0] || p) + sep]);
+            var rootPath = sep === '/' ? '/' : (parts[0] || '') + sep;
+            root.addEventListener('click', function() { load(rootPath); });
+            crumbs.appendChild(root);
+            acc = sep === '/' ? '' : (parts.shift() || '');
+            parts.forEach(function(part, i) {
+              acc = acc + sep + part;
+              var target = acc;
+              if (i > 0 || sep !== '/') crumbs.appendChild(el('span', {class: 'ui-browse-sep'}, [sep]));
+              var b = el('button', {type: 'button', class: 'ui-browse-crumb'}, [part]);
+              b.addEventListener('click', function() { load(target); });
+              crumbs.appendChild(b);
+            });
+            var bits = [];
+            if (mode === 'folder' || data.writable) {
+              bits.push(data.writable ? 'This server can write here' : 'This server cannot write here');
+            }
+            if (data.free) bits.push(fmtBytes(data.free) + ' free');
+            status.textContent = bits.join(', ');
+            if (mk) mk.disabled = !data.writable;
+            setUse();
+          }
+          function paint() {
+            var src = found ? found : data;
+            var entries = (src && src.entries) || [];
+            var q = filter.value.trim().toLowerCase();
+            list.innerHTML = '';
+            var shown = entries.filter(function(e) {
+              if (found) return true;
+              if (q) return e.name.toLowerCase().indexOf(q) >= 0;
+              return e.name.charAt(0) !== '.';
+            });
+            if (!shown.length) {
+              list.appendChild(el('div', {class: 'ui-suggest-empty'}, [
+                found ? 'No program here has "' + found.query + '" in its name.'
+                  : q ? 'Nothing here matches.' : (mode === 'folder' ? 'No folders in here.' : 'Nothing in here.')]));
+            }
+            shown.forEach(function(e) {
+              var b = el('button', {type: 'button', class: 'ui-browse-item' + (picked && picked.path === e.path ? ' picked' : '')});
+              b.appendChild(el('span', {class: 'ui-browse-icon'}, [e.dir ? '📁' : (e.exec ? '⚙' : '📄')]));
+              var txt = el('span', {class: 'ui-browse-item-name'}, [found ? e.path : e.name]);
+              if (e.link) txt.appendChild(el('span', {class: 'ui-browse-item-hook'}, [' → ' + e.link]));
+              b.appendChild(txt);
+              if (!e.dir && mode === 'folder') b.disabled = true;
+              b.addEventListener('click', function() {
+                if (e.dir) { load(e.path); return; }
+                if (mode === 'file') choose(e);
+              });
+              list.appendChild(b);
+            });
+            var more = src && src.more;
+            if (more) list.appendChild(el('div', {class: 'ui-suggest-empty'}, ['and ' + more + ' more not listed']));
+          }
+          function hidePreview() {
+            if (previewCtl) previewCtl.abort();
+            preview.style.display = 'none';
+            preview.innerHTML = '';
+          }
+          function choose(e) {
+            picked = e;
+            setUse();
+            Array.prototype.forEach.call(list.querySelectorAll('.ui-browse-item'), function(n) { n.classList.remove('picked'); });
+            paint();
+            hidePreview();
+            var src = found || data;
+            if (!e.exec || !src || !src.can_preview) return;
+            preview.style.display = '';
+            preview.appendChild(el('div', {class: 'ui-browse-preview-head'}, ['What ' + e.name + ' prints for --help']));
+            var out = el('pre', {class: 'ui-browse-preview-text'});
+            preview.appendChild(out);
+            previewCtl = (typeof AbortController !== 'undefined') ? new AbortController() : null;
+            var stop = spin(out, 'Running it with --help, in a sandbox');
+            getJSON('preview=' + encodeURIComponent(e.path), previewCtl).then(function(d) {
+              stop();
+              out.textContent = d.text || 'It printed nothing.';
+            }).catch(function(err) {
+              stop();
+              if (err && err.name === 'AbortError') return;
+              out.textContent = 'Could not read its help: ' + String((err && err.message) || err);
+            });
+          }
+          filter.addEventListener('input', function() { if (!found) paint(); });
+          filter.addEventListener('keydown', function(ev) {
+            if (ev.key !== 'Enter') return;
+            ev.preventDefault();
+            var q = filter.value.trim();
+            if (mode !== 'file' || !q || !data || !data.can_find) return;
+            request('find=' + encodeURIComponent(q), 'Searching for "' + q + '"', function(d) {
+              found = {entries: d.entries || [], more: d.more || 0, query: q, can_preview: d.can_preview};
+              picked = null;
+              hidePreview();
+              paintCrumbs();
+              paint();
+            });
+          });
+          use.addEventListener('click', function() {
+            var v = mode === 'file' ? (picked && picked.path) : (data && data.path);
+            if (!v) return;
+            abortAll();
+            pick(v);
+            modal.close();
+          });
+          if (mk) {
+            mk.addEventListener('click', function() {
+              if (!data) return;
+              window.uiPrompt('Name of the new folder, inside ' + data.path + ':', '').then(function(name) {
+                name = String(name || '').trim();
+                if (!name) return;
+                fetch(f.browse_url, {
+                  method: 'POST', cache: 'no-store',
+                  headers: {'Content-Type': 'application/json'},
+                  body: JSON.stringify({path: data.path, name: name}),
+                }).then(function(r) {
+                  return r.text().then(function(t) {
+                    var d = null;
+                    try { d = JSON.parse(t); } catch (_) {}
+                    if (!r.ok) throw new Error((d && (d.error || d.message)) || String(t || '').trim() || ('HTTP ' + r.status));
+                    return d || {};
+                  });
+                }).then(function(d) {
+                  load(d.path || data.path);
+                }).catch(function(err) {
+                  showToast('Could not make the folder: ' + String((err && err.message) || err));
+                });
+              });
+            });
+          }
+          setUse();
+          load(start);
+        },
+      });
+    }
+
     function save(field, value) {
       if (filled[field] && fieldEls[field] && fieldEls[field].classList) {
         delete filled[field];
@@ -2758,6 +3005,9 @@
       // xlineRow — set by the textarea branch for an inline box: the box and
       // its open arrow side by side, appended in the box's place below.
       var xlineRow = null;
+      // browseRow — set by the text branch for a field with Browse: the box
+      // and its Browse... button side by side, appended in the box's place.
+      var browseRow = null;
       var initial = current[f.field];
       if (initial == null) initial = '';
 
@@ -4165,6 +4415,18 @@
           fieldWrap.appendChild(dl);
         }
         if (f.suggestions_source) attachSuggestionsSource(f, input, dl, fieldWrap);
+        if (f.browse && f.browse_url) {
+          browseRow = el('div', {class: 'ui-form-browse-row'});
+          browseRow.appendChild(input);
+          var browseBtn = el('button', {type: 'button', class: 'ui-row-btn compact ui-form-browse-btn'}, ['Browse...']);
+          browseBtn.addEventListener('click', function() {
+            openPathBrowser(f, input.value.trim(), function(v) {
+              input.value = v;
+              save(f.field, v);
+            });
+          });
+          browseRow.appendChild(browseBtn);
+        }
         // A reload_on_change field is COMMIT-ON-BLUR, never debounced:
         // it renames the thing the page is addressing, and a mid-typing
         // save would rename it to whatever half-word was on screen 600ms
@@ -4200,7 +4462,7 @@
         // field is ALWAYS multi-line (that path has expand/Edit affordances
         // this one deliberately doesn't); set SingleLine on a value that must
         // stay one line — a handle, a URL, a slug — to opt out entirely.
-        if (!f.single_line && (t === 'text' || t === 'tel')) {
+        if (!f.single_line && !browseRow && (t === 'text' || t === 'tel')) {
           input.addEventListener('paste', function(ev) {
             var clip = ev.clipboardData || window.clipboardData;
             if (!clip) return;
@@ -4296,7 +4558,7 @@
       if (f.test_url) fieldWrap.appendChild(buildTestRow(f.test_url, f.test_label));
       // Skip generic input append when the toggle branch already
       // placed the switch into a [label, input] header row above.
-      if (!toggleHandled) fieldWrap.appendChild(xlineRow || input);
+      if (!toggleHandled) fieldWrap.appendChild(xlineRow || browseRow || input);
       if (f.help) fieldWrap.appendChild(el('span', {class: 'ui-form-help'}, [f.help]));
       if (f.detail && !f.label) {
         fieldWrap.appendChild(window.uiAttachInfo(

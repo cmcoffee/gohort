@@ -5236,7 +5236,7 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
  * A new scrolling column joins this list (ui TestNoItemInAScrollingColumnShrinks). */
 .ui-agent-convo-log > *, .ui-agent-activity-log > *, .ui-pl-transcript > *,
 .ui-chat-thread > *, .ui-assist-log > *, .ui-history > *, .ui-wb-list-body > *,
-.ui-agent-cmd-list > * {
+.ui-agent-cmd-list > *, .ui-browse-list > * {
   flex-shrink: 0;
 }
 /* The conversation reads in one centred column on a wide screen: the thread,
@@ -7673,3 +7673,31 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
 }
 .ui-row-menu > .ui-row-btn { justify-content: flex-start; text-align: left; width: 100%; }
 
+
+/* --- FormField Browse: a server path picker beside a text box --- */
+.ui-form-browse-row { display: flex; align-items: center; gap: 0.3rem; }
+.ui-form-browse-row > input { flex: 1 1 auto; min-width: 0; }
+.ui-form-browse-btn { flex-shrink: 0; white-space: nowrap; }
+.ui-browse-crumbs { display: flex; flex-wrap: wrap; align-items: center; gap: 0.15rem; font-size: var(--fs-sm); }
+.ui-browse-crumb {
+  background: none; border: none; color: var(--accent); cursor: pointer;
+  padding: 0.1rem 0.2rem; font: inherit; word-break: break-all;
+}
+.ui-browse-sep { color: var(--text-mute); }
+.ui-browse-status { font-size: var(--fs-sm); color: var(--text-mute); }
+.ui-browse-list { display: flex; flex-direction: column; gap: 0.25rem; max-height: 50vh; overflow-y: auto; }
+.ui-browse-item {
+  display: flex; align-items: center; gap: 0.5rem; text-align: left; cursor: pointer; font: inherit;
+  padding: 0.4rem 0.6rem; color: var(--text);
+  background: var(--bg-1); border: 1px solid var(--border); border-radius: 6px;
+}
+.ui-browse-item:hover:not(:disabled), .ui-browse-item.picked { border-color: var(--accent); background: var(--bg-2); }
+.ui-browse-item:disabled { cursor: default; opacity: 0.55; }
+.ui-browse-icon { flex-shrink: 0; }
+.ui-browse-item-name { flex: 1; min-width: 0; word-break: break-all; }
+.ui-browse-item-hook { color: var(--text-mute); font-size: var(--fs-sm); }
+.ui-browse-preview-head { font-size: var(--fs-sm); color: var(--text-mute); margin-bottom: 0.3rem; }
+.ui-browse-preview-text {
+  margin: 0; max-height: 14rem; overflow: auto; white-space: pre-wrap; font-size: var(--fs-sm);
+  background: var(--bg-sunk, rgba(127,127,127,0.06)); border: 1px solid var(--border); border-radius: 0.4rem; padding: 0.5rem;
+}
