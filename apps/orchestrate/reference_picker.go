@@ -32,6 +32,7 @@ package orchestrate
 
 import (
 	"fmt"
+	"sort"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -271,6 +272,33 @@ func agentSourcesFor(owner, agentID string) []ReferenceSelection {
 		return nil
 	}
 	return a.AttachedSources
+}
+
+// agentsWithSource is appagents.AgentsWithSource: the owner's own agents that
+// have the source among their Sources, by name.
+func agentsWithSource(owner, kind, itemID string) []appagents.WithSource {
+	db := agentStore(owner)
+	if db == nil {
+		return nil
+	}
+	var out []appagents.WithSource
+	for _, a := range listAgents(db, owner) {
+		if a.Owner != "" && a.Owner != owner {
+			continue
+		}
+		for _, s := range a.AttachedSources {
+			if s.Kind == kind && s.ItemID == itemID {
+				name := strings.TrimSpace(a.Name)
+				if name == "" {
+					name = a.ID
+				}
+				out = append(out, appagents.WithSource{ID: a.ID, Name: name, Writes: s.Writes})
+				break
+			}
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
+	return out
 }
 
 // setAgentSource is core.SetAgentSource: adds or removes one Source on an

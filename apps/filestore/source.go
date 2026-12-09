@@ -36,7 +36,7 @@ import (
 
 type storeSource struct{ app *FileStoreApp }
 
-func (s storeSource) Kind() string  { return "files" }
+func (s storeSource) Kind() string  { return storeSourceKind }
 func (s storeSource) Label() string { return "File stores" }
 
 // HasItems answers the cheap question cheaply: whether this user can reach any

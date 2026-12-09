@@ -15,6 +15,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/appagents"
 	"github.com/cmcoffee/gohort/core/ui"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
@@ -580,5 +581,29 @@ func TestATurnOnlyWriteToolGetsTheSwitch(t *testing.T) {
 	}
 	if diagLevel("source_writes_off") != diagLevelNote {
 		t.Error("the person's own switch is a note, not a block")
+	}
+}
+
+// Another app lists which of an owner's agents have one of its things among
+// their Sources, by name, with each one's "may make changes" switch.
+func TestAnotherAppListsTheAgentsWithASource(t *testing.T) {
+	_, udb, _ := newTestOrchestrate(t)
+	store := ReferenceSelection{Kind: "files", ItemID: "logs"}
+	for _, a := range []AgentRecord{
+		{ID: "a1", Owner: "alice", Name: "Wren", OrchestratorPrompt: "p", AttachedSources: []ReferenceSelection{store}},
+		{ID: "a2", Owner: "alice", Name: "ash", OrchestratorPrompt: "p", AttachedSources: []ReferenceSelection{{Kind: "files", ItemID: "logs", Writes: true}}},
+		{ID: "a3", Owner: "alice", Name: "Other", OrchestratorPrompt: "p", AttachedSources: []ReferenceSelection{{Kind: "files", ItemID: "archive"}}},
+	} {
+		if _, err := saveAgent(udb, a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := agentsWithSource("alice", "files", "logs")
+	want := []appagents.WithSource{{ID: "a2", Name: "ash", Writes: true}, {ID: "a1", Name: "Wren"}}
+	if len(got) != len(want) || got[0] != want[0] || got[1] != want[1] {
+		t.Errorf("agents = %+v, want %+v", got, want)
+	}
+	if got := agentsWithSource("mallory", "files", "logs"); len(got) != 0 {
+		t.Errorf("somebody else sees alice's agents: %+v", got)
 	}
 }

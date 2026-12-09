@@ -399,6 +399,41 @@ func (T *FileStoreApp) adminSection() ui.Section {
 							},
 						},
 
+						ui.Card{HTML: folderPanelHeading("Agents that use it",
+							"Your agents that have this store among their Sources, the same list each agent's own page shows. An agent works as you, so it reaches the store only while you are on it. Giving it the store approves no command: it runs only the ones with Agents on.")},
+						ui.Table{
+							Source: "/filestore/api/agents?slug={slug}",
+							RowKey: "agent",
+							Columns: []ui.Col{
+								{Field: "name", Label: "Agent", Flex: 1},
+								{Field: "may", Label: "May", Mute: true, Flex: 3},
+							},
+							RowActions: []ui.RowAction{
+								{Type: "button", Label: "Remove", Method: "DELETE",
+									PostTo:     "/filestore/api/agents?slug={slug}&agent={agent}",
+									Variant:    "danger",
+									Confirm:    "Take this store off the agent's Sources? It loses the store's tools at once.",
+									Optimistic: true},
+							},
+							EmptyText: "None of your agents has this store.",
+						},
+						ui.ModalButton{
+							Label:    "+ Give to an agent",
+							Title:    "Give this store to an agent",
+							Subtitle: "Adds it to the agent's Sources. Giving it again changes what it may do.",
+							Width:    "520px",
+							Body: ui.FormPanel{
+								PostURL:     "/filestore/api/agents?slug={slug}",
+								SubmitLabel: "Give",
+								Fields: []ui.FormField{
+									{Field: "agent_id", Type: "select", Label: "Agent", OptionsSource: "/orchestrate/api/console/agent-options"},
+									{Field: "writes", Type: "toggle", Label: "Run its commands and pull",
+										Help: "On, the agent also runs this store's commands that have Agents on, and pulls files in, while you have Full Access. Off, it only lists, searches and reads."},
+								},
+								Invalidate: []string{"/filestore/api/agents"},
+							},
+						},
+
 						ui.Card{HTML: folderPanelHeading("Settings", "")},
 						ui.FormPanel{
 							// view=form leaves allowed_users out: the form posts
@@ -602,6 +637,11 @@ func (T *FileStoreApp) registerRoutes() {
 		"DELETE": jsonapi.Delete(T.DB, T.handleAppGrantDelete),
 	}.Serve)
 	T.HandleFunc("/api/app-options", jsonapi.Get(T.DB, T.handleAppOptions))
+	T.HandleFunc("/api/agents", jsonapi.Methods{
+		"GET":    jsonapi.Get(T.DB, T.handleStoreAgents),
+		"POST":   jsonapi.Post(T.DB, T.handleStoreAgentGive, jsonapi.MaxBody(1<<16)),
+		"DELETE": jsonapi.Delete(T.DB, T.handleStoreAgentTake),
+	}.Serve)
 	T.HandleFunc("/api/pull/", T.handlePull())
 }
 

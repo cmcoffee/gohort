@@ -374,6 +374,7 @@ func (T *OrchestrateApp) wireSeams() {
 	messaging.ChannelAgentFor = channelAgentFor
 	ScheduleAgentFor = scheduleAgentFor
 	AgentSourcesFor, SetAgentSource = agentSourcesFor, setAgentSource
+	appagents.AgentsWithSource = agentsWithSource
 	appagents.CreateUserAgent = createUserAgent
 	// Events age out of saved notes and idle open items close, once a day.
 	startMemoryLifecycleLoop()

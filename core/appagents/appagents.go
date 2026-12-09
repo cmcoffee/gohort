@@ -167,3 +167,18 @@ type UserAgent struct {
 // name, which is made unique among the owner's agents. Set by the app that
 // owns agents (orchestrate); nil where none is compiled in.
 var CreateUserAgent func(owner string, a UserAgent) (id, name string, err error)
+
+// WithSource is one of a person's agents that has a given source among its
+// Sources, and whether it may make changes through it (the Source's Writes).
+type WithSource struct {
+	ID     string
+	Name   string
+	Writes bool
+}
+
+// AgentsWithSource lists the owner's agents that have chosen a source (kind
+// and item, as in core.ReferenceSelection), by name: for an app's own screen
+// that shows which agents reach something of its, beside the add
+// (core.SetAgentSource). Set by the app that owns agents (orchestrate); nil
+// where none is compiled in, read as none.
+var AgentsWithSource func(owner, kind, itemID string) []WithSource
