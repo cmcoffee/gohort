@@ -97,12 +97,19 @@ func sectionKey(name string) string {
 	return strings.ToLower(strings.Join(strings.Fields(name), " "))
 }
 
+// UntitledSection names the text above a document's first heading, as
+// SectionSizes reports it and as a section write addresses it.
+const UntitledSection = "(untitled)"
+
 // ApplyNoteSection replaces one section of a notes document and returns the
 // whole document back.
 //
 //   - a section that does not exist is created, appended at the end
 //   - an existing one is replaced IN PLACE, keeping its heading as first written
 //   - an empty body removes it; removing one that was never there changes nothing
+//   - UntitledSection is the text above the first heading, which has no
+//     heading to address it by: the size an over-limit refusal names, and
+//     before this, out of reach of a section write
 //
 // Order is stable on purpose. A block that reshuffles itself every turn cannot be
 // read as a diff, and it breaks the prompt prefix for no reason at all.
@@ -117,6 +124,19 @@ func ApplyNoteSection(text, name, body string) (string, error) {
 	body = strings.Trim(strings.ReplaceAll(body, "\r\n", "\n"), "\n")
 	key := sectionKey(name)
 	secs := splitSections(text)
+	if key == UntitledSection {
+		if len(secs) > 0 && secs[0].name == "" {
+			secs = secs[1:]
+		}
+		rest := tidy(joinSections(secs))
+		if body == "" {
+			return rest, nil
+		}
+		if rest == "" {
+			return body + "\n", nil
+		}
+		return body + "\n\n" + rest, nil
+	}
 
 	for i, s := range secs {
 		if s.name == "" || sectionKey(s.name) != key {
@@ -168,7 +188,7 @@ func SectionSizes(text string) []SectionSize {
 	for _, s := range splitSections(text) {
 		name := s.name
 		if name == "" {
-			name = "(untitled)"
+			name = UntitledSection
 		}
 		out = append(out, SectionSize{Name: name, Runes: len([]rune(s.raw))})
 	}

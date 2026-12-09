@@ -167,3 +167,23 @@ func TestOverCapAdviceNamesTheBiggest(t *testing.T) {
 		t.Errorf("a single section needs no advice, got %q", got)
 	}
 }
+
+// The text above the first heading is a section a write can name: replaced
+// or removed by "(untitled)", put first when there was none, every headed
+// section left as it was.
+func TestTheUntitledPartIsASection(t *testing.T) {
+	doc := "Old preamble.\nMore of it.\n\n## in flight\nDrafting.\n"
+	got, err := ApplyNoteSection(doc, UntitledSection, "New preamble.")
+	if err != nil || got != "New preamble.\n\n## in flight\nDrafting.\n" {
+		t.Errorf("replaced: %q %v", got, err)
+	}
+	if got, _ := ApplyNoteSection(doc, " (Untitled) ", ""); got != "## in flight\nDrafting.\n" {
+		t.Errorf("removed: %q", got)
+	}
+	if got, _ := ApplyNoteSection("## in flight\nDrafting.\n", UntitledSection, "First."); got != "First.\n\n## in flight\nDrafting.\n" {
+		t.Errorf("added where there was none: %q", got)
+	}
+	if got, _ := ApplyNoteSection("", UntitledSection, "Only."); got != "Only.\n" {
+		t.Errorf("into an empty block: %q", got)
+	}
+}

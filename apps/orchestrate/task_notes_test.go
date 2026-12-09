@@ -3,12 +3,14 @@ package orchestrate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/notes"
 )
 
@@ -244,6 +246,21 @@ func TestTheOwnerAndTheAgentWriteTheSameWay(t *testing.T) {
 	}
 	if got := tn.load().Text; !strings.Contains(got, "## in flight") {
 		t.Errorf("the section did not land as a heading the owner can see: %q", got)
+	}
+	// The owner writing in the panel is refused over the limit, never has
+	// the rest condensed: what they did not touch is not changed under them.
+	asked := 0
+	prev := fitNotes
+	fitNotes = func(context.Context, string, string, int) (string, error) { asked++; return "", errors.New("no") }
+	t.Cleanup(func() { fitNotes = prev })
+	tn.tool()[0].Handler(t.Context(), map[string]any{"section": "in flight", "text": strings.Repeat("x", OperatingNotesCap-300)})
+	r := httptest.NewRequest(http.MethodPost, "/api/task-notes?kind="+schedKindStanding+"&id=nightly", nil)
+	_, err := (&OrchestrateApp{}).taskNotesSave(&jsonapi.Call{User: "dale", R: r}, struct {
+		Text    string `json:"text"`
+		Section string `json:"section"`
+	}{Text: strings.Repeat("y", 400), Section: "more"})
+	if err == nil || asked != 0 {
+		t.Errorf("the owner's over-limit write: %v, condensing asked %d times", err, asked)
 	}
 }
 

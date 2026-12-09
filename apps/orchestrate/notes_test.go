@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/appagents"
@@ -322,8 +323,12 @@ func TestAWholeBlockWriteStillReplacesSections(t *testing.T) {
 // over-cap write is refused with the biggest named — never truncated. A memory
 // layer that quietly loses its middle is worse than one that says no: the agent
 // cannot tell it was cut, and reads back a sentence that stops.
+//
+// Refused when condensing the rest cannot make room (no model here, or one
+// that fails); TestAnOverLimitSectionIsKeptAndTheRestCondensed is when it can.
 func TestAnOverCapSectionIsRefusedAndNamesTheCost(t *testing.T) {
 	turn := notesTurn(t)
+	noFit(t)
 	callNotes(t, turn, map[string]any{"section": "hoard", "text": strings.Repeat("x", OperatingNotesCap-200)})
 
 	_, err := callNotes(t, turn, map[string]any{"section": "more", "text": strings.Repeat("y", 400)})
@@ -372,7 +377,9 @@ func TestTheOwnerEndpointTakesASectionToo(t *testing.T) {
 	if !strings.Contains(src, "Section string `json:\"section\"`") {
 		t.Error("POST .../notes must accept an optional section")
 	}
-	if strings.Count(src, "notes.ApplyNoteSection(") != 2 {
+	// Each path splices through it (the tool's fitting uses it too).
+	if !strings.Contains(src, "notes.ApplyNoteSection(ResolveOperatingNotes(m.udb, ns, m.agent.SeedNotes).Text, section, text)") ||
+		!strings.Contains(src, "notes.ApplyNoteSection(current, section, text)") {
 		t.Error("both the tool and the endpoint must splice through ApplyNoteSection — a second implementation drifts")
 	}
 	// The over-cap refusal is worded once, in core/notes, so the person
@@ -403,5 +410,124 @@ func TestTheNotesBlockNamesTheSectionRule(t *testing.T) {
 	// not using.
 	if RenderOperatingNotesBlock(OperatingNotes{}) != "" {
 		t.Error("no notes, no block")
+	}
+}
+
+// noFit stands in a condenser that always fails, for tests of the refusal.
+func noFit(t *testing.T) {
+	t.Helper()
+	prev := fitNotes
+	fitNotes = func(context.Context, string, string, int) (string, error) {
+		return "", errors.New("no model")
+	}
+	t.Cleanup(func() { fitNotes = prev })
+}
+
+// A section that leaves the block over its limit is saved exactly as the
+// agent wrote it, and the rest condensed to make room: the agent's section
+// put back word for word whatever the condensing did to it, the reply naming
+// what shrank and by how much, the version before kept in the history.
+func TestAnOverLimitSectionIsKeptAndTheRestCondensed(t *testing.T) {
+	turn := notesTurn(t)
+	hoard := strings.Repeat("x", OperatingNotesCap-300)
+	callNotes(t, turn, map[string]any{"text": "Preamble " + strings.Repeat("p", 150) + "\n\n## hoard\n" + hoard})
+	before := storedNotes(t, turn)
+	var targets []int
+	prev := fitNotes
+	t.Cleanup(func() { fitNotes = prev })
+	fitNotes = func(_ context.Context, doc, keep string, target int) (string, error) {
+		targets = append(targets, target)
+		if keep != "more" || !strings.Contains(doc, "yyyy") {
+			t.Errorf("asked to condense around %q: %q", keep, doc)
+		}
+		// Condensed, and the agent's own section mangled on the way.
+		return "Preamble, short.\n\n## hoard\nxx\n\n## more\ny\n", nil
+	}
+	mine := strings.Repeat("y", 400)
+	out, err := callNotes(t, turn, map[string]any{"section": "more", "text": mine})
+	if err != nil {
+		t.Fatalf("an over-limit section was refused: %v", err)
+	}
+	got := storedNotes(t, turn)
+	if !strings.HasSuffix(got, "## more\n"+mine) || !strings.Contains(got, "## hoard\nxx") || len([]rune(got)) > OperatingNotesCap {
+		t.Errorf("stored: %q", got)
+	}
+	if len(targets) != 1 || targets[0] >= OperatingNotesCap {
+		t.Errorf("asked for %v", targets)
+	}
+	if !strings.Contains(out, `"hoard"`) || !strings.Contains(out, "(untitled)") || !strings.Contains(out, "did not fit, so the rest of the block was condensed") || !strings.Contains(out, "history") {
+		t.Errorf("the reply does not say what was condensed: %q", out)
+	}
+	if h := LoadOperatingNotes(turn.udb, factsNamespace(turn.agent.ID)).History; len(h) == 0 || h[0] != before {
+		t.Error("the version before is not in the history")
+	}
+}
+
+// Condensing is tried twice, the second time asking for less; a result that
+// drops a section, or still runs over, is not taken, and the write is refused
+// as before with the block unchanged. A section too big to fit the rest
+// around is refused without asking, and so is a person's write in the notes
+// panel: what they did not touch is not changed under them.
+func TestCondensingThatCannotFitIsRefused(t *testing.T) {
+	turn := notesTurn(t)
+	callNotes(t, turn, map[string]any{"text": "## hoard\n" + strings.Repeat("x", OperatingNotesCap-300) + "\n\n## keep\nk"})
+	before := storedNotes(t, turn)
+	var targets []int
+	prev := fitNotes
+	t.Cleanup(func() { fitNotes = prev })
+	// Every section there, but over the limit.
+	over := "## hoard\n" + strings.Repeat("z", OperatingNotesCap) + "\n\n## keep\nk\n"
+	answers := []string{"## hoard\nxx\n", over}
+	fitNotes = func(_ context.Context, doc, keep string, target int) (string, error) {
+		targets = append(targets, target)
+		a := answers[0]
+		answers = answers[1:]
+		return a, nil
+	}
+	if _, err := callNotes(t, turn, map[string]any{"section": "more", "text": strings.Repeat("y", 400)}); err == nil {
+		t.Fatal("a condensing that dropped a section, then ran over, was taken")
+	}
+	if len(targets) != 2 || targets[1] >= targets[0] {
+		t.Errorf("tried with %v", targets)
+	}
+	if storedNotes(t, turn) != before {
+		t.Error("a refused write changed the block")
+	}
+	// Over on the first try, and fitting on the second: taken.
+	answers = []string{over, "## hoard\nxx\n\n## keep\nk\n"}
+	targets = nil
+	if _, err := callNotes(t, turn, map[string]any{"section": "more", "text": strings.Repeat("y", 400)}); err != nil || len(targets) != 2 {
+		t.Errorf("a second try that fits was not taken: %v, tried %d times", err, len(targets))
+	}
+	callNotes(t, turn, map[string]any{"text": before})
+
+	targets = nil
+	if _, err := callNotes(t, turn, map[string]any{"section": "more", "text": strings.Repeat("y", OperatingNotesCap*3/4)}); err == nil || len(targets) != 0 {
+		t.Errorf("a section too big to fit the rest around: %v, asked %d times", err, len(targets))
+	}
+	ctx := context.WithValue(context.Background(), notesByPersonKey{}, true)
+	if _, err := turn.updateNotesToolDef().Handler(ctx, map[string]any{"section": "more", "text": strings.Repeat("y", 400)}); err == nil || len(targets) != 0 {
+		t.Errorf("a person's write was condensed: %v, asked %d times", err, len(targets))
+	}
+}
+
+// The worker is asked to shorten everything but the agent's section, within
+// the target, without thinking; a reply in a code fence is taken out of it.
+func TestTheWorkerCondensesAroundTheSection(t *testing.T) {
+	fake := &FakeLLM{Turns: []FakeTurn{{Content: "```markdown\n## hoard\nshort\n\n## more\nmine\n```"}}}
+	T := &OrchestrateApp{AppCore: AppCore{DB: &DBase{Store: kvlite.MemStore()}, LLM: fake}}
+	prevHost := agenthost.Get()
+	agenthost.Register(T)
+	t.Cleanup(func() { agenthost.Register(prevHost) })
+	out, err := fitNotesByWorker(context.Background(), "## hoard\nlong\n\n## more\nmine\n", "more", 1200)
+	if err != nil || out != "## hoard\nshort\n\n## more\nmine\n" {
+		t.Fatalf("condensed: %q %v", out, err)
+	}
+	p := fake.Prompt(0)
+	if !strings.Contains(p, "at most 1200 characters") || !strings.Contains(p, `headed "more" exactly as it is`) || !strings.Contains(p, "## hoard\nlong") {
+		t.Errorf("the prompt: %s", p)
+	}
+	if cfg := fake.Config(0); cfg.Think == nil || *cfg.Think {
+		t.Error("condensing thinks first")
 	}
 }

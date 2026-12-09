@@ -171,9 +171,120 @@ func notesToolParams(limit int) map[string]ToolParam {
 		},
 		"section": {
 			Type:        "string",
-			Description: "Optional. The name of the part to update: a short label you choose (\"in flight\", \"deployment quirks\"). Creates it the first time, replaces it in place afterwards, and leaves every other part of the block untouched. Matching ignores case and spacing, so write the same register the same way and it lands in the same place. Omit to rewrite the whole block.",
+			Description: "Optional. The name of the part to update: a short label you choose (\"in flight\", \"deployment quirks\"). Creates it the first time, replaces it in place afterwards, and leaves every other part of the block untouched. Matching ignores case and spacing, so write the same register the same way and it lands in the same place. \"(untitled)\" is the text above the first heading. Omit to rewrite the whole block. A section that leaves the block over the limit is saved as you wrote it, and the other sections are condensed to make room: the reply says which.",
 		},
 	}
+}
+
+// notesByPersonKey marks a notes write a person made in the notes panel.
+type notesByPersonKey struct{}
+
+// notesWrittenByPerson reports whether ctx is a person's write, which is
+// never condensed: what they did not touch is not changed under them.
+func notesWrittenByPerson(ctx context.Context) bool {
+	by, _ := ctx.Value(notesByPersonKey{}).(bool)
+	return by
+}
+
+// fitNotes condenses doc's sections other than keep to fit within limit
+// characters, by the worker model; a var so a test stands in for the model.
+var fitNotes = fitNotesByWorker
+
+// fitNotesAround is next, a notes block a section write left over limit,
+// with section's body exactly as written and the rest condensed to fit, and
+// what it condensed ("\"ENGAGED\" 1978 to 640, ..."). Every other section
+// must still be there and the whole must fit; else an error, and the write
+// is refused as it was. Tried twice, the second time asking for less.
+func fitNotesAround(ctx context.Context, next, section, body string, limit int) (string, string, error) {
+	alone, err := notes.ApplyNoteSection("", section, body)
+	if err != nil {
+		return "", "", err
+	}
+	if len([]rune(alone)) >= limit*3/4 {
+		return "", "", fmt.Errorf("the section alone is %d characters, too much of the %d to fit the rest around", len([]rune(alone)), limit)
+	}
+	before := map[string]int{}
+	for _, s := range notes.SectionSizes(next) {
+		before[s.Name] = s.Runes
+	}
+	var last error
+	for _, target := range []int{limit * 85 / 100, limit * 65 / 100} {
+		fitted, err := fitNotes(ctx, next, section, target)
+		if err != nil {
+			last = err
+			continue
+		}
+		// The agent's section as it wrote it, whatever the condensing did
+		// to it, in its place.
+		fitted, err = notes.ApplyNoteSection(fitted, section, body)
+		if err != nil {
+			last = err
+			continue
+		}
+		if n := len([]rune(fitted)); n > limit {
+			last = fmt.Errorf("condensed to %d characters, still over %d", n, limit)
+			continue
+		}
+		after := map[string]int{}
+		for _, s := range notes.SectionSizes(fitted) {
+			after[s.Name] = s.Runes
+		}
+		var missing, said []string
+		for _, s := range notes.SectionSizes(next) {
+			got, ok := after[s.Name]
+			switch {
+			case !ok && s.Name != notes.UntitledSection:
+				missing = append(missing, s.Name)
+			case got < s.Runes && !strings.EqualFold(s.Name, section):
+				said = append(said, fmt.Sprintf("%q %d to %d", s.Name, before[s.Name], got))
+			}
+		}
+		if len(missing) > 0 {
+			last = fmt.Errorf("condensing dropped %s", strings.Join(missing, ", "))
+			continue
+		}
+		if len(said) == 0 {
+			said = append(said, "the other sections")
+		}
+		return fitted, strings.Join(said, ", "), nil
+	}
+	return "", "", last
+}
+
+// fitNotesByWorker asks the worker model for doc with every section but keep
+// condensed, the whole within target characters.
+func fitNotesByWorker(ctx context.Context, doc, keep string, target int) (string, error) {
+	o, ok := agenthostApp()
+	if !ok {
+		return "", fmt.Errorf("no model to condense with")
+	}
+	prompt := fmt.Sprintf("Shorten these working notes to at most %d characters in total. They are an agent's notes on its own work, which it reads at the start of every turn.\n\n"+
+		"Rules:\n"+
+		"- Keep every line that starts with \"## \" exactly as written, and keep the sections in the same order.\n"+
+		"- Leave the section headed \"%s\" exactly as it is.\n"+
+		"- Shorten the other sections, and any text above the first heading: keep facts, names, numbers, ids, dates and anything still open; drop repetition, narration and what is plainly finished.\n"+
+		"- Add nothing that is not already in the notes.\n"+
+		"- Reply with the notes alone: no commentary and no code fence.\n\n"+
+		"The notes:\n\n%s", target, keep, doc)
+	resp, err := o.WorkerChat(ctx, []Message{{Role: "user", Content: prompt}}, WithThink(false), WithMaxTokens(2000))
+	if err != nil {
+		return "", err
+	}
+	if resp == nil {
+		return "", fmt.Errorf("the model gave nothing back")
+	}
+	out := strings.TrimSpace(resp.Content)
+	if strings.HasPrefix(out, "```") {
+		out = strings.TrimPrefix(out, "```")
+		if i := strings.Index(out, "\n"); i >= 0 {
+			out = out[i+1:]
+		}
+		out = strings.TrimSuffix(strings.TrimSpace(out), "```")
+	}
+	if strings.TrimSpace(out) == "" {
+		return "", fmt.Errorf("the model gave nothing back")
+	}
+	return strings.TrimSpace(out) + "\n", nil
 }
 
 // notesWriteHandler is the write half of update_notes, shared by the agent-wide
@@ -197,6 +308,18 @@ func notesWriteHandler(db Database, ns, seed string, c notesCopy, limit int) fun
 			if err != nil {
 				return "", err
 			}
+			// Over the limit, the agent's section is kept as written and the
+			// rest condensed to make room (fitNotesAround); a person writing
+			// in the notes panel is refused instead, and so is a write the
+			// condensing could not fit.
+			condensed := ""
+			if n := len([]rune(next)); n > limit && !notesWrittenByPerson(ctx) {
+				if fitted, said, err := fitNotesAround(ctx, next, section, text, limit); err == nil {
+					next, condensed = fitted, said
+				} else {
+					Debug("[notes] %s: condensing the rest to fit %q did not work: %v", ns, section, err)
+				}
+			}
 			if n := len([]rune(next)); n > limit {
 				// Named, not truncated. The model has the block in front of it
 				// and can compress the part that is actually costing; a silent
@@ -212,6 +335,11 @@ func notesWriteHandler(db Database, ns, seed string, c notesCopy, limit int) fun
 			}
 			if text == "" {
 				return fmt.Sprintf("Removed the %q section from %s. The rest of the block is unchanged.", section, c.name), nil
+			}
+			if condensed != "" {
+				Log("[notes] %s: %q saved, the rest condensed to fit: %s", ns, section, condensed)
+				return fmt.Sprintf("Updated the %q section of %s (%d of %d characters used). It did not fit, so the rest of the block was condensed to make room: %s. The version before is kept in the notes history. Check the condensed sections and put back anything that matters.",
+					section, c.name, len([]rune(next)), limit, condensed), nil
 			}
 			return fmt.Sprintf("Updated the %q section of %s (%d of %d characters used). The rest of the block is unchanged.",
 				section, c.name, len([]rune(next)), limit), nil

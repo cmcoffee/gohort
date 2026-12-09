@@ -327,7 +327,7 @@ func (T *OrchestrateApp) taskNotesSave(c *jsonapi.Call, body struct {
 	// Through the tool's own handler: one write path for both surfaces, so
 	// the cap, the splice and the refusal are the same sentence whoever is
 	// asking.
-	msg, err := tn.tool()[0].Handler(c.R.Context(), args)
+	msg, err := tn.tool()[0].Handler(context.WithValue(c.R.Context(), notesByPersonKey{}, true), args)
 	if err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
