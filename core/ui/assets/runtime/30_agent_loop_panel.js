@@ -7322,8 +7322,8 @@
       Object.keys(extraInputs).forEach(function(k) {
         body[k] = extraInputs[k].value;
       });
-      // Mix in the active per-session mode flags (private_mode,
-      // api_explorer_mode, etc.) — keyed by the mode's send_field.
+      // Mix in the active per-session mode flags (private_mode, etc.),
+      // keyed by the mode's send_field.
       Object.keys(modeState).forEach(function(k) {
         body[k] = !!modeState[k];
       });

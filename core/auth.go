@@ -379,7 +379,6 @@ type AuthUser struct {
 	Groups           []string `json:"groups,omitempty"`            // assigned app-group IDs; each expands to its apps (see AuthResolveUserApps)
 	NotifyDefault    bool     `json:"notify_default,omitempty"`    // persistent notify preference
 	PrivateMode      bool     `json:"private_mode,omitempty"`      // persistent chat private-mode preference — DEPRECATED global fallback; per-agent override lives in PrivateModePerAgent
-	APIExplorerMode  bool     `json:"api_explorer_mode,omitempty"` // persistent chat api-explorer preference
 	InferredDisabled bool     `json:"inferred_disabled,omitempty"` // persistent per-user toggle: when true, suppresses the Reference Memory layer for this user across agents (memory_save/memory_search/memory_forget stripped, synthesis auto-ingest skipped, derived chunks excluded from recall). Per-agent override lives in InferredDisabledPerAgent. (Renamed from KnowledgeDisabled — the toggle never controlled the Knowledge layer; it controlled what is now called Reference Memory.)
 
 	// PrivateModePerAgent / InferredDisabledPerAgent are per-(user, agent)
@@ -736,24 +735,6 @@ func AuthSetInferredDisabledForAgent(db Database, username, agentID string, disa
 		user.InferredDisabledPerAgent = map[string]bool{}
 	}
 	user.InferredDisabledPerAgent[agentID] = disabled
-	db.Set(AuthTable, "user:"+username, user)
-}
-
-// AuthSetAPIExplorerMode updates the user's persistent chat API-explorer preference.
-// API-explorer mode bumps the round budget and nudges the LLM toward
-// iterating against APIs and saving discovered patterns as persistent
-// tools — meant for figuring out unfamiliar API shapes.
-func AuthSetAPIExplorerMode(db Database, username string, enabled bool) {
-	if username == "" {
-		Log("[auth] AuthSetAPIExplorerMode: empty username, preference NOT persisted")
-		return
-	}
-	var user AuthUser
-	if !db.Get(AuthTable, "user:"+username, &user) {
-		Log("[auth] AuthSetAPIExplorerMode: user %q not found, preference NOT persisted (sign in first)", username)
-		return
-	}
-	user.APIExplorerMode = enabled
 	db.Set(AuthTable, "user:"+username, user)
 }
 
