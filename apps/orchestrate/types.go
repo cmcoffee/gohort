@@ -331,6 +331,10 @@ type AgentRecord struct {
 	// Applied by passing it into AgentLoopConfig.ActionQuotas at each run path.
 	ActionQuotas ActionQuotaMap `json:"action_quotas,omitempty"`
 
+	// Tests are the cases its owner wrote for it, run from the editor as
+	// real turns that act on nothing (agent_tests.go).
+	Tests []AgentTest `json:"tests,omitempty"`
+
 	// DailySpendUSD caps what this agent may cost in a rolling 24 hours.
 	// 0 = uncapped, which is every agent until someone sets one. A turn
 	// under way is never stranded: crossing the line drops the rest of it to

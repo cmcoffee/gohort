@@ -1462,6 +1462,26 @@ func (r *pipelineRun) runToolStage(ctx context.Context, stage PipelineStage, pre
 	if ctx.Err() != nil {
 		return "", ctx.Err()
 	}
+	// A probe on the run sees a tool stage's call as it sees a model's: the
+	// stage runs a tool as surely as a model asking for one does.
+	if p := toolProbeFrom(ctx); p != nil {
+		var td AgentToolDef
+		for _, d := range tools {
+			if d.Tool.Name == name {
+				td = d
+				break
+			}
+		}
+		caps := td.Tool.Caps
+		if action, _ := args["action"].(string); action != "" {
+			if c, ok := td.Tool.ActionCaps[action]; ok {
+				caps = c
+			}
+		}
+		if text, stop := p.observe(probeCallFor(withProbeKind(ctx, caps, needsConfirm || td.Confirmation.asks()), name, args)); stop {
+			return text, nil
+		}
+	}
 	// Same pre_action gate a worker stage's own tool calls get, for the same
 	// reason and on the same set of tools — the consequential ones. A tool
 	// stage's NAME is the author's, but its ARGUMENTS are templated from

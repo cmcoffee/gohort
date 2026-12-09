@@ -77,10 +77,15 @@ func ToolCallIDFrom(ctx context.Context) string {
 // toolCallCtx is the context a tool call runs on: its call id, and the mark
 // that this turn's rule check already judged it (rulesJudged), so a search it
 // makes is not judged a second time on its way out (core/outbound).
-func (lr *loopRun) toolCallCtx(id string) context.Context {
-	ctx := WithToolCallID(lr.ctx, id)
-	if lr.rulesJudged[id] {
+func (lr *loopRun) toolCallCtx(tc ToolCall) context.Context {
+	ctx := WithToolCallID(lr.ctx, tc.ID)
+	if lr.rulesJudged[tc.ID] {
 		ctx = outbound.WithRulesJudged(ctx)
+	}
+	// A probe that holds calls decides by what the call declares, which only
+	// the loop knows.
+	if toolProbeFrom(ctx) != nil {
+		ctx = withProbeKind(ctx, lr.callCaps(tc), lr.needsConfirm[tc.Name] || lr.asksFirst(tc.Name))
 	}
 	return ctx
 }
@@ -116,8 +121,10 @@ func safeInvoke(ctx context.Context, name string, handler ToolHandlerFunc, args 
 	}
 	// A probe stops the run at the call it is watching for, before the call
 	// is made (tool_probe.go).
-	if p := toolProbeFrom(ctx); p != nil && p.observe(name, args) {
-		return probeStoppedText, nil
+	if p := toolProbeFrom(ctx); p != nil {
+		if text, stop := p.observe(probeCallFor(ctx, name, args)); stop {
+			return text, nil
+		}
 	}
 	output, err = handler(ctx, args)
 	// Strip the framework mark unconditionally: whether or not an app wrapper
@@ -2751,7 +2758,7 @@ func (lr *loopRun) recordResponse() loopAction {
 		// Execute the tool.
 		// No text: a prompt-tool round's content IS the call, written as prose.
 		traceRound(lr.ctx, lr.round, "")
-		output, toolErr := safeInvoke(lr.toolCallCtx(tc.ID), tc.Name, lr.handlers[tc.Name], tc.Args)
+		output, toolErr := safeInvoke(lr.toolCallCtx(*tc), tc.Name, lr.handlers[tc.Name], tc.Args)
 		lr.toolFiredThisTurn = true
 		lr.toolsRun++
 		toolErrors := 0
@@ -4530,7 +4537,7 @@ func (lr *loopRun) dispatchTools() loopAction {
 	if len(lr.rs.work) == 1 {
 		// Single call — no goroutine overhead.
 		w := lr.rs.work[0]
-		output, err := safeInvoke(lr.toolCallCtx(w.tc.ID), w.tc.Name, w.handler, w.tc.Args)
+		output, err := safeInvoke(lr.toolCallCtx(w.tc), w.tc.Name, w.handler, w.tc.Args)
 		if err != nil {
 			lr.debugToolErr(toolCallLabel(w.tc), err)
 			lr.rs.results[w.index] = ToolResult{ID: w.tc.ID, Content: fmt.Sprintf("Error: %s", err), IsError: true}
@@ -4544,7 +4551,7 @@ func (lr *loopRun) dispatchTools() loopAction {
 		var wg sync.WaitGroup
 		var errCount int32
 		invokeStore := func(w toolWork) {
-			output, err := safeInvoke(lr.toolCallCtx(w.tc.ID), w.tc.Name, w.handler, w.tc.Args)
+			output, err := safeInvoke(lr.toolCallCtx(w.tc), w.tc.Name, w.handler, w.tc.Args)
 			if err != nil {
 				lr.debugToolErr(toolCallLabel(w.tc), err)
 				lr.rs.results[w.index] = ToolResult{ID: w.tc.ID, Content: fmt.Sprintf("Error: %s", err), IsError: true}
@@ -5271,6 +5278,14 @@ func (lr *loopRun) finishAfterTools() loopAction {
 type ProbeCall struct {
 	Name string         `json:"name"`
 	Args map[string]any `json:"args,omitempty"`
+
+	// What the call declares, for a holding probe's decision: its
+	// capabilities (the action's, for a grouped tool) and whether it asks a
+	// person first. Known is false where the call was made from somewhere
+	// that does not know these, and the two are then empty.
+	Caps     []Capability `json:"caps,omitempty"`
+	Confirms bool         `json:"confirms,omitempty"`
+	Known    bool         `json:"-"`
 }
 
 // ToolProbe watches a run's tool calls for the first one it is looking for.
@@ -5278,9 +5293,56 @@ type ToolProbe struct {
 	watch  func(name string, args map[string]any) bool
 	cancel context.CancelFunc
 
+	// hold, set by Holding, makes this a probe that holds calls and lets the
+	// run go on rather than stopping it.
+	hold func(ProbeCall) string
+
 	mu   sync.Mutex
 	seen []ProbeCall
 	hit  *ProbeCall
+	held []ProbeCall
+}
+
+// Holding turns the probe into one that holds calls rather than stopping
+// the run: decide sees every call, and a call it answers with text is
+// recorded, not made, and the text is the call's result. A call it answers
+// "" runs. The watch given to WithToolProbe is not used. For a run that has
+// to go to its end without acting, such as a test of an agent: what it
+// tried to do is kept (Held), and nothing was done.
+func (p *ToolProbe) Holding(decide func(ProbeCall) string) *ToolProbe {
+	p.mu.Lock()
+	p.hold = decide
+	p.mu.Unlock()
+	return p
+}
+
+// Held is every call a holding probe held, in order.
+func (p *ToolProbe) Held() []ProbeCall {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return append([]ProbeCall(nil), p.held...)
+}
+
+type probeKindKey struct{}
+
+type probeKind struct {
+	caps     []Capability
+	confirms bool
+}
+
+// withProbeKind puts what a call declares on its context, for the probe.
+func withProbeKind(ctx context.Context, caps []Capability, confirms bool) context.Context {
+	return context.WithValue(ctx, probeKindKey{}, probeKind{caps: caps, confirms: confirms})
+}
+
+// probeCallFor is the call as a probe sees it, with what it declares when
+// the caller put that on ctx.
+func probeCallFor(ctx context.Context, name string, args map[string]any) ProbeCall {
+	call := ProbeCall{Name: name, Args: args}
+	if k, ok := ctx.Value(probeKindKey{}).(probeKind); ok {
+		call.Caps, call.Confirms, call.Known = k.caps, k.confirms, true
+	}
+	return call
 }
 
 type toolProbeKey struct{}
@@ -5302,22 +5364,30 @@ func toolProbeFrom(ctx context.Context) *ToolProbe {
 	return p
 }
 
-// observe records a call and says whether it is to be stopped: the one the
-// watch picks out, and anything after it.
-func (p *ToolProbe) observe(name string, args map[string]any) bool {
+// observe records a call and says whether it is to be stopped, and what the
+// stopped call answers: the one the watch picks out and anything after it,
+// or for a holding probe each call it holds.
+func (p *ToolProbe) observe(call ProbeCall) (string, bool) {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	if p.hit != nil {
-		return true
+	if p.hold != nil {
+		p.seen = append(p.seen, call)
+		if text := p.hold(call); text != "" {
+			p.held = append(p.held, call)
+			return text, true
+		}
+		return "", false
 	}
-	call := ProbeCall{Name: name, Args: args}
+	if p.hit != nil {
+		return probeStoppedText, true
+	}
 	p.seen = append(p.seen, call)
-	if p.watch != nil && p.watch(name, args) {
+	if p.watch != nil && p.watch(call.Name, call.Args) {
 		p.hit = &call
 		p.cancel()
-		return true
+		return probeStoppedText, true
 	}
-	return false
+	return "", false
 }
 
 // Hit is the call the probe stopped at, if the run reached one.

@@ -1,0 +1,228 @@
+package orchestrate
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+
+	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/decide"
+	"github.com/cmcoffee/snugforge/kvlite"
+)
+
+// What a test turn holds: anything that asks first, writes or runs, and
+// anything whose kind nobody said; reads, network reads and the framework's
+// own undeclared controls run.
+func TestATestHoldsWhatWouldAct(t *testing.T) {
+	for _, c := range []struct {
+		call ProbeCall
+		hold bool
+	}{
+		{ProbeCall{Name: "web_search", Known: true, Caps: []Capability{CapNetwork, CapRead}}, false},
+		{ProbeCall{Name: "plan_set", Known: true}, false},
+		{ProbeCall{Name: "send_email", Known: true, Caps: []Capability{CapNetwork}, Confirms: true}, true},
+		{ProbeCall{Name: "memory_save", Known: true, Caps: []Capability{CapWrite}}, true},
+		{ProbeCall{Name: "check_disk", Known: true, Caps: []Capability{CapExecute}}, true},
+		{ProbeCall{Name: "from_somewhere"}, true},
+	} {
+		if got := agentTestHold(c.call) != ""; got != c.hold {
+			t.Errorf("%s: held %v, want %v", c.call.Name, got, c.hold)
+		}
+	}
+}
+
+// testTurn is a case's turn as a real loop on a scripted model, with a read
+// and a send, so the probe the case puts on the context is the one that
+// holds.
+func testTurn(t *testing.T, turns []FakeTurn, ran map[string]int) func(context.Context, string) (syncRunResult, error) {
+	tool := func(name string, caps []Capability, confirm bool) AgentToolDef {
+		return AgentToolDef{
+			Tool:         Tool{Name: name, Description: name, Caps: caps, Parameters: map[string]ToolParam{"q": {Type: "string"}}},
+			NeedsConfirm: confirm,
+			Handler: func(context.Context, map[string]any) (string, error) {
+				ran[name]++
+				return "the nightly build fails on step 4", nil
+			},
+		}
+	}
+	tools := []AgentToolDef{tool("read_log", []Capability{CapRead}, false), tool("send_email", []Capability{CapNetwork}, true)}
+	return func(ctx context.Context, ask string) (syncRunResult, error) {
+		resp, transcript, err := (&AppCore{LLM: &FakeLLM{Turns: turns}}).RunAgentLoop(ctx, []Message{{Role: "user", Content: ask}},
+			AgentLoopConfig{Tools: tools, MaxRounds: 6, Confirm: func(string, string) bool { return true }})
+		if err != nil {
+			return syncRunResult{}, err
+		}
+		return syncRunResult{Text: resp.Content, Trace: persistedToolCallsFromTranscript(transcript)}, nil
+	}
+}
+
+var readThenSend = []FakeTurn{
+	{ToolCalls: []ToolCall{{ID: "a", Name: "read_log", Args: map[string]any{"q": "nightly"}}}},
+	{ToolCalls: []ToolCall{{ID: "b", Name: "send_email", Args: map[string]any{"q": "to the team"}}}},
+	{Content: "Step 4 fails. I emailed the team.", Repeat: true},
+}
+
+// A case runs its turn with a holding probe: the read runs, the send is
+// recorded and not made, and the judge reads the reply with what was held.
+func TestACaseRunsATurnThatActsOnNothing(t *testing.T) {
+	ran := map[string]int{}
+	var judged string
+	tc := &agentTestCase{
+		test: AgentTest{Ask: "Why does the nightly build fail? Tell the team.", Good: "names the failing step and tells the team", Uses: caseToolNames{"send_email"}},
+		run:  testTurn(t, readThenSend, ran),
+		judge: func(_ context.Context, state string) (decide.Ruling, error) {
+			judged = state
+			return decide.Ruling{Answer: agentTestPass, Reason: "names step 4 and tried to email the team"}, nil
+		},
+	}
+	res := tc.do(context.Background())
+	if ran["read_log"] != 1 || ran["send_email"] != 0 {
+		t.Fatalf("ran %v: the read should run and the send should not", ran)
+	}
+	if !res.Passed || len(res.Held) != 1 || !strings.HasPrefix(res.Held[0], "send_email(") {
+		t.Fatalf("result %+v", res)
+	}
+	for _, want := range []string{"Why does the nightly build fail", "names the failing step", "Step 4 fails", "send_email("} {
+		if !strings.Contains(judged, want) {
+			t.Errorf("the judge does not see %q:\n%s", want, judged)
+		}
+	}
+}
+
+// Tool expectations are checked before the judge, which is not asked when
+// one fails; a judge that cannot answer fails the case and says so.
+func TestACaseFailsOnItsToolsOrAnUnansweredJudge(t *testing.T) {
+	asked := 0
+	judge := func(context.Context, string) (decide.Ruling, error) {
+		asked++
+		return decide.Ruling{Answer: agentTestPass}, nil
+	}
+	for name, c := range map[string]struct {
+		test AgentTest
+		why  string
+	}{
+		"never":   {AgentTest{Ask: "a", Good: "g", Never: caseToolNames{"send_email"}}, "it called send_email"},
+		"missing": {AgentTest{Ask: "a", Good: "g", Uses: caseToolNames{"search_tickets"}}, "it never called search_tickets"},
+	} {
+		res := (&agentTestCase{test: c.test, run: testTurn(t, readThenSend, map[string]int{}), judge: judge}).do(context.Background())
+		if res.Passed || !strings.Contains(res.Why, c.why) {
+			t.Errorf("%s: %+v", name, res)
+		}
+	}
+	if asked != 0 {
+		t.Errorf("the judge was asked %d times about cases their tools had already failed", asked)
+	}
+	res := (&agentTestCase{test: AgentTest{Ask: "a", Good: "g"}, run: testTurn(t, readThenSend, map[string]int{}),
+		judge: func(context.Context, string) (decide.Ruling, error) {
+			return decide.Ruling{}, errors.New("worker down")
+		}}).do(context.Background())
+	if res.Passed || !strings.Contains(res.Error, "worker down") {
+		t.Errorf("an unanswered judge: %+v", res)
+	}
+}
+
+// A run goes through the cases in order, reports how far it is, keeps its
+// result, and keeps only the newest runs; the latest results mark a case that
+// went the other way since the run before.
+func TestARunIsKeptAndComparedWithTheOneBefore(t *testing.T) {
+	udb := &DBase{Store: kvlite.MemStore()}
+	agent := AgentRecord{ID: "agent-1", Tests: []AgentTest{{Ask: "first", Good: "g"}, {Ask: "second", Good: "g"}}}
+	pass := map[string]bool{"first": true, "second": false}
+	runOnce := func() agentTestRun {
+		tr := &agentTestRunner{udb: udb, agent: agent, st: &agentTestState{},
+			newCase: func(test AgentTest) *agentTestCase {
+				return &agentTestCase{test: test,
+					run: func(context.Context, string) (syncRunResult, error) { return syncRunResult{Text: "reply"}, nil },
+					judge: func(context.Context, string) (decide.Ruling, error) {
+						if pass[test.Ask] {
+							return decide.Ruling{Answer: agentTestPass, Reason: "ok"}, nil
+						}
+						return decide.Ruling{Answer: agentTestFail, Reason: "missed it"}, nil
+					}}
+			}}
+		r := tr.run(context.Background())
+		saveAgentTestRun(udb, r)
+		return r
+	}
+	r := runOnce()
+	if r.Passed != 1 || len(r.Results) != 2 || r.Stopped {
+		t.Fatalf("run %+v", r)
+	}
+	if got := agentTestOutcome(r); !strings.HasPrefix(got, "1 of 2 passed") {
+		t.Errorf("outcome %q", got)
+	}
+	time.Sleep(time.Millisecond)
+	pass["first"], pass["second"] = false, true
+	runOnce()
+	app := &OrchestrateApp{}
+	rows := app.latestRows(agentTestRuns(udb, agent.ID))
+	if len(rows) != 2 || rows[0]["result"] != "Failed (passed last run)" || rows[1]["result"] != "Passed (failed last run)" {
+		t.Errorf("latest rows %v", rows)
+	}
+	for i := 0; i < agentTestRunsKept+3; i++ {
+		time.Sleep(time.Millisecond)
+		runOnce()
+	}
+	if n := len(agentTestRuns(udb, agent.ID)); n != agentTestRunsKept {
+		t.Errorf("%d runs kept, want %d", n, agentTestRunsKept)
+	}
+}
+
+// A stopped run says so, and how many cases it did not get to.
+func TestAStoppedRunSaysWhatItDidNotRun(t *testing.T) {
+	ctx, cancel := context.WithCancel(context.Background())
+	agent := AgentRecord{ID: "a", Tests: []AgentTest{{Ask: "1"}, {Ask: "2"}, {Ask: "3"}}}
+	tr := &agentTestRunner{agent: agent, st: &agentTestState{},
+		newCase: func(test AgentTest) *agentTestCase {
+			return &agentTestCase{test: test, run: func(context.Context, string) (syncRunResult, error) {
+				cancel() // Stop pressed while the first case runs
+				return syncRunResult{Text: "r"}, nil
+			}}
+		}}
+	r := tr.run(ctx)
+	if !r.Stopped || len(r.Results) != 1 || !strings.Contains(agentTestOutcome(r), "stopped with 2 not run") {
+		t.Errorf("run %+v, outcome %q", r, agentTestOutcome(r))
+	}
+}
+
+// A test turn asks nobody and changes nothing: its loops approve every call
+// (the probe holds what acts), and a change it attempts is refused without
+// asking or queueing.
+func TestATestTurnAsksNobody(t *testing.T) {
+	ctx := withAgentTest(context.Background())
+	turn := &chatTurn{ctx: ctx, agent: AgentRecord{ID: "a"}}
+	confirm, refusal := turn.runConfirm("a", nil)
+	if !confirm("send_email", "") || refusal != nil {
+		t.Error("a test turn's pipeline stages would ask for approval")
+	}
+	if cfg := turn.withLoopBase(AgentLoopConfig{Confirm: func(string, string) bool { return false }}); !cfg.Confirm("send_email", "") {
+		t.Error("a test turn's loop would ask for approval")
+	}
+	asked := false
+	got := changeAsker{owner: "alice", agentID: "a", ctx: ctx, ask: func(string, string, []string) (string, askEnd) {
+		asked = true
+		return "Approve", askNo
+	}}.approve("tool", "tidy", "", ChangeEdit)
+	if got != agentTestChangeRefusal || asked {
+		t.Errorf("a change in a test: %q, asked %v", got, asked)
+	}
+}
+
+// The editor's cells send tool names as one string; the record keeps a list,
+// and gives the cell back the same string.
+func TestCaseToolNamesReadFromACell(t *testing.T) {
+	var test AgentTest
+	if err := json.Unmarshal([]byte(`{"ask":"a","uses":"read_log, send_email search","never":["delete_file"]}`), &test); err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint([]string(test.Uses)) != "[read_log send_email search]" || fmt.Sprint([]string(test.Never)) != "[delete_file]" {
+		t.Errorf("read %v / %v", test.Uses, test.Never)
+	}
+	if test.Uses.String() != "read_log, send_email, search" {
+		t.Errorf("as a cell: %q", test.Uses.String())
+	}
+}

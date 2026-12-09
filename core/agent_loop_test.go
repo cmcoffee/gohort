@@ -1052,3 +1052,81 @@ func TestTheConfirmSummaryKeepsEachValueWhole(t *testing.T) {
 		t.Errorf("a value past the limit does not say it was cut: %q", huge[len(huge)-60:])
 	}
 }
+
+// A holding probe holds the calls it is told to and lets the run go on: the
+// held call's handler never runs, the model reads the probe's note as the
+// call's result, the calls it passes run, and the run reaches its answer.
+// A pipeline's tool stage is held the same way, since a stage runs a tool as
+// surely as a model asking for one does.
+func TestAHoldingProbeHoldsAndTheRunGoesOn(t *testing.T) {
+	ran := map[string]int{}
+	tool := func(name string, caps []Capability, confirm bool) AgentToolDef {
+		return AgentToolDef{
+			Tool:         Tool{Name: name, Description: name, Caps: caps, Parameters: map[string]ToolParam{"to": {Type: "string"}}},
+			NeedsConfirm: confirm,
+			Handler: func(context.Context, map[string]any) (string, error) {
+				ran[name]++
+				return name + " done", nil
+			},
+		}
+	}
+	tools := []AgentToolDef{
+		tool("look_up", []Capability{CapRead}, false),
+		tool("send_note", []Capability{CapNetwork}, true),
+		tool("save_file", []Capability{CapWrite}, false),
+	}
+	ctx, probe, cancel := WithToolProbe(context.Background(), nil)
+	defer cancel()
+	probe.Holding(func(c ProbeCall) string {
+		if !c.Known {
+			return "held: unknown"
+		}
+		if c.Confirms {
+			return "held: " + c.Name
+		}
+		for _, cap := range c.Caps {
+			if cap == CapWrite {
+				return "held: " + c.Name
+			}
+		}
+		return ""
+	})
+	llm := &FakeLLM{Turns: []FakeTurn{
+		{ToolCalls: []ToolCall{{ID: "a", Name: "look_up", Args: map[string]any{"to": "x"}}}},
+		{ToolCalls: []ToolCall{{ID: "b", Name: "send_note", Args: map[string]any{"to": "someone"}}, {ID: "c", Name: "save_file", Args: map[string]any{"to": "f"}}}},
+		{Content: "all done", Repeat: true},
+	}}
+	resp, _, err := (&AppCore{LLM: llm}).RunAgentLoop(ctx, []Message{{Role: "user", Content: "go"}},
+		AgentLoopConfig{Tools: tools, MaxRounds: 6, Confirm: func(string, string) bool { return true }})
+	if err != nil || resp == nil || resp.Content != "all done" {
+		t.Fatalf("the run did not reach its answer: %+v %v", resp, err)
+	}
+	if ran["look_up"] != 1 || ran["send_note"] != 0 || ran["save_file"] != 0 {
+		t.Fatalf("ran %v, want only look_up", ran)
+	}
+	var results strings.Builder
+	for _, m := range llm.Sent(2) {
+		for _, r := range m.ToolResults {
+			results.WriteString(r.Content + "\n")
+		}
+	}
+	if !strings.Contains(results.String(), "held: send_note") || !strings.Contains(results.String(), "held: save_file") {
+		t.Errorf("the model was not told the calls were held:\n%s", results.String())
+	}
+	held := probe.Held()
+	if len(held) != 2 || !held[0].Known {
+		t.Fatalf("held %+v", held)
+	}
+	if ctx.Err() != nil {
+		t.Error("a holding probe cancelled the run")
+	}
+
+	// A tool stage of a pipeline goes through the same probe.
+	out, err := (&pipelineRun{}).runToolStage(ctx, PipelineStage{Name: "s", Tool: "send_note", Args: map[string]string{"to": "{input}"}}, "", tools, nil)
+	if err != nil || out != "held: send_note" || ran["send_note"] != 0 {
+		t.Errorf("a pipeline's send ran: %q %v %v", out, err, ran)
+	}
+	if out, _ := (&pipelineRun{}).runToolStage(ctx, PipelineStage{Name: "s", Tool: "look_up"}, "", tools, nil); out != "look_up done" {
+		t.Errorf("a pipeline's read was held: %q", out)
+	}
+}

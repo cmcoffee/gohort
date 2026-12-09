@@ -77,6 +77,9 @@ func TestEveryEditorFieldIsSaveable(t *testing.T) {
 		// row is one entry of intake_form, which is on the allowlist and
 		// saves them with it (TestTheIntakeFormListDecodes).
 		"label": true, "type": true, "required": true, "options": true, "placeholder": true, "help": true,
+		// Cells of the test cases' list: each row is one entry of tests,
+		// which is on the allowlist (TestCaseToolNamesReadFromACell).
+		"ask": true, "good": true, "uses": true, "never": true,
 	}
 	// Two spellings: ui.FormField{Field: ...} on its own, and a bare
 	// {Field: ...} inside a []ui.FormField{...} list. Reading only the first

@@ -275,6 +275,10 @@ func (c changeAsker) approve(kind, name, detail string, op ChangeOp) string {
 	if strings.TrimSpace(name) == "" {
 		return ""
 	}
+	// A test turn changes nothing and queues nothing (agent_tests.go).
+	if inAgentTest(c.ctx) {
+		return agentTestChangeRefusal
+	}
 	agentName := c.agentName
 	if strings.TrimSpace(agentName) == "" {
 		agentName = c.agentID

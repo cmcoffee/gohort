@@ -156,6 +156,7 @@ func (T *OrchestrateApp) renderAgentEditor(w http.ResponseWriter, r *http.Reques
 	ed.shareSection()
 	ed.shapeSection()
 	ed.usedBySection()
+	ed.testsSection()
 	ed.feedbackSection()
 	ed.deleteSection()
 	ed.serve()
@@ -872,6 +873,69 @@ func (ed *agentEditor) feedbackSection() {
 			Pairs:  []ui.DisplayPair{},
 			Actions: []ui.ToolbarAction{{Label: "Read the feedback", Method: "GET", URL: feedbackPagePath(ed.id)}},
 		},
+	})
+}
+
+// testsSection is the agent's tests: its cases, Run, and how the last run
+// went (agent_tests.go).
+func (ed *agentEditor) testsSection() {
+	if ed.id == "" {
+		return
+	}
+	base := orchPath("api/agents/") + ed.id
+	ed.sections = append(ed.sections, ui.Section{
+		Title:    "Tests",
+		Subtitle: "Questions with known good answers, run as real turns of this agent, so you can see whether a change made it better or worse.",
+		Detail: "Each case is a message as a person would send it and, in your words, what a good answer does. Run sends every case to the agent as a real turn, on its own models and tools, and a judge reads each reply against your words.\n\n" +
+			"A test turn reads for real and acts on nothing: anything that would send, change or run something is recorded and not done, and the result lists it, so a case can check that it tried the right thing. It asks you for no approvals.\n\n" +
+			"Each run costs what its turns cost. The last " + fmt.Sprint(agentTestRunsKept) + " runs are kept, and a case that went the other way since the run before is marked.",
+		Body: ui.Stack{Children: []ui.Component{
+			ui.FormPanel{
+				Assist:    true,
+				AssistURL: base + "/tests/assist",
+				Source:    base + "/tests",
+				PostURL:   base,
+				Method:    "PATCH",
+				Fields: []ui.FormField{
+					{Field: "tests", Type: "rows", Label: "Cases",
+						AddLabel:    "+ Add case",
+						Placeholder: "None yet. Add one, or let ✨ draft some from what the agent is for.",
+						Columns: []ui.FormField{
+							{Field: "ask", Label: "Ask", Type: "textarea", OwnLine: true, Required: true,
+								Placeholder: "the message, as a person would send it"},
+							{Field: "good", Label: "A good answer", Type: "textarea", OwnLine: true,
+								Placeholder: "what the reply must do, and must not"},
+							{Field: "uses", Label: "Must call", Type: "text", Width: 2, Placeholder: "tool names, if any"},
+							{Field: "never", Label: "Must not call", Type: "text", Width: 2, Placeholder: "tool names, if any"},
+						}},
+				},
+			},
+			ui.ActionList{
+				Source:         base + "/tests/action",
+				HistoryField:   "History",
+				PostTo:         base + "/tests/run",
+				ButtonText:     "Run",
+				ProgressSource: base + "/tests/progress",
+				CancelTo:       base + "/tests/stop",
+				Invalidate:     []string{base + "/tests/latest", base + "/tests/action"},
+			},
+			ui.Table{
+				Source:    base + "/tests/latest",
+				RowKey:    "ask",
+				EmptyText: "No run yet.",
+				Columns: []ui.Col{
+					{Field: "result", Label: "Result", Type: "badge", Badges: []ui.BadgeMapping{
+						{Value: "Passed", Label: "Passed", Color: "success"},
+						{Value: "Failed", Label: "Failed", Color: "danger"},
+						{Value: "Passed (failed last run)", Label: "Passed, failed last run", Color: "success"},
+						{Value: "Failed (passed last run)", Label: "Failed, passed last run", Color: "danger"}}},
+					{Field: "ask", Label: "Ask", Flex: 3},
+					{Field: "why", Label: "Why", Flex: 4, Mute: true},
+					{Field: "held", Label: "Recorded, not done", Flex: 3, Line: 2, Mute: true},
+					{Field: "seconds", Label: "Time"},
+				},
+			},
+		}},
 	})
 }
 

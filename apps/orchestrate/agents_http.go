@@ -369,7 +369,7 @@ var patchAgentFields = map[string]bool{
 	"share_memory_explicit": true, "share_no_uploads": true,
 	"max_plan_steps": true, "max_worker_rounds": true, "think": true,
 	"think_budget": true, "effort": true, "context_depth": true, "gap_check": true, "source_check": true,
-	"action_quotas": true, "daily_spend_usd": true,
+	"action_quotas": true, "daily_spend_usd": true, "tests": true,
 	// lead_plans and lead_review with lead_model: the editor's lead_use
 	// writes all of them (and consult_lead), and leaving one off refused
 	// that choice with a 400.
@@ -626,6 +626,15 @@ func (T *OrchestrateApp) registerAgentRoutes() {
 	// and the authoring tools read and write, so they stay that shape there).
 	// The form saves through the PATCH above, which reads either.
 	T.HandleFunc("/api/agents/{id}/limits", jsonapi.Get(T.DB, T.agentLimits))
+	// Its tests: the cases as the editor's rows, the Run row, the run going
+	// now and Stop, and the latest run's results (agent_tests.go).
+	T.HandleFunc("/api/agents/{id}/tests", jsonapi.Get(T.DB, T.agentTestsRows))
+	T.HandleFunc("/api/agents/{id}/tests/action", jsonapi.Get(T.DB, T.agentTestsAction))
+	T.HandleFunc("/api/agents/{id}/tests/run", jsonapi.Post(T.DB, T.agentTestsStart))
+	T.HandleFunc("/api/agents/{id}/tests/progress", jsonapi.Get(T.DB, T.agentTestsProgress))
+	T.HandleFunc("/api/agents/{id}/tests/stop", jsonapi.Post(T.DB, T.agentTestsStop))
+	T.HandleFunc("/api/agents/{id}/tests/latest", jsonapi.Get(T.DB, T.agentTestsLatest))
+	T.HandleFunc("/api/agents/{id}/tests/assist", T.agentTestsAssist())
 	T.HandleFunc("/api/agents/{id}/clone", jsonapi.Post(T.DB, T.agentClone))
 	T.HandleFunc("/api/agents/{id}/detach", jsonapi.Post(T.DB, T.agentDetach))
 	T.HandleFunc("/api/agents/{id}/move", jsonapi.Methods{

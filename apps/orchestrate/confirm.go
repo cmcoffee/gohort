@@ -202,6 +202,10 @@ func toolCredentials(tt TempTool) []string {
 // used to approve every call, so a credential that asks first, "confirm
 // writes" and the owner's ask-before marks had no effect on them.
 func (t *chatTurn) runConfirm(agentID string, sess *ToolSession, asks ...func(string) bool) (confirm func(name, args string) bool, refusal func(string) string) {
+	// A test turn asks nobody; its probe holds what would act (agent_tests.go).
+	if t != nil && inAgentTest(t.ctx) {
+		return func(string, string) bool { return true }, nil
+	}
 	if t != nil && t.sse != nil {
 		return t.confirmFuncForAsks(sess, asks...), t.confirmRefusal
 	}
