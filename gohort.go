@@ -72,13 +72,15 @@ func get_runtime_info() string {
 // registerModifiers wires the global verbosity / threading toggles
 // onto a flagset. Used by both the top-level parser and the serve
 // sub-command so a user can drop `--debug` / `--trace` / `--snoop`
-// / `--serial` on either side of the command name. Values bind
-// against the same global struct fields, so order doesn't matter:
+// / `--serial` / `--config` on either side of the command name:
 //
 //	gohort --debug serve :8080
 //	gohort serve --debug :8080
 //
-// both end with global.debug == true.
+// both end with global.debug == true. Registering a flag sets its field
+// to the flag's default, so the serve sub-command's registration wipes
+// what the top-level parse read: it takes a modifiers snapshot first and
+// keeps it after its own parse (see modifiers).
 func registerModifiers(set *eflag.EFlagSet) {
 	set.BoolVar(&global.single_thread, "serial", NONE)
 	set.BoolVar(&global.debug, "debug", NONE)
@@ -93,6 +95,67 @@ func registerModifiers(set *eflag.EFlagSet) {
 	//   gohort serve --config /etc/gohort/dev.ini :8080
 	set.StringVar(&global.cfg_path, "config", NONE,
 		"Path to the INI config file (default: <binary-dir>/gohort.ini)")
+}
+
+// modifiers are the values registerModifiers binds, as one snapshot.
+type modifiers struct {
+	serial, debug, snoop, trace bool
+	config                      string
+}
+
+// currentModifiers is what the parse so far has set.
+func currentModifiers() modifiers {
+	return modifiers{global.single_thread, global.debug, global.snoop, global.trace, global.cfg_path}
+}
+
+// keep puts back what m had once a sub-command's flagset has parsed: a
+// switch given on either side of the command counts, and a --config given
+// after the command wins over one given before it. Without it,
+// `gohort --config dev.ini serve` ran on the ini and data beside the binary.
+func (m modifiers) keep() {
+	global.single_thread = global.single_thread || m.serial
+	global.debug = global.debug || m.debug
+	global.snoop = global.snoop || m.snoop
+	global.trace = global.trace || m.trace
+	if global.cfg_path == "" {
+		global.cfg_path = m.config
+	}
+}
+
+// serveOptions are the serve sub-command's own flags.
+type serveOptions struct {
+	max_concurrent    *int
+	tls_cert, tls_key *string
+	tls_self          *bool
+}
+
+// parseServe reads the serve sub-command's flags from args, the words after
+// "serve". It owns its own flagset so TLS / max-concurrent options don't
+// pollute the top-level help. The modifiers are registered on it as well, so
+// `gohort serve --debug :8080` works the same as `gohort --debug serve :8080`,
+// and the ones given before "serve" are kept (see modifiers). The bind
+// address is the lone positional arg, left in the flagset's Args.
+func parseServe(args []string) (*eflag.EFlagSet, serveOptions, error) {
+	fs := eflag.NewFlagSet("serve", eflag.ReturnErrorOnly)
+	// AdaptArgs lets flags appear in any position relative to the
+	// bind-address positional, so `gohort serve :9090 --debug` parses
+	// identically to `gohort serve --debug :9090`. Eflag re-orders trailing
+	// non-flags after the flag list before handing it to the parser.
+	fs.AdaptArgs = true
+	var o serveOptions
+	o.max_concurrent = fs.Int("max_concurrent", 1, "Max simultaneous apps. Others are queued.")
+	o.tls_cert = fs.String("tls_cert", "", "Path to TLS certificate file (PEM).")
+	o.tls_key = fs.String("tls_key", "", "Path to TLS private key file (PEM).")
+	o.tls_self = fs.Bool("tls", "Enable TLS with auto-generated self-signed certificate.")
+	fs.Order("tls", "tls_cert", "tls_key", "max_concurrent")
+	given := currentModifiers()
+	registerModifiers(fs)
+	fs.Header = fmt.Sprintf("Usage: %s serve [flags] [addr]\n\n  addr defaults to the address --setup saved, or :8080 when none was saved.\n  TLS flags apply only when --tls is set\n  or both tls_cert and tls_key are provided.\n", os.Args[0])
+	if err := fs.Parse(args); err != nil {
+		return fs, o, err
+	}
+	given.keep()
+	return fs, o, nil
 }
 
 func main() {
@@ -321,24 +384,8 @@ func main() {
 	// --setup saved, else :8080; see serveAddr).
 	serveArgs := flags.Args()
 	if len(serveArgs) > 0 && serveArgs[0] == "serve" {
-		serveFlags := eflag.NewFlagSet("serve", eflag.ReturnErrorOnly)
-		// AdaptArgs lets flags appear in any position relative to
-		// the bind-address positional, so `gohort serve :9090
-		// --debug` parses identically to `gohort serve --debug
-		// :9090`. Eflag re-orders trailing non-flags after the
-		// flag list before handing it to the underlying parser.
-		serveFlags.AdaptArgs = true
-		max_concurrent := serveFlags.Int("max_concurrent", 1, "Max simultaneous apps. Others are queued.")
-		tls_cert := serveFlags.String("tls_cert", "", "Path to TLS certificate file (PEM).")
-		tls_key := serveFlags.String("tls_key", "", "Path to TLS private key file (PEM).")
-		tls_self := serveFlags.Bool("tls", "Enable TLS with auto-generated self-signed certificate.")
-		serveFlags.Order("tls", "tls_cert", "tls_key", "max_concurrent")
-		// Modifier flags also visible on the sub-command so
-		// `gohort serve --debug :8080` works the same as
-		// `gohort --debug serve :8080`.
-		registerModifiers(serveFlags)
-		serveFlags.Header = fmt.Sprintf("Usage: %s serve [flags] [addr]\n\n  addr defaults to the address --setup saved, or :8080 when none was saved.\n  TLS flags apply only when --tls is set\n  or both tls_cert and tls_key are provided.\n", os.Args[0])
-		if err := serveFlags.Parse(serveArgs[1:]); err != nil {
+		serveFlags, so, err := parseServe(serveArgs[1:])
+		if err != nil {
 			if err != eflag.ErrHelp {
 				Stderr(err)
 				Stderr(NONE)
@@ -349,6 +396,7 @@ func main() {
 			}
 			Exit(1)
 		}
+		max_concurrent, tls_cert, tls_key, tls_self := so.max_concurrent, so.tls_cert, so.tls_key, so.tls_self
 		bindAddr := ""
 		if rest := serveFlags.Args(); len(rest) > 0 && rest[0] != "" {
 			bindAddr = rest[0]
