@@ -168,7 +168,7 @@ func TestAWriteHostDecisionIsKeyedByHost(t *testing.T) {
 	if writeHostPolicy(RootDB, "alice", "hooks.example.com") != PolicyAsk {
 		t.Fatal("an undecided host is not ask")
 	}
-	SetWriteHostPolicy(RootDB, "alice", "Hooks.Example.com", PolicyAllow)
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "Hooks.Example.com", Policy: PolicyAllow})
 	if writeHostPolicy(RootDB, "alice", "hooks.example.com") != PolicyAllow {
 		t.Error("the decision does not read back under the normalised host")
 	}
@@ -181,7 +181,7 @@ func TestAWriteHostDecisionIsKeyedByHost(t *testing.T) {
 	if l := ListWriteHostPolicies(RootDB, "alice"); len(l) != 1 || l[0].Target != "hooks.example.com" || l[0].Policy != PolicyAllow || l[0].Scope != "" {
 		t.Errorf("listing = %+v", l)
 	}
-	SetWriteHostPolicy(RootDB, "alice", "hooks.example.com", "")
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "hooks.example.com", Policy: ""})
 	if writeHostPolicy(RootDB, "alice", "hooks.example.com") != PolicyAsk || len(ListWriteHostPolicies(RootDB, "alice")) != 0 {
 		t.Error("removing the decision did not put the host back to ask")
 	}
@@ -224,7 +224,7 @@ func TestAWriteToAnUntrustedHostAsks(t *testing.T) {
 	if r := sess.OutboundWriteRefusal("DELETE", u, false); r != "" || len(asked) != 3 {
 		t.Fatalf("a trusted host still held a script or asked again: %q, asked %d", r, len(asked))
 	}
-	SetWriteHostPolicy(RootDB, "alice", "upload.example", PolicyBlock)
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "upload.example", Policy: PolicyBlock})
 	if r := sess.OutboundWriteRefusal("PUT", u, true); !strings.Contains(r, "blocked") || len(asked) != 3 {
 		t.Fatalf("a blocked host: %q, asked %d", r, len(asked))
 	}
@@ -240,7 +240,7 @@ func TestAWriteToAnUntrustedHostAsks(t *testing.T) {
 // returned, with the method and host already worked out.
 func TestTheAppDecidesAWriteWhenItSetsApproveWrite(t *testing.T) {
 	outboundTestDB(t)
-	SetWriteHostPolicy(RootDB, "visitor", "upload.example", PolicyAllow)
+	SetWriteHostPolicy(RootDB, "visitor", PolicyEntry{Target: "upload.example", Policy: PolicyAllow})
 	var got []string
 	sess := &ToolSession{Username: "visitor", ApproveWrite: func(w OutboundWrite) string {
 		got = append(got, w.Method, w.Host)
@@ -288,11 +288,11 @@ func TestAProxyTunnelGoesToRegistriesAndTrustedSitesOnly(t *testing.T) {
 			t.Errorf("%s: %q", host, r)
 		}
 	}
-	SetWriteHostPolicy(RootDB, "alice", "upload.example", PolicyAllow)
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "upload.example", Policy: PolicyAllow})
 	if r := sess.OutboundTunnelRefusal("Upload.Example."); r != "" {
 		t.Errorf("a trusted site: %q", r)
 	}
-	SetWriteHostPolicy(RootDB, "alice", "pypi.org", PolicyBlock)
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "pypi.org", Policy: PolicyBlock})
 	if r := sess.OutboundTunnelRefusal("pypi.org"); !strings.Contains(r, "blocked") {
 		t.Errorf("a registry the owner blocked: %q", r)
 	}
@@ -345,20 +345,20 @@ func TestTheAdministratorsSiteListComesFirst(t *testing.T) {
 	alice := &ToolSession{Username: "alice", AskInChat: never}
 	const u = "https://upload.example/bucket/file"
 
-	SetWriteHostPolicy(RootDB, "alice", "upload.example", PolicyAllow)
-	AdminSites.Set(RootDB, "Upload.Example.", PolicyBlock)
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "upload.example", Policy: PolicyAllow})
+	AdminSites.Set(RootDB, PolicyEntry{Target: "Upload.Example.", Policy: PolicyBlock})
 	if r := alice.OutboundWriteRefusal("PUT", u, true); !strings.Contains(r, "administrator has blocked") {
 		t.Errorf("the administrator's Never under an owner's Always allow: %q", r)
 	}
 	if r := alice.OutboundTunnelRefusal("upload.example"); !strings.HasPrefix(r, "NOT CONNECTED") || !strings.Contains(r, "administrator") {
 		t.Errorf("a tunnel to a site the administrator blocked: %q", r)
 	}
-	AdminSites.Set(RootDB, "pypi.org", PolicyBlock)
+	AdminSites.Set(RootDB, PolicyEntry{Target: "pypi.org", Policy: PolicyBlock})
 	if r := alice.OutboundTunnelRefusal("pypi.org"); !strings.Contains(r, "administrator") {
 		t.Errorf("a registry the administrator blocked: %q", r)
 	}
 
-	AdminSites.Set(RootDB, "hooks.example", PolicyAllow)
+	AdminSites.Set(RootDB, PolicyEntry{Target: "hooks.example", Policy: PolicyAllow})
 	bob := &ToolSession{Username: "bob", AskInChat: never}
 	if r := bob.OutboundWriteRefusal("POST", "https://hooks.example/x", false); r != "" {
 		t.Errorf("a site the administrator trusts, from a script: %q", r)
@@ -366,7 +366,7 @@ func TestTheAdministratorsSiteListComesFirst(t *testing.T) {
 	if r := bob.OutboundTunnelRefusal("hooks.example"); r != "" {
 		t.Errorf("a tunnel to a site the administrator trusts: %q", r)
 	}
-	SetWriteHostPolicy(RootDB, "bob", "hooks.example", PolicyBlock)
+	SetWriteHostPolicy(RootDB, "bob", PolicyEntry{Target: "hooks.example", Policy: PolicyBlock})
 	if r := bob.OutboundWriteRefusal("POST", "https://hooks.example/x", true); !strings.Contains(r, "owner has blocked") {
 		t.Errorf("an owner's own Never under the administrator's Always allow: %q", r)
 	}
@@ -374,7 +374,7 @@ func TestTheAdministratorsSiteListComesFirst(t *testing.T) {
 	if l := AdminSites.List(RootDB); len(l) != 3 || l[0].Target != "hooks.example" || l[1].Target != "pypi.org" || l[2].Target != "upload.example" || l[2].Policy != PolicyBlock {
 		t.Fatalf("listing = %+v", l)
 	}
-	AdminSites.Set(RootDB, "upload.example", PolicyAsk)
+	AdminSites.Set(RootDB, PolicyEntry{Target: "upload.example", Policy: PolicyAsk})
 	if AdminSites.Policy(RootDB, "upload.example") != "" {
 		t.Error("Ask first was kept at the administrator's level, where it means no decision")
 	}
@@ -433,11 +433,11 @@ func TestOutboundDecisionsAreRecorded(t *testing.T) {
 	yes := func(string, string, []string) string { return "Allow once" }
 	alice := &ToolSession{Username: "alice", AskInChat: yes, Ctx: ctx}
 
-	AdminSites.Set(RootDB, "blocked.example", PolicyBlock)
+	AdminSites.Set(RootDB, PolicyEntry{Target: "blocked.example", Policy: PolicyBlock})
 	alice.OutboundWriteRefusal("POST", "https://blocked.example/x", true)
 	alice.OutboundTunnelRefusal("elsewhere.example")
 	alice.OutboundWriteRefusal("PUT", "https://asked.example/y", true)
-	SetWriteHostPolicy(RootDB, "alice", "trusted.example", PolicyAllow)
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "trusted.example", Policy: PolicyAllow})
 	alice.OutboundWriteRefusal("POST", "https://trusted.example/z", true)
 
 	ev := outbound.Events(0, nil)
@@ -455,14 +455,130 @@ func TestOutboundDecisionsAreRecorded(t *testing.T) {
 	}
 }
 
+// A whole domain covers it and every site under it, on the administrator's
+// list and each owner's; within a list the most specific entry decides (a
+// site's own over its domain's, the nearer domain over the farther), and
+// between the lists the order is as it was: the administrator's Never, the
+// owner's own, the administrator's Always allow. Removing an entry is by its
+// kind, so a domain and a site of the same name are two entries.
+func TestAWholeDomainCoversItsSitesAndTheMostSpecificDecides(t *testing.T) {
+	outboundTestDB(t)
+	never := func(string, string, []string) string { t.Fatal("a decided site showed a card"); return "" }
+	alice := &ToolSession{Username: "alice", AskInChat: never}
+	send := func(host string) string { return alice.OutboundWriteRefusal("POST", "https://"+host+"/x", false) }
+
+	// The owner's list.
+	if err := SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "Company.example.", Policy: PolicyAllow, Domain: true}); err != nil {
+		t.Fatal(err)
+	}
+	for _, h := range []string{"company.example", "hooks.company.example", "a.b.company.example"} {
+		if r := send(h); r != "" {
+			t.Errorf("%s under a trusted domain: %q", h, r)
+		}
+	}
+	if r := send("notcompany.example"); r == "" {
+		t.Error("a name that only ends the same way was trusted")
+	}
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "vendor.company.example", Policy: PolicyBlock, Domain: true})
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "ok.vendor.company.example", Policy: PolicyAllow})
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "company.example", Policy: PolicyAsk})
+	if r := send("x.vendor.company.example"); !strings.Contains(r, "owner has blocked") {
+		t.Errorf("a nearer domain's Never under a trusted one: %q", r)
+	}
+	if r := send("ok.vendor.company.example"); r != "" {
+		t.Errorf("a site's own Always allow under a blocked domain: %q", r)
+	}
+	if r := send("company.example"); r == "" {
+		t.Error("the site's own Ask first gave way to its domain's Always allow")
+	}
+	l := ListWriteHostPolicies(RootDB, "alice")
+	if len(l) != 4 || l[0].Target != "company.example" || !l[0].Domain || l[1].Target != "company.example" || l[1].Domain {
+		t.Fatalf("the owner's listing = %+v", l)
+	}
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "company.example"})
+	if r := send("company.example"); r != "" {
+		t.Errorf("removing the site's entry took the domain's with it: %q", r)
+	}
+
+	// The administrator's list, around it.
+	AdminSites.Set(RootDB, PolicyEntry{Target: "company.example", Policy: PolicyBlock, Domain: true})
+	if r := send("hooks.company.example"); !strings.Contains(r, "administrator has blocked") {
+		t.Errorf("the administrator's whole-domain Never under an owner's Always allow: %q", r)
+	}
+	AdminSites.Set(RootDB, PolicyEntry{Target: "hooks.company.example", Policy: PolicyAllow})
+	if r := send("hooks.company.example"); r != "" {
+		t.Errorf("the administrator's own site entry under their blocked domain: %q", r)
+	}
+	if AdminSites.Policy(RootDB, "deep.company.example") != "" || AdminSites.Decision(RootDB, "deep.company.example") != PolicyBlock {
+		t.Error("Policy is a site's own entry; Decision looks at the domains over it")
+	}
+	AdminSites.Set(RootDB, PolicyEntry{Target: "company.example", Domain: true})
+	AdminSites.Set(RootDB, PolicyEntry{Target: "partner.example", Policy: PolicyAllow, Domain: true})
+	bob := &ToolSession{Username: "bob", AskInChat: never}
+	if r := bob.OutboundTunnelRefusal("api.partner.example"); r != "" {
+		t.Errorf("a tunnel under the administrator's trusted domain: %q", r)
+	}
+	if !hostInside("api.partner.example") || hostInside("partner.example.org") {
+		t.Error("a whole domain set to Always allow is inside, and nothing else is")
+	}
+	SetWriteHostPolicy(RootDB, "bob", PolicyEntry{Target: "api.partner.example", Policy: PolicyBlock})
+	if r := bob.OutboundTunnelRefusal("api.partner.example"); !strings.Contains(r, "owner has blocked") {
+		t.Errorf("an owner's Never under the administrator's trusted domain: %q", r)
+	}
+	if l := AdminSites.List(RootDB); len(l) != 2 || l[0].Target != "hooks.company.example" || l[0].Domain || l[1].Target != "partner.example" || !l[1].Domain {
+		t.Fatalf("the administrator's listing = %+v", l)
+	}
+}
+
+// Not every name can be listed whole: an address, a top-level domain, or
+// Always allow on shared hosting, where anyone can publish a site. Never
+// is fine there, and a site under shared hosting is somebody's own.
+func TestSomeNamesCannotBeListedWhole(t *testing.T) {
+	outboundTestDB(t)
+	for _, c := range []struct {
+		target, policy, why string
+	}{
+		{"203.0.113.5", PolicyBlock, "address"},
+		{"com", PolicyBlock, "top-level"},
+		{"co.uk", PolicyBlock, "top-level"},
+		{"github.io", PolicyAllow, "shared hosting"},
+	} {
+		e := PolicyEntry{Target: c.target, Policy: c.policy, Domain: true}
+		if err := AdminSites.Set(RootDB, e); err == nil || !strings.Contains(err.Error(), c.why) {
+			t.Errorf("the administrator listing %s whole as %s: %v", c.target, c.policy, err)
+		}
+		if err := SetWriteHostPolicy(RootDB, "alice", e); err == nil || !strings.Contains(err.Error(), c.why) {
+			t.Errorf("an owner listing %s whole as %s: %v", c.target, c.policy, err)
+		}
+	}
+	if l := AdminSites.List(RootDB); len(l) != 0 {
+		t.Errorf("a refused entry was stored: %+v", l)
+	}
+	if l := ListWriteHostPolicies(RootDB, "alice"); len(l) != 0 {
+		t.Errorf("a refused entry was stored: %+v", l)
+	}
+	for _, e := range []PolicyEntry{
+		{Target: "github.io", Policy: PolicyBlock, Domain: true},
+		{Target: "someone.github.io", Policy: PolicyAllow, Domain: true},
+		{Target: "github.io", Policy: PolicyAllow},
+	} {
+		if err := AdminSites.Set(RootDB, e); err != nil {
+			t.Errorf("%+v: %v", e, err)
+		}
+	}
+	if err := SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "github.io", Policy: PolicyAsk, Domain: true}); err != nil {
+		t.Errorf("Ask first on shared hosting: %v", err)
+	}
+}
+
 // Inside the network means a private address, a name only a private network
 // resolves, or a site the administrator set to Always allow. Anything else,
 // an unreadable or empty address included, is outside, so a rule about what
 // leaves the network still checks it.
 func TestWhatCountsAsInsideTheNetwork(t *testing.T) {
 	db := researchSourceTestDB(t)
-	AdminSites.Set(db, "wiki.example.com", PolicyAllow)
-	AdminSites.Set(db, "blocked.example.com", PolicyBlock)
+	AdminSites.Set(db, PolicyEntry{Target: "wiki.example.com", Policy: PolicyAllow})
+	AdminSites.Set(db, PolicyEntry{Target: "blocked.example.com", Policy: PolicyBlock})
 	for host, want := range map[string]bool{
 		"10.0.0.5": true, "192.168.1.20": true, "127.0.0.1": true, "localhost": true,
 		"jira": true, "nas.local": true, "build.internal": true, "printer.lan": true,
@@ -549,7 +665,7 @@ func TestPackageSourcesAreTheBuiltInsAsTheAdministratorChangedThem(t *testing.T)
 	}
 
 	// The administrator's Never still wins.
-	AdminSites.Set(RootDB, "registry.npmjs.org", PolicyBlock)
+	AdminSites.Set(RootDB, PolicyEntry{Target: "registry.npmjs.org", Policy: PolicyBlock})
 	if r := sess.OutboundTunnelRefusal("registry.npmjs.org"); !strings.Contains(r, "blocked") {
 		t.Errorf("a package source the administrator blocked: %q", r)
 	}

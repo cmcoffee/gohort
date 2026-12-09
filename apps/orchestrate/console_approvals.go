@@ -89,7 +89,7 @@ func (T *OrchestrateApp) resolveApproval(c *jsonapi.Call, always bool) (any, err
 	// credential covers. Approving trusts the host for every agent the owner
 	// has, so the next run sends (outbound_write.go).
 	if a.Action == outboundWriteAction {
-		SetWriteHostPolicy(RootDB, user, a.Handle, PolicyAllow)
+		SetWriteHostPolicy(RootDB, user, PolicyEntry{Target: a.Handle, Policy: PolicyAllow})
 		Log("[outbound] %s approved %s: trusted for every agent", user, a.Handle)
 		return jsonapi.Empty(http.StatusNoContent), nil
 	}

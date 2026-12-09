@@ -21,10 +21,12 @@ import (
 
 const outboundSitesSource = "api/outbound-sites"
 
-// outboundSiteRow is one site on the admin list.
+// outboundSiteRow is one site or whole domain on the admin list.
 type outboundSiteRow struct {
 	ID     string `json:"_id"`
 	Host   string `json:"host"`
+	Kind   string `json:"kind"`   // siteKindSite | siteKindDomain, what the row's controls send back
+	Covers string `json:"covers"` // the Covers column
 	Policy string `json:"_policy"`
 }
 
@@ -32,8 +34,35 @@ type outboundSiteRow struct {
 // both.
 type outboundSiteIn struct {
 	Site   string `json:"site"`
+	Covers string `json:"covers"`
 	Value  string `json:"value"`
 	Policy string `json:"_policy"`
+}
+
+// What an entry on the list covers: one site, or a whole domain.
+const (
+	siteKindSite   = "site"
+	siteKindDomain = "domain"
+)
+
+// siteCoverChoices is the add form's Covers.
+var siteCoverChoices = []ui.SelectOption{
+	{Value: siteKindSite, Label: "This site"},
+	{Value: siteKindDomain, Label: "Whole domain"},
+}
+
+// siteEntryAt is the entry a row's control names: ?host= and ?kind=.
+func siteEntryAt(c *jsonapi.Call) PolicyEntry {
+	q := c.R.URL.Query()
+	return PolicyEntry{Target: strings.TrimSpace(q.Get("host")), Domain: q.Get("kind") == siteKindDomain}
+}
+
+// siteEntryName is how the log names an entry.
+func siteEntryName(e PolicyEntry) string {
+	if e.Domain {
+		return "the whole domain " + e.Target
+	}
+	return e.Target
 }
 
 func (a *AdminApp) registerOutboundSiteRoutes(sub *http.ServeMux) {
@@ -197,7 +226,11 @@ func packageSourcesSection() ui.Section {
 func (a *AdminApp) handleOutboundSites(c *jsonapi.Call) ([]outboundSiteRow, error) {
 	out := []outboundSiteRow{}
 	for _, e := range AdminSites.List(RootDB) {
-		out = append(out, outboundSiteRow{ID: e.Target, Host: e.Target, Policy: e.Policy})
+		row := outboundSiteRow{ID: siteKindSite + ":" + e.Target, Host: e.Target, Kind: siteKindSite, Covers: "This site", Policy: e.Policy}
+		if e.Domain {
+			row.ID, row.Kind, row.Covers = siteKindDomain+":"+e.Target, siteKindDomain, "Whole domain"
+		}
+		out = append(out, row)
 	}
 	return out, nil
 }
@@ -212,7 +245,13 @@ func adminSitePolicy(v string) (string, error) {
 }
 
 func (a *AdminApp) handleOutboundSiteAdd(c *jsonapi.Call, in outboundSiteIn) (map[string]string, error) {
-	host, why := SiteFromInput(in.Site)
+	domain := in.Covers == siteKindDomain
+	site := in.Site
+	if domain {
+		// The way people write "everything under": the list takes the name.
+		site = strings.TrimPrefix(strings.TrimPrefix(strings.TrimSpace(site), "*."), ".")
+	}
+	host, why := SiteFromInput(site)
 	if why != "" {
 		return nil, jsonapi.BadRequest(why)
 	}
@@ -220,14 +259,17 @@ func (a *AdminApp) handleOutboundSiteAdd(c *jsonapi.Call, in outboundSiteIn) (ma
 	if err != nil {
 		return nil, err
 	}
-	AdminSites.Set(RootDB, host, policy)
-	Log("[outbound] %s set %s to %s for every user", c.User, host, policy)
+	e := PolicyEntry{Target: host, Policy: policy, Domain: domain}
+	if err := AdminSites.Set(RootDB, e); err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	Log("[outbound] %s set %s to %s for every user", c.User, siteEntryName(e), policy)
 	return map[string]string{"host": host, "policy": policy}, nil
 }
 
 func (a *AdminApp) handleOutboundSitePolicy(c *jsonapi.Call, in outboundSiteIn) (map[string]string, error) {
-	host := strings.TrimSpace(c.R.URL.Query().Get("host"))
-	if AdminSites.Policy(RootDB, host) == "" {
+	e := siteEntryAt(c)
+	if AdminSites.Entry(RootDB, e.Target, e.Domain) == "" {
 		return nil, jsonapi.NotFound("that site is not on the list")
 	}
 	value := strings.TrimSpace(c.R.URL.Query().Get("value"))
@@ -238,19 +280,22 @@ func (a *AdminApp) handleOutboundSitePolicy(c *jsonapi.Call, in outboundSiteIn) 
 	if err != nil {
 		return nil, err
 	}
-	AdminSites.Set(RootDB, host, policy)
-	Log("[outbound] %s set %s to %s for every user", c.User, host, policy)
-	return map[string]string{"host": host, "policy": policy}, nil
+	e.Policy = policy
+	if err := AdminSites.Set(RootDB, e); err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	Log("[outbound] %s set %s to %s for every user", c.User, siteEntryName(e), policy)
+	return map[string]string{"host": e.Target, "policy": policy}, nil
 }
 
 func (a *AdminApp) handleOutboundSiteRemove(c *jsonapi.Call, _ struct{}) (map[string]string, error) {
-	host := strings.TrimSpace(c.R.URL.Query().Get("host"))
-	if AdminSites.Policy(RootDB, host) == "" {
+	e := siteEntryAt(c)
+	if AdminSites.Entry(RootDB, e.Target, e.Domain) == "" {
 		return nil, jsonapi.NotFound("that site is not on the list")
 	}
-	AdminSites.Set(RootDB, host, "")
-	Log("[outbound] %s removed %s from the list for every user", c.User, host)
-	return map[string]string{"host": host}, nil
+	AdminSites.Set(RootDB, e)
+	Log("[outbound] %s removed %s from the list for every user", c.User, siteEntryName(e))
+	return map[string]string{"host": e.Target}, nil
 }
 
 // adminSiteChoices are the two decisions an administrator makes for a site;
@@ -269,19 +314,20 @@ func outboundSitesSection() ui.Section {
 		Subtitle: "For every user: Never refuses a site for everyone, Always allow trusts it for everyone. A site not listed is each owner's to decide.",
 		Detail: "Covers what each owner's own list covers: a POST, PUT, PATCH or DELETE to a site none of the user's API credentials cover, from fetch_url, an api tool or a script, and an HTTPS connection through a script's proxy (pip, npm, Python requests), where gohort cannot see whether it reads or uploads. Reads are not checked.\n\n" +
 			"Never here wins over everything: an owner's Always allow and the package sources below. Always allow here gives way to an owner who set the site to Never for their own agents.\n\n" +
+			"An entry covers one site, or a whole domain: the domain and every site under it. The most specific entry decides, so a site beats its domain and eu.example.com beats example.com: trust a domain and still set one site under it to Never. A trusted domain includes every subdomain, those pointed at a vendor's servers or left pointing at nothing included, so trust the domain only when the whole of it is yours. Shared hosting, where anyone can publish a site (github.io and the like), takes Never as a whole domain but not Always allow.\n\n" +
 			"Owners keep their own lists on each agent's Security page (Network).",
 		Body: ui.Stack{Children: []ui.Component{
 			ui.Table{
 				Source:    outboundSitesSource,
 				RowKey:    "_id",
 				EmptyText: "No sites decided for everyone. Each owner decides for their own agents.",
-				Columns:   []ui.Col{{Field: "host", Label: "Site"}},
+				Columns:   []ui.Col{{Field: "host", Label: "Site"}, {Field: "covers", Label: "Covers", Mute: true}},
 				RowActions: []ui.RowAction{{
-					Type: "segmented", Field: "_policy", PostTo: outboundSitesSource + "/policy?host={host}",
+					Type: "segmented", Field: "_policy", PostTo: outboundSitesSource + "/policy?host={host}&kind={kind}",
 					Options: adminSiteChoices,
 				}, {
 					Type: "button", Label: "Remove", Variant: "danger", Method: "DELETE",
-					PostTo:  outboundSitesSource + "?host={host}",
+					PostTo:  outboundSitesSource + "?host={host}&kind={kind}",
 					Confirm: "Take this site off the list? Each owner's own decision applies again.",
 				}},
 			},
@@ -291,7 +337,9 @@ func outboundSitesSection() ui.Section {
 				SubmitLabel: "Add",
 				Fields: []ui.FormField{
 					{Field: "site", Type: "text", Label: "Site",
-						Help: "The site's address. A full link works too; only the site part is kept, and it covers that exact site, not others under the same domain."},
+						Help: "The site's address. A full link works too; only the site part is kept."},
+					{Field: "covers", Type: "select", Label: "Covers", Options: siteCoverChoices, Default: siteKindSite,
+						Help: "This site covers that exact site only. Whole domain covers it and every site under it."},
 					{Field: "value", Type: "select", Label: "And then", Options: adminSiteChoices,
 						Help: "Never refuses sending to it for every user. Always allow sends without asking, for every user who has not blocked it themselves."},
 				},

@@ -60,6 +60,61 @@ func TestTheAdminSiteListThroughItsRoutes(t *testing.T) {
 	}
 }
 
+// A whole domain is added from the same form with Covers, lists as its own
+// row saying so, and its row's controls act on the domain, never on a site
+// of the same name. Always allow on shared hosting is refused with why.
+func TestTheAdminSiteListTakesAWholeDomain(t *testing.T) {
+	adb := &DBase{Store: kvlite.MemStore()}
+	adb.Set(AuthTable, "user:root", AuthUser{Username: "root", Admin: true})
+	prevAuth, prevRoot := AuthDB, RootDB
+	AuthDB = func() Database { return adb }
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { AuthDB, RootDB = prevAuth, prevRoot })
+	mux := http.NewServeMux()
+	(&AdminApp{}).RegisterRoutes(mux, "")
+	do := func(method, path, body string) (int, string) {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(adb, "root")})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		return w.Code, w.Body.String()
+	}
+
+	if code, body := do("POST", "/api/outbound-sites", `{"site":"*.Company.example","covers":"domain","value":"allow"}`); code >= 300 || AdminSites.Entry(RootDB, "company.example", true) != PolicyAllow {
+		t.Fatalf("add a whole domain: %d %s", code, body)
+	}
+	if code, body := do("POST", "/api/outbound-sites", `{"site":"company.example","covers":"site","value":"block"}`); code >= 300 || AdminSites.Policy(RootDB, "company.example") != PolicyBlock {
+		t.Fatalf("add the site of the same name: %d %s", code, body)
+	}
+	if code, body := do("POST", "/api/outbound-sites", `{"site":"github.io","covers":"domain","value":"allow"}`); code != http.StatusBadRequest || !strings.Contains(body, "shared hosting") {
+		t.Errorf("Always allow on shared hosting: %d %s", code, body)
+	}
+	if code, _ := do("POST", "/api/outbound-sites", `{"site":"github.io","covers":"domain","value":"block"}`); code >= 300 {
+		t.Fatalf("Never on shared hosting: %d", code)
+	}
+	if code, _ := do("POST", "/api/outbound-sites/policy?host=github.io&kind=domain", `{"_policy":"allow"}`); code != http.StatusBadRequest || AdminSites.Entry(RootDB, "github.io", true) != PolicyBlock {
+		t.Errorf("switching shared hosting to Always allow: %d", code)
+	}
+	do("DELETE", "/api/outbound-sites?host=github.io&kind=domain", "")
+	if AdminSites.Decision(RootDB, "hooks.company.example") != PolicyAllow {
+		t.Error("the domain does not cover the sites under it")
+	}
+	code, body := do("GET", "/api/outbound-sites", "")
+	if code != 200 || !strings.Contains(body, `"_id":"domain:company.example","host":"company.example","kind":"domain","covers":"Whole domain"`) ||
+		!strings.Contains(body, `"_id":"site:company.example","host":"company.example","kind":"site","covers":"This site"`) {
+		t.Fatalf("list: %d %s", code, body)
+	}
+	if code, body := do("POST", "/api/outbound-sites/policy?host=company.example&kind=domain", `{"_policy":"block"}`); code >= 300 || AdminSites.Entry(RootDB, "company.example", true) != PolicyBlock {
+		t.Fatalf("switch the domain to Never: %d %s", code, body)
+	}
+	if code, _ := do("DELETE", "/api/outbound-sites?host=company.example&kind=domain", ""); code >= 300 || AdminSites.Entry(RootDB, "company.example", true) != "" || AdminSites.Policy(RootDB, "company.example") != PolicyBlock {
+		t.Fatal("removing the domain must leave the site of the same name")
+	}
+	if code, _ := do("DELETE", "/api/outbound-sites?host=company.example&kind=domain", ""); code != http.StatusNotFound {
+		t.Errorf("removing a domain not on the list: %d", code)
+	}
+}
+
 // The list is a rule of the deployment's for everyone, so it sits on the
 // Oversight tab with the others, not among the Tuning knobs.
 func TestTheAdminSiteListIsOnOversight(t *testing.T) {

@@ -102,7 +102,7 @@ func TestAnUnattendedWriteIsQueuedAndApprovingTrustsTheHost(t *testing.T) {
 func TestTrustedHostsShowOnThePermissionsPage(t *testing.T) {
 	app, _, _ := newTestOrchestrate(t)
 	pinRootDB(t)
-	SetWriteHostPolicy(RootDB, "alice", "upload.example", PolicyAllow)
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "upload.example", Policy: PolicyAllow})
 	row := rowByDetail(permRowsFor(t, app, "alice"), "Sending changes")
 	if row == nil || row["Who"] != "upload.example" || row["_policy"] != PolicyAllow || row["_kind"] != "workspace" {
 		t.Fatalf("row = %+v", row)
@@ -161,6 +161,76 @@ func TestASiteIsAddedBeforeAnAgentSendsToIt(t *testing.T) {
 	routed(app)(w, asUser(r, "alice"))
 	if body := w.Body.String(); !strings.Contains(body, `"Who":"hooks.example.com"`) || strings.Contains(body, "Workspace may") {
 		t.Fatalf("the Network tab's table: %s", body)
+	}
+}
+
+// An owner adds a whole domain from the same form with Covers. It lists as
+// its own row, apart from a site of the same name, and its row's controls
+// act on the domain alone. Always allow on shared hosting is refused.
+func TestAnOwnerListsAWholeDomain(t *testing.T) {
+	app, udb, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	if _, err := saveAgent(udb, AgentRecord{ID: "a1", Owner: "alice", Name: "Nightly", OrchestratorPrompt: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	call := func(path, body string) (int, string) {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(body))
+		r.Header.Set("Content-Type", "application/json")
+		w := httptest.NewRecorder()
+		routed(app)(w, asUser(r, "alice"))
+		return w.Code, w.Body.String()
+	}
+	const grant = "/api/console/permissions/grant?kind=writehost&agent=a1"
+	if code, body := call(grant, `{"subject":"*.company.example","covers":"domain","value":"allow"}`); code >= 300 {
+		t.Fatalf("adding a whole domain: %d %s", code, body)
+	}
+	if code, body := call(grant, `{"subject":"company.example","value":"ask"}`); code >= 300 {
+		t.Fatalf("adding the site of the same name: %d %s", code, body)
+	}
+	if code, body := call(grant, `{"subject":"github.io","covers":"domain","value":"allow"}`); code != http.StatusBadRequest || !strings.Contains(body, "shared hosting") {
+		t.Errorf("Always allow on shared hosting: %d %s", code, body)
+	}
+	fire := &chatTurn{user: "alice", agent: AgentRecord{ID: "a1", Owner: "alice"}}
+	if r := fire.approveWrite(OutboundWrite{Method: "POST", URL: "https://hooks.company.example/x", Host: "hooks.company.example"}); r != "" {
+		t.Fatalf("a site under the trusted domain: %q", r)
+	}
+	var domainRow, siteRow map[string]any
+	for _, row := range permRowsFor(t, app, "alice") {
+		switch row["_id"] {
+		case "writedomain:company.example":
+			domainRow = row
+		case "writehost:company.example":
+			siteRow = row
+		}
+	}
+	if domainRow == nil || domainRow["Who"] != "company.example (whole domain)" || domainRow["_policy"] != PolicyAllow || siteRow == nil || siteRow["_policy"] != PolicyAsk {
+		t.Fatalf("rows: domain %+v, site %+v", domainRow, siteRow)
+	}
+	// The site's own Ask first entry is not trust, whatever the domain says.
+	if writeHostTrusted(OutboundWrite{Owner: "alice", Host: "company.example"}) {
+		t.Error("the site's own entry is Ask first")
+	}
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "company.example", Policy: PolicyAllow})
+	SetWriteHostPolicy(RootDB, "alice", PolicyEntry{Target: "company.example", Policy: PolicyAsk, Domain: true})
+	if !writeHostTrusted(OutboundWrite{Owner: "alice", Host: "company.example"}) {
+		t.Error("the site's own Always allow read as the domain's Ask first")
+	}
+	if code, body := call("/api/console/permissions/policy?id=writedomain:company.example&value=block", "{}"); code >= 300 {
+		t.Fatalf("the domain row's control: %d %s", code, body)
+	}
+	if r := fire.approveWrite(OutboundWrite{Method: "POST", URL: "https://hooks.company.example/x", Host: "hooks.company.example"}); !strings.Contains(r, "blocked") {
+		t.Fatalf("under the domain set to Never: %q", r)
+	}
+	if code, _ := call("/api/console/permissions/policy?id=writedomain:github.io&value=allow", "{}"); code != http.StatusBadRequest {
+		t.Errorf("the row control setting shared hosting to Always allow: %d", code)
+	}
+	if code, body := call("/api/console/permissions/remove?id=writedomain:company.example", "{}"); code >= 300 {
+		t.Fatalf("removing the domain: %d %s", code, body)
+	}
+	l := ListWriteHostPolicies(RootDB, "alice")
+	if len(l) != 1 || l[0].Domain || l[0].Target != "company.example" {
+		t.Fatalf("after removing the domain: %+v", l)
 	}
 }
 

@@ -74,7 +74,7 @@ func sentenceCase(s string) string {
 // writeHostTrusted reports whether the owner now trusts w's host.
 func writeHostTrusted(w OutboundWrite) bool {
 	for _, e := range ListWriteHostPolicies(RootDB, w.Owner) {
-		if e.Target == w.Host {
+		if e.Target == w.Host && !e.Domain {
 			return e.Policy == PolicyAllow
 		}
 	}

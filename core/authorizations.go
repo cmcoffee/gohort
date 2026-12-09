@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cmcoffee/gohort/core/outbound"
+	"golang.org/x/net/publicsuffix"
 )
 
 const (
@@ -297,6 +298,9 @@ type PolicyEntry struct {
 	// Scope is the agent this decision is FOR: the one messaging the contact,
 	// or the one doing the delegating. "" is every agent.
 	Scope string
+	// Domain, on a site list, makes Target a whole domain: it and every site
+	// under it. Otherwise Target is that one site.
+	Domain bool
 }
 
 func normPolicy(p string) string {
@@ -547,6 +551,62 @@ func trimIDs(in []string) []string {
 // allow | ask | block. No entry is ask.
 const writeHostPolicyTable = "write_host_policy"
 
+// writeDomainPolicyTable holds the owner's decisions about whole domains,
+// beside their sites: <owner>:<domain> -> allow | ask | block.
+const writeDomainPolicyTable = "write_domain_policy"
+
+// siteDecision is the most specific decision a site list holds about host:
+// the site's own entry, else the entry for the nearest whole domain over it
+// (eu.company.com before company.com), "" when none covers it. Most specific
+// wins so a list can trust a domain and still say Never to one site under it,
+// a vendor's subdomain say, or the other way round.
+func siteDecision(host string, site, domain func(string) string) string {
+	if p := site(host); p != "" {
+		return p
+	}
+	if net.ParseIP(host) != nil {
+		return ""
+	}
+	for d := host; d != ""; {
+		if p := domain(d); p != "" {
+			return p
+		}
+		_, rest, ok := strings.Cut(d, ".")
+		if !ok {
+			break
+		}
+		d = rest
+	}
+	return ""
+}
+
+// domainRefusal is "" when domain can be listed as a whole domain with
+// policy, or why not. Not an address; not a top-level domain (com, co.uk),
+// which would cover everyone's sites; and not Always allow for shared
+// hosting (github.io and the like), where anybody can publish a site, so
+// trusting the domain would trust strangers. Never is fine there.
+func domainRefusal(domain, policy string) string {
+	if net.ParseIP(domain) != nil {
+		return domain + " is an address, not a domain: add it as one site"
+	}
+	suffix, icann := publicsuffix.PublicSuffix(domain)
+	if suffix != domain {
+		return ""
+	}
+	if icann {
+		return domain + " is a top-level domain, shared by every site under it: name a domain, like example.com"
+	}
+	if policy == PolicyAllow {
+		return domain + " is shared hosting, where anyone can publish a site, so Always allow on the whole domain would trust strangers. Allow the one site instead, or set the whole domain to Never"
+	}
+	return ""
+}
+
+// siteKey is a site or domain as the lists key it.
+func siteKey(target string) string {
+	return strings.TrimSuffix(strings.ToLower(strings.TrimSpace(target)), ".")
+}
+
 // OutboundWrite is one write waiting on a decision.
 type OutboundWrite struct {
 	// Owner is whose decision it is: their trusted and blocked hosts apply,
@@ -599,14 +659,25 @@ func writeHostKey(owner, host string) string {
 }
 
 // writeHostPolicy is the owner's decision about writes to host: PolicyAllow,
-// PolicyBlock, or PolicyAsk when they have not decided.
+// PolicyBlock, or PolicyAsk when they have not decided. The most specific
+// of their entries decides (siteDecision), so a site they set to Ask first
+// asks under a domain they trust.
 func writeHostPolicy(db Database, owner, host string) string {
-	if db == nil || owner == "" || strings.TrimSpace(host) == "" {
+	host = siteKey(host)
+	if db == nil || owner == "" || host == "" {
 		return PolicyAsk
 	}
-	var p string
-	if db.Get(writeHostPolicyTable, writeHostKey(owner, host), &p) {
-		return normPolicy(p)
+	lookup := func(table string) func(string) string {
+		return func(k string) string {
+			var p string
+			if db.Get(table, owner+":"+k, &p) && p != "" {
+				return normPolicy(p)
+			}
+			return ""
+		}
+	}
+	if p := siteDecision(host, lookup(writeHostPolicyTable), lookup(writeDomainPolicyTable)); p != "" {
+		return p
 	}
 	return PolicyAsk
 }
@@ -623,15 +694,24 @@ var AdminSites adminSiteList
 
 type adminSiteList struct{}
 
-// Policy is the administrator's decision about host: PolicyAllow,
-// PolicyBlock, or "" when they have made none.
-func (adminSiteList) Policy(db Database, host string) string {
-	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
-	if db == nil || host == "" {
+// adminWriteDomainTable holds the administrator's decisions about whole
+// domains, beside their sites: <domain> -> allow | block.
+const adminWriteDomainTable = "write_domain_policy_admin"
+
+// Entry is the administrator's own entry for target, a site or (domain) a
+// whole domain: PolicyAllow, PolicyBlock, or "" when there is none. What
+// decides about a host is Decision, which also looks at the domains over it.
+func (adminSiteList) Entry(db Database, target string, domain bool) string {
+	target = siteKey(target)
+	if db == nil || target == "" {
 		return ""
 	}
+	table := adminWriteHostTable
+	if domain {
+		table = adminWriteDomainTable
+	}
 	var p string
-	if !db.Get(adminWriteHostTable, host, &p) {
+	if !db.Get(table, target, &p) {
 		return ""
 	}
 	switch p = normPolicy(p); p {
@@ -641,41 +721,92 @@ func (adminSiteList) Policy(db Database, host string) string {
 	return ""
 }
 
-// Set records the administrator's decision about host for every user. Only
-// allow and block are decisions at this level; anything else, empty
-// included, removes it, so the owners' own decisions apply.
-func (adminSiteList) Set(db Database, host, policy string) {
-	host = strings.TrimSuffix(strings.ToLower(strings.TrimSpace(host)), ".")
-	if db == nil || host == "" {
-		return
-	}
-	if p := normPolicy(policy); p == PolicyAllow || p == PolicyBlock {
-		db.Set(adminWriteHostTable, host, p)
-		return
-	}
-	db.Unset(adminWriteHostTable, host)
+// Policy is the administrator's own entry for the site host, "" when there
+// is none.
+func (l adminSiteList) Policy(db Database, host string) string {
+	return l.Entry(db, host, false)
 }
 
-// List is every site the administrator decided about, sorted by host.
+// Decision is the administrator's decision about host: the most specific of
+// their entries that covers it, the site's own or a whole domain's
+// (siteDecision). PolicyAllow, PolicyBlock, or "" when none does.
+func (l adminSiteList) Decision(db Database, host string) string {
+	host = siteKey(host)
+	if db == nil || host == "" {
+		return ""
+	}
+	return siteDecision(host,
+		func(k string) string { return l.Entry(db, k, false) },
+		func(k string) string { return l.Entry(db, k, true) })
+}
+
+// Set records the administrator's decision about e.Target, a site or (Domain)
+// a whole domain, for every user. Only allow and block are decisions at this
+// level; anything else, empty included, removes it, so the owners' own
+// decisions apply. An error, and nothing stored, for a domain that cannot be
+// listed whole with that policy (domainRefusal).
+func (adminSiteList) Set(db Database, e PolicyEntry) error {
+	target := siteKey(e.Target)
+	if db == nil || target == "" {
+		return nil
+	}
+	table := adminWriteHostTable
+	if e.Domain {
+		table = adminWriteDomainTable
+	}
+	p := normPolicy(e.Policy)
+	if p != PolicyAllow && p != PolicyBlock {
+		db.Unset(table, target)
+		return nil
+	}
+	if e.Domain {
+		if why := domainRefusal(target, p); why != "" {
+			return fmt.Errorf("%s", why)
+		}
+	}
+	db.Set(table, target, p)
+	return nil
+}
+
+// List is every site and whole domain the administrator decided about,
+// sorted by name, a domain before a site of the same name.
 func (l adminSiteList) List(db Database) []PolicyEntry {
 	if db == nil {
 		return nil
 	}
 	var out []PolicyEntry
-	for _, k := range db.Keys(adminWriteHostTable) {
-		if p := l.Policy(db, k); p != "" {
-			out = append(out, PolicyEntry{Target: k, Policy: p})
+	for _, domain := range []bool{false, true} {
+		table := adminWriteHostTable
+		if domain {
+			table = adminWriteDomainTable
+		}
+		for _, k := range db.Keys(table) {
+			if p := l.Entry(db, k, domain); p != "" {
+				out = append(out, PolicyEntry{Target: k, Policy: p, Domain: domain})
+			}
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].Target < out[j].Target })
+	sortSiteEntries(out)
 	return out
+}
+
+// sortSiteEntries orders a site list by name, a domain before a site of the
+// same name.
+func sortSiteEntries(out []PolicyEntry) {
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Target != out[j].Target {
+			return out[i].Target < out[j].Target
+		}
+		return out[i].Domain && !out[j].Domain
+	})
 }
 
 // hostInside reports whether host is inside this deployment's network: a
 // private or loopback address, a name only a private network resolves
 // (localhost, .local, .internal, .lan, .home.arpa, or one with no dot), or a
 // site the administrator set to Always allow on "Sites agents may send to",
-// which is where the administrator says what the network's edge is.
+// which is where the administrator says what the network's edge is (a whole
+// domain set to Always allow puts every site under it inside).
 // Anything else, an empty host included, is outside: a rule about what
 // leaves the network then still checks it.
 func hostInside(host string) bool {
@@ -689,7 +820,7 @@ func hostInside(host string) bool {
 	if net.ParseIP(host) == nil && !strings.Contains(host, ".") {
 		return true
 	}
-	return AdminSites.Policy(RootDB, host) == PolicyAllow
+	return AdminSites.Decision(RootDB, host) == PolicyAllow
 }
 
 // SiteFromInput is the site a typed address names, keyed as the write check
@@ -716,22 +847,44 @@ func SiteFromInput(in string) (host, why string) {
 	return host, ""
 }
 
-// SetWriteHostPolicy records the owner's decision about writes to host. An
-// empty policy forgets it, so writes there ask again.
-func SetWriteHostPolicy(db Database, owner, host, policy string) {
-	if db == nil || owner == "" || strings.TrimSpace(host) == "" {
-		return
+// SetWriteHostPolicy records the owner's decision about writes to e.Target,
+// a site or (Domain) a whole domain. An empty Policy forgets it, so writes
+// there ask again, or follow the domain over them. An error, and nothing
+// stored, for a domain that cannot be listed whole with that policy
+// (domainRefusal).
+func SetWriteHostPolicy(db Database, owner string, e PolicyEntry) error {
+	target := siteKey(e.Target)
+	if db == nil || owner == "" || target == "" {
+		return nil
 	}
-	if strings.TrimSpace(policy) == "" {
-		db.Unset(writeHostPolicyTable, writeHostKey(owner, host))
-		return
+	table := writeHostPolicyTable
+	if e.Domain {
+		table = writeDomainPolicyTable
 	}
-	db.Set(writeHostPolicyTable, writeHostKey(owner, host), normPolicy(policy))
+	if strings.TrimSpace(e.Policy) == "" {
+		db.Unset(table, writeHostKey(owner, target))
+		return nil
+	}
+	p := normPolicy(e.Policy)
+	if e.Domain {
+		if why := domainRefusal(target, p); why != "" {
+			return fmt.Errorf("%s", why)
+		}
+	}
+	db.Set(table, writeHostKey(owner, target), p)
+	return nil
 }
 
-// ListWriteHostPolicies is every host the owner has decided about, sorted.
+// ListWriteHostPolicies is every site and whole domain the owner has decided
+// about, sorted by name, a domain before a site of the same name.
 func ListWriteHostPolicies(db Database, owner string) []PolicyEntry {
-	return listPolicies(db, writeHostPolicyTable, owner, nil)
+	out := listPolicies(db, writeHostPolicyTable, owner, nil)
+	for _, e := range listPolicies(db, writeDomainPolicyTable, owner, nil) {
+		e.Domain = true
+		out = append(out, e)
+	}
+	sortSiteEntries(out)
+	return out
 }
 
 // checkRunRefusal answers a write from an app check's run.
@@ -831,8 +984,11 @@ func (sess *ToolSession) OutboundTunnelRefusal(host string) string {
 //   - the owner's own Never, then their Always allow;
 //   - the administrator's Always allow;
 //   - for a tunnel, a package registry.
+//
+// Each list's decision is its most specific entry covering the host, a site
+// or a whole domain (siteDecision); the order above is between the lists.
 func (w OutboundWrite) Decided() (refusal string, decided bool) {
-	if AdminSites.Policy(RootDB, w.Host) == PolicyBlock {
+	if AdminSites.Decision(RootDB, w.Host) == PolicyBlock {
 		Log("[outbound] %s %s: blocked by the administrator, refused", w.Method, w.Host)
 		w.Record(outbound.ActionRefused, "the administrator has blocked this site")
 		if w.Tunnel {
@@ -852,7 +1008,7 @@ func (w OutboundWrite) Decided() (refusal string, decided bool) {
 		}
 		return fmt.Sprintf("NOT SENT: the owner has blocked sending changes to %s. Do not send it another way.", w.Host), true
 	}
-	if AdminSites.Policy(RootDB, w.Host) == PolicyAllow {
+	if AdminSites.Decision(RootDB, w.Host) == PolicyAllow {
 		Log("[outbound] %s %s: trusted by the administrator, sent", w.Method, w.Host)
 		return "", true
 	}
@@ -898,7 +1054,7 @@ func (w OutboundWrite) Ask(ask func(prompt, detail string, yes []string) string,
 		w.Record(outbound.ActionDeclined, "asked to send to a site nobody had trusted, and declined")
 		return fmt.Sprintf("NOT SENT: the owner declined this %s to %s. Do not send it another way.", w.Method, w.Host)
 	case always:
-		SetWriteHostPolicy(RootDB, w.Owner, w.Host, PolicyAllow)
+		SetWriteHostPolicy(RootDB, w.Owner, PolicyEntry{Target: w.Host, Policy: PolicyAllow})
 		Log("[outbound] %s %s: %s trusted the host", w.Method, w.Host, w.Owner)
 		w.Record(outbound.ActionAllowed, "asked to send to a site nobody had trusted, and trusted it from now on")
 	default:

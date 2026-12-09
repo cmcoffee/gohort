@@ -880,6 +880,7 @@ func (ap *accessPage) networkSections() []ui.Section {
 			Detail: "Covers the fetch_url tool, an api tool with no credential, and a script's fetch, curl, wget or plain-http request. Reads never ask, and a site an API credential covers follows that credential's own setting instead.\n\n" +
 				"In a chat it shows a card. A script cannot wait for one, so it is refused and told to use fetch_url, which can ask. A run nobody is watching is refused and waits in your requests; approving it trusts the site.\n\n" +
 				"A client in a script or the shell that goes through the proxy (pip, npm, go, Python requests) is held to this list too. gohort sees only which site it connects to, not whether it reads or uploads, so it connects to package registries and to sites set to Always allow here, and nowhere else: Ask first refuses it, since a client cannot wait for a card.\n\n" +
+				"An entry covers one site or a whole domain. The most specific decides: a site's own entry beats its domain's, and eu.example.com beats example.com. Shared hosting, where anyone can publish a site (github.io and the like), takes Never or Ask first as a whole domain but not Always allow.\n\n" +
 				"Kept for you rather than this agent, so a tool tried with one agent keeps working when another one runs it.",
 			Body: ui.Table{
 				Source:     ap.decisions("workspace", "fleet"),
@@ -899,7 +900,10 @@ func (ap *accessPage) networkSections() []ui.Section {
 				SubmitLabel: "Add",
 				Fields: []ui.FormField{
 					{Field: "subject", Type: "text", Label: "Site",
-						Help: "The site's address. A full link works too; only the site part is kept, and it covers that exact site, not others under the same domain."},
+						Help: "The site's address. A full link works too; only the site part is kept."},
+					{Field: "covers", Type: "select", Label: "Covers", Default: "site",
+						Options: []ui.SelectOption{{Value: "site", Label: "This site"}, {Value: "domain", Label: "Whole domain"}},
+						Help:    "This site covers that exact site only. Whole domain covers it and every site under it, so trust a domain only when all of it is yours: a subdomain pointed at a vendor is under it too. A site with its own entry follows that, so a site set to Never stays refused under a trusted domain."},
 					{Field: "value", Type: "select", Label: "And then", Options: ap.policyChoice,
 						Help: "Always allow sends without asking. Ask first stops and waits for you. Never refuses it outright."},
 				},

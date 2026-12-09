@@ -308,11 +308,19 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 	// writes to a host no credential covers ask unless it is here. One row per
 	// host, binding every agent, because the trust is the owner's: a tool tried
 	// on one agent and handed to another must not start asking again.
+	// A whole domain is its own row, keyed apart from a site of the same
+	// name: the two are separate entries, and the site's decides for it.
 	for _, e := range ListWriteHostPolicies(RootDB, user) {
-		out = append(out, permRow{
+		row := permRow{
 			Who: e.Target, Detail: "Sending changes (POST, PUT, PATCH, DELETE) to this host, and a script's proxy connecting to it: every agent",
 			ID: "writehost:" + e.Target, Managed: true, Policy: e.Policy,
-		})
+		}
+		if e.Domain {
+			row.Who = e.Target + " (whole domain)"
+			row.Detail = "Sending changes (POST, PUT, PATCH, DELETE) to this domain and every site under it, and a script's proxy connecting to them: every agent. A site with its own entry follows that instead"
+			row.ID = "writedomain:" + e.Target
+		}
+		out = append(out, row)
 	}
 	// Zone 3 — autonomous-run tool grants: the tools you "Always allowed" a
 	// scheduled/standing agent to run unattended (AutoApproveTools). Surfaced so
@@ -760,8 +768,10 @@ func (T *OrchestrateApp) handleConsolePermissionPolicy(c *jsonapi.Call, body *st
 		if from, tgt, ok := strings.Cut(target, ":"); ok && tgt != "" {
 			setDelegationDecision(user, from, tgt, value)
 		}
-	case "writehost":
-		SetWriteHostPolicy(RootDB, user, target, value)
+	case "writehost", "writedomain":
+		if err := SetWriteHostPolicy(RootDB, user, PolicyEntry{Target: target, Policy: value, Domain: kind == "writedomain"}); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
+		}
 	case "contact":
 		SetContactPolicy(RootDB, user, "", target, value)
 	case "contactfor":
@@ -850,8 +860,8 @@ func (T *OrchestrateApp) handleConsolePermissionRemove(c *jsonapi.Call, _ struct
 		if from, tgt, ok := strings.Cut(target, ":"); ok && tgt != "" {
 			removeDelegationDecision(user, from, tgt)
 		}
-	case "writehost":
-		SetWriteHostPolicy(RootDB, user, target, "")
+	case "writehost", "writedomain":
+		SetWriteHostPolicy(RootDB, user, PolicyEntry{Target: target, Domain: kind == "writedomain"})
 	case "contact":
 		RemoveContactPolicy(RootDB, user, "", target)
 	case "contactfor":
@@ -987,6 +997,9 @@ func operatorApprovalRecipient(owner string, a Authorization) string {
 func (T *OrchestrateApp) handleConsolePermissionGrant(c *jsonapi.Call, body struct {
 	Subject string `json:"subject"`
 	Value   string `json:"value"`
+	// Covers, for a site: "domain" lists the whole domain, anything else the
+	// one site.
+	Covers string `json:"covers"`
 }) (any, error) {
 	r := c.R
 	user, udb := c.User, c.UDB
@@ -1009,11 +1022,18 @@ func (T *OrchestrateApp) handleConsolePermissionGrant(c *jsonapi.Call, body stru
 	case "writehost":
 		// The owner's, for every agent: the agent in the URL is only the page
 		// it was added from (outbound_write.go says why it is not per agent).
+		domain := body.Covers == "domain"
+		if domain {
+			// The way people write "everything under": the list takes the name.
+			subject = strings.TrimPrefix(strings.TrimPrefix(subject, "*."), ".")
+		}
 		host, why := SiteFromInput(subject)
 		if why != "" {
 			return nil, jsonapi.BadRequest(why)
 		}
-		SetWriteHostPolicy(RootDB, user, host, value)
+		if err := SetWriteHostPolicy(RootDB, user, PolicyEntry{Target: host, Policy: value, Domain: domain}); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
+		}
 	case "contact":
 		SetContactPolicy(RootDB, user, agentID, subject, value)
 	case "agent":

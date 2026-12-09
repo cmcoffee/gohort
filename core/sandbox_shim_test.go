@@ -325,8 +325,8 @@ func TestProxyReachesOutOfAClosedSandboxThroughTheRelay(t *testing.T) {
 	// test's server stands in for a trusted one, and the loopback address
 	// below is trusted too, so what stops it is the dial.
 	outboundTestDB(t)
-	SetWriteHostPolicy(RootDB, "owner", "repo.example.test", PolicyAllow)
-	SetWriteHostPolicy(RootDB, "owner", "127.0.0.2", PolicyAllow)
+	SetWriteHostPolicy(RootDB, "owner", PolicyEntry{Target: "repo.example.test", Policy: PolicyAllow})
+	SetWriteHostPolicy(RootDB, "owner", PolicyEntry{Target: "127.0.0.2", Policy: PolicyAllow})
 	closed := netgate.WithWorkspaceNetwork(context.Background(), false)
 	// fetch writes the probe: an HTTPS GET of target, through the proxy the
 	// run was given, or through proxyExpr (a Python expression) instead.
