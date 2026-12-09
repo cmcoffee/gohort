@@ -3648,3 +3648,108 @@ func TestADeletedRecipientsWriteScopeGoes(t *testing.T) {
 		t.Errorf("a write lend made by hand is held to reads by a deleted account's scope: %v", c.SharedWriteForAgents)
 	}
 }
+
+// A deployment credential an administrator lends a deployment app is reached
+// by whoever the app runs for, its owner included, though none of them may
+// use it otherwise: on reads alone when lent for reads. Their own credential
+// comes first, the deployment's lend before the owner's, a person who may use
+// it anyway is not narrowed, a credential each person keys for themselves is
+// never lent, and the copy lent for a run can never be saved.
+func TestADeploymentAppReachesTheDeploymentsKeyAsLent(t *testing.T) {
+	secureAPITestStore(t)
+	// Administrators only so their own credentials may point at the test
+	// server on loopback; being one gives no reach to a deployment credential.
+	adminUsers(t, "alice", "bob")
+	var seen []string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.Header.Get("Authorization"))
+		mu.Unlock()
+		_, _ = w.Write([]byte(`{}`))
+	}))
+	t.Cleanup(srv.Close)
+	pattern := imageHostPattern(srv.URL)
+	if err := Secure().Save(SecureCredential{Name: "news", Type: SecureCredBearer, BaseURL: srv.URL, AllowedURLPattern: pattern, AllowedUsers: []string{"root"}}, "deploy-key"); err != nil {
+		t.Fatalf("save: %v", err)
+	}
+	run := func(user, person, lend string) *ToolSession {
+		s := &ToolSession{Username: user, CredentialPerson: person}
+		if lend != "" {
+			s.DeploymentLend = func(name string) string {
+				if name == "news" {
+					return lend
+				}
+				return ""
+			}
+		}
+		return s
+	}
+	call := func(sess *ToolSession, method string) error {
+		_, err := Secure().DispatchToolCallArgs(sess, "news", map[string]any{"url": srv.URL + "/page", "method": method, "body": "{}"})
+		return err
+	}
+	last := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		if len(seen) == 0 {
+			return ""
+		}
+		return seen[len(seen)-1]
+	}
+
+	if err := call(run("alice", "bob", ""), "GET"); err == nil {
+		t.Fatal("a deployment credential nobody lent was reached by someone not allowed it")
+	}
+	if err := call(run("alice", "bob", "read"), "GET"); err != nil || last() != "GET Bearer deploy-key" {
+		t.Errorf("a read on a key lent for reads: %v %q", err, last())
+	}
+	if err := call(run("alice", "bob", "read"), "POST"); err == nil {
+		t.Error("a write went out on a key lent for reads")
+	}
+	if err := call(run("alice", "bob", "write"), "POST"); err != nil || last() != "POST Bearer deploy-key" {
+		t.Errorf("a write on a key lent for writes: %v %q", err, last())
+	}
+	// The owner's own run, and they may not use it either.
+	if err := call(run("alice", "", "read"), "GET"); err != nil {
+		t.Errorf("the owner's own run of the app was not lent it: %v", err)
+	}
+	if err := call(run("alice", "", ""), "GET"); err == nil {
+		t.Error("the owner reached the deployment's key with no lend")
+	}
+	// Someone allowed it anyway reaches it as always, writes included.
+	if err := call(run("alice", "root", "read"), "POST"); err != nil {
+		t.Errorf("a person allowed the key was narrowed by the app's lend: %v", err)
+	}
+	// The deployment's lend before the owner's lend of a key of the same name.
+	if err := Secure().Save(SecureCredential{Name: "news", Type: SecureCredBearer, Owner: "alice", BaseURL: srv.URL, AllowedURLPattern: pattern}, "alice-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := call(run("alice", "bob", "read"), "GET"); err != nil || last() != "GET Bearer deploy-key" {
+		t.Errorf("the owner's lend went ahead of the deployment's: %v %q", err, last())
+	}
+	// The person's own credential before either.
+	if err := Secure().Save(SecureCredential{Name: "news", Type: SecureCredBearer, Owner: "bob", BaseURL: srv.URL, AllowedURLPattern: pattern}, "bob-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := call(run("alice", "bob", "read"), "GET"); err != nil || last() != "GET Bearer bob-key" {
+		t.Errorf("the person's own key did not come first: %v %q", err, last())
+	}
+
+	c, ok := Secure().deploymentLent(run("alice", "carol", "read"), "news")
+	if !ok || !c.appLend || !c.lentForReads {
+		t.Fatalf("the lent copy: %v %+v", ok, c)
+	}
+	if err := Secure().Save(c, "x"); err == nil {
+		t.Error("the copy lent for a run was saved over the deployment's record")
+	}
+	if stored, _ := Secure().Load("news"); len(stored.AllowedUsers) != 1 {
+		t.Errorf("lending for a run changed the stored record: %v", stored.AllowedUsers)
+	}
+	if err := Secure().Save(SecureCredential{Name: "mine", Type: SecureCredBearer, BaseURL: srv.URL, AllowedURLPattern: pattern, CredScope: "per_user"}, "unused"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := Secure().deploymentLent(&ToolSession{Username: "alice", DeploymentLend: func(string) string { return "write" }}, "mine"); ok {
+		t.Error("a credential each person keys for themselves was lent")
+	}
+}

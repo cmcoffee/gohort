@@ -78,6 +78,17 @@ type Host interface {
 	Pull(ctx context.Context, app App, store, item string, replace bool) (string, error)
 }
 
+// GrantMover is the file-store side's way to keep an app's grants with the
+// app when it moves to another account (an account deleted, or an
+// administrator's takeover): to holds exactly what from held afterwards,
+// and from nothing. Optional; a grant is filed under the app's owner and
+// name, so without it the moved app arrived with none and the old name kept
+// them for the next app given it. An app deleted loses its grants on the
+// file-store side's own.
+type GrantMover interface {
+	MoveGrants(from, to App)
+}
+
 // Provider is the registered host, nil where no file-store app is compiled in.
 var Provider Host
 

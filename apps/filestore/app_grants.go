@@ -69,6 +69,64 @@ func (s Store) grantFor(owner, slug string) (AppGrant, bool) {
 // storeHost answers app scripts for the stores they were granted.
 type storeHost struct{ app *FileStoreApp }
 
+func init() {
+	// A grant is filed under the app's owner and name: an app deleted takes
+	// its grants with it, or the next app given that name would have them
+	// without an administrator seeing it.
+	RegisterAppSpecDeletedHook(func(owner, slug string) {
+		if h, ok := appstores.Provider.(storeHost); ok {
+			h.app.rekeyGrants(appKey(owner, slug), "")
+		}
+	})
+}
+
+// MoveGrants is appstores.GrantMover: from's grants become to's, replacing
+// any to's name already had (a grant left by a deleted app of that name is
+// not the moved app's).
+func (h storeHost) MoveGrants(from, to appstores.App) {
+	h.app.rekeyGrants(appKey(from.Owner, from.Slug), appKey(to.Owner, to.Slug))
+}
+
+// rekeyGrants files every store's grant to the app key from under to
+// instead, dropping any grant to already had; to "" drops from's.
+func (T *FileStoreApp) rekeyGrants(from, to string) {
+	if T == nil || T.DB == nil || from == "" || from == to {
+		return
+	}
+	for _, st := range ListStores(T.DB) {
+		changed := false
+		kept := st.AppGrants[:0:0]
+		var moved []AppGrant
+		for _, g := range st.AppGrants {
+			switch {
+			case g.App == from:
+				changed = true
+				if to != "" {
+					g.App = to
+					moved = append(moved, g)
+				}
+			case to != "" && g.App == to:
+				changed = true
+			default:
+				kept = append(kept, g)
+			}
+		}
+		if !changed {
+			continue
+		}
+		st.AppGrants = append(kept, moved...)
+		if _, err := SaveStore(T.DB, st); err != nil {
+			Log("[filestore] %s: the grant to app %s could not follow it to %q: %v", st.Name, from, to, err)
+			continue
+		}
+		if to == "" {
+			Log("[filestore] %s: app %s was deleted, and its grant with it", st.Name, from)
+		} else {
+			Log("[filestore] %s: app %s moved, and its grant with it, to %s", st.Name, from, to)
+		}
+	}
+}
+
 func (h storeHost) GrantsFor(app appstores.App) []appstores.Grant {
 	var out []appstores.Grant
 	for _, st := range ListStores(h.app.DB) {

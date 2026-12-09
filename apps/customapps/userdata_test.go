@@ -28,6 +28,8 @@ func TestADeletedAccountsAppsMoveOrGo(t *testing.T) {
 	if err := T.setShared("bob", "tally", true); err != nil {
 		t.Fatal(err)
 	}
+	// The deployment's keys an administrator lends it travel with it.
+	appadmin.Save(RootDB, "bob", "tally", appadmin.State{Lends: map[string]string{"news": "read"}})
 	bobBase := T.recordBase(AppSpec{Slug: "tally", Owner: "bob"}, "bob")
 	bobBase.Set(recTable("tally"), "r1", map[string]any{"id": "r1", "n": 3})
 	bobBase.Set(sharedTable("tally", "board"), "s1", map[string]any{"id": "s1", "by": "carol"})
@@ -54,6 +56,9 @@ func TestADeletedAccountsAppsMoveOrGo(t *testing.T) {
 	}
 	if owner, _ := LookupSharedOwner(T.DB, sharedAppsIndex, "tally"); owner != "alice" {
 		t.Errorf("the shared index still names %q", owner)
+	}
+	if got := appadmin.Load(RootDB, "alice", "tally").Lends; got["news"] != "read" {
+		t.Errorf("the keys an administrator lent it stayed behind: %v", got)
 	}
 	// Alice had her own "notes": bob's arrives beside it, hers untouched.
 	if own, _ := loadSpec("alice", "notes"); own.Name != "Alice's own notes" {
@@ -120,6 +125,12 @@ func TestAnAppsOwnFileMovesWithItAndGoesWhenItIsDeleted(t *testing.T) {
 		t.Fatalf("the app's own file is not on disk: %v", err)
 	}
 
+	before := spec
+	before.Name = "Ledger v1"
+	PushAppRevision(before, "update")
+	before.Name = "Ledger v2"
+	PushAppRevision(before, "update")
+
 	if err := (&appsUserData{app: T}).Reassign("bob", "alice"); err != nil {
 		t.Fatal(err)
 	}
@@ -133,6 +144,14 @@ func TestAnAppsOwnFileMovesWithItAndGoesWhenItIsDeleted(t *testing.T) {
 	}
 	if _, err := os.Stat(onDisk); err != nil {
 		t.Fatalf("the move deleted the file the moved app uses: %v", err)
+	}
+	// Its kept revisions came too, newest still first, reading the same file
+	// the app now does, so reverting keeps the records.
+	if revs := ListAppRevisions("alice", "ledger"); len(revs) != 2 {
+		t.Errorf("revisions as they arrived: %+v", revs)
+	}
+	if r, ok := LoadAppRevision("alice", "ledger", ""); !ok || r.Name != "Ledger v2" || r.Owner != "alice" || r.DataOwner != "bob" || moved.DataOwner != "bob" {
+		t.Errorf("the revision as it arrived: %v %+v", ok, r)
 	}
 
 	T.deleteApp("alice", "ledger")

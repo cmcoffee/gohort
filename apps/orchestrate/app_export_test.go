@@ -2,11 +2,13 @@ package orchestrate
 
 import (
 	"encoding/json"
+	"os"
 	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/apptools"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // An app's export carries what it owns inside the app, and an import makes
@@ -132,5 +134,85 @@ func TestAnImportedAppsHistoryIsItsImportersAtOnce(t *testing.T) {
 	pdir, _ := appRepoDir("v", "plain")
 	if log, _ := appRepoGit(pdir, "log", "--format=%s"); strings.Contains(log, "Exporter") {
 		t.Errorf("the importer's own save is recorded under the exporter's note:\n%s", log)
+	}
+}
+
+// An administrator taking over a shared app (customapps takeOver) makes
+// these calls in this order: what the app owns read from its owner, its
+// history moved, the app saved as the new owner's bound to its own agent by
+// name, the old app deleted, what it owns imported for the new owner, and
+// the former owner's copies deleted. The app arrives whole and on its own:
+// its agent is the new owner's, still shared, and its history goes back past
+// the move; nothing of it is left with the former owner.
+func TestATakenOverAppArrivesWholeWithItsHistory(t *testing.T) {
+	turn, udb := copyTestTurn(t)
+	copyTestApp(t, turn, nil)
+	auth := &DBase{Store: kvlite.MemStore()}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	auth.Set(AuthTable, "user:v", AuthUser{Username: "v", Admin: true})
+	clerk, err := saveAgent(udb, AgentRecord{Owner: "u", Name: "Clerk", OrchestratorPrompt: "Help at the desk.", OwningApp: "desk", appEdit: "Builder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := LoadAppSpec("u", "desk")
+	spec.AgentID, spec.Shared = clerk.ID, true
+	SaveAppSpec(spec)
+	hasGit := appGit() != ""
+
+	files, agentName, pipelineName := exportAppOwned("u", "desk")
+	if agentName != "Clerk" || pipelineName != "" || len(files) == 0 {
+		t.Fatalf("export: %q %q %d files", agentName, pipelineName, len(files))
+	}
+	if err := moveAppRepo("u", "desk", "v", "desk"); err != nil {
+		t.Fatal(err)
+	}
+	moved := spec
+	moved.Owner, moved.AgentID = "v", agentName
+	SaveAppSpec(moved)
+	DeleteAppSpec("u", "desk")
+	if err := importAppOwned("v", "desk", files); err != nil {
+		t.Fatal(err)
+	}
+	if gone, kept := deleteAppOwned("u", "desk"); len(gone) != 1 || len(kept) != 0 {
+		t.Errorf("the former owner's copies: gone %v kept %v", gone, kept)
+	}
+
+	got, ok := LoadAppSpec("v", "desk")
+	if !ok || !got.Shared {
+		t.Fatalf("the app as it arrived: %v %+v", ok, got)
+	}
+	a, ok := loadAgent(UserDB(orchestrateBaseDB, "v"), got.AgentID)
+	if !ok || a.Owner != "v" || a.OwningApp != "desk" || a.OrchestratorPrompt != "Help at the desk." {
+		t.Errorf("the app is not bound to an agent of its new owner's: %v %+v", ok, a)
+	}
+	for _, left := range listAgents(udb, "u") {
+		if left.OwningApp == "desk" {
+			t.Errorf("the former owner kept the app's agent: %+v", left)
+		}
+	}
+	if !hasGit {
+		return
+	}
+	if dir, _ := appRepoDir("u", "desk"); func() bool { _, err := os.Stat(dir); return err == nil }() {
+		t.Error("the history stayed with the former owner too")
+	}
+	dir, _ := appRepoDir("v", "desk")
+	log, _ := appRepoGit(dir, "log", "--format=%an")
+	if !strings.Contains(log, "u\n") || !strings.Contains(log, "v\n") {
+		t.Errorf("the history does not go back past the move:\n%s", log)
+	}
+	// A history is never moved over one already there: u's new app of the
+	// same name keeps its own, and v's is left as it was.
+	copyTestApp(t, turn, nil)
+	if err := moveAppRepo("u", "desk", "v", "desk"); err == nil {
+		t.Error("a history was moved over one already there")
+	}
+	if after, _ := appRepoGit(dir, "log", "--format=%an"); after != log {
+		t.Errorf("the history already there was changed:\n%s", after)
+	}
+	if src, _ := appRepoDir("u", "desk"); func() bool { _, err := os.Stat(src); return err != nil }() {
+		t.Error("the history refused the move was lost")
 	}
 }

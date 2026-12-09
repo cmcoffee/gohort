@@ -794,8 +794,9 @@ func SaveAppSpecBy(s AppSpec, reason, by, via string) AppSpec {
 	// each of them, so a non-admin owner changing either takes it back out of
 	// sharing until an administrator approves the new version. Keeping the
 	// flag across edits let an owner swap in anything once the first version
-	// had been approved.
-	if hadPrior && prior.Shared && s.Shared && appServesDifferently(prior, s) && !UserIsAdmin(s.Owner) {
+	// had been approved. A change an administrator makes (a maintainer's,
+	// sections and wording) is approved by its making.
+	if hadPrior && prior.Shared && s.Shared && appServesDifferently(prior, s) && !UserIsAdmin(s.Owner) && !UserIsAdmin(s.ChangedBy) {
 		s.Shared = false
 		Log("[appspec] %s changed shared app %q: unshared until an administrator approves the new version", s.Owner, s.Slug)
 	}
@@ -848,20 +849,23 @@ func appVerdictCarries(prior, next AppSpec) bool {
 // libraries, so an approved app could swap the module every script imports and
 // stay shared.
 func appServesDifferently(prior, next AppSpec) bool {
-	strip := func(s AppSpec) []byte {
-		s.Name, s.Desc, s.Notes, s.ChangeNote = "", "", "", ""
-		s.Created, s.Updated, s.Verify, s.Schema = "", "", nil, 0
-		s.ChangedBy, s.ChangedVia = "", ""
-		s.Shared, s.SharedGroups, s.SharedWith, s.PublicToken, s.Disabled = false, nil, nil, "", false
-		s.OfferMCPToShared = false
-		s.Maintainers, s.Managers = nil, nil
-		s.Checks = nil // what the app is tested for, not what it serves
-		s.FullWidth, s.Narrow, s.AskDailyUSD, s.AskUserDailyUSD = false, false, 0, 0
-		s.RecordFields, s.Sample = nil, nil
-		b, _ := json.Marshal(s)
-		return b
-	}
-	return !bytes.Equal(strip(prior), strip(next))
+	return !bytes.Equal(appServed(prior), appServed(next))
+}
+
+// appServed is what s serves, with who shares it, how it reads and what it
+// is tested for set aside: the bytes two specs are compared by.
+func appServed(s AppSpec) []byte {
+	s.Name, s.Desc, s.Notes, s.ChangeNote = "", "", "", ""
+	s.Created, s.Updated, s.Verify, s.Schema = "", "", nil, 0
+	s.ChangedBy, s.ChangedVia = "", ""
+	s.Shared, s.SharedGroups, s.SharedWith, s.PublicToken, s.Disabled = false, nil, nil, "", false
+	s.OfferMCPToShared = false
+	s.Maintainers, s.Managers = nil, nil
+	s.Checks = nil // what the app is tested for, not what it serves
+	s.FullWidth, s.Narrow, s.AskDailyUSD, s.AskUserDailyUSD = false, false, 0, 0
+	s.RecordFields, s.Sample = nil, nil
+	b, _ := json.Marshal(s)
+	return b
 }
 
 // ListAppSpecs returns every stored spec owned by the user.
@@ -976,6 +980,19 @@ func (s AppSpec) Role(user string) string {
 		return "manager"
 	}
 	return "user"
+}
+
+// ServesSameAs reports whether s serves what other does: the same page,
+// scripts and settings, whoever shares or governs them. A draft in preview
+// does not, so what an administrator lends an app stays with the version it
+// was lent on.
+func (s AppSpec) ServesSameAs(other AppSpec) bool { return !appServesDifferently(s, other) }
+
+// ServedPrint is a short fingerprint of what s serves (ServesSameAs): kept
+// beside a lend, so a change to the page or scripts is seen as one later.
+func (s AppSpec) ServedPrint() string {
+	sum := sha256.Sum256(appServed(s))
+	return hex.EncodeToString(sum[:12])
 }
 
 // MaintainedBy reports whether user is one of the app's maintainers. The

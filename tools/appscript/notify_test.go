@@ -108,7 +108,8 @@ func TestARunForSomeoneElseReachesCredentialsAsThem(t *testing.T) {
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	t.Cleanup(func() { RootDB = prevRoot })
 	var heard []string
-	j := Job{CredentialLend: func(string) string { return "write" }, OnConnectNeeded: func(owner, name string) { heard = append(heard, owner+"/"+name) }}
+	j := Job{CredentialLend: func(string) string { return "write" }, OnConnectNeeded: func(owner, name string) { heard = append(heard, owner+"/"+name) },
+		DeploymentLend: func(string) string { return "read" }}
 
 	for _, caller := range []string{"", "alice"} {
 		sess := &ToolSession{Username: "alice"}
@@ -116,9 +117,17 @@ func TestARunForSomeoneElseReachesCredentialsAsThem(t *testing.T) {
 		if sess.CredentialPerson != "" || sess.CredentialConnectPrompt != nil {
 			t.Errorf("caller %q: the owner's run reaches credentials as someone else", caller)
 		}
+		// The deployment's lend to a deployment app is every run's, the
+		// owner's own included.
+		if sess.DeploymentLend == nil || sess.DeploymentLend("news") != "read" {
+			t.Errorf("caller %q: the run does not carry the deployment's lend", caller)
+		}
 	}
 	sess := &ToolSession{Username: "alice"}
 	j.credentialsFor(sess, "alice", "bob", "notes")
+	if sess.DeploymentLend == nil {
+		t.Error("bob's run does not carry the deployment's lend")
+	}
 	if sess.CredentialPerson != "bob" || sess.CredentialLend == nil || sess.CredentialLend("wiki") != "write" {
 		t.Fatalf("bob's run: person %q, lend set %v", sess.CredentialPerson, sess.CredentialLend != nil)
 	}

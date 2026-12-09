@@ -414,3 +414,55 @@ func TestAnAppsOwnFileIsMadeAndRemovedOnlyWhenNoOtherAppUsesIt(t *testing.T) {
 		t.Fatalf("the removed file's handle was kept: opens %d, read %q", opened[name], v)
 	}
 }
+
+// What an app serves has a fingerprint that moves with its page and scripts
+// and with nothing else: who it is shared with, its name and how it reads
+// leave it as it was, so a lend kept beside it pauses only for a real change.
+func TestTheServedPrintMovesOnlyWithWhatTheAppServes(t *testing.T) {
+	app := AppSpec{Slug: "books", Owner: "u", Name: "Books", Sections: json.RawMessage(`[{"id":"t","kind":"table"}]`)}
+	print := app.ServedPrint()
+	shared := app
+	shared.Shared, shared.SharedGroups, shared.SharedWith, shared.Name, shared.Desc = true, []string{"g1"}, []string{"bob"}, "Library", "loans"
+	if shared.ServedPrint() != print {
+		t.Error("sharing or renaming the app moved what it serves")
+	}
+	changed := app
+	changed.Sections = json.RawMessage(`[{"id":"t","kind":"form"}]`)
+	if changed.ServedPrint() == print || !changed.ServesSameAs(changed) || changed.ServesSameAs(app) {
+		t.Error("a change to the page left the fingerprint as it was")
+	}
+	if len(print) != 24 {
+		t.Errorf("fingerprint %q", print)
+	}
+}
+
+// Being an administrator makes nobody a maintainer of someone else's app,
+// and nobody maintains their own. A change to a shared app's page waits for
+// approval unless an administrator made it (or owns it).
+func TestAnAdministratorsChangeIsApprovedByItsMaking(t *testing.T) {
+	saved, prevAuth := RootDB, AuthDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	auth := &DBase{Store: kvlite.MemStore()}
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { RootDB, AuthDB = saved, prevAuth })
+	auth.Set(AuthTable, "user:root", AuthUser{Username: "root", Admin: true})
+	auth.Set(AuthTable, "user:bob", AuthUser{Username: "bob"})
+	auth.Set(AuthTable, "user:u", AuthUser{Username: "u"})
+
+	app := AppSpec{Slug: "books", Owner: "u", Shared: true, Maintainers: []string{"bob"}}
+	if app.MaintainedBy("root") || !app.MaintainedBy("bob") || app.MaintainedBy("u") || app.MaintainedBy("") {
+		t.Error("maintainers are not the people named, and only them")
+	}
+
+	page := func(s AppSpec, title string) AppSpec {
+		s.Sections = json.RawMessage(`[{"id":"t","kind":"table","title":"` + title + `"}]`)
+		return s
+	}
+	SaveAppSpec(page(app, "One"))
+	if got := SaveAppSpecBy(page(app, "Two"), "", "root", "Builder"); !got.Shared {
+		t.Error("an administrator's change took the app out of reach to wait for approval")
+	}
+	if got := SaveAppSpecBy(page(app, "Three"), "", "bob", "Builder"); got.Shared {
+		t.Error("a change by someone who is not an administrator went live without approval")
+	}
+}

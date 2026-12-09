@@ -260,6 +260,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 			Subtitle: "What users have asked to share with the whole deployment, waiting for your decision.",
 			Detail: "Approve a tool request to Share it to the global catalog, where each user then opts in from their Extensions page. A tool request marked Update asks for a published tool's next version: Review shows what changes, and approving it changes what every user who added the tool runs. What you approve is the definition as it was when the owner asked.\n\n" +
 				"Approve an app request to share it with every signed-in user: each gets their own copy, and its scripts run with the owner's credentials, which is why an admin sees it first.\n\n" +
+				"A LENT KEYS request comes from an app you lent the deployment's keys to, whose owner has since changed its page or scripts. The keys stopped reaching it at that change, so nothing the new version does runs on them until you approve. Look at what changed on the app's admin page first: approving lends the same keys to the app as it is now.\n\n" +
 				"Approve a public-link request to mint the app's anonymous link: anyone who has the URL then runs its data sources as the owner, with no login.\n\n" +
 				"A CREDENTIAL request is the one that is not a widening. The requester is handing their key to the deployment: the secret moves into the global namespace, the credential lands secured so that it has no user list and is reachable only through the tools bound to it, and the requester becomes an ordinary user of it. They cannot take it back afterwards — read the note and be sure the deployment should own this key, because the alternative to keeping it is deleting it.\n\n" +
 				"Approve a SKILL request to move it from its author's list into the deployment's, where the classifier can activate it on any user's turn. Its bundled tools do not go with it, for the same reason a shared tool needs its own approval; its attached collections travel as references that only answer for people who can already read them. The author keeps editing it and can take it back without asking.\n\n" +
@@ -277,6 +278,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 					{Field: "kind", Flex: 0, Type: "badge", Badges: []ui.BadgeMapping{
 						{Value: "tool", Label: "Tool", Color: "mute"},
 						{Value: "app", Label: "App", Color: "info"},
+						{Value: "app_lend", Label: "Lent keys", Color: "warning"},
 						// One label per kind that can actually be FILED, per the
 						// note above. "public_link" went with the anonymous app
 						// surface, so it was a label for a row nothing could

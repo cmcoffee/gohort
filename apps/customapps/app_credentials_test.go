@@ -96,7 +96,7 @@ func TestTheOwnerChoosesHowTheAppLendsEachCredential(t *testing.T) {
 	}
 
 	var j appscript.Job
-	withAppCredentials(&j, "alice", "prep")
+	withAppCredentials(&j, "alice", AppSpec{Slug: "prep"})
 	if j.CredentialLend("wiki") != "read" || len(j.CredentialsOff) != 1 || j.CredentialsOff[0] != "wiki" {
 		t.Errorf("a run's rules: lend %q, off %v", j.CredentialLend("wiki"), j.CredentialsOff)
 	}
@@ -310,7 +310,7 @@ func TestTheOwnerChoosesWhetherTheAppLendsTheirMCPSignIn(t *testing.T) {
 		t.Errorf("keeping it out of the app: %d", c)
 	}
 	var j appscript.Job
-	withAppCredentials(&j, "alice", "desk")
+	withAppCredentials(&j, "alice", AppSpec{Slug: "desk"})
 	if j.CredentialLend("mcp:apptest-own") != "withhold" || len(j.CredentialsOff) != 1 || j.CredentialsOff[0] != "mcp:apptest-own" {
 		t.Errorf("a run's rules: lend %q, off %v", j.CredentialLend("mcp:apptest-own"), j.CredentialsOff)
 	}

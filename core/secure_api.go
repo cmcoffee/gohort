@@ -117,6 +117,10 @@ type SecureCredential struct {
 	// person an app run is for (appLent): never stored. appOwnOnly holds it
 	// to the person's own account, reads included ("own").
 	appLend, appOwnOnly bool
+	// lentForReads holds a deployment credential an administrator lends an
+	// app for reads (deploymentLent) to reads: a deployment credential has no
+	// owner, so the share lists cannot say it.
+	lentForReads bool
 
 	Name              string `json:"name"`
 	Type              string `json:"type"`
@@ -1699,10 +1703,12 @@ func (s *SecureAPI) userMayUseIn(c SecureCredential, user, agentID string) bool 
 // is legitimately bound — no approval step. toolName == "" (an unnamed caller:
 // run_local / persistent shell) skips the WHAT axis. (Name kept for history; it
 // now also gates the WHO axis for open creds.)
-// enforceSecuredBindingFor is EnforceSecuredBinding for a session, resolving
+// EnforceSecuredBindingFor is EnforceSecuredBinding for a session, resolving
 // the credential the way its dispatch will (resolveFor), so an app run for
-// someone else is checked against the key it would actually use.
-func (s *SecureAPI) enforceSecuredBindingFor(sess *ToolSession, credName, toolName string) error {
+// someone else is checked against the key it would actually use, a
+// deployment key an administrator lends the app included. Every dispatch
+// path that has a session checks through this one.
+func (s *SecureAPI) EnforceSecuredBindingFor(sess *ToolSession, credName, toolName string) error {
 	c, ok := s.resolveFor(sess, credName)
 	return s.enforceSecuredBindingOn(c, ok, credName, toolName, sessUsername(sess), sessAgentID(sess))
 }
@@ -4061,8 +4067,8 @@ func sessAppRules(sess *ToolSession) appreach.Rules {
 	if sess == nil {
 		return appreach.Rules{}
 	}
-	if strings.TrimSpace(sess.CredentialPerson) != "" || sess.CredentialLend != nil || sess.CredentialUsed != nil {
-		return appreach.Rules{Person: sess.CredentialPerson, Lend: sess.CredentialLend, Used: sess.CredentialUsed}
+	if strings.TrimSpace(sess.CredentialPerson) != "" || sess.CredentialLend != nil || sess.CredentialUsed != nil || sess.DeploymentLend != nil {
+		return appreach.Rules{Person: sess.CredentialPerson, Lend: sess.CredentialLend, Used: sess.CredentialUsed, DeploymentLend: sess.DeploymentLend}
 	}
 	r, _ := appreach.From(sess.Context())
 	return r
@@ -4103,15 +4109,53 @@ func sessAppPerson(sess *ToolSession) string {
 func (s *SecureAPI) resolveFor(sess *ToolSession, name string) (SecureCredential, bool) {
 	p := sessAppPerson(sess)
 	if p == "" {
-		return s.ResolveIn(name, sessUsername(sess), sessAgentID(sess))
+		// The owner's own run: what they reach as always, and a deployment
+		// credential an administrator lends the app when they reach none.
+		c, ok := s.ResolveIn(name, sessUsername(sess), sessAgentID(sess))
+		if ok && (c.Owner != "" || s.userMayUseIn(c, sessUsername(sess), sessAgentID(sess))) {
+			return c, true
+		}
+		if d, lent := s.deploymentLent(sess, name); lent {
+			return d, true
+		}
+		return c, ok
 	}
 	if c, ok := s.LoadUser(p, name); ok {
+		return c, true
+	}
+	// The deployment's, as an administrator lends it to the app, ahead of
+	// the owner's: the deployment chose it for this app.
+	if c, ok := s.deploymentLent(sess, name); ok {
 		return c, true
 	}
 	if c, ok := s.appLent(sess, name); ok {
 		return c, true
 	}
 	return s.ResolveIn(name, p, sessAgentID(sess))
+}
+
+// deploymentLent is the deployment credential name as an administrator lends
+// it to the app sess runs (ToolSession.DeploymentLend): to whoever
+// the run is for, held to reads unless lent for writes. Never stored. A
+// person who may use the credential anyway reaches it as they always do. A
+// credential each person keys or signs in to for themselves is not lent: a
+// lend of it would carry nobody's key.
+func (s *SecureAPI) deploymentLent(sess *ToolSession, name string) (SecureCredential, bool) {
+	choice := sessAppRules(sess).DeploymentChoice(name)
+	if choice != "read" && choice != "write" {
+		return SecureCredential{}, false
+	}
+	c, ok := s.Load(name)
+	if !ok || c.Owner != "" || c.Disabled || c.IsPerUser() || c.IsAuthCode() {
+		return SecureCredential{}, false
+	}
+	if s.userMayUseIn(c, sessUsername(sess), sessAgentID(sess)) {
+		return c, true
+	}
+	c.AllowedUsers = nil
+	c.appLend = true
+	c.lentForReads = choice == "read"
+	return c, true
 }
 
 // appLent is the owner's credential name as the app lends it to the person
@@ -4760,6 +4804,9 @@ func credLendCoversAgent(c SecureCredential, user, agentID string) bool {
 // it a write lend for one agent widened a read lend the same person held for
 // another, both being one name on one list.
 func readOnlyForUser(c SecureCredential, user, agentID string) bool {
+	if c.lentForReads {
+		return true
+	}
 	user = strings.TrimSpace(user)
 	if user == "" || c.Owner == "" || user == c.Owner {
 		return false

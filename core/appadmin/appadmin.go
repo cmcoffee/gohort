@@ -156,8 +156,20 @@ type State struct {
 	// surfaces say "off, by the operator", which reads correctly to an author
 	// who did not turn it off.
 	DisabledBy string `json:"disabled_by,omitempty"`
-	UpdatedBy  string `json:"updated_by,omitempty"`
-	Updated    string `json:"updated,omitempty"`
+	// Lends are the deployment's credentials an administrator lends an app
+	// shared with a team a user profile is for, by name: "read" or "write".
+	// Honoured only while it is shared so, and only while it serves what it
+	// served when they were lent (LentOn).
+	Lends map[string]string `json:"lends,omitempty"`
+	// LentOn is the fingerprint (AppSpec.ServedPrint) of the version Lends
+	// were set on. A change to the app's page or scripts pauses them until an
+	// administrator saves them again on the version it is now.
+	LentOn string `json:"lent_on,omitempty"`
+	// AskedFor is the fingerprint of a changed version that asked the
+	// administrators to lend it the keys again, so a version asks once.
+	AskedFor  string `json:"asked_for,omitempty"`
+	UpdatedBy string `json:"updated_by,omitempty"`
+	Updated   string `json:"updated,omitempty"`
 }
 
 func key(owner, slug string) string {

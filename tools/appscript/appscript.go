@@ -95,6 +95,10 @@ type Job struct {
 	// that a call goes out through, so the app can list what it uses.
 	CredentialsOff []string
 	CredentialUsed func(name string)
+	// DeploymentLend is how an administrator lends the deployment's
+	// credentials to the app (ToolSession.DeploymentLend), for every run of
+	// the version they were lent on, its owner's included; nil otherwise.
+	DeploymentLend func(name string) string
 	// Reads is the part of the records the script is handed (the script's
 	// declared reads): applied to Args["records"] before it runs. Nil hands
 	// it every record. KeyField is what the records are keyed by ("id" when
@@ -721,6 +725,7 @@ func holdToCheck(sess *ToolSession) {
 // (OnConnectNeeded). The owner's own runs are left as they are.
 func (j Job) credentialsFor(sess *ToolSession, owner, caller, slug string) {
 	sess.CredentialUsed = j.CredentialUsed
+	sess.DeploymentLend = j.DeploymentLend
 	if len(j.CredentialsOff) > 0 {
 		denied := map[string]bool{}
 		for k, v := range sess.DeniedCredentials {

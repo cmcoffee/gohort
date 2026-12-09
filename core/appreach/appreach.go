@@ -35,6 +35,18 @@ type Rules struct {
 	// ConnectNeeded hears that a call waited on the person's own account for
 	// the owner's credential name. nil hears nothing.
 	ConnectNeeded func(owner, name string)
+	// DeploymentLend is how an administrator lends the deployment's
+	// credential name to the app: "read", "write" or "".
+	DeploymentLend func(name string) string
+}
+
+// DeploymentChoice is how the deployment's credential name is lent to the app
+// this run is: "read", "write", or "" for not at all.
+func (r Rules) DeploymentChoice(name string) string {
+	if r.DeploymentLend == nil {
+		return ""
+	}
+	return strings.TrimSpace(r.DeploymentLend(name))
 }
 
 type rulesKey struct{}

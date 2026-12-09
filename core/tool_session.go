@@ -483,6 +483,11 @@ type ToolSession struct {
 	// CredentialUsed hears the name of each credential of Username's that a
 	// call in this run goes out through, so an app can list what it uses.
 	CredentialUsed func(name string)
+	// DeploymentLend says how an administrator lends the deployment's
+	// credential name to the app this run is: "read", "write", or "" for not
+	// at all. Whoever the run is for reaches it after their own credential
+	// and before the owner's. Nil for an app nothing is lent to.
+	DeploymentLend func(name string) string
 
 	// ChatSessionID identifies the chat session this tool call is running
 	// within (chat app only). Used by tools that need to schedule recurring

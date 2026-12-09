@@ -179,6 +179,25 @@ func HistoryNote(owner, slug, by, message string) {
 	}
 }
 
+// historyMove carries an app's history to its new owner and slug
+// (orchestrate's app history wires it); nil where nothing is wired.
+var historyMove func(from, fromSlug, to, toSlug string) error
+
+// SetHistoryMove wires what carries an app's history when it moves.
+func SetHistoryMove(fn func(from, fromSlug, to, toSlug string) error) { historyMove = fn }
+
+// HistoryMove carries from's app fromSlug's history to to's app toSlug, for a
+// move of the app to another account: without it the move deleted the
+// history with the old app and the new one started from its current version.
+// Called before the moved app is first saved. Nothing where apps keep no
+// history.
+func HistoryMove(from, fromSlug, to, toSlug string) error {
+	if historyMove == nil {
+		return nil
+	}
+	return historyMove(from, fromSlug, to, toSlug)
+}
+
 // AppCredentials is how owner's app lends their credentials to the people
 // using it here (docs/design/app-credentials.md): a choice per credential
 // (Lend: "read", the default, "own", "write" or "withhold"), the ones kept

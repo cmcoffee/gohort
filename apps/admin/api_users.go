@@ -471,6 +471,9 @@ func (a *AdminApp) handlePromotions(c *jsonapi.Call) (any, error) {
 			row.Update, row.Review = toolRequestReview(a.db, releases, req.Owner, req.Name)
 		case SkillPromotionKind:
 			row.Update, row.Review = skillRequestReview(req.Owner, req.Name)
+		case "app_lend":
+			// Always a changed version: of an app keys were lent to.
+			row.Update = true
 		}
 		rows = append(rows, row)
 	}
@@ -514,7 +517,7 @@ func (a *AdminApp) handlePromotionAction(c *jsonapi.Call, _ struct{}) (any, erro
 
 // requestNoun is what a request kind is called to its owner.
 var requestNoun = map[string]string{
-	"tool": "tool", "app": "app", "agent": "agent", "collection": "collection",
+	"tool": "tool", "app": "app", "app_lend": "app's lent keys", "agent": "agent", "collection": "collection",
 	"credential": "credential", "skill": "skill", "pipeline": "pipeline",
 	"machine": "machine", "guide": "guide", "store_grant": "file store access",
 	"app_tools": "app's own tools",

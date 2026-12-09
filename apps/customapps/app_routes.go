@@ -42,7 +42,9 @@ func (T *CustomApps) openApp(r *http.Request, user, slug string) (AppSpec, strin
 	// A shared app is somebody else's: the framework grant has to admit this
 	// user to it. Own apps skip this — an owner needs no grant to their own
 	// work — and the operator allowlist was already applied in resolveSpec.
-	if owner != user && !T.sharedAppReachableBy(r, slug) {
+	// So does an app shared with a team they are on: the team is the
+	// permission (team_shares.go).
+	if owner != user && !teamShareOpens(user, spec) && !T.sharedAppReachableBy(r, slug) {
 		return AppSpec{}, "", errNoApp
 	}
 	if spec.Disabled {

@@ -217,3 +217,48 @@ func TestAnAppAsksHowFullAStoreItWasGranted(t *testing.T) {
 		t.Errorf("an app with no grant was answered: %v", err)
 	}
 }
+
+// A grant is filed under the app's owner and name, so it follows the app:
+// moved to another account, its grants are the new owner's, replacing any
+// left at that name, and the old name keeps none; deleted, it takes its
+// grants with it, so the next app given its name starts with none. Other
+// apps' grants are left alone.
+func TestAnAppsGrantsFollowItAndGoWithIt(t *testing.T) {
+	app, intake, analysis := pullFixture(t)
+	prevProvider := appstores.Provider
+	appstores.Provider = storeHost{app}
+	t.Cleanup(func() { appstores.Provider = prevProvider })
+	intake.AppGrants = []AppGrant{{App: "alice/tally", Write: true}, {App: "root/tally", Commands: true}, {App: "bob/other"}}
+	analysis.AppGrants = []AppGrant{{App: "alice/tally", Pull: true}}
+	SaveStore(app.DB, intake)
+	SaveStore(app.DB, analysis)
+	host := storeHost{app}
+	of := func(owner, slug string) map[string]appstores.Grant {
+		out := map[string]appstores.Grant{}
+		for _, g := range host.GrantsFor(appstores.App{Owner: owner, Slug: slug}) {
+			out[g.Store] = g
+		}
+		return out
+	}
+
+	var mover appstores.GrantMover = host
+	mover.MoveGrants(appstores.App{Owner: "alice", Slug: "tally"}, appstores.App{Owner: "root", Slug: "tally"})
+	got := of("root", "tally")
+	if g := got[intake.Slug]; len(got) != 2 || !g.Write || g.Commands || !got[analysis.Slug].Pull {
+		t.Errorf("the moved app's grants, the stale one replaced: %+v", got)
+	}
+	if left := of("alice", "tally"); len(left) != 0 {
+		t.Errorf("the old name kept grants: %+v", left)
+	}
+	if len(of("bob", "other")) != 1 {
+		t.Error("moving one app took another's grant")
+	}
+
+	DeleteAppSpec("bob", "other")
+	if left := of("bob", "other"); len(left) != 0 {
+		t.Errorf("a deleted app's grant stayed for the next app of its name: %+v", left)
+	}
+	if len(of("root", "tally")) != 2 {
+		t.Error("deleting one app took another's grants")
+	}
+}

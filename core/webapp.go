@@ -569,6 +569,28 @@ type WebAppEveryUser interface {
 	WebEveryUser() bool
 }
 
+// webAppOpensFor is a host app some of whose paths it opens to a signed-in
+// person the host itself is not granted to (My Apps: an app shared with a team
+// the person's profile is for, at /apps/<slug>). WebOpensFor answers for one
+// request, so for one person and one path; it widens the coarse gate for that
+// request only, and the host's own handler still decides what is served.
+type webAppOpensFor interface {
+	WebOpensFor(r *http.Request) bool
+}
+
+// pathOpensFor reports whether the app mounted at mount opens r's path to r's
+// signed-in person (webAppOpensFor).
+func pathOpensFor(mount string, r *http.Request) bool {
+	for _, wa := range AllWebApps() {
+		if wa.WebPath() != mount {
+			continue
+		}
+		e, ok := wa.(webAppOpensFor)
+		return ok && e.WebOpensFor(r)
+	}
+	return false
+}
+
 // appForEveryUser reports whether the app mounted at path is one of those.
 func appForEveryUser(path string) bool {
 	for _, wa := range AllWebApps() {

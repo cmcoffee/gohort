@@ -45,6 +45,38 @@ func init() {
 		}
 	})
 	applocal.SetHistoryNote(appHistoryNote)
+	applocal.SetHistoryMove(moveAppRepo)
+}
+
+// moveAppRepo is applocal's HistoryMove: from's app fromSlug's history
+// becomes to's app toSlug's, before the moved app is first saved, so that
+// save is committed on top of it. A history already there is not replaced.
+func moveAppRepo(from, fromSlug, to, toSlug string) error {
+	src, ok := appRepoDir(from, fromSlug)
+	if !ok {
+		return nil
+	}
+	dst, ok := appRepoDir(to, toSlug)
+	if !ok {
+		return fmt.Errorf("no place for the history of %s/%s", to, toSlug)
+	}
+	srcMu, dstMu := appRepoLock(src), appRepoLock(dst)
+	srcMu.Lock()
+	defer srcMu.Unlock()
+	if dst != src {
+		dstMu.Lock()
+		defer dstMu.Unlock()
+	}
+	if _, err := os.Stat(src); err != nil {
+		return nil // no history yet
+	}
+	if _, err := os.Stat(dst); err == nil {
+		return fmt.Errorf("%s/%s already has a history", to, toSlug)
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o700); err != nil {
+		return err
+	}
+	return os.Rename(src, dst)
 }
 
 // appHistoryNote records in owner's app slug's history an event that changes

@@ -93,3 +93,23 @@ func TestUserProfilesThroughTheirRoutes(t *testing.T) {
 		t.Errorf("delete: %d", code)
 	}
 }
+
+// perRecordApps is a surface holding one app per record, as My Apps holds
+// shared and deployment apps.
+type perRecordApps struct{ fakeWebApp }
+
+func (perRecordApps) ListGrantableApps() []GrantableApp {
+	return []GrantableApp{{Path: "/profilerecords/tally", Name: "Tally (deployment app)"}}
+}
+
+// A profile can show an app a surface holds one per record (a deployment
+// app), not only the built-in apps: naming built-in apps alone hid every one.
+func TestAProfileCanShowADeploymentApp(t *testing.T) {
+	RegisterApp(perRecordApps{fakeWebApp{path: "/profilerecords"}})
+	for _, o := range userProfileAppOptions() {
+		if o.Value == "/profilerecords/tally" && o.Label == "Tally (deployment app)" {
+			return
+		}
+	}
+	t.Error("the profile's apps do not offer the deployment app")
+}

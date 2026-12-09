@@ -2003,7 +2003,7 @@ func (h *SandboxHook) handleFetchVia(conn net.Conn, params map[string]interface{
 	// it's shared with (WHO) AND through APPROVED declaring tools (WHAT). Grandfathers
 	// a legacy declaring tool, refuses a revoked one. Open creds pass through here
 	// (their WHO is enforced at tool-build via the deny set).
-	if err := Secure().enforceSecuredBindingFor(h.Sess, credName, h.ToolName); err != nil {
+	if err := Secure().EnforceSecuredBindingFor(h.Sess, credName, h.ToolName); err != nil {
 		Log("[hook/fetch_via] binding refused credential=%q tool=%q: %v", credName, h.ToolName, err)
 		writeHookError(conn, err.Error())
 		return

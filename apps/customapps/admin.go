@@ -200,7 +200,8 @@ func (T *CustomApps) registerAdminControls() {
 		Key: "customapps.allowed_users", Label: "Who can open it", Group: "Access", Order: 10,
 		Render: func(spec appadmin.App) ui.Component {
 			if !spec.Shared {
-				return nil // an unshared app is already only its owner's
+				// An unshared app is already only its owner's.
+				return nil
 			}
 			q := fmt.Sprintf("?owner=%s&slug=%s", url.QueryEscape(spec.Owner), url.QueryEscape(spec.Slug))
 			return ui.ChipPicker{
@@ -227,6 +228,8 @@ func (T *CustomApps) registerAdminControls() {
 	// mount. The registry does not care who registers; a second mount serving
 	// one form would be the worse trade. The control's OWNER is still free to
 	// take it over later without this package changing.
+	registerTakeOverControl(base)
+	registerLentKeysControl(base)
 	RegisterCustomAppTierControl(base)
 	RegisterCustomAppReviewControl(base)
 }
@@ -417,6 +420,8 @@ func (T *CustomApps) handleAdminRead(c *jsonapi.Call, sub string) (any, error) {
 		return out, nil
 	case "review":
 		return adminReview(spec, owner), nil
+	case "keys":
+		return adminLentKeys("", spec, owner, slug, nil)
 	}
 	return nil, errNoApp
 }
@@ -430,6 +435,13 @@ func (T *CustomApps) handleAdminWrite(c *jsonapi.Call, sub string, raw json.RawM
 	}
 	user := c.User
 	switch sub {
+	case "takeover":
+		return T.adminTakeOver(user, spec, owner)
+	case "keys":
+		if raw == nil {
+			raw = json.RawMessage("{}")
+		}
+		return adminLentKeys(user, spec, owner, slug, raw)
 	case "revoke-link":
 		// Anonymous links no longer exist; the control stays only long enough
 		// to clear a token left on a spec from before they were removed.

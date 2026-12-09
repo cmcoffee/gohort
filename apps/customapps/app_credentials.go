@@ -33,6 +33,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/appadmin"
 	"github.com/cmcoffee/gohort/core/applocal"
 	"github.com/cmcoffee/gohort/core/appreach"
 	"github.com/cmcoffee/gohort/core/jsonapi"
@@ -53,7 +54,9 @@ const (
 // withAppCredentials gives a run of owner's app slug its credential rules:
 // how it lends each credential (read per call, so a choice made mid-run
 // applies to the next call), the ones kept out, and the record of use.
-func withAppCredentials(j *appscript.Job, owner, slug string) {
+func withAppCredentials(j *appscript.Job, owner string, spec AppSpec) {
+	slug := spec.Slug
+	j.DeploymentLend = lendFor(owner, spec)
 	j.CredentialLend = func(name string) string {
 		return applocal.LoadAppCredentials(owner, slug).Choice(name)
 	}
@@ -70,7 +73,8 @@ func withAppCredentials(j *appscript.Job, owner, slug string) {
 // same choices as the script's: the person's own account first, the owner's
 // as lent, a credential or sign-in the app keeps out reached by no run. Read
 // per call, as a script's are.
-func withAppReach(ctx context.Context, owner, slug, caller string) context.Context {
+func withAppReach(ctx context.Context, owner string, spec AppSpec, caller string) context.Context {
+	slug := spec.Slug
 	person := strings.TrimSpace(caller)
 	if person == owner {
 		person = ""
@@ -80,6 +84,8 @@ func withAppReach(ctx context.Context, owner, slug, caller string) context.Conte
 		Lend:   func(name string) string { return applocal.LoadAppCredentials(owner, slug).Choice(name) },
 		Off:    func(name string) bool { return applocal.LoadAppCredentials(owner, slug).IsOff(name) },
 		Used:   func(name string) { applocal.NoteAppCredentialUsed(owner, slug, name) },
+		// The deployment's credentials an administrator lends the app.
+		DeploymentLend: lendFor(owner, spec),
 	}
 	if person != "" {
 		r.ConnectNeeded = func(_, name string) {
@@ -279,6 +285,29 @@ func (T *CustomApps) appReachRows(a *appCall) (any, error) {
 			"lend": creds.Choice(name), "used": !creds.IsOff(name), "decide": true,
 		})
 	}
+	// The deployment's credentials an administrator lends the app: shown,
+	// not chosen here (team_shares.go).
+	if lends := appadmin.Load(RootDB, a.owner, a.spec.Slug).Lends; len(lends) > 0 {
+		names := make([]string, 0, len(lends))
+		for n := range lends {
+			names = append(names, n)
+		}
+		sort.Strings(names)
+		for _, n := range names {
+			c, _ := Secure().Load(n)
+			goes := strings.TrimSpace(c.BaseURL)
+			if goes == "" {
+				goes = strings.TrimSpace(c.AllowedURLPattern)
+			}
+			how := "lent by an administrator, for reads"
+			if lends[n] == lendWrite {
+				how = "lent by an administrator, reads and writes"
+			}
+			rows = append(rows, map[string]any{
+				"name": "deployment:" + n, "label": n + " (the deployment's)", "goes": goes, "how": how, "admin_lent": true,
+			})
+		}
+	}
 	for _, server := range appMCPServers(a.owner, a.spec, creds) {
 		key := temptool.MCPReachKey(server)
 		cfg, _ := MCP().Load(server)
@@ -441,7 +470,8 @@ func reachSection(spec AppSpec, user, owner, base string) *ui.Section {
 			"Your own runs, and the app's scheduled ones, use your keys as always. Turn Used by the app off to keep a credential out of it entirely, yours included.\n\n" +
 			"A sign-in to an MCP server (one each person signs in to with their own account) is lent for reads or not at all: what a script reads goes to your code, so nobody's own sign-in is ever behind it.\n\n" +
 			"Your own MCP server (one you added for yourself) answers for you alone until you lend it here: then the app's scripts reach it with your token when others use the app, for tools that never ask first.\n\n" +
-			"Listed: the credentials and MCP tools its scripts name, the ones an imported app's names are mapped to, and any it has used.",
+			"Listed: the credentials and MCP tools its scripts name, the ones an imported app's names are mapped to, and any it has used.\n\n" +
+			"An app shared with a team may also be lent the deployment's own credentials by an administrator: those are listed as the deployment's, and changed only by an administrator. Everyone using the app reaches one after their own account and before yours. A change to the app's page or scripts pauses them until an administrator lends them again.",
 		Body: ui.Table{
 			Source: base + "/_settings/reach",
 			RowKey: "name",
@@ -455,7 +485,7 @@ func reachSection(spec AppSpec, user, owner, base string) *ui.Section {
 				{Type: "segmented", Field: "lend", OnlyIf: "decide", PostTo: base + "/_settings/reach", Options: choices},
 				{Type: "segmented", Field: "lend", OnlyIf: "decide_mcp", PostTo: base + "/_settings/reach", Options: signIns},
 				{Type: "segmented", Field: "lend", OnlyIf: "decide_own_mcp", PostTo: base + "/_settings/reach", Options: ownServers},
-				{Type: "toggle", Field: "used", Label: "Used by the app", PostTo: base + "/_settings/reach/used/{name}"},
+				{Type: "toggle", Field: "used", Label: "Used by the app", PostTo: base + "/_settings/reach/used/{name}", HideIf: "admin_lent"},
 			},
 		},
 	}

@@ -173,7 +173,7 @@ func (T *CustomApps) routes() {
 	// Operator controls on somebody else's app (admin.go). Named one by one:
 	// "/_admin/{sub}" would overlap "/{slug}/records" at /_admin/records.
 	T.HandleFunc("/_admin/scripts", T.handleAdminScripts)
-	for _, sub := range []string{"reach", "tiers", "review", "revoke-link", "switch"} {
+	for _, sub := range []string{"reach", "tiers", "review", "revoke-link", "switch", "takeover", "keys"} {
 		T.HandleFunc("/_admin/"+sub, T.adminRoute(sub))
 	}
 	// One app's JSON routes (app_routes.go), then everything else of it.
@@ -1222,17 +1222,18 @@ func (T *CustomApps) ListGrantableApps() []GrantableApp {
 	var out []GrantableApp
 	for slug, ownerName := range ListSharedOwners(T.DB, sharedAppsIndex) {
 		s, ok := loadSpec(ownerName, slug)
-		if !ok || !s.Shared {
+		if !ok || (!s.Shared && !sharedWithTeam(s)) {
 			continue
 		}
 		name := strings.TrimSpace(s.Name)
 		if name == "" {
 			name = slug
 		}
-		out = append(out, GrantableApp{
-			Path: T.WebPath() + "/" + slug,
-			Name: name + " (My Apps)",
-		})
+		label := name + " (My Apps)"
+		if !s.Shared {
+			label = name + " (shared with a team)"
+		}
+		out = append(out, GrantableApp{Path: T.WebPath() + "/" + slug, Name: label})
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
@@ -1632,7 +1633,7 @@ func runDataSourceIn(user string, db, udb Database, spec AppSpec, ds AppDataSour
 	// A data source runs when a page asks for it: someone is looking.
 	j := appscript.Job{Owner: user, DB: db, Slug: spec.Slug, Kind: "data", Name: ds.Name, Language: ds.Language, Script: ds.Script, Caps: ds.Capabilities, Args: args, Caller: caller, Libs: spec.Libraries, Interactive: true, Check: check, Spec: &spec,
 		Reads: ds.Reads, KeyField: recordKeyField(spec), Records: udb}
-	withAppCredentials(&j, user, spec.Slug)
+	withAppCredentials(&j, user, spec)
 	// What waited on the person's own account is said on the page, which
 	// the script's own answer may not (app_credentials.go).
 	j.OnConnectNeeded = func(_, name string) { noteNeedsAccount(user, spec.Slug, caller, name) }
@@ -1992,7 +1993,7 @@ func runActionAndPersist(owner string, ownerDB, udb Database, spec AppSpec, act 
 			}
 			needsMu.Unlock()
 		}}
-	withAppCredentials(&j, owner, spec.Slug)
+	withAppCredentials(&j, owner, spec)
 	defer func() {
 		needsMu.Lock()
 		defer needsMu.Unlock()

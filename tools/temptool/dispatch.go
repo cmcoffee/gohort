@@ -388,12 +388,18 @@ func (sd *shellDispatch) admit() bool {
 	// a secured cred; a legacy declaring tool is grandfathered, a revoked one
 	// refused; open creds pass. Shell-mode fetch_via is enforced in the sandbox
 	// hook (it dispatches per-call, not here). See docs/design/secured-credential-tool-binding.md.
+	//
+	// Through the session, as the dispatch below resolves the credential: an
+	// app run is checked against the key it would actually use, the person's
+	// own or one lent to the app, not the owner's own reach.
 	if (tt.Mode == TempToolModeAPI || tt.Mode == TempToolModeToolbox) && strings.TrimSpace(tt.Credential) != "" {
-		securedUser, securedAgent := "", ""
+		var err error
 		if sess != nil {
-			securedUser, securedAgent = sess.Username, sess.AgentID
+			err = Secure().EnforceSecuredBindingFor(sess, tt.Credential, tt.Name)
+		} else {
+			err = Secure().EnforceSecuredBinding(tt.Credential, tt.Name, "")
 		}
-		if err := Secure().EnforceSecuredBinding(tt.Credential, tt.Name, securedUser, securedAgent); err != nil {
+		if err != nil {
 			return sd.exit("", err)
 		}
 	}

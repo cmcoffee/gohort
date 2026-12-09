@@ -609,3 +609,62 @@ func TestTheBellIsHandedANoticesLink(t *testing.T) {
 		t.Errorf("the bell's list has no link: %s", w.Body.String())
 	}
 }
+
+// pathsOpenedFor is a host app that opens some of its paths to one person.
+type pathsOpenedFor struct {
+	everyUserApp
+	person string
+}
+
+// WebEveryUser is false: only some of its paths are open, not the app.
+func (a pathsOpenedFor) WebEveryUser() bool { return false }
+
+func (a pathsOpenedFor) WebOpensFor(r *http.Request) bool {
+	return strings.HasPrefix(r.URL.Path, a.path+"/open/") && AuthCurrentUser(r) == a.person
+}
+
+// A host app may open some of its own paths to a person it chooses (an app
+// shared with a team their profile is for, under My Apps) while the rest of
+// it, everyone else, and every other app still need its grant.
+func TestAHostAppOpensOnlyItsOwnPathsToWhomItChooses(t *testing.T) {
+	savedWeb, savedApps, savedAuth := registeredWebApps, registeredApps, AuthDB
+	t.Cleanup(func() { registeredWebApps, registeredApps, AuthDB = savedWeb, savedApps, savedAuth })
+	registeredWebApps, registeredApps = nil, nil
+	db := &DBase{Store: kvlite.MemStore()}
+	AuthDB = func() Database { return db }
+	RegisterWebApp(pathsOpenedFor{everyUserApp{path: "/apps"}, "bob"})
+	RegisterWebApp(&mockHubApp{path: "/research", label: "Research"})
+	if !pathOpensFor("/apps", asUser(t, "/apps/open/page", "bob")) {
+		t.Error("a path the host opens to bob still needs a grant")
+	}
+	for _, c := range [][3]string{{"/apps", "/apps/closed/page", "bob"}, {"/apps", "/apps/open/page", "carol"}, {"/apps", "/apps", "bob"}, {"/research", "/research/open/x", "bob"}, {"/nowhere", "/nowhere/open/x", "bob"}} {
+		if pathOpensFor(c[0], asUser(t, c[1], c[2])) {
+			t.Errorf("%s under %s was opened to %s", c[1], c[0], c[2])
+		}
+	}
+}
+
+// Through the sign-in gate itself: a person without the host app's grant
+// reaches the paths it opens to them, and nothing else of it; someone else
+// reaches none of them.
+func TestTheGateLetsAPersonReachOnlyThePathsOpenedToThem(t *testing.T) {
+	savedWeb, savedApps, savedAuth := registeredWebApps, registeredApps, AuthDB
+	t.Cleanup(func() { registeredWebApps, registeredApps, AuthDB = savedWeb, savedApps, savedAuth })
+	registeredWebApps, registeredApps = nil, nil
+	RegisterWebApp(pathsOpenedFor{everyUserApp{path: "/apps"}, "bob"})
+	db := &DBase{Store: kvlite.MemStore()}
+	AuthDB = func() Database { return db }
+	db.Set(AuthTable, "user:bob", AuthUser{Username: "bob", Apps: []string{"/research"}})
+	db.Set(AuthTable, "user:carol", AuthUser{Username: "carol", Apps: []string{"/research"}})
+	h := AuthMiddleware(db, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusOK) }))
+	for _, c := range []struct {
+		path, who string
+		want      int
+	}{{"/apps/open/page", "bob", http.StatusOK}, {"/apps/closed/page", "bob", http.StatusForbidden}, {"/apps/open/page", "carol", http.StatusForbidden}} {
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, asUser(t, c.path, c.who))
+		if w.Code != c.want {
+			t.Errorf("%s for %s: %d, want %d", c.path, c.who, w.Code, c.want)
+		}
+	}
+}

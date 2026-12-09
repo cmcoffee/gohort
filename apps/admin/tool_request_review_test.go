@@ -4,6 +4,7 @@ package admin
 // published tool, the whole of a new one, and a name clash said plainly.
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -94,5 +95,47 @@ func TestSkillRequestReviewShowsWhatApprovingPublishes(t *testing.T) {
 	mux.ServeHTTP(w, r)
 	if !strings.Contains(w.Body.String(), "Assess, then page.") {
 		t.Errorf("the queue does not show the skill edit to review: %d %s", w.Code, w.Body.String())
+	}
+}
+
+// An app request asks to share an app with everyone, and is not an update;
+// a lent-keys request is always one: an app keys were lent to has changed,
+// and approving lends them to the version it is now.
+func TestALentKeysRequestIsAnUpdate(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	prevRoot, prevAuth := RootDB, AuthDB
+	RootDB = db
+	AuthDB = func() Database { return db }
+	t.Cleanup(func() { RootDB, AuthDB = prevRoot, prevAuth })
+	db.Set(AuthTable, "user:root", AuthUser{Username: "root", Admin: true})
+	SaveAppSpec(AppSpec{Slug: "tally", Name: "Tally", Owner: "alice"})
+	SaveAppSpec(AppSpec{Slug: "poll", Name: "Poll", Owner: "bob"})
+	for _, r := range [][3]string{{"alice", "app", "tally"}, {"bob", "app_lend", "poll"}} {
+		if err := CreatePromotionRequest(db, r[0], r[1], r[2], ""); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mux := http.NewServeMux()
+	(&AdminApp{}).RegisterRoutes(mux, "")
+	r := httptest.NewRequest("GET", "/api/promotions", nil)
+	r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(db, "root")})
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	var rows []struct {
+		Name   string `json:"name"`
+		Update bool   `json:"update"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+		t.Fatalf("%v: %s", err, w.Body.String())
+	}
+	got := map[string]bool{}
+	for _, row := range rows {
+		got[row.Name] = row.Update
+	}
+	if len(got) != 2 || got["tally"] || !got["poll"] {
+		t.Errorf("Update marks: %v", got)
+	}
+	if requestNoun["app"] != "app" || requestNoun["app_lend"] != "app's lent keys" {
+		t.Errorf("the requests are called %q and %q to their owners and the administrators", requestNoun["app"], requestNoun["app_lend"])
 	}
 }

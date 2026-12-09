@@ -253,6 +253,16 @@ func userProfileAppOptions() []ui.SelectOption {
 		}
 		out = append(out, ui.SelectOption{Value: wa.WebPath(), Label: wa.WebName()})
 	}
+	// The apps a surface holds one per record (an app shared from My Apps,
+	// an exposed agent), as the grants picker lists them: a profile naming
+	// only built-in apps hid every one of these.
+	for _, ag := range RegisteredApps() {
+		if src, ok := ag.(GrantableAppListSource); ok {
+			for _, ga := range src.ListGrantableApps() {
+				out = append(out, ui.SelectOption{Value: ga.Path, Label: ga.Name})
+			}
+		}
+	}
 	sort.Slice(out, func(i, j int) bool { return strings.ToLower(out[i].Label) < strings.ToLower(out[j].Label) })
 	return out
 }

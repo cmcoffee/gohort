@@ -1,9 +1,12 @@
 package temptool
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -350,5 +353,78 @@ func TestAToolCallCannotSetReservedVariables(t *testing.T) {
 		if _, ok := env[n]; !ok {
 			t.Errorf("%s was dropped and should not be", n)
 		}
+	}
+}
+
+// A secured deployment key an administrator lends a deployment app is
+// reached by a tool bound to it, in a run of the app for someone who may not
+// use the key otherwise, on reads when lent for reads; with no lend it is
+// refused as before, and a tool not bound to the key is refused either way.
+// The binding check has to look at the key the run would actually use: the
+// lend, not the owner's own reach.
+func TestASecuredDeploymentKeyIsLentToTheAppsBoundTool(t *testing.T) {
+	// Nobody here is an administrator: an administrator's own tool binds
+	// itself to a key on first use.
+	adb := &DBase{Store: kvlite.MemStore()}
+	for _, u := range []string{"alice", "bob"} {
+		adb.Set(AuthTable, "user:"+u, AuthUser{Username: u})
+	}
+	prev := AuthDB
+	AuthDB = func() Database { return adb }
+	t.Cleanup(func() { AuthDB = prev })
+	var seen []string
+	var mu sync.Mutex
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Method+" "+r.Header.Get("Authorization"))
+		mu.Unlock()
+		w.Write([]byte(`{"ok":true}`))
+	}))
+	t.Cleanup(srv.Close)
+	if err := Secure().Save(SecureCredential{Name: "news", Type: SecureCredBearer, BaseURL: srv.URL,
+		AllowedURLPattern: srv.URL + "/**", AllowedUsers: []string{"root"}, Secured: true}, "deploy-key"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Secure().ApproveToolBinding("news", "news_read"); err != nil {
+		t.Fatal(err)
+	}
+	tool := func(name, method string) *TempTool {
+		return &TempTool{Name: name, Mode: TempToolModeAPI, Credential: "news", CommandTemplate: srv.URL + "/page", Method: method}
+	}
+	run := func(person, lend string) *ToolSession {
+		s := &ToolSession{Username: "alice", CredentialPerson: person, ChatSessionID: "s1", DB: &DBase{Store: kvlite.MemStore()}}
+		if lend != "" {
+			s.DeploymentLend = func(name string) string {
+				if name == "news" {
+					return lend
+				}
+				return ""
+			}
+		}
+		return s
+	}
+	count := func() int { mu.Lock(); defer mu.Unlock(); return len(seen) }
+
+	if _, err := dispatchTempToolUncached(run("bob", ""), tool("news_read", "GET"), map[string]any{}); err == nil || count() != 0 {
+		t.Fatalf("no lend: %v, %d sent", err, count())
+	}
+	for _, person := range []string{"bob", ""} {
+		out, err := dispatchTempToolUncached(run(person, "read"), tool("news_read", "GET"), map[string]any{})
+		if err != nil || !strings.Contains(out, "ok") {
+			t.Fatalf("a run for %q of the app's bound tool on the lent key: %v %q", person, err, out)
+		}
+	}
+	mu.Lock()
+	last := seen[len(seen)-1]
+	mu.Unlock()
+	if last != "GET Bearer deploy-key" {
+		t.Errorf("sent %q", last)
+	}
+	n := count()
+	if _, err := dispatchTempToolUncached(run("bob", "read"), tool("news_read", "POST"), map[string]any{}); err == nil || count() != n {
+		t.Errorf("a write on a key lent for reads: %v", err)
+	}
+	if _, err := dispatchTempToolUncached(run("bob", "read"), tool("news_other", "GET"), map[string]any{}); err == nil || !strings.Contains(err.Error(), "not bound") || count() != n {
+		t.Errorf("a tool not bound to the secured key: %v", err)
 	}
 }

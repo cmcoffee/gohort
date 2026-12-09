@@ -64,11 +64,14 @@ func maintainedApps(user string) []AppSpec {
 // False when they maintain none there.
 func maintainedApp(user, slug string) (AppSpec, bool) {
 	slug = strings.TrimSpace(slug)
-	if slug == "" {
+	if RootDB == nil || slug == "" {
 		return AppSpec{}, false
 	}
-	for _, s := range maintainedApps(user) {
-		if s.Slug == slug {
+	for _, ref := range SharedRefsFor(RootDB, MaintainedAppsTable, user) {
+		if ref.ID != slug {
+			continue
+		}
+		if s, ok := LoadAppSpec(ref.Owner, ref.ID); ok && s.MaintainedBy(user) {
 			return s, true
 		}
 	}

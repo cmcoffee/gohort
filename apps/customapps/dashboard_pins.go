@@ -45,7 +45,9 @@ func (T *CustomApps) DashboardPinnable(r *http.Request) []DashboardCard {
 	seen := map[string]bool{}
 	add := func(s AppSpec, group, sharedBy string) {
 		seen[s.Slug] = true
-		if s.Disabled {
+		// One a team shares with the viewer is on their dashboard already
+		// (DashboardCards).
+		if s.Disabled || teamShareOpens(user, s) {
 			return
 		}
 		desc := strings.TrimSpace(s.Desc)

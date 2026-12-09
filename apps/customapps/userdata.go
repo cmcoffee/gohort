@@ -12,11 +12,13 @@ package customapps
 import (
 	"errors"
 	"fmt"
+	"strconv"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appadmin"
 	"github.com/cmcoffee/gohort/core/appassets"
+	"github.com/cmcoffee/gohort/core/appstores"
 )
 
 type appsUserData struct{ app *CustomApps }
@@ -118,6 +120,31 @@ func forgetAppReader(uid string) {
 // A new owner who already has an app at this slug gets this one under a free
 // one ("<slug>-2"): their own app is never overwritten. Readers of a renamed
 // shared app then start fresh copies, since copies are filed by slug.
+// carryRevisions refiles the kept revisions of owner's app slug, oldest
+// first and with their stamps and reasons, each through fix, which says
+// whose and which app it is now and what it binds. The ring they leave goes.
+func carryRevisions(owner, slug string, fix func(*AppSpec)) {
+	revs := ListAppRevisions(owner, slug)
+	if len(revs) == 0 {
+		return
+	}
+	type kept struct {
+		spec   AppSpec
+		reason string
+	}
+	var out []kept
+	for i := len(revs) - 1; i >= 0; i-- {
+		if s, ok := LoadAppRevision(owner, slug, strconv.Itoa(revs[i].Seq)); ok {
+			fix(&s)
+			out = append(out, kept{s, revs[i].Reason})
+		}
+	}
+	DeleteAppRevisions(owner, slug)
+	for _, k := range out {
+		PushAppRevision(k.spec, k.reason)
+	}
+}
+
 func (T *CustomApps) moveApp(spec AppSpec, to string) error {
 	from, slug := spec.Owner, spec.Slug
 	if to == "" || to == from {
@@ -132,6 +159,9 @@ func (T *CustomApps) moveApp(spec AppSpec, to string) error {
 		}
 		newSlug = fmt.Sprintf("%s-%d", slug, n)
 	}
+	// Its new owner goes onto the teams it is shared with, or the share
+	// lapses for everyone using it.
+	keepTeamShares(spec, to)
 	moved := spec
 	moved.Owner, moved.Slug = to, newSlug
 	if spec.PrivateDB && spec.DataOwner == "" {
@@ -175,8 +205,26 @@ func (T *CustomApps) moveApp(spec AppSpec, to string) error {
 			}
 		}
 	}
-	if st := appadmin.Load(RootDB, from, slug); len(st.AllowedUsers) > 0 || st.DisabledBy != "" {
+	if st := appadmin.Load(RootDB, from, slug); len(st.AllowedUsers) > 0 || st.DisabledBy != "" || len(st.Lends) > 0 {
 		appadmin.Save(RootDB, to, newSlug, st)
+	}
+	// Its history goes with it, before the save that commits on top of it;
+	// the old app's delete below would otherwise take it.
+	if err := moveHistory(from, slug, to, newSlug); err != nil {
+		Log("[customapps] moving app %q from %s to %s: its history stays behind: %v", slug, from, to, err)
+	}
+	// Its kept revisions, the quick reverts, go with it, made the new
+	// owner's: a revert restores the revision's owner and name along with
+	// the document, so one left saying the former owner's would write there.
+	carryRevisions(from, slug, func(r *AppSpec) {
+		r.Owner, r.Slug = to, newSlug
+		if r.PrivateDB && r.DataOwner == "" {
+			r.DataOwner = from
+		}
+	})
+	// Its file store grants, filed under its owner and name, follow it.
+	if m, ok := appstores.Provider.(appstores.GrantMover); ok {
+		m.MoveGrants(appstores.App{Owner: from, Slug: slug}, appstores.App{Owner: to, Slug: newSlug})
 	}
 	SaveAppSpec(moved) // arms its schedules for the new owner
 	wasShared := appSharedAnyWay(spec)

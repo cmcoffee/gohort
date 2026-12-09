@@ -9,6 +9,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appdraft"
 	"github.com/cmcoffee/gohort/core/peershare"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // maintainerFixture is an app owned by owner-a, maintained by maint-b, with a
@@ -257,5 +258,42 @@ func TestAMaintainerCannotChangeWhoSeesWhat(t *testing.T) {
 	hidden.Sections = json.RawMessage(`[{"id":"votes","kind":"table","title":"Votes","managers_only":true},{"id":"admin","kind":"display","title":"Admin","managers_only":true}]`)
 	if _, err := applyAppMaintainerEdit(prior, hidden); err == nil {
 		t.Error("a maintainer hid a section from the app's users")
+	}
+}
+
+// Being an administrator does not make someone a maintainer of another
+// person's app, shared with everyone or not: their Builder neither lists it
+// nor changes it. Taking it over is how an administrator changes one.
+func TestAnAdministratorIsNotEveryAppsMaintainer(t *testing.T) {
+	owner, _, _ := maintainerFixture(t)
+	auth := &DBase{Store: kvlite.MemStore()}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	auth.Set(AuthTable, "user:admin-d", AuthUser{Username: "admin-d", Admin: true})
+	for _, u := range []string{"owner-a", "maint-b", "other-c"} {
+		auth.Set(AuthTable, "user:"+u, AuthUser{Username: u})
+	}
+	admin := &chatTurn{user: "admin-d", agent: owner.agent, changeAsk: approveEveryChange}
+	spec, _ := LoadAppSpec("owner-a", "tally")
+	spec.Shared = true
+	SaveAppSpec(spec)
+	_, err := appDefCall(t, admin, map[string]any{"action": "update_section", "id": "tally", "section_id": "list",
+		"section_def": map[string]any{"kind": "table", "title": "Things", "empty_text": "None yet.", "columns": []any{map[string]any{"field": "item"}}}})
+	if err == nil {
+		t.Fatal("an administrator changed another person's shared app")
+	}
+	if out, _ := appDefCall(t, admin, map[string]any{"action": "list"}); strings.Contains(out, `"maintained_for":"owner-a"`) {
+		t.Errorf("an administrator's Builder lists another person's app as maintained: %s", out)
+	}
+	if got, _ := LoadAppSpec("owner-a", "tally"); strings.Contains(string(got.Sections), "Things") {
+		t.Error("the owner's app changed")
+	}
+	// Found by its own slug only, for a named maintainer as for an
+	// administrator.
+	for _, u := range []string{"maint-b", "admin-d"} {
+		if _, ok := maintainedApp(u, "nope"); ok {
+			t.Errorf("%s maintains an app at a slug nobody has", u)
+		}
 	}
 }
