@@ -137,17 +137,19 @@ func (t *chatTurn) linkEntitiesToolDef() AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "link_entities",
-			Description: rewriteMemoryToolNames("Record a RELATIONSHIP between two named things in your graph memory: the structured layer for who/what connects to whom. State it as subject-relation-object: subject=\"Robin\", relation=\"works at\", object=\"Acme\". Entities are auto-created and merged by name/alias (so \"Robin\" and \"Robin Vale\" become one node). Use this when you learn how named things relate, people to orgs, people to people, projects to owners, things to places, or how the parts of a system connect: a service to the database it uses, a module to what it imports, a job to the host it runs on.\n\n**Graph vs the other memory layers**: a RELATIONSHIP between named things → link_entities. A preference/directive that shapes every answer (\"user prefers metric\") → store_fact. Bulky reference material to recall later → memory_save. A document → knowledge_search.\n\nSet `replace`=true when this CORRECTS a single-valued relation (job, home, manager) so the old value is removed (\"works at Acme\" → \"works at Globex\"). Leave it off for relations that can have many values at once (knows, owns, member of). Put non-relational details (email, title, phone) in `subject_attrs`, not as fake relationships."),
+			Description: rewriteMemoryToolNames("Record a RELATIONSHIP between two named things in your graph memory: the structured layer for who/what connects to whom. State it as subject-relation-object: subject=\"Robin\", relation=\"works at\", object=\"Acme\". Entities are created on first mention and found again by exact name or alias, case aside: \"Robin\" and \"Robin Vale\" are two entities unless one is an alias of the other, so put the other names a thing goes by in subject_aliases or object_aliases. Use this when you learn how named things relate, people to orgs, people to people, projects to owners, things to places, or how the parts of a system connect: a service to the database it uses, a module to what it imports, a job to the host it runs on.\n\n**Graph vs the other memory layers**: a RELATIONSHIP between named things → link_entities. A preference/directive that shapes every answer (\"user prefers metric\") → store_fact. Bulky reference material to recall later → memory_save. A document → knowledge_search.\n\nSet `replace`=true when this CORRECTS a single-valued relation (job, home, manager) so the old value is removed (\"works at Acme\" → \"works at Globex\"). Leave it off for relations that can have many values at once (knows, owns, member of). Put non-relational details (email, title, phone) in `subject_attrs`, not as fake relationships."),
 			Parameters: map[string]ToolParam{
-				"subject":       {Type: "string", Description: "The subject entity's name. e.g. \"Robin Vale\"."},
-				"subject_kind":  {Type: "string", Description: "Subject type: person, org, project, place, service, module, or thing. Defaults to thing."},
-				"relation":      {Type: "string", Description: "The relationship verb. e.g. \"works at\", \"reports to\", \"knows\", \"owns\", \"located in\"."},
-				"object":        {Type: "string", Description: "The object entity's name. e.g. \"Acme\"."},
-				"object_kind":   {Type: "string", Description: "Object type: person, org, project, place, service, module, or thing. Defaults to thing."},
-				"object_attrs":  {Type: "object", Description: "Optional non-relational facts about the object, as key/value strings. e.g. {\"industry\": \"fintech\", \"hq\": \"Berlin\"}."},
-				"subject_attrs": {Type: "object", Description: "Optional non-relational facts about the subject, as key/value strings. e.g. {\"email\": \"robin@acme.com\", \"title\": \"VP Eng\"}."},
-				"note":          {Type: "string", Description: "Optional short qualifier on the relationship. e.g. \"since 2024\"."},
-				"replace":       {Type: "boolean", Description: "True if this corrects a SINGLE-VALUED relation (removes the prior value for this subject+relation). Omit for multi-valued relations."},
+				"subject":         {Type: "string", Description: "The subject entity's name. e.g. \"Robin Vale\"."},
+				"subject_kind":    {Type: "string", Description: "Subject type: person, org, project, place, service, module, or thing. Defaults to thing."},
+				"relation":        {Type: "string", Description: "The relationship verb. e.g. \"works at\", \"reports to\", \"knows\", \"owns\", \"located in\"."},
+				"object":          {Type: "string", Description: "The object entity's name. e.g. \"Acme\"."},
+				"object_kind":     {Type: "string", Description: "Object type: person, org, project, place, service, module, or thing. Defaults to thing."},
+				"object_attrs":    {Type: "object", Description: "Optional non-relational facts about the object, as key/value strings. e.g. {\"industry\": \"fintech\", \"hq\": \"Berlin\"}."},
+				"subject_attrs":   {Type: "object", Description: "Optional non-relational facts about the subject, as key/value strings. e.g. {\"email\": \"robin@acme.com\", \"title\": \"VP Eng\"}."},
+				"subject_aliases": {Type: "array", Description: "Optional other names the subject goes by, e.g. [\"Robin\"] for \"Robin Vale\". A later mention under any of them finds the same entity.", Items: &ToolParam{Type: "string"}},
+				"object_aliases":  {Type: "array", Description: "Optional other names the object goes by, e.g. [\"Apache License 2.0\"] for \"Apache 2.0\". A later mention under any of them finds the same entity.", Items: &ToolParam{Type: "string"}},
+				"note":            {Type: "string", Description: "Optional short qualifier on the relationship. e.g. \"since 2024\"."},
+				"replace":         {Type: "boolean", Description: "True if this corrects a SINGLE-VALUED relation (removes the prior value for this subject+relation). Omit for multi-valued relations."},
 			},
 			Required: []string{"subject", "relation", "object"},
 			Caps:     []Capability{CapWrite},
@@ -170,8 +172,8 @@ func (t *chatTurn) linkEntitiesToolDef() AgentToolDef {
 				return "", errors.New("not saved: " + why)
 			}
 			ns := t.factsNS()
-			subj, _ := UpsertGraphEntity(t.memStore(), ns, stringArg(args, "subject_kind"), subject, nil, attrsArg(args, "subject_attrs"))
-			obj, _ := UpsertGraphEntity(t.memStore(), ns, stringArg(args, "object_kind"), object, nil, attrsArg(args, "object_attrs"))
+			subj, subjNew := UpsertGraphEntity(t.memStore(), ns, stringArg(args, "subject_kind"), subject, stringSliceArg(args, "subject_aliases"), attrsArg(args, "subject_attrs"))
+			obj, objNew := UpsertGraphEntity(t.memStore(), ns, stringArg(args, "object_kind"), object, stringSliceArg(args, "object_aliases"), attrsArg(args, "object_attrs"))
 			if subj.ID == "" || obj.ID == "" {
 				return "", errors.New("failed to record entities")
 			}
@@ -184,6 +186,12 @@ func (t *chatTurn) linkEntitiesToolDef() AgentToolDef {
 			if others := pairLinks(t.memStore(), ns, subj, obj, edge); len(others) > 0 {
 				msg += " Already linked between them: " + strings.Join(others, "; ") +
 					". If one of those says the same thing in other words, remove the one you no longer want with forget_graph, passing its relation as written here."
+			}
+			if subjNew {
+				msg += lookalikeNote(t.memStore(), ns, subj, "subject_aliases")
+			}
+			if objNew {
+				msg += lookalikeNote(t.memStore(), ns, obj, "object_aliases")
 			}
 			return msg, nil
 		},
@@ -221,6 +229,71 @@ func pairLinks(db Database, ns string, a, b GraphEntity, skip GraphEdge) []strin
 		out = append(out[:graphPairLinksCap], fmt.Sprintf("and %d more", len(out)-graphPairLinksCap))
 	}
 	return out
+}
+
+// graphLookalikeCap bounds how many lookalikes one reply names.
+const graphLookalikeCap = 3
+
+// lookalikeNote names the entities a newly made one may duplicate: those
+// where every word of one name is in the other ("Apache 2.0" and "Apache
+// License 2.0", "Robin" and "Robin Vale"), checked against each
+// name and alias. Entities are found by exact name or alias, so a second
+// name for the same thing makes a second entity; the note says how to fold
+// it into the first. Empty when there is none.
+func lookalikeNote(db Database, ns string, e GraphEntity, aliasArg string) string {
+	mine := graphNameWords(e.Name)
+	if len(mine) == 0 {
+		return ""
+	}
+	var names []string
+	for _, other := range ListGraphEntities(db, ns) {
+		if other.ID == e.ID {
+			continue
+		}
+		for _, n := range append([]string{other.Name}, other.Aliases...) {
+			if theirs := graphNameWords(n); len(theirs) > 0 && (wordsWithin(mine, theirs) || wordsWithin(theirs, mine)) {
+				names = append(names, fmt.Sprintf("%q (%s)", other.Name, other.Kind))
+				break
+			}
+		}
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	sort.Strings(names)
+	if len(names) > graphLookalikeCap {
+		names = append(names[:graphLookalikeCap], fmt.Sprintf("and %d more", len(names)-graphLookalikeCap))
+	}
+	return fmt.Sprintf(" %q is new, and your graph already has %s. If it is one of those under another name, remove it with forget_graph (name=%q), then link again with the existing name and %q in %s, so either name finds the one entity.",
+		e.Name, strings.Join(names, ", "), e.Name, e.Name, aliasArg)
+}
+
+// graphNameWords is a name's words, lowercased. A name under three
+// characters gives none, so "Go" is not taken as part of every name with
+// "go" in it.
+func graphNameWords(name string) []string {
+	if len(strings.TrimSpace(name)) < 3 {
+		return nil
+	}
+	return strings.FieldsFunc(strings.ToLower(name), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r > 127)
+	})
+}
+
+// wordsWithin is whether every word of a is in b: the shorter name inside
+// the longer one at word boundaries, or the same words written differently
+// ("Acme, Inc" and "Acme Inc"; an exact match never gets here, it is found).
+func wordsWithin(a, b []string) bool {
+	have := map[string]bool{}
+	for _, w := range b {
+		have[w] = true
+	}
+	for _, w := range a {
+		if !have[w] {
+			return false
+		}
+	}
+	return true
 }
 
 // replacedNote says what a replace did. It retires only an earlier value

@@ -119,3 +119,63 @@ func TestPairLinksAreCapped(t *testing.T) {
 		t.Errorf("capped list: %s", out)
 	}
 }
+
+// A new entity that may be an existing one under another name is pointed
+// out, with how to fold it in; doing that leaves one entity both names find.
+func TestANewEntityThatLooksLikeAnOldOneIsPointedOut(t *testing.T) {
+	turn, call := graphTurn(t)
+	link, forget := turn.linkEntitiesToolDef(), turn.forgetGraphToolDef()
+	call(link, map[string]any{"subject": "gohort", "relation": "licensed under", "object": "Apache 2.0"})
+	out := call(link, map[string]any{"subject": "gohort", "relation": "licensed under", "object": "Apache License 2.0"})
+	if !strings.Contains(out, `"Apache License 2.0" is new, and your graph already has "Apache 2.0" (thing).`) ||
+		!strings.Contains(out, `forget_graph (name="Apache License 2.0")`) || !strings.Contains(out, "in object_aliases") {
+		t.Fatalf("the lookalike was not pointed out: %s", out)
+	}
+	if strings.Contains(out, `already has "gohort"`) {
+		t.Errorf("an existing subject was checked as new: %s", out)
+	}
+	if again := call(link, map[string]any{"subject": "gohort", "relation": "licensed under", "object": "Apache License 2.0"}); strings.Contains(again, "is new") {
+		t.Errorf("an entity already there was called new: %s", again)
+	}
+
+	// Doing what it says: one entity, found by either name.
+	call(forget, map[string]any{"name": "Apache License 2.0"})
+	call(link, map[string]any{"subject": "gohort", "relation": "licensed under", "object": "Apache 2.0", "object_aliases": []any{"Apache License 2.0"}})
+	a, _ := FindGraphEntity(turn.memStore(), turn.factsNS(), "Apache License 2.0")
+	b, _ := FindGraphEntity(turn.memStore(), turn.factsNS(), "Apache 2.0")
+	if a.ID == "" || a.ID != b.ID {
+		t.Fatalf("both names should find one entity: %q %q", a.ID, b.ID)
+	}
+	if out := call(link, map[string]any{"subject": "Robin Vale", "subject_aliases": []any{"Robin"}, "relation": "uses", "object": "Apache License 2.0"}); strings.Contains(out, "Apache") && strings.Contains(out, "is new") {
+		t.Errorf("a name found by its alias was taken as new: %s", out)
+	}
+
+	// "Robin" is an alias of "Robin Vale", so it is found, not new.
+	if out := call(link, map[string]any{"subject": "Robin", "relation": "knows", "object": "Sam"}); strings.Contains(out, `"Robin" is new`) {
+		t.Errorf("a name found by its alias was taken as new: %s", out)
+	}
+	// A match through an existing entity's alias, not its name.
+	if out := call(link, map[string]any{"subject": "Apache License", "relation": "covers", "object": "Sam"}); !strings.Contains(out, `already has "Apache 2.0" (thing)`) {
+		t.Errorf("a lookalike of an alias: %s", out)
+	}
+	// The same words written differently.
+	call(link, map[string]any{"subject": "Initech, Inc", "relation": "employs", "object": "Sam"})
+	if out := call(link, map[string]any{"subject": "Initech Inc", "relation": "employs", "object": "Sam"}); !strings.Contains(out, `already has "Initech, Inc"`) {
+		t.Errorf("the same words, punctuated differently: %s", out)
+	}
+	// The subject side, and capped.
+	for _, n := range []string{"Acme Labs", "Acme Bank", "Acme Foods", "Acme Air"} {
+		call(link, map[string]any{"subject": n, "relation": "part of", "object": "Group"})
+	}
+	out = call(link, map[string]any{"subject": "Acme", "relation": "owns", "object": "Group"})
+	if !strings.Contains(out, "in subject_aliases") || !strings.Contains(out, "and 1 more") {
+		t.Errorf("the subject's lookalikes, capped: %s", out)
+	}
+	call(link, map[string]any{"subject": "Go Module", "relation": "part of", "object": "Toolchain"})
+	if out := call(link, map[string]any{"subject": "Go", "relation": "used by", "object": "Toolchain"}); strings.Contains(out, "is new, and") {
+		t.Errorf("a two-letter name matched: %s", out)
+	}
+	if out := call(link, map[string]any{"subject": "Sam", "relation": "visits", "object": "Samarkand"}); strings.Contains(out, "is new, and") {
+		t.Errorf("a name inside a longer word matched: %s", out)
+	}
+}
