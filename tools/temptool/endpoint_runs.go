@@ -31,12 +31,14 @@ import (
 // request the endpoint makes, so an edit to the url, method, body, headers or
 // credential is a different endpoint and has to fire again.
 //
-// In memory only, by decision. A restart forgets every fired write, which
-// costs one more direct call or test, and only when the restart lands inside
-// one build's verify step: a tool already verified keeps that (it is stored
-// per session), and a call made after the restart is recorded fresh.
-// Persisting it would mean a stored "this worked" outliving the thing it was
-// about, for one call saved in a rare case.
+// The runs are in memory. A write's 2xx is ALSO kept (writeProofTable), by
+// the request it made: in memory alone, every edit of a toolbox, a
+// description included, asked for every write to be fired again, and a
+// Builder fixing descriptions on a social-network toolbox voted on and
+// followed strangers to satisfy it. Kept by fingerprint, the proof is about
+// exactly the request that worked: an edit to the url, method, body,
+// headers or credential is a different request with no proof, and the
+// tool's everyday use proves its writes as it goes.
 //
 // test's own live probe of a read is recorded here too (probe set), so a read
 // that answered 2xx stays proven on a later test whose cases leave it out.
@@ -99,6 +101,59 @@ func endpointRunKey(sess *ToolSession, name string) string {
 	return sessUser(sess) + "\x00" + name
 }
 
+// writeProofTable holds, per owner and write endpoint, the request that last
+// answered a real call with a 2xx: <owner>\x00<tool or tool.action> ->
+// writeProof. In the store the persistent tools live in.
+const writeProofTable = "temptool_write_proof"
+
+// writeProof is the request a write endpoint made when it answered 2xx.
+type writeProof struct {
+	Fingerprint string    `json:"fingerprint"`
+	At          time.Time `json:"at"`
+}
+
+// keepWriteProof records that tt's request answered 2xx. Written only when
+// it is a different request from the one kept, so a write called all day
+// costs one read a call, not a write.
+func keepWriteProof(sess *ToolSession, tt *TempTool, at time.Time) {
+	db := writeProofStore(sess)
+	if db == nil || sessUser(sess) == "" {
+		return
+	}
+	key, fp := endpointRunKey(sess, tt.Name), endpointFingerprint(tt)
+	var kept writeProof
+	if db.Get(writeProofTable, key, &kept) && kept.Fingerprint == fp {
+		return
+	}
+	db.Set(writeProofTable, key, writeProof{Fingerprint: fp, At: at})
+}
+
+// writeProven reports when ep's request answered a real call with a 2xx, if
+// it ever did and this is the same request.
+func writeProven(sess *ToolSession, ep TempTool) (time.Time, bool) {
+	db := writeProofStore(sess)
+	if db == nil || sessUser(sess) == "" {
+		return time.Time{}, false
+	}
+	var kept writeProof
+	if !db.Get(writeProofTable, endpointRunKey(sess, ep.Name), &kept) || kept.Fingerprint != endpointFingerprint(&ep) {
+		return time.Time{}, false
+	}
+	return kept.At, true
+}
+
+// writeProofStore is where write proofs are kept: the root store, as the
+// persistent tools are, else the session's own.
+func writeProofStore(sess *ToolSession) Database {
+	if RootDB != nil {
+		return RootDB
+	}
+	if sess == nil {
+		return nil
+	}
+	return sess.DB
+}
+
 // endpointFingerprint identifies the request an api-mode tool makes: the
 // fields that decide what is sent and where, nothing descriptive.
 func endpointFingerprint(tt *TempTool) string {
@@ -159,6 +214,9 @@ func noteEndpointStatus(sess *ToolSession, tt *TempTool, statusLine string) {
 		}
 	}
 	endpointRunsMu.Unlock()
+	if ok && isMutatingMethod(tt.Method) {
+		keepWriteProof(sess, tt, now)
+	}
 	if settled && !verified {
 		// Counted down where report_build_gaps reads it, so the gap says what
 		// is actually still open rather than what the test found.
@@ -179,11 +237,17 @@ func noteEndpointStatus(sess *ToolSession, tt *TempTool, statusLine string) {
 	}
 }
 
-// endpointFired reports when the endpoint last answered a direct call with a
-// 2xx, if it did and has not been edited since.
-func endpointFired(sess *ToolSession, ep TempTool) (time.Time, bool) {
-	at, ok, _ := endpointAnswered(sess, ep)
-	return at, ok
+// endpointFired reports when the write endpoint answered a real call with a
+// 2xx, if it did and has not been edited since: in this build (memory), or
+// any time before with this same request (kept, true).
+func endpointFired(sess *ToolSession, ep TempTool) (at time.Time, fired, kept bool) {
+	if at, ok, _ := endpointAnswered(sess, ep); ok {
+		return at, true, false
+	}
+	if at, ok := writeProven(sess, ep); ok {
+		return at, true, true
+	}
+	return time.Time{}, false, false
 }
 
 // endpointAnswered is endpointFired that also says whether the 2xx came from
@@ -225,7 +289,7 @@ func lastCallSucceeded(sess *ToolSession, tt *TempTool) (ok, known bool) {
 // unfiredWritesReason is the recorded verdict while n writes wait on a
 // direct call, with what else is open when something is.
 func unfiredWritesReason(n int, rest string) string {
-	reason := fmt.Sprintf("%d write endpoint(s) never fired: needs one manual live call each to confirm a 2xx", n)
+	reason := fmt.Sprintf("%d write endpoint(s) never fired: needs one manual live call each to confirm a 2xx, except one that acts on someone else's content or account, which is left unverified and said so", n)
 	if rest != "" {
 		reason += "; also " + rest + ", which needs tool_def(action=\"test\") again"
 	}

@@ -556,11 +556,15 @@ func (ec *endpointCheck) probeRead() {
 			tc.unprobedRead++
 			ec.epUnproven = true
 		}
-	} else if at, fired := endpointFired(sess, endpointTool(tt, ep)); fired {
-		// A direct call already answered 2xx, and the endpoint is the
+	} else if at, fired, kept := endpointFired(sess, endpointTool(tt, ep)); fired {
+		// A real call already answered 2xx, and the endpoint is the
 		// same one since. Re-running test used to set it back to
-		// "never fired".
-		ec.pass("write endpoint answered a direct %s call with a 2xx at %s: counted as fired", ec.method, at.Format("15:04:05"))
+		// "never fired", and so did any edit of the tool.
+		if kept {
+			ec.pass("write endpoint answered a real %s call with this same request on %s: counted as fired", ec.method, at.Format("2006-01-02 15:04"))
+		} else {
+			ec.pass("write endpoint answered a direct %s call with a 2xx at %s: counted as fired", ec.method, at.Format("15:04:05"))
+		}
 	} else {
 		ec.note("write endpoint NOT auto-fired: make ONE manual %s call and confirm a 2xx before calling this done", ec.method)
 		tc.writeManual++
@@ -659,6 +663,10 @@ func (tc *toolTest) verdict() bool {
 		} else {
 			fmt.Fprintf(&tc.b, "RESULT: not verified yet: %d write endpoints still need ONE manual live call each: fire each, confirm a 2xx, and it counts.", tc.writeManual)
 		}
+		// Firing a write to verify it is a real act. On a social or messaging
+		// service some are acts on other people, and a Builder voted on and
+		// followed strangers' content to clear this line.
+		tc.b.WriteString(" Fire only a write whose effect is yours to make: one that acts on someone else's content or account (a vote, a follow, a message or reply to them) is not fired to verify it. Leave it unverified and say so in your reply.")
 		if tc.unprobedRead > 0 {
 			fmt.Fprintf(&tc.b, " %d read endpoint(s) were never called either: pass a case for each (the UNPROVEN lines above say which args) and re-run.", tc.unprobedRead)
 		} else {

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // captureVerify records every verification verdict for the test's duration.
@@ -115,7 +116,7 @@ func TestDirectWritesCountDownWhenAReadIsOpenToo(t *testing.T) {
 	if _, err := testGrouped(map[string]any{"name": "todo"}, sess); err != nil {
 		t.Fatal(err)
 	}
-	if len(reasons) != 1 || !strings.HasPrefix(reasons[0], "2 write endpoint(s) never fired") || !strings.Contains(reasons[0], "also 1 read endpoint(s) never live-probed") {
+	if len(reasons) != 1 || !strings.HasPrefix(reasons[0], "2 write endpoint(s) never fired") || !strings.Contains(reasons[0], "also 1 read endpoint(s) never live-probed") || !strings.Contains(reasons[0], "someone else's content or account, which is left unverified") {
 		t.Fatalf("after the test: %q", reasons)
 	}
 	tt := sess.LookupTempTool("todo")
@@ -146,6 +147,61 @@ func TestDirectWritesCountDownWhenAReadIsOpenToo(t *testing.T) {
 	}
 	if len(reasons) == 0 || reasons[len(reasons)-1] != "PASS" {
 		t.Errorf("verdicts on the re-run: %q", reasons)
+	}
+}
+
+// A write's 2xx is kept by the request it made, past a restart and past an
+// edit that leaves the request alone, a description say: the tool's own use
+// proves it, and a Builder fixing descriptions is not sent to fire every
+// write again (one voted on and followed strangers to clear that). An edit
+// to the request is a different write with no proof. The report says where
+// the proof came from, and tells the author not to fire a write that acts
+// on someone else.
+func TestAWriteStaysProvenWhileItsRequestIsUnchanged(t *testing.T) {
+	f, sess := newFakeAPI(t, "board")
+	if _, err := createGrouped(map[string]any{
+		"name": "board", "description": "d", "mode": "toolbox", "credential": "board",
+		"actions": []any{
+			map[string]any{"name": "post", "description": "Post a note.", "url_template": f.srv.URL + "/notes", "method": "POST", "body_template": `{"n": 1}`},
+			map[string]any{"name": "vote", "description": "Vote on a note.", "url_template": f.srv.URL + "/votes", "method": "POST", "body_template": `{"v": 1}`},
+		},
+	}, sess); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	// Everyday use, no test: the post answers 201.
+	if out, err := dispatchTempTool(sess, sess.LookupTempTool("board"), map[string]any{"action": "post"}); err != nil || !strings.HasPrefix(out, "HTTP 201") {
+		t.Fatalf("post: %q %v", out, err)
+	}
+	// A restart forgets the runs; the proof is kept.
+	endpointRunsMu.Lock()
+	endpointRuns = map[string]endpointRun{}
+	endpointRunsMu.Unlock()
+	if _, err := updateGrouped(map[string]any{"name": "board", "actions": []any{
+		map[string]any{"name": "post", "description": "Post a note to the board."},
+	}}, sess); err != nil {
+		t.Fatalf("description edit: %v", err)
+	}
+	out, err := testGrouped(map[string]any{"name": "board"}, sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "answered a real POST call with this same request on") || !strings.Contains(out, "1 write endpoint still needs") {
+		t.Errorf("after a description edit, the post should stay proven and only the vote wait:\n%s", out)
+	}
+	if !strings.Contains(out, "acts on someone else's content or account") || !strings.Contains(out, "Leave it unverified and say so") {
+		t.Errorf("the report must say not to fire a write that acts on someone else:\n%s", out)
+	}
+	if _, err := updateGrouped(map[string]any{"name": "board", "actions": []any{
+		map[string]any{"name": "post", "body_template": `{"n": 2}`},
+	}}, sess); err != nil {
+		t.Fatalf("request edit: %v", err)
+	}
+	out, err = testGrouped(map[string]any{"name": "board"}, sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(out, "counted as fired") || !strings.Contains(out, "2 write endpoints still need") {
+		t.Errorf("an edited request must fire again:\n%s", out)
 	}
 }
 
@@ -245,5 +301,39 @@ func TestWhatIsOpenBesidesWritesIsNamed(t *testing.T) {
 	}
 	if got := (&toolTest{writeManual: 2}).openBesidesWrites(); got != "" {
 		t.Errorf("only writes open: %q", got)
+	}
+}
+
+// Only a write's 2xx is kept, and the same request kept again is not
+// rewritten: a write called all day costs a read, not a write, per call.
+func TestOnlyAWritesProofIsKeptAndOnlyOnce(t *testing.T) {
+	sess := &ToolSession{Username: "proof-owner", DB: &DBase{Store: kvlite.MemStore()}}
+	read := &TempTool{Name: "notes.list", Mode: TempToolModeAPI, CommandTemplate: "https://x.test/notes", Method: "GET"}
+	noteEndpointStatus(sess, read, "HTTP 200 OK")
+	if sess.DB.Get(writeProofTable, endpointRunKey(sess, read.Name), &writeProof{}) {
+		t.Error("a read's 2xx was kept as a write proof")
+	}
+	write := &TempTool{Name: "notes.add", Mode: TempToolModeAPI, CommandTemplate: "https://x.test/notes", Method: "POST"}
+	first := time.Now().Add(-time.Hour)
+	keepWriteProof(sess, write, first)
+	keepWriteProof(sess, write, time.Now())
+	if at, ok := writeProven(sess, *write); !ok || !at.Equal(first) {
+		t.Errorf("the same request was kept again: %v %v", at, ok)
+	}
+	if _, ok := writeProven(sess, TempTool{Name: "notes.add", Mode: TempToolModeAPI, CommandTemplate: "https://x.test/notes", Method: "PUT"}); ok {
+		t.Error("a different request counted as proven")
+	}
+}
+
+// The proof is kept where the owner's tools are, the root store, so it holds
+// in every session the tool is used from, not only the one that fired it.
+func TestAWritesProofHoldsAcrossSessions(t *testing.T) {
+	withMemRootDB(t)
+	write := &TempTool{Name: "notes.add", Mode: TempToolModeAPI, CommandTemplate: "https://x.test/notes", Method: "POST"}
+	one := &ToolSession{Username: "proof-owner", DB: &DBase{Store: kvlite.MemStore()}}
+	two := &ToolSession{Username: "proof-owner", DB: &DBase{Store: kvlite.MemStore()}}
+	keepWriteProof(one, write, time.Now())
+	if _, ok := writeProven(two, *write); !ok {
+		t.Error("a write proven in one session is unproven in another")
 	}
 }
