@@ -544,6 +544,7 @@ func (s *ToolSession) ForDetachedTask(ctx context.Context) *ToolSession {
 		BundledToolNames:   s.BundledToolNames,
 		UnbundleTool:       s.UnbundleTool,
 		BundleTool:         s.BundleTool,
+		GiveAuthoredTool:   s.GiveAuthoredTool,
 		IntentText:         s.IntentText,
 		RoutingTarget:      s.RoutingTarget,
 		availableTools:     s.availableTools,

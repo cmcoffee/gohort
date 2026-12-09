@@ -262,6 +262,10 @@ func (t *chatTurn) loadAgentTempTools(sess *ToolSession, poolUser string, poolDB
 	// app argument); no other agent has them (app_owned.go).
 	if isBuilderAgent(agentID) {
 		wireAppToolSpace(sess, owner)
+		// A tool made on a run another agent sent is for that agent.
+		sess.GiveAuthoredTool = func(name string) string {
+			return giveToSender(sess, poolDBRef, owner, name)
+		}
 	}
 	// find_tools reads the load-before-use index through this; read at call
 	// time, since the deferred set is filled after the session is set up.

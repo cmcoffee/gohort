@@ -97,3 +97,39 @@ func TestBuilderPoolsNotBundlesWithAgentID(t *testing.T) {
 		t.Error("tool should be in the user-wide pool, reachable by every one of alice's agents")
 	}
 }
+
+// A Builder run another agent sent gives the tool it makes to that agent
+// (GiveAuthoredTool), and the result says so; with nobody to give it to, the
+// result says a tool does not reach every agent and how to give one.
+func TestBuilderGivesTheToolItMadeToTheAgentThatAsked(t *testing.T) {
+	sess := &ToolSession{
+		Username: "alice", ChatSessionID: "s1", WorkspaceDir: t.TempDir(),
+		DB: &DBase{Store: kvlite.MemStore()}, AgentID: "seed-builder", CanScopeGlobal: true,
+	}
+	var gave []string
+	sess.GiveAuthoredTool = func(name string) string {
+		gave = append(gave, name)
+		return "Support"
+	}
+	create := func(name string) string {
+		t.Helper()
+		out, err := createGrouped(map[string]any{
+			"action": "create", "name": name, "description": "d", "mode": "shell",
+			"command_template": "python3 {workspace_dir}/" + name + ".py", "script_body": "print('hi')", "script_name": name + ".py",
+		}, sess)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+	if out := create("ticket_lookup"); !strings.Contains(out, "given to Support") {
+		t.Errorf("the result does not say who has it:\n%s", out)
+	}
+	if strings.Join(gave, ",") != "ticket_lookup" {
+		t.Errorf("given: %v", gave)
+	}
+	sess.GiveAuthoredTool = func(string) string { return "" }
+	if out := create("other_lookup"); !strings.Contains(out, "give_tools") {
+		t.Errorf("a tool given to nobody does not say how to give it:\n%s", out)
+	}
+}

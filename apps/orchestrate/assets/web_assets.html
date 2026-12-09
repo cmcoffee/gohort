@@ -2571,6 +2571,13 @@
           } else {
             listed.forEach(function(n) { if (!userDisabled[n]) allowed[n] = true; });
           }
+          // Shared tools approved after this agent stopped taking new ones
+          // (later_tools): ticked only when given to it (added_tools),
+          // whatever the default pool says.
+          var laterTools = {}, givenLater = {};
+          (agent.later_tools || []).forEach(function(n) { laterTools[n] = true; });
+          (agent.added_tools || []).forEach(function(n) { givenLater[n] = true; });
+          Object.keys(laterTools).forEach(function(n) { allowed[n] = !!givenLater[n] && !userDisabled[n]; });
           var m = openOrchModal('Tools: ' + (agent.name || id));
           var help = document.createElement('div');
           help.className = 'ui-orch-modal-help';
@@ -3125,6 +3132,12 @@
                 hp.textContent = o.help;
                 lbl.appendChild(hp);
               }
+              if (laterTools[o.value]) {
+                var lt = document.createElement('span');
+                lt.className = 'ui-checklist-help';
+                lt.textContent = 'Approved after this agent stopped taking new tools: tick it to give it this one.';
+                lbl.appendChild(lt);
+              }
               row.appendChild(lbl);
               // Same control the scoped rows carry: a pooled tool of the
               // user's is the same kind of record, and the answer to "does
@@ -3176,8 +3189,18 @@
             saveBtn.className = 'ui-orch-modal-btn primary';
             saveBtn.textContent = 'Save';
             saveBtn.onclick = function() {
-              var picked = [];
-              checkboxes.forEach(function(cb) { if (cb.checked) picked.push(cb.value); });
+              // A tool approved after the agent settled is given by name
+              // (added_tools) and counts for nothing in "all checked": the
+              // default pool does not carry it.
+              var picked = [], laterPicked = [], poolBoxes = 0;
+              checkboxes.forEach(function(cb) {
+                if (laterTools[cb.value]) {
+                  if (cb.checked) laterPicked.push(cb.value);
+                  return;
+                }
+                poolBoxes++;
+                if (cb.checked) picked.push(cb.value);
+              });
               // "All checked"  → empty list (default pool, future tools auto-include).
               // "None checked" → ["__none__"] sentinel (explicit "no optional tools").
               //                  Bare empty list would round-trip to default pool which
@@ -3190,16 +3213,17 @@
               // Only names that were on the list go back on it: a withdrawn
               // tool reached through the default pool was never listed.
               var keptExtras = extras.filter(function(n) { return !removedRefs[n] && listed.indexOf(n) >= 0; });
-              if (picked.length === checkboxes.length) {
+              if (picked.length === poolBoxes) {
                 // Every tool, said explicitly: the server reads an emptied
                 // list as "none" so that emptying one never widens an agent.
-                picked = keptExtras.length ? picked.concat(keptExtras) : ['__all__'];
-              } else if (picked.length === 0) {
+                picked = keptExtras.length ? picked.concat(keptExtras, laterPicked) : ['__all__'];
+              } else if (picked.length === 0 && !laterPicked.length) {
                 picked = keptExtras.length ? keptExtras : ['__none__'];
               } else {
-                picked = picked.concat(keptExtras);
+                picked = picked.concat(keptExtras, laterPicked);
               }
               agent.allowed_tools = picked;
+              if (Object.keys(laterTools).length) agent.added_tools = laterPicked;
               // Scoped tools carry their decision in the deny list instead:
               // they are never allowed_tools options, so "not in the picked
               // list" says nothing about them. Rebuild only OUR names — the

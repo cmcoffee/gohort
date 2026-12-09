@@ -394,6 +394,13 @@ type ToolSession struct {
 	// between AdminPersistTempTool (global) and BundleTool (agent).
 	CanScopeGlobal bool
 
+	// GiveAuthoredTool, when set, gives a tool this session just saved to
+	// the person's tools to the agent the work is for, and returns that
+	// agent's name ("" when there is none, or the give failed). Wired on a
+	// Builder run another agent sent: the tool it makes is for the sender,
+	// which may not take new tools on its own.
+	GiveAuthoredTool func(name string) string
+
 	// BundleAuthoredToolTo, when non-empty, overrides the normal authoring
 	// scope: the freshly authored/updated tool is written back to THIS agent's
 	// own record (via AttachToolToAgent), not the user-wide pool and not the

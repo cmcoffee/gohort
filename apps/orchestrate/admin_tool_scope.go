@@ -13,6 +13,7 @@ package orchestrate
 import (
 	"fmt"
 	"net/http"
+	"slices"
 	"strings"
 	"time"
 
@@ -203,7 +204,8 @@ func toolScopeState(db Database, owner, toolName string) (ToolScopeState, bool) 
 	emit := func(a AgentRecord, parent string) {
 		on := agentHas[a.ID]
 		if st.Global {
-			on = agentSeesGlobalTool(a, toolName)
+			// Held back from a settled agent until given (heldBack).
+			on = agentSeesGlobalTool(a, toolName) && !newPoolToolGate(nil, a).heldBack(row)
 		}
 		st.Agents = append(st.Agents, ToolScopeAgent{
 			ID: a.ID, Name: a.Name, On: on, ParentID: parent,
@@ -367,12 +369,11 @@ func disableGlobalToolForAgent(udb Database, owner, agentID, toolName string) er
 		_, err := saveAgent(udb, rec)
 		return err
 	}
-	for _, d := range rec.DisabledPersistentTools {
-		if d == toolName {
-			return nil // already denied
-		}
+	// Given after it settled: no longer.
+	rec.AddedTools = slices.DeleteFunc(rec.AddedTools, func(n string) bool { return n == toolName })
+	if !slices.Contains(rec.DisabledPersistentTools, toolName) {
+		rec.DisabledPersistentTools = append(rec.DisabledPersistentTools, toolName)
 	}
-	rec.DisabledPersistentTools = append(rec.DisabledPersistentTools, toolName)
 	_, err := saveAgent(udb, rec)
 	return err
 }
@@ -666,9 +667,11 @@ func resolveAgentOwner(db Database, agentID string) string {
 //  2. AND if the agent carries a user-crafted allow-list (non-empty,
 //     non-sentinel AllowedTools), append the tool so its restricted view
 //     now includes it.
-//  3. Otherwise the agent already sees the whole pool (nil/empty allow-list) —
-//     nothing more to do. We deliberately do NOT create an allow-list here;
-//     that would flip the agent from "sees everything" to "sees only this one".
+//  3. Otherwise the agent takes the shared tools without a list. A settled
+//     one (ToolsSettledAt) does not take a tool that joined after it settled,
+//     so that tool goes on its AddedTools; any other already has it. We
+//     deliberately do NOT create an allow-list here; that would flip the
+//     agent from "sees everything" to "sees only this one".
 //
 // Steps 1 and 2 used to be alternatives, and that was the bug: agentSeesGlobalTool
 // requires the deny-list to be silent AND the allow-list to name the tool, so an
@@ -695,12 +698,23 @@ func attachGlobalToolToAgent(db Database, owner, agentID, toolName string) error
 	if !ok {
 		return fmt.Errorf("agent %q not found", agentID)
 	}
+	changed, err := giveSharedTool(udb, owner, &rec, toolName)
+	if err != nil || !changed {
+		return err
+	}
+	_, err = saveAgent(udb, rec)
+	return err
+}
+
+// giveSharedTool is attachGlobalToolToAgent's three steps on a record in
+// hand, which the caller saves when it reports a change.
+func giveSharedTool(udb Database, owner string, rec *AgentRecord, toolName string) (bool, error) {
 	// A "no tools" sentinel is refused rather than silently un-pinned:
 	// attaching a tool to an agent the user pinned to zero tools is
 	// contradictory. Said out loud, because the alternative — accept the toggle
 	// and store nothing — is indistinguishable from the bug above.
 	if isNoToolsSentinel(rec.AllowedTools) {
-		return fmt.Errorf("%q is set to no optional tools: turn tools on in its Tools modal before granting one here", agentName(rec))
+		return false, fmt.Errorf("%q is set to no optional tools: turn tools on in its Tools modal before granting one here", agentName(*rec))
 	}
 	changed := false
 	// 1) Re-enable an explicitly opted-out tool.
@@ -726,12 +740,87 @@ func attachGlobalToolToAgent(db Database, owner, agentID, toolName string) error
 			changed = true
 		}
 	}
-	// 3) Default agent already sees the whole pool — nothing to do.
-	if !changed {
+	// 3) A settled agent without a list: a tool that joined after it settled
+	// is given by name. Any other default agent already has it.
+	if p, ok := sharedToolNamed(udb, owner, toolName); ok && newPoolToolGate(nil, *rec).heldBack(p) {
+		rec.AddedTools = append(rec.AddedTools, toolName)
+		changed = true
+	}
+	return changed, nil
+}
+
+// giveToolToAgent gives one existing tool to an agent, on top of what it
+// has: the step behind Builder's give_tools and behind a tool Builder makes
+// for the agent that sent it. A tool scoped to other agents takes this one
+// into its scope; a shared tool, or one of gohort's own, is given on the
+// record (giveSharedTool). It reports whether rec changed, for the caller to
+// save; a scope change is written here.
+func giveToolToAgent(udb Database, owner string, rec *AgentRecord, name string) (bool, error) {
+	name = strings.TrimSpace(name)
+	if isAppAgent(rec.ID) {
+		return false, fmt.Errorf("%q gets its tools from its app", agentName(*rec))
+	}
+	p, own := UserToolByName(udb, owner, name)
+	if own && len(p.ScopeAgents) > 0 {
+		// Scoped: its own kit once in the scope, unless turned off on it.
+		changed := slices.Contains(rec.DisabledPersistentTools, name)
+		rec.DisabledPersistentTools = slices.DeleteFunc(rec.DisabledPersistentTools, func(n string) bool { return n == name })
+		if !p.ScopedToAgent(rec.ID) && !SetUserToolScopeAgents(udb, owner, name, append(append([]string{}, p.ScopeAgents...), rec.ID)) {
+			return changed, fmt.Errorf("could not give %q to %q", name, agentName(*rec))
+		}
+		return changed, nil
+	}
+	if _, shared := sharedToolNamed(udb, owner, name); !shared && !own && !slices.Contains(workerToolCatalogNames(owner), name) {
+		return false, fmt.Errorf("there is no tool named %q", name)
+	}
+	return giveSharedTool(udb, owner, rec, name)
+}
+
+// sharedToolNamed is the shared tool of that name an owner's agents may load:
+// the owner's own, else one they took from someone else (AdoptedToolsFor),
+// which loads the same way when the owner has none of that name.
+func sharedToolNamed(udb Database, owner, name string) (PersistentTempTool, bool) {
+	if p, ok := UserToolByName(udb, owner, name); ok {
+		return p, len(p.ScopeAgents) == 0
+	}
+	for _, l := range AdoptedToolsFor(udb, owner) {
+		if l.Tool.Name == name {
+			return l.PersistentTempTool, true
+		}
+	}
+	return PersistentTempTool{}, false
+}
+
+// heldBackToolNames is the shared tools that joined after a settled agent
+// settled, given to it or not (heldBack before AddedTools is read): the ones
+// the Tools modal ticks by AddedTools rather than by the default pool. Nil
+// for an agent that is not settled, or that names its tools in a list.
+func heldBackToolNames(udb Database, owner string, a AgentRecord) []string {
+	a.AddedTools = nil
+	g := newPoolToolGate(nil, a)
+	if g.noTools || g.allow != nil || g.settled.IsZero() || g.builder {
 		return nil
 	}
-	_, err := saveAgent(udb, rec)
-	return err
+	// One of the owner's own wins over a taken tool of its name, as at
+	// runtime.
+	pool := LoadPersistentTempTools(udb, owner)
+	own := make(map[string]bool, len(pool))
+	for _, p := range pool {
+		own[p.Tool.Name] = true
+	}
+	for _, l := range AdoptedToolsFor(udb, owner) {
+		if !own[l.Tool.Name] {
+			pool = append(pool, l.PersistentTempTool)
+		}
+	}
+	var out []string
+	for _, p := range pool {
+		if g.heldBack(p) && !slices.Contains(out, p.Tool.Name) {
+			out = append(out, p.Tool.Name)
+		}
+	}
+	slices.Sort(out)
+	return out
 }
 
 // agentName is the agent's display name, falling back to its id — for error

@@ -861,8 +861,17 @@ func (updateAgentTool) RunWithSession(args map[string]any, sess *ToolSession) (s
 	if v, ok := args["allowed_tools"]; ok && v != nil {
 		granted = existing.AllowedTools
 	}
+	given := stringSliceFromArgs(args, "give_tools")
+	if len(given) > 0 {
+		granted = append(append([]string{}, granted...), given...)
+	}
 	if msg := agentToolsRefusal(sess, inlineTools, granted); msg != "" {
 		return msg, nil
+	}
+	for _, name := range given {
+		if _, err := giveToolToAgent(sess.DB, sess.Username, &existing, name); err != nil {
+			return "", err
+		}
 	}
 	// Auto-copy session tools into the agent when allowed_tools picks up
 	// a name that exists in this session's draft pool — same rule as
@@ -881,7 +890,7 @@ func (updateAgentTool) RunWithSession(args map[string]any, sess *ToolSession) (s
 		changed = append(changed, "owned_by")
 		sort.Strings(changed)
 	}
-	if len(changed) == 0 && len(inlineTools) == 0 && copied == 0 && len(raised) == 0 {
+	if len(changed) == 0 && len(inlineTools) == 0 && copied == 0 && len(raised) == 0 && len(given) == 0 {
 		return fmt.Sprintf("NOTHING CHANGED on %q (id=%s): every field this call set already had that value (it set: %s). To change the agent, pass the fields you want changed with their NEW values in the same call, e.g. description, orchestrator_prompt, rules. Nothing was saved, so the edit you meant to make has NOT happened yet; do not report it as done.",
 			existing.Name, existing.ID, chFirst(strings.Join(sortedArgKeys(args, "id", "agent"), ", "), "no fields")), nil
 	}
@@ -1239,6 +1248,8 @@ func agentMutationParams(includeID bool) map[string]ToolParam {
 	}
 	if includeID {
 		params["id"] = ToolParam{Type: "string", Description: "Agent id or name (from agents(action=\"list\"))."}
+		params["give_tools"] = ToolParam{Type: "array", Items: &ToolParam{Type: "string"},
+			Description: "Tools to add, keeping the ones it has. Use this, not allowed_tools, to add a tool."}
 		// Update only: the catalog's budget is tight, and filing an agent is
 		// a second step after it exists.
 		params["category"] = ToolParam{Type: "string", Description: "Top-level only: picker heading shared with related agents (\"Markets\", \"Shopping\", \"Gaming\", \"Medical\"); \"\" clears."}

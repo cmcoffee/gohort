@@ -63,7 +63,7 @@ func TestBuiltinAgentsLoad(t *testing.T) {
 func TestBuiltinDocumentUnchanged(t *testing.T) {
 	const (
 		file = "builder.md"
-		want = "fff6c5d1c982eec67e9b8f82379fbec7e255e38e46cfc3e5839758e0857da3fe"
+		want = "8b38b376e55829bd6311e3ffed637c6ecaaa1d7ee4d87aa4ea22427f665eb7cf"
 	)
 	data, err := builtinFS.ReadFile("builtin/" + file)
 	if err != nil {

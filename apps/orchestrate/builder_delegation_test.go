@@ -3,8 +3,10 @@ package orchestrate
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -536,5 +538,234 @@ func TestNewToolsJoinIsASwitch(t *testing.T) {
 	applyEditorChoices(udb, &withOff, sent)
 	if withOff.ToolsSettledAt.IsZero() {
 		t.Error("the whole-record save ignored the switch")
+	}
+}
+
+// Giving a tool that joined after an agent settled: it reaches the agent by
+// name, the agent's read lists it as held back either way, a second give
+// changes nothing, turning it off takes it back, and the tool's agent pills
+// say which agents take it. A tool scoped to other agents takes this one
+// into its scope; an agent with a picked list gets it on the list; a name
+// that is no tool is refused.
+func TestGivingAToolToASettledAgent(t *testing.T) {
+	root := &DBase{Store: kvlite.MemStore()}
+	udb := agentUserDB(root, "alice")
+	prevAuth := AuthDB
+	adb := &DBase{Store: kvlite.MemStore()}
+	AuthDB = func() Database { return adb }
+	prevRoot := RootDB
+	RootDB = root
+	t.Cleanup(func() { AuthDB = prevAuth; RootDB = prevRoot })
+	rec, err := saveAgent(udb, AgentRecord{Name: "Support", Owner: "alice", OrchestratorPrompt: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	listed, err := saveAgent(udb, AgentRecord{Name: "Narrow", Owner: "alice", OrchestratorPrompt: "p", AllowedTools: []string{"calculate"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	made := []TempTool{{Name: "late_tool", Description: "d", CommandTemplate: "echo l"}, {Name: "kit_tool", Description: "d", CommandTemplate: "echo k"}}
+	for _, tt := range made {
+		if err := AdminPersistTempTool(udb, "alice", tt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	SetUserToolScopeAgents(udb, "alice", "kit_tool", []string{listed.ID})
+	late, _ := UserToolByName(udb, "alice", "late_tool")
+	pill := func(id string) bool {
+		t.Helper()
+		st, _ := toolScopeState(root, "alice", "late_tool")
+		for _, a := range st.Agents {
+			if a.ID == id {
+				return a.On
+			}
+		}
+		t.Fatalf("no pill for %s", id)
+		return false
+	}
+
+	if newPoolToolGate(udb, rec).admits(late) || pill(rec.ID) {
+		t.Fatal("a settled agent took a later tool before it was given")
+	}
+	if got := heldBackToolNames(udb, "alice", rec); strings.Join(got, ",") != "late_tool" {
+		t.Errorf("held back: %v", got)
+	}
+	if err := attachGlobalToolToAgent(root, "alice", rec.ID, "late_tool"); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ = loadAgent(udb, rec.ID)
+	if !newPoolToolGate(udb, rec).admits(late) || !pill(rec.ID) {
+		t.Fatalf("the pill did not give it: %+v", rec.AddedTools)
+	}
+	if got := heldBackToolNames(udb, "alice", rec); strings.Join(got, ",") != "late_tool" {
+		t.Errorf("a given tool left the held-back list the modal ticks it by: %v", got)
+	}
+	if changed, err := giveToolToAgent(udb, "alice", &rec, "late_tool"); err != nil || changed {
+		t.Errorf("giving it again: %v %v", changed, err)
+	}
+	if err := disableGlobalToolForAgent(udb, "alice", rec.ID, "late_tool"); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ = loadAgent(udb, rec.ID)
+	if len(rec.AddedTools) != 0 || newPoolToolGate(udb, rec).admits(late) || pill(rec.ID) {
+		t.Fatalf("turning it off left it on: %+v", rec)
+	}
+	if changed, err := giveToolToAgent(udb, "alice", &rec, "late_tool"); err != nil || !changed || !newPoolToolGate(udb, rec).admits(late) {
+		t.Errorf("giving it after it was turned off: %v %v %+v", changed, err, rec)
+	}
+
+	// Scoped elsewhere: this agent joins the scope; the record is untouched.
+	if changed, err := giveToolToAgent(udb, "alice", &rec, "kit_tool"); err != nil || changed {
+		t.Fatalf("scoped give: %v %v", changed, err)
+	}
+	if kit, _ := UserToolByName(udb, "alice", "kit_tool"); !kit.ScopedToAgent(rec.ID) || !kit.ScopedToAgent(listed.ID) {
+		t.Errorf("scope: %v", kit.ScopeAgents)
+	}
+	// A picked list names it.
+	if changed, err := giveToolToAgent(udb, "alice", &listed, "late_tool"); err != nil || !changed || !slices.Contains(listed.AllowedTools, "late_tool") || len(listed.AddedTools) != 0 {
+		t.Errorf("list give: %v %v %+v", changed, err, listed)
+	}
+	if _, err := giveToolToAgent(udb, "alice", &rec, "no_such_tool"); err == nil {
+		t.Error("a name that is no tool was given")
+	}
+	// An agent that was never settled holds nothing back.
+	rec.ToolsSettledAt = time.Time{}
+	if got := heldBackToolNames(udb, "alice", rec); len(got) != 0 {
+		t.Errorf("an unsettled agent holds back %v", got)
+	}
+}
+
+// A Builder run a settled agent sent: the tool it makes is given to that
+// agent, so the run can go on changing it, which the agent's limits refused
+// until then. A run the owner drives gives it to nobody.
+func TestASentBuilderRunGivesItsToolToTheSender(t *testing.T) {
+	udb := delegationFixture(t)
+	a, _ := loadAgent(udb, "a-other")
+	a.ToolsSettledAt = time.Now()
+	if _, err := saveAgent(udb, a); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	sess := builderSession(udb, "a-other")
+	applyBuilderDelegation(sess, udb, ownerJob{})
+	if err := AdminPersistTempTool(udb, "alice", TempTool{Name: "made_here", Description: "d", CommandTemplate: "echo m"}); err != nil {
+		t.Fatal(err)
+	}
+	if sess.ToolEditRefusal("made_here", "") == "" {
+		t.Fatal("the fixture is wrong: the sender takes the new tool already")
+	}
+	if who := giveToSender(sess, udb, "alice", "made_here"); who != "a-other" {
+		t.Fatalf("given to %q", who)
+	}
+	if msg := sess.ToolEditRefusal("made_here", ""); msg != "" {
+		t.Errorf("the run still may not change the tool it made: %s", msg)
+	}
+	if who := giveToSender(builderSession(udb, ""), udb, "alice", "made_here"); who != "" {
+		t.Errorf("an owner-driven run gave it to %q", who)
+	}
+}
+
+// update_agent give_tools adds a tool to an agent without a list, on top of
+// what it has, and a run another agent sent may not give what that agent
+// may not use.
+func TestUpdateAgentGivesTools(t *testing.T) {
+	sess, parent, _ := addToolTestSess(t)
+	time.Sleep(2 * time.Millisecond)
+	if err := AdminPersistTempTool(sess.DB, sess.Username, TempTool{Name: "late_tool", Description: "d", CommandTemplate: "echo l"}); err != nil {
+		t.Fatal(err)
+	}
+	late, _ := UserToolByName(sess.DB, sess.Username, "late_tool")
+	if newPoolToolGate(sess.DB, parent).admits(late) {
+		t.Fatal("a new agent took a later tool on its own")
+	}
+	out, err := updateAgentTool{}.RunWithSession(map[string]any{"id": parent.ID, "give_tools": []any{"late_tool"}}, sess)
+	if err != nil || !strings.Contains(out, "AGENT_UPDATED") {
+		t.Fatalf("%v %s", err, out)
+	}
+	got, _ := loadAgent(sess.DB, parent.ID)
+	if !newPoolToolGate(sess.DB, got).admits(late) || len(got.AllowedTools) != 0 {
+		t.Errorf("give_tools: %+v", got)
+	}
+	if _, err := (updateAgentTool{}).RunWithSession(map[string]any{"id": parent.ID, "give_tools": []any{"no_such_tool"}}, sess); err == nil {
+		t.Error("a name that is no tool was given")
+	}
+	refused := false
+	sess.ToolEditRefusal = func(name, cred string) string {
+		refused = refused || name == "late_tool"
+		return "NOT DONE: no"
+	}
+	if out, _ := (updateAgentTool{}).RunWithSession(map[string]any{"id": parent.ID, "give_tools": []any{"late_tool"}}, sess); !refused || !strings.Contains(out, "NOT DONE") {
+		t.Errorf("give_tools skipped the sender's limits: %s", out)
+	}
+}
+
+// The Tools modal: the agent's read lists the tools it holds back, its save
+// sets the ones given, and no other whole-record save changes them.
+func TestTheToolsModalGivesLaterTools(t *testing.T) {
+	app, udb, owner := newTestOrchestrate(t)
+	adb := AuthDB()
+	prevRoot := RootDB
+	RootDB = app.DB
+	t.Cleanup(func() { RootDB = prevRoot })
+	a, err := saveAgent(udb, AgentRecord{Owner: owner, Name: "Support", OrchestratorPrompt: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if err := AdminPersistTempTool(udb, owner, TempTool{Name: "late_tool", Description: "d", CommandTemplate: "echo l"}); err != nil {
+		t.Fatal(err)
+	}
+	as := func(method, path, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(adb, owner)})
+		w := httptest.NewRecorder()
+		routed(app)(w, r)
+		return w
+	}
+	read := func() map[string]any {
+		t.Helper()
+		var m map[string]any
+		w := as("GET", "/api/agents/"+a.ID, "")
+		if err := json.Unmarshal(w.Body.Bytes(), &m); err != nil {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
+		return m
+	}
+	view := read()
+	if fmt.Sprint(view["later_tools"]) != "[late_tool]" {
+		t.Fatalf("later_tools: %v", view["later_tools"])
+	}
+	save := func(path string, added []string) {
+		t.Helper()
+		view := read()
+		delete(view, "later_tools")
+		if added != nil {
+			view["added_tools"] = added
+			view["allowed_tools"] = []string{"__all__"}
+		}
+		body, _ := json.Marshal(view)
+		if w := as("POST", path, string(body)); w.Code != 200 {
+			t.Fatalf("%d %s", w.Code, w.Body.String())
+		}
+	}
+	save("/api/agents?tools_modal=1", []string{"late_tool"})
+	got, _ := loadAgent(udb, a.ID)
+	if strings.Join(got.AddedTools, ",") != "late_tool" {
+		t.Fatalf("the modal's save did not give it: %+v", got.AddedTools)
+	}
+	// Another form posts a record with no added_tools: they stay.
+	view = read()
+	delete(view, "added_tools")
+	body, _ := json.Marshal(view)
+	if w := as("POST", "/api/agents", string(body)); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	if got, _ := loadAgent(udb, a.ID); strings.Join(got.AddedTools, ",") != "late_tool" {
+		t.Errorf("a save from another form dropped them: %+v", got.AddedTools)
+	}
+	save("/api/agents?tools_modal=1", []string{})
+	if got, _ := loadAgent(udb, a.ID); len(got.AddedTools) != 0 {
+		t.Errorf("unticking it in the modal kept it: %+v", got.AddedTools)
 	}
 }

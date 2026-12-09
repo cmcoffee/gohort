@@ -230,6 +230,13 @@ type AgentRecord struct {
 	// access page (new_tools_join).
 	ToolsSettledAt time.Time `json:"tools_settled_at,omitempty"`
 
+	// AddedTools names the shared custom tools given to a settled agent that
+	// joined after it settled: by the Tools modal, by a tool's agent pills,
+	// or by Builder making a tool for it (giveToolToAgent). Read only while
+	// the agent is settled and has no tool list of its own; a list names its
+	// tools itself.
+	AddedTools []string `json:"added_tools,omitempty"`
+
 	// AutoApproveTools is the allow-list of tool names this agent may call on an
 	// UNATTENDED run (a standing/scheduled fire) without a human to click the
 	// approval card. A high-consequence (NeedsConfirm) tool NOT in this list is

@@ -177,7 +177,6 @@ func applyBuilderDelegation(sess *ToolSession, db Database, job ownerJob) {
 			}
 		}
 	}
-	gates := senderGatesFor(sess, db)
 	last := senders[len(senders)-1]
 	who := delegatorName(last)
 	whoDenies := func(cred string) string {
@@ -199,7 +198,9 @@ func applyBuilderDelegation(sess *ToolSession, db Database, job ownerJob) {
 			if sess.CredentialDenied(p.Tool.Credential) {
 				return delegationRefusal(whoDenies(p.Tool.Credential), "the tool "+toolName)
 			}
-			if ok, from := gates.admits(p); !ok {
+			// Read now, not when the run began: a tool this run made was
+			// given to its sender since (giveToSender).
+			if ok, from := senderGatesFor(sess, db).admits(p); !ok {
 				by := delegatorName(from)
 				if held := hold.heldForOwner(sess, db, from, toolName); held != "" {
 					return fmt.Sprintf("NOT DONE: %s sent this job, and %s may not use the tool %s, so this run cannot use or change it.%s", by, by, toolName, held)
@@ -215,6 +216,30 @@ func applyBuilderDelegation(sess *ToolSession, db Database, job ownerJob) {
 		ids[i] = s.ID
 	}
 	Log("[orchestrate.delegation] Builder run for %s works within the limits of %s (%d API(s) denied)", owner, strings.Join(ids, ", "), len(sess.DeniedCredentials))
+}
+
+// giveToSender gives a tool a sent Builder run just saved to the agent that
+// sent the run, and returns that agent's name: what it asked for is its own
+// once made, though it may not take new tools on its own. "" on a run no
+// agent sent, or when the give fails.
+func giveToSender(sess *ToolSession, db Database, owner, name string) string {
+	from, sent := builderDelegator(sess, db)
+	if !sent {
+		return ""
+	}
+	rec, ok := loadAgent(db, from.ID)
+	if !ok {
+		rec = from
+	}
+	changed, err := giveToolToAgent(db, owner, &rec, name)
+	if err == nil && changed {
+		_, err = saveAgent(db, rec)
+	}
+	if err != nil {
+		Log("[orchestrate.delegation] could not give %q to %s, which sent the run: %v", name, from.ID, err)
+		return ""
+	}
+	return delegatorName(from)
 }
 
 // delegationRefusal is what a sent Builder run returns instead of using or
@@ -289,6 +314,7 @@ type poolToolGate struct {
 	parents  []string        // a sub-agent's parents, nearest first
 	inherit  bool            // a sub-agent that carries its parents' tools
 	settled  time.Time       // AgentRecord.ToolsSettledAt
+	added    map[string]bool // AgentRecord.AddedTools
 }
 
 // newPoolToolGate is the gate for agent a. db is the agent store, read for a
@@ -298,6 +324,10 @@ func newPoolToolGate(db Database, a AgentRecord) poolToolGate {
 		inherit: a.InheritParentTools, settled: a.ToolsSettledAt}
 	if strings.TrimSpace(a.OwnedBy) != "" {
 		g.parents = agentAncestors(db, a.ID)
+	}
+	g.added = make(map[string]bool, len(a.AddedTools))
+	for _, n := range a.AddedTools {
+		g.added[n] = true
 	}
 	g.disabled = make(map[string]bool, len(a.DisabledPersistentTools))
 	for _, n := range a.DisabledPersistentTools {
@@ -374,9 +404,19 @@ func (g poolToolGate) admits(p PersistentTempTool) bool {
 	if g.allow != nil {
 		return g.allow[p.Tool.Name]
 	}
-	// No list to name it: a settled agent takes only what had joined before
-	// it settled. Builder is never settled, so it can run and fix them all.
-	return g.builder || g.settled.IsZero() || !p.Since.After(g.settled)
+	return !g.heldBack(p)
+}
+
+// heldBack reports whether a shared tool misses this agent only because it
+// joined after the agent settled and was never given to it: what the Tools
+// modal shows unticked and a give step adds (giveToolToAgent). An agent with
+// a tool list holds nothing back this way; the list names its tools. Builder
+// is never held back, so it can run and fix every tool.
+func (g poolToolGate) heldBack(p PersistentTempTool) bool {
+	if g.builder || g.allow != nil || g.settled.IsZero() || len(p.ScopeAgents) > 0 {
+		return false
+	}
+	return p.Since.After(g.settled) && !g.added[p.Tool.Name]
 }
 
 // agentToolsRefusal is the refusal for an authoring call that would give an

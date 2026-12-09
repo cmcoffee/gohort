@@ -260,6 +260,13 @@ func (T *OrchestrateApp) agentSave(c *jsonapi.Call, raw json.RawMessage) (any, e
 		}
 		curateToolsFromModal(T.DB, user, &req)
 	}
+	// The tools given to it after it settled are the Tools modal's too; a
+	// form without its checkboxes keeps them.
+	if !fromToolsModal && req.ID != "" {
+		if existing, ok := loadAgent(udb, req.ID); ok {
+			req.AddedTools = existing.AddedTools
+		}
+	}
 	// Reach that needs an administrator (everyone) changes only through the
 	// publish door, which files a promotion request for a non-admin
 	// (agentPublishNeedsApproval). A whole-record save keeps the stored value,
@@ -712,7 +719,13 @@ func (T *OrchestrateApp) agentGet(c *jsonapi.Call) (any, error) {
 	a.Tools = toolsOfScoped(AgentScopedTools(c.UDB, c.User, a.ID))
 	// With lead_use and reasoning: the editor's one choice over
 	// LeadModel + ConsultLead, and over Think + Effort.
-	return withEditorChoices(RootDB, a), nil
+	view := withEditorChoices(RootDB, a)
+	// The shared tools it does not take until given: the Tools modal shows
+	// them unticked unless added_tools names them.
+	if later := heldBackToolNames(c.UDB, c.User, a); len(later) > 0 {
+		view["later_tools"], _ = json.Marshal(later)
+	}
+	return view, nil
 }
 
 // agentLimits is the Limits form's view of an agent: its action limits as

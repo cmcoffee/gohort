@@ -98,7 +98,13 @@ func TestAuthoringCatalogStaysWithinBudget(t *testing.T) {
 	// update. The spec's shape is in the param because nothing else teaches it
 	// to Builder, and this is the kind meant to replace the per-service ones.
 	// The catalog was about 40 bytes under the old budget before it.
-	const budgetBytes = 91600
+	//
+	// 91600 -> 91800 (0.9.952): give_tools on update_agent, about 150 bytes
+	// with its description cut to one line, so Builder can add a tool to an
+	// agent that no longer takes new tools on its own (ToolsSettledAt). In a
+	// whole-package run the catalog was about 6 bytes under the old budget
+	// before it.
+	const budgetBytes = 91800
 	if auth > budgetBytes {
 		t.Errorf("the authoring catalog is %d bytes (~%d tokens), past the %d-byte budget.\n"+
 			"Every Builder-capable agent pays this on every turn. Either trim a description, "+

@@ -74,7 +74,12 @@ func finalizeAuthoredTool(sess *ToolSession, toolName string) string {
 			return "Available for this session; saving it to your tools failed (see server logs)."
 		}
 		Log("[temptool.scope] persisted %q to the user-wide pool (Builder authoring; no approval)", toolName)
-		return "Saved to your tools: available to all your agents and across sessions. No admin approval needed."
+		if sess.GiveAuthoredTool != nil {
+			if who := sess.GiveAuthoredTool(toolName); who != "" {
+				return "Saved to your tools and given to " + who + ", the agent that asked for it. Other agents get it when it is given to them. No admin approval needed."
+			}
+		}
+		return "Saved to your tools. An agent that takes new tools on its own has it now; to give it to one that does not, use update_agent's give_tools. No admin approval needed."
 	}
 	// Agent scope (every non-Builder agent): attach to the calling
 	// agent's own record. On any failure (no bundle target, seed with no
