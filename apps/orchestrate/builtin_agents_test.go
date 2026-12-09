@@ -105,8 +105,8 @@ func TestSeedSettingsUnchanged(t *testing.T) {
 	if chat.MaxPlanSteps != 6 || chat.MaxWorkerRounds != 18 {
 		t.Errorf("chat budgets = %d/%d, want 6/18", chat.MaxPlanSteps, chat.MaxWorkerRounds)
 	}
-	if chat.MemoryMode != "chatbot" || !chat.AllowPrivateMode || chat.AllowExplorer {
-		t.Errorf("chat memory=%q private=%v explorer=%v", chat.MemoryMode, chat.AllowPrivateMode, chat.AllowExplorer)
+	if chat.MemoryMode != "chatbot" || !chat.AllowPrivateMode {
+		t.Errorf("chat memory=%q private=%v", chat.MemoryMode, chat.AllowPrivateMode)
 	}
 
 	builder := get("seed-builder")
@@ -129,8 +129,10 @@ func TestSeedSettingsUnchanged(t *testing.T) {
 	// before anything can be written down, and a capture tool with seventeen
 	// subcommands spends the budget on reading alone. It is a SOFT cap, so it
 	// costs nothing on the turns that do not need it.
-	if builder.MaxPlanSteps != 8 || builder.MaxWorkerRounds != 45 || builder.ExplorerHardCap != 80 || !builder.AllowExplorer {
-		t.Errorf("builder budgets = %d/%d explorer=%v cap=%d", builder.MaxPlanSteps, builder.MaxWorkerRounds, builder.AllowExplorer, builder.ExplorerHardCap)
+	// Its rounds are checked every 45, and it runs to the default ceiling
+	// while its work is getting somewhere (round_checkin.go).
+	if builder.MaxPlanSteps != 8 || builder.MaxWorkerRounds != 45 || resolveRoundCeiling(builder) != defaultRoundCeiling {
+		t.Errorf("builder budgets = %d/%d ceiling=%d", builder.MaxPlanSteps, builder.MaxWorkerRounds, resolveRoundCeiling(builder))
 	}
 	if len(builder.IntakeForm) < 2 {
 		t.Fatalf("builder intake form = %+v, want the action and kind steps at least", builder.IntakeForm)

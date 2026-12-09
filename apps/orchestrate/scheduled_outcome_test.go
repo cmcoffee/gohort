@@ -68,19 +68,19 @@ func TestADetectionOutranksTheRoundCap(t *testing.T) {
 	if !strings.HasPrefix(summary, "Read content carrying instructions") {
 		t.Errorf("the detection should lead, got %q", summary)
 	}
-	if !strings.Contains(summary, "hit round cap (12 rounds)") {
+	if !strings.Contains(summary, "stopped early after 12 rounds") {
 		t.Errorf("the round cap must still be reported, got %q", summary)
 	}
 }
 
 // The two conditions that were already here keep working.
 func TestRoundCapStillFlags(t *testing.T) {
-	status, summary := scheduledOutcome{reply: "partial", hitCap: true, softCap: 8}.resolve()
+	status, summary := scheduledOutcome{reply: "partial", hitCap: true, softCap: 8, stopWhy: "it has used its ceiling of 8 rounds"}.resolve()
 	if status != RunAttention {
 		t.Errorf("a truncated cycle should flag, got %q", status)
 	}
-	if !strings.Contains(summary, "hit round cap (8 rounds)") {
-		t.Errorf("the cap should be named, got %q", summary)
+	if !strings.Contains(summary, "stopped early after 8 rounds, it has used its ceiling of 8 rounds") {
+		t.Errorf("the stop and its reason should be named, got %q", summary)
 	}
 }
 

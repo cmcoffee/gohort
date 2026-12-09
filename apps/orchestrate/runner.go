@@ -165,11 +165,13 @@ type planRun struct {
 	// as delivered for this turn's checks, and the model is told once.
 	bgSent *backgroundDeliveryWatch
 
-	// Round budget: soft cap, explorer hard cap, and the loop's absolute
-	// ceiling (initRoundCaps); roundCounter paces the nudges, orchRoundsUsed
-	// is what StopRound governs against.
-	maxR, orchHardCap, absoluteCeiling int
-	orchRoundsUsed, roundCounter       int
+	// Round budget (initRoundCaps): maxR is a stretch, the round check-ins
+	// grant stretches while the turn is getting somewhere, and
+	// absoluteCeiling is the loop's hard MaxRounds behind them; roundCounter
+	// paces the notes.
+	maxR, absoluteCeiling int
+	roundCounter          int
+	checkins              *roundCheckins
 
 	// The loop's input and outcome.
 	llmMsgs   []Message
@@ -216,10 +218,8 @@ func (t *chatTurn) runPlan(msgs []ChatMessage) (steps []PlanStep, question, dire
 	defer func() {
 		softCap := resolveMaxWorkerRounds(t.agent)
 		hardCap := softCap
-		if t.agent.AllowExplorer {
-			if ec := resolveExplorerHardCap(t.agent); ec > hardCap {
-				hardCap = ec
-			}
+		if pr.checkins != nil {
+			hardCap = pr.checkins.budget()
 		}
 		exitReason := classifyOrchestratorExit(
 			err,
@@ -919,9 +919,9 @@ func (pr *planRun) catalogKnowTools() error {
 		}
 	}
 	// Mounted only when this turn can reach something to dispatch to, or the
-	// agent authors and needs to READ the fleet — see agentsToolWanted. Same
-	// reasoning as enter_explorer_mode below: a long description in front of a
-	// handler that refuses is prefill cost and a wrong steer.
+	// agent authors and needs to READ the fleet — see agentsToolWanted. A long
+	// description in front of a handler that refuses is prefill cost and a
+	// wrong steer.
 	if t.agentsToolWanted() {
 		pr.cat.knowTools = append(pr.cat.knowTools,
 			// agents (list / get / run) — single entry point for agent
@@ -946,13 +946,6 @@ func (pr *planRun) catalogKnowTools() error {
 			// else is fair game.
 			t.agentsGroupedToolDef(true),
 		)
-	}
-	// Explorer mode — LLM-triggered round-budget lift for API-mapping
-	// tasks. Mounted only when the agent can actually use it: for
-	// everyone else the ~450-word description was pure prefill cost in
-	// front of a handler that refuses.
-	if t.agent.AllowExplorer {
-		pr.cat.knowTools = append(pr.cat.knowTools, t.enterExplorerModeToolDef())
 	}
 	// Recurring per-session interval tasks — but NOT for Fleet agents. A Fleet
 	// agent schedules recurring work through schedule(when="every") (real cron
@@ -1323,6 +1316,7 @@ func (pr *planRun) streamHandler(chunk string) {
 
 func (pr *planRun) onStepHandler(info StepInfo) {
 	t := pr.t
+	pr.checkins.record(info)
 	pr.telem.record(info)
 	pr.stamp.step(info)
 	pr.produced.note(info.ToolCalls)
@@ -1933,32 +1927,17 @@ func (pr *planRun) emitCapturedAsBubble(text string) {
 
 func (pr *planRun) initRoundCaps() {
 	t := pr.t
-	// Budget injection — surface the round counter to the LLM so it
-	// can pace itself instead of calling tools until it hits the cap
-	// blind. OnRoundStart fires AFTER history is appended but BEFORE
-	// the LLM call, so each round sees the same brief note appended
-	// to history.
+	// maxR is a stretch, not the end of the turn: the round check-ins
+	// (round_checkin.go) grant another while the turn is getting somewhere,
+	// up to the agent's ceiling, and never below what a presented build plan
+	// granted (planBudgetCap).
 	pr.maxR = resolveMaxWorkerRounds(t.agent)
-	// soft cap (the pace-against target)
-	// Explorer wiring for the ORCHESTRATOR loop (mirrors runWorkerStep):
-	// MaxRounds is the HARD cap, StopRound enforces the soft cap (maxR)
-	// UNTIL the LLM flips explorerMode via enter_explorer_mode — then it
-	// runs on to orchHardCap. Without this the orchestrator hard-stops at
-	// maxR and enter_explorer_mode (which only flips a flag) is a no-op
-	// inline, so a build that runs short can't self-extend. Non-explorer
-	// agents keep orchHardCap == maxR, so StopRound is a plain cap.
-	pr.orchHardCap = pr.maxR
-	if t.agent.AllowExplorer {
-		if ec := resolveExplorerHardCap(t.agent); ec > pr.orchHardCap {
-			pr.orchHardCap = ec
-		}
-	}
-	// absoluteCeiling is the loop's hard MaxRounds — set high enough that
-	// StopRound (the dynamic governor: soft cap → explorer cap →
-	// plan-scaled cap) always decides first. present_build_plan can lift
-	// the budget above the explorer ceiling, so add the maximum plan grant
-	// on top. Non-plan agents never reach it — StopRound stops earlier.
-	pr.absoluteCeiling = pr.orchHardCap + buildPlanRoundsPerStep*resolveMaxPlanSteps(t.agent)
+	pr.checkins = t.roundCheckinsFor("This turn")
+	pr.checkins.floor = func() int { return t.planBudgetCap }
+	// absoluteCeiling is the loop's hard MaxRounds, high enough that the
+	// check-ins always decide first: the ceiling, plus the most a build plan
+	// can grant on top of it.
+	pr.absoluteCeiling = pr.checkins.ceiling + buildPlanRoundsPerStep*resolveMaxPlanSteps(t.agent)
 	pr.roundCounter = 0
 }
 
@@ -1967,73 +1946,27 @@ func (pr *planRun) onRoundStartHandler() []Message {
 	t.thinkNewCall()
 	pr.roundCounter++
 	t.currentRound = pr.roundCounter
-	// Pace against the SOFT cap normally; once the LLM has flipped
-	// explorer mode, pace against the hard cap (StopRound lets it run
-	// there); once a build plan is presented, pace against the
-	// plan-scaled cap. Explorer NUDGES only fire when NOT already
-	// exploring.
-	cap := pr.maxR
-	if t.explorerMode {
-		cap = pr.orchHardCap
+	// What a check-in decided (another stretch, or wrap up and why) goes
+	// first, and alone: it is the newest thing the model should read.
+	if note := pr.checkins.note(); len(note) > 0 {
+		return note
 	}
-	if t.planBudgetCap > cap {
-		cap = t.planBudgetCap
-	}
-	remaining := cap - pr.roundCounter
-	canExtend := t.agent.AllowExplorer && !t.explorerMode
-	if remaining <= 0 {
-		// At the cap. If the agent can still self-extend (explorer-
-		// capable and not yet exploring), offer it — extending beats
-		// getting cut off mid-build and shipping a half-built agent.
-		if canExtend {
-			return []Message{{
-				Role: "user",
-				Content: fmt.Sprintf(
-					"[Round %d/%d: FINAL round. If you are NOT finished (still mid-build / tools left to add or verify), call enter_explorer_mode NOW to extend your budget. Otherwise produce your final answer from what you have.]",
-					pr.roundCounter, cap,
-				),
-			}}
-		}
-		return []Message{{
-			Role: "user",
-			Content: fmt.Sprintf(
-				"[Round %d/%d: FINAL round. No more tool calls. Produce your final answer NOW from what you have so far.]",
-				pr.roundCounter, cap,
-			),
-		}}
-	}
-	// Few rounds left and able to self-extend: nudge enter_explorer_mode
-	// so a large build / discovery stretches instead of getting cut off.
-	if canExtend && remaining <= 5 {
-		return []Message{{
-			Role: "user",
-			Content: fmt.Sprintf(
-				"[Round %d/%d: only %d round%s left. enter_explorer_mode extends your budget to %d rounds for this step. Call it if you're (a) mid-build with tools still to add or verify, (b) mapping an unfamiliar API / system surface that keeps revealing more, (c) figuring out HOW to do something multi-step where each result reveals the next move (e.g. \"scrape this for a video\", find container, identify format, locate manifest, resolve segments), or (d) troubleshooting a misbehaving tool, probing variant args / inspecting related state to narrow down the failure mode before you can work around it or report cleanly. If you're nearly done, wrap up.]",
-				pr.roundCounter, cap, remaining, plural(remaining), pr.orchHardCap,
-			),
-		}}
-	}
-	// General pacing nudge — ONLY when the budget is actually getting
-	// tight. On early rounds with ample budget this note is (a) noise and
-	// (b) a CACHE POISON. OnRoundStart appends it right after the user
-	// message, but it's ephemeral: next turn the persisted assistant reply
-	// occupies that slot instead, so the prompt prefix diverges at exactly
-	// that point and the (recurrent/hybrid) worker re-prefills the ENTIRE
-	// prompt instead of reusing the cached prefix — the orchestrate turn-2
-	// latency bug (every follow-up turn paid a full ~16k re-prefill).
-	// Returning nil on ample-budget rounds keeps the prefix byte-stable so
-	// the worker's context checkpoint stays usable across turns. The
-	// FINAL-round and explorer nudges above still fire near the cap, where
-	// an occasional cache miss is irrelevant.
-	const pacerNudgeWithin = 8 // rounds-left threshold below which to start pacing aloud
-	if remaining > pacerNudgeWithin {
+	// One pacing note near the end of each stretch, and none otherwise. On
+	// rounds with room to spare a note is noise and a CACHE POISON:
+	// OnRoundStart appends it right after the user message, but it's
+	// ephemeral, so next turn the persisted reply occupies that slot, the
+	// prompt prefix diverges there, and the (recurrent/hybrid) worker
+	// re-prefills the ENTIRE prompt (the orchestrate turn-2 latency bug).
+	// Near a check-in an occasional cache miss is irrelevant.
+	const paceAt = 3 // rounds left in the stretch when the note goes out
+	if pr.checkins == nil || pr.checkins.stopped != "" || pr.checkins.left() != paceAt {
 		return nil
 	}
 	return []Message{{
 		Role: "user",
 		Content: fmt.Sprintf(
-			"[Round %d/%d: %d round%s left before this turn ends. Pace accordingly: if the answer needs more searches than that, use plan_set instead of iterating inline.]",
-			pr.roundCounter, cap, remaining, plural(remaining),
+			"[Round %d: %d rounds left in this stretch. At its end the work is checked, and you get more rounds if you are still making progress on what was asked. If the answer needs many more searches, use plan_set instead of iterating inline.]",
+			pr.roundCounter, paceAt,
 		),
 	}}
 }
@@ -2163,6 +2096,9 @@ func (pr *planRun) prepareMessages() {
 	// below runs after that — so reading it afterwards would file the
 	// framework's own scaffolding as things the user stated.
 	pr.userSaid = LatestUserContent(pr.llmMsgs)
+	if pr.checkins != nil {
+		pr.checkins.asked = pr.userSaid
+	}
 }
 
 func (pr *planRun) runLoop() {
@@ -2692,29 +2628,14 @@ func (pr *planRun) loopConfig() AgentLoopConfig {
 			}
 			return false
 		},
-		// Cap orchestrator iterations. MaxRounds is the HARD ceiling;
-		// StopRound enforces the soft cap (maxR) until the LLM flips
-		// explorer mode, then lets it run to orchHardCap. Most chat turns
-		// need 1-3 rounds; deep research / large builds bump via the
-		// agent's worker-rounds budget + enter_explorer_mode.
-		MaxRounds: pr.absoluteCeiling,
-		// StopRound is the dynamic governor (MaxRounds is just the safety
-		// ceiling). Effective cap = soft cap, raised to the explorer cap
-		// once explorer mode is on, raised again to the plan-scaled cap
-		// once a build plan is presented. max() semantics — a later phase
-		// never lowers the budget a prior one granted.
+		// MaxRounds is only the safety ceiling. The round check-ins
+		// (StopRound) grant the turn a stretch of maxR at a time while it is
+		// getting somewhere, and never less than a presented build plan
+		// granted. Most chat turns need 1-3 rounds and never reach a check.
+		MaxRounds:        pr.absoluteCeiling,
+		RoundStretch:     pr.maxR,
 		FinishAfterTools: pr.finishAfterSideNotes,
-		StopRound: func() bool {
-			pr.orchRoundsUsed++
-			cap := pr.maxR
-			if t.explorerMode {
-				cap = pr.orchHardCap
-			}
-			if t.planBudgetCap > cap {
-				cap = t.planBudgetCap
-			}
-			return pr.orchRoundsUsed > cap
-		},
+		StopRound:        pr.checkins.stop,
 		// Escalation policy hook (confirm.go): calls through a
 		// credential flagged "Require confirm" park on an in-chat
 		// approval card; every other NeedsConfirm tool (delete_agent

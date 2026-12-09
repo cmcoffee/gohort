@@ -743,14 +743,6 @@ type chatTurn struct {
 	// Empty everywhere except the channel path. Never set from message content.
 	requesterHandle string
 
-	// explorerMode is flipped by the enter_explorer_mode tool when
-	// AllowExplorer is set on the agent. While true, the worker
-	// loop's StopRound hook stops enforcing the soft cap, so rounds
-	// can continue up to the absolute hard cap (explorerHardCap).
-	// Resets per worker step.
-	explorerMode   bool
-	explorerReason string
-
 	// currentRound mirrors the orchestrator loop's round counter so
 	// mid-loop tool handlers (e.g. present_build_plan) know where they
 	// are in the budget. Updated at the top of every round.

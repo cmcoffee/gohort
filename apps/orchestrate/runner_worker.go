@@ -34,10 +34,8 @@ func (t *chatTurn) runWorkerStep(prior []PlanStep, cur PlanStep, userMsg string,
 	defer func() {
 		softCap := resolveMaxWorkerRounds(t.agent)
 		hardCap := softCap
-		if t.agent.AllowExplorer {
-			if ec := resolveExplorerHardCap(t.agent); ec > hardCap {
-				hardCap = ec
-			}
+		if ws.checkins != nil {
+			hardCap = ws.checkins.budget()
 		}
 		exitReason := classifyWorkerExit(stepErr, ws.telem.rounds, softCap, len(stepOut))
 		label := fmt.Sprintf("orchestrate.worker step=%d", cur.ID)
@@ -101,8 +99,7 @@ type workerStep struct {
 	stopKeepalive func()
 	f             bool
 	softCap       int
-	hardCap       int
-	roundsUsed    int
+	checkins      *roundCheckins
 	resp          *Response
 	out           string
 	// ret and retErr are what the step hands back, parked by exit.
@@ -264,9 +261,6 @@ func (ws *workerStep) addFrameworkTools() {
 		ws.tools = append(ws.tools, t.recurringToolDef())
 	}
 	ws.tools = append(ws.tools, t.openSessionToolDef())
-	if t.agent.AllowExplorer {
-		ws.tools = append(ws.tools, t.enterExplorerModeToolDef())
-	}
 	// Include persistent temp tools in the static set so the group
 	// rewriter (called below) can collapse them when they're members
 	// of an admin-curated group. Without this, temp tools come in
@@ -452,17 +446,12 @@ func (ws *workerStep) runLoop() bool {
 		ws.f = true
 	}
 	ws.f = chainThink(t.ctx, ws.f)
-	// Reset explorer state per worker step so a step starts at the
-	// soft cap; the LLM must opt back into explorer mode if it
-	// still needs more rounds.
-	t.explorerMode = false
-	t.explorerReason = ""
+	// Each step has its own check-ins: a stretch of the agent's rounds at a
+	// time while the step is getting somewhere (round_checkin.go), judged
+	// against the step's task and the request it serves.
 	ws.softCap = resolveMaxWorkerRounds(t.agent)
-	ws.hardCap = ws.softCap
-	if t.agent.AllowExplorer && ws.softCap < explorerHardCap {
-		ws.hardCap = explorerHardCap
-	}
-	ws.roundsUsed = 0
+	ws.checkins = t.roundCheckinsFor(fmt.Sprintf("Step %d", cur.ID))
+	ws.checkins.asked = fmt.Sprintf("The person asked: %s\n\nThis step's task: %s", ws.userMsg, cur.Title)
 	// The step's own composition. The plan round is not the turn: a turn runs
 	// one plan call and a call per step, each re-sending the whole catalog, and
 	// the usage report totals ALL of them — so a 43k prompt and a 212k turn are
@@ -478,7 +467,9 @@ func (ws *workerStep) runLoop() bool {
 		// view_image's show_me) reaches it, as on the orchestrator's rounds.
 		DrainViewImages:      ws.sess.DrainViewImages,
 		ToolFallbackResolver: t.lazyToolDef,
-		MaxRounds:            ws.hardCap,
+		MaxRounds:            ws.checkins.ceiling,
+		RoundStretch:         ws.softCap,
+		OnRoundStart:         ws.checkins.note,
 		Stream:               ws.stream,
 		OnResponse:           t.thinkResponse, // the footer totals every call of the turn
 		// Same turn-scoped notes the orchestrator round gets. A worker step is
@@ -527,21 +518,12 @@ func (ws *workerStep) runLoop() bool {
 		// OnStep feeds telemetry — rounds, tool calls, dup-args
 		// fingerprints. Summary log fires from the deferred block at
 		// the top of runWorkerStep.
-		OnStep: func(info StepInfo) { ws.telem.record(info); ws.stamp.step(info) },
+		OnStep: func(info StepInfo) { ws.checkins.record(info); ws.telem.record(info); ws.stamp.step(info) },
 		// The step's prompt clauses, for the build ledger's stamps.
 		OnPromptDigest: ws.stamp.digest,
-		// Soft-cap enforcement for explorer-mode agents: pass hardCap
-		// as MaxRounds upfront, then stop early at softCap UNLESS the
-		// LLM has flipped explorerMode via enter_explorer_mode. For
-		// non-explorer agents softCap == hardCap so StopRound never
-		// fires until both are exhausted.
-		StopRound: func() bool {
-			ws.roundsUsed++
-			if t.explorerMode {
-				return false
-			}
-			return ws.roundsUsed > ws.softCap
-		},
+		// The step's round check-ins decide when it has had enough rounds;
+		// MaxRounds is only the ceiling behind them.
+		StopRound: ws.checkins.stop,
 		// Escalation policy hook (confirm.go) — same policy as the
 		// orchestrator loop: flagged-credential calls park on the
 		// in-chat approval card; everything else auto-approves (no

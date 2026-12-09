@@ -144,8 +144,6 @@ func applyLegacyMode(a AgentRecord) AgentRecord {
 //     the parent's implicit dispatch authority.
 //   - Exposed   forced false: sub-agents have no public /agents/ surface
 //   - PublicName    cleared:  same reason
-//   - AllowExplorer  → false: explorer mode is an interactive recovery
-//     valve; sub-agent dispatches are focused single-task runs
 //   - IntakeForm    cleared:  sub-agents receive structured input from
 //     the parent, not from a user filling in a form
 //   - Cortex     → false: a sub-agent reads no Cortex and its page shows
@@ -185,7 +183,6 @@ func enforceSubAgentPosture(a AgentRecord) AgentRecord {
 	a.Hidden = true
 	a.Everyone, a.ShowOnDashboard = false, false
 	a.PublicName = ""
-	a.AllowExplorer = false
 	a.IntakeForm = nil
 	a.Cortex = false
 	// Its limits are its parent's (familyBudgets): what it spends and runs

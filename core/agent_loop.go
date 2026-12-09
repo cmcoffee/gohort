@@ -1371,7 +1371,9 @@ func (lr *loopRun) setupPrompt() {
 	// budget were infinite, then getting truncated). Only emit for
 	// sessions with meaningful budgets; short fixed loops (judges,
 	// classifiers) don't need the noise.
-	if lr.maxRounds >= 10 {
+	if lr.cfg.RoundStretch > 0 {
+		lr.addClause(prompts.RoundStretchKey, prompts.RoundStretchClause(lr.cfg.RoundStretch))
+	} else if lr.maxRounds >= 10 {
 		lr.addClause(prompts.RoundBudgetKey, prompts.RoundBudgetClause(lr.maxRounds))
 	}
 }
@@ -1676,6 +1678,12 @@ func (lr *loopRun) replaceBlockedDraft(with string) {
 }
 
 func (lr *loopRun) recomputeThresholds() {
+	if lr.cfg.RoundStretch > 0 {
+		// Rounds come a stretch at a time; MaxRounds is only the ceiling, so
+		// "halfway" and "near the cap" against it would be wrong.
+		lr.wrapUpThreshold, lr.midpointThreshold = 0, 0
+		return
+	}
 	remaining := lr.maxRounds - lr.baseRound
 	if remaining >= 5 {
 		lr.wrapUpThreshold = lr.baseRound + (remaining*4)/5
@@ -2081,7 +2089,7 @@ func (lr *loopRun) roundHead() loopAction {
 	// blocked call return someone else's text.
 	lr.synthesizedFrom = ""
 	// Soft cap hook — apps that want a budget cap depending on
-	// runtime state (e.g. orchestrate's explorer-mode flag) wire
+	// runtime state (e.g. orchestrate's round check-ins) wire
 	// StopRound. Called EXACTLY ONCE per round (it has side effects,
 	// e.g. orchestrate increments its round counter here).
 	lr.rs.stop = lr.cfg.StopRound != nil && lr.cfg.StopRound()
@@ -2107,8 +2115,8 @@ func (lr *loopRun) roundHead() loopAction {
 				Debug("[agent_loop] round %d: cap reached, entering wrap-up grace, hard stop at round %d", lr.round, lr.hardStop)
 			}
 		} else if lr.hardStop >= 0 {
-			// The cap lifted again (e.g. the model flipped orchestrate's
-			// explorer mode mid-grace, so StopRound now returns false).
+			// The cap lifted again (StopRound returned false after
+			// returning true, an app granting more rounds mid-grace).
 			// Cancel wrap-up and resume normal running until the next cap.
 			Debug("[agent_loop] round %d: cap lifted, cancelling wrap-up grace", lr.round)
 			lr.hardStop = -1
@@ -5072,13 +5080,14 @@ func (lr *loopRun) settleToolRound() loopAction {
 
 	if lr.cfg.OnStep != nil {
 		lr.cfg.OnStep(StepInfo{
-			Round:      lr.round,
-			Content:    lr.rs.resp.Content,
-			ToolCalls:  lr.rs.resp.ToolCalls,
-			ToolErrors: lr.rs.toolErrors,
-			Done:       false,
-			Model:      lr.rs.resp.Model,
-			Tier:       lr.rs.resp.Tier.String(),
+			Round:       lr.round,
+			Content:     lr.rs.resp.Content,
+			ToolCalls:   lr.rs.resp.ToolCalls,
+			ToolErrors:  lr.rs.toolErrors,
+			ToolResults: lr.rs.results,
+			Done:        false,
+			Model:       lr.rs.resp.Model,
+			Tier:        lr.rs.resp.Tier.String(),
 		})
 	}
 	lr.cumulativeToolErrors += lr.rs.toolErrors

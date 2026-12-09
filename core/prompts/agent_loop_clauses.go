@@ -56,6 +56,7 @@ const (
 	SecretsKey           = "framework.secrets"
 	InternalMarkersKey   = "framework.internal_markers"
 	RoundBudgetKey       = "framework.round_budget"
+	RoundStretchKey      = "framework.round_stretch"
 )
 
 // The text, verbatim as the loop sends it.
@@ -89,6 +90,9 @@ const (
 	internalMarkersRule = "[Internal markers: anything wrapped in <gohort-meta>...</gohort-meta> is stripped before the user sees it, so use it for internal-only notes and NEVER put anything the user should read inside it. Do not type bare delivery markers like [ATTACH: file] into your reply; attachments ride along through their tool, and any stray marker is scrubbed from your reply anyway.]"
 
 	roundBudgetRule = "[Round budget: this turn has up to {rounds} tool-execution rounds. The framework will nudge you at the halfway mark and again near the cap; plan your investigation so you finish with a real answer rather than hitting the limit mid-exploration.]"
+	// roundStretchRule replaces roundBudgetRule on a turn whose rounds are
+	// granted a stretch at a time, while the work is still going somewhere.
+	roundStretchRule = "[Round budget: this turn works in stretches of {stretch} tool-execution rounds. At the end of each stretch the work is checked: while you are still making progress on what was asked you get another stretch, and when you are repeating yourself, failing the same way, or drifting from the request you are asked to wrap up. Keep working toward the answer, and finish as soon as you have it.]"
 )
 
 // The two branches of the volatile-facts lookup instruction. Which one lands in
@@ -206,6 +210,13 @@ func init() {
 		Gate:     "Agents whose turn has a budget of 10 or more tool rounds. {rounds} is that budget.",
 		Text:     roundBudgetRule,
 	})
+	RegisterPromptBlock(PromptBlock{
+		Key:      RoundStretchKey,
+		Title:    "Round budget in stretches",
+		Category: "Turn discipline",
+		Gate:     "In place of Round budget, on an agent turn whose rounds are granted a stretch at a time while it is making progress. {stretch} is the agent's rounds per stretch.",
+		Text:     roundStretchRule,
+	})
 }
 
 // AnsweringRoundsClause holds the full answer until the final tool-free step,
@@ -285,6 +296,12 @@ func VolatileFactsClause(hasWebTool bool) string {
 // paces its investigation instead of being truncated mid-exploration.
 func RoundBudgetClause(maxRounds int) string {
 	return expandClause(RoundBudgetKey, roundBudgetRule, "{rounds}", strconv.Itoa(maxRounds))
+}
+
+// RoundStretchClause is the round budget for a turn granted stretch rounds at
+// a time.
+func RoundStretchClause(stretch int) string {
+	return expandClause(RoundStretchKey, roundStretchRule, "{stretch}", strconv.Itoa(stretch))
 }
 
 // expandClause fills a templated block's placeholder, and falls back to the

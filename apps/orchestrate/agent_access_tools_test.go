@@ -567,7 +567,7 @@ func TestUnattendedPolicyHasOneControl(t *testing.T) {
 func TestLimitsAreOnSecurityAndNotTheEditor(t *testing.T) {
 	sec := mustRead(t, "page_agent_access.go")
 	editor := mustRead(t, "page_agent.go")
-	for _, f := range []string{"action_quotas", "daily_spend_usd", "allow_explorer", "explorer_hard_cap"} {
+	for _, f := range []string{"action_quotas", "daily_spend_usd", "explorer_hard_cap"} {
 		if !strings.Contains(sec, `Field: "`+f+`"`) {
 			t.Errorf("%s is offered nowhere", f)
 		}
@@ -582,7 +582,7 @@ func TestLimitsAreOnSecurityAndNotTheEditor(t *testing.T) {
 		t.Error("the limits have no tab of their own")
 	}
 	// And they must survive a PATCH, or the panel saves nothing.
-	for _, f := range []string{"action_quotas", "daily_spend_usd", "allow_explorer", "explorer_hard_cap"} {
+	for _, f := range []string{"action_quotas", "daily_spend_usd", "explorer_hard_cap"} {
 		if !patchAgentFields[f] {
 			t.Errorf("%s is on a panel but the PATCH allowlist drops it", f)
 		}

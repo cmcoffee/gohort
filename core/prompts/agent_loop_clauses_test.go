@@ -24,6 +24,7 @@ var coreLoopClauses = map[string]func() string{
 	InternalMarkersKey:   InternalMarkersClause,
 	VolatileFactsKey:     func() string { return VolatileFactsClause(false) },
 	RoundBudgetKey:       func() string { return RoundBudgetClause(25) },
+	RoundStretchKey:      func() string { return RoundStretchClause(15) },
 }
 
 func registeredBlock(t *testing.T, key string) PromptBlock {
@@ -60,12 +61,15 @@ func TestRegisteredTextIsWhatTheAssemblerAppends(t *testing.T) {
 		b := registeredBlock(t, key)
 		got := clause()
 		switch key {
-		case VolatileFactsKey, RoundBudgetKey:
+		case VolatileFactsKey, RoundBudgetKey, RoundStretchKey:
 			// Templated: the registered text carries the placeholder, the
 			// accessor hands back the expansion. Compare the fixed halves.
 			ph := "{lookup}"
-			if key == RoundBudgetKey {
+			switch key {
+			case RoundBudgetKey:
 				ph = "{rounds}"
+			case RoundStretchKey:
+				ph = "{stretch}"
 			}
 			if !strings.Contains(b.Text, ph) {
 				t.Errorf("%s: registered text should show %s, the shape actually sent", key, ph)

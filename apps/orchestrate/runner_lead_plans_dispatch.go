@@ -162,7 +162,13 @@ func (t *chatTurn) runDispatchedStep(ctx context.Context, sess *ToolSession, n i
 	}
 	what := truncate(chFirst(title, brief), 80)
 	line(fmt.Sprintf("Step %d: %s", n, what))
-	resp, _, err := t.app.RunAgentLoop(ctx, []Message{{Role: "user", Content: user}}, t.withLoopBase(AgentLoopConfig{
+	// Round check-ins, as every worker step has (round_checkin.go): before them
+	// a dispatched step stopped at the agent's round number however well it
+	// was going.
+	checkins := t.roundCheckinsFor(fmt.Sprintf("Step %d", n))
+	checkins.ctx, checkins.asked = ctx, user
+	checked := func(cfg AgentLoopConfig) AgentLoopConfig { checkins.wire(&cfg); return cfg }
+	resp, _, err := t.app.RunAgentLoop(ctx, []Message{{Role: "user", Content: user}}, checked(t.withLoopBase(AgentLoopConfig{
 		OnRoundStart:    roundStart,
 		ReasoningStream: reasoning,
 		OnStep: func(info StepInfo) {
@@ -183,7 +189,7 @@ func (t *chatTurn) runDispatchedStep(ctx context.Context, sess *ToolSession, n i
 		RoundAbortTools:      workerAbortTools,
 		InterimContentHidden: true,
 		ChatOptions:          []ChatOption{WithRouteKey("app.orchestrate.worker"), WithThink(false)},
-	}))
+	})))
 	if err != nil {
 		line(fmt.Sprintf("Step %d failed", n))
 		return "", fmt.Errorf("step %d failed: %w", n, err)

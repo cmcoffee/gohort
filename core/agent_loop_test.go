@@ -1130,3 +1130,51 @@ func TestAHoldingProbeHoldsAndTheRunGoesOn(t *testing.T) {
 		t.Errorf("a pipeline's read was held: %q", out)
 	}
 }
+
+// A turn whose rounds come a stretch at a time (RoundStretch) is told so, in
+// place of a budget of MaxRounds, and the loop's halfway and near-cap nudges,
+// which count against MaxRounds, stay out. Each round reports what its calls
+// returned, for a check that reads them.
+func TestATurnInStretchesIsToldSoAndNotPacedAgainstTheCeiling(t *testing.T) {
+	probe := AgentToolDef{
+		Tool: Tool{Name: "probe", Description: "probe", Parameters: map[string]ToolParam{"n": {Type: "string"}}},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			return "found " + args["n"].(string), nil
+		},
+	}
+	var turns []FakeTurn
+	for i := 0; i < 8; i++ {
+		turns = append(turns, FakeTurn{ToolCalls: []ToolCall{{ID: fmt.Sprintf("c%d", i), Name: "probe", Args: map[string]any{"n": fmt.Sprint(i)}}}})
+	}
+	turns = append(turns, FakeTurn{Content: "done", Repeat: true})
+	llm := &FakeLLM{Turns: turns}
+	used, results := 0, 0
+	_, _, err := (&AppCore{LLM: llm}).RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "go"}}, AgentLoopConfig{
+		Tools: []AgentToolDef{probe}, MaxRounds: 40, RoundStretch: 3,
+		// Grants every round, as a check-in that keeps finding progress would.
+		StopRound: func() bool { used++; return false },
+		OnStep: func(s StepInfo) {
+			for _, r := range s.ToolResults {
+				if strings.HasPrefix(r.Content, "found ") {
+					results++
+				}
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := llm.Calls() - 1
+	all := llm.Config(last).SystemPrompt + "\n" + llm.Prompt(last)
+	if !strings.Contains(all, "stretches of 3 tool-execution rounds") {
+		t.Error("the model is not told it works in stretches")
+	}
+	for _, not := range []string{"this turn has up to 40", "Halfway checkpoint", "rounds left of a 40-round budget"} {
+		if strings.Contains(all, not) {
+			t.Errorf("paced against the ceiling: %q", not)
+		}
+	}
+	if results != 8 {
+		t.Errorf("rounds reported %d results, want 8", results)
+	}
+}

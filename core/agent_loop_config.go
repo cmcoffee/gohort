@@ -98,6 +98,11 @@ type StepInfo struct {
 	Done       bool       // True if this is the final round (no more tool calls).
 	Model      string     // The model that produced this round, when the provider said.
 	Tier       string     // The tier that served it: "lead", "worker", or "unset".
+
+	// ToolResults is what each call returned, in ToolCalls order, on a round
+	// whose calls ran (empty where a round ended another way). For a watcher
+	// that judges what the round found, not just that it called something.
+	ToolResults []ToolResult
 }
 
 // StepCallback is called after each round of the agent loop for observability.
@@ -744,10 +749,19 @@ type AgentLoopConfig struct {
 	// StopRound, when set, is called at the top of each round AFTER the
 	// ctx-cancellation check. Returning true breaks the loop cleanly,
 	// same effect as hitting MaxRounds. Use for soft-cap policies where
-	// the cap depends on runtime state (e.g. orchestrate's explorer-mode
-	// flag — the per-agent budget is enforced via StopRound; explorer
-	// mode keeps it lifted to the absolute MaxRounds).
+	// the cap depends on runtime state (e.g. orchestrate's round check-ins,
+	// which grant rounds a stretch at a time while the work is getting
+	// somewhere, with MaxRounds only the ceiling behind them).
 	StopRound func() bool
+
+	// RoundStretch, when set, says StopRound grants this turn's rounds a
+	// stretch of this many at a time, for as long as the work is going
+	// somewhere (orchestrate's round check-ins), with MaxRounds only the
+	// ceiling. The model is told it works in stretches instead of being given
+	// MaxRounds as its budget, and the loop's halfway and near-cap nudges,
+	// which count against MaxRounds, are left out: the app says when a
+	// stretch ends and why.
+	RoundStretch int
 
 	// FinishAfterTools, when set, is asked after a tool round runs whether the
 	// prose the model wrote beside its calls is the turn's reply and the calls

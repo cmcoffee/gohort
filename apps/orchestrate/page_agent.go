@@ -127,8 +127,8 @@ func (T *OrchestrateApp) handleAgentPage(w http.ResponseWriter, r *http.Request)
 //
 // Layout depends on whether the agent is a sub-agent (OwnedBy set).
 // Sub-agents are focused capability components called by their parent
-// via dispatch — they don't have public surfaces, intake forms, memory,
-// or explorer mode, so the editor hides those sections to keep the
+// via dispatch — they don't have public surfaces, intake forms or memory,
+// so the editor hides those sections to keep the
 // surface clean and prevent accidental misconfiguration. enforceSubAgentPosture
 // at loadAgent is the runtime safety net even if the UI ever leaks.
 func (T *OrchestrateApp) renderAgentEditor(w http.ResponseWriter, r *http.Request, user string, udb Database, id string) {
@@ -378,9 +378,9 @@ func (ed *agentEditor) formFields() {
 			ui.FormField{Field: "capture_prompt", Type: "toggle", Label: "Capture prompt text",
 				Help:   "Keeps each run's round-1 prompt as text, readable with inspect_run.",
 				Detail: "For answering \"what was actually in the prompt\". Switch it off again afterwards: it stores the whole conversation, once per turn."},
-			// Explorer mode and its ceiling moved with the other limits, to
-			// Security -> Limits. A budget the agent may lift is a ceiling
-			// somebody sets on it, not a description of what it is.
+			// The round ceiling is with the other limits, under Security ->
+			// Limits: it is a limit somebody sets on the agent, not a
+			// description of what it is.
 			ui.FormField{Type: "header", Label: "Memory",
 				Help: "What the agent remembers across turns. Knowledge (uploaded files) is always available."},
 			// Only shapes Explicit Memory, so it steps aside when that is off.
@@ -565,9 +565,9 @@ func (ed *agentEditor) mainSection() {
 	if ed.subAgent {
 		ed.agentSection.Title = "Sub-agent"
 		if ed.parentName != "" {
-			ed.agentSection.Subtitle = "Owned by parent agent: " + ed.parentName + ". Sub-agents are focused capability components called by their parent via dispatch: public surfaces, intake form, and explorer mode are structurally off and hidden from this editor, and memory is off unless it keeps its own."
+			ed.agentSection.Subtitle = "Owned by parent agent: " + ed.parentName + ". Sub-agents are focused capability components called by their parent via dispatch: public surfaces and the intake form are structurally off and hidden from this editor, and memory is off unless it keeps its own."
 		} else {
-			ed.agentSection.Subtitle = "Sub-agent owned by another agent. Public surfaces, intake form, and explorer mode are structurally off and hidden from this editor, and memory is off unless it keeps its own."
+			ed.agentSection.Subtitle = "Sub-agent owned by another agent. Public surfaces and the intake form are structurally off and hidden from this editor, and memory is off unless it keeps its own."
 		}
 	}
 }
@@ -1481,9 +1481,11 @@ func (T *OrchestrateApp) budgetReasoningFields(editRec AgentRecord, leadModelLoc
 			Placeholder: fmt.Sprintf("%d", defaultMaxPlanSteps),
 			Help:        fmt.Sprintf("How many steps the orchestrator may commit to per user turn. Leave blank for the default (%d) on general agents; raise for deep-research agents that need more decomposition; drop to 1-2 for snappy lookup agents.", defaultMaxPlanSteps),
 			SuggestURL:  orchPath("api/agents/suggest")},
-		{Field: "max_worker_rounds", Type: "number", Label: "Max worker rounds per step", Min: 1, Max: maxWorkerRoundsCeiling,
+		{Field: "max_worker_rounds", Type: "number", Label: "Rounds per stretch", Min: 1, Max: maxWorkerRoundsCeiling,
 			Placeholder: fmt.Sprintf("%d", defaultMaxWorkerRounds),
-			Help:        fmt.Sprintf("How many LLM call + tool-execution cycles the worker may use for a single step. Each round is one model call. Leave blank for the default (%d); raise when the worker chains many tool calls (research with cross-references, or surveying a command before writing it down); lower for fast single-tool answers. Anything under %d is raised to %d: a cap too low to finish an action is worse than no cap.", defaultMaxWorkerRounds, minWorkerRounds, minWorkerRounds),
+			Help:        fmt.Sprintf("How many rounds a turn, or one plan step, gets before its work is checked. Leave blank for the default (%d).", defaultMaxWorkerRounds),
+			Detail: fmt.Sprintf("A round is one model call and the tools it runs. At the end of each stretch the work is checked: a turn still making progress on what was asked gets another stretch, up to the round ceiling (Security, Limits), and one repeating itself, failing the same way or drifting from the request is asked to wrap up.\n\n"+
+				"Lower it to check more often; raise it for work whose progress shows only over many calls. Anything under %d is raised to %d.", minWorkerRounds, minWorkerRounds),
 			SuggestURL:  orchPath("api/agents/suggest")},
 		{Field: "run_priority", Type: "select", Label: "Model priority",
 			Options: []ui.SelectOption{

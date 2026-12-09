@@ -60,7 +60,7 @@ func (tt *turnTelemetry) record(info StepInfo) {
 
 // summary returns a single human-readable line for the log. softCap
 // and hardCap let the summary report the budget context (rounds_used
-// reads against the soft cap when explorer didn't fire, hard cap
+// reads against the soft cap when no check-in granted more, the granted
 // when it did). exit is the caller's classification of WHY the loop
 // ended (budget_exhausted / respond_directly / plan_set / ask_user /
 // ctx_cancelled / stream_error / unknown).

@@ -921,7 +921,6 @@ func slimAgentJSON(udb Database, user string, a AgentRecord) []byte {
 		"recall_hints":             a.RecallHints,
 		"memory_mode":              a.MemoryMode,
 		"ingest_attachments":       a.IngestAttachments,
-		"allow_explorer":           a.AllowExplorer,
 		"new_tools_join":           a.ToolsSettledAt.IsZero(),
 		"capture_prompt":           a.CapturePrompt,
 		"gap_check":                a.GapCheck,
@@ -1288,6 +1287,7 @@ type agentsRun struct {
 	runDynamic        func() []AgentToolDef
 	buildCheck        *dispatchBuildCheck
 	runCfg            AgentLoopConfig
+	checkins          *roundCheckins // the round check-ins of the loop run last (round_checkin.go)
 	resp              *Response
 	transcript        []Message
 	runErr            error
@@ -1831,6 +1831,17 @@ func (ar *agentsRun) prepareInput() {
 	ar.ctx = agentRunLane(ar.ctx, ar.target, false)
 }
 
+// checkedCfg is the loop's config with round check-ins of its own, fresh for
+// each loop the delegation makes (round_checkin.go): before them it stopped
+// at the target's round number however well it was going.
+func (ar *agentsRun) checkedCfg() AgentLoopConfig {
+	cfg := ar.runCfg
+	ar.checkins = ar.subTurn.roundCheckinsFor("Delegated run")
+	ar.checkins.asked = ar.msg
+	ar.checkins.wire(&cfg)
+	return cfg
+}
+
 func (ar *agentsRun) configureLoop() {
 	t := ar.t
 	ar.runCfg = ar.subTurn.withLoopBase(AgentLoopConfig{
@@ -1903,12 +1914,12 @@ func (ar *agentsRun) configureLoop() {
 func (ar *agentsRun) runLoop() bool {
 	t := ar.t
 	caller := ar.caller
-	ar.resp, ar.transcript, ar.runErr = t.app.RunAgentLoop(ar.ctx, ar.llmMessages, ar.runCfg)
+	ar.resp, ar.transcript, ar.runErr = t.app.RunAgentLoop(ar.ctx, ar.llmMessages, ar.checkedCfg())
 	// The agent's gap check, as one more pass when it finds gaps (GapCheck).
 	if ar.runErr == nil && ar.resp != nil && ar.gDecline == "" {
 		if follow := ar.subTurn.dispatchGapFollowUp(ar.msg, ar.resp.Content); follow != "" {
 			again := append(append([]Message(nil), ar.llmMessages...), Message{Role: "assistant", Content: ar.resp.Content}, Message{Role: "user", Content: follow})
-			if r2, t2, err2 := t.app.RunAgentLoop(ar.ctx, again, ar.runCfg); err2 == nil && r2 != nil && strings.TrimSpace(r2.Content) != "" {
+			if r2, t2, err2 := t.app.RunAgentLoop(ar.ctx, again, ar.checkedCfg()); err2 == nil && r2 != nil && strings.TrimSpace(r2.Content) != "" {
 				ar.resp = r2
 				ar.transcript = append(ar.transcript, t2...)
 			}

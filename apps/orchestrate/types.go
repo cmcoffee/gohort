@@ -449,21 +449,18 @@ type AgentRecord struct {
 	// bookmarks, same caveat as Name.
 	PublicName string `json:"public_name,omitempty"`
 
-	// AllowExplorer enables the enter_explorer_mode tool for this
-	// agent. When the LLM calls it during a worker step, the round
-	// budget for that step is lifted from the agent's
-	// MaxWorkerRounds (the soft cap) to an absolute exploration
-	// hard cap (50). Use for agents whose job involves mapping
-	// unfamiliar APIs / surfaces where 5-8 rounds may not be
-	// enough. Off by default — runaway round usage is the bigger
-	// risk for most agents.
+	// AllowExplorer is retired and no longer read. It switched on
+	// enter_explorer_mode, a tool the model called to lift its own round
+	// budget; the round check-ins (round_checkin.go) now grant every
+	// agent more rounds while its work is getting somewhere. Kept so a
+	// stored record still decodes.
 	AllowExplorer bool `json:"allow_explorer,omitempty"`
 
-	// ExplorerHardCap overrides the default explorer ceiling (50) for
-	// this agent. Only meaningful with AllowExplorer. Builder runs
-	// higher (80) because authoring against an unfamiliar API is
-	// exploration-heavy. 0 = inherit the default. See
-	// resolveExplorerHardCap.
+	// ExplorerHardCap is the agent's round ceiling (the editor's Round
+	// ceiling): the most rounds a turn or a step can be granted by the
+	// round check-ins. 0 = the default (defaultRoundCeiling). Named for
+	// the explorer mode it used to cap; the stored name stays so nothing
+	// is migrated. See resolveRoundCeiling.
 	ExplorerHardCap int `json:"explorer_hard_cap,omitempty"`
 
 	// (DisableKnowledge removed — Knowledge is always available; the

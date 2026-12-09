@@ -742,6 +742,7 @@ type syncDispatch struct {
 	dispatchDynamic  func() []AgentToolDef
 	buildCheck       *dispatchBuildCheck
 	syncCfg          AgentLoopConfig
+	checkins         *roundCheckins // the round check-ins of the loop run last (round_checkin.go)
 	resp             *Response
 	syncTranscript   []Message
 	runErr           error
@@ -1226,19 +1227,30 @@ func (sd *syncDispatch) configureLoop() {
 	})
 }
 
+// checkedCfg is the loop's config with round check-ins of its own, fresh for
+// each loop the run makes: nobody watches a run like this one, and before the
+// check-ins it stopped at the agent's round number however well it was going.
+func (sd *syncDispatch) checkedCfg() AgentLoopConfig {
+	cfg := sd.syncCfg
+	sd.checkins = sd.subTurn.roundCheckinsFor("This run")
+	sd.checkins.asked = sd.message
+	sd.checkins.wire(&cfg)
+	return cfg
+}
+
 func (sd *syncDispatch) runLoop() {
 	T := sd.T
 	message := sd.message
 	// The session rides the loop's context, as on a web turn: a tool that
 	// queues something for the owner reads where it was asked from off it
 	// (stampRequestOrigin), and without it a queued request lost its way back.
-	sd.resp, sd.syncTranscript, sd.runErr = T.RunAgentLoop(sd.subSess.ContextWithSession(sd.ctx), sd.dispatchMsgs, sd.syncCfg)
+	sd.resp, sd.syncTranscript, sd.runErr = T.RunAgentLoop(sd.subSess.ContextWithSession(sd.ctx), sd.dispatchMsgs, sd.checkedCfg())
 	// The agent's gap check, as one more pass when it finds gaps (GapCheck).
 	// Not on a reply that was a refusal or a machine step's relay.
 	if sd.runErr == nil && sd.resp != nil && sd.gDecline == "" {
 		if follow := sd.subTurn.dispatchGapFollowUp(message, sd.resp.Content); follow != "" {
 			again := append(append([]Message(nil), sd.dispatchMsgs...), Message{Role: "assistant", Content: sd.resp.Content}, Message{Role: "user", Content: follow})
-			if r2, t2, err2 := T.RunAgentLoop(sd.subSess.ContextWithSession(sd.ctx), again, sd.syncCfg); err2 == nil && r2 != nil && strings.TrimSpace(r2.Content) != "" {
+			if r2, t2, err2 := T.RunAgentLoop(sd.subSess.ContextWithSession(sd.ctx), again, sd.checkedCfg()); err2 == nil && r2 != nil && strings.TrimSpace(r2.Content) != "" {
 				sd.resp, sd.syncTranscript = r2, append(sd.syncTranscript, t2...)
 			}
 		}
@@ -1271,7 +1283,7 @@ func (sd *syncDispatch) report() bool {
 	}
 	exitReason := classifyWorkerExit(sd.runErr, sd.telem.rounds, softCap, outLen)
 	label := fmt.Sprintf("orchestrate.sub-agent agent=%s", sd.target.Name)
-	Log("%s", sd.telem.summary(label, softCap, softCap, exitReason))
+	Log("%s", sd.telem.summary(label, softCap, sd.checkins.budget(), exitReason))
 	if line := sd.telem.toolCallSummary(label); line != "" {
 		Log("%s", line)
 	}

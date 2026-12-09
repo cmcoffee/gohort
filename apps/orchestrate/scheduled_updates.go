@@ -388,6 +388,7 @@ type scheduledOutcome struct {
 	objStalled  bool
 	hitCap      bool
 	softCap     int
+	stopWhy     string   // why the round check-ins ended it early (round_checkin.go)
 	detections  int      // injection-scan hits during the fire
 	taintBlocks int      // follow-up actions the tainted-action check stopped
 	partly      []string // guardrails that blocked some of the fire's actions
@@ -413,7 +414,7 @@ func (o scheduledOutcome) resolve() (RunStatus, string) {
 	}
 	if o.hitCap {
 		status = RunAttention
-		summary = fmt.Sprintf("hit round cap (%d rounds): cycle may be incomplete. %s", o.softCap, summary)
+		summary = fmt.Sprintf("stopped early after %d rounds, %s: cycle may be incomplete. %s", o.softCap, firstNonEmpty(o.stopWhy, "it used its rounds"), summary)
 	}
 	if len(o.partly) > 0 {
 		status = RunAttention
@@ -566,6 +567,7 @@ type fireRun struct {
 	started          time.Time
 	think            bool
 	softCap          int
+	checkins         *roundCheckins // its round check-ins (round_checkin.go)
 	lastRound        int
 	// partlyBlocked names the guardrails that blocked some of this fire's
 	// actions while the rest ran: reported, and marked for attention.
@@ -605,6 +607,16 @@ type fireRun struct {
 
 // exit records the error an early return hands back and tells the driver to
 // take it.
+// checked puts round check-ins on the fire's loop: nobody watches a fire, and
+// before them it stopped at the agent's round number however well it was
+// going.
+func (fr *fireRun) checked(cfg AgentLoopConfig) AgentLoopConfig {
+	fr.checkins = fr.subTurn.roundCheckinsFor("This fire")
+	fr.checkins.asked = fr.p.Prompt
+	fr.checkins.wire(&cfg)
+	return cfg
+}
+
 func (fr *fireRun) exit(err error) bool {
 	fr.ret = err
 	return false
@@ -1042,7 +1054,7 @@ func (fr *fireRun) runLoop() {
 	// The session rides the loop's context, as on a web turn: a tool that
 	// queues something for the owner reads where it was asked from off it
 	// (stampRequestOrigin), and without it a queued request lost its way back.
-	fr.resp, fr.transcript, fr.runErr = fr.app.RunAgentLoop(fr.subSess.ContextWithSession(fr.ctx), fr.msgs, fr.subTurn.withLoopBase(AgentLoopConfig{
+	fr.resp, fr.transcript, fr.runErr = fr.app.RunAgentLoop(fr.subSess.ContextWithSession(fr.ctx), fr.msgs, fr.checked(fr.subTurn.withLoopBase(AgentLoopConfig{
 		TierOverride: firePin,
 		// A terminal-rule pre_input block refused this request outright: the loop
 		// delivers this text and never calls a model. Empty on every other turn.
@@ -1149,7 +1161,7 @@ func (fr *fireRun) runLoop() {
 			WithRouteKey(fireRoute),
 			WithThink(fr.think),
 		},
-	}))
+	})))
 
 	// CANCELED (superseded / shutdown) is distinct from FAILED — see runOutcomeStatus.
 	fr.liveRun.Complete(runOutcomeStatus(fr.runErr, fr.resp != nil))
@@ -1473,7 +1485,7 @@ func (fr *fireRun) composeDetail() {
 	// mid-task rather than finishing). Surface it — badge the ledger run "attention"
 	// and mark the card — instead of letting a truncated cycle read as a clean one.
 	// Raising the agent's max_worker_rounds is the fix when this recurs.
-	fr.hitCap = fr.lastRound >= fr.softCap
+	fr.hitCap = fr.checkins.ranOut()
 	fr.detail = fmt.Sprintf("%s - %s - fire %d", fr.agentLabel, recurringDetail(p), p.FireCount+1)
 	// A background task shares this path but has no cadence and no fire count.
 	// The recurring subtitle read "recurring - every 0m - fire 1" on it, which
@@ -1502,7 +1514,7 @@ func (fr *fireRun) composeDetail() {
 		fr.detail += " - set not continued"
 	}
 	if fr.hitCap {
-		fr.detail += fmt.Sprintf(" - hit round cap (%d): may be incomplete", fr.softCap)
+		fr.detail += " - stopped early, " + fr.checkins.stopped + ": may be incomplete"
 	}
 	// The verdict rides the card this fire posts, so the person reading the
 	// thread sees where the goal stands without opening Activity.
@@ -1638,14 +1650,15 @@ func (fr *fireRun) recordOutcome() {
 		objLine:     fr.objLine,
 		objStalled:  fr.objStalled,
 		hitCap:      fr.hitCap,
-		softCap:     fr.softCap,
+		softCap:     fr.checkins.budget(),
+		stopWhy:     fr.checkins.stopped,
 		detections:  fr.subTurn.scanDetectionCount(),
 		taintBlocks: fr.subTurn.taintBlockCount(),
 		partly:      fr.partlyBlocked,
 	}
 	status, summary := outcome.resolve()
 	if fr.hitCap {
-		Log("[orchestrate/scheduled] agent=%s session=%s fire %d HIT ROUND CAP (%d): likely incomplete", fr.agentLabel, p.SessionID, p.FireCount+1, fr.softCap)
+		Log("[orchestrate/scheduled] agent=%s session=%s fire %d STOPPED EARLY at round %d (%s): likely incomplete", fr.agentLabel, p.SessionID, p.FireCount+1, fr.lastRound, fr.checkins.stopped)
 	}
 	if outcome.detections > 0 {
 		Log("[orchestrate/scheduled] agent=%s session=%s fire %d INJECTION DETECTED x%d (%d follow-up action(s) stopped): run flagged for attention",

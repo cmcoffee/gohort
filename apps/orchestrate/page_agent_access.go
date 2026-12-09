@@ -771,17 +771,18 @@ func (ap *accessPage) limitsSections() []ui.Section {
 		{
 			Group:    "Limits",
 			Title:    "How long a turn may run",
-			Subtitle: "Explorer mode lets the worker lift its own round budget mid-turn, for an agent mapping something unfamiliar.",
-			Detail:   "Off, the budget is the budget. On, the agent may raise it and the ceiling below is where it stops regardless. The ceiling is what makes this a limit rather than a blank cheque.",
+			Subtitle: "A turn works in stretches of rounds and gets another while it is making progress, up to this ceiling.",
+			Detail: fmt.Sprintf("At the end of each stretch the turn is checked, first by what its calls did and then by an overseer that reads what was asked and what the agent found. On course, it gets another stretch. Repeating itself, failing the same way, drifting from the request, or already able to answer, it wraps up and says what is left. Each check shows in the chat as one line.\n\n"+
+				"The ceiling is where it stops however well it is going. The stretch length is Rounds per stretch, on the agent's Settings under Budgets. Cost is limited separately, by the spend limit above and each person's spending cap.\n\n"+
+				"Default: %d rounds.", defaultRoundCeiling),
 			Body: ui.FormPanel{
 				Source:  ap.patchURL,
 				PostURL: ap.patchURL,
 				Method:  "PATCH",
 				Fields: []ui.FormField{
-					{Field: "allow_explorer", Type: "toggle", Label: "Let it lift its own round budget",
-						Help: "For agents mapping unfamiliar APIs, where the work is not knowable in advance."},
-					{Field: "explorer_hard_cap", Type: "number", Label: "Explorer ceiling", ShowWhen: "allow_explorer",
-						Help: "Max rounds once it has lifted the budget. Blank or 0 = the default of 50. Only applies while the switch above is on."},
+					{Field: "explorer_hard_cap", Type: "number", Label: "Round ceiling", Min: 0, Max: maxRoundCeiling,
+						Placeholder: fmt.Sprintf("%d", defaultRoundCeiling),
+						Help:        fmt.Sprintf("The most rounds a turn, or one plan step, may run. Blank or 0 = the default of %d.", defaultRoundCeiling)},
 				},
 			},
 		},
