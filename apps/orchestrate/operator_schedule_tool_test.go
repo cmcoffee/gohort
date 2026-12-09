@@ -548,3 +548,105 @@ func TestTheScheduleToolStaysWithinItsBudget(t *testing.T) {
 		t.Logf("schedule tool: %d bytes", n)
 	}
 }
+
+// fleetOps stands in for a Fleet agent's fleet tools and records what is
+// handed to create_standing_agent.
+func fleetOps(standing *[]map[string]any) map[string]ToolHandlerFunc {
+	return map[string]ToolHandlerFunc{
+		"create_standing_agent": func(_ context.Context, args map[string]any) (string, error) {
+			*standing = append(*standing, args)
+			return "created", nil
+		},
+		"list_standing_agents": func(context.Context, map[string]any) (string, error) { return "", nil },
+	}
+}
+
+// A Fleet agent's when="every" makes a scheduled agent as before, but a long
+// task (back_to_back, work_hours) is a recurring task of its own, the kind
+// that carries a plan from run to run. It runs as the agent, never another.
+func TestAFleetAgentsLongTaskIsATaskOfItsOwn(t *testing.T) {
+	var standing []map[string]any
+	rec := &recordingRecurring{}
+	tool := scheduleToolDef(nil, "u", "a1", fleetOps(&standing), fleetLongTasks{rec})
+	for _, p := range []string{"back_to_back", "work_hours"} {
+		if _, ok := tool.Tool.Parameters[p]; !ok {
+			t.Errorf("a Fleet agent is not offered %q", p)
+		}
+	}
+	if _, ok := tool.Tool.Parameters["min_gap_minutes"]; ok {
+		t.Error("a Fleet agent's tool gained the recurring task's random-gap fields")
+	}
+	if !strings.Contains(tool.Tool.Description, "Hours of work toward a goal") || strings.Contains(tool.Tool.Description, "as a recurring task of your own") {
+		t.Errorf("the description does not say how a Fleet agent's every runs:\n%s", tool.Tool.Description)
+	}
+	call := func(args map[string]any) (string, error) { return tool.Handler(context.Background(), args) }
+
+	if _, err := call(map[string]any{"action": "create", "when": "every", "time": "every 15 minutes", "then": "check the build", "name": "build watch"}); err != nil {
+		t.Fatal(err)
+	}
+	if len(standing) != 1 || len(rec.scheduled) != 0 {
+		t.Fatalf("a plain every did not make a scheduled agent: %d standing, %d recurring", len(standing), len(rec.scheduled))
+	}
+
+	if _, err := call(map[string]any{"action": "create", "when": "every", "time": "every 1 minute", "then": "fix the failing tests", "name": "green build",
+		"until": "every test passes", "back_to_back": true, "work_hours": 3}); err != nil {
+		t.Fatal(err)
+	}
+	if len(rec.scheduled) != 1 || len(standing) != 1 {
+		t.Fatalf("a long task did not become a task of its own: %d standing, %d recurring", len(standing), len(rec.scheduled))
+	}
+	got := rec.scheduled[0]
+	if got["back_to_back"] != true || got["work_hours"] != 3 || got["until"] != "every test passes" {
+		t.Errorf("the long task's settings did not reach it: %v", got)
+	}
+
+	if _, err := call(map[string]any{"action": "create", "when": "every", "time": "every 1 minute", "then": "fix it", "name": "other",
+		"agent": "Helper", "work_hours": 2}); err == nil || !strings.Contains(err.Error(), "runs as you") {
+		t.Errorf("a long task handed to another agent was not refused: %v", err)
+	}
+	if len(standing) != 1 || len(rec.scheduled) != 1 {
+		t.Errorf("a refused long task was made anyway: %d standing, %d recurring", len(standing), len(rec.scheduled))
+	}
+
+	// A weekday pattern a task of its own cannot keep is said so, not handed
+	// to a scheduled agent that would drop the long-task options.
+	if _, err := call(map[string]any{"action": "create", "when": "every", "time": "weekdays 17:00", "then": "fix it", "name": "weekdays", "work_hours": 2}); err == nil || len(standing) != 1 {
+		t.Errorf("a weekday long task went to a scheduled agent: %v, %d standing", err, len(standing))
+	}
+
+	// Naming another agent on delete is the fleet's own business, as before:
+	// it does not reach into recurring tasks.
+	_, _ = call(map[string]any{"action": "delete", "name": "nightly", "agent": "Helper"})
+	if len(rec.cancelled) != 0 {
+		t.Errorf("a delete naming another agent went to recurring tasks: %v", rec.cancelled)
+	}
+}
+
+// Where a Fleet agent's recurring tasks are not to hand (a dispatched or
+// woken run), the long-task options are not offered, and one asked for anyway
+// is refused rather than dropped onto a scheduled agent.
+func TestALongTaskIsNotOfferedWhereItCannotBeKept(t *testing.T) {
+	var standing []map[string]any
+	tool := scheduleToolDef(nil, "u", "a1", fleetOps(&standing), nil)
+	for _, p := range []string{"back_to_back", "work_hours"} {
+		if _, ok := tool.Tool.Parameters[p]; ok {
+			t.Errorf("%q is offered with no recurring tasks to keep it", p)
+		}
+	}
+	if strings.Contains(tool.Tool.Description, "Hours of work toward a goal") {
+		t.Error("the description offers a long task it cannot make")
+	}
+	_, err := tool.Handler(context.Background(), map[string]any{"action": "create", "when": "every", "time": "every 1 minute", "then": "fix it", "name": "x", "back_to_back": true})
+	if err == nil || len(standing) != 0 {
+		t.Errorf("a long task asked for anyway was not refused: %v, %d standing", err, len(standing))
+	}
+
+	// An author with a fleet (the Builder) keeps its recurring tasks whole,
+	// and is offered the long-task options too.
+	builder := scheduleToolDef(nil, "u", "a1", fleetOps(&standing), &recordingRecurring{})
+	for _, p := range []string{"back_to_back", "work_hours", "min_gap_minutes"} {
+		if _, ok := builder.Tool.Parameters[p]; !ok {
+			t.Errorf("the Builder is not offered %q", p)
+		}
+	}
+}

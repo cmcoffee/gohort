@@ -65,11 +65,30 @@ type recurringImpl interface {
 	recurringTasks() []recurringTaskRow
 }
 
+// fleetLongTasks is a Fleet agent's own recurring tasks, folded into
+// schedule for long tasks only. Its when="every" makes a scheduled agent as
+// before; a long task (back_to_back, work_hours) is a recurring task of its
+// own instead, the kind that carries a plan from run to run. list, get, edit,
+// pause and delete reach those tasks too.
+type fleetLongTasks struct{ recurringImpl }
+
+// longOnly reports whether rec is a Fleet agent's, for long tasks only.
+func longOnly(rec recurringImpl) bool {
+	_, ok := rec.(fleetLongTasks)
+	return ok
+}
+
+// longTaskArgs reports whether a create asks for a long task.
+func longTaskArgs(args map[string]any) bool {
+	return oArgBool(args, "back_to_back") || oArgInt(args, "work_hours") > 0
+}
+
 // operatorManagementToolDefs is the operator toolset as the model sees it:
 // every unfolded tool except the ones `schedule` replaces, plus `schedule`
 // composed from their handlers. rec, when given, folds the agent's own
-// recurring tasks into the same tool (an author that keeps them); nil is a
-// Fleet agent, which schedules through the fleet only.
+// recurring tasks into the same tool (an author that keeps them); a Fleet
+// agent's comes as fleetLongTasks, its long tasks only, and nil (a dispatched
+// or woken run) schedules through the fleet only.
 func operatorManagementToolDefs(sess *ToolSession, agentID string, rec recurringImpl) []AgentToolDef {
 	all := operatorToolDefsUnfolded(sess, agentID)
 	impl := map[string]ToolHandlerFunc{}
@@ -106,10 +125,11 @@ func operatorManagementToolDefs(sess *ToolSession, agentID string, rec recurring
 
 func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl map[string]ToolHandlerFunc, rec recurringImpl) AgentToolDef {
 	hasOp, hasRec := len(impl) > 0, rec != nil
+	long := longOnly(rec)
 	runsAs := "Runs as you unless `agent` names another agent (or `pipeline` / `machine`)."
 	if hasRec && !hasOp {
 		runsAs = "Runs as you, in a thread of your own (your Cortex when you have one, else here; `to` chooses)."
-	} else if hasRec {
+	} else if hasRec && !long {
 		runsAs = "With no `agent` it runs as you, as a recurring task of your own; `agent` / `pipeline` / `machine` hands it to another runner on a real schedule."
 	}
 	var b strings.Builder
@@ -141,8 +161,8 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		b.WriteString("runs")
 	}
 	b.WriteString("; until=\"...\" makes it an objective judged after each run, stopped when true (max_attempts bounds the tries).\n")
-	if !hasOp {
-		b.WriteString("Work that takes hours toward a goal is a task of your own with until=the goal, time=\"every 1 minute\", back_to_back=true and work_hours to bound it: its first run sets a plan, and each run after picks it up where the last one stopped.\n")
+	if hasRec {
+		b.WriteString("Hours of work toward a goal: until, time=\"every 1 minute\", back_to_back, work_hours; the first run sets a plan the rest continue.\n")
 	}
 	b.WriteString("Other actions: list (everything scheduled, and which are linked), get (one IN FULL; list shortens), edit (name + then to replace what it does, find + replace for one passage, or append a line; timing, link group and goal stay; to add a rule append it, never retype a mission you saw shortened), pause / resume (by name, or a link group's id for the whole group), ")
 	if hasOp {
@@ -160,23 +180,23 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		"find":         {Type: "string", Description: "(edit) A passage of what it does now, copied exactly and appearing once, to change with replace."},
 		"replace":      {Type: "string", Description: "(edit, with find) What the found passage becomes. Empty removes it."},
 		"append":       {Type: "string", Description: "(edit) A line added to the end of what it does; the rest is kept."},
-		"then":         {Type: "string", Description: "(create, edit) What to do when it fires, in plain words: for every, the mission each run; for at and monitors, what you are handed on wake. On edit it replaces the WHOLE of what it does: use find/replace or append for part of it."},
+		"then":         {Type: "string", Description: "(create, edit) What to do when it fires, in plain words. On edit it replaces ALL of it: find/replace or append change part."},
 		"time":         {Type: "string", Description: "(create) When, as the user said it, in their own zone (never convert to UTC). at: \"1:10pm\", \"in 20 minutes\", or ISO8601. every: \"daily 08:00\", \"weekdays 17:00\", \"FRI 21:30\", \"every 15 minutes\", \"hourly\", \"09:00,13:00\", \"monthly on the 28th at 9am\" / \"monthly on the last day at 9am\" / \"monthly on the 2nd to last day at 9am\", \"every year on Dec 25 at 9am\". Monitors: optional times of day to check (\"08:00,18:00\") instead of check_every."},
 		"name":         {Type: "string", Description: "Short name: optional on create (one is made up), required to act on one."},
 		"agent":        {Type: "string", Description: "An existing agent, by name or id, default you: who is woken (at), runs it (every) or checks (agent_says); for list / delete, whose schedules (\"all\" lists every agent you own)."},
 		"pipeline":     {Type: "string", Description: "(every, instead of agent) A stored pipeline to run; `then` becomes its input."},
 		"machine":      {Type: "string", Description: "(every, instead of agent) A stored machine to run; `then` becomes its input."},
 		"start_at":     {Type: "string", Description: "(every with an interval, optional) ISO8601 time of the first run; the interval counts from there."},
-		"stop_after":   {Type: "number", Description: "(every / monitors, optional) Stop after this many runs (every) or alerts (monitors). Omit to keep going."},
+		"stop_after":   {Type: "number", Description: "(every / monitors, optional) Stop after this many runs (every) or alerts (monitors)."},
 		"stop_on":      {Type: "string", Description: "(every, optional) The last day it runs, YYYY-MM-DD in the user's zone."},
 		"days":         {Type: "string", Description: "(every, optional) \"weekdays\", \"weekends\" or day names (\"mon,wed,fri\"). Omit for every day or when time names the days."},
-		"until":        {Type: "string", Description: "(every / monitors, optional) Makes it an OBJECTIVE: the goal in plain words that makes it DONE, judged after each run from what it did; it stops when true."},
-		"max_attempts": {Type: "integer", Description: "(with until, optional) How many runs may end with the goal unmet before it stops trying."},
+		"until":        {Type: "string", Description: "(every / monitors, optional) Makes it an OBJECTIVE: the goal that makes it DONE, judged after each run."},
+		"max_attempts": {Type: "integer", Description: "(with until, optional) How many runs may miss the goal before it stops trying."},
 	}
-	if !hasOp {
+	if hasRec {
 		// A long-running task of its own (schedule_until.go).
-		params["back_to_back"] = ToolParam{Type: "boolean", Description: "(every, optional) Count the time between runs from when a run ends, so runs never overlap: with time \"every 1 minute\" one run starts as the last ends."}
-		params["work_hours"] = ToolParam{Type: "integer", Description: "(every, optional) Stop after it has worked this many hours in all, counting only the time its runs take."}
+		params["back_to_back"] = ToolParam{Type: "boolean", Description: "(every) Gap counted from a run's end, so runs never overlap."}
+		params["work_hours"] = ToolParam{Type: "integer", Description: "(every) Stop after this many hours of running."}
 	}
 	if hasOp {
 		for k, v := range map[string]ToolParam{
@@ -207,7 +227,7 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		delete(params, "start_at")
 		params["stop_after"] = ToolParam{Type: "number", Description: "(every, optional) Stop after this many runs (\"do this 5 times\"). Omit for the default: it runs until deleted."}
 	}
-	if hasRec {
+	if hasRec && !long {
 		for k, v := range map[string]ToolParam{
 			"random":          {Type: "boolean", Description: "(every, optional) Fire at RANDOM moments: gaps between min_gap_minutes and max_gap_minutes, or times_per_day a day inside the active window."},
 			"times_per_day":   {Type: "integer", Description: "(every, random) Random fires per day inside the window (1-96)."},
@@ -223,7 +243,7 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		}
 	}
 	tool := Tool{Name: "schedule", Description: b.String(), Parameters: params, Required: []string{"action"}}
-	if hasRec {
+	if hasRec && !long {
 		tool.Caps = []Capability{CapRead, CapWrite}
 	}
 	return AgentToolDef{
@@ -377,12 +397,22 @@ func scheduleCreate(ctx context.Context, owner, controllerAgentID string, impl m
 			return "", fmt.Errorf("when=\"every\" needs then: the mission run each time, e.g. \"fetch the forecast and post it to the family chat\"")
 		}
 		namedRunner := strings.TrimSpace(oArgStr(args, "agent")) != "" || strings.TrimSpace(oArgStr(args, "pipeline")) != "" || strings.TrimSpace(oArgStr(args, "machine")) != ""
-		if rec != nil && !namedRunner {
+		// A long task is a recurring task of the agent's own, the kind that
+		// carries a plan from run to run (schedule_until.go): never another
+		// runner's, and never a scheduled agent, which would drop the options.
+		longTask := longTaskArgs(args)
+		if longTask && namedRunner {
+			return "", fmt.Errorf("a long task (back_to_back, work_hours) runs as you: leave out agent, pipeline and machine")
+		}
+		if longTask && rec == nil {
+			return "", fmt.Errorf("a long task (back_to_back, work_hours) is set up from your own chat, not from a run like this one")
+		}
+		if rec != nil && !namedRunner && (!longOnly(rec) || longTask) {
 			out, err := scheduleOwnRecurring(rec, cron, interval, then, name, args)
 			// A weekday pattern the recurring path cannot express falls
 			// through to a fleet schedule on the asking agent, where one
-			// exists.
-			if err == nil || len(impl) == 0 || !strings.Contains(err.Error(), "weekday pattern") {
+			// exists; a long task cannot go there.
+			if err == nil || len(impl) == 0 || longTask || !strings.Contains(err.Error(), "weekday pattern") {
 				return out, err
 			}
 		}
@@ -562,7 +592,7 @@ func scheduleControl(ctx context.Context, owner, controllerAgentID string, impl 
 		isStanding, isMonitor = false, false
 	}
 	ownTaskID := ""
-	if rec != nil && strings.TrimSpace(oArgStr(args, "agent")) != "" {
+	if rec != nil && !longOnly(rec) && strings.TrimSpace(oArgStr(args, "agent")) != "" {
 		// Another agent's task, by its id or by its name among that agent's
 		// tasks. A name used to be read as an id here, so "pause the task
 		// called X on that agent" could only ever answer "no task X".

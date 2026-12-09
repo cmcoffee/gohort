@@ -405,15 +405,16 @@ func (wc *workerCatalog) authoringTools() {
 	// impossible for an author-only agent: it could build the tool and then had
 	// no way to schedule it, so it stopped half-done or handed off.
 	if (t.agent.Fleet || agentCanAuthor(t.agent)) && forOrchestrator && wc.ownerRun {
-		// A FLEET agent schedules through the fleet only (proper cron /
+		// A FLEET agent schedules through the fleet (proper cron /
 		// start+interval timing, surfaces in Enabled agents), so its
-		// `schedule` folds no recurring tasks; the BUILDER keeps its own
+		// `schedule` folds in its recurring tasks for long tasks only
+		// (fleetLongTasks), which carry a plan from run to run; the BUILDER keeps its own
 		// recurring tasks folded in as the when="every" that names no runner,
 		// because it is authoring a scheduled TOOL and "run this tool on an
 		// interval" is exactly that.
-		var rec recurringImpl
-		if !t.agent.Fleet {
-			rec = t
+		var rec recurringImpl = t
+		if t.agent.Fleet {
+			rec = fleetLongTasks{t}
 		}
 		om := t.gateDelegate(operatorManagementToolsFor(sess, t.agent.ID, rec))
 		// No standalone history pair: `recall` spans folded-away history, and

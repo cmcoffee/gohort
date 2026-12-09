@@ -1086,7 +1086,7 @@ func operatorManagementTools(sess *ToolSession, agentID string) []AgentToolDef {
 
 // operatorManagementToolsFor is operatorManagementTools with the agent's own
 // recurring tasks folded into `schedule` too (an author keeps them; a Fleet
-// agent passes nil and schedules through the fleet only).
+// agent passes fleetLongTasks, its long tasks only).
 func operatorManagementToolsFor(sess *ToolSession, agentID string, rec recurringImpl) []AgentToolDef {
 	tools := operatorManagementToolDefs(sess, agentID, rec)
 	for i := range tools {

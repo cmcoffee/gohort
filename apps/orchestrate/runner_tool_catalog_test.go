@@ -300,3 +300,25 @@ func TestBothCatalogsLeaveOutASwitchedOffToolboxAction(t *testing.T) {
 		t.Errorf("a dispatched run's catalog should offer jira_search and not jira_create_issue: %v", out)
 	}
 }
+
+// A Fleet agent's own turn is given schedule with its recurring tasks for long
+// tasks only: the long-task options, not the recurring task's random gaps.
+func TestAFleetAgentsTurnCanSetALongTask(t *testing.T) {
+	turn, _ := machineTurnFixture(t, residentMachine())
+	turn.agent = AgentRecord{ID: "a1", Name: "Wren", Owner: "u", Fleet: true}
+	tools, _, err := turn.resolveWorkerTools(turn.newToolSession(), true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(tools, func(td AgentToolDef) bool { return td.Tool.Name == "schedule" })
+	if i < 0 {
+		t.Fatal("a Fleet agent's turn has no schedule tool")
+	}
+	params := tools[i].Tool.Parameters
+	if _, ok := params["back_to_back"]; !ok {
+		t.Error("a Fleet agent's schedule cannot set a long task")
+	}
+	if _, ok := params["min_gap_minutes"]; ok {
+		t.Error("a Fleet agent's schedule gained the recurring task's random gaps")
+	}
+}
