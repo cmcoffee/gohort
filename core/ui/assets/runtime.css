@@ -790,15 +790,19 @@ select:-webkit-autofill {
   border-left: 2px solid var(--border);
 }
 /* A group's name above its entries (Section.Group on a page-level rail).
- * It needs clear room under it: at 0.15rem it sat closer to the entry below
- * than the entries sit to each other, and read as that button's label rather
- * than the heading of the run. A group after the first also starts below a
- * hairline, so the break between groups is drawn, not just spaced. */
+ * The rail's entries are muted text until hovered, so a muted heading set
+ * where an entry's label sits read as one more entry, whatever the spacing.
+ * It is drawn as a divider instead: the name centred between two rules,
+ * smaller and wider-spaced than any entry, with clear room above and below. */
 .ui-secnav-group {
-  padding: 0.75rem 0.7rem 0.45rem; font-size: var(--fs-2xs); font-weight: 600;
-  letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-mute);
+  display: flex; align-items: center; gap: 0.5rem;
+  padding: 0.85rem 0.2rem 0.4rem; cursor: default; user-select: none;
+  font-size: var(--fs-2xs); font-weight: 600; letter-spacing: 0.1em;
+  text-transform: uppercase; color: var(--text-mute);
 }
-.ui-secnav-group:not(:first-child) { margin-top: 0.35rem; border-top: 1px solid var(--border); }
+.ui-secnav-group::before, .ui-secnav-group::after {
+  content: ""; flex: 1 1 0; border-top: 1px solid var(--border);
+}
 .ui-secnav-group:first-child { padding-top: 0.1rem; }
 .ui-secnav-item.active {
   background: var(--accent-soft, color-mix(in srgb, var(--accent) 16%, transparent));
