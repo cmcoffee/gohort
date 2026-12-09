@@ -172,6 +172,7 @@ func (T *FileStoreApp) adminSection() ui.Section {
 								// only the lines written here.
 								ui.Expand("Uses", ui.FormPanel{
 									Assist:      true,
+									AssistURL:   commandAssistURL + "?id={cmd}",
 									Source:      "/filestore/api/commands/uses?id={cmd}",
 									PostURL:     "/filestore/api/commands/uses?id={cmd}",
 									SubmitLabel: "Save uses",
@@ -205,6 +206,7 @@ func (T *FileStoreApp) adminSection() ui.Section {
 								ui.Expand("Show it how", ui.Stack{Children: []ui.Component{
 									ui.FormPanel{
 										Assist:    true,
+										AssistURL: commandAssistURL + "?id={cmd}",
 										Source:    "/filestore/api/map/try-args?id={cmd}",
 										TestURL:   "/filestore/api/map/try?id={cmd}",
 										TestLabel: "Run",
@@ -323,6 +325,7 @@ func (T *FileStoreApp) adminSection() ui.Section {
 							Width:    "620px",
 							Body: ui.FormPanel{
 								Assist:      true,
+								AssistURL:   commandAssistURL,
 								PostURL:     "/filestore/api/commands?slug={slug}",
 								SubmitLabel: "Add command",
 								Fields:      actionFormFields(),
@@ -626,6 +629,7 @@ func (T *FileStoreApp) registerRoutes() {
 		"DELETE": jsonapi.Delete(T.DB, T.handleExampleDelete),
 	}.Serve)
 	T.HandleFunc("/api/commands/mapping", jsonapi.Get(T.DB, T.handleCommandMapping))
+	T.HandleFunc("/api/commands/assist", T.commandAssist())
 	T.HandleFunc("/api/folders", jsonapi.Get(T.DB, T.handleFolders))
 	T.HandleFunc("/api/pull", T.handlePull())
 	T.HandleFunc("/api/evidence/", T.handleEvidence())
