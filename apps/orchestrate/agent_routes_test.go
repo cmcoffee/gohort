@@ -37,31 +37,36 @@ func TestEveryAgentRouteTakesItsMethodsAndRefusesTheSignedOut(t *testing.T) {
 	}
 
 	takes := map[string]string{
-		"":                 "GET POST PATCH DELETE",
-		"clone":            "POST",
-		"detach":           "POST",
-		"move":             "GET POST",
-		"schedules":        "GET",
-		"used-by":          "GET",
-		"reach":            "GET",
-		"reach/credential": "POST",
-		"fixable-tools":    "GET",
-		"tool-fix":         "GET POST",
-		"tool-fixes":       "GET",
-		"tool-fix/resolve": "POST",
-		"missing":          "GET POST",
-		"guardrails":       "GET POST",
-		"guardrail-depth":  "GET POST",
-		"guardrail-test":   "POST",
-		"decline-suggest":  "POST",
-		"persona-rules":    "POST",
-		"limits":           "GET",
-		"tests":            "GET",
-		"tests/action":     "GET",
-		"tests/run":        "POST",
-		"tests/progress":   "GET",
-		"tests/stop":       "POST",
-		"tests/latest":     "GET",
+		"":                      "GET POST PATCH DELETE",
+		"clone":                 "POST",
+		"detach":                "POST",
+		"move":                  "GET POST",
+		"schedules":             "GET",
+		"used-by":               "GET",
+		"reach":                 "GET",
+		"reach/credential":      "POST",
+		"fixable-tools":         "GET",
+		"tool-fix":              "GET POST",
+		"tool-fixes":            "GET",
+		"tool-fix/resolve":      "POST",
+		"missing":               "GET POST",
+		"guardrails":            "GET POST",
+		"guardrail-depth":       "GET POST",
+		"guardrail-test":        "POST",
+		"decline-suggest":       "POST",
+		"persona-rules":         "POST",
+		"limits":                "GET",
+		"tests":                 "GET",
+		"tests/action":          "GET",
+		"tests/run":             "POST",
+		"tests/progress":        "GET",
+		"tests/stop":            "POST",
+		"tests/latest":          "GET",
+		"tests/settings":        "GET",
+		"tests/settings/save":   "PATCH",
+		"tests/baseline":        "POST",
+		"tests/baseline/action": "GET",
+		"tests/compare":         "GET",
 	}
 	src := funcBody(t, readFile(t, "agents_http.go"), "func (T *OrchestrateApp) registerAgentRoutes")
 	if n := strings.Count(src, `T.HandleFunc("/api/agents/{id}`); n != len(takes)+8 {
@@ -92,7 +97,7 @@ func TestEveryAgentRouteTakesItsMethodsAndRefusesTheSignedOut(t *testing.T) {
 		}
 	}
 	// Reads of the agent find only the caller's own.
-	for _, action := range []string{"", "guardrails", "guardrail-depth", "missing", "reach", "export", "guardrails/revisions", "tests", "tests/latest"} {
+	for _, action := range []string{"", "guardrails", "guardrail-depth", "missing", "reach", "export", "guardrails/revisions", "tests", "tests/latest", "tests/settings", "tests/baseline/action", "tests/compare"} {
 		path := "/api/agents/agent-a"
 		if action != "" {
 			path += "/" + action

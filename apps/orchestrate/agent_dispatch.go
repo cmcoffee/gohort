@@ -802,6 +802,8 @@ func (sd *syncDispatch) admit() bool {
 	// A step of a draft's preview asks an app's own agent as the draft has
 	// it (app_draft.go).
 	sd.target = draftAgentFor(sd.ctx, sd.target)
+	// A test may run its agent at another lead level (agent_tests.go).
+	sd.target = testedAgentFor(sd.ctx, sd.target)
 	// Standing fire / monitor wake / external dispatch to a retiring archetype
 	// seed → materialize the owner's own copy and run that.
 	sd.target = materializeIfRetiringSeed(sd.ownerDB, sd.agentOwner, agentKey, sd.target)

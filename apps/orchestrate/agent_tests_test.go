@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -284,5 +286,149 @@ func TestATestRunsAToolboxReadAndHoldsItsWrites(t *testing.T) {
 	unknown.Known = false
 	if h.hold(unknown) == "" {
 		t.Error("a toolbox call from somewhere that did not say what it does ran")
+	}
+}
+
+// A case with tries passes only when every try passed; the score says how
+// many did, the failing try is the one shown, and the run records how it was
+// made.
+func TestACasePassesOnlyWhenEveryTryPasses(t *testing.T) {
+	agent := AgentRecord{ID: "a", Tests: []AgentTest{{Ask: "flaky", Good: "g"}, {Ask: "steady", Good: "g"}}}
+	tries := map[string]int{}
+	tr := &agentTestRunner{agent: agent, st: &agentTestState{}, tries: 3,
+		newCase: func(test AgentTest) *agentTestCase {
+			return &agentTestCase{test: test,
+				run: func(context.Context, string) (syncRunResult, error) {
+					tries[test.Ask]++
+					return syncRunResult{Text: fmt.Sprintf("reply %d", tries[test.Ask])}, nil
+				},
+				judge: func(context.Context, string) (decide.Ruling, error) {
+					if test.Ask == "flaky" && tries[test.Ask] == 2 {
+						return decide.Ruling{Answer: agentTestFail, Reason: "missed it"}, nil
+					}
+					return decide.Ruling{Answer: agentTestPass, Reason: "ok"}, nil
+				}}
+		}}
+	r := tr.run(context.Background())
+	if r.Tries != 3 || r.Version != AppVersion || r.Passed != 1 || len(r.Results) != 2 {
+		t.Fatalf("run %+v", r)
+	}
+	flaky, steady := r.Results[0], r.Results[1]
+	if flaky.Passed || flaky.score() != "2 of 3" || flaky.Why != "missed it" || flaky.Reply != "reply 2" {
+		t.Errorf("flaky case %+v (%s)", flaky, flaky.score())
+	}
+	if !steady.Passed || steady.score() != "3 of 3" {
+		t.Errorf("steady case %+v (%s)", steady, steady.score())
+	}
+	if got := agentTestOutcome(r); !strings.Contains(got, "1 of 2 passed") || !strings.Contains(got, "3 tries each") {
+		t.Errorf("outcome %q", got)
+	}
+	if old := (agentTestResult{Passed: true}); old.score() != "1 of 1" || old.rate() != 1 {
+		t.Errorf("a result from before tries reads as %s", old.score())
+	}
+}
+
+// A test runs its agent at the level it asks for, on a copy, and only that
+// agent: one it hands work to runs as it is set, and outside a test nothing
+// changes.
+func TestATestRunsItsAgentAtTheLeadLevelItAsksFor(t *testing.T) {
+	prev := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prev })
+	ctx := withAgentTestLead(withAgentTest(context.Background()), "tested", leadUseLead)
+	if a := testedAgentFor(ctx, AgentRecord{ID: "tested"}); !a.LeadModel || a.LeadPlans {
+		t.Errorf("the tested agent ran at %q", leadUseOf(RootDB, a))
+	}
+	if a := testedAgentFor(ctx, AgentRecord{ID: "helper"}); a.LeadModel {
+		t.Error("an agent the tested one hands work to took the test's level")
+	}
+	outside := withAgentTestLead(context.Background(), "tested", leadUseLead)
+	if a := testedAgentFor(outside, AgentRecord{ID: "tested"}); a.LeadModel {
+		t.Error("the level reached a turn that is not a test")
+	}
+	if a := testedAgentFor(withAgentTestLead(withAgentTest(context.Background()), "tested", leadUseOff),
+		AgentRecord{ID: "tested", LeadModel: true}); a.LeadModel {
+		t.Error("a test at Worker only kept the agent on the lead")
+	}
+}
+
+// The baseline outlives the last runs kept, one run is the baseline at a
+// time, and the latest run is set beside it case by case.
+func TestTheBaselineIsKeptAndComparedWith(t *testing.T) {
+	udb := &DBase{Store: kvlite.MemStore()}
+	at := time.Now()
+	save := func(results ...agentTestResult) agentTestRun {
+		at = at.Add(time.Second)
+		r := agentTestRun{ID: fmt.Sprint(at.UnixNano()), AgentID: "a", Started: at, Results: results}
+		saveAgentTestRun(udb, r)
+		return r
+	}
+	first := save(agentTestResult{Ask: "up", Tries: 3, PassedTries: 1}, agentTestResult{Ask: "down", Passed: true})
+	second := save(agentTestResult{Ask: "up"})
+	keepAsBaseline(udb, "a", second.ID)
+	keepAsBaseline(udb, "a", first.ID)
+	for i := 0; i < agentTestRunsKept+3; i++ {
+		save(agentTestResult{Ask: "x"})
+	}
+	runs := agentTestRuns(udb, "a")
+	base, ok := agentTestBaseline(runs)
+	if !ok || base.ID != first.ID || len(runs) != agentTestRunsKept+1 {
+		t.Fatalf("baseline %q (want %q), %d runs kept", base.ID, first.ID, len(runs))
+	}
+	latest := save(agentTestResult{Ask: "up", Tries: 3, PassedTries: 3, Passed: true},
+		agentTestResult{Ask: "down", Tries: 3, PassedTries: 2},
+		agentTestResult{Ask: "new"})
+	rows := compareRows(agentTestRuns(udb, "a"))
+	got := map[string]string{}
+	for _, r := range rows {
+		got[r["ask"].(string)] = r["change"].(string)
+	}
+	if got["up"] != "Better" || got["down"] != "Worse" || got["new"] != "New" || len(rows) != 3 {
+		t.Errorf("compared %v", got)
+	}
+	keepAsBaseline(udb, "a", latest.ID)
+	if rows := compareRows(agentTestRuns(udb, "a")); len(rows) != 0 {
+		t.Errorf("the latest run compared with itself: %v", rows)
+	}
+}
+
+// Settings take only the tries offered and a lead level the agent's editor
+// would offer, and a run over the turn cap is refused before it starts.
+func TestTestSettingsAndTheTurnCap(t *testing.T) {
+	root := &DBase{Store: kvlite.MemStore()}
+	prevRoot, prevBase := RootDB, orchestrateBaseDB
+	RootDB, orchestrateBaseDB = root, root
+	t.Cleanup(func() { RootDB, orchestrateBaseDB = prevRoot, prevBase })
+	signedUp(t, "alice")
+	udb := UserDB(root, "alice")
+	var cases []AgentTest
+	for i := 0; i < 21; i++ {
+		cases = append(cases, AgentTest{Ask: fmt.Sprint("case ", i), Good: "g"})
+	}
+	udb.Set(agentsTable, "a1", AgentRecord{ID: "a1", Owner: "alice", Name: "A", OrchestratorPrompt: "p", Tests: cases})
+	h := routed(&OrchestrateApp{AppCore: AppCore{DB: root}})
+	do := func(method, path, body string) *httptest.ResponseRecorder {
+		r := withSession(httptest.NewRequest(method, path, strings.NewReader(body)), "alice")
+		w := httptest.NewRecorder()
+		h(w, r)
+		return w
+	}
+	if w := do("PATCH", "/api/agents/a1/tests/settings/save", `{"tries":"4"}`); w.Code != http.StatusBadRequest {
+		t.Errorf("4 tries answered %d", w.Code)
+	}
+	if w := do("PATCH", "/api/agents/a1/tests/settings/save", `{"lead_use":"lead"}`); w.Code != http.StatusBadRequest {
+		t.Errorf("a lead level with no distinct lead answered %d", w.Code)
+	}
+	if w := do("PATCH", "/api/agents/a1/tests/settings/save", `{"tries":"3","lead_use":""}`); w.Code != http.StatusOK {
+		t.Fatalf("3 tries answered %d %s", w.Code, w.Body.String())
+	}
+	if s := loadAgentTestSettings(udb, "a1"); s.Tries != 3 || s.LeadUse != "" {
+		t.Errorf("settings %+v", s)
+	}
+	if w := do("POST", "/api/agents/a1/tests/run", `{}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "63 turns") {
+		t.Errorf("21 cases at 3 tries answered %d %s", w.Code, w.Body.String())
+	}
+	if runs := agentTestRuns(udb, "a1"); len(runs) != 0 {
+		t.Errorf("settings were read as a run: %d", len(runs))
 	}
 }

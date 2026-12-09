@@ -639,6 +639,13 @@ func (T *OrchestrateApp) registerAgentRoutes() {
 	T.HandleFunc("/api/agents/{id}/tests/progress", jsonapi.Get(T.DB, T.agentTestsProgress))
 	T.HandleFunc("/api/agents/{id}/tests/stop", jsonapi.Post(T.DB, T.agentTestsStop))
 	T.HandleFunc("/api/agents/{id}/tests/latest", jsonapi.Get(T.DB, T.agentTestsLatest))
+	// How this person runs them (tries, lead level), and the baseline a run
+	// is compared with.
+	T.HandleFunc("/api/agents/{id}/tests/settings", jsonapi.Get(T.DB, T.agentTestsSettings))
+	T.HandleFunc("/api/agents/{id}/tests/settings/save", jsonapi.Patch(T.DB, T.agentTestsSettingsSave))
+	T.HandleFunc("/api/agents/{id}/tests/baseline", jsonapi.Post(T.DB, T.agentTestsKeepBaseline))
+	T.HandleFunc("/api/agents/{id}/tests/baseline/action", jsonapi.Get(T.DB, T.agentTestsBaselineAction))
+	T.HandleFunc("/api/agents/{id}/tests/compare", jsonapi.Get(T.DB, T.agentTestsCompare))
 	T.HandleFunc("/api/agents/{id}/tests/assist", T.agentTestsAssist())
 	T.HandleFunc("/api/agents/{id}/clone", jsonapi.Post(T.DB, T.agentClone))
 	T.HandleFunc("/api/agents/{id}/detach", jsonapi.Post(T.DB, T.agentDetach))

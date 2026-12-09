@@ -888,7 +888,9 @@ func (ed *agentEditor) testsSection() {
 		Subtitle: "Questions with known good answers, run as real turns of this agent, so you can see whether a change made it better or worse.",
 		Detail: "Each case is a message as a person would send it and, in your words, what a good answer does. Run sends every case to the agent as a real turn, on its own models and tools, and a judge reads each reply against your words.\n\n" +
 			"A test turn reads for real and acts on nothing: anything that would send, change or run something is recorded and not done, and the result lists it, so a case can check that it tried the right thing. It asks you for no approvals.\n\n" +
-			"Each run costs what its turns cost. The last " + fmt.Sprint(agentTestRunsKept) + " runs are kept, and a case that went the other way since the run before is marked.",
+			"Each run costs what its turns cost. The last " + fmt.Sprint(agentTestRunsKept) + " runs are kept, and a case that went the other way since the run before is marked.\n\n" +
+			"Tries runs each case more than once: a case passes only when every try passed, so one that passes some of the time shows as \"2 of 3\" rather than passing on a lucky run. Lead level runs the agent at another level for this run only, so you can see what the lead adds before you change it; a Private agent still never reaches the lead. A run takes at most " + fmt.Sprint(agentTestMaxTurns) + " turns.\n\n" +
+			"Keep a run as the baseline, and each run after it is set beside it case by case: run, change the agent or install another build, run again. The baseline stays until another takes its place.",
 		Body: ui.Stack{Children: []ui.Component{
 			ui.FormPanel{
 				Assist:    true,
@@ -910,6 +912,18 @@ func (ed *agentEditor) testsSection() {
 						}},
 				},
 			},
+			ui.FormPanel{
+				Source:     base + "/tests/settings",
+				PostURL:    base + "/tests/settings/save",
+				Method:     "PATCH",
+				Invalidate: []string{base + "/tests/action"},
+				Fields: []ui.FormField{
+					{Field: "tries", Type: "select", Label: "Tries per case", Options: testTryOptions(),
+						Help: "More than once shows a case that passes only some of the time."},
+					{Field: "lead_use", Type: "select", Label: "Lead level", Options: ed.T.testLeadOptions(ed.editRec),
+						Help: "For these runs only; the agent keeps its own setting."},
+				},
+			},
 			ui.ActionList{
 				Source:         base + "/tests/action",
 				HistoryField:   "History",
@@ -917,7 +931,7 @@ func (ed *agentEditor) testsSection() {
 				ButtonText:     "Run",
 				ProgressSource: base + "/tests/progress",
 				CancelTo:       base + "/tests/stop",
-				Invalidate:     []string{base + "/tests/latest", base + "/tests/action"},
+				Invalidate:     []string{base + "/tests/latest", base + "/tests/action", base + "/tests/compare", base + "/tests/baseline/action"},
 			},
 			ui.Table{
 				Source:    base + "/tests/latest",
@@ -929,9 +943,33 @@ func (ed *agentEditor) testsSection() {
 						{Value: "Failed", Label: "Failed", Color: "danger"},
 						{Value: "Passed (failed last run)", Label: "Passed, failed last run", Color: "success"},
 						{Value: "Failed (passed last run)", Label: "Failed, passed last run", Color: "danger"}}},
+					{Field: "score", Label: "Tries"},
 					{Field: "ask", Label: "Ask", Flex: 3},
 					{Field: "why", Label: "Why", Flex: 4, Mute: true},
 					{Field: "held", Label: "Recorded, not done", Flex: 3, Line: 2, Mute: true},
+					{Field: "seconds", Label: "Time"},
+				},
+			},
+			ui.ActionList{
+				Source:     base + "/tests/baseline/action",
+				PostTo:     base + "/tests/baseline",
+				ButtonText: "Keep",
+				Invalidate: []string{base + "/tests/baseline/action", base + "/tests/compare"},
+				ReloadSelf: true,
+			},
+			ui.Table{
+				Source:    base + "/tests/compare",
+				RowKey:    "ask",
+				EmptyText: "Nothing to compare: no baseline, or the latest run is the baseline.",
+				Columns: []ui.Col{
+					{Field: "change", Label: "Since the baseline", Type: "badge", Badges: []ui.BadgeMapping{
+						{Value: "Better", Label: "Better", Color: "success"},
+						{Value: "Worse", Label: "Worse", Color: "danger"},
+						{Value: "Same", Label: "Same", Color: "mute"},
+						{Value: "New", Label: "New case", Color: "warning"}}},
+					{Field: "ask", Label: "Ask", Flex: 3},
+					{Field: "baseline", Label: "Baseline"},
+					{Field: "latest", Label: "Latest"},
 					{Field: "seconds", Label: "Time"},
 				},
 			},

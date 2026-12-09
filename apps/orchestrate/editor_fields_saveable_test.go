@@ -80,6 +80,10 @@ func TestEveryEditorFieldIsSaveable(t *testing.T) {
 		// Cells of the test cases' list: each row is one entry of tests,
 		// which is on the allowlist (TestCaseToolNamesReadFromACell).
 		"ask": true, "good": true, "uses": true, "never": true,
+		// How a person runs the tests: saved per person and agent beside the
+		// runs (tests/settings/save), never on the agent
+		// (TestTestSettingsAndTheTurnCap).
+		"tries": true,
 	}
 	// Two spellings: ui.FormField{Field: ...} on its own, and a bare
 	// {Field: ...} inside a []ui.FormField{...} list. Reading only the first

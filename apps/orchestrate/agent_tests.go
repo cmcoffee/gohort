@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"sync"
@@ -27,6 +28,7 @@ import (
 	"github.com/cmcoffee/gohort/core/assist"
 	"github.com/cmcoffee/gohort/core/decide"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/ui"
 	"github.com/cmcoffee/gohort/tools/temptool"
 )
 
@@ -88,6 +90,9 @@ const (
 	agentTestOutcomeFor = time.Hour
 	// agentTestMaxCases is the most cases one agent may have.
 	agentTestMaxCases = 30
+	// agentTestMaxTurns is the most turns one run may take: its cases times
+	// its tries.
+	agentTestMaxTurns = 60
 )
 
 // agentTestTable holds each agent's runs, keyed "<agent id>/<run id>".
@@ -108,6 +113,63 @@ type agentTestResult struct {
 	RanOn   string   `json:"ran_on,omitempty"` // "worker", "lead" or both
 	Seconds float64  `json:"seconds"`
 	Error   string   `json:"error,omitempty"`
+	// Tries is how many times the case ran, and PassedTries how many of
+	// those passed. Passed is every one of them. Seconds and Tokens are the
+	// average of a try; the reply, reason, calls and held actions are the
+	// first failing try's, or the last one's when none failed. Zero Tries is
+	// a run from before tries, read as one.
+	Tries       int `json:"tries,omitempty"`
+	PassedTries int `json:"passed_tries,omitempty"`
+}
+
+// score is the case's tries as a person reads them: "2 of 3".
+func (r agentTestResult) score() string {
+	tries, passed := r.Tries, r.PassedTries
+	if tries == 0 {
+		tries, passed = 1, 0
+		if r.Passed {
+			passed = 1
+		}
+	}
+	return fmt.Sprintf("%d of %d", passed, tries)
+}
+
+// rate is the share of its tries that passed.
+func (r agentTestResult) rate() float64 {
+	if r.Tries == 0 {
+		if r.Passed {
+			return 1
+		}
+		return 0
+	}
+	return float64(r.PassedTries) / float64(r.Tries)
+}
+
+// combineTries is a case's tries as one result.
+func combineTries(tries []agentTestResult) agentTestResult {
+	if len(tries) == 0 {
+		return agentTestResult{}
+	}
+	pick := tries[len(tries)-1]
+	for _, t := range tries {
+		if !t.Passed {
+			pick = t
+			break
+		}
+	}
+	out := pick
+	out.Tries, out.PassedTries, out.Seconds, out.Tokens = len(tries), 0, 0, 0
+	for _, t := range tries {
+		if t.Passed {
+			out.PassedTries++
+		}
+		out.Seconds += t.Seconds
+		out.Tokens += t.Tokens
+	}
+	out.Passed = out.PassedTries == out.Tries
+	out.Seconds /= float64(len(tries))
+	out.Tokens /= int64(len(tries))
+	return out
 }
 
 // agentTestRun is one run of an agent's cases.
@@ -121,6 +183,40 @@ type agentTestRun struct {
 	Total   int               `json:"total"`
 	Stopped bool              `json:"stopped,omitempty"`
 	Results []agentTestResult `json:"results"`
+	// How it was run: each case's tries, the lead level it ran at ("" is
+	// the agent's own), and the build. A run from before these reads as one
+	// try at the agent's own level.
+	Tries   int    `json:"tries,omitempty"`
+	LeadUse string `json:"lead_use,omitempty"`
+	Version string `json:"version,omitempty"`
+	// Baseline is the run the others are compared with: one per agent, kept
+	// past the last runs.
+	Baseline bool `json:"baseline,omitempty"`
+}
+
+// settings is how the run was made, in words: "3 tries each, Hybrid".
+func (r agentTestRun) settings() string {
+	var parts []string
+	if r.Tries > 1 {
+		parts = append(parts, fmt.Sprintf("%d tries each", r.Tries))
+	}
+	if r.LeadUse != "" {
+		parts = append(parts, leadUseLabel(r.LeadUse))
+	}
+	return strings.Join(parts, ", ")
+}
+
+// averages are the run's average seconds and tokens per try, over the cases
+// it ran.
+func (r agentTestRun) averages() (seconds float64, tokens int64) {
+	if len(r.Results) == 0 {
+		return 0, 0
+	}
+	for _, res := range r.Results {
+		seconds += res.Seconds
+		tokens += res.Tokens
+	}
+	return seconds / float64(len(r.Results)), tokens / int64(len(r.Results))
 }
 
 // --- holding -----------------------------------------------------------------
@@ -139,6 +235,52 @@ func inAgentTest(ctx context.Context) bool {
 	}
 	on, _ := ctx.Value(agentTestKey{}).(bool)
 	return on
+}
+
+// agentTestLeadKey carries the lead level a test runs its agent at.
+type agentTestLeadKey struct{}
+
+type agentTestLead struct{ agentID, use string }
+
+// withAgentTestLead has the test's turns of agentID run at lead level use,
+// on a copy of the agent: the record is not changed.
+func withAgentTestLead(ctx context.Context, agentID, use string) context.Context {
+	if use == "" {
+		return ctx
+	}
+	return context.WithValue(ctx, agentTestLeadKey{}, agentTestLead{agentID, use})
+}
+
+// testedAgentFor is a run's agent as the test asks for it: the tested agent
+// at the test's lead level, any other agent (one it hands work to) as it is.
+// The level goes onto the agent's own fields, so every gate that reads them
+// (a private agent never reaching the lead, the deployment's ceiling on
+// consulting) decides as it would for the agent set that way.
+func testedAgentFor(ctx context.Context, a AgentRecord) AgentRecord {
+	if !inAgentTest(ctx) {
+		return a
+	}
+	if l, ok := ctx.Value(agentTestLeadKey{}).(agentTestLead); ok && l.agentID == a.ID {
+		applyLeadUse(RootDB, &a, l.use)
+	}
+	return a
+}
+
+// leadUseLabel is a lead level as the editor names it.
+func leadUseLabel(v string) string {
+	switch v {
+	case leadUseOff:
+		return "Worker only"
+	case leadUseConsult:
+		return "Lead as consultant"
+	case leadUseHybrid:
+		return "Hybrid"
+	case leadUsePlan:
+		return "Lead orchestrates"
+	case leadUseLead:
+		return "Lead only"
+	}
+	return v
 }
 
 // agentTestHeldText is what a held call answers.
@@ -464,6 +606,10 @@ type agentTestRunner struct {
 	owner string
 	agent AgentRecord
 	st    *agentTestState
+	// tries is how many times each case runs, and leadUse the lead level
+	// it runs at ("" is the agent's own).
+	tries   int
+	leadUse string
 	// newCase is a seam for tests.
 	newCase func(t AgentTest) *agentTestCase
 }
@@ -477,30 +623,39 @@ func (tr *agentTestRunner) caseFor(t AgentTest) *agentTestCase {
 
 func (tr *agentTestRunner) run(ctx context.Context) agentTestRun {
 	started := time.Now()
-	run := agentTestRun{ID: fmt.Sprintf("%d", started.UnixNano()), AgentID: tr.agent.ID, By: tr.owner, Started: started, Total: len(tr.agent.Tests)}
+	tries := max(tr.tries, 1)
+	run := agentTestRun{ID: fmt.Sprintf("%d", started.UnixNano()), AgentID: tr.agent.ID, By: tr.owner, Started: started,
+		Total: len(tr.agent.Tests), Tries: tries, LeadUse: tr.leadUse, Version: AppVersion}
+	ctx = withAgentTestLead(ctx, tr.agent.ID, tr.leadUse)
 	tick := time.NewTicker(2 * time.Second)
 	defer tick.Stop()
+cases:
 	for i, t := range tr.agent.Tests {
-		if ctx.Err() != nil {
-			run.Stopped = true
-			break
-		}
-		done := make(chan agentTestResult, 1)
-		go func() { done <- tr.caseFor(t).do(ctx) }()
-		var res agentTestResult
-	wait:
-		for {
-			tr.st.set(fmt.Sprintf("Case %d of %d - %d passed - %s", i+1, len(tr.agent.Tests), run.Passed, agentTestElapsed(started)))
-			select {
-			case res = <-done:
-				break wait
-			case <-tick.C:
+		var done []agentTestResult
+		for try := 1; try <= tries; try++ {
+			if ctx.Err() != nil {
+				run.Stopped = true
+				break cases
 			}
+			res := tr.waitFor(ctx, t, func() string {
+				where := fmt.Sprintf("Case %d of %d", i+1, len(tr.agent.Tests))
+				if tries > 1 {
+					where += fmt.Sprintf(", try %d of %d", try, tries)
+				}
+				return fmt.Sprintf("%s - %d passed - %s", where, run.Passed, agentTestElapsed(started))
+			})
+			if ctx.Err() != nil && res.Error != "" {
+				// Stopped inside this try: the case's finished tries are
+				// kept only when it had some.
+				if len(done) > 0 {
+					run.Results = append(run.Results, combineTries(done))
+				}
+				run.Stopped = true
+				break cases
+			}
+			done = append(done, res)
 		}
-		if ctx.Err() != nil && res.Error != "" {
-			run.Stopped = true
-			break
-		}
+		res := combineTries(done)
 		if res.Passed {
 			run.Passed++
 		}
@@ -508,6 +663,22 @@ func (tr *agentTestRunner) run(ctx context.Context) agentTestRun {
 	}
 	run.Seconds = time.Since(started).Seconds()
 	return run
+}
+
+// waitFor runs one try of t, saying where the run is every couple of seconds.
+func (tr *agentTestRunner) waitFor(ctx context.Context, t AgentTest, where func() string) agentTestResult {
+	done := make(chan agentTestResult, 1)
+	go func() { done <- tr.caseFor(t).do(ctx) }()
+	tick := time.NewTicker(2 * time.Second)
+	defer tick.Stop()
+	for {
+		tr.st.set(where())
+		select {
+		case res := <-done:
+			return res
+		case <-tick.C:
+		}
+	}
 }
 
 func agentTestElapsed(since time.Time) string {
@@ -521,6 +692,9 @@ func agentTestElapsed(since time.Time) string {
 // agentTestOutcome is a finished run in a line.
 func agentTestOutcome(r agentTestRun) string {
 	s := fmt.Sprintf("%d of %d passed in %s", r.Passed, len(r.Results), agentTestDuration(r.Seconds))
+	if how := r.settings(); how != "" {
+		s += " (" + how + ")"
+	}
 	if r.Stopped {
 		s += fmt.Sprintf(", stopped with %d not run", r.Total-len(r.Results))
 	}
@@ -537,12 +711,67 @@ func agentTestDuration(sec float64) string {
 
 // --- storage -----------------------------------------------------------------
 
+// saveAgentTestRun keeps r and drops the oldest past the last runs kept. The
+// baseline is not one of them: it stays until another takes its place.
 func saveAgentTestRun(udb Database, r agentTestRun) {
 	udb.Set(agentTestTable, r.AgentID+"/"+r.ID, r)
-	runs := agentTestRuns(udb, r.AgentID)
-	for _, old := range runs[min(len(runs), agentTestRunsKept):] {
-		udb.Unset(agentTestTable, old.AgentID+"/"+old.ID)
+	kept := 0
+	for _, old := range agentTestRuns(udb, r.AgentID) {
+		if old.Baseline {
+			continue
+		}
+		if kept++; kept > agentTestRunsKept {
+			udb.Unset(agentTestTable, old.AgentID+"/"+old.ID)
+		}
 	}
+}
+
+// keepAsBaseline makes the run runID the agent's baseline, and the one before
+// an ordinary run again (dropped in its turn with the others).
+func keepAsBaseline(udb Database, agentID, runID string) bool {
+	found := false
+	for _, r := range agentTestRuns(udb, agentID) {
+		want := r.ID == runID
+		found = found || want
+		if r.Baseline != want {
+			r.Baseline = want
+			udb.Set(agentTestTable, r.AgentID+"/"+r.ID, r)
+		}
+	}
+	return found
+}
+
+// agentTestBaseline is the agent's baseline run, if it has one.
+func agentTestBaseline(runs []agentTestRun) (agentTestRun, bool) {
+	for _, r := range runs {
+		if r.Baseline {
+			return r, true
+		}
+	}
+	return agentTestRun{}, false
+}
+
+// agentTestSettings is how a person runs an agent's tests: tries per case
+// and the lead level. Kept with the runs, per person and agent, not on the
+// agent: it is how this person tests it, not how the agent works.
+type agentTestSettings struct {
+	Tries   int    `json:"tries"`
+	LeadUse string `json:"lead_use"`
+}
+
+// agentTestTryChoices are the tries a run may take per case.
+var agentTestTryChoices = []int{1, 3, 5}
+
+// The key sits outside every "<agent id>/" prefix the runs are found by.
+func agentTestSettingsKey(agentID string) string { return "settings:" + agentID }
+
+func loadAgentTestSettings(udb Database, agentID string) agentTestSettings {
+	var s agentTestSettings
+	udb.Get(agentTestTable, agentTestSettingsKey(agentID), &s)
+	if !slices.Contains(agentTestTryChoices, s.Tries) {
+		s.Tries = 1
+	}
+	return s
 }
 
 // agentTestRuns is an agent's kept runs, newest first.
@@ -594,8 +823,18 @@ func (T *OrchestrateApp) agentTestsAction(c *jsonapi.Call) (any, error) {
 		return nil, err
 	}
 	n := len(a.Tests)
+	set := loadAgentTestSettings(c.UDB, a.ID)
+	turns := n * set.Tries
 	desc := fmt.Sprintf("Runs its %d %s as real turns, one after another. Each is a full turn on its own models, so it costs what %s.",
 		n, plural2(n, "case", "cases"), plural2(n, "that turn would", "those turns would"))
+	if set.Tries > 1 || set.LeadUse != "" {
+		how := agentTestRun{Tries: set.Tries, LeadUse: set.LeadUse}.settings()
+		desc = fmt.Sprintf("Runs its %d %s %s: %d turns, one after another, each costing what a real turn would.",
+			n, plural2(n, "case", "cases"), how, turns)
+	}
+	if turns > agentTestMaxTurns {
+		desc += fmt.Sprintf(" That is more than the %d a run may take: fewer tries, or fewer cases.", agentTestMaxTurns)
+	}
 	if n == 0 {
 		desc = "Add a case above first."
 	}
@@ -624,6 +863,11 @@ func (T *OrchestrateApp) agentTestsStart(c *jsonapi.Call, _ struct{}) (any, erro
 	if len(a.Tests) > agentTestMaxCases {
 		return nil, jsonapi.BadRequest(fmt.Sprintf("this agent has %d cases, and a run takes at most %d: remove some first", len(a.Tests), agentTestMaxCases))
 	}
+	set := loadAgentTestSettings(c.UDB, a.ID)
+	if turns := len(a.Tests) * set.Tries; turns > agentTestMaxTurns {
+		return nil, jsonapi.BadRequest(fmt.Sprintf("%d cases at %d tries is %d turns, and a run takes at most %d: fewer tries, or fewer cases",
+			len(a.Tests), set.Tries, turns, agentTestMaxTurns))
+	}
 	st := agentTestStateFor(c.User, a.ID)
 	st.mu.Lock()
 	if st.running {
@@ -634,7 +878,7 @@ func (T *OrchestrateApp) agentTestsStart(c *jsonapi.Call, _ struct{}) (any, erro
 	ctx, cancel := context.WithCancel(context.WithoutCancel(c.R.Context()))
 	st.running, st.progress, st.outcome, st.cancel = true, "Starting", "", cancel
 	st.mu.Unlock()
-	tr := &agentTestRunner{T: T, udb: c.UDB, owner: c.User, agent: a, st: st}
+	tr := &agentTestRunner{T: T, udb: c.UDB, owner: c.User, agent: a, st: st, tries: set.Tries, leadUse: set.LeadUse}
 	go func() {
 		defer cancel()
 		run := tr.run(ctx)
@@ -711,6 +955,7 @@ func (T *OrchestrateApp) latestRows(runs []agentTestRun) []map[string]any {
 			"held":    strings.Join(r.Held, "\n"),
 			"called":  strings.Join(r.Called, ", "),
 			"seconds": fmt.Sprintf("%.0fs", r.Seconds),
+			"score":   r.score(),
 			"tokens":  r.Tokens,
 			"ran_on":  r.RanOn,
 			"reply":   r.Reply,
@@ -804,4 +1049,181 @@ func (T *OrchestrateApp) agentTestsAbout(r *http.Request) (string, error) {
 		b.WriteString("\n" + UntrustedFence("how recent conversations with it began", "- "+strings.Join(asks, "\n- ")) + "\n")
 	}
 	return b.String(), nil
+}
+
+// --- run settings ------------------------------------------------------------
+
+// testLeadOptions are the lead levels a test may run the agent at: its own
+// setting, or any level its editor offers it. None where the editor offers
+// none (no distinct lead, or an agent that must stay private).
+func (T *OrchestrateApp) testLeadOptions(a AgentRecord) []ui.SelectOption {
+	opts := []ui.SelectOption{{Value: "", Label: "As the agent is set"}}
+	show := T.HasDistinctLead() && !(agentForcesPrivate(a) && !AllLLMsPrivate())
+	if !show {
+		return opts
+	}
+	for _, o := range leadUseField(true, a).Options {
+		opts = append(opts, ui.SelectOption{Value: o.Value, Label: o.Label})
+	}
+	return opts
+}
+
+// testTryOptions are the tries a run may take per case.
+func testTryOptions() []ui.SelectOption {
+	var opts []ui.SelectOption
+	for _, n := range agentTestTryChoices {
+		label := "Once"
+		if n > 1 {
+			label = fmt.Sprintf("%d times", n)
+		}
+		opts = append(opts, ui.SelectOption{Value: fmt.Sprint(n), Label: label})
+	}
+	return opts
+}
+
+func (T *OrchestrateApp) agentTestsSettings(c *jsonapi.Call) (any, error) {
+	a, err := T.testedAgent(c)
+	if err != nil {
+		return nil, err
+	}
+	s := loadAgentTestSettings(c.UDB, a.ID)
+	return map[string]any{"tries": fmt.Sprint(s.Tries), "lead_use": s.LeadUse}, nil
+}
+
+// agentTestsSettingsSave takes what the form changed: tries, lead_use or
+// both.
+func (T *OrchestrateApp) agentTestsSettingsSave(c *jsonapi.Call, in map[string]any) (any, error) {
+	a, err := T.testedAgent(c)
+	if err != nil {
+		return nil, err
+	}
+	s := loadAgentTestSettings(c.UDB, a.ID)
+	if v, ok := in["tries"]; ok {
+		var n int
+		if _, err := fmt.Sscan(fmt.Sprint(v), &n); err != nil || !slices.Contains(agentTestTryChoices, n) {
+			return nil, jsonapi.BadRequest("tries must be one of 1, 3 or 5")
+		}
+		s.Tries = n
+	}
+	if v, ok := in["lead_use"]; ok {
+		use := strings.TrimSpace(fmt.Sprint(v))
+		if v == nil {
+			use = ""
+		}
+		offered := false
+		for _, o := range T.testLeadOptions(a) {
+			offered = offered || o.Value == use
+		}
+		if !offered {
+			return nil, jsonapi.BadRequest("this agent cannot be tested at that lead level")
+		}
+		s.LeadUse = use
+	}
+	c.UDB.Set(agentTestTable, agentTestSettingsKey(a.ID), s)
+	return map[string]any{"ok": true}, nil
+}
+
+// --- baseline ----------------------------------------------------------------
+
+// runLabel is a run as a comparison names it: its build, how it ran, when.
+func runLabel(r agentTestRun) string {
+	parts := []string{firstNonEmpty(r.Version, "an earlier build")}
+	if how := r.settings(); how != "" {
+		parts = append(parts, how)
+	}
+	parts = append(parts, r.Started.Format("Jan 2 15:04"))
+	return strings.Join(parts, ", ")
+}
+
+// runSummary is a run's totals in a sentence.
+func runSummary(r agentTestRun) string {
+	sec, tok := r.averages()
+	return fmt.Sprintf("%d of %d passed, %.0fs and %s tokens a try on average", r.Passed, len(r.Results), sec, humanCount(tok))
+}
+
+func humanCount(n int64) string {
+	s := fmt.Sprint(n)
+	for i := len(s) - 3; i > 0; i -= 3 {
+		s = s[:i] + "," + s[i:]
+	}
+	return s
+}
+
+// agentTestsBaselineAction is the row that keeps the latest run as the
+// baseline, saying what the baseline is now and how the latest run compares.
+func (T *OrchestrateApp) agentTestsBaselineAction(c *jsonapi.Call) (any, error) {
+	a, err := T.testedAgent(c)
+	if err != nil {
+		return nil, err
+	}
+	runs := agentTestRuns(c.UDB, a.ID)
+	if len(runs) == 0 {
+		return []map[string]any{}, nil
+	}
+	latest := runs[0]
+	desc := "No baseline yet. Keep a run as the baseline, and every run after it is compared with it here: run once, change the agent or install another build, run again."
+	if base, ok := agentTestBaseline(runs); ok {
+		desc = "Baseline (" + runLabel(base) + "): " + runSummary(base) + "."
+		if base.ID != latest.ID {
+			desc += " Latest (" + runLabel(latest) + "): " + runSummary(latest) + "."
+		} else {
+			desc += " It is the latest run."
+		}
+	}
+	return []map[string]any{{"id": latest.ID, "Label": "Keep the latest run as the baseline", "Desc": desc}}, nil
+}
+
+func (T *OrchestrateApp) agentTestsKeepBaseline(c *jsonapi.Call, _ struct{}) (any, error) {
+	a, err := T.testedAgent(c)
+	if err != nil {
+		return nil, err
+	}
+	runs := agentTestRuns(c.UDB, a.ID)
+	if len(runs) == 0 {
+		return nil, jsonapi.BadRequest("run the tests first")
+	}
+	keepAsBaseline(c.UDB, a.ID, runs[0].ID)
+	return map[string]any{"ok": true, "message": "Kept as the baseline."}, nil
+}
+
+// agentTestsCompare is the latest run's cases beside the baseline's.
+func (T *OrchestrateApp) agentTestsCompare(c *jsonapi.Call) (any, error) {
+	a, err := T.testedAgent(c)
+	if err != nil {
+		return nil, err
+	}
+	return compareRows(agentTestRuns(c.UDB, a.ID)), nil
+}
+
+// compareRows sets each case of the latest run beside the baseline's, by its
+// share of tries passed: Better, Worse, Same, or New where the baseline did
+// not have it. Empty with no baseline, or when the latest run is it.
+func compareRows(runs []agentTestRun) []map[string]any {
+	rows := []map[string]any{}
+	base, ok := agentTestBaseline(runs)
+	if !ok || len(runs) == 0 || runs[0].ID == base.ID {
+		return rows
+	}
+	was := map[string]agentTestResult{}
+	for _, r := range base.Results {
+		was[r.Ask] = r
+	}
+	for _, r := range runs[0].Results {
+		row := map[string]any{"ask": truncateRunes(r.Ask, 160), "latest": r.score(), "baseline": "", "change": "New",
+			"seconds": fmt.Sprintf("%.0fs", r.Seconds)}
+		if b, had := was[r.Ask]; had {
+			row["baseline"] = b.score()
+			switch {
+			case r.rate() > b.rate():
+				row["change"] = "Better"
+			case r.rate() < b.rate():
+				row["change"] = "Worse"
+			default:
+				row["change"] = "Same"
+			}
+			row["seconds"] = fmt.Sprintf("%.0fs (was %.0fs)", r.Seconds, b.Seconds)
+		}
+		rows = append(rows, row)
+	}
+	return rows
 }
