@@ -789,11 +789,16 @@ select:-webkit-autofill {
   left: 0.55rem; top: 0.35rem; bottom: 0.35rem;
   border-left: 2px solid var(--border);
 }
-/* A group's name above its entries (Section.Group on a page-level rail). */
+/* A group's name above its entries (Section.Group on a page-level rail).
+ * It needs clear room under it: at 0.15rem it sat closer to the entry below
+ * than the entries sit to each other, and read as that button's label rather
+ * than the heading of the run. A group after the first also starts below a
+ * hairline, so the break between groups is drawn, not just spaced. */
 .ui-secnav-group {
-  padding: 0.7rem 0.7rem 0.15rem; font-size: var(--fs-2xs); font-weight: 600;
+  padding: 0.75rem 0.7rem 0.45rem; font-size: var(--fs-2xs); font-weight: 600;
   letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-mute);
 }
+.ui-secnav-group:not(:first-child) { margin-top: 0.35rem; border-top: 1px solid var(--border); }
 .ui-secnav-group:first-child { padding-top: 0.1rem; }
 .ui-secnav-item.active {
   background: var(--accent-soft, color-mix(in srgb, var(--accent) 16%, transparent));
