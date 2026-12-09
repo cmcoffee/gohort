@@ -141,6 +141,9 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		b.WriteString("runs")
 	}
 	b.WriteString("; until=\"...\" makes it an objective judged after each run, stopped when true (max_attempts bounds the tries).\n")
+	if !hasOp {
+		b.WriteString("Work that takes hours toward a goal is a task of your own with until=the goal, time=\"every 1 minute\", back_to_back=true and work_hours to bound it: its first run sets a plan, and each run after picks it up where the last one stopped.\n")
+	}
 	b.WriteString("Other actions: list (everything scheduled, and which are linked), get (one IN FULL; list shortens), edit (name + then to replace what it does, find + replace for one passage, or append a line; timing, link group and goal stay; to add a rule append it, never retype a mission you saw shortened), pause / resume (by name, or a link group's id for the whole group), ")
 	if hasOp {
 		b.WriteString("run_now / ")
@@ -169,6 +172,11 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		"days":         {Type: "string", Description: "(every, optional) \"weekdays\", \"weekends\" or day names (\"mon,wed,fri\"). Omit for every day or when time names the days."},
 		"until":        {Type: "string", Description: "(every / monitors, optional) Makes it an OBJECTIVE: the goal in plain words that makes it DONE, judged after each run from what it did; it stops when true."},
 		"max_attempts": {Type: "integer", Description: "(with until, optional) How many runs may end with the goal unmet before it stops trying."},
+	}
+	if !hasOp {
+		// A long-running task of its own (schedule_until.go).
+		params["back_to_back"] = ToolParam{Type: "boolean", Description: "(every, optional) Count the time between runs from when a run ends, so runs never overlap: with time \"every 1 minute\" one run starts as the last ends."}
+		params["work_hours"] = ToolParam{Type: "integer", Description: "(every, optional) Stop after it has worked this many hours in all, counting only the time its runs take."}
 	}
 	if hasOp {
 		for k, v := range map[string]ToolParam{
@@ -778,10 +786,13 @@ func scheduleOwnRecurring(rec recurringImpl, cron string, interval int, then, na
 			m[k] = v
 		}
 	}
-	for _, k := range []string{"times_per_day", "min_gap_minutes", "max_gap_minutes", "max_attempts"} {
+	for _, k := range []string{"times_per_day", "min_gap_minutes", "max_gap_minutes", "max_attempts", "work_hours"} {
 		if v := oArgInt(args, k); v > 0 {
 			m[k] = v
 		}
+	}
+	if oArgBool(args, "back_to_back") {
+		m["back_to_back"] = true
 	}
 	if v := oArgInt(args, "stop_after"); v > 0 {
 		m["max_fires"] = v

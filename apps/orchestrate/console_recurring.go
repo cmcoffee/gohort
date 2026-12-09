@@ -27,7 +27,10 @@ type consoleRecurringRow struct {
 	// which meant a task that had both a goal and a park could only say one of
 	// them — and State is the cell that answers "is it running".
 	Objective string `json:"objective,omitempty"`
-	Failing   string `json:"failing,omitempty"`
+	// Progress is a long-running task's plan and hours (schedule_until.go): "step
+	// 3 of 7 done - worked 2h 10m of 8h".
+	Progress string `json:"progress,omitempty"`
+	Failing  string `json:"failing,omitempty"`
 	// Guarded says a guardrail keeps stopping the task ("stopped by guardrail
 	// "..." 3 times in a row"); empty while it is not. A stopped fire is not a
 	// failure, so Failing never said it.
@@ -98,6 +101,7 @@ func consoleRecurringRows(user, agentID string) []consoleRecurringRow {
 		}
 		// Where an objective stands, for the rows that have a goal.
 		row.Objective = objectiveStateLabel(rt.Payload.objective())
+		row.Progress = recurringProgressLabel(rt.Payload)
 		// A next run that is not on the cadence needs a reason, or it is a time
 		// nobody chose and nothing explains. Two things move one: a failing
 		// streak, which Failing reports with its count, and an attempt that
@@ -381,6 +385,7 @@ func (T *OrchestrateApp) handleConsoleRecurringGet(c *jsonapi.Call) (any, error)
 			"cadence":          recurringDetail(p),
 			"timing":           recurringTimingOut(p),
 			"until":            recurringUntilOut(p),
+			"after_end":        p.AfterEnd,
 			"linked":           p.LinkGroup != "",
 		}, nil
 	}
@@ -416,6 +421,9 @@ func (T *OrchestrateApp) handleConsoleRecurringUpdate(c *jsonapi.Call, body stru
 	// For is the "Who does it" picker: "" for the agent itself, or a
 	// sub-agent's id. Sent only when it was changed.
 	For *string `json:"for"`
+	// AfterEnd, when sent, counts the gap from when a run ends (schedule_until.go);
+	// omitted keeps what the task has.
+	AfterEnd *bool `json:"after_end"`
 }) (any, error) {
 	r := c.R
 	user := c.User
@@ -475,10 +483,17 @@ func (T *OrchestrateApp) handleConsoleRecurringUpdate(c *jsonapi.Call, body stru
 		// the thing it was created to reach, and the judge's verdicts go with
 		// it. The Scheduler now prints that objective on the very row whose
 		// Edit button lands here, which is how this was found.
-		Until:           found.Until,
-		MaxAttempts:     found.MaxAttempts,
-		Attempts:        found.Attempts,
-		AttemptsBase:    found.AttemptsBase,
+		Until:        found.Until,
+		MaxAttempts:  found.MaxAttempts,
+		Attempts:     found.Attempts,
+		AttemptsBase: found.AttemptsBase,
+		// A long-running task's work so far, and its settings, travel the
+		// same way: a retime that dropped the plan would send the next run
+		// back to step one.
+		Plan:            found.Plan,
+		WorkedSeconds:   found.WorkedSeconds,
+		AfterEnd:        found.AfterEnd,
+		MaxHours:        found.MaxHours,
 		Pattern:         strings.ToLower(strings.TrimSpace(body.Pattern)),
 		IntervalSeconds: body.IntervalMinutes * 60,
 		TimesPerDay:     body.TimesPerDay,
@@ -488,6 +503,9 @@ func (T *OrchestrateApp) handleConsoleRecurringUpdate(c *jsonapi.Call, body stru
 	}
 	if body.Timing != nil {
 		spec.Timing = *body.Timing
+	}
+	if body.AfterEnd != nil {
+		spec.AfterEnd = *body.AfterEnd
 	}
 	if body.Until != nil {
 		if err := applyRecurringUntil(&spec, user, *body.Until); err != nil {
@@ -577,6 +595,8 @@ func (T *OrchestrateApp) handleConsoleRecurringCreate(c *jsonapi.Call, body stru
 	// For is the "Who does it" picker: a sub-agent of agent_id that the
 	// task is handed to, or "" for agent_id itself.
 	For string `json:"for"`
+	// AfterEnd counts the gap from when a run ends (schedule_until.go).
+	AfterEnd bool `json:"after_end"`
 }) (any, error) {
 	user := c.User
 	agentID := strings.TrimSpace(body.AgentID)
@@ -615,6 +635,7 @@ func (T *OrchestrateApp) handleConsoleRecurringCreate(c *jsonapi.Call, body stru
 		MinGapSeconds:   body.MinGapMinutes * 60,
 		MaxGapSeconds:   body.MaxGapMinutes * 60,
 		MaxFires:        body.MaxFires,
+		AfterEnd:        body.AfterEnd,
 	}
 	if body.Timing != nil {
 		spec.Timing = *body.Timing

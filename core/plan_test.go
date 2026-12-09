@@ -475,3 +475,27 @@ func TestRevisionIsCapped(t *testing.T) {
 		t.Errorf("past the cap the tool must refuse and say why: %q", last)
 	}
 }
+
+// A plan carried into another run keeps its steps and what they found, and
+// gets its revisions and its gap report back. A copy does not move with the
+// plan it was taken from.
+func TestAPlanCarriedIntoANewRun(t *testing.T) {
+	p := &WorkPlan{}
+	p.SetSteps([]string{"One", "Two"}, []string{"a", "b"})
+	p.RecordFindings(1, "found")
+	p.IncrRevision()
+	p.IncrRevision()
+	p.MarkGapsReported()
+	c := p.Copy()
+	p.NewRun()
+	if p.RevisionCount() != 0 || p.GapsReported() {
+		t.Errorf("a new run kept revisions %d, gaps reported %v", p.RevisionCount(), p.GapsReported())
+	}
+	if s := p.Snapshot(); len(s) != 2 || s[0].Findings != "found" {
+		t.Errorf("a new run lost the steps: %+v", s)
+	}
+	p.SetStatus(2, WorkStepDone)
+	if c.RevisionCount() != 2 || c.StatusOf(2) == WorkStepDone {
+		t.Errorf("the copy moved with the plan: revisions %d, step 2 %q", c.RevisionCount(), c.StatusOf(2))
+	}
+}

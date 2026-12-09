@@ -95,6 +95,15 @@ type RecurringSpec struct {
 	// stalling would get an unlimited supply of them by being retimed.
 	Attempts     []ObjectiveAttempt
 	AttemptsBase int
+
+	// A long-running task's settings (schedule_until.go): back to back, and its
+	// budget in hours of work.
+	AfterEnd bool
+	MaxHours int
+	// And what it has done, carried over by an edit like the objective's
+	// history: the plan its runs are working, and the hours already worked.
+	Plan          *WorkPlan
+	WorkedSeconds int
 }
 
 // isContinuousRandom reports the unbounded spaced-random shape: pattern=random

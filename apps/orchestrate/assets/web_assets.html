@@ -7236,13 +7236,15 @@
         // The shared sections, so this reads the same as every other kind.
         // A task's run cap and its goal are its Until.
         var collectTiming = schedTimingFields(host, task.timing);
-        var collectUntil = schedUntilFields(host, task.until, {unit: 'runs'});
+        var afterEnd = schedAfterEndField(host, task.after_end);
+        var collectUntil = schedUntilFields(host, task.until, {unit: 'runs', hours: true});
         return function collect() {
           var t = collectTiming();
           if (!t) return null;
           var u = collectUntil();
           if (!u) return null;
           t.until = u.until;
+          t.after_end = afterEnd.get();
           return t;
         };
       }
@@ -7753,6 +7755,13 @@
           }
           if (kindRadios[kind]) kindRadios[kind].checked = true;
           if (kind === 'monitor') monSay();
+          syncLong();
+        }
+        // Back to back and the hours of work are an agent's task's alone.
+        var afterEnd = null;
+        function syncLong() {
+          if (afterEnd) afterEnd.el.style.display = kind === 'agent' ? '' : 'none';
+          if (collectUntil && collectUntil.showHours) collectUntil.showHours(kind === 'agent');
         }
         var whenHost = null;
         syncWatch();
@@ -7764,8 +7773,11 @@
         var collectTiming, collectUntil;
         function drawWhen(timing, until) {
           whenHost.textContent = '';
+          var wasAfter = afterEnd ? afterEnd.get() : false;
           collectTiming = schedTimingFields(whenHost, timing);
-          collectUntil = schedUntilFields(whenHost, until, {unit: 'runs'});
+          afterEnd = schedAfterEndField(whenHost, wasAfter);
+          collectUntil = schedUntilFields(whenHost, until, {unit: 'runs', hours: true});
+          syncLong();
         }
         drawWhen({how: 'every', every_seconds: 1800}, null);
         schedAttachHalf(m, whenHost);
@@ -7848,6 +7860,10 @@
             } else if (fields.timing || fields.until) {
               drawWhen(fields.timing || now.timing || {how: 'every', every_seconds: 1800}, fields.until || now.until || null);
               changed.push(whenHost);
+            }
+            if (kind === 'agent' && fields.after_end != null && afterEnd && afterEnd.get() !== !!fields.after_end) {
+              afterEnd.set(fields.after_end);
+              if (changed.indexOf(whenHost) < 0) changed.push(whenHost);
             }
             [nameIn, promptIn, subjectIn, machineSel, agentPane, machinePane, whenHost, watchSel, urlIn, pathIn, regexIn,
               opSel, threshIn, toolIn, toolArgsIn, scriptIn, checkIn, matchIn, briefIn, notifySel, monWhenHost].forEach(function(el) {
@@ -7956,6 +7972,7 @@
           if (!u) return;
           body.timing = t.timing;
           body.until = u.until;
+          if (kind === 'agent' && afterEnd) body.after_end = afterEnd.get();
           createBtn.disabled = true;
           fetch(url, {
             method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
@@ -7994,6 +8011,8 @@
         {field: 'stop_after', label: 'Stop after this many runs', type: 'number'},
         {field: 'goal', label: 'Done when this is true'},
         {field: 'max_attempts', label: 'Tries at the goal', type: 'number'},
+        {field: 'work_hours', label: 'Stop after this many hours of work (agent)', type: 'number'},
+        {field: 'back_to_back', label: 'Time between runs counted from when a run ends (agent)', type: 'toggle'},
         {field: 'current_timing', label: 'When it runs now, as stored (read only)'},
         {field: 'current_until', label: 'When it stops now, as stored (read only)'}
       ];
@@ -8389,12 +8408,15 @@
         var unit = opts.unit || 'runs';
         var goals = opts.goal !== false && until.has_goal !== false;
         var hasDate = !!until.stop_on, hasRuns = (parseInt(until.max_runs, 10) || 0) > 0, hasGoal = goals && !!(until.goal || '').trim();
+        // A recurring task's budget in hours of work (schedule_until.go), only
+        // where opts.hours offers it.
+        var hasHours = !!opts.hours && (parseInt(until.max_hours, 10) || 0) > 0;
 
         // One choice first: indefinitely, or until something. The conditions
         // only show once "Until..." is picked, so a schedule that runs forever
         // reads as one line.
         // Two radios rather than a dropdown: both choices in view, one click.
-        var limited = hasDate || hasRuns || hasGoal;
+        var limited = hasDate || hasRuns || hasGoal || hasHours;
         var group = 'sched-until-' + Math.random().toString(36).slice(2);
         var modeWrap = document.createElement('div');
         modeWrap.style.cssText = 'display:flex;align-items:center;gap:1rem;flex-wrap:wrap';
@@ -8450,6 +8472,26 @@
         var afterRuns = check(runsLabel, hasRuns);
         box.appendChild(line(afterRuns, runsWrap));
 
+        var hours = null, afterHours = null, hoursLine = null;
+        if (opts.hours) {
+          hours = schedNum(hasHours ? until.max_hours : '', 1);
+          hours.style.maxWidth = '6rem';
+          var hoursWrap = document.createElement('span');
+          hoursWrap.style.cssText = 'display:inline-flex;align-items:center;gap:0.4rem';
+          hoursWrap.appendChild(hours);
+          hoursWrap.appendChild(document.createTextNode('hours of work'));
+          if (until.worked) {
+            var hw = document.createElement('span');
+            hw.className = 'ui-orch-modal-help';
+            hw.textContent = '(' + until.worked + ' so far)';
+            hoursWrap.appendChild(hw);
+          }
+          afterHours = check('It has worked a number of hours', hasHours);
+          hoursLine = line(afterHours, hoursWrap);
+          box.appendChild(hoursLine);
+        }
+        function hoursOffered() { return !!hoursLine && hoursLine.style.display !== 'none'; }
+
         var goal = null, tries = null, untilGoal = null;
         if (goals) {
           goal = schedTxt(until.goal || '', 'what must be true, e.g. the PR is merged');
@@ -8478,10 +8520,12 @@
         untilRadio.addEventListener('change', sync);
         sync();
 
-        return function collect() {
+        function collect() {
           var out = {stop_on: '', max_runs: 0, goal: '', max_attempts: 0};
+          // Sent only where it is offered: left out, the task keeps its own.
+          if (hoursOffered()) out.max_hours = 0;
           if (untilRadio.checked) {
-            var any = onDate.cb.checked || afterRuns.cb.checked || (untilGoal && untilGoal.cb.checked);
+            var any = onDate.cb.checked || afterRuns.cb.checked || (untilGoal && untilGoal.cb.checked) || (hoursOffered() && afterHours.cb.checked);
             if (!any) { window.uiAlert('Pick what it runs until, or choose Indefinitely.'); return null; }
             if (onDate.cb.checked) {
               if (!date.value) { window.uiAlert('Pick the last day it runs.'); return null; }
@@ -8499,10 +8543,39 @@
               var t = tries ? parseInt(tries.value, 10) : 0;
               out.max_attempts = isNaN(t) || t < 1 ? 0 : t;
             }
+            if (hoursOffered() && afterHours.cb.checked) {
+              var h = parseInt(hours.value, 10);
+              if (isNaN(h) || h < 1) { window.uiAlert('Enter how many hours of work, 1 or more.'); return null; }
+              out.max_hours = h;
+            }
           }
           if (!goals) delete out.goal;
           return {until: out};
-        };
+        }
+        // The new-task dialog offers hours only while it makes an agent's task.
+        collect.showHours = function(on) { if (hoursLine) hoursLine.style.display = on ? '' : 'none'; };
+        return collect;
+      }
+
+      // schedAfterEndField is a recurring task's back to back (schedule_until.go):
+      // an every-N gap counted from when a run ends, so its runs never overlap.
+      // Returns {el, get}.
+      function schedAfterEndField(host, on) {
+        var wrap = document.createElement('label');
+        wrap.style.cssText = 'display:block;margin:0.4rem 0;cursor:pointer';
+        var row = document.createElement('span');
+        row.style.cssText = 'display:inline-flex;align-items:center;gap:0.35rem;font-size:0.85rem';
+        var cb = document.createElement('input');
+        cb.type = 'checkbox'; cb.checked = !!on;
+        row.appendChild(cb);
+        row.appendChild(document.createTextNode('Count the time between runs from when a run ends'));
+        wrap.appendChild(row);
+        var help = document.createElement('div');
+        help.className = 'ui-orch-modal-help';
+        help.textContent = 'For a task that runs every so often: its runs never overlap, and every 1 minute runs one after another.';
+        wrap.appendChild(help);
+        host.appendChild(wrap);
+        return {el: wrap, get: function() { return cb.checked; }, set: function(v) { cb.checked = !!v; }};
       }
 
       // schedPeriodsFields is a monitor's: its cadence stays "every N", and

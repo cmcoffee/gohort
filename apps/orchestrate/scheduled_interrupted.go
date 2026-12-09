@@ -98,6 +98,13 @@ func (T *OrchestrateApp) recoverInterrupted() {
 		if strings.TrimSpace(p.Username) == "" || strings.TrimSpace(p.AgentID) == "" {
 			continue
 		}
+		if moveHeldRun(m, now) {
+			note := fmt.Sprintf("%s was cut off when gohort restarted (it started at %s). Its next run starts in a minute and picks up where this one got to.",
+				recurringName(p), m.Started.In(UserLocation(p.Username)).Format("15:04"))
+			appendCortexObs(UserDB(T.DB, p.Username), p.AgentID, recurringName(p), cortexKindScheduled, note)
+			Log("[orchestrate/scheduled] %q (agent=%s) was cut off by a restart (started %s): its held next run moved up", recurringName(p), p.AgentID, m.Started.Format(time.RFC3339))
+			continue
+		}
 		again, why := refireDecision(m, now, nextOccurrence(m.ArmedID))
 		if again {
 			if _, err := ScheduleTask(OrchestrateScheduledRefireKind, p, now.Add(refireAfter)); err != nil {

@@ -572,7 +572,7 @@ var scheduleAssistWords = []string{"kind", "name", "prompt", "machine_id", "subj
 // when it stops.
 var (
 	scheduleAssistTimingKeys = []string{"time", "days", "random", "times_per_day", "min_gap_minutes", "max_gap_minutes", "active_from", "active_to"}
-	scheduleAssistUntilKeys  = []string{"stop_on", "stop_after", "goal", "max_attempts"}
+	scheduleAssistUntilKeys  = []string{"stop_on", "stop_after", "goal", "max_attempts", "work_hours"}
 )
 
 // registerScheduleAssists puts the assist on its route, outside the console's
@@ -721,6 +721,7 @@ func writeScheduleAssistTimingWords(b *strings.Builder) {
 	b.WriteString("- random: true to run at random moments instead: with times_per_day (1 to 96 a day), or with min_gap_minutes and max_gap_minutes between runs.\n")
 	b.WriteString("- active_from, active_to: a daily window, HH:MM, for \"every\" and random timings: a run that would land outside it waits for the next opening.\n")
 	b.WriteString("- stop_on: the last day it runs, YYYY-MM-DD. stop_after: how many runs, then it stops. goal: what must be true for it to be done (\"the PR is merged\"), judged after each run at the cost of one model call a run, with max_attempts optional. Leave all of these out to run until it is stopped; use a goal only when the work has a real finish.\n")
+	b.WriteString("- work_hours: (an agent's task) stop after it has worked this many hours in all, counting only the time its runs take. back_to_back: (an agent's task) true to count an \"every\" gap from when a run ends, so its runs never overlap; with \"every 1 minute\" one run starts as the last one ends. Work that takes hours toward a goal is usually a goal with back_to_back and work_hours: its first run sets a plan, and each run after picks it up where the last one stopped.\n")
 	b.WriteString("current_timing and current_until show what the form holds now, as stored (days is a weekday mask with Sunday as 1 and 0 for every day; times are minutes after midnight). Never propose those two: propose the fields above, and only the ones that change. Call check_timing on a timing before you propose it.\n")
 }
 
@@ -944,13 +945,24 @@ func scheduleAssistFields(user string, got map[string]any, cur scheduleAssistNow
 		if _, ok := got["max_attempts"]; ok {
 			u.MaxAttempts = oArgInt(got, "max_attempts")
 		}
+		if _, ok := got["work_hours"]; ok {
+			u.MaxHours = oArgInt(got, "work_hours")
+		}
 		if _, err := stopAtFrom(user, u.StopOn); err != nil {
 			problems = append(problems, "when it stops, "+err.Error())
-		} else if u.MaxRuns < 0 || u.MaxAttempts < 0 {
+		} else if u.MaxRuns < 0 || u.MaxAttempts < 0 || u.MaxHours < 0 {
 			problems = append(problems, "when it stops, a count cannot be negative")
 		} else {
-			out["until"] = map[string]any{"stop_on": u.StopOn, "max_runs": u.MaxRuns, "goal": u.Goal, "max_attempts": u.MaxAttempts}
+			out["until"] = map[string]any{"stop_on": u.StopOn, "max_runs": u.MaxRuns, "goal": u.Goal, "max_attempts": u.MaxAttempts, "max_hours": u.MaxHours}
 		}
+	}
+	// Back to back (schedule_until.go) sits beside the timing in the form.
+	if v, ok := got["back_to_back"]; ok {
+		on, isBool := v.(bool)
+		if !isBool {
+			on = strings.EqualFold(strings.TrimSpace(fmt.Sprint(v)), "true")
+		}
+		out["after_end"] = on
 	}
 	return out, problems
 }

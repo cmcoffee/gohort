@@ -180,6 +180,28 @@ func (p *WorkPlan) IncrRevision() (count int, atCap bool) {
 	return p.Revisions, p.Revisions >= WorkPlanRevisionLimit
 }
 
+// NewRun readies a stored plan for another run to work: its revisions start
+// over and its gaps are not yet reported, while its steps, their status and
+// their findings carry forward. A plan that outlives a run (a scheduled
+// task's, carried from one run to the next) would otherwise reach its third
+// run with no revisions left and its gaps already taken.
+func (p *WorkPlan) NewRun() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.Revisions = 0
+	p.GapsDone = false
+}
+
+// Copy is the plan as it stands, safe to store or encode while a run is still
+// moving it.
+func (p *WorkPlan) Copy() *WorkPlan {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	steps := make([]WorkPlanStep, len(p.Steps))
+	copy(steps, p.Steps)
+	return &WorkPlan{Steps: steps, NextID: p.NextID, Revisions: p.Revisions, GapsDone: p.GapsDone}
+}
+
 // RevisionCount returns the revisions used so far.
 func (p *WorkPlan) RevisionCount() int {
 	p.mu.Lock()

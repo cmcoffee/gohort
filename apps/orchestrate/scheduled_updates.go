@@ -228,6 +228,17 @@ type orchUpdatePayload struct {
 	// current day (RFC3339), so the plan survives restarts and each fire just
 	// pops the next. Empty for fixed, or when a fresh day needs planning.
 	RemainingToday []string `json:"remaining_today,omitempty"`
+
+	// A long-running task (schedule_until.go). Plan is the checklist a task with a
+	// goal works through: its first run commits it, and every run after picks
+	// up where the last one left it. AfterEnd counts an every-N task's gap
+	// from when a run ends rather than when it started, so its runs never
+	// overlap and "every minute" means back to back. MaxHours stops it after
+	// that many hours of work, and WorkedSeconds is the work so far.
+	Plan          *WorkPlan `json:"plan,omitempty"`
+	AfterEnd      bool      `json:"after_end,omitempty"`
+	MaxHours      int       `json:"max_hours,omitempty"`
+	WorkedSeconds int       `json:"worked_seconds,omitempty"`
 }
 
 // orchRef points at the running OrchestrateApp so scheduler callbacks
@@ -470,6 +481,7 @@ func fireOrchestrateUpdate(ctx context.Context, p orchUpdatePayload, reArm bool)
 	// itself hadn't happened yet.
 	if reArm {
 		fr.preArm()
+		defer fr.armAfterEnd()
 		defer func() {
 			if r := recover(); r != nil {
 				if fr.armedID != "" {
@@ -507,6 +519,7 @@ func fireOrchestrateUpdate(ctx context.Context, p orchUpdatePayload, reArm bool)
 		}()
 	}
 	fr.runLoop()
+	fr.countWork()
 	fr.prepareRecord()
 	if !fr.reportable() {
 		return fr.ret
@@ -568,7 +581,11 @@ type fireRun struct {
 	think            bool
 	softCap          int
 	checkins         *roundCheckins // its round check-ins (round_checkin.go)
-	lastRound        int
+	// plan is the task's plan this run works (schedule_until.go), nil for a task
+	// with no goal; occMu orders the writes onto the queued next run.
+	plan      *WorkPlan
+	occMu     sync.Mutex
+	lastRound int
 	// partlyBlocked names the guardrails that blocked some of this fire's
 	// actions while the rest ran: reported, and marked for attention.
 	partlyBlocked []string
@@ -662,6 +679,9 @@ func (fr *fireRun) admit() bool {
 			"Ended: recurring task %q reached its end date (%s) and will not run again.",
 			recurringName(p), p.Timing.StopAt.Add(-time.Second).Format("Jan 2")))
 		dropRecurringTaskNotes(p)
+		return fr.exit(nil)
+	}
+	if fr.stopForHours() {
 		return fr.exit(nil)
 	}
 	if fr.reArm && p.FireCount >= p.effectiveMaxFires() {
@@ -813,6 +833,10 @@ func (fr *fireRun) buildPrompt() {
 	if block := fr.tnotes.block(); block != "" {
 		fireContent += "\n\n" + block
 	}
+	// The plan earlier runs left, or the ask to commit one (schedule_until.go).
+	if block := taskPlanBlock(p); block != "" {
+		fireContent += "\n\n" + block
+	}
 	fr.msgs = append(fr.msgs, Message{Role: "user", Content: fireContent})
 }
 
@@ -921,6 +945,8 @@ func (fr *fireRun) buildToolkit() {
 	// `recurring` group for the same reason the pacing lever is: the turn that
 	// can use it is this one, and a Fleet agent never gets that group.
 	fr.tools = append(fr.tools, fr.tnotes.tool()...)
+	// The task's plan, for a task with a goal (schedule_until.go).
+	fr.tools = append(fr.tools, fr.planTools()...)
 	// A background task's result reaches the agent's channels, as the turn
 	// that started the work did. The result comes back through here holding
 	// the picture it made, and "send it to the other group chat" had no tool
@@ -1731,6 +1757,11 @@ func preArmNextFire(p orchUpdatePayload) (string, orchUpdatePayload, bool, strin
 		Log("[orchestrate/scheduled] cannot compute next fire for task %q (session=%s): %v, stopping after this fire", recurringName(p), p.SessionID, err)
 		return "", p, false, fmt.Sprintf("no next fire could be computed (%v)", err)
 	}
+	// Back to back: held until this run ends, which moves it to the end plus
+	// the gap (armAfterEnd).
+	if armed.afterEnd() {
+		next = time.Now().Add(afterEndHold)
+	}
 	id, err := ScheduleTask(OrchestrateScheduledUpdateKind, armed, next)
 	if err != nil {
 		Log("[orchestrate/scheduled] pre-arm failed for task %q (session=%s): %v", recurringName(p), p.SessionID, err)
@@ -2010,6 +2041,10 @@ func ScheduleOrchestrateUpdate(spec RecurringSpec) (string, error) {
 		MaxAttempts:     spec.MaxAttempts,
 		Attempts:        spec.Attempts,
 		AttemptsBase:    spec.AttemptsBase,
+		Plan:            spec.Plan,
+		AfterEnd:        spec.AfterEnd,
+		MaxHours:        spec.MaxHours,
+		WorkedSeconds:   spec.WorkedSeconds,
 		Surface:         strings.TrimSpace(spec.Surface),
 		// Preserve fire count + creation time on edit-in-place; fresh schedules
 		// pass zero/empty and start clean.

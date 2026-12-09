@@ -68,6 +68,7 @@ func TestTheScheduleEditorSendsWhatWasTypedInBothHalves(t *testing.T) {
 		"function schedTimingFields(host, spec) {",
 		"function schedPeriodsFields(host, periods) {",
 		"function schedUntilFields(host, until, opts) {",
+		"function schedAfterEndField(host, on) {",
 		"function monitorFailureFields(host, stored) {",
 	} {
 		parts = append(parts, jsSpan(t, src, "      "+fn))
@@ -491,6 +492,7 @@ func TestTheNewTaskDialogSendsEachKind(t *testing.T) {
 		"function schedSelect(options, selected) {", "function schedTime(val) {", "function schedHHMM(m) {",
 		"function schedMinutes(v) {", "function schedDaysRow(mask) {", "function schedWindowRow(spec, label) {",
 		"function schedTimingFields(host, spec) {", "function schedUntilFields(host, until, opts) {",
+		"function schedAfterEndField(host, on) {",
 		"function schedArea(val, rows, placeholder) {", "function schedForField(host, rec) {",
 		"function schedHalf(m, title, note) {", "function schedAttachHalf(m, host) {",
 		// The dialog's ✨ Get assistance, which steps aside where there is
@@ -545,6 +547,22 @@ global.fetch = function(url, opts) {
 function create() { return modal.footer.children[modal.footer.children.length - 1]; }
 function byHolder(p) { return global.made.input.filter(function(x) { return x.placeholder === p; })[0]; }
 function last(a) { return a[a.length - 1]; }
+// labelled is the latest drawn label (or label row) reading text, its
+// checkbox first: picked by its words, as a person does, not by position.
+function labelled(text) {
+  var hit = null;
+  ['label', 'span'].forEach(function(t) { (global.made[t] || []).forEach(function(n) {
+    if (n.children.some(function(c) { return c && c.text === text; })) hit = n;
+  }); });
+  if (!hit) fail('nothing reads ' + text);
+  return hit;
+}
+function numberIn(n) {
+  if (!n) return null;
+  if (n.type === 'number') return n;
+  for (var i = 0; i < (n.children || []).length; i++) { var r = numberIn(n.children[i]); if (r) return r; }
+  return null;
+}
 global.actions['orchestrate_new_task']({reload: function() {}});
 setTimeout(function() {
   // The machine kind: the radio, then the form.
@@ -555,10 +573,9 @@ setTimeout(function() {
   // The agent and machine kinds' Until is the last one drawn; the monitor's
   // comes first.
   last(global.made.input.filter(function(x) { return x.type === 'radio' && x.value === 'until'; })).checked = true;
-  var cbs = global.made.input.filter(function(x) { return x.type === 'checkbox'; });
-  cbs[cbs.length - 2].checked = true; // It has run a number of times
-  var nums = global.made.input.filter(function(x) { return x.type === 'number'; });
-  nums[nums.length - 2].value = '5'; // the runs field, before the goal's tries
+  var runs = labelled('It has run a number of times');
+  runs.children[0].checked = true;
+  numberIn(last(global.made.div.filter(function(x) { return x.children[0] === runs; }))).value = '5';
   create().onclick();
   setTimeout(function() {
     if (!posted) fail('nothing was sent: ' + alerted);
@@ -570,11 +587,13 @@ setTimeout(function() {
     agentRadio.checked = true; agentRadio.on.change();
     posted = null;
     global.made.textarea[0].value = 'check the build, post if it is red';
+    labelled('Count the time between runs from when a run ends').children[0].checked = true;
     create().disabled = false;
     create().onclick();
     setTimeout(function() {
       if (!posted || postedTo !== 'api/console/recurring/create') fail('agent sent to ' + postedTo + ': ' + alerted);
       if (posted.prompt !== 'check the build, post if it is red' || posted.agent_id !== 'agent-1' || !posted.timing) fail('agent: ' + JSON.stringify(posted));
+      if (posted.after_end !== true) fail('back to back was not sent: ' + JSON.stringify(posted));
       // The monitor kind: what it watches, sent to the monitor route with
       // its own how often, and its summary saying it back.
       posted = null;

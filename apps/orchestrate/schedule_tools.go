@@ -130,6 +130,9 @@ func (t *chatTurn) recurringSchedule(args map[string]any) (string, error) {
 		MaxFires:    intFromArgs(args, "max_fires"),
 		Until:       strings.TrimSpace(stringArg(args, "until")),
 		MaxAttempts: intFromArgs(args, "max_attempts"),
+		// A long-running task (schedule_until.go).
+		AfterEnd: oArgBool(args, "back_to_back"),
+		MaxHours: intFromArgs(args, "work_hours"),
 	}
 	// The shared timing (core/timing), when the schedule tool built one: the
 	// whole answer, with the pattern fields below kept for older callers.
@@ -209,6 +212,9 @@ func (t *chatTurn) recurringSchedule(args map[string]any) (string, error) {
 		spec.SessionID = prior.SessionID
 		spec.FireCount = prior.FireCount
 		spec.CreatedAt = prior.CreatedAt
+		// And its work so far, or a retime would send it back to step one.
+		spec.Plan = prior.Plan
+		spec.WorkedSeconds = prior.WorkedSeconds
 	}
 	id, err := ScheduleOrchestrateUpdate(spec)
 	if err != nil {
