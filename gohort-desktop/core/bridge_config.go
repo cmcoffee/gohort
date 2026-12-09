@@ -18,6 +18,7 @@ import (
 	"encoding/json"
 	"os"
 	"path/filepath"
+	"strings"
 )
 
 const BRIDGE_CONFIG_NAME = "bridge-config.json"
@@ -48,6 +49,29 @@ type BridgeConfig struct {
 	// initiated tool call without prompting (the master "skip approvals"
 	// toggle the viewer's Preferences flips).
 	AutoApprove bool `json:"auto_approve,omitempty"`
+	// FilesOff, when true, takes the files on this computer away from the
+	// server's agents: the filesystem_* tools are not announced, so no agent
+	// sees them, and a call that arrives anyway is refused without a prompt
+	// (FILES_OFF_REFUSAL). False is how it has always been. The viewer's menu
+	// flips it; the bridge notices and announces its tools again.
+	FilesOff bool `json:"files_off,omitempty"`
+}
+
+// FILES_OFF_REFUSAL is what a file call gets while files are switched off.
+const FILES_OFF_REFUSAL = "Files on this computer are switched off in gohort-desktop, so this was not run. " +
+	"Do not look for another way to reach them. If the person wants them, they can turn on " +
+	"Let Agents Use Files in the gohort-desktop menu."
+
+// IsFileTool reports whether name is one of the tools that reach the files on
+// this computer (filesystem_*), in either spelling of its name.
+func IsFileTool(name string) bool {
+	return strings.HasPrefix(ToolName(name), "filesystem_")
+}
+
+// FilesAllowed reports whether the server's agents may use the files on this
+// computer (BridgeConfig.FilesOff unset).
+func FilesAllowed() bool {
+	return !ReadBridgeConfig().FilesOff
 }
 
 func bridge_config_path() (string, error) {

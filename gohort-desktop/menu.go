@@ -104,6 +104,17 @@ func build_app_menu(app *App) *wails_menu.Menu {
 		})
 	_ = autoCb
 
+	// Whether the server's agents may use the files on this computer at all.
+	// Unchecked, the bridge stops offering its file tools, so an agent never
+	// tries, and refuses a file call without a prompt.
+	custom.AddCheckbox("Let Agents Use Files", app.GetFilesAllowed(), nil, func(cb *wails_menu.CallbackData) {
+		if res := app.SetFilesAllowed(cb.MenuItem.Checked); res.Error != "" {
+			core.Warn("[gohort-desktop] menu: could not switch files: %s", res.Error)
+			return
+		}
+		core.Log("[gohort-desktop] menu: files on this computer switched %s for agents", map[bool]string{true: "on", false: "off"}[cb.MenuItem.Checked])
+	})
+
 	// Manage the per-tool "Always allow" grants. Mirrors Show Logs:
 	// proxy-served pages don't carry the Wails runtime, so we inject the
 	// current list straight into the in-page manager via WindowExecJS

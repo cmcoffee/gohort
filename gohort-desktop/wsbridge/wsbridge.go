@@ -124,6 +124,7 @@ func StartClient(cfg Config, approver Approver, installer Installer) func() {
 	// reaches the server without waiting for a reconnect.
 	core.SetRegistryChangeHook(c.reannounce)
 	go c.runForever()
+	go c.watchFilesSwitch(core.FilesAllowed(), filesSwitchEvery, c.reannounce)
 	return func() {
 		core.SetRegistryChangeHook(nil)
 		close(c.stop)
@@ -526,6 +527,13 @@ func (c *wsClient) handleInvoke(conn *websocket.Conn, id, name string, args map[
 			c.sendResult(conn, id, "", "tool panic")
 		}
 	}()
+	// Files switched off: refused before anybody is asked. The tool is not
+	// announced then, so only a server holding the old list sends one.
+	if msg := filesRefusal(name); msg != "" {
+		core.Log("[ws-bridge] tool %q (id=%s) refused: files are switched off", name, id)
+		c.sendResult(conn, id, "", msg)
+		return
+	}
 	if c.approver != nil {
 		if !c.approver.RequestApprovalBlocking(id, name, args) {
 			core.Log("[ws-bridge] tool %q (id=%s) denied by user", name, id)
@@ -551,6 +559,49 @@ func (c *wsClient) handleInvoke(conn *websocket.Conn, id, name string, args map[
 		return
 	}
 	c.sendResult(conn, id, result, "")
+}
+
+// filesRefusal is the refusal for a call to a file tool while the files on
+// this computer are switched off (core.FILES_OFF_REFUSAL), and "" otherwise.
+func filesRefusal(name string) string {
+	if core.IsFileTool(name) && !core.FilesAllowed() {
+		return core.FILES_OFF_REFUSAL
+	}
+	return ""
+}
+
+// filesSwitchEvery is how often the bridge looks at the files switch.
+const filesSwitchEvery = 3 * time.Second
+
+// watchFilesSwitch calls announce (c.reannounce) when the files switch
+// (BridgeConfig.FilesOff) changes from last, its state when the bridge
+// started, so the file tools leave or rejoin what the server's agents see.
+// The viewer flips the switch in its own process, which this one sees only
+// in the shared config, checked every filesSwitchEvery; a call in the seconds
+// between is refused by handleInvoke.
+func (c *wsClient) watchFilesSwitch(last bool, every time.Duration, announce func()) {
+	tick := time.NewTicker(every)
+	defer tick.Stop()
+	for {
+		select {
+		case <-c.stop:
+			return
+		case <-tick.C:
+		}
+		if now := core.FilesAllowed(); now != last {
+			last = now
+			core.Log("[ws-bridge] files on this computer switched %s: announcing tools again", onOff(now))
+			announce()
+		}
+	}
+}
+
+// onOff is a switch's state as a word.
+func onOff(on bool) string {
+	if on {
+		return "on"
+	}
+	return "off"
 }
 
 // maxResultBytes caps a plain tool result before it goes over the bridge

@@ -22,6 +22,10 @@ export function GetAutoApprove() {
   return window['go']['main']['App']['GetAutoApprove']();
 }
 
+export function GetFilesAllowed() {
+  return window['go']['main']['App']['GetFilesAllowed']();
+}
+
 export function GetLogs() {
   return window['go']['main']['App']['GetLogs']();
 }
@@ -88,6 +92,10 @@ export function SetAutoApprove(arg1) {
 
 export function SetBridgeAPIKey(arg1) {
   return window['go']['main']['App']['SetBridgeAPIKey'](arg1);
+}
+
+export function SetFilesAllowed(arg1) {
+  return window['go']['main']['App']['SetFilesAllowed'](arg1);
 }
 
 export function UninstallBridge() {

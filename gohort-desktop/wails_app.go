@@ -499,6 +499,24 @@ func (a *App) SetAutoApprove(on bool) save_result {
 	return save_result{OK: true}
 }
 
+// GetFilesAllowed reports whether the server's agents may use the files on
+// this computer: the menu's Let Agents Use Files checkbox.
+func (a *App) GetFilesAllowed() bool {
+	return core.FilesAllowed()
+}
+
+// SetFilesAllowed sets that switch (BridgeConfig.FilesOff). Off, the bridge
+// stops offering its file tools to the server and refuses any file call
+// without a prompt; it notices the change within seconds.
+func (a *App) SetFilesAllowed(on bool) save_result {
+	bc := core.ReadBridgeConfig()
+	bc.FilesOff = !on
+	if err := core.WriteBridgeConfig(bc); err != nil {
+		return save_result{Error: err.Error()}
+	}
+	return save_result{OK: true}
+}
+
 // --- filesystem read-allowlist surface ---
 //
 // Lets the operator manage which folders the desktop's filesystem_*

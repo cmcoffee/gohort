@@ -37,7 +37,7 @@ func (t *write_file_tool) Params() map[string]core.ToolParam {
 }
 
 func (t *write_file_tool) Required() []string { return []string{"path", "content"} }
-func (t *write_file_tool) Enabled() bool      { return true }
+func (t *write_file_tool) Enabled() bool      { return core.FilesAllowed() }
 
 func (t *write_file_tool) Handler() core.ToolHandler {
 	return func(ctx context.Context, args map[string]any) (string, error) {

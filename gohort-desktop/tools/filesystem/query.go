@@ -94,7 +94,7 @@ func (t *stat_file_tool) Params() map[string]core.ToolParam {
 }
 
 func (t *stat_file_tool) Required() []string { return []string{"path"} }
-func (t *stat_file_tool) Enabled() bool      { return true }
+func (t *stat_file_tool) Enabled() bool      { return core.FilesAllowed() }
 
 func (t *stat_file_tool) Handler() core.ToolHandler {
 	return func(ctx context.Context, args map[string]any) (string, error) {
@@ -129,7 +129,7 @@ func (t *head_file_tool) Params() map[string]core.ToolParam {
 }
 
 func (t *head_file_tool) Required() []string { return []string{"path"} }
-func (t *head_file_tool) Enabled() bool      { return true }
+func (t *head_file_tool) Enabled() bool      { return core.FilesAllowed() }
 
 func (t *head_file_tool) Handler() core.ToolHandler {
 	return func(ctx context.Context, args map[string]any) (string, error) {
@@ -163,7 +163,7 @@ func (t *tail_file_tool) Params() map[string]core.ToolParam {
 }
 
 func (t *tail_file_tool) Required() []string { return []string{"path"} }
-func (t *tail_file_tool) Enabled() bool      { return true }
+func (t *tail_file_tool) Enabled() bool      { return core.FilesAllowed() }
 
 func (t *tail_file_tool) Handler() core.ToolHandler {
 	return func(ctx context.Context, args map[string]any) (string, error) {
@@ -199,7 +199,7 @@ func (t *read_lines_tool) Params() map[string]core.ToolParam {
 }
 
 func (t *read_lines_tool) Required() []string { return []string{"path", "start"} }
-func (t *read_lines_tool) Enabled() bool      { return true }
+func (t *read_lines_tool) Enabled() bool      { return core.FilesAllowed() }
 
 func (t *read_lines_tool) Handler() core.ToolHandler {
 	return func(ctx context.Context, args map[string]any) (string, error) {
@@ -239,7 +239,7 @@ func (t *grep_file_tool) Params() map[string]core.ToolParam {
 }
 
 func (t *grep_file_tool) Required() []string { return []string{"path", "pattern"} }
-func (t *grep_file_tool) Enabled() bool      { return true }
+func (t *grep_file_tool) Enabled() bool      { return core.FilesAllowed() }
 
 func (t *grep_file_tool) Handler() core.ToolHandler {
 	return func(ctx context.Context, args map[string]any) (string, error) {

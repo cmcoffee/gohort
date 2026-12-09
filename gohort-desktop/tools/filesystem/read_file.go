@@ -72,7 +72,7 @@ func (t *read_file_tool) Params() map[string]core.ToolParam {
 
 func (t *read_file_tool) Required() []string { return []string{"path"} }
 
-func (t *read_file_tool) Enabled() bool { return true }
+func (t *read_file_tool) Enabled() bool { return core.FilesAllowed() }
 
 func (t *read_file_tool) Handler() core.ToolHandler {
 	return func(ctx context.Context, args map[string]any) (string, error) {

@@ -71,7 +71,7 @@ func (t *list_dir_tool) Params() map[string]core.ToolParam {
 
 func (t *list_dir_tool) Required() []string { return nil } // path is optional — empty = list roots
 
-func (t *list_dir_tool) Enabled() bool { return true }
+func (t *list_dir_tool) Enabled() bool { return core.FilesAllowed() }
 
 func (t *list_dir_tool) Handler() core.ToolHandler {
 	return func(ctx context.Context, args map[string]any) (string, error) {

@@ -12,6 +12,8 @@ export function GetAllowedTools():Promise<Array<string>>;
 
 export function GetAutoApprove():Promise<boolean>;
 
+export function GetFilesAllowed():Promise<boolean>;
+
 export function GetLogs():Promise<Array<main.LogLine>>;
 
 export function GetReadRoots():Promise<Array<string>>;
@@ -45,5 +47,7 @@ export function SaveSettings(arg1:string,arg2:string):Promise<main.save_result>;
 export function SetAutoApprove(arg1:boolean):Promise<main.save_result>;
 
 export function SetBridgeAPIKey(arg1:string):Promise<main.save_result>;
+
+export function SetFilesAllowed(arg1:boolean):Promise<main.save_result>;
 
 export function UninstallBridge():Promise<main.save_result>;
