@@ -331,3 +331,44 @@ func TestOtherRefusalsKeepTheReasons(t *testing.T) {
 		t.Errorf("refusing the answer alone too: %v after %d asks, want unreadable after 2", err, len(sent))
 	}
 }
+
+// A reply that writes the Verdict's fields as labelled lines instead of a
+// JSON object is read, in the first try, when its answer names one of the
+// Verdict's answers by key or by the label its meaning starts with. One whose
+// answer names none, or whose labels are not the Verdict's fields, is not.
+// The overseer's check-in came back "**Why:** ..." on the local worker, and
+// was dropped as unreadable.
+func TestALabelledReplyIsRead(t *testing.T) {
+	ctx := context.Background()
+	read := []struct{ reply, answer, why string }{
+		{"**Subject:** the weather\n**Why:** It is about the weather.\n**Answer:** on", "on", "It is about the weather."},
+		{"Subject: cars\nWhy: It talks about cars,\nnot the weather.\n\nAnswer: Off topic (cars)", "off", "It talks about cars, not the weather."},
+		{"- **why**: wanders\n- **answer**: `OFF`", "off", "wanders"},
+		{"### Answer:\non", "on", ""},
+	}
+	for _, c := range read {
+		var sent [][]Message
+		r, err := testVerdict.Judge(ctx, replies(&sent, c.reply, `{"answer": "on"}`), "x")
+		if err != nil || r.Answer != c.answer || r.Reason != c.why || len(sent) != 1 {
+			t.Errorf("%q: answer %q reason %q err %v, %d asks; want %q %q in one", c.reply, r.Answer, r.Reason, err, len(sent), c.answer, c.why)
+		}
+	}
+	unread := []string{
+		"**Why:** It is about the weather.\n**Answer:** maybe",
+		"**Why:** It is about the weather.",
+		"**Verdict:** on",
+		"The answer: on, I think, though it is hard to say.",
+	}
+	for _, reply := range unread {
+		var sent [][]Message
+		if _, err := testVerdict.Judge(ctx, replies(&sent, reply), "x"); !errors.Is(err, ErrUnreadable) || len(sent) != 2 {
+			t.Errorf("%q: err %v after %d asks; want unreadable after 2", reply, err, len(sent))
+		}
+	}
+	// A JSON object still wins over labelled lines beside it.
+	var sent [][]Message
+	r, _ := testVerdict.Judge(ctx, replies(&sent, "Answer: off\n{\"why\": \"w\", \"answer\": \"on\"}"), "x")
+	if r.Answer != "on" {
+		t.Errorf("object beside labels: answer %q, want on", r.Answer)
+	}
+}

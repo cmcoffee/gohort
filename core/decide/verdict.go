@@ -339,7 +339,7 @@ func (v Verdict) ask(ctx context.Context, chat VerdictChat, state string, opts [
 		}
 		if resp != nil {
 			last, standIn, lastResp = resp.Content, resp.Model == StandInModel, resp
-			if obj := readObject(resp.Content); obj != nil && read(obj) {
+			if obj := v.readReply(resp.Content); obj != nil && read(obj) {
 				// A verdict ends its model's run of none (a stand-in's
 				// ends only the stand-in's, which is never counted).
 				checkstreak.Answered(ctx, v.Key, resp.Model)
@@ -422,6 +422,98 @@ func readObject(content string) map[string]json.RawMessage {
 		return nil
 	}
 	return obj
+}
+
+// readReply is a reply's fields: its first JSON object, or, for a Verdict
+// that judges one thing, its fields written as labelled lines when it has no
+// object (labelled).
+func (v Verdict) readReply(content string) map[string]json.RawMessage {
+	if obj := readObject(content); obj != nil {
+		return obj
+	}
+	if v.Each != "" {
+		return nil
+	}
+	return v.labelled(content)
+}
+
+// labelled reads a reply that wrote the Verdict's fields as labelled lines
+// instead of a JSON object ("**Why:** ...", then "Answer: on_course"). Only
+// the Verdict's own field names count as labels, and only a reply whose
+// answer names one of its answers is read: anything else stays unreadable.
+// The overseer's check-in on the local worker came back this way twice in a
+// row, and the check went by the calls alone.
+func (v Verdict) labelled(content string) map[string]json.RawMessage {
+	fields := map[string]bool{"answer": true}
+	for _, s := range v.weigh() {
+		fields[strings.ToLower(s.Key)] = true
+	}
+	got := map[string]string{}
+	field := ""
+	for _, line := range strings.Split(content, "\n") {
+		if label, rest, ok := fieldLine(line); ok && fields[label] {
+			field = label
+			got[field] = rest
+			continue
+		}
+		if field != "" && strings.TrimSpace(line) != "" {
+			got[field] = strings.TrimSpace(got[field] + " " + strings.TrimSpace(line))
+		}
+	}
+	answer := v.answerNamed(got["answer"])
+	if answer == "" {
+		return nil
+	}
+	obj := map[string]json.RawMessage{}
+	for k, text := range got {
+		obj[k], _ = json.Marshal(text)
+	}
+	obj["answer"], _ = json.Marshal(answer)
+	return obj
+}
+
+// fieldLine splits a "Label: value" line, its markdown (a list dash,
+// heading marks, bold or code around the label) taken off; label is lower
+// case. ok false is a line with no label before a colon.
+func fieldLine(line string) (label, rest string, ok bool) {
+	t := strings.TrimLeft(strings.TrimSpace(line), "-*#> \t")
+	i := strings.IndexByte(t, ':')
+	if i <= 0 {
+		return "", "", false
+	}
+	label = strings.ToLower(strings.Trim(t[:i], "*_` \t"))
+	if label == "" || strings.ContainsAny(label, " \t") {
+		return "", "", false
+	}
+	return label, strings.TrimSpace(strings.Trim(t[i+1:], "*_` \t")), true
+}
+
+// answerNamed is the answer text names: one of the Verdict's keys, or the
+// label its meaning starts with ("Has enough" for enough), in any case and
+// with spaces or hyphens for underscores, alone or before a reason
+// ("on_course (two steps left)"). "" when it names none.
+func (v Verdict) answerNamed(text string) string {
+	norm := func(s string) string {
+		s = strings.ToLower(strings.Trim(strings.TrimSpace(s), "*_`\"'.!"))
+		return strings.NewReplacer(" ", "_", "-", "_").Replace(s)
+	}
+	whole := norm(text)
+	head := whole
+	if i := strings.IndexAny(text, "(,;:.\n"); i > 0 {
+		head = norm(text[:i])
+	}
+	for _, a := range v.Answers {
+		label := a.Key
+		if i := strings.IndexByte(a.Means, ':'); i > 0 {
+			label = a.Means[:i]
+		}
+		for _, name := range []string{norm(a.Key), norm(label)} {
+			if name != "" && (whole == name || head == name) {
+				return a.Key
+			}
+		}
+	}
+	return ""
 }
 
 // ruling reads one verdict's fields.
