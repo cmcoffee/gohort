@@ -221,6 +221,15 @@ type AgentRecord struct {
 	// BlockedTools, filtered by cap. See availableWorkerToolOptions().
 	AllowedTools []string `json:"allowed_tools,omitempty"`
 
+	// ToolsSettledAt is when this agent stopped taking new tools on its own.
+	// Set, it loads only the custom tools that had joined its owner's tools
+	// before then (PersistentTempTool.Since), unless one is ticked on it or
+	// scoped to it: an approved tool, a shell one included, no longer reaches
+	// it just by existing. Zero is how it has always been, every approved
+	// tool. Stamped on a new agent; an existing one is settled from its
+	// access page (new_tools_join).
+	ToolsSettledAt time.Time `json:"tools_settled_at,omitempty"`
+
 	// AutoApproveTools is the allow-list of tool names this agent may call on an
 	// UNATTENDED run (a standing/scheduled fire) without a human to click the
 	// approval card. A high-consequence (NeedsConfirm) tool NOT in this list is

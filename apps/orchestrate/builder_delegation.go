@@ -36,6 +36,7 @@ import (
 	"context"
 	"fmt"
 	"strings"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -287,13 +288,14 @@ type poolToolGate struct {
 	allow    map[string]bool // a user-made agent's allow list; nil = all
 	parents  []string        // a sub-agent's parents, nearest first
 	inherit  bool            // a sub-agent that carries its parents' tools
+	settled  time.Time       // AgentRecord.ToolsSettledAt
 }
 
 // newPoolToolGate is the gate for agent a. db is the agent store, read for a
 // sub-agent's parents; nil reads none.
 func newPoolToolGate(db Database, a AgentRecord) poolToolGate {
 	g := poolToolGate{id: a.ID, builder: isBuilderAgent(a.ID), noTools: isNoToolsSentinel(a.AllowedTools),
-		inherit: a.InheritParentTools}
+		inherit: a.InheritParentTools, settled: a.ToolsSettledAt}
 	if strings.TrimSpace(a.OwnedBy) != "" {
 		g.parents = agentAncestors(db, a.ID)
 	}
@@ -369,7 +371,12 @@ func (g poolToolGate) admits(p PersistentTempTool) bool {
 	if g.disabled[p.Tool.Name] {
 		return false
 	}
-	return g.allow == nil || g.allow[p.Tool.Name]
+	if g.allow != nil {
+		return g.allow[p.Tool.Name]
+	}
+	// No list to name it: a settled agent takes only what had joined before
+	// it settled. Builder is never settled, so it can run and fix them all.
+	return g.builder || g.settled.IsZero() || !p.Since.After(g.settled)
 }
 
 // agentToolsRefusal is the refusal for an authoring call that would give an

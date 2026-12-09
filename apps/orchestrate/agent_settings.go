@@ -23,6 +23,7 @@ import (
 	"encoding/json"
 	"slices"
 	"strings"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/prompts"
@@ -486,6 +487,23 @@ func applyEditorChoices(db Database, a *AgentRecord, sent map[string]json.RawMes
 	if v, ok := sent["reasoning"]; ok && json.Unmarshal(v, &choice) == nil {
 		applyReasoning(a, choice)
 	}
+	var join bool
+	if v, ok := sent["new_tools_join"]; ok && json.Unmarshal(v, &join) == nil {
+		applyNewToolsJoin(a, join)
+	}
+}
+
+// applyNewToolsJoin is the access page's "New tools join on their own"
+// switch over ToolsSettledAt: on clears it, off settles the agent now. Off
+// again keeps the moment it first settled, so a save that echoes the switch
+// does not move it.
+func applyNewToolsJoin(a *AgentRecord, join bool) {
+	switch {
+	case join:
+		a.ToolsSettledAt = time.Time{}
+	case a.ToolsSettledAt.IsZero():
+		a.ToolsSettledAt = time.Now()
+	}
 }
 
 // withEditorChoices is the agent's JSON with lead_use and reasoning beside its
@@ -501,5 +519,7 @@ func withEditorChoices(db Database, a AgentRecord) map[string]json.RawMessage {
 	m["lead_use"] = v
 	v, _ = json.Marshal(reasoningOf(a))
 	m["reasoning"] = v
+	v, _ = json.Marshal(a.ToolsSettledAt.IsZero())
+	m["new_tools_join"] = v
 	return m
 }

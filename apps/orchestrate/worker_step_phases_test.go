@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -38,6 +39,9 @@ func offeredTo(fake *FakeLLM, i int) []string {
 
 func TestAWorkerStepGetsTheOwnersToolsAndPrivateCutsWhatDialsOut(t *testing.T) {
 	turn, fake := workerTurn(t, FakeTurn{Content: "done", Repeat: true})
+	// It takes new tools on its own, as an agent made before ToolsSettledAt
+	// did: both tools are approved after it was made.
+	turn.agent.ToolsSettledAt = time.Time{}
 	if err := AdminPersistTempTool(turn.udb, turn.user, TempTool{Name: "lookup_ticket", Description: "Look up a ticket.", CommandTemplate: "echo {id}",
 		Params: map[string]ToolParam{"id": {Type: "string"}}}); err != nil {
 		t.Fatal(err)

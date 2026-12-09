@@ -922,6 +922,7 @@ func slimAgentJSON(udb Database, user string, a AgentRecord) []byte {
 		"memory_mode":              a.MemoryMode,
 		"ingest_attachments":       a.IngestAttachments,
 		"allow_explorer":           a.AllowExplorer,
+		"new_tools_join":           a.ToolsSettledAt.IsZero(),
 		"capture_prompt":           a.CapturePrompt,
 		"gap_check":                a.GapCheck,
 		"source_check":             a.SourceCheck,

@@ -527,6 +527,24 @@ func (ap *accessPage) toolsSections() []ui.Section {
 		},
 		{
 			Group:    "Tools",
+			Title:    "Tools approved later",
+			Subtitle: "Whether a custom tool approved from now on reaches this agent by itself, or only when you give it.",
+			Detail: "An agent whose Tools list is all ticked loads every custom tool you approve, the day you approve it, whatever it does: one that runs shell commands included. " +
+				"Off, it keeps the custom tools it has now, and one approved later reaches it only when you tick it in its Tools list or scope the tool to it. " +
+				"New agents start with this off.\n\n" +
+				"Editing a tool, or accepting an update to one you took from someone, does not make it new. gohort's own tools, connectors and your desktop's tools are not affected by this switch.",
+			Body: ui.FormPanel{
+				Source:  ap.patchURL,
+				PostURL: ap.patchURL,
+				Method:  "PATCH",
+				Fields: []ui.FormField{
+					{Field: "new_tools_join", Type: "toggle", Label: "New custom tools join on their own",
+						Help: "Off: a tool approved later has to be given to it."},
+				},
+			},
+		},
+		{
+			Group:    "Tools",
 			Title:    "Parts of a tool it may not use",
 			Subtitle: "A grouped tool is one grant with several jobs inside it: workspace reads files, writes them, and runs commands. A toolbox is too: a Jira toolbox searches, and creates issues.",
 			Detail: "Without this the choice is all of it or none, because a tool is offered on the union of what its actions need.\n\n" +

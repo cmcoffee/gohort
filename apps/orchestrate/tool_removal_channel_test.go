@@ -6,6 +6,7 @@ package orchestrate
 import (
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -37,11 +38,14 @@ func TestATakenToolIsGoneFromTheChannelThread(t *testing.T) {
 		if err := AdminPersistTempTool(df.udb, "u", song); err != nil {
 			t.Fatal(err)
 		}
+		// An agent that takes new tools on its own, as one made before
+		// ToolsSettledAt was: the song tool is approved after it was made.
+		df.agent.ToolsSettledAt = time.Time{}
 		if way == "off its tool list" {
 			df.agent.AllowedTools = []string{"generate_song", "calculate"}
-			if _, err := saveAgent(df.udb, df.agent); err != nil {
-				t.Fatal(err)
-			}
+		}
+		if _, err := saveAgent(df.udb, df.agent); err != nil {
+			t.Fatal(err)
 		}
 		df.run(AgentSyncRun{Kind: "channel", SubSessionID: "room-1", Message: "make a song", MessageSender: "u", SenderIsOwner: true})
 		before := df.llm.Calls()

@@ -369,7 +369,7 @@ var patchAgentFields = map[string]bool{
 	"lead_model": true, "lead_plans": true, "lead_review": true, "memory_mode": true, "session_recall": true, "disable_explicit": true,
 	"disable_inferred": true, "disable_compaction": true, "recall_hints": true, "keeps_memory": true,
 	"capture_prompt": true,
-	"allow_explorer": true, "explorer_hard_cap": true,
+	"allow_explorer": true, "explorer_hard_cap": true, "tools_settled_at": true,
 	"channel": true, "fleet": true, "tag_name": true, "voice": true,
 	"exposed": true, "show_on_dashboard": true, "public_name": true, "outside_audience": true,
 	"outside_tools": true, "outside_credentials": true, "outside_per_minute": true, "outside_per_day": true, "outside_daily_spend_usd": true,
@@ -450,6 +450,13 @@ func (T *OrchestrateApp) patchAgent(c *jsonapi.Call, patch map[string]any, pathI
 		patch["lead_plans"] = choice.LeadPlans
 		patch["lead_review"] = choice.LeadReview
 		patch["consult_lead"] = choice.ConsultLead
+	}
+	// new_tools_join is the switch over tools_settled_at.
+	if v, ok := patch["new_tools_join"]; ok {
+		delete(patch, "new_tools_join")
+		choice := existing
+		applyNewToolsJoin(&choice, v == true)
+		patch["tools_settled_at"] = choice.ToolsSettledAt
 	}
 	// reasoning is the same over Think and Effort.
 	if v, ok := patch["reasoning"]; ok {

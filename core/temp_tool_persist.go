@@ -397,7 +397,14 @@ type PersistentTempTool struct {
 	Tool       TempTool  `json:"tool"`
 	ApprovedAt time.Time `json:"approved_at"`
 	LastUsedAt time.Time `json:"last_used_at,omitempty"`
-	Shared     bool      `json:"shared,omitempty"`
+	// Since is when the tool joined its owner's tools: first approved, or,
+	// for one taken from someone else, first taken. Unlike ApprovedAt an edit
+	// does not move it, so an agent that stopped taking new tools on its own
+	// at a moment (AgentRecord.ToolsSettledAt) keeps the ones it had. Zero for
+	// a tool from before it was recorded, which counts as having always been
+	// there.
+	Since  time.Time `json:"since,omitempty"`
+	Shared bool      `json:"shared,omitempty"`
 	// AllowedUsers gates WHO may adopt this tool from the global catalog, and is
 	// meaningful only when Shared is set. Empty = open to every user (the catalog
 	// offers it to all). Non-empty = only those usernames see it in the catalog
@@ -752,6 +759,9 @@ type toolAdoption struct {
 	Copy *TempTool `json:"copy,omitempty"`
 	// At is when Copy was taken.
 	At time.Time `json:"at,omitempty"`
+	// Since is when the user first took the tool; taking it again to accept
+	// an update keeps it (PersistentTempTool.Since). Zero for an older one.
+	Since time.Time `json:"since,omitempty"`
 	// Agents is which of the user's agents load it: empty for all of them,
 	// or only those listed. The recipient's choice, made after adding it; the
 	// owner's own agent list never travels with a tool.
@@ -916,7 +926,9 @@ func SetGlobalToolAdopted(db Database, username, name, owner string, adopted boo
 		// Taking the same tool again (accepting an update) keeps which of
 		// the user's agents have it.
 		if was, ok := recs[name]; ok && was.Owner == owner {
-			rec.Agents = was.Agents
+			rec.Agents, rec.Since = was.Agents, was.Since
+		} else {
+			rec.Since = time.Now()
 		}
 		if took.Version == 0 {
 			frozen := took.Tool
@@ -1024,6 +1036,7 @@ func AdoptedToolsFor(db Database, user string) []LentTool {
 			continue
 		}
 		c.ScopeAgents = append([]string(nil), rec.Agents...)
+		c.Since = rec.Since
 		learn := rec.Owner != recs[name].Owner
 		if rec.ID == "" {
 			rec.ID, learn = c.ID, true
@@ -1250,6 +1263,7 @@ func AdminPersistTempTool(db Database, username string, t TempTool) error {
 	approved := LoadPersistentTempTools(db, username)
 	rest := approved[:0]
 	next := PersistentTempTool{Tool: t, ApprovedAt: time.Now()}
+	found := false
 	for i := range approved {
 		if approved[i].Tool.Name != t.Name {
 			rest = append(rest, approved[i])
@@ -1309,6 +1323,8 @@ func AdminPersistTempTool(db Database, username string, t TempTool) error {
 		// with, while the share index still listed them.
 		next.SharedWith = approved[i].SharedWith
 		next.LastUsedAt = approved[i].LastUsedAt
+		next.Since = approved[i].Since
+		found = true
 		// The same tool, edited: it keeps its ID, so its release and the
 		// adoptions of it still name it. The edit reaches only the owner's
 		// own agents; adopters run the release until an update is approved.
@@ -1316,6 +1332,9 @@ func AdminPersistTempTool(db Database, username string, t TempTool) error {
 	}
 	if next.ID == "" {
 		next.ID = UUIDv4()
+	}
+	if !found {
+		next.Since = next.ApprovedAt
 	}
 	rest = append(rest, next)
 	writeToolPool(db, username, rest, "edited")
@@ -1396,11 +1415,15 @@ func ApprovePendingTempTool(db Database, username, name string) error {
 	// shape from an LLM iterating on its own design.
 	approved := LoadPersistentTempTools(db, username)
 	deduped := approved[:0]
+	// A re-approval under the same name stays the tool the owner's agents
+	// already had, for when it joined (PersistentTempTool.Since).
+	since := time.Now()
 	for i := range approved {
 		if approved[i].Tool.Name != name {
 			deduped = append(deduped, approved[i])
 			continue
 		}
+		since = approved[i].Since
 		// The record it replaces goes, and a release of it goes with it,
 		// kept as a tombstone: the new record is a new tool (a new ID) that
 		// nobody approved for the catalog.
@@ -1410,6 +1433,7 @@ func ApprovePendingTempTool(db Database, username, name string) error {
 		ID:          UUIDv4(),
 		Tool:        moved.Tool,
 		ApprovedAt:  time.Now(),
+		Since:       since,
 		ScopeAgents: moved.ScopeAgents,
 	})
 	db.Set(pendingTempToolsTable, username, rest)

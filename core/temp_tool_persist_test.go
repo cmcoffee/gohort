@@ -1801,3 +1801,78 @@ func TestARestoreKeepsTheToolsSafetySwitches(t *testing.T) {
 		t.Errorf("a restore turned off the tool's switches: no_unattended %v, confirm_in_chat %v", cur.Tool.NoUnattended, cur.Tool.ConfirmInChat)
 	}
 }
+
+// A tool records when it joined its owner's tools, and keeps it: an edit,
+// or taking a shared one again to accept an update, does not make it new. A settled agent (AgentRecord.ToolsSettledAt)
+// keeps what it had by this.
+func TestAToolKeepsWhenItJoined(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	saved := RootDB
+	RootDB = db
+	t.Cleanup(func() { RootDB = saved })
+	since := func(user, name string) time.Time {
+		t.Helper()
+		for _, p := range LoadPersistentTempTools(db, user) {
+			if p.Tool.Name == name {
+				return p.Since
+			}
+		}
+		t.Fatalf("%s has no tool %s", user, name)
+		return time.Time{}
+	}
+	before := time.Now()
+	if err := AdminPersistTempTool(db, "carol", TempTool{Name: "wiki_read", CommandTemplate: "v1"}); err != nil {
+		t.Fatal(err)
+	}
+	first := since("carol", "wiki_read")
+	if first.Before(before) || first.IsZero() {
+		t.Fatalf("a new tool's joining time: %v", first)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if err := AdminPersistTempTool(db, "carol", TempTool{Name: "wiki_read", CommandTemplate: "v2"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := since("carol", "wiki_read"); !got.Equal(first) {
+		t.Errorf("an edit moved when it joined: %v, was %v", got, first)
+	}
+
+	// A new one from the queue joins when approved.
+	if err := queuePendingTempTool(db, "carol", TempTool{Name: "wiki_write", CommandTemplate: "w"}, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := ApprovePendingTempTool(db, "carol", "wiki_write"); err != nil {
+		t.Fatal(err)
+	}
+	if got := since("carol", "wiki_write"); !got.After(first) {
+		t.Errorf("a tool approved from the queue: %v", got)
+	}
+
+	// Taken from a colleague: joins when taken, and taking it again keeps it.
+	if err := SetPersistentTempToolShared(db, "carol", "wiki_read", true); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond)
+	takenAt := time.Now()
+	if err := SetGlobalToolAdopted(db, "bob", "wiki_read", "carol", true); err != nil {
+		t.Fatal(err)
+	}
+	took := func() time.Time {
+		t.Helper()
+		got := AdoptedToolsFor(db, "bob")
+		if len(got) != 1 {
+			t.Fatalf("bob's taken tools: %+v", got)
+		}
+		return got[0].Since
+	}
+	adopted := took()
+	if adopted.Before(takenAt) {
+		t.Errorf("a taken tool joins when taken: %v, taken at %v", adopted, takenAt)
+	}
+	time.Sleep(2 * time.Millisecond)
+	if err := SetGlobalToolAdopted(db, "bob", "wiki_read", "carol", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := took(); !got.Equal(adopted) {
+		t.Errorf("taking it again moved when it joined: %v, was %v", got, adopted)
+	}
+}

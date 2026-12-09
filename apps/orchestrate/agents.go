@@ -379,6 +379,11 @@ func writeAgentOnce(db Database, a AgentRecord, reason string) (AgentRecord, err
 	if a.ID == "" {
 		a.ID = UUIDv4()
 		a.Created = now
+		// A new agent takes the tools there are now and not, on its own,
+		// every one approved later (AgentRecord.ToolsSettledAt).
+		if a.ToolsSettledAt.IsZero() {
+			a.ToolsSettledAt = now
+		}
 		// A new agent's dispatch policy is written down rather than left to
 		// a blank that reads as Allow all: what the editor shows is what is
 		// stored, and nothing reaches "all" without having been chosen.

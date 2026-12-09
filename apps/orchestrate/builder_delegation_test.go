@@ -2,11 +2,13 @@ package orchestrate
 
 import (
 	"context"
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/snugforge/kvlite"
@@ -413,5 +415,126 @@ func TestABuilderRunIsHeldToEveryAgentOnItsChain(t *testing.T) {
 	}
 	if from, ok := builderDelegator(chained(), udb); !ok || from.ID != "a-allowed" {
 		t.Errorf("what the run builds is stamped with %q, want the agent that handed it over", from.ID)
+	}
+}
+
+// A settled agent (ToolsSettledAt) takes only the custom tools that had
+// joined before it settled. One approved later reaches it when its list
+// names it or the tool is scoped to it; Builder takes every one; an agent
+// that never settled takes every one, as it always did; and a tool from
+// before joining times were recorded counts as old.
+func TestASettledAgentTakesOnlyTheToolsItHad(t *testing.T) {
+	settled := time.Now()
+	old := PersistentTempTool{Tool: TempTool{Name: "old_tool"}, Since: settled.Add(-time.Hour)}
+	unknown := PersistentTempTool{Tool: TempTool{Name: "unknown_age"}}
+	fresh := PersistentTempTool{Tool: TempTool{Name: "fresh_tool"}, Since: settled.Add(time.Hour)}
+	scoped := PersistentTempTool{Tool: TempTool{Name: "scoped_tool"}, Since: settled.Add(time.Hour), ScopeAgents: []string{"a1"}}
+
+	a := AgentRecord{ID: "a1", Owner: "alice", ToolsSettledAt: settled}
+	g := newPoolToolGate(nil, a)
+	if !g.admits(old) || !g.admits(unknown) {
+		t.Error("a settled agent lost a tool it had")
+	}
+	if g.admits(fresh) {
+		t.Error("a tool approved after it settled reached it by itself")
+	}
+	if !g.admits(scoped) {
+		t.Error("a tool scoped to it did not reach it")
+	}
+	a.AllowedTools = []string{"fresh_tool"}
+	if !newPoolToolGate(nil, a).admits(fresh) {
+		t.Error("a tool ticked on it did not reach it")
+	}
+	if newPoolToolGate(nil, a).admits(old) {
+		t.Error("a list that does not name a tool let it in")
+	}
+	a.AllowedTools = nil
+	a.ToolsSettledAt = time.Time{}
+	if !newPoolToolGate(nil, a).admits(fresh) {
+		t.Error("an agent that never settled stopped taking new tools")
+	}
+	b := AgentRecord{ID: "seed-builder", Owner: "alice", ToolsSettledAt: settled}
+	if !newPoolToolGate(nil, b).admits(fresh) {
+		t.Error("Builder cannot load a tool approved after it settled, so it cannot fix it")
+	}
+	// The built-in Chat assistant settles too: its list is never a gate.
+	seed := AgentRecord{ID: "seed-chat", Owner: seedOwner, AllowedTools: []string{"something"}, ToolsSettledAt: settled}
+	if newPoolToolGate(nil, seed).admits(fresh) {
+		t.Error("a settled seed agent took a new tool")
+	}
+}
+
+// A new agent is settled when it is made; an existing one is not, until its
+// switch is turned off, and turned on again it takes new tools once more.
+// The switch reads back as it was set, and saving it off again keeps the
+// moment it first settled.
+func TestNewToolsJoinIsASwitch(t *testing.T) {
+	app, udb, owner := newTestOrchestrate(t)
+	adb := AuthDB()
+	prevRoot := RootDB
+	RootDB = app.DB
+	t.Cleanup(func() { RootDB = prevRoot })
+	made, err := saveAgent(udb, AgentRecord{Owner: owner, Name: "Fresh", OrchestratorPrompt: "p"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if made.ToolsSettledAt.IsZero() {
+		t.Fatal("a new agent was not settled")
+	}
+	if _, err := saveAgent(udb, AgentRecord{ID: "a1", Owner: owner, Name: "Old", OrchestratorPrompt: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	stored := func() AgentRecord {
+		var a AgentRecord
+		udb.Get(agentsTable, "a1", &a)
+		return a
+	}
+	if !stored().ToolsSettledAt.IsZero() {
+		t.Fatal("an agent saved under its own id was settled: an existing one must keep taking tools until its owner says")
+	}
+	as := func(method, body string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, "/api/agents/a1", strings.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(adb, owner)})
+		w := httptest.NewRecorder()
+		routed(app)(w, r)
+		return w
+	}
+	reads := func() bool {
+		t.Helper()
+		w := as("GET", "")
+		var m map[string]any
+		json.Unmarshal(w.Body.Bytes(), &m)
+		v, ok := m["new_tools_join"].(bool)
+		if !ok {
+			t.Fatalf("the switch is not in the agent's read: %s", w.Body.String())
+		}
+		return v
+	}
+	if !reads() {
+		t.Error("an unsettled agent reads as not taking new tools")
+	}
+	if w := as("PATCH", `{"new_tools_join":false}`); w.Code != 200 {
+		t.Fatalf("%d %s", w.Code, w.Body.String())
+	}
+	first := stored().ToolsSettledAt
+	if first.IsZero() || reads() {
+		t.Fatal("turning it off did not settle the agent")
+	}
+	time.Sleep(2 * time.Millisecond)
+	as("PATCH", `{"new_tools_join":false}`)
+	if got := stored().ToolsSettledAt; !got.Equal(first) {
+		t.Errorf("saving it off again moved the moment: %v, was %v", got, first)
+	}
+	as("PATCH", `{"new_tools_join":true}`)
+	if !stored().ToolsSettledAt.IsZero() || !reads() {
+		t.Error("turning it on did not let new tools join again")
+	}
+	// The whole-record save carries the switch the same way.
+	var withOff AgentRecord
+	withOff = stored()
+	sent := map[string]json.RawMessage{"new_tools_join": json.RawMessage("false")}
+	applyEditorChoices(udb, &withOff, sent)
+	if withOff.ToolsSettledAt.IsZero() {
+		t.Error("the whole-record save ignored the switch")
 	}
 }
