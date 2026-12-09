@@ -19,7 +19,8 @@ func capabilityFleet(t *testing.T) *chatTurn {
 		"Addr: Looks up who lives at a street address.": {1, 0, 0, 0},
 		"address lookup":              {0.9, 0.2, 0.3, 0},
 		"who lives at 12 Elm Street?": {0.95, 0.1, 0.1, 0},
-		"tell me a joke about cats":   {0, 0, 0, -1}, // unlike every text the fake does not know, too
+		"tell me a joke about cats":   {0, 0, 0, -1},          // unlike every text the fake does not know, too
+		"repair a broken tool":        {0.1, 0.1, 0.2, -0.95}, // near Hardware, not close
 	})
 	const p = "You do your job."
 	turn := reachTurn(t, AgentRecord{ID: "a1", Name: "Lead", OrchestratorPrompt: p},
@@ -55,6 +56,28 @@ func TestFindCreditsASpecialistsWorkToItsAgent(t *testing.T) {
 	}
 	if _, err := turn.agentsFindAction(t.Context(), map[string]any{}); err == nil {
 		t.Error("find with no query should be refused")
+	}
+}
+
+// A query nothing matches well lists the nearest agents as weak, without the
+// line telling the agent to send the work to the first: so told, an agent
+// handed a tool repair to a news agent. And an agent that cannot reach
+// Builder is told so beside any answer, since Builder is not in the list.
+func TestFindDoesNotPointAtAWeakMatch(t *testing.T) {
+	turn := capabilityFleet(t)
+	out, err := turn.agentsFindAction(t.Context(), map[string]any{"query": "repair a broken tool"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "- **Hardware**") || !strings.Contains(out, "No agent's work matches") || strings.Contains(out, "named first on the line") {
+		t.Errorf("a weak match was pointed at, or not listed:\n%s", out)
+	}
+	if !strings.Contains(out, "Builder, which builds and fixes tools") {
+		t.Errorf("an agent that cannot reach Builder was not told so:\n%s", out)
+	}
+	strong, _ := turn.agentsFindAction(t.Context(), map[string]any{"query": "address lookup"})
+	if !strings.Contains(strong, "named first on the line") || !strings.Contains(strong, "Builder, which builds and fixes tools") {
+		t.Errorf("a close match lost its pointer, or the Builder line:\n%s", strong)
 	}
 }
 

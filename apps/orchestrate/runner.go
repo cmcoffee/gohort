@@ -400,7 +400,7 @@ func (pr *planRun) assemblePrompt() {
 	// Not in a step that leaves agents out: "delegate first" with no way to
 	// delegate is an instruction to reach for nothing.
 	if pr.mach.offers("agents") {
-		pr.sys += t.renderAvailableAgentsBlock()
+		pr.sys += t.renderAvailableAgentsBlock() + t.renderBuilderUnreachableBlock()
 	}
 	// Per-turn dispatch nudge: when this turn matches an agent's triggers,
 	// hint "dispatch to it FIRST" right after the catalog — the salient,

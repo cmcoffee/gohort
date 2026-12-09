@@ -759,6 +759,13 @@ func toolRunFailure(out string, err error) (failed bool, why string) {
 		if strings.Contains(e, "missing required arg") || (strings.Contains(e, "required arg") && strings.Contains(e, "is empty")) {
 			return false, ""
 		}
+		// The same for a tool with actions (core/grouped_tool.go): a param
+		// left out, an action that does not exist, a call with no action or
+		// one switched off for the agent. Refused before anything ran: twice
+		// passing post_id where message_id was wanted read as the tool broken.
+		if groupedCallRefused(e) {
+			return false, ""
+		}
 		if strings.Contains(e, "timeout") || strings.Contains(e, "did not respond") || strings.Contains(e, "timed out") {
 			return true, failureBroke
 		}
@@ -781,6 +788,17 @@ func toolRunFailure(out string, err error) (failed bool, why string) {
 		return true, ""
 	}
 	return false, ""
+}
+
+// groupedCallRefused reports whether a lower-cased error is a tool with
+// actions refusing the call's own shape before running it.
+func groupedCallRefused(e string) bool {
+	for _, refusal := range []string{"requires param(s) ", "requires non-empty ", "unknown action ", " was called with no ", " is switched off for this agent"} {
+		if strings.Contains(e, refusal) {
+			return true
+		}
+	}
+	return false
 }
 
 // hooksFetch reports whether hook capabilities let a script bring outside

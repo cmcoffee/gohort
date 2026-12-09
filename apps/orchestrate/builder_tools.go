@@ -1092,6 +1092,30 @@ func (t *chatTurn) canDispatchBuilder() bool {
 	return builderDispatchAllowed(t.agent)
 }
 
+// builderUnreachable is why this turn cannot hand work to Builder, in words
+// the agent can act on, or "" when it can (or is Builder). An agent that was
+// only told "not found" took a person's "send it to Builder" to the nearest
+// unrelated agent and opened a session of its own named as a Builder handoff:
+// it has to know Builder is there and closed to it, and what to say instead.
+func (t *chatTurn) builderUnreachable() string {
+	if t == nil || isBuilderAgent(t.agent.ID) || t.canDispatchBuilder() {
+		return ""
+	}
+	if !builderDispatchAllowed(t.agent) {
+		return "Builder, which builds and fixes tools, agents and apps, cannot take work from you: \"Can dispatch Builder\" is off for you (your Security & Access). When the person wants something built or fixed, do not pass it to another agent instead: tell them plainly, and that they can open Builder from the agent picker and ask there, or switch \"Can dispatch Builder\" on for you."
+	}
+	return "Builder, which builds and fixes tools, agents and apps, cannot be asked on this run: nobody is watching it to approve what Builder changes. When something should be built or fixed, do not pass it to another agent instead: say what you would have Builder change and why, so the person can ask for it from gohort's chat."
+}
+
+// renderBuilderUnreachableBlock is builderUnreachable as a block of the
+// system prompt, so the agent knows before anyone asks.
+func (t *chatTurn) renderBuilderUnreachableBlock() string {
+	if why := t.builderUnreachable(); why != "" {
+		return "\n\n## Builder\n\n" + why + "\n"
+	}
+	return ""
+}
+
 // watched reports whether somebody is there to answer this turn's cards: its
 // own chat, or the chat of the turn that sent it.
 func (t *chatTurn) watched() bool {

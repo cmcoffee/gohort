@@ -297,6 +297,12 @@ func TestAFailedToolCarriesTheHostsAdvice(t *testing.T) {
 		// Refused for what the call left out: the tool never ran.
 		{"", errors.New(`missing required arg "input_text" (provided: [])`), false, ""},
 		{"", errors.New(`required arg "input_text" is empty (provide a value, not an empty string)`), false, ""},
+		// The same refusals from a tool with actions (core/grouped_tool.go).
+		{"", errors.New(`action "get_message" requires param(s) "message_id" - you supplied "post_id", which belongs to action="downvote_post", not "get_message" (call "board" with action="help" for the full param list; re-send the COMPLETE call: every required param in one go)`), false, ""},
+		{"", errors.New(`action "post" requires non-empty "title" (call "board" with action="help" for the full param list; re-send the COMPLETE call: every required param in one go)`), false, ""},
+		{"", errors.New(`unknown action "get_post" for tool "board". Available: get_feed. Call with action="help" for the full usage spec`), false, ""},
+		{"", errors.New(`board was called with no arguments: nothing was done, and this is NOT a result. Pick an action: get_feed.`), false, ""},
+		{"", errors.New(`board: action "delete" is switched off for this agent. It is not a failure and retrying will not change it. Available actions: get_feed`), false, ""},
 		// A provider refusing the content is the request, not the tool.
 		{"HTTP 400 Bad Request\n[The provider REFUSED THE CONTENT of the request ...]\n{}", nil, false, ""},
 		{"Error: API returned 400: [The provider REFUSED THE CONTENT ...]\n[exit: exit status 1]", nil, false, ""},

@@ -715,7 +715,7 @@ func (t *chatTurn) agentsGetAction(args map[string]any) (string, error) {
 	// allowed to dispatch Builder can read it, so it can write a brief
 	// against the real description rather than guessing.
 	if isBuilderAgent(key) && !t.canDispatchBuilder() {
-		return "", fmt.Errorf("agent %q not found", key)
+		return "", errors.New(t.builderUnreachable())
 	}
 	if isFleetRetiredSeed(key) || isRetiringArchetypeSeed(key) {
 		return "", fmt.Errorf("agent %q not found", key)
@@ -742,7 +742,7 @@ func (t *chatTurn) agentsGetAction(args map[string]any) (string, error) {
 		return "", fmt.Errorf("agent %q not found.%s", key, suggestAgents(listAgents(fleetDB, fleetUser), key))
 	}
 	if isBuilderAgent(a.ID) && !t.canDispatchBuilder() {
-		return "", fmt.Errorf("agent %q not found", key)
+		return "", errors.New(t.builderUnreachable())
 	}
 	if isFleetRetiredSeed(a.ID) || isRetiringArchetypeSeed(a.ID) {
 		return "", fmt.Errorf("agent %q not found", key)
@@ -1035,8 +1035,8 @@ func (t *chatTurn) agentsRunGate(args map[string]any) (AgentRecord, string, erro
 	if isBuilderAgent(target.ID) && !t.watched() {
 		return AgentRecord{}, "", fmt.Errorf("agents(run, agent=%q) refused: Builder is offered only in a conversation the user is watching in gohort, because what Builder changes has to be approved by them there, and nobody is watching this one. Do not try to reach it another way. Say what you would have Builder change and why, so the user can ask for it from gohort's chat", key)
 	}
-	if isBuilderAgent(target.ID) && !t.agent.Fleet && !t.agent.AllowBuilderDispatch {
-		return AgentRecord{}, "", fmt.Errorf("agents(run, agent=%q) refused: Builder is dispatch-callable only from a channel/fleet agent, or from an agent the user has granted \"Can dispatch Builder\" (Security & Access). Point the user at Builder in their agent picker (or the chat URL for Builder) and describe what they want built", key)
+	if isBuilderAgent(target.ID) && !builderDispatchAllowed(t.agent) {
+		return AgentRecord{}, "", fmt.Errorf("agents(run, agent=%q) refused. %s", key, t.builderUnreachable())
 	}
 	// seed-chat is retired from every surface, dispatch included — an
 	// unhidden shadow or an explicit allowlist pick must not resurrect the

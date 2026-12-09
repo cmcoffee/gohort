@@ -550,7 +550,7 @@ func (t *chatTurn) dispatchContextBlocks() string {
 	// "DELEGATE FIRST" nudge that would otherwise contradict the missing tool.
 	var block string
 	if t.agent.OwnedBy == "" {
-		block = t.renderAvailableAgentsBlock()
+		block = t.renderAvailableAgentsBlock() + t.renderBuilderUnreachableBlock()
 	}
 	// NO "Available skills" here. It reaches a dispatched agent through
 	// appendAgentCapabilityBlocks, which dispatchSystemPrompt calls after

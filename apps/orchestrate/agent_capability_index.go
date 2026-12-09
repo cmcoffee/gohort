@@ -264,12 +264,25 @@ func (t *chatTurn) agentsFindAction(ctx context.Context, args map[string]any) (s
 		return "", fmt.Errorf("agents(find) could not embed the query; try again, or read the Available agents list")
 	}
 	vecs := capabilityVectors(ctx, caps, true)
+	builder := ""
+	if why := t.builderUnreachable(); why != "" {
+		builder = "\n\n" + why
+	}
 	hits := matchCapabilities(caps, vecs, qv, 5, 0.3)
 	if len(hits) == 0 {
 		hits = matchCapabilities(caps, vecs, qv, 3, 0.15)
-	}
-	if len(hits) == 0 {
-		return fmt.Sprintf("No agent's work comes close to %q. Do it yourself, or ask the person who should.", q), nil
+		if len(hits) == 0 {
+			return fmt.Sprintf("No agent's work comes close to %q. Do it yourself, or ask the person who should.", q) + builder, nil
+		}
+		// Weak matches are listed, never pointed at: told to send the work to
+		// the first of them, an agent handed a tool repair to a news agent.
+		var b strings.Builder
+		fmt.Fprintf(&b, "No agent's work matches %q well. The nearest, none of them close:\n", q)
+		for _, h := range hits {
+			fmt.Fprintf(&b, "- %s (match %.2f)\n", capabilityLine(h), h.score)
+		}
+		b.WriteString("\nSend the work to one only if its description says it does this work. Otherwise do it yourself, or tell the person no agent here does it.")
+		return b.String() + builder, nil
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Agents whose work matches %q, closest first:\n", q)
@@ -277,7 +290,7 @@ func (t *chatTurn) agentsFindAction(ctx context.Context, args map[string]any) (s
 		fmt.Fprintf(&b, "- %s (match %.2f)\n", capabilityLine(h), h.score)
 	}
 	b.WriteString("\nSend the work to the agent named first on the line, with agents(action=\"run\", agent=\"<name>\", message=\"<brief>\"). A specialist is reached through its agent, never directly.")
-	return b.String(), nil
+	return b.String() + builder, nil
 }
 
 // renderAgentCapabilityHints points out, beside the person's message, the
