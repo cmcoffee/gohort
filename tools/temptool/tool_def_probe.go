@@ -569,6 +569,22 @@ func (ec *endpointCheck) probeRead() {
 	}
 }
 
+// openBesidesWrites names what the test left unproven other than writes
+// waiting on a direct call, "" when nothing: what a direct call cannot settle.
+func (tc *toolTest) openBesidesWrites() string {
+	var parts []string
+	if tc.gatedManual > 0 {
+		parts = append(parts, fmt.Sprintf("%d read endpoint(s) needing a confirmed call", tc.gatedManual))
+	}
+	if tc.emptyRead > 0 {
+		parts = append(parts, fmt.Sprintf("%d read endpoint(s) that returned no records", tc.emptyRead))
+	}
+	if tc.unprobedRead > 0 {
+		parts = append(parts, fmt.Sprintf("%d read endpoint(s) never live-probed", tc.unprobedRead))
+	}
+	return strings.Join(parts, ", ")
+}
+
 func (ec *endpointCheck) report() {
 	tc := ec.tc
 	ep := ec.ep
@@ -607,13 +623,14 @@ func (tc *toolTest) verdict() bool {
 	if tc.unprobedRead > 0 {
 		unproven = append(unproven, "read-unprobed")
 	}
-	// Only writes stand between the tool and verified: a direct call that
-	// fires the last of them verifies it (noteEndpointStatus). Anything else
-	// still open needs another test, so no write is left waiting.
-	if tc.failCount == 0 && tc.badCases == 0 && len(unproven) == 1 && tc.writeManual > 0 {
-		setUnfiredWrites(sess, tc.name, tc.unfired)
+	// Writes waiting on a direct call are kept with whatever else is open
+	// (rest): each direct 2xx counts the verdict down, and the last verifies
+	// the tool when nothing else is (noteEndpointStatus).
+	rest := tc.openBesidesWrites()
+	if tc.failCount == 0 && tc.badCases == 0 && tc.writeManual > 0 {
+		setUnfiredWrites(sess, tc.name, tc.unfired, rest)
 	} else {
-		setUnfiredWrites(sess, tc.name, nil)
+		setUnfiredWrites(sess, tc.name, nil, "")
 	}
 	switch {
 	case tc.failCount > 0 || tc.badCases > 0:
@@ -634,7 +651,7 @@ func (tc *toolTest) verdict() bool {
 		RecordToolVerification(sess, tc.name, false, fmt.Sprintf("%d read endpoint(s) not fired: the tool needs confirmation, so it needs one direct call", tc.gatedManual))
 		tc.b.WriteString("RESULT: offline checks passed. The tool asks for confirmation before each call, so test did not fire it: make one direct call, confirm it, and check for a 2xx.")
 	case tc.writeManual > 0:
-		RecordToolVerification(sess, tc.name, false, fmt.Sprintf("%d write endpoint(s) never fired: needs one manual live call each to confirm a 2xx", tc.writeManual))
+		RecordToolVerification(sess, tc.name, false, unfiredWritesReason(tc.writeManual, rest))
 		// The verdict leads. "all automated checks passed" came first before,
 		// and builders read that much and reported the tool verified.
 		if tc.writeManual == 1 {
@@ -1422,5 +1439,5 @@ func forgetToolTest(sess *ToolSession, name string) {
 	delete(toolTestRuns, toolTestKey(sess, name))
 	toolTestRunsMu.Unlock()
 	// Writes the last test left waiting belong to the tool as it was then.
-	setUnfiredWrites(sess, name, nil)
+	setUnfiredWrites(sess, name, nil, "")
 }

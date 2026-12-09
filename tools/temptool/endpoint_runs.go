@@ -54,16 +54,25 @@ var (
 	endpointRunsMu sync.Mutex
 	endpointRuns   = map[string]endpointRun{}
 	// unfiredWrites holds, per owner and tool, the write endpoints the last
-	// test left as the only thing standing between the tool and verified.
-	// When a direct call fires the last of them, the tool is verified then,
-	// without another test round.
+	// test left waiting on a direct call. Each direct 2xx counts the recorded
+	// verdict down; when the last fires, the tool is verified then, without
+	// another test round, unless the test left something else open too.
 	unfiredWrites = map[string]unfiredSet{}
 )
 
-// unfiredSet is one tool's waiting writes and when the test that left them
-// ran, so a set nobody came back to is dropped with the runs it waits on.
+// unfiredSet is one tool's waiting writes, what else the test that left them
+// found unproven ("2 read endpoint(s) never live-probed", "" when nothing),
+// and when it ran, so a set nobody came back to is dropped with the runs it
+// waits on.
+//
+// rest is kept because a direct call cannot settle it, and the verdict has
+// to keep saying so. Before, a test that left reads open as well kept no
+// waiting set at all: the author fired every write, as the report told it
+// each would count, and the recorded verdict still said "9 write
+// endpoint(s) never fired", so it fired them again.
 type unfiredSet struct {
 	names map[string]bool
+	rest  string
 	at    time.Time
 }
 
@@ -137,18 +146,28 @@ func noteEndpointStatus(sess *ToolSession, tt *TempTool, statusLine string) {
 	if i := strings.IndexByte(parent, '.'); i > 0 {
 		parent = parent[:i]
 	}
-	verified := false
+	verified, settled, left, rest := false, false, 0, ""
 	if ok && isMutatingMethod(tt.Method) {
 		pk := endpointRunKey(sess, parent)
 		if waiting := unfiredWrites[pk]; waiting.names[tt.Name] {
 			delete(waiting.names, tt.Name)
-			if len(waiting.names) == 0 {
+			settled, left, rest = true, len(waiting.names), waiting.rest
+			if left == 0 {
 				delete(unfiredWrites, pk)
-				verified = true
+				verified = rest == ""
 			}
 		}
 	}
 	endpointRunsMu.Unlock()
+	if settled && !verified {
+		// Counted down where report_build_gaps reads it, so the gap says what
+		// is actually still open rather than what the test found.
+		reason := unfiredWritesReason(left, rest)
+		if left == 0 {
+			reason = "every write endpoint has fired; still open: " + rest + ": run tool_def(action=\"test\") again for those"
+		}
+		RecordToolVerification(sess, parent, false, reason)
+	}
 	if verified {
 		Log("[temptool] %q: last unfired write %q answered a direct call with %s; tool verified", parent, tt.Name, statusLine)
 		RecordToolVerification(sess, parent, true, "")
@@ -203,10 +222,20 @@ func lastCallSucceeded(sess *ToolSession, tt *TempTool) (ok, known bool) {
 	return r.ok, true
 }
 
+// unfiredWritesReason is the recorded verdict while n writes wait on a
+// direct call, with what else is open when something is.
+func unfiredWritesReason(n int, rest string) string {
+	reason := fmt.Sprintf("%d write endpoint(s) never fired: needs one manual live call each to confirm a 2xx", n)
+	if rest != "" {
+		reason += "; also " + rest + ", which needs tool_def(action=\"test\") again"
+	}
+	return reason
+}
+
 // setUnfiredWrites records which write endpoints of a tool the last test left
-// waiting on a direct call. Empty clears it: a test that found anything else
-// unproven, or nothing at all, leaves no write to settle.
-func setUnfiredWrites(sess *ToolSession, tool string, names []string) {
+// waiting on a direct call, and what else it left open (rest). Empty clears
+// it: a test that failed, or left no write waiting, leaves none to settle.
+func setUnfiredWrites(sess *ToolSession, tool string, names []string, rest string) {
 	endpointRunsMu.Lock()
 	defer endpointRunsMu.Unlock()
 	now := time.Now()
@@ -220,5 +249,5 @@ func setUnfiredWrites(sess *ToolSession, tool string, names []string) {
 	for _, n := range names {
 		set[n] = true
 	}
-	unfiredWrites[key] = unfiredSet{names: set, at: now}
+	unfiredWrites[key] = unfiredSet{names: set, rest: rest, at: now}
 }

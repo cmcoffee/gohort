@@ -85,6 +85,70 @@ func TestDirectWriteCountsAsFired(t *testing.T) {
 	}
 }
 
+// A test that leaves a read unprobed as well as writes unfired still counts
+// each direct write down where report_build_gaps reads it, and says so once
+// every write has fired, rather than repeating "never fired" for writes that
+// answered 2xx. The tool is not verified until the read is proven too; a
+// test re-run then keeps the fired writes and verifies it.
+func TestDirectWritesCountDownWhenAReadIsOpenToo(t *testing.T) {
+	f, sess := newFakeAPI(t, "todo")
+	var reasons []string
+	prev := ToolVerifyRecorder
+	ToolVerifyRecorder = func(_ *ToolSession, name string, passed bool, reason string) {
+		if passed {
+			reason = "PASS"
+		}
+		reasons = append(reasons, reason)
+	}
+	t.Cleanup(func() { ToolVerifyRecorder = prev })
+	if _, err := createGrouped(map[string]any{
+		"name": "todo", "description": "d", "mode": "toolbox", "credential": "todo",
+		"actions": []any{
+			map[string]any{"name": "get_task", "url_template": f.srv.URL + "/tasks/{id}",
+				"params": map[string]any{"id": map[string]any{"type": "string"}}},
+			map[string]any{"name": "add", "url_template": f.srv.URL + "/tasks", "method": "POST", "body_template": `{"t": 1}`},
+			map[string]any{"name": "close", "url_template": f.srv.URL + "/close", "method": "POST", "body_template": `{"t": 2}`},
+		},
+	}, sess); err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if _, err := testGrouped(map[string]any{"name": "todo"}, sess); err != nil {
+		t.Fatal(err)
+	}
+	if len(reasons) != 1 || !strings.HasPrefix(reasons[0], "2 write endpoint(s) never fired") || !strings.Contains(reasons[0], "also 1 read endpoint(s) never live-probed") {
+		t.Fatalf("after the test: %q", reasons)
+	}
+	tt := sess.LookupTempTool("todo")
+	call := func(action string) {
+		t.Helper()
+		reasons = nil
+		if out, err := dispatchTempTool(sess, tt, map[string]any{"action": action}); err != nil || !strings.HasPrefix(out, "HTTP 201") {
+			t.Fatalf("%s: %q %v", action, out, err)
+		}
+	}
+	call("add")
+	if len(reasons) != 1 || !strings.HasPrefix(reasons[0], "1 write endpoint(s) never fired") || !strings.Contains(reasons[0], "read endpoint(s) never live-probed") {
+		t.Errorf("after one write: %q", reasons)
+	}
+	call("close")
+	if len(reasons) != 1 || !strings.HasPrefix(reasons[0], "every write endpoint has fired; still open: 1 read endpoint(s) never live-probed") {
+		t.Errorf("after both writes, with the read still open: %q", reasons)
+	}
+	reasons = nil
+	call("close") // a write fired again is not counted twice
+	if len(reasons) != 0 {
+		t.Errorf("a repeated write recorded a verdict: %q", reasons)
+	}
+	reasons = nil
+	out, err := testGrouped(map[string]any{"name": "todo", "rerun": true, "cases": []any{map[string]any{"action": "get_task", "args": map[string]any{"id": "7"}}}}, sess)
+	if err != nil || !strings.Contains(out, "Tool verified") || strings.Count(out, "counted as fired") != 2 {
+		t.Errorf("a re-run with the read probed:\n%s %v", out, err)
+	}
+	if len(reasons) == 0 || reasons[len(reasons)-1] != "PASS" {
+		t.Errorf("verdicts on the re-run: %q", reasons)
+	}
+}
+
 // TestPipedAPICallVerifies: an api tool whose response_pipe replaces the
 // status line could never be verified by a direct call, since its output no
 // longer says whether the call succeeded. Dispatch now reads the status first.
@@ -155,7 +219,7 @@ func TestGetBuiltinTool(t *testing.T) {
 // back to is dropped after endpointRunTTL, like a recorded run.
 func TestWaitingWritesArePrunedWithTheRuns(t *testing.T) {
 	sess := &ToolSession{Username: "prune-owner"}
-	setUnfiredWrites(sess, "todo", []string{"todo.create_task"})
+	setUnfiredWrites(sess, "todo", []string{"todo.create_task"}, "")
 	key := endpointRunKey(sess, "todo")
 	endpointRunsMu.Lock()
 	u := unfiredWrites[key]
@@ -168,5 +232,18 @@ func TestWaitingWritesArePrunedWithTheRuns(t *testing.T) {
 	endpointRunsMu.Unlock()
 	if waiting || run {
 		t.Fatalf("stale entries kept: waiting %v, run %v", waiting, run)
+	}
+}
+
+// What a direct call cannot settle is named, each kind of open read, so the
+// verdict counted down by direct writes keeps saying what is left.
+func TestWhatIsOpenBesidesWritesIsNamed(t *testing.T) {
+	tc := &toolTest{gatedManual: 1, emptyRead: 2, unprobedRead: 3}
+	want := "1 read endpoint(s) needing a confirmed call, 2 read endpoint(s) that returned no records, 3 read endpoint(s) never live-probed"
+	if got := tc.openBesidesWrites(); got != want {
+		t.Errorf("got %q", got)
+	}
+	if got := (&toolTest{writeManual: 2}).openBesidesWrites(); got != "" {
+		t.Errorf("only writes open: %q", got)
 	}
 }

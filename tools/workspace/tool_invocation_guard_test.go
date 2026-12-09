@@ -94,6 +94,11 @@ func TestOrdinaryShellIsUntouched(t *testing.T) {
 		`python3 tools/get_top_stories.py --dry-run`,
 		`echo "my_local_helper ran"`,
 		`grep -r "def main" .`,
+		// Looking for a tool's files by pattern, as a Builder did.
+		`find . -maxdepth 3 -name 'get_top_stories*' 2>/dev/null | head`,
+		`ls get_top_stories?.log`,
+		`ls *get_top_stories`,
+		`find . -name "get_top_stories[0-9]"`,
 	} {
 		if msg := flagToolInvocation(cmd, sess); msg != "" {
 			t.Errorf("%s\nwas refused: %s", cmd, msg)

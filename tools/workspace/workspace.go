@@ -879,12 +879,21 @@ func flagToolInvocation(cmd string, sess *ToolSession) string {
 		if loc[0] > 0 && (cmd[loc[0]-1] == '/' || cmd[loc[0]-1] == '.') {
 			continue
 		}
+		// Nor is one running into a glob: `find . -name 'some_tool*'` looks
+		// for files named after the tool, which is the right way to find a
+		// tool's script, and was refused twice in one Builder session.
+		if (loc[1] < len(cmd) && strings.ContainsRune("*?[", rune(cmd[loc[1]]))) || (loc[0] > 0 && cmd[loc[0]-1] == '*') {
+			continue
+		}
 		switch {
 		case custom[name] && !sess.HasTool(name):
 			// The lazy-schema split: the model was shown this tool by name and
 			// description with no callable schema, which is the exact condition
 			// that produces this workaround. Name the one call that fixes it.
-			return fmt.Sprintf("%q is one of your custom tools, not a shell command: it is not on PATH and not an importable module, so this would only fail. Its schema isn't loaded yet: call load_tool(names=[%q]) first, then call %s({...}) directly. Do not try to reach it through the shell.",
+			// Said as a condition: the session's tool list is the catalog the
+			// turn began with, which a custom tool added later and a load_tool
+			// since are not in, so "not loaded" here may be untrue.
+			return fmt.Sprintf("%q is one of your custom tools, not a shell command: it is not on PATH and not an importable module, so this would only fail. Call %s({...}) directly; if its schema is not loaded, call load_tool(names=[%q]) first. Do not try to reach it through the shell.",
 				name, name, name)
 		case custom[name] || sess.HasTool(name):
 			return fmt.Sprintf("%q is a tool you already have, not a shell command: it is not on PATH and not an importable module. Call %s({...}) directly instead of going through the shell.",

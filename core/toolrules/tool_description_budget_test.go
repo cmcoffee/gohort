@@ -108,3 +108,43 @@ func TestOffenderReportingIsStable(t *testing.T) {
 		}
 	}
 }
+
+// Every over-long description is named in one refusal, in a stable order,
+// so a toolbox edit is sent back once rather than once per offender.
+func TestEveryOverlongDescriptionIsNamedAtOnce(t *testing.T) {
+	args := map[string]any{"actions": []any{
+		map[string]any{"name": "verify", "description": longText(MaxActionDescription + 10)},
+		map[string]any{"name": "fine", "description": "Short."},
+		map[string]any{"name": "reply", "description": longText(MaxActionDescription + 7), "params": map[string]any{
+			"b": map[string]any{"description": longText(MaxParamDescription + 1)},
+			"a": map[string]any{"description": longText(MaxParamDescription + 2)},
+		}},
+	}}
+	err := CheckAuthoredToolText(args)
+	if err == nil {
+		t.Fatal("over-long descriptions accepted")
+	}
+	msg := err.Error()
+	want := []string{
+		"4 descriptions are over their caps",
+		"actions[0] (verify) description (260, cap 250)",
+		"actions[2] (reply) description (257, cap 250)",
+		"actions[2] (reply) params.a description (252, cap 250)",
+		"actions[2] (reply) params.b description (251, cap 250)",
+		"one update",
+	}
+	last := -1
+	for _, w := range want {
+		i := strings.Index(msg, w)
+		if i < 0 {
+			t.Fatalf("missing %q in: %s", w, msg)
+		}
+		if i < last {
+			t.Errorf("%q is out of order in: %s", w, msg)
+		}
+		last = i
+	}
+	if strings.Contains(msg, "fine") {
+		t.Errorf("a description within its cap was named: %s", msg)
+	}
+}

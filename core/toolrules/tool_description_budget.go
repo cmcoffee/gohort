@@ -23,6 +23,7 @@ package toolrules
 import (
 	"fmt"
 	"sort"
+	"strings"
 )
 
 const (
@@ -39,10 +40,15 @@ const (
 // that says what to cut. where names the offender for the LLM
 // ("description", "actions[2] (list_issues) description", ...).
 func CheckDescriptionBudget(where, text string, max int) error {
-	n := len([]rune(text))
-	if n <= max {
-		return nil
+	if n := len([]rune(text)); n > max {
+		return overBudget{where, n, max}.err()
 	}
+	return nil
+}
+
+// err is the refusal for one description past its cap.
+func (o overBudget) err() error {
+	where, n, max := o.where, o.n, o.max
 	return fmt.Errorf("%s is %d characters: the cap is %d. This text is re-sent on every turn for the life of the tool, so it has to earn its length. "+
 		"Rewrite it as one or two sentences saying WHAT the tool does and WHEN to reach for it. Cut: worked examples, restated param docs, "+
 		"failure modes (put those in the error the tool returns, where they're read only when they happen), and anything the caller learns by simply calling it",
@@ -52,15 +58,21 @@ func CheckDescriptionBudget(where, text string, max int) error {
 // CheckAuthoredToolText walks the description-bearing fields of a
 // create/update arg map and enforces the budgets. Only fields actually
 // PRESENT are checked.
+//
+// Every offender is named in one refusal. Naming the first alone sent a
+// toolbox edit back once per over-long action: a 27-action update was
+// refused six times over, each retry finding the next.
 func CheckAuthoredToolText(args map[string]any) error {
-	if s, ok := args["description"].(string); ok {
-		if err := CheckDescriptionBudget("description", s, MaxToolDescription); err != nil {
-			return err
+	var over []overBudget
+	check := func(where, text string, max int) {
+		if n := len([]rune(text)); n > max {
+			over = append(over, overBudget{where, n, max})
 		}
 	}
-	if err := checkParamDescriptions("params", args["params"]); err != nil {
-		return err
+	if s, ok := args["description"].(string); ok {
+		check("description", s, MaxToolDescription)
 	}
+	checkParamDescriptions("params", args["params"], check)
 	acts, _ := args["actions"].([]any)
 	for i, raw := range acts {
 		m, ok := raw.(map[string]any)
@@ -72,25 +84,40 @@ func CheckAuthoredToolText(args map[string]any) error {
 			where = fmt.Sprintf("actions[%d] (%s)", i, name)
 		}
 		if s, ok := m["description"].(string); ok {
-			if err := CheckDescriptionBudget(where+" description", s, MaxActionDescription); err != nil {
-				return err
-			}
+			check(where+" description", s, MaxActionDescription)
 		}
-		if err := checkParamDescriptions(where+" params", m["params"]); err != nil {
-			return err
-		}
+		checkParamDescriptions(where+" params", m["params"], check)
 	}
-	return nil
+	switch len(over) {
+	case 0:
+		return nil
+	case 1:
+		return over[0].err()
+	}
+	parts := make([]string, 0, len(over))
+	for _, o := range over {
+		parts = append(parts, fmt.Sprintf("%s (%d, cap %d)", o.where, o.n, o.max))
+	}
+	return fmt.Errorf("%d descriptions are over their caps: %s. This text is re-sent on every turn for the life of the tool, so it has to earn its length. "+
+		"Rewrite each as one or two sentences saying WHAT it does and WHEN to reach for it, and send them all in one update. Cut: worked examples, restated param docs, "+
+		"failure modes (put those in the error the tool returns, where they're read only when they happen), and anything the caller learns by simply calling it",
+		len(over), strings.Join(parts, "; "))
 }
 
-// checkParamDescriptions enforces the per-param budget over a
-// {param: {type, description}} object. Params are walked in sorted order
-// so a retry reports the same offender first — a map walk would name a
-// different param each time and read like the cap is moving.
-func checkParamDescriptions(where string, raw any) error {
+// overBudget is one description past its cap.
+type overBudget struct {
+	where  string
+	n, max int
+}
+
+// checkParamDescriptions runs check over a {param: {type, description}}
+// object. Params are walked in sorted order so a retry names the offenders
+// in the same order: a map walk would shuffle them and read like the cap is
+// moving.
+func checkParamDescriptions(where string, raw any, check func(where, text string, max int)) {
 	m, ok := raw.(map[string]any)
 	if !ok {
-		return nil
+		return
 	}
 	names := make([]string, 0, len(m))
 	for k := range m {
@@ -102,13 +129,8 @@ func checkParamDescriptions(where string, raw any) error {
 		if !ok {
 			continue
 		}
-		s, ok := spec["description"].(string)
-		if !ok {
-			continue
-		}
-		if err := CheckDescriptionBudget(fmt.Sprintf("%s.%s description", where, name), s, MaxParamDescription); err != nil {
-			return err
+		if s, ok := spec["description"].(string); ok {
+			check(fmt.Sprintf("%s.%s description", where, name), s, MaxParamDescription)
 		}
 	}
-	return nil
 }
