@@ -41,7 +41,7 @@ func TestModifiersGivenBeforeServeSurviveIt(t *testing.T) {
 	}
 
 	global.cfg_path, global.debug = "/etc/gohort/dev.ini", false
-	if addr := serveParse(t, "--config=/etc/gohort/other.ini", "--trace", ":8080"); addr != ":8080" {
+	if addr := serveParse(t, "--config", "/etc/gohort/other.ini", "--trace", ":8080"); addr != ":8080" {
 		t.Errorf("the bind address read as %q", addr)
 	}
 	if global.cfg_path != "/etc/gohort/other.ini" || !global.trace || global.debug {
@@ -52,7 +52,7 @@ func TestModifiersGivenBeforeServeSurviveIt(t *testing.T) {
 // Serve's own flags are read wherever they sit around the bind address.
 func TestServeReadsItsOwnFlags(t *testing.T) {
 	restoreModifiers(t)
-	fs, so, err := parseServe([]string{":9090", "--tls", "--max_concurrent=3"})
+	fs, so, err := parseServe([]string{":9090", "--tls", "--max_concurrent", "3"})
 	if err != nil {
 		t.Fatal(err)
 	}
