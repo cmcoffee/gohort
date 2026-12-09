@@ -27,6 +27,7 @@ import (
 	"github.com/cmcoffee/gohort/core/assist"
 	"github.com/cmcoffee/gohort/core/decide"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/tools/temptool"
 )
 
 // AgentTest is one test case of an agent.
@@ -161,6 +162,61 @@ func agentTestHold(c ProbeCall) string {
 	return ""
 }
 
+// agentTestHolder is the holding rule for one case, knowing the toolboxes the
+// agent has. Every toolbox action declares that it runs something (any of
+// them may pipe its response through a script), so by its caps alone a search
+// is held like a create. A toolbox call is judged by the toolbox's own rule
+// instead, the one the agent's Security page marks writes by
+// (temptool.ActionWrites): a read runs, its response pipe included, since
+// that works on what came back and changes nothing outside; a write or a
+// command action is held. A toolbox it cannot place, or an action the toolbox
+// does not have, is held. The caps are left as they are: they also decide who
+// is offered the tool and which calls run side by side.
+type agentTestHolder struct {
+	boxes map[string]TempTool
+}
+
+// newAgentTestHolder finds the toolboxes agent a has: its own, then its
+// owner's pool, the agent's copy winning, as the Security page reads them.
+func newAgentTestHolder(owner string, a AgentRecord) agentTestHolder {
+	h := agentTestHolder{boxes: map[string]TempTool{}}
+	add := func(tt TempTool) {
+		if _, seen := h.boxes[tt.Name]; tt.Mode == TempToolModeToolbox && !seen {
+			h.boxes[tt.Name] = tt
+		}
+	}
+	for _, tt := range a.Tools {
+		add(tt)
+	}
+	if owner != "" {
+		for _, p := range LoadPersistentTempTools(RootDB, owner) {
+			add(p.Tool)
+		}
+	}
+	return h
+}
+
+func (h agentTestHolder) hold(c ProbeCall) string {
+	if h.holds(c) {
+		return fmt.Sprintf(agentTestHeldText, c.Name)
+	}
+	return ""
+}
+
+func (h agentTestHolder) holds(c ProbeCall) bool {
+	tt, box := h.boxes[c.Name]
+	if !box || !c.Known || c.Confirms {
+		return agentTestHolds(c)
+	}
+	action, _ := c.Args["action"].(string)
+	for _, a := range tt.Actions {
+		if a.Name == action && !a.Disabled {
+			return temptool.ActionWrites(a)
+		}
+	}
+	return true
+}
+
 func agentTestHolds(c ProbeCall) bool {
 	if !c.Known || c.Confirms {
 		return true
@@ -204,7 +260,7 @@ func (tc *agentTestCase) do(ctx context.Context) agentTestResult {
 	ctx, cancel := context.WithTimeout(withAgentTest(ctx), agentTestTimeout)
 	defer cancel()
 	pctx, probe, stop := WithToolProbe(ctx, nil)
-	probe.Holding(agentTestHold)
+	probe.Holding(newAgentTestHolder(tc.owner, tc.agent).hold)
 	run := tc.run
 	if run == nil {
 		run = tc.runTurn

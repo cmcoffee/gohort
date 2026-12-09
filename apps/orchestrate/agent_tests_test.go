@@ -226,3 +226,63 @@ func TestCaseToolNamesReadFromACell(t *testing.T) {
 		t.Errorf("as a cell: %q", test.Uses.String())
 	}
 }
+
+// A toolbox call in a test is judged by the toolbox's own read/write rule,
+// not by its caps, which say every action runs something: a search runs, a
+// create is held, and so is a POST its owner never marked as only reading, a
+// command action, an action the toolbox does not have, and one switched off.
+// The agent's own copy of a toolbox wins over the owner's pool.
+func TestATestRunsAToolboxReadAndHoldsItsWrites(t *testing.T) {
+	root := &DBase{Store: kvlite.MemStore()}
+	prev := RootDB
+	RootDB = root
+	t.Cleanup(func() { RootDB = prev })
+	box := func(acts ...TempToolAction) TempTool {
+		return TempTool{Name: "tracker", Mode: TempToolModeToolbox, Actions: acts}
+	}
+	root.Set("persistent_temp_tools", "alice", []PersistentTempTool{
+		{Tool: box(TempToolAction{Name: "search", Method: "GET"}, TempToolAction{Name: "create", Method: "GET"})},
+		{Tool: TempTool{Name: "pooled", Mode: TempToolModeToolbox, Actions: []TempToolAction{{Name: "list", Method: "GET"}}}},
+	})
+	agent := AgentRecord{ID: "a", Tools: []TempTool{box(
+		TempToolAction{Name: "search", Method: "GET", ResponsePipe: "jq .items"},
+		TempToolAction{Name: "find", Method: "POST", Reads: true},
+		TempToolAction{Name: "create", Method: "POST"},
+		TempToolAction{Name: "query", Method: "POST"},
+		TempToolAction{Name: "script", CommandTemplate: "run.sh"},
+		TempToolAction{Name: "old", Method: "GET", Disabled: true},
+	)}}
+	h := newAgentTestHolder("alice", agent)
+	call := func(name, action string) ProbeCall {
+		return ProbeCall{Name: name, Args: map[string]any{"action": action}, Known: true,
+			Caps: []Capability{CapNetwork, CapExecute}}
+	}
+	for _, c := range []struct {
+		call ProbeCall
+		held bool
+	}{
+		{call("tracker", "search"), false},
+		{call("tracker", "find"), false},
+		{call("tracker", "create"), true},
+		{call("tracker", "query"), true},
+		{call("tracker", "script"), true},
+		{call("tracker", "old"), true},
+		{call("tracker", "missing"), true},
+		{call("pooled", "list"), false},
+		{call("stranger", "list"), true},
+	} {
+		if got := h.hold(c.call) != ""; got != c.held {
+			t.Errorf("%s/%v: held %v, want %v", c.call.Name, c.call.Args["action"], got, c.held)
+		}
+	}
+	asks := call("tracker", "search")
+	asks.Confirms = true
+	if h.hold(asks) == "" {
+		t.Error("a toolbox read that asks a person first ran")
+	}
+	unknown := call("tracker", "search")
+	unknown.Known = false
+	if h.hold(unknown) == "" {
+		t.Error("a toolbox call from somewhere that did not say what it does ran")
+	}
+}
