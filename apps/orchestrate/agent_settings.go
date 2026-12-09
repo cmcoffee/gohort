@@ -21,11 +21,13 @@ package orchestrate
 
 import (
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/prompts"
 )
 
@@ -504,6 +506,88 @@ func applyNewToolsJoin(a *AgentRecord, join bool) {
 	case a.ToolsSettledAt.IsZero():
 		a.ToolsSettledAt = time.Now()
 	}
+}
+
+// takesNewTools reports whether a loads every custom tool its owner approves
+// from now on, the day it is approved, whatever it does: never settled, and
+// nothing narrower deciding its tools (a tool list of its own, no tools at
+// all). Builder is not counted: it loads every tool on purpose, to run and fix
+// them. The same rule as poolToolGate.heldBack, read the other way round.
+func takesNewTools(db Database, a AgentRecord) bool {
+	g := newPoolToolGate(db, a)
+	return !g.builder && !g.noTools && g.allow == nil && g.settled.IsZero()
+}
+
+// agentsTakingNewTools is the person's agents that take every new custom
+// tool, for the all-agents page: their own and the built-in ones they use,
+// not an app's agents, which the app's settings govern.
+func agentsTakingNewTools(udb Database, user string) []AgentRecord {
+	var out []AgentRecord
+	for _, a := range listAgents(udb, user) {
+		if isAppAgent(a.ID) || a.OwningApp != "" {
+			continue
+		}
+		if a.Owner != user && a.Owner != seedOwner {
+			continue
+		}
+		if takesNewTools(udb, a) {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// newToolsRows is that list as table rows.
+func (T *OrchestrateApp) newToolsRows(c *jsonapi.Call) (any, error) {
+	rows := []map[string]any{}
+	for _, a := range agentsTakingNewTools(c.UDB, c.User) {
+		detail := "Made by you"
+		if _, seed := seedAgentByID(a.ID); seed {
+			detail = "Built in"
+		} else if a.OwnedBy != "" {
+			detail = "A sub-agent"
+		}
+		rows = append(rows, map[string]any{"id": a.ID, "Who": firstNonEmpty(a.Name, a.ID), "Detail": detail})
+	}
+	return rows, nil
+}
+
+// newToolsAction is the row that stops it for all of them at once.
+func (T *OrchestrateApp) newToolsAction(c *jsonapi.Call) (any, error) {
+	n := len(agentsTakingNewTools(c.UDB, c.User))
+	if n == 0 {
+		return []map[string]any{}, nil
+	}
+	return []map[string]any{{
+		"Label": "Stop it for all of them",
+		"Desc":  fmt.Sprintf("Settles all %d: each keeps the custom tools it has now, and a tool you approve later reaches one only when you give it.", n),
+	}}, nil
+}
+
+// newToolsStop settles one agent (?id=) or, with no id, every one listed:
+// the same as turning off "New custom tools join on their own" on its
+// Security page.
+func (T *OrchestrateApp) newToolsStop(c *jsonapi.Call, _ struct{}) (any, error) {
+	id := strings.TrimSpace(c.R.URL.Query().Get("id"))
+	stopped := 0
+	for _, a := range agentsTakingNewTools(c.UDB, c.User) {
+		if id != "" && a.ID != id {
+			continue
+		}
+		applyNewToolsJoin(&a, false)
+		if a.Owner == "" || a.Owner == seedOwner {
+			a.Owner = c.User
+		}
+		if _, err := saveAgent(c.UDB, a); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
+		}
+		stopped++
+	}
+	if id != "" && stopped == 0 {
+		return nil, errNotFound
+	}
+	Log("[orchestrate.agents] %s settled %d agent(s) against new tools", c.User, stopped)
+	return map[string]any{"ok": true, "message": fmt.Sprintf("Stopped for %d %s.", stopped, map[bool]string{true: "agent", false: "agents"}[stopped == 1])}, nil
 }
 
 // withEditorChoices is the agent's JSON with lead_use and reasoning beside its

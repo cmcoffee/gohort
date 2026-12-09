@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/snugforge/kvlite"
@@ -414,5 +415,81 @@ func TestTheReasoningChoiceSavesThroughPATCH(t *testing.T) {
 		if got.thinkMode() != c.mode || got.Effort != c.effort || reasoningOf(got) != c.choice {
 			t.Errorf("chose %q: think=%q effort=%q runs %q", c.choice, got.Think, got.Effort, got.thinkMode())
 		}
+	}
+}
+
+// Who takes every new custom tool on its own: an agent never settled, with
+// nothing narrower deciding its tools. Builder loads everything on purpose and
+// is not counted; a tool list, "no tools", or a settled date each end it.
+func TestWhoTakesEveryNewTool(t *testing.T) {
+	udb := &DBase{Store: kvlite.MemStore()}
+	settled := time.Now()
+	for _, c := range []struct {
+		a    AgentRecord
+		want bool
+	}{
+		{AgentRecord{ID: "old", Owner: "alice"}, true},
+		{AgentRecord{ID: "new", Owner: "alice", ToolsSettledAt: settled}, false},
+		{AgentRecord{ID: "listed", Owner: "alice", AllowedTools: []string{"web_search"}}, false},
+		{AgentRecord{ID: "bare", Owner: "alice", AllowedTools: []string{noToolsSentinel}}, false},
+		{AgentRecord{ID: "seed-builder", Owner: seedOwner}, false},
+	} {
+		if got := takesNewTools(udb, c.a); got != c.want {
+			t.Errorf("%s: takes new tools %v, want %v", c.a.ID, got, c.want)
+		}
+	}
+}
+
+// Stop settles one agent, or every one listed, as the Security page's switch
+// does; a settled agent drops off the list, and someone else's agent is not
+// theirs to stop.
+func TestStoppingAgentsTakingNewTools(t *testing.T) {
+	root := &DBase{Store: kvlite.MemStore()}
+	prevRoot, prevBase := RootDB, orchestrateBaseDB
+	RootDB, orchestrateBaseDB = root, root
+	t.Cleanup(func() { RootDB, orchestrateBaseDB = prevRoot, prevBase })
+	signedUp(t, "alice", "bob")
+	udb := UserDB(root, "alice")
+	// Written straight to the store: saveAgent settles a new agent, and these
+	// stand for the ones made before that.
+	for _, id := range []string{"a1", "a2", "a3"} {
+		udb.Set(agentsTable, id, AgentRecord{ID: id, Owner: "alice", Name: "Agent " + id, OrchestratorPrompt: "p"})
+	}
+	h := routed(&OrchestrateApp{AppCore: AppCore{DB: root}})
+	do := func(user, method, path string) *httptest.ResponseRecorder {
+		r := withSession(httptest.NewRequest(method, path, strings.NewReader("{}")), user)
+		w := httptest.NewRecorder()
+		h(w, r)
+		return w
+	}
+	ids := func() []string {
+		var out []string
+		for _, a := range agentsTakingNewTools(udb, "alice") {
+			if strings.HasPrefix(a.ID, "a") {
+				out = append(out, a.ID)
+			}
+		}
+		return out
+	}
+	if got := ids(); len(got) != 3 {
+		t.Fatalf("listed %v, want a1 a2 a3", got)
+	}
+	if w := do("bob", "POST", "/api/agents/new-tools/stop?id=a1"); w.Code != http.StatusNotFound {
+		t.Errorf("bob stopping alice's agent answered %d", w.Code)
+	}
+	if w := do("alice", "POST", "/api/agents/new-tools/stop?id=a1"); w.Code != http.StatusOK {
+		t.Fatalf("stop one answered %d %s", w.Code, w.Body.String())
+	}
+	if got := ids(); slices.Contains(got, "a1") || len(got) != 2 {
+		t.Errorf("after stopping a1: %v", got)
+	}
+	if a, _ := loadAgent(udb, "a1"); a.ToolsSettledAt.IsZero() || a.Name != "Agent a1" {
+		t.Errorf("a1 after stop: settled %v name %q", a.ToolsSettledAt, a.Name)
+	}
+	if w := do("alice", "POST", "/api/agents/new-tools/stop"); w.Code != http.StatusOK {
+		t.Fatalf("stop all answered %d %s", w.Code, w.Body.String())
+	}
+	if got := ids(); len(got) != 0 {
+		t.Errorf("after stop all: %v", got)
 	}
 }

@@ -87,6 +87,32 @@ func (T *OrchestrateApp) renderFleetSecurity(w http.ResponseWriter, r *http.Requ
 					RowActions: ladder(),
 				},
 			},
+			{
+				Group:    "Tools",
+				Title:    "Agents that take every new tool",
+				Subtitle: "Each of these loads every custom tool you approve from now on, the day you approve it, whatever it does.",
+				Detail: "That includes a tool that runs shell commands. It is how agents made before this choice existed still work; agents made since start with it off.\n\n" +
+					"Stop keeps the custom tools an agent has now, and a tool you approve later reaches it only when you give it: tick it in the agent's Tools list, or scope the tool to it. " +
+					"It is the same switch as \"New custom tools join on their own\" on the agent's Security page, which turns it back on. gohort's own tools, connectors and your desktop's tools are not affected.",
+				Body: ui.Stack{Children: []ui.Component{
+					ui.Table{
+						Source:    T.WebPrefix() + "/api/agents/new-tools",
+						RowKey:    "id",
+						EmptyText: "None. Every agent of yours takes a new custom tool only when you give it.",
+						Columns:   []ui.Col{{Field: "Who", Label: "Agent"}, {Field: "Detail", Label: "", Mute: true}},
+						RowActions: []ui.RowAction{{Type: "button", Label: "Stop", PostTo: T.WebPrefix() + "/api/agents/new-tools/stop?id={id}",
+							Invalidate: []string{T.WebPrefix() + "/api/agents/new-tools/action"}}},
+					},
+					ui.ActionList{
+						Source:     T.WebPrefix() + "/api/agents/new-tools/action",
+						PostTo:     T.WebPrefix() + "/api/agents/new-tools/stop",
+						ButtonText: "Stop for all",
+						Confirm:    "Stop every agent listed from taking custom tools you approve later? Each keeps the tools it has now.",
+						ReloadSelf: true,
+						Invalidate: []string{T.WebPrefix() + "/api/agents/new-tools"},
+					},
+				}},
+			},
 			band("Access", "access", "No contact decision binds every agent."),
 			band("Delegation", "delegation", "No delegation decision binds every agent."),
 			{

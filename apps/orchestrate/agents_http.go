@@ -626,6 +626,11 @@ func (T *OrchestrateApp) registerAgentRoutes() {
 	// and the authoring tools read and write, so they stay that shape there).
 	// The form saves through the PATCH above, which reads either.
 	T.HandleFunc("/api/agents/{id}/limits", jsonapi.Get(T.DB, T.agentLimits))
+	// The agents that take every new custom tool, and Stop, for the
+	// all-agents page (agent_settings.go).
+	T.HandleFunc("/api/agents/new-tools", jsonapi.Get(T.DB, T.newToolsRows))
+	T.HandleFunc("/api/agents/new-tools/action", jsonapi.Get(T.DB, T.newToolsAction))
+	T.HandleFunc("/api/agents/new-tools/stop", jsonapi.Post(T.DB, T.newToolsStop))
 	// Its tests: the cases as the editor's rows, the Run row, the run going
 	// now and Stop, and the latest run's results (agent_tests.go).
 	T.HandleFunc("/api/agents/{id}/tests", jsonapi.Get(T.DB, T.agentTestsRows))
