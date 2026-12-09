@@ -5573,6 +5573,9 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
   .ui-agent .ui-agent-input-row {
     margin: 0.35rem 0.5rem max(0.4rem, calc(env(safe-area-inset-bottom, 0px) - 0.75rem));
   }
+  /* The status meter beside Send (tier, context taken) is left off: kept on
+   * one line, it pushed Send to a line of its own under the box. */
+  .ui-agent .ui-agent-meter { display: none; }
 
 }
 
@@ -6128,6 +6131,8 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
 .ui-agent.ui-agent-narrow .ui-agent-input-row {
   margin: 0.25rem 0.25rem max(0.25rem, calc(env(safe-area-inset-bottom, 0px) - 0.75rem));
 }
+/* As on a phone, no status meter beside Send: it took the room Send needs. */
+.ui-agent.ui-agent-narrow .ui-agent-meter { display: none; }
 /* And the conversation reads the way it does on a phone (the max-width
  * 700px block): the reply takes the full width with lighter padding, the
  * person's own message stays capped so it still reads as theirs, and tool
