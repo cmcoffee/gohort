@@ -237,3 +237,25 @@ func TestPreferencesOfferTheirOwnLookWhileAllowed(t *testing.T) {
 		t.Errorf("offered while people may not choose: %+v", got)
 	}
 }
+
+// Browser notifications are switched per browser, on the Account page: the
+// page carries the region the runtime draws the switch in.
+func TestThePageCarriesTheBrowserNotificationSwitch(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	prev := AuthDB
+	AuthDB = func() Database { return db }
+	t.Cleanup(func() { AuthDB = prev })
+	AuthSetUser(db, "alice", "pw-alice-123", false)
+	T := &Account{}
+	T.DB = db
+	r := httptest.NewRequest("GET", "/", nil)
+	r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(db, "alice")})
+	w := httptest.NewRecorder()
+	T.servePage(w, r)
+	if w.Code != http.StatusOK {
+		t.Fatalf("the page: %d", w.Code)
+	}
+	if !strings.Contains(w.Body.String(), "ui_browser_notifications") || !strings.Contains(w.Body.String(), "Notifications in this browser") {
+		t.Error("the Account page has no browser notification switch")
+	}
+}

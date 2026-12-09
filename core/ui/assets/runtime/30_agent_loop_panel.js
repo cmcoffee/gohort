@@ -5882,16 +5882,23 @@
       // back to the activity log only if the convo pane is somehow
       // unavailable.
       // It waits on the person: the tab says so, and so does a notification
-      // when they are elsewhere and have allowed them (71_notice_bell.js).
+      // when they are elsewhere and have turned them on (71_notice_bell.js).
       // The browser asks its permission only on a click, so the card offers
-      // that click while the question is open.
+      // the choice once, until they answer it: either answer is remembered in
+      // this browser, and the switch (ui_browser_notifications) changes it.
       if (window.uiWaitingCanAsk && window.uiWaitingCanAsk()) {
-        var ask = el('div', {class: 'ui-agent-confirm-input-help ui-agent-confirm-notify'}, [
-          el('button', {class: 'ui-row-btn', type: 'button', onclick: function() {
-            window.uiWaitingAsk();
-            if (ask.parentNode) ask.parentNode.removeChild(ask);
-          }}, ['Notify me when something waits'])]);
-        card.appendChild(ask);
+        var answer = function(on) {
+          window.uiWaitingSetNotify(on);
+          // Every card still offering it: it has been answered.
+          (convoLog || activityLog).querySelectorAll('.ui-agent-confirm-notify').forEach(function(n) {
+            if (n.parentNode) n.parentNode.removeChild(n);
+          });
+        };
+        card.appendChild(el('div', {class: 'ui-agent-confirm-input-help ui-agent-confirm-notify'}, [
+          'Tell you in this browser when something waits for your answer? ',
+          el('button', {class: 'ui-row-btn', type: 'button', onclick: function() { answer(true); }}, ['Turn on']),
+          ' ',
+          el('button', {class: 'ui-row-btn', type: 'button', onclick: function() { answer(false); }}, ['Not now'])]));
       }
       (convoLog || activityLog).appendChild(card);
       if (window.uiWaitingStart) window.uiWaitingStart('confirm-' + id, d.prompt || 'Waiting for your answer');

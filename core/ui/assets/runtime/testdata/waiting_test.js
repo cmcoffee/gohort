@@ -14,7 +14,8 @@ function check(label, cond) {
 }
 
 var sent = [], asked = 0;
-var window = {focus: function() {}};
+var regions = {};
+var window = {focus: function() {}, uiRegisterClientAction: function(name, fn) { regions[name] = fn; }};
 var document = {title: 'Investigator', hidden: false};
 function Notification(title, opts) { sent.push({title: title, body: opts.body}); this.close = function() {}; }
 Notification.permission = 'default';
@@ -55,7 +56,9 @@ check('back in view: no notification', sent.length === 1);
 
 var add = panel.slice(panel.indexOf('function addConfirm(d) {'), panel.indexOf('function endWaitingCards('));
 check('an approval card starts its wait', add.indexOf("window.uiWaitingStart('confirm-' + id") > 0);
-check('the card offers the permission click only while it is open', add.indexOf('window.uiWaitingCanAsk()') > 0 && add.indexOf('window.uiWaitingAsk()') > 0);
+check('the card offers the choice only while it is open, either answer kept', add.indexOf('window.uiWaitingCanAsk()') > 0 &&
+  add.indexOf('window.uiWaitingSetNotify(on)') > 0 && add.indexOf('answer(true)') > 0 && add.indexOf('answer(false)') > 0);
+check('the switch for this browser is a region a page can place', typeof regions.ui_browser_notifications === 'function');
 var settle = panel.slice(panel.indexOf('function settleConfirmCard('), panel.indexOf('function editConfirmInput('));
 check('an answered card ends its wait, a replayed one too', settle.indexOf("window.uiWaitingEnd('confirm-' + id)") > 0 &&
   settle.indexOf("window.uiWaitingEnd('confirm-' + id)") < settle.indexOf("classList.contains('ui-agent-confirm-resolved')"));

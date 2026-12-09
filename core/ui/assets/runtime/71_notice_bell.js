@@ -166,9 +166,19 @@
   // once it is answered or gone; nothing here knows what it was.
   //
   // Asking the browser's permission takes a click, so nothing here asks on
-  // its own: a surface offers uiWaitingAsk on something the person presses,
-  // while uiWaitingCanAsk says the question is still open.
+  // its own: a surface offers the choice on something the person presses,
+  // while uiWaitingCanAsk says it is still open.
+  //
+  // Whether this browser sends them is the person's choice, kept in this
+  // browser as the permission is: a switch (the ui_browser_notifications
+  // region, wherever a page places it) and a one-time offer where something
+  // waits, either answer remembered. "Off" stops them even with the
+  // browser's permission, which a page can never take back.
   var uiWaiting = {};
+  var UI_WAITING_PREF = 'ui.waiting.notify';
+  function uiWaitingPref() {
+    try { return window.localStorage.getItem(UI_WAITING_PREF) || ''; } catch (_) { return ''; }
+  }
   var UI_WAITING_PREFIX = /^\(\d+\) Waiting for you - /;
   function uiWaitingRetitle() {
     var n = Object.keys(uiWaiting).length;
@@ -179,7 +189,7 @@
     if (!key || uiWaiting[key]) return;
     uiWaiting[key] = String(label || 'Something is waiting for you');
     uiWaitingRetitle();
-    if (!document.hidden || typeof Notification === 'undefined' || Notification.permission !== 'granted') return;
+    if (!document.hidden || window.uiWaitingNotifyState() !== 'on') return;
     try {
       var note = new Notification(String(document.title || '').replace(UI_WAITING_PREFIX, '') || 'Waiting for you',
         {body: uiWaiting[key], tag: 'ui-waiting-' + key});
@@ -191,10 +201,63 @@
     delete uiWaiting[key];
     uiWaitingRetitle();
   };
+  // uiWaitingNotifyState is where this browser stands: "on" (it tells the
+  // person), "off" (they said not to, or have not said yes yet), "blocked"
+  // (the browser refuses, which only its settings undo), "unsupported".
+  window.uiWaitingNotifyState = function() {
+    if (typeof Notification === 'undefined') return 'unsupported';
+    if (Notification.permission === 'denied') return 'blocked';
+    if (uiWaitingPref() === 'off') return 'off';
+    return Notification.permission === 'granted' ? 'on' : 'off';
+  };
+  // uiWaitingCanAsk: the person has answered neither the offer nor the
+  // browser, so a surface may offer the choice.
   window.uiWaitingCanAsk = function() {
-    return typeof Notification !== 'undefined' && Notification.permission === 'default';
+    return typeof Notification !== 'undefined' && Notification.permission === 'default' && uiWaitingPref() === '';
   };
-  window.uiWaitingAsk = function() {
-    if (!window.uiWaitingCanAsk()) return;
-    try { Notification.requestPermission(); } catch (_) {}
+  // uiWaitingSetNotify records the person's choice for this browser, asking
+  // the browser's permission when they turn it on and it has not been asked
+  // (it must be called from a click), then calls done with the state.
+  window.uiWaitingSetNotify = function(on, done) {
+    try { window.localStorage.setItem(UI_WAITING_PREF, on ? 'on' : 'off'); } catch (_) {}
+    var finished = false;
+    var finish = function() {
+      if (finished) return;
+      finished = true;
+      if (typeof done === 'function') done(window.uiWaitingNotifyState());
+    };
+    if (on && typeof Notification !== 'undefined' && Notification.permission === 'default') {
+      try {
+        var p = Notification.requestPermission(finish);
+        if (p && typeof p.then === 'function') p.then(finish, finish);
+      } catch (_) { finish(); }
+      return;
+    }
+    finish();
   };
+  window.uiWaitingAsk = function() { window.uiWaitingSetNotify(true); };
+
+  // ui_browser_notifications is the switch for this browser, drawn in a
+  // ClientRegion the way a form draws a toggle field.
+  window.uiRegisterClientAction('ui_browser_notifications', function(c) {
+    var input = el('input', {type: 'checkbox', class: 'ui-switch'});
+    var label = el('label', {class: 'ui-form-label', style: 'margin-bottom:0;flex:1;cursor:pointer'}, ['Browser notifications']);
+    var help = el('div', {class: 'ui-form-help'});
+    label.addEventListener('click', function() { if (!input.disabled) input.click(); });
+    var says = {
+      on: 'On in this browser: when something waits for your answer while you are in another tab, this browser tells you.',
+      off: 'Off in this browser. Switch it on to be told when something waits for your answer while you are in another tab; the browser asks you to allow it the first time.',
+      blocked: 'This browser blocks notifications from this site. Allow them in the browser\'s site settings, then switch this on.',
+      unsupported: 'This browser cannot show notifications from a web page.'
+    };
+    function show(state) {
+      state = state || window.uiWaitingNotifyState();
+      input.checked = state === 'on';
+      input.disabled = state === 'blocked' || state === 'unsupported';
+      help.textContent = says[state] || '';
+    }
+    input.addEventListener('change', function() { window.uiWaitingSetNotify(input.checked, show); });
+    show();
+    c.host.appendChild(el('div', {class: 'ui-form-field ui-form-toggle-field'}, [
+      el('div', {style: 'display:flex;align-items:center;gap:0.7rem'}, [input, label]), help]));
+  });

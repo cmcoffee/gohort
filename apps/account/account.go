@@ -669,6 +669,13 @@ func (T *Account) servePage(w http.ResponseWriter, r *http.Request) {
 				}, lookFields(AuthDB())...),
 			},
 		},
+		{
+			// Kept in each browser, as the browser's own permission is: on
+			// here says nothing about a phone (core/ui 71_notice_bell.js).
+			Title:    "Notifications in this browser",
+			Subtitle: "Whether this browser tells you when something waits for your answer. Set on each browser and device you use.",
+			Body:     ui.ClientRegion{Action: "ui_browser_notifications"},
+		},
 	}
 	// App-contributed preference sections (RegisterAccountSection) — the
 	// per-user sibling of the admin section registry. Each app's builder
