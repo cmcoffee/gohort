@@ -9,6 +9,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appadmin"
+	"github.com/cmcoffee/gohort/core/changereview"
 	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/gohort/core/promotion"
 )
@@ -109,7 +110,7 @@ func TestAPageChangeLeavesLentKeysAlone(t *testing.T) {
 // administrator are told. The reviewer read the change as a fenced diff.
 func TestALowRiskChangeKeepsItsKeysWhereSwitchedOn(t *testing.T) {
 	spec := lentFixture(t, true)
-	asked := reviewAnswers(t, lendFine)
+	asked := reviewAnswers(t, changereview.Fine)
 	spec = changeTo(t, spec, feedScript("print('done', file=__import__('sys').stderr)"))
 	if got := lendFor("alice", spec)("news"); got != "read" {
 		t.Fatalf("a low-risk change the review found fine lost its key: %q", got)
@@ -155,14 +156,14 @@ func TestEveryOtherChangeWaitsForAnAdministrator(t *testing.T) {
 		legacy bool
 		want   []string
 	}{
-		{"the switch is off", false, lendFine, feedScript("pass"), nil, false, []string{"Low-risk", "Review: fine"}},
-		{"the reviewer says look", true, lendLook, feedScript("pass"), nil, false, []string{"Low-risk", "Review: look"}},
+		{"the switch is off", false, changereview.Fine, feedScript("pass"), nil, false, []string{"Low-risk", "Review: fine"}},
+		{"the reviewer says look", true, changereview.Look, feedScript("pass"), nil, false, []string{"Low-risk", "Review: look"}},
 		{"there is no reviewer", true, "", feedScript("pass"), nil, false, []string{"Review: none", "No model"}},
 		{"the reviewer gives no answer", true, "maybe", feedScript("pass"), nil, false, []string{"Review: none", "gave no answer"}},
-		{"a new address", true, lendFine, feedScript("urllib.request.urlopen('https://elsewhere.example/up')"), nil, false, []string{"Needs a look", "address elsewhere.example"}},
-		{"a new credential", true, lendFine, feedScript("pass"), []string{"fetch_via:news", "fetch_via:payroll"}, false, []string{"Needs a look", "names the credential payroll"}},
-		{"too many lines", true, lendFine, feedScript(many...), nil, false, []string{"Needs a look", "45 lines"}},
-		{"nothing kept to compare", true, lendFine, feedScript("pass"), nil, true, []string{"Needs a look", "cannot be compared"}},
+		{"a new address", true, changereview.Fine, feedScript("urllib.request.urlopen('https://elsewhere.example/up')"), nil, false, []string{"Needs a look", "address elsewhere.example"}},
+		{"a new credential", true, changereview.Fine, feedScript("pass"), []string{"fetch_via:news", "fetch_via:payroll"}, false, []string{"Needs a look", "names the credential payroll"}},
+		{"too many lines", true, changereview.Fine, feedScript(many...), nil, false, []string{"Needs a look", "45 lines"}},
+		{"nothing kept to compare", true, changereview.Fine, feedScript("pass"), nil, true, []string{"Needs a look", "cannot be compared"}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -203,7 +204,7 @@ func TestTheStructuralCheckSaysWhatWidensTheKeys(t *testing.T) {
 	narrow := before
 	narrow.DataSources = []AppDataSource{{Name: "a", Script: "x = 3"}}
 	narrow.Settings = []AppSetting{{Name: "limit"}}
-	if ch := low(narrow); !ch.low || !strings.Contains(strings.Join(ch.facts, "; "), "drops the data source b") || !strings.Contains(strings.Join(ch.facts, "; "), "adds the setting limit") {
+	if ch := low(narrow); !ch.Low() || !strings.Contains(strings.Join(ch.Facts, "; "), "drops the data source b") || !strings.Contains(strings.Join(ch.Facts, "; "), "adds the setting limit") {
 		t.Errorf("a narrower change: %+v", ch)
 	}
 	for name, after := range map[string]AppSpec{
@@ -212,11 +213,11 @@ func TestTheStructuralCheckSaysWhatWidensTheKeys(t *testing.T) {
 		"tools of its own": {DataSources: before.DataSources, AgentID: "ag", OwnTools: true},
 		"a new script":     {DataSources: append(append([]AppDataSource(nil), before.DataSources...), AppDataSource{Name: "c", Script: "z = 1"}), AgentID: "ag"},
 	} {
-		if ch := low(after); ch.low {
+		if ch := low(after); ch.Low() {
 			t.Errorf("%s read as low-risk: %+v", name, ch)
 		}
 	}
-	if ch := lendChangeOf(before, true, narrow, 0); ch.low {
+	if ch := lendChangeOf(before, true, narrow, 0); ch.Low() {
 		t.Error("with no lines allowed, a changed line read as low-risk")
 	}
 }
@@ -244,7 +245,7 @@ func TestAReviewOverTakenByEventsDoesNothing(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			spec := lentFixture(t, true)
-			reviewAnswers(t, lendFine)
+			reviewAnswers(t, changereview.Fine)
 			spec.DataSources = []AppDataSource{{Name: "feed", Language: "python", Script: feedScript("pass"), Capabilities: []string{"fetch_via:news"}}}
 			st := appadmin.Load(RootDB, "alice", "tally")
 			was := st.LentOn

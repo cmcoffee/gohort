@@ -23,6 +23,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cmcoffee/gohort/core/changereview"
 	"github.com/cmcoffee/gohort/core/peershare"
 	"github.com/cmcoffee/gohort/core/promotion"
 	"github.com/cmcoffee/gohort/core/revisions"
@@ -1972,6 +1973,13 @@ func init() {
 	promotion.RegisterRequestHook("tool", func(owner, name string) error {
 		return snapshotToolRequest(nil, owner, name)
 	})
+	// The change review's one line limit (core/changereview), for every
+	// kind it reviews: an app's scripts with lent keys, a catalog tool.
+	RegisterTunable(TunableSpec{Key: changereview.LowLinesKey, Category: "Sign-in & security",
+		Label:  "Change review: lines a low-risk change may touch",
+		Help:   "A change to an app with lent keys, or an update to a tool in the catalog, that adds or removes more lines than this goes to an administrator, whatever the review says.",
+		Detail: "A change that widens nothing (no new credential, capability, address, action or write) is low-risk when it touches at most this many lines of script or text. Where an administrator switched it on, a low-risk change the review finds fine then goes ahead without them: an app keeps its lent keys, a tool update is approved. 0 sends every change to an administrator.",
+		Kind:   KindInt, Default: 40, Min: 0, Max: 1000})
 }
 
 // ----------------------------------------------------------------------

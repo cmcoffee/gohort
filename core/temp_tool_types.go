@@ -731,6 +731,14 @@ func (t TempTool) DefinitionDiff(o TempTool) string {
 	return fieldMapDiff(definitionFields(t), definitionFields(o))
 }
 
+// DefinitionFields is t's definition flattened to field -> text by its JSON
+// names, with the governance flags DefinitionDiff sets aside left out: a
+// string as itself, anything else as indented JSON. What a check of a
+// change compares field by field.
+func (t TempTool) DefinitionFields() map[string]string {
+	return definitionFields(t)
+}
+
 // fieldMapDiff is the field-by-field diff of two flattened definitions
 // (jsonFields): short values side by side, long ones as a line diff.
 func fieldMapDiff(a, b map[string]string) string {

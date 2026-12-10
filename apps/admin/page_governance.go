@@ -83,6 +83,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 			Detail: "A tool reaches other people on three rungs: its owner's alone, shared by them with people they name, or published here to the deployment catalog. This is the third — the one an admin grants.\n\n" +
 				"Published is not loaded. Each user opts in from their own Extensions catalog and picks which of their agents load it, which is their business and not shown here: an admin who wants somebody to stop using a tool takes away the permission rather than the preference. Access does that for one person; Unshare does it for everybody.\n\n" +
 				"What users run is the VERSION you approved, not the owner's current copy. The owner's edits reach only their own agents until they request an update, which arrives in Requests to share with the changes to review; approving makes it the next version for everyone. History keeps the last five versions, and any of them can be rolled back to.\n\n" +
+				"Each request is reviewed as it arrives: a check lists what changed and calls an update low-risk only when nothing in it widens what the tool does, and a model reads the diff and says fine or look. The review sits beside the diff. Approve low-risk updates, on a tool's row, approves an update the check calls low-risk and the model finds fine without asking you; you and the owner are told, and History can roll it back. A new tool always waits for you.\n\n" +
 				"A user's tool is shared when they ask; your own you can share from Users' tools, under Extensions.",
 			Body: ui.Table{
 				Source: "api/global-tools",
@@ -101,6 +102,11 @@ func (a *AdminApp) governanceSections() []ui.Section {
 					}},
 				},
 				RowActions: []ui.RowAction{
+					// Whether a low-risk update the change review finds fine
+					// is approved without an administrator.
+					{Type: "toggle", Field: "auto_approve", Label: "Approve low-risk updates",
+						PostTo: "api/tool-auto-approve?tool={tool}&owner={owner}", Method: "POST",
+						Invalidate: []string{"api/global-tools"}},
 					// The owner's requested next version, against the one users
 					// run now. Approve or Deny it in Requests to share.
 					ui.ExpandIf("Review update", "update_requested", "", ui.RecordView{

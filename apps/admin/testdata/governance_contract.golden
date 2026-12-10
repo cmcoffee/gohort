@@ -3,7 +3,7 @@
 alice GET /api/promotions ""
   403 forbidden
 root GET /api/promotions ""
-  200 [{"id":"<request-nah>","owner":"bob","kind":"tool","name":"ct_nah","note":"please publish","created":"<time>","state":"pending","review":"A new tool for the catalog. Its whole definition:\n\ncommand /... (619 bytes, sha1 d85ecaea30e0f12f6da3f60b1795069322791194)
+  200 [{"id":"<request-nah>","owner":"bob","kind":"tool","name":"ct_nah","note":"please publish","created":"<time>","state":"pending","review":"A new tool for the catalog. Change review: Needs a look: somet... (973 bytes, sha1 d6b844441b137b567eb56cde07e779744354c884)
 root PUT /api/promotions "{}"
   405 method not allowed
 (signed out) GET /api/global-tools ""
@@ -45,15 +45,15 @@ root POST /api/promotions?action=deny&id=<request-nah> ""
 root GET /api/promotions ""
   200 []
 root GET /api/global-tools ""
-  200 [{"id":"ct_pub","tool":"ct_pub","owner":"bob","access":"Every user","restricted":false,"version":"v1","approved_at":"<time>","has_history":false,"update_requested":false}]
+  200 [{"id":"ct_pub","tool":"ct_pub","owner":"bob","access":"Every user","restricted":false,"version":"v1","approved_at":"<time>","has_history":false,"update_requested":false,"auto_approve":false}]
 root GET /api/promotions ""
-  200 [{"id":"<request-pub>","owner":"bob","kind":"tool","name":"ct_pub","note":"please publish","created":"<time>","state":"pending","update":true,"review":"Update to bob's published tool, now at version 1. Approving makes this the next version for everyone who added it.\n\ncommand / URL template:\n- echo one\n+ echo two\n\ndescription:\n- Publish me.\n+ Publish me, again."}]
+  200 [{"id":"<request-pub>","owner":"bob","kind":"tool","name":"ct_pub","note":"please publish","created":"<time>","state":"pending","update":true,"review":"Update to bob's published tool, now at version 1... (556 bytes, sha1 49e6f06c0f5c6353ca4db03d5adcb9ef2920ba14)
 root GET /api/global-tools ""
-  200 [{"id":"ct_pub","tool":"ct_pub","owner":"bob","access":"Every user","restricted":false,"version":"v1","approved_at":"<time>","has_history":false,"update_requested":true,"review":"Update to bob's published tool, now at version 1. Approving makes this the next version for everyone who added it.\n\ncommand / URL template:\n- echo one\n+ echo two\n\ndescription:\n- Publish me.\n+ Publish me, again."}]
+  200 [{"id":"ct_pub","tool":"ct_pub","owner":"bob","access":"Every user","restricted":false,"version":"v1","approved_at":"<time>","has_history":false,"update_requested":true,"review":"Update to bob's publi... (604 bytes, sha1 fc24c65af7a8442703fde4a87098792915cebcbc)
 root POST /api/promotions?action=approve&id=<request-pub> ""
   204 
 root GET /api/global-tools ""
-  200 [{"id":"ct_pub","tool":"ct_pub","owner":"bob","access":"Every user","restricted":false,"version":"v2","approved_at":"<time>","has_history":true,"update_requested":false}]
+  200 [{"id":"ct_pub","tool":"ct_pub","owner":"bob","access":"Every user","restricted":false,"version":"v2","approved_at":"<time>","has_history":true,"update_requested":false,"auto_approve":false}]
 root GET /api/global-tools?history=ct_pub ""
   200 [{"tool":"ct_pub","owner":"bob","past_version":1,"label":"v1","approved_at":"<time>","changes":"command / URL template:\n- echo two\n+ echo one\n\ndescription:\n- Publish me, again.\n+ Publish me."}]
 root GET /api/global-tools?history=ct_nope ""
@@ -71,7 +71,17 @@ root POST /api/global-tools?action=rollback&tool=ct_pub&owner=bob&to=99 ""
 root POST /api/global-tools?action=rollback&tool=ct_pub&owner=bob&to=1 ""
   204 
 root GET /api/global-tools ""
-  200 [{"id":"ct_pub","tool":"ct_pub","owner":"bob","access":"Every user","restricted":false,"version":"v1","approved_at":"<time>","has_history":true,"update_requested":false}]
+  200 [{"id":"ct_pub","tool":"ct_pub","owner":"bob","access":"Every user","restricted":false,"version":"v1","approved_at":"<time>","has_history":true,"update_requested":false,"auto_approve":false}]
+alice POST /api/tool-auto-approve?tool=ct_pub&owner=bob "{\"auto_approve\":true}"
+  403 forbidden
+root POST /api/tool-auto-approve?tool=ct_pub&owner=alice "{\"auto_approve\":true}"
+  404 no published tool ct_pub of that owner's
+root POST /api/tool-auto-approve?tool=ct_pub&owner=bob "{\"auto_approve\":true}"
+  200 {"auto_approve":true,"ok":true}
+root GET /api/global-tools ""
+  200 [{"id":"ct_pub","tool":"ct_pub","owner":"bob","access":"Every user","restricted":false,"version":"v1","approved_at":"<time>","has_history":true,"update_requested":false,"auto_approve":true}]
+root POST /api/tool-auto-approve?tool=ct_pub&owner=bob "{\"auto_approve\":false}"
+  200 {"auto_approve":false,"ok":true}
 alice POST /api/app-switches?path=/zzcontractapp "{\"enabled\":false}"
   403 forbidden
 root POST /api/app-switches?path=/admin "{\"enabled\":false}"
@@ -90,7 +100,9 @@ root POST /api/app-switches?path=/zzcontractapp "{\"enabled\":true}"
   200 {"enabled":true,"ok":true,"path":"/zzcontractapp"}
 root GET /api/app-switches ""
   200 [{"access":"1 admin only: no other account has been granted it","desc":"a test app","enabled":true,"group":"Built in","href":"","key":"/zzcontractapp","name":"Fake /zzcontractapp","path":"/zzcontractapp","settings":"","state":"enabled","switchable":true}]
-activity log, 3 entries:
+activity log, 5 entries:
   approval root: approved publishing the tool ct_pub of bob
   approval root: approved publishing the tool ct_pub of bob
   approval root: denied publishing the tool ct_nah of bob
+  approval root: set the change review to approve low-risk updates of the catalog tool ct_pub of bob
+  approval root: stopped approving low-risk updates of the catalog tool ct_pub of bob

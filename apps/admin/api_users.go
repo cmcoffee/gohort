@@ -133,6 +133,9 @@ func (a *AdminApp) registerUsersRoutes(sub *http.ServeMux) {
 		"GET":  jsonapi.Get(a.db, a.handleGlobalTools, a.gate()),
 		"POST": jsonapi.Post(a.db, a.handleGlobalToolRollback, a.gate()),
 	}.Serve)
+	// A catalog tool's switch for approving a low-risk update without an
+	// administrator (tool_change_review.go).
+	sub.HandleFunc("/api/tool-auto-approve", jsonapi.Post(a.db, a.handleToolAutoApprove, a.gate()))
 
 	// API: user operations (update/delete/apps).
 	sub.HandleFunc("/api/users/", a.userRoutes())
@@ -536,6 +539,10 @@ func tellAdminsRequested(req PromotionRequest) {
 	if RootDB == nil || AuthDB == nil {
 		return
 	}
+	// A tool request is reviewed as it lands (tool_change_review.go).
+	if req.Kind == "tool" {
+		defer startToolReview(req.Owner, req.Name)
+	}
 	noun := requestNoun[req.Kind]
 	if noun == "" {
 		noun = req.Kind
@@ -649,6 +656,9 @@ func (a *AdminApp) handleGlobalTools(c *jsonapi.Call) (any, error) {
 		// deny in Pending promotions.
 		UpdateRequested bool   `json:"update_requested"`
 		Review          string `json:"review,omitempty"`
+		// AutoApprove: a low-risk update the change review finds fine is
+		// approved without an administrator (tool_change_review.go).
+		AutoApprove bool `json:"auto_approve"`
 	}
 	rows := []row{}
 	// Who published each one. A catalog entry with no name behind it
@@ -666,6 +676,7 @@ func (a *AdminApp) handleGlobalTools(c *jsonapi.Call) (any, error) {
 		if rel, ok := releases[p.Tool.Name]; ok {
 			rw.Version = fmt.Sprintf("v%d", rel.Version)
 			rw.HasHistory = len(rel.History) > 0
+			rw.AutoApprove = toolAutoApproves(rel.ID)
 			if !rel.ApprovedAt.IsZero() {
 				rw.ApprovedAt = rel.ApprovedAt.UTC().Format("2006-01-02T15:04:05Z")
 			}
@@ -1211,14 +1222,18 @@ func toolRequestReview(db Database, releases map[string]ToolRelease, owner, name
 	if !ok {
 		return published, ""
 	}
+	note := toolReviewNote(owner, name, want)
+	if note != "" {
+		note += "\n\n"
+	}
 	if published {
 		d := rel.Tool.DefinitionDiff(want)
 		if d == "" {
 			d = "No change from the published version."
 		}
-		return true, fmt.Sprintf("Update to %s's published tool, now at version %d. Approving makes this the next version for everyone who added it.\n\n%s", owner, rel.Version, d)
+		return true, fmt.Sprintf("Update to %s's published tool, now at version %d. Approving makes this the next version for everyone who added it.\n\n%s%s", owner, rel.Version, note, d)
 	}
-	return false, "A new tool for the catalog. Its whole definition:\n\n" + (TempTool{}).DefinitionDiff(want)
+	return false, "A new tool for the catalog. " + note + "Its whole definition:\n\n" + (TempTool{}).DefinitionDiff(want)
 }
 
 // skillRequestReview is what approving owner's pending skill request would

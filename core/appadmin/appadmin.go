@@ -24,6 +24,7 @@ import (
 	"sort"
 	"strings"
 
+	"github.com/cmcoffee/gohort/core/changereview"
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
@@ -178,27 +179,9 @@ type State struct {
 	// keys without asking. Off unless an administrator switches it on.
 	AutoRelend bool `json:"auto_relend,omitempty"`
 	// Review is the review of the last change that paused the keys.
-	Review    *ChangeReview `json:"review,omitempty"`
-	UpdatedBy string        `json:"updated_by,omitempty"`
-	Updated   string        `json:"updated,omitempty"`
-}
-
-// ChangeReview is what the lent-keys review found in a change to an app's
-// scripts: the structural check's facts, which decide whether it is low-risk,
-// and the reviewer's verdict, which can only send a low-risk change to an
-// administrator, never let a high-risk one through.
-type ChangeReview struct {
-	For   string   `json:"for"`             // the version reviewed (its AppSpec.KeysPrint)
-	Low   bool     `json:"low"`             // the structural check found nothing that widens what the keys do
-	Facts []string `json:"facts,omitempty"` // what the structural check found
-	// Answer is the reviewer's: "fine", "look", or "" when it did not run.
-	Answer string `json:"answer,omitempty"`
-	// Notes are the reviewer's reasons, or why it did not run.
-	Notes string `json:"notes,omitempty"`
-	// Outcome is "relent" (the keys reach the version again) or "asked" (an
-	// administrator was asked).
-	Outcome string `json:"outcome,omitempty"`
-	At      string `json:"at,omitempty"`
+	Review    *changereview.Review `json:"review,omitempty"`
+	UpdatedBy string               `json:"updated_by,omitempty"`
+	Updated   string               `json:"updated,omitempty"`
 }
 
 func key(owner, slug string) string {

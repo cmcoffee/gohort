@@ -53,6 +53,9 @@ func TestGovernanceRoutesContract(t *testing.T) {
 			return true
 		},
 	}
+	savedReviewer := toolReviewer
+	toolReviewer = nil
+	t.Cleanup(func() { toolReviewer = savedReviewer })
 	app := &AdminApp{}
 	mux := http.NewServeMux()
 	app.RegisterRoutes(mux, "")
@@ -68,6 +71,8 @@ func TestGovernanceRoutesContract(t *testing.T) {
 		if err := promotion.CreatePromotionRequest(adb, "bob", "tool", tool, "please publish"); err != nil {
 			t.Fatal(err)
 		}
+		// Its change review runs as it lands; the record reads it done.
+		toolReviews.Wait()
 		for _, r := range promotion.ListPromotionRequests(adb, true) {
 			if r.Name == tool {
 				masks = append(masks, r.ID, as)
@@ -115,6 +120,12 @@ func TestGovernanceRoutesContract(t *testing.T) {
 	do("root", "POST", "/api/global-tools?action=rollback&tool=ct_pub&owner=bob&to=99", "")
 	do("root", "POST", "/api/global-tools?action=rollback&tool=ct_pub&owner=bob&to=1", "")
 	do("root", "GET", "/api/global-tools", "")
+
+	do("alice", "POST", "/api/tool-auto-approve?tool=ct_pub&owner=bob", `{"auto_approve":true}`)
+	do("root", "POST", "/api/tool-auto-approve?tool=ct_pub&owner=alice", `{"auto_approve":true}`)
+	do("root", "POST", "/api/tool-auto-approve?tool=ct_pub&owner=bob", `{"auto_approve":true}`)
+	do("root", "GET", "/api/global-tools", "")
+	do("root", "POST", "/api/tool-auto-approve?tool=ct_pub&owner=bob", `{"auto_approve":false}`)
 
 	do("alice", "POST", "/api/app-switches?path=/zzcontractapp", `{"enabled":false}`)
 	do("root", "POST", "/api/app-switches?path=/admin", `{"enabled":false}`)

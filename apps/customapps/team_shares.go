@@ -411,7 +411,7 @@ func registerLentKeysControl(base string) {
 			}
 			if rv := st.Review; rv != nil {
 				fields = append(fields, ui.FormField{Field: "review", Type: "static",
-					Help: "Last change review (" + rv.At + "): " + lendReviewText(*rv)})
+					Help: "Last change review (" + rv.At + "): " + rv.Text(lendScope)})
 			}
 			if !sharedWithTeam(spec) {
 				fields = append(fields, ui.FormField{Field: "unshared", Type: "static",
