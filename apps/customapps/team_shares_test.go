@@ -119,6 +119,43 @@ func TestATeamsAppsAreOnItsMembersDashboards(t *testing.T) {
 	}
 }
 
+// A team's order list is told the apps the team carries: shared with it, by
+// an owner still on it, while it lets members share, switched on.
+func TestATeamIsToldTheAppsItCarries(t *testing.T) {
+	T, team := teamFixture(t)
+	names := func() string {
+		var out []string
+		for _, c := range T.TeamDashboardCards(team.ID) {
+			out = append(out, c.Path+"="+c.Group)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := names(); got != "/apps/tally=Apps" {
+		t.Fatalf("the team's apps: %q", got)
+	}
+	// Another team the owner is on, which lets members share, that the app
+	// is not shared with.
+	other, _ := SaveAppGroup(AuthDB(), AppGroup{Name: "Floor", Shareable: true})
+	t.Cleanup(func() { DeleteAppGroup(AuthDB(), other.ID) })
+	AuthSetUserGroups(AuthDB(), "alice", []string{team.ID, other.ID})
+	if n := len(T.TeamDashboardCards(other.ID)); n != 0 {
+		t.Errorf("another team was told of %d apps", n)
+	}
+	team.Shareable = false
+	SaveAppGroup(AuthDB(), team)
+	if got := names(); got != "" {
+		t.Errorf("a team that stopped sharing still carries %q", got)
+	}
+	team.Shareable = true
+	SaveAppGroup(AuthDB(), team)
+	spec, _ := loadSpec("alice", "tally")
+	spec.Disabled = true
+	SaveAppSpec(spec)
+	if got := names(); got != "" {
+		t.Errorf("a switched-off app is carried: %q", got)
+	}
+}
+
 // An app moved to someone off the team it is shared with (an account
 // deleted, its apps handed on) takes them onto the team, so the share holds
 // for the people using it, but not onto a team that no longer carries it;

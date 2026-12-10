@@ -54,7 +54,7 @@ func TestTheDashboardDrawsEachPartWhereItBelongs(t *testing.T) {
 	r := httptest.NewRequest("GET", "/", nil)
 	r.AddCookie(&http.Cookie{Name: "gohort_session", Value: tok})
 	w := httptest.NewRecorder()
-	serve_dashboard(w, r, apps, notices, bands)
+	serve_dashboard(w, r, apps, notices, bands, false)
 	page := w.Body.String()
 	for _, want := range []string{
 		`<div class="hero-wrap">`, `<a class="card featured" href="/feat/"`,
@@ -85,7 +85,7 @@ func TestTheDashboardDrawsEachPartWhereItBelongs(t *testing.T) {
 
 	// Nobody signed in: no account bar.
 	w = httptest.NewRecorder()
-	serve_dashboard(w, httptest.NewRequest("GET", "/", nil), apps, nil, bands)
+	serve_dashboard(w, httptest.NewRequest("GET", "/", nil), apps, nil, bands, false)
 	if strings.Contains(w.Body.String(), `class="auth-bar"`) {
 		t.Error("an anonymous viewer got the account bar")
 	}
@@ -96,7 +96,7 @@ func TestTheDashboardDrawsEachPartWhereItBelongs(t *testing.T) {
 // canvas between pages until a page says otherwise.
 func TestTheDashboardIsThemedBeforeItsFirstFrame(t *testing.T) {
 	w := httptest.NewRecorder()
-	serve_dashboard(w, httptest.NewRequest("GET", "/", nil), nil, nil, dashBands{})
+	serve_dashboard(w, httptest.NewRequest("GET", "/", nil), nil, nil, dashBands{}, false)
 	page := w.Body.String()
 	head := ui.ThemeFirstPaintHead(ui.ActiveTheme())
 	if head == "" {

@@ -162,6 +162,7 @@ func ServeDashboard(addr string) error {
 	mux.HandleFunc("/api/dashboard/order", host.handleDashboardOrder)
 	mux.HandleFunc("/api/dashboard/band", host.handleDashboardBand)
 	mux.HandleFunc("/api/dashboard/seen", host.handleDashboardSeen)
+	mux.HandleFunc("/api/dashboard/team-order", host.handleTeamOrder)
 	mux.HandleFunc("/api/live", host.handleLive)
 	mux.HandleFunc(loopStopPath, handleLoopStop)
 	mux.HandleFunc("/api/changes", handleChanges)
@@ -488,19 +489,33 @@ func (d dashboardHost) handleRoot(w http.ResponseWriter, r *http.Request) {
 	defaults, pinnable := d.cards(r)
 	prefs := loadDashPrefs(user)
 	bands := d.bandsFor(r, user, &prefs)
+	teams := viewerTeams(user)
+	simple := simpleDashboardFor(user, teams)
 	visible := applyDashPrefs(defaults, pinnable, prefs)
-	sortDashDefault(visible)
-	orderDash(visible, prefs.Order)
-	sortDashGroups(visible)
-	lastDash(visible)
-	// A section switched off takes all its cards with it.
-	shown := visible[:0]
-	for _, a := range visible {
-		if !bands.hidden[dashBand(a)] {
-			shown = append(shown, a)
-		}
+	if simple {
+		// The simple dashboard is the team's: everything the member's teams
+		// give them shows, in the teams' order. Nothing of theirs hides a
+		// card, pins one, or moves one (and it offers no gear to).
+		visible = defaults
 	}
-	visible = shown
+	sortDashDefault(visible)
+	orderDash(visible, teamOrder(teams))
+	if !simple {
+		orderDash(visible, prefs.Order)
+	}
+	if !simple {
+		sortDashGroups(visible)
+		lastDash(visible)
+		// A section switched off takes all its cards with it. The simple
+		// dashboard has no sections to switch off.
+		shown := visible[:0]
+		for _, a := range visible {
+			if !bands.hidden[dashBand(a)] {
+				shown = append(shown, a)
+			}
+		}
+		visible = shown
+	}
 	// For someone a user profile shapes this for: its start page in place of
 	// this one, else only the profile's apps (core/userprofile). In the
 	// desktop app always; in a browser only when the profile says so, so
@@ -530,7 +545,178 @@ func (d dashboardHost) handleRoot(w http.ResponseWriter, r *http.Request) {
 		}
 		notices = append(notices, src.DashboardNotices(r)...)
 	}
-	serve_dashboard(w, r, visible, notices, bands)
+	serve_dashboard(w, r, visible, notices, bands, simple)
+}
+
+// viewerTeams is the teams user is on, by name.
+func viewerTeams(user string) []AppGroup {
+	if user == "" || AuthDB == nil {
+		return nil
+	}
+	adb := AuthDB()
+	if adb == nil {
+		return nil
+	}
+	u, ok := AuthGetUser(adb, user)
+	if !ok || len(u.Groups) == 0 {
+		return nil
+	}
+	var out []AppGroup
+	for _, g := range LoadAppGroups(adb) {
+		if slices.Contains(u.Groups, g.ID) {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// simpleDashboardFor reports whether user gets the simple dashboard: they
+// are on a team, every team they are on asks for it (the least restricted
+// view wins), and they are not an administrator.
+func simpleDashboardFor(user string, teams []AppGroup) bool {
+	if len(teams) == 0 || UserIsAdmin(user) {
+		return false
+	}
+	for _, g := range teams {
+		if !g.SimpleDashboard {
+			return false
+		}
+	}
+	return true
+}
+
+// teamOrder is the order teams start their cards in, one team's after
+// another's (teams come by name, as viewerTeams gives them).
+func teamOrder(teams []AppGroup) []string {
+	var out []string
+	for _, g := range teams {
+		out = append(out, g.Order...)
+	}
+	return out
+}
+
+// teamCardSource is an app that puts cards on a team's members' dashboards
+// because something of it is shared with the team: the shared agents, the
+// shared apps. The team's order list asks it which (handleTeamOrder).
+type teamCardSource interface {
+	TeamDashboardCards(team string) []DashboardCard
+}
+
+// teamOrderRow is one card in a team's order list.
+type teamOrderRow struct {
+	Path string `json:"path"`
+	Name string `json:"name"`
+	Kind string `json:"kind"` // "Agent" or "App"
+	How  string `json:"how"`  // why the team's members have it
+}
+
+// teamCards is every card team g puts on its members' dashboards, in its
+// order: the apps it grants, then what is shared with it.
+func (d dashboardHost) teamCards(g AppGroup) []teamOrderRow {
+	names := map[string]string{}
+	for _, a := range d.apps {
+		names[a.path] = a.name
+	}
+	var rows []teamOrderRow
+	seen := map[string]bool{}
+	add := func(r teamOrderRow) {
+		if r.Path == "" || seen[r.Path] {
+			return
+		}
+		seen[r.Path] = true
+		rows = append(rows, r)
+	}
+	var shared []teamOrderRow
+	for _, a := range d.apps {
+		src, ok := a.app.(teamCardSource)
+		if !ok || !AppEnabledHere(a.path) {
+			continue
+		}
+		for _, c := range src.TeamDashboardCards(g.ID) {
+			kind := "App"
+			if c.Group == "Agents" {
+				kind = "Agent"
+			}
+			shared = append(shared, teamOrderRow{Path: c.Path, Name: c.Name, Kind: kind, How: "Shared with the team"})
+		}
+	}
+	for _, p := range g.Apps {
+		name, ok := names[p]
+		if !ok {
+			// An agent granted as an app (its card is the shared one's), or an
+			// app no longer registered, which draws no card.
+			continue
+		}
+		add(teamOrderRow{Path: p, Name: name, Kind: "App", How: "The team's app"})
+	}
+	for _, r := range shared {
+		add(r)
+	}
+	pos := map[string]int{}
+	for i, p := range g.Order {
+		pos[p] = i
+	}
+	rank := func(r teamOrderRow) int {
+		if i, ok := pos[r.Path]; ok {
+			return i
+		}
+		return len(g.Order)
+	}
+	sort.SliceStable(rows, func(i, j int) bool { return rank(rows[i]) < rank(rows[j]) })
+	return rows
+}
+
+// handleTeamOrder is a team's order list, for an administrator: GET
+// ?team=<id> is the cards the team puts on its members' dashboards in its
+// order, and POST {"order": [card paths]} (Table.ReorderURL) stores the
+// order they were dragged into. A path that is not one of the team's cards
+// is not stored.
+func (d dashboardHost) handleTeamOrder(w http.ResponseWriter, r *http.Request) {
+	if AuthDB == nil || !AuthIsAdmin(AuthDB(), r) {
+		http.Error(w, "administrators only", http.StatusForbidden)
+		return
+	}
+	adb := AuthDB()
+	g, ok := LoadAppGroup(adb, strings.TrimSpace(r.URL.Query().Get("team")))
+	if !ok {
+		http.Error(w, "no such team", http.StatusNotFound)
+		return
+	}
+	switch r.Method {
+	case http.MethodGet:
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Cache-Control", "no-store")
+		rows := d.teamCards(g)
+		if rows == nil {
+			rows = []teamOrderRow{}
+		}
+		json.NewEncoder(w).Encode(rows)
+	case http.MethodPost:
+		var body struct {
+			Order []string `json:"order"`
+		}
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<16)).Decode(&body); err != nil {
+			http.Error(w, "send {\"order\": [card paths]}", http.StatusBadRequest)
+			return
+		}
+		known := map[string]bool{}
+		for _, row := range d.teamCards(g) {
+			known[row.Path] = true
+		}
+		g.Order = nil
+		for _, p := range body.Order {
+			if known[p] && !slices.Contains(g.Order, p) {
+				g.Order = append(g.Order, p)
+			}
+		}
+		if _, err := SaveAppGroup(adb, g); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+	default:
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+	}
 }
 
 // handleLive is the global live view: every live entry, as this viewer may
@@ -1132,6 +1318,7 @@ func (d dashboardHost) orderedCards(r *http.Request, p dashPrefs) []dashApp {
 		}
 	}
 	sortDashDefault(all)
+	orderDash(all, teamOrder(viewerTeams(AuthCurrentUser(r))))
 	orderDash(all, p.Order)
 	sortDashGroups(all)
 	lastDash(all)

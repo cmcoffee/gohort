@@ -16,7 +16,7 @@ func dashboardHTML(t *testing.T) string {
 	t.Helper()
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/", nil)
-	serve_dashboard(w, r, nil, nil, dashBands{})
+	serve_dashboard(w, r, nil, nil, dashBands{}, false)
 	return w.Body.String()
 }
 
@@ -215,7 +215,7 @@ func TestACardDescriptionIsHeldToTwoLines(t *testing.T) {
 	w := httptest.NewRecorder()
 	long := strings.Repeat("Researches products across retailers and writes a buying guide. ", 6)
 	serve_dashboard(w, httptest.NewRequest("GET", "/", nil),
-		[]dashApp{{name: "Product Researcher", desc: long, path: "/agents/a1", group: "Agents"}}, nil, dashBands{})
+		[]dashApp{{name: "Product Researcher", desc: long, path: "/agents/a1", group: "Agents"}}, nil, dashBands{}, false)
 	html := w.Body.String()
 	if desc := rule(t, html, ".card-desc"); !strings.Contains(desc, "max-height: calc(2 * 1lh)") || !strings.Contains(desc, "overflow: hidden") || !strings.Contains(desc, "animation: ui-cut-fade-y") {
 		t.Errorf(".card-desc is not held to two lines: %s", desc)

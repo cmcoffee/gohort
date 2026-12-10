@@ -45,6 +45,19 @@ type AppGroup struct {
 	// deployment, which is the administrator's call. On for a group that is a
 	// team.
 	Shareable bool `json:"shareable,omitempty"`
+
+	// SimpleDashboard gives members the simple dashboard: their agents, then
+	// their apps, under two plain headings, in place of the sectioned one. It
+	// is layout only; what they may open is still their grants'. A member
+	// gets it only when every team they are on has it, so the least
+	// restricted view wins, and an administrator never does.
+	SimpleDashboard bool `json:"simple_dashboard,omitempty"`
+	// Order is where the team's cards start on members' dashboards, by card
+	// path: its apps, and the agents and apps shared with it. A card it does
+	// not name comes after the ones it does. A member's own arrangement goes
+	// first. Kept by its own endpoint: a save of the rest of the team keeps
+	// the stored order (SaveAppGroup's caller).
+	Order []string `json:"order,omitempty"`
 }
 
 // In-memory snapshot, refreshed on each mutation. Access checks are warm-path

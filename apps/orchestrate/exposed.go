@@ -29,6 +29,7 @@ package orchestrate
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 
@@ -118,6 +119,24 @@ func (T *OrchestrateApp) DashboardCards(r *http.Request) []DashboardCard {
 			GroupOrder: dashboardGroupAgents,
 		})
 	}
+	return out
+}
+
+// TeamDashboardCards is the agents shared with team: the cards they put on
+// its members' dashboards, for the team's order list (core's dashboard).
+// An app's agent is left out, as on the dashboard.
+func (T *OrchestrateApp) TeamDashboardCards(team string) []DashboardCard {
+	var out []DashboardCard
+	if T == nil || team == "" {
+		return out
+	}
+	for _, e := range T.ListExposedAgents() {
+		if e.AppOwned || !slices.Contains(e.AllowedUsers, "group:"+team) {
+			continue
+		}
+		out = append(out, DashboardCard{Name: e.Name, Desc: e.Description, Path: "/agents/" + e.Slug, Group: "Agents", GroupOrder: dashboardGroupAgents})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	return out
 }
 

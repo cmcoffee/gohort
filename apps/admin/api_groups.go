@@ -149,6 +149,16 @@ func (a *AdminApp) handleAppGroups(c *jsonapi.Call) (any, error) {
 
 // handleAppGroupSave creates an app group, or saves the one it names.
 func (a *AdminApp) handleAppGroupSave(c *jsonapi.Call, req AppGroup) (any, error) {
+	// The team's dashboard order is kept by its own list (core's
+	// /api/dashboard/team-order). The form and the apps picker post the
+	// record they loaded, so an order in it is a stale copy: the stored one
+	// stands.
+	req.Order = nil
+	if req.ID != "" {
+		if existing, ok := LoadAppGroup(a.db, req.ID); ok {
+			req.Order = existing.Order
+		}
+	}
 	saved, err := SaveAppGroup(a.db, req)
 	if err != nil {
 		return nil, jsonapi.BadRequest(err.Error())

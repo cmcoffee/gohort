@@ -220,8 +220,11 @@ func sectionWindowHTML() string {
 </script>`
 }
 
-func serve_dashboard(w http.ResponseWriter, r *http.Request, apps []dashApp, notices []DashboardNotice, bands dashBands) {
+func serve_dashboard(w http.ResponseWriter, r *http.Request, apps []dashApp, notices []DashboardNotice, bands dashBands, simple bool) {
 	cards := dashboardCards(apps, bands)
+	if simple {
+		cards = simpleDashboardCards(apps)
+	}
 
 	// Detect logged-in user for the auth bar.
 	auth_html := dashboardAuthBar(AuthCurrentUser(r))
@@ -446,6 +449,38 @@ func (dc *dashCards) draw(bands dashBands) string {
 		cards.WriteString(`</div>`)
 	}
 	return cards.String()
+}
+
+// simpleDashboardCards is the simple dashboard a team can give its members
+// (AppGroup.SimpleDashboard): their agents, then everything else they have
+// as their apps, in the order they come, under two plain headings, each card
+// at a card's width. A kind with nothing in it is left out, and a viewer with
+// only one kind gets the cards with no heading at all. No frames and no
+// gears: a few cards in an outlined section each read as an empty system.
+func simpleDashboardCards(apps []dashApp) string {
+	var agents, rest strings.Builder
+	na, nr := 0, 0
+	for _, a := range apps {
+		if cardKind(a) == "agent" {
+			renderDashCard(&agents, a, "")
+			na++
+		} else {
+			renderDashCard(&rest, a, "")
+			nr++
+		}
+	}
+	section := func(b *strings.Builder, name, kind string, n int, headed bool) string {
+		if n == 0 {
+			return ""
+		}
+		head := ""
+		if headed {
+			head = `<h2 class="simple-head">` + name + `</h2>`
+		}
+		return `<section class="simple" data-kind="` + kind + `">` + head + `<div class="simple-grid">` + b.String() + `</div></section>`
+	}
+	headed := na > 0 && nr > 0
+	return section(&agents, "Agents", "agent", na, headed) + section(&rest, "Apps", "app", nr, headed)
 }
 
 // dashboardAuthBar is the account bar for a signed-in viewer, and nothing

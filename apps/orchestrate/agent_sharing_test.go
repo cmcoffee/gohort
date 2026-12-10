@@ -257,7 +257,7 @@ func TestAKeyGrantCoversOnlyOwnAgents(t *testing.T) {
 // An agent shared with a group reaches its members, dispatch included, and
 // nobody outside it; the owner's page names the group rather than its id.
 func TestAnAgentSharedWithAGroupReachesItsMembers(t *testing.T) {
-	_, udb, _ := newTestOrchestrate(t)
+	T, udb, _ := newTestOrchestrate(t)
 	pinRootDB(t)
 	base := orchestrateBaseDB
 	adb := &DBase{Store: kvlite.MemStore()}
@@ -285,6 +285,13 @@ func TestAnAgentSharedWithAGroupReachesItsMembers(t *testing.T) {
 	a, _ := loadAgent(udb, "a1")
 	if r := agentReachOf(udb, "alice", a); r.Audience != "Shared with the Ops team" || len(r.recipients) != 1 || r.recipients[0] != "bob" {
 		t.Errorf("reach = %q, recipients %v", r.Audience, r.recipients)
+	}
+	// The team's dashboard order list is told of it, and another team is not.
+	if got := T.TeamDashboardCards("g-ops"); len(got) != 1 || got[0].Name != "Researcher" || got[0].Group != "Agents" || !strings.HasPrefix(got[0].Path, "/agents/") {
+		t.Errorf("the team's agents: %+v", got)
+	}
+	if got := T.TeamDashboardCards("g-other"); len(got) != 0 {
+		t.Errorf("another team was told of %+v", got)
 	}
 }
 

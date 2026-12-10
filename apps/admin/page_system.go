@@ -263,7 +263,7 @@ func (a *AdminApp) systemSections() []ui.Section {
 		{
 			Title:    "Teams",
 			Subtitle: "Name a team, give it apps, and put people on it with the Teams button on their row above.",
-			Detail:   "For example \"Writers\" or \"Ops\". A team's apps are resolved when a member opens one, so editing a team re-provisions everyone on it at once. With sharing turned on, members can also share what they own with the whole team.",
+			Detail:   "For example \"Writers\" or \"Ops\". A team's apps are resolved when a member opens one, so editing a team re-provisions everyone on it at once. With sharing turned on, members can also share what they own with the whole team.\n\nSimple dashboard gives members a dashboard of their agents and their apps under two plain headings, in the order set under Dashboard order. It changes the layout only, not what anyone can open. A member gets it only when every team they are on has it, and an administrator never does.",
 			Body: ui.Stack{
 				Children: []ui.Component{
 					// Create a new team (name + optional description). The
@@ -300,7 +300,26 @@ func (a *AdminApp) systemSections() []ui.Section {
 											{Field: "shareable", Type: "toggle", Label: "Members can share with this team",
 												Help:   "Lets members share what they own (apps, agents, skills, collections, tools) with the whole team, with no request to you.",
 												Detail: "For people who work together. While it is off, the team is not offered in anyone's share pickers. Leave it off for a broad bundle such as everyone: sharing with a team most people are on is close to sharing with everyone, which stays your call. A member shares only with teams they are on. Members need My Apps among the team's apps to open an app shared with them. Turning it off stops every share to the team at once."},
+											{Field: "simple_dashboard", Type: "toggle", Label: "Simple dashboard",
+												Help:   "Members see their agents and their apps under two plain headings, in the order below, instead of the sectioned dashboard.",
+												Detail: "Layout only: what they can open is still up to their grants. A member gets it only when every team they are on has it, so someone also on a team without it keeps the full dashboard. Administrators always keep the full dashboard."},
 										},
+									},
+									// The order the team's cards start in on members'
+									// dashboards. Its own list and endpoint: the form
+									// above posts the whole record, and would put back
+									// a stale order.
+									ui.Card{HTML: "<strong>Dashboard order</strong><br>Drag to set where the team's cards start on members' dashboards. A member who arranged their own keeps theirs."},
+									ui.Table{
+										Source:     "/api/dashboard/team-order?team={id}",
+										RowKey:     "path",
+										ReorderURL: "/api/dashboard/team-order?team={id}",
+										Columns: []ui.Col{
+											{Field: "name", Flex: 2},
+											{Field: "kind", Flex: 0, Mute: true},
+											{Field: "how", Flex: 2, Mute: true},
+										},
+										EmptyText: "The team puts nothing on members' dashboards yet: give it apps below, or have members share agents and apps with it.",
 									},
 									// Which apps this team grants.
 									ui.ChipPicker{

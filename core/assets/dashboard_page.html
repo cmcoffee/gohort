@@ -201,6 +201,21 @@
     display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
     gap: 1rem;
   }
+  /* The simple dashboard a team can give its members: agents, then apps,
+     under plain headings with the section's colour tick, no frames and no
+     gears. Its cards keep a card's width (auto-fill with a ceiling) rather
+     than sharing the row: with two or three cards, sharing stretched each
+     across the page. */
+  .simple { grid-column: 1 / -1; --tone: var(--accent, #6366f1); }
+  .simple[data-kind="agent"] { --tone: var(--accent-3, var(--accent, #6366f1)); }
+  .simple + .simple { margin-top: 1.75rem; }
+  .simple-head {
+    display: flex; align-items: center; gap: 0.5rem; margin: 0 0 0.8rem;
+    font-size: var(--fs-xs, 0.78rem); font-weight: 600; letter-spacing: 0.08em;
+    text-transform: uppercase; color: var(--text-mute, #8b949e);
+  }
+  .simple-head::before { content: ""; width: 0.9rem; height: 2px; background: var(--tone); }
+  .simple-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 300px)); gap: 1rem; }
   /* A kind's band (Apps, My apps, Agents) lays out as the Orchestrator does:
      auto-FIT, so its cards share the row and every section reads the same,
      rather than a short band leaving empty columns beside its cards. */
@@ -347,6 +362,7 @@
     .auth-user { display: none; } /* keep just the Logout button visible on narrow screens */
     .grid { grid-template-columns: 1fr; gap: 0.75rem; }
     .cluster-grid, .cluster.band .cluster-grid { grid-template-columns: 1fr; gap: 0.75rem; }
+    .simple-grid { grid-template-columns: 1fr; gap: 0.75rem; }
     .card { padding: 1rem; }
     /* The featured card and the group block kept their desktop size: 2.25rem
        of padding and a 1.9rem title spent a phone's first screen on one card. */

@@ -571,3 +571,173 @@ func TestLiveSessionsLinksOnlyForWhoCanOpenIt(t *testing.T) {
 		t.Error("the heading was never filled in")
 	}
 }
+
+// teamCardApp is a card source that also says what is shared with each team.
+type teamCardApp struct {
+	cardApp
+	shared map[string][]DashboardCard
+}
+
+func (c teamCardApp) TeamDashboardCards(team string) []DashboardCard { return c.shared[team] }
+
+// teamFixture is a dashboard with two apps, an agent and a team-shared app,
+// and bea, who is not an administrator, on the teams given.
+func teamFixture(t *testing.T, teams ...AppGroup) dashboardHost {
+	t.Helper()
+	withUsers(t)
+	db := AuthDB()
+	AuthSetUser(db, "bea", "pw", false)
+	u, _ := AuthGetUser(db, "bea")
+	for _, g := range teams {
+		saved, err := SaveAppGroup(db, g)
+		if err != nil {
+			t.Fatal(err)
+		}
+		u.Groups = append(u.Groups, saved.ID)
+		dale, _ := AuthGetUser(db, "dale")
+		dale.Groups = append(dale.Groups, saved.ID)
+		db.Set(AuthTable, "user:dale", dale)
+	}
+	db.Set(AuthTable, "user:bea", u)
+	agent := DashboardCard{Name: "Helper", Desc: "an agent", Path: "/agents/helper", Group: "Agents", GroupOrder: 20}
+	app := DashboardCard{Name: "Tally", Desc: "counts", Path: "/apps/tally", Group: "Apps"}
+	return dashboardHost{apps: []dashApp{
+		{name: "Notes", desc: "n", path: "/notes", app: pinApp{}},
+		{name: "Wiki", desc: "w", path: "/wiki", app: pinApp{}},
+		{name: "Directory", desc: "d", path: "/orchestrate", app: teamCardApp{
+			cardApp: cardApp{cards: []DashboardCard{agent, app}},
+			shared:  map[string][]DashboardCard{"t1": {app, agent}},
+		}},
+		{name: "Administrator", desc: "admin", path: adminAppPath, app: pinApp{}, order: 99},
+	}}
+}
+
+func pageFor(t *testing.T, host dashboardHost, user string) string {
+	t.Helper()
+	w := httptest.NewRecorder()
+	host.handleRoot(w, asUser(t, "/", user))
+	return w.Body.String()
+}
+
+// A member of a team with the simple dashboard sees their agents, then their
+// apps, under two plain headings: no outlined sections, no gears.
+func TestATeamCanGiveItsMembersTheSimpleDashboard(t *testing.T) {
+	host := teamFixture(t, AppGroup{ID: "t1", Name: "Desk", Apps: []string{"/notes", "/wiki"}, SimpleDashboard: true})
+	p := pageFor(t, host, "bea")
+	at := func(s string) int { return strings.Index(p, s) }
+	if strings.Contains(p, `class="cluster band"`) || strings.Contains(p, `class="band-gear"`) {
+		t.Error("the simple dashboard drew a section frame or a gear")
+	}
+	agents, apps := at(`<h2 class="simple-head">Agents</h2>`), at(`<h2 class="simple-head">Apps</h2>`)
+	if agents < 0 || apps < 0 || !(agents < at(`href="/agents/helper/"`) && at(`href="/agents/helper/"`) < apps && apps < at(`href="/notes/"`) && apps < at(`href="/apps/tally/"`)) {
+		t.Errorf("agents, then apps, under their headings: agents %d apps %d", agents, apps)
+	}
+}
+
+// The least restricted view wins: a member also on a team without the simple
+// dashboard keeps the full one, and so does an administrator.
+func TestTheSimpleDashboardNeedsEveryTeamAndNoAdministrator(t *testing.T) {
+	host := teamFixture(t,
+		AppGroup{ID: "t1", Name: "Desk", Apps: []string{"/notes"}, SimpleDashboard: true},
+		AppGroup{ID: "t2", Name: "Everything", Apps: []string{"/notes", "/wiki"}})
+	if p := pageFor(t, host, "bea"); strings.Contains(p, `class="simple"`) || !strings.Contains(p, `class="cluster band"`) {
+		t.Error("a member of a full-dashboard team got the simple one")
+	}
+	host = teamFixture(t, AppGroup{ID: "t1", Name: "Desk", Apps: []string{"/notes"}, SimpleDashboard: true})
+	if p := pageFor(t, host, "dale"); strings.Contains(p, `class="simple"`) {
+		t.Error("an administrator got the simple dashboard")
+	}
+	if p := pageFor(t, host, "bea"); !strings.Contains(p, `class="simple"`) {
+		t.Error("a member of only simple teams did not get it")
+	}
+}
+
+// Someone with only one kind of card gets the cards with no heading.
+func TestOneKindNeedsNoHeading(t *testing.T) {
+	host := teamFixture(t, AppGroup{ID: "t1", Name: "Desk", Apps: []string{"/notes"}, SimpleDashboard: true})
+	host.apps[2].app = teamCardApp{}
+	p := pageFor(t, host, "bea")
+	if !strings.Contains(p, `href="/notes/"`) || strings.Contains(p, `<h2 class="simple-head">`) {
+		t.Error("a single kind was given a heading, or its cards are missing")
+	}
+}
+
+// The team sets where its cards start. On the simple dashboard it alone
+// decides: nothing a member set before hides a card or moves one. On the full
+// dashboard a member's own arrangement goes first, as ever.
+func TestATeamOrdersItsCards(t *testing.T) {
+	host := teamFixture(t, AppGroup{ID: "t1", Name: "Desk", Apps: []string{"/notes", "/wiki"}, SimpleDashboard: true,
+		Order: []string{"/apps/tally", "/wiki", "/notes"}})
+	p := pageFor(t, host, "bea")
+	at := func(s string) int { return strings.Index(p, s) }
+	if !(at(`href="/apps/tally/"`) < at(`href="/wiki/"`) && at(`href="/wiki/"`) < at(`href="/notes/"`)) {
+		t.Errorf("the team's order was not followed")
+	}
+	pr := loadDashPrefs("bea")
+	pr.Order = []string{"/notes"}
+	pr.Hidden = []string{"/wiki"}
+	saveDashPrefs("bea", pr)
+	p = pageFor(t, host, "bea")
+	if !strings.Contains(p, `href="/wiki/"`) {
+		t.Error("a member hid a card the team gives them")
+	}
+	if !(strings.Index(p, `href="/apps/tally/"`) < strings.Index(p, `href="/notes/"`)) {
+		t.Error("a member's own order moved a card on the simple dashboard")
+	}
+
+	full := teamFixture(t, AppGroup{ID: "t1", Name: "Desk", Apps: []string{"/notes", "/wiki"},
+		Order: []string{"/apps/tally", "/wiki", "/notes"}})
+	pr = loadDashPrefs("bea")
+	pr.Order = []string{"/notes", "/wiki"}
+	saveDashPrefs("bea", pr)
+	p = pageFor(t, full, "bea")
+	if !(strings.Index(p, `href="/notes/"`) < strings.Index(p, `href="/wiki/"`)) {
+		t.Error("on the full dashboard the member's own order did not go first")
+	}
+}
+
+// The team's order list is the administrator's: it lists the team's apps and
+// what is shared with it in the team's order, and stores only the team's own
+// cards.
+func TestTheTeamOrderListIsTheAdministrators(t *testing.T) {
+	host := teamFixture(t, AppGroup{ID: "t1", Name: "Desk", Apps: []string{"/notes", "/gone"}})
+	list := func(user string) (int, []teamOrderRow) {
+		w := httptest.NewRecorder()
+		host.handleTeamOrder(w, asUser(t, "/api/dashboard/team-order?team=t1", user))
+		var rows []teamOrderRow
+		json.Unmarshal(w.Body.Bytes(), &rows)
+		return w.Code, rows
+	}
+	post := func(user, body string) int {
+		w := httptest.NewRecorder()
+		r := asUser(t, "/api/dashboard/team-order?team=t1", user)
+		r.Method, r.Body = http.MethodPost, io.NopCloser(strings.NewReader(body))
+		host.handleTeamOrder(w, r)
+		return w.Code
+	}
+	if code, _ := list("bea"); code != http.StatusForbidden {
+		t.Errorf("a member read the team's order list: %d", code)
+	}
+	if code := post("bea", `{"order":["/notes"]}`); code != http.StatusForbidden {
+		t.Errorf("a member set the team's order: %d", code)
+	}
+	_, rows := list("dale")
+	var got []string
+	for _, r := range rows {
+		got = append(got, r.Path+"="+r.Kind)
+	}
+	if strings.Join(got, " ") != "/notes=App /apps/tally=App /agents/helper=Agent" {
+		t.Errorf("the team's cards: %v", got)
+	}
+	if code := post("dale", `{"order":["/agents/helper","/nowhere","/notes","/agents/helper"]}`); code != http.StatusNoContent {
+		t.Fatalf("saving the order: %d", code)
+	}
+	g, _ := LoadAppGroup(AuthDB(), "t1")
+	if strings.Join(g.Order, " ") != "/agents/helper /notes" {
+		t.Errorf("stored order: %v", g.Order)
+	}
+	_, rows = list("dale")
+	if len(rows) != 3 || rows[0].Path != "/agents/helper" || rows[1].Path != "/notes" {
+		t.Errorf("the list does not follow the stored order: %+v", rows)
+	}
+}

@@ -33,6 +33,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -151,6 +152,28 @@ func (T *CustomApps) DashboardCards(r *http.Request) []DashboardCard {
 		}
 		out = append(out, DashboardCard{Name: s.Name, Desc: desc, Path: T.WebPath() + "/" + s.Slug, Group: "Apps"})
 	}
+	return out
+}
+
+// TeamDashboardCards is the apps a team carries (sharedWithTeam, for that
+// team): the cards they put on its members' dashboards, for the team's order
+// list (core's dashboard).
+func (T *CustomApps) TeamDashboardCards(team string) []DashboardCard {
+	var out []DashboardCard
+	if T == nil || team == "" {
+		return out
+	}
+	for slug, owner := range ListSharedOwners(T.DB, sharedAppsIndex) {
+		spec, ok := loadSpec(owner, slug)
+		if !ok || spec.Disabled || !slices.Contains(spec.SharedGroups, team) {
+			continue
+		}
+		if _, ok := shareableGroup(spec.Owner, team); !ok {
+			continue
+		}
+		out = append(out, DashboardCard{Name: spec.Name, Desc: spec.Desc, Path: T.WebPath() + "/" + spec.Slug, Group: "Apps"})
+	}
+	sort.SliceStable(out, func(i, j int) bool { return strings.ToLower(out[i].Name) < strings.ToLower(out[j].Name) })
 	return out
 }
 
