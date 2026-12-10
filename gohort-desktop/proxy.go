@@ -783,10 +783,10 @@ func (gp *gohort_proxy) clear_and_configure(w http.ResponseWriter) {
 // "Open in new tab" in gohort's UI is a dead click.
 //
 // The shim routes external URLs to Wails' BrowserOpenURL (the
-// system browser). Same-origin URLs navigate the current webview as
-// a fallback — losing chat state isn't ideal but beats no response.
-// Anything fancier (sibling Wails windows that share the cookie
-// jar) is Phase 2 work.
+// system browser). A same-origin URL opens in the page's panel (the web
+// runtime's uiOpenPanel, the one the dashboard opens cards in), or in the
+// shim's own full-window overlay on a page without the runtime. Inside a
+// frame (a panel) it asks the main window, and adds no Refresh button.
 //
 // Only injects into 200 text/html responses that look like full
 // pages (contain "<head>"). AJAX fragments returned as text/html

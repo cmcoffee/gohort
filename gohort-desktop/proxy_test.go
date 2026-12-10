@@ -184,3 +184,59 @@ func TestTerminalRightClickOffersPaste(t *testing.T) {
 		t.Error("the terminal Paste must be its own branch, not gated on an editable field")
 	}
 }
+
+// A same-origin window.open opens in the page's panel (the web runtime's
+// uiOpenPanel), the same one the dashboard uses, and falls back to the
+// shim's own overlay only on a page without it. Inside a frame (a panel) it
+// asks the main window, so nothing opens a second overlay inside the panel,
+// and a framed page gets no Refresh button of its own.
+func TestWindowOpenUsesThePanel(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node not installed")
+	}
+	js := popup_shim_js
+	cut := func(from, to string) string {
+		a := strings.Index(js, from)
+		b := strings.Index(js[a+1:], to)
+		if a < 0 || b < 0 {
+			t.Fatalf("could not find %q in the shim", from)
+		}
+		return js[a : a+1+b]
+	}
+	open := cut("window.open=function(url){", "function __desktop_is_cross_origin(")
+	cross := cut("function __desktop_is_cross_origin(", "document.addEventListener('click'")
+	harness := `
+var calls = [];
+function is_external(url){return /^https?:\/\//i.test(url);}
+function __desktop_open_external(u){calls.push('external '+u);}
+function open_overlay(u){calls.push('overlay '+u);}
+var location = {href: 'https://gohort.example/x', origin: 'https://gohort.example'};
+function page(win){ var window = win; window.self = win; if (!win.top) win.top = win; ` + open + cross + ` return win; }
+var top = page({uiOpenPanel: function(o){ calls.push('panel ' + o.url); }});
+top.open('/apps/x');
+top.open('https://gohort.example/apps/y');
+top.open('https://elsewhere.example/z');
+page({}).open('/apps/w');
+var framed = page({top: top});
+framed.open('/apps/v');
+console.log(calls.join('|'));
+`
+	f, err := os.CreateTemp(t.TempDir(), "open_*.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.WriteString(harness)
+	f.Close()
+	out, err := exec.Command(node, f.Name()).CombinedOutput()
+	if err != nil {
+		t.Fatalf("harness: %v\n%s", err, out)
+	}
+	want := "panel /apps/x|panel https://gohort.example/apps/y|external https://elsewhere.example/z|overlay /apps/w|panel /apps/v"
+	if got := strings.TrimSpace(string(out)); got != want {
+		t.Errorf("window.open went\n  %s\nwant\n  %s", got, want)
+	}
+	if !strings.Contains(js, "function add_refresh(){if(window.top!==window.self)return;") {
+		t.Error("a framed page gets the Refresh button")
+	}
+}

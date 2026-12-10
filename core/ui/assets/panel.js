@@ -1,0 +1,190 @@
+/* The panel: another page of this deployment opened beside the one you are
+   on, in a frame, with its name, "Open full page" and Close along its top.
+   One primitive for every host: the dashboard opens a card in it, and the
+   desktop app opens a same-origin window.open in it.
+
+   Two halves, one file:
+   - window.uiOpenPanel({url, title}) on the page that opens it.
+   - The page inside it. A frame the panel made carries data-ui-panel, naming
+     the part of the deployment it opened (its first path segment). A page
+     that finds itself in one hides the header a full page needs to find its
+     way around (back arrows, title, Live, the bell; the page's own tabs and
+     settings stay), and sends a link that leaves that part to the main
+     window rather than into the panel.
+
+   Loaded on its own (/_ui/panel.js) by a page without the runtime, and ahead
+   of the runtime by every page that has it. Global and self-contained, so it
+   runs once whichever arrives first. */
+(function() {
+  if (window.uiOpenPanel) return;
+
+  // uiPanelRoot is the part of the deployment url opens: its first path
+  // segment, "/agents/" for "/agents/chat?id=1". A page whose path starts
+  // there stays in the panel.
+  function uiPanelRoot(url, base) {
+    var u;
+    try { u = new URL(url, base); } catch (e) { return '/'; }
+    var seg = u.pathname.split('/')[1] || '';
+    return seg ? '/' + seg + '/' : '/';
+  }
+
+  // uiPanelKeeps says whether a link from a page in a panel opened at root
+  // stays in the panel: it does while it is on this deployment and in that
+  // part of it. Anything else is somewhere else, and goes to the main window.
+  function uiPanelKeeps(href, here, root) {
+    var u, h;
+    try { u = new URL(href, here); h = new URL(here); } catch (e) { return true; }
+    if (u.origin !== h.origin) return false;
+    return (u.pathname + '/').indexOf(root) === 0;
+  }
+
+  function addStyle(id, css) {
+    if (document.getElementById(id)) return;
+    var s = document.createElement('style');
+    s.id = id;
+    s.textContent = css;
+    (document.head || document.documentElement).appendChild(s);
+  }
+
+  // Above a page's own sticky bars and menus, below its dialogs (a dialog
+  // opened over a panel is the panel's page asking something).
+  var panelCSS = [
+    '.ui-panel-scrim{position:fixed;inset:0;z-index:100000;background:var(--modal-scrim,rgba(0,0,0,0.45));}',
+    '.ui-panel{position:fixed;top:0;right:0;bottom:0;z-index:100001;width:min(64rem,94vw);display:flex;flex-direction:column;',
+    '  background:var(--bg-0,#0d1117);color:var(--text,#e6edf3);border-left:1px solid var(--border,#30363d);',
+    '  box-shadow:var(--modal-shadow,0 12px 40px rgba(0,0,0,0.6));}',
+    '.ui-panel-bar{display:flex;align-items:center;gap:0.5rem;padding:0.35rem 0.5rem 0.35rem 0.9rem;',
+    '  padding-top:max(0.35rem,env(safe-area-inset-top));background:var(--bg-1,#161b22);border-bottom:1px solid var(--border,#30363d);}',
+    '.ui-panel-title{flex:1;min-width:0;font-weight:600;white-space:nowrap;overflow:hidden;}',
+    '.ui-panel-title.cut{-webkit-mask-image:linear-gradient(to right,#000 calc(100% - 1.75em),transparent);',
+    '  mask-image:linear-gradient(to right,#000 calc(100% - 1.75em),transparent);}',
+    '.ui-panel-btn{flex:none;min-height:2.25rem;min-width:2.25rem;padding:0 0.7rem;border:1px solid var(--border,#30363d);',
+    '  border-radius:var(--btn-radius,6px);background:var(--bg-2,#21262d);color:var(--text,#e6edf3);font:inherit;cursor:pointer;}',
+    '.ui-panel-btn:hover{border-color:var(--accent,#58a6ff);}',
+    '.ui-panel-close{padding:0;font-size:1.1rem;line-height:1;}',
+    '.ui-panel iframe{flex:1;width:100%;border:0;background:var(--bg-0,#0d1117);}',
+    '@media (max-width:700px){.ui-panel{width:100vw;border-left:0;box-shadow:none;}.ui-panel-scrim{display:none;}}'
+  ].join('\n');
+
+  var current = null;
+
+  // uiOpenPanel opens url beside this page. opts: {url, title}; a bare
+  // string is the url. Without a title the panel shows the page's own.
+  // One panel at a time: opening another closes the first. Closing only
+  // closes the view: work the page started carries on on the server, as it
+  // does when you leave a page, and opening it again rejoins it.
+  window.uiOpenPanel = function(opts) {
+    if (typeof opts === 'string') opts = {url: opts};
+    opts = opts || {};
+    if (!opts.url) return null;
+    if (current) current.close();
+    addStyle('ui-panel-style', panelCSS);
+
+    var scrim = document.createElement('div');
+    scrim.className = 'ui-panel-scrim';
+    var panel = document.createElement('div');
+    panel.className = 'ui-panel';
+    panel.setAttribute('role', 'dialog');
+    panel.setAttribute('aria-modal', 'true');
+
+    var bar = document.createElement('div');
+    bar.className = 'ui-panel-bar';
+    var title = document.createElement('div');
+    title.className = 'ui-panel-title';
+    function setTitle(text) {
+      title.textContent = text || '';
+      title.title = text || '';
+      panel.setAttribute('aria-label', text || 'Panel');
+      title.classList.toggle('cut', title.scrollWidth > title.clientWidth);
+    }
+    var full = document.createElement('button');
+    full.type = 'button';
+    full.className = 'ui-panel-btn';
+    full.textContent = 'Open full page';
+    var close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'ui-panel-btn ui-panel-close';
+    close.title = 'Close (Esc)';
+    close.setAttribute('aria-label', 'Close');
+    close.textContent = '✕';
+    bar.appendChild(title);
+    bar.appendChild(full);
+    bar.appendChild(close);
+
+    var frame = document.createElement('iframe');
+    frame.setAttribute('data-ui-panel', uiPanelRoot(opts.url, location.href));
+    frame.src = opts.url;
+    panel.appendChild(bar);
+    panel.appendChild(frame);
+
+    // Where the panel's page is now, which is not where it opened once its
+    // own links have moved it.
+    function here() {
+      try {
+        var h = frame.contentWindow.location.href;
+        if (h && h.indexOf('about:') !== 0) return h;
+      } catch (e) {}
+      return opts.url;
+    }
+    frame.addEventListener('load', function() {
+      if (opts.title) return;
+      var t = '';
+      try { t = frame.contentDocument.title; } catch (e) {}
+      setTitle(t);
+    });
+    full.addEventListener('click', function() { location.href = here(); });
+
+    var root = document.documentElement;
+    var overflow = root.style.overflow;
+    function onKey(e) { if (e.key === 'Escape') handle.close(); }
+    var handle = {
+      frame: frame,
+      close: function() {
+        if (current !== handle) return;
+        current = null;
+        document.removeEventListener('keydown', onKey);
+        if (scrim.parentNode) scrim.parentNode.removeChild(scrim);
+        if (panel.parentNode) panel.parentNode.removeChild(panel);
+        root.style.overflow = overflow;
+      }
+    };
+    close.addEventListener('click', handle.close);
+    document.addEventListener('keydown', onKey);
+    var host = document.body || root;
+    host.appendChild(scrim);
+    host.appendChild(panel);
+    root.style.overflow = 'hidden';
+    setTitle(opts.title || '');
+    current = handle;
+    close.focus();
+    return handle;
+  };
+
+  // The page inside a panel.
+  var openedAt = '';
+  try { openedAt = (window.frameElement && window.frameElement.getAttribute('data-ui-panel')) || ''; } catch (e) {}
+  if (!openedAt) return;
+  document.documentElement.classList.add('ui-in-panel');
+  addStyle('ui-in-panel-style', [
+    'html.ui-in-panel .ui-back-group,html.ui-in-panel .ui-page-mark,html.ui-in-panel .ui-page-title,',
+    'html.ui-in-panel .ui-live-pill-wrap,html.ui-in-panel .ui-bell-wrap{display:none !important;}',
+    'html.ui-in-panel .ui-page-header-left:not(:has(.ui-page-icons)){display:none;}',
+    'html.ui-in-panel .ui-page-header:not(:has(.ui-page-icons,.ui-page-tabs)){display:none;}'
+  ].join('\n'));
+  // A plain click on a link that leaves the part of the deployment the panel
+  // opened takes the main window there. Modified clicks, links into another
+  // window, downloads, and links the page handles itself are left alone.
+  document.addEventListener('click', function(ev) {
+    if (ev.defaultPrevented || ev.button !== 0) return;
+    if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+    var a = ev.target && ev.target.closest && ev.target.closest('a[href]');
+    if (!a || a.hasAttribute('download')) return;
+    var target = a.getAttribute('target');
+    if (target && target !== '_self') return;
+    var raw = a.getAttribute('href') || '';
+    if (!raw || raw.charAt(0) === '#' || /^javascript:/i.test(raw)) return;
+    if (uiPanelKeeps(a.href, location.href, openedAt)) return;
+    ev.preventDefault();
+    window.top.location.href = a.href;
+  });
+})();

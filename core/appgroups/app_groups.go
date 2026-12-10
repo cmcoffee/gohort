@@ -63,6 +63,10 @@ type AppGroup struct {
 	// first. Kept by its own endpoint: a save of the rest of the team keeps
 	// the stored order (SaveAppGroup's caller).
 	Order []string `json:"order,omitempty"`
+	// Panel is the team's cards, by path, that open in a panel over the
+	// dashboard rather than in place of it. Kept with Order, by the same
+	// list.
+	Panel []string `json:"panel,omitempty"`
 }
 
 // In-memory snapshot, refreshed on each mutation. Access checks are warm-path

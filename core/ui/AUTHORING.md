@@ -173,7 +173,7 @@ The public surface, ordered most → least stable:
 2. **The logging/aliasing helpers** re-exported from `core` (`Log`, `Fatal`, `Notice`, `Err`, `RequireUser`, config/DB/`LimitGroup` type aliases): frozen names.
 3. **`ui.Page` + the well-known components** (Table, FormPanel, AgentLoopPanel, PipelinePanel, FormField types) + **`ui.Head`**: adds-only; field renames go through a deprecation pass. (`ChatPanel` is deprecated and goes in 0.10: see "Chat app" below.)
 4. **The extension registries** (block renderer, markdown extension, client action) reached via **`ui.Head`**: frozen signatures; new registries are additive.
-5. **The runtime helpers exposed on `window`** (`uiEl`, `uiMdToHTML`, `uiRenderMarkdown`, `uiOpenModal`, `uiRegister*`): frozen names.
+5. **The runtime helpers exposed on `window`** (`uiEl`, `uiMdToHTML`, `uiRenderMarkdown`, `uiOpenModal`, `uiOpenPanel`, `uiRegister*`): frozen names. `uiOpenPanel({url, title})` opens another page of the deployment in a side panel over this one; a page inside it drops its back arrows, title, Live and bell, and a link out of its app goes to the main window.
 6. **CSS class names**: generic `ui-pl-*`, `ui-chat-*`, `ui-form-*` classes are stable; app-specific class names belong in the app's package.
 
 Deprecations: a symbol slated for removal is marked `// Deprecated:` for at

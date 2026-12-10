@@ -18,6 +18,14 @@ import (
 //go:embed assets/runtime.css
 var runtimeCSS string
 
+// panelScript is the panel (uiOpenPanel, and a page's behaviour inside one): its
+// own global script, ahead of the fragments in every page that loads the
+// runtime, and served alone at /_ui/panel.js for a page that does not (the
+// dashboard). It runs once whichever of the two arrives first.
+//
+//go:embed assets/panel.js
+var panelScript string
+
 // runtimeJSParts — the shared client runtime, split across ordered fragments in
 // assets/runtime/. It was one ~14k-line file; splitting it keeps each section
 // (chat_panel, agent_loop_panel, pipeline_panel, ...) editable on its own with
@@ -59,6 +67,10 @@ func assembleRuntimeJS() string {
 	// And the co-authored document after it (uiCoauthor is built on it),
 	// global for the same reason: an app page's frame loads it too.
 	b.WriteString(editor.CoauthorJS())
+	b.WriteString("\n")
+	// The panel before the page mounts, so a page inside one is marked
+	// before its header is drawn.
+	b.WriteString(panelScript)
 	b.WriteString("\n")
 	for _, n := range names {
 		data, err := runtimeJSParts.ReadFile(dir + "/" + n)

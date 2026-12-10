@@ -54,6 +54,7 @@ type dashApp struct {
 	tag      string // DashboardCard.Tag
 	arrives  bool   // DashboardCard.Arrives
 	fresh    bool   // new to the viewer: marked New on the card
+	panel    bool   // opens in a panel over the dashboard (a team's Panel)
 }
 
 func ServeDashboard(addr string) error {
@@ -166,6 +167,7 @@ func ServeDashboard(addr string) error {
 	mux.HandleFunc("/api/dashboard/band", host.handleDashboardBand)
 	mux.HandleFunc("/api/dashboard/seen", host.handleDashboardSeen)
 	mux.HandleFunc("/api/dashboard/team-order", host.handleTeamOrder)
+	mux.HandleFunc("/api/dashboard/team-panel", host.handleTeamPanel)
 	mux.HandleFunc("/api/live", host.handleLive)
 	mux.HandleFunc(loopStopPath, handleLoopStop)
 	mux.HandleFunc("/api/changes", handleChanges)
@@ -198,6 +200,7 @@ func ServeDashboard(addr string) error {
 	// capability URL) can boot its page instead of getting bounced to /login.
 	RegisterPublicPath("/_ui/ui.css")
 	RegisterPublicPath("/_ui/ui.js")
+	RegisterPublicPath("/_ui/panel.js")
 	// The home-screen manifest and icons: a phone fetches them without the
 	// session (and before sign-in), and they carry nothing but the mark.
 	for _, p := range webui.AppIconPaths {
@@ -510,6 +513,7 @@ func (d dashboardHost) handleRoot(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	markFresh(user, visible, &prefs)
+	markPanels(visible, teams)
 	sortDashDefault(visible)
 	orderDash(visible, teamOrder(teams))
 	if !simple {
@@ -607,6 +611,19 @@ func teamOrder(teams []AppGroup) []string {
 	return out
 }
 
+// markPanels marks the cards any of the viewer's teams opens in a panel.
+func markPanels(visible []dashApp, teams []AppGroup) {
+	in := map[string]bool{}
+	for _, g := range teams {
+		for _, p := range g.Panel {
+			in[p] = true
+		}
+	}
+	for i := range visible {
+		visible[i].panel = in[visible[i].path]
+	}
+}
+
 // teamCardSource is an app that puts cards on a team's members' dashboards
 // because something of it is shared with the team: the shared agents, the
 // shared apps. The team's order list asks it which (handleTeamOrder).
@@ -616,10 +633,11 @@ type teamCardSource interface {
 
 // teamOrderRow is one card in a team's order list.
 type teamOrderRow struct {
-	Path string `json:"path"`
-	Name string `json:"name"`
-	Kind string `json:"kind"` // "Agent" or "App"
-	How  string `json:"how"`  // why the team's members have it
+	Path  string `json:"path"`
+	Name  string `json:"name"`
+	Kind  string `json:"kind"`  // "Agent" or "App"
+	How   string `json:"how"`   // why the team's members have it
+	Panel bool   `json:"panel"` // opens in a panel (AppGroup.Panel)
 }
 
 // teamCards is every card team g puts on its members' dashboards, in its
@@ -675,6 +693,9 @@ func (d dashboardHost) teamCards(g AppGroup) []teamOrderRow {
 		return len(g.Order)
 	}
 	sort.SliceStable(rows, func(i, j int) bool { return rank(rows[i]) < rank(rows[j]) })
+	for i := range rows {
+		rows[i].Panel = slices.Contains(g.Panel, rows[i].Path)
+	}
 	return rows
 }
 
@@ -729,6 +750,55 @@ func (d dashboardHost) handleTeamOrder(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 	}
+}
+
+// handleTeamPanel is the switch on a row of a team's order list, for an
+// administrator: POST ?team=<id>&path=<card path> {"panel": bool} says
+// whether that card opens in a panel on members' dashboards. Only one of the
+// team's cards.
+func (d dashboardHost) handleTeamPanel(w http.ResponseWriter, r *http.Request) {
+	if AuthDB == nil || !AuthIsAdmin(AuthDB(), r) {
+		http.Error(w, "administrators only", http.StatusForbidden)
+		return
+	}
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	adb := AuthDB()
+	g, ok := LoadAppGroup(adb, strings.TrimSpace(r.URL.Query().Get("team")))
+	if !ok {
+		http.Error(w, "no such team", http.StatusNotFound)
+		return
+	}
+	path := r.URL.Query().Get("path")
+	if !slices.ContainsFunc(d.teamCards(g), func(row teamOrderRow) bool { return row.Path == path }) {
+		http.Error(w, "not one of the team's cards", http.StatusBadRequest)
+		return
+	}
+	var body struct {
+		Panel bool `json:"panel"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<12)).Decode(&body); err != nil {
+		http.Error(w, "send {\"panel\": true or false}", http.StatusBadRequest)
+		return
+	}
+	// A new list: g's may be the cached team's own.
+	var panel []string
+	for _, p := range g.Panel {
+		if p != path {
+			panel = append(panel, p)
+		}
+	}
+	g.Panel = panel
+	if body.Panel {
+		g.Panel = append(g.Panel, path)
+	}
+	if _, err := SaveAppGroup(adb, g); err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 // handleLive is the global live view: every live entry, as this viewer may

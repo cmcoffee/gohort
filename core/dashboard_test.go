@@ -5,6 +5,8 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -740,6 +742,77 @@ func TestTheTeamOrderListIsTheAdministrators(t *testing.T) {
 	_, rows = list("dale")
 	if len(rows) != 3 || rows[0].Path != "/agents/helper" || rows[1].Path != "/notes" {
 		t.Errorf("the list does not follow the stored order: %+v", rows)
+	}
+}
+
+// A card the team opens in a panel says so on its members' dashboards, full
+// or simple, and on no one else's; the page loads the panel to open it in.
+func TestATeamOpensACardInAPanel(t *testing.T) {
+	for _, simple := range []bool{false, true} {
+		host := teamFixture(t, AppGroup{ID: "t1", Name: "Desk", Apps: []string{"/notes", "/wiki"},
+			SimpleDashboard: simple, Panel: []string{"/agents/helper", "/wiki"}})
+		p := pageFor(t, host, "bea")
+		if !strings.Contains(p, `<script src="/_ui/panel.js"></script>`) {
+			t.Fatal("the dashboard does not load the panel")
+		}
+		for _, want := range []string{`href="/agents/helper/" data-kind="agent" title="an agent" data-panel="Helper"`, `href="/wiki/" data-kind="builtin" title="w" data-panel="Wiki"`} {
+			if !strings.Contains(p, want) {
+				t.Errorf("simple=%v: a card the team opens in a panel is not marked: %s", simple, want)
+			}
+		}
+		if strings.Contains(p, `title="n" data-panel=`) {
+			t.Errorf("simple=%v: a card the team did not mark opens in a panel", simple)
+		}
+	}
+	host := teamFixture(t, AppGroup{ID: "t1", Name: "Desk", Apps: []string{"/wiki"}, Panel: []string{"/wiki"}})
+	AuthSetUser(AuthDB(), "cy", "pw", false)
+	if p := pageFor(t, host, "cy"); strings.Contains(p, "data-panel=") {
+		t.Error("someone on no team got a team's panel")
+	}
+}
+
+// The In a panel switch on a row of the team's order list is the
+// administrator's, takes only the team's own cards, and leaves the order as
+// it was.
+func TestTheTeamSwitchesACardIntoAPanel(t *testing.T) {
+	host := teamFixture(t, AppGroup{ID: "t1", Name: "Desk", Apps: []string{"/notes", "/wiki"},
+		Order: []string{"/wiki", "/notes"}, Panel: []string{"/notes"}})
+	set := func(user, path, body string) int {
+		w := httptest.NewRecorder()
+		r := asUser(t, "/api/dashboard/team-panel?team=t1&path="+url.QueryEscape(path), user)
+		r.Method, r.Body = http.MethodPost, io.NopCloser(strings.NewReader(body))
+		host.handleTeamPanel(w, r)
+		return w.Code
+	}
+	stored := func() AppGroup { g, _ := LoadAppGroup(AuthDB(), "t1"); return g }
+	if code := set("bea", "/wiki", `{"panel":true}`); code != http.StatusForbidden || slices.Contains(stored().Panel, "/wiki") {
+		t.Errorf("a member switched a team card into a panel: %d", code)
+	}
+	if code := set("dale", "/nowhere", `{"panel":true}`); code != http.StatusBadRequest || slices.Contains(stored().Panel, "/nowhere") {
+		t.Errorf("a card that is not the team's was stored: %d", code)
+	}
+	if code := set("dale", "/agents/helper", `{"panel":true}`); code != http.StatusNoContent {
+		t.Fatalf("switching on: %d", code)
+	}
+	if code := set("dale", "/notes", `{"panel":false}`); code != http.StatusNoContent {
+		t.Fatalf("switching off: %d", code)
+	}
+	g := stored()
+	if strings.Join(g.Panel, " ") != "/agents/helper" || strings.Join(g.Order, " ") != "/wiki /notes" {
+		t.Errorf("stored panel %v order %v", g.Panel, g.Order)
+	}
+	w := httptest.NewRecorder()
+	host.handleTeamOrder(w, asUser(t, "/api/dashboard/team-order?team=t1", "dale"))
+	var rows []teamOrderRow
+	json.Unmarshal(w.Body.Bytes(), &rows)
+	var on []string
+	for _, r := range rows {
+		if r.Panel {
+			on = append(on, r.Path)
+		}
+	}
+	if strings.Join(on, " ") != "/agents/helper" {
+		t.Errorf("the list shows these switched on: %v", on)
 	}
 }
 

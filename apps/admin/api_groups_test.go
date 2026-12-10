@@ -10,32 +10,35 @@ import (
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
-// The team form posts the record it loaded. Its dashboard order is kept by
-// its own list, so a save of the form keeps the stored order whatever the
-// posted copy says, and a new team starts with none.
+// The team form posts the record it loaded. Its dashboard order, and which
+// cards open in a panel, are kept by their own list, so a save of the form
+// keeps the stored ones whatever the posted copy says, and a new team starts
+// with neither.
 func TestSavingATeamKeepsItsDashboardOrder(t *testing.T) {
 	a := &AdminApp{db: &DBase{Store: kvlite.MemStore()}}
 	call := &jsonapi.Call{R: httptest.NewRequest("POST", "/api/app-groups", nil)}
-	out, err := a.handleAppGroupSave(call, teamForm{AppGroup: AppGroup{Name: "Desk", Order: []string{"/smuggled"}}})
+	out, err := a.handleAppGroupSave(call, teamForm{AppGroup: AppGroup{Name: "Desk", Order: []string{"/smuggled"}, Panel: []string{"/smuggled"}}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	g := out.(AppGroup)
-	if len(g.Order) != 0 {
-		t.Errorf("a new team took an order from the form: %v", g.Order)
+	if len(g.Order) != 0 || len(g.Panel) != 0 {
+		t.Errorf("a new team took an order or panels from the form: %v %v", g.Order, g.Panel)
 	}
 	g.Order = []string{"/wiki", "/notes"}
+	g.Panel = []string{"/wiki"}
 	SaveAppGroup(a.db, g)
 
 	stale := g
 	stale.Order = []string{"/notes"}
+	stale.Panel = nil
 	stale.SimpleDashboard = true
 	if _, err := a.handleAppGroupSave(call, teamForm{AppGroup: stale}); err != nil {
 		t.Fatal(err)
 	}
 	got, _ := LoadAppGroup(a.db, g.ID)
-	if strings.Join(got.Order, " ") != "/wiki /notes" || !got.SimpleDashboard {
-		t.Errorf("after a form save: order %v simple %v", got.Order, got.SimpleDashboard)
+	if strings.Join(got.Order, " ") != "/wiki /notes" || strings.Join(got.Panel, " ") != "/wiki" || !got.SimpleDashboard {
+		t.Errorf("after a form save: order %v panel %v simple %v", got.Order, got.Panel, got.SimpleDashboard)
 	}
 }
 

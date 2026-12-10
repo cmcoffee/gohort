@@ -1007,3 +1007,21 @@ func TestTheAdminAllowlistHoldsWhereverAdminIsAsked(t *testing.T) {
 		t.Errorf("the profiler answered %d on the list", w.Code)
 	}
 }
+
+// A sign-in that runs out while a page is open in a panel signs in over the
+// whole window: every auth page leaves a frame of this deployment's for the
+// top one, and leaves a frame of anyone else's alone.
+func TestTheSignInPageLeavesAPanel(t *testing.T) {
+	w := httptest.NewRecorder()
+	serveLoginPage(w, "")
+	page := w.Body.String()
+	head := page[:strings.Index(page, "</head>")]
+	if !strings.Contains(head, authBreakOut) {
+		t.Fatal("the sign-in page does not leave a panel")
+	}
+	for _, want := range []string{"window.top!==window.self", "window.top.location.origin===location.origin", "window.top.location.replace(location.href)"} {
+		if !strings.Contains(authBreakOut, want) {
+			t.Errorf("the break-out lost %s", want)
+		}
+	}
+}

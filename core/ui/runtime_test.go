@@ -2,6 +2,8 @@ package ui
 
 import (
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -280,5 +282,23 @@ func TestNothingDrawsAnEllipsisCharacter(t *testing.T) {
 	})
 	if err != nil {
 		t.Fatal(err)
+	}
+}
+
+// The panel rides ahead of the runtime's fragments, so a page inside one is
+// marked before its header is drawn, and stands alone at /_ui/panel.js for a
+// page without the runtime (the dashboard).
+func TestThePanelRidesTheRuntimeAndStandsAlone(t *testing.T) {
+	prelude, _ := runtimeJSParts.ReadFile("assets/runtime/00_prelude.js")
+	at := strings.Index(runtimeJS, panelScript)
+	if panelScript == "" || at < 0 || at > strings.Index(runtimeJS, string(prelude[:200])) {
+		t.Fatal("the panel is not in the runtime ahead of its fragments")
+	}
+	mux := http.NewServeMux()
+	MountRuntime(mux)
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, httptest.NewRequest(http.MethodGet, "/_ui/panel.js", nil))
+	if w.Code != http.StatusOK || w.Body.String() != panelScript || !strings.HasPrefix(w.Header().Get("Content-Type"), "application/javascript") {
+		t.Errorf("/_ui/panel.js: %d %q", w.Code, w.Header().Get("Content-Type"))
 	}
 }

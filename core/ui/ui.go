@@ -324,11 +324,15 @@ func MountRuntime(mux *http.ServeMux) {
 	cssBlob := webui.FontFaceCSS() + ThemeCSS() + runtimeCSS + editor.DiffCSS() + editor.CoauthorCSS()
 	cssETag := `"` + assetETag(cssBlob) + `"`
 	jsETag := `"` + assetETag(runtimeJS) + `"`
+	panelScriptETag := `"` + assetETag(panelScript) + `"`
 	mux.HandleFunc("/_ui/ui.css", func(w http.ResponseWriter, r *http.Request) {
 		serveAsset(w, r, "text/css; charset=utf-8", cssETag, cssBlob)
 	})
 	mux.HandleFunc("/_ui/ui.js", func(w http.ResponseWriter, r *http.Request) {
 		serveAsset(w, r, "application/javascript; charset=utf-8", jsETag, runtimeJS)
+	})
+	mux.HandleFunc("/_ui/panel.js", func(w http.ResponseWriter, r *http.Request) {
+		serveAsset(w, r, "application/javascript; charset=utf-8", panelScriptETag, panelScript)
 	})
 	// Add to Home Screen: the manifest (in the active theme's colour) and
 	// the icons drawn from the mark.

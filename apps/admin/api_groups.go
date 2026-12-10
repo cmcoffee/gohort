@@ -163,14 +163,14 @@ func (a *AdminApp) handleAppGroupSave(c *jsonapi.Call, form teamForm) (any, erro
 	if form.Sharing != "" {
 		req.SetSharing(form.Sharing)
 	}
-	// The team's dashboard order is kept by its own list (core's
-	// /api/dashboard/team-order). The form and the apps picker post the
-	// record they loaded, so an order in it is a stale copy: the stored one
-	// stands.
-	req.Order = nil
+	// The team's dashboard order, and which of its cards open in a panel,
+	// are kept by their own list (core's /api/dashboard/team-order). The
+	// form and the apps picker post the record they loaded, so either in it
+	// is a stale copy: the stored one stands.
+	req.Order, req.Panel = nil, nil
 	if req.ID != "" {
 		if existing, ok := LoadAppGroup(a.db, req.ID); ok {
-			req.Order = existing.Order
+			req.Order, req.Panel = existing.Order, existing.Panel
 		}
 	}
 	saved, err := SaveAppGroup(a.db, req)

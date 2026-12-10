@@ -314,7 +314,7 @@ func (a *AdminApp) systemSections() []ui.Section {
 									// dashboards. Its own list and endpoint: the form
 									// above posts the whole record, and would put back
 									// a stale order.
-									ui.Card{HTML: "<strong>Dashboard order</strong><br>Drag to set where the team's cards start on members' dashboards. A member who arranged their own keeps theirs."},
+									ui.Card{HTML: "<strong>Dashboard order</strong><br>Drag to set where the team's cards start on members' dashboards. A member who arranged their own keeps theirs. Switch on <em>In a panel</em> for a card that should open beside the dashboard rather than in place of it."},
 									ui.Table{
 										Source:     "/api/dashboard/team-order?team={id}",
 										RowKey:     "path",
@@ -323,6 +323,9 @@ func (a *AdminApp) systemSections() []ui.Section {
 											{Field: "name", Flex: 2},
 											{Field: "kind", Flex: 0, Mute: true},
 											{Field: "how", Flex: 2, Mute: true},
+										},
+										RowActions: []ui.RowAction{
+											{Type: "toggle", Field: "panel", Label: "In a panel", PostTo: "/api/dashboard/team-panel?team={id}&path={path}"},
 										},
 										EmptyText: "The team puts nothing on members' dashboards yet: give it apps below, or have members share agents and apps with it.",
 									},

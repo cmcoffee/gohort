@@ -209,6 +209,20 @@ func sectionWindowHTML() string {
     if (nc) {
       fetch('/api/dashboard/seen?path=' + encodeURIComponent(nc.getAttribute('data-new')), {method: 'POST', keepalive: true});
     }
+    // A card the team opens in a panel, on a plain click: a modified one
+    // still opens it as a page, as a link does.
+    var pc = t.closest && t.closest('a.card[data-panel]');
+    if (pc && window.uiOpenPanel && e.button === 0 && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) {
+      e.preventDefault();
+      if (nc) {
+        // Seen now, and the page stays: the mark goes with it.
+        nc.removeAttribute('data-new');
+        var nb = nc.querySelector('.card-new');
+        if (nb) nb.parentNode.removeChild(nb);
+      }
+      window.uiOpenPanel({url: pc.getAttribute('href'), title: pc.getAttribute('data-panel')});
+      return;
+    }
     var g = t.closest && t.closest('.band-gear');
     if (g) {
       e.preventDefault();
@@ -320,6 +334,11 @@ func renderDashCard(b *strings.Builder, a dashApp, extraCls string) {
 	}
 	if marks != "" {
 		marks = `<span class="card-marks">` + marks + `</span>`
+	}
+	// A card the viewer's team opens in a panel says so; the page's script
+	// opens it there, named as the card is.
+	if a.panel {
+		fresh += ` data-panel="` + html.EscapeString(a.name) + `"`
 	}
 	fmt.Fprintf(b, `<a class="card%s" href="%s" data-kind="%s" title="%s"%s>
 			<div class="card-name">%s%s</div>

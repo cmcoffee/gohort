@@ -2184,6 +2184,12 @@ func SignupHandler(db Database) http.HandlerFunc {
 	}
 }
 
+// authBreakOut takes an auth page out of a frame of this deployment's (a
+// panel) and into the whole window: a sign-in that ran out while a page was
+// open in a panel signs in over the whole window, not inside the panel. A
+// frame of somebody else's is left alone (frame-ancestors keeps those out).
+const authBreakOut = `<script>try{if(window.top!==window.self&&window.top.location.origin===location.origin)window.top.location.replace(location.href);}catch(e){}</script>`
+
 // authPageHTML wraps a page body in the shared, themed auth-page shell used by
 // login / sign-up / forgot / reset / access-denied. Built by concatenation (not
 // fmt) so CSS percent literals need no escaping, and themed via the active
@@ -2267,6 +2273,7 @@ func authPageHTML(title, body string) string {
     .ascii-logo { font-size: 2rem; }
   }
 </style>
+` + authBreakOut + `
 </head>
 <body>
   <div class="auth-box">
