@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -2149,7 +2150,7 @@ func TestAQuoteFoundNowhereIsFlagged(t *testing.T) {
 		{Role: "assistant", ToolCalls: []ToolCall{{ID: "1", Name: "workspace"}}},
 		{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: "88412:FATAL remaining connection slots are reserved"}}},
 	}
-	reply := "It ran out of connections: `FATAL remaining connection slots are reserved`, then \"OOM killer invoked for pid 9999\"."
+	reply := "It ran out of connections:\n```\nFATAL remaining connection slots are reserved\n```\nthen:\n> OOM killer invoked for pid 9999"
 	lr.flagUnsupportedQuotes(reply)
 	if len(flags) != 0 {
 		t.Fatalf("a conversation with no evidence was held to it: %v", flags)
@@ -2264,7 +2265,7 @@ func TestATrimmedTurnsQuotesAreChecked(t *testing.T) {
 // A location written as code says where lines are and quotes nothing: in the
 // 32k trial six of fourteen flags were "logs/syslog:13106, 13580" and the like.
 func TestALocationInCodeIsNotAQuote(t *testing.T) {
-	reply := "See `logs/syslog:13106, 13580, 14030`, `logs/db-01-postgresql.log:35274-35278` and `:35279-35290` onward; the line was `FATAL: made up for this test`."
+	reply := "```\nlogs/syslog:13106, 13580, 14030\nlogs/db-01-postgresql.log:35274-35278\n:35279-35290\nFATAL: made up for this test\n```"
 	got := replyQuotes(reply)
 	if len(got) != 1 || got[0] != "FATAL: made up for this test" {
 		t.Errorf("quotes = %q, want only the quoted line", got)
@@ -2359,14 +2360,93 @@ func TestAQuoteNeverReadIsSentBackOnce(t *testing.T) {
 	}
 }
 
-// Code and quote marks pair as written: a short span's closing mark does not
-// pair with the next span's opening one. In the trial "`WARNING` on a
-// relation file, `base/16384/t5_88213`" was flagged as quoting " on a
-// relation file".
-func TestShortCodeSpansDoNotPairAcrossProse(t *testing.T) {
-	reply := "It is a `WARNING` on a relation file, `base/16384/t5_88213`, and \"est\" is a \"figure from the dump script\"."
+// A phrase in quote marks or inline code is not held to what was read: it is
+// as often a label, a name or the person's own words. Sent back for "Follow
+// the folder" and `returned_roots`, replies cost rounds and nothing made up
+// was found.
+func TestProseQuotesAndInlineCodeAreNotHeld(t *testing.T) {
+	reply := "Press \"Follow the folder\" and set `returned_roots` to `filter_util/rule_stats`, as \"the figure from the dump script\" says."
+	if got := replyQuotes(reply); len(got) != 0 {
+		t.Errorf("quotes = %q, want none", got)
+	}
+}
+
+// A line the agent read this turn counts as read though the context cut it
+// later: the check held each read to its first 600 characters, and a turn
+// that cut its results to fit, which is when the check runs, was told it
+// quoted lines it had read accurately ("Target: 300.0 W / Limit: 325.0 W").
+func TestALineReadThisTurnCountsAfterTheContextCutIt(t *testing.T) {
+	filler := strings.Repeat("2026-12-06 02:40:00.000 UTC [100] LOG:  checkpoint complete, nothing to see here\n", 40)
+	grep := AgentToolDef{
+		Tool: Tool{Name: "grep_log", Description: "greps a log", Parameters: map[string]ToolParam{"p": {Type: "string"}}},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			p, _ := args["p"].(string)
+			return filler + "2026-12-06 02:41:07.412 UTC [4711] PANIC:  volume " + p + " could not write, No space left on device\n" + filler, nil
+		},
+	}
+	var turns []FakeTurn
+	for i := 0; i < 10; i++ {
+		id := fmt.Sprintf("g%d", i)
+		turns = append(turns, FakeTurn{ToolCalls: []ToolCall{{ID: id, Name: "grep_log", Args: map[string]any{"p": id}}}})
+	}
+	reply := "It crashed first on g0:\n```\n2026-12-06 02:41:07.412 UTC [4711] PANIC:  volume g0 could not write, No space left on device\n```"
+	stub := &FakeLLM{Turns: append(turns, FakeTurn{Content: reply, Repeat: true})}
+	var diags []string
+	app := &AppCore{LLM: stub, LeadLLM: stub}
+	if _, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "what failed first?"}}, AgentLoopConfig{
+		MaxRounds: 16, Tools: []AgentToolDef{grep}, ContextSize: 12000,
+		OnDiag: func(kind, detail string) { diags = append(diags, kind) },
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(diags, ","); strings.Contains(got, "unread-quote-corrected") || strings.Contains(got, "evidence_unsupported") {
+		t.Errorf("a line read this turn was held to be unread: diags = %v", diags)
+	}
+}
+
+// What the agent was given in its system prompt (memory, notes, a skill) was
+// read: quoting it is not quoting from memory.
+func TestAQuoteFromTheSystemPromptIsFound(t *testing.T) {
+	lr := &loopRun{systemPrompt: "Notes: the release script lives at deploy/release-all.sh and runs nightly."}
+	lr.history = []Message{
+		{Role: "user", Content: "where is it?"},
+		{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: "[earlier tool result elided to fit the context]"}}},
+	}
+	if q := lr.unsupportedQuotes("> the release script lives at deploy/release-all.sh\n> and runs every night at two"); len(q) != 1 || q[0] != "and runs every night at two" {
+		t.Errorf("unsupported = %q, want only the line the prompt does not hold", q)
+	}
+}
+
+// What the agent writes is not a quote: a block labelled as code (a command
+// to run, a script) is left out, and a placeholder or a mask is taken as a
+// cut. A block with no label, or labelled as output, is still held: that is
+// where made-up log lines turned up.
+func TestTheAgentsOwnWritingIsNotAQuote(t *testing.T) {
+	reply := "Run this:\n```bash\npfctl -sr | grep -A1 2100\n```\n" +
+		"The log said:\n```\n2026-12-06 02:41:07 kernel: eth0 link is down\n```\n```log\n2026-12-06 02:41:09 kernel: eth0 link is up\n```"
 	got := replyQuotes(reply)
-	if len(got) != 2 || got[0] != "base/16384/t5_88213" || got[1] != "figure from the dump script" {
-		t.Errorf("quotes = %q", got)
+	want := []string{"2026-12-06 02:41:07 kernel: eth0 link is down", "2026-12-06 02:41:09 kernel: eth0 link is up"}
+	if !slices.Equal(got, want) {
+		t.Errorf("quotes = %q, want %q", got, want)
+	}
+	seen := squash("GET /mcp/app/notes/ and GET /rest/folders/42/children from 85.217.140.17, token: abc123")
+	for _, q := range []string{"/mcp/app/<slug>/", "/rest/folders/{id}/children", "85.217.140.x", "token: ********"} {
+		if !quoteFound(seen, q) {
+			t.Errorf("%q: a placeholder or a mask was held to what was read", q)
+		}
+	}
+	if quoteFound(seen, "GET /mcp/app/<slug>/ answered 404 Not Found") {
+		t.Error("the rest of a quote around a placeholder was not checked")
+	}
+}
+
+// What is kept for the check stops at turnReadsMax.
+func TestTheReadsKeptForTheCheckAreCapped(t *testing.T) {
+	lr := &loopRun{}
+	lr.keepRead(strings.Repeat("a", turnReadsMax-10))
+	lr.keepRead(strings.Repeat("b", 11))
+	lr.keepRead("tail")
+	if len(lr.turnReads) != 2 || lr.turnReads[1] != "tail" || lr.turnReadBytes != turnReadsMax-6 {
+		t.Errorf("kept %d reads, %d bytes", len(lr.turnReads), lr.turnReadBytes)
 	}
 }

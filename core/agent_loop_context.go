@@ -2279,17 +2279,17 @@ func (lr *loopRun) keepEvidence() {
 	}
 }
 
-// Quoted passages in a reply: inline code, a double-quoted run, a
-// blockquote line, a line of a fenced block. Short ones are words, not
-// quotes, and are left alone.
+// Quoted lines in a reply: a line of a fenced block and a blockquote line,
+// which is how an agent sets out lines it read. A phrase in quote marks or
+// in inline code is not held to what was read: it is as often a label, a
+// name, a tool's wording or the person's own words, and sending replies back
+// for those ("Follow the folder", `returned_roots`) cost rounds and found
+// nothing made up. Short lines are words, not quotes, and are left alone.
 var (
-	replyQuoteInlineRE = regexp.MustCompile("`([^`\\n]+)`")
-	replyQuoteDoubleRE = regexp.MustCompile(`["“]([^"”\n]+)["”]`)
-	replyQuoteBlockRE  = regexp.MustCompile(`(?m)^>\s?(.{15,})$`)
-	replyFenceRE       = regexp.MustCompile("(?s)```[a-zA-Z0-9_-]*\\n(.*?)```")
+	replyQuoteBlockRE = regexp.MustCompile(`(?m)^>\s?(.{15,})$`)
+	replyFenceRE      = regexp.MustCompile("(?s)```([a-zA-Z0-9_+-]*)\\n(.*?)```")
 )
 
-// replyQuotes is every passage a reply presents as quoted.
 func replyQuotes(reply string) []string {
 	var out []string
 	add := func(s string) {
@@ -2300,28 +2300,43 @@ func replyQuotes(reply string) []string {
 		}
 	}
 	for _, m := range replyFenceRE.FindAllStringSubmatch(reply, -1) {
-		for _, line := range strings.Split(m[1], "\n") {
+		// A block labelled as code is the agent's own writing (a command to
+		// run, a script, a config to paste), not a line it read.
+		if codeFenceLangs[strings.ToLower(m[1])] {
+			continue
+		}
+		for _, line := range strings.Split(m[2], "\n") {
 			if len(strings.TrimSpace(line)) >= 15 {
 				add(line)
 			}
 		}
 	}
-	bare := replyFenceRE.ReplaceAllString(reply, "")
-	// Each pair matched whole and the short ones dropped after: a length in
-	// the pattern let a closing mark pair with the next opening one, and
-	// "`WARNING` on a relation file, `base/...`" quoted " on a relation file".
-	for _, q := range []struct {
-		re  *regexp.Regexp
-		min int
-	}{{replyQuoteInlineRE, 12}, {replyQuoteDoubleRE, 15}, {replyQuoteBlockRE, 15}} {
-		for _, m := range q.re.FindAllStringSubmatch(bare, -1) {
-			if len(strings.TrimSpace(m[1])) >= q.min {
-				add(m[1])
-			}
-		}
+	for _, m := range replyQuoteBlockRE.FindAllStringSubmatch(replyFenceRE.ReplaceAllString(reply, ""), -1) {
+		add(m[1])
 	}
 	return out
 }
+
+// codeFenceLangs are the labels of a fenced block the agent writes rather
+// than quotes. A block with no label, or one labelled as output ("text",
+// "log", "console"), is still held to what was read: that is where made-up
+// log lines turned up.
+var codeFenceLangs = map[string]bool{}
+
+func init() {
+	for _, l := range strings.Fields("bash sh shell zsh fish powershell ps1 cmd bat python py go golang js javascript ts typescript jsx tsx " +
+		"java kotlin c cpp c++ h cs csharp rust rs ruby rb php perl lua swift scala r sql json yaml yml toml ini xml html css " +
+		"dockerfile makefile hcl terraform nginx apache diff patch regex graphql proto") {
+		codeFenceLangs[l] = true
+	}
+}
+
+// quotePlaceholderRE is a placeholder or a mask in a quote, which the agent
+// wrote and nothing it read holds: "/mcp/app/<slug>/", a template's "{id}",
+// an address masked "85.217.140.x", "token: ****". One that is not in what
+// was read is taken as a cut, so the rest of the quote is still checked; one
+// that is ("<warning>" in a syslog line) is the line's own text.
+var quotePlaceholderRE = regexp.MustCompile(`<[A-Za-z_][\w -]*>|\{[A-Za-z_]\w*\}|\b\d{1,3}(?:\.\d{1,3}){1,2}\.[xX*]\b|\*{3,}|\bX{3,}\b`)
 
 // quoteIsLocationRE is a span that only says where something is, written as
 // code: "logs/syslog:13106, 13580", "app.log:88-92", ":35279". It points at
@@ -2405,6 +2420,13 @@ func (lr *loopRun) unsupportedQuotes(reply string) []string {
 		hay.WriteString(o)
 		hay.WriteByte('\n')
 	}
+	// What this turn's tools returned in full, though the context has since
+	// cut it, and the system prompt (memory, notes, skills): both were read.
+	for _, o := range lr.turnReads {
+		hay.WriteString(o)
+		hay.WriteByte('\n')
+	}
+	hay.WriteString(lr.systemPrompt)
 	seen := squash(hay.String())
 	var out []string
 	for _, q := range quotes {
@@ -2413,6 +2435,23 @@ func (lr *loopRun) unsupportedQuotes(reply string) []string {
 		}
 	}
 	return out
+}
+
+// turnReadsMax is the most of this turn's tool output kept for the quote
+// check. Past it a turn's later reads are left out, and a quote from them is
+// checked against the rest as before.
+const turnReadsMax = 4 << 20
+
+// keepRead keeps a tool's whole result for the quote check, within
+// turnReadsMax, and never for the model. turnToolOutputs keeps 600
+// characters of each, and a turn that cut its results to fit, which is when
+// the check runs, was told it quoted lines it had read from the cut part.
+func (lr *loopRun) keepRead(result string) {
+	if result == "" || lr.turnReadBytes+len(result) > turnReadsMax {
+		return
+	}
+	lr.turnReads = append(lr.turnReads, result)
+	lr.turnReadBytes += len(result)
 }
 
 // quoteLocationRE is a location an agent writes in front of a line it quotes
@@ -2427,6 +2466,12 @@ var quoteLocationRE = regexp.MustCompile(`^(?:[\w./-]+:\d+:?|L?\d+:)\s+`)
 func quoteFound(seen, q string) bool {
 	q = quoteLocationRE.ReplaceAllString(strings.TrimSpace(q), "")
 	q = strings.ReplaceAll(q, "\u2026", "...")
+	q = quotePlaceholderRE.ReplaceAllStringFunc(q, func(m string) string {
+		if strings.Contains(seen, m) {
+			return m
+		}
+		return "..."
+	})
 	for _, piece := range strings.Split(q, "...") {
 		piece = squash(strings.Trim(piece, " .,;:"))
 		if len(piece) >= 12 && !strings.Contains(seen, piece) {

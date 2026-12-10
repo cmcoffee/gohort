@@ -795,6 +795,8 @@ type loopRun struct {
 	lastToolError              string
 	turnToolCalls              []string
 	turnToolOutputs            []string
+	turnReads                  []string // in full, for the quote check alone (keepRead)
+	turnReadBytes              int
 	turnChangedState           bool
 	repeatFail                 map[string]int
 	sentThisTurn               map[string]bool
@@ -1769,6 +1771,7 @@ func (lr *loopRun) setupState() {
 	lr.lastToolError = ""           // most recent failure text, for the turn judge
 	lr.turnToolCalls = []string{}   // every tool this turn ran, in order, duplicates kept
 	lr.turnToolOutputs = []string{} // and what each one returned, same order
+	lr.turnReads, lr.turnReadBytes = nil, 0
 
 	lr.repeatFail = map[string]int{}
 	// Carry in what this standing work already learned, before history is
@@ -5180,6 +5183,7 @@ func (lr *loopRun) settleToolRound() loopAction {
 		// tell a reply quoting framework output from one inventing it. It
 		// convicted five such sentences in a single exported session, each
 		// quoted verbatim from a result sitting right here.
+		lr.keepRead(result)
 		out := label
 		if ex := toolResultExcerpt(result, toolOutputExcerptMax); ex != "" {
 			out += ": " + ex
