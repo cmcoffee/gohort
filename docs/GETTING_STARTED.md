@@ -107,12 +107,13 @@ Under **Administrator › People**:
   closed until granted; administrators always have both. Grant them to the
   people or teams who need them, and set each person's raw model use under
   **Model access limits**.
-- **User profiles** shape gohort for a set of people or a team: what it is
-  called for them, the page it opens on, the apps their dashboard shows, and
-  what it takes away (API keys, connected accounts, exporting their data,
-  any Feature Access feature). What it shows applies in the desktop app, and
-  in a browser when the profile says so; what it takes away is refused
-  everywhere. Administrators are never shaped by one.
+- **API keys**, **Connected accounts**, **Your data** and **Desktop tools**
+  are Feature Access entries too: what each person may do for themselves.
+  Someone not given one finds it off their pages and refused; their API
+  keys are kept and work again once given back. Administrators always keep
+  these four.
+- Someone who may open exactly one app goes straight to it in place of the
+  dashboard.
 
 Owners share an agent, collection or tool from its own sharing list; see
 [sharing.md](sharing.md).

@@ -417,11 +417,6 @@ func (gp *gohort_proxy) proxy_for(server_url string) *httputil.ReverseProxy {
 		if err := rewrite_redirect_as_js(resp); err != nil {
 			return err
 		}
-		// A page served: the window's title follows the desktop profile
-		// the server shapes this app by (asked at most once a minute).
-		if gp.app != nil && strings.HasPrefix(resp.Header.Get("Content-Type"), "text/html") {
-			go gp.app.refreshProfileTitle()
-		}
 		return inject_popup_shim(resp)
 	}
 	display_url := server_url

@@ -21,7 +21,6 @@ import (
 	"github.com/cmcoffee/gohort/core/mcppersonal"
 	"github.com/cmcoffee/gohort/core/oidc"
 	"github.com/cmcoffee/gohort/core/ui"
-	"github.com/cmcoffee/gohort/core/userprofile"
 	"strconv"
 )
 
@@ -64,32 +63,31 @@ func (T *Account) Routes() {
 	// Connected-accounts (per-user OAuth/MCP) endpoints stay registered here for
 	// redirect-URI stability even though the management card now renders under
 	// the Gateways app (which calls these by absolute /account path).
-	// What a user profile can take away is refused here as well as left off
-	// the page (core/userprofile): a section gone from the page while its
-	// endpoint still answered would be decoration.
-	conns, keys, data := userprofile.RemoveConnectedAccounts, userprofile.RemoveAPIKeys, userprofile.RemoveYourData
-	T.HandleFunc("/api/connections", unlessTaken(conns, jsonapi.Methods{
+	// A personal feature not given is refused here as well as left off the
+	// page (unlessGiven).
+	conns, keys, data := PersonalFeature.ConnectedAccounts, PersonalFeature.APIKeys, PersonalFeature.YourData
+	T.HandleFunc("/api/connections", unlessGiven(conns, jsonapi.Methods{
 		"GET":  jsonapi.Get(T.DB, T.handleConnections),
 		"POST": jsonapi.Post(T.DB, T.handleConnectionSave),
 	}.Serve))
-	T.HandleFunc("/api/tokens", unlessTaken(keys, jsonapi.Methods{
+	T.HandleFunc("/api/tokens", unlessGiven(keys, jsonapi.Methods{
 		"GET":    jsonapi.Get(T.DB, T.handleTokens),
 		"POST":   T.tokenPost(),
 		"DELETE": jsonapi.Delete(T.DB, T.handleTokenRevoke),
 	}.Serve))
-	T.HandleFunc("/api/token-targets", unlessTaken(keys, jsonapi.Get(T.DB, T.handleTokenTargets)))
+	T.HandleFunc("/api/token-targets", unlessGiven(keys, jsonapi.Get(T.DB, T.handleTokenTargets)))
 	T.spendingRoutes()
-	T.HandleFunc("/api/artifacts/export", unlessTaken(data, T.handleArtifactExport))
-	T.HandleFunc("/api/artifacts/preview", unlessTaken(data, jsonapi.Methods{
+	T.HandleFunc("/api/artifacts/export", unlessGiven(data, T.handleArtifactExport))
+	T.HandleFunc("/api/artifacts/preview", unlessGiven(data, jsonapi.Methods{
 		"POST": jsonapi.Post(T.DB, T.handleArtifactPreview, jsonapi.MaxBody(maxAccountImportBytes)),
 	}.Serve))
-	T.HandleFunc("/api/artifacts/import", unlessTaken(data, jsonapi.Methods{
+	T.HandleFunc("/api/artifacts/import", unlessGiven(data, jsonapi.Methods{
 		"POST": jsonapi.Post(T.DB, T.handleArtifactImport, jsonapi.MaxBody(maxAccountImportBytes)),
 	}.Serve))
-	T.HandleFunc("/oauth/start", unlessTaken(conns, T.handleOAuthStart))
-	T.HandleFunc("/oauth/callback", unlessTaken(conns, T.handleOAuthCallback))
-	T.HandleFunc("/mcp/connect", unlessTaken(conns, T.handleMCPConnect))
-	T.HandleFunc("/mcp/callback", unlessTaken(conns, T.handleMCPCallback))
+	T.HandleFunc("/oauth/start", unlessGiven(conns, T.handleOAuthStart))
+	T.HandleFunc("/oauth/callback", unlessGiven(conns, T.handleOAuthCallback))
+	T.HandleFunc("/mcp/connect", unlessGiven(conns, T.handleMCPConnect))
+	T.HandleFunc("/mcp/callback", unlessGiven(conns, T.handleMCPCallback))
 	T.HandleFunc("/", T.servePage)
 }
 
@@ -720,12 +718,11 @@ func (T *Account) servePage(w http.ResponseWriter, r *http.Request) {
 	// app (the per-user "outward reach" surface). Account keeps identity +
 	// preferences, including inbound personal access tokens below (the keys an
 	// external MCP client uses to reach THIS user's agents).
-	// What the person's user profile takes away is left off (core/userprofile);
-	// its endpoints refuse it too (Routes).
-	profile, profiled := userprofile.Of(user)
-	takes := func(what string) bool { return profiled && profile.Takes(what) }
-	sections = append(sections, spendingSection(!takes(userprofile.RemoveAPIKeys)))
-	if !takes(userprofile.RemoveAPIKeys) {
+	// A personal feature not given is left off; its endpoints refuse it too
+	// (Routes).
+	keysGiven := PersonalFeature.APIKeys.AllowedFor(user)
+	sections = append(sections, spendingSection(keysGiven))
+	if keysGiven {
 		sections = append(sections, ui.Section{
 			Title:    "API keys (personal access)",
 			Subtitle: "Tokens for connecting an external client to your own gohort agents.",
@@ -733,12 +730,9 @@ func (T *Account) servePage(w http.ResponseWriter, r *http.Request) {
 			Body:     ui.Card{HTML: tokensHTML},
 		})
 	}
-	if !takes(userprofile.RemoveYourData) {
+	if PersonalFeature.YourData.AllowedFor(user) {
 		sections = append(sections, artifactsSection())
 		extraHead += artifactsHead()
-	}
-	if profiled {
-		sections = append([]ui.Section{profileSection(profile)}, sections...)
 	}
 	// Reports the browser's zone, for an account that follows it.
 	extraHead += browserZoneReport
@@ -1038,7 +1032,7 @@ func (T *Account) grantableScope(user string, scope *TokenScope) *TokenScope {
 	out := *scope
 	feats := map[string]bool{}
 	for _, f := range ShareableFeatures() {
-		if FeatureAllowedForUser(RootDB, f.Key, user) {
+		if !f.Personal && FeatureAllowedForUser(RootDB, f.Key, user) {
 			feats[f.Key] = true
 		}
 	}
@@ -1095,7 +1089,7 @@ func (T *Account) handleTokenTargets(c *jsonapi.Call) (any, error) {
 	}
 	feats := []feat{}
 	for _, f := range ShareableFeatures() {
-		if FeatureAllowedForUser(RootDB, f.Key, user) {
+		if !f.Personal && FeatureAllowedForUser(RootDB, f.Key, user) {
 			feats = append(feats, feat{Key: f.Key, Label: f.Label, Kind: featureKind(f.Key)})
 		}
 	}

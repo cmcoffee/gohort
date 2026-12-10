@@ -18,7 +18,6 @@ import (
 	"github.com/cmcoffee/gohort/core/appassets"
 	"github.com/cmcoffee/gohort/core/buildledger"
 	"github.com/cmcoffee/gohort/core/deps"
-	"github.com/cmcoffee/gohort/core/userprofile"
 	"github.com/cmcoffee/gohort/core/media"
 	"github.com/cmcoffee/gohort/core/outbound"
 	"github.com/cmcoffee/gohort/core/replyguard"
@@ -1169,9 +1168,9 @@ func init_database() {
 	// (Admin, Oversight). Until this runs, events are logged and not kept.
 	outbound.SetStore(global.db)
 
-	// Wire the desktop profiles (Admin): how the desktop app is shaped for a
-	// set of people. Until this runs there are none.
-	userprofile.SetStore(global.db)
+	// User profiles are retired: tell the administrators, once, what the
+	// ones kept here did (core/retired_profiles.go).
+	RetireUserProfiles(global.db)
 
 	// Wire the build ledger: every tool test and app verify, kept per target
 	// (Admin, Build outcomes). Until this runs, nothing is recorded.

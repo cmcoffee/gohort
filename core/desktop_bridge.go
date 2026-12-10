@@ -52,7 +52,6 @@ import (
 	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/gohort/core/ui"
-	"github.com/cmcoffee/gohort/core/userprofile"
 )
 
 // desktopInvokeDeadline caps how long an LLM tool call can wait
@@ -295,27 +294,6 @@ func userFromAPIKey(r *http.Request) string {
 	return ""
 }
 
-// handleDesktopProfile is GET /api/desktop/profile: the profile the asking
-// person's desktop app takes, {} for the ordinary app. Their own, by their
-// sign-in, so it says nothing about anyone else.
-func handleDesktopProfile(w http.ResponseWriter, r *http.Request) {
-	user := AuthCurrentUser(r)
-	if user == "" {
-		user = DesktopClientUser(r)
-	}
-	if user == "" {
-		http.Error(w, "sign in first", http.StatusUnauthorized)
-		return
-	}
-	out := map[string]any{}
-	if p, ok := userProfileFor(user); ok {
-		out = map[string]any{"name": p.Name, "start_path": p.StartPath}
-	}
-	w.Header().Set("Content-Type", "application/json")
-	w.Header().Set("Cache-Control", "no-store")
-	json.NewEncoder(w).Encode(out)
-}
-
 // --- signing the desktop app in from the browser (core/desktopsignin) ------
 
 // desktopSigninCookie remembers, across a sign-in, the code of the desktop
@@ -520,7 +498,7 @@ func init() {
 	RegisterShareableFeature(ShareableFeature{
 		Key:   desktopBridgeFeatureKey,
 		Label: "Desktop bridge",
-		Desc:  "Let a user connect gohort-desktop, signed in or with a key, and lend the computer it runs on to their agents as tools.",
+		Desc:  "Let a user connect gohort-desktop, signed in or with a key. Lending the computer's tools to their agents is Desktop tools.",
 	})
 }
 
@@ -980,17 +958,16 @@ func ClientToolName(raw string) string {
 // announces "contacts_lookup". Keying on raw would emit both, and the LLM
 // would see one name twice.
 func LocalToolsForUser(user string) []ChatTool {
+	// Lending the computer's tools is its own feature (Desktop tools), apart
+	// from connecting the desktop app at all (Desktop bridge).
+	if !PersonalFeature.DesktopTools.AllowedFor(user) {
+		return nil
+	}
 	clients := desktopReg.clientsFor(user)
 	// Walk live tools newest-client-first so the latest connection's
 	// schema wins for any name collision.
 	seen := map[string]DesktopToolDescriptor{}
-	// A user profile may lend only some of the computer's tools
-	// (core/userprofile); named as the bridge announces them.
-	profile, profiled := userProfileFor(user)
 	keep := func(t DesktopToolDescriptor) {
-		if profiled && !profile.LendsTool(t.Name) {
-			return
-		}
 		exposed := ClientToolName(t.Name)
 		if exposed == "" {
 			return // nothing survived sanitizing; unaddressable, so don't offer it
@@ -1076,35 +1053,4 @@ func (t *desktopChatTool) Run(args map[string]any) (string, error) {
 	// Newest-connected wins (matches LocalToolsForUser's dedup order
 	// for live announces).
 	return clients[len(clients)-1].invoke(t.desc.Name, args)
-}
-
-// --- user profiles (core/userprofile) --------------------------------------
-
-func init() { userprofile.SetResolver(userProfileFor) }
-
-// userProfileFor is the profile that shapes user, ok false for none. An
-// administrator is never shaped by one: a profile that could take API keys or
-// a feature from the people who manage profiles could lock them out. It is
-// userprofile.Of's resolver, the side that knows teams and administrators.
-func userProfileFor(user string) (userprofile.Profile, bool) {
-	if user == "" || UserIsAdmin(user) {
-		return userprofile.Profile{}, false
-	}
-	return userprofile.For(user, func(team string) bool { return userInTeam(user, team) })
-}
-
-// profileOf is the profile that shapes what a request is shown: the desktop
-// app's person's always, and a browser's when their profile says so
-// (AlsoWeb). ok is false for anyone no profile shapes, and for an
-// administrator.
-func profileOf(r *http.Request) (userprofile.Profile, bool) {
-	if who := DesktopClientUser(r); who != "" {
-		return userProfileFor(who)
-	}
-	if who := AuthCurrentUser(r); who != "" {
-		if p, ok := userProfileFor(who); ok && p.AlsoWeb {
-			return p, true
-		}
-	}
-	return userprofile.Profile{}, false
 }

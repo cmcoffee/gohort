@@ -15,7 +15,6 @@ import (
 	"github.com/cmcoffee/gohort/core/costledger"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/ui"
-	"github.com/cmcoffee/gohort/core/userprofile"
 )
 
 func (T *Account) spendingRoutes() {
@@ -25,14 +24,14 @@ func (T *Account) spendingRoutes() {
 		"POST": jsonapi.Post(T.DB, T.handleSpendingLimitSave),
 	}.Serve)
 	T.HandleFunc("/api/spending/breakdown", jsonapi.Get(T.DB, T.handleSpendingBreakdown))
-	T.HandleFunc("/api/spending/keys", unlessTaken(userprofile.RemoveAPIKeys, jsonapi.Methods{
+	T.HandleFunc("/api/spending/keys", unlessGiven(PersonalFeature.APIKeys, jsonapi.Methods{
 		"GET":  jsonapi.Get(T.DB, T.handleSpendingKeys),
 		"POST": jsonapi.Post(T.DB, T.handleSpendingKeySave),
 	}.Serve))
 }
 
 // spendingSection is the Account page's Spending: with what each API key
-// spent, unless the person's user profile takes their keys away.
+// spent, unless the person has not been given API keys.
 func spendingSection(keys bool) ui.Section {
 	parts := []ui.Component{
 		ui.DisplayPanel{

@@ -8,7 +8,6 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/ui"
-	"github.com/cmcoffee/gohort/core/userprofile"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -399,17 +398,14 @@ func TestAKeyAsksInTheClientWhenItsOwnerSaysSo(t *testing.T) {
 	}
 }
 
-// A key for an app is a personal API key: a user profile that takes those
-// away refuses it here too, rather than making one that every use refuses.
-func TestAProfileThatTakesKeysAwayMakesNoKeyForAnApp(t *testing.T) {
+// A key for an app is a personal API key: someone not given API keys is
+// refused here too, rather than given one that every use refuses.
+func TestNoKeyForAnAppWithoutAPIKeys(t *testing.T) {
 	T, spec := mcpApp(t)
-	userprofile.SetStore(RootDB)
-	t.Cleanup(func() { userprofile.SetStore(nil) })
-	if err := userprofile.Save(userprofile.Profile{ID: "p", Name: "Focused", Users: []string{"u"}, Removes: []string{userprofile.RemoveAPIKeys}}); err != nil {
-		t.Fatal(err)
-	}
+	SetFeatureAllowedUsers(RootDB, PersonalFeature.APIKeys.Key, []string{"someone-else"})
+	t.Cleanup(func() { SetFeatureAllowedUsers(RootDB, PersonalFeature.APIKeys.Key, []string{FeatureEveryone}) })
 	w := appAs(t, T, spec, "u", httptest.NewRequest("POST", "/apps/books/_settings/mcp/mint", strings.NewReader(`{"client":"laptop"}`)))
-	if w.Code != 403 || !strings.Contains(w.Body.String(), "your profile does not include this") || len(ListAccountTokens("u")) != 0 {
-		t.Errorf("a key made for someone whose profile takes keys away: %d %s", w.Code, w.Body.String())
+	if w.Code != 403 || !strings.Contains(w.Body.String(), "API keys is not turned on") || len(ListAccountTokens("u")) != 0 {
+		t.Errorf("a key made for someone without API keys: %d %s", w.Code, w.Body.String())
 	}
 }

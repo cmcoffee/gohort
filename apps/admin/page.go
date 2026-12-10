@@ -45,7 +45,7 @@ var adminLayout = []struct {
 	// deployment, beside how it is doing now.
 	{"Overview", []string{"System Status", "Activity Log", "Software Update", "Site", "Web server", "Cost History (Last 30 Days)", "Cost by source", "Spending by person", "Prices"}},
 	{"People", []string{
-		"Sign-in", "Microsoft sign-in", "Users", "External contacts", "Teams", "Default Apps", "User profiles",
+		"Sign-in", "Microsoft sign-in", "Users", "External contacts", "Teams", "Default Apps",
 		"Feature Access", "Personal integrations",
 	}},
 	{"Models", []string{"Worker LLM", "Lead LLM", "Decision Offloading", "Model Privacy", "Learned from model refusals", "Request overrides", "LLM Routing", "Local Model Scheduler"}},

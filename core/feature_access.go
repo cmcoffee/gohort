@@ -36,6 +36,12 @@ type ShareableFeature struct {
 	// people or teams, and the administrators always. For a feature whose
 	// harm does not wait for a policy, raw compute among them.
 	Closed bool
+	// Personal: something a person does for themselves (their own API keys,
+	// connected accounts, data, desktop tools) rather than a door a key
+	// opens. Never offered as a key's scope, and the
+	// administrators always keep it, so narrowing it cannot lock out the
+	// people who set it.
+	Personal bool
 }
 
 var (
@@ -70,15 +76,52 @@ func ShareableFeatures() []ShareableFeature {
 }
 
 // featureClosed reports whether a registered feature is Closed.
-func featureClosed(key string) bool {
+func featureClosed(key string) bool { return registeredFeature(key).Closed }
+
+// PersonalFeature is what someone may do for themselves, on the Account page
+// and through the desktop app. Each is open to everyone until an administrator
+// narrows it to people or teams, and always open to the administrators; being
+// Personal, a key's scope never offers them.
+var PersonalFeature = struct {
+	APIKeys, ConnectedAccounts, YourData, DesktopTools ShareableFeature
+}{
+	APIKeys: ShareableFeature{Key: "api_keys", Label: "API keys", Personal: true,
+		Desc: "Make personal API keys. Someone without it keeps the keys they made, and they stop working until it is given back."},
+	ConnectedAccounts: ShareableFeature{Key: "connected_accounts", Label: "Connected accounts", Personal: true,
+		Desc: "Connect their own accounts on other services, for their agents to use."},
+	YourData: ShareableFeature{Key: "your_data", Label: "Your data", Personal: true,
+		Desc: "Export their own data from the Account page, and import it."},
+	DesktopTools: ShareableFeature{Key: "desktop_tools", Label: "Desktop tools", Personal: true,
+		Desc: "Lend the tools of the computer gohort-desktop runs on to their agents. Connecting the desktop app at all is Desktop bridge."},
+}
+
+func init() {
+	for _, f := range []ShareableFeature{PersonalFeature.APIKeys, PersonalFeature.ConnectedAccounts, PersonalFeature.YourData, PersonalFeature.DesktopTools} {
+		RegisterShareableFeature(f)
+	}
+}
+
+// AllowedFor reports whether user may use f.
+func (f ShareableFeature) AllowedFor(user string) bool {
+	return FeatureAllowedForUser(RootDB, f.Key, user)
+}
+
+// Refusal is the answer to someone using f without having been given it:
+// what to do about it, not just no.
+func (f ShareableFeature) Refusal() string {
+	return f.Label + " is not turned on for your account. Ask an administrator (Admin > People > Feature Access)."
+}
+
+// registeredFeature is the feature registered under key, zero for none.
+func registeredFeature(key string) ShareableFeature {
 	shareableFeaturesMu.RLock()
 	defer shareableFeaturesMu.RUnlock()
 	for _, f := range shareableFeatures {
 		if f.Key == strings.TrimSpace(key) {
-			return f.Closed
+			return f
 		}
 	}
-	return false
+	return ShareableFeature{}
 }
 
 // IsShareableFeature reports whether a key names a registered feature.
@@ -185,13 +228,8 @@ func FeatureAllowedForUser(db Database, feature, user string) bool {
 	if feature == "" || user == "" {
 		return false
 	}
-	// A user profile can take a feature away (core/userprofile); it never
-	// grants one, and never applies to an administrator.
-	if p, ok := userProfileFor(user); ok && p.TakesFeature(feature) {
-		return false
-	}
-	// A Closed feature is always the administrators'.
-	if featureClosed(feature) && UserIsAdmin(user) {
+	// A Closed or Personal feature is always the administrators'.
+	if f := registeredFeature(feature); (f.Closed || f.Personal) && UserIsAdmin(user) {
 		return true
 	}
 	p, err := loadFeaturePolicyChecked(db, feature)

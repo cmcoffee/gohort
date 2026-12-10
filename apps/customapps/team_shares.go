@@ -6,8 +6,7 @@ package customapps
 // let that team's members share (group_share.go). The team is the
 // permission: its members open the app without a grant to My Apps, so a team
 // of people who only use what they are given never sees the building side,
-// and the app is on their dashboard without pinning. A user profile shapes
-// what they are shown on top of that; it grants nothing.
+// and the app is on their dashboard without pinning.
 //
 // An administrator can lend such an app the deployment's own credentials
 // (Lent keys), for everyone who uses it. A lend is pinned to the version it

@@ -11,7 +11,7 @@ root PATCH /api/users "{}"
 alice GET /api/feature-access ""
   403 forbidden
 root GET /api/feature-access ""
-  200 [{"feature":"desktop","label":"Desktop bridge","desc":"Let a user connect gohort-desktop, signed in or with a key, and lend the computer it runs on to their agents as tools.","access":"Everyone (not set yet)"}]
+  200 [{"feature":"api_keys","label":"API keys","desc":"Make personal API keys. Someone without it keeps the keys they made, and they stop working until it is given back.","access":"Everyone (not set yet)"}... (956 bytes, sha1 00c58958a27a4c39f9a5597d12f606b3aaf18f0f)
 root PATCH /api/feature-access "{}"
   405 method not allowed
 (signed out) GET /api/feature-access?feature=desktop ""
@@ -75,15 +75,15 @@ root POST /api/feature-access?feature=desktop "{\"allowed_users\":"
 root POST /api/feature-access?feature=desktop ""
   400 invalid JSON: EOF
 root GET /api/feature-access ""
-  200 [{"feature":"desktop","label":"Desktop bridge","desc":"Let a user connect gohort-desktop, signed in or with a key, and lend the computer it runs on to their agents as tools.","allowed_users":["alice"],"access":"1 person"}]
+  200 [{"feature":"api_keys","label":"API keys","desc":"Make personal API keys. Someone without it keeps the keys they made, and they stop working until it is given back.","access":"Everyone (not set yet)"}... (968 bytes, sha1 f468ca9d7dd1ff4d716f9c494b3d606ee5238bc6)
 root POST /api/feature-access?feature=desktop "{\"allowed_users\":[\"group:g1\",\"*\"]}"
   204 
 root GET /api/feature-access ""
-  200 [{"feature":"desktop","label":"Desktop bridge","desc":"Let a user connect gohort-desktop, signed in or with a key, and lend the computer it runs on to their agents as tools.","allowed_users":["*","group:g1"],"access":"Everyone"}]
+  200 [{"feature":"api_keys","label":"API keys","desc":"Make personal API keys. Someone without it keeps the keys they made, and they stop working until it is given back.","access":"Everyone (not set yet)"}... (975 bytes, sha1 ce0885302bd6dd2e294aaa8a1c82dd7ed45e5f44)
 root POST /api/feature-access?feature=desktop "{\"allowed_users\":[]}"
   204 
 root GET /api/feature-access ""
-  200 [{"feature":"desktop","label":"Desktop bridge","desc":"Let a user connect gohort-desktop, signed in or with a key, and lend the computer it runs on to their agents as tools.","access":"Nobody"}]
+  200 [{"feature":"api_keys","label":"API keys","desc":"Make personal API keys. Someone without it keeps the keys they made, and they stop working until it is given back.","access":"Everyone (not set yet)"}... (940 bytes, sha1 c7b8341a32cad6611e41bb59f5023856ce126ace)
 alice GET /api/model-access-limits ""
   403 forbidden
 root GET /api/model-access-limits ""

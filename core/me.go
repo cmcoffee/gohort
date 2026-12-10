@@ -264,8 +264,8 @@ func mePageTimingHandler(w http.ResponseWriter, r *http.Request) {
 	pageTimingLast[user] = time.Now()
 	pageTimingMu.Unlock()
 	where := "a browser"
-	if p, ok := profileOf(r); ok {
-		where = "profile " + p.Name
+	if DesktopClientUser(r) != "" {
+		where = "the desktop app"
 	}
 	var reqs []string
 	for i, q := range rep.Reqs {

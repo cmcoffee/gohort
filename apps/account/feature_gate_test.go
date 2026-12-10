@@ -7,19 +7,15 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
-	"github.com/cmcoffee/gohort/core/userprofile"
 )
 
-// What a user profile takes away is gone from the Account page and refused
-// at its endpoints, for the people it shapes and no one else; the page says
-// which profile shapes them.
-func TestAProfileTakesSectionsOffTheAccountPage(t *testing.T) {
+// A personal feature someone is not given is gone from the Account page and
+// refused at its endpoints, for them and no one else.
+func TestAFeatureNotGivenIsOffTheAccountPage(t *testing.T) {
 	T, sess := accountFixture(t)
-	userprofile.SetStore(RootDB)
-	t.Cleanup(func() { userprofile.SetStore(nil) })
-	if err := userprofile.Save(userprofile.Profile{ID: "desk", Name: "Front Desk", Users: []string{"alice"},
-		Removes: []string{userprofile.RemoveAPIKeys, userprofile.RemoveConnectedAccounts, userprofile.RemoveYourData}}); err != nil {
-		t.Fatal(err)
+	for _, k := range []string{PersonalFeature.APIKeys.Key, PersonalFeature.ConnectedAccounts.Key, PersonalFeature.YourData.Key} {
+		SetFeatureAllowedUsers(RootDB, k, []string{"bob"})
+		t.Cleanup(func() { SetFeatureAllowedUsers(RootDB, k, []string{FeatureEveryone}) })
 	}
 	page := func(who string) string {
 		w := httptest.NewRecorder()
@@ -32,11 +28,8 @@ func TestAProfileTakesSectionsOffTheAccountPage(t *testing.T) {
 			t.Errorf("alice's page still has %q", gone)
 		}
 		if !strings.Contains(bob, gone) {
-			t.Errorf("bob, whom no profile shapes, lost %q", gone)
+			t.Errorf("bob, who has the features, lost %q", gone)
 		}
-	}
-	if !strings.Contains(alice, "Your profile: Front Desk") || !strings.Contains(alice, "API keys, Connected accounts, Your data") || strings.Contains(bob, "Your profile") {
-		t.Error("the page does not say which profile shapes alice, or says one shapes bob")
 	}
 
 	serve := routed(T)
@@ -56,11 +49,11 @@ func TestAProfileTakesSectionsOffTheAccountPage(t *testing.T) {
 			serve(w, as(httptest.NewRequest(rt.method, "/account"+rt.path, strings.NewReader(rt.body)), sess[who]))
 			return w
 		}
-		if w := do("alice"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "your profile does not include this") {
+		if w := do("alice"); w.Code != http.StatusForbidden || !strings.Contains(w.Body.String(), "is not turned on for your account") {
 			t.Errorf("%s %s for alice: %d %s", rt.method, rt.path, w.Code, w.Body.String())
 		}
-		if w := do("bob"); w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), "your profile") {
-			t.Errorf("%s %s refused bob over a profile that is not his", rt.method, rt.path)
+		if w := do("bob"); w.Code == http.StatusForbidden && strings.Contains(w.Body.String(), "is not turned on") {
+			t.Errorf("%s %s refused bob, who has the feature", rt.method, rt.path)
 		}
 	}
 	if len(ListAccountTokens("alice")) != 0 {

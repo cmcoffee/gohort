@@ -251,10 +251,6 @@ func ServeDashboard(addr string) error {
 	// a credential. (Core-owned; phantom no longer owns the bridge key.)
 	mux.HandleFunc("/api/desktop/key", HandleDesktopKey)
 
-	// The desktop profile the client's person gets (core/userprofile),
-	// for what only the client can do with it: its window's title.
-	mux.HandleFunc("/api/desktop/profile", handleDesktopProfile)
-
 	// Signing the desktop app in from the person's browser
 	// (core/desktopsignin): the app starts and claims with no session (it
 	// has none yet), and the page and its confirm check the browser's own.
@@ -478,6 +474,19 @@ func (d dashboardHost) cards(r *http.Request) (defaults, pinnable []dashApp) {
 	return visible, pinnable
 }
 
+// onlyApp is where someone goes in place of the dashboard: the one app they
+// may open, when it is the only card the dashboard would have for them and
+// nothing has been shared with them to pin beside it. Counted over what they
+// may open, never over the cards they chose to show, so hiding all but one
+// card cannot shut them out of the dashboard that would bring the rest back.
+// Never for an administrator, whose dashboard is also the way to Admin.
+func onlyApp(user string, cards, pinnable []dashApp) (string, bool) {
+	if user == "" || UserIsAdmin(user) || len(cards) != 1 || len(pinnable) != 0 || cards[0].app == nil {
+		return "", false
+	}
+	return cards[0].path, true
+}
+
 // handleRoot is the dashboard page: the app cards this viewer may see plus
 // the dynamic cards any DashboardCardSource contributes, in declared order.
 func (d dashboardHost) handleRoot(w http.ResponseWriter, r *http.Request) {
@@ -494,6 +503,10 @@ func (d dashboardHost) handleRoot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defaults, pinnable := d.cards(r)
+	if path, ok := onlyApp(user, defaults, pinnable); ok {
+		http.Redirect(w, r, path, http.StatusFound)
+		return
+	}
 	prefs := loadDashPrefs(user)
 	arrivePins(user, pinnable, &prefs)
 	bands := d.bandsFor(r, user, &prefs)
@@ -531,23 +544,6 @@ func (d dashboardHost) handleRoot(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		visible = shown
-	}
-	// For someone a user profile shapes this for: its start page in place of
-	// this one, else only the profile's apps (core/userprofile). In the
-	// desktop app always; in a browser only when the profile says so, so
-	// otherwise the same person keeps the whole dashboard there.
-	if p, ok := profileOf(r); ok {
-		if p.StartPath != "" && p.StartPath != "/" {
-			http.Redirect(w, r, p.StartPath, http.StatusFound)
-			return
-		}
-		kept := visible[:0]
-		for _, a := range visible {
-			if p.ShowsApp(a.path) {
-				kept = append(kept, a)
-			}
-		}
-		visible = kept
 	}
 	// Notices from any app with something the viewer must act on. Walked over
 	// the ORIGINAL list, like card sources, so a hidden app can still speak —

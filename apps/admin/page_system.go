@@ -372,8 +372,8 @@ func (a *AdminApp) systemSections() []ui.Section {
 		},
 		{
 			Title:    "Feature Access",
-			Subtitle: "Which people and teams may use each outward-facing surface through their own access tokens.",
-			Detail:   "Reaching the OpenAI /v1 endpoint bypasses cookie auth, being guarded only by a token, so this is the gate on who may use it at all.\n\nAdd people, teams (every member, now and later) or Everyone. Once a list is set, an empty one means nobody. A feature not set yet reads as Everyone, so its arrival did not lock anyone out; a feature marked closed reads as nobody but the administrators. The surface's own per-key scope still applies. Each feature is declared by its app.",
+			Subtitle: "Which people and teams may use each feature: their own API keys, connected accounts, data and desktop tools, and the surfaces their keys reach.",
+			Detail:   "Add people, teams (every member, now and later) or Everyone. Once a list is set, an empty one means nobody. A feature not set yet reads as Everyone, so its arrival did not lock anyone out; a feature marked closed reads as nobody but the administrators. Administrators always keep API keys, Connected accounts, Your data and Desktop tools.\n\nReaching the OpenAI /v1 endpoint bypasses cookie auth, being guarded only by a token, so this is the gate on who may use it at all. A surface's own per-key scope still applies: each person granted one decides which of their keys use it and what each key may reach. Each feature is declared by its app.",
 			Body: ui.Table{
 				Source: "api/feature-access",
 				RowKey: "feature",
@@ -390,7 +390,7 @@ func (a *AdminApp) systemSections() []ui.Section {
 						PostTo:        "api/feature-access?feature={feature}",
 						Method:        "POST",
 						Noun:          "person or team",
-						Intro:         "People, teams or Everyone. Empty means nobody once saved. Each person granted then decides which of THEIR keys use it and what each key may reach.",
+						Intro:         "People, teams or Everyone. Empty means nobody once saved.",
 						EmptyText:     "No users to grant yet.",
 						// "Allowed" on the row is this list, summarised. A
 						// picker broadcasts nothing on its own, so setting
@@ -401,8 +401,6 @@ func (a *AdminApp) systemSections() []ui.Section {
 				EmptyText: "No shareable features are registered.",
 			},
 		},
-		// The desktop app shaped for a set of people.
-		userProfilesSection(),
 		{
 			Title:    "Default Apps",
 			Subtitle: "Apps every newly-approved user gets access to by default. Per-user overrides above take precedence. An app switched off on the Apps tab is marked: nobody reaches it, granted or not, until it is switched back on there.",

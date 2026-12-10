@@ -239,3 +239,29 @@ func TestAnMCPKeyMayNameAnAppThatTakesRequests(t *testing.T) {
 		t.Errorf("a Model API key kept the app or an app's agents: %+v", got)
 	}
 }
+
+// The personal features (API keys, Connected accounts, Your data, Desktop
+// tools) are what a person may do, not doors a key opens: the key editor never
+// offers them, and a scope posted with one does not keep it, though the person
+// has every one of them.
+func TestAKeyScopeNeverOffersAPersonalFeature(t *testing.T) {
+	prevRoot := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prevRoot })
+	T := &Account{}
+	T.DB = RootDB.(*DBase).Bucket("account")
+	personal := []string{PersonalFeature.APIKeys.Key, PersonalFeature.ConnectedAccounts.Key, PersonalFeature.YourData.Key, PersonalFeature.DesktopTools.Key}
+	out, _ := T.handleTokenTargets(&jsonapi.Call{User: "alice", R: httptest.NewRequest("GET", "/account/api/token-targets", nil)})
+	b, _ := json.Marshal(out)
+	for _, k := range personal {
+		if strings.Contains(string(b), `"key":"`+k+`"`) {
+			t.Errorf("the key editor offers %s", k)
+		}
+	}
+	if !strings.Contains(string(b), `"key":"desktop"`) {
+		t.Errorf("the key editor lost a door a key opens: %s", b)
+	}
+	if got := T.grantableScope("alice", &TokenScope{Features: personal}); len(got.Features) != 0 {
+		t.Errorf("a scope kept personal features: %v", got.Features)
+	}
+}
