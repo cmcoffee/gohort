@@ -25,6 +25,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appadmin"
+	"github.com/cmcoffee/gohort/core/appgroups"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 )
 
@@ -49,24 +50,29 @@ func inGroup(user, groupID string) bool {
 	return false
 }
 
-// shareableGroup is a group an owner may share with now: it exists, its
-// administrator let members share, and the owner is in it.
+// shareableGroup is a team owner may share with now, by the one rule every
+// kind of share asks (appgroups.MayShareWith): an administrator or someone
+// on a team that shares with anyone, any team; anyone else, a team they are
+// on that lets members share with it.
 func shareableGroup(owner, groupID string) (AppGroup, bool) {
-	if AuthDB == nil {
+	if AuthDB == nil || owner == "" {
 		return AppGroup{}, false
 	}
-	g, ok := LoadAppGroup(AuthDB(), groupID)
-	if !ok || !g.Shareable || !inGroup(owner, groupID) {
+	u, ok := AuthGetUser(AuthDB(), owner)
+	if !ok {
 		return AppGroup{}, false
 	}
-	return g, true
+	return appgroups.MayShareWith(AuthDB(), u.Groups, u.Admin, groupID)
 }
 
-// shareableGroupsOf lists the groups owner may share with, by name.
+// shareableGroupsOf lists the teams owner may share with, by name.
 func shareableGroupsOf(owner string) []AppGroup {
 	var out []AppGroup
-	for _, id := range userGroupIDs(owner) {
-		if g, ok := shareableGroup(owner, id); ok {
+	if AuthDB == nil {
+		return out
+	}
+	for _, t := range LoadAppGroups(AuthDB()) {
+		if g, ok := shareableGroup(owner, t.ID); ok {
 			out = append(out, g)
 		}
 	}
@@ -164,7 +170,7 @@ func (T *CustomApps) setGroupShare(owner, slug, groupID string, on bool) error {
 	}
 	if on {
 		if _, ok := shareableGroup(owner, groupID); !ok {
-			return Error("that team is not one you can share with: you need to be on it, and its administrator has to let members share")
+			return Error("that team is not one you can share with: you need to be on it with sharing among team members, or on a team that may share with anyone")
 		}
 		if other, shared := LookupSharedOwner(T.DB, sharedAppsIndex, slug); shared && other != owner {
 			return Error("another user already shares an app at this slug: rename yours to share it")

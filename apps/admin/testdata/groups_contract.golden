@@ -79,7 +79,7 @@ root POST /api/app-groups "{\"name\":\"\"}"
 root POST /api/app-groups "{\"name\":"
   400 invalid JSON: unexpected EOF
 root GET /api/app-groups/<app-group> ""
-  200 {"id":"<app-group>","name":"Writers","description":"","apps":["/scribe","/codewriter"],"created":"<time>","updated":"<time>"}
+  200 {"id":"<app-group>","name":"Writers","description":"","apps":["/scribe","/codewriter"],"created":"<time>","updated":"<time>","sharing":"individuals"}
 root GET /api/app-groups/nope ""
   404 no such app group
 root POST /api/app-groups/<app-group> "{}"

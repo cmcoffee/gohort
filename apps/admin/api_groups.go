@@ -147,8 +147,22 @@ func (a *AdminApp) handleAppGroups(c *jsonapi.Call) (any, error) {
 	return LoadAppGroups(a.db), nil
 }
 
-// handleAppGroupSave creates an app group, or saves the one it names.
-func (a *AdminApp) handleAppGroupSave(c *jsonapi.Call, req AppGroup) (any, error) {
+// teamForm is a team as its editor reads and posts it: the record, and its
+// sharing as one of the three answers (AppGroup.Sharing), which the record
+// keeps as two switches.
+type teamForm struct {
+	AppGroup
+	Sharing string `json:"sharing,omitempty"`
+}
+
+// handleAppGroupSave creates an app group, or saves the one it names. A
+// posted sharing answer sets the team's switches; without one, the switches
+// posted stand.
+func (a *AdminApp) handleAppGroupSave(c *jsonapi.Call, form teamForm) (any, error) {
+	req := form.AppGroup
+	if form.Sharing != "" {
+		req.SetSharing(form.Sharing)
+	}
 	// The team's dashboard order is kept by its own list (core's
 	// /api/dashboard/team-order). The form and the apps picker post the
 	// record they loaded, so an order in it is a stale copy: the stored one
@@ -184,7 +198,7 @@ func (a *AdminApp) handleAppGroup(c *jsonapi.Call) (any, error) {
 	if !ok {
 		return nil, jsonapi.NotFound("no such app group")
 	}
-	return g, nil
+	return teamForm{AppGroup: g, Sharing: g.Sharing()}, nil
 }
 
 // handleToolGroupRegistry is every tool a group may be made of; the route's

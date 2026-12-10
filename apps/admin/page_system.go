@@ -263,7 +263,7 @@ func (a *AdminApp) systemSections() []ui.Section {
 		{
 			Title:    "Teams",
 			Subtitle: "Name a team, give it apps, and put people on it with the Teams button on their row above.",
-			Detail:   "For example \"Writers\" or \"Ops\". A team's apps are resolved when a member opens one, so editing a team re-provisions everyone on it at once. With sharing turned on, members can also share what they own with the whole team.\n\nSimple dashboard gives members a dashboard of their agents and their apps under two plain headings, in the order set under Dashboard order. It changes the layout only, not what anyone can open. A member gets it only when every team they are on has it, and an administrator never does.",
+			Detail:   "For example \"Writers\" or \"Ops\". A team's apps are resolved when a member opens one, so editing a team re-provisions everyone on it at once. Sharing says how far members may share what they own: with people only, also with their own teams, or with any team.\n\nSimple dashboard gives members a dashboard of their agents and their apps under two plain headings, in the order set under Dashboard order. It changes the layout only, not what anyone can open. A member gets it only when every team they are on has it, and an administrator never does.",
 			Body: ui.Stack{
 				Children: []ui.Component{
 					// Create a new team (name + optional description). The
@@ -297,9 +297,14 @@ func (a *AdminApp) systemSections() []ui.Section {
 										Fields: []ui.FormField{
 											{Field: "name", Type: "text", Label: "Name"},
 											{Field: "description", Type: "text", Label: "Description"},
-											{Field: "shareable", Type: "toggle", Label: "Members can share with this team",
-												Help:   "Lets members share what they own (apps, agents, skills, collections, tools) with the whole team, with no request to you.",
-												Detail: "For people who work together. While it is off, the team is not offered in anyone's share pickers. Leave it off for a broad bundle such as everyone: sharing with a team most people are on is close to sharing with everyone, which stays your call. A member shares only with teams they are on. Members need My Apps among the team's apps to open an app shared with them. Turning it off stops every share to the team at once."},
+											{Field: "sharing", Type: "select", Label: "Sharing",
+												Options: []ui.SelectOption{
+													{Value: "individuals", Label: "Individuals", Help: "Members share what they own with people by name only."},
+													{Value: "team", Label: "Share among team members", Help: "Members may also share with this team, and with other teams they are on that allow it."},
+													{Value: "anyone", Label: "Share with anyone", Help: "Members may share with people and with any team, including teams they are not on."},
+												},
+												Help:   "How far members may share what they own (apps, agents, skills, collections, tools), with no request to you.",
+												Detail: "Share among team members is for people who work together. Keep a broad bundle such as everyone on Individuals: sharing with a team most people are on is close to sharing with everyone, which stays your call.\n\nShare with anyone is for a team that looks after others, such as maintainers who share into a restricted team they are not on. Anyone on such a team can share with every team, so keep it to people you trust with that.\n\nSomeone on several teams may share as far as the widest of them. Administrators may always share with any team. Sharing with every signed-in user still needs your approval either way. A share to a team stops the moment its owner no longer may share with it. Members need My Apps among the team's apps to open an app shared with them."},
 											{Field: "simple_dashboard", Type: "toggle", Label: "Simple dashboard",
 												Help:   "Members see their agents and their apps under two plain headings, in the order below, instead of the sectioned dashboard.",
 												Detail: "Layout only: what they can open is still up to their grants. A member gets it only when every team they are on has it, so someone also on a team without it keeps the full dashboard. Administrators always keep the full dashboard."},

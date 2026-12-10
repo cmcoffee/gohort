@@ -683,10 +683,10 @@ func (T *FileStoreApp) handleAccessCandidates(c *jsonapi.Call) (any, error) {
 		}
 		out = append(out, p)
 	}
+	// Any team: managing a store's list is an administrator's, and an
+	// administrator may share with any team.
 	for _, g := range LoadAppGroups(AuthDB()) {
-		if g.Shareable {
-			out = append(out, map[string]any{"value": "group:" + g.ID, "label": "Team: " + g.Name, "full_default": true})
-		}
+		out = append(out, map[string]any{"value": "group:" + g.ID, "label": "Team: " + g.Name, "full_default": true})
 	}
 	return out, nil
 }

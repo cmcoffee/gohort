@@ -39,12 +39,17 @@ type AppGroup struct {
 	Created     time.Time `json:"created"`
 	Updated     time.Time `json:"updated"`
 
-	// Shareable lets a member share what they own with the whole group, with
-	// no administrator in each share. Off by default: groups began as app
+	// How far members may share what they own, with no administrator in
+	// each share (MayShareWith). Neither set is "Individuals": people by
+	// name only. Shareable is "Share among team members": also this team,
+	// and the other teams they are on that have it. ShareAnyone is "Share
+	// with anyone": also any team, the way maintainers on one team share
+	// into a team they are not on. Off by default: teams began as app
 	// bundles, and a broad bundle shared with is close to sharing with the
-	// deployment, which is the administrator's call. On for a group that is a
-	// team.
-	Shareable bool `json:"shareable,omitempty"`
+	// deployment, which is the administrator's call. Sharing with every
+	// signed-in user is a separate, approved step either way.
+	Shareable   bool `json:"shareable,omitempty"`
+	ShareAnyone bool `json:"share_anyone,omitempty"`
 
 	// SimpleDashboard gives members the simple dashboard: their agents, then
 	// their apps, under two plain headings, in place of the sectioned one. It
@@ -120,6 +125,60 @@ func SaveAppGroup(db Store, g AppGroup) (AppGroup, error) {
 	db.Set(appGroupsTable, g.ID, g)
 	invalidateAppGroupsCache()
 	return g, nil
+}
+
+// The three answers to how far a team's members may share, as the admin
+// form names them (Sharing, SetSharing).
+const (
+	ShareIndividuals = "individuals"
+	ShareTeam        = "team"
+	ShareAnyoneMode  = "anyone"
+)
+
+// Sharing is g's sharing as one of the three answers.
+func (g AppGroup) Sharing() string {
+	switch {
+	case g.ShareAnyone:
+		return ShareAnyoneMode
+	case g.Shareable:
+		return ShareTeam
+	}
+	return ShareIndividuals
+}
+
+// SetSharing sets g's sharing from one of the three answers. Anything else
+// reads as Individuals, the narrowest.
+func (g *AppGroup) SetSharing(mode string) {
+	g.Shareable = mode == ShareTeam || mode == ShareAnyoneMode
+	g.ShareAnyone = mode == ShareAnyoneMode
+}
+
+// MayShareWith reports whether someone on the teams mine (by id) may share
+// with team target, and returns it: an administrator with any team, someone
+// on a team that shares with anyone with any team, and otherwise only a team
+// they are on that lets members share with it. A removed team is nobody's to
+// share with. The one rule every kind of share asks, so a share and its
+// picker cannot disagree.
+func MayShareWith(db Store, mine []string, admin bool, target string) (AppGroup, bool) {
+	if db == nil || target == "" {
+		return AppGroup{}, false
+	}
+	g, ok := LoadAppGroup(db, target)
+	if !ok {
+		return AppGroup{}, false
+	}
+	if admin {
+		return g, true
+	}
+	for _, id := range mine {
+		if id == target && g.Shareable {
+			return g, true
+		}
+		if t, ok := LoadAppGroup(db, id); ok && t.ShareAnyone {
+			return g, true
+		}
+	}
+	return AppGroup{}, false
 }
 
 // DeleteAppGroup removes a group by ID. Users assigned to it keep the group ID

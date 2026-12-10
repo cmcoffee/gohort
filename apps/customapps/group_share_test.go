@@ -100,6 +100,44 @@ func TestAnOwnerSharesAnAppWithTheirGroup(t *testing.T) {
 	}
 }
 
+// A maintainer on a team that shares with anyone shares their app into a
+// restricted team they are not on; its members open it, and it lapses when
+// the maintainer's team goes back to sharing among its own members.
+func TestAMaintainerSharesAnAppIntoATeamTheyAreNotOn(t *testing.T) {
+	T, team, everyone := groupShareFixture(t)
+	keepers, _ := SaveAppGroup(AuthDB(), AppGroup{Name: "Keepers", Shareable: true, ShareAnyone: true})
+	t.Cleanup(func() { DeleteAppGroup(AuthDB(), keepers.ID) })
+	AuthSetUser(AuthDB(), "erin", "pw", false)
+	AuthSetUserGroups(AuthDB(), "erin", []string{keepers.ID})
+	AuthSetUserGroups(AuthDB(), "carol", []string{everyone.ID})
+	SaveAppSpec(AppSpec{Slug: "ledger", Name: "Ledger", Owner: "erin"})
+
+	if gs := shareableGroupsOf("erin"); len(gs) != 3 {
+		t.Errorf("a keeper may share with every team: %v", gs)
+	}
+	if err := T.setGroupShare("erin", "ledger", everyone.ID, true); err != nil {
+		t.Fatalf("a keeper could not share into a team they are not on: %v", err)
+	}
+	if _, owner, ok := T.resolveSpec("carol", "ledger"); !ok || owner != "erin" {
+		t.Errorf("carol, on the restricted team, should open it: ok=%v owner=%q", ok, owner)
+	}
+	if err := T.setGroupShare("alice", "tally", keepers.ID, true); err == nil {
+		t.Error("someone sharing among team members shared into a team they are not on")
+	}
+	// An administrator shares with any team, on it or not.
+	AuthSetUser(AuthDB(), "root", "pw", true)
+	SaveAppSpec(AppSpec{Slug: "board", Name: "Board", Owner: "root"})
+	if err := T.setGroupShare("root", "board", team.ID, true); err != nil {
+		t.Errorf("an administrator could not share with a team they are not on: %v", err)
+	}
+
+	keepers.ShareAnyone = false
+	SaveAppGroup(AuthDB(), keepers)
+	if _, _, ok := T.resolveSpec("carol", "ledger"); ok {
+		t.Error("the share outlived the keepers' team going back to among team members")
+	}
+}
+
 // My Apps lists a group-shared app for a member, naming the group, and offers
 // the owner the groups they may share with.
 func TestMyAppsShowsGroupShares(t *testing.T) {

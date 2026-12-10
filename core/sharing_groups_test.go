@@ -55,8 +55,10 @@ func TestAGroupEntryReachesItsMembers(t *testing.T) {
 	if got := ShareRecipientKeys("bob"); len(got) != 2 || got[0] != "bob" || got[1] != "group:"+ops {
 		t.Errorf("bob's keys = %v", got)
 	}
-	if got := ShareRecipientKeys("dana"); len(got) != 1 {
-		t.Errorf("a group members may not share with is no key: %v", got)
+	// Every team dana is on is a key: whether an entry for it still reaches
+	// is the owner's to say, and every lookup checks the record it finds.
+	if got := ShareRecipientKeys("dana"); strings.Join(got, ",") != "dana,group:g-bundle" {
+		t.Errorf("dana's keys = %v", got)
 	}
 	if got := ShareMembers(append(list, "carol"), "alice"); strings.Join(got, ",") != "bob,carol" {
 		t.Errorf("members = %v, want bob and carol (the owner left out)", got)
@@ -80,6 +82,69 @@ func TestAGroupEntryReachesItsMembers(t *testing.T) {
 
 // The picker offers alice's shareable groups after the people, and only when
 // the kind asked for them.
+// Someone on a team that shares with anyone shares into a team they are not
+// on, even one that keeps its own members to individuals: maintainers sharing
+// into a restricted team. It stops when they leave that team, or it stops
+// sharing with anyone. An administrator shares with any team; nobody else
+// reaches past their own teams.
+func TestATeamThatSharesWithAnyoneReachesOtherTeams(t *testing.T) {
+	adb, _ := groupShareFixture(t)
+	SaveAppGroup(adb, AppGroup{ID: "g-keep", Name: "Keepers", Shareable: true, ShareAnyone: true})
+	t.Cleanup(func() { DeleteAppGroup(adb, "g-keep") })
+	adb.Set(AuthTable, "user:erin", AuthUser{Username: "erin", Groups: []string{"g-keep"}})
+	adb.Set(AuthTable, "user:root", AuthUser{Username: "root", Admin: true})
+	into := []string{"group:g-bundle"}
+	if !SharedWithUser(into, "erin", "dana") {
+		t.Error("a keeper's share did not reach the restricted team")
+	}
+	if !SharedWithUser(into, "root", "dana") {
+		t.Error("an administrator's share did not reach a team they are not on")
+	}
+	if SharedWithUser(into, "alice", "dana") || SharedWithUser([]string{"group:g-keep"}, "alice", "erin") {
+		t.Error("someone sharing among team members reached a team they are not on")
+	}
+	if got := ShareMembers(into, "erin"); strings.Join(got, ",") != "dana" {
+		t.Errorf("members = %v", got)
+	}
+	picker := string(ShareCandidatesJSON("erin", true, false))
+	for _, want := range []string{`"value":"group:g-bundle"`, `"value":"group:g-ops"`, `"value":"group:g-keep"`} {
+		if !strings.Contains(picker, want) {
+			t.Errorf("the keeper's picker is missing %s: %s", want, picker)
+		}
+	}
+	if !strings.Contains(picker, `"label":"Team: Bundle","desc":"1 member"`) || !strings.Contains(picker, `"label":"Team: Keepers","desc":"0 other members"`) {
+		t.Errorf("a team counts its members, and the owner's own its other members: %s", picker)
+	}
+
+	if got := ShareMembers(into, "alice"); len(got) != 0 {
+		t.Errorf("a team alice may not share with counted its members for her: %v", got)
+	}
+	admin := string(ShareCandidatesJSON("root", true, false))
+	if !strings.Contains(admin, `"value":"group:g-bundle"`) || !strings.Contains(admin, `"value":"group:g-ops"`) {
+		t.Errorf("an administrator's picker leaves out a team: %s", admin)
+	}
+	// A removed team is nobody's: dana still carrying its id reaches nothing
+	// through it, from a keeper or an administrator, and it is no key.
+	adb.Set(AuthTable, "user:dana", AuthUser{Username: "dana", Groups: []string{"g-bundle", "g-gone"}})
+	gone := []string{"group:g-gone"}
+	if SharedWithUser(gone, "erin", "dana") || SharedWithUser(gone, "root", "dana") {
+		t.Error("a share to a removed team reached somebody")
+	}
+	if got := ShareRecipientKeys("dana"); strings.Join(got, ",") != "dana,group:g-bundle" {
+		t.Errorf("a removed team is a key: %v", got)
+	}
+
+	adb.Set(AuthTable, "user:erin", AuthUser{Username: "erin"})
+	if SharedWithUser(into, "erin", "dana") {
+		t.Error("the share outlived its owner leaving the team that shares with anyone")
+	}
+	adb.Set(AuthTable, "user:erin", AuthUser{Username: "erin", Groups: []string{"g-keep"}})
+	SaveAppGroup(adb, AppGroup{ID: "g-keep", Name: "Keepers", Shareable: true})
+	if SharedWithUser(into, "erin", "dana") {
+		t.Error("the share outlived the team going back to among team members")
+	}
+}
+
 func TestThePickerOffersTheOwnersShareableGroups(t *testing.T) {
 	groupShareFixture(t)
 	with := string(ShareCandidatesJSON("alice", true, false))

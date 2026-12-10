@@ -15,11 +15,13 @@ package core
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
 	"sync"
 
+	"github.com/cmcoffee/gohort/core/appgroups"
 	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/gohort/core/peershare"
 	"github.com/cmcoffee/gohort/core/shareledger"
@@ -254,12 +256,14 @@ func init() {
 // edits, the index stays derived from it, and nothing about a share changes
 // shape for the kinds that never offer a group.
 //
-// Two rules, the same ones an app shared with a group obeys. The group's
-// administrator has to have let members share with it (a group that began as
-// an app bundle can be close to the whole deployment, which is not a member's
-// call), and the owner has to still be in it: "my team" stops being theirs to
-// share with when they leave. Membership is read at the check, so somebody who
-// joins later has the thing and somebody who leaves loses it.
+// One rule, the one an app shared with a group obeys (appgroups.MayShareWith):
+// the owner has to be someone who may share with that team now. That is an
+// administrator; someone on a team whose administrator lets its members share
+// with anyone; or someone on the team itself, when it lets members share with
+// it (a group that began as an app bundle can be close to the whole
+// deployment, which is not a member's call). "My team" stops being theirs to
+// share with when they leave. Membership is read at the check, so somebody
+// who joins later has the thing and somebody who leaves loses it.
 
 const shareGroupPrefix = "group:"
 
@@ -313,21 +317,24 @@ func userInShareGroup(user, groupID string) bool {
 	return false
 }
 
-// shareGroup is a group that can carry a share right now.
-func shareGroup(groupID string) (AppGroup, bool) {
-	if AuthDB == nil || groupID == "" {
+// ownerSharesWith is team groupID, when owner may share with it now
+// (appgroups.MayShareWith).
+func ownerSharesWith(owner, groupID string) (AppGroup, bool) {
+	if AuthDB == nil || owner == "" || groupID == "" {
 		return AppGroup{}, false
 	}
-	g, ok := LoadAppGroup(AuthDB(), groupID)
-	if !ok || !g.Shareable {
+	adb := AuthDB()
+	u, ok := AuthGetUser(adb, owner)
+	if !ok {
 		return AppGroup{}, false
 	}
-	return g, true
+	return appgroups.MayShareWith(adb, u.Groups, u.Admin, groupID)
 }
 
 // ShareRecipientKeys is every recipient entry that can reach user: their own
-// name, then one per shareable group they are in. A recipient-side lookup
-// lists the share index under each.
+// name, then one per team they are on. A recipient-side lookup lists the
+// share index under each, and checks the record it finds (SharedWithUser):
+// whether a team entry still reaches is the owner's, not the team's.
 func ShareRecipientKeys(user string) []string {
 	user = strings.TrimSpace(user)
 	if user == "" {
@@ -342,7 +349,7 @@ func ShareRecipientKeys(user string) []string {
 		return keys
 	}
 	for _, id := range u.Groups {
-		if _, ok := shareGroup(id); ok {
+		if _, ok := LoadAppGroup(AuthDB(), id); ok {
 			keys = append(keys, shareGroupPrefix+id)
 		}
 	}
@@ -375,7 +382,7 @@ func SharedRefsFor(store peershare.Store, indexTable, user string) []peershare.R
 }
 
 // SharedWithUser says whether a recipient list an owner keeps reaches user:
-// by name, or through a group that still carries shares and both are in.
+// by name, or through a team user is on that the owner may share with.
 func SharedWithUser(list []string, owner, user string) bool {
 	user = strings.TrimSpace(user)
 	if user == "" {
@@ -389,7 +396,7 @@ func SharedWithUser(list []string, owner, user string) bool {
 			}
 			continue
 		}
-		if _, ok := shareGroup(id); ok && userInShareGroup(owner, id) && userInShareGroup(user, id) {
+		if _, ok := ownerSharesWith(owner, id); ok && userInShareGroup(user, id) {
 			return true
 		}
 	}
@@ -414,7 +421,7 @@ func ShareMembers(list []string, owner string) []string {
 			add(e)
 			continue
 		}
-		if _, ok := shareGroup(id); !ok || !userInShareGroup(owner, id) {
+		if _, ok := ownerSharesWith(owner, id); !ok {
 			continue
 		}
 		for _, u := range AuthListUsers(AuthDB()) {
@@ -519,21 +526,25 @@ func ShareCandidatesFor(owner string, groups bool, everyoneLabel string) []byte 
 	if u, ok := AuthGetUser(AuthDB(), owner); ok && groups {
 		users := AuthListUsers(AuthDB())
 		var groups []candidate
-		for _, id := range u.Groups {
-			g, ok := shareGroup(id)
+		for _, t := range LoadAppGroups(AuthDB()) {
+			g, ok := appgroups.MayShareWith(AuthDB(), u.Groups, u.Admin, t.ID)
 			if !ok {
 				continue
 			}
 			n := 0
 			for _, m := range users {
-				if !m.Pending && m.Username != owner && userInShareGroup(m.Username, id) {
+				if !m.Pending && m.Username != owner && userInShareGroup(m.Username, g.ID) {
 					n++
 				}
 			}
+			desc := strconv.Itoa(n) + " " + map[bool]string{true: "member", false: "members"}[n == 1]
+			if slices.Contains(u.Groups, g.ID) {
+				desc = strconv.Itoa(n) + " other " + map[bool]string{true: "member", false: "members"}[n == 1]
+			}
 			groups = append(groups, candidate{
-				Value: shareGroupPrefix + id,
+				Value: shareGroupPrefix + g.ID,
 				Label: "Team: " + g.Name,
-				Desc:  strconv.Itoa(n) + " other " + map[bool]string{true: "member", false: "members"}[n == 1],
+				Desc:  desc,
 				Named: true,
 			})
 		}
