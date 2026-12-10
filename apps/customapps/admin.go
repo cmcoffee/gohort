@@ -14,6 +14,7 @@
 package customapps
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -230,6 +231,10 @@ func (T *CustomApps) registerAdminControls() {
 	// take it over later without this package changing.
 	registerTakeOverControl(base)
 	registerLentKeysControl(base)
+	// Asked per review: the worker may be set up after the controls are.
+	lendReviewer = func(ctx context.Context, msgs []Message, opts ...ChatOption) (*Response, error) {
+		return T.WorkerChat(ctx, msgs, opts...)
+	}
 	RegisterCustomAppTierControl(base)
 	RegisterCustomAppReviewControl(base)
 }

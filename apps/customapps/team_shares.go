@@ -11,11 +11,12 @@ package customapps
 //
 // An administrator can lend such an app the deployment's own credentials
 // (Lent keys), for everyone who uses it. A lend is pinned to the version it
-// was lent on (appadmin.State.LentOn): when the owner changes the app's page
-// or scripts, the keys stop reaching it, and the app asks the administrators
-// again (a lent-keys request in the approval queue). A team share has no
-// approval of its own, so without the pin an owner could write a new script
-// and run it on the deployment's key the next minute.
+// was lent on (appadmin.State.LentOn): when the owner changes what can use
+// the keys (its scripts, AppSpec.KeysPrint), they stop reaching it, the
+// change is reviewed, and the app asks the administrators again
+// (lend_review.go). A team share has no approval of its own, so without the
+// pin an owner could write a new script and run it on the deployment's key
+// the next minute.
 //
 // A share holds only while its owner is on the team. An app moved to
 // someone else (an account deleted, a takeover) takes its new owner onto the
@@ -172,29 +173,12 @@ func lendFor(owner string, spec AppSpec) func(name string) string {
 		if st.Lends[name] == "" {
 			return ""
 		}
-		if print := live.ServedPrint(); st.LentOn != print {
-			askToLendAgain(owner, live, st, print)
+		if !lentOnThis(st, live) {
+			askToLendAgain(owner, live, st, live.KeysPrint())
 			return ""
 		}
 		return st.Lends[name]
 	}
-}
-
-// askToLendAgain puts a changed app whose keys are paused in the approval
-// queue, once per version: a request already asked for this version, or
-// denied for it, is not asked again.
-func askToLendAgain(owner string, live AppSpec, st appadmin.State, print string) {
-	if st.AskedFor == print || AuthDB == nil {
-		return
-	}
-	st.AskedFor = print
-	appadmin.Save(RootDB, owner, live.Slug, st)
-	note := "Changed since the deployment's keys were lent to it, so they stopped reaching it. Approving lends them to it as it is now."
-	if err := promotion.CreatePromotionRequest(AuthDB(), owner, lendRequestKind, live.Slug, note); err != nil {
-		Log("[customapps] asking to lend %q/%q again: %v", owner, live.Slug, err)
-		return
-	}
-	Log("[customapps] %q/%q changed since its keys were lent: paused, and asked again", owner, live.Slug)
 }
 
 // approveLendAgain is the lent-keys request's approver: the keys reach the
@@ -207,6 +191,12 @@ func approveLendAgain(owner, slug string) error {
 	}
 	if st.AskedFor == "" {
 		return Error("the app has not asked for its keys again")
+	}
+	// What could use the keys in the version approved, kept to compare the
+	// next change with; not known when the app changed again since.
+	st.LentCode = nil
+	if live, ok := loadSpec(owner, slug); ok && live.KeysPrint() == st.AskedFor {
+		st.LentCode = keysPart(live)
 	}
 	st.LentOn, st.AskedFor = st.AskedFor, ""
 	st.Updated = time.Now().UTC().Format(time.RFC3339)
@@ -381,6 +371,11 @@ func deploymentKeyNames(spec AppSpec, lends map[string]string) []string {
 	return out
 }
 
+// lendAutoField is the Lent keys control's switch for keeping the keys after
+// a low-risk change (appadmin.State.AutoRelend). A credential's name has no
+// hyphen, so it cannot collide with one.
+const lendAutoField = "keep-after-low-risk"
+
 // registerLentKeysControl is an administrator lending the deployment's
 // credentials to an app shared with a team: one choice per
 // credential its scripts name. Whoever the app runs for reaches it after
@@ -410,9 +405,13 @@ func registerLentKeysControl(base string) {
 				{Value: "write", Label: "Reads and writes", Help: "What people write through the app goes out on the deployment's account."},
 			}
 			fields := make([]ui.FormField, 0, len(names)+1)
-			if len(st.Lends) > 0 && st.LentOn != spec.ServedPrint() {
+			if len(st.Lends) > 0 && !lentOnThis(st, spec) {
 				fields = append(fields, ui.FormField{Field: "paused", Type: "static",
-					Help: "Paused: its page or scripts changed since these were lent, so they do not reach it now. Saving lends them to the app as it is now."})
+					Help: "Paused: its scripts changed since these were lent, so they do not reach it now. Saving lends them to the app as it is now."})
+			}
+			if rv := st.Review; rv != nil {
+				fields = append(fields, ui.FormField{Field: "review", Type: "static",
+					Help: "Last change review (" + rv.At + "): " + lendReviewText(*rv)})
 			}
 			if !sharedWithTeam(spec) {
 				fields = append(fields, ui.FormField{Field: "unshared", Type: "static",
@@ -421,6 +420,8 @@ func registerLentKeysControl(base string) {
 			for _, n := range names {
 				fields = append(fields, ui.FormField{Field: n, Label: n, Type: "select", Options: opts})
 			}
+			fields = append(fields, ui.FormField{Field: lendAutoField, Label: "Keep the keys after a low-risk change", Type: "toggle",
+				Help: "When the app's scripts change, a change review runs. On, a change it finds low-risk keeps the keys, and you and the owner are told; anything else waits for an administrator. Off, every change waits."})
 			q := fmt.Sprintf("?owner=%s&slug=%s", url.QueryEscape(app.Owner), url.QueryEscape(app.Slug))
 			return ui.FormPanel{Source: base + "/keys" + q, PostURL: base + "/keys" + q, SubmitLabel: "Save", Fields: fields}
 		},
@@ -433,7 +434,7 @@ func adminLentKeys(user string, spec AppSpec, owner, slug string, raw json.RawMe
 	st := appadmin.Load(RootDB, owner, slug)
 	names := deploymentKeyNames(spec, st.Lends)
 	if raw == nil {
-		out := map[string]any{}
+		out := map[string]any{lendAutoField: st.AutoRelend}
 		for _, n := range names {
 			out[n] = st.Lends[n]
 		}
@@ -466,9 +467,12 @@ func adminLentKeys(user string, spec AppSpec, owner, slug string, raw json.RawMe
 			return nil, jsonapi.BadRequest("invalid choice for " + n)
 		}
 	}
-	st.Lends, st.LentOn, st.AskedFor = lends, spec.ServedPrint(), ""
+	st.Lends, st.LentOn, st.LentCode, st.AskedFor = lends, spec.KeysPrint(), keysPart(spec), ""
 	if len(lends) == 0 {
-		st.Lends, st.LentOn = nil, ""
+		st.Lends, st.LentOn, st.LentCode = nil, "", nil
+	}
+	if v, ok := in[lendAutoField].(bool); ok {
+		st.AutoRelend = v
 	}
 	st.UpdatedBy = user
 	st.Updated = time.Now().UTC().Format(time.RFC3339)

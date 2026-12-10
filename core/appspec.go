@@ -995,6 +995,36 @@ func (s AppSpec) ServedPrint() string {
 	return hex.EncodeToString(sum[:12])
 }
 
+// KeysPrint is a short fingerprint of what in s can use the deployment's
+// credentials an administrator lends it: its scripts, their libraries and
+// settings, and the agent, pipeline and tools it runs. The page is left out,
+// and so is the wording on an action or a setting: the page reaches the
+// credentials only through scripts that are already there, so a change to
+// its sections or text does not pause a lend.
+func (s AppSpec) KeysPrint() string {
+	actions := make([]AppAction, len(s.Actions))
+	for i, a := range s.Actions {
+		a.Label, a.Desc, a.Confirm = "", "", ""
+		actions[i] = a
+	}
+	settings := make([]AppSetting, len(s.Settings))
+	for i, st := range s.Settings {
+		st.Label, st.Help = "", ""
+		settings[i] = st
+	}
+	b, _ := json.Marshal(struct {
+		DataSources []AppDataSource
+		Actions     []AppAction
+		Libraries   map[string]string
+		Settings    []AppSetting
+		AgentID     string
+		PipelineID  string
+		OwnTools    bool
+	}{s.DataSources, actions, s.Libraries, settings, s.AgentID, s.PipelineID, s.OwnTools})
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:12])
+}
+
 // MaintainedBy reports whether user is one of the app's maintainers. The
 // owner is not: they own it.
 func (s AppSpec) MaintainedBy(user string) bool {

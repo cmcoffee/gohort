@@ -20,6 +20,7 @@
 package appadmin
 
 import (
+	"encoding/json"
 	"sort"
 	"strings"
 
@@ -157,19 +158,47 @@ type State struct {
 	// who did not turn it off.
 	DisabledBy string `json:"disabled_by,omitempty"`
 	// Lends are the deployment's credentials an administrator lends an app
-	// shared with a team a user profile is for, by name: "read" or "write".
-	// Honoured only while it is shared so, and only while it serves what it
-	// served when they were lent (LentOn).
+	// shared with a team, by name: "read" or "write". Honoured only while it
+	// is shared so, and only while what can use them is what it was when they
+	// were lent (LentOn).
 	Lends map[string]string `json:"lends,omitempty"`
-	// LentOn is the fingerprint (AppSpec.ServedPrint) of the version Lends
-	// were set on. A change to the app's page or scripts pauses them until an
-	// administrator saves them again on the version it is now.
+	// LentOn is the fingerprint (AppSpec.KeysPrint; AppSpec.ServedPrint for a
+	// lend made before 0.9.987) of the version Lends were set on. A change to
+	// the app's scripts pauses them until an administrator lends them to the
+	// version it is now, or a review re-lends them (AutoRelend).
 	LentOn string `json:"lent_on,omitempty"`
 	// AskedFor is the fingerprint of a changed version that asked the
 	// administrators to lend it the keys again, so a version asks once.
-	AskedFor  string `json:"asked_for,omitempty"`
-	UpdatedBy string `json:"updated_by,omitempty"`
-	Updated   string `json:"updated,omitempty"`
+	AskedFor string `json:"asked_for,omitempty"`
+	// LentCode is what could use the keys in the version they were lent on
+	// (its scripts, settings, agent, pipeline and tools), so a change that
+	// pauses them can be compared with it.
+	LentCode json.RawMessage `json:"lent_code,omitempty"`
+	// AutoRelend lets a change the lent-keys review finds low-risk keep the
+	// keys without asking. Off unless an administrator switches it on.
+	AutoRelend bool `json:"auto_relend,omitempty"`
+	// Review is the review of the last change that paused the keys.
+	Review    *ChangeReview `json:"review,omitempty"`
+	UpdatedBy string        `json:"updated_by,omitempty"`
+	Updated   string        `json:"updated,omitempty"`
+}
+
+// ChangeReview is what the lent-keys review found in a change to an app's
+// scripts: the structural check's facts, which decide whether it is low-risk,
+// and the reviewer's verdict, which can only send a low-risk change to an
+// administrator, never let a high-risk one through.
+type ChangeReview struct {
+	For   string   `json:"for"`             // the version reviewed (its AppSpec.KeysPrint)
+	Low   bool     `json:"low"`             // the structural check found nothing that widens what the keys do
+	Facts []string `json:"facts,omitempty"` // what the structural check found
+	// Answer is the reviewer's: "fine", "look", or "" when it did not run.
+	Answer string `json:"answer,omitempty"`
+	// Notes are the reviewer's reasons, or why it did not run.
+	Notes string `json:"notes,omitempty"`
+	// Outcome is "relent" (the keys reach the version again) or "asked" (an
+	// administrator was asked).
+	Outcome string `json:"outcome,omitempty"`
+	At      string `json:"at,omitempty"`
 }
 
 func key(owner, slug string) string {

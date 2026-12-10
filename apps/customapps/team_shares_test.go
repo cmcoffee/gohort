@@ -198,11 +198,14 @@ func TestLentKeysReachOnlyTheVersionTheyWereLentOn(t *testing.T) {
 	}
 }
 
-// A change to the page or scripts pauses the lend and asks the
-// administrators again, once for that version; approving lends the keys to
-// the version that asked, and they reach it again.
+// A change to the scripts pauses the lend and asks the administrators again,
+// once for that version, after its review; approving lends the keys to the
+// version that asked, and they reach it again. The lend here was made before
+// the pin narrowed (the whole app's fingerprint), and still held until the
+// change.
 func TestAChangedAppAsksForItsKeysAgain(t *testing.T) {
 	teamFixture(t)
+	reviewAnswers(t, "")
 	spec, _ := loadSpec("alice", "tally")
 	appadmin.Save(RootDB, "alice", "tally", appadmin.State{Lends: map[string]string{"news": "read"}, LentOn: spec.ServedPrint()})
 	changed := spec
@@ -212,16 +215,18 @@ func TestAChangedAppAsksForItsKeysAgain(t *testing.T) {
 	if got := lendFor("alice", changed)("news"); got != "" {
 		t.Fatalf("a changed version was lent the key: %q", got)
 	}
+	lendReviews.Wait()
 	id := promotion.RequestKey(lendRequestKind, "alice", "tally")
 	req, ok := promotion.GetPromotionRequest(AuthDB(), id)
 	if !ok || req.State != promotion.PromotionPendingState {
 		t.Fatalf("the change did not ask again: %v %+v", ok, req)
 	}
-	if st := appadmin.Load(RootDB, "alice", "tally"); st.AskedFor != changed.ServedPrint() {
+	if st := appadmin.Load(RootDB, "alice", "tally"); st.AskedFor != changed.KeysPrint() {
 		t.Errorf("asked for %q, want the changed version", st.AskedFor)
 	}
 	promotion.SetPromotionRequestState(AuthDB(), id, promotion.PromotionDeniedState, "root")
 	lendFor("alice", changed)("news")
+	lendReviews.Wait()
 	if req, _ := promotion.GetPromotionRequest(AuthDB(), id); req.State != promotion.PromotionDeniedState {
 		t.Error("a version an administrator turned down asked again")
 	}
@@ -232,8 +237,10 @@ func TestAChangedAppAsksForItsKeysAgain(t *testing.T) {
 	if got := lendFor("alice", changed)("news"); got != "read" {
 		t.Errorf("approved, the changed version is still not lent the key: %q", got)
 	}
-	if st := appadmin.Load(RootDB, "alice", "tally"); st.LentOn != changed.ServedPrint() || st.AskedFor != "" {
+	if st := appadmin.Load(RootDB, "alice", "tally"); st.LentOn != changed.KeysPrint() || st.AskedFor != "" {
 		t.Errorf("after approval: %+v", st)
+	} else if was, ok := lentVersion(st); !ok || was.KeysPrint() != changed.KeysPrint() {
+		t.Errorf("what the approved version could use was not kept: %v", ok)
 	}
 	if err := approveLendAgain("alice", "tally"); err == nil {
 		t.Error("approved with nothing asking")
@@ -266,13 +273,17 @@ func TestAnAdministratorLendsKeysToATeamSharedApp(t *testing.T) {
 		_, err := adminLentKeys("root", spec, "alice", "tally", json.RawMessage(body))
 		return err
 	}
-	if err := save(`{"news":"write"}`); err != nil {
+	if err := save(`{"news":"write","` + lendAutoField + `":true}`); err != nil {
 		t.Fatal(err)
 	}
-	if st := appadmin.Load(RootDB, "alice", "tally"); st.Lends["news"] != "write" || len(st.Lends) != 1 || st.LentOn != spec.ServedPrint() {
+	st := appadmin.Load(RootDB, "alice", "tally")
+	if st.Lends["news"] != "write" || len(st.Lends) != 1 || st.LentOn != spec.KeysPrint() || !st.AutoRelend {
 		t.Fatalf("stored: %+v", st)
 	}
-	if out, _ := adminLentKeys("", spec, "alice", "tally", nil); out.(map[string]any)["news"] != "write" {
+	if was, ok := lentVersion(st); !ok || was.KeysPrint() != spec.KeysPrint() {
+		t.Errorf("what the keys were lent on was not kept: %v", ok)
+	}
+	if out, _ := adminLentKeys("", spec, "alice", "tally", nil); out.(map[string]any)["news"] != "write" || out.(map[string]any)[lendAutoField] != true {
 		t.Errorf("read back: %v", out)
 	}
 	if err := save(`{"news":"everything"}`); err == nil {
@@ -285,7 +296,7 @@ func TestAnAdministratorLendsKeysToATeamSharedApp(t *testing.T) {
 	if err := save(`{"news":""}`); err != nil {
 		t.Fatal(err)
 	}
-	if st := appadmin.Load(RootDB, "alice", "tally"); st.Lends != nil || st.LentOn != "" {
+	if st := appadmin.Load(RootDB, "alice", "tally"); st.Lends != nil || st.LentOn != "" || st.LentCode != nil {
 		t.Errorf("a cleared lend is still stored: %+v", st)
 	}
 	team.Shareable = false

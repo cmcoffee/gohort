@@ -466,3 +466,43 @@ func TestAnAdministratorsChangeIsApprovedByItsMaking(t *testing.T) {
 		t.Error("a change by someone who is not an administrator went live without approval")
 	}
 }
+
+// KeysPrint changes with what can use lent keys (a script, its capabilities,
+// a library, a setting, the agent, pipeline or tools) and not with the page
+// or the wording on an action or a setting.
+func TestKeysPrintFollowsWhatCanUseTheKeys(t *testing.T) {
+	base := AppSpec{Slug: "s", Owner: "o", Page: []byte(`{"title":"a"}`),
+		DataSources: []AppDataSource{{Name: "d", Script: "x"}},
+		Actions:     []AppAction{{Name: "a", Label: "Go", Script: "y"}},
+		Settings:    []AppSetting{{Name: "n", Label: "N"}}}
+	same := func(name string, edit func(*AppSpec)) {
+		s := base
+		s.DataSources = append([]AppDataSource(nil), base.DataSources...)
+		s.Actions = append([]AppAction(nil), base.Actions...)
+		s.Settings = append([]AppSetting(nil), base.Settings...)
+		edit(&s)
+		if s.KeysPrint() != base.KeysPrint() {
+			t.Errorf("%s changed the keys' fingerprint", name)
+		}
+	}
+	differs := func(name string, edit func(*AppSpec)) {
+		s := base
+		s.DataSources = append([]AppDataSource(nil), base.DataSources...)
+		s.Actions = append([]AppAction(nil), base.Actions...)
+		s.Settings = append([]AppSetting(nil), base.Settings...)
+		edit(&s)
+		if s.KeysPrint() == base.KeysPrint() {
+			t.Errorf("%s left the keys' fingerprint as it was", name)
+		}
+	}
+	same("the page", func(s *AppSpec) { s.Page = []byte(`{"title":"b"}`); s.Sections = []byte(`[]`) })
+	same("an action's wording", func(s *AppSpec) { s.Actions[0].Label, s.Actions[0].Desc, s.Actions[0].Confirm = "Run", "d", "Sure?" })
+	same("a setting's wording", func(s *AppSpec) { s.Settings[0].Label, s.Settings[0].Help = "M", "h" })
+	differs("a script", func(s *AppSpec) { s.DataSources[0].Script = "z" })
+	differs("a capability", func(s *AppSpec) { s.Actions[0].Capabilities = []string{"fetch_via:k"} })
+	differs("a library", func(s *AppSpec) { s.Libraries = map[string]string{"l": "q"} })
+	differs("a setting", func(s *AppSpec) { s.Settings = append(s.Settings, AppSetting{Name: "m"}) })
+	differs("the agent", func(s *AppSpec) { s.AgentID = "ag" })
+	differs("the pipeline", func(s *AppSpec) { s.PipelineID = "p" })
+	differs("its tools", func(s *AppSpec) { s.OwnTools = true })
+}
