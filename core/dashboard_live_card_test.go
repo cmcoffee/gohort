@@ -1,12 +1,16 @@
 package core
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/cmcoffee/gohort/core/webui"
 )
@@ -33,8 +37,8 @@ func rule(t *testing.T, html, sel string) string {
 	return m[2]
 }
 
-// A live row is badges + topic + status on one flex line, and the rail it sits
-// in is 320px wide. The label used to be flex:1 — basis 0, min-width auto — so
+// A live row is badges + topic + status on one flex line, and a card-width
+// column is about 320px wide. The label used to be flex:1 — basis 0, min-width auto — so
 // once the badges and the status had taken the width it was handed whatever
 // pixels were left, which was sometimes a handful. Text in a track that narrow
 // wraps one character per line: the topic stacks on itself, the row grows far
@@ -69,19 +73,25 @@ func TestDashboardLiveRowCannotCrushTheLabel(t *testing.T) {
 	}
 }
 
-// Topic, app and status are all user content arriving over /api/live and going
-// straight into innerHTML. An unescaped "<" opens a tag and eats the rest of
-// the row — which looks exactly like a layout bug.
+// A live card's rows are user content (a topic someone typed, an app name,
+// later what another system said) going straight into innerHTML. An unescaped
+// "<" opens a tag and eats the rest of the row, which looks exactly like a
+// layout bug; and a link is kept only as a path here or an http(s) address,
+// so a javascript: one from a source never runs.
 func TestDashboardLiveRowEscapesUserText(t *testing.T) {
 	html := dashboardHTML(t)
-
-	js := html[strings.Index(html, "function refreshLive"):]
-	for _, raw := range []string{"+ it.app +", "+ it.status +", "+ (it.topic || it.label || 'Untitled') +"} {
+	at := strings.Index(html, "function liveRow")
+	if at < 0 {
+		t.Fatal("no live row builder on the page")
+	}
+	js := html[at:]
+	js = js[:strings.Index(js, "\nfunction ")+1]
+	for _, raw := range []string{"+ it.tag +", "+ it.status +", "+ label +", "+ it.href +"} {
 		if strings.Contains(js, raw) {
 			t.Errorf("user text interpolated raw into innerHTML: %s", raw)
 		}
 	}
-	for _, want := range []string{"esc(it.app)", "esc(it.status)", "esc(label)"} {
+	for _, want := range []string{"esc(it.tag)", "esc(it.status)", "esc(label)", "esc(it.href)", "https?"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("expected %s in the live-row builder", want)
 		}
@@ -232,7 +242,135 @@ func TestACardDescriptionIsHeldToTwoLines(t *testing.T) {
 // does, and to the Monitor only when the work has no page of its own. Every
 // row used to open the Monitor, so a running debate's row never led to it.
 func TestALiveRowOpensTheWorkItself(t *testing.T) {
-	if src := dashboardPageSource(t); !strings.Contains(src, "esc(it.href || '/monitor')") {
-		t.Error("a live row does not link to the work's own page")
+	withUsers(t)
+	AuthSetUser(AuthDB(), "bo", "pw", false)
+	AuthSetUserApps(AuthDB(), "bo", []string{"/notes"})
+	work := []LiveEntry{{ID: "unit-own-page", Label: "a", App: "Notes", Path: "/notes"}}
+	RegisterLiveProvider(func() []LiveEntry { return work })
+	t.Cleanup(func() { work = nil })
+	AuthSetUser(AuthDB(), "cy", "pw", false)
+	AuthSetUserApps(AuthDB(), "cy", []string{"/wiki"})
+	host := dashboardHost{apps: []dashApp{{name: "Notes", path: "/notes", app: pinApp{}}}}
+	rows := func(user string) []liveRow {
+		w := httptest.NewRecorder()
+		host.handleRunning(w, asUser(t, "/api/dashboard/running", user))
+		var v liveView
+		json.Unmarshal(w.Body.Bytes(), &v)
+		return v.Rows
+	}
+	if r := rows("bo"); len(r) != 1 || !strings.HasPrefix(r[0].Href, "/notes") {
+		t.Errorf("work with a page of its own: %+v", r)
+	}
+	if r := rows("cy"); len(r) != 1 || r[0].Href != "/monitor" {
+		t.Errorf("work whose page the viewer cannot reach: %+v", r)
+	}
+	if src := dashboardPageSource(t); !strings.Contains(src, "esc(it.href)") {
+		t.Error("a live row does not link where its source says")
+	}
+}
+
+// Running now is a readout, not a card: a section with its title and figures
+// on the frame's line, no gear, the rows straight inside, marked while work
+// runs. Its title leads to the Monitor only for whoever may open it, and the
+// simple dashboard draws it the same way.
+func TestRunningNowIsAReadoutNotACard(t *testing.T) {
+	withUsers(t)
+	band := liveBandHTML("Running now", "/monitor", `<div class="card live wide"></div>`)
+	if strings.Contains(band, "band-gear") || !strings.Contains(band, `<a class="live-link" href="/monitor">Running now</a><span class="live-figs"></span>`) {
+		t.Errorf("the readout: %s", band)
+	}
+	if strings.Contains(liveBandHTML("Running now", "", ""), "<a ") {
+		t.Error("a readout with nowhere to go links anyway")
+	}
+	src := dashboardPageSource(t)
+	for _, want := range []string{
+		"card.closest('.live-band')",
+		"band.classList.toggle('active', !!v.active)",
+		"band.querySelector('.cluster-head .live-figs')",
+		".live-band .cluster-head a { pointer-events: auto; }",
+		".live-band .card.live > .card-name { display: none; }",
+		"if (v.rows && v.rows.length) liveRows(body, v.rows);",
+		"' data-id=\"' + esc(it.id) + '\"'",
+		"if (el) el.replaceWith(fresh);",
+		"this.classList.remove('arriving')",
+		"var liveShows = 3;",
+		"body.style.maxHeight = (last.offsetTop + last.offsetHeight + 1) + 'px';",
+		"liveFit(body);\n  if (still) return;",
+		"el.classList.add('leaving');",
+		"el.style.transform = 'translateY(' + dy + 'px)';",
+		"if (it.state === 'ended')",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the page lost %q", want)
+		}
+	}
+	AuthSetUser(AuthDB(), "bo", "pw", false)
+	simple := simpleDashboardCards([]dashApp{runningCard(asUser(t, "/", "bo")), {name: "Notes", desc: "notes", path: "/notes", app: pinApp{}}})
+	if !strings.Contains(simple, `<div class="cluster band live-band">`) || strings.Index(simple, "live-band") > strings.Index(simple, `href="/notes/"`) {
+		t.Errorf("the simple dashboard does not lead with the readout: %s", simple)
+	}
+}
+
+// keepsFinished is an app that keeps finished work, as the Monitor does, and
+// is registered as the Monitor is: as an app, not as a bare web app.
+type keepsFinished struct {
+	mockHubApp
+	done []LiveEntry
+}
+
+func (k *keepsFinished) RecentlyFinished(_ *http.Request, n int) []LiveEntry { return k.done }
+
+// Running now lists the newest work first, so a run that starts comes in at
+// the top and pushes the rest down; below it, the last ten that finished,
+// from the app that keeps them, each row carrying its id so the page moves
+// it rather than redrawing it. Work both running and finished is listed once,
+// as running.
+func TestRunningNowKeepsTheLastTenFinishedBelowTheNewest(t *testing.T) {
+	withUsers(t)
+	AuthSetUser(AuthDB(), "bo", "pw", false)
+	saved := registeredApps
+	t.Cleanup(func() { registeredApps = saved })
+	var done []LiveEntry
+	for i := 0; i < 13; i++ {
+		done = append(done, LiveEntry{ID: fmt.Sprintf("unit-done-%d", i), App: "Notes", Label: fmt.Sprint(i), Status: "ended"})
+	}
+	done[0].ID = "unit-new-a" // still running: listed once, as running
+	RegisterApp(&keepsFinished{mockHubApp: mockHubApp{path: "/keeps", label: "Keeps"}, done: done})
+	running := []LiveEntry{{ID: "unit-old-a", Label: "old", App: "Notes"}}
+	RegisterLiveProvider(func() []LiveEntry { return running })
+	t.Cleanup(func() { running = nil })
+	view := func() liveView {
+		w := httptest.NewRecorder()
+		dashboardHost{}.handleRunning(w, asUser(t, "/api/dashboard/running", "bo"))
+		var v liveView
+		if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	view()
+	time.Sleep(5 * time.Millisecond)
+	running = append(running, LiveEntry{ID: "unit-new-a", Label: "new", App: "Notes"})
+	var ids []string
+	for _, r := range view().Rows {
+		ids = append(ids, r.ID+":"+r.State)
+	}
+	want := "unit-new-a:running unit-old-a:running"
+	for i := 1; i <= 10; i++ {
+		want += fmt.Sprintf(" unit-done-%d:ended", i)
+	}
+	if got := strings.Join(ids, " "); got != want {
+		t.Errorf("rows\n got %s\nwant %s", got, want)
+	}
+	if v := view(); !v.Active || len(v.Figures) != 1 || v.Figures[0].Value != 2 {
+		t.Errorf("finished work is not counted as running: %+v", v.Figures)
+	}
+	running = running[:1]
+	view()
+	runningSeen.mu.Lock()
+	_, held := runningSeen.at["unit-new-a"]
+	runningSeen.mu.Unlock()
+	if held {
+		t.Error("work no longer running is still remembered as first seen")
 	}
 }

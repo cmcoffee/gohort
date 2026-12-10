@@ -214,7 +214,9 @@ func (T *CustomApps) dispatchScheduledAction(_ context.Context, t ScheduledTrigg
 		Log("[customapps] scheduled action %q/%q failed: %v", slug, actName, err)
 		return
 	}
-	Log("[customapps] self-update %s/%s: %s (%d saved)", slug, actName, res.Message, res.Saved)
+	// A poll may fire every 30 seconds: a run that went well is not news in
+	// the log. A failure is, above.
+	Debug("[customapps] self-update %s/%s: %s (%d saved)", slug, actName, res.Message, res.Saved)
 }
 
 // appScheduleStatus summarizes an app's self-update state for the index badge:

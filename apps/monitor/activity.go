@@ -196,6 +196,35 @@ func (T *MonitorApp) handleActivity(c *jsonapi.Call) ([]monitorRow, error) {
 	return T.rows(c.R, agents, entries, work.finished(), now), nil
 }
 
+// RecentlyFinished is the work that finished most recently, newest first, at
+// most n, as this viewer may see it: their own agent runs from the ledger
+// (each leading to its row here) and the app work this page keeps, masked as
+// the live feed masks it. The dashboard's Running now keeps the last few in
+// view below what runs; core asks for them by this method.
+func (T *MonitorApp) RecentlyFinished(r *http.Request, n int) []LiveEntry {
+	return lastFinished(T.rows(r, agentActivity(AuthCurrentUser(r), ""), nil, work.finished(), time.Now()), n)
+}
+
+// lastFinished is the first n finished rows, as live entries: the viewer's
+// agent run leads to its own row here.
+func lastFinished(rows []monitorRow, n int) []LiveEntry {
+	var out []LiveEntry
+	for _, row := range rows {
+		if row.ended.IsZero() || len(out) >= n {
+			continue
+		}
+		e := LiveEntry{ID: row.ID, App: row.Name, Label: row.Doing, Status: row.Status, Href: row.Href}
+		if e.Label == "" {
+			e.Label = row.Name
+		}
+		if row.Run && e.Href == "" {
+			e.Href = runLinkPrefix + row.ID
+		}
+		out = append(out, e)
+	}
+	return out
+}
+
 // rows merges the viewer's agent runs with the live feed and the finished
 // app work kept: running first (the viewer's agent runs in their tree, then
 // the rest of the feed in its own order), then everything finished, newest

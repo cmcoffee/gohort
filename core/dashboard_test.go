@@ -20,6 +20,14 @@ func (pinApp) WebDesc() string                                   { return "apps"
 func (pinApp) RegisterRoutes(*http.ServeMux, string)             {}
 func (p pinApp) DashboardPinnable(*http.Request) []DashboardCard { return p.pins }
 
+// hidesCard is an app that leaves its own card off one viewer's dashboard.
+type hidesCard struct {
+	pinApp
+	from string
+}
+
+func (h hidesCard) WebCardHidden(r *http.Request) bool { return AuthCurrentUser(r) == h.from }
+
 // Each person picks what their own dashboard shows: a card they hide is gone
 // from their page only, a card of their own they switch on appears, and
 // nothing outside what they may see can be switched.
@@ -161,7 +169,7 @@ func TestTheCustomizePageGroupsCardsByKind(t *testing.T) {
 	for _, it := range got.Records {
 		groups = append(groups, it.Group+":"+it.Name)
 	}
-	want := "Apps:Agents Apps:My Apps Apps:Notes My apps:Voidrunner Agents:Helper"
+	want := "Running now:Running now Apps:Agents Apps:My Apps Apps:Notes My apps:Voidrunner Agents:Helper"
 	if s := strings.Join(groups, " "); s != want {
 		t.Errorf("groups: %s", s)
 	}
@@ -322,7 +330,7 @@ func TestTheDashboardOutlinesTheSectionsCustomizeLists(t *testing.T) {
 		r.Method, r.Body = http.MethodPost, io.NopCloser(strings.NewReader(`{"shown": true}`))
 		host.handleDashboardShow(w, r)
 	}
-	want := "Featured:/home Orchestrator:/knowledge Orchestrator:/bridges " +
+	want := "Featured:/home Running now:/_running Orchestrator:/knowledge Orchestrator:/bridges " +
 		"Apps:/orchestrate Apps:/mail Apps:/apps Apps:/notes Apps:/wiki " +
 		"My apps:/apps/alpha My apps:/apps/beta Agents:/agents/helper :" + adminAppPath
 	if got := customizeBands(t, host); got != want {
@@ -350,7 +358,15 @@ func TestTheDashboardOutlinesTheSectionsCustomizeLists(t *testing.T) {
 			t.Errorf("the %s band is not drawn exactly once", name)
 		}
 	}
-	if !(at(`href="/home/"`) < at(`cluster-head"><span>Orchestrator`) &&
+	// Running now is drawn as a readout: once, with no gear and no card
+	// around its rows, between the featured card and the Orchestrator group.
+	live := `<div class="cluster band live-band">`
+	if strings.Count(page, live) != 1 {
+		t.Error("Running now is not drawn exactly once as a live section")
+	} else if band := page[at(live):at(`cluster-head"><span>Orchestrator`)]; strings.Contains(band, "band-gear") || !strings.Contains(band, ">Running now<") {
+		t.Errorf("Running now has a gear, or lost its title: %s", band)
+	}
+	if !(at(`href="/home/"`) < at(live) && at(live) < at(`cluster-head"><span>Orchestrator`) &&
 		at(`cluster-head"><span>Orchestrator`) < at(head("Apps")) &&
 		at(head("Apps")) < at(`href="/notes/"`) && at(`href="/notes/"`) < at(head("My apps")) &&
 		at(head("My apps")) < at(`href="/apps/alpha/"`) && at(`href="/apps/alpha/"`) < at(head("Agents")) &&
@@ -379,7 +395,7 @@ func TestCustomizeOrdersEachBandAndNoCardLeavesIt(t *testing.T) {
 	if code != http.StatusNoContent {
 		t.Fatalf("saving the order: %d", code)
 	}
-	want := "Featured:/home Orchestrator:/knowledge Orchestrator:/bridges " +
+	want := "Featured:/home Running now:/_running Orchestrator:/knowledge Orchestrator:/bridges " +
 		"Apps:/wiki Apps:/mail Apps:/notes Apps:/orchestrate Apps:/apps " +
 		"My apps:/apps/beta My apps:/apps/alpha Agents:/agents/helper :" + adminAppPath
 	if got := customizeBands(t, host); got != want {
@@ -422,7 +438,7 @@ func TestOrderingMyAppsLeavesTheOrchestratorGroupInTabOrder(t *testing.T) {
 	if got := strings.Join(paths, " "); got != "/knowledge/ /bridges/" {
 		t.Errorf("the dashboard draws the group as %s", got)
 	}
-	if got := customizeBands(t, host); !strings.HasPrefix(got, "Featured:/home Orchestrator:/knowledge Orchestrator:/bridges ") {
+	if got := customizeBands(t, host); !strings.HasPrefix(got, "Featured:/home Running now:/_running Orchestrator:/knowledge Orchestrator:/bridges ") {
 		t.Errorf("Customize lists %s", got)
 	}
 }
@@ -548,10 +564,11 @@ func TestTheGearWindowIsTheSharedTable(t *testing.T) {
 	}
 }
 
-// The live panel links to the page that lists every session only for a
-// viewer who may open it: one without it is shown the heading, not a link
-// that refuses them.
-func TestLiveSessionsLinksOnlyForWhoCanOpenIt(t *testing.T) {
+// Running now is a live card on everyone's dashboard, in place of the old
+// side panel. Its name leads to the page that lists every session only for a
+// viewer who may open it: one without it gets the name, not a link that
+// refuses them.
+func TestRunningNowLinksOnlyForWhoCanOpenIt(t *testing.T) {
 	withUsers(t)
 	AuthSetUser(AuthDB(), "bo", "pw", false)
 	host := dashboardHost{}
@@ -560,18 +577,116 @@ func TestLiveSessionsLinksOnlyForWhoCanOpenIt(t *testing.T) {
 		host.handleRoot(w, asUser(t, "/", user))
 		return w.Body.String()
 	}
-	if p := page("dale"); !strings.Contains(p, `href="/monitor"`) {
+	if p := page("dale"); !strings.Contains(p, `class="live-link" href="/monitor"`) {
 		t.Error("an administrator is not offered the live sessions page")
 	}
 	p := page("bo")
 	if strings.Contains(p, `href="/monitor"`) {
 		t.Error("a viewer without the live sessions page is offered it")
 	}
-	if !strings.Contains(p, "<h3>Live Sessions</h3>") {
-		t.Error("the live panel lost its heading")
+	if !strings.Contains(p, ">Running now<") || !strings.Contains(p, `data-live="/api/dashboard/running"`) {
+		t.Error("the running card is missing")
 	}
-	if strings.Contains(p, "%LIVEHEAD%") {
-		t.Error("the heading was never filled in")
+	if strings.Contains(p, "live-panel") || strings.Contains(p, "%LIVEHEAD%") {
+		t.Error("the old side panel is still on the page")
+	}
+	// It stands in for the panel someone already had: never New to a person
+	// whose dashboard took its baseline before it arrived.
+	saveDashPrefs("bo", dashPrefs{SeenInit: true})
+	p = page("bo")
+	if at := strings.Index(p, ">Running now<"); at < 0 || strings.Contains(p[at:at+200], "card-new") {
+		t.Error("the running card is marked New")
+	}
+}
+
+// A live card is drawn at the size its person chose from the gear, among the
+// sizes it takes, else at its first. Only a live card has a size, and only
+// one it takes.
+func TestALiveCardTakesTheSizeItsPersonChose(t *testing.T) {
+	withUsers(t)
+	AuthSetUser(AuthDB(), "bo", "pw", false)
+	AuthSetUserApps(AuthDB(), "bo", []string{"/orchestrate", "/notes"})
+	const path = "/orchestrate/queue"
+	host := dashboardHost{apps: []dashApp{{name: "Agents", desc: "agents", path: "/orchestrate", app: cardApp{cards: []DashboardCard{
+		{Name: "Queue", Desc: "what waits", Path: path, Group: "Watching", Live: "/orchestrate/api/queue", LiveSizes: []string{"wide", "card"}},
+	}}}, {name: "Notes", desc: "notes", path: "/notes", app: pinApp{}}}}
+	page := func() string {
+		w := httptest.NewRecorder()
+		host.handleRoot(w, asUser(t, "/", "bo"))
+		return w.Body.String()
+	}
+	size := func(path, body string) int {
+		r := asUser(t, "/api/dashboard/size?path="+url.QueryEscape(path), "bo")
+		r.Method = http.MethodPost
+		r.Body = io.NopCloser(strings.NewReader(body))
+		w := httptest.NewRecorder()
+		host.handleDashboardSize(w, r)
+		return w.Code
+	}
+	if p := page(); !strings.Contains(p, `class="card live wide" data-kind="made" data-live="/orchestrate/api/queue"`) {
+		t.Fatal("the live card does not start wide")
+	}
+	if c := size(path, `{"size":"card"}`); c != http.StatusOK {
+		t.Fatalf("choosing card size: %d", c)
+	}
+	if p := page(); strings.Contains(p, `class="card live wide" data-kind="made" data-live="/orchestrate/api/queue"`) || !strings.Contains(p, `data-size="card"`) {
+		t.Error("the card size was not kept")
+	}
+	if c := size(path, `{"size":"huge"}`); c != http.StatusBadRequest {
+		t.Errorf("a size the card does not take: %d", c)
+	}
+	if c := size("/nowhere", `{"size":"wide"}`); c != http.StatusBadRequest {
+		t.Errorf("a card that is not there: %d", c)
+	}
+	// Running now takes one size, so it offers no choice.
+	if c := size(runningCardPath, `{"size":"card"}`); c != http.StatusBadRequest {
+		t.Errorf("Running now took the card size: %d", c)
+	}
+	w := httptest.NewRecorder()
+	host.handleDashboardItems(w, asUser(t, "/api/dashboard/items?band=Watching", "bo"))
+	if b := w.Body.String(); !strings.Contains(b, `"sizable":true`) || !strings.Contains(b, `"size":"card"`) {
+		t.Errorf("the gear does not offer the size: %s", b)
+	}
+}
+
+// The running card is the work /api/live shows the viewer, less what a
+// parent spawned, counted as running and queued; the logo beats only while
+// something runs.
+func TestTheRunningCardCountsWhatIsUnderWay(t *testing.T) {
+	withUsers(t)
+	AuthSetUser(AuthDB(), "bo", "pw", false)
+	running := []LiveEntry{}
+	RegisterLiveProvider(func() []LiveEntry { return running })
+	t.Cleanup(func() { running = nil })
+	host := dashboardHost{}
+	view := func() liveView {
+		w := httptest.NewRecorder()
+		host.handleRunning(w, asUser(t, "/api/dashboard/running", "bo"))
+		var v liveView
+		if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if v := view(); v.Active || len(v.Rows) != 0 || v.Empty == "" {
+		t.Errorf("nothing running: %+v", v)
+	}
+	running = []LiveEntry{
+		{ID: "unit-running-a", Label: "a", App: "Notes"},
+		{ID: "unit-running-b", Label: "b", App: "Notes", Queued: true},
+		{ID: "unit-running-c", Label: "c", App: "Notes", Spawned: true},
+	}
+	v := view()
+	if !v.Active || len(v.Rows) != 2 || len(v.Figures) != 2 || v.Figures[0].Value != 1 || v.Figures[1].Value != 1 {
+		t.Errorf("one running, one queued, one spawned: %+v", v)
+	}
+	// Work with no page of its own opens the Monitor.
+	if v.Rows[0].Href != "/monitor" {
+		t.Errorf("a row with no page of its own leads to %q", v.Rows[0].Href)
+	}
+	running = running[1:2]
+	if v := view(); v.Active || v.Rows[0].State != "queued" {
+		t.Errorf("only something queued: %+v", v)
 	}
 }
 
@@ -941,5 +1056,35 @@ func TestTheSimpleDashboardShowsArrivalsWithoutTags(t *testing.T) {
 	}
 	if strings.Contains(p, `<span class="card-tag">`) {
 		t.Error("the simple dashboard drew whose a card is")
+	}
+}
+
+// An app that leaves its card off a viewer's dashboard is off it, and off
+// Customize, for that viewer only; it stays reachable, so work running in it
+// keeps its link.
+func TestAnAppMayLeaveItsCardOffOneDashboard(t *testing.T) {
+	withUsers(t)
+	AuthSetUser(AuthDB(), "bo", "pw", false)
+	AuthSetUserApps(AuthDB(), "bo", []string{"/apps", "/notes"})
+	host := dashboardHost{apps: []dashApp{
+		{name: "My Apps", desc: "apps", path: "/apps", app: hidesCard{from: "bo"}},
+		{name: "Notes", desc: "notes", path: "/notes", app: pinApp{}},
+	}}
+	paths := func(user string) string {
+		defaults, _ := host.cards(asUser(t, "/", user))
+		var out []string
+		for _, a := range defaults {
+			out = append(out, a.path)
+		}
+		return strings.Join(out, " ")
+	}
+	if got := paths("bo"); strings.Contains(got, "/apps") || !strings.Contains(got, "/notes") {
+		t.Errorf("bo's cards: %s", got)
+	}
+	if got := paths("dale"); !strings.Contains(got, "/apps") {
+		t.Errorf("dale's cards: %s", got)
+	}
+	if !userCanReachApp(asUser(t, "/", "bo"), host.apps, "/apps") {
+		t.Error("hiding the card put the app out of reach")
 	}
 }

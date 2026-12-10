@@ -49,7 +49,7 @@ func (T *MonitorApp) WebDesc() string { return "Live view of everything happenin
 
 // WebHidden: Monitor is NOT a discoverable app — no dashboard tile, no hub tab.
 // It's the expanded view you reach by clicking the live area (the floating live
-// pill or the dashboard's "Live Sessions" panel). The route still mounts.
+// pill or the dashboard's Running now). The route still mounts.
 func (T *MonitorApp) WebHidden() bool { return true }
 
 func (T *MonitorApp) Routes() {

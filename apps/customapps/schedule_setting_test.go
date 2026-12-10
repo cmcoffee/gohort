@@ -69,3 +69,27 @@ func TestAnUnreadableRefreshSettingFallsBack(t *testing.T) {
 		t.Errorf("fallback = %d %q", secs, cron)
 	}
 }
+
+// An owner may give the poll interval in seconds on the Settings page ("45s"),
+// and a bare number still means minutes, as the values already saved do.
+func TestAnOwnerSetsThePollIntervalInSeconds(t *testing.T) {
+	T := sharingTestApp(t)
+	spec := AppSpec{Slug: "ticker", Name: "Ticker", Owner: "alice",
+		Settings: []AppSetting{{Name: "every", Label: "Check every", Type: "string", Default: "5"}},
+		Actions: []AppAction{{Name: "poll", Script: "print('{}')",
+			Schedule: &AppSchedule{IntervalSeconds: 600, Setting: "every"}}},
+	}
+	name := schedTriggerName(spec.Slug, "poll")
+	T.reconcileAppSchedules(spec)
+	t.Cleanup(func() { removeAppTriggers("alice", "ticker") })
+	if tr, _ := GetScheduledTrigger(RootDB, "alice", name); tr.IntervalSeconds != 300 {
+		t.Fatalf("a bare 5 should be five minutes, got %d seconds", tr.IntervalSeconds)
+	}
+	w := appAs(t, T, spec, "alice", httptest.NewRequest(http.MethodPost, "/apps/ticker/_settings/values", strings.NewReader(`{"every": "45s"}`)))
+	if w.Code != http.StatusOK {
+		t.Fatalf("save: %d %s", w.Code, w.Body.String())
+	}
+	if tr, _ := GetScheduledTrigger(RootDB, "alice", name); tr.IntervalSeconds != 45 {
+		t.Errorf("45s should poll every 45 seconds, got %d", tr.IntervalSeconds)
+	}
+}

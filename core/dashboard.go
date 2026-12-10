@@ -8,6 +8,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -55,6 +56,14 @@ type dashApp struct {
 	arrives  bool   // DashboardCard.Arrives
 	fresh    bool   // new to the viewer: marked New on the card
 	panel    bool   // opens in a panel over the dashboard (a team's Panel)
+	// A live card's (DashboardCard.Live): what it polls and how often, the
+	// sizes it may take, the one it is drawn at for this viewer, and where
+	// its name leads.
+	live  string
+	every int
+	sizes []string
+	size  string
+	link  string
 }
 
 func ServeDashboard(addr string) error {
@@ -162,6 +171,8 @@ func ServeDashboard(addr string) error {
 	mux.HandleFunc("/dashboard/customize", host.handleCustomize)
 	mux.HandleFunc("/api/dashboard/items", host.handleDashboardItems)
 	mux.HandleFunc("/api/dashboard/show", host.handleDashboardShow)
+	mux.HandleFunc("/api/dashboard/size", host.handleDashboardSize)
+	mux.HandleFunc("/api/dashboard/running", host.handleRunning)
 	mux.HandleFunc("/api/dashboard/move", host.handleDashboardMove)
 	mux.HandleFunc("/api/dashboard/order", host.handleDashboardOrder)
 	mux.HandleFunc("/api/dashboard/band", host.handleDashboardBand)
@@ -416,6 +427,13 @@ func (d dashboardHost) cards(r *http.Request) (defaults, pinnable []dashApp) {
 		if ra, ok := a.app.(WebAppRestricted); ok && ra.WebRestricted(r) {
 			continue
 		}
+		// An app may leave its card off one viewer's dashboard while staying
+		// open to them, which WebRestricted does not: that also tells a live
+		// row the app is out of reach. My Apps, for someone who only has apps
+		// shared with them, is the case: the apps arrive as cards of their own.
+		if h, ok := a.app.(interface{ WebCardHidden(*http.Request) bool }); ok && h.WebCardHidden(r) {
+			continue
+		}
 		// Switched off deployment-wide by an administrator: no card, for
 		// anybody. The routes are refused too (AppAvailabilityMiddleware); a
 		// card that leads to a 503 is worse than no card.
@@ -445,17 +463,11 @@ func (d dashboardHost) cards(r *http.Request) (defaults, pinnable []dashApp) {
 			continue
 		}
 		for _, c := range src.DashboardCards(r) {
-			visible = append(visible, dashApp{
-				name:    c.Name,
-				desc:    c.Desc,
-				path:    c.Path,
-				order:   c.Order,
-				app:     nil, // no underlying WebApp; live-view lookups skip it
-				group:   chooseStr(c.Group, "More"),
-				groupAt: c.GroupOrder,
-				tag:     c.Tag,
-			})
+			visible = append(visible, sourceCard(c))
 		}
+	}
+	if AuthCurrentUser(r) != "" {
+		visible = append(visible, runningCard(r))
 	}
 	for i := range visible {
 		if visible[i].app != nil {
@@ -468,7 +480,7 @@ func (d dashboardHost) cards(r *http.Request) (defaults, pinnable []dashApp) {
 			continue
 		}
 		for _, c := range src.DashboardPinnable(r) {
-			pinnable = append(pinnable, dashApp{name: c.Name, desc: c.Desc, path: c.Path, order: c.Order, group: chooseStr(c.Group, "More"), groupAt: c.GroupOrder, tag: c.Tag, arrives: c.Arrives})
+			pinnable = append(pinnable, sourceCard(c))
 		}
 	}
 	return visible, pinnable
@@ -481,10 +493,241 @@ func (d dashboardHost) cards(r *http.Request) (defaults, pinnable []dashApp) {
 // card cannot shut them out of the dashboard that would bring the rest back.
 // Never for an administrator, whose dashboard is also the way to Admin.
 func onlyApp(user string, cards, pinnable []dashApp) (string, bool) {
-	if user == "" || UserIsAdmin(user) || len(cards) != 1 || len(pinnable) != 0 || cards[0].app == nil {
+	if user == "" || UserIsAdmin(user) || len(pinnable) != 0 {
 		return "", false
 	}
-	return cards[0].path, true
+	// A live card shows what is happening rather than opening anything.
+	var opens []dashApp
+	for _, c := range cards {
+		if c.live == "" {
+			opens = append(opens, c)
+		}
+	}
+	if len(opens) != 1 || opens[0].app == nil {
+		return "", false
+	}
+	return opens[0].path, true
+}
+
+// sourceCard is a card a DashboardCardSource or dashboardPinSource offers, as
+// the dashboard holds it. It has no WebApp behind it, so live-view lookups
+// skip it.
+func sourceCard(c DashboardCard) dashApp {
+	return dashApp{name: c.Name, desc: c.Desc, path: c.Path, order: c.Order,
+		group: chooseStr(c.Group, "More"), groupAt: c.GroupOrder, tag: c.Tag, arrives: c.Arrives,
+		live: c.Live, every: c.LiveEvery, sizes: c.LiveSizes, link: c.Link}
+}
+
+// runningCardPath keys the running-work card in a person's dashboard
+// preferences. Nothing is served there: the card's name leads to the
+// Monitor, for whoever may open it.
+const runningCardPath = "/_running"
+
+// runningCard is the work under way on the deployment and what waits its
+// turn, as /api/live shows it, on everyone's dashboard: a section of its own
+// named for it, drawn as its rows and not as a card (liveBandHTML).
+func runningCard(r *http.Request) dashApp {
+	a := dashApp{name: "Running now", desc: "Work under way, and what is waiting its turn.",
+		path: runningCardPath, group: "Running now", groupAt: -10,
+		live: "/api/dashboard/running", every: 10, sizes: []string{"wide"}}
+	if UserHasAppAccess(r, "/monitor") {
+		a.link = "/monitor"
+	}
+	return a
+}
+
+// liveSize is the size a live card is drawn at for someone: theirs when they
+// chose one the card takes, else its first.
+func liveSize(a dashApp, p dashPrefs) string {
+	if a.live == "" {
+		return ""
+	}
+	if s := p.Sizes[a.path]; s != "" && slices.Contains(a.sizes, s) {
+		return s
+	}
+	if len(a.sizes) > 0 {
+		return a.sizes[0]
+	}
+	return "card"
+}
+
+// liveView is what a live card's source answers (DashboardCard.Live).
+type liveView struct {
+	Figures []liveFigure `json:"figures,omitempty"`
+	Rows    []liveRow    `json:"rows,omitempty"`
+	Empty   string       `json:"empty,omitempty"`
+	// Active: something is under way. The dashboard's logo beats while
+	// any card says so.
+	Active bool `json:"active,omitempty"`
+}
+
+type liveFigure struct {
+	Label string `json:"label"`
+	Value int    `json:"value"`
+}
+
+type liveRow struct {
+	// ID is the row's work, so the page keeps a row as itself while it
+	// moves (a run starting above it, ending into the finished below).
+	ID     string `json:"id,omitempty"`
+	Label  string `json:"label"`
+	Status string `json:"status,omitempty"`
+	Href   string `json:"href,omitempty"`
+	Tag    string `json:"tag,omitempty"`
+	State  string `json:"state,omitempty"`
+}
+
+// handleRunning is GET /api/dashboard/running, the running-work card: the
+// entries /api/live gives this viewer, less the sessions a parent spawned
+// (the parent's status already says which stage it is on, so its children
+// would turn one piece of work into several rows), by app.
+func (d dashboardHost) handleRunning(w http.ResponseWriter, r *http.Request) {
+	v := liveView{Empty: "Nothing running."}
+	running, queued := 0, 0
+	// First seen from the whole feed, before this viewer's view of it drops
+	// what is not theirs to see: one viewer's poll must not restart another's.
+	all := AllLiveSessions()
+	seen := runningSeen.note(all, time.Now())
+	entries := d.viewLive(r, all)
+	listed := map[string]bool{}
+	for _, e := range entries {
+		if e.Spawned {
+			continue
+		}
+		listed[e.ID] = true
+		row := liveRow{ID: e.ID, Label: chooseStr(e.Label, "Untitled"), Status: e.Status, Tag: e.App, Href: chooseStr(e.Href, "/monitor"), State: "running"}
+		if e.Queued {
+			row.State = "queued"
+			queued++
+		} else {
+			running++
+		}
+		v.Rows = append(v.Rows, row)
+	}
+	// The newest work first, so a run that starts comes in at the top and
+	// what was there moves down.
+	sort.SliceStable(v.Rows, func(i, j int) bool { return seen[v.Rows[i].ID].After(seen[v.Rows[j].ID]) })
+	// Below it, the last few that finished, newest first, as the app that
+	// keeps them (the Monitor) gives them for this viewer, with their links
+	// already as this viewer may follow them. The oldest leaves at the bottom.
+	kept := 0
+	for _, e := range recentlyFinished(r, runningKeepsFinished+len(listed)) {
+		if listed[e.ID] || kept == runningKeepsFinished {
+			continue
+		}
+		kept++
+		v.Rows = append(v.Rows, liveRow{ID: e.ID, Label: chooseStr(e.Label, "Untitled"), Status: e.Status, Tag: e.App, Href: chooseStr(e.Href, "/monitor"), State: "ended"})
+	}
+	if running > 0 {
+		v.Figures = append(v.Figures, liveFigure{Label: "running", Value: running})
+	}
+	if queued > 0 {
+		v.Figures = append(v.Figures, liveFigure{Label: "queued", Value: queued})
+	}
+	v.Active = running > 0
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(v)
+}
+
+// runningKeepsFinished is how many finished runs Running now keeps below what
+// runs. The panel shows three rows and scrolls to the rest.
+const runningKeepsFinished = 10
+
+// recentlyFinished is the work that finished most recently, newest first, at
+// most n, from the app that keeps it (the Monitor, hidden from the dashboard
+// but registered), as the viewer may see it. It is asked for by a method core
+// names in an unexported interface, so no name is added to core; with no such
+// app there is none. AllWebApps, not the direct web-app list: an app
+// registered as an app (as the Monitor is) is only in the former.
+func recentlyFinished(r *http.Request, n int) []LiveEntry {
+	for _, wa := range AllWebApps() {
+		if f, ok := wa.(interface {
+			RecentlyFinished(*http.Request, int) []LiveEntry
+		}); ok {
+			out := f.RecentlyFinished(r, n)
+			if len(out) > n {
+				out = out[:n]
+			}
+			return out
+		}
+	}
+	return nil
+}
+
+// liveSeen is when the dashboard first saw each piece of running work: live
+// entries carry no start, and the newest goes first.
+type liveSeen struct {
+	mu sync.Mutex
+	at map[string]time.Time
+}
+
+var runningSeen liveSeen
+
+// note records entries first seen now, lets go of work no longer running,
+// and returns when each was first seen.
+func (l *liveSeen) note(entries []LiveEntry, now time.Time) map[string]time.Time {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.at == nil {
+		l.at = map[string]time.Time{}
+	}
+	present := map[string]bool{}
+	out := map[string]time.Time{}
+	for _, e := range entries {
+		present[e.ID] = true
+		if _, ok := l.at[e.ID]; !ok {
+			l.at[e.ID] = now
+		}
+		out[e.ID] = l.at[e.ID]
+	}
+	for id := range l.at {
+		if !present[id] {
+			delete(l.at, id)
+		}
+	}
+	return out
+}
+
+// handleDashboardSize sets the size a live card is drawn at for this viewer:
+// POST ?path=<card> with {"size": "card"|"wide"}, one the card takes.
+func (d dashboardHost) handleDashboardSize(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodPost {
+		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+		return
+	}
+	user := AuthCurrentUser(r)
+	if user == "" {
+		http.Error(w, "sign in first", http.StatusUnauthorized)
+		return
+	}
+	path := strings.TrimSpace(r.URL.Query().Get("path"))
+	var body struct {
+		Size string `json:"size"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&body); err != nil {
+		http.Error(w, "send {\"size\": \"card\"|\"wide\"}", http.StatusBadRequest)
+		return
+	}
+	defaults, pinnable := d.cards(r)
+	var card dashApp
+	for _, a := range append(defaults, pinnable...) {
+		if a.path == path {
+			card = a
+		}
+	}
+	if card.live == "" || !slices.Contains(card.sizes, body.Size) {
+		http.Error(w, "no such size for that card", http.StatusBadRequest)
+		return
+	}
+	p := loadDashPrefs(user)
+	if p.Sizes == nil {
+		p.Sizes = map[string]string{}
+	}
+	p.Sizes[path] = body.Size
+	saveDashPrefs(user, p)
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]string{"size": body.Size})
 }
 
 // handleRoot is the dashboard page: the app cards this viewer may see plus
@@ -527,6 +770,9 @@ func (d dashboardHost) handleRoot(w http.ResponseWriter, r *http.Request) {
 	}
 	markFresh(user, visible, &prefs)
 	markPanels(visible, teams)
+	for i := range visible {
+		visible[i].size = liveSize(visible[i], prefs)
+	}
 	sortDashDefault(visible)
 	orderDash(visible, teamOrder(teams))
 	if !simple {
@@ -1151,6 +1397,9 @@ type dashPrefs struct {
 	// it does the moment they open it. From when they first see it, not from
 	// when it arrived, so someone away for a while still finds it marked.
 	NewSince map[string]time.Time `json:"new_since,omitempty"`
+	// Sizes is the size the person chose for a live card, by path, where it
+	// takes more than one (DashboardCard.LiveSizes).
+	Sizes map[string]string `json:"sizes,omitempty"`
 	// Offered is every card that arrives by itself (DashboardCard.Arrives)
 	// the person has been offered, so it arrives once: a card they switch
 	// off stays off. OfferedInit records the baseline, taken the first time:
@@ -1233,6 +1482,11 @@ func loadDashPrefs(user string) dashPrefs {
 	}
 	if db := AuthDB(); db != nil {
 		db.Get(dashPrefsTable, user, &p)
+	}
+	// The running card stands in for the panel everyone already had, so it
+	// is never new to anyone.
+	if !hasPath(p.Seen, runningCardPath) {
+		p.Seen = append(p.Seen, runningCardPath)
 	}
 	return p
 }
@@ -1410,6 +1664,9 @@ type dashItem struct {
 	Fixed bool `json:"fixed,omitempty"`
 	// Fresh is "new" for a card the person has not been shown yet.
 	Fresh string `json:"fresh,omitempty"`
+	// Sizable: a live card that takes more than one size, drawn at Size.
+	Sizable bool   `json:"sizable,omitempty"`
+	Size    string `json:"size,omitempty"`
 }
 
 // handleDashboardItems lists every card this viewer may put on their
@@ -1436,6 +1693,7 @@ func (d dashboardHost) handleDashboardItems(w http.ResponseWriter, r *http.Reque
 		if p.SeenInit && !hasPath(p.Seen, a.path) {
 			it.Fresh = "new"
 		}
+		it.Sizable, it.Size = len(a.sizes) > 1, liveSize(a, p)
 		items = append(items, it)
 	}
 	w.Header().Set("Content-Type", "application/json")
@@ -1499,7 +1757,7 @@ func lastDash(list []dashApp) {
 func isLastDash(a dashApp) bool { return a.path == adminAppPath }
 
 // sortDashGroups puts the cards of a band together, keeping their order
-// within it: the featured spot, the Orchestrator group, then the dashboard's
+// within it: the featured spot, live cards, the Orchestrator group, then the dashboard's
 // own apps and each source's group in its declared order (dashBand). The
 // dashboard and the Customize page both sort by this, so the grid reads the
 // way the page that arranges it does.
@@ -1646,14 +1904,20 @@ func dashSection(a dashApp) string {
 	return "Your dashboard"
 }
 
+// dashSectionRank puts live cards right after the featured one: what is
+// happening now comes before the places to start something, as the side
+// panel it replaced was in view before them.
 func dashSectionRank(a dashApp) int {
 	switch dashSection(a) {
 	case "Featured":
 		return 0
 	case "Orchestrator":
+		return 2
+	}
+	if a.live != "" {
 		return 1
 	}
-	return 2
+	return 3
 }
 
 // sortDashDefault is the order cards have before anyone changes it: their
@@ -1866,6 +2130,8 @@ func dashSectionTable() ui.Table {
 		ReorderFixed: "fixed",
 		RowActions: []ui.RowAction{
 			{Type: "toggle", Field: "shown", PostTo: "/api/dashboard/show?path={path}"},
+			{Type: "segmented", Field: "size", OnlyIf: "sizable", PostTo: "/api/dashboard/size?path={path}",
+				Options: []ui.SelectOption{{Value: "card", Label: "Card"}, {Value: "wide", Label: "Wide"}}},
 		},
 		EmptyText: "Nothing in this section.",
 	}

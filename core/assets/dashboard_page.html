@@ -227,13 +227,55 @@
   /* A kind's band (Apps, My apps, Agents) lays out as the Orchestrator does:
      auto-FIT, so its cards share the row and every section reads the same,
      rather than a short band leaving empty columns beside its cards. */
-  #live-panel {
-    width: 100%; max-width: var(--dash-w); margin-top: 2rem;
+  /* A live card shows what is happening now (DashboardCard.Live). It is not
+     a link as a whole, its name and its rows are, so it does not lift under
+     the pointer as a card that opens something does. Wide, its rows have a
+     ceiling and scroll inside it rather than pushing the dashboard down. */
+  /* A section of live cards is a readout, not a launcher (liveBandHTML): no
+     card around its rows and no gear, its title and figures on the frame's
+     line. Idle it is quiet, a grey dot and the ordinary frame; while work
+     runs (.active) it takes the success colour and the dot pulses. */
+  .live-band { padding: 1.3rem 1rem 1rem; }
+  .live-band .cluster-head > span:first-child::before { width: 0.45rem; height: 0.45rem; border-radius: 50%; background: var(--text-mute, #8b949e); }
+  .live-band .cluster-head a { pointer-events: auto; }
+  .live-band .cluster-head .live-figs { text-transform: none; letter-spacing: 0; font-weight: 500; margin-left: 0.4rem; }
+  .live-band.active {
+    --tone: var(--success, #22c55e);
+    border-color: color-mix(in srgb, var(--success, #22c55e) 55%, var(--border, #30363d));
+    background: color-mix(in srgb, var(--success, #22c55e) 5%, transparent);
+    box-shadow: 0 0 1.5rem color-mix(in srgb, var(--success, #22c55e) 8%, transparent);
   }
-  #live-panel h3 { color: var(--text-mute, #8b949e); font-size: var(--fs-md, 0.9rem); margin-bottom: 0.75rem; }
-  #live-panel h3 a:hover { color: var(--text, #c9d1d9) !important; }
+  .live-band.active .cluster-head > span:first-child { color: var(--success, #22c55e); }
+  .live-band.active .cluster-head > span:first-child::before { background: var(--success, #22c55e); box-shadow: 0 0 0.5em var(--success, #22c55e); animation: live-dot 1.6s ease-in-out infinite; }
+  @keyframes live-dot { 0%, 100% { opacity: 1; } 50% { opacity: 0.35; } }
+  @media (prefers-reduced-motion: reduce) { .live-band.active .cluster-head > span:first-child::before { animation: none; } }
+  .live-band .card.live { border: none; background: none; padding: 0; box-shadow: none; }
+  .live-band .card.live > .card-name { display: none; }
+  .live-band .cluster-grid { display: block; }
+  .simple > .live-band, .live-band + .simple { margin-top: 0; }
+  .card.live { cursor: default; }
+  .card.live:hover { transform: none; box-shadow: none; }
+  .live-link { color: inherit; text-decoration: none; }
+  .live-link:hover { text-decoration: underline; }
+  .live-figs { margin-left: 0.6rem; font-size: var(--fs-sm, 0.85rem); font-weight: 500; color: var(--text-mute, #8b949e); }
+  .live-body { font-size: var(--fs-sm, 0.85rem); }
+  .card.live.wide .live-body { max-height: 22rem; overflow-y: auto; }
+  /* Running now shows three rows, the newest, and scrolls to the rest: what
+     else runs, then what finished. The page sets the height to the third
+     row's bottom (rows wrap on a phone); this is the height until it does. */
+  .live-band .card.live.wide .live-body { max-height: 9rem; position: relative; }
+  .live-empty { color: var(--text-mute, #8b949e); }
+  .live-big { display: flex; flex-wrap: wrap; gap: 0.4rem 1.4rem; }
+  .live-big b { display: block; font-size: 1.6rem; line-height: 1.15; color: var(--text-hi, #f0f6fc); }
+  .live-big span { color: var(--text-mute, #8b949e); }
+  .live-badge.fresh { background: var(--accent, #6366f1); color: var(--text-on-accent, #fff); }
+  .live-grid .card.live.wide { grid-column: 1 / -1; }
+  /* A section of live cards keeps a card's width for one at card size: the
+     sections' shared width would stretch a lone card across the row, and it
+     would read the same as wide. Wide still spans it (.card.wide). */
+  .cluster-grid:has(> .card.live) { grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); }
   /* A row is a flex LINE THAT MAY BECOME TWO, and every part of that is load
-     bearing. In the 320px rail (and on a handset) an app badge, a state badge
+     bearing. In a card-width column (and on a handset) an app badge, a state badge
      and a status string are all the width there is; the label was flex:1
      basis 0, shrink 1, min-width auto, so it took only what was left over,
      which was sometimes a few pixels. A track that narrow wraps the topic one
@@ -265,6 +307,20 @@
   }
   .live-spin { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 0.95rem; line-height: 1; }
   .live-badge.queued { background: var(--warning); color: #fff; }
+  /* Finished work stays a while below what runs, quieter, until newer work
+     pushes it off the bottom. */
+  .live-item.ended { opacity: 0.6; }
+  .live-item.ended:hover { opacity: 1; }
+  .live-done { flex: 0 0 auto; font-size: var(--fs-2xs, 0.7rem); font-weight: 600; white-space: nowrap; color: var(--text-mute, #8b949e); }
+  /* Rows move rather than jump: one arriving fades in at its place, one
+     leaving fades out, and the rest slide to where they now belong. */
+  .live-item.arriving { animation: live-arrive 0.45s ease-out; }
+  .live-item.leaving {
+    opacity: 0; max-height: 0 !important; padding-top: 0; padding-bottom: 0; margin-bottom: 0; border-width: 0; overflow: hidden;
+    transition: opacity 0.35s ease-out, max-height 0.4s ease, padding 0.4s ease, margin 0.4s ease; pointer-events: none;
+  }
+  @keyframes live-arrive { from { opacity: 0; transform: translateY(-0.6rem); } to { opacity: 1; transform: none; } }
+  @media (prefers-reduced-motion: reduce) { .live-item.arriving { animation: none; } .live-item.leaving { transition: none; } }
   .live-label {
     /* 7rem is the floor: below that the topic is not worth reading, so the
        label takes the next line whole instead of sharing this one. */
@@ -315,19 +371,13 @@
      the same 700px ribbon sat in the middle of a 27-inch screen with two feet
      of nothing either side, and widening the ribbon would only have made a
      bigger ribbon.
-     So the shape changes rather than the size. Body becomes a two-region grid:
-     the apps take the room, and Live Sessions moves out of the stack below
-     them into a rail on the right, where the horizontal space it is given is
-     space it can use. The masthead still spans and centres, because a logo
-     that slides left to sit over one column reads as misaligned rather than as
-     laid out.
-     1100px is where the rail earns its place: it needs ~300px and the grid
-     needs two comfortable columns beside it, and below that sum the rail is
-     stealing width rather than using it. */
+     So the shape changes rather than the size. Body becomes a grid whose
+     cards take the room. The masthead still spans and centres. What is
+     running is a live card among the others (Live), not a rail beside them. */
   @media (min-width: 1100px) {
     body {
       display: grid;
-      grid-template-columns: minmax(0, 1fr) 320px;
+      grid-template-columns: minmax(0, 1fr);
       column-gap: 2.5rem;
       align-content: start;
       /* The base rule centres items for the phone column; in a grid that
@@ -349,11 +399,6 @@
        column count from the space it actually has, which is the whole point of
        auto-fill and was never reachable behind a fixed max-width. */
     .grid { grid-column: 1; grid-row: 4; max-width: none; }
-    #live-panel {
-      grid-column: 2; grid-row: 4;
-      max-width: none; margin-top: 0;
-      position: sticky; top: 72px;
-    }
   }
   /* Past a point the cards stop growing and the page gains margin instead: a
      tile wide enough to hold a paragraph it will never contain is not using
@@ -384,7 +429,7 @@
      the rules above, so these win; anything not re-pointed keeps its original
      color as a fallback. */
   body { background: var(--bg-0); color: var(--text); }
-  .subtitle, .card-desc, .auth-user, .live-status, #live-panel h3 { color: var(--text-mute); }
+  .subtitle, .card-desc, .auth-user, .live-status { color: var(--text-mute); }
   .live-item, .auth-link { background: var(--bg-1); border-color: var(--border); color: var(--text); }
   .card { background: linear-gradient(155deg, color-mix(in srgb, var(--tone) 12%, var(--bg-1)) 0%, var(--bg-1) 55%); border-color: var(--border); color: var(--text); }
   .card.featured { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 16%, var(--bg-1)) 0%, var(--bg-1) 60%); }
@@ -477,7 +522,6 @@
   <p class="subtitle">Your models. Your agents. Your rules.</p>
   <div class="notices">%NOTICES%</div>
   <div class="grid">%CARDS%</div>
-  <div id="live-panel"><h3>%LIVEHEAD%</h3><div id="live-list"></div></div>
 <script>
 // The top strip draws its edge once the page has moved off the top.
 (function() {
@@ -496,7 +540,6 @@ document.addEventListener('click', function(e) {
     .then(function(r) { if (r.ok) { var n = b.closest('.notice'); if (n) n.remove(); } else { b.disabled = false; } })
     .catch(function() { b.disabled = false; });
 });
-var liveHidden = false;
 // Every field below is user content (a topic someone typed, an app name) and
 // lands in innerHTML. Escaped here so a "<" renders as a "<" instead of
 // opening a tag and taking the rest of the row with it.
@@ -505,47 +548,142 @@ function esc(v) {
     return c === '&' ? '&amp;' : c === '<' ? '&lt;' : c === '>' ? '&gt;' : '&quot;';
   });
 }
-function toggleLive() {
-  liveHidden = !liveHidden;
-  document.getElementById('live-list').style.display = liveHidden ? 'none' : 'block';
-  if (!liveHidden) refreshLive();
+// A live card (data-live) fills itself from its source and keeps doing so,
+// every data-every seconds: at card size its figures, wide its rows with the
+// figures beside its name. A source that fails says so in its own card and
+// nowhere else. The logo beats while any card says something is under way.
+var liveActive = {};
+function liveRow(it) {
+  var badge = '';
+  if (it.state === 'running') badge = '<span class="live-run"><span class="live-spin">' + spinFrames[spinAt] + '</span>Running</span>';
+  else if (it.state === 'queued') badge = '<span class="live-badge queued">Queued</span>';
+  else if (it.state === 'ended') badge = '<span class="live-done">\u2713 Ended</span>';
+  else if (it.state === 'new') badge = '<span class="live-badge fresh">New</span>';
+  else if (it.state === 'updated') badge = '<span class="live-badge fresh">Updated</span>';
+  var tag = it.tag ? '<span class="live-badge" style="background:var(--bg-2);color:var(--text-mute)">' + esc(it.tag) + '</span>' : '';
+  var label = it.label || 'Untitled';
+  // A link from a source is kept only as a path on this site or an http(s)
+  // address: a source can carry what another system said, and a javascript:
+  // link would run here.
+  var href = String(it.href || '');
+  if (!/^\/(?!\/)/.test(href) && !/^https?:\/\//i.test(href)) href = '';
+  it = Object.assign({}, it, {href: href});
+  var attrs = ' class="live-item' + (it.state === 'ended' ? ' ended' : '') + '"' + (it.id ? ' data-id="' + esc(it.id) + '"' : '') + ' title="' + esc(label) + '"';
+  var open = it.href ? '<a' + attrs + ' href="' + esc(it.href) + '">' : '<div' + attrs + '>';
+  var html = open + tag + badge + '<span class="live-label">' + esc(label) + '</span>';
+  if (it.status) html += '<span class="live-status">' + esc(it.status) + '</span>';
+  return html + (it.href ? '</a>' : '</div>');
 }
-function refreshLive() {
-  if (liveHidden) return;
-  var list = document.getElementById('live-list');
-  fetch('/api/live').then(function(r){return r.json()}).then(function(items){
-    // Drop spawned child sessions. The parent session's status
-    // already reflects its current stage, so showing both the parent
-    // and every child turns one logical operation into several noisy
-    // rows on the dashboard.
-    items = (items || []).filter(function(it) { return !it.spawned; });
-    // The logo's heartbeat: on while anything is actually running.
-    document.getElementById('logo').classList.toggle('running',
-      items.some(function(it) { return !it.queued; }));
-    if (items.length === 0) {
-      list.innerHTML = '<div style="color:var(--text-mute);padding:0.5rem;font-size:var(--fs-sm, 0.85rem)">No active sessions.</div>';
-      return;
-    }
-    items.sort(function(a, b) {
-      return (a.app || '').localeCompare(b.app || '');
-    });
-    var html = '';
-    for (var i = 0; i < items.length; i++) {
-      var it = items[i];
-      var badge = it.queued ? '<span class="live-badge queued">Queued</span>' : '<span class="live-run"><span class="live-spin">' + spinFrames[spinAt] + '</span>Running</span>';
-      var app = it.app ? '<span class="live-badge" style="background:var(--bg-2);color:var(--text-mute)">' + esc(it.app) + '</span>' : '';
-      var label = it.topic || it.label || 'Untitled';
-      // Back to the work itself, as the live pill goes: /api/live resolves
-      // where (the run's own page, if this viewer may open it). The Monitor
-      // is for work with no page of its own.
-      html += '<a class="live-item" href="' + esc(it.href || '/monitor').replace(/"/g, '&quot;') + '" title="' + esc(label).replace(/"/g, '&quot;') + '">';
-      html += app + badge;
-      html += '<span class="live-label">' + esc(label) + '</span>';
-      if (it.status) html += '<span class="live-status">' + esc(it.status) + '</span>';
-      html += '</a>';
-    }
-    list.innerHTML = html;
+function liveFigures(figs) {
+  return (figs || []).map(function(f) { return esc(f.value) + ' ' + esc(f.label); }).join(' \u00b7 ');
+}
+function drawLive(card, v) {
+  // In a live section the figures sit on its frame's line, and the section
+  // is marked while work runs.
+  var band = card.closest('.live-band');
+  var body = card.querySelector('.live-body'), figs = (band && band.querySelector('.cluster-head .live-figs')) || card.querySelector('.live-figs');
+  if (band) band.classList.toggle('active', !!v.active);
+  var wide = card.getAttribute('data-size') === 'wide';
+  var empty = '<div class="live-empty">' + esc(v.empty || 'Nothing to show.') + '</div>';
+  if (wide) {
+    figs.textContent = liveFigures(v.figures);
+    if (v.rows && v.rows.length) liveRows(body, v.rows);
+    else body.innerHTML = empty;
+  } else {
+    figs.textContent = '';
+    body.innerHTML = (v.figures && v.figures.length)
+      ? '<div class="live-big">' + v.figures.map(function(f) { return '<div><b>' + esc(f.value) + '</b><span>' + esc(f.label) + '</span></div>'; }).join('') + '</div>'
+      : empty;
+  }
+  liveActive[card.getAttribute('data-live')] = !!v.active;
+  var logo = document.getElementById('logo');
+  if (logo) logo.classList.toggle('running', Object.keys(liveActive).some(function(k) { return liveActive[k]; }));
+}
+// liveRows draws rows that carry ids as themselves from one poll to the next:
+// a row that has not changed is the same element (so a click on it is never
+// lost to a redraw), a new one fades in where it lands, one gone fades out,
+// and every row still there slides from where it was to where it now is.
+function liveRows(body, rows) {
+  var still = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  var was = {}, at = {};
+  Array.prototype.forEach.call(body.querySelectorAll('.live-item[data-id]:not(.leaving)'), function(el) {
+    was[el.getAttribute('data-id')] = el;
+    at[el.getAttribute('data-id')] = el.getBoundingClientRect().top;
   });
+  var known = Object.keys(was).length > 0;
+  Array.prototype.forEach.call(body.querySelectorAll('.live-empty, .live-item:not([data-id])'), function(el) { el.remove(); });
+  var keep = {}, order = [];
+  rows.forEach(function(it) {
+    var sig = JSON.stringify([it.label, it.status, it.href, it.tag, it.state]);
+    var el = it.id && was[it.id];
+    if (!el || el.getAttribute('data-sig') !== sig) {
+      var t = document.createElement('template');
+      t.innerHTML = liveRow(it);
+      var fresh = t.content.firstChild;
+      fresh.setAttribute('data-sig', sig);
+      if (el) el.replaceWith(fresh);
+      else if (known && !still) {
+        // Once in: rows are re-placed on every draw, and a class left on
+        // would play its entrance again each time.
+        fresh.classList.add('arriving');
+        fresh.addEventListener('animationend', function() { this.classList.remove('arriving'); }, {once: true});
+      }
+      el = fresh;
+    }
+    if (it.id) keep[it.id] = true;
+    order.push(el);
+  });
+  Object.keys(was).forEach(function(id) {
+    if (keep[id]) return;
+    var el = was[id];
+    if (still) { el.remove(); return; }
+    el.style.maxHeight = el.offsetHeight + 'px';
+    el.getBoundingClientRect();
+    el.classList.add('leaving');
+    setTimeout(function() { el.remove(); }, 450);
+  });
+  order.forEach(function(el) { body.insertBefore(el, body.querySelector('.live-item.leaving')); });
+  liveFit(body);
+  if (still) return;
+  order.forEach(function(el) {
+    var id = el.getAttribute('data-id');
+    if (!id || at[id] === undefined) return;
+    var dy = at[id] - el.getBoundingClientRect().top;
+    if (!dy) return;
+    el.style.transition = 'none';
+    el.style.transform = 'translateY(' + dy + 'px)';
+    el.getBoundingClientRect();
+    el.style.transition = 'transform 0.45s ease';
+    el.style.transform = '';
+  });
+}
+// liveFit sets Running now's height to the bottom of its third row, so it
+// shows three whole rows and scrolls to the rest; with three or fewer it takes
+// what they need.
+var liveShows = 3;
+function liveFit(body) {
+  if (!body.closest('.live-band')) return;
+  var items = body.querySelectorAll('.live-item:not(.leaving)');
+  if (items.length <= liveShows) { body.style.maxHeight = 'none'; return; }
+  var last = items[liveShows - 1];
+  body.style.maxHeight = (last.offsetTop + last.offsetHeight + 1) + 'px';
+}
+window.addEventListener('resize', function() {
+  document.querySelectorAll('.live-band .live-body').forEach(liveFit);
+});
+function startLive(card) {
+  var src = card.getAttribute('data-live');
+  var every = Math.max(5, parseInt(card.getAttribute('data-every'), 10) || 30);
+  var load = function() {
+    fetch(src, {credentials: 'same-origin'}).then(function(r) {
+      if (!r.ok) throw new Error(r.status);
+      return r.json();
+    }).then(function(v) { drawLive(card, v || {}); }, function() {
+      card.querySelector('.live-body').innerHTML = '<div class="live-empty">Could not load this right now.</div>';
+    });
+  };
+  load();
+  setInterval(load, every * 1000);
 }
 // The running rows' spinners turn together. Each frame edits the glyph's text
 // node in place: replacing a link's content as it is clicked can swallow the
@@ -563,8 +701,7 @@ if (!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)')
 }
 // The masthead builds itself once, then hands its squares to the heartbeat.
 setTimeout(function() { document.getElementById('logo').classList.remove('play'); }, 1800);
-refreshLive();
-setInterval(refreshLive, 10000);
+document.querySelectorAll('.card.live[data-live]').forEach(startLive);
 </script>
 <script src="/_ui/panel.js"></script>
 %SECTIONS%

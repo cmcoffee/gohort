@@ -10,7 +10,9 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cmcoffee/gohort/apps/orchestrate"
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/appadmin"
 	"github.com/cmcoffee/gohort/core/appreach"
 	"github.com/cmcoffee/gohort/core/appstores"
@@ -490,4 +492,51 @@ type movingStores struct {
 
 func (m *movingStores) MoveGrants(from, to appstores.App) {
 	m.moved = append(m.moved, from.Owner+"/"+from.Slug+">"+to.Owner+"/"+to.Slug)
+}
+
+// My Apps is where apps are made and changed. Someone who only uses apps
+// shared with them (owns none, maintains none, cannot reach Builder) has
+// nothing to do there, so its card stays off their dashboard; their apps
+// arrive as cards of their own. The owner, a maintainer, an administrator and
+// anyone who can make an app with Builder keep it.
+func TestMyAppsIsOffTheDashboardOfSomeoneWhoOnlyUsesApps(t *testing.T) {
+	T, team, _ := groupShareFixture(t)
+	prev := agenthost.Get()
+	t.Cleanup(func() { agenthost.Register(prev) })
+	agenthost.Register(&orchestrate.OrchestrateApp{})
+	if err := T.setGroupShare("alice", "tally", team.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	AuthSetUser(AuthDB(), "root", "pw", true)
+	hidden := func(user string) bool {
+		r := httptest.NewRequest(http.MethodGet, "/", nil)
+		r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(AuthDB(), user)})
+		return T.WebCardHidden(r)
+	}
+	if !hidden("bob") {
+		t.Error("bob only uses tally, and has My Apps")
+	}
+	for _, user := range []string{"alice", "root"} {
+		if hidden(user) {
+			t.Errorf("%s lost My Apps", user)
+		}
+	}
+	if err := T.setMaintainer("alice", "tally", "bob", true); err != nil {
+		t.Fatal(err)
+	}
+	if hidden("bob") {
+		t.Error("bob maintains tally, and lost My Apps")
+	}
+	if err := T.setMaintainer("alice", "tally", "bob", false); err != nil {
+		t.Fatal(err)
+	}
+	AuthSetUserApps(AuthDB(), "bob", []string{"/apps", agenthost.Get().WebPath()})
+	if hidden("bob") {
+		t.Error("bob can make an app with Builder, and lost My Apps")
+	}
+	// An administrator keeps it with no Builder at all.
+	agenthost.Register(nil)
+	if hidden("root") {
+		t.Error("an administrator lost My Apps")
+	}
 }

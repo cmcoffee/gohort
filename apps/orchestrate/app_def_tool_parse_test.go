@@ -77,7 +77,7 @@ func TestAppActionDefs_Schedule(t *testing.T) {
 	acts, notes := appActionDefs([]any{
 		// 0: below the floor → floored, with a note.
 		map[string]any{"name": "refresh", "script": "print('{}')",
-			"schedule": map[string]any{"interval_seconds": float64(60), "max_idle_days": float64(7)}},
+			"schedule": map[string]any{"interval_seconds": float64(10), "max_idle_days": float64(7)}},
 		// 1: cron + interval → cron wins, interval dropped, with a note.
 		map[string]any{"name": "daily", "script": "print('{}')",
 			"schedule": map[string]any{"cron": "MON 09:00", "interval_seconds": float64(3600)}},

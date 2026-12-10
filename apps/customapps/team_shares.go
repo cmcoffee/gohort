@@ -38,6 +38,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/appadmin"
 	"github.com/cmcoffee/gohort/core/applocal"
 	"github.com/cmcoffee/gohort/core/jsonapi"
@@ -134,6 +135,29 @@ func (T *CustomApps) WebOpensFor(r *http.Request) bool {
 	}
 	spec, ok := loadSpec(owner, slug)
 	return ok && !spec.Disabled && teamShareOpens(AuthCurrentUser(r), spec)
+}
+
+// WebCardHidden leaves My Apps off the dashboard of someone with nothing to
+// do here but open apps shared with them: they own none, maintain none, and
+// cannot reach Builder to make one. Those apps still arrive on their dashboard
+// as cards of their own, and /apps stays open to them.
+func (T *CustomApps) WebCardHidden(r *http.Request) bool {
+	user := AuthCurrentUser(r)
+	if T == nil || user == "" || RequestIsAdmin(r) {
+		return false
+	}
+	if orch := agenthost.Get(); orch != nil && UserHasAppAccess(r, orch.WebPath()) {
+		return false
+	}
+	if len(listSpecs(user)) > 0 {
+		return false
+	}
+	for slug, owner := range ListSharedOwners(T.DB, sharedAppsIndex) {
+		if spec, ok := loadSpec(owner, slug); ok && spec.MaintainedBy(user) {
+			return false
+		}
+	}
+	return true
 }
 
 // DashboardCards puts each app shared with the viewer through a team on

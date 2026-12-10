@@ -128,6 +128,19 @@ func bandGear(name string, fresh int) string {
 	return fmt.Sprintf(`<button type="button" class="band-gear" data-band="%s" title="Arrange %s" aria-label="Arrange %s">%s%s</button>`, e, e, e, gearGlyphSVG, badge)
 }
 
+// liveBandHTML is a section of live cards drawn as what it is, a readout of
+// what is happening, not a place to start something: its title and figures
+// on the frame's line, the rows straight inside with no card around them,
+// and no gear (there is nothing in it to arrange). It is quiet while idle and
+// marked while work runs (drawLive sets active).
+func liveBandHTML(name, link, cards string) string {
+	title := html.EscapeString(name)
+	if link != "" {
+		title = `<a class="live-link" href="` + html.EscapeString(link) + `">` + title + `</a>`
+	}
+	return `<div class="cluster band live-band"><div class="cluster-head"><span>` + title + `<span class="live-figs"></span></span></div><div class="cluster-grid">` + cards + `</div></div>`
+}
+
 // emptyBand is a section with nothing showing: its heading and gear, and a
 // line saying where its cards are chosen.
 func emptyBand(name, gear string) string {
@@ -275,7 +288,6 @@ func serve_dashboard(w http.ResponseWriter, r *http.Request, apps []dashApp, not
 	}
 	html = strings.Replace(html, "%NOTICES%", dashboardNotices(notices)+startHTML, 1)
 	html = strings.Replace(html, "%AUTH%", auth_html, 1)
-	html = strings.Replace(html, "%LIVEHEAD%", liveSessionsHead(r), 1)
 	html = strings.Replace(html, "%CARDS%", cards, 1)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -283,16 +295,6 @@ func serve_dashboard(w http.ResponseWriter, r *http.Request, apps []dashApp, not
 	// a browser may serve its earlier copy when the back arrow returns here.
 	w.Header().Set("Cache-Control", "no-store")
 	fmt.Fprint(w, html)
-}
-
-// liveSessionsHead is the live panel's heading: a link to the page that
-// lists every session for a viewer who may open it, and a plain heading for
-// one who may not, so a dashboard offers nobody a page that refuses them.
-func liveSessionsHead(r *http.Request) string {
-	if UserHasAppAccess(r, "/monitor") {
-		return `<a href="/monitor" style="color:inherit;text-decoration:none">Live Sessions &rarr;</a>`
-	}
-	return "Live Sessions"
 }
 
 // dashboardPageHTML is the dashboard page, filled in by serve_dashboard at
@@ -303,6 +305,10 @@ var dashboardPageHTML string
 
 // renderDashCard writes one app's card.
 func renderDashCard(b *strings.Builder, a dashApp, extraCls string) {
+	if a.live != "" {
+		renderLiveCard(b, a)
+		return
+	}
 	// Escaped: a published agent's name and description are typed by its
 	// owner and shown on other people's dashboards, and a custom app's by
 	// whoever wrote it. A link carrying a query opens as written.
@@ -340,6 +346,31 @@ func renderDashCard(b *strings.Builder, a dashApp, extraCls string) {
 		html.EscapeString(a.name), marks, html.EscapeString(a.desc))
 }
 
+// renderLiveCard writes a live card (DashboardCard.Live): its name, where it
+// leads if anywhere, and an empty body the page's script fills from its
+// source and keeps filling. Not a link as a whole, as other cards are: its
+// rows are links of their own.
+func renderLiveCard(b *strings.Builder, a dashApp) {
+	name := html.EscapeString(a.name)
+	if a.link != "" {
+		name = `<a class="live-link" href="` + html.EscapeString(a.link) + `">` + name + `</a>`
+	}
+	marks := ""
+	if a.fresh {
+		marks = `<span class="card-marks"><span class="card-new">New</span></span>`
+	}
+	every := a.every
+	if every <= 0 {
+		every = 30
+	}
+	cls := "card live"
+	if a.size == "wide" {
+		cls += " wide"
+	}
+	fmt.Fprintf(b, `<div class="%s" data-kind="%s" data-live="%s" data-every="%d" data-size="%s" title="%s"><div class="card-name">%s%s<span class="live-figs"></span></div><div class="live-body"></div></div>`,
+		cls, cardKind(a), html.EscapeString(a.live), every, html.EscapeString(a.size), html.EscapeString(a.desc), name, marks)
+}
+
 // cardKind is who made what a card opens, which is what its colour says:
 // "builtin" for gohort's own apps, "agent" for an agent, "made" for an app
 // somebody built. A card from a card source names its kind by its group;
@@ -347,7 +378,7 @@ func renderDashCard(b *strings.Builder, a dashApp, extraCls string) {
 // source offers was made by somebody here.
 func cardKind(a dashApp) string {
 	switch {
-	case a.app != nil:
+	case a.app != nil, a.path == runningCardPath:
 		return "builtin"
 	case a.group == "Agents":
 		return "agent"
@@ -363,11 +394,16 @@ type dashCards struct {
 	family       []dashApp
 	bandNames    []string
 	bandCards    map[string]*strings.Builder
+	// liveOnly marks a band holding nothing but live cards, and liveLink is
+	// where its title leads: such a band is drawn as a readout, not as a
+	// section of cards (liveBandHTML).
+	liveOnly map[string]bool
+	liveLink map[string]string
 }
 
 // dashboardCards is the cards part of the page.
 func dashboardCards(apps []dashApp, bands dashBands) string {
-	dc := &dashCards{bandCards: map[string]*strings.Builder{}}
+	dc := &dashCards{bandCards: map[string]*strings.Builder{}, liveOnly: map[string]bool{}, liveLink: map[string]string{}}
 	dc.sort(apps)
 	return dc.draw(bands)
 }
@@ -414,6 +450,11 @@ func (dc *dashCards) sort(apps []dashApp) {
 			b = &strings.Builder{}
 			dc.bandCards[band] = b
 			dc.bandNames = append(dc.bandNames, band)
+			dc.liveOnly[band] = true
+		}
+		dc.liveOnly[band] = dc.liveOnly[band] && a.live != ""
+		if a.link != "" {
+			dc.liveLink[band] = a.link
 		}
 		renderDashCard(b, a, extra)
 	}
@@ -468,6 +509,10 @@ func (dc *dashCards) draw(bands dashBands) string {
 				cards.WriteString(emptyBand(name, gear))
 				continue
 			}
+			if dc.liveOnly[name] {
+				cards.WriteString(liveBandHTML(name, dc.liveLink[name], b.String()))
+				continue
+			}
 			fmt.Fprintf(&cards, `<div class="cluster band"><div class="cluster-head"><span>%s</span>%s</div><div class="cluster-grid">%s</div></div>`,
 				html.EscapeString(name), gear, b.String())
 		}
@@ -491,10 +536,17 @@ func (dc *dashCards) draw(bands dashBands) string {
 // only one kind gets the cards with no heading at all. No frames and no
 // gears: a few cards in an outlined section each read as an empty system.
 func simpleDashboardCards(apps []dashApp) string {
-	var agents, rest strings.Builder
+	var live, agents, rest strings.Builder
 	na, nr := 0, 0
 	for _, a := range apps {
 		a.tag = "" // whose it is is the full dashboard's detail
+		if a.live != "" {
+			// Above both, as the readout the full dashboard draws.
+			var c strings.Builder
+			renderDashCard(&c, a, "")
+			live.WriteString(liveBandHTML(chooseStr(a.group, a.name), a.link, c.String()))
+			continue
+		}
 		if cardKind(a) == "agent" {
 			renderDashCard(&agents, a, "")
 			na++
@@ -514,7 +566,11 @@ func simpleDashboardCards(apps []dashApp) string {
 		return `<section class="simple" data-kind="` + kind + `">` + head + `<div class="simple-grid">` + b.String() + `</div></section>`
 	}
 	headed := na > 0 && nr > 0
-	return section(&agents, "Agents", "agent", na, headed) + section(&rest, "Apps", "app", nr, headed)
+	out := ""
+	if live.Len() > 0 {
+		out = live.String()
+	}
+	return out + section(&agents, "Agents", "agent", na, headed) + section(&rest, "Apps", "app", nr, headed)
 }
 
 // dashboardAuthBar is the account bar for a signed-in viewer, and nothing

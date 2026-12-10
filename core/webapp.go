@@ -114,6 +114,20 @@ type DashboardCard struct {
 	// They can still switch it off there. What they were offered before it
 	// arrived this way stays as they left it.
 	Arrives bool
+	// Live makes it a live card, showing what is happening now rather than a
+	// description: a GET the dashboard polls every LiveEvery seconds (zero
+	// reads as 30) for {"figures": [{"label", "value"}], "rows": [{"label",
+	// "status", "href", "tag", "state"}], "empty", "active"}, a row's state
+	// being "running", "queued", "new" or "updated". Drawn at card size as
+	// its figures, or wide, across its section, as its rows. LiveSizes are
+	// the sizes it may take ("card", "wide"), the first its default; empty
+	// reads as card alone. The person picks among them from its section's
+	// gear. On a live card Path is only its key; Link is where its name
+	// leads, blank for nowhere.
+	Live      string
+	LiveEvery int
+	LiveSizes []string
+	Link      string
 }
 
 // DashboardCardSource is implemented by WebApps that contribute

@@ -21,6 +21,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -515,19 +516,29 @@ type AppSchedule struct {
 
 // ScheduleFromSetting reads a setting's value as when a scheduled action runs:
 // a time of day ("06:00", daily), a schedule in NextCronOccurrence's form
-// ("MON,FRI 09:00", "weekdays 07:30"), or a whole number of minutes ("30",
-// floored to MinAppScheduleSeconds). Exactly one of secs and cron is set when
-// err is nil.
+// ("MON,FRI 09:00", "weekdays 07:30"), a whole number of minutes ("30"), or a
+// whole number with its unit ("45s", "45 seconds", "5m", "2 hours"). Every
+// cadence is floored to MinAppScheduleSeconds. A bare number stays minutes:
+// it is what owners have saved, and reading it as seconds would change their
+// apps. Exactly one of secs and cron is set when err is nil.
 func ScheduleFromSetting(v string) (secs int, cron string, err error) {
 	v = strings.TrimSpace(v)
 	if v == "" {
 		return 0, "", fmt.Errorf("no time is set")
 	}
-	if n, nerr := strconv.Atoi(v); nerr == nil {
+	if m := settingCadence.FindStringSubmatch(strings.ToLower(v)); m != nil {
+		n, _ := strconv.Atoi(m[1])
 		if n <= 0 {
-			return 0, "", fmt.Errorf("%q minutes is not a cadence", v)
+			return 0, "", fmt.Errorf("%q is not a cadence", v)
 		}
-		secs = n * 60
+		unit := 60
+		switch m[2] {
+		case "s", "sec", "secs", "second", "seconds":
+			unit = 1
+		case "h", "hr", "hrs", "hour", "hours":
+			unit = 3600
+		}
+		secs = n * unit
 		if secs < MinAppScheduleSeconds {
 			secs = MinAppScheduleSeconds
 		}
@@ -537,15 +548,22 @@ func ScheduleFromSetting(v string) (secs int, cron string, err error) {
 		v = "daily " + v
 	}
 	if _, cerr := NextCronOccurrence(v, time.Now()); cerr != nil {
-		return 0, "", fmt.Errorf("%q is not a time like 06:00, a schedule like MON,FRI 09:00, or a number of minutes", strings.TrimPrefix(v, "daily "))
+		return 0, "", fmt.Errorf("%q is not a time like 06:00, a schedule like MON,FRI 09:00, a number of minutes, or a number with its unit like 45s", strings.TrimPrefix(v, "daily "))
 	}
 	return 0, v, nil
 }
 
-// MinAppScheduleSeconds floors a background action's cadence. Unattended network
-// in the owner's sandbox warrants a higher floor than the trigger engine's
-// foreground minimum (minTriggerInterval, 30s).
-const MinAppScheduleSeconds = 300
+// settingCadence is a cadence a setting gives as a number: bare (minutes) or
+// with its unit.
+var settingCadence = regexp.MustCompile(`^(\d+)\s*(|s|sec|secs|second|seconds|m|min|mins|minute|minutes|h|hr|hrs|hour|hours)$`)
+
+// MinAppScheduleSeconds floors a background action's cadence: the same 30
+// seconds as the trigger engine's floor (minTriggerInterval) and a watch's, so
+// an app polling an outside system (a tracker's issues) can look live. A run
+// costs about a tenth of a second of sandbox start and script (measured
+// 2026-12-10), and a trigger re-arms only when its fire ends, so a slow run
+// delays the next rather than piling up. It was 300.
+const MinAppScheduleSeconds = 30
 
 // Scheduled reports whether this schedule actually fires (nil-safe: an action
 // with no Schedule returns false).

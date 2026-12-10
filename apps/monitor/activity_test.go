@@ -111,3 +111,35 @@ func TestFinishedWorkIsCapped(t *testing.T) {
 		t.Errorf("newest first: %s", kept[0].entry.ID)
 	}
 }
+
+// The dashboard's Running now keeps the last few finished below what runs,
+// and asks this page for them: newest first, at most as many as asked, each
+// with where it opens.
+func TestTheDashboardGetsTheLastFinished(t *testing.T) {
+	now := time.Now()
+	work.mu.Lock()
+	saved := work.ended
+	work.ended = nil
+	for i := 0; i < 4; i++ {
+		work.ended = append(work.ended, &seenWork{entry: LiveEntry{ID: "job-" + string(rune('a'+i)), App: "Research", Path: "/research", Label: "q"},
+			since: now.Add(-time.Hour), ended: now.Add(-time.Duration(i+1) * time.Minute)})
+	}
+	work.mu.Unlock()
+	t.Cleanup(func() { work.mu.Lock(); work.ended = saved; work.mu.Unlock() })
+
+	var T MonitorApp
+	got := T.RecentlyFinished(httptest.NewRequest("GET", "/api/dashboard/running", nil), 3)
+	if len(got) != 3 || got[0].ID != "job-a" || got[2].ID != "job-c" {
+		t.Fatalf("the last three, newest first: %+v", got)
+	}
+	if got[0].Status == "" || got[0].App != "Research" {
+		t.Errorf("a finished row says what it was and when it ended: %+v", got[0])
+	}
+	rows := []monitorRow{
+		{ID: "run-1", Name: "helper", Run: true, Running: true},
+		{ID: "run-0", Name: "helper", Run: true, Status: "completed 1m0s ago", ended: now.Add(-time.Minute)},
+	}
+	if got := lastFinished(rows, 5); len(got) != 1 || got[0].ID != "run-0" || got[0].Href != runLinkPrefix+"run-0" || got[0].Label != "helper" {
+		t.Errorf("only the finished run, opening its own row: %+v", got)
+	}
+}
