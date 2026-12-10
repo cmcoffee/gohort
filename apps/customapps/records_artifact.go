@@ -38,6 +38,7 @@ type appRecordsArtifact struct{ app *CustomApps }
 
 func (*appRecordsArtifact) ArtifactType() string  { return "app_records" }
 func (*appRecordsArtifact) UserImportable() bool  { return true }
+func (*appRecordsArtifact) HomeApp() string       { return "/apps" }
 func (*appRecordsArtifact) OptInDependency() bool { return true }
 func (*appRecordsArtifact) ImportsLate() bool     { return true }
 

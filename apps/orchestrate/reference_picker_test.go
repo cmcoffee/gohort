@@ -26,7 +26,8 @@ func newTestOrchestrate(t *testing.T) (*OrchestrateApp, Database, string) {
 	t.Helper()
 	root := &DBase{Store: kvlite.MemStore()}
 	adb := &DBase{Store: kvlite.MemStore()}
-	adb.Set(AuthTable, "user:alice", AuthUser{Username: "alice"})
+	// alice builds: what she imports lands where she keeps it.
+	adb.Set(AuthTable, "user:alice", AuthUser{Username: "alice", Apps: []string{"/orchestrate", "/apps", "/extensions", "/knowledge"}})
 	prev := AuthDB
 	AuthDB = func() Database { return adb }
 	t.Cleanup(func() { AuthDB = prev })

@@ -52,6 +52,7 @@ type appHistoryArtifact struct{}
 
 func (appHistoryArtifact) ArtifactType() string  { return appHistoryArtifactType }
 func (appHistoryArtifact) UserImportable() bool  { return true }
+func (appHistoryArtifact) HomeApp() string       { return "/apps" }
 func (appHistoryArtifact) OptInDependency() bool { return true }
 func (appHistoryArtifact) ImportsLate() bool     { return true }
 

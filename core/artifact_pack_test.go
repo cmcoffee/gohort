@@ -582,6 +582,56 @@ func TestAUserImportTakesOnlyUserImportableTypes(t *testing.T) {
 	}
 }
 
+// homedFake is a user kind kept in an app, as an agent is kept in
+// Orchestrate.
+type homedFake struct{ sniffingFake }
+
+func (*homedFake) HomeApp() string { return "/orchestrate" }
+
+// A person's import brings in a kind only when they can open the app it is
+// kept in: someone given only finished apps to use creates nothing by
+// importing a file, and the preview says so before anything happens. A kind
+// kept nowhere in particular is not held back, and an administrator's import
+// takes everything.
+func TestAUserImportSkipsAKindKeptInAnAppTheyCannotOpen(t *testing.T) {
+	withUsers(t)
+	AuthSetUser(AuthDB(), "bo", "pw", false)
+	AuthSetUser(AuthDB(), "cy", "pw", false)
+	AuthSetUserApps(AuthDB(), "cy", []string{"/orchestrate"})
+	homed := &homedFake{sniffingFake{fakeArtifact{typ: "agent"}}}
+	loose := &sniffingFake{fakeArtifact{typ: "pipeline"}}
+	withFakeTypes(t, homed, loose)
+	bundle := []byte(`{"bundle": "` + ArtifactBundleFormat + `", "artifacts": [
+		{"type": "agent", "name": "a", "recipe": "a"},
+		{"type": "pipeline", "name": "p", "recipe": "p"}]}`)
+
+	pv, err := PreviewArtifactBundleAsUser(nil, bundle, "bo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if pv.WouldImport != 1 || pv.Items[0].Action != "skip" || !strings.Contains(pv.Items[0].Detail, "/orchestrate") {
+		t.Fatalf("preview for someone without the app: %+v", pv)
+	}
+	res, err := ImportArtifactBundleAsUser(nil, bundle, "bo")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := homed.recipes["a"]; ok || res.Skipped != 1 {
+		t.Errorf("a kind was imported by someone who cannot open its app: %+v", res)
+	}
+	if _, ok := loose.recipes["p"]; !ok {
+		t.Error("a kind kept nowhere in particular was held back")
+	}
+	homed.recipes, loose.recipes = nil, nil
+	if res, _ := ImportArtifactBundleAsUser(nil, bundle, "cy"); res.Imported != 2 {
+		t.Errorf("someone with the app could not import its kind: %+v", res)
+	}
+	homed.recipes, loose.recipes = nil, nil
+	if res, _ := ImportArtifactBundle(nil, bundle, "bo"); res.Imported != 2 {
+		t.Errorf("the administrator's import held a kind back: %+v", res)
+	}
+}
+
 // A user's export is their own artifacts and nothing deployment-wide: an admin
 // kind is refused outright, every selector resolves in the user's namespace
 // whatever owner it named, and the dependency closure leaves out
@@ -879,5 +929,19 @@ func TestAConnectorImportedOverADifferentOneIsNumbered(t *testing.T) {
 		{Type: "connector", Name: "finder", Recipe: json.RawMessage(`{"name":"finder","kind":"test_auto_import_b","spec":` + spec + `}`)}}})
 	if res, _ := ImportArtifactBundle(db, data, "admin"); res.Imported != 1 || res.Outcomes[0].Name != "finder-4" {
 		t.Errorf("another kind: %+v", res.Outcomes)
+	}
+}
+
+// Every kind an ordinary user may import names the app it is kept in, so a
+// new kind cannot slip past the import's check on what the importer can open.
+func TestEveryUserImportableKindNamesItsApp(t *testing.T) {
+	for name := range artifactTypes {
+		if !artifactTypeUserImportable(name) {
+			continue
+		}
+		at, _ := lookupArtifactType(name)
+		if h, ok := at.(artifactHome); !ok || strings.TrimSpace(h.HomeApp()) == "" {
+			t.Errorf("%s may be imported by a user but names no app it is kept in", name)
+		}
 	}
 }

@@ -1085,11 +1085,26 @@ func isBuilderAgent(agentID string) bool {
 // wake has nobody there to approve them, so Builder is not an option on
 // those turns at all: not listed, not callable. The agent says what it would
 // have Builder change, and the owner asks for it from the chat.
+//
+// And only for a person who builds (personBuilds): Builder works in the
+// account of whoever the turn is for, so an agent shared with someone given
+// only finished apps and agents to use must not build for them.
 func (t *chatTurn) canDispatchBuilder() bool {
 	if t == nil || !t.watched() {
 		return false
 	}
-	return builderDispatchAllowed(t.agent)
+	return builderDispatchAllowed(t.agent) && personBuilds(t.user)
+}
+
+// personBuilds reports whether user is somebody things are built for: they
+// can open Orchestrate or My Apps, where what Builder makes is kept and
+// approved.
+func personBuilds(user string) bool {
+	if AuthDB == nil || !AuthHasUsers(AuthDB()) {
+		return true
+	}
+	u, ok := AuthGetUser(AuthDB(), strings.TrimSpace(user))
+	return ok && (u.OpensApp(AuthDB(), "/orchestrate") || u.OpensApp(AuthDB(), "/apps"))
 }
 
 // builderUnreachable is why this turn cannot hand work to Builder, in words
@@ -1103,6 +1118,9 @@ func (t *chatTurn) builderUnreachable() string {
 	}
 	if !builderDispatchAllowed(t.agent) {
 		return "Builder, which builds and fixes tools, agents and apps, cannot take work from you: \"Can dispatch Builder\" is off for you (your Security & Access). When the person wants something built or fixed, do not pass it to another agent instead: tell them plainly, and that they can open Builder from the agent picker and ask there, or switch \"Can dispatch Builder\" on for you."
+	}
+	if t.watched() && !personBuilds(t.user) {
+		return "Builder, which builds and fixes tools, agents and apps, does not build for the person you are talking with: they use what they are given and do not build. When they want something built, changed or fixed, do not pass it to another agent instead: tell them plainly that whoever provides this agent can make the change."
 	}
 	return "Builder, which builds and fixes tools, agents and apps, cannot be asked on this run: nobody is watching it to approve what Builder changes. When something should be built or fixed, do not pass it to another agent instead: say what you would have Builder change and why, so the person can ask for it from gohort's chat."
 }

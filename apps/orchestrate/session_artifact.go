@@ -77,6 +77,7 @@ func RegisterSessionArtifactType(app *OrchestrateApp) {
 
 func (*sessionArtifact) ArtifactType() string { return "session" }
 func (*sessionArtifact) UserImportable() bool { return true }
+func (*sessionArtifact) HomeApp() string      { return "/orchestrate" }
 func (*sessionArtifact) ImportsLate() bool    { return true }
 
 func (*sessionArtifact) ImportFollowUp() string {

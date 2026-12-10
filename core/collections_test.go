@@ -374,7 +374,7 @@ func collectionTestUsers(t *testing.T, users ...string) {
 	t.Helper()
 	adb := &DBase{Store: kvlite.MemStore()}
 	for _, u := range users {
-		adb.Set(AuthTable, "user:"+u, AuthUser{Username: u})
+		adb.Set(AuthTable, "user:"+u, AuthUser{Username: u, Apps: []string{"/orchestrate", "/apps", "/extensions", "/knowledge"}})
 	}
 	prev := AuthDB
 	AuthDB = func() Database { return adb }

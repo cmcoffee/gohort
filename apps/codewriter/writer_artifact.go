@@ -34,6 +34,7 @@ type writerArtifact struct{ app *CodeWriterAgent }
 
 func (*writerArtifact) ArtifactType() string { return "writer" }
 func (*writerArtifact) UserImportable() bool { return true }
+func (*writerArtifact) HomeApp() string      { return "/codewriter" }
 func (*writerArtifact) ImportsLate() bool    { return true }
 
 func (w *writerArtifact) store(owner string) Database {

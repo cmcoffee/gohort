@@ -544,3 +544,30 @@ func TestTheGearWindowIsTheSharedTable(t *testing.T) {
 		}
 	}
 }
+
+// The live panel links to the page that lists every session only for a
+// viewer who may open it: one without it is shown the heading, not a link
+// that refuses them.
+func TestLiveSessionsLinksOnlyForWhoCanOpenIt(t *testing.T) {
+	withUsers(t)
+	AuthSetUser(AuthDB(), "bo", "pw", false)
+	host := dashboardHost{}
+	page := func(user string) string {
+		w := httptest.NewRecorder()
+		host.handleRoot(w, asUser(t, "/", user))
+		return w.Body.String()
+	}
+	if p := page("dale"); !strings.Contains(p, `href="/monitor"`) {
+		t.Error("an administrator is not offered the live sessions page")
+	}
+	p := page("bo")
+	if strings.Contains(p, `href="/monitor"`) {
+		t.Error("a viewer without the live sessions page is offered it")
+	}
+	if !strings.Contains(p, "<h3>Live Sessions</h3>") {
+		t.Error("the live panel lost its heading")
+	}
+	if strings.Contains(p, "%LIVEHEAD%") {
+		t.Error("the heading was never filled in")
+	}
+}

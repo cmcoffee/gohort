@@ -44,6 +44,7 @@ func (*pipelineArtifact) ArtifactType() string { return "pipeline" }
 
 // UserImportable: a pipeline lands under the importer, unpublished.
 func (*pipelineArtifact) UserImportable() bool { return true }
+func (*pipelineArtifact) HomeApp() string      { return "/orchestrate" }
 
 // SniffsRecipe claims a bare .pipeline.json: a pipeline is its stages.
 func (*pipelineArtifact) SniffsRecipe(fields map[string]json.RawMessage) bool {

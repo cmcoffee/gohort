@@ -43,6 +43,7 @@ func (*guideArtifact) ArtifactType() string { return "guide" }
 
 // UserImportable: a guide lands in the importer's own library, private.
 func (*guideArtifact) UserImportable() bool { return true }
+func (*guideArtifact) HomeApp() string      { return "/scribe" }
 
 func (*guideArtifact) ImportFollowUp() string {
 	return "Private to you, with web research off until you turn it on in its Settings."

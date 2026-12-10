@@ -41,6 +41,7 @@ func (*machineArtifact) ArtifactType() string { return "machine" }
 
 // UserImportable: a machine lands under the importer, unpublished.
 func (*machineArtifact) UserImportable() bool { return true }
+func (*machineArtifact) HomeApp() string      { return "/orchestrate" }
 
 // SniffsRecipe claims a bare .machine.json: a machine is its phases.
 func (*machineArtifact) SniffsRecipe(fields map[string]json.RawMessage) bool {

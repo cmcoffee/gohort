@@ -207,8 +207,8 @@
   #live-panel {
     width: 100%; max-width: var(--dash-w); margin-top: 2rem;
   }
-  #live-panel h3 { color: var(--text-mute, #8b949e); font-size: var(--fs-md, 0.9rem); margin-bottom: 0.75rem; cursor: pointer; }
-  #live-panel h3:hover { color: var(--text, #c9d1d9); }
+  #live-panel h3 { color: var(--text-mute, #8b949e); font-size: var(--fs-md, 0.9rem); margin-bottom: 0.75rem; }
+  #live-panel h3 a:hover { color: var(--text, #c9d1d9) !important; }
   /* A row is a flex LINE THAT MAY BECOME TWO, and every part of that is load
      bearing. In the 320px rail (and on a handset) an app badge, a state badge
      and a status string are all the width there is; the label was flex:1
@@ -453,7 +453,7 @@
   <p class="subtitle">Your models. Your agents. Your rules.</p>
   <div class="notices">%NOTICES%</div>
   <div class="grid">%CARDS%</div>
-  <div id="live-panel"><h3><a href="/monitor" style="color:inherit;text-decoration:none">Live Sessions &rarr;</a></h3><div id="live-list"></div></div>
+  <div id="live-panel"><h3>%LIVEHEAD%</h3><div id="live-list"></div></div>
 <script>
 // The top strip draws its edge once the page has moved off the top.
 (function() {

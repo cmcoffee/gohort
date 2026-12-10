@@ -53,7 +53,7 @@ func TestAnAgentTravelsWithItsScheduleAndItLandsPaused(t *testing.T) {
 		t.Errorf("recipe should name the agent and carry no run state: %+v", r)
 	}
 
-	AuthDB().Set(AuthTable, "user:bob", AuthUser{Username: "bob"})
+	AuthDB().Set(AuthTable, "user:bob", AuthUser{Username: "bob", Apps: []string{"/orchestrate"}})
 	data, _ := json.Marshal(b)
 	res, err := ImportArtifactBundleAsUser(RootDB, data, "bob")
 	if err != nil || res.Imported != 2 {

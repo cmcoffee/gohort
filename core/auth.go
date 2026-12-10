@@ -1149,6 +1149,12 @@ func AuthSetSiteName(db Database, v string) {
 // to access the app at the given path. Admins have access to all apps.
 // When auth is not configured, everyone has access.
 func UserHasAppAccess(r *http.Request, app_path string) bool {
+	return userOpensApp(AuthCurrentUser(r), app_path)
+}
+
+// userOpensApp is UserHasAppAccess for a person by name, where there is no
+// request of theirs to ask about.
+func userOpensApp(username, app_path string) bool {
 	if AuthDB == nil {
 		return true
 	}
@@ -1156,21 +1162,22 @@ func UserHasAppAccess(r *http.Request, app_path string) bool {
 	if !AuthHasUsers(db) {
 		return true
 	}
-	username := AuthCurrentUser(r)
 	if username == "" {
 		return false
 	}
 	user, ok := AuthGetUser(db, username)
-	if !ok {
-		return false
-	}
+	return ok && user.OpensApp(db, app_path)
+}
+
+// OpensApp reports whether u may open the app at app_path: an administrator
+// any, anyone else by their grants and their teams', falling back to the
+// deployment's defaults only when they have neither.
+func (u AuthUser) OpensApp(db Database, app_path string) bool {
 	// Admins can access everything.
-	if user.Admin {
+	if u.Admin {
 		return true
 	}
-	// Determine the user's allowed apps: explicit grants + group expansions,
-	// falling back to deployment defaults only when the user has neither.
-	allowed := AuthResolveUserApps(db, user)
+	allowed := AuthResolveUserApps(db, u)
 	// Empty allowed list means no apps (unless admin).
 	for _, p := range allowed {
 		// Exact grant, OR a grant nested UNDER this path. The nested case

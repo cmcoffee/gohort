@@ -18,8 +18,8 @@ import (
 func accountFixture(t *testing.T) (*Account, map[string]string) {
 	t.Helper()
 	adb := &DBase{Store: kvlite.MemStore()}
-	adb.Set(AuthTable, "user:alice", AuthUser{Username: "alice"})
-	adb.Set(AuthTable, "user:bob", AuthUser{Username: "bob"})
+	adb.Set(AuthTable, "user:alice", AuthUser{Username: "alice", Apps: []string{"/orchestrate", "/apps", "/extensions", "/knowledge"}})
+	adb.Set(AuthTable, "user:bob", AuthUser{Username: "bob", Apps: []string{"/orchestrate", "/apps", "/extensions", "/knowledge"}})
 	prevAuth, prevRoot := AuthDB, RootDB
 	AuthDB = func() Database { return adb }
 	RootDB = &DBase{Store: kvlite.MemStore()}

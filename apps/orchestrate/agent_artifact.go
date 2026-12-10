@@ -36,6 +36,7 @@ func (*agentArtifact) ArtifactType() string { return "agent" }
 // UserImportable: an agent lands private under the importer, its tools pending
 // (see makeImportedAgentInert, queueImportedTools).
 func (*agentArtifact) UserImportable() bool { return true }
+func (*agentArtifact) HomeApp() string      { return "/orchestrate" }
 
 func (*agentArtifact) ImportFollowUp() string {
 	return "Private to you. Any tools of its own are waiting for approval with the rest of the tools."

@@ -78,7 +78,7 @@ func TestAgentMemoryTravelsOnRequestAndAttachesByName(t *testing.T) {
 
 	// A fresh user imports the bundle: the agent lands, then its memory.
 	adb := AuthDB()
-	adb.Set(AuthTable, "user:bob", AuthUser{Username: "bob"})
+	adb.Set(AuthTable, "user:bob", AuthUser{Username: "bob", Apps: []string{"/orchestrate"}})
 	data, _ := json.Marshal(b)
 	res, err := ImportArtifactBundleAsUser(RootDB, data, "bob")
 	if err != nil || res.Imported != 2 {

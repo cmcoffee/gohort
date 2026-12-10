@@ -89,6 +89,47 @@ func TestAnAgentKnowsWhenItCannotReachBuilder(t *testing.T) {
 	}
 }
 
+// Builder builds in the account of whoever a turn is for, so an agent that
+// may reach it does not, on the turn of a person who does not build: someone
+// given only finished apps and agents to use, talking to an agent shared with
+// them. One who can open Orchestrate, or only My Apps, still reaches it.
+func TestBuilderDoesNotBuildForSomeoneWhoDoesNotBuild(t *testing.T) {
+	auth := &DBase{Store: kvlite.MemStore()}
+	prev := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prev })
+	AuthSetUser(auth, "olive", "pw", false)
+	AuthSetUserApps(auth, "olive", []string{"/orchestrate"})
+	AuthSetUser(auth, "ap", "pw", false)
+	AuthSetUserApps(auth, "ap", []string{"/apps"})
+	AuthSetUser(auth, "bo", "pw", false)
+	AuthSetUserApps(auth, "bo", []string{"/agents/helper"})
+
+	udb := &DBase{Store: kvlite.MemStore()}
+	turn := func(user string) *chatTurn {
+		rec := AgentRecord{ID: "a1", Name: "Helper", Owner: "olive", AllowBuilderDispatch: true}
+		return &chatTurn{agent: rec, udb: udb, user: user, askVia: approveEveryChange}
+	}
+	for _, user := range []string{"olive", "ap"} {
+		if !turn(user).canDispatchBuilder() {
+			t.Errorf("%s builds, and was kept from Builder", user)
+		}
+	}
+	bo := turn("bo")
+	if bo.canDispatchBuilder() {
+		t.Fatal("Builder was offered on the turn of someone who does not build")
+	}
+	if why := bo.builderUnreachable(); !strings.Contains(why, "does not build for the person") {
+		t.Errorf("the agent is not told why: %q", why)
+	}
+	if _, _, err := bo.agentsRunGate(map[string]any{"agent": "builder", "message": "make me an app"}); err == nil || !strings.Contains(err.Error(), "does not build for the person") {
+		t.Errorf("run on Builder for someone who does not build: %v", err)
+	}
+	if _, err := bo.agentsGetAction(map[string]any{"agent": "Builder"}); err == nil {
+		t.Error("Builder was shown to the agent on the turn of someone who does not build")
+	}
+}
+
 // The note reaches the prompt both ways an agent runs: its own turn, and a
 // dispatch to it (an owned sub-agent, which has no fleet block, gets none).
 func TestTheBuilderNoteReachesThePrompt(t *testing.T) {

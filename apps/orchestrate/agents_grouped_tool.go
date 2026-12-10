@@ -1035,7 +1035,7 @@ func (t *chatTurn) agentsRunGate(args map[string]any) (AgentRecord, string, erro
 	if isBuilderAgent(target.ID) && !t.watched() {
 		return AgentRecord{}, "", fmt.Errorf("agents(run, agent=%q) refused: Builder is offered only in a conversation the user is watching in gohort, because what Builder changes has to be approved by them there, and nobody is watching this one. Do not try to reach it another way. Say what you would have Builder change and why, so the user can ask for it from gohort's chat", key)
 	}
-	if isBuilderAgent(target.ID) && !builderDispatchAllowed(t.agent) {
+	if isBuilderAgent(target.ID) && !t.canDispatchBuilder() {
 		return AgentRecord{}, "", fmt.Errorf("agents(run, agent=%q) refused. %s", key, t.builderUnreachable())
 	}
 	// seed-chat is retired from every surface, dispatch included — an

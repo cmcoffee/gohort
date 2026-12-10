@@ -221,6 +221,7 @@ func (toolArtifact) ArtifactType() string { return "tool" }
 
 // UserImportable: a tool lands in the importer's PENDING pool; an admin approves it.
 func (toolArtifact) UserImportable() bool { return true }
+func (toolArtifact) HomeApp() string      { return "/extensions" }
 
 func (toolArtifact) ImportFollowUp() string {
 	return "Waiting for an administrator to approve it (Admin > Tools, Pending). It cannot run until then."
@@ -437,6 +438,7 @@ func (skillArtifact) ArtifactType() string { return "skill" }
 
 // UserImportable: a skill lands disabled in the importer's own namespace.
 func (skillArtifact) UserImportable() bool { return true }
+func (skillArtifact) HomeApp() string      { return "/extensions" }
 
 func (skillArtifact) ImportFollowUp() string {
 	return "Switched off. Read it, then turn it on in Extensions > Skills."
@@ -703,6 +705,7 @@ func (collectionArtifact) ArtifactType() string { return "collection" }
 
 // UserImportable: a collection lands user-scoped under the importer.
 func (collectionArtifact) UserImportable() bool { return true }
+func (collectionArtifact) HomeApp() string      { return "/knowledge" }
 
 func (collectionArtifact) ImportFollowUp() string {
 	return "Its documents are being indexed in the background; search reaches them shortly."
@@ -1260,6 +1263,7 @@ func (customAppArtifact) ArtifactType() string { return "custom_app" }
 
 // UserImportable: an app lands disabled and unshared; sharing stays admin-approved.
 func (customAppArtifact) UserImportable() bool { return true }
+func (customAppArtifact) HomeApp() string      { return "/apps" }
 
 func (customAppArtifact) ImportFollowUp() string {
 	return "Switched off. Read its data-source and action scripts, then Enable it in My Apps."
@@ -1785,6 +1789,7 @@ func (monitorArtifact) ArtifactType() string { return "monitor" }
 
 // UserImportable: a monitor lands paused under the importer, with a fresh token.
 func (monitorArtifact) UserImportable() bool { return true }
+func (monitorArtifact) HomeApp() string      { return "/orchestrate" }
 
 func (monitorArtifact) ImportFollowUp() string {
 	return "Paused. Resume it from the Scheduler when you are ready for it to run."
@@ -2041,6 +2046,7 @@ func (scheduleArtifact) ArtifactType() string { return "schedule" }
 
 // UserImportable: a schedule lands paused under the importer.
 func (scheduleArtifact) UserImportable() bool { return true }
+func (scheduleArtifact) HomeApp() string      { return "/orchestrate" }
 
 // ImportsLate: it runs an agent that may arrive in the same bundle.
 func (scheduleArtifact) ImportsLate() bool { return true }

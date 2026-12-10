@@ -15,8 +15,8 @@ func TestAppRecordsTravelOnRequestIntoAnEmptyCopy(t *testing.T) {
 	savedRoot, savedAuth := RootDB, AuthDB
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	adb := &DBase{Store: kvlite.MemStore()}
-	adb.Set(AuthTable, "user:alice", AuthUser{Username: "alice"})
-	adb.Set(AuthTable, "user:bob", AuthUser{Username: "bob"})
+	adb.Set(AuthTable, "user:alice", AuthUser{Username: "alice", Apps: []string{"/apps"}})
+	adb.Set(AuthTable, "user:bob", AuthUser{Username: "bob", Apps: []string{"/apps"}})
 	AuthDB = func() Database { return adb }
 	t.Cleanup(func() { RootDB, AuthDB = savedRoot, savedAuth })
 

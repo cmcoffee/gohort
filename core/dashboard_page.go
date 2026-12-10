@@ -259,6 +259,7 @@ func serve_dashboard(w http.ResponseWriter, r *http.Request, apps []dashApp, not
 	}
 	html = strings.Replace(html, "%NOTICES%", dashboardNotices(notices)+startHTML, 1)
 	html = strings.Replace(html, "%AUTH%", auth_html, 1)
+	html = strings.Replace(html, "%LIVEHEAD%", liveSessionsHead(r), 1)
 	html = strings.Replace(html, "%CARDS%", cards, 1)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
@@ -266,6 +267,16 @@ func serve_dashboard(w http.ResponseWriter, r *http.Request, apps []dashApp, not
 	// a browser may serve its earlier copy when the back arrow returns here.
 	w.Header().Set("Cache-Control", "no-store")
 	fmt.Fprint(w, html)
+}
+
+// liveSessionsHead is the live panel's heading: a link to the page that
+// lists every session for a viewer who may open it, and a plain heading for
+// one who may not, so a dashboard offers nobody a page that refuses them.
+func liveSessionsHead(r *http.Request) string {
+	if UserHasAppAccess(r, "/monitor") {
+		return `<a href="/monitor" style="color:inherit;text-decoration:none">Live Sessions &rarr;</a>`
+	}
+	return "Live Sessions"
 }
 
 // dashboardPageHTML is the dashboard page, filled in by serve_dashboard at

@@ -74,6 +74,7 @@ func RegisterAgentMemoryArtifactType(app *OrchestrateApp) {
 
 func (*agentMemoryArtifact) ArtifactType() string  { return "agent_memory" }
 func (*agentMemoryArtifact) UserImportable() bool  { return true }
+func (*agentMemoryArtifact) HomeApp() string       { return "/orchestrate" }
 func (*agentMemoryArtifact) OptInDependency() bool { return true }
 func (*agentMemoryArtifact) ImportsLate() bool     { return true }
 

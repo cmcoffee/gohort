@@ -220,6 +220,31 @@ type artifactUserImportable interface {
 	UserImportable() bool
 }
 
+// artifactHome is an OPTIONAL ArtifactType capability: the web path of the
+// app a kind is made and kept in. An ordinary user's import brings the kind
+// in only when they can open that app, so a person given only finished apps
+// and agents to use creates nothing by importing a file. A kind without it is
+// not held back this way.
+type artifactHome interface {
+	HomeApp() string
+}
+
+// userImportRefusal is why an ordinary user's import does not bring in a
+// kind, or "" when it does: an administrator's kind, or one kept in an app
+// the user cannot open.
+func userImportRefusal(typ, user string) string {
+	if !artifactTypeUserImportable(typ) {
+		return adminOnlyArtifactDetail
+	}
+	at, _ := lookupArtifactType(typ)
+	if h, ok := at.(artifactHome); ok {
+		if home := strings.TrimSpace(h.HomeApp()); home != "" && !userOpensApp(user, home) {
+			return "this kind is kept in " + home + ", which you do not have"
+		}
+	}
+	return ""
+}
+
 // artifactOptInDependency is an OPTIONAL capability for a kind that is data
 // rather than a recipe (an agent's memory, an app's records): it rides a
 // dependency closure only when the export names it. Enforced here, on the
@@ -1024,11 +1049,13 @@ func importArtifactBundle(db Database, data []byte, owner string, userOnly bool)
 			res.Skipped++
 			continue
 		}
-		if userOnly && !artifactTypeUserImportable(typ) {
-			res.Outcomes = append(res.Outcomes, ArtifactImportOutcome{
-				Type: typ, Name: artifactRecipeName(a), Status: "skipped", Detail: adminOnlyArtifactDetail})
-			res.Skipped++
-			continue
+		if userOnly {
+			if why := userImportRefusal(typ, owner); why != "" {
+				res.Outcomes = append(res.Outcomes, ArtifactImportOutcome{
+					Type: typ, Name: artifactRecipeName(a), Status: "skipped", Detail: why})
+				res.Skipped++
+				continue
+			}
 		}
 		name, skip, ierr := at.ImportArtifact(db, a.Recipe, owner)
 		if strings.TrimSpace(name) == "" {
@@ -1228,8 +1255,8 @@ func previewArtifactBundle(db Database, data []byte, owner string, userOnly bool
 		switch {
 		case !known:
 			item.Action, item.Detail = "skip", "unknown artifact type"
-		case userOnly && !artifactTypeUserImportable(typ):
-			item.Action, item.Detail = "skip", adminOnlyArtifactDetail
+		case userOnly && userImportRefusal(typ, owner) != "":
+			item.Action, item.Detail = "skip", userImportRefusal(typ, owner)
 		case name == "":
 			item.Action, item.Detail = "skip", "missing artifact name"
 		case importRefused(at, name) != "":
