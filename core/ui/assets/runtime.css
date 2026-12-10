@@ -2670,6 +2670,19 @@ input[type="checkbox"].ui-input { width: auto; }
   color: var(--text); font-size: var(--fs-xs); font-family: inherit; outline: none;
 }
 .ui-rules-mode:focus { border-color: var(--accent); }
+/* Per-row tags (FormField.RowTags): a chip each, then the picker that adds
+ * one, wrapping within their own box so the rule's input keeps the row. */
+.ui-rules-tags {
+  flex: 0 1 auto; max-width: 14rem;
+  display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.2rem;
+}
+.ui-rules-tag {
+  padding: 0.1rem 0.4rem; border-radius: 6px; cursor: pointer;
+  background: transparent; border: 1px solid var(--accent); color: var(--accent);
+  font-size: var(--fs-xs); font-family: inherit; white-space: nowrap;
+}
+.ui-rules-tag-gone { border-color: var(--danger); color: var(--danger); }
+.ui-rules-tag-add { max-width: 9rem; }
 /* Single-rule editor — swapped in place of the list by RowEditor. Sized so a
  * two-sentence rule is visible whole, which is the entire reason it exists. */
 .ui-rules-edit { display: flex; flex-direction: column; gap: 0.6rem; }

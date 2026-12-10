@@ -723,6 +723,12 @@ type FormField struct {
 	// reads the saved lines; the field only keeps the marker on the right row.
 	RowModes []RowMode `json:"row_modes,omitempty"`
 
+	// RowTags gives each row of a Type=="rules" list tags picked from a fixed
+	// list, shown as chips beside the row with a picker that adds one. Like a
+	// mode, each is kept at the front of the row's line; the input shows the
+	// line without them. Nil: no tags.
+	RowTags *RowTags `json:"row_tags,omitempty"`
+
 	// Presets — small inline static list of one-click fills shown
 	// above the input. Click a preset to populate the field with
 	// its value (and save / mark dirty in the usual way). Use for

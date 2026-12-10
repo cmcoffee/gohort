@@ -304,7 +304,7 @@ func alwaysRulesForm() ui.FormPanel {
 			Label:     "Always",
 			Type:      "rules",
 			RowEditor: true,
-			Help:      "What no agent here may do, whatever it is asked: one rule per line, written as a plain instruction. Each is checked on every request, action and reply, and the picker beside it says what happens when one is broken. A rule about one tool starts with its name, as #web_search. Nothing ships here; the list is yours.",
+			Help:      "What no agent here may do, whatever it is asked: one rule per line, written as a plain instruction. Each is checked on every request, action and reply, unless the tool picker beside it binds it to the tools it is about; the other picker says what happens when one is broken. Nothing ships here; the list is yours.",
 			Detail: "A rule that starts with a tool's name, such as \"#web_search Never search for anything about our unreleased products or our customers' names\", is about that tool: it is checked on every call of it, against the call itself (a search's query, a page's address), and only there, so a request or a reply that merely mentions the subject is not a breach. " +
 				"Name every tool that reaches the same thing (#web_search #fetch_url #browse_page): a rule is checked only on the tools it names, so one added later, or one swapped in under another name, is not covered until it is named too. " +
 				"For searches there is a group: #outside_search covers the web search and every research source whose searches leave the network, a source added later included, and leaves out a source set to inside on the Research Sources page, which may search for internal names. A search rule also covers the searches apps make on their own (research runs, pipelines, collections), and a query already judged against the same rules within the hour is not judged again. " +
@@ -314,6 +314,7 @@ func alwaysRulesForm() ui.FormPanel {
 			// same markers, as an agent's own guardrails, because every
 			// agent's guardrail check reads these lines with that parser.
 			RowModes:     alwaysRuleModes,
+			RowTags:      ruleToolTags(),
 			SuggestURL:   "api/rules-assist",
 			AssistPrompt: alwaysAssistPrompt,
 		}, {
@@ -381,6 +382,39 @@ func uncheckedWord(open bool) string {
 	}
 	return "block"
 }
+
+// ruleToolTags is the picker beside each Always rule for the tools it is
+// about: the names the save accepts (rules.RuleToolChoices), kept in the line
+// as "#name", which is the grammar every guardrail check reads. Nil when
+// nothing has said which tools there are, so no picker offers a name the
+// save would refuse.
+func ruleToolTags() *ui.RowTags {
+	names := rules.RuleToolChoices()
+	if len(names) == 0 {
+		return nil
+	}
+	// The search group first, since it is what a search rule usually wants,
+	// then the rest by name.
+	var choices []ui.SelectOption
+	for _, n := range names {
+		if n == outsideSearchTag {
+			choices = append([]ui.SelectOption{{Value: n, Label: n + ": every search that leaves the network"}}, choices...)
+			continue
+		}
+		choices = append(choices, ui.SelectOption{Value: n, Label: n})
+	}
+	return &ui.RowTags{
+		Prefix:  "#",
+		Choices: choices,
+		None:    "any action",
+		Add:     "+ tool",
+		Help:    "Checked on everything an agent does, requests and replies included. Pick a tool to check this rule only when that tool is used, against the call itself.",
+	}
+}
+
+// outsideSearchTag is the group a rule binds to for every search that leaves
+// the network (orchestrate reads it; see the Detail on the Always list).
+const outsideSearchTag = "outside_search"
 
 // alwaysRuleModes are what a breach of an Always rule does. The markers are the
 // guardrail grammar orchestrate's parseGuardrailRule reads ("?" correctable,

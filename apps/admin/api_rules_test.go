@@ -348,3 +348,32 @@ func TestARuleBoundToAMissingToolIsRefusedOrListed(t *testing.T) {
 		t.Errorf("both rules should be kept: %d", n)
 	}
 }
+
+// Each Always rule has a picker for the tools it is about, offering what the
+// save accepts, the search group first, kept in the line as "#name". With
+// nothing saying which tools there are, no picker: it would offer names the
+// save refuses.
+func TestTheAlwaysRulesOfferTheToolsTheyMayBeBoundTo(t *testing.T) {
+	rules.SetRuleBindings(nil, nil)
+	if tags := alwaysRulesForm().Fields[0].RowTags; tags != nil {
+		t.Fatalf("a picker with nothing to offer: %+v", tags)
+	}
+	rules.SetRuleBindings(func() map[string]bool {
+		return map[string]bool{"web_search": true, "outside_search": true, "fetch_url": true}
+	}, func(string) []string { return nil })
+	t.Cleanup(func() { rules.SetRuleBindings(nil, nil) })
+	tags := alwaysRulesForm().Fields[0].RowTags
+	if tags == nil || tags.Prefix != "#" {
+		t.Fatalf("no tool picker: %+v", tags)
+	}
+	var got []string
+	for _, c := range tags.Choices {
+		got = append(got, c.Value)
+	}
+	if strings.Join(got, ",") != "outside_search,fetch_url,web_search" {
+		t.Errorf("choices %v, want the group first then by name", got)
+	}
+	if !strings.Contains(tags.Choices[0].Label, "every search that leaves the network") {
+		t.Errorf("the group is not said in words: %q", tags.Choices[0].Label)
+	}
+}

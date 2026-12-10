@@ -76,6 +76,26 @@ type RowMode struct {
 	Help   string `json:"help,omitempty"`
 }
 
+// RowTags gives each row of a Type=="rules" list a set of tags picked from a
+// fixed list (see FormField.RowTags). Each is kept in the row's line as
+// Prefix+value, at the front with the row's mode marker, so the tags cannot
+// drift from their row and a reader of the saved string needs nothing else.
+// A tag on a line that is not among Choices is kept and shown as not
+// available, never dropped: whoever reads the lines decides what it means.
+type RowTags struct {
+	// Prefix starts each tag in the line, as "#" in "#name".
+	Prefix string `json:"prefix"`
+	// Choices are what may be picked. Value is what the line holds (letters,
+	// digits, "_" and "-"); Label is what the picker shows.
+	Choices []SelectOption `json:"choices"`
+	// None is the picker's prompt on a row with no tags ("any action"), Add
+	// its prompt on a row with some ("+ tool").
+	None string `json:"none,omitempty"`
+	Add  string `json:"add,omitempty"`
+	// Help is the picker's hover text on a row with no tags.
+	Help string `json:"help,omitempty"`
+}
+
 // SectionSpec is one declared area of a Type=="sections" FormField.
 //
 // The value such a field saves is still a single markdown string: the

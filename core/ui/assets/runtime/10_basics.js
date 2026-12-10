@@ -3756,9 +3756,21 @@
         // leading marker. The input shows the rule without it; the picker
         // owns it. Without modes these are identities.
         var rowModes = (f.row_modes && f.row_modes.length) ? f.row_modes : null;
-        function ruleBody(line) { return rowModes ? uiRuleModeOf(line, rowModes).body : line; }
-        function ruleMode(line) { return rowModes ? uiRuleModeOf(line, rowModes).mode : 0; }
-        function withBody(line, body) { return rowModes ? uiRuleModeLine(ruleMode(line), body, rowModes) : body; }
+        // Per-row tags (FormField.RowTags) are kept at the front of the line
+        // beside the mode marker, and shown as chips rather than in the input.
+        var rowTags = (f.row_tags && f.row_tags.prefix) ? f.row_tags : null;
+        function ruleParts(line) {
+          if (rowTags) { return uiRuleParts(line, rowModes, rowTags.prefix); }
+          var m = rowModes ? uiRuleModeOf(line, rowModes) : {mode: 0, body: line};
+          return {mode: m.mode, tags: [], body: m.body};
+        }
+        function ruleLine(mode, tags, body) {
+          if (rowTags) { return uiRuleLine(mode, tags, body, rowModes, rowTags.prefix); }
+          return rowModes ? uiRuleModeLine(mode, body, rowModes) : body;
+        }
+        function ruleBody(line) { return ruleParts(line).body; }
+        function ruleMode(line) { return ruleParts(line).mode; }
+        function withBody(line, body) { var p = ruleParts(line); return ruleLine(p.mode, p.tags, body); }
         function persist() {
           var joined = rules.filter(function(r){ return ruleBody(r).trim() !== ''; }).join('\n');
           if (current[f.field] !== joined) save(f.field, joined);
@@ -3826,6 +3838,44 @@
           input.appendChild(box);
           ta.focus();
         }
+        // setRuleMode puts row idx in mode mi with the text typed, its tags kept.
+        function setRuleMode(idx, mi, body) {
+          rules[idx] = ruleLine(mi, ruleParts(rules[idx]).tags, body);
+        }
+        // ruleTagsBox is a row's tags: a chip each, which removes it, and a
+        // picker that adds one of the choices not on the row yet. A tag that
+        // is not among the choices is kept and flagged as not available.
+        function ruleTagsBox(idx, ti) {
+          var p = ruleParts(rules[idx]);
+          var labels = {};
+          (rowTags.choices || []).forEach(function(c) { labels[c.value] = c.label || c.value; });
+          var box = el('span', {class: 'ui-rules-tags'});
+          function setTags(next) {
+            rules[idx] = ruleLine(ruleParts(rules[idx]).mode, next, ti.value);
+            persist();
+            renderRules();
+          }
+          p.tags.forEach(function(t) {
+            var gone = !(t in labels);
+            var chip = el('button', {type: 'button', class: 'ui-rules-tag' + (gone ? ' ui-rules-tag-gone' : '')},
+              [rowTags.prefix + t + (gone ? ' (not available)' : '') + ' \u00d7']);
+            chip.title = (gone ? t + ' is not one that can be picked here. ' : (labels[t] !== t ? labels[t] + '. ' : '')) + 'Click to remove it from this row.';
+            chip.addEventListener('click', function() { setTags(p.tags.filter(function(x) { return x !== t; })); });
+            box.appendChild(chip);
+          });
+          var sel = el('select', {class: 'ui-rules-mode ui-rules-tag-add'});
+          sel.appendChild(el('option', {value: ''}, [p.tags.length ? (rowTags.add || '+ add') : (rowTags.none || 'none')]));
+          (rowTags.choices || []).forEach(function(c) {
+            if (p.tags.indexOf(c.value) < 0) { sel.appendChild(el('option', {value: c.value}, [c.label || c.value])); }
+          });
+          sel.value = '';
+          if (!p.tags.length && rowTags.help) { sel.title = rowTags.help; }
+          sel.addEventListener('change', function() {
+            if (sel.value) { setTags(p.tags.concat([sel.value])); }
+          });
+          box.appendChild(sel);
+          return box;
+        }
         function renderRules() {
           input.innerHTML = '';
           if (!rules.length) {
@@ -3867,6 +3917,7 @@
             });
             row.appendChild(num);
             row.appendChild(ti);
+            if (rowTags) { row.appendChild(ruleTagsBox(idx, ti)); }
             if (rowModes) {
               var modeSel = el('select', {class: 'ui-rules-mode'});
               rowModes.forEach(function(m, mi) {
@@ -3876,7 +3927,7 @@
               modeSel.title = rowModes[ruleMode(r)].help || '';
               modeSel.addEventListener('change', function() {
                 var mi = parseInt(modeSel.value, 10) || 0;
-                rules[idx] = uiRuleModeLine(mi, ti.value, rowModes);
+                setRuleMode(idx, mi, ti.value);
                 modeSel.title = rowModes[mi].help || '';
                 persist();
               });

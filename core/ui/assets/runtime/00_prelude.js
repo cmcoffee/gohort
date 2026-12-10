@@ -2438,6 +2438,44 @@
     if (!mk) { return body; }
     return body ? mk + ' ' + body : mk;
   }
+  // uiRuleParts reads a line's mode marker (FormField.RowModes, one, as
+  // uiRuleModeOf does) and its tags (FormField.RowTags: Prefix+name, any
+  // number, before or after the marker), and the body after them. A name is
+  // letters, digits, "_" and "-", lower-cased, a trailing "-" not part of it.
+  function uiRuleParts(line, modes, prefix) {
+    var s = String(line || '').replace(/^\s+/, '');
+    var mode = 0, modeTaken = false, tags = [];
+    for (;;) {
+      if (!modeTaken) {
+        var m = uiRuleModeOf(s, modes);
+        if (m.mode !== 0 || (modes && modes[0] && modes[0].marker && s.indexOf(modes[0].marker) === 0)) {
+          mode = m.mode; modeTaken = true; s = m.body; continue;
+        }
+      }
+      if (prefix && s.indexOf(prefix) === 0) {
+        var hit = /^[A-Za-z0-9_-]+/.exec(s.slice(prefix.length));
+        var name = hit ? hit[0].replace(/-+$/, '') : '';
+        if (name) {
+          if (tags.indexOf(name.toLowerCase()) < 0) { tags.push(name.toLowerCase()); }
+          s = s.slice(prefix.length + name.length).replace(/^\s+/, '');
+          continue;
+        }
+      }
+      break;
+    }
+    return {mode: mode, tags: tags, body: s};
+  }
+  // uiRuleLine is a line from its parts: the mode marker, the tags, then the
+  // body. An empty body keeps the rest, as uiRuleModeLine does.
+  function uiRuleLine(mode, tags, body, modes, prefix) {
+    var out = [];
+    var mk = (modes && modes[mode] && modes[mode].marker) || '';
+    if (mk) { out.push(mk); }
+    (tags || []).forEach(function(t) { out.push(prefix + t); });
+    body = String(body || '').trim();
+    if (body) { out.push(body); }
+    return out.join(' ');
+  }
   // end rule modes
 
   // renderSideHeader builds the standard sidebar header used by chat,

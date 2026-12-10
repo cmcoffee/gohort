@@ -19,6 +19,7 @@ package prompts
 
 import (
 	"regexp"
+	"sort"
 	"strings"
 	"sync"
 )
@@ -314,6 +315,24 @@ func RuleTools(rule string) []string {
 		return nil
 	}
 	return toolsOf(rule)
+}
+
+// RuleToolChoices is every tool name a deployment rule may be bound to,
+// sorted: what the save accepts, for a picker to offer. Nil until the app that
+// runs the check has said.
+func RuleToolChoices() []string {
+	ruleBindingsMu.RLock()
+	knownOf := ruleToolsKnown
+	ruleBindingsMu.RUnlock()
+	if knownOf == nil {
+		return nil
+	}
+	var out []string
+	for n := range knownOf() {
+		out = append(out, n)
+	}
+	sort.Strings(out)
+	return out
 }
 
 // UnreachableRuleTools is, for each rule in rules bound to a tool nothing here
