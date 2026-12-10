@@ -5737,6 +5737,13 @@
                   window.location.href = window.uiSafeURL(act.url);
                   return;
                 }
+                // OPEN reads the URL in a new tab, as a toolbar's "open"
+                // does. It is not an HTTP method: sent as one, the server
+                // refuses it (405) and the button reads as broken.
+                if ((act.method || '').toLowerCase() === 'open') {
+                  window.open(window.uiSafeURL(act.url), '_blank', 'noopener');
+                  return;
+                }
                 btn.disabled = true;
                 fetch(act.url, {method: act.method || 'POST'})
                   .then(function(r) {

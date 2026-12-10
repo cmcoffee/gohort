@@ -26,3 +26,20 @@ func TestAPanelActionWithGETNavigates(t *testing.T) {
 		t.Error("a GET panel action still fetches and discards the response")
 	}
 }
+
+// A panel action with Method "open" opens its URL in a new tab. Sent as an
+// HTTP method it came back 405, and an app's Show scripts never opened.
+func TestAPanelActionWithOpenOpensANewTab(t *testing.T) {
+	src := readRuntimeFile(t, "10_basics.js")
+	i := strings.Index(src, "ui-display-actions")
+	if i < 0 {
+		t.Fatal("cannot find the panel action row")
+	}
+	window := src[i:]
+	if j := strings.Index(window, "fetch(act.url"); j > 0 {
+		window = window[:j]
+	}
+	if !strings.Contains(window, "=== 'open'") || !strings.Contains(window, "window.open(window.uiSafeURL(act.url), '_blank', 'noopener');") {
+		t.Error("an open panel action is sent as an HTTP method")
+	}
+}
