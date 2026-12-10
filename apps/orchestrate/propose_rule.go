@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notices"
 )
 
 // An agent suggesting one of its own rules.
@@ -133,13 +134,13 @@ func (t *chatTurn) proposeRule(rule, why string) (string, error) {
 	if flags != "" {
 		text = strings.TrimSpace(text + " " + flags)
 	}
-	SaveAuthorization(RootDB, Authorization{
+	queueApproval(Authorization{
 		Owner:  owner,
 		Action: proposeRuleAction,
 		Agent:  t.agent.ID,
 		Brief:  rule,
 		Text:   text,
-	})
+	}, notices.Notice{})
 	Log("[orchestrate.rules] %s: %s proposed a rule, queued for the owner", owner, t.agent.ID)
 	return "Proposed. It is waiting in your owner's approvals and is not one of your rules until they add it, so work under your current rules meanwhile.", nil
 }

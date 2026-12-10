@@ -248,7 +248,7 @@ func TestBothRefusalsReachTheOwner(t *testing.T) {
 	app := &OrchestrateApp{}
 
 	app.notifyToolWithheld("alice", "nightly", "send_email")
-	app.notifyToolQueued("alice", "nightly", "call_billing")
+	queueApproval(Authorization{Owner: "alice", Action: "autonomous_tool", Agent: "nightly", Brief: "call_billing"}, toolQueuedNotice("call_billing"))
 
 	list := notices.List(root, "alice")
 	if len(list) != 2 {

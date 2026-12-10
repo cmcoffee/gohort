@@ -30,6 +30,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/notices"
 )
 
 // staleNotesAfter is when working notes stop reading as "current state". Notes
@@ -476,14 +477,14 @@ func suggestOrphanedToolRehome(owner string, rec AgentRecord, tool string) {
 			return // already offered and still unanswered
 		}
 	}
-	SaveAuthorization(RootDB, Authorization{
+	queueApproval(Authorization{
 		Owner:  owner,
 		Action: orphanMemoryRefAction,
 		Agent:  rec.ID,
 		Brief:  tool,
 		Text: fmt.Sprintf("%q remembers using %q, but that tool's last agent was just deleted, so nothing can call it now. Approving re-homes the tool onto %s so its memory is true again. Ignoring this is fine: the tool's definition is kept in Orphaned Tools either way, and you can edit the memory instead from the agent's Memory pane.",
 			rec.Name, tool, rec.Name),
-	})
+	}, notices.Notice{})
 	Log("[orchestrate.memaudit] %s still references orphaned tool %q: suggested re-home", rec.Name, tool)
 }
 

@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmcoffee/gohort/core/changes"
 	"github.com/cmcoffee/gohort/core/webui"
 )
 
@@ -372,5 +373,136 @@ func TestRunningNowKeepsTheLastTenFinishedBelowTheNewest(t *testing.T) {
 	runningSeen.mu.Unlock()
 	if held {
 		t.Error("work no longer running is still remembered as first seen")
+	}
+}
+
+// Running now follows the live topic, so a run that starts and ends between
+// two polls is still seen: the card says which topic it follows, a card that
+// follows none says nothing, and the page holds the change feed for it.
+func TestRunningNowFollowsTheLiveFeed(t *testing.T) {
+	withUsers(t)
+	AuthSetUser(AuthDB(), "bo", "pw", false)
+	var b strings.Builder
+	renderLiveCard(&b, runningCard(asUser(t, "/", "bo")))
+	if !strings.Contains(b.String(), ` data-follows="live" `) {
+		t.Errorf("Running now does not follow the live feed: %s", b.String())
+	}
+	b.Reset()
+	renderLiveCard(&b, dashApp{name: "Queue", path: "/q", live: "/q/api", sizes: []string{"wide"}})
+	if strings.Contains(b.String(), "data-follows") {
+		t.Errorf("a card that follows nothing says it does: %s", b.String())
+	}
+	src := dashboardPageSource(t)
+	for _, want := range []string{
+		"card.__load = load;",
+		"fetch('/api/changes?wait=1&' + q",
+		"if (primed && now !== seen[t]) {",
+		"if (c.getAttribute('data-follows') === t && c.__load) c.__load();",
+		"if (document.hidden) { if (abort) abort.abort(); return; }",
+		"followChanges();",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the page lost %q", want)
+		}
+	}
+	found := false
+	for _, pt := range pageTopics {
+		found = found || pt.name == liveTopic && !pt.perUser
+	}
+	if !found {
+		t.Error("the live topic is not one a page may follow")
+	}
+}
+
+// waitsApp holds requests waiting on people, as orchestrate's approvals do.
+type waitsApp struct {
+	mockHubApp
+	rows []LiveEntry
+}
+
+func (w *waitsApp) WaitingApprovals(*http.Request) (string, []LiveEntry) {
+	return "/waits/requests", w.rows
+}
+
+// Waiting on you: a readout above Running now, only where an app holds
+// requests and the viewer may open it, not drawn while nothing waits, amber
+// while something does, and moved the moment a request is queued or answered.
+func TestWaitingOnYouShowsWhatWaitsAndHidesWhenNothingDoes(t *testing.T) {
+	withUsers(t)
+	AuthSetUser(AuthDB(), "bo", "pw", false)
+	AuthSetUser(AuthDB(), "cy", "pw", false)
+	r := asUser(t, "/", "bo")
+	if _, ok := waitingCard(r); ok {
+		t.Fatal("a waiting card with no app holding requests")
+	}
+	saved := registeredApps
+	t.Cleanup(func() { registeredApps = saved })
+	app := &waitsApp{mockHubApp: mockHubApp{path: "/waits", label: "Waits"}}
+	RegisterApp(app)
+	AuthSetUserApps(AuthDB(), "bo", []string{"/waits"})
+	AuthSetUserApps(AuthDB(), "cy", []string{"/notes"})
+	if _, ok := waitingCard(asUser(t, "/", "cy")); ok {
+		t.Error("someone who cannot open the app holding requests gets its readout")
+	}
+	a, ok := waitingCard(r)
+	if !ok || !a.quiet || a.link != "/waits/requests" || a.follows != approvalsTopic || a.groupAt >= runningCard(r).groupAt {
+		t.Fatalf("the waiting card, nothing waiting: %+v", a)
+	}
+	var b strings.Builder
+	renderLiveCard(&b, a)
+	if !strings.Contains(b.String(), ` quiet-empty"`) || !strings.Contains(b.String(), `data-follows="approvals"`) {
+		t.Errorf("an empty readout is drawn: %s", b.String())
+	}
+	view := func() liveView {
+		w := httptest.NewRecorder()
+		dashboardHost{}.handleWaiting(w, asUser(t, "/api/dashboard/waiting", "bo"))
+		var v liveView
+		if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+			t.Fatal(err)
+		}
+		return v
+	}
+	if v := view(); !v.Quiet || v.Active || len(v.Rows) != 0 {
+		t.Errorf("nothing waiting: %+v", v)
+	}
+	app.rows = []LiveEntry{{ID: "approval-1", App: "Editor → Briefing Bot", Label: "hand off: summarize", Status: "asked 2m ago", Href: "/waits/requests"}}
+	if a, _ := waitingCard(r); a.quiet {
+		t.Error("a readout with something waiting starts hidden")
+	}
+	v := view()
+	if v.Quiet || !v.Active || v.Tone != "attention" || len(v.Rows) != 1 || v.Rows[0].State != "waiting" || v.Rows[0].Href != "/waits/requests" || v.Rows[0].Panel == "" || len(v.Figures) != 1 || v.Figures[0].Value != 1 {
+		t.Errorf("one waiting: %+v", v)
+	}
+	found := false
+	for _, pt := range pageTopics {
+		found = found || pt.name == approvalsTopic && pt.perUser
+	}
+	if !found {
+		t.Error("a page may not follow its viewer's approvals")
+	}
+	topic := changes.ForUser(approvalsTopic, "bo")
+	before, _ := changes.Version(topic)
+	q := SaveAuthorization(AuthDB(), Authorization{Owner: "bo", Agent: "x", Brief: "y"})
+	queued, _ := changes.Version(topic)
+	DeleteAuthorization(AuthDB(), "bo", q.ID)
+	answered, _ := changes.Version(topic)
+	if before == queued || queued == answered {
+		t.Errorf("the approvals topic did not move: %q %q %q", before, queued, answered)
+	}
+	src := dashboardPageSource(t)
+	for _, want := range []string{
+		".card.live.quiet-empty, .live-band:has(.card.live.quiet-empty) { display: none; }",
+		".live-band.active.attention {",
+		"band.classList.toggle('attention', v.tone === 'attention');",
+		"card.classList.toggle('quiet-empty', !!v.quiet);",
+		"liveActive[card.getAttribute('data-live')] = !!v.active && v.tone !== 'attention';",
+		"else if (it.state === 'waiting') badge =",
+		"if (it.panel && it.href) attrs += ' data-panel=\"' + esc(it.panel) + '\"';",
+		"JSON.stringify([it.label, it.status, it.href, it.tag, it.state, it.panel])",
+		"t.closest('a.card[data-panel], a.live-item[data-panel]')",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the page lost %q", want)
+		}
 	}
 }

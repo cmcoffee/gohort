@@ -9,6 +9,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notices"
 )
 
 // canonicalToolName maps a possibly-retired tool name to the live name, or
@@ -528,9 +529,9 @@ func channelChatTools(sess *ToolSession, owner, agentID string, via ...string) [
 				// message went out UNsigned while an authorized one to the same
 				// contact was signed. The delivery reads a.Agent (console.go
 				// send_message approval), so populate it.
-				a := SaveAuthorization(RootDB, Authorization{
+				a, _ := queueApproval(Authorization{
 					Owner: owner, Action: "send_message", Agent: agentID, ChatID: chatID, Handle: handle, Text: text, Images: images, Videos: videos,
-				})
+				}, notices.Notice{})
 				// Decide it here if someone is watching, instead of leaving the
 				// user to find it on the Permissions tile.
 				if sess != nil && sess.PendingApprovalPrompt != nil {

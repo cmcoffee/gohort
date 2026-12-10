@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
 
@@ -172,12 +173,12 @@ func (createAgentTool) RunWithSession(args map[string]any, sess *ToolSession) (s
 	if dispatchedBuild {
 		// Queue the parent owner's approval. Agent holds the created id; the
 		// console's activate handler flips PendingApproval off on approve.
-		auth := SaveAuthorization(RootDB, Authorization{
+		auth, _ := queueApproval(Authorization{
 			Owner:  sess.Username,
 			Action: "activate_sub_agent",
 			Agent:  saved.ID,
 			Brief:  subAgentActivationBrief(sess.DB, saved),
-		})
+		}, notices.Notice{})
 		// Surface it as an inline Approve/Deny card in the conversation so the
 		// owner decides right here — not only in the Permissions pane. No-op on a
 		// non-interactive run (nil callback).

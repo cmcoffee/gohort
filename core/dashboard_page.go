@@ -222,9 +222,10 @@ func sectionWindowHTML() string {
     if (nc) {
       fetch('/api/dashboard/seen?path=' + encodeURIComponent(nc.getAttribute('data-new')), {method: 'POST', keepalive: true});
     }
-    // A card the team opens in a panel, on a plain click: a modified one
-    // still opens it as a page, as a link does.
-    var pc = t.closest && t.closest('a.card[data-panel]');
+    // A card the team opens in a panel, or a live row that opens in one
+    // (a request answered without leaving the dashboard), on a plain click:
+    // a modified one still opens it as a page, as a link does.
+    var pc = t.closest && t.closest('a.card[data-panel], a.live-item[data-panel]');
     if (pc && window.uiOpenPanel && e.button === 0 && !(e.metaKey || e.ctrlKey || e.shiftKey || e.altKey)) {
       e.preventDefault();
       if (nc) {
@@ -367,8 +368,15 @@ func renderLiveCard(b *strings.Builder, a dashApp) {
 	if a.size == "wide" {
 		cls += " wide"
 	}
-	fmt.Fprintf(b, `<div class="%s" data-kind="%s" data-live="%s" data-every="%d" data-size="%s" title="%s"><div class="card-name">%s%s<span class="live-figs"></span></div><div class="live-body"></div></div>`,
-		cls, cardKind(a), html.EscapeString(a.live), every, html.EscapeString(a.size), html.EscapeString(a.desc), name, marks)
+	if a.quiet {
+		cls += " quiet-empty"
+	}
+	follows := ""
+	if a.follows != "" {
+		follows = ` data-follows="` + html.EscapeString(a.follows) + `"`
+	}
+	fmt.Fprintf(b, `<div class="%s" data-kind="%s" data-live="%s" data-every="%d" data-size="%s"%s title="%s"><div class="card-name">%s%s<span class="live-figs"></span></div><div class="live-body"></div></div>`,
+		cls, cardKind(a), html.EscapeString(a.live), every, html.EscapeString(a.size), follows, html.EscapeString(a.desc), name, marks)
 }
 
 // cardKind is who made what a card opens, which is what its colour says:
@@ -378,7 +386,7 @@ func renderLiveCard(b *strings.Builder, a dashApp) {
 // source offers was made by somebody here.
 func cardKind(a dashApp) string {
 	switch {
-	case a.app != nil, a.path == runningCardPath:
+	case a.app != nil, a.path == runningCardPath, a.path == waitingCardPath:
 		return "builtin"
 	case a.group == "Agents":
 		return "agent"

@@ -20,6 +20,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/cmcoffee/gohort/core/changes"
 	"github.com/cmcoffee/gohort/core/outbound"
 	"golang.org/x/net/publicsuffix"
 )
@@ -119,8 +120,14 @@ func SaveAuthorization(db Database, a Authorization) Authorization {
 		a.Requested = time.Now()
 	}
 	db.Set(authorizationsTable, authKey(a.Owner, a.ID), a)
+	changes.Note(changes.ForUser(approvalsTopic, a.Owner))
 	return a
 }
+
+// approvalsTopic is the changes topic for a person's pending approvals: it
+// moves when one is queued or answered, so a page showing what waits on them
+// hears it at once.
+const approvalsTopic = "approvals"
 
 func GetAuthorization(db Database, owner, id string) (Authorization, bool) {
 	if db == nil || owner == "" || id == "" {
@@ -156,6 +163,7 @@ func ListAuthorizations(db Database, owner string) []Authorization {
 func DeleteAuthorization(db Database, owner, id string) {
 	if db != nil {
 		db.Unset(authorizationsTable, authKey(owner, id))
+		changes.Note(changes.ForUser(approvalsTopic, owner))
 	}
 }
 

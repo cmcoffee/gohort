@@ -179,20 +179,19 @@ func (T *OrchestrateApp) notifyToolWithheld(owner, agentID, tool string) {
 	})
 }
 
-// notifyToolQueued is the other refusal: something IS waiting on the owner.
+// toolQueuedNotice is the other refusal: something IS waiting on the owner.
+// queueApproval rings it as the request is queued.
 //
 // The Permissions pane already carries it and owns the badge, so this does not
 // duplicate that job; it exists so the fact can leave the building. A schedule
 // that fires at 5am and needs a decision is useless news at 9am if the only
 // place it lives is a pane nobody opened.
-func (T *OrchestrateApp) notifyToolQueued(owner, agentID, tool string) {
-	T.notify(owner, notices.Notice{
-		Agent: agentID,
-		Kind:  notices.KindBlocked,
+func toolQueuedNotice(tool string) notices.Notice {
+	return notices.Notice{
 		Title: fmt.Sprintf("%q needs your approval to run unattended", tool),
 		Body: fmt.Sprintf("An unattended run wanted %s and it dispatches through a credential set to ask before every call. "+
 			"The call was refused for that fire and queued: approve it once in the Permissions pane and later fires run it.", tool),
-	})
+	}
 }
 
 // recordAgentNotice files what an agent said to its owner in its own words.

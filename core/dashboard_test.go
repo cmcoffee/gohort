@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -881,7 +882,8 @@ func TestATeamOpensACardInAPanel(t *testing.T) {
 	}
 	host := teamFixture(t, AppGroup{ID: "t1", Name: "Desk", Apps: []string{"/wiki"}, Panel: []string{"/wiki"}})
 	AuthSetUser(AuthDB(), "cy", "pw", false)
-	if p := pageFor(t, host, "cy"); strings.Contains(p, "data-panel=") {
+	// A card marked for the panel, not the page's own script that reads the mark.
+	if p := pageFor(t, host, "cy"); regexp.MustCompile(`<a [^>]*data-panel=`).MatchString(p) {
 		t.Error("someone on no team got a team's panel")
 	}
 }

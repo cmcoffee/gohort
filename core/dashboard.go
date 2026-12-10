@@ -58,12 +58,17 @@ type dashApp struct {
 	panel    bool   // opens in a panel over the dashboard (a team's Panel)
 	// A live card's (DashboardCard.Live): what it polls and how often, the
 	// sizes it may take, the one it is drawn at for this viewer, and where
-	// its name leads.
-	live  string
-	every int
-	sizes []string
-	size  string
-	link  string
+	// its name leads. follows is a changes topic (pageTopics) whose every
+	// move reloads it at once, for work too quick for the poll to catch.
+	live    string
+	every   int
+	sizes   []string
+	size    string
+	link    string
+	follows string
+	// quiet: a readout that is not drawn at all while it has nothing to
+	// say (liveView.Quiet), starting so when it had nothing at page load.
+	quiet bool
 }
 
 func ServeDashboard(addr string) error {
@@ -173,6 +178,7 @@ func ServeDashboard(addr string) error {
 	mux.HandleFunc("/api/dashboard/show", host.handleDashboardShow)
 	mux.HandleFunc("/api/dashboard/size", host.handleDashboardSize)
 	mux.HandleFunc("/api/dashboard/running", host.handleRunning)
+	mux.HandleFunc("/api/dashboard/waiting", host.handleWaiting)
 	mux.HandleFunc("/api/dashboard/move", host.handleDashboardMove)
 	mux.HandleFunc("/api/dashboard/order", host.handleDashboardOrder)
 	mux.HandleFunc("/api/dashboard/band", host.handleDashboardBand)
@@ -468,6 +474,9 @@ func (d dashboardHost) cards(r *http.Request) (defaults, pinnable []dashApp) {
 	}
 	if AuthCurrentUser(r) != "" {
 		visible = append(visible, runningCard(r))
+		if a, ok := waitingCard(r); ok {
+			visible = append(visible, a)
+		}
 	}
 	for i := range visible {
 		if visible[i].app != nil {
@@ -529,11 +538,71 @@ const runningCardPath = "/_running"
 func runningCard(r *http.Request) dashApp {
 	a := dashApp{name: "Running now", desc: "Work under way, and what is waiting its turn.",
 		path: runningCardPath, group: "Running now", groupAt: -10,
-		live: "/api/dashboard/running", every: 10, sizes: []string{"wide"}}
+		live: "/api/dashboard/running", every: 10, sizes: []string{"wide"}, follows: liveTopic}
 	if UserHasAppAccess(r, "/monitor") {
 		a.link = "/monitor"
 	}
 	return a
+}
+
+// waitingCardPath keys the waiting-approvals readout, as runningCardPath keys
+// Running now.
+const waitingCardPath = "/_waiting"
+
+// waitingSource is an app that holds requests waiting on a person's answer
+// (orchestrate's approvals): what waits on the viewer, newest first, and
+// where they are all answered. Named in an unexported interface, so no name
+// is added to core.
+type waitingSource interface {
+	WaitingApprovals(r *http.Request) (link string, rows []LiveEntry)
+}
+
+// waitingOn is what waits on the viewer, from the app that holds it, when
+// they may open that app; ok is false when no such app runs here for them.
+func waitingOn(r *http.Request) (link string, rows []LiveEntry, ok bool) {
+	for _, wa := range AllWebApps() {
+		src, is := wa.(waitingSource)
+		if !is || !AppEnabledHere(wa.WebPath()) || !UserHasAppAccess(r, wa.WebPath()) {
+			continue
+		}
+		link, rows = src.WaitingApprovals(r)
+		return link, rows, true
+	}
+	return "", nil, false
+}
+
+// waitingCard is the readout of what waits on the viewer's answer, above
+// Running now: drawn only while something waits, in the attention colour,
+// and following the viewer's approvals topic so it appears the moment a
+// request is queued and goes the moment it is answered.
+func waitingCard(r *http.Request) (dashApp, bool) {
+	link, rows, ok := waitingOn(r)
+	if !ok {
+		return dashApp{}, false
+	}
+	return dashApp{name: "Waiting on you", desc: "Requests that stopped for your answer.",
+		path: waitingCardPath, group: "Waiting on you", groupAt: -11, link: link,
+		live: "/api/dashboard/waiting", every: 30, sizes: []string{"wide"}, follows: approvalsTopic,
+		quiet: len(rows) == 0}, true
+}
+
+// handleWaiting is GET /api/dashboard/waiting, the waiting readout's rows:
+// each request, who asks, and where it is answered.
+func (d dashboardHost) handleWaiting(w http.ResponseWriter, r *http.Request) {
+	v := liveView{Empty: "Nothing is waiting on you.", Tone: "attention"}
+	_, rows, _ := waitingOn(r)
+	for _, e := range rows {
+		v.Rows = append(v.Rows, liveRow{ID: e.ID, Label: chooseStr(e.Label, "Untitled"), Status: e.Status, Tag: e.App, Href: e.Href, State: "waiting", Panel: "Waiting on you"})
+	}
+	if n := len(v.Rows); n > 0 {
+		v.Figures = []liveFigure{{Label: "waiting", Value: n}}
+		v.Active = true
+	} else {
+		v.Quiet = true
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(v)
 }
 
 // liveSize is the size a live card is drawn at for someone: theirs when they
@@ -559,6 +628,11 @@ type liveView struct {
 	// Active: something is under way. The dashboard's logo beats while
 	// any card says so.
 	Active bool `json:"active,omitempty"`
+	// Quiet: nothing to say, so the readout is not drawn at all.
+	Quiet bool `json:"quiet,omitempty"`
+	// Tone "attention": what is active is waiting on the viewer, not
+	// running, so it takes the warning colour and the logo does not beat.
+	Tone string `json:"tone,omitempty"`
 }
 
 type liveFigure struct {
@@ -575,6 +649,10 @@ type liveRow struct {
 	Href   string `json:"href,omitempty"`
 	Tag    string `json:"tag,omitempty"`
 	State  string `json:"state,omitempty"`
+	// Panel: the row opens over the dashboard, in the panel, under this
+	// title, where the plain link would leave it: what is answered there is
+	// answered and closed, and the readout moves as it is.
+	Panel string `json:"panel,omitempty"`
 }
 
 // handleRunning is GET /api/dashboard/running, the running-work card: the
@@ -1107,8 +1185,9 @@ var pageTopics = []struct {
 	name    string
 	perUser bool
 }{
-	{liveTopic, false}, // work starting, ending, queued: the live view
-	{"sessions", true}, // the viewer's sessions saved, renamed, deleted, seen
+	{liveTopic, false},     // work starting, ending, queued: the live view
+	{approvalsTopic, true}, // the viewer's requests queued or answered
+	{"sessions", true},     // the viewer's sessions saved, renamed, deleted, seen
 }
 
 // changesWait is how long /api/changes holds a request with nothing new.
@@ -1483,10 +1562,13 @@ func loadDashPrefs(user string) dashPrefs {
 	if db := AuthDB(); db != nil {
 		db.Get(dashPrefsTable, user, &p)
 	}
-	// The running card stands in for the panel everyone already had, so it
-	// is never new to anyone.
-	if !hasPath(p.Seen, runningCardPath) {
-		p.Seen = append(p.Seen, runningCardPath)
+	// The running card stands in for the panel everyone already had, and
+	// the waiting one is a readout, not something to try, so neither is ever
+	// new to anyone.
+	for _, path := range []string{runningCardPath, waitingCardPath} {
+		if !hasPath(p.Seen, path) {
+			p.Seen = append(p.Seen, path)
+		}
 	}
 	return p
 }

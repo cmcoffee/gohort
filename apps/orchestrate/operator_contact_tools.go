@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notices"
 )
 
 func messageContactToolDef(sess *ToolSession, owner, agentID, controllerAgentID string) AgentToolDef {
@@ -110,7 +111,7 @@ func messageContactToolDef(sess *ToolSession, owner, agentID, controllerAgentID 
 			}
 			// Where their answer comes back to once it is approved and sent.
 			stampRequestOrigin(&pending, sess)
-			a := SaveAuthorization(RootDB, pending)
+			a, _ := queueApproval(pending, notices.Notice{})
 			if sess != nil && sess.PendingApprovalPrompt != nil {
 				sess.PendingApprovalPrompt(a)
 			}
@@ -204,10 +205,10 @@ func requestThreadBindingToolDef(owner, controllerAgentID string) AgentToolDef {
 			if !argBool(args, "wake", true) {
 				wakePref = "nowake" // carried in Text; the approval reads it
 			}
-			a := SaveAuthorization(RootDB, Authorization{
+			a, _ := queueApproval(Authorization{
 				Owner: owner, Action: "bind_thread", Agent: controllerAgentID,
 				ChatID: rec.ChatID, Handle: rec.Handle, Brief: label, Text: wakePref,
-			})
+			}, notices.Notice{})
 			return fmt.Sprintf("Requested a binding to %s's 1:1 thread, queued for the user's approval (id %s). Once approved you can read their replies.", label, a.ID), nil
 		},
 	}

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
 
@@ -115,7 +116,10 @@ func delegateToolDef(sess *ToolSession, owner, controllerAgentID string) AgentTo
 			// here, and so does this turn's privacy, so it runs under it.
 			a := Authorization{Owner: owner, Agent: agent, Brief: brief, FromAgent: controllerAgentID}
 			qctx := stampRequestOrigin(&a, sess)
-			a = SaveAuthorization(RootDB, a)
+			a, fresh := queueApproval(a, notices.Notice{})
+			if !fresh {
+				return alreadyQueued(false) + fmt.Sprintf("The delegation to %q is waiting in their Authorizations pane (id %s) and runs once approved.", agent, a.ID), nil
+			}
 			if sess != nil && sess.PendingApprovalPrompt != nil {
 				sess.PendingApprovalPrompt(a)
 			}

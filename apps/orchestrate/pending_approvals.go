@@ -1,9 +1,12 @@
 package orchestrate
 
 import (
+	"net/http"
 	"strings"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notices"
 )
 
 // Pending approvals, in the conversation instead of only on the 🔑 tile.
@@ -136,4 +139,114 @@ func approvalAlwaysMeans(action string) bool {
 		return true // pre-authorizes delegation to that agent
 	}
 	return false
+}
+
+// Every request for the owner's answer is queued here, and nowhere else.
+//
+// An approval is queued precisely when nobody is watching, so the queue is only
+// as good as the owner finding out. Each kind used to be saved where it arose,
+// and each remembered (or did not) to say so: three of fourteen rang the bell,
+// and a held handoff waited in a tab until somebody happened to open it. Two
+// identical handoffs asked a second apart were also two approvals, and the
+// owner approving both ran the work twice.
+//
+// So one function: an identical request still waiting is that request, not a
+// second; a new one rings the owner's bell, once, in the kind's own words when
+// it has them; and a test refuses a SaveAuthorization anywhere else in this
+// package. The dashboard's Waiting on you readout follows the same store
+// through core's approvals topic.
+
+// approvalsLink is where every waiting request is answered: the Requests tab
+// of the all-agents Security page, at its Waiting on you section.
+func approvalsLink() string {
+	return orchPath("agent/"+fleetSecurityID+"/access") + "#requests/waiting-on-you"
+}
+
+// sameRequest reports whether two pending requests ask the same thing: the
+// same kind, from the same agent, about the same target, with the same words.
+func sameRequest(a, b Authorization) bool {
+	return a.Action == b.Action && a.Agent == b.Agent && a.FromAgent == b.FromAgent &&
+		a.ChatID == b.ChatID && a.Handle == b.Handle && a.Brief == b.Brief && a.Text == b.Text &&
+		a.BindReply == b.BindReply && a.Deletes == b.Deletes
+}
+
+// queueApproval queues a for its owner's answer and reports whether it is new.
+// When the same request is already waiting, that one comes back and nothing is
+// added. A new one rings the owner's bell: with said when the kind has its own
+// words, else with who asks and for what. A suggestion (approvalIsSuggestion)
+// blocks nothing, so it is queued without the bell.
+func queueApproval(a Authorization, said notices.Notice) (Authorization, bool) {
+	for _, ex := range ListAuthorizations(RootDB, a.Owner) {
+		if sameRequest(ex, a) {
+			return ex, false
+		}
+	}
+	a = SaveAuthorization(RootDB, a)
+	if a.Owner == "" || approvalIsSuggestion(a.Action) {
+		return a, true
+	}
+	n := said
+	if strings.TrimSpace(n.Title) == "" {
+		who, detail := approvalDisplay(approvalUserDB(a.Owner), a.Owner, a)
+		where := "on the Requests tab."
+		if a.FromSession != "" {
+			where = "in the conversation it came from, or on the Requests tab."
+		}
+		n = notices.Notice{
+			Title: chFirst(strings.TrimSpace(who), "An agent") + " is waiting for your approval",
+			Body:  strings.TrimSpace(detail) + "\n\nNothing runs until you answer. Approve or deny it " + where,
+		}
+	}
+	n.Owner, n.Kind = a.Owner, notices.KindBlocked
+	if n.Agent == "" {
+		n.Agent = approvalRequester(a)
+	}
+	if n.Link == "" {
+		n.Link = approvalsLink()
+	}
+	notices.Record(RootDB, n)
+	return a, true
+}
+
+// approvalUserDB is the owner's store, for naming the agents in a request,
+// or nil before the app has mounted.
+func approvalUserDB(owner string) Database {
+	if orchestrateBaseDB == nil {
+		return nil
+	}
+	return UserDB(orchestrateBaseDB, owner)
+}
+
+// WaitingApprovals is what waits on the viewer's answer, newest first, for the
+// dashboard's Waiting on you readout, and where it is all answered, which is
+// where each row leads too: the Requests tab answers every kind, where a
+// conversation link built from what a request stored could land on a thread
+// the chat page cannot open. Suggestions block nothing and are left to that
+// tab.
+func (T *OrchestrateApp) WaitingApprovals(r *http.Request) (string, []LiveEntry) {
+	user := AuthCurrentUser(r)
+	if user == "" {
+		return approvalsLink(), nil
+	}
+	pending := ListAuthorizations(RootDB, user)
+	udb := UserDB(T.DB, user)
+	var out []LiveEntry
+	var at []time.Time
+	for _, a := range pending {
+		if approvalIsSuggestion(a.Action) {
+			continue
+		}
+		who, detail := approvalDisplay(udb, user, a)
+		out = append(out, LiveEntry{ID: "approval-" + a.ID, App: who, Label: detail,
+			Status: "asked " + shortElapsed(time.Since(a.Requested)) + " ago", Href: approvalsLink()})
+		at = append(at, a.Requested)
+	}
+	// Newest first, the order Running now keeps.
+	for i := 1; i < len(out); i++ {
+		for j := i; j > 0 && at[j].After(at[j-1]); j-- {
+			out[j], out[j-1] = out[j-1], out[j]
+			at[j], at[j-1] = at[j-1], at[j]
+		}
+	}
+	return approvalsLink(), out
 }

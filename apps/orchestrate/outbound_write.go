@@ -91,30 +91,25 @@ func (t *chatTurn) queueOutboundWrite(w OutboundWrite) {
 			return
 		}
 	}
-	SaveAuthorization(RootDB, Authorization{
+	queueApproval(Authorization{
 		Owner:  w.Owner,
 		Action: outboundWriteAction,
 		Agent:  t.agent.ID,
 		Handle: w.Host,
 		Brief:  w.Method + " " + textutil.Clip(w.URL, 300),
-	})
+	}, writeQueuedNotice(w.Summary(), w.Host))
 	Log("[outbound] %s %s: refused on an unattended run, queued for %s (agent %s)", w.Method, w.Host, w.Owner, t.agent.ID)
-	if t.app != nil {
-		t.app.notifyWriteQueued(w.Owner, t.agent.ID, w.Summary(), w.Host)
-	}
 }
 
-// notifyWriteQueued tells the owner an unattended run was held from sending
-// to a host they have not trusted.
+// writeQueuedNotice tells the owner an unattended run was held from sending
+// to a host they have not trusted; queueApproval rings it.
 // call is OutboundWrite.Summary, "a POST to host".
-func (T *OrchestrateApp) notifyWriteQueued(owner, agentID, call, host string) {
-	T.notify(owner, notices.Notice{
-		Agent: agentID,
-		Kind:  notices.KindBlocked,
+func writeQueuedNotice(call, host string) notices.Notice {
+	return notices.Notice{
 		Title: fmt.Sprintf("An unattended run wants to send to %s", host),
 		Body: fmt.Sprintf("%s was refused: no credential covers that host and you have not trusted it. "+
 			"It is waiting in the Permissions pane: approving it trusts %s for every agent you own, and later runs send to it.", sentenceCase(call), host),
-	})
+	}
 }
 
 // outboundWriteDisplay is the approvals-list wording for a held write.

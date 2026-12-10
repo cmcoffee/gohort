@@ -17,6 +17,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notices"
 )
 
 // delegationDecisionFor is the decision on from handing work to target, and
@@ -240,23 +241,34 @@ func (t *chatTurn) holdForOwner(sess *ToolSession, args map[string]any) (string,
 	}
 	switch {
 	case !t.dispatchEdgeApproved(target):
-		a, qctx := t.queueDispatch(sess, owner, target, msg)
-		return fmt.Sprintf("Not run yet: your tool list is narrowed, so handing work to %s needs the user's approval the first time, and nobody is here to give it. It is queued for them on the Requests tab (id %s): approving it runs it, and Always allow lets you hand %s work from now on without asking. %s%s%s Tell them it is waiting on their approval.",
+		a, qctx, fresh := t.queueDispatch(sess, owner, target, msg)
+		return alreadyQueued(fresh) + fmt.Sprintf("Not run yet: your tool list is narrowed, so handing work to %s needs the user's approval the first time, and nobody is here to give it. It is queued for them on the Requests tab (id %s): approving it runs it, and Always allow lets you hand %s work from now on without asking. %s%s%s Tell them it is waiting on their approval.",
 			target.Name, a.ID, target.Name, requestOriginNote(a), privateDelegationNote(qctx, false), unkept), true
 	}
 	return "", false
 }
 
 // queueDispatch saves a run of target for the owner's approval, with where it
-// was asked from so the approved run reports back there.
-func (t *chatTurn) queueDispatch(sess *ToolSession, owner string, target AgentRecord, msg string) (Authorization, context.Context) {
+// was asked from so the approved run reports back there. fresh is false when
+// the same request was already waiting: that one comes back, and nothing new
+// is asked of the owner.
+func (t *chatTurn) queueDispatch(sess *ToolSession, owner string, target AgentRecord, msg string) (Authorization, context.Context, bool) {
 	a := Authorization{Owner: owner, Agent: chFirst(target.Name, target.ID), Brief: msg, FromAgent: t.agent.ID}
 	qctx := stampRequestOrigin(&a, sess)
-	a = SaveAuthorization(RootDB, a)
-	if sess != nil && sess.PendingApprovalPrompt != nil {
+	a, fresh := queueApproval(a, notices.Notice{})
+	if fresh && sess != nil && sess.PendingApprovalPrompt != nil {
 		sess.PendingApprovalPrompt(a)
 	}
-	return a, qctx
+	return a, qctx, fresh
+}
+
+// alreadyQueued opens the answer to a request that was already waiting, so
+// the agent stops asking: the same request asked again is the same one.
+func alreadyQueued(fresh bool) string {
+	if fresh {
+		return ""
+	}
+	return "Already asked: this exact request is still waiting for the user, so nothing new was queued. Do not ask again. "
 }
 
 // queueAskedDispatch queues agents(run) for the user's approval when they set
@@ -279,7 +291,7 @@ func (t *chatTurn) queueAskedDispatch(ctx context.Context, args map[string]any) 
 	if !decided || policy != PolicyAsk {
 		return "", false
 	}
-	a, qctx := t.queueDispatch(ToolSessionFromContext(ctx), owner, target, msg)
-	return fmt.Sprintf("Not run yet: the user set %q to Ask, so it is queued for their approval in the Authorizations pane (id %s) and runs once approved. Tell them it is waiting. %s%s",
+	a, qctx, fresh := t.queueDispatch(ToolSessionFromContext(ctx), owner, target, msg)
+	return alreadyQueued(fresh) + fmt.Sprintf("Not run yet: the user set %q to Ask, so it is queued for their approval in the Authorizations pane (id %s) and runs once approved. Tell them it is waiting. %s%s",
 		a.Agent, a.ID, requestOriginNote(a), privateDelegationNote(qctx, false)), true
 }

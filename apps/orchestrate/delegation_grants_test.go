@@ -93,8 +93,10 @@ func TestDelegateFollowsTheSameRuleAsAgentsRun(t *testing.T) {
 		t.Errorf("with no turn to check against, an undecided delegation ran: %s", out)
 	}
 	SetDelegationPolicy(RootDB, "u", "wren", comedian.ID, PolicyAsk)
-	if out := call(gated); !strings.Contains(out, "Queued") {
-		t.Errorf("an agent set to Ask ran without asking: %s", out)
+	// The same job asked again while the first waits is that request, not a
+	// second one (queueApproval); either way it waits and does not run.
+	if out := call(gated); !strings.Contains(out, "Already asked") || len(ran) != 1 {
+		t.Errorf("an agent set to Ask ran without asking, or asked twice: %s (ran %v)", out, ran)
 	}
 	SetDelegationPolicy(RootDB, "u", "wren", comedian.ID, PolicyBlock)
 	if out := call(gated); !strings.Contains(out, "blocked") {

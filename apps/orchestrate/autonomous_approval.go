@@ -483,16 +483,15 @@ func (g *autonomousGate) queue(name, args string) {
 	if lines := namedArgs(args); len(lines) > 0 {
 		shown = strings.Join(lines, "; ")
 	}
-	SaveAuthorization(RootDB, Authorization{
+	// And a notice with it, so the fact can leave the building. The pane owns
+	// the decision and the badge; this is how a 5am fire is news before 9am.
+	queueApproval(Authorization{
 		Owner:  g.owner,
 		Action: "autonomous_tool",
 		Agent:  g.agentID,
 		Brief:  name,
 		Text:   truncateObs(shown, 600),
-	})
-	// And a notice, so the fact can leave the building. The pane owns the
-	// decision and the badge; this is how a 5am fire is news before 9am.
-	g.app.notifyToolQueued(g.owner, g.agentID, name)
+	}, toolQueuedNotice(name))
 	// Best-effort card in the agent's cortex, its record of what happened;
 	// the Authorizations pane is the primary surface either way.
 	appendCortexObs(UserDB(g.app.DB, g.owner), g.agentID, "Approval needed",

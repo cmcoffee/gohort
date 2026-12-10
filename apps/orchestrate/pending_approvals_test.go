@@ -1,9 +1,16 @@
 package orchestrate
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -167,5 +174,120 @@ func TestAPendingApprovalSaysWhenItWasAskedFor(t *testing.T) {
 	blocks := pendingApprovalBlocks(db, "u", "a1")
 	if len(blocks) != 1 || blocks[0].At.IsZero() || !blocks[0].At.Equal(a.Requested) {
 		t.Errorf("the card does not say when it was asked for: %+v (requested %v)", blocks, a.Requested)
+	}
+}
+
+// The same request asked twice while the first still waits is one request:
+// the second gets the first back and nothing new is saved or rung. Anything
+// that differs (a different job, a different asker) is its own request.
+func TestTheSameRequestAskedTwiceIsQueuedOnce(t *testing.T) {
+	root := pinRootDB(t)
+	ask := Authorization{Owner: "alice", Agent: "Briefing Bot", FromAgent: "editor", Brief: "summarize the story"}
+	first, fresh := queueApproval(ask, notices.Notice{})
+	if !fresh || first.ID == "" {
+		t.Fatalf("the first ask was not queued: %+v %v", first, fresh)
+	}
+	again, fresh := queueApproval(ask, notices.Notice{})
+	if fresh || again.ID != first.ID {
+		t.Errorf("the second identical ask queued again: %+v %v", again, fresh)
+	}
+	if n := len(ListAuthorizations(root, "alice")); n != 1 {
+		t.Errorf("%d requests waiting, want 1", n)
+	}
+	if list := notices.List(root, "alice"); len(list) != 1 || list[0].Count != 1 {
+		t.Errorf("the bell rang for the repeat: %+v", list)
+	}
+	other := ask
+	other.Brief = "summarize another story"
+	if _, fresh := queueApproval(other, notices.Notice{}); !fresh {
+		t.Error("a different job was taken for the same request")
+	}
+	other = ask
+	other.FromAgent = "someone else"
+	if _, fresh := queueApproval(other, notices.Notice{}); !fresh {
+		t.Error("a different asker was taken for the same request")
+	}
+	if alreadyQueued(true) != "" || !strings.Contains(alreadyQueued(false), "Do not ask again") {
+		t.Error("the agent is not told a repeat was not queued again")
+	}
+}
+
+// A queued request rings the owner's bell, as waiting on them, with who asks
+// and where it is answered; a kind with its own words rings with those. A
+// suggestion blocks nothing and is queued quietly.
+func TestEveryQueuedRequestRingsTheBell(t *testing.T) {
+	root := pinRootDB(t)
+	queueApproval(Authorization{Owner: "alice", Agent: "Briefing Bot", FromAgent: "editor", Brief: "summarize"}, notices.Notice{})
+	list := notices.List(root, "alice")
+	if len(list) != 1 {
+		t.Fatalf("notices %+v", list)
+	}
+	n := list[0]
+	if n.Kind != notices.KindBlocked || n.Link != approvalsLink() || n.Agent != "editor" ||
+		!strings.Contains(n.Title, "waiting for your approval") || !strings.Contains(n.Body, "summarize") {
+		t.Errorf("the notice: %+v", n)
+	}
+	queueApproval(Authorization{Owner: "bo", Action: "autonomous_tool", Agent: "nightly", Brief: "call_billing"}, toolQueuedNotice("call_billing"))
+	if list := notices.List(root, "bo"); len(list) != 1 || !strings.Contains(list[0].Title, `"call_billing" needs your approval`) || list[0].Link != approvalsLink() {
+		t.Errorf("a kind's own words were not used: %+v", list)
+	}
+	queueApproval(Authorization{Owner: "cy", Action: "scope_tool", Agent: "nightly", Brief: "lookup"}, notices.Notice{})
+	if list := notices.List(root, "cy"); len(list) != 0 {
+		t.Errorf("a suggestion rang the bell: %+v", list)
+	}
+	if !strings.HasSuffix(approvalsLink(), "/agent/"+fleetSecurityID+"/access#requests/waiting-on-you") {
+		t.Errorf("the requests link: %s", approvalsLink())
+	}
+}
+
+// Nothing in this package queues a request any other way, so a new kind
+// cannot skip the duplicate check or forget the bell.
+func TestRequestsAreQueuedOnlyThroughQueueApproval(t *testing.T) {
+	files, _ := filepath.Glob("*.go")
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") || f == "pending_approvals.go" {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if strings.Contains(string(src), "SaveAuthorization(") {
+			t.Errorf("%s saves a request without queueApproval", f)
+		}
+	}
+}
+
+// The dashboard's Waiting on you readout gets what waits on the viewer, newest
+// first, each leading to where it is answered, and not the suggestions.
+func TestTheDashboardSeesWhatWaitsOnTheViewer(t *testing.T) {
+	root := pinRootDB(t)
+	auth := &DBase{Store: kvlite.MemStore()}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	AuthSetUser(auth, "alice", "pw", false)
+	token := AuthCreateSession(auth, "alice")
+	now := time.Now()
+	SaveAuthorization(root, Authorization{Owner: "alice", Agent: "Briefing Bot", Brief: "older", Requested: now.Add(-time.Hour)})
+	SaveAuthorization(root, Authorization{Owner: "alice", Agent: "Briefing Bot", Brief: "newer", Requested: now.Add(-time.Minute)})
+	SaveAuthorization(root, Authorization{Owner: "alice", Action: "scope_tool", Agent: "x", Brief: "lookup", Requested: now})
+	SaveAuthorization(root, Authorization{Owner: "bob", Agent: "Briefing Bot", Brief: "bob's", Requested: now})
+
+	T := &OrchestrateApp{AppCore: AppCore{DB: root}}
+	r := httptest.NewRequest("GET", "/api/dashboard/waiting", nil)
+	r.AddCookie(&http.Cookie{Name: "gohort_session", Value: token})
+	link, rows := T.WaitingApprovals(r)
+	if link != approvalsLink() {
+		t.Errorf("link %q", link)
+	}
+	if len(rows) != 2 || !strings.Contains(rows[0].Label, "newer") || !strings.Contains(rows[1].Label, "older") {
+		t.Fatalf("rows, newest first and no suggestion or other person's: %+v", rows)
+	}
+	if rows[0].Href != approvalsLink() || !strings.HasPrefix(rows[0].Status, "asked ") || !strings.HasPrefix(rows[0].ID, "approval-") {
+		t.Errorf("a row: %+v", rows[0])
+	}
+	if _, none := T.WaitingApprovals(httptest.NewRequest("GET", "/", nil)); len(none) != 0 {
+		t.Errorf("someone signed out sees requests: %+v", none)
 	}
 }

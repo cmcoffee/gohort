@@ -23,6 +23,7 @@ import (
 	"sync"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notices"
 )
 
 // builderAsOwnerAction is a Builder job an agent sent, held for the owner to
@@ -83,7 +84,7 @@ func (h *ownerJobHold) heldForOwner(sess *ToolSession, db Database, from AgentRe
 	}
 	a := Authorization{Owner: owner, Action: builderAsOwnerAction, Agent: "builder", FromAgent: from.ID, Brief: brief, Text: why}
 	stampRequestOrigin(&a, sess)
-	a = SaveAuthorization(RootDB, a)
+	a, _ = queueApproval(a, notices.Notice{})
 	if h.job.live != nil {
 		h.job.live(a)
 	}

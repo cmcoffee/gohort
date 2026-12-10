@@ -29,6 +29,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/media"
+	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/core/timing"
 )
@@ -1591,9 +1592,9 @@ func queueReplyBinding(owner, agent, chatID, handle, label string) string {
 	if id, pending := replyBindingPending(owner, agent, chatID, handle); pending {
 		return fmt.Sprintf("Reading their reply is already awaiting the user's approval (id %s).", id)
 	}
-	a := SaveAuthorization(RootDB, Authorization{
+	a, _ := queueApproval(Authorization{
 		Owner: owner, Action: "bind_thread", Agent: agent, ChatID: chatID, Handle: handle, Brief: label,
-	})
+	}, notices.Notice{})
 	return fmt.Sprintf("Reading their reply needs the user's approval: queued (id %s). Once approved, their reply wakes you.", a.ID)
 }
 

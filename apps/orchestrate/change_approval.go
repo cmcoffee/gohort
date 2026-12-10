@@ -381,20 +381,19 @@ func queueChangeApproval(c changeAsker, kind, name, detail string, op ChangeOp) 
 		a.Text = strings.TrimSpace(c.sess.IntentText) // what the re-run finishes
 	}
 	stampRequestOrigin(&a, c.sess)
-	SaveAuthorization(RootDB, a)
-	Log("[orchestrate.change] %s: %s wants to change %s, queued for approval", c.owner, c.agentID, key)
-	// The bell: the work stopped on the owner, somewhere they may not be
-	// looking.
+	// The bell, with it: the work stopped on the owner, somewhere they may
+	// not be looking.
 	where := "on the Requests tab."
 	if a.FromSession != "" {
 		where = "in the conversation it came from, or on the Requests tab."
 	}
 	agentName := chFirst(strings.TrimSpace(c.agentName), c.agentID)
-	notices.Record(RootDB, notices.Notice{
-		Owner: c.owner, Agent: c.agentID, Kind: notices.KindBlocked,
+	queueApproval(a, notices.Notice{
+		Agent: c.agentID,
 		Title: agentName + " is waiting for you to approve a change",
 		Body:  brief + "\n\nNothing was changed. Approve or deny it " + where,
 	})
+	Log("[orchestrate.change] %s: %s wants to change %s, queued for approval", c.owner, c.agentID, key)
 	return a.FromSession != ""
 }
 

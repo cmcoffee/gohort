@@ -6,6 +6,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notices"
 )
 
 // request_build: a non-Fleet agent's path to a sub-agent.
@@ -68,7 +69,10 @@ func requestBuildTool(sess *ToolSession, user, agentID, agentName string) AgentT
 				Brief:     brief,
 			}
 			qctx := stampRequestOrigin(&a, sess)
-			a = SaveAuthorization(RootDB, a)
+			a, fresh := queueApproval(a, notices.Notice{})
+			if !fresh {
+				return alreadyQueued(false) + fmt.Sprintf("The build is waiting in their Authorizations pane (id %s).", a.ID), nil
+			}
 			if sess != nil && sess.PendingApprovalPrompt != nil {
 				sess.PendingApprovalPrompt(a)
 			}

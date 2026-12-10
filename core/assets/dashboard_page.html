@@ -253,6 +253,17 @@
   .live-band .card.live > .card-name { display: none; }
   .live-band .cluster-grid { display: block; }
   .simple > .live-band, .live-band + .simple { margin-top: 0; }
+  /* A readout with nothing to say is not drawn at all (Waiting on you while
+     nothing waits), and one that waits on the viewer takes the warning
+     colour: it needs them, where green only says work is under way. */
+  .card.live.quiet-empty, .live-band:has(.card.live.quiet-empty) { display: none; }
+  .live-band.active.attention {
+    border-color: color-mix(in srgb, var(--warning, #f59e0b) 60%, var(--border, #30363d));
+    background: color-mix(in srgb, var(--warning, #f59e0b) 6%, transparent);
+    box-shadow: 0 0 1.5rem color-mix(in srgb, var(--warning, #f59e0b) 9%, transparent);
+  }
+  .live-band.active.attention .cluster-head > span:first-child { color: var(--warning, #f59e0b); }
+  .live-band.active.attention .cluster-head > span:first-child::before { background: var(--warning, #f59e0b); box-shadow: 0 0 0.5em var(--warning, #f59e0b); }
   .card.live { cursor: default; }
   .card.live:hover { transform: none; box-shadow: none; }
   .live-link { color: inherit; text-decoration: none; }
@@ -558,6 +569,7 @@ function liveRow(it) {
   if (it.state === 'running') badge = '<span class="live-run"><span class="live-spin">' + spinFrames[spinAt] + '</span>Running</span>';
   else if (it.state === 'queued') badge = '<span class="live-badge queued">Queued</span>';
   else if (it.state === 'ended') badge = '<span class="live-done">\u2713 Ended</span>';
+  else if (it.state === 'waiting') badge = '<span class="live-badge queued">Waiting</span>';
   else if (it.state === 'new') badge = '<span class="live-badge fresh">New</span>';
   else if (it.state === 'updated') badge = '<span class="live-badge fresh">Updated</span>';
   var tag = it.tag ? '<span class="live-badge" style="background:var(--bg-2);color:var(--text-mute)">' + esc(it.tag) + '</span>' : '';
@@ -569,6 +581,8 @@ function liveRow(it) {
   if (!/^\/(?!\/)/.test(href) && !/^https?:\/\//i.test(href)) href = '';
   it = Object.assign({}, it, {href: href});
   var attrs = ' class="live-item' + (it.state === 'ended' ? ' ended' : '') + '"' + (it.id ? ' data-id="' + esc(it.id) + '"' : '') + ' title="' + esc(label) + '"';
+  // A row that is answered where it opens says so, and opens over the page.
+  if (it.panel && it.href) attrs += ' data-panel="' + esc(it.panel) + '"';
   var open = it.href ? '<a' + attrs + ' href="' + esc(it.href) + '">' : '<div' + attrs + '>';
   var html = open + tag + badge + '<span class="live-label">' + esc(label) + '</span>';
   if (it.status) html += '<span class="live-status">' + esc(it.status) + '</span>';
@@ -582,7 +596,11 @@ function drawLive(card, v) {
   // is marked while work runs.
   var band = card.closest('.live-band');
   var body = card.querySelector('.live-body'), figs = (band && band.querySelector('.cluster-head .live-figs')) || card.querySelector('.live-figs');
-  if (band) band.classList.toggle('active', !!v.active);
+  if (band) {
+    band.classList.toggle('active', !!v.active);
+    band.classList.toggle('attention', v.tone === 'attention');
+  }
+  card.classList.toggle('quiet-empty', !!v.quiet);
   var wide = card.getAttribute('data-size') === 'wide';
   var empty = '<div class="live-empty">' + esc(v.empty || 'Nothing to show.') + '</div>';
   if (wide) {
@@ -595,7 +613,8 @@ function drawLive(card, v) {
       ? '<div class="live-big">' + v.figures.map(function(f) { return '<div><b>' + esc(f.value) + '</b><span>' + esc(f.label) + '</span></div>'; }).join('') + '</div>'
       : empty;
   }
-  liveActive[card.getAttribute('data-live')] = !!v.active;
+  // The logo beats for work under way, not for what waits on the viewer.
+  liveActive[card.getAttribute('data-live')] = !!v.active && v.tone !== 'attention';
   var logo = document.getElementById('logo');
   if (logo) logo.classList.toggle('running', Object.keys(liveActive).some(function(k) { return liveActive[k]; }));
 }
@@ -614,7 +633,7 @@ function liveRows(body, rows) {
   Array.prototype.forEach.call(body.querySelectorAll('.live-empty, .live-item:not([data-id])'), function(el) { el.remove(); });
   var keep = {}, order = [];
   rows.forEach(function(it) {
-    var sig = JSON.stringify([it.label, it.status, it.href, it.tag, it.state]);
+    var sig = JSON.stringify([it.label, it.status, it.href, it.tag, it.state, it.panel]);
     var el = it.id && was[it.id];
     if (!el || el.getAttribute('data-sig') !== sig) {
       var t = document.createElement('template');
@@ -682,8 +701,51 @@ function startLive(card) {
       card.querySelector('.live-body').innerHTML = '<div class="live-empty">Could not load this right now.</div>';
     });
   };
+  card.__load = load;
   load();
   setInterval(load, every * 1000);
+}
+// followChanges holds one request on the change feed (/api/changes) for the
+// topics the page's live cards follow (data-follows), answered the moment one
+// moves, and reloads those cards then: work that starts and ends between two
+// polls is still seen. The poll stays, for what changes without a move (a
+// status line, elapsed time). A hidden tab lets go of it and catches up when
+// shown; the first answer of all is only a baseline.
+function followChanges() {
+  var cards = document.querySelectorAll('.card.live[data-follows]');
+  if (!cards.length) return;
+  var seen = {}, primed = false, running = false, abort = null;
+  Array.prototype.forEach.call(cards, function(c) { seen[c.getAttribute('data-follows')] = ''; });
+  var ask = function() {
+    if (running || document.hidden) return;
+    running = true;
+    abort = window.AbortController ? new AbortController() : null;
+    var q = Object.keys(seen).map(function(t) { return encodeURIComponent(t) + '=' + encodeURIComponent(seen[t]); }).join('&');
+    fetch('/api/changes?wait=1&' + q, {cache: 'no-store', credentials: 'same-origin', signal: abort ? abort.signal : undefined})
+      .then(function(r) { if (!r.ok) throw new Error(r.status); return r.json(); })
+      .then(function(v) {
+        running = false;
+        Object.keys(seen).forEach(function(t) {
+          var now = (v && v[t]) || '';
+          if (primed && now !== seen[t]) {
+            Array.prototype.forEach.call(cards, function(c) {
+              if (c.getAttribute('data-follows') === t && c.__load) c.__load();
+            });
+          }
+          seen[t] = now;
+        });
+        primed = true;
+        setTimeout(ask, 0);
+      }, function(e) {
+        running = false;
+        setTimeout(ask, (e && e.name === 'AbortError') ? 0 : 10000);
+      });
+  };
+  document.addEventListener('visibilitychange', function() {
+    if (document.hidden) { if (abort) abort.abort(); return; }
+    ask();
+  });
+  ask();
 }
 // The running rows' spinners turn together. Each frame edits the glyph's text
 // node in place: replacing a link's content as it is clicked can swallow the
@@ -702,6 +764,7 @@ if (!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)')
 // The masthead builds itself once, then hands its squares to the heartbeat.
 setTimeout(function() { document.getElementById('logo').classList.remove('play'); }, 1800);
 document.querySelectorAll('.card.live[data-live]').forEach(startLive);
+followChanges();
 </script>
 <script src="/_ui/panel.js"></script>
 %SECTIONS%
