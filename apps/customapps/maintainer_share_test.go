@@ -111,3 +111,32 @@ func TestTheAppsListOffersChangeToMaintainers(t *testing.T) {
 		t.Errorf("a user it is only shared with was offered Change: %v", row)
 	}
 }
+
+// A shared app's row says who shared it and not who with: the reader may have
+// it by name as well as through a team, and naming the team reads as how they
+// came by it.
+func TestASharedAppsRowSaysOnlyWhoSharedIt(t *testing.T) {
+	T, team, _ := groupShareFixture(t)
+	if err := T.setGroupShare("alice", "tally", team.ID, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := T.setPersonShare("alice", "tally", "bob", true); err != nil {
+		t.Fatal(err)
+	}
+	AuthSetUserApps(AuthDB(), "bob", []string{"/apps"})
+	r := httptest.NewRequest(http.MethodGet, "/apps/_apps", nil)
+	r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(AuthDB(), "bob")})
+	out, err := T.handleAppsList(&jsonapi.Call{R: r, User: "bob"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, row := range out.([]map[string]string) {
+		if row["slug"] == "tally" {
+			if row["note"] != "shared by alice" || row["status"] != "shared by alice" {
+				t.Errorf("bob's row: note %q status %q", row["note"], row["status"])
+			}
+			return
+		}
+	}
+	t.Fatal("bob's list has no tally")
+}

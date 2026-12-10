@@ -12,25 +12,11 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
-	"github.com/cmcoffee/gohort/core/displayname"
 )
 
 // dashboardGroupMyApps puts "My apps" right after the dashboard's own apps,
 // ahead of agents.
 const dashboardGroupMyApps = 10
-
-// sharerLabel is the person who shared an app, as everyone reads them: their
-// name beside their username, or the username alone (core/displayname).
-func sharerLabel(owner string) string {
-	name := ""
-	if AuthDB != nil {
-		if db := AuthDB(); db != nil {
-			u, _ := AuthGetUser(db, owner)
-			name = u.DisplayName
-		}
-	}
-	return displayname.Shown(name, owner)
-}
 
 // DashboardPinnable offers the viewer's own apps and the apps shared with
 // them, each as a card to their app: the same list the My Apps page shows, so
@@ -45,7 +31,7 @@ func (T *CustomApps) DashboardPinnable(r *http.Request) []DashboardCard {
 	}
 	var out []DashboardCard
 	seen := map[string]bool{}
-	add := func(s AppSpec, group, sharedBy string) {
+	add := func(s AppSpec, group string, shared bool) {
 		seen[s.Slug] = true
 		// One a team shares with the viewer is on their dashboard already
 		// (DashboardCards).
@@ -56,13 +42,10 @@ func (T *CustomApps) DashboardPinnable(r *http.Request) []DashboardCard {
 		if r := []rune(desc); len(r) > 140 {
 			desc = string(r[:140]) + "..."
 		}
-		// An app someone else made says so first, as everyone reads them:
-		// beside their own, it would otherwise pass for one of the viewer's.
-		if sharedBy != "" {
-			desc = strings.TrimSpace("Shared by " + sharedBy + ". " + desc)
-		}
 		card := DashboardCard{Name: s.Name, Desc: desc, Path: "/apps/" + s.Slug, Group: group, GroupOrder: dashboardGroupMyApps, Arrives: true}
-		if sharedBy != "" {
+		// An app someone else made is tagged Shared, under Apps: beside the
+		// viewer's own it would otherwise pass for one of theirs.
+		if shared {
 			card.Group, card.GroupOrder, card.Tag = "Apps", 0, "Shared"
 		}
 		out = append(out, card)
@@ -72,7 +55,7 @@ func (T *CustomApps) DashboardPinnable(r *http.Request) []DashboardCard {
 	own := listSpecs(user)
 	sort.SliceStable(own, func(i, j int) bool { return own[i].Name < own[j].Name })
 	for _, s := range own {
-		add(s, "My apps", "")
+		add(s, "My apps", false)
 	}
 	// In slug order: the index is a map, and a card the person never placed
 	// keeps the place it is given here.
@@ -93,7 +76,7 @@ func (T *CustomApps) DashboardPinnable(r *http.Request) []DashboardCard {
 			continue
 		}
 		if s, ok := loadSpec(owner, slug); ok && appReaches(s, user) {
-			add(s, "My apps", sharerLabel(owner))
+			add(s, "My apps", true)
 		}
 	}
 	return out

@@ -266,18 +266,21 @@ func (a *AdminApp) systemSections() []ui.Section {
 			Detail:   "For example \"Writers\" or \"Ops\". A team's apps are resolved when a member opens one, so editing a team re-provisions everyone on it at once. Sharing says how far members may share what they own: with people only, also with their own teams, or with any team.\n\nSimple dashboard gives members a dashboard of their agents and their apps under two plain headings, in the order set under Dashboard order. It changes the layout only, not what anyone can open. A member gets it only when every team they are on has it, and an administrator never does.",
 			Body: ui.Stack{
 				Children: []ui.Component{
-					// Create a new team (name + optional description). The
-					// per-row editor below fills in its apps.
-					ui.FormPanel{
-						PostURL:     "api/app-groups",
-						Method:      "POST",
-						SubmitLabel: "Create team",
-						Fields: []ui.FormField{
-							{Field: "name", Type: "text", Label: "Name", Placeholder: "e.g. Writers"},
-							{Field: "description", Type: "text", Label: "Description", Placeholder: "Optional note"},
-						},
-						Invalidate: []string{"api/app-groups"},
-					},
+					// A new team, from a dialog as the other lists make
+					// theirs: its name and a note. Its row's Edit below gives
+					// it apps, sharing and the rest.
+					ui.ModalButton{Label: "＋ New team", Variant: "primary", Align: "left", Title: "New team",
+						Subtitle: "Name it here, then use Edit on its row to give it apps.",
+						Body: ui.FormPanel{
+							PostURL:     "api/app-groups",
+							Method:      "POST",
+							SubmitLabel: "Create team",
+							Fields: []ui.FormField{
+								{Field: "name", Type: "text", Label: "Name", Placeholder: "e.g. Writers", Required: true},
+								{Field: "description", Type: "text", Label: "Description", Placeholder: "Optional note"},
+							},
+							Invalidate: []string{"api/app-groups"},
+						}},
 					// Existing teams: per-row editor (name/description + the
 					// apps chip picker) and delete.
 					ui.Table{
@@ -340,6 +343,21 @@ func (a *AdminApp) systemSections() []ui.Section {
 										LabelField:    "name",
 									},
 								},
+							}),
+							// The second way onto a team, beside the Teams
+							// picker on a person's row: both edit the person's
+							// own list of teams.
+							ui.Expand("Members", ui.ChipPicker{
+								OptionsSource: "api/app-groups/{id}/members",
+								AttachedField: "selected",
+								SaveKey:       "members",
+								PostTo:        "api/app-groups/{id}/members",
+								NameField:     "value",
+								LabelField:    "label",
+								DescField:     "desc",
+								Noun:          "member",
+								EmptyText:     "No accounts yet.",
+								Invalidate:    []string{"api/users"},
 							}),
 							{Type: "button", Label: "Delete",
 								PostTo:  "api/app-groups?id={id}",

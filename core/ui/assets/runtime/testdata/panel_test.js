@@ -95,13 +95,14 @@ load(win, doc);
 check('loading it again keeps the first', win.uiOpenPanel === before);
 
 // The page inside one.
-function insidePanel(frameAttr) {
+function insidePanel(frameAttr, at) {
   var d = fakeDocument();
   var frame = fakeEl('iframe');
   if (frameAttr) frame.setAttribute('data-ui-panel', frameAttr);
   var top = {location: {href: 'https://gohort.example/'}};
-  var w = {location: {href: 'https://gohort.example/agents/chat'}, frameElement: frame, top: top};
+  var w = {location: {href: at || 'https://gohort.example/agents/chat'}, frameElement: frame, top: top};
   load(w, d);
+  d.at = w.location.href;
   return {doc: d, top: top};
 }
 function click(doc, href, opts) {
@@ -109,8 +110,12 @@ function click(doc, href, opts) {
   var a = fakeEl('a');
   a.setAttribute('href', href);
   if (opts.target) a.setAttribute('target', opts.target);
-  a.href = new URL(href, 'https://gohort.example/agents/chat').href;
-  a.closest = function() { return a; };
+  a.href = new URL(href, doc.at).href;
+  a.closest = function(sel) {
+    if (sel === 'a[href]') return a;
+    if (sel === '.ui-page-tabs') return opts.tab ? {} : null;
+    return null;
+  };
   var ev = {button: 0, target: a, defaultPrevented: false, metaKey: !!opts.meta,
     preventDefault: function() { ev.defaultPrevented = true; }};
   doc.fire('click', ev);
@@ -123,6 +128,12 @@ check('a link elsewhere goes to the main window', click(p.doc, '/wiki/') && p.to
 p = insidePanel('/agents/');
 check('a modified click is left to the browser', !click(p.doc, '/wiki/', {meta: true}));
 check('a link into another window is left alone', !click(p.doc, '/wiki/', {target: '_blank'}));
+p = insidePanel('/agents/');
+check('the page\'s own tab to another app stays in the panel', !click(p.doc, '/wiki/', {tab: true}) && p.top.location.href === 'https://gohort.example/');
+// A tab moved the panel to another app: that app is the page's own now.
+p = insidePanel('/agents/', 'https://gohort.example/wiki/page');
+check('a link within the app a tab moved to stays', !click(p.doc, '/wiki/other') && p.top.location.href === 'https://gohort.example/');
+check('a link from there back to the first app leaves', click(p.doc, '/agents/x') && p.top.location.href === 'https://gohort.example/agents/x');
 p = insidePanel('');
 check('a frame the panel did not make is not a panel', !p.doc.documentElement.classList.contains('ui-in-panel') && !click(p.doc, '/wiki/'));
 

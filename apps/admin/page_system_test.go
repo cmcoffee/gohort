@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/ui"
 )
 
 // Sign-in shows three of the Tuning tab's knobs by key. A key that stops being
@@ -63,4 +64,29 @@ func TestRelocatedPanesAreOnTheirCategories(t *testing.T) {
 			t.Errorf("%s is on %q, want the %q category", src, found[src], cat)
 		}
 	}
+}
+
+// A new team comes from a "New team" dialog, as the other lists' new things
+// do, not from a form left open at the top of the section.
+func TestANewTeamComesFromADialog(t *testing.T) {
+	for _, sec := range (&AdminApp{}).systemSections() {
+		if sec.Title != "Teams" {
+			continue
+		}
+		st, _ := sec.Body.(ui.Stack)
+		if len(formPanelsIn(sec.Body)) != 0 {
+			t.Error("Teams still has a form open at the top")
+		}
+		for _, c := range st.Children {
+			if mb, ok := c.(ui.ModalButton); ok && mb.Label == "＋ New team" {
+				fp, ok := mb.Body.(ui.FormPanel)
+				if !ok || fp.PostURL != "api/app-groups" || fp.Method != "POST" || len(fp.Fields) == 0 || fp.Fields[0].Field != "name" || !fp.Fields[0].Required {
+					t.Errorf("the New team dialog does not create a team: %+v", mb.Body)
+				}
+				return
+			}
+		}
+		t.Fatal("Teams has no New team button")
+	}
+	t.Fatal("no Teams section")
 }

@@ -2184,10 +2184,12 @@ func SignupHandler(db Database) http.HandlerFunc {
 	}
 }
 
-// authBreakOut takes an auth page out of a frame of this deployment's (a
+// authBreakOut takes a sign-in page out of a frame of this deployment's (a
 // panel) and into the whole window: a sign-in that ran out while a page was
 // open in a panel signs in over the whole window, not inside the panel. A
 // frame of somebody else's is left alone (frame-ancestors keeps those out).
+// Only the sign-in pages (signInPageHTML): a page someone may not open says
+// so where they opened it, and the dashboard behind the panel stays.
 const authBreakOut = `<script>try{if(window.top!==window.self&&window.top.location.origin===location.origin)window.top.location.replace(location.href);}catch(e){}</script>`
 
 // authPageHTML wraps a page body in the shared, themed auth-page shell used by
@@ -2197,7 +2199,15 @@ const authBreakOut = `<script>try{if(window.top!==window.self&&window.top.locati
 // header (ascii-logo or an h1/h2) plus its form/content; the shell supplies the
 // chrome + the .auth-box wrapper. Replaces five near-identical hand-rolled
 // page templates.
-func authPageHTML(title, body string) string {
+func authPageHTML(title, body string) string { return authShellHTML(title, body, "") }
+
+// signInPageHTML is authPageHTML for the pages that sign someone in (login,
+// sign-up, forgot and reset password), which leave a panel (authBreakOut).
+func signInPageHTML(title, body string) string {
+	return authShellHTML(title, body, authBreakOut)
+}
+
+func authShellHTML(title, body, head string) string {
 	return `<!DOCTYPE html>
 <html lang="en" data-theme="` + ui.ActiveTheme() + `" data-style="` + ui.ActiveStyle() + `">
 <head>
@@ -2273,7 +2283,7 @@ func authPageHTML(title, body string) string {
     .ascii-logo { font-size: 2rem; }
   }
 </style>
-` + authBreakOut + `
+` + head + `
 </head>
 <body>
   <div class="auth-box">
@@ -2311,7 +2321,7 @@ func serveSignupPage(w http.ResponseWriter, errMsg string) {
       <button type="submit">Create Account</button>
     </form>
     <a class="alt-link" href="/login">Already have an account? Sign in</a>`
-	page := authPageHTML("Gohort - Sign Up", body)
+	page := signInPageHTML("Gohort - Sign Up", body)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprint(w, page)
@@ -2446,7 +2456,7 @@ func serveForgotPage(w http.ResponseWriter, msg string, success bool) {
       <button type="submit">Send Reset Link</button>
     </form>
     <a class="alt-link" href="/login">Back to login</a>`
-	page := authPageHTML("Forgot Password", body)
+	page := signInPageHTML("Forgot Password", body)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprint(w, page)
@@ -2478,7 +2488,7 @@ func serveResetPage(w http.ResponseWriter, token string, errMsg string) {
     ` + error_html + `
     ` + form_html + `
     <a class="alt-link" href="/login">Back to login</a>`
-	page := authPageHTML("Reset Password", body)
+	page := signInPageHTML("Reset Password", body)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprint(w, page)
@@ -2519,7 +2529,7 @@ func serveLoginPage(w http.ResponseWriter, errMsg string) {
       <button type="submit">Sign In</button>
     </form>
     ` + links
-	page := authPageHTML("Gohort - Login", body)
+	page := signInPageHTML("Gohort - Login", body)
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	fmt.Fprint(w, page)
 }

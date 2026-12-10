@@ -33,7 +33,19 @@ func (a *AdminApp) registerGroupsRoutes(sub *http.ServeMux) {
 
 	// Single-record GET for the per-row editor (ChipPicker.RecordSource /
 	// FormPanel.Source fetch one group by id).
-	sub.HandleFunc("/api/app-groups/", jsonapi.Get(a.db, a.handleAppGroup, a.gate()))
+	// /{id}/members is the team's Members picker (team_members.go).
+	oneTeam := jsonapi.Get(a.db, a.handleAppGroup, a.gate())
+	teamMembers := jsonapi.Methods{
+		"GET":  jsonapi.Get(a.db, a.handleTeamMembers, a.gate()),
+		"POST": jsonapi.Post(a.db, a.handleTeamMembersSave, a.gate()),
+	}
+	sub.HandleFunc("/api/app-groups/", func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/members") {
+			teamMembers.Serve(w, r)
+			return
+		}
+		oneTeam(w, r)
+	})
 
 	// Single-record GET for the per-row editor: returns the full
 	// ToolGroup JSON for the given id. POST/PUT/DELETE on individual

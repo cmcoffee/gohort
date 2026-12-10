@@ -1009,9 +1009,20 @@ func TestTheAdminAllowlistHoldsWhereverAdminIsAsked(t *testing.T) {
 }
 
 // A sign-in that runs out while a page is open in a panel signs in over the
-// whole window: every auth page leaves a frame of this deployment's for the
-// top one, and leaves a frame of anyone else's alone.
+// whole window: the sign-in pages leave a frame of this deployment's for the
+// top one, and leave a frame of anyone else's alone. A page someone may not
+// open says so in the panel, and the dashboard behind it stays.
 func TestTheSignInPageLeavesAPanel(t *testing.T) {
+	for name, page := range map[string]func(http.ResponseWriter){
+		"sign-up": func(w http.ResponseWriter) { serveSignupPage(w, "") },
+		"denied":  func(w http.ResponseWriter) { writeForbidden(w, httptest.NewRequest("GET", "/x/", nil), "/x") },
+	} {
+		w := httptest.NewRecorder()
+		page(w)
+		if leaves := strings.Contains(w.Body.String(), authBreakOut); leaves != (name == "sign-up") {
+			t.Errorf("%s page leaves a panel: %v", name, leaves)
+		}
+	}
 	w := httptest.NewRecorder()
 	serveLoginPage(w, "")
 	page := w.Body.String()

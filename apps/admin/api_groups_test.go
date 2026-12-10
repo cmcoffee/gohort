@@ -76,3 +76,43 @@ func TestATeamsSharingIsOneOfThreeAnswers(t *testing.T) {
 		t.Errorf("a post without an answer did not keep its switches: %q", s)
 	}
 }
+
+// A team's Members picker is a second way onto the team: it offers every
+// account, shows who is on it, and a save puts the team on the people named
+// and takes it off the rest, leaving their other teams alone.
+func TestATeamsMembersPickerPutsPeopleOnIt(t *testing.T) {
+	a := &AdminApp{db: &DBase{Store: kvlite.MemStore()}}
+	SaveAppGroup(a.db, AppGroup{ID: "desk", Name: "Desk"})
+	a.db.Set(AuthTable, "user:ann", AuthUser{Username: "ann", Groups: []string{"desk", "other"}})
+	a.db.Set(AuthTable, "user:ben", AuthUser{Username: "ben", Groups: []string{"other"}})
+	a.db.Set(AuthTable, "user:cy", AuthUser{Username: "cy"})
+	call := func(method string) *jsonapi.Call {
+		return &jsonapi.Call{R: httptest.NewRequest(method, "/api/app-groups/desk/members", nil), W: httptest.NewRecorder(), User: "root"}
+	}
+	out, err := a.handleTeamMembers(call("GET"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := out.(map[string]any)
+	if got := state["selected"].([]string); strings.Join(got, " ") != "ann" {
+		t.Errorf("members before: %v", got)
+	}
+	if n := len(state["records"].([]teamMemberOpt)); n != 3 {
+		t.Errorf("offered %d accounts, want 3", n)
+	}
+
+	if _, err := a.handleTeamMembersSave(call("POST"), struct {
+		Members []string `json:"members"`
+	}{Members: []string{"ben", "cy"}}); err != nil {
+		t.Fatal(err)
+	}
+	for name, want := range map[string]string{"ann": "other", "ben": "other desk", "cy": "desk"} {
+		u, _ := AuthGetUser(a.db, name)
+		if got := strings.Join(u.Groups, " "); got != want {
+			t.Errorf("%s's teams: %q, want %q", name, got, want)
+		}
+	}
+	if _, err := a.handleTeamMembers(&jsonapi.Call{R: httptest.NewRequest("GET", "/api/app-groups/gone/members", nil), W: httptest.NewRecorder()}); err == nil {
+		t.Error("a team that does not exist answered")
+	}
+}

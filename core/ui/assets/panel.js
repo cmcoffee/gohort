@@ -5,12 +5,13 @@
 
    Two halves, one file:
    - window.uiOpenPanel({url, title}) on the page that opens it.
-   - The page inside it. A frame the panel made carries data-ui-panel, naming
-     the part of the deployment it opened (its first path segment). A page
-     that finds itself in one hides the header a full page needs to find its
-     way around (back arrows, title, Live, the bell; the page's own tabs and
-     settings stay), and sends a link that leaves that part to the main
-     window rather than into the panel.
+   - The page inside it. A frame the panel made carries data-ui-panel (the
+     part of the deployment it opened, its first path segment). A page that
+     finds itself in one hides the header a full page needs to find its way
+     around (back arrows, title, Live, the bell; the page's own tabs and
+     settings stay), and sends a link that leaves its own app to the main
+     window rather than into the panel. Its own tabs are its navigation and
+     stay in the panel, even to a sibling app (a hub's tabs are several).
 
    Loaded on its own (/_ui/panel.js) by a page without the runtime, and ahead
    of the runtime by every page that has it. Global and self-contained, so it
@@ -171,9 +172,10 @@
     'html.ui-in-panel .ui-page-header-left:not(:has(.ui-page-icons)){display:none;}',
     'html.ui-in-panel .ui-page-header:not(:has(.ui-page-icons,.ui-page-tabs)){display:none;}'
   ].join('\n'));
-  // A plain click on a link that leaves the part of the deployment the panel
-  // opened takes the main window there. Modified clicks, links into another
-  // window, downloads, and links the page handles itself are left alone.
+  // A plain click on a link that leaves this page's own app takes the main
+  // window there: the app the panel is showing now, which a tab may have
+  // moved it to. The page's tabs, modified clicks, links into another window,
+  // downloads, and links the page handles itself are left alone.
   document.addEventListener('click', function(ev) {
     if (ev.defaultPrevented || ev.button !== 0) return;
     if (ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
@@ -183,7 +185,8 @@
     if (target && target !== '_self') return;
     var raw = a.getAttribute('href') || '';
     if (!raw || raw.charAt(0) === '#' || /^javascript:/i.test(raw)) return;
-    if (uiPanelKeeps(a.href, location.href, openedAt)) return;
+    if (a.closest('.ui-page-tabs')) return;
+    if (uiPanelKeeps(a.href, location.href, uiPanelRoot(location.href, location.href))) return;
     ev.preventDefault();
     window.top.location.href = a.href;
   });

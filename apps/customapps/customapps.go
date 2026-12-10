@@ -1371,12 +1371,9 @@ func (T *CustomApps) handleAppsList(c *jsonapi.Call) (any, error) {
 		if !T.sharedAppReachableBy(r, slug) || !appReaches(s, owner) {
 			continue
 		}
+		// Who shared it, not who with: the reader may have it as a member of a
+		// team or by name, and naming the teams reads as how they came by it.
 		by := "shared by " + ownerName
-		if !s.Shared {
-			if live, _ := sharedGroupNames(s); len(live) > 0 {
-				by += " with " + strings.Join(live, ", ")
-			}
-		}
 		row := map[string]string{
 			"slug": s.Slug, "name": s.Name, "desc": s.Desc,
 			"status": by,
