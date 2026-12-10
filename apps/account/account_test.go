@@ -258,4 +258,7 @@ func TestThePageCarriesTheBrowserNotificationSwitch(t *testing.T) {
 	if !strings.Contains(w.Body.String(), "ui_browser_notifications") || !strings.Contains(w.Body.String(), "Notifications in this browser") {
 		t.Error("the Account page has no browser notification switch")
 	}
+	if !strings.Contains(w.Body.String(), "ui_context_meter") || !strings.Contains(w.Body.String(), "Context meter in this browser") {
+		t.Error("the Account page has no context meter switch")
+	}
 }

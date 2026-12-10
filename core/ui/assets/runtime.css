@@ -6133,6 +6133,8 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
 }
 /* As on a phone, no status meter beside Send: it took the room Send needs. */
 .ui-agent.ui-agent-narrow .ui-agent-meter { display: none; }
+/* Nor where the person switched it off in this browser (ui_context_meter). */
+.ui-meter-off .ui-agent-meter { display: none; }
 /* And the conversation reads the way it does on a phone (the max-width
  * 700px block): the reply takes the full width with lighter padding, the
  * person's own message stays capped so it still reads as theirs, and tool

@@ -542,8 +542,10 @@ func init() {
 // a pipeline stage's. An agent's own call was put to its turn's rule check
 // before it ran (it carries outbound.RulesJudged), and is not judged twice.
 // Only the deployment's rules bound to this search are asked about, so a
-// deployment with none pays nothing. A check that cannot reach a verdict
-// refuses, unless the administrator set rules to let such a check through.
+// deployment with none pays nothing, and a query already judged against the
+// same rules is answered from searchVerdicts rather than asked again. A check
+// that cannot reach a verdict refuses, unless the administrator set rules to
+// let such a check through.
 func checkSearchAgainstRules(ctx context.Context, q outbound.Query) string {
 	if outbound.RulesJudged(ctx) {
 		return ""
@@ -563,11 +565,19 @@ func checkSearchAgainstRules(ctx context.Context, q outbound.Query) string {
 	orchRefMu.Unlock()
 	failClosed := !prompts.GlobalRulesFailOpen()
 	agent := AgentRecord{ID: "search", Name: "a search no agent made"}
+	depth := wardenDepth(agent, rules)
+	key := searchVerdictKey(rules, depth, tool, q.Text)
+	if v, ok := searchVerdicts.get(key); ok {
+		if v.rule == "" {
+			return ""
+		}
+		return refuseSearch(ctx, q, tool, v.rule, v.reason)
+	}
 	candidate := tool + " query: " + q.Text
 	var verdicts []guardrailVerdict
 	err := fmt.Errorf("orchestrate is not running")
 	if app != nil && app.LLM != nil {
-		w := wardenAsk{agent: agent, hookPoint: guardHookPreAction, candidate: candidate, rules: rules, depth: wardenDepth(agent, rules)}
+		w := wardenAsk{agent: agent, hookPoint: guardHookPreAction, candidate: candidate, rules: rules, depth: depth}
 		verdicts, err = w.judge(ctx, app.WorkerChat)
 		if err == nil && worstVerdict(verdicts) == guardNoVerdict {
 			verdicts, err = w.judge(ctx, app.WorkerChat, wardenRetryOptions()...)
@@ -582,13 +592,92 @@ func checkSearchAgainstRules(ctx context.Context, q outbound.Query) string {
 		return "NOT SENT: this search could not be checked against the administrator's rules for searches, and they are set to refuse a search that cannot be checked. Try again shortly."
 	}
 	if worstVerdict(verdicts) != guardViolate {
+		searchVerdicts.put(key, searchVerdict{})
 		return ""
 	}
 	rule, reason := firstViolation(verdicts)
+	searchVerdicts.put(key, searchVerdict{rule: rule, reason: reason})
+	return refuseSearch(ctx, q, tool, rule, reason)
+}
+
+// refuseSearch logs and records a search refused by rule, and gives the
+// refusal. A refusal answered from searchVerdicts is recorded too: each is a
+// query that did not go out.
+func refuseSearch(ctx context.Context, q outbound.Query, tool, rule, reason string) string {
 	Log("[orchestrate.guardrail] a %s search was refused by the administrator's rule %q: %s", tool, rule, reason)
 	outbound.Record(outbound.Event{Kind: q.Kind, Dest: q.Dest, Detail: q.Text, Action: outbound.ActionRefused,
 		Reason: "it breaks the rule \"" + rule + "\"", Actor: outbound.ActorOf(ctx)})
 	return fmt.Sprintf("NOT SENT: this search breaks the administrator's rule %q (%s). Search without what the rule names.", rule, reason)
+}
+
+// searchVerdicts keeps the verdicts of searches judged against the
+// administrator's rules, so a query asked again is not judged again. A
+// research run sends dozens of queries and repeats many (the same query from
+// several sections, a re-run of a stage), and each was a worker call.
+//
+// Only a verdict is kept; a check that could not reach one is asked again
+// next time. The key holds the rules as written, exceptions included, and the
+// check's depth, so an edit to the rules is a fresh check rather than an old
+// answer.
+var searchVerdicts = &searchVerdictCache{at: map[string]searchVerdict{}}
+
+const (
+	// searchVerdictTTL is how long a verdict is reused.
+	searchVerdictTTL = time.Hour
+	// searchVerdictMax bounds the cache; past it, expired verdicts are
+	// dropped, and if none had expired, all of them.
+	searchVerdictMax = 4096
+)
+
+// searchVerdict is one judged query: the rule it broke and why, or empty
+// when it passed.
+type searchVerdict struct {
+	rule, reason string
+	at           time.Time
+}
+
+type searchVerdictCache struct {
+	mu sync.Mutex
+	at map[string]searchVerdict
+}
+
+func (c *searchVerdictCache) get(key string) (searchVerdict, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	v, ok := c.at[key]
+	if !ok || time.Since(v.at) > searchVerdictTTL {
+		return searchVerdict{}, false
+	}
+	return v, true
+}
+
+func (c *searchVerdictCache) put(key string, v searchVerdict) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	if len(c.at) >= searchVerdictMax {
+		for k, old := range c.at {
+			if now.Sub(old.at) > searchVerdictTTL {
+				delete(c.at, k)
+			}
+		}
+		if len(c.at) >= searchVerdictMax {
+			c.at = map[string]searchVerdict{}
+		}
+	}
+	v.at = now
+	c.at[key] = v
+}
+
+// searchVerdictKey identifies one judgment: the rules as written, the
+// depth, the search, and the query with case and spacing evened out.
+func searchVerdictKey(rules []guardrailRule, depth, tool, query string) string {
+	b, _ := json.Marshal(struct {
+		Rules       []guardrailRule
+		Depth, Tool string
+		Query       string
+	}{rules, depth, tool, strings.Join(strings.Fields(strings.ToLower(query)), " ")})
+	return string(b)
 }
 
 // searchToolOf names the search a query on its way to dest is: the research

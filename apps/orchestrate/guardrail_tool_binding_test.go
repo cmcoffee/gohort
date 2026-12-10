@@ -377,6 +377,7 @@ func TestARuleOnOutsideSearchCoversOnlySearchesThatLeave(t *testing.T) {
 func TestASearchNoAgentMadeMeetsTheAdministratorsSearchRules(t *testing.T) {
 	restore := withGlobalRules(t, "#outside_search never search for the codename Bluebird")
 	defer restore()
+	freshSearchVerdicts(t)
 	savedRoot, savedSources := RootDB, sourcehooks.ConnectorSources
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	sourcehooks.ConnectorSources = func() []SourceHook {
@@ -415,9 +416,11 @@ func TestASearchNoAgentMadeMeetsTheAdministratorsSearchRules(t *testing.T) {
 		t.Errorf("an internal source was held to #outside_search: %q", r)
 	}
 
-	// No verdict to be had: refused, as the administrator's rules are set by default.
+	// No verdict to be had: refused, as the administrator's rules are set by
+	// default. A query not judged before, since a judged one is answered from
+	// the verdicts kept.
 	app.LLM = nil
-	if r := outbound.CheckQuery(ctx, web); !strings.Contains(r, "could not be checked") {
+	if r := outbound.CheckQuery(ctx, outbound.Query{Kind: outbound.KindSearch, Dest: "DuckDuckGo", Text: "bluebird pricing"}); !strings.Contains(r, "could not be checked") {
 		t.Errorf("a search whose check could not run went out: %q", r)
 	}
 

@@ -7,6 +7,47 @@
   // the thread's scrollbar, measured: a fixed inset that cleared a scrollbar
   // which takes room left it stranded where scrollbars overlay (a Mac).
   var uiWideKey = 'ui.agent.widescreen';
+
+  // The context meter beside Send (setMeter) is the person's to switch off,
+  // in each browser: the ui_context_meter region draws the switch wherever a
+  // page places it. Off is one class on the page's root, so every meter on
+  // the page goes at once, and a switch flipped in another tab reaches this
+  // one through the storage event. On is the default; only "off" is stored.
+  var uiMeterKey = 'ui.agent.meter';
+  window.uiContextMeterOn = function() {
+    try { return window.localStorage.getItem(uiMeterKey) !== 'off'; } catch (e) { return true; }
+  };
+  function uiApplyContextMeter() {
+    var root = document.documentElement;
+    if (root && root.classList) root.classList.toggle('ui-meter-off', !window.uiContextMeterOn());
+  }
+  window.uiSetContextMeter = function(on) {
+    try {
+      if (on) window.localStorage.removeItem(uiMeterKey);
+      else window.localStorage.setItem(uiMeterKey, 'off');
+    } catch (e) {}
+    uiApplyContextMeter();
+  };
+  uiApplyContextMeter();
+  window.addEventListener('storage', function(e) { if (e && e.key === uiMeterKey) uiApplyContextMeter(); });
+  // ui_context_meter is the switch, drawn in a ClientRegion the way a form
+  // draws a toggle field.
+  window.uiRegisterClientAction('ui_context_meter', function(c) {
+    var input = el('input', {type: 'checkbox', class: 'ui-switch'});
+    var label = el('label', {class: 'ui-form-label', style: 'margin-bottom:0;flex:1;cursor:pointer'}, ['Context meter']);
+    var help = el('div', {class: 'ui-form-help'});
+    label.addEventListener('click', function() { input.click(); });
+    function show() {
+      input.checked = window.uiContextMeterOn();
+      help.textContent = input.checked ?
+        'On in this browser: beside Send, a chat shows which model answered last and how much of its context the call took, where there is room for it (not on a phone).' :
+        'Off in this browser: chats show no context meter beside Send.';
+    }
+    input.addEventListener('change', function() { window.uiSetContextMeter(input.checked); show(); });
+    show();
+    c.host.appendChild(el('div', {class: 'ui-form-field ui-form-toggle-field'}, [
+      el('div', {style: 'display:flex;align-items:center;gap:0.7rem'}, [input, label]), help]));
+  });
   var uiWideMinPane = 940;
   var uiWideGap = 8;
   function uiWidescreenToggle(root, pane, log) {

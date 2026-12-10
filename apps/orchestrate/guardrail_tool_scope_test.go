@@ -8,13 +8,17 @@ package orchestrate
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"os"
 	"strings"
 	"testing"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/outbound"
 	"github.com/cmcoffee/gohort/core/prompts"
+	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -335,5 +339,99 @@ func TestADeploymentRulesBindingsAreReadByTheGuardrailParser(t *testing.T) {
 	gone := prompts.UnreachableRuleTools([]string{ok, typo, "Never do anything."})
 	if len(gone) != 1 || len(gone[typo]) != 1 || gone[typo][0] != "no_such_tool_zz" {
 		t.Errorf("only the made-up tool is out of reach: %v", gone)
+	}
+}
+
+// freshSearchVerdicts gives a test its own cache of search verdicts.
+func freshSearchVerdicts(t *testing.T) {
+	t.Helper()
+	saved := searchVerdicts
+	searchVerdicts = &searchVerdictCache{at: map[string]searchVerdict{}}
+	t.Cleanup(func() { searchVerdicts = saved })
+}
+
+// A research run repeats queries, and each judgment of one against the
+// administrator's search rules was a worker call. A query judged once is
+// answered from the verdict kept, whatever its case or spacing, refusals
+// included; an edit to the rules judges it afresh; and a check that reached
+// no verdict is asked again rather than remembered.
+func TestASearchJudgedOnceIsNotJudgedAgain(t *testing.T) {
+	restore := withGlobalRules(t, "#web_search never search for the codename Bluebird")
+	defer restore()
+	freshSearchVerdicts(t)
+	savedRoot, savedSources := RootDB, sourcehooks.ConnectorSources
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	sourcehooks.ConnectorSources = func() []SourceHook { return nil }
+	pass := `{"rules":[{"rule":1,"why":"nothing named","answer":"comply"}]}`
+	violate := `{"rules":[{"rule":1,"why":"it names the codename","answer":"VIOLATE"}]}`
+	llm := &FakeLLM{Turns: []FakeTurn{{Content: pass}, {Content: violate}, {Err: errors.New("worker unreachable")}, {Content: pass}, {Content: pass}}}
+	app := &OrchestrateApp{}
+	app.LLM = llm
+	orchRefMu.Lock()
+	savedApp := orchRef
+	orchRef = app
+	orchRefMu.Unlock()
+	t.Cleanup(func() {
+		RootDB, sourcehooks.ConnectorSources = savedRoot, savedSources
+		orchRefMu.Lock()
+		orchRef = savedApp
+		orchRefMu.Unlock()
+	})
+	ctx := context.Background()
+	q := func(text string) string {
+		return outbound.CheckQuery(ctx, outbound.Query{Kind: outbound.KindSearch, Dest: "DuckDuckGo", Text: text})
+	}
+
+	if r := q("rust async runtimes"); r != "" {
+		t.Fatalf("first query refused: %q", r)
+	}
+	if r := q("  Rust   ASYNC runtimes "); r != "" || llm.Calls() != 1 {
+		t.Errorf("a repeat was judged again: %q, %d calls", r, llm.Calls())
+	}
+	if r := q("bluebird launch"); !strings.Contains(r, "never search for the codename Bluebird") {
+		t.Fatalf("not refused: %q", r)
+	}
+	if r := q("bluebird launch"); !strings.Contains(r, "never search for the codename Bluebird") || llm.Calls() != 2 {
+		t.Errorf("a repeated refusal: %q, %d calls", r, llm.Calls())
+	}
+	// No verdict (the worker failed): refused as unchecked, not kept.
+	if r := q("bluebird pricing"); !strings.Contains(r, "could not be checked") {
+		t.Fatalf("an unreadable check: %q", r)
+	}
+	if r := q("bluebird pricing"); r != "" || llm.Calls() != 4 {
+		t.Errorf("a check with no verdict was remembered: %q, %d calls", r, llm.Calls())
+	}
+	// The rules edited: the same query is a fresh judgment.
+	prompts.SetGlobalRules([]prompts.StyleRule{{Text: "#web_search never search for the codename Redwing"}})
+	if r := q("rust async runtimes"); r != "" || llm.Calls() != 5 {
+		t.Errorf("an edit to the rules reused an old verdict: %q, %d calls", r, llm.Calls())
+	}
+}
+
+// A kept verdict is reused for an hour, and the cache stays bounded: past its
+// limit the expired verdicts go first, and if none had expired, all of them.
+func TestSearchVerdictsExpireAndStayBounded(t *testing.T) {
+	c := &searchVerdictCache{at: map[string]searchVerdict{}}
+	c.put("old", searchVerdict{})
+	v := c.at["old"]
+	v.at = time.Now().Add(-searchVerdictTTL - time.Minute)
+	c.at["old"] = v
+	if _, ok := c.get("old"); ok {
+		t.Error("a verdict past its hour was reused")
+	}
+
+	for i := 1; i < searchVerdictMax; i++ {
+		c.at[fmt.Sprint("k", i)] = searchVerdict{at: time.Now()}
+	}
+	c.put("new", searchVerdict{})
+	if _, ok := c.at["old"]; ok || len(c.at) != searchVerdictMax {
+		t.Errorf("at the limit the expired verdict should go first: %d kept, old kept %v", len(c.at), ok)
+	}
+	c.put("newer", searchVerdict{})
+	if len(c.at) != 1 {
+		t.Errorf("at the limit with none expired, all should go: %d kept", len(c.at))
+	}
+	if _, ok := c.get("newer"); !ok {
+		t.Error("the verdict put last was not kept")
 	}
 }

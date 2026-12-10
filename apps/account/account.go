@@ -676,6 +676,13 @@ func (T *Account) servePage(w http.ResponseWriter, r *http.Request) {
 			Subtitle: "Whether this browser tells you when something waits for your answer. Set on each browser and device you use.",
 			Body:     ui.ClientRegion{Action: "ui_browser_notifications"},
 		},
+		{
+			// Kept in each browser too: a desktop has room for it beside
+			// Send and a phone does not (core/ui 30_agent_loop_panel.js).
+			Title:    "Context meter in this browser",
+			Subtitle: "Whether a chat shows, beside Send, how much of the model's context its last call took. Set on each browser and device you use.",
+			Body:     ui.ClientRegion{Action: "ui_context_meter"},
+		},
 	}
 	// App-contributed preference sections (RegisterAccountSection) — the
 	// per-user sibling of the admin section registry. Each app's builder
