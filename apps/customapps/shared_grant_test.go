@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -111,5 +112,16 @@ func TestASharedAppsCardSaysWhoSharedIt(t *testing.T) {
 	}
 	if got["/apps/mine"] != "Carol's own." {
 		t.Errorf("the viewer's own app: %q", got["/apps/mine"])
+	}
+
+	// Her own app is under My apps; one shared with her is under Apps, tagged
+	// Shared. Both arrive on her dashboard by themselves.
+	r := httptest.NewRequest(http.MethodGet, "/apps/", nil)
+	r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(auth, "carol")})
+	for _, c := range T.DashboardPinnable(r) {
+		want := map[string]string{"/apps/mine": "My apps||true", "/apps/alpha": "Apps|Shared|true"}[c.Path]
+		if got := c.Group + "|" + c.Tag + "|" + strconv.FormatBool(c.Arrives); got != want {
+			t.Errorf("%s: %s, want %s", c.Path, got, want)
+		}
 	}
 }

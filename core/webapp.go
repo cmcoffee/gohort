@@ -104,6 +104,16 @@ type DashboardCard struct {
 	// GroupOrder places the Group among the others on that page: lower
 	// first, after "Apps"; zero reads as 50, and ties go by name.
 	GroupOrder int
+	// Tag is a word the card carries beside its name on the full dashboard,
+	// saying whose it is ("Yours", "Shared"). The simple dashboard leaves it
+	// off.
+	Tag string
+	// Arrives puts a card DashboardPinnable offers on the person's dashboard
+	// by itself the first time it is offered to them, where it is marked New
+	// like any card that arrives, instead of waiting in its section's gear.
+	// They can still switch it off there. What they were offered before it
+	// arrived this way stays as they left it.
+	Arrives bool
 }
 
 // DashboardCardSource is implemented by WebApps that contribute

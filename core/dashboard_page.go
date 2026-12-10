@@ -203,6 +203,12 @@ func sectionWindowHTML() string {
   }
   document.addEventListener('click', function(e) {
     var t = e.target;
+    // Opening a card new to the viewer counts it as seen. keepalive: the
+    // page is on its way out.
+    var nc = t.closest && t.closest('a.card[data-new]');
+    if (nc) {
+      fetch('/api/dashboard/seen?path=' + encodeURIComponent(nc.getAttribute('data-new')), {method: 'POST', keepalive: true});
+    }
     var g = t.closest && t.closest('.band-gear');
     if (g) {
       e.preventDefault();
@@ -300,11 +306,26 @@ func renderDashCard(b *strings.Builder, a dashApp, extraCls string) {
 	// The description is held to two lines (.card-desc), so the whole of it
 	// rides on the card's title for hovering. Its colour says who made what
 	// it opens (data-kind).
-	fmt.Fprintf(b, `<a class="card%s" href="%s" data-kind="%s" title="%s">
-			<div class="card-name">%s</div>
+	//
+	// A card new to the viewer is marked New, and carries its path so that
+	// opening it counts it as seen (sectionWindowHTML's script). Its tag says
+	// whose it is.
+	marks, fresh := "", ""
+	if a.tag != "" {
+		marks += `<span class="card-tag">` + html.EscapeString(a.tag) + `</span>`
+	}
+	if a.fresh {
+		marks += `<span class="card-new">New</span>`
+		fresh = ` data-new="` + html.EscapeString(a.path) + `"`
+	}
+	if marks != "" {
+		marks = `<span class="card-marks">` + marks + `</span>`
+	}
+	fmt.Fprintf(b, `<a class="card%s" href="%s" data-kind="%s" title="%s"%s>
+			<div class="card-name">%s%s</div>
 			<div class="card-desc">%s</div>
-		</a>`, extraCls, html.EscapeString(href), cardKind(a), html.EscapeString(a.desc),
-		html.EscapeString(a.name), html.EscapeString(a.desc))
+		</a>`, extraCls, html.EscapeString(href), cardKind(a), html.EscapeString(a.desc), fresh,
+		html.EscapeString(a.name), marks, html.EscapeString(a.desc))
 }
 
 // cardKind is who made what a card opens, which is what its colour says:
@@ -461,6 +482,7 @@ func simpleDashboardCards(apps []dashApp) string {
 	var agents, rest strings.Builder
 	na, nr := 0, 0
 	for _, a := range apps {
+		a.tag = "" // whose it is is the full dashboard's detail
 		if cardKind(a) == "agent" {
 			renderDashCard(&agents, a, "")
 			na++

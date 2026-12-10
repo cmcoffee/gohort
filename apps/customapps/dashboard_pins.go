@@ -33,9 +33,11 @@ func sharerLabel(owner string) string {
 }
 
 // DashboardPinnable offers the viewer's own apps and the apps shared with
-// them, each as a card to their app, under one "My apps" heading: the same
-// list the My Apps page shows, so the two agree on what an app of theirs is.
-// A disabled app is left out: its card would open onto "review, then Enable".
+// them, each as a card to their app: the same list the My Apps page shows, so
+// the two agree on what an app of theirs is. Their own are under "My apps";
+// one shared with them is under "Apps", tagged Shared, beside the apps a team
+// shares with them. A disabled app is left out: its card would open onto
+// "review, then Enable". Each arrives on the dashboard by itself, marked New.
 func (T *CustomApps) DashboardPinnable(r *http.Request) []DashboardCard {
 	user := AuthCurrentUser(r)
 	if T == nil || user == "" {
@@ -59,7 +61,11 @@ func (T *CustomApps) DashboardPinnable(r *http.Request) []DashboardCard {
 		if sharedBy != "" {
 			desc = strings.TrimSpace("Shared by " + sharedBy + ". " + desc)
 		}
-		out = append(out, DashboardCard{Name: s.Name, Desc: desc, Path: "/apps/" + s.Slug, Group: group, GroupOrder: dashboardGroupMyApps})
+		card := DashboardCard{Name: s.Name, Desc: desc, Path: "/apps/" + s.Slug, Group: group, GroupOrder: dashboardGroupMyApps, Arrives: true}
+		if sharedBy != "" {
+			card.Group, card.GroupOrder, card.Tag = "Apps", 0, "Shared"
+		}
+		out = append(out, card)
 	}
 	// By name, where the person has not placed them: the spec store's keys
 	// promise no order.

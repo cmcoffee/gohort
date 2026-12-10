@@ -150,7 +150,7 @@ func (T *CustomApps) DashboardCards(r *http.Request) []DashboardCard {
 		if rs := []rune(desc); len(rs) > 140 {
 			desc = string(rs[:140]) + "..."
 		}
-		out = append(out, DashboardCard{Name: s.Name, Desc: desc, Path: T.WebPath() + "/" + s.Slug, Group: "Apps"})
+		out = append(out, DashboardCard{Name: s.Name, Desc: desc, Path: T.WebPath() + "/" + s.Slug, Group: "Apps", Tag: "Shared"})
 	}
 	return out
 }

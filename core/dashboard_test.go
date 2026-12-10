@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 type pinApp struct{ pins []DashboardCard }
@@ -739,5 +740,133 @@ func TestTheTeamOrderListIsTheAdministrators(t *testing.T) {
 	_, rows = list("dale")
 	if len(rows) != 3 || rows[0].Path != "/agents/helper" || rows[1].Path != "/notes" {
 		t.Errorf("the list does not follow the stored order: %+v", rows)
+	}
+}
+
+// arrivalFixture is dale's dashboard with Notes and an app source whose pins
+// are given.
+func arrivalFixture(pins ...DashboardCard) dashboardHost {
+	return dashboardHost{apps: []dashApp{
+		{name: "Notes", desc: "n", path: "/notes", app: pinApp{}},
+		{name: "My Apps", desc: "apps", path: "/apps", app: pinApp{pins: pins}},
+	}}
+}
+
+var (
+	ownPin    = DashboardCard{Name: "Mine", Desc: "m", Path: "/apps/mine", Group: "My apps", Arrives: true}
+	sharedPin = DashboardCard{Name: "Theirs", Desc: "t", Path: "/apps/theirs", Group: "Apps", Tag: "Shared", Arrives: true}
+	quietPin  = DashboardCard{Name: "Quiet", Desc: "q", Path: "/apps/quiet", Group: "My apps"}
+)
+
+// A card that arrives by itself lands on the dashboard the first time it is
+// offered, marked New and tagged; one that does not still waits in its gear.
+// What someone was offered before stays as they left it, and a card they
+// switch off stays off.
+func TestACardThatArrivesLandsOnTheDashboardMarkedNew(t *testing.T) {
+	withUsers(t)
+	// dale already had a dashboard, with Mine offered in its gear.
+	pr := loadDashPrefs("dale")
+	pr.SeenInit, pr.Seen = true, []string{"/notes", "/apps/mine"}
+	saveDashPrefs("dale", pr)
+
+	p := pageFor(t, arrivalFixture(ownPin, quietPin), "dale")
+	if strings.Contains(p, `href="/apps/mine/"`) {
+		t.Error("a card offered before arriving by itself was put on the dashboard")
+	}
+	host := arrivalFixture(ownPin, quietPin, sharedPin)
+	p = pageFor(t, host, "dale")
+	if !strings.Contains(p, `href="/apps/theirs/" data-kind="made" title="t" data-new="/apps/theirs"`) {
+		t.Errorf("the arriving card is missing or not marked new")
+	}
+	if !strings.Contains(p, `<span class="card-tag">Shared</span><span class="card-new">New</span>`) {
+		t.Error("the arriving card does not carry its tag and New")
+	}
+	if strings.Contains(p, `href="/apps/quiet/"`) {
+		t.Error("a card that does not arrive by itself was put on the dashboard")
+	}
+	if strings.Contains(p, `data-new="/notes"`) {
+		t.Error("a card already seen is marked new")
+	}
+
+	w := httptest.NewRecorder()
+	r := asUser(t, "/api/dashboard/show?path=/apps/theirs", "dale")
+	r.Method, r.Body = http.MethodPost, io.NopCloser(strings.NewReader(`{"shown": false}`))
+	host.handleDashboardShow(w, r)
+	if p = pageFor(t, host, "dale"); strings.Contains(p, `href="/apps/theirs/"`) {
+		t.Error("a card switched off came back")
+	}
+}
+
+// Someone with no dashboard yet has been offered nothing, so what arrives for
+// them is on it from the first look, and not marked new on that first look.
+func TestOnAFirstDashboardEverythingArrivesQuietly(t *testing.T) {
+	withUsers(t)
+	p := pageFor(t, arrivalFixture(ownPin, sharedPin), "dale")
+	if !strings.Contains(p, `href="/apps/mine/"`) || !strings.Contains(p, `href="/apps/theirs/"`) {
+		t.Error("a first dashboard is missing what arrives by itself")
+	}
+	if strings.Contains(p, `data-new=`) {
+		t.Error("a first dashboard marked everything new")
+	}
+}
+
+// New goes when the card is opened, or a week after it was first drawn,
+// whichever is first; opening another person's card is refused quietly.
+func TestNewGoesWhenOpenedOrAfterAWeek(t *testing.T) {
+	withUsers(t)
+	pr := loadDashPrefs("dale")
+	pr.SeenInit, pr.OfferedInit, pr.Seen = true, true, []string{"/notes", "/apps"}
+	saveDashPrefs("dale", pr)
+	host := arrivalFixture(ownPin, sharedPin)
+	p := pageFor(t, host, "dale")
+	if !strings.Contains(p, `data-new="/apps/mine"`) || !strings.Contains(p, `data-new="/apps/theirs"`) {
+		t.Fatal("the arrivals are not marked new")
+	}
+	seen := func(path string) {
+		w := httptest.NewRecorder()
+		r := asUser(t, "/api/dashboard/seen?path="+path, "dale")
+		r.Method = http.MethodPost
+		host.handleDashboardSeen(w, r)
+	}
+	seen("/apps/mine")
+	seen("/apps/elsewhere")
+	if hasPath(loadDashPrefs("dale").Seen, "/apps/elsewhere") {
+		t.Error("a card that is not the viewer's was counted seen")
+	}
+	p = pageFor(t, host, "dale")
+	if strings.Contains(p, `data-new="/apps/mine"`) || !strings.Contains(p, `data-new="/apps/theirs"`) {
+		t.Error("opening one card did not clear its New alone")
+	}
+	pr = loadDashPrefs("dale")
+	pr.NewSince["/apps/theirs"] = time.Now().Add(-newFor + time.Hour)
+	saveDashPrefs("dale", pr)
+	if p = pageFor(t, host, "dale"); !strings.Contains(p, `data-new="/apps/theirs"`) {
+		t.Error("New went before its week was up")
+	}
+	pr = loadDashPrefs("dale")
+	pr.NewSince["/apps/theirs"] = time.Now().Add(-newFor)
+	saveDashPrefs("dale", pr)
+	if p = pageFor(t, host, "dale"); strings.Contains(p, `data-new="/apps/theirs"`) {
+		t.Error("New outlived its week")
+	}
+	if p = pageFor(t, host, "dale"); strings.Contains(p, `data-new=`) {
+		t.Error("New came back")
+	}
+}
+
+// The simple dashboard shows what arrives by itself, marked New, without the
+// tag saying whose it is.
+func TestTheSimpleDashboardShowsArrivalsWithoutTags(t *testing.T) {
+	host := teamFixture(t, AppGroup{ID: "t1", Name: "Desk", Apps: []string{"/notes"}, SimpleDashboard: true})
+	pr := loadDashPrefs("bea")
+	pr.SeenInit, pr.OfferedInit, pr.Seen = true, true, []string{"/notes"}
+	saveDashPrefs("bea", pr)
+	host.apps = append(host.apps, dashApp{name: "My Apps", desc: "apps", path: "/apps", app: pinApp{pins: []DashboardCard{sharedPin}}})
+	p := pageFor(t, host, "bea")
+	if !strings.Contains(p, `data-new="/apps/theirs"`) {
+		t.Error("the simple dashboard left out an arrival, or did not mark it new")
+	}
+	if strings.Contains(p, `<span class="card-tag">`) {
+		t.Error("the simple dashboard drew whose a card is")
 	}
 }

@@ -95,7 +95,7 @@ func TestATeamShareOpensWithoutMyApps(t *testing.T) {
 func TestATeamsAppsAreOnItsMembersDashboards(t *testing.T) {
 	T, _ := teamFixture(t)
 	cards := T.DashboardCards(signedIn(httptest.NewRequest(http.MethodGet, "/", nil), "bob"))
-	if len(cards) != 1 || cards[0].Path != "/apps/tally" || cards[0].Group != "Apps" {
+	if len(cards) != 1 || cards[0].Path != "/apps/tally" || cards[0].Group != "Apps" || cards[0].Tag != "Shared" {
 		t.Fatalf("bob's dashboard cards: %+v", cards)
 	}
 	for _, c := range T.DashboardPinnable(signedIn(httptest.NewRequest(http.MethodGet, "/", nil), "dave")) {

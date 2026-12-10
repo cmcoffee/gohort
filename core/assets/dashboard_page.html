@@ -138,6 +138,14 @@
     box-shadow: 0 12px 28px -18px var(--lift-glow, color-mix(in srgb, var(--tone) 80%, transparent));
   }
   .card-name { font-size: 1.25rem; font-weight: 600; color: var(--text-hi, #f0f6fc); margin-bottom: 0.5rem; }
+  /* Whose a card is (Yours, Shared) and New, after its name. */
+  .card-marks { display: inline-flex; gap: 0.3rem; margin-left: 0.5rem; vertical-align: 0.2em; }
+  .card-tag, .card-new {
+    border-radius: 999px; padding: 0.05rem 0.45rem; font-size: var(--fs-2xs, 0.72rem);
+    font-weight: 600; letter-spacing: 0.02em; white-space: nowrap;
+  }
+  .card-tag { border: 1px solid var(--border, #30363d); color: var(--text-mute, #8b949e); }
+  .card-new { background: var(--accent, #6366f1); color: var(--text-on-accent, #fff); }
   /* Two lines at most. A description is whatever its author typed, and an
      agent's often runs to a paragraph: every line of it made its card taller
      than the rest of its row. The full text is the card's title. */

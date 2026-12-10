@@ -51,6 +51,9 @@ type dashApp struct {
 	group    string // the Customize page's heading for it
 	groupAt  int    // where that heading comes among the others; 0 reads as 50
 	pinnable bool   // shown only when the viewer asks for it
+	tag      string // DashboardCard.Tag
+	arrives  bool   // DashboardCard.Arrives
+	fresh    bool   // new to the viewer: marked New on the card
 }
 
 func ServeDashboard(addr string) error {
@@ -451,6 +454,7 @@ func (d dashboardHost) cards(r *http.Request) (defaults, pinnable []dashApp) {
 				app:     nil, // no underlying WebApp; live-view lookups skip it
 				group:   chooseStr(c.Group, "More"),
 				groupAt: c.GroupOrder,
+				tag:     c.Tag,
 			})
 		}
 	}
@@ -465,7 +469,7 @@ func (d dashboardHost) cards(r *http.Request) (defaults, pinnable []dashApp) {
 			continue
 		}
 		for _, c := range src.DashboardPinnable(r) {
-			pinnable = append(pinnable, dashApp{name: c.Name, desc: c.Desc, path: c.Path, order: c.Order, group: chooseStr(c.Group, "More"), groupAt: c.GroupOrder})
+			pinnable = append(pinnable, dashApp{name: c.Name, desc: c.Desc, path: c.Path, order: c.Order, group: chooseStr(c.Group, "More"), groupAt: c.GroupOrder, tag: c.Tag, arrives: c.Arrives})
 		}
 	}
 	return visible, pinnable
@@ -488,16 +492,24 @@ func (d dashboardHost) handleRoot(w http.ResponseWriter, r *http.Request) {
 	}
 	defaults, pinnable := d.cards(r)
 	prefs := loadDashPrefs(user)
+	arrivePins(user, pinnable, &prefs)
 	bands := d.bandsFor(r, user, &prefs)
 	teams := viewerTeams(user)
 	simple := simpleDashboardFor(user, teams)
 	visible := applyDashPrefs(defaults, pinnable, prefs)
 	if simple {
 		// The simple dashboard is the team's: everything the member's teams
-		// give them shows, in the teams' order. Nothing of theirs hides a
-		// card, pins one, or moves one (and it offers no gear to).
-		visible = defaults
+		// give them shows, in the teams' order, and whatever arrives for them
+		// by itself. Nothing of theirs hides a card, pins one, or moves one
+		// (and it offers no gear to).
+		visible = append([]dashApp{}, defaults...)
+		for _, a := range pinnable {
+			if a.arrives {
+				visible = append(visible, a)
+			}
+		}
 	}
+	markFresh(user, visible, &prefs)
 	sortDashDefault(visible)
 	orderDash(visible, teamOrder(teams))
 	if !simple {
@@ -1068,6 +1080,82 @@ type dashPrefs struct {
 	// would read as new at once.
 	Seen     []string `json:"seen,omitempty"`
 	SeenInit bool     `json:"seen_init,omitempty"`
+	// NewSince is when a card new to the person was first drawn on their
+	// dashboard, marked New: newFor later it counts as seen (markFresh), as
+	// it does the moment they open it. From when they first see it, not from
+	// when it arrived, so someone away for a while still finds it marked.
+	NewSince map[string]time.Time `json:"new_since,omitempty"`
+	// Offered is every card that arrives by itself (DashboardCard.Arrives)
+	// the person has been offered, so it arrives once: a card they switch
+	// off stays off. OfferedInit records the baseline, taken the first time:
+	// what someone was offered before cards arrived by themselves stays as
+	// they left it.
+	Offered     []string `json:"offered,omitempty"`
+	OfferedInit bool     `json:"offered_init,omitempty"`
+}
+
+// newFor is how long a new card stays marked New after the person first
+// sees it, when they do not open it.
+const newFor = 7 * 24 * time.Hour
+
+// arrivePins puts each card that arrives by itself (DashboardCard.Arrives)
+// and has not been offered to user before on their dashboard, and records it
+// as offered. The first time, for someone who already had a dashboard, it
+// only records: what they were offered before stays as they left it. Someone
+// with no dashboard yet has had nothing offered, so theirs arrive.
+func arrivePins(user string, pinnable []dashApp, p *dashPrefs) {
+	if user == "" {
+		return
+	}
+	changed := !p.OfferedInit
+	for _, a := range pinnable {
+		if !a.arrives || hasPath(p.Offered, a.path) {
+			continue
+		}
+		p.Offered = append(p.Offered, a.path)
+		changed = true
+		if (p.OfferedInit || !p.SeenInit) && !hasPath(p.Shown, a.path) {
+			p.Shown = append(p.Shown, a.path)
+		}
+	}
+	p.OfferedInit = true
+	if changed {
+		saveDashPrefs(user, *p)
+	}
+}
+
+// markFresh marks the cards in visible that are new to user. The first
+// drawing of each starts its clock; one first drawn newFor ago counts as seen
+// from then on.
+func markFresh(user string, visible []dashApp, p *dashPrefs) {
+	if user == "" {
+		return
+	}
+	changed := false
+	now := time.Now()
+	for i := range visible {
+		path := visible[i].path
+		if hasPath(p.Seen, path) {
+			continue
+		}
+		since, ok := p.NewSince[path]
+		if !ok {
+			if p.NewSince == nil {
+				p.NewSince = map[string]time.Time{}
+			}
+			p.NewSince[path], since, changed = now, now, true
+		}
+		if now.Sub(since) >= newFor {
+			p.Seen = append(p.Seen, path)
+			delete(p.NewSince, path)
+			changed = true
+			continue
+		}
+		visible[i].fresh = true
+	}
+	if changed {
+		saveDashPrefs(user, *p)
+	}
 }
 
 const dashPrefsTable = "dashboard_prefs"
@@ -1208,8 +1296,9 @@ func (d dashboardHost) handleDashboardBand(w http.ResponseWriter, r *http.Reques
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleDashboardSeen counts a section's cards as seen: POST ?band=<name>,
-// sent when its gear's window closes, so the "new" marks it showed go.
+// handleDashboardSeen counts cards as seen, so their "new" marks go: POST
+// ?band=<name> for a section's, sent when its gear's window closes, or
+// ?path=<card> for one card, sent when the person opens it.
 func (d dashboardHost) handleDashboardSeen(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodPost {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
@@ -1221,10 +1310,18 @@ func (d dashboardHost) handleDashboardSeen(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	band := strings.TrimSpace(r.URL.Query().Get("band"))
+	path := strings.TrimSpace(r.URL.Query().Get("path"))
 	p := loadDashPrefs(user)
 	for _, a := range d.orderedCards(r, p) {
-		if dashBand(a) == band && !hasPath(p.Seen, a.path) {
+		if path != "" && a.path != path {
+			continue
+		}
+		if path == "" && dashBand(a) != band {
+			continue
+		}
+		if !hasPath(p.Seen, a.path) {
 			p.Seen = append(p.Seen, a.path)
+			delete(p.NewSince, a.path)
 		}
 	}
 	saveDashPrefs(user, p)
@@ -1588,7 +1685,7 @@ func SetDashboardOrderOf(user string, paths []string) {
 }
 
 // RenameDashboardCardPaths rewrites the card paths a person's dashboard
-// preferences name (shown, hidden, seen, and their order) through rename,
+// preferences name (shown, hidden, seen, offered, and their order) through rename,
 // for an app whose cards change address: the person keeps every card they
 // switched on, where they put it. Reports how many entries changed.
 func RenameDashboardCardPaths(user string, rename func(path string) string) int {
@@ -1597,7 +1694,7 @@ func RenameDashboardCardPaths(user string, rename func(path string) string) int 
 	}
 	p := loadDashPrefs(user)
 	n := 0
-	for _, list := range []*[]string{&p.Order, &p.Shown, &p.Hidden, &p.Seen} {
+	for _, list := range []*[]string{&p.Order, &p.Shown, &p.Hidden, &p.Seen, &p.Offered} {
 		for i, path := range *list {
 			if to := rename(path); to != path {
 				(*list)[i] = to
