@@ -877,6 +877,7 @@ func (T *Scribe) runIncorporate(ctx context.Context, udb Database, orch agenthos
 		prompt += c + "\n\nWrite the finding into the guide the way that asks: it decides what the section says, not the finding's own shape.\n\n"
 	}
 	prompt += T.briefKeepRule(udb, user, guideID)
+	prompt += T.checksKeepRule(udb, user, guideID)
 	prompt +=
 		"1. Call list_sections to see the current structure.\n" +
 			"2. If the finding extends, updates, or overlaps an EXISTING section, read it with read_section, then use edit_section to weave it in so that section still reads as one coherent piece (merge and re-flow: don't tack a fragment on the end). If it's a genuinely new topic, use add_section with a fitting title"

@@ -693,6 +693,7 @@ func (T *Scribe) runSupersede(ctx context.Context, udb Database, orch agenthost.
 		prompt += c + "\n\nWrite the section the way that asks.\n\n"
 	}
 	prompt += T.briefKeepRule(udb, user, guideID)
+	prompt += T.checksKeepRule(udb, user, guideID)
 	prompt +=
 		"1. Call list_sections, then read the section titled \"" + sectionTitle + "\".\n" +
 			"2. Call edit_section on it with a body that states what is now true, written the way the rest of the guide is written. Do NOT keep the old claim alongside the new one and do not add a note about the change: the change is recorded elsewhere.\n" +

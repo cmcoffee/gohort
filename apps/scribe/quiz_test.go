@@ -12,6 +12,7 @@ import (
 
 	"github.com/cmcoffee/gohort/apps/orchestrate"
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/appagents"
 	"github.com/cmcoffee/gohort/core/docs"
 	"github.com/cmcoffee/snugforge/kvlite"
@@ -190,5 +191,52 @@ func TestTheCoAuthorHearsOfABrokenCheck(t *testing.T) {
 	}
 	if strings.Contains(out, "cannot be used") {
 		t.Errorf("a usable check was reported: %s", out)
+	}
+}
+
+// promptHost records what a background run of the Author is told.
+type promptHost struct {
+	agenthost.Host
+	runs []agenthost.Run
+}
+
+func (h *promptHost) RunAgentSyncContinuingRich(ctx context.Context, run agenthost.Run) (agenthost.Result, error) {
+	h.runs = append(h.runs, run)
+	return agenthost.Result{Text: "done"}, nil
+}
+
+// The Curator places a finding through the Author, which reworks the section
+// around it: in a guide that teaches, it is told to keep the section's checks
+// and to change one the new text no longer answers. A guide without checks
+// is told nothing about them.
+func TestTheCuratorKeepsAGuidesChecks(t *testing.T) {
+	if strings.ContainsAny(checksKeepText, "—…") {
+		t.Error("an em-dash or ellipsis in the prompt")
+	}
+	app := &Scribe{}
+	app.DB = testStore(t)
+	udb := UserDB(app.DB, "u")
+	saveGuide(udb, Guide{ID: "course", Owner: "u", Title: "Console course", Sections: []Section{{ID: "a", Title: "Module 1", Order: 1, Markdown: "Lesson.\n\n" + portCheck}}})
+	saveGuide(udb, Guide{ID: "notes", Owner: "u", Title: "Notes", Sections: []Section{{ID: "a", Title: "Ports", Order: 1, Markdown: "8443."}}})
+	host := &promptHost{}
+	if _, err := app.runSupersede(context.Background(), udb, host, "u", "course", "Module 1", "The console moved to 9443.", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.runIncorporate(context.Background(), udb, host, "u", "course", "", "A new flag.", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.runIncorporate(context.Background(), udb, host, "u", "notes", "", "A new flag.", false); err != nil {
+		t.Fatal(err)
+	}
+	if len(host.runs) != 3 {
+		t.Fatalf("%d runs", len(host.runs))
+	}
+	for i, name := range []string{"a replacement in the course", "a merge into the course"} {
+		if !strings.Contains(host.runs[i].Message, checksKeepText) {
+			t.Errorf("%s is not told to keep its checks:\n%s", name, host.runs[i].Message)
+		}
+	}
+	if strings.Contains(host.runs[2].Message, "check-yourself") {
+		t.Errorf("a guide without checks is told about them:\n%s", host.runs[2].Message)
 	}
 }

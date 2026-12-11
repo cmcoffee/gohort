@@ -358,3 +358,24 @@ var (
 	viewerQuizCSS     = quizCSS("var(--border)", "var(--bg-2)", "var(--text-mute)", "var(--success)", "var(--danger)")
 	standaloneQuizCSS = quizCSS("#d6dae0", "#ffffff", "#59636e", "#1a7f37", "#cf222e")
 )
+
+// checksKeepRule is what a background write into a guide that teaches is told
+// about its checks: the Curator places findings through the Author, which
+// reworks a section around what it learned, and a section rewritten without
+// a word about its checks could lose one, or keep one whose answer the new
+// text no longer gives. Only a guide that has checks is told, so every other
+// guide's instructions stay as they were.
+func (T *Scribe) checksKeepRule(udb Database, user, guideID string) string {
+	g, _, _, ok := resolveGuide(T.DB, udb, user, guideID)
+	if !ok {
+		return ""
+	}
+	for _, s := range g.Sections {
+		if len(quizBlocks(s.Markdown)) > 0 {
+			return checksKeepText
+		}
+	}
+	return ""
+}
+
+const checksKeepText = "This guide teaches: some of its sections hold check-yourself questions (```quiz blocks). When you change a section, keep its checks, in the same format. When what the section teaches changes, change any check whose question or right answer no longer matches the new text, so it tests what the section now says. A new section gets a check only when the sections around it have one.\n\n"
