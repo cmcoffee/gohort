@@ -241,6 +241,28 @@ func agentDestination(prefix string, s RunSnapshot) string {
 	return strings.TrimSuffix(prefix, "/") + "/?agent=" + url.QueryEscape(s.AgentID)
 }
 
+// runPlaces is where a run's owner goes for a run (owner, as
+// runOwnerDestination) and where Go to leaves for from a view of it (goTo, as
+// agentDestination), with the run of a custom app's own agent sent to its
+// app: the agent lives only in the app, so the conversation and the agent's
+// page opened Agents on an agent its picker does not offer. appOf memoizes
+// the lookup across one listing.
+func (T *OrchestrateApp) runPlaces(s RunSnapshot, appOf map[string]string) (owner, goTo string) {
+	if s.Depth == 0 && strings.TrimSpace(s.AgentID) != "" {
+		k := s.UserID + "\x00" + s.AgentID
+		slug, seen := appOf[k]
+		if !seen {
+			slug = T.AgentOwningApp(s.UserID, s.AgentID)
+			appOf[k] = slug
+		}
+		if slug != "" {
+			home := "/apps/" + url.PathEscape(slug) + "/"
+			return home, home
+		}
+	}
+	return runOwnerDestination(T.WebPrefix(), s), agentDestination(T.WebPrefix(), s)
+}
+
 // runOwnerDestination is the conversation a run's owner rejoins from the live
 // pill, or "" when the run has no conversation to rejoin.
 //
@@ -287,6 +309,7 @@ func (T *OrchestrateApp) Activity(user, run string) []ActivityRow {
 	now := time.Now()
 	snaps := descendantsOf(T.runsRegistry().Activity(user), strings.TrimSpace(run))
 	background := markBackground(snaps)
+	appOf := map[string]string{}
 	for _, s := range snaps {
 		name := s.AgentName
 		if name == "" {
@@ -322,8 +345,8 @@ func (T *OrchestrateApp) Activity(user, run string) []ActivityRow {
 			ID:          s.ID,
 			Running:     s.Status == RunStatusRunning,
 			Cancellable: s.Status == RunStatusRunning && s.Cancellable,
-			Goto:        agentDestination(T.WebPrefix(), s),
 		}
+		_, row.Goto = T.runPlaces(s, appOf)
 		if s.Status != RunStatusRunning {
 			row.Ended = s.EndedAt
 		}

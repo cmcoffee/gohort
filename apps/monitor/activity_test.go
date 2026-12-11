@@ -7,6 +7,7 @@ import (
 
 	"github.com/cmcoffee/gohort/apps/orchestrate"
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/jsonapi"
 )
 
 // One table, running first: the viewer's agent runs, then the rest of the
@@ -152,5 +153,48 @@ func TestTheDashboardGetsTheLastFinished(t *testing.T) {
 	}
 	if r := endedRow(LiveEntry{ID: "j", App: "Blogger", Path: "/blogger"}, w, now); r.gotoURL != "" {
 		t.Errorf("an app the viewer cannot reach: %+v", r)
+	}
+	// An app's job with a view of its own: the dashboard opens that, and Go
+	// to leaves for the app (its Goto, kept for its owner).
+	job := seenWork{entry: LiveEntry{ID: "app-1", URL: taskLinkPrefix + "app-1"}, since: now.Add(-time.Hour), ended: now.Add(-time.Minute)}
+	r := endedRow(LiveEntry{ID: "app-1", App: "Case prep", Path: "/apps", Href: "/apps/prep/", Goto: "/apps/prep/"}, job, now)
+	if r.gotoURL != "/apps/prep/" || r.taskURL != taskLinkPrefix+"app-1" {
+		t.Errorf("an app's finished job: %+v", r)
+	}
+	if got := lastFinished([]monitorRow{r}, 5); len(got) != 1 || got[0].Href != taskLinkPrefix+"app-1" || got[0].Goto != "/apps/prep/" {
+		t.Errorf("the dashboard's row for it: %+v", got)
+	}
+	r.Href = "" // a viewer who may not reach the app
+	if got := lastFinished([]monitorRow{r}, 5); got[0].Href != "" {
+		t.Errorf("a view opened for a viewer the app is closed to: %+v", got)
+	}
+}
+
+// ?task= narrows the table to that one piece of work: finished and kept, it
+// is the one row; anything else is not listed.
+func TestTheTaskViewListsThatWorkAlone(t *testing.T) {
+	now := time.Now()
+	work.mu.Lock()
+	saved := work.ended
+	work.ended = []*seenWork{
+		{entry: LiveEntry{ID: "app-9", App: "Case prep", Label: "Extract", URL: taskLinkPrefix + "app-9"}, since: now.Add(-time.Hour), ended: now.Add(-time.Minute)},
+		{entry: LiveEntry{ID: "job-x", App: "Research", Path: "/research", Label: "q"}, since: now.Add(-time.Hour), ended: now.Add(-2 * time.Minute)},
+	}
+	work.mu.Unlock()
+	t.Cleanup(func() { work.mu.Lock(); work.ended = saved; work.mu.Unlock() })
+
+	var T MonitorApp
+	ask := func(task string) []monitorRow {
+		rows, err := T.handleActivity(&jsonapi.Call{R: httptest.NewRequest("GET", "/monitor/api/activity?task="+task, nil), User: "alice"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rows
+	}
+	if rows := ask("app-9"); len(rows) != 1 || rows[0].ID != "app-9" || rows[0].ended.IsZero() {
+		t.Errorf("the task followed: %+v", rows)
+	}
+	if rows := ask("nothing-here"); len(rows) != 0 {
+		t.Errorf("work that is not kept: %+v", rows)
 	}
 }

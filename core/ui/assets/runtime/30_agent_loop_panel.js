@@ -8194,7 +8194,7 @@
         var url = substituteExtras(cfg.load_url.replace('{id}', encodeURIComponent(sid)));
         url += (url.indexOf('?') >= 0 ? '&' : '?') + 'cards=1&wait=1&bg=' + encodeURIComponent(bgRunId);
         if (cortexObsSince) url += '&since=' + encodeURIComponent(cortexObsSince);
-        var asked = Date.now(), drew = 0;
+        var asked = Date.now(), drew = 0, gone = false;
         reportPollAbort = window.AbortController ? new AbortController() : null;
         fetchJSON(url, reportPollAbort ? {signal: reportPollAbort.signal} : undefined).then(function(rec) {
           if (gen !== reportPollGen || activeSessionId !== sid) return;
@@ -8210,8 +8210,24 @@
             announceArrived(renderObservation(m), m);
             drew++;
           });
-        }).catch(function() {}).then(function() {
+        }).catch(function(err) {
+          // Not found: the thread was deleted, or the browser is now signed
+          // in as someone it does not belong to (a switched sign-in). A page
+          // left open on it asked every six seconds for as long as it stayed
+          // open, so it stops, and asks once more each time the page is shown
+          // again: signed back in as its owner, the page picks it up there.
+          gone = !!err && (err.status === 404 || err.status === 410);
+        }).then(function() {
           if (gen !== reportPollGen) return;
+          if (gone) {
+            var shown = function() {
+              if (document.hidden) return;
+              document.removeEventListener('visibilitychange', shown);
+              if (gen === reportPollGen && activeSessionId === sid) poll();
+            };
+            document.addEventListener('visibilitychange', shown);
+            return;
+          }
           // Answered quickly with nothing: a server that does not wait, or an
           // error. Back to the tick, so this never spins.
           var quick = Date.now() - asked < 2000 && drew === 0;

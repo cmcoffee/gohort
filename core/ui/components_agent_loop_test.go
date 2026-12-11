@@ -206,3 +206,63 @@ console.log('OK');
 		t.Fatalf("the replayed chip line cuts a URL:\n%s", out)
 	}
 }
+
+// A thread's card poll stops when the thread is not found (deleted, or the
+// browser now signed in as someone else): a page left open on it asked every
+// six seconds for as long as it stayed open. Shown again, it asks once more,
+// so a page signed back in as its owner picks the thread up. Any other failure keeps
+// the six-second tick.
+func TestTheCardPollStopsOnAThreadThatIsGone(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not available")
+	}
+	src := readRuntimeFile(t, "30_agent_loop_panel.js")
+	poll := boundedRuntime(t, src, "function startReportPolling(", "\n    }\n")
+	fetchJSON := boundedRuntime(t, readRuntimeFile(t, "00_prelude.js"), "function fetchJSON(", "\n  }\n")
+	harness := `
+var asked = 0, status = 404, timers = [], listeners = [];
+var cfg = {load_url: 'api/sessions/{id}'}, activeSessionId = 's1', reportPollGen = 0, reportPollAbort = null;
+var cortexObsSince = '', bgRunId = '', msgsF = 'messages', channelTranscript = false;
+var window = {};
+var document = {hidden: true,
+  addEventListener: function(ev, fn) { if (ev === 'visibilitychange') listeners.push(fn); },
+  removeEventListener: function(ev, fn) { listeners = listeners.filter(function(f) { return f !== fn; }); }};
+function stopChannelPolling() {}
+function substituteExtras(u) { return u; }
+function showBackgroundRun() { return false; }
+function setTimeout(fn, ms) { timers.push(ms); }
+function fetch(url, opts) {
+  asked++;
+  return Promise.resolve({ok: status === 200, status: status,
+    text: function() { return Promise.resolve('not found'); },
+    headers: {get: function() { return 'application/json'; }},
+    json: function() { return Promise.resolve({messages: []}); }});
+}
+` + fetchJSON + `
+` + poll + `
+function settle() { return new Promise(function(r) { global.setTimeout(r, 20); }); }
+startReportPolling('s1');
+settle().then(function() {
+  if (asked !== 1) throw new Error('asked ' + asked);
+  if (timers.length) throw new Error('a thread that is gone was asked for again: ' + timers.join(','));
+  if (listeners.length !== 1) throw new Error('no second try waits for the page to be shown');
+  listeners[0](); // shown while still hidden: nothing
+  if (asked !== 1) throw new Error('asked again while hidden');
+  document.hidden = false; status = 500;
+  listeners[0]();
+  return settle();
+}).then(function() {
+  if (asked !== 2) throw new Error('shown again, it did not ask once more: ' + asked);
+  if (timers.join(',') !== '6000') throw new Error('a failure that is not "gone" lost the tick: ' + timers.join(','));
+  console.log('OK');
+}).catch(function(e) { console.log('FAIL ' + e.message); });
+`
+	tmp := filepath.Join(t.TempDir(), "cardpoll.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("node", tmp).CombinedOutput()
+	if err != nil || strings.TrimSpace(string(out)) != "OK" {
+		t.Fatalf("card poll:\n%s", out)
+	}
+}

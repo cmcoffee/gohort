@@ -71,7 +71,11 @@ func TestTheDashboardDrawsEachPartWhereItBelongs(t *testing.T) {
 			t.Errorf("the page is missing %q", want)
 		}
 	}
-	for _, gone := range []string{"%CARDS%", "%AUTH%", "%NOTICES%", `href="/tool/"`} {
+	// Signed in, the page marks its own load for the slow-load report (me.go).
+	if !strings.Contains(page, loadMarkScript) || !strings.Contains(page, "__loadMark('cards')") || !strings.Contains(page, "__loadMark('script')") {
+		t.Error("the page does not mark its own load")
+	}
+	for _, gone := range []string{"%CARDS%", "%AUTH%", "%NOTICES%", "%LOADMARK%", `href="/tool/"`} {
 		if strings.Contains(page, gone) {
 			t.Errorf("the page still has %q", gone)
 		}

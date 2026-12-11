@@ -299,13 +299,20 @@ func (T *CustomApps) liveAppWork() []LiveEntry {
 		if line != "" {
 			label += " - " + line
 		}
+		// A view of the job opens it (the Monitor's, for this work alone);
+		// its person goes to the app (OwnerURL), and Go to leaves for it.
+		// The app's own link, opened in a dialog, was the whole app.
+		home := T.WebPath() + "/" + j.work.Slug + "/"
 		out = append(out, LiveEntry{
 			ID:        "app-" + j.id,
 			Label:     label,
 			App:       name,
 			Status:    j.work.Kind + " - " + sinceShort(j.started),
 			Owner:     j.work.UID,
-			URL:       T.WebPath() + "/" + j.work.Slug + "/",
+			Path:      T.WebPath(),
+			URL:       "/monitor?task=" + url.QueryEscape("app-"+j.id),
+			OwnerURL:  home,
+			Goto:      home,
 			CancelURL: T.WebPath() + "/_app/job-cancel?id=" + j.id,
 		})
 	}

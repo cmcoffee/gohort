@@ -348,6 +348,7 @@ func (T *OrchestrateApp) liveRuns() []LiveEntry {
 	// inside a chat turn is work you are waiting on, not work that
 	// started itself, however deep it nests.
 	background := markBackground(snaps)
+	appOf := map[string]string{}
 	for i, s := range snaps {
 		name := s.AgentName
 		if name == "" {
@@ -387,6 +388,7 @@ func (T *OrchestrateApp) liveRuns() []LiveEntry {
 		if s.Cancellable {
 			cancelURL = orchPath("api/runs/") + url.PathEscape(s.ID) + "/cancel"
 		}
+		ownerURL, goTo := T.runPlaces(s, appOf)
 		out = append(out, LiveEntry{
 			ID: s.ID, Label: runIndentPrefix(s.Depth) + label, App: name, Status: status,
 			Background: background[s.ID],
@@ -397,10 +399,11 @@ func (T *OrchestrateApp) liveRuns() []LiveEntry {
 			// flight and puts Cancel on it — which is what "take me to
 			// it" means to the person who was in that thread.
 			URL:      "/monitor?run=" + url.QueryEscape(s.ID),
-			OwnerURL: runOwnerDestination(T.WebPrefix(), s),
+			OwnerURL: ownerURL,
 			// And from a view of the run, the agent doing it: the
-			// conversation, or the agent's page (the owner's alone).
-			Goto:      agentDestination(T.WebPrefix(), s),
+			// conversation, or the agent's page (the owner's alone); a
+			// custom app's own agent, its app (runPlaces).
+			Goto:      goTo,
 			CancelURL: cancelURL,
 			Order:     100 + i, // after in-view app tasks (default 0), preserving tree order
 			// The label is truncateObs(the user's message) —

@@ -39,6 +39,9 @@ const (
 	watchEvery = 5 * time.Second
 	// runLinkPrefix is how an agent run's live entry points here.
 	runLinkPrefix = "/monitor?run="
+	// taskLinkPrefix is how other work's live entry points here, for a view
+	// of that work alone: an app's job, whose own link is the whole app.
+	taskLinkPrefix = "/monitor?task="
 )
 
 // monitorRow is one row of the table. _id is the run or live entry's id;
@@ -58,6 +61,9 @@ type monitorRow struct {
 	// gotoURL is where the dashboard's Go to leaves for from finished work:
 	// the agent doing a run, the home of an app.
 	gotoURL string
+	// taskURL is the view of this work alone (taskLinkPrefix), for finished
+	// work whose entry pointed at one: what the dashboard opens for it.
+	taskURL string
 }
 
 // seenWork is one live entry the Monitor has seen: since it first saw it,
@@ -185,8 +191,28 @@ func agentActivity(user, run string) []orchestrate.ActivityRow {
 	return o.Activity(user, run)
 }
 
-// handleActivity serves the table: GET /monitor/api/activity[?run=<id>].
+// handleActivity serves the table: GET /monitor/api/activity[?run=<id>]
+// [?task=<id>].
 func (T *MonitorApp) handleActivity(c *jsonapi.Call) ([]monitorRow, error) {
+	if task := strings.TrimSpace(c.R.URL.Query().Get("task")); task != "" {
+		// One piece of work from the live feed, running or kept finished.
+		now := time.Now()
+		entries := AllLiveSessions()
+		work.observe(entries, now)
+		var live []LiveEntry
+		for _, e := range entries {
+			if e.ID == task {
+				live = append(live, e)
+			}
+		}
+		var ended []seenWork
+		for _, w := range work.finished() {
+			if w.entry.ID == task {
+				ended = append(ended, w)
+			}
+		}
+		return T.rows(c.R, nil, live, ended, now), nil
+	}
 	run := strings.TrimSpace(c.R.URL.Query().Get("run"))
 	agents := agentActivity(c.User, run)
 	if run != "" {
@@ -217,6 +243,11 @@ func lastFinished(rows []monitorRow, n int) []LiveEntry {
 			continue
 		}
 		e := LiveEntry{ID: row.ID, App: strings.TrimSpace(row.Name), Label: row.Doing, Status: row.Status, Href: row.Href, Goto: row.gotoURL}
+		// Work with a view of its own opens there, where the viewer may
+		// reach it; Go to still leaves for its app.
+		if row.taskURL != "" && e.Href != "" {
+			e.Href = row.taskURL
+		}
 		if e.Label == "" {
 			e.Label = row.Name
 		}
@@ -299,10 +330,17 @@ func liveRow(e LiveEntry, rawURL string, since, now time.Time) monitorRow {
 func endedRow(e LiveEntry, w seenWork, now time.Time) monitorRow {
 	row := monitorRow{Name: e.App, Via: "app", Doing: e.Label, ID: e.ID, Href: e.Href, ended: w.ended,
 		Status: "ended " + elapsed(now.Sub(w.ended)) + " ago: took about " + elapsed(w.ended.Sub(w.since))}
-	// The app's home, where the viewer may reach it (the view left them a
-	// link).
-	if e.Path != "" && e.Href != "" {
+	// Where the work's owner goes to what did it (the entry's Goto, kept
+	// for them alone), else the app's home, where the viewer may reach it
+	// (the view left them a link).
+	switch {
+	case e.Goto != "":
+		row.gotoURL = e.Goto
+	case e.Path != "" && e.Href != "":
 		row.gotoURL = strings.TrimSuffix(e.Path, "/") + "/"
+	}
+	if strings.HasPrefix(w.entry.URL, taskLinkPrefix) {
+		row.taskURL = w.entry.URL
 	}
 	return row
 }

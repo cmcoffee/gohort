@@ -2,6 +2,7 @@
 <html lang="en" data-theme="%THEME%" data-style="%STYLE%">
 <head>
 <meta charset="UTF-8">
+%LOADMARK%
 %FIRSTPAINT%<meta name="viewport" content="width=device-width, initial-scale=1.0">
 %FAVICON%
 %APPHEAD%
@@ -533,6 +534,7 @@
   <p class="subtitle">Your models. Your agents. Your rules.</p>
   <div class="notices">%NOTICES%</div>
   <div class="grid">%CARDS%</div>
+<script>window.__loadMark&&__loadMark('cards');</script>
 <script>
 // The top strip draws its edge once the page has moved off the top.
 (function() {
@@ -767,8 +769,10 @@ if (!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)')
 setTimeout(function() { document.getElementById('logo').classList.remove('play'); }, 1800);
 document.querySelectorAll('.card.live[data-live]').forEach(startLive);
 followChanges();
+window.__loadMark&&__loadMark('setup');
 </script>
 <script src="/_ui/panel.js"></script>
+<script>window.__loadMark&&__loadMark('script');</script>
 %SECTIONS%
 </body>
 </html>

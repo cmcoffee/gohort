@@ -128,3 +128,17 @@ func hasTrace(tb ui.Table) bool {
 	}
 	return false
 }
+
+// Followed from one piece of app work, the page shows that work alone: no
+// trace, no Stop, and its row is not a link (in the dashboard's dialog it
+// would load the whole app; the dialog's Go to leaves for it).
+func TestATaskViewShowsOneJob(t *testing.T) {
+	title, back, secs := taskSections("/monitor/api/activity?task=app-1")
+	if title != "Task" || back != "/monitor" || len(secs) != 1 {
+		t.Fatalf("task view: %q %q %d", title, back, len(secs))
+	}
+	tbl, ok := secs[0].Body.(ui.Table)
+	if !ok || tbl.Source != "/monitor/api/activity?task=app-1" || len(tbl.RowActions) != 0 || tbl.RowLink != "" {
+		t.Errorf("task table: %+v", secs[0].Body)
+	}
+}

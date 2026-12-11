@@ -289,6 +289,9 @@ func TestASlowDashboardLoadIsLogged(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
+	if strings.Contains(got, "in the page:") {
+		t.Errorf("a report with no marks named some: %s", got)
+	}
 	if strings.Contains(got, "band=apps") {
 		t.Error("a request's query went into the log")
 	}
@@ -296,6 +299,19 @@ func TestASlowDashboardLoadIsLogged(t *testing.T) {
 	f.post(t, mePageTimingPath, report)
 	if len(*lines) != before {
 		t.Error("a second report seconds later was logged too")
+	}
+	pageTimingMu.Lock()
+	delete(pageTimingLast, mePat)
+	pageTimingMu.Unlock()
+	marked := `{"page":"dashboard","queued":0,"first":160,"html":170,"ready":7100,"loaded":7200,"head":210,"body":7000,
+		"cards":7050,"setup":7060,"script":7090,"paint":7150,"hidden":true,"shown":6900,"long":300,"longest":200,"left":9000}`
+	f.post(t, mePageTimingPath, marked)
+	got = strings.Join((*lines)[before:], "\n")
+	for _, want := range []string{"loaded 7200ms; in the page: head started 210ms, body reached 7000ms, cards drawn 7050ms, setup done 7060ms, panel.js run 7090ms, first paint 7150ms",
+		"the window was hidden as it loaded, first shown at 6900ms", "long tasks 300ms in all, the longest 200ms", "sent as it was left, at 9000ms"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
 	}
 	w := httptest.NewRecorder()
 	mePageTimingHandler(w, httptest.NewRequest(http.MethodPost, mePageTimingPath, strings.NewReader(report)))
@@ -347,5 +363,65 @@ console.log(sent === null ? 'NONE' : sent);
 	}
 	if strings.Contains(got, "/api/changes") {
 		t.Errorf("a request that waits on purpose counted as slow: %s", got)
+	}
+}
+
+// The page marks its own way through its load, and a slow load sends the
+// marks: the browser's timings alone said only that the page arrived and was
+// ready seconds apart. A page left before the report's four seconds sends as
+// it goes, saying when; a quick one left sends nothing.
+func TestTheDashboardSendsItsMarksAndReportsWhenLeft(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	marks := strings.TrimSuffix(strings.TrimPrefix(loadMarkScript, "<script>"), "</script>")
+	js := strings.TrimSuffix(strings.TrimPrefix(pageTimingScript, "<script>"), "</script>")
+	run := func(loaded, now int, leave bool) string {
+		harness := `
+var sent = [], on = {}, clock = 210;
+global.document = {hidden: true, addEventListener: function(ev, fn) { on[ev] = fn; }};
+global.window = {addEventListener: function(ev, fn) { on[ev] = fn; }};
+global.setTimeout = function(fn) { fn(); };
+global.fetch = function(url, opts) { sent.push(opts.body); return {then: function() {}}; };
+global.performance = {now: function() { return clock; }, getEntriesByType: function(kind) {
+  if (kind === 'navigation') return [{fetchStart: 0, requestStart: 10, responseStart: 160, responseEnd: 170, domContentLoadedEventEnd: 7100, loadEventEnd: ` + itoaTest(loaded) + `}];
+  if (kind === 'paint') return [{name: 'first-contentful-paint', startTime: 7150}];
+  return [];
+}};
+window.performance = performance;
+` + marks + `
+clock = 300; document.hidden = false; on.visibilitychange();
+clock = 7000;
+` + js + `
+clock = 7050; window.__loadMark('cards'); window.__loadMark('setup');
+clock = 7090; window.__loadMark('script'); clock = 9999; window.__loadMark('cards');
+clock = ` + itoaTest(now) + `;
+if (` + map[bool]string{true: "true", false: "false"}[leave] + `) on.pagehide(); else on.load();
+on.pagehide();
+console.log(sent.length === 0 ? 'NONE' : sent.join(' | '));
+`
+		tmp := filepath.Join(t.TempDir(), "marks.js")
+		os.WriteFile(tmp, []byte(harness), 0644)
+		out, err := exec.Command("node", tmp).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v\n%s", err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	got := run(7200, 7300, false)
+	for _, want := range []string{`"head":210`, `"body":7000`, `"cards":7050`, `"setup":7050`, `"script":7090`,
+		`"paint":7150`, `"hidden":true`, `"shown":300`, `"left":0`} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %s in %s", want, got)
+		}
+	}
+	if strings.Contains(got, " | ") {
+		t.Errorf("one load sent twice: %s", got)
+	}
+	if got := run(0, 3000, true); !strings.Contains(got, `"left":3000`) || !strings.Contains(got, `"loaded":0`) {
+		t.Errorf("a slow page left before it loaded did not report as it went: %s", got)
+	}
+	if got := run(0, 900, true); got != "NONE" {
+		t.Errorf("a quick page left was reported: %s", got)
 	}
 }

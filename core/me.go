@@ -194,22 +194,54 @@ const browserZoneScript = `<script>(function(){try{var z=Intl.DateTimeFormat().r
 //
 // queued is how long a request sat in the browser before it went out, which
 // is the browser waiting for a free connection to the host.
+//
+// The browser's timings say only that the page arrived and was ready seconds
+// apart, not where between, so the page marks its own way through (see
+// loadMarkScript): the head started, the body reached, the cards drawn, its
+// setup done, panel.js run. With them go the first paint, whether the window
+// was hidden as it loaded, and the long tasks the browser saw. A page left
+// before the four seconds are up (one slow load ended in a click away two
+// seconds after it finished) reports as it goes, saying when it was left.
 const pageTimingScript = `<script>(function(){try{
 if(!window.performance||!performance.getEntriesByType)return;
-var waits=/\/api\/changes|\/stream|[?&]wait=/;
+var marks=window.__loadMarks||{};if(window.__loadMark)window.__loadMark('body');
+var waits=/\/api\/changes|\/stream|[?&]wait=/,sent=false;
 function ms(v){return Math.round(v||0);}
-function send(){
+function send(left){
+if(sent)return;
 var n=performance.getEntriesByType('navigation')[0];if(!n)return;
+var now=performance.now?performance.now():0;
+var end=n.loadEventEnd||(left?now:0);if(!end)return;
 var early=performance.getEntriesByType('resource').filter(function(e){
-return e.name.indexOf('/api/')>=0&&e.startTime<n.loadEventEnd+1500&&!waits.test(e.name);});
+return e.name.indexOf('/api/')>=0&&e.startTime<end+1500&&!waits.test(e.name);});
 var last=0;early.forEach(function(e){if(e.responseEnd>last)last=e.responseEnd;});
-if(Math.max(n.loadEventEnd,last)<1500)return;
+if(Math.max(end,last)<1500)return;
+sent=true;
 early.sort(function(a,b){return b.responseEnd-a.responseEnd;});
 var reqs=early.slice(0,8).map(function(e){return{u:e.name,s:ms(e.startTime),q:ms((e.requestStart||e.startTime)-e.startTime),f:ms(e.responseStart),e:ms(e.responseEnd)};});
+var paint=0;(performance.getEntriesByType('paint')||[]).forEach(function(p){if(p.name==='first-contentful-paint')paint=p.startTime;});
 fetch('` + mePageTimingPath + `',{method:'POST',credentials:'same-origin',keepalive:true,headers:{'Content-Type':'application/json'},
 body:JSON.stringify({page:'dashboard',queued:ms(n.requestStart-n.fetchStart),first:ms(n.responseStart),html:ms(n.responseEnd),
-ready:ms(n.domContentLoadedEventEnd),loaded:ms(n.loadEventEnd),reqs:reqs})});}
-window.addEventListener('load',function(){setTimeout(send,4000);});
+ready:ms(n.domContentLoadedEventEnd),loaded:ms(n.loadEventEnd),reqs:reqs,
+head:ms(marks.head),body:ms(marks.body),cards:ms(marks.cards),setup:ms(marks.setup),script:ms(marks.script),paint:ms(paint),
+hidden:!!marks.hidden,shown:ms(marks.shown),long:ms(marks.long),longest:ms(marks.longest),left:left?Math.max(1,ms(now)):0})});}
+window.addEventListener('load',function(){setTimeout(function(){send(false);},4000);});
+window.addEventListener('pagehide',function(){send(true);});
+}catch(e){}})();</script>`
+
+// loadMarkScript opens the dashboard's head: it notes when the page started
+// being read and whether the window was hidden then, and gives the page
+// __loadMark(name) to note the later points (the first of each counts). It
+// also notes when a hidden window was first shown, and adds up the long tasks
+// where the browser reports them (not every browser does). pageTimingScript
+// sends the marks with a slow load.
+const loadMarkScript = `<script>(function(){try{
+if(!window.performance||!performance.now)return;
+var m={head:performance.now(),hidden:!!document.hidden};window.__loadMarks=m;
+window.__loadMark=function(k){if(!m[k])m[k]=performance.now();};
+document.addEventListener('visibilitychange',function(){if(!document.hidden&&!m.shown)m.shown=performance.now();});
+if(window.PerformanceObserver){try{new PerformanceObserver(function(l){l.getEntries().forEach(function(e){
+m.long=(m.long||0)+e.duration;if(e.duration>(m.longest||0))m.longest=e.duration;});}).observe({type:'longtask',buffered:true});}catch(e){}}
 }catch(e){}})();</script>`
 
 // pageTimingReport is what pageTimingScript sends, in milliseconds from the
@@ -221,7 +253,19 @@ type pageTimingReport struct {
 	HTML   int    `json:"html"`
 	Ready  int    `json:"ready"`
 	Loaded int    `json:"loaded"`
-	Reqs   []struct {
+	// The page's own marks (loadMarkScript); 0 is one it never reached.
+	Head    int  `json:"head"`
+	Body    int  `json:"body"`
+	Cards   int  `json:"cards"`
+	Setup   int  `json:"setup"`
+	Script  int  `json:"script"`
+	Paint   int  `json:"paint"`
+	Hidden  bool `json:"hidden"`
+	Shown   int  `json:"shown"`
+	Long    int  `json:"long"`
+	Longest int  `json:"longest"`
+	Left    int  `json:"left"`
+	Reqs    []struct {
 		URL      string `json:"u"`
 		Start    int    `json:"s"`
 		Queued   int    `json:"q"`
@@ -285,8 +329,42 @@ func mePageTimingHandler(w http.ResponseWriter, r *http.Request) {
 	if len(page) > 40 {
 		page = page[:40]
 	}
-	Log("[page-timing] %s loaded slowly for %s (%s): the page waited %dms in the browser, first byte %dms, arrived %dms, ready %dms, loaded %dms; slowest first requests: %s",
-		page, user, where, rep.Queued, rep.First, rep.HTML, rep.Ready, rep.Loaded, strings.Join(reqs, "; "))
+	Log("[page-timing] %s loaded slowly for %s (%s): the page waited %dms in the browser, first byte %dms, arrived %dms, ready %dms, loaded %dms%s; slowest first requests: %s",
+		page, user, where, rep.Queued, rep.First, rep.HTML, rep.Ready, rep.Loaded, rep.inPage(), strings.Join(reqs, "; "))
+}
+
+// inPage says where the page's own time went, from its marks: the points it
+// reached and when, whether it loaded hidden, its long tasks, and when it was
+// left if it went before reporting. Empty when the page sent no marks.
+func (rep pageTimingReport) inPage() string {
+	var at []string
+	for _, p := range []struct {
+		name string
+		ms   int
+	}{{"head started", rep.Head}, {"body reached", rep.Body}, {"cards drawn", rep.Cards},
+		{"setup done", rep.Setup}, {"panel.js run", rep.Script}, {"first paint", rep.Paint}} {
+		if p.ms > 0 {
+			at = append(at, fmt.Sprintf("%s %dms", p.name, p.ms))
+		}
+	}
+	var out string
+	if len(at) > 0 {
+		out = "; in the page: " + strings.Join(at, ", ")
+	}
+	if rep.Hidden {
+		if rep.Shown > 0 {
+			out += fmt.Sprintf("; the window was hidden as it loaded, first shown at %dms", rep.Shown)
+		} else {
+			out += "; the window was hidden as it loaded and not shown by then"
+		}
+	}
+	if rep.Long > 0 {
+		out += fmt.Sprintf("; long tasks %dms in all, the longest %dms", rep.Long, rep.Longest)
+	}
+	if rep.Left > 0 {
+		out += fmt.Sprintf("; sent as it was left, at %dms", rep.Left)
+	}
+	return out
 }
 
 // meHideStartPath puts the getting-started card away for good.

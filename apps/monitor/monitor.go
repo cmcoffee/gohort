@@ -159,6 +159,11 @@ func (T *MonitorApp) handlePage(w http.ResponseWriter, r *http.Request) {
 		source += "?run=" + url.QueryEscape(focus)
 	}
 	title, backURL, sections := monitorSections(source, focus)
+	// ?task=<id>: one piece of app work (an app's job), whose own link is
+	// the whole app.
+	if task := strings.TrimSpace(r.URL.Query().Get("task")); task != "" && focus == "" {
+		title, backURL, sections = taskSections("/monitor/api/activity?task=" + url.QueryEscape(task))
+	}
 	page := ui.Page{
 		Title:     title,
 		ShowTitle: true,
@@ -168,6 +173,23 @@ func (T *MonitorApp) handlePage(w http.ResponseWriter, r *http.Request) {
 		Sections:  sections,
 	}
 	page.ServeHTTP(w, r)
+}
+
+// taskSections is the page focused on one piece of app work: its row alone,
+// with no trace (an app's work has none here) and no Stop (its app and the
+// live pill have that).
+func taskSections(source string) (title, backURL string, sections []ui.Section) {
+	table := monitorTable(source)
+	// Not a link: opened in the dashboard's dialog, the row would load the
+	// whole app inside it. The dialog's Go to leaves for the app.
+	table.RowActions, table.RowLink = nil, ""
+	table.EmptyText = "That task is no longer listed: finished app work is kept for about half an hour."
+	return "Task", "/monitor", []ui.Section{{
+		Title:    "This task",
+		Subtitle: "The app work you followed: what it is doing and how long it has run.",
+		Detail:   "It refreshes every 3 seconds. When it ends this says so, and how long it took; the app's own page has how it went.",
+		Body:     table,
+	}}
 }
 
 // monitorSections is the page: the whole table, or, focused on one run, that

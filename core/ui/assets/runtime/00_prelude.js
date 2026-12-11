@@ -406,7 +406,9 @@
     // fresh fetch every time; callers can still override via opts.cache.
     opts = Object.assign({cache: 'no-store'}, opts || {});
     return fetch(url, opts).then(function(r) {
-      if (!r.ok) return r.text().then(function(t){ throw new Error(t || ('HTTP ' + r.status)); });
+      // The status rides on the error, so a caller can tell a thing that is
+      // gone (404) from a failure worth trying again.
+      if (!r.ok) return r.text().then(function(t){ var e = new Error(t || ('HTTP ' + r.status)); e.status = r.status; throw e; });
       var ct = r.headers.get('Content-Type') || '';
       return ct.indexOf('application/json') >= 0 ? r.json() : r.text();
     });

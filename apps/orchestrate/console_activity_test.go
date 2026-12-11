@@ -233,3 +233,33 @@ func TestARunsLiveEntryAndRowCarryItsAgent(t *testing.T) {
 		}
 	}
 }
+
+// A custom app's own agent lives only in its app: a run of it goes to the
+// app, from the live feed (where its owner rejoins it, and Go to) and from
+// the Monitor's ledger. The conversation and the agent's page opened Agents
+// on an agent its picker does not offer.
+func TestAnAppAgentsRunGoesToItsApp(t *testing.T) {
+	T, udb, user := newTestOrchestrate(t)
+	brain, err := saveAgent(udb, AgentRecord{Name: "Library Brain", Owner: user, OrchestratorPrompt: "p", OwningApp: "case-lib", appEdit: "Builder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	mine, _ := saveAgent(udb, AgentRecord{Name: "Helper", Owner: user, OrchestratorPrompt: "p"})
+	appRun := T.runsRegistry().Create(user, brain.ID, "s1", nil).Describe("chat", "Library Brain", "list the cases")
+	ownRun := T.runsRegistry().Create(user, mine.ID, "s2", nil).Describe("chat", "Helper", "hello")
+	live := map[string]LiveEntry{}
+	for _, e := range T.liveRuns() {
+		live[e.ID] = e
+	}
+	if e := live[appRun.ID]; e.Goto != "/apps/case-lib/" || e.OwnerURL != "/apps/case-lib/" {
+		t.Errorf("an app agent's run in the live feed: Goto %q, OwnerURL %q", e.Goto, e.OwnerURL)
+	}
+	if e := live[ownRun.ID]; !strings.Contains(e.Goto, "agent="+mine.ID) {
+		t.Errorf("the person's own agent still goes to its conversation: %q", e.Goto)
+	}
+	for _, r := range T.Activity(user, "") {
+		if r.ID == appRun.ID && r.Goto != "/apps/case-lib/" {
+			t.Errorf("an app agent's run in the ledger: %q", r.Goto)
+		}
+	}
+}

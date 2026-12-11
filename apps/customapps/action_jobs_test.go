@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -230,8 +231,14 @@ func TestARunningActionIsInTheLivePill(t *testing.T) {
 		t.Fatalf("the running action is not in the pill: %+v", T.liveAppWork())
 	}
 	if !strings.Contains(entry.Label, "unpacking part 3 of 8") || !strings.HasPrefix(entry.Status, "action - ") ||
-		!strings.HasSuffix(entry.URL, "/prep/") || !strings.Contains(entry.CancelURL, "/_app/job-cancel?id=") {
+		!strings.Contains(entry.CancelURL, "/_app/job-cancel?id=") {
 		t.Errorf("entry: %+v", entry)
+	}
+	// A view of the job opens it, the Monitor's of this work alone; its
+	// person goes to the app, and Go to leaves for it. The app's own link,
+	// in the dashboard's dialog, was the whole app.
+	if entry.URL != "/monitor?task="+url.QueryEscape(entry.ID) || entry.OwnerURL != "/apps/prep/" || entry.Goto != "/apps/prep/" || entry.Path != "/apps" {
+		t.Errorf("where the job's entry leads: URL %q, OwnerURL %q, Goto %q, Path %q", entry.URL, entry.OwnerURL, entry.Goto, entry.Path)
 	}
 	if strings.Contains(entry.Status, "unpacking") {
 		t.Error("the script's line is in the status, which is shown to everyone unmasked")

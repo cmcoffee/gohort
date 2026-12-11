@@ -273,6 +273,13 @@ func serve_dashboard(w http.ResponseWriter, r *http.Request, apps []dashApp, not
 	// app's) paints its white canvas between pages until a page says what
 	// colour it is.
 	html = strings.Replace(html, "%FIRSTPAINT%", ui.ThemeFirstPaintHead(ui.ThemeFor(r)), 1)
+	// The page's own load marks, read by pageTimingScript (me.go), which
+	// only someone signed in is given.
+	loadMark := ""
+	if AuthCurrentUser(r) != "" {
+		loadMark = loadMarkScript
+	}
+	html = strings.Replace(html, "%LOADMARK%", loadMark, 1)
 	html = strings.Replace(html, "%APPHEAD%", ui.AppHead(ui.ThemeFor(r)), 1)
 	html = strings.Replace(html, "%THEMECSS%", ui.ThemeCSS(), 1)
 	html = strings.Replace(html, "%FAVICON%", faviconLinkTag, 1)
