@@ -65,6 +65,9 @@ func appRunsText(runs []appscript.AppRun) string {
 		if r.Times > 1 {
 			fmt.Fprintf(&b, ", %d times (the latest shown)", r.Times)
 		}
+		if r.NearLimit != "" {
+			b.WriteString("\n  slow: it " + r.NearLimit)
+		}
 		if r.Error != "" {
 			b.WriteString("\n  error: " + strings.ReplaceAll(r.Error, "\n", "\n    "))
 		}

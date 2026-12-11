@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/snugforge/kvlite"
@@ -159,5 +160,50 @@ func TestAProblemIsFiledAndItsRepeatsFold(t *testing.T) {
 	a := AppRun{Kind: "data", Name: "x", OK: false, Error: "boom", Log: []string{"one"}}
 	if got := addRun([]AppRun{a}, a); len(got) != 2 {
 		t.Errorf("failures with log lines folded: %d", len(got))
+	}
+}
+
+// A run that ends well after half its limit or more is marked near it, with
+// what it took; one that failed, a quick one, and a long run (no limit) are
+// not. Marked runs fold only with marked ones, so a slow run is not hidden
+// in a count of quick ones, nor a quick one under the mark.
+func TestASlowRunIsMarkedNearItsLimit(t *testing.T) {
+	runsDB(t)
+	file := func(j Job, took time.Duration, err error) {
+		tr := Track(&j)
+		tr.start = time.Now().Add(-took)
+		tr.Done(err)
+	}
+	src := Job{Owner: "alice", Slug: "lib", Kind: "data", Name: "library", Interactive: true}
+	file(src, 71*time.Second, nil)
+	runs := RecentRuns("alice", "lib")
+	if len(runs) != 1 || !strings.HasPrefix(runs[0].NearLimit, "took 71s of its 90s limit: it is killed at the limit") {
+		t.Fatalf("a slow run: %+v", runs)
+	}
+	file(src, 80*time.Second, nil)
+	if runs = RecentRuns("alice", "lib"); len(runs) != 1 || runs[0].Times != 2 || !strings.HasPrefix(runs[0].NearLimit, "took 80s") {
+		t.Errorf("two slow runs fold, the latest's time kept: %+v", runs)
+	}
+	file(src, time.Second, nil)
+	if runs = RecentRuns("alice", "lib"); len(runs) != 2 || runs[0].NearLimit != "" || runs[1].NearLimit == "" {
+		t.Errorf("a quick run after slow ones: %+v", runs)
+	}
+	ForgetRuns("alice", "lib")
+
+	file(src, 71*time.Second, errors.New("killed"))
+	agent := src
+	agent.Caps = []string{"run_agent"}
+	file(agent, 100*time.Second, nil)
+	long := src
+	long.Kind, long.Long = "action", true
+	file(long, 10*time.Minute, nil)
+	for _, r := range RecentRuns("alice", "lib") {
+		if r.NearLimit != "" {
+			t.Errorf("marked near its limit: %+v", r)
+		}
+	}
+	file(agent, 160*time.Second, nil)
+	if r := RecentRuns("alice", "lib")[0]; !strings.HasPrefix(r.NearLimit, "took 160s of its 300s limit") {
+		t.Errorf("a source that may run an agent has the long limit: %+v", r)
 	}
 }

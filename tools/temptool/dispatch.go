@@ -906,7 +906,10 @@ func (sd *shellDispatch) finish() bool {
 			// Observed: a script that re-executed itself forever was tested
 			// again and again with a longer timeout each time, five minutes
 			// and a full model round per try, while it never once called out.
-			notice = fmt.Sprintf("\n[TIMED OUT after %s: command killed. It made no gohort call (fetch_via, fetch_url, log) in that time, so it never reached its service: it is stuck in its own code before the first request (an endless loop, a wait on input, a script that cannot start). A longer timeout will not help; read the script.]", sd.runTimeout)
+			// Not "stuck", though: an app's data source that walked a growing
+			// folder file by file timed out the same way, and "stuck before
+			// the first request" sent the search for a bad record.
+			notice = fmt.Sprintf("\n[TIMED OUT after %s: command killed. It made no gohort call (fetch_via, fetch_url, log) in that time, so the whole time went in its own code: slow work over files or data, an endless loop, a wait on input, or a script that cannot start. Log its progress (log) to see which before giving it longer.]", sd.runTimeout)
 		}
 		if sd.output == "" {
 			return sd.exit(strings.TrimPrefix(notice, "\n"), nil)

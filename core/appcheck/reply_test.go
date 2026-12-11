@@ -1,6 +1,9 @@
 package appcheck
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 // A script's reply is found among what else it printed: warnings before it
 // (a newer Python deprecating something), progress lines, a warning after
@@ -26,5 +29,33 @@ func TestTheReplyIsFoundAmongWhatElseAScriptPrinted(t *testing.T) {
 		if reply != c.reply || extra != c.extra || ok != c.ok {
 			t.Errorf("%s: got (%q, %q, %v), want (%q, %q, %v)", c.name, reply, extra, ok, c.reply, c.extra, c.ok)
 		}
+	}
+}
+
+// What a script printed in place of its reply is said where it went wrong:
+// nothing; the break in JSON it began, with the text before it, past a
+// warning line and deep in a long output, NaN named as the cause it is;
+// else how the output begins.
+func TestNoReplyDetail(t *testing.T) {
+	if got := NoReplyDetail("  \n"); got != "it printed nothing" {
+		t.Errorf("empty: %q", got)
+	}
+	long := `[` + strings.Repeat(`{"name": "ok", "score": 1}, `, 50) + `{"name": "bad row", "score": NaN}]`
+	got := NoReplyDetail("DeprecationWarning: utcnow\n" + long)
+	if !strings.Contains(got, `"bad row", "score": <<HERE>> NaN}]`) || !strings.Contains(got, "allow_nan=False") || !strings.HasPrefix(got, "its JSON breaks at character") {
+		t.Errorf("a NaN deep in the reply: %q", got)
+	}
+	got = NoReplyDetail(`{"a": 1,, "b": 2}`)
+	if !strings.Contains(got, `{"a": 1, <<HERE>> , "b": 2}`) || strings.Contains(got, "allow_nan") {
+		t.Errorf("a stray comma: %q", got)
+	}
+	// The sandbox's notices open with a bracket and are not JSON: said whole.
+	timeout := "[TIMED OUT after 1m30s: command killed. It made no gohort call (fetch_via, fetch_url, log) in that time, so it never reached its service.]"
+	if got = NoReplyDetail(timeout); got != "it printed: "+timeout {
+		t.Errorf("a timeout notice: %q", got)
+	}
+	got = NoReplyDetail("Traceback (most recent call last):\n  KeyError: 'score'")
+	if got != "it printed: Traceback (most recent call last):\n  KeyError: 'score'" {
+		t.Errorf("no JSON begun: %q", got)
 	}
 }

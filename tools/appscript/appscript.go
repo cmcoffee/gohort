@@ -71,10 +71,14 @@ type Job struct {
 	// Long runs the script with no fixed time limit, for an action that may
 	// take minutes (a download, an extraction): it is stopped only when it
 	// prints nothing for the no-output limit, or would fill the disk, the
-	// same limits as an agent's background command (core/bgrun). Ctx stops
-	// it, and OnProgress hears its latest output line every two seconds.
-	// Off, the run keeps the ordinary short limit.
-	Long       bool
+	// same limits as an agent's background command (core/bgrun), and
+	// OnProgress hears its latest output line every two seconds. Off, the
+	// run keeps the ordinary short limit.
+	Long bool
+	// Ctx stops the run when it ends, a long run or a short one: Stop on
+	// work that runs a script many times (a search of the records for the
+	// one that breaks a data source) kills the run going, not only the next.
+	// Nil: the run has only its limit.
 	Ctx        context.Context
 	OnProgress func(line string)
 	// OnLog hears each gohort.log the script makes (level, message), which
@@ -142,6 +146,21 @@ const longRunSecs = 300
 // paying under the app's daily caps. Set by the custom-apps host, which owns
 // the caps; nil, and ask is refused.
 var AppAsk func(ctx context.Context, spec AppSpec, caller, prompt string, jsonMode bool) (string, error)
+
+// limit is the time the job's script has before it is killed: none for a
+// long run, the long limit for one that may run an agent or a pipeline, else
+// the ordinary one. As Run sets it.
+func (j Job) limit() time.Duration {
+	if j.Long {
+		return 0
+	}
+	for _, c := range j.Caps {
+		if c == "run_agent" || c == "run_pipeline" {
+			return longRunSecs * time.Second
+		}
+	}
+	return temptool.CommandTimeout
+}
 
 // Run executes the job.
 func (j Job) Run() (string, error) {
@@ -269,7 +288,7 @@ func (j Job) Run() (string, error) {
 		Network: NewNetworkConnector(false),
 	}
 	base := context.Background()
-	if j.Long && j.Ctx != nil {
+	if j.Ctx != nil {
 		base = j.Ctx
 	}
 	// Its reply is read by the app, not shown to a model: kept whole rather

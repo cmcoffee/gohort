@@ -264,7 +264,7 @@ func TestADataToolFailsWhenItsSourcePrintsNoJSON(t *testing.T) {
 
 	reply = "bwrap: Can't chdir to /srv/ws/alice: No such file or directory"
 	out, err := read(context.Background(), nil)
-	if err == nil || !strings.Contains(err.Error(), "printed none") || strings.Contains(err.Error()+out, "bwrap") {
+	if err == nil || !strings.Contains(err.Error(), "printed no valid JSON") || strings.Contains(err.Error()+out, "bwrap") {
 		t.Errorf("a source that printed no JSON: %q %v", out, err)
 	}
 	read(context.Background(), nil)

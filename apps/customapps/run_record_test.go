@@ -79,8 +79,16 @@ func TestWhatFailedAroundTheScriptsIsRecorded(t *testing.T) {
 	if _, err := runDataSource("alice", T.recordBase(spec, "alice"), T.recordBase(spec, "alice"), spec, AppDataSource{Name: "counts"}, map[string]any{}, "alice"); err != nil {
 		t.Fatal(err)
 	}
-	if runs := appscript.RecentRuns("alice", "tally"); len(runs) != 1 || runs[0].OK || !strings.Contains(runs[0].Error, "JSON") {
-		t.Fatalf("a data source that printed no JSON: %+v", runs)
+	if runs := appscript.RecentRuns("alice", "tally"); len(runs) != 1 || runs[0].OK || !strings.Contains(runs[0].Error, "printed no valid JSON: it printed: Done, no JSON here.") {
+		t.Fatalf("a data source that printed no JSON, and what it printed: %+v", runs)
+	}
+	// A run a shared user started keeps only that it failed: what it
+	// printed carries what they put in.
+	if _, err := runDataSource("alice", T.recordBase(spec, "alice"), T.recordBase(spec, "alice"), spec, AppDataSource{Name: "counts"}, map[string]any{}, "bob"); err != nil {
+		t.Fatal(err)
+	}
+	if runs := appscript.RecentRuns("alice", "tally"); len(runs) == 0 || !runs[0].Other || strings.Contains(runs[0].Error, "Done, no JSON") {
+		t.Fatalf("a shared user's run kept what it printed: %+v", runs)
 	}
 	appscript.ForgetRuns("alice", "tally")
 

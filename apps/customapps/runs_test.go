@@ -112,4 +112,26 @@ func TestTheAppPageFlagsAFailedLatestRun(t *testing.T) {
 	if got := link(nil); got != "" {
 		t.Errorf("no runs, no link: %q", got)
 	}
+	// Near its limit, before it fails; a failure says that instead.
+	slow := appscript.AppRun{Kind: "data", Name: "library", OK: true, NearLimit: "took 71s of its 90s limit"}
+	if got := link([]appscript.AppRun{slow, ok}); got != "⚠ Data source library is near its time limit: see its runs -> /apps/wx/_runs" {
+		t.Errorf("a slow script: %q", got)
+	}
+	if got := link([]appscript.AppRun{slow, failed}); got != "⚠ Data source forecast failed: see its runs -> /apps/wx/_runs" {
+		t.Errorf("a slow script beside a failing one: %q", got)
+	}
+}
+
+// A run that took half its limit shows as near it on the runs page, with
+// what it took in its detail.
+func TestTheRunsPageMarksASlowRun(t *testing.T) {
+	T := sharingTestApp(t)
+	spec := SaveAppSpec(AppSpec{Slug: "lib", Name: "Lib", Owner: "alice", DataSources: []AppDataSource{{Name: "library", Script: "x"}}})
+	appscript.RecordProblem("alice", "lib", appscript.AppRun{Kind: "data", Name: "library", OK: true, NearLimit: "took 71s of its 90s limit."})
+	w := appAs(t, T, spec, "alice", httptest.NewRequest(http.MethodGet, "/apps/lib/_runs/list", nil))
+	var rows []map[string]any
+	json.Unmarshal(w.Body.Bytes(), &rows)
+	if len(rows) != 1 || rows[0]["outcome"] != "slow" || rows[0]["near_limit"] != "It took 71s of its 90s limit." || rows[0]["has_detail"] != "1" {
+		t.Errorf("a slow run on the runs page: %s", w.Body)
+	}
 }

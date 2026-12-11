@@ -208,7 +208,7 @@ func TestNoCapabilitiesStillMeansNoSocket(t *testing.T) {
 }
 
 // The hook counts what a script asked of it, so a run killed at its timeout
-// with nothing asked can say it never reached its service.
+// with nothing asked can say the whole time went in its own code.
 func TestTheHookCountsTheScriptsCalls(t *testing.T) {
 	h, err := NewSandboxHook(t.TempDir(), []string{"log"}, &ToolSession{})
 	if err != nil || h == nil {

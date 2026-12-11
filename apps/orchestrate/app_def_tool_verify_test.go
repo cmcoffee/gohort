@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"encoding/json"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -330,5 +331,38 @@ func TestVerifyLoadsThePageWithRecords(t *testing.T) {
 	n, cls := turn.verifyPageWithRecords(&b, AppSpec{Owner: "u", Slug: "fresh", Sections: html("app.records.list()")}, nil, "")
 	if n != 1 || len(cls) != 1 || !strings.Contains(b.String(), "only seen empty") || !strings.Contains(b.String(), "sample=") {
 		t.Errorf("a page seen only empty was not failed with a request for a sample: %d %v %q", n, cls, b.String())
+	}
+}
+
+// Verify runs each data source that reads the records once more with
+// malformed records added. One that raises on a blank or mistyped field fails
+// it, naming the record that broke it; one that skips a bad record passes.
+// Skips where the sandbox cannot run.
+func TestVerifyRunsDataSourcesOnMalformedRecords(t *testing.T) {
+	turn, _ := folderTestTurn(t)
+	if root, err := EnsureWorkspaceDir("u"); err == nil {
+		os.MkdirAll(root, 0o755)
+	}
+	recs := []map[string]any{{"id": "1", "name": "Ann", "score": 3}}
+	head := "import os, json\nrecs = json.loads(os.environ.get('records','[]'))\n"
+	strict := head + "print(json.dumps([{'name': r['name'], 'double': float(r['score']) * 2} for r in recs]))\n"
+	tolerant := head + "out = []\nfor r in recs:\n    try:\n        out.append({'name': str(r.get('name') or ''), 'double': float(r.get('score')) * 2})\n    except (TypeError, ValueError):\n        continue\nprint(json.dumps(out))\n"
+	check := func(script string, odd bool) (string, int) {
+		spec := AppSpec{Name: "Scores", Slug: "scores", RecordKey: "id", DataSources: []AppDataSource{{Name: "board", Script: script}}}
+		report, _, _, fail := turn.runScriptChecks(spec, appScriptRun{sample: recs, scriptsOnly: true, oddRecords: odd})
+		if strings.Contains(report, "could not run") || strings.Contains(report, "bwrap:") {
+			t.Skipf("sandbox unavailable: %s", report)
+		}
+		return report, fail
+	}
+	if report, fail := check(strict, true); fail != 1 || !strings.Contains(report, `FAIL data "board" with a malformed record added, a record with every field blank`) || !strings.Contains(report, "Fix the script, not the records") {
+		t.Errorf("a source that raises on a blank field, %d failed:\n%s", fail, report)
+	}
+	if report, fail := check(tolerant, true); fail != 0 || !strings.Contains(report, `OK   data "board" with malformed records added`) {
+		t.Errorf("a source that skips a bad record, %d failed:\n%s", fail, report)
+	}
+	// Only verify asks for it: test and the save check do not.
+	if report, fail := check(strict, false); fail != 0 || strings.Contains(report, "malformed") {
+		t.Errorf("the check ran unasked, %d failed:\n%s", fail, report)
 	}
 }

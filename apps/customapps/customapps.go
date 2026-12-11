@@ -1564,7 +1564,7 @@ func (T *CustomApps) handleData(w http.ResponseWriter, r *http.Request, owner, u
 	// Python writes (a deprecation) made a working source read as broken.
 	trimmed, besides, ok := appcheck.ScriptReply(out)
 	if !ok {
-		Log("[customapps] data source %q/%q returned non-JSON (first 200B): %.200s", spec.Slug, name, trimmed)
+		Log("[customapps] data source %q/%q returned non-JSON: %s", spec.Slug, name, appcheck.NoReplyDetail(out))
 		http.Error(w, "the data source script must print a JSON value (array for a table, object for a display) to stdout", http.StatusInternalServerError)
 		return
 	}
@@ -1637,11 +1637,17 @@ func runDataSourceIn(user string, db, udb Database, spec AppSpec, ds AppDataSour
 	trace := appscript.Track(&j)
 	out, err := runAppScript(j)
 	// A source that ran but printed no JSON value fails its page as surely
-	// as one that raised: its run says so.
+	// as one that raised: its run says so, and says what it printed in its
+	// place, so a bad record shows where it broke the reply. Not on a run
+	// another user started: what it printed carries what they put in, as
+	// its log lines do (appscript.Track).
 	ended := err
 	if ended == nil {
 		if _, _, ok := appcheck.ScriptReply(out); !ok {
 			ended = errNoJSONReply
+			if caller == "" || caller == user {
+				ended = fmt.Errorf("%w: %s", errNoJSONReply, appcheck.NoReplyDetail(out))
+			}
 		}
 	}
 	trace.Done(ended)
@@ -1649,7 +1655,7 @@ func runDataSourceIn(user string, db, udb Database, spec AppSpec, ds AppDataSour
 }
 
 // errNoJSONReply is a data source that ran and printed no JSON value.
-var errNoJSONReply = errors.New("the data source script must print a JSON value (array for a table, object for a display) to stdout, and printed none")
+var errNoJSONReply = errors.New("the data source script must print a JSON value (array for a table, object for a display) to stdout, and printed no valid JSON")
 
 // dataSourceCacheTTL is how long a data source's output is reused before it is
 // recomputed. Short on purpose: long enough to collapse a page's initial load,

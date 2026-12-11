@@ -224,7 +224,7 @@ func (t *chatTurn) appDefVerify(args map[string]any) (string, error) {
 			spec.RecordSample(sample)
 			spec.Sample = sample
 		}
-		report, recCount, _, fail := t.runScriptChecks(spec, appScriptRun{includeActions: true, sample: sample, params: mapArg(args["params"]), preview: verifyOutputPreview})
+		report, recCount, _, fail := t.runScriptChecks(spec, appScriptRun{includeActions: true, sample: sample, params: mapArg(args["params"]), preview: verifyOutputPreview, oddRecords: true})
 		failures += fail
 		if fail > 0 {
 			classes = append(classes, "script-fail")
@@ -641,6 +641,10 @@ type appScriptRun struct {
 	// whole-app ones (the page's calls, WORTH ADDING): a run of one file
 	// from a project folder is not the app.
 	scriptsOnly bool
+	// oddRecords runs each data source that reads the records once more
+	// with malformed records added (appOddRecordChecks). Verify's: one
+	// that hangs on them costs the script limit, and verify is the gate.
+	oddRecords bool
 }
 
 // testOutputPreview is how much of each script's output action=test shows,
@@ -896,8 +900,11 @@ func (t *chatTurn) runScriptChecks(spec AppSpec, opt appScriptRun) (report strin
 		}
 	}
 
+	passed := map[string]bool{}
 	for _, ds := range spec.DataSources {
+		before := fail
 		run("data", ds.Name, ds.Language, ds.Script, ds.Capabilities)
+		passed[ds.Name] = fail == before
 	}
 	if opt.includeActions {
 		for _, act := range spec.Actions {
@@ -925,6 +932,17 @@ func (t *chatTurn) runScriptChecks(spec AppSpec, opt appScriptRun) (report strin
 			gapIn.empty[ds.Name] = strings.TrimSpace(out)
 		}
 	}
+	if opt.oddRecords {
+		for _, ds := range spec.DataSources {
+			if out, ok := gapIn.outputs[ds.Name]; ok && passed[ds.Name] && strings.Contains(ds.Script, "records") {
+				line, failed := t.appOddRecordCheck(spec, ds, db, baseArgs, recs, out)
+				b.WriteString(line)
+				if failed {
+					fail++
+				}
+			}
+		}
+	}
 	if opt.scriptsOnly {
 		return b.String(), len(recs), pass, fail
 	}
@@ -934,6 +952,73 @@ func (t *chatTurn) runScriptChecks(spec AppSpec, opt appScriptRun) (report strin
 	}
 	b.WriteString(appBuildGaps(t.user, spec, gapIn))
 	return b.String(), len(recs), pass, fail
+}
+
+// appOddRecordCheck runs data source ds once more with malformed records
+// added to the ones it just ran on (appcheck.OddRecords): blank fields,
+// wrong types, a record with only its key. It must still print the kind of
+// JSON it printed (normal is that output), and not an error in place of its
+// data. A data source that worked for months failed its page, killed at the
+// script limit, when one record arrived with a value it did not expect;
+// nothing had ever run it on one. When the three together break it, each
+// runs alone to name the one that does.
+func (t *chatTurn) appOddRecordCheck(spec AppSpec, ds AppDataSource, db Database, baseArgs map[string]any, recs []map[string]any, normal string) (line string, failed bool) {
+	label := fmt.Sprintf("data %q", ds.Name)
+	var want any
+	_ = json.Unmarshal([]byte(normal), &want)
+	_, wantArr := want.([]any)
+	var fields []string
+	for f := range recordFieldsOf(spec) {
+		fields = append(fields, f)
+	}
+	odds := appcheck.OddRecords(fields, recs, appRecordKey(spec))
+	try := func(extra ...map[string]any) string {
+		all := append(append([]map[string]any{}, recs...), extra...)
+		recJSON, _ := json.Marshal(all)
+		args := make(map[string]any, len(baseArgs))
+		for k, v := range baseArgs {
+			args[k] = v
+		}
+		args["records"] = string(recJSON)
+		out, err := appscript.Job{Owner: t.user, DB: db, Slug: spec.Slug, Kind: "data", Name: ds.Name, Language: ds.Language, Script: ds.Script, Caps: ds.Capabilities, Args: args, Libs: spec.Libraries, Spec: &spec, Interactive: t.inPersonsLane(),
+			Reads: ds.Reads, KeyField: appRecordKey(spec)}.Run()
+		if err != nil {
+			return "it could not run: " + err.Error()
+		}
+		reply, _, ok := appcheck.ScriptReply(out)
+		if !ok {
+			return "it printed no valid JSON: " + appcheck.NoReplyDetail(out)
+		}
+		var v any
+		_ = json.Unmarshal([]byte(reply), &v)
+		if _, isArr := v.([]any); isArr != wantArr {
+			kinds := map[bool]string{true: "an array", false: "an object"}
+			return fmt.Sprintf("it printed %s where it prints %s on the records as they are", kinds[isArr], kinds[wantArr])
+		}
+		if e := appPrintedError(v); e != "" {
+			return "it printed an error in place of its data: " + truncate(e, 300)
+		}
+		return ""
+	}
+	all := make([]map[string]any, len(odds))
+	for i, o := range odds {
+		all[i] = o.Record
+	}
+	problem := try(all...)
+	if problem == "" {
+		return fmt.Sprintf("OK   %s with malformed records added (fields blank, the wrong type, missing): still printed its JSON.\n", label), false
+	}
+	which := "all three malformed records together (fields blank, the wrong type, missing)"
+	for _, o := range odds {
+		if p := try(o.Record); p != "" {
+			rec, _ := json.Marshal(o.Record)
+			which, problem = fmt.Sprintf("a record with %s: %s", o.What, truncate(string(rec), 300)), p
+			break
+		}
+	}
+	return fmt.Sprintf("FAIL %s with a malformed record added, %s: %s.\n"+
+		"     One bad entry must not take the page down. Read each field with a default (rec.get(field)), treat a value that is not the type you expect as missing, and keep one bad record from stopping the loop (skip it, or a try/except around that record), then print the JSON as usual. Fix the script, not the records: real records go bad the same way.\n",
+		label, which, problem), true
 }
 
 // appScriptArgs is the env a checked script runs with, built in the order the

@@ -27,6 +27,10 @@ import (
 // run_local — long-running commands get killed.
 const commandTimeout = 90 * time.Second
 
+// CommandTimeout is a script's run limit when it sets none longer: what an
+// app's run record measures a slow run against.
+const CommandTimeout = commandTimeout
+
 // Pipeline-mode custom tools run a nested sub-agent, which — unlike the shell
 // (commandTimeout) and api (SecureAPI 30s) paths — had NO wall-clock ceiling
 // (it ran on context.Background(), bounded only by max_rounds). A stalled or

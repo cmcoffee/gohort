@@ -9,6 +9,7 @@ package customapps
 import (
 	"encoding/json"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -63,6 +64,9 @@ func (T *CustomApps) runsList(a *appCall) (any, error) {
 		}
 		if !r.OK {
 			row["outcome"] = "failed"
+		} else if r.NearLimit != "" {
+			row["outcome"] = "slow"
+			row["near_limit"] = "It " + r.NearLimit
 		}
 		if r.Times > 1 {
 			row["took"] = strconv.Itoa(r.Times) + " runs, last " + row["took"].(string)
@@ -73,7 +77,7 @@ func (T *CustomApps) runsList(a *appCall) (any, error) {
 		if len(r.Log) > 0 {
 			row["log"] = strings.Join(r.Log, "\n")
 		}
-		if r.Error != "" || len(r.Log) > 0 {
+		if r.Error != "" || len(r.Log) > 0 || r.NearLimit != "" {
 			row["has_detail"] = "1"
 		}
 		rows = append(rows, row)
@@ -88,15 +92,38 @@ func (T *CustomApps) handleRunsPage(w http.ResponseWriter, r *http.Request, spec
 		return
 	}
 	base := T.WebPath() + "/" + spec.Slug
+	var sections []ui.Section
+	// Find the record (runs_find.go), for a data source that reads them.
+	if slices.ContainsFunc(spec.DataSources, searchable) {
+		sections = append(sections, ui.Section{
+			Title:    "Find the record that breaks a data source",
+			Subtitle: "When a data source fails on your records, this finds the one record it fails on.",
+			Detail: "A data source gets all of your records at once, so when one bad record breaks it, the run says only that it failed. " +
+				"This runs it on your records, then on none, then on halves of them, keeping the half it still fails on, until one record is left. " +
+				"It then names that record and what the script printed on it. If it fails with no records at all, the trouble is in the script's own work (an error, or slow work that does not depend on the records); if it fails only on many records together, it is the amount, not one record.\n\n" +
+				"Each try runs the script once, and one that hangs takes its full time limit, so a search can take a while: you can leave the page and come back, or stop it. " +
+				"It searches your records only. Its tries are not added to the runs below.",
+			Body: ui.ActionList{
+				Source:         base + "/_runs/find",
+				LabelField:     "label",
+				DescField:      "desc",
+				HistoryField:   "history",
+				PostTo:         base + "/_runs/find/{name}",
+				ButtonText:     "Find the record",
+				ProgressSource: base + "/_runs/find/{name}/progress",
+				CancelTo:       base + "/_runs/find/{name}/stop",
+			},
+		})
+	}
 	ui.Page{
 		Title:     spec.Name + " runs",
 		ShowTitle: true,
 		BackURL:   base + "/",
 		MaxWidth:  "900px",
-		Sections: []ui.Section{{
+		Sections: append(sections, ui.Section{
 			Title: "Recent runs",
 			Subtitle: "Each time a data source or action of this app ran: when, how it started, and how it ended, newest first. " +
-				"Open a run for its error and what its script logged.",
+				"Open a run for its error and what its script logged. A run that took half its time limit or more is marked, before it fails.",
 			Detail: "A data source runs when someone opens the page; an action runs when someone presses it or on its schedule. " +
 				"Runs that went the same quiet way in a row are counted together. The last 20 runs are kept, plus up to 10 older failures. " +
 				"A run started by someone you shared the app with shows how it ended, never what it logged.",
@@ -109,6 +136,7 @@ func (T *CustomApps) handleRunsPage(w http.ResponseWriter, r *http.Request, spec
 					{Field: "outcome", Type: "badge", Badges: []ui.BadgeMapping{
 						{Value: "ok", Label: "OK", Color: "success"},
 						{Value: "failed", Label: "Failed", Color: "danger"},
+						{Value: "slow", Label: "Near its limit", Color: "warning"},
 					}},
 					{Field: "at", Format: "reltime", Mute: true},
 					{Field: "trigger", Mute: true, Line: 2},
@@ -116,13 +144,14 @@ func (T *CustomApps) handleRunsPage(w http.ResponseWriter, r *http.Request, spec
 				},
 				RowActions: []ui.RowAction{
 					ui.ExpandIf("Details", "has_detail", "", ui.RecordView{Pairs: []ui.DisplayPair{
+						{Label: "Time", Field: "near_limit", Block: true},
 						{Label: "Error", Field: "error", Mono: true, Block: true},
 						{Label: "Logged", Field: "log", Mono: true, Block: true},
 					}}),
 				},
 				EmptyText: "Nothing has run yet. A data source runs when someone opens the app; an action when someone presses it or its schedule comes round.",
 			},
-		}},
+		}),
 	}.ServeHTTP(w, r)
 }
 
@@ -131,7 +160,7 @@ func (T *CustomApps) handleRunsPage(w http.ResponseWriter, r *http.Request, spec
 // they already are, without a failure on the page itself to go on.
 func withFailedRunLink(page json.RawMessage, base string, runs []appscript.AppRun) json.RawMessage {
 	latest := map[string]bool{}
-	var failed []string
+	var failed, slow []string
 	for _, r := range runs { // newest first: the first of each script is its latest
 		// Only a script's runs: a page error or a failed ask is filed only
 		// when it fails, so nothing would ever say it works again. They are
@@ -146,7 +175,16 @@ func withFailedRunLink(page json.RawMessage, base string, runs []appscript.AppRu
 		latest[key] = true
 		if !r.OK {
 			failed = append(failed, runScriptLabel(r))
+		} else if r.NearLimit != "" {
+			slow = append(slow, runScriptLabel(r))
 		}
+	}
+	switch {
+	case len(failed) > 0:
+	case len(slow) == 1:
+		return withNavLink(page, "⚠ "+capitalize(slow[0])+" is near its time limit: see its runs", base+"/_runs")
+	case len(slow) > 1:
+		return withNavLink(page, "⚠ "+strconv.Itoa(len(slow))+" scripts are near their time limit: see their runs", base+"/_runs")
 	}
 	switch len(failed) {
 	case 0:

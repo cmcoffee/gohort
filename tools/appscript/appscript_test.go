@@ -1,10 +1,12 @@
 package appscript
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -52,5 +54,34 @@ func TestARequesterCannotSetTheScriptsInterpreterVariables(t *testing.T) {
 	}
 	if !strings.Contains(out, "city=Paris") {
 		t.Errorf("an ordinary parameter was lost: %s", out)
+	}
+}
+
+// Ctx stops a run with the ordinary short limit, not only a long one: Stop on
+// a search that runs a data source many times ends the try going, which may
+// be one that hangs until its limit. Run through a real sandbox.
+func TestCtxStopsAShortRun(t *testing.T) {
+	cache, err := os.UserCacheDir()
+	if err != nil {
+		t.Skip("no cache directory")
+	}
+	root, err := os.MkdirTemp(cache, "gohort-appscript-ctx-")
+	if err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(root) })
+	prevWS := WorkspacesDir()
+	SetWorkspacesDir(filepath.Join(root, "ws"))
+	t.Cleanup(func() { SetWorkspacesDir(prevWS) })
+
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(500*time.Millisecond, cancel)
+	start := time.Now()
+	out, _ := Job{Owner: "alice", Slug: "x", Kind: "data", Name: "hang", Language: "bash", Script: "echo started; sleep 30; echo '[]'", Caps: []string{}, Ctx: ctx}.Run()
+	if !strings.Contains(out, "started") {
+		t.Skipf("the script did not run here (no sandbox or bash?): %s", out)
+	}
+	if took := time.Since(start); took > 10*time.Second || strings.Contains(out, "[]") {
+		t.Errorf("a stopped run went on: %s, %q", took, out)
 	}
 }

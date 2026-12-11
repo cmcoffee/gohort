@@ -334,7 +334,12 @@ func (T *CustomApps) dataSourceTools(owner, uid string, udb Database, spec AppSp
 				// printed stays in the log, as the page keeps it there.
 				reply, besides, ok := appcheck.ScriptReply(res)
 				if !ok {
-					Log("[customapps] data source %q/%q returned non-JSON to a tool call (first 200B): %.200s", spec.Slug, ds.Name, reply)
+					Log("[customapps] data source %q/%q returned non-JSON to a tool call: %s", spec.Slug, ds.Name, appcheck.NoReplyDetail(res))
+					// Its owner's run record says what it printed; a run
+					// another user started keeps only that it failed.
+					if uid == owner {
+						return "", fmt.Errorf("%s failed: %w; what it printed is on the app's runs", ds.Name, errNoJSONReply)
+					}
 					return "", fmt.Errorf("%s failed: %w", ds.Name, errNoJSONReply)
 				}
 				if besides != "" {
