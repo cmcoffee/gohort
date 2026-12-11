@@ -90,3 +90,41 @@ func TestEveryRunOpensItsTrace(t *testing.T) {
 		t.Error("a running step has to move: the running badge spins")
 	}
 }
+
+// A followed run shows its steps under it, with no Trace to press: inside the
+// dashboard's dialog the button opened a second dialog over the first. The
+// whole Monitor keeps Trace on every row.
+func TestAFollowedRunShowsItsSteps(t *testing.T) {
+	_, _, all := monitorSections("/monitor/api/activity", "")
+	if len(all) != 1 || !hasTrace(all[0].Body.(ui.Table)) {
+		t.Fatalf("the whole Monitor: %d sections, Trace on its rows %v", len(all), len(all) == 1 && hasTrace(all[0].Body.(ui.Table)))
+	}
+	title, _, focused := monitorSections("/monitor/api/activity?run=r1", "r 1")
+	if title != "Task" || len(focused) != 2 {
+		t.Fatalf("a followed run: title %q, %d sections", title, len(focused))
+	}
+	task := focused[0].Body.(ui.Table)
+	if hasTrace(task) {
+		t.Error("the run's row still has Trace, with its steps already under it")
+	}
+	cancel := false
+	for _, a := range task.RowActions {
+		cancel = cancel || a.Label == "Cancel"
+	}
+	if !cancel {
+		t.Error("the run's row lost Cancel")
+	}
+	steps, ok := focused[1].Body.(ui.Table)
+	if !ok || steps.Source != "/orchestrate/api/console/trace?id=r+1" || steps.AutoRefreshMS <= 0 {
+		t.Errorf("the steps are not this run's live trace: %+v", focused[1].Body)
+	}
+}
+
+func hasTrace(tb ui.Table) bool {
+	for _, a := range tb.RowActions {
+		if a.Label == "Trace" {
+			return true
+		}
+	}
+	return false
+}

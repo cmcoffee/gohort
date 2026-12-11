@@ -55,6 +55,9 @@ type monitorRow struct {
 	Running     bool   `json:"_running,omitempty"`
 	Cancellable bool   `json:"_cancellable,omitempty"`
 	ended       time.Time
+	// gotoURL is where the dashboard's Go to leaves for from finished work:
+	// the agent doing a run, the home of an app.
+	gotoURL string
 }
 
 // seenWork is one live entry the Monitor has seen: since it first saw it,
@@ -213,7 +216,7 @@ func lastFinished(rows []monitorRow, n int) []LiveEntry {
 		if row.ended.IsZero() || len(out) >= n {
 			continue
 		}
-		e := LiveEntry{ID: row.ID, App: row.Name, Label: row.Doing, Status: row.Status, Href: row.Href}
+		e := LiveEntry{ID: row.ID, App: strings.TrimSpace(row.Name), Label: row.Doing, Status: row.Status, Href: row.Href, Goto: row.gotoURL}
 		if e.Label == "" {
 			e.Label = row.Name
 		}
@@ -235,7 +238,7 @@ func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, ent
 	for _, a := range agents {
 		listed[a.ID] = true
 		row := monitorRow{Name: a.Agent, Via: a.Surface, Status: a.Activity, Doing: a.Brief, ID: a.ID,
-			Run: true, Running: a.Running, Cancellable: a.Cancellable, ended: a.Ended}
+			Run: true, Running: a.Running, Cancellable: a.Cancellable, ended: a.Ended, gotoURL: a.Goto}
 		if a.Running {
 			running = append(running, row)
 		} else {
@@ -294,8 +297,14 @@ func liveRow(e LiveEntry, rawURL string, since, now time.Time) monitorRow {
 // endedRow is finished app work. An app's entry says only that it is gone,
 // not how it went, so the row says "ended" and its page says the rest.
 func endedRow(e LiveEntry, w seenWork, now time.Time) monitorRow {
-	return monitorRow{Name: e.App, Via: "app", Doing: e.Label, ID: e.ID, Href: e.Href, ended: w.ended,
+	row := monitorRow{Name: e.App, Via: "app", Doing: e.Label, ID: e.ID, Href: e.Href, ended: w.ended,
 		Status: "ended " + elapsed(now.Sub(w.ended)) + " ago: took about " + elapsed(w.ended.Sub(w.since))}
+	// The app's home, where the viewer may reach it (the view left them a
+	// link).
+	if e.Path != "" && e.Href != "" {
+		row.gotoURL = strings.TrimSuffix(e.Path, "/") + "/"
+	}
+	return row
 }
 
 func joinStatus(head, status string) string {

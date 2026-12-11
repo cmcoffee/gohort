@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // A run started with withRun keeps what it does as it does it: the model's
@@ -39,7 +40,7 @@ func TestARunKeepsItsStepsAsItGoes(t *testing.T) {
 	if s := steps[0]; s.Kind != traceSaid || s.Text != "Checking the feed first." || s.Round != 1 {
 		t.Errorf("what the model said, to its first line: %+v", s)
 	}
-	if s := steps[1]; s.Name != "fetch_feed" || !strings.Contains(s.Text, "example.test/feed") || s.Result != "12 items" || s.Ended.IsZero() || s.Round != 1 {
+	if s := steps[1]; s.Name != "fetch_feed" || !strings.Contains(s.Text, "example.test/feed") || s.Result != "12 items more" || s.Ended.IsZero() || s.Round != 1 {
 		t.Errorf("a finished call: %+v", s)
 	}
 	if s := steps[2]; s.Kind != traceNote || s.Text != "2 of 3 items" {
@@ -117,5 +118,18 @@ func TestTheTraceViewIsTheOwnersAndHoldsItsSubAgents(t *testing.T) {
 	}
 	if n := len(get("u", "no-such-run")); n != 0 {
 		t.Errorf("a run that is gone shows %d rows", n)
+	}
+}
+
+// A result is what the tool returned, not the banner its outside content is
+// wrapped in for the model: as the result's first line, the banner was all a
+// step showed.
+func TestATraceStepShowsWhatTheToolReturned(t *testing.T) {
+	got := traceResult(textutil.UntrustedToolResultFence + "Title: Rates hold steady\nThe board kept rates where they were.")
+	if got != "Title: Rates hold steady The board kept rates where they were." {
+		t.Errorf("result = %q", got)
+	}
+	if got := traceResult("Saved the file."); got != "Saved the file." {
+		t.Errorf("a plain result: %q", got)
 	}
 }

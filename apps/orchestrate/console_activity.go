@@ -222,6 +222,23 @@ type ActivityRow struct {
 	// Ended is when a finished run ended (zero while it runs), for a view
 	// that sorts it among other finished work.
 	Ended time.Time `json:"-"`
+	// Goto is where Go to leaves for from a view of the run (agentDestination).
+	Goto string `json:"-"`
+}
+
+// agentDestination is the agent doing a run, as a place to go from a view of
+// the run: the conversation it came from (runOwnerDestination), else the
+// agent's own page. "" for a sub-agent's run, whose agent the person reaches
+// through the one that sent it, and for a hidden app agent, which the page's
+// picker does not offer.
+func agentDestination(prefix string, s RunSnapshot) string {
+	if to := runOwnerDestination(prefix, s); to != "" {
+		return to
+	}
+	if s.Depth != 0 || strings.TrimSpace(s.AgentID) == "" || hiddenAppAgent(s.AgentID) {
+		return ""
+	}
+	return strings.TrimSuffix(prefix, "/") + "/?agent=" + url.QueryEscape(s.AgentID)
 }
 
 // runOwnerDestination is the conversation a run's owner rejoins from the live
@@ -305,6 +322,7 @@ func (T *OrchestrateApp) Activity(user, run string) []ActivityRow {
 			ID:          s.ID,
 			Running:     s.Status == RunStatusRunning,
 			Cancellable: s.Status == RunStatusRunning && s.Cancellable,
+			Goto:        agentDestination(T.WebPrefix(), s),
 		}
 		if s.Status != RunStatusRunning {
 			row.Ended = s.EndedAt

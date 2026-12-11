@@ -592,7 +592,9 @@ func (d dashboardHost) handleWaiting(w http.ResponseWriter, r *http.Request) {
 	v := liveView{Empty: "Nothing is waiting on you.", Tone: "attention"}
 	_, rows, _ := waitingOn(r)
 	for _, e := range rows {
-		v.Rows = append(v.Rows, liveRow{ID: e.ID, Label: chooseStr(e.Label, "Untitled"), Status: e.Status, Tag: e.App, Href: e.Href, State: "waiting", Panel: "Waiting on you"})
+		row := liveRow{ID: e.ID, Label: chooseStr(e.Label, "Untitled"), Status: e.Status, Tag: e.App, Href: e.Href, State: "waiting", Panel: "Waiting on you"}
+		row.Goto, row.GotoLabel = liveGoto(e)
+		v.Rows = append(v.Rows, row)
 	}
 	if n := len(v.Rows); n > 0 {
 		v.Figures = []liveFigure{{Label: "waiting", Value: n}}
@@ -650,9 +652,27 @@ type liveRow struct {
 	Tag    string `json:"tag,omitempty"`
 	State  string `json:"state,omitempty"`
 	// Panel: the row opens over the dashboard, in the panel, under this
-	// title, where the plain link would leave it: what is answered there is
-	// answered and closed, and the readout moves as it is.
+	// title, where the plain link would leave it: a run is followed, or a
+	// request answered, beside the rest, and Close comes back to it.
 	Panel string `json:"panel,omitempty"`
+	// Goto and GotoLabel: the panel's "Go to" button, which leaves the
+	// dashboard for what is doing the work (liveGoto).
+	Goto      string `json:"goto,omitempty"`
+	GotoLabel string `json:"goto_label,omitempty"`
+}
+
+// liveGoto is where a row's "Go to" button leaves for, and its label: the
+// entry's own Goto (the owner's, as viewLive kept it), else the home of the
+// app doing the work, when the viewer may reach it (Href says so).
+func liveGoto(e LiveEntry) (string, string) {
+	to := e.Goto
+	if to == "" && e.Path != "" && e.Href != "" {
+		to = strings.TrimSuffix(e.Path, "/") + "/"
+	}
+	if to == "" {
+		return "", ""
+	}
+	return to, "Go to " + chooseStr(e.App, "it")
 }
 
 // handleRunning is GET /api/dashboard/running, the running-work card: the
@@ -666,6 +686,13 @@ func (d dashboardHost) handleRunning(w http.ResponseWriter, r *http.Request) {
 	// what is not theirs to see: one viewer's poll must not restart another's.
 	all := AllLiveSessions()
 	seen := runningSeen.note(all, time.Now())
+	// The work's own link, before the viewer's view of it: an owner's link
+	// is swapped for where they rejoin it (the conversation), which is what
+	// Go to leaves for; the dialog shows the work.
+	own := map[string]string{}
+	for _, e := range all {
+		own[e.ID] = e.URL
+	}
 	entries := d.viewLive(r, all)
 	listed := map[string]bool{}
 	for _, e := range entries {
@@ -673,7 +700,14 @@ func (d dashboardHost) handleRunning(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		listed[e.ID] = true
-		row := liveRow{ID: e.ID, Label: chooseStr(e.Label, "Untitled"), Status: e.Status, Tag: e.App, Href: chooseStr(e.Href, "/monitor"), State: "running"}
+		// Opened over the dashboard, in the panel under its own name, so
+		// following a run does not leave the page that shows the rest.
+		label := chooseStr(e.Label, "Untitled")
+		row := liveRow{ID: e.ID, Label: label, Status: e.Status, Tag: e.App, Href: chooseStr(e.Href, "/monitor"), State: "running", Panel: label}
+		row.Goto, row.GotoLabel = liveGoto(e)
+		if e.Goto != "" && own[e.ID] != "" {
+			row.Href = own[e.ID]
+		}
 		if e.Queued {
 			row.State = "queued"
 			queued++
@@ -694,7 +728,10 @@ func (d dashboardHost) handleRunning(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		kept++
-		v.Rows = append(v.Rows, liveRow{ID: e.ID, Label: chooseStr(e.Label, "Untitled"), Status: e.Status, Tag: e.App, Href: chooseStr(e.Href, "/monitor"), State: "ended"})
+		label := chooseStr(e.Label, "Untitled")
+		row := liveRow{ID: e.ID, Label: label, Status: e.Status, Tag: e.App, Href: chooseStr(e.Href, "/monitor"), State: "ended", Panel: label}
+		row.Goto, row.GotoLabel = liveGoto(e)
+		v.Rows = append(v.Rows, row)
 	}
 	if running > 0 {
 		v.Figures = append(v.Figures, liveFigure{Label: "running", Value: running})
@@ -1164,6 +1201,9 @@ func (d dashboardHost) viewLive(r *http.Request, entries []LiveEntry) []LiveEntr
 		// to it. The access checks below only decide whether the row gets
 		// a link; an entry with no way back still renders its label.
 		entries[i].Label = entries[i].MaskedLabel(viewer)
+		if entries[i].Owner == "" || entries[i].Owner != viewer {
+			entries[i].Goto = ""
+		}
 		entries[i].applyOwnerDestination(viewer)
 		prefix := liveEntryAppPath(entries[i])
 		if prefix == "" {

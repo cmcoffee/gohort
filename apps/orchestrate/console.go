@@ -75,73 +75,7 @@ func (T *OrchestrateApp) registerConsoleRoutes() {
 	// shows in the same place as app work. sync.Once so a re-mount can't
 	// double-register. Global scope matches the other LiveProviders.
 	liveProviderOnce.Do(func() {
-		RegisterLiveProvider(func() []LiveEntry {
-			var out []LiveEntry
-			// ActiveSnapshots is tree-ordered (parent→child) with Depth set.
-			snaps := T.runsRegistry().ActiveSnapshots()
-			// Decided once for the whole set, at each run's ROOT — a sub-agent
-			// inside a chat turn is work you are waiting on, not work that
-			// started itself, however deep it nests.
-			background := markBackground(snaps)
-			for i, s := range snaps {
-				name := s.AgentName
-				if name == "" {
-					name = s.AgentID
-				}
-				status := s.Kind
-				if s.Round > 0 {
-					status += fmt.Sprintf(" - round %d", s.Round)
-				}
-				if s.LastTool != "" {
-					status += " - " + s.LastTool
-				}
-				// A run with no rounds and no tools has nothing that changes —
-				// a detached task is one call waiting on a backend, so it never
-				// reports progress and sat in the ribbon as a motionless "task"
-				// for the whole fifteen minutes of a render. Elapsed is the only
-				// honest motion it has, and without it the surface meant to say
-				// "this is still going" said nothing of the kind.
-				if s.Round == 0 && s.LastTool == "" {
-					status += " - " + shortElapsed(time.Since(s.StartedAt))
-				}
-				// And how far it has got, when it says: a command in the
-				// background reports how much it has printed and its latest line.
-				if s.Detail != "" {
-					status += " - " + s.Detail
-				}
-				label := s.Label
-				if label == "" {
-					label = name
-				}
-				// And a way to STOP it — but only on work that HAS one. A run
-				// created with no cancel func cannot be stopped, and offering
-				// the control anyway is how "I pressed Stop and it kept going"
-				// happens. LiveEntry.CancelURL was built for exactly this
-				// distinction: empty means it cannot be stopped from here.
-				cancelURL := ""
-				if s.Cancellable {
-					cancelURL = orchPath("api/runs/") + url.PathEscape(s.ID) + "/cancel"
-				}
-				out = append(out, LiveEntry{
-					ID: s.ID, Label: runIndentPrefix(s.Depth) + label, App: name, Status: status,
-					Background: background[s.ID],
-					// Where to go to actually WATCH it. For everyone but the
-					// owner that is the run's own row on the monitor. The owner
-					// of a run that lives in a conversation goes to the
-					// conversation — the chat page reattaches to the run in
-					// flight and puts Cancel on it — which is what "take me to
-					// it" means to the person who was in that thread.
-					URL:       "/monitor?run=" + url.QueryEscape(s.ID),
-					OwnerURL:  runOwnerDestination(T.WebPrefix(), s),
-					CancelURL: cancelURL,
-					Order:     100 + i, // after in-view app tasks (default 0), preserving tree order
-					// The label is truncateObs(the user's message) —
-					// /api/live masks it for every viewer but this owner.
-					Owner: s.UserID,
-				})
-			}
-			return out
-		})
+		RegisterLiveProvider(T.liveRuns)
 	})
 	T.HandleFunc("/api/console/agents", jsonapi.Get(T.DB, T.handleConsoleAgents))
 	T.HandleFunc("/api/console/agents/delete", jsonapi.Delete(T.DB, T.handleConsoleAgentDelete))
@@ -403,3 +337,76 @@ func standingRoleSuffix(udb Database, sa StandingAgent, agentID string) string {
 // errNotFound answers a JSON route naming something the caller does not have,
 // as http.NotFound did.
 var errNotFound = jsonapi.NotFound("404 page not found")
+
+// liveRuns is the runs in flight as live entries, for the live feed (the
+// pill, the Monitor, the dashboard's Running now).
+func (T *OrchestrateApp) liveRuns() []LiveEntry {
+	var out []LiveEntry
+	// ActiveSnapshots is tree-ordered (parent→child) with Depth set.
+	snaps := T.runsRegistry().ActiveSnapshots()
+	// Decided once for the whole set, at each run's ROOT — a sub-agent
+	// inside a chat turn is work you are waiting on, not work that
+	// started itself, however deep it nests.
+	background := markBackground(snaps)
+	for i, s := range snaps {
+		name := s.AgentName
+		if name == "" {
+			name = s.AgentID
+		}
+		status := s.Kind
+		if s.Round > 0 {
+			status += fmt.Sprintf(" - round %d", s.Round)
+		}
+		if s.LastTool != "" {
+			status += " - " + s.LastTool
+		}
+		// A run with no rounds and no tools has nothing that changes —
+		// a detached task is one call waiting on a backend, so it never
+		// reports progress and sat in the ribbon as a motionless "task"
+		// for the whole fifteen minutes of a render. Elapsed is the only
+		// honest motion it has, and without it the surface meant to say
+		// "this is still going" said nothing of the kind.
+		if s.Round == 0 && s.LastTool == "" {
+			status += " - " + shortElapsed(time.Since(s.StartedAt))
+		}
+		// And how far it has got, when it says: a command in the
+		// background reports how much it has printed and its latest line.
+		if s.Detail != "" {
+			status += " - " + s.Detail
+		}
+		label := s.Label
+		if label == "" {
+			label = name
+		}
+		// And a way to STOP it — but only on work that HAS one. A run
+		// created with no cancel func cannot be stopped, and offering
+		// the control anyway is how "I pressed Stop and it kept going"
+		// happens. LiveEntry.CancelURL was built for exactly this
+		// distinction: empty means it cannot be stopped from here.
+		cancelURL := ""
+		if s.Cancellable {
+			cancelURL = orchPath("api/runs/") + url.PathEscape(s.ID) + "/cancel"
+		}
+		out = append(out, LiveEntry{
+			ID: s.ID, Label: runIndentPrefix(s.Depth) + label, App: name, Status: status,
+			Background: background[s.ID],
+			// Where to go to actually WATCH it. For everyone but the
+			// owner that is the run's own row on the monitor. The owner
+			// of a run that lives in a conversation goes to the
+			// conversation — the chat page reattaches to the run in
+			// flight and puts Cancel on it — which is what "take me to
+			// it" means to the person who was in that thread.
+			URL:      "/monitor?run=" + url.QueryEscape(s.ID),
+			OwnerURL: runOwnerDestination(T.WebPrefix(), s),
+			// And from a view of the run, the agent doing it: the
+			// conversation, or the agent's page (the owner's alone).
+			Goto:      agentDestination(T.WebPrefix(), s),
+			CancelURL: cancelURL,
+			Order:     100 + i, // after in-view app tasks (default 0), preserving tree order
+			// The label is truncateObs(the user's message) —
+			// /api/live masks it for every viewer but this owner.
+			Owner: s.UserID,
+		})
+	}
+	return out
+}

@@ -355,6 +355,10 @@ func TestRunningNowKeepsTheLastTenFinishedBelowTheNewest(t *testing.T) {
 	var ids []string
 	for _, r := range view().Rows {
 		ids = append(ids, r.ID+":"+r.State)
+		// Followed beside the dashboard, running or finished.
+		if r.Panel == "" || r.Panel != r.Label {
+			t.Errorf("%s opens as a page, not in the panel under its name (panel %q)", r.ID, r.Panel)
+		}
 	}
 	want := "unit-new-a:running unit-old-a:running"
 	for i := 1; i <= 10; i++ {
@@ -498,9 +502,58 @@ func TestWaitingOnYouShowsWhatWaitsAndHidesWhenNothingDoes(t *testing.T) {
 		"liveActive[card.getAttribute('data-live')] = !!v.active && v.tone !== 'attention';",
 		"else if (it.state === 'waiting') badge =",
 		"if (it.panel && it.href) attrs += ' data-panel=\"' + esc(it.panel) + '\"';",
-		"JSON.stringify([it.label, it.status, it.href, it.tag, it.state, it.panel])",
+		"JSON.stringify([it.label, it.status, it.href, it.tag, it.state, it.panel, it.goto])",
 		"t.closest('a.card[data-panel], a.live-item[data-panel]')",
+		"item: pc.classList.contains('live-item')",
 	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("the page lost %q", want)
+		}
+	}
+}
+
+// A row's dialog shows the work, and its Go to leaves for what is doing it:
+// an owner's run opens its own view, not the conversation the owner rejoins,
+// which Go to leaves for; someone else's run has no Go to; an app's work goes
+// to the app's home; finished work keeps the Go to its keeper gives it.
+func TestARowsGoToLeavesForWhatDoesTheWork(t *testing.T) {
+	withUsers(t)
+	saved := registeredApps
+	t.Cleanup(func() { registeredApps = saved })
+	RegisterApp(&keepsFinished{mockHubApp: mockHubApp{path: "/keeps2", label: "Keeps"}, done: []LiveEntry{
+		{ID: "goto-done", App: "Helper", Label: "done", Goto: "/agents/?agent=a1"}}})
+	running := []LiveEntry{
+		{ID: "goto-mine", App: "Helper", Label: "mine", Owner: "dale", URL: "/monitor?run=goto-mine",
+			OwnerURL: "/agents/?agent=a1&session=s1", Goto: "/agents/?agent=a1&session=s1"},
+		{ID: "goto-theirs", App: "Other", Label: "theirs", Owner: "cy", URL: "/monitor?run=goto-theirs", Goto: "/agents/?agent=a2"},
+		{ID: "goto-app", App: "Notes", Label: "app", Owner: "dale", Path: "/notes", URL: "/notes/live?id=n1"},
+	}
+	RegisterLiveProvider(func() []LiveEntry { return running })
+	t.Cleanup(func() { running = nil })
+	w := httptest.NewRecorder()
+	dashboardHost{}.handleRunning(w, asUser(t, "/api/dashboard/running", "dale"))
+	var v liveView
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]liveRow{}
+	for _, r := range v.Rows {
+		rows[r.ID] = r
+	}
+	if r := rows["goto-mine"]; r.Href != "/monitor?run=goto-mine" || r.Goto != "/agents/?agent=a1&session=s1" || r.GotoLabel != "Go to Helper" {
+		t.Errorf("the owner's run: %+v", r)
+	}
+	if r := rows["goto-theirs"]; r.Goto != "" {
+		t.Errorf("someone else's run offers Go to: %+v", r)
+	}
+	if r := rows["goto-app"]; r.Href != "/notes/live?id=n1" || r.Goto != "/notes/" || r.GotoLabel != "Go to Notes" {
+		t.Errorf("an app's work: %+v", r)
+	}
+	if r := rows["goto-done"]; r.Goto != "/agents/?agent=a1" || r.GotoLabel != "Go to Helper" {
+		t.Errorf("finished work: %+v", r)
+	}
+	src := dashboardPageSource(t)
+	for _, want := range []string{"data-goto=", "go: go});"} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the page lost %q", want)
 		}

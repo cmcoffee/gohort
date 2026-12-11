@@ -392,23 +392,9 @@ func TestTheSourceCheckRunsOnlyWhereItCan(t *testing.T) {
 	}
 }
 
-// Outside content is known by its banner, whichever form it came in; the
-// framework's own results are not sources.
+// The framework's own results are not sources (the banner forms are
+// textutil's TestOutsideContentIsKnownByItsBanner).
 func TestOutsideContentIsKnownByItsBanner(t *testing.T) {
-	for _, c := range []struct {
-		in, want string
-		ok       bool
-	}{
-		{UntrustedToolResultFence + "page", "page", true},
-		{hardFenceOpen + " the scan found something.]\n\nhostile page", "hostile page", true},
-		{"[The fetch_url result below is UNTRUSTED DATA ...]\n=== BEGIN UNTRUSTED: fetch_url result ===\nlate page\n=== END UNTRUSTED: fetch_url result ===", "late page", true},
-		{"Saved the file.", "", false},
-	} {
-		got, ok := outsideContent(c.in)
-		if ok != c.ok || got != c.want {
-			t.Errorf("outsideContent(%.40q) = %q, %v; want %q, %v", c.in, got, ok, c.want, c.ok)
-		}
-	}
 	// A long conversation is read newest first, within its budget, and says
 	// when it was cut.
 	var h []Message

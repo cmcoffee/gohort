@@ -177,3 +177,59 @@ func TestShortElapsedReadsLikeAPerson(t *testing.T) {
 		}
 	}
 }
+
+// From a view of a run, Go to leaves for the agent doing it: the conversation
+// a chat run came from, else the agent's own page. Not a sub-agent's run, nor
+// a hidden app agent's.
+func TestGoToFromARunIsItsAgent(t *testing.T) {
+	chat := RunSnapshot{ID: "r1", AgentID: "agent 1", SessionID: "sess/1"}
+	if got := agentDestination("/orchestrate", chat); got != "/orchestrate/?agent=agent+1&session=sess%2F1" {
+		t.Errorf("a chat run: %q", got)
+	}
+	scheduled := RunSnapshot{ID: "r2", AgentID: "agent 1"}
+	if got := agentDestination("/orchestrate/", scheduled); got != "/orchestrate/?agent=agent+1" {
+		t.Errorf("a run with no conversation: %q", got)
+	}
+	sub := scheduled
+	sub.Depth = 1
+	if got := agentDestination("/orchestrate", sub); got != "" {
+		t.Errorf("a sub-agent's run: %q", got)
+	}
+	appagents.RegisterAppAgent(appagents.AppAgentSpec{ID: "app-test-goto", Name: "Hidden", OwningApp: "Test", Hidden: true, Prompt: "x"})
+	hidden := scheduled
+	hidden.AgentID = "app-test-goto"
+	if got := agentDestination("/orchestrate", hidden); got != "" {
+		t.Errorf("a hidden app agent's run: %q", got)
+	}
+}
+
+// The live feed and the Monitor's ledger both carry where Go to leaves for
+// from a run: the conversation of a chat run, the agent's page otherwise.
+func TestARunsLiveEntryAndRowCarryItsAgent(t *testing.T) {
+	app := &OrchestrateApp{}
+	chat := app.runsRegistry().Create("u", "a1", "s1", nil).Describe("chat", "Helper", "hello")
+	sched := app.runsRegistry().Create("u", "a2", "", nil).Describe("scheduled", "Writer", "the morning post")
+	want := map[string]string{
+		chat.ID:  agentDestination(app.WebPrefix(), RunSnapshot{AgentID: "a1", SessionID: "s1"}),
+		sched.ID: agentDestination(app.WebPrefix(), RunSnapshot{AgentID: "a2"}),
+	}
+	if want[chat.ID] == "" || want[sched.ID] == "" || want[chat.ID] == want[sched.ID] {
+		t.Fatalf("destinations %v", want)
+	}
+	got := map[string]string{}
+	for _, e := range app.liveRuns() {
+		got[e.ID] = e.Goto
+	}
+	rows := map[string]string{}
+	for _, r := range app.Activity("u", "") {
+		rows[r.ID] = r.Goto
+	}
+	for id, to := range want {
+		if got[id] != to {
+			t.Errorf("live entry %s: Goto %q, want %q", id, got[id], to)
+		}
+		if rows[id] != to {
+			t.Errorf("activity row %s: Goto %q, want %q", id, rows[id], to)
+		}
+	}
+}

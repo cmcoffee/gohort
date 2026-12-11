@@ -64,13 +64,29 @@
     '.ui-panel-btn:hover{border-color:var(--accent,#58a6ff);}',
     '.ui-panel-close{padding:0;font-size:1.1rem;line-height:1;}',
     '.ui-panel iframe{flex:1;width:100%;border:0;background:var(--bg-0,#0d1117);}',
-    '@media (max-width:700px){.ui-panel{width:100vw;border-left:0;box-shadow:none;}.ui-panel-scrim{display:none;}}'
+    // Hidden until its page has loaded: a frame paints its blank document
+    // white first, a flash on a dark page.
+    '.ui-panel iframe.loading{visibility:hidden;}',
+    '.ui-panel-wait{position:absolute;left:0;right:0;top:45%;text-align:center;color:var(--text-dim,#8b949e);pointer-events:none;}',
+    // One item opens in the middle, as a dialog does; the whole screen on a
+    // phone, as the side panel does.
+    '.ui-panel.ui-panel-center{top:50%;left:50%;right:auto;bottom:auto;transform:translate(-50%,-50%);',
+    '  width:min(60rem,calc(100vw - 2rem));height:min(50rem,calc(100dvh - 2rem));',
+    '  border:1px solid var(--border,#30363d);border-radius:var(--modal-radius,10px);overflow:hidden;}',
+    '@media (max-width:700px){.ui-panel{width:100vw;border-left:0;box-shadow:none;}.ui-panel-scrim{display:none;}',
+    '  .ui-panel.ui-panel-center{top:0;left:0;transform:none;width:100vw;height:100%;border:0;border-radius:0;}}'
   ].join('\n');
 
   var current = null;
 
-  // uiOpenPanel opens url beside this page. opts: {url, title}; a bare
+  // uiOpenPanel opens url beside this page. opts: {url, title, item, go}; a bare
   // string is the url. Without a title the panel shows the page's own.
+  // item: the panel shows one thing (a run, a request), not an app to move
+  // around in. It opens in the middle, as a dialog does, with no app tabs
+  // and no "Open full page": the page holds nothing more. Without it the
+  // panel is at the side with both, the way around a hub opened from its
+  // card. go: {url, label}, a button that leaves this page for url: what is
+  // doing the work the panel shows (the agent, the app), which is not in it.
   // One panel at a time: opening another closes the first. Closing only
   // closes the view: work the page started carries on on the server, as it
   // does when you leave a page, and opening it again rejoins it.
@@ -84,7 +100,7 @@
     var scrim = document.createElement('div');
     scrim.className = 'ui-panel-scrim';
     var panel = document.createElement('div');
-    panel.className = 'ui-panel';
+    panel.className = opts.item ? 'ui-panel ui-panel-center' : 'ui-panel';
     panel.setAttribute('role', 'dialog');
     panel.setAttribute('aria-modal', 'true');
 
@@ -109,14 +125,37 @@
     close.setAttribute('aria-label', 'Close');
     close.textContent = '✕';
     bar.appendChild(title);
-    bar.appendChild(full);
+    if (opts.go && opts.go.url) {
+      var go = document.createElement('button');
+      go.type = 'button';
+      go.className = 'ui-panel-btn ui-panel-go';
+      go.textContent = opts.go.label || 'Go to it';
+      go.addEventListener('click', function() { location.href = opts.go.url; });
+      bar.appendChild(go);
+    }
+    if (!opts.item) bar.appendChild(full);
     bar.appendChild(close);
 
     var frame = document.createElement('iframe');
     frame.setAttribute('data-ui-panel', uiPanelRoot(opts.url, location.href));
+    if (opts.item) frame.setAttribute('data-ui-panel-item', '');
+    frame.className = 'loading';
     frame.src = opts.url;
     panel.appendChild(bar);
     panel.appendChild(frame);
+    // Alive while it loads, then shown.
+    var wait = document.createElement('div');
+    wait.className = 'ui-panel-wait';
+    var frames = '\u280b\u2819\u2839\u2838\u283c\u2834\u2826\u2827\u2807\u280f', tick = 0;
+    wait.textContent = frames.charAt(0) + ' Loading';
+    var spin = setInterval(function() { tick = (tick + 1) % frames.length; wait.textContent = frames.charAt(tick) + ' Loading'; }, 100);
+    panel.appendChild(wait);
+    function shown() {
+      clearInterval(spin);
+      frame.className = '';
+      if (wait.parentNode) wait.parentNode.removeChild(wait);
+    }
+    frame.addEventListener('load', shown);
 
     // Where the panel's page is now, which is not where it opened once its
     // own links have moved it.
@@ -143,6 +182,7 @@
       close: function() {
         if (current !== handle) return;
         current = null;
+        clearInterval(spin);
         document.removeEventListener('keydown', onKey);
         if (scrim.parentNode) scrim.parentNode.removeChild(scrim);
         if (panel.parentNode) panel.parentNode.removeChild(panel);
@@ -150,6 +190,7 @@
       }
     };
     close.addEventListener('click', handle.close);
+    scrim.addEventListener('click', handle.close);
     document.addEventListener('keydown', onKey);
     var host = document.body || root;
     host.appendChild(scrim);
@@ -162,15 +203,21 @@
   };
 
   // The page inside a panel.
-  var openedAt = '';
-  try { openedAt = (window.frameElement && window.frameElement.getAttribute('data-ui-panel')) || ''; } catch (e) {}
+  var openedAt = '', item = false;
+  try {
+    openedAt = (window.frameElement && window.frameElement.getAttribute('data-ui-panel')) || '';
+    item = !!openedAt && window.frameElement.hasAttribute('data-ui-panel-item');
+  } catch (e) {}
   if (!openedAt) return;
   document.documentElement.classList.add('ui-in-panel');
+  if (item) document.documentElement.classList.add('ui-panel-item');
   addStyle('ui-in-panel-style', [
     'html.ui-in-panel .ui-back-group,html.ui-in-panel .ui-page-mark,html.ui-in-panel .ui-page-title,',
     'html.ui-in-panel .ui-live-pill-wrap,html.ui-in-panel .ui-bell-wrap{display:none !important;}',
     'html.ui-in-panel .ui-page-header-left:not(:has(.ui-page-icons)){display:none;}',
-    'html.ui-in-panel .ui-page-header:not(:has(.ui-page-icons,.ui-page-tabs)){display:none;}'
+    'html.ui-in-panel .ui-page-header:not(:has(.ui-page-icons,.ui-page-tabs)){display:none;}',
+    'html.ui-panel-item .ui-page-tabs,html.ui-panel-item .ui-page-tabs-menu{display:none !important;}',
+    'html.ui-panel-item .ui-page-header:not(:has(.ui-page-icons)){display:none;}'
   ].join('\n'));
   // A plain click on a link that leaves this page's own app takes the main
   // window there: the app the panel is showing now, which a tab may have

@@ -234,7 +234,9 @@ func sectionWindowHTML() string {
         var nb = nc.querySelector('.card-new');
         if (nb) nb.parentNode.removeChild(nb);
       }
-      window.uiOpenPanel({url: pc.getAttribute('href'), title: pc.getAttribute('data-panel')});
+      // A row is one run or request: its page's app tabs are left off.
+      var go = pc.getAttribute('data-goto') ? {url: pc.getAttribute('data-goto'), label: pc.getAttribute('data-goto-label')} : null;
+      window.uiOpenPanel({url: pc.getAttribute('href'), title: pc.getAttribute('data-panel'), item: pc.classList.contains('live-item'), go: go});
       return;
     }
     var g = t.closest && t.closest('.band-gear');

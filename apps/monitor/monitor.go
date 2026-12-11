@@ -111,8 +111,17 @@ func monitorTable(source string) ui.Table {
 // agent runs has it (_run), a finished one too: its trace is kept for a while
 // after it ends. An app's row opens the app instead.
 func monitorTraceAction() ui.RowAction {
-	a := ui.ModalAction("Trace", ui.Table{
-		Source:        "/orchestrate/api/console/trace?id={_id}",
+	a := ui.ModalAction("Trace", traceTable("/orchestrate/api/console/trace?id={_id}"))
+	a.Width = "820px"
+	a.OnlyIf = "_run"
+	return a
+}
+
+// traceTable is a run's trace, from source: the Trace dialog's, and the
+// Steps a followed task shows without one.
+func traceTable(source string) ui.Table {
+	return ui.Table{
+		Source:        source,
 		RowKey:        "_id",
 		AutoRefreshMS: 2000,
 		EmptyText:     "Nothing to show: this run's trace has been cleared, as a finished run's is a while after it ends. Its run record keeps the full list: Agents, Fleet menu, Runs.",
@@ -131,10 +140,7 @@ func monitorTraceAction() ui.RowAction {
 			{Field: "detail", Label: "Detail", Line: 2, Mute: true},
 			{Field: "result", Label: "Result", Line: 2},
 		},
-	})
-	a.Width = "820px"
-	a.OnlyIf = "_run"
-	return a
+	}
 }
 
 func (T *MonitorApp) handlePage(w http.ResponseWriter, r *http.Request) {
@@ -152,9 +158,24 @@ func (T *MonitorApp) handlePage(w http.ResponseWriter, r *http.Request) {
 	if focus != "" {
 		source += "?run=" + url.QueryEscape(focus)
 	}
+	title, backURL, sections := monitorSections(source, focus)
+	page := ui.Page{
+		Title:     title,
+		ShowTitle: true,
+		BackURL:   backURL,
+		MaxWidth:  "1100px",
+		Nav:       HubNav("/monitor"),
+		Sections:  sections,
+	}
+	page.ServeHTTP(w, r)
+}
+
+// monitorSections is the page: the whole table, or, focused on one run, that
+// run and its steps.
+func monitorSections(source, focus string) (title, backURL string, sections []ui.Section) {
 	table := monitorTable(source)
-	title, backURL := "Monitor", "/"
-	sections := []ui.Section{{
+	title, backURL = "Monitor", "/"
+	sections = []ui.Section{{
 		Title:    "Running & recent",
 		Subtitle: "What is running now, then what finished recently, newest first. Open an agent's Trace to see each step it took; click an app's row to open it.",
 		Detail: "Running comes first: agent turns (chat, scheduled, standing, channel, dispatch, and the OpenAI endpoint) with their sub-agents nested (↳) under the turn that called them, then apps, pipelines and queued work. Cancel appears on the runs that can be stopped. " +
@@ -166,22 +187,29 @@ func (T *MonitorApp) handlePage(w http.ResponseWriter, r *http.Request) {
 		// A focused view drops the global feed. Someone who followed a link to
 		// one task is asking about that task; a table of everything happening
 		// on the deployment is the thing they just navigated away from.
+		//
+		// Its steps show under it, with no Trace to press: they are what
+		// someone following a run came to see.
 		title, backURL = "Task", "/monitor"
 		table.EmptyText = "That task has finished: it is no longer running, and finished runs are kept only briefly."
+		var actions []ui.RowAction
+		for _, a := range table.RowActions {
+			if a.Label != "Trace" {
+				actions = append(actions, a)
+			}
+		}
+		table.RowActions = actions
 		sections = []ui.Section{{
 			Title:    "This task",
 			Subtitle: "The run you followed, and any sub-agents it started.",
 			Detail:   "It refreshes every 3 seconds, and disappears shortly after it finishes.",
 			Body:     table,
+		}, {
+			Title:    "Steps",
+			Subtitle: "Each step it has taken, its sub-agents' among them.",
+			Detail:   "It refreshes every 2 seconds while the run goes. A finished run's steps are kept for a while, then cleared; its run record keeps the full list (Agents, Fleet menu, Runs).",
+			Body:     traceTable("/orchestrate/api/console/trace?id=" + url.QueryEscape(focus)),
 		}}
 	}
-	page := ui.Page{
-		Title:     title,
-		ShowTitle: true,
-		BackURL:   backURL,
-		MaxWidth:  "1100px",
-		Nav:       HubNav("/monitor"),
-		Sections:  sections,
-	}
-	page.ServeHTTP(w, r)
+	return title, backURL, sections
 }

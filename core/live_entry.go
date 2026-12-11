@@ -48,6 +48,13 @@ type LiveEntry struct {
 	// resolution below see one destination, the right one for this viewer.
 	// Empty means the owner goes where everyone goes.
 	OwnerURL string `json:"-"`
+	// Goto is where the work's OWNER goes to what is doing it, from a view
+	// of the work: the agent's conversation or page, for an agent's run. The
+	// dashboard opens the work in a dialog and offers this as "Go to <App>".
+	// Never serialized, and cleared for any viewer but the owner (an entry
+	// with no owner included: fail closed). Empty, an app's work goes to the
+	// app's home (Path), where the viewer may reach it.
+	Goto string `json:"-"`
 	// CancelURL is where a POST stops this work, when the owning app offers a
 	// way to stop it. Empty means it cannot be stopped from here, which is the
 	// honest answer for most entries — a turn the viewer is watching ends on

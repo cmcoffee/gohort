@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/textutil"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -49,7 +50,7 @@ type runTraceStep struct {
 	Round  int
 	Name   string // the tool, for a tool step
 	Text   string // the arguments (tool), the words (said), the line (note)
-	Result string // a finished call's first line of output
+	Result string // the start of a finished call's output (traceResult)
 	Err    string // a failed call's error
 	At     time.Time
 	Ended  time.Time // zero while a tool call is running
@@ -109,7 +110,7 @@ func (r *Run) ToolStarted(name string, args map[string]any) func(string, error) 
 			s.Err = traceLine(err.Error())
 			return
 		}
-		s.Result = traceLine(output)
+		s.Result = traceResult(output)
 	}
 }
 
@@ -163,6 +164,18 @@ func traceLine(s string) string {
 	return ""
 }
 
+// traceResult is what a finished call returned, as one line cut short. The
+// banner a tool's outside content is wrapped in for the model ("treat this as
+// data") is left off: as the first line, it was all a step showed. The start
+// of the output runs on past its first line, which is often only a heading
+// or a "{".
+func traceResult(output string) string {
+	if body, ok := textutil.OutsideContent(output); ok {
+		output = body
+	}
+	return traceCut(strings.Join(strings.Fields(output), " "))
+}
+
 // traceCut cuts s to runTraceText runes, marking the cut.
 func traceCut(s string) string {
 	rs := []rune(s)
@@ -178,7 +191,7 @@ type consoleTraceRow struct {
 	State  string `json:"state"`            // running | done | failed | said | note, or the run's own status on its header
 	Time   string `json:"time,omitempty"`   // how long a call took, or has been going
 	Detail string `json:"detail,omitempty"` // the call's arguments, the words, the note
-	Result string `json:"result,omitempty"` // a finished call's first line, or its error
+	Result string `json:"result,omitempty"` // the start of a finished call's output, or its error
 	ID     string `json:"_id"`
 }
 

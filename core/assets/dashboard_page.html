@@ -583,6 +583,8 @@ function liveRow(it) {
   var attrs = ' class="live-item' + (it.state === 'ended' ? ' ended' : '') + '"' + (it.id ? ' data-id="' + esc(it.id) + '"' : '') + ' title="' + esc(label) + '"';
   // A row that is answered where it opens says so, and opens over the page.
   if (it.panel && it.href) attrs += ' data-panel="' + esc(it.panel) + '"';
+  // Where its dialog's Go to leaves for, kept as the link is.
+  if (it.goto && /^\/(?!\/)/.test(String(it.goto))) attrs += ' data-goto="' + esc(it.goto) + '" data-goto-label="' + esc(it.goto_label || 'Go to it') + '"';
   var open = it.href ? '<a' + attrs + ' href="' + esc(it.href) + '">' : '<div' + attrs + '>';
   var html = open + tag + badge + '<span class="live-label">' + esc(label) + '</span>';
   if (it.status) html += '<span class="live-status">' + esc(it.status) + '</span>';
@@ -633,7 +635,7 @@ function liveRows(body, rows) {
   Array.prototype.forEach.call(body.querySelectorAll('.live-empty, .live-item:not([data-id])'), function(el) { el.remove(); });
   var keep = {}, order = [];
   rows.forEach(function(it) {
-    var sig = JSON.stringify([it.label, it.status, it.href, it.tag, it.state, it.panel]);
+    var sig = JSON.stringify([it.label, it.status, it.href, it.tag, it.state, it.panel, it.goto]);
     var el = it.id && was[it.id];
     if (!el || el.getAttribute('data-sig') !== sig) {
       var t = document.createElement('template');

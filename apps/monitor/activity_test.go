@@ -16,7 +16,7 @@ import (
 func TestRunningFirstThenFinishedNewestFirst(t *testing.T) {
 	now := time.Now()
 	agents := []orchestrate.ActivityRow{
-		{Agent: "helper", ID: "run-1", Running: true, Cancellable: true, Activity: "● running: 12s"},
+		{Agent: "helper", ID: "run-1", Running: true, Cancellable: true, Activity: "● running: 12s", Goto: "/orchestrate/?agent=h"},
 		{Agent: "↳ sub", ID: "run-2", Running: true},
 		{Agent: "old", ID: "run-0", Activity: "completed 5m0s ago", Ended: now.Add(-5 * time.Minute)},
 	}
@@ -42,6 +42,9 @@ func TestRunningFirstThenFinishedNewestFirst(t *testing.T) {
 		if ids[i] != want[i] {
 			t.Fatalf("rows %v, want %v", ids, want)
 		}
+	}
+	if rows[0].gotoURL != "/orchestrate/?agent=h" {
+		t.Errorf("a run's row lost where Go to leaves for: %+v", rows[0])
 	}
 	byID := map[string]monitorRow{}
 	for _, r := range rows {
@@ -137,9 +140,17 @@ func TestTheDashboardGetsTheLastFinished(t *testing.T) {
 	}
 	rows := []monitorRow{
 		{ID: "run-1", Name: "helper", Run: true, Running: true},
-		{ID: "run-0", Name: "helper", Run: true, Status: "completed 1m0s ago", ended: now.Add(-time.Minute)},
+		{ID: "run-0", Name: "helper", Run: true, Status: "completed 1m0s ago", ended: now.Add(-time.Minute), gotoURL: "/orchestrate/?agent=h"},
 	}
-	if got := lastFinished(rows, 5); len(got) != 1 || got[0].ID != "run-0" || got[0].Href != runLinkPrefix+"run-0" || got[0].Label != "helper" {
-		t.Errorf("only the finished run, opening its own row: %+v", got)
+	if got := lastFinished(rows, 5); len(got) != 1 || got[0].ID != "run-0" || got[0].Href != runLinkPrefix+"run-0" || got[0].Label != "helper" || got[0].Goto != "/orchestrate/?agent=h" {
+		t.Errorf("only the finished run, opening its own row, its agent to go to: %+v", got)
+	}
+	// Finished app work goes to the app's home, where the viewer may reach it.
+	w := seenWork{since: now.Add(-time.Hour), ended: now.Add(-time.Minute)}
+	if r := endedRow(LiveEntry{ID: "j", App: "Blogger", Path: "/blogger", Href: "/blogger/live?id=j"}, w, now); r.gotoURL != "/blogger/" {
+		t.Errorf("an app's finished work: %+v", r)
+	}
+	if r := endedRow(LiveEntry{ID: "j", App: "Blogger", Path: "/blogger"}, w, now); r.gotoURL != "" {
+		t.Errorf("an app the viewer cannot reach: %+v", r)
 	}
 }

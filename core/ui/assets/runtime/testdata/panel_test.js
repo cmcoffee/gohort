@@ -81,9 +81,30 @@ var panel = doc.body.children.filter(function(c) { return c.className === 'ui-pa
 check('the panel is on the page', !!panel);
 check('its frame names the part it opened', first.frame.getAttribute('data-ui-panel') === '/agents/');
 check('its frame loads the card', first.frame.src === '/agents/chat?id=1');
+check('a card keeps its app tabs', !first.frame.hasAttribute('data-ui-panel-item'));
 check('the page behind stops scrolling', doc.documentElement.style.overflow === 'hidden');
+check('the frame is hidden until its page loads', first.frame.className === 'loading');
+check('a spinner shows while it loads', panel.children.some(function(c) { return c.className === 'ui-panel-wait'; }));
+first.frame.fire('load', {});
+check('loaded, the frame shows', first.frame.className === '');
+check('loaded, the spinner goes', !panel.children.some(function(c) { return c.className === 'ui-panel-wait'; }));
 var bar = panel.children[0];
 check('it is named as the card is', bar.children[0].textContent === 'Helper');
+check('a card opens at the side', panel.className === 'ui-panel');
+check('a card has Open full page', bar.children.some(function(b) { return b.textContent === 'Open full page'; }));
+check('one item leaves the app tabs off', win.uiOpenPanel({url: '/runs?id=1', item: true}).frame.hasAttribute('data-ui-panel-item'));
+var mid = doc.body.children.filter(function(c) { return c.className === 'ui-panel ui-panel-center'; })[0];
+check('one item opens in the middle', !!mid);
+check('one item has no Open full page', mid && !mid.children[0].children.some(function(b) { return b.textContent === 'Open full page'; }));
+check('without go there is no Go to', mid && !mid.children[0].children.some(function(b) { return b.className === 'ui-panel-btn ui-panel-go'; }));
+win.uiOpenPanel({url: '/runs?id=2', item: true, go: {url: '/agents/?agent=a1', label: 'Go to Helper'}});
+var goBtn = doc.body.children.filter(function(c) { return c.className === 'ui-panel ui-panel-center'; })[0].children[0].children.filter(function(b) { return b.className === 'ui-panel-btn ui-panel-go'; })[0];
+check('go puts its button on the bar', !!goBtn && goBtn.textContent === 'Go to Helper');
+goBtn.fire('click', {});
+check('Go to leaves this page for what it names', win.location.href === '/agents/?agent=a1');
+win.location.href = 'https://gohort.example/';
+doc.body.children.filter(function(c) { return c.className === 'ui-panel-scrim'; })[0].fire('click', {});
+check('a click outside it closes it', doc.body.children.length === 0);
 win.uiOpenPanel('/wiki/');
 check('opening another replaces the first', doc.body.children.filter(function(c) { return c.className === 'ui-panel'; }).length === 1);
 doc.fire('keydown', {key: 'Escape'});
@@ -95,10 +116,11 @@ load(win, doc);
 check('loading it again keeps the first', win.uiOpenPanel === before);
 
 // The page inside one.
-function insidePanel(frameAttr, at) {
+function insidePanel(frameAttr, at, item) {
   var d = fakeDocument();
   var frame = fakeEl('iframe');
   if (frameAttr) frame.setAttribute('data-ui-panel', frameAttr);
+  if (item) frame.setAttribute('data-ui-panel-item', '');
   var top = {location: {href: 'https://gohort.example/'}};
   var w = {location: {href: at || 'https://gohort.example/agents/chat'}, frameElement: frame, top: top};
   load(w, d);
@@ -123,6 +145,9 @@ function click(doc, href, opts) {
 }
 var p = insidePanel('/agents/');
 check('a page in a panel is marked as one', p.doc.documentElement.classList.contains('ui-in-panel'));
+check('a page opened from a card keeps its app tabs', !p.doc.documentElement.classList.contains('ui-panel-item'));
+check('a page in an item panel is marked as one', insidePanel('/runs/', 'https://gohort.example/runs/?id=1', true).doc.documentElement.classList.contains('ui-panel-item'));
+check('the item panel hides the app tabs', /html\.ui-panel-item \.ui-page-tabs[,{]/.test(src));
 check('a link within the part stays in the panel', !click(p.doc, '/agents/other') && p.top.location.href === 'https://gohort.example/');
 check('a link elsewhere goes to the main window', click(p.doc, '/wiki/') && p.top.location.href === 'https://gohort.example/wiki/');
 p = insidePanel('/agents/');

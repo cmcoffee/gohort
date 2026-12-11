@@ -24,6 +24,7 @@ import (
 	"strings"
 
 	"github.com/cmcoffee/gohort/core/sourcecheck"
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // TurnGroundingEvidence is what the judge needs to tell a reply that reports
@@ -227,7 +228,7 @@ func sourcesRead(history []Message) (out []sourcecheck.Source, abridged bool) {
 			if rs[j].IsError {
 				continue
 			}
-			text, ok := outsideContent(rs[j].Content)
+			text, ok := textutil.OutsideContent(rs[j].Content)
 			if !ok {
 				continue
 			}
@@ -246,37 +247,6 @@ func sourcesRead(history []Message) (out []sourcecheck.Source, abridged bool) {
 		}
 	}
 	return out, abridged
-}
-
-// hardFenceOpen is how a result flagged by the injection scan begins
-// (ToolScanHardFence); its banner ends at the first blank line.
-const hardFenceOpen = "[INJECTION DETECTED IN UNTRUSTED EXTERNAL CONTENT:"
-
-// outsideContent is a tool result's text without its banner, when it carries
-// one: the untrusted fence, the scan's hostile banner, or the fenced block a
-// result delivered after detaching comes in.
-func outsideContent(content string) (string, bool) {
-	s := strings.TrimSpace(content)
-	switch {
-	case strings.HasPrefix(s, strings.TrimSpace(UntrustedToolResultFence)):
-		return strings.TrimSpace(strings.TrimPrefix(s, strings.TrimSpace(UntrustedToolResultFence))), true
-	case strings.HasPrefix(s, hardFenceOpen):
-		if i := strings.Index(s, "]\n\n"); i >= 0 {
-			return strings.TrimSpace(s[i+3:]), true
-		}
-		return "", false
-	}
-	if i := strings.Index(s, "=== BEGIN UNTRUSTED: "); i >= 0 {
-		body := s[i:]
-		if nl := strings.Index(body, "\n"); nl >= 0 {
-			body = body[nl+1:]
-		}
-		if end := strings.Index(body, "\n=== END UNTRUSTED: "); end >= 0 {
-			body = body[:end]
-		}
-		return strings.TrimSpace(body), true
-	}
-	return "", false
 }
 
 // sourceLabel names a source by its call: the tool, and what it was pointed at.
