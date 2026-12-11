@@ -591,6 +591,16 @@ select:-webkit-autofill {
   font-size: var(--fs-sm); color: var(--text-mute);
   padding: 0.5rem 0.6rem; text-align: center;
 }
+/* The menu's two parts, Your jobs and Other jobs: whose the rows below are.
+   Other jobs is counts (.ui-live-tally) and what they mean (.ui-live-note). */
+.ui-live-head {
+  font-size: var(--fs-2xs); font-weight: 700;
+  text-transform: uppercase; letter-spacing: 0.05em;
+  color: var(--text-mute); padding: 0.45rem 0.6rem 0.2rem;
+}
+.ui-live-head:not(:first-child) { border-top: 1px solid var(--border); margin-top: 0.3rem; padding-top: 0.6rem; }
+.ui-live-tally { font-size: var(--fs-sm); color: var(--text); padding: 0.2rem 0.6rem; }
+.ui-live-note { font-size: var(--fs-2xs); color: var(--text-mute); padding: 0.1rem 0.6rem 0.45rem; }
 /* The row is one line where there is room for one and two where there is not.
    Everything on it but the label declares flex-shrink: 0 — app, state, status,
    Stop — which leaves the label as the only thing that can give, and a basis of
@@ -5831,6 +5841,9 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
 .ui-agent-confirm-input-label { font-size: var(--fs-xs); color: var(--text-hi); }
 .ui-agent-confirm-input { font-family: ui-monospace, "SF Mono", Menlo, monospace; font-size: var(--fs-sm); width: 100%; box-sizing: border-box; }
 .ui-agent-confirm-input-help { font-size: var(--fs-xs); color: var(--text-mute); white-space: pre-wrap; }
+/* The card's notifications offer: a switch and what it does, on one line,
+   the words part of the control. */
+.ui-agent-confirm-notify { display: flex; align-items: center; gap: 0.5rem; margin-top: 0.5rem; cursor: pointer; white-space: normal; }
 /* A confirm input's choices (input.choices_url): one per row, the value
    under its title, a warning in the danger color. */
 .ui-agent-confirm-choices { display: flex; flex-direction: column; gap: 0.3rem; }

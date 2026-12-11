@@ -53,11 +53,20 @@ document.hidden = false;
 window.uiWaitingEnd('confirm-4');
 window.uiWaitingStart('confirm-5', 'Again?');
 check('back in view: no notification', sent.length === 1);
+window.uiWaitingEnd('confirm-5');
+// Shown but not in front (a window behind another app's; a desktop app's
+// window, never "hidden" while open): that is away too.
+document.hasFocus = function() { return false; };
+window.uiWaitingStart('confirm-6', 'Behind another window?');
+check('in view but not in front: a notification', sent.length === 2 && sent[1].body === 'Behind another window?');
+document.hasFocus = function() { return true; };
+window.uiWaitingStart('confirm-7', 'In front?');
+check('in view and in front: no notification', sent.length === 2);
 
 var add = panel.slice(panel.indexOf('function addConfirm(d) {'), panel.indexOf('function endWaitingCards('));
 check('an approval card starts its wait', add.indexOf("window.uiWaitingStart('confirm-' + id") > 0);
-check('the card offers the choice only while it is open, either answer kept', add.indexOf('window.uiWaitingCanAsk()') > 0 &&
-  add.indexOf('window.uiWaitingSetNotify(on)') > 0 && add.indexOf('answer(true)') > 0 && add.indexOf('answer(false)') > 0);
+check('the card offers the choice as a switch only while it is open, either way kept', add.indexOf('window.uiWaitingCanAsk()') > 0 &&
+  add.indexOf("class: 'ui-switch ui-switch-sm'") > 0 && add.indexOf('window.uiWaitingSetNotify(notifySwitch.checked') > 0);
 check('the switch for this browser is a region a page can place', typeof regions.ui_browser_notifications === 'function');
 var settle = panel.slice(panel.indexOf('function settleConfirmCard('), panel.indexOf('function editConfirmInput('));
 check('an answered card ends its wait, a replayed one too', settle.indexOf("window.uiWaitingEnd('confirm-' + id)") > 0 &&

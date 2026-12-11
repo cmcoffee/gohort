@@ -420,3 +420,116 @@ func TestAPipelineRunIsPaidForByItsPerson(t *testing.T) {
 		t.Errorf("a pipeline run is paid for by %+v, want %q", payer, s.User)
 	}
 }
+
+// Each viewer sees their own work as rows, and everyone else's as counts:
+// how many people, agents, apps, and how much waits. A session a parent
+// spawned is part of its parent's work and is not counted twice. A peer
+// borrowing this machine is a row for everyone (the framework wrote it);
+// work nobody owns is a row for an administrator only. With no accounts at
+// all there is nobody to keep anything from, and everything is a row.
+func TestEachViewerSeesTheirOwnWorkAndCountsOfTheRest(t *testing.T) {
+	withUsers(t) // dale, an administrator
+	AuthSetUser(AuthDB(), "dana", "pw", false)
+	AuthSetUser(AuthDB(), "cy", "pw", false)
+	entries := []LiveEntry{
+		{ID: "dana-chat", App: "helper", Label: "my question", Owner: "dana", Agent: true},
+		{ID: "cy-chat", App: "Tax helper", Label: "their question", Owner: "cy", Agent: true},
+		{ID: "cy-sub", App: "Tax helper", Label: "  ↳ sub", Owner: "cy", Agent: true},
+		{ID: "cy-child", App: "Research", Label: "child", Owner: "cy", Spawned: true},
+		{ID: "dale-research", App: "Research", Label: "dale's topic", Owner: "dale"},
+		{ID: "dale-queued", App: "Debate", Label: "queued topic", Owner: "dale", Queued: true},
+		{ID: "unowned-queued", App: "Debate", Label: "q", Queued: true},
+		{ID: "peer", App: "Peer studio", Label: "Peer studio - running a model", PublicLabel: true},
+		{ID: "nobody", App: "Orchestrate", Label: "Orchestrate agent work", PublicLabel: true, AdminOnly: true, Agent: true},
+	}
+	ids := func(rows []LiveEntry) string {
+		var out []string
+		for _, e := range rows {
+			s := e.ID
+			if e.Mine {
+				s += "*"
+			}
+			out = append(out, s)
+		}
+		return strings.Join(out, ",")
+	}
+
+	rows, others := SplitLive(asUser(t, "/api/live", "dana"), entries)
+	if got := ids(rows); got != "dana-chat*,peer" {
+		t.Errorf("dana's rows: %s", got)
+	}
+	// Work nobody owns is counted for everyone but an administrator, who has
+	// it as a row: it runs on the same machine.
+	if got := others.String(); got != "2 users · 3 agents · 1 app · 2 waiting" {
+		t.Errorf("dana's tally of the rest: %q", got)
+	}
+
+	rows, others = SplitLive(asUser(t, "/api/live", "dale"), entries)
+	if got := ids(rows); got != "dale-research*,dale-queued*,peer,nobody" {
+		t.Errorf("the administrator's rows: %s", got)
+	}
+	if got := others.String(); got != "2 users · 3 agents · 1 waiting" {
+		t.Errorf("the administrator's tally: %q", got)
+	}
+
+	rows, others = SplitLive(httptest.NewRequest("GET", "/api/live", nil), entries)
+	if got := ids(rows); got != "peer" || others.Empty() {
+		t.Errorf("signed out: rows %s, tally %q", got, others.String())
+	}
+
+	prev := AuthDB
+	AuthDB = nil
+	t.Cleanup(func() { AuthDB = prev })
+	rows, others = SplitLive(httptest.NewRequest("GET", "/api/live", nil), entries)
+	if len(rows) != len(entries) || !others.Empty() || !rows[0].Mine {
+		t.Errorf("no accounts: every entry is a row of the viewer's, got %s, tally %q", ids(rows), others.String())
+	}
+}
+
+func TestATallySaysOnlyWhatIsThere(t *testing.T) {
+	for _, c := range []struct {
+		t    LiveTally
+		want string
+	}{
+		{LiveTally{}, ""},
+		{LiveTally{Users: 1, Agents: 1}, "1 user · 1 agent"},
+		{LiveTally{Apps: 2, Waiting: 1}, "2 apps · 1 waiting"},
+		{LiveTally{Users: 3, Agents: 4, Apps: 1, Waiting: 2}, "3 users · 4 agents · 1 app · 2 waiting"},
+	} {
+		if got := c.t.String(); got != c.want {
+			t.Errorf("%+v: %q, want %q", c.t, got, c.want)
+		}
+	}
+	if (LiveTally{Users: 2}).Empty() != true || (LiveTally{Waiting: 1}).Running() {
+		t.Error("people with nothing running or waiting is nothing to show; waiting is not running")
+	}
+}
+
+// Work waiting in the global queue carries no owner of its own; the app that
+// queued it registered it, with its owner, first. Without that, a person's
+// own waiting work was "another user's" even to them.
+func TestQueuedWorkKeepsItsOwner(t *testing.T) {
+	m := NewLiveSessionMap[struct{}](0)
+	m.Register("unit-queued-own", "my topic", func() {}).SetOwner("dana")
+	q := GlobalQueue()
+	q.mu.Lock()
+	saved := q.queue
+	q.queue = append(append([]queueWaiter(nil), saved...),
+		queueWaiter{id: "unit-queued-own", label: "my topic", app: "research"},
+		queueWaiter{id: "unit-queued-stray", label: "x", app: "research"})
+	q.mu.Unlock()
+	t.Cleanup(func() { q.mu.Lock(); q.queue = saved; q.mu.Unlock() })
+
+	owners := map[string]string{}
+	for _, e := range AllLiveSessions() {
+		if e.Queued {
+			owners[e.ID] = e.Owner
+		}
+	}
+	if owners["unit-queued-own"] != "dana" {
+		t.Errorf("queued work lost its owner: %q", owners["unit-queued-own"])
+	}
+	if o, ok := owners["unit-queued-stray"]; !ok || o != "" {
+		t.Errorf("queued work no map knows: listed, owned by nobody (got %q, %v)", o, ok)
+	}
+}

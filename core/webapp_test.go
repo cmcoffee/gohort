@@ -308,9 +308,9 @@ func TestHandleCancelRefusesAnotherUsersSession(t *testing.T) {
 	}
 }
 
-func TestHandleLiveMasksOtherUsersLabels(t *testing.T) {
-	// The per-app ribbon must not be a way around the masking the global
-	// /api/live applies to the very same entries.
+func TestHandleLiveListsOnlyTheViewersOwn(t *testing.T) {
+	// The per-app ribbon must not be a way around what the global /api/live
+	// keeps from other people: someone else's work is not listed at all.
 	withUsers(t)
 	AuthSetUser(AuthDB(), "dana", "pw", false)
 	m := ownershipMap(t, map[string]string{"s1": "dale"})
@@ -322,13 +322,11 @@ func TestHandleLiveMasksOtherUsersLabels(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &entries); err != nil {
 		t.Fatalf("bad JSON: %v", err)
 	}
-	if len(entries) == 0 {
-		t.Fatal("the entry should still be listed, just masked")
+	if len(entries) != 0 {
+		t.Fatalf("dana was shown dale's work: %+v", entries)
 	}
-	for _, e := range entries {
-		if strings.Contains(e.Label, "boss") {
-			t.Errorf("dana read dale's label: %q", e.Label)
-		}
+	if strings.Contains(w.Body.String(), "boss") {
+		t.Errorf("dana read dale's label: %s", w.Body.String())
 	}
 
 	w = httptest.NewRecorder()

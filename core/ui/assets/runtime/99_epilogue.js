@@ -887,7 +887,7 @@
       // nobody reads, and the whole value of this is that the quiet state is
       // informative.
       header.appendChild(uiNoticeBell());
-      var liveItems = [];
+      var liveItems = [], liveOthers = null;
       // The server resolves each entry's destination and applies the
       // viewer's app access, so an empty href here means "no way back" —
       // either the work has no owning page (an agent run, a queued task)
@@ -895,71 +895,85 @@
       function liveHref(it) {
         return it.href || cfg.live_url || '#';
       }
+      // The menu has two parts. Your jobs: the viewer's own work, row by row.
+      // Other jobs: everyone else's, as the server counted it (the entry it
+      // marks with .others), plus the few rows that are not the viewer's but
+      // are theirs to see (a peer borrowing this machine). Whose a row is
+      // comes from the server (.mine); the page never decides it.
       function renderLiveMenu() {
         liveMenu.innerHTML = '';
-        if (!liveItems.length) {
-          liveMenu.appendChild(el('div', {class: 'ui-live-empty'}, ['No active sessions.']));
-          return;
+        var mine = liveItems.filter(function(it) { return it.mine; });
+        var theirs = liveItems.filter(function(it) { return !it.mine; });
+        liveMenu.appendChild(el('div', {class: 'ui-live-head'}, ['Your jobs']));
+        if (!mine.length) liveMenu.appendChild(el('div', {class: 'ui-live-empty'}, ['Nothing of yours is running.']));
+        mine.forEach(renderLiveRow);
+        if (!theirs.length && !liveOthers) return;
+        liveMenu.appendChild(el('div', {class: 'ui-live-head'}, ['Other jobs']));
+        theirs.forEach(renderLiveRow);
+        if (liveOthers) {
+          liveMenu.appendChild(el('div', {class: 'ui-live-tally'}, [liveOthers.topic || '']));
+          if (liveOthers.status) liveMenu.appendChild(el('div', {class: 'ui-live-note'}, [liveOthers.status]));
         }
-        liveItems.forEach(function(it) {
-          var row = el('a', {
-            class: 'ui-live-item' + (it.queued ? ' queued' : ' running'),
-            // Prefer going back to the work itself (the server-resolved
-            // href), falling back to the framework-supplied live view when
-            // the entry offers nowhere to go. core/ui names no specific app
-            // either way. '#' when neither is configured.
-            href: liveHref(it),
-          });
-          row.appendChild(el('span', {class: 'ui-live-app'}, [it.app || '?']));
-          // Background work says so here rather than reading "Running" like
-          // anything else — the state column is the one place a person looks
-          // to find out what kind of thing this is.
-          var state = it.queued ? 'Queued' : (it.background ? 'Background' : 'Running');
-          row.appendChild(el('span', {class: 'ui-live-state' + (it.background && !it.queued ? ' background' : '')}, [state]));
-          row.appendChild(el('span', {class: 'ui-live-label'}, [it.topic || it.label || 'Untitled']));
-          // The provider has been sending a status all along ("scheduled -
-          // round 2 - web_search") and this menu never rendered it, so the one
-          // field that said what the work was DOING was fetched every ten
-          // seconds and dropped. Optional: not every provider sets one.
-          if (it.status) {
-            row.appendChild(el('span', {class: 'ui-live-status'}, [it.status]));
-          }
-          // A way to stop work that outlives the turn that started it. Only
-          // when the entry declares one: most rows cannot be stopped from
-          // here, and a button that does nothing is worse than none. core/ui
-          // learns only that an endpoint exists and posts to it; which app,
-          // which run, and whether this viewer may is all resolved server-side.
-          if (it.cancel_url) {
-            var stop = el('button', {class: 'ui-live-stop', title: 'Stop this'}, ['Stop']);
-            stop.addEventListener('click', function(ev) {
-              // The row is a link. Without this, stopping the work also
-              // navigates away from the page you were reading.
-              ev.preventDefault();
-              ev.stopPropagation();
-              stop.disabled = true;
-              stop.textContent = 'Stopping...';
-              fetch(it.cancel_url, {method: 'POST'}).then(function() {
-                refreshLive();
-              }).catch(function() {
-                stop.disabled = false;
-                stop.textContent = 'Stop';
-              });
-            });
-            row.appendChild(stop);
-          }
-          liveMenu.appendChild(row);
+      }
+      function renderLiveRow(it) {
+        var row = el('a', {
+          class: 'ui-live-item' + (it.queued ? ' queued' : ' running'),
+          // Prefer going back to the work itself (the server-resolved
+          // href), falling back to the framework-supplied live view when
+          // the entry offers nowhere to go. core/ui names no specific app
+          // either way. '#' when neither is configured.
+          href: liveHref(it),
         });
+        row.appendChild(el('span', {class: 'ui-live-app'}, [it.app || '?']));
+        // Background work says so here rather than reading "Running" like
+        // anything else — the state column is the one place a person looks
+        // to find out what kind of thing this is.
+        var state = it.queued ? 'Queued' : (it.background ? 'Background' : 'Running');
+        row.appendChild(el('span', {class: 'ui-live-state' + (it.background && !it.queued ? ' background' : '')}, [state]));
+        row.appendChild(el('span', {class: 'ui-live-label'}, [it.topic || it.label || 'Untitled']));
+        // The provider has been sending a status all along ("scheduled -
+        // round 2 - web_search") and this menu never rendered it, so the one
+        // field that said what the work was DOING was fetched every ten
+        // seconds and dropped. Optional: not every provider sets one.
+        if (it.status) {
+          row.appendChild(el('span', {class: 'ui-live-status'}, [it.status]));
+        }
+        // A way to stop work that outlives the turn that started it. Only
+        // when the entry declares one: most rows cannot be stopped from
+        // here, and a button that does nothing is worse than none. core/ui
+        // learns only that an endpoint exists and posts to it; which app,
+        // which run, and whether this viewer may is all resolved server-side.
+        if (it.cancel_url) {
+          var stop = el('button', {class: 'ui-live-stop', title: 'Stop this'}, ['Stop']);
+          stop.addEventListener('click', function(ev) {
+            // The row is a link. Without this, stopping the work also
+            // navigates away from the page you were reading.
+            ev.preventDefault();
+            ev.stopPropagation();
+            stop.disabled = true;
+            stop.textContent = 'Stopping...';
+            fetch(it.cancel_url, {method: 'POST'}).then(function() {
+              refreshLive();
+            }).catch(function() {
+              stop.disabled = false;
+              stop.textContent = 'Stop';
+            });
+          });
+          row.appendChild(stop);
+        }
+        liveMenu.appendChild(row);
       }
       // liveTitle says the counts in words. Built as a list so the sentence
       // stays true when a category is empty — "2 running" rather than
       // "2 running and 0 in the background", which reads like a report on
       // something that is not happening.
-      function liveTitle(fg, bg, queued) {
+      function liveTitle(fg, bg, queued, others) {
         var parts = [];
         if (fg) parts.push(fg + (fg === 1 ? ' session' : ' sessions') + ' you started');
         if (bg) parts.push(bg + ' running in the background');
         if (queued) parts.push(queued + ' queued');
-        return parts.length ? parts.join(', ') : 'Active sessions across all apps';
+        var t = parts.length ? parts.join(', ') : 'Nothing of yours is running';
+        return others ? t + '. Other jobs: ' + others : t;
       }
       // liveSeen is the work running at the last look, by id. When some of it
       // has ended, or new work has started, the page hears 'ui-live-changed'
@@ -983,11 +997,18 @@
       function refreshLive() {
         lastLive = Date.now();
         fetch('/api/live').then(function(r){ return r.json(); }).then(function(items) {
-          noteLiveChange(items || []);
-          items = (items || []).filter(function(it){ return !it.spawned; });
+          items = items || [];
+          // Other people's work arrives as one entry of counts, not as rows.
+          liveOthers = null;
+          items = items.filter(function(it) {
+            if (it && it.others) { liveOthers = it; return false; }
+            return true;
+          });
+          noteLiveChange(items);
+          items = items.filter(function(it){ return !it.spawned; });
           liveItems = items;
           var n = items.length;
-          if (n === 0) {
+          if (n === 0 && !liveOthers) {
             liveBtn.style.visibility = 'hidden';
             closeLiveMenu();
             return;
@@ -1013,10 +1034,12 @@
           liveBtn.classList.toggle('running', fg > 0 && bg === 0);
           liveBtn.classList.toggle('background', bg > 0 && fg === 0);
           liveBtn.classList.toggle('split', fg > 0 && bg > 0);
-          liveBtn.classList.toggle('queued', running.length === 0);
+          // Other people's work alone leaves the dot its plain muted colour:
+          // none of the four states is about it.
+          liveBtn.classList.toggle('queued', running.length === 0 && n > 0);
           // The tooltip carries what no color can: a dot is not readable to
           // everyone, and half a dot is less readable than a whole one.
-          liveBtn.title = liveTitle(fg, bg, items.length - running.length);
+          liveBtn.title = liveTitle(fg, bg, items.length - running.length, liveOthers && liveOthers.topic);
           if (liveMenu.style.display !== 'none') renderLiveMenu();
         }).catch(function(){});
       }

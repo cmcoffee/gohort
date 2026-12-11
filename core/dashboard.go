@@ -635,6 +635,21 @@ type liveView struct {
 	// Tone "attention": what is active is waiting on the viewer, not
 	// running, so it takes the warning colour and the logo does not beat.
 	Tone string `json:"tone,omitempty"`
+	// Heading names whose the rows are, drawn above them ("Your jobs").
+	Heading string `json:"heading,omitempty"`
+	// Others is other people's work, below the rows (Running now).
+	Others *liveOthers `json:"others,omitempty"`
+}
+
+// liveOthers is the "Other jobs" part of a readout: the tally of everyone
+// else's work in words, what it means, and the few rows that are not the
+// viewer's but are theirs to see (a peer borrowing this machine; for an
+// administrator, work nobody owns, which only they can stop).
+type liveOthers struct {
+	Heading string    `json:"heading"`
+	Tally   string    `json:"tally,omitempty"`
+	Note    string    `json:"note,omitempty"`
+	Rows    []liveRow `json:"rows,omitempty"`
 }
 
 type liveFigure struct {
@@ -680,8 +695,10 @@ func liveGoto(e LiveEntry) (string, string) {
 // (the parent's status already says which stage it is on, so its children
 // would turn one piece of work into several rows), by app.
 func (d dashboardHost) handleRunning(w http.ResponseWriter, r *http.Request) {
-	v := liveView{Empty: "Nothing running."}
+	v := liveView{Empty: "Nothing of yours is running.", Heading: "Your jobs"}
 	running, queued := 0, 0
+	var theirs []liveRow
+	othersRunning := false
 	// First seen from the whole feed, before this viewer's view of it drops
 	// what is not theirs to see: one viewer's poll must not restart another's.
 	all := AllLiveSessions()
@@ -693,7 +710,7 @@ func (d dashboardHost) handleRunning(w http.ResponseWriter, r *http.Request) {
 	for _, e := range all {
 		own[e.ID] = e.URL
 	}
-	entries := d.viewLive(r, all)
+	entries, others := d.viewLiveSplit(r, all)
 	listed := map[string]bool{}
 	for _, e := range entries {
 		if e.Spawned {
@@ -708,6 +725,16 @@ func (d dashboardHost) handleRunning(w http.ResponseWriter, r *http.Request) {
 		if e.Goto != "" && own[e.ID] != "" {
 			row.Href = own[e.ID]
 		}
+		if !e.Mine {
+			// Shown, but not the viewer's: under Other jobs.
+			if e.Queued {
+				row.State = "queued"
+			} else {
+				othersRunning = true
+			}
+			theirs = append(theirs, row)
+			continue
+		}
 		if e.Queued {
 			row.State = "queued"
 			queued++
@@ -715,6 +742,13 @@ func (d dashboardHost) handleRunning(w http.ResponseWriter, r *http.Request) {
 			running++
 		}
 		v.Rows = append(v.Rows, row)
+	}
+	sort.SliceStable(theirs, func(i, j int) bool { return seen[theirs[i].ID].After(seen[theirs[j].ID]) })
+	if len(theirs) > 0 || !others.Empty() {
+		v.Others = &liveOthers{Heading: "Other jobs", Rows: theirs}
+		if !others.Empty() {
+			v.Others.Tally, v.Others.Note = others.String(), others.Note()
+		}
 	}
 	// The newest work first, so a run that starts comes in at the top and
 	// what was there moves down.
@@ -739,7 +773,9 @@ func (d dashboardHost) handleRunning(w http.ResponseWriter, r *http.Request) {
 	if queued > 0 {
 		v.Figures = append(v.Figures, liveFigure{Label: "queued", Value: queued})
 	}
-	v.Active = running > 0
+	// The logo beats for any work under way on the machine, the viewer's or
+	// not: the figures beside the title are the viewer's own.
+	v.Active = running > 0 || othersRunning || others.Running()
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(v)
@@ -1158,11 +1194,22 @@ func (d dashboardHost) handleTeamPanel(w http.ResponseWriter, r *http.Request) {
 	w.WriteHeader(http.StatusNoContent)
 }
 
-// handleLive is the global live view: every live entry, as this viewer may
-// see it (ViewLive).
+// handleLive is the global live view: the viewer's own work, and what else
+// they may see, as rows (ViewLive), then one entry (othersEntryID) with the
+// tally of everyone else's work, when there is any. The tally rides the same
+// list, so a page drawn before it existed shows it as one more row, in words.
 func (d dashboardHost) handleLive(w http.ResponseWriter, r *http.Request) {
+	rows, others := d.viewLiveSplit(r, AllLiveSessions())
+	if !others.Empty() {
+		t := others
+		rows = append(rows, LiveEntry{ID: othersEntryID, App: "Other jobs", Label: t.String(),
+			Status: t.Note(), Queued: !t.Running(), Others: &t, Order: 1 << 20})
+	}
+	if rows == nil {
+		rows = []LiveEntry{}
+	}
 	w.Header().Set("Content-Type", "application/json")
-	json.NewEncoder(w).Encode(d.viewLive(r, AllLiveSessions()))
+	json.NewEncoder(w).Encode(rows)
 }
 
 // liveHost is the mounted dashboard, for ViewLive: which apps there are to
@@ -1185,22 +1232,25 @@ func ViewLive(r *http.Request, entries []LiveEntry) []LiveEntry {
 // An entry the viewer can't follow gets its url/path cleared, which is exactly
 // the signal the live pill reads to fall back to the Monitor.
 func (d dashboardHost) viewLive(r *http.Request, entries []LiveEntry) []LiveEntry {
-	entries = append([]LiveEntry(nil), entries...)
+	rows, _ := d.viewLiveSplit(r, entries)
+	return rows
+}
+
+// viewLiveSplit is viewLive and the tally of what it leaves out: other
+// people's work, which no viewer sees as rows (SplitLive).
+func (d dashboardHost) viewLiveSplit(r *http.Request, all []LiveEntry) ([]LiveEntry, LiveTally) {
+	entries, others := SplitLive(r, all)
 	viewer := AuthCurrentUser(r)
-	admin := RequestIsAdmin(r)
-	kept := entries[:0]
-	for _, e := range entries {
-		if !e.AdminOnly || admin {
-			kept = append(kept, e)
-		}
-	}
-	entries = kept
 	for i := range entries {
 		// Label masking runs FIRST and unconditionally — it is about who
 		// the work belongs to, not about whether this viewer can navigate
 		// to it. The access checks below only decide whether the row gets
 		// a link; an entry with no way back still renders its label.
-		entries[i].Label = entries[i].MaskedLabel(viewer)
+		// A deployment with no accounts has nobody to mask it from: all of
+		// it is the viewer's (Mine), as SplitLive decided.
+		if !entries[i].Mine {
+			entries[i].Label = entries[i].MaskedLabel(viewer)
+		}
 		if entries[i].Owner == "" || entries[i].Owner != viewer {
 			entries[i].Goto = ""
 		}
@@ -1215,7 +1265,7 @@ func (d dashboardHost) viewLive(r *http.Request, entries []LiveEntry) []LiveEntr
 		}
 		entries[i].Href = entries[i].ResolveHref()
 	}
-	return entries
+	return entries, others
 }
 
 // pageTopics are the core/changes topics a page may follow, by the name it

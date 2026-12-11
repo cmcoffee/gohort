@@ -67,6 +67,7 @@ gohort-desktop/
 ├── cmd/gohort-bridge/    # bridge binary entry point (cgo + systray, NO Wails)
 ├── frontend/             # Wails viewer assets
 ├── proxy.go              # viewer reverse proxy + popup shims (logs, approval, settings)
+├── notify*.go            # page notifications through the system's (macOS; others say unsupported)
 ├── menu.go               # viewer native menu
 ├── wails_app.go          # viewer App bindings
 ├── main.go               # viewer entry (runViewer)
@@ -99,6 +100,18 @@ with launchd.
 3. The bridge connects, announces its tools, and starts the relay. It
    restarts at login and after a crash; a deliberate tray **Quit** stays
    quit.
+
+## Notifications
+
+The viewer's web view has no Notification API of its own, so the page
+shim supplies one: Gohort asks macOS for permission once (the first time
+you switch notifications on in gohort), each notification is a real macOS
+notification, and clicking one brings Gohort to the front. It works while
+Gohort.app is open, in the background included; with the viewer closed,
+nothing is notified. Allow or stop them later under System Settings,
+Notifications, Gohort. macOS can refuse to ask for an app that is not
+signed (ad hoc is enough). On Windows the page still says notifications
+are not supported.
 
 ## Tools
 

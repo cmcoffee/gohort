@@ -98,6 +98,142 @@ type LiveEntry struct {
 	// (see ListLoopAs) is still running on this machine, and someone who
 	// runs the machine should be able to see it and stop it.
 	AdminOnly bool `json:"-"`
+	// Agent marks an agent's run (a conversation turn, a scheduled or
+	// dispatched run, a listed loop), so someone else's is counted among
+	// the agents in the tally of other people's work, not among the apps.
+	Agent bool `json:"-"`
+	// Mine is set by the viewer's view of the feed (SplitLive) on the
+	// viewer's own work, which a page lists under "Your jobs". A row shown
+	// that is not theirs (a peer borrowing this machine, work nobody owns
+	// shown to an administrator) goes under "Other jobs", above the tally.
+	Mine bool `json:"mine,omitempty"`
+	// Others is set on the one entry /api/live adds for other people's work
+	// (othersEntryID): its counts. A page draws it as the "Other jobs"
+	// tally, not as a row; a page from before it existed draws it as a row
+	// whose label is the same tally in words.
+	Others *LiveTally `json:"others,omitempty"`
+}
+
+// LiveTally is other people's work as a viewer sees it: counts, and nothing
+// else. Who they are, what they asked and what their agents are doing stays
+// with them. The counts are there because they answer the one question
+// anyone else has about that work: why their own turn may be waiting.
+type LiveTally struct {
+	Users   int `json:"users,omitempty"`
+	Agents  int `json:"agents,omitempty"`
+	Apps    int `json:"apps,omitempty"`
+	Waiting int `json:"waiting,omitempty"`
+}
+
+// Empty reports whether there is no one else's work to count.
+func (t LiveTally) Empty() bool { return t.Agents+t.Apps+t.Waiting == 0 }
+
+// Running reports whether any of it is running, not only waiting.
+func (t LiveTally) Running() bool { return t.Agents+t.Apps > 0 }
+
+// String is the tally in words: "2 users · 3 agents · 1 app · 2 waiting",
+// leaving out what is zero.
+func (t LiveTally) String() string {
+	var parts []string
+	add := func(n int, one, many string) {
+		switch {
+		case n == 1:
+			parts = append(parts, "1 "+one)
+		case n > 1:
+			parts = append(parts, strconv.Itoa(n)+" "+many)
+		}
+	}
+	add(t.Users, "user", "users")
+	add(t.Agents, "agent", "agents")
+	add(t.Apps, "app", "apps")
+	add(t.Waiting, "waiting", "waiting")
+	return strings.Join(parts, " · ")
+}
+
+// count adds someone else's entry to the tally. A session a parent spawned
+// is part of its parent's work and is not counted again.
+func (t *LiveTally) count(e LiveEntry, users map[string]bool) {
+	if e.Spawned {
+		return
+	}
+	switch {
+	case e.Queued:
+		t.Waiting++
+	case e.Agent:
+		t.Agents++
+	default:
+		t.Apps++
+	}
+	if e.Owner != "" && !users[e.Owner] {
+		users[e.Owner] = true
+		t.Users++
+	}
+}
+
+// othersEntryID is the id of the entry /api/live adds for other people's work.
+const othersEntryID = "others"
+
+// Note is what every surface says under the tally, so a person reading it
+// knows their own work is seen by others the same way.
+func (LiveTally) Note() string {
+	return "Only counts: what other people ask, and what their agents do, is never shown here, just as yours is not shown to them."
+}
+
+// liveRowShown reports whether viewer sees e as a row: their own work, work
+// whose label the framework wrote and which concerns everyone (a peer
+// borrowing this machine), and, for an administrator, work nobody owns. All
+// else is someone else's, and is only counted. With no accounts on the
+// deployment there is nobody to keep anything from (as RequestIsAdmin
+// assumes), so everything is a row.
+func liveRowShown(e LiveEntry, viewer string, admin, singleTenant bool) bool {
+	switch {
+	case singleTenant:
+		return true
+	case e.AdminOnly:
+		return admin
+	case e.PublicLabel:
+		return true
+	}
+	return viewer != "" && e.Owner == viewer
+}
+
+// liveSingleTenant reports a deployment with no accounts.
+func liveSingleTenant() bool {
+	if AuthDB == nil {
+		return true
+	}
+	db := AuthDB()
+	return db == nil || !AuthHasUsers(db)
+}
+
+// SplitLive is entries as the viewer of r has them: the rows they may see,
+// in order and otherwise unchanged (Mine set on their own), and a tally of
+// the rest. Every surface that lists running work goes through it (/api/live,
+// the dashboard, the Monitor), so none of them can show more of someone
+// else's work than another does.
+func SplitLive(r *http.Request, entries []LiveEntry) (rows []LiveEntry, others LiveTally) {
+	shown, mine := liveRowsFor(r)
+	users := map[string]bool{}
+	for _, e := range entries {
+		if !shown(e) {
+			others.count(e, users)
+			continue
+		}
+		e.Mine = mine(e)
+		rows = append(rows, e)
+	}
+	return rows, others
+}
+
+// liveRowsFor is SplitLive's two tests for the viewer of r: shown, whether
+// an entry is a row for them at all, and mine, whether it is their own.
+func liveRowsFor(r *http.Request) (shown, mine func(LiveEntry) bool) {
+	viewer := AuthCurrentUser(r)
+	admin := RequestIsAdmin(r)
+	single := liveSingleTenant()
+	shown = func(e LiveEntry) bool { return liveRowShown(e, viewer, admin, single) }
+	mine = func(e LiveEntry) bool { return single || (viewer != "" && e.Owner == viewer) }
+	return shown, mine
 }
 
 // MaskedLabel returns the entry's label as viewer should see it: unchanged
@@ -322,8 +458,45 @@ func AllLiveSessions() []LiveEntry {
 	for _, p := range providers {
 		all = append(all, p()...)
 	}
-	all = append(all, GlobalQueue().QueuedEntries()...)
+	all = append(all, queuedWithOwners()...)
 	return all
+}
+
+// liveOwnerSources look up whose a session is, by id: every LiveSessionMap,
+// registered as it is made. Work waiting in the global queue carries no
+// owner of its own, but the app that queued it registered it in its map,
+// with its owner, first (PipelineConfig.OnRegister).
+var (
+	liveOwnerMu      sync.Mutex
+	liveOwnerSources []func(id string) (string, bool)
+)
+
+func addLiveOwnerSource(f func(id string) (string, bool)) {
+	liveOwnerMu.Lock()
+	liveOwnerSources = append(liveOwnerSources, f)
+	liveOwnerMu.Unlock()
+}
+
+// queuedWithOwners is the global queue as live entries, each with its owner
+// where the app that queued it named one, so a person's waiting work is
+// theirs and not counted among other people's.
+func queuedWithOwners() []LiveEntry {
+	queued := GlobalQueue().QueuedEntries()
+	if len(queued) == 0 {
+		return queued
+	}
+	liveOwnerMu.Lock()
+	sources := append([]func(string) (string, bool)(nil), liveOwnerSources...)
+	liveOwnerMu.Unlock()
+	for i := range queued {
+		for _, ownerOf := range sources {
+			if owner, ok := ownerOf(queued[i].ID); ok {
+				queued[i].Owner = owner
+				break
+			}
+		}
+	}
+	return queued
 }
 
 // --- Agent loops among the running work ---
@@ -384,6 +557,7 @@ func loopLiveEntries() []LiveEntry {
 	defer loopRowMu.Unlock()
 	for i := range entries {
 		entries[i].App = loopRowApp[entries[i].ID]
+		entries[i].Agent = true
 		entries[i].CancelURL = loopStopPath + "?id=" + url.QueryEscape(entries[i].ID)
 		if entries[i].Owner == "" {
 			// The label is the framework's own (loopAppLabel), and the

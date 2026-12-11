@@ -409,6 +409,8 @@ func (T *OrchestrateApp) liveRuns() []LiveEntry {
 			// The label is truncateObs(the user's message) —
 			// /api/live masks it for every viewer but this owner.
 			Owner: s.UserID,
+			// Someone else's run is counted among the agents.
+			Agent: true,
 		})
 	}
 	return out

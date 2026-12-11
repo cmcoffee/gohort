@@ -198,11 +198,11 @@ func monitorSections(source, focus string) (title, backURL string, sections []ui
 	table := monitorTable(source)
 	title, backURL = "Monitor", "/"
 	sections = []ui.Section{{
-		Title:    "Running & recent",
-		Subtitle: "What is running now, then what finished recently, newest first. Open an agent's Trace to see each step it took; click an app's row to open it.",
+		Title:    "Your jobs",
+		Subtitle: "Your work running now, then what finished recently, newest first. Other people's work is one row, Other jobs, in counts only. Open an agent's Trace to see each step it took; click an app's row to open it.",
 		Detail: "Running comes first: agent turns (chat, scheduled, standing, channel, dispatch, and the OpenAI endpoint) with their sub-agents nested (↳) under the turn that called them, then apps, pipelines and queued work. Cancel appears on the runs that can be stopped. " +
 			"A finished agent run says how it ended (completed, failed, canceled). An app only reports that it ended, so its row says \"ended\" and the app's own page has the result. " +
-			"Other people's work shows without its details, and without Trace or Cancel. Finished work drops off after about half an hour (for agent runs, Run buffer retention under Tuning).",
+			"Other jobs counts everyone else's work: how many people, agents, apps, and how much is waiting. What they asked, which agents, and what those agents are doing is never shown, just as yours is not shown to them. Finished work drops off after about half an hour (for agent runs, Run buffer retention under Tuning).",
 		Body: table,
 	}}
 	if focus != "" {

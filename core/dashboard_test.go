@@ -673,9 +673,9 @@ func TestTheRunningCardCountsWhatIsUnderWay(t *testing.T) {
 		t.Errorf("nothing running: %+v", v)
 	}
 	running = []LiveEntry{
-		{ID: "unit-running-a", Label: "a", App: "Notes"},
-		{ID: "unit-running-b", Label: "b", App: "Notes", Queued: true},
-		{ID: "unit-running-c", Label: "c", App: "Notes", Spawned: true},
+		{ID: "unit-running-a", Label: "a", App: "Notes", Owner: "bo"},
+		{ID: "unit-running-b", Label: "b", App: "Notes", Queued: true, Owner: "bo"},
+		{ID: "unit-running-c", Label: "c", App: "Notes", Spawned: true, Owner: "bo"},
 	}
 	v := view()
 	if !v.Active || len(v.Rows) != 2 || len(v.Figures) != 2 || v.Figures[0].Value != 1 || v.Figures[1].Value != 1 {
@@ -1088,5 +1088,79 @@ func TestAnAppMayLeaveItsCardOffOneDashboard(t *testing.T) {
 	}
 	if !userCanReachApp(asUser(t, "/", "bo"), host.apps, "/apps") {
 		t.Error("hiding the card put the app out of reach")
+	}
+}
+
+// /api/live sends the viewer's own work as rows and everyone else's as one
+// entry of counts: nothing in the payload says whose it is, which agent,
+// what was asked, or what it is doing. The dashboard's Running now draws the
+// same split: Your jobs above, Other jobs below as the tally.
+func TestOtherPeoplesWorkReachesThePageOnlyAsCounts(t *testing.T) {
+	withUsers(t)
+	AuthSetUser(AuthDB(), "bo", "pw", false)
+	AuthSetUser(AuthDB(), "cy", "pw", false)
+	work := []LiveEntry{
+		{ID: "unit-bo-chat", App: "helper", Label: "bo's question", Owner: "bo", Agent: true},
+		{ID: "unit-cy-chat", App: "Divorce paperwork helper", Label: "draft the filing", Status: "round 3 - web_search - case 4471", Owner: "cy", Agent: true},
+		{ID: "unit-cy-research", App: "Research", Label: "cy's topic", Owner: "cy"},
+	}
+	RegisterLiveProvider(func() []LiveEntry { return work })
+	t.Cleanup(func() { work = nil })
+	host := dashboardHost{}
+
+	w := httptest.NewRecorder()
+	host.handleLive(w, asUser(t, "/api/live", "bo"))
+	body := w.Body.String()
+	for _, leak := range []string{"Divorce", "draft the filing", "web_search", "case 4471", "cy's topic", "unit-cy", `"cy"`} {
+		if strings.Contains(body, leak) {
+			t.Errorf("bo's /api/live carries %q: %s", leak, body)
+		}
+	}
+	var items []LiveEntry
+	if err := json.Unmarshal(w.Body.Bytes(), &items); err != nil {
+		t.Fatal(err)
+	}
+	var mine, tally int
+	for _, it := range items {
+		switch {
+		case it.ID == "unit-bo-chat" && it.Mine && it.Label == "bo's question":
+			mine++
+		case it.ID == othersEntryID && it.Others != nil && it.Others.Agents == 1 && it.Others.Apps == 1 && it.Others.Users == 1 && it.Label == "1 user · 1 agent · 1 app":
+			tally++
+		case strings.HasPrefix(it.ID, "unit-"):
+			t.Errorf("an entry bo should not have: %+v", it)
+		}
+	}
+	if mine != 1 || tally != 1 {
+		t.Errorf("bo's own row and one tally, got %d and %d: %s", mine, tally, body)
+	}
+
+	w = httptest.NewRecorder()
+	host.handleRunning(w, asUser(t, "/api/dashboard/running", "bo"))
+	var v liveView
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	if v.Heading != "Your jobs" || len(v.Rows) != 1 || v.Rows[0].ID != "unit-bo-chat" || len(v.Figures) != 1 || v.Figures[0].Value != 1 {
+		t.Errorf("Your jobs: %+v", v)
+	}
+	if v.Others == nil || v.Others.Heading != "Other jobs" || v.Others.Tally != "1 user · 1 agent · 1 app" || v.Others.Note == "" || len(v.Others.Rows) != 0 {
+		t.Errorf("Other jobs: %+v", v.Others)
+	}
+	if strings.Contains(w.Body.String(), "Divorce") {
+		t.Errorf("the dashboard carries someone else's agent: %s", w.Body.String())
+	}
+
+	// Nobody else at work: no Other jobs at all.
+	work = work[:1]
+	w = httptest.NewRecorder()
+	host.handleRunning(w, asUser(t, "/api/dashboard/running", "bo"))
+	v = liveView{}
+	json.Unmarshal(w.Body.Bytes(), &v)
+	if v.Others != nil {
+		t.Errorf("Other jobs with nobody else at work: %+v", v.Others)
+	}
+	if src := dashboardPageSource(t); !strings.Contains(src, "liveOthers(card, v.others)") || !strings.Contains(src, "liveHeading(card, body, v.heading)") {
+		t.Error("the dashboard does not draw the two parts")
 	}
 }

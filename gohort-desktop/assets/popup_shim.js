@@ -419,3 +419,53 @@ document.addEventListener('contextmenu',function(e){
   open_menu(e.clientX,e.clientY,ctx);
 },true);
 })();
+(function(){
+// --- desktop notifications ---
+// WebKit in an app has no Notification API, so a gohort page found none and
+// said this window could not notify. This supplies one that goes through
+// the system's notifications instead (POST /__desktop/notify, notify.go):
+// requestPermission has macOS ask the person, once; a new Notification shows
+// as a real one, and clicking it brings Gohort to the front. Only where the
+// page has none of its own: a web view that grows one keeps it.
+if(typeof window.Notification!=='undefined')return;
+var state='default';
+function post(body){
+  return fetch('/__desktop/notify',{method:'POST',headers:{'Content-Type':'application/json'},
+    body:JSON.stringify(body),credentials:'same-origin',cache:'no-store'})
+    .then(function(r){return r.json();});
+}
+function learn(d){
+  if(d&&d.permission){
+    // A platform without them reads as refused, which is what a page can
+    // do something with: it stops offering.
+    state=d.permission==='unsupported'?'denied':d.permission;
+  }
+  return state;
+}
+function DesktopNotification(title,opts){
+  opts=opts||{};
+  this.title=String(title==null?'':title);
+  this.body=String(opts.body==null?'':opts.body);
+  this.tag=String(opts.tag==null?'':opts.tag);
+  this.onclick=null;this.onshow=null;this.onerror=null;this.onclose=null;
+  if(state!=='granted')return;
+  var self=this;
+  post({action:'send',title:this.title,body:this.body,tag:this.tag}).then(function(d){
+    learn(d);
+    var f=d&&d.ok?self.onshow:self.onerror;
+    if(typeof f==='function'){try{f.call(self);}catch(e){}}
+  },function(){});
+}
+DesktopNotification.prototype.close=function(){};
+DesktopNotification.prototype.addEventListener=function(){};
+DesktopNotification.prototype.removeEventListener=function(){};
+Object.defineProperty(DesktopNotification,'permission',{get:function(){return state;}});
+DesktopNotification.requestPermission=function(cb){
+  var p=post({action:'ask'}).then(learn,function(){return state;});
+  if(typeof cb==='function')p.then(function(s){try{cb(s);}catch(e){}});
+  return p;
+};
+window.Notification=DesktopNotification;
+// Where the system stands now, so a page sees an answer given before.
+post({action:'status'}).then(learn,function(){});
+})();

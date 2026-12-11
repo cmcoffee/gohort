@@ -52,9 +52,12 @@ type LiveSessionMap[T any] struct {
 
 // NewLiveSessionMap creates a new session map.
 func NewLiveSessionMap[T any](maxConcurrent int) *LiveSessionMap[T] {
-	return &LiveSessionMap[T]{
+	m := &LiveSessionMap[T]{
 		sessions: make(map[string]*LiveSession[T]),
 	}
+	// Whose a queued session is, for the live feed (queuedWithOwners).
+	addLiveOwnerSource(m.OwnerOf)
+	return m
 }
 
 // Register adds a new session to the map.
@@ -352,17 +355,22 @@ func (m *LiveSessionMap[T]) ActiveSessions() []LiveEntry {
 // per-app copy of the ribbon a way around the masking the global one applies:
 // /research/api/live handed every user's research question to anyone with
 // research access. Same entries, same reach, one of them honest about whose
-// work it was showing.
+// work it was showing. And it lists only what the global one lists as rows
+// (SplitLive): other people's work is not listed at all.
 func (m *LiveSessionMap[T]) HandleLive() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		entries := m.ActiveSessions()
-		entries = append(entries, GlobalQueue().QueuedEntries()...)
+		entries = append(entries, queuedWithOwners()...)
+		rows, _ := SplitLive(r, entries)
 		viewer := AuthCurrentUser(r)
-		for i := range entries {
-			entries[i].Label = entries[i].MaskedLabel(viewer)
+		for i := range rows {
+			rows[i].Label = rows[i].MaskedLabel(viewer)
+		}
+		if rows == nil {
+			rows = []LiveEntry{}
 		}
 		w.Header().Set("Content-Type", "application/json")
-		json.NewEncoder(w).Encode(entries)
+		json.NewEncoder(w).Encode(rows)
 	}
 }
 

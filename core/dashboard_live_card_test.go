@@ -246,7 +246,10 @@ func TestALiveRowOpensTheWorkItself(t *testing.T) {
 	withUsers(t)
 	AuthSetUser(AuthDB(), "bo", "pw", false)
 	AuthSetUserApps(AuthDB(), "bo", []string{"/notes"})
-	work := []LiveEntry{{ID: "unit-own-page", Label: "a", App: "Notes", Path: "/notes"}}
+	work := []LiveEntry{
+		{ID: "unit-own-page", Label: "a", App: "Notes", Path: "/notes", Owner: "bo"},
+		{ID: "unit-cy-page", Label: "b", App: "Notes", Path: "/notes", Owner: "cy"},
+	}
 	RegisterLiveProvider(func() []LiveEntry { return work })
 	t.Cleanup(func() { work = nil })
 	AuthSetUser(AuthDB(), "cy", "pw", false)
@@ -337,7 +340,7 @@ func TestRunningNowKeepsTheLastTenFinishedBelowTheNewest(t *testing.T) {
 	}
 	done[0].ID = "unit-new-a" // still running: listed once, as running
 	RegisterApp(&keepsFinished{mockHubApp: mockHubApp{path: "/keeps", label: "Keeps"}, done: done})
-	running := []LiveEntry{{ID: "unit-old-a", Label: "old", App: "Notes"}}
+	running := []LiveEntry{{ID: "unit-old-a", Label: "old", App: "Notes", Owner: "bo"}}
 	RegisterLiveProvider(func() []LiveEntry { return running })
 	t.Cleanup(func() { running = nil })
 	view := func() liveView {
@@ -351,7 +354,7 @@ func TestRunningNowKeepsTheLastTenFinishedBelowTheNewest(t *testing.T) {
 	}
 	view()
 	time.Sleep(5 * time.Millisecond)
-	running = append(running, LiveEntry{ID: "unit-new-a", Label: "new", App: "Notes"})
+	running = append(running, LiveEntry{ID: "unit-new-a", Label: "new", App: "Notes", Owner: "bo"})
 	var ids []string
 	for _, r := range view().Rows {
 		ids = append(ids, r.ID+":"+r.State)

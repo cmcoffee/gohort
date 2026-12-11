@@ -36,7 +36,7 @@ check('work ending and starting is announced: ' + JSON.stringify(heard),
 noteLiveChange([]);
 check('the last of it ending is announced too', heard.length === 2 && heard[1].ended.sort().join() === 'r1,r3');
 check('spawned work counts as work: the change is read before the pill filters it',
-  /noteLiveChange\(items \|\| \[\]\);\s*items = \(items \|\| \[\]\)\.filter\(function\(it\)\{ return !it\.spawned; \}\);/.test(epi));
+  /noteLiveChange\(items\);\s*items = items\.filter\(function\(it\)\{ return !it\.spawned; \}\);/.test(epi));
 
 // The agent page's side of it.
 check('a live change refreshes the counts and the list',

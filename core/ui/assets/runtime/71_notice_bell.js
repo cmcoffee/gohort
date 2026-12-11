@@ -160,8 +160,8 @@
   // Something on the page is waiting on the person: an approval card, a
   // question only they can answer. A turn that stops on one while they are in
   // another tab used to wait in silence, so the tab's title says how many are
-  // waiting, and a browser notification goes out when the tab is hidden and
-  // they have allowed notifications. Generic: whatever waits calls
+  // waiting, and a browser notification goes out when the page does not have
+  // their attention (uiWaitingAway) and they have allowed notifications. Generic: whatever waits calls
   // uiWaitingStart with a key of its own and uiWaitingEnd with the same key
   // once it is answered or gone; nothing here knows what it was.
   //
@@ -185,11 +185,19 @@
     var own = String(document.title || '').replace(UI_WAITING_PREFIX, '');
     document.title = n > 0 ? '(' + n + ') Waiting for you - ' + own : own;
   }
+  // uiWaitingAway: the page does not have the person's attention. A hidden
+  // tab, and also a window that is showing but not in front: a browser
+  // window behind another app's, or a desktop app's window (whose page is
+  // never "hidden" while it is open) with another app in front.
+  function uiWaitingAway() {
+    if (document.hidden) return true;
+    return typeof document.hasFocus === 'function' && !document.hasFocus();
+  }
   window.uiWaitingStart = function(key, label) {
     if (!key || uiWaiting[key]) return;
     uiWaiting[key] = String(label || 'Something is waiting for you');
     uiWaitingRetitle();
-    if (!document.hidden || window.uiWaitingNotifyState() !== 'on') return;
+    if (!uiWaitingAway() || window.uiWaitingNotifyState() !== 'on') return;
     try {
       var note = new Notification(String(document.title || '').replace(UI_WAITING_PREFIX, '') || 'Waiting for you',
         {body: uiWaiting[key], tag: 'ui-waiting-' + key});
@@ -245,8 +253,8 @@
     var help = el('div', {class: 'ui-form-help'});
     label.addEventListener('click', function() { if (!input.disabled) input.click(); });
     var says = {
-      on: 'On in this browser: when something waits for your answer while you are in another tab, this browser tells you.',
-      off: 'Off in this browser. Switch it on to be told when something waits for your answer while you are in another tab; the browser asks you to allow it the first time.',
+      on: 'On in this browser: when something waits for your answer while you are in another tab or app, this browser tells you.',
+      off: 'Off in this browser. Switch it on to be told when something waits for your answer while you are in another tab or app; the browser asks you to allow it the first time.',
       blocked: 'This browser blocks notifications from this site. Allow them in the browser\'s site settings, then switch this on.',
       unsupported: 'This browser cannot show notifications from a web page.'
     };

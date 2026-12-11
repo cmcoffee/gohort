@@ -256,6 +256,11 @@ func (gp *gohort_proxy) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		gp.handle_signin_poll(w, r)
 		return
 	}
+	// A page's notifications, through the system's (see NOTIFY_PATH).
+	if r.URL.Path == NOTIFY_PATH {
+		gp.handle_notify_post(w, r)
+		return
+	}
 	// A page's alert() or confirm(), shown natively (see DIALOG_PATH).
 	if r.URL.Path == DIALOG_PATH {
 		gp.handle_dialog_post(w, r)

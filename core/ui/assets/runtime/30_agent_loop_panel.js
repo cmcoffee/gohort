@@ -5925,21 +5925,25 @@
       // It waits on the person: the tab says so, and so does a notification
       // when they are elsewhere and have turned them on (71_notice_bell.js).
       // The browser asks its permission only on a click, so the card offers
-      // the choice once, until they answer it: either answer is remembered in
-      // this browser, and the switch (ui_browser_notifications) changes it.
+      // the choice as a switch, until they flip it: either way is remembered
+      // in this browser, and the switch a page places
+      // (ui_browser_notifications) changes it later. Flipped here, it stays
+      // on this card showing where it landed (the browser may refuse), and
+      // leaves every other card.
       if (window.uiWaitingCanAsk && window.uiWaitingCanAsk()) {
-        var answer = function(on) {
-          window.uiWaitingSetNotify(on);
-          // Every card still offering it: it has been answered.
+        var notifySwitch = el('input', {type: 'checkbox', class: 'ui-switch ui-switch-sm'});
+        var notifyRow = el('label', {class: 'ui-agent-confirm-input-help ui-agent-confirm-notify'}, [
+          notifySwitch, el('span', {}, ['Tell me in this browser when something waits for my answer'])]);
+        notifySwitch.addEventListener('change', function() {
           (convoLog || activityLog).querySelectorAll('.ui-agent-confirm-notify').forEach(function(n) {
-            if (n.parentNode) n.parentNode.removeChild(n);
+            if (n !== notifyRow && n.parentNode) n.parentNode.removeChild(n);
           });
-        };
-        card.appendChild(el('div', {class: 'ui-agent-confirm-input-help ui-agent-confirm-notify'}, [
-          'Tell you in this browser when something waits for your answer? ',
-          el('button', {class: 'ui-row-btn', type: 'button', onclick: function() { answer(true); }}, ['Turn on']),
-          ' ',
-          el('button', {class: 'ui-row-btn', type: 'button', onclick: function() { answer(false); }}, ['Not now'])]));
+          window.uiWaitingSetNotify(notifySwitch.checked, function(state) {
+            notifySwitch.checked = state === 'on';
+            if (state === 'blocked') notifySwitch.disabled = true;
+          });
+        });
+        card.appendChild(notifyRow);
       }
       (convoLog || activityLog).appendChild(card);
       if (window.uiWaitingStart) window.uiWaitingStart('confirm-' + id, d.prompt || 'Waiting for your answer');

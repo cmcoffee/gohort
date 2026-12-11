@@ -1,14 +1,33 @@
 package monitor
 
 import (
+	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/cmcoffee/gohort/apps/orchestrate"
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
+
+// signedIn is a request from user on a deployment with accounts: "me" and
+// "user2", and "root", its administrator.
+func signedIn(t *testing.T, target, user string) *http.Request {
+	t.Helper()
+	prev := AuthDB
+	db := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(db, "root", "pw", true)
+	AuthSetUser(db, "me", "pw", false)
+	AuthSetUser(db, "user2", "pw", false)
+	AuthDB = func() Database { return db }
+	t.Cleanup(func() { AuthDB = prev })
+	r := httptest.NewRequest("GET", target, nil)
+	r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(db, user)})
+	return r
+}
 
 // One table, running first: the viewer's agent runs, then the rest of the
 // live feed; then everything finished, newest first, agent runs and apps
@@ -22,20 +41,25 @@ func TestRunningFirstThenFinishedNewestFirst(t *testing.T) {
 		{Agent: "old", ID: "run-0", Activity: "completed 5m0s ago", Ended: now.Add(-5 * time.Minute)},
 	}
 	entries := []LiveEntry{
-		{ID: "run-1", App: "helper", URL: runLinkPrefix + "run-1", Owner: "me"},
-		{ID: "run-9", App: "someone's agent", URL: runLinkPrefix + "run-9", Owner: "other", Order: 100},
-		{ID: "job-1", App: "Research", Path: "/research", Label: "a question", Owner: "other"},
+		{ID: "run-1", App: "helper", URL: runLinkPrefix + "run-1", Owner: "me", Agent: true},
+		{ID: "run-9", App: "someone's agent", URL: runLinkPrefix + "run-9", Owner: "user2", Order: 100, Agent: true},
+		{ID: "job-1", App: "Research", Path: "/research", Label: "a question", Owner: "user2"},
+		{ID: "job-2", App: "Debate", Path: "/debate", Label: "my topic", Owner: "me"},
 	}
-	ended := []seenWork{{entry: LiveEntry{ID: "job-0", App: "Debate", Path: "/debate"}, since: now.Add(-4 * time.Minute), ended: now.Add(-time.Minute)}}
+	ended := []seenWork{
+		{entry: LiveEntry{ID: "job-0", App: "Debate", Path: "/debate", Owner: "me"}, since: now.Add(-4 * time.Minute), ended: now.Add(-time.Minute)},
+		{entry: LiveEntry{ID: "job-8", App: "Research", Path: "/research", Label: "their question", Owner: "user2"}, since: now.Add(-4 * time.Minute), ended: now.Add(-2 * time.Minute)},
+	}
 
 	var T MonitorApp
-	rows := T.rows(httptest.NewRequest("GET", "/monitor/api/activity", nil), agents, entries, ended, now)
+	rows, others := T.rows(signedIn(t, "/monitor/api/activity", "me"), agents, entries, ended, now)
 
 	var ids []string
 	for _, r := range rows {
 		ids = append(ids, r.ID)
 	}
-	want := []string{"run-1", "run-2", "job-1", "run-9", "job-0", "run-0"}
+	// Other people's work is not a row, running or finished: it is counted.
+	want := []string{"run-1", "run-2", "job-2", "job-0", "run-0"}
 	if len(ids) != len(want) {
 		t.Fatalf("rows %v, want %v", ids, want)
 	}
@@ -54,11 +78,11 @@ func TestRunningFirstThenFinishedNewestFirst(t *testing.T) {
 	if r := byID["run-1"]; !r.Run || !r.Cancellable {
 		t.Errorf("the viewer's run keeps its Trace and Cancel: %+v", r)
 	}
-	if r := byID["run-9"]; r.Run || r.Cancellable || r.Href != "" || r.Via != "agent" {
-		t.Errorf("someone else's run is listed, not opened: %+v", r)
+	if got := others.String(); got != "1 user · 1 agent · 1 app" {
+		t.Errorf("other people's work, counted: %q", got)
 	}
-	if r := byID["job-1"]; r.Doing == "a question" {
-		t.Errorf("someone else's app work shows without its details: %q", r.Doing)
+	if r := byID["job-2"]; r.Doing != "my topic" {
+		t.Errorf("the viewer's own app work shows what it is: %+v", r)
 	}
 	if r := byID["job-0"]; r.Running || r.Status != "ended 1m00s ago: took about 3m00s" {
 		t.Errorf("finished app work says when it ended: %+v", r)
@@ -196,5 +220,43 @@ func TestTheTaskViewListsThatWorkAlone(t *testing.T) {
 	}
 	if rows := ask("nothing-here"); len(rows) != 0 {
 		t.Errorf("work that is not kept: %+v", rows)
+	}
+}
+
+// Other people's work is one row, Other jobs, between what runs and what
+// finished: counts, and nothing that says who, which agent, or what about.
+// Nothing on it opens, traces or stops.
+func TestOtherPeoplesWorkIsOneRowOfCounts(t *testing.T) {
+	now := time.Now()
+	entries := []LiveEntry{
+		{ID: "mine", App: "Research", Path: "/research", Label: "my question", Owner: "me"},
+		{ID: "run-9", App: "Divorce paperwork helper", URL: runLinkPrefix + "run-9", Label: "draft the filing", Status: "round 3 - web_search - latest line: case 4471", Owner: "user2", Agent: true},
+		{ID: "q-1", App: "Research", Label: "their queued question", Owner: "user2", Queued: true},
+	}
+	ended := []seenWork{{entry: LiveEntry{ID: "done", App: "Debate", Path: "/debate", Label: "my debate", Owner: "me"}, since: now.Add(-time.Hour), ended: now.Add(-time.Minute)}}
+	var T MonitorApp
+	rows, others := T.rows(signedIn(t, "/monitor/api/activity", "me"), nil, entries, ended, now)
+	rows = withOthers(rows, others)
+
+	var ids []string
+	for _, r := range rows {
+		ids = append(ids, r.ID)
+	}
+	if strings.Join(ids, ",") != "mine,"+othersRowID+",done" {
+		t.Fatalf("Other jobs sits after what runs, before what finished: %v", ids)
+	}
+	o := rows[1]
+	if o.Name != "Other jobs" || o.Status != "1 user · 1 agent · 1 waiting" || !o.Running || o.Run || o.Cancellable || o.Href != "" {
+		t.Errorf("the Other jobs row: %+v", o)
+	}
+	for _, r := range rows {
+		for _, leak := range []string{"Divorce", "draft the filing", "web_search", "case 4471", "their queued", "user2"} {
+			if r.ID != "mine" && r.ID != "done" && strings.Contains(r.Name+" "+r.Status+" "+r.Doing, leak) {
+				t.Errorf("someone else's work showed %q: %+v", leak, r)
+			}
+		}
+	}
+	if got := withOthers(rows[:1], LiveTally{}); len(got) != 1 {
+		t.Errorf("no one else's work, no row: %+v", got)
 	}
 }

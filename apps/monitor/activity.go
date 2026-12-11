@@ -211,18 +211,42 @@ func (T *MonitorApp) handleActivity(c *jsonapi.Call) ([]monitorRow, error) {
 				ended = append(ended, w)
 			}
 		}
-		return T.rows(c.R, nil, live, ended, now), nil
+		rows, _ := T.rows(c.R, nil, live, ended, now)
+		return rows, nil
 	}
 	run := strings.TrimSpace(c.R.URL.Query().Get("run"))
 	agents := agentActivity(c.User, run)
 	if run != "" {
 		// One run and what it started: the ledger is the whole answer.
-		return T.rows(c.R, agents, nil, nil, time.Now()), nil
+		rows, _ := T.rows(c.R, agents, nil, nil, time.Now())
+		return rows, nil
 	}
 	now := time.Now()
 	entries := AllLiveSessions()
 	work.observe(entries, now)
-	return T.rows(c.R, agents, entries, work.finished(), now), nil
+	rows, others := T.rows(c.R, agents, entries, work.finished(), now)
+	return withOthers(rows, others), nil
+}
+
+// othersRowID is the row that counts other people's work.
+const othersRowID = "others"
+
+// withOthers puts the tally of other people's work after the running rows,
+// above what finished: one row, counts only (core.SplitLive). Nothing in it
+// opens, traces or stops.
+func withOthers(rows []monitorRow, others LiveTally) []monitorRow {
+	if others.Empty() {
+		return rows
+	}
+	at := 0
+	for at < len(rows) && rows[at].ended.IsZero() {
+		at++
+	}
+	row := monitorRow{Name: "Other jobs", Via: "other people", Status: others.String(), Doing: others.Note(),
+		ID: othersRowID, Running: others.Running()}
+	out := append([]monitorRow{}, rows[:at]...)
+	out = append(out, row)
+	return append(out, rows[at:]...)
 }
 
 // RecentlyFinished is the work that finished most recently, newest first, at
@@ -231,7 +255,8 @@ func (T *MonitorApp) handleActivity(c *jsonapi.Call) ([]monitorRow, error) {
 // the live feed masks it. The dashboard's Running now keeps the last few in
 // view below what runs; core asks for them by this method.
 func (T *MonitorApp) RecentlyFinished(r *http.Request, n int) []LiveEntry {
-	return lastFinished(T.rows(r, agentActivity(AuthCurrentUser(r), ""), nil, work.finished(), time.Now()), n)
+	rows, _ := T.rows(r, agentActivity(AuthCurrentUser(r), ""), nil, work.finished(), time.Now())
+	return lastFinished(rows, n)
 }
 
 // lastFinished is the first n finished rows, as live entries: the viewer's
@@ -262,8 +287,9 @@ func lastFinished(rows []monitorRow, n int) []LiveEntry {
 // rows merges the viewer's agent runs with the live feed and the finished
 // app work kept: running first (the viewer's agent runs in their tree, then
 // the rest of the feed in its own order), then everything finished, newest
-// first.
-func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, entries []LiveEntry, ended []seenWork, now time.Time) []monitorRow {
+// first. Other people's work is not among them: running, it is counted in
+// others; finished, it is not kept for this viewer at all.
+func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, entries []LiveEntry, ended []seenWork, now time.Time) ([]monitorRow, LiveTally) {
 	running, done := []monitorRow{}, []monitorRow{}
 	listed := map[string]bool{}
 	for _, a := range agents {
@@ -283,6 +309,9 @@ func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, ent
 		}
 		feed = append(feed, e)
 	}
+	// Other people's work is counted, never listed. Split here, before the
+	// view below, so each row of the view is the entry at its index.
+	feed, others := SplitLive(r, feed)
 	sort.SliceStable(feed, func(i, j int) bool {
 		if feed[i].Order != feed[j].Order {
 			return feed[i].Order < feed[j].Order
@@ -293,14 +322,18 @@ func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, ent
 		running = append(running, liveRow(e, feed[i].URL, work.since(e.ID, now), now))
 	}
 	var gone []LiveEntry
+	byID := map[string]seenWork{}
 	for _, w := range ended {
 		gone = append(gone, w.entry)
+		byID[w.entry.ID] = w
 	}
+	// Finished work of other people's is not kept for this viewer at all.
+	gone, _ = SplitLive(r, gone)
 	for i, e := range ViewLive(r, gone) {
-		done = append(done, endedRow(e, ended[i], now))
+		done = append(done, endedRow(e, byID[gone[i].ID], now))
 	}
 	sort.SliceStable(done, func(i, j int) bool { return done[i].ended.After(done[j].ended) })
-	return append(running, done...)
+	return append(running, done...), others
 }
 
 // liveRow is running work from the live feed, as the viewer may see it (e);

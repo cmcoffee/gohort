@@ -84,13 +84,17 @@ function check(c, m) { if (!c) throw new Error(m); }
 	}
 }
 
-// The card's offer answers either way, and the switch is a region a page places.
+// The card offers the choice as a switch, either way an answer, and the
+// standing switch is a region a page places.
 func TestTheWaitingCardOffersTheChoiceOnce(t *testing.T) {
 	card := readRuntimeFile(t, "30_agent_loop_panel.js")
-	for _, want := range []string{"window.uiWaitingCanAsk()", "answer(true)", "answer(false)", "'Turn on'", "'Not now'", ".ui-agent-confirm-notify"} {
+	for _, want := range []string{"window.uiWaitingCanAsk()", "class: 'ui-switch ui-switch-sm'", "window.uiWaitingSetNotify(notifySwitch.checked", "notifySwitch.checked = state === 'on'", ".ui-agent-confirm-notify"} {
 		if !strings.Contains(card, want) {
 			t.Errorf("the approval card's offer lacks %s", want)
 		}
+	}
+	if strings.Contains(card, "'Not now'") || strings.Contains(card, "'Turn on'") {
+		t.Error("the card still offers buttons where a switch belongs")
 	}
 	bell := readRuntimeFile(t, "71_notice_bell.js")
 	if !strings.Contains(bell, "uiRegisterClientAction('ui_browser_notifications'") {
