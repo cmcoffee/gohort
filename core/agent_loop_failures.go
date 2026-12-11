@@ -1,6 +1,8 @@
 package core
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"sort"
 	"strconv"
@@ -312,7 +314,7 @@ func seedRepeatFailFromHistory(messages []Message, repeatFail map[string]int) {
 	idToSig := map[string]string{}
 	for _, m := range messages[start:] {
 		for _, tc := range m.ToolCalls {
-			idToSig[tc.ID] = tc.Name + "\x00" + formatArgs(tc.Args)
+			idToSig[tc.ID] = callSig(tc.Name, tc.Args)
 		}
 		for _, tr := range m.ToolResults {
 			sig, ok := idToSig[tr.ID]
@@ -397,13 +399,29 @@ func loadFailureMemory(key string, counts map[string]int, carryMax int) []string
 	return carried
 }
 
-// readableFailureSig turns the guard's key (name, NUL, formatted args) into
-// "name(args) ×N" for a person, args trimmed so a long payload does not
-// swallow the trail entry.
+// callSig is the key the repeat guards count a call under: the tool name, the
+// arguments as formatArgs shows them, and a short hash of the WHOLE arguments.
+// formatArgs clips each value to 200 characters, so on its own two calls that
+// differ only past that point read as the same call. A note trimmed at its end
+// to get under a length limit was such a pair: three shorter and shorter
+// attempts counted as three identical failures, and the guard stopped a model
+// two characters from done. The readable part stays for readableFailureSig.
+func callSig(name string, args map[string]any) string {
+	sum := sha256.Sum256([]byte(toolArgsJSON(args)))
+	return name + "\x00" + formatArgs(args) + "\x00" + hex.EncodeToString(sum[:6])
+}
+
+// readableFailureSig turns the guard's key (name, NUL, formatted args, NUL,
+// hash) into "name(args) ×N" for a person, args trimmed so a long payload does
+// not swallow the trail entry. A key stored before the hash was added has no
+// second NUL and reads the same way.
 func readableFailureSig(sig string, n int) string {
 	name, args := sig, ""
 	if i := strings.IndexByte(sig, 0); i >= 0 {
 		name, args = sig[:i], sig[i+1:]
+	}
+	if j := strings.IndexByte(args, 0); j >= 0 {
+		args = args[:j]
 	}
 	args = strings.TrimSpace(args)
 	if r := []rune(args); len(r) > 80 {

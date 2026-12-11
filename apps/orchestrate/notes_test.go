@@ -531,3 +531,36 @@ func TestTheWorkerCondensesAroundTheSection(t *testing.T) {
 		t.Error("condensing thinks first")
 	}
 }
+
+// A refusal says how far over the note is and how much to cut. Told only that
+// it was over the limit, a model trimmed a few characters per try (1,575, then
+// 1,532, then 1,514) and ran out of attempts before it fit.
+func TestARefusedNoteSaysHowMuchToCut(t *testing.T) {
+	turn := notesTurn(t)
+	noFit(t)
+	_, err := callNotes(t, turn, map[string]any{"text": strings.Repeat("w", OperatingNotesCap+242)})
+	if err == nil {
+		t.Fatal("a whole block over the limit must be refused")
+	}
+	for _, want := range []string{"NOT saved", "242 over the 1500 limit", "Cut at least 242 characters", "aim for about 1250", "pass section"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the refusal must say %q: %v", want, err)
+		}
+	}
+	if storedNotes(t, turn) != "" {
+		t.Error("a refused write was stored")
+	}
+
+	// A section write that cannot be fitted says the same, and still names
+	// what is costing.
+	callNotes(t, turn, map[string]any{"section": "hoard", "text": strings.Repeat("x", OperatingNotesCap-200)})
+	_, err = callNotes(t, turn, map[string]any{"section": "more", "text": strings.Repeat("y", 400)})
+	if err == nil {
+		t.Fatal("a section write past the cap must be refused")
+	}
+	for _, want := range []string{"NOT saved", "over the 1500 limit", "Cut at least", "hoard"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("the section refusal must say %q: %v", want, err)
+		}
+	}
+}

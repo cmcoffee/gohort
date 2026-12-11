@@ -213,7 +213,7 @@ func formatArgs(args map[string]any) string {
 	}
 	// Sort keys so the output is DETERMINISTIC. Go randomizes map
 	// iteration order, and formatArgs feeds the loop-guard signature
-	// (sig := name + formatArgs(args); repeatFail keys on it). With an
+	// (callSig; repeatFail keys on it). With an
 	// unsorted order the SAME logical call hashes to different signatures
 	// depending on iteration order, so identical failing calls split
 	// across those variants and never reach repeatFailLimit — the guard
@@ -4297,7 +4297,7 @@ func (lr *loopRun) toolRoundPlanCalls() loopAction {
 		// already errored repeatFailLimit times this turn — don't run it
 		// again. Hand back a hard STOP so the model breaks the loop instead
 		// of hammering the same dead end until the round budget is gone.
-		sig := tc.Name + "\x00" + formatArgs(tc.Args)
+		sig := callSig(tc.Name, tc.Args)
 		if lr.repeatFail[sig] >= repeatFailLimit {
 			Debug("[agent_loop] loop-guard: %s blocked (%d prior identical failures this turn)", tc.Name, lr.repeatFail[sig])
 			lr.rs.guardBlockedThisRound = true

@@ -59,7 +59,7 @@ gohort also adds what desktop clients lack: tool sets scoped per workflow, memor
 
 ### 1. The harness
 
-Reliability comes from the loop, not the model. The model knows its round budget up front. A loop-guard stops a tool re-called with the same arguments after three errors, tool-round discipline prevents double replies, a failure streak changes the approach, and runs survive a client disconnect.
+Reliability comes from the loop, not the model. The model knows its round budget up front. A loop-guard stops a tool re-called with exactly the same arguments after three errors, tool-round discipline prevents double replies, a failure streak changes the approach, and runs survive a client disconnect.
 
 **A frontier model and a local Qwen run on the same harness with no model-specific prompt branches.** Nothing in the loop reads a model name; where models differ, it is configuration (a no-think signal, a thinking budget).
 
@@ -215,7 +215,7 @@ Add `WebPath()` / `WebName()` / `WebDesc()` / `Routes()` and it gets a web dashb
 | `filestore` | File stores: make a folder on this server searchable by an agent ([guide](docs/file-stores.md)) |
 | `bridges` | Messaging transport: wire iMessage / Telegram / ... to a channel agent, with a wake-rule gatekeeper |
 | `servitor` | SSH system investigator + git-repo Q&A, plan-driven, with an xterm pane; systems are shareable ([guide](docs/servitor.md)) |
-| `scribe` | Living multi-section guides with an AI co-author: grounded in their sources, a Changes card on every turn with Undo, a header picture that can carry your logo |
+| `scribe` | Living multi-section guides with an AI co-author: grounded in their sources, a Changes card on every turn with Undo, a header picture that can carry your logo. A guide can teach: check-yourself questions, and a Training course template |
 | `publish` | Sends finished documents out to Confluence and other destinations, and keeps them updated |
 | `anvil` | A coding assistant on a repository, a folder on this server, or one of your apps. It reads before it edits, runs the project's check, and every edit can be reverted; commit and push, or download the changes as a patch or bundle |
 | `codewriter` | Shell scripts, SQL queries and code snippets with an LLM co-editor |

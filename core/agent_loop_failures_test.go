@@ -1,6 +1,8 @@
 package core
 
 import (
+	"context"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -104,5 +106,95 @@ func TestRetireResolvedFailureResults(t *testing.T) {
 	other := []Message{failMsg("x", "Error: connection refused to host alpha-system")}
 	if n := retireResolvedFailureResults(other, shapes, "mark_notifications_read"); n != 0 {
 		t.Fatalf("unrelated failure must not be retired; got %d", n)
+	}
+}
+
+// A note trimmed at its end to get under a length limit keeps its first 200
+// characters, which is all formatArgs shows. The repeat guards keyed on that
+// alone, so shorter and shorter attempts counted as identical failures. The
+// key now carries a hash of the whole arguments.
+func TestACallChangedPastItsFirst200CharactersIsADifferentCall(t *testing.T) {
+	head := strings.Repeat("in flight: the export, then the report. ", 10)
+	a := map[string]any{"text": head + strings.Repeat("x", 900)}
+	b := map[string]any{"text": head + strings.Repeat("x", 850)}
+	if formatArgs(a) != formatArgs(b) {
+		t.Fatal("fixture: the two calls must read the same to formatArgs")
+	}
+	if callSig("update_notes", a) == callSig("update_notes", b) {
+		t.Error("calls differing past 200 characters must not share a key")
+	}
+	same := map[string]any{"text": head + strings.Repeat("x", 900)}
+	if callSig("update_notes", a) != callSig("update_notes", same) {
+		t.Error("the same call must keep the same key, or the guard never fires")
+	}
+	two := map[string]any{"a": "1", "b": "2"}
+	owt := map[string]any{"b": "2", "a": "1"}
+	if callSig("t", two) != callSig("t", owt) {
+		t.Error("the key must not depend on argument order")
+	}
+
+	// What a person sees of a carried failure is unchanged, for new keys and
+	// for keys stored before the hash.
+	if got := readableFailureSig(callSig("get_post", map[string]any{"id": "7"}), 2); got != "get_post(id: 7) ×2" {
+		t.Errorf("readable = %q", got)
+	}
+	if got := readableFailureSig("get_post\x00id: 7", 2); got != "get_post(id: 7) ×2" {
+		t.Errorf("readable, old key = %q", got)
+	}
+}
+
+// The loop itself: a model converging on a fix by trimming the end of a long
+// argument is allowed to get there, and a model repeating the very same call
+// is still stopped.
+func TestTheLoopLetsAShrinkingRetryThroughAndStillStopsARepeat(t *testing.T) {
+	const limit = 1500
+	head := strings.Repeat("working on the quarterly export. ", 10)
+	run := func(lengths []int) (ran int, stopped bool) {
+		// One count across both tiers: each stub numbers its own replies,
+		// and the loop can move from one to the other mid-turn.
+		asked := 0
+		app, _ := withTierStubs(t, "test.shrink", func(int) []ToolCall {
+			asked++
+			n := asked
+			if n > len(lengths) {
+				return nil
+			}
+			text := head + strings.Repeat("y", lengths[n-1]-len(head))
+			return []ToolCall{{ID: fmt.Sprintf("c%d", n), Name: "save_note", Args: map[string]any{"text": text}}}
+		})
+		_, history, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "note it"}}, AgentLoopConfig{
+			MaxRounds: len(lengths) + 2, RouteKey: "test.shrink",
+			Tools: []AgentToolDef{{
+				Tool: Tool{Name: "save_note", Description: "save a note", Parameters: map[string]ToolParam{"text": {Type: "string", Description: "the note"}}},
+				Handler: func(_ context.Context, args map[string]any) (string, error) {
+					ran++
+					if n := len(args["text"].(string)); n > limit {
+						return "", fmt.Errorf("notes are %d characters, over the %d limit", n, limit)
+					}
+					return "saved", nil
+				},
+			}},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, m := range history {
+			for _, r := range m.ToolResults {
+				if strings.HasPrefix(r.Content, guardStopPrefix) {
+					stopped = true
+				}
+			}
+		}
+		return ran, stopped
+	}
+
+	// The logged case: 1,575, 1,532, 1,514 were refused and the fourth try
+	// was blocked as a repeat. Every attempt now reaches the tool.
+	if ran, stopped := run([]int{1575, 1532, 1514, 1502, 1480}); ran != 5 || stopped {
+		t.Errorf("shrinking retries: ran %d of 5, stopped=%v; each attempt is a different call", ran, stopped)
+	}
+	// Four identical calls: the fourth is the one the guard refuses.
+	if ran, stopped := run([]int{1600, 1600, 1600, 1600}); ran != repeatFailLimit || !stopped {
+		t.Errorf("identical retries: ran %d, stopped=%v; want %d runs and a stop", ran, stopped, repeatFailLimit)
 	}
 }

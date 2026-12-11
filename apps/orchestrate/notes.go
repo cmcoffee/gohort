@@ -287,6 +287,16 @@ func fitNotesByWorker(ctx context.Context, doc, keep string, target int) (string
 	return strings.TrimSpace(out) + "\n", nil
 }
 
+// overLimitAdvice is what a refused write says beyond "too long": how far
+// over, the least to cut, and a length to aim for that leaves room. Told only
+// that it was over, a model trimmed a few characters per try (1,575, then
+// 1,532, then 1,514) and ran out of attempts before it fit.
+func overLimitAdvice(n, limit int) string {
+	over := n - limit
+	aim := limit * 85 / 100 / 50 * 50
+	return fmt.Sprintf("%d over the %d limit. Cut at least %d characters; aim for about %d, so the next change fits too", over, limit, over, aim)
+}
+
 // notesWriteHandler is the write half of update_notes, shared by the agent-wide
 // block and the per-task one.
 //
@@ -324,11 +334,11 @@ func notesWriteHandler(db Database, ns, seed string, c notesCopy, limit int) fun
 				// Named, not truncated. The model has the block in front of it
 				// and can compress the part that is actually costing; a silent
 				// trim leaves it reading a sentence that stops.
-				msg := fmt.Sprintf("that would put %s at %d of %d characters", c.name, n, limit)
+				msg := fmt.Sprintf("NOT saved: that would put %s at %d characters, %s.", c.name, n, overLimitAdvice(n, limit))
 				if advice := notes.OverCapAdvice(next); advice != "" {
-					msg += ". " + advice
+					msg += " " + advice
 				}
-				return "", fmt.Errorf("%s Trim one and retry: this block injects into every turn", msg)
+				return "", fmt.Errorf("%s This block injects into every turn, so it must stay compact", msg)
 			}
 			if _, over := notes.SaveOperatingNotesWithin(db, ns, next, limit); over {
 				return "", fmt.Errorf("over the %d character limit: trim and retry", limit)
@@ -345,7 +355,7 @@ func notesWriteHandler(db Database, ns, seed string, c notesCopy, limit int) fun
 				section, c.name, len([]rune(next)), limit), nil
 		}
 		if n := len([]rune(text)); n > limit {
-			return "", fmt.Errorf("notes are %d characters, over the %d limit: trim or summarize and try again (this block injects into every turn, so it must stay compact)", n, limit)
+			return "", fmt.Errorf("NOT saved: %s would be %d characters, %s. To change one part only, pass section: the rest of the block is condensed to make room. This block injects into every turn, so it must stay compact", c.name, n, overLimitAdvice(n, limit))
 		}
 		_, over := notes.SaveOperatingNotesWithin(db, ns, text, limit)
 		if over {
