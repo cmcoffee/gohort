@@ -167,7 +167,7 @@ func (T *Scribe) addSectionTool(sc coauthorScope) AgentToolDef {
 			}
 			g.Sections = append(g.Sections, Section{ID: newID(), Title: title, Markdown: md, Order: g.nextOrder()})
 			saveGuideRev(ownerUDB, g, "Added section: "+title)
-			return fmt.Sprintf("Added the %q section to %q (now %d section%s).", title, g.Title, len(g.Sections), plural(len(g.Sections))), nil
+			return fmt.Sprintf("Added the %q section to %q (now %d section%s).", title, g.Title, len(g.Sections), plural(len(g.Sections))) + quizProblems(md, "edit_section"), nil
 		},
 	}
 }
@@ -209,7 +209,7 @@ func (T *Scribe) editSectionTool(sc coauthorScope) AgentToolDef {
 			}
 			g.Sections[idx].Markdown = md
 			saveGuideRev(ownerUDB, g, "Edited section: "+title)
-			return fmt.Sprintf("Updated the %q section in %q.", title, g.Title), nil
+			return fmt.Sprintf("Updated the %q section in %q.", title, g.Title) + quizProblems(md, "edit_section"), nil
 		},
 	}
 }
@@ -252,7 +252,7 @@ func (T *Scribe) draftSectionTool(sc coauthorScope) AgentToolDef {
 			}
 			// Deterministic grounded write: a single lead-LLM completion (no tools),
 			// strictly bounded to the gathered material.
-			sys := fmt.Sprintf("You are the Guide Author writing ONE section of a guide titled %q. Write the section body as clean markdown: sub-headings (###), lists, fenced code where useful. Do NOT repeat the section title as a heading. Ground every specific (commands, values, names, versions, paths) STRICTLY in the provided material; do not invent anything it doesn't contain. If the material is thin, write only what it supports. Output ONLY the markdown body, nothing else.", g.Title) + "\n" + BannedWordsRule + draftBriefRule(g)
+			sys := fmt.Sprintf("You are the Guide Author writing ONE section of a guide titled %q. Write the section body as clean markdown: sub-headings (###), lists, fenced code where useful. Do NOT repeat the section title as a heading. Ground every specific (commands, values, names, versions, paths) STRICTLY in the provided material; do not invent anything it doesn't contain. If the material is thin, write only what it supports. Output ONLY the markdown body, nothing else.", g.Title) + "\n" + quizFormatRule + BannedWordsRule + draftBriefRule(g)
 			brief := instr
 			if brief == "" {
 				brief = "(no extra instructions: cover the topic from the material)"
@@ -278,11 +278,11 @@ func (T *Scribe) draftSectionTool(sc coauthorScope) AgentToolDef {
 			if idx := findIdx(g, title); idx >= 0 {
 				g.Sections[idx].Markdown = md
 				saveGuideRev(ownerUDB, g, "Drafted from sources: "+title)
-				return fmt.Sprintf("Re-drafted %q in %q, grounded in the guide's knowledge + attached Sources.", title, g.Title), nil
+				return fmt.Sprintf("Re-drafted %q in %q, grounded in the guide's knowledge + attached Sources.", title, g.Title) + quizProblems(md, "edit_section"), nil
 			}
 			g.Sections = append(g.Sections, Section{ID: newID(), Title: title, Markdown: md, Order: g.nextOrder()})
 			saveGuideRev(ownerUDB, g, "Drafted from sources: "+title)
-			return fmt.Sprintf("Added %q to %q (now %d section%s), grounded in the guide's knowledge + attached Sources.", title, g.Title, len(g.Sections), plural(len(g.Sections))), nil
+			return fmt.Sprintf("Added %q to %q (now %d section%s), grounded in the guide's knowledge + attached Sources.", title, g.Title, len(g.Sections), plural(len(g.Sections))) + quizProblems(md, "edit_section"), nil
 		},
 	}
 }

@@ -56,7 +56,12 @@ func (T *Scribe) handleExport(w http.ResponseWriter, r *http.Request, udb Databa
 	name := sanitizeFilename(firstNonEmpty(g.Title, "guide"))
 	brand, siteName := docBranding()
 	md, html := renderGuideMarkdown(g), renderGuideStandaloneHTML(g, brand, siteName)
-	doc := flows.Document{Title: g.Title, Markdown: []byte(md), HTML: []byte(html)}
+	// The other formats System Hooks writes (docx, epub...) carry no styles,
+	// so their checks go as plain text (quiz.go); the markdown download keeps
+	// them as written and the HTML answers them.
+	plain := plainQuizGuide(g)
+	doc := flows.Document{Title: g.Title, Markdown: []byte(renderGuideMarkdown(plain)),
+		HTML: []byte(renderGuideStandaloneHTML(plain, brand, siteName))}
 	var ext string
 	var builtin func() ([]byte, error)
 	switch format {
@@ -119,7 +124,7 @@ func renderGuidePDF(g Guide) ([]byte, error) {
 			Log("[guides] HTML→PDF failed, falling back to fpdf: %v", err)
 		}
 	}
-	return MarkdownToPDFBytes(g.Title, g.Updated, renderGuideMarkdown(g))
+	return MarkdownToPDFBytes(g.Title, g.Updated, renderGuideMarkdown(plainQuizGuide(g)))
 }
 
 // renderGuideStandaloneHTML wraps the rendered guide in a self-contained HTML
@@ -144,7 +149,7 @@ func renderGuideStandaloneHTML(g Guide, brand, siteName string) string {
 	}
 	return `<!doctype html><html lang="en"><head><meta charset="utf-8">` +
 		`<meta name="viewport" content="width=device-width, initial-scale=1">` +
-		`<title>` + HTMLEscape(g.Title) + `</title><style>` + standaloneCSS + `</style></head>` +
+		`<title>` + HTMLEscape(g.Title) + `</title><style>` + standaloneCSS + standaloneQuizCSS + `</style></head>` +
 		`<body><div class="guide-doc">` + head + extractDocInner(renderGuideHTML(g, false)) + foot + `</div></body></html>`
 }
 

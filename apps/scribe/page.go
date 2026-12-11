@@ -269,6 +269,7 @@ func (T *Scribe) servePage(w http.ResponseWriter, r *http.Request) {
 		// calls + readiness guard.
 		Head: ui.NewHead().
 			HTML(guideDocCSS).
+			CSS(viewerQuizCSS).
 			HTML(guideSectionCtrlCSS).
 			CSS(guideKnowledgeCSS).
 			CSS(guideSettingsCSS).
@@ -298,11 +299,11 @@ func (T *Scribe) servePage(w http.ResponseWriter, r *http.Request) {
 	page.ServeHTTP(w, r)
 }
 
-// templateOptions lists the shared document skeletons for the New modal's
+// templateOptions lists the document skeletons (scribeTemplates) for the New modal's
 // "Start from" select, with a blank first so the default is an empty body.
 func templateOptions() []ui.SelectOption {
 	out := []ui.SelectOption{{Value: "", Label: "Blank"}}
-	for _, t := range MarkdownDocTemplates {
+	for _, t := range scribeTemplates() {
 		out = append(out, ui.SelectOption{Value: t.Name, Label: t.Name, Help: t.Description})
 	}
 	return out

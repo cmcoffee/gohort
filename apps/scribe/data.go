@@ -633,7 +633,7 @@ func renderGuideHTML(g Guide, controls bool) string {
 			num = `<span class="guide-section-num">` + fmt.Sprint(i+1) + `.</span> `
 		}
 		b.WriteString(`<h2>` + num + HTMLEscape(sectionHeading(s, i)) + `</h2>`)
-		b.WriteString(`<div class="guide-section-body">` + MarkdownToHTML(bodies[i]) + `</div>`)
+		b.WriteString(`<div class="guide-section-body">` + sectionBodyHTML(bodies[i], fmt.Sprint(i+1), controls) + `</div>`)
 		b.WriteString(`</section>`)
 	}
 	if controls {
@@ -848,7 +848,7 @@ func renderRevisionHTML(rev, cur Guide, at string) string {
 			b.WriteString(`<div class="guide-rev-tag">Not in the current guide</div>`)
 		}
 		b.WriteString(`<h2>` + HTMLEscape(sectionHeading(s, i)) + `</h2>`)
-		b.WriteString(`<div class="guide-section-body">` + MarkdownToHTML(s.Markdown) + `</div>`)
+		b.WriteString(`<div class="guide-section-body">` + sectionBodyHTML(s.Markdown, fmt.Sprintf("rev-%d", i+1), false) + `</div>`)
 		b.WriteString(`</section>`)
 	}
 	b.WriteString(`</article></div>`)

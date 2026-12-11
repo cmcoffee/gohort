@@ -143,9 +143,10 @@ func guidesMCPAddSection(_ context.Context, owner string, args map[string]any) (
 		title = "New section"
 	}
 	// An MCP client is a model writing, like the co-author.
-	g.Sections = append(g.Sections, Section{ID: newID(), Title: title, Markdown: modelText(mcpStr(args, "markdown")), Order: g.nextOrder()})
+	md := modelText(mcpStr(args, "markdown"))
+	g.Sections = append(g.Sections, Section{ID: newID(), Title: title, Markdown: md, Order: g.nextOrder()})
 	saveGuideRev(udb, g, "Added section (via MCP): "+title)
-	return fmt.Sprintf("Added section %q to guide %q.", title, g.Title), nil
+	return fmt.Sprintf("Added section %q to guide %q.", title, g.Title) + quizProblems(md, "the section's Edit in Scribe"), nil
 }
 
 // mcpStr reads a string argument, tolerating a nil map / non-string value.

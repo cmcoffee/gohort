@@ -277,14 +277,14 @@ func (T *Scribe) handleNew(c *jsonapi.Call, body *newGuideForm) (any, error) {
 	return map[string]string{"id": g.ID, "title": g.Title}, nil
 }
 
-// templateBody returns the starting body for a named shared document template
-// (core MarkdownDocTemplates), or "" for an unknown / blank name.
+// templateBody returns the starting body for a named template (scribeTemplates:
+// the shared ones and Scribe's own), or "" for an unknown / blank name.
 func templateBody(name string) string {
 	name = strings.TrimSpace(name)
 	if name == "" {
 		return ""
 	}
-	for _, t := range MarkdownDocTemplates {
+	for _, t := range scribeTemplates() {
 		if strings.EqualFold(t.Name, name) {
 			return t.Body
 		}

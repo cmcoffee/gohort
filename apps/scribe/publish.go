@@ -33,6 +33,9 @@ import (
 func publishDoc(g Guide, udb Database) docs.PublishDoc {
 	// The destination cannot reach /scribe/img, so pictures travel inside.
 	g = inlineGuideImages(g, udb)
+	// Nor do the styles that make a check answerable: a wiki gets each check
+	// as plain text (quiz.go).
+	g = plainQuizGuide(g)
 	brand, siteName := docBranding()
 	return docs.PublishDoc{
 		Title:      firstNonEmpty(g.Title, "Untitled guide"),
