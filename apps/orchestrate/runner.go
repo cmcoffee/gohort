@@ -243,7 +243,7 @@ func (t *chatTurn) runPlan(msgs []ChatMessage) (steps []PlanStep, question, dire
 		}
 	}()
 
-	pr.assemblePrompt()
+	timedDo(t.prep, "prompt", pr.assemblePrompt)
 	// Closes over t.machine, not pr.mach: change_phase may have moved the
 	// turn somewhere else since, and the handoff belongs to the phase that
 	// actually ended the turn.
@@ -251,7 +251,9 @@ func (t *chatTurn) runPlan(msgs []ChatMessage) (steps []PlanStep, question, dire
 	defer pr.cancelOrch()
 
 	Debug("[orchestrate.orch] runPlan: building tool session")
+	endSess := t.prep.step("tool session")
 	pr.sess = t.newToolSession()
+	endSess()
 	// A live send: the person who typed it is waiting for the reply, which a
 	// silence may not drop (fires, dispatches and channel turns stay free to).
 	pr.sess.PersonWaiting = t.prep != nil
@@ -773,15 +775,21 @@ type catalogState struct {
 // custom and attached tools, then the log line and prompt notices. Each
 // phase is a method on the run's catalogState; the first that fails stops.
 func (pr *planRun) buildCatalog() error {
-	for _, phase := range []func() error{
-		pr.decideLeadPlans,
-		pr.catalogWorkerTools,
-		pr.catalogControlTools,
-		pr.catalogKnowTools,
-		pr.catalogAssemble,
-		pr.catalogLog,
+	for _, phase := range []struct {
+		name string
+		run  func() error
+	}{
+		{"lead plans", pr.decideLeadPlans},
+		{"worker tools", pr.catalogWorkerTools},
+		{"control tools", pr.catalogControlTools},
+		{"knowledge tools", pr.catalogKnowTools},
+		{"catalog assembly", pr.catalogAssemble},
+		{"catalog log", pr.catalogLog},
 	} {
-		if err := phase(); err != nil {
+		end := pr.t.prep.step(phase.name)
+		err := phase.run()
+		end()
+		if err != nil {
 			return err
 		}
 	}
@@ -1018,7 +1026,9 @@ func (pr *planRun) catalogAssemble() error {
 	// custom tools and is shown no index of tools it will not be offered.
 	pr.exactTools = appAgentExactTools(t.agent.ID)
 	if !pr.exactTools {
+		endCustom := t.prep.step("custom tools")
 		pr.cat.directCustomTools, pr.cat.lazyCustomPrompt = t.setupCustomTools(pr.sess)
+		endCustom()
 		pr.sys += pr.cat.lazyCustomPrompt
 		// The authoring index, when the catalog was deferred. Set during
 		// resolveWorkerTools, which ran before this point.
@@ -1032,7 +1042,10 @@ func (pr *planRun) catalogAssemble() error {
 	// this agent (AgentRecord.AttachedPipelines). Curated + tiny schema,
 	// so direct (not lazy load_tool). Wrap for activity so a pipeline run
 	// shows its tool_call / result in the convo + activity pane.
-	if attachedPipes := t.buildAttachedPipelineToolDefs(); len(attachedPipes) > 0 {
+	endPipes := t.prep.step("pipelines")
+	attachedPipes := t.buildAttachedPipelineToolDefs()
+	endPipes()
+	if len(attachedPipes) > 0 {
 		t.wrapToolsForActivity(pr.sess, attachedPipes, t.agent)
 		pr.allTools = append(pr.allTools, attachedPipes...)
 		t.noteAttachedTools(attachedPipes)
@@ -1040,7 +1053,10 @@ func (pr *planRun) catalogAssemble() error {
 	}
 	// Attached reference sources (servitor systems, workspaces, connected doc
 	// spaces). Same treatment as pipelines: curated, few, surfaced directly.
-	if attachedSrc := t.buildAttachedSourceToolDefs(pr.sess); len(attachedSrc) > 0 {
+	endSrc := t.prep.step("sources")
+	attachedSrc := t.buildAttachedSourceToolDefs(pr.sess)
+	endSrc()
+	if len(attachedSrc) > 0 {
 		t.wrapToolsForActivity(pr.sess, attachedSrc, t.agent)
 		pr.allTools = append(pr.allTools, attachedSrc...)
 		t.noteAttachedTools(attachedSrc)

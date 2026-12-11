@@ -101,6 +101,9 @@ func (t *HTTPTransport) Call(ctx context.Context, frame []byte) ([]byte, error) 
 		if authRejected(resp.StatusCode) {
 			return nil, fmt.Errorf("%w (http %d: %s)", ErrUnauthorized, resp.StatusCode, msg)
 		}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return nil, rateLimited(resp, msg)
+		}
 		return nil, fmt.Errorf("http %d: %s", resp.StatusCode, msg)
 	}
 
@@ -132,6 +135,9 @@ func (t *HTTPTransport) Notify(ctx context.Context, frame []byte) error {
 		}
 		if authRejected(resp.StatusCode) {
 			return fmt.Errorf("%w (http %d)", ErrUnauthorized, resp.StatusCode)
+		}
+		if resp.StatusCode == http.StatusTooManyRequests {
+			return rateLimited(resp, msg)
 		}
 		return fmt.Errorf("http %d", resp.StatusCode)
 	}

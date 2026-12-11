@@ -60,10 +60,10 @@ func (T *OrchestrateApp) handleSendWithAppToolsPublishing(w http.ResponseWriter,
 	// measure it, and the phases that turned out to be slow are near the front.
 	prep := startPrepClock()
 	sr := &sendRun{T: T, w: w, r: r, udb: udb, user: user, agent: agent, appTools: appTools, appBlockPub: appBlockPub, prep: prep}
-	if !sr.readRequest() {
+	if !timedOK(prep, "read request", sr.readRequest) {
 		return
 	}
-	if !sr.openSession() {
+	if !timedOK(prep, "open session", sr.openSession) {
 		return
 	}
 
@@ -74,13 +74,13 @@ func (T *OrchestrateApp) handleSendWithAppToolsPublishing(w http.ResponseWriter,
 	// they never mark seen, which is what leaves a wake unread.
 	defer func() { markSessionSeen(udb, agent.ID, sr.sess.ID) }()
 
-	sr.attachmentPreamble()
-	sr.detachContext()
+	timedDo(prep, "attachments", sr.attachmentPreamble)
+	timedDo(prep, "detach context", sr.detachContext)
 	// Bill this turn to the agent when it is done. The request tracker is
 	// this turn's own (a dispatched sub-agent shadows it with its own), so
 	// what it holds at return is exactly what this agent spent (agent_spend.go).
 	defer bankScopedSpend(sr.ctx, spendOwner(agent, user), agent)
-	sr.startRun()
+	timedDo(prep, "start run", sr.startRun)
 	defer func() {
 		sr.cancel()
 		inflightCancels.Delete(runSessKey(user, sr.sess.ID))
@@ -113,7 +113,7 @@ func (T *OrchestrateApp) handleSendWithAppToolsPublishing(w http.ResponseWriter,
 		}
 	}()
 
-	sr.recordUserMessage()
+	timedDo(prep, "record message", sr.recordUserMessage)
 	if T.LLM == nil {
 		sr.sse.Send(map[string]any{"kind": "error", "text": "worker LLM not configured"})
 		return
@@ -134,9 +134,9 @@ func (T *OrchestrateApp) handleSendWithAppToolsPublishing(w http.ResponseWriter,
 	defer releaseInjectionQueue(sr.sess.ID)
 	defer sr.keepLeftoverNotes()
 
-	sr.connectNetwork()
+	timedDo(prep, "network", sr.connectNetwork)
 	defer inflightConnectors.Delete(sr.sess.ID)
-	sr.buildTurn()
+	timedDo(prep, "build turn", sr.buildTurn)
 
 	if !sr.plan() || !sr.runSteps() || !sr.gapCheck() || !sr.synthesize() {
 		return

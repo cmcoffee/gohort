@@ -427,7 +427,7 @@ func (t *chatTurn) buildAttachedSourceToolDefs(sess *ToolSession) []AgentToolDef
 	if sess != nil {
 		sess.FindingsTo = t.poolOwner()
 	}
-	return attachedSourceToolDefs(sess, t.user, t.agent, &sourceToolNotes{empty: func(kind, item string) {
+	return attachedSourceToolDefs(sess, t.user, t.agent, &sourceToolNotes{clock: t.prep, empty: func(kind, item string) {
 		// A BREADCRUMB, not just a server log. The attachment is a
 		// frozen {kind, item_id}; when that id stops resolving — the
 		// item was removed, unshared, or re-created on the far side of
@@ -456,6 +456,9 @@ func (t *chatTurn) buildAttachedSourceToolDefs(sess *ToolSession) []AgentToolDef
 // and the tools that make changes an attachment's switch kept out. Either may
 // be nil.
 type sourceToolNotes struct {
+	// clock is the turn's prep clock, which each Source is timed on as a step
+	// of its own; nil times them all the same, for the log alone.
+	clock    *prepClock
 	empty    func(kind, item string)
 	withheld func(kind, item string, names []string)
 }
@@ -474,8 +477,17 @@ func attachedSourceToolDefs(sess *ToolSession, user string, a AgentRecord, notes
 		if kind == "" || item == "" {
 			continue
 		}
+		// Each Source timed on its own: fifty tools from one agent's Sources
+		// is one line saying how long they all took, and when that was four
+		// seconds nothing said which Source the four seconds were.
+		var clock *prepClock
+		if notes != nil {
+			clock = notes.clock
+		}
+		endSource := clock.step("source " + kind + "/" + item + " for agent=" + a.ID)
 		// Tools that make changes only when the attachment allows them.
 		all := ReferenceItemToolsWithSession(sess, user, kind, item)
+		endSource()
 		defs := sourceToolsFor(ref, all)
 		if len(defs) < len(all) && notes != nil && notes.withheld != nil {
 			var names []string

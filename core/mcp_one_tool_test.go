@@ -7,7 +7,6 @@ package core
 
 import (
 	"testing"
-	"time"
 
 	"github.com/cmcoffee/gohort/core/internal/mcpclient"
 	"github.com/cmcoffee/snugforge/kvlite"
@@ -20,7 +19,7 @@ func TestAServerOfferedAsOneToolOrMany(t *testing.T) {
 	t.Cleanup(func() { AuthDB = prev })
 	m := &MCPManager{db: db, conns: map[string]*mcpConn{}, userConns: map[string]*mcpConn{},
 		proxies: map[string]*mcpProxyTool{}, whole: map[string]*mcpServerTool{}, oneTool: map[string]bool{},
-		dialFail: map[string]time.Time{}, oauthPending: map[string]mcpPendingAuth{}}
+		dialFail: map[string]mcpDialHold{}, oauthPending: map[string]mcpPendingAuth{}}
 	cfg := MCPServerConfig{Name: "onetooltest", URL: "https://mcp.invalid/mcp", ExposeTools: true, Enabled: true, OneTool: true}
 	m.registerTools(cfg, []mcpclient.ToolDef{
 		{Name: "search", Description: "Find.", InputSchema: map[string]any{"type": "object"}},
@@ -96,7 +95,7 @@ func TestAOneToolWithNoNameLeavesTheToolsOffered(t *testing.T) {
 	t.Cleanup(func() { AuthDB = prev })
 	m := &MCPManager{db: db, conns: map[string]*mcpConn{}, userConns: map[string]*mcpConn{},
 		proxies: map[string]*mcpProxyTool{}, whole: map[string]*mcpServerTool{}, oneTool: map[string]bool{},
-		dialFail: map[string]time.Time{}, oauthPending: map[string]mcpPendingAuth{}}
+		dialFail: map[string]mcpDialHold{}, oauthPending: map[string]mcpPendingAuth{}}
 	cfg := MCPServerConfig{Name: "nonametest", URL: "https://mcp.invalid/mcp", ExposeTools: true, Enabled: true}
 	m.registerTools(cfg, []mcpclient.ToolDef{{Name: "search", Description: "Find.", InputSchema: map[string]any{"type": "object"}}})
 	m.mu.Lock()

@@ -9,7 +9,6 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/cmcoffee/snugforge/kvlite"
 
@@ -151,7 +150,7 @@ func TestOAuthTokensStayWhereTheyBelong(t *testing.T) {
 // given for the old one, and one moved within its own address keeps them.
 func TestAMovedMCPServerDropsItsTokens(t *testing.T) {
 	m := &MCPManager{db: &DBase{Store: kvlite.MemStore()}, conns: map[string]*mcpConn{}, userConns: map[string]*mcpConn{},
-		proxies: map[string]*mcpProxyTool{}, dialFail: map[string]time.Time{}}
+		proxies: map[string]*mcpProxyTool{}, dialFail: map[string]mcpDialHold{}}
 	if err := m.Save(MCPServerConfig{Name: "docs", URL: "https://docs.example/mcp", AuthMode: MCPAuthBearer}, "bearer-1"); err != nil {
 		t.Fatal(err)
 	}

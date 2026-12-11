@@ -2,6 +2,7 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -468,7 +469,7 @@ func TestAnAppsAgentRunReachesTheOwnersMCPSignInAsTheAppLendsIt(t *testing.T) {
 	db := &DBase{Store: kvlite.MemStore()}
 	m := &MCPManager{db: db, conns: map[string]*mcpConn{}, userConns: map[string]*mcpConn{},
 		proxies: map[string]*mcpProxyTool{}, whole: map[string]*mcpServerTool{}, oneTool: map[string]bool{},
-		dialFail: map[string]time.Time{}, oauthPending: map[string]mcpPendingAuth{}}
+		dialFail: map[string]mcpDialHold{}, oauthPending: map[string]mcpPendingAuth{}}
 	db.Set(mcpServersTable, "reachown", MCPServerConfig{Name: "reachown", URL: "http://127.0.0.1:1/mcp", AuthMode: MCPAuthOAuth, Enabled: true, ExposeTools: true})
 	db.Set(mcpServersTable, "reachdep", MCPServerConfig{Name: "reachdep", URL: "http://127.0.0.1:1/mcp", Enabled: true, ExposeTools: true})
 	if _, ok := m.Load("reachown"); !ok {
@@ -508,5 +509,156 @@ func TestAnAppsAgentRunReachesTheOwnersMCPSignInAsTheAppLendsIt(t *testing.T) {
 	used = nil
 	if err := call("reachdep", "bob"); refused(err) || len(used) != 0 {
 		t.Errorf("the deployment's server: %v, used %v", err, used)
+	}
+}
+
+// rateLimitingMCP is an MCP server that answers 429 to the method named in
+// refuse (with Retry-After), and answers everything else normally. It counts
+// what reached it, so a test can tell a held-off attempt from one that asked.
+type rateLimitingMCP struct {
+	refuse string
+	asked  map[string]int
+}
+
+func (s *rateLimitingMCP) serve(t *testing.T) *httptest.Server {
+	t.Helper()
+	s.asked = map[string]int{}
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req struct {
+			Method string `json:"method"`
+			ID     any    `json:"id"`
+		}
+		_ = json.NewDecoder(r.Body).Decode(&req)
+		s.asked[req.Method]++
+		if req.Method == s.refuse {
+			w.Header().Set("Retry-After", "90")
+			http.Error(w, "client rate limit exceeded", http.StatusTooManyRequests)
+			return
+		}
+		if req.ID == nil {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		var result any
+		switch req.Method {
+		case "initialize":
+			result = map[string]any{"protocolVersion": "2025-03-26", "serverInfo": map[string]any{"name": "t"}}
+		case "tools/list":
+			result = map[string]any{"tools": []any{}}
+		default:
+			result = map[string]any{"content": []map[string]any{{"type": "text", "text": "ok"}}}
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
+	}))
+	t.Cleanup(srv.Close)
+	return srv
+}
+
+func newHoldTestManager() *MCPManager {
+	return &MCPManager{db: &DBase{Store: kvlite.MemStore()}, conns: map[string]*mcpConn{}, userConns: map[string]*mcpConn{},
+		proxies: map[string]*mcpProxyTool{}, whole: map[string]*mcpServerTool{}, oneTool: map[string]bool{},
+		dialFail: map[string]mcpDialHold{}, oauthPending: map[string]mcpPendingAuth{}}
+}
+
+// A rate limited server is held off for as long as it asked, within a cap, and
+// never less than the usual backoff; any other failure gets the usual backoff.
+func TestAHoldLastsAsLongAsTheServerAsked(t *testing.T) {
+	cases := []struct {
+		name string
+		err  error
+		want time.Duration
+	}{
+		{"a dead link", errors.New("dial tcp: connection refused"), mcpRedialBackoff},
+		{"429 naming no wait", &mcpclient.RateLimitedError{}, mcpRedialBackoff},
+		{"429 naming less than the backoff", &mcpclient.RateLimitedError{After: 5 * time.Second}, mcpRedialBackoff},
+		{"429 naming two minutes", fmt.Errorf("mcp tools/list: %w", &mcpclient.RateLimitedError{After: 2 * time.Minute}), 2 * time.Minute},
+		{"429 naming two hours", &mcpclient.RateLimitedError{After: 2 * time.Hour}, mcpRateLimitMax},
+	}
+	for _, c := range cases {
+		if got := mcpHoldFor(c.err); got != c.want {
+			t.Errorf("%s: held %s, want %s", c.name, got, c.want)
+		}
+	}
+	if mcpConnectionLost(&mcpclient.RateLimitedError{After: time.Minute}) {
+		t.Error("a 429 retired the connection: the next call would be a fresh handshake to a server that asked for fewer")
+	}
+}
+
+// A person's own connection that fails to come up is held off, as a shared
+// server's is. It had no backoff at all: a server answering 429 was asked again
+// by every turn, which is what kept the limit in force. A fresh sign-in is a new
+// attempt and is not held behind the old one.
+func TestAPerUserConnectThatFailsIsHeldOff(t *testing.T) {
+	stub := &rateLimitingMCP{refuse: "tools/list"}
+	srv := stub.serve(t)
+	const server = "tracker"
+	m := newHoldTestManager()
+	m.db.Set(mcpServersTable, server, MCPServerConfig{Name: server, URL: srv.URL, AuthMode: MCPAuthOAuth, Enabled: true})
+	m.db.CryptSet(mcpServersTable, mcpOAuthTokKey(server, "alice"),
+		mcpOAuthToken{AccessToken: "good", Expiry: time.Now().Add(time.Hour)})
+
+	_, err := m.connFor("alice", server)
+	var rl *mcpclient.RateLimitedError
+	if !errors.As(err, &rl) {
+		t.Fatalf("first connect: %v, want the 429", err)
+	}
+	if left, _, held := m.dialHeld(mcpUserKey("alice", server)); !held || left < 80*time.Second {
+		t.Fatalf("not held for the 90s the server asked: held=%v left=%s", held, left)
+	}
+	before := stub.asked["initialize"]
+	_, err = m.connFor("alice", server)
+	if err == nil || !strings.Contains(err.Error(), "trying again in") || !strings.Contains(err.Error(), "http 429") {
+		t.Errorf("held connect said %v; want the last failure and when it is tried again", err)
+	}
+	if stub.asked["initialize"] != before {
+		t.Error("a held connect still asked the server")
+	}
+	// Bob's connection is his own and is not held behind alice's.
+	if _, _, held := m.dialHeld(mcpUserKey("bob", server)); held {
+		t.Error("alice's failure held bob off")
+	}
+	// bringUpUser, the restart path, is held off too.
+	m.bringUpUser("alice", MCPServerConfig{Name: server, URL: srv.URL, AuthMode: MCPAuthOAuth, Enabled: true})
+	if stub.asked["initialize"] != before {
+		t.Error("the reconnect after a restart asked a held server")
+	}
+	// Signing in again clears it.
+	m.clearDialHold(mcpUserKey("alice", server))
+	stub.refuse = ""
+	if _, err := m.connFor("alice", server); err != nil {
+		t.Errorf("after the hold was cleared: %v", err)
+	}
+	if _, _, held := m.dialHeld(mcpUserKey("alice", server)); held {
+		t.Error("a connect that worked left its hold in place")
+	}
+}
+
+// A call the server refuses as one too many keeps the connection (the link is
+// fine) and holds the next call off without asking, saying why and when.
+func TestARateLimitedCallHoldsTheNextOneOff(t *testing.T) {
+	stub := &rateLimitingMCP{refuse: "tools/call"}
+	srv := stub.serve(t)
+	const server = "wiki"
+	m := newHoldTestManager()
+	m.db.Set(mcpServersTable, server, MCPServerConfig{Name: server, URL: srv.URL, Enabled: true})
+
+	_, err := m.callToolForUser(context.Background(), "", server, "search", map[string]any{"query": "x"})
+	var rl *mcpclient.RateLimitedError
+	if !errors.As(err, &rl) {
+		t.Fatalf("first call: %v, want the 429", err)
+	}
+	m.mu.Lock()
+	conn := m.conns[server]
+	m.mu.Unlock()
+	if conn == nil || !conn.alive.Load() {
+		t.Error("a 429 retired a healthy connection")
+	}
+	_, err = m.callToolForUser(context.Background(), "", server, "search", map[string]any{"query": "x"})
+	if err == nil || !strings.Contains(err.Error(), "trying again in") {
+		t.Errorf("second call: %v; want it held off with when it is tried again", err)
+	}
+	if stub.asked["tools/call"] != 1 {
+		t.Errorf("the server was asked %d times; the held call should not have reached it", stub.asked["tools/call"])
 	}
 }

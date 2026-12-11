@@ -37,6 +37,7 @@ type prepClock struct {
 	mu       sync.Mutex
 	received time.Time
 	marks    []prepMark
+	slow     []prepMark // steps that took prepStepSlow or more, in the order they ended
 	logged   bool
 }
 
@@ -110,8 +111,71 @@ func (p *prepClock) render(emit func(string)) {
 	}
 	parts = append(parts, fmt.Sprintf("other %s", rest.Round(time.Millisecond)))
 
-	emit(fmt.Sprintf("[orchestrate.orch] prep time: %s from request received to the turn's first LLM call (%s)",
-		total.Round(time.Millisecond), strings.Join(parts, ", ")))
+	line := fmt.Sprintf("[orchestrate.orch] prep time: %s from request received to the turn's first LLM call (%s)",
+		total.Round(time.Millisecond), strings.Join(parts, ", "))
+	// The slow steps, apart from the phases: they nest (a Source inside the
+	// catalog inside the turn's setup), so adding them up would count one wait
+	// several times. They say WHERE inside a phase the time went.
+	if len(p.slow) > 0 {
+		var steps []string
+		for _, m := range p.slow {
+			steps = append(steps, fmt.Sprintf("%s %s", m.name, m.d.Round(time.Millisecond)))
+		}
+		line += "; slow steps: " + strings.Join(steps, ", ")
+	}
+	emit(line)
+}
+
+// prepStepSlow is where a step is named on its own. Under it a step is noise;
+// over it, it is a share of a wait somebody felt.
+var prepStepSlow = time.Second
+
+// prepStepStill is when a step that has not finished says so while it runs. A
+// step that hangs never reaches its own line, and a turn that never reaches
+// its model never logs the prep line, so a hang has to name itself in flight.
+// Observed: a turn sat 46 seconds after "building temp tool defs" with nothing
+// in the log to say which of the steps after it was waiting.
+var prepStepStill = 10 * time.Second
+
+// step times one named step of the turn's setup. The returned func ends it:
+// a step of prepStepSlow or more is logged as it ends and listed on the prep
+// line, and one still running at prepStepStill logs that it is. Safe on a nil
+// clock, which still logs, so a run with no person waiting (a fire, a
+// delegation) names its slow steps too.
+func (p *prepClock) step(name string) func() {
+	began := time.Now()
+	still := time.AfterFunc(prepStepStill, func() {
+		Log("[orchestrate.orch] prep: still in %s after %s", name, prepStepStill)
+	})
+	return func() {
+		still.Stop()
+		d := time.Since(began)
+		if d < prepStepSlow {
+			return
+		}
+		Log("[orchestrate.orch] prep: %s took %s", name, d.Round(time.Millisecond))
+		if p == nil {
+			return
+		}
+		p.mu.Lock()
+		p.slow = append(p.slow, prepMark{name, d})
+		p.mu.Unlock()
+	}
+}
+
+// timedOK and timedDo run one phase of the send as a step of the prep clock:
+// the phases before the catalog were the "other" a 43-second wait was filed
+// under, with nothing to say which of them it was.
+func timedOK(p *prepClock, name string, phase func() bool) bool {
+	end := p.step(name)
+	defer end()
+	return phase()
+}
+
+func timedDo(p *prepClock, name string, phase func()) {
+	end := p.step(name)
+	defer end()
+	phase()
 }
 
 // prepSlowThreshold is where a wait stops being invisible to the person having

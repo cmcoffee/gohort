@@ -51,6 +51,49 @@ func mcpCallTimeout() time.Duration { return TuneDuration("tune_mcp_call_timeout
 // failing tool — turns that into minutes of a stalled turn.
 const mcpRedialBackoff = 30 * time.Second
 
+// mcpRateLimitMax caps how long a server's own Retry-After holds its connects
+// and calls off: a server that names an hour must not leave a connector
+// unusable for the hour on our side.
+const mcpRateLimitMax = 10 * time.Minute
+
+// mcpSlowWait is where a connect or a token wait earns a line of its own. Under
+// it the wait is routine; over it a person waiting on a turn can feel it, and
+// without the line nothing says which server they were waiting on. A turn that
+// stalled 46 seconds after a 429 from one server logged nothing at all while it
+// waited.
+const mcpSlowWait = time.Second
+
+// mcpDialHold is a connection held off after a failure: until when, and the
+// failure, so a call refused in the meantime says why.
+type mcpDialHold struct {
+	until time.Time
+	why   string
+}
+
+// mcpHoldFor is how long to hold a connection off after err: the server's own
+// Retry-After when it rate limited us (within mcpRateLimitMax), and never less
+// than the usual backoff.
+func mcpHoldFor(err error) time.Duration {
+	wait := mcpRedialBackoff
+	var rl *mcpclient.RateLimitedError
+	if errors.As(err, &rl) && rl.After > wait {
+		wait = min(rl.After, mcpRateLimitMax)
+	}
+	return wait
+}
+
+// mcpUserKey is a per-user OAuth connection's key: in userConns, and in
+// dialFail beside the shared servers' plain names, which cannot collide with it.
+func mcpUserKey(user, server string) string { return user + "\x00" + server }
+
+// mcpWho names whose connection a log line is about: nobody's for a shared one.
+func mcpWho(user string) string {
+	if user == "" {
+		return ""
+	}
+	return fmt.Sprintf(" for user %q", user)
+}
+
 func init() {
 	RegisterTunable(TunableSpec{Key: "tune_mcp_handshake_timeout", Category: "Integrations", Label: "MCP handshake timeout", Help: "Caps initialize + tools/list when connecting to an MCP server.", Kind: KindSeconds, Default: 20, Min: 4, Max: 120})
 	RegisterTunable(TunableSpec{Key: "tune_mcp_call_timeout", Category: "Integrations", Label: "MCP call timeout", Help: "Caps a single MCP tools/call invocation.", Kind: KindSeconds, Default: 55, Min: 10, Max: 300})
@@ -132,7 +175,7 @@ type MCPManager struct {
 	conns     map[string]*mcpConn      // SHARED connections (none/bearer/secure_api): server name -> conn
 	userConns map[string]*mcpConn      // PER-USER oauth connections: user+"\x00"+server -> conn
 	proxies   map[string]*mcpProxyTool // exposed name (see mcpExposedName) -> registered proxy (register-once)
-	dialFail  map[string]time.Time     // server name -> when its last connect attempt failed (redial backoff)
+	dialFail  map[string]mcpDialHold   // server name, or mcpUserKey for a per-user connection -> held off after a failure
 
 	dialMu sync.Mutex // serializes on-demand redials so one dead server is dialed once, not once per waiting turn
 
@@ -161,7 +204,7 @@ func MCP() *MCPManager {
 			proxies:      map[string]*mcpProxyTool{},
 			whole:        map[string]*mcpServerTool{},
 			oneTool:      map[string]bool{},
-			dialFail:     map[string]time.Time{},
+			dialFail:     map[string]mcpDialHold{},
 			oauthPending: map[string]mcpPendingAuth{},
 		}
 	}
@@ -480,7 +523,7 @@ func (m *MCPManager) Reload() {
 func (m *MCPManager) bringUp(cfg MCPServerConfig) {
 	conn, err := m.connect(cfg)
 	if err != nil {
-		m.noteDialFailure(cfg.Name)
+		m.noteDialFailure(cfg.Name, err)
 		Warn("[mcp] %q connect failed: %v", cfg.Name, err)
 		return
 	}
@@ -510,33 +553,88 @@ func (m *MCPManager) adoptConn(cfg MCPServerConfig, conn *mcpConn) {
 	Log("[mcp] %q connected: %d tool(s)", cfg.Name, len(conn.tools))
 }
 
-// noteDialFailure starts the backoff window for a server that would not
-// connect.
-func (m *MCPManager) noteDialFailure(name string) {
+// noteDialFailure holds a connection off after err, for mcpHoldFor(err). key
+// is the server's name for a shared connection, mcpUserKey for a user's own.
+func (m *MCPManager) noteDialFailure(key string, err error) {
 	m.mu.Lock()
-	m.dialFail[name] = time.Now()
+	m.dialFail[key] = mcpDialHold{until: time.Now().Add(mcpHoldFor(err)), why: err.Error()}
 	m.mu.Unlock()
+}
+
+// dialHeld reports whether key is still held off after a failure: for how much
+// longer, and the failure.
+func (m *MCPManager) dialHeld(key string) (time.Duration, string, bool) {
+	m.mu.Lock()
+	h, ok := m.dialFail[key]
+	m.mu.Unlock()
+	if !ok {
+		return 0, "", false
+	}
+	left := time.Until(h.until)
+	if left <= 0 {
+		return 0, "", false
+	}
+	return left, h.why, true
+}
+
+// clearDialHold ends a hold: the connection came up, or the person signed in
+// again and the next attempt is a different one.
+func (m *MCPManager) clearDialHold(key string) {
+	m.mu.Lock()
+	delete(m.dialFail, key)
+	m.mu.Unlock()
+}
+
+// heldErr is what a connect or call refused during a hold says: which server,
+// what went wrong last, and when it will be tried again, so the model can tell
+// the person instead of calling it again at once.
+func heldErr(server string, left time.Duration, why string) error {
+	return fmt.Errorf("mcp server %q is not being asked right now: the last attempt failed (%s); trying again in %s",
+		server, why, left.Round(time.Second))
 }
 
 // connect builds a SHARED client (none/bearer/secure_api auth) and
 // enumerates tools.
 func (m *MCPManager) connect(cfg MCPServerConfig) (*mcpConn, error) {
-	return m.dialMCP(cfg, m.authorizer(cfg))
+	return m.dialMCP(cfg, "", m.authorizer(cfg))
 }
 
 // dialMCP builds a client with the given authorizer, performs the
 // handshake, and enumerates tools. Shared by the shared-connection path
 // and the per-user oauth path (which passes a per-user authorizer).
-func (m *MCPManager) dialMCP(cfg MCPServerConfig, auth mcpclient.Authorizer) (*mcpConn, error) {
+//
+// user is whose connection it is, "" for a shared one; it only names the
+// connection in the line a slow connect logs.
+func (m *MCPManager) dialMCP(cfg MCPServerConfig, user string, auth mcpclient.Authorizer) (*mcpConn, error) {
 	tr := mcpclient.NewHTTPTransport(cfg.URL, mcpclient.HTTPOptions{Auth: auth})
 	cl := mcpclient.New(tr)
 	ctx, cancel := context.WithTimeout(context.Background(), mcpHandshakeTimeout())
 	defer cancel()
+	// Timed in its two halves: initialize carries the token (a refresh, or a
+	// wait on someone else's, happens inside it), tools/list is the server.
+	began := time.Now()
+	var initTook time.Duration
+	slow := func(err error) {
+		took := time.Since(began)
+		if took < mcpSlowWait {
+			return
+		}
+		result := "connected"
+		if err != nil {
+			result = err.Error()
+		}
+		Log("[mcp] %q connect%s took %s (initialize %s, tools/list %s): %s", cfg.Name, mcpWho(user),
+			took.Round(time.Millisecond), initTook.Round(time.Millisecond), (took - initTook).Round(time.Millisecond), result)
+	}
 	if err := cl.Initialize(ctx); err != nil {
+		initTook = time.Since(began)
+		slow(err)
 		cl.Close()
 		return nil, err
 	}
+	initTook = time.Since(began)
 	tools, err := cl.ListTools(ctx)
+	slow(err)
 	if err != nil {
 		cl.Close()
 		return nil, err
@@ -550,17 +648,29 @@ func (m *MCPManager) dialMCP(cfg MCPServerConfig, auth mcpclient.Authorizer) (*m
 // the global tool schema + reference source (idempotent — the schema is
 // identical for every user; only the call HANDLER dispatches per-user).
 func (m *MCPManager) bringUpUser(user string, cfg MCPServerConfig) {
-	conn, err := m.dialMCP(cfg, m.oauthAuthorizer(user, cfg.Name))
+	key := mcpUserKey(user, cfg.Name)
+	// Held off after a failure, as a shared server's redial is. A per-user
+	// connection had no backoff at all, so a server answering 429 was asked
+	// again by every turn, which kept the limit in force.
+	if left, why, held := m.dialHeld(key); held {
+		Log("[mcp] %q oauth connect for user %q skipped: the last attempt failed (%s); trying again in %s",
+			cfg.Name, user, why, left.Round(time.Second))
+		return
+	}
+	conn, err := m.dialMCP(cfg, user, m.oauthAuthorizer(user, cfg.Name))
 	if err != nil {
 		// Rejected at the handshake: same recovery as a rejected call, or the
-		// next dial presents the same dead token and fails identically.
+		// next dial presents the same dead token and fails identically. Not
+		// held off: the renewed token is the next attempt's whole point.
 		if errors.Is(err, mcpclient.ErrUnauthorized) {
 			m.invalidateOAuthToken(cfg.Name, user)
+		} else {
+			m.noteDialFailure(key, err)
 		}
 		Warn("[mcp] %q oauth connect for user %q failed: %v", cfg.Name, user, err)
 		return
 	}
-	key := user + "\x00" + cfg.Name
+	m.clearDialHold(key)
 	m.mu.Lock()
 	if old := m.userConns[key]; old != nil {
 		old.client.Close()
@@ -642,11 +752,22 @@ func (m *MCPManager) callTool(user, server, rawName string, args map[string]any)
 // callToolForUser dispatches honoring the caller's context (the
 // reference-source Fetch path passes a request ctx + the real user).
 func (m *MCPManager) callToolForUser(ctx context.Context, user, server, rawName string, args map[string]any) (string, error) {
+	// A server that rate limited us is not asked again until it said to be:
+	// each refused call is more of the asking it refused.
+	hold := m.holdKey(user, server)
+	if left, why, held := m.dialHeld(hold); held {
+		return "", heldErr(server, left, why)
+	}
 	conn, err := m.connFor(user, server)
 	if err != nil {
 		return "", err
 	}
 	out, err := conn.client.CallTool(ctx, rawName, args)
+	var rl *mcpclient.RateLimitedError
+	if errors.As(err, &rl) {
+		m.noteDialFailure(hold, err)
+		Warn("[mcp] %q rate limited %s%s: holding its calls off for %s", server, rawName, mcpWho(user), mcpHoldFor(err))
+	}
 	// Credential refused. Clear the access token (keeping the refresh token) so
 	// the next call mints a fresh one and works, instead of every later call
 	// repeating this 401 until somebody reconnects by hand. THIS call still
@@ -670,6 +791,16 @@ func (m *MCPManager) callToolForUser(ctx context.Context, user, server, rawName 
 	return out, err
 }
 
+// holdKey is the dialFail key a call to server by user is held under: the
+// user's own connection for a per-user OAuth server, the server's for a shared
+// one.
+func (m *MCPManager) holdKey(user, server string) string {
+	if cfg, ok := m.Load(server); ok && cfg.AuthMode == MCPAuthOAuth && user != "" {
+		return mcpUserKey(user, server)
+	}
+	return server
+}
+
 // mcpConnectionLost reports whether a failed call means the CONNECTION is
 // unusable, as opposed to the call itself having failed.
 //
@@ -685,6 +816,13 @@ func mcpConnectionLost(err error) bool {
 	}
 	// The caller's deadline, not the server's health.
 	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return false
+	}
+	// Rate limited: the link is fine and the server is busy with us. Retiring
+	// it would make the next call a fresh handshake, which is two more requests
+	// to a server that asked for fewer.
+	var rl *mcpclient.RateLimitedError
+	if errors.As(err, &rl) {
 		return false
 	}
 	// The server answered — the answer was an error.
@@ -721,7 +859,7 @@ func (m *MCPManager) connFor(user, server string) (*mcpConn, error) {
 		if user == "" {
 			return nil, fmt.Errorf("mcp server %q needs per-user authorization (no user in this context)", server)
 		}
-		key := user + "\x00" + server
+		key := mcpUserKey(user, server)
 		m.mu.Lock()
 		conn := m.userConns[key]
 		m.mu.Unlock()
@@ -733,16 +871,23 @@ func (m *MCPManager) connFor(user, server string) (*mcpConn, error) {
 			// (RunWithSession) rather than dead-ending on this string.
 			return nil, MCPNotConnectedError{Server: server}
 		}
-		fresh, err := m.dialMCP(cfg, m.oauthAuthorizer(user, server))
+		if left, why, held := m.dialHeld(key); held {
+			return nil, heldErr(server, left, why)
+		}
+		fresh, err := m.dialMCP(cfg, user, m.oauthAuthorizer(user, server))
 		if err != nil {
 			// Same recovery as bringUpUser: a handshake refused on the stored
 			// token must clear it, or the next attempt presents the same dead
-			// token and fails the same way, forever.
+			// token and fails the same way, forever. Anything else holds the
+			// connection off, as a shared server's failed redial does.
 			if errors.Is(err, mcpclient.ErrUnauthorized) {
 				m.invalidateOAuthToken(server, user)
+			} else {
+				m.noteDialFailure(key, err)
 			}
 			return nil, err
 		}
+		m.clearDialHold(key)
 		m.mu.Lock()
 		if conn != nil {
 			// Retired, not merely replaced: this path also runs when a
@@ -772,24 +917,26 @@ func (m *MCPManager) connFor(user, server string) (*mcpConn, error) {
 // redial builds a shared connection on demand, at most once per backoff
 // window per server, and installs it.
 func (m *MCPManager) redial(cfg MCPServerConfig) (*mcpConn, error) {
+	asked := time.Now()
 	m.dialMu.Lock()
 	defer m.dialMu.Unlock()
+	if waited := time.Since(asked); waited >= mcpSlowWait {
+		Log("[mcp] %q: waited %s for another connect to finish", cfg.Name, waited.Round(time.Millisecond))
+	}
 	// Re-check under the dial lock: while this caller waited, another may
 	// have connected the very server it is about to dial.
 	m.mu.Lock()
 	conn := m.conns[cfg.Name]
-	last, failed := m.dialFail[cfg.Name]
 	m.mu.Unlock()
 	if conn != nil && conn.alive.Load() {
 		return conn, nil
 	}
-	if failed && time.Since(last) < mcpRedialBackoff {
-		return nil, fmt.Errorf("mcp server %q is not connected (a connection attempt failed %s ago; retrying shortly)",
-			cfg.Name, time.Since(last).Round(time.Second))
+	if left, why, held := m.dialHeld(cfg.Name); held {
+		return nil, heldErr(cfg.Name, left, why)
 	}
 	fresh, err := m.connect(cfg)
 	if err != nil {
-		m.noteDialFailure(cfg.Name)
+		m.noteDialFailure(cfg.Name, err)
 		return nil, fmt.Errorf("mcp server %q is not connected: %w", cfg.Name, err)
 	}
 	m.adoptConn(cfg, fresh)
@@ -948,7 +1095,16 @@ func (m *MCPManager) validOAuthToken(user, server string) (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
-	if !ReauthWait(ctx, user, mcpReauthKey(server)) {
+	began := time.Now()
+	back := ReauthWait(ctx, user, mcpReauthKey(server))
+	if took := time.Since(began); took >= mcpSlowWait {
+		result := "reconnected"
+		if !back {
+			result = "gave up"
+		}
+		Log("[mcp] %q: waited %s for user %q to reconnect: %s", server, took.Round(time.Millisecond), user, result)
+	}
+	if !back {
 		return "", MCPNotConnectedError{Server: server}
 	}
 	// Reconnected while we held. Resolve once more; a second dead end is
@@ -963,8 +1119,14 @@ func (m *MCPManager) validOAuthToken(user, server string) (string, error) {
 // reports that the refresh token is dead and a reconnect is already being
 // asked for, so the caller should wait for it (outside the lock) and retry.
 func (m *MCPManager) resolveOAuthToken(user, server string) (_ string, wait bool, _ error) {
+	asked := time.Now()
 	m.oauthMu.Lock()
 	defer m.oauthMu.Unlock()
+	// One lock for every user's refresh, so one slow token endpoint is felt by
+	// everyone waiting here; the line says so.
+	if waited := time.Since(asked); waited >= mcpSlowWait {
+		Log("[mcp] %q token for user %q: waited %s for another token refresh to finish", server, user, waited.Round(time.Millisecond))
+	}
 	// RAW: a record with only a refresh token is the state a 401 leaves, and
 	// resolving it is precisely this function's job. The gated load would call
 	// it "no token" and dead-end on a reconnect the user does not need.
@@ -986,7 +1148,15 @@ func (m *MCPManager) resolveOAuthToken(user, server string) (_ string, wait bool
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	refreshing := time.Now()
 	nt, err := mcpRefreshAccess(ctx, cfg, tok)
+	if took := time.Since(refreshing); took >= mcpSlowWait {
+		result := "renewed"
+		if err != nil {
+			result = err.Error()
+		}
+		Log("[mcp] %q token refresh for user %q took %s: %s", server, user, took.Round(time.Millisecond), result)
+	}
 	if err != nil {
 		// The refresh token itself is finished — revoked, expired, or already
 		// rotated away. No number of retries brings it back, so clear the
@@ -1373,6 +1543,9 @@ func (m *MCPManager) CompleteOAuth(state, code, completingUser string) error {
 		return fmt.Errorf("token exchange: %w", err)
 	}
 	m.saveOAuthToken(p.server, p.user, tok)
+	// A fresh sign-in is a different attempt from the one that failed: it is
+	// not held off behind it.
+	m.clearDialHold(mcpUserKey(p.user, p.server))
 	if cfg, ok := m.Load(p.server); ok {
 		go m.bringUpUser(p.user, cfg)
 	}

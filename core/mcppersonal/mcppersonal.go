@@ -416,7 +416,19 @@ func connect(ctx context.Context, s Server) (*mcpclient.Client, error) {
 	c := mcpclient.New(mcpclient.NewHTTPTransport(s.URL, mcpclient.HTTPOptions{Auth: auth, Client: httpClient(s.Owner)}))
 	hctx, cancel := context.WithTimeout(ctx, TuneDuration("tune_mcp_handshake_timeout"))
 	defer cancel()
-	if err := c.Initialize(hctx); err != nil {
+	// A slow connect says so, naming the server: the sign-in (a token refresh,
+	// or a wait on someone else's) happens inside initialize, and a turn
+	// waiting on it otherwise shows nothing at all.
+	began := time.Now()
+	err := c.Initialize(hctx)
+	if took := time.Since(began); took >= time.Second {
+		result := "connected"
+		if err != nil {
+			result = err.Error()
+		}
+		Log("[mcp] %s's server %q took %s to connect: %s", s.Owner, s.Name, took.Round(time.Millisecond), result)
+	}
+	if err != nil {
 		c.Close()
 		return nil, signInErr(s, err)
 	}
