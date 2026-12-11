@@ -445,8 +445,14 @@ func CleanSourceTitle(title, fallback string) string {
 				last = strings.TrimSuffix(last, ".pdf")
 				last = strings.ReplaceAll(last, "-", " ")
 				last = strings.ReplaceAll(last, "_", " ")
+				// Cut at a word, and say it was cut: a cut mid-word
+				// ("Military Artificial Intelligen") reads as a typo.
 				if len(last) > 60 {
-					last = last[:60]
+					cut := last[:60]
+					if i := strings.LastIndex(cut, " "); i > 20 {
+						cut = cut[:i]
+					}
+					last = strings.TrimSpace(cut) + "..."
 				}
 				// If the cleaned segment is still unreadable, try earlier segments.
 				if IsUnreadableTitle(last) {

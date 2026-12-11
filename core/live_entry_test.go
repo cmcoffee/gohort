@@ -421,87 +421,63 @@ func TestAPipelineRunIsPaidForByItsPerson(t *testing.T) {
 	}
 }
 
-// Each viewer sees their own work as rows, and everyone else's as counts:
-// how many people, agents, apps, and how much waits. A session a parent
-// spawned is part of its parent's work and is not counted twice. A peer
-// borrowing this machine is a row for everyone (the framework wrote it);
-// work nobody owns is a row for an administrator only. With no accounts at
-// all there is nobody to keep anything from, and everything is a row.
-func TestEachViewerSeesTheirOwnWorkAndCountsOfTheRest(t *testing.T) {
+// Each viewer sees everyone's running work, with the details of anyone
+// else's masked: the label (what they asked) and a command's output (Detail).
+// "You" marks only the viewer's own. Stop is kept for their own, and for an
+// administrator. Work nobody owns that only an administrator can stop is
+// theirs alone. With no accounts there is nobody to keep anything from.
+func TestEachViewerSeesEveryonesWorkWithOthersMasked(t *testing.T) {
 	withUsers(t) // dale, an administrator
 	AuthSetUser(AuthDB(), "dana", "pw", false)
 	AuthSetUser(AuthDB(), "cy", "pw", false)
 	entries := []LiveEntry{
-		{ID: "dana-chat", App: "helper", Label: "my question", Owner: "dana", Agent: true},
-		{ID: "cy-chat", App: "Tax helper", Label: "their question", Owner: "cy", Agent: true},
-		{ID: "cy-sub", App: "Tax helper", Label: "  ↳ sub", Owner: "cy", Agent: true},
-		{ID: "cy-child", App: "Research", Label: "child", Owner: "cy", Spawned: true},
-		{ID: "dale-research", App: "Research", Label: "dale's topic", Owner: "dale"},
-		{ID: "dale-queued", App: "Debate", Label: "queued topic", Owner: "dale", Queued: true},
-		{ID: "unowned-queued", App: "Debate", Label: "q", Queued: true},
+		{ID: "dana-chat", App: "helper", Label: "my question", Status: "round 2", Detail: "my output", Owner: "dana", CancelURL: "/stop/1"},
+		{ID: "cy-chat", App: "Tax helper", Label: "their question", Status: "round 3", Detail: "their output", Owner: "cy", CancelURL: "/stop/2"},
+		{ID: "cy-sub", App: "Tax helper", Label: "  ↳ sub", Owner: "cy"},
 		{ID: "peer", App: "Peer studio", Label: "Peer studio - running a model", PublicLabel: true},
-		{ID: "nobody", App: "Orchestrate", Label: "Orchestrate agent work", PublicLabel: true, AdminOnly: true, Agent: true},
+		{ID: "nobody", App: "Orchestrate", Label: "Orchestrate agent work", PublicLabel: true, AdminOnly: true, CancelURL: "/stop/3"},
 	}
-	ids := func(rows []LiveEntry) string {
+	view := func(rows []LiveEntry) string {
 		var out []string
 		for _, e := range rows {
-			s := e.ID
-			if e.Mine {
-				s += "*"
+			s := e.ID + "=" + e.Label + "|" + e.Status
+			if e.You {
+				s += "|You"
+			}
+			if e.CancelURL != "" {
+				s += "|stop"
 			}
 			out = append(out, s)
 		}
-		return strings.Join(out, ",")
+		return strings.Join(out, "; ")
 	}
-
-	rows, others := SplitLive(asUser(t, "/api/live", "dana"), entries)
-	if got := ids(rows); got != "dana-chat*,peer" {
-		t.Errorf("dana's rows: %s", got)
+	for _, c := range []struct {
+		r    *http.Request
+		want string
+	}{
+		{asUser(t, "/api/live", "dana"), "dana-chat=my question|round 2 - my output|You|stop; cy-chat=Tax helper - cy|round 3; cy-sub=  ↳ Tax helper - cy|; peer=Peer studio - running a model|"},
+		{asUser(t, "/api/live", "dale"), "dana-chat=helper - dana|round 2|stop; cy-chat=Tax helper - cy|round 3|stop; cy-sub=  ↳ Tax helper - cy|; peer=Peer studio - running a model|; nobody=Orchestrate agent work||stop"},
+		{httptest.NewRequest("GET", "/api/live", nil), "dana-chat=helper - dana|round 2; cy-chat=Tax helper - cy|round 3; cy-sub=  ↳ Tax helper - cy|; peer=Peer studio - running a model|"},
+	} {
+		got := LiveFor(c.r, entries)
+		if view(got) != c.want {
+			t.Errorf("%s:\n got %s\nwant %s", AuthCurrentUser(c.r), view(got), c.want)
+		}
+		// Twice is the same as once: the Monitor's view goes through it again.
+		if again := view(LiveFor(c.r, got)); again != c.want {
+			t.Errorf("%s, applied twice:\n got %s", AuthCurrentUser(c.r), again)
+		}
 	}
-	// Work nobody owns is counted for everyone but an administrator, who has
-	// it as a row: it runs on the same machine.
-	if got := others.String(); got != "2 users · 3 agents · 1 app · 2 waiting" {
-		t.Errorf("dana's tally of the rest: %q", got)
-	}
-
-	rows, others = SplitLive(asUser(t, "/api/live", "dale"), entries)
-	if got := ids(rows); got != "dale-research*,dale-queued*,peer,nobody" {
-		t.Errorf("the administrator's rows: %s", got)
-	}
-	if got := others.String(); got != "2 users · 3 agents · 1 waiting" {
-		t.Errorf("the administrator's tally: %q", got)
-	}
-
-	rows, others = SplitLive(httptest.NewRequest("GET", "/api/live", nil), entries)
-	if got := ids(rows); got != "peer" || others.Empty() {
-		t.Errorf("signed out: rows %s, tally %q", got, others.String())
+	if entries[1].Label != "their question" || entries[1].Detail != "their output" {
+		t.Error("LiveFor changed the entries it was given")
 	}
 
 	prev := AuthDB
 	AuthDB = nil
 	t.Cleanup(func() { AuthDB = prev })
-	rows, others = SplitLive(httptest.NewRequest("GET", "/api/live", nil), entries)
-	if len(rows) != len(entries) || !others.Empty() || !rows[0].Mine {
-		t.Errorf("no accounts: every entry is a row of the viewer's, got %s, tally %q", ids(rows), others.String())
-	}
-}
-
-func TestATallySaysOnlyWhatIsThere(t *testing.T) {
-	for _, c := range []struct {
-		t    LiveTally
-		want string
-	}{
-		{LiveTally{}, ""},
-		{LiveTally{Users: 1, Agents: 1}, "1 user · 1 agent"},
-		{LiveTally{Apps: 2, Waiting: 1}, "2 apps · 1 waiting"},
-		{LiveTally{Users: 3, Agents: 4, Apps: 1, Waiting: 2}, "3 users · 4 agents · 1 app · 2 waiting"},
-	} {
-		if got := c.t.String(); got != c.want {
-			t.Errorf("%+v: %q, want %q", c.t, got, c.want)
-		}
-	}
-	if (LiveTally{Users: 2}).Empty() != true || (LiveTally{Waiting: 1}).Running() {
-		t.Error("people with nothing running or waiting is nothing to show; waiting is not running")
+	rows := LiveFor(httptest.NewRequest("GET", "/api/live", nil), entries)
+	if len(rows) != len(entries) || rows[1].Label != "their question" || rows[1].You {
+		t.Errorf("no accounts: every entry unmasked and nobody's badge, got %s", view(rows))
 	}
 }
 
@@ -534,10 +510,10 @@ func TestQueuedWorkKeepsItsOwner(t *testing.T) {
 	}
 }
 
-// Work an app started itself (ForAppUsers, no owner) is the own work of anyone
-// who can open the app, as a row under their jobs with its label; to someone
-// who cannot open it, it is only counted. With an owner, the flag changes
-// nothing: the work is that person's.
+// Work an app started itself (ForAppUsers, no owner) shows its label to
+// anyone who can open the app, without the You badge (nobody started it);
+// to someone who cannot open it, it is masked like anyone else's. With an
+// owner, the flag changes nothing: the work is that person's.
 func TestAnAppsOwnWorkIsTheirsWhoCanOpenIt(t *testing.T) {
 	withUsers(t) // dale, an administrator
 	AuthSetUser(AuthDB(), "dana", "pw", false)
@@ -549,30 +525,26 @@ func TestAnAppsOwnWorkIsTheirsWhoCanOpenIt(t *testing.T) {
 		{ID: "cys", App: "Blog", Label: "cy's topic", Path: "/blog", Owner: "cy", ForAppUsers: true},
 	}
 	for _, c := range []struct {
-		who, rows, tally string
+		who, want string
 	}{
-		{"dana", "daily*", "1 user · 1 app"},
-		{"dale", "daily*", "1 user · 1 app"},
-		{"cy", "cys*", "1 app"},
+		{"dana", "today's topic,Blog - cy"},
+		{"dale", "today's topic,Blog - cy"},
+		{"cy", "Blog - another user,cy's topic+You"},
 	} {
-		rows, others := SplitLive(asUser(t, "/api/live", c.who), entries)
 		var got []string
-		for _, e := range rows {
-			s := e.ID
-			if e.Mine {
-				s += "*"
+		for _, e := range LiveFor(asUser(t, "/api/live", c.who), entries) {
+			s := e.Label
+			if e.You {
+				s += "+You"
 			}
 			got = append(got, s)
 		}
-		if strings.Join(got, ",") != c.rows {
-			t.Errorf("%s's rows: %v, want %s", c.who, got, c.rows)
-		}
-		if others.String() != c.tally {
-			t.Errorf("%s's tally: %q, want %q", c.who, others.String(), c.tally)
+		if strings.Join(got, ",") != c.want {
+			t.Errorf("%s's rows: %v, want %s", c.who, got, c.want)
 		}
 	}
 	// Signed out is nobody who can open anything.
-	if rows, _ := SplitLive(httptest.NewRequest("GET", "/api/live", nil), entries); len(rows) != 0 {
-		t.Errorf("signed out saw %v", rows)
+	if rows := LiveFor(httptest.NewRequest("GET", "/api/live", nil), entries); rows[0].Label == "today's topic" {
+		t.Errorf("signed out saw the app's own label: %v", rows)
 	}
 }

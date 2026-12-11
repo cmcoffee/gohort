@@ -9,6 +9,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // consoleRunRow is one card in the Runs pane: the ledger's metadata for a run
@@ -326,7 +327,7 @@ func (T *OrchestrateApp) Activity(user, run string) []ActivityRow {
 				activity += ", last tool: " + s.LastTool
 			}
 		default:
-			activity = s.Status + " " + shortElapsed(now.Sub(s.EndedAt)) + " ago: took " + shortElapsed(s.EndedAt.Sub(s.StartedAt))
+			activity = s.Status + " " + textutil.Ago(now.Sub(s.EndedAt)) + ": took " + shortElapsed(s.EndedAt.Sub(s.StartedAt))
 			if s.Round > 0 {
 				activity += fmt.Sprintf(" (%d rounds)", s.Round)
 			}

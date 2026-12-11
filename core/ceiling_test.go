@@ -438,11 +438,12 @@ const (
 	// that says nothing (a Bedrock application profile's ARN) a name and the
 	// model it runs, which the admin picker shows (HEAD stood at the edge of
 	// the slack, 2474).
-	// 2451-2452: LiveTally and SplitLive, a viewer's own running work as
-	// rows and everyone else's as counts. Core decides it once for every
-	// surface (/api/live, the dashboard), and the Monitor, which keeps
-	// finished work of its own beside the feed, splits it the same way
-	// (HEAD stood at the edge of the slack, 2475).
+	// 2451-2452: LiveFor and LiveDetailsNote, everyone's running work with
+	// the details of anyone else's masked, and the note that says so. Core
+	// decides it once for every surface (/api/live, the dashboard), and the
+	// Monitor, which keeps finished work of its own beside the feed, views
+	// it the same way and says the same note. (They took the places of
+	// LiveTally and SplitLive, which counted other people's work instead.)
 	coreExportCeiling = 2452
 
 	// coreExportSlack is a small band on the export count only. A file here

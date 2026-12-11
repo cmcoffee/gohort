@@ -219,7 +219,7 @@ Add `WebPath()` / `WebName()` / `WebDesc()` / `Routes()` and it gets a web dashb
 | `publish` | Sends finished documents out to Confluence and other destinations, and keeps them updated |
 | `anvil` | A coding assistant on a repository, a folder on this server, or one of your apps. It reads before it edits, runs the project's check, and every edit can be reverted; commit and push, or download the changes as a patch or bundle |
 | `codewriter` | Shell scripts, SQL queries and code snippets with an LLM co-editor |
-| `monitor` | Live view of your own agents and apps at work, with Cancel beside each run; other people's work shows only as counts (users, agents, apps, waiting), never what they asked |
+| `monitor` | Live view of what every agent and app is doing right now, with Cancel beside your own runs; other people's work shows whose it is and how it is going, never what they asked |
 | `mcpserver` | Expose gohort agents to an external MCP client (e.g. Claude Desktop) |
 | `customapps` | Host for Builder-made apps (the My Apps tile) at `/apps/<slug>/`: declarative sections (form, table, chart, chat, workbench, pipeline, or a raw HTML canvas), a per-app record store, sandboxed data/action scripts, schedules, sharing with signed-in people and teams (with managers), and a history of every change that an export can carry, so a copy elsewhere can take the author's later updates ([guide](docs/apps.md)) |
 | `hello` | Minimal scaffold for a new app |

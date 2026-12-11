@@ -38,11 +38,11 @@ func TestRunningFirstThenFinishedNewestFirst(t *testing.T) {
 	agents := []orchestrate.ActivityRow{
 		{Agent: "helper", ID: "run-1", Running: true, Cancellable: true, Activity: "● running: 12s", Goto: "/orchestrate/?agent=h"},
 		{Agent: "↳ sub", ID: "run-2", Running: true},
-		{Agent: "old", ID: "run-0", Activity: "completed 5m0s ago", Ended: now.Add(-5 * time.Minute)},
+		{Agent: "old", ID: "run-0", Activity: "completed 5 minutes ago", Ended: now.Add(-5 * time.Minute)},
 	}
 	entries := []LiveEntry{
-		{ID: "run-1", App: "helper", URL: runLinkPrefix + "run-1", Owner: "me", Agent: true},
-		{ID: "run-9", App: "someone's agent", URL: runLinkPrefix + "run-9", Owner: "user2", Order: 100, Agent: true},
+		{ID: "run-1", App: "helper", URL: runLinkPrefix + "run-1", Owner: "me"},
+		{ID: "run-9", App: "someone's agent", URL: runLinkPrefix + "run-9", Owner: "user2", Order: 100},
 		{ID: "job-1", App: "Research", Path: "/research", Label: "a question", Owner: "user2"},
 		{ID: "job-2", App: "Debate", Path: "/debate", Label: "my topic", Owner: "me"},
 	}
@@ -52,14 +52,14 @@ func TestRunningFirstThenFinishedNewestFirst(t *testing.T) {
 	}
 
 	var T MonitorApp
-	rows, others := T.rows(signedIn(t, "/monitor/api/activity", "me"), agents, entries, ended, now)
+	rows := T.rows(signedIn(t, "/monitor/api/activity", "me"), agents, entries, ended, now)
 
 	var ids []string
 	for _, r := range rows {
 		ids = append(ids, r.ID)
 	}
-	// Other people's work is not a row, running or finished: it is counted.
-	want := []string{"run-1", "run-2", "job-2", "job-0", "run-0"}
+	// Everyone's work is a row, running or finished.
+	want := []string{"run-1", "run-2", "job-2", "job-1", "run-9", "job-0", "job-8", "run-0"}
 	if len(ids) != len(want) {
 		t.Fatalf("rows %v, want %v", ids, want)
 	}
@@ -78,13 +78,24 @@ func TestRunningFirstThenFinishedNewestFirst(t *testing.T) {
 	if r := byID["run-1"]; !r.Run || !r.Cancellable {
 		t.Errorf("the viewer's run keeps its Trace and Cancel: %+v", r)
 	}
-	if got := others.String(); got != "1 user · 1 agent · 1 app" {
-		t.Errorf("other people's work, counted: %q", got)
+	if r := byID["run-9"]; r.Run || r.Cancellable || r.Href != "" || r.Via != "agent" {
+		t.Errorf("someone else's run is listed, not opened: %+v", r)
+	}
+	for _, id := range []string{"job-1", "job-8"} {
+		if r := byID[id]; r.Doing != "Research - user2" {
+			t.Errorf("someone else's app work shows without its details: %+v", r)
+		}
+	}
+	for _, r := range rows {
+		mine := r.ID == "run-1" || r.ID == "run-2" || r.ID == "run-0" || r.ID == "job-2" || r.ID == "job-0"
+		if r.You != mine {
+			t.Errorf("the You badge on %s: %v", r.ID, r.You)
+		}
 	}
 	if r := byID["job-2"]; r.Doing != "my topic" {
 		t.Errorf("the viewer's own app work shows what it is: %+v", r)
 	}
-	if r := byID["job-0"]; r.Running || r.Status != "ended 1m00s ago: took about 3m00s" {
+	if r := byID["job-0"]; r.Running || r.Status != "ended 1 minute ago: took about 3m00s" {
 		t.Errorf("finished app work says when it ended: %+v", r)
 	}
 }
@@ -223,40 +234,34 @@ func TestTheTaskViewListsThatWorkAlone(t *testing.T) {
 	}
 }
 
-// Other people's work is one row, Other jobs, between what runs and what
-// finished: counts, and nothing that says who, which agent, or what about.
+// Someone else's work is listed with whose it is and how it is going, but
+// not what it is working on: not what they asked, not a command's output.
 // Nothing on it opens, traces or stops.
-func TestOtherPeoplesWorkIsOneRowOfCounts(t *testing.T) {
+func TestOtherPeoplesWorkIsListedMasked(t *testing.T) {
 	now := time.Now()
 	entries := []LiveEntry{
 		{ID: "mine", App: "Research", Path: "/research", Label: "my question", Owner: "me"},
-		{ID: "run-9", App: "Divorce paperwork helper", URL: runLinkPrefix + "run-9", Label: "draft the filing", Status: "round 3 - web_search - latest line: case 4471", Owner: "user2", Agent: true},
+		{ID: "run-9", App: "Paperwork helper", URL: runLinkPrefix + "run-9", Label: "draft the filing", Status: "round 3 - web_search", Detail: "latest line: case 4471", Owner: "user2", CancelURL: "/stop"},
 		{ID: "q-1", App: "Research", Label: "their queued question", Owner: "user2", Queued: true},
 	}
-	ended := []seenWork{{entry: LiveEntry{ID: "done", App: "Debate", Path: "/debate", Label: "my debate", Owner: "me"}, since: now.Add(-time.Hour), ended: now.Add(-time.Minute)}}
 	var T MonitorApp
-	rows, others := T.rows(signedIn(t, "/monitor/api/activity", "me"), nil, entries, ended, now)
-	rows = withOthers(rows, others)
-
-	var ids []string
+	rows := T.rows(signedIn(t, "/monitor/api/activity", "me"), nil, entries, nil, now)
+	byID := map[string]monitorRow{}
 	for _, r := range rows {
-		ids = append(ids, r.ID)
-	}
-	if strings.Join(ids, ",") != "mine,"+othersRowID+",done" {
-		t.Fatalf("Other jobs sits after what runs, before what finished: %v", ids)
-	}
-	o := rows[1]
-	if o.Name != "Other jobs" || o.Status != "1 user · 1 agent · 1 waiting" || !o.Running || o.Run || o.Cancellable || o.Href != "" {
-		t.Errorf("the Other jobs row: %+v", o)
-	}
-	for _, r := range rows {
-		for _, leak := range []string{"Divorce", "draft the filing", "web_search", "case 4471", "their queued", "user2"} {
-			if r.ID != "mine" && r.ID != "done" && strings.Contains(r.Name+" "+r.Status+" "+r.Doing, leak) {
+		byID[r.ID] = r
+		for _, leak := range []string{"draft the filing", "case 4471", "their queued"} {
+			if strings.Contains(r.Name+" "+r.Status+" "+r.Doing, leak) {
 				t.Errorf("someone else's work showed %q: %+v", leak, r)
 			}
 		}
 	}
-	if got := withOthers(rows[:1], LiveTally{}); len(got) != 1 {
-		t.Errorf("no one else's work, no row: %+v", got)
+	if r := byID["run-9"]; r.Name != "Paperwork helper" || !strings.Contains(r.Status, "round 3 - web_search") || r.Doing != "Paperwork helper - user2" || r.Cancellable || r.Run || r.Href != "" || r.You {
+		t.Errorf("someone else's run: %+v", r)
+	}
+	if r := byID["q-1"]; r.Doing != "Research - user2" || r.Running {
+		t.Errorf("someone else's queued work: %+v", r)
+	}
+	if r := byID["mine"]; r.Doing != "my question" || !r.You {
+		t.Errorf("the viewer's own work: %+v", r)
 	}
 }

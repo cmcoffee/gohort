@@ -6,8 +6,10 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"reflect"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -1091,17 +1093,18 @@ func TestAnAppMayLeaveItsCardOffOneDashboard(t *testing.T) {
 	}
 }
 
-// /api/live sends the viewer's own work as rows and everyone else's as one
-// entry of counts: nothing in the payload says whose it is, which agent,
-// what was asked, or what it is doing. The dashboard's Running now draws the
-// same split: Your jobs above, Other jobs below as the tally.
-func TestOtherPeoplesWorkReachesThePageOnlyAsCounts(t *testing.T) {
+// /api/live lists everyone's running work, whose it is and how it is going,
+// but what someone else's is working on (what they asked, a command's output)
+// reaches nobody else's page; nor does a Stop the endpoint would refuse them.
+// The dashboard's Running now draws the same list, with a "You" badge on the
+// viewer's own and the note that says the details are the owner's.
+func TestOtherPeoplesWorkReachesThePageMasked(t *testing.T) {
 	withUsers(t)
 	AuthSetUser(AuthDB(), "bo", "pw", false)
 	AuthSetUser(AuthDB(), "cy", "pw", false)
 	work := []LiveEntry{
-		{ID: "unit-bo-chat", App: "helper", Label: "bo's question", Owner: "bo", Agent: true},
-		{ID: "unit-cy-chat", App: "Divorce paperwork helper", Label: "draft the filing", Status: "round 3 - web_search - case 4471", Owner: "cy", Agent: true},
+		{ID: "unit-bo-chat", App: "helper", Label: "bo's question", Detail: "printed 2 lines: bo-output", Owner: "bo", CancelURL: "/stop/bo"},
+		{ID: "unit-cy-chat", App: "Paperwork helper", Label: "draft the filing", Status: "round 3 - web_search", Detail: "printed 40 lines: case 4471", Owner: "cy", CancelURL: "/stop/cy"},
 		{ID: "unit-cy-research", App: "Research", Label: "cy's topic", Owner: "cy"},
 	}
 	RegisterLiveProvider(func() []LiveEntry { return work })
@@ -1111,28 +1114,29 @@ func TestOtherPeoplesWorkReachesThePageOnlyAsCounts(t *testing.T) {
 	w := httptest.NewRecorder()
 	host.handleLive(w, asUser(t, "/api/live", "bo"))
 	body := w.Body.String()
-	for _, leak := range []string{"Divorce", "draft the filing", "web_search", "case 4471", "cy's topic", "unit-cy", `"cy"`} {
+	for _, leak := range []string{"draft the filing", "case 4471", "cy's topic", "/stop/cy"} {
 		if strings.Contains(body, leak) {
 			t.Errorf("bo's /api/live carries %q: %s", leak, body)
 		}
 	}
-	var items []LiveEntry
+	var items []struct {
+		ID, Topic, Status, App string
+		You                    bool
+	}
 	if err := json.Unmarshal(w.Body.Bytes(), &items); err != nil {
 		t.Fatal(err)
 	}
-	var mine, tally int
+	got := map[string]string{}
 	for _, it := range items {
-		switch {
-		case it.ID == "unit-bo-chat" && it.Mine && it.Label == "bo's question":
-			mine++
-		case it.ID == othersEntryID && it.Others != nil && it.Others.Agents == 1 && it.Others.Apps == 1 && it.Others.Users == 1 && it.Label == "1 user · 1 agent · 1 app":
-			tally++
-		case strings.HasPrefix(it.ID, "unit-"):
-			t.Errorf("an entry bo should not have: %+v", it)
-		}
+		got[it.ID] = it.App + " | " + it.Topic + " | " + it.Status + " | " + strconv.FormatBool(it.You)
 	}
-	if mine != 1 || tally != 1 {
-		t.Errorf("bo's own row and one tally, got %d and %d: %s", mine, tally, body)
+	want := map[string]string{
+		"unit-bo-chat":     "helper | bo's question | printed 2 lines: bo-output | true",
+		"unit-cy-chat":     "Paperwork helper | Paperwork helper - cy | round 3 - web_search | false",
+		"unit-cy-research": "Research | Research - cy |  | false",
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("bo's rows:\n got %v\nwant %v", got, want)
 	}
 
 	w = httptest.NewRecorder()
@@ -1141,26 +1145,28 @@ func TestOtherPeoplesWorkReachesThePageOnlyAsCounts(t *testing.T) {
 	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
 		t.Fatal(err)
 	}
-	if v.Heading != "Your jobs" || len(v.Rows) != 1 || v.Rows[0].ID != "unit-bo-chat" || len(v.Figures) != 1 || v.Figures[0].Value != 1 {
-		t.Errorf("Your jobs: %+v", v)
+	if len(v.Rows) != 3 || len(v.Figures) != 1 || v.Figures[0].Value != 3 || v.Footnote != LiveDetailsNote {
+		t.Errorf("Running now: %+v", v)
 	}
-	if v.Others == nil || v.Others.Heading != "Other jobs" || v.Others.Tally != "1 user · 1 agent · 1 app" || v.Others.Note == "" || len(v.Others.Rows) != 0 {
-		t.Errorf("Other jobs: %+v", v.Others)
+	for _, r := range v.Rows {
+		if r.You != (r.ID == "unit-bo-chat") {
+			t.Errorf("the You badge on %s: %v", r.ID, r.You)
+		}
 	}
-	if strings.Contains(w.Body.String(), "Divorce") {
-		t.Errorf("the dashboard carries someone else's agent: %s", w.Body.String())
+	if strings.Contains(w.Body.String(), "draft the filing") || strings.Contains(w.Body.String(), "case 4471") {
+		t.Errorf("the dashboard carries what someone else's work is doing: %s", w.Body.String())
 	}
 
-	// Nobody else at work: no Other jobs at all.
-	work = work[:1]
+	// Nothing running: the note is still said.
+	work = nil
 	w = httptest.NewRecorder()
 	host.handleRunning(w, asUser(t, "/api/dashboard/running", "bo"))
 	v = liveView{}
 	json.Unmarshal(w.Body.Bytes(), &v)
-	if v.Others != nil {
-		t.Errorf("Other jobs with nobody else at work: %+v", v.Others)
+	if v.Footnote != LiveDetailsNote {
+		t.Errorf("no note with nothing running: %+v", v)
 	}
-	if src := dashboardPageSource(t); !strings.Contains(src, "liveOthers(card, v.others)") || !strings.Contains(src, "liveHeading(card, body, v.heading)") {
-		t.Error("the dashboard does not draw the two parts")
+	if src := dashboardPageSource(t); !strings.Contains(src, "liveFoot(card, v.footnote)") || !strings.Contains(src, "live-badge you") {
+		t.Error("the dashboard does not draw the note or the badge")
 	}
 }

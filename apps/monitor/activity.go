@@ -26,6 +26,7 @@ import (
 	"github.com/cmcoffee/gohort/apps/orchestrate"
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 const (
@@ -57,7 +58,9 @@ type monitorRow struct {
 	Run         bool   `json:"_run,omitempty"`
 	Running     bool   `json:"_running,omitempty"`
 	Cancellable bool   `json:"_cancellable,omitempty"`
-	ended       time.Time
+	// You: the viewer started it (LiveEntry.You), for the badge.
+	You   bool `json:"you,omitempty"`
+	ended time.Time
 	// gotoURL is where the dashboard's Go to leaves for from finished work:
 	// the agent doing a run, the home of an app.
 	gotoURL string
@@ -211,42 +214,18 @@ func (T *MonitorApp) handleActivity(c *jsonapi.Call) ([]monitorRow, error) {
 				ended = append(ended, w)
 			}
 		}
-		rows, _ := T.rows(c.R, nil, live, ended, now)
-		return rows, nil
+		return T.rows(c.R, nil, live, ended, now), nil
 	}
 	run := strings.TrimSpace(c.R.URL.Query().Get("run"))
 	agents := agentActivity(c.User, run)
 	if run != "" {
 		// One run and what it started: the ledger is the whole answer.
-		rows, _ := T.rows(c.R, agents, nil, nil, time.Now())
-		return rows, nil
+		return T.rows(c.R, agents, nil, nil, time.Now()), nil
 	}
 	now := time.Now()
 	entries := AllLiveSessions()
 	work.observe(entries, now)
-	rows, others := T.rows(c.R, agents, entries, work.finished(), now)
-	return withOthers(rows, others), nil
-}
-
-// othersRowID is the row that counts other people's work.
-const othersRowID = "others"
-
-// withOthers puts the tally of other people's work after the running rows,
-// above what finished: one row, counts only (core.SplitLive). Nothing in it
-// opens, traces or stops.
-func withOthers(rows []monitorRow, others LiveTally) []monitorRow {
-	if others.Empty() {
-		return rows
-	}
-	at := 0
-	for at < len(rows) && rows[at].ended.IsZero() {
-		at++
-	}
-	row := monitorRow{Name: "Other jobs", Via: "other people", Status: others.String(), Doing: others.Note(),
-		ID: othersRowID, Running: others.Running()}
-	out := append([]monitorRow{}, rows[:at]...)
-	out = append(out, row)
-	return append(out, rows[at:]...)
+	return T.rows(c.R, agents, entries, work.finished(), now), nil
 }
 
 // RecentlyFinished is the work that finished most recently, newest first, at
@@ -255,8 +234,7 @@ func withOthers(rows []monitorRow, others LiveTally) []monitorRow {
 // the live feed masks it. The dashboard's Running now keeps the last few in
 // view below what runs; core asks for them by this method.
 func (T *MonitorApp) RecentlyFinished(r *http.Request, n int) []LiveEntry {
-	rows, _ := T.rows(r, agentActivity(AuthCurrentUser(r), ""), nil, work.finished(), time.Now())
-	return lastFinished(rows, n)
+	return lastFinished(T.rows(r, agentActivity(AuthCurrentUser(r), ""), nil, work.finished(), time.Now()), n)
 }
 
 // lastFinished is the first n finished rows, as live entries: the viewer's
@@ -287,15 +265,18 @@ func lastFinished(rows []monitorRow, n int) []LiveEntry {
 // rows merges the viewer's agent runs with the live feed and the finished
 // app work kept: running first (the viewer's agent runs in their tree, then
 // the rest of the feed in its own order), then everything finished, newest
-// first. Other people's work is not among them: running, it is counted in
-// others; finished, it is not kept for this viewer at all.
-func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, entries []LiveEntry, ended []seenWork, now time.Time) ([]monitorRow, LiveTally) {
+// first. Other people's work is among them, masked (core.LiveFor).
+func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, entries []LiveEntry, ended []seenWork, now time.Time) []monitorRow {
 	running, done := []monitorRow{}, []monitorRow{}
 	listed := map[string]bool{}
+	// The ledger answers with the viewer's own runs alone: each is theirs,
+	// when there is someone signed in for it to be.
+	signedIn := AuthCurrentUser(r) != ""
 	for _, a := range agents {
 		listed[a.ID] = true
 		row := monitorRow{Name: a.Agent, Via: a.Surface, Status: a.Activity, Doing: a.Brief, ID: a.ID,
-			Run: true, Running: a.Running, Cancellable: a.Cancellable, ended: a.Ended, gotoURL: a.Goto}
+			Run: true, Running: a.Running, Cancellable: a.Cancellable, ended: a.Ended, gotoURL: a.Goto,
+			You: signedIn}
 		if a.Running {
 			running = append(running, row)
 		} else {
@@ -309,9 +290,9 @@ func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, ent
 		}
 		feed = append(feed, e)
 	}
-	// Other people's work is counted, never listed. Split here, before the
-	// view below, so each row of the view is the entry at its index.
-	feed, others := SplitLive(r, feed)
+	// What this viewer may see of it, before the view below, so each row of
+	// the view is the entry at its index.
+	feed = LiveFor(r, feed)
 	sort.SliceStable(feed, func(i, j int) bool {
 		if feed[i].Order != feed[j].Order {
 			return feed[i].Order < feed[j].Order
@@ -327,19 +308,18 @@ func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, ent
 		gone = append(gone, w.entry)
 		byID[w.entry.ID] = w
 	}
-	// Finished work of other people's is not kept for this viewer at all.
-	gone, _ = SplitLive(r, gone)
+	gone = LiveFor(r, gone)
 	for i, e := range ViewLive(r, gone) {
 		done = append(done, endedRow(e, byID[gone[i].ID], now))
 	}
 	sort.SliceStable(done, func(i, j int) bool { return done[i].ended.After(done[j].ended) })
-	return append(running, done...), others
+	return append(running, done...)
 }
 
 // liveRow is running work from the live feed, as the viewer may see it (e);
 // rawURL is the entry's own link, before the viewer's view of it.
 func liveRow(e LiveEntry, rawURL string, since, now time.Time) monitorRow {
-	row := monitorRow{Name: e.App, Via: "app", Doing: e.Label, ID: e.ID, Href: e.Href, Running: !e.Queued}
+	row := monitorRow{Name: e.App, Via: "app", Doing: e.Label, ID: e.ID, Href: e.Href, Running: !e.Queued, You: e.You}
 	if row.Name == "" {
 		row.Name = "Task"
 	}
@@ -361,8 +341,8 @@ func liveRow(e LiveEntry, rawURL string, since, now time.Time) monitorRow {
 // endedRow is finished app work. An app's entry says only that it is gone,
 // not how it went, so the row says "ended" and its page says the rest.
 func endedRow(e LiveEntry, w seenWork, now time.Time) monitorRow {
-	row := monitorRow{Name: e.App, Via: "app", Doing: e.Label, ID: e.ID, Href: e.Href, ended: w.ended,
-		Status: "ended " + elapsed(now.Sub(w.ended)) + " ago: took about " + elapsed(w.ended.Sub(w.since))}
+	row := monitorRow{Name: e.App, Via: "app", Doing: e.Label, ID: e.ID, Href: e.Href, ended: w.ended, You: e.You,
+		Status: "ended " + textutil.Ago(now.Sub(w.ended)) + ": took about " + elapsed(w.ended.Sub(w.since))}
 	// Where the work's owner goes to what did it (the entry's Goto, kept
 	// for them alone), else the app's home, where the viewer may reach it
 	// (the view left them a link).

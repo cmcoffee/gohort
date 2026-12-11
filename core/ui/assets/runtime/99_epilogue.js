@@ -887,7 +887,7 @@
       // nobody reads, and the whole value of this is that the quiet state is
       // informative.
       header.appendChild(uiNoticeBell());
-      var liveItems = [], liveOthers = null;
+      var liveItems = [];
       // The server resolves each entry's destination and applies the
       // viewer's app access, so an empty href here means "no way back" —
       // either the work has no owning page (an agent run, a queued task)
@@ -895,25 +895,15 @@
       function liveHref(it) {
         return it.href || cfg.live_url || '#';
       }
-      // The menu has two parts. Your jobs: the viewer's own work, row by row.
-      // Other jobs: everyone else's, as the server counted it (the entry it
-      // marks with .others), plus the few rows that are not the viewer's but
-      // are theirs to see (a peer borrowing this machine). Whose a row is
-      // comes from the server (.mine); the page never decides it.
+      // One list of everything running. Other people's rows come masked from
+      // the server (what they are working on is theirs alone), and the note
+      // under the list says so whatever is in it, so a person knows their own
+      // is masked the same way to everyone else.
       function renderLiveMenu() {
         liveMenu.innerHTML = '';
-        var mine = liveItems.filter(function(it) { return it.mine; });
-        var theirs = liveItems.filter(function(it) { return !it.mine; });
-        liveMenu.appendChild(el('div', {class: 'ui-live-head'}, ['Your jobs']));
-        if (!mine.length) liveMenu.appendChild(el('div', {class: 'ui-live-empty'}, ['Nothing of yours is running.']));
-        mine.forEach(renderLiveRow);
-        if (!theirs.length && !liveOthers) return;
-        liveMenu.appendChild(el('div', {class: 'ui-live-head'}, ['Other jobs']));
-        theirs.forEach(renderLiveRow);
-        if (liveOthers) {
-          liveMenu.appendChild(el('div', {class: 'ui-live-tally'}, [liveOthers.topic || '']));
-          if (liveOthers.status) liveMenu.appendChild(el('div', {class: 'ui-live-note'}, [liveOthers.status]));
-        }
+        if (!liveItems.length) liveMenu.appendChild(el('div', {class: 'ui-live-empty'}, ['No active sessions.']));
+        liveItems.forEach(renderLiveRow);
+        liveMenu.appendChild(el('div', {class: 'ui-live-foot'}, ['* Job details are private and limited to owner.']));
       }
       function renderLiveRow(it) {
         var row = el('a', {
@@ -925,6 +915,8 @@
           href: liveHref(it),
         });
         row.appendChild(el('span', {class: 'ui-live-app'}, [it.app || '?']));
+        // Work the viewer started (the server says, by .you).
+        if (it.you) row.appendChild(el('span', {class: 'ui-live-you'}, ['You']));
         // Background work says so here rather than reading "Running" like
         // anything else — the state column is the one place a person looks
         // to find out what kind of thing this is.
@@ -967,13 +959,12 @@
       // stays true when a category is empty — "2 running" rather than
       // "2 running and 0 in the background", which reads like a report on
       // something that is not happening.
-      function liveTitle(fg, bg, queued, others) {
+      function liveTitle(fg, bg, queued) {
         var parts = [];
         if (fg) parts.push(fg + (fg === 1 ? ' session' : ' sessions') + ' you started');
         if (bg) parts.push(bg + ' running in the background');
         if (queued) parts.push(queued + ' queued');
-        var t = parts.length ? parts.join(', ') : 'Nothing of yours is running';
-        return others ? t + '. Other jobs: ' + others : t;
+        return parts.length ? parts.join(', ') : 'Active sessions across all apps';
       }
       // liveSeen is the work running at the last look, by id. When some of it
       // has ended, or new work has started, the page hears 'ui-live-changed'
@@ -998,17 +989,11 @@
         lastLive = Date.now();
         fetch('/api/live').then(function(r){ return r.json(); }).then(function(items) {
           items = items || [];
-          // Other people's work arrives as one entry of counts, not as rows.
-          liveOthers = null;
-          items = items.filter(function(it) {
-            if (it && it.others) { liveOthers = it; return false; }
-            return true;
-          });
           noteLiveChange(items);
           items = items.filter(function(it){ return !it.spawned; });
           liveItems = items;
           var n = items.length;
-          if (n === 0 && !liveOthers) {
+          if (n === 0) {
             liveBtn.style.visibility = 'hidden';
             closeLiveMenu();
             return;
@@ -1034,12 +1019,10 @@
           liveBtn.classList.toggle('running', fg > 0 && bg === 0);
           liveBtn.classList.toggle('background', bg > 0 && fg === 0);
           liveBtn.classList.toggle('split', fg > 0 && bg > 0);
-          // Other people's work alone leaves the dot its plain muted colour:
-          // none of the four states is about it.
-          liveBtn.classList.toggle('queued', running.length === 0 && n > 0);
+          liveBtn.classList.toggle('queued', running.length === 0);
           // The tooltip carries what no color can: a dot is not readable to
           // everyone, and half a dot is less readable than a whole one.
-          liveBtn.title = liveTitle(fg, bg, items.length - running.length, liveOthers && liveOthers.topic);
+          liveBtn.title = liveTitle(fg, bg, items.length - running.length);
           if (liveMenu.style.display !== 'none') renderLiveMenu();
         }).catch(function(){});
       }

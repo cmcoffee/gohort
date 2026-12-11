@@ -370,11 +370,6 @@ func (T *OrchestrateApp) liveRuns() []LiveEntry {
 		if s.Round == 0 && s.LastTool == "" {
 			status += " - " + shortElapsed(time.Since(s.StartedAt))
 		}
-		// And how far it has got, when it says: a command in the
-		// background reports how much it has printed and its latest line.
-		if s.Detail != "" {
-			status += " - " + s.Detail
-		}
 		label := s.Label
 		if label == "" {
 			label = name
@@ -391,6 +386,11 @@ func (T *OrchestrateApp) liveRuns() []LiveEntry {
 		ownerURL, goTo := T.runPlaces(s, appOf)
 		out = append(out, LiveEntry{
 			ID: s.ID, Label: runIndentPrefix(s.Depth) + label, App: name, Status: status,
+			// And how far it has got, when it says: a command in the
+			// background reports how much it has printed and its latest
+			// line. That is the run's content, so it is shown only to
+			// whoever sees the label (core.LiveFor).
+			Detail:     s.Detail,
 			Background: background[s.ID],
 			// Where to go to actually WATCH it. For everyone but the
 			// owner that is the run's own row on the monitor. The owner
@@ -409,8 +409,6 @@ func (T *OrchestrateApp) liveRuns() []LiveEntry {
 			// The label is truncateObs(the user's message) —
 			// /api/live masks it for every viewer but this owner.
 			Owner: s.UserID,
-			// Someone else's run is counted among the agents.
-			Agent: true,
 		})
 	}
 	return out

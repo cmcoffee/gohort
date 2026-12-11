@@ -277,13 +277,11 @@
      row's bottom (rows wrap on a phone); this is the height until it does. */
   .live-band .card.live.wide .live-body { max-height: 9rem; position: relative; }
   .live-empty { color: var(--text-mute, #8b949e); }
-  /* Running now's two parts: whose the rows are, and other people's work as
-     counts below them. */
-  .live-sub { font-size: var(--fs-xs, 0.75rem); font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; color: var(--text-mute, #8b949e); margin: 0 0 0.35rem; }
-  .live-others { margin-top: 0.8rem; }
-  .live-tally { font-size: var(--fs-sm, 0.85rem); color: var(--text, #c9d1d9); }
-  .live-note { font-size: var(--fs-xs, 0.75rem); color: var(--text-mute, #8b949e); margin-top: 0.25rem; }
-  .live-others-rows:not(:empty) { margin-top: 0.35rem; }
+  /* A note a source puts under its rows, whatever they are (Running now's
+     "* Job details are private and limited to owner."). */
+  .live-foot { font-size: var(--fs-xs, 0.75rem); color: var(--text-mute, #8b949e); margin-top: 0.5rem; }
+  /* Work the viewer started, among everyone's. */
+  .live-badge.you { color: var(--accent, #6e7bff); border: 1px solid currentColor; background: transparent; }
   .live-big { display: flex; flex-wrap: wrap; gap: 0.4rem 1.4rem; }
   .live-big b { display: block; font-size: 1.6rem; line-height: 1.15; color: var(--text-hi, #f0f6fc); }
   .live-big span { color: var(--text-mute, #8b949e); }
@@ -582,6 +580,8 @@ function liveRow(it) {
   else if (it.state === 'new') badge = '<span class="live-badge fresh">New</span>';
   else if (it.state === 'updated') badge = '<span class="live-badge fresh">Updated</span>';
   var tag = it.tag ? '<span class="live-badge" style="background:var(--bg-2);color:var(--text-mute)">' + esc(it.tag) + '</span>' : '';
+  // Work the viewer started, when the source says (Running now).
+  if (it.you) tag += '<span class="live-badge you">You</span>';
   var label = it.label || 'Untitled';
   // A link from a source is kept only as a path on this site or an http(s)
   // address: a source can carry what another system said, and a javascript:
@@ -616,65 +616,30 @@ function drawLive(card, v) {
   var empty = '<div class="live-empty">' + esc(v.empty || 'Nothing to show.') + '</div>';
   if (wide) {
     figs.textContent = liveFigures(v.figures);
-    liveHeading(card, body, v.heading);
     if (v.rows && v.rows.length) liveRows(body, v.rows);
     else body.innerHTML = empty;
-    liveOthers(card, v.others);
   } else {
     figs.textContent = '';
     body.innerHTML = (v.figures && v.figures.length)
       ? '<div class="live-big">' + v.figures.map(function(f) { return '<div><b>' + esc(f.value) + '</b><span>' + esc(f.label) + '</span></div>'; }).join('') + '</div>'
       : empty;
   }
+  liveFoot(card, v.footnote);
   // The logo beats for work under way, not for what waits on the viewer.
   liveActive[card.getAttribute('data-live')] = !!v.active && v.tone !== 'attention';
   var logo = document.getElementById('logo');
   if (logo) logo.classList.toggle('running', Object.keys(liveActive).some(function(k) { return liveActive[k]; }));
 }
-// liveHeading names whose the rows are ("Your jobs"), above them, when the
-// source says.
-function liveHeading(card, body, text) {
-  var h = card.querySelector('.live-sub.rows-head');
-  if (!text) { if (h) h.remove(); return; }
-  if (!h) {
-    h = document.createElement('div');
-    h.className = 'live-sub rows-head';
-    body.parentNode.insertBefore(h, body);
+// liveFoot draws the note a source puts under its rows, or takes it away.
+function liveFoot(card, text) {
+  var f = card.querySelector('.live-foot');
+  if (!text) { if (f) f.remove(); return; }
+  if (!f) {
+    f = document.createElement('div');
+    f.className = 'live-foot';
+    card.appendChild(f);
   }
-  h.textContent = text;
-}
-// liveOthers draws other people's work below the viewer's own: a heading,
-// the tally in words with what it means, and the few rows that are not the
-// viewer's but are shown to them. Gone when there is none.
-function liveOthers(card, o) {
-  var box = card.querySelector('.live-others');
-  if (!o) { if (box) box.remove(); return; }
-  if (!box) {
-    box = document.createElement('div');
-    box.className = 'live-others';
-    box.innerHTML = '<div class="live-sub"></div><div class="live-tally"></div><div class="live-body live-others-rows"></div>';
-    card.appendChild(box);
-  }
-  box.querySelector('.live-sub').textContent = o.heading || 'Other jobs';
-  var tally = box.querySelector('.live-tally');
-  tally.textContent = o.tally || '';
-  tally.title = o.note || '';
-  tally.style.display = o.tally ? '' : 'none';
-  var rows = box.querySelector('.live-others-rows');
-  if (o.rows && o.rows.length) liveRows(rows, o.rows);
-  else rows.innerHTML = '';
-  if (o.note && o.tally) {
-    var note = box.querySelector('.live-note');
-    if (!note) {
-      note = document.createElement('div');
-      note.className = 'live-note';
-      box.appendChild(note);
-    }
-    note.textContent = o.note;
-  } else {
-    var n = box.querySelector('.live-note');
-    if (n) n.remove();
-  }
+  f.textContent = text;
 }
 // liveRows draws rows that carry ids as themselves from one poll to the next:
 // a row that has not changed is the same element (so a click on it is never
@@ -691,7 +656,7 @@ function liveRows(body, rows) {
   Array.prototype.forEach.call(body.querySelectorAll('.live-empty, .live-item:not([data-id])'), function(el) { el.remove(); });
   var keep = {}, order = [];
   rows.forEach(function(it) {
-    var sig = JSON.stringify([it.label, it.status, it.href, it.tag, it.state, it.panel, it.goto]);
+    var sig = JSON.stringify([it.label, it.status, it.href, it.tag, it.state, it.panel, it.goto, it.you]);
     var el = it.id && was[it.id];
     if (!el || el.getAttribute('data-sig') !== sig) {
       var t = document.createElement('template');

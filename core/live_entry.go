@@ -100,112 +100,67 @@ type LiveEntry struct {
 	AdminOnly bool `json:"-"`
 	// ForAppUsers marks work that belongs to an app, not a person: a run the
 	// app started itself, such as a scheduled one nobody queued. With no
-	// Owner, it is a row for, and the own work of, anyone who can open the
-	// app (Path), the people who may already follow and stop it there; to
-	// everyone else it is counted like any other work. Without it, work
-	// nobody owns was counted among other people's even for the person who
-	// set it going.
+	// Owner, its details are shown to anyone who can open the app (Path),
+	// the people who may already follow and stop it there, and masked for
+	// everyone else. Without it, work nobody owns was masked even for the
+	// person who set it going.
 	ForAppUsers bool `json:"-"`
-	// Agent marks an agent's run (a conversation turn, a scheduled or
-	// dispatched run, a listed loop), so someone else's is counted among
-	// the agents in the tally of other people's work, not among the apps.
-	Agent bool `json:"-"`
-	// Mine is set by the viewer's view of the feed (SplitLive) on the
-	// viewer's own work, which a page lists under "Your jobs". A row shown
-	// that is not theirs (a peer borrowing this machine, work nobody owns
-	// shown to an administrator) goes under "Other jobs", above the tally.
-	Mine bool `json:"mine,omitempty"`
-	// Others is set on the one entry /api/live adds for other people's work
-	// (othersEntryID): its counts. A page draws it as the "Other jobs"
-	// tally, not as a row; a page from before it existed draws it as a row
-	// whose label is the same tally in words.
-	Others *LiveTally `json:"others,omitempty"`
+	// Detail is how far the work has got in its own words: a background
+	// command's latest line of output. It is the work's content as much as
+	// the label is, so it joins Status for whoever sees the label (LiveFor)
+	// and for nobody else.
+	Detail string `json:"-"`
+	// Mine is set by the viewer's view of the feed (LiveFor) on work whose
+	// details are theirs to see: work they started, and an app's own work
+	// when they can open the app. Everyone else's shows masked.
+	Mine bool `json:"-"`
+	// You marks work the viewer started, for the "You" badge. Not set on an
+	// app's own work (Mine without You): they did not start it.
+	You bool `json:"you,omitempty"`
 }
 
-// LiveTally is other people's work as a viewer sees it: counts, and nothing
-// else. Who they are, what they asked and what their agents are doing stays
-// with them. The counts are there because they answer the one question
-// anyone else has about that work: why their own turn may be waiting.
-type LiveTally struct {
-	Users   int `json:"users,omitempty"`
-	Agents  int `json:"agents,omitempty"`
-	Apps    int `json:"apps,omitempty"`
-	Waiting int `json:"waiting,omitempty"`
-}
-
-// Empty reports whether there is no one else's work to count.
-func (t LiveTally) Empty() bool { return t.Agents+t.Apps+t.Waiting == 0 }
-
-// Running reports whether any of it is running, not only waiting.
-func (t LiveTally) Running() bool { return t.Agents+t.Apps > 0 }
-
-// String is the tally in words: "2 users · 3 agents · 1 app · 2 waiting",
-// leaving out what is zero.
-func (t LiveTally) String() string {
-	var parts []string
-	add := func(n int, one, many string) {
-		switch {
-		case n == 1:
-			parts = append(parts, "1 "+one)
-		case n > 1:
-			parts = append(parts, strconv.Itoa(n)+" "+many)
+// LiveFor is entries as the viewer of r has them: every row they may see, in
+// order, with the details of other people's work masked. Everyone sees
+// everyone's running work (the app, whose it is, the agent and its state),
+// so a person can tell why their own turn waits; what it is working on (the
+// label, which is usually what someone typed, and a command's output) is
+// shown only to whoever it belongs to. Work nobody owns that only an
+// administrator can stop (AdminOnly) is theirs alone. Every surface that lists
+// running work goes through it (/api/live, an app's own feed, the dashboard,
+// the Monitor), so none shows more than another. entries is not changed, and
+// it is safe to apply twice.
+func LiveFor(r *http.Request, entries []LiveEntry) []LiveEntry {
+	viewer := AuthCurrentUser(r)
+	admin := RequestIsAdmin(r)
+	single := liveSingleTenant()
+	appUsers := liveAppUsers(r, viewer)
+	rows := []LiveEntry{}
+	for _, e := range entries {
+		if e.AdminOnly && !admin && !single {
+			continue
 		}
+		e.You = viewer != "" && e.Owner == viewer
+		e.Mine = single || e.You || appUsers(e)
+		if e.Mine {
+			if e.Detail != "" {
+				e.Status = joinLiveStatus(e.Status, e.Detail)
+			}
+		} else {
+			e.Label = e.MaskedLabel(viewer)
+			// Stopping someone else's work is for an administrator; a Stop
+			// that the endpoint then refuses is worse than none.
+			if !admin {
+				e.CancelURL = ""
+			}
+		}
+		e.Detail = ""
+		rows = append(rows, e)
 	}
-	add(t.Users, "user", "users")
-	add(t.Agents, "agent", "agents")
-	add(t.Apps, "app", "apps")
-	add(t.Waiting, "waiting", "waiting")
-	return strings.Join(parts, " · ")
+	return rows
 }
 
-// count adds someone else's entry to the tally. A session a parent spawned
-// is part of its parent's work and is not counted again.
-func (t *LiveTally) count(e LiveEntry, users map[string]bool) {
-	if e.Spawned {
-		return
-	}
-	switch {
-	case e.Queued:
-		t.Waiting++
-	case e.Agent:
-		t.Agents++
-	default:
-		t.Apps++
-	}
-	if e.Owner != "" && !users[e.Owner] {
-		users[e.Owner] = true
-		t.Users++
-	}
-}
-
-// othersEntryID is the id of the entry /api/live adds for other people's work.
-const othersEntryID = "others"
-
-// Note is what every surface says under the tally, so a person reading it
-// knows their own work is seen by others the same way.
-func (LiveTally) Note() string {
-	return "Only counts: what other people ask, and what their agents do, is never shown here, just as yours is not shown to them."
-}
-
-// liveRowShown reports whether viewer sees e as a row: their own work, work
-// whose label the framework wrote and which concerns everyone (a peer
-// borrowing this machine), and, for an administrator, work nobody owns. All
-// else is someone else's, and is only counted. With no accounts on the
-// deployment there is nobody to keep anything from (as RequestIsAdmin
-// assumes), so everything is a row.
-func liveRowShown(e LiveEntry, viewer string, admin, singleTenant bool) bool {
-	switch {
-	case singleTenant:
-		return true
-	case e.AdminOnly:
-		return admin
-	case e.PublicLabel:
-		return true
-	}
-	return viewer != "" && e.Owner == viewer
-}
-
-// liveSingleTenant reports a deployment with no accounts.
+// liveSingleTenant reports a deployment with no accounts: nobody to keep
+// anything from (as RequestIsAdmin assumes), so all of it is the viewer's.
 func liveSingleTenant() bool {
 	if AuthDB == nil {
 		return true
@@ -214,35 +169,20 @@ func liveSingleTenant() bool {
 	return db == nil || !AuthHasUsers(db)
 }
 
-// SplitLive is entries as the viewer of r has them: the rows they may see,
-// in order and otherwise unchanged (Mine set on their own), and a tally of
-// the rest. Every surface that lists running work goes through it (/api/live,
-// the dashboard, the Monitor), so none of them can show more of someone
-// else's work than another does.
-func SplitLive(r *http.Request, entries []LiveEntry) (rows []LiveEntry, others LiveTally) {
-	shown, mine := liveRowsFor(r)
-	users := map[string]bool{}
-	for _, e := range entries {
-		if !shown(e) {
-			others.count(e, users)
-			continue
-		}
-		e.Mine = mine(e)
-		rows = append(rows, e)
+// joinLiveStatus is a status with its detail after it.
+func joinLiveStatus(status, detail string) string {
+	if status == "" {
+		return detail
 	}
-	return rows, others
+	return status + " - " + detail
 }
 
-// liveRowsFor is SplitLive's two tests for the viewer of r: shown, whether
-// an entry is a row for them at all, and mine, whether it is their own.
-func liveRowsFor(r *http.Request) (shown, mine func(LiveEntry) bool) {
-	viewer := AuthCurrentUser(r)
-	admin := RequestIsAdmin(r)
-	single := liveSingleTenant()
-	// The app's work is the viewer's when they can open the app, by the same
-	// check that decides whether a row links into it. Asked once per app.
+// liveAppUsers is whether an entry is an app's own work (ForAppUsers, no
+// owner) that the viewer of r can open, by the same check that decides
+// whether a row links into it. Asked once per app.
+func liveAppUsers(r *http.Request, viewer string) func(LiveEntry) bool {
 	reach := map[string]bool{}
-	appUsers := func(e LiveEntry) bool {
+	return func(e LiveEntry) bool {
 		if !e.ForAppUsers || e.Owner != "" || viewer == "" {
 			return false
 		}
@@ -257,9 +197,6 @@ func liveRowsFor(r *http.Request) (shown, mine func(LiveEntry) bool) {
 		}
 		return ok
 	}
-	shown = func(e LiveEntry) bool { return liveRowShown(e, viewer, admin, single) || appUsers(e) }
-	mine = func(e LiveEntry) bool { return single || (viewer != "" && e.Owner == viewer) || appUsers(e) }
-	return shown, mine
 }
 
 // MaskedLabel returns the entry's label as viewer should see it: unchanged
@@ -583,7 +520,6 @@ func loopLiveEntries() []LiveEntry {
 	defer loopRowMu.Unlock()
 	for i := range entries {
 		entries[i].App = loopRowApp[entries[i].ID]
-		entries[i].Agent = true
 		entries[i].CancelURL = loopStopPath + "?id=" + url.QueryEscape(entries[i].ID)
 		if entries[i].Owner == "" {
 			// The label is the framework's own (loopAppLabel), and the

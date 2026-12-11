@@ -262,11 +262,19 @@ func TestALiveRowOpensTheWorkItself(t *testing.T) {
 		json.Unmarshal(w.Body.Bytes(), &v)
 		return v.Rows
 	}
-	if r := rows("bo"); len(r) != 1 || !strings.HasPrefix(r[0].Href, "/notes") {
-		t.Errorf("work with a page of its own: %+v", r)
+	// Everyone's work is a row; where it goes is the viewer's reach.
+	for _, r := range rows("bo") {
+		if !strings.HasPrefix(r.Href, "/notes") {
+			t.Errorf("work with a page bo can open: %+v", r)
+		}
 	}
-	if r := rows("cy"); len(r) != 1 || r[0].Href != "/monitor" {
-		t.Errorf("work whose page the viewer cannot reach: %+v", r)
+	for _, r := range rows("cy") {
+		if r.Href != "/monitor" {
+			t.Errorf("work whose page cy cannot reach: %+v", r)
+		}
+	}
+	if len(rows("bo")) != 2 || len(rows("cy")) != 2 {
+		t.Errorf("everyone's work is listed: bo %+v, cy %+v", rows("bo"), rows("cy"))
 	}
 	if src := dashboardPageSource(t); !strings.Contains(src, "esc(it.href)") {
 		t.Error("a live row does not link where its source says")
@@ -505,7 +513,7 @@ func TestWaitingOnYouShowsWhatWaitsAndHidesWhenNothingDoes(t *testing.T) {
 		"liveActive[card.getAttribute('data-live')] = !!v.active && v.tone !== 'attention';",
 		"else if (it.state === 'waiting') badge =",
 		"if (it.panel && it.href) attrs += ' data-panel=\"' + esc(it.panel) + '\"';",
-		"JSON.stringify([it.label, it.status, it.href, it.tag, it.state, it.panel, it.goto])",
+		"JSON.stringify([it.label, it.status, it.href, it.tag, it.state, it.panel, it.goto, it.you])",
 		"t.closest('a.card[data-panel], a.live-item[data-panel]')",
 		"item: pc.classList.contains('live-item')",
 	} {

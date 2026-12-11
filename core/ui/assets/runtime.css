@@ -591,16 +591,16 @@ select:-webkit-autofill {
   font-size: var(--fs-sm); color: var(--text-mute);
   padding: 0.5rem 0.6rem; text-align: center;
 }
-/* The menu's two parts, Your jobs and Other jobs: whose the rows below are.
-   Other jobs is counts (.ui-live-tally) and what they mean (.ui-live-note). */
-.ui-live-head {
-  font-size: var(--fs-2xs); font-weight: 700;
-  text-transform: uppercase; letter-spacing: 0.05em;
-  color: var(--text-mute); padding: 0.45rem 0.6rem 0.2rem;
+/* Under the list, always: other people's rows are masked, and so are yours
+   to them. */
+.ui-live-foot { font-size: var(--fs-2xs); color: var(--text-mute); padding: 0.45rem 0.6rem 0.35rem; border-top: 1px solid var(--border); margin-top: 0.3rem; }
+/* Work the viewer started. Sized like the state beside it; flex-shrink 0 like
+   everything on the row but the label (see below). */
+.ui-live-you {
+  flex-shrink: 0; font-size: var(--fs-2xs); font-weight: 600;
+  padding: 0.05rem 0.35rem; border-radius: 0.6rem;
+  color: var(--accent); border: 1px solid var(--accent);
 }
-.ui-live-head:not(:first-child) { border-top: 1px solid var(--border); margin-top: 0.3rem; padding-top: 0.6rem; }
-.ui-live-tally { font-size: var(--fs-sm); color: var(--text); padding: 0.2rem 0.6rem; }
-.ui-live-note { font-size: var(--fs-2xs); color: var(--text-mute); padding: 0.1rem 0.6rem 0.45rem; }
 /* The row is one line where there is room for one and two where there is not.
    Everything on it but the label declares flex-shrink: 0 — app, state, status,
    Stop — which leaves the label as the only thing that can give, and a basis of

@@ -106,3 +106,17 @@ func TestClassifySource_nonArticlePathsDowngraded(t *testing.T) {
 		}
 	}
 }
+
+// A title made from a long link is cut at a word and says it was cut: a cut
+// mid-word ("Military Artificial Intelligen") reads as a typo.
+func TestALinkMadeTitleIsCutAtAWord(t *testing.T) {
+	got := CleanSourceTitle("", "https://perryworldhouse.upenn.edu/news-and-insight/exploring-the-implications-of-military-artificial-intelligence-for-deterrence/")
+	want := "Exploring The Implications Of Military Artificial... - perryworldhouse.upenn.edu"
+	if got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+	short := CleanSourceTitle("", "https://www.georgetown.edu/news/cold-war-nuclear-arms-race-lessons-ai/")
+	if short != "Cold War Nuclear Arms Race Lessons Ai - georgetown.edu" {
+		t.Errorf("a short slug changed: %q", short)
+	}
+}

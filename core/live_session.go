@@ -355,24 +355,12 @@ func (m *LiveSessionMap[T]) ActiveSessions() []LiveEntry {
 // per-app copy of the ribbon a way around the masking the global one applies:
 // /research/api/live handed every user's research question to anyone with
 // research access. Same entries, same reach, one of them honest about whose
-// work it was showing. And it lists only what the global one lists as rows
-// (SplitLive): other people's work is not listed at all.
+// work it was showing. It goes through LiveFor, as the global one does.
 func (m *LiveSessionMap[T]) HandleLive() http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		entries := m.ActiveSessions()
 		entries = append(entries, queuedWithOwners()...)
-		rows, _ := SplitLive(r, entries)
-		viewer := AuthCurrentUser(r)
-		// Masked unless it is the viewer's own work (Mine), as the dashboard
-		// masks: work they own, and an app's own work they can open.
-		for i := range rows {
-			if !rows[i].Mine {
-				rows[i].Label = rows[i].MaskedLabel(viewer)
-			}
-		}
-		if rows == nil {
-			rows = []LiveEntry{}
-		}
+		rows := LiveFor(r, entries)
 		w.Header().Set("Content-Type", "application/json")
 		json.NewEncoder(w).Encode(rows)
 	}

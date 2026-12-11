@@ -3,6 +3,7 @@ package sources
 import (
 	"context"
 	"fmt"
+	stdhtml "html"
 	"io"
 	"net/http"
 	"net/url"
@@ -289,6 +290,15 @@ var citationTitleRE = regexp.MustCompile(
 		`|<meta\s+(?:[^>]*?\s+)?content\s*=\s*["']([^"']+)["']\s+(?:[^>]*?\s+)?name\s*=\s*["']citation_title["']`,
 )
 
+// ogTitleRE matches the og:title a page sets for links to it, and
+// pageTitleRE its <title>: the title of a page with no citation_title, which
+// is most pages that are not papers.
+var ogTitleRE = regexp.MustCompile(
+	`(?i)<meta\s+(?:[^>]*?\s+)?property\s*=\s*["']og:title["']\s+(?:[^>]*?\s+)?content\s*=\s*["']([^"']+)["']` +
+		`|(?i)<meta\s+(?:[^>]*?\s+)?content\s*=\s*["']([^"']+)["']\s+(?:[^>]*?\s+)?property\s*=\s*["']og:title["']`,
+)
+var pageTitleRE = regexp.MustCompile(`(?is)<title[^>]*>(.*?)</title>`)
+
 // citationJournalRE matches citation_journal_title — disambiguates the
 // actual journal from the hosting domain. Matters for publishers that
 // host multiple journals on the same site (nature.com → Nature vs.
@@ -371,7 +381,30 @@ func fetchCitationMetadata(ctx context.Context, rawURL string) (authors, title, 
 		}
 		journal = strings.TrimSpace(journal)
 	}
+	if title == "" {
+		title = pageTitle(html)
+	}
 	return authors, title, journal
+}
+
+// pageTitle is a page's own title, for one with no citation_title: og:title,
+// then <title>. Entities decoded and runs of space collapsed, as a reader
+// would see it in a tab.
+func pageTitle(html string) string {
+	for _, re := range []*regexp.Regexp{ogTitleRE, pageTitleRE} {
+		m := re.FindStringSubmatch(html)
+		if m == nil {
+			continue
+		}
+		t := m[1]
+		if t == "" && len(m) > 2 {
+			t = m[2]
+		}
+		if t = strings.Join(strings.Fields(stdhtml.UnescapeString(t)), " "); t != "" {
+			return t
+		}
+	}
+	return ""
 }
 
 // EnrichMetadata fetches citation_author and citation_title meta tags
@@ -392,9 +425,8 @@ func (sr *SourceRegistry) EnrichMetadata(ctx context.Context) {
 		if ref.Authors != "" && ref.Journal != "" {
 			continue // already fully enriched (e.g., via Absorb from an enriched source)
 		}
-		tag := classifySource(ref.URL)
-		if tag != "peer-reviewed" && tag != "preprint" {
-			continue // skip non-academic domains — meta tags usually absent
+		if !wantsEnrichment(ref) {
+			continue
 		}
 		candidates = append(candidates, i)
 	}
@@ -440,6 +472,16 @@ func (sr *SourceRegistry) EnrichMetadata(ctx context.Context) {
 	wg.Wait()
 }
 
+// wantsEnrichment reports a source worth fetching: a paper, for its authors
+// and journal; and any source whose title is its URL or was made from it, for
+// the page's own title. A post's source list made from such titles read
+// "Exploring The Implications Of Military Artificial Intelligen -
+// perryworldhouse.upenn.edu" for a page that names itself plainly.
+func wantsEnrichment(ref SourceRef) bool {
+	tag := classifySource(ref.URL)
+	return tag == "peer-reviewed" || tag == "preprint" || isPlaceholderTitle(ref.Title, ref.URL)
+}
+
 // isPlaceholderTitle reports whether the stored title is a useless
 // placeholder — the scraped page title didn't yield a real article
 // title, so we got "Article", "Download", "Home", the bare URL, or
@@ -447,7 +489,7 @@ func (sr *SourceRegistry) EnrichMetadata(ctx context.Context) {
 // citation_title.
 func isPlaceholderTitle(title, rawURL string) bool {
 	t := strings.TrimSpace(title)
-	if t == "" || t == rawURL {
+	if t == "" || t == rawURL || madeFromURL(t, rawURL) {
 		return true
 	}
 	lower := strings.ToLower(t)
@@ -457,6 +499,46 @@ func isPlaceholderTitle(title, rawURL string) bool {
 	}
 	for _, p := range placeholders {
 		if lower == p {
+			return true
+		}
+	}
+	return false
+}
+
+// madeFromURL reports a title that was made from its own link because the page
+// gave none: the domain alone, or the link's words and the domain ("Cold War
+// Nuclear Arms Race Lessons Ai - georgetown.edu"), whatever the casing and
+// wherever the words were cut. Such a title says nothing the link does not.
+func madeFromURL(title, rawURL string) bool {
+	t := strings.TrimSpace(title)
+	if t == "" {
+		return false
+	}
+	if made := cleanSourceTitle("", rawURL); made != "" && made != rawURL && strings.EqualFold(t, made) {
+		return true
+	}
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return false
+	}
+	host := strings.TrimPrefix(strings.ToLower(u.Hostname()), "www.")
+	if host == "" {
+		return false
+	}
+	low := strings.ToLower(t)
+	if low == host {
+		return true
+	}
+	if !strings.HasSuffix(low, " - "+host) {
+		return false
+	}
+	words := strings.TrimSuffix(strings.TrimSpace(low[:len(low)-len(" - "+host)]), "...")
+	slug := strings.Join(strings.Fields(words), "-")
+	if slug == "" {
+		return false
+	}
+	for _, seg := range strings.Split(strings.ToLower(strings.ReplaceAll(u.Path, "_", "-")), "/") {
+		if strings.HasPrefix(seg, slug) {
 			return true
 		}
 	}
