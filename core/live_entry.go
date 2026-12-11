@@ -98,6 +98,14 @@ type LiveEntry struct {
 	// (see ListLoopAs) is still running on this machine, and someone who
 	// runs the machine should be able to see it and stop it.
 	AdminOnly bool `json:"-"`
+	// ForAppUsers marks work that belongs to an app, not a person: a run the
+	// app started itself, such as a scheduled one nobody queued. With no
+	// Owner, it is a row for, and the own work of, anyone who can open the
+	// app (Path), the people who may already follow and stop it there; to
+	// everyone else it is counted like any other work. Without it, work
+	// nobody owns was counted among other people's even for the person who
+	// set it going.
+	ForAppUsers bool `json:"-"`
 	// Agent marks an agent's run (a conversation turn, a scheduled or
 	// dispatched run, a listed loop), so someone else's is counted among
 	// the agents in the tally of other people's work, not among the apps.
@@ -231,8 +239,26 @@ func liveRowsFor(r *http.Request) (shown, mine func(LiveEntry) bool) {
 	viewer := AuthCurrentUser(r)
 	admin := RequestIsAdmin(r)
 	single := liveSingleTenant()
-	shown = func(e LiveEntry) bool { return liveRowShown(e, viewer, admin, single) }
-	mine = func(e LiveEntry) bool { return single || (viewer != "" && e.Owner == viewer) }
+	// The app's work is the viewer's when they can open the app, by the same
+	// check that decides whether a row links into it. Asked once per app.
+	reach := map[string]bool{}
+	appUsers := func(e LiveEntry) bool {
+		if !e.ForAppUsers || e.Owner != "" || viewer == "" {
+			return false
+		}
+		prefix := liveEntryAppPath(e)
+		if prefix == "" {
+			return false
+		}
+		ok, asked := reach[prefix]
+		if !asked {
+			ok = userCanReachApp(r, liveHost.apps, prefix)
+			reach[prefix] = ok
+		}
+		return ok
+	}
+	shown = func(e LiveEntry) bool { return liveRowShown(e, viewer, admin, single) || appUsers(e) }
+	mine = func(e LiveEntry) bool { return single || (viewer != "" && e.Owner == viewer) || appUsers(e) }
 	return shown, mine
 }
 

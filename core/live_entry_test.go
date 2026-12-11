@@ -533,3 +533,46 @@ func TestQueuedWorkKeepsItsOwner(t *testing.T) {
 		t.Errorf("queued work no map knows: listed, owned by nobody (got %q, %v)", o, ok)
 	}
 }
+
+// Work an app started itself (ForAppUsers, no owner) is the own work of anyone
+// who can open the app, as a row under their jobs with its label; to someone
+// who cannot open it, it is only counted. With an owner, the flag changes
+// nothing: the work is that person's.
+func TestAnAppsOwnWorkIsTheirsWhoCanOpenIt(t *testing.T) {
+	withUsers(t) // dale, an administrator
+	AuthSetUser(AuthDB(), "dana", "pw", false)
+	AuthSetUser(AuthDB(), "cy", "pw", false)
+	AuthSetUserApps(AuthDB(), "dana", []string{"/blog"})
+	AuthSetUserApps(AuthDB(), "cy", []string{"/other"})
+	entries := []LiveEntry{
+		{ID: "daily", App: "Blog", Label: "today's topic", Path: "/blog", ForAppUsers: true},
+		{ID: "cys", App: "Blog", Label: "cy's topic", Path: "/blog", Owner: "cy", ForAppUsers: true},
+	}
+	for _, c := range []struct {
+		who, rows, tally string
+	}{
+		{"dana", "daily*", "1 user · 1 app"},
+		{"dale", "daily*", "1 user · 1 app"},
+		{"cy", "cys*", "1 app"},
+	} {
+		rows, others := SplitLive(asUser(t, "/api/live", c.who), entries)
+		var got []string
+		for _, e := range rows {
+			s := e.ID
+			if e.Mine {
+				s += "*"
+			}
+			got = append(got, s)
+		}
+		if strings.Join(got, ",") != c.rows {
+			t.Errorf("%s's rows: %v, want %s", c.who, got, c.rows)
+		}
+		if others.String() != c.tally {
+			t.Errorf("%s's tally: %q, want %q", c.who, others.String(), c.tally)
+		}
+	}
+	// Signed out is nobody who can open anything.
+	if rows, _ := SplitLive(httptest.NewRequest("GET", "/api/live", nil), entries); len(rows) != 0 {
+		t.Errorf("signed out saw %v", rows)
+	}
+}

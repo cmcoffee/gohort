@@ -363,8 +363,12 @@ func (m *LiveSessionMap[T]) HandleLive() http.HandlerFunc {
 		entries = append(entries, queuedWithOwners()...)
 		rows, _ := SplitLive(r, entries)
 		viewer := AuthCurrentUser(r)
+		// Masked unless it is the viewer's own work (Mine), as the dashboard
+		// masks: work they own, and an app's own work they can open.
 		for i := range rows {
-			rows[i].Label = rows[i].MaskedLabel(viewer)
+			if !rows[i].Mine {
+				rows[i].Label = rows[i].MaskedLabel(viewer)
+			}
 		}
 		if rows == nil {
 			rows = []LiveEntry{}
