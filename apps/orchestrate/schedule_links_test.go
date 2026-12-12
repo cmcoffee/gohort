@@ -453,7 +453,7 @@ func TestALinkGroupPausesAsOneAndAMemberSaysWhatItMeans(t *testing.T) {
 	}
 
 	// The whole group, by its id as the listing writes it.
-	listing := linkGroupsListing(u)
+	listing := linkGroupsListing(u, nil)
 	if !strings.Contains(listing, "LINK GROUPS") || !strings.Contains(listing, `"`+g.ID+`"`) || !strings.Contains(listing, "gather") || !strings.Contains(listing, "post") {
 		t.Fatalf("the listing names the group, its members and how to pause it:\n%s", listing)
 	}
@@ -469,7 +469,7 @@ func TestALinkGroupPausesAsOneAndAMemberSaysWhatItMeans(t *testing.T) {
 	if cur, _ := getLinkGroup(u, g.ID); !cur.Paused {
 		t.Fatal("the group is paused")
 	}
-	if !strings.Contains(linkGroupsListing(u), "paused") {
+	if !strings.Contains(linkGroupsListing(u, nil), "paused") {
 		t.Error("the listing shows the group paused")
 	}
 	if out, _ := scheduleControl(context.Background(), u, "agent-a", nil, &recordingRecurring{}, "resume", g.ID, nil); !strings.HasPrefix(out, "Resumed link group") {

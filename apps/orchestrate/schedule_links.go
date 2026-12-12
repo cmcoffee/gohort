@@ -736,19 +736,50 @@ func linkGroupAgents(owner string, g linkGroup) []string {
 // schedules run together, on whose time, and that the group is paused or
 // resumed as one, by its id. Without it an agent asked to hold a group's
 // schedules paused them one by one, or offered to and could not.
-func linkGroupsListing(owner string) string {
-	groups := listLinkGroups(owner)
+//
+// reach, when set, keeps the listing to the groups with a member running as
+// an agent it admits, each titled by those members alone (a non-Fleet agent
+// sees its own, not what other agents run); nil lists every group.
+func linkGroupsListing(owner string, reach func(string) bool) string {
+	type shown struct {
+		g      linkGroup
+		others int // members running as agents reach leaves out
+	}
+	var groups []shown
+	for _, g := range listLinkGroups(owner) {
+		if reach == nil {
+			groups = append(groups, shown{g: g})
+			continue
+		}
+		var kept []linkMember
+		for _, m := range g.Members {
+			if t, ok := resolveLinkMember(owner, m); ok && reach(t.agent) {
+				kept = append(kept, m)
+			}
+		}
+		if len(kept) == 0 {
+			continue
+		}
+		others := len(g.Members) - len(kept)
+		g.Members = kept
+		groups = append(groups, shown{g: g, others: others})
+	}
 	if len(groups) == 0 {
 		return ""
 	}
 	var b strings.Builder
 	b.WriteString("LINK GROUPS (members run one after another on the group's time, not their own. Pause or resume a whole group with schedule(action=\"pause\" / \"resume\", name=\"<its id>\"); pausing one member only skips that one when the group runs)\n")
-	for _, g := range groups {
+	for _, sg := range groups {
+		g := sg.g
 		state := "active"
 		if g.Paused {
 			state = "paused"
 		}
-		fmt.Fprintf(&b, "- %q: %s; %s, %s\n", g.ID, linkGroupTitle(owner, g, nil), StandingScheduleLabel(g.timing()), state)
+		title := linkGroupTitle(owner, g, nil)
+		if sg.others > 0 {
+			title += fmt.Sprintf(" (and %d run by another agent)", sg.others)
+		}
+		fmt.Fprintf(&b, "- %q: %s; %s, %s\n", g.ID, title, StandingScheduleLabel(g.timing()), state)
 	}
 	return strings.TrimSpace(b.String())
 }

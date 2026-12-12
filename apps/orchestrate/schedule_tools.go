@@ -78,15 +78,24 @@ func recurringEditTarget(p orchUpdatePayload, name, prompt string) bool {
 // every scope below is still only this user's tasks.
 func (t *chatTurn) recurringScope(args map[string]any) (agentID, label string, err error) {
 	key := strings.TrimSpace(stringArg(args, "agent"))
+	// Another agent's tasks are its own: a Fleet agent and Builder manage
+	// every agent's, any other reaches itself and its own sub-agents.
+	wide := t.agent.Fleet || isBuilderAgent(t.agent.ID)
 	switch {
 	case key == "":
 		return t.agent.ID, "this agent", nil
 	case strings.EqualFold(key, "all"):
+		if !wide {
+			return "", "", fmt.Errorf("agent=\"all\" reaches every agent's tasks, which are each agent's own: leave agent out for yours, or name one of your sub-agents")
+		}
 		return "", "any of your agents", nil
 	}
 	a, ok := findAgentByNameOrID(t.udb, t.user, key)
 	if !ok {
 		return "", "", fmt.Errorf("no agent %q: agents(action=\"list\") shows what you have", key)
+	}
+	if !wide && a.ID != t.agent.ID && topAgentOf(t.udb, a.ID) != topAgentOf(t.udb, t.agent.ID) {
+		return "", "", fmt.Errorf("%q is not you or one of your sub-agents: its recurring tasks are its own, or a Fleet agent's to change", a.Name)
 	}
 	return a.ID, fmt.Sprintf("%q", a.Name), nil
 }

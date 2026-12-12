@@ -289,6 +289,13 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 				if msg := scheduleChangeApproval(sess, owner, controllerAgentID, action, name, args); msg != "" {
 					return msg, nil
 				}
+				if !scheduleWide(controllerAgentID, hasOp) {
+					mine := scheduleReach(owner, controllerAgentID, false)
+					a, ok := findAgentByNameOrID(UserDB(orchestrateBaseDB, owner), owner, strings.TrimSpace(oArgStr(args, "run_by")))
+					if ok && !mine(a.ID) {
+						return "", fmt.Errorf("relink hands a schedule to the agent that runs it: you can take one yourself, or give it to one of your sub-agents, and a Fleet agent can give it to any")
+					}
+				}
 				return scheduleRelink(owner, name, oArgStr(args, "run_by"))
 			case "pause", "resume", "run_now", "run", "delete", "cancel", "remove":
 				if name == "" {
@@ -544,7 +551,11 @@ func scheduleList(ctx context.Context, owner, controllerAgentID string, impl map
 	if len(parts) == 0 {
 		return "Nothing is scheduled.", nil
 	}
-	if groups := linkGroupsListing(owner); groups != "" {
+	var reach func(string) bool
+	if _, fleet := impl["list_standing_agents"]; !fleet {
+		reach = scheduleReach(owner, controllerAgentID, false)
+	}
+	if groups := linkGroupsListing(owner, reach); groups != "" {
 		parts = append(parts, groups)
 	}
 	return strings.Join(parts, "\n\n"), nil
@@ -580,8 +591,19 @@ func scheduleLinkGroupPause(owner string, g linkGroup, paused bool) (string, err
 func scheduleControl(ctx context.Context, owner, controllerAgentID string, impl map[string]ToolHandlerFunc, rec recurringImpl, action, name string, args map[string]any) (string, error) {
 	// A link group by its id: paused and resumed as one, the way the
 	// Scheduler's group row does it.
+	wide := scheduleWide(controllerAgentID, len(impl) > 0)
+	mine := scheduleReach(owner, controllerAgentID, len(impl) > 0)
 	if action == "pause" || action == "resume" {
 		if g, ok := linkGroupNamed(owner, name); ok {
+			// A group runs every member on its time, so holding it holds
+			// each of them: only for an agent every member runs as.
+			if !wide {
+				for _, m := range g.Members {
+					if t, ok := resolveLinkMember(owner, m); ok && !mine(t.agent) {
+						return "", fmt.Errorf("link group %q runs another agent's schedules too; only a Fleet agent, or the owner on the Scheduler, can %s it", name, action)
+					}
+				}
+			}
 			return scheduleLinkGroupPause(owner, g, action == "pause")
 		}
 	}
@@ -597,6 +619,12 @@ func scheduleControl(ctx context.Context, owner, controllerAgentID string, impl 
 		// tasks. A name used to be read as an id here, so "pause the task
 		// called X on that agent" could only ever answer "no task X".
 		agentKey := strings.TrimSpace(oArgStr(args, "agent"))
+		if !wide {
+			a, ok := findAgentByNameOrID(UserDB(orchestrateBaseDB, owner), owner, agentKey)
+			if !ok || !mine(a.ID) {
+				return "", fmt.Errorf("%q is not you or one of your sub-agents: another agent's recurring tasks are its own, or a Fleet agent's to change", agentKey)
+			}
+		}
 		id := name
 		if hits := recurringOfAgent(owner, agentKey, userRecurringMatches(owner, name)); len(hits) == 1 {
 			id = hits[0].TaskID
@@ -643,7 +671,11 @@ func scheduleControl(ctx context.Context, owner, controllerAgentID string, impl 
 	// new standing agent and left the old task running.
 	var others []recurringTaskRow
 	if rec != nil && ownTaskID == "" {
-		others = userRecurringMatches(owner, name)
+		for _, rt := range userRecurringMatches(owner, name) {
+			if mine(rt.Payload.AgentID) {
+				others = append(others, rt)
+			}
+		}
 	}
 	found := len(others)
 	for _, f := range []bool{isStanding, isMonitor, ownTaskID != ""} {
@@ -1255,9 +1287,15 @@ func scheduledRunsListing(owner, controllerAgentID string, args map[string]any) 
 			}
 		}
 	}
+	// Its own and its sub-agents' only: "all" and another agent's name
+	// reach no further than that.
+	mine := scheduleReach(owner, controllerAgentID, false)
 	var b strings.Builder
 	for _, sa := range ListStandingAgents(RootDB, owner) {
 		if !all && sa.AgentID != want {
+			continue
+		}
+		if !mine(sa.AgentID) {
 			continue
 		}
 		state := "active"
@@ -1320,7 +1358,16 @@ func scheduleEdit(owner, controllerAgentID string, hasFleet bool, name string, c
 
 // scheduleReach is whether this agent may read or change a schedule that runs
 // as runner: with the fleet tools, any; otherwise its own and its sub-agents'.
+// scheduleWide is whether an agent manages every agent's scheduled work:
+// a Fleet agent (it has the operator tools) and Builder. Any other agent
+// reaches what runs as it and as its own sub-agents, and no further: what
+// another agent is scheduled to do, and when, is that agent's.
+func scheduleWide(controllerAgentID string, hasFleet bool) bool {
+	return hasFleet || isBuilderAgent(controllerAgentID)
+}
+
 func scheduleReach(owner, controllerAgentID string, hasFleet bool) func(runner string) bool {
+	hasFleet = scheduleWide(controllerAgentID, hasFleet)
 	db := agentStore(owner)
 	return func(runner string) bool {
 		if hasFleet || runner == controllerAgentID {

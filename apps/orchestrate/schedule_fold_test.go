@@ -102,8 +102,10 @@ func TestPlainAgentScheduleIsItsOwnRecurringPath(t *testing.T) {
 	if _, err := call(map[string]any{"action": "delete", "name": "Build Watch"}); err != nil || rec.cancelled[0]["id"] != "t1" {
 		t.Errorf("delete by name did not reach the task: %v %v", rec.cancelled, err)
 	}
-	if _, err := call(map[string]any{"action": "delete", "name": "t9", "agent": "Helper"}); err != nil || rec.cancelled[1]["agent"] != "Helper" || rec.cancelled[1]["id"] != "t9" {
-		t.Errorf("another agent's task was not reached through its scope: %v %v", rec.cancelled, err)
+	// Another agent's task is its own: a plain agent does not reach it
+	// through agent= (schedule_reach_test.go has the rest of that rule).
+	if _, err := call(map[string]any{"action": "delete", "name": "t9", "agent": "Helper"}); err == nil || len(rec.cancelled) != 1 {
+		t.Errorf("a plain agent reached another agent's task through its scope: %v %v", rec.cancelled, err)
 	}
 	if _, err := call(map[string]any{"action": "pause", "name": "build watch"}); err == nil {
 		t.Error("a recurring task was paused; it has no pause")
