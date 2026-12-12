@@ -449,6 +449,17 @@
   }
 
   components.table = function(cfg) {
+    // A row's switches come first among its actions, in the order they were
+    // given, then everything else in its order. A switch took the place of
+    // the buttons it replaced, so it sat first in one table, after Edit in
+    // the next and after Confirm and Discard in a third; and where a row's
+    // buttons outgrew it, the last ones fold under More, which took the
+    // switch with them on some rows and not others. First, it is in the same
+    // place on every row and the last thing to fold.
+    if (cfg.row_actions && cfg.row_actions.length) {
+      var switchesFirst = cfg.row_actions.filter(function(a) { return a.type === 'toggle'; });
+      cfg.row_actions = switchesFirst.concat(cfg.row_actions.filter(function(a) { return a.type !== 'toggle'; }));
+    }
     var listEl = el('div', {class: 'ui-table-list'}, [uiLoading()]);
     // Table.Cards: the rows are cards (runtime.css .ui-table-cards), side by
     // side ("grid") or one full-width row each ("list"), or the steps of a

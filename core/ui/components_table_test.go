@@ -319,3 +319,39 @@ func TestASwitchIsDrawnSmallAndTappedLarge(t *testing.T) {
 		t.Error("a phone-sized switch is still drawn")
 	}
 }
+
+// A row's switches come first among its actions, whatever order the app gave
+// them in: a switch put where the buttons it replaced had been sat first in
+// one table and after Edit, or under More, in the next.
+func TestARowsSwitchesComeFirst(t *testing.T) {
+	src := readRuntimeFile(t, "10_basics.js")
+	i := strings.Index(src, "    if (cfg.row_actions && cfg.row_actions.length) {\n      var switchesFirst")
+	if i < 0 {
+		t.Fatal("the switches-first ordering is not found")
+	}
+	j := strings.Index(src[i:], "    var listEl = ")
+	if j < 0 {
+		t.Fatal("the end of the ordering is not found")
+	}
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	harness := `
+var cfg = { row_actions: [
+  { type: 'expand', label: 'Edit' }, { type: 'button', label: 'Confirm' },
+  { type: 'toggle', field: 'disabled' }, { type: 'button', label: 'Delete' },
+  { type: 'toggle', field: 'admin', group: 'More' } ] };
+` + src[i:i+j] + `
+var got = cfg.row_actions.map(function(a) { return a.label || a.field; }).join(',');
+if (got !== 'disabled,admin,Edit,Confirm,Delete') { console.log('FAIL ' + got); process.exit(1); }
+if (cfg.row_actions[1].group !== 'More') { console.log('FAIL a switch lost its group'); process.exit(1); }
+console.log('OK');
+`
+	tmp := filepath.Join(t.TempDir(), "switches_first.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("the order:\n%s", out)
+	}
+}
