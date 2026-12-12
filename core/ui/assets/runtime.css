@@ -593,7 +593,7 @@ select:-webkit-autofill {
 }
 /* Under the list, always: other people's rows are masked, and so are yours
    to them. */
-.ui-live-foot { font-size: var(--fs-2xs); color: var(--text-mute); padding: 0.45rem 0.6rem 0.35rem; border-top: 1px solid var(--border); margin-top: 0.3rem; }
+.ui-live-foot { font-size: var(--fs-2xs); color: var(--text-mute); padding: 0.45rem 0.6rem 0.35rem; border-top: 1px solid var(--border); margin-top: 0.3rem; text-align: right; }
 /* Work the viewer started. Sized like the state beside it; flex-shrink 0 like
    everything on the row but the label (see below). */
 .ui-live-you {
@@ -1486,6 +1486,49 @@ select:-webkit-autofill {
     padding-top: 0.6rem; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   }
 }
+/* Table.Cards "timeline": each row a step on a line down the left, its dot
+ * the colour of its first badge (a grey badge leaves it grey). The step's
+ * name, badges and plain columns on its top line; its Card columns under it,
+ * cut at three lines until the step is clicked open (10_basics.js). The
+ * last step's line stops at its dot. */
+.ui-table-cards.ui-cards-timeline { display: flex; flex-direction: column; gap: 0; }
+.ui-table-cards.ui-cards-timeline > .ui-table-row {
+  position: relative; display: flex; flex-direction: column; gap: 0.3rem;
+  margin: 0; padding: 0.45rem 0.6rem 0.75rem 1.85rem;
+  border: 0; border-radius: var(--btn-radius); background: none; cursor: pointer;
+}
+.ui-table-cards.ui-cards-timeline > .ui-table-row:hover { background: color-mix(in srgb, var(--text) 4%, transparent); }
+.ui-table-cards.ui-cards-timeline > .ui-table-row:has(.ui-row-cells:first-child .ui-badge.mute):not(:has(.ui-badge:is(.success, .warning, .danger, .accent))) {
+  background: none;
+}
+.ui-table-cards.ui-cards-timeline > .ui-table-row:has(.ui-row-cells:first-child .ui-badge.mute):not(:has(.ui-badge:is(.success, .warning, .danger, .accent))):hover {
+  background: color-mix(in srgb, var(--text) 4%, transparent);
+}
+/* The line: from under this step's dot to the next step's. */
+.ui-cards-timeline > .ui-table-row::before {
+  content: ''; position: absolute; left: 0.75rem; top: 1.25rem; bottom: -0.55rem; width: 2px;
+  transform: translateX(-50%); background: color-mix(in srgb, var(--border) 90%, transparent);
+}
+.ui-cards-timeline > .ui-table-row:last-child::before { display: none; }
+.ui-cards-timeline > .ui-table-row::after {
+  content: ''; position: absolute; left: 0.75rem; top: 0.72rem; width: 0.62rem; height: 0.62rem;
+  transform: translateX(-50%); border-radius: 50%; background: var(--tone);
+  box-shadow: 0 0 0 3px color-mix(in srgb, var(--tone) 22%, transparent);
+}
+.ui-cards-timeline .ui-row-lines { gap: 0.3rem; }
+.ui-table-cards.ui-cards-timeline .ui-row-lines > .ui-row-cells:first-child,
+.ui-table-cards.ui-cards-timeline > .ui-table-row > .ui-row-cells { align-items: baseline; gap: 0.55rem; }
+.ui-table-cards.ui-cards-timeline .ui-table-cell-key { font-size: var(--fs-md, 0.9rem); line-height: 1.35; }
+.ui-table-cards.ui-cards-timeline .ui-row-cells:first-child > .ui-table-cell.mute { flex-shrink: 0; white-space: nowrap; }
+.ui-table-cards.ui-cards-timeline .ui-row-cells-2 { gap: 0.35rem; }
+.ui-table-cards.ui-cards-timeline .ui-row-cells-2 > .ui-table-cell {
+  max-height: calc(3 * 1lh); overflow: hidden; overflow-wrap: anywhere;
+  animation: ui-cut-fade-y linear both; animation-timeline: scroll(self block);
+}
+.ui-table-cards.ui-cards-timeline .ui-row-cells-2 > .ui-table-cell.mute { color: var(--text-mute); font-size: var(--fs-xs, 0.78rem); }
+.ui-table-cards.ui-cards-timeline .ui-row-cells-2 > .ui-card-box { margin: 0.1rem 0 0; padding: 0.4rem 0.65rem; font-size: var(--fs-sm, 0.84rem); font-weight: 400; }
+.ui-table-cards.ui-cards-timeline > .ui-table-row.ui-step-open .ui-row-cells-2 > .ui-table-cell { max-height: none; overflow: visible; animation: none; }
+.ui-table-cards.ui-cards-timeline > .ui-table-row > .ui-row-actions { border: 0; padding-top: 0; }
 /* Table.ReorderURL: a grip leads each row. touch-action: none so a finger on
  * the grip drags the row instead of scrolling the page; the rest of the row
  * still scrolls as before. */

@@ -451,10 +451,28 @@
   components.table = function(cfg) {
     var listEl = el('div', {class: 'ui-table-list'}, [uiLoading()]);
     // Table.Cards: the rows are cards (runtime.css .ui-table-cards), side by
-    // side ("grid") or one full-width row each ("list").
+    // side ("grid") or one full-width row each ("list"), or the steps of a
+    // timeline ("timeline").
+    var stepsOpen = {}; // timeline steps the reader opened, by row key
     if (cfg.cards) {
       listEl.classList.add('ui-table-cards');
       if (cfg.cards === 'list') listEl.classList.add('ui-cards-list');
+      if (cfg.cards === 'timeline') {
+        listEl.classList.add('ui-cards-timeline');
+        // A step's text is cut at a few lines; a click on the step shows
+        // the rest, and another puts it back. Not on a button or a link in
+        // it, nor when the click ends a text selection.
+        listEl.addEventListener('click', function(ev) {
+          var step = ev.target.closest && ev.target.closest('.ui-table-row');
+          if (!step || !listEl.contains(step)) return;
+          if (ev.target.closest('a, button, input, select, textarea')) return;
+          var sel = window.getSelection && window.getSelection();
+          if (sel && String(sel).length) return;
+          var open = step.classList.toggle('ui-step-open');
+          var k = step.getAttribute('data-step');
+          if (k !== null) { if (open) stepsOpen[k] = true; else delete stepsOpen[k]; }
+        });
+      }
     }
     var refreshIndicator = null;
     var records = [];
@@ -703,6 +721,11 @@
         }
         var rowKey = rec[cfg.row_key];
         var row = el('div', {class: 'ui-table-row'});
+        // A timeline step the reader opened stays open across a refresh.
+        if (cfg.cards === 'timeline' && rowKey !== undefined && rowKey !== null) {
+          row.setAttribute('data-step', String(rowKey));
+          if (stepsOpen[String(rowKey)]) row.classList.add('ui-step-open');
+        }
         // A fixed row (Table.ReorderFixed) keeps its key, so the order sent
         // still names every row, but gets no grip it could not use.
         if (cfg.reorder_url && !searchText && rowKey !== undefined && rowKey !== null) {

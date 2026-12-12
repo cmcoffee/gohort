@@ -216,6 +216,9 @@ type ActivityRow struct {
 	Surface  string `json:"surface"`
 	ID       string `json:"_id"`
 	Running  bool   `json:"_running,omitempty"`
+	// State is the run's status (running, completed, failed, canceled), for
+	// a view that shows it as a badge rather than in the activity's words.
+	State string `json:"state,omitempty"`
 	// Cancellable gates the Cancel action. Distinct from Running, because they
 	// were silently different: every running row offered the button and most of
 	// them had nothing behind it.
@@ -345,6 +348,7 @@ func (T *OrchestrateApp) Activity(user, run string) []ActivityRow {
 			Surface:     surface,
 			ID:          s.ID,
 			Running:     s.Status == RunStatusRunning,
+			State:       s.Status,
 			Cancellable: s.Status == RunStatusRunning && s.Cancellable,
 		}
 		_, row.Goto = T.runPlaces(s, appOf)

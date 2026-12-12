@@ -142,3 +142,51 @@ func TestATaskViewShowsOneJob(t *testing.T) {
 		t.Errorf("task table: %+v", secs[0].Body)
 	}
 }
+
+// A followed run and a followed task read as a card tinted by how the work
+// stands, with its steps down a timeline, not as a one-row table over a
+// five-column one. The whole Monitor stays a table: it is a list to scan.
+func TestAFollowedJobIsACardOverATimeline(t *testing.T) {
+	_, _, all := monitorSections("/monitor/api/activity", "")
+	if all[0].Body.(ui.Table).Cards != "" {
+		t.Error("the whole Monitor became cards")
+	}
+	_, _, focused := monitorSections("/monitor/api/activity?run=r1", "r1")
+	_, _, task := taskSections("/monitor/api/activity?task=app-1")
+	for name, sec := range map[string]ui.Section{"run": focused[0], "task": task[0]} {
+		tbl := sec.Body.(ui.Table)
+		if tbl.Cards != "list" {
+			t.Errorf("%s: laid out as %q, not a card", name, tbl.Cards)
+		}
+		if sec.Subtitle != "" || sec.Detail == "" {
+			t.Errorf("%s: subtitle %q, detail %q: the words belong behind the info icon", name, sec.Subtitle, sec.Detail)
+		}
+		states := map[string]string{}
+		for _, c := range tbl.Columns {
+			if c.Field == "you" && (len(c.Badges) != 1 || c.Badges[0].Color != "mute") {
+				t.Errorf("%s: the You badge colours the card: %+v", name, c.Badges)
+			}
+			if c.Field == "state" {
+				for _, b := range c.Badges {
+					states[b.Value.(string)] = b.Color
+				}
+			}
+		}
+		for state, color := range map[string]string{"running": "accent", "completed": "success", "failed": "danger", "canceled": "warning", "ended": "mute"} {
+			if states[state] != color {
+				t.Errorf("%s: %s is coloured %q, want %q", name, state, states[state], color)
+			}
+		}
+	}
+	steps := focused[1].Body.(ui.Table)
+	if steps.Cards != "timeline" || focused[1].Subtitle != "" {
+		t.Errorf("the steps: cards %q, subtitle %q", steps.Cards, focused[1].Subtitle)
+	}
+	roles := map[string]string{}
+	for _, c := range steps.Columns {
+		roles[c.Field] = c.Card
+	}
+	if roles["detail"] != "line" || roles["result"] != "box" || roles["step"] != "" || roles["time"] != "" {
+		t.Errorf("a step's parts: %v", roles)
+	}
+}

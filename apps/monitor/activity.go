@@ -58,6 +58,10 @@ type monitorRow struct {
 	Run         bool   `json:"_run,omitempty"`
 	Running     bool   `json:"_running,omitempty"`
 	Cancellable bool   `json:"_cancellable,omitempty"`
+	// State is how the work stands, for the focused view's badge: running,
+	// queued, completed, failed or canceled (an agent run), ended (an app's
+	// work, which says only that it is gone).
+	State string `json:"state,omitempty"`
 	// You: the viewer started it (LiveEntry.You), for the badge.
 	You   bool `json:"you,omitempty"`
 	ended time.Time
@@ -276,7 +280,7 @@ func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, ent
 		listed[a.ID] = true
 		row := monitorRow{Name: a.Agent, Via: a.Surface, Status: a.Activity, Doing: a.Brief, ID: a.ID,
 			Run: true, Running: a.Running, Cancellable: a.Cancellable, ended: a.Ended, gotoURL: a.Goto,
-			You: signedIn}
+			State: a.State, You: signedIn}
 		if a.Running {
 			running = append(running, row)
 		} else {
@@ -331,9 +335,9 @@ func liveRow(e LiveEntry, rawURL string, since, now time.Time) monitorRow {
 		row.Via += " - background"
 	}
 	if e.Queued {
-		row.Status = joinStatus("queued", e.Status)
+		row.State, row.Status = "queued", joinStatus("queued", e.Status)
 	} else {
-		row.Status = joinStatus("● running: "+elapsed(now.Sub(since)), e.Status)
+		row.State, row.Status = "running", joinStatus("● running: "+elapsed(now.Sub(since)), e.Status)
 	}
 	return row
 }
@@ -342,7 +346,7 @@ func liveRow(e LiveEntry, rawURL string, since, now time.Time) monitorRow {
 // not how it went, so the row says "ended" and its page says the rest.
 func endedRow(e LiveEntry, w seenWork, now time.Time) monitorRow {
 	row := monitorRow{Name: e.App, Via: "app", Doing: e.Label, ID: e.ID, Href: e.Href, ended: w.ended, You: e.You,
-		Status: "ended " + textutil.Ago(now.Sub(w.ended)) + ": took about " + elapsed(w.ended.Sub(w.since))}
+		State: "ended", Status: "ended " + textutil.Ago(now.Sub(w.ended)) + ": took about " + elapsed(w.ended.Sub(w.since))}
 	// Where the work's owner goes to what did it (the entry's Goto, kept
 	// for them alone), else the app's home, where the viewer may reach it
 	// (the view left them a link).

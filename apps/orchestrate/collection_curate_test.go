@@ -215,7 +215,7 @@ func TestACurationIsListedWithTheRunningWork(t *testing.T) {
 	}
 	waitCurate(t, df, "col-r", func(s map[string]any) bool { return s["progress"] != nil })
 	row, ok := activityRow(df.app, "u", "curation", "Knowledge: Runbooks")
-	if !ok || !row.Running || !row.Cancellable || row.Brief == "" {
+	if !ok || !row.Running || !row.Cancellable || row.Brief == "" || row.State != RunStatusRunning {
 		t.Fatalf("the running curation is not listed with the running work: %v %+v (rows %+v)", ok, row, df.app.Activity("u", ""))
 	}
 	// With how far it has got, as its page says it.

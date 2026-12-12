@@ -62,7 +62,9 @@
     '.ui-panel-btn{flex:none;min-height:2.25rem;min-width:2.25rem;padding:0 0.7rem;border:1px solid var(--border,#30363d);',
     '  border-radius:var(--btn-radius,6px);background:var(--bg-2,#21262d);color:var(--text,#e6edf3);font:inherit;cursor:pointer;}',
     '.ui-panel-btn:hover{border-color:var(--accent,#58a6ff);}',
-    '.ui-panel-close{padding:0;font-size:1.1rem;line-height:1;}',
+    // Close is an icon, not a third button competing with the others.
+    '.ui-panel-close{padding:0;font-size:1.1rem;line-height:1;border-color:transparent;background:transparent;color:var(--text-mute,#8b949e);}',
+    '.ui-panel-close:hover{border-color:transparent;background:var(--bg-2,#21262d);color:var(--text,#e6edf3);}',
     '.ui-panel iframe{flex:1;width:100%;border:0;background:var(--bg-0,#0d1117);}',
     // Hidden until its page has loaded: a frame paints its blank document
     // white first, a flash on a dark page.
@@ -70,11 +72,21 @@
     '.ui-panel-wait{position:absolute;left:0;right:0;top:45%;text-align:center;color:var(--text-dim,#8b949e);pointer-events:none;}',
     // One item opens in the middle, as a dialog does; the whole screen on a
     // phone, as the side panel does.
+    // It rises into place over a scrim that fades in, rather than appearing
+    // all at once; its bar is part of it, not a strip laid across its top.
     '.ui-panel.ui-panel-center{top:50%;left:50%;right:auto;bottom:auto;transform:translate(-50%,-50%);',
     '  width:min(60rem,calc(100vw - 2rem));height:min(50rem,calc(100dvh - 2rem));',
-    '  border:1px solid var(--border,#30363d);border-radius:var(--modal-radius,10px);overflow:hidden;}',
+    '  border:1px solid color-mix(in srgb,var(--border,#30363d) 80%,transparent);border-radius:var(--modal-radius,10px);overflow:hidden;',
+    '  box-shadow:0 24px 64px rgba(0,0,0,0.45),0 2px 8px rgba(0,0,0,0.25);animation:ui-panel-rise .18s ease-out;}',
+    '.ui-panel-center .ui-panel-bar{padding:0.6rem 0.55rem 0.6rem 1.15rem;padding-top:max(0.6rem,env(safe-area-inset-top));',
+    '  background:var(--bg-0,#0d1117);border-bottom-color:color-mix(in srgb,var(--border,#30363d) 60%,transparent);}',
+    '.ui-panel-center .ui-panel-title{font-size:1.05rem;}',
+    '.ui-panel-scrim{animation:ui-panel-fade .18s ease-out;}',
+    '@keyframes ui-panel-fade{from{opacity:0;}}',
+    '@keyframes ui-panel-rise{from{opacity:0;transform:translate(-50%,calc(-50% + 0.75rem)) scale(0.985);}}',
     '@media (max-width:700px){.ui-panel{width:100vw;border-left:0;box-shadow:none;}.ui-panel-scrim{display:none;}',
-    '  .ui-panel.ui-panel-center{top:0;left:0;transform:none;width:100vw;height:100%;border:0;border-radius:0;}}'
+    '  .ui-panel.ui-panel-center{top:0;left:0;transform:none;width:100vw;height:100%;border:0;border-radius:0;box-shadow:none;animation:ui-panel-fade .18s ease-out;}}',
+    '@media (prefers-reduced-motion:reduce){.ui-panel,.ui-panel-scrim{animation:none !important;}}'
   ].join('\n');
 
   var current = null;

@@ -36,6 +36,10 @@ type Table struct {
 	//   - "list" — one full-width row each, its facts across the row and its
 	//     buttons at the right. For a list you manage and that can grow: a
 	//     grid of many reads as a wall.
+	//   - "timeline" — each row a step on a line down the left, its dot the
+	//     colour of its first badge, its Card columns under its name and cut
+	//     at three lines until the step is clicked open. For what happened,
+	//     in order: a run's steps, a record's history.
 	// Empty is the plain table.
 	Cards string `json:"cards,omitempty"`
 	// GroupBy renders each distinct value of this field as its own BORDERED

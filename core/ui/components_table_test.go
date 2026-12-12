@@ -140,3 +140,87 @@ func TestTheSecondLineIsNotCappedAtPhoneWidth(t *testing.T) {
 		t.Error("at phone width the second line keeps its cap while its text overflows")
 	}
 }
+
+// Cards "timeline" lays the rows out as steps down a line. A click on a step
+// opens its cut text and another closes it; a click on a button or a link in
+// it, or one that ends a text selection, does neither. A step left open stays
+// open when the table refreshes and draws its rows again.
+func TestATimelineStepOpensOnAClickAndStaysOpen(t *testing.T) {
+	src := readRuntimeFile(t, "10_basics.js")
+	start, end := strings.Index(src, "    var stepsOpen = {};"), strings.Index(src, "    var refreshIndicator = null;")
+	rs, re := strings.Index(src, "        // A timeline step the reader opened stays open across a refresh."), strings.Index(src, "        // A fixed row (Table.ReorderFixed)")
+	if start < 0 || end < start || rs < 0 || re < rs {
+		t.Fatal("the timeline's code is not found")
+	}
+	css := readRuntimeCSSForTest(t)
+	for _, rule := range []string{
+		".ui-cards-timeline > .ui-table-row::before",
+		".ui-cards-timeline > .ui-table-row::after",
+		".ui-cards-timeline > .ui-table-row:last-child::before { display: none; }",
+		".ui-table-cards.ui-cards-timeline > .ui-table-row.ui-step-open .ui-row-cells-2 > .ui-table-cell { max-height: none;",
+	} {
+		if !strings.Contains(css, rule) {
+			t.Errorf("the timeline's layout lacks %q", rule)
+		}
+	}
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	harness := `
+function node(tag, parent) {
+  var n = {tag: tag, parent: parent, attrs: {}, cls: {},
+    classList: {
+      add: function(c) { n.cls[c] = true; },
+      contains: function(c) { return !!n.cls[c]; },
+      toggle: function(c) { n.cls[c] = !n.cls[c]; return n.cls[c]; }},
+    setAttribute: function(k, v) { n.attrs[k] = v; },
+    getAttribute: function(k) { return k in n.attrs ? n.attrs[k] : null; },
+    closest: function(sel) {
+      for (var p = n; p; p = p.parent) {
+        if (sel === '.ui-table-row' && p.cls['ui-table-row']) return p;
+        if (sel !== '.ui-table-row' && /^(a|button|input|select|textarea)$/.test(p.tag)) return p;
+      }
+      return null;
+    }};
+  return n;
+}
+var handler, selection = '';
+var listEl = node('div');
+listEl.addEventListener = function(type, fn) { if (type === 'click') handler = fn; };
+listEl.contains = function(x) { for (var p = x; p; p = p.parent) if (p === listEl) return true; return false; };
+var window = {getSelection: function() { return {toString: function() { return selection; }}; }};
+function el(tag, opts) { var n = node(tag, listEl); n.cls[opts['class']] = true; return n; }
+var cfg = {cards: 'timeline', row_key: '_id'};
+` + src[start:end] + `
+function draw(rec) {
+  var rowKey = rec[cfg.row_key];
+  var row = el('div', {'class': 'ui-table-row'});
+` + src[rs:re] + `
+  return row;
+}
+function click(target) { handler({target: target}); }
+function want(ok, why) { if (!ok) { console.log('FAIL ' + why); process.exitCode = 1; } }
+want(listEl.cls['ui-table-cards'] && listEl.cls['ui-cards-timeline'], 'the list is marked as a timeline');
+var a = draw({_id: 's1'}), b = draw({_id: 's2'});
+click(node('span', a));
+want(a.cls['ui-step-open'] && !b.cls['ui-step-open'], 'a click opens that step alone');
+want(draw({_id: 's1'}).cls['ui-step-open'] && !draw({_id: 's2'}).cls['ui-step-open'], 'an open step stays open when redrawn');
+click(node('button', b));
+want(!b.cls['ui-step-open'], 'a click on a button in a step leaves it');
+selection = 'some words';
+click(node('span', b));
+want(!b.cls['ui-step-open'], 'ending a selection leaves the step');
+selection = '';
+a = draw({_id: 's1'});
+click(a);
+want(!a.cls['ui-step-open'] && !draw({_id: 's1'}).cls['ui-step-open'], 'a second click closes it, and it stays closed');
+if (!process.exitCode) console.log('OK');
+`
+	tmp := filepath.Join(t.TempDir(), "timeline.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("the timeline:\n%s", out)
+	}
+}

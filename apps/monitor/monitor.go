@@ -127,6 +127,9 @@ func traceTable(source string) ui.Table {
 		RowKey:        "_id",
 		AutoRefreshMS: 2000,
 		EmptyText:     "Nothing to show: this run's trace has been cleared, as a finished run's is a while after it ends. Its run record keeps the full list: Agents, Fleet menu, Runs.",
+		// Steps down a line, newest on top, each dot the colour of its state;
+		// a step's arguments and output cut short until it is clicked open.
+		Cards: "timeline",
 		Columns: []ui.Col{
 			{Field: "step", Label: "Step", Flex: 3},
 			{Field: "state", Label: "State", Type: "badge", Badges: []ui.BadgeMapping{
@@ -139,8 +142,8 @@ func traceTable(source string) ui.Table {
 				{Value: "note", Label: "progress", Color: "mute"},
 			}},
 			{Field: "time", Label: "Time", Mute: true},
-			{Field: "detail", Label: "Detail", Line: 2, Mute: true},
-			{Field: "result", Label: "Result", Line: 2},
+			{Field: "detail", Label: "Detail", Line: 2, Mute: true, Card: "line"},
+			{Field: "result", Label: "Result", Line: 2, Card: "box"},
 		},
 	}
 }
@@ -177,20 +180,46 @@ func (T *MonitorApp) handlePage(w http.ResponseWriter, r *http.Request) {
 	page.ServeHTTP(w, r)
 }
 
+// focusCard lays the focused view's work out as cards rather than table
+// lines: one thing (and its sub-agents) is a summary to read, not a list to
+// scan. The card takes the colour of its state; the name and badges on top,
+// how it came to run under the name, how it stands in the edged box, then
+// what it is working on.
+func focusCard(table ui.Table) ui.Table {
+	table.Cards = "list"
+	table.Columns = []ui.Col{
+		{Field: "name", Label: "Agent or app"},
+		// Grey here: a card takes the colour of its badges, and this one
+		// says whose the work is, not how it stands.
+		{Field: "you", Type: "badge", Label: "", Badges: []ui.BadgeMapping{{Value: true, Label: "You", Color: "mute"}}},
+		{Field: "state", Type: "badge", Label: "", Badges: []ui.BadgeMapping{
+			{Value: "running", Label: "running", Color: "accent", Spin: true},
+			{Value: "queued", Label: "queued", Color: "mute"},
+			{Value: "completed", Label: "completed", Color: "success"},
+			{Value: "failed", Label: "failed", Color: "danger"},
+			{Value: "canceled", Label: "canceled", Color: "warning"},
+			{Value: "ended", Label: "ended", Color: "mute"},
+		}},
+		{Field: "via", Label: "Via", Card: "sub"},
+		{Field: "status", Label: "Status", Card: "box"},
+		{Field: "doing", Label: "Doing", Card: "line"},
+	}
+	return table
+}
+
 // taskSections is the page focused on one piece of app work: its row alone,
 // with no trace (an app's work has none here) and no Stop (its app and the
 // live pill have that).
 func taskSections(source string) (title, backURL string, sections []ui.Section) {
-	table := monitorTable(source)
+	table := focusCard(monitorTable(source))
 	// Not a link: opened in the dashboard's dialog, the row would load the
 	// whole app inside it. The dialog's Go to leaves for the app.
 	table.RowActions, table.RowLink = nil, ""
 	table.EmptyText = "That task is no longer listed: finished app work is kept for about half an hour."
 	return "Task", "/monitor", []ui.Section{{
-		Title:    "This task",
-		Subtitle: "The app work you followed: what it is doing and how long it has run.",
-		Detail:   "It refreshes every 3 seconds. When it ends this says so, and how long it took; the app's own page has how it went.",
-		Body:     table,
+		Title:  "This task",
+		Detail: "The app work you followed: what it is doing and how long it has run. It refreshes every 3 seconds. When it ends this says so, and how long it took; the app's own page has how it went.",
+		Body:   table,
 	}}
 }
 
@@ -215,6 +244,7 @@ func monitorSections(source, focus string) (title, backURL string, sections []ui
 		// Its steps show under it, with no Trace to press: they are what
 		// someone following a run came to see.
 		title, backURL = "Task", "/monitor"
+		table = focusCard(table)
 		table.EmptyText = "That task has finished: it is no longer running, and finished runs are kept only briefly."
 		var actions []ui.RowAction
 		for _, a := range table.RowActions {
@@ -223,16 +253,17 @@ func monitorSections(source, focus string) (title, backURL string, sections []ui
 			}
 		}
 		table.RowActions = actions
+		// No subtitles: what the sections are is plain from what is in
+		// them, and the dialog this opens in has little room. The info
+		// icon keeps the rest.
 		sections = []ui.Section{{
-			Title:    "This task",
-			Subtitle: "The run you followed, and any sub-agents it started.",
-			Detail:   "It refreshes every 3 seconds, and disappears shortly after it finishes.",
-			Body:     table,
+			Title:  "This task",
+			Detail: "The run you followed, and any sub-agents it started. It refreshes every 3 seconds, and disappears shortly after it finishes.",
+			Body:   table,
 		}, {
-			Title:    "Steps",
-			Subtitle: "Each step it has taken, its sub-agents' among them.",
-			Detail:   "It refreshes every 2 seconds while the run goes. A finished run's steps are kept for a while, then cleared; its run record keeps the full list (Agents, Fleet menu, Runs).",
-			Body:     traceTable("/orchestrate/api/console/trace?id=" + url.QueryEscape(focus)),
+			Title:  "Steps",
+			Detail: "Each step it has taken, newest first, its sub-agents' among them; click a step to read all of it. It refreshes every 2 seconds while the run goes. A finished run's steps are kept for a while, then cleared; its run record keeps the full list (Agents, Fleet menu, Runs).",
+			Body:   traceTable("/orchestrate/api/console/trace?id=" + url.QueryEscape(focus)),
 		}}
 	}
 	return title, backURL, sections

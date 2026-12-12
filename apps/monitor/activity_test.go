@@ -38,7 +38,7 @@ func TestRunningFirstThenFinishedNewestFirst(t *testing.T) {
 	agents := []orchestrate.ActivityRow{
 		{Agent: "helper", ID: "run-1", Running: true, Cancellable: true, Activity: "● running: 12s", Goto: "/orchestrate/?agent=h"},
 		{Agent: "↳ sub", ID: "run-2", Running: true},
-		{Agent: "old", ID: "run-0", Activity: "completed 5 minutes ago", Ended: now.Add(-5 * time.Minute)},
+		{Agent: "old", ID: "run-0", Activity: "completed 5 minutes ago", Ended: now.Add(-5 * time.Minute), State: "completed"},
 	}
 	entries := []LiveEntry{
 		{ID: "run-1", App: "helper", URL: runLinkPrefix + "run-1", Owner: "me"},
@@ -97,6 +97,13 @@ func TestRunningFirstThenFinishedNewestFirst(t *testing.T) {
 	}
 	if r := byID["job-0"]; r.Running || r.Status != "ended 1 minute ago: took about 3m00s" {
 		t.Errorf("finished app work says when it ended: %+v", r)
+	}
+	// How each stands, for the focused view's badge: a run's own status, an
+	// app's work running or (all it can say) ended.
+	for id, state := range map[string]string{"run-0": "completed", "job-2": "running", "job-1": "running", "job-0": "ended"} {
+		if byID[id].State != state {
+			t.Errorf("%s stands as %q, want %q", id, byID[id].State, state)
+		}
 	}
 }
 
