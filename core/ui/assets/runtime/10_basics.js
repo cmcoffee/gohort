@@ -7101,6 +7101,8 @@
       subtitle: o.subtitle || undefined,
       width: o.width || '520px',
       actions: footerSubmit ? [{label: 'Close'}] : undefined,
+      // o.onClose: told once the dialog has gone, as uiOpenModal's is.
+      onClose: o.onClose,
       mount: function(body, api) {
         if (!o.component) return;
         // The close hook is namespaced so it cannot collide with the

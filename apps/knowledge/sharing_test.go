@@ -171,3 +171,43 @@ func TestTheShareListOffersEveryone(t *testing.T) {
 		t.Error("shared with everyone, the owner has no way to take it back")
 	}
 }
+
+// The share list opens from the header's Share, in a dialog, as a tool's
+// Security and a skill's Share do: it is no longer a section at the foot of
+// the collection page. The dialog carries the section's words, escaped, and
+// its picker; closing it reloads the header.
+func TestACollectionIsSharedFromTheHeader(t *testing.T) {
+	withStores(t)
+	app := &KnowledgeApp{}
+	owner := UserDB(CollectionsDB(), "alice")
+	if owner == nil {
+		t.Skip("no per-user store")
+	}
+	SaveCollection(owner, Collection{ID: "col-1", Owner: "alice", Name: "Runbooks"})
+	s, ok := app.sharingSection("alice", "col-1")
+	if !ok {
+		t.Fatal("no section")
+	}
+	s.Detail = "First <b>part</b>.\n\nSecond part."
+	script := shareDialogScript(s)
+	for _, want := range []string{"window.knowledgeShareDialog = ", `everyone=col-1`, `First \u0026lt;b\u0026gt;part`, "Second part.", `"type":"stack"`} {
+		if !strings.Contains(script, want) {
+			t.Errorf("the dialog lacks %s:\n%s", want, script)
+		}
+	}
+
+	src, err := os.ReadFile("knowledge.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(src)
+	at := strings.Index(page, "T.sharingSection(user, collectionIDFromPath(r.URL.Path))")
+	if at < 0 || !strings.Contains(page[at:at+200], "shareDialogScript(s)") || strings.Contains(page[at:at+200], "sections = append(sections, s)") {
+		t.Error("the share list is still a section of the page rather than the header's dialog")
+	}
+	assets, _ := os.ReadFile("web_assets.go")
+	if !strings.Contains(string(assets), `id="docs-share" class="ui-row-btn" data-need="owner"`) ||
+		!strings.Contains(string(assets), "onClose: function() { loadDetail(); }") {
+		t.Error("the header has no owner's Share, or closing it does not reload the header")
+	}
+}

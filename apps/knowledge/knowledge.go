@@ -21,6 +21,7 @@
 package knowledge
 
 import (
+	"html"
 	"net/http"
 	"net/url"
 	"strings"
@@ -156,8 +157,11 @@ func (T *KnowledgeApp) handleDetailPage(w http.ResponseWriter, r *http.Request) 
 	if s, ok := T.suggestionsSection(user, collectionIDFromPath(r.URL.Path)); ok {
 		sections = append(sections, s)
 	}
+	// Who has it opens from the header's Share, in its own dialog, as a
+	// tool's Security and a skill's Share do: at the foot of the page it
+	// read as one more setting of the collection.
 	if s, ok := T.sharingSection(user, collectionIDFromPath(r.URL.Path)); ok {
-		sections = append(sections, s)
+		sections[0].Body = ui.Card{HTML: sections[0].Body.(ui.Card).HTML + shareDialogScript(s)}
 	}
 	page := ui.Page{
 		Title:     "Collection",
@@ -168,6 +172,26 @@ func (T *KnowledgeApp) handleDetailPage(w http.ResponseWriter, r *http.Request) 
 		Sections:  sections,
 	}
 	page.ServeHTTP(w, r)
+}
+
+// shareDialogScript hands the page's Share button its dialog: the sharing
+// section's words above its picker, as one component.
+func shareDialogScript(s ui.Section) string {
+	var b strings.Builder
+	for _, para := range strings.Split(s.Detail, "\n\n") {
+		if para = strings.TrimSpace(para); para != "" {
+			b.WriteString(`<p style="margin:0 0 0.6rem;font-size:var(--fs-xs, 0.78rem);color:var(--text-mute)">` + html.EscapeString(para) + `</p>`)
+		}
+	}
+	dialog := map[string]any{
+		"subtitle":  s.Subtitle,
+		"component": ui.Stack{Children: []ui.Component{ui.Card{HTML: b.String()}, s.Body}},
+	}
+	raw, err := json.Marshal(dialog)
+	if err != nil {
+		return ""
+	}
+	return "<script>window.knowledgeShareDialog = " + string(raw) + ";</script>"
 }
 
 // collectionIDFromPath reads the id out of /knowledge/c/<id>. The page's own

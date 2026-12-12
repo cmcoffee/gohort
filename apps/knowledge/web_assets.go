@@ -211,7 +211,7 @@ const documentsListAssets = `<style>
 const documentsDetailBody = `
 <div class="docs-detail">
   <div class="docs-detail-hdr">
-    <div class="docs-detail-name"><span id="docs-name">Loading...</span><button id="docs-rename" class="ui-row-btn" data-need="owner">Rename</button><button id="docs-export" class="ui-row-btn" title="Download this collection as a portable bundle, document text travels, embeddings are rebuilt on import">Export</button><button id="docs-delete" class="ui-row-btn danger" data-need="owner">Delete</button></div>
+    <div class="docs-detail-name"><span id="docs-name">Loading...</span><button id="docs-rename" class="ui-row-btn" data-need="owner">Rename</button><button id="docs-share" class="ui-row-btn" data-need="owner" title="Who may use this collection: people, a team you are on, or Everyone">Share</button><button id="docs-export" class="ui-row-btn" title="Download this collection as a portable bundle, document text travels, embeddings are rebuilt on import">Export</button><button id="docs-delete" class="ui-row-btn danger" data-need="owner">Delete</button></div>
     <div class="docs-desc-wrap">
       <textarea id="docs-desc" class="docs-detail-desc-edit" placeholder="Describe what this collection should contain. The plan's search terms are written from it: be specific (e.g. &quot;Official Kubernetes API reference, operator best practices, and our cluster runbook&quot;)."></textarea>
       <div class="docs-desc-actions" data-need="maintain">
@@ -1100,6 +1100,16 @@ const documentsDetailAssets = `<style>
       body: JSON.stringify({name: newName.trim()}),
     }).then(function(r){ if (!r.ok) return r.text().then(function(t){ throw new Error(t); }); loadDetail(); })
       .catch(function(err){ window.uiAlert('Rename failed: ' + (err && err.message || err)); });
+  });
+
+  // Share opens the collection's share list in the framework's dialog;
+  // the server only provides it to the owner (window.knowledgeShareDialog).
+  // Closing it reloads the header, whose access line says who has it.
+  $('#docs-share').addEventListener('click', function() {
+    var d = window.knowledgeShareDialog;
+    if (!d || !window.uiOpenComponentDialog) return;
+    window.uiOpenComponentDialog({title: 'Share', subtitle: d.subtitle, width: '720px', component: d.component,
+      onClose: function() { loadDetail(); }});
   });
 
   $('#docs-export').addEventListener('click', function() {

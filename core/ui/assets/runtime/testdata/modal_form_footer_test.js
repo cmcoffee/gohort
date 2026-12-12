@@ -20,6 +20,10 @@ check('a dialog whose body is a submit form gives it the footer',
   src.indexOf("var footerSubmit = forms.length === 1 && !!forms[0].submit_label;") >= 0 &&
   src.indexOf("if (c.type === 'form_panel') return [c];") >= 0 &&
   src.indexOf("if (footerSubmit) childCtx.__modalFooter = api.dialog.querySelector('.ui-modal-footer');") >= 0);
+// A page's own script learns when the dialog it opened has gone (to
+// reload what the dialog changed), as uiOpenModal's callers do.
+check('a component dialog passes its onClose to the modal',
+  src.indexOf("onClose: o.onClose,") >= 0);
 check('Close stops being the primary button there',
   src.indexOf("actions: footerSubmit ? [{label: 'Close'}] : undefined,") >= 0);
 check('the form puts its submit in that footer, its outcome note by the fields',
