@@ -9,6 +9,9 @@
 // every session the run makes reads them where it decides on a credential
 // (docs/design/app-credentials.md).
 //
+// It also holds OpenableBy, which apps a person may open, for the knowledge
+// collections apps open to their users.
+//
 // A leaf, so core and the apps host both import it without either importing
 // the other.
 package appreach
@@ -145,3 +148,8 @@ func (r Rules) MCPRefusal(server string) error {
 	}
 	return nil
 }
+
+// OpenableBy lists the apps of other people that user may open, slug to
+// owner, for the knowledge collections those apps open to their users. Set
+// by the apps host; nil, where there is none, reaches no app.
+var OpenableBy func(user string) map[string]string

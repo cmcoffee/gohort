@@ -560,3 +560,14 @@ func TestADeploymentCollectionIsListedAndTakenBack(t *testing.T) {
 		t.Fatalf("not back with its owner: %+v %v", c, ok)
 	}
 }
+
+// Opening an app's collection to the app's users is part of the app's
+// blueprint: a change to it is the app's change, recorded in its history.
+func TestOpeningAnAppsCollectionIsABlueprintChange(t *testing.T) {
+	before := Collection{ID: "c", Owner: "alice", Name: "Manual", OwningApp: "desk"}
+	after := before
+	after.SharedWithAppUsers = true
+	if !collectionBlueprintChanged(before, after) {
+		t.Error("opening an app's collection to its users is not a blueprint change")
+	}
+}

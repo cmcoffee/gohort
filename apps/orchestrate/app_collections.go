@@ -21,7 +21,9 @@ func init() {
 }
 
 // agentReadsCollections is ids without the collections a is not to read: an
-// app's collection is read by that app's own agents only.
+// app's collection is read by that app's own agents only, unless the app
+// opens it to its users (SharedWithAppUsers), when anyone's agent reading
+// it can.
 func agentReadsCollections(a AgentRecord, ids []string) []string {
 	if len(ids) == 0 || orchestrateBaseDB == nil {
 		return ids
@@ -29,7 +31,7 @@ func agentReadsCollections(a AgentRecord, ids []string) []string {
 	udb := UserDB(orchestrateBaseDB, a.Owner)
 	out := ids[:0:0]
 	for _, id := range ids {
-		if c, ok := LoadCollection(udb, a.Owner, id); ok && c.OwningApp != "" && c.OwningApp != a.OwningApp {
+		if c, ok := LoadCollection(udb, a.Owner, id); ok && c.OwningApp != "" && c.OwningApp != a.OwningApp && !c.SharedWithAppUsers {
 			continue
 		}
 		out = append(out, id)
@@ -48,6 +50,16 @@ func agentCollectionRefusal(sess *ToolSession, c Collection) string {
 		return ""
 	}
 	return fmt.Sprintf("collection %q is part of the app %q: only that app's own agents reach it", c.Name, c.OwningApp)
+}
+
+// agentCollectionReadRefusal is agentCollectionRefusal for reading c: one
+// an app opens to its users is read by any agent that reaches it; adding to
+// it stays with the app's own (agentCollectionRefusal).
+func agentCollectionReadRefusal(sess *ToolSession, c Collection) string {
+	if c.SharedWithAppUsers && c.OwningApp != "" {
+		return ""
+	}
+	return agentCollectionRefusal(sess, c)
 }
 
 // appKnowledgeAdd is appscript's gohort.knowledge_add: a document added to

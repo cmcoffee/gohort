@@ -94,6 +94,8 @@ func collectionAccess(c Collection, user string) string {
 		return "everyone"
 	case c.Owner == "" || c.Owner == user:
 		return "yours"
+	case c.SharedWithAppUsers && c.OwningApp != "" && !SharedWithUser(c.AllowedUsers, c.Owner, user):
+		return "shared by " + c.Owner + " through the app " + c.OwningApp
 	default:
 		return "shared by " + c.Owner
 	}
@@ -441,6 +443,10 @@ func (T *OrchestrateApp) collectionGet(call *jsonapi.Call) (any, error) {
 		// yet, so the page can say which ones are in.
 		"articles":        articles,
 		"suggestions_off": c.SuggestionsOff,
+		// The app it is part of, and whether that app opens it to everyone
+		// who can open the app, for the page's line on who has it.
+		"owning_app":            c.OwningApp,
+		"shared_with_app_users": c.SharedWithAppUsers && c.OwningApp != "",
 		// The share picker reads what it will patch back, so the field
 		// has to be on the wire or it opens empty and the first save
 		// silently clears the share.

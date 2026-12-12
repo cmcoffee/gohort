@@ -938,6 +938,18 @@ Stage 2 (an app holds everything it runs on):
      taken for a seed file. What it is (its name, description and
      submitters) changes with Builder, as the app does; its plan from the
      Knowledge page as well.
+   - **Opened to the app's users (0.9.1041).** An app can open a collection
+     of its own to everyone who can open the app (`shared_with_app_users`
+     in its `knowledge/<name>.json`, set with Builder's collections
+     create or update): its owner and the people and teams the app is shared with,
+     who also hold the apps grant and find the app switched on. They see it
+     in their knowledge, marked as reaching them through the app, and attach
+     it to their own agents to search it. Adding to it stays with the app's
+     own agents and scripts and its owner. Off by default, so an app's
+     collection stays its own until the app says otherwise. Part of the
+     blueprint, so opening it is the app's change and a shared app's
+     approval. The deployment's own "Deployment Knowledge" is unchanged
+     beside it (owner, 2026-12-12).
    - **Step 5, keeping them current is the app's setting (0.9.535).** How
      often an app's collection refreshes is its blueprint, kept on it
      (`Collection.Refresh`), changed with the app or from the Knowledge

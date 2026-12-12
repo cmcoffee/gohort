@@ -32,7 +32,7 @@ func collectionsListTool() ChatTool {
 		"Manage the user's Document Collections so you can wire them into agents (attached_collections=[...]). Actions: list, get, create (mint an empty collection), update (patch name or description, or say which of the user's agents may submit documents to it), docs (list ingested documents), add_url (ingest one URL into the corpus), add_file (ingest a file from your workspace, such as a PDF a tool saved), add_text (ingest text you have (markdown or JSON) as one titled document; same title replaces), remove_doc (drop one document). Use add_url to pull a known authoritative source (a statute's full-text page) into a collection, add_text to save material the user gave you or you drafted WITH the user's say-so, and remove_doc to prune noise; for filling a collection from the web on a topic, its plan on the Knowledge page (Run now) is the better path.")
 
 	gt.AddAction("list", &GroupedToolAction{
-		Description: "List every collection the user can attach: their own, ones colleagues shared with them, and the deployment's. Returns [{id, name, access, description, documents, chunks}] sorted by most-recently-updated; access is \"yours\", \"shared by <owner>\" or \"deployment\". Names are not unique across owners: an entry with name_also_used set shares its name with the listed others, so pick by access and id, and when the user named a collection without saying whose, ask which one. Use this when the user names a collection by display name and you need its ID to pass to attached_collections, or when surveying what corpus material exists for a new agent.",
+		Description: "List every collection the user can attach: their own, ones colleagues shared with them, and the deployment's. Returns [{id, name, access, description, documents, chunks}] sorted by most-recently-updated; access is \"yours\", \"shared by <owner>\" or \"everyone\". Names are not unique across owners: an entry with name_also_used set shares its name with the listed others, so pick by access and id, and when the user named a collection without saying whose, ask which one. Use this when the user names a collection by display name and you need its ID to pass to attached_collections, or when surveying what corpus material exists for a new agent.",
 		Caps:        []Capability{CapRead},
 		Handler: func(args map[string]any, sess *ToolSession) (string, error) {
 			if sess == nil || sess.DB == nil || sess.Username == "" {
@@ -40,7 +40,7 @@ func collectionsListTool() ChatTool {
 			}
 			var cols []Collection
 			for _, c := range listCollections(sess.DB, sess.Username) {
-				if agentCollectionRefusal(sess, c) == "" {
+				if agentCollectionReadRefusal(sess, c) == "" {
 					cols = append(cols, c)
 				}
 			}
@@ -128,7 +128,7 @@ func collectionsListTool() ChatTool {
 			if !ok {
 				return "", fmt.Errorf("collection %q not found", id)
 			}
-			if why := agentCollectionRefusal(sess, c); why != "" {
+			if why := agentCollectionReadRefusal(sess, c); why != "" {
 				return "", errors.New(why)
 			}
 			b, _ := json.Marshal(c)
@@ -139,9 +139,10 @@ func collectionsListTool() ChatTool {
 	gt.AddAction("create", &GroupedToolAction{
 		Description: "Mint a new empty collection (name + description); returns its record incl. id. Use when an agent needs a standalone reference corpus not tied to a skill. The user then fills it via the Knowledge surface (upload / Auto-fill). For a skill's OWN corpus, prefer create_collection=true on skill_def instead.",
 		Params: map[string]ToolParam{
-			"name":        {Type: "string", Description: "Display name."},
-			"description": {Type: "string", Description: "What the collection holds: write it as \"contains X, for Y\" naming the docs/subjects; it seeds Auto-fill's queries and is how an LLM later picks the collection to attach or search."},
-			"owning_app":  {Type: "string", Description: "(Builder, optional) The app (its id) this collection is part of: its blueprint goes in the app's folder and history, and it is deleted with the app. Its documents are data and never travel."},
+			"name":                  {Type: "string", Description: "Display name."},
+			"description":           {Type: "string", Description: "What the collection holds: write it as \"contains X, for Y\" naming the docs/subjects; it seeds Auto-fill's queries and is how an LLM later picks the collection to attach or search."},
+			"owning_app":            {Type: "string", Description: "(Builder, optional) The app (its id) this collection is part of: its blueprint goes in the app's folder and history, and it is deleted with the app. Its documents are data and never travel."},
+			"shared_with_app_users": {Type: "boolean", Description: "(Builder, an app's collection) true: the app's users may search it."},
 		},
 		Required: []string{"name"},
 		Caps:     []Capability{CapWrite},
@@ -176,6 +177,9 @@ func collectionsListTool() ChatTool {
 					return "", err
 				}
 				c.OwningApp = app
+				c.SharedWithAppUsers = boolArg(args, "shared_with_app_users")
+			} else if boolArg(args, "shared_with_app_users") {
+				return "", errors.New("shared_with_app_users opens an app's collection to the app's users: pass owning_app too")
 			}
 			SaveCollectionBy(sess.DB, c, appEditOf(sess))
 			Log("[orchestrate.collections] user=%q created collection %q (id=%s) via collections tool", sess.Username, name, c.ID)
@@ -187,11 +191,12 @@ func collectionsListTool() ChatTool {
 	gt.AddAction("update", &GroupedToolAction{
 		Description: "Patch an existing collection's name or description by ID, or say which of the user's agents may submit documents to it: only the fields you pass change. Use to refine a collection's description so it reads as a model-facing selection cue (\"contains X, for Y\" naming the docs/subjects). Does NOT touch the collection's documents, that stays on the Knowledge surface.",
 		Params: map[string]ToolParam{
-			"id":          {Type: "string", Description: "Collection ID (from collections(action=\"list\"))."},
-			"name":        {Type: "string", Description: "(optional) New display name."},
-			"description": {Type: "string", Description: "(optional) New description: \"contains X, for Y\" naming the docs/subjects it holds."},
-			"submitter":   {Type: "string", Description: "(optional) One of the user's own agents, by name or id, that may add documents to this collection (it cannot remove any). Set how with trust."},
-			"trust":       {Type: "string", Description: "(with submitter) \"checked\": every document it adds goes through the collection check first; \"always\": added as sent, for a process the user trusts, such as one fetching the latest guide; \"remove\": it may no longer submit. Default checked."},
+			"id":                    {Type: "string", Description: "Collection ID (from collections(action=\"list\"))."},
+			"name":                  {Type: "string", Description: "(optional) New display name."},
+			"description":           {Type: "string", Description: "(optional) New description: \"contains X, for Y\" naming the docs/subjects it holds."},
+			"submitter":             {Type: "string", Description: "(optional) One of the user's own agents, by name or id, that may add documents to this collection (it cannot remove any). Set how with trust."},
+			"trust":                 {Type: "string", Description: "(with submitter) \"checked\": every document it adds goes through the collection check first; \"always\": added as sent, for a process the user trusts, such as one fetching the latest guide; \"remove\": it may no longer submit. Default checked."},
+			"shared_with_app_users": {Type: "boolean", Description: "(Builder, an app's collection) true: the app's users may search it."},
 		},
 		Required: []string{"id"},
 		Caps:     []Capability{CapWrite},
@@ -252,8 +257,15 @@ func collectionsListTool() ChatTool {
 					changed = append(changed, "submitters")
 				}
 			}
+			if _, has := args["shared_with_app_users"]; has {
+				if c.OwningApp == "" {
+					return "", errors.New("shared_with_app_users is for an app's collection; to share one of the user's own, its owner uses Share on the Knowledge page")
+				}
+				c.SharedWithAppUsers = boolArg(args, "shared_with_app_users")
+				changed = append(changed, "shared_with_app_users")
+			}
 			if len(changed) == 0 {
-				return "", errors.New("nothing to update: pass name, description, or a submitter")
+				return "", errors.New("nothing to update: pass name, description, a submitter, or shared_with_app_users")
 			}
 			if err := appPartDraftRefusal(c.Owner, c.OwningApp, appEditOf(sess), "collection"); err != nil {
 				return "", err
@@ -282,7 +294,7 @@ func collectionsListTool() ChatTool {
 			}
 			if c, ok := loadCollection(sess.DB, sess.Username, id); !ok {
 				return "", fmt.Errorf("collection %q not found", id)
-			} else if why := agentCollectionRefusal(sess, c); why != "" {
+			} else if why := agentCollectionReadRefusal(sess, c); why != "" {
 				return "", errors.New(why)
 			}
 			prefix := collectionSource(id)

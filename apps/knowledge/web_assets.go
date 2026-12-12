@@ -380,7 +380,10 @@ const documentsDetailAssets = `<style>
         var accessLine = $('#docs-access');
         if (accessLine) {
           var line = '';
+          var viaApp = c.shared_with_app_users && c.owning_app;
           if (!c.owner && access === 'read') line = "The deployment's shared knowledge: everybody can read it, and an administrator changes it.";
+          else if (viaApp && access === 'read') line = 'Shared with you by ' + c.owner + ' through the app ' + c.owning_app + ': search it by attaching it to your agents. The app adds to it.';
+          else if (viaApp && access === 'owner') line = 'Part of the app ' + c.owning_app + ', open to everyone who can open the app. The app adds to it.';
           else if (access === 'read') line = 'Shared with you to read by ' + c.owner + '.';
           else if (access === 'add') line = 'Shared with you by ' + c.owner + ': you can add documents to it.';
           else if (access === 'maintain') line = 'Shared with you by ' + c.owner + ': you look after what is in it.';

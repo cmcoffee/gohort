@@ -50,6 +50,7 @@ import (
 	"github.com/cmcoffee/gohort/core/appassets"
 	"github.com/cmcoffee/gohort/core/appcheck"
 	"github.com/cmcoffee/gohort/core/applocal"
+	"github.com/cmcoffee/gohort/core/appreach"
 	"github.com/cmcoffee/gohort/core/appsource"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/promotion"
@@ -111,6 +112,9 @@ func (T *CustomApps) Routes() {
 	// What each app offers beyond its page, as tools for its owner's agents
 	// and MCP clients (exposed_tools.go).
 	AppToolsFor = T.exposedTools
+	// Who reaches the collections an app opens to its users
+	// (app_collections.go).
+	appreach.OpenableBy = T.appsOpenableBy
 	// An app's own rows travel with it on request (records_artifact.go).
 	T.registerRecordsArtifact()
 	// Which of an owner's credentials their shared apps lend whom, so a

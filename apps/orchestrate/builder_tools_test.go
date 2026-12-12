@@ -104,7 +104,12 @@ func TestAuthoringCatalogStaysWithinBudget(t *testing.T) {
 	// agent that no longer takes new tools on its own (ToolsSettledAt). In a
 	// whole-package run the catalog was about 6 bytes under the old budget
 	// before it.
-	const budgetBytes = 91800
+	//
+	// 91800 -> 92000 (0.9.1041): shared_with_app_users on collections create
+	// and update, about 125 bytes as one line, so Builder can open an app's
+	// knowledge collection to the app's users. In a whole-package run the
+	// catalog was about 35 bytes under the old budget before it.
+	const budgetBytes = 92000
 	if auth > budgetBytes {
 		t.Errorf("the authoring catalog is %d bytes (~%d tokens), past the %d-byte budget.\n"+
 			"Every Builder-capable agent pays this on every turn. Either trim a description, "+

@@ -24,6 +24,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/cmcoffee/gohort/core/appreach"
 	"github.com/cmcoffee/gohort/core/peershare"
 	"github.com/cmcoffee/gohort/core/promotion"
 	"github.com/cmcoffee/gohort/core/shareledger"
@@ -245,6 +246,13 @@ type Collection struct {
 	// plan, who submits to it) is in the app's folder and history, it is
 	// deleted with the app, and its documents are data, never in either.
 	OwningApp string `json:"owning_app,omitempty"`
+	// SharedWithAppUsers opens an app's collection (OwningApp) to everyone
+	// who can open that app: its owner and the people and teams it is shared
+	// with. They see it in their knowledge and attach it to their own agents
+	// to search it; adding to it stays with the app's own agents and scripts
+	// and the owner. Part of the app's blueprint, set with the app; off by
+	// default, so an app's collection stays the app's own until it says so.
+	SharedWithAppUsers bool `json:"shared_with_app_users,omitempty"`
 	// CopiedFrom is the collection an app's own copy was made from; nil
 	// for one that is not a copy.
 	CopiedFrom *CopiedFrom `json:"copied_from,omitempty"`
@@ -266,10 +274,10 @@ func collectionBlueprintChanged(prior, next Collection) bool {
 		SearchTerms, Articles                              []string
 		DocsPerRun                                         int
 		Submitters                                         map[string]string
-		SuggestionsOff                                     bool
+		SuggestionsOff, SharedWithAppUsers                 bool
 	}
 	of := func(c Collection) string {
-		b, _ := json.Marshal(blueprint{c.Name, c.Description, c.FilterRules, c.OwningApp, c.Refresh, c.SearchTerms, c.Articles, c.DocsPerRun, c.Submitters, c.SuggestionsOff})
+		b, _ := json.Marshal(blueprint{c.Name, c.Description, c.FilterRules, c.OwningApp, c.Refresh, c.SearchTerms, c.Articles, c.DocsPerRun, c.Submitters, c.SuggestionsOff, c.SharedWithAppUsers})
 		return string(b)
 	}
 	return of(prior) != of(next)
@@ -817,6 +825,20 @@ func LoadCollection(udb Database, user, id string) (Collection, bool) {
 			return c, true
 		}
 	}
+	// Last, as the costliest: one of an app's that it opens to its users,
+	// and they can open the app.
+	if user != "" && VectorDB != nil {
+		for slug, owner := range appsOpenableBy(user) {
+			ownerDB := UserDB(CollectionsDB(), owner)
+			if ownerDB == nil {
+				continue
+			}
+			var c Collection
+			if ownerDB.Get(CollectionsTable, id, &c) && appSharesCollection(c, owner, slug) {
+				return c, true
+			}
+		}
+	}
 	return Collection{}, false
 }
 
@@ -927,7 +949,62 @@ func sharedCollectionsFor(user string) []Collection {
 		}
 		out = append(out, c)
 	}
+	seen := make(map[string]bool, len(out))
+	for _, c := range out {
+		seen[c.ID] = true
+	}
+	for _, c := range appSharedCollectionsFor(user) {
+		if !seen[c.ID] {
+			seen[c.ID] = true
+			out = append(out, c)
+		}
+	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// appsOpenableBy are the apps of other people user may open, slug to owner
+// (appreach.OpenableBy), for the collections those apps open to their users.
+func appsOpenableBy(user string) map[string]string {
+	if appreach.OpenableBy == nil || strings.TrimSpace(user) == "" {
+		return nil
+	}
+	return appreach.OpenableBy(user)
+}
+
+// appSharesCollection says whether c is one of owner's app slug's that it
+// opens to everyone who can open it: the owner's, marked the app's and
+// opened.
+func appSharesCollection(c Collection, owner, slug string) bool {
+	return c.ID != "" && c.SharedWithAppUsers && c.Owner == owner && c.OwningApp == slug && !IsDeploymentScope(c)
+}
+
+// appSharedCollectionsFor are the collections the apps user may open open
+// to their users, read from each app owner's own store. Empty without a
+// VectorDB, for the reason sharedCollectionsFor gives.
+func appSharedCollectionsFor(user string) []Collection {
+	if VectorDB == nil {
+		return nil
+	}
+	var out []Collection
+	for slug, owner := range appsOpenableBy(user) {
+		if owner == user {
+			continue
+		}
+		// The owner's own pool, read directly: ListCollections would ask
+		// for what is shared with the owner in turn, and two owners whose
+		// apps are open to each other would go round for ever.
+		udb := UserDB(CollectionsDB(), owner)
+		if udb == nil {
+			continue
+		}
+		for _, k := range udb.Keys(CollectionsTable) {
+			var c Collection
+			if udb.Get(CollectionsTable, k, &c) && appSharesCollection(c, owner, slug) {
+				out = append(out, c)
+			}
+		}
+	}
 	return out
 }
 
@@ -1168,6 +1245,11 @@ func init() {
 						Reach:     "Shared with " + ShareRecipientsText(c.AllowedUsers),
 						Revocable: true,
 					})
+				case c.SharedWithAppUsers && c.OwningApp != "":
+					out = append(out, shareledger.Grant{
+						ID: c.ID, Name: c.Name,
+						Reach: "Everyone who can open the app " + c.OwningApp,
+					})
 				}
 			}
 			return out
@@ -1176,8 +1258,11 @@ func init() {
 			var out []shareledger.Grant
 			for _, c := range sharedCollectionsFor(user) {
 				reach, wide := "Searchable by your agents", false
-				if IsDeploymentScope(c) {
+				switch {
+				case IsDeploymentScope(c):
 					reach, wide = "Everyone", true
+				case c.SharedWithAppUsers && c.OwningApp != "" && !collectionSharedWith(c, user):
+					reach = "Through the app " + c.OwningApp
 				}
 				out = append(out, shareledger.Grant{
 					ID: c.ID, Name: c.Name, Owner: c.Owner, Reach: reach, Wide: wide,

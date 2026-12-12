@@ -809,6 +809,9 @@ type collectionFile struct {
 	Refresh        string            `json:"refresh,omitempty"`
 	Submitters     map[string]string `json:"submitters,omitempty"`
 	SuggestionsOff bool              `json:"suggestions_off,omitempty"`
+	// SharedWithAppUsers opens it to everyone who can open the app, to read
+	// and attach to their own agents (Collection.SharedWithAppUsers).
+	SharedWithAppUsers bool `json:"shared_with_app_users,omitempty"`
 	// seeds are its seed files, read from the folder beside it: file name
 	// to text. Not part of the JSON.
 	seeds map[string]string
@@ -818,7 +821,7 @@ type collectionFile struct {
 // from the schedule that keeps it.
 func collectionFileOf(udb Database, owner string, c Collection) collectionFile {
 	f := collectionFile{Name: c.Name, Description: c.Description, FilterRules: c.FilterRules, SearchTerms: c.SearchTerms,
-		DocsPerRun: c.DocsPerRun, Articles: c.Articles, SuggestionsOff: c.SuggestionsOff}
+		DocsPerRun: c.DocsPerRun, Articles: c.Articles, SuggestionsOff: c.SuggestionsOff, SharedWithAppUsers: c.SharedWithAppUsers}
 	f.Refresh = c.Refresh
 	if task, _, _, ok := refreshScheduled(owner, c.ID); ok && f.Refresh == "" {
 		// One made before its refresh was kept on it.
@@ -857,6 +860,7 @@ func applyCollectionFile(udb Database, owner, slug, via, id string, cf collectio
 	}
 	c.Name, c.Description, c.FilterRules = strings.TrimSpace(cf.Name), cf.Description, cf.FilterRules
 	c.SearchTerms, c.DocsPerRun, c.Articles, c.SuggestionsOff = cf.SearchTerms, cf.DocsPerRun, cf.Articles, cf.SuggestionsOff
+	c.SharedWithAppUsers = cf.SharedWithAppUsers
 	c.OwningApp = slug
 	c.Submitters = nil
 	for name, mode := range cf.Submitters {
