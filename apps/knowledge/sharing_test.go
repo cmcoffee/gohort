@@ -141,3 +141,33 @@ func TestOneSharingListHoldsEveryLevel(t *testing.T) {
 		t.Error("a reader sees the suggestions")
 	}
 }
+
+// Everyone is in the same list (sharing, phase 3): the candidate source names
+// the collection so Everyone is worded for where it stands, Everyone's chip
+// carries no level (it reads only), and a collection already shared with
+// everyone keeps its editor so Everyone can be taken back out.
+func TestTheShareListOffersEveryone(t *testing.T) {
+	withStores(t)
+	app := &KnowledgeApp{}
+	owner := UserDB(CollectionsDB(), "alice")
+	if owner == nil {
+		t.Skip("no per-user store")
+	}
+	SaveCollection(owner, Collection{ID: "col-1", Owner: "alice", Name: "Runbooks"})
+	s, ok := app.sharingSection("alice", "col-1")
+	if !ok {
+		t.Fatal("no section")
+	}
+	blob, _ := json.Marshal(s.Body)
+	for _, want := range []string{`user-candidates?groups=1\u0026everyone=col-1`, `"flag_when_field":"named"`} {
+		if !strings.Contains(string(blob), want) {
+			t.Errorf("the picker lacks %s:\n%s", want, blob)
+		}
+	}
+	if err := PromoteCollectionToDeployment("alice", "col-1"); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := app.sharingSection("alice", "col-1"); !ok {
+		t.Error("shared with everyone, the owner has no way to take it back")
+	}
+}

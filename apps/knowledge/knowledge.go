@@ -83,8 +83,19 @@ func (T *KnowledgeApp) Routes() {
 }
 
 func (T *KnowledgeApp) handleUserCandidates(c *jsonapi.Call) (any, error) {
-	// ?groups=1 from a picker whose kind can go to a group as well.
-	return json.RawMessage(ShareCandidatesJSON(c.User, c.R.URL.Query().Get("groups") == "1", false)), nil
+	q := c.R.URL.Query()
+	// ?groups=1 from a picker whose kind can go to a group as well, and
+	// ?everyone=<collection id> from the share picker, which offers
+	// Everyone worded for where that collection stands.
+	label := ""
+	if id := strings.TrimSpace(q.Get("everyone")); id != "" {
+		if col, ok := LoadCollection(UserDB(CollectionsDB(), c.User), c.User, id); ok && col.Owner == c.User {
+			deploy := IsDeploymentScope(col)
+			pending := !deploy && PendingPromotion(AuthDB(), c.User, CollectionPromotionKind, col.ID)
+			label = EveryoneChoiceLabel(deploy, pending, UserIsAdmin(c.User))
+		}
+	}
+	return json.RawMessage(ShareCandidatesFor(c.User, q.Get("groups") == "1", label)), nil
 }
 
 func (T *KnowledgeApp) handleListPage(w http.ResponseWriter, r *http.Request) {
@@ -369,28 +380,28 @@ func submittersPanel(source string, agents []ui.SelectOption) ui.Component {
 // the point, and showing them a share editor would offer a control the endpoint
 // refuses. An absent section says "not yours" more honestly than a disabled one.
 //
-// The middle rung of the governance model. Widening a collection to the whole
-// deployment is a different decision with no path today; this is the one people
-// actually want, which is handing a corpus to a colleague.
+// Everyone is one more entry in the same list (sharing, phase 3): it widens
+// the collection to every user once an administrator agrees, and reads only,
+// so its chip carries no level.
 func (T *KnowledgeApp) sharingSection(user, collectionID string) (ui.Section, bool) {
 	if strings.TrimSpace(collectionID) == "" || strings.TrimSpace(user) == "" {
 		return ui.Section{}, false
 	}
 	c, ok := LoadCollection(UserDB(CollectionsDB(), user), user, collectionID)
-	if !ok || c.Owner != user || IsDeploymentScope(c) {
+	if !ok || c.Owner != user {
 		return ui.Section{}, false
 	}
 	base := "/orchestrate/api/collections/" + url.PathEscape(collectionID)
 	return ui.Section{
 		Title:    "Shared with",
-		Subtitle: "Other people, or a team you are on, who may use this collection, each at the access you choose on their chip. Empty means private to you.",
+		Subtitle: "Other people, a team you are on, or Everyone, who may use this collection, each person at the access you choose on their chip. Empty means private to you.",
 		Detail: "Everybody added starts at READ: it appears in their collections, they can attach it to their agents and search it. " +
 			"They cannot rename it, delete it or change who it reaches, and there is only ever one copy, so a document you add later is shared too, and one you remove is gone for everyone.\n\n" +
 			"ADD DOCUMENTS lets them upload, paste, fetch articles and research into it. It is worth stopping on: an agent takes this corpus as fact, so whoever adds to it decides what every agent reading it believes.\n\n" +
 			"MAINTAIN is that and curating besides: reviewing the suggestions agents file, running the audit, and editing its description, filter rules and articles. Its name, who it reaches, the agent in charge of it and deleting it stay yours.\n\n" +
-			"Sharing with the whole deployment is a separate decision and is not offered here.",
+			"EVERYONE lets every signed-in user attach and search it, and waits for an administrator to agree. Taking Everyone out brings it back to the people you named.",
 		Body: ui.ACLPicker(ui.ACLPickerConfig{
-			OptionsSource: "/knowledge/api/user-candidates?groups=1",
+			OptionsSource: "/knowledge/api/user-candidates?groups=1&everyone=" + url.QueryEscape(collectionID),
 			RecordSource:  base,
 			Field:         "allowed_users",
 			PostTo:        base,
@@ -399,13 +410,14 @@ func (T *KnowledgeApp) sharingSection(user, collectionID string) (ui.Section, bo
 			// carry whatever else it happened to have read.
 			Method:    "PATCH",
 			Noun:      "user",
-			Intro:     "Everybody starts at Read; change it on their chip.",
+			Intro:     "Everybody starts at Read; change it on their chip. Everyone reads only.",
 			EmptyText: "No other users to share with yet.",
 			// One list with a level per person: Read, Add documents or
 			// Maintain. Pickers over overlapping sets (this list and the
 			// maintainers it used to have beside it) read as separate
 			// decisions and leave you working out which names are in both.
-			FlagOffLabel: "Read",
+			FlagOffLabel:  "Read",
+			FlagWhenField: "named",
 			Levels: []ui.PickerLevel{
 				{Field: "contributors", Label: "Add documents",
 					Help: "May add documents. An agent takes this corpus as fact, so they decide what every agent reading it believes."},

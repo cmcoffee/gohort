@@ -37,6 +37,7 @@ import (
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/media"
 	"github.com/cmcoffee/gohort/core/netgate"
+	"github.com/cmcoffee/gohort/core/promotion"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
 
@@ -443,7 +444,9 @@ func (T *OrchestrateApp) collectionGet(call *jsonapi.Call) (any, error) {
 		// The share picker reads what it will patch back, so the field
 		// has to be on the wire or it opens empty and the first save
 		// silently clears the share.
-		"allowed_users": nonNilUsers(c.AllowedUsers),
+		// Everyone first while it is shared with everybody or waiting for
+		// an administrator to agree (sharing, phase 3).
+		"allowed_users": withEveryone(nonNilUsers(c.AllowedUsers), IsDeploymentScope(c) || collectionEveryonePending(c)),
 		"contributors":  nonNilUsers(c.Contributors),
 		"maintainers":   nonNilUsers(c.Maintainers),
 	}, nil
@@ -490,6 +493,26 @@ func (T *OrchestrateApp) collectionPatch(call *jsonapi.Call, body collectionPatc
 	if CollectionMaintainer(c, user) {
 		if body.Name != nil || body.Scope != nil || body.AllowedUsers != nil || body.Contributors != nil || body.Maintainers != nil {
 			return nil, jsonapi.Forbidden("\"" + c.Name + "\" belongs to " + c.Owner + ": you maintain what is in it, but its name and who it reaches are theirs")
+		}
+	}
+	// Everyone rides in the share list (sharing, phase 3): it is the
+	// deployment scope below, asked for or taken back from the picker.
+	// Taking it out brings the collection back to its owner first, so the
+	// names posted with it land on the record they are for.
+	var everyone, settle bool
+	if body.AllowedUsers != nil && c.Owner != "" && c.Owner == user && body.Scope == nil {
+		var names []string
+		names, everyone = splitEveryone(*body.AllowedUsers)
+		body.AllowedUsers, settle = &names, true
+		if !everyone && IsDeploymentScope(c) {
+			if err := NarrowCollectionToOwner(user, c.ID); err != nil {
+				return nil, jsonapi.BadRequest(err.Error())
+			}
+			back, ok := loadCollection(udb, user, c.ID)
+			if !ok {
+				return nil, errNotFound
+			}
+			c = back
 		}
 	}
 	if body.Name != nil {
@@ -579,7 +602,8 @@ func (T *OrchestrateApp) collectionPatch(call *jsonapi.Call, body collectionPatc
 		// Contributors are a subset of the people it is shared with:
 		// somebody who cannot see what is already in a corpus would be
 		// writing into it blind.
-		c.Contributors = keepOnly(*body.Contributors, c.AllowedUsers)
+		names, _ := splitEveryone(*body.Contributors)
+		c.Contributors = keepOnly(names, c.AllowedUsers)
 	}
 	if body.Maintainers != nil {
 		if c.Owner != "" && c.Owner != user {
@@ -587,7 +611,10 @@ func (T *OrchestrateApp) collectionPatch(call *jsonapi.Call, body collectionPatc
 		}
 		// Somebody made a maintainer reads it too: curating what you cannot
 		// see is not curating. Added to the share rather than refused.
-		c.Maintainers = normalizeShareList(*body.Maintainers, c.Owner)
+		// Everyone reads; it never maintains, and must not ride from
+		// here into the share list as a name.
+		names, _ := splitEveryone(*body.Maintainers)
+		c.Maintainers = normalizeShareList(names, c.Owner)
 		for _, m := range c.Maintainers {
 			if !slices.Contains(c.AllowedUsers, m) {
 				c.AllowedUsers = append(c.AllowedUsers, m)
@@ -597,7 +624,43 @@ func (T *OrchestrateApp) collectionPatch(call *jsonapi.Call, body collectionPatc
 	// The owner's record, wherever the edit came from: a maintainer's own
 	// store holds no copy of it.
 	saveCollection(T.collectionHome(udb, c), c)
+	if settle {
+		if err := T.settleCollectionEveryone(r, user, c, everyone); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
+		}
+	}
 	return c, nil
+}
+
+// collectionEveryonePending is whether a request to share c with Everyone
+// waits for an administrator.
+func collectionEveryonePending(c Collection) bool {
+	return !IsDeploymentScope(c) && AuthDB != nil && PendingPromotion(AuthDB(), c.Owner, CollectionPromotionKind, c.ID)
+}
+
+// settleCollectionEveryone applies one save's Everyone: filed for an
+// administrator, or applied at once when one saves; taken out, a waiting
+// request is withdrawn (the narrowing itself happened before the save).
+func (T *OrchestrateApp) settleCollectionEveryone(r *http.Request, user string, c Collection, want bool) error {
+	if AuthDB == nil {
+		return nil
+	}
+	a := promotion.EveryoneAsk{Kind: CollectionPromotionKind, Owner: user, ID: c.ID, Admin: RequestIsAdmin(r),
+		Note: "Collection " + strconv.Quote(c.Name) + ": everyone can attach and search it"}
+	if want {
+		a.Want = promotion.EveryoneOn
+	}
+	if IsDeploymentScope(c) {
+		a.Has = promotion.EveryoneOn
+	}
+	level, err := promotion.AskEveryone(AuthDB(), a)
+	if err != nil {
+		return err
+	}
+	if level != "" && !IsDeploymentScope(c) {
+		return PromoteCollectionToDeployment(user, c.ID)
+	}
+	return nil
 }
 
 // collectionDelete removes the collection and its chunks.

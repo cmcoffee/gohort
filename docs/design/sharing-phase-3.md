@@ -3,7 +3,8 @@
 Status: agreed (the four recommendations), building. Done: the API slice
 (hand-over buttons gone, hand-made lend pickers replaced by a "Lent to" list
 with Take back, 0.9.1034); Everyone in the tool and skill pickers
-(apps/extensions/everyone_share.go). Next: collections. Part of
+(apps/extensions/everyone_share.go, 0.9.1035); Everyone in the collection
+share list (0.9.1037). All three slices are built. Part of
 `sharing-people-and-teams.md`, whose phase list this fills in.
 
 ## The rule
@@ -65,6 +66,11 @@ per job rather than two.
 ### Collections (Orchestrate's collection page)
 - Its scope choice (mine / deployment) becomes Everyone in its share picker,
   filing the existing `collection` request. Same approver, same storage.
+- Built: the Knowledge page's "Shared with" list offers Everyone, worded for
+  where the collection stands; its chip has no level, because Everyone reads
+  only. Taking Everyone out brings the collection back to its owner, with the
+  names saved alongside it. The PATCH `scope` field still works, for any
+  caller that sends it.
 
 ### Extensions: APIs (credentials)
 - Removed: both "Hand to the deployment" row buttons (the request and the
