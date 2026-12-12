@@ -2605,10 +2605,15 @@ func (T *Extensions) skillsSection() ui.Section {
 									LabelField:    "name",
 									DescField:     "description",
 								},
+							}}),
+							// Who has it is its own decision, in its own dialog, as a
+							// tool's is under Security: under the form it read as part
+							// of editing the skill.
+							wideDialog("Share", ui.Stack{Children: []ui.Component{
 								// One list: people, teams, and Everyone. Who you hand a
 								// skill to is yours; Everyone is an administrator's to
 								// agree to (everyone_share.go).
-								ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.78rem);color:var(--text-mute);text-transform:uppercase;letter-spacing:0.04em;margin-top:0.8rem">Shared with</div><div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">Other people, a team you are on, or Everyone, who may use this skill. Empty means private to you. Everyone waits for an administrator, and everybody else keeps the version they approved until they approve your next one. They get the behaviour, not the authorship: it activates on their turns, and only a maintainer can change it. Bundled tools do not travel, because that would run your code in their session. Attached collections do travel as references, and each resolves only for someone who can already read it.</div>`},
+								ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">Other people, a team you are on, or Everyone, who may use this skill. Empty means private to you. Everyone waits for an administrator, and everybody else keeps the version they approved until they approve your next one. They get the behaviour, not the authorship: it activates on their turns, and only a maintainer can change it. Bundled tools do not travel, because that would run your code in their session. Attached collections do travel as references, and each resolves only for someone who can already read it.</div>`},
 								ui.ACLPicker(ui.ACLPickerConfig{
 									OptionsSource: "api/user-candidates?groups=1&everyone=skill&id={id}",
 									RecordSource:  "api/skills?id={id}",

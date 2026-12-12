@@ -38,3 +38,23 @@ func TestExtensionsOpensItsRowsInDialogs(t *testing.T) {
 		t.Error("the long dialogs are not widened")
 	}
 }
+
+// A skill's share list is its own Share dialog, as a tool's is under
+// Security: at the foot of Edit, who has a skill read as part of editing it.
+func TestASkillIsSharedFromItsOwnDialog(t *testing.T) {
+	app, _ := authedExtensions(t)
+	raw, err := json.Marshal(app.skillsSection())
+	if err != nil {
+		t.Fatal(err)
+	}
+	page := string(raw)
+	edit := strings.Index(page, `"type":"modal","label":"Edit"`)
+	share := strings.Index(page, `"type":"modal","label":"Share"`)
+	picker := strings.Index(page, `everyone=skill`)
+	if edit < 0 || share < 0 || picker < 0 {
+		t.Fatalf("edit=%d share=%d picker=%d", edit, share, picker)
+	}
+	if !(share < picker) || strings.Contains(page[edit:share], `"field":"allowed_users"`) {
+		t.Error("the share list is still in the Edit dialog, not in Share")
+	}
+}
