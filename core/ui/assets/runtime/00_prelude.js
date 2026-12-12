@@ -2285,6 +2285,7 @@
     // Nothing here knows what the list holds.
     if (p.items && p.items.length) {
       var arr = lookup(data, p.field);
+      if (p.hide_empty && !(Array.isArray(arr) && arr.length)) return;
       var rowL = el('div', {class: 'ui-display-row ui-display-row-block'}, [
         el('span', {class: 'ui-display-label'}, [p.label]),
       ]);

@@ -49,12 +49,12 @@ func TestAToolRowsNotesReadBesideItsDescription(t *testing.T) {
 	}
 	lines := map[string]float64{}
 	columnLines(tree, "api/tools", lines)
-	for _, f := range []string{"description", "release", "shared_with", "shadows"} {
+	for _, f := range []string{"description", "mode", "agent_list", "release", "shared_with", "shadows"} {
 		if lines[f] != 2 {
 			t.Errorf("%s is on line %v, want the second line", f, lines[f])
 		}
 	}
-	for _, f := range []string{"name", "category", "agent_list", "trial"} {
+	for _, f := range []string{"name", "trial"} {
 		if lines[f] != 1 {
 			t.Errorf("%s is on line %v, want the first", f, lines[f])
 		}

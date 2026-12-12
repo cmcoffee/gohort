@@ -1310,6 +1310,12 @@ select:-webkit-autofill {
 .ui-row-cells > .ui-table-cell-badge { flex-shrink: 0; }
 .ui-table-cell-badge > .ui-badge { white-space: nowrap; }
 .ui-row-cells > .ui-table-cell-badge:empty { display: none; }
+/* A row's switch comes first (10_basics.js) and, on a wide screen, holds the
+ * left of the room the buttons share, so the switches of a table line up down
+ * it however many buttons each row has; the buttons stay at the right. */
+@media (min-width: 801px) {
+  .ui-row-actions > :is(.ui-switch, .ui-row-toggle-pair):first-child { margin-right: auto; }
+}
 .ui-row-actions {
   display: flex; align-items: center; gap: 0.5rem;
   flex-wrap: wrap; /* buttons wrap as a group, never one-per-line */

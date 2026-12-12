@@ -80,15 +80,16 @@ if (!process.exitCode) console.log('OK');
 
 // On a phone a table row's buttons are one line; where they do not fit, the
 // last ones fold into one More menu, a group's actions flattened into it, so
-// none is cut off at the edge. A wide screen shows them all again, and a row
-// that fits is left as it was.
+// none is cut off at the edge. A wide screen folds against the row's own
+// width: all of them where they fit, and More where they would run past the
+// row's edge. A row that fits is left as it was.
 func TestARowFoldsTheButtonsThatDoNotFitIntoMore(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not installed")
 	}
 	src := readRuntimeFile(t, "10_basics.js")
 	start := strings.Index(src, "        var actionGroups = {}, actionGroupOrder = [];")
-	endMark := "            folded = true;\n          }\n        };\n"
+	endMark := "          actionsWrap.style.flexWrap = '';\n        };\n"
 	end := strings.Index(src, endMark)
 	if start < 0 || end < start {
 		t.Fatal("the row's button layout is not found")
@@ -97,8 +98,9 @@ func TestARowFoldsTheButtonsThatDoNotFitIntoMore(t *testing.T) {
 		t.Error("rows are not fitted after a render or a resize")
 	}
 	harness := `
-var wrapW = 0;
-var actionsWrap = {kids: [], get firstChild() { return this.kids[0]; },
+var wrapW = 0, roomW = 1000;
+function rowRoom() { return roomW; }
+var actionsWrap = {kids: [], style: {}, get firstChild() { return this.kids[0]; },
   removeChild: function(k) { this.kids.splice(this.kids.indexOf(k), 1); },
   get scrollWidth() { return this.kids.reduce(function(a, k) { return a + k.w; }, 0); },
   get clientWidth() { return wrapW; }};
@@ -117,6 +119,11 @@ wrapW = 300; actionsWrap._uiFit(true);
 want(shown(), 'Update Settings More[Test,Edit setup,Fix]', 'what does not fit folds into More, the group flattened');
 wrapW = 300; actionsWrap._uiFit(false);
 want(shown(), 'Update Settings Test Advanced[Edit setup,Fix]', 'a wide screen shows them all again');
+roomW = 300; actionsWrap._uiFit(false);
+want(shown(), 'Update Settings More[Test,Edit setup,Fix]', 'a wide row folds what would run past its edge');
+want(actionsWrap.style.flexWrap, '', 'the row is left free to wrap after measuring');
+roomW = 1000; actionsWrap._uiFit(false);
+want(shown(), 'Update Settings Test Advanced[Edit setup,Fix]', 'given room again, a wide row shows them all');
 wrapW = 50; actionsWrap._uiFit(true);
 want(shown(), 'More[Update,Settings,Test,Edit setup,Fix]', 'at the narrowest, everything is under More');
 if (!process.exitCode) console.log('OK');
@@ -353,5 +360,52 @@ console.log('OK');
 	}
 	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
 		t.Fatalf("the order:\n%s", out)
+	}
+}
+
+// A table's rows share one width for their buttons so their columns line up,
+// and that width is never more than a row has: it was the widest row's, and a
+// row of eight buttons gave every row a button area wider than the row, so
+// they all ran past its edge. On a wide screen a row's switch holds the left
+// of that area, so the switches of a table line up down it.
+func TestRowButtonsNeverTakeMoreThanTheRow(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	src := readRuntimeFile(t, "10_basics.js")
+	lift := func(start string) string {
+		i := strings.Index(src, start)
+		if i < 0 {
+			t.Fatalf("%q is gone", start)
+		}
+		j := strings.Index(src[i:], "\n    }\n")
+		return src[i : i+j+7]
+	}
+	harness := `
+var window = {matchMedia: function(q) { return {matches: q.indexOf('min-width') >= 0}; },
+  getComputedStyle: function() { return {paddingLeft: '10px', paddingRight: '10px'}; },
+  addEventListener: function() {}};
+function mk(w, rowW) { return {style: {}, getBoundingClientRect: function() { return {width: w}; }, parentNode: {clientWidth: rowW}}; }
+var acts = [mk(200, 600), mk(900, 600), mk(120, 600)];
+var list = {querySelectorAll: function() { return acts; }};
+` + lift("    function rowRoom(row) {") + lift("    function alignRowActions(list) {") + `
+alignRowActions(list);
+var bad = acts.filter(function(a) { return a.style.minWidth !== '580px'; });
+if (bad.length) { console.log('FAIL widths: ' + acts.map(function(a){ return a.style.minWidth; }).join(',')); process.exitCode = 1; }
+acts = [mk(200, 600), mk(300, 600)];
+alignRowActions(list);
+if (acts[0].style.minWidth !== '300px') { console.log('FAIL a width that fits is the widest row\'s: ' + acts[0].style.minWidth); process.exitCode = 1; }
+if (!process.exitCode) console.log('OK');
+`
+	tmp := filepath.Join(t.TempDir(), "align.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("the rows' button width:\n%s", out)
+	}
+	css := readRuntimeCSSForTest(t)
+	if !strings.Contains(css, ".ui-row-actions > :is(.ui-switch, .ui-row-toggle-pair):first-child { margin-right: auto; }") {
+		t.Error("a row's switch does not hold the left of its buttons")
 	}
 }

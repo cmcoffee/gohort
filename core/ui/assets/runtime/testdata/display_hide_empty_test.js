@@ -35,4 +35,15 @@ uiDisplayPair(wrap, {why: 'Not offered: a private build'}, {label: 'Updates here
 check('a hide_empty pair with a value adds its row', wrap.kids.length === 1);
 uiDisplayPair(wrap, {why: ''}, {label: 'Other', field: 'why'});
 check('a pair without it keeps its row', wrap.kids.length === 2);
+
+// A list pair counts as empty when its list is.
+var items = [{field: 'name'}];
+var lw = el('div');
+uiDisplayPair(lw, {actions: []}, {label: 'Actions', field: 'actions', items: items, hide_empty: true});
+uiDisplayPair(lw, {}, {label: 'Actions', field: 'actions', items: items, hide_empty: true});
+check('an empty hide_empty list pair adds no row', lw.kids.length === 0);
+uiDisplayPair(lw, {actions: [{name: 'get'}]}, {label: 'Actions', field: 'actions', items: items, hide_empty: true});
+check('a hide_empty list pair with items adds its row', lw.kids.length === 1);
+uiDisplayPair(lw, {actions: []}, {label: 'Actions', field: 'actions', items: items});
+check('a list pair without it keeps its row', lw.kids.length === 2);
 process.exit(fail ? 1 : 0);

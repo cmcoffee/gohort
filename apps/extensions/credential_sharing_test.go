@@ -32,48 +32,6 @@ func TestTheShareSummaryDistinguishesReadsFromWrites(t *testing.T) {
 	}
 }
 
-// A write grant must SAY that the writing arrives as the owner. It is the one
-// thing about this share that cannot be undone afterwards, and an owner who
-// only learns it from the audit log learned it too late.
-func TestTheWriteShareSaysWhoTheWritesLookLike(t *testing.T) {
-	raw, err := os.ReadFile("extensions.go")
-	if err != nil {
-		t.Fatalf("reading the source: %v", err)
-	}
-	src := string(raw)
-	idx := strings.Index(src, `Field:         "shared_read_write"`)
-	if idx < 0 {
-		t.Fatal("the write-share picker is gone")
-	}
-	intro := src[idx:min(idx+1200, len(src))]
-	for _, want := range []string{"as YOU", "ledger"} {
-		if !strings.Contains(intro, want) {
-			t.Errorf("the write-share picker does not mention %q:\n%s", want, intro)
-		}
-	}
-}
-
-// Each door opens one thing. A picker saves the share lists and nothing else;
-// the edit form saves the config and cannot touch who the key reaches. Wiring
-// both to the same URL is how one of them silently starts overwriting the
-// other's field with whatever its own form happened to hold.
-func TestTheShareDoorIsNotTheEditDoor(t *testing.T) {
-	raw, err := os.ReadFile("extensions.go")
-	if err != nil {
-		t.Fatalf("reading the source: %v", err)
-	}
-	for _, field := range []string{`"shared_read_only"`, `"shared_read_write"`} {
-		idx := strings.Index(string(raw), "Field:         "+field)
-		if idx < 0 {
-			t.Fatalf("no picker for %s", field)
-		}
-		block := string(raw)[idx:min(idx+400, len(string(raw)))]
-		if !strings.Contains(block, `PostTo:        "api/credentials?action=share&name={name}"`) {
-			t.Errorf("the %s picker does not post to the share door:\n%s", field, block)
-		}
-	}
-}
-
 func min(a, b int) int {
 	if a < b {
 		return a
@@ -155,14 +113,13 @@ func TestTheShareActionsFollowTheLendingPolicy(t *testing.T) {
 		t.Fatalf("reading the source: %v", err)
 	}
 	src := string(raw)
-	// Both lists live in the API's Security panel beside the lending
-	// setting, and the policy is enforced where a share is WRITTEN
-	// (SetCredentialShares), so a list the policy forbids is refused rather
-	// than merely hidden.
+	// The lending setting and the list of who holds a lend live in the
+	// API's Security panel, and the policy is enforced where a share is
+	// WRITTEN (SetCredentialShares), so a lend the policy forbids is refused
+	// rather than merely not offered.
 	for _, want := range []string{
 		`wideDialog("Security", ui.Stack{Children: []ui.Component{`,
-		`Field:         "shared_read_only",`,
-		`Field:         "shared_read_write",`,
+		`Source: "api/credentials?name={name}&view=lends",`,
 	} {
 		if !strings.Contains(src, want) {
 			t.Errorf("the API's Security panel no longer carries %s", want)

@@ -108,10 +108,10 @@ func maintainedSkillsSubsection() ui.Subsection {
 			Source: "api/maintained-skills",
 			RowKey: "id",
 			Columns: []ui.Col{
-				{Field: "name", Flex: 1},
+				{Field: "name", Flex: 2},
 				{Field: "owner", Label: "Owner", Mute: true},
-				{Field: "description", Mute: true, Flex: 2},
-				{Field: "triggers", Label: "Triggers", Mute: true},
+				{Field: "description", Mute: true, Flex: 3, Line: 2},
+				{Field: "triggers", Label: "Triggers", Mute: true, Flex: 1, Line: 2},
 				{Field: "disabled", Label: "Status", Type: "dot", Badges: []ui.BadgeMapping{
 					{Value: true, Label: "Disabled", Color: "danger"},
 					{Value: false, Label: "Active", Color: "success"},

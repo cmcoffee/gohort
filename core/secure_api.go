@@ -5498,11 +5498,12 @@ func init() {
 			if !ok {
 				return errString("no credential " + id + " owned by " + owner)
 			}
+			// Take-only: a take-back never answers to the lending checks.
 			if recipient == "" {
-				return Secure().SetCredentialShares(owner, id, nil, nil)
+				return Secure().setCredentialShares(owner, id, nil, nil, true)
 			}
-			return Secure().SetCredentialShares(owner, id,
-				dropRecipient(c.SharedReadOnly, recipient), dropRecipient(c.SharedReadWrite, recipient))
+			return Secure().setCredentialShares(owner, id,
+				dropRecipient(c.SharedReadOnly, recipient), dropRecipient(c.SharedReadWrite, recipient), true)
 		},
 	})
 

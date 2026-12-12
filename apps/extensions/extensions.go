@@ -188,18 +188,12 @@ func (T *Extensions) handleCredentials(c *jsonapi.Call) (any, error) {
 		// having done nothing, and a second request would just overwrite
 		// the first — so the row says it is waiting instead.
 		HandoverPending bool `json:"handover_pending"`
-		CanHandOver     bool `json:"can_hand_over"`
-		// An administrator's own key is theirs to hand over: no request to
-		// themselves, so the row offers the act instead of the ask.
-		HandOverNow bool `json:"hand_over_now"`
 		// Added while personal credentials need approval: off until an
 		// administrator approves it, which the row says.
 		AwaitingApproval bool `json:"awaiting_approval"`
 	}
-	admin := UserIsAdmin(user)
 	toRow := func(cred SecureCredential) row {
 		_, _, stored := Secure().CredentialStatusOwned(user, cred.Name)
-		canHandOver := !handoverPending(user, cred.Name)
 		return row{
 			Name: cred.Name, Type: cred.Type, BaseURL: cred.BaseURL, AlsoCovers: nonNilList(cred.AlsoCovers), ParamName: cred.ParamName,
 			Description: cred.Description, RequiresConfirm: cred.RequiresConfirm, ConfirmWrites: cred.ConfirmWrites,
@@ -212,9 +206,6 @@ func (T *Extensions) handleCredentials(c *jsonapi.Call) (any, error) {
 			Lending:         cred.Lending,
 			LendingLabel:    lendingListLabel(cred),
 			HandoverPending: handoverPending(user, cred.Name),
-			CanHandOver:     canHandOver && !admin,
-			HandOverNow:     canHandOver && admin,
-
 			AwaitingApproval: cred.AwaitingApproval,
 		}
 	}
@@ -247,6 +238,9 @@ func (T *Extensions) handleCredentials(c *jsonapi.Call) (any, error) {
 		if q.Get("view") == "read_calls" {
 			return readCallsView(cred), nil
 		}
+		if q.Get("view") == "lends" {
+			return credentialLends(user, cred), nil
+		}
 		return toRow(cred), nil
 	}
 	rows := []row{}
@@ -256,19 +250,19 @@ func (T *Extensions) handleCredentials(c *jsonapi.Call) (any, error) {
 	return rows, nil
 }
 
-// credentialPost tells /api/credentials' POST shapes apart by ?action=: the
-// share lists, the Security panel, the on/off switch, or (no action) the
+// credentialPost tells /api/credentials' POST shapes apart by ?action=: a
+// lend taken back, the Security panel, the on/off switch, or (no action) the
 // whole record.
 func (T *Extensions) credentialPost() http.HandlerFunc {
-	share := jsonapi.Post(T.DB, T.handleCredentialShare)
+	unlend := jsonapi.Post(T.DB, T.handleCredentialUnlend)
 	security := jsonapi.Post(T.DB, T.saveAPISecurity)
 	toggle := jsonapi.Post(T.DB, T.handleCredentialToggle)
 	readCalls := jsonapi.Post(T.DB, T.handleReadCallsSave)
 	save := jsonapi.Post(T.DB, T.handleCredentialSave)
 	return func(w http.ResponseWriter, r *http.Request) {
 		switch action := strings.TrimSpace(r.URL.Query().Get("action")); action {
-		case "share":
-			share(w, r)
+		case "unlend":
+			unlend(w, r)
 		case "security":
 			security(w, r)
 		case "enable", "disable":
@@ -279,27 +273,6 @@ func (T *Extensions) credentialPost() http.HandlerFunc {
 			save(w, r)
 		}
 	}
-}
-
-// handleCredentialShare sets the share lists, and ONLY the share lists. Each
-// picker posts the whole record back (record mode) and this reads two fields
-// out of it, so a picker save cannot rewrite a base URL and the ordinary edit
-// form cannot rewrite who the key reaches. Each door opens one thing.
-func (T *Extensions) handleCredentialShare(c *jsonapi.Call, body struct {
-	SharedReadOnly  []string `json:"shared_read_only"`
-	SharedReadWrite []string `json:"shared_read_write"`
-}) (any, error) {
-	user := c.User
-	name := strings.TrimSpace(c.R.URL.Query().Get("name"))
-	if name == "" {
-		return nil, jsonapi.BadRequest("missing name")
-	}
-	if err := Secure().SetCredentialShares(user, name, body.SharedReadOnly, body.SharedReadWrite); err != nil {
-		return nil, jsonapi.BadRequest(err.Error())
-	}
-	Log("[extensions] user=%q shared credential %q with %d reader(s) and %d writer(s)",
-		user, name, len(body.SharedReadOnly), len(body.SharedReadWrite))
-	return jsonapi.Empty(http.StatusNoContent), nil
 }
 
 // handleCredentialToggle mutes or unmutes a credential without editing it. A
@@ -1623,6 +1596,12 @@ func (T *Extensions) handlePromotions(c *jsonapi.Call, body *struct {
 	if name == "" {
 		return nil, jsonapi.BadRequest("missing name")
 	}
+	// Handing a key to the deployment is no longer offered (sharing,
+	// phase 3). One already waiting is still the administrator's to
+	// settle; a new one is not filed.
+	if kind == CredentialPromotionKind {
+		return nil, jsonapi.BadRequest("handing a key to the deployment is no longer offered: share the agents, apps or tools that use it, and each share lends it as its API choice says")
+	}
 	// Ownership: whatever is being handed over has to be the caller's.
 	owns := false
 	switch kind {
@@ -2118,34 +2097,24 @@ func credentialRowActions() []ui.RowAction {
 				Fields:      apiSecurityFields(),
 				Invalidate:  []string{"api/credentials"},
 			},
-			ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.78rem);color:var(--text-mute);text-transform:uppercase;letter-spacing:0.04em;margin-top:0.8rem">Lent for reads</div>`},
-			ui.ACLPicker(ui.ACLPickerConfig{
-				OptionsSource: "api/user-candidates",
-				RecordSource:  "api/credentials?name={name}",
-				Field:         "shared_read_only",
-				PostTo:        "api/credentials?action=share&name={name}",
-				Method:        "POST",
-				Noun:          "user",
-				Intro: "They can read through your key: GET and HEAD, and the calls you list below as ones that only read. A write waits for them to connect their own account for it, under their Connected accounts, and from then on every call of theirs goes out as them. " +
-					"Your own use of it is unchanged. Every call is logged with their name against it. Refused while lending is set to Nobody.",
-				EmptyText:  "No other users to share with yet.",
-				Invalidate: []string{"api/credentials"},
-			}),
 			readCallsPanel(),
-			ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.78rem);color:var(--text-mute);text-transform:uppercase;letter-spacing:0.04em;margin-top:0.8rem">Lent for writes</div>`},
-			ui.ACLPicker(ui.ACLPickerConfig{
-				OptionsSource: "api/user-candidates",
-				RecordSource:  "api/credentials?name={name}",
-				Field:         "shared_read_write",
-				PostTo:        "api/credentials?action=share&name={name}",
-				Method:        "POST",
-				Noun:          "user",
-				Intro: "They can write through your key, and what they write arrives as YOU: " +
-					"the page says you edited it, the ticket says you commented. " +
-					"The ledger records who actually made each call, which is the only place the two can be told apart. Share this with people you would let post under your name. Allowed only while lending is Readers and writers (or not decided).",
-				EmptyText:  "No other users to share with yet.",
-				Invalidate: []string{"api/credentials"},
-			}),
+			ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.78rem);color:var(--text-mute);text-transform:uppercase;letter-spacing:0.04em;margin-top:0.8rem">Lent to</div><div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">Sharing an agent, app or tool lends this key to the people it is shared with, as that share's API choice says. Writes through your key arrive as you.</div>`},
+			ui.Table{
+				Source: "api/credentials?name={name}&view=lends",
+				RowKey: "user",
+				Columns: []ui.Col{
+					{Field: "user", Label: "Who", Flex: 1},
+					{Field: "reach", Label: "May", Flex: 1},
+					{Field: "made_for", Label: "For", Flex: 2, Mute: true},
+				},
+				RowActions: []ui.RowAction{
+					{Type: "button", Label: "Take back", Method: "POST",
+						PostTo:     "api/credentials?action=unlend&name={credential}&user={user}",
+						Confirm:    "Take this key back from them? What they run through it stops working until they connect their own account.",
+						Invalidate: []string{"api/credentials"}},
+				},
+				EmptyText: "Lent to nobody.",
+			},
 			ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.78rem);color:var(--text-mute);text-transform:uppercase;letter-spacing:0.04em;margin-top:0.8rem">Recent calls</div>`},
 			ui.Table{
 				Source: "api/credentials?audit={name}",
@@ -2160,40 +2129,6 @@ func credentialRowActions() []ui.RowAction {
 				EmptyText: "Nothing has been sent through this credential yet.",
 			},
 		}}),
-		// Handing it over is a different ask from lending it, and
-		// the form says so before the ask rather than after. Sharing
-		// widens who may use something that stays yours; this ends
-		// the ownership, and there is no way back from it that is
-		// the former owner's to take.
-		ui.ModalActionIf("Hand to the deployment", "can_hand_over", "", ui.FormPanel{
-			SubmitLabel: "Ask an admin",
-			PostURL:     "api/promotions?kind=credential&name={name}",
-			Fields: []ui.FormField{
-				{Type: "header", Label: "This stops being your credential",
-					Help: "It becomes the deployment's, and taking it back is not yours to do.",
-					Detail: "Sharing widens who may use a key that stays yours. This ends the ownership: the secret moves into the deployment's namespace and the credential lands SECURED, which means it has no user list at all — it is reachable only through the tools bound to it, and you reach it the same way everybody else does.\n\n" +
-						"That is what lets a tuned agent be handed over as a resource rather than as a copy somebody has to reassemble: the key underneath belongs to the work instead of to a person.\n\n" +
-						"The tools that already dispatch through it become its bindings. A tool that is still yours alone stays yours alone, so share each one from Tools for your colleagues to reach the key through it. Any tool that took the raw key into a script stops working, because a secured credential never hands the secret out.\n\n" +
-						"Anyone you lent this key to loses their lend, and an admin has to agree before any of it happens."},
-				{Field: "note", Type: "textarea", Rows: 3, Label: "Note for the admin (optional)",
-					Placeholder: "What is this key for, and who needs to reach it?"},
-			},
-			Invalidate: []string{"api/credentials"},
-		}),
-		// An administrator's own key: the same hand-over, with no request
-		// to themselves.
-		ui.ModalActionIf("Hand to the deployment", "hand_over_now", "", ui.FormPanel{
-			SubmitLabel: "Hand it over",
-			PostURL:     "api/promotions?kind=credential&name={name}",
-			Fields: []ui.FormField{
-				{Type: "header", Label: "This stops being your credential",
-					Help: "It becomes the deployment's at once. The way back is deleting it.",
-					Detail: "Sharing widens who may use a key that stays yours. This ends the ownership: the secret moves into the deployment's namespace and the credential lands SECURED, which means it has no user list at all — it is reachable only through the tools bound to it, and you reach it the same way everybody else does.\n\n" +
-						"The tools that already dispatch through it become its bindings. A tool that is still yours alone stays yours alone, so share each one from Tools for your colleagues to reach the key through it. Any tool that took the raw key into a script stops working, because a secured credential never hands the secret out.\n\n" +
-						"Anyone you lent this key to loses their lend."},
-			},
-			Invalidate: []string{"api/credentials"},
-		}),
 		{Type: "button", Label: "Delete", Method: "DELETE",
 			PostTo:     "api/credentials?name={name}",
 			Variant:    "danger",
@@ -2225,7 +2160,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 			ui.Subsection{
 				Title:    "Your tools",
 				Subtitle: "Everything built for you, grouped by category.",
-				Detail:   "The category is the same heading a tool appears under in the tool picker and each app's tool list. Every tool is filed into one automatically (marked auto) among the categories already in use. You can set one yourself from the Categories list directly below this table: open one and tick its tools. Yours always wins, and a tool you untick from a category is not filed back into it. A tool sits under \"Uncategorized\" only until it has been filed.\n\nThe Agents column says who can use each tool, where blank means your global pool and every agent, and Security is where you change that.\n\nA tool of yours in the deployment catalog runs for everyone else as the version an administrator approved. Your edits change your own copy; Request update asks for them to become the next version.\n\nTools the assistant authored but nobody has vouched for are badged Unconfirmed, and are dropped automatically if left that way. \"Orphaned Tools\" lost their agent when it was deleted. Filter the list with the box above.",
+				Detail:   "The category is the same heading a tool appears under in the tool picker and each app's tool list. Every tool is filed into one automatically among the categories already in use. You can set one yourself from the Categories list directly below this table: open one and tick its tools. Yours always wins, and a tool you untick from a category is not filed back into it. A tool sits under \"Uncategorized\" only until it has been filed.\n\nUnder each description, the agents named are the ones that can use that tool, where none named means your global pool and every agent, and Security is where you change that.\n\nA tool of yours in the deployment catalog runs for everyone else as the version an administrator approved. Your edits change your own copy; Request update asks for them to become the next version.\n\nTools the assistant authored but nobody has vouched for are badged Unconfirmed, and are dropped automatically if left that way. \"Orphaned Tools\" lost their agent when it was deleted. Filter the list with the box above.",
 				// Tools first, then the categories that head them. Categories used to
 				// be their own rail section, which put the fix one navigation away
 				// from the problem: you read "Uncategorized" in this table and had to
@@ -2250,12 +2185,10 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						// the description gets the larger share: three shares on a short
 						// name left a wide gap after it while the description was cut.
 						{Field: "name", Flex: 2},
-						{Field: "category", Label: "Category", Mute: true},
-						// Filed by gohort rather than set by the owner (core/toolcat).
-						{Field: "category_auto", Type: "badge", Badges: []ui.BadgeMapping{
-							{Value: true, Label: "auto", Color: "info"},
-						}},
-						{Field: "mode", Mute: true},
+						// The category is the group the row sits under, so it is not
+						// repeated here, and how the tool runs and which agents have it
+						// read on the second line: on the first, beside a dozen badges,
+						// they were cut to a few letters or dropped out.
 						{Field: "shared", Type: "badge", Badges: []ui.BadgeMapping{
 							{Value: true, Label: "In the catalog", Color: "info"},
 						}},
@@ -2294,13 +2227,14 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						{Field: "trial", Type: "badge", Badges: []ui.BadgeMapping{
 							{Value: true, Label: "Unconfirmed", Color: "warning"},
 						}},
-						// Which agents a scoped tool is on. Blank for pool tools (every
-						// agent) and orphans (none) — the group heading already says so.
-						{Field: "agent_list", Label: "Agents", Mute: true, Flex: 1},
 						// Its own line beneath the rest: on the first line it shared
 						// the width with the name, the category, a dozen badges and
 						// the agents, and was cut to a few words.
 						{Field: "description", Mute: true, Flex: 3, Line: 2},
+						{Field: "mode", Mute: true, Line: 2},
+						// Which agents a scoped tool is on. Blank for pool tools (every
+						// agent) and orphans (none): the group heading already says so.
+						{Field: "agent_list", Label: "Agents", Mute: true, Flex: 1, Line: 2},
 						// Sentences, not states, so they read beside the description
 						// rather than ellipsized among the badges. A row without one
 						// leaves the description the whole line.
@@ -2323,20 +2257,20 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						wideDialogIf("View", "", "", ui.RecordView{
 							Source: "api/tools?name={name}",
 							Pairs: []ui.DisplayPair{
-								{Label: "Name", Field: "name", Mono: true},
-								{Label: "Category", Field: "category"},
-								{Label: "Description", Field: "description"},
-								{Label: "Mode", Field: "mode"},
-								{Label: "Method", Field: "method", Mono: true},
-								{Label: "Command / URL template", Field: "command_template", Mono: true, Block: true},
-								{Label: "Body template", Field: "body_template", Mono: true, Block: true},
-								{Label: "Script name", Field: "script_name", Mono: true},
-								{Label: "Script body", Field: "script_body", Block: true},
-								{Label: "Credential", Field: "credential", Mono: true},
-								{Label: "Response pipe", Field: "response_pipe", Mono: true, Block: true},
+								{Label: "Name", Field: "name", Mono: true, HideEmpty: true},
+								{Label: "Category", Field: "category", HideEmpty: true},
+								{Label: "Description", Field: "description", HideEmpty: true},
+								{Label: "Mode", Field: "mode", HideEmpty: true},
+								{Label: "Method", Field: "method", Mono: true, HideEmpty: true},
+								{Label: "Command / URL template", Field: "command_template", Mono: true, Block: true, HideEmpty: true},
+								{Label: "Body template", Field: "body_template", Mono: true, Block: true, HideEmpty: true},
+								{Label: "Script name", Field: "script_name", Mono: true, HideEmpty: true},
+								{Label: "Script body", Field: "script_body", Block: true, HideEmpty: true},
+								{Label: "Credential", Field: "credential", Mono: true, HideEmpty: true},
+								{Label: "Response pipe", Field: "response_pipe", Mono: true, Block: true, HideEmpty: true},
 								// Toolbox-mode tools bundle several endpoints under one
 								// name — list each sub-action. Empty for non-toolbox tools.
-								{Label: "Actions", Field: "actions", Items: []ui.DisplayPair{
+								{Label: "Actions", Field: "actions", HideEmpty: true, Items: []ui.DisplayPair{
 									{Field: "name", Mono: true},
 									{Label: "method", Field: "method", Mono: true},
 									{Label: "url", Field: "url_template", Mono: true},
@@ -2587,12 +2521,15 @@ func (T *Extensions) skillsSection() ui.Section {
 						Source: "api/skills",
 						RowKey: "id",
 						Columns: []ui.Col{
-							{Field: "name", Flex: 1},
-							{Field: "description", Mute: true, Flex: 2},
-							{Field: "triggers", Label: "Triggers", Mute: true},
+							// Laid out as a tool's row is: the name and its badges,
+							// and under them what it is for and when it applies. On
+							// one line, the description was cut to a few words.
+							{Field: "name", Flex: 2},
+							{Field: "description", Mute: true, Flex: 3, Line: 2},
+							{Field: "triggers", Label: "Triggers", Mute: true, Flex: 1, Line: 2},
 							// Blank unless the skill is conditional, so most rows
 							// say nothing here.
-							{Field: "conditions", Label: "Conditions", Mute: true, Flex: 1},
+							{Field: "conditions", Label: "Conditions", Mute: true, Flex: 1, Line: 2},
 							{Field: "published", Label: "", Type: "badge", Badges: []ui.BadgeMapping{
 								{Value: true, Label: "Deployment-wide", Color: "info"},
 							}},
@@ -2747,10 +2684,10 @@ func (T *Extensions) skillsSection() ui.Section {
 					Source: "api/skills?deployment=1",
 					RowKey: "id",
 					Columns: []ui.Col{
-						{Field: "name", Flex: 1},
-						{Field: "description", Mute: true, Flex: 2},
-						{Field: "triggers", Label: "Triggers", Mute: true},
+						{Field: "name", Flex: 2},
 						{Field: "updated", Label: "Updated", Mute: true},
+						{Field: "description", Mute: true, Flex: 3, Line: 2},
+						{Field: "triggers", Label: "Triggers", Mute: true, Flex: 1, Line: 2},
 					},
 					EmptyText: "The deployment publishes no skills.",
 				},

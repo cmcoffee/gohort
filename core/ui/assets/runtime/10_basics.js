@@ -955,15 +955,27 @@
         // On a phone a row's buttons are one line (runtime.css). Where they
         // do not fit, the last ones fold into More rather than run past the
         // row's edge, so every button is a tap away and none is cut in half.
-        // A wide screen shows them all.
+        // A wide screen folds them too, against the row's own width: drawn
+        // whole, a row of eight buttons ran past the edge of its row, and
+        // every row was given that width to line up with it.
         var folded = false; // some are under More now
         actionsWrap._uiFit = function(phone) {
           if (folded) { layActions(actionItems.length); folded = false; }
-          if (!phone) return;
-          for (var k = actionItems.length - 1; k >= 0 && actionsWrap.scrollWidth > actionsWrap.clientWidth + 1; k--) {
-            layActions(k);
+          if (phone) {
+            for (var k = actionItems.length - 1; k >= 0 && actionsWrap.scrollWidth > actionsWrap.clientWidth + 1; k--) {
+              layActions(k);
+              folded = true;
+            }
+            return;
+          }
+          var room = rowRoom(row);
+          if (!room) return;
+          actionsWrap.style.flexWrap = 'nowrap';
+          for (var j = actionItems.length - 1; j >= 0 && actionsWrap.scrollWidth > room + 1; j--) {
+            layActions(j);
             folded = true;
           }
+          actionsWrap.style.flexWrap = '';
         };
         if (actionsWrap.childNodes.length > 0) {
           row.appendChild(actionsWrap);
@@ -1069,6 +1081,15 @@
       });
     }
 
+    // rowRoom is the width a row's contents may take: the row's own, less
+    // its padding. 0 where the row is not laid out yet.
+    function rowRoom(row) {
+      if (!row || !row.clientWidth) return 0;
+      var cs = window.getComputedStyle ? window.getComputedStyle(row) : null;
+      var pad = cs ? (parseFloat(cs.paddingLeft) || 0) + (parseFloat(cs.paddingRight) || 0) : 0;
+      return Math.max(0, row.clientWidth - pad);
+    }
+
     // alignRowActions gives every row of a table the same room for its
     // buttons: the widest row's. Each row's cells used to get whatever its
     // OWN buttons left, so a row with one button laid its columns out wider
@@ -1083,7 +1104,16 @@
         var phone = !!(window.matchMedia && window.matchMedia('(max-width: 800px)').matches);
         acts.forEach(function(a) { a.style.minWidth = ''; if (a._uiFit) a._uiFit(phone); });
         if (!window.matchMedia || !window.matchMedia('(min-width: 801px)').matches) return;
-        acts.forEach(function(a) { max = Math.max(max, a.getBoundingClientRect().width); });
+        // The shared width is never more than a row has: the widest row's
+        // buttons fold to fit their row first, and the width that lines
+        // them up is held to the narrowest row's room as well.
+        var cap = 0;
+        acts.forEach(function(a) {
+          max = Math.max(max, a.getBoundingClientRect().width);
+          var room = rowRoom(a.parentNode);
+          if (room && (!cap || room < cap)) cap = room;
+        });
+        if (cap && max > cap) max = cap;
         if (max > 0) acts.forEach(function(a) { a.style.minWidth = Math.ceil(max) + 'px'; });
       };
       if (window.requestAnimationFrame) window.requestAnimationFrame(run); else run();
