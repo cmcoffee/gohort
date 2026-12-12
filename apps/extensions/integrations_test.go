@@ -232,7 +232,7 @@ func TestActionsKeepToTheirKind(t *testing.T) {
 	app, req := authedExtensions(t)
 	serve(app)
 	b, _ := json.Marshal(app.integrationsSection(req("GET", "/extensions"), "alice"))
-	for _, k := range []string{`"only_if":"api"`, `"only_if":"mcp.can_enable"`, `"only_if":"webhook.signed"`, `"hide_if":"webhook.managed"`} {
+	for _, k := range []string{`"only_if":"api"`, `"only_if":"mcp.switchable"`, `"only_if":"webhook.signed"`, `"hide_if":"webhook.managed"`} {
 		if !strings.Contains(string(b), k) {
 			t.Errorf("the list's actions lack %s", k)
 		}

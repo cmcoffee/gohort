@@ -1139,22 +1139,34 @@
       if (act.hide_if && lookup(rec, act.hide_if)) return;
       if (act.type === 'toggle') {
         var input = el('input', {type: 'checkbox', class: 'ui-switch'});
-        input.checked = !!rec[act.field];
+        // invert: the field says OFF (a "disabled" flag), so the switch shows
+        // its opposite and the record stores the opposite of the switch.
+        var stored = function(on) { return act.invert ? !on : on; };
+        input.checked = stored(!!rec[act.field]);
         input.addEventListener('change', function() {
-          var url = substitute(act.post_to, rec);
           var was = rec[act.field];
-          var body = {}; body[act.field] = input.checked;
+          // off_to: an endpoint that takes the change as two URLs (an
+          // ?action=enable and an ?action=disable) rather than as the field
+          // in a body. The switch posts to post_to when turned on and to
+          // off_to when turned off, with no body.
+          var req;
+          if (act.off_to) {
+            req = fetchJSON(substitute(input.checked ? act.post_to : act.off_to, rec), {method: act.method || 'POST'});
+          } else {
+            var body = {}; body[act.field] = stored(input.checked);
+            req = fetchJSON(substitute(act.post_to, rec), {
+              method: act.method || 'POST', headers: {'Content-Type': 'application/json'},
+              body: JSON.stringify(body)
+            });
+          }
           // Show the new state AT ONCE. Every other cell bound to this field —
           // a status badge, a muted class, an only_if action — is rendered
           // from the record, so updating the record without re-rendering left
           // the switch in its new position beside a row still saying the old
           // thing, until something else happened to reload the table.
-          rec[act.field] = input.checked;
+          rec[act.field] = stored(input.checked);
           renderRows();
-          fetchJSON(url, {
-            method: act.method || 'POST', headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify(body)
-          }).then(function(d){
+          req.then(function(d){
             // The server can answer with what the field became, which is not
             // always what was asked: a switch that files a request for
             // someone else to approve stays off until they do. Its message
@@ -1166,6 +1178,10 @@
             if (d && typeof d.message === 'string' && d.message) showToast(d.message);
             // What the server derives from it (a state pill) comes in too.
             reload(true);
+            // And the tables that show the same records, or that this
+            // change reaches, as a row button's action refreshes them.
+            if (window.uiInvalidate && cfg.source) window.uiInvalidate(cfg.source);
+            if (window.uiInvalidate && act.invalidate && act.invalidate.length) window.uiInvalidate(act.invalidate);
           }).catch(function(err){
             // The server refused (it may have its own rules about what can be
             // switched), so the row must stop claiming otherwise.

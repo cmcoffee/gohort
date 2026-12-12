@@ -52,13 +52,6 @@ func (a *AdminApp) extensionsSections() []ui.Section {
 								},
 							},
 							{
-								Field: "enabled", Type: "badge",
-								Badges: []ui.BadgeMapping{
-									{Value: true, Label: "Enabled", Color: "success"},
-									{Value: false, Label: "Disabled", Color: "danger"},
-								},
-							},
-							{
 								Field: "connected", Type: "badge", Label: "Conn",
 								Badges: []ui.BadgeMapping{
 									{Value: true, Label: "Connected", Color: "success"},
@@ -76,15 +69,10 @@ func (a *AdminApp) extensionsSections() []ui.Section {
 								SubmitLabel: "Save changes",
 								Fields:      mcpServerFormFields(),
 							}),
-							// Enable/Disable — neutral (label-only). State color
-							// lives on the "Enabled/Disabled" badge, not the button.
-							{Type: "button", Label: "Enable",
+							// On while the server is enabled.
+							{Type: "toggle", Field: "enabled", Method: "POST",
 								PostTo: "api/mcp-servers?action=enable&name={name}",
-								Method: "POST", HideIf: "enabled"},
-							{Type: "button", Label: "Disable",
-								PostTo: "api/mcp-servers?action=disable&name={name}",
-								Method: "POST",
-								OnlyIf: "enabled"},
+								OffTo:  "api/mcp-servers?action=disable&name={name}"},
 							// Connect (oauth servers only): a GET button that opens
 							// the start endpoint in a new tab; it 302-redirects to the
 							// hosted login. Authorizes the CURRENT user.

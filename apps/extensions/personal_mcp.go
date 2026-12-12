@@ -29,8 +29,11 @@ type mcpServerRow struct {
 	Held     bool   `json:"held"`
 	Awaiting bool   `json:"awaiting"`
 	// CanEnable / CanDisable are the owner's switch, where it is theirs.
+	// Switchable says it is theirs at all: not held by an admin and not
+	// waiting for one, which is when the row shows the switch.
 	CanEnable  bool `json:"can_enable"`
 	CanDisable bool `json:"can_disable"`
+	Switchable bool `json:"switchable"`
 	OneTool    bool `json:"one_tool"`
 	ManyTools  bool `json:"many_tools"`
 }
@@ -46,6 +49,7 @@ func mcpRow(s mcppersonal.Server) mcpServerRow {
 		Disabled: !s.Usable(), Held: held, Awaiting: s.AwaitingApproval,
 		CanEnable:  s.Disabled && !s.AdminDisabled && !s.AwaitingApproval,
 		CanDisable: !s.Disabled && !s.AdminDisabled && !s.AwaitingApproval,
+		Switchable: !s.AdminDisabled && !s.AwaitingApproval,
 		OneTool:    s.OneTool,
 		ManyTools:  !s.OneTool,
 	}
@@ -189,8 +193,10 @@ func (T *Extensions) handleMCPServerDelete(c *jsonapi.Call, _ struct{}) (any, er
 func mcpRowActions() []ui.RowAction {
 	return []ui.RowAction{
 		{Type: "button", Label: "Check", Method: "POST", PostTo: "api/mcp-servers?action=check&name={name}"},
-		{Type: "button", Label: "Enable", Method: "POST", PostTo: "api/mcp-servers?action=enable&name={name}", OnlyIf: "can_enable"},
-		{Type: "button", Label: "Disable", Method: "POST", PostTo: "api/mcp-servers?action=disable&name={name}", OnlyIf: "can_disable"},
+		// On while the owner has it enabled, where the switch is theirs.
+		{Type: "toggle", Field: "can_disable", Method: "POST", OnlyIf: "switchable",
+			PostTo: "api/mcp-servers?action=enable&name={name}",
+			OffTo:  "api/mcp-servers?action=disable&name={name}"},
 		{Type: "button", Label: "Offer as one tool", Method: "POST", PostTo: "api/mcp-servers?action=one_tool&name={name}", OnlyIf: "many_tools"},
 		{Type: "button", Label: "Offer tools separately", Method: "POST", PostTo: "api/mcp-servers?action=many_tools&name={name}", OnlyIf: "one_tool"},
 		{Type: "button", Label: "Delete", Method: "DELETE", PostTo: "api/mcp-servers?name={name}", Variant: "danger",

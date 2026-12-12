@@ -41,22 +41,16 @@ func (a *AdminApp) governanceSections() []ui.Section {
 					{Field: "awaiting", Flex: 0, Type: "badge", Badges: []ui.BadgeMapping{
 						{Value: true, Label: "Awaiting approval", Color: "warning"},
 					}},
-					{Field: "disabled", Flex: 0, Type: "badge", Badges: []ui.BadgeMapping{
-						{Value: true, Label: "Disabled", Color: "danger"},
-						{Value: false, Label: "Enabled", Color: "success"},
-					}},
 				},
 				RowActions: []ui.RowAction{
 					// Approving one that waits is enabling it: the same switch.
 					{Type: "button", Label: "Approve",
 						PostTo: "api/user-credentials?action=enable&owner={owner}&name={name}",
 						Method: "POST", OnlyIf: "awaiting"},
-					{Type: "button", Label: "Enable",
+					// Once approved, one switch: on while enabled.
+					{Type: "toggle", Field: "disabled", Invert: true, Method: "POST", HideIf: "awaiting",
 						PostTo: "api/user-credentials?action=enable&owner={owner}&name={name}",
-						Method: "POST", OnlyIf: "disabled", HideIf: "awaiting"},
-					{Type: "button", Label: "Disable",
-						PostTo: "api/user-credentials?action=disable&owner={owner}&name={name}",
-						Method: "POST", HideIf: "disabled"},
+						OffTo:  "api/user-credentials?action=disable&owner={owner}&name={name}"},
 					{Type: "button", Label: "Revoke sharing",
 						PostTo:  "api/user-credentials?action=revoke_share&owner={owner}&name={name}",
 						Method:  "POST",

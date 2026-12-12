@@ -224,3 +224,98 @@ if (!process.exitCode) console.log('OK');
 		t.Fatalf("the timeline:\n%s", out)
 	}
 }
+
+// An endpoint that takes a switch as two URLs (?action=enable and
+// ?action=disable) used to be drawn as an Enable/Disable button pair, the two
+// swapping places on every click. A toggle with OffTo posts to PostTo when
+// turned on and to OffTo when turned off, with no body, and Invert reads a
+// record that stores the off state ("disabled"). The plain toggle still posts
+// the field in a body, and either one refreshes the tables that show the same
+// records, as a row button does.
+func TestARowToggleTakesAnEnableAndADisableURL(t *testing.T) {
+	src := readRuntimeFile(t, "10_basics.js")
+	i := strings.Index(src, "if (act.type === 'toggle') {")
+	j := strings.Index(src, "} else if (act.type === 'select') {")
+	if i < 0 || j < i {
+		t.Fatal("the toggle row action is not found")
+	}
+	block := src[i:j] + "}"
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	harness := `
+var posts = [], invalidated = [], redraws = 0;
+var window = { uiInvalidate: function(s) { invalidated.push(s); } };
+var cfg = { source: 'api/things' };
+function el(tag, attrs, kids) {
+  return { tag: tag, attrs: attrs || {}, kids: kids || [], checked: false, on: {},
+    addEventListener: function(n, f) { this.on[n] = f; },
+    appendChild: function(c) { this.kids.push(c); } };
+}
+function substitute(u, rec) { return u.replace(/\{(\w+)\}/g, function(_, k) { return rec[k]; }); }
+function fetchJSON(url, opts) { posts.push({ url: url, opts: opts }); return Promise.resolve({}); }
+function renderRows() { redraws++; }
+function reload() {}
+function showToast(m) { throw new Error('toast: ' + m); }
+function appendAction(parent, act, rec) {
+` + block + `
+}
+function fail(m) { console.log('FAIL ' + m); process.exit(1); }
+(async function() {
+  // A switch over a "disabled" record, with two URLs.
+  var rec = { name: 'k1', disabled: true }, parent = el('td');
+  var act = { type: 'toggle', field: 'disabled', invert: true, method: 'POST',
+    post_to: 'api/x?action=enable&name={name}', off_to: 'api/x?action=disable&name={name}' };
+  appendAction(parent, act, rec);
+  var sw = parent.kids[0];
+  if (sw.checked !== false) fail('a disabled row shows on');
+  sw.checked = true; sw.on.change(); await new Promise(setImmediate);
+  if (posts[0].url !== 'api/x?action=enable&name=k1' || posts[0].opts.body !== undefined) fail('on: ' + JSON.stringify(posts[0]));
+  if (rec.disabled !== false) fail('on did not clear disabled');
+  sw.checked = false; sw.on.change(); await new Promise(setImmediate);
+  if (posts[1].url !== 'api/x?action=disable&name=k1') fail('off: ' + JSON.stringify(posts[1]));
+  if (rec.disabled !== true) fail('off did not set disabled');
+  if (invalidated.indexOf('api/things') < 0) fail('the tables on the same source were not refreshed');
+  if (redraws < 2) fail('the row was not redrawn');
+  // The plain toggle: the field in a body, to the one URL.
+  posts = [];
+  var rec2 = { username: 'u1', admin: false }, p2 = el('td');
+  appendAction(p2, { type: 'toggle', field: 'admin', post_to: 'api/users/{username}', method: 'PUT' }, rec2);
+  var sw2 = p2.kids[0];
+  sw2.checked = true; sw2.on.change(); await new Promise(setImmediate);
+  if (posts[0].url !== 'api/users/u1' || posts[0].opts.body !== '{"admin":true}' || posts[0].opts.method !== 'PUT') fail('plain: ' + JSON.stringify(posts[0]));
+  if (rec2.admin !== true) fail('plain did not set the field');
+  console.log('OK');
+})().catch(function(e) { fail(e.message); });
+`
+	tmp := filepath.Join(t.TempDir(), "toggle_urls.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("the toggle:\n%s", out)
+	}
+	raw, err := json.Marshal(RowAction{Type: "toggle", Field: "disabled", Invert: true, PostTo: "a", OffTo: "b"})
+	if err != nil || !strings.Contains(string(raw), `"off_to":"b"`) || !strings.Contains(string(raw), `"invert":true`) {
+		t.Fatalf("marshalled as %s", raw)
+	}
+}
+
+// Every switch is drawn small, the size a pipeline form's was: beside a form
+// row's text or a table row's buttons, the phone-sized one was the largest
+// thing on the line. An invisible margin keeps the tap a finger wide.
+func TestASwitchIsDrawnSmallAndTappedLarge(t *testing.T) {
+	css := readRuntimeCSSForTest(t)
+	for _, rule := range []string{
+		"width: 34px; height: 20px; border-radius: 999px;",
+		".ui-switch::after { content: ''; position: absolute; inset: -12px -6px; }",
+		".ui-switch:checked::before { transform: translateX(14px); }",
+	} {
+		if !strings.Contains(css, rule) {
+			t.Errorf("the switch lacks %q", rule)
+		}
+	}
+	if strings.Contains(css, "width: 44px; height: 26px;") {
+		t.Error("a phone-sized switch is still drawn")
+	}
+}

@@ -2076,14 +2076,9 @@ func credentialRowActions() []ui.RowAction {
 		}),
 		// Mute/unmute without editing — a disabled credential drops
 		// out of the agent tool catalog until re-enabled.
-		{Type: "button", Label: "Disable", Method: "POST",
-			PostTo:     "api/credentials?action=disable&name={name}",
-			HideIf:     "disabled",
-			Optimistic: true},
-		{Type: "button", Label: "Enable", Method: "POST",
-			PostTo:     "api/credentials?action=enable&name={name}",
-			OnlyIf:     "disabled",
-			Optimistic: true},
+		{Type: "toggle", Field: "disabled", Invert: true, Method: "POST",
+			PostTo: "api/credentials?action=enable&name={name}",
+			OffTo:  "api/credentials?action=disable&name={name}"},
 		// Two grants, two pickers, because the risk is not the
 		// same on both sides. Lending a key for reads hands
 		// somebody data they could have asked you for. Lending
@@ -2260,9 +2255,6 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						{Field: "missing", Label: "Deps", Type: "badge", Badges: []ui.BadgeMapping{
 							{Value: true, Label: "⚠ missing", Color: "danger"},
 						}},
-						{Field: "disabled", Type: "badge", Badges: []ui.BadgeMapping{
-							{Value: true, Label: "Disabled", Color: "danger"},
-						}},
 						{Field: "bound_only", Type: "badge", Badges: []ui.BadgeMapping{
 							{Value: true, Label: "Apps only", Color: "info"},
 						}},
@@ -2410,12 +2402,11 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 							Confirm:    "Discard this draft? It disappears from the chat session that built it.",
 							Variant:    "danger",
 							Optimistic: true},
-						// Disable hides the tool from every agent's catalog (Builder still
-						// loads it to test/fix). Enable restores it.
-						{Type: "button", Label: "Disable", Method: "POST",
-							PostTo: "api/tools?action=disable&name={name}", HideIf: "disabled", OnlyIf: "disable_ok"},
-						{Type: "button", Label: "Enable", Method: "POST",
-							PostTo: "api/tools?action=enable&name={name}", OnlyIf: "disabled"},
+						// Off hides the tool from every agent's catalog (Builder still
+						// loads it to test/fix). On restores it.
+						{Type: "toggle", Field: "disabled", Invert: true, Method: "POST", OnlyIf: "disable_ok",
+							PostTo: "api/tools?action=enable&name={name}",
+							OffTo:  "api/tools?action=disable&name={name}"},
 						// Builder-only moved into the Access modal (a pill alongside the
 						// other access controls) — it is an access statement, and two
 						// surfaces for one flag is how toggles fight each other. The
@@ -2595,10 +2586,6 @@ func (T *Extensions) skillsSection() ui.Section {
 							{Field: "edit_pending", Label: "", Type: "badge", Badges: []ui.BadgeMapping{
 								{Value: true, Label: "Edit awaiting approval", Color: "warning"},
 							}},
-							{Field: "disabled", Label: "Status", Type: "dot", Badges: []ui.BadgeMapping{
-								{Value: true, Label: "Disabled", Color: "danger"},
-								{Value: false, Label: "Active", Color: "success"},
-							}},
 						},
 						RowActions: []ui.RowAction{
 							// Edit the skill's behavior fields. Source prefills; the id
@@ -2674,14 +2661,9 @@ func (T *Extensions) skillsSection() ui.Section {
 							// user's own, so the per-user export cannot reach it.
 							{Type: "button", Label: "Export", Method: "client",
 								PostTo: "export_skill", HideIf: "published"},
-							{Type: "button", Label: "Disable", Method: "POST",
-								PostTo:     "api/skills?action=disable&id={id}",
-								HideIf:     "disabled",
-								Optimistic: true},
-							{Type: "button", Label: "Enable", Method: "POST",
-								PostTo:     "api/skills?action=enable&id={id}",
-								OnlyIf:     "disabled",
-								Optimistic: true},
+							{Type: "toggle", Field: "disabled", Invert: true, Method: "POST",
+								PostTo: "api/skills?action=enable&id={id}",
+								OffTo:  "api/skills?action=disable&id={id}"},
 							// The third rung. Sharing to named people is the author's
 							// own call; reaching every account in the deployment is
 							// an administrator's.

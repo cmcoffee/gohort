@@ -223,7 +223,7 @@ func personalTeamsBotsSection() ui.Section {
 		Title:    "Personal Teams bots",
 		Subtitle: "Microsoft Teams bots people add for themselves, under Extensions > Integrations.",
 		Detail: "Each is a bot its owner registered in Azure. It answers in Teams with its owner's agents, in the conversations they let it, and replies under the bot's own name. " +
-			"Approve enables one that is waiting; Disable holds one off, and the owner cannot switch it back on. Check the app id is one your organisation knows before approving it.",
+			"Approve enables one that is waiting; switching one off holds it off, and the owner cannot switch it back on. Check the app id is one your organisation knows before approving it.",
 		Body: ui.Table{
 			Source: "api/personal-teams-bots",
 			RowKey: "id",
@@ -237,15 +237,12 @@ func personalTeamsBotsSection() ui.Section {
 				{Field: "awaiting", Type: "badge", Badges: []ui.BadgeMapping{
 					{Value: true, Label: "Awaiting approval", Color: "warning"},
 				}},
-				{Field: "disabled", Type: "badge", Badges: []ui.BadgeMapping{
-					{Value: true, Label: "Off", Color: "danger"},
-					{Value: false, Label: "Enabled", Color: "success"},
-				}},
 			},
 			RowActions: []ui.RowAction{
 				{Type: "button", Label: "Approve", Method: "POST", PostTo: "api/personal-teams-bots?action=enable&owner={owner}&service={service}", OnlyIf: "awaiting"},
-				{Type: "button", Label: "Enable", Method: "POST", PostTo: "api/personal-teams-bots?action=enable&owner={owner}&service={service}", OnlyIf: "disabled", HideIf: "awaiting"},
-				{Type: "button", Label: "Disable", Method: "POST", PostTo: "api/personal-teams-bots?action=disable&owner={owner}&service={service}", HideIf: "disabled"},
+				{Type: "toggle", Field: "disabled", Invert: true, Method: "POST", HideIf: "awaiting",
+					PostTo: "api/personal-teams-bots?action=enable&owner={owner}&service={service}",
+					OffTo:  "api/personal-teams-bots?action=disable&owner={owner}&service={service}"},
 				{Type: "button", Label: "Delete", Method: "DELETE", PostTo: "api/personal-teams-bots?owner={owner}&service={service}", Variant: "danger",
 					Confirm: "Delete this person's Teams bot? It stops answering, and its secret and webhook are removed."},
 			},
@@ -259,7 +256,7 @@ func personalMCPServersSection() ui.Section {
 	return ui.Section{
 		Title:    "Personal MCP servers",
 		Subtitle: "MCP servers people add for themselves, on their Extensions page.",
-		Detail: "Each one's tools reach only its owner's agents, in the owner's own runs. Approve enables one that is waiting; Disable holds one off, and the owner cannot switch it back on. " +
+		Detail: "Each one's tools reach only its owner's agents, in the owner's own runs. Approve enables one that is waiting; switching one off holds it off, and the owner cannot switch it back on. " +
 			"The tools column is what the server offered when it last answered, so you can see what you are approving; Check asks it again.",
 		Body: ui.Table{
 			Source: "api/personal-mcp-servers",
@@ -273,15 +270,12 @@ func personalMCPServersSection() ui.Section {
 				{Field: "awaiting", Type: "badge", Badges: []ui.BadgeMapping{
 					{Value: true, Label: "Awaiting approval", Color: "warning"},
 				}},
-				{Field: "disabled", Type: "badge", Badges: []ui.BadgeMapping{
-					{Value: true, Label: "Off", Color: "danger"},
-					{Value: false, Label: "Enabled", Color: "success"},
-				}},
 			},
 			RowActions: []ui.RowAction{
 				{Type: "button", Label: "Approve", Method: "POST", PostTo: "api/personal-mcp-servers?action=enable&owner={owner}&name={name}", OnlyIf: "awaiting"},
-				{Type: "button", Label: "Enable", Method: "POST", PostTo: "api/personal-mcp-servers?action=enable&owner={owner}&name={name}", OnlyIf: "disabled", HideIf: "awaiting"},
-				{Type: "button", Label: "Disable", Method: "POST", PostTo: "api/personal-mcp-servers?action=disable&owner={owner}&name={name}", HideIf: "disabled"},
+				{Type: "toggle", Field: "disabled", Invert: true, Method: "POST", HideIf: "awaiting",
+					PostTo: "api/personal-mcp-servers?action=enable&owner={owner}&name={name}",
+					OffTo:  "api/personal-mcp-servers?action=disable&owner={owner}&name={name}"},
 				{Type: "button", Label: "Check", Method: "POST", PostTo: "api/personal-mcp-servers?action=check&owner={owner}&name={name}"},
 				{Type: "button", Label: "Delete", Method: "DELETE", PostTo: "api/personal-mcp-servers?owner={owner}&name={name}", Variant: "danger",
 					Confirm: "Delete this person's MCP server? Their agents lose its tools and its token is removed."},

@@ -107,7 +107,7 @@ func TestARowsSwitchRefreshesWhatTheServerDerives(t *testing.T) {
 		t.Fatal("the toggle row action is gone")
 	}
 	block := src[start:]
-	ok := strings.Index(block, "}).then(function(d){")
+	ok := strings.Index(block, ".then(function(d){")
 	fail := strings.Index(block, "}).catch(function(err){")
 	if ok < 0 || fail < ok {
 		t.Fatal("could not find the toggle's save handlers")

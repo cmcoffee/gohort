@@ -204,7 +204,11 @@ type Col struct {
 //
 // Type values:
 //   - "toggle" — iOS switch. Field is the boolean field on the record;
-//     change POSTs {Field: newValue} to PostTo.
+//     change POSTs {Field: newValue} to PostTo. With OffTo set, turning it
+//     on POSTs to PostTo and turning it off POSTs to OffTo, with no body:
+//     the shape of an endpoint taken as ?action=enable and ?action=disable,
+//     which an Enable/Disable button pair used to post to. Invert when the
+//     field says off (a "disabled" flag) rather than on.
 //
 // PostTo placeholders are FIELD NAMES on the record: "?name={name}&owner=
 // {owner}". They are resolved by looking the key up on the row, so a
@@ -243,6 +247,13 @@ type RowAction struct {
 	Method  string          `json:"method,omitempty"`  // toggle: PATCH/POST (default POST). button: GET/POST/DELETE (default POST).
 	Confirm string          `json:"confirm,omitempty"` // button: confirm() prompt
 	Render  json.RawMessage `json:"render,omitempty"`  // expand: nested Component
+	// OffTo (toggle only) is where turning the switch OFF posts, when the
+	// endpoint takes the change as two URLs rather than the field in a body;
+	// PostTo is then where turning it on posts. Same placeholders as PostTo.
+	OffTo string `json:"off_to,omitempty"`
+	// Invert (toggle only) shows the switch on when Field is FALSE: for a
+	// record that stores the off state ("disabled") rather than the on one.
+	Invert bool `json:"invert,omitempty"`
 	// ConfirmField names a record field holding THIS row's confirm prompt,
 	// used in place of Confirm when the row carries one. For a question whose
 	// honest answer differs per row: "delete this?" is the same everywhere,

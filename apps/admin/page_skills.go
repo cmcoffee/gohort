@@ -17,16 +17,6 @@ func (a *AdminApp) skillsSections() []ui.Section {
 				Columns: []ui.Col{
 					{Field: "name", Flex: 1},
 					{Field: "description", Flex: 2, Mute: true},
-					{
-						Field: "disabled", Label: "Status", Type: "dot",
-						// Green = active, red = disabled. Hover
-						// tooltip carries the word so screen
-						// readers / colorblind users still see it.
-						Badges: []ui.BadgeMapping{
-							{Value: true, Label: "Disabled", Color: "danger"},
-							{Value: false, Label: "Active", Color: "success"},
-						},
-					},
 					// The cases in a few words; blank unless the skill has them.
 					{Field: "conditions", Label: "Conditions", Mute: true},
 				},
@@ -94,18 +84,12 @@ func (a *AdminApp) skillsSections() []ui.Section {
 							},
 						},
 					}),
-					// Active skill → "Disable" button; disabled skill →
-					// "Enable" button. Partial-update via the
-					// ?action=enable|disable query param so the rest
-					// of the record stays intact.
-					{Type: "button", Label: "Disable",
-						PostTo: "api/skills?action=disable&id={id}",
-						Method: "POST",
-						HideIf: "disabled"},
-					{Type: "button", Label: "Enable",
+					// On while the skill is active. Partial-update via the
+					// ?action=enable|disable query param so the rest of
+					// the record stays intact.
+					{Type: "toggle", Field: "disabled", Invert: true, Method: "POST",
 						PostTo: "api/skills?action=enable&id={id}",
-						Method: "POST",
-						OnlyIf: "disabled"},
+						OffTo:  "api/skills?action=disable&id={id}"},
 					{Type: "button", Label: "Export", Method: "client",
 						PostTo: "skills_export", Compact: true},
 					{Type: "button", Label: "Delete",

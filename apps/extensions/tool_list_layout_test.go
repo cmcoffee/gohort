@@ -54,7 +54,7 @@ func TestAToolRowsNotesReadBesideItsDescription(t *testing.T) {
 			t.Errorf("%s is on line %v, want the second line", f, lines[f])
 		}
 	}
-	for _, f := range []string{"name", "category", "agent_list", "disabled", "trial"} {
+	for _, f := range []string{"name", "category", "agent_list", "trial"} {
 		if lines[f] != 1 {
 			t.Errorf("%s is on line %v, want the first", f, lines[f])
 		}

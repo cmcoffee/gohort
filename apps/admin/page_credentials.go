@@ -29,14 +29,6 @@ func (a *AdminApp) credentialsSections() []ui.Section {
 									{Value: "user", Label: "User-owned", Color: "info"},
 								},
 							},
-							// Status badges — at-a-glance current state.
-							{
-								Field: "disabled", Type: "badge",
-								Badges: []ui.BadgeMapping{
-									{Value: true, Label: "Disabled", Color: "danger"},
-									{Value: false, Label: "Enabled", Color: "success"},
-								},
-							},
 							// Lockdown level (open / secured) is shown and set by the
 							// segmented pill in the row actions below — no separate
 							// state badge needed here.
@@ -162,20 +154,11 @@ func (a *AdminApp) credentialsSections() []ui.Section {
 								Intro:         "Which users may use this credential. Empty = all users. Each user then chooses which of THEIR agents use it, on the agent editor.",
 								EmptyText:     "No other users to grant yet.",
 							})),
-							// Enable/Disable pair — only one renders depending on
-							// current state. Left NEUTRAL (no variant): the button
-							// color used to encode action-severity (green Enable /
-							// amber Disable), which contradicted the adjacent state
-							// badge — a green Enable sat next to a red "Disabled"
-							// badge. Only the label changes now; state color lives
-							// on the badge alone.
-							{Type: "button", Label: "Enable",
+							// On while the credential is enabled: one switch where
+							// an Enable/Disable button pair used to swap.
+							{Type: "toggle", Field: "disabled", Invert: true, Method: "POST",
 								PostTo: "api/secure-api?action=enable&name={name}",
-								Method: "POST", OnlyIf: "disabled"},
-							{Type: "button", Label: "Disable",
-								PostTo: "api/secure-api?action=disable&name={name}",
-								Method: "POST",
-								HideIf: "disabled"},
+								OffTo:  "api/secure-api?action=disable&name={name}"},
 							// Lockdown pill — Open (generic call tool + auto-route +
 							// per-agent scope) vs 🔒 Secured (reachable only through the
 							// tools that already declare it: off the auto-route + catalog,
