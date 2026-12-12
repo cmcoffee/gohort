@@ -1142,7 +1142,7 @@ func init() {
 			for _, id := range RootDB.Keys(GlobalCollectionsTable) {
 				var c Collection
 				if RootDB.Get(GlobalCollectionsTable, id, &c) && c.ID != "" && c.Owner != "" {
-					out = append(out, shareledger.Grant{ID: c.ID, Name: c.Name, Owner: c.Owner, Reach: "Deployment-wide"})
+					out = append(out, shareledger.Grant{ID: c.ID, Name: c.Name, Owner: c.Owner, Reach: "Everyone"})
 				}
 			}
 			return out
@@ -1160,7 +1160,7 @@ func init() {
 					continue
 				case IsDeploymentScope(c):
 					out = append(out, shareledger.Grant{
-						ID: c.ID, Name: c.Name, Reach: "Deployment-wide", Wide: true,
+						ID: c.ID, Name: c.Name, Reach: "Everyone", Wide: true,
 					})
 				case len(c.AllowedUsers) > 0:
 					out = append(out, shareledger.Grant{
@@ -1177,7 +1177,7 @@ func init() {
 			for _, c := range sharedCollectionsFor(user) {
 				reach, wide := "Searchable by your agents", false
 				if IsDeploymentScope(c) {
-					reach, wide = "Published to everybody", true
+					reach, wide = "Everyone", true
 				}
 				out = append(out, shareledger.Grant{
 					ID: c.ID, Name: c.Name, Owner: c.Owner, Reach: reach, Wide: wide,

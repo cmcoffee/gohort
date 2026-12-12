@@ -38,7 +38,7 @@ func registerShareProviders() {
 				switch {
 				case a.Everyone:
 					out = append(out, shareledger.Grant{
-						ID: a.ID, Name: a.Name, Reach: "Published to everybody", Wide: true,
+						ID: a.ID, Name: a.Name, Reach: "Everyone", Wide: true,
 						Detail: agentShareDetail(udb, owner, a),
 					})
 				case len(a.AllowedUsers) > 0:
@@ -200,7 +200,7 @@ func recipeGrant(id, name, recOwner, owner string, published bool, users []strin
 	}
 	switch {
 	case published:
-		return shareledger.Grant{ID: id, Name: name, Reach: "Deployment-wide", Wide: true,
+		return shareledger.Grant{ID: id, Name: name, Reach: "Everyone", Wide: true,
 			Detail: "Take it back from its own page, without asking anybody."}, true
 	case len(users) > 0:
 		return shareledger.Grant{ID: id, Name: name, Recipients: users,
@@ -213,7 +213,7 @@ func recipeGrant(id, name, recOwner, owner string, published bool, users []strin
 func recipeToMe(id, name, owner string, published bool, noun string) shareledger.Grant {
 	reach, wide := "Yours to run and copy, not to edit", false
 	if published {
-		reach, wide = "Published to everybody", true
+		reach, wide = "Everyone", true
 	}
 	return shareledger.Grant{ID: id, Name: name, Owner: owner, Reach: reach, Wide: wide,
 		Detail: "You run their " + noun + " against your own agents, tools and credentials."}

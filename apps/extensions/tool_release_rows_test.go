@@ -40,7 +40,7 @@ func TestAPublishedToolRowSaysItsCopyDiffers(t *testing.T) {
 	}
 	w := httptest.NewRecorder()
 	serve(app)(w, req("GET", "/api/tools"))
-	if r := rowsNamed(t, w.Body.Bytes(), "lookup"); r["release"] != "Published v1" || r["can_update"] == true {
+	if r := rowsNamed(t, w.Body.Bytes(), "lookup"); r["release"] != "Everyone runs v1" || r["can_update"] == true {
 		t.Fatalf("an unchanged published tool: %+v", r)
 	}
 	if err := AdminPersistTempTool(RootDB, "alice", TempTool{Name: "lookup", Description: "d", CommandTemplate: "echo two"}); err != nil {
@@ -150,7 +150,7 @@ func TestAToolOnOneAgentCanBeShared(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	serve(app)(w, req("GET", "/api/tools"))
-	if r := rowsNamed(t, w.Body.Bytes(), "fx_rate"); r["release"] != "Published v1" || r["shared"] != true {
+	if r := rowsNamed(t, w.Body.Bytes(), "fx_rate"); r["release"] != "Everyone runs v1" || r["shared"] != true {
 		t.Fatalf("the scoped row should say it is published: %+v", r)
 	}
 
@@ -196,19 +196,19 @@ func TestAnAdministratorsOwnToolPublishesDirectly(t *testing.T) {
 	if code := publish("lookup"); code/100 != 2 {
 		t.Fatalf("publish: %d", code)
 	}
-	if r := row(); r["release"] != "Published v1" || r["requested"] == true {
+	if r := row(); r["release"] != "Everyone runs v1" || r["requested"] == true {
 		t.Fatalf("published at once: %+v", r)
 	}
 	if err := AdminPersistTempTool(RootDB, "alice", TempTool{Name: "lookup", Description: "d", CommandTemplate: "echo two"}); err != nil {
 		t.Fatal(err)
 	}
 	if r := row(); r["can_publish_update"] != true || r["can_update"] == true {
-		t.Fatalf("an admin's edited tool should offer Publish update: %+v", r)
+		t.Fatalf("an admin's edited tool should offer Share update: %+v", r)
 	}
 	if code := publish("lookup"); code/100 != 2 {
 		t.Fatalf("publish update: %d", code)
 	}
-	if r := row(); r["release"] != "Published v2" {
+	if r := row(); r["release"] != "Everyone runs v2" {
 		t.Fatalf("the update is the next version at once: %+v", r)
 	}
 

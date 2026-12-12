@@ -5539,18 +5539,18 @@ func init() {
 			for _, p := range LoadPersistentTempTools(nil, owner) {
 				switch {
 				case p.Shared:
-					reach := "In the deployment catalog"
+					reach := "Everyone"
 					for _, r := range ToolReleases(nil) {
 						if r.Owner == owner && r.Name == p.Tool.Name && r.Version > 0 {
 							reach += fmt.Sprintf(" (v%d)", r.Version)
 						}
 					}
 					if len(p.AllowedUsers) > 0 {
-						reach += ", for " + strings.Join(p.AllowedUsers, ", ")
+						reach += "; may be added by " + strings.Join(p.AllowedUsers, ", ")
 					}
 					out = append(out, shareledger.Grant{
 						ID: p.Tool.Name, Name: p.Tool.Name, Reach: reach, Wide: true,
-						Detail: "Published: others run the version an administrator approved. Your edits reach only your own agents until an update you request is approved; you can withdraw it from Extensions, Tools.",
+						Detail: "Shared with Everyone: others run the version an administrator approved. Your edits reach only your own agents until an update you request is approved; you can take Everyone out of its share list under Extensions, Tools.",
 					})
 				case len(p.SharedWith) > 0:
 					out = append(out, shareledger.Grant{

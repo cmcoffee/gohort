@@ -131,7 +131,7 @@ action="update", name=..., [description / instructions / triggers /
   record. Errors if no skill with that name exists.
 
 action="delete", name=...
-  Drop a skill by name. A skill the user published deployment-wide is
+  Drop a skill by name. A skill the user shared with Everyone is
   taken back from everybody and then deleted.
 
 action="help"
@@ -304,7 +304,7 @@ func skillDefCreate(args map[string]any, sess *ToolSession) (string, error) {
 	} else if found {
 		where := "in your skills"
 		if published {
-			where = "published deployment-wide"
+			where = "shared with Everyone"
 		}
 		return "", fmt.Errorf("you already have a skill called %q (%s, id %s) - use action=update to change it, or pick another name", prior.Name, where, prior.ID)
 	}
@@ -525,7 +525,7 @@ func skillDefUpdate(args map[string]any, sess *ToolSession) (string, error) {
 	if sess.ApproveChange != nil {
 		what := "Change it (" + strings.Join(sortedArgKeys(args, "name", "action"), ", ") + ")."
 		if published {
-			what += " It is published, so the change reaches everybody who uses it."
+			what += " It is shared with Everyone, so the change reaches everybody who uses it."
 		}
 		if msg := sess.ApproveChange("skill", existing.Name, what, ChangeEdit); msg != "" {
 			return msg, nil
@@ -582,7 +582,7 @@ func skillDefUpdate(args map[string]any, sess *ToolSession) (string, error) {
 		return fmt.Sprintf("Skill %q unchanged.%s", saved.Name, attachNote(attached, unknown)), nil
 	}
 	if saved.AwaitingApproval {
-		return fmt.Sprintf("Skill %q is published to everybody, so the change (%s) went to an administrator for approval. Everybody keeps the published version until it is approved; tell the user it is waiting, not that it is live.%s", saved.Name, strings.Join(changed, ", "), attachNote(attached, unknown)), nil
+		return fmt.Sprintf("Skill %q is shared with Everyone, so the change (%s) went to an administrator for approval. Everybody keeps the approved version until then; tell the user it is waiting, not that it is live.%s", saved.Name, strings.Join(changed, ", "), attachNote(attached, unknown)), nil
 	}
 	return fmt.Sprintf("Skill %q updated (%s). All other fields preserved.%s", saved.Name, strings.Join(changed, ", "), attachNote(attached, unknown)), nil
 }
@@ -617,7 +617,7 @@ func skillDefDelete(args map[string]any, sess *ToolSession) (string, error) {
 		return "", fmt.Errorf("delete skill %q failed", name)
 	}
 	if published {
-		return fmt.Sprintf("Skill %q deleted. It was published deployment-wide, so nobody has it now.", s.Name), nil
+		return fmt.Sprintf("Skill %q deleted. It was shared with Everyone, so nobody has it now.", s.Name), nil
 	}
 	return fmt.Sprintf("Skill %q deleted.", s.Name), nil
 }

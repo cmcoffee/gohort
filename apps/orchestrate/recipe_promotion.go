@@ -53,7 +53,7 @@ func publishPipelineForDeployment(owner, key string) error {
 	// The recipient list stays. Everybody has it now, so it decides nothing
 	// while published, but it is in the share list beside Everyone where the
 	// owner sees it, and taking Everyone back leaves those people their share.
-	SavePipelineDefAs(UserDB(orchestrateBaseDB, owner), def, "published deployment-wide")
+	SavePipelineDefAs(UserDB(orchestrateBaseDB, owner), def, "shared with Everyone")
 	Log("[orchestrate.publish] pipeline %q by %q is now deployment-wide", def.Name, owner)
 	return nil
 }
@@ -67,7 +67,7 @@ func publishMachineForDeployment(owner, key string) error {
 		return nil
 	}
 	def.Published = true
-	SaveMachineDefAs(UserDB(orchestrateBaseDB, owner), def, "published deployment-wide")
+	SaveMachineDefAs(UserDB(orchestrateBaseDB, owner), def, "shared with Everyone")
 	Log("[orchestrate.publish] machine %q by %q is now deployment-wide", def.Name, owner)
 	return nil
 }

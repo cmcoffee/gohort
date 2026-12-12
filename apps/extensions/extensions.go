@@ -737,7 +737,7 @@ func (lt *toolList) shareState(r *toolRow, p PersistentTempTool) {
 	if !ok || !p.Shared || rel.ID != p.ID {
 		return
 	}
-	r.Release = "Published v" + strconv.Itoa(rel.Version)
+	r.Release = "Everyone runs v" + strconv.Itoa(rel.Version)
 	if !rel.Tool.SameDefinition(p.Tool) {
 		r.Differs, r.Diff = true, rel.Tool.DefinitionDiff(p.Tool)
 		r.Release += " - your copy differs"
@@ -1578,7 +1578,7 @@ type ownedSkill struct {
 
 // publishedShareRefusal is the answer to naming recipients on a published
 // skill: everybody already has it, and the publication drops the list anyway.
-const publishedShareRefusal = "this skill is published to everybody; take it back first to share it with named people"
+const publishedShareRefusal = "this skill is shared with Everyone; take Everyone out of its share list first to name people"
 
 // findOwnSkill looks up id among user's skills: their own pool first, then the
 // ones they published.
@@ -2342,7 +2342,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						}),
 						// An administrator's own tool takes its update with no
 						// request to themselves.
-						{Type: "button", Label: "Publish update", Method: "POST",
+						{Type: "button", Label: "Share update", Method: "POST",
 							PostTo:  "api/promotions?kind=tool&name={name}",
 							OnlyIf:  "can_publish_update",
 							Confirm: "Make your copy the next version? Everyone who added this tool runs it from now on."},
@@ -2461,9 +2461,9 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 			},
 			ui.Subsection{
 				Title:    "Shared tools",
-				Subtitle: "Tools shared with your deployment. Add one to put it in your pool for your agents.",
+				Subtitle: "Tools shared with you or with Everyone. Add one to put it in your pool for your agents.",
 				Detail: "Add the ones you want and they become available to your agents; remove any you do not use. Agents on an added tool puts it on only the agents you tick; the Agents column names them, and blank means all of them.\n\n" +
-					"A published tool runs as the version an administrator approved, and a new version reaches you when one is approved. " +
+					"A tool shared with Everyone runs as the version an administrator approved, and a new version reaches you when one is approved. " +
 					"A tool a colleague shared with you runs as the copy you added: when they change it, the row says an update is available, and nothing changes for you until you accept it.",
 				Body: ui.Table{
 					Source: "api/global-tools",
@@ -2512,7 +2512,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 							OnlyIf:  "update_available",
 							Confirm: "Switch to their current version of this tool? Your agents run it from now on."},
 					},
-					EmptyText: "No global tools published yet. When your deployment shares one, it appears here to add.",
+					EmptyText: "Nothing shared with you yet. When someone shares a tool with you or with Everyone, it appears here to add.",
 				},
 			},
 		}},
@@ -2626,7 +2626,7 @@ func (T *Extensions) skillsSection() ui.Section {
 									FlagField:     "maintainers",
 									FlagLabel:     "Maintainer",
 									FlagOffLabel:  "Can use",
-									FlagHelp:      "Maintainer: change its description, triggers, instructions and conditions, on your skill, and its history names them. Its name, the tools and collections it carries, who it is shared with, publishing, disabling and deleting it stay yours.",
+									FlagHelp:      "Maintainer: change its description, triggers, instructions and conditions, on your skill, and its history names them. Its name, the tools and collections it carries, who it is shared with, disabling and deleting it stay yours.",
 									FlagWhenField: "named",
 								}),
 							}}),
@@ -2669,7 +2669,7 @@ func (T *Extensions) skillsSection() ui.Section {
 				Title:    "Shared with everyone",
 				Subtitle: "Behaviour packs that apply to everybody, including you.",
 				Detail: "These activate on your turns when their triggers match, the same as your own, whether or not you went looking for them. A skill of your own with the same name is tried first.\n\n" +
-					"They carry no code: a published skill's bundled tools stay with its author. Its attached collections are references, and each one only answers for people who can already read it.\n\n" +
+					"They carry no code: a shared skill's bundled tools stay with its author. Its attached collections are references, and each one only answers for people who can already read it.\n\n" +
 					"An author shares one with Everyone and an administrator agrees; the ones you shared are listed with your own skills above, where you can edit them or take Everyone back out.",
 				Body: ui.Table{
 					Source: "api/skills?deployment=1",
@@ -2680,7 +2680,7 @@ func (T *Extensions) skillsSection() ui.Section {
 						{Field: "description", Mute: true, Flex: 3, Line: 2},
 						{Field: "triggers", Label: "Triggers", Mute: true, Flex: 1, Line: 2},
 					},
-					EmptyText: "The deployment publishes no skills.",
+					EmptyText: "No skill is shared with Everyone yet.",
 				},
 			},
 		}},

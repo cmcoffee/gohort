@@ -576,7 +576,7 @@ func (T *OrchestrateApp) machinePublish(c *jsonapi.Call, body *machinePublishBod
 		return nil, err
 	}
 	if mc.def.Published {
-		return nil, jsonapi.BadRequest("this machine is already published")
+		return nil, jsonapi.BadRequest("this machine is already shared with Everyone")
 	}
 	if err := CreatePromotionRequest(AuthDB(), c.User, machinePromotionKind, mc.def.Name, body.Note); err != nil {
 		return nil, jsonapi.BadRequest(err.Error())

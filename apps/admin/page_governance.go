@@ -73,9 +73,9 @@ func (a *AdminApp) governanceSections() []ui.Section {
 		personalTeamsBotsSection(),
 		{
 			Title:    "Shared tools",
-			Subtitle: "The deployment's tool catalog: what is shared with everyone, and who may add it.",
-			Detail: "A tool reaches other people on three rungs: its owner's alone, shared by them with people they name, or published here to the deployment catalog. This is the third — the one an admin grants.\n\n" +
-				"Published is not loaded. Each user opts in from their own Extensions catalog and picks which of their agents load it, which is their business and not shown here: an admin who wants somebody to stop using a tool takes away the permission rather than the preference. Access does that for one person; Unshare does it for everybody.\n\n" +
+			Subtitle: "Tools their owners have shared with Everyone: who may add each, and the version they run.",
+			Detail: "A tool reaches other people through its owner's share list: people they name, a team, or Everyone. Everyone is the one an administrator agrees to, and those tools are listed here.\n\n" +
+				"Shared is not loaded. Each user opts in from their own Extensions catalog and picks which of their agents load it, which is their business and not shown here: an admin who wants somebody to stop using a tool takes away the permission rather than the preference. Access does that for one person; Unshare does it for everybody.\n\n" +
 				"What users run is the VERSION you approved, not the owner's current copy. The owner's edits reach only their own agents until they request an update, which arrives in Requests to share with the changes to review; approving makes it the next version for everyone. History keeps the last five versions, and any of them can be rolled back to.\n\n" +
 				"Each request is reviewed as it arrives: a check lists what changed and calls an update low-risk only when nothing in it widens what the tool does, and a model reads the diff and says fine or look. The review sits beside the diff. Approve low-risk updates, on a tool's row, approves an update the check calls low-risk and the model finds fine without asking you; you and the owner are told, and History can roll it back. A new tool always waits for you.\n\n" +
 				"A user's tool is shared when they ask; your own you can share from Users' tools, under Extensions.",
@@ -84,7 +84,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 				RowKey: "id",
 				Columns: []ui.Col{
 					{Field: "tool", Flex: 1},
-					{Field: "owner", Flex: 0, Label: "Published by"},
+					{Field: "owner", Flex: 0, Label: "Shared by"},
 					{Field: "version", Flex: 0, Label: "Version", Mute: true},
 					{Field: "approved_at", Format: "reltime", Flex: 0, Mute: true, Label: "Approved"},
 					{Field: "access", Flex: 2, Mute: true, Label: "May be taken by"},
@@ -146,16 +146,16 @@ func (a *AdminApp) governanceSections() []ui.Section {
 					{Type: "button", Label: "Unshare",
 						PostTo:  "api/persistent-tools?action=unshare&name={tool}&owner={owner}",
 						Method:  "POST",
-						Confirm: "Take this tool out of the shared catalog? Everyone who adopted it stops loading it, and it goes back to being its owner's alone.",
+						Confirm: "Take this tool back from Everyone? Everyone who added it stops loading it, and it goes back to its owner and the people they named.",
 						Variant: "danger"},
 				},
-				EmptyText: "The deployment publishes no tools. A user asks for one to be published from their Extensions page, and it appears in Requests to share.",
+				EmptyText: "No tool is shared with Everyone. An owner adds Everyone to a tool's share list on their Extensions page, and the request appears in Requests to share.",
 			},
 		},
 		{
 			Title:    "User-owned agents",
 			Subtitle: "Agents users create, and optionally peer-share with specific other users.",
-			Detail:   "Sharing and publishing are the owner's to ask for; this is the admin's audit and take-back. A shared agent runs in its owner's context with each recipient's own credentials, so no secret travels.\n\nRevoke share clears the recipient list; the owner keeps the agent. A published agent is taken back from everyone under Sharing, Shared with everyone, beside every other kind that reaches the whole deployment.",
+			Detail:   "Sharing is the owner's to decide, and Everyone theirs to ask for; this is the admin's audit and take-back. A shared agent runs in its owner's context with each recipient's own credentials, so no secret travels.\n\nRevoke share clears the recipient list; the owner keeps the agent. An agent shared with Everyone is taken back under Sharing, Shared with everyone, beside every other kind shared that way.",
 			Body: ui.Table{
 				Source: "api/user-agents",
 				RowKey: "id",
@@ -197,7 +197,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 						{Value: true, Label: "Shared", Color: "info"},
 					}},
 					{Field: "published", Flex: 0, Type: "badge", Badges: []ui.BadgeMapping{
-						{Value: true, Label: "Deployment-wide", Color: "warning"},
+						{Value: true, Label: "Everyone", Color: "warning"},
 					}},
 				},
 				RowActions: []ui.RowAction{
@@ -207,7 +207,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 					{Type: "button", Label: "Revoke share",
 						PostTo:  "api/user-pipelines?action=revoke_share&owner={owner}&id={id}",
 						Method:  "POST",
-						Confirm: "Revoke this pipeline's sharing, with everyone it was published to? They lose access; the owner keeps the pipeline.",
+						Confirm: "Revoke this pipeline's sharing, with everyone it reaches? They lose access; the owner keeps the pipeline.",
 						OnlyIf:  "revocable",
 						Variant: "danger"},
 					// Here rather than on a second list of every user's
@@ -235,7 +235,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 					{Field: "steps", Flex: 0, Label: "Steps"},
 					{Field: "shared_with", Flex: 2, Mute: true, Label: "Shared with"},
 					{Field: "published", Flex: 0, Type: "badge", Badges: []ui.BadgeMapping{
-						{Value: true, Label: "Deployment-wide", Color: "warning"},
+						{Value: true, Label: "Everyone", Color: "warning"},
 					}},
 					{Field: "unattended", Flex: 0, Type: "badge", Badges: []ui.BadgeMapping{
 						{Value: true, Label: "Runs", Color: "success"},
@@ -248,7 +248,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 					{Type: "button", Label: "Revoke share",
 						PostTo:  "api/user-machines?action=revoke_share&owner={owner}&id={id}",
 						Method:  "POST",
-						Confirm: "Revoke this machine's sharing, with everyone it was published to? They lose access, including any schedule they armed against it, which is marked broken rather than left to fail. The owner keeps the machine.",
+						Confirm: "Revoke this machine's sharing, with everyone it reaches? They lose access, including any schedule they armed against it, which is marked broken rather than left to fail. The owner keeps the machine.",
 						OnlyIf:  "revocable",
 						Variant: "danger"},
 				},
@@ -257,13 +257,14 @@ func (a *AdminApp) governanceSections() []ui.Section {
 		},
 		{
 			Title:    "Requests to share",
-			Subtitle: "What users have asked to share with the whole deployment, waiting for your decision.",
-			Detail: "Approve a tool request to Share it to the global catalog, where each user then opts in from their Extensions page. A tool request marked Update asks for a published tool's next version: Review shows what changes, and approving it changes what every user who added the tool runs. What you approve is the definition as it was when the owner asked.\n\n" +
+			Subtitle: "What owners have asked to share with Everyone, waiting for your decision.",
+			Detail: "Approve a tool request to share it with Everyone: each user then adds it from their Extensions page. A tool request marked Update asks for a shared tool's next version: Review shows what changes, and approving it changes what every user who added the tool runs. What you approve is the definition as it was when the owner asked.\n\n" +
 				"Approve an app request to share it with every signed-in user: each gets their own copy, and its scripts run with the owner's credentials, which is why an admin sees it first.\n\n" +
 				"A LENT KEYS request comes from an app you lent the deployment's keys to, whose owner has since changed its page or scripts. The keys stopped reaching it at that change, so nothing the new version does runs on them until you approve. Look at what changed on the app's admin page first: approving lends the same keys to the app as it is now.\n\n" +
 				"Approve a public-link request to mint the app's anonymous link: anyone who has the URL then runs its data sources as the owner, with no login.\n\n" +
-				"A CREDENTIAL request is the one that is not a widening. The requester is handing their key to the deployment: the secret moves into the global namespace, the credential lands secured so that it has no user list and is reachable only through the tools bound to it, and the requester becomes an ordinary user of it. They cannot take it back afterwards — read the note and be sure the deployment should own this key, because the alternative to keeping it is deleting it.\n\n" +
-				"Approve a SKILL request to move it from its author's list into the deployment's, where the classifier can activate it on any user's turn. Its bundled tools do not go with it, for the same reason a shared tool needs its own approval; its attached collections travel as references that only answer for people who can already read them. The author keeps editing it and can take it back without asking.\n\n" +
+				"A CREDENTIAL request is an older kind, no longer filed: keys are lent through a share now. One still waiting hands the requester's key over: the secret moves into the global namespace, the credential lands secured so that it has no user list and is reachable only through the tools bound to it, and the requester cannot take it back afterwards.\n\n" +
+				"Approve a SKILL request to share it with Everyone, so the classifier can activate it on any user's turn. Its bundled tools do not go with it, for the same reason a shared tool needs its own approval; its attached collections travel as references that only answer for people who can already read them. The author keeps editing it and can take it back without asking.\n\n" +
+				"Approve a COLLECTION request to share it with Everyone: every user's agents can attach and search it. The owner can take it back without asking, which returns it to them alone.\n\n" +
 				"A FILE STORE request is an app asking for access to one of your file stores, named as \"<store>/<app>: <rights>\" (read always; write, run commands and pull as asked), with the reason in the note. Approving adds those rights to the app's grant on that store, for everyone who uses the app; you can narrow or remove it afterwards on the store's page (Admin, Files).\n\n" +
 				"A PIPELINE or MACHINE request widens a recipe. Neither record moves and nothing of the author's travels: every run happens in the namespace of whoever started it, against their agents, tools and credentials. The author keeps editing it and can take it back without asking.\n\n" +
 				"Deny to dismiss.",
@@ -308,12 +309,12 @@ func (a *AdminApp) governanceSections() []ui.Section {
 					// What approving a tool or skill request would publish: a diff
 					// against the published version, or the whole new tool.
 					ui.ExpandIf("Review", "review", "", ui.RecordView{
-						Pairs: []ui.DisplayPair{{Label: "What approving publishes", Field: "review", Block: true}},
+						Pairs: []ui.DisplayPair{{Label: "What approving shares", Field: "review", Block: true}},
 					}),
 					{Type: "button", Label: "Approve",
 						PostTo:  "api/promotions?action=approve&id={id}",
 						Method:  "POST",
-						Confirm: "Approve this request? A publish goes live for its audience at once, running with its owner's credentials. A CREDENTIAL request instead transfers the key to the deployment, secured, and the requester cannot take it back. A FILE STORE request gives the app the rights it names on that store.",
+						Confirm: "Approve this request? Sharing goes live for its audience at once, running with its owner's credentials. An older CREDENTIAL request instead hands the key over, secured, and the requester cannot take it back. A FILE STORE request gives the app the rights it names on that store.",
 						// Approving a tool promotion shares it deployment-wide
 						// — which is a badge on that tool's row two sections
 						// down, in the table this queue exists to feed.
@@ -329,7 +330,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 		},
 		{
 			Title:    "Shared with everyone",
-			Subtitle: "Agents, pipelines, machines, skills, knowledge, apps and guides users have shared with the whole deployment.",
+			Subtitle: "Agents, pipelines, machines, skills, knowledge, apps and guides their owners have shared with Everyone.",
 			Detail: "Each was shared by its owner, or by you approving their request. Take back ends the sharing and leaves the thing with its owner: an agent, pipeline or machine loses Everyone and keeps the people and teams its owner named, a skill or a collection returns to its owner's own list with nobody else on it, an app stops being shared with every signed-in user, and a guide loses Everyone. Nothing is deleted, and the owner gets a notice saying so.\n\n" +
 				"Tools are listed under Tools & Skills > Shared tools, with their own way to take one back.",
 			Body: ui.Table{
@@ -346,7 +347,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 						PostTo:  "api/published?kind={kind}&owner={owner}&id={id}",
 						Method:  "POST",
 						OnlyIf:  "revocable",
-						Confirm: "Take this back from the deployment? It stays with its owner, who is told. Everyone else stops having it.",
+						Confirm: "Take this back from Everyone? It stays with its owner, who is told.",
 						Variant: "danger"},
 				},
 				EmptyText: "Nothing else is shared with everyone.",

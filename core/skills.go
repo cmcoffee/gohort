@@ -2155,7 +2155,7 @@ func noteSkillPublished(owner string, s SkillRecord, strippedTools int) {
 	if RootDB == nil || owner == "" {
 		return
 	}
-	body := "It has moved out of your own skills and into the deployment's, where it activates on everybody's turns. It is still yours: your name is on it, and you can take it back at any time without asking. Your edits to it go to an administrator before they reach everybody, the way a published tool's next version does."
+	body := "It is shared with Everyone now, and activates on everybody's turns. It is still yours: your name is on it, and you can take Everyone back out of its share list at any time without asking. Your edits to it go to an administrator before they reach everybody, the way a shared tool's next version does."
 	if strippedTools > 0 {
 		body += " Its " + strconv.Itoa(strippedTools) + " bundled tool(s) did not come with it — that would run your scripts in every session in the deployment, under each person's own credentials. Share those from Extensions if the skill needs them."
 	}
@@ -2178,7 +2178,7 @@ func init() {
 			var out []shareledger.Grant
 			for _, s := range allDeploymentSkills(nil) {
 				if s.Owner != "" {
-					out = append(out, shareledger.Grant{ID: s.ID, Name: s.Name, Owner: s.Owner, Reach: "Deployment-wide"})
+					out = append(out, shareledger.Grant{ID: s.ID, Name: s.Name, Owner: s.Owner, Reach: "Everyone"})
 				}
 			}
 			return out
@@ -2205,7 +2205,7 @@ func init() {
 			// out there.
 			for _, s := range PublishedSkillsBy(nil, owner) {
 				out = append(out, shareledger.Grant{
-					ID: s.ID, Name: s.Name, Reach: "Deployment-wide", Wide: true,
+					ID: s.ID, Name: s.Name, Reach: "Everyone", Wide: true,
 					Detail: skillShareDetail(s),
 				})
 			}
@@ -2223,7 +2223,7 @@ func init() {
 				if s.Owner != user {
 					out = append(out, shareledger.Grant{
 						ID: s.ID, Name: s.Name, Owner: s.Owner,
-						Reach: "Published to everybody", Wide: true,
+						Reach: "Everyone", Wide: true,
 					})
 				}
 			}

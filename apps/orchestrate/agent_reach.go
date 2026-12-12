@@ -105,7 +105,7 @@ func agentReachOf(udb Database, owner string, a AgentRecord) agentReachMap {
 	out := agentReachMap{audience: reachPrivate, recipients: ShareMembers(a.AllowedUsers, owner)}
 	switch {
 	case a.Everyone:
-		out.audience, out.Audience = reachDeployment, "Published to everybody"
+		out.audience, out.Audience = reachDeployment, "Shared with Everyone"
 	case len(a.AllowedUsers) > 0:
 		out.audience = reachNamed
 		out.Audience = "Shared with " + ShareRecipientsText(a.AllowedUsers)
@@ -235,7 +235,7 @@ func agentReachOf(udb Database, owner string, a AgentRecord) agentReachMap {
 		level, reach := reachPrivate, "Private to you"
 		switch {
 		case published[s.ID]:
-			level, reach = reachDeployment, "Deployment-wide"
+			level, reach = reachDeployment, "Everyone"
 		case s.SharedFrom != "":
 			level, reach = reachNamed, "Shared with you by "+s.SharedFrom
 		case len(s.AllowedUsers) > 0:
@@ -261,7 +261,7 @@ func agentReachOf(udb Database, owner string, a AgentRecord) agentReachMap {
 		level, reach := reachPrivate, "Private to you"
 		switch {
 		case IsDeploymentScope(c):
-			level, reach = reachDeployment, "Deployment-wide"
+			level, reach = reachDeployment, "Everyone"
 		case len(c.AllowedUsers) > 0:
 			level, reach = reachNamed, "Shared with "+ShareRecipientsText(c.AllowedUsers)
 		}
@@ -276,7 +276,7 @@ func agentReachOf(udb Database, owner string, a AgentRecord) agentReachMap {
 			level, reach := reachPrivate, "Private to you"
 			switch {
 			case def.Published:
-				level, reach = reachDeployment, "Deployment-wide"
+				level, reach = reachDeployment, "Everyone"
 			case len(def.AllowedUsers) > 0:
 				level, reach = reachNamed, "Shared with "+ShareRecipientsText(def.AllowedUsers)
 			}
@@ -290,7 +290,7 @@ func agentReachOf(udb Database, owner string, a AgentRecord) agentReachMap {
 			level, reach := reachPrivate, "Private to you"
 			switch {
 			case def.Published:
-				level, reach = reachDeployment, "Deployment-wide"
+				level, reach = reachDeployment, "Everyone"
 			case len(def.AllowedUsers) > 0:
 				level, reach = reachNamed, "Shared with "+ShareRecipientsText(def.AllowedUsers)
 			}

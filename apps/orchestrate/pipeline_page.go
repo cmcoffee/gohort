@@ -356,7 +356,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 	} else {
 		who := defOwner + " shared this pipeline with you."
 		if def.Published {
-			who = "This pipeline is published to everybody in the deployment, by " + defOwner + "."
+			who = "This pipeline is shared with Everyone by " + defOwner + "."
 		}
 		can := " You can run it and duplicate it; the definition stays theirs"
 		if ed.ok {

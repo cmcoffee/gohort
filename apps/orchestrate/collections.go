@@ -85,13 +85,13 @@ func duplicateCollectionName(udb Database, user, name, exceptID string) string {
 }
 
 // collectionAccess says whose a listed collection is, in the words a model or
-// a person choosing one needs: "yours", "shared by <owner>", or "deployment".
+// a person choosing one needs: "yours", "shared by <owner>", or "everyone".
 func collectionAccess(c Collection, user string) string {
 	switch {
 	case IsDeploymentScope(c) && c.Owner == user:
-		return "yours, published to the deployment"
+		return "yours, shared with Everyone"
 	case IsDeploymentScope(c):
-		return "deployment"
+		return "everyone"
 	case c.Owner == "" || c.Owner == user:
 		return "yours"
 	default:
@@ -1190,7 +1190,7 @@ func (T *OrchestrateApp) handleSkillsList(c *jsonapi.Call) (any, error) {
 		case who != "":
 			desc = strings.TrimSpace("Shared by " + who + " - " + desc)
 		case sk.Owner != "" && sk.Owner != user:
-			desc = strings.TrimSpace("Published by " + sk.Owner + " - " + desc)
+			desc = strings.TrimSpace("Shared with Everyone by " + sk.Owner + " - " + desc)
 		}
 		list = append(list, out{
 			ID:          sk.ID,

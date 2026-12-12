@@ -385,7 +385,7 @@ func TestCollectionsListSaysWhoseEachIs(t *testing.T) {
 	if err := json.Unmarshal([]byte(out), &rows); err != nil {
 		t.Fatalf("list output: %v\n%s", err, out)
 	}
-	want := map[string]string{"a-legal": "yours", "c-legal": "shared by carol", "d-legal": "deployment", "a-runbooks": "yours"}
+	want := map[string]string{"a-legal": "yours", "c-legal": "shared by carol", "d-legal": "everyone", "a-runbooks": "yours"}
 	for _, r := range rows {
 		if r.Access != want[r.ID] {
 			t.Errorf("%s: access %q, want %q", r.ID, r.Access, want[r.ID])
