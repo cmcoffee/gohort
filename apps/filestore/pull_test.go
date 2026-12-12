@@ -316,3 +316,53 @@ func TestAPullCopiesAFile(t *testing.T) {
 		}
 	}
 }
+
+// The pull tool is built on every turn of an agent its store is attached to,
+// and its description used to come from the panel's listing, which walks every
+// folder of the source for counts and sizes: 42 seconds of a support agent's
+// setup, live, to name thirty folders. It names them from one read of the
+// source's top folder now, newest first by the folder's own time, then files,
+// with "..." past the cap.
+func TestThePullToolNamesFoldersWithoutWalkingThem(t *testing.T) {
+	root := t.TempDir()
+	mk := func(rel string) {
+		p := filepath.Join(root, rel)
+		os.MkdirAll(filepath.Dir(p), 0o755)
+		if err := os.WriteFile(p, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	mk("OLD/inner.log")
+	mk("NEW/inner.log")
+	mk("notes.txt")
+	os.MkdirAll(filepath.Join(root, ".staging"), 0o755)
+	now := time.Now()
+	// OLD arrived first but holds the newest file; the walk ordered it first.
+	os.Chtimes(filepath.Join(root, "OLD", "inner.log"), now, now)
+	os.Chtimes(filepath.Join(root, "OLD"), now.Add(-48*time.Hour), now.Add(-48*time.Hour))
+	os.Chtimes(filepath.Join(root, "NEW", "inner.log"), now.Add(-72*time.Hour), now.Add(-72*time.Hour))
+	os.Chtimes(filepath.Join(root, "NEW"), now.Add(-time.Hour), now.Add(-time.Hour))
+	if got := strings.Join(pullNames(root, 30), ","); got != "NEW,OLD,notes.txt" {
+		t.Fatalf("names: %s", got)
+	}
+	if got := strings.Join(pullNames(root, 2), ","); got != "NEW,OLD,..." {
+		t.Fatalf("capped: %s", got)
+	}
+
+	// Through the tool: CASE-1 holds the newest file, CASE-2 arrived last.
+	app, intake, analysis := pullFixture(t)
+	os.Chtimes(filepath.Join(intake.Path, "CASE-1", "prepared", "app.log"), now, now)
+	os.Chtimes(filepath.Join(intake.Path, "CASE-1"), now.Add(-48*time.Hour), now.Add(-48*time.Hour))
+	os.Chtimes(filepath.Join(intake.Path, "CASE-2", "raw.bin"), now.Add(-72*time.Hour), now.Add(-72*time.Hour))
+	os.Chtimes(filepath.Join(intake.Path, "CASE-2"), now.Add(-time.Hour), now.Add(-time.Hour))
+	sess := &ToolSession{Ctx: context.Background(), Username: "alice"}
+	for _, td := range (storeSource{app: app}).ItemToolsWithSession(sess, "alice", analysis.Slug) {
+		if td.Tool.Name == "pull_"+analysis.Slug {
+			if !strings.Contains(td.Tool.Description, "newest folders first: CASE-2, CASE-1.") {
+				t.Errorf("the description does not name the cases by arrival: %s", td.Tool.Description)
+			}
+			return
+		}
+	}
+	t.Fatal("no pull tool")
+}

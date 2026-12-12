@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sort"
 	"strings"
 	"time"
 
@@ -67,6 +68,55 @@ func (T *FileStoreApp) pullItems(dest Store) []map[string]any {
 		out = append(out, map[string]any{"item": f.Name(), "desc": "file, " + HumanSize(fileSize(f)), "history": here(f.Name())})
 	}
 	return out
+}
+
+// pullNames is the names a pull tool's description offers: the source's
+// folders, newest first, then its files, at most limit of them and "..." past
+// that. One read of the source's top folder and one stat per entry.
+//
+// The description used to be built from pullItems, the panel's listing, which
+// walks every folder for its file count and size and every copy already here
+// for its newest file, to then keep thirty names. The tool is built on every
+// turn of an agent the store is attached to, and on a source of support
+// bundles that walk was 42 seconds of each turn's setup, before the model was
+// asked anything. A folder's place here is its own modified time, when it
+// arrived or last had an entry added, not its newest file's.
+func pullNames(root string, limit int) []string {
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return nil
+	}
+	type entry struct {
+		name string
+		when time.Time
+	}
+	var folders []entry
+	var files []string
+	for _, e := range entries {
+		if strings.HasPrefix(e.Name(), ".") {
+			continue // a dot-folder is a pull's staging, not a case
+		}
+		switch {
+		case e.IsDir():
+			var when time.Time
+			if info, err := e.Info(); err == nil {
+				when = info.ModTime()
+			}
+			folders = append(folders, entry{e.Name(), when})
+		case e.Type().IsRegular():
+			files = append(files, e.Name())
+		}
+	}
+	sort.SliceStable(folders, func(i, j int) bool { return folders[i].when.After(folders[j].when) })
+	var names []string
+	for _, f := range folders {
+		names = append(names, f.name)
+	}
+	names = append(names, files...)
+	if limit > 0 && len(names) > limit {
+		names = append(names[:limit:limit], "...")
+	}
+	return names
 }
 
 // topFiles is the regular files at the top of a store, dot-files skipped.
@@ -190,14 +240,7 @@ func (T *FileStoreApp) pullToolDef(sess *ToolSession, user string, dest Store) (
 	if sub == "" {
 		what = "a whole folder"
 	}
-	var names []string
-	for _, row := range T.pullItems(dest) {
-		if len(names) >= 30 {
-			names = append(names, "...")
-			break
-		}
-		names = append(names, row["item"].(string))
-	}
+	names := pullNames(src.Path, 30)
 	listed := "none right now"
 	if len(names) > 0 {
 		listed = strings.Join(names, ", ")
