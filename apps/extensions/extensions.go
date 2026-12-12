@@ -441,10 +441,16 @@ func (T *Extensions) shareUserTool(c *jsonapi.Call, body struct {
 	SharedWith []string `json:"shared_with"`
 }) (any, error) {
 	user, name := c.User, strings.TrimSpace(c.R.URL.Query().Get("name"))
-	if err := SetPersistentTempToolSharedWith(AuthDB(), user, name, body.SharedWith); err != nil {
+	names, everyone := splitEveryone(body.SharedWith)
+	if err := SetPersistentTempToolSharedWith(AuthDB(), user, name, names); err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
-	Log("[extensions] user=%q shared tool %q with %d user(s)", user, name, len(body.SharedWith))
+	if d, _, ok := toolEveryone(user, name); ok {
+		if err := d.settle(everyone); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
+		}
+	}
+	Log("[extensions] user=%q shared tool %q with %d user(s), everyone=%v", user, name, len(names), everyone)
 	return jsonapi.Empty(http.StatusNoContent), nil
 }
 
@@ -630,10 +636,8 @@ func (lt *toolList) answerOne() (any, bool, error) {
 	// so the picker cannot rewrite a command template and the edit form
 	// cannot rewrite who has the tool.
 	if want := strings.TrimSpace(r.URL.Query().Get("share")); want != "" {
-		for _, p := range LoadPersistentTempTools(AuthDB(), user) {
-			if p.Tool.Name == want {
-				return map[string]any{"shared_with": nonNilList(p.SharedWith)}, true, nil
-			}
+		if d, names, ok := toolEveryone(user, want); ok {
+			return map[string]any{"shared_with": withEveryone(names, d.has || d.pending())}, true, nil
 		}
 		return map[string]any{"shared_with": []string{}}, true, nil
 	}
@@ -1238,7 +1242,11 @@ func (T *Extensions) handleUserSkills(c *jsonapi.Call) (any, error) {
 				// The picker reads what it will post back, so the field
 				// has to be on the wire or it opens empty and the first
 				// save silently clears the share.
-				out["allowed_users"] = nonNilStrings(s.AllowedUsers)
+				// Everyone first while the skill is shared with everybody or
+				// waiting for an administrator to agree.
+				own, _ := findOwnSkill(user, s.ID)
+				d := skillEveryone(own)
+				out["allowed_users"] = withEveryone(nonNilStrings(s.AllowedUsers), d.has || d.pending())
 				// The Maintainer mark on each person, on the same picker.
 				out["maintainers"] = nonNilStrings(s.Maintainers)
 			}
@@ -1489,6 +1497,27 @@ func (T *Extensions) handleSkillGrants(c *jsonapi.Call, body struct {
 	if !found {
 		return nil, jsonapi.NotFound("skill not found")
 	}
+	// Everyone rides in the share list. Taking it out of a published skill
+	// brings the skill back to its author first, so the names posted with it
+	// land on the skill they are for; while Everyone holds, it reaches them
+	// already, and names are not kept on a published skill.
+	var everyone, settle bool
+	if body.AllowedUsers != nil {
+		var names []string
+		names, everyone = splitEveryone(*body.AllowedUsers)
+		body.AllowedUsers, settle = &names, true
+		if rec.published && !everyone {
+			if err := skillEveryone(rec).settle(false); err != nil {
+				return nil, jsonapi.BadRequest(err.Error())
+			}
+			if rec, found = findOwnSkill(c.User, id); !found {
+				return nil, jsonapi.NotFound("skill not found")
+			}
+		}
+		if rec.published {
+			body.AllowedUsers = nil
+		}
+	}
 	if rec.published && (nonEmpty(body.AllowedUsers) || nonEmpty(body.Maintainers)) {
 		return nil, jsonapi.BadRequest(publishedShareRefusal)
 	}
@@ -1506,6 +1535,16 @@ func (T *Extensions) handleSkillGrants(c *jsonapi.Call, body struct {
 	}
 	if _, err := rec.save(); err != nil {
 		return nil, err
+	}
+	if settle && everyone && !rec.published {
+		if err := skillEveryone(rec).settle(true); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
+		}
+	} else if settle && !everyone && !rec.published {
+		// A request still waiting is withdrawn with Everyone.
+		if err := skillEveryone(rec).settle(false); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
+		}
 	}
 	return jsonapi.Empty(http.StatusNoContent), nil
 }
@@ -2160,7 +2199,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 			ui.Subsection{
 				Title:    "Your tools",
 				Subtitle: "Everything built for you, grouped by category.",
-				Detail:   "The category is the same heading a tool appears under in the tool picker and each app's tool list. Every tool is filed into one automatically among the categories already in use. You can set one yourself from the Categories list directly below this table: open one and tick its tools. Yours always wins, and a tool you untick from a category is not filed back into it. A tool sits under \"Uncategorized\" only until it has been filed.\n\nUnder each description, the agents named are the ones that can use that tool, where none named means your global pool and every agent, and Security is where you change that.\n\nA tool of yours in the deployment catalog runs for everyone else as the version an administrator approved. Your edits change your own copy; Request update asks for them to become the next version.\n\nTools the assistant authored but nobody has vouched for are badged Unconfirmed, and are dropped automatically if left that way. \"Orphaned Tools\" lost their agent when it was deleted. Filter the list with the box above.",
+				Detail:   "The category is the same heading a tool appears under in the tool picker and each app's tool list. Every tool is filed into one automatically among the categories already in use. You can set one yourself from the Categories list directly below this table: open one and tick its tools. Yours always wins, and a tool you untick from a category is not filed back into it. A tool sits under \"Uncategorized\" only until it has been filed.\n\nUnder each description, the agents named are the ones that can use that tool, where none named means your global pool and every agent, and Security is where you change that.\n\nShare a tool from its Security: people, a team you are on, or Everyone. Everyone waits for an administrator, and a tool shared with Everyone runs for everybody else as the version they approved. Your edits change your own copy; Request update asks for them to become the next version, and taking Everyone out of the list takes it back.\n\nTools the assistant authored but nobody has vouched for are badged Unconfirmed, and are dropped automatically if left that way. \"Orphaned Tools\" lost their agent when it was deleted. Filter the list with the box above.",
 				// Tools first, then the categories that head them. Categories used to
 				// be their own rail section, which put the fix one navigation away
 				// from the problem: you read "Uncategorized" in this table and had to
@@ -2190,10 +2229,10 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						// read on the second line: on the first, beside a dozen badges,
 						// they were cut to a few letters or dropped out.
 						{Field: "shared", Type: "badge", Badges: []ui.BadgeMapping{
-							{Value: true, Label: "In the catalog", Color: "info"},
+							{Value: true, Label: "Everyone", Color: "info"},
 						}},
 						{Field: "requested", Type: "badge", Badges: []ui.BadgeMapping{
-							{Value: true, Label: "Publish requested", Color: "warning"},
+							{Value: true, Label: "Everyone requested", Color: "warning"},
 						}},
 						{Field: "update_requested", Type: "badge", Badges: []ui.BadgeMapping{
 							{Value: true, Label: "Update requested", Color: "warning"},
@@ -2283,21 +2322,6 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						// tick beats opening forty rows, and two surfaces for one label
 						// invited the "Calendar" vs "calendars" split. The set_category
 						// API action stays for Builder and compatibility.)
-						// Request to publish — ask an admin to Share this tool to the
-						// deployment-wide catalog. Only when it isn't already shared and
-						// has no request pending (can_request).
-						// The owner's own rung, beside the request for the wider one.
-						// Handing somebody a tool is yours to do; putting it in the
-						// deployment catalog is an admin's.
-						ui.ModalActionIf("Request to publish", "can_request", "", ui.FormPanel{
-							SubmitLabel: "Send request",
-							PostURL:     "api/promotions?kind=tool&name={name}",
-							Fields: []ui.FormField{
-								{Field: "note", Type: "textarea", Rows: 3, Label: "Note for the admin (optional)",
-									Placeholder: "Why should this tool be in the shared catalog?"},
-							},
-							Invalidate: []string{"api/tools"},
-						}),
 						// A published tool's edits reach only its owner's agents;
 						// everyone else runs the approved version. These say what
 						// changed and ask for it to become the next version, which
@@ -2316,20 +2340,12 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 							},
 							Invalidate: []string{"api/tools"},
 						}),
-						// An administrator's own tool: no request to themselves.
-						{Type: "button", Label: "Publish", Method: "POST",
-							PostTo:  "api/promotions?kind=tool&name={name}",
-							OnlyIf:  "can_publish",
-							Confirm: "Publish this tool to the deployment catalog? Anyone it admits can add it to their agents."},
+						// An administrator's own tool takes its update with no
+						// request to themselves.
 						{Type: "button", Label: "Publish update", Method: "POST",
 							PostTo:  "api/promotions?kind=tool&name={name}",
 							OnlyIf:  "can_publish_update",
 							Confirm: "Make your copy the next version? Everyone who added this tool runs it from now on."},
-						{Type: "button", Label: "Withdraw", Method: "POST",
-							PostTo:  "api/tools?action=withdraw&name={name}",
-							OnlyIf:  "shared",
-							Confirm: "Take this tool out of the deployment catalog? Everyone who added it stops loading it. You keep your own copy.",
-							Variant: "danger"},
 						// Session drafts: keep moves the tool into the pool (where every
 						// control above starts applying); discard throws it away. Both
 						// only appear on draft rows, and every pool-only action below is
@@ -2514,7 +2530,7 @@ func (T *Extensions) skillsSection() ui.Section {
 				Subtitle: "Behavior packs your agents draw on.",
 				Detail: "A skill is instructions the assistant applies when its triggers or description match the turn. Author or edit one right here (name, triggers, instructions, the tools it may call and the collections it may search), or ask Builder in Agents for skills that ship their own code.\n\n" +
 					"A skill can apply by case: open it and add conditions (if the customer is on version 4, as written; else if on 3, other instructions; else, upgrade first). gohort settles them before handing the skill over, and the agent gets only the case that applies. Disable to mute a skill without losing it; delete to retire it.\n\n" +
-					"A skill reaches other people on three rungs: yours alone, shared with people you name, or published to the whole deployment. The first two are your own call; the third is an admin's, and a skill you published is listed here with a Deployment-wide badge and a Take back button.",
+					"Share a skill from its Edit: people, a team you are on, or Everyone. People and teams are your own call; Everyone waits for an administrator, is badged Everyone here, and everybody else keeps the version they approved until they approve your next one. Taking Everyone out of the list brings it back to you.",
 				Body: ui.Stack{Children: []ui.Component{
 					importToolbar("Bring in skills or tools somebody exported"),
 					ui.Table{
@@ -2531,10 +2547,10 @@ func (T *Extensions) skillsSection() ui.Section {
 							// say nothing here.
 							{Field: "conditions", Label: "Conditions", Mute: true, Flex: 1, Line: 2},
 							{Field: "published", Label: "", Type: "badge", Badges: []ui.BadgeMapping{
-								{Value: true, Label: "Deployment-wide", Color: "info"},
+								{Value: true, Label: "Everyone", Color: "info"},
 							}},
 							{Field: "publish_pending", Label: "", Type: "badge", Badges: []ui.BadgeMapping{
-								{Value: true, Label: "Publish requested", Color: "warning"},
+								{Value: true, Label: "Everyone requested", Color: "warning"},
 							}},
 							{Field: "edit_pending", Label: "", Type: "badge", Badges: []ui.BadgeMapping{
 								{Value: true, Label: "Edit awaiting approval", Color: "warning"},
@@ -2589,19 +2605,18 @@ func (T *Extensions) skillsSection() ui.Section {
 									LabelField:    "name",
 									DescField:     "description",
 								},
-								// Peer sharing: named people, not everybody. Widening
-								// anything to the whole deployment is an
-								// administrator's decision; who you hand a skill to
-								// is yours.
-								ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.78rem);color:var(--text-mute);text-transform:uppercase;letter-spacing:0.04em;margin-top:0.8rem">Shared with</div><div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">Other people, or a team you are on, who may use this skill. Empty means private to you. They get the behaviour, not the authorship: it activates on their turns, and only a maintainer can change it. Bundled tools do not travel, because that would run your code in their session. Attached collections do travel as references, and each resolves only for someone who can already read it.</div>`},
+								// One list: people, teams, and Everyone. Who you hand a
+								// skill to is yours; Everyone is an administrator's to
+								// agree to (everyone_share.go).
+								ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.78rem);color:var(--text-mute);text-transform:uppercase;letter-spacing:0.04em;margin-top:0.8rem">Shared with</div><div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">Other people, a team you are on, or Everyone, who may use this skill. Empty means private to you. Everyone waits for an administrator, and everybody else keeps the version they approved until they approve your next one. They get the behaviour, not the authorship: it activates on their turns, and only a maintainer can change it. Bundled tools do not travel, because that would run your code in their session. Attached collections do travel as references, and each resolves only for someone who can already read it.</div>`},
 								ui.ACLPicker(ui.ACLPickerConfig{
-									OptionsSource: "api/user-candidates?groups=1",
+									OptionsSource: "api/user-candidates?groups=1&everyone=skill&id={id}",
 									RecordSource:  "api/skills?id={id}",
 									Field:         "allowed_users",
 									PostTo:        "api/skills?id={id}",
 									Method:        "PATCH",
 									Noun:          "user",
-									Intro:         "People, or a team you are on, who may use this skill.",
+									Intro:         "People, a team you are on, or Everyone, who may use this skill.",
 									EmptyText:     "No other users to share with yet.",
 									FlagField:     "maintainers",
 									FlagLabel:     "Maintainer",
@@ -2617,35 +2632,6 @@ func (T *Extensions) skillsSection() ui.Section {
 							{Type: "toggle", Field: "disabled", Invert: true, Method: "POST",
 								PostTo: "api/skills?action=enable&id={id}",
 								OffTo:  "api/skills?action=disable&id={id}"},
-							// The third rung. Sharing to named people is the author's
-							// own call; reaching every account in the deployment is
-							// an administrator's.
-							ui.ModalActionIf("Publish deployment-wide", "can_publish", "", ui.FormPanel{
-								SubmitLabel: "Ask an admin",
-								PostURL:     "api/promotions?kind=skill&name={name}",
-								Fields: []ui.FormField{
-									{Type: "header", Label: "Everybody's turns, not just yours",
-										Help: "It stays yours to edit and to take back, and an admin decides whether it goes out.",
-										Detail: "A published skill moves out of your own list into the deployment's, where the classifier can activate it on any user's turn. Your name stays on it and Take back returns it to you without asking anybody. Your later edits go to an admin too: everybody keeps the version that was approved until the next one is.\n\n" +
-											"Its bundled tools do not go with it. Everything true of that for one recipient is more true for every account at once: it would run your scripts in every session in the deployment, under each person's own credentials, skipping the rung a tool has to pass to reach even one other user.\n\n" +
-											"Attached collections travel as references and resolve for whoever can already read them, so promote the collection too if everybody is meant to have it. Anyone you had shared this with keeps it by having it deployment-wide instead."},
-									{Field: "note", Type: "textarea", Rows: 3, Label: "Note for the admin (optional)",
-										Placeholder: "Who is this for, and when should it fire?"},
-								},
-								Invalidate: []string{"api/skills"},
-							}),
-							// An administrator's own skill: no request to
-							// themselves.
-							{Type: "button", Label: "Publish deployment-wide", Method: "POST",
-								PostTo:     "api/promotions?kind=skill&name={name}",
-								OnlyIf:     "publish_now",
-								Confirm:    "Publish this skill to everybody? It can activate on any user's turn. Its bundled tools do not go with it, and Take back returns it to you.",
-								Invalidate: []string{"api/skills"}},
-							{Type: "button", Label: "Take back", Method: "POST",
-								PostTo:     "api/skills?action=unpublish&id={id}",
-								OnlyIf:     "published",
-								Confirm:    "Take this skill back from the deployment? It returns to your own skills and stops activating on other people's turns.",
-								Optimistic: true},
 							{Type: "button", Label: "Delete", Method: "DELETE",
 								PostTo:     "api/skills?id={id}",
 								Variant:    "danger",
@@ -2675,11 +2661,11 @@ func (T *Extensions) skillsSection() ui.Section {
 			},
 			maintainedSkillsSubsection(),
 			ui.Subsection{
-				Title:    "Published by your deployment",
+				Title:    "Shared with everyone",
 				Subtitle: "Behaviour packs that apply to everybody, including you.",
 				Detail: "These activate on your turns when their triggers match, the same as your own, whether or not you went looking for them. A skill of your own with the same name is tried first.\n\n" +
 					"They carry no code: a published skill's bundled tools stay with its author. Its attached collections are references, and each one only answers for people who can already read it.\n\n" +
-					"An author publishes one by asking an admin; the ones you published are listed with your own skills above, where you can edit or take them back.",
+					"An author shares one with Everyone and an administrator agrees; the ones you shared are listed with your own skills above, where you can edit them or take Everyone back out.",
 				Body: ui.Table{
 					Source: "api/skills?deployment=1",
 					RowKey: "id",
@@ -3367,8 +3353,16 @@ func (T *Extensions) handleSkillCollectionOptions(c *jsonapi.Call) (any, error) 
 // what they own, so every approved user is a candidate; this is the fleet-wide
 // list, not the admin-only one.
 func (T *Extensions) handleUserCandidates(c *jsonapi.Call) (any, error) {
-	// ?groups=1 from a picker whose kind can go to a group as well.
-	return json.RawMessage(ShareCandidatesJSON(c.User, c.R.URL.Query().Get("groups") == "1", false)), nil
+	q := c.R.URL.Query()
+	// ?groups=1 from a picker whose kind can go to a group as well, and
+	// ?everyone=tool&name= or ?everyone=skill&id= from one that offers
+	// Everyone, worded for where that record stands (everyone_share.go).
+	ref := q.Get("name")
+	if q.Get("everyone") == "skill" {
+		ref = q.Get("id")
+	}
+	label := everyoneLabel(c.User, q.Get("everyone"), strings.TrimSpace(ref))
+	return json.RawMessage(ShareCandidatesFor(c.User, q.Get("groups") == "1", label)), nil
 }
 
 // nonNilList keeps an empty array an array in JSON: an ACLPicker handed null

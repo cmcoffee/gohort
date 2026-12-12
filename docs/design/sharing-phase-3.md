@@ -2,7 +2,8 @@
 
 Status: agreed (the four recommendations), building. Done: the API slice
 (hand-over buttons gone, hand-made lend pickers replaced by a "Lent to" list
-with Take back). Next: Everyone in the tool, skill and collection pickers. Part of
+with Take back, 0.9.1034); Everyone in the tool and skill pickers
+(apps/extensions/everyone_share.go). Next: collections. Part of
 `sharing-people-and-teams.md`, whose phase list this fills in.
 
 ## The rule
