@@ -1405,25 +1405,33 @@ select:-webkit-autofill {
 .ui-table-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 0.85rem; }
 /* What is not a card (the empty text, the loading line) takes the full width. */
 .ui-table-cards > :not(.ui-table-row) { grid-column: 1 / -1; }
-.ui-table-cards > .ui-table-row {
+.ui-table-cards > .ui-table-row,
+.ui-table-cards .ui-table-band-body > .ui-table-row {
   --tone: var(--accent);
   flex-direction: column; flex-wrap: nowrap; align-items: stretch; gap: 0.75rem;
   padding: 1rem 1rem 0.85rem; border-radius: calc(var(--btn-radius) * 7 / 3);
   background: linear-gradient(155deg, color-mix(in srgb, var(--tone) 10%, var(--bg-2)) 0%, var(--bg-2) 60%);
 }
-.ui-table-cards > .ui-table-row:has(.ui-badge.success) { --tone: var(--success); }
-.ui-table-cards > .ui-table-row:has(.ui-badge.warning) { --tone: var(--warning); }
-.ui-table-cards > .ui-table-row:has(.ui-badge.danger) { --tone: var(--danger); }
-.ui-table-cards > .ui-table-row:has(.ui-row-cells:first-child .ui-badge.mute):not(:has(.ui-badge:is(.success, .warning, .danger, .accent))) {
+.ui-table-cards > .ui-table-row:has(.ui-badge.success),
+.ui-table-cards .ui-table-band-body > .ui-table-row:has(.ui-badge.success) { --tone: var(--success); }
+.ui-table-cards > .ui-table-row:has(.ui-badge.warning),
+.ui-table-cards .ui-table-band-body > .ui-table-row:has(.ui-badge.warning) { --tone: var(--warning); }
+.ui-table-cards > .ui-table-row:has(.ui-badge.danger),
+.ui-table-cards .ui-table-band-body > .ui-table-row:has(.ui-badge.danger) { --tone: var(--danger); }
+.ui-table-cards > .ui-table-row:has(.ui-row-cells:first-child .ui-badge.mute):not(:has(.ui-badge:is(.success, .warning, .danger, .accent))),
+.ui-table-cards .ui-table-band-body > .ui-table-row:has(.ui-row-cells:first-child .ui-badge.mute):not(:has(.ui-badge:is(.success, .warning, .danger, .accent))) {
   --tone: var(--text-mute); background: var(--bg-2);
 }
 /* An open panel (Relay log, Thread) is inside its card, which takes the
  * whole width while it is open. */
-.ui-table-cards > .ui-table-row.ui-card-open { grid-column: 1 / -1; }
-.ui-table-cards > .ui-table-row > .ui-expand { margin: 0; }
+.ui-table-cards > .ui-table-row.ui-card-open,
+.ui-table-cards .ui-table-band-body > .ui-table-row.ui-card-open { grid-column: 1 / -1; }
+.ui-table-cards > .ui-table-row > .ui-expand,
+.ui-table-cards .ui-table-band-body > .ui-table-row > .ui-expand { margin: 0; }
 .ui-table-cards .ui-row-lines { flex: none; gap: 0.6rem; }
 .ui-table-cards .ui-row-lines > .ui-row-cells:first-child,
-.ui-table-cards > .ui-table-row > .ui-row-cells { display: flex; align-items: flex-start; gap: 0.6rem; }
+.ui-table-cards > .ui-table-row > .ui-row-cells,
+.ui-table-cards .ui-table-band-body > .ui-table-row > .ui-row-cells { display: flex; align-items: flex-start; gap: 0.6rem; }
 .ui-table-cards .ui-table-cell-key {
   flex: 1 1 auto; min-width: 0; margin: 0; display: block;
   font-weight: 600; color: var(--text-hi, var(--text)); font-size: var(--fs-lg, 1rem); line-height: 1.25;
@@ -1458,32 +1466,51 @@ select:-webkit-autofill {
 .ui-table-cards .ui-row-cells-2 > .ui-card-field:not(:empty):not(.ui-card-field:not(:empty) ~ .ui-card-field) {
   margin-top: 0.15rem; padding-top: 0.55rem; border-top: 1px dashed color-mix(in srgb, var(--border) 80%, transparent);
 }
-.ui-table-cards > .ui-table-row > .ui-row-actions {
+.ui-table-cards > .ui-table-row > .ui-row-actions,
+.ui-table-cards .ui-table-band-body > .ui-table-row > .ui-row-actions {
   margin: auto 0 0; padding-top: 0.75rem; width: 100%; box-sizing: border-box;
   border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   justify-content: flex-start; gap: 0.4rem;
 }
-.ui-table-cards > .ui-table-row > .ui-row-actions > .danger { margin-left: auto; }
+.ui-table-cards > .ui-table-row > .ui-row-actions > .danger,
+.ui-table-cards .ui-table-band-body > .ui-table-row > .ui-row-actions > .danger { margin-left: auto; }
 /* Table.Cards "list": one full-width row each. The facts run across the row
  * as label and value, the buttons sit at the right, and the state colours an
  * edge down the left and a wash along it. On a phone it stacks like a card. */
 .ui-table-cards.ui-cards-list { grid-template-columns: minmax(0, 1fr); gap: 0.6rem; }
-.ui-cards-list > .ui-table-row {
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; column-gap: 1.25rem; row-gap: 0.6rem; align-items: start;
+/* A grouped table's cards sit in its bands (Table.GroupBy): each band's body
+ * lays them out as the table does. */
+.ui-table-cards:not(.ui-cards-list):not(.ui-cards-timeline) .ui-table-band-body {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(min(340px, 100%), 1fr)); gap: 0.85rem;
+}
+.ui-cards-list .ui-table-band-body { gap: 0.6rem; }
+.ui-cards-list > .ui-table-row,
+.ui-cards-list .ui-table-band-body > .ui-table-row {
+  /* The buttons take at most 40% of the row and wrap inside it, so a row
+   * with many of them still leaves its text the room to read. */
+  display: grid; grid-template-columns: minmax(0, 1fr) fit-content(40%); column-gap: 1.25rem; row-gap: 0.6rem; align-items: start;
   padding: 0.8rem 1rem; border-radius: calc(var(--btn-radius) * 5 / 3);
   border-left: 3px solid color-mix(in srgb, var(--tone) 75%, var(--border));
   background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 8%, var(--bg-2)) 0%, var(--bg-2) 45%);
 }
-.ui-cards-list > .ui-table-row:has(.ui-row-cells:first-child .ui-badge.mute):not(:has(.ui-badge:is(.success, .warning, .danger, .accent))) {
+.ui-cards-list > .ui-table-row:has(.ui-row-cells:first-child .ui-badge.mute):not(:has(.ui-badge:is(.success, .warning, .danger, .accent))),
+.ui-cards-list .ui-table-band-body > .ui-table-row:has(.ui-row-cells:first-child .ui-badge.mute):not(:has(.ui-badge:is(.success, .warning, .danger, .accent))) {
   border-left-color: var(--border); background: var(--bg-2);
 }
-.ui-cards-list > .ui-table-row > .ui-row-lines { grid-column: 1; }
-.ui-cards-list > .ui-table-row > .ui-row-actions {
+.ui-cards-list > .ui-table-row > .ui-row-lines,
+.ui-cards-list .ui-table-band-body > .ui-table-row > .ui-row-lines { grid-column: 1; }
+.ui-cards-list > .ui-table-row > .ui-row-actions,
+.ui-cards-list .ui-table-band-body > .ui-table-row > .ui-row-actions {
   grid-column: 2; grid-row: 1; margin: 0; padding: 0; border: 0; width: auto;
   justify-content: flex-end; max-width: 26rem;
 }
-.ui-cards-list > .ui-table-row > .ui-row-actions > .danger { margin-left: 0; }
-.ui-cards-list > .ui-table-row > .ui-expand { grid-column: 1 / -1; }
+.ui-cards-list > .ui-table-row > .ui-row-actions > .danger,
+.ui-cards-list .ui-table-band-body > .ui-table-row > .ui-row-actions > .danger { margin-left: 0; }
+.ui-cards-list > .ui-table-row > .ui-expand,
+.ui-cards-list .ui-table-band-body > .ui-table-row > .ui-expand { grid-column: 1 / -1; }
+/* The name line wraps: badges and a switch go under a long name rather than
+ * squeezing it to a letter a line. */
+.ui-cards-list .ui-row-lines > .ui-row-cells:first-child { flex-wrap: wrap; row-gap: 0.4rem; }
 .ui-cards-list .ui-row-cells-2 { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 1.5rem; row-gap: 0.4rem; }
 .ui-cards-list .ui-row-cells-2 > :is(.ui-card-sub, .ui-card-box, .ui-card-line) { flex: 1 0 100%; }
 .ui-cards-list .ui-row-cells-2 > .ui-card-box { margin: 0.1rem 0; }
@@ -1492,8 +1519,10 @@ select:-webkit-autofill {
   margin-top: 0; padding-top: 0; border-top: 0;
 }
 @media (max-width: 800px) {
-  .ui-cards-list > .ui-table-row { grid-template-columns: minmax(0, 1fr); }
-  .ui-cards-list > .ui-table-row > .ui-row-actions {
+  .ui-cards-list > .ui-table-row,
+  .ui-cards-list .ui-table-band-body > .ui-table-row { grid-template-columns: minmax(0, 1fr); }
+  .ui-cards-list > .ui-table-row > .ui-row-actions,
+  .ui-cards-list .ui-table-band-body > .ui-table-row > .ui-row-actions {
     grid-column: 1; grid-row: auto; max-width: none; width: 100%; justify-content: flex-start;
     padding-top: 0.6rem; border-top: 1px solid color-mix(in srgb, var(--border) 70%, transparent);
   }

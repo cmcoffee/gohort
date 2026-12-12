@@ -2217,25 +2217,19 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 					// "which agent has it?" is the Agents column. Grouping follows
 					// record order, so the server owns it.
 					GroupBy: "group",
+					// Each tool a full-width card: its name and badges on top,
+					// what it does under the name, a line for anything that
+					// needs a look, and labelled facts. As one line of columns
+					// it carried a dozen badges beside the name and six
+					// unlabelled fragments under it.
+					Cards: "list",
 					Columns: []ui.Col{
-						// Tool names run long (create_apple_calendar_event) and this row
-						// carries several status badges. The name keeps a readable width
-						// on its own now (the table protects a row's first column), so
-						// the description gets the larger share: three shares on a short
-						// name left a wide gap after it while the description was cut.
-						{Field: "name", Flex: 2},
-						// The category is the group the row sits under, so it is not
-						// repeated here, and how the tool runs and which agents have it
-						// read on the second line: on the first, beside a dozen badges,
-						// they were cut to a few letters or dropped out.
-						{Field: "shared", Type: "badge", Badges: []ui.BadgeMapping{
-							{Value: true, Label: "Everyone", Color: "info"},
-						}},
-						{Field: "requested", Type: "badge", Badges: []ui.BadgeMapping{
-							{Value: true, Label: "Everyone requested", Color: "warning"},
-						}},
-						{Field: "update_requested", Type: "badge", Badges: []ui.BadgeMapping{
-							{Value: true, Label: "Update requested", Color: "warning"},
+						{Field: "name"},
+						// Badges with problems first, then what is waiting on
+						// someone, then how the tool stands. The card is washed
+						// with the worst of them.
+						{Field: "orphan", Type: "badge", Badges: []ui.BadgeMapping{
+							{Value: true, Label: "Orphaned", Color: "danger"},
 						}},
 						{Field: "conflict", Type: "badge", Badges: []ui.BadgeMapping{
 							{Value: true, Label: "Name conflict", Color: "danger"},
@@ -2243,46 +2237,50 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						{Field: "missing", Label: "Deps", Type: "badge", Badges: []ui.BadgeMapping{
 							{Value: true, Label: "⚠ missing", Color: "danger"},
 						}},
-						{Field: "bound_only", Type: "badge", Badges: []ui.BadgeMapping{
-							{Value: true, Label: "Apps only", Color: "info"},
-						}},
-						{Field: "builder_only", Type: "badge", Badges: []ui.BadgeMapping{
-							{Value: true, Label: "No agents", Color: "warning"},
-						}},
-						{Field: "no_unattended", Type: "badge", Badges: []ui.BadgeMapping{
-							{Value: true, Label: "Never unattended", Color: "info"},
+						{Field: "trial", Type: "badge", Badges: []ui.BadgeMapping{
+							{Value: true, Label: "Unconfirmed", Color: "warning"},
 						}},
 						// Session drafts are the one row type here that is NOT kept —
 						// badge it plainly rather than letting it read as pool membership.
 						{Field: "session", Type: "badge", Badges: []ui.BadgeMapping{
 							{Value: true, Label: "Session draft", Color: "warning"},
 						}},
+						{Field: "requested", Type: "badge", Badges: []ui.BadgeMapping{
+							{Value: true, Label: "Everyone requested", Color: "warning"},
+						}},
+						{Field: "update_requested", Type: "badge", Badges: []ui.BadgeMapping{
+							{Value: true, Label: "Update requested", Color: "warning"},
+						}},
+						{Field: "builder_only", Type: "badge", Badges: []ui.BadgeMapping{
+							{Value: true, Label: "No agents", Color: "warning"},
+						}},
+						{Field: "shared", Type: "badge", Badges: []ui.BadgeMapping{
+							{Value: true, Label: "Everyone", Color: "info"},
+						}},
+						{Field: "bound_only", Type: "badge", Badges: []ui.BadgeMapping{
+							{Value: true, Label: "Apps only", Color: "info"},
+						}},
+						{Field: "no_unattended", Type: "badge", Badges: []ui.BadgeMapping{
+							{Value: true, Label: "Never unattended", Color: "info"},
+						}},
 						{Field: "agent_tool", Type: "badge", Badges: []ui.BadgeMapping{
 							{Value: true, Label: "On agent", Color: "info"},
 						}},
-						{Field: "orphan", Type: "badge", Badges: []ui.BadgeMapping{
-							{Value: true, Label: "Orphaned", Color: "danger"},
-						}},
-						{Field: "trial", Type: "badge", Badges: []ui.BadgeMapping{
-							{Value: true, Label: "Unconfirmed", Color: "warning"},
-						}},
-						// Its own line beneath the rest: on the first line it shared
-						// the width with the name, the category, a dozen badges and
-						// the agents, and was cut to a few words.
-						{Field: "description", Mute: true, Flex: 3, Line: 2},
-						{Field: "mode", Mute: true, Line: 2},
-						// Which agents a scoped tool is on. Blank for pool tools (every
-						// agent) and orphans (none): the group heading already says so.
-						{Field: "agent_list", Label: "Agents", Mute: true, Flex: 1, Line: 2},
-						// Sentences, not states, so they read beside the description
-						// rather than ellipsized among the badges. A row without one
-						// leaves the description the whole line.
-						//
-						// Which version everybody else runs, and whether this copy
-						// has moved on from it.
-						{Field: "release", Label: "", Mute: true, Flex: 1, Line: 2},
-						{Field: "shared_with", Label: "", Mute: true, Flex: 1, Line: 2},
-						{Field: "shadows", Label: "", Mute: true, Flex: 1, Line: 2},
+						// What it does, whole, under the name.
+						{Field: "description", Card: "sub"},
+						// What needs a look: it hides another tool, or a built-in
+						// runs instead of it. Most tools have none.
+						{Field: "shadows", Card: "box"},
+						// Sentences already ("Everyone runs v2 - your copy
+						// differs", "Shared with Dana"), so a line each, not a
+						// label beside them.
+						{Field: "release", Card: "line"},
+						{Field: "shared_with", Card: "line"},
+						// The facts, labelled. Agents is blank for a pool tool
+						// (every agent) and an orphan (none), where the group
+						// heading says so, and a blank field is left out.
+						{Field: "mode", Label: "Kind", Card: "field"},
+						{Field: "agent_list", Label: "Agents", Card: "field"},
 					},
 					RowActions: []ui.RowAction{
 						{Type: "button", Label: "Export", Method: "client",
@@ -2530,31 +2528,32 @@ func (T *Extensions) skillsSection() ui.Section {
 				Subtitle: "Behavior packs your agents draw on.",
 				Detail: "A skill is instructions the assistant applies when its triggers or description match the turn. Author or edit one right here (name, triggers, instructions, the tools it may call and the collections it may search), or ask Builder in Agents for skills that ship their own code.\n\n" +
 					"A skill can apply by case: open it and add conditions (if the customer is on version 4, as written; else if on 3, other instructions; else, upgrade first). gohort settles them before handing the skill over, and the agent gets only the case that applies. Disable to mute a skill without losing it; delete to retire it.\n\n" +
-					"Share a skill from its Edit: people, a team you are on, or Everyone. People and teams are your own call; Everyone waits for an administrator, is badged Everyone here, and everybody else keeps the version they approved until they approve your next one. Taking Everyone out of the list brings it back to you.",
+					"Share a skill from its Share: people, a team you are on, or Everyone. People and teams are your own call; Everyone waits for an administrator, is badged Everyone here, and everybody else keeps the version they approved until they approve your next one. Taking Everyone out of the list brings it back to you.",
 				Body: ui.Stack{Children: []ui.Component{
 					importToolbar("Bring in skills or tools somebody exported"),
 					ui.Table{
 						Source: "api/skills",
 						RowKey: "id",
+						// Laid out as a tool's card is: the name and its badges,
+						// what it is for under the name, and when it applies as
+						// labelled facts.
+						Cards: "list",
 						Columns: []ui.Col{
-							// Laid out as a tool's row is: the name and its badges,
-							// and under them what it is for and when it applies. On
-							// one line, the description was cut to a few words.
-							{Field: "name", Flex: 2},
-							{Field: "description", Mute: true, Flex: 3, Line: 2},
-							{Field: "triggers", Label: "Triggers", Mute: true, Flex: 1, Line: 2},
-							// Blank unless the skill is conditional, so most rows
-							// say nothing here.
-							{Field: "conditions", Label: "Conditions", Mute: true, Flex: 1, Line: 2},
-							{Field: "published", Label: "", Type: "badge", Badges: []ui.BadgeMapping{
-								{Value: true, Label: "Everyone", Color: "info"},
+							{Field: "name"},
+							{Field: "edit_pending", Label: "", Type: "badge", Badges: []ui.BadgeMapping{
+								{Value: true, Label: "Edit awaiting approval", Color: "warning"},
 							}},
 							{Field: "publish_pending", Label: "", Type: "badge", Badges: []ui.BadgeMapping{
 								{Value: true, Label: "Everyone requested", Color: "warning"},
 							}},
-							{Field: "edit_pending", Label: "", Type: "badge", Badges: []ui.BadgeMapping{
-								{Value: true, Label: "Edit awaiting approval", Color: "warning"},
+							{Field: "published", Label: "", Type: "badge", Badges: []ui.BadgeMapping{
+								{Value: true, Label: "Everyone", Color: "info"},
 							}},
+							{Field: "description", Card: "sub"},
+							{Field: "triggers", Label: "Triggers", Card: "field"},
+							// Blank unless the skill is conditional, so most cards
+							// leave it out.
+							{Field: "conditions", Label: "Conditions", Card: "field"},
 						},
 						RowActions: []ui.RowAction{
 							// Edit the skill's behavior fields. Source prefills; the id
