@@ -282,20 +282,76 @@ func cortexContextLines(db Database, agentID string) []string {
 	if !ok || len(sess.Messages) == 0 {
 		return nil
 	}
-	var lines []string
-	for i := len(sess.Messages) - 1; i >= 0 && len(lines) < maxLines; i-- {
-		m := sess.Messages[i]
-		if strings.TrimSpace(m.ReportFrom) == "" || isOwnReply(m) {
+	return feedLines(sess.Messages, maxLines, feedCutoff(time.Now()))
+}
+
+// feedSource is one producer's share of the block: the newest report's first
+// line and how many reports it stands for.
+type feedSource struct {
+	from  string
+	first string
+	count int
+}
+
+// feedLines is the block's lines from the cortex thread: the newest report
+// of each producer, up to maxLines producers, with how many reports a line
+// stands for when it is more than one. Reports from before cutoff are left
+// out; a zero cutoff keeps them all.
+//
+// A line per REPORT let one noisy producer own the block. A firewall monitor
+// filled all five lines for two days, every one of them "ISSUE", and the
+// block's own rule (never call things quiet while a line reports a problem)
+// turned every greeting into a firewall report, a day after the alerts and
+// even after the monitor was gone. Per producer, the other producers keep
+// their lines; dated, an old alert stops being news.
+func feedLines(msgs []ChatMessage, maxLines int, cutoff time.Time) []string {
+	var order []*feedSource // newest producer first
+	seen := map[string]*feedSource{}
+	for i := len(msgs) - 1; i >= 0; i-- {
+		m := msgs[i]
+		from := strings.TrimSpace(m.ReportFrom)
+		if from == "" || isOwnReply(m) {
 			continue // observations are ReportFrom cards; skip ordinary turns
+		}
+		if !cutoff.IsZero() && !m.Created.IsZero() && m.Created.Before(cutoff) {
+			continue
+		}
+		if src, ok := seen[from]; ok {
+			src.count++
+			continue
+		}
+		if len(order) >= maxLines {
+			continue // the block is full; only counts for those in it go on
 		}
 		first := m.Content
 		if idx := strings.IndexByte(first, '\n'); idx >= 0 {
 			first = first[:idx]
 		}
-		// Prepend to restore chronological order (we walk newest-first).
-		lines = append([]string{"- " + strings.TrimSpace(m.ReportFrom) + ": " + truncateObs(first, 160)}, lines...)
+		src := &feedSource{from: from, first: truncateObs(first, 160), count: 1}
+		seen[from] = src
+		order = append(order, src)
+	}
+	// Oldest first, as the block has always read: the newest producer last.
+	lines := make([]string, 0, len(order))
+	for i := len(order) - 1; i >= 0; i-- {
+		src := order[i]
+		head := src.from
+		if src.count > 1 {
+			head += fmt.Sprintf(" (%d reports, the newest shown)", src.count)
+		}
+		lines = append(lines, "- "+head+": "+src.first)
 	}
 	return lines
+}
+
+// feedCutoff is the oldest a report in the block may be, or zero when the
+// operator turned the limit off.
+func feedCutoff(now time.Time) time.Time {
+	hours := TuneInt(tuneCortexFeedHours)
+	if hours <= 0 {
+		return time.Time{}
+	}
+	return now.Add(-time.Duration(hours) * time.Hour)
 }
 
 // isOwnReply reports whether a card is the agent's own reply rather than
@@ -313,7 +369,17 @@ func init() {
 		Help:   "How many recent cortex observations to inject at the top of a forked session.",
 		Detail: "They arrive as background awareness. Lower it to save context; 0 hides the block.",
 		Kind:   KindInt, Default: 5, Min: 0, Max: 20})
+	RegisterTunable(TunableSpec{App: "/orchestrate", Key: tuneCortexFeedHours, Category: "Turns & context",
+		Label:  "Cortex standing-activity age (hours)",
+		Help:   "How old a cortex observation may be and still appear in the standing-activity block.",
+		Detail: "Older reports stay in the cortex thread and are only left out of the block. 0 shows them however old they are.",
+		Kind:   KindInt, Default: 24, Min: 0, Max: 720})
 }
+
+// tuneCortexFeedHours is how far back the standing-activity block reaches.
+// Without it, the last few reports stayed in the block until newer ones
+// arrived, so a quiet stretch kept repeating days-old news as current.
+const tuneCortexFeedHours = "tune_cortex_feed_hours"
 
 // truncateObs shortens an observation snippet to n runes, ending it with
 // "..." (three dots, which survive a copy and paste the single-character
