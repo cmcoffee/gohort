@@ -7055,9 +7055,17 @@
   //
   // No click-outside-to-close: a text-selection drag ending past the dialog
   // edge would otherwise dismiss it mid-copy.
+  //
+  // A stack (a form with pickers and history around it) counts by the forms
+  // at its top (dialogForms): with exactly one, that form's submit takes the
+  // footer as a lone form's does, and saving it closes the dialog. With two
+  // or more, each keeps its own submit beside its fields and saving one
+  // leaves the dialog open, or the first save would close it on the others'
+  // changes.
   function openComponentDialog(o) {
     var c = o.component || {};
-    var footerSubmit = c.type === 'form_panel' && !!c.submit_label;
+    var forms = dialogForms(c);
+    var footerSubmit = forms.length === 1 && !!forms[0].submit_label;
     return window.uiOpenModal({
       title: o.title || '',
       subtitle: o.subtitle || undefined,
@@ -7069,7 +7077,7 @@
         // parent-record fields ctx also carries.
         var childCtx = {};
         for (var k in (o.ctx || {})) childCtx[k] = o.ctx[k];
-        childCtx.__closeModal = function() { api.close(); };
+        if (forms.length <= 1) childCtx.__closeModal = function() { api.close(); };
         if (footerSubmit) childCtx.__modalFooter = api.dialog.querySelector('.ui-modal-footer');
         mountComponent(c, body, childCtx);
       },
@@ -7078,6 +7086,13 @@
   // Apps open a component in a dialog the same way, from their own scripts
   // (a page's + New button), rather than mounting it into a bare modal and
   // leaving its Save under the fields.
+  // dialogForms is the forms a dialog's component holds: itself when it is
+  // one, the forms at a stack's top when it is a stack, none otherwise.
+  function dialogForms(c) {
+    if (c.type === 'form_panel') return [c];
+    if (c.type !== 'stack') return [];
+    return (c.items || []).filter(function(it) { return it && it.type === 'form_panel'; });
+  }
   window.uiOpenComponentDialog = openComponentDialog;
 
   // ModalButton — a button that, on click, pops a <dialog> hosting an

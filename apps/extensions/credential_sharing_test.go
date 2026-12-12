@@ -160,7 +160,7 @@ func TestTheShareActionsFollowTheLendingPolicy(t *testing.T) {
 	// (SetCredentialShares), so a list the policy forbids is refused rather
 	// than merely hidden.
 	for _, want := range []string{
-		`ui.Expand("Security", ui.Stack{Children: []ui.Component{`,
+		`wideDialog("Security", ui.Stack{Children: []ui.Component{`,
 		`Field:         "shared_read_only",`,
 		`Field:         "shared_read_write",`,
 	} {

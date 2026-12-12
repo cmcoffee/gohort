@@ -118,7 +118,7 @@ func maintainedSkillsSubsection() ui.Subsection {
 				}},
 			},
 			RowActions: []ui.RowAction{
-				ui.Expand("Edit", ui.FormPanel{
+				wideDialog("Edit", ui.FormPanel{
 					Assist:      true,
 					Source:      "api/maintained-skills?owner={owner}&id={id}",
 					PostURL:     "api/maintained-skills?owner={owner}&id={id}",

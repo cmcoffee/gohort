@@ -2064,10 +2064,26 @@ func (T *Extensions) servePage(w http.ResponseWriter, r *http.Request) {
 	}.ServeHTTP(w, r)
 }
 
+// wideDialog is a row action that opens c in a dialog wide enough for a
+// form with the assistant beside it, or a stack of a form and its pickers.
+// Extensions edits in dialogs, not under the row: a long form unfolded in
+// place pushed the rest of the table off the screen, and the page did both.
+func wideDialog(label string, c ui.Component) ui.RowAction {
+	return wideDialogIf(label, "", "", c)
+}
+
+// wideDialogIf is wideDialog shown only when onlyIf is set on the row and
+// hideIf is not (either may be empty), as ui.ModalActionIf gates one.
+func wideDialogIf(label, onlyIf, hideIf string, c ui.Component) ui.RowAction {
+	a := ui.ModalActionIf(label, onlyIf, hideIf, c)
+	a.Width = "720px"
+	return a
+}
+
 // credentialRowActions are an API's actions on its row under Integrations.
 func credentialRowActions() []ui.RowAction {
 	return []ui.RowAction{
-		ui.Expand("Edit", ui.FormPanel{
+		wideDialog("Edit", ui.FormPanel{
 			Assist:      true,
 			Source:      "api/credentials?name={name}",
 			PostURL:     "api/credentials",
@@ -2093,7 +2109,7 @@ func credentialRowActions() []ui.RowAction {
 		// Who may use it and how, in one place (api_security.go):
 		// which agents, whether to ask first, whether it may be
 		// lent, who has it, and what has gone through it.
-		ui.Expand("Security", ui.Stack{Children: []ui.Component{
+		wideDialog("Security", ui.Stack{Children: []ui.Component{
 			ui.FormPanel{
 				Assist:      true,
 				Source:      "api/credentials?name={name}&view=security",
@@ -2304,7 +2320,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						// tool RecordView, scoped to the user's own pool). Source fetches
 						// the single record so heavy fields (script body, command
 						// template, actions) don't bloat the list payload.
-						ui.ExpandIf("View", "", "", ui.RecordView{
+						wideDialogIf("View", "", "", ui.RecordView{
 							Source: "api/tools?name={name}",
 							Pairs: []ui.DisplayPair{
 								{Label: "Name", Field: "name", Mono: true},
@@ -2352,7 +2368,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						// everyone else runs the approved version. These say what
 						// changed and ask for it to become the next version, which
 						// an admin reviews against the same diff.
-						ui.ExpandIf("What changed", "differs", "", ui.RecordView{
+						wideDialogIf("What changed", "differs", "", ui.RecordView{
 							Pairs: []ui.DisplayPair{
 								{Label: "Published version -> your copy", Field: "diff", Block: true},
 							},
@@ -2447,7 +2463,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 							{Type: "button", Label: "Security", Method: "client", PostTo: "category_security"},
 							// Category-first assignment: the whole point. Picking from
 							// one list beats opening each tool and setting a label.
-							ui.Expand("Choose tools", ui.ACLPicker(ui.ACLPickerConfig{
+							ui.ModalAction("Choose tools", ui.ACLPicker(ui.ACLPickerConfig{
 								OptionsSource: "api/tool-categories?options=1",
 								RecordSource:  "api/tool-categories?name={name}",
 								Field:         "tools",
@@ -2536,7 +2552,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 							Optimistic: true},
 						// A colleague's newer definition: read it, then take it or
 						// keep running the copy already added.
-						ui.ExpandIf("What changed", "update_available", "", ui.RecordView{
+						wideDialogIf("What changed", "update_available", "", ui.RecordView{
 							Pairs: []ui.DisplayPair{
 								{Label: "Your copy -> theirs now", Field: "diff", Block: true},
 							},
@@ -2591,7 +2607,7 @@ func (T *Extensions) skillsSection() ui.Section {
 							// Edit the skill's behavior fields. Source prefills; the id
 							// rides in the PostURL so the handler load-then-mutates
 							// (preserving any Builder-authored tools/grants).
-							ui.Expand("Edit", ui.Stack{Children: []ui.Component{
+							wideDialog("Edit", ui.Stack{Children: []ui.Component{
 								// The form's own ✨ Get assistance is the one way to ask
 								// the worker for a change: it fills the fields here, and
 								// nothing is saved until Save skill. A one-shot redraft form
@@ -2604,8 +2620,8 @@ func (T *Extensions) skillsSection() ui.Section {
 									Fields:      userSkillFormFields(),
 									Invalidate:  []string{"api/skills"},
 									// The last few edits, with a read-only preview
-									// of each. {id} is filled in when the row
-									// expands, the same as the urls above it.
+									// of each. {id} is filled in when the dialog
+									// opens, the same as the urls above it.
 									HistoryURL:   "api/skills/{id}/revisions",
 									HistoryLabel: "Version history",
 								},

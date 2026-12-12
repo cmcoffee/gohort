@@ -146,6 +146,7 @@ var mounted = null;
 // The form's own rule: its submit goes to the footer it is handed, else
 // after its fields.
 function mountComponent(c, parent, ctx) {
+  if (c.type === 'stack') { (c.items || []).forEach(function(it) { mountComponent(it, parent, ctx); }); return; }
   mounted = {c: c, ctx: ctx, parent: parent};
   if (c.type !== 'form_panel' || !c.submit_label) return;
   var b = document.createElement('button'); b.textContent = c.submit_label;
@@ -161,6 +162,16 @@ if (labels(footerOf(m.dialog)) !== 'Close*') throw new Error('an autosaving form
 // A wizard is lent the footer too, for its Back, Next and submit.
 m = openComponentDialog({title: 'New', component: {type: 'form_panel', submit_label: 'Create', steps: [{}]}});
 if (!mounted.ctx.__modalFooter || labels(footerOf(m.dialog)) !== 'Close,Create*') throw new Error('a wizard was not lent the footer: ' + labels(footerOf(m.dialog)));
+// A stack with one form among its pickers: that form saves from the footer
+// and its save closes the dialog, as a lone form's does.
+m = openComponentDialog({title: 'Edit', component: {type: 'stack', items: [{type: 'form_panel', submit_label: 'Save skill'}, {type: 'chip_picker'}]}});
+if (labels(footerOf(m.dialog)) !== 'Close,Save skill*') throw new Error('a stacked form saves from ' + labels(footerOf(m.dialog)));
+if (typeof mounted.ctx.__closeModal !== 'function') throw new Error('a stacked form lost the close hook');
+// Two forms: each saves beside its own fields, and a save closes nothing,
+// or the first would close the dialog on the other's changes.
+m = openComponentDialog({title: 'Security', component: {type: 'stack', items: [{type: 'form_panel', submit_label: 'Save security'}, {type: 'acl_picker'}, {type: 'form_panel', submit_label: 'Save the calls'}]}});
+if (labels(footerOf(m.dialog)) !== 'Close*') throw new Error('two forms put a submit in the footer: ' + labels(footerOf(m.dialog)));
+if (mounted.ctx.__closeModal || mounted.ctx.__modalFooter) throw new Error('with two forms a save closes the dialog');
 console.log('OK');
 `
 	tmp := filepath.Join(t.TempDir(), "row_form.js")
