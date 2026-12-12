@@ -1,9 +1,9 @@
 // The bulletin boards' HTTP side, for the Knowledge page's Bulletins section.
 //
 //	GET  /api/bulletins                     the boards, as table rows
-//	POST /api/bulletins                     create {name, desc, ttl_hours}
+//	POST /api/bulletins                     create {name, desc, ttl_hours, reading}
 //	GET  /api/bulletins/{name}              one board, for its Edit form
-//	POST /api/bulletins/{name}              edit {desc, ttl_hours}
+//	POST /api/bulletins/{name}              edit {desc, ttl_hours, reading}
 //	DELETE /api/bulletins/{name}            delete, and unfollow it everywhere
 //	POST /api/bulletins/{name}/post         write a post {text}, as the owner
 //	POST /api/bulletins/{name}/clear        empty the board, as the owner
@@ -78,10 +78,17 @@ func bulletinRow(b bulletinBoard, agents []AgentRecord, loc *time.Location) map[
 	switch state {
 	case "current":
 		seen = "Followers see it on every turn. It never goes out of date."
+		if b.onRequest() {
+			seen = "Followers see that it has a post, and read it when it bears on their work. It never goes out of date."
+		}
 		if b.TTLHours > 0 {
 			until := b.PostedAt.Add(time.Duration(b.TTLHours) * time.Hour)
 			seen = fmt.Sprintf("Followers see it until %s (each post is current for %d hour%s).",
 				bulletinWhen(until, now, loc), b.TTLHours, plural(b.TTLHours))
+			if b.onRequest() {
+				seen = fmt.Sprintf("Followers see that it has a post, and read it on request, until %s (each post is current for %d hour%s).",
+					bulletinWhen(until, now, loc), b.TTLHours, plural(b.TTLHours))
+			}
 		}
 	case "stale":
 		until := b.PostedAt.Add(time.Duration(b.TTLHours) * time.Hour)
@@ -92,6 +99,7 @@ func bulletinRow(b bulletinBoard, agents []AgentRecord, loc *time.Location) map[
 		"followers": followText, "seen": seen, "state": state,
 		"posters": chFirst(strings.Join(posters, ", "), "Only you"), "ttl": ttl,
 		"size": bulletinSize(b.Text), "_has_post": strings.TrimSpace(b.Text) != "",
+		"reading": chIf(b.onRequest(), "On request", "Every turn"),
 	}
 }
 
@@ -165,6 +173,7 @@ func (T *OrchestrateApp) bulletinCreate(c *jsonapi.Call, body struct {
 	Name     string `json:"name"`
 	Desc     string `json:"desc"`
 	TTLHours int    `json:"ttl_hours"`
+	Reading  string `json:"reading"`
 }) (any, error) {
 	name := bulletinName(body.Name)
 	if name == "" {
@@ -173,7 +182,7 @@ func (T *OrchestrateApp) bulletinCreate(c *jsonapi.Call, body struct {
 	if _, exists := loadBulletin(c.UDB, name); exists {
 		return nil, jsonapi.Status(http.StatusConflict, fmt.Sprintf("a board named %q already exists", name))
 	}
-	b := bulletinBoard{Name: name, Desc: strings.TrimSpace(body.Desc), TTLHours: body.TTLHours, Created: time.Now()}
+	b := bulletinBoard{Name: name, Desc: strings.TrimSpace(body.Desc), TTLHours: body.TTLHours, Reading: bulletinReadingSetting(body.Reading), Created: time.Now()}
 	if err := saveBulletin(c.UDB, b); err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
@@ -243,13 +252,15 @@ func (T *OrchestrateApp) bulletinGet(c *jsonapi.Call) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	return map[string]any{"name": b.Name, "desc": b.Desc, "ttl_hours": b.TTLHours, "text": b.Text}, nil
+	return map[string]any{"name": b.Name, "desc": b.Desc, "ttl_hours": b.TTLHours, "text": b.Text,
+		"reading": chIf(b.onRequest(), bulletinReadOnRequest, "turn")}, nil
 }
 
 // bulletinSave edits the board's description and how long a post stays fresh.
 func (T *OrchestrateApp) bulletinSave(c *jsonapi.Call, body struct {
 	Desc     *string `json:"desc"`
 	TTLHours *int    `json:"ttl_hours"`
+	Reading  *string `json:"reading"`
 }) (any, error) {
 	b, err := bulletinAt(c)
 	if err != nil {
@@ -260,6 +271,16 @@ func (T *OrchestrateApp) bulletinSave(c *jsonapi.Call, body struct {
 	}
 	if body.TTLHours != nil {
 		b.TTLHours = *body.TTLHours
+	}
+	if body.Reading != nil {
+		// A post kept for a board read on request can be longer than one
+		// read every turn holds: switching back is refused rather than
+		// putting the long post on every follower's turns.
+		next := bulletinReadingSetting(*body.Reading)
+		if next == "" && b.onRequest() && len([]rune(b.Text)) > maxBulletinChars {
+			return nil, jsonapi.BadRequest(fmt.Sprintf("its post is %d characters, and a board read every turn holds at most %d: clear it or post a shorter one first", len([]rune(b.Text)), maxBulletinChars))
+		}
+		b.Reading = next
 	}
 	if err := saveBulletin(c.UDB, b); err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
@@ -355,4 +376,13 @@ func (T *OrchestrateApp) bulletinPillSave(c *jsonapi.Call, followers bool, one b
 	Log("[orchestrate.bulletins] user=%q board %q: %s %s %q", user, b.Name,
 		chIf(followers, "follower", "poster"), chIf(one.On, "added", "removed"), chFirst(ag.Name, ag.ID))
 	return jsonapi.Empty(http.StatusNoContent), nil
+}
+
+// bulletinReadingSetting is a board's reading setting as stored: "request" for a
+// board read on request, "" (every turn) for anything else.
+func bulletinReadingSetting(v string) string {
+	if strings.EqualFold(strings.TrimSpace(v), bulletinReadOnRequest) {
+		return bulletinReadOnRequest
+	}
+	return ""
 }

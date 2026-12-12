@@ -512,3 +512,157 @@ func TestABoardsRowSaysWhetherItsFollowersSeeIt(t *testing.T) {
 		}
 	}
 }
+
+// A board read on request puts a one-line pointer on its followers' turns,
+// not its post, and holds a longer post than a board read every turn; a
+// follower reads it with bulletin_board read, which for a board a monitor
+// posts to says how that monitor is doing. Read is for the boards it follows
+// that are read on request, and reading gives no right to post.
+func TestABoardReadOnRequestIsReadWhenItMatters(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	prevRoot := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prevRoot })
+	saveBulletin(db, bulletinBoard{Name: "disk", Desc: "free space on the NAS", Reading: bulletinReadOnRequest})
+	saveBulletin(db, bulletinBoard{Name: "motd", AllAgents: true, Text: "The NAS reboots Sunday", PostedAt: time.Now()})
+	long := "Filesystem usage report\n" + strings.Repeat("/volume1 81% used, rising 2% a day\n", 80)
+	if len([]rune(long)) <= maxBulletinChars {
+		t.Fatal("the test post should be longer than a board read every turn holds")
+	}
+	if _, err := postBulletin(db, "disk", long, "disk-watch"); err != nil {
+		t.Fatalf("a board read on request refused a post it holds: %v", err)
+	}
+	if _, err := postBulletin(db, "motd", long, "bot"); err == nil {
+		t.Error("a board read every turn took a post longer than it holds")
+	}
+	SaveEventMonitor(RootDB, EventMonitor{Name: "disk-watch", Owner: "u", Kind: EventKindWatch, ToolName: "df_report",
+		IntervalSeconds: 600, Notify: monitorNotifyBulletin, Bulletin: "disk", WakeAgent: "keeper"})
+
+	wren := AgentRecord{ID: "wren", Name: "Wren", Bulletins: []string{"disk"}}
+	note := bulletinTurnNote(db, wren, time.UTC)
+	if !strings.Contains(note, "[disk, posted today") || !strings.Contains(note, "read on request: free space on the NAS") {
+		t.Errorf("a follower should carry a pointer to the board:\n%s", note)
+	}
+	if strings.Contains(note, "/volume1") {
+		t.Errorf("a board read on request put its post on the turn:\n%s", note)
+	}
+	if !strings.Contains(note, "The NAS reboots Sunday") {
+		t.Errorf("a board read every turn still rides on the turn:\n%s", note)
+	}
+
+	def, ok := (&chatTurn{udb: db, user: "u", agent: wren}).bulletinBoardToolDef()
+	if !ok {
+		t.Fatal("a follower of a board read on request has no tool to read it")
+	}
+	if strings.Contains(def.Tool.Description, "post\\\"") || !strings.Contains(def.Tool.Description, "Boards you read: disk") {
+		t.Errorf("a follower's tool should read and not post: %s", def.Tool.Description)
+	}
+	out, err := def.Handler(context.Background(), map[string]any{"board": "disk", "action": "read"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Board \"disk\"", "by disk-watch", "/volume1 81% used", "Posted to by the monitor", "disk-watch [watch, active]", "run df_report"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("reading the board should give %q:\n%s", want, out)
+		}
+	}
+	if _, err := def.Handler(context.Background(), map[string]any{"board": "motd", "action": "read"}); err == nil {
+		t.Error("a board read every turn was read with the tool")
+	}
+	if _, err := def.Handler(context.Background(), map[string]any{"board": "disk", "action": "post", "text": "x"}); err == nil {
+		t.Error("a follower posted to a board it only reads")
+	}
+	if _, ok := (&chatTurn{udb: db, user: "u", agent: AgentRecord{ID: "other"}}).bulletinBoardToolDef(); ok {
+		t.Error("an agent that follows no board read on request and posts nowhere got the tool")
+	}
+	if b, _ := postBulletinFromMonitor(db, "disk", strings.Repeat("y", maxOnRequestBulletinChars+50), "disk-watch"); len([]rune(b.Text)) > maxOnRequestBulletinChars || len([]rune(b.Text)) <= maxBulletinChars {
+		t.Errorf("a monitor's post to a board read on request is cut at its own cap: %d", len([]rune(b.Text)))
+	}
+}
+
+// A monitor is not made twice for an agent that already has what it finds: a
+// monitor of the owner's checks the same source and posts to a board the
+// agent follows, so the second is refused and names the first; force makes
+// it anyway, and an agent that follows no such board is not stopped.
+func TestAMonitorIsNotMadeTwiceForABoardsFollower(t *testing.T) {
+	root := &DBase{Store: kvlite.MemStore()}
+	prevRoot, prevBase := RootDB, orchestrateBaseDB
+	RootDB, orchestrateBaseDB = root, root.Bucket("orchestrate")
+	t.Cleanup(func() { RootDB, orchestrateBaseDB = prevRoot, prevBase })
+	udb := UserDB(orchestrateBaseDB, "u")
+	saveBulletin(udb, bulletinBoard{Name: "status", Reading: bulletinReadOnRequest})
+	keeper, _ := saveAgent(udb, AgentRecord{Owner: "u", Name: "Keeper", OrchestratorPrompt: "p"})
+	wren, _ := saveAgent(udb, AgentRecord{Owner: "u", Name: "Wren", OrchestratorPrompt: "p", Bulletins: []string{"status"}})
+	other, _ := saveAgent(udb, AgentRecord{Owner: "u", Name: "Other", OrchestratorPrompt: "p"})
+	SaveEventMonitor(RootDB, EventMonitor{Name: "site-up", Owner: "u", Kind: EventKindHTTP, URL: "https://status.example.com/health",
+		CompareOp: "!=", Threshold: "200", IntervalSeconds: 900, Notify: monitorNotifyBulletin, Bulletin: "status", WakeAgent: keeper.ID})
+
+	args := map[string]any{"name": "site-up-2", "kind": "http_poll", "url": "https://status.example.com/health", "compare_op": "!=", "threshold": "200"}
+	tool := createEventMonitorToolDef(nil, "u", wren.ID)
+	_, err := tool.Handler(context.Background(), args)
+	if err == nil || !strings.Contains(err.Error(), `"site-up"`) || !strings.Contains(err.Error(), `board "status"`) || !strings.Contains(err.Error(), "action=\"read\"") {
+		t.Fatalf("a follower of the board made the same check again: %v", err)
+	}
+	if _, found := GetEventMonitor(RootDB, "u", "site-up-2"); found {
+		t.Error("the refused monitor was saved")
+	}
+	// The same holds for a watch (refused before its tool is ever run) and a
+	// poll.
+	SaveEventMonitor(RootDB, EventMonitor{Name: "df-watch", Owner: "u", Kind: EventKindWatch, ToolName: "df_report",
+		IntervalSeconds: 600, Notify: monitorNotifyBulletin, Bulletin: "status", WakeAgent: keeper.ID})
+	if _, err := tool.Handler(context.Background(), map[string]any{"name": "df-2", "kind": "watch", "tool_name": "df_report"}); err == nil || !strings.Contains(err.Error(), `"df-watch"`) {
+		t.Errorf("a follower of the board made the same watch again: %v", err)
+	}
+	SaveEventMonitor(RootDB, EventMonitor{Name: "backup-done", Owner: "u", Kind: EventKindPoll, CheckAgent: wren.ID, Check: "Has the backup finished?",
+		IntervalSeconds: 600, Notify: monitorNotifyBulletin, Bulletin: "status", WakeAgent: keeper.ID})
+	if _, err := tool.Handler(context.Background(), map[string]any{"name": "backup-2", "kind": "poll", "check_agent": "Wren", "check": "Has the backup finished?"}); err == nil || !strings.Contains(err.Error(), `"backup-done"`) {
+		t.Errorf("a follower of the board made the same poll again: %v", err)
+	}
+	m := EventMonitor{Name: "site-up-2", Owner: "u", Kind: EventKindHTTP, URL: "https://status.example.com/health", CompareOp: "!=", Threshold: "200", WakeAgent: wren.ID}
+	if why := followedBoardDuplicate("u", m, map[string]any{"force": true}); why != "" {
+		t.Errorf("force did not make it: %s", why)
+	}
+	m.WakeAgent = other.ID
+	if why := followedBoardDuplicate("u", m, map[string]any{}); why != "" {
+		t.Errorf("an agent following no such board was stopped: %s", why)
+	}
+	m.URL = "https://status.example.com/other"
+	m.WakeAgent = wren.ID
+	if why := followedBoardDuplicate("u", m, map[string]any{}); why != "" {
+		t.Errorf("a different check was stopped: %s", why)
+	}
+}
+
+// A board's reading is set from its settings, and one holding a post longer
+// than a board read every turn holds is not switched back to every turn.
+func TestABoardsReadingIsItsSetting(t *testing.T) {
+	app, req, _ := authedApp(t)
+	udb := UserDB(app.DB, "alice")
+	do := func(r *http.Request) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		routed(app)(w, r)
+		return w
+	}
+	if w := do(req("POST", "/api/bulletins", map[string]any{"name": "disk", "reading": "request"})); w.Code != 200 {
+		t.Fatalf("create: %d %s", w.Code, w.Body)
+	}
+	if b, _ := loadBulletin(udb, "disk"); !b.onRequest() {
+		t.Fatal("a board made to be read on request is read every turn")
+	}
+	postBulletin(udb, "disk", strings.Repeat("z", maxBulletinChars+10), "bot")
+	if w := do(req("POST", "/api/bulletins/disk", map[string]any{"reading": "turn"})); w.Code != http.StatusBadRequest {
+		t.Errorf("a long post was put back on every turn: %d %s", w.Code, w.Body)
+	}
+	clearBulletin(udb, "disk", "alice")
+	if w := do(req("POST", "/api/bulletins/disk", map[string]any{"reading": "turn"})); w.Code != 200 {
+		t.Fatalf("switching an empty board back: %d %s", w.Code, w.Body)
+	}
+	if b, _ := loadBulletin(udb, "disk"); b.onRequest() {
+		t.Error("the board is still read on request")
+	}
+	var got map[string]any
+	json.Unmarshal(do(req("GET", "/api/bulletins/disk", nil)).Body.Bytes(), &got)
+	if got["reading"] != "turn" {
+		t.Errorf("the settings form reads %v", got["reading"])
+	}
+}

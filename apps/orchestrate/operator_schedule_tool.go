@@ -200,10 +200,10 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 	}
 	if hasOp {
 		for k, v := range map[string]ToolParam{
-			"check_every":    {Type: "string", Description: "(monitors) How often to check (\"30s\", \"5 minutes\", minimum 30s). Defaults: value_crosses and agent_says 15 minutes, output_changes 1 minute. Match how fast the thing can change."},
-			"url":            {Type: "string", Description: "(value_crosses) The URL fetched each check."},
-			"json_path":      {Type: "string", Description: "(value_crosses) Dotted path into the JSON response, indices included (\"result.0.price\"). Omit json_path and regex to compare the whole body."},
-			"regex":          {Type: "string", Description: "(value_crosses) Alternative extraction: first capture group against the body."},
+			"check_every":    {Type: "string", Description: "(monitors) How often to check (\"30s\", \"5 minutes\", minimum 30s). Defaults: value_crosses and agent_says 15 minutes, output_changes 1 minute."},
+			"url":            {Type: "string", Description: "(value_crosses) The URL to fetch."},
+			"json_path":      {Type: "string", Description: "(value_crosses) Dotted path into the JSON response, indices included (\"result.0.price\"). Omit it and regex to compare the whole body."},
+			"regex":          {Type: "string", Description: "(value_crosses) Or: the first capture group against the body."},
 			"compare_op":     {Type: "string", Enum: []string{"<", ">", "<=", ">=", "==", "!=", "contains"}, Description: "(value_crosses) Fires when value <op> threshold; < > <= >= need a number. A time of day is when=\"at\", not a comparison."},
 			"threshold":      {Type: "string", Description: "(value_crosses) The value compared against, as a string."},
 			"tool_name":      {Type: "string", Description: "(output_changes) The tool run each check (read_chat for a chat, fetch_url for a page); you are woken only when its output changes."},
@@ -212,8 +212,9 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 			"check":          {Type: "string", Description: "(agent_says) The question checked each time; tell it to answer the match word only when the event has happened, NONE otherwise."},
 			"match_contains": {Type: "string", Description: "(agent_says) Fires when the answer begins with this word (any case). Default YES."},
 			"notify":         {Type: "string", Enum: []string{"channel", "direct", "text"}, Description: "(at / monitors) channel (default): wake you here to react in your own words. direct: post the change into this thread, no LLM. text: text the owner's phone, no LLM."},
-			"deliver_to":     {Type: "string", Description: "(monitors, optional) A chat_id from list_chats: the alert goes straight there with no LLM instead of waking you."},
-			"bulletin":       {Type: "string", Description: "(monitors, optional) A bulletin board: each change is posted there, no LLM, for its followers."},
+			"deliver_to":     {Type: "string", Description: "(monitors, optional) A chat_id from list_chats to post the alert to, no LLM, instead of waking you."},
+			"bulletin":       {Type: "string", Description: "(monitors, optional) A bulletin board each change is posted to, no LLM."},
+			"force":          {Type: "boolean", Description: "(monitors) Make it though a board you follow has this check."},
 			"wake_agent":     {Type: "string", Description: "(monitors, optional) Another agent to wake instead of you, when wiring a watch for it."},
 		} {
 			params[k] = v
@@ -466,7 +467,7 @@ func scheduleCreate(ctx context.Context, owner, controllerAgentID string, impl m
 	// The four monitor kinds.
 	kind := map[string]string{"value_crosses": EventKindHTTP, "output_changes": EventKindWatch, "posted": EventKindWebhook, "agent_says": EventKindPoll}[when]
 	m := map[string]any{"name": name, "kind": kind, "wake_brief": then}
-	pass(m, "notify", "notify", "deliver_to", "deliver_to", "bulletin", "bulletin", "wake_agent", "wake_agent",
+	pass(m, "notify", "notify", "deliver_to", "deliver_to", "bulletin", "bulletin", "wake_agent", "wake_agent", "force", "force",
 		"stop_after", "stop_after", "until", "until",
 		"url", "url", "json_path", "json_path", "regex", "regex", "compare_op", "compare_op", "threshold", "threshold",
 		"tool_name", "tool_name", "tool_args", "tool_args", "format_script", "format_script",

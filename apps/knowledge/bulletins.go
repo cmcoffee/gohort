@@ -20,14 +20,15 @@ func bulletinsSection() ui.Section {
 		Invalidate:  []string{bulletinsAPI},
 		Fields: []ui.FormField{{
 			Field: "text", Label: "Post", Type: "textarea", Rows: 12, Required: true,
-			Help: "Replaces the board's last post. At most 1,200 characters: it rides on every turn of every follower.",
+			Help: "Replaces the board's last post. At most 1,200 characters on a board read every turn, which rides on every follower's turns; 8,000 on one read on request.",
 		}},
 	})
 	post.Width = "720px"
 	return ui.Section{
 		Title:    "Bulletins",
-		Subtitle: "Short notices every following agent sees on each turn.",
+		Subtitle: "Notices every following agent sees, on each turn or on request.",
 		Detail: "A collection is found by search when a question matches. A bulletin is pushed: a board holds one short latest post, and every agent that follows the board sees it on every turn, so a daily briefing or a message of the day is known without anyone fetching it. " +
+			"A board read on request puts only a one-line pointer on its followers' turns, and they read the post when it bears on their work: for something longer, such as what a monitor's check returned, which a follower should not carry on every turn. Reading one a monitor posts to also shows that monitor's status and recent checks. " +
 			"Post yourself with Edit, empty it with Clear, change what it carries and how long a post stays current with Settings, let an agent post with Posters (it gets a bulletin_board tool that posts to and clears this board), and choose who reads it with Followers.",
 		Body: ui.Stack{Children: []ui.Component{
 			ui.ModalButton{
@@ -46,6 +47,11 @@ func bulletinsSection() ui.Section {
 						{Field: "ttl_hours", Label: "Current for (hours)", Type: "number", Min: 0, Max: 8760,
 							Help:   "How long a post stays current. 0 means it never goes out of date.",
 							Detail: "Followers stop seeing a post once it is older than this, so yesterday's news never passes for today's. Leave 0 for a pinned notice such as a message of the day."},
+						{Field: "reading", Label: "Reading", Type: "select",
+							Options: []ui.SelectOption{
+								{Value: "turn", Label: "Every turn", Help: "Followers carry the whole post on every turn. For a short notice: at most 1,200 characters."},
+								{Value: "request", Label: "On request", Help: "Followers carry a one-line pointer and read the post when it matters. For a longer one, such as a monitor's output: at most 8,000 characters."},
+							}},
 					},
 				},
 			},
@@ -68,6 +74,7 @@ func bulletinsSection() ui.Section {
 					{Field: "desc", Label: "What it carries", Card: "sub"},
 					{Field: "posted", Label: "Last activity", Card: "box"},
 					{Field: "seen", Label: "Seen", Card: "line"},
+					{Field: "reading", Label: "Reading", Card: "field"},
 					{Field: "size", Label: "Size", Card: "field"},
 					{Field: "followers", Label: "Followers", Card: "field"},
 					{Field: "posters", Label: "Posters", Card: "field"},
@@ -88,6 +95,11 @@ func bulletinsSection() ui.Section {
 							{Field: "desc", Label: "What it carries", Type: "text"},
 							{Field: "ttl_hours", Label: "Current for (hours)", Type: "number", Min: 0, Max: 8760,
 								Help: "0 means a post never goes out of date."},
+							{Field: "reading", Label: "Reading", Type: "select",
+								Options: []ui.SelectOption{
+									{Value: "turn", Label: "Every turn", Help: "Followers carry the whole post on every turn. For a short notice: at most 1,200 characters."},
+									{Value: "request", Label: "On request", Help: "Followers carry a one-line pointer and read the post when it matters. For a longer one, such as a monitor's output: at most 8,000 characters."},
+								}},
 						},
 					}),
 					{Type: "button", Label: "Delete", Method: "DELETE", PostTo: board, Variant: "danger", Compact: true,

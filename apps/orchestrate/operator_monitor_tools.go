@@ -26,7 +26,7 @@ func createEventMonitorToolDef(sess *ToolSession, owner, agentID string) AgentTo
 				"wake_brief":       {Type: "string", Description: "What you should do when it fires (guides your reaction). Only used for notify=\"channel\"."},
 				"notify":           {Type: "string", Enum: []string{"channel", "direct", "text"}, Description: "How the user is alerted when it fires. \"channel\" (default): wake here in the thread so you can react/summarize (uses an LLM). \"direct\": post the change verbatim into the channel thread with NO LLM (it just shows up here + lights the unread dot). \"text\": text the owner's phone with the change, no LLM. ASK the user which they want when setting a monitor up."},
 				"wake_agent":       {Type: "string", Description: "(optional) Name or id of the agent this monitor belongs to: the one woken when it fires. Defaults to you. Set it when you are wiring a watch onto ANOTHER agent, so the alert lands in that agent's thread rather than in this conversation."},
-				"bulletin":         {Type: "string", Description: "Optional: the name of a bulletin board (Knowledge, Bulletins). Each change is POSTED to that board with NO LLM and nobody woken: every agent that follows the board sees it on its next turn. Use it to keep several agents up with one feed (today's headlines, a status) that a single monitor fetches. Pair with format_script to trim the change to a few lines; a post is at most 600 characters."},
+				"bulletin":         {Type: "string", Description: "Optional: the name of a bulletin board (Knowledge, Bulletins). Each change is POSTED to that board with NO LLM and nobody woken: every agent that follows the board sees it on its next turn. Use it to keep several agents up with one feed (today's headlines, a status) that a single monitor fetches. Pair with format_script to trim the change to a few lines on a board read every turn (a post there is cut at 1,200 characters; on a board read on request, at 8,000)."},
 				"deliver_to":       {Type: "string", Description: "Optional: a chat_id from list_chats (e.g. \"any;+;chat872212368359368118\"). When set, the formatted alert is posted DIRECTLY to THAT conversation with NO LLM, instead of waking you in this thread: use it to route a watch/http_poll alert straight to a group chat or other channel. Setting it forces notify=\"direct\" to that chat. Omit to alert in this thread per notify."},
 				"interval_seconds": {Type: "number", Description: "http_poll/watch/poll: how often to check, in seconds (minimum 30; 900 = every 15 min, 3600 = hourly)."},
 				"daily_at":         {Type: "string", Description: "http_poll/watch/poll, instead of interval_seconds: check at set times of day, 24-hour HH:MM in the user's zone, \"08:00\" or several, \"08:00,18:00\". Use it for \"each morning\": an interval runs from whenever the monitor was made, not at a time of day."},
@@ -43,6 +43,7 @@ func createEventMonitorToolDef(sess *ToolSession, owner, agentID string) AgentTo
 				"regex":            {Type: "string", Description: "http_poll: alternative extraction, first capture group of this regex against the body."},
 				"compare_op":       {Type: "string", Description: "http_poll: one of < > <= >= == != contains. Fire when extracted_value <op> threshold is true."},
 				"threshold":        {Type: "string", Description: "http_poll: the value compared against (a number for < > <= >=)."},
+				"force":            {Type: "boolean", Description: "Make it even though a board the agent follows already carries the same check (refused otherwise)."},
 			},
 			Required: []string{"name", "kind"},
 		},
@@ -163,6 +164,9 @@ func createEventMonitorToolDef(sess *ToolSession, owner, agentID string) AgentTo
 				} else if m.Regex != "" {
 					extractDesc = "a regex match"
 				}
+				if why := followedBoardDuplicate(owner, m, args); why != "" {
+					return "", errors.New(why)
+				}
 				SaveEventMonitor(RootDB, m)
 				if err := ScheduleEventMonitor(RootDB, m); err != nil {
 					return "", fmt.Errorf("saved but scheduling failed: %w", err)
@@ -186,6 +190,9 @@ func createEventMonitorToolDef(sess *ToolSession, owner, agentID string) AgentTo
 					reqArg{"tool_name", m.ToolName, "the tool invoked each interval, whose output is hashed to detect a change"},
 				); err != nil {
 					return "", err
+				}
+				if why := followedBoardDuplicate(owner, m, args); why != "" {
+					return "", errors.New(why)
 				}
 				// Seed the change baseline now from a known-good probe, so the
 				// first poll detects a REAL change instead of firing on the
@@ -225,6 +232,9 @@ func createEventMonitorToolDef(sess *ToolSession, owner, agentID string) AgentTo
 			// the channel agent creating the monitor (which exists and can
 			// self-check with its own tools) so the monitor never saves broken.
 			m.CheckAgent = resolveCheckAgent(sess, owner, wantAgent, agentID)
+			if why := followedBoardDuplicate(owner, m, args); why != "" {
+				return "", errors.New(why)
+			}
 			SaveEventMonitor(RootDB, m)
 			if err := ScheduleEventMonitor(RootDB, m); err != nil {
 				return "", fmt.Errorf("saved but scheduling failed: %w", err)
@@ -261,40 +271,87 @@ func listEventMonitorsToolDef(owner, controllerAgentID string) AgentToolDef {
 			var b strings.Builder
 			fmt.Fprintf(&b, "%d event monitor(s):\n", len(ms))
 			for _, m := range ms {
-				state := "active"
-				if m.Paused {
-					state = "paused"
-				}
-				fmt.Fprintf(&b, "- %s [%s, %s]", m.Name, m.Kind, state)
-				switch m.Kind {
-				case EventKindPoll:
-					fmt.Fprintf(&b, ": every %ds via %q", m.IntervalSeconds, m.CheckAgent)
-				case EventKindHTTP:
-					fmt.Fprintf(&b, ": every %ds fetch %s, value %s %s", m.IntervalSeconds, m.URL, m.CompareOp, m.Threshold)
-				case EventKindWebhook:
-					fmt.Fprintf(&b, ": POST .../orchestrate/api/operator/event/%s", m.Token)
-				case EventKindTimer:
-					fmt.Fprintf(&b, ": goes off %s", m.FireAt.In(UserLocation(owner)).Format("Mon Jan 2 3:04 PM MST"))
-				}
-				if !m.LastFired.IsZero() {
-					fmt.Fprintf(&b, "; last fired %s", m.LastFired.Local().Format("Jan 2 3:04 PM"))
-				}
-				b.WriteString(lastCheckNote(m))
-				b.WriteString(nextCheckNote(m, time.Now()))
-				if lbl := m.FireLabel(); lbl != "" {
-					fmt.Fprintf(&b, "; %s", lbl)
-				}
-				if lbl := objectiveStateLabel(monitorObjective(m)); lbl != "" {
-					fmt.Fprintf(&b, "; %s", lbl)
-				}
-				if lbl := m.StuckLabel(); lbl != "" {
-					fmt.Fprintf(&b, "; %s", lbl)
-				}
+				b.WriteString(monitorStatusLine(m, owner))
 				b.WriteString("\n")
 			}
 			return strings.TrimSpace(b.String()), nil
 		},
 	}
+}
+
+// followedBoardDuplicate is why m is not made, "" when it may be: a monitor
+// of the owner's already checks the same source and posts to a board the
+// agent m belongs to follows, so the check would run twice and that agent
+// already has what it finds. The answer names the monitor and the board, so
+// the agent reads the board instead. force (args) makes it anyway.
+func followedBoardDuplicate(owner string, m EventMonitor, args map[string]any) string {
+	if v, _ := args["force"].(bool); v || orchestrateBaseDB == nil {
+		return ""
+	}
+	udb := UserDB(orchestrateBaseDB, owner)
+	a, ok := loadAgent(udb, m.WakeAgent)
+	if !ok {
+		return ""
+	}
+	for _, b := range listBulletins(udb) {
+		if !agentFollows(a, b) {
+			continue
+		}
+		// The same source, delivered to this board: FindDuplicateMonitors
+		// compares both, so the candidate is put on the board to ask.
+		probe := m
+		probe.Notify, probe.Bulletin, probe.DeliverChatID = monitorNotifyBulletin, b.Name, ""
+		dups := FindDuplicateMonitors(RootDB, probe)
+		if len(dups) == 0 {
+			continue
+		}
+		how := "it is on " + chFirst(a.Name, a.ID) + "'s turns"
+		if b.onRequest() {
+			how = "read it with " + bulletinToolName + " action=\"read\""
+		}
+		return fmt.Sprintf("the monitor %q already checks this and posts to the board %q, which %s follows: %s. Make this one only if it must check differently, with force=true.",
+			dups[0], b.Name, chFirst(a.Name, a.ID), how)
+	}
+	return ""
+}
+
+// monitorStatusLine is one monitor for a listing: its name, kind and state,
+// what it checks and how often, when it last fired, its latest and next
+// check, and its fire, objective and stuck labels.
+func monitorStatusLine(m EventMonitor, owner string) string {
+	var b strings.Builder
+	state := "active"
+	if m.Paused {
+		state = "paused"
+	}
+	fmt.Fprintf(&b, "- %s [%s, %s]", m.Name, m.Kind, state)
+	switch m.Kind {
+	case EventKindPoll:
+		fmt.Fprintf(&b, ": every %ds via %q", m.IntervalSeconds, m.CheckAgent)
+	case EventKindHTTP:
+		fmt.Fprintf(&b, ": every %ds fetch %s, value %s %s", m.IntervalSeconds, m.URL, m.CompareOp, m.Threshold)
+	case EventKindWatch:
+		fmt.Fprintf(&b, ": every %ds run %s, on a change", m.IntervalSeconds, m.ToolName)
+	case EventKindWebhook:
+		fmt.Fprintf(&b, ": POST .../orchestrate/api/operator/event/%s", m.Token)
+	case EventKindTimer:
+		fmt.Fprintf(&b, ": goes off %s", m.FireAt.In(UserLocation(owner)).Format("Mon Jan 2 3:04 PM MST"))
+	}
+	if !m.LastFired.IsZero() {
+		fmt.Fprintf(&b, "; last fired %s", m.LastFired.Local().Format("Jan 2 3:04 PM"))
+	}
+	b.WriteString(lastCheckNote(m))
+	b.WriteString(nextCheckNote(m, time.Now()))
+	if lbl := m.FireLabel(); lbl != "" {
+		fmt.Fprintf(&b, "; %s", lbl)
+	}
+	if lbl := objectiveStateLabel(monitorObjective(m)); lbl != "" {
+		fmt.Fprintf(&b, "; %s", lbl)
+	}
+	if lbl := m.StuckLabel(); lbl != "" {
+		fmt.Fprintf(&b, "; %s", lbl)
+	}
+	return b.String()
 }
 
 func deleteEventMonitorToolDef(owner, controllerAgentID string) AgentToolDef {

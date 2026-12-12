@@ -19,14 +19,15 @@ func bulletinsToolDef(t *chatTurn) AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name: "bulletins",
-			Description: "Set up bulletin boards: short notices every following agent sees on each of its turns (today's headlines, a status, a message of the day). " +
-				"A board is filled by an agent allowed to post to it (it gets a bulletin_board tool that posts and clears, so give it a schedule or a job that calls it), or by a watch monitor created with bulletin=<board>, which posts with no model at all. " +
-				"Actions: list; create {name, desc, ttl_hours (how long a post stays current, 0 = always)}; allow_poster {board, agent, on}; follow {board, agent or \"all\", on}.",
+			Description: "Set up bulletin boards: notices following agents see on each turn (headlines, a status), or on a board read on request, a pointer to read it when it matters (a monitor's output). " +
+				"Filled by an agent allowed to post (it gets a bulletin_board tool; give it a schedule or job that calls it), or by a monitor made with bulletin=<board>, no model. " +
+				"Actions: list; create {name, desc, ttl_hours (0 = always current), reading}; allow_poster {board, agent, on}; follow {board, agent or \"all\", on}.",
 			Parameters: map[string]ToolParam{
 				"action":    {Type: "string", Enum: []string{"list", "create", "allow_poster", "follow"}, Description: "What to do."},
 				"name":      {Type: "string", Description: "(create) The board's name: letters, digits, - or _, e.g. news."},
 				"desc":      {Type: "string", Description: "(create) What it carries."},
 				"ttl_hours": {Type: "number", Description: "(create) Hours a post stays current; 0 means it never goes out of date."},
+				"reading":   {Type: "string", Enum: []string{"turn", "request"}, Description: "(create) turn (default) or request."},
 				"board":     {Type: "string", Description: "(allow_poster, follow) The board."},
 				"agent":     {Type: "string", Description: "(allow_poster, follow) The agent, by name or id; for follow, \"all\" means every agent."},
 				"on":        {Type: "boolean", Description: "(allow_poster, follow) true to grant or follow (default), false to take it away."},
@@ -49,8 +50,8 @@ func bulletinsToolDef(t *chatTurn) AgentToolDef {
 				var b strings.Builder
 				for _, bb := range boards {
 					row := bulletinRow(bb, agents, UserLocation(t.user))
-					fmt.Fprintf(&b, "- %s: %s. Followed by %s; posted to by %s; %s; %s\n",
-						bb.Name, chFirst(bb.Desc, "no description"), row["followers"], row["posters"], row["posted"], row["ttl"])
+					fmt.Fprintf(&b, "- %s: %s. Followed by %s; posted to by %s; %s; %s; read %s\n",
+						bb.Name, chFirst(bb.Desc, "no description"), row["followers"], row["posters"], row["posted"], row["ttl"], strings.ToLower(row["reading"].(string)))
 				}
 				return b.String(), nil
 			case "create":
@@ -65,7 +66,7 @@ func bulletinsToolDef(t *chatTurn) AgentToolDef {
 				if f, ok := args["ttl_hours"].(float64); ok && f > 0 {
 					ttl = int(f)
 				}
-				if err := saveBulletin(t.udb, bulletinBoard{Name: name, Desc: strings.TrimSpace(stringArg(args, "desc")), TTLHours: ttl, Created: time.Now()}); err != nil {
+				if err := saveBulletin(t.udb, bulletinBoard{Name: name, Desc: strings.TrimSpace(stringArg(args, "desc")), TTLHours: ttl, Reading: bulletinReadingSetting(stringArg(args, "reading")), Created: time.Now()}); err != nil {
 					return "", err
 				}
 				return fmt.Sprintf("Created board %q. Nobody follows it or may post to it yet: set both with allow_poster and follow.", name), nil
