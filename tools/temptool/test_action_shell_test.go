@@ -306,6 +306,8 @@ func TestAFailedToolCarriesTheHostsAdvice(t *testing.T) {
 		// A provider refusing the content is the request, not the tool.
 		{"HTTP 400 Bad Request\n[The provider REFUSED THE CONTENT of the request ...]\n{}", nil, false, ""},
 		{"Error: API returned 400: [The provider REFUSED THE CONTENT ...]\n[exit: exit status 1]", nil, false, ""},
+		// A server that said in words why it refused the call: the tool works.
+		{"HTTP 400 Bad Request\n[The server answered HTTP 400 and SERVER SAID WHY ...]\n{\"message\":\"Incorrect answer\"}", nil, false, ""},
 		// Output cut at a size cap reads as a success and is not one.
 		{"HTTP 200 OK\n{\"data\":\"SUQz\n... [TRUNCATED: the response exceeded the 256KB cap]", nil, true, failureCut},
 		{"{\"data\":\"SUQz\n... [TRUNCATED: showing lines 1-1 of 1 total (60000 chars).]", nil, true, failureCut},

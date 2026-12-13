@@ -38,6 +38,7 @@ import (
 	"net/http"
 	"net/url"
 	"path"
+	"slices"
 	"sort"
 	"strconv"
 	"strings"
@@ -887,6 +888,47 @@ var contentRefusalMarkers = []string{
 	"prohibited", "content_blocked", "content blocked", "content_filter", "content filter",
 	"safety", "moderation", "usage policy", "use policy", "content policy",
 	"input blocked", "prompt blocked", "blocked by", "responsible ai",
+}
+
+// serverReason is the reason a 4xx body gives in words, or "" when it gives
+// none: the first of message, detail, error_description or error (as text,
+// or the message inside an error object) that says more than a status
+// phrase such as "Bad Request".
+func serverReason(body []byte) string {
+	var m map[string]any
+	if json.Unmarshal(body, &m) != nil {
+		return ""
+	}
+	for _, k := range []string{"message", "detail", "error_description", "error"} {
+		v := m[k]
+		if o, ok := v.(map[string]any); ok {
+			v = o["message"]
+		}
+		r, _ := v.(string)
+		r = strings.TrimSpace(r)
+		if len(r) < 4 || isStatusPhrase(r) {
+			continue
+		}
+		return r
+	}
+	return ""
+}
+
+// isStatusPhrase reports whether s only restates an HTTP status ("Bad
+// Request", "Unprocessable Entity", "400 Bad Request").
+func isStatusPhrase(s string) bool {
+	s = strings.ToLower(strings.Trim(strings.TrimSpace(s), ".!"))
+	for code := 400; code < 600; code++ {
+		t := strings.ToLower(http.StatusText(code))
+		if t != "" && (s == t || s == strconv.Itoa(code)+" "+t) {
+			return true
+		}
+	}
+	switch s {
+	case "error", "invalid request", "validation error", "validation failed", "request failed":
+		return true
+	}
+	return false
 }
 
 // contentRefusal reports whether an error body is a provider declining the
@@ -3722,6 +3764,15 @@ func (ac *apiCall) reply() bool {
 		// working tool. The fixed phrase REFUSED THE CONTENT is also how a
 		// custom tool's failure reader tells a refusal from a broken tool.
 		sb.WriteString(secureAPIRefusalNote + "\n")
+	} else if s := ac.resp.StatusCode; slices.Contains(secureAPIReasonNoteStatuses, s) && serverReason(ac.bodyBytes) != "" {
+		// The server said in words why it refused: a rule of the service
+		// or a value that was wrong. The shape hint told an agent its
+		// path was wrong over "You can't vote on your own post", and the
+		// second such reply had it told moltbook "looks broken", so it
+		// wrote into its notes that the service misgrades correct answers.
+		// The fixed phrase SERVER SAID WHY is how a custom tool's failure
+		// reader tells this from a broken tool.
+		sb.WriteString(secureAPIReasonNote(s) + "\n")
 	} else if s := ac.resp.StatusCode; s == 400 || s == 404 || s == 405 || s == 422 {
 		sb.WriteString(secureAPIShapeNote(s) + "\n")
 	}
@@ -6092,6 +6143,20 @@ const (
 // secureAPIShapeNoteStatuses are the request-shape statuses that get
 // secureAPIShapeNote.
 var secureAPIShapeNoteStatuses = []int{400, 404, 405, 422}
+
+// secureAPIReasonNoteStatuses are the statuses whose body is read for the
+// server's own reason (serverReason), and get secureAPIReasonNote when it
+// gives one. 404 and 405 stay with the shape note: they point at the path.
+// 403 is left out: forbidden is about the account, and a lent key's own note
+// says so.
+var secureAPIReasonNoteStatuses = []int{400, 409, 422}
+
+// secureAPIReasonNote is for a 4xx whose body says why in words. It carries
+// no part of the body: a framework note is left out of the injection scan,
+// so what the service said must stay outside it.
+func secureAPIReasonNote(status int) string {
+	return fmt.Sprintf("[The server answered HTTP %d and SERVER SAID WHY, in its own words below. Read that first. If it is about what you sent (a wrong value, something the service does not allow), change that and do not send the same thing again. If it names a parameter or a path, fix the request. The tool reached the service and is working: do not rebuild it, switch it to a shell, or ask for the credential to be changed over this.]", status)
+}
 
 func secureAPIShapeNote(status int) string {
 	return fmt.Sprintf("[The server RESPONDED with HTTP %d: it is reachable and speaking HTTP, so the credential and protocol are FINE. A %d means the PATH, QUERY PARAMS, or BODY are wrong FOR THIS ENDPOINT, iterate the request: try a different path/params, copy the shape of a working sibling tool on this credential (check_credential lists them), or read the provider's HTTP-API docs. Do NOT switch this tool to shell/telnet, and do NOT ask the user to reconfigure the credential, over a 4xx.]", status, status)

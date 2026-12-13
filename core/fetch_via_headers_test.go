@@ -201,10 +201,60 @@ func TestAContentRefusalIsNotAShapeError(t *testing.T) {
 	if !strings.Contains(out, "REFUSED THE CONTENT") || !strings.Contains(out, "describe the style") || strings.Contains(out, "PATH, QUERY PARAMS") {
 		t.Errorf("a content refusal should get the rephrase hint, not the shape hint:\n%s", out)
 	}
-	body = `{"error":{"message":"Unknown name \"input\": Cannot find field."}}`
+	body = `{"error":"Bad Request"}`
 	out, _ = s.DispatchToolCallArgs(nil, "gen", map[string]any{"url": srv.URL + "/gen", "method": "POST", "body": "{}"})
-	if strings.Contains(out, "REFUSED THE CONTENT") || !strings.Contains(out, "PATH, QUERY PARAMS") {
-		t.Errorf("a real shape error keeps the shape hint:\n%s", out)
+	if strings.Contains(out, "REFUSED THE CONTENT") || strings.Contains(out, "SERVER SAID WHY") || !strings.Contains(out, "PATH, QUERY PARAMS") {
+		t.Errorf("a 400 that gives no reason keeps the shape hint:\n%s", out)
+	}
+}
+
+// A 4xx that says in words why it was refused is the call's, not the tool's:
+// the shape hint told an agent its path was wrong over "You can't vote on your
+// own post", and a second such reply had it told the tool "looks broken". A
+// field the server names still gets fixed: the note says to.
+func TestAServerThatSaysWhyGetsTheReasonNote(t *testing.T) {
+	var body string
+	status := http.StatusBadRequest
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(body))
+	}))
+	defer srv.Close()
+	s := &SecureAPI{db: &DBase{Store: kvlite.MemStore()}}
+	if err := s.Save(SecureCredential{Name: "svc", Type: SecureCredNone, BaseURL: srv.URL}, ""); err != nil {
+		t.Fatal(err)
+	}
+	call := func() string {
+		out, _ := s.DispatchToolCallArgs(nil, "svc", map[string]any{"url": srv.URL + "/x", "method": "POST", "body": "{}"})
+		return out
+	}
+	for _, c := range []struct {
+		status int
+		body   string
+		reason bool
+	}{
+		{400, `{"error":"Bad Request","message":"You can't vote on your own post"}`, true},
+		{400, `{"message":"Incorrect answer","hint":"Double-check your math"}`, true},
+		{400, `{"error":{"message":"Unknown name \"input\": Cannot find field."}}`, true},
+		{422, `{"detail":"title must not be empty"}`, true},
+		{409, `{"error":"already following this account"}`, true},
+		{400, `{"error":"Bad Request","message":"400 Bad Request"}`, false},
+		{400, `{"message":"Invalid request."}`, false},
+		{400, `not json`, false},
+		{404, `{"message":"no such post"}`, false},
+	} {
+		status, body = c.status, c.body
+		out := call()
+		if got := strings.Contains(out, "SERVER SAID WHY"); got != c.reason {
+			t.Errorf("%d %s: reason note=%v, want %v:\n%s", c.status, c.body, got, c.reason, out)
+		}
+		if c.reason && strings.Contains(out, "PATH, QUERY PARAMS") {
+			t.Errorf("%d %s: a reason in words still got the shape hint", c.status, c.body)
+		}
+		if strings.Contains(out, secureAPIReasonNote(c.status)) && strings.Contains(secureAPIReasonNote(c.status), c.body) {
+			t.Errorf("the note carries the service's words, which would take them out of the injection scan")
+		}
 	}
 }
 

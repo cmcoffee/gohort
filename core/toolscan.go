@@ -881,5 +881,8 @@ func withoutFrameworkAdvice(content string) string {
 	for _, status := range secureAPIShapeNoteStatuses {
 		content = strings.ReplaceAll(content, secureAPIShapeNote(status), "")
 	}
+	for _, status := range secureAPIReasonNoteStatuses {
+		content = strings.ReplaceAll(content, secureAPIReasonNote(status), "")
+	}
 	return skillApplyLead.ReplaceAllString(content, "")
 }

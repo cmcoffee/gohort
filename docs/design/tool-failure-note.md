@@ -1,6 +1,6 @@
 # When "looks broken" fires
 
-Status: proposal, 2026-12-12. Nothing built. No stored shape changes, no migration.
+Status: BUILT 0.9.1054 (2026-12-12) as recommended: a server-explained 4xx never draws the Builder offer; read on 400, 409 and 422 (403 left to its lent-key note). No stored shape changes, no migration.
 
 ## What happened
 

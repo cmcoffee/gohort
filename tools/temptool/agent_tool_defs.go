@@ -749,6 +749,13 @@ func toolRunFailure(out string, err error) (failed bool, why string) {
 	if strings.Contains(out, "REFUSED THE CONTENT") || (err != nil && strings.Contains(err.Error(), "REFUSED THE CONTENT")) {
 		return false, ""
 	}
+	// The same for a server that said in words why it refused the call (a
+	// rule of the service, a wrong value): the tool reached it and works.
+	// Counted, "You can't vote on your own post" twice told an agent
+	// moltbook "looks broken", and it wrote that the service misgrades.
+	if strings.Contains(out, "SERVER SAID WHY") || (err != nil && strings.Contains(err.Error(), "SERVER SAID WHY")) {
+		return false, ""
+	}
 	if err != nil {
 		e := strings.ToLower(err.Error())
 		// Refused before it ran for what the CALL left out: the tool never

@@ -326,7 +326,7 @@ func TestFrameworkNotesAreLeftOutOfTheScan(t *testing.T) {
 	}
 	scan := NewToolScanner(chat, nil) // no cache: with the notes out, each case below is the same bytes
 	body := `{"error":"no such submolt","hint":"see the docs at example.test"}`
-	notes := []string{secureAPIShapeNote(404), secureAPIRefusalNote, secureAPIHTMLPageNote,
+	notes := []string{secureAPIShapeNote(404), secureAPIReasonNote(400), secureAPIRefusalNote, secureAPIHTMLPageNote,
 		strings.TrimSuffix(skillInstructionsBlock(SkillRecord{ID: "s1", Name: "Linux Senior Systems Admin", Instructions: "Read logs newest first."}, nil), "\n\n---\n")}
 	for _, note := range notes {
 		seen = ""
