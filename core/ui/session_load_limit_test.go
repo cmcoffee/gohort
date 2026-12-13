@@ -88,6 +88,23 @@ func TestShowEarlierKeepsThePosition(t *testing.T) {
 	}
 }
 
+// Coming back to a thread whose turn finished while you were away reloads it
+// keeping what was loaded, the same flag a "Show earlier" press uses. Only the
+// press captures an anchor, and the restore's fallback without one is the very
+// top: that reload opened the thread at its first message. Only a captured
+// anchor holds the position; any other open ends at the bottom.
+func TestAReloadWithoutAShowEarlierPressEndsAtTheBottom(t *testing.T) {
+	path := filepath.Join("assets", "runtime", "30_agent_loop_panel.js")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatalf("reading %s: %v", path, err)
+	}
+	src := string(b)
+	if !strings.Contains(src, "if (keepLimit && earlierAnchor) {\n          convoStickToBottom = false;\n          restoreEarlierAnchor();\n        } else {\n          settleConvoScroll();") {
+		t.Error("an open that keeps the loaded messages restores a position even with no Show earlier press, so it lands at the top")
+	}
+}
+
 // A "Show earlier" press must not blank the pane while it fetches. The wipe
 // used to run before the request was even sent, so the reader stared at an
 // empty panel for a whole round trip — to be handed back content they already

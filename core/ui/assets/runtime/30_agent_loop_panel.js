@@ -9226,7 +9226,13 @@
         // opening wherever the scrollbar happened to be. It looked intermittent
         // because a rebuild sometimes fires a scroll event whose handler
         // recomputes the flag back to true, and sometimes does not.
-        if (keepLimit) {
+        //
+        // keepLimit alone is not that press: a thread whose turn finished while
+        // the reader was away is reloaded with it too, to keep what was loaded,
+        // and with no anchor captured the restore fell back to the very top. So
+        // only a captured anchor holds the position; that reload ends at the
+        // bottom like any other open.
+        if (keepLimit && earlierAnchor) {
           convoStickToBottom = false;
           restoreEarlierAnchor();
         } else {
