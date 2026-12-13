@@ -92,16 +92,43 @@ func TestShowEarlierKeepsThePosition(t *testing.T) {
 // keeping what was loaded, the same flag a "Show earlier" press uses. Only the
 // press captures an anchor, and the restore's fallback without one is the very
 // top: that reload opened the thread at its first message. Only a captured
-// anchor holds the position; any other open ends at the bottom.
-func TestAReloadWithoutAShowEarlierPressEndsAtTheBottom(t *testing.T) {
+// anchor holds the position; any other open lands like a reopened thread, at
+// the start of the reader's last message.
+func TestAReloadWithoutAShowEarlierPressLandsOnTheLastMessage(t *testing.T) {
 	path := filepath.Join("assets", "runtime", "30_agent_loop_panel.js")
 	b, err := os.ReadFile(path)
 	if err != nil {
 		t.Fatalf("reading %s: %v", path, err)
 	}
 	src := string(b)
-	if !strings.Contains(src, "if (keepLimit && earlierAnchor) {\n          convoStickToBottom = false;\n          restoreEarlierAnchor();\n        } else {\n          settleConvoScroll();") {
+	if !strings.Contains(src, "if (keepLimit && earlierAnchor) {\n          convoStickToBottom = false;\n          restoreEarlierAnchor();\n        } else {\n          settleConvoOnLastMessage();") {
 		t.Error("an open that keeps the loaded messages restores a position even with no Show earlier press, so it lands at the top")
+	}
+}
+
+// A reopened thread lands at the start of the reader's last message, in both
+// chat panels, so a long reply reads from its start; a thread with no message
+// of the reader's settles at the bottom. The app chat's replay queues a pin to
+// the bottom per message, so the landing must hold those off or they undo it.
+func TestAReopenedThreadLandsOnTheLastMessage(t *testing.T) {
+	read := func(name string) string {
+		b, err := os.ReadFile(filepath.Join("assets", "runtime", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	agent := read("30_agent_loop_panel.js")
+	for _, want := range []string{"e.role !== 'user'", "if (!last) { settleConvoScroll(); return; }", "convoLog.scrollTop += below - 8;"} {
+		if !strings.Contains(agent, want) {
+			t.Errorf("the agent panel's reopen landing lost %q", want)
+		}
+	}
+	chat := read("20_chat_panel.js")
+	for _, want := range []string{"landOnLastUserMessage();\n        loadSessions();", "if (Date.now() < pinHeldUntil) return;", "pinHeldUntil = Date.now() + 400;", "querySelectorAll('.ui-chat-msg.user')"} {
+		if !strings.Contains(chat, want) {
+			t.Errorf("the chat panel's reopen landing lost %q", want)
+		}
 	}
 }
 

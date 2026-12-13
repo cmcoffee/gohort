@@ -3715,6 +3715,48 @@
       }
     }
 
+    // settleConvoOnLastMessage is where a reopened thread lands: the top of
+    // the reader's last message at the top of the pane, so the reply to it
+    // reads from its start, not from its end. When everything below that
+    // message fits on screen the pane cannot scroll that far and it is
+    // simply the bottom. A thread with no message of the reader's (a new
+    // one, a channel the agent posts to) settles at the bottom.
+    //
+    // Opening only. A live turn still follows the bottom (the read-from-top
+    // experiment for live replies was reverted); this is where you come
+    // BACK to. Held like settleConvoScroll while the layout settles, since
+    // content above the message (markdown, images) moves it down as it
+    // mounts, and let go the moment the reader scrolls.
+    function settleConvoOnLastMessage() {
+      var last = null, lastTop = -Infinity;
+      for (var k in msgEls) {
+        var e = msgEls[k];
+        if (!e || e.role !== 'user' || !e.bubble || e.bubble.parentNode !== convoLog) continue;
+        var top = e.bubble.getBoundingClientRect().top;
+        if (top >= lastTop) { lastTop = top; last = e.bubble; }
+      }
+      if (!last) { settleConvoScroll(); return; }
+      convoReaderLeft = false;
+      var place = function() {
+        if (convoReaderLeft || Date.now() < convoHoldUntil || !last.parentNode) return;
+        var below = last.getBoundingClientRect().top - convoLog.getBoundingClientRect().top;
+        convoLog.scrollTop += below - 8;
+        convoStickToBottom = convoIsAtBottom();
+      };
+      place();
+      if (typeof requestAnimationFrame === 'function') requestAnimationFrame(place);
+      setTimeout(place, 60);
+      setTimeout(place, 250);
+      var imgs = convoLog.querySelectorAll('img');
+      for (var i = 0; i < imgs.length; i++) {
+        (function(img) {
+          if (img.complete) return;
+          img.addEventListener('load', place, {once: true});
+          img.addEventListener('error', place, {once: true});
+        })(imgs[i]);
+      }
+    }
+
     convoLog.addEventListener('scroll', function() {
       // Debounce — scrollend would be cleaner but it has spotty
       // browser support. 120ms is short enough to feel responsive
@@ -9230,13 +9272,13 @@
         // keepLimit alone is not that press: a thread whose turn finished while
         // the reader was away is reloaded with it too, to keep what was loaded,
         // and with no anchor captured the restore fell back to the very top. So
-        // only a captured anchor holds the position; that reload ends at the
-        // bottom like any other open.
+        // only a captured anchor holds the position; that reload lands like
+        // any other open, at the start of the reader's last message.
         if (keepLimit && earlierAnchor) {
           convoStickToBottom = false;
           restoreEarlierAnchor();
         } else {
-          settleConvoScroll();
+          settleConvoOnLastMessage();
         }
         loadSessions();
         // Channel threads are append-only and fed server-side (from the

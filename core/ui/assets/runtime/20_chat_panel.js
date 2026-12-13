@@ -580,7 +580,7 @@
         // "New chat" when blank). Desktop ignores it via CSS.
         if (s && s[titleF]) mobileTitle.textContent = s[titleF];
         else mobileTitle.textContent = 'Untitled';
-        scrollToBottom();
+        landOnLastUserMessage();
         loadSessions();
       }).catch(function(err){
         thread.appendChild(el('div', {class: 'ui-chat-error'}, ['Failed to load: ' + err.message]));
@@ -821,10 +821,33 @@
       // Run twice (rAF + 100ms timeout) to also catch the case where a
       // markdown re-render or <details> expansion changes height after
       // the first frame.
-      var pin = function() { thread.scrollTop = thread.scrollHeight; };
+      var pin = function() {
+        if (Date.now() < pinHeldUntil) return;
+        thread.scrollTop = thread.scrollHeight;
+      };
       pin();
       requestAnimationFrame(pin);
       setTimeout(pin, 100);
+    }
+    // A reopened thread lands at the top of the reader's last message, so
+    // the reply to it reads from its start; when the rest fits on screen
+    // that is the bottom. The replay queued a pin to the bottom for every
+    // message, so those are held off while the landing settles. A thread
+    // with no message of the reader's ends at the bottom.
+    var pinHeldUntil = 0;
+    function landOnLastUserMessage() {
+      var users = thread.querySelectorAll('.ui-chat-msg.user');
+      var last = users.length ? users[users.length - 1] : null;
+      if (!last) { scrollToBottom(); return; }
+      pinHeldUntil = Date.now() + 400;
+      var place = function() {
+        if (!last.parentNode) return;
+        thread.scrollTop += last.getBoundingClientRect().top - thread.getBoundingClientRect().top - 8;
+      };
+      place();
+      requestAnimationFrame(place);
+      setTimeout(place, 150);
+      setTimeout(place, 350);
     }
 
     // Per-round stats footer, attached to the assistant bubble that
