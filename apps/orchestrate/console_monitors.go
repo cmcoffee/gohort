@@ -471,6 +471,10 @@ type consoleMonitorRow struct {
 	// no choice of agent fixes a hostname that does not resolve.
 	Relinkable bool   `json:"_relinkable,omitempty"`
 	Agent      string `json:"_agent,omitempty"` // hidden; the agent it wakes, named on the fleet Scheduler
+	// Bridge: made by the bridge tool, so it can deliver into a channel;
+	// Hooked: it does now. They gate Deliver to a channel and Detach.
+	Bridge bool `json:"_bridge,omitempty"`
+	Hooked bool `json:"_hooked,omitempty"`
 	// Done: it stopped because it finished, so the Scheduler files it under
 	// Done and the cleanup removes it unless Kept (done_schedules.go).
 	Done bool `json:"_done,omitempty"`
@@ -636,9 +640,55 @@ func consoleMonitorRows(user, agentID string) []consoleMonitorRow {
 			// "everything resolves and the checks keep failing" (does not), and
 			// only the first is repaired by re-pointing it. See ParkCauseOf.
 			Relinkable: m.StopCause() == MonitorStopBroken,
+			Bridge:     isBridgeMonitor(m),
+			Hooked:     isBridgeMonitor(m) && strings.TrimSpace(m.WakeChannel) != "",
 			Done:       done, Kept: done && doneKept(schedKindMonitor, user, m.Name)})
 	}
 	return rows
+}
+
+// handleConsoleMonitorChannels is the Deliver to a channel picker: the
+// person's channels as {value, label}. A bridge delivers into any of them,
+// one another bridge delivers into included: it is a destination, not a
+// binding.
+func (T *OrchestrateApp) handleConsoleMonitorChannels(c *jsonapi.Call) (any, error) {
+	out := []map[string]string{}
+	for _, ch := range ListChannels(RootDB, c.User) {
+		label := strings.TrimSpace(ch.Name)
+		if label == "" {
+			label = ch.ID
+		}
+		out = append(out, map[string]string{"value": ch.ID, "label": label})
+	}
+	return out, nil
+}
+
+// handleConsoleMonitorDeliver points a bridge's changes into the channel
+// picked (?value=), where that channel's agent reacts to them. The bridge
+// tool's update does the same through setBridgeChannel.
+func (T *OrchestrateApp) handleConsoleMonitorDeliver(c *jsonapi.Call, _ struct{}) (any, error) {
+	name := strings.TrimSpace(c.R.URL.Query().Get("id"))
+	channelID := strings.TrimSpace(c.R.URL.Query().Get("value"))
+	if name == "" || channelID == "" {
+		return nil, jsonapi.BadRequest("id and value (the channel) are required")
+	}
+	if _, err := setBridgeChannel(c.User, name, channelID); err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	return jsonapi.Empty(http.StatusNoContent), nil
+}
+
+// handleConsoleMonitorDetach takes a bridge off its channel: its changes
+// wake its agent's own thread again.
+func (T *OrchestrateApp) handleConsoleMonitorDetach(c *jsonapi.Call, _ struct{}) (any, error) {
+	name := strings.TrimSpace(c.R.URL.Query().Get("id"))
+	if name == "" {
+		return nil, jsonapi.BadRequest("id is required")
+	}
+	if _, err := setBridgeChannel(c.User, name, ""); err != nil {
+		return nil, jsonapi.NotFound(err.Error())
+	}
+	return jsonapi.Empty(http.StatusNoContent), nil
 }
 
 func (T *OrchestrateApp) handleConsoleMonitorDelete(c *jsonapi.Call, _ struct{}) (any, error) {

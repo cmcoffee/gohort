@@ -126,8 +126,9 @@ Each step ships on its own and leaves nothing half-moved:
    messaging, identity fields), off the Bridges page. Account: an "MCP
    endpoint" section after API keys. A ToggleGroup now reloads when its
    source is invalidated, so the switch follows the stop button. (0.9.1049)
-4. Agent page monitor list: Deliver to a channel and Detach on bridge
-   monitors.
+4. Agent page monitor list: Deliver to a channel (a picker of the
+   person's channels) and Detach on bridge monitors, through the
+   bridge tool's own setBridgeChannel. (0.9.1050)
 5. Retire the Bridges page and its hub tab. Old `/bridges/` links land on
    Extensions > Integrations. Hand-written help that says "on the Bridges
    page" (`apps/bridges/integrations.go:69` and others) is reworded in the
