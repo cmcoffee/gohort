@@ -14,9 +14,12 @@ import (
 // over a bridge routes to that channel's bound agent.
 
 // handleConversations lists the caller's chats, with which channel (if any)
-// each is currently connected to.
+// each is currently connected to: one bound to the chat, else one that takes
+// every chat on its service. ?service= keeps to one service, as a source's
+// Chats dialog in Integrations asks.
 func (T *Bridges) handleConversations(c *jsonapi.Call) (any, error) {
 	user := c.User
+	only := strings.TrimSpace(c.R.URL.Query().Get("service"))
 	chans := ListChannels(RootDB, user)
 	type row struct {
 		ChatID       string `json:"chat_id"`
@@ -35,11 +38,17 @@ func (T *Bridges) handleConversations(c *jsonapi.Call) (any, error) {
 	}
 	out := []row{}
 	for _, c := range T.convosFor(user, RequestIsAdmin(c.R)) {
-		connected, channelID, autoReply := "", "", false
+		if only != "" && c.Service != only {
+			continue
+		}
+		connected, channelID, autoReply, whole := "", "", false, false
 		for _, ch := range chans {
 			if ch.Service == c.Service && ch.Address != "" && (ch.Address == c.Handle || ch.Address == c.ChatID) {
-				connected, channelID, autoReply = ch.Name, ch.ID, ch.AutoReply
+				connected, channelID, autoReply, whole = ch.Name, ch.ID, ch.AutoReply, false
 				break
+			}
+			if ch.Service == c.Service && ch.Address == "" && connected == "" {
+				connected, channelID, autoReply, whole = ch.Name, ch.ID, ch.AutoReply, true
 			}
 		}
 		// Show curated chats, plus any that are currently connected to a channel
@@ -49,12 +58,15 @@ func (T *Bridges) handleConversations(c *jsonapi.Call) (any, error) {
 		if !c.Added && connected == "" {
 			continue
 		}
-		link, answer := "unlinked", "Not linked to an agent: Edit links it to one."
+		link, answer := "unlinked", "Not linked to an agent: pick it as a channel's Chat to link it."
 		switch {
 		case connected != "" && autoReply:
 			link, answer = "linked", "Answered by "+connected+"."
 		case connected != "":
 			link, answer = "paused", "Linked to "+connected+", with its replies switched off."
+		}
+		if whole && connected != "" {
+			answer = strings.TrimSuffix(answer, ".") + ", which takes every chat on " + ServiceDisplayName(c.Service) + "."
 		}
 		out = append(out, row{
 			ChatID: c.ChatID, Name: firstNonEmpty(c.DisplayName, c.Handle, c.ChatID),

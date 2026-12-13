@@ -321,3 +321,17 @@ func TestAKindOnlyGivesWhatItCan(t *testing.T) {
 		}
 	}
 }
+
+// The Add form shows what a kind's Add hands back to be shown once (a
+// relay's new key): it names ui_show_once, which does nothing for a kind
+// that returns no such thing.
+func TestTheAddFormShowsAKeyOnce(t *testing.T) {
+	app, req := authedExtensions(t)
+	sections.RegisterIntegrationKind(sections.IntegrationKind{Name: "zz_once", Label: "Once", Fields: func(string) []ui.FormField {
+		return []ui.FormField{{Field: "name"}}
+	}, Add: http.NotFoundHandler()})
+	b, _ := json.Marshal(app.integrationsSection(req("GET", "/extensions"), "alice"))
+	if !strings.Contains(string(b), `"on_success":"ui_show_once"`) {
+		t.Error("the Add form does not show a key handed back once")
+	}
+}

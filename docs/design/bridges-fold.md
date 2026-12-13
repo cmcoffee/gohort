@@ -118,8 +118,10 @@ Each step ships on its own and leaves nothing half-moved:
 
 1. Channel editor: add Source and Chat. The Bridges page keeps working
    beside it, and its Link button links through the same code. (0.9.1047)
-2. Integrations: add the Message relay kind (rows, Add mints a key, Revoke,
-   Log) and the Chats action on relay and linked-service rows.
+2. Integrations: add the Message relay kind (rows, Add mints a key shown
+   once through core/ui's ui_show_once, Revoke, Log) and the Chats action
+   on relay and linked-service rows. Teams bots keep the conversations view
+   they already have. (0.9.1048)
 3. Admin > System: the Messaging section (master switch, PANIC, identity
    fields). Account: MCP status.
 4. Agent page monitor list: Deliver to a channel and Detach on bridge

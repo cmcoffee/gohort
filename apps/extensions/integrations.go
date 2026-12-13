@@ -334,6 +334,9 @@ func (T *Extensions) integrationsSection(r *http.Request, user string) ui.Sectio
 				SubmitLabel:  "Add",
 				Fields:       append([]ui.FormField{picker}, fields...),
 				Invalidate:   []string{"api/integrations"},
+				// A kind whose Add makes something shown only once (a relay's
+				// key) returns it as show_once; any other kind returns none.
+				OnSuccess: "ui_show_once",
 			},
 		})
 	}

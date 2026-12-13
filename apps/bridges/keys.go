@@ -127,8 +127,10 @@ func (T *Bridges) handleBridgeList(c *jsonapi.Call) (any, error) {
 		Bridge  string `json:"bridge"`  // "Name (Service)"
 		Name    string `json:"name"`    // the bridge's own name
 		Service string `json:"service"` // its service, as people say it
-		Reach   string `json:"reach"`   // "N channels"
-		Status  string `json:"status"`  // connection state
+		// ServiceID is its service as channels store it, for its Chats.
+		ServiceID string `json:"service_id"`
+		Reach     string `json:"reach"`  // "N channels"
+		Status    string `json:"status"` // connection state
 		// State is the card's pill: on and checked in within two minutes
 		// (connected), on but quiet since (stale), on and never heard from
 		// (never), or switched off (off). Seen says it in a sentence.
@@ -153,15 +155,16 @@ func (T *Bridges) handleBridgeList(c *jsonapi.Call) (any, error) {
 			seen += " Switched off: nothing it brings in reaches an agent."
 		}
 		out = append(out, row{
-			ID:      k.ID,
-			Bridge:  k.Name + " (" + ServiceDisplayName(k.Service) + ")",
-			Name:    k.Name,
-			Service: ServiceDisplayName(k.Service),
-			Reach:   plural(chanCount[k.Service], "channel"),
-			Status:  status,
-			State:   state,
-			Seen:    seen,
-			Enabled: k.Enabled,
+			ID:        k.ID,
+			Bridge:    k.Name + " (" + ServiceDisplayName(k.Service) + ")",
+			Name:      k.Name,
+			Service:   ServiceDisplayName(k.Service),
+			ServiceID: k.Service,
+			Reach:     plural(chanCount[k.Service], "channel"),
+			Status:    status,
+			State:     state,
+			Seen:      seen,
+			Enabled:   k.Enabled,
 		})
 	}
 	return out, nil
