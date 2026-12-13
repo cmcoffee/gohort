@@ -7,6 +7,7 @@ package bridges
 // most, and linking leaves whether the channel answers to the channel.
 
 import (
+	"encoding/json"
 	"net/http"
 	"strings"
 	"testing"
@@ -106,5 +107,71 @@ func TestTheLinkButtonStillAnswers(t *testing.T) {
 	}
 	if ch, _ := GetChannel(RootDB, "alice", "ch-1"); !ch.AutoReply || ch.Address != "chat-alice" {
 		t.Errorf("after the Link button: %+v", ch)
+	}
+}
+
+// A chat linked to a channel goes by one name in both places: the channel's,
+// as the agent's rail shows it. Renaming it in Bridges renames the channel,
+// and unlinking brings back the chat's own name, which was never overwritten.
+func TestALinkedChatGoesByItsChannelsName(t *testing.T) {
+	f := newOwnershipFixture(t)
+	var src messaging.ChannelSourcer = channelThreadsImpl{f.T}
+	SaveChannel(RootDB, Channel{ID: "ch-1", Owner: "alice", Name: "Front desk", AgentID: "a1"})
+	rowName := func() (name, answer string) {
+		t.Helper()
+		w := f.call("alice", http.MethodGet, "/api/conversations", "", f.routes())
+		var rows []struct {
+			ChatID string `json:"chat_id"`
+			Name   string `json:"name"`
+			Answer string `json:"answer"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &rows); err != nil {
+			t.Fatalf("list: %v (%s)", err, w.Body.String())
+		}
+		for _, r := range rows {
+			if r.ChatID == "chat-alice" {
+				return r.Name, r.Answer
+			}
+		}
+		t.Fatal("chat-alice not listed")
+		return "", ""
+	}
+	if n, _ := rowName(); n != "Alice's friend" {
+		t.Errorf("an unlinked chat shows %q, not its own name", n)
+	}
+	if err := src.Link("alice", "ch-1", "imessage", "chat-alice"); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := rowName(); n != "Front desk" {
+		t.Errorf("a linked chat shows %q, not its channel's name", n)
+	}
+	if chats := src.Chats("alice", "imessage"); len(chats) != 1 || chats[0].Label != "Front desk" {
+		t.Errorf("the channel editor's chat list names the chat differently: %+v", chats)
+	}
+	w := f.call("alice", http.MethodGet, "/api/conv-info/chat-alice", "", f.routes())
+	if !strings.Contains(w.Body.String(), `"display_name":"Front desk"`) {
+		t.Errorf("the Rename box opens on another name: %s", w.Body.String())
+	}
+
+	w = f.call("alice", http.MethodPatch, "/api/conversation/chat-alice", `{"display_name":"Reception"}`, f.routes())
+	if w.Code != http.StatusOK {
+		t.Fatalf("rename: %d %s", w.Code, w.Body.String())
+	}
+	if ch, _ := GetChannel(RootDB, "alice", "ch-1"); ch.Name != "Reception" {
+		t.Errorf("renaming a linked chat left its channel %q", ch.Name)
+	}
+	if n, _ := rowName(); n != "Reception" {
+		t.Errorf("after the rename the row shows %q", n)
+	}
+	w = f.call("alice", http.MethodPatch, "/api/conversation/chat-alice", `{"display_name":"  "}`, f.routes())
+	if w.Code != http.StatusBadRequest {
+		t.Errorf("a blank name blanked the channel: %d %s", w.Code, w.Body.String())
+	}
+
+	if err := src.Link("alice", "ch-1", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if n, _ := rowName(); n != "Alice's friend" {
+		t.Errorf("after unlinking the chat shows %q, not its own name", n)
 	}
 }

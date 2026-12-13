@@ -74,18 +74,17 @@ func (c channelThreadsImpl) Chats(owner, service string) []messaging.ChannelChat
 		if cv.Service != service {
 			continue
 		}
-		answered := whole
-		for _, ch := range chans {
-			if ch.Service == service && ch.Address != "" && (ch.Address == cv.Handle || ch.Address == cv.ChatID) {
-				answered = firstNonEmpty(ch.Name, ch.ID)
-				break
-			}
+		answered, label := whole, firstNonEmpty(cv.DisplayName, cv.Handle, cv.ChatID)
+		if ch, ok := chatChannel(chans, cv); ok {
+			// One name in both places: the chat goes by its channel's.
+			answered = firstNonEmpty(ch.Name, ch.ID)
+			label = firstNonEmpty(ch.Name, label)
 		}
 		desc := ""
 		if msgs := T.recentMessages(cv.Owner, cv.ChatID, 1); len(msgs) > 0 {
 			desc = truncateText(strings.TrimSpace(msgs[len(msgs)-1].Text), 80)
 		}
-		out = append(out, messaging.ChannelChat{ID: cv.ChatID, Handle: cv.Handle, Label: firstNonEmpty(cv.DisplayName, cv.Handle, cv.ChatID), Desc: desc, AnsweredBy: answered})
+		out = append(out, messaging.ChannelChat{ID: cv.ChatID, Handle: cv.Handle, Label: label, Desc: desc, AnsweredBy: answered})
 	}
 	return out
 }

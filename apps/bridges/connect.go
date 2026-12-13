@@ -33,14 +33,19 @@ func (T *Bridges) handleConversations(c *jsonapi.Call) (any, error) {
 		Link   string `json:"link"`
 		Answer string `json:"answer"`
 	}
+	agentName := map[string]string{}
+	if host := agenthost.Get(); host != nil {
+		agentName = host.AgentNames(user)
+	}
 	out := []row{}
 	for _, c := range T.convosFor(user, RequestIsAdmin(c.R)) {
-		connected, channelID, autoReply := "", "", false
-		for _, ch := range chans {
-			if ch.Service == c.Service && ch.Address != "" && (ch.Address == c.Handle || ch.Address == c.ChatID) {
-				connected, channelID, autoReply = ch.Name, ch.ID, ch.AutoReply
-				break
-			}
+		connected, channelID, autoReply, agent := "", "", false, ""
+		name := firstNonEmpty(c.DisplayName, c.Handle, c.ChatID)
+		if ch, ok := chatChannel(chans, c); ok {
+			connected, channelID, autoReply = firstNonEmpty(ch.Name, ch.ID), ch.ID, ch.AutoReply
+			// One name in both places: a chat linked to a channel goes by the
+			// channel's name, as the agent's rail shows it.
+			name, agent = firstNonEmpty(ch.Name, name), agentName[ch.AgentID]
 		}
 		// Show curated chats, plus any that are currently connected to a channel
 		// (a live binding is implicitly managed — and must stay visible so it can
@@ -50,20 +55,34 @@ func (T *Bridges) handleConversations(c *jsonapi.Call) (any, error) {
 			continue
 		}
 		link, answer := "unlinked", "Not linked to an agent: Edit links it to one."
+		by := firstNonEmpty(agent, connected)
 		switch {
 		case connected != "" && autoReply:
-			link, answer = "linked", "Answered by "+connected+"."
+			link, answer = "linked", "Answered by "+by+"."
 		case connected != "":
-			link, answer = "paused", "Linked to "+connected+", with its replies switched off."
+			link, answer = "paused", "Linked to "+by+", with its replies switched off."
 		}
 		out = append(out, row{
-			ChatID: c.ChatID, Name: firstNonEmpty(c.DisplayName, c.Handle, c.ChatID),
+			ChatID: c.ChatID, Name: name,
 			Service: c.Service, ServiceLabel: ServiceDisplayName(c.Service),
 			Connected: connected, ChannelID: channelID, AutoReply: autoReply, LastAt: c.LastAt,
 			Link: link, Answer: answer,
 		})
 	}
 	return out, nil
+}
+
+// chatChannel is the channel that answers this one chat, when one does: a
+// channel pointed at the chat's handle or chat id on its service. A channel on
+// every chat of a source answers no one chat. While a chat has one, the
+// channel's name is the chat's name, in Bridges and on the agent's rail alike.
+func chatChannel(chans []Channel, cv Convo) (Channel, bool) {
+	for _, ch := range chans {
+		if ch.Service == cv.Service && ch.Address != "" && (ch.Address == cv.Handle || ch.Address == cv.ChatID) {
+			return ch, true
+		}
+	}
+	return Channel{}, false
 }
 
 // truncateText shortens a string to n runes, appending an ellipsis when cut.

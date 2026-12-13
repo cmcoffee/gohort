@@ -7805,7 +7805,9 @@
           if (srcSel.value !== svc) return; // the source changed meanwhile
           var found = !cur;
           (Array.isArray(list) ? list : []).forEach(function(c) {
-            var other = c.answered_by && c.answered_by !== (ch.name || '') ? ' (answered by ' + c.answered_by + ')' : '';
+            // A chat its own channel answers already goes by that channel's
+            // name, so the suffix would only repeat it.
+            var other = c.answered_by && c.answered_by !== (ch.name || '') && c.answered_by !== c.label ? ' (answered by ' + c.answered_by + ')' : '';
             var o = addOpt(chatSel, c.id, (c.label || c.id) + other, c.desc);
             if (cur && (c.id === cur || c.handle === cur)) { o.selected = true; found = true; }
           });

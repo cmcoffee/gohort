@@ -129,7 +129,7 @@ alice GET /bridges/api/set-autoreply?id=ch-alice ""
 alice PATCH /bridges/api/set-autoreply?id=nope "{\"auto_reply\":true}"
   404 channel not found
 alice GET /bridges/api/conversations ""
-  200 [{"chat_id":"+15550100","name":"+15550100","service":"imessage","service_label":"iMessage","connected":"","auto_reply":false,"link":"unlinked","answer":"Not linked to an agent: Edit links it to one."},{"chat_id":"chat-alice","name":"Alice's friend","service":"imessage","service_label":"iMessage","connected":"Alice's line","channel_id":"ch-alice","auto_reply":false,"link":"paused","answer":"Linked to Alice's line, with its replies switched off."}]
+  200 [{"chat_id":"+15550100","name":"+15550100","service":"imessage","service_label":"iMessage","connected":"","auto_reply":false,"link":"unlinked","answer":"Not linked to an agent: Edit links it to one."},{"chat_id":"chat-alice","name":"Alice's line","service":"imessage","service_label":"iMessage","connected":"Alice's line","channel_id":"ch-alice","auto_reply":false,"link":"paused","answer":"Linked to Alice's line, with its replies switched off."}]
 alice POST /bridges/api/connect-channel?chat_id=chat-alice ""
   200 {"connected":false}
 alice POST /bridges/api/connect-channel "{}"

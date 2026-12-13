@@ -1,10 +1,12 @@
 # Folding the Bridges page into channels and Integrations (stage 1)
 
 Status: built 0.9.1047-0.9.1051, then REVERTED in 0.9.1052 (2026-12-12):
+the owner judged it fixed the wrong problem. Kept as a record of what was
+tried; the Bridges page is back as it was.
 
 Update 0.9.1055 (2026-12-12): stage 1 step 1 alone (the channel editor's Source and Chat, 0.9.1047) is BACK, at the owner's word: the friction was that a channel could not be configured from the agent side. The Bridges page stays as it is.
-the owner judged it fixed the wrong problem. Kept as a record of what was
-tried; the Bridges page is back as it was. Stage 1 of simplifying how an outside
+
+Stage 1 of simplifying how an outside
 messaging system reaches an agent. Stage 2 (collapsing `rest_messaging`,
 `messaging_bridge` and `rest_poll` into connector + channel + webhook) is
 `integration-model.md` "What moves where", needs a migration, and goes on

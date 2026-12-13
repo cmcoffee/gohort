@@ -26,7 +26,13 @@ func (T *Bridges) handleConvInfo(c *jsonapi.Call) (any, error) {
 	}
 	// Harvest participants from the thread so the roster is complete even for
 	// senders we didn't learn live (derive-on-read, like phantom).
-	return T.syncMembersFromHistory(found.Owner, found.ChatID), nil
+	cv := T.syncMembersFromHistory(found.Owner, found.ChatID)
+	// The Rename box edits the name the row shows: the channel's, while one
+	// answers this chat (handleConvUpdate renames that channel).
+	if ch, ok := chatChannel(ListChannels(RootDB, cv.Owner), cv); ok && ch.Name != "" {
+		cv.DisplayName = ch.Name
+	}
+	return cv, nil
 }
 
 // ownConvo is the conversation the request's path names after prefix, when it
@@ -69,8 +75,24 @@ func (T *Bridges) handleConvUpdate(c *jsonapi.Call, req convUpdateReq) (any, err
 		}
 		cv.AliasHandles = clean
 	}
+	// While a channel answers this chat, its name is the chat's name: a
+	// rename here renames the channel, so the agent's rail says the same.
+	// The chat's own name is kept for when it is unlinked.
 	if req.DisplayName != nil {
-		cv.DisplayName = strings.TrimSpace(*req.DisplayName)
+		name := strings.TrimSpace(*req.DisplayName)
+		if ch, ok := chatChannel(ListChannels(RootDB, cv.Owner), cv); ok {
+			if name == "" {
+				return nil, jsonapi.BadRequest("this chat goes by its channel's name, which cannot be blank: type a name")
+			}
+			T.saveConvo(cv)
+			if ch.Name != name {
+				ch.Name = name
+				SaveChannel(RootDB, ch)
+			}
+			cv.DisplayName = name
+			return cv, nil
+		}
+		cv.DisplayName = name
 	}
 	T.saveConvo(cv)
 	return cv, nil
