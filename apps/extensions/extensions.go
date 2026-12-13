@@ -2190,9 +2190,10 @@ func (T *Extensions) connectedAccountsSection() ui.Section {
 	}
 }
 
-// toolMoreMenu is the menu a tool card keeps its occasional actions under.
-// Every card shows the switch, View and Security; the rest, which differ
-// from tool to tool, go here so the cards line up.
+// toolMoreMenu is the menu a tool or skill card keeps its occasional actions
+// under. A tool card shows the switch, View and Security, a skill card the
+// switch, Edit and Share; the rest, which differ from card to card, go here
+// so the cards line up.
 const toolMoreMenu = "More"
 
 // inToolMore puts a built row action under the tool card's More menu.
@@ -2650,8 +2651,10 @@ func (T *Extensions) skillsSection() ui.Section {
 							}}),
 							// A published skill lives in the deployment's list, not the
 							// user's own, so the per-user export cannot reach it.
+							// Like a tool card: the switch, Edit and Share on every
+							// card, the rest under More, so the cards line up.
 							{Type: "button", Label: "Export", Method: "client",
-								PostTo: "export_skill", HideIf: "published"},
+								PostTo: "export_skill", HideIf: "published", Group: toolMoreMenu},
 							{Type: "toggle", Field: "disabled", Invert: true, Method: "POST",
 								PostTo: "api/skills?action=enable&id={id}",
 								OffTo:  "api/skills?action=disable&id={id}"},
@@ -2659,6 +2662,7 @@ func (T *Extensions) skillsSection() ui.Section {
 								PostTo:     "api/skills?id={id}",
 								Variant:    "danger",
 								HideIf:     "published",
+								Group:      toolMoreMenu,
 								Confirm:    "Delete this skill? The definition is gone for good.",
 								Optimistic: true},
 						},

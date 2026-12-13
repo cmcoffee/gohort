@@ -8,6 +8,7 @@ package extensions
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
 
 	"github.com/cmcoffee/gohort/core/ui"
@@ -141,5 +142,36 @@ func TestEveryToolCardShowsTheSameControls(t *testing.T) {
 		if !want[l] {
 			t.Errorf("%q shows on the card, not under %s", l, toolMoreMenu)
 		}
+	}
+}
+
+// A skill card is laid out like a tool card: the switch, Edit and Share, and
+// the rest under More.
+func TestEverySkillCardShowsTheSameControls(t *testing.T) {
+	app, _ := authedExtensions(t)
+	b, err := json.Marshal(app.skillsSection())
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tree any
+	json.Unmarshal(b, &tree)
+	tbl := tableAt(tree, "api/skills")
+	if tbl == nil {
+		t.Fatal("no skills table")
+	}
+	var shown []string
+	for _, a := range tbl["row_actions"].([]any) {
+		m := a.(map[string]any)
+		label, _ := m["label"].(string)
+		if m["type"] == "toggle" {
+			label = "switch"
+		}
+		if g, _ := m["group"].(string); g == toolMoreMenu {
+			continue
+		}
+		shown = append(shown, label)
+	}
+	if strings.Join(shown, ",") != "Edit,Share,switch" {
+		t.Errorf("a skill card shows %v, want the switch, Edit and Share", shown)
 	}
 }
