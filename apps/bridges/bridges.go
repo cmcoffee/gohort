@@ -51,11 +51,11 @@ type Bridges struct {
 func (T *Bridges) Name() string    { return "bridges" }
 func (T *Bridges) WebPath() string { return "/bridges" }
 
-// HubTab makes Bridges a member of the shared top-nav hub.
-func (T *Bridges) HubTab() (string, int) { return "Bridges", 20 }
+// WebName and WebDesc are its dashboard card and its grant. The card opens
+// Integrations, where what it held now is; it is no longer a hub tab.
 func (T *Bridges) WebName() string { return "Bridges" }
 func (T *Bridges) WebDesc() string {
-	return "Connect messaging services (iMessage, Telegram, ...) to your channel agents."
+	return "Message relays, linked services and Teams bots, under Extensions > Integrations, that your channels answer in."
 }
 func (T *Bridges) Desc() string { return "Apps: messaging transport, services → channels." }
 

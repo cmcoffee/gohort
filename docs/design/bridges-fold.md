@@ -1,6 +1,6 @@
 # Folding the Bridges page into channels and Integrations (stage 1)
 
-Status: agreed 2026-12-12, being built. Stage 1 of simplifying how an outside
+Status: agreed 2026-12-12, built 0.9.1047-0.9.1051. Stage 1 of simplifying how an outside
 messaging system reaches an agent. Stage 2 (collapsing `rest_messaging`,
 `messaging_bridge` and `rest_poll` into connector + channel + webhook) is
 `integration-model.md` "What moves where", needs a migration, and goes on
@@ -132,7 +132,9 @@ Each step ships on its own and leaves nothing half-moved:
 5. Retire the Bridges page and its hub tab. Old `/bridges/` links land on
    Extensions > Integrations. Hand-written help that says "on the Bridges
    page" (`apps/bridges/integrations.go:69` and others) is reworded in the
-   same commit.
+   same commit. The app keeps its dashboard card, which opens Integrations,
+   because WebHidden would also take its grant out of the admin's app
+   pickers (decision 2). (0.9.1051)
 
 ## Decisions
 

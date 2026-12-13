@@ -95,7 +95,7 @@ func (T *Bridges) registerIntegrations(prefix string) {
 // linkHelp is how to set one up.
 const linkHelp = "How to set one up: an administrator adds the service's connector from its template (Slack messages, Discord messages) with its token. " +
 	"Link it here under a service name, with the chats to read where the service fetches one at a time. " +
-	"Then, on the Bridges page, bind a channel to that service name, and its agent answers there.\n\n" +
+	"Then pick it as a channel's Source, in the channel's editor on its agent, and its agent answers there.\n\n" +
 	"gohort asks the service for new messages on each poll, as you, so a connector limited to named users is linked only by one of them. " +
 	"The first poll of each chat passes over what is already there. A reply that cannot be sent is kept and tried again on the next poll. " +
 	"One link a service: a service another bridge already carries for you cannot be linked too."

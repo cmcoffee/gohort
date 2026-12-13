@@ -414,5 +414,5 @@ const teamsBotHelp = "How to set one up:\n\n" +
 	"2. Add it here, with the secret or with Certificate chosen. A certificate is made here unless you paste one: under Edit, download its public part and upload it to the bot's app registration (Certificates & secrets, Certificates). Its messaging endpoint is on its row, and under Edit with a Copy button: paste it into the Azure Bot's Configuration as the Messaging endpoint.\n" +
 	"3. In the Azure Bot's Channels, add Microsoft Teams.\n" +
 	"4. Under Edit, download its Teams app package and upload it in Teams (Apps, Manage your apps, Upload an app). Your organisation may need to allow custom apps.\n" +
-	"5. On the Bridges page, bind a channel to teams (or its service name) with the agent that answers.\n\n" +
+	"5. Pick the bot as a channel's Source, in the channel's editor on the agent that answers.\n\n" +
 	"Microsoft signs every message it sends the bot; one not signed for this bot's app id is refused, and its replies go only to Microsoft's Teams service."

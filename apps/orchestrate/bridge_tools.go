@@ -153,13 +153,12 @@ Typical flow when wiring a new service:
 	return gt
 }
 
-// bridgeWhereToManage tells the user WHERE an API-poll bridge lives —
+// bridgeWhereToManage tells the user WHERE an API-poll bridge lives:
 // the gap a user hit when an agent said a bridge existed and left them
-// hunting for it. An API-poll bridge is a POLL-source bridge (same
-// "source → channel/agent" concept as the /bridges/ messaging app's
-// PUSH-source bridges; they converge, they aren't rivals). Until the
-// two views merge, the poll bridges are managed here.
-const bridgeWhereToManage = "\n\nManage these under Admin → Bridges (and per-agent under the chat rail's Event monitors). Note: an API-poll bridge is a POLL source that wakes an agent; the /bridges/ app currently shows PUSH sources (iMessage/SMS), same bridge concept, two views that are converging."
+// hunting for it. Its row is with the agent's other tasks, where it is
+// paused, given a channel or detached; an administrator also sees every
+// one under Admin > Integrations > Bridges.
+const bridgeWhereToManage = "\n\nThe user manages a bridge on its row in this agent's Scheduler, under Event monitors: pause it, delete it, or Deliver to a channel / Detach to choose where its changes go."
 
 // bridgeOwner pulls the runtime user from the session; "" when unknown.
 func bridgeOwner(sess *ToolSession) string {
