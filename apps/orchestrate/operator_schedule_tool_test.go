@@ -9,6 +9,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/timing"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // One field, the user's words: the agent never chooses between cron and an
@@ -648,5 +649,67 @@ func TestALongTaskIsNotOfferedWhereItCannotBeKept(t *testing.T) {
 		if _, ok := builder.Tool.Parameters[p]; !ok {
 			t.Errorf("the Builder is not offered %q", p)
 		}
+	}
+}
+
+// A fleet agent's schedule list carries every other agent's own recurring
+// tasks, each with its own last run. Without them the Operator saw a clock
+// schedule reading "never run" while the ledger held five runs of an agent's
+// task by the same name, and nothing on the list said there were two.
+func TestTheFleetListCarriesEachAgentsOwnTasks(t *testing.T) {
+	saved := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	PreInitScheduler()
+	t.Cleanup(func() { RootDB = saved })
+
+	// Its own owner, and its tasks taken out after: the scheduler outlives
+	// the test's database, and another test's owner would see them.
+	const owner = "fleet-list-owner"
+	for _, p := range []orchUpdatePayload{
+		{Username: owner, AgentID: "poster", SessionID: "s1", Name: "follow-up", Prompt: "reply to callouts"},
+		{Username: owner, AgentID: "operator", SessionID: "s2", Name: "own-task", Prompt: "mine"},
+	} {
+		id, err := ScheduleTask(OrchestrateScheduledUpdateKind, p, time.Now().Add(time.Hour))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { UnscheduleTask(id) })
+	}
+	SaveStandingAgent(RootDB, StandingAgent{Owner: owner, Name: "follow-up", AgentID: "poster"})
+	// Its run, and an unrelated agent's task of the same name that ran later.
+	RecordRun(RootDB, RunRecord{Owner: owner, Agent: "poster", Task: "follow-up", Status: RunAttention,
+		Started: time.Now().Add(-2 * time.Hour)}.AboutAgent("poster"))
+	RecordRun(RootDB, RunRecord{Owner: owner, Agent: "other", Task: "follow-up", Status: RunOK,
+		Started: time.Now().Add(-time.Hour)}.AboutAgent("other"))
+
+	out := agentsRecurringListing(owner, "operator")
+	if !strings.Contains(out, "- follow-up (active): run by \"poster\"") {
+		t.Fatalf("the other agent's task is not listed:\n%s", out)
+	}
+	if !strings.Contains(out, "last=attention") {
+		t.Errorf("the task's last run is not its own (want attention, not the other agent's ok):\n%s", out)
+	}
+	if !strings.Contains(out, "has the same name \"follow-up\"") {
+		t.Errorf("a same-named clock schedule is not pointed out:\n%s", out)
+	}
+	if strings.Contains(out, "own-task") {
+		t.Errorf("the caller's own task is listed again here, beside its own heading:\n%s", out)
+	}
+
+	// The fleet list carries the section; a list without the fleet tools
+	// does not (it reaches only its own and its sub-agents' tasks).
+	fleet := map[string]ToolHandlerFunc{"list_standing_agents": func(context.Context, map[string]any) (string, error) {
+		return "No standing agents are set up yet.", nil
+	}}
+	got, err := scheduleList(t.Context(), owner, "operator", fleet, nil, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, "EACH AGENT'S OWN RECURRING TASKS") || !strings.Contains(got, "follow-up (active)") {
+		t.Errorf("the fleet schedule list leaves out the agents' own tasks:\n%s", got)
+	}
+	got, _ = scheduleList(t.Context(), owner, "operator", map[string]ToolHandlerFunc{}, nil, map[string]any{})
+	if strings.Contains(got, "EACH AGENT'S OWN RECURRING TASKS") {
+		t.Errorf("a list without the fleet tools shows every agent's tasks:\n%s", got)
 	}
 }

@@ -532,6 +532,16 @@ func scheduleList(ctx context.Context, owner, controllerAgentID string, impl map
 			parts = append(parts, "YOUR OWN RECURRING TASKS (when=every, run by you)\n"+strings.TrimSpace(out))
 		}
 	}
+	// A fleet agent's list carries every agent's own recurring tasks too.
+	// Without them it saw the clock schedules and the monitors but not the
+	// tasks agents run for themselves, and a run in the ledger named a
+	// schedule the list did not have, beside a same-named one that read
+	// "never run". Asked for one agent (agent=...), its own list says it.
+	if _, fleet := impl["list_standing_agents"]; fleet && strings.TrimSpace(oArgStr(args, "agent")) == "" {
+		if out := agentsRecurringListing(owner, controllerAgentID); out != "" {
+			parts = append(parts, "EACH AGENT'S OWN RECURRING TASKS (run by that agent; change one with recurring and agent=<its name>)\n"+out)
+		}
+	}
 	for _, src := range []struct{ tool, heading, empty string }{
 		{"list_standing_agents", "ON A CLOCK (when=every)", "No standing agents are set up yet."},
 		{"list_event_monitors", "WAITING FOR SOMETHING (when=at / value_crosses / output_changes / posted / agent_says)", "No event monitors are set up."},
@@ -1315,6 +1325,63 @@ func scheduledRunsListing(owner, controllerAgentID string, args map[string]any) 
 			does = truncate(does, listMissionMax) + fmt.Sprintf("\n  (shortened: schedule(action=\"get\", name=%q) shows all of it, and edit with append or find/replace changes part of it without retyping the rest)", sa.Name)
 		}
 		fmt.Fprintf(&b, "- %s: %s, %s\n  does: %s\n", sa.Name, timing, state, does)
+	}
+	return strings.TrimSpace(b.String())
+}
+
+// agentsRecurringListing is every agent's own recurring tasks but the
+// caller's (its own are listed under their own heading), one line each:
+// which agent runs it, when, its state, its last run and its next.
+//
+// The last run is looked up by the task's name AND the agent that ran it,
+// the two things a recurring run is filed under. A clock schedule of the
+// same name is a different thing with its own history, and a task here that
+// shares a name with one says so, since the two are easy to mistake.
+func agentsRecurringListing(owner, callerID string) string {
+	udb := agentStore(owner)
+	standing := map[string]bool{}
+	for _, sa := range ListStandingAgents(RootDB, owner) {
+		standing[sa.Name] = true
+	}
+	var b strings.Builder
+	for _, rt := range listAgentRecurringTasks(owner, "") {
+		p := rt.Payload
+		if p.AgentID == callerID {
+			continue
+		}
+		agent := p.AgentID
+		if udb != nil {
+			if a, ok := loadAgent(udb, p.AgentID); ok && strings.TrimSpace(a.Name) != "" {
+				agent = a.Name
+			}
+		}
+		name := recurringName(p)
+		state := "active"
+		if p.Paused {
+			state = "paused"
+		}
+		if why := brokenListReason(p); why != "" {
+			state = "PARKED (" + why + ")"
+		}
+		when := recurringDetail(p)
+		next := "-"
+		if p.LinkGroup != "" {
+			when += " (link group " + strconv.Quote(p.LinkGroup) + ", on the group's time)"
+			next = "with its group"
+		} else if t, err := time.Parse(time.RFC3339, rt.RunAt); err == nil {
+			next = t.In(UserLocation(owner)).Format("Mon Jan 2 3:04 PM")
+		}
+		last := "never run"
+		if runs := ListRuns(RootDB, owner, RunFilter{Task: name, Limit: 1}.AboutAgent(p.AgentID, agent)); len(runs) > 0 {
+			last = string(runs[0].Status) + " " + runs[0].Started.In(UserLocation(owner)).Format("Jan 2 3:04 PM")
+		}
+		fmt.Fprintf(&b, "- %s (%s): run by %q, %s; last=%s; next=%s; id=%s\n", name, state, agent, when, last, next, rt.TaskID)
+		if standing[name] {
+			fmt.Fprintf(&b, "  (a schedule under ON A CLOCK has the same name %q: they are two schedules, each with its own runs)\n", name)
+		}
+		if does := strings.TrimSpace(p.Prompt); does != "" {
+			fmt.Fprintf(&b, "  does: %s\n", truncate(does, listMissionMax))
+		}
 	}
 	return strings.TrimSpace(b.String())
 }
