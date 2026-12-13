@@ -1,0 +1,110 @@
+package bridges
+
+// A channel's editor picks its source and chat through the transport
+// (messaging.ChannelSourcer), and the Conversations Link button links
+// through the same code: a chat is answered by one channel, a typed number
+// is taken in as a chat, every chat on a source is taken by one channel at
+// most, and linking leaves whether the channel answers to the channel.
+
+import (
+	"net/http"
+	"strings"
+	"testing"
+
+	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/messaging"
+)
+
+func TestAChannelLinksToASourceFromItsEditor(t *testing.T) {
+	f := newOwnershipFixture(t)
+	var src messaging.ChannelSourcer = channelThreadsImpl{f.T}
+	first := Channel{ID: "ch-1", Owner: "alice", Name: "Front desk", AgentID: "a1"}
+	second := Channel{ID: "ch-2", Owner: "alice", Name: "Night desk", AgentID: "a2"}
+	SaveChannel(RootDB, first)
+	SaveChannel(RootDB, second)
+
+	got := func(id string) Channel {
+		ch, _ := GetChannel(RootDB, "alice", id)
+		return ch
+	}
+
+	// Sources: a service alice has chats on is offered; bob's view is his own.
+	if s := src.Sources("alice"); len(s) != 1 || s[0].ID != "imessage" {
+		t.Fatalf("alice's sources: %+v", s)
+	}
+	if s := src.Sources("bob"); len(s) != 0 {
+		t.Errorf("bob sees a source through alice's chats: %+v", s)
+	}
+
+	// One chat: linked, given wake rules, and left as it was on answering.
+	if err := src.Link("alice", "ch-1", "imessage", "chat-alice"); err != nil {
+		t.Fatal(err)
+	}
+	if ch := got("ch-1"); ch.Service != "imessage" || ch.Address != "chat-alice" || ch.AutoReply || ch.Gatekeeper == "" {
+		t.Errorf("after the link: %+v", ch)
+	}
+	if chats := src.Chats("alice", "imessage"); len(chats) != 1 || chats[0].AnsweredBy != "Front desk" {
+		t.Errorf("alice's chats: %+v", chats)
+	}
+
+	// The same chat on another channel moves it there.
+	if err := src.Link("alice", "ch-2", "imessage", "chat-alice"); err != nil {
+		t.Fatal(err)
+	}
+	if ch := got("ch-1"); ch.Service != "" || ch.Address != "" {
+		t.Errorf("the chat is answered by two channels: %+v", ch)
+	}
+
+	// A number typed in becomes a chat of alice's, and the 1:1 binds to it.
+	if err := src.Link("alice", "ch-1", "imessage", "+15550100"); err != nil {
+		t.Fatal(err)
+	}
+	if cv, ok := f.T.getConvo("alice", "+15550100"); !ok || !cv.Added || cv.Owner != "alice" {
+		t.Errorf("a typed number was not taken in as alice's chat: %+v", cv)
+	}
+	if ch := got("ch-1"); ch.Address != "+15550100" {
+		t.Errorf("the typed number is not the channel's address: %+v", ch)
+	}
+
+	// Every chat on the source: one channel at most.
+	if err := src.Link("alice", "ch-1", "imessage", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.Link("alice", "ch-2", "imessage", ""); err == nil || !strings.Contains(err.Error(), "Front desk") {
+		t.Errorf("a second channel took every chat on the source: %v", err)
+	}
+	// A chat answered by no channel of its own shows the one that takes all.
+	if chats := src.Chats("alice", "imessage"); len(chats) == 0 || chats[len(chats)-1].AnsweredBy == "" {
+		t.Errorf("a chat under the whole-source channel says nobody answers it: %+v", chats)
+	}
+
+	// Another person's channel, and a chat on another service, are refused.
+	if err := src.Link("bob", "ch-1", "imessage", ""); err == nil {
+		t.Error("bob linked alice's channel")
+	}
+	if err := src.Link("alice", "ch-2", "telegram", "chat-alice"); err == nil {
+		t.Error("an iMessage chat was linked as a Telegram one")
+	}
+
+	// No source unlinks.
+	if err := src.Link("alice", "ch-1", "", ""); err != nil {
+		t.Fatal(err)
+	}
+	if ch := got("ch-1"); ch.Service != "" || ch.Address != "" {
+		t.Errorf("unlinking left %+v", ch)
+	}
+}
+
+// The Conversations Link button still turns answering on: linking a chat
+// there has always meant the agent answers it.
+func TestTheLinkButtonStillAnswers(t *testing.T) {
+	f := newOwnershipFixture(t)
+	SaveChannel(RootDB, Channel{ID: "ch-1", Owner: "alice", Name: "Front desk", AgentID: "a1"})
+	w := f.call("alice", http.MethodPost, "/api/connect-channel?chat_id=chat-alice&channel_id=ch-1", "", f.routes())
+	if w.Code != http.StatusOK {
+		t.Fatalf("link: %d %s", w.Code, w.Body.String())
+	}
+	if ch, _ := GetChannel(RootDB, "alice", "ch-1"); !ch.AutoReply || ch.Address != "chat-alice" {
+		t.Errorf("after the Link button: %+v", ch)
+	}
+}
