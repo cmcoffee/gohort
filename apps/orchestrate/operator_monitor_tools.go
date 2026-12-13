@@ -325,13 +325,16 @@ func monitorStatusLine(m EventMonitor, owner string) string {
 		state = "paused"
 	}
 	fmt.Fprintf(&b, "- %s [%s, %s]", m.Name, m.Kind, state)
+	// monitorCadence (console_monitors.go), the Scheduler row's wording:
+	// a monitor set to times of day leaves its interval at zero, and
+	// printed as the interval a daily 09:00 watch read as "every 0s".
 	switch m.Kind {
 	case EventKindPoll:
-		fmt.Fprintf(&b, ": every %ds via %q", m.IntervalSeconds, m.CheckAgent)
+		fmt.Fprintf(&b, ": %s via %q", monitorCadence(m), m.CheckAgent)
 	case EventKindHTTP:
-		fmt.Fprintf(&b, ": every %ds fetch %s, value %s %s", m.IntervalSeconds, m.URL, m.CompareOp, m.Threshold)
+		fmt.Fprintf(&b, ": %s fetch %s, value %s %s", monitorCadence(m), m.URL, m.CompareOp, m.Threshold)
 	case EventKindWatch:
-		fmt.Fprintf(&b, ": every %ds run %s, on a change", m.IntervalSeconds, m.ToolName)
+		fmt.Fprintf(&b, ": %s run %s, on a change", monitorCadence(m), m.ToolName)
 	case EventKindWebhook:
 		fmt.Fprintf(&b, ": POST .../orchestrate/api/operator/event/%s", m.Token)
 	case EventKindTimer:
