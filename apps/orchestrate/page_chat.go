@@ -308,7 +308,10 @@ func (c *chatPage) page(nav []ui.NavLink) ui.Page {
 					ChannelDeleteURL: "api/channels?id={id}",
 					// A sub-agent's channels are its parent's.
 					ChannelsHideFlag: "ORCH_SUB_AGENT_OF",
-					ChannelAgentsURL: "api/agents",
+					// Where a channel's messages come from, picked in its own
+					// editor (docs/design/bridges-fold.md).
+					ChannelSourcesURL: "api/channel-sources",
+					ChannelChatsURL:   "api/channel-chats",
 					// The deployment's wake rules for new channels: a channel added
 					// here opens with them, and "Reset to default" puts them back.
 					DefaultGatekeeperRule: AuthGetChannelDefaultWakeRules(AuthDB()),

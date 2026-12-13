@@ -282,22 +282,18 @@ func (T *Bridges) handleConnectChannel(c *jsonapi.Call, req *connectChannelReq) 
 		clearSiblings("")
 		return map[string]any{"connected": false}, nil
 	}
-	ch, found := GetChannel(RootDB, user, req.ChannelID)
-	if !found {
-		return nil, jsonapi.NotFound("channel not found")
+	// The binding itself is the editor's link (linkChannel): one path, so the
+	// two places that link a chat agree on what a link does.
+	ch, err := T.linkChannel(user, RequestIsAdmin(c.R), req.ChannelID, svc, req.ChatID)
+	if err != nil {
+		if err.Error() == "channel not found" {
+			return nil, jsonapi.NotFound("channel not found")
+		}
+		return nil, jsonapi.BadRequest(err.Error())
 	}
-	ch.Service, ch.Address = svc, addr
 	ch.AutoReply = true // connect = it answers; the per-channel toggle pauses it
-	// Seed the default DM wake rules the first time this channel goes live as an
-	// inbound surface: an inbound-capable channel with no per-channel gate would
-	// otherwise fail open (answer everyone). Only fill when empty so an operator's
-	// explicit gate (or an intentional blank on an outbound-only channel) is kept.
-	if strings.TrimSpace(ch.Gatekeeper) == "" && ChannelDirection(ch) != DirectionOutbound {
-		ch.Gatekeeper = AuthGetChannelDefaultWakeRules(AuthDB())
-	}
 	SaveChannel(RootDB, ch)
-	clearSiblings(ch.ID)
-	Log("[bridges] connected chat %s (addr=%s) to channel %q (agent=%s)", req.ChatID, addr, ch.Name, ch.AgentID)
+	addr = ch.Address
 	return map[string]any{"connected": true, "channel_id": ch.ID, "address": addr}, nil
 }
 

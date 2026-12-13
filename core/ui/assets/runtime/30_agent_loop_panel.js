@@ -7720,10 +7720,10 @@
     }
 
     // channelForm — add/edit modal for a channel. A channel is the INTERFACE
-    // (pipe to/from the agent): specifying it is just name / description /
-    // direction / auto-reply / gatekeeper. The SERVICE/connector is attached
-    // separately (and shown as "Name (service)" in the list) — not asked for
-    // here. Posts to cfg.channel_save_url (id on edit).
+    // (pipe to/from the agent): name / description / direction / auto-reply /
+    // gatekeeper, and, where the host lists sources (cfg.channel_sources_url),
+    // where its messages come from: a source and a chat on it. Posts to
+    // cfg.channel_save_url (id on edit).
     function channelForm(ch) {
       ch = ch || {};
       var isEdit = !!ch.id;
@@ -7765,38 +7765,87 @@
       // A new channel opens with the app's default rules, to keep, edit or
       // clear before saving; an existing one shows its own, blank included.
       var gkEditor = railRulesEditor(isEdit ? ch.gatekeeper : (ch.gatekeeper || cfg.default_gatekeeper_rule || ''));
-      // Bound-agent picker — only on EDIT, to RE-POINT an existing channel at a
-      // different agent. On ADD there's no selector: a new channel binds to the
-      // agent you're on (the save URL carries its agent_id), so picking one would
-      // be redundant. Populated async from cfg.channel_agents_url.
-      var agentSel = el('select', {class: 'ui-modal-input'});
+      // No agent picker: a channel is edited on the rail of the agent it
+      // belongs to, and the save URL carries that agent. Offering another
+      // agent here read as a choice this form is not the place to make.
+      // Where the channel's messages come from: a source, and every chat on
+      // it, one listed chat, or one typed in. Hidden while the host lists no
+      // source and the channel has none. Sent only once changed, so an edit
+      // that leaves them alone does not relink the channel.
+      var TYPED = '__typed__';
+      var srcSel = el('select', {class: 'ui-modal-input'});
+      var chatSel = el('select', {class: 'ui-modal-input'});
+      var chatIn = el('input', {class: 'ui-modal-input', type: 'text', placeholder: 'A number or handle'});
+      var srcField = railFieldLabel('Source', srcSel);
+      var chatField = railFieldLabel('Chat', el('div', {}, [chatSel, chatIn]));
+      var linkTouched = false;
+      srcField.hidden = true;
+      chatField.hidden = true;
+      chatIn.hidden = true;
+      function addOpt(sel, value, label, title) {
+        var o = el('option', {value: value}, [label]);
+        if (title) o.title = title;
+        sel.appendChild(o);
+        return o;
+      }
+      function loadChats(svc, keep) {
+        chatSel.innerHTML = '';
+        chatIn.hidden = true;
+        chatField.hidden = !svc;
+        if (!svc) return;
+        addOpt(chatSel, '', 'Every chat on this source');
+        var cur = keep ? (ch.address || '') : '';
+        if (!cfg.channel_chats_url) {
+          if (cur) addOpt(chatSel, cur, cur).selected = true;
+          return;
+        }
+        var u = substituteExtras(cfg.channel_chats_url);
+        u += (u.indexOf('?') >= 0 ? '&' : '?') + 'source=' + encodeURIComponent(svc);
+        fetchJSON(u).then(function(list) {
+          if (srcSel.value !== svc) return; // the source changed meanwhile
+          var found = !cur;
+          (Array.isArray(list) ? list : []).forEach(function(c) {
+            var other = c.answered_by && c.answered_by !== (ch.name || '') ? ' (answered by ' + c.answered_by + ')' : '';
+            var o = addOpt(chatSel, c.id, (c.label || c.id) + other, c.desc);
+            if (cur && (c.id === cur || c.handle === cur)) { o.selected = true; found = true; }
+          });
+          if (!found) addOpt(chatSel, cur, cur).selected = true;
+          addOpt(chatSel, TYPED, 'Someone else: type a number or handle');
+        }).catch(function() {
+          if (cur) addOpt(chatSel, cur, cur).selected = true;
+          addOpt(chatSel, TYPED, 'Someone else: type a number or handle');
+        });
+      }
+      srcSel.addEventListener('change', function() { linkTouched = true; loadChats(srcSel.value, false); });
+      chatSel.addEventListener('change', function() {
+        linkTouched = true;
+        chatIn.hidden = chatSel.value !== TYPED;
+        if (!chatIn.hidden) chatIn.focus();
+      });
+      chatIn.addEventListener('input', function() { linkTouched = true; });
+      if (cfg.channel_sources_url) {
+        fetchJSON(substituteExtras(cfg.channel_sources_url)).then(function(list) {
+          if (!Array.isArray(list)) list = [];
+          if (!list.length && !ch.service) return;
+          addOpt(srcSel, '', 'None: not connected to anything yet');
+          var found = !ch.service;
+          list.forEach(function(sv) {
+            var o = addOpt(srcSel, sv.id, sv.label || sv.id, sv.desc);
+            if (ch.service && sv.id === ch.service) { o.selected = true; found = true; }
+          });
+          if (!found) addOpt(srcSel, ch.service, ch.service_label || ch.service).selected = true;
+          srcField.hidden = false;
+          loadChats(srcSel.value, true);
+        }).catch(function() {});
+      }
       var body = el('div', {}, [
         el('div', {class: 'ui-modal-msg'}, [isEdit ? 'Edit channel' : 'Add channel']),
         railFieldLabel('Name', nameIn),
         railFieldLabel('Description', descIn),
+        srcField,
+        chatField,
         railFieldLabel('Direction', dirSel),
       ]);
-      if (cfg.channel_agents_url && isEdit) {
-        var agentField = railFieldLabel('Agent', agentSel);
-        body.appendChild(agentField);
-        fetchJSON(substituteExtras(cfg.channel_agents_url)).then(function(list) {
-          if (!Array.isArray(list)) list = [];
-          agentSel.innerHTML = '';
-          // A record with a group goes under an optgroup of that name, in the
-          // order the source lists them.
-          var groups = {};
-          list.forEach(function(a) {
-            var opt = el('option', {value: a.id}, [a.name || a.id]);
-            if (ch.agent_id && a.id === ch.agent_id) opt.selected = true;
-            if (!a.group) { agentSel.appendChild(opt); return; }
-            if (!groups[a.group]) {
-              groups[a.group] = el('optgroup', {label: a.group});
-              agentSel.appendChild(groups[a.group]);
-            }
-            groups[a.group].appendChild(opt);
-          });
-        }).catch(function() { agentField.style.display = 'none'; });
-      }
       body.appendChild(el('label', {style: 'display:flex;align-items:center;gap:0.4rem;margin:0.5rem 0',
         title: 'On: an inbound message wakes the agent to read and reply. Off: the message is recorded but the agent stays asleep on this channel.'},
         [arIn, el('span', {}, ['Wake on message'])]));
@@ -7823,7 +7872,14 @@
           tag_override: tagOverIn.value.trim(), tag_disabled: tagDisIn.checked,
           senders: sendSel.value,
           allowed_handles: handlesIn.value.split('\n').map(function(h) { return h.trim(); }).filter(Boolean)};
-        if (isEdit && cfg.channel_agents_url && agentSel.value) payload.agent_id = agentSel.value;
+        if (linkTouched) {
+          payload.source = srcSel.value;
+          payload.chat = chatSel.value === TYPED ? chatIn.value.trim() : chatSel.value;
+          if (chatSel.value === TYPED && !payload.chat) {
+            showToast('Type the number or handle, or pick a chat.');
+            return;
+          }
+        }
         fetchJSON(substituteExtras(cfg.channel_save_url), {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload)})
           .then(function() { try { dlg.close(); } catch (e) {} dlg.remove(); loadChannels(); })
           .catch(function(err) { showToast('Save failed: ' + (err && err.message || err)); });
