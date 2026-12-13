@@ -1020,8 +1020,7 @@ once:
     hidden from someone who cannot use its app, and its Add follows the
     administrator's policy (`governance.Offer`). Nothing is stored
     differently. Keys and sign-ins stay under Connected accounts; channels,
-    conversations and the relay stayed on the Bridges page until
-    0.9.1047-0.9.1051 folded it away (docs/design/bridges-fold.md).
+    conversations and the relay stay on the Bridges page.
 12. Watches on connectors: `rest_poll` becomes a watch over a connector.
 13. Desktop programs (`desktop_command`, `desktop_mcp`) on a per-user Desktop
     page (decided, Q5); MCP servers and peers on their own pages with the key

@@ -309,10 +309,6 @@ func (c *chatPage) page(nav []ui.NavLink) ui.Page {
 					// A sub-agent's channels are its parent's.
 					ChannelsHideFlag: "ORCH_SUB_AGENT_OF",
 					ChannelAgentsURL: "api/agents",
-					// Where a channel's messages come from, picked in its own
-					// editor (docs/design/bridges-fold.md).
-					ChannelSourcesURL: "api/channel-sources",
-					ChannelChatsURL:   "api/channel-chats",
 					// The deployment's wake rules for new channels: a channel added
 					// here opens with them, and "Reset to default" puts them back.
 					DefaultGatekeeperRule: AuthGetChannelDefaultWakeRules(AuthDB()),
@@ -580,7 +576,6 @@ func chatAgentNav() []ui.OrchestratorNavItem {
 				{Label: "Pause", Icon: "pause", Method: "POST", URL: "api/console/monitors/pause", OnlyIf: "_pause_monitor"},
 				{Label: "Resume", Icon: "play", Method: "POST", URL: "api/console/monitors/resume", OnlyIf: "_resume_monitor"},
 				{Label: "Relink", Method: "POST", URL: "api/console/monitors/relink", PickerSource: "api/console/agent-options?with_default=1", PickerTitle: "Relink (Default agent, or pick a specific one)", OnlyIf: "_relink_monitor"},
-				monitorActDeliver, monitorActDetach,
 				{Label: "Delete", Method: "DELETE", URL: "api/console/monitors/delete", Variant: "danger", OnlyIf: "_del_monitor", Confirm: "Delete this event monitor?"},
 				// Finished schedules: held past the 30-day cleanup, or let go.
 				schedActKeep, schedActUnkeep,
@@ -811,7 +806,6 @@ func chatFleetNav() []ui.OrchestratorNavItem {
 				{Label: "Pause", Icon: "pause", Method: "POST", URL: "api/console/monitors/pause", OnlyIf: "_pause_monitor"},
 				{Label: "Resume", Icon: "play", Method: "POST", URL: "api/console/monitors/resume", OnlyIf: "_resume_monitor"},
 				{Label: "Relink", Method: "POST", URL: "api/console/monitors/relink", PickerSource: "api/console/agent-options?with_default=1", PickerTitle: "Relink (Default agent, or pick a specific one)", OnlyIf: "_relink_monitor"},
-				monitorActDeliver, monitorActDetach,
 				{Label: "Delete", Method: "DELETE", URL: "api/console/monitors/delete", Variant: "danger", OnlyIf: "_del_monitor", Confirm: "Delete this event monitor?"},
 				// Finished schedules: held past the 30-day cleanup, or let go.
 				schedActKeep, schedActUnkeep,
@@ -1076,14 +1070,4 @@ var (
 		Confirm: "Take this out of the group? It goes back to its own time, as it was before it was linked."}
 	linkActLink = ui.OrchestratorRowAction{Label: "Link", Method: "POST", URL: "api/console/links/link", OnlyIf: "_link", IDField: "_ref",
 		PickerSource: "api/console/links/options", PickerTitle: "Link with: they then run at one time, one after another"}
-)
-
-// A bridge's destination, on its monitor row: deliver its changes into a
-// channel, where that channel's agent reacts, or detach it so they wake
-// its agent's own thread. They were the Bridges page's Polling bridges.
-var (
-	monitorActDeliver = ui.OrchestratorRowAction{Label: "Deliver to a channel", Method: "POST", URL: "api/console/monitors/deliver",
-		PickerSource: "api/console/monitors/channel-options", PickerTitle: "Deliver this bridge's changes into", OnlyIf: "_deliver_monitor"}
-	monitorActDetach = ui.OrchestratorRowAction{Label: "Detach", Method: "POST", URL: "api/console/monitors/detach", OnlyIf: "_detach_monitor",
-		Confirm: "Detach this bridge from its channel? Its changes will wake its agent's own thread instead."}
 )

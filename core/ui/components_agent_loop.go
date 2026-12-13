@@ -187,16 +187,6 @@ type AgentLoopPanel struct {
 	// may be bound to, so the channel editor can re-point a channel at a
 	// different agent. Omit to hide the agent picker.
 	ChannelAgentsURL string `json:"channel_agents_url,omitempty"`
-	// ChannelSourcesURL — optional GET → [{id, label, desc}] of the sources
-	// a channel can take messages from. Set, the channel editor shows a
-	// Source picker (hidden while the list is empty and the channel has
-	// none) and saves the choice as "source"; "" unlinks.
-	ChannelSourcesURL string `json:"channel_sources_url,omitempty"`
-	// ChannelChatsURL — optional GET → [{id, label, desc, answered_by}] of
-	// the chats on one source; the editor appends "source=<id>". Set, the
-	// editor's Chat picker offers every chat on the source, one of these,
-	// or one typed in, and saves it as "chat" ("" = every chat).
-	ChannelChatsURL string `json:"channel_chats_url,omitempty"`
 	// DefaultGatekeeperRule — the app's canonical default wake rule, surfaced so
 	// the channel editor can offer a "Reset to default" control on the gatekeeper
 	// rules. The default itself lives in Go (single source of truth); this just

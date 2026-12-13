@@ -80,67 +80,6 @@ type channelBody struct {
 	// cannot open a closed channel by leaving them out.
 	Senders        *string   `json:"senders"`
 	AllowedHandles *[]string `json:"allowed_handles"`
-	// Where its messages come from, picked in the editor: a source (a
-	// service) and a chat on it ("" = every chat). Pointers: absent keeps
-	// the link as it is, Source "" unlinks. Linked through the transport,
-	// which frees any other channel on that chat.
-	Source *string `json:"source"`
-	Chat   *string `json:"chat"`
-}
-
-// channelSourcer is the transport's source picker, when a transport is
-// running that has one and the person may use it (the Bridges grant).
-func channelSourcer(r *http.Request) (messaging.ChannelSourcer, bool) {
-	if !UserHasAppAccess(r, "/bridges") {
-		return nil, false
-	}
-	ct, ok := messaging.ActiveChannelThreads()
-	if !ok {
-		return nil, false
-	}
-	s, ok := ct.(messaging.ChannelSourcer)
-	return s, ok
-}
-
-// channelSources is what the channel editor's Source picker offers.
-func (T *OrchestrateApp) channelSources(c *jsonapi.Call) (any, error) {
-	s, ok := channelSourcer(c.R)
-	if !ok {
-		return []messaging.ChannelSource{}, nil
-	}
-	return s.Sources(c.User), nil
-}
-
-// channelChats is what the Chat picker offers for one source.
-func (T *OrchestrateApp) channelChats(c *jsonapi.Call) (any, error) {
-	s, ok := channelSourcer(c.R)
-	svc := strings.TrimSpace(c.R.URL.Query().Get("source"))
-	if !ok || svc == "" {
-		return []messaging.ChannelChat{}, nil
-	}
-	return s.Chats(c.User, svc), nil
-}
-
-// linkChannelSource applies a save's source and chat, when it carries them.
-func linkChannelSource(c *jsonapi.Call, ch Channel, req channelBody) (Channel, error) {
-	if req.Source == nil {
-		return ch, nil
-	}
-	s, ok := channelSourcer(c.R)
-	if !ok {
-		return ch, jsonapi.BadRequest("no messaging source can be linked here")
-	}
-	chat := ""
-	if req.Chat != nil {
-		chat = *req.Chat
-	}
-	if err := s.Link(c.User, ch.ID, *req.Source, chat); err != nil {
-		return ch, jsonapi.BadRequest(err.Error())
-	}
-	if linked, ok := GetChannel(RootDB, c.User, ch.ID); ok {
-		ch = linked
-	}
-	return ch, nil
 }
 
 // channelSave creates a channel bound to the agent, or updates one in place.
@@ -172,7 +111,7 @@ func (T *OrchestrateApp) channelSave(c *jsonapi.Call, req channelBody) (any, err
 			ch.AgentID = a
 		}
 		SaveChannel(RootDB, ch)
-		return linkChannelSource(c, ch, req)
+		return ch, nil
 	}
 	// Create — agent from the query (rail is agent-scoped) or the body.
 	if agentID == "" {
@@ -203,13 +142,6 @@ func (T *OrchestrateApp) channelSave(c *jsonapi.Call, req channelBody) (any, err
 	}
 	applyChannelSenders(&ch, req.Senders, req.AllowedHandles)
 	SaveChannel(RootDB, ch)
-	ch, err := linkChannelSource(c, ch, req)
-	if err != nil {
-		// The link was refused: take the channel back out, so the form can
-		// be corrected and saved again without leaving a second one behind.
-		DeleteChannel(RootDB, user, ch.ID)
-		return nil, err
-	}
 	// Attaching a channel leaves the agent's Cortex setting alone, as a
 	// schedule does (console_surface.go). The setting is whether the agent
 	// READS its cortex, and a channel works either way: with it on and one

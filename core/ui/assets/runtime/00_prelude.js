@@ -938,38 +938,6 @@
   window.uiRegisterClientAction = function(name, fn) {
     if (typeof fn === 'function') window.UIClientActions[name] = fn;
   };
-  // ui_show_once — a form's OnSuccess for a response that carries something
-  // the server will never show again, such as a key it just made:
-  // response.show_once = {title, value, note}. Opens a dialog with the value
-  // and Copy beside Done. A response without show_once does nothing, so a
-  // form shared by several kinds of record can name it for all of them.
-  window.uiRegisterClientAction('ui_show_once', function(ctx) {
-    var once = ctx && ctx.response && ctx.response.show_once;
-    if (!once || typeof once.value !== 'string' || !once.value) return;
-    window.uiOpenModal({
-      title: once.title || 'Copy this now',
-      subtitle: once.note || 'This is the only time it is shown.',
-      width: '620px',
-      actions: [{label: 'Done', primary: true}],
-      mount: function(box, api) {
-        var code = document.createElement('code');
-        code.textContent = once.value;
-        code.style.cssText = 'display:block;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;font-size:var(--fs-sm, 0.82rem);' +
-          'word-break:break-all;padding:0.6rem 0.7rem;border:1px solid var(--accent);border-radius:8px;background:var(--bg-2)';
-        box.appendChild(code);
-        var copy = document.createElement('button');
-        copy.type = 'button';
-        copy.className = 'ui-row-btn';
-        copy.textContent = 'Copy';
-        copy.addEventListener('click', function() {
-          if (navigator.clipboard) navigator.clipboard.writeText(once.value);
-          copy.textContent = 'Copied';
-          setTimeout(function() { copy.textContent = 'Copy'; }, 1400);
-        });
-        api.addAction(copy);
-      }
-    });
-  });
   // uiResolveBlock — settle an actionable persisted card durably (see
   // AgentLoopPanel.BlockResolveURL). Stubbed here for the same reason the
   // registries are: a renderer may call it on a surface that has no agent

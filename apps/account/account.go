@@ -729,23 +729,6 @@ func (T *Account) servePage(w http.ResponseWriter, r *http.Request) {
 			Detail:   "For example Claude Desktop over MCP, or a voice platform over the OpenAI-compatible /v1 endpoint. Send it as the client's X-API-Key header, or as \"Authorization: Bearer <token>\". It is shown once at creation and can be revoked any time. Keys expire after the period your administrator sets; when one does, create a new one.\n\nEach key is SCOPED under Configure access: what it connects with (the Model API, MCP), and what it can reach (your agents, apps that take requests, channels). It reaches only what is ticked, whichever way it connects. A new key reaches nothing until you tick something. Keys created before scoping existed are marked Unrestricted; set a scope to lock them down.",
 			Body:     ui.Card{HTML: tokensHTML},
 		})
-		// Where an MCP client points, with the key above. It sat on the
-		// Bridges page, which is about messaging, not this.
-		sections = append(sections, ui.Section{
-			Title:    "MCP endpoint",
-			Subtitle: "Where an MCP client such as Claude Desktop connects, with an API key above that has MCP ticked.",
-			Detail:   "The client calls tools/call to dispatch to one of your agents. It sends the key in the X-API-Key header.",
-			Body: ui.DisplayPanel{
-				Source: "/mcp/status",
-				Pairs: []ui.DisplayPair{
-					{Label: "Endpoint", Field: "endpoint", Mono: true},
-					{Label: "Transport", Field: "transport"},
-					{Label: "Auth", Field: "auth"},
-					{Label: "Exposed tools", Field: "tools"},
-					{Label: "Default agent", Field: "agent"},
-				},
-			},
-		})
 	}
 	if PersonalFeature.YourData.AllowedFor(user) {
 		sections = append(sections, artifactsSection())

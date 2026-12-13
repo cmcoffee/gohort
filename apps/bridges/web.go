@@ -856,7 +856,7 @@ func (T *Bridges) handlePanic(c *jsonapi.Call, _ struct{}) (any, error) {
 	cfg.Enabled = false
 	T.setConfig(cfg)
 	Log("[bridges] PANIC: transport disabled; no inbound routes, no outbound delivers")
-	return map[string]any{"enabled": false, "message": "Messaging stopped. Switch it back on under Admin > Oversight > Messaging."}, nil
+	return map[string]any{"enabled": false, "message": "Bridges disabled. Re-enable from Master switches."}, nil
 }
 
 // coalesceKey is what the coalescer batches a channel's messages under: the

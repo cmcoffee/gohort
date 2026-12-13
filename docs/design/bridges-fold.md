@@ -1,6 +1,8 @@
 # Folding the Bridges page into channels and Integrations (stage 1)
 
-Status: agreed 2026-12-12, built 0.9.1047-0.9.1051. Stage 1 of simplifying how an outside
+Status: built 0.9.1047-0.9.1051, then REVERTED in 0.9.1052 (2026-12-12):
+the owner judged it fixed the wrong problem. Kept as a record of what was
+tried; the Bridges page is back as it was. Stage 1 of simplifying how an outside
 messaging system reaches an agent. Stage 2 (collapsing `rest_messaging`,
 `messaging_bridge` and `rest_poll` into connector + channel + webhook) is
 `integration-model.md` "What moves where", needs a migration, and goes on

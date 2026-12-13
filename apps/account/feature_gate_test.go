@@ -23,7 +23,7 @@ func TestAFeatureNotGivenIsOffTheAccountPage(t *testing.T) {
 		return w.Body.String()
 	}
 	alice, bob := page("alice"), page("bob")
-	for _, gone := range []string{"API keys (personal access)", "MCP endpoint", "Export everything", "api/spending/keys"} {
+	for _, gone := range []string{"API keys (personal access)", "Export everything", "api/spending/keys"} {
 		if strings.Contains(alice, gone) {
 			t.Errorf("alice's page still has %q", gone)
 		}

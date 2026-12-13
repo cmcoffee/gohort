@@ -14,12 +14,9 @@ import (
 // over a bridge routes to that channel's bound agent.
 
 // handleConversations lists the caller's chats, with which channel (if any)
-// each is currently connected to: one bound to the chat, else one that takes
-// every chat on its service. ?service= keeps to one service, as a source's
-// Chats dialog in Integrations asks.
+// each is currently connected to.
 func (T *Bridges) handleConversations(c *jsonapi.Call) (any, error) {
 	user := c.User
-	only := strings.TrimSpace(c.R.URL.Query().Get("service"))
 	chans := ListChannels(RootDB, user)
 	type row struct {
 		ChatID       string `json:"chat_id"`
@@ -38,17 +35,11 @@ func (T *Bridges) handleConversations(c *jsonapi.Call) (any, error) {
 	}
 	out := []row{}
 	for _, c := range T.convosFor(user, RequestIsAdmin(c.R)) {
-		if only != "" && c.Service != only {
-			continue
-		}
-		connected, channelID, autoReply, whole := "", "", false, false
+		connected, channelID, autoReply := "", "", false
 		for _, ch := range chans {
 			if ch.Service == c.Service && ch.Address != "" && (ch.Address == c.Handle || ch.Address == c.ChatID) {
-				connected, channelID, autoReply, whole = ch.Name, ch.ID, ch.AutoReply, false
+				connected, channelID, autoReply = ch.Name, ch.ID, ch.AutoReply
 				break
-			}
-			if ch.Service == c.Service && ch.Address == "" && connected == "" {
-				connected, channelID, autoReply, whole = ch.Name, ch.ID, ch.AutoReply, true
 			}
 		}
 		// Show curated chats, plus any that are currently connected to a channel
@@ -58,15 +49,12 @@ func (T *Bridges) handleConversations(c *jsonapi.Call) (any, error) {
 		if !c.Added && connected == "" {
 			continue
 		}
-		link, answer := "unlinked", "Not linked to an agent: pick it as a channel's Chat to link it."
+		link, answer := "unlinked", "Not linked to an agent: Edit links it to one."
 		switch {
 		case connected != "" && autoReply:
 			link, answer = "linked", "Answered by "+connected+"."
 		case connected != "":
 			link, answer = "paused", "Linked to "+connected+", with its replies switched off."
-		}
-		if whole && connected != "" {
-			answer = strings.TrimSuffix(answer, ".") + ", which takes every chat on " + ServiceDisplayName(c.Service) + "."
 		}
 		out = append(out, row{
 			ChatID: c.ChatID, Name: firstNonEmpty(c.DisplayName, c.Handle, c.ChatID),
@@ -294,18 +282,22 @@ func (T *Bridges) handleConnectChannel(c *jsonapi.Call, req *connectChannelReq) 
 		clearSiblings("")
 		return map[string]any{"connected": false}, nil
 	}
-	// The binding itself is the editor's link (linkChannel): one path, so the
-	// two places that link a chat agree on what a link does.
-	ch, err := T.linkChannel(user, RequestIsAdmin(c.R), req.ChannelID, svc, req.ChatID)
-	if err != nil {
-		if err.Error() == "channel not found" {
-			return nil, jsonapi.NotFound("channel not found")
-		}
-		return nil, jsonapi.BadRequest(err.Error())
+	ch, found := GetChannel(RootDB, user, req.ChannelID)
+	if !found {
+		return nil, jsonapi.NotFound("channel not found")
 	}
+	ch.Service, ch.Address = svc, addr
 	ch.AutoReply = true // connect = it answers; the per-channel toggle pauses it
+	// Seed the default DM wake rules the first time this channel goes live as an
+	// inbound surface: an inbound-capable channel with no per-channel gate would
+	// otherwise fail open (answer everyone). Only fill when empty so an operator's
+	// explicit gate (or an intentional blank on an outbound-only channel) is kept.
+	if strings.TrimSpace(ch.Gatekeeper) == "" && ChannelDirection(ch) != DirectionOutbound {
+		ch.Gatekeeper = AuthGetChannelDefaultWakeRules(AuthDB())
+	}
 	SaveChannel(RootDB, ch)
-	addr = ch.Address
+	clearSiblings(ch.ID)
+	Log("[bridges] connected chat %s (addr=%s) to channel %q (agent=%s)", req.ChatID, addr, ch.Name, ch.AgentID)
 	return map[string]any{"connected": true, "channel_id": ch.ID, "address": addr}, nil
 }
 

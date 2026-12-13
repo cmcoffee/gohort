@@ -450,9 +450,6 @@ func addSchedulerActionFlags(m map[string]any, kind string) {
 		m["_pause_monitor"] = !paused
 		m["_resume_monitor"] = paused
 		m["_relink_monitor"] = relinkable
-		// A bridge delivers into a channel, or wakes its agent's thread.
-		m["_deliver_monitor"] = schedFlag(m, "_bridge")
-		m["_detach_monitor"] = schedFlag(m, "_bridge") && schedFlag(m, "_hooked")
 		m["_del_monitor"] = true
 	}
 }

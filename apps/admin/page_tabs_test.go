@@ -190,12 +190,3 @@ func TestAddUserIsADialogOnUsers(t *testing.T) {
 		t.Error("Add account is still in the layout")
 	}
 }
-
-// The deployment's messaging settings, which the Bridges app contributes,
-// sit on Oversight right after Channel Wake Rules: the switch for whether
-// messages reach agents at all, beside the rules for when they wake one.
-func TestMessagingSitsBesideChannelWakeRules(t *testing.T) {
-	if sectionTab("Messaging", "") != "Oversight" || sectionRank["Messaging"] != sectionRank["Channel Wake Rules"]+1 {
-		t.Errorf("Messaging is on %q at %d, Channel Wake Rules at %d", sectionTab("Messaging", ""), sectionRank["Messaging"], sectionRank["Channel Wake Rules"])
-	}
-}

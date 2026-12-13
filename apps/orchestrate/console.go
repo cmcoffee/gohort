@@ -127,10 +127,6 @@ func (T *OrchestrateApp) registerConsoleRoutes() {
 	T.HandleFunc("/api/console/monitors/pause", jsonapi.Post(T.DB, T.handleConsoleMonitorPause))
 	T.HandleFunc("/api/console/monitors/resume", jsonapi.Post(T.DB, T.handleConsoleMonitorResume))
 	T.HandleFunc("/api/console/monitors/relink", jsonapi.Post(T.DB, T.handleConsoleMonitorRelink))
-	// A bridge's destination: a channel picked, or none (its agent's thread).
-	T.HandleFunc("/api/console/monitors/channel-options", jsonapi.Get(T.DB, T.handleConsoleMonitorChannels))
-	T.HandleFunc("/api/console/monitors/deliver", jsonapi.Post(T.DB, T.handleConsoleMonitorDeliver))
-	T.HandleFunc("/api/console/monitors/detach", jsonapi.Post(T.DB, T.handleConsoleMonitorDetach))
 	T.HandleFunc("/api/console/monitors/run", jsonapi.Post(T.DB, T.handleConsoleMonitorRun))
 	// A read: the row's Recent checks button GETs it.
 	T.HandleFunc("/api/console/monitors/checks", jsonapi.Get(T.DB, T.handleConsoleMonitorChecks))

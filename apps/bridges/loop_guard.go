@@ -620,5 +620,5 @@ func logLoopCut(chatID, cut string) {
 	Log("[bridges] LOOP GUARD: conversation %s: %s in %s, routing CUT for %s. "+
 		"Inbound is still recorded; nothing wakes the agent. Common cause: a self-thread where the agent's own "+
 		"replies arrive back as owner messages; with other people, another bot answering the agent. "+
-		"Budgets: the loop guard settings in the admin page's Bridges tuning.", chatID, cut, replyWindowFor(), loopCooldownFor())
+		"Budgets: Bridges > Limits.", chatID, cut, replyWindowFor(), loopCooldownFor())
 }

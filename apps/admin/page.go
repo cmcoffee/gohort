@@ -70,7 +70,7 @@ var adminLayout = []struct {
 	// the rules, the security ceiling, the requests to share and what is
 	// shared, and what users have built.
 	{"Oversight", []string{
-		"Rules", "Channel Wake Rules", "Messaging", "Agent security across the deployment",
+		"Rules", "Channel Wake Rules", "Agent security across the deployment",
 		"Agent Capabilities: Outward & Spending", "Sites agents may send to", "Package sources", "Outbound record",
 		"Requests to share", "Shared with everyone",
 		"User-owned agents", "User-owned pipelines", "User-owned machines",

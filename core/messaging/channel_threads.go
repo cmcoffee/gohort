@@ -104,43 +104,6 @@ type ChannelSearcher interface {
 	SearchMessages(owner, chatID, query string, limit int) []ChannelLine
 }
 
-// ChannelSourcer is the OPTIONAL capability a transport adds so a channel's
-// own editor can say where its messages come from: the sources a person can
-// receive on, the chats on one, and linking a channel to a source or one of
-// its chats. Checked by type assertion like ChannelSearcher. Before it, a
-// channel was made empty on the agent and finished on the transport's own
-// page, the only place that could pick a chat.
-type ChannelSourcer interface {
-	// Sources lists the services owner can receive messages on, one each.
-	Sources(owner string) []ChannelSource
-	// Chats lists owner's chats on one service, each with the channel that
-	// answers it, if any.
-	Chats(owner, service string) []ChannelChat
-	// Link points the channel at a service and chat, freeing any other
-	// channel bound to that chat. chat "" takes every chat on the service;
-	// a chat that is not on record is taken as a number or handle typed in.
-	// service "" unlinks the channel. It does not change whether the
-	// channel answers: that is the channel's own setting.
-	Link(owner, channelID, service, chat string) error
-}
-
-// ChannelSource is one service a person receives messages on.
-type ChannelSource struct {
-	ID    string `json:"id"`    // the service, as channels store it
-	Label string `json:"label"` // the service as people say it
-	Desc  string `json:"desc,omitempty"`
-}
-
-// ChannelChat is one chat on a source.
-type ChannelChat struct {
-	ID     string `json:"id"`               // the chat id
-	Handle string `json:"handle,omitempty"` // the other party's, for a 1:1
-	Label  string `json:"label"`
-	Desc   string `json:"desc,omitempty"`
-	// AnsweredBy names the channel that answers it, "" when none does.
-	AnsweredBy string `json:"answered_by,omitempty"`
-}
-
 var (
 	channelThreads   ChannelThreads
 	channelThreadsMu sync.RWMutex
