@@ -370,8 +370,18 @@
         wrap.appendChild(row);
       });
     }
-    fetchJSON(cfg.source).then(function(d) { current = d || {}; render(); })
-      .catch(function(err){ wrap.textContent = 'Failed to load: ' + err.message; });
+    function load() {
+      fetchJSON(cfg.source).then(function(d) { current = d || {}; render(); })
+        .catch(function(err){ wrap.textContent = 'Failed to load: ' + err.message; });
+    }
+    load();
+    // A button or form that changed the same record (a stop-everything
+    // button beside the switch) invalidates its source: read it again, so
+    // the switch shows where it is now.
+    window.addEventListener('ui-data-changed', function(ev) {
+      var sources = ev.detail && ev.detail.sources;
+      if (sources && sources.indexOf(cfg.source) >= 0 && document.body.contains(wrap)) load();
+    });
     return wrap;
   };
 

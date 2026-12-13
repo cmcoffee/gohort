@@ -97,7 +97,7 @@ alice POST /bridges/api/panic ""
 root GET /bridges/api/panic ""
   405 method not allowed
 root POST /bridges/api/panic ""
-  200 {"enabled":false,"message":"Bridges disabled. Re-enable from Master switches."}
+  200 {"enabled":false,"message":"Messaging stopped. Switch it back on under Admin \u003e Oversight \u003e Messaging."}
 root GET /bridges/api/config ""
   200 {"enabled":false,"self_name":"Root"}
 alice GET /bridges/api/add-convo ""

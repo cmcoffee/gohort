@@ -28,40 +28,7 @@ func (T *Bridges) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		MaxWidth:  "900px",
 		Nav:       HubNav("/bridges"), // shared hub tabs, Bridges active
 
-		// Transport kill-switch — flips the master switch off; inbound is still
-		// recorded but nothing routes to an agent or delivers.
-		Sticky: ui.PanicBar{
-			Label:   "⚠ PANIC: disable all bridges",
-			OnClick: "/bridges/api/panic",
-			Confirm: "Disable all bridges? Inbound stops routing to agents and nothing is delivered until you re-enable. Reversible.",
-		},
 		Sections: []ui.Section{
-			{
-				Title: "Master switch",
-				Body: ui.Stack{Children: []ui.Component{
-					ui.ToggleGroup{
-						Source: "/bridges/api/config",
-						Toggles: []ui.Toggle{
-							{Field: "enabled", Label: "Bridges on (messages come in, replies go out)"},
-						},
-					},
-					// Your own messages arrive over the bridge with no handle; this
-					// labels them so they read as you in group threads and to the agent.
-					ui.FormPanel{
-						Source: "/bridges/api/config",
-						Method: "PATCH",
-						Fields: []ui.FormField{
-							{Field: "self_name", Label: "Your name", Type: "text", Placeholder: "e.g. Sam",
-								Help: "How your own messages are labeled in group chats."},
-							{Field: "self_handle", Label: "Your handle", Type: "text", Placeholder: "e.g. +15551234567",
-								Help: "Your own phone number or email: lets an agent message you directly, and is who \"me\" means when you ask it to send something."},
-							{Field: "tag_override", Label: "Outbound name tag (global override)", Type: "text", Placeholder: "(agent's own name)",
-								Help:   "Optional. A deployment-wide signing name, so all agents present as one identity.",
-								Detail: "When set, every agent that signs its outbound messages uses THIS name instead of its own. Leave it blank to let each agent sign with its own name. A per-channel override still wins over this, and whether an agent tags at all is set per-agent in the agent editor."},
-						},
-					},
-				}},
-			},
 			{
 				Title:    "Message bridges",
 				Subtitle: "Services that send messages in as they arrive, such as a Teams bot or iMessage. Each brings its messages into a channel an agent answers.",
@@ -332,21 +299,6 @@ func (T *Bridges) handleDashboard(w http.ResponseWriter, r *http.Request) {
 					DeleteURL: "/bridges/api/keys",
 					NewLabel:  "+ New key",
 					EmptyText: "No connector keys yet. Mint one for a server-side connector.",
-				},
-			},
-			{
-				Title:    "MCP Server",
-				Subtitle: "Lets an external MCP client reach your agents over a JSON-RPC endpoint.",
-				Detail:   "A tool-API, not a messaging bridge: the client, say Claude Desktop, calls tools/call to dispatch to an agent. It authenticates with an MCP key from your Account page (Account > API keys > + New API key), in the X-API-Key header.",
-				Body: ui.DisplayPanel{
-					Source: "/mcp/status",
-					Pairs: []ui.DisplayPair{
-						{Label: "Endpoint", Field: "endpoint", Mono: true},
-						{Label: "Transport", Field: "transport"},
-						{Label: "Auth", Field: "auth"},
-						{Label: "Exposed tools", Field: "tools"},
-						{Label: "Default agent", Field: "agent"},
-					},
 				},
 			},
 			// "Add a bridge" (manual key mint) is intentionally omitted for now: the

@@ -44,8 +44,8 @@ it already registers. orchestrate still does not import it.
 
 | Bridges section today | Goes to | Notes |
 |---|---|---|
-| PANIC: disable all bridges | Admin > System, beside the master switch | Already admin-only in effect: the config is the deployment's (`web.go:243`). |
-| Master switch: on/off, your name, your handle, outbound name tag | Admin > System, a "Messaging" section beside Channel Wake Rules | Same endpoint, `/bridges/api/config`; only the page it is drawn on changes. |
+| PANIC: disable all bridges | Admin > Oversight > Messaging, "Stop all messaging" beside the switch | Already admin-only in effect: the config is the deployment's (`web.go:243`). |
+| Master switch: on/off, your name, your handle, outbound name tag | Admin > Oversight, a "Messaging" section right after Channel Wake Rules (the tab that holds it) | Same endpoint, `/bridges/api/config`; only the page it is drawn on changes. |
 | Message bridges (relay devices and server-side keys: status, last check-in, routes, Revoke, relay log) | Extensions > Integrations, new kind **Message relay** | One row per key with its status badge; Revoke and Log as row actions. |
 | Connector keys (mint a key for a server-side connector) | the same kind's **Add** | Add > Message relay mints a key and shows it once, as the key manager does now. |
 | Conversations: add a chat, link it to a channel, auto-reply, rename, participants, messages, remove | split, see below | |
@@ -122,8 +122,10 @@ Each step ships on its own and leaves nothing half-moved:
    once through core/ui's ui_show_once, Revoke, Log) and the Chats action
    on relay and linked-service rows. Teams bots keep the conversations view
    they already have. (0.9.1048)
-3. Admin > System: the Messaging section (master switch, PANIC, identity
-   fields). Account: MCP status.
+3. Admin > Oversight: the Messaging section (master switch, Stop all
+   messaging, identity fields), off the Bridges page. Account: an "MCP
+   endpoint" section after API keys. A ToggleGroup now reloads when its
+   source is invalidated, so the switch follows the stop button. (0.9.1049)
 4. Agent page monitor list: Deliver to a channel and Detach on bridge
    monitors.
 5. Retire the Bridges page and its hub tab. Old `/bridges/` links land on
