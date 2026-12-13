@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cmcoffee/gohort/core/changes"
 	"github.com/cmcoffee/gohort/core/webui"
@@ -488,6 +489,10 @@ func TestWaitingOnYouShowsWhatWaitsAndHidesWhenNothingDoes(t *testing.T) {
 	if v.Quiet || !v.Active || v.Tone != "attention" || len(v.Rows) != 1 || v.Rows[0].State != "waiting" || v.Rows[0].Href != "/waits/requests" || v.Rows[0].Panel == "" || len(v.Figures) != 1 || v.Figures[0].Value != 1 {
 		t.Errorf("one waiting: %+v", v)
 	}
+	app.rows[0].Label = "hand off: " + strings.Repeat("a long delegated task ", 100)
+	if v := view(); len(v.Rows) != 1 || len(v.Rows[0].Label) > readoutLineMax+3 {
+		t.Errorf("a long request fills the readout: %+v", v.Rows)
+	}
 	found := false
 	for _, pt := range pageTopics {
 		found = found || pt.name == approvalsTopic && pt.perUser
@@ -568,5 +573,34 @@ func TestARowsGoToLeavesForWhatDoesTheWork(t *testing.T) {
 		if !strings.Contains(src, want) {
 			t.Errorf("the page lost %q", want)
 		}
+	}
+}
+
+// A held handoff carries the whole task it would hand over. Three of them, a
+// couple of thousand characters each, filled a phone's screen with the
+// Waiting on you readout. A row shows a line or so, cut at a word, and the
+// page it opens has the words whole.
+func TestWaitingRowIsCondensed(t *testing.T) {
+	long := "hand off: [This is an autonomous scheduled fire.]\n\nRun a follow-up engagement cycle. " + strings.Repeat("Reply only to direct callouts on me. ", 60)
+	got := readoutLine(long)
+	if len(got) > readoutLineMax+3 || !strings.HasSuffix(got, "...") {
+		t.Errorf("a long request is not cut to a line: %d bytes %q", len(got), got)
+	}
+	if strings.Contains(got, "\n") || strings.Contains(got, "  ") {
+		t.Errorf("the cut keeps line breaks or runs of spaces: %q", got)
+	}
+	flat, body := strings.Join(strings.Fields(long), " "), strings.TrimSuffix(got, "...")
+	if !strings.HasPrefix(flat, body) || len(body) >= len(flat) || flat[len(body)] != ' ' {
+		t.Errorf("the cut lands mid-word: %q", got)
+	}
+	if strings.ContainsRune(got, '…') {
+		t.Errorf("the cut uses the ellipsis character: %q", got)
+	}
+	if s := "hand off: summarize"; readoutLine(s) != s {
+		t.Errorf("a short request is changed: %q", readoutLine(s))
+	}
+	multi := strings.Repeat("é", 200)
+	if r := readoutLine(multi); !utf8.ValidString(r) {
+		t.Errorf("the cut splits a character: %q", r)
 	}
 }

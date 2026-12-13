@@ -11,6 +11,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/cmcoffee/gohort/core/changes"
 	"github.com/cmcoffee/gohort/core/ui"
@@ -592,7 +593,7 @@ func (d dashboardHost) handleWaiting(w http.ResponseWriter, r *http.Request) {
 	v := liveView{Empty: "Nothing is waiting on you.", Tone: "attention"}
 	_, rows, _ := waitingOn(r)
 	for _, e := range rows {
-		row := liveRow{ID: e.ID, Label: chooseStr(e.Label, "Untitled"), Status: e.Status, Tag: e.App, Href: e.Href, State: "waiting", Panel: "Waiting on you"}
+		row := liveRow{ID: e.ID, Label: readoutLine(chooseStr(e.Label, "Untitled")), Status: e.Status, Tag: e.App, Href: e.Href, State: "waiting", Panel: "Waiting on you"}
 		row.Goto, row.GotoLabel = liveGoto(e)
 		v.Rows = append(v.Rows, row)
 	}
@@ -605,6 +606,29 @@ func (d dashboardHost) handleWaiting(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	w.Header().Set("Cache-Control", "no-store")
 	json.NewEncoder(w).Encode(v)
+}
+
+// readoutLineMax is how much of a request's words a Waiting on you row shows:
+// two or three lines on a phone. A held handoff carries the whole task it would
+// hand over, thousands of characters, and three of them filled a phone's
+// screen. The row opens the page that answers it, where the words are whole.
+const readoutLineMax = 120
+
+// readoutLine is s on one line, cut at a word near readoutLineMax.
+func readoutLine(s string) string {
+	s = strings.Join(strings.Fields(s), " ")
+	if len(s) <= readoutLineMax {
+		return s
+	}
+	n := readoutLineMax
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	cut := s[:n]
+	if i := strings.LastIndexByte(cut, ' '); i > readoutLineMax*2/3 {
+		cut = cut[:i]
+	}
+	return strings.TrimRight(cut, " ,;:-") + "..."
 }
 
 // liveSize is the size a live card is drawn at for someone: theirs when they
