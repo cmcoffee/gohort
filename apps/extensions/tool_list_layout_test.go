@@ -104,3 +104,42 @@ func TestASkillIsACardLikeATool(t *testing.T) {
 		}
 	}
 }
+
+// Every tool card shows the same controls: the switch, View and Security. The
+// rest, which a card has some of and not others, wait under one More menu, so
+// the cards line up. Drawn beside them, each card wrapped its own wall of two
+// to seven buttons.
+func TestEveryToolCardShowsTheSameControls(t *testing.T) {
+	app, _ := authedExtensions(t)
+	b, err := json.Marshal(app.toolsSection("alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var tree any
+	json.Unmarshal(b, &tree)
+	tbl := tableAt(tree, "api/tools")
+	if tbl == nil {
+		t.Fatal("no tools table")
+	}
+	var shown []string
+	for _, a := range tbl["row_actions"].([]any) {
+		m := a.(map[string]any)
+		label, _ := m["label"].(string)
+		if m["type"] == "toggle" {
+			label = "switch"
+		}
+		if g, _ := m["group"].(string); g == toolMoreMenu {
+			continue
+		}
+		shown = append(shown, label)
+	}
+	want := map[string]bool{"View": true, "Security": true, "switch": true}
+	if len(shown) != len(want) {
+		t.Fatalf("a tool card shows %v, want only the switch, View and Security", shown)
+	}
+	for _, l := range shown {
+		if !want[l] {
+			t.Errorf("%q shows on the card, not under %s", l, toolMoreMenu)
+		}
+	}
+}

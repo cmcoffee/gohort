@@ -1487,8 +1487,11 @@ select:-webkit-autofill {
 .ui-cards-list > .ui-table-row,
 .ui-cards-list .ui-table-band-body > .ui-table-row {
   /* The buttons take at most 40% of the row and wrap inside it, so a row
-   * with many of them still leaves its text the room to read. */
-  display: grid; grid-template-columns: minmax(0, 1fr) fit-content(40%); column-gap: 1.25rem; row-gap: 0.6rem; align-items: start;
+   * with many of them still leaves its text the room to read. Never less
+   * than 14.5rem: a switch and three buttons (the usual card, the rest under
+   * a More menu) fit on one line there, where at 40% of a narrow card the
+   * last one wrapped, and only on the cards that had a switch. */
+  display: grid; grid-template-columns: minmax(0, 1fr) fit-content(max(40%, 14.5rem)); column-gap: 1.25rem; row-gap: 0.6rem; align-items: start;
   padding: 0.8rem 1rem; border-radius: calc(var(--btn-radius) * 5 / 3);
   border-left: 3px solid color-mix(in srgb, var(--tone) 75%, var(--border));
   background: linear-gradient(90deg, color-mix(in srgb, var(--tone) 8%, var(--bg-2)) 0%, var(--bg-2) 45%);

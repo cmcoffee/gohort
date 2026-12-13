@@ -2190,6 +2190,17 @@ func (T *Extensions) connectedAccountsSection() ui.Section {
 	}
 }
 
+// toolMoreMenu is the menu a tool card keeps its occasional actions under.
+// Every card shows the switch, View and Security; the rest, which differ
+// from tool to tool, go here so the cards line up.
+const toolMoreMenu = "More"
+
+// inToolMore puts a built row action under the tool card's More menu.
+func inToolMore(a ui.RowAction) ui.RowAction {
+	a.Group = toolMoreMenu
+	return a
+}
+
 // toolsSection is the Tools place: the user's own tools, their categories,
 // and the deployment's.
 func (T *Extensions) toolsSection(user string) ui.Section {
@@ -2283,10 +2294,14 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						{Field: "agent_list", Label: "Agents", Card: "field"},
 					},
 					RowActions: []ui.RowAction{
+						// Every card shows the same few controls: the switch, View
+						// and Security. The rest, which a card has some of and not
+						// others, wait under More, so the cards line up instead of
+						// each wrapping its own wall of two to seven buttons.
 						{Type: "button", Label: "Export", Method: "client",
-							PostTo: "export_tool", OnlyIf: "exportable"},
+							PostTo: "export_tool", OnlyIf: "exportable", Group: toolMoreMenu},
 						// Its kept versions: every save keeps what it replaced.
-						{Type: "button", Label: "History", Method: "client", PostTo: "tool_history"},
+						{Type: "button", Label: "History", Method: "client", PostTo: "tool_history", Group: toolMoreMenu},
 						// View the full tool definition (read parity with the admin's
 						// tool RecordView, scoped to the user's own pool). Source fetches
 						// the single record so heavy fields (script body, command
@@ -2324,12 +2339,12 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						// everyone else runs the approved version. These say what
 						// changed and ask for it to become the next version, which
 						// an admin reviews against the same diff.
-						wideDialogIf("What changed", "differs", "", ui.RecordView{
+						inToolMore(wideDialogIf("What changed", "differs", "", ui.RecordView{
 							Pairs: []ui.DisplayPair{
 								{Label: "Published version -> your copy", Field: "diff", Block: true},
 							},
-						}),
-						ui.ModalActionIf("Request update", "can_update", "", ui.FormPanel{
+						})),
+						inToolMore(ui.ModalActionIf("Request update", "can_update", "", ui.FormPanel{
 							SubmitLabel: "Send request",
 							PostURL:     "api/promotions?kind=tool&name={name}",
 							Fields: []ui.FormField{
@@ -2337,12 +2352,13 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 									Placeholder: "What changed, and why everyone should get it?"},
 							},
 							Invalidate: []string{"api/tools"},
-						}),
+						})),
 						// An administrator's own tool takes its update with no
 						// request to themselves.
 						{Type: "button", Label: "Share update", Method: "POST",
 							PostTo:  "api/promotions?kind=tool&name={name}",
 							OnlyIf:  "can_publish_update",
+							Group:   toolMoreMenu,
 							Confirm: "Make your copy the next version? Everyone who added this tool runs it from now on."},
 						// Session drafts: keep moves the tool into the pool (where every
 						// control above starts applying); discard throws it away. Both
@@ -2359,10 +2375,12 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						{Type: "button", Label: "Confirm", Method: "POST",
 							PostTo:     "api/tools?action=confirm&name={name}",
 							OnlyIf:     "trial",
+							Group:      toolMoreMenu,
 							Optimistic: true},
 						{Type: "button", Label: "Discard", Method: "POST",
 							PostTo:     "api/tools?action=drop_draft&name={name}&session_id={session_id}",
 							OnlyIf:     "session",
+							Group:      toolMoreMenu,
 							Confirm:    "Discard this draft? It disappears from the chat session that built it.",
 							Variant:    "danger",
 							Optimistic: true},
@@ -2380,6 +2398,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 							PostTo:     "api/tools?name={name}",
 							Variant:    "danger",
 							OnlyIf:     "deletable",
+							Group:      toolMoreMenu,
 							Confirm:    "Delete this tool? Agents using it lose it.",
 							Optimistic: true},
 					},
