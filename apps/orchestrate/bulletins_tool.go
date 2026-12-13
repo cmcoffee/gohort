@@ -50,8 +50,12 @@ func bulletinsToolDef(t *chatTurn) AgentToolDef {
 				var b strings.Builder
 				for _, bb := range boards {
 					row := bulletinRow(bb, agents, UserLocation(t.user))
-					fmt.Fprintf(&b, "- %s: %s. Followed by %s; posted to by %s; %s; %s; read %s\n",
+					fmt.Fprintf(&b, "- %s: %s. Followed by %s; posted to by %s; %s; %s; read %s",
 						bb.Name, chFirst(bb.Desc, "no description"), row["followers"], row["posters"], row["posted"], row["ttl"], strings.ToLower(row["reading"].(string)))
+					if rb := bulletinReadByLine(t.udb, bb, agents, UserLocation(t.user)); rb != "" {
+						b.WriteString(". " + rb)
+					}
+					b.WriteString("\n")
 				}
 				return b.String(), nil
 			case "create":

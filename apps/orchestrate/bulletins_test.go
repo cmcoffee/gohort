@@ -580,6 +580,70 @@ func TestABoardReadOnRequestIsReadWhenItMatters(t *testing.T) {
 	}
 }
 
+// A follower of a board read on request is told whether it has read the
+// current post: reading marks it read, a new post makes it unread again, and
+// the board's card says who has read it and who has not. Deleting the board
+// drops its reads.
+func TestABoardsFollowerKnowsWhetherItReadThePost(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	prevRoot := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prevRoot })
+	saveBulletin(db, bulletinBoard{Name: "disk", Desc: "free space", Reading: bulletinReadOnRequest})
+	postBulletin(db, "disk", "/volume1 81% used", "disk-watch")
+	wren := AgentRecord{ID: "wren", Name: "Wren", Bulletins: []string{"disk"}}
+	keeper := AgentRecord{ID: "keeper", Name: "Keeper", Bulletins: []string{"disk"}}
+	agents := []AgentRecord{wren, keeper, {ID: "other", Name: "Other"}}
+	board := func() bulletinBoard { b, _ := loadBulletin(db, "disk"); return b }
+
+	line := strings.Join(bulletinLines(db, wren, time.UTC), "\n")
+	if !strings.Contains(line, "unread, read on request: free space") {
+		t.Errorf("an unread post should say so:\n%s", line)
+	}
+	if got := bulletinReadByLine(db, board(), agents, time.UTC); got != "Not read yet: Wren, Keeper." {
+		t.Errorf("before any read the card says %q", got)
+	}
+
+	def, _ := (&chatTurn{udb: db, user: "u", agent: wren}).bulletinBoardToolDef()
+	if _, err := def.Handler(context.Background(), map[string]any{"board": "disk", "action": "read"}); err != nil {
+		t.Fatal(err)
+	}
+	line = strings.Join(bulletinLines(db, wren, time.UTC), "\n")
+	if !strings.Contains(line, "you have read this post") || strings.Contains(line, "unread") {
+		t.Errorf("a read post should say it was read:\n%s", line)
+	}
+	if other := strings.Join(bulletinLines(db, keeper, time.UTC), "\n"); !strings.Contains(other, "unread") {
+		t.Errorf("one follower's read marked another's:\n%s", other)
+	}
+	got := bulletinReadByLine(db, board(), agents, time.UTC)
+	if !strings.HasPrefix(got, "Read by Wren (today ") || !strings.HasSuffix(got, "Not read yet: Keeper.") || strings.Contains(got, "Other") {
+		t.Errorf("after Wren reads, the card says %q", got)
+	}
+
+	// A new post is unread again, even when it reads the same.
+	time.Sleep(2 * time.Millisecond)
+	postBulletin(db, "disk", "/volume1 81% used", "disk-watch")
+	if line := strings.Join(bulletinLines(db, wren, time.UTC), "\n"); !strings.Contains(line, "unread") {
+		t.Errorf("a new post should be unread:\n%s", line)
+	}
+	if got := bulletinReadByLine(db, board(), agents, time.UTC); got != "Not read yet: Wren, Keeper." {
+		t.Errorf("after a new post the card says %q", got)
+	}
+	if got := bulletinReadByLine(db, bulletinBoard{Name: "motd", Text: "x", PostedAt: time.Now(), AllAgents: true}, agents, time.UTC); got != "" {
+		t.Errorf("a board read every turn has no read-by line: %q", got)
+	}
+
+	if got := bulletinRow(board(), nil, time.UTC)["size"]; got != "17 of 8,000 characters" {
+		t.Errorf("a board read on request measures its post against its own room: %v", got)
+	}
+
+	markBulletinRead(db, board(), "wren")
+	deleteBulletin(db, "disk")
+	if keys := db.Keys(bulletinReadTable); len(keys) != 0 {
+		t.Errorf("deleting the board left its reads: %v", keys)
+	}
+}
+
 // A monitor is not made twice for an agent that already has what it finds: a
 // monitor of the owner's checks the same source and posts to a board the
 // agent follows, so the second is refused and names the first; force makes

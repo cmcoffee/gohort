@@ -74,6 +74,7 @@ func bulletinsSection() ui.Section {
 					{Field: "desc", Label: "What it carries", Card: "sub"},
 					{Field: "posted", Label: "Last activity", Card: "box"},
 					{Field: "seen", Label: "Seen", Card: "line"},
+					{Field: "read_by", Label: "Read by", Card: "line"},
 					{Field: "reading", Label: "Reading", Card: "field"},
 					{Field: "size", Label: "Size", Card: "field"},
 					{Field: "followers", Label: "Followers", Card: "field"},

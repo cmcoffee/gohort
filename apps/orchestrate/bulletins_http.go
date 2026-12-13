@@ -98,7 +98,7 @@ func bulletinRow(b bulletinBoard, agents []AgentRecord, loc *time.Location) map[
 		"name": b.Name, "desc": b.Desc, "latest": latest, "posted": postText,
 		"followers": followText, "seen": seen, "state": state,
 		"posters": chFirst(strings.Join(posters, ", "), "Only you"), "ttl": ttl,
-		"size": bulletinSize(b.Text), "_has_post": strings.TrimSpace(b.Text) != "",
+		"size": bulletinSize(b.Text, b.maxChars()), "_has_post": strings.TrimSpace(b.Text) != "",
 		"reading": chIf(b.onRequest(), "On request", "Every turn"),
 	}
 }
@@ -127,13 +127,51 @@ func bulletinWhen(at, now time.Time, loc *time.Location) string {
 }
 
 // bulletinSize is how much of a post's room it uses, "312 of 1,200
-// characters", or nothing for an empty board. The room matters because the
-// post rides on every turn of every follower.
-func bulletinSize(text string) string {
+// characters", or nothing for an empty board. The room matters because a
+// post on a board read every turn rides on every turn of every follower.
+func bulletinSize(text string, room int) string {
 	if strings.TrimSpace(text) == "" {
 		return ""
 	}
-	return groupThousands(len([]rune(text))) + " of " + groupThousands(maxBulletinChars) + " characters"
+	return groupThousands(len([]rune(text))) + " of " + groupThousands(room) + " characters"
+}
+
+// bulletinReadByLine is which followers have read a board's current post and
+// when, and which have not: "Read by Wren (today 10:45 AM). Not read yet:
+// Keeper." Only for a board read on request with a current post; a board read
+// every turn puts the post itself on its followers' turns.
+func bulletinReadByLine(db Database, b bulletinBoard, agents []AgentRecord, loc *time.Location) string {
+	now := time.Now()
+	if !b.onRequest() || !b.current(now) {
+		return ""
+	}
+	var read, unread []string
+	for _, a := range agents {
+		if !agentFollows(a, b) {
+			continue
+		}
+		name := chFirst(a.Name, a.ID)
+		if at, ok := bulletinReadBy(db, b, a.ID); ok {
+			read = append(read, name+" ("+bulletinAge(at, now, loc)+")")
+		} else {
+			unread = append(unread, name)
+		}
+	}
+	names := func(list []string) string {
+		const most = 6
+		if len(list) > most {
+			return strings.Join(list[:most], ", ") + fmt.Sprintf(" and %d more", len(list)-most)
+		}
+		return strings.Join(list, ", ")
+	}
+	var parts []string
+	if len(read) > 0 {
+		parts = append(parts, "Read by "+names(read)+".")
+	}
+	if len(unread) > 0 {
+		parts = append(parts, "Not read yet: "+names(unread)+".")
+	}
+	return strings.Join(parts, " ")
 }
 
 // groupThousands writes n with commas between each group of three digits.
@@ -163,7 +201,9 @@ func (T *OrchestrateApp) bulletinsList(c *jsonapi.Call) (any, error) {
 	agents := bulletinTargets(c.UDB, c.User)
 	rows := []map[string]any{}
 	for _, b := range listBulletins(c.UDB) {
-		rows = append(rows, bulletinRow(b, agents, UserLocation(c.User)))
+		row := bulletinRow(b, agents, UserLocation(c.User))
+		row["read_by"] = bulletinReadByLine(c.UDB, b, agents, UserLocation(c.User))
+		rows = append(rows, row)
 	}
 	return rows, nil
 }
