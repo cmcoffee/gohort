@@ -1514,6 +1514,10 @@ select:-webkit-autofill {
 /* The name line wraps: badges and a switch go under a long name rather than
  * squeezing it to a letter a line. */
 .ui-cards-list .ui-row-lines > .ui-row-cells:first-child { flex-wrap: wrap; row-gap: 0.4rem; }
+/* In a list the badges follow the name. Grown to fill the line, the name
+ * pushed them to the card's far edge, so a short name had its badges at the
+ * right and a long one had them under it: no two cards read the same. */
+.ui-cards-list .ui-row-lines > .ui-row-cells:first-child > .ui-table-cell-key { flex: 0 1 auto; }
 .ui-cards-list .ui-row-cells-2 { flex-direction: row; flex-wrap: wrap; align-items: baseline; column-gap: 1.5rem; row-gap: 0.4rem; }
 .ui-cards-list .ui-row-cells-2 > :is(.ui-card-sub, .ui-card-box, .ui-card-line) { flex: 1 0 100%; }
 .ui-cards-list .ui-row-cells-2 > .ui-card-box { margin: 0.1rem 0; }

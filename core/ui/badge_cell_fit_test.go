@@ -24,3 +24,13 @@ func TestABadgeIsNeverCutAndAnOffOneTakesNoRoom(t *testing.T) {
 		}
 	}
 }
+
+// In a list of cards the badges follow the name. Grown to fill its line, the
+// name pushed them to the card's far edge on a short name and under it on a
+// long one, so no two cards read alike.
+func TestAListCardsBadgesFollowItsName(t *testing.T) {
+	want := ".ui-cards-list .ui-row-lines > .ui-row-cells:first-child > .ui-table-cell-key { flex: 0 1 auto; }"
+	if !strings.Contains(runtimeCSS, want) {
+		t.Errorf("runtime.css is missing %q", want)
+	}
+}
