@@ -168,6 +168,35 @@ func TestAClientSignsInAndConnects(t *testing.T) {
 	if w := stream("/mcp/app/wx/"); w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") == "" {
 		t.Errorf("the token at an app's address it was not issued for: %d %q", w.Code, w.Header().Get("WWW-Authenticate"))
 	}
+
+	// The address without its slash, the resource the sign-in named, is the
+	// server too, through the session layer: Claude's connectors post there,
+	// and were refused before the server saw them. A browser is still sent to
+	// the status page at "/mcp/".
+	app.mountBare()
+	mux := http.NewServeMux()
+	mux.HandleFunc(bareAddress, app.handleBare)
+	site := AuthMiddleware(db, mux)
+	bare := func(method, accept, bearer string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(method, bareAddress, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}`))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set("Accept", accept)
+		if bearer != "" {
+			r.Header.Set("Authorization", "Bearer "+bearer)
+		}
+		w := httptest.NewRecorder()
+		site.ServeHTTP(w, r)
+		return w
+	}
+	if w := bare(http.MethodPost, "application/json, text/event-stream", access); w.Code != http.StatusOK || !strings.Contains(w.Body.String(), "serverInfo") {
+		t.Errorf("the signed-in client at %s: %d %s", bareAddress, w.Code, w.Body.String())
+	}
+	if w := bare(http.MethodPost, "application/json, text/event-stream", ""); w.Code != http.StatusUnauthorized || !strings.Contains(w.Header().Get("WWW-Authenticate"), "resource_metadata=") {
+		t.Errorf("no token at %s is not sent to sign in: %d %q", bareAddress, w.Code, w.Header().Get("WWW-Authenticate"))
+	}
+	if w := bare(http.MethodGet, "text/html", ""); w.Code != http.StatusMovedPermanently || w.Header().Get("Location") != "/mcp/" {
+		t.Errorf("a browser at %s: %d %q", bareAddress, w.Code, w.Header().Get("Location"))
+	}
 	RevokeAccountToken("user-a", key.ID)
 	if w := stream("/mcp/"); w.Code != http.StatusUnauthorized {
 		t.Errorf("the token after its key was revoked: %d", w.Code)

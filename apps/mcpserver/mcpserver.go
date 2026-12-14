@@ -109,6 +109,7 @@ func (T *MCPServer) Routes() {
 	// Public path: auth is the X-API-Key header, NOT a dashboard cookie, so it
 	// must bypass AuthMiddleware. Mirrors how bridges registers /api/hook.
 	RegisterPublicPath("/mcp/")
+	T.mountBare()
 	T.HandleFunc("/", T.handle)
 	// One app as its own server (app_server.go).
 	T.HandleFunc("/app/", T.handleApp)
@@ -117,6 +118,35 @@ func (T *MCPServer) Routes() {
 		T.HandleFunc("/"+h.Name+"/", T.handleAppHandler)
 	}
 	T.HandleFunc("/status", T.handleStatus) // JSON for the status page (auth'd in-handler)
+}
+
+// bareAddress is the server's address without its trailing slash. It is the
+// resource a sign-in names ("<External URL>/mcp"), and a client may keep the
+// address that way: Claude's connectors post there. Under the app's mount
+// alone it was refused by the session layer before the server saw it (no
+// log line, no sign-in pointer), and past that the mux answers with a
+// redirect a POST does not follow.
+const bareAddress = "/mcp"
+
+// mountBare serves bareAddress to MCP clients as the server itself.
+func (T *MCPServer) mountBare() {
+	RegisterPublicPath(bareAddress)
+	RegisterRootRoute(bareAddress, T.handleBare)
+}
+
+// handleBare is the server at bareAddress. A browser asking for the status
+// page is sent to "/mcp/" as before: the page reads "status" relative to its
+// own address, which from "/mcp" would be "/status".
+func (T *MCPServer) handleBare(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && !strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
+		to := bareAddress + "/"
+		if r.URL.RawQuery != "" {
+			to += "?" + r.URL.RawQuery
+		}
+		http.Redirect(w, r, to, http.StatusMovedPermanently)
+		return
+	}
+	T.handle(w, r)
 }
 
 // handle dispatches by method. MCP's Streamable HTTP transport opens the
