@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"context"
 	"strings"
 	"testing"
 
@@ -105,5 +106,22 @@ func TestIntrospectShowsTheFamilysPendingRequests(t *testing.T) {
 	guest := &chatTurn{udb: udb, user: "bob", agent: AgentRecord{ID: "a-writer", Owner: "alice"}}
 	if got := guest.pendingRequestsSection(); strings.Contains(got, "firewall") || !strings.Contains(got, "owner's to see") {
 		t.Errorf("someone other than the owner saw the queue: %s", got)
+	}
+}
+
+// A monitor that checks at set times of day has no interval, so introspect
+// printed it as "every 0s" after the schedule list had learned to say "daily
+// at 09:00": an agent reading its own setup saw a monitor checking constantly.
+func TestIntrospectSaysWhenADailyMonitorChecks(t *testing.T) {
+	_, udb := familyFixture(t)
+	SaveEventMonitor(RootDB, EventMonitor{Name: "morning-prices", Owner: "alice", WakeAgent: "a-writer",
+		Kind: EventKindPoll, Check: "Did it drop? YES or NONE.", DailyAt: []int{9 * 60}})
+	turn := &chatTurn{udb: udb, user: "alice", agent: AgentRecord{ID: "a-writer", Name: "Writer", Owner: "alice"}}
+	got, err := turn.introspectToolDef().Handler(context.Background(), map[string]any{"section": "schedules"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(got, `monitor "morning-prices"`) || !strings.Contains(got, "daily at 09:00") || strings.Contains(got, "every 0s") {
+		t.Errorf("the monitor's cadence is not said:\n%s", got)
 	}
 }

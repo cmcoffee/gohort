@@ -57,7 +57,10 @@ func createEventMonitorToolDef(sess *ToolSession, owner, agentID string) AgentTo
 				return "", fmt.Errorf("kind must be %q, %q, %q, or %q", EventKindWebhook, EventKindHTTP, EventKindWatch, EventKindPoll)
 			}
 			if _, exists := GetEventMonitor(RootDB, owner, name); exists {
-				return "", fmt.Errorf("a monitor named %q already exists", name)
+				// Said bare, an agent read this as "delete it and create it again",
+				// losing the monitor's fire count and match state to change one
+				// line of its question.
+				return "", fmt.Errorf("a monitor named %q already exists: change it in place with schedule(action=\"edit\") (part=\"check\" for its question) rather than deleting it, or pick another name", name)
 			}
 			notify := strings.ToLower(strings.TrimSpace(oArgStr(args, "notify")))
 			switch notify {

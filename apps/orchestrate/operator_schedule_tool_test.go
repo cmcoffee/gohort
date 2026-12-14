@@ -733,3 +733,79 @@ func TestTheFleetListCarriesEachAgentsOwnTasks(t *testing.T) {
 		t.Errorf("a list without the fleet tools shows every agent's tasks:\n%s", got)
 	}
 }
+
+// A poll monitor's question is half of what it does. get used to show only
+// what it hands over and edit only changed that, so an agent that copied a
+// passage of the question into find/replace was refused, and deleted and
+// recreated the monitor to change it.
+func TestAnAgentReadsAndChangesAMonitorsQuestion(t *testing.T) {
+	linkTestSetup(t)
+	SaveEventMonitor(RootDB, EventMonitor{Name: "release-watch", Owner: "u", WakeAgent: "a1", Kind: EventKindPoll,
+		CheckAgent: "a1", IntervalSeconds: 21600, WakeBrief: "Tell the user it dropped.",
+		Check:       "Is the small model out? BASELINE: only the large one exists. Answer YES or NONE.",
+		LastMatched: true, StuckMatches: 4})
+	SaveEventMonitor(RootDB, EventMonitor{Name: "page-watch", Owner: "u", WakeAgent: "a1", Kind: EventKindWatch,
+		ToolName: "fetch_url", IntervalSeconds: 600, WakeBrief: "Say what changed."})
+	SaveStandingAgent(RootDB, StandingAgent{Name: "digest", Owner: "u", AgentID: "a1", Mission: "Post the digest."})
+	tool := scheduleToolDef(nil, "u", "a1", nil, &recordingRecurring{})
+	call := func(args map[string]any) (string, error) { return tool.Handler(context.Background(), args) }
+
+	got, err := call(map[string]any{"action": "get", "name": "release-watch"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Tell the user it dropped.", "BASELINE: only the large one exists.", `part="check"`, `"YES"`, "every 21600s"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("get does not show %q:\n%s", want, got)
+		}
+	}
+
+	// The passage is in the question, not in what it hands over.
+	if _, err := call(map[string]any{"action": "edit", "name": "release-watch", "find": "only the large one exists.", "replace": "x"}); err == nil {
+		t.Error("a find from the question matched what it hands over")
+	}
+	out, err := call(map[string]any{"action": "edit", "name": "release-watch", "part": "check",
+		"find": "only the large one exists.", "replace": "the large one and its FP8 copy exist."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := GetEventMonitor(RootDB, "u", "release-watch")
+	if !strings.Contains(m.Check, "the large one and its FP8 copy exist.") || m.WakeBrief != "Tell the user it dropped." {
+		t.Errorf("the edit changed the wrong text: check %q, brief %q", m.Check, m.WakeBrief)
+	}
+	if m.LastMatched || m.StuckMatches != 0 {
+		t.Errorf("a changed question is still held by the old one's match: matched %v, stuck %d", m.LastMatched, m.StuckMatches)
+	}
+	if !strings.Contains(out, "next answer that matches fires") {
+		t.Errorf("the result does not say the monitor was re-armed:\n%s", out)
+	}
+
+	// The whole question comes in as check, as on create.
+	if _, err := call(map[string]any{"action": "edit", "name": "release-watch", "check": "Is it out yet? YES or NONE."}); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ = GetEventMonitor(RootDB, "u", "release-watch"); m.Check != "Is it out yet? YES or NONE." || m.WakeBrief != "Tell the user it dropped." {
+		t.Errorf("check on edit: check %q, brief %q", m.Check, m.WakeBrief)
+	}
+
+	for name, args := range map[string]map[string]any{
+		"then with part=check":          {"part": "check", "then": "x", "check": "y"},
+		"an unknown part":               {"part": "brief", "then": "x"},
+		"check and then together":       {"part": "then", "check": "x", "then": "y"},
+		"a question emptied by replace": {"part": "check", "find": "Is it out yet? YES or NONE.", "replace": ""},
+	} {
+		args["action"], args["name"] = "edit", "release-watch"
+		if _, err := call(args); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if _, err := call(map[string]any{"action": "edit", "name": "page-watch", "part": "check", "append": "x"}); err == nil {
+		t.Error("a watch with no question took a check edit")
+	}
+	if _, err := call(map[string]any{"action": "edit", "name": "digest", "check": "x"}); err == nil {
+		t.Error("a scheduled run took a check edit")
+	}
+	if sa, _ := GetStandingAgent(RootDB, "u", "digest"); sa.Mission != "Post the digest." {
+		t.Errorf("the run's mission changed: %q", sa.Mission)
+	}
+}

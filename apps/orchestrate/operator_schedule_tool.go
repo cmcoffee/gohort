@@ -164,7 +164,7 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 	if hasRec {
 		b.WriteString("Hours of work toward a goal: until, time=\"every 1 minute\", back_to_back, work_hours; the first run sets a plan the rest continue.\n")
 	}
-	b.WriteString("Other actions: list (everything scheduled, and which are linked), get (one IN FULL; list shortens), edit (name + then to replace what it does, find + replace for one passage, or append a line; timing, link group and goal stay; to add a rule append it, never retype a mission you saw shortened), pause / resume (by name, or a link group's id for the whole group), ")
+	b.WriteString("Other actions: list (everything scheduled, and which are linked), get (one IN FULL; list shortens), edit (name + then to replace what it does, find + replace for one passage, or append a line; timing, link group and goal stay; append a rule, never retype a shortened mission), pause / resume (by name, or a link group's id for the whole group), ")
 	if hasOp {
 		b.WriteString("run_now / ")
 	}
@@ -177,10 +177,11 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		"action":       {Type: "string", Enum: []string{"create", "list", "get", "edit", "pause", "resume", "run_now", "delete", "relink"}, Description: "create | list | get | edit | pause | resume | run_now | delete | relink."},
 		"run_by":       {Type: "string", Description: "(relink) The agent that runs the parked schedule from now on, by name or id."},
 		"when":         {Type: "string", Enum: []string{"at", "every", "value_crosses", "output_changes", "posted", "agent_says"}, Description: "(create) The trigger; see the description."},
-		"find":         {Type: "string", Description: "(edit) A passage of what it does now, copied exactly and appearing once, to change with replace."},
+		"find":         {Type: "string", Description: "(edit) A passage copied exactly from get, appearing once, to change with replace."},
+		"part":         {Type: "string", Description: "(edit) check: a monitor's question (get shows it)."},
 		"replace":      {Type: "string", Description: "(edit, with find) What the found passage becomes. Empty removes it."},
-		"append":       {Type: "string", Description: "(edit) A line added to the end of what it does; the rest is kept."},
-		"then":         {Type: "string", Description: "(create, edit) What to do when it fires, in plain words. On edit it replaces ALL of it: find/replace or append change part."},
+		"append":       {Type: "string", Description: "(edit) A line added at the end; the rest is kept."},
+		"then":         {Type: "string", Description: "(create, edit) What to do when it fires, in plain words. On edit it replaces ALL of it."},
 		"time":         {Type: "string", Description: "(create) When, as the user said it, in their own zone (never convert to UTC). at: \"1:10pm\", \"in 20 minutes\", or ISO8601. every: \"daily 08:00\", \"weekdays 17:00\", \"FRI 21:30\", \"every 15 minutes\", \"hourly\", \"09:00,13:00\", \"monthly on the 28th at 9am\" / \"monthly on the last day at 9am\" / \"monthly on the 2nd to last day at 9am\", \"every year on Dec 25 at 9am\". Monitors: optional times of day to check (\"08:00,18:00\") instead of check_every."},
 		"name":         {Type: "string", Description: "Short name: optional on create (one is made up), required to act on one."},
 		"agent":        {Type: "string", Description: "An existing agent, by name or id, default you: who is woken (at), runs it (every) or checks (agent_says); for list / delete, whose schedules (\"all\" lists every agent you own)."},
@@ -191,7 +192,7 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		"stop_on":      {Type: "string", Description: "(every, optional) The last day it runs, YYYY-MM-DD in the user's zone."},
 		"days":         {Type: "string", Description: "(every, optional) \"weekdays\", \"weekends\" or day names (\"mon,wed,fri\"). Omit for every day or when time names the days."},
 		"until":        {Type: "string", Description: "(every / monitors, optional) Makes it an OBJECTIVE: the goal that makes it DONE, judged after each run."},
-		"max_attempts": {Type: "integer", Description: "(with until, optional) How many runs may miss the goal before it stops trying."},
+		"max_attempts": {Type: "integer", Description: "(with until, optional) Runs that may miss the goal before it stops."},
 	}
 	if hasRec {
 		// A long-running task of its own (schedule_until.go).
@@ -1409,6 +1410,9 @@ func scheduleEdit(owner, controllerAgentID string, hasFleet bool, name string, c
 		if !mine(sa.AgentID) {
 			return "", fmt.Errorf("%q runs as another agent; only it, or the owner, can change what it does", name)
 		}
+		if change.Part == partCheck {
+			return "", fmt.Errorf("%q is a scheduled run, which asks nothing between runs: only a monitor that asks an agent (agent_says) has a check. Change what it does without part", name)
+		}
 		next, err := change.apply(sa.Mission)
 		if err != nil {
 			return "", fmt.Errorf("%q: %w", name, err)
@@ -1421,6 +1425,9 @@ func scheduleEdit(owner, controllerAgentID string, hasFleet bool, name string, c
 		if !mine(m.WakeAgent) {
 			return "", fmt.Errorf("%q wakes another agent; only it, or the owner, can change what it hands over", name)
 		}
+		if change.Part == partCheck {
+			return monitorCheckEdit(m, change)
+		}
 		next, err := change.apply(m.WakeBrief)
 		if err != nil {
 			return "", fmt.Errorf("%q: %w", name, err)
@@ -1430,6 +1437,37 @@ func scheduleEdit(owner, controllerAgentID string, hasFleet bool, name string, c
 		return fmt.Sprintf("Changed what %q hands over when it fires; it checks as before. %s", name, change.said(next)), nil
 	}
 	return "", fmt.Errorf("no scheduled run or monitor named %q (a recurring task of your own changes by create with the same name, its when and time): schedule(action=\"list\") shows them", name)
+}
+
+// monitorCheckEdit changes the question a poll monitor asks at each check.
+// The question is a new one, so an answer the old question matched no longer
+// holds the monitor: it is re-armed, and the next answer that matches fires.
+// Kept held, a monitor whose question was sharpened to wait for something new
+// stayed silent on the first YES to it, still read as the old question's.
+func monitorCheckEdit(m EventMonitor, change missionChange) (string, error) {
+	if m.Kind != EventKindPoll || strings.TrimSpace(m.Check) == "" {
+		return "", fmt.Errorf("%q asks no question at its checks (it watches a value or a tool's output), so it has no check to change. Change what it hands over without part, or delete it and create the watch you want", m.Name)
+	}
+	next, err := change.apply(m.Check)
+	if err != nil {
+		return "", fmt.Errorf("%q: %w", m.Name, err)
+	}
+	if strings.TrimSpace(next) == "" {
+		return "", fmt.Errorf("%q: that would leave the monitor with no question to ask", m.Name)
+	}
+	rearmed := m.LastMatched
+	m.Check = next
+	m.LastMatched = false
+	m.StuckMatches = 0
+	SaveEventMonitor(RootDB, m)
+	msg := fmt.Sprintf("Changed what %q asks at each check; it checks %s as before.", m.Name, monitorCadence(m))
+	if rearmed {
+		msg += " The old question's match no longer holds it, so the next answer that matches fires."
+	}
+	if change.Find != "" || change.Append != "" {
+		return msg + " " + change.said(next), nil
+	}
+	return msg + " From the next check it asks: " + truncate(next, 400), nil
 }
 
 // scheduleReach is whether this agent may read or change a schedule that runs
@@ -1484,7 +1522,16 @@ func scheduleGet(owner, controllerAgentID string, hasFleet bool, name string) (s
 		if !sight.readsAgent(monitorWakeAgent(m)) {
 			return "", fmt.Errorf("monitor %q wakes another agent, so what it hands over is that agent's to read. %s", name, runSightNote)
 		}
-		return fmt.Sprintf("%s (a monitor). What it hands over when it fires, in full:\n\n%s", m.Name, strings.TrimSpace(m.WakeBrief)), nil
+		out := fmt.Sprintf("%s (a monitor, checks %s). What it hands over when it fires, in full:\n\n%s", m.Name, monitorCadence(m), strings.TrimSpace(m.WakeBrief))
+		// The question a poll asks is half of what it does. Shown only the
+		// half above, an agent copied a passage of the question into a
+		// find/replace, the edit searched the handed-over text and failed,
+		// and the agent deleted and recreated the monitor to change it.
+		if m.Kind == EventKindPoll && strings.TrimSpace(m.Check) != "" {
+			out += fmt.Sprintf("\n\nWhat it asks at each check, in full (change it with edit and part=\"check\"); it fires when the answer begins with %q:\n\n%s",
+				chFirst(strings.TrimSpace(m.MatchContains), "YES"), strings.TrimSpace(m.Check))
+		}
+		return out, nil
 	}
 	return "", fmt.Errorf("no scheduled run or monitor named %q that you can read: schedule(action=\"list\") shows them", name)
 }
@@ -1497,13 +1544,50 @@ func scheduleGet(owner, controllerAgentID string, hasFleet bool, name string) (s
 // and an agent shown a shortened list either retyped a long mission from the
 // part it could see, losing the rest, or stopped to ask the person to paste
 // it. A rule added to the end needs none of the rest.
+//
+// Part says which text it changes: "" for what it does when it runs or fires,
+// or partCheck for the question a poll monitor asks at each check. For the
+// check the whole new text comes in as check, as on create, not as then.
 type missionChange struct {
+	Part                        string
 	Then, Find, Replace, Append string
+	bad                         string
 }
 
+// partCheck is the part of an edit that names a poll monitor's question.
+const partCheck = "check"
+
 func missionChangeFromArgs(args map[string]any) missionChange {
-	return missionChange{Then: strings.TrimSpace(oArgStr(args, "then")), Find: oArgStr(args, "find"),
+	c := missionChange{Then: strings.TrimSpace(oArgStr(args, "then")), Find: oArgStr(args, "find"),
 		Replace: oArgStr(args, "replace"), Append: strings.TrimSpace(oArgStr(args, "append"))}
+	check := strings.TrimSpace(oArgStr(args, "check"))
+	switch part := strings.ToLower(strings.TrimSpace(oArgStr(args, "part"))); part {
+	case "", "then":
+		if check != "" && part == "" {
+			c.Part = partCheck
+		}
+	case partCheck:
+		c.Part = partCheck
+	default:
+		c.bad = fmt.Sprintf("part is %q: it is then (what it does, the default) or check (a monitor's question)", part)
+	}
+	if c.Part == partCheck {
+		if c.Then != "" {
+			c.bad = "with part=\"check\" the whole new question goes in check, not then: then is what it does when it fires"
+		}
+		c.Then = check
+	} else if check != "" {
+		c.bad = "check is a monitor's question and then is what it does: change one at a time"
+	}
+	return c
+}
+
+// noun is the text the change is to, in the words a card or a refusal uses.
+func (c missionChange) noun() string {
+	if c.Part == partCheck {
+		return "what it asks at each check"
+	}
+	return "what it does"
 }
 
 // describe is the change in the words an approval card shows. Built only from
@@ -1513,16 +1597,19 @@ func (c missionChange) describe() string {
 	clip := func(s string) string { return truncate(strings.TrimSpace(s), 300) }
 	switch {
 	case c.Find != "" && strings.TrimSpace(c.Replace) == "":
-		return "Remove from what it does: \"" + clip(c.Find) + "\""
+		return "Remove from " + c.noun() + ": \"" + clip(c.Find) + "\""
 	case c.Find != "":
-		return "In what it does, replace \"" + clip(c.Find) + "\" with \"" + clip(c.Replace) + "\""
+		return "In " + c.noun() + ", replace \"" + clip(c.Find) + "\" with \"" + clip(c.Replace) + "\""
 	case c.Append != "":
-		return "Add to what it does: " + clip(c.Append)
+		return "Add to " + c.noun() + ": " + clip(c.Append)
 	}
-	return "Change what it does: " + clip(c.Then)
+	return "Change " + c.noun() + ": " + clip(c.Then)
 }
 
 func (c missionChange) valid() error {
+	if c.bad != "" {
+		return Error(c.bad)
+	}
 	kinds := 0
 	for _, set := range []bool{c.Then != "", c.Find != "", c.Append != ""} {
 		if set {
@@ -1531,7 +1618,7 @@ func (c missionChange) valid() error {
 	}
 	switch {
 	case kinds == 0:
-		return Error("edit needs one of: then (the whole new text), find + replace (one passage changed), or append (a line added at the end)")
+		return Error("edit needs one of: then (the whole new text; check for a monitor's question), find + replace (one passage changed), or append (a line added at the end)")
 	case kinds > 1:
 		return Error("edit takes one kind of change at a time: then, find + replace, or append")
 	}
@@ -1548,11 +1635,11 @@ func (c missionChange) apply(old string) (string, error) {
 	}
 	switch n := strings.Count(old, c.Find); n {
 	case 0:
-		return "", Error("find does not appear in what it does now. Copy the passage exactly from schedule(action=\"get\")")
+		return "", fmt.Errorf("find does not appear in %s now. Copy the passage exactly from schedule(action=\"get\")", c.noun())
 	case 1:
 		return strings.Replace(old, c.Find, c.Replace, 1), nil
 	default:
-		return "", fmt.Errorf("find appears %d times in what it does now; include more of the surrounding text so it names one place", n)
+		return "", fmt.Errorf("find appears %d times in %s now; include more of the surrounding text so it names one place", n, c.noun())
 	}
 }
 

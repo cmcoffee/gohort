@@ -201,7 +201,7 @@ func (t *chatTurn) introspectToolDef() AgentToolDef {
 					if lbl := m.FireLabel(); lbl != "" {
 						state += ", " + lbl
 					}
-					fmt.Fprintf(&b, "- monitor %q: %s, every %ds, %s\n", m.Name, m.Kind, m.IntervalSeconds, state)
+					fmt.Fprintf(&b, "- monitor %q: %s, %s, %s\n", m.Name, m.Kind, monitorCadence(m), state)
 				}
 				if monCount == 0 {
 					b.WriteString("- No event monitors / bridges wake you.\n")
