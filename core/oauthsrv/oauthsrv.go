@@ -33,6 +33,10 @@ const (
 	// prmPrefix is the protected resource metadata (RFC 9728), with the
 	// resource's own path inserted after it.
 	prmPrefix = "/.well-known/oauth-protected-resource/"
+	// prmRoot is the same at the root, with no path. The MCP spec has a
+	// client that missed the 401's pointer try the path form first and this
+	// one next, so it describes the whole server, /mcp.
+	prmRoot = "/.well-known/oauth-protected-resource"
 	// Prefix is where the sign-in endpoints live.
 	Prefix = "/oauth/"
 )
@@ -41,23 +45,30 @@ func init() {
 	RegisterTunable(TunableSpec{
 		Key: SwitchKey, Category: "Sign-in & security", Label: "MCP clients may sign in with OAuth",
 		Help: "Lets an MCP client that takes only a server address sign a person in and get an MCP key, " +
-			"instead of the person pasting one. Needs the External URL, https unless it is a loopback address.",
+			"instead of the person pasting one. Needs the External URL: https unless it is a loopback address, and the bare address with no path.",
 		Detail: "With this on, an MCP client connecting without a key is sent to sign in to gohort. The person " +
 			"chooses what it may reach, as when making an MCP key on the Account page, and the key it makes is " +
 			"listed and revoked there. Clients register themselves, so anyone who can reach this deployment can " +
 			"start a sign-in; only a person who signs in and approves gets a key. It stays off while the " +
-			"External URL is empty or not https, since every address a client is given comes from it. " +
+			"External URL is empty, not https, or has a path after the host, since every address a client is given comes from it. " +
 			"Changing the External URL later means each client signs in again once.",
 		Kind: KindBool, Default: 0, Min: 0, Max: 1})
-	for _, p := range []string{asMetadataPath, prmPrefix} {
+	for _, p := range []string{asMetadataPath, prmPrefix, prmRoot} {
 		RegisterPublicPath(p)
 	}
 	RegisterRootRoute(asMetadataPath, handleASMetadata)
 	RegisterRootRoute(prmPrefix, handleResourceMetadata)
+	RegisterRootRoute(prmRoot, handleResourceMetadata)
 }
 
 // Issuer is the deployment's External URL when it can stand as an OAuth
-// issuer: https, or http on a loopback host. "" when it cannot.
+// issuer: https, or http on a loopback host, and the bare address with no
+// path. "" when it cannot.
+//
+// No path, because the well-known documents sit at the host's root, with an
+// issuer's path inserted after them (RFC 8414): a deployment served under
+// /gohort would be found at /.well-known/oauth-authorization-server/gohort,
+// on whatever serves the host's root, not here. Off rather than wrong.
 func Issuer() string {
 	if AuthDB == nil {
 		return ""
@@ -70,7 +81,7 @@ func Issuer() string {
 	db.Get(WebTable, "external_url", &ext)
 	ext = strings.TrimRight(strings.TrimSpace(ext), "/")
 	u, err := url.Parse(ext)
-	if ext == "" || err != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+	if ext == "" || err != nil || u.Host == "" || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
 		return ""
 	}
 	switch u.Scheme {
@@ -140,6 +151,9 @@ func handleResourceMetadata(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	rest := strings.Trim(strings.TrimPrefix(r.URL.Path, prmPrefix), "/")
+	if r.URL.Path == prmRoot {
+		rest = "mcp"
+	}
 	name, ok := resourceName(rest)
 	if !Enabled() || !ok {
 		http.NotFound(w, r)

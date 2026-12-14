@@ -1,7 +1,9 @@
 # MCP clients sign in with OAuth
 
-Status: built on branch `mcp-oauth` (2026-12-01), steps 1 to 6 below; not
-merged. Open questions decided with the owner the same day (see
+Status: built on branch `mcp-oauth` (2026-12-01), steps 1 to 6 below;
+rebased onto main and checked against the MCP authorization spec of
+2025-11-25 on 2026-12-13 (root resource metadata added, issuer without a
+path); not merged. Open questions decided with the owner the same day (see
 Decisions). It adds public paths to the frozen outward surface and new
 stored records, agreed with the owner.
 
@@ -80,7 +82,10 @@ it lost is not taken for a thief.
    the status page in a browser keep today's answers; with the switch off
    nothing changes (`apps/mcpserver/signin.go`).
 2. **Protected resource metadata** names the resource (the exact MCP URL)
-   and gohort as its authorization server.
+   and gohort as its authorization server. Also served at the bare
+   `/.well-known/oauth-protected-resource`, describing `/mcp`, since the
+   spec has a client that missed the 401's pointer try the path form and
+   then the root.
 3. **Authorization server metadata** (`/.well-known/oauth-authorization-server`)
    lists the endpoints below, `code_challenge_methods_supported: ["S256"]`,
    `token_endpoint_auth_methods_supported: ["none"]`, and
@@ -155,8 +160,10 @@ site.
   chosen this looks exactly as it does today.
 - **The MCP feature grant** still decides who may use MCP at all; a person
   without it is refused at consent, not after.
-- **The External URL must be set, and `https` unless it is loopback,**
-  for the switch to turn on; the switch says so and links to it. The
+- **The External URL must be set, `https` unless it is loopback, and the
+  bare address with no path,** for the switch to turn on (a path would put
+  the well-known documents under the host's root at a path gohort does not
+  serve, RFC 8414's path insertion); the switch says so and links to it. The
   issuer, every URL in the metadata and the resource each token is bound
   to come from it, never from the request's Host, which is whatever the
   client sent. Changing it later strands existing tokens (they are bound

@@ -43,7 +43,7 @@ func TestTheIssuerIsATrustworthyExternalURL(t *testing.T) {
 	for ext, want := range map[string]string{
 		"":                            "",
 		"https://gohort.example/":     "https://gohort.example",
-		"https://gohort.example/base": "https://gohort.example/base",
+		"https://gohort.example/base": "",
 		"http://gohort.example":       "",
 		"http://127.0.0.1:8181":       "http://127.0.0.1:8181",
 		"http://localhost:8181/":      "http://localhost:8181",
@@ -141,6 +141,13 @@ func TestTheResourceMetadata(t *testing.T) {
 		if b, _ := json.Marshal(m["authorization_servers"]); string(b) != `["https://gohort.example"]` {
 			t.Errorf("%s: authorization servers %s", path, b)
 		}
+	}
+	// The root form, which a client tries when it missed the 401's pointer,
+	// describes the whole server.
+	w := get(handleResourceMetadata, prmRoot)
+	var root map[string]any
+	if err := json.Unmarshal(w.Body.Bytes(), &root); err != nil || w.Code != http.StatusOK || root["resource"] != "https://gohort.example/mcp" {
+		t.Errorf("the root metadata: %d %s", w.Code, w.Body.String())
 	}
 	for _, path := range []string{"", "admin", "mcp/app/", "mcp/app/wx/x", "mcpx"} {
 		if w := get(handleResourceMetadata, prmPrefix+path); w.Code != http.StatusNotFound {
