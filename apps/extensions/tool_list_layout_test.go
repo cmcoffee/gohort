@@ -106,6 +106,21 @@ func TestASkillIsACardLikeATool(t *testing.T) {
 	}
 }
 
+// The skills shared with everyone read as the same card as your own: a row
+// of columns beside the cards above it read as a different kind of thing.
+func TestASharedSkillIsTheSameCard(t *testing.T) {
+	app, _ := authedExtensions(t)
+	cards, place, _ := cardLayout(t, app.skillsSection(), "api/skills?deployment=1")
+	if cards != "list" {
+		t.Fatalf("the shared skills list is %q, want cards in a list", cards)
+	}
+	for f, p := range map[string]string{"name": "top", "description": "sub", "triggers": "field", "conditions": "field", "updated": "field"} {
+		if place[f] != p {
+			t.Errorf("%s is placed %q, want %q", f, place[f], p)
+		}
+	}
+}
+
 // Every tool card shows the same controls: the switch, View and Security. The
 // rest, which a card has some of and not others, wait under one More menu, so
 // the cards line up. Drawn beside them, each card wrapped its own wall of two

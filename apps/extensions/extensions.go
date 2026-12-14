@@ -2696,11 +2696,15 @@ func (T *Extensions) skillsSection() ui.Section {
 				Body: ui.Table{
 					Source: "api/skills?deployment=1",
 					RowKey: "id",
+					// The same card as your own skills: the name, what it is
+					// for under it, and when it applies as labelled facts.
+					Cards: "list",
 					Columns: []ui.Col{
-						{Field: "name", Flex: 2},
-						{Field: "updated", Label: "Updated", Mute: true},
-						{Field: "description", Mute: true, Flex: 3, Line: 2},
-						{Field: "triggers", Label: "Triggers", Mute: true, Flex: 1, Line: 2},
+						{Field: "name"},
+						{Field: "description", Card: "sub"},
+						{Field: "triggers", Label: "Triggers", Card: "field"},
+						{Field: "conditions", Label: "Conditions", Card: "field"},
+						{Field: "updated", Label: "Updated", Card: "field"},
 					},
 					EmptyText: "No skill is shared with Everyone yet.",
 				},
