@@ -8,6 +8,7 @@ package orchestrate
 import (
 	"errors"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -92,5 +93,48 @@ func TestAChannelSavesItsSourceThroughTheTransport(t *testing.T) {
 	RegisterChannelThreads(namedThreads{})
 	if _, err := T.channelSave(call(), channelBody{ID: ch.ID, Name: "Texts", Source: str("sms")}); err == nil {
 		t.Error("a source was saved with no transport to link it")
+	}
+}
+
+// A chat is held by one channel that is not Inbound: a channel leaving Inbound
+// where another holds the chat is refused, naming it, and so is a new one
+// bound there. Any number may share it as Inbound, and a pair that already
+// shares a chat does not block editing either one.
+func TestOnlyOneChannelHoldsAChat(t *testing.T) {
+	prevRoot := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prevRoot })
+	T := &OrchestrateApp{AppCore: AppCore{DB: &DBase{Store: kvlite.MemStore()}}}
+	call := func() *jsonapi.Call {
+		return &jsonapi.Call{W: httptest.NewRecorder(), R: httptest.NewRequest("POST", "/api/channels?agent_id=a1", nil), User: "u"}
+	}
+	for _, ch := range []Channel{
+		{ID: "holder", Name: "Front desk", Address: "+15550100", AutoReply: true},
+		{ID: "listener", Name: "Task taker", Address: "+15550100", Direction: DirectionInbound, AutoReply: true},
+		{ID: "old-1", Name: "Old one", Address: "+15550111"},
+		{ID: "old-2", Name: "Old two", Address: "+15550111"},
+	} {
+		ch.Owner, ch.Service, ch.AgentID = "u", "sms", "a1"
+		SaveChannel(RootDB, ch)
+	}
+
+	_, err := T.channelSave(call(), channelBody{ID: "listener", Name: "Task taker", AutoReply: true})
+	if err == nil || !strings.Contains(err.Error(), "Front desk") {
+		t.Errorf("a channel left Inbound on a chat another holds: %v", err)
+	}
+	if got, _ := GetChannel(RootDB, "u", "listener"); got.Direction != DirectionInbound {
+		t.Errorf("the refused change was saved: %+v", got)
+	}
+	if _, err := T.channelSave(call(), channelBody{ID: "listener", Name: "Tasks", Direction: DirectionInbound, AutoReply: true}); err != nil {
+		t.Errorf("an Inbound channel could not be edited: %v", err)
+	}
+	if _, err := T.channelSave(call(), channelBody{Name: "Second desk", Service: "sms", Address: "+15550100", AutoReply: true}); err == nil {
+		t.Error("a second channel was made to hold the chat")
+	}
+	if _, err := T.channelSave(call(), channelBody{Name: "Logger", Service: "sms", Address: "+15550100", Direction: DirectionInbound, AutoReply: true}); err != nil {
+		t.Errorf("a second Inbound channel was refused: %v", err)
+	}
+	if _, err := T.channelSave(call(), channelBody{ID: "old-2", Name: "Old two, renamed"}); err != nil {
+		t.Errorf("an older pair sharing a chat blocked an edit: %v", err)
 	}
 }

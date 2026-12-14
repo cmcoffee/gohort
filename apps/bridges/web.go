@@ -530,7 +530,16 @@ func (T *Bridges) ingestInbound(key BridgeKey, req hookRequest) {
 			}
 		}
 	}
-	if !found || !ch.AutoReply || ChannelDirection(ch) == DirectionOutbound {
+	// The channels that only listen are woken beside the chosen one, whatever
+	// it is, and with none chosen: a whole-service listener hears every
+	// conversation on the service.
+	skip := ""
+	if found {
+		skip = ch.ID
+	}
+	listeners := messaging.ChannelListeners(RootDB, owner, svc, skip, candidates...)
+	routed := found && ch.AutoReply && ChannelDirection(ch) != DirectionOutbound
+	if !routed {
 		Log("[bridges] no auto-reply channel for svc=%s handle=%q chat=%q: recorded only", svc, req.Handle, activeChatID)
 		// Diagnostic: show the candidate ids vs every bound channel's address so
 		// a mismatch (stale member-handle binding on a group, owner skew, wrong
@@ -559,7 +568,9 @@ func (T *Bridges) ingestInbound(key BridgeKey, req hookRequest) {
 				Text:             req.Text,
 			})
 		}
-		return
+		if len(listeners) == 0 {
+			return
+		}
 	}
 
 	// Our own reply coming back. In a SELF thread every message is is_from_me
@@ -584,6 +595,41 @@ func (T *Bridges) ingestInbound(key BridgeKey, req hookRequest) {
 		Log("[bridges] inbound on %s is our own message echoed back: recorded, not routed", activeChatID)
 		return
 	}
+	paid := false
+	w := channelWake{key: key, req: req, owner: owner, svc: svc, activeChatID: activeChatID, sender: sender, paid: &paid}
+	if routed {
+		T.wakeChannel(w, ch)
+	}
+	w.listener = true
+	for _, l := range listeners {
+		Log("[bridges] listening channel %q (agent=%s) woken beside the conversation's own", l.Name, l.AgentID)
+		T.wakeChannel(w, l)
+	}
+}
+
+// channelWake is one inbound on its way to one channel's agent.
+type channelWake struct {
+	key          BridgeKey
+	req          hookRequest
+	owner, svc   string
+	activeChatID string
+	sender       string
+	// listener is an Inbound channel woken beside the one chosen for the
+	// conversation (ChannelListeners). It leaves the pictures held from a
+	// blocked message to that one, which owns the conversation's turn: two
+	// holders would carry the same pictures twice.
+	listener bool
+	// paid is set once one of the message's wakes has been charged to the
+	// sender's wake budget: a message is charged once, however many channels
+	// it wakes, so listeners never spend the budget the one answering needs.
+	paid *bool
+}
+
+// wakeChannel runs one channel's agent on an inbound that has passed the
+// conversation's own guards: the channel's sender policy, the wake budget, its
+// gatekeeper, then the agent, and its reply when the channel replies.
+func (T *Bridges) wakeChannel(w channelWake, ch Channel) {
+	key, req, owner, svc, activeChatID, sender := w.key, w.req, w.owner, w.svc, w.activeChatID, w.sender
 	// A conversation that already blew the reply budget stays cut until its
 	// cooldown expires. Recording continues so nothing is lost from history.
 	if loopTripped(ch.Owner, activeChatID, req.Handle) {
@@ -633,17 +679,23 @@ func (T *Bridges) ingestInbound(key BridgeKey, req hookRequest) {
 		RecordChannelSilent(in)
 		return
 	}
-	// How often anyone but the owner may wake an agent (wake_budget.go).
-	if ok, whose := T.mayWake(key, owner, svc, chatID, handle, in.FromOwner); !ok {
-		Log("[bridges] %s wake budget is spent for the minute: inbound from %q on channel %q recorded, not answered", whose, handle, ch.Name)
-		RecordChannelSilent(in)
-		return
+	// How often anyone but the owner may wake an agent (wake_budget.go),
+	// charged once per message.
+	if w.paid == nil || !*w.paid {
+		if ok, whose := T.mayWake(key, owner, svc, chatID, handle, in.FromOwner); !ok {
+			Log("[bridges] %s wake budget is spent for the minute: inbound from %q on channel %q recorded, not answered", whose, handle, ch.Name)
+			RecordChannelSilent(in)
+			return
+		}
+		if w.paid != nil {
+			*w.paid = true
+		}
 	}
 	// A message with pictures is marked as being judged before its judgement
 	// starts, so the same sender's words let through in the same burst wait
 	// for it (inbound_media.go, judging).
 	judged := func() {}
-	if len(in.Images)+len(in.Videos) > 0 {
+	if !w.listener && len(in.Images)+len(in.Videos) > 0 {
 		judged = beginJudging(owner, chatID, handle)
 	}
 	go func() {
@@ -661,7 +713,9 @@ func (T *Bridges) ingestInbound(key BridgeKey, req hookRequest) {
 			Log("[bridges] gatekeeper blocked inbound from %s on channel %q: recorded only", sender, ch.Name)
 			// Its pictures wait for this sender's next message that is let
 			// through: "there ya go, can you make it now?" is about them.
-			holdBlockedMedia(owner, chatID, handle, in.Images, in.Videos)
+			if !w.listener {
+				holdBlockedMedia(owner, chatID, handle, in.Images, in.Videos)
+			}
 			judged()
 			// Mirror the blocked message into the bound agent's own transcript so it
 			// shows in the agent's chat and is in-context on its next wake — the
@@ -671,11 +725,13 @@ func (T *Bridges) ingestInbound(key BridgeKey, req hookRequest) {
 			return
 		}
 		judged()
-		waitJudged(owner, chatID, handle, burstJudgeWait)
-		if imgs, vids := takeHeldMedia(owner, chatID, handle); len(imgs)+len(vids) > 0 {
-			in.Images = append(imgs, in.Images...)
-			in.Videos = append(vids, in.Videos...)
-			Log("[bridges] carrying %d picture(s) and %d video(s) from %s's blocked message on channel %q into this one", len(imgs), len(vids), sender, ch.Name)
+		if !w.listener {
+			waitJudged(owner, chatID, handle, burstJudgeWait)
+			if imgs, vids := takeHeldMedia(owner, chatID, handle); len(imgs)+len(vids) > 0 {
+				in.Images = append(imgs, in.Images...)
+				in.Videos = append(vids, in.Videos...)
+				Log("[bridges] carrying %d picture(s) and %d video(s) from %s's blocked message on channel %q into this one", len(imgs), len(vids), sender, ch.Name)
+			}
 		}
 		// Coalesce rapid same-session messages (a question, then an image posted
 		// right after) into one turn instead of racing separate turns on the same

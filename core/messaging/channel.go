@@ -463,29 +463,99 @@ func ChannelSessionKey(ch Channel, chatID string) string {
 // and any conversation aliases). A channel bound to ANY non-empty one matches —
 // owner self-chats have an empty handle and group rooms vary by sender, but the
 // chat id is stable, so matching on the set is what makes routing robust.
+//
+// It is the channel that holds the conversation. Several channels can share
+// one: at most one that is not Inbound, and any number that are (woken beside
+// it: ChannelListeners). So within a scope the one that is not Inbound is
+// preferred; a conversation whose own channels are all Inbound still has one
+// of them returned, and the whole-service channel does not answer there.
 func ChannelForInbound(db Store, owner, service string, addresses ...string) (Channel, bool) {
 	service = strings.TrimSpace(service)
+	want := inboundAddresses(addresses)
+	var exact, wholeService *Channel
+	for _, ch := range ListChannels(db, owner) {
+		if ch.Service != service {
+			continue
+		}
+		c := ch
+		switch {
+		case ch.Address != "" && want[ch.Address]:
+			if !ch.Shares() {
+				return ch, true // exact-address binding wins
+			}
+			if exact == nil {
+				exact = &c
+			}
+		case ch.Address == "":
+			if wholeService == nil || wholeService.Shares() {
+				wholeService = &c
+			}
+		}
+	}
+	if exact != nil {
+		return *exact, true
+	}
+	if wholeService != nil {
+		return *wholeService, true
+	}
+	return Channel{}, false
+}
+
+// inboundAddresses is the set of an inbound's non-empty candidate ids.
+func inboundAddresses(addresses []string) map[string]bool {
 	want := map[string]bool{}
 	for _, a := range addresses {
 		if a = strings.TrimSpace(a); a != "" {
 			want[a] = true
 		}
 	}
-	var wholeService *Channel
+	return want
+}
+
+// Shares reports whether a channel shares its conversation with others: an
+// Inbound one, which never answers there. Any other holds it alone, whether
+// it answers yet or not, so that switching one on never finds a second.
+func (c Channel) Shares() bool {
+	return ChannelDirection(c) == DirectionInbound
+}
+
+// Listens reports whether a channel is woken by an inbound and never replies
+// on its surface: Inbound, waking.
+func (c Channel) Listens() bool {
+	return c.AutoReply && ChannelDirection(c) == DirectionInbound
+}
+
+// ChannelListeners are the listening channels an inbound wakes besides the
+// one ChannelForInbound chose (skip, its ID; "" when none was): each Inbound
+// channel bound to the conversation, and each bound to the whole service,
+// which hears every conversation on it, its own channels or not.
+func ChannelListeners(db Store, owner, service, skip string, addresses ...string) []Channel {
+	service = strings.TrimSpace(service)
+	want := inboundAddresses(addresses)
+	var out []Channel
 	for _, ch := range ListChannels(db, owner) {
-		if ch.Service != service {
+		if ch.Service != service || ch.ID == skip || !ch.Listens() {
 			continue
 		}
-		if ch.Address != "" && want[ch.Address] {
-			return ch, true // exact-address binding wins
-		}
-		if ch.Address == "" {
-			c := ch
-			wholeService = &c
+		if ch.Address == "" || want[ch.Address] {
+			out = append(out, ch)
 		}
 	}
-	if wholeService != nil {
-		return *wholeService, true
+	return out
+}
+
+// ChatClash is the channel that already holds the conversation ch would: another
+// of the owner's channels bound to the same service and conversation (or both
+// to the whole service), neither of them Inbound. Only one may hold it, or two
+// agents answer the same message; any number may share it (Shares).
+func ChatClash(db Store, ch Channel) (Channel, bool) {
+	if ch.Shares() || strings.TrimSpace(ch.Service) == "" {
+		return Channel{}, false
+	}
+	for _, other := range ListChannels(db, ch.Owner) {
+		if other.ID != ch.ID && other.Service == ch.Service && other.Address == ch.Address && !other.Shares() {
+			return other, true
+		}
 	}
 	return Channel{}, false
 }

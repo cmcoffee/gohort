@@ -175,3 +175,43 @@ func TestALinkedChatGoesByItsChannelsName(t *testing.T) {
 		t.Errorf("after unlinking the chat shows %q, not its own name", n)
 	}
 }
+
+// An Inbound channel shares a chat: linking it frees nothing, and a channel
+// linked where it listens leaves it there. Every chat on a source takes one
+// channel that is not Inbound, and any number that are.
+func TestAnInboundChannelSharesAChat(t *testing.T) {
+	f := newOwnershipFixture(t)
+	var src messaging.ChannelSourcer = channelThreadsImpl{f.T}
+	for _, ch := range []Channel{
+		{ID: "desk", Name: "Front desk", AgentID: "a1"},
+		{ID: "taker", Name: "Task taker", AgentID: "a2", Direction: DirectionInbound},
+		{ID: "logger", Name: "Logger", AgentID: "a3", Direction: DirectionInbound},
+	} {
+		ch.Owner = "alice"
+		SaveChannel(RootDB, ch)
+	}
+	got := func(id string) Channel {
+		ch, _ := GetChannel(RootDB, "alice", id)
+		return ch
+	}
+	if err := src.Link("alice", "taker", "imessage", "chat-alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.Link("alice", "desk", "imessage", "chat-alice"); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.Link("alice", "logger", "imessage", "chat-alice"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"desk", "taker", "logger"} {
+		if ch := got(id); ch.Address != "chat-alice" {
+			t.Errorf("%s was freed from the chat it shares: %+v", id, ch)
+		}
+	}
+	if err := src.Link("alice", "desk", "imessage", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := src.Link("alice", "logger", "imessage", ""); err != nil {
+		t.Errorf("an Inbound channel could not take every chat beside the one that answers: %v", err)
+	}
+}

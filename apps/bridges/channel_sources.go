@@ -95,11 +95,13 @@ func (c channelThreadsImpl) Link(owner, channelID, service, chat string) error {
 	return err
 }
 
-// linkChannel points one of user's channels at a service and a chat on it,
-// and frees any other channel bound to that chat, so a chat is answered by
-// one channel. chat "" takes every chat on the service, refused while
-// another channel already does (the router would pick one of the two and
-// the other would never hear anything). A chat not on record is a number or
+// linkChannel points one of user's channels at a service and a chat on it.
+// A chat is held by one channel: linking one frees any other there, and chat
+// "" (every chat on the service) is refused while another channel already
+// takes them all (the router would pick one of the two and the other would
+// never hear anything). An Inbound channel, which never answers, shares a
+// chat with anything and is never freed by another's link: any number of
+// them are woken beside the one that holds it (messaging.ChannelListeners). A chat not on record is a number or
 // handle typed in, and is curated as Add conversation does. service ""
 // unlinks. A channel that answers inbound and has no wake rules gets the
 // default ones, so it does not answer everyone. Whether the channel answers
@@ -145,12 +147,12 @@ func (T *Bridges) linkChannel(user string, admin bool, channelID, service, chat 
 		chat = cv.ChatID
 	}
 	for _, other := range ListChannels(RootDB, user) {
-		if other.ID == ch.ID || other.Service != service {
+		if other.ID == ch.ID || other.Service != service || ch.Shares() || other.Shares() {
 			continue
 		}
 		if addr == "" {
 			if other.Address == "" {
-				return ch, fmt.Errorf("the channel %q already answers every chat on %s: pick one chat for this one, or change %q first", firstNonEmpty(other.Name, other.ID), ServiceDisplayName(service), firstNonEmpty(other.Name, other.ID))
+				return ch, fmt.Errorf("the channel %q already answers every chat on %s: pick one chat for this one, make one of the two Inbound (it then acts without answering), or change %q first", firstNonEmpty(other.Name, other.ID), ServiceDisplayName(service), firstNonEmpty(other.Name, other.ID))
 			}
 			continue
 		}

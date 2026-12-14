@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"fmt"
 	"net/http"
 	"strings"
 	"time"
@@ -154,6 +155,7 @@ func (T *OrchestrateApp) channelSave(c *jsonapi.Call, req channelBody) (any, err
 		if !found {
 			return nil, jsonapi.NotFound("channel not found")
 		}
+		wasShared := ch.Shares()
 		// Specifying a channel is just the interface fields; the connector
 		// (service + address) is attached separately, so it's preserved here
 		// rather than wiped by an absent value.
@@ -170,6 +172,15 @@ func (T *OrchestrateApp) channelSave(c *jsonapi.Call, req channelBody) (any, err
 				return nil, jsonapi.BadRequest(msg)
 			}
 			ch.AgentID = a
+		}
+		// A source in the save is linked afresh, which settles who answers
+		// the chat it names; without one, the channel stays where it is.
+		// Only a channel leaving Inbound can come to clash; an older pair
+		// already sharing a chat does not block editing either one.
+		if req.Source == nil && wasShared {
+			if err := chatClashRefusal(ch); err != nil {
+				return nil, err
+			}
 		}
 		SaveChannel(RootDB, ch)
 		return linkChannelSource(c, ch, req)
@@ -202,6 +213,11 @@ func (T *OrchestrateApp) channelSave(c *jsonapi.Call, req channelBody) (any, err
 		Created:     time.Now().UTC().Format(time.RFC3339),
 	}
 	applyChannelSenders(&ch, req.Senders, req.AllowedHandles)
+	if req.Source == nil {
+		if err := chatClashRefusal(ch); err != nil {
+			return nil, err
+		}
+	}
 	SaveChannel(RootDB, ch)
 	ch, err := linkChannelSource(c, ch, req)
 	if err != nil {
@@ -221,6 +237,22 @@ func (T *OrchestrateApp) channelSave(c *jsonapi.Call, req channelBody) (any, err
 	Log("[orchestrate.channels] user=%q attached channel %q (service=%s scope=%q) to agent=%s",
 		user, ch.Name, ch.Service, ch.Address, agentID)
 	return ch, nil
+}
+
+// chatClashRefusal refuses a channel that would hold a chat another already
+// holds: two agents answering the same message. Any number may share it as
+// Inbound.
+func chatClashRefusal(ch Channel) error {
+	other, clash := messaging.ChatClash(RootDB, ch)
+	if !clash {
+		return nil
+	}
+	where := "every chat on " + ServiceDisplayName(ch.Service)
+	if ch.Address != "" {
+		where = "that chat"
+	}
+	return jsonapi.BadRequest(fmt.Sprintf("the channel %q already answers %s, and only one channel may: make this one Inbound (it then acts without answering), or change %q first",
+		firstNonEmpty(other.Name, other.ID), where, firstNonEmpty(other.Name, other.ID)))
 }
 
 // channelDelete detaches (deletes) a channel.

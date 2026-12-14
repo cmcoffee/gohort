@@ -7732,8 +7732,11 @@
       nameIn.value = ch.name || '';
       var descIn = el('input', {class: 'ui-modal-input', type: 'text', placeholder: 'What this interface is for (optional)'});
       descIn.value = ch.description || '';
-      var dirSel = el('select', {class: 'ui-modal-input'});
-      [['bidirectional', 'Bi-directional'], ['inbound', 'Inbound'], ['outbound', 'Outbound']].forEach(function(o) {
+      // Inbound never answers on its chat, so any number of Inbound channels
+      // can share one chat beside the one channel that holds it.
+      var dirSel = el('select', {class: 'ui-modal-input',
+        title: 'Inbound: the agent acts on each message and never answers in the chat, so several Inbound channels can share a chat with the one that replies. Bound to every chat, it hears all of them.'});
+      [['bidirectional', 'Two-way: reads and replies'], ['inbound', 'Inbound: acts, never replies'], ['outbound', 'Outbound: only sends']].forEach(function(o) {
         var opt = el('option', {value: o[0]}, [o[1]]);
         if ((ch.direction || 'bidirectional') === o[0]) opt.selected = true;
         dirSel.appendChild(opt);
