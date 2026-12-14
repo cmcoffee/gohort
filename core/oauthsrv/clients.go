@@ -18,6 +18,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"time"
 	"unicode"
@@ -178,18 +179,19 @@ func redirectAllowed(raw string) bool {
 	return false
 }
 
-// checkGrants refuses a registration asking for something other than the
-// code flow with refresh.
+// checkGrants refuses a client that cannot use the code flow: one that lists
+// grants without authorization_code, or response types without code. Grants
+// and response types gohort does not offer are passed over, not refused: a
+// client may list what it would use elsewhere (Claude's own description
+// lists the JWT bearer grant too), and the token endpoint performs only the
+// code flow and refresh whatever a client listed. A registration is answered
+// with the two it gets (RFC 7591 lets the server narrow what was asked).
 func checkGrants(grants, responses []string) string {
-	for _, g := range grants {
-		if g != "authorization_code" && g != "refresh_token" {
-			return "only the authorization_code and refresh_token grants are offered: " + clip(g, 60)
-		}
+	if len(grants) > 0 && !slices.Contains(grants, "authorization_code") {
+		return "the authorization_code grant is not among those it uses, and it is the only way in: " + clip(strings.Join(grants, ", "), 120)
 	}
-	for _, rt := range responses {
-		if rt != "code" {
-			return "only the code response type is offered: " + clip(rt, 60)
-		}
+	if len(responses) > 0 && !slices.Contains(responses, "code") {
+		return "the code response type is not among those it uses, and it is the only one offered: " + clip(strings.Join(responses, ", "), 120)
 	}
 	return ""
 }

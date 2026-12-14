@@ -170,3 +170,23 @@ func TestTheFetchRefusesThisMachine(t *testing.T) {
 		t.Error("a document on this machine was read")
 	}
 }
+
+// A document listing grants gohort does not offer, beside the code flow, is
+// taken: Claude's own lists the JWT bearer grant, and the token endpoint
+// performs only the code flow and refresh whatever a client listed. One that
+// leaves the code flow out still stops.
+func TestADocumentListingMoreGrantsSignsIn(t *testing.T) {
+	signinSite(t)
+	claudeLike := "https://client.example/claude-like.json"
+	noCode := "https://client.example/refresh-only.json"
+	documents(t, map[string]string{
+		claudeLike: docFor(claudeLike, `,"grant_types":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:jwt-bearer"],"response_types":["code"],"token_endpoint_auth_method":"none"`),
+		noCode:     docFor(noCode, `,"grant_types":["refresh_token"]`),
+	})
+	if loc := authorizeAs("alice", goodParams(claudeLike)).Header().Get("Location"); !strings.HasPrefix(loc, ConsentPath+"?req=") {
+		t.Errorf("a document listing one more grant was refused: %q", loc)
+	}
+	if w := authorizeAs("alice", goodParams(noCode)); w.Code != http.StatusBadRequest || w.Header().Get("Location") != "" {
+		t.Errorf("a document without the code flow: %d %q", w.Code, w.Header().Get("Location"))
+	}
+}

@@ -21,10 +21,10 @@ func register(body string) *httptest.ResponseRecorder {
 }
 
 // A client registers itself and is told what it got: a public client on the
-// code flow, whatever it asked for in the way of a secret.
+// code flow, whatever it asked for in the way of a secret or other grants.
 func TestAClientRegistersItself(t *testing.T) {
 	site(t, true, "https://gohort.example")
-	w := register(`{"client_name":"  Desk\u0007 Assistant ","redirect_uris":["https://client.example/cb","http://127.0.0.1:33418/callback"],"token_endpoint_auth_method":"client_secret_basic","grant_types":["authorization_code","refresh_token"]}`)
+	w := register(`{"client_name":"  Desk\u0007 Assistant ","redirect_uris":["https://client.example/cb","http://127.0.0.1:33418/callback"],"token_endpoint_auth_method":"client_secret_basic","grant_types":["authorization_code","refresh_token","urn:ietf:params:oauth:grant-type:jwt-bearer"],"response_types":["code","token"]}`)
 	if w.Code != http.StatusCreated {
 		t.Fatalf("registration: %d %s", w.Code, w.Body.String())
 	}
@@ -33,6 +33,9 @@ func TestAClientRegistersItself(t *testing.T) {
 	id, _ := got["client_id"].(string)
 	if !strings.HasPrefix(id, "gc_") || got["token_endpoint_auth_method"] != "none" || got["client_secret"] != nil {
 		t.Errorf("answer: %v", got)
+	}
+	if b, _ := json.Marshal(got["grant_types"]); string(b) != `["authorization_code","refresh_token"]` {
+		t.Errorf("told it got the grants %s", b)
 	}
 	c, ok := loadClient(id)
 	if !ok || c.Name != "Desk Assistant" || len(c.RedirectURIs) != 2 || c.Created.IsZero() || !c.Consented.IsZero() {
@@ -63,6 +66,7 @@ func TestARegistrationIsHeldToItsRules(t *testing.T) {
 		"too many":             `{"redirect_uris":[` + strings.Join(many, ",") + `]}`,
 		"implicit grant":       `{"redirect_uris":["https://client.example/cb"],"grant_types":["implicit"]}`,
 		"token response":       `{"redirect_uris":["https://client.example/cb"],"response_types":["token"]}`,
+		"refresh alone":        `{"redirect_uris":["https://client.example/cb"],"grant_types":["refresh_token"]}`,
 		"not json":             `redirect_uris=https://client.example/cb`,
 		"too big":              `{"client_name":"` + strings.Repeat("x", maxRegisterBody) + `","redirect_uris":["https://client.example/cb"]}`,
 	} {
