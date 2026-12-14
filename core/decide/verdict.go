@@ -441,7 +441,7 @@ func (v Verdict) readReply(content string) map[string]json.RawMessage {
 // instead of a JSON object ("**Why:** ...", then "Answer: on_course"). Only
 // the Verdict's own field names count as labels, and only a reply whose
 // answer names one of its answers is read: anything else stays unreadable.
-// The overseer's check-in on the local worker came back this way twice in a
+// The progress check's check-in on the local worker came back this way twice in a
 // row, and the check went by the calls alone.
 func (v Verdict) labelled(content string) map[string]json.RawMessage {
 	fields := map[string]bool{"answer": true}

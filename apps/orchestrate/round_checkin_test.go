@@ -18,7 +18,7 @@ type checkinHarness struct {
 	rc    *roundCheckins
 	shown []string
 	diags []string
-	asked int // overseer calls
+	asked int // progress-check calls
 	round int
 	notes []Message // the last thing a check-in said to the model
 }
@@ -75,7 +75,7 @@ func failing(r int) ([]ToolCall, []ToolResult) {
 }
 
 func onCourse(context.Context, string) (decide.Ruling, error) {
-	return decide.Ruling{Answer: overseerOnCourse, Reason: "reading new parts of the log"}, nil
+	return decide.Ruling{Answer: progressOnCourse, Reason: "reading new parts of the log"}, nil
 }
 
 // A turn whose calls keep finding new things gets another stretch at each
@@ -89,7 +89,7 @@ func TestATurnMakingProgressGetsAnotherStretch(t *testing.T) {
 		t.Fatalf("stopped at round %d, want 16 (ceiling 15)", stopped)
 	}
 	if h.asked != 2 {
-		t.Errorf("the overseer was asked %d times, want 2 (the ceiling check needs no reading)", h.asked)
+		t.Errorf("the progress check was asked %d times, want 2 (the ceiling check needs no reading)", h.asked)
 	}
 	if len(h.shown) != 3 || !strings.Contains(h.shown[0], "Checked at round 6: on course (reading new parts of the log), 6 more rounds") ||
 		!strings.Contains(h.shown[1], "3 more rounds") || !strings.Contains(h.shown[2], "ceiling of 15") {
@@ -108,15 +108,15 @@ func TestATurnMakingProgressGetsAnotherStretch(t *testing.T) {
 }
 
 // A turn going round the same call, or failing at every new one, stops at
-// its first check-in, without spending an overseer call.
-func TestATurnThatIsCirclingOrFailingStopsWithoutAnOverseer(t *testing.T) {
+// its first check-in, without spending a progress-check call.
+func TestATurnThatIsCirclingOrFailingStopsWithoutAProgressCheck(t *testing.T) {
 	for name, call := range map[string]func(int) ([]ToolCall, []ToolResult){"circling": sameCall, "failing": failing} {
 		h := newCheckinHarness(AgentRecord{MaxWorkerRounds: 6}, onCourse)
 		if stopped := h.run(40, call); stopped != 7 {
 			t.Errorf("%s: stopped at round %d, want 7", name, stopped)
 		}
 		if h.asked != 0 {
-			t.Errorf("%s: the overseer was asked %d times", name, h.asked)
+			t.Errorf("%s: the progress check was asked %d times", name, h.asked)
 		}
 		if len(h.diags) != 1 || h.diags[0] != "round-checkin-stuck" {
 			t.Errorf("%s: diagnostics %v", name, h.diags)
@@ -124,11 +124,11 @@ func TestATurnThatIsCirclingOrFailingStopsWithoutAnOverseer(t *testing.T) {
 	}
 }
 
-// The overseer's drifting and has-enough end the turn with its reason; an
-// overseer that cannot answer leaves the mechanical reading to decide. Only
+// The progress check's drifting and has-enough end the turn with its reason; an
+// progress check that cannot answer leaves the mechanical reading to decide. Only
 // drifting cuts the work short: has-enough ends a run whose work is done, so
 // a scheduled run it ends is not flagged as maybe incomplete (ranOut).
-func TestTheOverseerEndsADriftingTurn(t *testing.T) {
+func TestTheProgressCheckEndsADriftingTurn(t *testing.T) {
 	cases := map[string]struct {
 		answer  string
 		err     error
@@ -137,8 +137,8 @@ func TestTheOverseerEndsADriftingTurn(t *testing.T) {
 		why     string
 		cut     bool
 	}{
-		"drifting":  {answer: overseerDrifting, stopped: 7, diag: "round-checkin-drifting", why: "drifting from what was asked: polishing the report", cut: true},
-		"enough":    {answer: overseerEnough, stopped: 7, diag: "round-checkin-enough", why: "having enough to answer: polishing the report"},
+		"drifting":  {answer: progressDrifting, stopped: 7, diag: "round-checkin-drifting", why: "drifting from what was asked: polishing the report", cut: true},
+		"enough":    {answer: progressEnough, stopped: 7, diag: "round-checkin-enough", why: "having enough to answer: polishing the report"},
 		"no answer": {err: errors.New("worker down"), stopped: 0, diag: "round-checkin-unjudged"},
 	}
 	for name, c := range cases {
@@ -181,13 +181,13 @@ func TestAPlansRoundsComeBeforeTheFirstCheckin(t *testing.T) {
 	}
 }
 
-// What the overseer reads: the request fenced as data, and each call marked
+// What the progress check reads: the request fenced as data, and each call marked
 // as a repeat or a failure, with what it returned.
-func TestTheOverseerReadsTheRequestAndTheCalls(t *testing.T) {
+func TestTheProgressCheckReadsTheRequestAndTheCalls(t *testing.T) {
 	var state string
 	h := newCheckinHarness(AgentRecord{MaxWorkerRounds: 6}, func(_ context.Context, s string) (decide.Ruling, error) {
 		state = s
-		return decide.Ruling{Answer: overseerOnCourse}, nil
+		return decide.Ruling{Answer: progressOnCourse}, nil
 	})
 	h.run(7, func(r int) ([]ToolCall, []ToolResult) {
 		switch r {
@@ -201,7 +201,7 @@ func TestTheOverseerReadsTheRequestAndTheCalls(t *testing.T) {
 	for _, want := range []string{"Find out why the nightly build fails", "agent wrote: round 1",
 		`read_log({"line":4})`, "returned: line 4: ok", "[repeat of an earlier call]", "[failed]"} {
 		if !strings.Contains(state, want) {
-			t.Errorf("the overseer does not see %q:\n%s", want, state)
+			t.Errorf("the progress check does not see %q:\n%s", want, state)
 		}
 	}
 }
