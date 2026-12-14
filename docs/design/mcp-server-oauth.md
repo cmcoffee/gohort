@@ -1,9 +1,9 @@
 # MCP clients sign in with OAuth
 
-Status: built on branch `mcp-oauth` (2026-12-01), steps 1 to 6 below;
-rebased onto main and checked against the MCP authorization spec of
-2025-11-25 on 2026-12-13 (root resource metadata added, issuer without a
-path); not merged. Open questions decided with the owner the same day (see
+Status: built (steps 1 to 6 below, 2026-12-01 on branch `mcp-oauth`),
+checked against the MCP authorization spec of 2025-11-25 and merged in
+0.9.1065 (2026-12-13), off by default behind "MCP clients may sign in with
+OAuth". Open questions decided with the owner the same day (see
 Decisions). It adds public paths to the frozen outward surface and new
 stored records, agreed with the owner.
 
