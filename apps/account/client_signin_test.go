@@ -168,6 +168,11 @@ func TestApprovingMintsAnMCPKey(t *testing.T) {
 		!k.Scope.AgentsBindMCP || strings.Join(k.Scope.Targets, ",") != "apptools:reading" || k.Expires == "" {
 		t.Errorf("the key: %+v scope %+v", k, k.Scope)
 	}
+	// The 30 days chosen are how long the client may go unused: the key
+	// renews by them each time it is used (AccountToken.Renew).
+	if k.RenewDays != 30 {
+		t.Errorf("the signed-in key does not renew by the 30 days chosen: %d", k.RenewDays)
+	}
 	if _, err := answer(T, "alice", clientSigninBody{Req: id, Approve: true}); err == nil {
 		t.Error("the sign-in was approved twice")
 	}

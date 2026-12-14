@@ -67,7 +67,7 @@ var base = { req: 'r1', client: 'Desk Assistant', host: 'client.example', this_d
 
 run(base, CAT, function (p) {
   var s = p.summary && p.summary.textContent;
-  expect('a new key starts where the key editor does', s === 'Approve lets Desk Assistant use: no agents; every app you can use; all tools. It stops working after 90 days. You can revoke it any time under API keys on your Account page.', s);
+  expect('a new key starts where the key editor does', s === 'Approve lets Desk Assistant use: no agents; every app you can use; all tools. It stops working after 90 days without use. You can revoke it any time under API keys on your Account page.', s);
   var box = p.nodes.filter(function (n) { return n.tag === 'input' && n.attrs['data-v'] === 'agent:a1'; })[0];
   box.checked = true; p.fire(box, 'change');
   expect('ticking an agent names it in the summary', p.summary.textContent.indexOf('use: Helper; every app you can use; all tools.') > 0, p.summary.textContent);

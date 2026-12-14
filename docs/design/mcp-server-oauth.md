@@ -222,8 +222,8 @@ site.
    | What | Lifetime |
    |---|---|
    | Access token | 1 hour |
-   | Refresh token | 30 days from its last use, rotated on every use, with a retry grace window (as peer tokens) |
-   | The grant | the key's own `Expires`, chosen at consent within `AccountKeyLifetime` (default 90 days); the deadline warning and the sweep apply |
+   | Refresh token | until the key's end (30 days from its last use for a key that never ends), rotated on every use, with a retry grace window (as peer tokens) |
+   | The grant | the key's own `Expires`, SLIDING (0.9.1068, owner 2026-12-13): the span chosen at consent (within `AccountKeyLifetime`, default 90 days) counts from the client's last refresh, so a client in use never signs in again and one unused that long does (`AccountToken.RenewDays`, `Renew`). Shortening the key stops it renewing. No "ends soon" warning for it; the sweep's notice says sign in again |
    | Code | 60 seconds, single use |
    | Registered client | deleted a day after registering if never consented to, else 30 days after its last use |
 

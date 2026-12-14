@@ -63,6 +63,15 @@ type AccountToken struct {
 	// so the warning goes once per deadline rather than on every sweep. A key
 	// given a new deadline (Shorten) is warned again about that one.
 	Warned string `json:"warned,omitempty"`
+	// RenewDays, when set, makes the deadline slide: each time the MCP client
+	// that signed in for this key renews its tokens (core/oauthsrv), the
+	// deadline moves to that many days from then, within the admin's longest
+	// lifetime (Renew). So a client in use keeps working and one left unused
+	// that long ends, as OAuth sign-ins elsewhere behave. Set only on a key a
+	// sign-in made (KeepAlive); a pasted key's deadline is fixed. Cleared by
+	// Shorten, so an owner who brings the end closer is not undone by the
+	// next renewal. Zero (every key before it, and every pasted key) = fixed.
+	RenewDays int `json:"renew_days,omitempty"`
 
 	// Scope narrows what a key may do at an outward-facing surface (the OpenAI
 	// /v1 endpoint). NIL = LEGACY UNRESTRICTED: a key minted before scoping
@@ -451,7 +460,7 @@ func init() {
 		Key: tuneAccountKeyLifetime, Category: "Sign-in & security",
 		Label:  "Longest API key lifetime",
 		Help:   "The longest a person may choose for a personal API key. 0 means they may also choose keys that never expire.",
-		Detail: "People create API keys on their Account page to connect outside clients, and choose how long each one lasts, up to this many days. Afterwards they may shorten a key but never extend it: more time means a new key. A key that already exists with no deadline, or a later one, gets this many days counted from the first time it is seen after the setting changes, so nothing stops working at once. Lowering it shortens existing keys the same way; raising it does not lengthen them.",
+		Detail: "People create API keys on their Account page to connect outside clients, and choose how long each one lasts, up to this many days. Afterwards they may shorten a key but never extend it: more time means a new key. A key an MCP client gets by signing in is the exception: its days count from the client's last use, so a client in use keeps working and one left unused that long ends. A key that already exists with no deadline, or a later one, gets this many days counted from the first time it is seen after the setting changes, so nothing stops working at once. Lowering it shortens existing keys the same way; raising it does not lengthen them.",
 		Kind:   KindDays, Default: 90, Min: 0, Max: 3650,
 	})
 }
@@ -522,10 +531,76 @@ func (k AccountToken) Shorten(until time.Time) error {
 			}
 		}
 		t.Expires = until.UTC().Format(time.RFC3339)
+		t.RenewDays = 0 // a chosen end stays put: the client no longer renews it
 		RootDB.Set(accountTokenTable, secret, t)
 		return nil
 	}
 	return errors.New("key not found")
+}
+
+// KeepAlive makes the stored key k names renew while used: each Renew moves
+// its deadline to days from then (RenewDays). For the key an MCP client's
+// sign-in makes; a key with no deadline has nothing to renew and is left
+// as it is. A method, not a function: core is at its export ceiling.
+func (k AccountToken) KeepAlive(days int) error {
+	if RootDB == nil {
+		return errors.New("no key store")
+	}
+	if days <= 0 {
+		return errors.New("a key renews by a number of days")
+	}
+	for _, secret := range RootDB.Keys(accountTokenTable) {
+		var t AccountToken
+		if !RootDB.Get(accountTokenTable, secret, &t) || t.Owner != k.Owner || t.ID != k.ID {
+			continue
+		}
+		if strings.TrimSpace(t.Expires) == "" {
+			return nil
+		}
+		t.RenewDays = days
+		RootDB.Set(accountTokenTable, secret, t)
+		return nil
+	}
+	return errors.New("key not found")
+}
+
+// Renew is a use of the stored key k names by the client that keeps it alive:
+// a key with RenewDays gets its deadline moved to that many days from now,
+// within the admin's longest lifetime, never closer than it was. Returns the
+// deadline that now applies (zero for a key that never ends) and whether the
+// key is there and alive; a key past its deadline is not brought back.
+func (k AccountToken) Renew() (time.Time, bool) {
+	if RootDB == nil {
+		return time.Time{}, false
+	}
+	for _, secret := range RootDB.Keys(accountTokenTable) {
+		var t AccountToken
+		if !RootDB.Get(accountTokenTable, secret, &t) || t.Owner != k.Owner || t.ID != k.ID {
+			continue
+		}
+		if t.Expired() {
+			return time.Time{}, false
+		}
+		exp := strings.TrimSpace(t.Expires)
+		if exp == "" {
+			return time.Time{}, true
+		}
+		deadline, _ := time.Parse(time.RFC3339, exp) // Expired() refused a bad one
+		if t.RenewDays <= 0 {
+			return deadline, true
+		}
+		span := time.Duration(t.RenewDays) * 24 * time.Hour
+		if life := AccountKeyLifetime(); life > 0 && span > life {
+			span = life
+		}
+		if until := time.Now().UTC().Add(span).Truncate(time.Second); until.After(deadline) {
+			deadline = until
+			t.Expires = until.Format(time.RFC3339)
+			RootDB.Set(accountTokenTable, secret, t)
+		}
+		return deadline, true
+	}
+	return time.Time{}, false
 }
 
 // SweepExpiredAccountTokens removes keys past their deadline and returns how
@@ -580,7 +655,7 @@ func init() {
 // marked t (the caller stores it).
 func warnKeyDeadline(t *AccountToken) bool {
 	exp := strings.TrimSpace(t.Expires)
-	if exp == "" || t.Warned == exp || t.Owner == "" {
+	if exp == "" || t.Warned == exp || t.Owner == "" || t.RenewDays > 0 {
 		return false
 	}
 	deadline, err := time.Parse(time.RFC3339, exp)
@@ -606,6 +681,12 @@ func noticeKeyExpired(t AccountToken) {
 	name := chFirstNonEmpty(t.Name, "(unnamed)")
 	title := fmt.Sprintf("Your API key %q stopped working", name)
 	body := "It reached its deadline and was removed, so a client still using it is refused. Make a new key on your Account page and put its secret into the client."
+	if days := t.RenewDays; days > 0 {
+		if life := int(AccountKeyLifetime() / (24 * time.Hour)); life > 0 && days > life {
+			days = life
+		}
+		body = fmt.Sprintf("Its client went %d days without using it, so it ended. Nothing to do now: the next time you use that client, it asks you to sign in to gohort again.", days)
+	}
 	recordKeyNotice(t.Owner, title, body)
 }
 

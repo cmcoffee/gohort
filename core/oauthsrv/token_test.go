@@ -217,3 +217,72 @@ func TestTheSweepForgetsSpentTokens(t *testing.T) {
 		t.Errorf("a used refresh token after the sweep: %+v", rec)
 	}
 }
+
+// keyEnds is when alice's key id ends now.
+func keyEnds(t *testing.T, id string) time.Time {
+	t.Helper()
+	for _, k := range ListAccountTokens("alice") {
+		if k.ID == id {
+			ends, err := time.Parse(time.RFC3339, k.Expires)
+			if err != nil {
+				t.Fatalf("key %s has no readable end: %q", id, k.Expires)
+			}
+			return ends
+		}
+	}
+	t.Fatalf("key %s is gone", id)
+	return time.Time{}
+}
+
+// refreshEnds is when the refresh token secret stops working.
+func refreshEnds(secret string) time.Time {
+	var rec refreshRecord
+	RootDB.Get(refreshTable, tokenKey(secret), &rec)
+	return rec.Grant.Expires
+}
+
+// A refresh is the client in use: a key a sign-in made renews, and the new
+// refresh token lasts exactly as long as the key now does, so a client in
+// use never signs in again and one unused for the key's span has to. A key
+// that does not renew keeps its end, and its refresh token ends with it.
+func TestARefreshRenewsItsKey(t *testing.T) {
+	client := signinSite(t)
+	code, key := newCode(t, client)
+	_, refresh := pairFor(t, client, code)
+	if !refreshEnds(refresh).Equal(keyEnds(t, key.ID)) {
+		t.Errorf("the first refresh token does not end with its key: %v vs %v", refreshEnds(refresh), keyEnds(t, key.ID))
+	}
+
+	// Two days from its end, made to renew by 30.
+	if err := key.Shorten(time.Now().Add(48 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	if err := key.KeepAlive(30); err != nil {
+		t.Fatal(err)
+	}
+	_, m := tokenPost(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {client}})
+	next, _ := m["refresh_token"].(string)
+	if next == "" {
+		t.Fatalf("refresh: %v", m)
+	}
+	ends := keyEnds(t, key.ID)
+	if left := time.Until(ends); left < 29*24*time.Hour || left > 31*24*time.Hour {
+		t.Errorf("a refresh did not renew its key to 30 days: %v left", left)
+	}
+	if !refreshEnds(next).Equal(ends) {
+		t.Errorf("the new refresh token does not end with the renewed key: %v vs %v", refreshEnds(next), ends)
+	}
+
+	// One that does not renew keeps its end through a refresh.
+	code, fixed := newCode(t, client)
+	_, refresh = pairFor(t, client, code)
+	if err := fixed.Shorten(time.Now().Add(48 * time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+	before := keyEnds(t, fixed.ID)
+	_, m = tokenPost(url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {client}})
+	next, _ = m["refresh_token"].(string)
+	if !keyEnds(t, fixed.ID).Equal(before) || !refreshEnds(next).Equal(before) {
+		t.Errorf("a key that does not renew moved, or its refresh token outlives it: %v %v %v", before, keyEnds(t, fixed.ID), refreshEnds(next))
+	}
+}

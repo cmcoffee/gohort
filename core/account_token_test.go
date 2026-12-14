@@ -785,3 +785,103 @@ func TestOnlyAJustMintedKeyHasAStoreRef(t *testing.T) {
 		t.Error("something that is not a key gave a ref")
 	}
 }
+
+// setDeadline moves tok's stored deadline to d from now, as time passing would.
+func setDeadline(t *testing.T, tok AccountToken, d time.Duration) {
+	t.Helper()
+	stored := storedToken(tok)
+	stored.Expires = time.Now().UTC().Add(d).Format(time.RFC3339)
+	RootDB.Set(accountTokenTable, accountTokenKey(tok.Token), stored)
+}
+
+// A key a sign-in made renews while its client uses it: each Renew moves its
+// end out to its span again, within the admin's longest, and never closer. A
+// pasted key's end stays where it was chosen, a shortened one's too, and one
+// past its end is not brought back.
+func TestASignInKeyRenewsWhileUsed(t *testing.T) {
+	acctFixture(t)
+	keyLifetime(t, 90)
+	signedIn := MintAccountTokenExpiring("dale", "Claude (signed in)", &TokenScope{}, 30*24*time.Hour)
+	if err := signedIn.KeepAlive(30); err != nil {
+		t.Fatal(err)
+	}
+	pasted := MintAccountTokenExpiring("dale", "script", &TokenScope{}, 30*24*time.Hour)
+
+	// Twenty-eight days on, each is two days from its end; then the client
+	// renews.
+	setDeadline(t, signedIn, 2*24*time.Hour)
+	setDeadline(t, pasted, 2*24*time.Hour)
+	ends, ok := signedIn.Renew()
+	if !ok || daysLeft(t, storedToken(signedIn)) != 30 || int(time.Until(ends).Hours()/24+0.5) != 30 {
+		t.Errorf("a used sign-in key was not renewed to 30 days: %v %d", ok, daysLeft(t, storedToken(signedIn)))
+	}
+	if ends, ok := pasted.Renew(); !ok || daysLeft(t, storedToken(pasted)) != 2 || int(time.Until(ends).Hours()/24+0.5) != 2 {
+		t.Errorf("a pasted key's end moved: %v %d", ok, daysLeft(t, storedToken(pasted)))
+	}
+	if _, ok := (AccountToken{Owner: "someone-else", ID: signedIn.ID}).Renew(); ok {
+		t.Error("another person's name renewed the key")
+	}
+
+	// Within the admin's longest, however long it was chosen for.
+	keyLifetime(t, 10)
+	setDeadline(t, signedIn, 2*24*time.Hour)
+	signedIn.Renew()
+	if d := daysLeft(t, storedToken(signedIn)); d != 10 {
+		t.Errorf("renewed past the admin's longest: %d days", d)
+	}
+	// Never closer: a renewal shorter than what is left leaves it.
+	setDeadline(t, signedIn, 20*24*time.Hour)
+	signedIn.Renew()
+	if d := daysLeft(t, storedToken(signedIn)); d != 20 {
+		t.Errorf("a renewal brought the end closer: %d days", d)
+	}
+	keyLifetime(t, 90)
+
+	// Shortened by its owner, it stays where they put it.
+	if err := (AccountToken{Owner: "dale", ID: signedIn.ID}.Shorten(time.Now().Add(24 * time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	signedIn.Renew()
+	if d := daysLeft(t, storedToken(signedIn)); d != 1 || storedToken(signedIn).RenewDays != 0 {
+		t.Errorf("a shortened key renewed: %d days, renew %d", d, storedToken(signedIn).RenewDays)
+	}
+
+	// Past its end it is gone, not renewed.
+	lapsed := MintAccountTokenExpiring("dale", "idle client", &TokenScope{}, 30*24*time.Hour)
+	_ = lapsed.KeepAlive(30)
+	setDeadline(t, lapsed, -time.Minute)
+	if _, ok := lapsed.Renew(); ok {
+		t.Error("a key past its end was renewed")
+	}
+
+	// A key with no end has nothing to renew, and is not marked.
+	keyLifetime(t, 0)
+	forever := MintAccountTokenExpiring("dale", "forever", &TokenScope{}, 0)
+	if err := forever.KeepAlive(30); err != nil || storedToken(forever).RenewDays != 0 || storedToken(forever).Expires != "" {
+		t.Errorf("a key with no end was given one: %v %+v", err, storedToken(forever))
+	}
+	if ends, ok := forever.Renew(); !ok || !ends.IsZero() {
+		t.Errorf("a key with no end: %v %v", ends, ok)
+	}
+}
+
+// A renewing key is not warned about a week ahead (it ends only by going
+// unused, and signing in again is the whole remedy), and when it does end
+// its owner is told the client will ask them to sign in, not to make a key.
+func TestARenewingKeyIsToldAboutAsOneThatLapses(t *testing.T) {
+	acctFixture(t)
+	keyLifetime(t, 90)
+	signedIn := MintAccountTokenExpiring("dale", "Claude", &TokenScope{}, 30*24*time.Hour)
+	_ = signedIn.KeepAlive(30)
+	setDeadline(t, signedIn, 3*24*time.Hour)
+	SweepExpiredAccountTokens()
+	if list := notices.List(RootDB, "dale"); len(list) != 0 {
+		t.Errorf("a renewing key was warned about: %v", list[0].Title)
+	}
+	setDeadline(t, signedIn, -time.Minute)
+	SweepExpiredAccountTokens()
+	list := notices.List(RootDB, "dale")
+	if len(list) != 1 || !strings.Contains(list[0].Body, "30 days without using it") || !strings.Contains(list[0].Body, "sign in to gohort again") {
+		t.Errorf("the lapse notice: %+v", list)
+	}
+}

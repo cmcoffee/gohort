@@ -34,8 +34,10 @@ const (
 	refreshTable = "oauth_refresh_tokens"
 
 	accessTTL = time.Hour
-	// refreshTTL is how long a refresh token lasts unused; each refresh
-	// starts a new one, so a client in use keeps going until its key ends.
+	// refreshTTL is how long a refresh token lasts unused when its key never
+	// ends. Otherwise a refresh token lasts as long as its key: each refresh
+	// renews the key (AccountToken.Renew) and the new token with it, so a
+	// client in use keeps going and one unused for the key's span stops.
 	refreshTTL = 30 * 24 * time.Hour
 	// refreshGrace is how long a used refresh token answers with the pair it
 	// produced (peerRefreshGrace).
@@ -167,12 +169,14 @@ func exchangeCode(w http.ResponseWriter, r *http.Request) {
 	case !sameResource(f.Get("resource"), c.Resource):
 		tokenError(w, http.StatusBadRequest, "invalid_target", "the resource is not the one signed in for")
 		return
-	case !keyAlive(c.Owner, c.KeyID):
+	}
+	ends, alive := AccountToken{Owner: c.Owner, ID: c.KeyID}.Renew()
+	if !alive {
 		tokenError(w, http.StatusBadRequest, "invalid_grant", "the key for this sign-in is gone")
 		return
 	}
 	g := grant{KeyRef: c.KeyRef, KeyID: c.KeyID, Owner: c.Owner, ClientID: c.ClientID, Resource: c.Resource, Family: randHex(12)}
-	ans := issue(g)
+	ans := issue(g, ends)
 	touchClient(c.ClientID, false)
 	Log("[oauth] %s's client %s signed in: tokens for key %s", c.Owner, c.ClientID, c.KeyID)
 	writeTokens(w, ans)
@@ -210,12 +214,15 @@ func refresh(w http.ResponseWriter, r *http.Request) {
 		tokenError(w, http.StatusBadRequest, "invalid_target", "the resource is not the one signed in for")
 		return
 	}
-	if !keyAlive(rec.Grant.Owner, rec.Grant.KeyID) {
+	// A refresh is the client in use: the key renews (when it is one that
+	// does), and the new refresh token lasts as long as the key now does.
+	ends, alive := AccountToken{Owner: rec.Grant.Owner, ID: rec.Grant.KeyID}.Renew()
+	if !alive {
 		dropFamily(rec.Grant.Family)
 		tokenError(w, http.StatusBadRequest, "invalid_grant", "the key for this sign-in is gone: sign in again")
 		return
 	}
-	ans := issue(rec.Grant)
+	ans := issue(rec.Grant, ends)
 	rec.Used, rec.Next = now, &ans
 	RootDB.Set(refreshTable, key, rec)
 	touchClient(rec.Grant.ClientID, false)
@@ -236,8 +243,10 @@ func reused(rec refreshRecord) {
 	}
 }
 
-// issue mints a pair for g, in its family.
-func issue(g grant) tokenAnswer {
+// issue mints a pair for g, in its family. keyEnds is when its key ends
+// (zero for never): the refresh token lasts until then, and refreshTTL
+// for a key that never ends.
+func issue(g grant, keyEnds time.Time) tokenAnswer {
 	now := time.Now()
 	access, refresh := accessPrefix+randHex(32), refreshPrefix+randHex(32)
 	a := g
@@ -245,6 +254,9 @@ func issue(g grant) tokenAnswer {
 	RootDB.Set(accessTable, tokenKey(access), a)
 	rg := g
 	rg.Expires = now.Add(refreshTTL)
+	if !keyEnds.IsZero() {
+		rg.Expires = keyEnds
+	}
 	RootDB.Set(refreshTable, tokenKey(refresh), refreshRecord{Grant: rg})
 	return tokenAnswer{AccessToken: access, TokenType: "Bearer", ExpiresIn: int(accessTTL / time.Second), RefreshToken: refresh}
 }

@@ -146,6 +146,16 @@ func (T *Account) handleClientSignin(c *jsonapi.Call, b *clientSigninBody) (any,
 	}
 	name := q.ClientName + " (signed in " + time.Now().Format("2006-01-02") + ")"
 	key := MintAccountTokenExpiring(c.User, name, scope, ttl)
+	// The span chosen is how long the client may go unused: each time it
+	// renews its tokens, the key's end moves that far out again
+	// (AccountToken.Renew), as a pasted key's does not.
+	if ends, err := time.Parse(time.RFC3339, key.Expires); err == nil {
+		if days := int(time.Until(ends).Round(24*time.Hour) / (24 * time.Hour)); days > 0 {
+			if err := key.KeepAlive(days); err != nil {
+				Log("[account] the sign-in key %s does not renew: %v", key.ID, err)
+			}
+		}
+	}
 	to, err := oauthsrv.Approve(q.ID, c.User, key)
 	if err != nil {
 		RevokeAccountToken(c.User, key.ID)
@@ -200,7 +210,7 @@ const clientSigninJS = `
   function describe(){
     if(!summary) return;
     var days = lifeSel ? parseInt(lifeSel.value,10) : 0;
-    var life = days ? ' It stops working after '+(days === 1 ? '1 day' : days+' days')+'.' : ' It does not expire.';
+    var life = days ? ' It stops working after '+(days === 1 ? '1 day' : days+' days')+' without use.' : ' It does not expire.';
     var reach;
     if(info.app){
       reach = info.app.label + ', and nothing else';
@@ -266,7 +276,7 @@ const clientSigninJS = `
       lifeSel = el('select',{class:'acct-tok-input'});
       lifeChoices().forEach(function(o){ var op = el('option',{value:String(o[0]),text:o[1]}); if(o[0] === (maxDays || 365)) op.selected = true; lifeSel.appendChild(op); });
       lifeSel.addEventListener('change', describe);
-      root.appendChild(el('label',{class:'cs-note'},['Stops working after ', lifeSel]));
+      root.appendChild(el('label',{class:'cs-note'},['Stops working after ', lifeSel, ' unused']));
       summary = el('div',{class:'cs-summary'});
       root.appendChild(summary);
       describe();

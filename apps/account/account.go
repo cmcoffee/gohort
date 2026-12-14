@@ -1324,6 +1324,9 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
     var days = Math.ceil((Date.parse(t.expires) - Date.now()) / 86400000);
     if(isNaN(days)) return 'no expiry';
     if(days <= 0) return 'expired';
+    // A signed-in client's key renews each time the client uses it, so a
+    // countdown would only ever show its span: say how it ends instead.
+    if(t.renew_days) return 'renews while used' + (days <= 7 ? ', ends in '+(days === 1 ? '1 day' : days+' days')+' unless used' : '');
     if(days === 1) return 'expires tomorrow';
     return 'expires in '+days+' days';
   }
@@ -1373,7 +1376,7 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
       var exp = expiryText(t);
       if(t.expires){
         var expDays = Math.ceil((Date.parse(t.expires) - Date.now()) / 86400000);
-        subKids.push(el('span',{class:'acct-tok-badge'+(expDays<=7?' warn':''),text:exp}));
+        subKids.push(el('span',{class:'acct-tok-badge'+(expDays<=7 && !t.renew_days?' warn':''),text:exp}));
       }
       var sum = scopeSummary(t);
       if(sum){ subKids.push(document.createTextNode('  -  '+sum)); }
