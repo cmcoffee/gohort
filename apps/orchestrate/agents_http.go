@@ -144,6 +144,10 @@ func (T *OrchestrateApp) agentSave(c *jsonapi.Call, raw json.RawMessage) (any, e
 		}
 	}
 	req.Owner = user
+	// Overseer is set from the Security page's own PATCH and the privileges
+	// card, never by a whole-record save: a new agent starts without it and
+	// an existing one keeps what it has (runSight in operator_run_tools.go).
+	req.RunOverseer = false
 	// Seed-IDs are saved in place as a per-user shadow record;
 	// the in-code seed stays untouched and surfaces back if the
 	// user later deletes the shadow (= revert). Non-seed IDs
@@ -184,6 +188,7 @@ func (T *OrchestrateApp) agentSave(c *jsonapi.Call, raw json.RawMessage) (any, e
 			req.ScanAppealable = existing.ScanAppealable
 			req.ScanTightenDisabled = existing.ScanTightenDisabled
 			req.ScanTrustedSources = existing.ScanTrustedSources
+			req.RunOverseer = existing.RunOverseer
 			// The machine picker only renders when the user HAS
 			// machines (machineSelectField hides itself otherwise), and
 			// modals post records built from other forms entirely — so
@@ -230,6 +235,7 @@ func (T *OrchestrateApp) agentSave(c *jsonapi.Call, raw json.RawMessage) (any, e
 			req.ScanAppealable = existing.ScanAppealable
 			req.ScanTightenDisabled = existing.ScanTightenDisabled
 			req.ScanTrustedSources = existing.ScanTrustedSources
+			req.RunOverseer = existing.RunOverseer
 			if !sentMachine {
 				req.Machine = existing.Machine // see above
 			}
@@ -390,6 +396,7 @@ var patchAgentFields = map[string]bool{
 	"inbound_mode": true, "allowed_callers": true, "consult_lead": true,
 	"intake_form": true, "work_plan": true,
 	"run_priority": true, // validated below: only the two named levels
+	"run_overseer": true, // validated below: never on a sub-agent, never by a maintainer
 }
 
 // patchAgent merges a partial update into an existing agent.
@@ -528,6 +535,18 @@ func (T *OrchestrateApp) patchAgent(c *jsonapi.Call, patch map[string]any, pathI
 				requested = append(requested, k)
 				continue
 			}
+		}
+		// Reading every agent's runs is the owner's to grant, and a
+		// sub-agent carries its parent's authority and no more.
+		if k == "run_overseer" {
+			if maintainer != "" {
+				continue
+			}
+			on := truthyPatchValue(v)
+			if on && strings.TrimSpace(existing.OwnedBy) != "" {
+				return nil, jsonapi.BadRequest("a sub-agent cannot be an overseer: it reads its own runs, and its parent reads them too")
+			}
+			v = on
 		}
 		if k == "memory_pool" {
 			switch p := strings.TrimSpace(fmt.Sprint(v)); p {

@@ -216,7 +216,12 @@ func createStandingAgentToolDef(sess *ToolSession, owner, agentID, controllerAge
 	}
 }
 
-func listStandingAgentsToolDef(sess *ToolSession, owner string) AgentToolDef {
+// listStandingAgentsToolDef lists the owner's standing jobs. What one does and
+// how its runs went show only for the jobs the caller may read (runSight in operator_run_tools.go):
+// the ones that run as it or its sub-agents, or report to them. The rest are
+// listed by name, timing and state, so a conductor can still pause or move
+// one, without the instructions another agent was given or what it found.
+func listStandingAgentsToolDef(sess *ToolSession, owner, callerID string) AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "list_standing_agents",
@@ -229,9 +234,15 @@ func listStandingAgentsToolDef(sess *ToolSession, owner string) AgentToolDef {
 			}
 			var b strings.Builder
 			fmt.Fprintf(&b, "%d standing agent(s):\n", len(list))
+			sight := runSightFor(owner, callerID)
+			hidden := 0
 			for _, sa := range list {
+				readable := sight.seesStanding(sa)
 				status := "never run"
-				if latest := ListRuns(RootDB, owner, RunFilter{Agent: sa.Name, Limit: 1}); len(latest) > 0 {
+				if !readable {
+					status = "not yours to read"
+					hidden++
+				} else if latest := ListRuns(RootDB, owner, RunFilter{Agent: sa.Name, Limit: 1}); len(latest) > 0 {
 					status = string(latest[0].Status)
 				}
 				state := "active"
@@ -279,9 +290,12 @@ func listStandingAgentsToolDef(sess *ToolSession, owner string) AgentToolDef {
 					sa.Name, state, target, when, status, next)
 				// What it does, so an edit (schedule action="edit") starts
 				// from the text it replaces rather than a guess at it.
-				if m := strings.TrimSpace(sa.Mission); m != "" {
+				if m := strings.TrimSpace(sa.Mission); m != "" && readable {
 					fmt.Fprintf(&b, "  does: %s\n", truncate(m, 600))
 				}
+			}
+			if hidden > 0 {
+				fmt.Fprintf(&b, "(%d of these run as and report to other agents: what they do and how their runs went are those agents' to read. %s)\n", hidden, runSightNote)
 			}
 			return strings.TrimSpace(b.String()), nil
 		},

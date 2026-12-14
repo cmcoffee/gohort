@@ -211,6 +211,8 @@ func makeImportedAgentInert(a *AgentRecord) {
 	a.AllowedUsers = nil
 	a.AllowBuilderDispatch = false
 	a.PendingApproval = false
+	// Reading every agent's runs is a grant this install's owner makes.
+	a.RunOverseer = false
 
 	a.AutoApproveTools = nil
 	a.AuthorizedIdentities = nil

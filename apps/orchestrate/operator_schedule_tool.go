@@ -537,7 +537,10 @@ func scheduleList(ctx context.Context, owner, controllerAgentID string, impl map
 	// tasks agents run for themselves, and a run in the ledger named a
 	// schedule the list did not have, beside a same-named one that read
 	// "never run". Asked for one agent (agent=...), its own list says it.
-	if _, fleet := impl["list_standing_agents"]; fleet && strings.TrimSpace(oArgStr(args, "agent")) == "" {
+	//
+	// An overseer's only: each task carries what that agent was told to do
+	// and how its runs went, which are that agent's (runSight in operator_run_tools.go).
+	if _, fleet := impl["list_standing_agents"]; fleet && strings.TrimSpace(oArgStr(args, "agent")) == "" && isRunOverseer(owner, controllerAgentID) {
 		if out := agentsRecurringListing(owner, controllerAgentID); out != "" {
 			parts = append(parts, "EACH AGENT'S OWN RECURRING TASKS (run by that agent; change one with recurring and agent=<its name>)\n"+out)
 		}
@@ -1454,7 +1457,14 @@ const listMissionMax = 600
 // see the whole of it.
 func scheduleGet(owner, controllerAgentID string, hasFleet bool, name string) (string, error) {
 	mine := scheduleReach(owner, controllerAgentID, hasFleet)
+	// Reaching a schedule (to pause or move it) is not reading it: what one
+	// does is the instructions its agent was given, read only by that agent,
+	// the agent above it, or an overseer (runSight in operator_run_tools.go).
+	sight := runSightFor(owner, controllerAgentID)
 	if sa, ok := GetStandingAgent(RootDB, owner, name); ok && mine(sa.AgentID) {
+		if !sight.seesStanding(sa) {
+			return "", fmt.Errorf("%q runs as and reports to another agent, so what it does is that agent's to read. %s", name, runSightNote)
+		}
 		state := "active"
 		if sa.Paused {
 			state = "paused"
@@ -1466,6 +1476,13 @@ func scheduleGet(owner, controllerAgentID string, hasFleet bool, name string) (s
 		return fmt.Sprintf("%s: %s, %s. What it does, in full:\n\n%s", sa.Name, timing, state, strings.TrimSpace(sa.Mission)), nil
 	}
 	if m, ok := GetEventMonitor(RootDB, owner, name); ok && mine(m.WakeAgent) {
+		wake := m.WakeAgent
+		if wake == "" {
+			wake = defaultConsoleAgent
+		}
+		if !sight.all && !sight.family[wake] {
+			return "", fmt.Errorf("monitor %q wakes another agent, so what it hands over is that agent's to read. %s", name, runSightNote)
+		}
 		return fmt.Sprintf("%s (a monitor). What it hands over when it fires, in full:\n\n%s", m.Name, strings.TrimSpace(m.WakeBrief)), nil
 	}
 	return "", fmt.Errorf("no scheduled run or monitor named %q that you can read: schedule(action=\"list\") shows them", name)

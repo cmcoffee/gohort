@@ -715,6 +715,10 @@ func (T *OrchestrateApp) handleConsolePrivileges(c *jsonapi.Call, body struct {
 			rec.ShowOnDashboard = on
 		case "allow_builder_dispatch":
 			rec.AllowBuilderDispatch = on
+		// Reads every agent's runs (runSight in operator_run_tools.go). The owner's own call;
+		// a sub-agent was refused above.
+		case "run_overseer":
+			rec.RunOverseer = on
 		default:
 			return nil, jsonapi.BadRequest("unknown capability " + field)
 		}

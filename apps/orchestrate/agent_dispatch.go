@@ -970,6 +970,9 @@ func (sd *syncDispatch) buildToolkit() {
 	// build can wire its tool into a schedule/monitor (schedule).
 	if sd.target.Fleet || sd.mayAuthor {
 		sd.tools = append(sd.tools, operatorManagementTools(sd.subSess, sd.target.ID)...)
+	} else {
+		// Its own runs and its sub-agents', as on its own chat (runSight in operator_run_tools.go).
+		sd.tools = mergeToolsDedup(sd.tools, runLedgerTools(sd.subSess, sd.target.ID))
 	}
 	// Channel-scoped chat tools — any agent that has channels gets list_chats /
 	// read_chat over ITS channels (independent of Fleet). Mirrors runner.go.
@@ -2020,6 +2023,9 @@ func (cr *continuingRun) buildToolkit() {
 	// tools. Authors also get these so a delegated build can schedule/monitor.
 	if cr.target.Fleet || cr.mayAuthor {
 		cr.tools = append(cr.tools, operatorManagementTools(cr.subSess, cr.target.ID)...)
+	} else {
+		// Its own runs and its sub-agents', as on its own chat (runSight in operator_run_tools.go).
+		cr.tools = mergeToolsDedup(cr.tools, runLedgerTools(cr.subSess, cr.target.ID))
 	}
 	// Channel-scoped chat tools — any agent that has channels gets list_chats /
 	// read_chat over ITS channels (independent of Fleet). Mirrors runner.go.

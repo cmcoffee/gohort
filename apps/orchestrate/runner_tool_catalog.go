@@ -423,6 +423,14 @@ func (wc *workerCatalog) authoringTools() {
 		for _, td := range om {
 			wc.toolNames = append(wc.toolNames, td.Tool.Name)
 		}
+	} else if forOrchestrator && wc.ownerRun {
+		// Every other agent reads its own runs and its sub-agents', so it
+		// can tell whether its last cycle finished without asking a
+		// conductor (runSight in operator_run_tools.go).
+		for _, td := range runLedgerTools(sess, t.agent.ID) {
+			wc.tools = append(wc.tools, td)
+			wc.toolNames = append(wc.toolNames, td.Tool.Name)
+		}
 	}
 	// request_build — the COMPLEMENT of Fleet's live Builder dispatch. A Fleet
 	// agent hands authoring to Builder directly; a non-Fleet agent can't, so

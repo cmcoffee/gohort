@@ -722,7 +722,34 @@ func (ap *accessPage) delegationSections() []ui.Section {
 				DescField:     "description",
 			},
 		},
+		ap.runSightSection(),
 	}
+}
+
+// runSightSection is whose runs this agent may read (runSight in operator_run_tools.go). Every
+// agent reads its own and its sub-agents'; an overseer reads every agent's.
+func (ap *accessPage) runSightSection() ui.Section {
+	sec := ui.Section{
+		Group:    "Delegation",
+		Title:    "Whose runs it can read",
+		Subtitle: "Its own runs and its sub-agents', unless you make it an overseer.",
+		Detail: "A run keeps everything that agent fetched, worked out and produced: its full output and every tool result. Reading another agent's runs would walk past every other wall between your agents, so an agent reads only its own and its sub-agents'.\n\n" +
+			"An overseer reads every agent's runs and the instructions of every schedule. Give it to the one agent you ask what is going on across your fleet. Conductor tools do not include it. What an overseer reads arrives marked as data, never instructions, as a guard against a page another agent read trying to steer it.",
+	}
+	if strings.TrimSpace(ap.agent.OwnedBy) != "" {
+		sec.Body = ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">A sub-agent reads its own runs and its sub-agents'. Its parent reads them too. It cannot be an overseer.</div>`}
+		return sec
+	}
+	sec.Body = ui.FormPanel{
+		Source:  ap.patchURL,
+		PostURL: ap.patchURL,
+		Method:  "PATCH",
+		Fields: []ui.FormField{
+			{Field: "run_overseer", Type: "toggle", Label: "Overseer: reads every agent's runs",
+				Help: "Off (default): its own runs and its sub-agents'. On: every agent's, and what each schedule does."},
+		},
+	}
+	return sec
 }
 
 // limitsSections is the Limits tab's sections, from "Who may change any of this" on.

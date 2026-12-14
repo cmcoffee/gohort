@@ -901,6 +901,18 @@ type AgentRecord struct {
 	// that rather than quietly falling back to open.
 	AllowedCallers []string `json:"allowed_callers,omitempty"`
 
+	// RunOverseer lets this agent read every agent's runs. Without it an
+	// agent reads its own and its sub-agents' and no one else's
+	// (runSight in operator_run_tools.go): a run carries everything that agent fetched and
+	// produced, so reading another agent's runs walks past every wall the
+	// rest of the system keeps between agents.
+	//
+	// Only the owner sets it, from the agent's Security page or its
+	// privileges card. A whole-record save keeps the stored value, an
+	// authoring agent's edit cannot name it, an import clears it, and a
+	// sub-agent never holds it.
+	RunOverseer bool `json:"run_overseer,omitempty"`
+
 	// DispatchMode selects how AllowedDispatchTargets is interpreted, so the
 	// list can express a denylist or a hard block, not just an allowlist:
 	//   "" / "all" — dispatch to any non-Hidden agent (the default). When

@@ -1089,7 +1089,26 @@ func operatorManagementTools(sess *ToolSession, agentID string) []AgentToolDef {
 // recurring tasks folded into `schedule` too (an author keeps them; a Fleet
 // agent passes fleetLongTasks, its long tasks only).
 func operatorManagementToolsFor(sess *ToolSession, agentID string, rec recurringImpl) []AgentToolDef {
-	tools := operatorManagementToolDefs(sess, agentID, rec)
+	return ownerOnlyGated(operatorManagementToolDefs(sess, agentID, rec))
+}
+
+// runLedgerTools is list_runs and inspect_run on their own, for an agent
+// without the conductor tools: every agent reads its own runs and its
+// sub-agents' (runSight in operator_run_tools.go). Owner-only, as they are in the conductor set.
+func runLedgerTools(sess *ToolSession, agentID string) []AgentToolDef {
+	owner := ""
+	if sess != nil {
+		owner = sess.Username
+	}
+	return ownerOnlyGated([]AgentToolDef{
+		listRunsToolDef(owner, agentID),
+		inspectRunToolDef(sess, owner, agentID),
+	})
+}
+
+// ownerOnlyGated refuses the ownerOnlyFleetTools among tools when the request
+// came from someone else on a channel.
+func ownerOnlyGated(tools []AgentToolDef) []AgentToolDef {
 	for i := range tools {
 		if !ownerOnlyFleetTools[tools[i].Tool.Name] {
 			continue
@@ -1121,12 +1140,12 @@ func operatorToolDefsUnfolded(sess *ToolSession, agentID string) []AgentToolDef 
 	return withheldFromSentRuns(sess, []AgentToolDef{
 		delegateToolDef(sess, owner, controllerAgentID),
 		createStandingAgentToolDef(sess, owner, agentID, controllerAgentID),
-		listStandingAgentsToolDef(sess, owner),
+		listStandingAgentsToolDef(sess, owner, controllerAgentID),
 		runStandingNowToolDef(owner),
 		setStandingPausedToolDef(owner),
 		deleteStandingAgentToolDef(owner),
-		listRunsToolDef(owner),
-		inspectRunToolDef(sess, owner),
+		listRunsToolDef(owner, controllerAgentID),
+		inspectRunToolDef(sess, owner, controllerAgentID),
 		createEventMonitorToolDef(sess, owner, agentID),
 		timerToolDef(sess, owner, agentID),
 		awaitResultToolDef(sess, owner, agentID),

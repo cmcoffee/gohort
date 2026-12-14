@@ -193,6 +193,9 @@ func privilegeFlagRows(rec AgentRecord) []privilegeFlag {
 	if rec.AllowBuilderDispatch {
 		flags = append(flags, privilegeFlag{Field: "allow_builder_dispatch", Label: "May hand work to Builder", On: true, Locked: sub})
 	}
+	if rec.RunOverseer {
+		flags = append(flags, privilegeFlag{Field: "run_overseer", Label: "Overseer: reads every agent's runs", On: true, Locked: sub})
+	}
 	return flags
 }
 

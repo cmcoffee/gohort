@@ -662,12 +662,20 @@ func TestTheFleetListCarriesEachAgentsOwnTasks(t *testing.T) {
 	PreInitScheduler()
 	t.Cleanup(func() { RootDB = saved })
 
+	prevBase := orchestrateBaseDB
+	orchestrateBaseDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { orchestrateBaseDB = prevBase })
+
 	// Its own owner, and its tasks taken out after: the scheduler outlives
 	// the test's database, and another test's owner would see them.
 	const owner = "fleet-list-owner"
+	op, err := saveAgent(agentStore(owner), AgentRecord{Name: "Operator", Owner: owner, OrchestratorPrompt: "p", Fleet: true})
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, p := range []orchUpdatePayload{
 		{Username: owner, AgentID: "poster", SessionID: "s1", Name: "follow-up", Prompt: "reply to callouts"},
-		{Username: owner, AgentID: "operator", SessionID: "s2", Name: "own-task", Prompt: "mine"},
+		{Username: owner, AgentID: op.ID, SessionID: "s2", Name: "own-task", Prompt: "mine"},
 	} {
 		id, err := ScheduleTask(OrchestrateScheduledUpdateKind, p, time.Now().Add(time.Hour))
 		if err != nil {
@@ -682,7 +690,7 @@ func TestTheFleetListCarriesEachAgentsOwnTasks(t *testing.T) {
 	RecordRun(RootDB, RunRecord{Owner: owner, Agent: "other", Task: "follow-up", Status: RunOK,
 		Started: time.Now().Add(-time.Hour)}.AboutAgent("other"))
 
-	out := agentsRecurringListing(owner, "operator")
+	out := agentsRecurringListing(owner, op.ID)
 	if !strings.Contains(out, "- follow-up (active): run by \"poster\"") {
 		t.Fatalf("the other agent's task is not listed:\n%s", out)
 	}
@@ -696,19 +704,31 @@ func TestTheFleetListCarriesEachAgentsOwnTasks(t *testing.T) {
 		t.Errorf("the caller's own task is listed again here, beside its own heading:\n%s", out)
 	}
 
-	// The fleet list carries the section; a list without the fleet tools
-	// does not (it reaches only its own and its sub-agents' tasks).
+	// An overseer's list carries the section. The conductor tools alone do
+	// not: each task is what another agent was told to do and how its runs
+	// went, and that is its to read (runSight in operator_run_tools.go).
 	fleet := map[string]ToolHandlerFunc{"list_standing_agents": func(context.Context, map[string]any) (string, error) {
 		return "No standing agents are set up yet.", nil
 	}}
-	got, err := scheduleList(t.Context(), owner, "operator", fleet, nil, map[string]any{})
+	got, err := scheduleList(t.Context(), owner, op.ID, fleet, nil, map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(got, "EACH AGENT'S OWN RECURRING TASKS") || strings.Contains(got, "reply to callouts") {
+		t.Errorf("a conductor that is not an overseer reads other agents' tasks:\n%s", got)
+	}
+	op.RunOverseer = true
+	if _, err := saveAgent(agentStore(owner), op); err != nil {
+		t.Fatal(err)
+	}
+	got, err = scheduleList(t.Context(), owner, op.ID, fleet, nil, map[string]any{})
 	if err != nil {
 		t.Fatal(err)
 	}
 	if !strings.Contains(got, "EACH AGENT'S OWN RECURRING TASKS") || !strings.Contains(got, "follow-up (active)") {
-		t.Errorf("the fleet schedule list leaves out the agents' own tasks:\n%s", got)
+		t.Errorf("the overseer's schedule list leaves out the agents' own tasks:\n%s", got)
 	}
-	got, _ = scheduleList(t.Context(), owner, "operator", map[string]ToolHandlerFunc{}, nil, map[string]any{})
+	got, _ = scheduleList(t.Context(), owner, op.ID, map[string]ToolHandlerFunc{}, nil, map[string]any{})
 	if strings.Contains(got, "EACH AGENT'S OWN RECURRING TASKS") {
 		t.Errorf("a list without the fleet tools shows every agent's tasks:\n%s", got)
 	}

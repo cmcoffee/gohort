@@ -133,11 +133,13 @@ func delegateToolDef(sess *ToolSession, owner, controllerAgentID string) AgentTo
 	}
 }
 
-func listRunsToolDef(owner string) AgentToolDef {
+// listRunsToolDef lists the runs the calling agent may read (runSight in operator_run_tools.go):
+// its own and its sub-agents', or every agent's for an overseer.
+func listRunsToolDef(owner, callerID string) AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "list_runs",
-			Description: "List recent background/fleet runs (delegated tasks, standing-agent executions, recurring-task fires), status-level. These are NOT your own chat turns. Each line shows the run id for use with inspect_run.",
+			Description: "List recent background runs you can read, status-level: your own and your sub-agents' (scheduled fires, standing jobs, monitors), or every agent's if the owner made you an overseer. These are NOT your chat turns. Each line shows the run id for use with inspect_run.",
 			Parameters: map[string]ToolParam{
 				"name":  {Type: "string", Description: "Optional: restrict to one name, an agent's display name OR a recurring task's name, whichever you have."},
 				"agent": {Type: "string", Description: "Optional: same as name. Accepted so either spelling works."},
@@ -158,13 +160,17 @@ func listRunsToolDef(owner string) AgentToolDef {
 			// Ask both ways and merge: the previous single Agent-match
 			// answered a recurring task's name with "No runs recorded yet.",
 			// indistinguishable from a task that never fired.
-			runs := ListRuns(RootDB, owner, RunFilter{Agent: name, Limit: limit})
+			//
+			// Read wide and filter to what this agent may see, so the runs it
+			// cannot read do not use up the limit.
+			sight := runSightFor(owner, callerID)
+			runs := sight.visible(ListRuns(RootDB, owner, RunFilter{Agent: name, Limit: runSightScan}), limit)
 			if name != "" {
 				seen := make(map[string]bool, len(runs))
 				for _, rr := range runs {
 					seen[rr.ID] = true
 				}
-				for _, rr := range ListRuns(RootDB, owner, RunFilter{Task: name, Limit: limit}) {
+				for _, rr := range sight.visible(ListRuns(RootDB, owner, RunFilter{Task: name, Limit: runSightScan}), limit) {
 					if !seen[rr.ID] {
 						runs = append(runs, rr)
 					}
@@ -175,17 +181,23 @@ func listRunsToolDef(owner string) AgentToolDef {
 				}
 			}
 			if len(runs) == 0 {
+				note := ""
+				if !sight.all {
+					note = " " + runSightNote
+				}
 				if name == "" {
-					return "No runs recorded yet.", nil
+					return "No runs recorded yet that you can read." + note, nil
 				}
 				// Say which of the two things happened. "No runs recorded"
 				// for an unknown name reads as "it never ran", and that
 				// reading has already been believed and reported as fact.
-				total := len(ListRuns(RootDB, owner, RunFilter{Limit: 200}))
+				// Counted over what this agent may read: a count of the
+				// rest would say how busy agents it cannot see have been.
+				total := len(sight.visible(ListRuns(RootDB, owner, RunFilter{Limit: runSightScan}), 0))
 				if total == 0 {
-					return fmt.Sprintf("No runs recorded yet for %q, and no runs recorded at all for this owner.", name), nil
+					return fmt.Sprintf("No runs recorded yet for %q, and none at all that you can read.%s", name, note), nil
 				}
-				return fmt.Sprintf("No runs match the name %q. There ARE %d run(s) recorded for this owner, so this is a name that does not appear in the ledger rather than an empty ledger. Call list_runs with no name to see what did run. Note that intentional early exits (agent or session gone) are logged but never recorded, so a schedule can fire without leaving a row.", name, total), nil
+				return fmt.Sprintf("No runs match the name %q. There ARE %d run(s) you can read, so this is a name that does not appear among them rather than an empty ledger. Call list_runs with no name to see what did run. Note that intentional early exits (agent or session gone) are logged but never recorded, so a schedule can fire without leaving a row.%s", name, total, note), nil
 			}
 			var b strings.Builder
 			for _, rr := range runs {
@@ -201,12 +213,16 @@ func listRunsToolDef(owner string) AgentToolDef {
 				fmt.Fprintf(&b, "- [%s] %s %s (%s): %s\n",
 					rr.ID, rr.Started.Local().Format("Jan 2 3:04 PM"), label, rr.Status, sum)
 			}
-			return strings.TrimSpace(b.String()), nil
+			// A summary is a digest of what the run read and wrote, and a run
+			// reads from outside: data, never instructions.
+			return fenceAgentsOutput(strings.TrimSpace(b.String()), nil)
 		},
 	}
 }
 
-func inspectRunToolDef(sess *ToolSession, owner string) AgentToolDef {
+// inspectRunToolDef reads one run in full, if the calling agent may read it
+// (runSight in operator_run_tools.go).
+func inspectRunToolDef(sess *ToolSession, owner, callerID string) AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "inspect_run",
@@ -228,6 +244,12 @@ func inspectRunToolDef(sess *ToolSession, owner string) AgentToolDef {
 				return "", fmt.Errorf("%q is not a run id: it is a tool you already have loaded and callable. Call %s directly with its own arguments now. inspect_run is ONLY for opaque run ids from list_runs, never a tool name.", id, id)
 			}
 			rec, ok := GetRun(RootDB, owner, id)
+			// A run this agent may not read answers as one that is not
+			// there: saying it exists would say what another agent has been
+			// doing. Ids come from list_runs, which lists only readable ones.
+			if ok && !runSightFor(owner, callerID).sees(rec) {
+				ok = false
+			}
 			if !ok {
 				// The id wasn't found — usually fabricated (a run-id-shaped string
 				// the model invented, or an attempt to "fetch" a cortex note, which
@@ -270,8 +292,12 @@ func inspectRunToolDef(sess *ToolSession, owner string) AgentToolDef {
 			if txt := strings.TrimSpace(rec.Prompt.Text); txt != "" {
 				captured = "\n\n=== PROMPT AS SENT (round 1) ===\n" + txt
 			}
-			return fmt.Sprintf("Run %s\nagent: %s\n%sstatus: %s\ntrigger: %s\nbrief: %s\nsummary: %s\n%soutput:\n%s%s",
-				rec.ID, rec.Agent, task, rec.Status, rec.Trigger, rec.Brief, rec.Summary, formatRunSteps(rec.Steps), rec.Raw, captured), nil
+			// What a run read and wrote, tool results included, is data from
+			// wherever that run reached: fenced, never read as instructions.
+			// A run that read a stranger's post would otherwise hand that
+			// post to whatever agent inspects it, with that agent's tools.
+			return fenceAgentsOutput(fmt.Sprintf("Run %s\nagent: %s\n%sstatus: %s\ntrigger: %s\nbrief: %s\nsummary: %s\n%soutput:\n%s%s",
+				rec.ID, rec.Agent, task, rec.Status, rec.Trigger, rec.Brief, rec.Summary, formatRunSteps(rec.Steps), rec.Raw, captured), nil)
 		},
 	}
 }
@@ -345,3 +371,159 @@ func awaitResultToolDef(sess *ToolSession, owner, agentID string) AgentToolDef {
 		},
 	}
 }
+
+// An agent reads the run ledger as far as its own work goes.
+//
+// A run is stored with everything that agent fetched, worked out and
+// produced: its full output and its tool trace. So an agent that could read
+// any run could read past every wall the rest of the system keeps between
+// agents (knowledge, memory, credentials, who may call whom). An agent that
+// cannot call another agent, and cannot read its collections, has no business
+// reading what that agent's runs brought back either.
+//
+// So an agent reads its own runs and its sub-agents', and no one else's. The
+// one exception is an agent its owner made an overseer (RunOverseer), which
+// reads every agent's. That is a security setting, set by the owner by hand,
+// never a side effect of holding the conductor tools.
+
+// runSight is how much of the owner's run ledger one agent may read.
+type runSight struct {
+	all bool
+	// subjects are the run subjects (RunRecord.Subject) that are this agent's
+	// or its sub-agents': the agents themselves and the standing jobs,
+	// monitors and recurring tasks that run as them or report to them.
+	subjects map[string]bool
+	// labels match the records written before Subject existed, which carry
+	// only a display label. As imprecise as those records always were; they
+	// age out of the ledger.
+	labels map[string]bool
+	// family is the agent and its sub-agents, by id.
+	family map[string]bool
+}
+
+// isRunOverseer reports whether the owner made agentID an overseer. A
+// sub-agent never is: it carries its parent's authority and no more.
+func isRunOverseer(owner, agentID string) bool {
+	udb := agentStore(owner)
+	if udb == nil || strings.TrimSpace(agentID) == "" {
+		return false
+	}
+	a, ok := loadAgent(udb, agentID)
+	return ok && a.RunOverseer && strings.TrimSpace(a.OwnedBy) == ""
+}
+
+// agentFamilyDown is agentID and every agent under it (its sub-agents, theirs,
+// and so on), by id. Never its parent or its siblings: a sub-agent reads its
+// own work, not the work of the agent that owns it.
+func agentFamilyDown(owner, agentID string) map[string]bool {
+	agentID = strings.TrimSpace(agentID)
+	fam := map[string]bool{}
+	if agentID == "" {
+		return fam
+	}
+	fam[agentID] = true
+	udb := agentStore(owner)
+	if udb == nil {
+		return fam
+	}
+	agents := listAgents(udb, owner)
+	for grew := true; grew; {
+		grew = false
+		for _, a := range agents {
+			if !fam[a.ID] && fam[strings.TrimSpace(a.OwnedBy)] {
+				fam[a.ID] = true
+				grew = true
+			}
+		}
+	}
+	return fam
+}
+
+// runSightFor is what agentID may read of owner's runs.
+func runSightFor(owner, agentID string) runSight {
+	if isRunOverseer(owner, agentID) {
+		return runSight{all: true}
+	}
+	s := runSight{subjects: map[string]bool{}, labels: map[string]bool{}, family: agentFamilyDown(owner, agentID)}
+	if len(s.family) == 0 {
+		return s
+	}
+	names := map[string]string{}
+	if udb := agentStore(owner); udb != nil {
+		for _, a := range listAgents(udb, owner) {
+			names[a.ID] = a.Name
+		}
+	}
+	for id := range s.family {
+		s.subjects[(RunRecord{}).AboutAgent(id).Subject] = true
+		s.labels[id] = true
+		if n := strings.TrimSpace(names[id]); n != "" {
+			s.labels[n] = true
+		}
+		for _, rt := range listAgentRecurringTasks(owner, id) {
+			s.subjects[(RunRecord{}).AboutTrigger(rt.TaskID).Subject] = true
+		}
+	}
+	// A standing job is in sight when it runs as one of these agents or
+	// reports to one: the agent it reports to is handed each run's result
+	// anyway. One that names neither is nobody's, so only an overseer reads it.
+	for _, sa := range ListStandingAgents(RootDB, owner) {
+		if s.family[sa.AgentID] || s.family[sa.ReportAgentID] {
+			s.subjects[(RunRecord{}).AboutStanding(sa.Name).Subject] = true
+			s.labels[sa.Name] = true
+		}
+	}
+	for _, m := range ListEventMonitors(RootDB, owner) {
+		wake := m.WakeAgent
+		if wake == "" {
+			wake = defaultConsoleAgent
+		}
+		if s.family[wake] {
+			s.subjects[(RunRecord{}).AboutMonitor(m.Name).Subject] = true
+			s.labels[m.Name] = true
+		}
+	}
+	return s
+}
+
+// sees reports whether the run is in sight.
+func (s runSight) sees(r RunRecord) bool {
+	if s.all {
+		return true
+	}
+	if r.Subject != "" {
+		return s.subjects[r.Subject]
+	}
+	return r.Agent != "" && s.labels[r.Agent]
+}
+
+// seesStanding reports whether a standing job's instructions and results are
+// in sight: it runs as, or reports to, this agent or one of its sub-agents.
+func (s runSight) seesStanding(sa StandingAgent) bool {
+	return s.all || s.family[sa.AgentID] || s.family[sa.ReportAgentID]
+}
+
+// visible keeps the runs in sight, newest first as given, up to limit.
+func (s runSight) visible(runs []RunRecord, limit int) []RunRecord {
+	out := make([]RunRecord, 0, len(runs))
+	for _, r := range runs {
+		if !s.sees(r) {
+			continue
+		}
+		out = append(out, r)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
+// runSightNote is the line an agent that is not an overseer is told when it
+// asks the ledger for something it cannot see, so "no runs" is not read as
+// "it never ran".
+const runSightNote = "You read only your own runs and your sub-agents'. Another agent's runs are visible only to an agent the owner made an overseer, so a run missing here may simply be another agent's."
+
+// runSightScan is how many of the newest runs a listing reads before keeping
+// the ones in sight, so another agent's busy day does not push an agent's own
+// runs off its list.
+const runSightScan = 500
