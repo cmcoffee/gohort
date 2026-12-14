@@ -125,7 +125,9 @@ func TestATurnThatIsCirclingOrFailingStopsWithoutAnOverseer(t *testing.T) {
 }
 
 // The overseer's drifting and has-enough end the turn with its reason; an
-// overseer that cannot answer leaves the mechanical reading to decide.
+// overseer that cannot answer leaves the mechanical reading to decide. Only
+// drifting cuts the work short: has-enough ends a run whose work is done, so
+// a scheduled run it ends is not flagged as maybe incomplete (ranOut).
 func TestTheOverseerEndsADriftingTurn(t *testing.T) {
 	cases := map[string]struct {
 		answer  string
@@ -133,8 +135,9 @@ func TestTheOverseerEndsADriftingTurn(t *testing.T) {
 		stopped int
 		diag    string
 		why     string
+		cut     bool
 	}{
-		"drifting":  {answer: overseerDrifting, stopped: 7, diag: "round-checkin-drifting", why: "drifting from what was asked: polishing the report"},
+		"drifting":  {answer: overseerDrifting, stopped: 7, diag: "round-checkin-drifting", why: "drifting from what was asked: polishing the report", cut: true},
 		"enough":    {answer: overseerEnough, stopped: 7, diag: "round-checkin-enough", why: "having enough to answer: polishing the report"},
 		"no answer": {err: errors.New("worker down"), stopped: 0, diag: "round-checkin-unjudged"},
 	}
@@ -147,6 +150,9 @@ func TestTheOverseerEndsADriftingTurn(t *testing.T) {
 		}
 		if len(h.diags) == 0 || h.diags[0] != c.diag {
 			t.Errorf("%s: diagnostics %v, want %s first", name, h.diags, c.diag)
+		}
+		if h.rc.ranOut() != c.cut {
+			t.Errorf("%s: counted as cut short: %v, want %v", name, h.rc.ranOut(), c.cut)
 		}
 		if c.why != "" {
 			note := h.notes

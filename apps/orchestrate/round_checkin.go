@@ -164,7 +164,10 @@ type roundCheckins struct {
 	rounds  []checkinRound
 	pending []Message // said to the model at the next round's start
 	stopped string    // why the last check ended the turn, once one has
-	checks  int
+	// done means the check that ended it found the work had what it needed
+	// (the overseer's "enough"): an end, not a cut, so nothing is missing.
+	done   bool
+	checks int
 }
 
 func newRoundCheckins(ctx context.Context, a AgentRecord, asked, what string) *roundCheckins {
@@ -305,6 +308,7 @@ func (rc *roundCheckins) check() bool {
 		case ruling.Answer == overseerDrifting:
 			return rc.end("the overseer read it as drifting from what was asked: "+ruling.Reason, "round-checkin-drifting")
 		case ruling.Answer == overseerEnough:
+			rc.done = true
 			return rc.end("the overseer read it as having enough to answer: "+ruling.Reason, "round-checkin-enough")
 		default:
 			reason = ruling.Reason
@@ -450,6 +454,9 @@ func (rc *roundCheckins) wire(cfg *AgentLoopConfig) {
 	}
 }
 
-// ranOut reports whether the check-ins ended the run before it finished on
-// its own: the ceiling, or a check that found it stuck or done.
-func (rc *roundCheckins) ranOut() bool { return rc != nil && rc.stopped != "" }
+// ranOut reports whether the check-ins cut the run short: the ceiling, or a
+// check that found it stuck or drifting. One the overseer ended because it
+// had enough to answer is not cut short (done): its work is complete, and
+// flagging it read as a failure ("stopped early ... may be incomplete") on a
+// run that went right.
+func (rc *roundCheckins) ranOut() bool { return rc != nil && rc.stopped != "" && !rc.done }
