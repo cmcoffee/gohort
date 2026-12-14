@@ -126,6 +126,7 @@ func (c *appCopier) agentCopy(src AgentRecord, parent string) AgentRecord {
 	// An app's agent reads its own runs: overseeing the owner's whole fleet
 	// is set on an agent by hand, never carried into an app (runSight in operator_run_tools.go).
 	rec.RunOverseer = false
+	rec.RunReadsFrom = nil
 	rec.ShapeID, rec.OverriddenFields, rec.OverlayRev = "", nil, 0
 	if shape, ok := shapeForSeed(src.ID); ok {
 		rec.ShapeID = shape

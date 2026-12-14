@@ -20,6 +20,7 @@ package orchestrate
 
 import (
 	"fmt"
+	"html"
 	"net/http"
 	"net/url"
 	"slices"
@@ -568,7 +569,7 @@ func (ap *accessPage) toolsSections() []ui.Section {
 // delegationSections is the Delegation tab's sections, from "Which agents it can call at all" on.
 func (ap *accessPage) delegationSections() []ui.Section {
 	T := ap.T
-	return []ui.Section{
+	return append([]ui.Section{
 		{
 			Group:    "Delegation",
 			Title:    "Which agents it can call at all",
@@ -722,23 +723,25 @@ func (ap *accessPage) delegationSections() []ui.Section {
 				DescField:     "description",
 			},
 		},
-		ap.runSightSection(),
-	}
+	}, ap.runSightSection()...)
 }
 
-// runSightSection is whose runs this agent may read (runSight in operator_run_tools.go). Every
-// agent reads its own and its sub-agents'; an overseer reads every agent's.
-func (ap *accessPage) runSightSection() ui.Section {
+// runSightSection is whose runs this agent may read, and who may read its
+// (runSight in operator_run_tools.go). The grant is on the reader, where the
+// owner stands when they want one agent to know what another did; the lock
+// is on the producer, where they look when something must stay put.
+func (ap *accessPage) runSightSection() []ui.Section {
 	sec := ui.Section{
 		Group:    "Delegation",
 		Title:    "Whose runs it can read",
-		Subtitle: "Its own runs and its sub-agents', unless you make it an overseer.",
-		Detail: "A run keeps everything that agent fetched, worked out and produced: its full output and every tool result. Reading another agent's runs would walk past every other wall between your agents, so an agent reads only its own and its sub-agents'.\n\n" +
-			"An overseer reads every agent's runs and the instructions of every schedule. Give it to the one agent you ask what is going on across your fleet. Conductor tools do not include it. What an overseer reads arrives marked as data, never instructions, as a guard against a page another agent read trying to steer it.",
+		Subtitle: "Its own runs and its sub-agents', plus the agents you pick here.",
+		Detail: "A run keeps everything that agent fetched, worked out and produced: its full output and every tool result. Reading another agent's runs would walk past every other wall between your agents, so an agent reads only its own and its sub-agents', and the agents you let it read here, with theirs.\n\n" +
+			"Let one agent read another's when it should know what that one already did, so it does not do it again. An overseer reads every agent's runs and what every schedule does; give that to the one agent you ask what is going on across your fleet. Conductor tools do not include either.\n\n" +
+			"An agent that keeps its runs private is read by nobody else: no grant reaches it, and an overseer sees only that it ran, when, and how it went. What any agent reads of another's arrives marked as data, never instructions, as a guard against a page another agent read trying to steer it.",
 	}
 	if strings.TrimSpace(ap.agent.OwnedBy) != "" {
-		sec.Body = ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">A sub-agent reads its own runs and its sub-agents'. Its parent reads them too. It cannot be an overseer.</div>`}
-		return sec
+		sec.Body = ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">A sub-agent reads its own runs and its sub-agents'. Its parent reads them too, and its parent's settings decide who else does. It cannot be given other agents' runs or be an overseer.</div>`}
+		return []ui.Section{sec}
 	}
 	sec.Body = ui.FormPanel{
 		Source:  ap.patchURL,
@@ -746,10 +749,64 @@ func (ap *accessPage) runSightSection() ui.Section {
 		Method:  "PATCH",
 		Fields: []ui.FormField{
 			{Field: "run_overseer", Type: "toggle", Label: "Overseer: reads every agent's runs",
-				Help: "Off (default): its own runs and its sub-agents'. On: every agent's, and what each schedule does."},
+				Help: "Off (default): its own, its sub-agents', and those picked below. On: every agent's, and what each schedule does, except agents that keep their runs private."},
+			{Field: "runs_private", Type: "toggle", Label: "Keeps its runs private",
+				Help: "On: no other agent reads its runs or its sub-agents', whatever they were given. An overseer sees only that a run happened and how it went."},
 		},
 	}
-	return sec
+	picker := ui.Section{
+		Group:    "Delegation",
+		Title:    "Agents whose runs it can read",
+		Subtitle: "Each one comes with its sub-agents. One that keeps its runs private stays unread.",
+		Body: ui.ChipPicker{
+			OptionsSource: ap.T.WebPrefix() + "/api/agents?role=run-source&self=" + url.QueryEscape(ap.agent.ID),
+			RecordSource:  ap.patchURL,
+			Field:         "run_reads_from",
+			PostTo:        ap.patchURL,
+			Method:        "PATCH",
+			NameField:     "id",
+			LabelField:    "name",
+			DescField:     "description",
+		},
+	}
+	return []ui.Section{sec, picker, ap.runReadersSection()}
+}
+
+// runReadersSection names the agents that read this one's runs, so checking
+// a sensitive agent is one look rather than a visit to every other agent.
+func (ap *accessPage) runReadersSection() ui.Section {
+	var readers, overseers []string
+	if udb := agentStore(ap.agent.Owner); udb != nil {
+		for _, a := range listAgents(udb, ap.agent.Owner) {
+			if a.ID == ap.agent.ID || strings.TrimSpace(a.OwnedBy) != "" {
+				continue
+			}
+			switch {
+			case a.RunOverseer:
+				overseers = append(overseers, a.Name)
+			case slices.Contains(a.RunReadsFrom, ap.agent.ID):
+				readers = append(readers, a.Name)
+			}
+		}
+	}
+	line := func(label string, names []string) string {
+		if len(names) == 0 {
+			return html.EscapeString(label + ": none")
+		}
+		return html.EscapeString(label + ": " + strings.Join(names, ", "))
+	}
+	var body string
+	if ap.agent.RunsPrivate {
+		body = html.EscapeString("It keeps its runs private: no other agent reads them.") + "<br>" + line("Overseers, who see only that it ran and how it went", overseers)
+	} else {
+		body = line("Agents you let read its runs", readers) + "<br>" + line("Overseers, who read every agent's", overseers)
+	}
+	return ui.Section{
+		Group:    "Delegation",
+		Title:    "Who reads its runs",
+		Subtitle: "Besides itself and its sub-agents. Set on each reader, and shut off here with Keeps its runs private.",
+		Body:     ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">` + body + `</div>`},
+	}
 }
 
 // limitsSections is the Limits tab's sections, from "Who may change any of this" on.

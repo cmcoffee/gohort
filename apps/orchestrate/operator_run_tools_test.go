@@ -231,3 +231,148 @@ func TestOverseerIsSetOnlyOnPurpose(t *testing.T) {
 		t.Error("an import arrives as an overseer")
 	}
 }
+
+func (f sightFixture) set(t *testing.T, a *AgentRecord, change func(*AgentRecord)) {
+	t.Helper()
+	change(a)
+	saved, err := saveAgent(f.udb, *a)
+	if err != nil {
+		t.Fatal(err)
+	}
+	*a = saved
+}
+
+// An agent the owner lets read another reads that one's runs, and what its
+// schedules do, with its sub-agents'. Nobody else gains anything by it.
+func TestAGrantedAgentReadsAnothersRuns(t *testing.T) {
+	f := newSightFixture(t)
+	f.set(t, &f.poster, func(a *AgentRecord) { a.RunReadsFrom = []string{f.private.ID} })
+	out := f.list(t, f.poster)
+	for _, want := range []string{"Ledger Keeper summary", "books summary", "Poster summary"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the granted reader's list leaves out %q:\n%s", want, out)
+		}
+	}
+	if got, err := f.inspect(f.poster, f.runs["nightly-books"]); err != nil || !strings.Contains(got, "books raw output") {
+		t.Errorf("the granted reader cannot open the other agent's schedule run: %v %q", err, got)
+	}
+	if got, err := scheduleGet("alice", f.poster.ID, true, "nightly-books"); err != nil || !strings.Contains(got, "private accounts") {
+		t.Errorf("the granted reader cannot read what the schedule does: %v %q", err, got)
+	}
+	// Its sub-agent does not inherit the grant, and a grant on a sub-agent
+	// counts for nothing.
+	if out := f.list(t, f.helper); strings.Contains(out, "Ledger Keeper") {
+		t.Errorf("a sub-agent read through its parent's grant:\n%s", out)
+	}
+	f.set(t, &f.helper, func(a *AgentRecord) { a.RunReadsFrom = []string{f.conductor.ID} })
+	if out := f.list(t, f.helper); strings.Contains(out, "Conductor summary") {
+		t.Errorf("a grant on a sub-agent counted:\n%s", out)
+	}
+	if out := f.list(t, f.conductor); strings.Contains(out, "Ledger Keeper") {
+		t.Errorf("another agent read through someone else's grant:\n%s", out)
+	}
+}
+
+// An agent that keeps its runs private is read by nobody else: no grant
+// reaches it, and an overseer sees only that it ran and how it went.
+func TestALockedAgentsRunsStayItsOwn(t *testing.T) {
+	f := newSightFixture(t)
+	PreInitScheduler()
+	id, err := ScheduleTask(OrchestrateScheduledUpdateKind, orchUpdatePayload{Username: "alice", AgentID: f.private.ID,
+		SessionID: "s", Name: "books-check", Prompt: "check the private ledger"}, time.Now().Add(time.Hour))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { UnscheduleTask(id) })
+	f.set(t, &f.private, func(a *AgentRecord) { a.RunsPrivate = true })
+	f.set(t, &f.poster, func(a *AgentRecord) { a.RunReadsFrom = []string{f.private.ID} })
+	f.makeOverseer(t, &f.conductor)
+
+	if out := f.list(t, f.poster); strings.Contains(out, "Ledger Keeper") || strings.Contains(out, "books") {
+		t.Errorf("a grant reached a locked agent's runs:\n%s", out)
+	}
+	if _, err := f.inspect(f.poster, f.runs["Ledger Keeper"]); err == nil {
+		t.Error("a granted reader opened a locked agent's run")
+	}
+	out := f.list(t, f.conductor)
+	if !strings.Contains(out, "Ledger Keeper") || !strings.Contains(out, runSightLockedLine) {
+		t.Errorf("the overseer does not see that the locked agent ran:\n%s", out)
+	}
+	for _, leak := range []string{"Ledger Keeper summary", "books summary", "[" + f.runs["Ledger Keeper"] + "]", "[" + f.runs["nightly-books"] + "]"} {
+		if strings.Contains(out, leak) {
+			t.Errorf("the overseer's list carries %q of a locked agent's run:\n%s", leak, out)
+		}
+	}
+	if !strings.Contains(out, "Poster summary") {
+		t.Errorf("the lock hid an unlocked agent's runs from the overseer:\n%s", out)
+	}
+	for _, id := range []string{f.runs["Ledger Keeper"], f.runs["nightly-books"]} {
+		if got, err := f.inspect(f.conductor, id); err == nil {
+			t.Errorf("the overseer opened a locked agent's run: %q", got)
+		}
+	}
+	if _, err := scheduleGet("alice", f.conductor.ID, true, "nightly-books"); err == nil {
+		t.Error("the overseer read what a locked agent's schedule does")
+	}
+	listing, err := listStandingAgentsToolDef(&ToolSession{Username: "alice"}, "alice", f.conductor.ID).Handler(context.Background(), map[string]any{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(listing, "nightly-books") || strings.Contains(listing, "private accounts") {
+		t.Errorf("the overseer's schedule list is wrong about a locked agent's job:\n%s", listing)
+	}
+	tasks := agentsRecurringListing("alice", f.conductor.ID)
+	if !strings.Contains(tasks, "books-check") || strings.Contains(tasks, "private ledger") {
+		t.Errorf("the overseer's task list is wrong about a locked agent's task:\n%s", tasks)
+	}
+	// It still reads its own, and so does an overseer that locks its own.
+	if out := f.list(t, f.private); !strings.Contains(out, "Ledger Keeper summary") || !strings.Contains(out, "books summary") {
+		t.Errorf("the lock kept a locked agent from its own runs:\n%s", out)
+	}
+	f.set(t, &f.conductor, func(a *AgentRecord) { a.RunsPrivate = true })
+	if out := f.list(t, f.conductor); !strings.Contains(out, "Conductor summary") {
+		t.Errorf("an overseer that locks its own runs cannot read them:\n%s", out)
+	}
+	if _, err := f.inspect(f.conductor, f.runs["Conductor"]); err != nil {
+		t.Errorf("an overseer that locks its own runs cannot open one: %v", err)
+	}
+}
+
+// The grant and the lock are the owner's, set on purpose, the way overseer
+// is: never on a sub-agent, never by a whole-record save, and the grant
+// does not travel in an import while the lock does.
+func TestGrantAndLockAreSetOnlyOnPurpose(t *testing.T) {
+	f := newSightFixture(t)
+	patch := func(a AgentRecord, body map[string]any) error {
+		r := httptest.NewRequest("PATCH", "/api/agents/"+a.ID, nil)
+		_, err := f.app.patchAgent(&jsonapi.Call{R: r, User: "alice", UDB: f.udb}, body, a.ID)
+		return err
+	}
+	if err := patch(f.helper, map[string]any{"run_reads_from": []any{f.private.ID}}); err == nil {
+		t.Error("a sub-agent was given another agent's runs")
+	}
+	if err := patch(f.helper, map[string]any{"runs_private": true}); err == nil {
+		t.Error("a sub-agent was locked on its own")
+	}
+	if err := patch(f.poster, map[string]any{"run_reads_from": []any{f.private.ID, f.poster.ID, f.private.ID}, "runs_private": true}); err != nil {
+		t.Fatalf("the owner cannot set the grant and the lock: %v", err)
+	}
+	a, _ := loadAgent(f.udb, f.poster.ID)
+	if len(a.RunReadsFrom) != 1 || a.RunReadsFrom[0] != f.private.ID || !a.RunsPrivate {
+		t.Fatalf("the grant (want just the other agent) or the lock did not stick: %v %v", a.RunReadsFrom, a.RunsPrivate)
+	}
+	a.RunReadsFrom, a.RunsPrivate = nil, false
+	raw, _ := json.Marshal(a)
+	r := httptest.NewRequest("POST", "/api/agents", nil)
+	if _, err := f.app.agentSave(&jsonapi.Call{R: r, User: "alice", UDB: f.udb}, raw); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := loadAgent(f.udb, f.poster.ID); len(a.RunReadsFrom) != 1 || !a.RunsPrivate {
+		t.Errorf("a whole-record save changed the grant or the lock: %v %v", a.RunReadsFrom, a.RunsPrivate)
+	}
+	imported := AgentRecord{Name: "From elsewhere", RunReadsFrom: []string{"x"}, RunsPrivate: true}
+	makeImportedAgentInert(&imported)
+	if len(imported.RunReadsFrom) != 0 || !imported.RunsPrivate {
+		t.Errorf("an import kept the grant or dropped the lock: %v %v", imported.RunReadsFrom, imported.RunsPrivate)
+	}
+}

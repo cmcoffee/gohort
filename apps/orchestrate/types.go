@@ -913,6 +913,18 @@ type AgentRecord struct {
 	// sub-agent never holds it.
 	RunOverseer bool `json:"run_overseer,omitempty"`
 
+	// RunReadsFrom are the agents, by id, whose runs this agent may read, with
+	// their sub-agents'. Set on the READER, where the owner is standing when
+	// they want one agent to know what another already did. Owner-set like
+	// RunOverseer, and never on a sub-agent.
+	RunReadsFrom []string `json:"run_reads_from,omitempty"`
+
+	// RunsPrivate keeps this agent's runs, and its sub-agents', to itself: no
+	// grant reaches them, and an overseer sees only that a run happened and
+	// how it went. Set on the PRODUCER, where the owner looks when something
+	// must stay put. A tightening, so an import keeps it.
+	RunsPrivate bool `json:"runs_private,omitempty"`
+
 	// DispatchMode selects how AllowedDispatchTargets is interpreted, so the
 	// list can express a denylist or a hard block, not just an allowlist:
 	//   "" / "all" — dispatch to any non-Hidden agent (the default). When

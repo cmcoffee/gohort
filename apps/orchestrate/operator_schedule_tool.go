@@ -1346,6 +1346,9 @@ func agentsRecurringListing(owner, callerID string) string {
 	for _, sa := range ListStandingAgents(RootDB, owner) {
 		standing[sa.Name] = true
 	}
+	// A locked agent's task is listed (when, and how it last went) but not
+	// what it does: that is its own, even to an overseer.
+	sight := runSightFor(owner, callerID)
 	var b strings.Builder
 	for _, rt := range listAgentRecurringTasks(owner, "") {
 		p := rt.Payload
@@ -1382,7 +1385,9 @@ func agentsRecurringListing(owner, callerID string) string {
 		if standing[name] {
 			fmt.Fprintf(&b, "  (a schedule under ON A CLOCK has the same name %q: they are two schedules, each with its own runs)\n", name)
 		}
-		if does := strings.TrimSpace(p.Prompt); does != "" {
+		if !sight.readsAgent(p.AgentID) {
+			fmt.Fprintf(&b, "  (%q keeps its runs private: what this does is its own)\n", agent)
+		} else if does := strings.TrimSpace(p.Prompt); does != "" {
 			fmt.Fprintf(&b, "  does: %s\n", truncate(does, listMissionMax))
 		}
 	}
@@ -1476,11 +1481,7 @@ func scheduleGet(owner, controllerAgentID string, hasFleet bool, name string) (s
 		return fmt.Sprintf("%s: %s, %s. What it does, in full:\n\n%s", sa.Name, timing, state, strings.TrimSpace(sa.Mission)), nil
 	}
 	if m, ok := GetEventMonitor(RootDB, owner, name); ok && mine(m.WakeAgent) {
-		wake := m.WakeAgent
-		if wake == "" {
-			wake = defaultConsoleAgent
-		}
-		if !sight.all && !sight.family[wake] {
+		if !sight.readsAgent(monitorWakeAgent(m)) {
 			return "", fmt.Errorf("monitor %q wakes another agent, so what it hands over is that agent's to read. %s", name, runSightNote)
 		}
 		return fmt.Sprintf("%s (a monitor). What it hands over when it fires, in full:\n\n%s", m.Name, strings.TrimSpace(m.WakeBrief)), nil

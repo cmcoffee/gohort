@@ -33,6 +33,24 @@ func (T *OrchestrateApp) agentList(c *jsonapi.Call) (any, error) {
 		}
 		agents = kept
 	}
+	// role=run-source is the agents whose runs an agent may be let read
+	// (RunReadsFrom): the person's top-level agents but the one being
+	// edited. A sub-agent comes with its parent, so it is not offered alone.
+	if strings.EqualFold(r.URL.Query().Get("role"), "run-source") {
+		self := strings.TrimSpace(r.URL.Query().Get("self"))
+		out := make([]map[string]any, 0, len(agents))
+		for _, a := range agents {
+			if a.ID == self || strings.TrimSpace(a.OwnedBy) != "" || isAppAgent(a.ID) {
+				continue
+			}
+			desc := a.Description
+			if a.RunsPrivate {
+				desc = "Keeps its runs private, so a grant reads nothing. " + desc
+			}
+			out = append(out, map[string]any{"id": a.ID, "name": a.Name, "description": desc})
+		}
+		return out, nil
+	}
 	// role=dispatch-target scopes the list to agents that can actually be
 	// dispatch TARGETS — for the editor's "Dispatch target list" picker.
 	// Drops what agents(action="run") would refuse anyway: Builder (never
@@ -148,6 +166,8 @@ func (T *OrchestrateApp) agentSave(c *jsonapi.Call, raw json.RawMessage) (any, e
 	// card, never by a whole-record save: a new agent starts without it and
 	// an existing one keeps what it has (runSight in operator_run_tools.go).
 	req.RunOverseer = false
+	req.RunReadsFrom = nil
+	req.RunsPrivate = false
 	// Seed-IDs are saved in place as a per-user shadow record;
 	// the in-code seed stays untouched and surfaces back if the
 	// user later deletes the shadow (= revert). Non-seed IDs
@@ -189,6 +209,8 @@ func (T *OrchestrateApp) agentSave(c *jsonapi.Call, raw json.RawMessage) (any, e
 			req.ScanTightenDisabled = existing.ScanTightenDisabled
 			req.ScanTrustedSources = existing.ScanTrustedSources
 			req.RunOverseer = existing.RunOverseer
+			req.RunReadsFrom = existing.RunReadsFrom
+			req.RunsPrivate = existing.RunsPrivate
 			// The machine picker only renders when the user HAS
 			// machines (machineSelectField hides itself otherwise), and
 			// modals post records built from other forms entirely — so
@@ -236,6 +258,8 @@ func (T *OrchestrateApp) agentSave(c *jsonapi.Call, raw json.RawMessage) (any, e
 			req.ScanTightenDisabled = existing.ScanTightenDisabled
 			req.ScanTrustedSources = existing.ScanTrustedSources
 			req.RunOverseer = existing.RunOverseer
+			req.RunReadsFrom = existing.RunReadsFrom
+			req.RunsPrivate = existing.RunsPrivate
 			if !sentMachine {
 				req.Machine = existing.Machine // see above
 			}
@@ -397,6 +421,7 @@ var patchAgentFields = map[string]bool{
 	"intake_form": true, "work_plan": true,
 	"run_priority": true, // validated below: only the two named levels
 	"run_overseer": true, // validated below: never on a sub-agent, never by a maintainer
+	"run_reads_from": true, "runs_private": true, // the same
 }
 
 // patchAgent merges a partial update into an existing agent.
@@ -547,6 +572,30 @@ func (T *OrchestrateApp) patchAgent(c *jsonapi.Call, patch map[string]any, pathI
 				return nil, jsonapi.BadRequest("a sub-agent cannot be an overseer: it reads its own runs, and its parent reads them too")
 			}
 			v = on
+		}
+		if k == "run_reads_from" || k == "runs_private" {
+			if maintainer != "" {
+				continue
+			}
+			sub := strings.TrimSpace(existing.OwnedBy) != ""
+			if k == "runs_private" {
+				on := truthyPatchValue(v)
+				if on && sub {
+					return nil, jsonapi.BadRequest("a sub-agent's runs are its parent's: lock the parent's instead")
+				}
+				v = on
+			} else {
+				var ids []string
+				for _, id := range stringSliceFromArgs(map[string]any{k: v}, k) {
+					if id = strings.TrimSpace(id); id != "" && id != existing.ID {
+						ids = appendUnique(ids, id)
+					}
+				}
+				if len(ids) > 0 && sub {
+					return nil, jsonapi.BadRequest("a sub-agent reads its own runs: let its parent read other agents' instead")
+				}
+				v = ids
+			}
 		}
 		if k == "memory_pool" {
 			switch p := strings.TrimSpace(fmt.Sprint(v)); p {

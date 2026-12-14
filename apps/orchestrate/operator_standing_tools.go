@@ -295,7 +295,7 @@ func listStandingAgentsToolDef(sess *ToolSession, owner, callerID string) AgentT
 				}
 			}
 			if hidden > 0 {
-				fmt.Fprintf(&b, "(%d of these run as and report to other agents: what they do and how their runs went are those agents' to read. %s)\n", hidden, runSightNote)
+				fmt.Fprintf(&b, "(%d of these belong to agents whose runs you do not read: what they do and how their runs went are theirs. %s)\n", hidden, runSightNote)
 			}
 			return strings.TrimSpace(b.String()), nil
 		},
