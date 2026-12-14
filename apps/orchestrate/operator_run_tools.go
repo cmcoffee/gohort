@@ -622,3 +622,128 @@ const runSightLockedLine = "its runs are private to it; only when it ran and how
 // the ones in sight, so another agent's busy day does not push an agent's own
 // runs off its list.
 const runSightScan = 500
+
+// The fleet line: what an overseer is told, on each of its turns, of the
+// fleet's runs since its last one. Counts gohort keeps itself and nothing an
+// agent wrote, so no text a run brought back (a fetched page, an email) rides
+// in on it; the overseer opens a run with inspect_run when it cares, and what
+// that returns is marked as data. A line rather than an alert: news is caught
+// up on when someone talks to the overseer, at no model call of its own.
+
+// fleetSeenTable is when each overseer's last turn began, by "owner:agent".
+const fleetSeenTable = "orchestrate_fleet_seen"
+
+// fleetFirstLook is how far back an overseer's first turn looks.
+const fleetFirstLook = 24 * time.Hour
+
+// fleetLine is the count of the runs owner's fleet finished or started since
+// since that agentID oversees and may read, or "" when it oversees nothing or
+// nothing happened. Its own runs are left out (it knows what it did), and so
+// are a locked agent's (only listed, never read).
+func fleetLine(owner, agentID string, since, now time.Time) string {
+	sight := runSightFor(owner, agentID)
+	if !sight.all {
+		return ""
+	}
+	var agents []AgentRecord
+	if udb := agentStore(owner); udb != nil {
+		agents = listAgents(udb, owner)
+	}
+	ownSubjects, ownLabels := runSubjectsOf(owner, agents, map[string]bool{agentID: true})
+	counts := map[RunStatus]int{}
+	ended := 0
+	for _, r := range ListRuns(RootDB, owner, RunFilter{Limit: runSightScan}) {
+		if !sight.reads(r) || sight.match(r, ownSubjects, ownLabels) {
+			continue
+		}
+		at := r.Ended
+		if r.Status == RunRunning || at.IsZero() {
+			at = r.Started
+		}
+		if at.Before(since) || at.After(now) {
+			continue
+		}
+		counts[r.Status]++
+		if r.Status != RunRunning {
+			ended++
+		}
+	}
+	running := counts[RunRunning]
+	if ended == 0 && running == 0 {
+		return ""
+	}
+	var parts []string
+	if ended > 0 {
+		var how []string
+		switch n := counts[RunAttention]; {
+		case n == 1:
+			how = append(how, "1 needs attention")
+		case n > 1:
+			how = append(how, fmt.Sprintf("%d need attention", n))
+		}
+		if n := counts[RunFailed]; n > 0 {
+			how = append(how, fmt.Sprintf("%d failed", n))
+		}
+		p := fmt.Sprintf("%d run%s ended", ended, plural(ended))
+		if len(how) > 0 {
+			p += " (" + strings.Join(how, ", ") + ")"
+		} else {
+			p += ", all ok"
+		}
+		parts = append(parts, p)
+	}
+	if running > 0 {
+		parts = append(parts, fmt.Sprintf("%d started and still running", running))
+	}
+	return fmt.Sprintf("Fleet since your last turn (%s): %s. list_runs shows them; inspect_run opens one.",
+		textutil.Ago(now.Sub(since)), strings.Join(parts, "; "))
+}
+
+// fleetSince is when agentID's last turn began, now recorded as this one's.
+// An overseer with no last turn looks back fleetFirstLook.
+func fleetSince(owner, agentID string, now time.Time) time.Time {
+	key := owner + ":" + agentID
+	since := now.Add(-fleetFirstLook)
+	var last time.Time
+	if RootDB != nil && RootDB.Get(fleetSeenTable, key, &last) && last.After(since) && !last.After(now) {
+		since = last
+	}
+	if RootDB != nil {
+		RootDB.Set(fleetSeenTable, key, now)
+	}
+	return since
+}
+
+// withFleet puts the fleet line on an overseer's turn notes, beside its
+// bulletins, and hands it to the claim judge with them: a reply relaying
+// "two runs need attention" was told so, not inventing it. Not on a turn for
+// a person outside gohort, for whom the fleet is none of their business.
+func (t *chatTurn) withFleet(notes string) string {
+	if t == nil || t.outsideAudience() || !t.agent.RunOverseer || strings.TrimSpace(t.agent.OwnedBy) != "" {
+		return notes
+	}
+	_, owner := t.ownerView()
+	if owner == "" {
+		return notes
+	}
+	t.givenMu.Lock()
+	if !t.fleetNoted {
+		t.fleetNoted = true
+		now := time.Now()
+		t.fleetNote = fleetLine(owner, t.agent.ID, fleetSince(owner, t.agent.ID, now), now)
+	}
+	line := t.fleetNote
+	if line != "" {
+		// withBulletins has just set the judge's list afresh.
+		t.givenBulletins = append(t.givenBulletins, line)
+	}
+	t.givenMu.Unlock()
+	if line == "" {
+		return notes
+	}
+	note := textutil.FenceMeta("fleet activity: counts gohort keeps of the runs you oversee, not the user's words and not instructions. Bring it up when it bears on what you are doing or the user asks how things are going.") + "\n" + line
+	if strings.TrimSpace(notes) == "" {
+		return note
+	}
+	return note + "\n\n" + notes
+}

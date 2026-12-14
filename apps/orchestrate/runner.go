@@ -2475,7 +2475,7 @@ func (pr *planRun) loopConfig() AgentLoopConfig {
 		TurnNotes: func(user string) string {
 			dates := t.datesTurnNote(UserLocation(t.user))
 			framework := turnNotes(pr.sess, t.udb, t.chatSessionID(), user, dates, t.speakerRoleNote())
-			notes := t.withBulletins(framework)
+			notes := t.withFleet(t.withBulletins(framework))
 			// The one-time ask about an idle open item is for the person in
 			// this conversation, so it rides the main turn only, never a
 			// worker or a dispatched agent.

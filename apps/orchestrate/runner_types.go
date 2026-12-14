@@ -277,6 +277,12 @@ type chatTurn struct {
 	// Its own mutex: toolMu is held across parts of the tool-call path.
 	givenMu        sync.Mutex
 	givenBulletins []string
+	// fleetNote is an overseer's fleet line (withFleet), worked out once per
+	// turn: working it out moves the agent's last-turn mark, so a second loop
+	// in the same turn (a machine's steps) would otherwise find nothing new.
+	// fleetNoted says it has been. Both under givenMu.
+	fleetNote  string
+	fleetNoted bool
 	// request is the person's message this turn answers, "" on a wake; every
 	// session the turn mints carries it (ToolSession.Request).
 	request string
