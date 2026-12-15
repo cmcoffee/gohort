@@ -14,6 +14,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/gohort/core/outbound"
 	"github.com/cmcoffee/gohort/core/sourcehooks"
 	"github.com/cmcoffee/snugforge/kvlite"
@@ -674,5 +675,17 @@ func TestPackageSourcesAreTheBuiltInsAsTheAdministratorChangedThem(t *testing.T)
 	AdminSites.PackageSources().Remove(RootDB, "mirror.example")
 	if AdminSites.PackageSources().Allowed(RootDB, "mirror.example") || AdminSites.PackageSources().RemovedBuiltIn(RootDB, "mirror.example") {
 		t.Error("an added site removed is still listed, or reads as a built-in")
+	}
+}
+
+// A request queued before requests named their notice clears nothing when it
+// is answered: there is no telling which notice was its.
+func TestAnsweringARequestWithNoNoticeClearsNone(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	notices.Record(db, notices.Notice{Owner: "u", Kind: notices.KindBlocked, Title: "Someone is waiting for your approval"})
+	a := SaveAuthorization(db, Authorization{Owner: "u", Agent: "bot", Brief: "x"})
+	DeleteAuthorization(db, "u", a.ID)
+	if len(notices.List(db, "u")) != 1 {
+		t.Error("an older request's answer cleared a notice")
 	}
 }

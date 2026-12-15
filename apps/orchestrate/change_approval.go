@@ -391,7 +391,7 @@ func queueChangeApproval(c changeAsker, kind, name, detail string, op ChangeOp) 
 	queueApproval(a, notices.Notice{
 		Agent: c.agentID,
 		Title: agentName + " is waiting for you to approve a change",
-		Body:  brief + "\n\nNothing was changed. Approve or deny it " + where,
+		Body:  approvalNoticeGist(brief) + "\n\nNothing was changed. Approve or deny it " + where,
 	})
 	Log("[orchestrate.change] %s: %s wants to change %s, queued for approval", c.owner, c.agentID, key)
 	return a.FromSession != ""

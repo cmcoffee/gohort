@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cmcoffee/gohort/core/changes"
+	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/gohort/core/outbound"
 	"golang.org/x/net/publicsuffix"
 )
@@ -99,6 +100,11 @@ type Authorization struct {
 	// one approval for "send this and read the answer", where it used to take
 	// a send and a separate bind_thread request.
 	BindReply bool `json:"bind_reply,omitempty"`
+	// Notice is the bell notice this request rang, so answering it clears
+	// that notice once no other waiting request shares it (requests from one
+	// agent fold into one notice). Empty when it rang none, and on requests
+	// queued before 0.9.1105, whose notices are left to be dismissed.
+	Notice string `json:"notice,omitempty"`
 }
 
 func authKey(owner, id string) string { return owner + ":" + id }
@@ -161,10 +167,29 @@ func ListAuthorizations(db Database, owner string) []Authorization {
 }
 
 func DeleteAuthorization(db Database, owner, id string) {
-	if db != nil {
-		db.Unset(authorizationsTable, authKey(owner, id))
-		changes.Note(changes.ForUser(approvalsTopic, owner))
+	if db == nil {
+		return
 	}
+	a, _ := GetAuthorization(db, owner, id)
+	db.Unset(authorizationsTable, authKey(owner, id))
+	changes.Note(changes.ForUser(approvalsTopic, owner))
+	clearApprovalNotice(db, owner, a.Notice)
+}
+
+// clearApprovalNotice removes the bell notice an answered request rang, once
+// no request still waiting shares it. Left up, it went on saying something
+// waited on the person after they had answered it, and led to a queue with
+// nothing in it.
+func clearApprovalNotice(db Database, owner, notice string) {
+	if notice == "" {
+		return
+	}
+	for _, other := range ListAuthorizations(db, owner) {
+		if other.Notice == notice {
+			return
+		}
+	}
+	notices.Remove(db, owner, notice)
 }
 
 // preauthKey is the ALL-AGENTS key for a delegation target, and it keeps the

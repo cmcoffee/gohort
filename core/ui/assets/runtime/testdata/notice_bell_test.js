@@ -75,4 +75,21 @@ check('a link is followed only when it is a path on this site',
 check('following it reads the notice on the way',
   /addEventListener\('click'[\s\S]{0,200}?\/api\/notifications\/read\?id=/.test(src));
 
+// Something waiting on the person opens over the page as the dashboard's
+// Waiting on you does, not by leaving it; a modified click still leaves.
+check('a waiting notice opens as a dialog over the page',
+  /it\.kind === 'blocked' && window\.uiOpenPanel[\s\S]{0,200}?preventDefault\(\)[\s\S]{0,200}?uiOpenPanel\(\{url: link, title: 'Waiting on you', item: true\}\)/.test(src));
+check('a modified click is left to the link',
+  /!\(ev\.metaKey \|\| ev\.ctrlKey \|\| ev\.shiftKey \|\| ev\.altKey\)/.test(src));
+
+// A long body is drawn cut, with More among the row's actions. A notice that
+// carried a whole request was a screen long.
+check('a long body is cut', /it\.body\.length > bellBodyFits[\s\S]{0,200}?'ui-bell-body' \+ \(long \? ' cut' : ''\)/.test(src));
+check('More opens it, editing its label in place',
+  /\['More'\][\s\S]{0,400}?classList\.toggle\('open'\)[\s\S]{0,300}?firstChild\.nodeValue = open \? 'Less' : 'More'/.test(src));
+var css = fs.readFileSync(__dirname + '/../../runtime.css', 'utf8');
+check('the cut fades rather than drawing an ellipsis',
+  /\.ui-bell-body\.cut:not\(\.open\) \{[^}]*mask-image[^}]*\}/.test(css) &&
+  !/\.ui-bell-body[^{]*\{[^}]*(text-overflow|line-clamp)/.test(css));
+
 process.exit(fail ? 1 : 0);

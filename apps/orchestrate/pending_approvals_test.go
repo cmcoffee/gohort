@@ -291,3 +291,36 @@ func TestTheDashboardSeesWhatWaitsOnTheViewer(t *testing.T) {
 		t.Errorf("someone signed out sees requests: %+v", none)
 	}
 }
+
+// A request's bell notice is short, whatever the request carries, and it goes
+// when the request is answered: kept while another request it folded with
+// still waits, gone with the last.
+func TestARequestsNoticeIsShortAndGoesWhenAnswered(t *testing.T) {
+	root := pinRootDB(t)
+	brief := strings.Repeat("Check the current listed price at every retailer, ", 40)
+	first, _ := queueApproval(Authorization{Owner: "alice", Agent: "Price Bot", FromAgent: "shopper", Brief: brief}, notices.Notice{})
+	second, _ := queueApproval(Authorization{Owner: "alice", Agent: "Price Bot", FromAgent: "shopper", Brief: "and the shipping"}, notices.Notice{})
+	list := notices.List(root, "alice")
+	if len(list) != 1 || first.Notice == "" || first.Notice != list[0].ID || second.Notice != list[0].ID {
+		t.Fatalf("the requests do not name their notice: %q %q %+v", first.Notice, second.Notice, list)
+	}
+	for _, a := range ListAuthorizations(root, "alice") {
+		if a.Notice != list[0].ID {
+			t.Errorf("a stored request lost its notice: %+v", a)
+		}
+	}
+	if n := approvalNoticeGist(brief); len(n) > 210 || !strings.HasSuffix(n, "...") || strings.HasSuffix(n, " ...") {
+		t.Errorf("a long request's gist: %q", n)
+	}
+	if n := approvalNoticeGist("hand off:\n  look it up"); n != "hand off: look it up" {
+		t.Errorf("a short request's gist: %q", n)
+	}
+	DeleteAuthorization(root, "alice", first.ID)
+	if len(notices.List(root, "alice")) != 1 {
+		t.Error("the notice went while a request it stands for still waits")
+	}
+	DeleteAuthorization(root, "alice", second.ID)
+	if list := notices.List(root, "alice"); len(list) != 0 {
+		t.Errorf("the notice stayed after every request was answered: %+v", list)
+	}
+}

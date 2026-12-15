@@ -7493,7 +7493,13 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
 .ui-bell-item:last-child { border-bottom: 0; }
 .ui-bell-item.unread { background: color-mix(in srgb, var(--accent) 8%, transparent); }
 .ui-bell-title { font-size: var(--fs-sm); color: var(--text-hi); }
-.ui-bell-body { font-size: var(--fs-xs); color: var(--text-mute); margin-top: 0.2rem; }
+.ui-bell-body { font-size: var(--fs-xs); color: var(--text-mute); margin-top: 0.2rem; white-space: pre-line; overflow-wrap: anywhere; }
+/* A long body: its first three lines, fading out, until More opens it. */
+.ui-bell-body.cut:not(.open) {
+  max-height: 4.2em; overflow: hidden;
+  -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent);
+  mask-image: linear-gradient(to bottom, #000 60%, transparent);
+}
 .ui-bell-meta {
   display: flex; gap: 0.6rem; align-items: center; margin-top: 0.3rem;
   font-size: var(--fs-2xs); color: var(--text-mute);

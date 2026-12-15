@@ -7,6 +7,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/notices"
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // Pending approvals, in the conversation instead of only on the 🔑 tile.
@@ -194,7 +195,7 @@ func queueApproval(a Authorization, said notices.Notice) (Authorization, bool) {
 		}
 		n = notices.Notice{
 			Title: chFirst(strings.TrimSpace(who), "An agent") + " is waiting for your approval",
-			Body:  strings.TrimSpace(detail) + "\n\nNothing runs until you answer. Approve or deny it " + where,
+			Body:  approvalNoticeGist(detail) + "\n\nNothing runs until you answer. Approve or deny it " + where,
 		}
 	}
 	n.Owner, n.Kind = a.Owner, notices.KindBlocked
@@ -204,8 +205,30 @@ func queueApproval(a Authorization, said notices.Notice) (Authorization, bool) {
 	if n.Link == "" {
 		n.Link = approvalsLink()
 	}
-	notices.Record(RootDB, n)
+	if rec, _ := notices.Record(RootDB, n); rec.ID != "" {
+		// Kept on the request, so answering it clears the notice.
+		a.Notice = rec.ID
+		a = SaveAuthorization(RootDB, a)
+	}
 	return a, true
+}
+
+// approvalNoticeGist is how much of a request its bell notice and the email
+// or text it forwards carry: the start of it, on one line. A request that
+// carried a whole hand-off brief made a notice a screen long; the request
+// itself is a click away, in full.
+func approvalNoticeGist(detail string) string {
+	const max = 200
+	detail = strings.Join(strings.Fields(detail), " ")
+	if len(detail) <= max {
+		return detail
+	}
+	cut := textutil.Clip(detail, max)
+	cut = strings.TrimSuffix(cut, "...")
+	if i := strings.LastIndexByte(cut, ' '); i > max/2 {
+		cut = cut[:i]
+	}
+	return strings.TrimRight(cut, " ,;:-") + "..."
 }
 
 // approvalUserDB is the owner's store, for naming the agents in a request,

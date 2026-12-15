@@ -44,6 +44,10 @@
     return svg;
   }
 
+  // bellBodyFits is about three lines of a notice body at the bell's width;
+  // a longer one is drawn cut, with More.
+  var bellBodyFits = 180;
+
   function uiNoticeBell() {
     var wrap = el('div', {class: 'ui-bell-wrap'});
     var count = el('span', {class: 'ui-bell-count'});
@@ -91,22 +95,53 @@
         var link = typeof it.link === 'string' && it.link.charAt(0) === '/' && it.link.charAt(1) !== '/' ? it.link : '';
         if (link) {
           var a = el('a', {class: 'ui-bell-title ui-bell-link', href: link, style: 'display:block;text-decoration:none'}, [it.title || '']);
-          a.addEventListener('click', function() {
+          a.addEventListener('click', function(ev) {
             if (!it.read) {
               try { fetch('/api/notifications/read?id=' + encodeURIComponent(it.id), {method: 'POST', keepalive: true}); } catch (e) {}
+            }
+            // Something waiting on the person opens over the page they are
+            // on, as the dashboard's Waiting on you does: they answer it
+            // and carry on where they were. A modified click still takes
+            // the link, to a tab of its own.
+            if (it.kind === 'blocked' && window.uiOpenPanel && ev.button === 0 &&
+                !(ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey)) {
+              ev.preventDefault();
+              panel.style.display = 'none';
+              window.uiOpenPanel({url: link, title: 'Waiting on you', item: true});
+              setTimeout(load, 500);
             }
           });
           row.appendChild(a);
         } else {
           row.appendChild(el('div', {class: 'ui-bell-title'}, [it.title || '']));
         }
-        if (it.body) { row.appendChild(el('div', {class: 'ui-bell-body'}, [it.body])); }
+        // A long body shows its first lines, faded, with More beside the
+        // row's other actions: a notice that carries a whole request filled
+        // the list with one row. Decided by its length, not by measuring:
+        // the list is drawn while closed too, where nothing has a height.
+        var body = null;
+        if (it.body) {
+          var long = it.body.length > bellBodyFits || it.body.split('\n').length > 3;
+          body = el('div', {class: 'ui-bell-body' + (long ? ' cut' : '')}, [it.body]);
+          row.appendChild(body);
+        }
         // The count is stated only when it is more than one. "1 time" on every
         // row is noise, and the repeating ones are what a reader is scanning
         // for.
         var when = it.when || '';
         if (it.count > 1) { when += ' - ' + it.count + ' times'; }
         var meta = el('div', {class: 'ui-bell-meta'}, [el('span', {}, [when])]);
+        if (body && body.className.indexOf(' cut') >= 0) {
+          var more = el('button', {class: 'ui-bell-act', type: 'button'}, ['More']);
+          more.onclick = function(ev) {
+            ev.stopPropagation();
+            var open = body.classList.toggle('open');
+            // The label's own text node, edited in place: a swapped node
+            // drops the next click in WebKit.
+            more.firstChild.nodeValue = open ? 'Less' : 'More';
+          };
+          meta.appendChild(more);
+        }
         if (!it.read) {
           meta.appendChild(el('button', {class: 'ui-bell-act', type: 'button',
             onclick: function() { post('/api/notifications/read?id=' + encodeURIComponent(it.id)); }}, ['Mark read']));
