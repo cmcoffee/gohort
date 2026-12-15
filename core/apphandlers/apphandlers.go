@@ -44,6 +44,11 @@ type Handler struct {
 	// client checks back on, on a context that outlives the call, and
 	// status reports what it is doing meanwhile.
 	Ask func(ctx context.Context, a Ask, status func(string)) (string, error)
+	// Preflight, when set, checks an ask's params without running it (a
+	// project that is not there, say), so a caller that hands the ask to
+	// the background hears the mistake while it can still fix it. Cheap and
+	// side-effect free. Nil checks nothing.
+	Preflight func(user string, args map[string]string) error
 }
 
 // Param is one thing an ask carries beside the request.

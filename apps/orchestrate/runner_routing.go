@@ -242,6 +242,11 @@ func (t *chatTurn) frameworkConversationalTools(sess *ToolSession) []AgentToolDe
 	if def, ok := t.publishToolDef(); ok {
 		out = append(out, def)
 	}
+	// Handing work to one of the owner's apps, for an agent the owner ticked
+	// an app for, on the owner's own turns (ask_app, app_agents.go).
+	if def, ok := t.askAppToolDef(); ok {
+		out = append(out, def)
+	}
 	// Asking the person whose agent this is for something only they can grant.
 	// Only on somebody ELSE's: on your own there is nobody to ask, and a tool
 	// offering to write to yourself is one the model will eventually use.

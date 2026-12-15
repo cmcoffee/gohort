@@ -127,6 +127,7 @@ func (c *appCopier) agentCopy(src AgentRecord, parent string) AgentRecord {
 	// is set on an agent by hand, never carried into an app (runSight in operator_run_tools.go).
 	rec.RunOverseer = false
 	rec.RunReadsFrom = nil
+	rec.AskApps = nil // handing work to the owner's apps is set by hand, never carried into an app
 	rec.ShapeID, rec.OverriddenFields, rec.OverlayRev = "", nil, 0
 	if shape, ok := shapeForSeed(src.ID); ok {
 		rec.ShapeID = shape

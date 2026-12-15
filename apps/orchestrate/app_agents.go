@@ -13,11 +13,17 @@
 package orchestrate
 
 import (
+	"context"
+	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appagents"
+	"github.com/cmcoffee/gohort/core/apphandlers"
+	"github.com/cmcoffee/gohort/core/bgrun"
 )
 
 // isAppAgent reports whether id belongs to a code-registered App Agent. This is
@@ -343,4 +349,187 @@ func adminMarked(name, owner, slug string) string {
 		return name
 	}
 	return name + " (part of " + appItemName(owner, slug) + ")"
+}
+
+// ask_app: an agent hands work to one of its owner's apps.
+//
+// An app that can be asked something from outside registers a handler
+// (core/apphandlers), and the MCP server offers it to outside clients. An
+// agent here had no way to reach the same handler, so asked to change code it
+// reported that gohort had no coding agent while Anvil sat one page away: app
+// agents are kept out of the fleet, rightly, because a bare app agent has none
+// of its app's tools. ask_app runs the app's own handler instead, as the MCP
+// server does, with the app's tools set up for the request.
+//
+// The owner ticks the apps an agent may ask (AskApps, on its Delegation tab).
+// The app acts as the owner, so it is offered on the owner's own turns only,
+// and runs unattended: what would ask for the owner's approval inside the app
+// is not done, and its reply says so. It always goes to the background, since
+// an app's turn can run for minutes and the conversation should not go silent.
+
+// askAppTool is the tool's name.
+const askAppTool = "ask_app"
+
+// askableApps are the apps this turn's agent may ask: ticked for it, registered
+// here, and open to the person whose turn this is.
+func (t *chatTurn) askableApps() []apphandlers.Handler {
+	if t == nil || len(t.agent.AskApps) == 0 {
+		return nil
+	}
+	var out []apphandlers.Handler
+	for _, h := range apphandlers.For(t.user) {
+		if slices.Contains(t.agent.AskApps, h.Name) {
+			out = append(out, h)
+		}
+	}
+	return out
+}
+
+// askAppRefusal is why this turn may not hand work to an app, "" when it may.
+// An app acts as the owner, so only the owner's own turn may ask one.
+func (t *chatTurn) askAppRefusal() string {
+	switch {
+	case t == nil:
+		return "no turn"
+	case t.outsideAudience():
+		return "this conversation is with someone outside gohort, and an app works as your owner: ask_app is for your owner's own conversations"
+	case t.strangerOnChannel():
+		return "this message is from someone other than your owner, and an app works as your owner: ask_app is for your owner's own conversations"
+	case t.memUser != "" || (t.ownerUser != "" && t.ownerUser != t.user):
+		return "you are working for someone other than your owner here, and an app works as your owner: ask_app is for your owner's own conversations"
+	}
+	return ""
+}
+
+// askAppGate is everything refusable about a call, checked before anything
+// runs: the turn, the app, the request and the app's own params.
+func (t *chatTurn) askAppGate(args map[string]any) (apphandlers.Handler, apphandlers.Ask, error) {
+	if why := t.askAppRefusal(); why != "" {
+		return apphandlers.Handler{}, apphandlers.Ask{}, errors.New(why)
+	}
+	apps := t.askableApps()
+	name := strings.ToLower(strings.TrimSpace(stringArg(args, "app")))
+	var names []string
+	for _, h := range apps {
+		names = append(names, h.Name)
+	}
+	idx := slices.IndexFunc(apps, func(h apphandlers.Handler) bool { return h.Name == name })
+	if idx < 0 {
+		if len(names) == 0 {
+			return apphandlers.Handler{}, apphandlers.Ask{}, errors.New("no app is turned on for you to ask")
+		}
+		return apphandlers.Handler{}, apphandlers.Ask{}, fmt.Errorf("app %q is not one you may ask; yours: %s", name, strings.Join(names, ", "))
+	}
+	h := apps[idx]
+	request := strings.TrimSpace(stringArg(args, "request"))
+	if request == "" {
+		return h, apphandlers.Ask{}, fmt.Errorf("request is required: say in full what %s should do; it does not see this conversation", chFirst(h.Title, h.Name))
+	}
+	params := map[string]string{}
+	for _, p := range h.Params {
+		v := strings.TrimSpace(stringArg(args, p.Name))
+		if v == "" && p.Required {
+			return h, apphandlers.Ask{}, fmt.Errorf("%s needs %s: %s", h.Name, p.Name, p.Description)
+		}
+		if v != "" {
+			params[p.Name] = v
+		}
+	}
+	if h.Preflight != nil {
+		if err := h.Preflight(t.user, params); err != nil {
+			return h, apphandlers.Ask{}, err
+		}
+	}
+	return h, apphandlers.Ask{
+		User:    t.user,
+		Request: request,
+		Args:    params,
+		Caller:  "agent " + chFirst(t.agent.Name, t.agent.ID),
+		// One conversation per agent in the app, as an MCP key has one, so
+		// this agent's asks continue one another where the owner can follow.
+		Thread: "agent-" + t.agent.ID,
+	}, nil
+}
+
+// askApp runs one ask on ctx and returns the app's reply.
+func (t *chatTurn) askApp(ctx context.Context, args map[string]any, status func(string)) (string, error) {
+	h, ask, err := t.askAppGate(args)
+	if err != nil {
+		return "", err
+	}
+	reply, err := h.Ask(ctx, ask, status)
+	if err != nil {
+		return "", fmt.Errorf("%s: %w", chFirst(h.Title, h.Name), err)
+	}
+	return "From " + chFirst(h.Title, h.Name) + ":\n\n" + strings.TrimSpace(reply), nil
+}
+
+// askAppToolDef is ask_app, offered when the agent has an app it may ask on
+// this turn. Absent otherwise: a tool it may not use is one it would try.
+func (t *chatTurn) askAppToolDef() (AgentToolDef, bool) {
+	if t.askAppRefusal() != "" {
+		return AgentToolDef{}, false
+	}
+	apps := t.askableApps()
+	if len(apps) == 0 {
+		return AgentToolDef{}, false
+	}
+	var b strings.Builder
+	b.WriteString("Hand work to one of your owner's apps, which does it with its own tools and reports back. ")
+	b.WriteString("It runs in the background: you get the app's reply in this conversation when it is done, so tell the user it is under way and end the turn. ")
+	b.WriteString("Say what you want done in full: the app does not see this conversation. It runs unattended, so anything in it that would need approval is not done and its reply says what was left.\nApps:")
+	names := []string{}
+	params := map[string]ToolParam{
+		"request": {Type: "string", Description: "What the app should do, in full."},
+	}
+	for _, h := range apps {
+		names = append(names, h.Name)
+		fmt.Fprintf(&b, "\n- %s: %s", h.Name, strings.TrimSpace(h.Description))
+		for _, p := range h.Params {
+			req := ""
+			if p.Required {
+				req = ", required"
+			}
+			fmt.Fprintf(&b, " Takes %s%s.", p.Name, req)
+			if cur, ok := params[p.Name]; ok {
+				params[p.Name] = ToolParam{Type: "string", Description: cur.Description + " (" + h.Name + ") " + p.Description}
+				continue
+			}
+			params[p.Name] = ToolParam{Type: "string", Description: "(" + h.Name + ") " + p.Description}
+		}
+	}
+	params["app"] = ToolParam{Type: "string", Enum: names, Description: "The app: " + strings.Join(names, ", ") + "."}
+	inline := func(ctx context.Context, args map[string]any) (string, error) {
+		return t.askApp(ctx, args, func(string) {})
+	}
+	handler := ToolHandlerFunc(inline)
+	if t.app != nil {
+		handler = WrapDetachable(DetachPolicy{
+			Tool:   askAppTool,
+			Always: func(map[string]any, *ToolSession) bool { return true },
+			Preflight: func(args map[string]any, _ *ToolSession) error {
+				_, _, err := t.askAppGate(args)
+				return err
+			},
+			Label: func(args map[string]any) string {
+				return "asking " + strings.TrimSpace(stringArg(args, "app")) + ": " + truncate(strings.TrimSpace(stringArg(args, "request")), 60)
+			},
+			Detached: func(args map[string]any, d *ToolSession) (string, error) {
+				ctx := d.Context()
+				return t.askApp(ctx, args, func(line string) { bgrun.ReportTaskProgress(ctx, line) })
+			},
+		}, t.detachSession(), handler)
+	}
+	return AgentToolDef{
+		Tool: Tool{
+			Name:        askAppTool,
+			Description: b.String(),
+			Parameters:  params,
+			Required:    []string{"app", "request"},
+			// It changes things (Anvil edits a project), and the app can
+			// reach the network, so Private mode takes it away.
+			Caps: []Capability{CapWrite, CapNetwork},
+		},
+		Handler: handler,
+	}, true
 }

@@ -6,11 +6,13 @@ import (
 	"fmt"
 	"net/http"
 	"reflect"
+	"slices"
 	"sort"
 	"strings"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/apphandlers"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 )
 
@@ -168,6 +170,7 @@ func (T *OrchestrateApp) agentSave(c *jsonapi.Call, raw json.RawMessage) (any, e
 	req.RunOverseer = false
 	req.RunReadsFrom = nil
 	req.RunsPrivate = false
+	req.AskApps = nil
 	// Seed-IDs are saved in place as a per-user shadow record;
 	// the in-code seed stays untouched and surfaces back if the
 	// user later deletes the shadow (= revert). Non-seed IDs
@@ -211,6 +214,7 @@ func (T *OrchestrateApp) agentSave(c *jsonapi.Call, raw json.RawMessage) (any, e
 			req.RunOverseer = existing.RunOverseer
 			req.RunReadsFrom = existing.RunReadsFrom
 			req.RunsPrivate = existing.RunsPrivate
+			req.AskApps = existing.AskApps
 			// The machine picker only renders when the user HAS
 			// machines (machineSelectField hides itself otherwise), and
 			// modals post records built from other forms entirely — so
@@ -260,6 +264,7 @@ func (T *OrchestrateApp) agentSave(c *jsonapi.Call, raw json.RawMessage) (any, e
 			req.RunOverseer = existing.RunOverseer
 			req.RunReadsFrom = existing.RunReadsFrom
 			req.RunsPrivate = existing.RunsPrivate
+			req.AskApps = existing.AskApps
 			if !sentMachine {
 				req.Machine = existing.Machine // see above
 			}
@@ -422,6 +427,7 @@ var patchAgentFields = map[string]bool{
 	"run_priority": true, // validated below: only the two named levels
 	"run_overseer": true, // validated below: never on a sub-agent, never by a maintainer
 	"run_reads_from": true, "runs_private": true, // the same
+	"ask_apps": true, // validated below: registered apps only, never by a maintainer
 }
 
 // patchAgent merges a partial update into an existing agent.
@@ -572,6 +578,20 @@ func (T *OrchestrateApp) patchAgent(c *jsonapi.Call, patch map[string]any, pathI
 				return nil, jsonapi.BadRequest("a sub-agent cannot be an overseer: it reads its own runs, and its parent reads them too")
 			}
 			v = on
+		}
+		// Which apps it may hand work to is the owner's to grant: the app
+		// acts as the owner. Names no app registered here are dropped.
+		if k == "ask_apps" {
+			if maintainer != "" {
+				continue
+			}
+			var names []string
+			for _, n := range stringSliceFromArgs(map[string]any{k: v}, k) {
+				if _, ok := apphandlers.Lookup(strings.TrimSpace(n)); ok && !slices.Contains(names, strings.TrimSpace(n)) {
+					names = append(names, strings.TrimSpace(n))
+				}
+			}
+			v = names
 		}
 		if k == "run_reads_from" || k == "runs_private" {
 			if maintainer != "" {

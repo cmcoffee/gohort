@@ -41,7 +41,20 @@ func init() {
 		Params:    []apphandlers.Param{{Name: "project", Description: "The project, by its name or id as Anvil lists it.", Required: true}},
 		Reachable: anvilOpenTo,
 		Ask:       askAnvil,
+		Preflight: anvilPreflight,
 	})
+}
+
+// anvilPreflight checks the project an ask names before it is run, so an
+// agent that sent the ask to the background hears "no such project, yours
+// are..." while it can still pick one.
+func anvilPreflight(user string, args map[string]string) error {
+	T := hostAnvil
+	if T == nil {
+		return errors.New("Anvil is not running here")
+	}
+	_, err := T.projectNamed(UserDB(T.DB, user), user, UserIsAdmin(user), args["project"])
+	return err
 }
 
 // anvilOpenTo reports whether user may use Anvil, as its page decides.

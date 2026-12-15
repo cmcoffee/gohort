@@ -28,6 +28,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/apphandlers"
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
@@ -723,7 +724,36 @@ func (ap *accessPage) delegationSections() []ui.Section {
 				DescField:     "description",
 			},
 		},
-	}, ap.runSightSection()...)
+	}, append(ap.runSightSection(), ap.askAppsSection()...)...)
+}
+
+// askAppsSection is which of the owner's apps this agent may hand work to
+// (ask_app). Absent when no app here takes work from an agent.
+func (ap *accessPage) askAppsSection() []ui.Section {
+	apps := apphandlers.For(ap.agent.Owner)
+	if len(apps) == 0 {
+		return nil
+	}
+	var opts []ui.SelectOption
+	for _, h := range apps {
+		opts = append(opts, ui.SelectOption{Value: h.Name, Label: chFirst(h.Title, h.Name)})
+	}
+	return []ui.Section{{
+		Group:    "Delegation",
+		Title:    "Apps it can hand work to",
+		Subtitle: "Off for every app by default. A ticked app does the work with its own tools, as you.",
+		Detail: "With an app ticked, the agent gets ask_app: it says what it wants done, the app does it in the background with its own tools (Anvil reads and changes one of your projects and runs its check), and the reply comes back into the conversation, with what changed.\n\n" +
+			"The app works as you, so tick it only on an agent you would let make that change. It is offered on your own conversations only: never to someone outside gohort, to someone messaging the agent on a channel, or to someone you shared the agent with. The app runs unattended, so anything in it that would ask for your approval is not done, and the reply says what was left.\n\n" +
+			"What the app did stays in the app: Anvil files it as a conversation in the project, where you can follow it and revert it.",
+		Body: ui.FormPanel{
+			Source:  ap.patchURL,
+			PostURL: ap.patchURL,
+			Method:  "PATCH",
+			Fields: []ui.FormField{
+				{Field: "ask_apps", Type: "checklist", Label: "Apps", Options: opts},
+			},
+		},
+	}}
 }
 
 // runSightSection is whose runs this agent may read, and who may read its

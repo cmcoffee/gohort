@@ -1,11 +1,18 @@
 package orchestrate
 
 import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
+	"github.com/cmcoffee/gohort/core/apphandlers"
+	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -197,5 +204,164 @@ func TestAnAppsRunsAreListedUnderTheApp(t *testing.T) {
 	}
 	if got := machineRunLabel(turn, MachineDef{Owner: "u", Name: "Loop", OwningApp: "desk"}); got != "Desk (app)" {
 		t.Errorf("an app's machine's run is listed as %q", got)
+	}
+}
+
+// askAppFake is an app's handler as the ask_app tests see it: what it was
+// asked, and a project it refuses before running.
+type askAppFake struct {
+	asked []apphandlers.Ask
+	open  bool
+}
+
+func registerAskAppFake(t *testing.T) *askAppFake {
+	t.Helper()
+	f := &askAppFake{open: true}
+	if !apphandlers.Register(apphandlers.Handler{
+		Name:        "test-forge-app",
+		Title:       "Test app",
+		Description: "Changes one of your projects.",
+		Params:      []apphandlers.Param{{Name: "project", Description: "The project.", Required: true}},
+		Reachable:   func(string) bool { return f.open },
+		Preflight: func(_ string, args map[string]string) error {
+			if p := args["project"]; p != "" && p != "site" {
+				return fmt.Errorf("no project %q you can open; yours: site", args["project"])
+			}
+			return nil
+		},
+		Ask: func(_ context.Context, a apphandlers.Ask, status func(string)) (string, error) {
+			status("editing")
+			f.asked = append(f.asked, a)
+			return "Changed index.html.", nil
+		},
+	}) {
+		t.Fatal("the test handler did not register")
+	}
+	return f
+}
+
+// An agent reached Anvil from nowhere inside gohort, so asked to change code
+// it said there was no coding agent. ask_app hands the work to the app's own
+// handler, as the MCP server does, for an agent the owner ticked the app for,
+// on the owner's own turns only.
+func TestAnAgentHandsWorkToAnAppItWasGiven(t *testing.T) {
+	f := registerAskAppFake(t)
+	wren := AgentRecord{ID: "a1", Name: "Wren", AskApps: []string{"test-forge-app"}}
+	turn := &chatTurn{user: "alice", agent: wren}
+	def, ok := turn.askAppToolDef()
+	if !ok {
+		t.Fatal("ask_app is not offered to an agent given an app")
+	}
+	if !strings.Contains(def.Tool.Description, "test-forge-app: Changes one of your projects.") || def.Tool.Parameters["project"].Type == "" {
+		t.Errorf("the tool does not describe the app and its params:\n%s", def.Tool.Description)
+	}
+	call := func(args map[string]any) (string, error) { return def.Handler(context.Background(), args) }
+
+	out, err := call(map[string]any{"app": "test-forge-app", "project": "site", "request": "Fix the title."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Changed index.html.") {
+		t.Errorf("the app's reply is not handed back: %q", out)
+	}
+	if len(f.asked) != 1 {
+		t.Fatalf("the app was asked %d times", len(f.asked))
+	}
+	a := f.asked[0]
+	if a.User != "alice" || a.Request != "Fix the title." || a.Args["project"] != "site" || a.Thread != "agent-a1" || !strings.Contains(a.Caller, "Wren") {
+		t.Errorf("the app was asked %+v", a)
+	}
+
+	for name, args := range map[string]map[string]any{
+		"no project":              {"app": "test-forge-app", "request": "x"},
+		"a project not there":     {"app": "test-forge-app", "project": "nope", "request": "x"},
+		"no request":              {"app": "test-forge-app", "project": "site"},
+		"an app it was not given": {"app": "other", "project": "site", "request": "x"},
+	} {
+		if _, err := call(args); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if len(f.asked) != 1 {
+		t.Errorf("a refused ask reached the app: asked %d times", len(f.asked))
+	}
+
+	refused := map[string]*chatTurn{
+		"an agent given another app":         {user: "alice", agent: AgentRecord{ID: "a3", Name: "Third", AskApps: []string{"some-other-app"}}},
+		"an agent given no app":              {user: "alice", agent: AgentRecord{ID: "a2", Name: "Other"}},
+		"someone messaging it on a channel":  {user: "alice", agent: wren, requesterChannel: "imessage"},
+		"someone it was shared with":         {user: "bob", ownerUser: "alice", agent: wren},
+		"a run remembering for someone else": {user: "alice", memUser: "bob", agent: wren},
+	}
+	for name, tt := range refused {
+		if _, ok := tt.askAppToolDef(); ok {
+			t.Errorf("ask_app is offered to %s", name)
+		}
+		if _, _, err := tt.askAppGate(map[string]any{"app": "test-forge-app", "project": "site", "request": "x"}); err == nil {
+			t.Errorf("ask_app ran for %s", name)
+		}
+	}
+	// The owner's own message on a channel is the owner's turn.
+	owner := &chatTurn{user: "alice", agent: wren, requesterChannel: "imessage", requesterOwnerHandle: true}
+	if _, ok := owner.askAppToolDef(); !ok {
+		t.Error("ask_app is not offered on the owner's own channel message")
+	}
+	// An app the person may not use is not offered, ticked or not.
+	f.open = false
+	if _, ok := turn.askAppToolDef(); ok {
+		t.Error("ask_app offers an app the person may not use")
+	}
+}
+
+// Which apps an agent may hand work to is the owner's grant: the Delegation
+// tab's PATCH sets it (names no app registered here are dropped), a
+// whole-record save neither grants nor takes it, and an import clears it.
+func TestTheAppsAnAgentMayAskAreSetOnlyOnPurpose(t *testing.T) {
+	registerAskAppFake(t)
+	f := newSightFixture(t)
+	patch := func(a AgentRecord, body map[string]any) error {
+		r := httptest.NewRequest("PATCH", "/api/agents/"+a.ID, nil)
+		_, err := f.app.patchAgent(&jsonapi.Call{R: r, User: "alice", UDB: f.udb}, body, a.ID)
+		return err
+	}
+	if err := patch(f.conductor, map[string]any{"ask_apps": []any{"test-forge-app", "no-such-app"}}); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := loadAgent(f.udb, f.conductor.ID); !slices.Equal(a.AskApps, []string{"test-forge-app"}) {
+		t.Fatalf("ask_apps is %v", a.AskApps)
+	}
+	cur, _ := loadAgent(f.udb, f.conductor.ID)
+	cur.AskApps = nil
+	raw, _ := json.Marshal(cur)
+	r := httptest.NewRequest("POST", "/api/agents", nil)
+	if _, err := f.app.agentSave(&jsonapi.Call{R: r, User: "alice", UDB: f.udb}, raw); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := loadAgent(f.udb, f.conductor.ID); len(a.AskApps) != 1 {
+		t.Error("a whole-record save took the app away")
+	}
+	poster, _ := loadAgent(f.udb, f.poster.ID)
+	poster.AskApps = []string{"test-forge-app"}
+	raw, _ = json.Marshal(poster)
+	if _, err := f.app.agentSave(&jsonapi.Call{R: r, User: "alice", UDB: f.udb}, raw); err != nil {
+		t.Fatal(err)
+	}
+	if a, _ := loadAgent(f.udb, f.poster.ID); len(a.AskApps) != 0 {
+		t.Error("a whole-record save gave an agent an app")
+	}
+	raw, _ = json.Marshal(AgentRecord{Name: "Brand new", OrchestratorPrompt: "p", AskApps: []string{"test-forge-app"}})
+	created, err := f.app.agentSave(&jsonapi.Call{R: r, User: "alice", UDB: f.udb}, raw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if a, ok := created.(AgentRecord); !ok {
+		t.Fatalf("a create returned %T", created)
+	} else if stored, _ := loadAgent(f.udb, a.ID); len(stored.AskApps) != 0 {
+		t.Error("a new agent was created able to ask an app")
+	}
+	imported := AgentRecord{Name: "From elsewhere", AskApps: []string{"test-forge-app"}}
+	makeImportedAgentInert(&imported)
+	if len(imported.AskApps) != 0 {
+		t.Error("an import arrives able to ask an app")
 	}
 }

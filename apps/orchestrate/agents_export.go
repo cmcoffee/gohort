@@ -216,6 +216,7 @@ func makeImportedAgentInert(a *AgentRecord) {
 	// its own runs private is a tightening and travels.
 	a.RunOverseer = false
 	a.RunReadsFrom = nil
+	a.AskApps = nil // what an app may do as this install's owner is theirs to grant
 
 	a.AutoApproveTools = nil
 	a.AuthorizedIdentities = nil

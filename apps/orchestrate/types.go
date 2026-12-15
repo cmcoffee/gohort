@@ -919,6 +919,14 @@ type AgentRecord struct {
 	// RunOverseer, and never on a sub-agent.
 	RunReadsFrom []string `json:"run_reads_from,omitempty"`
 
+	// AskApps are the apps, by name (core/apphandlers), this agent may hand
+	// work to with ask_app: Anvil to change one of the owner's projects, say.
+	// The app does the work with its own tools as the owner, so this is a
+	// grant of what the app can do. Owner-set like RunOverseer, from the
+	// Delegation tab: a whole-record save keeps the stored value, an
+	// authoring edit cannot name it, an import and an app copy clear it.
+	AskApps []string `json:"ask_apps,omitempty"`
+
 	// RunsPrivate keeps this agent's runs, and its sub-agents', to itself: no
 	// grant reaches them, and an overseer sees only that a run happened and
 	// how it went. Set on the PRODUCER, where the owner looks when something
