@@ -266,3 +266,82 @@ settle().then(function() {
 		t.Fatalf("card poll:\n%s", out)
 	}
 }
+
+// A reply written after a card shows below it. A tool called before any text
+// made the round's reply bubble early and hidden, the card the tool drew went
+// after it, and the text that followed filled the early bubble, above the
+// card: an agent's to-do list drew under the reply written after it. A hidden
+// bubble now moves below what was drawn after it when its first text arrives;
+// a bubble already showing never moves, and with nothing after it nothing
+// changes.
+func TestAReplyWrittenAfterACardShowsBelowIt(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not available")
+	}
+	src := readRuntimeFile(t, "30_agent_loop_panel.js")
+	// Both ways a reply's first text reaches the screen settle it first.
+	for _, fn := range []string{"showVisible", "finalizeMessage"} {
+		if !strings.Contains(runtimeFunc(t, src, fn), "settleBelowCards(m);\n        unmarkEmptyBubble(m);") {
+			t.Errorf("%s shows a reply's first text without settling it below the cards drawn after it", fn)
+		}
+	}
+	fns := runtimeFunc(t, src, "settleBelowCards") + "\n" + runtimeFunc(t, src, "keepPendingInterjectionsLast")
+	harness := `
+function classList(list) {
+  var set = list.slice();
+  return {
+    add: function(c) { if (set.indexOf(c) < 0) set.push(c); },
+    remove: function(c) { var at = set.indexOf(c); if (at >= 0) set.splice(at, 1); },
+    contains: function(c) { return set.indexOf(c) >= 0; },
+  };
+}
+// A log just real enough: ordered children, append-moves, siblings.
+var convoLog = {
+  kids: [],
+  appendChild: function(n) { var at = this.kids.indexOf(n); if (at >= 0) this.kids.splice(at, 1); this.kids.push(n); n.parentNode = this; },
+  querySelectorAll: function() { return []; },
+};
+function node(name, classes) {
+  var n = {name: name, classList: classList(classes || [])};
+  Object.defineProperty(n, 'nextElementSibling', {get: function() {
+    var at = convoLog.kids.indexOf(n);
+    return at >= 0 && at + 1 < convoLog.kids.length ? convoLog.kids[at + 1] : null;
+  }});
+  return n;
+}
+function order() { return convoLog.kids.map(function(n) { return n.name; }).join(' '); }
+` + fns + `
+
+// The live case: the question, the round's early hidden bubble, the to-do
+// card the tool drew, the waiting dots. Text arrives in the early bubble.
+var question = node('question'), reply = node('reply', ['ui-agent-msg-empty']), todo = node('todo');
+var thinkingEl = node('dots');
+[question, reply, todo, thinkingEl].forEach(function(n) { convoLog.appendChild(n); });
+settleBelowCards({bubble: reply});
+if (order() !== 'question todo reply dots') throw new Error('the reply stayed above the card it followed: ' + order());
+
+// A bubble already showing is where the reader saw it: it never moves.
+convoLog.kids = [];
+var shown = node('shown'), card = node('card');
+[shown, card, thinkingEl].forEach(function(n) { convoLog.appendChild(n); });
+settleBelowCards({bubble: shown});
+if (order() !== 'shown card dots') throw new Error('a bubble on screen moved: ' + order());
+
+// Nothing drawn after it but the dots and other hidden bubbles: it stays.
+convoLog.kids = [];
+var alone = node('alone', ['ui-agent-msg-empty']), other = node('other', ['ui-agent-msg-empty']);
+[alone, other, thinkingEl].forEach(function(n) { convoLog.appendChild(n); });
+settleBelowCards({bubble: alone});
+if (order() !== 'alone other dots') throw new Error('a bubble with nothing drawn after it moved: ' + order());
+
+console.log('OK');
+`
+	tmp := filepath.Join(t.TempDir(), "settle.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("node", tmp).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("a reply can still show above the card it followed:\n%s", out)
+	}
+}

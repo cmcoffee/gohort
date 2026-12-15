@@ -379,6 +379,7 @@ rj.finish();
 renders = [];
 frames = [];
 function unmarkEmptyBubble() {} function markEmptyBubble() {} function scrollConvo() {}
+function settleBelowCards() {} // a reply moving below a card drawn after it (components_agent_loop_test.go)
 function stepsToReply() {} // the turn's steps moving under the reply (agent_steps_test.js)
 var cfg = {markdown: true};
 var replayWindow = window.uiReplayWindow(400);

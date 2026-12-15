@@ -58,7 +58,7 @@ check('showVisible draws the trimmed text and hides an empty bubble',
   /streamingText\(prefix\)/.test(show) && /markEmptyBubble\(m\)/.test(show));
 var finalize = lift(panel, 'function finalizeMessage(', 'finalizeMessage');
 check('a settled reply of blank lines stays hidden',
-  /streamingText\(m\.rawText\)\.length > 0\) unmarkEmptyBubble/.test(finalize));
+  /streamingText\(m\.rawText\)\.length > 0\) \{\s*settleBelowCards\(m\);\s*unmarkEmptyBubble/.test(finalize));
 check('the markdown pass still gets every character',
   /uiRenderMarkdown\(m\.body, m\.rawText \|\| ''\)/.test(finalize));
 

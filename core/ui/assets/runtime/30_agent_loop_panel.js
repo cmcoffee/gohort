@@ -4967,6 +4967,24 @@
     function unmarkEmptyBubble(m) {
       if (m && m.bubble) m.bubble.classList.remove('ui-agent-msg-empty', 'ui-agent-msg-textless');
     }
+    // settleBelowCards moves a reply that is about to show its first text
+    // below whatever was drawn after its bubble while it sat hidden. A tool
+    // called before any text makes the round's bubble early and hidden; a
+    // card that tool draws (a to-do list, a plan, a file edited) goes after
+    // it; and the text written after the card then filled the early bubble,
+    // ABOVE the card it followed. Only a bubble still hidden moves, so
+    // nothing the reader can see jumps.
+    function settleBelowCards(m) {
+      var b = m && m.bubble;
+      if (!b || !convoLog || b.parentNode !== convoLog || !b.classList.contains('ui-agent-msg-empty')) return;
+      for (var n = b.nextElementSibling; n; n = n.nextElementSibling) {
+        if (n === thinkingEl || n.classList.contains('ui-agent-msg-empty')) continue;
+        convoLog.appendChild(b);
+        if (thinkingEl && thinkingEl.parentNode === convoLog) convoLog.appendChild(thinkingEl);
+        keepPendingInterjectionsLast();
+        return;
+      }
+    }
     // markTextless is the guard against an empty card: a bubble that is
     // shown but has no text of its own (it carries tool pills, a delivery or
     // a label) is drawn WITHOUT its body, which is what draws the card, and
@@ -5055,8 +5073,10 @@
       } else {
         m.body.textContent = shown;
       }
-      if (shown.length > 0) unmarkEmptyBubble(m);
-      else markEmptyBubble(m);
+      if (shown.length > 0) {
+        settleBelowCards(m);
+        unmarkEmptyBubble(m);
+      } else markEmptyBubble(m);
       scrollConvo(false);
     }
 
@@ -5122,8 +5142,10 @@
       // class, and "keep hidden" has to be able to re-hide it.
       // Judged on what is visible: a reply of only blank lines renders to
       // nothing, and showing it would leave an empty card.
-      if (streamingText(m.rawText).length > 0) unmarkEmptyBubble(m);
-      else markEmptyBubble(m);
+      if (streamingText(m.rawText).length > 0) {
+        settleBelowCards(m);
+        unmarkEmptyBubble(m);
+      } else markEmptyBubble(m);
       // Streaming-mode pre-wrap is no longer needed once mdToHTML
       // emits structured block elements (p / pre / lists handle
       // their own whitespace). Leaving it on would add weird gaps
