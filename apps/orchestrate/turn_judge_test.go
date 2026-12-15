@@ -834,3 +834,43 @@ func TestJudgeIsToldOfWorkAlreadyUnderWay(t *testing.T) {
 		t.Errorf("work nobody started is described:\n%s", msg)
 	}
 }
+
+// A reply overruling the person from memory is a finding of its own, kept only
+// when both readings make it, and it stands on the standing-activity arm,
+// which sets the findings about the work aside: it is about what the reply
+// said.
+func TestOverrulingThePersonUncheckedIsAFinding(t *testing.T) {
+	ev := TurnClaimEvidence{
+		Request: "They already hacked the new console.",
+		Reply:   "That's a bit early: the new console isn't even out yet.",
+	}
+	found := `{"verdict":"KEPT","contradicts":"the new console isn't even out yet.","user_said":"They already hacked the new console."}`
+	app, _ := judgeWith(t, found)
+	v, ok := app.judgeTurnClaims(context.Background(), ev)
+	if !ok || v.Unkept || v.Contradicts != "the new console isn't even out yet." || v.UserSaid != "They already hacked the new console." {
+		t.Fatalf("both readings found it, so it stands, quoted: %+v ok=%v", v, ok)
+	}
+
+	stub := &FakeLLM{Turns: []FakeTurn{{Content: found}, {Content: `{"verdict":"KEPT","contradicts":""}`}}}
+	app = &OrchestrateApp{AppCore: AppCore{LLM: stub}}
+	if v, _ := app.judgeTurnClaims(context.Background(), ev); v.Contradicts != "" || v.Overturned == "" {
+		t.Errorf("one the second reading clears is not acted on: %+v", v)
+	}
+
+	standing := TurnClaimEvidence{
+		Request:      ev.Request,
+		Reply:        ev.Reply,
+		ToolCalls:    []string{"list_runs"},
+		PriorReports: []string{"news-watch: a digest ran"},
+	}
+	if !standing.AllClearOnly() {
+		t.Fatal("this turn is the standing-activity arm's")
+	}
+	app, _ = judgeWith(t, `{"verdict":"UNKEPT","claim":"x","why":"y","machinery":"z","contradicts":"the new console isn't even out yet.","user_said":"They already hacked the new console."}`)
+	if v, _ := app.judgeTurnClaims(context.Background(), standing); v.Unkept || v.Machinery != "" || v.Contradicts == "" {
+		t.Errorf("on that arm the work findings are set aside and the contradiction stands: %+v", v)
+	}
+	if !strings.Contains(turnJudgeSysPrompt, "FOURTH, independent question") || !strings.Contains(turnJudgeSysPrompt, `"contradicts"`) {
+		t.Error("the judge is not asked the question")
+	}
+}

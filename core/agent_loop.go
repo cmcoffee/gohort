@@ -798,6 +798,7 @@ type loopRun struct {
 	lastToolError              string
 	turnToolCalls              []string
 	turnToolOutputs            []string
+	claimAsk                   claimAskResult // the model's answer when a finding was put to it (agent_loop_replyguards.go)
 	turnReads                  []string // in full, for the quote check alone (keepRead)
 	turnReadBytes              int
 	turnChangedState           bool
@@ -3546,7 +3547,8 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 	// Every finding off on this model: the judge's call is not made at all.
 	var verdict TurnClaimVerdict
 	convicted := false
-	if !lr.guardOff(correctionUnkeptClaim) || !lr.guardOff(correctionMachinery) || !lr.guardOff(correctionAllClear) {
+	if !lr.guardOff(correctionUnkeptClaim) || !lr.guardOff(correctionMachinery) || !lr.guardOff(correctionAllClear) ||
+		!lr.guardOff(correctionContradicts) {
 		verdict, convicted = judgeTurnClaim(lr.cfg, ev)
 	}
 	if !convicted && verdict.Overturned != "" {
@@ -3558,7 +3560,9 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 		// its own. A machinery-only conviction reaching the claim branch
 		// would tell the model its reply "did not happen" about a sentence
 		// that was true.
-		if verdict.Unkept && lr.corrections.available(correctionUnkeptClaim) && lr.round < lr.maxRounds && lr.guardActs(correctionUnkeptClaim) {
+		// Set to Ask on this tier, the finding is put to the model first, and
+		// a reply it backs with the record stands (claimStandsWhenAsked).
+		if verdict.Unkept && lr.corrections.available(correctionUnkeptClaim) && lr.round < lr.maxRounds && lr.guardActs(correctionUnkeptClaim) && !lr.claimStandsWhenAsked(verdict) {
 			Debug("[agent_loop] turn judge: reply claims work the turn did not do (%q), %s; re-prompting: correction %d/%d",
 				truncForLog(verdict.Claim, 80), verdict.Why, lr.corrections.spend(correctionUnkeptClaim), maxCorrectionsPerKind)
 			// A turn nobody attends never counts as asked: a schedule's prompt
@@ -3571,6 +3575,7 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 			case !ev.TurnDidWork():
 				how = "Re-prompted to rewrite it; nothing ran this turn, so it was not asked to act."
 			}
+			how += lr.claimAsk.trail()
 			lr.emitDiag("unkept-claim-corrected", fmt.Sprintf("The reply said %q, which did not happen: %s. %s", truncForLog(verdict.Claim, 120), verdict.Why, how))
 			verdict.settle("unkept-claim-corrected")
 			// Strike rather than settle: the claim is false and must not
@@ -3587,7 +3592,8 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 			lr.strikeRound(unkeptStrikeReason(verdict))
 			lr.labelRevision("Revised: it had described work that did not happen")
 			lr.history[len(lr.history)-1] = Message{Role: "assistant", Content: lr.rs.resp.Content, Reasoning: lr.rs.resp.Reasoning}
-			lr.history = append(lr.history, Message{Role: "user", Content: frameworkNoticeTag + unkeptClaimCorrection(verdict, ev.TurnDidWork(), asked)})
+			lr.history = append(lr.history, Message{Role: "user", Content: frameworkNoticeTag + lr.claimAsk.lead() + unkeptClaimCorrection(verdict, ev.TurnDidWork(), asked)})
+			lr.claimAsk = claimAskResult{}
 			if !ev.TurnDidWork() && !asked {
 				lr.rewriteOnly = true
 			}
@@ -3648,6 +3654,27 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 			if lr.corrections.exhausted(correctionAllClear) {
 				lr.emitDiag("all-clear-uncorrected", fmt.Sprintf("The reply still says %q against its standing activity after correction. Delivered as written.", truncForLog(clear, 120)))
 				verdict.settle("all-clear-uncorrected")
+			}
+		}
+		// Tells the person they are wrong without checking. Separate budget,
+		// like the two above, and only when the claim did not fire. Tools
+		// stay offered: the remedy the correction asks for first is the
+		// lookup the reply skipped.
+		if said := strings.TrimSpace(verdict.Contradicts); said != "" && !verdict.Unkept {
+			if lr.corrections.available(correctionContradicts) && lr.round < lr.maxRounds && lr.guardActs(correctionContradicts) {
+				Debug("[agent_loop] turn judge: reply contradicts the user unchecked (%q against %q); re-prompting: correction %d/%d",
+					truncForLog(said, 80), truncForLog(verdict.UserSaid, 80), lr.corrections.spend(correctionContradicts), maxCorrectionsPerKind)
+				lr.emitDiag("contradiction-corrected", fmt.Sprintf("The reply said %q, telling the person they were wrong (%q), and nothing this turn checked it. Re-prompted to check first or say it is not sure.", truncForLog(said, 120), truncForLog(verdict.UserSaid, 120)))
+				verdict.settle("contradiction-corrected")
+				lr.strikeRound(fmt.Sprintf("Told you that you were wrong without checking: %s", truncForLog(said, 160)))
+				lr.labelRevision("Revised: it had told you that you were wrong without checking")
+				lr.history[len(lr.history)-1] = Message{Role: "assistant", Content: lr.rs.resp.Content, Reasoning: lr.rs.resp.Reasoning}
+				lr.history = append(lr.history, Message{Role: "user", Content: frameworkNoticeTag + contradictionCorrection(said, verdict.UserSaid)})
+				return actContinue
+			}
+			if lr.corrections.exhausted(correctionContradicts) {
+				lr.emitDiag("contradiction-uncorrected", fmt.Sprintf("The reply still tells the person they are wrong (%q) after correction. Delivered as written.", truncForLog(said, 120)))
+				verdict.settle("contradiction-uncorrected")
 			}
 		}
 	}

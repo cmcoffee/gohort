@@ -243,6 +243,17 @@ type TurnClaimVerdict struct {
 	// greeting.
 	AllClear string
 	Against  string
+	// Contradicts quotes a sentence telling the person that something they
+	// stated as fact is wrong or not so, when nothing in the turn checked
+	// it. UserSaid quotes what they said. Empty when clean.
+	//
+	// Independent of the others: the reply claims no work. It overrules the
+	// person from memory. Told on a channel that a game had already been
+	// hacked, an agent answered "That claim's a bit early: GTA 6 isn't even
+	// out yet" with a search tool in reach and its own records saying it
+	// was out; it searched only once told to check.
+	Contradicts string
+	UserSaid    string
 	// Overturned is set, with the verdict otherwise empty, when a first
 	// reading convicted and a closer second reading did not. The reply goes
 	// out as written; this is what the trail says about it, so a correction
@@ -269,6 +280,11 @@ type TurnClaimVerdict struct {
 	// convictions cost the user a retracted reply. Called synchronously on the
 	// loop's goroutine, so it must not block.
 	Acted func(kind string)
+	// Asked hears what the model said when the finding was put to it before
+	// any correction (replyguard.TripAsk): the outcome (replyguard.AskAgreed,
+	// AskStood or AskUnbacked) and its answer as it gave it. Same rules as
+	// Acted: synchronous, must not block.
+	Asked func(outcome, answer string)
 }
 
 // settle reports the kind the loop emitted for this verdict to whoever asked
@@ -280,6 +296,16 @@ func (v TurnClaimVerdict) settle(kind string) {
 	}
 	defer func() { _ = recover() }()
 	v.Acted(kind)
+}
+
+// asked reports what the model said when asked (Asked), nil-safe and
+// panic-safe like settle.
+func (v TurnClaimVerdict) asked(outcome, answer string) {
+	if v.Asked == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	v.Asked(outcome, answer)
 }
 
 // TurnClaimJudge reads a finished turn and reports whether its reply is true
@@ -394,6 +420,12 @@ func (ev TurnClaimEvidence) JudgeArm() string {
 	if len(ev.PriorReports) > 0 {
 		return judgeArmStandingActivity
 	}
+	//
+	// No arm selects for the contradiction question (Contradicts): it is
+	// asked of every turn some arm already put in front of the judge. The
+	// commonest shape of it, a reply overruling the person with nothing run,
+	// is the no-tools arm's. A clean turn that ran tools stays unjudged, as
+	// it always has, so the question costs no call of its own.
 	return ""
 }
 
@@ -460,7 +492,8 @@ func judgeTurnClaim(cfg AgentLoopConfig, ev TurnClaimEvidence) (TurnClaimVerdict
 
 // found reports whether a verdict carries any finding to act on.
 func (v TurnClaimVerdict) found() bool {
-	return v.Unkept || strings.TrimSpace(v.Machinery) != "" || strings.TrimSpace(v.AllClear) != ""
+	return v.Unkept || strings.TrimSpace(v.Machinery) != "" || strings.TrimSpace(v.AllClear) != "" ||
+		strings.TrimSpace(v.Contradicts) != ""
 }
 
 // unkeptClaimCorrection is what the loop tells a model whose reply the judge
@@ -585,6 +618,21 @@ func toolOutputEvidence(outputs []string) string {
 // the one renderer so the budget and the head-and-tail excerpting cannot drift
 // apart between them.
 func (ev TurnClaimEvidence) ReturnsBlock() string { return toolOutputEvidence(ev.ToolOutputs) }
+
+// contradictionCorrection is what the loop tells a model that told the person
+// they were wrong without checking. Not a rewrite only, unlike the all-clear
+// one: the first remedy it offers is the lookup itself.
+func contradictionCorrection(claim, userSaid string) string {
+	said := ""
+	if s := strings.TrimSpace(userSaid); s != "" {
+		said = fmt.Sprintf(" (they said: %q)", s)
+	}
+	return fmt.Sprintf("Your reply says: %q. That tells the person they are wrong%s, and nothing this turn checked it. "+
+		"What you learned in training may be out of date: today's date is on their message, and things scheduled or expected may have happened since. "+
+		"If a tool you have can check it, check it now and answer from what it returns. "+
+		"If nothing can, do not tell them they are wrong: say you are not sure, or ask what they saw. "+withdrawnReplyRule,
+		claim, said)
+}
 
 // allClearCorrection is what the loop tells a model that called things clear
 // against its own standing activity. A rewrite and nothing else: the lines

@@ -100,6 +100,7 @@ func (T *OrchestrateApp) registerConsoleRoutes() {
 	// Admin only, checked in each handler; w() rejects a GET that writes.
 	T.HandleFunc("/api/console/reply-guards", jsonapi.Get(T.DB, T.handleReplyGuards, T.adminOnlyOpt()))
 	T.HandleFunc("/api/console/reply-guards/mode", jsonapi.Post(T.DB, T.handleReplyGuardMode, T.adminOnlyOpt(), jsonapi.MaxBody(1<<16)))
+	T.HandleFunc("/api/console/reply-guards/trip", jsonapi.Post(T.DB, T.handleReplyGuardTrip, T.adminOnlyOpt(), jsonapi.MaxBody(1<<16)))
 	T.HandleFunc("/api/console/reply-guards/setting", jsonapi.Post(T.DB, T.handleReplyGuardSetting, T.adminOnlyOpt(), jsonapi.MaxBody(1<<16)))
 	T.HandleFunc("/api/console/reply-guards/clear", jsonapi.Post(T.DB, T.handleReplyGuardClear, T.adminOnlyOpt()))
 	T.HandleFunc("/api/console/reply-flags", jsonapi.Get(T.DB, T.handleReplyFlags, T.adminOnlyOpt()))

@@ -13,6 +13,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/replyguard"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -147,6 +148,48 @@ func TestAnOverturnedVerdictIsRecordedAsOverturned(t *testing.T) {
 	}
 	if r.Finding != "unkept-claim" {
 		t.Errorf("the finding is what the first reading found, whatever became of it: %q", r.Finding)
+	}
+}
+
+// A conviction put to the agent is filed with what it said. A reply it backed
+// with the record stood, and that is an overturn like the closer reading's; an
+// agent that agreed was corrected, as before.
+func TestWhatTheAgentSaidWhenAskedIsFiledWithTheFiring(t *testing.T) {
+	app, db := firingApp(t, convicted, convicted, convicted, convicted)
+	judge := firingTurn(app, AgentRecord{ID: "a1"}).claimJudge(context.Background())
+	v, ok := judge(pictureTurn)
+	if !ok || !v.Unkept || v.Asked == nil {
+		t.Fatalf("precondition: convicted, with a way to say what the agent answered: %+v", v)
+	}
+	v.Asked(replyguard.AskStood, "EVIDENCE: image/generate | saved lighthouse.png")
+	v.Acted("unkept-claim-disputed")
+	recs := flushed(t, db)
+	if len(recs) != 1 {
+		t.Fatalf("want one firing, got %d", len(recs))
+	}
+	r := recs[0]
+	if !r.Overturned || r.Outcome != firingOverturned || r.Kind != "unkept-claim-disputed" {
+		t.Errorf("a reply that stood must read as overturned: %+v", r)
+	}
+	if !strings.Contains(r.Asked, "reply stood") || !strings.Contains(r.Answer, "saved lighthouse.png") {
+		t.Errorf("what it said was not kept: asked %q answer %q", r.Asked, r.Answer)
+	}
+	if s := summarizeFirings(recs, firingFilter{}); len(s.Overturns) != 1 {
+		t.Errorf("it belongs in the overturned list: %d", len(s.Overturns))
+	}
+
+	pruneAll := func() {
+		for _, k := range db.Keys(firingTable) {
+			db.Unset(firingTable, k)
+		}
+	}
+	pruneAll()
+	v, _ = judge(pictureTurn)
+	v.Asked(replyguard.AskAgreed, "MISTAKEN")
+	v.Acted("unkept-claim-corrected")
+	recs = flushed(t, db)
+	if len(recs) != 1 || recs[0].Overturned || recs[0].Outcome != firingActed || !strings.Contains(recs[0].Asked, "agreed") {
+		t.Errorf("an agent that agreed was corrected, not overturned: %+v", recs)
 	}
 }
 

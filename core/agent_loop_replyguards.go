@@ -1,9 +1,12 @@
 package core
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"regexp"
 	"strings"
+	"time"
 	"unicode"
 	"unicode/utf8"
 
@@ -39,6 +42,7 @@ const (
 	correctionUnsourced       = "unsourced-claim"
 	correctionUnreadQuote     = "unread-quote"
 	correctionAllClear        = "all-clear-against-alerts"
+	correctionContradicts     = "contradicts-unchecked"
 )
 
 const (
@@ -1293,11 +1297,12 @@ func init() {
 		{ID: correctionToolMention, Name: "Names a tool instead of calling it", Desc: "A short lead-in names a tool in its text and makes no call. The model is asked to run it or answer plainly."},
 		{ID: correctionCollapse, Name: "Thinks and says nothing", Desc: "The model reasoned at length and returned no reply and no call. It is asked for concrete output.", Note: noteCollapse},
 		{ID: correctionGiveUp, Name: "Gives up with errors unaddressed", Desc: "The turn stops after tool errors while it still has rounds to spare. The model is asked to deal with the errors."},
-		{ID: correctionUnkeptClaim, Name: "Claims work it did not do", Desc: "A judge compares the reply with what the turn's tools actually did, and catches a claim of work that never happened.", Judge: true},
+		{ID: correctionUnkeptClaim, Name: "Claims work it did not do", Desc: "A judge compares the reply with what the turn's tools actually did, and catches a claim of work that never happened.", Judge: true, Asks: true},
 		{ID: correctionMachinery, Name: "Explains its own machinery", Desc: "The same judge catches a reply explaining how the work is being run (ids, where it runs, check back later) when nobody asked.", Judge: true},
 		{ID: correctionUngrounded, Name: "States an unchecked note as fact", Desc: "A judge catches a reply asserting something that traces only to an unchecked note. Runs only when such notes are in play.", Judge: true},
 		{ID: correctionUnreadQuote, Name: "Quotes lines it never read", Desc: "The reply quotes, as exact lines, text that is in nothing the agent read or kept this turn: a line written from memory after its reads were trimmed, with a number or name come out wrong. Checked when the agent kept evidence or the turn trimmed its reads. The model is asked once to re-read the lines and quote them as they are, or take them out."},
 		{ID: correctionAllClear, Name: "Says all clear against its own alerts", Desc: "The turn judge catches a reply calling things quiet, clear or idle while the standing activity it was shown reports a problem. Starts in shadow: it counts what it would have caught and changes nothing until it is turned on.", Judge: true, Default: replyguard.Shadow},
+		{ID: correctionContradicts, Name: "Tells the user they are wrong without checking", Desc: "The turn judge catches a reply telling the person something they stated is wrong or not so (a date, an event, a release, who holds a role) when nothing this turn checked it. The model is asked to look it up first, or say it is not sure.", Judge: true},
 		{ID: correctionUnsourced, Name: "Says what its sources do not", Desc: "A judge reads a reply against the pages and results the conversation read, and catches a date, number, role or order of events they contradict or do not give. Runs only for agents with the source check on.", Judge: true},
 	} {
 		replyguard.Register(g)
@@ -1530,5 +1535,201 @@ func (lr *loopRun) silenceWithPersonWaiting(sess *ToolSession, idx int) bool {
 	lr.rs.results[idx].Content, lr.rs.results[idx].IsError = silenceSentBack, true
 	Log("[agent_loop] round %d: stay_silent would have left a waiting person with nothing; sent back to the model (reason given: %q)", lr.round, why)
 	lr.emitDiag("silence-sent-back", fmt.Sprintf("The model called stay_silent with no reply and nothing to deliver (its reason: %q). The person was waiting, so it was asked to answer.", why))
+	return false
+}
+
+// --- asking before correcting (replyguard.TripAsk) ---------------------------
+
+// claimAskQuestion puts the turn judge's finding to the model. One line back,
+// in one of two shapes, so the answer is read by the framework rather than
+// argued with: a model asked "are you sure?" in open prose says yes, and
+// what tells a real dispute from self-defence is a result it can point at.
+const claimAskQuestion = "A check read your last reply as saying %q, and found that it did not happen: %s. Were you mistaken? Answer with one line and nothing else. " +
+	"If you were mistaken: MISTAKEN. " +
+	"If it did happen: EVIDENCE: <tool name> | <words copied exactly from that tool's result that show it happened>. " +
+	"Only a result you actually received counts: the words are looked up in your tool results, and a paraphrase will not be found."
+
+// claimAskTimeout bounds the side call. Past it the finding stands and the
+// reply is corrected as it would have been without asking.
+const claimAskTimeout = 90 * time.Second
+
+// claimAskMinQuote is the shortest citation looked up: a few characters are
+// in every tool result and show nothing.
+const claimAskMinQuote = 12
+
+// claimAskResult is what the model said when asked, kept for the correction
+// that follows when it did not stand.
+type claimAskResult struct {
+	outcome string // replyguard.AskAgreed / AskUnbacked; "" when not asked
+	answer  string
+	why     string // for AskUnbacked: what was wrong with the answer
+}
+
+// lead opens the correction with the model's own answer, so the correction
+// reads as the follow-through of what it said rather than an order.
+func (r claimAskResult) lead() string {
+	switch r.outcome {
+	case replyguard.AskAgreed:
+		return "Asked, you said you were mistaken. "
+	case replyguard.AskUnbacked:
+		return "Asked, you disputed it, but " + r.why + ", so the check stands. "
+	}
+	return ""
+}
+
+// trail is what the trail entry adds about the asking.
+func (r claimAskResult) trail() string {
+	switch r.outcome {
+	case replyguard.AskAgreed:
+		return " Asked first, the agent agreed it was mistaken."
+	case replyguard.AskUnbacked:
+		return " Asked first, the agent disputed it, but " + r.why + "."
+	}
+	return ""
+}
+
+// claimStandsWhenAsked puts an unkept-claim finding to the model when the
+// guard is set to Ask on this tier, and reports whether its reply stands: it
+// cited a tool result, and those words are in the record. Anything else (it
+// agreed, cited nothing that is there, gave no usable answer, or could not be
+// asked) leaves the correction to go ahead, with what it said in claimAsk.
+func (lr *loopRun) claimStandsWhenAsked(v TurnClaimVerdict) bool {
+	lr.claimAsk = claimAskResult{}
+	if replyguard.Resolve(correctionUnkeptClaim, lr.replyGuardTier()).OnTrip != replyguard.TripAsk {
+		return false
+	}
+	answer, err := lr.askModel(fmt.Sprintf(claimAskQuestion, truncForLog(v.Claim, 200), strings.TrimRight(strings.TrimSpace(v.Why), ".")))
+	tool, quote, verb := readClaimAnswer(answer)
+	res := claimAskResult{outcome: replyguard.AskUnbacked, answer: answer}
+	switch {
+	case err != nil:
+		res.why = "it could not be asked (" + err.Error() + ")"
+	case verb == "mistaken":
+		res.outcome = replyguard.AskAgreed
+	case verb != "evidence":
+		res.why = "its answer was neither MISTAKEN nor EVIDENCE"
+	case len([]rune(quote)) < claimAskMinQuote:
+		res.why = "it quoted too little of a result to show anything"
+	case !lr.recordHolds(quote):
+		res.why = fmt.Sprintf("%q is in none of its tool results", truncForLog(quote, 120))
+	default:
+		lr.claimStood(v, tool, quote, answer)
+		return true
+	}
+	lr.claimAsk = res
+	v.asked(res.outcome, answer)
+	lr.noteAskOutcome(res.outcome)
+	Debug("[agent_loop] turn judge finding put to the model: %s (%s)", res.outcome, truncForLog(answer, 120))
+	return false
+}
+
+// claimStood lets a reply stand on a citation the record holds: the trail
+// says so, the review record is told it was disputed and stood, and the
+// guard's tally counts it.
+func (lr *loopRun) claimStood(v TurnClaimVerdict, tool, quote, answer string) {
+	from := "a tool result"
+	if tool != "" {
+		from = tool + "'s result"
+	}
+	Debug("[agent_loop] turn judge finding disputed with %s (%q): the reply stands", from, truncForLog(quote, 80))
+	lr.emitDiag("unkept-claim-disputed", fmt.Sprintf("A check read %q as not having happened (%s). Asked, the agent pointed at %s: %q, which is in the record, so the reply stands. Kept for review.",
+		truncForLog(v.Claim, 120), strings.TrimRight(strings.TrimSpace(v.Why), "."), from, truncForLog(quote, 160)))
+	v.asked(replyguard.AskStood, answer)
+	v.settle("unkept-claim-disputed")
+	lr.noteAskOutcome(replyguard.AskStood)
+}
+
+// noteAskOutcome tallies the answer against the sample guardActs just kept.
+func (lr *loopRun) noteAskOutcome(outcome string) {
+	sid := ""
+	if n := len(lr.guardPending); n > 0 && lr.guardPending[n-1].kind == correctionUnkeptClaim {
+		sid = lr.guardPending[n-1].sample
+	}
+	replyguard.RecordAsk(correctionUnkeptClaim, lr.replyGuardModel(), sid, outcome)
+}
+
+// askModel puts one question to the turn's own model, on the turn's own
+// history, as a side call: nothing streams, and neither the question nor the
+// answer joins the history. No tools and no thinking, as the forced final
+// answer is asked, so a one-line answer is all it can give.
+func (lr *loopRun) askModel(question string) (string, error) {
+	if lr.T == nil || lr.T.LLM == nil {
+		return "", errors.New("no model")
+	}
+	hist := append(append([]Message{}, lr.history...), Message{Role: "user", Content: frameworkNoticeTag + question})
+	opts := []ChatOption{WithSystemPrompt(lr.systemPrompt), WithoutAutoDate(), WithThink(false)}
+	if lr.deescalated != "" {
+		opts = append(opts, WithRouteKey(""))
+	} else {
+		if lr.cfg.RouteKey != "" {
+			opts = append(opts, WithRouteKey(lr.cfg.RouteKey))
+		}
+		if lr.cfg.TierOverride != TierUnset {
+			opts = append(opts, WithTierOverride(lr.cfg.TierOverride))
+		}
+	}
+	ctx, cancel := context.WithTimeout(lr.ctx, claimAskTimeout)
+	defer cancel()
+	resp, err := lr.T.LLM.Chat(ctx, hist, opts...)
+	if err != nil {
+		return "", err
+	}
+	if resp == nil {
+		return "", errors.New("no answer")
+	}
+	lr.noteResponse(resp)
+	out := strings.TrimSpace(resp.Content)
+	if out == "" {
+		out = strings.TrimSpace(resp.Reasoning)
+	}
+	return out, nil
+}
+
+// readClaimAnswer reads the one-line answer: verb "mistaken" or "evidence"
+// ("" when it is neither), and for evidence the tool named and the words
+// quoted. The first line that is one of the two counts, markdown aside.
+func readClaimAnswer(answer string) (tool, quote, verb string) {
+	for _, line := range strings.Split(answer, "\n") {
+		line = strings.TrimSpace(strings.Trim(strings.TrimSpace(line), "*_`>"))
+		upper := strings.ToUpper(line)
+		switch {
+		case strings.HasPrefix(upper, "MISTAKEN"):
+			return "", "", "mistaken"
+		case strings.HasPrefix(upper, "EVIDENCE:"):
+			rest := strings.TrimSpace(line[len("EVIDENCE:"):])
+			if t, q, ok := strings.Cut(rest, "|"); ok {
+				tool, rest = strings.TrimSpace(t), q
+			}
+			return tool, strings.Trim(strings.TrimSpace(rest), "\"'`“”"), "evidence"
+		}
+	}
+	return "", "", ""
+}
+
+// recordHolds reports whether quote is in a tool result the model received:
+// this turn's or an earlier one's still in the history, or the earlier work
+// the host keeps. Compared without case and with spacing collapsed, since a
+// copied line rarely keeps every space.
+func (lr *loopRun) recordHolds(quote string) bool {
+	norm := func(s string) string { return strings.Join(strings.Fields(strings.ToLower(s)), " ") }
+	want := norm(quote)
+	if want == "" {
+		return false
+	}
+	has := func(s string) bool { return strings.Contains(norm(s), want) }
+	for _, m := range lr.history {
+		for _, tr := range m.ToolResults {
+			if has(tr.Content) {
+				return true
+			}
+		}
+	}
+	for _, list := range [][]string{lr.turnToolOutputs, lr.cfg.priorWork(), lr.cfg.priorTurnWork()} {
+		for _, s := range list {
+			if has(s) {
+				return true
+			}
+		}
+	}
 	return false
 }

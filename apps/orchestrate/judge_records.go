@@ -37,6 +37,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/replyguard"
 	"github.com/cmcoffee/gohort/core/sections"
 	"github.com/cmcoffee/gohort/core/ui"
 )
@@ -128,6 +129,10 @@ type firingRecord struct {
 	// the retried reply passed, and an excerpt of that reply.
 	Retry      string `json:"retry,omitempty"`
 	RetryReply string `json:"retry_reply,omitempty"`
+	// When the check was set to ask before correcting: what the agent's
+	// answer came to, and the answer itself (left out on a private turn).
+	Asked  string `json:"asked,omitempty"`
+	Answer string `json:"answer,omitempty"`
 	// Hook, Rule and RuleID identify a guardrail firing. RuleID is a short
 	// hash of the rule text, kept even when the text is not, so a private
 	// agent's firings still group by rule.
@@ -550,6 +555,7 @@ func (r *firingRecorder) observe(ev TurnClaimEvidence, v TurnClaimVerdict, ok bo
 	rec := r.newRecord(ev, v)
 	saveFiring(r.db, *rec)
 	out.Acted = func(kind string) { r.acted(rec, kind) }
+	out.Asked = func(outcome, answer string) { r.asked(rec, outcome, answer) }
 	return out
 }
 
@@ -607,6 +613,11 @@ func (r *firingRecorder) acted(rec *firingRecord, kind string) {
 	switch {
 	case kind == "turn-judge-overturned":
 		rec.Outcome = firingOverturned
+	case strings.HasSuffix(kind, "-disputed"):
+		// Asked, the agent cited the record against the check and its
+		// reply stood: the check was overruled, as a closer reading
+		// overrules the first.
+		rec.Outcome, rec.Overturned = firingOverturned, true
 	case strings.HasSuffix(kind, "-uncorrected"):
 		rec.Outcome = firingLetStand
 	case strings.HasSuffix(kind, "-corrected"):
@@ -616,6 +627,26 @@ func (r *firingRecorder) acted(rec *firingRecord, kind string) {
 		// again" is the true account of it.
 		rec.Retry = "the retry was not put before the judge"
 		r.pending = rec
+	}
+	saveFiring(r.db, *rec)
+}
+
+// askedLabels is how the record reads what the agent said when asked.
+var askedLabels = map[string]string{
+	replyguard.AskAgreed:   "it agreed it was mistaken, and was corrected",
+	replyguard.AskStood:    "it disputed the check, citing a tool result that is in the record: the reply stood",
+	replyguard.AskUnbacked: "it disputed the check with nothing the record holds, or gave no usable answer: it was corrected",
+}
+
+// asked is the loop telling the record what the agent said when the finding
+// was put to it. Saved at once: a reply that stood ends the matter here.
+func (r *firingRecorder) asked(rec *firingRecord, outcome, answer string) {
+	defer func() { _ = recover() }()
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	rec.Asked = chFirst(askedLabels[outcome], outcome)
+	if !rec.Private {
+		rec.Answer = firingExcerpt(answer)
 	}
 	saveFiring(r.db, *rec)
 }
@@ -1018,6 +1049,8 @@ func firingsSections() []ui.Section {
 		{Label: "Quoted", Field: "claim", Block: true},
 		{Label: "Reply", Field: "reply", Block: true},
 		{Label: "Trail entry", Field: "detail", Block: true},
+		{Label: "Asked the agent", Field: "asked"},
+		{Label: "Its answer", Field: "answer", Block: true},
 		{Label: "Retry", Field: "retry"},
 		{Label: "Retried reply", Field: "retry_reply", Block: true},
 		{Label: "Rule", Field: "rule"},
@@ -1055,10 +1088,11 @@ func firingsSections() []ui.Section {
 			Title:    "Correction checks",
 			Subtitle: "The checks that catch a model's reply going wrong and send it back: each one's mode per model, what it caught, and every firing in the last 30 days.",
 			Detail: "On corrects the reply. Shadow counts what the guard would have done and leaves the reply alone, which is how to try a guard on a model before trusting it, or to see whether one misfires. Off does not run it; a judge guard then makes no model call. " +
+				"A check that can ask has a second switch. Correct takes the reply back at once. Ask first puts the finding to the agent: if it says it was mistaken it is corrected, and if it points at a tool result that shows the check wrong, and those words are in the record, its reply stands. Either way its answer is filed with the firing below. The row suggests a switch when its record calls for one, and never switches by itself.\n\n" +
 				"The All models row is each guard's default. A model row appears once the guard has fired on that model, or when you set one; its setting wins over the default, and Follow default clears it. Expand a model row for the last replies the guard caught there.\n\n" +
 				"Below that, every firing in the last 30 days: the end-of-turn claim judge, the phrase-list corrections and the guardrails. " +
 				"The judge reads a flagged reply twice, and a conviction the closer reading cleared is counted as overturned: the reply went out as written. " +
-				"A guardrail block that an appeal later lifted is overturned too. A high overturn rate on one finding or one pre-filter arm is the sign that check is too eager.\n\n" +
+				"So is a reply that stood because the agent, asked, pointed at a tool result the record holds (a check set to Ask). A guardrail block that an appeal later lifted is overturned too. A high overturn rate on one finding or one pre-filter arm is the sign that check is too eager.\n\n" +
 				"From a private turn (an agent forced private, Private mode, an incognito session) nothing textual is kept: only the check, the verdicts and the counts.",
 			Wide: true,
 			Body: ui.Stack{Children: append(replyGuardControls(),
@@ -1073,7 +1107,7 @@ func firingsSections() []ui.Section {
 		{
 			Group:    "Agents",
 			Title:    "Overturned firings",
-			Subtitle: "Convictions a closer reading or an appeal cleared, grouped by finding and arm.",
+			Subtitle: "Convictions a closer reading, the agent's cited answer or an appeal cleared, grouped by finding and arm.",
 			Detail:   "Export as test case downloads a record in the judge's own evidence shape, to turn into a regression test. The export names the evidence fields the record does not keep.",
 			Wide:     true,
 			Body: ui.Table{Source: api, RecordsField: "overturned", RowKey: "id", GroupBy: "group",

@@ -415,10 +415,23 @@ type replyGuardRow struct {
 	// Of the recent corrections whose turn has ended: how many got the work
 	// done (a tool ran after), and how many look like misfires (the same
 	// reply came back, or one answering the correction).
-	Fixed    int    `json:"fixed"`
-	Misfired int    `json:"misfired"`
-	Last     string `json:"last,omitempty"`
-	Samples  string `json:"samples,omitempty"`
+	Fixed    int `json:"fixed"`
+	Misfired int `json:"misfired"`
+	// On trip: correct straight away, or ask the agent first. Only a guard
+	// that can ask shows the control (_can_ask).
+	OnTrip  string `json:"_on_trip,omitempty"`
+	CanAsk  bool   `json:"_can_ask,omitempty"`
+	TripOwn bool   `json:"trip_own,omitempty"`
+	// What the agent said each time it was asked.
+	Agreed   int    `json:"agreed,omitempty"`
+	Stood    int    `json:"stood,omitempty"`
+	Unbacked int    `json:"unbacked,omitempty"`
+	Asks     string `json:"asks,omitempty"`
+	// Suggest is what the record says about the on-trip choice, if anything:
+	// a suggestion for the admin, never applied by itself.
+	Suggest string `json:"suggest,omitempty"`
+	Last    string `json:"last,omitempty"`
+	Samples string `json:"samples,omitempty"`
 }
 
 // guardMisfireWarning is the row's warning when most of a guard's recent
@@ -428,6 +441,35 @@ func guardMisfireWarning(misfired, judged int) string {
 		return ""
 	}
 	return fmt.Sprintf("%d of its last %d corrections came back as the same reply, or as a reply to the correction itself: it may be firing on good replies. Read the recent replies in Detail, and consider Shadow.", misfired, judged)
+}
+
+// Thresholds for suggesting an on-trip change. Few enough samples that a
+// suggestion comes while it matters, enough that one bad day does not make
+// one.
+const (
+	suggestAskMisfires = 3 // misfires among the recent corrections, before Ask is suggested
+	suggestCorrectAsks = 8 // asks, before an agent that always agrees suggests Correct
+)
+
+// guardTripSuggestion reads a tier's record against its on-trip choice. It
+// suggests; the admin decides. Moving to a looser response by itself would let
+// a run of bad answers turn a check down with nobody watching.
+func guardTripSuggestion(onTrip string, judged, misfired, agreed, stood, unbacked int) string {
+	asked := agreed + stood + unbacked
+	switch onTrip {
+	case replyguard.TripAsk:
+		if stood >= 2 && stood*2 >= asked {
+			return fmt.Sprintf("The agent's reply stood in %d of %d asks. Read them under Recent firings (Asked the agent): if the check was right, switch back to Correct.", stood, asked)
+		}
+		if asked >= suggestCorrectAsks && (agreed+unbacked)*10 >= asked*9 && stood == 0 {
+			return fmt.Sprintf("The agent never disputed the check with the record in %d asks: asking costs a model call each time and changes nothing here. Consider Correct.", asked)
+		}
+	default:
+		if misfired >= suggestAskMisfires && misfired*2 >= judged {
+			return fmt.Sprintf("%d of its last %d corrections look like misfires on this tier. Consider Ask: the agent is asked first, and a reply it backs with a real tool result stands.", misfired, judged)
+		}
+	}
+	return ""
 }
 
 // guardOutcomeLabel is how the page reads an outcome.
@@ -441,6 +483,8 @@ func guardOutcomeLabel(out string) string {
 		return "the reply answered the correction (likely a misfire)"
 	case replyguard.OutcomeRewritten:
 		return "rewritten, no tool"
+	case replyguard.OutcomeStood:
+		return "asked, the agent cited the record and the reply stood (likely a misfire)"
 	}
 	return ""
 }
@@ -479,7 +523,8 @@ func (T *OrchestrateApp) handleReplyGuards(c *jsonapi.Call) (any, error) {
 			row := replyGuardRow{Key: g.ID + "|" + scope, Guard: g.ID, Group: group, Scope: scope,
 				Mode: string(eff.Mode), Retries: eff.Retries, Editable: g.Editable(), Authored: g.Authored,
 				Note: chFirst(eff.Note, defNote), NoteOwn: hasOwn && own.Note != "", RetriesOwn: hasOwn && own.Retries > 0,
-				ChecksOwn: hasOwn && len(own.Checks) > 0}
+				ChecksOwn: hasOwn && len(own.Checks) > 0,
+				OnTrip:    eff.OnTrip, CanAsk: g.Asks, TripOwn: hasOwn && own.OnTrip != ""}
 			checks := authoredChecks
 			if len(eff.Checks) > 0 {
 				checks = eff.Checks
@@ -515,6 +560,9 @@ func (T *OrchestrateApp) handleReplyGuards(c *jsonapi.Call) (any, error) {
 				}
 				row.Acted += st.Acted
 				row.Shadowed += st.Shadowed
+				row.Agreed += st.Agreed
+				row.Stood += st.Stood
+				row.Unbacked += st.Unbacked
 				if st.Last.After(last) {
 					last = st.Last
 				}
@@ -549,6 +597,12 @@ func (T *OrchestrateApp) handleReplyGuards(c *jsonapi.Call) (any, error) {
 			if w := guardMisfireWarning(row.Misfired, judged); w != "" {
 				row.Warning = strings.TrimSpace(row.Warning + " " + w)
 			}
+			if g.Asks {
+				if n := row.Agreed + row.Stood + row.Unbacked; n > 0 {
+					row.Asks = fmt.Sprintf("Asked %d times: agreed %d, stood %d, disputed with nothing in the record %d.", n, row.Agreed, row.Stood, row.Unbacked)
+				}
+				row.Suggest = guardTripSuggestion(eff.OnTrip, judged, row.Misfired, row.Agreed, row.Stood, row.Unbacked)
+			}
 			row.Samples = strings.TrimSpace(b.String())
 			rows = append(rows, row)
 		}
@@ -578,6 +632,33 @@ func (T *OrchestrateApp) handleReplyGuardMode(c *jsonapi.Call, body map[string]s
 	}
 	Log("[orchestrate.replyguard] %s on %s set to %q", id, scope, body["_mode"])
 	return map[string]any{"ok": true}, nil
+}
+
+// handleReplyGuardTrip sets what a guard does once it trips, on one scope.
+// POST ?id=<guard>|<scope> with {"_on_trip": correct|ask}. Correct on a tier
+// that follows All tiers' Correct is no change, and clears the tier's own.
+func (T *OrchestrateApp) handleReplyGuardTrip(c *jsonapi.Call, body map[string]string) (any, error) {
+	if err := T.requireAdmin(c); err != nil {
+		return nil, err
+	}
+	id, scope := guardScope(c.R)
+	trip := strings.TrimSpace(body["_on_trip"])
+	if err := replyguard.Put(replyguard.Setting{ID: id, Scope: scope, OnTrip: trip}); err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	if scope != replyguard.AllTiers && trip == replyguard.Resolve(id, "").OnTrip {
+		replyguard.ClearPart(id, scope, "on_trip")
+	}
+	Log("[orchestrate.replyguard] %s on %s: on trip %q", id, scope, trip)
+	return map[string]any{"ok": true}, nil
+}
+
+// replyGuardTripOptions is the on-trip control, on a guard that can ask.
+func replyGuardTripOptions() []ui.SelectOption {
+	return []ui.SelectOption{
+		{Value: replyguard.TripCorrect, Label: "Correct"},
+		{Value: replyguard.TripAsk, Label: "Ask first"},
+	}
 }
 
 // handleReplyGuardSetting edits a scope's note, retries and, for a drafted
@@ -703,15 +784,18 @@ func replyGuardControls() []ui.Component {
 				{Field: "last", Label: "Last", Format: "reltime", Mute: true},
 				{Field: "follows", Label: "", Mute: true},
 				{Field: "warning", Label: "", Flex: 3, Line: 2},
+				{Field: "suggest", Label: "", Flex: 3, Line: 2},
 				{Field: "desc", Label: "", Flex: 4, Mute: true, Line: 2},
 			},
 			RowActions: []ui.RowAction{
 				{Type: "segmented", Field: "_mode", PostTo: guards + "/mode?id={_id}", Options: replyGuardModeOptions()},
+				{Type: "segmented", Field: "_on_trip", OnlyIf: "_can_ask", PostTo: guards + "/trip?id={_id}", Options: replyGuardTripOptions()},
 				{Type: "button", Label: "Edit", Compact: true, Method: "client", PostTo: "reply_guard_edit"},
 				{Type: "button", Label: "Remove", Compact: true, OnlyIf: "_override", PostTo: guards + "/clear?id={_id}",
 					Confirm: "Remove this tier's own settings? It follows All tiers again."},
 				ui.Expand("Detail", ui.RecordView{Pairs: []ui.DisplayPair{
 					{Label: "What the model is told", Field: "note_value", Block: true},
+					{Label: "When it was asked first", Field: "asks"},
 					{Label: "When it fires", Field: "fires", Block: true},
 					{Label: "Recent replies it caught, and what each came to", Field: "samples", Block: true},
 				}}),

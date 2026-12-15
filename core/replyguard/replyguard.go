@@ -57,6 +57,24 @@ const (
 	Worker   = "worker"
 )
 
+// What a guard does once it trips, for a guard that can ask (Guard.Asks).
+// Correct takes the reply back and has the model write it again, as every
+// guard always has. Ask puts the finding to the model first: it may say it
+// was mistaken, and then is corrected as before, or point at the tool result
+// that shows the guard wrong, and then its reply stands. An empty setting is
+// Correct, so nothing changes until somebody chooses Ask.
+const (
+	TripCorrect = "correct"
+	TripAsk     = "ask"
+)
+
+// What the model said when a guard asked it.
+const (
+	AskAgreed   = "agreed"   // it said it was mistaken, and was corrected
+	AskStood    = "stood"    // it cited a result that is in the record: the reply stood
+	AskUnbacked = "unbacked" // it disputed the finding with nothing the record holds, or gave no usable answer
+)
+
 // Scopes lists the scopes in the order they are shown.
 func Scopes() []string { return []string{AllTiers, Lead, Worker} }
 
@@ -96,6 +114,10 @@ type Guard struct {
 	// new guard starts in Shadow this way, counting what it would have done
 	// before it is trusted to change a reply.
 	Default Mode `json:"default,omitempty"`
+	// Asks marks a guard that can put its finding to the model before it
+	// corrects (TripAsk): one whose finding the model's own record can
+	// answer, which is not every guard.
+	Asks bool `json:"asks,omitempty"`
 }
 
 // Editable reports whether a setting may replace the guard's note.
@@ -109,7 +131,8 @@ type Setting struct {
 	Mode    Mode    `json:"mode,omitempty"`
 	Note    string  `json:"note,omitempty"`
 	Retries int     `json:"retries,omitempty"`
-	Checks  []Check `json:"checks,omitempty"` // an authored guard's checks for this scope
+	Checks  []Check `json:"checks,omitempty"`  // an authored guard's checks for this scope
+	OnTrip  string  `json:"on_trip,omitempty"` // TripCorrect or TripAsk; "" follows the scope above
 	// SetOn is the model the scope was running when this was set, so a
 	// different model behind the tier later can be pointed out.
 	SetOn string    `json:"set_on,omitempty"`
@@ -117,7 +140,7 @@ type Setting struct {
 }
 
 func (s Setting) empty() bool {
-	return s.Mode == "" && s.Note == "" && s.Retries == 0 && len(s.Checks) == 0
+	return s.Mode == "" && s.Note == "" && s.Retries == 0 && len(s.Checks) == 0 && s.OnTrip == ""
 }
 
 // Effective is a guard's behaviour on one tier, after its settings.
@@ -126,6 +149,7 @@ type Effective struct {
 	Note    string  // "" = the guard's own note
 	Retries int     // always set
 	Checks  []Check // nil = the authored guard's own checks
+	OnTrip  string  // always set: TripCorrect unless a setting chose TripAsk
 }
 
 // Sample is one reply a guard caught.
@@ -149,19 +173,26 @@ const (
 	OutcomeUnchanged = "unchanged" // the same reply came back: nothing was wrong with it
 	OutcomeAnswered  = "answered"  // the reply answered the correction, which the person never saw
 	OutcomeRewritten = "rewritten" // a different reply, no tool: maybe better, maybe not
+	OutcomeStood     = "stood"     // asked, the model cited the record against the guard, and its reply stood
 )
 
 // Misfire reports an outcome that says the guard fired on a reply that was
 // fine.
-func Misfire(outcome string) bool { return outcome == OutcomeUnchanged || outcome == OutcomeAnswered }
+func Misfire(outcome string) bool {
+	return outcome == OutcomeUnchanged || outcome == OutcomeAnswered || outcome == OutcomeStood
+}
 
 // Stat is one guard's firings on one model, and the tier that model served.
 type Stat struct {
-	ID       string    `json:"id"`
-	Model    string    `json:"model"`
-	Tier     string    `json:"tier,omitempty"`
-	Acted    int       `json:"acted"`
-	Shadowed int       `json:"shadowed"`
+	ID       string `json:"id"`
+	Model    string `json:"model"`
+	Tier     string `json:"tier,omitempty"`
+	Acted    int    `json:"acted"`
+	Shadowed int    `json:"shadowed"`
+	// What the model said each time the guard asked it (TripAsk).
+	Agreed   int       `json:"agreed,omitempty"`
+	Stood    int       `json:"stood,omitempty"`
+	Unbacked int       `json:"unbacked,omitempty"`
 	Last     time.Time `json:"last"`
 	Samples  []Sample  `json:"samples,omitempty"`
 }
@@ -312,7 +343,7 @@ func Resolve(id, tier string) Effective {
 	mu.Lock()
 	defer mu.Unlock()
 	loadSettingsLocked()
-	eff := Effective{Mode: On, Retries: DefaultRetries}
+	eff := Effective{Mode: On, Retries: DefaultRetries, OnTrip: TripCorrect}
 	if i, ok := byID[id]; ok && guards[i].Default != "" {
 		eff.Mode = guards[i].Default
 	}
@@ -328,6 +359,9 @@ func Resolve(id, tier string) Effective {
 		}
 		if len(s.Checks) > 0 {
 			eff.Checks = s.Checks
+		}
+		if s.OnTrip != "" {
+			eff.OnTrip = s.OnTrip
 		}
 	}
 	if s, ok := settings[key(id, AllTiers)]; ok {
@@ -401,6 +435,15 @@ func Put(s Setting) error {
 	default:
 		return fmt.Errorf("mode must be on, off or shadow, not %q", s.Mode)
 	}
+	switch s.OnTrip {
+	case "", TripCorrect:
+	case TripAsk:
+		if !g.Asks {
+			return fmt.Errorf("%s cannot ask: its finding is not one the model's record can answer", g.Name)
+		}
+	default:
+		return fmt.Errorf("on trip must be correct or ask, not %q", s.OnTrip)
+	}
 	if s.Retries < 0 || s.Retries > MaxRetries {
 		return fmt.Errorf("retries must be between 1 and %d", MaxRetries)
 	}
@@ -433,6 +476,9 @@ func Put(s Setting) error {
 	if len(s.Checks) > 0 {
 		merged.Checks = s.Checks
 	}
+	if s.OnTrip != "" {
+		merged.OnTrip = s.OnTrip
+	}
 	merged.At = time.Now()
 	if s.Scope != AllTiers {
 		merged.SetOn = current[s.Scope]
@@ -444,8 +490,8 @@ func Put(s Setting) error {
 	return nil
 }
 
-// ClearPart resets one part of a scope's setting ("mode", "note", "retries"
-// or "checks") so it follows the scope above again.
+// ClearPart resets one part of a scope's setting ("mode", "note", "retries",
+// "checks" or "on_trip") so it follows the scope above again.
 func ClearPart(id, scope, part string) {
 	mu.Lock()
 	defer mu.Unlock()
@@ -464,6 +510,8 @@ func ClearPart(id, scope, part string) {
 		s.Retries = 0
 	case "checks":
 		s.Checks = nil
+	case "on_trip":
+		s.OnTrip = ""
 	}
 	if s.empty() {
 		delete(settings, k)
@@ -591,12 +639,50 @@ func Outcome(id, model, sampleID, after string, toolRan bool) string {
 		if st.Samples[i].ID != sampleID {
 			continue
 		}
+		// Settled when it was asked: the reply that went out is the one it
+		// caught, and "the same reply came back" would say less than that.
+		if st.Samples[i].Outcome == OutcomeStood {
+			return OutcomeStood
+		}
 		out := ClassifyOutcome(st.Samples[i].Text, after, toolRan)
 		st.Samples[i].After, st.Samples[i].Outcome = tail(after, maxSampleChars), out
 		store.Set(statsTable, k, st)
 		return out
 	}
 	return ""
+}
+
+// RecordAsk tallies what the model said when the guard asked it (AskAgreed,
+// AskStood or AskUnbacked). A reply that stood is also the sample's outcome,
+// since nothing replaced it. sampleID is RecordSample's, "" when none.
+func RecordAsk(id, model, sampleID, answer string) {
+	model = NormalizeModel(model)
+	mu.Lock()
+	defer mu.Unlock()
+	if store == nil {
+		return
+	}
+	k := key(id, model)
+	var st Stat
+	if !store.Get(statsTable, k, &st) {
+		return
+	}
+	switch answer {
+	case AskAgreed:
+		st.Agreed++
+	case AskStood:
+		st.Stood++
+		for i := range st.Samples {
+			if sampleID != "" && st.Samples[i].ID == sampleID {
+				st.Samples[i].Outcome = OutcomeStood
+			}
+		}
+	case AskUnbacked:
+		st.Unbacked++
+	default:
+		return
+	}
+	store.Set(statsTable, k, st)
 }
 
 // ClassifyOutcome says what a correction of caught came to, given the reply

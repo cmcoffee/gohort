@@ -1,11 +1,15 @@
 package orchestrate
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"os"
 	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/replyguard"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
@@ -146,5 +150,60 @@ func TestAGuardRowWarnsWhenItMostlyMisfires(t *testing.T) {
 	}
 	if w := guardMisfireWarning(3, 4); !strings.Contains(w, "3 of its last 4") || !strings.Contains(w, "Shadow") {
 		t.Errorf("warning = %q", w)
+	}
+}
+
+// The record suggests an on-trip change and never makes one: Ask when most
+// recent corrections look like misfires, Correct when an asked agent never
+// backs a dispute, and a second look when its replies keep standing.
+func TestTheGuardRowSuggestsAnOnTripChange(t *testing.T) {
+	for _, c := range []struct {
+		name                                      string
+		trip                                      string
+		judged, misfired, agreed, stood, unbacked int
+		want                                      string
+	}{
+		{"quiet", replyguard.TripCorrect, 4, 1, 0, 0, 0, ""},
+		{"misfiring", replyguard.TripCorrect, 5, 3, 0, 0, 0, "Consider Ask"},
+		{"misfiring, unset", "", 6, 3, 0, 0, 0, "Consider Ask"},
+		{"too few to say", replyguard.TripCorrect, 2, 2, 0, 0, 0, ""},
+		{"misfires, but the fewer part", replyguard.TripCorrect, 8, 3, 0, 0, 0, ""},
+		{"always agrees", replyguard.TripAsk, 0, 0, 7, 0, 1, "Consider Correct"},
+		{"agrees, early", replyguard.TripAsk, 0, 0, 5, 0, 0, ""},
+		{"keeps standing", replyguard.TripAsk, 0, 0, 1, 3, 0, "switch back to Correct"},
+		{"one stood", replyguard.TripAsk, 0, 0, 6, 1, 1, ""},
+	} {
+		got := guardTripSuggestion(c.trip, c.judged, c.misfired, c.agreed, c.stood, c.unbacked)
+		if (c.want == "") != (got == "") || !strings.Contains(got, c.want) {
+			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// The on-trip switch sets one scope, refuses a guard that cannot ask, and a
+// tier set back to what All tiers says follows it again.
+func TestTheOnTripSwitchSetsOneScope(t *testing.T) {
+	replyguard.SetStore(&DBase{Store: kvlite.MemStore()})
+	defer replyguard.SetStore(nil)
+	app := &OrchestrateApp{}
+	post := func(id, trip string) error {
+		r := httptest.NewRequest(http.MethodPost, "/x?id="+url.QueryEscape(id), nil)
+		_, err := app.handleReplyGuardTrip(&jsonapi.Call{W: httptest.NewRecorder(), R: r}, map[string]string{"_on_trip": trip})
+		return err
+	}
+	if err := post("unkept-claim|worker", replyguard.TripAsk); err != nil {
+		t.Fatal(err)
+	}
+	if replyguard.Resolve("unkept-claim", "worker").OnTrip != replyguard.TripAsk || replyguard.Resolve("unkept-claim", "lead").OnTrip != replyguard.TripCorrect {
+		t.Error("Ask on the worker must stay on the worker")
+	}
+	if err := post("unfinished-reply|*", replyguard.TripAsk); err == nil {
+		t.Error("a guard that cannot ask took Ask")
+	}
+	if err := post("unkept-claim|worker", replyguard.TripCorrect); err != nil {
+		t.Fatal(err)
+	}
+	if _, own := replyguard.SettingFor("unkept-claim", "worker"); own {
+		t.Error("a tier set back to what All tiers says should follow it, not keep its own")
 	}
 }

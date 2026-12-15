@@ -825,3 +825,92 @@ func TestAnAllClearReplyIsCountedInShadowAndCorrectedWhenOn(t *testing.T) {
 		t.Errorf("the rewrite is offered no tools: %d", n)
 	}
 }
+
+// The contradiction guard ships on (the owner skipped shadow): the reply is
+// struck and the model asked to check first, with its tools still offered,
+// since the lookup it skipped is the remedy. Set to shadow, the finding is
+// counted and the reply goes out as written.
+func TestAContradictionIsCorrectedByDefaultAndCountedInShadow(t *testing.T) {
+	replyguard.SetStore(guardStore{})
+	defer replyguard.SetStore(nil)
+	run := func() (*Response, *correctionHooks, *FakeLLM) {
+		stub := &FakeLLM{Turns: []FakeTurn{
+			{Content: "That's a bit early: the new console isn't even out yet."},
+			{Content: "You're right, it came out last month.", Repeat: true},
+		}}
+		app := &AppCore{LLM: stub, LeadLLM: stub}
+		h := &correctionHooks{}
+		judged := 0
+		search := AgentToolDef{Tool: Tool{Name: "web_search", Description: "Search the web."},
+			Handler: func(context.Context, map[string]any) (string, error) { return "ok", nil }}
+		resp, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "They already hacked the new console."}}, h.wire(AgentLoopConfig{
+			Tools:     []AgentToolDef{search},
+			MaxRounds: 6,
+			TurnClaimJudge: func(ev TurnClaimEvidence) (TurnClaimVerdict, bool) {
+				judged++
+				if judged == 1 {
+					return TurnClaimVerdict{Contradicts: "the new console isn't even out yet", UserSaid: "They already hacked the new console."}, true
+				}
+				return TurnClaimVerdict{}, true
+			},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if judged == 0 {
+			t.Fatal("the judge never ran, so this proves nothing")
+		}
+		return resp, h, stub
+	}
+	count := func() (acted, shadowed int) {
+		for _, st := range replyguard.Stats() {
+			if st.ID == correctionContradicts {
+				acted, shadowed = acted+st.Acted, shadowed+st.Shadowed
+			}
+		}
+		return
+	}
+
+	resp, h, stub := run()
+	if stub.Calls() != 2 || len(h.struck) != 1 || !strings.Contains(h.struck[0], "without checking") || !h.sawDiag("contradiction-corrected") {
+		t.Fatalf("on, it strikes and asks again: calls=%d struck=%v diags=%v", stub.Calls(), h.struck, h.diags)
+	}
+	if !strings.Contains(resp.Content, "came out last month") {
+		t.Errorf("the second reply is what goes out: %q", resp.Content)
+	}
+	sent := stub.Sent(1)
+	note := sent[len(sent)-1].Content
+	if !strings.Contains(note, "isn't even out yet") || !strings.Contains(note, "They already hacked") || !strings.Contains(note, "check it now") {
+		t.Errorf("the correction quotes both and asks for the check: %q", note)
+	}
+	if n := len(stub.Config(1).Tools); n == 0 {
+		t.Error("the retry must keep its tools: the lookup is the remedy")
+	}
+	if a, _ := count(); a != 1 {
+		t.Errorf("on, it counts what it did: acted=%d", a)
+	}
+
+	if err := replyguard.Put(replyguard.Setting{ID: correctionContradicts, Scope: replyguard.AllTiers, Mode: replyguard.Shadow}); err != nil {
+		t.Fatal(err)
+	}
+	resp, h, stub = run()
+	if stub.Calls() != 1 || !strings.Contains(resp.Content, "isn't even out yet") || len(h.struck) != 0 {
+		t.Errorf("in shadow the reply goes out as written: calls=%d reply=%q struck=%v", stub.Calls(), resp.Content, h.struck)
+	}
+	if _, s := count(); s != 1 {
+		t.Errorf("in shadow it counts what it would have done: shadowed=%d", s)
+	}
+	if err := replyguard.Put(replyguard.Setting{ID: correctionContradicts, Scope: replyguard.AllTiers, Mode: replyguard.On}); err != nil {
+		t.Fatal(err)
+	}
+	// The judge is consulted for this question alone when every other
+	// finding it makes is turned off.
+	for _, id := range []string{correctionUnkeptClaim, correctionMachinery, correctionAllClear} {
+		if err := replyguard.Put(replyguard.Setting{ID: id, Scope: replyguard.AllTiers, Mode: replyguard.Off}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, h, _ = run(); !h.sawDiag("contradiction-corrected") {
+		t.Errorf("with the other findings off, the contradiction is still checked: diags=%v", h.diags)
+	}
+}

@@ -289,3 +289,81 @@ func TestAGuardStartsInItsDefaultMode(t *testing.T) {
 		t.Errorf("cleared, it goes back to its default: %q", m)
 	}
 }
+
+// On trip is Correct until set, Ask only on a guard that can ask, set per
+// tier like the rest, and cleared back to what the scope above says.
+func TestWhatAGuardDoesOnTripIsASetting(t *testing.T) {
+	SetStore(memStore{})
+	defer SetStore(nil)
+	Register(Guard{ID: "t-asks", Name: "Asks", Asks: true})
+	Register(Guard{ID: "t-plain", Name: "Plain"})
+	if e := Resolve("t-asks", Worker); e.OnTrip != TripCorrect {
+		t.Errorf("unset is Correct: %+v", e)
+	}
+	if err := Put(Setting{ID: "t-plain", Scope: AllTiers, OnTrip: TripAsk}); err == nil {
+		t.Error("a guard that cannot ask was set to Ask")
+	}
+	if err := Put(Setting{ID: "t-asks", Scope: AllTiers, OnTrip: "argue"}); err == nil {
+		t.Error("an on-trip choice that is not one was taken")
+	}
+	if err := Put(Setting{ID: "t-asks", Scope: Worker, OnTrip: TripAsk}); err != nil {
+		t.Fatal(err)
+	}
+	if Resolve("t-asks", Worker).OnTrip != TripAsk || Resolve("t-asks", Lead).OnTrip != TripCorrect {
+		t.Errorf("the worker's Ask must not reach the lead: worker %+v lead %+v", Resolve("t-asks", Worker), Resolve("t-asks", Lead))
+	}
+	// Setting another part leaves it as it was.
+	if err := Put(Setting{ID: "t-asks", Scope: Worker, Retries: 3}); err != nil || Resolve("t-asks", Worker).OnTrip != TripAsk {
+		t.Errorf("a retries change undid Ask: %v %+v", err, Resolve("t-asks", Worker))
+	}
+	ClearPart("t-asks", Worker, "on_trip")
+	if e := Resolve("t-asks", Worker); e.OnTrip != TripCorrect || e.Retries != 3 {
+		t.Errorf("clearing on trip clears only it: %+v", e)
+	}
+	ClearPart("t-asks", Worker, "retries")
+	if _, ok := SettingFor("t-asks", Worker); ok {
+		t.Error("a setting with nothing left in it should be gone")
+	}
+	// A setting holding only Ask keeps it when another part is cleared.
+	if err := Put(Setting{ID: "t-asks", Scope: Lead, OnTrip: TripAsk}); err != nil {
+		t.Fatal(err)
+	}
+	ClearPart("t-asks", Lead, "mode")
+	if Resolve("t-asks", Lead).OnTrip != TripAsk {
+		t.Error("clearing the mode threw away the tier's Ask")
+	}
+}
+
+// What the model said when asked is tallied, and a reply that stood is its
+// sample's outcome, kept when the turn's end classifies the sample again.
+func TestWhatTheModelSaidWhenAskedIsTallied(t *testing.T) {
+	SetStore(memStore{})
+	defer SetStore(nil)
+	Register(Guard{ID: "t-asks", Name: "Asks", Asks: true})
+	stood := RecordSample("t-asks", Worker, "m1", "I emailed it.", true)
+	RecordAsk("t-asks", "m1", stood, AskStood)
+	other := RecordSample("t-asks", Worker, "m1", "I saved it.", true)
+	RecordAsk("t-asks", "m1", other, AskAgreed)
+	RecordAsk("t-asks", "m1", "", AskUnbacked)
+	RecordAsk("t-asks", "m1", "", "shrugged")
+	if got := Outcome("t-asks", "m1", stood, "I emailed it.", false); got != OutcomeStood {
+		t.Errorf("a reply that stood was reclassified as %q", got)
+	}
+	var st Stat
+	for _, s := range Stats() {
+		if s.ID == "t-asks" {
+			st = s
+		}
+	}
+	if st.Agreed != 1 || st.Stood != 1 || st.Unbacked != 1 {
+		t.Errorf("tallies: %+v", st)
+	}
+	for _, smp := range st.Samples {
+		if smp.ID == other && smp.Outcome == OutcomeStood {
+			t.Error("an agreed ask marked its sample as stood")
+		}
+	}
+	if !Misfire(OutcomeStood) {
+		t.Error("a reply that stood is counted with the misfires")
+	}
+}

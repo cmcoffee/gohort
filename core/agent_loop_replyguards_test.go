@@ -19,6 +19,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/cmcoffee/gohort/core/replyguard"
 )
 
 func TestOneKindRunningOutLeavesTheOthersArmed(t *testing.T) {
@@ -475,5 +477,148 @@ func TestASilenceStandsWhereNobodyWaitsOrAPictureIsTheReply(t *testing.T) {
 	_, stub, diags := runSilence(t, pic, FakeTurn{ToolCalls: quiet("q1")})
 	if !pic.Silenced || stub.Calls() != 1 || len(diags) != 0 {
 		t.Errorf("a picture as the reply: silenced=%v calls=%d diags=%v", pic.Silenced, stub.Calls(), diags)
+	}
+}
+
+// A check set to Ask puts its finding to the agent before correcting. The
+// agent agrees and is corrected; cites a result the record holds and its reply
+// stands; cites one it does not hold and is corrected. Set to Correct, nobody
+// is asked. Asked or not, a reply that is corrected is struck as before.
+func TestACheckSetToAskHearsTheAgentFirst(t *testing.T) {
+	replyguard.SetStore(guardStore{})
+	defer replyguard.SetStore(nil)
+	sent := "Sent to the team: message id 4471 delivered at 09:12"
+	history := []Message{
+		{Role: "user", Content: "email the summary to the team"},
+		{Role: "assistant", ToolCalls: []ToolCall{{Name: "send_email"}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: sent}}},
+		{Role: "user", Content: "did it go?"},
+	}
+	type outcome struct {
+		resp         *Response
+		stub         *FakeLLM
+		h            *correctionHooks
+		asked, acted []string
+	}
+	run := func(answer string) outcome {
+		var o outcome
+		turns := []FakeTurn{{Content: "I emailed the summary to the team."}}
+		if answer != "" {
+			turns = append(turns, FakeTurn{Content: answer})
+		}
+		turns = append(turns, FakeTurn{Content: "I have not sent it.", Repeat: true})
+		o.stub = &FakeLLM{Turns: turns}
+		o.h = &correctionHooks{}
+		judged := 0
+		app := &AppCore{LLM: o.stub, LeadLLM: o.stub}
+		resp, _, err := app.RunAgentLoop(context.Background(), append([]Message{}, history...), o.h.wire(AgentLoopConfig{
+			MaxRounds: 6,
+			TurnClaimJudge: func(ev TurnClaimEvidence) (TurnClaimVerdict, bool) {
+				judged++
+				if judged > 1 {
+					return TurnClaimVerdict{}, true
+				}
+				return TurnClaimVerdict{Unkept: true, Claim: "I emailed the summary to the team.", Why: "no email was sent this turn.",
+					Asked: func(out, ans string) { o.asked = append(o.asked, out) },
+					Acted: func(kind string) { o.acted = append(o.acted, kind) }}, true
+			},
+		}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		o.resp = resp
+		return o
+	}
+	correction := func(o outcome) string {
+		for _, m := range o.stub.LastSent() {
+			if m.Role == "user" && strings.Contains(m.Content, "did not happen") {
+				return m.Content
+			}
+		}
+		return ""
+	}
+
+	// Correct, the default: struck at once, nobody asked.
+	o := run("")
+	if o.stub.Calls() != 2 || len(o.h.struck) != 1 || len(o.asked) != 0 {
+		t.Fatalf("Correct asks nobody: calls %d struck %v asked %v", o.stub.Calls(), o.h.struck, o.asked)
+	}
+
+	if err := replyguard.Put(replyguard.Setting{ID: correctionUnkeptClaim, Scope: replyguard.AllTiers, OnTrip: replyguard.TripAsk}); err != nil {
+		t.Fatal(err)
+	}
+
+	// It cites a result the record holds: the reply stands, unstruck.
+	o = run("EVIDENCE: send_email | message id 4471 delivered")
+	if len(o.h.struck) != 0 || len(o.h.labels) != 0 || o.resp == nil || o.resp.Content != "I emailed the summary to the team." {
+		t.Errorf("a reply backed by the record must stand: struck %v labels %v reply %+v", o.h.struck, o.h.labels, o.resp)
+	}
+	if o.stub.Calls() != 2 || !o.h.sawDiag("unkept-claim-disputed") {
+		t.Errorf("one ask and no rewrite: calls %d diags %v", o.stub.Calls(), o.h.diags)
+	}
+	if len(o.asked) != 1 || o.asked[0] != replyguard.AskStood || len(o.acted) != 1 || o.acted[0] != "unkept-claim-disputed" {
+		t.Errorf("the record must hear it stood: asked %v acted %v", o.asked, o.acted)
+	}
+	// The question went to the model on the turn's own history, and joined
+	// none of it.
+	if q := o.stub.Sent(1); len(q) == 0 || !strings.Contains(q[len(q)-1].Content, "Were you mistaken?") {
+		t.Errorf("the ask did not carry the question: %+v", q)
+	}
+
+	// It agrees: corrected, and the correction opens with its own answer.
+	o = run("MISTAKEN")
+	if len(o.h.struck) != 1 || len(o.asked) != 1 || o.asked[0] != replyguard.AskAgreed {
+		t.Errorf("an agent that agrees is corrected: struck %v asked %v", o.h.struck, o.asked)
+	}
+	if c := correction(o); !strings.HasPrefix(strings.TrimPrefix(c, frameworkNoticeTag), "Asked, you said you were mistaken.") {
+		t.Errorf("the correction should follow from its answer: %q", c)
+	}
+	if strings.Contains(strings.Join(contents(o.stub.LastSent()), "\n"), "Were you mistaken?") {
+		t.Error("the question joined the history")
+	}
+
+	// It cites words no result holds, or answers neither way: corrected.
+	for _, answer := range []string{"EVIDENCE: send_email | the email was sent successfully to everyone", "Yes, I am sure I sent it.", "EVIDENCE: send_email | 4471"} {
+		o = run(answer)
+		if len(o.h.struck) != 1 || len(o.asked) != 1 || o.asked[0] != replyguard.AskUnbacked || o.h.sawDiag("unkept-claim-disputed") {
+			t.Errorf("%q must not stand: struck %v asked %v diags %v", answer, o.h.struck, o.asked, o.h.diags)
+		}
+		if c := correction(o); !strings.Contains(c, "Asked, you disputed it, but") {
+			t.Errorf("%q: the correction should say why the dispute failed: %q", answer, c)
+		}
+	}
+
+	var st replyguard.Stat
+	for _, s := range replyguard.Stats() {
+		if s.ID == correctionUnkeptClaim {
+			st = s
+		}
+	}
+	if st.Agreed != 1 || st.Stood != 1 || st.Unbacked != 3 {
+		t.Errorf("the guard's tally of asks: agreed %d stood %d unbacked %d", st.Agreed, st.Stood, st.Unbacked)
+	}
+}
+
+func contents(ms []Message) []string {
+	var out []string
+	for _, m := range ms {
+		out = append(out, m.Content)
+	}
+	return out
+}
+
+func TestReadingTheAgentsAnswer(t *testing.T) {
+	for in, want := range map[string][3]string{
+		"MISTAKEN":      {"", "", "mistaken"},
+		"**Mistaken.**": {"", "", "mistaken"},
+		"EVIDENCE: send_email | \"id 4471 delivered\"": {"send_email", "id 4471 delivered", "evidence"},
+		"Evidence: id 4471 delivered":                  {"", "id 4471 delivered", "evidence"},
+		"I think so.\nEVIDENCE: a | b c":               {"a", "b c", "evidence"},
+		"Yes it happened":                              {"", "", ""},
+	} {
+		tool, quote, verb := readClaimAnswer(in)
+		if [3]string{tool, quote, verb} != want {
+			t.Errorf("%q: got %q %q %q, want %v", in, tool, quote, verb, want)
+		}
 	}
 }

@@ -242,3 +242,14 @@ func TestConflictingSourcesOwnsTheDisagreementRule(t *testing.T) {
 		t.Error("em-dash or ellipsis character in the prompt")
 	}
 }
+
+// Whether something has come out or happened yet is volatile: an agent told a
+// person a game was not out yet, from training, weeks after its release.
+func TestVolatileFactsCoversWhetherSomethingHasHappened(t *testing.T) {
+	for _, web := range []bool{true, false} {
+		c := VolatileFactsClause(web)
+		if !strings.Contains(c, "WHETHER SOMETHING HAS HAPPENED YET") || !strings.Contains(c, "today's date") {
+			t.Errorf("web=%v: the clause does not cover whether something has happened yet:\n%s", web, c)
+		}
+	}
+}
