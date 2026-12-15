@@ -289,7 +289,7 @@ func TestASlowDashboardLoadIsLogged(t *testing.T) {
 			t.Errorf("missing %q in:\n%s", want, got)
 		}
 	}
-	if strings.Contains(got, "in the page:") {
+	if strings.Contains(got, "in the page:") || strings.Contains(got, "unloaded") || strings.Contains(got, "started running") {
 		t.Errorf("a report with no marks named some: %s", got)
 	}
 	if strings.Contains(got, "band=apps") {
@@ -311,6 +311,33 @@ func TestASlowDashboardLoadIsLogged(t *testing.T) {
 		"the window was hidden as it loaded, first shown at 6900ms", "long tasks 300ms in all, the longest 200ms", "sent as it was left, at 9000ms"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "started running") {
+		t.Errorf("a page whose head ran 40ms after it arrived was called late: %s", got)
+	}
+
+	// A page that sat for seconds after it arrived says so, with when the
+	// page before it was unloaded, or that it gave no time.
+	for _, c := range []struct {
+		body string
+		want []string
+	}{
+		{`{"page":"dashboard","first":200,"html":202,"ready":11886,"loaded":11887,"head":11825,"us":11790,"ue":11820}`,
+			[]string{"it started running 11623ms after it arrived;", "the page before was unloaded from 11790ms to 11820ms"}},
+		{`{"page":"dashboard","first":200,"html":202,"ready":11886,"loaded":11887,"head":11825}`,
+			[]string{"it started running 11623ms after it arrived, and the page before gave no unload time"}},
+	} {
+		pageTimingMu.Lock()
+		delete(pageTimingLast, mePat)
+		pageTimingMu.Unlock()
+		n := len(*lines)
+		f.post(t, mePageTimingPath, c.body)
+		got := strings.Join((*lines)[n:], "\n")
+		for _, want := range c.want {
+			if !strings.Contains(got, want) {
+				t.Errorf("missing %q in:\n%s", want, got)
+			}
 		}
 	}
 	w := httptest.NewRecorder()
@@ -384,7 +411,7 @@ global.window = {addEventListener: function(ev, fn) { on[ev] = fn; }};
 global.setTimeout = function(fn) { fn(); };
 global.fetch = function(url, opts) { sent.push(opts.body); return {then: function() {}}; };
 global.performance = {now: function() { return clock; }, getEntriesByType: function(kind) {
-  if (kind === 'navigation') return [{fetchStart: 0, requestStart: 10, responseStart: 160, responseEnd: 170, domContentLoadedEventEnd: 7100, loadEventEnd: ` + itoaTest(loaded) + `}];
+  if (kind === 'navigation') return [{fetchStart: 0, requestStart: 10, responseStart: 160, responseEnd: 170, unloadEventStart: 180, unloadEventEnd: 195, domContentLoadedEventEnd: 7100, loadEventEnd: ` + itoaTest(loaded) + `}];
   if (kind === 'paint') return [{name: 'first-contentful-paint', startTime: 7150}];
   return [];
 }};
@@ -410,7 +437,7 @@ console.log(sent.length === 0 ? 'NONE' : sent.join(' | '));
 	}
 	got := run(7200, 7300, false)
 	for _, want := range []string{`"head":210`, `"body":7000`, `"cards":7050`, `"setup":7050`, `"script":7090`,
-		`"paint":7150`, `"hidden":true`, `"shown":300`, `"left":0`} {
+		`"paint":7150`, `"hidden":true`, `"shown":300`, `"left":0`, `"us":180`, `"ue":195`} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %s in %s", want, got)
 		}

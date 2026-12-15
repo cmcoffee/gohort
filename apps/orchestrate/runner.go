@@ -602,10 +602,19 @@ func (pr *planRun) askUserToolDef() AgentToolDef {
 			// the question when it came as a list (askQuestionArgs): reading
 			// only the documented shapes turned a multiple-choice question
 			// into raw JSON with the choices gone.
-			pr.capturedQuest, pr.capturedOptions = askQuestionArgs(args)
-			if v, ok := args["multi"].(bool); ok {
-				pr.capturedMulti = v
+			quest, options := askQuestionArgs(args)
+			multi, _ := args["multi"].(bool)
+			// Choices announced and none sent: multi says pick several, and
+			// there is nothing to pick. Relayed, the person got "Two things
+			// before I let it run unattended." with neither thing, and the
+			// turn ended waiting on an answer to nothing. Refused, the agent
+			// sends the choices while it still has them.
+			if multi && len(options) == 0 {
+				t.turnDiag("ask-choices-missing", "The agent asked with multi=true and no options; nothing was shown and it was asked to send the choices.")
+				return "", errors.New("nothing was shown: multi is true but options is empty, so the person would get a question with nothing to pick. Send the choices as options=[...], use ask_user_form for several questions, or drop multi for a typed answer")
 			}
+			pr.capturedQuest, pr.capturedOptions = quest, options
+			pr.capturedMulti = multi
 			// If plan is provided, set up the build-plan state + emit
 			// the orchestrate_plan SSE block before the ask card lands.
 			// Lets Builder make ONE tool call at Phase 2 end instead of

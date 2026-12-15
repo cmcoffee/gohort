@@ -73,3 +73,26 @@ func TestQuestionsWithTheirOwnChoicesAreAForm(t *testing.T) {
 		t.Errorf("a mixed list became a form: %v", steps)
 	}
 }
+
+// multi=true with no options announces choices and sends none: Wren asked
+// "Two things before I let it run unattended." that way, and the person got
+// the sentence and nothing to answer. Refused, with nothing relayed.
+func TestAQuestionThatPromisesChoicesAndSendsNoneIsRefused(t *testing.T) {
+	pr, _ := emitFixture()
+	cancelled := false
+	pr.cancelOrch = func() { cancelled = true }
+	_, err := pr.askUserToolDef().Handler(context.Background(), map[string]any{"question": "Two things before I let it run unattended.", "multi": true})
+	if err == nil || cancelled || pr.capturedQuest != "" {
+		t.Fatalf("relayed a question with no choices: err %v, cancelled %v, question %q", err, cancelled, pr.capturedQuest)
+	}
+	pr, _ = emitFixture()
+	pr.cancelOrch = func() { cancelled = true }
+	if _, err := pr.askUserToolDef().Handler(context.Background(), map[string]any{"question": "Which sources?", "multi": true, "options": []any{"Hugging Face", "NVIDIA blog"}}); err != nil || !pr.capturedMulti || len(pr.capturedOptions) != 2 {
+		t.Errorf("a multi-select with its choices was not relayed: %v %v %v", err, pr.capturedMulti, pr.capturedOptions)
+	}
+	pr, _ = emitFixture()
+	pr.cancelOrch = func() {}
+	if _, err := pr.askUserToolDef().Handler(context.Background(), map[string]any{"question": "What should it watch?"}); err != nil || pr.capturedQuest == "" {
+		t.Errorf("an open question was refused: %v", err)
+	}
+}

@@ -199,7 +199,10 @@ const browserZoneScript = `<script>(function(){try{var z=Intl.DateTimeFormat().r
 // apart, not where between, so the page marks its own way through (see
 // loadMarkScript): the head started, the body reached, the cards drawn, its
 // setup done, panel.js run. With them go the first paint, whether the window
-// was hidden as it loaded, and the long tasks the browser saw. A page left
+// was hidden as it loaded, the long tasks the browser saw, and when the page
+// before it was unloaded: in the desktop app the page left and the page opened
+// share one thread, so a page that started running seconds after it arrived
+// may have been waiting on the one before to let go. A page left
 // before the four seconds are up (one slow load ended in a click away two
 // seconds after it finished) reports as it goes, saying when it was left.
 const pageTimingScript = `<script>(function(){try{
@@ -222,7 +225,7 @@ var reqs=early.slice(0,8).map(function(e){return{u:e.name,s:ms(e.startTime),q:ms
 var paint=0;(performance.getEntriesByType('paint')||[]).forEach(function(p){if(p.name==='first-contentful-paint')paint=p.startTime;});
 fetch('` + mePageTimingPath + `',{method:'POST',credentials:'same-origin',keepalive:true,headers:{'Content-Type':'application/json'},
 body:JSON.stringify({page:'dashboard',queued:ms(n.requestStart-n.fetchStart),first:ms(n.responseStart),html:ms(n.responseEnd),
-ready:ms(n.domContentLoadedEventEnd),loaded:ms(n.loadEventEnd),reqs:reqs,
+ready:ms(n.domContentLoadedEventEnd),loaded:ms(n.loadEventEnd),us:ms(n.unloadEventStart),ue:ms(n.unloadEventEnd),reqs:reqs,
 head:ms(marks.head),body:ms(marks.body),cards:ms(marks.cards),setup:ms(marks.setup),script:ms(marks.script),paint:ms(paint),
 hidden:!!marks.hidden,shown:ms(marks.shown),long:ms(marks.long),longest:ms(marks.longest),left:left?Math.max(1,ms(now)):0})});}
 window.addEventListener('load',function(){setTimeout(function(){send(false);},4000);});
@@ -265,7 +268,11 @@ type pageTimingReport struct {
 	Long    int  `json:"long"`
 	Longest int  `json:"longest"`
 	Left    int  `json:"left"`
-	Reqs    []struct {
+	// When the page before this one was unloaded, from the browser's own
+	// navigation timing; both 0 when there was none or it was another site's.
+	UnloadStart int `json:"us"`
+	UnloadEnd   int `json:"ue"`
+	Reqs        []struct {
 		URL      string `json:"u"`
 		Start    int    `json:"s"`
 		Queued   int    `json:"q"`
@@ -350,6 +357,17 @@ func (rep pageTimingReport) inPage() string {
 	var out string
 	if len(at) > 0 {
 		out = "; in the page: " + strings.Join(at, ", ")
+	}
+	// A page that arrived and then sat before its first line ran: say how
+	// long, and what the page before it was doing meanwhile.
+	if rep.Head > 0 && rep.HTML > 0 && rep.Head-rep.HTML >= 1000 {
+		out += fmt.Sprintf("; it started running %dms after it arrived", rep.Head-rep.HTML)
+		if rep.UnloadEnd == 0 {
+			out += ", and the page before gave no unload time"
+		}
+	}
+	if rep.UnloadEnd > 0 {
+		out += fmt.Sprintf("; the page before was unloaded from %dms to %dms", rep.UnloadStart, rep.UnloadEnd)
 	}
 	if rep.Hidden {
 		if rep.Shown > 0 {
