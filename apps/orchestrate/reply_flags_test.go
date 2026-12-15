@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/activity"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/replyguard"
 	"github.com/cmcoffee/snugforge/kvlite"
@@ -205,5 +206,68 @@ func TestTheOnTripSwitchSetsOneScope(t *testing.T) {
 	}
 	if _, own := replyguard.SettingFor("unkept-claim", "worker"); own {
 		t.Error("a tier set back to what All tiers says should follow it, not keep its own")
+	}
+}
+
+// A change to what a reply check does goes in the activity log under who
+// made it, by the check's name: its mode, what it does once it trips, its
+// settings, and a drafted check going into use, out of it, or away.
+func TestAReplyCheckChangeIsInTheActivityLog(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return db }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	replyguard.SetStore(&DBase{Store: kvlite.MemStore()})
+	defer replyguard.SetStore(nil)
+	app := &OrchestrateApp{}
+	call := func(target string) *jsonapi.Call {
+		return &jsonapi.Call{W: httptest.NewRecorder(), R: httptest.NewRequest(http.MethodPost, target, nil), User: "root"}
+	}
+	g, ok := replyguard.Lookup("unkept-claim")
+	if !ok {
+		t.Fatal("the unkept-claim check is not registered")
+	}
+	id := url.QueryEscape("unkept-claim|worker")
+	if _, err := app.handleReplyGuardMode(call("/x?id="+id), map[string]string{"_mode": "shadow"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.handleReplyGuardTrip(call("/x?id="+id), map[string]string{"_on_trip": replyguard.TripAsk}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := app.handleReplyGuardSetting(call("/x?id="+id), struct {
+		Note    string `json:"note"`
+		Retries int    `json:"retries"`
+		Checks  string `json:"checks"`
+	}{Retries: 2}); err != nil {
+		t.Fatal(err)
+	}
+	a := replyguard.Authored{ID: "authored-log", Name: "Stops on a colon", Status: replyguard.StatusDraft, Correction: "x",
+		Checks: []replyguard.Check{{Kind: "last_line_ends_with", Params: map[string]string{"endings": ":"}}}}
+	replyguard.SaveAuthored(a)
+	for _, action := range []string{"enable", "disable", "delete"} {
+		if _, err := app.handleAuthoredGuard(call("/x?id="+a.ID+"&action="+action), nil); err != nil {
+			t.Fatalf("%s: %v", action, err)
+		}
+	}
+
+	var got []string
+	for _, e := range activity.List(db, activity.Filter{Kind: activity.Settings}) {
+		if e.User != "root" {
+			t.Errorf("a reply check change should name who made it: %+v", e)
+		}
+		got = append(got, e.Detail)
+	}
+	all := strings.Join(got, "\n")
+	for _, want := range []string{
+		`reply check "` + g.Name + `" on the worker tier: set to shadow`,
+		`reply check "` + g.Name + `" on the worker tier: once it trips, ask first`,
+		`reply check "` + g.Name + `" on the worker tier: settings edited: 2 retries`,
+		`drafted reply check "Stops on a colon" put to use`,
+		`drafted reply check "Stops on a colon" taken out of use`,
+		`drafted reply check "Stops on a colon" deleted`,
+	} {
+		if !strings.Contains(all, want) {
+			t.Errorf("missing %q in:\n%s", want, all)
+		}
 	}
 }

@@ -44,8 +44,10 @@ const connectionsHTML = `<div id="acct-conns" class="acct-conns">Loading...</div
     btn.disabled = true; var orig = btn.textContent; btn.textContent = '...';
     return fetch(API, {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body: JSON.stringify(body)})
       .then(function(r){ if(!r.ok && r.status!==204) return r.text().then(function(t){ throw new Error(t||('HTTP '+r.status)); }); load();
-        // An own credential's "Needs its key" badge sits in the API list above.
-        if (window.uiInvalidate) window.uiInvalidate('api/credentials'); })
+        // An own credential's "Needs its key" badge sits on its row under
+        // Integrations, which reads api/integrations; api/credentials is the
+        // forms in that row's dialogs.
+        if (window.uiInvalidate) window.uiInvalidate(['api/credentials', 'api/integrations']); })
       .catch(function(e){ btn.disabled=false; btn.textContent=orig; window.uiAlert('Failed: '+(e&&e.message||e)); });
   }
   // kind rides along: one of your own credentials can share a name with one

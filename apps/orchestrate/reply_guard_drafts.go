@@ -30,6 +30,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/activity"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/replyguard"
 	"github.com/cmcoffee/gohort/core/sections"
@@ -409,17 +410,31 @@ func (T *OrchestrateApp) handleAuthoredGuard(c *jsonapi.Call, body *struct {
 		if _, set := replyguard.SettingFor(id, replyguard.AllTiers); !set {
 			_ = replyguard.Put(replyguard.Setting{ID: id, Scope: replyguard.AllTiers, Mode: replyguard.Shadow})
 		}
+		recordDraftedGuard(r, c.User, a, "put to use")
 	case "disable":
 		if a.Status == replyguard.StatusActive {
 			a.Status = replyguard.StatusDraft
 			replyguard.SaveAuthored(a)
+			recordDraftedGuard(r, c.User, a, "taken out of use")
 		}
 	case "delete":
 		replyguard.DeleteAuthored(id)
+		recordDraftedGuard(r, c.User, a, "deleted")
 	default:
 		return nil, jsonapi.BadRequest("action must be redraft, test, enable, disable or delete")
 	}
 	return map[string]any{"ok": true}, nil
+}
+
+// recordDraftedGuard writes a drafted reply check going into use, out of
+// it, or away to the activity log. Drafting and testing are not changes:
+// nothing catches or lets through anything differently until it is used.
+func recordDraftedGuard(r *http.Request, user string, a replyguard.Authored, what string) {
+	name := strings.TrimSpace(a.Name)
+	if name == "" {
+		name = a.ID
+	}
+	RecordActivity(r, activity.Settings, user, fmt.Sprintf("drafted reply check %q %s", name, what))
 }
 
 var spinFrames = []rune("⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏")

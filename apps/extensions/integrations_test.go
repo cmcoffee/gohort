@@ -321,3 +321,26 @@ func TestAKindOnlyGivesWhatItCan(t *testing.T) {
 		}
 	}
 }
+
+// Saving a key or a login's values under Connected accounts redraws the
+// Integrations list, whose row carries the "Needs its key" badge. Connected
+// accounts once refreshed only api/credentials, the list's address before
+// API rows moved into Integrations, so a saved login kept its badge until
+// the page was reloaded.
+func TestASavedKeyRedrawsTheIntegrationsList(t *testing.T) {
+	app, req := authedExtensions(t)
+	serve(app)
+	const list = "api/integrations"
+	b, _ := json.Marshal(app.integrationsSection(req("GET", "/extensions"), "alice"))
+	if !strings.Contains(string(b), `"source":"`+list+`"`) {
+		t.Fatalf("the Integrations list no longer reads %s; this test and Connected accounts' refresh both follow it", list)
+	}
+	start := strings.Index(connectionsHTML, "function post(")
+	end := strings.Index(connectionsHTML, "function save(")
+	if start < 0 || end < start {
+		t.Fatal("the Connected accounts post is not where this test looks")
+	}
+	if !strings.Contains(connectionsHTML[start:end], "'"+list+"'") {
+		t.Errorf("a save under Connected accounts does not refresh %q, the list with the badge", list)
+	}
+}

@@ -26,6 +26,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/activity"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/replyguard"
 	"github.com/cmcoffee/gohort/core/sections"
@@ -631,6 +632,7 @@ func (T *OrchestrateApp) handleReplyGuardMode(c *jsonapi.Call, body map[string]s
 		return nil, jsonapi.BadRequest(err.Error())
 	}
 	Log("[orchestrate.replyguard] %s on %s set to %q", id, scope, body["_mode"])
+	recordGuardChange(r, c.User, id, scope, "set to "+guardModeWord(strings.TrimSpace(body["_mode"])))
 	return map[string]any{"ok": true}, nil
 }
 
@@ -650,6 +652,7 @@ func (T *OrchestrateApp) handleReplyGuardTrip(c *jsonapi.Call, body map[string]s
 		replyguard.ClearPart(id, scope, "on_trip")
 	}
 	Log("[orchestrate.replyguard] %s on %s: on trip %q", id, scope, trip)
+	recordGuardChange(c.R, c.User, id, scope, "once it trips, "+guardTripWord(trip))
 	return map[string]any{"ok": true}, nil
 }
 
@@ -711,7 +714,70 @@ func (T *OrchestrateApp) handleReplyGuardSetting(c *jsonapi.Call, body struct {
 		replyguard.ClearPart(id, scope, "checks")
 	}
 	Log("[orchestrate.replyguard] %s on %s edited", id, scope)
+	recordGuardChange(r, c.User, id, scope, guardSettingWords(set))
 	return map[string]any{"ok": true}, nil
+}
+
+// recordGuardChange writes a change to a reply check's settings to the
+// activity log, by the check's name: what a check catches and lets through
+// is an administrator's change worth a record of who made it.
+func recordGuardChange(r *http.Request, user, id, scope, what string) {
+	RecordActivity(r, activity.Settings, user, fmt.Sprintf("reply check %q on %s: %s", guardName(id), guardScopeWords(scope), what))
+}
+
+// guardName is a reply check as the admin page names it.
+func guardName(id string) string {
+	if a, ok := replyguard.LoadAuthored(id); ok && strings.TrimSpace(a.Name) != "" {
+		return a.Name
+	}
+	if g, ok := replyguard.Lookup(id); ok && strings.TrimSpace(g.Name) != "" {
+		return g.Name
+	}
+	return id
+}
+
+func guardScopeWords(scope string) string {
+	if scope == "" || scope == replyguard.AllTiers {
+		return "all tiers"
+	}
+	return "the " + scope + " tier"
+}
+
+func guardModeWord(mode string) string {
+	if mode == "" {
+		return "follow the scope above"
+	}
+	return mode
+}
+
+func guardTripWord(trip string) string {
+	switch trip {
+	case replyguard.TripAsk:
+		return "ask first"
+	case replyguard.TripCorrect:
+		return "correct"
+	}
+	return "follow the scope above"
+}
+
+// guardSettingWords says what a settings edit left in place: a note,
+// retries and checks of the scope's own, or each one following the scope
+// above.
+func guardSettingWords(set replyguard.Setting) string {
+	var parts []string
+	if set.Note != "" {
+		parts = append(parts, "its own correction note")
+	}
+	if set.Retries > 0 {
+		parts = append(parts, fmt.Sprintf("%d retries", set.Retries))
+	}
+	if len(set.Checks) > 0 {
+		parts = append(parts, fmt.Sprintf("%d check(s) of its own", len(set.Checks)))
+	}
+	if len(parts) == 0 {
+		return "settings edited, all following the scope above"
+	}
+	return "settings edited: " + strings.Join(parts, ", ")
 }
 
 func mustJSON(v any) string {

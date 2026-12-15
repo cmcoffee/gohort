@@ -22,6 +22,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/activity"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	rules "github.com/cmcoffee/gohort/core/prompts"
 	"github.com/cmcoffee/gohort/core/ui"
@@ -102,8 +103,10 @@ func (a *AdminApp) handleGlobalRulesSave(c *jsonapi.Call, req struct {
 	// A rule's exceptions travel with its text: the ones sent, or, when none
 	// were sent, the ones it had. A rule whose wording changed starts with
 	// none, and an exception naming no rule there is dropped, said in the log.
+	before := rules.GlobalRules()
+	wasDepth, wasOpen, wasStream := rules.GlobalRulesDepth(), rules.GlobalRulesFailOpen(), rules.GlobalRulesStreaming()
 	kept := map[string]rules.StyleRule{}
-	for _, r := range rules.GlobalRules() {
+	for _, r := range before {
 		kept[r.Text] = r
 	}
 	var sent map[string][]string
@@ -168,7 +171,72 @@ func (a *AdminApp) handleGlobalRulesSave(c *jsonapi.Call, req struct {
 	}
 	Log("[admin] global rules saved by %s: %d, checked %s, if unchecked %s", c.User, len(list),
 		rules.GlobalRulesDepth(), uncheckedWord(rules.GlobalRulesFailOpen()))
+	changes := rulesListChange(before, list, true)
+	if d := rules.GlobalRulesDepth(); d != wasDepth {
+		changes = append(changes, fmt.Sprintf("checked %s (was %s)", d, wasDepth))
+	}
+	if o := rules.GlobalRulesFailOpen(); o != wasOpen {
+		changes = append(changes, fmt.Sprintf("if unchecked %s (was %s)", uncheckedWord(o), uncheckedWord(wasOpen)))
+	}
+	if s := rules.GlobalRulesStreaming(); s != wasStream {
+		changes = append(changes, fmt.Sprintf("checked %s (was %s)", streamWord(s), streamWord(wasStream)))
+	}
+	if len(changes) > 0 {
+		RecordActivity(c.R, activity.Settings, c.User, "changed the Always rules: "+strings.Join(changes, "; "))
+	}
 	return map[string]any{"ok": true}, nil
+}
+
+// rulesListChange says how a rule list changed, by count: rules added and
+// removed, and (withExceptions) rules kept whose exceptions changed. The
+// activity log carries counts, not the rules' words: the list is on its
+// page, and a log line per edit should not become a second copy of it.
+func rulesListChange(before, after []rules.StyleRule, withExceptions bool) []string {
+	// Matched by text: an Always rule's key is its position, and a shipped
+	// Style rule reworded here is switched off and the new wording saved as
+	// a rule of the deployment's own, so a rewording is one removed and one
+	// added, which is what it did.
+	was := map[string]rules.StyleRule{}
+	for _, r := range before {
+		was[r.Text] = r
+	}
+	is := map[string]bool{}
+	added, excepted := 0, 0
+	for _, r := range after {
+		is[r.Text] = true
+		old, had := was[r.Text]
+		switch {
+		case !had:
+			added++
+		case withExceptions && (old.ExceptOwner != r.ExceptOwner || strings.Join(old.Except, "\n") != strings.Join(r.Except, "\n")):
+			excepted++
+		}
+	}
+	removed := 0
+	for text := range was {
+		if !is[text] {
+			removed++
+		}
+	}
+	var out []string
+	if added > 0 {
+		out = append(out, fmt.Sprintf("added %d", added))
+	}
+	if removed > 0 {
+		out = append(out, fmt.Sprintf("removed %d", removed))
+	}
+	if excepted > 0 {
+		out = append(out, fmt.Sprintf("exceptions changed on %d", excepted))
+	}
+	return out
+}
+
+// streamWord is when the Always rules are checked, as the log says it.
+func streamWord(live bool) string {
+	if live {
+		return "as the reply streams"
+	}
+	return "once the reply is done"
 }
 
 // ruleException is one exception row: the Always rule it belongs to, by its
@@ -197,8 +265,12 @@ func (a *AdminApp) handleStyleRules(c *jsonapi.Call) (any, error) {
 func (a *AdminApp) handleStyleRulesSave(c *jsonapi.Call, req struct {
 	Rules string `json:"rules"`
 }) (any, error) {
+	before := rules.EnabledStyleRules()
 	on, edited, custom := saveStyleRules(splitRuleLines(req.Rules))
 	Log("[admin] style rules saved by %s: %d shipped live (%d edited), %d custom", c.User, on, edited, custom)
+	if changes := rulesListChange(before, rules.EnabledStyleRules(), false); len(changes) > 0 {
+		RecordActivity(c.R, activity.Settings, c.User, "changed the Style rules: "+strings.Join(changes, "; "))
+	}
 	return map[string]any{"ok": true}, nil
 }
 

@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/activity"
 	rules "github.com/cmcoffee/gohort/core/prompts"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
@@ -375,5 +376,78 @@ func TestTheAlwaysRulesOfferTheToolsTheyMayBeBoundTo(t *testing.T) {
 	}
 	if !strings.Contains(tags.Choices[0].Label, "every search that leaves the network") {
 		t.Errorf("the group is not said in words: %q", tags.Choices[0].Label)
+	}
+}
+
+// A change to either rules list goes in the activity log under who made it,
+// by count rather than the rules' words, and a save that changes nothing
+// adds nothing.
+func TestARulesChangeIsInTheActivityLog(t *testing.T) {
+	store := &DBase{Store: kvlite.MemStore()}
+	SetPromptOverrideDB(store)
+	t.Cleanup(func() { SetPromptOverrideDB(nil) })
+	shipped := rules.BuiltinStyleRules()
+	if len(shipped) < 2 {
+		t.Skip("needs two shipped style rules")
+	}
+	db := &DBase{Store: kvlite.MemStore()}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return db }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	AuthSetUser(db, "root", "pw", true)
+	tok := AuthCreateSession(db, "root")
+	a := &AdminApp{db: db}
+	mux := http.NewServeMux()
+	a.registerRulesRoutes(mux)
+	post := func(path string, body any) {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		r := httptest.NewRequest("POST", path, strings.NewReader(string(b)))
+		r.AddCookie(&http.Cookie{Name: "gohort_session", Value: tok})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		if w.Code/100 != 2 {
+			t.Fatalf("%s: %d %s", path, w.Code, w.Body.String())
+		}
+	}
+	logged := func() []string {
+		var out []string
+		for _, e := range activity.List(db, activity.Filter{Kind: activity.Settings}) {
+			if e.User != "root" {
+				t.Errorf("a rules change should name who made it: %+v", e)
+			}
+			out = append(out, e.Detail)
+		}
+		return out
+	}
+	law, other := "Do not share customer names.", "Refuse illegal actions."
+	post("/api/global-rules", map[string]any{"rules": law + "\n" + other})
+	post("/api/global-rules", map[string]any{"rules": law + "\nNever share an address.", "depth": rules.RuleDepthThorough,
+		"exceptions": []map[string]string{{"rule": law, "condition": "the owner asks about their own"}}})
+	post("/api/global-rules", map[string]any{"rules": law + "\nNever share an address."})
+	// The rules stay; only the shipped Style rule's wording changes.
+	style := []string{}
+	for _, r := range rules.EnabledStyleRules() {
+		style = append(style, r.Text)
+	}
+	post("/api/style-rules", map[string]string{"rules": strings.Join(style, "\n")})
+	style[1] = style[1] + " Reworded."
+	post("/api/style-rules", map[string]string{"rules": strings.Join(style, "\n")})
+
+	got := strings.Join(logged(), "\n")
+	for _, want := range []string{
+		"changed the Always rules: added 2",
+		"changed the Always rules: added 1; removed 1; exceptions changed on 1; checked "+rules.RuleDepthThorough+" (was ",
+		"changed the Style rules: added 1; removed 1",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in:\n%s", want, got)
+		}
+	}
+	if n := len(logged()); n != 3 {
+		t.Errorf("a save that changes nothing should add nothing: %d entries\n%s", n, got)
+	}
+	if strings.Contains(got, "customer names") {
+		t.Error("the rules' own words reached the activity log")
 	}
 }
