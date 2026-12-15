@@ -89,3 +89,20 @@ func TestTheFleetPageRendersWithNothingSet(t *testing.T) {
 		t.Error("the page does not say what it is about")
 	}
 }
+
+// The dashboard's Waiting on you opens this page, so its requests come with
+// what answers them. They once came without, and the owner had to find the
+// agent's own page to approve.
+func TestTheFleetPageAnswersWhatIsWaiting(t *testing.T) {
+	app, _, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	r := httptest.NewRequest(http.MethodGet, "/agent/all/access", nil)
+	w := httptest.NewRecorder()
+	app.renderFleetSecurity(w, asUser(r, "alice"), "alice", nil)
+	page := w.Body.String()
+	for _, verb := range []string{"approve", "always", "deny", "not-now"} {
+		if !strings.Contains(page, "/api/console/approvals/"+verb+"?id=") {
+			t.Errorf("the all-agents page cannot %s a waiting request", verb)
+		}
+	}
+}

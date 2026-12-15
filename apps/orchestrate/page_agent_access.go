@@ -380,6 +380,53 @@ func (ap *accessPage) sections() []ui.Section {
 	return out
 }
 
+// requestActions is what answers a waiting request, on an agent's Security
+// page and on the all-agents page alike: one list, so the page the dashboard
+// opens for "Waiting on you" cannot show the requests without the buttons
+// that answer them, as it once did. Ported from the card list one for one,
+// conditions included. These unblock a stopped run, so a control that
+// silently stopped appearing would leave a turn waiting with no way to
+// answer it.
+func requestActions(T *OrchestrateApp) []ui.RowAction {
+	approve := T.WebPrefix() + "/api/console/approvals/approve?id={_id}"
+	always := T.WebPrefix() + "/api/console/approvals/always?id={_id}"
+	deny := T.WebPrefix() + "/api/console/approvals/deny?id={_id}"
+	notNow := T.WebPrefix() + "/api/console/approvals/not-now?id={_id}"
+	return []ui.RowAction{
+		// A ONE-TIME decision (activating a drafted sub-agent, a Builder
+		// job run as the owner):
+		// approving it consumes the authorization, so "once" and
+		// "always" have nothing to mean.
+		{Type: "button", Label: "Approve", Variant: "success", OnlyIf: "_oneshot",
+			PostTo:  approve,
+			Confirm: "Approve this request, as described?"},
+		{Type: "button", Label: "Allow once", OnlyIf: "_request", HideIf: "_oneshot",
+			PostTo:  approve,
+			Confirm: "Approve and run this once?"},
+		{Type: "button", Label: "Always allow", Variant: "success", OnlyIf: "_request", HideIf: "_oneshot",
+			PostTo:  always,
+			Confirm: "Approve, run, and always allow this in future?"},
+		{Type: "button", Label: "Deny", Variant: "danger", OnlyIf: "_request",
+			PostTo: deny},
+		// An agent's proposal: its no is kept, so it is not
+		// proposed again; Not now is a no that lapses.
+		{Type: "button", Label: "Add it", Variant: "success", OnlyIf: "_proposal",
+			PostTo: approve},
+		{Type: "button", Label: "Not now", OnlyIf: "_proposal",
+			PostTo: notNow},
+		{Type: "button", Label: "No", Variant: "danger", OnlyIf: "_proposal",
+			PostTo: deny},
+		// An OFFER, not a request: nothing is blocked on it and
+		// the tool already works. It never borrows approval
+		// verbs, and neither button is destructive enough to
+		// need a confirm.
+		{Type: "button", Label: "Scope it", Variant: "success", OnlyIf: "_suggestion",
+			PostTo: approve},
+		{Type: "button", Label: "Dismiss", OnlyIf: "_suggestion",
+			PostTo: deny},
+	}
+}
+
 // requestsSections is the Requests tab's sections, from "Waiting on you" on.
 func (ap *accessPage) requestsSections() []ui.Section {
 	return []ui.Section{
@@ -402,39 +449,8 @@ func (ap *accessPage) requestsSections() []ui.Section {
 				// included. These unblock a stopped run, so a control that
 				// silently stopped appearing would leave a turn waiting
 				// with no way to answer it.
-				RowActions: []ui.RowAction{
-					// A ONE-TIME decision (activating a drafted sub-agent, a Builder
-					// job run as the owner):
-					// approving it consumes the authorization, so "once" and
-					// "always" have nothing to mean.
-					{Type: "button", Label: "Approve", Variant: "success", OnlyIf: "_oneshot",
-						PostTo:  ap.approveURL,
-						Confirm: "Approve this request, as described?"},
-					{Type: "button", Label: "Allow once", OnlyIf: "_request", HideIf: "_oneshot",
-						PostTo:  ap.approveURL,
-						Confirm: "Approve and run this once?"},
-					{Type: "button", Label: "Always allow", Variant: "success", OnlyIf: "_request", HideIf: "_oneshot",
-						PostTo:  ap.alwaysURL,
-						Confirm: "Approve, run, and always allow this in future?"},
-					{Type: "button", Label: "Deny", Variant: "danger", OnlyIf: "_request",
-						PostTo: ap.denyURL},
-					// An agent's proposal: its no is kept, so it is not
-					// proposed again; Not now is a no that lapses.
-					{Type: "button", Label: "Add it", Variant: "success", OnlyIf: "_proposal",
-						PostTo: ap.approveURL},
-					{Type: "button", Label: "Not now", OnlyIf: "_proposal",
-						PostTo: ap.notNowURL},
-					{Type: "button", Label: "No", Variant: "danger", OnlyIf: "_proposal",
-						PostTo: ap.denyURL},
-					// An OFFER, not a request: nothing is blocked on it and
-					// the tool already works. It never borrows approval
-					// verbs, and neither button is destructive enough to
-					// need a confirm.
-					{Type: "button", Label: "Scope it", Variant: "success", OnlyIf: "_suggestion",
-						PostTo: ap.approveURL},
-					{Type: "button", Label: "Dismiss", OnlyIf: "_suggestion",
-						PostTo: ap.denyURL},
-				},
+				// Shared with the all-agents page, which answers the same requests.
+				RowActions: requestActions(ap.T),
 			},
 		},
 	}

@@ -128,6 +128,9 @@ func (T *OrchestrateApp) renderFleetSecurity(w http.ResponseWriter, r *http.Requ
 						{Field: "Detail", Label: "", Mute: true},
 						{Field: "Requested", Label: "Asked", Mute: true},
 					},
+					// The dashboard's Waiting on you opens this page: the
+					// requests come with what answers them.
+					RowActions: requestActions(T),
 				},
 			},
 		},
