@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/effort"
 	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
@@ -1231,7 +1232,7 @@ func agentMutationParams(includeID bool) map[string]ToolParam {
 		"build_notes":              {Type: "string", Description: "Top-level only: notes for whoever changes this family next (purpose, binding decisions and why, open items). Never shown to the agent. Rewrite whole; max 3000 chars."},
 		"ingest_attachments":       {Type: "boolean", Description: "Extracted text from uploaded documents (PDF/DOCX/text) is ALSO ingested into the agent's knowledge store under topic=\"attachments\", searchable in later sessions. For document-Q&A agents whose uploads are referenced repeatedly. Default false."},
 		"think":                    {Type: "string", Description: "Reasoning override: \"on\", \"off\", or \"auto\" (the route decides). Create defaults: top-level \"on\", sub-agents (owned_by set) \"off\"; update keeps the stored value when omitted. \"on\" for planners/synthesizers, \"off\" for lookups, transformers, routers. When effort is set, effort takes precedence and this is ignored."},
-		"effort":                   {Type: "string", Description: "Reasoning effort: \"off\", \"low\", \"medium\" or \"high\"; \"default\" follows the deployment's setting for the model tier. The everyday reasoning control: each model gets its own dial. Takes precedence over think (\"off\" = no reasoning, any other level = reasoning on); an explicit think_budget still wins over it. \"low\" for lookups and routers, \"high\" for hard planning or analysis. Update keeps the stored value when omitted."},
+		"effort":                   {Type: "string", Description: "Reasoning effort: \"off\", \"low\", \"medium\", \"high\", \"xhigh\" or \"max\"; \"default\" follows the deployment's setting for the model tier. The everyday reasoning control: each model gets its own dial. Takes precedence over think (\"off\" = no reasoning, any other level = reasoning on); an explicit think_budget still wins over it. \"low\" for lookups and routers, \"high\" for hard planning or analysis. Update keeps the stored value when omitted."},
 		"intake_form": {
 			Type:        "array",
 			Description: "Intake form shown on the first turn of every new session (chat input hidden until submitted). Values pack into a markdown user message; file fields upload as attachments (PDF/DOCX text-extracted, images to vision). Each entry: {name, label, type, placeholder, help, required, options, allow_other}. type: \"text\" (default), \"textarea\", \"select\" (one), \"checklist\" (many, comma-joined), \"number\", \"file\", \"button\" (submits immediately with the label as value). options feeds select/checklist/button; allow_other (checklist only) adds an \"Other:\" free-text row. Omit for chat-first agents.",
@@ -1435,11 +1436,13 @@ func parseEffortArg(args map[string]any) (level string, ok bool) {
 	if !present || v == nil {
 		return "", false
 	}
-	switch l := strings.ToLower(strings.TrimSpace(fmt.Sprint(v))); l {
-	case "off", "low", "medium", "high":
-		return l, true
+	l := strings.ToLower(strings.TrimSpace(fmt.Sprint(v)))
+	switch l {
 	case "default", "auto", "":
 		return "", true
+	}
+	if effort.Norm(l) != "" {
+		return l, true
 	}
 	return "", false
 }

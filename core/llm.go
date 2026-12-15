@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmcoffee/gohort/core/effort"
 	"github.com/cmcoffee/gohort/core/keystore"
 	"github.com/cmcoffee/gohort/core/textutil"
 	"github.com/cmcoffee/snugforge/apiclient"
@@ -808,8 +809,12 @@ type ChatConfig struct {
 	MaxRetries   *int
 	Think        *bool  // Enable/disable thinking for thinking models (nil = model default)
 	ThinkBudget  *int   // Per-call thinking token budget; overrides global ThinkingBudget when set. 0 = ignored.
-	Effort       string // Provider-neutral reasoning level: "off" | "low" | "medium" | "high"; "" = the tier's DefaultEffort. An explicit ThinkBudget or Think=false outranks it (see resolveEffort).
+	Effort       string // Provider-neutral reasoning level: "off" | "low" | "medium" | "high" | "xhigh" | "max"; "" = the tier's DefaultEffort. An explicit ThinkBudget or Think=false outranks it (see resolveEffort).
 	RouteKey     string // Routing stage key; LeadChat may downgrade to worker based on config.
+	// effortCeiling is the tier's maximum effort, set by resolveEffort with
+	// Effort, so a client choosing among the words a model takes goes no
+	// higher than the tier allows (effort.Word).
+	effortCeiling string
 	// TierOverride pins this call's tier regardless of what RouteKey's stage
 	// says — the per-call form of AgentLoopConfig.TierOverride, and the only
 	// way that pin can reach the STREAMING path, which resolves the tier from
@@ -1044,7 +1049,8 @@ func WithThinkBudget(n int) ChatOption {
 }
 
 // WithEffort sets the provider-neutral reasoning level for this call: "off",
-// "low", "medium" or "high". An explicit WithThinkBudget or WithThink(false) on
+// "low", "medium", "high", "xhigh" or "max" (core/effort). Each client sends
+// the nearest word the model takes. An explicit WithThinkBudget or WithThink(false) on
 // the same call wins over it. See resolveEffort for the whole precedence.
 func WithEffort(level string) ChatOption {
 	return func(c *ChatConfig) { c.Effort = level }
@@ -1058,34 +1064,18 @@ const (
 	effortLow    = "low"
 	effortMedium = "medium"
 	effortHigh   = "high"
+	effortXHigh  = effort.XHigh
+	effortMax    = effort.Max
 )
 
 // effortRank orders the levels so a tier's MaxEffort can cap them. 0 means
 // "not a level".
-func effortRank(level string) int {
-	switch level {
-	case effortOff:
-		return 1
-	case effortLow:
-		return 2
-	case effortMedium:
-		return 3
-	case effortHigh:
-		return 4
-	}
-	return 0
-}
+func effortRank(level string) int { return effort.Rank(level) }
 
 // normEffort trims and lowercases a level and returns "" for anything that is
 // not one, so a stray value in a stored record reads as "not set" rather than
 // reaching a provider as a parameter it rejects.
-func normEffort(level string) string {
-	l := strings.ToLower(strings.TrimSpace(level))
-	if effortRank(l) == 0 {
-		return ""
-	}
-	return l
-}
+func normEffort(level string) string { return effort.Norm(level) }
 
 // effortTier is one tier's admin effort settings (LLMProviderConfig
 // DefaultEffort / MaxEffort), carried by every client so each resolves a call
@@ -1134,6 +1124,7 @@ func resolveEffort(cfg *ChatConfig, def, max string) {
 		level = m
 	}
 	cfg.Effort = level
+	cfg.effortCeiling = normEffort(max)
 	on := level != effortOff
 	if !on || cfg.Think == nil {
 		cfg.Think = &on
@@ -1316,7 +1307,7 @@ type LLMProviderConfig struct {
 	NoThinkPrependUser   bool // llama.cpp: prepend "/no_think " to last user message. Default false (same reasoning as PrependSystem).
 	NoThinkBudget        int  // llama.cpp: thinking_budget_tokens value when NoThinkSendBudget is true. 0 = llamacppNoThinkDefaultBudget (512).
 	// DefaultEffort is the effort a call on this tier gets when it names none
-	// ("" = model default, else off/low/medium/high). MaxEffort caps any level
+	// ("" = model default, else off/low/medium/high/xhigh/max). MaxEffort caps any level
 	// a call or agent asks for ("" = no cap). Neither touches an explicit
 	// token budget: ThinkingBudget above stays the llama.cpp ceiling.
 	DefaultEffort string

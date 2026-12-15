@@ -304,7 +304,7 @@ type AgentRecord struct {
 	ThinkBudget int `json:"think_budget,omitempty"`
 
 	// Effort is the provider-neutral reasoning level for this agent's calls:
-	// "off", "low", "medium" or "high"; "" = the tier's admin default. The
+	// "off", "low", "medium", "high", "xhigh" or "max"; "" = the tier's admin default. The
 	// everyday control: each provider maps it to its own dial (Claude effort
 	// or a budget table, OpenAI reasoning_effort, a llama.cpp / Gemini budget).
 	// ThinkBudget, when set, is the advanced override and wins. Applied by

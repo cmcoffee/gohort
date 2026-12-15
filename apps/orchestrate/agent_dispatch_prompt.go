@@ -5,6 +5,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/effort"
 )
 
 // dispatchPriorReports is the standing activity dispatchSystemPrompt shows the
@@ -159,10 +160,10 @@ func resolveDispatchThink(target AgentRecord) bool {
 // level means yes. Without this an agent at effort "high" whose Think was left
 // "off" would never reason, since a call with thinking off ignores effort.
 func (a AgentRecord) thinkMode() string {
-	switch strings.ToLower(strings.TrimSpace(a.Effort)) {
-	case "off":
+	switch e := effort.Norm(a.Effort); {
+	case e == effort.Off:
 		return "off"
-	case "low", "medium", "high":
+	case effort.Thinks(e):
 		return "on"
 	}
 	return a.Think

@@ -20,6 +20,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cmcoffee/gohort/core/effort"
 	"github.com/cmcoffee/gohort/core/flows"
 	"github.com/cmcoffee/gohort/core/media"
 	"github.com/cmcoffee/snugforge/apiclient"
@@ -310,24 +311,24 @@ func (c *openAIClient) llamacppThinkBudget(cfg ChatConfig) *int {
 // to be the model's practical sweet spot, so the everyday default reasons that
 // much; high is 8192, the model card's safe ceiling, for the turns that need
 // it; low stays at the allowance the no-think path already trusts for short
-// classifier-style calls, which are what ask for it. The tier's thinking
-// budget is still the hard ceiling: high reaches 8192 only where that is set
-// at least that high.
+// classifier-style calls, which are what ask for it. Xhigh and max double it
+// twice, for the rare turn worth that much. The tier's thinking budget is
+// still the hard ceiling: high reaches 8192, and max 32768, only where that
+// is set at least that high.
 var llamacppEffortBudgets = map[string]int{
 	effortLow:    512,
 	effortMedium: 4096,
 	effortHigh:   8192,
+	effortXHigh:  16384,
+	effortMax:    32768,
 }
 
-// templateEffortLevels names each effort level the way a llama.cpp chat
-// template that takes one spells it. Qwen 3.8's top level is xhigh and it has
-// no plain high, so High maps to it: the template's own highest, as High is
-// gohort's. Off is absent; enable_thinking=false already says it.
-var templateEffortLevels = map[string]string{
-	effortLow:    "low",
-	effortMedium: "medium",
-	effortHigh:   "xhigh",
-}
+// templateEffortDefault is the words a chat template is assumed to take for
+// its reasoning level until one refuses and names its own: Qwen 3.8's (low,
+// medium, xhigh), the first template that took one. A level is sent as the
+// nearest of these (effort.Word), so High goes as xhigh here unless the tier
+// caps effort below it. Off is not among them; enable_thinking=false says it.
+var templateEffortDefault = []string{effortLow, effortMedium, effortXHigh}
 
 // fieldTemplateEffort is the words a chat template takes for its reasoning
 // level (chat_template_kwargs.reasoning_effort, on llama.cpp and vLLM):
@@ -338,15 +339,6 @@ var templateEffortLevels = map[string]string{
 // failed. A served name ("local") stays when the model behind it changes, so
 // a list that is refused in turn goes back to the configured words.
 const fieldTemplateEffort = "template_effort"
-
-// templateEffortPrefer is, for each level, the words to use in order when a
-// template named its own: the level's own word, then the nearest. A thinking
-// level never becomes "off".
-var templateEffortPrefer = map[string][]string{
-	effortLow:    {"low", "minimal", "medium", "high", "xhigh"},
-	effortMedium: {"medium", "high", "low", "xhigh"},
-	effortHigh:   {"xhigh", "high", "max", "medium"},
-}
 
 // templateEffortRefusedRE is a template refusing the reasoning level it was
 // given: Qwen 4's template ("Unexpected reasoning effort medium") and its
@@ -384,27 +376,67 @@ func templateEffortsNamed(msg string) []string {
 	return out
 }
 
-// templateEffortWord is the word to send model for level, and false when the
-// template takes none that fits, which leaves the template its own default.
-func templateEffortWord(model, level string) (string, bool) {
-	step := adaptedStep(model, fieldTemplateEffort)
-	if step == "" || step == "configured" {
-		w, ok := templateEffortLevels[level]
-		return w, ok
+// templateEffortWord is the word to send model for level, no higher than
+// ceiling, and false when the template takes none that fits, which leaves the
+// template its own default.
+func templateEffortWord(model, level, ceiling string) (string, bool) {
+	takes := templateEffortDefault
+	if step := adaptedStep(model, fieldTemplateEffort); step != "" && step != "configured" {
+		takes = strings.Split(step, ",")
 	}
-	return effortWordFrom(strings.Split(step, ","), level)
+	return effort.Word(takes, level, ceiling)
 }
 
-// effortWordFrom is the first of level's preferred words that takes holds.
-func effortWordFrom(takes []string, level string) (string, bool) {
-	for _, w := range templateEffortPrefer[level] {
-		for _, t := range takes {
-			if t == w {
-				return w, true
-			}
+// effortLevelsTop is every thinking level, the words a model that has refused
+// none is taken to accept.
+var effortLevelsTop = []string{effortLow, effortMedium, effortHigh, effortXHigh, effortMax}
+
+// effortTakesStep and effortTakesOf write and read a field's step that holds
+// the words a model was seen to take ("takes:low,medium,high"); nil when the
+// step holds none.
+func effortTakesStep(takes []string) string { return "takes:" + strings.Join(takes, ",") }
+
+func effortTakesOf(step string) []string {
+	if rest, ok := strings.CutPrefix(step, "takes:"); ok && rest != "" {
+		return strings.Split(rest, ",")
+	}
+	return nil
+}
+
+// effortQuotedRE finds a reasoning level quoted in a refusal: the value it
+// refused, as in "does not support 'max' with this model".
+var effortQuotedRE = regexp.MustCompile("(?i)[\x60'\"](none|minimal|low|medium|high|xhigh|max)[\x60'\"]")
+
+// learnedEffortTakes is the step a model moves to when it refuses the effort
+// level it was sent: the levels its refusal names, else the ones it was
+// taken to accept without the one it refused. False when the refusal names
+// neither, or teaches nothing new.
+func learnedEffortTakes(current, msg string) (string, bool) {
+	if takes := templateEffortsNamed(msg); takes != nil {
+		step := effortTakesStep(takes)
+		return step, step != current
+	}
+	refused := map[string]bool{}
+	for _, m := range effortQuotedRE.FindAllStringSubmatch(msg, -1) {
+		refused[strings.ToLower(m[1])] = true
+	}
+	if len(refused) != 1 {
+		return "", false
+	}
+	have := effortTakesOf(current)
+	if have == nil {
+		have = effortLevelsTop
+	}
+	var keep []string
+	for _, w := range have {
+		if !refused[w] {
+			keep = append(keep, w)
 		}
 	}
-	return "", false
+	if len(keep) == len(have) || len(keep) == 0 {
+		return "", false
+	}
+	return effortTakesStep(keep), true
 }
 
 func init() {
@@ -440,8 +472,8 @@ func init() {
 				return "gohort's own: low, medium, xhigh"
 			}
 			var parts []string
-			for _, lvl := range []string{effortLow, effortMedium, effortHigh} {
-				if w, ok := effortWordFrom(strings.Split(step, ","), lvl); ok {
+			for _, lvl := range effortLevelsTop {
+				if w, ok := effort.Word(strings.Split(step, ","), lvl, ""); ok {
 					parts = append(parts, lvl+" as "+w)
 				}
 			}
@@ -497,17 +529,34 @@ func init() {
 	registerRequestField(requestField{
 		key: fieldReasoningEffort,
 		top: "send",
+		// A refusal naming the levels the model takes, or the one it was
+		// sent, teaches those (learnedEffortTakes); any other refusal of the
+		// field leaves it out, as a model that takes no reasoning_effort.
 		next: func(current string, err error) (string, bool) {
-			if current == "send" && isUnsupportedReasoningEffortErr(err) {
-				return "omit", true
+			if current == "omit" || !isUnsupportedReasoningEffortErr(err) {
+				return "", false
 			}
-			return "", false
+			var api *APIError
+			errors.As(err, &api)
+			if step, ok := learnedEffortTakes(current, api.Message); ok {
+				return step, true
+			}
+			return "omit", true
 		},
-		said: func(model, _, _ string, _ error) {
+		said: func(model, _, to string, _ error) {
+			if takes := effortTakesOf(to); takes != nil {
+				Log("[llm] %s takes reasoning_effort %s: sending the nearest of those from now on", model, strings.Join(takes, ", "))
+				return
+			}
 			Log("[llm] %s does not take reasoning_effort: leaving it out for this model", model)
 		},
 		label: "reasoning_effort",
-		sends: func(string) string { return "nothing: the field is left out" },
+		sends: func(step string) string {
+			if takes := effortTakesOf(step); takes != nil {
+				return "the nearest of: " + strings.Join(takes, ", ")
+			}
+			return "nothing: the field is left out"
+		},
 	})
 }
 
@@ -646,7 +695,11 @@ func (c *openAIClient) applyThinkFields(payload *oaiRequest, cfg ChatConfig) {
 	if cfg.Effort == effortOff || (cfg.Think != nil && !*cfg.Think) || reasoningEffortRefused(cfg.Model) {
 		return
 	}
-	payload.ReasoningEffort = cfg.Effort
+	w, ok := effort.Word(effortTakesOf(adaptedStep(cfg.Model, fieldReasoningEffort)), cfg.Effort, cfg.effortCeiling)
+	if !ok {
+		return
+	}
+	payload.ReasoningEffort = w
 }
 
 // Thinking budgets are no longer auto-injected by input-token scaling.
@@ -866,12 +919,12 @@ func (c *openAIClient) llamacppChatTemplateKwargs(cfg ChatConfig) map[string]any
 	// costliest, so Low and Medium only shrank the budget while the model was
 	// still told to reason as hard as it can. A template with no such variable
 	// ignores the key, as with lazy_tool_names below.
-	if _, ok := templateEffortLevels[cfg.Effort]; ok && (cfg.Think == nil || *cfg.Think) {
-		if w, ok := templateEffortWord(cfg.Model, cfg.Effort); ok {
+	if effort.Thinks(cfg.Effort) && (cfg.Think == nil || *cfg.Think) {
+		if w, ok := templateEffortWord(cfg.Model, cfg.Effort, cfg.effortCeiling); ok {
 			kw["reasoning_effort"] = w
 		}
 	} else if lvl := c.vllmBudgetEffort(cfg); lvl != "" {
-		if w, ok := templateEffortWord(cfg.Model, lvl); ok {
+		if w, ok := templateEffortWord(cfg.Model, lvl, normEffort(c.effort.max)); ok {
 			kw["reasoning_effort"] = w
 		}
 	}

@@ -251,13 +251,13 @@ func TestGateTarget(t *testing.T) {
 // thinking, a known level is that level, and a value nobody defined is refused
 // rather than guessed.
 func TestReasoningEffortLevels(t *testing.T) {
-	for in, want := range map[string]string{"": "", "none": effortOff, "minimal": effortOff, "low": "low", "Medium": "medium", "high": "high", "xhigh": "high"} {
+	for in, want := range map[string]string{"": "", "none": effortOff, "minimal": effortOff, "low": "low", "Medium": "medium", "high": "high", "xhigh": "xhigh", "MAX": "max"} {
 		got, ok := reasoningEffort(in)
 		if !ok || got != want {
 			t.Errorf("reasoningEffort(%q) = %q, %v; want %q", in, got, ok, want)
 		}
 	}
-	if _, ok := reasoningEffort("max"); ok {
+	if _, ok := reasoningEffort("extreme"); ok {
 		t.Error("an unknown level should be refused")
 	}
 }

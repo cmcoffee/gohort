@@ -27,6 +27,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/effort"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/prompts"
 )
@@ -454,8 +455,7 @@ func applyLeadUse(db Database, a *AgentRecord, v string) {
 
 // reasoningOf is the agent's choice as it runs: a set Effort, else Think.
 func reasoningOf(a AgentRecord) string {
-	switch e := strings.ToLower(strings.TrimSpace(a.Effort)); e {
-	case "off", "low", "medium", "high":
+	if e := effort.Norm(a.Effort); e != "" {
 		return e
 	}
 	if a.Think == "off" {
@@ -472,8 +472,10 @@ func applyReasoning(a *AgentRecord, v string) {
 	switch v = strings.ToLower(strings.TrimSpace(v)); v {
 	case "":
 		a.Effort, a.Think = "", ""
-	case "off", "low", "medium", "high":
-		a.Effort, a.Think = v, thinkForEffort(v, a.Think)
+	default:
+		if effort.Norm(v) != "" {
+			a.Effort, a.Think = v, thinkForEffort(v, a.Think)
+		}
 	}
 }
 

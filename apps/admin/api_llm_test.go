@@ -127,3 +127,12 @@ func TestTheJudgeModelIsLocalAndListsItsChecks(t *testing.T) {
 		t.Error("a check that is not registered was switched")
 	}
 }
+
+// A tier's effort settings keep the top levels and drop what is no level.
+func TestATiersEffortTakesTheTopLevels(t *testing.T) {
+	for in, want := range map[string]string{"xhigh": "xhigh", " MAX ": "max", "high": "high", "extreme": ""} {
+		if got := effortLevel(in); got != want {
+			t.Errorf("effortLevel(%q) = %q, want %q", in, got, want)
+		}
+	}
+}

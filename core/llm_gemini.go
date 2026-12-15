@@ -59,6 +59,10 @@ var geminiEffortBudgets = map[string]int{
 	effortLow:    1024,
 	effortMedium: 8192,
 	effortHigh:   24576,
+	// 24576 is the most Gemini 2.5 Flash takes, so the two levels above
+	// high spend no more than high rather than risk a refused budget.
+	effortXHigh: 24576,
+	effortMax:   24576,
 }
 
 // thinkBudgetFor is the thinkingBudget for a call that thinks: an explicit

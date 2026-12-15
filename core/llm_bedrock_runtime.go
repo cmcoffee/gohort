@@ -333,7 +333,7 @@ func (c *bedrockRuntimeClient) Chat(ctx context.Context, messages []Message, opt
 		}
 		// AWS words this for somebody holding the API reference. Where the
 		// refusal has a setting behind it, say which one - see bedrockHint.
-		return nil, noteIfAdaptiveThinking(c.model, refused(&APIError{
+		return nil, noteClaudeRefusal(c.model, cfg, refused(&APIError{
 			StatusCode: resp.StatusCode, Message: withBedrockHint(c.model, msg), Provider: "bedrock-runtime"}, c.model))
 	}
 
@@ -403,7 +403,7 @@ func (c *bedrockRuntimeClient) ChatStream(ctx context.Context, messages []Messag
 		}
 		// AWS words this for somebody holding the API reference. Where the
 		// refusal has a setting behind it, say which one - see bedrockHint.
-		return nil, noteIfAdaptiveThinking(c.model, refused(&APIError{
+		return nil, noteClaudeRefusal(c.model, cfg, refused(&APIError{
 			StatusCode: resp.StatusCode, Message: withBedrockHint(c.model, msg), Provider: "bedrock-runtime"}, c.model))
 	}
 
@@ -1018,8 +1018,8 @@ func (c *bedrockConverseClient) send(ctx context.Context, path, accept string, b
 	if resp.StatusCode == http.StatusBadRequest && converseCaches(c.rt.model) && noteConverseCacheRefusal(c.rt.model, msg) {
 		return nil, true, nil
 	}
-	return nil, false, noteIfAdaptiveThinking(c.rt.model, refused(&APIError{
-		StatusCode: resp.StatusCode, Message: withBedrockHint(c.rt.model, msg), Provider: "bedrock-converse"}, c.rt.model))
+	return nil, false, refused(&APIError{
+		StatusCode: resp.StatusCode, Message: withBedrockHint(c.rt.model, msg), Provider: "bedrock-converse"}, c.rt.model)
 }
 
 // post builds and sends a request, rebuilding once after a cache refusal.
@@ -1032,8 +1032,16 @@ func (c *bedrockConverseClient) post(ctx context.Context, path, accept string, m
 		body = overrideBody(ctx, body)
 		Debug("[bedrock-converse]: Sending request to %s%s", c.rt.api.Server, path)
 		resp, retry, err := c.send(ctx, path, accept, body)
-		if err != nil || !retry {
-			return resp, err
+		if err != nil {
+			// Claude's thinking and effort go in its own fields here
+			// (buildBody), so a refusal of them is read as on the other paths.
+			if converseIsClaude(c.rt.model) {
+				return resp, noteClaudeRefusal(c.rt.model, cfg, err)
+			}
+			return resp, noteIfAdaptiveThinking(c.rt.model, err)
+		}
+		if !retry {
+			return resp, nil
 		}
 	}
 	return nil, fmt.Errorf("bedrock converse: %s refused the request twice over prompt caching", c.rt.model)

@@ -11,6 +11,7 @@ import (
 	"github.com/cmcoffee/gohort/core/activity"
 	"github.com/cmcoffee/gohort/core/checktest"
 	"github.com/cmcoffee/gohort/core/decide"
+	"github.com/cmcoffee/gohort/core/effort"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/keystore"
 	"github.com/cmcoffee/gohort/core/media"
@@ -775,11 +776,7 @@ func leadCallsLine(st LeadCallStats) string {
 // it rejects. The client normalizes again; this keeps the form honest about
 // what is saved.
 func effortLevel(v string) string {
-	switch l := strings.ToLower(strings.TrimSpace(v)); l {
-	case "off", "low", "medium", "high":
-		return l
-	}
-	return ""
+	return effort.Norm(v)
 }
 
 // handleLLMModels answers the Model field's "List models" button: what the

@@ -15,6 +15,7 @@ import (
 	"strings"
 	"sync"
 
+	"github.com/cmcoffee/gohort/core/effort"
 	"github.com/cmcoffee/snugforge/apiclient"
 )
 
@@ -582,6 +583,69 @@ var anthEffortBudgets = map[string]int{
 	effortLow:    1024,
 	effortMedium: anthDefaultThinkBudget,
 	effortHigh:   anthDefaultThinkBudget * 3,
+	effortXHigh:  anthDefaultThinkBudget * 6,
+	effortMax:    anthDefaultThinkBudget * 8,
+}
+
+// fieldEffortLevels is the effort levels a model takes on adaptive thinking:
+// any gohort names ("any") until it refuses one, then what its refusal names,
+// or what it was taken to accept without the one refused (learnedEffortTakes).
+// Claude models differ (one stops at high, one has max but no xhigh), and
+// which is which is learned, not listed.
+const fieldEffortLevels = "effort_levels"
+
+func init() {
+	registerRequestField(requestField{
+		key: fieldEffortLevels,
+		top: "any",
+		next: func(current string, err error) (string, bool) {
+			var api *APIError
+			if !errors.As(err, &api) || api.StatusCode != http.StatusBadRequest || !strings.Contains(strings.ToLower(api.Message), "effort") {
+				return "", false
+			}
+			return learnedEffortTakes(current, api.Message)
+		},
+		said: func(model, _, to string, _ error) {
+			Log("[llm] %s takes the effort levels %s: sending the nearest of those from now on", model, strings.Join(effortTakesOf(to), ", "))
+		},
+		label: "Effort levels",
+		sends: func(step string) string { return "the nearest of: " + strings.Join(effortTakesOf(step), ", ") },
+	})
+}
+
+// anthEffortWord is the effort word to send model for level: the nearest it
+// takes, no higher than ceiling. "" leaves effort to the model's default.
+func anthEffortWord(model, level, ceiling string) string {
+	w, _ := effort.Word(effortTakesOf(adaptedStep(model, fieldEffortLevels)), level, ceiling)
+	return w
+}
+
+// noteClaudeRefusal reads a refused Claude request, on every path that sends
+// one: as an effort level the model does not take when the call sent one
+// (noteIfEffortRefused), else as the thinking shapes noteIfAdaptiveThinking
+// learns. The call's thinking block is rebuilt from cfg (anthThinkingFor
+// reads only it and what was learned), as the paths that build the body
+// elsewhere do not keep it.
+func noteClaudeRefusal(model string, cfg ChatConfig, err error) error {
+	thinking, out, _ := anthThinkingFor(cfg, cfg.MaxTokens)
+	if e, moved := noteIfEffortRefused(model, thinking, out, err); moved {
+		return e
+	}
+	return noteIfAdaptiveThinking(model, err)
+}
+
+// noteIfEffortRefused moves a model that refused the effort level it was sent
+// (thinking on, adaptive, an effort named) to the levels it takes, and marks
+// the error for a retry. Ahead of the thinking-shape fields: their off-switch
+// step reads any refusal naming effort as its own.
+func noteIfEffortRefused(model string, thinking *anthThinking, out *anthOutputConfig, err error) (error, bool) {
+	if thinking == nil || thinking.Type != anthThinkAdaptive || out == nil || out.Effort == "" {
+		return err, false
+	}
+	if adaptFrom(model, fieldEffortLevels, err) {
+		return adaptedRetry{field: fieldEffortLevels, error: err}, true
+	}
+	return err, false
 }
 
 // isUnsupportedThinkingTypeErr reports whether a provider refused the budgeted
@@ -681,8 +745,11 @@ func anthThinkingFor(cfg ChatConfig, maxTokens int) (*anthThinking, *anthOutputC
 		if effort == "" {
 			effort = budgetAsEffort(budget)
 		}
-		return &anthThinking{Type: anthThinkAdaptive, Display: anthShowsThinking(cfg)},
-			&anthOutputConfig{Effort: effort}, maxTokens
+		var out *anthOutputConfig
+		if w := anthEffortWord(cfg.Model, effort, cfg.effortCeiling); w != "" {
+			out = &anthOutputConfig{Effort: w}
+		}
+		return &anthThinking{Type: anthThinkAdaptive, Display: anthShowsThinking(cfg)}, out, maxTokens
 	}
 	if maxTokens <= budget {
 		// Headroom for an actual answer on top of the reasoning. Without it a
@@ -1229,7 +1296,7 @@ func (c *anthropicClient) Chat(ctx context.Context, messages []Message, opts ...
 		if json.Unmarshal(respBody, &apiErr) == nil && apiErr.Error.Message != "" {
 			msg = apiErr.Error.Message
 		}
-		return nil, noteIfAdaptiveThinking(c.model, c.apiError(resp.StatusCode, msg))
+		return nil, noteClaudeRefusal(c.model, cfg, c.apiError(resp.StatusCode, msg))
 	}
 
 	var result anthResponse
@@ -1655,7 +1722,7 @@ func (c *anthropicClient) ChatStream(ctx context.Context, messages []Message, ha
 		if json.Unmarshal(respBody, &apiErr) == nil && apiErr.Error.Message != "" {
 			msg = apiErr.Error.Message
 		}
-		return nil, noteIfAdaptiveThinking(c.model, c.apiError(resp.StatusCode, msg))
+		return nil, noteClaudeRefusal(c.model, cfg, c.apiError(resp.StatusCode, msg))
 	}
 
 	st := &anthStreamState{handler: handler, reasoning: cfg.ReasoningHandler, unasked: unaskedThinking(cfg)}

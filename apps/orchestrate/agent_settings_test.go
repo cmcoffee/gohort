@@ -493,3 +493,36 @@ func TestStoppingAgentsTakingNewTools(t *testing.T) {
 		t.Errorf("after stop all: %v", got)
 	}
 }
+
+// Xhigh and max are choices like the rest: kept as set, they mean the agent
+// reasons, and a value that is no level leaves the stored one alone.
+func TestTheTopEffortLevelsAreChoices(t *testing.T) {
+	for _, lvl := range []string{"xhigh", "max"} {
+		var a AgentRecord
+		applyReasoning(&a, lvl)
+		if a.Effort != lvl || reasoningOf(a) != lvl || a.thinkMode() != "on" {
+			t.Errorf("%s: stored %q, reads %q, think %q", lvl, a.Effort, reasoningOf(a), a.thinkMode())
+		}
+		if got, ok := parseEffortArg(map[string]any{"effort": strings.ToUpper(lvl)}); !ok || got != lvl {
+			t.Errorf("the effort arg %s read as %q %v", lvl, got, ok)
+		}
+	}
+	a := AgentRecord{Effort: "max"}
+	applyReasoning(&a, "extreme")
+	if a.Effort != "max" {
+		t.Errorf("a value that is no level changed the stored one: %q", a.Effort)
+	}
+	if _, ok := parseEffortArg(map[string]any{"effort": "extreme"}); ok {
+		t.Error("an effort arg that is no level was taken")
+	}
+}
+
+// An agent at a top level reasons even where its older Think field still
+// says off: the level decides (thinkMode).
+func TestATopEffortLevelOutranksAnOldThinkOff(t *testing.T) {
+	for _, lvl := range []string{"xhigh", "max"} {
+		if got := (AgentRecord{Effort: lvl, Think: "off"}).thinkMode(); got != "on" {
+			t.Errorf("effort %s with think off: thinkMode %q, want on", lvl, got)
+		}
+	}
+}

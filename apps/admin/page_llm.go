@@ -425,9 +425,12 @@ func effortDefaultField() ui.FormField {
 			{Value: "off", Label: "Off"},
 			{Value: "low", Label: "Low"},
 			{Value: "medium", Label: "Medium"},
-			{Value: "high", Label: "High"}},
+			{Value: "high", Label: "High"},
+			{Value: "xhigh", Label: "Extra high"},
+			{Value: "max", Label: "Max"}},
 		Help: "How hard this tier reasons when a call or agent names no effort.",
 		Detail: "Each provider gets its own dial: Claude's effort setting (or a thinking budget on older Claude models), OpenAI's reasoning effort, a thinking budget for llama.cpp and Gemini, on/off for Ollama. " +
+			"A model that does not take a level is sent the nearest one it does, no higher than the maximum below; which levels it takes is learned from what it refuses, and shown under Models. " +
 			"A token budget set on an agent or a route overrides it, and a stage routed without thinking stays without it."}
 }
 
@@ -437,7 +440,8 @@ func effortMaxField() ui.FormField {
 			{Value: "", Label: "No cap"},
 			{Value: "low", Label: "Low"},
 			{Value: "medium", Label: "Medium"},
-			{Value: "high", Label: "High"}},
+			{Value: "high", Label: "High"},
+			{Value: "xhigh", Label: "Extra high"}},
 		Help:   "The most effort any call on this tier may use, whatever an agent asks for.",
 		Detail: "Caps effort levels only. An explicit token budget is not an effort level; on llama.cpp the thinking budget above remains its ceiling."}
 }

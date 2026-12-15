@@ -1512,6 +1512,8 @@ func (T *OrchestrateApp) budgetReasoningFields(editRec AgentRecord, leadModelLoc
 		{Field: "reasoning", Type: "select", Label: "Mode",
 			Options: []ui.SelectOption{
 				{Value: "", Label: "Default: follow the deployment routing (" + currentAutoThinkLabel() + ")"},
+				{Value: "max", Label: "Max"},
+				{Value: "xhigh", Label: "Extra high"},
 				{Value: "high", Label: "High"},
 				{Value: "medium", Label: "Medium"},
 				{Value: "low", Label: "Low"},

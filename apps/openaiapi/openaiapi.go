@@ -320,7 +320,7 @@ func (T *OpenAIAPI) handleChatCompletions(w http.ResponseWriter, r *http.Request
 	}
 	effort, ok := reasoningEffort(req.ReasoningEffort)
 	if !ok {
-		writeErr(w, http.StatusBadRequest, fmt.Sprintf("reasoning_effort %q is not one of none, minimal, low, medium, high", req.ReasoningEffort))
+		writeErr(w, http.StatusBadRequest, fmt.Sprintf("reasoning_effort %q is not one of none, minimal, low, medium, high, xhigh, max", req.ReasoningEffort))
 		return
 	}
 	req.ReasoningEffort = effort
@@ -641,8 +641,9 @@ const effortOff = "off"
 
 // reasoningEffort reads a request's reasoning_effort. Unset is "": follow the
 // agent's or tier's own setting. "none" and "minimal" are effortOff, no
-// thinking; "low", "medium" and "high" are that level, and "xhigh" is high,
-// the top one there is. Anything else is refused rather than guessed.
+// thinking; "low", "medium", "high", "xhigh" and "max" are that level, each
+// sent to the model as the nearest it takes. Anything else is refused rather
+// than guessed.
 func reasoningEffort(v string) (string, bool) {
 	switch strings.ToLower(strings.TrimSpace(v)) {
 	case "":
@@ -653,8 +654,8 @@ func reasoningEffort(v string) (string, bool) {
 		return "low", true
 	case "medium":
 		return "medium", true
-	case "high", "xhigh":
-		return "high", true
+	case "high", "xhigh", "max":
+		return strings.ToLower(strings.TrimSpace(v)), true
 	}
 	return "", false
 }

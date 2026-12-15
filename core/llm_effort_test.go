@@ -9,6 +9,7 @@ package core
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -347,8 +348,10 @@ func TestATemplatesOwnEffortWordsAreLearnedFromItsRefusal(t *testing.T) {
 	if got := call("medium"); !slices.Equal(got, []any{"medium", "high"}) {
 		t.Fatalf("first medium call sent %v, want the refused medium then high", got)
 	}
-	// From then on the template's own words, with no refusal.
-	for level, want := range map[string]string{"medium": "high", "high": "xhigh", "low": "low"} {
+	// From then on the template's own words, with no refusal: each level as
+	// itself where the template takes it (high is high, now that xhigh is a
+	// level of its own), else the nearest above, else below.
+	for level, want := range map[string]string{"medium": "high", "high": "high", "low": "low", "xhigh": "xhigh", "max": "xhigh"} {
 		if got := call(level); !slices.Equal(got, []any{want}) {
 			t.Errorf("%s sent %v, want just %q", level, got, want)
 		}
@@ -414,7 +417,7 @@ func TestTemplateEffortRefusalsAreReadNarrowly(t *testing.T) {
 		t.Errorf("a refusal naming the model was not learned from: %q %v", step, moved)
 	}
 	// Nothing learned leaves gohort's own words.
-	if w, ok := templateEffortWord("never-refused", effortMedium); !ok || w != "medium" {
+	if w, ok := templateEffortWord("never-refused", effortMedium, ""); !ok || w != "medium" {
 		t.Errorf("an unlearned model is sent %q", w)
 	}
 }
@@ -658,4 +661,216 @@ func TestGeminiThirdGen(t *testing.T) {
 	if got := old.callSignature(0, ToolCall{}); got != "" {
 		t.Errorf("Gemini 2.5 should get no signature, got %q", got)
 	}
+}
+
+// --- xhigh and max, and the levels a model takes ----------------------------
+
+// What a refusal teaches: the levels it names, else the ones the model was
+// taken to accept without the one it refused, else nothing.
+func TestARefusedEffortLevelTeachesWhatTheModelTakes(t *testing.T) {
+	for _, c := range []struct {
+		current, msg string
+		want         string
+		moved        bool
+	}{
+		{"any", "Unsupported value: 'reasoning_effort' does not support 'max' with this model. Supported values are: 'low', 'medium', and 'high'.", "takes:low,medium,high", true},
+		{"any", "output_config.effort: 'xhigh' is not supported for this model", "takes:low,medium,high,max", true},
+		{"takes:low,medium,high,max", "output_config.effort: 'max' is not supported for this model", "takes:low,medium,high", true},
+		{"takes:low,medium,high", "output_config.effort: 'max' is not supported for this model", "", false},
+		{"any", "output_config.effort: Extra inputs are not permitted", "", false},
+		{"any", "effort must be 'low' or 'high', not 'medium'", "", false},
+		{"takes:low", "output_config.effort: 'low' is not supported", "", false},
+	} {
+		got, moved := learnedEffortTakes(c.current, c.msg)
+		if got != c.want || moved != c.moved {
+			t.Errorf("%s / %q: %q %v, want %q %v", c.current, c.msg, got, moved, c.want, c.moved)
+		}
+	}
+}
+
+// OpenAI: a refusal of the value it was sent that names what the model takes
+// is learned from and retried, and later calls send the nearest of those.
+func TestOpenAILearnsTheReasoningLevelsAModelTakes(t *testing.T) {
+	forgetAdaptations(fieldReasoningEffort)
+	t.Cleanup(func() { forgetAdaptations(fieldReasoningEffort) })
+	srv, sent := captureServer(t, http.StatusOK, func(b []byte) (int, string) {
+		for _, w := range []string{`"xhigh"`, `"max"`} {
+			if strings.Contains(string(b), `"reasoning_effort":`+w) {
+				return http.StatusBadRequest, `{"error":{"message":"Unsupported value: 'reasoning_effort' does not support ` + strings.Trim(w, `"`) + ` with this model. Supported values are: 'low', 'medium', and 'high'."}}`
+			}
+		}
+		return http.StatusOK, oaiOKBody
+	})
+	llm := &retryLLM{inner: newOpenAILLM("test-key", "o-model", srv.URL, &apiclient.APIClient{URLScheme: "http"}).(*openAIClient)}
+	msgs := []Message{{Role: "user", Content: "hi"}}
+	effortsFrom := func(from int) []string {
+		var out []string
+		for _, b := range sent()[from:] {
+			var body map[string]any
+			json.Unmarshal(b, &body)
+			s, _ := body["reasoning_effort"].(string)
+			out = append(out, s)
+		}
+		return out
+	}
+	if _, err := llm.Chat(t.Context(), msgs, WithEffort("max")); err != nil {
+		t.Fatalf("the refusal was not recovered from: %v", err)
+	}
+	if got := effortsFrom(0); !slices.Equal(got, []string{"max", "high"}) {
+		t.Errorf("max: sent %v, want the refused max then high", got)
+	}
+	n := len(sent())
+	if _, err := llm.Chat(t.Context(), msgs, WithEffort("xhigh")); err != nil {
+		t.Fatal(err)
+	}
+	if got := effortsFrom(n); !slices.Equal(got, []string{"high"}) {
+		t.Errorf("xhigh after learning: sent %v, want just high", got)
+	}
+	if !strings.Contains(adaptedStep("o-model", fieldReasoningEffort), "takes:") || reasoningEffortRefused("o-model") {
+		t.Error("a value refusal left the field out instead of learning the levels")
+	}
+}
+
+// Claude: a refused level is retried as the nearest the model still takes,
+// within the tier's cap, and the lesson stands for later calls. A thinking-off
+// request that names effort is not read as one.
+func TestClaudeLearnsTheEffortLevelsAModelTakes(t *testing.T) {
+	forgetAdaptations(fieldEffortLevels)
+	t.Cleanup(func() { forgetAdaptations(fieldEffortLevels) })
+	srv, sent := captureServer(t, http.StatusOK, func(b []byte) (int, string) {
+		if strings.Contains(string(b), `"effort":"xhigh"`) {
+			return http.StatusBadRequest, `{"type":"error","error":{"type":"invalid_request_error","message":"output_config.effort: 'xhigh' is not supported for this model"}}`
+		}
+		return http.StatusOK, `{"content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":1,"output_tokens":1}}`
+	})
+	api := &apiclient.APIClient{URLScheme: "http"}
+	c := newAnthropicLLM("test-key", "claude-opus-4-6", api).(*anthropicClient)
+	c.api.Server = strings.TrimPrefix(srv.URL, "http://")
+	llm := &retryLLM{inner: c}
+	msgs := []Message{{Role: "user", Content: "hi"}}
+	effortsFrom := func(from int) []string {
+		var out []string
+		for _, b := range sent()[from:] {
+			var body map[string]any
+			json.Unmarshal(b, &body)
+			_, _, e := thinkingOf(body)
+			out = append(out, e)
+		}
+		return out
+	}
+	if _, err := llm.Chat(t.Context(), msgs, WithEffort("xhigh")); err != nil {
+		t.Fatalf("the refusal was not recovered from: %v", err)
+	}
+	if got := effortsFrom(0); !slices.Equal(got, []string{"xhigh", "max"}) {
+		t.Errorf("xhigh: sent %v, want the refused xhigh then max, the nearest above", got)
+	}
+	// Capped at xhigh by the tier, the nearest it takes is high.
+	c.effort = effortTier{max: effortXHigh}
+	n := len(sent())
+	if _, err := llm.Chat(t.Context(), msgs, WithEffort("xhigh")); err != nil {
+		t.Fatal(err)
+	}
+	if got := effortsFrom(n); !slices.Equal(got, []string{"high"}) {
+		t.Errorf("xhigh under an xhigh cap: sent %v, want high", got)
+	}
+	// A refusal naming effort on a call with no effort in it teaches nothing.
+	before := adaptedStep("claude-opus-4-6", fieldEffortLevels)
+	if _, moved := noteIfEffortRefused("claude-opus-4-6", &anthThinking{Type: anthOffDisabled}, &anthOutputConfig{Effort: "low"},
+		&APIError{StatusCode: 400, Message: "output_config.effort: 'low' is not supported"}); moved || adaptedStep("claude-opus-4-6", fieldEffortLevels) != before {
+		t.Error("a thinking-off refusal was read as an effort level the model does not take")
+	}
+}
+
+// The new levels reach the backends that size a budget, under the same
+// ceilings as before, and a tier's cap keeps a template from being sent a
+// word above it.
+func TestXHighAndMaxReachEveryBackend(t *testing.T) {
+	for _, c := range []struct {
+		ceiling int
+		level   string
+		want    int
+	}{
+		{0, "xhigh", 16384}, {0, "max", 32768}, {8192, "max", 8192},
+	} {
+		oc := &openAIClient{llamacpp: true, llamacppBudget: c.ceiling}
+		cfg := effortCfg(WithEffort(c.level))
+		resolveEffort(&cfg, "", "")
+		if got := oc.llamacppThinkBudget(cfg); got == nil || *got != c.want {
+			t.Errorf("llama.cpp ceiling %d, %s: %v, want %d", c.ceiling, c.level, fmtThinkBudget(got), c.want)
+		}
+	}
+	if anthEffortBudgets[effortMax] <= anthEffortBudgets[effortXHigh] || anthEffortBudgets[effortXHigh] <= anthEffortBudgets[effortHigh] {
+		t.Error("Claude's budgeted shape does not grow with the level")
+	}
+	if geminiEffortBudgets[effortMax] < geminiEffortBudgets[effortHigh] {
+		t.Error("Gemini's max spends less than high")
+	}
+	oc := &openAIClient{llamacpp: true, noThinkUseKwarg: true}
+	for _, c := range []struct{ level, max, want string }{
+		{"max", "", "xhigh"}, {"high", "", "xhigh"}, {"high", "high", "medium"}, {"max", "medium", "medium"},
+	} {
+		cfg := effortCfg(WithEffort(c.level))
+		resolveEffort(&cfg, "", c.max)
+		if kw := oc.llamacppChatTemplateKwargs(cfg); kw["reasoning_effort"] != c.want {
+			t.Errorf("%s under a %q cap: template sent %v, want %s", c.level, c.max, kw["reasoning_effort"], c.want)
+		}
+	}
+	if effortRank(effortMax) <= effortRank(effortXHigh) || effortRank(effortXHigh) <= effortRank(effortHigh) || normEffort("XHIGH") != effortXHigh {
+		t.Error("the core ranks do not know the new levels")
+	}
+}
+
+// Every path that sends Claude a request, plain or streamed, reads a refused
+// effort level the same way: learned, and marked for a retry. A path that
+// skipped it would resend the refused level on every call.
+func TestEveryClaudePathLearnsARefusedEffortLevel(t *testing.T) {
+	model := "us.anthropic.claude-test-adaptive"
+	srv, _ := captureServer(t, http.StatusOK, func(b []byte) (int, string) {
+		if strings.Contains(string(b), `"effort":"xhigh"`) {
+			return http.StatusBadRequest, `{"message":"output_config.effort: 'xhigh' is not supported for this model","error":{"type":"invalid_request_error","message":"output_config.effort: 'xhigh' is not supported for this model"}}`
+		}
+		return http.StatusOK, `{}`
+	})
+	host := strings.TrimPrefix(srv.URL, "http://")
+	msgs := []Message{{Role: "user", Content: "hi"}}
+	for _, path := range []string{"direct", "bedrock-messages", "bedrock-invoke", "bedrock-converse"} {
+		for _, stream := range []bool{false, true} {
+			clearAdaptive(t)
+			forgetAdaptations(fieldEffortLevels)
+			noteAdaptiveThinking(model)
+			noteAdaptiveThinking(bedrockModelID(model))
+			api := &apiclient.APIClient{URLScheme: "http", VerifySSL: false}
+			var llm LLM
+			var err error
+			switch path {
+			case "direct":
+				c := newAnthropicLLM("test-key", model, api).(*anthropicClient)
+				c.api.Server = host
+				llm = c
+			case "bedrock-messages":
+				llm, err = newBedrockLLM(bedrockAuth{bearer: "t"}, model, "us-west-2", host, api)
+			case "bedrock-invoke":
+				llm, err = newBedrockRuntimeLLM(bedrockAuth{bearer: "t"}, model, "us-west-2", host, api)
+			case "bedrock-converse":
+				llm, err = newBedrockConverseLLM(bedrockAuth{bearer: "t"}, model, "us-west-2", host, api)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if stream {
+				_, err = llm.ChatStream(t.Context(), msgs, func(string) {}, WithEffort("xhigh"))
+			} else {
+				_, err = llm.Chat(t.Context(), msgs, WithEffort("xhigh"))
+			}
+			var retry adaptedRetry
+			if !errors.As(err, &retry) || retry.field != fieldEffortLevels {
+				t.Errorf("%s stream=%v: the refusal was not marked for a retry: %v", path, stream, err)
+			}
+			if learned := adaptedStep(model, fieldEffortLevels); learned != "takes:low,medium,high,max" {
+				t.Errorf("%s stream=%v: learned %q, want the levels without xhigh", path, stream, learned)
+			}
+		}
+	}
+	clearAdaptive(t)
+	forgetAdaptations(fieldEffortLevels)
 }
