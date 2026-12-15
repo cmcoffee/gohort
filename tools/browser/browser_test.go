@@ -74,15 +74,15 @@ func TestAPageWhoseScriptsNeverFinishIsReadWithScriptsOff(t *testing.T) {
 
 	// errScriptsHeld comes only from the bounded read, while the budget still
 	// runs: an unbounded read would end with the budget's own deadline.
-	if _, _, err := renderPage(ctx, b, srv.URL+"/busy", true); !errors.Is(err, errScriptsHeld) {
+	if _, err := renderPage(ctx, b, srv.URL+"/busy", true); !errors.Is(err, errScriptsHeld) {
 		t.Fatalf("a page whose scripts never finish: %v", err)
 	}
-	html, _, err := renderPage(ctx, b, srv.URL+"/busy", false)
-	if err != nil || !strings.Contains(html, "The article text the server sent.") {
-		t.Fatalf("scripts off: %v\n%s", err, html)
+	got, err := renderPage(ctx, b, srv.URL+"/busy", false)
+	if err != nil || !strings.Contains(got.html, "The article text the server sent.") {
+		t.Fatalf("scripts off: %v\n%s", err, got.html)
 	}
-	html, _, err = renderPage(ctx, b, srv.URL+"/ok", true)
-	if err != nil || !strings.Contains(html, "script ran") {
-		t.Fatalf("a page whose scripts finish is read with them on: %v\n%s", err, html)
+	got, err = renderPage(ctx, b, srv.URL+"/ok", true)
+	if err != nil || !strings.Contains(got.html, "script ran") {
+		t.Fatalf("a page whose scripts finish is read with them on: %v\n%s", err, got.html)
 	}
 }

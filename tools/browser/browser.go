@@ -202,10 +202,12 @@ func (t *BrowsePageTool) launch() {
 		// as the gohort process. It is used whenever it can be: root cannot
 		// run it at all, and some container hosts lack the namespaces it
 		// needs, which is the one case the fallback below is for.
+		windowed := false
 		launch := func(noSandbox bool) (string, error) {
-			return launcher.New().
+			l, w := windowedLauncher(plainLauncher(launcher.New()))
+			windowed = w
+			return l.
 				Bin(binPath).
-				Headless(true).
 				NoSandbox(noSandbox).
 				Set("disable-gpu").
 				Set("disable-dev-shm-usage").
@@ -231,7 +233,12 @@ func (t *BrowsePageTool) launch() {
 			return
 		}
 		t.browser = rod.New().ControlURL(u).MustConnect()
-		Log("[browser] Chromium ready")
+		learnIdentity(t.browser)
+		if windowed {
+			Log("[browser] Chromium ready, in a window on a virtual screen")
+		} else {
+			Log("[browser] Chromium ready")
+		}
 	})
 }
 
@@ -350,30 +357,27 @@ func (t *BrowsePageTool) fetchImpl(ctx context.Context, target string, maxChars 
 	t.mu.Unlock()
 
 	start := time.Now()
-	html, base, err := renderPage(ctx, b, target, true)
+	got, err := renderPage(ctx, b, target, true)
 	if errors.Is(err, errScriptsHeld) && ctx.Err() == nil {
 		Log("[browse_page] %s: %v after %s; reading it again with scripts off", logTarget(ctx, target), err, time.Since(start).Round(time.Millisecond))
-		html, base, err = renderPage(ctx, b, target, false)
+		got, err = renderPage(ctx, b, target, false)
 	}
 	if err != nil {
 		return "", nil, err
 	}
+	html, base := got.html, got.base
 	if base == nil {
 		base = parsed
 	}
 	images := textutil.PageImages(html, base, pageImageCap)
 
-	var text string
+	var title, body string
 	article, rerr := readability.FromReader(strings.NewReader(html), parsed)
-	if rerr == nil && strings.TrimSpace(article.TextContent) != "" {
-		title := strings.TrimSpace(article.Title)
-		body := strings.TrimSpace(article.TextContent)
-		if title != "" {
-			text = title + "\n\n" + body
-		} else {
-			text = body
-		}
-	} else {
+	if rerr == nil {
+		title, body = strings.TrimSpace(article.Title), strings.TrimSpace(article.TextContent)
+	}
+	text := pageText(title, body, got.visible)
+	if text == "" {
 		text = stripTags(html)
 	}
 
@@ -387,8 +391,70 @@ func (t *BrowsePageTool) fetchImpl(ctx context.Context, target string, maxChars 
 	return strings.TrimSpace(text), images, nil
 }
 
-// renderPage loads target in a throwaway browser context and returns its
-// rendered HTML and the address it ended up at (nil when unknown). scripts
+// pageText is what browse_page returns of a page: readability's article
+// (body, under its title) when it holds the page, and the text the page
+// shows when it does not. Readability looks for an article, and a page that
+// is not one (a store's product page, a search result, a listing) has it
+// guess: on a product page it kept a 540-character block of the page's JSON
+// while the page showed the price, the delivery and the stock in 4,000. So
+// a pick that is short, and much less than the page shows, gives way to
+// what the page shows. "" when there is neither.
+func pageText(title, body, visible string) string {
+	visible = strings.TrimSpace(collapseBlankLines(visible))
+	if body != "" && !(len(body) < articleFloor && len(visible) > 2*len(body)) {
+		if title != "" {
+			return title + "\n\n" + body
+		}
+		return body
+	}
+	if visible == "" {
+		if title != "" && body != "" {
+			return title + "\n\n" + body
+		}
+		return body
+	}
+	if title != "" && !strings.Contains(visible, title) {
+		return title + "\n\n" + visible
+	}
+	return visible
+}
+
+// articleFloor is the length under which readability's pick is checked
+// against what the page shows: an article that short is likely a fragment.
+const articleFloor = 1500
+
+// collapseBlankLines keeps a page's line breaks but no runs of blank lines.
+func collapseBlankLines(s string) string {
+	lines := strings.Split(strings.ReplaceAll(s, "\r", ""), "\n")
+	out := lines[:0]
+	blank := false
+	for _, l := range lines {
+		l = strings.TrimRight(l, " \t")
+		if strings.TrimSpace(l) == "" {
+			if blank {
+				continue
+			}
+			blank = true
+			out = append(out, "")
+			continue
+		}
+		blank = false
+		out = append(out, l)
+	}
+	return strings.Join(out, "\n")
+}
+
+// rendered is what renderPage read of a page: its HTML, the text it shows
+// (what a person sees, scripts and hidden parts left out), and the address
+// it ended up at (nil when unknown).
+type rendered struct {
+	html    string
+	visible string
+	base    *url.URL
+}
+
+// renderPage loads target in a throwaway browser context and returns what
+// it read. scripts
 // false renders with JavaScript off, which reads what the server sent.
 //
 // Its own context each time: one profile is shared by every user of this
@@ -396,26 +462,24 @@ func (t *BrowsePageTool) fetchImpl(ctx context.Context, target string, maxChars 
 // another left behind. And a new one for the scripts-off try, because a
 // page of the same site in the same context can share the busy renderer.
 // Closing the context ends its renderer, busy or not.
-func renderPage(ctx context.Context, b *rod.Browser, target string, scripts bool) (string, *url.URL, error) {
+func renderPage(ctx context.Context, b *rod.Browser, target string, scripts bool) (rendered, error) {
 	inc, err := b.Incognito()
 	if err != nil {
-		return "", nil, fmt.Errorf("creating browser context: %w", err)
+		return rendered{}, fmt.Errorf("creating browser context: %w", err)
 	}
 	defer inc.Close()
 	opened, err := inc.Page(proto.TargetCreateTarget{})
 	if err != nil {
-		return "", nil, fmt.Errorf("creating browser page: %w", err)
+		return rendered{}, fmt.Errorf("creating browser page: %w", err)
 	}
 	page := opened.Context(ctx)
 
-	if err := page.SetUserAgent(&proto.NetworkSetUserAgentOverride{
-		UserAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-	}); err != nil {
-		return "", nil, fmt.Errorf("setting up the page: %w", err)
+	if err := presentAs(page); err != nil {
+		return rendered{}, fmt.Errorf("setting up the page: %w", err)
 	}
 	if !scripts {
 		if err := (proto.EmulationSetScriptExecutionDisabled{Value: true}).Call(page); err != nil {
-			return "", nil, fmt.Errorf("turning scripts off: %w", err)
+			return rendered{}, fmt.Errorf("turning scripts off: %w", err)
 		}
 	}
 
@@ -437,15 +501,15 @@ func renderPage(ctx context.Context, b *rod.Browser, target string, scripts bool
 				msg = fmt.Sprintf("%v", te.Value)
 			}
 		}
-		return "", nil, fmt.Errorf("navigation failed: %s", msg)
+		return rendered{}, fmt.Errorf("navigation failed: %s", msg)
 	}
 
 	html, err := page.Timeout(browsePageReadWait()).HTML()
 	if err != nil {
 		if scripts && ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded) {
-			return "", nil, errScriptsHeld
+			return rendered{}, errScriptsHeld
 		}
-		return "", nil, fmt.Errorf("getting rendered HTML: %w", err)
+		return rendered{}, fmt.Errorf("getting rendered HTML: %w", err)
 	}
 	// The address the page ended up at: a redirect moves where a relative
 	// image src points.
@@ -455,7 +519,12 @@ func renderPage(ctx context.Context, b *rod.Browser, target string, scripts bool
 			base = u
 		}
 	}
-	return html, base, nil
+	// The text it shows. A page that cannot say is read from its HTML alone.
+	var visible string
+	if obj, verr := page.Timeout(browsePageReadWait()).Eval(`() => document.body ? document.body.innerText : ""`); verr == nil && obj != nil {
+		visible = obj.Value.Str()
+	}
+	return rendered{html: html, visible: visible, base: base}, nil
 }
 
 // FetchPageImage renders pageURL in the headless browser and returns the
@@ -496,9 +565,9 @@ func (t *BrowsePageTool) fetchImage(pageURL string) ([]byte, error) {
 			inc := b.MustIncognito()
 			defer inc.Close()
 			page := inc.MustPage().Context(ctx)
-			page.MustSetUserAgent(&proto.NetworkSetUserAgentOverride{
-				UserAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36",
-			})
+			if err := presentAs(page); err != nil {
+				panic(err)
+			}
 			page.Timeout(browsePageNavTimeout()).MustNavigate(pageURL)
 			_ = page.Timeout(browsePageIdleWait()).WaitIdle(500 * time.Millisecond)
 			// Prefer the social-share meta image (the page's canonical
