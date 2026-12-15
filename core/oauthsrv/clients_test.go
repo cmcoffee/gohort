@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -145,5 +146,27 @@ func TestTheSweepForgetsUnusedClients(t *testing.T) {
 	touchClient("gc_fresh", true)
 	if c, _ := loadClient("gc_fresh"); c.Consented.IsZero() || c.LastUsed.IsZero() {
 		t.Errorf("an approval was not recorded: %+v", c)
+	}
+}
+
+// A registration limit counts an IPv6 network, not each of its addresses:
+// one machine is commonly handed a whole /64, and fifty of its addresses
+// filled the table of registrations for a day.
+func TestRegistrationsCountAnIPv6Network(t *testing.T) {
+	if a, b := sourceGroup("2001:db8:1:2::1"), sourceGroup("2001:db8:1:2:ffff::9"); a != b {
+		t.Errorf("two addresses of one /64 counted apart: %q %q", a, b)
+	}
+	if a, b := sourceGroup("2001:db8:1:2::1"), sourceGroup("2001:db8:1:3::1"); a == b {
+		t.Error("two /64 networks counted together")
+	}
+	if got := sourceGroup("198.51.100.7"); got != "198.51.100.7" {
+		t.Errorf("an IPv4 address is counted as itself: %q", got)
+	}
+	src, err := os.ReadFile("clients.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), "registrations.Allow(sourceGroup(from))") {
+		t.Error("registration no longer counts by sourceGroup")
 	}
 }

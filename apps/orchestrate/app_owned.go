@@ -565,7 +565,7 @@ func deleteAppOwned(owner, slug string) (gone, kept []string) {
 			// The app's space goes whole, below.
 			continue
 		case "collection":
-			deleteCollection(udb, o.DB, owner, it.id)
+			deleteCollection(udb, VectorDB, owner, it.id)
 		case "agent":
 			err = deleteAgent(udb, it.id, owner)
 		case "pipeline":

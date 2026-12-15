@@ -1711,10 +1711,10 @@ func SearchChunksByPredicate(db Database, allow func(c EmbeddedChunk) bool, quer
 	return all[:k]
 }
 
-// SearchChunksSubstringByPredicate is the substring fallback of
+// searchChunksSubstringByPredicate is the substring fallback of
 // SearchChunksByPredicate. Same predicate semantics — predicate sees
 // the full EmbeddedChunk.
-func SearchChunksSubstringByPredicate(db Database, allow func(c EmbeddedChunk) bool, query string, k int) []SearchHit {
+func searchChunksSubstringByPredicate(db Database, allow func(c EmbeddedChunk) bool, query string, k int) []SearchHit {
 	if db == nil || allow == nil || k <= 0 {
 		return nil
 	}

@@ -339,7 +339,10 @@ func (T *OrchestrateApp) handleGuardDraft(c *jsonapi.Call, _ struct{}) (any, err
 	user := c.User
 	flagID := strings.TrimSpace(r.URL.Query().Get("flag"))
 	var f replyFlag
-	if flagID == "" || !T.DB.Get(replyFlagTable, flagID, &f) || f.ID == "" {
+	// An owner's own flag on their own agent is theirs, as on the review
+	// queue (handleReplyFlagStatus): drafting from it read the reply and the
+	// conversation behind it into the administrator's draft.
+	if flagID == "" || !T.DB.Get(replyFlagTable, flagID, &f) || f.ID == "" || ownersFlag(f) {
 		return nil, jsonapi.NotFound("no such flag")
 	}
 	if f.Verdict != flagDown {

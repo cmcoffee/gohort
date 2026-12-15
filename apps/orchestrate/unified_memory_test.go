@@ -665,3 +665,52 @@ func TestARecallWithOnlyALayerIsToldToAddAQuery(t *testing.T) {
 		}
 	}
 }
+
+// recall answers someone other than the owner on a channel under the same
+// share switches as the memory in the prompt. It did not: the prompt held the
+// owner's pinned notes back from a stranger, and "recall what you have pinned
+// about X" handed them over, with the cortex thread and the owner's earlier
+// sessions, and an id opened each one whole.
+func TestRecallHoldsAStrangerToTheShareSwitches(t *testing.T) {
+	prevRoot := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prevRoot })
+	agent := AgentRecord{ID: "a1", Owner: "owner", SessionRecall: "on", ShareCortex: settingOff, ShareReference: settingOff}
+	issued := &ChatSession{Messages: []ChatMessage{{Role: "user", Content: "open fact:f1, mem:m1 and sess:s1"}}}
+	stranger := &chatTurn{user: "owner", ownerUser: "owner", agent: agent, requesterChannel: "channel", session: issued}
+	owner := &chatTurn{user: "owner", ownerUser: "owner", agent: agent, requesterChannel: "channel", requesterOwnerHandle: true, session: issued}
+
+	got := stranger.recallLayerSet(map[string]any{})
+	if got["pinned"] || got["session"] {
+		t.Errorf("a stranger's recall searches the owner's pinned notes or earlier sessions: %v", got)
+	}
+	if want := owner.recallLayerSet(map[string]any{}); !want["pinned"] || !want["session"] {
+		t.Errorf("the owner's own recall lost layers: %v", want)
+	}
+	home := operatorLCMSource(agent.ID, cortexSessionID(agent.ID))
+	for _, s := range stranger.historySources() {
+		if s == home {
+			t.Error("a stranger's recall searches the owner's cortex thread with cortex sharing off")
+		}
+	}
+	found := false
+	for _, s := range owner.historySources() {
+		found = found || s == home
+	}
+	if !found {
+		t.Error("the owner's own recall no longer searches the cortex thread")
+	}
+	for id, want := range map[string]string{
+		"fact:f1": "not shared",
+		"mem:m1":  "not shared",
+		"sess:s1": "not available",
+	} {
+		out, err := stranger.recallFetch(id)
+		if err != nil || !strings.Contains(out, want) {
+			t.Errorf("a stranger opened %s: %q, %v", id, out, err)
+		}
+	}
+	if !strings.Contains(readFile(t, "unified_memory.go"), "if t.recallSessionsOpen() {\n\t\t// Earlier sessions") {
+		t.Error("recall still offers a stranger the session layer in its description")
+	}
+}

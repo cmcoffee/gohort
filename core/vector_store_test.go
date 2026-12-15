@@ -556,7 +556,7 @@ func TestLexicalSearchMatchesTheTitle(t *testing.T) {
 	if len(hits) != 1 || hits[0].ID != "c1" {
 		t.Fatalf("keyword search must match the title, got %+v", hits)
 	}
-	hits = SearchChunksSubstringByPredicate(db, all, "opnsense", 5)
+	hits = searchChunksSubstringByPredicate(db, all, "opnsense", 5)
 	if len(hits) != 1 || hits[0].ID != "c1" {
 		t.Fatalf("substring search must match the title, got %+v", hits)
 	}

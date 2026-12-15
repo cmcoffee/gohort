@@ -297,13 +297,13 @@ func collectionsListTool() ChatTool {
 			} else if why := agentCollectionReadRefusal(sess, c); why != "" {
 				return "", errors.New(why)
 			}
-			prefix := collectionSource(id)
+			source := collectionSource(id)
 			type group struct {
 				name   string
 				chunks int
 			}
 			groups := map[string]*group{}
-			for _, ch := range ChunksWhere(VectorDB, func(x EmbeddedChunk) bool { return strings.HasPrefix(x.Source, prefix) }) {
+			for _, ch := range ChunksWhere(VectorDB, func(x EmbeddedChunk) bool { return x.Source == source }) {
 				g, ok := groups[ch.ReportID]
 				if !ok {
 					g = &group{}
@@ -359,9 +359,9 @@ func collectionsListTool() ChatTool {
 			if why := collectionWriteRefusal(c, sess.Username, "remove_doc", http.MethodPost, UserIsAdmin(sess.Username)); why != "" {
 				return "", errors.New(why)
 			}
-			prefix := collectionSource(id)
+			source := collectionSource(id)
 			removed := DeleteChunksWhere(VectorDB, func(x EmbeddedChunk) bool {
-				return x.ReportID == docID && strings.HasPrefix(x.Source, prefix)
+				return x.ReportID == docID && x.Source == source
 			})
 			if removed == 0 {
 				return fmt.Sprintf("No document %q found in that collection (already removed?).", docID), nil

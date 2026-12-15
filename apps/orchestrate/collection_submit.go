@@ -101,9 +101,9 @@ func submittableCollectionsFor(udb Database, user, agentID string) []Collection 
 
 // docChunks are one document's passages in collection c.
 func (T *OrchestrateApp) docChunks(c Collection, doc string) []EmbeddedChunk {
-	prefix := collectionSource(c.ID)
+	source := collectionSource(c.ID)
 	return ChunksWhere(T.collectionDB(c), func(x EmbeddedChunk) bool {
-		return x.ReportID == doc && strings.HasPrefix(x.Source, prefix)
+		return x.ReportID == doc && x.Source == source
 	})
 }
 
@@ -149,10 +149,10 @@ func (T *OrchestrateApp) forgetSuccessor(c Collection, removed string) {
 // forgetSuccessorIn is forgetSuccessor on the store c's passages are in, for
 // a tool with no app at hand.
 func forgetSuccessorIn(db Database, c Collection, removed string) {
-	prefix := collectionSource(c.ID)
+	source := collectionSource(c.ID)
 	var changed []EmbeddedChunk
 	for _, ch := range ChunksWhere(db, func(x EmbeddedChunk) bool {
-		return x.Reason == RetireSuperseded && x.Successor == removed && strings.HasPrefix(x.Source, prefix)
+		return x.Reason == RetireSuperseded && x.Successor == removed && x.Source == source
 	}) {
 		ch.Reason, ch.Successor, ch.RetiredAt = RetireLive, "", time.Time{}
 		changed = append(changed, ch)
@@ -167,9 +167,9 @@ func (T *OrchestrateApp) docByTitleOrID(c Collection, ref string) (string, bool)
 	if ref == "" {
 		return "", false
 	}
-	prefix := collectionSource(c.ID)
+	source := collectionSource(c.ID)
 	found := ""
-	for _, ch := range ChunksWhere(T.collectionDB(c), func(x EmbeddedChunk) bool { return strings.HasPrefix(x.Source, prefix) }) {
+	for _, ch := range ChunksWhere(T.collectionDB(c), func(x EmbeddedChunk) bool { return x.Source == source }) {
 		if ch.ReportID == ref {
 			return ref, true
 		}

@@ -109,11 +109,7 @@ func TestACommandRunForAPeerSeesNoneOfThisProcesssEnvironment(t *testing.T) {
 	if !strings.Contains(out, "d=daemon-secret-value") {
 		t.Errorf("run here, the process's environment was not inherited: %q", out)
 	}
-	src, err := os.ReadFile("peer_appliance.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(src), "return scrubEnvValues(out, a.EnvVars), err") {
-		t.Error("a peer's command output no longer has the system's variable values scrubbed")
-	}
+	// A system that runs commands here is no longer lent to a peer at all
+	// (TestACommandSystemIsNeverLentToAPeer); this keeps the capture mode
+	// honest for any caller that still asks for it.
 }

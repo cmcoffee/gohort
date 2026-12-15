@@ -962,7 +962,8 @@ func peerSharingSections() []ui.Section {
 								Options:  peerApplianceScopeOptions(),
 								ShowWhen: "caps:" + PeerCapExec,
 								Help: "For the Run commands grant, and only it: there is no \"all systems\". " +
-									"The peer sends a command; this instance runs it on the system and returns the output. Credentials never leave here. " +
+									"The peer sends a command; this instance runs it on the system and returns the output. The system's login stays here. " +
+									"A system that runs commands on this machine itself is never lent: a peer would reach this whole instance. " +
 									"Pick systems belonging to ONE user: commands run as them, so they reach exactly what that user can. " +
 									"Leave empty and the grant reaches nothing."},
 						},

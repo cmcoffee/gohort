@@ -1,6 +1,8 @@
 package core
 
 import (
+	"encoding/base64"
+	"encoding/hex"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -180,6 +182,19 @@ func TestAScriptDoesNotPrintAKeyItWasGiven(t *testing.T) {
 	out := h.ScrubHandedOut("GET https://api.example/x?key=" + url.QueryEscape("s3cret/key+1") + " failed; key was s3cret/key+1")
 	if strings.Contains(out, "s3cret") {
 		t.Errorf("the key is in the output: %s", out)
+	}
+	// Nor encoded: a script printing its request's Authorization value, or a
+	// hex dump of what it sent, printed the key as base64 or hex.
+	raw := []byte("s3cret/key+1")
+	for name, enc := range map[string]string{
+		"base64":     base64.StdEncoding.EncodeToString(raw),
+		"base64 url": base64.RawURLEncoding.EncodeToString(raw),
+		"hex":        hex.EncodeToString(raw),
+		"HEX":        strings.ToUpper(hex.EncodeToString(raw)),
+	} {
+		if out := h.ScrubHandedOut("sent " + enc + " and failed"); strings.Contains(out, enc) {
+			t.Errorf("the key, %s-encoded, is in the output: %s", name, out)
+		}
 	}
 }
 

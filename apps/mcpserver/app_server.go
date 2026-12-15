@@ -49,6 +49,9 @@ func (T *MCPServer) handleApp(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if tokenForAnotherAddress(w, r, "/mcp/app/"+slug) {
+		return
+	}
 	// Below the address, the same app over plain HTTP (app_http.go).
 	if sub := appSubPath(r.URL.Path); sub != "" {
 		T.handleAppHTTP(w, r, slug, sub)
@@ -114,7 +117,7 @@ func appInstructions(a customapps.OfferingApp) string {
 // handleAppRPC answers the JSON-RPC of one app's server.
 func (T *MCPServer) handleAppRPC(w http.ResponseWriter, r *http.Request, slug string) {
 	var req appMessage
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, rpcMaxBody)).Decode(&req); err != nil {
 		Log("[mcpserver] app %q: bad request: %v", slug, err)
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return

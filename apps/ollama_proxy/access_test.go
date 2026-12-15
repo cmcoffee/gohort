@@ -124,7 +124,7 @@ func TestBindDefaultIsLoopback(t *testing.T) {
 // The Ollama pass-through forwarded any path to the real model server, so a
 // caller admitted for inference (or anything on loopback, which needs no key)
 // could delete, pull or replace the deployment's models. Only the client
-// endpoints pass; management needs an administrator's key.
+// endpoints pass; management is refused to every caller.
 func TestProxyPathsAreNarrowed(t *testing.T) {
 	prevRoot, prevAuth := RootDB, AuthDB
 	RootDB = testRoot()
@@ -162,7 +162,9 @@ func TestProxyPathsAreNarrowed(t *testing.T) {
 	for _, path := range []string{"/api/delete", "/api/pull", "/api/push", "/api/create", "/api/copy", "/api/blobs/sha256:00"} {
 		check(path, "127.0.0.1:5555", "", false)
 		check(path, "203.0.113.9:5555", userKey, false)
-		check(path, "203.0.113.9:5555", adminKey, true)
+		// Nor an administrator's: every key they held counted, an outside
+		// MCP client's sign-in token among them.
+		check(path, "203.0.113.9:5555", adminKey, false)
 	}
 	check("/api/anything-else", "127.0.0.1:5555", "", false)
 }
@@ -283,8 +285,7 @@ func TestTheProxyKeyLetsAnotherMachineIn(t *testing.T) {
 }
 
 // No person's own key opens the proxy, whatever kind it is, including one
-// made as a raw-models key before; an administrator's does, for managing
-// models.
+// made as a raw-models key before, and an administrator's.
 func TestNoPersonsOwnKeyOpensTheProxy(t *testing.T) {
 	proxyWorld(t, "proxy-key-0123456789")
 	desktop, _ := MintDesktopKey("alice")
@@ -303,10 +304,12 @@ func TestNoPersonsOwnKeyOpensTheProxy(t *testing.T) {
 			t.Errorf("alice's %s key opened the proxy", name)
 		}
 	}
+	// An administrator's own key included: any key they held opened it,
+	// a token an outside MCP client got from their sign-in among them.
 	r := from("203.0.113.9:5555")
 	r.Header.Set("X-API-Key", MintAccountToken("root", "admin laptop").Token)
-	if !p.allow(httptest.NewRecorder(), r) {
-		t.Error("an administrator's own key was refused")
+	if p.allow(httptest.NewRecorder(), r) {
+		t.Error("an administrator's own key opened the proxy")
 	}
 }
 

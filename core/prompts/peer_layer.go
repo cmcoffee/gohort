@@ -98,7 +98,7 @@ func SetPeerPromptLayer(source, model string, at time.Time, blocks map[string]st
 			continue
 		}
 		def, ok := shipped[key]
-		if !ok || owned[key] {
+		if !ok || owned[key] || !peerMayReword(key) {
 			res.Unknown = append(res.Unknown, key)
 			continue
 		}
@@ -173,6 +173,24 @@ func SharedBlockOverrides() map[string]string {
 		}
 	}
 	return out
+}
+
+// peerNeverRewords are the categories of block a peer's wording never
+// replaces. A peer tunes how its model writes and reasons; what this machine
+// keeps secret and how its Builder makes tools and agents are this machine's
+// to say. The peer layer applies to every call here, not only the ones the
+// peer's model serves, so a block it could reword is one it could use to
+// instruct this instance's own lead and Builder.
+var peerNeverRewords = map[string]bool{"Safety": true, "Builder": true}
+
+// peerMayReword reports whether a peer's wording may replace the block key.
+func peerMayReword(key string) bool {
+	for _, b := range AllPromptBlocks() {
+		if b.Key == key {
+			return !peerNeverRewords[b.Category]
+		}
+	}
+	return false
 }
 
 // operatorOwnedKeys are the keys of the Style rules, the global rules and the

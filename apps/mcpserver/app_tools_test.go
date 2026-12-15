@@ -3,6 +3,7 @@ package mcpserver
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/cmcoffee/gohort/apps/customapps"
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/apphandlers"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -142,3 +144,39 @@ func contains(list []string, s string) bool {
 }
 
 func mustJSON(v any) string { b, _ := json.Marshal(v); return string(b) }
+
+// Every MCP endpoint stops reading a request at the cap. They decoded the
+// body whole before the key was checked, so anybody could make the server
+// hold a request of any size in memory.
+func TestAnMCPRequestIsReadOnlyToTheCap(t *testing.T) {
+	big := func() io.Reader {
+		return io.MultiReader(strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"initialize","params":"`),
+			io.LimitReader(repeatByte('a'), rpcMaxBody+1024), strings.NewReader(`"}`))
+	}
+	app := &MCPServer{}
+	for name, serve := range map[string]func(http.ResponseWriter, *http.Request){
+		"general":  app.handleRPC,
+		"an app's": func(w http.ResponseWriter, r *http.Request) { app.handleAppRPC(w, r, "someapp") },
+		"a handler's": func(w http.ResponseWriter, r *http.Request) {
+			app.handleAppHandlerRPC(w, r, apphandlers.Handler{Name: "h"})
+		},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/", big())
+		r.Header.Set("X-API-Key", "x")
+		w := httptest.NewRecorder()
+		serve(w, r)
+		if w.Code != http.StatusBadRequest {
+			t.Errorf("the %s endpoint read a request past the cap: %d", name, w.Code)
+		}
+	}
+}
+
+// repeatByte reads b forever.
+type repeatByte byte
+
+func (b repeatByte) Read(p []byte) (int, error) {
+	for i := range p {
+		p[i] = byte(b)
+	}
+	return len(p), nil
+}

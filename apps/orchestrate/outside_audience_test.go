@@ -228,16 +228,21 @@ func TestAnOutsidePersonReachesOnlyLentCredentials(t *testing.T) {
 		{Name: "shop_api", Type: SecureCredBearer, BaseURL: "https://shop.test"},
 		{Name: "mail", Type: SecureCredBearer, BaseURL: "https://mail.test"},
 		{Name: "alice_bank", Type: SecureCredBearer, BaseURL: "https://bank.test", Owner: "alice"},
+		{Name: "bob_crm", Type: SecureCredBearer, BaseURL: "https://crm.test", Owner: "bob"},
 	} {
 		if err := Secure().Save(c, "t"); err != nil {
 			t.Fatal(err)
 		}
 	}
+	// One a colleague lent alice is hers to use, not hers to pass on.
+	if err := Secure().SetCredentialShares("bob", "bob_crm", []string{"alice"}, nil); err != nil {
+		t.Fatal(err)
+	}
 	deny := outsideCredentialDeny(map[string]bool{"old": true}, "alice", AgentRecord{ID: "a1", OutsideCredentials: []string{"shop_api"}})
 	if deny["shop_api"] {
 		t.Error("the lent credential was denied")
 	}
-	for _, n := range []string{"mail", "alice_bank", "old"} {
+	for _, n := range []string{"mail", "alice_bank", "bob_crm", "old"} {
 		if !deny[n] {
 			t.Errorf("%s reached a person outside", n)
 		}
@@ -578,5 +583,27 @@ func TestASaveLendsOnlyWhatThePickerOffers(t *testing.T) {
 		if !strings.Contains(string(src), want) {
 			t.Errorf("agents_http.go no longer holds a save to the picker: missing %q", want)
 		}
+	}
+}
+
+// A person outside gohort is not handed the lead: consult was added by the
+// pass over a dispatched run's catalog, which runs after their kit was cut to
+// what the owner lent, so it reached them on an agent set to consult.
+func TestAnOutsidePersonIsNotHandedTheLead(t *testing.T) {
+	pinRootDB(t)
+	a := AgentRecord{ID: "a1", Name: "Helper", Owner: "alice", ConsultLead: settingOn}
+	tools := func(user string) []string {
+		turn := &chatTurn{app: &OrchestrateApp{}, agent: a, user: user, activityWrapped: map[string]bool{}}
+		var names []string
+		for _, td := range turn.finalizeDispatchCatalog(&ToolSession{}, nil) {
+			names = append(names, td.Tool.Name)
+		}
+		return names
+	}
+	if got := tools("alice"); !strings.Contains(strings.Join(got, ","), "consult") {
+		t.Fatalf("the owner's own run, on an agent set to consult, lost consult: %v", got)
+	}
+	if got := tools(agenthost.OutsideScope("teams-abc", "aad-ada")); strings.Contains(strings.Join(got, ","), "consult") {
+		t.Errorf("a person outside was handed the lead: %v", got)
 	}
 }

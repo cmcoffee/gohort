@@ -134,8 +134,9 @@ func outsideKit(tools []AgentToolDef, target AgentRecord, asksFirst func(string)
 }
 
 // outsideCredentialDeny is the credential deny set for an outside turn: every
-// credential the deployment or the owner holds, but the ones the owner lent
-// the agent for people outside, on top of what was already denied.
+// credential the deployment or the owner holds, or that is lent to the owner,
+// but the ones the owner lent the agent for people outside, on top of what
+// was already denied.
 func outsideCredentialDeny(deny map[string]bool, owner string, target AgentRecord) map[string]bool {
 	lent := map[string]bool{}
 	for _, n := range target.OutsideCredentials {
@@ -155,6 +156,10 @@ func outsideCredentialDeny(deny map[string]bool, owner string, target AgentRecor
 	add(Secure().List())
 	if owner = strings.TrimSpace(owner); owner != "" {
 		add(Secure().ListUser(owner))
+		// And the ones colleagues lent the owner: theirs to use, not the
+		// owner's to pass on, unless lent for people outside by name. A tool
+		// that resolves as its owner would otherwise reach one.
+		add(Secure().SharedWithUser(owner))
 	}
 	return out
 }

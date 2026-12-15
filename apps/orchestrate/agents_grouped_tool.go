@@ -1105,7 +1105,7 @@ func (t *chatTurn) agentsRunGate(args map[string]any) (AgentRecord, string, erro
 	//
 	// Separate from Hidden below, which is visibility: a caller that names a
 	// hidden agent still reaches it. This is permission.
-	if refusal := targetAcceptsDispatch(fleetUser, t.agent, target); refusal != "" {
+	if refusal := targetAcceptsDispatch(t.ctx, fleetUser, t.agent, target); refusal != "" {
 		return AgentRecord{}, "", fmt.Errorf("agents(run): %s", refusal)
 	}
 	// A hidden app agent is refused OUTRIGHT, before any carve-out — including

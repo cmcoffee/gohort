@@ -16,6 +16,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"slices"
@@ -42,8 +43,21 @@ const (
 	maxRegisterBody = 16 << 10
 )
 
-// registrations bounds how often one address may register.
+// registrations bounds how often one address may register: one network, for
+// IPv6 (sourceGroup).
 var registrations = NewRateLimiter(20, time.Hour)
+
+// sourceGroup is what a per-address limit counts: the address, or for IPv6
+// its /64, which one machine is commonly handed whole. Counted per full
+// address, a /64 was 2^64 separate counts, and fifty of them filled the
+// table of registrations for a day.
+func sourceGroup(addr string) string {
+	ip := net.ParseIP(strings.Trim(strings.TrimSpace(addr), "[]"))
+	if ip == nil || ip.To4() != nil {
+		return addr
+	}
+	return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+}
 
 // client is one registration. Its name is the client's own claim, shown as
 // such; what it is held to is its redirect addresses.
@@ -97,7 +111,7 @@ func Register(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	from := RequestSource(r)
-	if !registrations.Allow(from) {
+	if !registrations.Allow(sourceGroup(from)) {
 		Log("[oauth] registration from %s refused: too many this hour", from)
 		registerError(w, http.StatusTooManyRequests, "temporarily_unavailable", "too many registrations from this address; try again later")
 		return

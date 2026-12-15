@@ -360,7 +360,7 @@ func (T *MCPServer) handleRPC(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req rpcRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, rpcMaxBody)).Decode(&req); err != nil {
 		Log("[mcpserver] bad request: %v", err)
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return

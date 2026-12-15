@@ -19,7 +19,7 @@ const name = "Your research and debates"
 // CollectionID is the collection user's own research reports and debate
 // verdicts are kept in.
 func CollectionID(user string) string {
-	return "own-reports-" + strings.TrimSpace(user)
+	return OwnReportsCollectionPrefix + strings.TrimSpace(user)
 }
 
 // source makes the person's collection when they have none, and returns the

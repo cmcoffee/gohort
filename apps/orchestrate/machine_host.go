@@ -304,7 +304,7 @@ func (h *machineHost) runDelegatedPhase(ctx context.Context, ph MachinePhase, re
 	// A machine with NO agent behind it (run from its own page, or a schedule
 	// naming none) is not gated: caller.ID is empty, and inbound mode is about
 	// which AGENTS may call, not about the owner reaching their own fleet.
-	if refusal := targetAcceptsDispatch(h.user, AgentRecord{ID: h.agentID, Name: h.agentName}, target); refusal != "" {
+	if refusal := targetAcceptsDispatch(ctx, h.user, AgentRecord{ID: h.agentID, Name: h.agentName}, target); refusal != "" {
 		h.diag("phase_delegate_refused", "phase "+ph.Name+" delegates to "+chFirst(target.Name, target.ID)+
 			", which this agent may not reach ("+refusal+"); this run did the phase inline instead")
 		return base(ctx, ph, prompt)
@@ -403,7 +403,7 @@ func (h *machineHost) runPipelinePhase(ctx context.Context, ph MachinePhase, ref
 	dispatch := func(ctx context.Context, agentID, stageInput string) (string, error) {
 		if target, ok := findAgentByNameOrID(h.udb, h.user, agentID); ok {
 			caller, _ := loadAgent(h.udb, h.agentID)
-			if refusal := targetAcceptsDispatch(h.user, caller, target); refusal != "" {
+			if refusal := targetAcceptsDispatch(ctx, h.user, caller, target); refusal != "" {
 				return "", fmt.Errorf("pipeline stage: %s", refusal)
 			}
 		}

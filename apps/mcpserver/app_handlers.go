@@ -36,6 +36,9 @@ func (T *MCPServer) handleAppHandler(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
+	if tokenForAnotherAddress(w, r, "/mcp/"+h.Name) {
+		return
+	}
 	switch r.Method {
 	case http.MethodGet:
 		if strings.Contains(r.Header.Get("Accept"), "text/event-stream") {
@@ -53,7 +56,7 @@ func (T *MCPServer) handleAppHandler(w http.ResponseWriter, r *http.Request) {
 
 func (T *MCPServer) handleAppHandlerRPC(w http.ResponseWriter, r *http.Request, h apphandlers.Handler) {
 	var req rpcRequest
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, rpcMaxBody)).Decode(&req); err != nil {
 		http.Error(w, "bad request", http.StatusBadRequest)
 		return
 	}

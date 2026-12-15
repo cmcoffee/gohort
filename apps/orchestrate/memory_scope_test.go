@@ -9,6 +9,8 @@ package orchestrate
 // does reaches the owner's layers.
 
 import (
+	"context"
+	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -173,5 +175,64 @@ func TestTheRunnersOwnFactsComeFirst(t *testing.T) {
 	turn.agent.ShareMemoryExplicit = false
 	if got := turn.facts(); len(got) != 1 {
 		t.Errorf("the owner's facts travelled with the switch off: %+v", got)
+	}
+}
+
+// Work a stranger on a channel started stays theirs when an agent hands it
+// on. The agent that took the message held the owner's memory to the share
+// switches; the agent it delegated to answered as if the owner had asked,
+// every layer open, and the reply went back to the stranger.
+func TestAHandOffFromAStrangerStaysTheirs(t *testing.T) {
+	prevRoot := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prevRoot })
+	agent := AgentRecord{ID: "a1", Owner: "owner"}
+	stranger := &chatTurn{user: "owner", ownerUser: "owner", agent: agent, requesterChannel: "signal", requesterName: "Someone", requesterHandle: "+0000"}
+	ctx := stranger.withChannelStranger(context.Background())
+
+	helper := &chatTurn{user: "owner", ownerUser: "owner", agent: AgentRecord{ID: "a2", Owner: "owner"}}
+	if !helper.adoptChannelStranger(ctx) || !helper.strangerOnChannel() {
+		t.Fatal("the agent handed a stranger's work answers as if the owner asked")
+	}
+	if helper.requesterName != "Someone" || helper.requesterHandle != "+0000" || helper.requesterChannel != "signal" {
+		t.Errorf("the stranger was not carried as they were: %q %q %q", helper.requesterName, helper.requesterHandle, helper.requesterChannel)
+	}
+	if helper.ownLayerShared(defaultShareNotes) {
+		t.Error("the helper hands a stranger the owner's pinned notes")
+	}
+	// And on again: the helper's own hand-offs carry the mark.
+	next := &chatTurn{user: "owner", agent: AgentRecord{ID: "a3", Owner: "owner"}}
+	if !next.adoptChannelStranger(helper.withChannelStranger(ctx)) {
+		t.Error("a second hand-off dropped the stranger")
+	}
+
+	// The owner's own message marks nothing.
+	owner := &chatTurn{user: "owner", agent: agent, requesterChannel: "signal", requesterOwnerHandle: true}
+	if mine := (&chatTurn{user: "owner", agent: agent}); mine.adoptChannelStranger(owner.withChannelStranger(context.Background())) {
+		t.Error("work the owner started was treated as a stranger's")
+	}
+	// A turn that took its own message keeps its own reading of the sender.
+	own := &chatTurn{user: "owner", agent: agent, requesterChannel: "signal", requesterOwnerHandle: true}
+	if own.adoptChannelStranger(ctx) || own.strangerOnChannel() {
+		t.Error("a turn's own sender was overwritten by a mark from elsewhere")
+	}
+
+	// Both places a turn is built from handed-on work adopt it and pass it on.
+	for file, want := range map[string]string{
+		"agent_dispatch.go":    "if cr.subTurn.adoptChannelStranger(cr.ctx) {",
+		"scheduled_updates.go": "fr.ctx = fr.subTurn.withChannelStranger(fr.ctx)",
+	} {
+		if !strings.Contains(readFile(t, file), want) {
+			t.Errorf("%s no longer has %q", file, want)
+		}
+	}
+	if !strings.Contains(readFile(t, "agent_dispatch.go"), "cr.ctx = cr.subTurn.withChannelStranger(cr.ctx)") {
+		t.Error("a dispatched turn no longer passes a stranger's mark on")
+	}
+
+	// ask_app works as the owner: work anyone else started may not use it.
+	handed := &chatTurn{user: "owner", agent: agent, ctx: withNonOwnerRequester(context.Background())}
+	if handed.askAppRefusal() == "" {
+		t.Error("an agent handed a non-owner's work may still ask an app, which works as the owner")
 	}
 }

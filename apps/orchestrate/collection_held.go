@@ -201,9 +201,9 @@ func (T *OrchestrateApp) collectionHeldReplace(call *jsonapi.Call, _ struct{}) (
 	if err != nil {
 		return nil, err
 	}
-	prefix := collectionSource(c.ID)
+	source := collectionSource(c.ID)
 	removed := DeleteChunksWhere(T.collectionDB(c), func(x EmbeddedChunk) bool {
-		return x.ReportID == s.AgainstDoc && strings.HasPrefix(x.Source, prefix)
+		return x.ReportID == s.AgainstDoc && x.Source == source
 	})
 	Log("[orchestrate.collections] user=%q replaced %q with held page %q in collection %q (%d chunks removed)", call.User, s.AgainstDoc, s.Source, c.ID, removed)
 	if m, ok := out.(map[string]any); ok {
@@ -363,9 +363,9 @@ func (T *OrchestrateApp) settleSides(ctx context.Context, c Collection, s collec
 	}
 	if len(docText) == 0 {
 		// The search ranked other documents above it: read it whole.
-		prefix := collectionSource(c.ID)
+		source := collectionSource(c.ID)
 		for _, ch := range ChunksWhere(T.collectionDB(c), func(x EmbeddedChunk) bool {
-			return x.ReportID == s.AgainstDoc && strings.HasPrefix(x.Source, prefix)
+			return x.ReportID == s.AgainstDoc && x.Source == source
 		}) {
 			docText = append(docText, strings.TrimSpace(ch.Text))
 		}

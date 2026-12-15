@@ -33,8 +33,10 @@ import (
 // (lazyToolFallback) surface one once it is loaded, or called by name.
 func (t *chatTurn) finalizeDispatchCatalog(sess *ToolSession, tools []AgentToolDef) []AgentToolDef {
 	// The consultant and hybrid levels on everything an agent does, not only
-	// its chat page: a channel message, a schedule, a task, a dispatch.
-	if t.consultsLead() {
+	// its chat page: a channel message, a schedule, a task, a dispatch. Not
+	// for a person outside gohort: this pass runs after their kit was cut to
+	// what the owner lent (outsideKit), and the lead was never lent.
+	if t.consultsLead() && !t.outsideAudience() {
 		tools = append(tools, consultTool(t))
 	}
 	tools = t.applyGuardrailToolWithholding(tools)

@@ -476,6 +476,10 @@ func (t *chatTurn) bulletinBoardToolDef() (AgentToolDef, bool) {
 				if err != nil {
 					return "", err
 				}
+				// Posted while answering someone other than the owner, it says
+				// whose words it carries, as a memory saved on their word does:
+				// every agent following the board reads it on its turn.
+				text = t.attributedToSpeaker(text)
 				b, err := postBulletin(db, name, text, by)
 				if err != nil {
 					return "", err

@@ -906,7 +906,7 @@ func (collectionArtifact) ImportArtifact(db Database, recipe json.RawMessage, ow
 	// while no collection anywhere uses it; otherwise it is reminted, and the
 	// old one is kept as ImportedFrom so the bundle's skills can follow it.
 	origin := ""
-	if collectionIDInUse(id) {
+	if !importKeepsCollectionID(owner, id) {
 		origin, id = id, UUIDv4()
 	}
 	c := Collection{
@@ -1010,6 +1010,30 @@ func remapImportedCollectionRefs(owner string, ids []string) []string {
 		}
 	}
 	return ids
+}
+
+// importKeepsCollectionID reports whether an imported collection may keep the
+// id it traveled with. Not when any collection holds it, nor when documents
+// are filed under it with no collection left (a deleted collection whose text
+// stayed behind: taking its id would hand the importer that text). And a
+// person's own reports collection is theirs alone: its id names them, and is
+// kept only when they import it themselves, as on a move from another
+// instance. Anybody else taking it first would have that person's reports
+// filed into a collection they own.
+func importKeepsCollectionID(owner, id string) bool {
+	if who, ok := strings.CutPrefix(id, OwnReportsCollectionPrefix); ok && who != strings.TrimSpace(owner) {
+		return false
+	}
+	if collectionIDInUse(id) {
+		return false
+	}
+	if VectorDB != nil {
+		src := CollectionSource(id)
+		if len(ChunksWhere(VectorDB, func(c EmbeddedChunk) bool { return c.Source == src })) > 0 {
+			return false
+		}
+	}
+	return true
 }
 
 // collectionIDInUse reports whether any collection record, in any user's store

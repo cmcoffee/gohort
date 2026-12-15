@@ -357,7 +357,7 @@ func (t *chatTurn) pipelineStageDispatch() func(context.Context, string, string)
 		// fallback here that would be doing the same work. The refusal says
 		// who can change it.
 		if target, ok := findAgentByNameOrID(UserDB(app.DB, user), user, agentID); ok {
-			if refusal := targetAcceptsDispatch(user, caller, target); refusal != "" {
+			if refusal := targetAcceptsDispatch(c, user, caller, target); refusal != "" {
 				return "", fmt.Errorf("pipeline stage: %s", refusal)
 			}
 		}

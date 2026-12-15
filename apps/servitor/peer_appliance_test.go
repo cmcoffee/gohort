@@ -138,3 +138,31 @@ func TestAPeersSudoCommandIsGivenTheSystemsPassword(t *testing.T) {
 		t.Errorf("a command without sudo did not run as written: %+v", got[1])
 	}
 }
+
+// A system that runs its commands on this machine is never lent to a peer:
+// a peer key reaching it held a shell on the serving instance, with every
+// database and key it keeps. Not offered for a grant, refused at the route
+// even where a grant was made before.
+func TestACommandSystemIsNeverLentToAPeer(t *testing.T) {
+	aliceAndBob(t)
+	app := &Servitor{}
+	app.DB = &DBase{Store: kvlite.MemStore()}
+	saveAppliance(UserDB(app.DB, "alice"), "here", Appliance{ID: "here", Name: "here", Type: "command", Owner: "alice"})
+	saveAppliance(UserDB(app.DB, "alice"), "box", Appliance{ID: "box", Name: "box", Type: "ssh", Owner: "alice", Host: "192.0.2.1", Port: 22, User: "ops"})
+	prevExec, prevInv := PeerExecFunc, PeerInvestigableFunc
+	t.Cleanup(func() { PeerExecFunc, PeerInvestigableFunc = prevExec, prevInv })
+	app.registerPeerExec()
+	app.registerPeerSystems()
+
+	if _, err := PeerExecFunc(context.Background(), "alice", "here", "id"); err == nil || !strings.Contains(err.Error(), "never lent") {
+		t.Fatalf("a peer ran a command on the serving machine: %v", err)
+	}
+	for _, it := range PeerInvestigableFunc("alice", []string{"here", "box"}) {
+		if it.ID == "here" {
+			t.Error("a command system is offered to a peer key")
+		}
+	}
+	if !peerLendable(Appliance{Type: "ssh"}) || peerLendable(Appliance{Type: "command"}) {
+		t.Error("peerLendable reads the system type the wrong way round")
+	}
+}

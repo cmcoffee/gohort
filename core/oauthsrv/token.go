@@ -23,6 +23,7 @@ import (
 	"net/http"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -100,7 +101,13 @@ func standIn(secret string) string {
 // for, and whether it carries one, so an MCP address refuses a token issued
 // for another (a key is the key wherever it is shown; a token is not).
 func AccessResource(r *http.Request) (string, bool) {
-	secret := bearer(r)
+	// Read the way a key is read (core rawAPIKey): X-API-Key first, then the
+	// Authorization header. Reading only the header let a token sent as
+	// X-API-Key skip the check and still sign in.
+	secret := strings.TrimSpace(r.Header.Get("X-API-Key"))
+	if secret == "" {
+		secret = bearer(r)
+	}
 	if !strings.HasPrefix(secret, accessPrefix) || RootDB == nil {
 		return "", false
 	}
@@ -147,11 +154,18 @@ func exchangeCode(w http.ResponseWriter, r *http.Request) {
 	f := r.PostForm
 	key := codeKey(f.Get("code"))
 	var c code
-	if f.Get("code") == "" || !RootDB.Get(codesTable, key, &c) {
+	// Read and spent in one step (spendMu): two exchanges at once each read
+	// the code before either took it out, and both got tokens.
+	spendMu.Lock()
+	found := f.Get("code") != "" && RootDB.Get(codesTable, key, &c)
+	if found {
+		RootDB.Unset(codesTable, key) // single use, whatever happens next
+	}
+	spendMu.Unlock()
+	if !found {
 		tokenError(w, http.StatusBadRequest, "invalid_grant", "the code is unknown or already used")
 		return
 	}
-	RootDB.Unset(codesTable, key) // single use, whatever happens next
 	switch {
 	case time.Now().After(c.Expires):
 		tokenError(w, http.StatusBadRequest, "invalid_grant", "the code has expired")
@@ -182,11 +196,18 @@ func exchangeCode(w http.ResponseWriter, r *http.Request) {
 	writeTokens(w, ans)
 }
 
+// spendMu makes reading a code or refresh token and spending it one step.
+var spendMu sync.Mutex
+
 // refresh replaces a refresh token with a new pair.
 func refresh(w http.ResponseWriter, r *http.Request) {
 	f := r.PostForm
 	secret := f.Get("refresh_token")
 	key := tokenKey(secret)
+	// Read, checked and marked used in one step (spendMu): two refreshes at
+	// once each read it unused, and both got a fresh pair.
+	spendMu.Lock()
+	defer spendMu.Unlock()
 	var rec refreshRecord
 	if !strings.HasPrefix(secret, refreshPrefix) || !RootDB.Get(refreshTable, key, &rec) {
 		tokenError(w, http.StatusBadRequest, "invalid_grant", "the refresh token is unknown")

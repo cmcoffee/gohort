@@ -445,7 +445,7 @@ func (t *chatTurn) recallToolDef() AgentToolDef {
 	// verb plus an optional `layer` filter to narrow to one source on demand.
 	desc := "Look something up across ALL of your memory at once: no need to pick a source. Pass `query` to search; each hit is tagged with where it came from:\n\n  [pinned]    your always-in-prompt notes\n  [finding]   things you saved with remember (may have drifted, verify when it matters)\n  [knowledge] authoritative uploaded/shared docs (source of truth)\n  [history]   earlier in this conversation, aged out of view\n\nEvery hit carries an `id:`. A placeholder in your context that says \"read it back with recall id=res:...\" stands for text taken out of view to make room: pass that id to read it, a page at a time. To read the FULL item behind a hit (a whole document, the surrounding conversation), call recall again with that `id`. Pass the same id to `forget` to delete it (findings and pinned notes only). Ids come ONLY from a recall result in front of you: never construct, guess, or reuse an id-shaped string from anywhere else. With no id in hand, search with `query` first.\n\nTo restrict the search to a SINGLE source, pass `layer` (e.g. `knowledge` to answer strictly from authoritative docs). Omit it to search everything. Pass `topic` to narrow [finding]/[knowledge] hits to one topic bucket.\n\nA 'no matches' result means your memory genuinely has nothing on this: do NOT speculate from it. Required: `query` OR `id`. Optional: `k`, `layer`, `topic`."
 	layerEnum := []string{"knowledge", "finding", "pinned", "history"}
-	if t.sessionRecallActive() {
+	if t.recallSessionsOpen() {
 		// Earlier sessions with this person, found by their markers
 		// (session_markers.go).
 		desc = strings.Replace(desc, "aged out of view\n", "aged out of view\n  [session]   an earlier session with this person: read it with its id, and give the person its link when you answer from it\n", 1)
@@ -531,10 +531,12 @@ func (t *chatTurn) recallLayerSet(args map[string]any) map[string]bool {
 	default: // "", "all", or unrecognized → search everything
 		layers = map[string]bool{"pinned": true, "finding": true, "knowledge": true, "history": true, "session": true}
 	}
-	if !t.sessionRecallActive() {
+	if !t.recallSessionsOpen() {
 		delete(layers, "session")
 	}
-	if t.explicitOff() {
+	// The owner's pinned notes reach someone else on a channel only when the
+	// owner shares them, as in the prompt (memory_scope.go).
+	if t.explicitOff() || !t.ownLayerShared(defaultShareNotes) {
 		delete(layers, "pinned")
 	}
 	if t.inferredOff() {
@@ -1042,6 +1044,11 @@ func (t *chatTurn) recallFetch(id string) (string, error) {
 	}
 	switch kind {
 	case "doc", "mem":
+		// What the agent learned is the owner's reference layer: a stranger
+		// on a channel opens it only when the owner shares it.
+		if kind == "mem" && !t.ownLayerShared(defaultShareReference) {
+			return "What this agent has learned is not shared with this conversation.", nil
+		}
 		// Both curated docs and derived findings reconstruct through the
 		// same doc-assembly handler — its allow predicate already spans the
 		// agent's own derived corpus plus attached/curated collections.
@@ -1062,6 +1069,9 @@ func (t *chatTurn) recallFetch(id string) (string, error) {
 		}
 		return doc, nil
 	case "fact":
+		if !t.ownLayerShared(defaultShareNotes) {
+			return "The owner's pinned notes are not shared with this conversation.", nil
+		}
 		for _, f := range ListMemoryFacts(t.memStore(), t.factsNS()) {
 			if f.ID == ref {
 				return f.Note, nil
@@ -1069,7 +1079,7 @@ func (t *chatTurn) recallFetch(id string) (string, error) {
 		}
 		return fmt.Sprintf("No pinned note with id fact:%s, it may have been forgotten.", ref), nil
 	case "sess":
-		if !t.sessionRecallActive() {
+		if !t.recallSessionsOpen() {
 			return "Earlier sessions are not available to you in this one.", nil
 		}
 		return t.readSessionForRecall(ref), nil
@@ -1392,5 +1402,18 @@ func (t *chatTurn) historySources() []string {
 			out = append(out, own)
 		}
 	}
+	// The agent's home thread is the owner's, the cortex: someone else on a
+	// channel searches it only when the owner shares it, as in the prompt.
+	if !t.ownLayerShared(defaultShareCortex) {
+		return out
+	}
 	return append(out, home)
+}
+
+// recallSessionsOpen reports whether recall reaches this agent's earlier
+// sessions this turn. Never for someone other than the owner on a channel:
+// those sessions are the owner's conversations with everyone, and no share
+// switch hands them out.
+func (t *chatTurn) recallSessionsOpen() bool {
+	return t.sessionRecallActive() && !t.strangerOnChannel()
 }

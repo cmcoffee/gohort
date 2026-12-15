@@ -28,6 +28,7 @@
 package orchestrate
 
 import (
+	"context"
 	"fmt"
 	"sort"
 	"strings"
@@ -216,7 +217,7 @@ func agentReach(udb Database, user string, caller AgentRecord) []agentReachRow {
 		// built to answer "what can this thing get to" an overstatement is the
 		// direction that matters.
 		if !dispatchReachable(caller, target) ||
-			targetAcceptsDispatch(user, caller, target) != "" {
+			targetAcceptsDispatch(context.Background(), user, caller, target) != "" {
 			continue
 		}
 		adds := dispatchEscalationNote(caller, target)
@@ -517,4 +518,85 @@ func inboundRefusal(target AgentRecord) string {
 	}
 	return "agents(run): " + name + " only accepts dispatches from agents on its own caller list, and this one is not on it" +
 		" (Security -> Delegation on " + name + "). Do not retry; only the user can add it."
+}
+
+// An agent built around its owner's own login is the owner's door.
+//
+// An agent whose tools spend the owner's own credential (their mail, their
+// calendar, a login only they hold) acts as the owner wherever it is reached
+// from. "Accepts dispatches from: Any agent", the default, lets every other
+// agent in the fleet hand it work, so an agent made to read the owner's mail
+// answered any agent that asked it to. Builder now starts such an agent on
+// "Only the agents I list", and the agent's page says so when one is still
+// open, with the change one click away.
+
+// ownLoginsUsed names the owner's own credentials a's tools spend: one the
+// owner holds, or a per-person login they connect for themselves. extra is
+// tools not saved yet (a build's session drafts). Empty for a sub-agent, which
+// only its parent reaches, and for an agent with no tool list of its own.
+func ownLoginsUsed(db Database, owner string, a AgentRecord, extra []TempTool) []string {
+	if strings.TrimSpace(a.OwnedBy) != "" || len(a.AllowedTools) == 0 || owner == "" {
+		return nil
+	}
+	own := map[string]bool{}
+	for _, c := range Secure().ListUser(owner) {
+		own[c.Name] = true
+	}
+	for _, c := range Secure().List() {
+		if c.IsPerUser() {
+			own[c.Name] = true
+		}
+	}
+	if len(own) == 0 {
+		return nil
+	}
+	allowed := map[string]bool{}
+	for _, n := range a.AllowedTools {
+		allowed[strings.TrimSpace(n)] = true
+	}
+	var out []string
+	add := func(cred string) {
+		if own[cred] && !containsString(out, cred) {
+			out = append(out, cred)
+		}
+	}
+	tools := append([]TempTool(nil), extra...)
+	if db != nil {
+		for _, p := range LoadPersistentTempTools(db, owner) {
+			tools = append(tools, p.Tool)
+		}
+	}
+	for _, tt := range tools {
+		if !allowed[tt.Name] {
+			continue
+		}
+		for _, c := range toolCredentials(tt) {
+			add(c)
+		}
+	}
+	// A credential's own call tool names it.
+	for n := range allowed {
+		for _, prefix := range []string{"fetch_url_", "call_"} {
+			if rest, ok := strings.CutPrefix(n, prefix); ok {
+				add(rest)
+			}
+		}
+	}
+	return out
+}
+
+// openToTheFleet reports whether a accepts dispatches from any agent.
+func openToTheFleet(a AgentRecord) bool {
+	return resolveSetting(RootDB, a, defaultInboundMode) == inboundAny
+}
+
+// tempToolValues copies the tools behind ps.
+func tempToolValues(ps []*TempTool) []TempTool {
+	out := make([]TempTool, 0, len(ps))
+	for _, p := range ps {
+		if p != nil {
+			out = append(out, *p)
+		}
+	}
+	return out
 }

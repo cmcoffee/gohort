@@ -54,8 +54,8 @@ func collectionAssistAbout(c Collection, titles []string) string {
 func (T *OrchestrateApp) collectionDocTitles(c Collection, n int) []string {
 	var titles []string
 	seen := map[string]bool{}
-	prefix := collectionSource(c.ID)
-	for _, ch := range ChunksWhere(T.collectionDB(c), func(x EmbeddedChunk) bool { return strings.HasPrefix(x.Source, prefix) }) {
+	source := collectionSource(c.ID)
+	for _, ch := range ChunksWhere(T.collectionDB(c), func(x EmbeddedChunk) bool { return x.Source == source }) {
 		t := strings.TrimSpace(strings.TrimPrefix(ch.Section, "## "))
 		if t == "" || seen[t] {
 			continue

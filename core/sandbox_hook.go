@@ -3467,7 +3467,9 @@ func hookMethod(params map[string]interface{}) string {
 }
 
 // ScrubHandedOut replaces every raw key this hook gave the script, and its
-// URL- and JSON-encoded forms, with [REDACTED] in out.
+// URL-, JSON-, base64- and hex-encoded forms, with [REDACTED] in out. A script
+// that prints a key in some other disguise is not caught here: a key that
+// must never reach the model is a secured one, which no script is handed.
 func (h *SandboxHook) ScrubHandedOut(out string) string {
 	if h == nil {
 		return out
@@ -3480,7 +3482,12 @@ func (h *SandboxHook) ScrubHandedOut(out string) string {
 			continue
 		}
 		enc, _ := json.Marshal(k)
-		for _, v := range []string{k, neturl.QueryEscape(k), neturl.PathEscape(k), strings.Trim(string(enc), `"`)} {
+		raw := []byte(k)
+		forms := []string{k, neturl.QueryEscape(k), neturl.PathEscape(k), strings.Trim(string(enc), `"`),
+			base64.StdEncoding.EncodeToString(raw), base64.RawStdEncoding.EncodeToString(raw),
+			base64.URLEncoding.EncodeToString(raw), base64.RawURLEncoding.EncodeToString(raw),
+			hex.EncodeToString(raw), strings.ToUpper(hex.EncodeToString(raw))}
+		for _, v := range forms {
 			if v != "" {
 				out = strings.ReplaceAll(out, v, "[REDACTED]")
 			}

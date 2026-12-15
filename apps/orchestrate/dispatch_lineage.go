@@ -18,6 +18,7 @@ package orchestrate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -129,6 +130,10 @@ func handOffLineage(ctx context.Context, ownerDB Database, target AgentRecord, v
 		if root, ok := loadAgent(ownerDB, chain[0]); ok {
 			origin = agentAuthority(root)
 		}
+	}
+	// What the target accepts, along the whole chain (dispatch_target_gate.go).
+	if why := inboundChainRefusal(ctx, ownerDB, target, chain); why != "" {
+		return nil, nil, errors.New(why)
 	}
 	if caller := chain[len(chain)-1]; len(chain) >= 2 && origin != nil && target.OwnedBy != caller && !origin.allows(target) {
 		return nil, nil, fmt.Errorf("%q is not reachable on this hand-off: this run is on behalf of %q, whose dispatch policy does not permit it, and a delegated agent cannot reach further than the agent that started the chain. Do what you can with your own tools, or report back that %q was needed",

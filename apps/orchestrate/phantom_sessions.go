@@ -61,7 +61,7 @@ func (T *OrchestrateApp) phantomSessionsList(c *jsonapi.Call) (any, error) {
 	// Owner gate against the caller's own DB — Agency users can't
 	// peek at phantom sessions for agents they don't own.
 	agent, ok := loadAgent(udb, agentID)
-	if !ok || (agent.Owner != user && agent.Owner != seedOwner) {
+	if !ok || !phantomSessionsOpenTo(user, agent) {
 		return []phantomSessionRow{}, nil
 	}
 	out := make([]phantomSessionRow, 0)
@@ -147,7 +147,7 @@ func (T *OrchestrateApp) phantomSession(c *jsonapi.Call) (chatDB Database, agent
 	}
 	// Owner gate against the caller's own DB.
 	agent, ok := loadAgent(c.UDB, agentID)
-	if !ok || (agent.Owner != c.User && agent.Owner != seedOwner) {
+	if !ok || !phantomSessionsOpenTo(c.User, agent) {
 		return nil, "", "", errNotFound
 	}
 	chatDB = UserDB(T.DB, phantomUserPrefix+chatID)
@@ -165,7 +165,7 @@ func (T *OrchestrateApp) phantomSession(c *jsonapi.Call) (chatDB Database, agent
 func (T *OrchestrateApp) phantomSessionsWipe(c *jsonapi.Call, _ struct{}) (any, error) {
 	user, agentID := c.User, c.R.PathValue("id")
 	agent, ok := loadAgent(c.UDB, agentID)
-	if !ok || (agent.Owner != user && agent.Owner != seedOwner) {
+	if !ok || !phantomSessionsOpenTo(user, agent) {
 		return nil, errNotFound
 	}
 	chatScope := strings.TrimSpace(c.R.URL.Query().Get("chat_id"))
@@ -192,4 +192,16 @@ func (T *OrchestrateApp) phantomSessionsWipe(c *jsonapi.Call, _ struct{}) (any, 
 	Log("[orchestrate.phantom-sessions] wiped %d session(s) agent=%s chat_scope=%q by user=%s",
 		wiped, agentID, chatScope, user)
 	return map[string]any{"wiped": wiped}, nil
+}
+
+// phantomSessionsOpenTo reports whether user may read and wipe agent's
+// phantom chats: their own agent's, and a built-in agent's when they are an
+// administrator. A built-in agent's record reads as owned by the seed for
+// every signed-in person, and the check let anyone through on it, so any
+// user read every phantom chat a built-in agent had, and could wipe them.
+func phantomSessionsOpenTo(user string, agent AgentRecord) bool {
+	if agent.Owner == seedOwner {
+		return UserIsAdmin(user)
+	}
+	return user != "" && agent.Owner == user
 }

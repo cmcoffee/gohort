@@ -1,6 +1,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"os"
 	"strings"
@@ -569,5 +570,76 @@ func TestOpeningAnAppsCollectionIsABlueprintChange(t *testing.T) {
 	after.SharedWithAppUsers = true
 	if !collectionBlueprintChanged(before, after) {
 		t.Error("opening an app's collection to its users is not a blueprint change")
+	}
+}
+
+// A collection's text is matched by its id exactly, an import cannot take an
+// id that still has text filed under it or that names someone else's own
+// reports, and text a deleted collection left behind is found and removed.
+// Matched by prefix, listing or deleting collection "a" reached every
+// collection whose id starts with "a", anybody's; an importer could claim a
+// person's own-reports id before its first report and read what was filed.
+func TestACollectionIsItsIDExactly(t *testing.T) {
+	savedRoot, savedVec, savedAuth := RootDB, VectorDB, AuthDB
+	root := &DBase{Store: kvlite.MemStore()}
+	adb := &DBase{Store: kvlite.MemStore()}
+	RootDB, VectorDB = root, &DBase{Store: kvlite.MemStore()}
+	AuthDB = func() Database { return adb }
+	t.Cleanup(func() { RootDB, VectorDB, AuthDB = savedRoot, savedVec, savedAuth })
+	adb.Set(AuthTable, "user:alice", AuthUser{Username: "alice"})
+	udb := UserDB(CollectionsDB(), "alice")
+	SaveCollection(udb, Collection{ID: "a", Owner: "alice", Name: "A", Scope: CollectionScopeUser})
+	SaveCollection(udb, Collection{ID: "ab", Owner: "alice", Name: "AB", Scope: CollectionScopeUser})
+	SaveCollection(udb, Collection{ID: "held", Owner: "alice", Name: "Held", Scope: CollectionScopeUser})
+	PutChunks(VectorDB, []EmbeddedChunk{
+		{ID: "c1", Source: CollectionSource("a"), ReportID: "d1", Text: "one"},
+		{ID: "c2", Source: CollectionSource("ab"), ReportID: "d2", Text: "two"},
+		{ID: "c3", Source: CollectionSource("gone"), ReportID: "d3", Text: "left behind"},
+	})
+
+	DeleteCollection(udb, VectorDB, "alice", "a")
+	if left := ChunksWhere(VectorDB, func(c EmbeddedChunk) bool { return c.Source == CollectionSource("ab") }); len(left) != 1 {
+		t.Fatalf("deleting collection a took collection ab's text too: %d left", len(left))
+	}
+
+	if importKeepsCollectionID("bob", OwnReportsCollectionPrefix+"alice") {
+		t.Error("an import took someone else's own-reports id")
+	}
+	if !importKeepsCollectionID("alice", OwnReportsCollectionPrefix+"alice") {
+		t.Error("a person importing their own reports collection lost its id")
+	}
+	if importKeepsCollectionID("bob", "gone") {
+		t.Error("an import took an id with a deleted collection's text still filed under it")
+	}
+	if importKeepsCollectionID("bob", "ab") || importKeepsCollectionID("bob", "held") {
+		t.Error("an import took an id a collection holds")
+	}
+	if !importKeepsCollectionID("bob", "fresh") {
+		t.Error("an unused id was refused")
+	}
+
+	orphans, ok := orphanCollectionText()
+	if !ok || len(orphans) != 1 || orphans["gone"] != 1 {
+		t.Fatalf("text left by a deleted collection: %v %v, want gone:1 alone", orphans, ok)
+	}
+	var reap func(context.Context) int
+	for _, m := range maintenanceFuncs {
+		if m.Key == "reap_orphan_collection_text" {
+			reap = m.Run
+		}
+	}
+	if reap == nil {
+		t.Fatal("the removal pass is not registered")
+	}
+	if n := reap(context.Background()); n != 1 {
+		t.Errorf("removed %d chunk(s), want the one left behind", n)
+	}
+	if left := ChunksWhere(VectorDB, func(c EmbeddedChunk) bool { return c.Source == CollectionSource("ab") }); len(left) != 1 {
+		t.Error("the removal took a live collection's text")
+	}
+	// A store it cannot read stops it: an unseen record would read as gone.
+	AuthDB = nil
+	if _, ok := orphanCollectionText(); ok {
+		t.Error("ran with the user list unreadable")
 	}
 }

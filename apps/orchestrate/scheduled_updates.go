@@ -934,6 +934,8 @@ func (fr *fireRun) buildToolkit() {
 	fr.ctx = withDiagRoot(fr.ctx, p.AgentID, p.SessionID)
 	fr.extraTools, fr.availableBlock, fr.customToolPrompt, fr.subTurn = fr.app.buildDispatchTurnExtrasWithOwner(fr.ctx, fr.agent, p.Username, fr.udb, fr.subSess, p.Username, fr.udb)
 	p.Requester.applyTo(fr.subTurn, fr.subSess, p.ChannelChatID)
+	fr.ctx = fr.subTurn.withChannelStranger(fr.ctx)
+	fr.subTurn.ctx = fr.subTurn.withChannelStranger(fr.subTurn.ctx)
 	fr.tools = append(fr.tools, fr.extraTools...)
 	// The one lever an attempt has over its own schedule: an objective that
 	// cannot finish because it is WAITING on something may say when to try

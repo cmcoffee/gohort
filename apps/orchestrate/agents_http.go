@@ -737,6 +737,7 @@ func (T *OrchestrateApp) registerAgentRoutes() {
 	T.HandleFunc("/api/agents/{id}/tests/assist", T.agentTestsAssist())
 	T.HandleFunc("/api/agents/{id}/clone", jsonapi.Post(T.DB, T.agentClone))
 	T.HandleFunc("/api/agents/{id}/detach", jsonapi.Post(T.DB, T.agentDetach))
+	T.HandleFunc("/api/agents/{id}/close-inbound", jsonapi.Post(T.DB, T.agentCloseInbound))
 	T.HandleFunc("/api/agents/{id}/move", jsonapi.Methods{
 		"GET":  jsonapi.Get(T.DB, T.agentMoveOptions),
 		"POST": jsonapi.Post(T.DB, T.agentMove),
@@ -1007,4 +1008,19 @@ func sameJSONValue(a, b any) bool {
 	ab, err1 := json.Marshal(a)
 	bb, err2 := json.Marshal(b)
 	return err1 == nil && err2 == nil && string(ab) == string(bb)
+}
+
+// agentCloseInbound sets an agent the caller owns to accept work only from
+// the agents it lists: the one-click change ownLoginWarning offers.
+func (T *OrchestrateApp) agentCloseInbound(c *jsonapi.Call, _ struct{}) (any, error) {
+	a, ok := loadAgent(c.UDB, c.R.PathValue("id"))
+	if !ok || a.Owner != c.User {
+		return nil, errNotFound
+	}
+	a.InboundMode = inboundOnly
+	saved, err := saveAgent(c.UDB, a)
+	if err != nil {
+		return nil, err
+	}
+	return map[string]any{"inbound_mode": saved.InboundMode}, nil
 }

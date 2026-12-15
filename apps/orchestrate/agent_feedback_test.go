@@ -75,6 +75,10 @@ func TestAnAgentsThumbsGoToWhoeverLooksAfterIt(t *testing.T) {
 	if rows := adminRows("review"); len(rows) != 0 {
 		t.Errorf("an owner's feedback reached the admin: %v", rows)
 	}
+	// Nor by drafting a guard from it, which read the reply into the draft.
+	if code := call("boss", "POST", "/api/console/reply-guards/draft?flag="+id, "{}")["_code"]; code != float64(404) {
+		t.Errorf("the admin drafted a guard from an owner's own feedback: %v", code)
+	}
 	fb, _ := call("alice", "GET", "/api/agent-feedback?agent=a1", "")["feedback"].([]any)
 	if len(fb) != 1 {
 		t.Fatalf("alice's list: %v", fb)

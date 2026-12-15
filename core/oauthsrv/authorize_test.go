@@ -186,3 +186,26 @@ func TestApprovingIssuesACodeForTheKey(t *testing.T) {
 		t.Errorf("the sweep took %d codes, or the live one", n)
 	}
 }
+
+// One person cannot fill the sign-ins waiting: starting them on a client of
+// their own filled the whole table, and everyone's were refused until they
+// lapsed.
+func TestOnePersonCannotFillTheSignIns(t *testing.T) {
+	pendingMu.Lock()
+	saved := pending
+	pending = map[string]Request{}
+	pendingMu.Unlock()
+	t.Cleanup(func() { pendingMu.Lock(); pending = saved; pendingMu.Unlock() })
+	later := time.Now().Add(time.Minute)
+	for i := 0; i < maxPendingEach; i++ {
+		if !hold(Request{ID: "a" + strings.Repeat("x", i), User: "a", Expires: later}) {
+			t.Fatalf("sign-in %d of one person was refused", i+1)
+		}
+	}
+	if hold(Request{ID: "a-over", User: "a", Expires: later}) {
+		t.Error("one person held more sign-ins than their share")
+	}
+	if !hold(Request{ID: "b1", User: "b", Expires: later}) {
+		t.Error("someone else was refused because one person filled the table")
+	}
+}

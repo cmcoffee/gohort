@@ -283,6 +283,11 @@ func collectionBlueprintChanged(prior, next Collection) bool {
 	return of(prior) != of(next)
 }
 
+// OwnReportsCollectionPrefix starts the id of each person's own collection
+// of their research reports and debate verdicts (core/ownreports): the rest
+// of the id is their username.
+const OwnReportsCollectionPrefix = "own-reports-"
+
 // CollectionSource returns the chunk-source tag for a collection's
 // embedded chunks. The runner uses this prefix to RAG-search a
 // collection without needing the user identity.
@@ -1095,7 +1100,10 @@ func DeleteCollection(udb, appDB Database, user, id string) (chunksRemoved int) 
 		peershare.DropAll(RootDB, sharedCollectionsTable, c.Owner, c.ID)
 	}
 	if appDB != nil {
-		chunksRemoved = WipeChunksBySourcePrefix(appDB, CollectionSource(id))
+		// This collection's source exactly: a prefix also took every
+		// collection whose id starts with this one's.
+		src := CollectionSource(id)
+		chunksRemoved = DeleteChunksWhere(appDB, func(c EmbeddedChunk) bool { return c.Source == src })
 	}
 	// The people it reached are told, and which of their agents attach it:
 	// those agents keep the id and answer without the documents from now on.
@@ -1412,4 +1420,131 @@ func purgeCollections(owner string) int {
 		}
 	}
 	return n
+}
+
+// Text left behind by a collection that no longer exists.
+//
+// Deleting a collection from the Knowledge page removed its record and asked
+// the wrong database to remove its text, so the text stayed in the vector
+// store under the collection's id (fixed in 0.9.1100). Nothing reaches it
+// now: no record names the id, and an import can no longer take an id that
+// has text filed under it. These two passes find it and take it out.
+//
+// A pair under Maintenance rather than a sweep at start, because what it
+// deletes cannot be put back: a person reads the dry run first. And it
+// refuses outright when any store it must read cannot be read, since a
+// record it failed to see would read as a collection that does not exist.
+
+// orphanCollectionText counts the chunks filed under each collection id that
+// no record anywhere holds. ok is false when a store could not be read, and
+// then nothing it returns is to be acted on.
+func orphanCollectionText() (orphans map[string]int, ok bool) {
+	if VectorDB == nil || RootDB == nil || AuthDB == nil {
+		return nil, false
+	}
+	adb := AuthDB()
+	base := CollectionsDB()
+	if adb == nil || base == nil {
+		return nil, false
+	}
+	known := map[string]bool{DeploymentKnowledgeCollectionID: true}
+	ids, err := RootDB.TryKeys(GlobalCollectionsTable)
+	if err != nil {
+		return nil, false
+	}
+	for _, id := range ids {
+		known[id] = true
+	}
+	if _, err := adb.TryKeys(AuthTable); err != nil {
+		return nil, false
+	}
+	users := ListForeignUsers()
+	for _, u := range AuthListUsers(adb) {
+		users = append(users, u.Username)
+	}
+	if len(users) == 0 {
+		return nil, false
+	}
+	for _, u := range users {
+		if strings.TrimSpace(u) == "" {
+			continue
+		}
+		ids, err := UserDB(base, u).TryKeys(CollectionsTable)
+		if err != nil {
+			return nil, false
+		}
+		for _, id := range ids {
+			known[id] = true
+		}
+	}
+	orphans = map[string]int{}
+	const prefix = "collection:"
+	for _, c := range ChunksWhere(VectorDB, func(c EmbeddedChunk) bool { return strings.HasPrefix(c.Source, prefix) }) {
+		if id := strings.TrimPrefix(c.Source, prefix); id != "" && !known[id] {
+			orphans[id]++
+		}
+	}
+	return orphans, true
+}
+
+// orphanCollectionSummary is the dry run's line per collection id.
+func orphanCollectionSummary(orphans map[string]int) string {
+	ids := make([]string, 0, len(orphans))
+	for id := range orphans {
+		ids = append(ids, id)
+	}
+	sort.Strings(ids)
+	var b strings.Builder
+	for _, id := range ids {
+		fmt.Fprintf(&b, "  %s: %d chunk(s)\n", id, orphans[id])
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+func init() {
+	RegisterMaintenanceFunc("Reclaim space",
+		"survey_orphan_collection_text",
+		"Survey text left by deleted collections (dry run)",
+		"Read-only. Lists the documents' text still in the search store under a collection that no longer exists: "+
+			"a collection deleted from the Knowledge page before 0.9.1100 left its text behind. Deletes nothing.",
+		func(ctx context.Context) int {
+			orphans, ok := orphanCollectionText()
+			if !ok {
+				ReportMaintenanceOutcome(ctx, "not run: a store it has to read could not be read")
+				return 0
+			}
+			n := 0
+			for _, c := range orphans {
+				n += c
+			}
+			if n == 0 {
+				Log("[collections] no text left by deleted collections")
+				return 0
+			}
+			Log("[collections] text left by %d deleted collection(s):\n%s", len(orphans), orphanCollectionSummary(orphans))
+			return n
+		},
+	)
+	RegisterMaintenanceFunc("Reclaim space",
+		"reap_orphan_collection_text",
+		"Remove text left by deleted collections (DELETES)",
+		"Removes exactly what the dry run above lists: text in the search store under a collection id no record holds. "+
+			"Run the dry run first. Refuses to run when any store cannot be read.",
+		func(ctx context.Context) int {
+			orphans, ok := orphanCollectionText()
+			if !ok {
+				ReportMaintenanceOutcome(ctx, "not run: a store it has to read could not be read, so nothing was removed")
+				return 0
+			}
+			if len(orphans) == 0 {
+				return 0
+			}
+			removed := DeleteChunksWhere(VectorDB, func(c EmbeddedChunk) bool {
+				id, found := strings.CutPrefix(c.Source, "collection:")
+				return found && orphans[id] > 0
+			})
+			Log("[collections] removed %d chunk(s) left by %d deleted collection(s):\n%s", removed, len(orphans), orphanCollectionSummary(orphans))
+			return removed
+		},
+	)
 }

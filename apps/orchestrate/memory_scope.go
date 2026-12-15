@@ -169,6 +169,52 @@ func (t *chatTurn) strangerOnChannel() bool {
 	return t != nil && t.requesterChannel != "" && !t.requesterOwnerHandle
 }
 
+// channelStrangerKey marks work that someone other than the owner started on
+// a channel. The non-owner mark (authoring_requester.go) is wider: an app's
+// user carries it too, with memory of their own. This one says the person on
+// the other end is a stranger reaching the OWNER's account, so a turn handed
+// the work (a delegation, a dispatch) is held to the same share switches as
+// the turn that took the message. Before it, an agent messaged by a stranger
+// could hand the question to another of the owner's agents, which answered
+// as if the owner had asked, every memory layer open, and the reply went back
+// to the stranger.
+type channelStrangerKey struct{}
+
+// channelStranger is who the stranger is, as the turn that took the message
+// knew them.
+type channelStranger struct{ channel, name, handle string }
+
+// withChannelStranger marks ctx with t's stranger, when t is a stranger's
+// turn. The first mark stays.
+func (t *chatTurn) withChannelStranger(ctx context.Context) context.Context {
+	if ctx == nil || !t.strangerOnChannel() {
+		return ctx
+	}
+	if _, ok := ctx.Value(channelStrangerKey{}).(channelStranger); ok {
+		return ctx
+	}
+	return context.WithValue(ctx, channelStrangerKey{}, channelStranger{channel: t.requesterChannel, name: t.requesterName, handle: t.requesterHandle})
+}
+
+// adoptChannelStranger makes t a stranger's turn when the work it was handed
+// was a stranger's, and reports whether it did. A turn that took its own
+// message from a channel keeps its own reading of who sent it.
+func (t *chatTurn) adoptChannelStranger(ctx context.Context) bool {
+	if t == nil || ctx == nil || t.requesterChannel != "" {
+		return false
+	}
+	s, ok := ctx.Value(channelStrangerKey{}).(channelStranger)
+	if !ok {
+		return false
+	}
+	t.requesterChannel = s.channel
+	if t.requesterChannel == "" {
+		t.requesterChannel = "channel"
+	}
+	t.requesterName, t.requesterHandle, t.requesterOwnerHandle = s.name, s.handle, false
+	return true
+}
+
 // strangerMayNotForget refuses a deletion from the owner's memory on the word
 // of someone else on a channel, or returns nil. Their own notes are attributed
 // to them; the owner's are not theirs to remove.

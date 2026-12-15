@@ -155,9 +155,8 @@ type ollamaProxy struct {
 // Ollama clients speak no authentication at all — requiring a key there would
 // break the ordinary case for no gain, since anyone on the box can reach the
 // model server directly anyway. Anything from further away presents the
-// proxy's key, the one an administrator sets for it (modelaccess.ProxyKey), or an
-// administrator's own key; with no proxy key set, nothing off this machine
-// gets in.
+// proxy's key, the one an administrator sets for it (modelaccess.ProxyKey), and
+// nobody's own key; with no proxy key set, nothing off this machine gets in.
 //
 // Checked per REQUEST as well as at bind, so the two cannot disagree. A bind
 // widened without the operator thinking about it still needs keys, and a
@@ -169,12 +168,11 @@ func (p *ollamaProxy) allow(w http.ResponseWriter, r *http.Request) bool {
 	if key := presentedKey(r); key != "" {
 		// The key an administrator set for the proxy (Administrator, LLM,
 		// Ollama Proxy). One key for the deployment, not a person's: nobody's
-		// own key is a door to raw compute. An administrator's own key also
-		// opens it, for model management, which only they may do.
+		// own key is a door to raw compute, an administrator's included. It
+		// was: any key an administrator held opened the proxy with model
+		// management, including a token an outside MCP client got from their
+		// sign-in for one app.
 		if want := modelaccess.ProxyKey(); want != "" && subtle.ConstantTimeCompare([]byte(key), []byte(want)) == 1 {
-			return true
-		}
-		if user := APIKeyUser(r); user != "" && UserIsAdmin(user) {
 			return true
 		}
 		Warn("[ollama-proxy] refused a key that is not the proxy's for %s %s from %s", r.Method, r.URL.Path, directPeer(r))
@@ -201,11 +199,11 @@ func workerThinkingOff() bool {
 }
 
 // capThinking holds a request to the worker's maximum effort when it is off:
-// for anyone but an administrator, the body's "think" becomes false, which the
+// for every caller, the body's "think" becomes false, which the
 // Ollama backend reads as is and the llama.cpp/vLLM path turns into a zero
 // thinking budget. Anything not a JSON object passes as it came.
 func capThinking(r *http.Request, data []byte) []byte {
-	if callerIsAdmin(r) || !workerThinkingOff() || len(data) == 0 {
+	if !workerThinkingOff() || len(data) == 0 {
 		return data
 	}
 	var obj map[string]json.RawMessage
@@ -330,9 +328,6 @@ func (p *ollamaProxy) admit(w http.ResponseWriter, r *http.Request) (func(), boo
 	// Counted by the key, not by a name: a new key starts a new count.
 	sum := sha256.Sum256([]byte(key))
 	who := "ollama-proxy-key:" + hex.EncodeToString(sum[:6])
-	if user := APIKeyUser(r); user != "" && UserIsAdmin(user) {
-		who = user
-	}
 	done, refusal := modelaccess.Admit(who)
 	if refusal != "" {
 		w.Header().Set("Retry-After", "30")
@@ -352,11 +347,13 @@ func (p *ollamaProxy) allowPath(w http.ResponseWriter, r *http.Request) bool {
 		return false
 	}
 	if ollamaManagePaths[path] || strings.HasPrefix(path, "/api/blobs/") {
-		if user := APIKeyUser(r); user != "" && UserIsAdmin(user) {
-			return true
-		}
+		// Never through the proxy. It took an administrator's own key, and
+		// every key an administrator held counted, an outside MCP client's
+		// sign-in token among them. Loopback is refused too: an agent's
+		// script on this machine reaches loopback. Models are managed on the
+		// model server itself.
 		Warn("[ollama-proxy] refused model-management %s %s from %s", r.Method, path, directPeer(r))
-		http.Error(w, "model management through the proxy needs an administrator's key", http.StatusForbidden)
+		http.Error(w, "models are not managed through this proxy: manage them on the model server itself", http.StatusForbidden)
 		return false
 	}
 	http.NotFound(w, r)
@@ -403,12 +400,10 @@ func (p *ollamaProxy) handleOllama(w http.ResponseWriter, r *http.Request, backe
 			http.Error(w, "read error", http.StatusBadRequest)
 			return
 		}
-		if !callerIsAdmin(r) {
-			var ok bool
-			if bodyBytes, ok = holdToLentModel(bodyBytes, model); !ok {
-				http.Error(w, "this proxy lends the deployment's model (\""+virtualModel+"\"); other installed models are not offered", http.StatusForbidden)
-				return
-			}
+		var ok bool
+		if bodyBytes, ok = holdToLentModel(bodyBytes, model); !ok {
+			http.Error(w, "this proxy lends the deployment's model (\""+virtualModel+"\"); other installed models are not offered", http.StatusForbidden)
+			return
 		}
 		tag = virtualModelTag(bodyBytes)
 		bodyBytes = rewriteModel(bodyBytes, virtualModel, model)
@@ -856,13 +851,6 @@ func injectOptions(data []byte, key string, value any) []byte {
 		return data
 	}
 	return out
-}
-
-// callerIsAdmin reports whether the request carries an administrator's key.
-// Loopback without a key is admitted to the client paths but cannot prove it.
-func callerIsAdmin(r *http.Request) bool {
-	user := APIKeyUser(r)
-	return user != "" && UserIsAdmin(user)
 }
 
 // holdToLentModel keeps a non-administrator's request to the model this proxy

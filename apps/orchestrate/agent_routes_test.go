@@ -40,6 +40,7 @@ func TestEveryAgentRouteTakesItsMethodsAndRefusesTheSignedOut(t *testing.T) {
 		"":                      "GET POST PATCH DELETE",
 		"clone":                 "POST",
 		"detach":                "POST",
+		"close-inbound":         "POST",
 		"move":                  "GET POST",
 		"schedules":             "GET",
 		"used-by":               "GET",

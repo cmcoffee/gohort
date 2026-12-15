@@ -38,6 +38,11 @@ import (
 // appHTTPMaxBody bounds a call's arguments.
 const appHTTPMaxBody = 16 << 20
 
+// rpcMaxBody caps a JSON-RPC request on every MCP endpoint, the app-HTTP
+// path's cap. They decoded the body whole before the key was checked, so
+// anyone could make the server hold a request of any size in memory.
+const rpcMaxBody = appHTTPMaxBody
+
 // appSubPath is what follows "/app/<slug>/" in path: "" for the app's address
 // itself, "tools/<name>" or "jobs/<id>" for its HTTP API.
 func appSubPath(path string) string {

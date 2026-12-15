@@ -57,6 +57,11 @@ func (T *Servitor) registerPeerSystems() {
 			if strings.TrimSpace(a.PeerName) != "" {
 				continue
 			}
+			// A system that runs commands on this machine is never lent
+			// (peerLendable): a peer reaching it would hold a shell here.
+			if !peerLendable(a) {
+				continue
+			}
 			out = append(out, PeerInvestigable{
 				ID:   a.ID,
 				Name: applianceLabel(a.Name, a.ID),
@@ -274,6 +279,9 @@ func (T *Servitor) handleAppliancePeerGrant(c *jsonapi.Call, body peerGrantReq) 
 	if !key.Allows(PeerCapExec) {
 		return nil, jsonapi.BadRequest("that key is not granted the exec capability: an admin sets that under Resource Sharing")
 	}
+	if body.Granted && !peerLendable(a) {
+		return nil, jsonapi.BadRequest("this system runs commands on this machine itself, and is never lent to a peer: a peer reaching it would reach everything this instance holds")
+	}
 	// A key that has never been scoped adopts this appliance's owner. It
 	// reached nothing before, so this widens nothing; it just saves an
 	// admin round trip to set a field whose only correct value here is the
@@ -339,15 +347,9 @@ func (T *Servitor) registerPeerExec() {
 		// on the calling instance, and a spill kept here would hand it an
 		// output_id this instance alone could serve.
 		ctx = withRawCapture(ctx)
-		if a.Type == "command" {
-			if err := localCommandAllowed(a); err != nil {
-				return "", err
-			}
-			// The system's own variables are lent with it to run the
-			// command, not to be read back: their values are scrubbed from
-			// what goes to the peer, as for a person it is shared with.
-			out, err := exec.exec_local_ctx(ctx, command, a.WorkDir, a.EnvVars)
-			return scrubEnvValues(out, a.EnvVars), err
+		// Granted before this was refused, or by an id typed in: still never.
+		if !peerLendable(a) {
+			return "", fmt.Errorf("%q runs commands on the serving machine itself, and is never lent to a peer", a.Name)
 		}
 		client, err := acquireConn(user, a)
 		if err != nil {
@@ -362,4 +364,14 @@ func (T *Servitor) registerPeerExec() {
 		// nothing to answer its prompt with.
 		return execOverSSHAs(ctx, client, command, elevationOf(a))
 	}
+}
+
+// peerLendable reports whether a system may be lent to a peer. A "command"
+// system runs its commands on this machine, as the gohort process: lent, a
+// peer key would be a shell on the serving instance, with its databases and
+// its keys, which is the instance a peer key must never reach (CLAUDE.md, a
+// peer key lends resources, never the instance). A system reached over a
+// wire (ssh and the like) is a resource this machine can reach and lends.
+func peerLendable(a Appliance) bool {
+	return a.Type != "command"
 }

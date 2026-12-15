@@ -145,6 +145,15 @@ func (createAgentTool) RunWithSession(args map[string]any, sess *ToolSession) (s
 	if err := appPartDraftRefusal(sess.Username, rec.OwningApp, rec.appEdit, "agent"); err != nil {
 		return "", err
 	}
+	// An agent built around the owner's own login starts closed to the rest
+	// of the fleet (inbound_personal.go), unless the build said otherwise.
+	closedNote := ""
+	if _, said := args["inbound_mode"]; !said && openToTheFleet(rec) {
+		if logins := ownLoginsUsed(sess.DB, sess.Username, rec, tempToolValues(sess.CopyTempTools())); len(logins) > 0 {
+			rec.InboundMode = inboundOnly
+			closedNote = fmt.Sprintf(" It uses the owner's own login (%s), so it was set to accept work only from agents the owner lists, and the list is empty: no other agent can hand it work. Tell the owner this in your reply, and that they can add agents under Security, Delegation on its page.", strings.Join(logins, ", "))
+		}
+	}
 	saved, err := saveAgent(sess.DB, rec)
 	if err != nil {
 		return "", err
@@ -259,8 +268,8 @@ func (createAgentTool) RunWithSession(args map[string]any, sess *ToolSession) (s
 		done = familyNotesDone(saved)
 	}
 	return fmt.Sprintf(
-		"AGENT_CREATED ok. id=%s name=%q.%s%s%s %s\n\nSaved record: %s%s",
-		saved.ID, saved.Name, verifyHint, focusNote, unresolved, done, b, family,
+		"AGENT_CREATED ok. id=%s name=%q.%s%s%s%s %s\n\nSaved record: %s%s",
+		saved.ID, saved.Name, closedNote, verifyHint, focusNote, unresolved, done, b, family,
 	), nil
 }
 

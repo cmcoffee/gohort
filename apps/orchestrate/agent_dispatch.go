@@ -2141,6 +2141,14 @@ func (cr *continuingRun) buildTurn() {
 		cr.subSess.SpeakerHandle = h
 		cr.subSess.SpeakerIsOwner = cr.subTurn.requesterOwnerHandle
 	}
+	// Work a stranger on a channel started is still theirs when it is handed
+	// on: this turn answers them under the same share switches, and anything
+	// it hands on carries the mark again (memory_scope.go).
+	if cr.subTurn.adoptChannelStranger(cr.ctx) {
+		cr.subSess.SpeakerName, cr.subSess.SpeakerHandle, cr.subSess.SpeakerIsOwner = cr.subTurn.requesterName, cr.subTurn.requesterHandle, false
+	}
+	cr.ctx = cr.subTurn.withChannelStranger(cr.ctx)
+	cr.subTurn.ctx = cr.subTurn.withChannelStranger(cr.subTurn.ctx)
 	cr.tools = append(cr.tools, cr.extraTools...)
 	// delegate runs without asking only where agents(run) would.
 	cr.tools = cr.subTurn.gateDelegate(cr.tools)

@@ -168,6 +168,44 @@ func TestAClientSignsInAndConnects(t *testing.T) {
 	if w := stream("/mcp/app/wx/"); w.Code != http.StatusUnauthorized || w.Header().Get("WWW-Authenticate") == "" {
 		t.Errorf("the token at an app's address it was not issued for: %d %q", w.Code, w.Header().Get("WWW-Authenticate"))
 	}
+	// However it is sent, below an app's address too, and with sign-in
+	// switched off since: it was asked of the Authorization header alone, at
+	// two addresses, while sign-in was on.
+	elsewhere := func(path string, set func(*http.Request)) int {
+		r := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+		set(r)
+		w := httptest.NewRecorder()
+		app.handleApp(w, r)
+		return w.Code
+	}
+	asKey := func(r *http.Request) { r.Header.Set("X-API-Key", access) }
+	if code := elsewhere("/mcp/app/wx/", asKey); code != http.StatusUnauthorized {
+		t.Errorf("the token sent as X-API-Key at an app's address it was not issued for: %d", code)
+	}
+	if code := elsewhere("/mcp/app/wx/tools/list", asKey); code != http.StatusUnauthorized {
+		t.Errorf("the token below an app's address it was not issued for: %d", code)
+	}
+	db.Set(WebTable, oauthsrv.SwitchKey, 0.0)
+	InvalidateTunables()
+	if code := elsewhere("/mcp/app/wx/", func(r *http.Request) { r.Header.Set("Authorization", "Bearer "+access) }); code != http.StatusUnauthorized {
+		t.Errorf("with sign-in switched off, the token at an address it was not issued for: %d", code)
+	}
+	// The gate every MCP address asks, on its own, with sign-in off.
+	r = httptest.NewRequest(http.MethodPost, "/mcp/app/wx/", nil)
+	r.Header.Set("Authorization", "Bearer "+access)
+	if w := httptest.NewRecorder(); !signInFirst(w, r, "/mcp/app/wx") || w.Code != http.StatusUnauthorized {
+		t.Errorf("with sign-in switched off, signInFirst let a token in at an address it was not issued for: %d", w.Code)
+	}
+	// And an app handler's address (app_handlers.go), which never asked.
+	r = httptest.NewRequest(http.MethodPost, "/mcp/test-forge/", strings.NewReader(`{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{}}`))
+	r.Header.Set("Authorization", "Bearer "+access)
+	w = httptest.NewRecorder()
+	app.handleAppHandler(w, r)
+	if w.Code != http.StatusUnauthorized {
+		t.Errorf("the token at an app handler's address it was not issued for: %d %s", w.Code, w.Body.String())
+	}
+	db.Set(WebTable, oauthsrv.SwitchKey, 1.0)
+	InvalidateTunables()
 
 	// The address without its slash, the resource the sign-in named, is the
 	// server too, through the session layer: Claude's connectors post there,

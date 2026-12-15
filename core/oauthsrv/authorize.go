@@ -34,8 +34,12 @@ const (
 	pendingTTL = 10 * time.Minute
 	// codeTTL is how long a code waits to be exchanged.
 	codeTTL = 60 * time.Second
-	// maxPending bounds the sign-ins waiting on a person at once.
+	// maxPending bounds the sign-ins waiting at once, everyone's together.
 	maxPending = 1000
+	// maxPendingEach bounds one person's: one account starting sign-ins on a
+	// client of its own filled the whole table, and everyone's sign-ins were
+	// refused until they lapsed.
+	maxPendingEach = 50
 )
 
 // Request is one sign-in waiting on its person's answer.
@@ -206,8 +210,17 @@ func Deny(id, user string) (string, error) {
 func hold(q Request) bool {
 	pendingMu.Lock()
 	defer pendingMu.Unlock()
+	now := time.Now()
+	mine := 0
+	for _, p := range pending {
+		if p.User == q.User && now.Before(p.Expires) {
+			mine++
+		}
+	}
+	if mine >= maxPendingEach {
+		return false
+	}
 	if len(pending) >= maxPending {
-		now := time.Now()
 		for id, p := range pending {
 			if now.After(p.Expires) {
 				delete(pending, id)

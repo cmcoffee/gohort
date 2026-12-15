@@ -24,7 +24,9 @@
 package orchestrate
 
 import (
+	"context"
 	"fmt"
+	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -35,7 +37,7 @@ import (
 // owner is whose fleet both agents belong to - the delegation block is recorded
 // per (owner, caller, target), so it is read with the fleet's identity rather
 // than the runtime user's, the same as every other read of it.
-func targetAcceptsDispatch(owner string, caller, target AgentRecord) string {
+func targetAcceptsDispatch(ctx context.Context, owner string, caller, target AgentRecord) string {
 	if caller.ID == "" {
 		return ""
 	}
@@ -58,6 +60,64 @@ func targetAcceptsDispatch(owner string, caller, target AgentRecord) string {
 	// out of its own child would strand the child with no way to be reached.
 	if !inboundAllows(target, caller) {
 		return inboundRefusal(target)
+	}
+	// And every agent the work passed through on its way to the caller, with
+	// who asked for it in the first place.
+	chain, _ := dispatchLineageFrom(ctx)
+	return inboundChainRefusal(ctx, nil, target, append(append([]string(nil), chain...), caller.ID))
+}
+
+// inboundChainRefusal holds a restricted agent to its caller list along the
+// whole chain that reaches it, or returns "". chain is every agent above the
+// target, the immediate caller last.
+//
+// A caller list names the agents an owner trusts with this one. Checked on
+// the immediate caller alone, it was a list of doorways: an agent on it could
+// be handed work by any agent at all and pass it through, so an agent built
+// around the owner's own login (their mail, say) answered whatever the fleet
+// relayed. Every agent on the chain must be on the list now.
+//
+// And a restricted agent takes work its owner asked for. A chain started by
+// someone else (a message from another person on a channel, a delegation from
+// one) is refused here, not asked about: the owner is not the one waiting,
+// and the restriction exists for exactly this. An app's own agents are the
+// exception: they serve the app's users by design, and only the app's other
+// agents reach them.
+//
+// A parent's own sub-agent is exempt, as in inboundAllows: the parent was
+// held to all of this on its way in. udb names the agents in a refusal, when
+// it is to hand.
+func inboundChainRefusal(ctx context.Context, udb Database, target AgentRecord, chain []string) string {
+	if len(chain) == 0 {
+		return ""
+	}
+	if sub := strings.TrimSpace(target.OwnedBy); sub != "" && sub == chain[len(chain)-1] {
+		return ""
+	}
+	switch resolveSetting(RootDB, target, defaultInboundMode) {
+	case inboundNone:
+		return inboundRefusal(target)
+	case inboundOnly:
+	default:
+		return ""
+	}
+	name := agentName(target)
+	if nonOwnerRequester(ctx) && !appOwnedAgent(target) {
+		return name + " only takes work its owner asked for, and this work was started by someone else (Security -> Delegation on " + name +
+			"). Do not retry or route around it: tell them this is not something you can do for them."
+	}
+	for _, id := range chain {
+		if id == target.ID || dispatchListContainsID(target.AllowedCallers, id) {
+			continue
+		}
+		via := "an agent (" + id + ")"
+		if udb != nil {
+			if a, ok := loadAgent(udb, id); ok {
+				via = agentName(a)
+			}
+		}
+		return name + " only accepts work from agents on its own caller list, and " + via + ", which handed this work along, is not on it" +
+			" (Security -> Delegation on " + name + "). Do not retry; only the user can add it."
 	}
 	return ""
 }

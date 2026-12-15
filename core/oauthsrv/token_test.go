@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -284,5 +285,50 @@ func TestARefreshRenewsItsKey(t *testing.T) {
 	next, _ = m["refresh_token"].(string)
 	if !keyEnds(t, fixed.ID).Equal(before) || !refreshEnds(next).Equal(before) {
 		t.Errorf("a key that does not renew moved, or its refresh token outlives it: %v %v %v", before, keyEnds(t, fixed.ID), refreshEnds(next))
+	}
+}
+
+// A code, or a refresh token, used twice at once still makes one pair: each
+// was read, then spent, in two steps, so two requests could both read it
+// unspent and both get tokens.
+func TestACodeUsedTwiceAtOnceMakesOnePair(t *testing.T) {
+	client, code, _ := approvedCode(t)
+	const n = 16
+	var wg sync.WaitGroup
+	got := make([]map[string]any, n)
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func(i int) { defer wg.Done(); _, got[i] = tokenPost(exchange(client, code)) }(i)
+	}
+	wg.Wait()
+	refresh := ""
+	pairs := 0
+	for _, m := range got {
+		if r, _ := m["refresh_token"].(string); r != "" {
+			pairs++
+			refresh = r
+		}
+	}
+	if pairs != 1 {
+		t.Fatalf("one code made %d pairs", pairs)
+	}
+	ref := url.Values{"grant_type": {"refresh_token"}, "refresh_token": {refresh}, "client_id": {client}}
+	access := map[string]bool{}
+	var mu sync.Mutex
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			_, m := tokenPost(ref)
+			if a, _ := m["access_token"].(string); a != "" {
+				mu.Lock()
+				access[a] = true
+				mu.Unlock()
+			}
+		}()
+	}
+	wg.Wait()
+	if len(access) != 1 {
+		t.Errorf("one refresh token used at once made %d different pairs", len(access))
 	}
 }

@@ -570,7 +570,7 @@ func (ap *accessPage) toolsSections() []ui.Section {
 // delegationSections is the Delegation tab's sections, from "Which agents it can call at all" on.
 func (ap *accessPage) delegationSections() []ui.Section {
 	T := ap.T
-	return append([]ui.Section{
+	return append(ap.ownLoginWarning(), append([]ui.Section{
 		{
 			Group:    "Delegation",
 			Title:    "Which agents it can call at all",
@@ -724,7 +724,7 @@ func (ap *accessPage) delegationSections() []ui.Section {
 				DescField:     "description",
 			},
 		},
-	}, append(ap.runSightSection(), ap.askAppsSection()...)...)
+	}, append(ap.runSightSection(), ap.askAppsSection()...)...)...)
 }
 
 // askAppsSection is which of the owner's apps this agent may hand work to
@@ -1365,4 +1365,30 @@ func subAgentSecuritySections(secs []ui.Section, udb Database, top string) []ui.
 			Subtitle: "Decided on " + parent + "'s Security page. This agent sends through " + parent + "'s channels, so the people " + parent + " may message, or must ask about, are its people too. A block already recorded for this agent still holds.",
 		},
 	)
+}
+
+// ownLoginWarning is the notice at the top of an agent's Delegation tab when
+// the agent spends its owner's own login and still accepts work from any
+// agent, with the change one click away. Nothing otherwise.
+func (ap *accessPage) ownLoginWarning() []ui.Section {
+	if !ap.ok || ap.agent.Owner != ap.user || !openToTheFleet(ap.agent) {
+		return nil
+	}
+	logins := ownLoginsUsed(ap.udb, ap.user, ap.agent, nil)
+	if len(logins) == 0 {
+		return nil
+	}
+	return []ui.Section{{
+		Group:    "Delegation",
+		Title:    "This agent uses your own login",
+		Subtitle: "Its tools sign in as you (" + strings.Join(logins, ", ") + "), and any of your agents can hand it work, so any of them can act as you through it.",
+		Detail: "Accepting work only from agents you list closes that. The list starts empty, so no other agent can reach it until you add one below, and an agent you add is checked along the whole chain: work handed through it by an agent not on the list is refused, as is work someone other than you started.\n\n" +
+			"Leave it open only if every agent you have, and every one you add later, should be able to act as you.",
+		Body: ui.Button{
+			Label:      "Accept work only from agents I list",
+			URL:        ap.patchURL + "/close-inbound",
+			Method:     "POST",
+			Invalidate: []string{ap.patchURL},
+		},
+	}}
 }

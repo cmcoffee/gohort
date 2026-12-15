@@ -397,6 +397,10 @@ func (t *chatTurn) askAppRefusal() string {
 		return "this message is from someone other than your owner, and an app works as your owner: ask_app is for your owner's own conversations"
 	case t.memUser != "" || (t.ownerUser != "" && t.ownerUser != t.user):
 		return "you are working for someone other than your owner here, and an app works as your owner: ask_app is for your owner's own conversations"
+	case nonOwnerRequester(t.ctx):
+		// Handed on from a turn someone else started (a delegation from a
+		// channel message, an app's user): the asker is still not the owner.
+		return "this work was started by someone other than your owner, and an app works as your owner: ask_app is for your owner's own conversations"
 	}
 	return ""
 }

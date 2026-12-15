@@ -510,3 +510,50 @@ func TestAReadersRecordLeavesOutWhatIsNotTheirs(t *testing.T) {
 		t.Errorf("a reader's record: %v", m)
 	}
 }
+
+// Each place that reads one collection's text compares its source exactly,
+// and the Knowledge page's delete asks the store the text is in. Matched by
+// prefix, listing collection "a" listed, and remove_doc removed, documents
+// of every collection whose id starts with "a", anybody's; and the delete,
+// given the app's own database, left a deleted collection's text searchable.
+func TestOneCollectionIsReadByItsSourceExactly(t *testing.T) {
+	for _, f := range []string{"collection_assist.go", "collection_submit.go", "collection_held.go", "collections.go", "collections_tool.go"} {
+		src := readFile(t, f)
+		if strings.Contains(src, "prefix := collectionSource(") || strings.Contains(src, "HasPrefix(x.Source, source)") {
+			t.Errorf("%s matches a collection's source by prefix", f)
+		}
+	}
+	if !strings.Contains(readFile(t, "collections.go"), "removed := deleteCollection(udb, VectorDB, user, c.ID)") {
+		t.Error("the Knowledge page's delete does not ask the vector store")
+	}
+	if !strings.Contains(readFile(t, "app_owned.go"), "deleteCollection(udb, VectorDB, owner, it.id)") {
+		t.Error("removing an app's collection does not ask the vector store")
+	}
+}
+
+// A built-in agent's phantom chats open to an administrator alone. Its record
+// reads as the seed's for everyone, and the gate let every signed-in person
+// through on that: any user read, and could wipe, every chat it had.
+func TestABuiltInAgentsPhantomChatsAreForAdministrators(t *testing.T) {
+	pinRootDB(t)
+	adb := &DBase{Store: kvlite.MemStore()}
+	prev := AuthDB
+	AuthDB = func() Database { return adb }
+	t.Cleanup(func() { AuthDB = prev })
+	adb.Set(AuthTable, "user:root", AuthUser{Username: "root", Admin: true})
+	adb.Set(AuthTable, "user:bob", AuthUser{Username: "bob"})
+	builtIn := AgentRecord{ID: "seed-chat", Owner: seedOwner}
+	if phantomSessionsOpenTo("bob", builtIn) {
+		t.Error("a signed-in user opened a built-in agent's phantom chats")
+	}
+	if !phantomSessionsOpenTo("root", builtIn) {
+		t.Error("an administrator lost a built-in agent's phantom chats")
+	}
+	mine := AgentRecord{ID: "a1", Owner: "bob"}
+	if !phantomSessionsOpenTo("bob", mine) || phantomSessionsOpenTo("root", mine) {
+		t.Error("a person's own agent's phantom chats are not theirs alone")
+	}
+	if strings.Count(readFile(t, "phantom_sessions.go"), "!phantomSessionsOpenTo(") != 3 {
+		t.Error("a phantom chat route no longer asks phantomSessionsOpenTo")
+	}
+}

@@ -677,7 +677,9 @@ func (T *OrchestrateApp) collectionDelete(call *jsonapi.Call, _ struct{}) (any, 
 	}
 	user, udb := call.User, call.UDB
 	T.dropAllSuggestions(c)
-	removed := deleteCollection(udb, T.DB, user, c.ID)
+	// The chunks are in the vector store, not the app's own database: given
+	// T.DB, a deleted collection's text stayed searchable by its id.
+	removed := deleteCollection(udb, VectorDB, user, c.ID)
 	Log("[orchestrate.collections] user=%q deleted collection %q (id=%s, %d chunks removed)", user, c.Name, c.ID, removed)
 	return map[string]int{"removed": removed}, nil
 }
@@ -782,8 +784,8 @@ func (T *OrchestrateApp) collectionAudit(call *jsonapi.Call, _ struct{}) (any, e
 		latest   string
 	}
 	docs := map[string]*doc{}
-	prefix := collectionSource(c.ID)
-	for _, ch := range ChunksWhere(T.collectionDB(c), func(x EmbeddedChunk) bool { return strings.HasPrefix(x.Source, prefix) }) {
+	source := collectionSource(c.ID)
+	for _, ch := range ChunksWhere(T.collectionDB(c), func(x EmbeddedChunk) bool { return x.Source == source }) {
 		d, ok := docs[ch.ReportID]
 		if !ok {
 			d = &doc{reportID: ch.ReportID}
@@ -1033,7 +1035,7 @@ func (T *OrchestrateApp) collectionSources(call *jsonapi.Call) (any, error) {
 	if cerr != nil {
 		return nil, cerr
 	}
-	prefix := collectionSource(c.ID)
+	source := collectionSource(c.ID)
 	type group struct {
 		id     string
 		name   string
@@ -1042,7 +1044,7 @@ func (T *OrchestrateApp) collectionSources(call *jsonapi.Call) (any, error) {
 		by     string // the document that replaced it, for an older version
 	}
 	groups := map[string]*group{}
-	for _, ch := range ChunksWhere(T.collectionDB(c), func(x EmbeddedChunk) bool { return strings.HasPrefix(x.Source, prefix) }) {
+	for _, ch := range ChunksWhere(T.collectionDB(c), func(x EmbeddedChunk) bool { return x.Source == source }) {
 		g, ok := groups[ch.ReportID]
 		if !ok {
 			g = &group{id: ch.ReportID, name: ch.Section}
@@ -1097,9 +1099,9 @@ func (T *OrchestrateApp) collectionSourceDelete(call *jsonapi.Call, _ struct{}) 
 	if reportID == "" {
 		return nil, jsonapi.BadRequest("reportID required")
 	}
-	prefix := collectionSource(c.ID)
+	source := collectionSource(c.ID)
 	removed := DeleteChunksWhere(T.collectionDB(c), func(x EmbeddedChunk) bool {
-		return x.ReportID == reportID && strings.HasPrefix(x.Source, prefix)
+		return x.ReportID == reportID && x.Source == source
 	})
 	// What it had replaced is the current version again.
 	T.forgetSuccessor(c, reportID)
@@ -1158,9 +1160,9 @@ func collectionStats(db Database, id string) (docs, chunks int) {
 	if db == nil || id == "" {
 		return 0, 0
 	}
-	prefix := collectionSource(id)
+	source := collectionSource(id)
 	seenReports := map[string]bool{}
-	for _, ch := range ChunksWhere(db, func(x EmbeddedChunk) bool { return strings.HasPrefix(x.Source, prefix) }) {
+	for _, ch := range ChunksWhere(db, func(x EmbeddedChunk) bool { return x.Source == source }) {
 		chunks++
 		if !seenReports[ch.ReportID] {
 			seenReports[ch.ReportID] = true

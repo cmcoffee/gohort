@@ -335,3 +335,70 @@ func mustReadOrch(t *testing.T, name string) string {
 	}
 	return string(b)
 }
+
+// An agent whose tools sign in as its owner starts closed to the rest of the
+// fleet when Builder makes it, and its page says so when one is still open.
+// The owner made an agent to read their mail, and every other agent they had
+// could hand it work by default.
+func TestAnAgentOnTheOwnersLoginIsClosedToTheFleet(t *testing.T) {
+	pinRootDB(t)
+	secStore := &DBase{Store: kvlite.MemStore()}
+	prev := AuthDB
+	AuthDB = func() Database { return secStore }
+	t.Cleanup(func() { AuthDB = prev })
+	if err := Secure().Save(SecureCredential{Name: "inboundmail", Type: SecureCredBearer, BaseURL: "https://inboundmail.test", Owner: "alice"}, "k"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Secure().Save(SecureCredential{Name: "inboundweather", Type: SecureCredBearer, BaseURL: "https://inboundweather.test"}, "k"); err != nil {
+		t.Fatal(err)
+	}
+	tools := []TempTool{{Name: "read_mail", Credential: "inboundmail"}, {Name: "forecast", Credential: "inboundweather"}}
+
+	mailer := AgentRecord{ID: "m", Owner: "alice", AllowedTools: []string{"read_mail", "forecast"}}
+	if got := ownLoginsUsed(nil, "alice", mailer, tools); len(got) != 1 || got[0] != "inboundmail" {
+		t.Errorf("the owner's own login was not found on the agent's tools: %v", got)
+	}
+	if got := ownLoginsUsed(nil, "alice", AgentRecord{ID: "w", Owner: "alice", AllowedTools: []string{"forecast"}}, tools); len(got) != 0 {
+		t.Errorf("a deployment key was read as the owner's login: %v", got)
+	}
+	if got := ownLoginsUsed(nil, "alice", AgentRecord{ID: "c", Owner: "alice", AllowedTools: []string{"fetch_url_inboundmail"}}, nil); len(got) != 1 {
+		t.Errorf("a credential's own call tool was missed: %v", got)
+	}
+	if got := ownLoginsUsed(nil, "alice", AgentRecord{ID: "s", Owner: "alice", OwnedBy: "m", AllowedTools: []string{"read_mail"}}, tools); len(got) != 0 {
+		t.Errorf("a sub-agent, which only its parent reaches, was flagged: %v", got)
+	}
+
+	page := func(a AgentRecord, user string) []string {
+		ap := &accessPage{ok: true, user: user, agent: a, patchURL: "/api/agents/m"}
+		var titles []string
+		for _, s := range ap.ownLoginWarning() {
+			titles = append(titles, s.Title)
+		}
+		return titles
+	}
+	open := AgentRecord{ID: "m", Owner: "alice", AllowedTools: []string{"fetch_url_inboundmail"}}
+	if got := page(open, "alice"); len(got) != 1 {
+		t.Errorf("an open agent on the owner's login carries no warning: %v", got)
+	}
+	closed := open
+	closed.InboundMode = inboundOnly
+	if got := page(closed, "alice"); len(got) != 0 {
+		t.Errorf("a closed agent still warns: %v", got)
+	}
+	if got := page(open, "bob"); len(got) != 0 {
+		t.Errorf("someone other than the owner was shown the owner's logins: %v", got)
+	}
+
+	// Builder closes it at creation, and the one-click change is routed.
+	for file, want := range map[string]string{
+		"agent_crud_tools.go": "if logins := ownLoginsUsed(sess.DB, sess.Username, rec, tempToolValues(sess.CopyTempTools())); len(logins) > 0 {",
+		"agents_http.go":      `T.HandleFunc("/api/agents/{id}/close-inbound", jsonapi.Post(T.DB, T.agentCloseInbound))`,
+	} {
+		if !strings.Contains(readFile(t, file), want) {
+			t.Errorf("%s no longer has %q", file, want)
+		}
+	}
+	if !strings.Contains(readFile(t, "agent_crud_tools.go"), "saved.ID, saved.Name, closedNote,") {
+		t.Error("create_agent no longer tells Builder the agent was closed")
+	}
+}
