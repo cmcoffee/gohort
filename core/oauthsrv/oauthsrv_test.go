@@ -22,8 +22,11 @@ func site(t *testing.T, on bool, external string) {
 	registrations = NewRateLimiter(20, time.Hour)
 	SetTunablesDB(db)
 	t.Cleanup(func() { AuthDB, RootDB, registrations = prev, prevRoot, prevLimit; SetTunablesDB(nil) })
+	// Stored either way: the switch defaults on, so "off" must be set.
 	if on {
 		db.Set(WebTable, SwitchKey, 1.0)
+	} else {
+		db.Set(WebTable, SwitchKey, 0.0)
 	}
 	if external != "" {
 		db.Set(WebTable, "external_url", external)
@@ -175,5 +178,22 @@ func TestAPreflightIsAnswered(t *testing.T) {
 	handleASMetadata(w, httptest.NewRequest(http.MethodOptions, asMetadataPath, nil))
 	if w.Code != http.StatusNoContent || !strings.Contains(w.Header().Get("Access-Control-Allow-Headers"), "Authorization") {
 		t.Errorf("preflight: %d %v", w.Code, w.Header())
+	}
+}
+
+// Sign-in is on by default: a deployment that never set the switch, with a
+// usable External URL, offers it; one that turned it off does not.
+func TestSignInIsOnUnlessTurnedOff(t *testing.T) {
+	site(t, false, "https://gohort.example")
+	if Enabled() {
+		t.Fatal("switched off, still enabled")
+	}
+	RootDB.Unset(WebTable, SwitchKey)
+	InvalidateTunables()
+	if !Enabled() {
+		t.Fatal("never set, with an https External URL: sign-in should be on")
+	}
+	if w := get(handleASMetadata, asMetadataPath); w.Code != http.StatusOK {
+		t.Errorf("never set: server metadata %d", w.Code)
 	}
 }

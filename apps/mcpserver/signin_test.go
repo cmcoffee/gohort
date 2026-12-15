@@ -50,7 +50,10 @@ func TestAClientWithNothingIsSentToSignIn(t *testing.T) {
 		return w
 	}
 
-	// Off: the open handshake answers everyone, as it always has.
+	// Off (set, since the switch defaults on): the open handshake answers
+	// everyone, as it always has.
+	db.Set(WebTable, oauthsrv.SwitchKey, 0.0)
+	InvalidateTunables()
 	if w := call("/mcp/", nil); w.Code != http.StatusOK {
 		t.Fatalf("switch off, no credential: %d %s", w.Code, w.Body.String())
 	}

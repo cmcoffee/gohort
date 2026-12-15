@@ -2,8 +2,8 @@
 
 Status: built (steps 1 to 6 below, 2026-12-01 on branch `mcp-oauth`),
 checked against the MCP authorization spec of 2025-11-25 and merged in
-0.9.1065 (2026-12-13), off by default behind "MCP clients may sign in with
-OAuth". Open questions decided with the owner the same day (see
+0.9.1065 (2026-12-13) behind "MCP clients may sign in with OAuth", off by
+default until 0.9.1101 and on by default since. Open questions decided with the owner the same day (see
 Decisions). It adds public paths to the frozen outward surface and new
 stored records, agreed with the owner.
 
@@ -154,10 +154,12 @@ site.
 
 ## Gates
 
-- **An administrator switch, off by default**: "MCP clients may sign in
-  with OAuth". Off, the metadata documents and `/oauth/*` answer 404 and
-  the 401 carries no `resource_metadata`, so a deployment that has not
-  chosen this looks exactly as it does today.
+- **An administrator switch, on by default since 0.9.1101** (off before):
+  "MCP clients may sign in with OAuth". It also needs a usable External
+  URL, so a deployment without one is unchanged. Off, the metadata
+  documents and `/oauth/*` answer 404 and the 401 carries no
+  `resource_metadata`, so a deployment with it off looks exactly as it did
+  before.
 - **The MCP feature grant** still decides who may use MCP at all; a person
   without it is refused at consent, not after.
 - **The External URL must be set, `https` unless it is loopback, and the

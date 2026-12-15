@@ -52,7 +52,7 @@ func init() {
 			"start a sign-in; only a person who signs in and approves gets a key. It stays off while the " +
 			"External URL is empty, not https, or has a path after the host, since every address a client is given comes from it. " +
 			"Changing the External URL later means each client signs in again once.",
-		Kind: KindBool, Default: 0, Min: 0, Max: 1})
+		Kind: KindBool, Default: 1, Min: 0, Max: 1})
 	for _, p := range []string{asMetadataPath, prmPrefix, prmRoot} {
 		RegisterPublicPath(p)
 	}
