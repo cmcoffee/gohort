@@ -311,15 +311,24 @@ func (T *Scribe) handleUpdateFromSources(c *jsonapi.Call, _ struct{}) (any, erro
 	return map[string]any{"distilling": distilling, "consult": consult}, nil
 }
 
+// sourceEditRules and sourceEditDone are how the Author changes a guide from
+// what its sources say, whichever pass asked: Update from sources and a
+// check's Apply (handleAudit) both use them, so the two cannot drift into
+// near-copies of each other again.
+const (
+	sourceEditRules = "Ground every edit strictly in the sources, carrying any citations, and never remove correct content or invent a fact. Take only what the guide's writing brief says belongs in it: the sources can hold more than the brief covers, so leave the rest out, even where it sits next to what you take. Leave a section that already matches its sources unchanged: don't rewrite for the sake of it."
+	sourceEditDone  = "When done, reply with a short bulleted summary of exactly which sections you changed or added and why. If nothing needed changing, say so plainly."
+)
+
 // What the Author is asked to do with the Sources left on Consult. Guides set
 // to Distill are left to the distill the button started beside it.
 const (
 	updateSourcesEvery = "Update this guide so its sections reflect its LINKED SOURCES (the attached knowledge collections and reference sources) as they stand right now. Leave out any guide among them set to Distill: it is being read in full separately, and what it holds reaches this guide through the Curator.\n\n" +
 		"1. Call list_sections to see the current structure.\n" +
 		"2. For the guide's subject and each section, use search_knowledge and pull_reference to gather what the linked sources CURRENTLY say.\n" +
-		"3. Where a section is outdated or contradicted by the sources, call edit_section to revise it: grounded strictly in the sources, carrying any citations. Where the sources cover something the guide is missing that its writing brief says belongs in it, add_section for it. The sources can hold more than the brief covers: leave the rest out, even where it sits next to what you take.\n" +
-		"4. Leave sections that already match their sources unchanged: don't rewrite for the sake of it. Work ONLY from the guide's linked sources here; do not use web research.\n\n" +
-		"When done, reply with a short bulleted summary of exactly which sections you changed or added and why. If nothing needed changing, say so plainly."
+		"3. Where a section is outdated or contradicted by the sources, call edit_section to revise it. Where the sources cover something the guide is missing, add_section for it.\n" +
+		"4. " + sourceEditRules + " Work ONLY from the guide's linked sources here; do not use web research.\n\n" +
+		sourceEditDone
 	updateSourcesOther = "Update this guide from its LINKED SOURCES only: the attached knowledge collections and reference sources, not web research, and not a guide among them set to Distill, which is being read in full separately. Use search_knowledge and pull_reference to check, and edit_section to revise. Take from the sources only what the guide's writing brief says belongs in it. "
 )
 

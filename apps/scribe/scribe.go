@@ -152,6 +152,7 @@ func (T *Scribe) Routes() {
 	// from SubmitFinding; this is what stops a handful of findings sitting
 	// unfiled forever because the threshold is never reached.
 	T.startCuratorLoop()
+	T.startGuideIndexSweep()
 }
 
 // installSaveArticleHook points core.SaveArticleFunc at this app: a new,

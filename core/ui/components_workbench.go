@@ -31,6 +31,15 @@ type WorkbenchPanel struct {
 	// this URL with {id} substituted; the list refreshes and the viewer clears if
 	// the open record was the one removed.
 	DeleteURL string `json:"delete_url,omitempty"`
+	// ParentField nests the list: a row whose field of that name holds the
+	// id of another row in the list is drawn under it, indented, and a row
+	// with rows under it folds them behind an arrow (opened on the way to the
+	// open record). ChildNoun names the rows under one ("pages"; default
+	// "items"): deleting a row that has some asks whether they go with it or
+	// move up a level, and adds children=delete or children=lift to the
+	// DeleteURL for the server to act on.
+	ParentField string `json:"parent_field,omitempty"`
+	ChildNoun   string `json:"child_noun,omitempty"`
 	// Center — viewer of the selected record.
 	RecordURL        string `json:"record_url"`                   // GET with {id} → the record
 	BodyField        string `json:"body_field,omitempty"`         // field rendered in the viewer (default "content")
@@ -231,6 +240,14 @@ type WorkbenchAction struct {
 	// a normal WorkbenchAction dispatched by its own Kind (download / client /
 	// report / ...). Ignored for non-menu kinds.
 	Children []WorkbenchAction `json:"children,omitempty"`
+	// OnlyIf, on a menu's child, shows it only while the open record's field
+	// of that name is set (true, non-zero, non-empty), checked each time the
+	// menu opens: an item for something that is there only some of the time,
+	// rather than one that opens onto nothing.
+	OnlyIf string `json:"only_if,omitempty"`
+	// CountField, on a menu's child, adds the open record's number in that
+	// field to its label when it is above zero: "Findings waiting (3)".
+	CountField string `json:"count_field,omitempty"`
 }
 
 // ComposeOption is one row in a compose action's chooser.

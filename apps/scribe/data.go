@@ -119,7 +119,22 @@ type Guide struct {
 	// here rather than on the shared ReferenceSelection because distilling is
 	// this app's idea, not every Sources picker's.
 	DistillFrom []string `json:"distill_from,omitempty"`
+	// Parent is the document this one is a page of, or empty for a document
+	// at the top of the library: a document with pages is a wiki, and its top
+	// document the front page (wiki.go). Same owner, no loops, at most
+	// wikiMaxDepth levels; set in Settings > Part of.
+	Parent string `json:"parent,omitempty"`
+
+	// privateByWiki is set as the document is read when a document it is a
+	// page of is Private: the stricter of the two wins (isPrivate). Not
+	// stored, so a wiki made public again frees its pages at once.
+	privateByWiki bool
 }
+
+// isPrivate reports whether the document runs with no internet: its own
+// switch, or a wiki it is a page of. Every place that enforces privacy asks
+// this, never Private alone.
+func (g Guide) isPrivate() bool { return g.Private || g.privateByWiki }
 
 // upgradeLegacyArticle turns a stored article (one body under a title) into a
 // guide whose sections are its ## parts. Applied wherever a guide or a
@@ -315,7 +330,27 @@ func resolveGuide(appDB, reqUDB Database, reqUser, id string) (Guide, string, Da
 			}
 		}
 	}
+	// A page of a wiki shared with them: they may open what its wiki lets
+	// them (wikiAccess). Pages are not in the share indexes, so this looks in
+	// the store of each owner sharing something with them.
+	for owner := range distinctOwners(guidesSharedWith(appDB, reqUser)) {
+		oudb := UserDB(appDB, owner)
+		if g, ok := loadGuide(oudb, id); ok && g.Parent != "" {
+			if read, _ := wikiAccess(oudb, g, owner, reqUser); read {
+				return g, owner, oudb, true
+			}
+		}
+	}
 	return Guide{}, "", nil, false
+}
+
+// distinctOwners is the owners among a shared-with map's values.
+func distinctOwners(shared map[string]string) map[string]bool {
+	out := map[string]bool{}
+	for _, owner := range shared {
+		out[owner] = true
+	}
+	return out
 }
 
 func newID() string {
@@ -347,7 +382,24 @@ func (g Guide) nextOrder() int {
 // --- storage (per-user) ------------------------------------------------------
 
 func loadGuide(udb Database, id string) (Guide, bool) {
+	g, ok := loadGuideRaw(udb, id)
+	if ok && g.Parent != "" {
+		for _, a := range wikiAncestors(udb, g) {
+			if a.Private {
+				g.privateByWiki = true
+			}
+		}
+	}
+	return g, ok
+}
+
+// loadGuideRaw is the document as stored, without what it takes from a
+// wiki it is a page of: for walking the wiki itself.
+func loadGuideRaw(udb Database, id string) (Guide, bool) {
 	var g Guide
+	if udb == nil || strings.TrimSpace(id) == "" {
+		return g, false
+	}
 	ok := udb.Get(guidesTable, id, &g)
 	g.upgradeLegacyArticle()
 	return g, ok
@@ -359,16 +411,19 @@ func saveGuide(udb Database, g Guide) Guide {
 	}
 	g.Updated = now()
 	udb.Set(guidesTable, g.ID, g)
+	// Searchable by its owner's agents (guide_search_index.go).
+	scheduleGuideIndex(udb, g)
 	return g
 }
 
 func listGuides(udb Database) []Guide {
 	var out []Guide
 	for _, k := range udb.Keys(guidesTable) {
-		if g, ok := loadGuide(udb, k); ok {
+		if g, ok := loadGuideRaw(udb, k); ok {
 			out = append(out, g)
 		}
 	}
+	markWikiPrivacy(out)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].Updated > out[j].Updated })
 	return out
 }
@@ -385,6 +440,7 @@ func deleteGuide(udb Database, owner, id string) {
 	// Vacuum the guide's auto-research collection (metadata + its chunks in
 	// VectorDB) so deleting a guide doesn't leave an orphaned collection behind.
 	DeleteCollection(UserDB(CollectionsDB(), owner), VectorDB, owner, guideCollectionID(id))
+	unindexGuide(udb, id)
 }
 
 // --- per-guide research collection -------------------------------------------

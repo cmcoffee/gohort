@@ -216,8 +216,8 @@ func (T *Scribe) runDiscussTurn(w http.ResponseWriter, r *http.Request, udb Data
 		return
 	}
 	ctx := r.Context()
-	tools := discussTools(T.coauthorTools(coauthorScope{Ctx: ctx, UDB: udb, Orch: orch, User: user, CanEdit: true, Guide: g.ID}), g.Private)
-	if g.Private {
+	tools := discussTools(T.coauthorTools(coauthorScope{Ctx: ctx, UDB: udb, Orch: orch, User: user, CanEdit: true, Guide: g.ID}), g.isPrivate())
+	if g.isPrivate() {
 		ctx = WithNetworkConnector(ctx, NewNetworkConnector(true))
 	}
 	session := discussSessionRe.ReplaceAllString(sessionKey, "")

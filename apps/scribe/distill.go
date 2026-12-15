@@ -196,7 +196,7 @@ func (d distillRun) run(ctx context.Context) {
 		if d.curateNow && filed > 0 {
 			msg += ", which is placing them now"
 		} else if filed > 0 {
-			msg += ", which places them on its next pass (or run it from Review)"
+			msg += ", which places them on its next pass (or now, from Revise > Findings waiting)"
 		}
 		if failed > 0 {
 			msg += ". " + countOf(failed, "part") + " could not be read"

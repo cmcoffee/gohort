@@ -166,6 +166,19 @@
       window.addEventListener('resize', queueFit);
       queueFit();
     }
+    // While the chat works on the open record, a live line over it says so:
+    // a spinner, the steps taken and the one under way, the seconds, and a
+    // Stop. The chat column shows the same run, but the record is what is
+    // being looked at, and on a phone the chat is behind its tab. It follows
+    // the chat's own turn events (ui-agent-turn-started / -step / -done),
+    // and comes back when the chat rejoins a run on a page opened mid-way.
+    var workLine = el('div', {class: 'ui-wb-working', role: 'status'});
+    var workText = el('span', {class: 'ui-wb-working-text'});
+    var workStop = el('button', {class: 'ui-row-btn ui-wb-working-stop', text: 'Stop'});
+    workLine.appendChild(workText);
+    workLine.appendChild(workStop);
+    workLine.style.display = 'none';
+    center.appendChild(workLine);
     var viewerBody = el('div', {class: 'ui-wb-viewer-body'});
     center.appendChild(viewerBody);
     // Files the open record keeps (files_field): what the chat's agent made
@@ -563,8 +576,22 @@
         document.removeEventListener('click', onDocClick, true);
       }
       function onDocClick(ev) { if (!wrap.contains(ev.target) && !menu.contains(ev.target)) closeMenu(); }
+      // Items that follow the open record (only_if, count_field) are brought
+      // up to date each time the menu opens.
+      var followers = [];
+      function refreshItems() {
+        followers.forEach(function(f) {
+          var c = f.child;
+          if (c.only_if) f.item.style.display = (lastRec && lastRec[c.only_if]) ? '' : 'none';
+          if (c.count_field) {
+            var n = lastRec && Number(lastRec[c.count_field]);
+            f.item.textContent = c.label + (n > 0 ? ' (' + n + ')' : '');
+          }
+        });
+      }
       (a.children || []).forEach(function(child) {
         var item = el('button', {class: 'ui-wb-menu-item', text: child.label});
+        if (child.only_if || child.count_field) followers.push({item: item, child: child});
         var run = child;
         if (!child.scope && a.scope) {
           run = {};
@@ -577,6 +604,7 @@
       trigger.addEventListener('click', function(ev) {
         ev.stopPropagation();
         if (!anchor.isOpen()) {
+          refreshItems();
           anchor.open();
           document.addEventListener('click', onDocClick, true);
         } else {
@@ -896,6 +924,11 @@
       };
     }
 
+    // window.uiWorkbenchOpen(id) opens a record as a click on it in the list
+    // would: for an app opening one it has just made (a create dialog's
+    // on_success). The workbench on the page; there is one.
+    window.uiWorkbenchOpen = function(id) { if (id) loadViewer(String(id)); };
+
     function loadViewer(id) {
       selectedId = id;
       // Expose the open record as this subtree's scope, so a panel mounted
@@ -904,6 +937,7 @@
       // one was opened last. A latched answer is wrong the moment there are two
       // tabs, and stale the moment a fetch lands out of order.
       root.setAttribute('data-ui-scope', id || '');
+      if (work && work.id !== id) hideWork();
       highlight();
       setActionsEnabled(true);
       // Tell the server which document is open, so the chat agent's co-author
@@ -941,17 +975,33 @@
     // workbench specs (authored before delete_url existed) still get the affordance
     // from live JS — no recreate needed.
     var delURL = cfg.delete_url || cfg.record_url || '';
-    function deleteItem(id, label) {
+    function deleteItem(id, label, under) {
       if (!delURL) return;
-      window.uiConfirm('Delete "' + (label || 'this item') + '"?').then(function(ok) {
-        if (!ok) return;
-        var url = delURL.replace('{id}', encodeURIComponent(id));
-        fetch(url, {method: 'DELETE'}).then(function() {
+      var url = delURL.replace('{id}', encodeURIComponent(id));
+      function go(u) {
+        fetch(u, {method: 'DELETE'}).then(function(r) {
+          if (r && r.ok === false) return r.text().then(function(t) { window.uiAlert(t || 'Could not delete it.'); });
           if (selectedId === id) { selectedId = null; root.setAttribute('data-ui-scope', ''); showEmpty(); }
           loadList();
         }).catch(function() {});
-      });
+      }
+      // A row with rows under it (parent_field) says what happens to them.
+      if (under > 0) {
+        var noun = cfg.child_noun || 'items';
+        window.uiChoose('Delete "' + (label || 'this item') + '"? It has ' + under + ' ' + noun + ' under it.', [
+          {label: 'Delete it and its ' + noun, value: 'delete', detail: 'Everything under it goes too.'},
+          {label: 'Delete only it', value: 'lift', detail: 'Its ' + noun + ' move up a level.'},
+        ]).then(function(how) {
+          if (how) go(url + (url.indexOf('?') >= 0 ? '&' : '?') + 'children=' + how);
+        });
+        return;
+      }
+      window.uiConfirm('Delete "' + (label || 'this item') + '"?').then(function(ok) { if (ok) go(url); });
     }
+
+    // The rows folded open in a nested list (parent_field), kept across the
+    // list's reloads.
+    var openRows = {};
 
     function loadList() {
       fetchJSON(cfg.list_url).then(function(items) {
@@ -960,10 +1010,57 @@
           listBody.appendChild(el('div', {class: 'ui-wb-list-empty', text: cfg.list_empty || 'No items yet.'}));
           return;
         }
+        // Nested (parent_field): each row under the row it names, when that
+        // row is in the list; the rest at the top, in the order given.
+        var pf = cfg.parent_field;
+        var ids = {}, kids = {}, parentOf = {};
+        items.forEach(function(it) { ids[String(it[itemKey] != null ? it[itemKey] : '')] = true; });
+        var tops = [];
         items.forEach(function(it) {
           var id = String(it[itemKey] != null ? it[itemKey] : '');
+          var p = pf ? String(it[pf] || '') : '';
+          if (p && p !== id && ids[p]) { (kids[p] = kids[p] || []).push(it); parentOf[id] = p; }
+          else tops.push(it);
+        });
+        // The way to the open record is folded open.
+        for (var up = parentOf[selectedId], n = 0; up && n < 50; up = parentOf[up], n++) openRows[up] = true;
+        function countUnder(id, seen) {
+          var c = 0;
+          (kids[id] || []).forEach(function(k) {
+            var kid = String(k[itemKey]);
+            if (seen[kid]) return;
+            seen[kid] = true;
+            c += 1 + countUnder(kid, seen);
+          });
+          return c;
+        }
+        var drawn = {};
+        function draw(it, depth) {
+          var id = String(it[itemKey] != null ? it[itemKey] : '');
+          if (drawn[id]) return;
+          drawn[id] = true;
           var label = it[itemLabel] || '(untitled)';
           var row = el('div', {class: 'ui-wb-item', 'data-id': id});
+          var hasKids = !!(kids[id] && kids[id].length);
+          if (pf) {
+            row.setAttribute('data-depth', String(depth));
+            row.style.paddingLeft = ((6 + depth * 11) / 10) + 'rem';
+            var fold = el('button', {class: 'ui-wb-fold', type: 'button',
+              title: hasKids ? (openRows[id] ? 'Fold' : 'Open') : '',
+              text: hasKids ? (openRows[id] ? '▾' : '▸') : ''});
+            if (hasKids) {
+              fold.setAttribute('aria-expanded', openRows[id] ? 'true' : 'false');
+              fold.addEventListener('click', function(ev) {
+                ev.stopPropagation();
+                if (openRows[id]) delete openRows[id]; else openRows[id] = true;
+                loadList();
+              });
+            } else {
+              fold.disabled = true;
+              fold.setAttribute('aria-hidden', 'true');
+            }
+            row.appendChild(fold);
+          }
           row.appendChild(el('span', {class: 'ui-wb-item-label', text: label}));
           row.addEventListener('click', function() {
             loadViewer(id);
@@ -973,10 +1070,23 @@
           });
           if (delURL) {
             var del = el('button', {class: 'ui-wb-item-del', title: 'Delete', text: '×'});
-            del.addEventListener('click', function(ev) { ev.stopPropagation(); deleteItem(id, label); });
+            del.addEventListener('click', function(ev) { ev.stopPropagation(); deleteItem(id, label, hasKids ? countUnder(id, {}) : 0); });
             row.appendChild(del);
           }
           listBody.appendChild(row);
+          if (hasKids && openRows[id]) kids[id].forEach(function(k) { draw(k, depth + 1); });
+        }
+        tops.forEach(function(it) { draw(it, 0); });
+        // Not drawn: folded away under a closed row, or in a chain of parents
+        // that loops and so never reaches the top. The second is drawn at the
+        // top rather than lost.
+        items.forEach(function(it) {
+          var id = String(it[itemKey] != null ? it[itemKey] : '');
+          if (drawn[id]) return;
+          var up = id, seen = {};
+          while (parentOf[up] && !seen[up]) { seen[up] = true; up = parentOf[up]; }
+          if (!parentOf[up]) return;
+          draw(it, 0);
         });
         highlight();
       }).catch(function() {});
@@ -1037,6 +1147,79 @@
     // tool may have appended a section to the open record, so re-fetch it.
     window.addEventListener('ui-chat-round-done', function() {
       if (selectedId) loadViewer(selectedId);
+    });
+
+    // The working line (workLine, above). work is the run being shown: the
+    // record it is on, when it was seen to start, the steps so far.
+    var WORK_FRAMES = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏';
+    var work = null, workTick = null, workHide = null, workReload = null;
+    function ownTurn(e) {
+      var p = e && e.detail && e.detail.panel;
+      return !!(p && right.contains && right.contains(p));
+    }
+    function workWho() { return cfg.chat_label || 'Assistant'; }
+    function drawWork() {
+      if (!work) return;
+      var secs = Math.floor((Date.now() - work.started) / 1000);
+      var parts = [workWho() + (work.stopping ? ' is stopping' : ' is working on this')];
+      if (work.steps) parts.push(work.steps + (work.steps === 1 ? ' step' : ' steps') + (work.last ? ', now ' + work.last : ''));
+      if (secs >= 3) parts.push(secs + 's');
+      workText.textContent = WORK_FRAMES.charAt(work.frame++ % WORK_FRAMES.length) + ' ' + parts.join(' - ');
+    }
+    function hideWork() {
+      work = null;
+      if (workTick) { clearInterval(workTick); workTick = null; }
+      if (workHide) { clearTimeout(workHide); workHide = null; }
+      if (workReload) { clearTimeout(workReload); workReload = null; }
+      workLine.style.display = 'none';
+      workLine.removeAttribute('data-done');
+    }
+    window.addEventListener('ui-agent-turn-started', function(e) {
+      if (!ownTurn(e) || !selectedId) return;
+      if (work && work.id === selectedId) return;
+      hideWork();
+      work = {id: selectedId, started: Date.now(), steps: 0, last: '', frame: 0};
+      workLine.style.display = '';
+      workStop.style.display = '';
+      drawWork();
+      workTick = setInterval(drawWork, 120);
+    });
+    window.addEventListener('ui-agent-turn-step', function(e) {
+      // Opening another record ends the line (hideWork in loadViewer), so a
+      // run still here is the open record's.
+      if (!ownTurn(e) || !work) return;
+      work.steps++;
+      work.last = String((e.detail && e.detail.name) || '').replace(/_/g, ' ');
+      drawWork();
+      // What the step before wrote shows as the run goes, not only at its
+      // end: one re-read of the record per pause in the steps.
+      if (workReload) clearTimeout(workReload);
+      workReload = setTimeout(function() { workReload = null; if (work && selectedId === work.id) loadViewer(selectedId); }, 1500);
+    });
+    window.addEventListener('ui-agent-turn-done', function(e) {
+      if (!ownTurn(e) || !work) return;
+      var w = work;
+      if (workTick) { clearInterval(workTick); workTick = null; }
+      if (workReload) { clearTimeout(workReload); workReload = null; }
+      // Its own ending, kept a moment, so the last thing on screen is not a
+      // tick that reads as having stopped part way.
+      var secs = Math.floor((Date.now() - w.started) / 1000);
+      var parts = [workWho() + (w.stopping ? ' stopped' : ' finished')];
+      if (w.steps) parts.push(w.steps + (w.steps === 1 ? ' step' : ' steps'));
+      parts.push(secs + 's');
+      workText.textContent = parts.join(' - ');
+      workStop.style.display = 'none';
+      workLine.setAttribute('data-done', '1');
+      work = null;
+      workHide = setTimeout(hideWork, 6000);
+    });
+    workStop.addEventListener('click', function() {
+      if (!work) return;
+      var cancel = right.querySelector && right.querySelector('.ui-agent-cancel');
+      if (!cancel) return;
+      work.stopping = true;
+      drawWork();
+      cancel.click();
     });
 
     // A small handle on the root: select a record, and reach the open editor,

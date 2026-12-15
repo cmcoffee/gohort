@@ -122,11 +122,11 @@ func (g *guideTarget) Append(ctx context.Context, user, docID, newDocTitle, sect
 	if !ok {
 		return "", fmt.Errorf("guide %q not found", docID)
 	}
-	if !(CanManageShared(user, owner, false) || resolved.editableBy(owner, user)) {
+	if !(CanManageShared(user, owner, false) || wikiEditable(ownerUDB, resolved, owner, user)) {
 		return "", fmt.Errorf("only that guide's owner or a maintainer can change it")
 	}
 	if orch := agenthost.Get(); orch != nil {
-		if _, err := g.app.runIncorporate(ctx, udb, orch, user, docID, sectionTitle, markdown, resolved.Private); err != nil {
+		if _, err := g.app.runIncorporate(ctx, udb, orch, user, docID, sectionTitle, markdown, resolved.isPrivate()); err != nil {
 			return "", err
 		}
 		return docID, nil

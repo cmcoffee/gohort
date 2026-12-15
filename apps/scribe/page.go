@@ -21,18 +21,38 @@ func (T *Scribe) servePage(w http.ResponseWriter, r *http.Request) {
 		ListTitle: "Documents",
 		ListEmpty: "Nothing yet: create a guide.",
 		DeleteURL: "guide?id={id}",
+		// A wiki's pages sit under it in the list (wiki.go); deleting one
+		// with pages asks whether they go with it.
+		ParentField: "parent",
+		ChildNoun:   "pages",
 		NewButton: ui.ModalButton{
 			Label: "New",
 			Title: "New document",
 			Body: ui.FormPanel{
 				PostURL:     "new",
 				SubmitLabel: "Create",
+				// What it starts from and what kind it is come first: they are
+				// what Auto-fill (the ✨ helper beside the form) fills the rest
+				// from. A training guide from a reference guide is one of each.
 				Fields: []ui.FormField{
-					{Field: "title", Label: "Title", Type: "text", Placeholder: "the guide's title..."},
+					{Field: "source", Label: "Start from", Type: "select", OptionsSource: "new/sources",
+						Help: "A new document, or one of yours to write this one from. That one is attached as a source set to Distill, so what changes in it later reaches this one too."},
+					{Field: "template", Label: "Kind", Type: "select", Options: templateOptions(),
+						Help: "Its starting outline. Written from another document, the Author fills this outline from it."},
+					{Field: "title", Label: "Title", Type: "text", Placeholder: "the document's title...",
+						Help: "Can be left empty when starting from another document: the Author names it."},
 					{Field: "subtitle", Label: "Subtitle", Type: "text", Placeholder: "Optional one-line description"},
-					{Field: "template", Label: "Start from", Type: "select", Options: templateOptions(),
-						Help: "A starting skeleton for a document people write repeatedly."},
+					{Field: "brief", Label: "What is it for?", Type: "textarea", Rows: 3,
+						Placeholder: "Who reads it, what they should get from it, how it is written",
+						Help:        "Its writing brief, which the Author writes to. Written from another document, it decides what is taken from that one. Change it later in Settings."},
 				},
+				// Auto-fill: the helper reads the chosen document and kind and
+				// fills the title, subtitle and brief (newAssist).
+				Assist: true, AssistURL: "new/assist", AssistBeside: true, AssistLabel: "Auto-fill",
+				AssistAsk: "Fill in the title, subtitle and brief for this new document from what is chosen above: the document it starts from, if one is, and its kind.",
+				// Opens the document made, and, made from another, starts
+				// the Author writing it in the chat (scribe_new_done).
+				OnSuccess:  "scribe_new_done",
 				Invalidate: []string{"guides"},
 			},
 		},
@@ -56,6 +76,10 @@ func (T *Scribe) servePage(w http.ResponseWriter, r *http.Request) {
 				// account export) through the shared preview-then-import flow.
 				{Label: "Bundle", Kind: "client", URL: "scribe_import_bundle"},
 			}},
+			// What the Curator holds and has done, across every document: its
+			// routes take no document, so it is the library's. The open
+			// document's own findings are under Revise.
+			{Label: "Curator", Kind: "client", URL: "guides_curator", Scope: "library"},
 			// The house style the Guide Author writes under. It is about every
 			// document, not the open one, so it sits with the library controls
 			// rather than among the per-document buttons, where it read as one of
@@ -101,8 +125,16 @@ func (T *Scribe) servePage(w http.ResponseWriter, r *http.Request) {
 				{Label: "Knowledge", Kind: "client", URL: "guides_knowledge"},
 			}},
 			{Kind: "edit"},
-			// The passes that rewrite the document through the Guide Author.
+			// Everything that checks or rewrites the document, in one menu:
+			// the check first (what is wrong), then the passes that fix it, then
+			// what the Curator holds for it. Review was a second menu for the
+			// check and the Curator, and its Apply did what Update from sources
+			// does.
 			{Label: "✨ Revise", Kind: "menu", Children: []ui.WorkbenchAction{
+				// Is it still true: against its sources, the web (unless
+				// Private) and its own order. The report's Apply hands the
+				// findings to the Author (handleAudit).
+				{Label: "Check it", Kind: "report", URL: "audit?id={id}", Spinner: "Checking...", Invalidate: []string{"guides"}},
 				// A macro, and now shaped like one. This was a "report" action: it
 				// POSTed a fixed system prompt to a one-shot JSON-mode call, spun,
 				// and reordered the sections — a prompt the user could not read,
@@ -176,12 +208,9 @@ func (T *Scribe) servePage(w http.ResponseWriter, r *http.Request) {
 						Help: "Say which sections, or what to change about how they read.",
 						Text: "Edit this guide to its writing brief. Change how it is presented, not what it says: keep every fact, step and citation. "},
 				}},
-			}},
-			// The ones that check it: is it still true, and what the Curator
-			// filed into it.
-			{Label: "Review", Kind: "menu", Children: []ui.WorkbenchAction{
-				{Label: "Audit", Kind: "report", URL: "audit?id={id}", Spinner: "Auditing...", Invalidate: []string{"guides"}},
-				{Label: "Curator", Kind: "client", URL: "guides_curator"},
+				// What the Curator holds for this document, shown only while it
+				// holds some, with how many.
+				{Label: "Findings waiting", Kind: "client", URL: "guides_findings", OnlyIf: "findings_waiting", CountField: "findings_waiting"},
 			}},
 			// Ahead of the outbound buttons. Reaching for an earlier version is a
 			// recovery move — a section is gone and you want it back — so it
@@ -289,6 +318,8 @@ func (T *Scribe) servePage(w http.ResponseWriter, r *http.Request) {
 			ClientAction("scribe_import", scribeImportAction).
 			ClientAction("scribe_import_page", scribeImportPageAction).
 			ClientAction("guides_update_sources", guideUpdateSourcesAction).
+			ClientAction("scribe_new_done", scribeNewDone).
+			ClientAction("guides_findings", guideFindingsAction).
 			JS(ArtifactClientJS).
 			ClientAction("scribe_export_bundle", scribeExportBundleAction).
 			ClientAction("scribe_import_bundle", scribeImportBundleAction).
@@ -308,6 +339,21 @@ func templateOptions() []ui.SelectOption {
 	}
 	return out
 }
+
+// scribeNewDone runs when the New dialog has made a document: it opens it,
+// and when the answer carries a first draft to ask for (one made from another
+// document), sends that to the Author in the chat, where the work shows as
+// it lands and the page can be left and come back to.
+const scribeNewDone = `function(ctx){
+      var d = (ctx && ctx.response) || {};
+      if (!d.id) return;
+      if (window.uiWorkbenchOpen) window.uiWorkbenchOpen(d.id);
+      if (!d.draft) return;
+      setTimeout(function(){
+        if (typeof window.uiComposeMessage !== 'function') { window.uiToast('No conversation on this page to ask the Author in.'); return; }
+        window.uiComposeMessage(d.draft, {send: true});
+      }, 300);
+}`
 
 // scribeRulesAction opens the shared core/ui Rules editor over this app's
 // per-user rules endpoint. The rules are appended to every Guide Author turn.
@@ -693,6 +739,15 @@ const guideDocCSS = `<style>
 .guide-doc { max-width: 760px; margin: 0 auto; padding: 0.5rem 0 3rem; }
 .guide-doc-head h1 { font-size: 1.9rem; line-height: 1.2; margin: 0 0 0.3rem; color: var(--text-hi); }
 .guide-doc-sub { font-size: var(--fs-lg, 1.02rem); color: var(--text-mute); margin: 0 0 1.4rem; }
+.guide-wiki-trail { font-size: var(--fs-sm, 0.85rem); color: var(--text-mute); margin: 0 0 0.8rem; }
+.guide-wiki-trail .guide-wiki-here { color: var(--text); }
+.guide-wiki-link { color: var(--accent); text-decoration: none; }
+.guide-wiki-link:hover { text-decoration: underline; }
+.guide-wiki-pages { margin: 2rem 0 0; padding-top: 1rem; border-top: 1px solid var(--border); }
+.guide-wiki-pages h2 { font-size: var(--fs-lg, 1.05rem); margin: 0 0 0.6rem; }
+.guide-wiki-pages ul { margin: 0; padding-left: 1.2rem; }
+.guide-wiki-pages li { margin: 0.3rem 0; }
+.guide-wiki-sub, .guide-wiki-count { color: var(--text-mute); }
 .guide-doc-empty { color: var(--text-mute); font-style: italic; padding: 1rem 0; }
 .guide-toc {
   background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px;
@@ -900,6 +955,14 @@ const guideSectionCode = `(function(){
       }
     });
   }
+  // A link to another document of the wiki (the trail over a page, the
+  // Pages after a front page) opens it in the workbench.
+  document.addEventListener('click', function(e){
+    var a = e.target.closest && e.target.closest('[data-guide-open]');
+    if (!a) return;
+    e.preventDefault();
+    if (window.uiWorkbenchOpen) window.uiWorkbenchOpen(a.getAttribute('data-guide-open'));
+  });
   document.addEventListener('click', function(e){
     var btn = e.target.closest && e.target.closest('[data-guide-act]');
     if (!btn) return;
@@ -1055,6 +1118,19 @@ const guideSettingsAction = `function(ctx){
           var tf = fieldText('Title', (d && d.title) || '');
           var sf = fieldText('Subtitle', (d && d.subtitle) || '');
           body.appendChild(tf.wrap); body.appendChild(sf.wrap);
+          // Part of: makes it a page of another of the owner's documents.
+          var pof = el('select', {});
+          pof.style.width = '100%'; pof.style.padding = '0.45rem 0.6rem'; pof.style.background = 'var(--bg-0)';
+          pof.style.color = 'var(--text)'; pof.style.border = '1px solid var(--border)'; pof.style.borderRadius = '6px';
+          pof.appendChild(el('option', {value:'', text:'Nothing: the top of the library'}));
+          (d.part_of_options || []).forEach(function(o){
+            var op = el('option', {value: o.value, text: o.label});
+            pof.appendChild(op);
+          });
+          pof.value = (d && d.parent) || '';
+          body.appendChild(el('div', {class:'guide-edit-field'}, [el('label', {text:'Part of'}), pof,
+            el('div', {class:'guide-pub-mute', style:'font-size:0.8rem;margin-top:0.3rem',
+              text:'Makes this a page of another of your documents: it is listed under it, and is private when that one is. Whoever may open that one may open this.'})]));
           // Writing brief: what this guide is for, followed by everything that
           // writes it (the Author, the Curator and its placements).
           var bta = el('textarea', {rows:'5', placeholder:'e.g. This guide teaches other models how to read diagnostic dumps. Write every section as a general lesson: the symptom, where to look in the dump, what it means, how to confirm it, what to do. Leave out incident specifics.'});
@@ -1091,8 +1167,11 @@ const guideSettingsAction = `function(ctx){
               bdisc])]));
           // Private (no internet).
           var pcb = el('input', {type:'checkbox'}); if (d && d.private) pcb.checked = true;
+          // Private by its wiki: shown set and locked, saying why.
+          var byWiki = !!(d && d.private_by_wiki);
+          if (byWiki) { pcb.checked = true; pcb.disabled = true; }
           body.appendChild(el('label', {class:'guide-share-row'}, [pcb,
-            el('span', {text: "Private, no internet access. The assistant answers and edits only from this document's attached knowledge; web search and research are disabled, and every model call stays on the local worker."})]));
+            el('span', {text: (byWiki ? 'Private, because a document it is part of is. ' : '') + "Private, no internet access. The assistant answers and edits only from this document's attached knowledge; web search and research are disabled, and every model call stays on the local worker."})]));
           // Findings: what agents attached to this guide report into it.
           body.appendChild(el('div', {class:'guide-set-head', text:'Findings'}));
           var ccb = el('input', {type:'checkbox'}); if (d && d.curate_on_report) ccb.checked = true;
@@ -1102,7 +1181,7 @@ const guideSettingsAction = `function(ctx){
           save.addEventListener('click', function(){
             save.disabled = true; save.textContent = 'Saving...';
             fetch('settings?' + qp, {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},
-              body: JSON.stringify({title: tf.input.value, subtitle: sf.input.value, private: pcb.checked, curate_on_report: ccb.checked, brief: bta.value})})
+              body: JSON.stringify({title: tf.input.value, subtitle: sf.input.value, private: byWiki ? !!(d && d.private) : pcb.checked, curate_on_report: ccb.checked, brief: bta.value, parent: pof.value})})
               .then(function(r){ if (!r.ok) return r.text().then(function(t){ throw new Error(t || ('HTTP ' + r.status)); }); })
               .then(function(){ try { dlg.close(); dlg.remove(); } catch(e){} if (window.uiInvalidate) window.uiInvalidate('guides'); })
               .catch(function(err){ save.disabled = false; save.textContent = 'Save'; window.uiAlert('Save failed: ' + (err && err.message || err)); });

@@ -53,9 +53,24 @@ func (T *Scribe) handleCuratorRuns(c *jsonapi.Call) (any, error) {
 		Entries     []entryRow     `json:"entries"`
 	}
 
+	// ?guide= narrows it to one document: the runs that changed it, only
+	// their entries for it, and what is waiting for it.
+	gid := strings.TrimSpace(c.R.URL.Query().Get("guide"))
 	runs := listCuratorRuns(udb)
 	out := make([]runRow, 0, len(runs))
 	for _, run := range runs {
+		if gid != "" {
+			var mine []CuratorEntry
+			for _, e := range run.Entries {
+				if e.GuideID == gid {
+					mine = append(mine, e)
+				}
+			}
+			if len(mine) == 0 {
+				continue
+			}
+			run.Entries = mine
+		}
 		row := runRow{
 			ID: run.ID, Started: run.Started, Age: curatorRunAge(run),
 			Findings: run.Findings, Counts: run.Counts(),
@@ -73,9 +88,13 @@ func (T *Scribe) handleCuratorRuns(c *jsonapi.Call) (any, error) {
 		}
 		out = append(out, row)
 	}
+	pending := len(udb.Keys(findingsTable))
+	if gid != "" {
+		pending = findingsWaitingFor(udb, gid)
+	}
 	return map[string]any{
 		"runs":    out,
-		"pending": len(udb.Keys(findingsTable)),
+		"pending": pending,
 	}, nil
 }
 
@@ -91,7 +110,7 @@ func undoAvailability(appDB, udb Database, user string, e CuratorEntry) (bool, s
 	if !ok {
 		return false, "that guide no longer exists"
 	}
-	if !(CanManageShared(user, owner, false) || g.editableBy(owner, user)) {
+	if !(CanManageShared(user, owner, false) || wikiEditable(ownerUDB, g, owner, user)) {
 		return false, "only that guide's owner or a maintainer can change it"
 	}
 	if _, revOK := loadRevision(ownerUDB, e.GuideID, e.PriorRev); !revOK {
@@ -200,9 +219,13 @@ func (T *Scribe) handlePendingFindings(c *jsonapi.Call) (any, error) {
 		// was and the guide is still there.
 		For string `json:"for,omitempty"`
 	}
+	gid := strings.TrimSpace(c.R.URL.Query().Get("guide"))
 	pending := listPendingFindings(udb)
 	out := make([]row, 0, len(pending))
 	for _, f := range pending {
+		if gid != "" && strings.TrimSpace(f.Document) != gid {
+			continue
+		}
 		r := row{
 			ID: f.ID, Topic: f.Topic, Origin: findingOriginLabel(f.Origin),
 			Confidence: f.Confidence, Submitted: f.Submitted, Age: ageSince(f.Submitted), Content: f.Content,
@@ -215,4 +238,16 @@ func (T *Scribe) handlePendingFindings(c *jsonapi.Call) (any, error) {
 		out = append(out, r)
 	}
 	return out, nil
+}
+
+// findingsWaitingFor counts the findings in the queue addressed to one
+// document: Revise shows "Findings waiting (N)" while there are any.
+func findingsWaitingFor(udb Database, gid string) int {
+	n := 0
+	for _, f := range listPendingFindings(udb) {
+		if strings.TrimSpace(f.Document) == gid {
+			n++
+		}
+	}
+	return n
 }

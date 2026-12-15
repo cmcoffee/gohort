@@ -6519,6 +6519,7 @@
           }
           turnHeard = true;
           endThinkLive();
+          try { window.dispatchEvent(new CustomEvent('ui-agent-turn-step', {detail: {panel: wrap, name: ev.name || ''}})); } catch (e) {}
           // Named on the line beside the dots while it runs, unless it draws
           // a card of its own that says what it is waiting on.
           if (ev.call_id && !ev.own_card) noteLiveCall(ev);
@@ -7047,6 +7048,13 @@
       turnLive = true;
       refreshPins();
       syncInterjectSend();
+      // A host showing what the turn is about (a WorkbenchPanel's open
+      // record) says it is being worked on: ui-agent-turn-started, then
+      // ui-agent-turn-step per call, then ui-agent-turn-done. detail.panel is
+      // this panel, so a host listens only to its own. Written out at each
+      // place rather than through a helper: the runtime tests lift single
+      // functions out of this file and run them alone.
+      try { window.dispatchEvent(new CustomEvent('ui-agent-turn-started', {detail: {panel: typeof wrap !== 'undefined' ? wrap : null}})); } catch (e) {}
     }
     // markUndeliveredInterjections says so when a queued note was never read.
     //
@@ -7133,7 +7141,7 @@
 
     function enableInput() {
       // The turn is over: the reply, or what there is of it, is on screen.
-      try { window.dispatchEvent(new CustomEvent('ui-agent-turn-done')); } catch (e) {}
+      try { window.dispatchEvent(new CustomEvent('ui-agent-turn-done', {detail: {panel: typeof wrap !== 'undefined' ? wrap : null}})); } catch (e) {}
       sendBtn.disabled = recordLocked;
       sendBtn.style.display = '';
       cancelBtn.style.display = 'none';

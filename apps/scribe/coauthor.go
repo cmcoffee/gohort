@@ -264,7 +264,7 @@ func (T *Scribe) draftSectionTool(sc coauthorScope) AgentToolDef {
 			// lead. The chat turn enforces this via ForcePrivate; this direct
 			// call has to make the same choice itself.
 			chat := T.LeadChat
-			if g.Private {
+			if g.isPrivate() {
 				chat = T.WorkerChat
 			}
 			resp, err := chat(context.Background(), []Message{{Role: "user", Content: userMsg}}, WithSystemPrompt(sys), WithTemperature(0.3), WithThink(false))
@@ -779,7 +779,7 @@ func gatherGroundingFor(ctx context.Context, ownerUser string, g Guide, query st
 	// stay off the wire, so skip any source that resolves over the network (a
 	// remote MCP doc source) — local sources' cached knowledge still grounds it.
 	for _, ref := range g.References {
-		if g.Private && ReferenceReachesNetwork(ref.Kind) {
+		if g.isPrivate() && ReferenceReachesNetwork(ref.Kind) {
 			continue
 		}
 		txt := strings.TrimSpace(FetchReference(ctx, ownerUser, ref.Kind, ref.ItemID, query))
@@ -838,7 +838,7 @@ func gatherLinkedSourceSnapshot(ctx context.Context, ownerUser string, g Guide) 
 	for _, ref := range g.References {
 		// A Private guide stays off the wire: skip network-reaching sources (remote
 		// MCP doc sources); local sources' cached knowledge still feeds the audit.
-		if g.Private && ReferenceReachesNetwork(ref.Kind) {
+		if g.isPrivate() && ReferenceReachesNetwork(ref.Kind) {
 			continue
 		}
 		txt := strings.TrimSpace(FetchReference(ctx, ownerUser, ref.Kind, ref.ItemID, g.Title))

@@ -11,6 +11,8 @@
 // this stops being read.
 package scribe
 
+import "strings"
+
 // guideCuratorCSS styles the digest list. Small enough to inline; uses the
 // framework's theme tokens so it follows light/dark without its own palette.
 const guideCuratorCSS = `
@@ -45,9 +47,11 @@ const guideCuratorCSS = `
 
 // guideCuratorAction is the 'guides_curator' client action behind the Curator
 // toolbar button.
-const guideCuratorAction = `function(ctx){
+const guideCuratorJS = `function(ctx){
       if (!window.uiOpenSimpleModal) return;
-      window.uiOpenSimpleModal({title:'Curator', width:'720px', mount: function(body, dlg){
+      var gid = __FOR__;
+      var q = gid ? '?guide=' + encodeURIComponent(gid) : '';
+      window.uiOpenSimpleModal({title: gid ? 'Findings for this document' : 'Curator', width:'720px', mount: function(body, dlg){
         var host = el('div', {});
         // Curate now, in the footer beside Close while anything is waiting.
         var now = null;
@@ -121,13 +125,13 @@ const guideCuratorAction = `function(ctx){
         function load(){
           host.innerHTML = '';
           host.appendChild(el('div', {class:'gc-empty'}, [window.uiLoading ? window.uiLoading() : 'Loading...']));
-          fetch('curator/runs').then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
+          fetch('curator/runs' + q).then(function(r){ return r.ok ? r.json() : null; }).then(function(d){
             host.innerHTML = '';
             if (now) { now.remove(); now = null; }
             if (!d) { host.appendChild(el('div', {class:'gc-empty'}, ['Could not load the digest.'])); return; }
             var head = el('div', {class:'gc-head'});
             head.appendChild(el('span', {class:'gc-pending'},
-              [d.pending ? (d.pending + ' finding(s) waiting to be curated') : 'Nothing waiting']));
+              [d.pending ? (d.pending + ' finding(s) waiting to be curated' + (gid ? ' for this document' : '')) : 'Nothing waiting']));
             if (d.pending) {
               now = el('button', {class:'ui-row-btn primary'}, ['Curate now']);
               now.addEventListener('click', function(){
@@ -164,7 +168,7 @@ const guideCuratorAction = `function(ctx){
             if (d.pending) {
               var waiting = el('div', {class:'gc-run'});
               host.appendChild(waiting);
-              fetch('curator/pending').then(function(r){ return r.ok ? r.json() : []; }).then(function(list){
+              fetch('curator/pending' + q).then(function(r){ return r.ok ? r.json() : []; }).then(function(list){
                 waiting.appendChild(el('div', {class:'gc-run-top'}, [el('strong', {}, ['Waiting'])]));
                 (list || []).forEach(function(f){
                   var row = el('div', {class:'gc-entry'});
@@ -200,7 +204,7 @@ const guideCuratorAction = `function(ctx){
             }
             if (!d.runs || !d.runs.length) {
               host.appendChild(el('div', {class:'gc-empty'},
-                ['The curator has not run yet. It runs automatically once enough findings pile up, or on a timer.']));
+                [gid ? 'No curator run has changed this document yet.' : 'The curator has not run yet. It runs automatically once enough findings pile up, or on a timer.']));
               return;
             }
             host.appendChild(el('div', {class:'gc-h'}, ['Past runs']));
@@ -210,3 +214,13 @@ const guideCuratorAction = `function(ctx){
         load();
       }});
 }`
+
+// guideCuratorAction is the library's Curator: every finding waiting and
+// every run. guideFindingsAction is the same dialog for the open document,
+// from Revise: what is waiting for it and what the runs did to it. Curate
+// now places everything waiting either way; the curator works the queue
+// whole.
+var (
+	guideCuratorAction  = strings.Replace(guideCuratorJS, "__FOR__", "''", 1)
+	guideFindingsAction = strings.Replace(guideCuratorJS, "__FOR__", "(ctx && ctx.recordId) || ''", 1)
+)

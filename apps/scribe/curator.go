@@ -117,7 +117,7 @@ func (cs *curatorSession) resolveEditable(guideID string) (Guide, Database, erro
 	if !ok {
 		return Guide{}, nil, fmt.Errorf("no guide %q", guideID)
 	}
-	if !(CanManageShared(cs.user, owner, false) || g.editableBy(owner, cs.user)) {
+	if !(CanManageShared(cs.user, owner, false) || wikiEditable(ownerUDB, g, owner, cs.user)) {
 		return Guide{}, nil, fmt.Errorf("you are not the owner or a maintainer of guide %q", guideID)
 	}
 	return g, ownerUDB, nil
@@ -371,7 +371,7 @@ func (cs *curatorSession) place(findingID, guideID, sectionTitle string) (string
 		return "", err
 	}
 	prior := latestRevisionID(ownerUDB, g.ID)
-	said, err := cs.app.runIncorporate(cs.ctx, cs.udb, cs.orch, cs.user, g.ID, sectionTitle, f.Content, g.Private)
+	said, err := cs.app.runIncorporate(cs.ctx, cs.udb, cs.orch, cs.user, g.ID, sectionTitle, f.Content, g.isPrivate())
 	if err != nil {
 		return "", fmt.Errorf("the Guide Author could not file that finding: %w", err)
 	}
@@ -414,7 +414,7 @@ func (cs *curatorSession) supersede(findingID, guideID, sectionTitle string) (st
 		return "", fmt.Errorf("finding %s is a single observation: it cannot overwrite documented text. Use flag_contradiction instead", findingID)
 	}
 	prior := latestRevisionID(ownerUDB, g.ID)
-	said, err := cs.app.runSupersede(cs.ctx, cs.udb, cs.orch, cs.user, g.ID, sectionTitle, f.Content, g.Private)
+	said, err := cs.app.runSupersede(cs.ctx, cs.udb, cs.orch, cs.user, g.ID, sectionTitle, f.Content, g.isPrivate())
 	if err != nil {
 		return "", fmt.Errorf("the Guide Author could not rewrite that section: %w", err)
 	}

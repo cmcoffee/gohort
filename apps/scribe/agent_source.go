@@ -126,7 +126,7 @@ func (s guideSource) Fetch(ctx context.Context, user, itemID, query string) stri
 	if strings.TrimSpace(query) == "" {
 		return guideContents(g)
 	}
-	return guideSearch(g, query)
+	return searchGuide(s.udb(user), g, query)
 }
 
 func (s guideSource) ItemTools(user, itemID string) []AgentToolDef {
@@ -188,7 +188,7 @@ func (s guideSource) ItemToolsWithSession(sess *ToolSession, user, itemID string
 		{
 			Tool: Tool{
 				Name:        "search_" + slug + "_guide",
-				Description: fmt.Sprintf("Search the guide %q for the sections that mention something: an error message, a component, a symptom. Returns the best matching sections, ranked, each in full or as the passage around the match.", title),
+				Description: fmt.Sprintf("Search the guide %q for what it says about something: a question, an error message, a component, a symptom. Matches by meaning as well as by words, and returns the best passages, ranked.", title),
 				Parameters: map[string]ToolParam{
 					"query": {Type: "string", Description: "Words to look for, e.g. an error string or a component name."},
 				},
@@ -201,7 +201,7 @@ func (s guideSource) ItemToolsWithSession(sess *ToolSession, user, itemID string
 					return "", fmt.Errorf("the guide %q is no longer there", title)
 				}
 				s.app.checkPublishedSoon(user, g)
-				return guideSearch(g, str(args, "query")), nil
+				return searchGuide(s.udb(user), g, str(args, "query")), nil
 			},
 		},
 	}

@@ -1094,6 +1094,13 @@ select:-webkit-autofill {
 .ui-wb-item-label { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: clip; animation: ui-cut-fade-x linear both; animation-timeline: scroll(self inline); }
 .ui-wb-item:hover { background: var(--bg-2); }
 .ui-wb-item.active { background: var(--accent); color: var(--text-on-accent, #fff); }
+/* A nested list's fold arrow (WorkbenchPanel.ParentField); an empty one
+ * keeps rows without rows under them in line with those that have some. */
+.ui-wb-fold {
+  flex: 0 0 1.1rem; width: 1.1rem; padding: 0; margin-right: 0.15rem; border: 0; background: none;
+  color: var(--text-mute); cursor: pointer; font-size: var(--fs-sm); line-height: 1;
+}
+.ui-wb-fold:disabled { cursor: default; }
 .ui-wb-item-del {
   flex: 0 0 auto; border: 0; background: transparent; cursor: pointer;
   color: var(--text-mute); font-size: var(--fs-xl); line-height: 1; padding: 0 0.2rem;
@@ -1180,6 +1187,18 @@ select:-webkit-autofill {
 .ui-wb-md h1, .ui-wb-md h2 { margin: 1.4rem 0 0.6rem; color: var(--text-hi); border-bottom: 1px solid var(--border); padding-bottom: 0.25rem; }
 .ui-wb-md h3, .ui-wb-md h4 { margin: 1.1rem 0 0.4rem; color: var(--text-hi); }
 .ui-wb-md h1:first-child, .ui-wb-md h2:first-child { margin-top: 0; }
+/* The live line over a record the chat is working on (WorkbenchPanel). */
+.ui-wb-working {
+  display: flex; align-items: center; gap: 0.6rem; flex: 0 0 auto;
+  padding: 0.45rem 1rem; border-bottom: 1px solid var(--border);
+  font-size: var(--fs-sm); color: var(--text-mute); font-variant-numeric: tabular-nums;
+}
+.ui-wb-working-text {
+  flex: 1 1 auto; min-width: 0; overflow: hidden; white-space: nowrap;
+  -webkit-mask-image: linear-gradient(to right, #000 calc(100% - 1.75rem), transparent);
+  mask-image: linear-gradient(to right, #000 calc(100% - 1.75rem), transparent);
+}
+.ui-wb-working[data-done] { color: var(--text); }
 .ui-wb-md-empty {
   display: flex; flex-direction: column; gap: 0.5rem; align-items: center; justify-content: center;
   text-align: center; height: 100%; min-height: 200px; color: var(--text-mute);
@@ -7518,9 +7537,9 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
   /* A glyph inside a chip or beside a line of text (a remove x, a mark)
    * stays small to look at, since growing it would grow the chip; its hit
    * area grows invisibly instead, as the info mark's does. */
-  :is(.ui-info, .ui-tag-del, .ui-wb-item-del, .ui-cw-prof-del,
+  :is(.ui-info, .ui-tag-del, .ui-wb-item-del, .ui-wb-fold, .ui-cw-prof-del,
       .ui-agent-attach-x, .ui-cp-pill-flag, .ui-msg-mark) { position: relative; }
-  :is(.ui-info, .ui-tag-del, .ui-wb-item-del, .ui-cw-prof-del,
+  :is(.ui-info, .ui-tag-del, .ui-wb-item-del, .ui-wb-fold, .ui-cw-prof-del,
       .ui-agent-attach-x, .ui-cp-pill-flag, .ui-msg-mark)::after {
     content: ""; position: absolute; inset: -0.55rem;
   }

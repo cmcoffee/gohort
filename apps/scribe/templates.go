@@ -1,6 +1,8 @@
 package scribe
 
 import (
+	"strings"
+
 	"github.com/cmcoffee/gohort/core/docs"
 	"github.com/cmcoffee/gohort/core/ui"
 )
@@ -11,6 +13,21 @@ import (
 // renders as checks (quiz.go).
 func scribeTemplates() []ui.DocTemplate {
 	return append(append([]ui.DocTemplate{}, docs.MarkdownDocTemplates...), trainingCourseTemplate)
+}
+
+// templateFor is the named kind (scribeTemplates), or nil for Blank or a
+// name it does not know.
+func templateFor(name string) *ui.DocTemplate {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil
+	}
+	for _, t := range scribeTemplates() {
+		if strings.EqualFold(t.Name, name) {
+			return &t
+		}
+	}
+	return nil
 }
 
 // trainingCourseTemplate is a course for a team: who it is for and what they
