@@ -6661,6 +6661,12 @@
           break;
         case 'block':
           addBlock(ev, true);
+          // A block may say how far its run is (a checklist): announced like
+          // the turn's steps, so a page's own line can show "2 of 5".
+          if (ev.progress && ev.progress.total) {
+            try { window.dispatchEvent(new CustomEvent('ui-agent-turn-progress', {detail: {panel: wrap,
+              done: ev.progress.done || 0, total: ev.progress.total, label: ev.progress.label || ''}})); } catch (e) {}
+          }
           break;
         // A mark on the reply this turn just produced. Sent at the END of a
         // turn, so it addresses no id: the last assistant bubble is the one

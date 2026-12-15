@@ -214,6 +214,8 @@ func (t *chatTurn) newPlanRun(msgs []ChatMessage) *planRun {
 // they run in and the defers that bracket them.
 func (t *chatTurn) runPlan(msgs []ChatMessage) (steps []PlanStep, question, directReply string, err error) {
 	pr := t.newPlanRun(msgs)
+	// A to-do list left open closes with the turn (work_plan.go).
+	defer t.endTodo()
 	// Telemetry summary at function exit; see planRun.telem.
 	defer func() {
 		softCap := resolveMaxWorkerRounds(t.agent)
@@ -903,6 +905,11 @@ func (pr *planRun) catalogKnowTools() error {
 	// just created, a settings page, an external console. Display-only
 	// like show_html, so it's ungated and always available.
 	pr.cat.knowTools = append(pr.cat.knowTools, t.showLinkToolDef())
+	// todo — the turn's own checklist, on the plan card (work_plan.go), for
+	// an agent that keeps no other kind.
+	if t.offersTodo() {
+		pr.cat.knowTools = append(pr.cat.knowTools, t.todoToolDef())
+	}
 	// (skills + the memory layers now come from frameworkConversationalTools
 	// above; dispatch_to_worker stays unmounted — the LLM wasn't reaching for it
 	// reliably and the surface area diluted agent dispatch. Skills still

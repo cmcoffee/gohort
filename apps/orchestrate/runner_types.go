@@ -230,6 +230,8 @@ type chatTurn struct {
 	// workPlan is this turn's tracked-plan group (AgentRecord.WorkPlan),
 	// built at most once because the six tools close over ONE plan.
 	workPlan *WorkPlanToolSet
+	// todo is this turn's to-do list (work_plan.go), made on first use.
+	todo *turnTodo
 	// machineSess is the session those tools were resolved against —
 	// held because the approval hook reads session state to find which
 	// credential a call rides on.

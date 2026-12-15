@@ -13,6 +13,11 @@
 package orchestrate
 
 import (
+	"context"
+	"fmt"
+	"strings"
+	"sync"
+
 	. "github.com/cmcoffee/gohort/core"
 )
 
@@ -90,4 +95,226 @@ func (t *chatTurn) restoreWorkPlanCard() {
 		t.session.WorkPlanCard = card
 	}
 	t.paintPlanCard(card, planCardSteps(t.session.WorkPlan.Snapshot()), "")
+}
+
+// The to-do list: a light checklist any agent keeps for the turn it is in.
+//
+// It is the tracked plan's card (orchestrate_plan, plan_card.go) with one tool
+// in front of it instead of six. The agent sends the whole list each time,
+// each item waiting, doing or done, and the card redraws in place. Nothing is
+// kept past the turn but the card itself: when the turn ends, an item still
+// open is closed as not reached, so the card says what was left and does not
+// pin itself over the next turn as live.
+//
+// An agent with a tracked plan (AgentRecord.WorkPlan) or Builder's build plan
+// already has a checklist and does not get this one: one checklist per agent.
+// plan_set is a different thing (it hands steps to workers) and stays.
+
+const (
+	// todoMaxItems bounds a list: past it, a list is a plan, and the agent
+	// is breaking work down further than a checklist helps.
+	todoMaxItems = 20
+	// todoItemChars cuts an item's text: a checklist line, not a paragraph.
+	todoItemChars = 160
+	// todoLeftOpen is what an item still open at the end of the turn says.
+	todoLeftOpen = "not reached this turn"
+)
+
+// turnTodo is a turn's list and the card it is drawn on.
+type turnTodo struct {
+	mu    sync.Mutex
+	card  string
+	items []WorkPlanStep
+}
+
+// todoState is an item's state as an agent may write it, read to the card's.
+func todoState(s string) (WorkStepStatus, bool) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "", "waiting", "pending", "todo", "to do", "not_started", "open":
+		return WorkStepPending, true
+	case "doing", "in_progress", "in progress", "active", "started", "working":
+		return WorkStepInProgress, true
+	case "done", "completed", "complete", "finished":
+		return WorkStepDone, true
+	}
+	return "", false
+}
+
+// todoItems reads the tool's items: objects with text and state, or bare
+// strings, which are waiting.
+func todoItems(raw any) ([]WorkPlanStep, error) {
+	list, ok := raw.([]any)
+	if !ok || len(list) == 0 {
+		return nil, fmt.Errorf("todo takes items: the whole list, each {\"text\": ..., \"state\": \"waiting\" | \"doing\" | \"done\"}")
+	}
+	if len(list) > todoMaxItems {
+		return nil, fmt.Errorf("todo takes at most %d items (got %d): group the small ones", todoMaxItems, len(list))
+	}
+	var out []WorkPlanStep
+	for i, it := range list {
+		var text, state string
+		switch v := it.(type) {
+		case string:
+			text = v
+		case map[string]any:
+			for _, k := range []string{"text", "title", "content", "item"} {
+				if s, ok := v[k].(string); ok && strings.TrimSpace(s) != "" {
+					text = s
+					break
+				}
+			}
+			for _, k := range []string{"state", "status"} {
+				if s, ok := v[k].(string); ok {
+					state = s
+					break
+				}
+			}
+		}
+		text = strings.Join(strings.Fields(text), " ")
+		if text == "" {
+			return nil, fmt.Errorf("item %d has no text", i+1)
+		}
+		st, ok := todoState(state)
+		if !ok {
+			return nil, fmt.Errorf("item %d: state %q is not waiting, doing or done", i+1, state)
+		}
+		out = append(out, WorkPlanStep{ID: i + 1, Title: cutRunes(text, todoItemChars), Status: st})
+	}
+	return out, nil
+}
+
+// cutRunes is s cut to n runes, marked "..." when cut.
+func cutRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-3]) + "..."
+}
+
+// todoSummary is the line the tool returns and the check-ins read.
+func todoSummary(items []WorkPlanStep) string {
+	done, doing := 0, ""
+	for _, it := range items {
+		switch it.Status {
+		case WorkStepDone:
+			done++
+		case WorkStepInProgress:
+			if doing == "" {
+				doing = it.Title
+			}
+		}
+	}
+	if done == len(items) {
+		return fmt.Sprintf("All %d done.", len(items))
+	}
+	line := fmt.Sprintf("%d of %d done.", done, len(items))
+	if doing != "" {
+		line += " Now: " + doing + "."
+	}
+	return line
+}
+
+// offersTodo reports whether this turn's agent gets the to-do list: not when
+// it already keeps a checklist of another kind.
+func (t *chatTurn) offersTodo() bool {
+	return t.session != nil && !t.agent.WorkPlan && !agentCanAuthor(t.agent)
+}
+
+func (t *chatTurn) todoToolDef() AgentToolDef {
+	return AgentToolDef{
+		Tool: Tool{
+			Name:        "todo",
+			Description: "Your checklist for this turn, shown to the person as it moves. Use it when the work has three or more steps to get through: send the list before starting, then again each time an item starts or finishes. Send the WHOLE list every time; it replaces the one before. Skip it for a question one or two calls answer.",
+			Parameters: map[string]ToolParam{
+				"items": {
+					Type:        "array",
+					Description: "Every item, in order. Each an object: text (one line, what the step does) and state: waiting, doing or done. One item doing at a time.",
+					Items: &ToolParam{
+						Type: "object",
+						Properties: map[string]ToolParam{
+							"text":  {Type: "string", Description: "One line: what this step does."},
+							"state": {Type: "string", Description: "waiting, doing or done."},
+						},
+						Required: []string{"text", "state"},
+					},
+				},
+			},
+			Required: []string{"items"},
+		},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			items, err := todoItems(args["items"])
+			if err != nil {
+				return "", err
+			}
+			td := t.turnTodo()
+			td.mu.Lock()
+			if td.card == "" {
+				td.card = "todo:" + t.session.ID + "-" + UUIDv4()[:8]
+			}
+			td.items = items
+			card := td.card
+			td.mu.Unlock()
+			t.paintTodoCard(card, items)
+			return "To-do list updated: " + todoSummary(items), nil
+		},
+	}
+}
+
+// turnTodo is this turn's list, made on first use.
+func (t *chatTurn) turnTodo() *turnTodo {
+	t.toolMu.Lock()
+	defer t.toolMu.Unlock()
+	if t.todo == nil {
+		t.todo = &turnTodo{}
+	}
+	return t.todo
+}
+
+// todoLine is the list as the check-ins read it, or "" with none. A list
+// exists only once a call has set it, and a call always has items.
+func (t *chatTurn) todoLine() string {
+	t.toolMu.Lock()
+	td := t.todo
+	t.toolMu.Unlock()
+	if td == nil {
+		return ""
+	}
+	td.mu.Lock()
+	defer td.mu.Unlock()
+	var b strings.Builder
+	for _, it := range td.items {
+		fmt.Fprintf(&b, "[%s] %s\n", it.Status, it.Title)
+	}
+	b.WriteString(todoSummary(td.items))
+	return b.String()
+}
+
+// endTodo closes the turn's list: an item still open is marked as not
+// reached, so the card stops reading as live.
+func (t *chatTurn) endTodo() {
+	t.toolMu.Lock()
+	td := t.todo
+	t.toolMu.Unlock()
+	if td == nil {
+		return
+	}
+	td.mu.Lock()
+	open := false
+	for i := range td.items {
+		if s := td.items[i].Status; s == WorkStepPending || s == WorkStepInProgress {
+			td.items[i].Status, td.items[i].BlockedReason = WorkStepBlocked, todoLeftOpen
+			open = true
+		}
+	}
+	card, items := td.card, append([]WorkPlanStep(nil), td.items...)
+	td.mu.Unlock()
+	if open && card != "" {
+		t.paintTodoCard(card, items)
+		t.saveSession()
+	}
+}
+
+func (t *chatTurn) paintTodoCard(card string, items []WorkPlanStep) {
+	t.paintPlanCardAs(card, "To do", planCardSteps(items), "")
 }

@@ -44,15 +44,53 @@ func (t *chatTurn) nextPlanCard(current string, open bool, prefix string) string
 // paintPlanCard sends one movement of a plan to the page and keeps it on the
 // session, so the card survives a reload in the place it was first drawn.
 func (t *chatTurn) paintPlanCard(id string, steps []PlanCardStep, reason string) {
+	t.paintPlanCardAs(id, "", steps, reason)
+}
+
+// planProgress is how far a plan is, in the block's generic progress field:
+// the chat panel announces it (ui-agent-turn-progress), so a page's own line
+// can say "2 of 5, now <step>" without knowing what a plan card is.
+func planProgress(steps []PlanCardStep) map[string]any {
+	done, label, next := 0, "", ""
+	for _, s := range steps {
+		switch s.Status {
+		case "done":
+			done++
+		case "in_progress":
+			if label == "" {
+				label = s.Title
+			}
+		case "pending":
+			if next == "" {
+				next = s.Title
+			}
+		}
+	}
+	if label == "" {
+		label = next
+	}
+	return map[string]any{"done": done, "total": len(steps), "label": label}
+}
+
+// paintPlanCardAs is paintPlanCard with the card's own heading ("To do"),
+// kept in the block's Data so a reload draws it the same. Not its Title: a
+// replay merges blocks of a type by title, which would fold every list in a
+// thread into one.
+func (t *chatTurn) paintPlanCardAs(id, label string, steps []PlanCardStep, reason string) {
 	if t == nil || id == "" {
 		return
 	}
+	var data map[string]string
+	if label != "" {
+		data = map[string]string{"label": label}
+	}
 	if t.sse != nil {
 		payload := map[string]any{
-			"kind": "block",
-			"type": "orchestrate_plan",
-			"id":   id,
-			"plan": steps,
+			"kind":     "block",
+			"type":     "orchestrate_plan",
+			"id":       id,
+			"plan":     steps,
+			"progress": planProgress(steps),
 			// Stamp to help the activity log show update ordering when
 			// the same block id receives multiple events.
 			"emitted_at": time.Now().UTC().Format(time.RFC3339),
@@ -61,6 +99,9 @@ func (t *chatTurn) paintPlanCard(id string, steps []PlanCardStep, reason string)
 		// than the steps because it is about the change, not any one step.
 		if reason != "" {
 			payload["reason"] = reason
+		}
+		if data != nil {
+			payload["data"] = data
 		}
 		t.sse.Send(payload)
 	}
@@ -74,7 +115,7 @@ func (t *chatTurn) paintPlanCard(id string, steps []PlanCardStep, reason string)
 	if prev := t.session.keptPlanCard(id); prev != nil && !prev.At.IsZero() {
 		at = prev.At
 	}
-	t.session.upsert_ui_block(UIBlock{Type: "orchestrate_plan", ID: id, Plan: kept, At: at}, nil)
+	t.session.upsert_ui_block(UIBlock{Type: "orchestrate_plan", ID: id, Plan: kept, Data: data, At: at}, nil)
 }
 
 // keptPlanCard is the plan card kept under id, or nil.

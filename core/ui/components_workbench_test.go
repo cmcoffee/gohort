@@ -161,10 +161,15 @@ func TestTheOpenRecordShowsTheChatWorkingOnIt(t *testing.T) {
 		{"function disableInput() {", "\n    }\n", "ui-agent-turn-started"},
 		{"function enableInput() {", "\n    }\n", "ui-agent-turn-done"},
 		{"case 'tool_call': {", "break;\n        }", "ui-agent-turn-step"},
+		{"case 'block':", "break;", "ui-agent-turn-progress"},
 	} {
 		if body := section(c.where, c.to); !strings.Contains(body, "new CustomEvent('"+c.event+"', {detail: {panel: ") {
 			t.Errorf("%s does not announce %s with its panel", c.where, c.event)
 		}
+	}
+	// A block announces its progress only when it carries some.
+	if !strings.Contains(section("case 'block':", "break;"), "if (ev.progress && ev.progress.total) {\n            try { window.dispatchEvent(new CustomEvent('ui-agent-turn-progress'") {
+		t.Error("a block's progress is not announced when it has some")
 	}
 
 	harness := wbHarnessPrelude + readRuntimeFile(t, "70_misc.js") + `
@@ -190,6 +195,13 @@ Promise.resolve()
     fire('ui-agent-turn-step', {panel: other, name: 'x'});
     fire('ui-agent-turn-step', {panel: chat, name: 'edit_section'});
     must(/ - 1 step, now edit section$/.test(text.textContent), 'a step');
+    fire('ui-agent-turn-progress', {panel: other, done: 9, total: 9, label: 'x'});
+    must(/ - 1 step, now edit section$/.test(text.textContent), 'another chat set the list');
+    fire('ui-agent-turn-progress', {panel: chat, done: 2, total: 5, label: 'Write the intro'});
+    must(/ - 2 of 5, now Write the intro$/.test(text.textContent), 'a checklist');
+    fire('ui-agent-turn-progress', {panel: chat, done: 5, total: 5, label: 'Write the intro'});
+    must(/ - 5 of 5$/.test(text.textContent), 'a finished checklist still names a step');
+    fire('ui-agent-turn-progress', {panel: chat, done: 2, total: 5, label: 'Write the intro'});
     fetched = [];
     return tick(1700);
   })
@@ -198,7 +210,7 @@ Promise.resolve()
     stop.on.click();
     must(cancelled === 1 && / is stopping/.test(text.textContent), 'Stop');
     fire('ui-agent-turn-done', {panel: chat});
-    must(/^Assistant stopped - 1 step - \d+s$/.test(text.textContent) && line.getAttribute('data-done') === '1' &&
+    must(/^Assistant stopped - 2 of 5 done - \d+s$/.test(text.textContent) && line.getAttribute('data-done') === '1' &&
       stop.style.display === 'none' && line.style.display === '', 'the ending');
     fire('ui-agent-turn-started', {panel: chat});
     must(line.getAttribute('data-done') === null && / is working on this$/.test(text.textContent), 'a second run');

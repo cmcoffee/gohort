@@ -514,8 +514,11 @@
     // thread (data-ui-pin="live"), marking the step under way as the one to
     // keep in view; once none remain it says how it ended ("done").
     window.uiRegisterBlockRenderer('orchestrate_plan', function(d) {
+      // A card's own heading ("To do" for an agent's checklist) rides in
+      // data.label; a plan says Plan.
+      var name = (d.data && d.data.label) || 'Plan';
       var wrap = el('div', {class: 'ui-orch-plan'});
-      var head = el('div', {class: 'ui-orch-plan-h'}, ['▸ Plan']);
+      var head = el('div', {class: 'ui-orch-plan-h'}, ['▸ ' + name]);
       wrap.appendChild(head);
       var stepsBox = el('ul', {class: 'ui-orch-plan-steps'});
       wrap.appendChild(stepsBox);
@@ -530,13 +533,13 @@
         });
         var open = steps.length - done - blocked;
         if (!steps.length) {
-          head.textContent = '▸ Plan';
+          head.textContent = '▸ ' + name;
         } else if (open > 0) {
-          head.textContent = '▸ Plan - ' + done + ' of ' + steps.length + ' done';
+          head.textContent = '▸ ' + name + ' - ' + done + ' of ' + steps.length + ' done';
         } else if (blocked) {
-          head.textContent = '▸ Plan ended - ' + done + ' of ' + steps.length + ' done, ' + blocked + ' blocked';
+          head.textContent = '▸ ' + name + ' ended - ' + done + ' of ' + steps.length + ' done, ' + blocked + ' blocked';
         } else {
-          head.textContent = '✓ Plan done - ' + done + ' of ' + steps.length;
+          head.textContent = '✓ ' + name + ' done - ' + done + ' of ' + steps.length;
         }
         if (steps.length) wrap.setAttribute('data-ui-pin', open > 0 ? 'live' : 'done');
         else wrap.removeAttribute('data-ui-pin');
@@ -561,7 +564,7 @@
           }
           if (step.blocked_reason) {
             row.appendChild(el('span', {class: 'ui-orch-plan-blocked-reason'},
-              ['blocked: ' + step.blocked_reason]));
+              [(step.blocked_reason === 'not reached this turn' ? '' : 'blocked: ') + step.blocked_reason]));
           }
           if (status === 'in_progress' && !focus) focus = row;
           if (status === 'pending' && !firstPending) firstPending = row;

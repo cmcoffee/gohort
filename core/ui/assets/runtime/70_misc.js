@@ -1162,7 +1162,10 @@
       if (!work) return;
       var secs = Math.floor((Date.now() - work.started) / 1000);
       var parts = [workWho() + (work.stopping ? ' is stopping' : ' is working on this')];
-      if (work.steps) parts.push(work.steps + (work.steps === 1 ? ' step' : ' steps') + (work.last ? ', now ' + work.last : ''));
+      // A run that keeps a checklist says how far through it is; otherwise
+      // the calls it has made.
+      if (work.list) parts.push(work.list.done + ' of ' + work.list.total + (work.list.label && work.list.done < work.list.total ? ', now ' + work.list.label : ''));
+      else if (work.steps) parts.push(work.steps + (work.steps === 1 ? ' step' : ' steps') + (work.last ? ', now ' + work.last : ''));
       if (secs >= 3) parts.push(secs + 's');
       workText.textContent = WORK_FRAMES.charAt(work.frame++ % WORK_FRAMES.length) + ' ' + parts.join(' - ');
     }
@@ -1196,6 +1199,12 @@
       if (workReload) clearTimeout(workReload);
       workReload = setTimeout(function() { workReload = null; if (work && selectedId === work.id) loadViewer(selectedId); }, 1500);
     });
+    window.addEventListener('ui-agent-turn-progress', function(e) {
+      if (!ownTurn(e) || !work) return;
+      var d = e.detail || {};
+      work.list = {done: d.done || 0, total: d.total || 0, label: String(d.label || '')};
+      drawWork();
+    });
     window.addEventListener('ui-agent-turn-done', function(e) {
       if (!ownTurn(e) || !work) return;
       var w = work;
@@ -1205,7 +1214,8 @@
       // tick that reads as having stopped part way.
       var secs = Math.floor((Date.now() - w.started) / 1000);
       var parts = [workWho() + (w.stopping ? ' stopped' : ' finished')];
-      if (w.steps) parts.push(w.steps + (w.steps === 1 ? ' step' : ' steps'));
+      if (w.list) parts.push(w.list.done + ' of ' + w.list.total + ' done');
+      else if (w.steps) parts.push(w.steps + (w.steps === 1 ? ' step' : ' steps'));
       parts.push(secs + 's');
       workText.textContent = parts.join(' - ');
       workStop.style.display = 'none';
