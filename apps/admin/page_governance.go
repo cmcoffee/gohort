@@ -118,7 +118,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 						},
 						RowActions: []ui.RowAction{
 							ui.Expand("Changes", ui.RecordView{
-								Pairs: []ui.DisplayPair{{Label: "Rolling back to this version changes", Field: "changes", Block: true}},
+								Pairs: []ui.DisplayPair{{Label: "Rolling back to this version changes", Field: "changes", Block: true, Code: "a diff of what a rollback changes"}},
 							}),
 							{Type: "button", Label: "Roll back",
 								PostTo:     "api/global-tools?action=rollback&tool={tool}&owner={owner}&to={past_version}",

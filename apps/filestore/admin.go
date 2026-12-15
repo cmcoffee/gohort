@@ -192,7 +192,7 @@ func (T *FileStoreApp) adminSection() ui.Section {
 										// the folder.
 										{Label: "Actions", Field: "actions", Items: []ui.DisplayPair{
 											{Field: "name", Mono: true},
-											{Label: "runs", Field: "command", Mono: true, Block: true},
+											{Label: "runs", Field: "command", Mono: true, Block: true, Code: "a command a file store action runs"},
 											{Label: "in", Field: "runs_in", Mono: true},
 											{Label: "takes", Field: "params", Mono: true},
 											{Label: "desc", Field: "description"},

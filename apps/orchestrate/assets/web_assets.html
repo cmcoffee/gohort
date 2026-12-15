@@ -2377,7 +2377,7 @@
           var d = document.createElement('div');
           d.className = 'ui-orch-tool-detail';
           d.style.cssText = 'display:none;margin:0.4rem 0 0.6rem 1.8rem;padding:0.5rem 0.7rem;background:var(--bg-0);border:1px solid var(--border);border-radius:4px;font-size:0.78rem;line-height:1.45';
-          function row(label, value, mono) {
+          function row(label, value, mono, code) {
             if (value == null || value === '' ||
                 (Array.isArray(value) && value.length === 0) ||
                 (typeof value === 'object' && !Array.isArray(value) && Object.keys(value).length === 0)) {
@@ -2404,6 +2404,13 @@
               val.textContent = String(value);
             }
             r.appendChild(val);
+            // Code (a template, a script) carries Code Review: what it does,
+            // in plain words.
+            if (code && typeof value === 'string' && window.uiCodeReviewButton) {
+              var cr = window.uiCodeReviewButton(value, {lang: code, about: label + ' of the ' + (t.name || '') + ' tool'});
+              cr.style.marginLeft = '0.5rem';
+              r.appendChild(cr);
+            }
             d.appendChild(r);
           }
           var mode = t.mode || 'shell';
@@ -2412,16 +2419,16 @@
           row('Params', t.params);
           row('Required', (t.required || []).join(', '));
           if (mode === 'shell' || mode === '' || mode == null) {
-            row('Command template', t.command_template, true);
-            if (t.script_body) row('Script body', t.script_body, true);
+            row('Command template', t.command_template, true, 'a tool\'s shell command template');
+            if (t.script_body) row('Script body', t.script_body, true, 'a tool\'s script');
             if (t.script_name) row('Script name', t.script_name, true);
             if (t.state_path) row('State path', t.state_path, true);
           } else if (mode === 'api') {
             row('Method', (t.method || 'GET'), true);
             row('URL template', t.command_template, true);
             row('Credential', t.credential, true);
-            row('Body template', t.body_template, true);
-            row('Response pipe', t.response_pipe, true);
+            row('Body template', t.body_template, true, 'a tool\'s request body template');
+            row('Response pipe', t.response_pipe, true, 'a tool\'s response pipe (a command its output is run through)');
           } else if (mode === 'pipeline') {
             row('Inner tools', (t.pipeline_tools || []).join(', '));
             if (t.pipeline_prompt) {
@@ -7368,7 +7375,17 @@
             var pre = document.createElement('pre');
             pre.className = 'orch-view-code';
             pre.textContent = text;
-            fold.appendChild(pre);
+            // A value named as code (a format script, a command, a query)
+            // carries Code Review; long prose does not.
+            if (window.uiCodeReviewHTML && /(script|command|cmd|code|template|query|filter|jq|expr)/i.test(k)) {
+              var view = document.createElement('div');
+              view.className = 'ui-code-view';
+              view.appendChild(pre);
+              view.insertAdjacentHTML('beforeend', window.uiCodeReviewHTML('', 'The ' + k.replace(/_/g, ' ') + ' of a scheduled item'));
+              fold.appendChild(view);
+            } else {
+              fold.appendChild(pre);
+            }
             item.appendChild(fold);
           } else {
             line(item, 'orch-view-v', text);

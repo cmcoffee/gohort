@@ -162,10 +162,26 @@
     keys.forEach(function(k) {
       var row = el('div', {class: cls + '-argrow'});
       row.appendChild(el('span', {class: cls + '-argkey'}, [k]));
-      row.appendChild(el('pre', {class: cls + '-argval'}, [toolArgValue(args[k])]));
+      var val = el('pre', {class: cls + '-argval'}, [toolArgValue(args[k])]);
+      if (toolArgIsCode(k, args[k]) && window.uiCodeReviewHTML) {
+        var view = el('div', {class: 'ui-code-view'});
+        view.appendChild(val);
+        view.insertAdjacentHTML('beforeend', window.uiCodeReviewHTML('', 'The "' + k + '" a tool was called with'));
+        val = view;
+      }
+      row.appendChild(val);
       box.appendChild(row);
     });
     return box;
+  }
+
+  // toolArgIsCode says whether a call's argument reads as code worth a Code
+  // Review button: named like code (a command, a script, a query, a body),
+  // or several lines long. A short search query or an id is not.
+  function toolArgIsCode(key, v) {
+    if (typeof v !== 'string' || v.trim().length < 12) return false;
+    if (/(^|_)(command|cmd|script|code|source|program|sql|body|template|patch|diff|python|bash|shell|expr|expression|filter|jq)(_|$)/i.test(key)) return true;
+    return v.split('\n').length >= 3;
   }
 
   // statsSeconds formats a duration in ms for a stats line: "18.7s" under a
@@ -4730,7 +4746,14 @@
       // avoid, and offering both invites the wrong one.
       var fieldSuggestable = f.suggest_url && fieldSetters[f.field] && t !== 'sections';
       var fieldLinks = fieldLinkButtons(f);
-      if (fieldSuggestable || expandEditBtn || fieldLinks.length) {
+      // A field holding code (FormField.Code) offers Code Review beside its
+      // Edit: the plain-words reading of what is in it now.
+      var codeReviewBtn = null;
+      if (f.code && t === 'textarea' && window.uiCodeReviewButton && input) {
+        codeReviewBtn = window.uiCodeReviewButton(function() { return input.value || ''; }, {lang: f.code, about: f.label || ''});
+        codeReviewBtn.className = 'ui-form-suggest-btn';
+      }
+      if (fieldSuggestable || expandEditBtn || codeReviewBtn || fieldLinks.length) {
         var suggestRow = el('div', {class: 'ui-form-suggest-row'});
         if (fieldSuggestable) {
           // A field that suggests on arrival has already made its offer, so
@@ -4762,6 +4785,7 @@
           }
         }
         if (expandEditBtn) suggestRow.appendChild(expandEditBtn);
+        if (codeReviewBtn) suggestRow.appendChild(codeReviewBtn);
         // Links sit in the same row as Edit, styled as its siblings: a value
         // with another place it can be edited says so next to the button that
         // edits it here, rather than in a sentence underneath.

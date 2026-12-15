@@ -115,6 +115,9 @@ func translateProbeEvent(ev probeEvent) map[string]any {
 			"id":     "c-" + card,
 			"prompt": "Command needs approval",
 			"detail": scriptLine(ev.Text) + ev.Text + "\n\nReason: " + ev.Reason,
+			// The command alone, for the card's Code Review.
+			"code":      ev.Text,
+			"code_lang": "a shell command servitor wants to run on a system",
 			"actions": []map[string]any{
 				{"label": "Allow", "value": "allow", "variant": "primary"},
 				// Always saves a rule, not the exact command: one naming a

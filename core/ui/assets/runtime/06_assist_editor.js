@@ -627,6 +627,92 @@
     };
   }
 
+  // --- Code Review --------------------------------------------------------
+  //
+  // uiCodeReview(opts) opens a piece of code beside a conversation that
+  // starts by saying, in plain words, what the code does, and takes
+  // questions about it after. The reading is the shared worker's, never the
+  // agent that wrote the code, and it explains without deciding: whether to
+  // run it stays the person's call (core/assist/code_review.go).
+  //   code   - the code, as shown
+  //   lang   - what it is ("shell command", "Python", "a diff"), optional
+  //   about  - where the person is seeing it, in the page's words, optional
+  //   title  - the window's title; "Code Review" when absent
+  window.uiCodeReview = function(opts) {
+    opts = opts || {};
+    var code = String(opts.code == null ? '' : opts.code);
+    if (!code.trim()) return;
+    var wrap = el('div', {class: 'ui-assist ui-code-review'});
+    var tabs = assistTabs(wrap, 'Code');
+    tabs.show('chat');
+    var shown = el('pre', {class: 'ui-code-review-code'});
+    shown.textContent = code;
+    var chat = window.uiAssistChat({
+      intro: 'The model’s reading of this code: what it does, in plain words. It explains; it does not decide whether the code is safe to run.',
+      placeholders: {write: 'Ask about the code...'},
+      send: window.uiAssistPost('/api/assist/code-review'),
+      extra: function() { return {draft: code, lang: opts.lang || '', about: opts.about || ''}; },
+    });
+    window.uiOpenModal({
+      title: opts.title || 'Code Review',
+      subtitle: opts.about || undefined,
+      width: 'min(1180px, 96vw)',
+      actions: [{label: 'Close'}],
+      mount: function(body, api) {
+        api.overlay.classList.add('ui-assist-overlay');
+        api.dialog.classList.add('ui-assist-modal');
+        wrap.appendChild(tabs.row);
+        var left = el('div', {class: 'ui-assist-left'});
+        left.appendChild(shown);
+        wrap.appendChild(left);
+        wrap.appendChild(chat.right);
+        body.appendChild(wrap);
+        setTimeout(function() { chat.say('What does this code do?'); }, 0);
+      },
+    });
+  };
+
+  // The button as markup, for a view built as an HTML string (a markdown
+  // code fence, an app's hand-built card): put it inside a .ui-code-view
+  // that holds the code, and the click below finds the code there. lang and
+  // about are optional.
+  window.uiCodeReviewHTML = function(lang, about) {
+    var esc = function(s) { return String(s || '').replace(/&/g, '&amp;').replace(/"/g, '&quot;').replace(/</g, '&lt;'); };
+    return '<button type="button" class="ui-code-review-btn" data-code-review' +
+      (lang ? ' data-code-lang="' + esc(lang) + '"' : '') +
+      (about ? ' data-code-about="' + esc(about) + '"' : '') +
+      ' title="Explain this code in plain words">Code Review</button>';
+  };
+  // One listener for every such button: the code is the text of the view
+  // around it (its pre, code or textarea), read at the click.
+  document.addEventListener('click', function(e) {
+    var b = e.target && e.target.closest && e.target.closest('button[data-code-review]');
+    if (!b) return;
+    e.preventDefault();
+    e.stopPropagation();
+    var view = b.closest('.ui-code-view') || b.parentNode;
+    var src = view && view.querySelector('textarea, pre, code');
+    var code = src ? (src.tagName === 'TEXTAREA' ? src.value : src.textContent) : '';
+    window.uiCodeReview({code: code, lang: b.getAttribute('data-code-lang') || '', about: b.getAttribute('data-code-about') || ''});
+  });
+
+  // uiCodeReviewButton(code, opts) is the Code Review button for a code view:
+  // code is the text or a function returning it at the click (an editor's
+  // current value); opts as uiCodeReview's.
+  window.uiCodeReviewButton = function(code, opts) {
+    var b = el('button', {type: 'button', class: 'ui-code-review-btn',
+      title: 'Explain this code in plain words'}, ['Code Review']);
+    b.addEventListener('click', function(e) {
+      e.preventDefault();
+      e.stopPropagation();
+      var o = {};
+      for (var k in (opts || {})) o[k] = opts[k];
+      o.code = typeof code === 'function' ? code() : code;
+      window.uiCodeReview(o);
+    });
+    return b;
+  };
+
   // --- the form helper ---------------------------------------------------
   //
   // Help with a form, swapped in where the form is rather than squeezed

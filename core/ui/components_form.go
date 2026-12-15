@@ -542,6 +542,10 @@ type FormField struct {
 	// outline editor permanently open. Other field types ignore both.
 	Expand bool `json:"expand,omitempty"`
 	Inline bool `json:"inline,omitempty"`
+	// Code says a "textarea" field holds code, and what kind ("a JSON tool
+	// definition", "Python"): the field offers Code Review, a plain-words
+	// reading of what it holds now (window.uiCodeReview).
+	Code string `json:"code,omitempty"`
 	// SingleLine opts a "text" / "tel" field OUT of the multi-line paste
 	// upgrade. By default, pasting text containing a newline into a
 	// single-line field swaps it to a growing textarea in place, because an

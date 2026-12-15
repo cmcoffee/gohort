@@ -39,6 +39,10 @@ type DisplayPair struct {
 	// newlines and scroll horizontally on overflow — script bodies,
 	// pipeline step dumps, full command_templates. Implies Mono.
 	Block bool `json:"block,omitempty"`
+	// Code says the value is code, and what kind ("shell command template",
+	// "Python", "a diff"): the block carries a Code Review button that opens
+	// a plain-words reading of it (window.uiCodeReview). Implies Block.
+	Code string `json:"code,omitempty"`
 	// Follow keeps a Block pair scrolled to its newest line, for a value
 	// that grows at the bottom (a running log, an activity feed): each
 	// refresh lands on the end, unless the reader has scrolled up to read,

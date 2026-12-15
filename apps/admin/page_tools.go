@@ -31,10 +31,10 @@ func (a *AdminApp) toolsSections() []ui.Section {
 							{Label: "Description", Field: "tool.description"},
 							{Label: "Mode", Field: "tool.mode"},
 							{Label: "Method", Field: "tool.method", Mono: true},
-							{Label: "Command / URL template", Field: "tool.command_template", Mono: true, Block: true},
-							{Label: "Body template", Field: "tool.body_template", Mono: true, Block: true},
+							{Label: "Command / URL template", Field: "tool.command_template", Mono: true, Block: true, Code: "a tool's command or URL template"},
+							{Label: "Body template", Field: "tool.body_template", Mono: true, Block: true, Code: "a tool's request body template"},
 							{Label: "Script name", Field: "tool.script_name", Mono: true},
-							{Label: "Script body", Field: "tool.script_body", Block: true},
+							{Label: "Script body", Field: "tool.script_body", Block: true, Code: "a tool's script"},
 							// Helper files (imported modules, sourced scripts) the
 							// entry script bundles — so a reviewer sees the whole
 							// tool, not just its entry point. Empty for single-file
@@ -46,7 +46,7 @@ func (a *AdminApp) toolsSections() []ui.Section {
 							{Label: "Hook capabilities", Field: "tool.hook_capabilities", Mono: true},
 							{Label: "Raw network", Field: "tool.raw_network"},
 							{Label: "State path", Field: "tool.state_path", Mono: true},
-							{Label: "Response pipe", Field: "tool.response_pipe", Mono: true, Block: true},
+							{Label: "Response pipe", Field: "tool.response_pipe", Mono: true, Block: true, Code: "a tool's response pipe (a command its output is run through)"},
 							// Toolbox-mode tools bundle several endpoints under one
 							// name — list each sub-action so the reviewer sees the
 							// whole surface, not just the wrapper. Empty for non-
@@ -55,7 +55,7 @@ func (a *AdminApp) toolsSections() []ui.Section {
 								{Field: "name", Mono: true},
 								{Label: "method", Field: "method", Mono: true},
 								{Label: "url", Field: "url_template", Mono: true},
-								{Label: "body", Field: "body_template", Mono: true, Block: true},
+								{Label: "body", Field: "body_template", Mono: true, Block: true, Code: "a request body template"},
 								{Label: "response_pipe", Field: "response_pipe", Mono: true},
 								{Label: "disabled", Field: "disabled"},
 								{Label: "desc", Field: "description"},
@@ -108,10 +108,10 @@ func (a *AdminApp) toolsSections() []ui.Section {
 								{Label: "Description", Field: "tool.description"},
 								{Label: "Mode", Field: "tool.mode"},
 								{Label: "Method", Field: "tool.method", Mono: true},
-								{Label: "Command / URL template", Field: "tool.command_template", Mono: true, Block: true},
-								{Label: "Body template", Field: "tool.body_template", Mono: true, Block: true},
+								{Label: "Command / URL template", Field: "tool.command_template", Mono: true, Block: true, Code: "a tool's command or URL template"},
+								{Label: "Body template", Field: "tool.body_template", Mono: true, Block: true, Code: "a tool's request body template"},
 								{Label: "Script name", Field: "tool.script_name", Mono: true},
-								{Label: "Script body", Field: "tool.script_body", Block: true},
+								{Label: "Script body", Field: "tool.script_body", Block: true, Code: "a tool's script"},
 								// Helper files bundled with the entry script (imported
 								// modules, sourced scripts). Empty for single-file tools.
 								{Label: "Bundled files", Field: "tool.workspace_files", Items: []ui.DisplayPair{
@@ -121,7 +121,7 @@ func (a *AdminApp) toolsSections() []ui.Section {
 								{Label: "Hook capabilities", Field: "tool.hook_capabilities", Mono: true},
 								{Label: "Raw network", Field: "tool.raw_network"},
 								{Label: "State path", Field: "tool.state_path", Mono: true},
-								{Label: "Response pipe", Field: "tool.response_pipe", Mono: true, Block: true},
+								{Label: "Response pipe", Field: "tool.response_pipe", Mono: true, Block: true, Code: "a tool's response pipe (a command its output is run through)"},
 								// Toolbox-mode tools bundle several endpoints under one
 								// name — list each sub-action so the whole surface is
 								// visible on expand. Empty for non-toolbox tools.
@@ -129,7 +129,7 @@ func (a *AdminApp) toolsSections() []ui.Section {
 									{Field: "name", Mono: true},
 									{Label: "method", Field: "method", Mono: true},
 									{Label: "url", Field: "url_template", Mono: true},
-									{Label: "body", Field: "body_template", Mono: true, Block: true},
+									{Label: "body", Field: "body_template", Mono: true, Block: true, Code: "a request body template"},
 									{Label: "response_pipe", Field: "response_pipe", Mono: true},
 									{Label: "disabled", Field: "disabled"},
 									{Label: "desc", Field: "description"},
@@ -224,10 +224,10 @@ func (a *AdminApp) toolsSections() []ui.Section {
 							{Label: "Description", Field: "tool.description"},
 							{Label: "Mode", Field: "tool.mode"},
 							{Label: "Method", Field: "tool.method", Mono: true},
-							{Label: "Command / URL template", Field: "tool.command_template", Mono: true, Block: true},
-							{Label: "Body template", Field: "tool.body_template", Mono: true, Block: true},
+							{Label: "Command / URL template", Field: "tool.command_template", Mono: true, Block: true, Code: "a tool's command or URL template"},
+							{Label: "Body template", Field: "tool.body_template", Mono: true, Block: true, Code: "a tool's request body template"},
 							{Label: "Script name", Field: "tool.script_name", Mono: true},
-							{Label: "Script body", Field: "tool.script_body", Block: true},
+							{Label: "Script body", Field: "tool.script_body", Block: true, Code: "a tool's script"},
 							{Label: "Credential", Field: "tool.credential", Mono: true},
 							{Label: "Hook capabilities", Field: "tool.hook_capabilities", Mono: true},
 						},
@@ -263,10 +263,10 @@ func (a *AdminApp) toolsSections() []ui.Section {
 							{Label: "Description", Field: "tool.description"},
 							{Label: "Mode", Field: "tool.mode"},
 							{Label: "Method", Field: "tool.method", Mono: true},
-							{Label: "Command / URL template", Field: "tool.command_template", Mono: true, Block: true},
-							{Label: "Body template", Field: "tool.body_template", Mono: true, Block: true},
+							{Label: "Command / URL template", Field: "tool.command_template", Mono: true, Block: true, Code: "a tool's command or URL template"},
+							{Label: "Body template", Field: "tool.body_template", Mono: true, Block: true, Code: "a tool's request body template"},
 							{Label: "Script name", Field: "tool.script_name", Mono: true},
-							{Label: "Script body", Field: "tool.script_body", Block: true},
+							{Label: "Script body", Field: "tool.script_body", Block: true, Code: "a tool's script"},
 							{Label: "Credential", Field: "tool.credential", Mono: true},
 							{Label: "Hook capabilities", Field: "tool.hook_capabilities", Mono: true},
 						},
@@ -305,8 +305,8 @@ func (a *AdminApp) toolsSections() []ui.Section {
 							{Label: "Owner", Field: "owner"},
 							{Label: "Description", Field: "tool.description"},
 							{Label: "Mode", Field: "tool.mode"},
-							{Label: "Command / URL template", Field: "tool.command_template", Mono: true, Block: true},
-							{Label: "Script body", Field: "tool.script_body", Block: true},
+							{Label: "Command / URL template", Field: "tool.command_template", Mono: true, Block: true, Code: "a tool's command or URL template"},
+							{Label: "Script body", Field: "tool.script_body", Block: true, Code: "a tool's script"},
 							{Label: "Credential", Field: "tool.credential", Mono: true},
 							{Label: "Orphaned at", Field: "orphaned_at", Format: "reltime"},
 						},

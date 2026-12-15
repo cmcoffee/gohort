@@ -5979,6 +5979,12 @@
           [a.label || a.value || 'OK']);
         btns.appendChild(b);
       });
+      // Code the card asks about (a command, a call's arguments), as the
+      // emitter names it: explained in plain words beside the decision,
+      // never deciding it.
+      if (d.code && window.uiCodeReviewButton) {
+        btns.appendChild(window.uiCodeReviewButton(String(d.code), {lang: d.code_lang || '', about: d.prompt || ''}));
+      }
       card.appendChild(btns);
       // Render approval prompts in the MAIN conversation pane, not the
       // activity pane. They're decisions the user must act on — they

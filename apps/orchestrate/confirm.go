@@ -714,13 +714,21 @@ func (t *chatTurn) parkConfirm(req toolConfirmRequest, actions []map[string]any,
 	toolConfirms.Store(id, p)
 	defer toolConfirms.Delete(id)
 
-	t.sse.Send(map[string]any{
+	card := map[string]any{
 		"kind":    "confirm",
 		"id":      id,
 		"prompt":  req.prompt,
 		"detail":  detail,
 		"actions": actions,
-	})
+	}
+	// A tool call's arguments whole, for the card's Code Review: the
+	// detail above is cut for reading, and a review of a cut call would
+	// explain part of it. A question asked in chat is not code.
+	if req.tool != questionCard && strings.TrimSpace(req.detail) != "" {
+		card["code"] = textutil.Clip(req.detail, 64<<10)
+		card["code_lang"] = "the arguments of a call to the " + req.tool + " tool"
+	}
+	t.sse.Send(card)
 	// The card lands below the bubble this round has open. A round that only
 	// called a tool leaves that bubble open, and the next round's text and
 	// tool calls were written into it, ABOVE the card they came after. Closed

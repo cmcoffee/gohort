@@ -58,7 +58,7 @@ func connectorEditAction(label, onlyIf, ask string) ui.RowAction {
 			{Field: "wrapper", Type: "readonly", Label: "What it is"},
 			{Field: "contract", Type: "readonly", Label: "Its job"},
 			{Field: "note", Type: "readonly", Label: "Saving"},
-			{Field: "spec", Type: "textarea", Label: "Spec", Rows: 24},
+			{Field: "spec", Type: "textarea", Label: "Spec", Rows: 24, Code: "a connector spec"},
 		},
 		Invalidate: connectorListSources,
 		Assist:     true, AssistURL: "api/connectors/fix?name={name}",

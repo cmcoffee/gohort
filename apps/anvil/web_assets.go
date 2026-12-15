@@ -214,6 +214,13 @@ const anvilEditBlockJS = `function(d) {
     if (data.diff) window.anvilPaintDiff(pre, data.diff);
     else pre.textContent = '(no diff recorded)';
     body.appendChild(pre);
+    // The change in plain words: what this edit to the file does.
+    if (data.diff && window.uiCodeReviewButton) {
+      var review = window.uiCodeReviewButton(String(data.diff), {lang: 'a diff of an edit to an app file',
+        about: 'An edit Anvil made' + (data.path ? ' to ' + data.path : '')});
+      review.style.margin = '0.4rem 0';
+      body.appendChild(review);
+    }
     var each = [];
     try { each = data.edits ? JSON.parse(data.edits) : []; } catch (e) { each = []; }
     if (each.length > 1) {

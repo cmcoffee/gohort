@@ -622,7 +622,7 @@ func toolFixMaintainerSection(src, owner string) ui.Section {
 					Source:      src + "/tool-fix?tool={name}",
 					PostURL:     src + "/tool-fix?tool={name}",
 					SubmitLabel: "Save the fix",
-					Fields: []ui.FormField{{Field: "definition", Type: "textarea", Rows: 18, Label: "Definition",
+					Fields: []ui.FormField{{Field: "definition", Type: "textarea", Rows: 18, Label: "Definition", Code: "a tool definition, as JSON",
 						Help: "The request this tool makes, as JSON: for an API tool its URL is command_template, for a toolbox each action's is url_template. Change what broke and save."}},
 					Invalidate: []string{src + "/fixable-tools"},
 				}),

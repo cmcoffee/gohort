@@ -2131,7 +2131,10 @@
               fetch('api/appliance-tool?appliance=' + encodeURIComponent(t.appliance_id) +
                 '&name=' + encodeURIComponent(t.name), {method: 'DELETE'}).then(renderCaps);
             }}, ['Delete']);
-            capsBox.appendChild(el('div', {class: 'ui-servitor-access-cap'}, [head, cmd, el('div', {}, [act, del])]));
+            // Code Review beside the decision: the command in plain words.
+            var review = window.uiCodeReviewButton ? window.uiCodeReviewButton(t.command,
+              {lang: 'a shell command an agent asked to run on a system', about: 'The "' + t.name + '" command an agent asked for'}) : null;
+            capsBox.appendChild(el('div', {class: 'ui-servitor-access-cap'}, [head, cmd, el('div', {}, review ? [act, del, review] : [act, del])]));
           });
         });
       }

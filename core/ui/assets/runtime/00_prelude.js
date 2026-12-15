@@ -451,8 +451,16 @@
     // Only a single word is taken for one, so a fence written on one line
     // ("```npm install```") keeps its code.
     s = s.replace(fenceRe, function(_, body){
+      var lang = (body.match(/^([A-Za-z0-9_+.#-]*)[ \t]*\n/) || [])[1] || '';
       body = body.replace(/^[A-Za-z0-9_+.#-]*[ \t]*\n/, '');
-      return '\n\n' + hold('<pre><code>' + body + '</code></pre>') + '\n\n';
+      var block = '<pre><code>' + body + '</code></pre>';
+      // Code a person may be asked to run or trust carries Code Review;
+      // output, logs and plain text do not, nor a one-word snippet.
+      if (window.uiCodeReviewHTML && !/^(text|txt|plain|plaintext|output|log|logs|console|md|markdown)$/i.test(lang) &&
+          (body.indexOf('\n') >= 0 || body.length >= 40)) {
+        block = '<div class="ui-code-view">' + block + window.uiCodeReviewHTML(lang) + '</div>';
+      }
+      return '\n\n' + hold(block) + '\n\n';
     });
     s = s.replace(inlineRe, function(_, code){ return hold('<code>' + code + '</code>'); });
     s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
@@ -2279,6 +2287,16 @@
   }
   window.uiKeepBlockScroll = uiKeepBlockScroll;
 
+  // uiCodeViewOf is node as it shows: with a Code Review button in its
+  // corner when kind names it as code (DisplayPair.Code), else as it is.
+  function uiCodeViewOf(node, kind, about) {
+    if (!kind || !window.uiCodeReviewHTML) return node;
+    var view = el('div', {class: 'ui-code-view'});
+    view.appendChild(node);
+    view.insertAdjacentHTML('beforeend', window.uiCodeReviewHTML(kind, about));
+    return view;
+  }
+
   function uiDisplayPair(wrap, data, p) {
     // A LIST pair: the field is an array. Objects render from p.items
     // sub-pairs; scalars from a single sub-pair with an empty field.
@@ -2301,10 +2319,10 @@
             // Sub-pairs honour block too: a command template or a script body
             // inside a list item is the case that needs it most, and it was
             // the one place a <pre> was never reachable.
-            if (sp.block) {
+            if (sp.block || sp.code) {
               var subPre = el('pre', {class: 'ui-display-value-block'});
               subPre.textContent = String(fmt(raw, sp.format));
-              sub.appendChild(subPre);
+              sub.appendChild(uiCodeViewOf(subPre, sp.code, (p.label ? p.label + ': ' : '') + (sp.label || '')));
             } else {
               sub.appendChild(el('span', {class: 'ui-display-list-val' + (sp.mono ? ' mono' : '')}, [fmt(raw, sp.format)]));
             }
@@ -2325,7 +2343,7 @@
     var value = fmt(rawValue, p.format);
 
     // A BLOCK pair: multi-line content on its own row, under the label.
-    if (p.block) {
+    if (p.block || p.code) {
       var rowB = el('div', {class: 'ui-display-row ui-display-row-block'}, [
         el('span', {class: 'ui-display-label'}, [p.label]),
       ]);
@@ -2335,7 +2353,7 @@
       // were (uiKeepBlockScroll); follow pins it to the newest line.
       pre.setAttribute('data-pair', p.field || p.label || '');
       if (p.follow) pre.setAttribute('data-follow', '1');
-      rowB.appendChild(pre);
+      rowB.appendChild(uiCodeViewOf(pre, p.code, p.label));
       wrap.appendChild(rowB);
       return;
     }

@@ -2353,12 +2353,12 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 								{Label: "Description", Field: "description", HideEmpty: true},
 								{Label: "Mode", Field: "mode", HideEmpty: true},
 								{Label: "Method", Field: "method", Mono: true, HideEmpty: true},
-								{Label: "Command / URL template", Field: "command_template", Mono: true, Block: true, HideEmpty: true},
-								{Label: "Body template", Field: "body_template", Mono: true, Block: true, HideEmpty: true},
+								{Label: "Command / URL template", Field: "command_template", Mono: true, Block: true, HideEmpty: true, Code: "a tool's command or URL template"},
+								{Label: "Body template", Field: "body_template", Mono: true, Block: true, HideEmpty: true, Code: "a tool's request body template"},
 								{Label: "Script name", Field: "script_name", Mono: true, HideEmpty: true},
-								{Label: "Script body", Field: "script_body", Block: true, HideEmpty: true},
+								{Label: "Script body", Field: "script_body", Block: true, HideEmpty: true, Code: "a tool's script"},
 								{Label: "Credential", Field: "credential", Mono: true, HideEmpty: true},
-								{Label: "Response pipe", Field: "response_pipe", Mono: true, Block: true, HideEmpty: true},
+								{Label: "Response pipe", Field: "response_pipe", Mono: true, Block: true, HideEmpty: true, Code: "a tool's response pipe (a command its output is run through)"},
 								// Toolbox-mode tools bundle several endpoints under one
 								// name — list each sub-action. Empty for non-toolbox tools.
 								{Label: "Actions", Field: "actions", HideEmpty: true, Items: []ui.DisplayPair{
@@ -2380,7 +2380,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						// an admin reviews against the same diff.
 						inToolMore(wideDialogIf("What changed", "differs", "", ui.RecordView{
 							Pairs: []ui.DisplayPair{
-								{Label: "Published version -> your copy", Field: "diff", Block: true},
+								{Label: "Published version -> your copy", Field: "diff", Block: true, Code: "a diff between two versions of an extension"},
 							},
 						})),
 						inToolMore(ui.ModalActionIf("Request update", "can_update", "", ui.FormPanel{
@@ -2560,7 +2560,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						// keep running the copy already added.
 						wideDialogIf("What changed", "update_available", "", ui.RecordView{
 							Pairs: []ui.DisplayPair{
-								{Label: "Your copy -> theirs now", Field: "diff", Block: true},
+								{Label: "Your copy -> theirs now", Field: "diff", Block: true, Code: "a diff between two versions of an extension"},
 							},
 						}),
 						{Type: "button", Label: "Accept update", Method: "POST",
@@ -2645,7 +2645,7 @@ func (T *Extensions) skillsSection() ui.Section {
 										Items: []ui.DisplayPair{
 											{Field: "path", Mono: true},
 											{Label: "Size", Field: "size"},
-											{Field: "body", Block: true},
+											{Field: "body", Block: true, Code: "a file of a skill"},
 										},
 									}},
 								},

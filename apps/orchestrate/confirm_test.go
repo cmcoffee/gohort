@@ -182,3 +182,47 @@ func TestAConfirmationScopedToOneActionStopsOnlyThatAction(t *testing.T) {
 		t.Fatal("a get must not be held by the delete's question")
 	}
 }
+
+// A tool call's approval card carries the call's arguments whole, for its
+// Code Review, though the detail shown is cut; a question asked in chat is
+// not code and carries none.
+func TestAToolCardCarriesItsCallForCodeReview(t *testing.T) {
+	answer := func(user string) {
+		for i := 0; i < 500; i++ {
+			done := false
+			toolConfirms.Range(func(k, v any) bool {
+				if p := v.(*pendingToolConfirm); p.user == user {
+					toolConfirms.Delete(k)
+					p.resolve("yes0")
+					done = true
+					return false
+				}
+				return true
+			})
+			if done {
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}
+	allows := map[string]bool{"yes0": true}
+	actions := []map[string]any{{"label": "Allow", "value": "yes0"}}
+
+	buf := &syncBuf{}
+	turn := &chatTurn{user: "reviewer", sse: &sseWriter{live: buf}}
+	args := `{"command": "` + strings.Repeat("echo step; ", 80) + `rm -rf /tmp/build"}`
+	go answer("reviewer")
+	turn.parkConfirm(toolConfirmRequest{tool: "run_shell", prompt: "Run it?", detail: args, because: "asks"}, actions, allows)
+	out := buf.String()
+	if !strings.Contains(out, `"code":`) || !strings.Contains(out, "rm -rf /tmp/build") || !strings.Contains(out, "a call to the run_shell tool") {
+		t.Errorf("the card does not carry the whole call for its Code Review:\n%s", out)
+	}
+
+	buf = &syncBuf{}
+	turn = &chatTurn{user: "asked", sse: &sseWriter{live: buf}}
+	go answer("asked")
+	turn.askInChat("Go ahead?", "it will take a minute", []string{"Yes"})
+	if strings.Contains(buf.String(), `"code":`) {
+		t.Errorf("a question card carries code:\n%s", buf.String())
+	}
+}

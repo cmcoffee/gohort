@@ -2880,6 +2880,29 @@ input[type="checkbox"].ui-input { width: auto; }
   font-size: var(--fs-sm); line-height: 1.6; font-family: inherit; outline: none;
 }
 .ui-assist-draft:focus { border-color: var(--accent); }
+/* Code Review: the code read-only where the draft would be, wrapped so a
+   long line is read without a sideways scroll. */
+.ui-code-review-code {
+  flex: 1 1 auto; min-height: 0; margin: 0; overflow: auto; -webkit-overflow-scrolling: touch;
+  padding: 0.7rem 0.8rem; border-radius: 8px;
+  background: var(--bg-2); border: 1px solid var(--border); color: var(--text);
+  font-family: var(--font-mono, ui-monospace, SFMono-Regular, Menlo, Consolas, monospace);
+  font-size: var(--fs-xs); line-height: 1.55; white-space: pre-wrap; overflow-wrap: anywhere;
+}
+/* The Code Review button a code view carries: small and quiet, so it sits
+   beside the code without competing with what the page asks of the person. */
+.ui-code-review-btn {
+  display: inline-flex; align-items: center; gap: 0.3rem;
+  min-height: 1.75rem; padding: 0 0.6rem; cursor: pointer;
+  background: var(--bg-2); color: var(--text-mute); font: inherit; font-size: var(--fs-2xs);
+  border: 1px solid var(--border); border-radius: var(--btn-radius);
+}
+.ui-code-review-btn:hover { color: var(--text); border-color: var(--accent); }
+/* A code view with its button: wrap the view in this. The button sits under
+   the code at the right, never over it: laid over a one-line command it hid
+   the end of the line. */
+.ui-code-view { display: flex; flex-direction: column; min-width: 0; }
+.ui-code-view > .ui-code-review-btn { align-self: flex-end; margin-top: 0.3rem; }
 /* Changes: this version against the one before, in the draft's place. */
 .ui-assist-changes-view {
   flex: 1 1 auto; min-height: 0; overflow: auto; -webkit-overflow-scrolling: touch;
