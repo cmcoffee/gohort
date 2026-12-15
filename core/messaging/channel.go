@@ -501,6 +501,25 @@ func ChannelForInbound(db Store, owner, service string, addresses ...string) (Ch
 	return Channel{}, false
 }
 
+// ConversationIdentities, when set, is every id one conversation is known by:
+// its chat id in each form, its handle, the aliases linked to it. The
+// transport registers it and routes an inbound by the same set.
+var ConversationIdentities func(owner, service, chatID, handle string) []string
+
+// ConversationAddresses is what a SEND matches a channel's Address against:
+// the conversation's identities when the transport registered them, and the
+// two ids given either way. Matched on the raw ids alone, a send missed a
+// channel bound under the chat's other id form or an alias, and went out
+// without it: its service guessed, its tag switch unread, its post recorded
+// on another channel or none.
+func ConversationAddresses(owner, service, chatID, handle string) map[string]bool {
+	ids := []string{chatID, handle}
+	if f := ConversationIdentities; f != nil {
+		ids = append(ids, f(owner, service, chatID, handle)...)
+	}
+	return inboundAddresses(ids)
+}
+
 // inboundAddresses is the set of an inbound's non-empty candidate ids.
 func inboundAddresses(addresses []string) map[string]bool {
 	want := map[string]bool{}

@@ -29,6 +29,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/media"
+	"github.com/cmcoffee/gohort/core/messaging"
 	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/core/timing"
@@ -942,11 +943,12 @@ func exactChannelService(owner, chatID, handle string) string {
 	if owner == "" || (chatID == "" && handle == "") {
 		return ""
 	}
+	want := messaging.ConversationAddresses(owner, "", chatID, handle)
 	for _, ch := range ListChannels(RootDB, owner) {
 		if ch.Address == "" {
 			continue // whole-service binding — doesn't pin a transport for THIS chat
 		}
-		if ch.Address == chatID || (handle != "" && ch.Address == handle) {
+		if want[ch.Address] {
 			return ch.Service
 		}
 	}

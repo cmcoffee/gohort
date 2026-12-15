@@ -137,6 +137,9 @@ func (T *Bridges) RegisterRoutes(mux *http.ServeMux, prefix string) {
 	// Expose Bridges' stored threads + outbound to orchestrate's channel-scoped
 	// chat tools (list_chats / read_chat / send_message) without a cycle.
 	RegisterChannelThreads(channelThreadsImpl{T})
+	// The ids one conversation is known by, for the agent side's sends to
+	// find a chat's channel as an inbound does (messaging.ConversationAddresses).
+	messaging.ConversationIdentities = T.inboundIdentities
 
 	// Become the MessagingLink the Operator's tools (message_contact / notify_me /
 	// console / operator_wake) call — the sole provider since phantom retired.

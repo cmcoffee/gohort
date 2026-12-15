@@ -312,6 +312,9 @@ func (c *chatPage) page(nav []ui.NavLink) ui.Page {
 					// editor (docs/design/bridges-fold.md).
 					ChannelSourcesURL: "api/channel-sources",
 					ChannelChatsURL:   "api/channel-chats",
+					// A picked chat's last few messages, so a number
+					// can be told apart (channelChatPreview).
+					ChannelChatPreviewURL: "api/channel-chat-preview",
 					// The deployment's wake rules for new channels: a channel added
 					// here opens with them, and "Reset to default" puts them back.
 					DefaultGatekeeperRule: AuthGetChannelDefaultWakeRules(AuthDB()),

@@ -858,7 +858,13 @@ func (T *Bridges) enqueueOutbox(it OutboxItem) {
 			name = g
 		}
 		if it.Owner != "" {
-			if ch, ok := ChannelForInbound(RootDB, it.Owner, it.Service, it.ChatID, it.Handle); ok {
+			// The same identity cluster an inbound is routed by: a channel
+			// bound to a chat's other id form, or to an alias, is still the
+			// channel, and its switch still holds. Matched on the raw two
+			// ids alone, such a channel was missed, the lookup fell to the
+			// whole-service channel or to none, and "disable tag" left some
+			// conversations tagged.
+			if ch, ok := ChannelForInbound(RootDB, it.Owner, it.Service, T.inboundIdentities(it.Owner, it.Service, it.ChatID, it.Handle)...); ok {
 				switch {
 				case ch.TagDisabled:
 					name = ""

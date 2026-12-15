@@ -7793,8 +7793,12 @@
       var srcSel = el('select', {class: 'ui-modal-input'});
       var chatSel = el('select', {class: 'ui-modal-input'});
       var chatIn = el('input', {class: 'ui-modal-input', type: 'text', placeholder: 'A number or handle'});
+      // The picked chat's last few messages: a number alone does not say
+      // whose chat it is.
+      var chatPreview = el('div', {class: 'ui-chat-preview'});
+      chatPreview.hidden = true;
       var srcField = railFieldLabel('Source', srcSel);
-      var chatField = railFieldLabel('Chat', el('div', {}, [chatSel, chatIn]));
+      var chatField = railFieldLabel('Chat', el('div', {}, [chatSel, chatIn, chatPreview]));
       var linkTouched = false;
       srcField.hidden = true;
       chatField.hidden = true;
@@ -7805,8 +7809,29 @@
         sel.appendChild(o);
         return o;
       }
+      function showPreview() {
+        var svc = srcSel.value, chat = chatSel.value;
+        chatPreview.innerHTML = '';
+        chatPreview.hidden = true;
+        if (!cfg.channel_chat_preview_url || !svc || !chat || chat === TYPED) return;
+        var u = substituteExtras(cfg.channel_chat_preview_url);
+        u += (u.indexOf('?') >= 0 ? '&' : '?') + 'source=' + encodeURIComponent(svc) + '&chat=' + encodeURIComponent(chat);
+        fetchJSON(u).then(function(lines) {
+          if (srcSel.value !== svc || chatSel.value !== chat) return; // picked another meanwhile
+          lines = Array.isArray(lines) ? lines : [];
+          if (!lines.length) {
+            chatPreview.appendChild(el('div', {class: 'ui-chat-preview-empty'}, ['No messages on record yet.']));
+          }
+          lines.forEach(function(l) {
+            chatPreview.appendChild(el('div', {class: 'ui-chat-preview-line'}, [
+              el('span', {class: 'ui-chat-preview-from'}, [String(l.from || '') + ': ']), String(l.text || '')]));
+          });
+          chatPreview.hidden = false;
+        }).catch(function() {});
+      }
       function loadChats(svc, keep) {
         chatSel.innerHTML = '';
+        chatPreview.hidden = true;
         chatIn.hidden = true;
         chatField.hidden = !svc;
         if (!svc) return;
@@ -7830,6 +7855,7 @@
           });
           if (!found) addOpt(chatSel, cur, cur).selected = true;
           addOpt(chatSel, TYPED, 'Someone else: type a number or handle');
+          showPreview();
         }).catch(function() {
           if (cur) addOpt(chatSel, cur, cur).selected = true;
           addOpt(chatSel, TYPED, 'Someone else: type a number or handle');
@@ -7840,6 +7866,7 @@
         linkTouched = true;
         chatIn.hidden = chatSel.value !== TYPED;
         if (!chatIn.hidden) chatIn.focus();
+        showPreview();
       });
       chatIn.addEventListener('input', function() { linkTouched = true; });
       if (cfg.channel_sources_url) {

@@ -4040,6 +4040,11 @@ input[type="checkbox"].ui-input { width: auto; }
 .ui-choose-detail { font-size: var(--fs-sm); color: var(--text-mute); }
 /* The multiline variant of the same box (uiPrompt opts.multiline). */
 textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; }
+/* A picked chat's last few messages, under the channel editor's Chat picker. */
+.ui-chat-preview { margin-top: 0.4rem; padding: 0.45rem 0.6rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-0); font-size: var(--fs-sm, 0.85rem); max-height: 9rem; overflow-y: auto; overflow-wrap: anywhere; }
+.ui-chat-preview-line + .ui-chat-preview-line { margin-top: 0.25rem; }
+.ui-chat-preview-from { color: var(--text-mute); }
+.ui-chat-preview-empty { color: var(--text-mute); font-style: italic; }
 .ui-modal-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; justify-content: flex-end; }
 /* The button bar along the bottom of a modal (uiOpenModal's footer, and any
  * modal an app builds by hand). A row of buttons WRAPS rather than running

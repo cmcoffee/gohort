@@ -7,6 +7,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/messaging"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -174,5 +175,35 @@ func TestReadingChatsIsFencedAndScannedAsOutsideContent(t *testing.T) {
 		if !seen[name] {
 			t.Errorf("%s is not among the chat tools", name)
 		}
+	}
+}
+
+// A send finds a chat's channel by any id the conversation is known by, as an
+// inbound does: here the channel is bound to the contact's handle and the
+// agent sends to the chat id. Matched on the raw ids alone, the send missed
+// it: its service was guessed and its post landed on the whole-service
+// channel, which reads as the agent messaging the bridge directly.
+func TestASendFindsTheChatsChannelByAnyOfItsIDs(t *testing.T) {
+	prevRoot, prevIDs := RootDB, messaging.ConversationIdentities
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB, messaging.ConversationIdentities = prevRoot, prevIDs })
+	SaveChannel(RootDB, Channel{ID: "whole", Owner: "u1", Service: "imessage", AgentID: "a-all"})
+	SaveChannel(RootDB, Channel{ID: "sam", Owner: "u1", Service: "telegram", Address: "+15550100", AgentID: "a-sam"})
+	messaging.ConversationIdentities = func(owner, service, chatID, handle string) []string {
+		if chatID == "any;-;+15550100" {
+			return []string{chatID, "+15550100"}
+		}
+		return nil
+	}
+	if ch, ok := channelForChat("u1", "any;-;+15550100", ""); !ok || ch.ID != "sam" {
+		t.Errorf("channelForChat found %q, want the chat's own channel", ch.ID)
+	}
+	if got := exactChannelService("u1", "any;-;+15550100", ""); got != "telegram" {
+		t.Errorf("exactChannelService = %q, want the chat's channel's service", got)
+	}
+	// Without the transport's identities, the raw ids still match.
+	messaging.ConversationIdentities = nil
+	if ch, _ := channelForChat("u1", "", "+15550100"); ch.ID != "sam" {
+		t.Errorf("by the raw handle: %q", ch.ID)
 	}
 }

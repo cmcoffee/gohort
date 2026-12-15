@@ -124,6 +124,22 @@ type ChannelSourcer interface {
 	Link(owner, channelID, service, chat string) error
 }
 
+// ChatPreviewer is the optional part of a ChannelSourcer that shows a chat's
+// last few messages: a person picking a chat by its number can tell whose it
+// is.
+type ChatPreviewer interface {
+	// ChatPreview is owner's chat's last n messages on service, oldest first;
+	// none for a chat owner does not have.
+	ChatPreview(owner, service, chatID string, n int) []ChatLine
+}
+
+// ChatLine is one message in a chat preview.
+type ChatLine struct {
+	From string `json:"from"` // who sent it: their name or handle, or "Sent" for one sent from here
+	Text string `json:"text"`
+	At   string `json:"at,omitempty"`
+}
+
 // ChannelSource is one service a person receives messages on.
 type ChannelSource struct {
 	ID    string `json:"id"`    // the service, as channels store it

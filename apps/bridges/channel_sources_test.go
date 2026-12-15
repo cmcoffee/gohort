@@ -215,3 +215,31 @@ func TestAnInboundChannelSharesAChat(t *testing.T) {
 		t.Errorf("an Inbound channel could not take every chat beside the one that answers: %v", err)
 	}
 }
+
+// A chat picked by its number shows its last few messages, so the person
+// adding a channel can tell whose it is: the sender by name, a message sent
+// from here as "Sent", oldest first, cut to a line. Only a chat the person
+// has, on that service.
+func TestAPickedChatShowsItsLastMessages(t *testing.T) {
+	f := newOwnershipFixture(t)
+	var p messaging.ChatPreviewer = channelThreadsImpl{f.T}
+	f.T.saveConvo(Convo{ChatID: "chat-num", Service: "imessage", Owner: "alice", Added: true, Handle: "+15550100"})
+	f.T.storeMessage("alice", StoredMessage{ID: "n1", ChatID: "chat-num", Role: "user", Handle: "+15550100", DisplayName: "Sam", Text: "are we still on for friday?", Timestamp: "2026-12-14T10:00:00Z"})
+	f.T.storeMessage("alice", StoredMessage{ID: "n2", ChatID: "chat-num", Role: "assistant", Text: "yes, 7pm", Timestamp: "2026-12-14T10:01:00Z"})
+	f.T.storeMessage("alice", StoredMessage{ID: "n3", ChatID: "chat-num", Role: "user", Handle: "+15550100", Text: strings.Repeat("long ", 60), Timestamp: "2026-12-14T10:02:00Z"})
+	got := p.ChatPreview("alice", "imessage", "chat-num", 5)
+	if len(got) != 3 || got[0].From != "Sam" || got[1].From != "Sent" || got[2].From != "+15550100" {
+		t.Fatalf("the preview: %+v", got)
+	}
+	if !strings.HasSuffix(got[2].Text, "...") || len([]rune(got[2].Text)) > 163 {
+		t.Errorf("a long message was not cut to a line: %d runes", len([]rune(got[2].Text)))
+	}
+	if l := p.ChatPreview("alice", "imessage", "chat-num", 2); len(l) != 2 || l[1].Text != got[2].Text {
+		t.Errorf("the last two: %+v", l)
+	}
+	for who, svc := range map[string]string{"bob": "imessage", "alice": "telegram"} {
+		if l := p.ChatPreview(who, svc, "chat-num", 5); len(l) != 0 {
+			t.Errorf("%s on %s saw alice's chat: %+v", who, svc, l)
+		}
+	}
+}

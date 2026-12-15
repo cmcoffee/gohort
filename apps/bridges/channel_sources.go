@@ -89,6 +89,32 @@ func (c channelThreadsImpl) Chats(owner, service string) []messaging.ChannelChat
 	return out
 }
 
+// ChatPreview is a chat's last n messages, for a person picking it by its
+// number (messaging.ChatPreviewer). Only a chat owner has on record, on that
+// service, read as Chats reads it.
+func (c channelThreadsImpl) ChatPreview(owner, service, chatID string, n int) []messaging.ChatLine {
+	T := c.T
+	out := []messaging.ChatLine{}
+	chatID = strings.TrimSpace(chatID)
+	if chatID == "" {
+		return out
+	}
+	for _, cv := range T.convosFor(owner, ownerIsAdmin(owner)) {
+		if cv.ChatID != chatID || cv.Service != service {
+			continue
+		}
+		for _, m := range T.recentMessages(cv.Owner, cv.ChatID, n) {
+			from := "Sent"
+			if m.Role != "assistant" {
+				from = firstNonEmpty(m.DisplayName, m.Handle, cv.DisplayName, cv.Handle, "Them")
+			}
+			out = append(out, messaging.ChatLine{From: from, Text: truncateText(strings.TrimSpace(m.Text), 160), At: m.Timestamp})
+		}
+		break
+	}
+	return out
+}
+
 // Link points a channel at a service and chat (messaging.ChannelSourcer).
 func (c channelThreadsImpl) Link(owner, channelID, service, chat string) error {
 	_, err := c.T.linkChannel(owner, ownerIsAdmin(owner), channelID, service, chat)

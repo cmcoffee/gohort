@@ -122,6 +122,22 @@ func (T *OrchestrateApp) channelChats(c *jsonapi.Call) (any, error) {
 	return s.Chats(c.User, svc), nil
 }
 
+// channelChatPreview is one chat's last few messages, for the channel
+// editor's Chat picker: a number alone does not say whose chat it is.
+func (T *OrchestrateApp) channelChatPreview(c *jsonapi.Call) (any, error) {
+	s, ok := channelSourcer(c.R)
+	q := c.R.URL.Query()
+	svc, chat := strings.TrimSpace(q.Get("source")), strings.TrimSpace(q.Get("chat"))
+	p, can := s.(messaging.ChatPreviewer)
+	if !ok || !can || svc == "" || chat == "" {
+		return []messaging.ChatLine{}, nil
+	}
+	return p.ChatPreview(c.User, svc, chat, channelChatPreviewLines), nil
+}
+
+// channelChatPreviewLines is how many messages the preview shows.
+const channelChatPreviewLines = 5
+
 // linkChannelSource applies a save's source and chat, when it carries them.
 func linkChannelSource(c *jsonapi.Call, ch Channel, req channelBody) (Channel, error) {
 	if req.Source == nil {

@@ -729,6 +729,7 @@ func (T *OrchestrateApp) registerHandlers() {
 	}.Serve)
 	T.HandleFunc("/api/channel-sources", jsonapi.Get(T.DB, T.channelSources))
 	T.HandleFunc("/api/channel-chats", jsonapi.Get(T.DB, T.channelChats))
+	T.HandleFunc("/api/channel-chat-preview", jsonapi.Get(T.DB, T.channelChatPreview))
 	T.HandleFunc("/api/agents/import", T.handleAgentImport)
 	T.HandleFunc("/api/agents/suggest", T.handleAgentSuggest)
 	// Guided create: drafts the prompt from the wizard brief, saves,

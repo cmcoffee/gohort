@@ -81,6 +81,19 @@ func TestEnqueueOutboxAgentNameTag(t *testing.T) {
 		}
 	})
 
+	// The switch holds whichever of the conversation's ids the channel is
+	// bound to: here the contact's raw handle, with the reply addressed by the
+	// chat id that carries it. Matched on the raw ids alone this was missed
+	// and the reply went out tagged.
+	t.Run("channel_disable_by_another_id", func(t *testing.T) {
+		T := newBridges()
+		SaveChannel(RootDB, Channel{ID: "c3", Owner: "u3", Service: "imessage", Address: "+15550100", AgentID: "ag1", TagDisabled: true})
+		T.enqueueOutbox(OutboxItem{ID: "a7", Service: "imessage", ChatID: "any;-;+15550100", Owner: "u3", Text: "hi", Agent: "Assistant", Type: "reply"})
+		if got := readText(T, "a7"); got != "hi" {
+			t.Fatalf("got %q want %q", got, "hi")
+		}
+	})
+
 	// The Owner is stored, because drainOutbox filters on it, but it never
 	// reaches a connector: the poll response is JSON and the field is "-".
 	t.Run("owner_stored_not_serialized", func(t *testing.T) {

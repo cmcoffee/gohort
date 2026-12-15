@@ -193,6 +193,11 @@ type AgentLoopPanel struct {
 	// editor's Chat picker offers every chat on the source, one of these,
 	// or one typed in, and saves it as "chat" ("" = every chat).
 	ChannelChatsURL string `json:"channel_chats_url,omitempty"`
+	// ChannelChatPreviewURL — optional GET → [{from, text, at}], the last few
+	// messages of one chat; the editor appends "source=<id>&chat=<id>" and
+	// shows them under the Chat picker, so a chat known only by a number can
+	// be told apart before it is picked.
+	ChannelChatPreviewURL string `json:"channel_chat_preview_url,omitempty"`
 	// DefaultGatekeeperRule — the app's canonical default wake rule, surfaced so
 	// the channel editor can offer a "Reset to default" control on the gatekeeper
 	// rules. The default itself lives in Go (single source of truth); this just

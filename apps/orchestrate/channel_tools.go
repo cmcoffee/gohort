@@ -9,6 +9,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/messaging"
 	"github.com/cmcoffee/gohort/core/notices"
 )
 
@@ -630,6 +631,7 @@ func channelChatTools(sess *ToolSession, owner, agentID string, via ...string) [
 // no channel is bound to the chat.
 func channelForChat(owner, chatID, handle string) (Channel, bool) {
 	chatID, handle = strings.TrimSpace(chatID), strings.TrimSpace(handle)
+	want := messaging.ConversationAddresses(owner, "", chatID, handle)
 	var wholeService *Channel
 	for _, ch := range ListChannels(RootDB, owner) {
 		if ch.Address == "" {
@@ -639,8 +641,8 @@ func channelForChat(owner, chatID, handle string) (Channel, bool) {
 			}
 			continue
 		}
-		if ch.Address == chatID || (handle != "" && ch.Address == handle) {
-			return ch, true // exact per-contact binding wins
+		if want[ch.Address] {
+			return ch, true // exact per-contact binding wins, under any of the chat's ids
 		}
 	}
 	// Fall back to a whole-service ("global view") channel when no per-contact
