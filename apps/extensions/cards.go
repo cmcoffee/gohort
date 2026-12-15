@@ -19,8 +19,12 @@ const connectionsHTML = `<div id="acct-conns" class="acct-conns">Loading...</div
 .acct-conn-badge.on { background: color-mix(in srgb, var(--success) 22%, transparent); color: var(--success); }
 .acct-conn-badge.off { background: var(--bg-2); color: var(--text-mute); }
 .acct-conn-desc { font-size: var(--fs-sm, 0.82rem); color: var(--text-mute); margin-bottom: 0.5rem; }
-.acct-conn-row { display: flex; gap: 0.4rem; align-items: center; }
-.acct-conn-row input { flex: 1; background: var(--bg-0); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0.35rem 0.5rem; font: inherit; font-size: var(--fs-sm, 0.85rem); }
+.acct-conn-row { display: flex; flex-wrap: wrap; gap: 0.4rem; align-items: center; }
+.acct-conn-row.with-fields { justify-content: flex-end; }
+.acct-conn-fields { flex: 1 1 100%; display: grid; grid-template-columns: max-content 1fr; gap: 0.35rem 0.6rem; align-items: center; }
+.acct-conn-field { display: contents; }
+.acct-conn-field span { font-size: var(--fs-sm, 0.85rem); color: var(--text-mute); }
+.acct-conn-row input { flex: 1 1 10rem; background: var(--bg-0); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0.35rem 0.5rem; font: inherit; font-size: var(--fs-sm, 0.85rem); }
 .acct-conns-empty { color: var(--text-mute); font-style: italic; padding: 0.5rem 0; }
 .acct-conn-lock { display: flex; align-items: center; gap: 0.4rem; margin-top: 0.5rem; font-size: var(--fs-sm, 0.8rem); color: var(--text-mute); cursor: pointer; }
 .acct-conn-lock input { cursor: pointer; }
@@ -48,6 +52,36 @@ const connectionsHTML = `<div id="acct-conns" class="acct-conns">Loading...</div
   // the deployment offers, and the server needs to know which key to touch.
   // owner rides along on a key somebody lent: two people can lend one name.
   function save(c, secret, btn){ return post({name:c.name, kind:c.kind||'', owner:c.owner||'', secret:secret}, btn); }
+  function saveFields(c, values, btn){ return post({name:c.name, kind:c.kind||'', fields:values}, btn); }
+  // A login made of fields is filled in field by field: a line each, a
+  // setting with its value, a secret as a password box (blank keeps it).
+  function fieldsForm(c, row){
+    row.classList.add('with-fields');
+    var grid = el('div', {class:'acct-conn-fields'});
+    var inputs = [];
+    (c.fields || []).forEach(function(f){
+      var label = f.label || f.name.replace(/_/g, ' ');
+      var inp = el('input', f.secret
+        ? {type:'password', autocomplete:'new-password', placeholder: c.connected ? 'Saved: leave blank to keep' : 'Required'}
+        : {type:'text', autocomplete:'off', spellcheck:'false'});
+      if (!f.secret) inp.value = f.value || '';
+      inputs.push({f: f, inp: inp});
+      grid.appendChild(el('label', {class:'acct-conn-field'}, [el('span', {text: label}), inp]));
+    });
+    row.appendChild(grid);
+    var saveBtn = el('button', {class:'ui-row-btn primary', text: c.connected ? 'Update' : 'Connect'});
+    saveBtn.addEventListener('click', function(){
+      var values = {}, missing = null;
+      inputs.forEach(function(x){
+        var v = x.f.secret ? x.inp.value : x.inp.value.trim();
+        if (x.f.secret && !v && !c.connected && !missing) missing = x.inp;
+        values[x.f.name] = v;
+      });
+      if (missing){ missing.focus(); return; }
+      saveFields(c, values, saveBtn);
+    });
+    row.appendChild(saveBtn);
+  }
   function disconnect(c, btn){ return post({name:c.name, kind:c.kind||'', owner:c.owner||'', disconnect:true}, btn); }
   function load(){
     fetch(API, {credentials:'same-origin'}).then(function(r){ return r.json(); }).then(function(list){
@@ -78,6 +112,13 @@ const connectionsHTML = `<div id="acct-conns" class="acct-conns">Loading...</div
             var d2 = el('button', {class:'ui-row-btn', text:'Disconnect'});
             d2.addEventListener('click', function(){ window.uiConfirm('Disconnect '+c.name+'? Your authorization is removed.').then(function(ok){ if (ok) disconnect(c, d2); }); });
             row.appendChild(d2);
+          }
+        } else if (c.fields && c.fields.length){
+          fieldsForm(c, row);
+          if (c.connected){
+            var disF = el('button', {class:'ui-row-btn', text:'Disconnect'});
+            disF.addEventListener('click', function(){ window.uiConfirm('Disconnect '+c.name+'? Its saved secret values are removed.').then(function(ok){ if (ok) disconnect(c, disF); }); });
+            row.appendChild(disF);
           }
         } else {
           var inp = el('input', {type:'password', placeholder: c.connected?'Replace your key...':'Paste your key / token'});

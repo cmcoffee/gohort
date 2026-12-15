@@ -61,7 +61,7 @@ func (t *chatTurn) appDelegationRefusal(spec AppSpec) string {
 				}
 				continue
 			}
-			for _, p := range []string{"secret:", "fetch_via:"} {
+			for _, p := range []string{"secret:", "fetch_via:", "connect:"} {
 				if cred, ok := strings.CutPrefix(c, p); ok {
 					if msg := t.editRefusal("", strings.TrimSpace(cred)); msg != "" {
 						return msg

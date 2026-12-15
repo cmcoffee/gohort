@@ -83,6 +83,22 @@ func TestUpdateProposesDiff(t *testing.T) {
 		t.Fatalf("a no-op change should report nothing to do; got:\n%s", out)
 	}
 
+	// A change that would not save is not proposed: Builder hears why, and
+	// for a server that is not a website, what it is instead. (This was a
+	// 400 on the person's Approve, with no reason shown.)
+	out, _ = updateAPICredentialToolDef(turn).Handler(context.Background(), map[string]any{
+		"name": "apple_caldav", "base_url": "tls://imap.example.org:993",
+	})
+	if !strings.Contains(out, "NOT proposed") || !strings.Contains(out, "https://") || !strings.Contains(out, "tls://host:port") {
+		t.Fatalf("an unsaveable change was proposed or unexplained; got:\n%s", out)
+	}
+
+	// And should one fail at Approve anyway, the card shows the server's
+	// reason, not only its status.
+	if !strings.Contains(orchestrateWebAssets, "if (!r.ok) return r.text().then(function(t) { throw new Error((t || '').trim() || ('HTTP ' + r.status)); });") {
+		t.Error("the update card does not show the server's reason")
+	}
+
 	// The secret is untouched by proposing an update.
 	if _, enabled, hasSecret := Secure().CredentialStatusOwned("alice", "apple_caldav"); !enabled || !hasSecret {
 		t.Fatalf("proposing an update must not disable or wipe the credential (enabled=%v hasSecret=%v)", enabled, hasSecret)

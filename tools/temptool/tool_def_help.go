@@ -545,6 +545,36 @@ Then in the script:
 way: the script gets the decrypted value and injects it itself.
 Prefer fetch_via.)
 
+A credential of type "fields" (a login made of named fields, set up by
+the person) never hands its secrets to the script. With secret:<name>
+declared, gohort.secret("<name>") returns a Credential: a setting reads
+as its value, a secret as a stand-in that gohort swaps for the real
+value only as a fetch_via:<name> call (or a fetch to its server) leaves.
+  mail = gohort.secret("mail")
+  user = mail.username()
+  auth = mail.format("{username}:{password}", encode="base64")
+  fetch_via("mail", url, headers={"Authorization": "Basic " + auth})
+The stand-in is meaningless anywhere else, so never print it as a value.
+
+A fields credential whose Base URL is tls://host:port or
+starttls://host:port is a server the script talks to over a connection.
+Declare connect:<name>; gohort.connect("<name>") returns a socket gohort
+opened (it does the TLS, checking the certificate). Speak the protocol in
+plain text over it, with stand-ins where the secrets go: gohort swaps
+them as the bytes leave, once the connection is encrypted, and masks the
+real values in what comes back. For starttls://, send the protocol's
+STARTTLS yourself, read the server's yes, then gohort.starttls(sock).
+Do not wrap the socket in ssl yourself. With Python's own clients:
+  import imaplib
+  class Mail(imaplib.IMAP4):
+      def _create_socket(self, *a):
+          return gohort.connect("mail")
+  m = Mail("mail", 993)      # host and port are gohort's, not used here
+  m.login(mail.username(), mail.password())
+smtplib's login() encodes the password itself, which hides the stand-in
+from gohort: send it already encoded, with the stand-in for the whole:
+  s.docmd("AUTH PLAIN", mail.format("\\0{username}\\0{password}", encode="base64"))
+
 The escape hatch (raw_network=true) is RESERVED for narrow cases:
   - persistent-mode REPLs over non-HTTP (psql, redis-cli, ssh-like)
   - shell tools that NEED raw TCP/UDP and can't use the hook

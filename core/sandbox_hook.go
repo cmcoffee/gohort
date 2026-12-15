@@ -113,6 +113,12 @@ type SandboxHook struct {
 	// prints can be scrubbed of them (ScrubHandedOut).
 	handedOutMu sync.Mutex
 	handedOut   []string
+	// standIns are the stand-ins made for this run (secure_fields.go),
+	// forgotten when it closes. Guarded by handedOutMu.
+	standIns []string
+	// credConns are the connections the relay opened for this run, by the
+	// id the script names one by (starttls). Guarded by handedOutMu.
+	credConns map[string]*credConn
 	// Calls counts the requests the script made, read after the run. A run
 	// killed at its timeout with none made never got as far as its service,
 	// and saying so is what stops an author raising the timeout again.
@@ -324,6 +330,10 @@ func (h *SandboxHook) Close() {
 	}
 	_ = h.listener.Close()
 	h.wg.Wait()
+	h.handedOutMu.Lock()
+	forgetStandIns(h.standIns)
+	h.standIns = nil
+	h.handedOutMu.Unlock()
 	_ = os.Remove(h.SocketPath)
 	Debug("[hook] closed %s", h.SocketPath)
 }
@@ -406,7 +416,9 @@ func (h *SandboxHook) handleConn(conn net.Conn) {
 	grant := h.granted(req.Method)
 	switch req.Method {
 	case "relay", "relay_notes":
-		grant = h.granted("fetch") || h.granted("proxy")
+		grant = h.granted("fetch") || h.granted("proxy") || h.granted("connect")
+	case "starttls":
+		grant = h.granted("connect")
 	case "describe":
 		// Naming the run's own output reaches nothing outside it: any run
 		// with a hook may.
@@ -510,6 +522,8 @@ func (h *SandboxHook) handleConn(conn net.Conn) {
 		h.handleStoreSpace(conn, req.Params)
 	case "relay":
 		h.handleRelay(conn, br)
+	case "starttls":
+		h.handleStartTLS(conn, req.Params)
 	case "describe":
 		h.handleDescribe(conn, req.Params)
 	case "relay_notes":
@@ -550,6 +564,8 @@ func hookMethodDeadline(method string, params map[string]interface{}) time.Durat
 	switch method {
 	case "relay":
 		return gitRelayTimeout + 15*time.Second
+	case "starttls":
+		return credConnHandshake + 5*time.Second
 	case "fetch":
 		callTimeout := 30 * time.Second
 		if t, ok := params["timeout"].(float64); ok && t > 0 && t < 300 {
@@ -993,6 +1009,8 @@ func (h *SandboxHook) handleRelay(conn net.Conn, br *bufio.Reader) {
 		return
 	}
 	switch {
+	case req.Method == http.MethodConnect && req.Host == credConnTarget:
+		h.relayCredential(conn, br, req)
 	case req.Method == http.MethodConnect:
 		h.relayConnect(conn, br, req)
 	case req.URL.IsAbs():
@@ -1899,6 +1917,11 @@ func (h *SandboxHook) handleSecret(conn net.Conn, params map[string]interface{})
 		writeHookError(conn, fmt.Sprintf("no credential named %q registered: register it via Extensions > Integrations (or Admin > APIs) first", name))
 		return
 	}
+	if cred.Type == SecureCredFields {
+		// Never the secret: its fields, a plain one's value, or a stand-in.
+		h.secretField(conn, cred, owner, params)
+		return
+	}
 	// Handing out the raw key is the widest thing a credential can do, so it
 	// passes every gate the server-side paths do, and then some. The WHO axis
 	// (fetch_via checks it through EnforceSecuredBinding; this path did not),
@@ -1960,6 +1983,75 @@ func (h *SandboxHook) handleSecret(conn net.Conn, params map[string]interface{})
 	h.handedOut = append(h.handedOut, secret)
 	h.handedOutMu.Unlock()
 	writeHookResult(conn, map[string]string{"secret": secret, "type": cred.Type})
+}
+
+// secretField answers gohort.secret for a field credential, which hands out
+// no secret by any route (secure_fields.go). With no field or template it
+// describes the credential: its fields, and the plain ones' values. A plain
+// field gives its value; a secret field, or a template with one in it
+// ("{username}:{password}", encoded with encode), gives a stand-in that a
+// request through this credential, from this run, swaps for the real value
+// as it leaves. Gated as fetch_via is, since that is where the stand-in is
+// spent: who may use it, the agent's credential scope, a Secured
+// credential's approved tools.
+func (h *SandboxHook) secretField(conn net.Conn, cred SecureCredential, owner string, params map[string]interface{}) {
+	sec := Secure()
+	if !sec.UserMayUse(cred, owner) {
+		writeHookError(conn, fmt.Sprintf("credential %q is not shared with you", cred.Name))
+		return
+	}
+	if h.Sess != nil && h.Sess.CredentialDenied(cred.Name) {
+		writeHookError(conn, fmt.Sprintf("credential %q is not allowed for this agent (revoked in its credential scope)", cred.Name))
+		return
+	}
+	if err := sec.EnforceSecuredBindingFor(h.Sess, cred.Name, h.ToolName); err != nil {
+		writeHookError(conn, err.Error())
+		return
+	}
+	field, _ := params["field"].(string)
+	tmpl, _ := params["template"].(string)
+	encode, _ := params["encode"].(string)
+	field, tmpl, encode = strings.TrimSpace(field), strings.TrimSpace(tmpl), strings.TrimSpace(encode)
+	if field == "" && tmpl == "" {
+		var fields []map[string]interface{}
+		for _, f := range cred.Fields {
+			d := map[string]interface{}{"name": f.Name, "label": f.Label, "secret": f.Secret}
+			if !f.Secret {
+				d["value"] = f.Value
+			}
+			fields = append(fields, d)
+		}
+		writeHookResult(conn, map[string]interface{}{"type": SecureCredFields, "fields": fields})
+		return
+	}
+	if tmpl == "" {
+		tmpl = "{" + field + "}"
+	}
+	stored, ok := sec.loadSecret(credStoreKey(cred.Owner, cred.Name))
+	if !ok {
+		writeHookError(conn, fmt.Sprintf("credential %q has no secret values stored: fill them in on the credential first", cred.Name))
+		return
+	}
+	val, secret, err := credFieldTemplate(cred, fieldSecrets(stored), tmpl, encode)
+	if err != nil {
+		writeHookError(conn, err.Error())
+		return
+	}
+	if !secret {
+		writeHookResult(conn, map[string]interface{}{"value": val, "stand_in": false})
+		return
+	}
+	_, _, isConn := connAddress(cred)
+	tok, err := mintStandIn(h.Sess, credStoreKey(cred.Owner, cred.Name), val, isConn)
+	if err != nil {
+		writeHookError(conn, err.Error())
+		return
+	}
+	h.handedOutMu.Lock()
+	h.standIns = append(h.standIns, tok)
+	h.handedOutMu.Unlock()
+	Log("[hook/secret] %q: a stand-in for %s", cred.Name, tmpl)
+	writeHookResult(conn, map[string]interface{}{"value": tok, "stand_in": true})
 }
 
 // handleFetchVia routes an HTTP call through a named credential's
@@ -2709,6 +2801,54 @@ _HOOK_WAIT = {"store_command": 6 * 3600 + 60, "store_action": 6 * 3600 + 60, "st
               "run_agent": 6 * 3600 + 60, "run_pipeline": 6 * 3600 + 60}
 
 
+# The connections gohort.connect opened, by socket file number: the id
+# gohort.starttls names one by.
+_connections = {}
+
+
+class Credential(object):
+    """A credential made of fields. A plain field reads as its value; a
+    secret field reads as a stand-in, a string made for this run that gohort
+    swaps for the real value as a request through this credential leaves for
+    its server (fetch_via, or a fetch to a server it covers), and that means
+    nothing anywhere else. Use a stand-in where the secret goes: a header, a
+    body, a query. The real value never reaches this script.
+
+        mail = gohort.secret("mail")
+        mail.username()                  # a field, by name
+        mail.field("password")           # the same, for any name
+        mail.format("{username}:{password}", encode="base64")
+                                         # combined and encoded: base64, url or hex
+    """
+
+    def __init__(self, hook, name, fields):
+        self._hook = hook
+        self._name = name
+        self._fields = fields
+
+    def names(self):
+        """The credential's field names."""
+        return [f.get("name") for f in self._fields]
+
+    def field(self, name):
+        """A plain field's value, or a secret field's stand-in."""
+        return self._hook._call("secret", {"name": self._name, "field": name})["value"]
+
+    def format(self, template, encode=None):
+        """template with each {field} filled in, then encoded (base64, url or
+        hex). A stand-in when a secret field is in it."""
+        return self._hook._call("secret", {"name": self._name, "template": template, "encode": encode or ""})["value"]
+
+    def connect(self):
+        """A connection to this credential's server: gohort.connect."""
+        return self._hook.connect(self._name)
+
+    def __getattr__(self, name):
+        if name.startswith("_") or name not in self.names():
+            raise AttributeError("credential %r has no field %r (its fields: %s)" % (self._name, name, ", ".join(self.names())))
+        return lambda: self.field(name)
+
+
 class _Gohort:
     def __init__(self):
         self._path = os.environ.get("GOHORT_HOOK_PATH")
@@ -2950,10 +3090,68 @@ class _Gohort:
         return self._call("log", {"level": level, "msg": str(msg)})
 
     def secret(self, name):
-        """Return the decrypted secret for a registered credential.
-        Tool must declare "secret:<name>" in hook_capabilities."""
+        """Return the decrypted secret for a registered credential, or, for
+        a credential made of fields, a Credential whose secret fields are
+        stand-ins. Tool must declare "secret:<name>" in hook_capabilities."""
         result = self._call("secret", {"name": name})
+        if isinstance(result, dict) and result.get("type") == "fields":
+            return Credential(self, name, result.get("fields") or [])
         return result["secret"] if isinstance(result, dict) else result
+
+    def connect(self, credential):
+        """A socket to a connection credential's server (its Base URL is
+        tls://host:port or starttls://host:port), opened by gohort. Speak the
+        protocol over it in plain text: gohort does the TLS, checking the
+        certificate, and once the connection is encrypted swaps the
+        credential's stand-ins for the real values in what you send. What
+        comes back has each real value masked. For starttls://, say
+        STARTTLS yourself, read the server's yes, then call
+        gohort.starttls(sock). Tool must declare "connect:<name>"."""
+        import base64 as _b64
+        if not self._path:
+            raise HookError("GOHORT_HOOK_PATH not set: this run has no hook to connect through")
+        token = os.environ.get("GOHORT_RELAY_TOKEN", "")
+        auth = _b64.b64encode(("gohort:" + token).encode()).decode()
+        s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        s.settimeout(60)
+        s.connect(self._path)
+        s.sendall(b'{"method":"relay","params":{}}\n' + (
+            "CONNECT credential.gohort:1 HTTP/1.1\r\nHost: credential.gohort:1\r\nX-Gohort-Credential: %s\r\nProxy-Authorization: Basic %s\r\n\r\n"
+            % (credential, auth)).encode())
+        head = b""
+        while b"\r\n\r\n" not in head:
+            ch = s.recv(1)
+            if not ch:
+                break
+            head += ch
+        lines = head.decode("latin-1").split("\r\n")
+        parts = lines[0].split(" ")
+        if len(parts) < 2 or parts[1] != "200":
+            rest = b""
+            while True:
+                try:
+                    ch = s.recv(4096)
+                except Exception:
+                    break
+                if not ch:
+                    break
+                rest += ch
+            s.close()
+            raise HookError("connect(%r): %s" % (credential, rest.decode("utf-8", "replace").strip() or lines[0] or "the connection was closed"))
+        for ln in lines[1:]:
+            k, _, v = ln.partition(":")
+            if k.strip().lower() == "x-gohort-connection":
+                _connections[s.fileno()] = v.strip()
+        s.settimeout(None)
+        return s
+
+    def starttls(self, sock):
+        """Encrypt a starttls:// connection, once the server has agreed to
+        STARTTLS. Nothing is swapped on it before this."""
+        cid = _connections.get(sock.fileno())
+        if not cid:
+            raise HookError("starttls: that socket is not a connection gohort.connect opened")
+        self._call("starttls", {"connection": cid})
 
     def fetch_via(self, credential, url, method="GET", body=None, headers=None, request_headers=None, timeout=None, save_to=None):
         """HTTP via a named gohort credential: URL allowlist enforced,
@@ -3098,6 +3296,14 @@ def store_pull(store, item, replace=False):
 
 def store_space(store):
     return gohort.store_space(store)
+
+
+def connect(credential):
+    return gohort.connect(credential)
+
+
+def starttls(sock):
+    return gohort.starttls(sock)
 
 
 def fetch_via(credential, url, method="GET", body=None, headers=None, request_headers=None, timeout=None, save_to=None):

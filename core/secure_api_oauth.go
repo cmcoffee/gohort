@@ -518,8 +518,24 @@ func (s *SecureAPI) SaveAPIDraft(c SecureCredential) error {
 		if strings.TrimSpace(c.ParamName) == "" {
 			return fmt.Errorf("type %q draft needs a param_name (the header or query-param name)", c.Type)
 		}
+	case SecureCredFields:
+		// What a tool's login needs, for the person to fill in: at least one
+		// secret field, or there is nothing for them to finish (settings
+		// alone belong in the tool). A secret field's value is dropped. Its
+		// configuration is checked as a save will check it, so a draft the
+		// person cannot finish is refused now, not on their save.
+		if err := s.checkConfig(&c, ""); err != nil {
+			return err
+		}
+		secret := false
+		for _, f := range c.Fields {
+			secret = secret || f.Secret
+		}
+		if !secret {
+			return fmt.Errorf("a fields draft declares at least one secret field, the value the person types: settings alone need no credential")
+		}
 	default:
-		return fmt.Errorf("api draft type must be bearer, header, query, basic_auth or aws_sigv4 (oauth2 uses the oauth draft)")
+		return fmt.Errorf("api draft type must be bearer, header, query, basic_auth, aws_sigv4 or fields (oauth2 uses the oauth draft)")
 	}
 	if c.Type == SecureCredAWS {
 		if err := checkAWSCredential(c, ""); err != nil {

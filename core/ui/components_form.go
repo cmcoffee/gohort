@@ -408,7 +408,7 @@ func dropEmptyHeadings(fields []FormField) []FormField {
 type FormField struct {
 	// Columns declares the sub-fields of a "rows" field — the repeating
 	// list editor. Each column is itself a FormField, so a row cell is
-	// text / number / select / toggle / textarea / combo with the same
+	// text / number / password / select / toggle / textarea / combo with the same
 	// vocabulary the rest of a form uses.
 	//
 	// "combo" is a text cell with a wheel: the caller supplies Options

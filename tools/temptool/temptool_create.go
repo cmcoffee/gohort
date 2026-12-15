@@ -440,7 +440,9 @@ func parseHookCapabilities(args map[string]any, toolName string) ([]string, erro
 			// credential's Secure.Dispatch (allowlist + audit +
 			// auth applied server-side, script never sees the
 			// secret).
-			if method != "secret" && method != "fetch_via" {
+			// connect:<name> opens a connection credential's server
+			// through the relay, the secret swapped in server-side.
+			if method != "secret" && method != "fetch_via" && method != "connect" {
 				bad = append(bad, c)
 				continue
 			}
@@ -452,7 +454,9 @@ func parseHookCapabilities(args map[string]any, toolName string) ([]string, erro
 			// docs/design/secured-credential-tool-binding.md.
 			if cr, ok := Secure().Load(name); ok && cr.Secured {
 				switch {
-				case method == "secret":
+				// A fields credential's secret: hands stand-ins, never the
+				// values, so it binds as fetch_via does.
+				case method == "secret" && cr.Type != SecureCredFields:
 					return nil, fmt.Errorf("credential %q is SECURED, a tool cannot take its raw secret (secret:%s). Route the call through the credential with fetch_via:%s instead, the secret stays server-side and the binding is automatic", name, name, name)
 				case Secure().ToolBindingRevoked(name, toolName):
 					return nil, fmt.Errorf("credential %q is SECURED and tool %q's binding was REVOKED by an admin: ask them to restore it in Admin > APIs, or use a different tool name", name, toolName)
@@ -465,7 +469,7 @@ func parseHookCapabilities(args map[string]any, toolName string) ([]string, erro
 			c = method + ":" + name
 		} else {
 			c = strings.ToLower(c)
-			if c == "secret" || c == "fetch_via" {
+			if c == "secret" || c == "fetch_via" || c == "connect" {
 				// Bare qualified-form methods are intentionally
 				// not honored — every credential grant must be
 				// explicit.
@@ -483,7 +487,7 @@ func parseHookCapabilities(args map[string]any, toolName string) ([]string, erro
 		clean = append(clean, c)
 	}
 	if len(bad) > 0 {
-		return nil, fmt.Errorf("hook_capabilities lists unknown entry/entries %v, known forms: \"fetch\", \"log\", \"proxy\", \"secret:<credential_name>\", \"fetch_via:<credential_name>\"", bad)
+		return nil, fmt.Errorf("hook_capabilities lists unknown entry/entries %v, known forms: \"fetch\", \"log\", \"proxy\", \"secret:<credential_name>\", \"fetch_via:<credential_name>\", \"connect:<credential_name>\"", bad)
 	}
 
 	return clean, nil

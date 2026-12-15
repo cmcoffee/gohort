@@ -304,10 +304,11 @@ func draftAPICredentialToolDef(t *chatTurn) AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "draft_api_credential",
-			Description: "Scaffold a NON-OAuth API credential (plain API key, bearer token, custom header, or HTTP basic-auth) for the admin to finish. Use this for any authenticated API that is NOT OAuth2: e.g. OPNsense (basic_auth), a service with an X-API-Key header, or a bearer token. YOU research from the docs HOW the API authenticates (which mechanism, which header/param name, the URL space it covers) and fill the config; the credential is created DISABLED and the admin pastes the SECRET in Admin > APIs and enables it. You never see or handle the secret. After drafting, tell the user exactly WHICH value the admin must paste (the API key, the bearer token, or the username:password pair for basic_auth, for OPNsense that's key:secret). Then build the tool with tool_def(mode=\"api\", credential=\"<name>\"): NEVER take the key/secret/host as tool parameters.",
+			Description: "Draft a NON-OAuth credential for the person to finish: an API key, bearer token, custom header, HTTP basic-auth (OPNsense: key:secret), or a script's login (fields). YOU research from the docs HOW the API authenticates (which mechanism, which header/param name, the URL space it covers) and fill the config. It is created DISABLED and you never see or handle the secret: the reply says who supplies which value, where, and how to build the tool. Tell the user exactly that. NEVER take the key/secret/host as tool parameters.",
 			Parameters: map[string]ToolParam{
 				"name":        {Type: "string", Description: "Short lowercase id (letters/digits/underscores), e.g. \"opnsense\". Becomes fetch_url_<name> once live."},
-				"type":        {Type: "string", Enum: []string{"bearer", "header", "query", "basic_auth"}, Description: "How the API authenticates: bearer = Authorization: Bearer <token>; header = a custom header (set param_name, e.g. X-API-Key); query = key in a query param (set param_name); basic_auth = HTTP Basic (secret is username:password; OPNsense uses key:secret)."},
+				"type":        {Type: "string", Enum: []string{"bearer", "header", "query", "basic_auth", "fields"}, Description: "How the API authenticates: bearer = Authorization: Bearer <token>; header = a custom header (set param_name, e.g. X-API-Key); query = key in a query param (set param_name); basic_auth = HTTP Basic (secret is username:password; OPNsense uses key:secret); fields = a script's login (set fields)."},
+				"fields":      {Type: "array", Description: "(fields) Each {name, label, secret, value}: secret=true is what the person types; else a setting with its value. A server's base_url is tls:// or starttls://host:port.", Items: &ToolParam{Type: "object"}},
 				"base_url":    {Type: "string", Description: "The server this credential talks to, host only, no path, e.g. https://192.168.0.1. The admin manages which specific endpoints under it are allowed, in Admin > APIs."},
 				"param_name":  {Type: "string", Description: "(header/query only) the header or query-param name, e.g. X-API-Key or apikey."},
 				"description": {Type: "string", Description: "(optional) What this credential is for."},
@@ -358,6 +359,9 @@ func draftAPICredentialToolDef(t *chatTurn) AgentToolDef {
 				// see draft_oauth_credential.)
 				Owner: t.user,
 			}
+			if c.Type == SecureCredFields {
+				c.Fields = credFieldsArg(args["fields"])
+			}
 			// A new personal credential answers to the administrator's policy
 			// (core/governance): refused, held for approval, or the user's to
 			// finish. The re-draft refusals above cover one that exists.
@@ -372,6 +376,10 @@ func draftAPICredentialToolDef(t *chatTurn) AgentToolDef {
 				if err := Secure().HoldForApproval(t.user, c.Name); err != nil {
 					return "", err
 				}
+			}
+			if c.Type == SecureCredFields {
+				t.emitCredentialSetupCard(c.Name, c.Type, "", fieldsSecretLabel(c), true)
+				return draftFieldsReply(c, hold), nil
 			}
 			secretNeeded := map[string]string{
 				SecureCredBearer:    "the bearer token",
@@ -468,6 +476,27 @@ func updateAPICredentialToolDef(t *chatTurn) AgentToolDef {
 			}
 			if len(changes) == 0 {
 				return fmt.Sprintf("No config changes to propose for %q: the provided values already match the credential (or none were given).", name), nil
+			}
+			// The change is checked as the save will check it, before the
+			// person is asked: a proposal that cannot apply comes back here,
+			// with why, rather than failing on their Approve.
+			next := cur
+			for _, ch := range changes {
+				switch ch.Field {
+				case "base_url":
+					next.BaseURL = ch.New
+				case "param_name":
+					next.ParamName = ch.New
+				case "description":
+					next.Description = ch.New
+				}
+			}
+			if err := Secure().CheckConfig(next); err != nil {
+				msg := fmt.Sprintf("NOT proposed: credential %q would not save with this change (%v).", name, err)
+				if b := strings.ToLower(next.BaseURL); next.Type != SecureCredFields && !strings.HasPrefix(b, "https://") && !strings.HasPrefix(b, "http://") {
+					msg += " A server that is not a website (mail over IMAP or SMTP, a directory) is not an HTTP credential at all: it is a fields credential with base_url tls://host:port (or starttls://host:port), drafted with draft_api_credential type=\"fields\" under a new name, and reached by a script with gohort.connect."
+				}
+				return msg, nil
 			}
 			t.emitCredentialUpdateCard(name, changes)
 			return fmt.Sprintf("Proposed %d config change(s) to credential %q: an approval card is showing in the chat with the old→new diff. It applies ONLY on the user's approval, and the secret + enabled state are preserved. Do NOT re-draft or delete the credential; wait for the user to approve, then continue.", len(changes), name), nil
@@ -576,7 +605,11 @@ func checkCredentialToolDef(t *chatTurn) AgentToolDef {
 				if len(c.AllowedMethods) > 0 {
 					cfg += fmt.Sprintf(" allowed_methods=%v", c.AllowedMethods)
 				}
-				cfg += "\nRules: a path-only tool url_template (e.g. \"/v1/posts\") is resolved against base_url; empty allowed_endpoints = everything under base_url is allowed. If base_url disagrees with the host YOUR research produced, re-verify the provider's real domain from its own site: the admin's config wins until you have proof, so do not ask them to change it to match your notes."
+				if c.Type == SecureCredFields {
+					cfg += credFieldsReadout(c)
+				} else {
+					cfg += "\nRules: a path-only tool url_template (e.g. \"/v1/posts\") is resolved against base_url; empty allowed_endpoints = everything under base_url is allowed. If base_url disagrees with the host YOUR research produced, re-verify the provider's real domain from its own site: the admin's config wins until you have proof, so do not ask them to change it to match your notes."
+				}
 			}
 			// Recent dispatch ledger — what was ACTUALLY sent through this
 			// credential (auth attached), newest first. This is the ground
@@ -1592,4 +1625,93 @@ func (t *chatTurn) credentialWaitReply() string {
 		secret = "its secret"
 	}
 	return fmt.Sprintf("The %s credential needs %s before I can build on it. Enter it on the card above and enable it, then tell me it is set and I will carry on from there.", name, secret)
+}
+
+// Builder's part in credentials made of fields (docs/design/tool-credentials.md,
+// phase 3): draft_api_credential with type "fields" declares what a tool's
+// login needs, the person fills in the values under Connected accounts, and Builder
+// reads back which fields there are, never what was typed.
+
+// credFieldsArg reads draft_api_credential's fields: each {name, label,
+// secret, value}. A secret field's value is dropped when the draft is saved
+// (checkCredFields), so Builder can name a secret but never set one.
+func credFieldsArg(raw any) []CredField {
+	list, _ := raw.([]any)
+	var out []CredField
+	for _, it := range list {
+		m, ok := it.(map[string]any)
+		if !ok {
+			continue
+		}
+		f := CredField{Name: strings.TrimSpace(stringArg(m, "name")), Label: strings.TrimSpace(stringArg(m, "label")),
+			Secret: boolArg(m, "secret"), Value: strings.TrimSpace(stringArg(m, "value"))}
+		// A secret field's value, should Builder give one, is dropped by
+		// the draft (checkCredFields): the person types it.
+		out = append(out, f)
+	}
+	return out
+}
+
+// fieldsSecretLabel names what the person types, for the setup card: "the
+// password", "the password and the API secret".
+func fieldsSecretLabel(c SecureCredential) string {
+	var names []string
+	for _, f := range c.Fields {
+		if !f.Secret {
+			continue
+		}
+		n := f.Label
+		if n == "" {
+			n = strings.ReplaceAll(f.Name, "_", " ")
+		}
+		names = append(names, "the "+n)
+	}
+	switch len(names) {
+	case 0:
+		return "the secret values"
+	case 1:
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+// fieldsIsConnection reports a fields credential whose Base URL names a
+// server a tool opens over a connection rather than a website.
+func fieldsIsConnection(c SecureCredential) bool {
+	b := strings.ToLower(strings.TrimSpace(c.BaseURL))
+	return strings.HasPrefix(b, "tls://") || strings.HasPrefix(b, "starttls://")
+}
+
+// fieldsBuildNote is how a tool reaches a fields credential: what its
+// draft's reply and check_credential's readout both end with.
+func fieldsBuildNote(c SecureCredential) string {
+	caps, reach := fmt.Sprintf("\"secret:%s\"", c.Name), "requests through gohort.fetch"
+	if fieldsIsConnection(c) {
+		caps += fmt.Sprintf(", \"connect:%s\"", c.Name)
+		reach = fmt.Sprintf("the server opened with gohort.connect(%q)", c.Name)
+	}
+	return fmt.Sprintf("Build the tool as a script (tool_def mode=\"shell\") with hook_capabilities [%s]: it reads gohort.secret(%q), a setting as its value and a secret as a stand-in that gohort swaps for the real value only on %s. Never take the values as tool params, and never use a stand-in as anything but the value it stands for.", caps, c.Name, reach)
+}
+
+// credFieldsReadout is check_credential's view of a fields credential: each
+// field, a setting with its value, a secret only as a name.
+func credFieldsReadout(c SecureCredential) string {
+	var fs []string
+	for _, f := range c.Fields {
+		if f.Secret {
+			fs = append(fs, f.Name+" (secret)")
+		} else {
+			fs = append(fs, fmt.Sprintf("%s=%q", f.Name, f.Value))
+		}
+	}
+	return " fields: " + strings.Join(fs, ", ") + "\n" + fieldsBuildNote(c)
+}
+
+// draftFieldsReply is draft_api_credential's reply for a fields draft.
+func draftFieldsReply(c SecureCredential, held bool) string {
+	finish := fmt.Sprintf("the USER fills in %s under Extensions › Connected accounts, a line per field, and it goes live when they save (no admin needed).", fieldsSecretLabel(c))
+	if held {
+		finish = fmt.Sprintf("the USER fills in %s under Extensions › Connected accounts, and it goes live once an administrator approves it in Admin > Integrations (personal credentials need approval here). Tell them both steps plainly.", fieldsSecretLabel(c))
+	}
+	return fmt.Sprintf("Drafted fields credential %q in the user's OWN API credentials, created DISABLED. A setup card is showing: %s %s Then: %s", c.Name, finish, credentialWaitNote(c.Name), fieldsBuildNote(c))
 }

@@ -602,3 +602,48 @@ func TestAFixInPlaceOfTheStoredToolRunsAsLoaded(t *testing.T) {
 		t.Errorf("the fix was swapped back for the stored tool: %+v", got)
 	}
 }
+
+// A secret: grant on a fields credential hands stand-ins, so the tool takes
+// the credential's own tier (a quiet one runs unattended) and a Secured one
+// binds as fetch_via does; on any other kind it hands the key, and asks.
+func TestASecretGrantOnFieldsTakesTheCredentialsTier(t *testing.T) {
+	store := &DBase{Store: kvlite.MemStore()}
+	prev := AuthDB
+	AuthDB = func() Database { return store }
+	defer func() { AuthDB = prev }()
+	s := Secure()
+	if err := s.Save(SecureCredential{Name: "mail", Type: SecureCredFields, BaseURL: "https://mail.example.org", Fields: []CredField{{Name: "password", Secret: true}}}, `{"password":"pw-123456"}`); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Save(SecureCredential{Name: "key", Type: SecureCredBearer, BaseURL: "https://api.example.org"}, "tok-123456"); err != nil {
+		t.Fatal(err)
+	}
+	tool := func(caps ...string) *TempTool {
+		return &TempTool{Name: "t", Mode: TempToolModeShell, HookCapabilities: caps}
+	}
+	if NeedsConfirm(tool("secret:mail")) {
+		t.Error("a quiet fields credential asks before every run")
+	}
+	if !NeedsConfirm(tool("secret:key")) {
+		t.Error("a raw key handed to a script does not ask")
+	}
+	if !NeedsConfirm(tool("secret:nobody")) {
+		t.Error("an unknown credential does not ask")
+	}
+	asks, _ := s.Load("mail")
+	asks.RequiresConfirm = true
+	if err := s.Save(asks, ""); err != nil {
+		t.Fatal(err)
+	}
+	if !NeedsConfirm(tool("secret:mail")) {
+		t.Error("a fields credential that asks first was not asked about")
+	}
+	s.SetSecured("mail", true)
+	s.SetSecured("key", true)
+	if _, err := parseHookCapabilities(map[string]any{"hook_capabilities": []any{"secret:mail"}}, "reader"); err != nil {
+		t.Errorf("a Secured fields credential: %v", err)
+	}
+	if _, err := parseHookCapabilities(map[string]any{"hook_capabilities": []any{"secret:key"}}, "reader"); err == nil {
+		t.Error("a Secured key's raw secret was granted")
+	}
+}

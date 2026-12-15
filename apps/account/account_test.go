@@ -262,3 +262,43 @@ func TestThePageCarriesTheBrowserNotificationSwitch(t *testing.T) {
 		t.Error("the Account page has no context meter switch")
 	}
 }
+
+// A login made of fields is filled in here field by field, and its form
+// comes with the list.
+func TestALoginMadeOfFieldsIsFilledInUnderConnectedAccounts(t *testing.T) {
+	secStore := &DBase{Store: kvlite.MemStore()}
+	prev := AuthDB
+	AuthDB = func() Database { return secStore }
+	t.Cleanup(func() { AuthDB = prev })
+	// Waiting for its values: saved once, then disconnected and off.
+	if err := Secure().Save(SecureCredential{Name: "mail", Owner: "pat", Type: SecureCredFields, BaseURL: "https://mail.example.org",
+		Fields: []CredField{{Name: "username"}, {Name: "password", Secret: true}}}, `{"password":"seed-value-1"}`); err != nil {
+		t.Fatal(err)
+	}
+	Secure().SetOwnedSecret("pat", "mail", "")
+	Secure().SetDisabledOwned("pat", "mail", true)
+	T := &Account{}
+	got, _ := T.handleConnections(&jsonapi.Call{User: "pat"})
+	var mail PerUserConnection
+	for _, c := range got.([]PerUserConnection) {
+		if c.Name == "mail" {
+			mail = c
+		}
+	}
+	if len(mail.Fields) != 2 {
+		t.Fatalf("no form with it: %+v", mail)
+	}
+	if _, err := T.handleConnectionSave(&jsonapi.Call{User: "pat"}, connectionSave{Name: "mail", Kind: ConnKindOwn,
+		Fields: map[string]string{"username": "pat", "password": "pw-from-form"}}); err != nil {
+		t.Fatal(err)
+	}
+	if _, on, has := Secure().CredentialStatusOwned("pat", "mail"); !on || !has {
+		t.Errorf("not connected after its form: on=%v has=%v", on, has)
+	}
+	if _, err := T.handleConnectionSave(&jsonapi.Call{User: "pat"}, connectionSave{Name: "mail", Kind: ConnKindOwn, Disconnect: true}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, has := Secure().CredentialStatusOwned("pat", "mail"); has {
+		t.Error("Disconnect kept its values")
+	}
+}

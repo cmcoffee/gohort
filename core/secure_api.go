@@ -142,10 +142,14 @@ type SecureCredential struct {
 	// applies everywhere. The key goes to no server the owner did not name,
 	// and naming a new one counts as moving the credential
 	// (credDestinationMoved).
-	AlsoCovers      []string `json:"also_covers,omitempty"`
-	Description     string   `json:"description,omitempty"`
-	ParamName       string   `json:"param_name,omitempty"`
-	RequiresConfirm bool     `json:"requires_confirm"`
+	AlsoCovers []string `json:"also_covers,omitempty"`
+	// Fields are a "fields" credential's declared fields (secure_fields.go):
+	// plain ones with their values, secret ones by name only, their values
+	// kept in the encrypted secret.
+	Fields          []CredField `json:"fields,omitempty"`
+	Description     string      `json:"description,omitempty"`
+	ParamName       string      `json:"param_name,omitempty"`
+	RequiresConfirm bool        `json:"requires_confirm"`
 	// ConfirmWrites asks before each call that CHANGES something (any method
 	// but GET, HEAD or OPTIONS) and lets reads through: the tier between
 	// "ask every time" and "never ask" for a key an agent mostly reads with.
@@ -664,6 +668,90 @@ func (s *SecureAPI) ready() bool { return s != nil && s.db != nil }
 // CRUD
 // ----------------------------------------------------------------------
 
+// checkConfig is Save's judgement of a credential's configuration: its type
+// and what that type needs, its address, its reach. It tidies c as it goes
+// (field names, Also covers). secret is the key being saved with it, "" for
+// an edit that keeps the stored one.
+func (s *SecureAPI) checkConfig(c *SecureCredential, secret string) error {
+	if err := s.internalReachRefusal(*c); err != nil {
+		return err
+	}
+	switch c.Type {
+	case SecureCredBearer, SecureCredHeader, SecureCredQuery, SecureCredBasicAuth, SecureCredNone:
+	case SecureCredFields:
+		if err := checkCredFields(c); err != nil {
+			return err
+		}
+	case SecureCredAWS:
+		if err := checkAWSCredential(*c, secret); err != nil {
+			return err
+		}
+	case SecureCredOAuth2:
+		switch c.Grant {
+		case OAuthGrantClientCredentials, OAuthGrantJWTBearer, OAuthGrantRefreshToken, OAuthGrantPassword:
+		case "authorization_code":
+			// Each person connects their own account (secure_api_authcode.go).
+			// The admin form offered this grant, the whole consent flow was
+			// built for it, and this switch refused it, so it could never be
+			// saved.
+			if err := checkAuthCodeConfig(*c); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("oauth2 credential needs a grant: client_credentials, jwt_bearer, refresh_token, password, or authorization_code")
+		}
+		if strings.TrimSpace(c.TokenURL) == "" {
+			return fmt.Errorf("oauth2 credential needs a token_url (the https token endpoint)")
+		}
+		if !strings.HasPrefix(strings.ToLower(c.TokenURL), "https://") {
+			return fmt.Errorf("oauth2 token_url must be https")
+		}
+		if c.Grant == OAuthGrantJWTBearer && strings.TrimSpace(c.JWTIssuer) == "" {
+			return fmt.Errorf("jwt_bearer grant needs jwt_issuer (the iss claim)")
+		}
+		if c.Grant == OAuthGrantPassword && strings.TrimSpace(c.Username) == "" {
+			return fmt.Errorf("password grant needs a username (the resource-owner username)")
+		}
+	default:
+		return fmt.Errorf("type must be bearer, header, query, basic_auth, oauth2, fields, or none")
+	}
+	if (c.Type == SecureCredHeader || c.Type == SecureCredQuery) && strings.TrimSpace(c.ParamName) == "" {
+		return fmt.Errorf("type %q requires a param_name", c.Type)
+	}
+	if strings.TrimSpace(c.BaseURL) == "" && strings.TrimSpace(c.AllowedURLPattern) == "" {
+		return fmt.Errorf("a base_url (e.g. https://192.168.0.1) or an allowed_url_pattern is required")
+	}
+	if _, _, isConn := connAddress(*c); isConn {
+		// A connection gohort opens for a tool (secure_fields.go): one
+		// server and port, nothing else.
+		if err := checkConnAddress(*c); err != nil {
+			return err
+		}
+	} else if b := strings.TrimSpace(c.BaseURL); b != "" {
+		if !strings.HasPrefix(strings.ToLower(b), "https://") && !strings.HasPrefix(strings.ToLower(b), "http://") {
+			if c.Type == SecureCredFields {
+				return fmt.Errorf("base_url must start with https:// or http://, or for a connection tls:// or starttls://")
+			}
+			return fmt.Errorf("base_url must start with https:// or http://")
+		}
+		if why := baseURLProblem(b); why != "" {
+			return fmt.Errorf("base_url %s", why)
+		}
+	} else if !strings.HasPrefix(c.AllowedURLPattern, "https://") && !strings.HasPrefix(c.AllowedURLPattern, "http://") {
+		return fmt.Errorf("allowed_url_pattern must start with http:// or https://")
+	}
+	var err error
+	if c.AlsoCovers, err = normalizeAlsoCovers(c.AlsoCovers); err != nil {
+		return err
+	}
+	return nil
+}
+
+// CheckConfig says whether c would save as an edit that keeps its stored
+// secret, without saving it: what a proposed change is checked against
+// before anyone is asked to approve it.
+func (s *SecureAPI) CheckConfig(c SecureCredential) error { return s.checkConfig(&c, "") }
+
 // Save upserts a credential record and (re)stores its secret value
 // encrypted. Validates inputs.
 func (s *SecureAPI) Save(c SecureCredential, secret string) error {
@@ -682,66 +770,13 @@ func (s *SecureAPI) Save(c SecureCredential, secret string) error {
 		// New names only: a record saved before the rule keeps being editable.
 		return fmt.Errorf("a credential name cannot contain \"__\" (it is how the store names a credential's secret)")
 	}
-	if err := s.internalReachRefusal(c); err != nil {
+	if err := s.checkConfig(&c, secret); err != nil {
 		return err
 	}
-	switch c.Type {
-	case SecureCredBearer, SecureCredHeader, SecureCredQuery, SecureCredBasicAuth, SecureCredNone:
-	case SecureCredAWS:
-		if err := checkAWSCredential(c, secret); err != nil {
-			return err
-		}
-	case SecureCredOAuth2:
-		switch c.Grant {
-		case OAuthGrantClientCredentials, OAuthGrantJWTBearer, OAuthGrantRefreshToken, OAuthGrantPassword:
-		case "authorization_code":
-			// Each person connects their own account (secure_api_authcode.go).
-			// The admin form offered this grant, the whole consent flow was
-			// built for it, and this switch refused it, so it could never be
-			// saved.
-			if err := checkAuthCodeConfig(c); err != nil {
-				return err
-			}
-		default:
-			return fmt.Errorf("oauth2 credential needs a grant: client_credentials, jwt_bearer, refresh_token, password, or authorization_code")
-		}
-		if strings.TrimSpace(c.TokenURL) == "" {
-			return fmt.Errorf("oauth2 credential needs a token_url (the https token endpoint)")
-		}
-		if !strings.HasPrefix(strings.ToLower(c.TokenURL), "https://") {
-			return fmt.Errorf("oauth2 token_url must be https")
-		}
-		if c.Grant == OAuthGrantJWTBearer && strings.TrimSpace(c.JWTIssuer) == "" {
-			return fmt.Errorf("jwt_bearer grant needs jwt_issuer (the iss claim)")
-		}
-		if c.Grant == OAuthGrantPassword && strings.TrimSpace(c.Username) == "" {
-			return fmt.Errorf("password grant needs a username (the resource-owner username)")
-		}
+	if c.Type == SecureCredOAuth2 {
 		// Config may have changed: drop any cached client + stored token so
 		// the next call rebuilds from the new config.
 		invalidateOAuthClient(c.Name)
-	default:
-		return fmt.Errorf("type must be bearer, header, query, basic_auth, oauth2, or none")
-	}
-	if (c.Type == SecureCredHeader || c.Type == SecureCredQuery) && strings.TrimSpace(c.ParamName) == "" {
-		return fmt.Errorf("type %q requires a param_name", c.Type)
-	}
-	if strings.TrimSpace(c.BaseURL) == "" && strings.TrimSpace(c.AllowedURLPattern) == "" {
-		return fmt.Errorf("a base_url (e.g. https://192.168.0.1) or an allowed_url_pattern is required")
-	}
-	if b := strings.TrimSpace(c.BaseURL); b != "" {
-		if !strings.HasPrefix(strings.ToLower(b), "https://") && !strings.HasPrefix(strings.ToLower(b), "http://") {
-			return fmt.Errorf("base_url must start with https:// or http://")
-		}
-		if why := baseURLProblem(b); why != "" {
-			return fmt.Errorf("base_url %s", why)
-		}
-	} else if !strings.HasPrefix(c.AllowedURLPattern, "https://") && !strings.HasPrefix(c.AllowedURLPattern, "http://") {
-		return fmt.Errorf("allowed_url_pattern must start with http:// or https://")
-	}
-	var err error
-	if c.AlsoCovers, err = normalizeAlsoCovers(c.AlsoCovers); err != nil {
-		return err
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -819,6 +854,34 @@ func (s *SecureAPI) Save(c SecureCredential, secret string) error {
 	// switches a credential to this grant cannot leave it unconnectable.
 	if c.IsAuthCode() {
 		c.CredScope = "per_user"
+	}
+	// A field credential's secret is its secret fields' values, as one JSON
+	// object: the ones given over the ones kept. Nothing is kept for a
+	// credential moved to another server, whoever owns it: those values were
+	// given for the old one.
+	if c.Type == SecureCredFields {
+		var prev string
+		if exists && !credDestinationMoved(existing, c) {
+			s.db.Get(secureAPITable, secretKey, &prev)
+		}
+		merged, err := mergeFieldSecrets(c, prev, secret)
+		switch {
+		case err == nil:
+		case exists && len(fieldSecrets(prev)) == 0 && len(fieldSecrets(secret)) == 0:
+			// An edit that gives no values, to one with none kept (a draft
+			// still waiting, a disconnected one, or one just moved to
+			// another server, whose old values are not carried): the edit
+			// is kept and it waits for its values under Connected
+			// accounts, as a key does.
+			merged = "(pending)"
+		case exists && prev == "":
+			return fmt.Errorf("%w: it now goes to another server, so its secret values are given again", err)
+		default:
+			return err
+		}
+		s.db.Set(secureAPITable, key, c)
+		s.db.CryptSet(secureAPITable, secretKey, merged)
+		return nil
 	}
 	// Type "none" carries no secret. Persist a placeholder so the
 	// dispatch path's loadSecret check still finds something (and
@@ -1351,6 +1414,9 @@ type PerUserConnection struct {
 	// Owner is whose credential a connKindLent entry is: the person who lent
 	// it, which the save names so two people's "jira" never mix.
 	Owner string `json:"owner,omitempty"`
+	// Fields is a fields credential's form (SetOwnedFields), secrets by
+	// name only.
+	Fields []CredField `json:"fields,omitempty"`
 }
 
 // PerUserConnectionsFor returns the per_user credentials a user can connect, each
@@ -1458,13 +1524,19 @@ func (s *SecureAPI) OwnConnectionsFor(user string) []PerUserConnection {
 			continue
 		}
 		_, _, has := s.CredentialStatusOwned(user, c.Name)
-		out = append(out, PerUserConnection{
+		conn := PerUserConnection{
 			Name:        c.Name,
 			Description: c.Description,
 			Connected:   has,
 			Kind:        ConnKindOwn,
 			Secured:     c.Secured,
-		})
+		}
+		if c.Type == SecureCredFields {
+			// Its form, a line per field: a setting with its value, a
+			// secret by name only (a stored field never holds one).
+			conn.Fields = append([]CredField(nil), c.Fields...)
+		}
+		out = append(out, conn)
 	}
 	return out
 }
@@ -1486,6 +1558,9 @@ func (s *SecureAPI) SetOwnedSecret(owner, name, secret string) error {
 		return fmt.Errorf("%s is a public API and takes no key", name)
 	}
 	c.Owner = owner
+	if strings.TrimSpace(secret) != "" && c.Type == SecureCredFields {
+		return fmt.Errorf("%s is made of fields: its values are set each in its own field, under Connected accounts", name)
+	}
 	if strings.TrimSpace(secret) == "" {
 		s.mu.Lock()
 		s.db.Unset(secureAPITable, secureCredSecretKey(credStoreKey(owner, name)))
@@ -1497,6 +1572,68 @@ func (s *SecureAPI) SetOwnedSecret(owner, name, secret string) error {
 		return err
 	}
 	if !wasEnabled && !hadSecret {
+		return s.SetDisabledOwned(owner, name, false)
+	}
+	return nil
+}
+
+// SetOwnedFields sets the values of one of owner's fields credentials, as
+// its form under Connected accounts gives them: a setting's value as typed,
+// a secret's when one is typed (a blank one keeps what is saved). Every
+// secret field must end with a value. A draft waiting for its values goes
+// live, as SetOwnedSecret does for a key.
+func (s *SecureAPI) SetOwnedFields(owner, name string, values map[string]string) error {
+	if !s.ready() {
+		return fmt.Errorf("secure-api store not initialized (AuthDB unset)")
+	}
+	c, ok := s.LoadUser(owner, name)
+	if !ok {
+		return fmt.Errorf("no such credential")
+	}
+	if c.Type != SecureCredFields {
+		return fmt.Errorf("%s takes one key, not fields", name)
+	}
+	c.Owner = owner
+	given := map[string]string{}
+	for k, v := range values {
+		i := -1
+		for j := range c.Fields {
+			if c.Fields[j].Name == k {
+				i = j
+			}
+		}
+		switch {
+		case i < 0:
+			return fmt.Errorf("%s has no field %q", name, k)
+		case c.Fields[i].Secret:
+			if strings.TrimSpace(v) != "" {
+				given[k] = v
+			}
+		default:
+			c.Fields[i].Value = strings.TrimSpace(v)
+		}
+	}
+	// Here, unlike an edit of its configuration, every secret ends with a
+	// value: one typed now, or one saved before.
+	kept := map[string]string{}
+	if stored, ok := s.loadSecret(credStoreKey(owner, name)); ok {
+		kept = fieldSecrets(stored)
+	}
+	for _, f := range c.Fields {
+		if f.Secret && given[f.Name] == "" && kept[f.Name] == "" {
+			name := f.Label
+			if name == "" {
+				name = f.Name
+			}
+			return fmt.Errorf("give a value for %s", name)
+		}
+	}
+	b, _ := json.Marshal(given)
+	_, wasEnabled, hadSecret := s.CredentialStatusOwned(owner, name)
+	if err := s.Save(c, string(b)); err != nil {
+		return err
+	}
+	if _, _, has := s.CredentialStatusOwned(owner, name); has && !wasEnabled && !hadSecret {
 		return s.SetDisabledOwned(owner, name, false)
 	}
 	return nil
@@ -2724,6 +2861,11 @@ func (s *SecureAPI) internalReachRefusal(c SecureCredential) error {
 		if u = strings.TrimSpace(u); u == "" {
 			continue
 		}
+		if _, _, isConn := connAddress(c); isConn && u == c.BaseURL {
+			// A connection's address is a host and port: its host is
+			// checked as a web address on it would be.
+			u = "https://" + u[strings.Index(u, "://")+3:]
+		}
 		if err := RefuseNonPublicHost(strings.ReplaceAll(u, "*", "x")); err != nil {
 			return fmt.Errorf("a personal credential can reach public addresses only (%v): an administrator sets up credentials for internal services", err)
 		}
@@ -3345,7 +3487,9 @@ func (ac *apiCall) build() bool {
 		for k, v := range hdrs {
 			if str, ok := v.(string); ok {
 				lower := strings.ToLower(k)
-				if lower == "authorization" || lower == "proxy-authorization" {
+				// A field credential's auth is the caller's own, written with
+				// stand-ins that are swapped as it leaves (secure_fields.go).
+				if lower == "proxy-authorization" || (lower == "authorization" && c.Type != SecureCredFields) {
 					continue
 				}
 				if methodsLimited && (lower == "x-http-method-override" || lower == "x-http-method" || lower == "x-method-override") {
@@ -3423,6 +3567,9 @@ func (ac *apiCall) authorize() bool {
 		ac.oauthBearer = tok
 	case SecureCredNone:
 		// Public unauthenticated endpoint — no auth header injected.
+	case SecureCredFields:
+		// The caller wrote where the secrets go, with stand-ins.
+		return ac.swapStandIns()
 	case SecureCredAWS:
 		// Last, over the request as it will be sent: the signature covers
 		// its headers and the hash of its body.
@@ -3461,6 +3608,9 @@ func (ac *apiCall) redactions() {
 		ac.redactList = append(ac.redactList, ac.oauthBearer)
 	}
 	ac.redactList = append(ac.redactList, ac.awsSecrets...)
+	if c.Type == SecureCredFields {
+		ac.redactList = append(ac.redactList, ac.fieldRedactions()...)
+	}
 	// And each one as it appears once encoded: a query-param key sits in the
 	// request URL percent-encoded, and Go's transport errors quote that URL
 	// whole; a JSON body escapes "/" and "+". A key with any of those
@@ -4281,6 +4431,11 @@ func (s *SecureAPI) agentSecretTarget(user string, admin bool, name, secret stri
 			return SecureCredential{}, "", fmt.Errorf("credential %q belongs to the deployment: only an administrator sets its key (Admin > Integrations > API Credentials)", name)
 		}
 		c = g
+	}
+	if c.Type == SecureCredFields {
+		// Its values are typed into its form by the person, never passed
+		// through an agent, which would then have read them.
+		return SecureCredential{}, "", fmt.Errorf("credential %q is made of fields: the person fills its values in on its form", name)
 	}
 	if c.IsPerUser() {
 		return SecureCredential{}, "", fmt.Errorf("credential %q takes each person's own key: it is set on the Account page (Connected accounts)", name)
@@ -6187,7 +6342,20 @@ func (s *SecureAPI) RedactSecretsFor(user, text string) (string, int) {
 		creds = append(creds, s.ListUser(user)...)
 	}
 	for _, c := range creds {
-		if v, ok := s.resolveSecret(c, user); ok && len(strings.TrimSpace(v)) >= minRedactedSecret {
+		v, ok := s.resolveSecret(c, user)
+		if !ok {
+			continue
+		}
+		if c.Type == SecureCredFields {
+			// Each secret field's value, not the object they are kept in.
+			for _, fv := range fieldSecrets(v) {
+				if len(strings.TrimSpace(fv)) >= minRedactedSecret {
+					secrets = append(secrets, known{c.Name, strings.TrimSpace(fv)})
+				}
+			}
+			continue
+		}
+		if len(strings.TrimSpace(v)) >= minRedactedSecret {
 			secrets = append(secrets, known{c.Name, strings.TrimSpace(v)})
 		}
 	}

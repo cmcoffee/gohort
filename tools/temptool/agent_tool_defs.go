@@ -434,20 +434,29 @@ func tempToolNeedsConfirm(tt *TempTool, user ...string) bool {
 			// host and the bytes, not the contents, so it reaches past the
 			// audited fetch the way raw network does, and asks like it.
 			return true
-		case strings.HasPrefix(c, "fetch_via:"):
+		case strings.HasPrefix(c, "fetch_via:") || strings.HasPrefix(c, "connect:"):
 			// A call through a credential: allowlisted, audited, the key kept
 			// server-side. It takes that credential's own tier, as an api tool
 			// on it does. Blanket-true made a shell tool on a quiet credential
 			// ask before every call, so test would never run it, while an api
 			// tool on the same credential ran unattended.
-			cred := strings.TrimSpace(strings.TrimPrefix(c, "fetch_via:"))
+			_, cred, _ := strings.Cut(c, ":")
+			cred = strings.TrimSpace(cred)
 			// A script's method is not known before it runs, so a credential
 			// that asks before writes is asked about for the whole tool.
 			if cr, ok := Secure().Resolve(cred, owner); !ok || cr.AsksAtAll() {
 				return true // unresolvable fails closed
 			}
+		case strings.HasPrefix(c, "secret:"):
+			// A fields credential hands a script stand-ins, never its
+			// secrets, so it takes the credential's own tier, as fetch_via
+			// does; any other kind hands the raw key, and asks.
+			cred := strings.TrimSpace(strings.TrimPrefix(c, "secret:"))
+			if cr, ok := Secure().Resolve(cred, owner); !ok || cr.Type != SecureCredFields || cr.AsksAtAll() {
+				return true
+			}
 		default:
-			return true // secret:<name> hands the raw key to the script, or anything else
+			return true // anything else
 		}
 	}
 	if cred := strings.TrimSpace(tt.Credential); cred != "" {
@@ -812,7 +821,7 @@ func groupedCallRefused(e string) bool {
 // content back: a fetch, a credentialed fetch, or a rendered page.
 func hooksFetch(caps []string) bool {
 	for _, c := range caps {
-		if c == "fetch" || c == "browse_page" || c == "proxy" || strings.HasPrefix(c, "fetch_via:") {
+		if c == "fetch" || c == "browse_page" || c == "proxy" || strings.HasPrefix(c, "fetch_via:") || strings.HasPrefix(c, "connect:") {
 			return true
 		}
 	}

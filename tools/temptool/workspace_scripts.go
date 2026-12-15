@@ -329,7 +329,7 @@ func networkGrantMismatch(tt *TempTool) string {
 	// urllib AND has fetch capability) is a possible authoring smell
 	// but valid in principle (mixed-use tools).
 	for _, c := range tt.HookCapabilities {
-		if c == "fetch" || c == "proxy" || strings.HasPrefix(c, "fetch_via:") {
+		if c == "fetch" || c == "proxy" || strings.HasPrefix(c, "fetch_via:") || strings.HasPrefix(c, "connect:") {
 			return ""
 		}
 	}

@@ -191,6 +191,9 @@ func (T *Extensions) handleCredentials(c *jsonapi.Call) (any, error) {
 		// Added while personal credentials need approval: off until an
 		// administrator approves it, which the row says.
 		AwaitingApproval bool `json:"awaiting_approval"`
+		// Fields are a "fields" credential's fields as its form edits them;
+		// a secret one's value is never here.
+		Fields []credFieldRow `json:"fields,omitempty"`
 	}
 	toRow := func(cred SecureCredential) row {
 		_, _, stored := Secure().CredentialStatusOwned(user, cred.Name)
@@ -207,6 +210,7 @@ func (T *Extensions) handleCredentials(c *jsonapi.Call) (any, error) {
 			LendingLabel:    lendingListLabel(cred),
 			HandoverPending: handoverPending(user, cred.Name),
 			AwaitingApproval: cred.AwaitingApproval,
+			Fields:           credFieldRows(cred.Fields),
 		}
 	}
 	// ?audit=<name> is the owner's own dispatch ledger for their own key.
@@ -302,6 +306,8 @@ type credentialSave struct {
 	ParamName   string    `json:"param_name"`
 	Description string    `json:"description"`
 	Secret      string    `json:"secret"`
+	// Fields is a "fields" credential's list, as its form edits it.
+	Fields []credFieldRow `json:"fields"`
 	// The security fields are the Security panel's (api_security.go).
 	// Pointers, so a form that does not carry them (Edit, Add) leaves
 	// the stored values alone instead of resetting them to off.
@@ -317,9 +323,9 @@ func (T *Extensions) handleCredentialSave(c *jsonapi.Call, body credentialSave) 
 	// Only the simple key-based types are user-managed; OAuth2 (and its
 	// admin-only client config) stays on the admin surface.
 	switch body.Type {
-	case SecureCredBearer, SecureCredHeader, SecureCredQuery, SecureCredBasicAuth, SecureCredNone:
+	case SecureCredBearer, SecureCredHeader, SecureCredQuery, SecureCredBasicAuth, SecureCredNone, SecureCredFields:
 	default:
-		return nil, jsonapi.BadRequest("type must be bearer, header, query, basic_auth, or none")
+		return nil, jsonapi.BadRequest("type must be bearer, header, query, basic_auth, fields, or none")
 	}
 	// Owner = the calling user: Save keys this into the user's namespace, so
 	// it can never touch a global (admin) credential of the same name.
@@ -330,6 +336,12 @@ func (T *Extensions) handleCredentialSave(c *jsonapi.Call, body credentialSave) 
 		ParamName:   strings.TrimSpace(body.ParamName),
 		Description: strings.TrimSpace(body.Description),
 		Owner:       user,
+	}
+	// A field credential's secret is its secret fields' values, the ones
+	// typed this time (a blank one keeps what is saved).
+	secret := body.Secret
+	if cred.Type == SecureCredFields {
+		cred.Fields, secret = credFieldsFrom(body.Fields)
 	}
 	// A NEW one answers to the administrator's policy for personal
 	// credentials (core/governance): refused, held for approval, or live.
@@ -371,7 +383,7 @@ func (T *Extensions) handleCredentialSave(c *jsonapi.Call, body credentialSave) 
 	// pending draft (disabled, no real secret) and the user is now providing
 	// one, flip it live so saving the secret is all it takes.
 	_, wasEnabled, hadSecret := Secure().CredentialStatusOwned(user, cred.Name)
-	if err := Secure().Save(cred, body.Secret); err != nil {
+	if err := Secure().Save(cred, secret); err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
 	if hold {
@@ -384,7 +396,7 @@ func (T *Extensions) handleCredentialSave(c *jsonapi.Call, body credentialSave) 
 	if cur, ok := Secure().LoadUser(user, cred.Name); ok && cur.AwaitingApproval {
 		hold = true
 	}
-	if !hold && !wasEnabled && !hadSecret && strings.TrimSpace(body.Secret) != "" {
+	if !hold && !wasEnabled && !hadSecret && strings.TrimSpace(secret) != "" {
 		if err := Secure().SetDisabledOwned(user, cred.Name, false); err != nil {
 			return nil, jsonapi.BadRequest(err.Error())
 		}
@@ -1864,6 +1876,18 @@ func (T *Extensions) handleGlobalToolAdopt(c *jsonapi.Call, body *struct {
 func credentialEditFields() []ui.FormField {
 	var out []ui.FormField
 	for _, f := range credentialFormFields() {
+		if f.Field == "fields" {
+			// Its secret values are set under Connected accounts too, a line
+			// per field: here, only what the login is made of.
+			var cols []ui.FormField
+			for _, col := range f.Columns {
+				if col.Field != "secret_value" {
+					cols = append(cols, col)
+				}
+			}
+			f.Columns = cols
+			f.Help += " Its values are filled in under Connected accounts below, a line per field, where you also change or remove them."
+		}
 		if f.Field == "secret" {
 			out = append(out, ui.FormField{Type: "header", Label: "Key", ShowWhen: f.ShowWhen,
 				Help:  "Set this API's key under Connected accounts, beside every other key you hold. That is also where you replace or remove it.",
@@ -1888,8 +1912,22 @@ func credentialFormFields() []ui.FormField {
 			{Value: "header", Label: "Custom header"},
 			{Value: "query", Label: "Query param"},
 			{Value: "basic_auth", Label: "HTTP Basic (user:pass)"},
+			{Value: "fields", Label: "Fields (a login your tools use)"},
 			{Value: "none", Label: "No auth (public API)"},
 		}},
+		{Field: "fields", Label: "Fields", Type: "rows", ShowWhen: "type:fields", AddLabel: "+ Add field",
+			Help:   "What the login is made of: a username, a password, an account id. A tool reads a setting as it is, and never sees a secret.",
+			Detail: "A tool asks for a secret with gohort.secret(\"<name>\") and gets a stand-in: a string made for that run, which gohort swaps for the real value only as a request leaves for this credential's server. Sent anywhere else, it means nothing. What comes back is checked for the real value, which is masked. For a login over a connection rather than the web (a mail server, say), give the Base URL as tls://host:port, or starttls://host:port for a server that starts in plain text: a tool then opens it with gohort.connect, gohort makes it secure, and the stand-ins are swapped only once it is.",
+			Columns: []ui.FormField{
+				{Field: "name", Label: "Name", Placeholder: "password", Width: 2},
+				{Field: "label", Label: "Label", Placeholder: "Password", Width: 2},
+				{Field: "kind", Label: "Kind", Type: "select", Default: "setting", Options: []ui.SelectOption{
+					{Value: "setting", Label: "Setting"},
+					{Value: "secret", Label: "Secret"},
+				}},
+				{Field: "value", Label: "Value", Width: 3, HideWhen: "kind:secret"},
+				{Field: "secret_value", Label: "Value", Type: "password", Placeholder: "Leave blank to keep the saved one", Width: 3, HideWhen: "kind:setting"},
+			}},
 		{Field: "param_name", Label: "Header / Param name", Placeholder: "X-Api-Key or api_key", ShowWhen: "type:header|query"},
 		{Field: "base_url", Label: "Base URL", Placeholder: "https://api.example.com", Help: "The server this credential talks to. Requests are allowed only under this host."},
 		{Field: "also_covers", Label: "Also covers", Type: "tags", Placeholder: "https://github.com", Help: "Other servers the same key goes to, e.g. https://github.com beside https://api.github.com. Each is a whole server: any path on it.",
@@ -3620,4 +3658,53 @@ func triggerCount(triggers []string) string {
 	default:
 		return fmt.Sprintf("%d triggers", n)
 	}
+}
+
+// credFieldRow is one field of a "fields" credential as its form edits it:
+// Kind is "setting" or "secret", and SecretValue is what was typed for a
+// secret one this time, never sent back.
+type credFieldRow struct {
+	Name        string `json:"name"`
+	Label       string `json:"label,omitempty"`
+	Kind        string `json:"kind"`
+	Value       string `json:"value,omitempty"`
+	SecretValue string `json:"secret_value,omitempty"`
+}
+
+// credFieldRows is a field credential's fields for its form.
+func credFieldRows(fields []CredField) []credFieldRow {
+	var out []credFieldRow
+	for _, f := range fields {
+		r := credFieldRow{Name: f.Name, Label: f.Label, Kind: "setting", Value: f.Value}
+		if f.Secret {
+			r.Kind = "secret" // its Value is never in the record
+		}
+		out = append(out, r)
+	}
+	return out
+}
+
+// credFieldsFrom is the form's rows as the credential's fields, and the
+// secret values typed this time as the JSON object Save merges over the
+// saved ones. A row with no name is a row left empty.
+func credFieldsFrom(rows []credFieldRow) ([]CredField, string) {
+	var fields []CredField
+	given := map[string]string{}
+	for _, r := range rows {
+		name := strings.TrimSpace(r.Name)
+		if name == "" {
+			continue
+		}
+		f := CredField{Name: name, Label: strings.TrimSpace(r.Label), Secret: r.Kind == "secret"}
+		if f.Secret {
+			if r.SecretValue != "" {
+				given[name] = r.SecretValue
+			}
+		} else {
+			f.Value = strings.TrimSpace(r.Value)
+		}
+		fields = append(fields, f)
+	}
+	b, _ := json.Marshal(given)
+	return fields, string(b)
 }

@@ -1533,10 +1533,11 @@ func customAppRecipeDeps(spec AppSpec, owner string, ownsAgent bool) []ArtifactS
 	capCreds := func(caps []string) {
 		for _, c := range caps {
 			c = strings.TrimSpace(c)
-			if !strings.HasPrefix(c, "fetch_via:") {
+			method, cred, _ := strings.Cut(c, ":")
+			if method != "fetch_via" && method != "connect" {
 				continue
 			}
-			if cred := strings.TrimSpace(strings.TrimPrefix(c, "fetch_via:")); exportableCredential(cred) {
+			if cred = strings.TrimSpace(cred); exportableCredential(cred) {
 				add("credential", cred, "")
 			}
 		}

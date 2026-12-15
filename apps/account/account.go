@@ -326,6 +326,9 @@ type connectionSave struct {
 	// Owner is who lent the credential, on a connection of kind "lent" (a key
 	// somebody lent this user; core names it connKindLent).
 	Owner string `json:"owner,omitempty"`
+	// Fields are a fields credential's values by field name, from its form:
+	// a blank secret keeps what is saved.
+	Fields map[string]string `json:"fields,omitempty"`
 }
 
 // handleConnectionSave sets or clears the user's secret for one integration,
@@ -337,6 +340,13 @@ func (T *Account) handleConnectionSave(c *jsonapi.Call, body connectionSave) (an
 	if body.Kind == ConnKindOwn {
 		if body.Secured != nil {
 			return nil, jsonapi.BadRequest("this credential's reach is set under Integrations")
+		}
+		// A credential made of fields is filled in field by field.
+		if body.Fields != nil && !body.Disconnect {
+			if err := Secure().SetOwnedFields(user, body.Name, body.Fields); err != nil {
+				return nil, jsonapi.BadRequest(err.Error())
+			}
+			return jsonapi.Empty(http.StatusNoContent), nil
 		}
 		// Only an explicit Disconnect removes the key. A blank save is a
 		// mistake to refuse, not a request to wipe what is stored.

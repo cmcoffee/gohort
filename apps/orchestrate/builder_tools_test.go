@@ -737,3 +737,86 @@ func TestFleetHiddenCoversRetiredSeedsAndAppTemplates(t *testing.T) {
 		}
 	}
 }
+
+// Builder drafts a credential made of fields for a tool's login: the person
+// is shown a card naming what they type, Builder is told how a script reaches
+// it, and nothing Builder sends can set a secret.
+func TestBuilderDraftsALoginMadeOfFields(t *testing.T) {
+	_, udb, user := newTestOrchestrate(t)
+	pinRootDB(t)
+	AuthDB().Set(AuthTable, "user:"+user, AuthUser{Username: user, Admin: true})
+	buf := &syncBuf{}
+	turn := &chatTurn{user: user, udb: udb, sse: &sseWriter{live: buf}, session: &ChatSession{ID: "s1"}}
+	draft := draftAPICredentialToolDef(turn).Handler
+	out, err := draft(context.Background(), map[string]any{"name": "mail", "type": "fields", "base_url": "tls://mail.example.org:993",
+		"fields": []any{
+			map[string]any{"name": "username", "label": "User name", "value": "pat"},
+			map[string]any{"name": "password", "label": "Password", "secret": true, "value": "typed-by-builder"},
+		}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"secret:mail", "connect:mail"`, `gohort.connect("mail")`, "the Password under Extensions › Connected accounts", "check_credential(\"mail\")"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the reply does not say %q:\n%s", want, out)
+		}
+	}
+	if s := buf.String(); !strings.Contains(s, `"cred_type":"fields"`) || !strings.Contains(s, `"text":"the Password"`) {
+		t.Errorf("the card: %s", s)
+	}
+	// The card sends the person to where a fields credential is filled in.
+	if !strings.Contains(orchestrateWebAssets, "window.location.href = isFields ? '/extensions#connected-accounts' : '/gateways';") {
+		t.Error("the setup card does not open Connected accounts for a fields draft")
+	}
+	c, ok := Secure().LoadUser(user, "mail")
+	if !ok || !c.Disabled || len(c.Fields) != 2 || c.Fields[0].Value != "pat" || c.Fields[1].Value != "" {
+		t.Fatalf("the draft: %+v", c)
+	}
+	if _, _, has := Secure().CredentialStatusOwned(user, "mail"); has {
+		t.Error("the draft reads as having its values")
+	}
+	// check_credential names the fields, the setting with its value, the
+	// secret only by name, and says how a script reaches it.
+	check, _ := checkCredentialToolDef(turn).Handler(context.Background(), map[string]any{"name": "mail"})
+	if !strings.Contains(check, `fields: username="pat", password (secret)`) || !strings.Contains(check, `"connect:mail"`) || strings.Contains(check, "url_template") {
+		t.Errorf("check_credential:\n%s", check)
+	}
+	// The person types the value; it is never Builder's to see.
+	if err := Secure().SetOwnedFields(user, "mail", map[string]string{"password": "the-real-one"}); err != nil {
+		t.Fatal(err)
+	}
+	check, _ = checkCredentialToolDef(turn).Handler(context.Background(), map[string]any{"name": "mail"})
+	if strings.Contains(check, "the-real-one") || strings.Contains(check, "typed-by-builder") {
+		t.Errorf("check_credential shows a secret:\n%s", check)
+	}
+	// A website login is reached through gohort.fetch, not a connection.
+	out, _ = draft(context.Background(), map[string]any{"name": "portal", "type": "fields", "base_url": "https://portal.example.org",
+		"fields": []any{map[string]any{"name": "token", "secret": true}}})
+	if !strings.Contains(out, `["secret:portal"]`) || !strings.Contains(out, "gohort.fetch") || !strings.Contains(out, "the token under Extensions › Connected accounts") {
+		t.Errorf("a website login:\n%s", out)
+	}
+	// A draft with nothing for the person to type is refused.
+	if _, err := draft(context.Background(), map[string]any{"name": "plain", "type": "fields", "base_url": "https://example.org",
+		"fields": []any{map[string]any{"name": "region", "value": "eu"}}}); err == nil {
+		t.Error("a draft with no secret field was saved")
+	}
+}
+
+func TestFieldsSecretLabel(t *testing.T) {
+	c := SecureCredential{Fields: []CredField{{Name: "user"}, {Name: "app_password", Secret: true}, {Name: "pin", Label: "PIN", Secret: true}, {Name: "key", Secret: true}}}
+	if got := fieldsSecretLabel(c); got != "the app password, the PIN and the key" {
+		t.Errorf("%q", got)
+	}
+	// A server that starts in plain text is a connection too.
+	c.Name, c.BaseURL = "outbound", "starttls://smtp.example.org:587"
+	if n := fieldsBuildNote(c); !strings.Contains(n, `"connect:outbound"`) || !strings.Contains(n, `gohort.connect("outbound")`) {
+		t.Errorf("a starttls server: %s", n)
+	}
+	// A draft held for an administrator says both steps.
+	if r := draftFieldsReply(c, true); !strings.Contains(r, "administrator approves") || !strings.Contains(r, "both steps") {
+		t.Errorf("a held draft: %s", r)
+	}
+	if r := draftFieldsReply(c, false); strings.Contains(r, "administrator") {
+		t.Errorf("an unheld draft: %s", r)
+	}
+}

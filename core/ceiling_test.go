@@ -151,7 +151,14 @@ const (
 	// the getting-started card). It writes the account record and draws on
 	// the dashboard, both unexported here; the rule for a name is
 	// core/displayname's and the steps are core/gettingstarted's.
-	coreFileCeiling = 202
+	//
+	// 202 -> 203 (credentials made of fields): core/secure_fields.go, the
+	// stand-ins a tool gets for a field credential's secrets. They are
+	// swapped and masked inside dispatch (apiCall's auth and redaction
+	// phases), handed out by the sandbox hook and held to the run's session,
+	// all unexported here. The connection relay (phase 2) goes in the same
+	// file, not a new one.
+	coreFileCeiling = 203
 
 	// coreExportCeiling is the number of exported top-level symbols — funcs,
 	// types, vars, consts. Methods are excluded because they are not what
@@ -449,7 +456,11 @@ const (
 	// same lookup every key goes through, so scope, expiry and revocation are
 	// the key's own. The protocol lives in core/oauthsrv, which core cannot
 	// import; the rest of its surface here is a method (StoreRef).
-	coreExportCeiling = 2453
+	// 2454-2455: SecureCredFields and CredField, the credential type made of
+	// fields and one field of it, which the person's credential form saves
+	// (apps/extensions). Everything else of it is unexported (HEAD stood at
+	// the edge of the slack, 2478).
+	coreExportCeiling = 2455
 
 	// coreExportSlack is a small band on the export count only. A file here
 	// legitimately grows an exported helper or two during ordinary work, and a

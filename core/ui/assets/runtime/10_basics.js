@@ -3621,10 +3621,13 @@
                 ctl.addEventListener('blur', commit);
               } else {
                 ctl = el('input', {
-                  type: c.type === 'number' ? 'number' : 'text',
+                  type: c.type === 'number' ? 'number' : (c.type === 'password' ? 'password' : 'text'),
                   class: 'ui-input',
                   placeholder: c.placeholder || c.label || c.field,
                 });
+                // A password cell is masked, and kept out of the browser's
+                // saved logins (it is a value for something else).
+                if (c.type === 'password') ctl.setAttribute('autocomplete', 'new-password');
                 // A list held in a text cell (a field's choices) reads as one
                 // comma-separated line; the server splits it back.
                 var cellVal = row[c.field];

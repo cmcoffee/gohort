@@ -1,0 +1,830 @@
+package core
+
+// Field credentials and stand-ins (docs/design/tool-credentials.md).
+//
+// A "fields" credential is whatever a tool's login needs: a server, a
+// username, a password, an account id. Plain fields are settings a tool may
+// read. Secret fields never reach the tool: it asks for one and gets a
+// stand-in, a string made for this run that means nothing anywhere else, and
+// uses it where the secret goes (a header, a body, a login line). As the
+// request leaves for a server the credential covers, dispatch swaps the
+// credential's stand-ins for the real values (apiCall.swapStandIns); sent
+// anywhere else, a stand-in goes out as the meaningless string it is. What
+// comes back is masked for every real value a stand-in stood for.
+//
+// The secret values are kept together, as one JSON object, in the
+// credential's existing encrypted secret slot. Nothing about a stand-in is
+// stored: they live in memory, tied to the session that asked, and are
+// forgotten when the run's hook closes.
+
+import (
+	"bufio"
+	"bytes"
+	"context"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"net/url"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/cmcoffee/gohort/core/sourcehooks"
+)
+
+// SecureCredFields is the type of a credential made of declared fields,
+// reached by tools through stand-ins.
+const SecureCredFields = "fields"
+
+// maxCredFields bounds a field credential: a login is a few fields, and a
+// list past this is a mistake, not a login.
+const maxCredFields = 20
+
+// CredField is one field of a field credential. Value is a plain field's
+// value; a secret field's value is never in the record (it is in the
+// credential's encrypted secret, by name).
+type CredField struct {
+	Name   string `json:"name"`
+	Label  string `json:"label,omitempty"`
+	Secret bool   `json:"secret,omitempty"`
+	Value  string `json:"value,omitempty"`
+}
+
+// checkCredFields validates a field credential's declared fields, clearing
+// any value a secret field carries in the record.
+func checkCredFields(c *SecureCredential) error {
+	if c.IsPerUser() {
+		return fmt.Errorf("a fields credential is one person's own login: it cannot take each person's own key")
+	}
+	if len(c.Fields) == 0 {
+		return fmt.Errorf("a fields credential needs at least one field")
+	}
+	if len(c.Fields) > maxCredFields {
+		return fmt.Errorf("a fields credential can have at most %d fields", maxCredFields)
+	}
+	seen := map[string]bool{}
+	for i := range c.Fields {
+		f := &c.Fields[i]
+		f.Name = strings.TrimSpace(f.Name)
+		f.Label = strings.TrimSpace(f.Label)
+		if !validCredName(f.Name) {
+			return fmt.Errorf("field name %q: lowercase letters, digits and underscores only", f.Name)
+		}
+		if seen[f.Name] {
+			return fmt.Errorf("field %q is named twice", f.Name)
+		}
+		seen[f.Name] = true
+		if f.Secret {
+			f.Value = ""
+		}
+	}
+	return nil
+}
+
+// mergeFieldSecrets is the secret to store for a field credential: the
+// values given (blank ones left out by the caller) over the ones kept, for
+// the secret fields the credential declares now. prev is the stored JSON,
+// "" when there is nothing to keep (a new credential, or one moved to
+// another server). Every secret field must end with a value.
+func mergeFieldSecrets(c SecureCredential, prev, given string) (string, error) {
+	kept := map[string]string{}
+	if prev != "" {
+		json.Unmarshal([]byte(prev), &kept)
+	}
+	in := map[string]string{}
+	if strings.TrimSpace(given) != "" {
+		if err := json.Unmarshal([]byte(given), &in); err != nil {
+			return "", fmt.Errorf("a fields credential's secret values are a JSON object of field names to values")
+		}
+	}
+	out := map[string]string{}
+	var missing []string
+	for _, f := range c.Fields {
+		if !f.Secret {
+			continue
+		}
+		if v := in[f.Name]; v != "" {
+			out[f.Name] = v
+		} else if v := kept[f.Name]; v != "" {
+			out[f.Name] = v
+		} else {
+			missing = append(missing, f.Name)
+		}
+	}
+	if len(missing) > 0 {
+		return "", fmt.Errorf("give a value for %s", strings.Join(missing, ", "))
+	}
+	b, _ := json.Marshal(out)
+	return string(b), nil
+}
+
+// fieldSecrets reads a field credential's secret values from its stored
+// secret.
+func fieldSecrets(stored string) map[string]string {
+	m := map[string]string{}
+	json.Unmarshal([]byte(stored), &m)
+	return m
+}
+
+// standIn is what one stand-in stands for: the real value, the credential
+// it belongs to (its store key), and the session that asked for it.
+type standIn struct {
+	credKey string
+	sess    *ToolSession
+	real    string
+}
+
+var standIns = struct {
+	sync.Mutex
+	m map[string]standIn
+}{m: map[string]standIn{}}
+
+// standInPrefix starts every stand-in, so masking and a reader of a log can
+// tell one when they see it.
+const standInPrefix = "gsec_"
+
+// mintStandIn makes a stand-in for real, swapped only in a request through
+// the credential stored under credKey and made by sess. sameLength makes it
+// exactly as long as real (a connection's, where a protocol may count the
+// bytes): "gs" and random letters and digits, which needs a value of
+// connStandInMin or more.
+func mintStandIn(sess *ToolSession, credKey, real string, sameLength bool) (string, error) {
+	var tok string
+	if sameLength {
+		if len(real) < connStandInMin {
+			return "", fmt.Errorf("a value shorter than %d characters cannot be stood in for on a connection", connStandInMin)
+		}
+		r, err := randomAlnum(len(real) - 2)
+		if err != nil {
+			return "", err
+		}
+		tok = "gs" + r
+	} else {
+		b := make([]byte, 16)
+		if _, err := io.ReadFull(rand.Reader, b); err != nil {
+			return "", fmt.Errorf("no randomness for a stand-in: %w", err)
+		}
+		tok = standInPrefix + hex.EncodeToString(b)
+	}
+	standIns.Lock()
+	standIns.m[tok] = standIn{credKey: credKey, sess: sess, real: real}
+	standIns.Unlock()
+	return tok, nil
+}
+
+// forgetStandIns drops stand-ins: a run's, when its hook closes.
+func forgetStandIns(toks []string) {
+	standIns.Lock()
+	for _, t := range toks {
+		delete(standIns.m, t)
+	}
+	standIns.Unlock()
+}
+
+// standInsFor is the stand-ins a request through the credential stored under
+// credKey, made by sess, may swap, and what each stands for. A session must
+// be named: a stand-in is never swapped for a caller that has none.
+func standInsFor(credKey string, sess *ToolSession) map[string]string {
+	out := map[string]string{}
+	if sess == nil {
+		return out
+	}
+	standIns.Lock()
+	for tok, s := range standIns.m {
+		if s.credKey == credKey && s.sess == sess {
+			out[tok] = s.real
+		}
+	}
+	standIns.Unlock()
+	return out
+}
+
+// swapIn replaces each stand-in in s with what it stands for, longest first
+// so no stand-in is a prefix that eats another (all are one length today;
+// this keeps it right if that changes).
+func swapIn(s string, pairs map[string]string) string {
+	if !strings.Contains(s, standInPrefix) {
+		return s
+	}
+	toks := make([]string, 0, len(pairs))
+	for t := range pairs {
+		toks = append(toks, t)
+	}
+	sort.Slice(toks, func(i, j int) bool { return len(toks[i]) > len(toks[j]) })
+	for _, t := range toks {
+		s = strings.ReplaceAll(s, t, pairs[t])
+	}
+	return s
+}
+
+// swapStandIns puts the real values in the request for the stand-ins it
+// carries that belong to this credential and this session: in the headers,
+// the URL and the body. It runs as the request's auth (authorize), after
+// every check on where it goes, and refuses a swap that would change where
+// it goes. A streamed or uploaded body is not looked into.
+func (ac *apiCall) swapStandIns() bool {
+	pairs := standInsFor(credStoreKey(ac.c.Owner, ac.c.Name), ac.sess)
+	if len(pairs) == 0 {
+		return true
+	}
+	for k, vs := range ac.req.Header {
+		for i, v := range vs {
+			vs[i] = swapIn(v, pairs)
+		}
+		ac.req.Header[k] = vs
+	}
+	if raw := ac.req.URL.String(); strings.Contains(raw, standInPrefix) {
+		u, err := url.Parse(swapIn(raw, pairs))
+		if err != nil || !strings.EqualFold(u.Scheme, ac.req.URL.Scheme) || !strings.EqualFold(u.Host, ac.req.URL.Host) {
+			return ac.exit("", fmt.Errorf("credential %q: a stand-in in the URL would change the server it goes to, so it is not sent (put the value in the path or query, encoded with encode=\"url\")", ac.c.Name))
+		}
+		ac.req.URL = u
+	}
+	if ac.body != "" && ac.stream == nil && ac.args[secureUploadArg] == nil && strings.Contains(ac.body, standInPrefix) {
+		nb := swapIn(ac.body, pairs)
+		ac.req.Body = io.NopCloser(strings.NewReader(nb))
+		ac.req.ContentLength = int64(len(nb))
+		ac.req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(nb)), nil }
+	}
+	return true
+}
+
+// fieldRedactions is what a field credential's reply must not show: every
+// secret field's value, and every value one of its stand-ins stands for in
+// this session (an encoded whole as well as the parts).
+func (ac *apiCall) fieldRedactions() []string {
+	var out []string
+	for _, v := range fieldSecrets(ac.secret) {
+		out = append(out, v)
+	}
+	for _, v := range standInsFor(credStoreKey(ac.c.Owner, ac.c.Name), ac.sess) {
+		out = append(out, v)
+	}
+	return out
+}
+
+// credFieldTemplate fills {name} in tmpl with the credential's field values
+// (plain from the record, secret from secrets) and encodes the whole:
+// "" leaves it, "base64", "url" or "hex" encode it. It says whether a
+// secret field went into it, which decides whether the caller gets the
+// value or a stand-in for it. \0, \r and \n written in tmpl are those bytes.
+func credFieldTemplate(c SecureCredential, secrets map[string]string, tmpl, encode string) (string, bool, error) {
+	tmpl = strings.NewReplacer(`\0`, "\x00", `\r`, "\r", `\n`, "\n").Replace(tmpl)
+	var b strings.Builder
+	usedSecret := false
+	for {
+		i := strings.IndexByte(tmpl, '{')
+		if i < 0 {
+			b.WriteString(tmpl)
+			break
+		}
+		j := strings.IndexByte(tmpl[i:], '}')
+		if j < 0 {
+			return "", false, fmt.Errorf("template has a { with no }")
+		}
+		b.WriteString(tmpl[:i])
+		name := strings.TrimSpace(tmpl[i+1 : i+j])
+		f, ok := c.field(name)
+		if !ok {
+			return "", false, fmt.Errorf("credential %q has no field %q", c.Name, name)
+		}
+		if f.Secret {
+			if secrets[name] == "" {
+				return "", false, fmt.Errorf("credential %q has no value for %s yet: it is filled in under Connected accounts", c.Name, name)
+			}
+			usedSecret = true
+			b.WriteString(secrets[name])
+		} else {
+			b.WriteString(f.Value)
+		}
+		tmpl = tmpl[i+j+1:]
+	}
+	out := b.String()
+	switch encode {
+	case "":
+	case "base64":
+		out = base64.StdEncoding.EncodeToString([]byte(out))
+	case "url":
+		out = url.QueryEscape(out)
+	case "hex":
+		out = hex.EncodeToString([]byte(out))
+	default:
+		return "", false, fmt.Errorf("encode is base64, url or hex")
+	}
+	return out, usedSecret, nil
+}
+
+// field is the declared field named name.
+func (c SecureCredential) field(name string) (CredField, bool) {
+	for _, f := range c.Fields {
+		if f.Name == name {
+			return f, true
+		}
+	}
+	return CredField{}, false
+}
+
+// ----------------------------------------------------------------------
+// Connections (phase 2): a field credential whose Base URL is
+// tls://host:port or starttls://host:port is a server a tool talks to over a
+// connection gohort opens. The tool asks the run's relay for it (CONNECT
+// credential.gohort:1 naming the credential in X-Gohort-Credential, its token
+// as the proxy password, the connect:<name> grant) and speaks the protocol in plain text; gohort does the TLS, checking
+// the certificate, and swaps the credential's stand-ins in what the tool
+// sends once the connection is encrypted. A starttls:// one starts plain: the
+// tool says STARTTLS itself and then asks for the upgrade (gohort.starttls),
+// and nothing is swapped before it. What comes back is masked, each real
+// value as asterisks of its own length, so byte counts stay true.
+// ----------------------------------------------------------------------
+
+const (
+	// credConnTarget is the relay's CONNECT target for a credential, named
+	// in the X-Gohort-Credential header (a name is no host or port).
+	credConnTarget = "credential.gohort:1"
+	// connStandInMin is the shortest secret a connection stands in for.
+	connStandInMin = 6
+	// credConnHandshake bounds a TLS handshake.
+	credConnHandshake = 30 * time.Second
+	// credConnHold is how long a stream holds bytes that may be the start
+	// of a value it swaps or masks, before it sends them as they are.
+	credConnHold = 50 * time.Millisecond
+)
+
+// credConnDial opens a connection's TCP leg, public addresses only unless the
+// credential may reach internal ones. credConnRoots are the certificates a
+// connection's TLS trusts (nil: the system's). Variables for tests.
+var (
+	credConnDial = func(ctx context.Context, addr string, public bool) (net.Conn, error) {
+		if public {
+			return sourcehooks.PublicDialer().DialContext(ctx, "tcp", addr)
+		}
+		var d net.Dialer
+		return d.DialContext(ctx, "tcp", addr)
+	}
+	credConnRoots *x509.CertPool
+)
+
+// connAddress is a field credential's connection address: its mode ("tls"
+// or "starttls") and host:port, ok false when it is not a connection.
+func connAddress(c SecureCredential) (mode, hostport string, ok bool) {
+	if c.Type != SecureCredFields {
+		return "", "", false
+	}
+	u, err := url.Parse(strings.TrimSpace(c.BaseURL))
+	if err != nil {
+		return "", "", false
+	}
+	switch m := strings.ToLower(u.Scheme); m {
+	case "tls", "starttls":
+		return m, u.Host, true
+	}
+	return "", "", false
+}
+
+// checkConnAddress holds a connection credential to one server and port.
+func checkConnAddress(c SecureCredential) error {
+	u, _ := url.Parse(strings.TrimSpace(c.BaseURL))
+	host, port, err := net.SplitHostPort(u.Host)
+	switch {
+	case err != nil || host == "" || port == "":
+		return fmt.Errorf("a connection's base_url is tls://host:port or starttls://host:port, with the port")
+	case u.User != nil || strings.Trim(u.Path, "/") != "" || u.RawQuery != "" || u.Fragment != "":
+		return fmt.Errorf("a connection's base_url is a server and port only, nothing after it")
+	case len(c.AlsoCovers) > 0 || len(c.AllowedEndpoints) > 0 || strings.TrimSpace(c.AllowedURLPattern) != "":
+		return fmt.Errorf("a connection goes to its one server: it takes no Also covers or endpoints")
+	}
+	return nil
+}
+
+// randomAlnum is n random letters and digits.
+func randomAlnum(n int) (string, error) {
+	const set = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+	b := make([]byte, n)
+	if _, err := io.ReadFull(rand.Reader, b); err != nil {
+		return "", fmt.Errorf("no randomness for a stand-in: %w", err)
+	}
+	for i := range b {
+		b[i] = set[int(b[i])%len(set)]
+	}
+	return string(b), nil
+}
+
+// connectionRefusal says why sess may not open credential c as a connection
+// for tool, or nil: every check a dispatch makes on who and whether (admit:
+// Disabled, who may use it, the agent's credential scope; Private mode;
+// Secured), and the
+// ones a connection cannot honour (a lend for reads, a list of methods),
+// since what goes over it is out of their reach. A credential that asks
+// before its calls is asked about before the tool runs, as for fetch_via
+// (tempToolNeedsConfirm), not here.
+func (s *SecureAPI) connectionRefusal(sess *ToolSession, c SecureCredential, tool string) error {
+	if _, _, ok := connAddress(c); !ok {
+		return fmt.Errorf("credential %q is not a connection: its base_url would be tls://host:port or starttls://host:port", c.Name)
+	}
+	ac := &apiCall{s: s, c: c, sess: sess, rawURL: c.BaseURL}
+	if !ac.admit() || !ac.online() {
+		return ac.retErr
+	}
+	if err := s.EnforceSecuredBindingFor(sess, c.Name, tool); err != nil {
+		return err
+	}
+	switch {
+	case c.appOwnOnly || readOnlyForUser(c, sessUsername(sess), sessAgentID(sess)):
+		return fmt.Errorf("credential %q is lent to you for reads, and a connection cannot be held to reads", c.Name)
+	case len(c.AllowedMethods) > 0:
+		return fmt.Errorf("credential %q is limited to some methods, and a connection has none to limit", c.Name)
+	}
+	return nil
+}
+
+// streamSwap replaces values in a byte stream as it passes, holding a tail
+// that may be the start of one until more arrives (or credConnHold passes,
+// and it goes as it is). pairs is read on each pass, so a value made after
+// the stream began is swapped too.
+type streamSwap struct {
+	pairs   func() map[string]string
+	pending []byte
+}
+
+func (sw *streamSwap) holding() bool { return len(sw.pending) > 0 }
+
+func (sw *streamSwap) flush() []byte {
+	p := sw.pending
+	sw.pending = nil
+	return p
+}
+
+func (sw *streamSwap) feed(p []byte) []byte {
+	data := append(append([]byte(nil), sw.pending...), p...)
+	sw.pending = nil
+	pairs := sw.pairs()
+	var out []byte
+	for len(data) > 0 {
+		at, from := -1, ""
+		for k := range pairs {
+			if k == "" {
+				continue
+			}
+			if i := bytes.Index(data, []byte(k)); i >= 0 && (at < 0 || i < at || (i == at && len(k) > len(from))) {
+				at, from = i, k
+			}
+		}
+		if at < 0 {
+			break
+		}
+		out = append(out, data[:at]...)
+		out = append(out, pairs[from]...)
+		data = data[at+len(from):]
+	}
+	hold := 0
+	for k := range pairs {
+		for l := len(k) - 1; l > hold; l-- {
+			if l <= len(data) && bytes.HasSuffix(data, []byte(k[:l])) {
+				hold = l
+				break
+			}
+		}
+	}
+	out = append(out, data[:len(data)-hold]...)
+	sw.pending = append([]byte(nil), data[len(data)-hold:]...)
+	return out
+}
+
+// credConn is one connection the relay opened for a run.
+type credConn struct {
+	c         SecureCredential
+	credKey   string
+	sess      *ToolSession
+	host      string
+	tool      net.Conn
+	toolIn    io.Reader // the tool's side, read through the relay's buffer
+	raw       net.Conn  // the TCP leg
+	mu        sync.Mutex
+	up        net.Conn // raw, or TLS over it
+	encrypted bool
+	pausing   bool
+	paused    chan struct{}
+	resume    chan struct{}
+	out, in   *streamSwap
+	secrets   []string // the credential's secret values, read once
+	sent      int64
+	received  int64
+}
+
+func newCredConn(sess *ToolSession, c SecureCredential, host string, tool net.Conn, toolIn io.Reader, raw net.Conn) *credConn {
+	cc := &credConn{c: c, credKey: credStoreKey(c.Owner, c.Name), sess: sess, host: host, tool: tool, toolIn: toolIn,
+		raw: raw, up: raw, paused: make(chan struct{}), resume: make(chan struct{})}
+	if stored, ok := Secure().loadSecret(cc.credKey); ok {
+		for _, v := range fieldSecrets(stored) {
+			cc.secrets = append(cc.secrets, v)
+		}
+	}
+	cc.out = &streamSwap{pairs: func() map[string]string { return standInsFor(cc.credKey, sess) }}
+	cc.in = &streamSwap{pairs: cc.masks}
+	return cc
+}
+
+// masks is each real value a stand-in on this connection could stand for,
+// and the asterisks it reads as coming back.
+func (cc *credConn) masks() map[string]string {
+	out := map[string]string{}
+	add := func(v string) {
+		if len(v) >= minRedactedSecret {
+			out[v] = strings.Repeat("*", len(v))
+		}
+	}
+	for _, v := range cc.secrets {
+		add(v)
+	}
+	for _, v := range standInsFor(cc.credKey, cc.sess) {
+		add(v)
+	}
+	return out
+}
+
+// secure makes the connection TLS, the certificate checked against host.
+// The caller holds no lock and nothing reads or writes the TCP leg meanwhile.
+func (cc *credConn) secure(ctx context.Context) error {
+	cfg := &tls.Config{ServerName: cc.host, RootCAs: credConnRoots, MinVersion: tls.VersionTLS12, InsecureSkipVerify: cc.c.InsecureSkipTLS}
+	// An upgrade woke the reader with a deadline in the past: the handshake
+	// reads the same leg.
+	cc.raw.SetReadDeadline(time.Time{})
+	tc := tls.Client(cc.raw, cfg)
+	hctx, cancel := context.WithTimeout(ctx, credConnHandshake)
+	defer cancel()
+	if err := tc.HandshakeContext(hctx); err != nil {
+		return fmt.Errorf("TLS with %s: %w", cc.host, err)
+	}
+	cc.up, cc.encrypted = tc, true
+	return nil
+}
+
+// upgrade is STARTTLS's second half, once the server has agreed: the reader
+// is paused, the handshake made, and both sides resume over TLS.
+func (cc *credConn) upgrade(ctx context.Context) error {
+	cc.mu.Lock()
+	if cc.encrypted {
+		cc.mu.Unlock()
+		return fmt.Errorf("the connection is already encrypted")
+	}
+	if mode, _, _ := connAddress(cc.c); mode != "starttls" {
+		cc.mu.Unlock()
+		return fmt.Errorf("credential %q is not a starttls:// connection", cc.c.Name)
+	}
+	cc.pausing = true
+	cc.raw.SetReadDeadline(time.Now())
+	cc.mu.Unlock()
+	select {
+	case <-cc.paused:
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+	cc.mu.Lock()
+	err := cc.secure(ctx)
+	cc.pausing = false
+	cc.mu.Unlock()
+	cc.resume <- struct{}{}
+	return err
+}
+
+// pumpIn carries what the server sends to the tool, masked.
+func (cc *credConn) pumpIn(ctx context.Context) {
+	buf := make([]byte, 32<<10)
+	for {
+		cc.mu.Lock()
+		if cc.pausing {
+			cc.mu.Unlock()
+			select {
+			case cc.paused <- struct{}{}:
+			case <-ctx.Done():
+				return
+			}
+			select {
+			case <-cc.resume:
+			case <-ctx.Done():
+				return
+			}
+			continue
+		}
+		up := cc.up
+		if cc.in.holding() {
+			up.SetReadDeadline(time.Now().Add(credConnHold))
+		} else {
+			up.SetReadDeadline(time.Time{})
+		}
+		cc.mu.Unlock()
+		n, err := up.Read(buf)
+		if n > 0 {
+			cc.toTool(cc.in.feed(buf[:n]))
+		}
+		if err != nil {
+			if isTimeoutErr(err) {
+				cc.mu.Lock()
+				p := cc.pausing
+				cc.mu.Unlock()
+				if !p {
+					cc.toTool(cc.in.flush())
+				}
+				continue
+			}
+			cc.toTool(cc.in.flush())
+			if cw, ok := cc.tool.(interface{ CloseWrite() error }); ok {
+				cw.CloseWrite()
+			}
+			return
+		}
+	}
+}
+
+func (cc *credConn) toTool(p []byte) {
+	if len(p) == 0 {
+		return
+	}
+	n, _ := cc.tool.Write(p)
+	cc.mu.Lock()
+	cc.received += int64(n)
+	cc.mu.Unlock()
+}
+
+// pumpOut carries what the tool sends to the server, its stand-ins swapped
+// once the connection is encrypted and never before.
+func (cc *credConn) pumpOut() {
+	buf := make([]byte, 32<<10)
+	for {
+		if cc.out.holding() {
+			cc.tool.SetReadDeadline(time.Now().Add(credConnHold))
+		} else {
+			cc.tool.SetReadDeadline(time.Time{})
+		}
+		n, err := cc.toolIn.Read(buf)
+		if n > 0 {
+			if cc.toUp(buf[:n], false) != nil {
+				return
+			}
+		}
+		if err != nil {
+			if isTimeoutErr(err) {
+				if cc.toUp(nil, true) != nil {
+					return
+				}
+				continue
+			}
+			cc.toUp(nil, true)
+			cc.mu.Lock()
+			if cw, ok := cc.up.(interface{ CloseWrite() error }); ok {
+				cw.CloseWrite()
+			}
+			cc.mu.Unlock()
+			return
+		}
+	}
+}
+
+func (cc *credConn) toUp(p []byte, flush bool) error {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	data := p
+	switch {
+	case flush:
+		data = cc.out.flush()
+	case cc.encrypted:
+		data = cc.out.feed(p)
+	}
+	if len(data) == 0 {
+		return nil
+	}
+	n, err := cc.up.Write(data)
+	cc.sent += int64(n)
+	return err
+}
+
+// relayCredential serves CONNECT credential.gohort:1: the connection a
+// credential stands for, opened by gohort, joined to the run's.
+func (h *SandboxHook) relayCredential(conn net.Conn, br *bufio.Reader, req *http.Request) {
+	if !h.relayProxyAuthorized(req) {
+		relayReply(conn, http.StatusProxyAuthRequired, "this relay is the sandbox run's own: connect with gohort.connect", "Proxy-Authenticate", `Basic realm="gohort"`)
+		return
+	}
+	name := strings.TrimSpace(req.Header.Get("X-Gohort-Credential"))
+	if !h.grantedConnect(name) {
+		relayReply(conn, http.StatusForbidden, fmt.Sprintf("connection %q not granted to this tool: add \"connect:%s\" to hook_capabilities", name, name))
+		return
+	}
+	mapped, err := h.Sess.aliasedCredential(name)
+	if err != nil {
+		relayReply(conn, http.StatusForbidden, err.Error())
+		return
+	}
+	sec := Secure()
+	cred, ok := sec.resolveFor(h.Sess, mapped)
+	if !ok {
+		relayReply(conn, http.StatusNotFound, fmt.Sprintf("no credential named %q", mapped))
+		return
+	}
+	if err := sec.connectionRefusal(h.Sess, cred, h.ToolName); err != nil {
+		relayReply(conn, http.StatusForbidden, err.Error())
+		return
+	}
+	mode, addr, _ := connAddress(cred)
+	host, _, _ := net.SplitHostPort(addr)
+	baseCtx, releaseConn := h.Sess.Network.DeriveCancelCtx(context.Background())
+	defer releaseConn()
+	ctx, cancel := context.WithTimeout(baseCtx, relayTunnelMax)
+	defer cancel()
+	dctx, dcancel := context.WithTimeout(ctx, credConnHandshake)
+	raw, err := credConnDial(dctx, addr, !sec.reachesInternal(cred))
+	dcancel()
+	if err != nil {
+		Log("[hook/connect] %q: could not reach %s: %v", cred.Name, addr, err)
+		relayReply(conn, http.StatusBadGateway, fmt.Sprintf("could not reach %s: %v", addr, err))
+		return
+	}
+	defer raw.Close()
+	_ = conn.SetDeadline(time.Time{})
+	cc := newCredConn(h.Sess, cred, host, conn, br, raw)
+	if mode == "tls" {
+		if err := cc.secure(ctx); err != nil {
+			relayReply(conn, http.StatusBadGateway, err.Error())
+			return
+		}
+	}
+	id, err := randomAlnum(20)
+	if err != nil {
+		relayReply(conn, http.StatusInternalServerError, err.Error())
+		return
+	}
+	h.handedOutMu.Lock()
+	if h.credConns == nil {
+		h.credConns = map[string]*credConn{}
+	}
+	h.credConns[id] = cc
+	h.handedOutMu.Unlock()
+	defer func() {
+		h.handedOutMu.Lock()
+		delete(h.credConns, id)
+		h.handedOutMu.Unlock()
+	}()
+	if _, err := io.WriteString(conn, "HTTP/1.1 200 Connection Established\r\nX-Gohort-Connection: "+id+"\r\n\r\n"); err != nil {
+		return
+	}
+	start := time.Now()
+	go func() { // Private mode on, the bound passed, or the run over: close both
+		<-ctx.Done()
+		conn.Close()
+		raw.Close()
+	}()
+	var wg sync.WaitGroup
+	wg.Add(1)
+	go func() {
+		defer wg.Done()
+		cc.pumpOut()
+	}()
+	cc.pumpIn(ctx)
+	wg.Wait()
+	cc.mu.Lock()
+	sent, received, encrypted := cc.sent, cc.received, cc.encrypted
+	cc.mu.Unlock()
+	sec.recordAudit(SecureAPIAuditEntry{CredentialName: cred.Name, Owner: cred.Owner, DispatchedBy: sessUsername(h.Sess),
+		Agent: sessAgent(h.Sess), Method: "CONNECT", URL: cred.BaseURL, Status: http.StatusOK, ResponseBytes: int(received), Timestamp: start})
+	sec.touch(cred.Name)
+	Log("[hook/connect] %q %s: %s sent, %s received, encrypted=%v, %s", cred.Name, addr, HumanSize(sent), HumanSize(received), encrypted, time.Since(start).Round(time.Millisecond))
+}
+
+// grantedConnect is the exact "connect:<name>" grant: a bare "connect"
+// reaches nothing, as a bare "secret" does not.
+func (h *SandboxHook) grantedConnect(name string) bool {
+	for _, c := range h.Capabilities {
+		if c == "connect:"+name {
+			return true
+		}
+	}
+	return false
+}
+
+// handleStartTLS upgrades one of this run's connections once the server has
+// agreed to STARTTLS: gohort.starttls(sock).
+func (h *SandboxHook) handleStartTLS(conn net.Conn, params map[string]interface{}) {
+	id, _ := params["connection"].(string)
+	h.handedOutMu.Lock()
+	cc := h.credConns[strings.TrimSpace(id)]
+	h.handedOutMu.Unlock()
+	if cc == nil {
+		writeHookError(conn, "starttls: no open connection of this run by that id")
+		return
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), credConnHandshake)
+	defer cancel()
+	if err := cc.upgrade(ctx); err != nil {
+		writeHookError(conn, "starttls: "+err.Error())
+		return
+	}
+	writeHookResult(conn, map[string]interface{}{"encrypted": true})
+}

@@ -855,7 +855,7 @@ func (s *SecureAPI) OpenConnectionStream(sess *ToolSession, c SecureCredential, 
 // draft) moves nothing, and says so.
 func (s *SecureAPI) MoveCredentialToConnection(db Database, name string, c Connector, setting string, addresses []string) (bool, error) {
 	cred, ok := s.Load(name)
-	if !ok || cred.Owner != "" || cred.IsPerUser() || (cred.Type == SecureCredAWS && cred.AWSMachine) {
+	if !ok || cred.Owner != "" || cred.IsPerUser() || cred.Type == SecureCredFields || (cred.Type == SecureCredAWS && cred.AWSMachine) {
 		return false, nil
 	}
 	sec, ok := s.loadSecret(name)

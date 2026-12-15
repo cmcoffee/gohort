@@ -991,7 +991,11 @@
         fetch('api/console/credential-update/apply', {
           method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)
         })
-          .then(function(r) { if (!r.ok) throw new Error('HTTP ' + r.status); settle('Applied: the credential was updated (secret preserved).', true); })
+          .then(function(r) {
+            // The server says why it refused: shown, not just the status.
+            if (!r.ok) return r.text().then(function(t) { throw new Error((t || '').trim() || ('HTTP ' + r.status)); });
+            settle('Applied: the credential was updated (secret preserved).', true);
+          })
           .catch(function(err) {
             approve.disabled = false; deny.disabled = false;
             window.uiAlert('Could not apply the update: ' + String(err && err.message || err));
@@ -1094,10 +1098,16 @@
       // credentials, so they finish it themselves — no admin, no inline secret
       // modal. Point them to their surface and stop here.
       if (data.owned === '1') {
-        msg.querySelector('.ui-orch-connect-title').textContent = 'API credential "' + name + '" needs your key';
-        sub.textContent = 'It is now in your API credentials. Open Extensions > My API credentials and save ' + secretLabel + ': it goes live automatically once you save the secret.';
-        btn.textContent = 'Open My API credentials';
-        btn.addEventListener('click', function() { window.location.href = '/gateways'; });
+        msg.querySelector('.ui-orch-connect-title').textContent = data.cred_type === 'fields'
+          ? 'Credential "' + name + '" needs your values' : 'API credential "' + name + '" needs your key';
+        // A fields credential's values are filled in under Connected
+        // accounts, a line each; a key on My API credentials.
+        var isFields = data.cred_type === 'fields';
+        sub.textContent = isFields
+          ? 'It is now under your Connected accounts. Open it and fill in ' + secretLabel + ': it goes live once you save them.'
+          : 'It is now in your API credentials. Open Extensions > My API credentials and save ' + secretLabel + ': it goes live automatically once you save the secret.';
+        btn.textContent = isFields ? 'Open Connected accounts' : 'Open My API credentials';
+        btn.addEventListener('click', function() { window.location.href = isFields ? '/extensions#connected-accounts' : '/gateways'; });
         return {wrap: wrap, body: null};
       }
       // Stamps the stored block too, so the card stays settled across

@@ -65,7 +65,7 @@ func boundCredentialTools(sess *ToolSession, cred string) []string {
 		}
 		hit := tt.Credential == cred
 		for _, c := range tt.HookCapabilities {
-			if c == "fetch_via:"+cred {
+			if c == "fetch_via:"+cred || c == "connect:"+cred {
 				hit = true
 			}
 		}

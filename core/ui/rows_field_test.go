@@ -168,6 +168,21 @@ func TestRowsSupportsAComboColumn(t *testing.T) {
 	}
 }
 
+// A password cell is masked as it is typed, and kept out of the browser's
+// saved logins: it holds a value for something else (a credential's secret
+// field), not the person's sign-in here.
+func TestRowsSupportsAPasswordColumn(t *testing.T) {
+	src := readRuntimeFile(t, "10_basics.js")
+	for _, want := range []string{
+		"(c.type === 'password' ? 'password' : 'text')",
+		"if (c.type === 'password') ctl.setAttribute('autocomplete', 'new-password');",
+	} {
+		if !strings.Contains(src, want) {
+			t.Errorf("a password column is not drawn masked; missing %q", want)
+		}
+	}
+}
+
 // Row-scoped conditions. A row that has settled into a kind where the
 // other columns do not apply should not keep offering them: a control
 // somebody can change and be ignored for is worse than one that is not
