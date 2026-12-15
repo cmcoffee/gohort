@@ -130,7 +130,14 @@ func peerExecFor(ctx context.Context, a Appliance) func(string) (string, error) 
 		// The peer returns the capture whole (see spillCapture); it is
 		// spilled HERE, so the output_id the agent gets back is one this
 		// instance can page and grep.
-		out, err := PeerExec(ctx, peer, a.RemoteID, cmd)
+		// The sudo and root passwords saved on THIS record go with a command
+		// that runs as root, and with no other: the far side gives a peer's
+		// command only what the peer sent, never the system's own.
+		var sudo, root string
+		if sudoWord.MatchString(cmd) {
+			sudo, root = a.SudoPassword, a.RootPassword
+		}
+		out, err := PeerExec(ctx, peer, a.RemoteID, cmd, sudo, root)
 		return spillPeerCapture(out), err
 	}
 }
@@ -326,7 +333,7 @@ type peerGrantReq struct {
 // what this transport exists to prevent. The protection is the grant: a key
 // reaches only the appliances named on it, and nothing else on this machine.
 func (T *Servitor) registerPeerExec() {
-	PeerExecFunc = func(ctx context.Context, user, applianceID, command string) (string, error) {
+	PeerExecFunc = func(ctx context.Context, user, applianceID, command, sudoPassword, rootPassword string) (string, error) {
 		udb := UserDB(T.DB, user)
 		if udb == nil {
 			return "", fmt.Errorf("no store for %q", user)
@@ -355,14 +362,14 @@ func (T *Servitor) registerPeerExec() {
 		if err != nil {
 			return "", fmt.Errorf("connecting to %s: %w", applianceLabel(a.Name, a.ID), err)
 		}
-		// With the system's own elevation, as a command run on it here gets:
-		// a command with sudo in it is given the sudo password, or runs
-		// through su with root's, from this system's record. Both passwords
-		// live here, set where the system is reached, as its login password
-		// is; the caller never holds them, and they are masked out of the
-		// output before it goes back. Without this, sudo through a peer had
-		// nothing to answer its prompt with.
-		return execOverSSHAs(ctx, client, command, elevationOf(a))
+		// With the passwords the PEER sent, never this system's own: a
+		// command with sudo in it is given the sudo password sent, or runs
+		// through su with the root password sent, and either is masked out of
+		// the output. The saved ones stay here because a peer's command could
+		// read them: it runs raw, so it can put a sudo of its own in the
+		// account's startup files, and the next sudo run hands that the
+		// password. A peer that brings the password learns nothing new.
+		return execOverSSHAs(ctx, client, command, elevation{sudo: sudoPassword, root: rootPassword})
 	}
 }
 

@@ -108,7 +108,7 @@ func TestAPeerKeyReachesNoInvestigatorAndNoKnowledge(t *testing.T) {
 func TestPeerExecRefusesAnUngrantedAppliance(t *testing.T) {
 	prev := PeerExecFunc
 	ran := false
-	PeerExecFunc = func(context.Context, string, string, string) (string, error) {
+	PeerExecFunc = func(context.Context, string, string, string, string, string) (string, error) {
 		ran = true
 		return "", nil
 	}
@@ -260,7 +260,7 @@ func TestPeerExecIsRateLimitedSeparately(t *testing.T) {
 	}
 	prev := PeerExecFunc
 	ran := 0
-	PeerExecFunc = func(context.Context, string, string, string) (string, error) {
+	PeerExecFunc = func(context.Context, string, string, string, string, string) (string, error) {
 		ran++
 		return "ok", nil
 	}
@@ -276,5 +276,36 @@ func TestPeerExecIsRateLimitedSeparately(t *testing.T) {
 	}
 	if lastCode != http.StatusTooManyRequests || ran != peerExecRatePerMin {
 		t.Errorf("call %d → %d after %d ran, want 429 once %d have run", peerExecRatePerMin+1, lastCode, ran, peerExecRatePerMin)
+	}
+}
+
+// The passwords a peer sends with a command reach the run that uses them,
+// and a command sent without them runs with none.
+func TestPeerExecPassesOnThePasswordsSent(t *testing.T) {
+	peerImageDB(t)
+	pk, _ := MintPeerKey("mac", []string{PeerCapExec}, 0)
+	pk, err := SetPeerKeyScope(pk.ID, "user1", []string{"app-1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prev := PeerExecFunc
+	var gotSudo, gotRoot string
+	PeerExecFunc = func(_ context.Context, _, _, _, sudo, root string) (string, error) {
+		gotSudo, gotRoot = sudo, root
+		return "ok", nil
+	}
+	t.Cleanup(func() { PeerExecFunc = prev })
+	auth := peerAuth(t, pk)
+	for _, c := range []struct{ body, sudo, root string }{
+		{`{"appliance_id":"app-1","command":"sudo id","sudo_password":"s-pw","root_password":"r-pw"}`, "s-pw", "r-pw"},
+		{`{"appliance_id":"app-1","command":"id"}`, "", ""},
+	} {
+		r := httptest.NewRequest(http.MethodPost, "/api/peer/v1/exec", strings.NewReader(c.body))
+		r.Header.Set("Authorization", "Bearer "+auth)
+		w := httptest.NewRecorder()
+		HandlePeerExec(w, r)
+		if w.Code != http.StatusOK || gotSudo != c.sudo || gotRoot != c.root {
+			t.Errorf("%s: %d, sudo %q root %q", c.body, w.Code, gotSudo, gotRoot)
+		}
 	}
 }

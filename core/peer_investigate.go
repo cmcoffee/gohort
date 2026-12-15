@@ -91,7 +91,14 @@ func peerMissingCapErr(p RemotePeer, want string) error {
 // classified and approved this command, and running it through a second,
 // different policy would make a peer-reached appliance behave unlike a local
 // one — which is the whole property this transport exists to provide.
-var PeerExecFunc func(ctx context.Context, user, applianceID, command string) (string, error)
+//
+// sudoPassword and rootPassword are what the CALLER sent for a command run
+// as root, the only ones such a command is given: a system's own saved
+// passwords stay with it and are never handed to a peer's command, which
+// could read them (a sudo of its own in the account's startup files is
+// enough). A peer that wants root brings the password itself, so it learns
+// nothing it did not already hold.
+var PeerExecFunc func(ctx context.Context, user, applianceID, command, sudoPassword, rootPassword string) (string, error)
 
 // peerExecTimeout bounds one command. Matches servitor's own per-command cap
 // closely enough that a command which would time out locally times out here.
@@ -129,8 +136,10 @@ func HandlePeerExec(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var body struct {
-		ApplianceID string `json:"appliance_id"`
-		Command     string `json:"command"`
+		ApplianceID  string `json:"appliance_id"`
+		Command      string `json:"command"`
+		SudoPassword string `json:"sudo_password"`
+		RootPassword string `json:"root_password"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
 		peerDeny(w, http.StatusBadRequest, "bad request body: "+err.Error())
@@ -159,7 +168,7 @@ func HandlePeerExec(w http.ResponseWriter, r *http.Request) {
 	ctx, cancel := context.WithTimeout(r.Context(), peerExecTimeout)
 	defer cancel()
 	started := time.Now()
-	out, err := PeerExecFunc(ctx, k.Owner, id, cmd)
+	out, err := PeerExecFunc(ctx, k.Owner, id, cmd, body.SudoPassword, body.RootPassword)
 	// The outcome, on its own line, so a grep for one key's activity shows what
 	// happened as well as what was asked.
 	if err != nil {
@@ -187,14 +196,23 @@ func HandlePeerExec(w http.ResponseWriter, r *http.Request) {
 }
 
 // PeerExec runs one command on a peer's appliance and returns its output.
-func PeerExec(ctx context.Context, p RemotePeer, applianceID, command string) (string, error) {
+// sudoPassword and rootPassword go with it for a command run as root (see
+// PeerExecFunc); empty, none is sent.
+func PeerExec(ctx context.Context, p RemotePeer, applianceID, command, sudoPassword, rootPassword string) (string, error) {
 	if strings.TrimSpace(p.BaseURL) == "" || strings.TrimSpace(p.Key) == "" {
 		return "", fmt.Errorf("peer %q is not configured with a URL and key", p.Name)
 	}
 	if !p.Offers(PeerCapExec) {
 		return "", peerMissingCapErr(p, PeerCapExec)
 	}
-	payload, _ := json.Marshal(map[string]string{"appliance_id": applianceID, "command": command})
+	body := map[string]string{"appliance_id": applianceID, "command": command}
+	if sudoPassword != "" {
+		body["sudo_password"] = sudoPassword
+	}
+	if rootPassword != "" {
+		body["root_password"] = rootPassword
+	}
+	payload, _ := json.Marshal(body)
 	base := strings.TrimRight(strings.TrimSpace(p.BaseURL), "/")
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, base+"/api/peer/v1/exec", strings.NewReader(string(payload)))
 	if err != nil {

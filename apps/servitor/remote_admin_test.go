@@ -30,7 +30,7 @@ func TestOnlyAnAdminPointsASystemAtAPeer(t *testing.T) {
 	post := func(user, remoteID string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		routed(app)(w, reqAs(t, http.MethodPost, "/api/appliances", user,
-			`{"type":"remote","name":"web","peer_name":"den","remote_id":"`+remoteID+`"}`))
+			`{"type":"remote","name":"web","peer_name":"den","remote_id":"`+remoteID+`","sudo_password":"stub-sudo"}`))
 		return w
 	}
 	if w := post("alice", "web-1"); w.Code != http.StatusForbidden {
@@ -41,6 +41,14 @@ func TestOnlyAnAdminPointsASystemAtAPeer(t *testing.T) {
 	}
 	if w := post("root", "web-1"); w.Code != http.StatusOK {
 		t.Errorf("the admin making an offered one: %d %s", w.Code, w.Body.String())
+	}
+	// The remote system keeps its own sudo password: the peer lends none of
+	// its own to a command sent from here.
+	udb := UserDB(app.DB, "root")
+	keys := udb.Keys(applianceTable)
+	var made Appliance
+	if len(keys) != 1 || !udb.Get(applianceTable, keys[0], &made) || made.SudoPassword != "stub-sudo" {
+		t.Errorf("the remote system's sudo password was not kept: %v %+v", keys, made)
 	}
 
 	// One a non-admin made before the rule runs nothing.

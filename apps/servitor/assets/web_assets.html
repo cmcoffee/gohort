@@ -1057,16 +1057,28 @@
            '(the file without .pub). If it has a passphrase, put the passphrase in Password. Both are stored ' +
            'in the server database and never shown again. With neither, an administrator\'s system uses the ' +
            'server\'s own SSH key.']),
+      ]);
+      // The root passwords, for a system reached over SSH and for one on a
+      // peer alike: a peer's own saved passwords are never given to a command
+      // sent from here, so a remote system brings its own.
+      var elevHint = el('div', {class: 'ui-form-hint'}, []);
+      var elevSection = el('div', {class: 'ui-servitor-app-section'}, [
         el('label', {}, ['Sudo password']), sudoPassIn,
         rec.has_sudo_password ? el('label', {class: 'ui-servitor-inline'}, [clearSudoIn, ' Remove the saved sudo password']) : null,
         el('label', {}, ['Root password']), rootPassIn,
         rec.has_root_password ? el('label', {class: 'ui-servitor-inline'}, [clearRootIn, ' Remove the saved root password']) : null,
-        el('div', {class: 'ui-form-hint'},
-          ['For commands that run as root. With a sudo password, a command run with sudo gets it from servitor; ' +
-           'with only a root password, the command runs through su and servitor types it. The agent never sees ' +
-           'either: it is not in what it is told, in the command it writes, or in what comes back (masked if a ' +
-           'command prints it). Stored like the password and never shown again.']),
+        elevHint,
       ]);
+      var elevHintText = {
+        ssh: 'For commands that run as root. With a sudo password, a command run with sudo gets it from servitor; ' +
+          'with only a root password, the command runs through su and servitor types it. The agent never sees ' +
+          'either: it is not in what it is told, in the command it writes, or in what comes back (masked if a ' +
+          'command prints it). Stored like the password and never shown again.',
+        remote: 'For commands that run as root on the system over there. A command run with sudo sends these with ' +
+          'it, and the peer uses them for that command alone: it never gives a command from here the passwords ' +
+          'saved on its side. The agent never sees either, and they are masked if a command prints them. ' +
+          'Stored here and never shown again. With neither, sudo works only where it asks for no password.',
+      };
 
       // Command section
       var cmdIn = el('input', {type: 'text', class: 'ui-form-input',
@@ -1627,8 +1639,7 @@
            'the investigation runs HERE \u2014 your plan, your probes, your risk gate, your approvals, your ' +
            'accumulated knowledge \u2014 and only each command travels. It behaves like a local system in every ' +
            'other respect. Requires the "Run commands" grant on the peer key over there. ' +
-           'A command run with sudo is given the sudo or root password saved on that system on the peer: ' +
-           'set it there, in its own editor.']),
+           'For sudo, set the passwords below: the peer does not lend the ones saved on its side.']),
       ]);
 
       // Peers that may reach this system. Sits beside the Shared toggle
@@ -1717,6 +1728,8 @@
         // sets the opening state, and this keeps it right when the type changes.
         if (runAsSection) runAsSection.style.display = t === 'toolset' ? '' : 'none';
         remoteSection.style.display = t === 'remote' ? '' : 'none';
+        elevSection.style.display = (t === 'ssh' || t === 'remote') ? '' : 'none';
+        if (elevHintText[t]) elevHint.textContent = elevHintText[t];
         // A remote stub owns nothing here, so there is nothing to lend onward;
         // a workspace's members are shared individually.
         peerShareSection.style.display = (t === 'remote' || t === 'workspace') ? 'none' : '';
@@ -1892,7 +1905,7 @@
 
       var body = el('div', {class: 'ui-pl-modal-body'}, [
         el('label', {}, ['Name *']), nameIn,
-        typeRow, sshSection, cmdSection, lookupSection, isolatedSection, repoSection, bundleSection, toolsetSection, remoteSection, workspaceSection,
+        typeRow, sshSection, remoteSection, elevSection, cmdSection, lookupSection, isolatedSection, repoSection, bundleSection, toolsetSection, workspaceSection,
         el('label', {}, ['Custom Instructions']), instrIn,
         el('label', {}, ['Persona']),
         personaNameIn, personaPromptIn,
