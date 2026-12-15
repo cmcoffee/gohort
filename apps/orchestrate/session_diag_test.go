@@ -419,3 +419,41 @@ func TestDiagMirrorReachesTheRootAcrossDepth(t *testing.T) {
 		t.Fatalf("root trail = %+v", got)
 	}
 }
+
+// A channel or Cortex turn, and a scheduled fire, are the tops of their
+// conversations: an agent they dispatch copies its breadcrumbs, a guardrail
+// halt's reason among them, into their trail. Seen live: a group chat's agent
+// dispatched a joke writer whose warden halted it, and the reason was only in
+// the server log. A run inside a conversation keeps the stamp it inherited.
+func TestAChannelTurnHearsWhatItsDispatchesLeave(t *testing.T) {
+	udb := &DBase{Store: kvlite.MemStore()}
+	top := withDiagRoot(context.Background(), "front-desk", "chan:group-1")
+	inner := withDiagRoot(top, "joke-writer", "dispatch:chan:group-1:joke-writer")
+	if a, s, _ := diagParentFrom(inner); a != "front-desk" || s != "chan:group-1" {
+		t.Fatalf("a run inside a conversation re-stamped: %s %s", a, s)
+	}
+	child := &chatTurn{agent: AgentRecord{ID: "joke-writer", Name: "Joke writer"}, udb: udb, ctx: inner}
+	child.beginDispatchDiag("joke-writer", "dispatch:chan:group-1:joke-writer")
+	child.turnDiag("guardrail-input-blocked", "Guardrail \"no illegal tasks\" refused the request: it read as a crime")
+	got := parentTrailOf(udb, "front-desk", "chan:group-1")
+	if len(got) != 1 || !strings.Contains(got[0].Detail, "↳ Joke writer: Guardrail") || !strings.Contains(got[0].Detail, "read as a crime") {
+		t.Fatalf("the channel turn's trail: %+v", got)
+	}
+	// Both tops stamp before their turn is built, so the tools that dispatch
+	// carry it.
+	for f, want := range map[string]string{
+		"agent_dispatch.go":    "	cr.ctx = withDiagRoot(cr.ctx, cr.target.ID, cr.subSessionID)\n",
+		"scheduled_updates.go": "	fr.ctx = withDiagRoot(fr.ctx, p.AgentID, p.SessionID)\n",
+	} {
+		src := mustRead(t, f)
+		i, j := strings.Index(src, want), strings.Index(src, "buildDispatchTurnExtrasWithOwner(")
+		if f == "agent_dispatch.go" {
+			j = strings.Index(src, "cr.extraTools, cr.availableBlock, cr.customToolPrompt, cr.subTurn = ")
+		} else {
+			j = strings.Index(src, "fr.extraTools, fr.availableBlock, fr.customToolPrompt, fr.subTurn = ")
+		}
+		if i < 0 || j < 0 || i > j {
+			t.Errorf("%s: the stamp is missing or comes after the turn is built", f)
+		}
+	}
+}

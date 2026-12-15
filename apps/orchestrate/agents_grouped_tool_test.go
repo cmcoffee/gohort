@@ -189,6 +189,30 @@ func TestAHandedOffRunIsRecordedInTheTargetsCortex(t *testing.T) {
 	}
 }
 
+// The handed-off path gives its request card the run's outcome: a block the
+// run filed in its own thread shows under the card (requestOutcome).
+func TestAHandedOffRunThatWasRefusedSaysSoInTheCortex(t *testing.T) {
+	SetWorkspacesDir(t.TempDir())
+	t.Cleanup(func() { SetWorkspacesDir("") })
+	df := newDispatchFixture(t, FakeTurn{Content: "I can't help with that.", Repeat: true})
+	scout, err := saveAgent(df.udb, AgentRecord{Name: "Scout", Owner: "u", OrchestratorPrompt: "You look things up."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	turn := &chatTurn{app: df.app, user: "u", udb: df.udb, agent: df.agent, ctx: t.Context()}
+	d := &ToolSession{Username: "u", ChatSessionID: "chan:room-1", DB: df.udb, Ctx: t.Context()}
+	// Filed as the run's own block would be: its thread, during the run.
+	appendGuardrailBlock(df.udb, scout.ID, GuardrailBlock{At: time.Now().Add(time.Hour), Rule: "Nothing illegal.",
+		Reason: "A lookup read as a crime.", Session: turn.dispatchThreadID(scout.ID)})
+	if _, err := turn.agentsDispatchPolicy(true).Detached(map[string]any{"action": "run", "agent": "Scout", "message": "look up the number", "await": false}, d); err != nil {
+		t.Fatal(err)
+	}
+	s, _ := loadChatSession(df.udb, scout.ID, cortexSessionID(scout.ID))
+	if len(s.Messages) != 1 || !strings.Contains(s.Messages[0].ReportDetail, "A lookup read as a crime.") {
+		t.Errorf("the request card does not say it was refused: %+v", s.Messages)
+	}
+}
+
 // A delegation keeps one thread per conversation and target. A channel run has
 // no chat session, and keyed on that alone every channel conversation shared
 // "dispatch::<target>", where two requests cancelled each other.

@@ -171,7 +171,7 @@ func (t *chatTurn) guardrailCheckHookCtx(ctx context.Context) func(hookPoint, ca
 	}
 	// Resolved once per turn, not per check: the requester cannot change
 	// mid-turn, and the checks fire on every governed tool call.
-	who := t.requester()
+	who := t.requesterFor(ctx)
 	// pass blocks nothing — the zero GuardrailDecision. Named so the many
 	// early returns below read as a decision rather than a bare pair.
 	pass := GuardrailDecision{}

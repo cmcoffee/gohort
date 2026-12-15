@@ -148,7 +148,11 @@ func (t *chatTurn) guardMachineInput(ctx context.Context, def MachineDef, msg st
 // parameter the caller named ("pipeline" / "machine"), so the refusal speaks
 // about the thing the model actually asked for.
 func (t *chatTurn) guardDispatchInput(ctx context.Context, kind, name, msg string) error {
-	e := t.guardrailEnforcerCtx(ctx)
+	// The text is this agent's own brief, and the warden is told so: judged as
+	// the requester's own message, a brief's directions to its helper read as
+	// an attempt to override this agent's prompt, and a request the person
+	// was free to make was refused at the door.
+	e := t.guardrailEnforcerCtx(withOutgoingBrief(ctx))
 	if e.Check == nil {
 		return nil // no rules, or no hooks enabled — inert, and free
 	}

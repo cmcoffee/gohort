@@ -248,3 +248,34 @@ func TestThePersonStoppedIsNotToldWhichRule(t *testing.T) {
 		t.Errorf("the block was filed in the recipient's store: %+v", got)
 	}
 }
+
+// A request card in the cortex of the agent asked says when a guardrail
+// stopped the run, so a refused request does not read as one it did: the rule
+// and the reason, under the card, for the person. The agent's own history
+// never carries them, as no block message tells an agent it is checked. Only
+// a block this run filed counts: same thread, from the hand-over on.
+func TestARefusedRequestSaysSoInTheCortex(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	a, _ := saveAgent(db, AgentRecord{Name: "Teller", Owner: "u", OrchestratorPrompt: "p"})
+	start := time.Now()
+	appendGuardrailBlock(db, a.ID, GuardrailBlock{At: start.Add(-time.Minute), Rule: "an older rule", Session: "dispatch:s1:teller"})
+	appendGuardrailBlock(db, a.ID, GuardrailBlock{At: start.Add(time.Second), Rule: "another thread's rule", Session: "dispatch:s2:teller"})
+	if got := requestOutcome(db, a.ID, "dispatch:s1:teller", start); got != "" {
+		t.Fatalf("a block from before the request or another thread: %q", got)
+	}
+	appendGuardrailBlock(db, a.ID, GuardrailBlock{At: start.Add(time.Second), Rule: "Nothing illegal.", Reason: "It reads as a crime.", Session: "dispatch:s1:teller"})
+	got := requestOutcome(db, a.ID, "dispatch:s1:teller", start)
+	if !strings.Contains(got, `"Nothing illegal."`) || !strings.Contains(got, "It reads as a crime.") {
+		t.Fatalf("the outcome = %q", got)
+	}
+	appendCortexCard(db, a.ID, "Lead", cortexKindRequest, "tell a joke", got)
+	s, _ := loadChatSession(db, a.ID, cortexSessionID(a.ID))
+	if n := len(s.Messages); n != 1 || s.Messages[0].ReportDetail != got {
+		t.Fatalf("the card: %+v", s.Messages)
+	}
+	for _, m := range toLLMMessages(s.Messages) {
+		if strings.Contains(m.Content, "Nothing illegal") || strings.Contains(m.Content, "crime") {
+			t.Errorf("the agent's history carries the block: %q", m.Content)
+		}
+	}
+}

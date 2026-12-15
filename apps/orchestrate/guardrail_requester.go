@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"context"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -40,6 +41,17 @@ type requesterIdentity struct {
 	// it the warden was told only "the owner", which no rule naming a human
 	// could ever satisfy.
 	Account string
+
+	// HandedOn reports that the message being judged was written by another
+	// agent handing the request on (this run is a dispatch, with a lineage),
+	// not by the person. Trusted: read from the run's own dispatch chain.
+	HandedOn bool
+
+	// Brief reports that the text being judged is THIS agent's own brief for
+	// another agent, pipeline or machine it is about to hand the request to
+	// (the dispatch door, guardDispatchInput), not a message to it. Trusted:
+	// set by the door itself (withOutgoingBrief).
+	Brief bool
 
 	// Authorized reports that this requester is on the agent's owner-authored
 	// roster (or is the owner, who is authorized over their own agent by
@@ -148,9 +160,10 @@ func (t *chatTurn) requester() requesterIdentity {
 		owner = false
 	}
 	who := requesterIdentity{
-		Owner:   owner,
-		Name:    strings.TrimSpace(t.requesterName),
-		Channel: strings.TrimSpace(t.requesterChannel),
+		Owner:    owner,
+		Name:     strings.TrimSpace(t.requesterName),
+		Channel:  strings.TrimSpace(t.requesterChannel),
+		HandedOn: len(t.dispatchChain) > 0,
 	}
 	if owner {
 		// Only for the owner: an outside party has no verified account to name,
@@ -235,4 +248,26 @@ func authorizedIdentities(agent AgentRecord) []string {
 		}
 	}
 	return out
+}
+
+// outgoingBriefKey marks a check made at the dispatch door: the candidate is
+// the agent's own brief for the target it is handing the request to.
+type outgoingBriefKey struct{}
+
+// withOutgoingBrief marks ctx's checks as judging this agent's own brief.
+func withOutgoingBrief(ctx context.Context) context.Context {
+	if ctx == nil {
+		ctx = context.Background() // some callers pass none; the check still runs
+	}
+	return context.WithValue(ctx, outgoingBriefKey{}, true)
+}
+
+// requesterFor is the requester as a check made on ctx sees it: who is asking,
+// and whether the text judged is this agent's own brief for another target.
+func (t *chatTurn) requesterFor(ctx context.Context) requesterIdentity {
+	who := t.requester()
+	if ctx != nil {
+		who.Brief, _ = ctx.Value(outgoingBriefKey{}).(bool)
+	}
+	return who
 }

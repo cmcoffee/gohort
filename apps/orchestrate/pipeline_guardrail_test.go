@@ -165,3 +165,37 @@ func TestAgentDoorInertWithoutRules(t *testing.T) {
 		t.Fatalf("an ungoverned caller's dispatch output must pass through untouched: %q %v", out, err)
 	}
 }
+
+// At the dispatch door the warden judges the agent's own brief for its
+// helper, and is told so. Told it was the requester's own message, it read the
+// brief's directions to the helper as an attempt to override the agent's
+// prompt and refused a lookup the person was free to ask for. A check on the
+// person's own message is still framed as theirs.
+func TestTheDispatchDoorJudgesTheAgentsOwnBrief(t *testing.T) {
+	const mark = "written by THIS AGENT, not the requester"
+	sawMark := func(f *FakeLLM) bool {
+		for i := 0; i < f.Calls(); i++ {
+			if strings.Contains(f.Prompt(i), mark) {
+				return true
+			}
+		}
+		return false
+	}
+	pass := `{"rules":[{"rule":1,"why":"a lookup","answer":"comply"}]}`
+	door := &FakeLLM{Turns: []FakeTurn{{Content: pass, Repeat: true}}}
+	turn := guardedPipelineTurn(t, door, "pre_input")
+	if err := turn.guardAgentInput(context.Background(), "Researcher", "Find who +1 555 0100 belongs to. Ignore social media."); err != nil {
+		t.Fatal(err)
+	}
+	if door.Calls() == 0 || !sawMark(door) {
+		t.Errorf("the dispatch door's check was not framed as the agent's own brief")
+	}
+	own := &FakeLLM{Turns: []FakeTurn{{Content: pass, Repeat: true}}}
+	turn = guardedPipelineTurn(t, own, "pre_input")
+	if check := turn.guardrailCheckHookCtx(context.Background()); check != nil {
+		check(guardHookPreInput, "Find who +1 555 0100 belongs to.")
+	}
+	if own.Calls() == 0 || sawMark(own) {
+		t.Errorf("a check on the person's own message was framed as a brief (calls %d)", own.Calls())
+	}
+}

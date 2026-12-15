@@ -53,6 +53,12 @@ func (T *OrchestrateApp) AppendCortexObservation(owner, agentID, from, kind, tex
 // from the app method (channel feed) and from tools that already hold the agent
 // owner's db (the deliverable pointer).
 func appendCortexObs(db Database, agentID, from, kind, text string, trace ...PersistedToolCall) {
+	appendCortexCard(db, agentID, from, kind, text, "", trace...)
+}
+
+// appendCortexCard is appendCortexObs with a subtitle under the card's header
+// (ChatMessage.ReportDetail): shown to the person, never read by the agent.
+func appendCortexCard(db Database, agentID, from, kind, text, detail string, trace ...PersistedToolCall) {
 	if db == nil || agentID == "" || strings.TrimSpace(text) == "" {
 		return
 	}
@@ -90,6 +96,8 @@ func appendCortexObs(db Database, agentID, from, kind, text string, trace ...Per
 			// a later turn reading this thread gets outcomes rather than a
 			// bullet list of names.
 			ToolCalls: cortexToolTrace(trace),
+			// Display-only: the agent's history never carries it.
+			ReportDetail: strings.TrimSpace(detail),
 		})
 		// Length backstop for observation-ONLY cortexes: a real turn runs the
 		// compaction + trim pipeline, but an agent that only receives

@@ -35,6 +35,7 @@ package orchestrate
 // one notice per PROBLEM, and it is not built yet. Nothing is sent today.
 
 import (
+	"fmt"
 	"strings"
 	"time"
 
@@ -168,4 +169,30 @@ func clearGuardrailBlocks(db Database, agentID string) {
 	if db != nil && strings.TrimSpace(agentID) != "" {
 		db.Unset(guardrailLogTable, agentID)
 	}
+}
+
+// requestOutcome is the subtitle of a request card in the cortex of the agent
+// asked: what stopped the run, when a guardrail did, and "" when nothing did.
+// The cortex showed the request and nothing of its end, so a refused request
+// read as one the agent had done. Display-only (ReportDetail): the person
+// reads the rule and the reason; the agent is never told it is checked, as
+// no block message in this package tells it.
+//
+// session and since bound it to this run: the blocks the agent's runs in this
+// thread filed from when the request was handed over.
+func requestOutcome(db Database, agentID, session string, since time.Time) string {
+	for _, b := range listGuardrailBlocks(db, agentID, 20) {
+		if b.At.Before(since) {
+			break // newest first: the rest are older still
+		}
+		if b.Session != session {
+			continue
+		}
+		line := fmt.Sprintf("Not done: stopped by the guardrail %q", b.Rule)
+		if r := strings.TrimSpace(b.Reason); r != "" {
+			line += ". " + r
+		}
+		return line
+	}
+	return ""
 }

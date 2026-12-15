@@ -2069,6 +2069,11 @@ func (cr *continuingRun) buildToolkit() {
 func (cr *continuingRun) buildTurn() {
 	run := cr.run
 	T := cr.T
+	// A channel or Cortex turn is the top of its conversation: what the agents
+	// it dispatches leave on their trails is copied into this one's
+	// (withDiagRoot). A hand-off inside a conversation keeps the stamp it
+	// inherited.
+	cr.ctx = withDiagRoot(cr.ctx, cr.target.ID, cr.subSessionID)
 	// Per-turn closure tools + Available agents block (mirrors
 	// RunAgentSync — see buildDispatchTurnExtras for rationale).
 	cr.extraTools, cr.availableBlock, cr.customToolPrompt, cr.subTurn = T.buildDispatchTurnExtrasWithOwner(cr.ctx, cr.target, cr.runtimeUser, cr.runtimeDB, cr.subSess, cr.agentOwner, cr.ownerDB)

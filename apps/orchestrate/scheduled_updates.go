@@ -930,6 +930,8 @@ func (fr *fireRun) buildToolkit() {
 	}
 	// Nobody asked for this fire: its reader is the owner, afterwards.
 	fr.ctx = withNobodyAsked(fr.ctx, fr.agent.ID)
+	// The top of its conversation, as a channel turn is (withDiagRoot).
+	fr.ctx = withDiagRoot(fr.ctx, p.AgentID, p.SessionID)
 	fr.extraTools, fr.availableBlock, fr.customToolPrompt, fr.subTurn = fr.app.buildDispatchTurnExtrasWithOwner(fr.ctx, fr.agent, p.Username, fr.udb, fr.subSess, p.Username, fr.udb)
 	p.Requester.applyTo(fr.subTurn, fr.subSess, p.ChannelChatID)
 	fr.tools = append(fr.tools, fr.extraTools...)

@@ -1252,6 +1252,7 @@ type agentsRun struct {
 	err               error
 	parentSessID      string
 	subSessID         string
+	started           time.Time // when the request was handed over (requestOutcome)
 	subSess           *ToolSession
 	toolNames         []string
 	tools             []AgentToolDef
@@ -1399,6 +1400,7 @@ func (ar *agentsRun) buildSession() {
 	// Not registered in the SubSession lifecycle index; that index drives
 	// async promotion, which orchestrate doesn't do (dispatch is sync).
 	ar.subSessID = t.dispatchThreadID(ar.target.ID)
+	ar.started = time.Now()
 	// A new job in a thread that outlasts it: what an earlier job was
 	// approved to change is asked about again (change_approval.go).
 	resetChangeApprovals(t.user, ar.subSessID)
@@ -1971,7 +1973,8 @@ func (ar *agentsRun) finish() bool {
 	// request inside one family: a sub-agent's note lands in its parent's
 	// Cortex, and the parent's conversation already shows what it asked.
 	if !familyRequest(t.udb, t.agent.ID, ar.target.ID) {
-		appendCortexObs(t.udb, ar.target.ID, t.agent.Name, cortexKindRequest, ar.msg)
+		appendCortexCard(t.udb, ar.target.ID, t.agent.Name, cortexKindRequest, ar.msg,
+			requestOutcome(t.udb, ar.target.ID, ar.subSessID, ar.started))
 	}
 	// Persist the exchange for the next follow-up. Store the RAW brief (not
 	// the delegated wrapper) so re-threaded history reads cleanly, and the
@@ -2151,6 +2154,7 @@ func (t *chatTurn) agentsDispatchPolicy(allowRun bool) DetachPolicy {
 				return "", werr
 			}
 			defer release()
+			started := time.Now()
 			res, rerr := t.app.RunAgentSyncContinuingRich(runCtx, AgentSyncRun{
 				AgentOwner: t.user, RuntimeUser: t.user, AgentKey: target.ID,
 				SubSessionID: thread,
@@ -2177,7 +2181,8 @@ func (t *chatTurn) agentsDispatchPolicy(allowRun bool) DetachPolicy {
 				// it. A channel turn hands every delegation off, so without this
 				// the agent it asked had no record of any of them.
 				if !familyRequest(t.udb, t.agent.ID, target.ID) {
-					appendCortexObs(t.udb, target.ID, t.agent.Name, cortexKindRequest, request)
+					appendCortexCard(t.udb, target.ID, t.agent.Name, cortexKindRequest, request,
+						requestOutcome(t.udb, target.ID, thread, started))
 				}
 			}
 			// What it attached goes home with the result: the detached
