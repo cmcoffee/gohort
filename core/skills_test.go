@@ -12,6 +12,8 @@ import (
 	"github.com/cmcoffee/gohort/core/revisions"
 	"github.com/cmcoffee/gohort/core/shareledger"
 	"github.com/cmcoffee/snugforge/kvlite"
+
+	"github.com/cmcoffee/gohort/core/skillimport"
 )
 
 func versionSkill() SkillRecord {
@@ -1125,5 +1127,56 @@ func TestMutingAPublishedSkillAsksNobody(t *testing.T) {
 	}
 	if got := PublishedSkillsBy(db, "alice")[0]; got.Instructions != "v2" || !got.Disabled {
 		t.Errorf("approval undid the author's mute or lost the edit: %+v", got)
+	}
+}
+
+// read_skill names the files a skill carries and opens one by path, for the
+// owner, a person it is shared with and everybody once it is published; the
+// scripts among them are said not to run here. Deleting the skill takes its
+// files.
+func TestReadSkillOpensTheFilesASkillCarries(t *testing.T) {
+	db := skillShareStore(t)
+	SaveSkill(db, "alice", SkillRecord{ID: "s1", Name: "pdf", Instructions: "See reference/forms.md.", AllowedUsers: []string{"bob"}})
+	setSkillFiles(db, "alice", "s1", []skillimport.File{{Path: "reference/forms.md", Body: "# Filling forms"}, {Path: "scripts/fill.py", Body: "print(1)"}})
+	SaveSkill(db, "carol", SkillRecord{ID: "s2", Name: "Ledger", Instructions: "Carol's."})
+	setSkillFiles(db, "carol", "s2", []skillimport.File{{Path: "rules.md", Body: "carol's rules"}})
+	if err := promoteSkillToDeployment("carol", "s2", nil); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	SaveSkill(db, "alice", SkillRecord{ID: "s3", Name: "Plain", Instructions: "Plain body."})
+	open := func(user, skill, file string) (string, error) {
+		def := BuildReadSkillTool(db, user, []string{"s1", "s2", "s3"}, map[string]bool{}, nil)
+		args := map[string]any{"skill": skill}
+		if file != "" {
+			args["file"] = file
+		}
+		return def.Handler(context.Background(), args)
+	}
+	for _, user := range []string{"alice", "bob"} {
+		out, err := open(user, "pdf", "")
+		if err != nil || !strings.Contains(out, "- reference/forms.md (15 bytes)") || !strings.Contains(out, `file=<path>`) {
+			t.Errorf("%s: read_skill does not list the files: %q %v", user, out, err)
+		}
+		if !strings.Contains(out, "(scripts/fill.py) cannot be run here") {
+			t.Errorf("%s: the script is not said to be unrunnable: %q", user, out)
+		}
+		if out, err := open(user, "pdf", "./reference/forms.md"); err != nil || !strings.Contains(out, "# Filling forms") {
+			t.Errorf("%s: the file did not open: %q %v", user, out, err)
+		}
+	}
+	if out, err := open("bob", "Ledger", "rules.md"); err != nil || !strings.Contains(out, "carol's rules") {
+		t.Errorf("a published skill's file: %q %v", out, err)
+	}
+	if _, err := open("alice", "pdf", "reference/none.md"); err == nil || !strings.Contains(err.Error(), "- reference/forms.md") {
+		t.Errorf("a missing file should be refused with the list: %v", err)
+	}
+	if _, err := open("alice", "Plain", "x.md"); err == nil || !strings.Contains(err.Error(), "carries no files") {
+		t.Errorf("a file of a skill with none: %v", err)
+	}
+	if out, _ := open("alice", "Plain", ""); strings.Contains(out, "Files this skill carries") {
+		t.Errorf("a skill with no files lists some: %q", out)
+	}
+	if !DeleteSkill(db, "alice", "s1") || skillFiles(db, "alice", "s1") != nil {
+		t.Error("deleting the skill left its files")
 	}
 }

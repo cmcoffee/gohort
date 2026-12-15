@@ -166,8 +166,10 @@
   function importFlow(opts) {
     var input = document.createElement('input');
     input.type = 'file';
-    // A packed app or tool is the same bundle under its own extension.
-    input.accept = '.json,.gohortapp,.gohorttool,application/json';
+    // A packed app or tool is the same bundle under its own extension. A
+    // skill in the Claude format comes as its SKILL.md, or a zip of skill
+    // folders, which the server reads into a bundle of skills.
+    input.accept = '.json,.gohortapp,.gohorttool,application/json,.md,.zip,.skill';
     input.style.display = 'none';
     document.body.appendChild(input);
     input.addEventListener('change', function () {
@@ -182,7 +184,9 @@
           .catch(function (e) { fail('Preview failed: ', e); });
       };
       reader.onerror = function () { fail('', 'Could not read the selected file.'); };
-      reader.readAsText(f);
+      // A zip is binary: it goes as a data: URL, which the server decodes.
+      if (/\.(zip|skill)$/i.test(f.name)) reader.readAsDataURL(f);
+      else reader.readAsText(f);
     });
     input.click();
   }

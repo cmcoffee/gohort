@@ -38,6 +38,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cmcoffee/gohort/core/skillimport"
 )
 
 // ArtifactClientJS is the shared browser half of the bundle format
@@ -75,6 +77,10 @@ type ArtifactBundle struct {
 	// diff. Empty on bundles written before it existed.
 	GohortVersion string             `json:"gohort_version,omitempty"`
 	Artifacts     []PortableArtifact `json:"artifacts"`
+	// Notes say what reading the file left out, for the person importing it:
+	// set when the file was not a bundle but something read into one (a
+	// skill in the Claude format, see claudeSkillBundle). Never written.
+	Notes []string `json:"-"`
 }
 
 // ArtifactSel names one artifact to export. Owner scopes per-user types (tools);
@@ -608,6 +614,11 @@ func ArtifactSelectionForTypes(db Database, types ...string) []ArtifactSel {
 //   - a legacy connector pack / bare connector(s) — lifted into connector
 //     artifacts (back-compat with everything exported before this format)
 func ParseArtifactBundle(data []byte) (ArtifactBundle, error) {
+	// A skill in the Claude format (a SKILL.md, or a zip of skill folders)
+	// is read into a bundle of skills. Before the trim: a zip is binary.
+	if skillimport.Sniff(data) {
+		return claudeSkillBundle(data)
+	}
 	trimmed := bytes.TrimSpace(data)
 	if len(trimmed) == 0 {
 		return ArtifactBundle{}, Error("empty artifact bundle")
@@ -670,6 +681,32 @@ func ParseArtifactBundle(data []byte) (ArtifactBundle, error) {
 			continue
 		}
 		b.Artifacts = append(b.Artifacts, PortableArtifact{Type: "connector", Name: pc.Name, Recipe: recipe})
+	}
+	return b, nil
+}
+
+// claudeSkillBundle reads a skill in the Claude format into a bundle: each
+// skill a skill recipe carrying its text files, which then import like any
+// skill (switched off, a name already here skipped). What was left out of
+// each is said in Notes.
+func claudeSkillBundle(data []byte) (ArtifactBundle, error) {
+	skills, notes, err := skillimport.Read(data)
+	if err != nil {
+		return ArtifactBundle{}, fmt.Errorf("could not read the skill: %w", err)
+	}
+	b := ArtifactBundle{Bundle: ArtifactBundleFormat, Notes: notes}
+	for _, s := range skills {
+		recipe, mErr := json.Marshal(skillRecipe{
+			SkillRecord: SkillRecord{Name: s.Name, Description: s.Description, Instructions: s.Instructions},
+			Files:       s.Files,
+		})
+		if mErr != nil {
+			continue
+		}
+		b.Artifacts = append(b.Artifacts, PortableArtifact{Type: "skill", Name: s.Name, Recipe: recipe})
+		for _, n := range s.Notes {
+			b.Notes = append(b.Notes, s.Name+": "+n)
+		}
 	}
 	return b, nil
 }
@@ -1030,6 +1067,7 @@ func importArtifactBundle(db Database, data []byte, owner string, userOnly bool)
 	}
 	res.Bundle = bundle.Bundle
 	res.GohortVersion = bundle.GohortVersion
+	res.Warnings = append(res.Warnings, bundle.Notes...)
 	if len(bundle.Artifacts) == 0 {
 		return res, Error("no artifacts in bundle")
 	}
@@ -1224,6 +1262,7 @@ func previewArtifactBundle(db Database, data []byte, owner string, userOnly bool
 	}
 	res.Bundle = bundle.Bundle
 	res.ExportedAt = bundle.ExportedAt
+	res.Warnings = append(res.Warnings, bundle.Notes...)
 	if len(bundle.Artifacts) == 0 {
 		return res, Error("no artifacts in bundle")
 	}

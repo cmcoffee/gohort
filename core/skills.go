@@ -30,6 +30,7 @@ import (
 	"github.com/cmcoffee/gohort/core/peershare"
 	"github.com/cmcoffee/gohort/core/promotion"
 	"github.com/cmcoffee/gohort/core/shareledger"
+	"github.com/cmcoffee/gohort/core/skillimport"
 	"path/filepath"
 	"sort"
 	"strconv"
@@ -879,8 +880,10 @@ func DeleteSkill(db Database, username, id string) bool {
 	// Here rather than in dropSkillRecord, which publishing also uses: a skill
 	// moving to the deployment still reaches everybody it reached before.
 	shareledger.Withdrawn("skill", username, id, gone.Name, ShareMembers(gone.AllowedUsers, username))
-	// The history goes with the skill, the way a deleted pipeline's does.
+	// The history goes with the skill, the way a deleted pipeline's does, and
+	// so do the files it carries.
 	revisions.Delete(store, revisions.KindSkill, skillRingKey(username, id))
+	skillimport.Drop(store, skillRingKey(username, id))
 	// Drop the skill's corpus chunks from its dedicated store.
 	if chunksDB := skillChunksDB(username); chunksDB != nil {
 		if n := WipeChunksBySourcePrefix(chunksDB, skillSource(id)); n > 0 {
@@ -888,6 +891,47 @@ func DeleteSkill(db Database, username, id string) bool {
 		}
 	}
 	return true
+}
+
+// skillFiles is the text files a skill carries (skillimport), kept apart from
+// the record under the same owner-and-id key as its history: every skill is
+// read each turn to list it, and its files only when one is asked for.
+// Publishing moves the record and keeps owner and id, so the files follow
+// with no step of their own; a share reads them from the owner's.
+func skillFiles(db Database, owner, id string) []skillimport.File {
+	return skillimport.Load(skillStore(db), skillRingKey(owner, id))
+}
+
+func setSkillFiles(db Database, owner, id string, files []skillimport.File) {
+	skillimport.Save(skillStore(db), skillRingKey(owner, id), files)
+}
+
+// skillFileReply is read_skill's answer for one of a skill's files, or the
+// list of them when the path is none of theirs.
+func skillFileReply(s SkillRecord, files []skillimport.File, p string) (string, error) {
+	if len(files) == 0 {
+		return "", fmt.Errorf("skill %q carries no files; read it without file= for its instructions", s.Name)
+	}
+	f, ok := skillimport.Find(files, p)
+	if !ok {
+		return "", fmt.Errorf("skill %q has no file %q. Its files:\n%s", s.Name, p, skillimport.Listing(files))
+	}
+	return fmt.Sprintf("File %s of skill %q:\n\n%s", f.Path, s.Name, f.Body), nil
+}
+
+// skillFilesNote is what read_skill adds when the skill carries files: what
+// they are and how to open one, and, where some are scripts, that they cannot
+// be run here, so instructions saying to run one are not carried out by
+// guesswork.
+func skillFilesNote(s SkillRecord, files []skillimport.File) string {
+	if len(files) == 0 {
+		return ""
+	}
+	note := fmt.Sprintf("Files this skill carries (open one with read_skill(skill=%q, file=<path>) when its instructions refer to it):\n%s", s.Name, skillimport.Listing(files))
+	if scripts := skillimport.Scripts(files); len(scripts) > 0 {
+		note += "\n\nThe scripts among them (" + strings.Join(scripts, ", ") + ") cannot be run here: you can read them, but where the instructions say to run one, say that it cannot be run rather than doing its work another way."
+	}
+	return note
 }
 
 // dropSkillRecord takes a skill out of its owner's pool, with its shares, and
@@ -1464,6 +1508,7 @@ func BuildReadSkillTool(db Database, owner string, allowed []string, delivered m
 			Description: desc,
 			Parameters: map[string]ToolParam{
 				"skill": {Type: "string", Description: "Exact skill name from the 'Available skills' block (case-insensitive).", Enum: allowedSkillNames(db, owner, allowed)},
+				"file":  {Type: "string", Description: "One of the files the skill carries, by the path its instructions or file list give (reference/forms.md). Leave out to read the skill itself."},
 			},
 			Required: []string{"skill"},
 			Caps:     []Capability{CapRead},
@@ -1472,6 +1517,10 @@ func BuildReadSkillTool(db Database, owner string, allowed []string, delivered m
 			found, err := resolveAllowedSkill(db, owner, allowed, stringArgSkill(args, "skill"))
 			if err != nil {
 				return "", err
+			}
+			files := skillFiles(db, found.Owner, found.ID)
+			if p := strings.TrimSpace(stringArgSkill(args, "file")); p != "" {
+				return skillFileReply(*found, files, p)
 			}
 			chosen, applies, resolved := gate.check(*found)
 			if !applies {
@@ -1487,6 +1536,9 @@ func BuildReadSkillTool(db Database, owner string, allowed []string, delivered m
 			out := fmt.Sprintf("Skill %q, apply this approach for the REST of this turn, including your reply:\n\n%s", found.Name, body)
 			if resolved != "" {
 				out += "\n\n" + resolved
+			}
+			if note := skillFilesNote(*found, files); note != "" {
+				out += "\n\n" + note
 			}
 			return out, nil
 		},

@@ -2597,6 +2597,20 @@ func (T *Extensions) skillsSection() ui.Section {
 									HistoryURL:   "api/skills/{id}/revisions",
 									HistoryLabel: "Version history",
 								},
+								// The files an imported skill carries, read-only:
+								// the agent opens them with read_skill(file=), and
+								// they change by importing the skill again.
+								ui.DisplayPanel{
+									Source: "api/skills/{id}/files",
+									Pairs: []ui.DisplayPair{{
+										Label: "Files it carries", Field: "files", HideEmpty: true,
+										Items: []ui.DisplayPair{
+											{Field: "path", Mono: true},
+											{Label: "Size", Field: "size"},
+											{Field: "body", Block: true},
+										},
+									}},
+								},
 								// The two grants, as pickers rather than typed
 								// names. Their own controls, posting the record
 								// back on each flip: a chip is a decision, and

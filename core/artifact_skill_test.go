@@ -1,6 +1,9 @@
 package core
 
 import (
+	"archive/zip"
+	"bytes"
+	"encoding/base64"
 	"encoding/json"
 	"strings"
 	"testing"
@@ -208,5 +211,66 @@ func TestSkillArtifact_ListEnumeratesAllOwners(t *testing.T) {
 	}
 	if !found["alice/a1"] || !found["bob/b1"] {
 		t.Fatalf("expected both owners' skills, got %v", sels)
+	}
+}
+
+// A skill in the Claude format imports through the ordinary bundle import:
+// switched off, its text files kept with it, and what was left out said in
+// both the preview and the result.
+func TestAClaudeSkillImportsWithItsFiles(t *testing.T) {
+	db := skillTestDB(t)
+	var buf bytes.Buffer
+	zw := zip.NewWriter(&buf)
+	for name, body := range map[string]string{
+		"pdf/SKILL.md":           "---\nname: pdf\ndescription: Use when a PDF is involved.\nallowed-tools: Bash\n---\nSee reference/forms.md.",
+		"pdf/reference/forms.md": "# Filling forms",
+		"pdf/logo.png":           "\x89PNG\x00",
+	} {
+		w, _ := zw.Create(name)
+		w.Write([]byte(body))
+	}
+	zw.Close()
+	// The browser sends a zip as a data: URL inside the upload wrapper.
+	upload, _ := json.Marshal(map[string]string{"pack": "data:application/zip;base64," + base64.StdEncoding.EncodeToString(buf.Bytes())})
+
+	preview, err := PreviewArtifactBundleAsUser(db, UnwrapArtifactUpload(upload), "alice")
+	if err != nil {
+		t.Fatalf("preview: %v", err)
+	}
+	warn := strings.Join(preview.Warnings, "\n")
+	if preview.WouldImport != 1 || !strings.Contains(warn, "pdf: allowed-tools was left out") || !strings.Contains(warn, "pdf: logo.png was left out") {
+		t.Errorf("preview: %d to import, warnings:\n%s", preview.WouldImport, warn)
+	}
+	res, err := ImportArtifactBundleAsUser(db, UnwrapArtifactUpload(upload), "alice")
+	if err != nil || res.Imported != 1 {
+		t.Fatalf("import: %+v %v", res, err)
+	}
+	if !strings.Contains(strings.Join(res.Warnings, "\n"), "allowed-tools") {
+		t.Error("the import result does not say what was left out")
+	}
+	s, ok := FindSkillByName(db, "alice", "pdf")
+	if !ok || !s.Disabled || s.Description != "Use when a PDF is involved." || s.Instructions != "See reference/forms.md." {
+		t.Fatalf("imported skill: %+v (found %v)", s, ok)
+	}
+	files := skillFiles(db, "alice", s.ID)
+	if len(files) != 1 || files[0].Path != "reference/forms.md" || files[0].Body != "# Filling forms" {
+		t.Fatalf("kept files: %+v", files)
+	}
+	// Its files travel when it is exported, and land with it on import
+	// elsewhere.
+	recipe, err := skillArtifact{}.ExportArtifact(db, "pdf", "alice")
+	if err != nil || !strings.Contains(string(recipe), "# Filling forms") {
+		t.Fatalf("the export does not carry the files: %s %v", recipe, err)
+	}
+	if _, skip, err := (skillArtifact{}).ImportArtifact(db, recipe, "bob"); err != nil || skip != "" {
+		t.Fatalf("import elsewhere: %q %v", skip, err)
+	}
+	theirs, _ := FindSkillByName(db, "bob", "pdf")
+	if got := skillFiles(db, "bob", theirs.ID); len(got) != 1 || got[0].Body != "# Filling forms" {
+		t.Errorf("the files did not land with the export's import: %+v", got)
+	}
+	// A second import of the same skill is skipped and leaves the files alone.
+	if res, _ := ImportArtifactBundleAsUser(db, UnwrapArtifactUpload(upload), "alice"); res.Imported != 0 || len(skillFiles(db, "alice", s.ID)) != 1 {
+		t.Errorf("a repeat import: %+v", res)
 	}
 }

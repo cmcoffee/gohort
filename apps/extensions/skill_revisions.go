@@ -4,14 +4,18 @@ package extensions
 // all come from core/revisions.Surface; what is here is the part that differs.
 
 import (
+	"encoding/json"
+	"fmt"
 	"net/http"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/revisions"
+	"github.com/cmcoffee/gohort/core/skillimport"
 )
 
-// handleUserSkillOne serves /api/skills/{id}/revisions[/preview|/restore].
+// handleUserSkillOne serves /api/skills/{id}/revisions[/preview|/restore],
+// and /api/skills/{id}/files, the text files the skill carries.
 //
 // A separate route from /api/skills because that one is an exact pattern: a
 // path with anything after it does not reach it at all.
@@ -24,6 +28,10 @@ func (T *Extensions) handleUserSkillOne(w http.ResponseWriter, r *http.Request) 
 	id, tail, _ := strings.Cut(rest, "/")
 	if id == "" {
 		http.NotFound(w, r)
+		return
+	}
+	if tail == "files" {
+		T.serveSkillFiles(w, user, id)
 		return
 	}
 	action, isRev := revisionAction(tail)
@@ -80,4 +88,29 @@ func restoreDoneFor(own ownedSkill, user string) string {
 		return "Sent to an administrator. Everybody keeps the published version until it is approved."
 	}
 	return ""
+}
+
+// skillFileRow is one file a skill carries, as its edit dialog lists it.
+type skillFileRow struct {
+	Path string `json:"path"`
+	Size string `json:"size"`
+	Body string `json:"body"`
+}
+
+// serveSkillFiles lists the text files one of the caller's own skills
+// carries (an imported Claude skill's reference files), each with its text.
+// Read-only: a skill's files change by importing it again.
+func (T *Extensions) serveSkillFiles(w http.ResponseWriter, user, id string) {
+	if _, found := findOwnSkill(user, id); !found {
+		http.Error(w, "not found", http.StatusNotFound)
+		return
+	}
+	// Kept under the same store and key as the skill's history.
+	store, key := SkillRevisionRing(AuthDB(), user, id)
+	rows := []skillFileRow{}
+	for _, f := range skillimport.Load(store, key) {
+		rows = append(rows, skillFileRow{Path: f.Path, Size: fmt.Sprintf("%d KB", (len(f.Body)+1023)/1024), Body: f.Body})
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(map[string]any{"files": rows})
 }

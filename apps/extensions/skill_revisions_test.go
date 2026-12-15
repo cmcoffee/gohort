@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/skillimport"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -172,5 +173,29 @@ func TestASkillIsChangedThroughItsFormsAssistant(t *testing.T) {
 	i := strings.Index(page, `Source:      "api/skills?id={id}&view=form"`)
 	if i < 0 || !strings.Contains(page[max(0, i-120):i], "Assist:      true") {
 		t.Error("the skill form lost its own ✨ Get assistance")
+	}
+}
+
+// A skill's files are listed for its owner with their text, and for nobody
+// else.
+func TestASkillsFilesAreServedToItsOwnerOnly(t *testing.T) {
+	app, req := authedExtensions(t)
+	mine, _ := SaveSkill(AuthDB(), "alice", SkillRecord{Name: "pdf", Instructions: "See forms.md."})
+	store, key := SkillRevisionRing(AuthDB(), "alice", mine.ID)
+	skillimport.Save(store, key, []skillimport.File{{Path: "forms.md", Body: "# Forms"}})
+	theirs, _ := SaveSkill(AuthDB(), "bob", SkillRecord{Name: "bob's"})
+
+	w := httptest.NewRecorder()
+	serve(app)(w, req("GET", "/api/skills/"+mine.ID+"/files"))
+	var got struct {
+		Files []skillFileRow `json:"files"`
+	}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got.Files) != 1 || got.Files[0].Body != "# Forms" || got.Files[0].Size != "1 KB" {
+		t.Fatalf("own files: %d %s", w.Code, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	serve(app)(w, req("GET", "/api/skills/"+theirs.ID+"/files"))
+	if w.Code == 200 {
+		t.Error("another user's skill files were served")
 	}
 }

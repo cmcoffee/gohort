@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strings"
 	"time"
+
+	"github.com/cmcoffee/gohort/core/skillimport"
 )
 
 func init() {
@@ -434,6 +436,13 @@ func (toolArtifact) ImportArtifact(db Database, recipe json.RawMessage, owner st
 // the skill and enabling it.
 type skillArtifact struct{}
 
+// skillRecipe is a skill's portable form: the record, and the text files it
+// carries (skillimport), which live apart from it here and travel inline.
+type skillRecipe struct {
+	SkillRecord
+	Files []skillimport.File `json:"files,omitempty"`
+}
+
 func (skillArtifact) ArtifactType() string { return "skill" }
 
 // UserImportable: a skill lands disabled in the importer's own namespace.
@@ -507,7 +516,7 @@ func (skillArtifact) ExportArtifact(db Database, name, owner string) (json.RawMe
 			ResolveToolScriptForExport(&s.Tools[i], owner)
 		}
 	}
-	return json.Marshal(s)
+	return json.Marshal(skillRecipe{SkillRecord: s, Files: skillFiles(db, owner, s.ID)})
 }
 
 // Dependencies folds in what the skill references by name: registered temp
@@ -583,10 +592,11 @@ func (skillArtifact) ImportArtifact(db Database, recipe json.RawMessage, owner s
 	if owner == "" {
 		return "", "", Error("skill import requires an owner")
 	}
-	var s SkillRecord
-	if err := json.Unmarshal(recipe, &s); err != nil {
+	var r skillRecipe
+	if err := json.Unmarshal(recipe, &r); err != nil {
 		return "", "", fmt.Errorf("invalid skill recipe: %w", err)
 	}
+	s := r.SkillRecord
 	name := strings.TrimSpace(s.Name)
 	if name == "" {
 		return "", "", Error("missing skill name")
@@ -641,9 +651,11 @@ func (skillArtifact) ImportArtifact(db Database, recipe json.RawMessage, owner s
 	s.AllowedUsers = nil
 	s.SharedFrom = ""
 	s.SharedOmitted = nil
-	if _, err := SaveSkill(db, owner, s); err != nil {
+	saved, err := SaveSkill(db, owner, s)
+	if err != nil {
 		return name, "", err
 	}
+	setSkillFiles(db, owner, saved.ID, r.Files)
 	return name, "", nil
 }
 
