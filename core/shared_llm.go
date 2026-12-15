@@ -305,6 +305,7 @@ func (r reloadableLLM) Chat(ctx context.Context, messages []Message, opts ...Cha
 		cancel()
 		if err == nil || ctx.Err() != nil {
 			r.record(ctx, resp)
+			logCacheUse(opts, resp)
 			return resp, err
 		}
 		judgeFailed(key, err)
@@ -320,6 +321,7 @@ func (r reloadableLLM) Chat(ctx context.Context, messages []Message, opts ...Cha
 	defer done()
 	resp, err := llm.Chat(ctx, messages, r.withTierText(opts)...)
 	r.record(ctx, resp)
+	logCacheUse(opts, resp)
 	r.noteLeadHealth(ctx, resp, err)
 	return resp, err
 }
@@ -331,6 +333,7 @@ func (r reloadableLLM) ChatStream(ctx context.Context, messages []Message, handl
 		cancel()
 		if err == nil || ctx.Err() != nil {
 			r.record(ctx, resp)
+			logCacheUse(opts, resp)
 			return resp, err
 		}
 		judgeFailed(key, err)
@@ -346,6 +349,7 @@ func (r reloadableLLM) ChatStream(ctx context.Context, messages []Message, handl
 	defer done()
 	resp, err := llm.ChatStream(ctx, messages, handler, r.withTierText(opts)...)
 	r.record(ctx, resp)
+	logCacheUse(opts, resp)
 	r.noteLeadHealth(ctx, resp, err)
 	return resp, err
 }
@@ -453,6 +457,24 @@ func countModelUse(tier LLMTier, interactive bool) (done func()) {
 // call at lead rates and invent a bill.
 func (r reloadableLLM) record(ctx context.Context, resp *Response) {
 	RecordUsage(ctx, r.serving(), resp)
+}
+
+// logCacheUse logs one call's prompt cache use beside the caller that made
+// it: the route, the model, and the tokens read from the cache, written to it
+// and sent uncached. Only for a call the provider reported cache use on (the
+// Claude paths, direct and on Bedrock), so it says, per caller, which calls
+// write a cache nothing reads. The provider lines had the figures without the
+// caller, and Bedrock's had neither.
+func logCacheUse(opts []ChatOption, resp *Response) {
+	if resp == nil || resp.CacheReadTokens+resp.CacheWriteTokens == 0 {
+		return
+	}
+	var cfg ChatConfig
+	for _, opt := range opts {
+		opt(&cfg)
+	}
+	Debug("[cache] route=%s model=%s read=%d write=%d uncached=%d out=%d",
+		routeForLog(cfg), resp.Model, resp.CacheReadTokens, resp.CacheWriteTokens, resp.InputTokens, resp.OutputTokens)
 }
 
 // serving is the tier this handle reaches right now.

@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -455,5 +456,27 @@ func TestAChannelTurnHearsWhatItsDispatchesLeave(t *testing.T) {
 		if i < 0 || j < 0 || i > j {
 			t.Errorf("%s: the stamp is missing or comes after the turn is built", f)
 		}
+	}
+}
+
+// A channel or Cortex turn and a scheduled fire are labelled for the prompt
+// prefix watch at their top, as a web turn is; a run inside one keeps the
+// label it inherited. Unlabelled, those turns were never watched.
+func TestAChannelTurnIsWatchedForPromptChanges(t *testing.T) {
+	var lines []string
+	prev := Log
+	Log = func(v ...interface{}) {
+		if f, ok := v[0].(string); ok && strings.HasPrefix(f, "[prefix-watch]") {
+			lines = append(lines, fmt.Sprintf(f, v[1:]...))
+		}
+	}
+	t.Cleanup(func() { Log = prev })
+	top := withDiagRoot(context.Background(), "front-desk", "chan:group-7")
+	inner := withDiagRoot(top, "joke-writer", "dispatch:chan:group-7:joke-writer")
+	WatchPromptPrefix(top, "THE CHANNEL AGENT", nil)
+	WatchPromptPrefix(inner, "THE CHANNEL AGENT, changed", nil)
+	got := strings.Join(lines, "\n")
+	if !strings.Contains(got, "agent=front-desk session=chan:group-7") || !strings.Contains(got, "SYSTEM PROMPT CHANGED") {
+		t.Errorf("the channel turn is not watched, or the run inside it lost its label:\n%s", got)
 	}
 }

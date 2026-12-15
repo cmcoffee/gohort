@@ -234,17 +234,23 @@ func withDiagParent(ctx context.Context, agentID, sessionID string) context.Cont
 	return context.WithValue(ctx, diagParentKey{}, diagParent{agentID: agentID, sessionID: sessionID})
 }
 
-// withDiagRoot stamps ctx as the conversation later breadcrumbs mirror into,
-// unless a conversation above it already has: the top of a conversation
-// stamps, a run inside one inherits. A web turn is one such top; a channel or
-// Cortex turn and a scheduled fire are the others, each with a trail its
-// owner reads. Only the web turn stamped, so an agent a channel turn
-// dispatched wrote its guardrail halt, reason and all, to a sub-session
-// nobody can open, and the conversation that asked showed a bare refusal.
+// withDiagRoot stamps ctx as the top of a conversation, unless a conversation
+// above it already has: the top stamps, a run inside one inherits. A web turn
+// is one such top (runner_http.go stamps it itself); a channel or Cortex turn
+// and a scheduled fire are the others. Two stamps:
+//
+//   - the conversation later breadcrumbs mirror into. Only the web turn
+//     stamped, so an agent a channel turn dispatched wrote its guardrail
+//     halt, reason and all, to a sub-session nobody can open, and the
+//     conversation that asked showed a bare refusal.
+//   - the turn the prompt prefix watch compares calls within, labelled as the
+//     web turn labels it. Unlabelled, channel and scheduled turns were never
+//     watched.
 func withDiagRoot(ctx context.Context, agentID, sessionID string) context.Context {
 	if _, _, ok := diagParentFrom(ctx); ok {
 		return ctx
 	}
+	ctx = WithPromptTurn(ctx, "agent="+agentID, "agent="+agentID+" session="+sessionID)
 	return withDiagParent(ctx, agentID, sessionID)
 }
 

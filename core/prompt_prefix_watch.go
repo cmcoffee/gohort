@@ -44,6 +44,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 type promptTurnKey struct{}
@@ -63,6 +64,42 @@ func WithPromptTurn(ctx context.Context, family, turn string) context.Context {
 		return ctx
 	}
 	return context.WithValue(ctx, promptTurnKey{}, promptLabel{strings.TrimSpace(family), turn})
+}
+
+type promptLoopKey struct{}
+
+// promptLoops numbers agent loops for the watch.
+var promptLoops atomic.Int64
+
+// withPromptLoop marks the calls made under ctx as one agent loop's: each
+// loop sends its own prefix and keeps its own cache, so the watch compares a
+// call only with the same loop's last one. One turn runs several loops (the
+// agent's own, a machine step, an agent it hands work to), and compared by
+// turn alone each loop's prefix was reported as the other's changing: a step
+// starting on its 31 tools read as the agent's 91 losing 60, and its system
+// prompt as the agent's being rewritten. A loop run inside another gets its
+// own number.
+func withPromptLoop(ctx context.Context) context.Context {
+	if ctx == nil {
+		return ctx
+	}
+	return context.WithValue(ctx, promptLoopKey{}, promptLoops.Add(1))
+}
+
+// promptWatchKey is the record a call is compared within: its loop's; for a
+// call made outside any loop, its caller's (route) in the turn; else the
+// turn's. A turn makes many one-off calls beside its loops (a guardrail
+// check, a judge, a summary), each with a prompt of its own, and compared by
+// turn they read as one prompt rewritten on every call. A caller's repeated
+// calls share a prefix, and that is the comparison that means something.
+func promptWatchKey(ctx context.Context, turn, route string) string {
+	if n, ok := ctx.Value(promptLoopKey{}).(int64); ok {
+		return turn + " loop " + strconv.FormatInt(n, 10)
+	}
+	if route = strings.TrimSpace(route); route != "" {
+		return turn + " route " + route
+	}
+	return turn
 }
 
 func promptTurn(ctx context.Context) promptLabel {
@@ -87,6 +124,10 @@ type prefixSnapshot struct {
 var (
 	prefixWatchMu sync.Mutex
 	prefixWatch   = map[string]*prefixSnapshot{}
+	// prefixTurns is the turns seen, so a new conversation is compared with
+	// its family's last once, at its first call, and not again for every loop
+	// run inside it.
+	prefixTurns = map[string]bool{}
 	// prefixFamilies is the first call of each family's latest conversation,
 	// for the next one. The first call, not the last: a tool loaded partway
 	// through a conversation belongs to it alone, and comparing the next
@@ -105,11 +146,21 @@ const maxWatchedTurns = 64
 // Called at the shared option-application point, so it sees what every
 // provider is about to send rather than one provider's rendering of it.
 func WatchPromptPrefix(ctx context.Context, system string, tools []Tool) {
+	watchPrompt(ctx, "", system, tools)
+}
+
+// watchPromptCall is the watch for one call about to go out, its caller
+// (route) read from the call's own options.
+func watchPromptCall(ctx context.Context, cfg ChatConfig) {
+	watchPrompt(ctx, cfg.RouteKey, cfg.SystemPrompt, cfg.Tools)
+}
+
+func watchPrompt(ctx context.Context, route, system string, tools []Tool) {
 	label := promptTurn(ctx)
-	turn := label.turn
-	if turn == "" {
+	if label.turn == "" {
 		return
 	}
+	turn := promptWatchKey(ctx, label.turn, route)
 	names := make([]string, 0, len(tools))
 	sums := make(map[string]string, len(tools))
 	for _, t := range tools {
@@ -130,9 +181,13 @@ func WatchPromptPrefix(ctx context.Context, system string, tools []Tool) {
 		prefixWatch[turn] = &prefixSnapshot{calls: 1, system: system, toolNames: names, toolSums: sums}
 		Debug("[prefix-watch] %s call 1: %d tools, %d bytes of system prompt, this is the write everything else should read",
 			turn, len(names), len(system))
-		if label.family == "" {
+		if label.family == "" || prefixTurns[label.turn] {
 			return
 		}
+		if len(prefixTurns) >= maxWatchedTurns {
+			prefixTurns = map[string]bool{}
+		}
+		prefixTurns[label.turn] = true
 		if last, ok := prefixFamilies[label.family]; ok {
 			Log("[prefix-watch] %s: a new conversation, against its family's last one: %s", turn, prefixAgainst(last, system, names, sums))
 		} else if len(prefixFamilies) >= maxWatchedTurns {
@@ -150,6 +205,12 @@ func WatchPromptPrefix(ctx context.Context, system string, tools []Tool) {
 		Log("[prefix-watch] %s call %d: TOOL CATALOG CHANGED (%d → %d%s%s), tools sit before everything, so the system prompt and the entire conversation are re-written this call",
 			turn, prev.calls, len(prev.toolNames), len(names),
 			listPart(" +", added), listPart(" -", removed))
+		prev.toolNames = names
+	} else if strings.Join(prev.toolNames, ",") != strings.Join(names, ",") {
+		// The same tools in another order are other bytes, and re-write
+		// as much as a changed catalog does.
+		Log("[prefix-watch] %s call %d: TOOL ORDER CHANGED (%d tools, same set), tools sit before everything, so the system prompt and the entire conversation are re-written this call",
+			turn, prev.calls, len(names))
 		prev.toolNames = names
 	}
 

@@ -64,6 +64,9 @@ func (T *AppCore) LeadChat(ctx context.Context, messages []Message, opts ...Chat
 		}
 	}
 	lead := T.GetLeadLLM()
+	// The non-streaming path is watched as the streaming one is: a channel
+	// or scheduled turn may not stream (prompt_prefix_watch.go).
+	watchPromptCall(ctx, applyOpts("", 0, opts))
 	start := time.Now()
 	resp, err := lead.Chat(ctx, messages, opts...)
 	elapsed := time.Since(start)
@@ -178,6 +181,7 @@ func (T *AppCore) WorkerChat(ctx context.Context, messages []Message, opts ...Ch
 	// path — Chat, ChatStream, Session.ChatStream, WorkerChat —
 	// gets the same correct sizing without duplicating logic here.
 	// Callers can still override per-call via WithThinkBudget.
+	watchPromptCall(ctx, applyOpts("", 0, opts))
 	start := time.Now()
 	resp, err := T.LLM.Chat(ctx, messages, opts...)
 	elapsed := time.Since(start)
@@ -446,8 +450,7 @@ func (T *AppCore) ChatStreamWithReport(ctx context.Context, messages []Message, 
 	// What the cached prefix looks like going in, compared against the
 	// previous call of this turn. Silent unless a caller labelled the turn
 	// (WithPromptTurn), and silent when nothing moved.
-	watchCfg := applyOpts("", 0, opts)
-	WatchPromptPrefix(ctx, watchCfg.SystemPrompt, watchCfg.Tools)
+	watchPromptCall(ctx, applyOpts("", 0, opts))
 
 	start := time.Now()
 	resp, err := llm.ChatStream(ctx, messages, handler, opts...)

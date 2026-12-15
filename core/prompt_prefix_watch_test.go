@@ -161,3 +161,100 @@ func TestWatchComparesConversationsByTheirFirstCalls(t *testing.T) {
 		t.Errorf("a tool loaded during the last conversation must not read as a change: %q", got)
 	}
 }
+
+// One turn runs several agent loops (the agent's own, a machine step, an
+// agent it hands work to), each with its own prefix and its own cache. The
+// watch compares a call with the same loop's last one: compared by turn, a
+// step starting on its own tools read as the agent's catalog losing them, and
+// back again when the agent's loop resumed. Seen live as hundreds of changes
+// that cost nothing. A change inside one loop is still named, and a new
+// conversation is compared with its family's last once, not per loop.
+func TestWatchComparesALoopWithItselfOnly(t *testing.T) {
+	lines := captureLog(t)
+	turn := WithPromptTurn(context.Background(), "agent=z", "z-turn")
+	agent, step := withPromptLoop(turn), withPromptLoop(turn)
+	big := []Tool{{Name: "a"}, {Name: "b"}, {Name: "c"}}
+	small := []Tool{{Name: "step_only"}}
+	WatchPromptPrefix(agent, "AGENT", big)
+	WatchPromptPrefix(step, "STEP", small)
+	WatchPromptPrefix(agent, "AGENT", big)
+	WatchPromptPrefix(step, "STEP", small)
+	if len(*lines) != 0 {
+		t.Fatalf("two loops of one turn were compared with each other:\n%v", *lines)
+	}
+	WatchPromptPrefix(agent, "AGENT", []Tool{big[1], big[0], big[2]})
+	if got := strings.Join(*lines, "\n"); !strings.Contains(got, "TOOL ORDER CHANGED (3 tools, same set)") || !strings.Contains(got, "loop") {
+		t.Errorf("a reorder inside a loop must be named, with its loop: %q", got)
+	}
+	*lines = nil
+	WatchPromptPrefix(step, "STEP", append(small, Tool{Name: "made_mid_turn"}))
+	if got := strings.Join(*lines, "\n"); !strings.Contains(got, "TOOL CATALOG CHANGED (1 → 2 +made_mid_turn)") {
+		t.Errorf("a change inside a loop must be named: %q", got)
+	}
+	// The next conversation is compared with the family's last at its first
+	// call, and its second loop is not compared again.
+	*lines = nil
+	next := WithPromptTurn(context.Background(), "agent=z", "z-turn-2")
+	WatchPromptPrefix(withPromptLoop(next), "AGENT", big)
+	WatchPromptPrefix(withPromptLoop(next), "STEP", small)
+	if n := strings.Count(strings.Join(*lines, "\n"), "a new conversation"); n != 1 {
+		t.Errorf("a new conversation was compared with its family's last %d times:\n%v", n, *lines)
+	}
+}
+
+// RunAgentLoop is a loop of its own: its calls are not compared with a call
+// the turn made outside it.
+func TestAnAgentLoopIsWatchedOnItsOwn(t *testing.T) {
+	lines := captureLog(t)
+	ctx := WithPromptTurn(context.Background(), "", "turn-own-loop")
+	WatchPromptPrefix(ctx, "OUTSIDE THE LOOP", []Tool{{Name: "outer"}})
+	app := &AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Content: "done", Repeat: true}}}}
+	probe := AgentToolDef{Tool: Tool{Name: "probe", Description: "p"}, Handler: func(context.Context, map[string]any) (string, error) { return "ok", nil }}
+	if _, _, err := app.RunAgentLoop(ctx, []Message{{Role: "user", Content: "go"}},
+		AgentLoopConfig{SystemPrompt: "IN THE LOOP", Tools: []AgentToolDef{probe}, MaxRounds: 2, Stream: func(string) {}}); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(*lines, "\n"); strings.Contains(got, "CHANGED") {
+		t.Errorf("the loop's call was compared with the turn's call outside it:\n%s", got)
+	}
+	// And it was watched, under a loop of this turn.
+	prefixWatchMu.Lock()
+	watched := false
+	for k := range prefixWatch {
+		watched = watched || strings.HasPrefix(k, "turn-own-loop loop ")
+	}
+	prefixWatchMu.Unlock()
+	if !watched {
+		t.Error("the loop's call was not watched")
+	}
+}
+
+// Outside a loop, a call is compared with the same caller's last call in the
+// turn: one-off calls (a guardrail check, a judge) each have a prompt of
+// their own, and compared by turn they read as one prompt rewritten on every
+// call. The non-streaming calls are watched as the streamed ones are, for a
+// channel or scheduled turn that does not stream.
+func TestOneOffCallsAreWatchedByCaller(t *testing.T) {
+	lines := captureLog(t)
+	ctx := WithPromptTurn(context.Background(), "", "turn-one-offs")
+	app := &AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Content: "ok", Repeat: true}}}}
+	msgs := []Message{{Role: "user", Content: "judge this"}}
+	app.WorkerChat(ctx, msgs, WithRouteKey("app.test.warden"), WithSystemPrompt("WARDEN RULES"))
+	app.WorkerChat(ctx, msgs, WithRouteKey("app.test.judge"), WithSystemPrompt("JUDGE RUBRIC"))
+	app.WorkerChat(ctx, msgs, WithRouteKey("app.test.warden"), WithSystemPrompt("WARDEN RULES"))
+	if len(*lines) != 0 {
+		t.Fatalf("two callers' one-off calls were compared with each other:\n%v", *lines)
+	}
+	app.WorkerChat(ctx, msgs, WithRouteKey("app.test.warden"), WithSystemPrompt("WARDEN RULES, reworded"))
+	if got := strings.Join(*lines, "\n"); !strings.Contains(got, "route app.test.warden call 3: SYSTEM PROMPT CHANGED") {
+		t.Errorf("a caller's own prompt changing within a turn must be named:\n%s", got)
+	}
+	// The lead's non-streaming path is watched too.
+	*lines = nil
+	lead := WithPromptTurn(context.Background(), "", "turn-lead")
+	app.LeadChat(lead, msgs, WithSystemPrompt("LEAD BRIEF"))
+	app.LeadChat(lead, msgs, WithSystemPrompt("LEAD BRIEF, reworded"))
+	if got := strings.Join(*lines, "\n"); !strings.Contains(got, "turn-lead call 2: SYSTEM PROMPT CHANGED") {
+		t.Errorf("a lead call is not watched:\n%s", got)
+	}
+}

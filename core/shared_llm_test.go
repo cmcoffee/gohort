@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net"
 	"strings"
 	"sync"
@@ -883,5 +884,39 @@ func TestBedrockBlankRegionSaysWhere(t *testing.T) {
 	t.Setenv("AWS_REGION", "us-west-2")
 	if r, from := BedrockBlankRegion(); r != "us-west-2" || from != "$AWS_REGION" || bedrockRegion("") != "us-west-2" {
 		t.Errorf("AWS_REGION: %s from %s", r, from)
+	}
+}
+
+// A call the provider reported cache use on is logged with the caller that
+// made it, streamed or not, so a deployment can see per caller which calls
+// write a cache nothing reads back. A call with no cache use logs nothing.
+func TestACachedCallIsLoggedWithItsCaller(t *testing.T) {
+	var lines []string
+	prev := Debug
+	Debug = func(v ...interface{}) {
+		if f, ok := v[0].(string); ok && strings.HasPrefix(f, "[cache]") {
+			lines = append(lines, fmt.Sprintf(f, v[1:]...))
+		}
+	}
+	t.Cleanup(func() { Debug = prev })
+	prevW, prevL := SharedWorkerLLM(), SharedLeadLLM()
+	t.Cleanup(func() { SetSharedLLMs(prevW, prevL) })
+	stub := &healthStub{resp: &Response{Model: "claude-x", InputTokens: 3, CacheReadTokens: 900, CacheWriteTokens: 40, OutputTokens: 7}}
+	SetSharedLLMs(stub, nil)
+
+	msgs := []Message{{Role: "user", Content: "hi"}}
+	r := ReloadableWorkerLLM()
+	r.Chat(context.Background(), msgs, WithRouteKey("app.test.judge"))
+	stub.resp = &Response{Model: "claude-x", InputTokens: 5, CacheReadTokens: 0, CacheWriteTokens: 1200, OutputTokens: 9}
+	r.ChatStream(context.Background(), msgs, nil, WithRouteKey("app.test.stream"))
+	stub.resp = &Response{Model: "local", InputTokens: 50, OutputTokens: 2}
+	r.Chat(context.Background(), msgs, WithRouteKey("app.test.local"))
+
+	want := []string{
+		"[cache] route=app.test.judge model=claude-x read=900 write=40 uncached=3 out=7",
+		"[cache] route=app.test.stream model=claude-x read=0 write=1200 uncached=5 out=9",
+	}
+	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
+		t.Errorf("logged:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
 	}
 }
