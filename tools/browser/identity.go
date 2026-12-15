@@ -31,11 +31,11 @@ const tuneBrowserWindowed = "browser_windowed"
 func init() {
 	RegisterTunable(TunableSpec{
 		Key: tuneBrowserWindowed, Category: "Tools & background work", Label: "Run the agents' browser in a window",
-		Help: "Runs the browser agents read pages with in a window on a virtual screen, instead of headless. Some sites show a headless browser a robot check. Linux with Xvfb only; applies when gohort next starts.",
+		Help: "Runs the browser agents read pages with in a window on a virtual screen, instead of headless. Some sites' browser checks never pass a headless browser. Linux with Xvfb only; applies when gohort next starts.",
 		Detail: "The window is drawn on an invisible screen (xvfb-run), so nothing appears on this machine. " +
 			"It uses somewhat more memory than headless. Without xvfb-run, or on a system other than Linux, " +
-			"the browser stays headless and the log says why.",
-		Kind: KindBool, Default: 0, Min: 0, Max: 1})
+			"the browser runs headless and the log says why. Turn this off to run it headless everywhere.",
+		Kind: KindBool, Default: 1, Min: 0, Max: 1})
 }
 
 // windowedLauncher sets l to run Chromium in a window on a virtual screen
@@ -46,11 +46,11 @@ func windowedLauncher(l *launcher.Launcher) (*launcher.Launcher, bool) {
 		return l.HeadlessNew(true), false
 	}
 	if runtime.GOOS != "linux" {
-		Log("[browser] \"Run the agents' browser in a window\" is on, but it needs Linux with Xvfb; running headless.")
+		Log("[browser] running headless: a browser in a window needs Linux with Xvfb.")
 		return l.HeadlessNew(true), false
 	}
 	if _, err := exec.LookPath("xvfb-run"); err != nil {
-		Log("[browser] \"Run the agents' browser in a window\" is on, but xvfb-run is not installed; running headless. Install Xvfb (the xvfb or xorg-x11-server-Xvfb package) and restart.")
+		Log("[browser] running headless: xvfb-run is not installed. Some sites' browser checks pass only a browser in a window; install Xvfb (the xvfb or xorg-x11-server-Xvfb package) and restart for it.")
 		return l.HeadlessNew(true), false
 	}
 	return l.Headless(false).XVFB("--auto-servernum", "--server-args=-screen 0 1366x900x24"), true

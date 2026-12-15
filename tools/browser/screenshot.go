@@ -2,6 +2,7 @@ package browser
 
 import (
 	"bytes"
+	"context"
 	"fmt"
 	"image/png"
 	"math"
@@ -143,6 +144,8 @@ func (t *ScreenshotPageTool) RunWithSession(args map[string]any, sess *ToolSessi
 	if navErr != nil {
 		return "", fmt.Errorf("navigation failed: %w", navErr)
 	}
+	// A check that does not clear is still pictured: the picture shows it.
+	_ = waitOutCheck(context.Background(), page)
 
 	var data []byte
 	captureErr := rod.Try(func() {

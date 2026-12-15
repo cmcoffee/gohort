@@ -140,6 +140,8 @@ type BrowsePageTool struct {
 	browser *rod.Browser
 	initErr error
 	mu      sync.Mutex
+	// windowed: the browser runs in a window on a virtual screen.
+	windowed bool
 }
 
 func (t *BrowsePageTool) Name() string       { return "browse_page" }
@@ -234,6 +236,7 @@ func (t *BrowsePageTool) launch() {
 		}
 		t.browser = rod.New().ControlURL(u).MustConnect()
 		learnIdentity(t.browser)
+		t.windowed = windowed
 		if windowed {
 			Log("[browser] Chromium ready, in a window on a virtual screen")
 		} else {
@@ -361,6 +364,13 @@ func (t *BrowsePageTool) fetchImpl(ctx context.Context, target string, maxChars 
 	if errors.Is(err, errScriptsHeld) && ctx.Err() == nil {
 		Log("[browse_page] %s: %v after %s; reading it again with scripts off", logTarget(ctx, target), err, time.Since(start).Round(time.Millisecond))
 		got, err = renderPage(ctx, b, target, false)
+	}
+	if errors.Is(err, errBrowserCheck) {
+		if t.windowed {
+			Log("[browse_page] %s: a browser check did not clear in %s", logTarget(ctx, target), browserCheckWait)
+		} else {
+			Log("[browse_page] %s: a browser check did not clear in %s; the browser runs headless, and the setting \"Run the agents' browser in a window\" gets past more of these", logTarget(ctx, target), browserCheckWait)
+		}
 	}
 	if err != nil {
 		return "", nil, err
@@ -503,6 +513,13 @@ func renderPage(ctx context.Context, b *rod.Browser, target string, scripts bool
 		}
 		return rendered{}, fmt.Errorf("navigation failed: %s", msg)
 	}
+	// A page with scripts off cannot get past a browser check, so only a
+	// render with them on waits for one.
+	if scripts {
+		if err := waitOutCheck(ctx, page); err != nil {
+			return rendered{}, err
+		}
+	}
 
 	html, err := page.Timeout(browsePageReadWait()).HTML()
 	if err != nil {
@@ -520,10 +537,7 @@ func renderPage(ctx context.Context, b *rod.Browser, target string, scripts bool
 		}
 	}
 	// The text it shows. A page that cannot say is read from its HTML alone.
-	var visible string
-	if obj, verr := page.Timeout(browsePageReadWait()).Eval(`() => document.body ? document.body.innerText : ""`); verr == nil && obj != nil {
-		visible = obj.Value.Str()
-	}
+	visible, _ := shownText(page)
 	return rendered{html: html, visible: visible, base: base}, nil
 }
 
@@ -570,6 +584,7 @@ func (t *BrowsePageTool) fetchImage(pageURL string) ([]byte, error) {
 			}
 			page.Timeout(browsePageNavTimeout()).MustNavigate(pageURL)
 			_ = page.Timeout(browsePageIdleWait()).WaitIdle(500 * time.Millisecond)
+			_ = waitOutCheck(ctx, page)
 			// Prefer the social-share meta image (the page's canonical
 			// representative image); otherwise take the LARGEST rendered <img>
 			// (skipping icons/sprites), honoring lazy-load attrs + srcset.

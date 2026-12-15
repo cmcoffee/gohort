@@ -5,7 +5,6 @@ import (
 	"testing"
 
 	"github.com/go-rod/rod/lib/launcher"
-	"github.com/go-rod/rod/lib/launcher/flags"
 )
 
 // A page is told what the browser is, the same way in every place it looks:
@@ -53,8 +52,7 @@ func TestPagesAreToldWhatTheBrowserIs(t *testing.T) {
 	}
 }
 
-// The browser does not announce that a script drives it, and runs headless
-// unless asked for a window.
+// The browser does not announce that a script drives it.
 func TestTheBrowserDoesNotAnnounceAutomation(t *testing.T) {
 	l := plainLauncher(launcher.New())
 	if l.Has("enable-automation") {
@@ -62,10 +60,6 @@ func TestTheBrowserDoesNotAnnounceAutomation(t *testing.T) {
 	}
 	if v := l.Get("disable-blink-features"); v != "AutomationControlled" {
 		t.Errorf("navigator.webdriver is not turned off: %q", v)
-	}
-	l, windowed := windowedLauncher(l)
-	if windowed || l.Get(flags.Headless) != "new" || l.Has(flags.XVFB) {
-		t.Errorf("by default it is headless: windowed=%v headless=%q", windowed, l.Get(flags.Headless))
 	}
 }
 
