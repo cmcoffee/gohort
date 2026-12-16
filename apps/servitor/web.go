@@ -35,7 +35,7 @@ func init() {
 
 // probeEvent is one event emitted by a running session goroutine.
 type probeEvent struct {
-	Kind   string   `json:"kind"` // status | cmd | output | message | confirm | reply | error | done | watch | notes_consumed | intent | plan_set | plan_step
+	Kind   string   `json:"kind"` // status | cmd | output | message | confirm | reply | error | done | watch | notes_consumed | intent | plan_set | plan_step | confirm_note
 	Text   string   `json:"text,omitempty"`
 	Reason string   `json:"reason,omitempty"` // destructive reason for confirm events
 	IDs    []string `json:"ids,omitempty"`    // notes_consumed: which queued notes the orchestrator just drained
@@ -57,6 +57,10 @@ type probeEvent struct {
 	// card's id is built from it), the outcome in Reason and the stamp here.
 	Card  string `json:"card,omitempty"`
 	Stamp string `json:"stamp,omitempty"`
+	// Note is a line added to a card already shown (confirm_note): the
+	// worker's plain reading of the command it asks about. Text carries the
+	// command, as on the confirm, so the note finds the same card.
+	Note string `json:"note,omitempty"`
 	// Origin is who started a run from outside servitor (an agent, in its
 	// conversation): the origin event that opens such a session.
 	Origin *investigationOrigin `json:"origin,omitempty"`

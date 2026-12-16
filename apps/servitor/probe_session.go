@@ -582,8 +582,8 @@ func (pr *probeRun) awaitApproval(cmd, reason string, wait time.Duration) error 
 	noteAsked(pr.appliance.ID, cmd)
 	card := strings.ReplaceAll(UUIDv4(), "-", "")[:12]
 	emit(pr.id, probeEvent{Kind: "confirm", Text: cmd, Reason: reason, Card: card})
-	if src, ok := lineScript(cmd); ok && pr.a != nil {
-		go pr.a.explainScript(pr.ctx, pr.id, src)
+	if pr.a != nil {
+		go pr.a.readForCard(pr.ctx, pr.id, card, cmd)
 	}
 	settle := func(value, stamp string) {
 		emit(pr.id, probeEvent{Kind: "confirm_resolved", Text: cmd, Card: card, Reason: value, Stamp: stamp})

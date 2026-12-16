@@ -6020,6 +6020,20 @@
       scrollConvo(true);
     }
 
+    // noteConfirmCard puts text on card id as its note line, just above
+    // the buttons (or the stamp that replaced them).
+    function noteConfirmCard(id, text) {
+      var card = document.getElementById('confirm-' + id);
+      if (!card || !String(text).trim()) return;
+      var note = card.querySelector('.ui-agent-confirm-note');
+      if (!note) {
+        note = el('div', {class: 'ui-agent-confirm-note'});
+        var at = card.querySelector('.ui-agent-confirm-btns, .ui-agent-confirm-status');
+        card.insertBefore(note, at || null);
+      }
+      note.textContent = String(text);
+    }
+
     // endWaitingCards ends the wait of every card still armed: a turn that
     // ends (done, an error, a stop) has nothing left waiting on the person,
     // and a title still counting it would say otherwise.
@@ -6679,6 +6693,12 @@
           break;
         case 'confirm':
           addConfirm(ev);
+          break;
+        // A line for a card already shown, from whoever raised it (the
+        // command it asks about in plain words): placed above its buttons,
+        // or above its stamp once answered. A second one replaces the first.
+        case 'confirm_note':
+          noteConfirmCard(ev.id, ev.text || '');
           break;
         // The server's own record that an escalation was answered. Emitted
         // by whoever was parked on it, so it rides in the run's frame

@@ -1,8 +1,11 @@
 package servitor
 
 import (
+	"context"
 	"strings"
 	"testing"
+
+	. "github.com/cmcoffee/gohort/core"
 )
 
 // needScriptPython skips where no Python new enough to read scripts is
@@ -172,4 +175,58 @@ func TestAlwaysOnAScriptOffersItsRule(t *testing.T) {
 	if !found {
 		t.Errorf("the script rule was not offered: %+v", opts)
 	}
+}
+
+// A command waiting for approval gets the worker's plain reading on its
+// card, as a note that finds the same card; a script is read as a script.
+func TestAnApprovalCardGetsAPlainReading(t *testing.T) {
+	events := liveRun(t, "reading-sess")
+	fake := &FakeLLM{Turns: []FakeTurn{{Content: "Restarts the  web\nservice."}, {Content: "Prints the hostname."}}}
+	T := &Servitor{AppCore: AppCore{LLM: fake}}
+
+	T.readForCard(context.Background(), "reading-sess", "card1", "systemctl restart web")
+	notes := kinds(events(), "confirm_note")
+	if len(notes) != 1 {
+		t.Fatalf("one note for the card: %+v", notes)
+	}
+	n := notes[0]
+	if n.Card != "card1" || n.Text != "systemctl restart web" {
+		t.Errorf("the note should name the card and carry its command: %+v", n)
+	}
+	if !strings.HasSuffix(n.Note, "Restarts the web service.") || !strings.Contains(n.Note, "the model's reading, not a check") {
+		t.Errorf("the note should be the reading, on one line, said to be the model's: %q", n.Note)
+	}
+	if got := fake.Config(0).SystemPrompt; got != readCommandPrompt {
+		t.Errorf("a command is read as a command: %q", got)
+	}
+	if sent := fake.Sent(0); len(sent) != 1 || sent[0].Content != "systemctl restart web" {
+		t.Errorf("the worker should be sent the command alone: %+v", sent)
+	}
+
+	script := "import socket\nprint(socket.gethostname())"
+	T.readForCard(context.Background(), "reading-sess", "card2", heredoc(script))
+	if got := fake.Config(1).SystemPrompt; got != readScriptPrompt {
+		t.Errorf("a script is read as a script: %q", got)
+	}
+	if sent := fake.Sent(1); len(sent) != 1 || !strings.Contains(sent[0].Content, "gethostname") || strings.Contains(sent[0].Content, "<<") {
+		t.Errorf("the worker should be sent the script, not the heredoc: %+v", sent)
+	}
+}
+
+// A reading that fails, or says nothing, leaves the card as it was; a long
+// one is cut.
+func TestAPlainReadingThatFailsLeavesTheCardAlone(t *testing.T) {
+	events := liveRun(t, "reading-fail-sess")
+	T := &Servitor{AppCore: AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Err: context.DeadlineExceeded}, {Content: "   "}, {Content: strings.Repeat("word ", 100)}}}}}
+	T.readForCard(context.Background(), "reading-fail-sess", "c1", "uptime")
+	T.readForCard(context.Background(), "reading-fail-sess", "c2", "uptime")
+	if notes := kinds(events(), "confirm_note"); len(notes) != 0 {
+		t.Fatalf("no note when the reading failed or was empty: %+v", notes)
+	}
+	T.readForCard(context.Background(), "reading-fail-sess", "c3", "uptime")
+	notes := kinds(events(), "confirm_note")
+	if len(notes) != 1 || !strings.HasSuffix(notes[0].Note, "...") || len(notes[0].Note) > 320 {
+		t.Fatalf("a long reading is cut: %+v", notes)
+	}
+	(&Servitor{}).readForCard(context.Background(), "reading-fail-sess", "c4", "uptime")
 }

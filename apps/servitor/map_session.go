@@ -191,6 +191,7 @@ func (T *Servitor) runMapAppSession(ctx context.Context, id, userID, ownerUser s
 		noteAsked(appliance.ID, cmd)
 		card := strings.ReplaceAll(UUIDv4(), "-", "")[:12]
 		emit(id, probeEvent{Kind: "confirm", Text: cmd, Reason: reason, Card: card})
+		go T.readForCard(ctx, id, card, cmd)
 		settle := func(value, stamp string) {
 			emit(id, probeEvent{Kind: "confirm_resolved", Text: cmd, Card: card, Reason: value, Stamp: stamp})
 		}

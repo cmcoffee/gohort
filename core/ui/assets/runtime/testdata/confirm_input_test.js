@@ -68,4 +68,36 @@ document.getElementById = function() { return over; };
 settleConfirmCard('c2', 'deny', 'Deny');
 check('a turn that has finished grows no dots', convoLog.kids.length === 1);
 
+// A note for a card already shown (confirm_note) goes above its buttons,
+// or above the stamp once answered; a second replaces the first, and a note
+// for no card on the page, or with nothing in it, changes nothing.
+check('the stream hands a note to its card',
+  /case 'confirm_note':\s*noteConfirmCard\(ev\.id, ev\.text \|\| ''\);/.test(src));
+eval(lift('function noteConfirmCard(id, text)'));
+function noted(rowCls) {
+  var c = {kids: [], placed: null, querySelector: function(sel) {
+      if (sel === '.ui-agent-confirm-note') return this.kids.filter(function(k) { return k.cls === 'ui-agent-confirm-note'; })[0] || null;
+      return sel.indexOf(rowCls) >= 0 ? this.row : null;
+    },
+    insertBefore: function(n, at) { this.placed = at; this.kids.push(n); }};
+  c.row = {cls: rowCls};
+  return c;
+}
+var withBtns = noted('ui-agent-confirm-btns');
+document.getElementById = function(id) { return id === 'confirm-n1' ? withBtns : null; };
+noteConfirmCard('n1', 'In plain words: restarts the web service.');
+check('the note goes above the buttons', withBtns.kids.length === 1 && withBtns.placed === withBtns.row &&
+  withBtns.kids[0].textContent === 'In plain words: restarts the web service.');
+noteConfirmCard('n1', 'In plain words: restarts web.');
+check('a second note replaces the first', withBtns.kids.length === 1 && withBtns.kids[0].textContent === 'In plain words: restarts web.');
+noteConfirmCard('n1', '   ');
+check('an empty note changes nothing', withBtns.kids[0].textContent === 'In plain words: restarts web.');
+noteConfirmCard('gone', 'In plain words: anything.');
+check('a note for no card is dropped', withBtns.kids.length === 1);
+var answered = noted('ui-agent-confirm-status');
+document.getElementById = function() { return answered; };
+noteConfirmCard('n2', 'In plain words: lists files.');
+check('on an answered card it goes above the stamp', answered.placed === answered.row && answered.kids.length === 1);
+check('the note is styled', css.indexOf('.ui-agent-confirm-note {') >= 0);
+
 process.exit(fail ? 1 : 0);

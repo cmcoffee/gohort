@@ -5960,6 +5960,12 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
   color: var(--text-mute); font-size: var(--fs-xs); margin-bottom: 0.4rem;
   white-space: pre-wrap; overflow-wrap: anywhere;
 }
+/* A line the emitter adds to a card already shown (confirm_note): the
+ * command in plain words, read after the card was drawn. */
+.ui-agent-confirm-note {
+  color: var(--text-hi); font-size: var(--fs-xs); margin-bottom: 0.4rem;
+  font-style: italic; overflow-wrap: anywhere;
+}
 .ui-agent-confirm-btns  { display: flex; gap: 0.4rem; flex-wrap: wrap; }
 /* An answer carrying text to check first: the field, what it means, then
  * the send button and Back. */

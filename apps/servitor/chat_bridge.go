@@ -133,6 +133,12 @@ func translateProbeEvent(ev probeEvent) map[string]any {
 				{"label": "Deny", "value": "deny", "variant": "danger"},
 			},
 		}
+	case "confirm_note":
+		return map[string]any{
+			"kind": "confirm_note",
+			"id":   "c-" + ev.Card,
+			"text": ev.Note,
+		}
 	case "confirm_resolved":
 		return map[string]any{
 			"kind":  "confirm_resolved",
@@ -349,7 +355,7 @@ func chatEventFor(sid string, ev probeEvent) map[string]any {
 	if out == nil {
 		return nil
 	}
-	if ev.Kind == "confirm" || ev.Kind == "confirm_resolved" {
+	if ev.Kind == "confirm" || ev.Kind == "confirm_resolved" || ev.Kind == "confirm_note" {
 		if cid, ok := out["id"].(string); ok {
 			out["id"] = confirmCardID(sid, ev.Text, cid)
 			// Always offers rules worked out for this card (rule_reach.go):
