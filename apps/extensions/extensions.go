@@ -143,12 +143,16 @@ func (T *Extensions) Routes() {
 	T.HandleFunc("/api/skills/", T.handleUserSkillOne)
 	// Skills other people made the caller a maintainer of (skill_maintainers.go).
 	T.HandleFunc("/api/maintained-skills", jsonapi.Methods{
-		"GET":  jsonapi.Get(T.DB, T.handleMaintainedSkills),
-		"POST": jsonapi.Post(T.DB, T.handleMaintainedSkillSave),
+		"GET":   jsonapi.Get(T.DB, T.handleMaintainedSkills),
+		"POST":  jsonapi.Post(T.DB, T.handleMaintainedSkillSave),
 	}.Serve)
 	// A tool's kept versions (tool_revisions.go).
 	T.HandleFunc("/api/tools/", T.handleUserToolOne)
 	T.HandleFunc("/api/skill-tools", jsonapi.Get(T.DB, T.handleSkillToolOptions))
+	T.HandleFunc("/api/skill-read-before", jsonapi.Methods{
+		"GET":  jsonapi.Get(T.DB, T.handleReadBefore),
+		"POST": jsonapi.Post(T.DB, T.handleReadBeforeSet),
+	}.Serve)
 	T.HandleFunc("/api/skill-collections", jsonapi.Get(T.DB, T.handleSkillCollectionOptions))
 	T.HandleFunc("/", T.servePage)
 }
@@ -1246,7 +1250,6 @@ func (T *Extensions) handleUserSkills(c *jsonapi.Call) (any, error) {
 				"description":  s.Description,
 				"triggers":     append([]string{}, s.Triggers...),
 				"instructions": s.Instructions,
-				"read_before":  nonNilStrings(s.ReadBefore),
 			}
 			out["conditions"] = s.ConditionRows()
 			// ?view=form is the behaviour form's own load. It leaves
@@ -1288,6 +1291,8 @@ func (T *Extensions) handleUserSkills(c *jsonapi.Call) (any, error) {
 		Conditions string `json:"conditions,omitempty"`
 		// The agents that have it, named; blank when none (skill_agents.go).
 		Agents string `json:"agents,omitempty"`
+		// The tool calls it is read before, as words (skill_read_before.go).
+		ReadBefore string `json:"read_before,omitempty"`
 		// Where this skill sits on the three rungs. A published skill has
 		// left the author's pool, so without listing it here they would
 		// watch it disappear and have no way back.
@@ -1311,7 +1316,7 @@ func (T *Extensions) handleUserSkills(c *jsonapi.Call) (any, error) {
 		return row{
 			ID: s.ID, Name: s.Name, Description: s.Description,
 			Triggers: triggerCount(s.Triggers), Disabled: s.Disabled, Updated: updated,
-			Conditions: s.ConditionLine(),
+			Conditions: s.ConditionLine(), ReadBefore: readBeforeLine(s.ReadBefore),
 			Published: published, PublishPending: pending, EditPending: published && s.AwaitingApproval,
 			CanPublish: !published && !pending && !admin,
 			PublishNow: !published && !pending && admin,
@@ -1402,9 +1407,6 @@ type skillSave struct {
 	// The conditions as the form's rows. A pointer, so a form that did not
 	// carry them (a chip picker) leaves them alone; an empty list clears.
 	Conditions *[]map[string]any `json:"conditions"`
-	// The tool calls the skill is read before (SkillRecord.ReadBefore). A
-	// pointer like the grants: a caller that did not carry it leaves it.
-	ReadBefore *skillTriggers `json:"read_before"`
 	// Pointers, so a form that did not carry a grant leaves it alone
 	// while one that carried an empty list clears it. The chip
 	// pickers post the whole record; the behaviour form posts neither.
@@ -1478,12 +1480,6 @@ func (T *Extensions) handleSkillSave(c *jsonapi.Call, body skillSave) (any, erro
 	rec.Triggers = []string(body.Triggers)
 	if body.Conditions != nil {
 		rec.Conditions = conditions
-	}
-	if body.ReadBefore != nil {
-		rec.ReadBefore = []string(*body.ReadBefore)
-		if err := rec.TidyReadBefore(); err != nil {
-			return nil, jsonapi.Status(http.StatusBadRequest, err.Error())
-		}
 	}
 	if body.AllowedTools != nil {
 		rec.AllowedTools = *body.AllowedTools
@@ -2017,9 +2013,6 @@ func userSkillFormFields() []ui.FormField {
 		{Field: "description", Label: "Description", Help: "One line: when this skill applies. The assistant reads it to decide relevance."},
 		{Field: "triggers", Label: "Triggers", Type: "tags", Placeholder: "contract, or *.pdf", Help: "Words or phrases matched as whole words, or *.ext for attachments, one each. Any match activates the skill.",
 			Detail: "Leave it blank to rely on the description instead."},
-		{Field: "read_before", Label: "Read before", Type: "tags", Placeholder: "image:generate, or image",
-			Help:   "Tool calls this skill guides, one each: a tool, or a tool and one of its actions.",
-			Detail: "An agent with the skill that makes one of these calls without having read it is stopped once and told to read it first, however the request was worded. The call after that goes through."},
 		// Read as a document and edited on Edit (Outline or Raw), not shown
 		// whole: beside a list of conditions the full text buries them.
 		{Field: "instructions", Label: "Instructions", Type: "sections", SectionsAllowFree: true, Rows: 6,
@@ -2636,6 +2629,7 @@ func (T *Extensions) skillsSection() ui.Section {
 							{Field: "conditions", Label: "Conditions", Card: "field"},
 							// Who has it; blank (left out) when no agent does.
 							{Field: "agents", Label: "Agents", Card: "field"},
+							{Field: "read_before", Label: "Read before", Card: "field"},
 						},
 						RowActions: []ui.RowAction{
 							// Edit the skill's behavior fields. Source prefills; the id
@@ -2704,6 +2698,7 @@ func (T *Extensions) skillsSection() ui.Section {
 							// Which of your agents may use it: the agent's Skills tab,
 							// from the skill's side.
 							skillAgentsDialog(),
+							readBeforeDialog(""),
 							// Who has it is its own decision, in its own dialog, as a
 							// tool's is under Security: under the form it read as part
 							// of editing the skill.
@@ -3428,18 +3423,23 @@ func (T *Extensions) handleSkillToolOptions(c *jsonapi.Call) (any, error) {
 		seen[name] = true
 		out = append(out, entry{Name: name, Description: desc, Source: source})
 	}
+	eachSkillTool(user, func(name, desc, source string, _ map[string]ToolParam) { add(name, desc, source) })
+	return out, nil
+}
+
+// eachSkillTool walks the tools a skill may name: the built-in ones, less the
+// framework's own plumbing (never a capability a skill grants, so offering
+// one is offering a choice that does nothing), then the user's saved tools.
+func eachSkillTool(user string, fn func(name, desc, source string, params map[string]ToolParam)) {
 	for _, t := range RegisteredChatTools() {
-		// Framework tools are the round's own plumbing, never a capability a
-		// skill grants; offering them is offering a choice that does nothing.
 		if IsFrameworkTool(t) {
 			continue
 		}
-		add(t.Name(), t.Desc(), "builtin")
+		fn(t.Name(), t.Desc(), "builtin", t.Params())
 	}
 	for _, t := range LoadPersistentTempTools(AuthDB(), user) {
-		add(t.Tool.Name, t.Tool.Description, "yours")
+		fn(t.Tool.Name, t.Tool.Description, "yours", t.Tool.Params)
 	}
-	return out, nil
 }
 
 // handleSkillCollectionOptions lists the document collections the caller can

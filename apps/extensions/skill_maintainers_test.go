@@ -69,6 +69,10 @@ func TestASkillMaintainerChangesItsBehaviourOnly(t *testing.T) {
 	if w := call(asBob, "POST", save, `{"instructions":"x"}`); w.Code != http.StatusForbidden {
 		t.Fatalf("a user of the skill changed it: %d", w.Code)
 	}
+	rb := "/api/skill-read-before?owner=alice&id=" + made.ID
+	if w := call(asBob, "POST", rb, `{"read_before":["image"]}`); w.Code != http.StatusForbidden {
+		t.Fatalf("a user of the skill changed what it is read before: %d", w.Code)
+	}
 
 	// The owner marks bob a maintainer, on the share picker.
 	if w := call(asAlice, "PATCH", "/api/skills?id="+made.ID, `{"maintainers":["bob"]}`); w.Code/100 != 2 {
@@ -100,6 +104,16 @@ func TestASkillMaintainerChangesItsBehaviourOnly(t *testing.T) {
 		strings.Join(s.AllowedUsers, ",") != "bob,carol" || strings.Join(s.Maintainers, ",") != "bob" {
 		t.Errorf("a maintainer changed what stays the owner's: %+v", s)
 	}
+	// Read before is behaviour: a maintainer picks it, on the owner's skill.
+	if w := call(asBob, "POST", rb, `{"read_before":["Image Generate"]}`); w.Code/100 != 2 {
+		t.Fatalf("maintainer pick: %d %s", w.Code, w.Body.String())
+	}
+	if got := strings.Join(alices().ReadBefore, ","); got != "image:generate" {
+		t.Errorf("the maintainer's pick landed as %q", got)
+	}
+	if w := call(asBob, "GET", rb, ""); !strings.Contains(w.Body.String(), `"read_before":["image:generate"]`) {
+		t.Errorf("the maintainer's picker does not read it back: %s", w.Body.String())
+	}
 	store, key := SkillRevisionRing(adb, "alice", made.ID)
 	if revs := revisions.List(store, revisions.KindSkill, key); len(revs) == 0 || !strings.Contains(revs[0].Reason, "bob") {
 		t.Errorf("the history does not name the maintainer: %+v", revs)
@@ -121,6 +135,9 @@ func TestASkillMaintainerChangesItsBehaviourOnly(t *testing.T) {
 	}
 	if w := call(asBob, "POST", save, `{"instructions":"again"}`); w.Code != http.StatusForbidden {
 		t.Errorf("an ex-maintainer still changes it: %d", w.Code)
+	}
+	if w := call(asBob, "POST", rb, `{"read_before":[]}`); w.Code != http.StatusForbidden {
+		t.Errorf("an ex-maintainer still changes what it is read before: %d", w.Code)
 	}
 }
 

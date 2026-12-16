@@ -38,7 +38,6 @@ func (T *Extensions) handleMaintainedSkills(c *jsonapi.Call) (any, error) {
 		return map[string]any{
 			"description":  s.Description,
 			"triggers":     append([]string{}, s.Triggers...),
-			"read_before":  nonNilStrings(s.ReadBefore),
 			"instructions": s.Instructions,
 			"conditions":   s.ConditionRows(),
 		}, nil
@@ -78,12 +77,6 @@ func (T *Extensions) handleMaintainedSkillSave(c *jsonapi.Call, body skillSave) 
 	if body.Conditions != nil {
 		s.Conditions = conditions
 	}
-	if body.ReadBefore != nil {
-		s.ReadBefore = []string(*body.ReadBefore)
-		if err := s.TidyReadBefore(); err != nil {
-			return nil, jsonapi.BadRequest(err.Error())
-		}
-	}
 	if _, err := SaveSkillAs(AuthDB(), owner, s, "changed by "+c.User+", a maintainer"); err != nil {
 		return nil, err
 	}
@@ -109,7 +102,7 @@ func maintainedSkillsSubsection() ui.Subsection {
 	return ui.Subsection{
 		Title:    "Skills you maintain",
 		Subtitle: "Other people's skills you may change for them.",
-		Detail: "Their owner made you a maintainer: you change the description, triggers, instructions and conditions, on their skill, and their history of it names you, so they can see what changed and go back.\n\n" +
+		Detail: "Their owner made you a maintainer: you change the description, triggers, instructions, conditions and the tool calls it is read before, on their skill, and their history of it names you, so they can see what changed and go back.\n\n" +
 			"Its name, the tools and collections it carries, who it is shared with, publishing, disabling and deleting it stay with its owner.",
 		Body: ui.Table{
 			Source: "api/maintained-skills",
@@ -133,6 +126,7 @@ func maintainedSkillsSubsection() ui.Subsection {
 					Fields:      maintainedSkillFormFields(),
 					Invalidate:  []string{"api/maintained-skills"},
 				}),
+				readBeforeDialog("{owner}"),
 			},
 			EmptyText: "Nobody has made you a maintainer of a skill.",
 		},

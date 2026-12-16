@@ -101,9 +101,11 @@ func TestASkillPickerChangesOnlyItsOwnField(t *testing.T) {
 	}
 }
 
-// The form carries read_before: it loads, saves tidied, survives a save that
-// does not carry it, and a bad entry is refused with what is wrong.
-func TestTheSkillFormSetsWhatItIsReadBefore(t *testing.T) {
+// Read before is its dialog's: it loads and saves on its own endpoint, tidied,
+// rides neither of the Edit form's loads (whose Save would write it back
+// stale), a form Save leaves it, and a bad entry is refused with what is
+// wrong.
+func TestTheDialogSetsWhatASkillIsReadBefore(t *testing.T) {
 	app, req := authedExtensions(t)
 	made, err := SaveSkill(AuthDB(), "alice", SkillRecord{Name: "prompts", Instructions: "write well"})
 	if err != nil {
@@ -126,23 +128,50 @@ func TestTheSkillFormSetsWhatItIsReadBefore(t *testing.T) {
 		}
 		return nil
 	}
-	if w := call("POST", "/api/skills?id="+made.ID, `{"name":"prompts","instructions":"write well","read_before":["Image Generate","image:edit"]}`); w.Code/100 != 2 {
+	at := "/api/skill-read-before?id=" + made.ID
+	if w := call("POST", at, `{"read_before":["Image Generate","image:edit"]}`); w.Code/100 != 2 {
 		t.Fatalf("save: %d %s", w.Code, w.Body.String())
 	}
 	if got := strings.Join(stored(), ","); got != "image:generate,image:edit" {
 		t.Errorf("stored %q", got)
 	}
-	w := call("GET", "/api/skills?id="+made.ID+"&view=form", "")
-	if !strings.Contains(w.Body.String(), `"read_before":["image:generate","image:edit"]`) {
-		t.Errorf("the form does not load it: %s", w.Body.String())
+	if w := call("GET", at, ""); !strings.Contains(w.Body.String(), `"read_before":["image:generate","image:edit"]`) {
+		t.Errorf("the dialog does not load it: %s", w.Body.String())
 	}
-	if w := call("POST", "/api/skills?id="+made.ID, `{"name":"prompts","instructions":"changed"}`); w.Code/100 != 2 {
-		t.Fatalf("save without it: %d %s", w.Code, w.Body.String())
+	for _, load := range []string{"/api/skills?id=" + made.ID + "&view=form", "/api/skills?id=" + made.ID} {
+		if w := call("GET", load, ""); strings.Contains(w.Body.String(), "read_before") {
+			t.Errorf("%s carries it, so a Save there would write it back stale: %s", load, w.Body.String())
+		}
+	}
+	if w := call("GET", "/api/skills", ""); !strings.Contains(w.Body.String(), `"read_before":"image generate, image edit"`) {
+		t.Errorf("the card does not say it: %s", w.Body.String())
+	}
+	if w := call("POST", "/api/skills?id="+made.ID, `{"name":"prompts","instructions":"changed","read_before":[]}`); w.Code/100 != 2 {
+		t.Fatalf("form save: %d %s", w.Code, w.Body.String())
 	}
 	if got := strings.Join(stored(), ","); got != "image:generate,image:edit" {
-		t.Errorf("a save that did not carry it changed it to %q", got)
+		t.Errorf("a form save changed it to %q", got)
 	}
-	if w := call("POST", "/api/skills?id="+made.ID, `{"name":"prompts","instructions":"x","read_before":["image:generate:now"]}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "image:generate:now") {
+	if w := call("POST", at, `{"read_before":["image:generate:now"]}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "image:generate:now") {
 		t.Errorf("a bad entry: %d %s", w.Code, w.Body.String())
+	}
+	if w := call("POST", "/api/skill-read-before?id=nope", `{"read_before":["image"]}`); w.Code != http.StatusNotFound {
+		t.Errorf("someone else's or no skill: %d", w.Code)
+	}
+}
+
+// Each tool offers any call, then each action it declares, under its name.
+func TestAToolOffersAnyCallThenEachAction(t *testing.T) {
+	got := toolReadBeforeOptions("image", "pictures", map[string]ToolParam{"action": {Type: "string", Enum: []string{"generate", "Edit", ""}}})
+	var vals []string
+	for _, o := range got {
+		vals = append(vals, o.Value+"|"+o.Label+"|"+o.Group)
+	}
+	want := "image|Any call|image,image:generate|generate|image,image:edit|edit|image"
+	if strings.Join(vals, ",") != want {
+		t.Errorf("options %q, want %q", strings.Join(vals, ","), want)
+	}
+	if one := toolReadBeforeOptions("web_search", "search", nil); len(one) != 1 || one[0].Value != "web_search" {
+		t.Errorf("a tool without actions: %+v", one)
 	}
 }
