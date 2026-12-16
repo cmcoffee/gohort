@@ -1,0 +1,84 @@
+{
+  "id": "serper-shopping",
+  "title": "Serper Shopping (prices from Google Shopping)",
+  "description": "Google Shopping through Serper as a store for find_prices: one lookup gives offers from many stores (the store each is at, its price, delivery and link). The request and how its offers are read are data you can test and fix from Admin > Connectors.",
+  "category": "Prices",
+  "setup_notes": "Uses a Serper API key, the same kind its web search takes (serper.dev; new accounts come with free searches, and each lookup counts as one). Set the key under Settings on its row in Admin > Extensions > Connectors, then tick it under Admin > Services > Prices and save; Test there looks up a common product. Google Shopping does not say whether an offer is in stock, so its offers show stock as not said. No price is declared, as it depends on your plan: add a per_call cost to the connector's spec to see what lookups cost.",
+  "questions": [
+    {
+      "name": "name",
+      "label": "Connector name",
+      "help": "Lowercase letters, digits, dashes and underscores; Prices lists it by this name.",
+      "default": "serper-shopping"
+    }
+  ],
+  "bundle": {
+    "bundle": "gohort.bundle/v1",
+    "artifacts": [
+      {
+        "type": "connector",
+        "name": "{{name}}",
+        "recipe": {
+          "name": "{{name}}",
+          "kind": "service",
+          "template": "serper-shopping",
+          "desc": "Google Shopping prices through Serper",
+          "spec": {
+            "config": [
+              {
+                "name": "api_key",
+                "label": "Serper API key",
+                "type": "secret",
+                "send": "header:X-API-KEY",
+                "help": "Kept with this connection, and sent only to the address it is given for.",
+                "required": true
+              }
+            ],
+            "provider": {
+              "transport": "http",
+              "base_url": "https://google.serper.dev",
+              "auth": {
+                "secret": "api_key"
+              },
+              "operations": {
+                "shopping": {
+                  "method": "POST",
+                  "path": "/shopping",
+                  "body": {
+                    "q": "{query}",
+                    "num": "{count}"
+                  }
+                }
+              }
+            },
+            "provides": [
+              {
+                "capability": "product.lookup",
+                "steps": [
+                  {
+                    "call": "shopping"
+                  }
+                ],
+                "output": {
+                  "offers": {
+                    "path": "shopping",
+                    "fields": {
+                      "title": "title",
+                      "price": "price",
+                      "store": "source",
+                      "url": "link",
+                      "delivery": "delivery"
+                    }
+                  }
+                },
+                "defaults": {
+                  "count": 10
+                }
+              }
+            ]
+          }
+        }
+      }
+    ]
+  }
+}

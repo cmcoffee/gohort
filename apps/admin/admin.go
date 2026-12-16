@@ -199,6 +199,7 @@ func (a *AdminApp) RegisterRoutes(mux *http.ServeMux, prefix string) {
 	a.registerMediaRoutes(sub)
 	a.registerTemplatesRoutes(sub)
 	a.registerNetConfigRoutes(sub)
+	a.registerPricesRoutes(sub)
 	a.registerOutboundSiteRoutes(sub)
 	a.registerOutboundRecordRoutes(sub)
 	a.registerWebServerRoutes(sub)

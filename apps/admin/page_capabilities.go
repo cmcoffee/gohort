@@ -94,6 +94,26 @@ func (a *AdminApp) capabilitiesSections() []ui.Section {
 			},
 		},
 		{
+			Title:    "Prices",
+			Subtitle: "The stores agents' find_prices tool asks.",
+			Detail:   "A store is a connector that looks up a product's offers (product.lookup): add one from a template with Add a store..., set its key on its row under Connectors, and tick it here. find_prices asks every ticked store at once and gives one list, in stock first and cheapest first. A store with no public API is read with the browser instead.",
+			Body: ui.Stack{
+				Children: []ui.Component{
+					ui.FormPanel{
+						Source:    "api/prices",
+						TestURL:   "api/prices/test",
+						TestLabel: "Test lookup",
+						Fields:    timed(slow, "prices", pricesFormFields),
+					},
+					ui.Toolbar{
+						Actions: []ui.ToolbarAction{
+							{Label: "Add a store...", Method: "client", URL: "connector_add_another", Data: "product.lookup"},
+						},
+					},
+				},
+			},
+		},
+		{
 			Title:    "Page Rendering (Browser)",
 			Subtitle: "Where browse_page and the page-render escalations run.",
 			Detail:   "A headless Chromium is a heavyweight dependency to install on every machine; borrowing a peer's lets a laptop skip it entirely. Public web only either way.",

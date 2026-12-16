@@ -130,6 +130,11 @@ func TieIns(db Database) map[string][]string {
 			add(rs.Connector, "Research Sources")
 		}
 	}
+	var stores []string
+	db.Get(PricesTable, "connectors", &stores)
+	for _, n := range stores {
+		add(n, "Prices")
+	}
 	for _, c := range ListConnectors(db) {
 		if c.Kind != flows.ConnectorKind || !c.Approved {
 			continue
@@ -286,7 +291,7 @@ func StaleWhy(db Database, v string) string {
 // AgentConnections are the connections an agent's tools reach, by name:
 // the image connectors (the one Media Generation uses and those offered to
 // agents), the music connectors offered to agents, the Research Sources
-// offered to agents as tools. An agent's
+// offered to agents as tools, the stores find_prices asks. An agent's
 // credential scope and a connection's Access decide who reaches these; a
 // connection a page has serve the whole instance is not among them.
 func AgentConnections(db Database) []string {
@@ -307,6 +312,9 @@ func AgentConnections(db Database) []string {
 			names = append(names, rs.Connector)
 		}
 	}
+	var stores []string
+	db.Get(PricesTable, "connectors", &stores)
+	names = append(names, stores...)
 	var out []string
 	seen := map[string]bool{}
 	for _, n := range names {

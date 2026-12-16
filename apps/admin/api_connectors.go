@@ -260,6 +260,7 @@ const (
 	groupDecide   = "System One"
 	groupPages    = "Pages and Files"
 	groupMail     = "Mail"
+	groupPrices   = "Prices"
 	groupMessages = "Messaging"
 	groupOther    = "Other Services"
 	groupWatches  = "Watches"
@@ -269,7 +270,7 @@ const (
 )
 
 var connectorGroups = []string{groupSearch, groupResearch, groupImages, groupAudio, groupEmbed, groupDecide, groupPages,
-	groupMail, groupMessages, groupOther, groupWatches, groupTools, groupHooks, groupPeers}
+	groupMail, groupPrices, groupMessages, groupOther, groupWatches, groupTools, groupHooks, groupPeers}
 
 // capabilityGroups is the band a services connector sits in, by the first
 // capability it gives.
@@ -278,7 +279,7 @@ var capabilityGroups = map[string]string{
 	"image.generate": groupImages, "image.edit": groupImages, "media.generate": groupImages,
 	"speech.transcribe": groupAudio, "speech.synthesize": groupAudio, "speech.voices": groupAudio, "music.generate": groupAudio,
 	"embed.text": groupEmbed, service.DecideChoice: groupDecide, "page.render": groupPages, "file.convert": groupPages,
-	"mail.send": groupMail, "message.send": groupMessages, "message.fetch": groupMessages,
+	"mail.send": groupMail, service.ProductLookup: groupPrices, "message.send": groupMessages, "message.fetch": groupMessages,
 }
 
 // researchTemplates is the template category of a research source's.
