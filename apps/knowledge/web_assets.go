@@ -364,6 +364,24 @@ const documentsDetailAssets = `<style>
   })();
 
   var loadedDescription = '';
+  // curationHeading is the Curation section's title, on a page that has
+  // one (its owner's); curationLink a link that goes to it.
+  function curationHeading() {
+    return Array.from(document.querySelectorAll('.ui-section-h,h1,h2,h3,h4,[class*=section-title]'))
+      .find(function(e) { return /^\s*curation\b/i.test(e.textContent); });
+  }
+  function curationLink(text) {
+    var jump = document.createElement('a');
+    jump.href = '#';
+    jump.textContent = text;
+    jump.addEventListener('click', function(ev) {
+      ev.preventDefault();
+      var t = curationHeading();
+      if (t) t.scrollIntoView({behavior: 'smooth', block: 'start'});
+    });
+    return jump;
+  }
+
   function loadDetail() {
     fetch(api('/api/collections/' + encodeURIComponent(cid)), {credentials: 'same-origin'})
       .then(function(r){ if (!r.ok) return r.text().then(function(t){ throw new Error(t); }); return r.json(); })
@@ -409,16 +427,7 @@ const documentsDetailAssets = `<style>
           keeper.textContent = (c.auto_curation && c.auto_curation !== 'never')
             ? 'Auto-Curation every ' + c.auto_curation + '. '
             : 'Auto-Curation off. ';
-          var jump = document.createElement('a');
-          jump.href = '#';
-          jump.textContent = 'Curation ↓';
-          jump.addEventListener('click', function(ev) {
-            ev.preventDefault();
-            var t = Array.from(document.querySelectorAll('.ui-section-h,h1,h2,h3,h4,[class*=section-title]'))
-              .find(function(e) { return /^\s*curation\b/i.test(e.textContent); });
-            if (t) t.scrollIntoView({behavior: 'smooth', block: 'start'});
-          });
-          keeper.appendChild(jump);
+          keeper.appendChild(curationLink('Curation ↓'));
         }
         loadedArticles = c.articles || [];
         renderArticles(loadedArticles);
@@ -693,7 +702,13 @@ const documentsDetailAssets = `<style>
         var sources = (d && d.sources) || [];
         if (sources.length === 0) {
           var emp = document.createElement('div'); emp.className = 'docs-empty';
-          emp.textContent = '(no documents yet: upload one above)';
+          emp.textContent = '(no documents yet: upload one above';
+          // Where the plan can fill it, say how: Run now heads Curation.
+          if (curationHeading()) {
+            emp.appendChild(document.createTextNode(', or fill it from its plan with Run now under '));
+            emp.appendChild(curationLink('Curation ↓'));
+          }
+          emp.appendChild(document.createTextNode(')'));
           box.appendChild(emp);
           return;
         }

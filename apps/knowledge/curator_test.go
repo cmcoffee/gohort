@@ -63,6 +63,10 @@ func TestCurationIsThePlanAndWhenItRuns(t *testing.T) {
 			t.Errorf("Curation is missing %s:\n%s", want, out)
 		}
 	}
+	// Run now heads the section: below the plan, a long plan hid it.
+	if run, plan := strings.Index(out, `"button_text":"Run now"`), strings.Index(out, `"field":"refresh"`); run < 0 || plan < 0 || run > plan {
+		t.Errorf("Run now is not first in Curation (at %d, Auto-Curation at %d)", run, plan)
+	}
 	if strings.Contains(out, "auto_curator") || strings.Contains(out, "Curate now") {
 		t.Error("Curation still names the retired curating agent or Curate now")
 	}

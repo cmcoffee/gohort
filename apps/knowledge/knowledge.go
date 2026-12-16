@@ -264,6 +264,20 @@ func (T *KnowledgeApp) stewardSection(user, collectionID string) (ui.Section, bo
 		Subtitle: "The plan for filling this collection, and when it runs: once, or on a schedule.",
 		Detail:   "One plan fills the collection and keeps it current: run it once to fill it, or on a schedule to keep it up to date. Pages it finds go in only after the check; what does not pass waits under Held for you. Pages you add yourself are never checked.",
 		Body: ui.Stack{Children: []ui.Component{
+			// Run now first: it is what fills the collection, and its line
+			// says what a run will do. The plan it carries out is below it,
+			// and a long plan put it out of sight.
+			ui.ActionList{
+				Source:         curate,
+				LabelField:     "item",
+				DescField:      "desc",
+				HistoryField:   "history",
+				PostTo:         curate,
+				ButtonText:     "Run now",
+				ProgressSource: curate + "/progress",
+				CancelTo:       curate + "/stop",
+				Invalidate:     []string{curate},
+			},
 			ui.FormPanel{
 				Source:     base,
 				PostURL:    base,
@@ -299,17 +313,6 @@ func (T *KnowledgeApp) stewardSection(user, collectionID string) (ui.Section, bo
 					{Field: "docs_per_run", Type: "number", Label: "Documents per run",
 						Help: "At most this many are added in one run."},
 				},
-			},
-			ui.ActionList{
-				Source:         curate,
-				LabelField:     "item",
-				DescField:      "desc",
-				HistoryField:   "history",
-				PostTo:         curate,
-				ButtonText:     "Run now",
-				ProgressSource: curate + "/progress",
-				CancelTo:       curate + "/stop",
-				Invalidate:     []string{curate},
 			},
 			submittersPanel(submitters, agents),
 		}},

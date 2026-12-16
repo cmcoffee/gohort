@@ -92,7 +92,7 @@ func (T *OrchestrateApp) draftPlan(ctx context.Context, udb Database, c Collecti
 		fresh.DocsPerRun = planDocs(fresh)
 	}
 	saveCollection(home, fresh)
-	return "Plan ready: " + planSize(fresh) + " Check it below; Run now carries it out.", nil
+	return "Plan ready: " + planSize(fresh) + " Check it below, then Run now, at the top of Curation, fills it.", nil
 }
 
 // startDraftPlan drafts c's plan in the background; false when a draft is

@@ -1469,6 +1469,11 @@ func (p *autofillPass) search(T *OrchestrateApp, queries []string) {
 // queries based on the collection's name + description. Returns empty
 // when the LLM is unreachable, the description is too thin, or the
 // model produces garbage.
+// collectionSearchTermsKey is the model route a collection's search terms
+// are written on (a plan's draft, autofill): named, so routing and the logs
+// can tell it from other work.
+const collectionSearchTermsKey = "app.orchestrate.collection.search_terms"
+
 func generateAutofillQueries(ctx context.Context, app *OrchestrateApp, c Collection, want int) []string {
 	desc := strings.TrimSpace(c.Description)
 	name := strings.TrimSpace(c.Name)
@@ -1520,7 +1525,7 @@ Skip news articles, opinions, tutorials, and explainer/commentary sites that mer
 	maxTok := 60 + want*40
 	resp, err := app.WorkerChat(cctx,
 		[]Message{{Role: "user", Content: prompt}},
-		WithSystemPrompt(sys), WithMaxTokens(maxTok),
+		WithSystemPrompt(sys), WithMaxTokens(maxTok), WithRouteKey(collectionSearchTermsKey),
 	)
 	if err != nil || resp == nil {
 		Debug("[autofill] query generation failed: %v", err)
