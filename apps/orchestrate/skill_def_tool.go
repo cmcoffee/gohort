@@ -653,3 +653,120 @@ func conditionsFromArgs(args map[string]any, instructions string) (cases []Skill
 	}
 	return cases, true, nil
 }
+
+// Skill scoping: which of a person's agents may use a skill, read and set
+// from the skill's side (Extensions > Skills, its Agents) as an agent's own
+// Skills tab sets it from the agent's. Both edit the one list, the agent's
+// AllowedSkills, so the two views always agree.
+//
+// A skill has no "every agent" scope: it acts only on an agent that names
+// it (AgentRecord.AllowedSkills), which is the point of naming it. So the
+// "skill" provider's global target is refused rather than offered.
+
+func init() {
+	RegisterScopeProvider("skill", ScopeProvider{State: skillScopeState, Set: setSkillScope})
+}
+
+// ownSkill is owner's skill by id.
+func ownSkill(db Database, owner, id string) (SkillRecord, bool) {
+	id = strings.TrimSpace(id)
+	for _, s := range LoadSkills(db, owner) {
+		if s.ID == id {
+			return s, true
+		}
+	}
+	return SkillRecord{}, false
+}
+
+// skillScopeState is the owner's agents a skill can be given to, each on
+// when it names the skill: parents first, each one's sub-agents under it.
+// An app agent's skills are the app's, so it is not listed; a framework
+// agent is listed only when it already has the skill, so that stays
+// revocable. False when the owner has no such skill.
+func skillScopeState(db Database, owner, id string) (ToolScopeState, bool) {
+	st := ToolScopeState{Name: id, Agents: []ToolScopeAgent{}}
+	sk, ok := ownSkill(db, owner, id)
+	if !ok {
+		return st, false
+	}
+	st.Name = sk.Name
+	udb := agentUserDB(db, owner)
+	if udb == nil {
+		return st, true
+	}
+	agents := listAgents(udb, owner)
+	target := func(a AgentRecord) bool {
+		if isAppAgent(a.ID) {
+			return false
+		}
+		if isSeedID(a.ID) || a.Owner == seedOwner {
+			return slices.Contains(a.AllowedSkills, sk.ID)
+		}
+		return true
+	}
+	isTarget := map[string]bool{}
+	for _, a := range agents {
+		if target(a) {
+			isTarget[a.ID] = true
+		}
+	}
+	emit := func(a AgentRecord, parent string) {
+		st.Agents = append(st.Agents, ToolScopeAgent{ID: a.ID, Name: a.Name,
+			On: slices.Contains(a.AllowedSkills, sk.ID), ParentID: parent})
+	}
+	for _, a := range agents {
+		if !target(a) || (a.OwnedBy != "" && isTarget[a.OwnedBy]) {
+			continue
+		}
+		emit(a, "")
+		for _, c := range agents {
+			if target(c) && c.OwnedBy == a.ID {
+				emit(c, a.ID)
+			}
+		}
+	}
+	return st, true
+}
+
+// setSkillScope gives one of owner's agents the skill (on) or takes it
+// away. The agent must be one skillScopeState lists.
+func setSkillScope(db Database, owner, id, target string, on bool) error {
+	if target == "global" {
+		return fmt.Errorf("a skill is given to agents one at a time: there is no every-agent scope")
+	}
+	st, ok := skillScopeState(db, owner, id)
+	if !ok {
+		return fmt.Errorf("you have no skill %q", id)
+	}
+	listed := false
+	for _, a := range st.Agents {
+		if a.ID == target {
+			listed = true
+			break
+		}
+	}
+	if !listed {
+		return fmt.Errorf("agent %q is not one this skill can be given to", target)
+	}
+	udb := agentUserDB(db, owner)
+	if udb == nil {
+		return fmt.Errorf("no agent store for user %q", owner)
+	}
+	for _, a := range listAgents(udb, owner) {
+		if a.ID != target {
+			continue
+		}
+		has := slices.Contains(a.AllowedSkills, strings.TrimSpace(id))
+		switch {
+		case on && !has:
+			a.AllowedSkills = append(a.AllowedSkills, strings.TrimSpace(id))
+		case !on && has:
+			a.AllowedSkills = withoutOne(a.AllowedSkills, strings.TrimSpace(id))
+		default:
+			return nil
+		}
+		_, err := saveAgent(udb, a)
+		return err
+	}
+	return fmt.Errorf("agent %q not found", target)
+}

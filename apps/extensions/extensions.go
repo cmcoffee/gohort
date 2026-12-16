@@ -129,6 +129,11 @@ func (T *Extensions) Routes() {
 		"GET":  jsonapi.Get(T.DB, T.handleAdoptedAgents),
 		"POST": jsonapi.Post(T.DB, T.handleAdoptedAgentsSet),
 	}.Serve)
+	// A skill's Agents: which of the person's agents may use it (skill_agents.go).
+	T.HandleFunc("/api/skill-agents", jsonapi.Methods{
+		"GET":  jsonapi.Get(T.DB, T.handleSkillAgents),
+		"POST": jsonapi.Post(T.DB, T.handleSkillAgentsSet),
+	}.Serve)
 	T.HandleFunc("/api/skills", jsonapi.Methods{
 		"GET":    jsonapi.Get(T.DB, T.handleUserSkills),
 		"POST":   T.skillPost(),
@@ -1280,6 +1285,8 @@ func (T *Extensions) handleUserSkills(c *jsonapi.Call) (any, error) {
 		// The conditions in a few words, for a skill that applies by case;
 		// empty for every other skill, so the column says nothing.
 		Conditions string `json:"conditions,omitempty"`
+		// The agents that have it, named; blank when none (skill_agents.go).
+		Agents string `json:"agents,omitempty"`
 		// Where this skill sits on the three rungs. A published skill has
 		// left the author's pool, so without listing it here they would
 		// watch it disappear and have no way back.
@@ -1321,7 +1328,9 @@ func (T *Extensions) handleUserSkills(c *jsonapi.Call) (any, error) {
 	}
 	rows := []row{}
 	for _, s := range LoadSkills(AuthDB(), user) {
-		rows = append(rows, toSkillRow(s, false))
+		r := toSkillRow(s, false)
+		r.Agents = skillAgentLine(user, s.ID)
+		rows = append(rows, r)
 	}
 	// Plus the ones this user published, which left their pool for the
 	// deployment's. Still theirs to edit and to take back, and a muted one
@@ -2612,6 +2621,8 @@ func (T *Extensions) skillsSection() ui.Section {
 							// Blank unless the skill is conditional, so most cards
 							// leave it out.
 							{Field: "conditions", Label: "Conditions", Card: "field"},
+							// Who has it; blank (left out) when no agent does.
+							{Field: "agents", Label: "Agents", Card: "field"},
 						},
 						RowActions: []ui.RowAction{
 							// Edit the skill's behavior fields. Source prefills; the id
@@ -2677,6 +2688,9 @@ func (T *Extensions) skillsSection() ui.Section {
 									DescField:     "description",
 								},
 							}}),
+							// Which of your agents may use it: the agent's Skills tab,
+							// from the skill's side.
+							skillAgentsDialog(),
 							// Who has it is its own decision, in its own dialog, as a
 							// tool's is under Security: under the form it read as part
 							// of editing the skill.
