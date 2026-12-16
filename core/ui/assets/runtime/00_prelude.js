@@ -2291,10 +2291,22 @@
   // corner when kind names it as code (DisplayPair.Code), else as it is.
   function uiCodeViewOf(node, kind, about) {
     if (!kind || !window.uiCodeReviewHTML) return node;
+    if (!String(node.textContent || '').trim()) return node;
     var view = el('div', {class: 'ui-code-view'});
     view.appendChild(node);
     view.insertAdjacentHTML('beforeend', window.uiCodeReviewHTML(kind, about));
     return view;
+  }
+
+  // uiPairCodeKind is what a pair offers to review in record: its Code,
+  // unless the field its CodeUnless names holds a value there.
+  function uiPairCodeKind(p, record) {
+    if (!p.code) return '';
+    if (p.code_unless) {
+      var other = lookup(record, p.code_unless);
+      if (other != null && String(other).trim() !== '') return '';
+    }
+    return p.code;
   }
 
   function uiDisplayPair(wrap, data, p) {
@@ -2322,7 +2334,7 @@
             if (sp.block || sp.code) {
               var subPre = el('pre', {class: 'ui-display-value-block'});
               subPre.textContent = String(fmt(raw, sp.format));
-              sub.appendChild(uiCodeViewOf(subPre, sp.code, (p.label ? p.label + ': ' : '') + (sp.label || '')));
+              sub.appendChild(uiCodeViewOf(subPre, uiPairCodeKind(sp, item), (p.label ? p.label + ': ' : '') + (sp.label || '')));
             } else {
               sub.appendChild(el('span', {class: 'ui-display-list-val' + (sp.mono ? ' mono' : '')}, [fmt(raw, sp.format)]));
             }
@@ -2353,7 +2365,7 @@
       // were (uiKeepBlockScroll); follow pins it to the newest line.
       pre.setAttribute('data-pair', p.field || p.label || '');
       if (p.follow) pre.setAttribute('data-follow', '1');
-      rowB.appendChild(uiCodeViewOf(pre, p.code, p.label));
+      rowB.appendChild(uiCodeViewOf(pre, uiPairCodeKind(p, data), p.label));
       wrap.appendChild(rowB);
       return;
     }

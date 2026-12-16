@@ -43,6 +43,12 @@ type DisplayPair struct {
 	// "Python", "a diff"): the block carries a Code Review button that opens
 	// a plain-words reading of it (window.uiCodeReview). Implies Block.
 	Code string `json:"code,omitempty"`
+	// CodeUnless names another field of the same record: when that field
+	// holds a value, this pair shows without its Code Review button. For
+	// a value that only starts code shown in another pair (a command line
+	// that runs the script below it), so the record offers one review, of
+	// the code itself.
+	CodeUnless string `json:"code_unless,omitempty"`
 	// Follow keeps a Block pair scrolled to its newest line, for a value
 	// that grows at the bottom (a running log, an activity feed): each
 	// refresh lands on the end, unless the reader has scrolled up to read,

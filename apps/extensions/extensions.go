@@ -2353,7 +2353,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 								{Label: "Description", Field: "description", HideEmpty: true},
 								{Label: "Mode", Field: "mode", HideEmpty: true},
 								{Label: "Method", Field: "method", Mono: true, HideEmpty: true},
-								{Label: "Command / URL template", Field: "command_template", Mono: true, Block: true, HideEmpty: true, Code: "a tool's command or URL template"},
+								{Label: "Command / URL template", Field: "command_template", Mono: true, Block: true, HideEmpty: true, Code: "a tool's command or URL template", CodeUnless: "script_body"},
 								{Label: "Body template", Field: "body_template", Mono: true, Block: true, HideEmpty: true, Code: "a tool's request body template"},
 								{Label: "Script name", Field: "script_name", Mono: true, HideEmpty: true},
 								{Label: "Script body", Field: "script_body", Block: true, HideEmpty: true, Code: "a tool's script"},

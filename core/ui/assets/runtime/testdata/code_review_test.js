@@ -49,4 +49,29 @@ check('a search query does not', !toolArgIsCode('query', 'weather in lisbon tomo
 check('a short value does not', !toolArgIsCode('command', 'ls'));
 check('a number does not', !toolArgIsCode('command', 42));
 
+// A display pair offers one review per record: a command line that only
+// starts the script shown below it carries none while the script is there.
+function lookup(obj, path) {
+  return String(path).split('.').reduce(function(o, k) { return o == null ? undefined : o[k]; }, obj);
+}
+eval(lift(prelude, 'function uiPairCodeKind('));
+var cmd = {field: 'tool.command_template', code: "a tool's command", code_unless: 'tool.script_body'};
+check('a command beside a script offers no review',
+  uiPairCodeKind(cmd, {tool: {command_template: 'python3 main.py', script_body: 'print(1)'}}) === '');
+check('a command with no script offers one',
+  uiPairCodeKind(cmd, {tool: {command_template: 'curl -s {{url}} | jq .', script_body: ''}}) === "a tool's command");
+check('a pair with no condition offers its code',
+  uiPairCodeKind({code: "a tool's script"}, {}) === "a tool's script");
+
+function el(tag, attrs) {
+  return {tag: tag, kids: [], html: '', appendChild: function(n) { this.kids.push(n); },
+    insertAdjacentHTML: function(_, h) { this.html += h; }};
+}
+eval(lift(prelude, 'function uiCodeViewOf('));
+var empty = {textContent: '  '};
+check('an empty block offers no review', uiCodeViewOf(empty, 'a script', 'Script') === empty);
+var full = {textContent: 'print(1)'};
+var view = uiCodeViewOf(full, 'a script', 'Script');
+check('a block with code offers a review', view !== full && view.html.indexOf('data-code-review') >= 0, view);
+
 if (fail) { console.log(fail + ' FAILED'); process.exit(1); }
