@@ -106,3 +106,12 @@ func TestEveryAgentRunStartsFromTheLoopBase(t *testing.T) {
 		t.Errorf("found %d run paths on the loop base, want at least the seven (web, sync, continuing, agents tool, fire, worker step, lead-plan step)", wrapped)
 	}
 }
+
+// Every run path is held to its agent's skills' read_before: the loop base
+// gives the run the turn's hold, so no path can leave it out.
+func TestTheLoopBaseHoldsForTheAgentsSkills(t *testing.T) {
+	turn := &chatTurn{user: "u", agent: AgentRecord{ID: "ag"}}
+	if cfg := turn.withLoopBase(AgentLoopConfig{}); cfg.HoldCall == nil {
+		t.Error("the loop base left the skills' hold off")
+	}
+}

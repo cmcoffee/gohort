@@ -1180,3 +1180,35 @@ func TestReadSkillOpensTheFilesASkillCarries(t *testing.T) {
 		t.Error("deleting the skill left its files")
 	}
 }
+
+// read_before names a tool, or a tool and one action; the listing says it so
+// the agent can read the skill before it is held; a bad entry is refused.
+func TestASkillNamesTheCallsItIsReadBefore(t *testing.T) {
+	s := SkillRecord{Name: "Prompts", Description: "image prompts", ReadBefore: []string{" Image Generate ", "image:edit", "image:generate", "", "video"}}
+	if err := s.TidyReadBefore(); err != nil {
+		t.Fatal(err)
+	}
+	if got := strings.Join(s.ReadBefore, ","); got != "image:generate,image:edit,video" {
+		t.Errorf("tidied to %q", got)
+	}
+	for _, c := range []struct {
+		name, action string
+		want         bool
+	}{
+		{"image", "generate", true}, {"image", "EDIT", true}, {"image", "find", false},
+		{"image", "", false}, {"video", "anything", true}, {"video", "", true}, {"web_search", "", false},
+	} {
+		if got := s.GuidesCall(c.name, map[string]any{"action": c.action}); got != c.want {
+			t.Errorf("GuidesCall(%s, %q) = %v, want %v", c.name, c.action, got, c.want)
+		}
+	}
+	if block := RenderAvailableSkills([]SkillRecord{s}); !strings.Contains(block, "(read it before: image generate, image edit, video)") {
+		t.Errorf("the listing does not say what it is read before:\n%s", block)
+	}
+	for _, bad := range []string{"image:generate:now", "rm -rf /", "a b c"} {
+		r := SkillRecord{ReadBefore: []string{bad}}
+		if err := r.TidyReadBefore(); err == nil {
+			t.Errorf("%q was accepted", bad)
+		}
+	}
+}

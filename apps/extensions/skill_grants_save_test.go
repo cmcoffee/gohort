@@ -100,3 +100,49 @@ func TestASkillPickerChangesOnlyItsOwnField(t *testing.T) {
 		t.Errorf("a PATCH with no grant in it should be refused: %d", c)
 	}
 }
+
+// The form carries read_before: it loads, saves tidied, survives a save that
+// does not carry it, and a bad entry is refused with what is wrong.
+func TestTheSkillFormSetsWhatItIsReadBefore(t *testing.T) {
+	app, req := authedExtensions(t)
+	made, err := SaveSkill(AuthDB(), "alice", SkillRecord{Name: "prompts", Instructions: "write well"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	call := func(method, path, body string) *httptest.ResponseRecorder {
+		r := req(method, path)
+		if body != "" {
+			r.Body = io.NopCloser(strings.NewReader(body))
+		}
+		w := httptest.NewRecorder()
+		serve(app)(w, r)
+		return w
+	}
+	stored := func() []string {
+		for _, s := range LoadSkills(AuthDB(), "alice") {
+			if s.ID == made.ID {
+				return s.ReadBefore
+			}
+		}
+		return nil
+	}
+	if w := call("POST", "/api/skills?id="+made.ID, `{"name":"prompts","instructions":"write well","read_before":["Image Generate","image:edit"]}`); w.Code/100 != 2 {
+		t.Fatalf("save: %d %s", w.Code, w.Body.String())
+	}
+	if got := strings.Join(stored(), ","); got != "image:generate,image:edit" {
+		t.Errorf("stored %q", got)
+	}
+	w := call("GET", "/api/skills?id="+made.ID+"&view=form", "")
+	if !strings.Contains(w.Body.String(), `"read_before":["image:generate","image:edit"]`) {
+		t.Errorf("the form does not load it: %s", w.Body.String())
+	}
+	if w := call("POST", "/api/skills?id="+made.ID, `{"name":"prompts","instructions":"changed"}`); w.Code/100 != 2 {
+		t.Fatalf("save without it: %d %s", w.Code, w.Body.String())
+	}
+	if got := strings.Join(stored(), ","); got != "image:generate,image:edit" {
+		t.Errorf("a save that did not carry it changed it to %q", got)
+	}
+	if w := call("POST", "/api/skills?id="+made.ID, `{"name":"prompts","instructions":"x","read_before":["image:generate:now"]}`); w.Code != http.StatusBadRequest || !strings.Contains(w.Body.String(), "image:generate:now") {
+		t.Errorf("a bad entry: %d %s", w.Code, w.Body.String())
+	}
+}

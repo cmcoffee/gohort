@@ -4228,6 +4228,17 @@ func (lr *loopRun) toolRoundPlanCalls() loopAction {
 			continue
 		}
 
+		// The app's hold: a call it wants preceded by something (a skill
+		// read first) is answered with why, and not run.
+		if lr.cfg.HoldCall != nil {
+			if held := lr.cfg.HoldCall(tc, lr.messages); held != "" {
+				Debug("[agent_loop] %s held by the app", tc.Name)
+				lr.rs.results[i] = ToolResult{ID: tc.ID, Content: held, IsError: true}
+				lr.rs.toolErrors++
+				continue
+			}
+		}
+
 		// Guardrail pre-action gate: before a CONSEQUENTIAL tool call
 		// (the NeedsConfirm set — sends, posts, deletes, spends) runs, an
 		// independent warden judges it against the agent's guardrails. A

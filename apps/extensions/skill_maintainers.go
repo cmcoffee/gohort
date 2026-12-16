@@ -38,6 +38,7 @@ func (T *Extensions) handleMaintainedSkills(c *jsonapi.Call) (any, error) {
 		return map[string]any{
 			"description":  s.Description,
 			"triggers":     append([]string{}, s.Triggers...),
+			"read_before":  nonNilStrings(s.ReadBefore),
 			"instructions": s.Instructions,
 			"conditions":   s.ConditionRows(),
 		}, nil
@@ -76,6 +77,12 @@ func (T *Extensions) handleMaintainedSkillSave(c *jsonapi.Call, body skillSave) 
 	s.Triggers = []string(body.Triggers)
 	if body.Conditions != nil {
 		s.Conditions = conditions
+	}
+	if body.ReadBefore != nil {
+		s.ReadBefore = []string(*body.ReadBefore)
+		if err := s.TidyReadBefore(); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
+		}
 	}
 	if _, err := SaveSkillAs(AuthDB(), owner, s, "changed by "+c.User+", a maintainer"); err != nil {
 		return nil, err

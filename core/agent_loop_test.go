@@ -1178,3 +1178,51 @@ func TestATurnInStretchesIsToldSoAndNotPacedAgainstTheCeiling(t *testing.T) {
 		t.Errorf("rounds reported %d results, want 8", results)
 	}
 }
+
+// A call the app holds (HoldCall) is not run: the model reads the app's
+// reason in its place, sees the conversation it was made in, and a call the
+// app lets through runs as usual.
+func TestAHeldCallIsNotRunAndSaysWhy(t *testing.T) {
+	app, _ := withTierStubs(t, "test.holdcall", func(n int) []ToolCall {
+		if n <= 2 {
+			return []ToolCall{{ID: strconv.Itoa(n), Name: "paint", Args: map[string]any{"action": "generate"}}}
+		}
+		return nil
+	})
+	runs := 0
+	paint := AgentToolDef{
+		Tool:    Tool{Name: "paint", Description: "paint", Parameters: map[string]ToolParam{"action": {Type: "string"}}},
+		Handler: func(context.Context, map[string]any) (string, error) { runs++; return "painted", nil },
+	}
+	held, sawUser := 0, false
+	_, hist, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "paint a house"}}, AgentLoopConfig{
+		RouteKey:  "test.holdcall",
+		MaxRounds: 4,
+		Tools:     []AgentToolDef{paint},
+		HoldCall: func(call ToolCall, inView []Message) string {
+			for _, m := range inView {
+				sawUser = sawUser || m.Content == "paint a house"
+			}
+			if held > 0 {
+				return ""
+			}
+			held++
+			return "HELD: read the guide first"
+		},
+	})
+	if err != nil {
+		t.Fatalf("loop: %v", err)
+	}
+	var results []string
+	for _, m := range hist {
+		for _, r := range m.ToolResults {
+			results = append(results, r.Content)
+		}
+	}
+	if runs != 1 || len(results) != 2 || results[0] != "HELD: read the guide first" || !strings.Contains(results[1], "painted") {
+		t.Errorf("runs=%d results=%q, want the first held with its reason and the second run", runs, results)
+	}
+	if !sawUser {
+		t.Error("the hold was not shown the conversation in view")
+	}
+}

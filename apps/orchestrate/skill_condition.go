@@ -18,6 +18,7 @@ package orchestrate
 
 import (
 	"context"
+	"fmt"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -146,4 +147,85 @@ func excerptLine(s string, max int) string {
 		return cut + "..."
 	}
 	return s
+}
+
+// skillHold is the turn's HoldCall: a call that one of the agent's skills
+// says to read it before (SkillRecord.ReadBefore) is held back once when the
+// skill has not been read in the conversation in view, with the reason and
+// the way on. A second identical call goes through, so a skill the agent
+// cannot make use of never keeps it from the tool. Not held: a skill
+// already read this turn or earlier in what is in view, a conditional skill
+// whose check said it does not apply, a disabled one, and one the agent
+// does not have.
+func (t *chatTurn) skillHold(call ToolCall, inView []Message) string {
+	if t == nil || t.agent.DisableSkills || len(t.agent.AllowedSkills) == 0 {
+		return ""
+	}
+	allowed := make(map[string]bool, len(t.agent.AllowedSkills))
+	for _, id := range t.agent.AllowedSkills {
+		allowed[id] = true
+	}
+	var set []SkillRecord
+	for _, s := range t.agentSkills() {
+		if allowed[s.ID] && !s.Disabled {
+			set = append(set, s)
+		}
+	}
+	return skillHoldIn(t, set, call, inView)
+}
+
+// skillHoldIn is the rule over a given set of skills, testable without a
+// store or an agent.
+func skillHoldIn(t *chatTurn, set []SkillRecord, call ToolCall, inView []Message) string {
+	for _, s := range set {
+		if !s.GuidesCall(call.Name, call.Args) || t.deliveredSkills[s.ID] {
+			continue
+		}
+		if v, done := t.skillVerdicts[s.ID]; done && !v.applies {
+			continue
+		}
+		handle := s.NameAmong(set)
+		if skillReadInView(s, handle, inView) {
+			continue
+		}
+		action, _ := call.Args["action"].(string)
+		key := s.ID + "\x00" + call.Name + "\x00" + strings.ToLower(strings.TrimSpace(action))
+		if t.skillHolds[key] {
+			continue
+		}
+		if t.skillHolds == nil {
+			t.skillHolds = map[string]bool{}
+		}
+		t.skillHolds[key] = true
+		what := call.Name
+		if action != "" {
+			what += " " + action
+		}
+		t.turnDiag("skill_read_first", "held "+what+" once: the skill "+s.Name+" is to be read before it, and had not been.")
+		return fmt.Sprintf("Held, not run: the skill %q guides %s calls and has not been read in this conversation. "+
+			"Read it with read_skill(skill=%q), then make this call again, written its way. "+
+			"If you read it in this same step, make the call again now.", handle, what, handle)
+	}
+	return ""
+}
+
+// skillReadInView reports whether the conversation in view holds a call that
+// delivered the skill: read_skill, or a search or fetch of its knowledge,
+// naming it by its handle, its name or its id.
+func skillReadInView(s SkillRecord, handle string, inView []Message) bool {
+	for _, m := range inView {
+		for _, tc := range m.ToolCalls {
+			switch tc.Name {
+			case "read_skill", "skill_knowledge_search", "skill_knowledge_fetch_doc":
+			default:
+				continue
+			}
+			named, _ := tc.Args["skill"].(string)
+			named = strings.TrimSpace(named)
+			if named != "" && (strings.EqualFold(named, handle) || strings.EqualFold(named, s.Name) || named == s.ID) {
+				return true
+			}
+		}
+	}
+	return false
 }

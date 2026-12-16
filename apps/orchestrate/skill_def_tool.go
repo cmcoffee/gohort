@@ -28,7 +28,7 @@ type skillDefImpl struct{}
 
 func (skillDefImpl) Name() string { return "skill_def" }
 func (skillDefImpl) Desc() string {
-	return "Manage skills: saved domain packs (instructions + optional knowledge + tools) a host agent can draw on. Actions: list (every skill in the user's pool), get (one skill by name), create (author a NEW skill with description, triggers, instructions, optional allowed_tools; refused when you already have a skill by that name), update (patch an existing skill, only the fields you pass change, the rest are preserved), delete (drop a skill), help (full usage). Activation is model-driven: the host LLM reads each skill's description in its available-skills list and decides whether to consult the skill (via read_skill / skill_knowledge_search), so the description is the activation signal. Triggers, when set, are an optional precision nudge (substring/glob match on the message/attachments): a match surfaces a 'likely relevant this turn' hint to the host LLM, which still decides whether to consult."
+	return "Manage skills: saved domain packs (instructions + optional knowledge + tools) a host agent can draw on. Actions: list (every skill in the user's pool), get (one skill by name), create (author a NEW skill with description, triggers, instructions, optional allowed_tools; refused when you already have a skill by that name), update (patch an existing skill, only the fields you pass change, the rest are preserved), delete (drop a skill), help (full usage). Activation is model-driven: the host LLM reads each skill's description in its available-skills list and decides whether to consult the skill (via read_skill / skill_knowledge_search), so the description is the activation signal."
 }
 func (skillDefImpl) Params() map[string]ToolParam {
 	return map[string]ToolParam{
@@ -40,7 +40,12 @@ func (skillDefImpl) Params() map[string]ToolParam {
 		},
 		"triggers": {
 			Type:        "array",
-			Description: "(create / update) Optional precision nudge. Words or phrases, case-insensitive, matched as whole words against the user message (and inlined attachment header); a glob like *.pdf matches attachment filenames. A match surfaces a 'likely relevant this turn' hint to the host LLM: it does NOT force injection; the LLM still decides. Use disambiguating phrases (gh pr, SELECT ), not standalone words. Empty triggers = the skill activates purely when the LLM picks it from the description. Triggers supplement the description; they don't replace it.",
+			Description: "(create / update) Optional precision nudge. Words or phrases, case-insensitive, matched as whole words against the user message (and inlined attachment header); a glob like *.pdf matches attachment filenames. A match surfaces a 'likely relevant this turn' hint to the host LLM: it does NOT force injection; the LLM still decides. Use disambiguating phrases (gh pr, SELECT ), not standalone words. Empty = chosen by its description alone.",
+			Items:       &ToolParam{Type: "string"},
+		},
+		"read_before": {
+			Type:        "array",
+			Description: "(create / update) Tool calls the skill guides: tool or tool:action (image:generate). An agent that has not read the skill is held once at such a call.",
 			Items:       &ToolParam{Type: "string"},
 		},
 		"allowed_tools": {
@@ -160,6 +165,7 @@ func skillDefList(sess *ToolSession) (string, error) {
 		Name                string   `json:"name"`
 		Description         string   `json:"description,omitempty"`
 		Triggers            []string `json:"triggers,omitempty"`
+		ReadBefore          []string `json:"read_before,omitempty"`
 		AllowedTools        []string `json:"allowed_tools,omitempty"`
 		AttachedCollections []string `json:"attached_collections,omitempty"`
 		// Whose it is. The list spans the user's own skills, the ones shared
@@ -174,6 +180,7 @@ func skillDefList(sess *ToolSession) (string, error) {
 			Name:                s.Name,
 			Description:         s.Description,
 			Triggers:            s.Triggers,
+			ReadBefore:          s.ReadBefore,
 			AllowedTools:        s.AllowedTools,
 			AttachedCollections: s.AttachedCollections,
 			From:                chFirst(s.SharedFrom, s.Owner),
@@ -288,6 +295,11 @@ func skillDefCreate(args map[string]any, sess *ToolSession) (string, error) {
 		return "", errors.New("instructions is required: that's the markdown body that gets injected when the skill activates")
 	}
 	triggers := stringSliceFromArgs(args, "triggers")
+	// Checked before anything is minted or saved.
+	readBefore := SkillRecord{ReadBefore: stringSliceFromArgs(args, "read_before")}
+	if err := readBefore.TidyReadBefore(); err != nil {
+		return "", err
+	}
 	allowedTools := stringSliceFromArgs(args, "allowed_tools")
 	attachedCollections := stringSliceFromArgs(args, "attached_collections")
 	conditions, hasConditions, err := conditionsFromArgs(args, instructions)
@@ -347,6 +359,7 @@ func skillDefCreate(args map[string]any, sess *ToolSession) (string, error) {
 		Name:                name,
 		Description:         description,
 		Triggers:            triggers,
+		ReadBefore:          readBefore.ReadBefore,
 		AllowedTools:        allowedTools,
 		AttachedCollections: attachedCollections,
 		Instructions:        instructions,
@@ -548,6 +561,13 @@ func skillDefUpdate(args map[string]any, sess *ToolSession) (string, error) {
 	if _, has := args["triggers"]; has {
 		rec.Triggers = stringSliceFromArgs(args, "triggers")
 		changed = append(changed, "triggers")
+	}
+	if _, has := args["read_before"]; has {
+		rec.ReadBefore = stringSliceFromArgs(args, "read_before")
+		if err := rec.TidyReadBefore(); err != nil {
+			return "", err
+		}
+		changed = append(changed, "read_before")
 	}
 	if _, has := args["allowed_tools"]; has {
 		rec.AllowedTools = stringSliceFromArgs(args, "allowed_tools")

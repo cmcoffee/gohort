@@ -419,6 +419,14 @@ type AgentLoopConfig struct {
 	// nil = only the NeedsConfirm set.
 	AskFirst func(toolName string) bool
 
+	// HoldCall, when set, may hold a tool call back before it runs: a
+	// non-empty answer is what the model is told in place of the call's
+	// result, and the call does not run. inView is the conversation as the
+	// model sees it this round, so the app can tell what was already done.
+	// It is a nudge with a reason, not a refusal: the app decides whether a
+	// second identical call goes through. nil = nothing held.
+	HoldCall func(call ToolCall, inView []Message) string
+
 	// GuardrailCheck, when set, lets the app enforce owner-authored guardrails
 	// at fixed interception points. hookPoint is one of GuardHook* below;
 	// candidate is what's being judged (a tool call + args for pre_action, the

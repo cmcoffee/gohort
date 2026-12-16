@@ -807,6 +807,9 @@ type chatTurn struct {
 	// message, given to the check as {input}.
 	skillVerdicts map[string]skillVerdict
 	conditionMsg  string
+	// skillHolds is the read_before holds made this turn (skillHold), one
+	// per skill and call, so a second identical call goes through.
+	skillHolds map[string]bool
 
 	// Per-turn tool log + dedup cache. Wrapped handlers append to
 	// the log on first call and short-circuit to the cached result

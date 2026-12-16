@@ -77,6 +77,13 @@ type SkillRecord struct {
 	// skill that names create_agent on a non-Builder agent just
 	// doesn't surface it; the Builder-exclusivity invariant holds).
 	AllowedTools []string `json:"allowed_tools,omitempty"`
+	// ReadBefore names the tool calls this skill guides, each a tool name
+	// ("image") or a tool and one of its actions ("image:generate"). An agent
+	// that has the skill and makes one of those calls without having read it
+	// in the conversation in view has the call held back once and is told to
+	// read the skill first (GuidesCall; the hold is the app's). A trigger
+	// word depends on how a request is phrased; the call it leads to does not.
+	ReadBefore []string `json:"read_before,omitempty"`
 	// Instructions is the markdown body appended to the host LLM's
 	// system prompt when the skill is active. Plain markdown; no
 	// templating. The skill's name is automatically added as an H2
@@ -1042,6 +1049,11 @@ func RenderAvailableSkills(skills []SkillRecord) string {
 			b.WriteString(trig)
 			b.WriteString(")")
 		}
+		if rb := readBeforeLabel(s.ReadBefore); rb != "" {
+			b.WriteString(" (read it before: ")
+			b.WriteString(rb)
+			b.WriteString(")")
+		}
 		if s.Conditional() {
 			// Said in the listing so the model knows the skill may come back
 			// as "does not apply", and that the check is done for it.
@@ -1275,6 +1287,71 @@ func skillAuthor(s SkillRecord) string {
 		return who
 	}
 	return strings.TrimSpace(s.Owner)
+}
+
+// GuidesCall reports whether this skill's ReadBefore names the call: an entry
+// "tool" matches every call to that tool, "tool:action" only the calls whose
+// action argument is that action. Names compare without case.
+func (s SkillRecord) GuidesCall(name string, args map[string]any) bool {
+	action, _ := args["action"].(string)
+	action = strings.TrimSpace(action)
+	for _, e := range s.ReadBefore {
+		tool, act, scoped := strings.Cut(strings.TrimSpace(e), ":")
+		if !strings.EqualFold(strings.TrimSpace(tool), name) {
+			continue
+		}
+		if !scoped || strings.EqualFold(strings.TrimSpace(act), action) {
+			return true
+		}
+	}
+	return false
+}
+
+// TidyReadBefore puts ReadBefore in its stored shape, "tool" or
+// "tool:action" in lower case, taking "image generate" for "image:generate"
+// as the listing writes it, and drops blanks and repeats. An entry that is
+// not a tool name (letters, digits, _ . -) with at most one action is an
+// error naming it.
+func (s *SkillRecord) TidyReadBefore() error {
+	var out []string
+	seen := map[string]bool{}
+	for _, e := range s.ReadBefore {
+		f := strings.Fields(strings.ReplaceAll(strings.ToLower(e), ":", " "))
+		if len(f) == 0 {
+			continue
+		}
+		if len(f) > 2 || !readBeforeWord(f[0]) || (len(f) == 2 && !readBeforeWord(f[1])) {
+			return fmt.Errorf("read before %q: write a tool name, or a tool and one of its actions (image:generate)", strings.TrimSpace(e))
+		}
+		e = strings.Join(f, ":")
+		if !seen[e] {
+			seen[e] = true
+			out = append(out, e)
+		}
+	}
+	s.ReadBefore = out
+	return nil
+}
+
+func readBeforeWord(w string) bool {
+	for _, r := range w {
+		if !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9' || r == '_' || r == '.' || r == '-') {
+			return false
+		}
+	}
+	return w != ""
+}
+
+// readBeforeLabel is a ReadBefore list as the skills listing says it:
+// "image generate, image edit".
+func readBeforeLabel(entries []string) string {
+	var out []string
+	for _, e := range entries {
+		if e = strings.TrimSpace(e); e != "" {
+			out = append(out, strings.ReplaceAll(e, ":", " "))
+		}
+	}
+	return strings.Join(out, ", ")
 }
 
 // NameAmong is how this skill is named to the model when set is what the

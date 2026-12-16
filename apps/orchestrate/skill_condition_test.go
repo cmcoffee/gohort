@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cmcoffee/snugforge/kvlite"
+
 	. "github.com/cmcoffee/gohort/core"
 )
 
@@ -146,5 +148,73 @@ func TestBuilderSetsASkillsConditions(t *testing.T) {
 	}
 	if _, has, _ := conditionsFromArgs(map[string]any{"name": "x"}, "x"); has {
 		t.Error("no conditions argument should change nothing")
+	}
+}
+
+// A skill read before a call holds that call once when the skill has not been
+// read in what is in view, and never twice: the second identical call goes
+// through. Not held: another action, a skill read this turn or in an earlier
+// turn still in view, and a conditional skill that does not apply.
+func TestASkillReadBeforeACallHoldsItOnce(t *testing.T) {
+	prompts := SkillRecord{ID: "s1", Name: "Prompt Craft", ReadBefore: []string{"image:generate"}}
+	set := []SkillRecord{prompts}
+	gen := ToolCall{Name: "image", Args: map[string]any{"action": "generate"}}
+	find := ToolCall{Name: "image", Args: map[string]any{"action": "find"}}
+
+	turn := &chatTurn{}
+	if got := skillHoldIn(turn, set, find, nil); got != "" {
+		t.Errorf("an action the skill does not name was held: %q", got)
+	}
+	got := skillHoldIn(turn, set, gen, nil)
+	if !strings.Contains(got, `read_skill(skill="Prompt Craft")`) || !strings.HasPrefix(got, "Held, not run") {
+		t.Errorf("first unread call: %q", got)
+	}
+	if again := skillHoldIn(turn, set, gen, nil); again != "" {
+		t.Errorf("held a second time: %q", again)
+	}
+
+	read := &chatTurn{deliveredSkills: map[string]bool{"s1": true}}
+	if got := skillHoldIn(read, set, gen, nil); got != "" {
+		t.Errorf("held after a read this turn: %q", got)
+	}
+	earlier := []Message{{Role: "assistant", ToolCalls: []ToolCall{{Name: "read_skill", Args: map[string]any{"skill": "prompt craft"}}}}}
+	if got := skillHoldIn(&chatTurn{}, set, gen, earlier); got != "" {
+		t.Errorf("held after a read still in view: %q", got)
+	}
+	other := []Message{{Role: "assistant", ToolCalls: []ToolCall{{Name: "read_skill", Args: map[string]any{"skill": "Something Else"}}}}}
+	if got := skillHoldIn(&chatTurn{}, set, gen, other); got == "" {
+		t.Error("another skill's read counted as this one's")
+	}
+	notApplied := &chatTurn{skillVerdicts: map[string]skillVerdict{"s1": {applies: false}}}
+	if got := skillHoldIn(notApplied, set, gen, nil); got != "" {
+		t.Errorf("held for a skill that does not apply: %q", got)
+	}
+}
+
+// The turn's hold reads the agent's own skills: a skill it does not have, or
+// one switched off, holds nothing; one it has holds.
+func TestOnlyTheAgentsOwnSkillsHoldACall(t *testing.T) {
+	root := &DBase{Store: kvlite.MemStore()}
+	mk := func(name string, off bool) string {
+		s, err := SaveSkill(root, "alice", SkillRecord{Name: name, Instructions: "x", ReadBefore: []string{"image"}, Disabled: off})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s.ID
+	}
+	has, off, other := mk("Has", false), mk("Off", true), mk("Other", false)
+	_ = other
+	gen := ToolCall{Name: "image", Args: map[string]any{"action": "generate"}}
+	turn := &chatTurn{udb: root, user: "alice", agent: AgentRecord{AllowedSkills: []string{off}}}
+	if got := turn.skillHold(gen, nil); got != "" {
+		t.Errorf("a switched-off skill held the call: %q", got)
+	}
+	turn = &chatTurn{udb: root, user: "alice", agent: AgentRecord{AllowedSkills: []string{has}}}
+	if got := turn.skillHold(gen, nil); !strings.Contains(got, `"Has"`) {
+		t.Errorf("the agent's own skill did not hold the call: %q", got)
+	}
+	turn = &chatTurn{udb: root, user: "alice", agent: AgentRecord{AllowedSkills: []string{has}, DisableSkills: true}}
+	if got := turn.skillHold(gen, nil); got != "" {
+		t.Errorf("an agent with skills off was held: %q", got)
 	}
 }

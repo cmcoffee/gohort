@@ -1246,6 +1246,7 @@ func (T *Extensions) handleUserSkills(c *jsonapi.Call) (any, error) {
 				"description":  s.Description,
 				"triggers":     append([]string{}, s.Triggers...),
 				"instructions": s.Instructions,
+				"read_before":  nonNilStrings(s.ReadBefore),
 			}
 			out["conditions"] = s.ConditionRows()
 			// ?view=form is the behaviour form's own load. It leaves
@@ -1401,6 +1402,9 @@ type skillSave struct {
 	// The conditions as the form's rows. A pointer, so a form that did not
 	// carry them (a chip picker) leaves them alone; an empty list clears.
 	Conditions *[]map[string]any `json:"conditions"`
+	// The tool calls the skill is read before (SkillRecord.ReadBefore). A
+	// pointer like the grants: a caller that did not carry it leaves it.
+	ReadBefore *skillTriggers `json:"read_before"`
 	// Pointers, so a form that did not carry a grant leaves it alone
 	// while one that carried an empty list clears it. The chip
 	// pickers post the whole record; the behaviour form posts neither.
@@ -1474,6 +1478,12 @@ func (T *Extensions) handleSkillSave(c *jsonapi.Call, body skillSave) (any, erro
 	rec.Triggers = []string(body.Triggers)
 	if body.Conditions != nil {
 		rec.Conditions = conditions
+	}
+	if body.ReadBefore != nil {
+		rec.ReadBefore = []string(*body.ReadBefore)
+		if err := rec.TidyReadBefore(); err != nil {
+			return nil, jsonapi.Status(http.StatusBadRequest, err.Error())
+		}
 	}
 	if body.AllowedTools != nil {
 		rec.AllowedTools = *body.AllowedTools
@@ -2007,6 +2017,9 @@ func userSkillFormFields() []ui.FormField {
 		{Field: "description", Label: "Description", Help: "One line: when this skill applies. The assistant reads it to decide relevance."},
 		{Field: "triggers", Label: "Triggers", Type: "tags", Placeholder: "contract, or *.pdf", Help: "Words or phrases matched as whole words, or *.ext for attachments, one each. Any match activates the skill.",
 			Detail: "Leave it blank to rely on the description instead."},
+		{Field: "read_before", Label: "Read before", Type: "tags", Placeholder: "image:generate, or image",
+			Help:   "Tool calls this skill guides, one each: a tool, or a tool and one of its actions.",
+			Detail: "An agent with the skill that makes one of these calls without having read it is stopped once and told to read it first, however the request was worded. The call after that goes through."},
 		// Read as a document and edited on Edit (Outline or Raw), not shown
 		// whole: beside a list of conditions the full text buries them.
 		{Field: "instructions", Label: "Instructions", Type: "sections", SectionsAllowFree: true, Rows: 6,
