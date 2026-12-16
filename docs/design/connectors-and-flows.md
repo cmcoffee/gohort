@@ -652,7 +652,10 @@ no step of their own.
      accepts: text, longtext, url, number (min, max, decimals), toggle,
      choice and choices (options, each a value or a value and label),
      secret (masked, never read back, `send` bearer, header:<name>,
-     query:<name>, basic:<username> or aws_sigv4), with label, help (one
+     query:<name>, basic:<username>, aws_sigv4 or client_credentials: an
+     app's CLIENT_ID:CLIENT_SECRET signed in with at `token_url`, https at
+     the base URL's host, for `scope`, the token kept in memory and sent as
+     a bearer), with label, help (one
      line), detail (behind the info icon), placeholder, default, required,
      pattern, rows and options_from (an operation whose reply lists values,
      for a picker). A setting may sit under one capability in provides (its

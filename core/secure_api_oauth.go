@@ -17,7 +17,9 @@ package core
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -92,10 +94,21 @@ func invalidateOAuthClient(name string) {
 func (s *SecureAPI) oauthClient(c SecureCredential, secret string) *apiclient.APIClient {
 	oauthClientsMu.Lock()
 	defer oauthClientsMu.Unlock()
-	if ac, ok := oauthClients[c.Name]; ok {
+	key := oauthClientKey(c, secret)
+	if ac, ok := oauthClients[key]; ok {
 		return ac
 	}
-	store := secureOAuthTokenStore{s: s}
+	var store apiclient.TokenStore = secureOAuthTokenStore{s: s}
+	if c.connection != "" {
+		// A connection's token is kept in memory only, under its key: a
+		// key given again starts over, and the one before is let go.
+		for k := range oauthClients {
+			if strings.HasPrefix(k, c.Name+"#") {
+				delete(oauthClients, k)
+			}
+		}
+		store = &memoryTokenStore{}
+	}
 	ac := &apiclient.APIClient{
 		ApplicationID:  c.ClientID,
 		RefreshPath:    c.TokenURL, // built-in refresh_token grant posts here
@@ -116,8 +129,65 @@ func (s *SecureAPI) oauthClient(c SecureCredential, secret string) *apiclient.AP
 			Expires:      time.Now().Add(ttl).Unix(),
 		}, nil
 	}
-	oauthClients[c.Name] = ac
+	oauthClients[key] = ac
 	return ac
+}
+
+// oauthClientKey is where a credential's client is cached: a stored
+// credential's by its name (saving it invalidates it); a connection's by its
+// name and a hash of what it signs in with, so a new key, token address or
+// scope never meets the token the old one got.
+func oauthClientKey(c SecureCredential, secret string) string {
+	if c.connection == "" {
+		return c.Name
+	}
+	h := sha256.Sum256([]byte(c.ClientID + "\x00" + secret + "\x00" + c.TokenURL + "\x00" + c.Scope))
+	return c.Name + "#" + hex.EncodeToString(h[:8])
+}
+
+// dropConnectionToken lets go of the token a connection's credential got,
+// when the service refused it: the next call signs in again.
+func dropConnectionToken(c SecureCredential, secret string) {
+	if c.connection == "" {
+		return
+	}
+	oauthClientsMu.Lock()
+	delete(oauthClients, oauthClientKey(c, secret))
+	oauthClientsMu.Unlock()
+}
+
+// memoryTokenStore is a connection's token store: in memory, never written.
+type memoryTokenStore struct {
+	mu   sync.Mutex
+	auth map[string]*apiclient.Auth
+}
+
+func (m *memoryTokenStore) Save(name string, a *apiclient.Auth) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.auth == nil {
+		m.auth = map[string]*apiclient.Auth{}
+	}
+	cp := *a
+	m.auth[name] = &cp
+	return nil
+}
+
+func (m *memoryTokenStore) Load(name string) (*apiclient.Auth, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if a, ok := m.auth[name]; ok {
+		cp := *a
+		return &cp, nil
+	}
+	return nil, nil
+}
+
+func (m *memoryTokenStore) Delete(name string) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	delete(m.auth, name)
+	return nil
 }
 
 // mintOAuthGrant performs the token request for the credential's grant and

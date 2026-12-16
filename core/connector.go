@@ -741,13 +741,26 @@ func dropConnectionSpace(db Database, c Connector) {
 	}
 }
 
-// ConnectionCredential is the credential one call of connection name is made
-// through: never stored, carrying the connection's secret (or, for an AWS
-// signature with no key pair, the machine's identity under profile), and
-// allowed only the addresses the secret was given for. send is how the
-// secret goes: bearer, header:<name>, query:<name>, basic:<username> (or
-// basic, the secret being user:password) or aws_sigv4.
-func ConnectionCredential(name, send, secret, profile string, addresses []string) (SecureCredential, error) {
+// ConnectionSignIn is what one call of a connection signs with: the
+// connection's name, how its secret goes (Send: bearer, header:<name>,
+// query:<name>, basic:<username> (or basic, the secret being
+// user:password), aws_sigv4 or client_credentials), the secret, the AWS
+// profile a machine signature uses, the addresses it was given for, and a
+// client_credentials sign-in's token address and scope.
+type ConnectionSignIn struct {
+	Name, Send, Secret, Profile string
+	Addresses                   []string
+	TokenURL, Scope             string
+}
+
+// Credential is the credential one call of connection cs.Name is made
+// through: never stored, carrying the connection's secret (or, for an
+// AWS signature with no key pair, the machine's identity under profile), and
+// allowed only the addresses the secret was given for. A client_credentials
+// secret is ID:SECRET, signed in with at the token address, which is https
+// at one of those addresses; the token it gets is kept in memory only.
+func (cs ConnectionSignIn) Credential() (SecureCredential, error) {
+	name, send, secret, profile, addresses := cs.Name, cs.Send, cs.Secret, cs.Profile, cs.Addresses
 	if len(addresses) == 0 {
 		return SecureCredential{}, fmt.Errorf("the connection %s's secret was given for no address", name)
 	}
@@ -785,8 +798,21 @@ func ConnectionCredential(name, send, secret, profile string, addresses []string
 		if _, err := awsKeyPair(secret); err != nil {
 			return c, err
 		}
+	case OAuthGrantClientCredentials:
+		if err := cs.TokenFits(); err != nil {
+			return c, err
+		}
+		c.Type, c.Grant = SecureCredOAuth2, OAuthGrantClientCredentials
+		c.TokenURL, c.Scope = strings.TrimSpace(cs.TokenURL), strings.TrimSpace(cs.Scope)
+		if secret != "" {
+			id, sec, _ := strings.Cut(secret, ":")
+			if id, sec = strings.TrimSpace(id), strings.TrimSpace(sec); id == "" || sec == "" {
+				return c, fmt.Errorf("a client_credentials key is the app's client ID and client secret, written ID:SECRET")
+			}
+			c.ClientID, secret = id, sec
+		}
 	default:
-		return c, fmt.Errorf("send %q: a secret is sent as bearer, header:<name>, query:<name>, basic:<username> or aws_sigv4", send)
+		return c, fmt.Errorf("send %q: a secret is sent as bearer, header:<name>, query:<name>, basic:<username>, aws_sigv4 or client_credentials", send)
 	}
 	if secret == "" {
 		return c, fmt.Errorf("the connection %s has no key yet: give it on the page that uses it, or on its row under Admin > Services > Connectors", name)
@@ -795,7 +821,24 @@ func ConnectionCredential(name, send, secret, profile string, addresses []string
 	return c, nil
 }
 
-// connectionOnly refuses a credential that ConnectionCredential did not
+// TokenFits checks a client_credentials sign-in's token address: https,
+// and at one of the hosts the secret was given for (the connection's base
+// URL or its also), since the sign-in carries the secret.
+func (cs ConnectionSignIn) TokenFits() error {
+	tokenURL, addresses := cs.TokenURL, cs.Addresses
+	u, err := url.Parse(strings.TrimSpace(tokenURL))
+	if err != nil || u.Host == "" || !strings.EqualFold(u.Scheme, "https") {
+		return fmt.Errorf("token_url must be an https address, got %q", tokenURL)
+	}
+	for _, a := range addresses {
+		if b, err := url.Parse(strings.TrimSpace(a)); err == nil && strings.EqualFold(b.Host, u.Host) {
+			return nil
+		}
+	}
+	return fmt.Errorf("token_url %s is not at an address the key is given for (%s): the sign-in carries the key, so its host is the base URL's or one in the secret's also", u.Host, strings.Join(addresses, ", "))
+}
+
+// connectionOnly refuses a credential that ConnectionSignIn.Credential did not
 // make: the calls below skip the lookup by name, so a stored credential goes
 // through its own, with its shares and limits.
 func connectionOnly(c SecureCredential) error {

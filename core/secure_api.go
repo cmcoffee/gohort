@@ -111,7 +111,7 @@ type SecureCredential struct {
 	// to public addresses (the legacy no_auth path). Unexported: never stored.
 	publicOnly bool
 	// connection names the connection a credential was made from for one
-	// call (ConnectionCredential): its secret is the connection's, kept in
+	// call (ConnectionSignIn.Credential): its secret is the connection's, kept in
 	// its own space, so there is no stored record to ask who may use it.
 	connection string
 	// appLend marks the in-memory copy of an owner's credential lent to the
@@ -3764,6 +3764,11 @@ func (ac *apiCall) dropRejectedToken() {
 	// happens whatever shape the response takes.
 	if ac.resp.StatusCode == http.StatusUnauthorized && c.IsAuthCode() && ac.callUser != "" {
 		s.InvalidateUserAccessToken(c.Name, ac.callUser)
+	}
+	// A connection's client_credentials token, refused, is let go the same
+	// way: this call fails, and the next signs in again.
+	if ac.resp.StatusCode == http.StatusUnauthorized && c.Type == SecureCredOAuth2 && !c.IsAuthCode() {
+		dropConnectionToken(c, ac.secret)
 	}
 }
 

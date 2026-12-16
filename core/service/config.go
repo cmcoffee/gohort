@@ -76,11 +76,18 @@ type ConfigField struct {
 	Max      *float64 `json:"max,omitempty"`
 	Decimals int      `json:"decimals,omitempty"`
 	// Send is how a secret goes out: bearer, header:<name>, query:<name>,
-	// basic:<username> or aws_sigv4 (whose value is
+	// basic:<username>, aws_sigv4 (whose value is
 	// ACCESS_KEY_ID:SECRET_ACCESS_KEY, or blank to sign as this machine under
-	// Profile, for a connection an administrator made).
+	// Profile, for a connection an administrator made) or client_credentials
+	// (whose value is CLIENT_ID:CLIENT_SECRET, signed in with at TokenURL for
+	// Scope, and the token it gets sent as a bearer).
 	Send    string `json:"send,omitempty"`
 	Profile string `json:"profile,omitempty"`
+	// TokenURL and Scope are a client_credentials sign-in's: the https
+	// address of the token, at the base URL's host or one in Also, and the
+	// scopes asked for (space-separated), if the service wants any.
+	TokenURL string `json:"token_url,omitempty"`
+	Scope    string `json:"scope,omitempty"`
 	// Also are addresses a secret is sent to beside the provider's base URL
 	// (a second host the service answers on).
 	Also []string `json:"also,omitempty"`
@@ -344,14 +351,21 @@ func checkField(where string, f ConfigField, provider bool) error {
 			if _, p, _ := strings.Cut(f.Send, ":"); strings.TrimSpace(p) == "" {
 				return fmt.Errorf("%s %s: send %q names no %s", where, f.Name, f.Send, how)
 			}
+		case OAuthGrantClientCredentials:
+			if strings.TrimSpace(f.TokenURL) == "" {
+				return fmt.Errorf("%s %s: send client_credentials needs token_url, the https address it signs in at", where, f.Name)
+			}
 		default:
-			return fmt.Errorf("%s %s: send is bearer, header:<name>, query:<name>, basic:<username> or aws_sigv4", where, f.Name)
+			return fmt.Errorf("%s %s: send is bearer, header:<name>, query:<name>, basic:<username>, aws_sigv4 or client_credentials", where, f.Name)
+		}
+		if how != OAuthGrantClientCredentials && (f.TokenURL != "" || f.Scope != "") {
+			return fmt.Errorf("%s %s: token_url and scope are a client_credentials sign-in's (send client_credentials)", where, f.Name)
 		}
 		if f.Default != "" {
 			return fmt.Errorf("%s %s: a secret has no default", where, f.Name)
 		}
-	} else if f.Send != "" || f.Profile != "" || len(f.Also) > 0 {
-		return fmt.Errorf("%s %s: send, profile and also are a secret's", where, f.Name)
+	} else if f.Send != "" || f.Profile != "" || len(f.Also) > 0 || f.TokenURL != "" || f.Scope != "" {
+		return fmt.Errorf("%s %s: send, profile, also, token_url and scope are a secret's", where, f.Name)
 	}
 	if f.Default != "" && k != "secret" {
 		if err := checkValue(f, f.Default); err != nil {
@@ -429,6 +443,14 @@ func (s Spec) validateConfig() error {
 		f, ok := provider[name]
 		if !ok || !f.IsSecret() {
 			return fmt.Errorf("auth names the secret %q, which config does not declare as a secret", name)
+		}
+		// A sign-in's address is checked here when the spec writes it out;
+		// one made from settings is checked as each call is made.
+		addrs := s.secretAddresses(f)
+		if f.Send == OAuthGrantClientCredentials && !strings.Contains(f.TokenURL+strings.Join(addrs, " "), "{") {
+			if err := (ConnectionSignIn{TokenURL: f.TokenURL, Addresses: addrs}).TokenFits(); err != nil {
+				return fmt.Errorf("config %s: %v", f.Name, err)
+			}
 		}
 	}
 	return nil
@@ -836,7 +858,8 @@ func (s Spec) resolveSecret(c Connector, typed map[string]string) *connectionAut
 	if strings.HasPrefix(f.Send, "aws_sigv4") && strings.TrimSpace(value) == "" && !fromKeystore && c.Owner != "" && !UserIsAdmin(c.Owner) {
 		return &connectionAuth{err: fmt.Errorf("%s was drafted by %s, who is not an administrator: it does not sign as this machine. Give it an AWS key pair", c.Name, c.Owner)}
 	}
-	cred, err := ConnectionCredential(c.Name, f.Send, value, profile, addrs)
+	cred, err := ConnectionSignIn{Name: c.Name, Send: f.Send, Secret: value, Profile: profile,
+		Addresses: addrs, TokenURL: f.TokenURL, Scope: f.Scope}.Credential()
 	return &connectionAuth{cred: cred, err: err}
 }
 
@@ -917,8 +940,9 @@ func SaveSettings(c Connector, capability string, values, secrets map[string]str
 			}
 			continue
 		}
-		if strings.HasPrefix(f.Send, "aws_sigv4") {
-			if _, err := ConnectionCredential(c.Name, f.Send, v, "", []string{"https://x"}); err != nil {
+		if strings.HasPrefix(f.Send, "aws_sigv4") || f.Send == OAuthGrantClientCredentials {
+			if _, err := (ConnectionSignIn{Name: c.Name, Send: f.Send, Secret: v,
+				Addresses: settled.secretAddresses(f), TokenURL: f.TokenURL, Scope: f.Scope}).Credential(); err != nil {
 				return fmt.Errorf("%s: %v", f.Title(), err)
 			}
 		}

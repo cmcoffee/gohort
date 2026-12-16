@@ -2,10 +2,13 @@ package service
 
 import (
 	"context"
+	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -509,6 +512,124 @@ func TestOptionsMatchIsChecked(t *testing.T) {
 		{ConfigField{Name: "model", OptionsFrom: "models", OptionsMatch: "(unclosed"}, true},
 	} {
 		if err := checkField("test", tc.f, false); (err != nil) != tc.fail {
+			t.Errorf("%+v: %v", tc.f, err)
+		}
+	}
+}
+
+// A connection whose key is an app's client ID and secret signs in at its
+// token address with them (HTTP Basic, client_credentials, its scope) and
+// sends the token it gets as a bearer, signing in once while the token is
+// good. A token the service refuses is let go: that call fails, the next
+// signs in again. A new key never meets the old key's token, and a token
+// address off the connection's host is refused in the spec.
+func TestAClientCredentialsConnectionSignsInOnce(t *testing.T) {
+	world(t)
+	var mu sync.Mutex
+	var signIns int
+	var basic, grant, scope, bearer string
+	refuse := false
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/token" {
+			r.ParseForm()
+			signIns++
+			basic, grant, scope = r.Header.Get("Authorization"), r.PostForm.Get("grant_type"), r.PostForm.Get("scope")
+			fmt.Fprintf(w, `{"access_token":"tok-%d","expires_in":7200}`, signIns)
+			return
+		}
+		bearer = r.Header.Get("Authorization")
+		if refuse {
+			refuse = false
+			w.WriteHeader(http.StatusUnauthorized)
+			w.Write([]byte(`{"error":"invalid_token"}`))
+			return
+		}
+		w.Write([]byte(`{"hits":[{"t":"A page","u":"https://pages.example/a"}]}`))
+	}))
+	defer srv.Close()
+	prev := http.DefaultTransport
+	http.DefaultTransport = srv.Client().Transport
+	t.Cleanup(func() { http.DefaultTransport = prev })
+
+	spec := func(tokenURL string) map[string]any {
+		return map[string]any{
+			"config": []any{map[string]any{"name": "app_keys", "type": "secret", "send": "client_credentials",
+				"token_url": tokenURL, "scope": "read:items"}},
+			"provider": map[string]any{"transport": "http", "base_url": srv.URL, "auth": map[string]any{"secret": "app_keys"},
+				"operations": map[string]any{"find": map[string]any{"path": "/s?q={query}"}}},
+			"provides": []any{map[string]any{"capability": "web.search", "steps": []any{map[string]any{"call": "find"}},
+				"output": map[string]any{"results": map[string]any{"path": "hits", "fields": map[string]any{"title": "t", "url": "u"}}}}},
+		}
+	}
+	if err := validateSpec(t, spec("https://login.elsewhere.example/token")); err == nil || !strings.Contains(err.Error(), "token_url") {
+		t.Fatalf("a token address off the connection's host: %v", err)
+	}
+	install(t, "appsearch", spec(srv.URL+"/token"))
+	c, _ := GetConnector(RootDB, "appsearch")
+	SetConnectionSecret(RootDB, c, "app_keys", "client-1:s3cret", []string{srv.URL})
+
+	look := func() error {
+		_, err := Call(context.Background(), nil, "appsearch", "web.search", map[string]any{"query": "x"})
+		return err
+	}
+	state := func() (int, string, string, string, string) {
+		mu.Lock()
+		defer mu.Unlock()
+		return signIns, basic, grant, scope, bearer
+	}
+	for i := 0; i < 2; i++ {
+		if err := look(); err != nil {
+			t.Fatalf("call %d: %v", i+1, err)
+		}
+	}
+	n, b, g, sc, bt := state()
+	if n != 1 || b != "Basic "+base64.StdEncoding.EncodeToString([]byte("client-1:s3cret")) || g != "client_credentials" || sc != "read:items" || bt != "Bearer tok-1" {
+		t.Fatalf("signed in %d time(s), basic %q, grant %q, scope %q, sent %q", n, b, g, sc, bt)
+	}
+
+	mu.Lock()
+	refuse = true
+	mu.Unlock()
+	if err := look(); err == nil {
+		t.Fatal("a refused token's call reads as having worked")
+	}
+	if err := look(); err != nil {
+		t.Fatalf("the call after a refused token: %v", err)
+	}
+	if n, _, _, _, bt := state(); n != 2 || bt != "Bearer tok-2" {
+		t.Fatalf("after a refused token: signed in %d time(s), sent %q", n, bt)
+	}
+
+	SetConnectionSecret(RootDB, c, "app_keys", "client-2:other", []string{srv.URL})
+	if err := look(); err != nil {
+		t.Fatal(err)
+	}
+	if n, b, _, _, bt := state(); n != 3 || b != "Basic "+base64.StdEncoding.EncodeToString([]byte("client-2:other")) || bt != "Bearer tok-3" {
+		t.Fatalf("a new key: signed in %d time(s), basic %q, sent %q", n, b, bt)
+	}
+
+	SetConnectionSecret(RootDB, c, "app_keys", "no-colon", []string{srv.URL})
+	if err := look(); err == nil || !strings.Contains(err.Error(), "ID:SECRET") {
+		t.Errorf("a key that is not ID:SECRET: %v", err)
+	}
+}
+
+// token_url and scope belong to a client_credentials secret, which needs a
+// token address.
+func TestATokenAddressIsAClientCredentialsSecrets(t *testing.T) {
+	for _, tc := range []struct {
+		f    ConfigField
+		fail bool
+	}{
+		{ConfigField{Name: "k", Type: "secret", Send: "client_credentials", TokenURL: "https://a.example/token"}, false},
+		{ConfigField{Name: "k", Type: "secret", Send: "client_credentials"}, true},
+		{ConfigField{Name: "k", Type: "secret", Send: "bearer", Scope: "read"}, true},
+		{ConfigField{Name: "k", Type: "text", TokenURL: "https://a.example/token"}, true},
+	} {
+		if err := checkField("test", tc.f, true); (err != nil) != tc.fail {
 			t.Errorf("%+v: %v", tc.f, err)
 		}
 	}
