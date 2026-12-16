@@ -163,7 +163,7 @@
       var row = el('div', {class: cls + '-argrow'});
       row.appendChild(el('span', {class: cls + '-argkey'}, [k]));
       var val = el('pre', {class: cls + '-argval'}, [toolArgValue(args[k])]);
-      if (toolArgIsCode(k, args[k]) && window.uiCodeReviewHTML) {
+      if (toolArgIsCode(k, args[k]) && !toolArgStartsScript(k, args) && window.uiCodeReviewHTML) {
         var view = el('div', {class: 'ui-code-view'});
         view.appendChild(val);
         view.insertAdjacentHTML('beforeend', window.uiCodeReviewHTML('', 'The "' + k + '" a tool was called with'));
@@ -182,6 +182,18 @@
     if (typeof v !== 'string' || v.trim().length < 12) return false;
     if (/(^|_)(command|cmd|script|code|source|program|sql|body|template|patch|diff|python|bash|shell|expr|expression|filter|jq)(_|$)/i.test(key)) return true;
     return v.split('\n').length >= 3;
+  }
+
+  // toolArgStartsScript says a call's argument is a one-line command that
+  // only starts a script the same call carries, so the call offers one
+  // Code Review, of the script, as a tool's own page does.
+  function toolArgStartsScript(key, args) {
+    var v = args[key];
+    if (typeof v !== 'string' || v.trim().indexOf('\n') >= 0) return false;
+    if (!/(^|_)(command|cmd)(_|$)/i.test(key)) return false;
+    return Object.keys(args).some(function(k) {
+      return k !== key && /(^|_)(script|program|source|code)(_|$)/i.test(k) && toolArgIsCode(k, args[k]);
+    });
   }
 
   // statsSeconds formats a duration in ms for a stats line: "18.7s" under a

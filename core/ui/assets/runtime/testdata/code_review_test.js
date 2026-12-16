@@ -25,6 +25,7 @@ var window = {};
 eval(lift(assist, 'window.uiCodeReviewHTML = function('));
 eval(lift(prelude, 'function mdToHTML('));
 eval(lift(basics, 'function toolArgIsCode('));
+eval(lift(basics, 'function toolArgStartsScript('));
 
 var fence = '```';
 var out = mdToHTML('Run this:\n\n' + fence + 'bash\nfind /var/log -name "*.gz" -mtime +30 -delete\nls\n' + fence);
@@ -48,6 +49,16 @@ check('several lines read as code', toolArgIsCode('notes', 'first step\nsecond s
 check('a search query does not', !toolArgIsCode('query', 'weather in lisbon tomorrow'));
 check('a short value does not', !toolArgIsCode('command', 'ls'));
 check('a number does not', !toolArgIsCode('command', 42));
+
+var made = {command_template: 'python3 main.py {{city}}', script_body: 'import sys\nprint(sys.argv[1])\n'};
+check('a command that starts the call\'s script offers no review', toolArgStartsScript('command_template', made));
+check('the script itself still does', !toolArgStartsScript('script_body', made) && toolArgIsCode('script_body', made.script_body));
+check('a command with no script beside it keeps its review',
+  !toolArgStartsScript('command', {command: 'systemctl restart nginx'}));
+check('a multi-line command beside a script keeps its review',
+  !toolArgStartsScript('command', {command: 'cd /srv/app\ngit pull\nmake', script: 'echo one\necho two\necho three'}));
+check('a body template beside a script keeps its review',
+  !toolArgStartsScript('body_template', {body_template: '{"q": "{{query}}"}', script_body: 'import sys\nprint(1)\n'}));
 
 // A display pair offers one review per record: a command line that only
 // starts the script shown below it carries none while the script is there.
