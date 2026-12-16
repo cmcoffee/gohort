@@ -2144,6 +2144,23 @@
       // which was a system, a guide or a store, though the list they were
       // picked from did. Headings label what is there and fold nothing away.
       function renderPills() {
+        renderPillRows();
+        // An opened pill's list, a line each, under the pills.
+        selected.forEach(function(v){
+          var opt = byVal[v], list = expandList(opt);
+          if (!pillOpen[v] || !list.length) return;
+          pills.appendChild(el('div', {class: 'ui-cp-expand-line'}, [
+            el('span', {class: 'ui-cp-expand-of', text: labelOf(opt) + ': '}), list.join(', ')]));
+        });
+      }
+      // ExpandField: an option's list (a team's members) behind a toggle.
+      function expandList(opt) {
+        var l = cfg.expand_field && opt ? opt[cfg.expand_field] : null;
+        return Array.isArray(l) ? l : [];
+      }
+      var expandNoun = cfg.expand_label || 'items';
+      var pillOpen = {};
+      function renderPillRows() {
         pills.innerHTML = '';
         var vals = selected.slice();
         if (!vals.length) { pills.appendChild(el('span', {class: 'ui-cp-none', text: 'None selected yet.'})); return; }
@@ -2195,6 +2212,14 @@
           return gone;
         }
         var pill = el('span', {class: 'ui-cp-pill'}, [labelOf(opt)]);
+        var plist = expandList(opt);
+        if (plist.length) {
+          var pbtn = el('button', {type: 'button', class: 'ui-cp-expand-btn' + (pillOpen[v] ? ' on' : ''),
+            title: (pillOpen[v] ? 'Hide ' : 'Show ') + expandNoun, 'aria-expanded': pillOpen[v] ? 'true' : 'false'},
+            [plist.length + ' ' + expandNoun]);
+          pbtn.addEventListener('click', function(){ pillOpen[v] = !pillOpen[v]; renderPills(); });
+          pill.appendChild(pbtn);
+        }
         if (cfg.flag_field && (!cfg.flag_when_field || opt[cfg.flag_when_field])) {
           // Default OFF, and it says which state it is in rather than only
           // which state it can be put into: a control that reads "make
@@ -2254,6 +2279,23 @@
         // Two lines at most (the stylesheet clamps it), the whole of it on
         // hover: a long description made every row of a big group tall.
         if (desc) { var full = desc; if (desc.length > 200) desc = desc.slice(0, 200) + '...'; meta.appendChild(el('div', {class: 'ui-cp-desc', text: desc, title: full})); }
+        var rlist = expandList(opt);
+        if (rlist.length) {
+          var shown = el('div', {class: 'ui-cp-expand-list', text: rlist.join(', ')});
+          shown.style.display = 'none';
+          // The label is edited in place, not replaced: WebKit drops a
+          // click on a button whose text node is swapped under it.
+          var rbtn = el('button', {type: 'button', class: 'ui-cp-expand-btn', 'aria-expanded': 'false'},
+            ['Show ' + expandNoun]);
+          rbtn.addEventListener('click', function(){
+            var open = shown.style.display === 'none';
+            shown.style.display = open ? '' : 'none';
+            rbtn.firstChild.nodeValue = (open ? 'Hide ' : 'Show ') + expandNoun;
+            rbtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+          });
+          meta.appendChild(rbtn);
+          meta.appendChild(shown);
+        }
         var bits = [];
         (cfg.meta_fields || []).forEach(function(k){ if (opt[k] != null) bits.push(opt[k] + ' ' + k); });
         if (bits.length) meta.appendChild(el('div', {class: 'ui-cp-metaline', text: bits.join(' - ')}));
@@ -2294,7 +2336,7 @@
         }
         var groups = cpGroups(avail,
           cfg.group_by_field ? function(o){ return o[cfg.group_by_field] || ''; } : null,
-          function(o){ return labelOf(o) + ' ' + (o[descField] || ''); }, query);
+          function(o){ return labelOf(o) + ' ' + (o[descField] || '') + ' ' + expandList(o).join(' '); }, query);
         if (!groups.length) {
           listBody.appendChild(el('div', {class: 'ui-cp-empty', text: 'Nothing matches "' + query.trim() + '".'}));
           return;

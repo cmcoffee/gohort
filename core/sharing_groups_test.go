@@ -115,6 +115,12 @@ func TestATeamThatSharesWithAnyoneReachesOtherTeams(t *testing.T) {
 	if !strings.Contains(picker, `"label":"Team: Bundle","desc":"1 member"`) || !strings.Contains(picker, `"label":"Team: Keepers","desc":"0 other members"`) {
 		t.Errorf("a team counts its members, and the owner's own its other members: %s", picker)
 	}
+	// Show members: who a team reaches, named, for anyone who may share with
+	// it, the keeper included though she is not on it; never the owner.
+	if !strings.Contains(picker, `"label":"Team: Bundle","desc":"1 member","named":true,"members":["dana"]`) ||
+		strings.Contains(picker, `"label":"Team: Keepers","desc":"0 other members","named":true,"members"`) {
+		t.Errorf("a team does not name who it reaches: %s", picker)
+	}
 
 	if got := ShareMembers(into, "alice"); len(got) != 0 {
 		t.Errorf("a team alice may not share with counted its members for her: %v", got)

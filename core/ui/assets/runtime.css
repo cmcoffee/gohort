@@ -2012,6 +2012,14 @@ select.ui-cp-pill-level, select.ui-cp-pill-level.on {
 .ui-cp-pill-missing { border-style: dashed; color: var(--text-mute); }
 .ui-cp-pill-note { font-size: 0.64rem; color: var(--warning, var(--text-mute)); font-style: italic; }
 .ui-cp-pill-x { cursor: pointer; color: var(--text-mute); font-weight: 700; }
+/* ExpandField: a list (a team's members) behind a toggle, on a row in the
+ * list and on a chosen pill. */
+.ui-cp-expand-btn { background: none; border: 0; padding: 0; cursor: pointer; font: inherit;
+  font-size: var(--fs-xs, 0.75rem); color: var(--accent); text-decoration: underline dotted; }
+.ui-cp-expand-btn.on { text-decoration: underline; }
+.ui-cp-expand-list { font-size: var(--fs-xs, 0.75rem); color: var(--text-mute); line-height: 1.4; margin-top: 0.15rem; }
+.ui-cp-expand-line { flex-basis: 100%; font-size: var(--fs-xs, 0.75rem); color: var(--text-mute); line-height: 1.4; margin-top: 0.25rem; }
+.ui-cp-expand-of { color: var(--text); }
 .ui-cp-pill-x:hover { color: var(--danger); }
 .ui-cp-add { align-self: flex-start; padding: 0.3rem 0.7rem; font-size: var(--fs-sm); margin-bottom: 0.5rem; }
 .ui-cp-list { display: flex; flex-direction: column; gap: 0.3rem; }

@@ -510,14 +510,21 @@ func ShareCandidatesFor(owner string, groups bool, everyoneLabel string) []byte 
 		Label string `json:"label"`
 		Desc  string `json:"desc,omitempty"`
 		Named bool   `json:"named,omitempty"`
+		// Members names who a team reaches, as each person is labelled
+		// above, behind the picker's Show members (ChipPicker.ExpandField).
+		// Shown to anyone who may share with the team: they are choosing to
+		// hand their work to these people.
+		Members []string `json:"members,omitempty"`
 	}
 	var out []candidate
 	if AuthDB == nil {
 		return []byte("[]")
 	}
 	json.Unmarshal(UserCandidatesJSON(AuthDB(), owner), &out)
+	shown := map[string]string{}
 	for i := range out {
 		out[i].Named = true
+		shown[out[i].Value] = out[i].Label
 	}
 	if everyoneLabel != "" {
 		out = append([]candidate{{Value: ShareEveryone, Label: everyoneLabel,
@@ -531,21 +538,28 @@ func ShareCandidatesFor(owner string, groups bool, everyoneLabel string) []byte 
 			if !ok {
 				continue
 			}
-			n := 0
+			var members []string
 			for _, m := range users {
 				if !m.Pending && m.Username != owner && userInShareGroup(m.Username, g.ID) {
-					n++
+					name := shown[m.Username]
+					if name == "" {
+						name = m.Username
+					}
+					members = append(members, name)
 				}
 			}
+			sort.Slice(members, func(i, j int) bool { return strings.ToLower(members[i]) < strings.ToLower(members[j]) })
+			n := len(members)
 			desc := strconv.Itoa(n) + " " + map[bool]string{true: "member", false: "members"}[n == 1]
 			if slices.Contains(u.Groups, g.ID) {
 				desc = strconv.Itoa(n) + " other " + map[bool]string{true: "member", false: "members"}[n == 1]
 			}
 			groups = append(groups, candidate{
 				Value: shareGroupPrefix + g.ID,
-				Label: "Team: " + g.Name,
-				Desc:  desc,
-				Named: true,
+				Label:   "Team: " + g.Name,
+				Desc:    desc,
+				Named:   true,
+				Members: members,
 			})
 		}
 		sort.Slice(groups, func(i, j int) bool { return strings.ToLower(groups[i].Label) < strings.ToLower(groups[j].Label) })

@@ -95,6 +95,12 @@ type ChipPicker struct {
 	// each attach-row: for each listed key present on the option, the
 	// value is shown followed by the key name. Ignored in chips mode.
 	MetaFields []string `json:"meta_fields,omitempty"`
+	// ExpandField names an option key holding a list of strings (a team's
+	// members) shown behind a toggle, on the option's row in the list and
+	// on its pill once chosen, and searched with the rest of the option.
+	// ExpandLabel is what the list is of ("members"). Attach mode only.
+	ExpandField string `json:"expand_field,omitempty"`
+	ExpandLabel string `json:"expand_label,omitempty"`
 
 	// Attach-mode copy (all optional).
 	Noun      string `json:"noun,omitempty"`       // "+ Add <Noun>". Default "item".
@@ -295,6 +301,8 @@ func ACLPicker(c ACLPickerConfig) ChipPicker {
 		NameField:     "value",
 		LabelField:    "label",
 		DescField:     "desc",
+		ExpandField:   "members",
+		ExpandLabel:   "members",
 		Noun:          noun,
 		Intro:         c.Intro,
 		EmptyText:     c.EmptyText,
