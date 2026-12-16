@@ -1013,6 +1013,9 @@
       } else {
         bar.style.display = 'none';
         formEl.style.display = 'none';
+        // A wizard's steps go with the form: its footer offers only the
+        // submit, not a Next through steps out of sight.
+        if (f.hideSteps) f.hideSteps(true);
         drawMini();
       }
       chat.focus();
@@ -1021,6 +1024,7 @@
       isOpen = false;
       helper.style.display = 'none';
       formEl.style.display = '';
+      if (f.hideSteps) f.hideSteps(false);
       if (beside) {
         wrap.classList.remove('ui-assist-beside-on');
         tabs.show('draft');
@@ -1030,6 +1034,8 @@
       bar.style.display = '';
     }
     backBtn.addEventListener('click', close);
+    // A submit with a required field empty shows the form at that step.
+    if (!beside) f.onNeedsForm = close;
     // A submit that went through ends the help: the form has done its job.
     f.onSaved = function() {
       isOpen = false;
@@ -1041,6 +1047,7 @@
       helper.style.display = 'none';
       bar.style.display = 'none';
       formEl.style.display = '';
+      if (f.hideSteps) f.hideSteps(false);
       before = null;
     };
     helper.style.display = 'none';

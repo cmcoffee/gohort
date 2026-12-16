@@ -44,8 +44,11 @@ check('a wizard puts Back before Close and Next and its submit after it',
   /footSubmit\.className = 'ui-row-btn primary';\s*foot\.appendChild\(footSubmit\);/.test(stepper));
 check('a redraw does not leave two of each',
   /if \(n\.dataset && n\.dataset\.wizardFoot\) n\.remove\(\);/.test(stepper));
-check('the submit shows on the last step only, and a hidden Back leaves no gap',
-  stepper.indexOf("if (footSubmit) footSubmit.style.display = isLast ? '' : 'none';") >= 0 &&
-  stepper.indexOf("if (foot) backBtn.style.display = isFirst ? 'none' : '';") >= 0);
+// (or at once while the assistant stands in for the steps:
+// wizard_assist_footer_test.js drives that)
+check('the submit shows on the last step, and a hidden Back leaves no gap',
+  stepper.indexOf("var finish = isLast || wizardStepsHidden;") >= 0 &&
+  stepper.indexOf("if (footSubmit) footSubmit.style.display = finish ? '' : 'none';") >= 0 &&
+  stepper.indexOf("if (foot) backBtn.style.display = (isFirst || wizardStepsHidden) ? 'none' : '';") >= 0);
 
 process.exit(fail ? 1 : 0);

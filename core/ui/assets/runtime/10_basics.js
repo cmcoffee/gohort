@@ -2429,6 +2429,10 @@
     // which the assistant's "Save what it filled in" calls.
     var filled = {}; // field -> true while it holds what the assistant put there
     var wizardAt = -1; // the wizard's step, kept across a redraw
+    // wizardStepsHidden: something stands in for the wizard's steps (the
+    // assistant, opened in the form's place), so Back and Next, which move
+    // through steps nobody can see, go, and the submit is offered at once.
+    var wizardStepsHidden = false;
     wrap.uiForm = {
       cfg: cfg,
       autosave: !cfg.submit_label,
@@ -2448,6 +2452,15 @@
         markFilled();
       },
       onSaved: null, // set by the assistant: a submit that went through
+      // hideSteps(on): a wizard's steps are out of sight (on) or back; its
+      // footer then offers only the submit. onNeedsForm is called when a
+      // submit with its steps hidden finds a required field empty, so
+      // whatever hid them can step aside for the step that needs it.
+      hideSteps: function(on) {
+        wizardStepsHidden = !!on;
+        if (stepVisibilityHook) stepVisibilityHook();
+      },
+      onNeedsForm: null,
       loaded: false, // its record is in: what the assistant is told is real
     };
     function markFilled() {
@@ -5635,11 +5648,14 @@
           });
           var isFirst = nextVisible(i, -1) < 0;
           var isLast = nextVisible(i, +1) < 0;
-          if (foot) backBtn.style.display = isFirst ? 'none' : '';
+          // With the steps out of sight there is nothing to step through:
+          // the submit is the one way on.
+          var finish = isLast || wizardStepsHidden;
+          if (foot) backBtn.style.display = (isFirst || wizardStepsHidden) ? 'none' : '';
           else backBtn.style.visibility = isFirst ? 'hidden' : 'visible';
-          nextBtn.style.display = isLast ? 'none' : '';
-          if (footSubmit) footSubmit.style.display = isLast ? '' : 'none';
-          finishWrap.style.display = isLast ? '' : 'none';
+          nextBtn.style.display = finish ? 'none' : '';
+          if (footSubmit) footSubmit.style.display = finish ? '' : 'none';
+          finishWrap.style.display = finish ? '' : 'none';
           note.style.display = 'none';
         }
 
@@ -5697,6 +5713,9 @@
             if (!stepShown(j)) continue;
             var miss = missingIn(j);
             if (miss.length) {
+              // The steps are hidden: bring them back, or the jump to the
+              // step that needs the field happens out of sight.
+              if (wizardStepsHidden && typeof wrap.uiForm.onNeedsForm === 'function') wrap.uiForm.onNeedsForm();
               show(j);
               note.textContent = 'Required: ' + miss.join(', ');
               note.style.display = '';
