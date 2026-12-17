@@ -674,6 +674,7 @@
           if (ev.target && ev.target.closest && ev.target.closest('.ui-section-h-r')) return;
           var open = inner.style.display === 'none';
           inner.style.display = open ? '' : 'none';
+          section.classList.toggle('ui-section-closed', !open);
           caret.style.transform = open ? 'rotate(90deg)' : '';
         });
       }
@@ -684,7 +685,7 @@
         s.title ? '' : s.detail));
     }
     if (s.body) mountComponent(s.body, inner);
-    if (collapsed) inner.style.display = 'none';
+    if (collapsed) { inner.style.display = 'none'; section.classList.add('ui-section-closed'); }
     section.appendChild(inner);
     if (inGrid && s.wide) section.classList.add('ui-section-wide');
     // Cap the CARD, not just its contents. A wide section spans every

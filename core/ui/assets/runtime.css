@@ -702,8 +702,9 @@ select:-webkit-autofill {
 
 /* --- Section --- */
 .ui-section {
+  --sec-py: 1rem; --sec-px: 1.15rem;
   background: var(--bg-1); border: 1px solid var(--border); border-radius: calc(var(--btn-radius) * 2);
-  padding: 1rem 1.15rem; margin-bottom: 1rem;
+  padding: var(--sec-py) var(--sec-px); margin-bottom: 1rem;
 }
 /* Page.Grid layout — sections flow into a responsive 2-column grid on
  * desktop, one column on mobile; a Wide section spans the full width.
@@ -855,6 +856,23 @@ select:-webkit-autofill {
   flex-wrap: wrap;
   word-break: break-word;
 }
+/* A titled section is a frame with its title in a bar across the top, ruled
+ * off from what it holds, so a page of many sections reads as separate
+ * places. The title is the largest heading in the frame: a part inside it
+ * (ui.Subsection) is a smaller, inset frame of its own. */
+.ui-section > .ui-section-h {
+  margin: calc(var(--sec-py) * -1) calc(var(--sec-px) * -1) 0.85rem;
+  padding: 0.7rem var(--sec-px);
+  border-bottom: 1px solid var(--border);
+  border-radius: calc(var(--btn-radius) * 2) calc(var(--btn-radius) * 2) 0 0;
+  background: color-mix(in srgb, var(--text-hi) 3%, var(--bg-1));
+  font-size: var(--fs-md, 0.95rem); font-weight: 600; color: var(--text-hi);
+  text-transform: none; letter-spacing: 0;
+}
+/* Folded shut, the bar is the whole frame. */
+.ui-section.ui-section-closed > .ui-section-h {
+  margin-bottom: calc(var(--sec-py) * -1); border-bottom: 0; border-radius: calc(var(--btn-radius) * 2);
+}
 .ui-section-h-r {
   margin-left: auto; padding-left: 0.5rem;
   font-size: var(--fs-2xs); text-transform: none; letter-spacing: 0; font-weight: normal;
@@ -869,10 +887,17 @@ select:-webkit-autofill {
 /* A headed part of a section (ui.Subsection). Its title reads one step above
  * the section's small uppercase label, and a hairline divides it from the part
  * before it. */
-.ui-subsection + .ui-subsection { margin-top: 0.8rem; padding-top: 1.1rem; border-top: 1px solid var(--border); }
+.ui-subsection {
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: calc(var(--btn-radius) * 1.5);
+  background: color-mix(in srgb, var(--bg-0) 55%, var(--bg-1));
+  padding: 0.75rem 0.9rem;
+}
+/* Apart from what is next to it, unless a stack already spaces them. */
+:not(.ui-stack) > * + .ui-subsection, :not(.ui-stack) > .ui-subsection + * { margin-top: 0.8rem; }
 .ui-subsection-h {
   display: flex; align-items: center; flex-wrap: wrap;
-  margin: 0 0 0.5rem; font-size: var(--fs-lg); font-weight: 600; color: var(--text-hi);
+  margin: 0 0 0.45rem; font-size: var(--fs-sm, 0.85rem); font-weight: 600; color: var(--text-hi);
 }
 /* Heading for a NO-CHROME section (chat / pipeline / workbench panels). It sits
  * above the panel rather than inside a card, so it supplies the padding the
@@ -2323,7 +2348,8 @@ input[type="checkbox"].ui-input { width: auto; }
  * rail keeps one line: the step you are on is named, the others are their
  * numbers, which they already are on a desktop beside the name. */
 @media (max-width: 700px) {
-  .ui-section { padding: 0.85rem 0.8rem; }
+  .ui-section { --sec-py: 0.85rem; --sec-px: 0.8rem; }
+  .ui-subsection { padding: 0.65rem 0.7rem; }
   .ui-form-field { padding: 0.6rem 0; }
   .ui-form-submit:not(.ui-wizard-next) { width: 100%; }
   .ui-wizard-nav > button { flex: 1 1 0; }
