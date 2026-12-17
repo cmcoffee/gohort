@@ -811,6 +811,11 @@ type chatTurn struct {
 	// skillHolds is the read_before holds made this turn (skillHold), one
 	// per skill and call, so a second identical call goes through.
 	skillHolds map[string]bool
+	// confirming is the arguments, as JSON, of the call Confirm was last
+	// asked about, by tool (noteConfirming): what a card kept for later
+	// holds, so the approval runs that call and not a retyping of it.
+	confirmingMu sync.Mutex
+	confirming   map[string]string
 
 	// Per-turn tool log + dedup cache. Wrapped handlers append to
 	// the log on first call and short-circuit to the cached result

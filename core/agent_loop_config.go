@@ -427,6 +427,21 @@ type AgentLoopConfig struct {
 	// second identical call goes through. nil = nothing held.
 	HoldCall func(call ToolCall, inView []Message) string
 
+	// ConfirmingCall, when set, is handed a call's arguments just before
+	// Confirm is asked about it. Confirm sees only their text, and an app
+	// that keeps the question for later needs the call itself to run what
+	// was approved (ResumeCall).
+	ConfirmingCall func(name string, args map[string]any)
+
+	// ResumeCall, when set, is offered a call that would be confirmed. True
+	// means the owner already approved this call, answered later on a kept
+	// card, and the turn that answer woke is making it: the call runs with
+	// the arguments returned, which are the ones approved, and is not asked
+	// about again. A model making the call a second time writes them its own
+	// way (a value left at its default, false as "false"), and a match on
+	// their text failed and asked the owner the same question again.
+	ResumeCall func(name string, args map[string]any) (map[string]any, bool)
+
 	// GuardrailCheck, when set, lets the app enforce owner-authored guardrails
 	// at fixed interception points. hookPoint is one of GuardHook* below;
 	// candidate is what's being judged (a tool call + args for pre_action, the

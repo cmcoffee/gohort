@@ -247,6 +247,28 @@ const confirmArgLimit = 16 << 10
 // so no line of a value can pass as another argument. A gate that checked a
 // command line read only what formatArgs kept: its first line, its first 200
 // characters, and a command after either ran on a grant for the first.
+// confirmCall asks about one call: an approval already given for it
+// (ResumeCall), which runs it with the approved arguments, else Confirm.
+// args is the call's own map, so the approved arguments reach the dispatch.
+func (lr *loopRun) confirmCall(name string, args map[string]any) bool {
+	if f := lr.cfg.ResumeCall; f != nil {
+		if approved, ok := f(name, args); ok && (args != nil || len(approved) == 0) {
+			for k := range args {
+				delete(args, k)
+			}
+			for k, v := range approved {
+				args[k] = v
+			}
+			Debug("[agent_loop] %s: approved earlier on a kept card, run with the approved arguments", name)
+			return true
+		}
+	}
+	if f := lr.cfg.ConfirmingCall; f != nil {
+		f(name, args)
+	}
+	return lr.confirmFn(name, formatConfirmArgs(args))
+}
+
 func formatConfirmArgs(args map[string]any) string {
 	if len(args) == 0 {
 		return ""
@@ -2738,7 +2760,7 @@ func (lr *loopRun) recordResponse() loopAction {
 
 		// Confirmation check.
 		if lr.needsConfirm[tc.Name] || lr.asksFirst(tc.Name) {
-			if !lr.confirmFn(tc.Name, formatConfirmArgs(tc.Args)) {
+			if !lr.confirmCall(tc.Name, tc.Args) {
 				Debug("[agent_loop] prompt-tool denied: %s", tc.Name)
 				denied := fmt.Sprintf("Tool call to %s was denied.", tc.Name)
 				if f := lr.cfg.ConfirmRefusal; f != nil {
@@ -4281,7 +4303,7 @@ func (lr *loopRun) toolRoundPlanCalls() loopAction {
 		}
 
 		if (lr.needsConfirm[tc.Name] || lr.asksFirst(tc.Name)) && !lr.droppedLaterThisRound(tc.Name) {
-			if !lr.confirmFn(tc.Name, formatConfirmArgs(tc.Args)) {
+			if !lr.confirmCall(tc.Name, tc.Args) {
 				Debug("[agent_loop] tool call denied by user: %s", tc.Name)
 				// The bare "denied by user" line TAUGHT a workaround:
 				// agents whose governed tool was denied on scheduled

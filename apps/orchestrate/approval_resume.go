@@ -12,6 +12,7 @@ package orchestrate
 // call, used once, so the woken turn is not asked the same question again.
 
 import (
+	"encoding/json"
 	"strings"
 	"sync"
 	"time"
@@ -39,6 +40,10 @@ type pendingApproval struct {
 	SessionID string    `json:"session_id"`
 	Tool      string    `json:"tool"`
 	Args      string    `json:"args"` // the call's arguments as the loop handed them to Confirm
+	// Call is the call's arguments whole, as JSON: what runs when it is
+	// approved (approvedCall). Empty on a card kept before it was recorded,
+	// which falls back to a pass for the text in Args.
+	Call string `json:"call,omitempty"`
 	Prompt    string    `json:"prompt"`
 	Detail    string    `json:"detail"`
 	Created   time.Time `json:"created"`
@@ -57,6 +62,7 @@ func (t *chatTurn) keepForLater(req toolConfirmRequest, oldCardID string) bool {
 	p := pendingApproval{
 		ID: "approval-" + UUIDv4()[:12], Owner: t.user, AgentID: t.agent.ID, SessionID: t.session.ID,
 		Tool: req.tool, Args: req.args, Prompt: req.prompt, Detail: req.detail, Created: time.Now(),
+		Call: t.confirmingArgs(req.tool),
 	}
 	RootDB.Set(pendingApprovalTable, p.ID, p)
 	t.sendConfirmResolvedLabel(oldCardID, "deny", "Not answered yet: kept below")
@@ -103,7 +109,8 @@ func (p pendingApproval) block() map[string]any {
 
 var resumePasses = struct {
 	sync.Mutex
-	until map[string]time.Time
+	until map[string]time.Time // a pass for a call's text, for a card kept before Call was recorded
+	calls []approvedCall
 }{until: map[string]time.Time{}}
 
 func resumePassKey(owner, agentID, tool, args string) string {
@@ -113,7 +120,109 @@ func resumePassKey(owner, agentID, tool, args string) string {
 func grantResumePass(p pendingApproval) {
 	resumePasses.Lock()
 	defer resumePasses.Unlock()
+	var call map[string]any
+	if p.Call != "" && json.Unmarshal([]byte(p.Call), &call) == nil {
+		resumePasses.calls = append(resumePasses.calls, approvedCall{
+			owner: p.Owner, agentID: p.AgentID, tool: p.Tool, args: call, until: time.Now().Add(pendingApprovalTTL),
+		})
+		return
+	}
 	resumePasses.until[resumePassKey(p.Owner, p.AgentID, p.Tool, p.Args)] = time.Now().Add(pendingApprovalTTL)
+}
+
+// approvedCall is one call approved on a kept card, its arguments whole.
+type approvedCall struct {
+	owner, agentID, tool string
+	args                 map[string]any
+	until                time.Time
+}
+
+// takeApprovedCall finds the approval for a call the woken turn is making and
+// spends it, returning the arguments that were approved. The call matches
+// when it is the same tool and every argument it gives agrees with the
+// approved one, compared as text so false and "false" agree. One it leaves
+// out is fine, since the approved arguments are what run; one it adds, or
+// changes, is a different call and is asked about as usual.
+func takeApprovedCall(owner, agentID, tool string, made map[string]any) (map[string]any, bool) {
+	resumePasses.Lock()
+	defer resumePasses.Unlock()
+	now := time.Now()
+	kept := resumePasses.calls[:0]
+	var found map[string]any
+	for _, c := range resumePasses.calls {
+		if now.After(c.until) {
+			continue
+		}
+		if found == nil && c.owner == owner && c.agentID == agentID && c.tool == tool && callAgrees(made, c.args) {
+			found = c.args
+			continue
+		}
+		kept = append(kept, c)
+	}
+	resumePasses.calls = kept
+	return found, found != nil
+}
+
+// callAgrees reports whether every argument of made has the same value in
+// approved.
+func callAgrees(made, approved map[string]any) bool {
+	for k, v := range made {
+		a, ok := approved[k]
+		if !ok || argText(a) != argText(v) {
+			return false
+		}
+	}
+	return true
+}
+
+func argText(v any) string {
+	if s, ok := v.(string); ok {
+		return strings.TrimSpace(s)
+	}
+	b, _ := json.Marshal(v)
+	return string(b)
+}
+
+// noteConfirming keeps the arguments of the call Confirm is about to be
+// asked about (AgentLoopConfig.ConfirmingCall).
+func (t *chatTurn) noteConfirming(name string, args map[string]any) {
+	if t == nil {
+		return
+	}
+	b, err := json.Marshal(args)
+	if err != nil {
+		return
+	}
+	t.confirmingMu.Lock()
+	defer t.confirmingMu.Unlock()
+	if t.confirming == nil {
+		t.confirming = map[string]string{}
+	}
+	t.confirming[name] = string(b)
+}
+
+func (t *chatTurn) confirmingArgs(name string) string {
+	if t == nil {
+		return ""
+	}
+	t.confirmingMu.Lock()
+	defer t.confirmingMu.Unlock()
+	return t.confirming[name]
+}
+
+// resumeCall is AgentLoopConfig.ResumeCall: a call this agent's owner
+// approved on a kept card, run with the arguments approved.
+func (t *chatTurn) resumeCall(name string, args map[string]any) (map[string]any, bool) {
+	if t == nil {
+		return nil, false
+	}
+	if approved, ok := takeApprovedCall(t.user, t.agent.ID, name, args); ok {
+		return approved, true
+	}
+	if owner := t.chatRowOwner(); owner != t.user {
+		return takeApprovedCall(owner, t.agent.ID, name, args)
+	}
+	return nil, false
 }
 
 // takeResumePass reports whether this exact call was approved on a kept card
@@ -169,9 +278,15 @@ func (T *OrchestrateApp) answerPendingApproval(user, id, answer string) (pending
 	var note wakeNote
 	if answer == "allow" {
 		grantResumePass(p)
+		// The arguments as they are sent, where they were kept: a summary of
+		// them was retyped with a value missing, and that is another call.
+		how := "Make that call now with exactly those arguments"
+		if p.Call != "" {
+			how = "Make that call now with exactly these arguments: " + p.Call
+		}
 		note = wakeNote{
 			prompt: approvalWakeMarker + " The owner APPROVED the call you were waiting on: " + p.Tool + " (" + args + "). " +
-				"Make that call now with exactly those arguments, then finish what you were doing for them.",
+				how + ", then finish what you were doing for them.",
 			history: "The owner approved " + p.Tool + " (" + args + ").",
 		}
 	} else {

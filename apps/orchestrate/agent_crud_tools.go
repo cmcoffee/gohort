@@ -1811,10 +1811,9 @@ func stringSliceFromArgs(args map[string]any, key string) []string {
 		if trimmed == "" {
 			return nil
 		}
-		// Try JSON array first.
+		// Try JSON array first, forgiving a trailing comma.
 		if strings.HasPrefix(trimmed, "[") {
-			var arr []any
-			if err := json.Unmarshal([]byte(trimmed), &arr); err == nil {
+			if arr, ok := looseJSONList(trimmed); ok {
 				out := make([]string, 0, len(arr))
 				for _, x := range arr {
 					if str, ok := x.(string); ok {
@@ -1828,12 +1827,18 @@ func stringSliceFromArgs(args map[string]any, key string) []string {
 				}
 			}
 		}
-		// Fall back to comma-separated.
+		// Fall back to comma-separated. A list in brackets that is still not
+		// JSON (['a', 'b'], or one with a quote left open) is split the same
+		// way without its brackets, and each item without the quotes around
+		// it: they are the list's punctuation, not the choice.
+		if strings.HasPrefix(trimmed, "[") && strings.HasSuffix(trimmed, "]") {
+			trimmed = strings.TrimSpace(trimmed[1 : len(trimmed)-1])
+		}
 		if strings.Contains(trimmed, ",") {
 			parts := strings.Split(trimmed, ",")
 			out := make([]string, 0, len(parts))
 			for _, p := range parts {
-				if t := strings.TrimSpace(p); t != "" {
+				if t := unquoteItem(strings.TrimSpace(p)); t != "" {
 					out = append(out, t)
 				}
 			}
@@ -1845,6 +1850,15 @@ func stringSliceFromArgs(args map[string]any, key string) []string {
 		return []string{trimmed}
 	}
 	return nil
+}
+
+// unquoteItem takes the quotes off one item of a list written by hand: a
+// matching pair of " or ' around it.
+func unquoteItem(s string) string {
+	if len(s) >= 2 && (s[0] == '"' || s[0] == '\'') && s[len(s)-1] == s[0] {
+		return strings.TrimSpace(s[1 : len(s)-1])
+	}
+	return s
 }
 
 func intFromArgs(args map[string]any, key string) int {

@@ -1226,3 +1226,32 @@ func TestAHeldCallIsNotRunAndSaysWhy(t *testing.T) {
 		t.Error("the hold was not shown the conversation in view")
 	}
 }
+
+// A call the app says was approved earlier runs with the approved arguments
+// and is not asked about; any other call is asked about as before, and the
+// app sees its arguments first.
+func TestAnApprovedCallRunsWithTheApprovedArguments(t *testing.T) {
+	var ran map[string]any
+	var asked, noted []string
+	lr := &loopRun{cfg: AgentLoopConfig{
+		ResumeCall: func(name string, args map[string]any) (map[string]any, bool) {
+			if name != "delete" {
+				return nil, false
+			}
+			return map[string]any{"ids": "1,2", "dry_run": false}, true
+		},
+		ConfirmingCall: func(name string, _ map[string]any) { noted = append(noted, name) },
+	}}
+	lr.confirmFn = func(name, _ string) bool { asked = append(asked, name); return false }
+	args := map[string]any{"ids": "1,2"}
+	if !lr.confirmCall("delete", args) {
+		t.Fatal("the approved call was refused")
+	}
+	ran = args
+	if ran["dry_run"] != false || len(asked) != 0 || len(noted) != 0 {
+		t.Errorf("approved call: ran %v, asked %v, noted %v", ran, asked, noted)
+	}
+	if lr.confirmCall("send", map[string]any{"to": "x"}) || len(asked) != 1 || len(noted) != 1 {
+		t.Errorf("another call was not asked about: asked %v noted %v", asked, noted)
+	}
+}

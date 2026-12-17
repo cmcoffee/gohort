@@ -219,3 +219,28 @@ func TestSanitizePlanText(t *testing.T) {
 		t.Errorf("legit trailing comma stripped: %q", got)
 	}
 }
+
+// A list written as a string with a comma after the last item is still read
+// as the list. Strict JSON refused it, and the comma split that followed put
+// the brackets and quotes on the buttons: ["gohort desktop app UI" / "a
+// website" / "something else" / ].
+func TestAListWithATrailingCommaIsStillAList(t *testing.T) {
+	want := []string{"gohort desktop app UI", "a website", "something else"}
+	for _, raw := range []string{
+		`["gohort desktop app UI", "a website", "something else", ]`,
+		"[\"gohort desktop app UI\",\n\"a website\",\n\"something else\",\n]",
+		`['gohort desktop app UI', 'a website', 'something else']`,
+	} {
+		got := stringSliceFromArgs(map[string]any{"options": raw}, "options")
+		if strings.Join(got, "|") != strings.Join(want, "|") {
+			t.Errorf("%q read as %q", raw, got)
+		}
+	}
+	q, opts := askQuestionArgs(map[string]any{"question": `["Where should it go?", "a website", "something else",]`})
+	if q != "Where should it go?" || strings.Join(opts, "|") != "a website|something else" {
+		t.Errorf("a question list with a trailing comma read as %q %q", q, opts)
+	}
+	if got := stringSliceFromArgs(map[string]any{"options": "red, green"}, "options"); strings.Join(got, "|") != "red|green" {
+		t.Errorf("a plain comma list changed: %q", got)
+	}
+}

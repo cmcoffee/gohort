@@ -40,6 +40,9 @@ func (t *chatTurn) withLoopBase(cfg AgentLoopConfig) AgentLoopConfig {
 	cfg.GuardrailDeclines = t.agent.GuardrailDeclines
 	cfg.AskFirst = t.asksFirst // its marks and, through delegation, its caller's (ask_first.go)
 	cfg.HoldCall = t.skillHold // a skill's read_before: read it, then the call (skill_condition.go)
+	// A call approved later on a kept card runs as approved (approval_resume.go).
+	cfg.ConfirmingCall = t.noteConfirming
+	cfg.ResumeCall = t.resumeCall
 	// A test turn asks nobody: its probe holds every call that would act
 	// (agent_tests.go), and a card or a queued approval would be for nothing.
 	if inAgentTest(t.ctx) {

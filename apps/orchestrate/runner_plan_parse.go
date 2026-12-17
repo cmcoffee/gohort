@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -227,8 +228,8 @@ func askFormSteps(args map[string]any) []map[string]any {
 	for _, key := range []string{"question", "questions"} {
 		raw := args[key]
 		if s, ok := raw.(string); ok {
-			var list []any
-			if s = strings.TrimSpace(s); !strings.HasPrefix(s, "[") || json.Unmarshal([]byte(s), &list) != nil {
+			list, ok := looseJSONList(s)
+			if !ok {
 				continue
 			}
 			raw = list
@@ -251,6 +252,29 @@ func askFormSteps(args map[string]any) []map[string]any {
 	return nil
 }
 
+// looseJSONList reads a string a model wrote as a JSON list, forgiving the
+// slip models make most: a comma after the last item ("[\"a\", \"b\", ]").
+// Strict JSON refuses that, and the reader fell back to splitting on commas,
+// so the choices came out as ["a", "b" and a lone "]", quotes and brackets
+// on the buttons. False when it is not a list even so.
+func looseJSONList(s string) ([]any, bool) {
+	s = strings.TrimSpace(s)
+	if !strings.HasPrefix(s, "[") {
+		return nil, false
+	}
+	var list []any
+	if json.Unmarshal([]byte(s), &list) == nil {
+		return list, true
+	}
+	if json.Unmarshal([]byte(trailingCommaRE.ReplaceAllString(s, "$1")), &list) == nil {
+		return list, true
+	}
+	return nil, false
+}
+
+// trailingCommaRE is a comma closing a list or an object.
+var trailingCommaRE = regexp.MustCompile(`,\s*([\]}])`)
+
 // askListItems is a question value that is a list, as one or JSON-encoded,
 // with its blank items dropped. Nil when it is not a list.
 func askListItems(raw any) []string {
@@ -263,8 +287,8 @@ func askListItems(raw any) []string {
 			list = append(list, s)
 		}
 	case string:
-		s := strings.TrimSpace(v)
-		if !strings.HasPrefix(s, "[") || json.Unmarshal([]byte(s), &list) != nil {
+		var ok bool
+		if list, ok = looseJSONList(v); !ok {
 			return nil
 		}
 	default:
