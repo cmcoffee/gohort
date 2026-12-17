@@ -83,6 +83,10 @@ type accessToolRow struct {
 	// on: it is editable by whoever wrote the tool, so it organises a list and
 	// does not decide a band.
 	Category string `json:"category,omitempty"`
+	// StillAsks says why a call will ask anyway when the controls read as
+	// though it runs: a credential that confirms, the tool's own ask-first,
+	// a reach past the hook (stillAsks, below).
+	StillAsks string `json:"still_asks,omitempty"`
 }
 
 // resolvedAgentTools returns what this agent's worker would actually be handed.
@@ -226,6 +230,7 @@ func (T *OrchestrateApp) resolvedAgentTools(ctx context.Context, udb Database, u
 		if everywhere[name] {
 			row.Chat, row.ChatLocked = "ask", true
 		}
+		row.StillAsks = stillAsksFor(user, name, pool[name], row).note()
 		row.Loaded = "On"
 		out = append(out, row)
 	}
@@ -429,4 +434,92 @@ func agentSubAgents(udb Database, user string, parent AgentRecord) []accessSubAg
 // Builder or Anvil (its Security page is closed the same way).
 func appAgentAccessRefusal(a AgentRecord) error {
 	return jsonapi.Status(http.StatusConflict, fmt.Sprintf("%s is part of the app %q and lives inside it: change it with Builder or Anvil", chFirst(a.Name, a.ID), appAgentName(a)))
+}
+
+// --- why a tool this agent has still asks, said on its row ---------------
+//
+// Loaded and Unset read as "it runs", and for most tools that is right. But a
+// few things outside the two controls stop a call anyway: a credential set to
+// confirm each call or each change, the tool's own ask-first, a script with
+// raw network access or a key handed to it. None of them showed on the row,
+// so a tool that kept asking looked like a control that was not working.
+//
+// The note says which, in the words of the card it raises. It is predicted
+// from the same settings the two gates read (confirmFuncForAsks in chat,
+// autonomousGate.confirm unattended), and says nothing a control on the row
+// already shows.
+// stillAsks is what one row's note is worked out from.
+type stillAsks struct {
+	// confirmsEach is a credential the tool calls through that confirms every
+	// call, and confirmsWrites one that confirms a call that changes
+	// something. Empty when none.
+	confirmsEach   string
+	confirmsWrites string
+	// reach is reachPastHook's account of what the tool can do past the
+	// audited hook, or "".
+	reach string
+	// asksFirst: the tool asks first in chat, by its own setting or an ask
+	// mark. Shown on the In chat control, but it holds unattended runs too.
+	asksFirst  bool
+	chat       string
+	unattended string
+}
+
+// stillAsksFor reads a row's inputs: the credentials its calls spend and
+// whether each asks, and what its record says it reaches.
+func stillAsksFor(owner, name string, tt *TempTool, row accessToolRow) stillAsks {
+	s := stillAsks{asksFirst: row.Asks || row.ChatLocked, chat: row.Chat, unattended: row.Unattended}
+	var creds []string
+	if tt != nil {
+		creds = toolCredentials(*tt)
+		s.reach = reachPastHook(tt)
+		s.asksFirst = s.asksFirst || tt.ConfirmInChat
+	} else {
+		creds = credentialsForToolCall(nil, name)
+	}
+	for _, cn := range creds {
+		c, ok := Secure().Resolve(cn, owner)
+		switch {
+		case !ok:
+			continue
+		case c.RequiresConfirm && s.confirmsEach == "":
+			s.confirmsEach = cn
+		case c.ConfirmWrites && s.confirmsWrites == "":
+			s.confirmsWrites = cn
+		}
+	}
+	return s
+}
+
+// note is the row's sentence, or "" when the controls already say it all.
+//
+// In chat, a credential's confirm is not lifted by Always allow, and a reach
+// past the hook is. Unattended, Always allow lifts everything, Ask and Never
+// are shown, so only Unset gets a note.
+func (s stillAsks) note() string {
+	var parts []string
+	if s.chat != PolicyAsk {
+		switch {
+		case s.confirmsEach != "":
+			parts = append(parts, fmt.Sprintf("in chat on every call, because credential %q confirms each call", s.confirmsEach))
+		case s.confirmsWrites != "":
+			parts = append(parts, fmt.Sprintf("in chat before a change, because credential %q confirms changes", s.confirmsWrites))
+		case s.reach != "" && s.chat == policyUnset:
+			parts = append(parts, "in chat until you allow it, because it "+s.reach)
+		}
+	}
+	if s.unattended == policyUnset {
+		switch {
+		case s.confirmsEach != "":
+			parts = append(parts, "unattended, it waits for your approval")
+		case s.confirmsWrites != "":
+			parts = append(parts, "unattended, a change waits for your approval")
+		case s.asksFirst:
+			parts = append(parts, "unattended, a call waits for your approval, because it asks first in chat")
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	return "Still asks " + strings.Join(parts, "; ") + "."
 }

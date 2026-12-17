@@ -504,6 +504,10 @@ func (ap *accessPage) toolsSections() []ui.Section {
 					// which is already as much as fits across. Ellipsizing
 					// the description to make room cuts the part that
 					// answers what you are deciding about.
+					// Why it asks anyway, where it does: first on the line,
+					// and not muted, because a tool that asks while its
+					// controls read Unset looks like a control not working.
+					{Field: "still_asks", Label: "", Line: 2},
 					{Field: "origin", Label: "From", Mute: true, Line: 2},
 					{Field: "category", Label: "", Mute: true, Line: 2},
 					{Field: "detail", Label: "", Mute: true, Line: 2},

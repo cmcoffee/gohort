@@ -710,3 +710,87 @@ func TestTheInChatRowTakesItsThreeChoices(t *testing.T) {
 		}
 	}
 }
+
+// A tool that runs as soon as it is loaded says nothing, and one that asks
+// anyway says why, for each situation the controls leave Unset.
+func TestAToolThatStillAsksSaysWhy(t *testing.T) {
+	cases := []struct {
+		name string
+		in   stillAsks
+		want []string // fragments; none means no note
+	}{
+		{"runs freely", stillAsks{chat: policyUnset, unattended: policyUnset}, nil},
+		{"credential confirms each call",
+			stillAsks{confirmsEach: "bank", chat: policyUnset, unattended: policyUnset},
+			[]string{`in chat on every call, because credential "bank" confirms each call`, "unattended, it waits for your approval"}},
+		// Always allow in chat does not lift a credential's confirm; it does
+		// lift everything unattended.
+		{"allowed everywhere, credential still asks in chat",
+			stillAsks{confirmsEach: "bank", chat: PolicyAllow, unattended: PolicyAllow},
+			[]string{"in chat on every call"}},
+		{"credential confirms changes",
+			stillAsks{confirmsWrites: "tracker", chat: policyUnset, unattended: policyUnset},
+			[]string{`before a change, because credential "tracker" confirms changes`, "unattended, a change waits"}},
+		{"raw network, unset", stillAsks{reach: "has raw network access", chat: policyUnset, unattended: policyUnset},
+			[]string{"in chat until you allow it, because it has raw network access"}},
+		{"raw network, allowed in chat", stillAsks{reach: "has raw network access", chat: PolicyAllow, unattended: policyUnset}, nil},
+		{"asks first in chat holds unattended runs", stillAsks{asksFirst: true, chat: PolicyAsk, unattended: policyUnset},
+			[]string{"unattended, a call waits for your approval, because it asks first in chat"}},
+		{"set to Ask unattended says it on the control", stillAsks{confirmsEach: "bank", chat: PolicyAsk, unattended: PolicyAsk}, nil},
+	}
+	for _, c := range cases {
+		got := c.in.note()
+		if len(c.want) == 0 {
+			if got != "" {
+				t.Errorf("%s: want no note, got %q", c.name, got)
+			}
+			continue
+		}
+		for _, w := range c.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: note %q lacks %q", c.name, got, w)
+			}
+		}
+	}
+	// One case for the unattended clause's absence, so the chat-only notes
+	// above are not passing on a sentence that also claims a hold.
+	if got := (stillAsks{reach: "x", chat: policyUnset, unattended: policyUnset}).note(); strings.Contains(got, "unattended") {
+		t.Errorf("a reach past the hook does not hold an unattended run, but the note says %q", got)
+	}
+}
+
+// The note reaches the agent's Tools tab row, read from the credential the
+// tool really calls through.
+func TestTheToolsTabSaysWhenALoadedToolStillAsks(t *testing.T) {
+	app, udb, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	if err := Secure().Save(SecureCredential{Name: "still_asks_bank", Type: SecureCredBearer, BaseURL: "https://bank.example", RequiresConfirm: true}, "k"); err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []TempTool{
+		{Name: "pays_bills", Mode: TempToolModeAPI, Credential: "still_asks_bank", CommandTemplate: "https://bank.example/pay", Method: "POST"},
+		{Name: "says_hi", CommandTemplate: "echo hi"},
+	} {
+		if err := AdminPersistTempTool(udb, "alice", tt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	rec := AgentRecord{ID: "sa", Name: "Wren", Owner: "alice", OrchestratorPrompt: "you are a helper"}
+	if _, err := saveAgent(udb, rec); err != nil {
+		t.Fatal(err)
+	}
+	rows, err := app.resolvedAgentTools(context.Background(), udb, "alice", rec)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]string{}
+	for _, r := range rows {
+		found[r.Name] = r.StillAsks
+	}
+	if n, ok := found["pays_bills"]; !ok || !strings.Contains(n, `credential "still_asks_bank" confirms each call`) {
+		t.Errorf("a tool on a credential that confirms each call should say so, got %q (listed: %v)", n, ok)
+	}
+	if n := found["says_hi"]; n != "" {
+		t.Errorf("a tool that runs freely should carry no note, got %q", n)
+	}
+}
