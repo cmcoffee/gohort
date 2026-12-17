@@ -1,7 +1,10 @@
-# Bedrock billing profiles: each person's model calls on their own line of the AWS bill
+# Bedrock billing by person: each person's model calls tagged on the AWS bill
 
-Status: design agreed, not built. No data migration: every setting here is new and
-optional, and a deployment that sets none behaves exactly as today.
+Status: design agreed, not built. Rewritten 2026-12-17 around IAM session tags,
+after AWS's documentation showed application inference profiles do not reach
+the Messages-API endpoint (see "Why session tags" below). No data migration:
+every setting here is new and optional, and a deployment that sets none
+behaves exactly as today.
 
 ## The goal
 
@@ -10,11 +13,28 @@ charged back to their department) without each person handing gohort their own
 AWS credentials. gohort already knows who each call is for and caps what they
 spend; what it cannot do today is make AWS's own bill say so.
 
-AWS's answer is the application inference profile: a named copy of a model (or
-of a cross-region system profile) with its own ARN and its own tags. Calls made
-through it are the same model at the same price, and the bill can be split by a
-cost-allocation tag on the profile. gohort's part is to send each person's
-calls through that person's profile.
+## Why session tags
+
+AWS offers three ways to attribute Bedrock spend. What its documentation says
+about each, as of 2026-12-17:
+
+| | Application inference profiles | Projects | IAM principal attribution |
+|---|---|---|---|
+| InvokeModel, Converse (`bedrock-runtime`) | yes | default project only | yes |
+| Messages API (`bedrock-mantle`, gohort's default) | not offered there | yes, but only shown for the OpenAI-compatible APIs | yes |
+| Per model | one profile per model per person | no | no |
+| Needs gohort to | send an ARN as the model | send a project id | sign as a tagged role session |
+
+IAM principal attribution is the one that covers every API gohort speaks and
+every model, with nothing to create per person in AWS. Bedrock records the
+caller of every request; when the caller is a role session carrying a session
+tag, that tag can be activated as a cost-allocation tag and the bill splits by
+it. AWS's own pattern for a shared role is exactly this: assume the role once
+per user with a session tag, and reuse the credentials for the session's
+lifetime.
+
+Its one limit: it needs signed AWS credentials. A tier that signs in with a
+Bedrock API key (a bearer token) cannot use it; see "Not in the first version".
 
 ## What already exists
 
@@ -23,137 +43,152 @@ calls through that person's profile.
   pipeline, a session), and the first person set stays however deep the work
   goes. `costledger.SpenderFrom(ctx).Person` is the person at any model call.
 - Model cost is priced from the tier's configured rates (`chargeModelUse`,
-  `priceResponse`), not from the model id on the wire. Swapping the id changes
-  nothing in gohort's own spend figures or caps.
-- `bedrockModelID` already passes an `arn:` id through untouched, so an
-  application profile ARN is a valid model for all three Bedrock clients as
-  far as gohort is concerned.
+  `priceResponse`), not from who signed the call, so gohort's own spend figures
+  and caps are unchanged.
+- All three Bedrock clients sign with one `bedrockCreds` (`core/llm_bedrock.go`),
+  which resolves an AWS profile and refreshes ahead of expiry. The SigV4 signer
+  is gohort's own and can sign an STS request as well as a Bedrock one.
+
+What does not exist: gohort never assumes a role today.
 
 ## Shape
 
-### On the AWS side (the administrator, once per person)
+### On the AWS side (the administrator, once)
 
-1. Create an application inference profile copying the same model the
-   Bedrock tier uses (copy the cross-region system profile, `us.anthropic...`,
-   if the tier uses one, so routing stays the same), tagged with the person:
-
-   ```
-   aws bedrock create-inference-profile \
-     --inference-profile-name gohort-<person> \
-     --model-source copyFrom=<ARN of the model or system profile> \
-     --tags key=gohort-person,value=<person>
-   ```
-
-2. Activate `gohort-person` as a cost-allocation tag in AWS Billing (once per
-   account; split figures appear about a day later).
-
-3. The IAM principal gohort signs with needs `bedrock:InvokeModel` (and the
-   streaming action) on the profile ARNs, plus `bedrock:GetInferenceProfile`
-   for the check below.
+1. One role for gohort's model calls, say `gohort-bedrock`:
+   - its permissions: the Bedrock actions the tier needs (`bedrock:InvokeModel`
+     and `bedrock:InvokeModelWithResponseStream` for InvokeModel and Converse,
+     `bedrock-mantle:CreateInference` for the Messages API);
+   - its trust policy: lets the principal gohort already signs as call
+     `sts:AssumeRole` AND `sts:TagSession` on it.
+2. The principal gohort signs as gets `sts:AssumeRole` on that role.
+3. In Billing, from the payer account: activate the session tag key (say
+   `gohort-person`) as a cost-allocation tag, of type IAM principal.
+4. A CUR 2.0 export created with the caller identity included (an older export
+   does not gain it). Cost Explorer can group by the tag once it is active.
+   Figures appear about a day later and are not retroactive.
 
 ### In gohort
 
-**A per-person setting**, on the person's row in Admin > Users, beside their
-spending cap: one "Billing profile" ARN field per Bedrock tier that is configured
-(labelled by tier, "Lead model" and "Worker model"). Only tiers whose provider is
-Bedrock show a field. Stored in the cost ledger's settings beside the cap
-overrides, keyed by person and by the tier's BASE model id, so changing a
-tier's model does not silently send people through profiles of the old one
-(see Failure below).
+**On the Bedrock tier** (Admin > Models), a "Bill each person separately"
+section:
+- the role ARN;
+- the tag key (default `gohort-person`);
+- the value for work with no person behind it (default `shared`);
+- a Test button: assumes the role tagged as the administrator and makes one
+  tiny call, then says what it saw.
 
-**A deployment default** per tier, under Admin > Models on the Bedrock tier:
-the profile used for work with no person behind it. Blank means the tier's
-model as today.
+It is only offered when the tier signs with AWS credentials; with a Bedrock API
+key it says why it is not available.
 
-**At save**, the field is checked: `ValidateModelID` for the shape, then
-`GetInferenceProfile` to confirm it exists and that its model is the tier's
-model. A Test button makes one tiny call through it.
+**Per person** (on their row of the Spending page, beside their cap), an
+optional "Billing tag": the value their calls carry. Blank means their
+username. Set it to a department or cost-centre code to group people, or to an
+opaque id to keep names off the AWS bill.
 
-**At call time**, each Bedrock client asks one resolver for the id to send:
+**At call time**, a Bedrock client asks for the signer to use:
 
 ```
-wire id = profileFor(SpenderFrom(ctx).Person, base model)
-          else the tier's deployment default
-          else the base model (today)
+person := SpenderFrom(ctx).Person
+value  := person's Billing tag, else person, else the shared value
+creds  := the cached role session for value, assuming the role if none is
+          live (RoleSessionName gohort-<value>, Tags [{key, value}], 1 hour)
 ```
 
-Only the id on the wire changes. Context size, capabilities, request overrides,
-effort tables and pricing all stay keyed to the base model. The resolver is a
-hook set by the admin app (core reads `costledger`, it does not import admin),
-the same way `costledger.OnWarn` is wired.
+Sessions are cached per value and refreshed ahead of expiry with the same
+margin `bedrockCreds` already uses, so STS sees about one call per active
+person per hour. Values are cleaned to what AWS allows in a tag value and a
+session name before use. The control-plane lookups (model windows, profile
+models) stay on the base credentials; only model calls are signed as the
+person's session.
 
-### Which Bedrock API
+### Who pays for what
 
-Converse and InvokeModel take a profile ARN as the model id; that is
-documented. The Messages-API endpoint (`bedrock-mantle`, the tier's default
-"messages" setting) is NOT verified to accept an application profile ARN.
-Step 1 checks it against a real account; if it does not, the field shows on a
-tier using that API with a one-line note saying to switch the tier to Converse.
-
-## Who pays for what
-
-| Work | Billed to |
+| Work | Tagged as |
 |---|---|
 | A person's chat, their agents, delegations they started | that person |
 | Their schedules, monitors, standing agents, channel wakes | that person (the owner) |
 | A debate or research run | whoever started it, even when others read it |
 | A call through an outside key (`/v1`, MCP) | the key's owner |
-| Knowledge-collection upkeep, re-embedding, admin jobs, system checks | deployment default |
-| A peer instance borrowing this machine's model | deployment default |
+| Knowledge-collection upkeep, re-embedding, admin jobs, system checks | the shared value |
+| A peer instance borrowing this machine's model | the shared value |
 
-This is the same rule gohort's own ledger already follows, so the Cost page
-and the AWS bill agree person by person.
+This is the rule gohort's own ledger already follows, so the Cost page and the
+AWS bill agree person by person.
 
 ## Failure
 
-A profile can be deleted in AWS, lose its IAM grant, or belong to an old model
-after the tier changes. Decided (owner, 2026-12-17): fall back and flag.
+Decided (owner, 2026-12-17): fall back and flag. If assuming the role fails
+(trust policy changed, role deleted, STS unreachable), the call is signed with
+the base credentials as today, counted as "not tagged" for that person, and
+the administrator gets one notice a day naming who and why. Nobody's work stops
+over a billing tag. The failed assume is retried on the next call after a short
+back-off, not on every call.
 
-- **Chosen:** send the call on the base model, count it as "not billed to
-  a profile" for that person, and tell the administrator once a day (a notice
-  naming the person and the reason). The person's work never stops for a
-  billing tag.
-- **Not chosen:** refuse the call until the profile is fixed.
-
-Either way the Cost page shows, per person, how much went through their profile
-and how much did not, so a gap is visible rather than silent.
+The Cost page shows, per person, how much went out tagged and how much did not,
+so a gap is visible rather than silent.
 
 ## Things to know before turning it on
 
-- **Rate limits are the account's.** Profiles split the bill, not the quota:
-  every person still shares the account's tokens-per-minute for that model.
-- **Prompt caching may not be shared across profiles.** If the cache is scoped
-  per profile, the common prefix (tool definitions, about 30k tokens) is cached
-  once per person instead of once for everyone. Most turns are one person's
-  own conversation, so the effect is likely small; step 1 measures it.
+- **Rate limits are the account's.** Tagging splits the bill, not the quota:
+  everyone still shares the account's tokens-per-minute for each model.
+- **Prompt caching across sessions is not documented.** AWS says a cache entry
+  is read when the same server handles the request; it does not say whether a
+  different principal can read it. If not, the common prefix (tool definitions,
+  about 30k tokens) is cached per person instead of once for everyone. Most
+  turns are one person's own conversation, so the effect is likely small; the
+  real-account check measures it.
+- **Names reach AWS.** The tag value and session name appear in the bill and in
+  CloudTrail (invocation logs show the session's ARN, not its tags). A
+  deployment that does not want usernames there sets Billing tags.
 - **gohort's caps stay the control.** The AWS split lags a day and cannot stop
   anything; gohort's monthly caps still stop work before it costs money.
 
 ## Not in the first version
 
-- Profiles per team (a person in two teams makes "which one" a question).
-- gohort creating the profiles itself (a "Create for this person" button that
-  calls `CreateInferenceProfile` and `TagResource`; needs those IAM actions).
-- Each person's own AWS credentials (the bring-your-own option; much more to
-  look after, see the discussion that led here).
-- A profile per peer key.
+- **Tiers that sign with a Bedrock API key.** Session tags cannot apply. The
+  option for them is application inference profiles on InvokeModel or Converse
+  (send a per-person profile ARN as the model id; `bedrockModelID` already
+  passes ARNs through, and `bedrockControl.profileModel` / `listProfiles`
+  already read them). Built only if a deployment asks.
+- Projects on the Messages-API endpoint, until AWS documents how the Anthropic
+  Messages API names one.
+- Each person's own AWS credentials.
+- A tag per peer key.
 
 ## Steps
 
-1. Core: the resolver hook and the id swap in the three Bedrock clients, with
-   tests that a call for a person sends their ARN and a call for nobody sends
-   the default. Verify against a real account: the Messages-API endpoint with
-   an ARN, and whether caching holds per profile.
-2. Admin: the per-person fields, the deployment default, the save check and
-   the Test button.
-3. Cost page: per person, billed through a profile vs not; the daily notice.
-4. Help text on the fields, with the AWS steps above.
+1. Core: AssumeRole with a session tag (a signed STS POST, XML reply), the
+   per-value session cache, and the signer choice in the three Bedrock
+   clients. Tests against a fake STS and fake Bedrock: a call for a person is
+   signed as their session, a call for nobody as the shared value, a failed
+   assume falls back to the base credentials and is counted.
+2. Admin: the tier section, the Test button, the per-person Billing tag.
+3. Cost page: tagged vs not, per person; the daily notice.
+4. Real-account check (the owner, with a test role): all three APIs signed as
+   a tagged session, the tag showing in Cost Explorer a day later, and prompt
+   caching hit rates with two sessions against one.
 
 ## Decided
 
-- The field is called "Billing profile".
-- A broken profile falls back to the base model and is flagged (see Failure).
+- A broken tag falls back and is flagged (see Failure).
+- The per-person value is called "Billing tag". ("Billing profile", agreed for
+  the earlier design, named an AWS profile ARN this design no longer uses.)
 
 ## Still open
 
-- Should a person see their own profile's name on their Spending page?
+- The tier section's name; proposed "Bill each person separately".
+- Should a person see their own Billing tag on their Spending page?
+
+## Sources
+
+- AWS, Application inference profiles:
+  https://docs.aws.amazon.com/bedrock/latest/userguide/cost-mgmt-application-inference-profiles.html
+- AWS, IAM principal cost tracking:
+  https://docs.aws.amazon.com/bedrock/latest/userguide/cost-mgmt-iam-principal-tracking.html
+- AWS, Projects:
+  https://docs.aws.amazon.com/bedrock/latest/userguide/cost-mgmt-projects.html
+- AWS, Inference endpoints:
+  https://docs.aws.amazon.com/bedrock/latest/userguide/endpoints.html
+- AWS, Prompt caching:
+  https://docs.aws.amazon.com/bedrock/latest/userguide/prompt-caching.html
