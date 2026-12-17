@@ -589,3 +589,44 @@ func TestAServiceWithItsOwnCheckTakesNoOtherWebhook(t *testing.T) {
 		t.Error("the service's own webhook was refused")
 	}
 }
+
+// A page opened at an address only this network knows has no address to give
+// a service outside: it says so and where to set the public one, instead of
+// showing 127.0.0.1. With an External URL, that is the address.
+func TestAnAddressOnlyThisNetworkKnowsIsNotGiven(t *testing.T) {
+	world(t)
+	h := Webhook{Name: "gh-abc", Reach: ReachDirect}
+	at := func(host string) *http.Request {
+		r := httptest.NewRequest("GET", "/extensions/api/webhooks", nil)
+		r.Host = host
+		return r
+	}
+	for _, host := range []string{"127.0.0.1:8080", "localhost", "[::1]:8080", "192.168.1.20", "10.0.0.5:443", "gohort-box", "box.local"} {
+		if addr, ok := h.AddressFor(at(host)); ok || !strings.Contains(addr, "External URL") {
+			t.Errorf("%s gave %q", host, addr)
+		}
+	}
+	if addr, ok := h.AddressFor(at("gohort.example.com")); !ok || addr != "http://gohort.example.com/hook/gh-abc" {
+		t.Errorf("a public name gave %q %v", addr, ok)
+	}
+	AuthDB().Set(WebTable, "external_url", "https://bots.example.com/")
+	if addr, ok := h.AddressFor(at("127.0.0.1:8080")); !ok || addr != "https://bots.example.com/hook/gh-abc" {
+		t.Errorf("with an External URL set: %q %v", addr, ok)
+	}
+	relayed := Webhook{Name: "gh-abc", Reach: ReachPeer + "relay-edge"}
+	if addr, ok := relayed.AddressFor(at("127.0.0.1")); ok || !strings.Contains(addr, "peer relay") {
+		t.Errorf("an unconnected relay gave %q", addr)
+	}
+}
+
+// Reached offers only relays an admin switched on.
+func TestOnlyApprovedRelaysAreOffered(t *testing.T) {
+	world(t)
+	RootDB.Set("connectors", "relay-a", Connector{Name: "relay-a", Kind: PeerRelayConnectorKind, Approved: true})
+	RootDB.Set("connectors", "relay-b", Connector{Name: "relay-b", Kind: PeerRelayConnectorKind})
+	RootDB.Set("connectors", "mcp", Connector{Name: "mcp", Kind: RemoteMCPConnectorKind, Approved: true})
+	got := Relays()
+	if len(got) != 1 || got[0].Name != "relay-a" {
+		t.Errorf("relays offered: %+v", got)
+	}
+}

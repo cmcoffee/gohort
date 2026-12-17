@@ -8,11 +8,14 @@ package extensions
 import (
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/ui"
 	"github.com/cmcoffee/gohort/core/webhooks"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 func TestAPersonsWebhooks(t *testing.T) {
@@ -148,5 +151,36 @@ func TestAWebhooksKindsAreATagBox(t *testing.T) {
 		if !found {
 			t.Errorf("adding=%v: no kinds field", adding)
 		}
+	}
+}
+
+// Reached is asked only when a peer relays for this site, or the webhook
+// already goes through one; otherwise it is reached here and not asked.
+func TestReachedIsAskedOnlyWithARelay(t *testing.T) {
+	var reach ui.FormField
+	for _, f := range webhookFields(true) {
+		if f.Field == "reach" {
+			reach = f
+		}
+	}
+	if reach.ShowWhen != "relay_offered" {
+		t.Errorf("Reached is always shown: %+v", reach)
+	}
+	prev := RootDB
+	t.Cleanup(func() { RootDB = prev })
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	if relayOffered("") || !relayOffered(webhooks.ReachPeer+"relay-edge") {
+		t.Error("with no relay, Reached is offered, or a webhook through one loses it")
+	}
+	RootDB.Set("connectors", "relay-edge", Connector{Name: "relay-edge", Kind: PeerRelayConnectorKind, Approved: true})
+	if !relayOffered("") {
+		t.Error("a relay switched on is not offered")
+	}
+	src, err := os.ReadFile("../bridges/teams_page.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), `ShowWhen: "relay_offered"`) || !strings.Contains(string(src), `"relay_offered": len(webhooks.Relays()) > 0`) {
+		t.Error("a Teams bot's Reached is asked with no relay to choose")
 	}
 }

@@ -47,6 +47,7 @@ type teamsBotForm struct {
 	Mention        []string `json:"mention"`
 	ReplyInThread  bool     `json:"reply_in_thread"`
 	Reach          string   `json:"reach"`
+	RelayOffered   bool     `json:"relay_offered,omitempty"` // shown, never saved: Reached is a choice
 	Service        string   `json:"service"`
 	Package        string   `json:"package,omitempty"`
 	Endpoint       string   `json:"endpoint,omitempty"` // shown, never saved
@@ -59,11 +60,7 @@ func botEndpoint(r *http.Request, b teamsbots.Bot) (string, bool) {
 	if !ok {
 		return "its webhook is gone: save the bot again to make a new one", false
 	}
-	addr, ok := h.Address(webhooks.SiteAddress(r))
-	if !ok {
-		return "waiting for its peer relay to connect", false
-	}
-	return addr, true
+	return h.AddressFor(r)
 }
 
 // handleTeamsBots is the person's Teams bots:
@@ -73,12 +70,14 @@ func botEndpoint(r *http.Request, b teamsbots.Bot) (string, bool) {
 //	GET ?options=reach   how one may be reached
 func (T *Bridges) handleTeamsBots(c *jsonapi.Call) (any, error) {
 	q := c.R.URL.Query()
+	if q.Get("options") == "new" {
+		// The add form's starting record: whether Reached is a choice.
+		return map[string]any{"reach": webhooks.ReachDirect, "relay_offered": len(webhooks.Relays()) > 0}, nil
+	}
 	if q.Get("options") == "reach" {
 		opts := []ui.SelectOption{{Value: webhooks.ReachDirect, Label: "Here, at this site's own address"}}
-		for _, conn := range ListConnectors(RootDB) {
-			if conn.Kind == PeerRelayConnectorKind {
-				opts = append(opts, ui.SelectOption{Value: webhooks.ReachPeer + conn.Name, Label: "Through the peer relay " + conn.Title()})
-			}
+		for _, conn := range webhooks.Relays() {
+			opts = append(opts, ui.SelectOption{Value: webhooks.ReachPeer + conn.Name, Label: "Through the peer relay " + conn.Title()})
 		}
 		return opts, nil
 	}
@@ -93,7 +92,7 @@ func (T *Bridges) handleTeamsBots(c *jsonapi.Call) (any, error) {
 		}
 		endpoint, _ := botEndpoint(c.R, b)
 		f := teamsBotForm{Endpoint: endpoint, Name: b.Name, AppID: b.AppID, TenantID: b.TenantID, SignIn: b.SignIn, Accept: b.Accept, Mention: b.Mention, ReplyInThread: b.ReplyInThread,
-			Reach: reach, Service: b.Service, Package: "/bridges/api/teams-bots/package?service=" + b.Service}
+			Reach: reach, RelayOffered: len(webhooks.Relays()) > 0 || strings.HasPrefix(reach, webhooks.ReachPeer), Service: b.Service, Package: "/bridges/api/teams-bots/package?service=" + b.Service}
 		f.CertInfo = "None yet: save with Certificate chosen and one is made."
 		if cert, ok := teamsbots.Certificate(b.Owner, b.Service); ok {
 			f.CertInfo = certSummary(cert)
@@ -383,7 +382,7 @@ func teamsBotFields(adding bool) []ui.FormField {
 		mention,
 		ui.FormField{Field: "reply_in_thread", Label: "Reply in the thread", Type: "toggle",
 			Help: "In a team channel, reply under the message that asked rather than as a new post."},
-		ui.FormField{Field: "reach", Label: "Reached", Type: "select", OptionsSource: "/bridges/api/teams-bots?options=reach",
+		ui.FormField{Field: "reach", Label: "Reached", Type: "select", OptionsSource: "/bridges/api/teams-bots?options=reach", ShowWhen: "relay_offered",
 			Help: "Through a peer's relay when Microsoft cannot reach this site itself: Azure needs a public https address."},
 	)
 	if adding {

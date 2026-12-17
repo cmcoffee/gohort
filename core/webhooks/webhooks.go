@@ -21,6 +21,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"fmt"
+	"net"
 	"net/http"
 	"regexp"
 	"sort"
@@ -416,6 +417,64 @@ func (h Webhook) Address(base string) (string, bool) {
 		base = public
 	}
 	return strings.TrimRight(base, "/") + Prefix + h.Name, true
+}
+
+// AddressFor is the address to give the service, as the page asking shows
+// it: through its peer relay, or at this site's address (SiteAddress). Not
+// ok, the text says why there is none to give: the relay has not connected,
+// or this page was opened at an address only this network can reach and no
+// External URL says the public one. A service outside cannot post to
+// 127.0.0.1, and an endpoint built from it looked right and never worked.
+func (h Webhook) AddressFor(r *http.Request) (string, bool) {
+	if _, ok := strings.CutPrefix(h.Reach, ReachPeer); ok {
+		addr, up := h.Address("")
+		if !up {
+			return "waiting for its peer relay to connect", false
+		}
+		return addr, true
+	}
+	if host, local := localOnlyHost(r); local && !externalURLSet() {
+		return host + " is this network's own address, which a service outside cannot reach: set this site's public address as its External URL (Admin > System, Site), or reach it through a peer relay", false
+	}
+	return h.Address(SiteAddress(r))
+}
+
+// Relays are the peer relays this site may be reached through: approved
+// peer_relay connectors (Admin > Integrations > Peers, Relay). A Reached
+// choice is offered only when there is one.
+func Relays() []Connector {
+	var out []Connector
+	for _, c := range ListConnectors(RootDB) {
+		if c.Kind == PeerRelayConnectorKind && c.Approved {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
+func externalURLSet() bool {
+	var ext string
+	db := AuthDB()
+	return db != nil && db.Get(WebTable, "external_url", &ext) && strings.TrimSpace(ext) != ""
+}
+
+// localOnlyHost reports the host the page was opened at when only this
+// network can reach it: localhost, a loopback, private or link-local
+// address, or a bare name with no domain.
+func localOnlyHost(r *http.Request) (string, bool) {
+	host := r.Host
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.Trim(host, "[]")
+	if host == "" {
+		return host, false
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		return host, ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
+	}
+	h := strings.ToLower(host)
+	return host, h == "localhost" || strings.HasSuffix(h, ".localhost") || strings.HasSuffix(h, ".local") || strings.HasSuffix(h, ".lan") || !strings.Contains(h, ".")
 }
 
 // Prefix is where every webhook's address starts.

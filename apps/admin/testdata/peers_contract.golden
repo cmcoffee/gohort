@@ -113,7 +113,7 @@ root POST /api/peers/add ""
 root PUT /api/peers/add "{}"
   405 method not allowed
 root GET /api/peers ""
-  200 [{"name":"gpu-box","instance":"<this host>","base_url":"<peer>","caps":["Embeddings"],"embed_model":"nomic-embed-text","backends":0,"status":"ok","last_checked":"<time>"}]
+  200 [{"name":"gpu-box","instance":"<this host>","base_url":"<peer>","caps":["Embeddings"],"embed_model":"nomic-embed-text","backends":0,"status":"ok","last_checked":"<time>","can_relay":false,"relay":false}]
 root GET /api/peer-keys ""
   200 [{"id":"<k1>","label":"consumer","caps":["Embeddings"],"enabled":true,"rate_per_min":30,"created":"<time>","last_seen":"<time>","calls":2,"paired":"<time>","status":"Paired: running on rotating tokens... (625 bytes, sha1 3a39c6d5f38176b1468d1675802589e280f35eb4)
 alice POST /api/peers/gpu-box/refresh ""
@@ -141,7 +141,7 @@ root PUT /api/peers/gpu-box "{}"
 root GET /api/peers/ ""
   405 method not allowed
 root GET /api/peers ""
-  200 [{"name":"gpu-box","instance":"<this host>","base_url":"<peer>","caps":["Embeddings"],"embed_model":"nomic-embed-text","backends":0,"status":"ok","last_checked":"<time>"}]
+  200 [{"name":"gpu-box","instance":"<this host>","base_url":"<peer>","caps":["Embeddings"],"embed_model":"nomic-embed-text","backends":0,"status":"ok","last_checked":"<time>","can_relay":false,"relay":false}]
 alice DELETE /api/peers/gpu-box ""
   403 forbidden
 root DELETE /api/peers/gpu-box ""

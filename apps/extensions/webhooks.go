@@ -47,15 +47,18 @@ func checksText(h webhooks.Webhook) string {
 	return "nothing: its address is the secret"
 }
 
+// relayOffered reports whether Reached is a choice: a peer relays for this
+// site, or the webhook already goes through one. With none, it is reached
+// here and the form does not ask.
+func relayOffered(reach string) bool {
+	return len(webhooks.Relays()) > 0 || strings.HasPrefix(reach, webhooks.ReachPeer)
+}
+
 func webhookRowOf(r *http.Request, h webhooks.Webhook) webhookRow {
 	row := webhookRow{Name: h.Name, Label: h.Label, Checks: checksText(h), Feeds: "the watch " + h.Watch(),
 		Open: h.Verify == webhooks.VerifyNone, Signed: h.Verify != webhooks.VerifyNone && !webhooks.IsChannelCheck(h.Verify),
 		Managed: webhooks.IsChannelCheck(h.Verify), LastCall: "none yet"}
-	if addr, ok := h.Address(webhooks.SiteAddress(r)); ok {
-		row.Address = addr
-	} else {
-		row.Address = "waiting for its peer relay to connect"
-	}
+	row.Address, _ = h.AddressFor(r) // or why there is none to give yet
 	if calls := webhooks.Calls(h.Name); len(calls) > 0 {
 		row.LastCall = calls[0].At.Format("Jan 2 15:04") + ": " + calls[0].Outcome
 	}
@@ -87,21 +90,22 @@ func linkedService(owner, svc string) bool {
 
 // webhookForm is the webhook form, as posted.
 type webhookForm struct {
-	Label     string   `json:"label"`
-	Verify    string   `json:"verify"`
-	Secret    string   `json:"secret"`
-	Header    string   `json:"header"`
-	Algorithm string   `json:"algorithm"`
-	Prefix    string   `json:"prefix"`
-	Text      string   `json:"text"`
-	Kind      string   `json:"kind"`
-	ID        string   `json:"id"`
-	From      string   `json:"from"`
-	Chat      string   `json:"chat"`
-	Kinds     kindList `json:"kinds"`
-	Feeds     string   `json:"feeds"`
-	Reach     string   `json:"reach"`
-	Address   string   `json:"address,omitempty"` // shown, never saved
+	RelayOffered bool     `json:"relay_offered,omitempty"` // shown, never saved: Reached is a choice
+	Label        string   `json:"label"`
+	Verify       string   `json:"verify"`
+	Secret       string   `json:"secret"`
+	Header       string   `json:"header"`
+	Algorithm    string   `json:"algorithm"`
+	Prefix       string   `json:"prefix"`
+	Text         string   `json:"text"`
+	Kind         string   `json:"kind"`
+	ID           string   `json:"id"`
+	From         string   `json:"from"`
+	Chat         string   `json:"chat"`
+	Kinds        kindList `json:"kinds"`
+	Feeds        string   `json:"feeds"`
+	Reach        string   `json:"reach"`
+	Address      string   `json:"address,omitempty"` // shown, never saved
 }
 
 // kindList is the kinds a webhook passes on, as the form's tag box sends them
@@ -164,15 +168,13 @@ func (T *Extensions) handleWebhooks(c *jsonapi.Call) (any, error) {
 		return opts, nil
 	case "reach":
 		opts := []ui.SelectOption{{Value: webhooks.ReachDirect, Label: "Here, at this site's own address"}}
-		for _, conn := range ListConnectors(RootDB) {
-			if conn.Kind == PeerRelayConnectorKind {
-				opts = append(opts, ui.SelectOption{Value: webhooks.ReachPeer + conn.Name, Label: "Through the peer relay " + conn.Title()})
-			}
+		for _, conn := range webhooks.Relays() {
+			opts = append(opts, ui.SelectOption{Value: webhooks.ReachPeer + conn.Name, Label: "Through the peer relay " + conn.Title()})
 		}
 		return opts, nil
 	case "new":
-		return map[string]string{"verify": webhooks.VerifyHMAC, "algorithm": "sha256", "reach": webhooks.ReachDirect,
-			"secret": webhooks.NewSecretValue()}, nil
+		return map[string]any{"verify": webhooks.VerifyHMAC, "algorithm": "sha256", "reach": webhooks.ReachDirect,
+			"secret": webhooks.NewSecretValue(), "relay_offered": relayOffered("")}, nil
 	}
 	if name := strings.TrimSpace(q.Get("calls")); name != "" {
 		if _, ok := webhooks.Owned(user, name); !ok {
@@ -189,11 +191,8 @@ func (T *Extensions) handleWebhooks(c *jsonapi.Call) (any, error) {
 		if !ok {
 			return nil, jsonapi.NotFound("you have no webhook " + name)
 		}
-		addr, ok := h.Address(webhooks.SiteAddress(c.R))
-		if !ok {
-			addr = "Shown once its peer relay connects."
-		}
-		return webhookForm{Address: addr, Label: h.Label, Verify: h.Verify, Header: h.Header, Algorithm: h.Algorithm, Prefix: h.Prefix,
+		addr, _ := h.AddressFor(c.R) // or why there is none to give yet
+		return webhookForm{RelayOffered: relayOffered(h.Reach), Address: addr, Label: h.Label, Verify: h.Verify, Header: h.Header, Algorithm: h.Algorithm, Prefix: h.Prefix,
 			Text: h.Map.Text, Kind: h.Map.Kind, ID: h.Map.ID, From: h.Map.From, Chat: h.Map.Chat, Kinds: kindList(append([]string{}, h.Kinds...)),
 			Feeds: h.Feeds, Reach: h.Reach}, nil
 	}
@@ -227,9 +226,9 @@ func (T *Extensions) handleWebhookSave(c *jsonapi.Call, f webhookForm) (any, err
 	if err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
-	addr, ok := h.Address(webhooks.SiteAddress(c.R))
+	addr, ok := h.AddressFor(c.R)
 	if !ok {
-		addr = "shown on its row once its peer relay connects"
+		return map[string]string{"message": fmt.Sprintf("Added %s. It has no address to give the service yet: %s.", h.Label, addr)}, nil
 	}
 	return map[string]string{"message": fmt.Sprintf("Added %s. Give the service its address: %s", h.Label, addr)}, nil
 }
@@ -292,7 +291,7 @@ func webhookFields(adding bool) []ui.FormField {
 			Help: "One of your watches that a post wakes, or the channel of one of your linked services. Ask an agent to watch for something posted, or add a linked service under Integrations, and it is listed here.",
 			Detail: "A watch woken by a post wakes its agent with the event, in the thread it was set up in. It keeps its own limit on how often it is woken, whichever way it is posted to, and pausing it pauses this too. " +
 				"Passed to a channel, each event is a message in its chat, answered by the agent bound to that service, through the linked service's connector; the link then fetches nothing itself."},
-		ui.FormField{Field: "reach", Label: "Reached", Type: "select", OptionsSource: "api/webhooks?options=reach",
+		ui.FormField{Field: "reach", Label: "Reached", Type: "select", OptionsSource: "api/webhooks?options=reach", ShowWhen: "relay_offered",
 			Help: "Through a peer's relay when the service cannot reach this site itself."},
 	)
 	return fields

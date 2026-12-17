@@ -27,6 +27,10 @@ func (T *Bridges) registerIntegrations(prefix string) {
 		Allowed: allowed,
 		CanAdd:  func(user string) (bool, string) { return governance.Offer(governance.TeamsBots, user) },
 		Fields:  func(string) []ui.FormField { return teamsBotFields(true) },
+		Defaults: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			r.URL.RawQuery = "options=new"
+			jsonapi.Get(T.DB, T.handleTeamsBots).ServeHTTP(w, r)
+		}),
 		Add:     jsonapi.Post(T.DB, T.handleTeamsBotSave, jsonapi.MaxBody(1<<14)),
 		List:    jsonapi.Get(T.DB, T.handleTeamsBots),
 		Actions: teamsBotRowActions(),

@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/ui"
 	"github.com/cmcoffee/snugforge/kvlite"
 	"net/http"
@@ -498,5 +499,92 @@ func TestAPeerIsForgottenOnlyAtItsOwnPath(t *testing.T) {
 	}
 	if code, _ := do("GET", "/api/peers/gpu-box/refresh"); code != http.StatusMethodNotAllowed {
 		t.Errorf("refresh by GET answered %d, want 405", code)
+	}
+}
+
+// A peer whose key lends its address has a Relay switch. On, it makes and
+// approves the relay through that peer, so a bot or webhook may choose it;
+// off, or forgetting the peer, removes it. A peer that does not lend its
+// address shows no switch and cannot be switched on.
+func TestThePeerRelaySwitch(t *testing.T) {
+	prevDB, prevAuth := RootDB, AuthDB
+	t.Cleanup(func() { RootDB, AuthDB = prevDB, prevAuth })
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	auth := &DBase{Store: kvlite.MemStore()}
+	AuthDB = func() Database { return auth }
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/peer/manifest", HandlePeerManifest)
+	mux.HandleFunc("/api/peer/v1/token", HandlePeerToken)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+	lends, err := MintPeerKey("consumer", []string{PeerCapRelay}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	plain, err := MintPeerKey("consumer2", []string{PeerCapEmbeddings}, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := SaveRemotePeer(t.Context(), "edge", srv.URL, lends.Key); err != nil {
+		t.Fatalf("add peer: %v", err)
+	}
+	if _, err := SaveRemotePeer(t.Context(), "gpu-box", srv.URL, plain.Key); err != nil {
+		t.Fatalf("add peer: %v", err)
+	}
+	row := func(name string) peerRow {
+		for _, r := range peerRows() {
+			if r.Name == name {
+				return r
+			}
+		}
+		t.Fatalf("no row for %s", name)
+		return peerRow{}
+	}
+	if !row("edge").CanRelay || row("edge").Relay || row("gpu-box").CanRelay {
+		t.Fatalf("the switch shows on the wrong peers: %+v %+v", row("edge"), row("gpu-box"))
+	}
+
+	a := &AdminApp{db: auth}
+	call := func(name string, on bool) error {
+		r := httptest.NewRequest("POST", "/api/peers/"+name+"/relay", nil)
+		_, err := a.handlePeerRelay(&jsonapi.Call{R: r, User: "admin"}, struct {
+			Relay bool `json:"relay"`
+		}{on})
+		return err
+	}
+	if err := call("gpu-box", true); err == nil {
+		t.Error("a peer that does not lend its address was switched on")
+	}
+	if err := call("edge", true); err != nil {
+		t.Fatalf("switching on: %v", err)
+	}
+	conn, ok := relayThrough("edge")
+	if !ok || !conn.Approved || !row("edge").Relay {
+		t.Fatalf("on, there is no approved relay: %+v", conn)
+	}
+	if !strings.Contains(row("edge").Status, "relay") {
+		t.Errorf("the status does not say how the relay is doing: %q", row("edge").Status)
+	}
+	if err := call("edge", true); err != nil {
+		t.Errorf("switching on twice: %v", err)
+	}
+	if err := call("edge", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := relayThrough("edge"); ok {
+		t.Error("off, the relay is still there")
+	}
+
+	// Forgetting the peer takes its relay with it.
+	if err := call("edge", true); err != nil {
+		t.Fatal(err)
+	}
+	r := httptest.NewRequest("DELETE", "/api/peers/edge", nil)
+	if _, err := a.handlePeerForget(&jsonapi.Call{R: r, User: "admin"}, struct{}{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := relayThrough("edge"); ok {
+		t.Error("a forgotten peer's relay is left behind")
 	}
 }

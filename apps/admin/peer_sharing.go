@@ -347,6 +347,36 @@ type peerRow struct {
 	Backends    int      `json:"backends"`
 	Status      string   `json:"status"`
 	LastChecked string   `json:"last_checked"`
+	// CanRelay shows the Relay switch: its key lends its address, or a relay
+	// through it is already set. Relay is whether one is on.
+	CanRelay bool `json:"can_relay"`
+	Relay    bool `json:"relay"`
+}
+
+// relayThrough is the peer relay connector through peer, if one is set:
+// made by the Relay switch, or by the assistant before the switch existed.
+func relayThrough(peer string) (Connector, bool) {
+	for _, c := range ListConnectors(RootDB) {
+		if c.Kind != PeerRelayConnectorKind {
+			continue
+		}
+		var s PeerRelaySpec
+		if json.Unmarshal(c.Spec, &s) == nil && strings.EqualFold(strings.TrimSpace(s.Peer), peer) {
+			return c, true
+		}
+	}
+	return Connector{}, false
+}
+
+// relayStatus is how a peer's relay is doing, for its Status.
+func relayStatus(c Connector) string {
+	if addr, up := PeerRelayAddress(c.Name); up {
+		return "relay connected: webhooks reach this site at " + addr
+	}
+	if c.LastError != "" {
+		return "relay not connected: " + c.LastError
+	}
+	return "relay waiting to connect"
 }
 
 // peerRows renders registered peers for the table.
@@ -360,11 +390,19 @@ func peerRows() []peerRow {
 			// looking, where "did not recognize that key" answers it.
 			status = p.LastError
 		}
-		rows = append(rows, peerRow{
+		row := peerRow{
 			Name: p.Name, Instance: p.Instance, BaseURL: p.BaseURL, Caps: peerCapShortLabels(p.Caps),
 			EmbedModel: p.EmbedModel, Backends: len(p.ImageConnectors),
-			Status: status, LastChecked: p.LastChecked,
-		})
+			Status: status, LastChecked: p.LastChecked, CanRelay: p.Offers(PeerCapRelay),
+		}
+		if c, ok := relayThrough(p.Name); ok {
+			row.CanRelay = true
+			row.Relay = c.Approved
+			if c.Approved {
+				row.Status += "; " + relayStatus(c)
+			}
+		}
+		rows = append(rows, row)
 	}
 	return rows
 }
@@ -406,6 +444,7 @@ func (a *AdminApp) handlePeerAdd(c *jsonapi.Call, req struct {
 func (a *AdminApp) peerRoutes() http.HandlerFunc {
 	forget := jsonapi.Delete(a.db, a.handlePeerForget, a.gate())
 	refresh := jsonapi.Post(a.db, a.handlePeerRefresh, a.gate())
+	relay := jsonapi.Post(a.db, a.handlePeerRelay, a.gate())
 	key := jsonapi.Methods{
 		"GET":  jsonapi.Get(a.db, a.peerKeyForm, a.gate()),
 		"POST": jsonapi.Post(a.db, a.handlePeerKeyUpdate, a.gate()),
@@ -420,9 +459,11 @@ func (a *AdminApp) peerRoutes() http.HandlerFunc {
 			forget(w, r)
 		case action == "refresh" && r.Method == http.MethodPost:
 			refresh(w, r)
+		case action == "relay" && r.Method == http.MethodPost:
+			relay(w, r)
 		case action == "key":
 			key.Serve(w, r)
-		case action == "" || action == "refresh":
+		case action == "" || action == "refresh" || action == "relay":
 			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		default:
 			http.NotFound(w, r)
@@ -448,7 +489,51 @@ func peerName(c *jsonapi.Call) (string, error) {
 	return name, nil
 }
 
-// handlePeerForget forgets one peer.
+// handlePeerRelay is the Relay switch on a peer's row: on, this site is
+// reached through the peer's address (a peer relay connector, approved by
+// the admin switching it on); off, it is not. Only a peer whose key lends
+// its address can be switched on.
+func (a *AdminApp) handlePeerRelay(c *jsonapi.Call, req struct {
+	Relay bool `json:"relay"`
+}) (any, error) {
+	name, err := peerName(c)
+	if err != nil {
+		return nil, err
+	}
+	p, ok := GetRemotePeer(name)
+	if !ok {
+		return nil, jsonapi.NotFound("no such peer")
+	}
+	conn, has := relayThrough(name)
+	if !req.Relay {
+		if has {
+			if err := DeleteConnector(RootDB, conn.Name); err != nil {
+				return nil, jsonapi.BadRequest(err.Error())
+			}
+			RecordActivity(c.R, activity.Peer, c.User, "stopped relaying through the peer "+name)
+		}
+		return map[string]bool{"relay": false}, nil
+	}
+	if !p.Offers(PeerCapRelay) {
+		return nil, jsonapi.BadRequest("the key from " + name + " does not lend its address: on that instance, tick Relay on this key under Peer sharing, then Re-check here")
+	}
+	if !has {
+		spec, _ := json.Marshal(PeerRelaySpec{Peer: name})
+		conn = Connector{Name: "relay-" + name, Kind: PeerRelayConnectorKind, Spec: spec, Owner: c.User,
+			Desc: "Webhooks for this site arrive at the peer " + name + "'s address."}
+		if err := SaveConnector(RootDB, conn); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
+		}
+	}
+	if err := ApproveConnector(RootDB, conn.Name); err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	RecordActivity(c.R, activity.Peer, c.User, "relaying through the peer "+name)
+	return map[string]bool{"relay": true}, nil
+}
+
+// handlePeerForget forgets one peer, and the relay through it: it reads the
+// peer's record to connect, so it could not run without it.
 func (a *AdminApp) handlePeerForget(c *jsonapi.Call, _ struct{}) (any, error) {
 	name, err := peerName(c)
 	if err != nil {
@@ -456,6 +541,9 @@ func (a *AdminApp) handlePeerForget(c *jsonapi.Call, _ struct{}) (any, error) {
 	}
 	if !DeleteRemotePeer(name) {
 		return nil, jsonapi.NotFound("no such peer")
+	}
+	if conn, ok := relayThrough(name); ok {
+		_ = DeleteConnector(RootDB, conn.Name)
 	}
 	RecordActivity(c.R, activity.Peer, c.User, "removed the peer "+name)
 	return map[string]bool{"ok": true}, nil
@@ -853,7 +941,9 @@ func peerSharingSections() []ui.Section {
 			Subtitle: "Other instances THIS one can borrow from. Add a peer with the key it issued you, " +
 				"and its capabilities become selectable in the matching settings: a peer offering " +
 				"embeddings appears in the Embeddings provider dropdown, and one offering rendering " +
-				"contributes its image backends to the picker, edits included.",
+				"contributes its image backends to the picker, edits included. A peer that lends its " +
+				"address has a Relay switch: on, services that cannot reach this site (a Teams bot, a " +
+				"webhook) post to it through that peer, chosen under the bot's or webhook's Reached.",
 			Body: ui.Stack{Children: []ui.Component{
 				ui.FormPanel{
 					Assist:      true,
@@ -888,6 +978,11 @@ func peerSharingSections() []ui.Section {
 						{Field: "last_checked", Label: "Checked", Format: "reltime", Mute: true},
 					},
 					RowActions: []ui.RowAction{
+						// Shown for a peer whose key lends its address: on,
+						// services post to this site through it (Teams bots,
+						// webhooks), and their Reached choice offers it.
+						{Type: "toggle", Field: "relay", Label: "Relay", PostTo: "api/peers/{name}/relay", OnlyIf: "can_relay",
+							Method: "POST"},
 						{Type: "button", Label: "Re-check", PostTo: "api/peers/{name}/refresh",
 							Method: "POST", Compact: true},
 						// The door out of a failed Re-check. A peer key is spent
