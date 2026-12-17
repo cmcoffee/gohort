@@ -224,7 +224,7 @@ func (t *chatTurn) dispatchableMachine(ref string) (MachineDef, error) {
 	}
 	switch {
 	case denied != "":
-		return MachineDef{}, fmt.Errorf("agents(run, machine=%q) refused, that machine exists but is not on this agent's dispatch target list. Ask the user to add it (Security & Access → Dispatch target list) or to change the dispatch policy; do not retry, and do not look for another route to the same work", denied)
+		return MachineDef{}, fmt.Errorf("agents(run, machine=%q) refused, that machine exists but is not on this agent's dispatch target list. Ask the user to add it (Security & Access → Delegation → Which agents it can call) or to change the dispatch policy; do not retry, and do not look for another route to the same work", denied)
 	case converses != "":
 		// The same fact the schedule reports, worded the same way. A machine
 		// that converses is not a target that is temporarily unavailable — it

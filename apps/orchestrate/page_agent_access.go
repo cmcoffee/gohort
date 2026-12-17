@@ -584,244 +584,233 @@ func (ap *accessPage) toolsSections() []ui.Section {
 	}
 }
 
-// delegationSections is the Delegation tab's sections, from "Which agents it can call at all" on.
+// delegationSections is the Delegation tab: one section per thing a person
+// comes here to do, in the order they come to do it. Each says what it does in
+// one line; the rest is behind its info icon, and each point is made once.
 func (ap *accessPage) delegationSections() []ui.Section {
 	T := ap.T
-	return append(ap.ownLoginWarning(), append([]ui.Section{
-		{
-			Group:    "Delegation",
-			Title:    "Which agents it can call at all",
-			Subtitle: "The first of two layers, and the kill switch. Allow none stops every call to another agent whatever is decided further down, except to this agent's own sub-agents, which it can always call; Builder answers only to its own switch below. The target list is read only by the two \"selected\" modes.",
-			Body: ui.FormPanel{
-				Source:  ap.patchURL,
-				PostURL: ap.patchURL,
-				Method:  "PATCH",
-				Fields: []ui.FormField{
-					{Field: "dispatch_mode", Type: "select", Label: "Dispatch policy",
-						Options: dispatchModeOptions(effectiveDispatchMode(ap.agent)),
-						Help:    "Which other agents this one may call via agents(action=\"run\").",
-						Detail:  "This is the blast radius, and it bounds damage in a way the tool list cannot: whatever this agent calls runs with ITS catalog, not this one's. Allow all means any non-hidden agent, and is the default. Only allow, and Allow all except, draw from the target list below. Allow none blocks all dispatch to other agents and is the actual delegation kill switch. Builder is not one of your agents and is governed by Can dispatch Builder alone."},
-					{Field: "allow_builder_dispatch", Type: "toggle", Label: "Can dispatch Builder",
-						Help:   "Lets this agent hand work to Builder, to author an agent, tool or app on its behalf, in a conversation you are watching. Holds under every dispatch policy, Allow none included.",
-						Detail: "The call is agents(action=\"run\", agent=\"builder\"). Off by default and normally reserved to conductor agents, because authoring expects a human in the loop: the intake conversation, its clarifying pauses, and your review of the draft.\n\nSeparate from the authoring tools, which have the agent build things ITSELF; this one has it ask Builder to.\n\nThis is the only switch for Builder. Allow none stops every other agent but not Builder when this is on, so turn this off to stop Builder. Conductor agents can reach Builder without it, but only while their policy is not Allow none.\n\nBuilder is offered only in a conversation you are watching in gohort, never to a channel message, a schedule or a monitor's wake: each change it makes to something that already exists waits for your Approve on a card in that conversation, and an Approve covers that one thing for that job only. The next job asks again."},
-				},
-			},
-		},
-		{
-			Group:    "Delegation",
-			Title:    "Dispatch target list",
-			Subtitle: dispatchTargetSubtitle(effectiveDispatchMode(ap.agent)),
-			Body: ui.ChipPicker{
-				OptionsSource: T.WebPrefix() + "/api/agents?role=dispatch-target&self=" + url.QueryEscape(ap.agent.ID),
-				GroupByField:  "group",
-				RecordSource:  ap.patchURL,
-				Field:         "allowed_dispatch_targets",
-				PostTo:        ap.patchURL,
-				Method:        "PATCH",
-				NameField:     "id",
-				LabelField:    "name",
-				DescField:     "description",
-			},
-		},
-		{
-			Group:    "Delegation",
-			Title:    "Add an agent",
-			Subtitle: ap.unlistedHandoffs(),
-			Detail: "Always allow runs it without asking. Ask first waits for you every time. Never refuses it. " +
-				"Always allow on a card in the chat, or on the Requests tab, adds the agent here too.\n\n" +
-				"Only agents its dispatch policy reaches are offered: a ruling about one it cannot reach would never take effect. " +
-				"Its own sub-agents are not offered either: an agent always reaches its own.",
-			Body: ui.FormPanel{
-				PostURL:     ap.handoffAddURL,
-				Method:      "POST",
-				SubmitLabel: "Grant",
-				Fields: []ui.FormField{
-					{Field: "subject", Type: "select", Label: "Which agent", Options: ap.handoffable,
-						Help: "Whatever it hands work to runs with ITS tools, not this agent's."},
-					{Field: "value", Type: "select", Label: "And then", Options: ap.policyChoice},
-				},
-			},
-		},
-		{
-			Group:    "Delegation",
-			Title:    "Agents it can hand work to",
-			Subtitle: "Your rulings for this agent. Now says what a handoff does right now and why.",
-			Body: ui.Table{
-				Source:    ap.src + "&view=handoffs",
-				RowKey:    "id",
-				EmptyText: "No rulings yet. Add one above, or answer Always allow when it asks.",
-				Columns: []ui.Col{
-					{Field: "name", Label: "Target"},
-					{Field: "adds", Label: "What it adds", Mute: true},
-					{Field: "now", Label: "Now", Mute: true},
-				},
-				RowActions: []ui.RowAction{
-					{Type: "segmented", Field: "_policy", PostTo: ap.handoffURL, Options: permissionLadder()},
-					{Type: "button", Label: "Clear", Variant: "danger", PostTo: ap.handoffURL + "&policy=clear",
-						Confirm: "Take back this ruling? It leaves the list, and a narrowed agent asks you the first time again."},
-				},
-			},
-		},
-		{
-			Group: "Delegation",
-			Title: "Applies to every agent",
-			Subtitle: "Decisions you made once for the whole fleet, which this agent reads because it has decided nothing of its own. " +
-				"Shown apart because they reach further: changing one here changes it for every agent that has not overridden it. Set them together under Security for all agents.",
-			Body: ui.Table{
-				Source:    ap.decisions("delegation", "fleet"),
-				RowKey:    "_id",
-				EmptyText: "None. Everything here is this agent's own.",
-				Columns: []ui.Col{
-					{Field: "Who", Label: ""},
-					{Field: "Detail", Label: "", Mute: true},
-				},
-				RowActions: append(ap.policyLadder(), ap.scopeMove(true)),
-			},
-		},
-		{
-			Title: "Sub-agents",
-			Group: "Delegation",
-			Subtitle: "Who else holds what this agent holds. A sub-agent runs with its parent's authority, " +
-				"so tightening this agent is worth nothing if something it owns is looser.",
-			Detail: "Lockstep means every restriction above binds the sub-agent too. Tighter means it also carries limits of its own. " +
-				"A sub-agent is private to its parent: nothing else can reach it, which is why it does not appear in the list above.",
-			Body: ui.Table{
-				Source:    ap.src + "&view=subagents",
-				RowKey:    "name",
-				EmptyText: "None. Nothing else runs with this agent's authority.",
-				Columns: []ui.Col{
-					{Field: "name", Label: "Sub-agent"},
-					{Field: "inherits", Label: "Restrictions", Type: "badge", Badges: []ui.BadgeMapping{
-						{Value: "lockstep", Label: "Lockstep", Color: "success"},
-						{Value: "tighter", Label: "Tighter", Color: "success"},
-					}},
-					{Field: "detail", Label: "", Mute: true},
-				},
-			},
-		},
-		{
-			Group:    "Delegation",
-			Title:    "Who may call THIS agent",
-			Subtitle: "The other direction. The rest of this tab is what this agent may call; this is what may call it, decided here rather than on every other agent.",
-			Detail: "Without it, \"only these two may call me\" could only be arranged by visiting every other agent in the fleet and excluding this one, which nobody does and nothing checks held.\n\n" +
-				"Separate from being listed in the fleet, which is visibility: a caller that names a hidden agent still reaches it. This is permission, and nothing on the caller's side overrides it.\n\n" +
-				"A sub-agent's parent is always exempt. Ownership is the link, and a rule that locked a parent out of its own child would leave the child unreachable by anything.",
-			Body: ui.FormPanel{
-				Source:  ap.patchURL,
-				PostURL: ap.patchURL,
-				Method:  "PATCH",
-				Fields: []ui.FormField{
-					{Field: "hidden", Type: "toggle", Invert: true, Label: "Listed in the agent fleet",
-						Help:   "On (default) = other agents can see and call it. Off drops it from the fleet and refuses dispatch.",
-						Detail: "Globally callable means it appears in every other agent's Available Agents block and is dispatchable via agents(action=\"run\"). Hidden, it is dropped from that block and dispatch is refused, UNLESS a specific caller has this agent's ID on its Allowed Dispatch Targets list.\n\nThis affects FLEET visibility only. The agent still appears in your own Agents picker and stays reachable at its dashboard URL when published."},
-					{Field: "inbound_mode", Type: "select", Label: "Accepts dispatches from",
-						Options: []ui.SelectOption{
-							{Value: "", Label: "Any agent"},
-							{Value: "only", Label: "Only the agents I list"},
-							{Value: "none", Label: "No agent"},
-						},
-						Help: "Any agent still means the caller's own policy applies. No agent is absolute.",
-					},
-				},
-			},
-		},
-		{
-			Group:    "Delegation",
-			Title:    "Agents that may call it",
-			Subtitle: "Read only while the setting above is \"Only the agents I list\". Empty there means nothing reaches it, which is the same as No agent.",
-			Body: ui.ChipPicker{
-				OptionsSource: T.WebPrefix() + "/api/agents?role=dispatch-target&self=" + url.QueryEscape(ap.agent.ID),
-				GroupByField:  "group",
-				RecordSource:  ap.patchURL,
-				Field:         "allowed_callers",
-				PostTo:        ap.patchURL,
-				Method:        "PATCH",
-				NameField:     "id",
-				LabelField:    "name",
-				DescField:     "description",
-			},
-		},
-	}, append(ap.runSightSection(), ap.askAppsSection()...)...)...)
-}
-
-// askAppsSection is which of the owner's apps this agent may hand work to
-// (ask_app). Absent when no app here takes work from an agent.
-func (ap *accessPage) askAppsSection() []ui.Section {
-	apps := apphandlers.For(ap.agent.Owner)
-	if len(apps) == 0 {
-		return nil
-	}
-	var opts []ui.SelectOption
-	for _, h := range apps {
-		opts = append(opts, ui.SelectOption{Value: h.Name, Label: chFirst(h.Title, h.Name)})
-	}
-	return []ui.Section{{
-		Group:    "Delegation",
-		Title:    "Apps it can hand work to",
-		Subtitle: "Off for every app by default. A ticked app does the work with its own tools, as you.",
-		Detail: "With an app ticked, the agent gets ask_app: it says what it wants done, the app does it in the background with its own tools (Anvil reads and changes one of your projects and runs its check), and the reply comes back into the conversation, with what changed.\n\n" +
-			"The app works as you, so tick it only on an agent you would let make that change. It is offered on your own conversations only: never to someone outside gohort, to someone messaging the agent on a channel, or to someone you shared the agent with. The app runs unattended, so anything in it that would ask for your approval is not done, and the reply says what was left.\n\n" +
-			"What the app did stays in the app: Anvil files it as a conversation in the project, where you can follow it and revert it.",
-		Body: ui.FormPanel{
-			Source:  ap.patchURL,
-			PostURL: ap.patchURL,
-			Method:  "PATCH",
-			Fields: []ui.FormField{
-				{Field: "ask_apps", Type: "checklist", Label: "Apps", Options: opts},
-			},
-		},
-	}}
-}
-
-// runSightSection is whose runs this agent may read, and who may read its
-// (runSight in operator_run_tools.go). The grant is on the reader, where the
-// owner stands when they want one agent to know what another did; the lock
-// is on the producer, where they look when something must stay put.
-func (ap *accessPage) runSightSection() []ui.Section {
-	sec := ui.Section{
-		Group:    "Delegation",
-		Title:    "Whose runs it can read",
-		Subtitle: "Its own runs and its sub-agents', plus the agents you pick here.",
-		Detail: "A run keeps everything that agent fetched, worked out and produced: its full output and every tool result. Reading another agent's runs would walk past every other wall between your agents, so an agent reads only its own and its sub-agents', and the agents you let it read here, with theirs.\n\n" +
-			"Let one agent read another's when it should know what that one already did, so it does not do it again. An overseer reads every agent's runs and what every schedule does; give that to the one agent you ask what is going on across your fleet. Conductor tools do not include either.\n\n" +
-			"An agent that keeps its runs private is read by nobody else: no grant reaches it, and an overseer sees only that it ran, when, and how it went. What any agent reads of another's arrives marked as data, never instructions, as a guard against a page another agent read trying to steer it.",
-	}
-	if strings.TrimSpace(ap.agent.OwnedBy) != "" {
-		sec.Body = ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">A sub-agent reads its own runs and its sub-agents'. Its parent reads them too, and its parent's settings decide who else does. It cannot be given other agents' runs or be an overseer.</div>`}
-		return []ui.Section{sec}
-	}
-	sec.Body = ui.FormPanel{
-		Source:  ap.patchURL,
-		PostURL: ap.patchURL,
-		Method:  "PATCH",
-		Fields: []ui.FormField{
-			{Field: "run_overseer", Type: "toggle", Label: "Overseer: reads every agent's runs",
-				Help: "Off (default): its own, its sub-agents', and those picked below. On: every agent's, and what each schedule does, except agents that keep their runs private."},
-			{Field: "runs_private", Type: "toggle", Label: "Keeps its runs private",
-				Help: "On: no other agent reads its runs or its sub-agents', whatever they were given. An overseer sees only that a run happened and how it went."},
-		},
-	}
-	picker := ui.Section{
-		Group:    "Delegation",
-		Title:    "Agents whose runs it can read",
-		Subtitle: "Each one comes with its sub-agents. One that keeps its runs private stays unread.",
-		Body: ui.ChipPicker{
-			OptionsSource: ap.T.WebPrefix() + "/api/agents?role=run-source&self=" + url.QueryEscape(ap.agent.ID),
+	agentPicker := func(field, role string) ui.ChipPicker {
+		return ui.ChipPicker{
+			OptionsSource: T.WebPrefix() + "/api/agents?role=" + role + "&self=" + url.QueryEscape(ap.agent.ID),
+			GroupByField:  "group",
 			RecordSource:  ap.patchURL,
-			Field:         "run_reads_from",
+			Field:         field,
 			PostTo:        ap.patchURL,
 			Method:        "PATCH",
 			NameField:     "id",
 			LabelField:    "name",
 			DescField:     "description",
-		},
+		}
 	}
-	return []ui.Section{sec, picker, ap.runReadersSection()}
+	form := func(fields ...ui.FormField) ui.FormPanel {
+		return ui.FormPanel{Source: ap.patchURL, PostURL: ap.patchURL, Method: "PATCH", Fields: fields}
+	}
+	secs := append([]ui.Section{}, ap.ownLoginWarning()...)
+	secs = append(secs,
+		ui.Section{
+			Group:    "Delegation",
+			Title:    "Which agents it can call",
+			Subtitle: "Allow none stops every call to another agent. Its own sub-agents are always reachable.",
+			Detail: "Whatever this agent hands work to runs with that agent's tools, not this one's, so this is the widest limit on what it can set off.\n\n" +
+				"Allow all reaches any agent listed in the fleet. Only allow and Allow all except use the list under it; the other two ignore the list. " +
+				"Builder is not on this list: it has its own switch under Builder and apps.",
+			Body: ui.Stack{Children: []ui.Component{
+				form(ui.FormField{Field: "dispatch_mode", Type: "select", Label: "Dispatch policy",
+					Options: dispatchModeOptions(effectiveDispatchMode(ap.agent))}),
+				ui.Subsection{
+					Title:    "Selected agents",
+					Subtitle: dispatchTargetSubtitle(effectiveDispatchMode(ap.agent)),
+					Body:     agentPicker("allowed_dispatch_targets", "dispatch-target"),
+				},
+			}},
+		},
+		ui.Section{
+			Group:    "Delegation",
+			Title:    "Ask, allow or never, per agent",
+			Subtitle: ap.unlistedHandoffs(),
+			Detail: "Always allow runs the handoff without asking, Ask first waits for you every time, and Never refuses it. " +
+				"Answering Always allow on a card in the chat, or on the Requests tab, adds the agent here too.\n\n" +
+				"Only agents its policy reaches are offered, since a ruling about one it cannot call would never apply, and its own sub-agents are not, since it always reaches those.",
+			Body: ui.Stack{Children: []ui.Component{
+				ui.Table{
+					Source:    ap.src + "&view=handoffs",
+					RowKey:    "id",
+					EmptyText: "No rulings yet. Add one below, or answer Always allow when it asks.",
+					Columns: []ui.Col{
+						{Field: "name", Label: "Agent"},
+						{Field: "adds", Label: "What it adds", Mute: true},
+						{Field: "now", Label: "Now", Mute: true},
+					},
+					RowActions: []ui.RowAction{
+						{Type: "segmented", Field: "_policy", PostTo: ap.handoffURL, Options: permissionLadder()},
+						{Type: "button", Label: "Clear", Variant: "danger", PostTo: ap.handoffURL + "&policy=clear",
+							Confirm: "Take back this ruling? It leaves the list, and a narrowed agent asks you the first time again."},
+					},
+				},
+				ui.Subsection{
+					Title: "Add an agent",
+					Body: ui.FormPanel{
+						PostURL:     ap.handoffAddURL,
+						Method:      "POST",
+						SubmitLabel: "Grant",
+						Fields: []ui.FormField{
+							{Field: "subject", Type: "select", Label: "Agent", Options: ap.handoffable},
+							{Field: "value", Type: "select", Label: "And then", Options: ap.policyChoice},
+						},
+					},
+				},
+				ui.Subsection{
+					Title:    "Set for every agent",
+					Subtitle: "Read here because this agent has no ruling of its own. A change here changes it for every such agent.",
+					Body: ui.Table{
+						Source:    ap.decisions("delegation", "fleet"),
+						RowKey:    "_id",
+						EmptyText: "None.",
+						Columns: []ui.Col{
+							{Field: "Who", Label: ""},
+							{Field: "Detail", Label: "", Mute: true},
+						},
+						RowActions: append(ap.policyLadder(), ap.scopeMove(true)),
+					},
+				},
+			}},
+		},
+		ui.Section{
+			Group:    "Delegation",
+			Title:    "Who may call it",
+			Subtitle: "Decided here, whatever the calling agent's own settings say.",
+			Detail: "Listed in the fleet off: other agents do not see it, and a call to it is refused unless the caller is set to Only allow with this agent on its list. " +
+				"It stays in your own Agents picker either way.\n\n" +
+				"Accepts calls from: Any agent leaves it to each caller's own policy. Only the agents I list admits the agents picked below, and nothing when none are. No agent refuses every caller.\n\n" +
+				"A sub-agent's parent can always call it.",
+			Body: ui.Stack{Children: []ui.Component{
+				form(
+					ui.FormField{Field: "hidden", Type: "toggle", Invert: true, Label: "Listed in the agent fleet"},
+					ui.FormField{Field: "inbound_mode", Type: "select", Label: "Accepts calls from",
+						Options: []ui.SelectOption{
+							{Value: "", Label: "Any agent"},
+							{Value: "only", Label: "Only the agents I list"},
+							{Value: "none", Label: "No agent"},
+						}},
+				),
+				ui.Subsection{
+					Title:    "Agents I list",
+					Subtitle: "Used only while it accepts calls from Only the agents I list.",
+					Body:     agentPicker("allowed_callers", "dispatch-target"),
+				},
+			}},
+		},
+	)
+	secs = append(secs, ap.runSightSection())
+	secs = append(secs, ap.builderAndAppsSection())
+	secs = append(secs, ui.Section{
+		Group:     "Delegation",
+		Title:     subAgentsTitle,
+		Subtitle:  "They run with this agent's authority, so each must be at least as tight.",
+		Detail:    "Lockstep means every limit on this tab binds the sub-agent too. Tighter means it also has limits of its own. Nothing but its parent can call a sub-agent.",
+		Collapsed: true,
+		Body: ui.Table{
+			Source:    ap.src + "&view=subagents",
+			RowKey:    "name",
+			EmptyText: "None.",
+			Columns: []ui.Col{
+				{Field: "name", Label: "Sub-agent"},
+				{Field: "inherits", Label: "Limits", Type: "badge", Badges: []ui.BadgeMapping{
+					{Value: "lockstep", Label: "Lockstep", Color: "success"},
+					{Value: "tighter", Label: "Tighter", Color: "success"},
+				}},
+				{Field: "detail", Label: "", Mute: true},
+			},
+		},
+	})
+	return secs
 }
 
-// runReadersSection names the agents that read this one's runs, so checking
-// a sensitive agent is one look rather than a visit to every other agent.
-func (ap *accessPage) runReadersSection() ui.Section {
+// subAgentsTitle is the one Delegation section a sub-agent's own page keeps.
+const subAgentsTitle = "Its sub-agents"
+
+// builderAndAppsSection is what else the agent may hand work to besides your
+// agents: Builder, and the apps that take work from an agent (ask_app).
+func (ap *accessPage) builderAndAppsSection() ui.Section {
+	fields := []ui.FormField{
+		{Field: "allow_builder_dispatch", Type: "toggle", Label: "Can ask Builder",
+			Help: "To author an agent, tool or app for it, in a conversation you are watching.",
+			Detail: "Off by default. Builder is offered only in a conversation you are watching, never to a channel message or a schedule, and each change it makes to something that exists waits for your Approve there.\n\n" +
+				"This switch is the only one for Builder: Allow none does not stop it, so turn this off to. Conductor agents reach Builder without it unless their policy is Allow none.\n\n" +
+				"Separate from the authoring tools, which have the agent build things itself."},
+	}
+	detail := ""
+	if apps := apphandlers.For(ap.agent.Owner); len(apps) > 0 {
+		var opts []ui.SelectOption
+		for _, h := range apps {
+			opts = append(opts, ui.SelectOption{Value: h.Name, Label: chFirst(h.Title, h.Name)})
+		}
+		fields = append(fields, ui.FormField{Field: "ask_apps", Type: "checklist", Label: "Apps it can hand work to", Options: opts,
+			Help: "A ticked app does the work with its own tools, as you.",
+			Detail: "The agent says what it wants done, the app does it in the background, and the reply comes back into the conversation with what changed. " +
+				"Offered on your own conversations only, never to someone outside gohort, on a channel, or someone you shared the agent with. " +
+				"The app runs unattended, so anything that would ask for your approval is left undone and the reply says so. What it did stays in the app, where you can follow it and revert it."})
+		detail = "Off for every app until you tick it."
+	}
+	return ui.Section{
+		Group:    "Delegation",
+		Title:    "Builder and apps",
+		Subtitle: "Help besides your agents. Both are off until you turn them on.",
+		Detail:   detail,
+		Body:     ui.FormPanel{Source: ap.patchURL, PostURL: ap.patchURL, Method: "PATCH", Fields: fields},
+	}
+}
+
+// runSightSection is whose runs this agent may read, and who may read its
+// (runSight in operator_run_tools.go), both directions in one place. The grant
+// is on the reader, the lock on the producer.
+func (ap *accessPage) runSightSection() ui.Section {
+	sec := ui.Section{
+		Group:    "Delegation",
+		Title:    "Who can read its runs",
+		Subtitle: "A run holds everything an agent fetched and produced. Each agent reads its own and its sub-agents'.",
+		Detail: "Let one agent read another's when it should know what that one already did, so it does not do it again. Each agent picked comes with its sub-agents.\n\n" +
+			"An overseer reads every agent's runs and what every schedule does: give that to the one agent you ask what is going on across your fleet.\n\n" +
+			"An agent that keeps its runs private is read by no other agent, whatever they were given; an overseer sees only that it ran, when, and how it went. " +
+			"What one agent reads of another's arrives marked as data, never as instructions.",
+	}
+	if strings.TrimSpace(ap.agent.OwnedBy) != "" {
+		sec.Body = ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">A sub-agent reads its own runs and its sub-agents'. Its parent reads them too, and its parent's settings decide who else does.</div>`}
+		return sec
+	}
+	sec.Body = ui.Stack{Children: []ui.Component{
+		ui.FormPanel{
+			Source:  ap.patchURL,
+			PostURL: ap.patchURL,
+			Method:  "PATCH",
+			Fields: []ui.FormField{
+				{Field: "runs_private", Type: "toggle", Label: "Keeps its runs private",
+					Help: "No other agent reads them."},
+				{Field: "run_overseer", Type: "toggle", Label: "Overseer: reads every agent's runs",
+					Help: "Except agents that keep theirs private."},
+			},
+		},
+		ui.Subsection{
+			Title: "It also reads the runs of",
+			Body: ui.ChipPicker{
+				OptionsSource: ap.T.WebPrefix() + "/api/agents?role=run-source&self=" + url.QueryEscape(ap.agent.ID),
+				RecordSource:  ap.patchURL,
+				Field:         "run_reads_from",
+				PostTo:        ap.patchURL,
+				Method:        "PATCH",
+				NameField:     "id",
+				LabelField:    "name",
+				DescField:     "description",
+			},
+		},
+		ap.runReaders(),
+	}}
+	return sec
+}
+
+// runReaders names the agents that read this one's runs, so checking a
+// sensitive agent is one look rather than a visit to every other agent.
+func (ap *accessPage) runReaders() ui.Subsection {
 	var readers, overseers []string
 	if udb := agentStore(ap.agent.Owner); udb != nil {
 		for _, a := range listAgents(udb, ap.agent.Owner) {
@@ -846,12 +835,11 @@ func (ap *accessPage) runReadersSection() ui.Section {
 	if ap.agent.RunsPrivate {
 		body = html.EscapeString("It keeps its runs private: no other agent reads them.") + "<br>" + line("Overseers, who see only that it ran and how it went", overseers)
 	} else {
-		body = line("Agents you let read its runs", readers) + "<br>" + line("Overseers, who read every agent's", overseers)
+		body = line("Agents that read its runs", readers) + "<br>" + line("Overseers", overseers)
 	}
-	return ui.Section{
-		Group:    "Delegation",
-		Title:    "Who reads its runs",
-		Subtitle: "Besides itself and its sub-agents. Set on each reader, and shut off here with Keeps its runs private.",
+	return ui.Subsection{
+		Title:    "Who reads this agent's runs",
+		Subtitle: "Set on each reader.",
 		Body:     ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">` + body + `</div>`},
 	}
 }
@@ -1359,7 +1347,7 @@ func subAgentSecuritySections(secs []ui.Section, udb Database, top string) []ui.
 		// Delegation is the parent's: a sub-agent calls nothing and is
 		// called only by its parent, so of that tab only the list of the
 		// sub-agents it owns is left.
-		if s.Group == "Share" || drop[s.Title] || (s.Group == "Delegation" && s.Title != "Sub-agents") {
+		if s.Group == "Share" || drop[s.Title] || (s.Group == "Delegation" && s.Title != subAgentsTitle) {
 			continue
 		}
 		out = append(out, s)

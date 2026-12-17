@@ -1199,28 +1199,27 @@ func agentAssistHTML(id string) string {
 // current value the reader can't tell whether the list they're editing
 // does anything at all — the two most common modes ignore it entirely.
 func dispatchTargetSubtitle(mode string) string {
-	const where = " The policy itself is the **Dispatch policy** select just above, under **Which agents it can call at all**."
 	// Pipelines are listed here beside agents because they are dispatch targets
 	// too: an agent restricted to a few targets used to reach every pipeline
 	// its owner had, which made "only these" mean something other than what it
 	// says. A pipeline you don't tick in Only mode is one this agent can't run.
 	switch mode {
 	case dispatchOnly:
-		return "Currently **Only allow selected**: this agent may call ONLY the agents and pipelines ticked here, including any Hidden agents you pick." + where
+		return "Currently Only allow: it calls only the agents and pipelines ticked here, hidden ones included."
 	case dispatchExcept:
-		return "Currently **Allow all except selected**: this agent may call any non-hidden agent, and any pipeline, EXCEPT the ones ticked here." + where
+		return "Currently Allow all except: it calls any agent in the fleet, and any pipeline, but the ones ticked here."
 	case dispatchNone:
-		return "Currently **Allow none**: this agent dispatches to no other agent or pipeline, so this list has no effect until you change the policy. Its own sub-agents stay reachable: an agent can always call its own." + where
+		return "Currently Allow none, so this list has no effect."
 	default:
-		return "Currently **Allow all**: this agent may call any non-hidden agent and any of your pipelines, so this list has no effect. It applies only in \"Only allow selected\" or \"Allow all except selected\" mode." + where
+		return "Currently Allow all, so this list has no effect."
 	}
 }
 
 func dispatchModeOptions(first string) []ui.SelectOption {
 	all := []ui.SelectOption{
-		{Value: dispatchAll, Label: "Allow all: any non-hidden agent (default)"},
-		{Value: dispatchOnly, Label: "Only allow selected (target list below)"},
-		{Value: dispatchExcept, Label: "Allow all except selected (target list below)"},
+		{Value: dispatchAll, Label: "Allow all: any agent in the fleet (default)"},
+		{Value: dispatchOnly, Label: "Only allow the selected agents"},
+		{Value: dispatchExcept, Label: "Allow all except the selected agents"},
 		{Value: dispatchNone, Label: "Allow none: only its own sub-agents"},
 	}
 	out := make([]ui.SelectOption, 0, len(all))

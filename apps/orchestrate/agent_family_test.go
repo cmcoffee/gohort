@@ -526,8 +526,8 @@ func TestAParentDecidesForItsSubAgents(t *testing.T) {
 		return w.Body.String()
 	}
 	sub, top := page("a-critic"), page("a-writer")
-	for _, gone := range []string{`"group":"Share"`, "Who may call THIS agent", "Agents that may call it", "Let this agent message somebody",
-		"Which agents it can call at all", "Dispatch target list", "Agents it can hand work to"} {
+	for _, gone := range []string{`"group":"Share"`, "Who may call it", "Agents I list", "Let this agent message somebody",
+		"Which agents it can call", "Selected agents", "Ask, allow or never, per agent", "Builder and apps"} {
 		if strings.Contains(sub, gone) {
 			t.Errorf("a sub-agent's Security page still offers %s", gone)
 		}

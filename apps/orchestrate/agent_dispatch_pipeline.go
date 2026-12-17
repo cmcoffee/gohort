@@ -278,7 +278,7 @@ func (t *chatTurn) dispatchablePipeline(ref string) (PipelineDef, error) {
 		names = append(names, def.Name)
 	}
 	if denied != "" {
-		return PipelineDef{}, fmt.Errorf("agents(run, pipeline=%q) refused, that pipeline exists but is not on this agent's dispatch target list. Ask the user to add it (Security & Access → Dispatch target list) or to change the dispatch policy; do not retry, and do not look for another route to the same work", denied)
+		return PipelineDef{}, fmt.Errorf("agents(run, pipeline=%q) refused, that pipeline exists but is not on this agent's dispatch target list. Ask the user to add it (Security & Access → Delegation → Which agents it can call) or to change the dispatch policy; do not retry, and do not look for another route to the same work", denied)
 	}
 	if len(names) == 0 {
 		return PipelineDef{}, fmt.Errorf("no pipeline %q is available to you: the user has no saved pipelines, or none this agent's dispatch policy permits", ref)

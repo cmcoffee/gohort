@@ -5,15 +5,12 @@ import (
 	"testing"
 )
 
-// The subtitle has to name the CURRENT policy and say where to change it. It
-// pointed at a "Cortex & delegation" accordion in the agent editor long after
-// the policy had moved to the Security page, right above this list.
+// The list's subtitle names the CURRENT policy, and says plainly when the list
+// does nothing. The policy select sits right above it in the same section,
+// so it needs no pointer to it.
 func TestDispatchTargetSubtitle(t *testing.T) {
 	for _, mode := range []string{dispatchAll, dispatchOnly, dispatchExcept, dispatchNone} {
 		got := dispatchTargetSubtitle(mode)
-		if !strings.Contains(got, "Which agents it can call at all") || strings.Contains(got, "Cortex & delegation") {
-			t.Errorf("%s: subtitle must say where the policy lives: %s", mode, got)
-		}
 		if !strings.Contains(got, "Currently") {
 			t.Errorf("%s: subtitle must state the current policy: %s", mode, got)
 		}
