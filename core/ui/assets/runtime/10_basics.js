@@ -1223,7 +1223,12 @@
     function openRowModal(act, rec) {
       var renderCfg = JSON.parse(JSON.stringify(act.render));
       substituteRefs(renderCfg, rec);
-      openComponentDialog({title: act.label || 'Edit', width: act.width, component: renderCfg, ctx: rec});
+      // Text, not a URL: filled as it is, where substitute would encode it.
+      var title = act.title ? act.title.replace(/\{([A-Za-z0-9_.]+)\}/g, function(m, k) {
+        var v = lookup(rec, k);
+        return v == null ? '' : String(v);
+      }) : '';
+      openComponentDialog({title: title || act.label || 'Edit', width: act.width, component: renderCfg, ctx: rec});
     }
     function openedAction(label) {
       var found = null;

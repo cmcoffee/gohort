@@ -1,6 +1,7 @@
 package customapps
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -115,7 +116,7 @@ func TestEveryJSONRouteRefusesWhoItShould(t *testing.T) {
 		{"POST", "/_admin/reach?owner=alice&slug=tally", `{"users":[]}`},
 		{"GET", "/_admin/review?owner=alice&slug=tally", ""},
 		{"POST", "/_admin/revoke-link?owner=alice&slug=tally", ""},
-		{"GET", "/_admin/scripts?owner=alice&slug=tally", ""},
+		{"GET", "/_admin/parts?owner=alice&slug=tally", ""},
 		{"POST", "/_admin/switch?owner=alice&slug=tally&on=true", ""},
 	} {
 		for _, who := range []string{"", "alice", "bob"} {
@@ -126,5 +127,51 @@ func TestEveryJSONRouteRefusesWhoItShould(t *testing.T) {
 		if code := do("root", rt.method, rt.path, rt.body); code != http.StatusOK {
 			t.Errorf("the administrator, %s %s answered %d", rt.method, rt.path, code)
 		}
+	}
+}
+
+// The review lists each part of an app's code with what it may reach, and no
+// code; opening one part answers its code and its language, for its Code
+// Review. Nothing here runs the app.
+func TestAnAppsCodeIsReadOnePartAtATime(t *testing.T) {
+	T := sharingTestApp(t)
+	auth := &DBase{Store: kvlite.MemStore()}
+	saved := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = saved })
+	AuthSetUser(auth, "alice", "pw", false)
+	AuthSetUser(auth, "root", "pw", true)
+	SaveAppSpec(AppSpec{Slug: "tally", Name: "Tally", Owner: "alice", RecordKey: "id", Disabled: true,
+		DataSources: []AppDataSource{{Name: "prices", Script: "print('a')\nprint('b')", Capabilities: []string{"fetch"}}},
+		Actions:     []AppAction{{Name: "reset", Label: "Reset all", Language: "bash", Script: "echo reset"}}})
+	h := routed(T)
+	get := func(path string) (int, string) {
+		r := httptest.NewRequest(http.MethodGet, path, nil)
+		r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(auth, "root")})
+		w := httptest.NewRecorder()
+		h(w, r)
+		return w.Code, w.Body.String()
+	}
+	code, body := get("/_admin/parts?owner=alice&slug=tally")
+	if code != http.StatusOK {
+		t.Fatalf("parts: %d %s", code, body)
+	}
+	var parts []map[string]any
+	json.Unmarshal([]byte(body), &parts)
+	if len(parts) != 2 || parts[0]["name"] != "prices" || parts[0]["reaches"] != "fetch" || parts[0]["lines"] != float64(2) ||
+		parts[1]["name"] != "Reset all" || parts[1]["lang"] != "bash" {
+		t.Fatalf("parts: %s", body)
+	}
+	if strings.Contains(body, "print(") || strings.Contains(body, "echo reset") {
+		t.Error("the list carries code; only opening a part should")
+	}
+	code, body = get("/_admin/part?owner=alice&slug=tally&part=" + parts[1]["id"].(string))
+	var part map[string]any
+	json.Unmarshal([]byte(body), &part)
+	if code != http.StatusOK || part["code"] != "echo reset" || part["lang"] != "bash" {
+		t.Fatalf("part: %d %s", code, body)
+	}
+	if code, _ = get("/_admin/part?owner=alice&slug=tally&part=nope"); code == http.StatusOK {
+		t.Error("a part that does not exist answered")
 	}
 }

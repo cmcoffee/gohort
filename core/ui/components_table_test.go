@@ -437,3 +437,28 @@ func TestAValueOpensItsOwnSetting(t *testing.T) {
 		}
 	}
 }
+
+// A modal row action's dialog can be titled by its row ("{name}"), filled as
+// text: substitute URL-encodes, which titled a part "Reset%20all".
+func TestAModalIsTitledByItsRow(t *testing.T) {
+	raw, _ := json.Marshal(RowAction{Type: "modal", Label: "Read", Title: "{name}"})
+	if !strings.Contains(string(raw), `"title":"{name}"`) {
+		t.Fatalf("title is not on the wire: %s", raw)
+	}
+	b, err := os.ReadFile(filepath.Join("assets", "runtime", "10_basics.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(b)
+	i := strings.Index(js, "    function openRowModal(act, rec) {")
+	if i < 0 {
+		t.Fatal("no openRowModal")
+	}
+	body := js[i : i+700]
+	if !strings.Contains(body, "act.title ? act.title.replace(") || strings.Contains(body, "substitute(act.title") {
+		t.Error("the title is not filled as plain text from the row")
+	}
+	if !strings.Contains(body, "title: title || act.label") {
+		t.Error("an untitled modal no longer falls back to its label")
+	}
+}

@@ -176,8 +176,7 @@ func (T *CustomApps) routes() {
 	T.HandleFunc("/_app/job-cancel", jsonapi.Post(T.DB, handleJobCancel))
 	// Operator controls on somebody else's app (admin.go). Named one by one:
 	// "/_admin/{sub}" would overlap "/{slug}/records" at /_admin/records.
-	T.HandleFunc("/_admin/scripts", T.handleAdminScripts)
-	for _, sub := range []string{"reach", "tiers", "review", "revoke-link", "switch", "takeover", "keys"} {
+	for _, sub := range []string{"reach", "tiers", "review", "parts", "part", "revoke-link", "switch", "takeover", "keys"} {
 		T.HandleFunc("/_admin/"+sub, T.adminRoute(sub))
 	}
 	// One app's JSON routes (app_routes.go), then everything else of it.

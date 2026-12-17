@@ -318,25 +318,48 @@ func RegisterCustomAppReviewControl(base string) {
 				return nil // nothing to review
 			}
 			q := fmt.Sprintf("?owner=%s&slug=%s", url.QueryEscape(app.Owner), url.QueryEscape(app.Slug))
-			return ui.DisplayPanel{
-				Source: base + "/review" + q,
-				Pairs: []ui.DisplayPair{
-					{Label: "Data sources", Field: "sources"},
-					{Label: "Action scripts", Field: "actions"},
-					{Label: "Code in the page", Field: "page_code"},
-					{Label: "Capabilities declared", Field: "capabilities"},
-					{Label: "Runs as", Field: "runs_as"},
-					{Label: "File stores it reaches", Field: "file_stores"},
+			// What it may reach, then each part of it: open one to read
+			// its code, with a Code Review of it. Reading is recorded;
+			// the list itself shows no code. Nothing here runs the app,
+			// so an imported app is reviewed before anything of it runs.
+			return ui.Stack{Children: []ui.Component{
+				ui.DisplayPanel{
+					Source: base + "/review" + q,
+					Pairs: []ui.DisplayPair{
+						{Label: "Capabilities declared", Field: "capabilities"},
+						{Label: "Runs as", Field: "runs_as"},
+						{Label: "File stores it reaches", Field: "file_stores"},
+					},
 				},
-				Actions: []ui.ToolbarAction{{
-					Label:  "Show scripts",
-					Method: "open",
-					Title:  "Read the sandboxed code this app runs. Opening it is recorded.",
-					URL:    base + "/scripts" + q,
-				}},
-			}
+				ui.Table{
+					Source:    base + "/parts" + q,
+					RowKey:    "id",
+					EmptyText: "Nothing to read.",
+					Columns: []ui.Col{
+						{Field: "name", Label: "Part", Opens: "Read"},
+						{Field: "kind", Label: "Kind", Mute: true},
+						{Field: "reaches", Label: "May reach", Mute: true},
+						{Field: "lines", Label: "Lines", Mute: true},
+					},
+					RowActions: []ui.RowAction{readPart(ui.DisplayPanel{
+						Source: base + "/part" + q + "&part={id}",
+						Pairs: []ui.DisplayPair{
+							{Label: "Runs", Field: "runs"},
+							{Label: "May reach", Field: "reaches"},
+							{Field: "code", Code: "{lang}"},
+						},
+					})},
+				},
+			}}
 		},
 	})
+}
+
+// readPart is the dialog a part's name opens: its code, titled by the part.
+func readPart(body ui.DisplayPanel) ui.RowAction {
+	a := ui.ModalAction("Read", body)
+	a.Title, a.Width = "{name}", "760px"
+	return a
 }
 
 // lookupAdminPipeline resolves an app's bound pipeline against its OWNER, the
@@ -425,6 +448,29 @@ func (T *CustomApps) handleAdminRead(c *jsonapi.Call, sub string) (any, error) {
 		return out, nil
 	case "review":
 		return adminReview(spec, owner), nil
+	case "parts":
+		var rows []map[string]any
+		for _, pt := range appParts(spec) {
+			rows = append(rows, map[string]any{"id": pt.id, "name": pt.name, "kind": pt.kind,
+				"reaches": pt.reaches, "lines": strings.Count(strings.TrimRight(pt.code, "\n"), "\n") + 1, "lang": pt.lang})
+		}
+		if rows == nil {
+			rows = []map[string]any{}
+		}
+		return rows, nil
+	case "part":
+		id := c.R.URL.Query().Get("part")
+		for _, pt := range appParts(spec) {
+			if pt.id != id {
+				continue
+			}
+			// Logged, always. Reading somebody else's code is a legitimate
+			// operator act and an unrecorded one is indistinguishable from
+			// a quiet look.
+			Log("[customapps] admin %q read %s %q of %q/%q", c.User, pt.kind, pt.name, owner, slug)
+			return map[string]any{"name": pt.name, "runs": pt.runs, "reaches": pt.reaches, "code": pt.code, "lang": pt.lang}, nil
+		}
+		return nil, errNoApp
 	case "keys":
 		return adminLentKeys("", spec, owner, slug, nil)
 	}
@@ -566,7 +612,7 @@ func adminReview(spec AppSpec, owner string) map[string]any {
 	}
 	pageCode := "none"
 	if n := len(pageBrowserCode(spec)); n > 0 {
-		pageCode = fmt.Sprintf("%d block(s) of HTML or script that run in each viewer's browser, isolated (no gohort session, only this app's own endpoints): read them under Show scripts", n)
+		pageCode = fmt.Sprintf("%d block(s) of HTML or script that run in each viewer's browser, isolated (no gohort session, only this app's own endpoints)", n)
 	}
 	return map[string]any{
 		"sources":      len(spec.DataSources),
@@ -587,43 +633,32 @@ func fileStoresShown(owner, slug string) string {
 	return "none"
 }
 
-// handleAdminScripts is the app's code, as plain text for an operator to read.
-func (T *CustomApps) handleAdminScripts(w http.ResponseWriter, r *http.Request) {
-	user, _, ok := RequireUser(w, r, T.DB)
-	if !ok || !adminOnly(w, r) {
-		return
+// appPart is one piece of an app's code an operator may read: a data source,
+// an action script, or a block of the page's own code.
+type appPart struct {
+	id, name, kind, lang, runs, reaches, code string
+}
+
+// appParts is every part of the app's code, in the order the app declares
+// them. The id is stable for a spec (kind and position), so a row opens the
+// part it names.
+func appParts(spec AppSpec) []appPart {
+	var out []appPart
+	for i, d := range spec.DataSources {
+		lang := firstNonEmptyText(d.Language, "python")
+		out = append(out, appPart{id: fmt.Sprintf("source-%d", i), name: d.Name, kind: "Data source", lang: lang,
+			runs: "In the owner's sandbox, as the owner, when the page loads its data.", reaches: capsOrNone(d.Capabilities), code: d.Script})
 	}
-	if r.Method != http.MethodPost && r.Method != http.MethodGet {
-		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
-		return
+	for i, a := range spec.Actions {
+		lang := firstNonEmptyText(a.Language, "python")
+		out = append(out, appPart{id: fmt.Sprintf("action-%d", i), name: firstNonEmptyText(a.Label, a.Name), kind: "Action", lang: lang,
+			runs: "In the owner's sandbox, as the owner, when someone presses its button.", reaches: capsOrNone(a.Capabilities), code: a.Script})
 	}
-	spec, owner, slug, found := adminApp(r)
-	if !found {
-		http.NotFound(w, r)
-		return
-	}
-	// Logged, always. Reading somebody else's code is a legitimate operator
-	// act and an unrecorded one is indistinguishable from a quiet look.
-	Log("[customapps] admin %q read the scripts of %q/%q", user, owner, slug)
-	var b strings.Builder
-	fmt.Fprintf(&b, "%s, %s\nowner: %s\nscripts run in the owner's sandbox, as the owner\n",
-		spec.Name, spec.Slug, owner)
-	for _, d := range spec.DataSources {
-		fmt.Fprintf(&b, "\n=== data source: %s (%s) ===\ncapabilities: %s\n\n%s\n",
-			d.Name, firstNonEmptyText(d.Language, "python"), capsOrNone(d.Capabilities), d.Script)
-	}
-	for _, a := range spec.Actions {
-		fmt.Fprintf(&b, "\n=== action: %s (%s) ===\ncapabilities: %s\n\n%s\n",
-			a.Name, firstNonEmptyText(a.Language, "python"), capsOrNone(a.Capabilities), a.Script)
-	}
-	// The page's own HTML and script. It runs in each viewer's browser,
-	// in an isolated frame with no origin, reaching only the app's own
-	// endpoints (isolateAppHTML): not as the viewer on this site.
 	for i, code := range pageBrowserCode(spec) {
-		fmt.Fprintf(&b, "\n=== page code %d (runs in each viewer's browser, isolated: no gohort session, only this app's own endpoints) ===\n\n%s\n", i+1, code)
+		out = append(out, appPart{id: fmt.Sprintf("page-%d", i), name: fmt.Sprintf("Page code %d", i+1), kind: "Page code", lang: "html", // one word: a {lang} ref passes through URL encoding
+			runs: "In each viewer's browser, in an isolated frame: no gohort session, only this app's own endpoints.", reaches: "this app's own endpoints", code: code})
 	}
-	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	_, _ = w.Write([]byte(b.String()))
+	return out
 }
 
 // pageBrowserCode is the app's page code (AppSpec.PageCode): what a Card or

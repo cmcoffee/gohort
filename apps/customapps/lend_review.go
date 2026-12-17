@@ -255,7 +255,7 @@ func judgeLendChange(ctx context.Context, ch lendChange) (answer, notes string) 
 			return changereview.Judgement{Answer: r.Answer, Notes: r.Notes, Reason: r.Reason}, err
 		}
 	}
-	return ch.Ask(ctx, judge, ch.diff, lendReviewMaxDiff, "read the scripts under Show scripts.")
+	return ch.Ask(ctx, judge, ch.diff, lendReviewMaxDiff, "open each part under Review, Scripts, to read it.")
 }
 
 // lendReviewing is each version under review, so a run that meets the pause

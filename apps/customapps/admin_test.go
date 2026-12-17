@@ -1,6 +1,7 @@
 package customapps
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -88,7 +89,7 @@ func TestTierDialsOnlyExistForAnAppWithAPipeline(t *testing.T) {
 func TestReviewControlOnlyForAppsThatRunCode(t *testing.T) {
 	RegisterCustomAppReviewControl("/custom/_admin")
 	for _, c := range appadmin.For(appadmin.App{Slug: "plain", Owner: "u"}) {
-		if d, isDisplay := c.(ui.DisplayPanel); isDisplay && strings.Contains(d.Source, "/review") {
+		if b, _ := json.Marshal(c); strings.Contains(string(b), "/parts") || strings.Contains(string(b), "/review") {
 			t.Error("an app with no scripts rendered the review panel")
 		}
 	}

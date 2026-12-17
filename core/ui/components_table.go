@@ -325,6 +325,10 @@ type RowAction struct {
 	// Use to right-size select/number inputs in dense tables. For
 	// modal-type actions it is the dialog max-width (default 520px).
 	Width string `json:"width,omitempty"`
+	// Title is a modal's dialog title, with {field} filled from the row
+	// ("{name}"), for a dialog that is about one row rather than an action.
+	// Default: the Label.
+	Title string `json:"title,omitempty"`
 	// DefaultField (select-type only) names a field on the record
 	// that holds the "default" value for that row. The runtime
 	// appends a "*" to the matching option's label so users can
