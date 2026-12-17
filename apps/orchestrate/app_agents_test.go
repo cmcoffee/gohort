@@ -365,3 +365,146 @@ func TestTheAppsAnAgentMayAskAreSetOnlyOnPurpose(t *testing.T) {
 		t.Error("an import arrives able to ask an app")
 	}
 }
+
+// fakeCodeWriter stands in for the CodeWriter app's hooks: snippets by person
+// and id.
+type fakeCodeWriter struct {
+	saved map[string]map[string][3]string // person -> id -> name, lang, code
+	n     int
+}
+
+func (f *fakeCodeWriter) save(user, id, name, lang, code string) (string, string, error) {
+	if id == "" {
+		f.n++
+		id = fmt.Sprintf("s%d", f.n)
+		if f.saved[user] == nil {
+			f.saved[user] = map[string][3]string{}
+		}
+		f.saved[user][id] = [3]string{name, lang, code}
+		return id, name, nil
+	}
+	rec, ok := f.saved[user][id]
+	if !ok {
+		return "", "", fmt.Errorf("no snippet %q", id)
+	}
+	if name != "" {
+		rec[0] = name
+	}
+	if lang != "" {
+		rec[1] = lang
+	}
+	rec[2] = code
+	f.saved[user][id] = rec
+	return id, rec[0], nil
+}
+
+func installFakeCodeWriter(t *testing.T) *fakeCodeWriter {
+	t.Helper()
+	f := &fakeCodeWriter{saved: map[string]map[string][3]string{}}
+	old := SaveSnippetFunc
+	t.Cleanup(func() { SaveSnippetFunc = old })
+	SaveSnippetFunc = f.save
+	return f
+}
+
+// An agent saves a script into the library of the person on the turn, gets the
+// link that opens it, and saves a fix as the same snippet's new version.
+func TestSaveToCodeWriterKeepsTheScriptForThePersonOnTheTurn(t *testing.T) {
+	f := installFakeCodeWriter(t)
+	wren := AgentRecord{ID: "a1", Name: "Wren"}
+	// A teammate chatting with a shared agent: it goes into their library.
+	turn := &chatTurn{user: "bob", ownerUser: "alice", agent: wren}
+	def, ok := turn.saveToCodeWriterToolDef()
+	if !ok {
+		t.Fatal("save_to_codewriter is not offered on a shared agent's turn")
+	}
+	if def.Tool.Name != saveToCodeWriterTool {
+		t.Fatalf("tool is named %q", def.Tool.Name)
+	}
+	out, err := def.Handler(context.Background(), map[string]any{"name": "disk report", "lang": "bash", "code": "df -h\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := f.saved["bob"]["s1"]; !ok || len(f.saved["alice"]) != 0 {
+		t.Fatalf("saved into the wrong library: %v", f.saved)
+	}
+	if !strings.Contains(out, "/codewriter/?snippet=s1") {
+		t.Errorf("no link to open it: %s", out)
+	}
+
+	out, err = def.Handler(context.Background(), map[string]any{"id": "s1", "code": "df -h /\n"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := f.saved["bob"]["s1"]; got != [3]string{"disk report", "bash", "df -h /\n"} || len(f.saved["bob"]) != 1 {
+		t.Errorf("the fix is not the same snippet's new version: %v", f.saved["bob"])
+	}
+	if !strings.Contains(out, `"disk report"`) || !strings.Contains(out, "/codewriter/?snippet=s1") {
+		t.Errorf("update reply: %s", out)
+	}
+
+	if _, err := def.Handler(context.Background(), map[string]any{"code": "x"}); err == nil {
+		t.Error("a new snippet with no name was saved")
+	}
+	if _, err := def.Handler(context.Background(), map[string]any{"name": "n", "code": "  "}); err == nil {
+		t.Error("an empty script was saved")
+	}
+	if _, err := def.Handler(context.Background(), map[string]any{"id": "nope", "code": "x"}); err == nil {
+		t.Error("an update of a snippet the person does not have succeeded")
+	}
+}
+
+// Not offered where nobody here would find what it saved.
+func TestSaveToCodeWriterIsWithheldWhereNobodyHasALibrary(t *testing.T) {
+	installFakeCodeWriter(t)
+	wren := AgentRecord{ID: "a1", Name: "Wren"}
+	refused := map[string]*chatTurn{
+		"someone outside gohort":             {user: agenthost.OutsideScope("v1", "pat"), agent: wren},
+		"someone messaging it on a channel":  {user: "alice", agent: wren, requesterChannel: "imessage"},
+		"a run remembering for someone else": {user: "alice", memUser: "bob", agent: wren},
+		"work a non-owner started":           {user: "alice", agent: wren, ctx: withNonOwnerRequester(context.Background())},
+	}
+	for name, tt := range refused {
+		if _, ok := tt.saveToCodeWriterToolDef(); ok {
+			t.Errorf("save_to_codewriter is offered to %s", name)
+		}
+	}
+	owner := &chatTurn{user: "alice", agent: wren, requesterChannel: "imessage", requesterOwnerHandle: true}
+	if _, ok := owner.saveToCodeWriterToolDef(); !ok {
+		t.Error("not offered on the owner's own channel message")
+	}
+	SaveSnippetFunc = nil
+	if _, ok := owner.saveToCodeWriterToolDef(); ok {
+		t.Error("offered with no CodeWriter app to save into")
+	}
+}
+
+// Offered only to someone who may open CodeWriter, and to nobody, an
+// administrator included, while it is switched off on this instance.
+func TestSaveToCodeWriterFollowsWhoOpensCodeWriter(t *testing.T) {
+	installFakeCodeWriter(t)
+	adb := &DBase{Store: kvlite.MemStore()}
+	adb.Set(AuthTable, "user:root", AuthUser{Username: "root", Admin: true})
+	adb.Set(AuthTable, "user:carol", AuthUser{Username: "carol", Apps: []string{"/orchestrate"}})
+	adb.Set(AuthTable, "user:dave", AuthUser{Username: "dave", Apps: []string{"/orchestrate", codeWriterPath}})
+	prev := AuthDB
+	AuthDB = func() Database { return adb }
+	t.Cleanup(func() { AuthDB = prev })
+	wren := AgentRecord{ID: "a1", Name: "Wren"}
+	offered := func(user string) bool {
+		_, ok := (&chatTurn{user: user, agent: wren}).saveToCodeWriterToolDef()
+		return ok
+	}
+	if !offered("root") || !offered("dave") {
+		t.Error("not offered to someone who opens CodeWriter")
+	}
+	if offered("carol") {
+		t.Error("offered to someone not given CodeWriter")
+	}
+	if err := SetAppEnabled(adb, codeWriterPath, false); err != nil {
+		t.Fatal(err)
+	}
+	if offered("root") || offered("dave") {
+		t.Error("offered while CodeWriter is switched off")
+	}
+}

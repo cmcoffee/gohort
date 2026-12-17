@@ -247,6 +247,11 @@ func (t *chatTurn) frameworkConversationalTools(sess *ToolSession) []AgentToolDe
 	if def, ok := t.askAppToolDef(); ok {
 		out = append(out, def)
 	}
+	// Keeping a script it wrote in the CodeWriter library of the person on
+	// the turn (save_to_codewriter, codewriter_tool.go).
+	if def, ok := t.saveToCodeWriterToolDef(); ok {
+		out = append(out, def)
+	}
 	// Asking the person whose agent this is for something only they can grant.
 	// Only on somebody ELSE's: on your own there is nobody to ask, and a tool
 	// offering to write to yourself is one the model will eventually use.

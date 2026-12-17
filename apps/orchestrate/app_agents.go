@@ -16,6 +16,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"sync"
@@ -536,4 +537,108 @@ func (t *chatTurn) askAppToolDef() (AgentToolDef, bool) {
 		},
 		Handler: handler,
 	}, true
+}
+
+// save_to_codewriter: an agent keeps a script it wrote in the CodeWriter
+// library of the person it is working for, where they find it later, and
+// hands them the link that opens it. Servitor's investigator has had the
+// same tool; agents had nowhere to put code but the chat.
+//
+// Every agent has it, on the turns of someone with a library here: the person
+// on the turn, so a teammate chatting with a shared agent keeps what it wrote
+// in their own library. Not offered where nobody here would see it (someone
+// outside gohort, a stranger on a channel, an app's user) or to someone who
+// cannot open CodeWriter.
+
+const saveToCodeWriterTool = "save_to_codewriter"
+
+// Reserved, so no tool an agent makes can take its name.
+func init() { RegisterReservedToolName(saveToCodeWriterTool) }
+
+// codeWriterPath is where the CodeWriter app is served.
+const codeWriterPath = "/codewriter"
+
+// codeWriterPerson is whose library this turn saves into, "" when the tool is
+// not offered on it.
+func (t *chatTurn) codeWriterPerson() string {
+	if t == nil || t.user == "" || SaveSnippetFunc == nil {
+		return ""
+	}
+	if t.outsideAudience() || t.strangerOnChannel() || t.memUser != "" || nonOwnerRequester(t.ctx) {
+		return ""
+	}
+	if !opensCodeWriter(t.user) {
+		return ""
+	}
+	return t.user
+}
+
+// opensCodeWriter reports whether user may open CodeWriter, where what is
+// saved for them is kept (as personBuilds does for Builder's apps). Switched
+// off on this instance, it is nobody's, administrators' included: their
+// access to every app does not reach one that is off.
+func opensCodeWriter(user string) bool {
+	if !AppEnabledHere(codeWriterPath) {
+		return false
+	}
+	if AuthDB == nil || !AuthHasUsers(AuthDB()) {
+		return true
+	}
+	u, ok := AuthGetUser(AuthDB(), strings.TrimSpace(user))
+	return ok && u.OpensApp(AuthDB(), codeWriterPath)
+}
+
+// codeWriterLink opens snippet id in CodeWriter.
+func codeWriterLink(id string) string {
+	return codeWriterPath + "/?snippet=" + url.QueryEscape(id)
+}
+
+// saveToCodeWriterToolDef is save_to_codewriter, when this turn has a library
+// to save into.
+func (t *chatTurn) saveToCodeWriterToolDef() (AgentToolDef, bool) {
+	person := t.codeWriterPerson()
+	if person == "" {
+		return AgentToolDef{}, false
+	}
+	return AgentToolDef{
+		Tool: Tool{
+			Name: saveToCodeWriterTool,
+			Description: "Save a script, query, config or other code you wrote to the user's CodeWriter library in gohort, where they can open, edit and run it later, and get a link that opens it. " +
+				"Use it when the user asks for a script to keep, or when what you wrote is something they will come back to; give them the link. " +
+				"Pass id (from an earlier save in this conversation) to save a new version of that snippet instead of a second copy.",
+			Parameters: map[string]ToolParam{
+				"name": {Type: "string", Description: "A short name the user will recognise it by in the library. With id, leave empty to keep the current name."},
+				"lang": {Type: "string", Description: "Its language or kind: bash, python, sql, go, javascript, yaml, text and so on. With id, leave empty to keep the current one."},
+				"code": {Type: "string", Description: "The whole script or query, exactly as it should be saved."},
+				"id":   {Type: "string", Description: "The id of a snippet saved earlier, to save this code as its new version. Leave empty for a new snippet."},
+			},
+			Required: []string{"code"},
+			Caps:     []Capability{CapWrite},
+		},
+		Handler: func(_ context.Context, args map[string]any) (string, error) {
+			return saveToCodeWriter(person, args)
+		},
+	}, true
+}
+
+// saveToCodeWriter saves args into person's library and says where it went.
+func saveToCodeWriter(person string, args map[string]any) (string, error) {
+	name := strings.TrimSpace(stringArg(args, "name"))
+	lang := strings.TrimSpace(stringArg(args, "lang"))
+	code := stringArg(args, "code")
+	id := strings.TrimSpace(stringArg(args, "id"))
+	if strings.TrimSpace(code) == "" {
+		return "", errors.New("code is required: the whole script to save")
+	}
+	if id == "" && name == "" {
+		return "", errors.New("name is required for a new snippet: a short name the user will recognise it by")
+	}
+	savedID, savedName, err := SaveSnippetFunc(person, id, name, lang, code)
+	if err != nil {
+		return "", fmt.Errorf("could not save to CodeWriter: %w", err)
+	}
+	if id != "" {
+		return fmt.Sprintf("Saved as the new version of %q in CodeWriter (id: %s). Open it: %s", savedName, savedID, codeWriterLink(savedID)), nil
+	}
+	return fmt.Sprintf("Saved to CodeWriter as %q (id: %s). Open it: %s", savedName, savedID, codeWriterLink(savedID)), nil
 }

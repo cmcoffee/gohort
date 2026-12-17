@@ -88,7 +88,7 @@ func (T *Servitor) handleSaveSnippet(c *jsonapi.Call, req saveSnippetReq) (any, 
 		out.Lang = "text"
 		out.Code = req.Text
 	}
-	id, err := SaveSnippetFunc(userID, out.Name, out.Lang, out.Code)
+	id, _, err := SaveSnippetFunc(userID, "", out.Name, out.Lang, out.Code)
 	if err != nil {
 		return nil, jsonapi.Status(http.StatusInternalServerError, "save error: "+err.Error())
 	}

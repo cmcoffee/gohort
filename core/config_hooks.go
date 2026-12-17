@@ -134,7 +134,10 @@ func SaveGhostConfig(cfg GhostConfig) bool {
 
 // SaveSnippetFunc is set by the CodeWriter app so other apps can save code snippets
 // to the user's CodeWriter library without importing the codewriter package.
-var SaveSnippetFunc func(userID, name, lang, code string) (id string, err error)
+// An empty id saves a new snippet; an id saves code as the next revision of
+// that snippet, keeping its name and language where those are left empty, and
+// is an error when the user has no snippet by that id.
+var SaveSnippetFunc func(userID, id, name, lang, code string) (savedID, savedName string, err error)
 
 // SaveArticleFunc is set by the Scribe app so other apps can save documents
 // (as guides, split at their ## headings) to the user's Scribe library without

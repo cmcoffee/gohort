@@ -1683,7 +1683,7 @@ func (pr *probeRun) reportTools() {
 			if name == "" || code == "" {
 				return "", fmt.Errorf("name and code are required")
 			}
-			id, err := SaveSnippetFunc(pr.userID, name, lang, code)
+			id, _, err := SaveSnippetFunc(pr.userID, "", name, lang, code)
 			if err != nil {
 				return "", fmt.Errorf("save failed: %w", err)
 			}

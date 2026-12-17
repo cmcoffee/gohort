@@ -147,27 +147,23 @@ func (T *CodeWriterAgent) RegisterRoutes(mux *http.ServeMux, prefix string) {
 	RegisterUserDataHandler(&codeWriterUserData{agent: T})
 
 	cwDB := T.DB
-	SaveSnippetFunc = func(userID, name, lang, code string) (string, error) {
+	SaveSnippetFunc = func(userID, id, name, lang, code string) (string, string, error) {
 		udb := UserDB(cwDB, userID)
-		id := UUIDv4()
-		rec := SnippetRecord{
-			ID:   id,
-			Name: name,
-			Lang: lang,
-			Code: code,
-			Date: time.Now().Format(time.RFC3339),
+		rec := SnippetRecord{Name: name, Lang: lang}
+		if id != "" {
+			if !udb.Get(snippetTable, id, &rec) {
+				return "", "", fmt.Errorf("there is no snippet %q in this person's CodeWriter library", id)
+			}
+			if name != "" {
+				rec.Name = name
+			}
+			if lang != "" {
+				rec.Lang = lang
+			}
 		}
-		udb.Set(snippetTable, rec.ID, rec)
-		revID := UUIDv4()
-		udb.Set(cwRevisionTable, revID, SnippetRevision{
-			ID:        revID,
-			SnippetID: rec.ID,
-			Name:      rec.Name,
-			Lang:      rec.Lang,
-			Code:      rec.Code,
-			Date:      rec.Date,
-		})
-		return id, nil
+		rec.Code = code
+		rec, _ = storeSnippet(udb, rec)
+		return rec.ID, rec.Name, nil
 	}
 }
 
@@ -235,25 +231,33 @@ func (T *CodeWriterAgent) handleSaveSnippet(c *jsonapi.Call, req SnippetRecord) 
 	if req.Name == "" || req.Code == "" {
 		return nil, jsonapi.BadRequest("name and code required")
 	}
-	if req.ID == "" {
-		req.ID = UUIDv4()
+	req, revID := storeSnippet(udb, req)
+	return map[string]interface{}{"id": req.ID, "rev_id": revID, "name": req.Name, "lang": req.Lang}, nil
+}
+
+// storeSnippet saves rec (a new id when it has none) with a revision of it,
+// trimming the oldest revisions past maxSnippetRevisions, and returns it with
+// the revision's id. The page's Save and other apps' saves both come here.
+func storeSnippet(udb Database, rec SnippetRecord) (SnippetRecord, string) {
+	if rec.ID == "" {
+		rec.ID = UUIDv4()
 	}
-	req.Date = time.Now().Format(time.RFC3339)
-	udb.Set(snippetTable, req.ID, req)
+	rec.Date = time.Now().Format(time.RFC3339)
+	udb.Set(snippetTable, rec.ID, rec)
 	revID := UUIDv4()
 	udb.Set(cwRevisionTable, revID, SnippetRevision{
 		ID:        revID,
-		SnippetID: req.ID,
-		Name:      req.Name,
-		Lang:      req.Lang,
-		Code:      req.Code,
-		Date:      req.Date,
+		SnippetID: rec.ID,
+		Name:      rec.Name,
+		Lang:      rec.Lang,
+		Code:      rec.Code,
+		Date:      rec.Date,
 	})
 	type keyDate struct{ key, date string }
 	var all []keyDate
 	for _, k := range udb.Keys(cwRevisionTable) {
 		var rev SnippetRevision
-		if udb.Get(cwRevisionTable, k, &rev) && rev.SnippetID == req.ID {
+		if udb.Get(cwRevisionTable, k, &rev) && rev.SnippetID == rec.ID {
 			all = append(all, keyDate{k, rev.Date})
 		}
 	}
@@ -263,7 +267,7 @@ func (T *CodeWriterAgent) handleSaveSnippet(c *jsonapi.Call, req SnippetRecord) 
 			udb.Unset(cwRevisionTable, kd.key)
 		}
 	}
-	return map[string]interface{}{"id": req.ID, "rev_id": revID, "name": req.Name, "lang": req.Lang}, nil
+	return rec, revID
 }
 
 // The panel's saved records (snippets, values, contexts, templates, writers)
