@@ -652,7 +652,7 @@ func chatAgentNav() []ui.OrchestratorNavItem {
 				// A tool row's four choices (toolPermissionLadder): Unset
 				// first, and Ask, which on a tool means every call, in place
 				// of the softer "Ask first" the other rows keep.
-				{Label: "Unset", Value: policyUnset, URL: "api/console/permissions/policy", OnlyIf: "_tool"},
+				{Label: "Default", Value: policyUnset, URL: "api/console/permissions/policy", OnlyIf: "_tool"},
 				{Label: "Always allow", Value: "allow", URL: "api/console/permissions/policy"},
 				// Hidden on a row that cannot hold it. A sandbox does
 				// not queue: its network namespace is cut at spawn or

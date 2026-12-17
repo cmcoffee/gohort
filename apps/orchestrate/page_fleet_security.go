@@ -76,10 +76,10 @@ func (T *OrchestrateApp) renderFleetSecurity(w http.ResponseWriter, r *http.Requ
 			{
 				Group:    "Tools",
 				Title:    "Your tools in chat, on every agent",
-				Subtitle: "Unset, Always allow or Ask, for every agent that holds the tool.",
+				Subtitle: "Default, Always allow or Ask, for every agent that holds the tool.",
 				Detail: "Ask stops the tool on every call on every agent, with Allow once and Deny and nothing that sticks; no agent can set it lower. " +
 					"Always allow is the answer for an agent with none of its own, and an agent can still be given its own. " +
-					"Unset leaves it to each agent's row, and then to the tool's own default, whose question may offer Always allow.",
+					"Default leaves it to each agent's row, and then to the tool's own default, whose question may offer Always allow.",
 				Body: ui.Table{
 					Source:    decisions("tools"),
 					RowKey:    "_id",

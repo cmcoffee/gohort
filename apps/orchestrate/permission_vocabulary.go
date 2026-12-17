@@ -45,8 +45,12 @@ func permissionLadderNoNever() []ui.SelectOption {
 
 // policyUnset is a tool row with no decision at its level: the next one up
 // decides (the agent's row, then the row for every agent, then the tool's
-// own default). It is sent by the control and never stored: Unset is the
+// own default). It is sent by the control and never stored: it is the
 // absence of a record.
+//
+// Shown as "Default", not "Unset" (2026-12-17): beside Always allow, Unset
+// read as "not allowed", when it means the tool behaves as it normally does.
+// The stored value stays "unset", so nothing written before needs moving.
 const policyUnset = "unset"
 
 // toolPermissionLadder is a TOOL row's four choices.
@@ -54,12 +58,12 @@ const policyUnset = "unset"
 // Its Ask is not the other rows' "Ask first". A tool set to Ask asks on every
 // call: its card offers Allow once and Deny and nothing that sticks, and no
 // earlier grant or session allow answers for it. The softer question, whose
-// card may offer Always allow, is what Unset gives where the tool's default
-// asks. So the two are different words for two different things, and Unset
+// card may offer Always allow, is what Default gives where the tool's default
+// asks. So the two are different words for two different things, and Default
 // is first because it is not a step on the scale the other three make.
 func toolPermissionLadder() []ui.SelectOption {
 	return []ui.SelectOption{
-		{Value: policyUnset, Label: "Unset"},
+		{Value: policyUnset, Label: "Default"},
 		{Value: "allow", Label: "Always allow"},
 		{Value: "ask", Label: "Ask"},
 		{Value: "block", Label: "Never"},

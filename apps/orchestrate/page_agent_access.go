@@ -469,7 +469,7 @@ func (ap *accessPage) toolsSections() []ui.Section {
 				"What those always-on tools may do is set elsewhere: whether the agent loads the tool at all is the Tools modal, and Guardrails read the turn itself.\n\n" +
 				"Where the controls do appear there are two, about two different situations. IN CHAT is what happens when the agent calls it with you there; " +
 				"UNATTENDED is the answer for a scheduled or standing run, where nobody is watching, and none of it applies in chat.\n\n" +
-				"Each offers the same choices. Unset: no decision here, so the tool's own default decides, and a question it asks may offer Always allow. " +
+				"Each offers the same choices. Default: no decision here, so a decision made for every agent applies, else the tool's own default, and a question it asks may offer Always allow. " +
 				"Always allow: it runs without asking, except that in chat a credential set to confirm each call still asks. " +
 				"Ask: it asks on every call, with Allow once and Deny and nothing that sticks; with nobody watching, the call is held and you are told. " +
 				"Never (unattended only): it does not run.\n\n" +

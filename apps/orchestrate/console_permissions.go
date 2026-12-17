@@ -804,7 +804,7 @@ func (T *OrchestrateApp) handleConsolePermissionPolicy(c *jsonapi.Call, body *st
 		// agent is set on that agent's Security page, where the tool row
 		// carries it.
 		if value != PolicyAllow && value != PolicyAsk && value != policyUnset {
-			return nil, jsonapi.BadRequest("in chat a tool is Unset, Always allow or Ask")
+			return nil, jsonapi.BadRequest("in chat a tool is Default, Always allow or Ask")
 		}
 		if !setChatChoice(user, "", target, value) {
 			return nil, jsonapi.Status(http.StatusInternalServerError, "could not record that")

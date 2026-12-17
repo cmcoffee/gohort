@@ -115,7 +115,7 @@ func preflightToolFindings(agent AgentRecord, allows, neverUnattended, asksEach 
 				Name: name,
 				Detail: fmt.Sprintf("%q is set to Ask for unattended runs, which needs your answer on every call, so a scheduled fire holds it and tells you. "+
 					"Nothing is queued: the run that wanted it has ended by the time you see it.", name),
-				Fix: fmt.Sprintf("If this schedule is meant to use %q, set its Unattended row to Always allow or Unset on this agent's Security page "+
+				Fix: fmt.Sprintf("If this schedule is meant to use %q, set its Unattended row to Always allow or Default on this agent's Security page "+
 					"(or on the agent that owns it, since Ask inherits down). Otherwise do this work in chat, where you are there to answer.", name),
 			})
 			continue

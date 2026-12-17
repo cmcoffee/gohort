@@ -188,7 +188,7 @@ func (T *OrchestrateApp) notifyToolHeld(owner, agentID, tool string) {
 		Kind:  notices.KindStopped,
 		Title: fmt.Sprintf("%q was held on an unattended run", tool),
 		Body: fmt.Sprintf("%s is set to Ask for this agent's unattended runs, which means asking you on every call, and nobody was watching this one, so it was not run. "+
-			"To let scheduled runs use it, set its Unattended row to Always allow or Unset on the agent's Security page; "+
+			"To let scheduled runs use it, set its Unattended row to Always allow or Default on the agent's Security page; "+
 			"otherwise do that work in a conversation where you are present.", tool),
 	})
 }

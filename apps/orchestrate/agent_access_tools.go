@@ -294,7 +294,7 @@ func (T *OrchestrateApp) handleAgentAccessTool(c *jsonapi.Call, body struct {
 		// Three values here, not four. A tool the agent must never call is not
 		// loaded at all, which the Tools modal decides.
 		if v != PolicyAllow && v != PolicyAsk && v != policyUnset {
-			return nil, jsonapi.BadRequest("in chat a tool is Unset, Always allow or Ask")
+			return nil, jsonapi.BadRequest("in chat a tool is Default, Always allow or Ask")
 		}
 		// Refused rather than silently ignored when the tool has no record to
 		// hold the flag. A control that accepts a click and stores nothing is
