@@ -145,10 +145,10 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 	b.WriteString("  when=\"at\": ONCE, at a time or after a delay (time=\"1:10pm\" / \"in 20 minutes\"); the clock is the trigger.\n")
 	b.WriteString("  when=\"every\": REPEATEDLY on a clock, and you hear from it every time (time=\"daily 08:00\" / \"weekdays 17:00\" / \"every 15 minutes\"). " + runsAs + "\n")
 	if hasOp {
-		b.WriteString("  when=\"value_crosses\": a URL's value crosses a line, checked silently with no LLM (url + json_path or regex + compare_op + threshold).\n")
+		b.WriteString("  when=\"value_crosses\": a URL's value crosses a line, checked with no LLM (url + json_path or regex + compare_op + threshold).\n")
 		b.WriteString("  when=\"output_changes\": a tool's output changes, checked silently, no LLM until it does (tool_name + tool_args).\n")
 		b.WriteString("  when=\"posted\": an external system POSTs to a secret URL you are given. No polling.\n")
-		b.WriteString("  when=\"agent_says\": an agent judges a fuzzy condition each check; the expensive one, only when no value or output can capture it (check = the question; fires when the answer begins with match_contains, default YES).\n")
+		b.WriteString("  when=\"agent_says\": an agent judges a fuzzy condition each check; the expensive one, only when no value or output can capture it (check = the question; fires when the answer begins with match_contains).\n")
 	}
 	b.WriteString("`then` is what to do when it fires, in plain words: for every, the mission each run; for the rest, handed to you on wake. Other fields default: a name is made up")
 	if hasOp {
@@ -160,21 +160,21 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 	} else {
 		b.WriteString("runs")
 	}
-	b.WriteString("; until=\"...\" makes it an objective judged after each run, stopped when true (max_attempts bounds the tries).\n")
+	b.WriteString("; until=\"...\" makes it an objective, stopped when met (max_attempts bounds the tries).\n")
 	if hasRec {
 		b.WriteString("Hours of work toward a goal: until, time=\"every 1 minute\", back_to_back, work_hours; the first run sets a plan the rest continue.\n")
 	}
-	b.WriteString("Other actions: list (everything scheduled, and which are linked), get (one IN FULL; list shortens), edit (name + then to replace what it does, find + replace for one passage, or append a line; timing, link group and goal stay; append a rule, never retype a shortened mission), pause / resume (by name, or a link group's id for the whole group), ")
+	b.WriteString("Other actions: list (everything scheduled, and which are linked), get (one IN FULL; list shortens), edit (then replaces it all, find + replace one passage, append adds a line; timing, link group and goal stay; never retype a shortened mission), pause / resume (by name, or a link group's id for the whole group), ")
 	if hasOp {
-		b.WriteString("run_now / ")
+		b.WriteString("run_now / try (test a watch's format_script) / ")
 	}
-	b.WriteString("delete (by name), relink (a schedule parked because its agent was deleted: name + run_by; it keeps mission, timing, goal and notes, so relink rather than create it again).")
+	b.WriteString("delete (by name), relink (a schedule parked because its agent was deleted: name + run_by; it keeps everything, so relink, never recreate).")
 	b.WriteString(" Before you suggest a schedule or create one, call list: if one already does the job, say so and offer to change it.")
-	b.WriteString(" Re-issuing create with the SAME name edits it in place, timing included. To run something once right now, don't schedule it: agents(action=\"run\") or machine(action=\"run\"), or do it yourself.")
+	b.WriteString(" create with the SAME name edits it in place, timing too. To run something once right now, don't schedule it: agents(action=\"run\") or machine(action=\"run\"), or do it yourself.")
 	b.WriteString(" Everything scheduled reports into the cortex and runs without this conversation: write `then` to stand on its own, naming what it acts on rather than \"this\" or \"it\".")
 
 	params := map[string]ToolParam{
-		"action":       {Type: "string", Enum: []string{"create", "list", "get", "edit", "pause", "resume", "run_now", "delete", "relink"}, Description: "create | list | get | edit | pause | resume | run_now | delete | relink."},
+		"action":       {Type: "string", Enum: []string{"create", "list", "get", "edit", "pause", "resume", "run_now", "try", "delete", "relink"}, Description: "create | list | get | edit | pause | resume | run_now | try | delete | relink."},
 		"run_by":       {Type: "string", Description: "(relink) The agent that runs the parked schedule from now on, by name or id."},
 		"when":         {Type: "string", Enum: []string{"at", "every", "value_crosses", "output_changes", "posted", "agent_says"}, Description: "(create) The trigger; see the description."},
 		"find":         {Type: "string", Description: "(edit) A passage copied exactly from get, appearing once, to change with replace."},
@@ -183,13 +183,13 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		"append":       {Type: "string", Description: "(edit) A line added at the end; the rest is kept."},
 		"then":         {Type: "string", Description: "(create, edit) What to do when it fires, in plain words. On edit it replaces ALL of it."},
 		"time":         {Type: "string", Description: "(create) When, as the user said it, in their own zone (never convert to UTC). at: \"1:10pm\", \"in 20 minutes\", or ISO8601. every: \"daily 08:00\", \"weekdays 17:00\", \"FRI 21:30\", \"every 15 minutes\", \"hourly\", \"09:00,13:00\", \"monthly on the 28th at 9am\" / \"monthly on the last day at 9am\" / \"monthly on the 2nd to last day at 9am\", \"every year on Dec 25 at 9am\". Monitors: optional times of day to check (\"08:00,18:00\") instead of check_every."},
-		"name":         {Type: "string", Description: "Short name: optional on create (one is made up), required to act on one."},
+		"name":         {Type: "string", Description: "Short name: optional on create, required to act on one."},
 		"agent":        {Type: "string", Description: "An existing agent, by name or id, default you: who is woken (at), runs it (every) or checks (agent_says); for list / delete, whose schedules (\"all\" lists every agent you own)."},
 		"pipeline":     {Type: "string", Description: "(every, instead of agent) A stored pipeline to run; `then` becomes its input."},
 		"machine":      {Type: "string", Description: "(every, instead of agent) A stored machine to run; `then` becomes its input."},
-		"start_at":     {Type: "string", Description: "(every with an interval, optional) ISO8601 time of the first run; the interval counts from there."},
+		"start_at":     {Type: "string", Description: "(every with an interval, optional) ISO8601 time of the first run."},
 		"stop_after":   {Type: "number", Description: "(every / monitors, optional) Stop after this many runs (every) or alerts (monitors)."},
-		"stop_on":      {Type: "string", Description: "(every, optional) The last day it runs, YYYY-MM-DD in the user's zone."},
+		"stop_on":      {Type: "string", Description: "(every, optional) Last day it runs, YYYY-MM-DD, user's zone."},
 		"days":         {Type: "string", Description: "(every, optional) \"weekdays\", \"weekends\" or day names (\"mon,wed,fri\"). Omit for every day or when time names the days."},
 		"until":        {Type: "string", Description: "(every / monitors, optional) Makes it an OBJECTIVE: the goal that makes it DONE, judged after each run."},
 		"max_attempts": {Type: "integer", Description: "(with until, optional) Runs that may miss the goal before it stops."},
@@ -212,6 +212,8 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 			"format_script":  {Type: "string", Description: "(output_changes, optional) Sandboxed python shaping the alert: reads {\"prior\",\"current\"} JSON on stdin, prints the alert, or \"SKIP\" to drop the change; empty output uses the built-in diff."},
 			"check":          {Type: "string", Description: "(agent_says) The question checked each time; tell it to answer the match word only when the event has happened, NONE otherwise."},
 			"match_contains": {Type: "string", Description: "(agent_says) Fires when the answer begins with this word (any case). Default YES."},
+			"prior":          {Type: "string", Description: "(try) Sample output before."},
+			"current":        {Type: "string", Description: "(try) Sample output after."},
 			"notify":         {Type: "string", Enum: []string{"channel", "direct", "text"}, Description: "(at / monitors) channel (default): wake you here to react in your own words. direct: post the change into this thread, no LLM. text: text the owner's phone, no LLM."},
 			"deliver_to":     {Type: "string", Description: "(monitors, optional) A chat_id from list_chats to post the alert to, no LLM, instead of waking you."},
 			"bulletin":       {Type: "string", Description: "(monitors, optional) A bulletin board each change is posted to, no LLM."},
@@ -241,7 +243,7 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 			params[k] = v
 		}
 		if hasOp {
-			params["action"] = ToolParam{Type: "string", Enum: []string{"create", "list", "get", "edit", "pause", "resume", "run_now", "delete", "relink"}, Description: "create | list | get | edit | pause | resume | run_now | delete | relink."}
+			params["action"] = ToolParam{Type: "string", Enum: []string{"create", "list", "get", "edit", "pause", "resume", "run_now", "try", "delete", "relink"}, Description: "create | list | get | edit | pause | resume | run_now | try | delete | relink."}
 		}
 	}
 	tool := Tool{Name: "schedule", Description: b.String(), Parameters: params, Required: []string{"action"}}
@@ -272,6 +274,11 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 					return "", fmt.Errorf("get needs name: the schedule to read in full (schedule(action=\"list\") shows them)")
 				}
 				return scheduleGet(owner, controllerAgentID, hasOp, name)
+			case "try":
+				if !hasOp {
+					return "", fmt.Errorf("try is for monitors, which this agent does not set up")
+				}
+				return scheduleTryScript(ctx, owner, controllerAgentID, name, args)
 			case "edit", "update", "change":
 				if name == "" {
 					return "", fmt.Errorf("edit needs name: the schedule to change (schedule(action=\"list\") shows them and what each does)")
@@ -308,7 +315,7 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 				}
 				return scheduleControl(ctx, owner, controllerAgentID, impl, rec, action, name, args)
 			}
-			return "", fmt.Errorf("unknown action %q: use create | list | get | edit | pause | resume | run_now | delete | relink", action)
+			return "", fmt.Errorf("unknown action %q: use create | list | get | edit | pause | resume | run_now | try | delete | relink", action)
 		},
 	}
 }
@@ -1474,6 +1481,56 @@ func monitorCheckEdit(m EventMonitor, change missionChange) (string, error) {
 		return msg + " " + change.said(next), nil
 	}
 	return msg + " From the next check it asks: " + truncate(next, 400), nil
+}
+
+// scheduleTryScript runs a watch's format script, or a draft of one, on a
+// sample change and says what a check would do with it. Nothing is saved and
+// nothing fires, so it asks no approval: it is how a script fix is shown to
+// work before anyone relies on it.
+func scheduleTryScript(ctx context.Context, owner, controllerAgentID, name string, args map[string]any) (string, error) {
+	script := strings.TrimSpace(oArgStr(args, "format_script"))
+	prior, current := oArgStr(args, "prior"), oArgStr(args, "current")
+	if strings.TrimSpace(current) == "" {
+		return "", fmt.Errorf("try needs current (a sample of the check's output after a change) and prior (the output before it)")
+	}
+	var m EventMonitor
+	if name != "" {
+		got, ok := GetEventMonitor(RootDB, owner, name)
+		if !ok || !scheduleReach(owner, controllerAgentID, true)(got.WakeAgent) {
+			return "", fmt.Errorf("no monitor named %q that you can read: schedule(action=\"list\") shows them", name)
+		}
+		// Its script is part of what it does, read as get reads it.
+		if !runSightFor(owner, controllerAgentID).readsAgent(monitorWakeAgent(got)) {
+			return "", fmt.Errorf("monitor %q wakes another agent, so its script is that agent's to read. %s", name, runSightNote)
+		}
+		if got.Kind != EventKindWatch {
+			return "", fmt.Errorf("%q does not watch a tool's output, so it has no format script to try", name)
+		}
+		m = got
+	}
+	if script == "" && strings.TrimSpace(m.FormatScript) == "" {
+		if name == "" {
+			return "", fmt.Errorf("try needs format_script (the script to try) or name (a watch whose script to try)")
+		}
+		return "", fmt.Errorf("%q has no format script: each change is handed over as the built-in diff, so there is nothing to try", name)
+	}
+	which := "the draft script"
+	if script == "" {
+		which = fmt.Sprintf("%q's script", name)
+	}
+	if prior == current {
+		return "", fmt.Errorf("prior and current are the same, and a check that sees no change runs no script: make current what the output looks like after the change")
+	}
+	out, skipped, failure := m.TryFormatScript(ctx, script, prior, current)
+	switch {
+	case failure != "":
+		return fmt.Sprintf("Tried %s: it FAILED (%s). A check that fails like this hands over the built-in diff instead, so the change is not lost, but the script is not doing its job.", which, failure), nil
+	case skipped:
+		return fmt.Sprintf("Tried %s: it SKIPS this change (it printed %q). A check seeing it would hand over nothing.", which, out), nil
+	case out == "":
+		return fmt.Sprintf("Tried %s: it printed nothing, so a check hands over the built-in diff. To drop a change on purpose a script prints SKIP.", which), nil
+	}
+	return fmt.Sprintf("Tried %s: a check seeing this change would hand over:\n\n%s", which, truncate(out, 1500)), nil
 }
 
 // monitorScriptEdit changes the format script of an output_changes monitor.

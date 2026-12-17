@@ -888,3 +888,62 @@ func TestAnAgentReadsAndChangesAWatchsScript(t *testing.T) {
 		t.Error("a scheduled run took a format script")
 	}
 }
+
+// A watch's script is tried on a sample change before anyone relies on it:
+// the same run a check makes, reported as what it would hand over, that it
+// skips, or how it failed. Nothing is saved and nothing fires.
+func TestAWatchsScriptIsTriedOnASampleChange(t *testing.T) {
+	linkTestSetup(t)
+	// Hands over a new stable vX.Y.Z and skips anything else.
+	script := `import json, re, sys
+d = json.load(sys.stdin)
+new = [v for v in re.findall(r"v\d+\.\d+\.\d+(?:rc\d+)?", d["current"]) if v not in d["prior"] and "rc" not in v]
+print("New stable: " + new[0] if new else "SKIP")`
+	SaveEventMonitor(RootDB, EventMonitor{Name: "rel-watch", Owner: "u", WakeAgent: "a1", Kind: EventKindWatch,
+		ToolName: "fetch_url", IntervalSeconds: 3600, WakeBrief: "Tell the user.", FormatScript: script})
+	SaveEventMonitor(RootDB, EventMonitor{Name: "ask-watch", Owner: "u", WakeAgent: "a1", Kind: EventKindPoll,
+		CheckAgent: "a1", IntervalSeconds: 600, WakeBrief: "b", Check: "Out? YES or NONE."})
+	tool := scheduleToolDef(nil, "u", "a1", map[string]ToolHandlerFunc{"x": nil}, &recordingRecurring{})
+	call := func(args map[string]any) (string, error) {
+		args["action"] = "try"
+		return tool.Handler(context.Background(), args)
+	}
+
+	before := "v0.34.0 2026-11-18"
+	out, err := call(map[string]any{"name": "rel-watch", "prior": before, "current": "v0.35.0 2026-12-08\n" + before})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "New stable: v0.35.0") {
+		t.Errorf("a stable release should be handed over:\n%s", out)
+	}
+	if out, _ = call(map[string]any{"name": "rel-watch", "prior": before, "current": "v0.36.0rc0\n" + before}); !strings.Contains(out, "SKIPS") {
+		t.Errorf("a release candidate should be skipped:\n%s", out)
+	}
+	// A draft, with no watch behind it, and the stored script left as it was.
+	if out, _ = call(map[string]any{"format_script": "print('', end='')", "prior": "a", "current": "b"}); !strings.Contains(out, "printed nothing") {
+		t.Errorf("a script that prints nothing should say the built-in diff goes out:\n%s", out)
+	}
+	if out, _ = call(map[string]any{"format_script": "import sys\nsys.exit(3)", "prior": "a", "current": "b"}); !strings.Contains(out, "FAILED") {
+		t.Errorf("a failing script should say so:\n%s", out)
+	}
+	if m, _ := GetEventMonitor(RootDB, "u", "rel-watch"); m.FormatScript != script {
+		t.Error("a try changed the stored script")
+	}
+
+	for name, args := range map[string]map[string]any{
+		"no current":          {"name": "rel-watch", "prior": "a"},
+		"no change":           {"name": "rel-watch", "prior": "a", "current": "a"},
+		"no script, no name":  {"prior": "a", "current": "b"},
+		"a monitor that asks": {"name": "ask-watch", "prior": "a", "current": "b"},
+		"a monitor not there": {"name": "nope", "prior": "a", "current": "b"},
+	} {
+		if _, err := call(args); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	noOp := scheduleToolDef(nil, "u", "a1", nil, &recordingRecurring{})
+	if _, err := noOp.Handler(context.Background(), map[string]any{"action": "try", "name": "rel-watch", "prior": "a", "current": "b"}); err == nil {
+		t.Error("an agent without monitors could try a script")
+	}
+}

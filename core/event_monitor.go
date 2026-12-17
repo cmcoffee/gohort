@@ -2067,19 +2067,7 @@ func buildWatchSummary(ctx context.Context, m EventMonitor, prior, current strin
 // LLM benefits from the before/after context.
 func formatWatchAlert(ctx context.Context, owner, name, formatScript, prior, current string, direct bool) (summary string, suppress bool) {
 	if strings.TrimSpace(formatScript) != "" {
-		// Hand the script the body (HTTP status line split off, so json.loads
-		// works directly) AND the status line separately, so a script that wants
-		// to react to e.g. a 500 still can. Change detection (the hash + built-in
-		// diff) still uses the full body, so a status change trips the watch too.
-		priorStatus, priorBody := SplitHTTPStatus(prior)
-		curStatus, curBody := SplitHTTPStatus(current)
-		payload, _ := json.Marshal(map[string]string{
-			"prior": priorBody, "current": curBody,
-			"prior_status": priorStatus, "current_status": curStatus,
-		})
-		sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-		res := RunSandboxedScript(sctx, "python3", formatScript, string(payload))
-		cancel()
+		res := runWatchFormatScript(ctx, formatScript, prior, current)
 		if res.Err != nil {
 			Log("[event] watch %s/%s format_script error: %v (stderr=%q), using built-in summary",
 				owner, name, res.Err, truncateEvent(res.Stderr, 200))
@@ -2122,6 +2110,51 @@ func formatWatchAlert(ctx context.Context, owner, name, formatScript, prior, cur
 	}
 	summary += "\n\nCurrent output:\n" + truncateEvent(current, 1200)
 	return summary, false
+}
+
+// runWatchFormatScript runs a format script on one change, exactly as a check
+// does: the script is handed the body (HTTP status line split off, so
+// json.loads works directly) AND the status line separately, so a script that
+// wants to react to e.g. a 500 still can. Change detection (the hash + built-in
+// diff) still uses the full body, so a status change trips the watch too.
+func runWatchFormatScript(ctx context.Context, formatScript, prior, current string) SandboxedScriptResult {
+	priorStatus, priorBody := SplitHTTPStatus(prior)
+	curStatus, curBody := SplitHTTPStatus(current)
+	payload, _ := json.Marshal(map[string]string{
+		"prior": priorBody, "current": curBody,
+		"prior_status": priorStatus, "current_status": curStatus,
+	})
+	sctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+	defer cancel()
+	return RunSandboxedScript(sctx, "python3", formatScript, string(payload))
+}
+
+// TryFormatScript runs a format script on a sample change, the way a check
+// would, and says what it did: what it printed, whether that drops the change,
+// or how it failed. script "" tries m's own. Nothing is saved and nothing
+// fires.
+//
+// A watch whose script drops the wrong change is silent, and silent looks like
+// nothing happened: a release watch skipped a stable release for days, and the
+// only way to find out what its script does with one was to wait for the next.
+// A method, so it adds nothing to what a dot-import of core brings in.
+func (m EventMonitor) TryFormatScript(ctx context.Context, script, prior, current string) (out string, skipped bool, failure string) {
+	if strings.TrimSpace(script) == "" {
+		script = m.FormatScript
+	}
+	if strings.TrimSpace(script) == "" {
+		return "", false, "there is no format script to try"
+	}
+	res := runWatchFormatScript(ctx, script, prior, current)
+	if res.Err != nil {
+		failure = res.Err.Error()
+		if e := strings.TrimSpace(res.Stderr); e != "" {
+			failure += ": " + truncateEvent(e, 600)
+		}
+		return "", false, failure
+	}
+	out = strings.TrimSpace(res.Stdout)
+	return out, isSkipSentinel(out), ""
 }
 
 // isSkipSentinel reports whether a format_script's stdout is the EXPLICIT
