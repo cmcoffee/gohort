@@ -140,3 +140,20 @@ func TestADocumentShowsAndSetsItsVersion(t *testing.T) {
 		}
 	}
 }
+
+// The collection page is one width: its header and frames take the padding
+// the page's own sections below use (--sec-px), so the description box and
+// the Curation fields end where each other do, on a desktop and a phone.
+func TestTheCollectionPageIsOneWidth(t *testing.T) {
+	css := documentsDetailAssets
+	for what, want := range map[string]string{
+		"the frames pad as a section does":            ".docs-section { background: var(--bg-1); border: 1px solid var(--border); border-radius: calc(var(--btn-radius) * 2); padding: var(--sec-py) var(--sec-px); }",
+		"the header text sits where a section's does": ".docs-detail-hdr { padding: 0 calc(var(--sec-px) + 1px) 0.8rem;",
+		"the card's own side padding is given back":   ".docs-detail { --sec-py: 1rem; --sec-px: 1.15rem; padding: 0.5rem 0; margin: 0 -0.2rem;",
+		"a phone uses a section's phone padding":      "@media (max-width: 700px) { .docs-detail { --sec-py: 0.85rem; --sec-px: 0.8rem; } }",
+	} {
+		if !strings.Contains(css, want) {
+			t.Errorf("%s: %q is gone", what, want)
+		}
+	}
+}
