@@ -31,8 +31,9 @@ func registerMCPAgentHost(app *OrchestrateApp) {
 // gets it: the text through the same enforcers a channel reply passes, the
 // pictures with it.
 func (app *OrchestrateApp) runMCPTurn(ctx context.Context, t MCPTurn) (ChannelReply, error) {
-	// The owner asking from their MCP client: Fresh as they set it for the agent.
-	ctx = withFreshSetting(ctx)
+	// The owner asking from their MCP client: Fresh and Private as they set
+	// them for the agent.
+	ctx = withOwnSettings(ctx)
 	res, err := app.RunAgentSyncContinuingRich(ctx, AgentSyncRun{
 		AgentOwner:    t.Owner,
 		RuntimeUser:   t.Owner,

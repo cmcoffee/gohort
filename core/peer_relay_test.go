@@ -9,6 +9,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/cmcoffee/snugforge/kvlite"
 	"github.com/gorilla/websocket"
 )
 
@@ -392,5 +393,36 @@ func TestARelayedAnswerCannotRunOnTheServingOrigin(t *testing.T) {
 	}
 	if resp.Header.Get("X-Answer") != "from-the-peer" {
 		t.Error("the peer's own answer headers stopped arriving")
+	}
+}
+
+// The address a relay gives providers is the serving instance's own public
+// address when it has one, not the one this instance happened to reach it
+// at, which may be a LAN or VPN name no provider can reach.
+func TestARelayGivesTheServingInstancesPublicAddress(t *testing.T) {
+	prevAuth := AuthDB
+	t.Cleanup(func() { AuthDB = prevAuth })
+	auth := &DBase{Store: kvlite.MemStore()}
+	AuthDB = func() Database { return auth }
+	base, k, _ := relayRig(t)
+	waitFor(t, func() bool { _, up := PeerRelayAddress("edge_relay"); return up })
+	if got, _ := PeerRelayAddress("edge_relay"); got != base+peerRelayInboundPath(k.ID) {
+		t.Errorf("with no External URL: %q, want the address it was reached at", got)
+	}
+	AuthDB().Set(WebTable, "external_url", "https://relay.example.com/")
+	startPeerRelayClient("edge_relay", "edge")
+	want := "https://relay.example.com" + peerRelayInboundPath(k.ID)
+	waitFor(t, func() bool { got, up := PeerRelayAddress("edge_relay"); return up && got == want })
+
+	for told, wantBase := range map[string]string{
+		"https://pub.example.com/gohort/": "https://pub.example.com/gohort",
+		"":                                "http://10.0.0.5:8080",
+		"ftp://pub.example.com":           "http://10.0.0.5:8080",
+		"https://pub.example.com/?x=1":    "http://10.0.0.5:8080",
+		"not a url":                       "http://10.0.0.5:8080",
+	} {
+		if got := peerRelayBase(told, "http://10.0.0.5:8080/"); got != wantBase {
+			t.Errorf("told %q: %q, want %q", told, got, wantBase)
+		}
 	}
 }

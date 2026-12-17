@@ -98,6 +98,7 @@ type peerRelayFrame struct {
 	Status int         `json:"status,omitempty"` // response
 	Remote string      `json:"remote,omitempty"` // the caller's address as this side saw it (request)
 	Relay  string      `json:"relay,omitempty"`  // hello: the public path prefix this socket answers
+	Base   string      `json:"base,omitempty"`   // hello: this instance's public address (its External URL), when set
 	Reason string      `json:"reason,omitempty"` // why a request could not be answered (response)
 }
 
@@ -113,6 +114,42 @@ type PeerRelayInfo struct {
 func peerRelayID(keyID string) string {
 	sum := sha256.Sum256([]byte("gohort-peer-relay:" + keyID))
 	return hex.EncodeToString(sum[:12])
+}
+
+// peerRelayOwnBase is this instance's public address as its administrator
+// set it (External URL), told to a peer in the relay's hello: the peer gives
+// providers an address on this instance, and the one it reaches this
+// instance at may be a LAN or VPN name no provider can reach. Empty when unset.
+func peerRelayOwnBase() string {
+	if AuthDB == nil {
+		return ""
+	}
+	var ext string
+	if db := AuthDB(); db != nil {
+		db.Get(WebTable, "external_url", &ext)
+	}
+	return validRelayBase(ext)
+}
+
+// peerRelayBase is the address a relay gives providers: the serving
+// instance's own public address when it said one, else the address this
+// instance reaches it at (an older instance says none).
+func peerRelayBase(told, dialled string) string {
+	if b := validRelayBase(told); b != "" {
+		return b
+	}
+	return strings.TrimRight(strings.TrimSpace(dialled), "/")
+}
+
+// validRelayBase is s as an absolute http(s) address with no query, without
+// its trailing slash, or empty.
+func validRelayBase(s string) string {
+	s = strings.TrimSpace(s)
+	u, err := url.Parse(s)
+	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Host == "" || u.RawQuery != "" || u.Fragment != "" {
+		return ""
+	}
+	return strings.TrimRight(s, "/")
 }
 
 // peerRelayInboundPath is the public path prefix for a key's relay.
@@ -415,7 +452,7 @@ func HandlePeerRelayConnect(w http.ResponseWriter, r *http.Request) {
 	// Before the hello, so a peer that has read the hello has seen everything
 	// this handler records about the connection.
 	touchPeerKey(k)
-	if err := s.write(peerRelayFrame{Type: "hello", Relay: peerRelayInboundPath(k.ID)}); err != nil {
+	if err := s.write(peerRelayFrame{Type: "hello", Relay: peerRelayInboundPath(k.ID), Base: peerRelayOwnBase()}); err != nil {
 		s.close("hello failed")
 		return
 	}
@@ -860,7 +897,7 @@ func (rc *peerRelayClient) session(ctx context.Context) error {
 	if err := conn.ReadJSON(&hello); err != nil || hello.Type != "hello" || hello.Relay == "" {
 		return fmt.Errorf("%s did not open the relay", p.BaseURL)
 	}
-	public := strings.TrimRight(p.BaseURL, "/") + hello.Relay
+	public := peerRelayBase(hello.Base, p.BaseURL) + hello.Relay
 	rc.set(func() { rc.state, rc.since, rc.public, rc.lastErr = "connected", time.Now(), public, "" })
 	Log("[peer] relay %q connected through %q: providers reach this instance at %s<route>", rc.name, rc.peer, public)
 

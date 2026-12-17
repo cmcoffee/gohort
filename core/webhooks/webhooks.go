@@ -453,6 +453,9 @@ func Relays() []Connector {
 }
 
 func externalURLSet() bool {
+	if AuthDB == nil {
+		return false
+	}
 	var ext string
 	db := AuthDB()
 	return db != nil && db.Get(WebTable, "external_url", &ext) && strings.TrimSpace(ext) != ""

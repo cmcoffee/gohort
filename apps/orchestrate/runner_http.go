@@ -759,7 +759,9 @@ func (sr *sendRun) connectNetwork() {
 	// regardless of what the user toggled. Composes with the
 	// per-turn user toggle via OR — either source can force the
 	// network connector to refuse.
-	sr.privateMode = sr.req.PrivateMode || agentForcesPrivate(sr.agent)
+	// And the person's saved Private for this agent, so a message sent before
+	// the page loaded it, or by a client that does not send it, is Private too.
+	sr.privateMode = sr.req.PrivateMode || agentForcesPrivate(sr.agent) || AuthGetPrivateModeForAgent(AuthDB(), sr.user, sr.agent.ID)
 	sr.ctx, sr.turnConnector = withAgentNetwork(sr.ctx, sr.user, sr.agent, sr.privateMode)
 	inflightConnectors.Store(sr.sess.ID, sr.turnConnector)
 }

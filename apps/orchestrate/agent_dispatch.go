@@ -1052,6 +1052,7 @@ func (sd *syncDispatch) buildTurn() {
 	// dispatch extras) so the filter sees everything that would have
 	// reached the LLM and removes the network-capable subset in one
 	// pass. No-op when ForcePrivate is false.
+	sd.ctx = privateAsSet(sd.ctx, sd.runtimeUser, sd.target.ID)
 	sd.ctx, sd.tools = applyForcePrivateToDispatch(sd.ctx, sd.subSess, sd.tools, sd.target)
 }
 
@@ -2164,6 +2165,7 @@ func (cr *continuingRun) buildTurn() {
 	}
 	// ForcePrivate enforcement — see applyForcePrivateToDispatch.
 	// No-op when target.ForcePrivate is false.
+	cr.ctx = privateAsSet(cr.ctx, cr.runtimeUser, cr.target.ID) // an MCP ask, Private as they set it
 	cr.ctx, cr.tools = applyForcePrivateToDispatch(cr.ctx, cr.subSess, cr.tools, cr.target)
 	// Last, so nothing added above escapes it: a person outside gets what the
 	// owner lent and their own memory, and no list of the owner's other agents

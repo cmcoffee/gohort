@@ -491,8 +491,8 @@ func (t *chatTurn) cleanRoom() bool {
 
 // freshKey marks a context whose runs are Fresh: "on" from a Fresh turn, so
 // the sub-agents it starts are Fresh too, or "setting" from a message the
-// person sent another way (MCP), read from their per-agent setting when the
-// run is built (freshFor).
+// person sent another way (MCP, withOwnSettings), read from their per-agent
+// setting when the run is built (freshFor, privateAsSet).
 type freshKey struct{}
 
 func withFresh(ctx context.Context, on bool) context.Context {
@@ -502,7 +502,10 @@ func withFresh(ctx context.Context, on bool) context.Context {
 	return context.WithValue(ctx, freshKey{}, "on")
 }
 
-func withFreshSetting(ctx context.Context) context.Context {
+// withOwnSettings marks a message the person sent from somewhere other than
+// the chat page (an MCP client): their own Fresh and Private for the agent
+// apply, as the page would have sent them.
+func withOwnSettings(ctx context.Context) context.Context {
 	return context.WithValue(ctx, freshKey{}, "setting")
 }
 
@@ -520,6 +523,20 @@ func freshFor(ctx context.Context, user, agentID string) bool {
 		return user != "" && agentID != "" && AuthGetInferredDisabledForAgent(AuthDB(), user, agentID)
 	}
 	return false
+}
+
+// privateAsSet is ctx made Private when it carries the person's own settings
+// (withOwnSettings) and they set Private for this agent: a blocked network
+// connector, which applyForcePrivateToDispatch then enforces as it does a
+// Private caller's.
+func privateAsSet(ctx context.Context, user, agentID string) context.Context {
+	if ctx == nil || ctx.Value(freshKey{}) != "setting" || user == "" || agentID == "" {
+		return ctx
+	}
+	if !AuthGetPrivateModeForAgent(AuthDB(), user, agentID) {
+		return ctx
+	}
+	return WithNetworkConnector(ctx, NewNetworkConnector(true))
 }
 
 // ownSavedFacts keeps the facts a person entered themselves (the memory

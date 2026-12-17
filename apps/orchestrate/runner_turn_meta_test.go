@@ -140,11 +140,11 @@ func TestFreshReachesSubAgentsAndOtherClients(t *testing.T) {
 	if !freshFor(withFresh(bg, true), "alice", agent.ID) || freshFor(withFresh(bg, false), "alice", agent.ID) {
 		t.Error("a Fresh turn's mark is not read")
 	}
-	if freshFor(withFreshSetting(bg), "alice", agent.ID) {
+	if freshFor(withOwnSettings(bg), "alice", agent.ID) {
 		t.Error("an MCP ask is Fresh with the setting off")
 	}
 	AuthSetInferredDisabledForAgent(AuthDB(), "alice", agent.ID, true)
-	if !freshFor(withFreshSetting(bg), "alice", agent.ID) {
+	if !freshFor(withOwnSettings(bg), "alice", agent.ID) {
 		t.Error("an MCP ask ignores the person's Fresh for that agent")
 	}
 	if freshFor(bg, "alice", agent.ID) {
@@ -183,5 +183,38 @@ func TestAMessageIsFreshAsSavedWhateverThePageSends(t *testing.T) {
 	AuthSetInferredDisabledForAgent(AuthDB(), "alice", "a-fresh", true)
 	if !sr.fresh() {
 		t.Error("the saved setting is not read when the page leaves it out")
+	}
+}
+
+// Private as the person saved it applies however the message comes: a chat
+// message whose page did not send it, and an MCP ask. A run with no mark (a
+// schedule, a channel) takes nothing from the setting.
+func TestPrivateAppliesAsSavedWhateverSendsTheMessage(t *testing.T) {
+	newTestOrchestrate(t)
+	agent := AgentRecord{ID: "a-private"}
+	sr := &sendRun{user: "alice", agent: agent, ctx: context.Background(), sess: ChatSession{ID: "s-private-test"}}
+	t.Cleanup(func() { inflightConnectors.Delete("s-private-test") })
+	sr.connectNetwork()
+	if sr.privateMode {
+		t.Fatal("Private with nothing set")
+	}
+	AuthSetPrivateModeForAgent(AuthDB(), "alice", agent.ID, true)
+	sr.connectNetwork()
+	if !sr.privateMode || NetworkAllowedFromContext(sr.ctx) {
+		t.Error("the saved Private is not read when the page leaves it out")
+	}
+
+	bg := context.Background()
+	if !NetworkAllowedFromContext(privateAsSet(bg, "alice", agent.ID)) {
+		t.Error("a run with no mark took the person's Private")
+	}
+	if NetworkAllowedFromContext(privateAsSet(withOwnSettings(bg), "alice", agent.ID)) {
+		t.Error("an MCP ask ignores the person's Private for the agent")
+	}
+	if !NetworkAllowedFromContext(privateAsSet(withOwnSettings(bg), "alice", "another-agent")) {
+		t.Error("Private set on one agent reached another")
+	}
+	if !strings.Contains(mustReadFile(t, "agent_dispatch.go"), "cr.ctx = privateAsSet(cr.ctx, cr.runtimeUser, cr.target.ID)") {
+		t.Error("the run an MCP ask makes no longer reads Private as set")
 	}
 }
