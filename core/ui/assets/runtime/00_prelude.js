@@ -434,7 +434,9 @@
     // Quotes are escaped too. Link rules below put a URL straight into
     // href="...", so an unescaped " in model or user text could close the
     // attribute and add an event handler of its own.
-    s = String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    // Windows line ends are read as plain ones: "\r\n\r\n" never matched the
+    // blank-line split, so a reply written with them was one paragraph.
+    s = String(s).replace(/\r\n?/g, '\n').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
       .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
     var fenceRe  = /```([\s\S]*?)```/g;
     var inlineRe = /`([^`\n]+)`/g;
@@ -463,8 +465,108 @@
       return '\n\n' + hold(block) + '\n\n';
     });
     s = s.replace(inlineRe, function(_, code){ return hold('<code>' + code + '</code>'); });
-    s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
-    s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+    // The rules inside a line: bold, emphasis and links. A function, because
+    // a table cell is rendered with them on its own: run over the whole
+    // reply, an asterisk in one cell paired with one in the next and the
+    // emphasis ran across the cell edge.
+    function inline(s) {
+      s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+      s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+      // Markdown links — accept absolute http(s) URLs AND relative
+      // paths starting with ?, #, or / so internal cross-links
+      // (e.g. ?id=<id> for cross-links) render as anchors.
+      // Absolute URLs open in a new tab; relative ones navigate the
+      // same window so the page deep-link logic can pick them up.
+      //
+      // Each finished anchor is held, as code is, so no later pass can reach
+      // into it. The autolink passes below used to find a second URL inside a
+      // link's href and write a whole new anchor there, whose own href="
+      // closed the first one's attribute: "[t](https://a https://x/onmouseover=
+      // ...)" came out as an <a> with an event handler. A link whose address
+      // has whitespace or an angle bracket in it is left as text, and "//"
+      // (another site) is not a relative link.
+      function linkOK(u) { return !/\s|&lt;|&gt;|[\uE000\uE001]/.test(u); }
+      s = s.replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, function(m, text, url) {
+        return linkOK(url) ? hold('<a href="' + url + '" target="_blank" rel="noopener">' + text + '</a>') : m;
+      });
+      s = s.replace(/\[([^\]]+)\]\(([?#/][^)]+)\)/g, function(m, text, url) {
+        if (!linkOK(url) || /^\/[\/\\]/.test(url)) return m;
+        return hold('<a href="' + url + '">' + text + '</a>');
+      });
+      // CommonMark angle-bracket autolinks — <https://url>. The escape
+      // pass above turned the brackets into &lt; / &gt;, so match those.
+      // This MUST run before the bare-URL pass: otherwise that pass's
+      // [^\s<)] char class (which doesn't exclude &) swallows the
+      // trailing &gt; into the href, producing a broken link ending in
+      // a literal '>'. Non-greedy so the URL stops at its own &gt;
+      // closer rather than a later one on the same line.
+      s = s.replace(/&lt;(https?:\/\/[^\s<\uE000\uE001]+?)&gt;/g, function(_, url) {
+        return hold('<a href="' + url + '" target="_blank" rel="noopener">' + url + '</a>');
+      });
+      // Auto-link bare http/https URLs that didn't go through the
+      // [text](url) replacement above. The (^|[^"'>=]) prefix avoids
+      // matching URLs already inside href="..." attributes or as the
+      // text content of a freshly-built <a> tag (>url</a>). Trailing
+      // punctuation like ".," common at end of sentences gets pulled
+      // out of the match.
+      s = s.replace(/(^|[^"'>=])(https?:\/\/[^\s<)\uE000\uE001]+?)([.,;:!?]?(?=\s|$|<|\)|[\uE000\uE001]))/g, function(_, pre, url, post) {
+        return pre + hold('<a href="' + url + '" target="_blank" rel="noopener">' + url + '</a>') + post;
+      });
+      return s;
+    }
+    // GFM tables: a header row, a separator row of dashes (colons for
+    // alignment, outer pipes optional), then the rows up to a blank line or a
+    // line with no pipe. No blank line is needed before one, since models
+    // rarely leave it. Run after code is held, so a pipe inside inline code
+    // is not a cell edge; "\|" is a pipe in a cell. A ragged row is padded or
+    // cut to the header's width. Two columns at least: a single "| x |" line
+    // is as likely to be prose. The table is held whole, its cells rendered
+    // by inline() one at a time.
+    var tableSep = /^\s*\|?\s*:?-+:?\s*(\|\s*:?-+:?\s*)+\|?\s*$/;
+    function tableRow(line) {
+      var t = line.trim();
+      if (t.charAt(0) === '|') t = t.substring(1);
+      if (t.charAt(t.length - 1) === '|' && t.charAt(t.length - 2) !== '\\') t = t.substring(0, t.length - 1);
+      var cells = [], cur = '';
+      for (var i = 0; i < t.length; i++) {
+        var ch = t.charAt(i);
+        if (ch === '\\' && t.charAt(i + 1) === '|') { cur += '|'; i++; continue; }
+        if (ch === '|') { cells.push(cur.trim()); cur = ''; continue; }
+        cur += ch;
+      }
+      cells.push(cur.trim());
+      return cells;
+    }
+    function tableCell(tag, text, align) {
+      var style = align ? ' style="text-align:' + align + '"' : '';
+      return '<' + tag + style + '>' + inline(text) + '</' + tag + '>';
+    }
+    var lines = s.split('\n'), kept = [];
+    for (var li = 0; li < lines.length; li++) {
+      var line = lines[li];
+      if (line.indexOf('|') < 0 || li + 1 >= lines.length || !tableSep.test(lines[li + 1])) { kept.push(line); continue; }
+      var head = tableRow(line);
+      if (head.length < 2) { kept.push(line); continue; }
+      var align = tableRow(lines[li + 1]).map(function(c) {
+        var l = c.charAt(0) === ':', r = c.charAt(c.length - 1) === ':';
+        return l && r ? 'center' : r ? 'right' : l ? 'left' : '';
+      });
+      var html = '<table><thead><tr>';
+      for (var hi = 0; hi < head.length; hi++) html += tableCell('th', head[hi], align[hi]);
+      html += '</tr></thead><tbody>';
+      var ri = li + 2;
+      for (; ri < lines.length && lines[ri].trim() !== '' && lines[ri].indexOf('|') >= 0; ri++) {
+        var cells = tableRow(lines[ri]);
+        html += '<tr>';
+        for (var ci = 0; ci < head.length; ci++) html += tableCell('td', cells[ci] || '', align[ci]);
+        html += '</tr>';
+      }
+      html += '</tbody></table>';
+      kept.push('', hold(html), '');
+      li = ri - 1;
+    }
+    s = kept.join('\n');
+    s = inline(s);
     // Side-coded headings — h3 lines starting with FOR or AGAINST
     // get rendered with side classes so side-coded sections
     // surface as visually distinct color-coded blocks. Verdict h2
@@ -485,46 +587,6 @@
     s = s.replace(/^### (.+)$/gm, '<h3>$1</h3>\n');
     s = s.replace(/^## (.+)$/gm, '<h2>$1</h2>\n');
     s = s.replace(/^# (.+)$/gm, '<h1>$1</h1>\n');
-    // Markdown links — accept absolute http(s) URLs AND relative
-    // paths starting with ?, #, or / so internal cross-links
-    // (e.g. ?id=<id> for cross-links) render as anchors.
-    // Absolute URLs open in a new tab; relative ones navigate the
-    // same window so the page deep-link logic can pick them up.
-    //
-    // Each finished anchor is held, as code is, so no later pass can reach
-    // into it. The autolink passes below used to find a second URL inside a
-    // link's href and write a whole new anchor there, whose own href="
-    // closed the first one's attribute: "[t](https://a https://x/onmouseover=
-    // ...)" came out as an <a> with an event handler. A link whose address
-    // has whitespace or an angle bracket in it is left as text, and "//"
-    // (another site) is not a relative link.
-    function linkOK(u) { return !/\s|&lt;|&gt;|[\uE000\uE001]/.test(u); }
-    s = s.replace(/\[([^\]]+)\]\((https?:[^)]+)\)/g, function(m, text, url) {
-      return linkOK(url) ? hold('<a href="' + url + '" target="_blank" rel="noopener">' + text + '</a>') : m;
-    });
-    s = s.replace(/\[([^\]]+)\]\(([?#/][^)]+)\)/g, function(m, text, url) {
-      if (!linkOK(url) || /^\/[\/\\]/.test(url)) return m;
-      return hold('<a href="' + url + '">' + text + '</a>');
-    });
-    // CommonMark angle-bracket autolinks — <https://url>. The escape
-    // pass above turned the brackets into &lt; / &gt;, so match those.
-    // This MUST run before the bare-URL pass: otherwise that pass's
-    // [^\s<)] char class (which doesn't exclude &) swallows the
-    // trailing &gt; into the href, producing a broken link ending in
-    // a literal '>'. Non-greedy so the URL stops at its own &gt;
-    // closer rather than a later one on the same line.
-    s = s.replace(/&lt;(https?:\/\/[^\s<\uE000\uE001]+?)&gt;/g, function(_, url) {
-      return hold('<a href="' + url + '" target="_blank" rel="noopener">' + url + '</a>');
-    });
-    // Auto-link bare http/https URLs that didn't go through the
-    // [text](url) replacement above. The (^|[^"'>=]) prefix avoids
-    // matching URLs already inside href="..." attributes or as the
-    // text content of a freshly-built <a> tag (>url</a>). Trailing
-    // punctuation like ".," common at end of sentences gets pulled
-    // out of the match.
-    s = s.replace(/(^|[^"'>=])(https?:\/\/[^\s<)\uE000\uE001]+?)([.,;:!?]?(?=\s|$|<|\)|[\uE000\uE001]))/g, function(_, pre, url, post) {
-      return pre + hold('<a href="' + url + '" target="_blank" rel="noopener">' + url + '</a>') + post;
-    });
     s = s.replace(/(^|\n)((?:[-*] .+(?:\n|$))+)/g, function(_, p, block) {
       var items = block.trim().split(/\n/).map(function(line){
         return '<li>' + line.replace(/^[-*]\s+/, '') + '</li>';
@@ -548,7 +610,11 @@
       }
       return '<p>' + t.replace(/\n/g, '<br>') + '</p>';
     }).join('');
-    s = s.replace(/\uE000(\d+)\uE001/g, function(_, i){ return held[+i]; });
+    // Until none is left: a held table or link can hold code or a link of its
+    // own, which one pass left as a bare placeholder.
+    for (var pass = 0; pass < 4 && /\uE000\d+\uE001/.test(s); pass++) {
+      s = s.replace(/\uE000(\d+)\uE001/g, function(_, i){ return held[+i]; });
+    }
     // App-registered post-processors get a final crack at the
     // rendered HTML. Used for domain-specific markdown extensions
     // (a heading pattern unique to one app, etc.) that shouldn't

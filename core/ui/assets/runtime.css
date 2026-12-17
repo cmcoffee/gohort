@@ -2469,6 +2469,13 @@ input[type="checkbox"].ui-input { width: auto; }
  * than widening whatever holds it: in a chat reply on a phone that dragged
  * the whole conversation sideways. */
 .ui-md table { display: block; max-width: 100%; overflow-x: auto; }
+/* Ruled cells with room in them, and a header row set apart, in both kinds
+ * of markdown view: a bare table ran its columns together. */
+.ui-md table, .ui-wb-md table { border-collapse: collapse; margin: 0.5em 0; font-size: 0.92em; }
+.ui-md th, .ui-md td, .ui-wb-md th, .ui-wb-md td {
+  border: 1px solid var(--border); padding: 0.3em 0.6em; text-align: left; vertical-align: top;
+}
+.ui-md th, .ui-wb-md th { background: var(--bg-2); color: var(--text-hi); font-weight: 600; }
 /* Nothing in a reply runs past its box. An image is held to the width it is
  * given; a long unbroken run (a URL, a path, an identifier in inline code)
  * breaks where it must rather than pushing the page sideways, which on a
