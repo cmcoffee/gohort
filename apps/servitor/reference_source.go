@@ -466,6 +466,11 @@ func refQueryMatch(text, query string) bool {
 // reads to decide whether the tool answers its question. A workspace advertising
 // SSH gets avoided for the cross-domain questions it is the only thing able to
 // answer.
+//
+// Nor "read-only" on a live system's dispatch phrase: an agent read it as the
+// whole of what it may do and told the person it had read-only access before
+// trying anything. What happens to a command that changes something is the
+// safety note's to say: asked of the owner, or declined where nobody can.
 func refTargetWords(a Appliance) (noun string, live refLiveWords) {
 	switch a.Type {
 	case "repo":
@@ -495,13 +500,13 @@ func refTargetWords(a Appliance) (noun string, live refLiveWords) {
 	case "command":
 		return "the local command target", refLiveWords{
 			searchCaveat:   "run anything",
-			dispatchPhrase: "to run read-only commands against it right now",
+			dispatchPhrase: "to run commands against it right now",
 			safetyNote:     "Meant for finding things out: a command that needs the owner's approval is asked of them on a card in this conversation; not answered there, it waits for them and you are given a link to hand them; where nobody can answer, it is declined.",
 		}
 	}
 	return "the system", refLiveWords{
 		searchCaveat:   "touch the live machine",
-		dispatchPhrase: "to run read-only SSH commands on it right now",
+		dispatchPhrase: "to run SSH commands on it right now",
 		safetyNote:     "It touches the real machine. Meant for finding things out: a command that needs the owner's approval is asked of them on a card in this conversation; not answered there, it waits for them and you are given a link to hand them; where nobody can answer, it is declined.",
 		checkNote:      " When the user asks you to check Servitor or their systems, that means a health pass over EVERY Servitor system you have: call each one's investigate tool asking about its health (services down, disk and memory, load, recent errors), then report each system's state.",
 	}
