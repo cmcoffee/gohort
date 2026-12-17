@@ -601,16 +601,52 @@ func TestEveryChipNamesAFieldTheRowsCarry(t *testing.T) {
 			}
 		}
 	}
-	// The section chips must spell the headings EXACTLY, or they match no row.
-	want := map[string]bool{schedSectionStanding: true, schedSectionRecurring: true, schedSectionMonitors: true, schedSectionDone: true}
+	// The kind chips must spell the kinds EXACTLY, or they match no row. By
+	// kind, not section: a paused agent is in Stopped and is still an agent.
+	kinds := map[string]bool{schedKindStanding: true, schedKindRecurring: true, schedKindMonitor: true}
 	for _, opt := range schedulerFilters()[0].Options[1:] {
-		if !want[opt.Equals] {
-			t.Errorf("chip %q filters on section %q, which is not one the page draws", opt.Label, opt.Equals)
+		if opt.Field != "_kind" || !kinds[opt.Equals] {
+			t.Errorf("kind chip %q filters on %s=%q, which is not a kind a row has", opt.Label, opt.Field, opt.Equals)
 		}
-		delete(want, opt.Equals)
+		delete(kinds, opt.Equals)
 	}
-	for section := range want {
+	for kind := range kinds {
+		t.Errorf("kind %q has no chip, so there is no way to ask for just those", kind)
+	}
+	// And the two sections of what will not run have a chip each.
+	states := map[string]bool{schedSectionStopped: true, schedSectionDone: true}
+	for _, opt := range schedulerFilters()[1].Options[1:] {
+		if opt.Field == "_section" {
+			delete(states, opt.Equals)
+		}
+	}
+	for section := range states {
 		t.Errorf("section %q has no chip, so there is no way to ask for just those", section)
+	}
+}
+
+// A schedule that will not run again is never listed among the ones that
+// will: paused or parked goes to Stopped, finished to Completed, whatever its
+// kind, and the kind still names it for the chips.
+func TestStoppedAndCompletedHaveTheirOwnSections(t *testing.T) {
+	cases := []struct {
+		name string
+		row  map[string]any
+		want string
+	}{
+		{"running agent", schedulerRow(consoleAgentRow{Name: "a", ID: "a"}, schedSectionStanding, schedKindStanding), schedSectionStanding},
+		{"paused agent", schedulerRow(consoleAgentRow{Name: "a", ID: "a", Paused: true}, schedSectionStanding, schedKindStanding), schedSectionStopped},
+		{"parked task", schedulerRow(consoleRecurringRow{Name: "t", ID: "t", Broken: true}, schedSectionRecurring, schedKindRecurring), schedSectionStopped},
+		{"paused monitor", schedulerRow(consoleMonitorRow{Name: "m", ID: "m", Paused: true}, schedSectionMonitors, schedKindMonitor), schedSectionStopped},
+		{"finished monitor", schedulerRow(consoleMonitorRow{Name: "m", ID: "m", Paused: true, Done: true}, schedSectionMonitors, schedKindMonitor), schedSectionDone},
+	}
+	for _, c := range cases {
+		if got := c.row["_section"]; got != c.want {
+			t.Errorf("%s is under %q, want %q", c.name, got, c.want)
+		}
+	}
+	if k := cases[1].row["_kind"]; k != schedKindStanding {
+		t.Errorf("a stopped agent lost its kind: %v", k)
 	}
 }
 

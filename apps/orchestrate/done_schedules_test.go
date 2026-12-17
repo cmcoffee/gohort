@@ -142,3 +142,68 @@ func TestTheSchedulerFilesFinishedOnesUnderDone(t *testing.T) {
 		t.Error("Don't keep did not let it go")
 	}
 }
+
+// A recurring task that finishes is deleted, so its note is what lists it
+// under Completed: kept on Keep, gone on Remove, and swept past the expiry.
+func TestAFinishedRecurringTaskIsListedUnderCompleted(t *testing.T) {
+	parkedTestSetup(t)
+	p := orchUpdatePayload{Username: "u", AgentID: "a1", SessionID: "s1", CreatedAt: "2026-12-01T00:00:00Z",
+		Prompt: "Check whether the package shipped\nand say so.", IntervalSeconds: 3600}
+	noteRecurringFinished(p, "✓ finished: it shipped on Tuesday")
+	other := p
+	other.AgentID, other.SessionID = "a2", "s2"
+	noteRecurringFinished(other, "ended: reached its 5-fire cap (max_fires)")
+
+	rows := finishedRecurringRows("u", "a1")
+	if len(rows) != 1 {
+		t.Fatalf("want a1's one finished task, have %d", len(rows))
+	}
+	r := rows[0]
+	if r["_section"] != schedSectionDone || r["_kind"] != schedKindRecurring || r["name"] != "Check whether the package shipped" ||
+		!strings.Contains(r["state"].(string), "it shipped on Tuesday") || r["_finished"] != true {
+		t.Errorf("the Completed row: %+v", r)
+	}
+	if n := len(finishedRecurringRows("u", "")); n != 2 {
+		t.Errorf("the fleet view lists %d finished tasks, want 2", n)
+	}
+	if n := len(finishedRecurringRows("someone-else", "")); n != 0 {
+		t.Errorf("another person sees %d of u's finished tasks", n)
+	}
+
+	T := &OrchestrateApp{}
+	call := func(method, path, id string) error {
+		w := httptest.NewRecorder()
+		req := httptest.NewRequest(method, path+"?id="+id, nil)
+		c := &jsonapi.Call{W: w, R: req, User: "u"}
+		if strings.HasSuffix(path, "/remove") {
+			_, err := T.handleConsoleFinishedRemove(c, struct{}{})
+			return err
+		}
+		_, err := T.handleConsoleScheduleKeep(c, struct{}{})
+		return err
+	}
+	ref := r["_ref"].(string)
+	if err := call("POST", "/api/console/scheduler/keep", ref); err != nil || !doneKept(schedKindRecurring, "u", r["_uid"].(string)) {
+		t.Fatalf("Keep did not keep a finished task: %v", err)
+	}
+	// Kept, it outlives the expiry; the other one does not.
+	for _, k := range RootDB.Keys(recurringFinishedTable) {
+		var f finishedRecurring
+		RootDB.Get(recurringFinishedTable, k, &f)
+		f.Ended = time.Now().Add(-doneExpiry - time.Hour)
+		RootDB.Set(recurringFinishedTable, k, f)
+	}
+	sweepDoneSchedules([]string{"u"})
+	if left := finishedRecurringRows("u", ""); len(left) != 1 || left[0]["_agent"] != "a1" {
+		t.Fatalf("after the sweep: %+v", left)
+	}
+	if err := call("DELETE", "/api/console/scheduler/finished/remove", ref); err != nil {
+		t.Fatal(err)
+	}
+	if left := finishedRecurringRows("u", ""); len(left) != 0 {
+		t.Errorf("Remove left %d row(s)", len(left))
+	}
+	if err := call("DELETE", "/api/console/scheduler/finished/remove", ref); err == nil {
+		t.Error("removing a note that is gone was accepted")
+	}
+}

@@ -696,6 +696,15 @@
             }
             var lastSection = null;
             var lastGroup = null, groupBox = null;
+            // section_frames: each section is a frame of its own (the
+            // .ui-section a page's sections use), titled with its row count.
+            var framed = !!(item && item.section_frames);
+            var sectionBox = null, sectionCounts = {};
+            if (framed) {
+              rows.forEach(function(row) {
+                if (row._section && !row._group_head) sectionCounts[row._section] = (sectionCounts[row._section] || 0) + 1;
+              });
+            }
             rows.forEach(function(row) {
               // A "_section" heading, drawn once each time the value changes. It
               // is what lets ONE source render as several titled lists (a summary
@@ -703,8 +712,17 @@
               if (row._section && row._section !== lastSection) {
                 lastSection = row._section;
                 lastGroup = null; groupBox = null;
-                host.appendChild(el('div', {style: 'margin:0.9rem 0 0.35rem;font-size:var(--fs-2xs, 0.68rem);font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-mute, #999)'}, [row._section]));
+                if (framed) {
+                  sectionBox = el('section', {class: 'ui-section ui-card-section'});
+                  sectionBox.appendChild(el('h3', {class: 'ui-section-h'}, [row._section + ' (' + (sectionCounts[row._section] || 0) + ')']));
+                  host.appendChild(sectionBox);
+                } else {
+                  host.appendChild(el('div', {style: 'margin:0.9rem 0 0.35rem;font-size:var(--fs-2xs, 0.68rem);font-weight:700;text-transform:uppercase;letter-spacing:0.06em;color:var(--text-mute, #999)'}, [row._section]));
+                }
+              } else if (!row._section && framed) {
+                sectionBox = null;
               }
+              var sectionHost = sectionBox || host;
               // "_group" draws consecutive rows that share a value inside one
               // bordered box: rows that belong together and act together, read
               // as one thing. A row with "_group_head" is the box's header (its
@@ -715,12 +733,12 @@
                 if (row._group !== lastGroup) {
                   lastGroup = row._group;
                   groupBox = el('div', {class: 'ui-row-group', style: 'border:1.5px solid var(--accent, #4a9eff);border-radius:9px;padding:0.35rem 0.4rem 0;margin-bottom:0.6rem'});
-                  host.appendChild(groupBox);
+                  sectionHost.appendChild(groupBox);
                 }
               } else {
                 lastGroup = null; groupBox = null;
               }
-              var target = groupBox || host;
+              var target = groupBox || sectionHost;
               // Each row's OWN visible keys, not the first row's: a view that
               // groups several kinds of thing has a different shape per section,
               // and reading the shape off row one renders the rest blank.

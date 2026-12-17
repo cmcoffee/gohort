@@ -32,15 +32,20 @@ import (
 
 // Section headings, in the order the page draws them. Clock-driven work first,
 // because that is what most people come looking for; the condition-driven
-// monitors read as the different kind of thing they are at the bottom.
+// monitors read as the different kind of thing they are. The first three hold
+// only what will run again; what will not is in the two after them, whatever
+// its kind, so a stopped schedule is never read as a running one.
 const (
-	schedSectionStanding  = "Scheduled agents"
-	schedSectionRecurring = "Recurring tasks"
-	schedSectionMonitors  = "Event monitors"
-	// Done is what finished: a goal met, an end reached, a fire allowance
-	// spent. Last, because nothing in it will run again, and it empties
-	// itself (done_schedules.go).
-	schedSectionDone = "Done"
+	schedSectionStanding  = "Scheduled Agents"
+	schedSectionRecurring = "Recurring Tasks"
+	schedSectionMonitors  = "Event Monitors"
+	// Stopped is what waits on a person to run again: paused, parked, or
+	// stopped for sitting idle.
+	schedSectionStopped = "Stopped"
+	// Completed is what finished: a goal met, an end reached, a fire
+	// allowance spent, a run that ended it. Last, because nothing in it
+	// will run again, and it empties itself (done_schedules.go).
+	schedSectionDone = "Completed"
 )
 
 // handleConsoleScheduler serves the merged view: GET /api/console/scheduler
@@ -69,6 +74,9 @@ func (T *OrchestrateApp) handleConsoleScheduler(c *jsonapi.Call) (any, error) {
 		for _, row := range consoleMonitorRows(user, id) {
 			out = appendSchedulerRow(out, row, schedSectionMonitors, schedKindMonitor)
 		}
+		// Recurring tasks that finished: the task is gone, so its note is
+		// what says it ran its course (done_schedules.go).
+		out = append(out, finishedRecurringRows(user, id)...)
 	}
 	rowsDone := time.Now()
 	out = uniqueSchedulerRows(out)
@@ -196,7 +204,7 @@ func agentRowLabel(names map[string]string, agentID, title string) string {
 // core/ui's, so the sorter that serves it lives there. What belongs to this app
 // is the order of the sections themselves.
 func sortSchedulerRows(rows []map[string]any) {
-	ui.SortRowsBySection(rows, []string{schedSectionStanding, schedSectionRecurring, schedSectionMonitors, schedSectionDone})
+	ui.SortRowsBySection(rows, []string{schedSectionStanding, schedSectionRecurring, schedSectionMonitors, schedSectionStopped, schedSectionDone})
 }
 
 // The three kinds a row can be. Used only to pick which action flags to
@@ -268,6 +276,10 @@ func schedulerRow(row any, section, kind string) map[string]any {
 		m["_section"] = schedSectionDone
 		m["_keep"] = !schedFlag(m, "_kept")
 		m["_unkeep"] = schedFlag(m, "_kept")
+	} else if schedFlag(m, "_paused") || schedFlag(m, "_broken") {
+		// Will not run until somebody acts: out of its kind's list, which
+		// is what will run, into Stopped. Its kind still names it.
+		m["_section"] = schedSectionStopped
 	}
 	// The kind-qualified id the parent and roll-up actions address a row by
 	// (their IDField): _id alone is a bare name, and a monitor and a standing
@@ -482,18 +494,20 @@ const schedulerSearchHint = "Search schedules"
 // almost every day.
 func schedulerFilters() []ui.OrchestratorViewFilter {
 	return []ui.OrchestratorViewFilter{
+		// By the row's kind rather than its section: a paused agent is in
+		// Stopped and is still an agent.
 		{Label: "Kind", Options: []ui.OrchestratorFilterOption{
 			{Label: "All"},
-			{Label: "Agents", Field: "_section", Equals: schedSectionStanding},
-			{Label: "Tasks", Field: "_section", Equals: schedSectionRecurring},
-			{Label: "Monitors", Field: "_section", Equals: schedSectionMonitors},
-			{Label: "Done", Field: "_section", Equals: schedSectionDone},
+			{Label: "Agents", Field: "_kind", Equals: schedKindStanding},
+			{Label: "Tasks", Field: "_kind", Equals: schedKindRecurring},
+			{Label: "Monitors", Field: "_kind", Equals: schedKindMonitor},
 		}},
 		{Label: "Show", Options: []ui.OrchestratorFilterOption{
 			{Label: "Everything"},
 			// Composed server-side; see addSchedulerFilterFlags.
 			{Label: "Needs attention", Field: "_attention"},
-			{Label: "At rest", Field: "_at_rest"},
+			{Label: "Stopped", Field: "_section", Equals: schedSectionStopped},
+			{Label: "Completed", Field: "_section", Equals: schedSectionDone},
 			// Straight off the visible column, no composition needed: a row
 			// with an objective has text there and a row without has none.
 			{Label: "With a goal", Field: "objective"},

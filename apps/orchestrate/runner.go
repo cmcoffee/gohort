@@ -308,7 +308,9 @@ func (pr *planRun) assemblePrompt() {
 	// is the most authoritative instruction in the turn. It is also
 	// byte-stable across a resident run, so it costs no cache.
 	t.machineToolList = machineToolNotes(pr.sess)
+	endMach := t.prep.step("machine")
 	pr.mach = t.enterMachine(pr.triggerMsg)
+	endMach()
 	t.emitMachineTrace() // the steps it walked, as chips, before the reply streams
 	// The round-shape preamble goes above the persona, once the step is known,
 	// so it names only the ways out this turn has (see roundShapePreamble).

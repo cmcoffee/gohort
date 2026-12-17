@@ -624,6 +624,11 @@ type OrchestratorNavItem struct {
 	// It is how one source renders as several titled lists — a summary view —
 	// without the menu growing an entry per list.
 	Layout string `json:"layout,omitempty"`
+	// SectionFrames draws each "_section" of a cards layout as a frame, its
+	// title and row count in a bar across the top, instead of a small
+	// heading over a run of cards. For a page whose sections are different
+	// states (running, stopped, done) a reader has to tell apart at a glance.
+	SectionFrames bool `json:"section_frames,omitempty"`
 	// Menu names the topbar dropdown this item appears in. Menus are built in
 	// the order their first item appears and labelled with this exact string,
 	// so the label is the panel's own name rather than a wrapper around it.

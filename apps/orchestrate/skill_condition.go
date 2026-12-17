@@ -125,7 +125,13 @@ func checkConditionalSkillsIn(t *chatTurn, skills []SkillRecord, userMsg string,
 			continue
 		}
 		checked = append(checked, s.Name)
-		if _, applies, _ := gate(s); !applies {
+		// Its own step on the prep clock: a check runs a model and the
+		// skill's tools before the turn's first round, and under the
+		// "prompt" phase alone a slow one read as a slow prompt.
+		end := t.prep.step("skill check " + s.Name)
+		_, applies, _ := gate(s)
+		end()
+		if !applies {
 			continue
 		}
 		if t.deliveredSkills == nil {

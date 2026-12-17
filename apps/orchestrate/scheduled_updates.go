@@ -744,6 +744,10 @@ func (fr *fireRun) preArm() {
 		// Visible where the user reads the task, not just in the log.
 		appendSessionDiag(fr.udb, p.AgentID, p.SessionID, "recurring-retired",
 			fmt.Sprintf("Recurring task %q is retiring after this fire: %s. It will not run again: recreate it if you still want it.", recurringName(p), fr.retireReason))
+		// Not on a manual Run now: it arms nothing and retires nothing.
+		if fr.reArm {
+			noteRecurringFinished(p, "ended: "+fr.retireReason)
+		}
 	}
 }
 
@@ -1381,6 +1385,7 @@ func (fr *fireRun) applyFinish() {
 	appendSessionDiag(fr.udb, p.AgentID, p.SessionID, "recurring-finished",
 		fmt.Sprintf("Recurring task %q ended itself on fire %d: %s", recurringName(p), p.FireCount+1, why))
 	recordScheduledDrop(p, RunOK, "Finished: "+why+". The run ended its schedule; it will not run again.")
+	noteRecurringFinished(p, "✓ finished: "+why)
 	dropRecurringTaskNotes(p)
 }
 
@@ -1433,6 +1438,8 @@ func (fr *fireRun) objectiveCheck() {
 			// is genuinely finished and retires like any capped task.
 			if fr.objStalled {
 				parkRecurringStalled(fr.armed, fmt.Sprintf("objective not met after %d attempt(s): %s", attempt, settled.Reason))
+			} else {
+				noteRecurringFinished(p, "✓ goal met: "+settled.Reason)
 			}
 		}
 		kind := "objective-not-met"

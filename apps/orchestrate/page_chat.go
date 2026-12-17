@@ -530,7 +530,7 @@ func chatAgentNav() []ui.OrchestratorNavItem {
 			}},
 		// Not on a sub-agent's page: its schedules are on its
 		// parent's Scheduler, with the rest of the family.
-		{Label: "Scheduler", Icon: "⏰", Pinned: true, AllAgents: true, HideFlag: "ORCH_SUB_AGENT_OF", Source: "api/console/scheduler", Layout: "cards", TitleField: "name", NoBadge: true,
+		{Label: "Scheduler", Icon: "⏰", Pinned: true, AllAgents: true, HideFlag: "ORCH_SUB_AGENT_OF", Source: "api/console/scheduler", Layout: "cards", TitleField: "name", NoBadge: true, SectionFrames: true,
 			// The count is of what needs attention, from a list built off the
 			// records alone: never the whole Scheduler (scheduler_load_test.go).
 			BadgeSource: "api/console/scheduler/attention", BadgeField: "_attention",
@@ -548,7 +548,7 @@ func chatAgentNav() []ui.OrchestratorNavItem {
 				// task rather than on the agent, because that is the whole scope
 				// of the notes: they end when the task does. It replaced Notes,
 				// which opened them as an editor, and Recent checks.
-				{Label: "View", Method: "client", URL: "orchestrate_view_task", OnlyIf: "_kind"},
+				{Label: "View", Method: "client", URL: "orchestrate_view_task", OnlyIf: "_kind", HideIf: "_finished"},
 				// Link groups (schedule_links.go): the group's own
 				// controls on its header row, the order and the way
 				// out on each member, and Link... on every row that
@@ -584,7 +584,7 @@ func chatAgentNav() []ui.OrchestratorNavItem {
 				{Label: "Relink", Method: "POST", URL: "api/console/monitors/relink", PickerSource: "api/console/agent-options?with_default=1", PickerTitle: "Relink (Default agent, or pick a specific one)", OnlyIf: "_relink_monitor"},
 				{Label: "Delete", Method: "DELETE", URL: "api/console/monitors/delete", Variant: "danger", OnlyIf: "_del_monitor", Confirm: "Delete this event monitor?"},
 				// Finished schedules: held past the 30-day cleanup, or let go.
-				schedActKeep, schedActUnkeep,
+				schedActKeep, schedActUnkeep, schedActRemoveFinished,
 			}},
 		// Permissions — pinned ABOVE the session list (it's an action
 		// queue, not browse-config), and combines BOTH pending
@@ -785,7 +785,7 @@ func chatFleetNav() []ui.OrchestratorNavItem {
 			RowActions: []ui.OrchestratorRowAction{
 				{Label: "View", Method: "client", URL: "orchestrate_view_task", OnlyIf: "_kind"},
 			}},
-		{Label: "Scheduler", Menu: "Fleet", AllAgents: true, Scope: "fleet", Source: "api/console/scheduler", Layout: "cards", TitleField: "name", NoBadge: true,
+		{Label: "Scheduler", Menu: "Fleet", AllAgents: true, Scope: "fleet", Source: "api/console/scheduler", Layout: "cards", TitleField: "name", NoBadge: true, SectionFrames: true,
 			// The count is of what needs attention, from a list built off the
 			// records alone: never the whole Scheduler (scheduler_load_test.go).
 			BadgeSource: "api/console/scheduler/attention", BadgeField: "_attention",
@@ -819,7 +819,7 @@ func chatFleetNav() []ui.OrchestratorNavItem {
 				{Label: "Relink", Method: "POST", URL: "api/console/monitors/relink", PickerSource: "api/console/agent-options?with_default=1", PickerTitle: "Relink (Default agent, or pick a specific one)", OnlyIf: "_relink_monitor"},
 				{Label: "Delete", Method: "DELETE", URL: "api/console/monitors/delete", Variant: "danger", OnlyIf: "_del_monitor", Confirm: "Delete this event monitor?"},
 				// Finished schedules: held past the 30-day cleanup, or let go.
-				schedActKeep, schedActUnkeep,
+				schedActKeep, schedActUnkeep, schedActRemoveFinished,
 			}},
 		// The durable record behind the live view: every scheduled,
 		// standing, monitor and dispatched run this user owns, newest
@@ -1063,6 +1063,9 @@ func (p *phaseTimer) reportOver(what string, threshold time.Duration) {
 var (
 	schedActKeep   = ui.OrchestratorRowAction{Label: "Keep", Method: "POST", URL: "api/console/scheduler/keep", OnlyIf: "_keep", IDField: "_ref"}
 	schedActUnkeep = ui.OrchestratorRowAction{Label: "Don't keep", Method: "POST", URL: "api/console/scheduler/unkeep", OnlyIf: "_unkeep", IDField: "_ref"}
+	// A finished recurring task's Completed row is only a note, so it can be
+	// cleared now rather than waiting out the thirty days.
+	schedActRemoveFinished = ui.OrchestratorRowAction{Label: "Remove", Method: "DELETE", URL: "api/console/scheduler/finished/remove", OnlyIf: "_finished", IDField: "_ref", Variant: "danger", Confirm: "Remove this finished task from the list? The task itself already ended."}
 )
 
 // The Scheduler's link-group buttons (schedule_links.go), named so both

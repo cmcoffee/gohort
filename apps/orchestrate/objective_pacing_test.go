@@ -402,6 +402,9 @@ func TestAFireWithNoGoalCanEndItsTask(t *testing.T) {
 	if !found {
 		t.Error("the ledger does not record that the task ended")
 	}
+	if rows := finishedRecurringRows("u", ff.agent.ID); len(rows) != 1 || !strings.Contains(rows[0]["state"].(string), "the package shipped") {
+		t.Errorf("the ended task is not listed under Completed: %+v", rows)
+	}
 }
 
 // A run that ended its task and then had nothing to post still ended it.
@@ -471,5 +474,20 @@ func TestTheFinishLeverNeedsAReason(t *testing.T) {
 	}
 	if why, ok := ask.get(); !ok || why != "it shipped" {
 		t.Errorf("the ask reads %q, %v", why, ok)
+	}
+}
+
+// A recurring task whose goal is met stops, and is listed under Completed
+// with the judge's reason: it is deleted, so nothing else would list it.
+func TestARecurringTaskThatMeetsItsGoalIsListedUnderCompleted(t *testing.T) {
+	ff := newFireFixture(t, noteCall("checked the tracker"), FakeTurn{Content: `{"verdict":"MET","reason":"the tracker shows it delivered"}`, Repeat: true})
+	ff.p.Until = "the package has been delivered"
+	ff.fire(true)
+	if q := ff.queued(); len(q) != 0 {
+		t.Fatalf("the goal was met but %d occurrence(s) are still armed", len(q))
+	}
+	rows := finishedRecurringRows("u", ff.agent.ID)
+	if len(rows) != 1 || !strings.Contains(rows[0]["state"].(string), "goal met") {
+		t.Errorf("the task that met its goal is not listed under Completed: %+v", rows)
 	}
 }
