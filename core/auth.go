@@ -643,18 +643,11 @@ func AuthGetInferredDisabled(db Database, username string) bool {
 	return user.InferredDisabled
 }
 
-// AuthGetPrivateModeForAgent returns the effective Private toggle for
-// the (user, agent) pair. Lookup precedence:
-//  1. per-agent override (PrivateModePerAgent[agentID]) if present → use it
-//  2. ANY per-agent overrides exist for this user (map non-empty) → agents
-//     without explicit entries default to false (per-agent INDEPENDENT semantic)
-//  3. NO per-agent overrides at all → fall back to global PrivateMode
-//     (back-compat for users who never used per-agent toggles)
-//
-// The first per-agent set promotes the user from "global single-source-of-truth"
-// to "per-agent independent." Without #2's gate, a stale global=true would
-// bleed across every agent until each got its own explicit override — which
-// breaks the "scoped to individual agents" mental model.
+// AuthGetPrivateModeForAgent is Private for one agent: the agent's own
+// setting when the person set it either way, else their Private mode by
+// default (PrivateMode, on the Account page). Setting it on one agent used
+// to end the default for every other agent, so Private mode by default
+// stopped working after one click.
 func AuthGetPrivateModeForAgent(db Database, username, agentID string) bool {
 	if agentID == "" {
 		return AuthGetPrivateMode(db, username)
@@ -665,9 +658,6 @@ func AuthGetPrivateModeForAgent(db Database, username, agentID string) bool {
 	}
 	if v, ok := user.PrivateModePerAgent[agentID]; ok {
 		return v
-	}
-	if len(user.PrivateModePerAgent) > 0 {
-		return false
 	}
 	return user.PrivateMode
 }
