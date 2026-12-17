@@ -497,6 +497,14 @@
     // not drawn as a button as well.
     var openedByColumn = {};
     (cfg.columns || []).forEach(function(c) { if (c.opens) openedByColumn[c.opens] = true; });
+    // What a column's value can open: a modal row action, or a client one
+    // (an app's own dialog, window.uiRegisterClientAction). Either way the
+    // value is the way in, and the action's own button is not drawn.
+    function opensFromColumn(act) {
+      if (!openedByColumn[act.label]) return false;
+      var kind = act.type, client = String(act.method || '').toLowerCase() === 'client';
+      return kind === 'modal' || (kind === 'button' && client);
+    }
     if (cfg.cards) {
       listEl.classList.add('ui-table-cards');
       if (cfg.cards === 'list') listEl.classList.add('ui-cards-list');
@@ -889,7 +897,9 @@
             var ob = el('button', {type: 'button', class: 'ui-table-opens' + (shown !== String(cellText) ? ' empty' : ''),
               title: (col.label || opener.label) + ': change', onclick: function(ev) {
                 ev.stopPropagation();
-                openRowModal(opener, rec);
+                if (opener.type === 'modal') { openRowModal(opener, rec); return; }
+                var fn = window.UIClientActions && window.UIClientActions[opener.post_to];
+                if (typeof fn === 'function') fn({record: rec, button: ob, reload: function(){ reload(true); }});
               }}, [shown]);
             cell.appendChild(ob);
             cellHost(col).appendChild(cell);
@@ -969,7 +979,7 @@
         (cfg.row_actions || []).forEach(function(act, ai) {
           if (act.leading) return;
           if (!cfg.cards && Number(act.line) === 2) return; // on the second line
-          if (act.type === 'modal' && openedByColumn[act.label]) return; // its column opens it
+          if (opensFromColumn(act)) return; // its column opens it
           if (act.group) {
             if (!actionGroups[act.group]) { actionGroups[act.group] = []; actionGroupOrder.push(act.group); }
             actionGroups[act.group].push({act: act, ai: ai});
@@ -1232,11 +1242,11 @@
     }
     function openedAction(label) {
       var found = null;
-      (cfg.row_actions || []).forEach(function(a) { if (!found && a.type === 'modal' && a.label === label) found = a; });
+      (cfg.row_actions || []).forEach(function(a) { if (!found && a.label === label && opensFromColumn(a)) found = a; });
       return found;
     }
     function appendAction(parent, act, ai, rec, rowKey, rowEl) {
-      if (act.type === 'modal' && openedByColumn[act.label]) return;
+      if (opensFromColumn(act)) return;
       // Conditional rendering: skip when only_if field is falsy or
       // when hide_if field is truthy. Either gate alone is enough.
       if (act.only_if && !lookup(rec, act.only_if)) return;

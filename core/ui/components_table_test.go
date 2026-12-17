@@ -105,6 +105,7 @@ var actionsWrap = {kids: [], style: {}, get firstChild() { return this.kids[0]; 
   get scrollWidth() { return this.kids.reduce(function(a, k) { return a + k.w; }, 0); },
   get clientWidth() { return wrapW; }};
 var rec = {}, rowKey = 'name', row = {};
+function opensFromColumn() { return false; }
 function appendAction(parent, act) { if (act.only_if && !rec[act.only_if]) return; parent.kids.push({label: act.label, w: 100}); }
 function appendActionMenu(parent, group, items) { parent.kids.push({label: group + '[' + items.map(function(it){ return it.act.label; }).join(',') + ']', w: 90}); }
 function shown() { return actionsWrap.kids.map(function(k){ return k.label; }).join(' '); }
@@ -411,7 +412,7 @@ if (!process.exitCode) console.log('OK');
 }
 
 // A value that opens its own setting (Col.Opens): the column names a modal
-// row action, the value becomes the way into it (a blank one reads Empty, so
+// row action (or a client one, which the app draws), the value becomes the way into it (a blank one reads Empty, so
 // the way in is there before anything is set), and the action is not drawn
 // as a button as well. Where the action is left out for a row, the value is
 // plain text.
@@ -426,8 +427,10 @@ func TestAValueOpensItsOwnSetting(t *testing.T) {
 	}
 	js := string(b)
 	for what, want := range map[string]string{
-		"the opened action is not a button":        "if (act.type === 'modal' && openedByColumn[act.label]) return;",
-		"nor folded under More":                    "if (act.type === 'modal' && openedByColumn[act.label]) return; // its column opens it",
+		"the opened action is not a button":        "      if (opensFromColumn(act)) return;\n",
+		"nor folded under More":                    "if (opensFromColumn(act)) return; // its column opens it",
+		"a client action opens too":                "return kind === 'modal' || (kind === 'button' && client);",
+		"the value runs a client action":           "if (typeof fn === 'function') fn({record: rec, button: ob, reload: function(){ reload(true); }});",
 		"a blank value still offers the way in":    "(col.empty || 'None')",
 		"the value opens the action's dialog":      "openRowModal(opener, rec);",
 		"an action left out for a row leaves text": "if (opener && ((opener.only_if && !lookup(rec, opener.only_if)) || (opener.hide_if && lookup(rec, opener.hide_if)))) opener = null;",

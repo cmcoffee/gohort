@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
@@ -137,6 +138,16 @@ func TestEveryToolCardShowsTheSameControls(t *testing.T) {
 	if tbl == nil {
 		t.Fatal("no tools table")
 	}
+	// Who can use it opens from the card's Agents value, not a button.
+	opened := map[string]bool{}
+	for _, c := range tbl["columns"].([]any) {
+		if o, _ := c.(map[string]any)["opens"].(string); o != "" {
+			opened[o] = true
+		}
+	}
+	if !opened["Agents"] {
+		t.Error("a tool card's Agents value does not open who can use it")
+	}
 	var shown []string
 	for _, a := range tbl["row_actions"].([]any) {
 		m := a.(map[string]any)
@@ -144,7 +155,7 @@ func TestEveryToolCardShowsTheSameControls(t *testing.T) {
 		if m["type"] == "toggle" {
 			label = "switch"
 		}
-		if g, _ := m["group"].(string); g == toolMoreMenu {
+		if g, _ := m["group"].(string); g == toolMoreMenu || opened[label] {
 			continue
 		}
 		shown = append(shown, label)
@@ -223,5 +234,32 @@ func TestEverySkillCardShowsTheSameControls(t *testing.T) {
 	}
 	if strings.Join(more, ",") != "Export,Delete" {
 		t.Errorf("More holds %v, want only Export and Delete", more)
+	}
+}
+
+// Who can use a tool is its card's Agents value, in the words of the choice,
+// and its own dialog; Security no longer carries it.
+func TestAToolsAgentsAreOnItsCard(t *testing.T) {
+	for _, c := range []struct {
+		tool TempTool
+		want string
+	}{
+		{TempTool{}, "All my agents"},
+		{TempTool{BoundOnly: true}, "Apps only"},
+		{TempTool{BuilderOnly: true}, "Builder only"},
+	} {
+		if got := poolAgentLine(c.tool); got != c.want {
+			t.Errorf("poolAgentLine(%+v) = %q, want %q", c.tool, got, c.want)
+		}
+	}
+	sec, who := toolSecurityJS(), toolWhoJS()
+	if strings.Contains(sec, "who(body);") || strings.Contains(sec, "'Who can use it'") {
+		t.Error("Security still draws who can use it")
+	}
+	if !strings.Contains(who, "mount: function(body){ who(body); }") {
+		t.Error("the Agents dialog does not draw who can use it")
+	}
+	if !strings.Contains(sec, "heading(body, 'How it runs')") || !strings.Contains(sec, "toolbox") {
+		t.Error("Security lost a section it keeps")
 	}
 }

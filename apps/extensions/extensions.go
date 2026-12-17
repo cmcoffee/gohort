@@ -731,11 +731,24 @@ func (lt *toolList) ownRows() {
 			SharedWith: sharedWithSummary(p.SharedWith),
 			Disabled:   p.Tool.Disabled, BuilderOnly: p.Tool.BuilderOnly, BoundOnly: p.Tool.BoundOnly, NoUnattended: p.Tool.NoUnattended,
 			Pool: true, Deletable: true, DisableOK: true,
+			AgentList: poolAgentLine(p.Tool),
 			Group: "In my pool (all my agents)",
 		}
 		lt.shareState(&r, p)
 		lt.rows = append(lt.rows, r)
 	}
+}
+
+// poolAgentLine is a pool tool's Agents value on its card, in the words of
+// its Who can use it choice: kept to apps, to Builder, or every agent.
+func poolAgentLine(t TempTool) string {
+	switch {
+	case t.BoundOnly:
+		return "Apps only"
+	case t.BuilderOnly:
+		return "Builder only"
+	}
+	return "All my agents"
 }
 
 // shareState fills a row's place in the deployment catalog from the
@@ -2090,7 +2103,7 @@ func (T *Extensions) servePage(w http.ResponseWriter, r *http.Request) {
 	// user's own reusable things live, and the things they build are not
 	// all this app's to know about — a machine belongs to orchestrate and
 	// renders here without this file learning what one is.
-	head := ui.NewHead().ClientAction("tool_security", toolSecurityJS()).
+	head := ui.NewHead().ClientAction("tool_security", toolSecurityJS()).ClientAction("tool_who", toolWhoJS()).
 		ClientAction("category_security", categorySecurityJS).
 		// Export and Import go through the shared bundle client (core
 		// ArtifactClientJS) against the person's own account endpoints.
@@ -2352,7 +2365,8 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						// (every agent) and an orphan (none), where the group
 						// heading says so, and a blank field is left out.
 						{Field: "mode", Label: "Kind", Card: "field"},
-						{Field: "agent_list", Label: "Agents", Card: "field"},
+						// Who can use it, opened from the value (toolWhoJS).
+						{Field: "agent_list", Label: "Agents", Card: "field", Opens: "Agents", Empty: "None, choose"},
 					},
 					RowActions: []ui.RowAction{
 						// Every card shows the same few controls: the switch, View
@@ -2426,11 +2440,12 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						// only appear on draft rows, and every pool-only action below is
 						// hidden from them — a draft has no pool record to lock, disable,
 						// publish or delete, so those would just fail confusingly.
-						// Security: who can use it, how it runs (never unattended,
-						// ask first, lock) and who it is shared with, in one panel
-						// (tool_security.go). It replaced Access and Share with users.
+						// Security: how it runs (never unattended, ask first, lock)
+						// and who it is shared with, in one panel (tool_security.go).
+						// Which agents use it is the card's Agents value.
 						{Type: "button", Label: "Security", Method: "client",
 							PostTo: "tool_security"},
+						{Type: "button", Label: "Agents", Method: "client", PostTo: "tool_who"},
 						// Confirm — vouch for a tool the assistant authored. Only on
 						// unconfirmed rows; it clears the mark without moving the tool.
 						{Type: "button", Label: "Confirm", Method: "POST",
@@ -2840,6 +2855,42 @@ func toolAccessName(c *jsonapi.Call) (string, error) {
 // and the share picker is core/ui's own component, mounted from its Go
 // definition; this only knows which endpoints to talk to.
 func toolSecurityJS() string {
+	return toolDialogJS(`window.uiOpenSimpleModal({
+    title: 'Security: ' + name,
+    width: '600px',
+    mount: function(body){
+      heading(body, 'How it runs');
+      pills(body, '&section=run');
+      if (r.mode === 'toolbox') {
+        heading(body, 'Replies may ask for');
+        steps(body);
+      }
+      if (r.pool && window.uiMountComponent) {
+        heading(body, 'Other people');
+        var cfg = JSON.parse(JSON.stringify(` + toolSharePickerJSON() + `).split('__NAME__').join(encodeURIComponent(name)));
+        var host = document.createElement('div');
+        body.appendChild(host);
+        window.uiMountComponent(cfg, host);
+      }
+    }
+  });`)
+}
+
+// toolWhoJS is the dialog a tool card's Agents value opens: who can use the
+// tool, all of the person's agents, only some, or apps only. It was a section
+// of Security; on the card it is read where it is changed, as a skill's
+// Agents is.
+func toolWhoJS() string {
+	return toolDialogJS(`window.uiOpenSimpleModal({
+    title: 'Who can use ' + name,
+    width: '520px',
+    mount: function(body){ who(body); }
+  });`)
+}
+
+// toolDialogJS is a tool's dialog script: the helpers each section draws
+// with, then open, which opens the dialog and mounts the sections it wants.
+func toolDialogJS(open string) string {
 	return `function(ctx){
   var r = (ctx && ctx.record) || {};
   var name = r.name;
@@ -3064,27 +3115,7 @@ func toolSecurityJS() string {
     }
     load();
   }
-  window.uiOpenSimpleModal({
-    title: 'Security: ' + name,
-    width: '600px',
-    mount: function(body){
-      heading(body, 'How it runs');
-      pills(body, '&section=run');
-      heading(body, 'Who can use it');
-      who(body);
-      if (r.mode === 'toolbox') {
-        heading(body, 'Replies may ask for');
-        steps(body);
-      }
-      if (r.pool && window.uiMountComponent) {
-        heading(body, 'Other people');
-        var cfg = JSON.parse(JSON.stringify(` + toolSharePickerJSON() + `).split('__NAME__').join(encodeURIComponent(name)));
-        var host = document.createElement('div');
-        body.appendChild(host);
-        window.uiMountComponent(cfg, host);
-      }
-    }
-  });
+  ` + open + `
 }`
 }
 

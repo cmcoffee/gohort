@@ -203,6 +203,8 @@ type Col struct {
 	// is then not drawn as a button as well, so a setting a card shows is
 	// changed where it is read, not from a menu beside Delete. Where the
 	// action's OnlyIf/HideIf leave it out for a row, the value is plain text.
+	// It may also name a client row action (Method "client"), for a
+	// setting the app draws itself.
 	Opens string `json:"opens,omitempty"`
 	// Empty is what a column that Opens shows when the value is blank, so the
 	// way in is there before anything is set. Default "None".
