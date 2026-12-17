@@ -145,19 +145,17 @@ func toggleLabel(label string) string { return boolOffSuffixRE.ReplaceAllString(
 func buildTunableSections() []ui.Section {
 	var order []string
 	byCat := map[string][]ui.FormField{}
-	// The app panes showing knobs from each category: those forms write the
-	// same keys, so this category's form reloads when one of them saves.
-	paneSources := map[string][]string{}
-	seenPane := map[string]bool{}
+	homed := homedTunables()
 	for _, s := range AllTunableSpecs() {
+		// Shown beside what it tunes (tuningHomes), or on its app's own page:
+		// one place for each knob.
+		if homed[s.Key] || (s.App != "" && isListableApp(s.App)) {
+			continue
+		}
 		if _, seen := byCat[s.Category]; !seen {
 			order = append(order, s.Category)
 		}
 		byCat[s.Category] = append(byCat[s.Category], tunableField(s))
-		if s.App != "" && isListableApp(s.App) && !seenPane[s.Category+"\x00"+s.App] {
-			seenPane[s.Category+"\x00"+s.App] = true
-			paneSources[s.Category] = append(paneSources[s.Category], tuningSourceForApp(s.App))
-		}
 	}
 	// One category per SECTION, so the framework's SectionNav renders the Tuning
 	// tab as a compact left-rail side-index of areas (Model calls, Images,
@@ -176,7 +174,6 @@ func buildTunableSections() []ui.Section {
 			ResetLabel:   "Revert to defaults",
 			ResetConfirm: "Revert the " + cat + " settings to their built-in defaults?",
 			Fields:       append(byCat[cat], tuningExtraFields[cat]...),
-			RefreshOn:    paneSources[cat],
 		}
 		if panes := tuningExtraPanes[cat]; len(panes) > 0 {
 			body = ui.Stack{Children: append([]ui.Component{body}, panes...)}
@@ -195,12 +192,7 @@ func buildTunableSections() []ui.Section {
 // tuningExtraFields are settings on the shared record that are not tunables
 // but are about a category's subject, so they sit in its form. Revert to
 // defaults covers tunables only, and says nothing of these.
-var tuningExtraFields = map[string][]ui.FormField{
-	"Storage & retention": {
-		{Field: "fetch_cache_quota_mb", Label: "Fetch cache quota (MB)", Type: "number",
-			Min: 0, Max: 10240, Help: "Disk budget for the URL fetch cache. 0 disables caching. Not covered by Revert to defaults."},
-	},
-}
+var tuningExtraFields = map[string][]ui.FormField{}
 
 // tuningExtraPanes are settings kept in a store of their own that are about a
 // category's subject. Each was a one-form section on another tab; here it is
@@ -217,19 +209,22 @@ var tuningExtraPanes = map[string][]ui.Component{
 				Detail: "Default 50, so a 200K-window worker targets about 100K of history. Lower means faster prefill and more aggressive elision of old tool results; higher means more retained context and slower prefill. Clamped to 25-90.\n\nLower it when long sessions push prefill latency or thrash the LLM's prompt cache; raise it when the model needs to remember more context across rounds."},
 		},
 	}},
-	"Integrations": {ui.FormPanel{
-		Source: "api/network",
-		Fields: []ui.FormField{
-			{Type: "header", Label: "Research sources and search APIs"},
-			{Field: "connect_timeout_seconds", Label: "Connect timeout (seconds)",
-				Type: "number", Min: 1, Max: 120, Placeholder: "10",
-				Help: "TCP + TLS connection timeout. Default 10. Not covered by Revert to defaults."},
-			{Field: "request_timeout_seconds", Label: "Request timeout (seconds)",
-				Type: "number", Min: 1, Max: 300, Placeholder: "15",
-				Help:   "Per-read I/O timeout for HTTP response bodies. Default 15. Not covered by Revert to defaults.",
-				Detail: "Raise them when working against slow upstreams; lower them to fail fast in a tight loop."},
-		},
-	}},
+}
+
+// networkTimeoutsPane is the research sources' and search APIs' HTTP
+// timeouts, kept in a store of their own; shown on Research Sources.
+var networkTimeoutsPane = ui.FormPanel{
+	Source: "api/network",
+	Fields: []ui.FormField{
+		{Type: "header", Label: "Advanced: timeouts", Collapsed: true},
+		{Field: "connect_timeout_seconds", Label: "Connect timeout (seconds)",
+			Type: "number", Min: 1, Max: 120, Placeholder: "10",
+			Help: "TCP + TLS connection timeout. Default 10."},
+		{Field: "request_timeout_seconds", Label: "Request timeout (seconds)",
+			Type: "number", Min: 1, Max: 300, Placeholder: "15",
+			Help:   "Per-read I/O timeout for HTTP response bodies. Default 15.",
+			Detail: "Raise them when working against slow upstreams; lower them to fail fast in a tight loop."},
+	},
 }
 
 // tunableFieldsFor is the named knobs as form fields, for a section on another
@@ -304,28 +299,45 @@ func tuningSourceForApp(app string) string {
 	return "api/settings?app=" + app
 }
 
+// appPlainTunables are an app's knobs a person is likely to change, shown at
+// the top of its form; the rest fold under their category's closed header.
+var appPlainTunables = map[string]bool{
+	"tune_graph_extract":         true,
+	"tune_servitor_isolated":     true,
+	"tune_dispatch_fanout_lanes": true,
+	"tune_conflict_detection":    true,
+}
+
 // appTuningForm is the knobs one app has claimed, as a form over the same keys
-// the Tuning tab writes. Nil when the app has claimed none.
+// the Tuning tab writes; this page is their only place. Nil when the app has
+// claimed none, or each has a home on an admin page.
 //
 // Headed by category because an app's knobs still span subjects (orchestrate
 // has limits, timeouts and memory knobs), and the category is what each one is
 // called on the Tuning tab, which is the other place an operator will look.
 func appTuningForm(app string) *ui.FormPanel {
-	specs := TunablesForApp(app)
-	if len(specs) == 0 {
-		return nil
-	}
+	homed := homedTunables()
 	var order []string
+	var fields []ui.FormField
 	byCat := map[string][]ui.FormField{}
-	for _, s := range specs {
+	for _, s := range TunablesForApp(app) {
+		if homed[s.Key] {
+			continue // shown beside what it tunes, on an admin page
+		}
+		if appPlainTunables[s.Key] {
+			fields = append(fields, tunableField(s))
+			continue
+		}
 		if _, seen := byCat[s.Category]; !seen {
 			order = append(order, s.Category)
 		}
 		byCat[s.Category] = append(byCat[s.Category], tunableField(s))
 	}
-	var fields []ui.FormField
+	if len(fields)+len(byCat) == 0 {
+		return nil
+	}
 	for _, cat := range order {
-		fields = append(fields, ui.FormField{Type: "header", Label: cat})
+		fields = append(fields, ui.FormField{Type: "header", Label: cat, Collapsed: true})
 		fields = append(fields, byCat[cat]...)
 	}
 	// Saves go to the app's own source rather than api/settings: a save
@@ -539,6 +551,9 @@ func (a *AdminApp) serveAdminPage(w http.ResponseWriter, r *http.Request, tab st
 		page.Sections[i].Group = sectionTab(t, page.Sections[i].Group)
 		if page.Sections[i].Group == "" {
 			page.Sections[i].Group = "General"
+		}
+		if h, ok := tuningHomes[t]; ok && page.Sections[i].Group != tuningTab && page.Sections[i].Group != AppsTabGroup {
+			page.Sections[i].Body = h.attach(page.Sections[i].Body)
 		}
 		if wideSections[t] {
 			page.Sections[i].Wide = true

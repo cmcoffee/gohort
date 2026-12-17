@@ -22,13 +22,20 @@ func TestSignInTunablesAreRegistered(t *testing.T) {
 }
 
 // Site Settings was split into Site and Sign-in. Every field it had is on one
-// of them or, for the fetch cache quota, on the Tuning tab's Storage &
-// retention form: a split that drops a field leaves a setting with no screen.
+// of them or, for the fetch cache quota, beside Reclaim space: a split that
+// drops a field leaves a setting with no screen.
 func TestSiteSettingsFieldsAllHaveAHome(t *testing.T) {
 	a := &AdminApp{}
 	shown := map[string]bool{}
 	for _, sec := range append(a.systemSections(), buildTunableSections()...) {
 		for _, fp := range formPanelsIn(sec.Body) {
+			for _, f := range fp.Fields {
+				shown[f.Field] = true
+			}
+		}
+	}
+	for _, h := range tuningHomes {
+		for _, fp := range formPanelsIn(h.attach(nil)) {
 			for _, f := range fp.Fields {
 				shown[f.Field] = true
 			}
@@ -46,16 +53,23 @@ func TestSiteSettingsFieldsAllHaveAHome(t *testing.T) {
 	}
 }
 
-// Network Timeouts and Agent Loop Tuning were one-form sections on other tabs;
-// they are panes on their Tuning categories now, still saving to their own
-// stores.
+// Network Timeouts and Agent Loop Tuning were one-form sections on other tabs.
+// The history budget is a pane on its Tuning category, and the network
+// timeouts sit beside Research Sources; both still save to their own stores.
 func TestRelocatedPanesAreOnTheirCategories(t *testing.T) {
-	want := map[string]string{"api/network": "Integrations", "api/agent-loop-tuning": "Turns & context"}
+	want := map[string]string{"api/network": "Research Sources", "api/agent-loop-tuning": "Turns & context"}
 	found := map[string]string{}
 	for _, sec := range buildTunableSections() {
 		for _, fp := range formPanelsIn(sec.Body) {
 			if _, ok := want[fp.Source]; ok {
 				found[fp.Source] = sec.Title
+			}
+		}
+	}
+	for title, h := range tuningHomes {
+		for _, fp := range formPanelsIn(h.attach(nil)) {
+			if _, ok := want[fp.Source]; ok {
+				found[fp.Source] = title
 			}
 		}
 	}

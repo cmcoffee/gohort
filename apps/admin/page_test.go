@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
-	"github.com/cmcoffee/gohort/core/ui"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -188,28 +187,29 @@ func TestAppTuningFormShape(t *testing.T) {
 	}
 }
 
-// The Tuning tab's category form must reload when an app pane holding one of
-// its knobs saves, or the two show different values for one key.
-func TestTuningCategoryListensToAppPanes(t *testing.T) {
+// An app's knob is on its own page and not on the Tuning tab as well: two
+// forms over one key showed two values whenever one of them saved.
+func TestAnAppsKnobIsOnlyOnItsPage(t *testing.T) {
 	RegisterApp(fakeWebApp{path: "/panetunelisted"})
 	RegisterTunable(TunableSpec{Key: "tune_panetunelisted", Category: "PaneTuneCat", Label: "L",
 		App: "/panetunelisted", Kind: KindInt, Default: 1, Min: 1, Max: 9})
-
-	want := tuningSourceForApp("/panetunelisted")
 	for _, sec := range buildTunableSections() {
-		if sec.Title != "PaneTuneCat" {
-			continue
-		}
-		fp, ok := sec.Body.(ui.FormPanel)
-		if !ok {
-			t.Fatalf("category body = %T", sec.Body)
-		}
-		for _, src := range fp.RefreshOn {
-			if src == want {
-				return
+		for _, fp := range formPanelsIn(sec.Body) {
+			for _, f := range fp.Fields {
+				if f.Field == "tune_panetunelisted" {
+					t.Fatalf("the app's knob is on the Tuning tab too, under %q", sec.Title)
+				}
 			}
 		}
-		t.Fatalf("category form refresh_on = %v, missing %q", fp.RefreshOn, want)
 	}
-	t.Fatal("category section not built")
+	fp := appTuningForm("/panetunelisted")
+	if fp == nil {
+		t.Fatal("the app's page has no tuning form")
+	}
+	for _, f := range fp.Fields {
+		if f.Field == "tune_panetunelisted" {
+			return
+		}
+	}
+	t.Fatal("the app's knob is not on its page")
 }
