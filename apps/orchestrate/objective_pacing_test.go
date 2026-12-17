@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -357,5 +358,118 @@ func TestAMetMonitorGoalDropsThePacingAsk(t *testing.T) {
 	}
 	if !cur.NextAttemptAt.IsZero() || cur.NextAttemptWhy != "" {
 		t.Errorf("a stopped monitor carries a pacing ask for a check it will never make: %+v", cur)
+	}
+}
+
+// offeredFinish reports whether any call the scripted model got offered the
+// finish lever.
+func offeredFinish(f *FakeLLM) bool {
+	for i := 0; i < f.Calls(); i++ {
+		for _, td := range f.Config(i).Tools {
+			if td.Name == finishScheduleTool {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+func finishCall(why string) FakeTurn {
+	return FakeTurn{ToolCalls: []ToolCall{{ID: "f1", Name: finishScheduleTool, Args: map[string]any{"why": why}}}}
+}
+
+// "Check every hour and tell me when it ships" had nothing that could ever end
+// it: the run that saw it ship can now end the task, and it does not fire again.
+func TestAFireWithNoGoalCanEndItsTask(t *testing.T) {
+	ff := newFireFixture(t, finishCall("the package shipped on Tuesday"), FakeTurn{Content: "It shipped on Tuesday.", Repeat: true})
+	ff.fire(true)
+	if !offeredFinish(ff.llm) {
+		t.Fatal("a scheduled fire of a task with no goal was not offered the finish lever")
+	}
+	if q := ff.queued(); len(q) != 0 {
+		t.Errorf("the task ended itself but %d occurrence(s) are still armed", len(q))
+	}
+	cards := ff.cards()
+	if len(cards) != 1 || !strings.Contains(cards[0].ReportDetail, "finished, it will not run again: the package shipped") {
+		t.Errorf("the card does not say the task ended: %+v", cards)
+	}
+	found := false
+	for _, r := range ListRuns(RootDB, "u", RunFilter{Task: ff.p.Name}) {
+		if strings.Contains(r.Summary, "Finished: the package shipped") {
+			found = true
+		}
+	}
+	if !found {
+		t.Error("the ledger does not record that the task ended")
+	}
+}
+
+// A run that ended its task and then had nothing to post still ended it.
+func TestASilentFireStillEndsItsTask(t *testing.T) {
+	ff := newFireFixture(t, finishCall("the vendor closed the ticket"), FakeTurn{Content: "", Repeat: true})
+	ff.fire(true)
+	if q := ff.queued(); len(q) != 0 {
+		t.Errorf("a fire with no reply asked to end its task, and %d occurrence(s) are still armed", len(q))
+	}
+}
+
+// Where a goal is judged, the run does not get to declare it done; and a Run
+// now, which never touches the schedule, is not offered the lever either.
+func TestTheFinishLeverIsOnlyWhereNothingElseEndsTheTask(t *testing.T) {
+	ff := newFireFixture(t, FakeTurn{Content: "Checked.", Repeat: true})
+	ff.p.Until = "the package has shipped"
+	ff.fire(true)
+	if offeredFinish(ff.llm) {
+		t.Error("a task with a goal was offered the finish lever")
+	}
+
+	manual := newFireFixture(t, FakeTurn{Content: "Checked.", Repeat: true})
+	manual.fire(false)
+	if offeredFinish(manual.llm) {
+		t.Error("a Run now was offered the finish lever")
+	}
+}
+
+// A scheduled agent with no goal ends itself the way one that reached its end
+// does: stopped, filed as done, with the run's own reason.
+func TestAStandingRunWithNoGoalCanEndItsSchedule(t *testing.T) {
+	root := depStores(t, "alice")
+	fake := &FakeLLM{Turns: []FakeTurn{finishCall("the release is out"), {Content: "The release is out.", Repeat: true}}}
+	app := &OrchestrateApp{AppCore: AppCore{DB: root, LLM: fake}}
+	orchRef = app
+	registerStandingRunner(app)
+	t.Cleanup(func() { RegisterStandingRunner(nil); RegisterStandingReporter(nil) })
+	saveAgent(UserDB(root, "alice"), AgentRecord{ID: "a-rel", Owner: "alice", Name: "Releases", OrchestratorPrompt: "Watch for the release."})
+	SaveStandingAgent(RootDB, StandingAgent{Owner: "alice", Name: "Release watch", AgentID: "a-rel", Mission: "Check whether the release is out.", IntervalSeconds: 3600})
+
+	if _, err := RunStandingAgentNow(context.Background(), RootDB, "alice", "Release watch"); err != nil {
+		t.Fatal(err)
+	}
+	sa, ok := GetStandingAgent(RootDB, "alice", "Release watch")
+	if !ok {
+		t.Fatal("the schedule is gone")
+	}
+	if !sa.Paused || sa.StopCause != StoppedByEnd || sa.StopNote != "the release is out" || !standingDone(sa) {
+		t.Errorf("the schedule did not end as done: paused=%v cause=%q note=%q", sa.Paused, sa.StopCause, sa.StopNote)
+	}
+}
+
+func TestTheFinishLeverNeedsAReason(t *testing.T) {
+	if finishTool(nil) != nil {
+		t.Error("no ask, yet the lever was mounted")
+	}
+	ask := &finishAsk{}
+	tool := finishTool(ask)[0]
+	if _, err := tool.Handler(context.Background(), map[string]any{}); err == nil {
+		t.Error("ending a schedule with no reason was accepted")
+	}
+	if _, ok := ask.get(); ok {
+		t.Error("a refused call still recorded an ask")
+	}
+	if _, err := tool.Handler(context.Background(), map[string]any{"why": "it shipped"}); err != nil {
+		t.Fatal(err)
+	}
+	if why, ok := ask.get(); !ok || why != "it shipped" {
+		t.Errorf("the ask reads %q, %v", why, ok)
 	}
 }

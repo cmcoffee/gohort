@@ -520,6 +520,7 @@ func fireOrchestrateUpdate(ctx context.Context, p orchUpdatePayload, reArm bool)
 	}
 	fr.runLoop()
 	fr.countWork()
+	fr.applyFinish()
 	fr.prepareRecord()
 	if !fr.reportable() {
 		return fr.ret
@@ -616,8 +617,13 @@ type fireRun struct {
 	objStopped  bool
 	objStalled  bool
 	pacedLine   string
-	hitCap      bool
-	detail      string
+	// finish is the ask of a run of a task with no goal to end it
+	// (finishTool); finished and finishLine are what came of it.
+	finish     *finishAsk
+	finished   bool
+	finishLine string
+	hitCap     bool
+	detail     string
 	// ret is what an early return hands back, parked by exit.
 	ret error
 }
@@ -818,7 +824,7 @@ func (fr *fireRun) buildPrompt() {
 			fireContent += "\n\n" + spokenReplyNote
 		}
 	}
-	// What earlier attempts tried, for an objective on its second or later fire.
+	// The goal and what earlier attempts tried, for an objective.
 	// Placed last, in the volatile tail beside the time context: recency is
 	// where it belongs and the tail never caches anyway.
 	if block := objectiveAttemptsBlock(p.objective()); block != "" {
@@ -945,6 +951,14 @@ func (fr *fireRun) buildToolkit() {
 	// for. The ask is read after the loop, in the objective block below.
 	fr.pacingAsk = &pacing.Ask{}
 	fr.tools = append(fr.tools, pacingTool(p, fr.pacingAsk, fr.reArm)...)
+	// The other end of that: a task with NO goal may end itself, since
+	// nothing else ever would. Scheduled fires only, as for pacing; a manual
+	// Run now leaves the schedule alone, and a background task's wake has no
+	// schedule to end.
+	if fr.reArm && strings.TrimSpace(p.Until) == "" && !isTaskWake(p.Prompt) {
+		fr.finish = &finishAsk{}
+		fr.tools = append(fr.tools, finishTool(fr.finish)...)
+	}
 	// The other thing a fire can leave behind. Mounted here rather than on the
 	// `recurring` group for the same reason the pacing lever is: the turn that
 	// can use it is this one, and a Fleet agent never gets that group.
@@ -1338,6 +1352,38 @@ func (fr *fireRun) reportable() bool {
 	return true
 }
 
+// applyFinish ends the task when the run asked to (finishTool). Right after
+// the loop, before anything that may end the fire early: a run that ended its
+// task and had nothing else to say still ended it.
+//
+// The successor was armed before the run, so ending is cancelling it, exactly
+// as a met objective does. A run that failed does not get to end its task: the
+// failure is the news, and the owner decides.
+func (fr *fireRun) applyFinish() {
+	why, ok := fr.finish.get()
+	if !ok {
+		return
+	}
+	p := fr.p
+	if fr.runErr != nil {
+		Log("[orchestrate/scheduled] task %q asked to finish, but the fire failed (%v): it keeps its schedule", recurringName(p), fr.runErr)
+		return
+	}
+	if fr.armedID != "" {
+		if err := CancelOrchestrateUpdate(p.SessionID, fr.armedID); err != nil {
+			Log("[orchestrate/scheduled] task %q asked to finish, but its next fire could not be cancelled: %v", recurringName(p), err)
+			return
+		}
+	}
+	fr.finished = true
+	fr.finishLine = "finished, it will not run again: " + why
+	Log("[orchestrate/scheduled] task %q finished itself after fire %d: %s", recurringName(p), p.FireCount+1, why)
+	appendSessionDiag(fr.udb, p.AgentID, p.SessionID, "recurring-finished",
+		fmt.Sprintf("Recurring task %q ended itself on fire %d: %s", recurringName(p), p.FireCount+1, why))
+	recordScheduledDrop(p, RunOK, "Finished: "+why+". The run ended its schedule; it will not run again.")
+	dropRecurringTaskNotes(p)
+}
+
 func (fr *fireRun) objectiveCheck() {
 	p := fr.p
 	// Objective check (docs/design/loop-objectives.md): a task carrying an `until` is
@@ -1553,6 +1599,9 @@ func (fr *fireRun) composeDetail() {
 	}
 	// A fire that moved its own successor accounts for it where the owner is
 	// already reading, rather than leaving a next-run time nobody chose.
+	if fr.finishLine != "" {
+		fr.detail += " - " + fr.finishLine
+	}
 	if fr.pacedLine != "" {
 		fr.detail += " - " + fr.pacedLine
 	}
@@ -1715,7 +1764,7 @@ func (fr *fireRun) noteGuardrailStop(rule string) {
 
 func (fr *fireRun) renewArmed() {
 	p := fr.p
-	if fr.reArm && fr.armedID != "" && !fr.objStopped {
+	if fr.reArm && fr.armedID != "" && !fr.objStopped && !fr.finished {
 		// Productive fire — reaching here means toolTrace was non-empty (a
 		// preamble-only fire returns at the guard above), so the task did real
 		// work this cycle. Renew the idle clock ON THE ALREADY-ARMED next

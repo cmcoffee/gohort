@@ -416,6 +416,13 @@ func registerOperatorWake(app *OrchestrateApp) {
 			// lever, and marked on the context so this fire carries the
 			// MONITOR's notes rather than the agent's own block.
 			tnotes := monitorTaskNotes(m)
+			// A monitor with no stopping condition may be ended by the turn
+			// it woke (finishTool): "tell me when it ships" was otherwise
+			// told every time after it shipped, too.
+			var finishReq *finishAsk
+			if strings.TrimSpace(m.Until) == "" {
+				finishReq = &finishAsk{}
+			}
 			// A run in a session replaces the one already running there. A
 			// wake landing in the thread the owner is typing in would stop
 			// their turn mid-reply, so it waits for the thread instead.
@@ -425,13 +432,17 @@ func registerOperatorWake(app *OrchestrateApp) {
 				SubSessionID: wakeTarget, Message: msg,
 				InputReportFrom: monitorName, InputReportKind: cortexKindMonitor,
 				InputCardText: withSource(wakeCardText(ctx, summary)),
-				AppTools:      append(monitorPacingTool(m, pacingAsk), tnotes.tool()...),
+				AppTools:      append(append(monitorPacingTool(m, pacingAsk), tnotes.tool()...), finishTool(finishReq)...),
 			})
 			if err != nil {
 				Log("[operator.wake] %s/%s: %v", owner, monitorName, err)
 				return delivered, "the wake turn failed: " + err.Error()
 			}
 			delivered = true
+			if why, ok := finishReq.get(); ok {
+				StopEventMonitor(RootDB, m.Owner, m.Name, MonitorStopMet,
+					"Stopped: the agent it woke said what it watches for is over: "+why+" Nothing is broken; resume it to watch again.")
+			}
 			// Woke a sub-agent: what it made of the event goes to its parent's
 			// home thread too (agent_family.go).
 			if reportToParent(UserDB(app.DB, owner), wakeAgent, ChatMessage{Role: "assistant", Content: res.Text,

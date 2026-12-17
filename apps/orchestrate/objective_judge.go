@@ -422,20 +422,34 @@ func appendObjectiveAttempt(attempts []ObjectiveAttempt, met bool, reason string
 	return kept
 }
 
+// objectiveStopsItself is what every run of a schedule with a goal is told
+// about how it ends.
+const objectiveStopsItself = "This schedule stops itself once a check after a run finds that goal true; you do not end it yourself, and saying it is done does not make it done."
+
 // objectiveAttemptsBlock is what makes a fifth attempt different from a first:
 // what was already tried, and why each one fell short, in the checker's own
-// words. Empty on the first attempt, and for any task that is not an objective.
+// words. On the first attempt, only the goal and how the schedule ends; empty
+// for any task that is not an objective.
 //
 // Rendered into the fire's prompt beside the time context — the volatile tail
 // that never caches anyway, so it costs no prefix reuse.
 func objectiveAttemptsBlock(o objectiveRun) string {
 	objective := strings.TrimSpace(o.Until)
-	if objective == "" || len(o.Attempts) == 0 {
+	if objective == "" {
 		return ""
 	}
-	loc := UserLocation(o.Username)
 	var b strings.Builder
 	fmt.Fprintf(&b, "[Objective: %s\n", truncateObs(objective, 600))
+	// From the FIRST run. A first run that was never told its goal did the
+	// mission with no idea what would end it, and no run was ever told that
+	// ending it is not its job: a check after each run judges the goal and
+	// stops the schedule once it is true.
+	b.WriteString(objectiveStopsItself + "\n")
+	if len(o.Attempts) == 0 {
+		b.WriteString("This is the first attempt.]")
+		return b.String()
+	}
+	loc := UserLocation(o.Username)
 	// The COUNT, never the bound. Two reasons: after a Resume the allowance
 	// restarts while the history keeps its length, so "3 of 5" would be a lie;
 	// and telling the model it is nearly out of tries is pressure to declare

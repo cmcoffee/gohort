@@ -152,8 +152,8 @@ func TestObjectiveToolLabelsNameTheAction(t *testing.T) {
 }
 
 // TestObjectiveAttemptsBlock: what makes a fifth attempt different from a
-// first. Absent on the first fire and on any task that is not an objective;
-// otherwise every earlier reason, oldest first, so the model reads them in the
+// first. Only the goal on the first fire, absent on any task that is not an
+// objective; otherwise every earlier reason, oldest first, so the model reads them in the
 // order they happened and the newest sits nearest its own turn.
 func TestObjectiveAttemptsBlock(t *testing.T) {
 	base := orchUpdatePayload{
@@ -161,8 +161,10 @@ func TestObjectiveAttemptsBlock(t *testing.T) {
 		Until:    "the post is published and its URL is in the thread",
 	}
 
-	if got := objectiveAttemptsBlock(base.objective()); got != "" {
-		t.Errorf("the first attempt has nothing to report, got %q", got)
+	// The first attempt is told its goal, and that the schedule ends itself
+	// on it, but has no history to report.
+	if got := objectiveAttemptsBlock(base.objective()); !strings.Contains(got, "the post is published") || !strings.Contains(got, objectiveStopsItself) || strings.Contains(got, "Attempts so far") {
+		t.Errorf("the first attempt should carry the goal and how it ends, and no history, got %q", got)
 	}
 	notObjective := base
 	notObjective.Until = ""
@@ -268,8 +270,16 @@ func TestRecurringToolOffersTheObjectiveParams(t *testing.T) {
 	if until.Type != "string" {
 		t.Errorf("until is %q, want string", until.Type)
 	}
-	if !strings.Contains(until.Description, "OBJECTIVE") {
-		t.Error("until's description does not tell the model what it turns the task into")
+	// It says what it is (when the task is done), that the task stops itself
+	// on it, and when to set it: a "tell me when X" task created without it
+	// never stopped.
+	for _, want := range []string{"DONE", "stops itself"} {
+		if !strings.Contains(until.Description, want) {
+			t.Errorf("until's description does not say %q: %s", want, until.Description)
+		}
+	}
+	if d := (&chatTurn{}).recurringToolDef().Tool.Description; !strings.Contains(d, "watch until X sets it") {
+		t.Errorf("the tool does not say when to set until:\n%s", d)
 	}
 	max, ok := params["max_attempts"]
 	if !ok {

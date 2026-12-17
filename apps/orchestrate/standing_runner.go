@@ -95,8 +95,8 @@ func (T *OrchestrateApp) runStanding(ctx context.Context, sa StandingAgent) Stan
 	if mission == "" {
 		mission = "Run your standing task now."
 	}
-	// What earlier attempts tried, for an objective on its second or later
-	// fire. Appended to the mission because that IS this run's prompt.
+	// The goal, and what earlier attempts tried. Appended to the mission
+	// because that IS this run's prompt.
 	if block := objectiveAttemptsBlock(standingObjective(sa)); block != "" {
 		mission += "\n\n" + block
 	}
@@ -143,6 +143,12 @@ func (T *OrchestrateApp) runStanding(ctx context.Context, sa StandingAgent) Stan
 	// rather than hung on the agent, which has no next fire to move when it
 	// is dispatched from a conversation.
 	pacingAsk := &pacing.Ask{}
+	// A schedule with no goal may end itself (finishTool). Only a stored
+	// schedule: a delegation is a transient record with nothing to end.
+	var finishReq *finishAsk
+	if strings.TrimSpace(sa.Until) == "" && len(sa.DispatchedBy) == 0 {
+		finishReq = &finishAsk{}
+	}
 	// The task's notes ride on the context so the prompt assembler keeps the
 	// AGENT's own Working-notes block out of a fire that already carries a
 	// task's, and the tool is mounted beside the pacing lever: both are
@@ -159,7 +165,7 @@ func (T *OrchestrateApp) runStanding(ctx context.Context, sa StandingAgent) Stan
 	// liveRun goes in so the dispatch reports on THIS row rather than
 	// opening a second one for the same fire.
 	run, err := T.runAgentSyncAppTools(withConfirmRefusal(ctx, gate.refusal), sa.Owner, sa.Owner, sa.AgentID, mission, gate.confirm,
-		append(standingPacingTool(sa, pacingAsk), tnotes.tool()...), liveRun, sa.DispatchedBy...)
+		append(append(standingPacingTool(sa, pacingAsk), tnotes.tool()...), finishTool(finishReq)...), liveRun, sa.DispatchedBy...)
 	out, hitRoundCap, toolTrace := run.Text, run.HitRoundCap, run.Trace
 	if err != nil {
 		liveRun.Complete(RunStatusFailed)
@@ -339,6 +345,18 @@ func (T *OrchestrateApp) runStanding(ctx context.Context, sa StandingAgent) Stan
 		res.Summary = lead + res.Summary
 		if stalled {
 			res.Status = RunAttention
+		}
+	}
+	// The run said the job is over. Stopped the way a schedule that reached
+	// its end is, so it reads as done and is filed under Done, with the run's
+	// own reason. Re-read: a pause or an edit during the run is the owner's.
+	if why, ok := finishReq.get(); ok {
+		if cur, found := GetStandingAgent(RootDB, sa.Owner, sa.Name); found && !cur.Paused {
+			cur.Paused = true
+			cur.StopCause, cur.StopNote = StoppedByEnd, why
+			SaveStandingAgent(RootDB, cur)
+			Log("[orchestrate/standing] %s/%s finished itself: %s", sa.Owner, sa.Name, why)
+			res.Summary = sentence("finished, it will not run again: "+why) + res.Summary
 		}
 	}
 	return res

@@ -13,8 +13,10 @@
 package orchestrate
 
 import (
+	"context"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -259,4 +261,67 @@ func applyMonitorPacing(m *EventMonitor, ask *pacing.Ask) string {
 	stampPacedAttempt(m.Attempts, at)
 	Log("[orchestrate/pacing] monitor %s/%s moved its next check to %s: %s", m.Owner, m.Name, at.UTC().Format(time.RFC3339), why)
 	return pacedLine(at, why, UserLocation(m.Owner))
+}
+
+// finishScheduleTool is the name of the lever a run of a schedule with no goal
+// has to end the schedule for good.
+const finishScheduleTool = "finish_schedule"
+
+func init() { RegisterReservedToolName(finishScheduleTool) }
+
+// finishAsk is what a run asked of its own schedule: to end it, and why. Read
+// after the run, by the path that owns the schedule.
+type finishAsk struct {
+	mu  sync.Mutex
+	why string
+}
+
+// get reports whether the run asked to finish, and why.
+func (f *finishAsk) get() (string, bool) {
+	if f == nil {
+		return "", false
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return f.why, f.why != ""
+}
+
+// finishTool mounts the lever on a run of a schedule that has NO goal.
+//
+// A schedule with an `until` is never given it: there a check after each run
+// judges the goal and stops the schedule, and the check exists because a run's
+// own word that it is done is the thing that cannot be trusted. A schedule with
+// no goal had nothing that could ever end it short of its owner: "check every
+// ten minutes and tell me when the package ships" ran on, every ten minutes,
+// long after it shipped. This is how such a run says the job is over.
+//
+// Nil ask mounts nothing, so a path that cannot act on the ask (a manual Run
+// now, a delegation) never offers it.
+func finishTool(ask *finishAsk) []AgentToolDef {
+	if ask == nil {
+		return nil
+	}
+	return []AgentToolDef{{
+		Tool: Tool{
+			Name: finishScheduleTool,
+			Description: "End the schedule this run belongs to, for good: there will be no more runs. " +
+				"Call it when what the schedule exists for is over: the thing it watches for has happened, the job it was set up to do is complete, or the reason for it has gone. " +
+				"Still do this run's work and report as usual; the schedule ends after this run. " +
+				"Not for a run that simply found nothing new this time, and not to skip work you could do now.",
+			Parameters: map[string]ToolParam{
+				"why": {Type: "string", Description: "One sentence: what happened that means it is over. Shown to the owner on the schedule."},
+			},
+			Required: []string{"why"},
+		},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			why := strings.TrimSpace(StringArg(args, "why"))
+			if why == "" {
+				return "", fmt.Errorf("say what happened: %s(why=\"the package shipped on Tuesday\")", finishScheduleTool)
+			}
+			ask.mu.Lock()
+			ask.why = truncateObs(why, 300)
+			ask.mu.Unlock()
+			return "The schedule ends after this run; it will not run again. Finish this run's work and report as usual.", nil
+		},
+	}}
 }

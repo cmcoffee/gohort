@@ -160,7 +160,7 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 	} else {
 		b.WriteString("runs")
 	}
-	b.WriteString("; until=\"...\" makes it an objective, stopped when met (max_attempts bounds the tries).\n")
+	b.WriteString("; until=\"...\" is when it is DONE (max_attempts caps tries); any ask to watch until X sets it, or it never stops.\n")
 	if hasRec {
 		b.WriteString("Hours of work toward a goal: until, time=\"every 1 minute\", back_to_back, work_hours; the first run sets a plan the rest continue.\n")
 	}
@@ -191,7 +191,7 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		"stop_after":   {Type: "number", Description: "(every / monitors, optional) Stop after this many runs (every) or alerts (monitors)."},
 		"stop_on":      {Type: "string", Description: "(every, optional) Last day it runs, YYYY-MM-DD, user's zone."},
 		"days":         {Type: "string", Description: "(every, optional) \"weekdays\", \"weekends\" or day names (\"mon,wed,fri\"). Omit for every day or when time names the days."},
-		"until":        {Type: "string", Description: "(every / monitors, optional) Makes it an OBJECTIVE: the goal that makes it DONE, judged after each run."},
+		"until":        {Type: "string", Description: "(every / monitors) When it is DONE: judged after each run, it stops itself then."},
 		"max_attempts": {Type: "integer", Description: "(with until, optional) Runs that may miss the goal before it stops."},
 	}
 	if hasRec {
