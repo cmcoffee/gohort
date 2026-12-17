@@ -33,8 +33,10 @@ package orchestrate
 // of the hub for a record one page reads.
 
 import (
+	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -43,6 +45,12 @@ import (
 // -wide and owner-prefixed, matching the delegation and contact policy tables
 // it sits beside conceptually.
 const autoToolPolicyTable = "auto_tool_policy"
+
+// unattendedAskEach is how a tool row's Ask is stored for unattended runs: a
+// call with nobody watching is held, not run, and the owner told. Its own
+// value rather than "ask", which this table held before and the gate never
+// read; those records read as Unset (listAutoToolPolicies).
+const unattendedAskEach = "ask_each"
 
 // autoToolPolicy is one row's worth.
 type autoToolPolicy struct {
@@ -62,18 +70,26 @@ func autoToolKey(owner, agentID, tool string) string {
 //
 // Both, always, and in that order of importance: the record is what the page
 // reads and the lists are what the runner reads, so a write that updated only
-// one would show a state the deployment does not actually have. Anything that
-// is neither an explicit allow nor an explicit block is stored as ask, which is
-// the state of having decided to be asked rather than of never having decided
-// (that one is no record at all, and Remove is how you get back to it).
+// one would show a state the deployment does not actually have. Unset removes
+// the record (never having decided). Anything else that is neither an explicit
+// allow nor an explicit block is Ask, stored as unattendedAskEach, which the
+// gate reads: the call is held whenever nobody is watching.
 func setAutoToolPolicy(db Database, udb Database, owner, agentID, tool, policy string) {
 	if db == nil || strings.TrimSpace(agentID) == "" || strings.TrimSpace(tool) == "" {
+		return
+	}
+	if policy == policyUnset {
+		removeAutoToolPolicy(db, udb, owner, agentID, tool)
 		return
 	}
 	if policy != PolicyAllow && policy != PolicyBlock {
 		policy = PolicyAsk
 	}
-	db.Set(autoToolPolicyTable, autoToolKey(owner, agentID, tool), policy)
+	stored := policy
+	if policy == PolicyAsk {
+		stored = unattendedAskEach
+	}
+	db.Set(autoToolPolicyTable, autoToolKey(owner, agentID, tool), stored)
 	// The two lists are exclusive by construction. A tool cannot be both
 	// pre-authorized to run unwatched and marked never to, and leaving a stale
 	// entry in the other list would leave the runner reading a contradiction
@@ -120,8 +136,15 @@ func listAutoToolPolicies(db Database, owner string) []autoToolPolicy {
 		if !db.Get(autoToolPolicyTable, k, &p) || p == "" {
 			continue
 		}
-		if p != PolicyAllow && p != PolicyBlock {
+		switch p {
+		case PolicyAllow, PolicyBlock:
+		case unattendedAskEach:
 			p = PolicyAsk
+		default:
+			// An "ask" written before Ask meant every call. The gate never
+			// read it, so the tool ran unasked: it is shown as what it did,
+			// Unset (owner decision, 2026-12-16).
+			continue
 		}
 		out = append(out, autoToolPolicy{AgentID: agentID, Tool: tool, Policy: p})
 	}
@@ -194,4 +217,128 @@ func removeNoUnattendedTool(udb Database, agentID, tool string) {
 			Log("[orchestrate.permissions] clearing the never-unattended mark on %s/%s: %v", agentID, tool, err)
 		}
 	}
+}
+
+// unattendedAsksEach reports whether the owner set this tool to Ask for
+// unattended runs on this agent or on any agent above it: a restriction, so
+// it travels down the ownership chain as a never-unattended mark does
+// (autonomousNoUnattendedSet).
+func unattendedAsksEach(db, udb Database, owner, agentID, tool string) bool {
+	if db == nil || strings.TrimSpace(tool) == "" {
+		return false
+	}
+	seen := map[string]bool{}
+	for id := agentID; id != "" && !seen[id]; {
+		seen[id] = true
+		var p string
+		if db.Get(autoToolPolicyTable, autoToolKey(owner, id, tool), &p) && p == unattendedAskEach {
+			return true
+		}
+		rec, ok := loadAgent(udb, id)
+		if !ok {
+			break
+		}
+		id = rec.OwnedBy
+	}
+	return false
+}
+
+// unattendedChoice is the Unattended row as the gate will treat it, for one
+// agent: Never, then Ask, then Always allow, then Unset. Read from the lists
+// the gate reads as well as the records, because approving a held request
+// writes the grant without a record, and a row reading Unset over a tool
+// that runs unasked would be the control lying.
+func unattendedChoice(rec AgentRecord, recorded map[string]string, tool string) string {
+	if slices.Contains(rec.NoUnattendedTools, tool) {
+		return PolicyBlock
+	}
+	if recorded[tool] == PolicyAsk {
+		return PolicyAsk
+	}
+	if slices.Contains(rec.AutoApproveTools, tool) {
+		return PolicyAllow
+	}
+	return policyUnset
+}
+
+// --- in chat -----------------------------------------------------------------
+
+// chatAllowTable holds the in-chat Always allow decisions: tool names per
+// (owner, agent), the agent "" being the row for every agent. The ask
+// decisions are core's ask marks (SetUserToolAsksInChat); an allow is the
+// other explicit answer, and neither means Unset.
+//
+// Here and not in core, which is at its exported-symbol ceiling, and keyed by
+// name like the ask marks so a framework tool can carry one. A rename drops
+// an allow, which falls the safe way: the tool goes back to its default.
+const chatAllowTable = "chat_allow_tools"
+
+func chatAllowKey(owner, agentID string) string { return owner + ":" + agentID }
+
+// chatAllowSet is one level's Always allow decisions.
+func chatAllowSet(owner, agentID string) map[string]bool {
+	out := map[string]bool{}
+	if RootDB == nil || owner == "" {
+		return out
+	}
+	var names []string
+	RootDB.Get(chatAllowTable, chatAllowKey(owner, agentID), &names)
+	for _, n := range names {
+		out[n] = true
+	}
+	return out
+}
+
+// chatAllowed reports whether this agent, or the row for every agent, set the
+// tool to Always allow in chat. An Ask anywhere is checked before this and
+// wins (confirmFuncForAsks).
+func chatAllowed(owner, agentID, tool string) bool {
+	if agentID != "" && chatAllowSet(owner, agentID)[tool] {
+		return true
+	}
+	return chatAllowSet(owner, "")[tool]
+}
+
+func setChatAllow(owner, agentID, tool string, on bool) {
+	tool = strings.TrimSpace(tool)
+	if RootDB == nil || owner == "" || tool == "" {
+		return
+	}
+	chatAllowMu.Lock()
+	defer chatAllowMu.Unlock()
+	key := chatAllowKey(owner, agentID)
+	var names []string
+	RootDB.Get(chatAllowTable, key, &names)
+	kept := names[:0:0]
+	for _, n := range names {
+		if n != tool {
+			kept = append(kept, n)
+		}
+	}
+	if on {
+		kept = append(kept, tool)
+	}
+	if len(kept) == 0 {
+		RootDB.Unset(chatAllowTable, key)
+		return
+	}
+	RootDB.Set(chatAllowTable, key, kept)
+}
+
+var chatAllowMu sync.Mutex
+
+// setChatChoice writes one in-chat row: Always allow, Ask or Unset, at one
+// level (agentID "" is the row for every agent, which is also the tool's own
+// ask flag). The two marks are exclusive, so the row reads as one choice.
+func setChatChoice(owner, agentID, tool, choice string) bool {
+	switch choice {
+	case PolicyAllow, PolicyAsk, policyUnset:
+	default:
+		return false
+	}
+	if !SetUserToolAsksInChat(AuthDB(), owner, agentID, tool, choice == PolicyAsk) {
+		return false
+	}
+	setChatAllow(owner, agentID, tool, choice == PolicyAllow)
+	return true
 }

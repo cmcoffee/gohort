@@ -215,6 +215,10 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 		// site, for the same reason the agent is: that grammar already exists
 		// and two encodings of one fact drift.
 		Kind string `json:"_kind,omitempty"`
+		// Tool marks a tool row, whose choices are Unset / Always allow / Ask
+		// / Never and whose Ask is every call (toolPermissionLadder). Its
+		// Unset does what Remove does, so Remove is not offered beside it.
+		Tool bool `json:"_tool,omitempty"`
 	}
 	out := []permRow{}
 	// Zone 1 — live pending requests (a decision is blocked on the user), then
@@ -374,7 +378,7 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 				Who:     agentName[ag.ID],
 				Detail:  "Autonomous tool: " + tool,
 				ID:      "autotool:" + ag.ID + ":" + tool,
-				Managed: true, Policy: PolicyAllow,
+				Managed: true, Policy: PolicyAllow, Tool: true, NoAsk: true,
 			})
 		}
 		// The other half of the same decision, and the one with nothing
@@ -387,7 +391,7 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 				Who:     agentName[ag.ID],
 				Detail:  "Never unattended: " + tool,
 				ID:      "autotool:" + ag.ID + ":" + tool,
-				Managed: true, Policy: PolicyBlock,
+				Managed: true, Policy: PolicyBlock, Tool: true, NoAsk: true,
 			})
 		}
 		// The WORKSPACE decisions, which are about the sandbox rather than a
@@ -470,16 +474,20 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 	phases.mark("ask-in-chat list")
 	persistent := LoadPersistentTempTools(AuthDB(), user)
 	phases.mark(fmt.Sprintf("load %d tools", len(persistent)))
+	fleetAllows := chatAllowSet(user, "")
 	for _, pt := range persistent {
-		policy, detail := PolicyAllow, "Runs without asking, in chat"
-		if fleetAsks[pt.Tool.Name] {
-			policy, detail = PolicyAsk, "Asks before every call, in chat, on every agent"
+		policy, detail := policyUnset, "In chat: each agent's own row decides, else the tool's default"
+		switch {
+		case fleetAsks[pt.Tool.Name]:
+			policy, detail = PolicyAsk, "Asks on every call, in chat, on every agent"
+		case fleetAllows[pt.Tool.Name]:
+			policy, detail = PolicyAllow, "Runs without asking, in chat, on every agent without its own answer"
 		}
 		out = append(out, permRow{
 			Who:     pt.Tool.Name,
 			Detail:  detail,
 			ID:      "confirmtool:" + pt.Tool.Name,
-			Managed: true, Policy: policy, NoBlock: true,
+			Managed: true, Policy: policy, NoBlock: true, Tool: true, NoAsk: true,
 		})
 	}
 	phases.mark("tool rows")
@@ -492,14 +500,17 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 			continue // a decision about an agent that is gone is not actionable
 		}
 		detail := "Autonomous tool: " + p.Tool
-		if p.Policy == PolicyBlock {
+		switch p.Policy {
+		case PolicyBlock:
 			detail = "Never unattended: " + p.Tool
+		case PolicyAsk:
+			detail = "Held when nobody is watching: " + p.Tool
 		}
 		out = append(out, permRow{
 			Who:     who,
 			Detail:  detail,
 			ID:      "autotool:" + p.AgentID + ":" + p.Tool,
-			Managed: true, Policy: p.Policy,
+			Managed: true, Policy: p.Policy, Tool: true, NoAsk: true,
 		})
 	}
 	// Narrow to the agent this page was opened from. These are the permissions
@@ -785,14 +796,17 @@ func (T *OrchestrateApp) handleConsolePermissionPolicy(c *jsonapi.Call, body *st
 			SetContactPolicy(RootDB, user, aid, handle, value)
 		}
 	case "confirmtool":
-		// Keyed by TOOL, not agent: the flag is on the tool record. "ask" sets
-		// it, anything else clears it, and there is no third state because
-		// Blocked is the unattended mark and is not this control's question.
+		// Keyed by TOOL, not agent: Ask is the flag on the tool record, Always
+		// allow its own mark, Unset neither. No Never: that is the unattended
+		// mark and is not this control's question.
 		// Fleet-wide here, deliberately: this row is the one that binds EVERY
-		// agent, which is what permRowAgent reports it as. A mark for one
+		// agent, which is what permRowAgent reports it as. A decision for one
 		// agent is set on that agent's Security page, where the tool row
 		// carries it.
-		if !SetUserToolAsksInChat(AuthDB(), user, "", target, value == PolicyAsk) {
+		if value != PolicyAllow && value != PolicyAsk && value != policyUnset {
+			return nil, jsonapi.BadRequest("in chat a tool is Unset, Always allow or Ask")
+		}
+		if !setChatChoice(user, "", target, value) {
 			return nil, jsonapi.Status(http.StatusInternalServerError, "could not record that")
 		}
 	case "workspace":
@@ -876,6 +890,8 @@ func (T *OrchestrateApp) handleConsolePermissionRemove(c *jsonapi.Call, _ struct
 		if aid, tool, ok := strings.Cut(target, ":"); ok && tool != "" {
 			removeAutoToolPolicy(RootDB, UserDB(T.DB, user), user, aid, tool)
 		}
+	case "confirmtool":
+		setChatChoice(user, "", target, policyUnset)
 	default:
 		return nil, jsonapi.BadRequest("unknown subject")
 	}

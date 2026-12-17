@@ -467,8 +467,12 @@ func (ap *accessPage) toolsSections() []ui.Section {
 				"is worth a per-call answer, and so is one that runs code - the sandbox bounds WHERE that code runs, not whether it runs at all. " +
 				"A tool that only reads this deployment's own state is not, so it always runs and shows no controls. " +
 				"What those always-on tools may do is set elsewhere: whether the agent loads the tool at all is the Tools modal, and Guardrails read the turn itself.\n\n" +
-				"Where the controls do appear there are two, about two different situations. IN CHAT is ask-before-every-call: the turn stops and waits for you. " +
-				"UNATTENDED is the gate's answer for a scheduled or standing run, where nobody is watching, and none of it applies in chat.\n\n" +
+				"Where the controls do appear there are two, about two different situations. IN CHAT is what happens when the agent calls it with you there; " +
+				"UNATTENDED is the answer for a scheduled or standing run, where nobody is watching, and none of it applies in chat.\n\n" +
+				"Each offers the same choices. Unset: no decision here, so the tool's own default decides, and a question it asks may offer Always allow. " +
+				"Always allow: it runs without asking, except that in chat a credential set to confirm each call still asks. " +
+				"Ask: it asks on every call, with Allow once and Deny and nothing that sticks; with nobody watching, the call is held and you are told. " +
+				"Never (unattended only): it does not run.\n\n" +
 				"The band a tool lands in is decided by where it came from and what it declares it reaches, never by the name or category it claims - a tool can edit those, and a band it could relabel itself out of would not be a boundary.",
 			Body: ui.Table{
 				Source:            ap.src,
@@ -524,21 +528,18 @@ func (ap *accessPage) toolsSections() []ui.Section {
 						// agent: that is the tool's own setting.
 						DisableIf: "chat_locked",
 						Label:     "In chat",
-						Options:   permissionLadderNoNever(),
+						Options:   toolPermissionLadderNoNever(),
 						PostTo:    ap.toolWrite, Method: "PATCH",
 					},
 					{
 						Type: "segmented", Field: "unattended", OnlyIf: "governable",
 						Label:  "Unattended",
 						PostTo: ap.toolWrite, Method: "PATCH",
-						// The same three words as every other ladder
-						// here. It used to say Runs / Queues / Never, which
-						// was accurate - nobody is watching an unattended
-						// run, so asking means filing a request rather than
-						// waiting - but being right one row at a time is
-						// what produced three vocabularies for one idea.
-						// That difference is in the Detail above.
-						Options: permissionLadder(),
+						// The tool rows' four words, the same in chat and
+						// unattended (toolPermissionLadder). What Ask means
+						// with nobody watching (held, and you are told) is
+						// in the Detail above.
+						Options: toolPermissionLadder(),
 					},
 				},
 			},

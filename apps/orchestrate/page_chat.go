@@ -649,6 +649,10 @@ func chatAgentNav() []ui.OrchestratorNavItem {
 			}},
 			StateField: "_policy",
 			StateOptions: []ui.OrchestratorStateOption{
+				// A tool row's four choices (toolPermissionLadder): Unset
+				// first, and Ask, which on a tool means every call, in place
+				// of the softer "Ask first" the other rows keep.
+				{Label: "Unset", Value: policyUnset, URL: "api/console/permissions/policy", OnlyIf: "_tool"},
 				{Label: "Always allow", Value: "allow", URL: "api/console/permissions/policy"},
 				// Hidden on a row that cannot hold it. A sandbox does
 				// not queue: its network namespace is cut at spawn or
@@ -659,6 +663,7 @@ func chatAgentNav() []ui.OrchestratorNavItem {
 				// situations: in chat the turn stops and waits;
 				// unattended it files a request answered later.
 				{Label: "Ask first", Value: "ask", URL: "api/console/permissions/policy", HideIf: "_noask"},
+				{Label: "Ask", Value: "ask", URL: "api/console/permissions/policy", OnlyIf: "_tool"},
 				// Hidden on a row whose only two states are ask and
 				// allow: Blocked is the never-unattended mark, and on
 				// an in-chat prompt row it would read as switching the
@@ -710,7 +715,7 @@ func chatAgentNav() []ui.OrchestratorNavItem {
 				// need a Confirm.
 				{Label: "Scope it", Method: "POST", URL: "api/console/approvals/approve", Variant: "success", OnlyIf: "_suggestion"},
 				{Label: "Dismiss", Method: "POST", URL: "api/console/approvals/deny", OnlyIf: "_suggestion"},
-				{Label: "Remove", Method: "POST", URL: "api/console/permissions/remove", Variant: "danger", OnlyIf: "_managed", Confirm: "Forget this permission entirely? It returns to the default (needs approval) and leaves this page."},
+				{Label: "Remove", Method: "POST", URL: "api/console/permissions/remove", Variant: "danger", OnlyIf: "_managed", HideIf: "_tool", Confirm: "Forget this permission entirely? It returns to the default (needs approval) and leaves this page."},
 			}},
 		// The Cortex commands are the agent's, so they belong in the
 		// agent's menu — but they act on its THREAD rather than on

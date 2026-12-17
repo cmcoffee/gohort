@@ -117,7 +117,7 @@ func TestAnAskingToolShowsOnThePermissionsPage(t *testing.T) {
 		}
 	}
 	rows := permRowsFor(t, app, "alice")
-	row := rowByDetail(rows, "Asks before every call")
+	row := rowByDetail(rows, "Asks on every call")
 	if row == nil {
 		t.Fatal("a tool set to ask is reviewable nowhere")
 	}
@@ -145,8 +145,13 @@ func TestAnAskingToolShowsOnThePermissionsPage(t *testing.T) {
 	if quiet == nil {
 		t.Fatal("a tool with no supervision is missing, so the page cannot say what is unsupervised")
 	}
-	if quiet["_policy"] != PolicyAllow {
-		t.Errorf("a tool that asks nothing should read as allow: %+v", quiet)
+	// Nothing decided for every agent: Unset, a state of its own, and not
+	// Always allow, which is now a decision someone makes.
+	if quiet["_policy"] != policyUnset {
+		t.Errorf("a tool nobody decided about should read as unset: %+v", quiet)
+	}
+	if quiet["_tool"] != true || row["_tool"] != true {
+		t.Errorf("a tool row is not marked as one, so it is offered the other rows' choices: %+v %+v", row, quiet)
 	}
 }
 

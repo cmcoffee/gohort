@@ -1060,7 +1060,7 @@ func (sd *syncDispatch) buildTurn() {
 func (sd *syncDispatch) holdUnattended() {
 	if isUnattended(sd.ctx) {
 		gate := sd.T.newAutonomousGate(sd.agentOwner, sd.target.ID, sd.subSess)
-		sd.subTurn.neverUnattended = gate.neverUnattended
+		sd.subTurn.neverUnattended = gate.holds
 		if sd.confirm == nil {
 			sd.confirm, sd.refusal = gate.confirm, gate.refusal
 		}
@@ -2441,7 +2441,7 @@ func (cr *continuingRun) configureLoop() {
 	cr.subTurn.noteMountedTools(cr.tools)
 	dispatchPin, dispatchRoute := dispatchRouting(cr.ctx, cr.subTurn)
 	gate := T.newAutonomousGate(cr.agentOwner, cr.target.ID, cr.subSess)
-	cr.subTurn.neverUnattended = gate.neverUnattended
+	cr.subTurn.neverUnattended = gate.holds
 	cr.loopCfg = cr.subTurn.withLoopBase(AgentLoopConfig{
 		TierOverride: dispatchPin,
 		SystemPrompt: cr.sysPrompt,

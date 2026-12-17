@@ -149,7 +149,7 @@ func TestTheConsequentialBandsComeFirst(t *testing.T) {
 // the control would leave a setting nobody can see or undo.
 func TestAnExistingDecisionSurvivesTheAlwaysAllowedBand(t *testing.T) {
 	src := mustReadFile(t, "agent_access_tools.go")
-	if !strings.Contains(src, "bandGoverns(row.Band) || row.Asks || row.Unattended != PolicyAllow") {
+	if !strings.Contains(src, "bandGoverns(row.Band) || row.Asks || chatAllows[name] || row.Unattended != policyUnset") {
 		t.Error("a mark on an internal tool is now unreachable: the gate honours it and the page will not show it")
 	}
 }

@@ -75,16 +75,20 @@ func (T *OrchestrateApp) renderFleetSecurity(w http.ResponseWriter, r *http.Requ
 		Sections: []ui.Section{
 			{
 				Group:    "Tools",
-				Title:    "Tools that ask before every call",
-				Subtitle: "Set here, a tool stops and asks on every agent that holds it.",
-				Detail: "An agent can still be given its own answer, which wins. This is the value an agent reads when it has none.\n\n" +
-					"A tool listed here is asking; one that is not runs without asking unless some agent says otherwise. Clear a row to stop it asking everywhere.",
+				Title:    "Your tools in chat, on every agent",
+				Subtitle: "Unset, Always allow or Ask, for every agent that holds the tool.",
+				Detail: "Ask stops the tool on every call on every agent, with Allow once and Deny and nothing that sticks; no agent can set it lower. " +
+					"Always allow is the answer for an agent with none of its own, and an agent can still be given its own. " +
+					"Unset leaves it to each agent's row, and then to the tool's own default, whose question may offer Always allow.",
 				Body: ui.Table{
-					Source:     decisions("tools"),
-					RowKey:     "_id",
-					EmptyText:  "No tool asks on every agent. Each is decided per agent, or not at all.",
-					Columns:    []ui.Col{{Field: "Who", Label: "Tool"}, {Field: "Detail", Label: "", Mute: true}},
-					RowActions: ladder(),
+					Source:    decisions("tools"),
+					RowKey:    "_id",
+					EmptyText: "No tools of yours yet.",
+					Columns:   []ui.Col{{Field: "Who", Label: "Tool"}, {Field: "Detail", Label: "", Mute: true}},
+					RowActions: []ui.RowAction{{
+						Type: "segmented", Field: "_policy", PostTo: policyURL,
+						Options: toolPermissionLadderNoNever(),
+					}},
 				},
 			},
 			{

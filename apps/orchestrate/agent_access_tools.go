@@ -46,16 +46,16 @@ type accessToolRow struct {
 	// not, since there is nothing to govern until the agent has it.
 	Governable bool `json:"governable"`
 	// Unattended is the standing decision for scheduled and standing runs:
-	// allow, ask, or block. The GATE's answer where one is recorded, and
-	// "allow" where none is, which is what the gate does with no record.
+	// unset, allow, ask or block, read from what the gate reads
+	// (unattendedChoice). Unset is no decision: the tool's default decides.
 	Unattended string `json:"unattended,omitempty"`
 	// Enabled says whether this agent actually loads the tool. A tool the
 	// owner has that this agent does NOT is listed too, reading off: a page
 	// that shows only what is on cannot answer what is off, and "off" is half
 	// of what somebody securing an agent came to check.
 	Enabled bool `json:"enabled"`
-	// Chat is the in-chat decision, in the same three-value vocabulary every
-	// other ladder here uses: allow or ask. There is no "block" for it - a
+	// Chat is the in-chat decision: unset, allow (Always allow) or ask (every
+	// call). There is no "block" for it - a
 	// tool the agent must never call is not loaded at all, which is the Tools
 	// modal's question, not this one's.
 	Chat string `json:"chat"`
@@ -136,6 +136,8 @@ func (T *OrchestrateApp) resolvedAgentTools(ctx context.Context, udb Database, u
 			unattended[p.Tool] = p.Policy
 		}
 	}
+	// This agent's own In chat Always allow decisions.
+	chatAllows := chatAllowSet(user, rec.ID)
 	// The owner's ask marks, read once by name.
 	asks := map[string]bool{}
 	var markDB Database
@@ -179,14 +181,9 @@ func (T *OrchestrateApp) resolvedAgentTools(ctx context.Context, udb Database, u
 			Detail:   firstLine(d.Tool.Description),
 			Withheld: withheld[name],
 		}
-		if p, ok := unattended[name]; ok {
-			row.Unattended = p
-		} else {
-			// No record means the gate allows it, so say allow rather than
-			// leaving the control blank. A segmented control with nothing
-			// selected reads as "unset", and there is no such state.
-			row.Unattended = PolicyAllow
-		}
+		// What the gate will do, read from what it reads. No decision is
+		// Unset, a state of its own now: the tool's default decides.
+		row.Unattended = unattendedChoice(rec, unattended, name)
 		row.Enabled = true
 		// Every loaded tool. The ask mark is keyed by NAME and the unattended
 		// policy by (agent, name), so neither wants a record: web_search and
@@ -217,11 +214,14 @@ func (T *OrchestrateApp) resolvedAgentTools(ctx context.Context, udb Database, u
 		// honours that mark, so hiding the control would leave a setting that
 		// fires and cannot be seen or undone. No NEW decisions are offered in
 		// this band; existing ones stay visible and reversible.
-		row.Governable = bandGoverns(row.Band) || row.Asks || row.Unattended != PolicyAllow
+		row.Governable = bandGoverns(row.Band) || row.Asks || chatAllows[name] || row.Unattended != policyUnset
 		row.Actions = grouped[name]
-		row.Chat = "allow"
-		if row.Asks {
-			row.Chat = "ask"
+		row.Chat = policyUnset
+		switch {
+		case row.Asks:
+			row.Chat = PolicyAsk
+		case chatAllows[name]:
+			row.Chat = PolicyAllow
 		}
 		if everywhere[name] {
 			row.Chat, row.ChatLocked = "ask", true
@@ -240,7 +240,7 @@ func (T *OrchestrateApp) resolvedAgentTools(ctx context.Context, udb Database, u
 		out = append(out, accessToolRow{
 			Name: name, Origin: "your tools", Detail: firstLine(tt.Description),
 			Enabled: false, Governable: false, Asks: asks[name],
-			Loaded: "Off", Unattended: PolicyAllow,
+			Loaded: "Off", Unattended: unattendedChoice(rec, unattended, name),
 			Band: bandOff, Category: toolCategoryOf(user, *tt),
 		})
 	}
@@ -254,8 +254,8 @@ func (T *OrchestrateApp) resolvedAgentTools(ctx context.Context, udb Database, u
 }
 
 // handleAgentAccessTool writes one tool's standing decisions from the access
-// page. POST ?agent=<id>&name=<tool>, body {"asks":bool} or
-// {"unattended":"allow|ask|block"}.
+// page. POST ?agent=<id>&name=<tool>, body {"chat":"unset|allow|ask"} or
+// {"unattended":"unset|allow|ask|block"}.
 //
 // A thin handler over the SAME setters the Permissions page calls, not a
 // second way to store the decision. Two surfaces that write the same fact
@@ -286,10 +286,10 @@ func (T *OrchestrateApp) handleAgentAccessTool(c *jsonapi.Call, body struct {
 	switch {
 	case body.Chat != nil:
 		v := strings.TrimSpace(*body.Chat)
-		// Two values here, not three. A tool the agent must never call is not
+		// Three values here, not four. A tool the agent must never call is not
 		// loaded at all, which the Tools modal decides.
-		if v != PolicyAllow && v != PolicyAsk {
-			return nil, jsonapi.BadRequest("in chat a tool either asks first or always runs")
+		if v != PolicyAllow && v != PolicyAsk && v != policyUnset {
+			return nil, jsonapi.BadRequest("in chat a tool is Unset, Always allow or Ask")
 		}
 		// Refused rather than silently ignored when the tool has no record to
 		// hold the flag. A control that accepts a click and stores nothing is
@@ -300,20 +300,20 @@ func (T *OrchestrateApp) handleAgentAccessTool(c *jsonapi.Call, body struct {
 		// and the tools most worth stopping on have no record to look up.
 		// A tool that asks everywhere is set on the tool, not here: turning
 		// it off for this agent would read as done and change nothing.
-		if v == PolicyAllow {
+		if v != PolicyAsk {
 			for _, n := range AskInChatTools(AuthDB(), user, "") {
 				if n == name {
-					return nil, jsonapi.Status(http.StatusConflict, "this tool asks first for every agent (set in Extensions › Tools, its Security); change it there")
+					return nil, jsonapi.Status(http.StatusConflict, "this tool is set to Ask for every agent (in Extensions › Tools, its Security, or Standing decisions: all agents); change it there")
 				}
 			}
 		}
-		if !SetUserToolAsksInChat(AuthDB(), user, rec.ID, name, v == PolicyAsk) {
+		if !setChatChoice(user, rec.ID, name, v) {
 			return nil, jsonapi.Status(http.StatusInternalServerError, "could not record that")
 		}
 	case body.Unattended != nil:
 		v := strings.TrimSpace(*body.Unattended)
-		if v != PolicyAllow && v != PolicyAsk && v != PolicyBlock {
-			return nil, jsonapi.BadRequest("unattended must be allow, ask or block")
+		if v != PolicyAllow && v != PolicyAsk && v != PolicyBlock && v != policyUnset {
+			return nil, jsonapi.BadRequest("unattended must be unset, allow, ask or block")
 		}
 		setAutoToolPolicy(RootDB, udb, user, rec.ID, name, v)
 	default:

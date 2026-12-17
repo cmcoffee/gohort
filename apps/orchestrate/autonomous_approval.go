@@ -251,7 +251,19 @@ func autonomousToolAllowed(approved, noUnattended map[string]bool, name string, 
 // allows applies the rule to this gate's agent, with no side effects — the
 // predicting surfaces need the verdict without queueing anything.
 func (g *autonomousGate) allows(name string) bool {
-	return autonomousToolAllowed(g.auto, g.noUnattended, name, g.alwaysConfirms)
+	return autonomousToolAllowed(g.auto, g.noUnattended, name, g.alwaysConfirms) && !g.asksEach(name)
+}
+
+// asksEach reports whether the owner set this tool to Ask for unattended runs
+// on this agent or one above it (unattendedAsksEach). Ask is every call, and
+// a run with nobody watching has nobody to answer, so the call is held: not
+// run, not queued as a standing approval (approving one allows the tool on
+// every later run, which is the Always allow that Ask rules out).
+func (g *autonomousGate) asksEach(name string) bool {
+	if g == nil || g.app == nil || g.agentID == "" {
+		return false
+	}
+	return unattendedAsksEach(RootDB, UserDB(g.app.DB, g.owner), g.owner, g.agentID, name)
 }
 
 // autonomousApprovedSet is the union of an agent's AutoApproveTools and every
@@ -319,6 +331,16 @@ func (g *autonomousGate) confirm(name, args string) bool {
 	// a background run (approval_resume.go).
 	if takeResumePass(g.owner, g.agentID, name, args) {
 		return true
+	}
+	// Set to Ask: held, and the owner told. A never-unattended mark is the
+	// stronger word and keeps its own refusal below.
+	if !g.noUnattended[name] && g.asksEach(name) {
+		g.withheld = append(g.withheld, name)
+		g.why = "NOT RUN: the owner set " + name + " to Ask, which needs their answer on every call, and nobody is watching this run. " +
+			"Do not try to get the same result another way: finish without it, and say plainly that " + name + " needs doing while the owner is there."
+		Log("[orchestrate/autonomous] agent=%s held %q: set to Ask, and nobody is watching", g.agentID, name)
+		g.app.notifyToolHeld(g.owner, g.agentID, name)
+		return false
 	}
 	if g.allows(name) && !g.writeWaitsForOwner(name, args) && !g.ownerAsksFirst(name) {
 		return true
@@ -455,6 +477,12 @@ func (g *autonomousGate) blocked() string {
 // same reason they ask it about everything else: a second reader of the same
 // field is a second rule waiting to drift from this one.
 func (g *autonomousGate) neverUnattended(name string) bool { return g.noUnattended[name] }
+
+// holds is what an unattended turn sends to this gate whether or not the
+// tool asks on its own: a never-unattended mark, or a tool set to Ask. The
+// loop consults the gate only for calls that ask, so either one on a tool
+// that asks nothing by itself (web_search) would run past a gate never asked.
+func (g *autonomousGate) holds(name string) bool { return g.noUnattended[name] || g.asksEach(name) }
 
 // withheldTool names a tool refused because the owner marked it never
 // unattended, as opposed to one waiting on an approval. The caller says

@@ -403,3 +403,83 @@ func TestEveryUnattendedDoorMarksItsContext(t *testing.T) {
 		t.Error("the loop base no longer consults the ask marks")
 	}
 }
+
+// A tool set to Ask is held with nobody watching (owner decision,
+// 2026-12-16): Ask needs an answer on every call and the run cannot wait for
+// one. Not queued, since approving that request allows the tool on every
+// later run, the Always allow Ask rules out. It inherits down as a
+// restriction does, so an Always allow on the child does not lift it.
+func TestAToolSetToAskIsHeldWithNobodyWatching(t *testing.T) {
+	app, udb, sess := unattendedGateFixture(t)
+	setAutoToolPolicy(RootDB, udb, "alice", "p", "plain", PolicyAsk)
+	g := app.newAutonomousGate("alice", "c", sess)
+	if !g.holds("plain") {
+		t.Error("an unattended turn would not send a tool set to Ask to the gate")
+	}
+	if g.allows("plain") {
+		t.Error("the pre-flight would say a tool set to Ask runs on a schedule")
+	}
+	if g.confirm("plain", "") {
+		t.Fatal("a tool set to Ask ran with nobody watching")
+	}
+	if q := autonomousQueuedFor("c"); len(q) != 0 {
+		t.Errorf("a standing approval was queued for a tool set to Ask: %v", q)
+	}
+	if g.blocked() != "plain" || !strings.Contains(g.refusal(""), "set plain to Ask") {
+		t.Errorf("the hold left no trace for the run or the model: %q", g.blocked())
+	}
+
+	setAutoToolPolicy(RootDB, udb, "alice", "c", "plain", PolicyAllow)
+	if app.newAutonomousGate("alice", "c", sess).confirm("plain", "") {
+		t.Error("an Always allow on the child lifted the parent's Ask")
+	}
+	setAutoToolPolicy(RootDB, udb, "alice", "p", "plain", policyUnset)
+	if !app.newAutonomousGate("alice", "c", sess).confirm("plain", "") {
+		t.Error("with the parent Unset and the child Always allow, the tool was still held")
+	}
+}
+
+// An "ask" stored before Ask meant every call was never read by the gate, so
+// the tool ran. It reads as what it did, Unset (owner decision, 2026-12-16),
+// and does not start holding anything.
+func TestAnAskStoredBeforeReadsAsUnset(t *testing.T) {
+	app, udb, sess := unattendedGateFixture(t)
+	RootDB.Set(autoToolPolicyTable, autoToolKey("alice", "c", "plain"), PolicyAsk)
+	if ps := listAutoToolPolicies(RootDB, "alice"); len(ps) != 0 {
+		t.Errorf("an old ask record is listed as a decision: %+v", ps)
+	}
+	if !app.newAutonomousGate("alice", "c", sess).confirm("plain", "") {
+		t.Error("an old ask record started holding a tool it never held")
+	}
+	rec, _ := loadAgent(udb, "c")
+	if got := unattendedChoice(rec, map[string]string{}, "plain"); got != policyUnset {
+		t.Errorf("the row reads %q, want unset", got)
+	}
+	rec.AutoApproveTools = []string{"plain"}
+	if got := unattendedChoice(rec, map[string]string{}, "plain"); got != PolicyAllow {
+		t.Errorf("a grant made by approving a request reads %q, want allow", got)
+	}
+}
+
+// Every unattended run hands its turn the gate's holds, not its
+// never-unattended marks alone. A turn sends the gate only what asksFirst says
+// yes to, so a run wired to the marks alone would let a tool set to Ask that
+// asks nothing on its own (web_search) run past a gate never consulted.
+func TestEveryUnattendedRunSendsHeldToolsToTheGate(t *testing.T) {
+	sites := 0
+	for _, f := range []string{"agent_dispatch.go", "scheduled_updates.go"} {
+		src := readFile(t, f)
+		for _, line := range strings.Split(src, "\n") {
+			if !strings.Contains(line, ".neverUnattended = ") {
+				continue
+			}
+			sites++
+			if !strings.HasSuffix(strings.TrimSpace(line), ".holds") {
+				t.Errorf("%s: %s", f, strings.TrimSpace(line))
+			}
+		}
+	}
+	if sites < 3 {
+		t.Errorf("found %d places an unattended run is handed to its gate, want 3", sites)
+	}
+}

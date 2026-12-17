@@ -247,12 +247,6 @@ func (t *chatTurn) confirmFuncForAsks(sess *ToolSession, asks ...func(string) bo
 		if takeResumePass(t.user, t.agent.ID, name, args) {
 			return true
 		}
-		// A host-app tool that asked to be confirmed is asked about first:
-		// it declared its own sentence, which is more specific than
-		// anything the credential path would generate for the same call.
-		if spec := t.appToolConfirmation(name); spec.Asks() && confirmationCoversCall(spec, args) {
-			return t.confirmAppToolCall(name, spec, args)
-		}
 		// The TOOL's own declaration, before anything inferred from what it
 		// dispatches through. This is the path for a tool with no credential
 		// at all, which could not be confirmed by any route before: the
@@ -273,25 +267,34 @@ func (t *chatTurn) confirmFuncForAsks(sess *ToolSession, asks ...func(string) bo
 		// framework's included. The record's own flag is a tool DECLARING that
 		// it asks, which tool_def can set on a draft that lives only in this
 		// session and so never reaches the owner's store at all.
+		// FIRST, ahead of every other question: a tool set to Ask asks on
+		// every call (owner decision, 2026-12-16). Allow once or Deny, nothing
+		// that sticks, and no session allow or standing grant answers for it,
+		// which is why it is checked before the host-app path that reads them.
 		tt := toolRecordFor(sess, name)
 		if (tt != nil && tt.ConfirmInChat) || asksFirst(name) {
-			// Already allowed for the rest of this conversation.
-			key := t.sessionAllowKey(name)
-			if sessionAllowed(key) {
-				return true
-			}
 			return t.escalateToolConfirm(toolConfirmRequest{
-				sessionKey: key,
-				tool:       name,
+				tool: name,
 				// What it would DO, not just its name. The card is asking
 				// somebody to judge one call, and a name does not say whether
 				// the tool reaches outside the deployment while a raw JSON
 				// blob buries the one argument that decides it.
 				prompt:  fmt.Sprintf("Allow %s to run?", name),
 				detail:  confirmCallSummary(sess, name, args),
-				because: "you set this tool to ask before every call",
+				because: "you set this tool to Ask, which asks before every call",
 				args:    args,
 			})
+		}
+		// A host-app tool that asked to be confirmed is asked about next:
+		// it declared its own sentence, which is more specific than
+		// anything the credential path would generate for the same call.
+		if spec := t.appToolConfirmation(name); spec.Asks() && confirmationCoversCall(spec, args) {
+			// Set to Always allow: what the card's own Always allow would
+			// do, for every call. Not for a tool that refuses a standing yes.
+			if spec.CanRemember() && t.chatAlwaysAllowed(name) {
+				return true
+			}
+			return t.confirmAppToolCall(name, spec, args)
 		}
 		tt, action := toolForCall(sess, name)
 		writes := callMayWrite(tt, action, name, args)
@@ -304,6 +307,9 @@ func (t *chatTurn) confirmFuncForAsks(sess *ToolSession, asks ...func(string) bo
 		}
 		if cred == "" {
 			if why := reachPastHook(tt); why != "" {
+				if t.chatAlwaysAllowed(name) {
+					return true
+				}
 				return t.confirmReach(sess, name, args, why)
 			}
 			return true
@@ -1010,12 +1016,46 @@ func (t *chatTurn) confirmReach(sess *ToolSession, name, args, why string) bool 
 	if sessionAllowed(key) {
 		return true
 	}
-	return t.escalateToolConfirm(toolConfirmRequest{
+	req := toolConfirmRequest{
 		sessionKey: key,
 		tool:       name,
 		prompt:     fmt.Sprintf("Allow %s? It %s.", name, why),
 		detail:     confirmCallSummary(sess, name, args),
 		because:    "it " + why,
 		args:       args,
-	})
+	}
+	// Unset, so the card may make the decision: Always allow sets this
+	// agent's In chat row to Always allow, where it can be seen and changed,
+	// rather than a grant nobody looks at.
+	if owner, agentID := t.chatRowOwner(), t.agentIDOrEmpty(); owner != "" && agentID != "" {
+		req.always = func() { setChatChoice(owner, agentID, name, PolicyAllow) }
+		req.grantLabel = "Always allow " + name
+	}
+	return t.escalateToolConfirm(req)
+}
+
+// chatRowOwner is whose In chat rows this turn's calls are decided by: the
+// owner's, as for the ask marks, not a visitor's.
+func (t *chatTurn) chatRowOwner() string {
+	if t == nil {
+		return ""
+	}
+	_, owner := t.ownerView()
+	if owner == "" {
+		owner = t.user
+	}
+	return owner
+}
+
+func (t *chatTurn) agentIDOrEmpty() string {
+	if t == nil {
+		return ""
+	}
+	return t.agent.ID
+}
+
+// chatAlwaysAllowed reports whether this agent's In chat row, or the row for
+// every agent, is Always allow for the tool.
+func (t *chatTurn) chatAlwaysAllowed(name string) bool {
+	return chatAllowed(t.chatRowOwner(), t.agentIDOrEmpty(), name)
 }

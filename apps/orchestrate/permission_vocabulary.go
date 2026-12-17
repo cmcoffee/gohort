@@ -42,3 +42,32 @@ func permissionLadder() []ui.SelectOption {
 func permissionLadderNoNever() []ui.SelectOption {
 	return permissionLadder()[:2]
 }
+
+// policyUnset is a tool row with no decision at its level: the next one up
+// decides (the agent's row, then the row for every agent, then the tool's
+// own default). It is sent by the control and never stored: Unset is the
+// absence of a record.
+const policyUnset = "unset"
+
+// toolPermissionLadder is a TOOL row's four choices.
+//
+// Its Ask is not the other rows' "Ask first". A tool set to Ask asks on every
+// call: its card offers Allow once and Deny and nothing that sticks, and no
+// earlier grant or session allow answers for it. The softer question, whose
+// card may offer Always allow, is what Unset gives where the tool's default
+// asks. So the two are different words for two different things, and Unset
+// is first because it is not a step on the scale the other three make.
+func toolPermissionLadder() []ui.SelectOption {
+	return []ui.SelectOption{
+		{Value: policyUnset, Label: "Unset"},
+		{Value: "allow", Label: "Always allow"},
+		{Value: "ask", Label: "Ask"},
+		{Value: "block", Label: "Never"},
+	}
+}
+
+// toolPermissionLadderNoNever is the in-chat row: a tool an agent must never
+// call is not loaded at all, which the Tools modal decides.
+func toolPermissionLadderNoNever() []ui.SelectOption {
+	return toolPermissionLadder()[:3]
+}

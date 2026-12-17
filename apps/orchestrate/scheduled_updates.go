@@ -1014,7 +1014,7 @@ func (fr *fireRun) prepareLoop() {
 func (fr *fireRun) startLiveRun() {
 	p := fr.p
 	fr.gate = fr.app.newAutonomousGate(p.Username, fr.agent.ID, fr.subSess)
-	fr.subTurn.neverUnattended = fr.gate.neverUnattended
+	fr.subTurn.neverUnattended = fr.gate.holds
 	// Live-activity registration: a recurring fire runs with no HTTP client
 	// attached, so without this it was invisible while running — the "Active
 	// now" surface only knew about interactive turns. No SSE ring is tailed;

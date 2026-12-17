@@ -37,7 +37,7 @@ func neverWith(noUnattended map[string]bool) func(string) bool {
 func TestConfirmingToolWithoutPreauthIsFlagged(t *testing.T) {
 	agent := AgentRecord{ID: "a", Owner: "u", Name: "A", AllowedTools: []string{"message_contact", "web_search"}}
 	allows := allowsWith(nil, map[string]bool{"message_contact": true})
-	got := preflightToolFindings(agent, allows, neverWith(nil))
+	got := preflightToolFindings(agent, allows, neverWith(nil), neverWith(nil))
 	if len(got) != 1 {
 		t.Fatalf("expected exactly the confirming tool to be flagged, got %+v", got)
 	}
@@ -57,7 +57,7 @@ func TestConfirmingToolWithoutPreauthIsFlagged(t *testing.T) {
 // finding stops being distinguishable from the noise.
 func TestEnabledToolWithNothingConfiguredIsNotFlagged(t *testing.T) {
 	agent := AgentRecord{ID: "a", Owner: "u", Name: "A", AllowedTools: []string{"get_weather", "post_update"}}
-	if got := preflightToolFindings(agent, allowsWith(nil, nil), neverWith(nil)); len(got) != 0 {
+	if got := preflightToolFindings(agent, allowsWith(nil, nil), neverWith(nil), neverWith(nil)); len(got) != 0 {
 		t.Errorf("a tool the gate would run must not be flagged, got %+v", got)
 	}
 }
@@ -67,7 +67,7 @@ func TestEnabledToolWithNothingConfiguredIsNotFlagged(t *testing.T) {
 func TestPreauthorizedToolIsNotFlagged(t *testing.T) {
 	agent := AgentRecord{ID: "a", Owner: "u", Name: "A", AllowedTools: []string{"message_contact"}}
 	allows := allowsWith(map[string]bool{"message_contact": true}, map[string]bool{"message_contact": true})
-	if got := preflightToolFindings(agent, allows, neverWith(nil)); len(got) != 0 {
+	if got := preflightToolFindings(agent, allows, neverWith(nil), neverWith(nil)); len(got) != 0 {
 		t.Errorf("a pre-authorized tool must not be flagged, got %+v", got)
 	}
 }
@@ -79,7 +79,7 @@ func TestPreauthorizedToolIsNotFlagged(t *testing.T) {
 func TestSubAgentIsFlaggedLikeAnyOther(t *testing.T) {
 	sub := AgentRecord{ID: "s", Owner: "u", Name: "S", OwnedBy: "parent", AllowedTools: []string{"message_contact"}}
 	allows := allowsWith(nil, map[string]bool{"message_contact": true})
-	if got := preflightToolFindings(sub, allows, neverWith(nil)); len(got) != 1 || got[0].Name != "message_contact" {
+	if got := preflightToolFindings(sub, allows, neverWith(nil), neverWith(nil)); len(got) != 1 || got[0].Name != "message_contact" {
 		t.Errorf("a sub-agent's ungranted tool on a credential that asks was not flagged, got %+v", got)
 	}
 }
@@ -89,7 +89,7 @@ func TestSubAgentIsFlaggedLikeAnyOther(t *testing.T) {
 func TestSentinelIsNotFlagged(t *testing.T) {
 	agent := AgentRecord{ID: "a", Owner: "u", Name: "A", AllowedTools: []string{noToolsSentinel}}
 	allows := allowsWith(nil, map[string]bool{noToolsSentinel: true})
-	if got := preflightToolFindings(agent, allows, neverWith(nil)); len(got) != 0 {
+	if got := preflightToolFindings(agent, allows, neverWith(nil), neverWith(nil)); len(got) != 0 {
 		t.Errorf("the sentinel is not a tool, got %+v", got)
 	}
 }
@@ -111,7 +111,7 @@ func TestInheritedApprovalClearsTheWarning(t *testing.T) {
 	inherited := autonomousApprovedSet(db, "child")
 	topLevel := AgentRecord{ID: "child", Owner: "u", Name: "child", AllowedTools: []string{"message_contact"}}
 	allows := allowsWith(inherited, map[string]bool{"message_contact": true})
-	if got := preflightToolFindings(topLevel, allows, neverWith(nil)); len(got) != 0 {
+	if got := preflightToolFindings(topLevel, allows, neverWith(nil), neverWith(nil)); len(got) != 0 {
 		t.Errorf("an ancestor's grant must clear the warning, got %+v", got)
 	}
 }
@@ -120,7 +120,7 @@ func TestInheritedApprovalClearsTheWarning(t *testing.T) {
 func TestFindingsAreStablyOrdered(t *testing.T) {
 	agent := AgentRecord{ID: "a", Owner: "u", Name: "A", AllowedTools: []string{"zeta", "alpha"}}
 	allows := allowsWith(nil, map[string]bool{"zeta": true, "alpha": true})
-	got := preflightToolFindings(agent, allows, neverWith(nil))
+	got := preflightToolFindings(agent, allows, neverWith(nil), neverWith(nil))
 	if len(got) != 2 || got[0].Name != "alpha" || got[1].Name != "zeta" {
 		t.Errorf("findings should be name-sorted, got %+v", got)
 	}
@@ -143,7 +143,7 @@ func TestPreflightAgreesWithTheGate(t *testing.T) {
 		t.Fatal(err)
 	}
 	gate := app.newAutonomousGate("u", "a", nil)
-	findings := preflightToolFindings(rec, gate.allows, gate.neverUnattended)
+	findings := preflightToolFindings(rec, gate.allows, gate.neverUnattended, gate.asksEach)
 
 	flagged := map[string]bool{}
 	for _, f := range findings {

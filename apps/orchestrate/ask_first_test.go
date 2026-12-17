@@ -88,48 +88,41 @@ func TestAnEverywhereAskIsLockedOnTheAgent(t *testing.T) {
 	}
 }
 
-// "Allow for this session" stops the asking for that tool in that
-// conversation, a run it hands over included; "Allow once" does not; another
-// conversation still asks.
-func TestAllowForThisSessionCoversTheConversation(t *testing.T) {
+// A tool set to Ask asks on every call (owner decision, 2026-12-16): Allow
+// once and Deny, and nothing that sticks. "Allow for this session" used to be
+// on its card and stopped the asking for the rest of the conversation. A
+// session allow given before, and an Always allow on the agent's own row, do
+// not answer for it either: Ask anywhere in the chain wins.
+func TestAToolSetToAskAsksEveryCall(t *testing.T) {
 	_, udb, _ := newTestOrchestrate(t)
 	pinRootDB(t)
 	SetUserToolAsksInChat(AuthDB(), "alice", "a-research", "web_search", true)
-	answer := "Allow for this session"
-	asked := 0
+	var offered [][]string
 	ask := func(prompt, d string, yes []string) string {
-		asked++
-		for _, y := range yes {
-			if y == answer {
-				return y
-			}
+		offered = append(offered, yes)
+		if len(yes) > 0 {
+			return yes[0]
 		}
 		return ""
 	}
-	turn := func(conv string) *chatTurn {
-		return &chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-helper", Owner: "alice"},
-			askChain: []string{"a-research"}, askConversation: conv, askVia: ask}
-	}
+	turn := &chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-helper", Owner: "alice"},
+		askChain: []string{"a-research"}, askConversation: "conv-1", askVia: ask}
 	sess := &ToolSession{Username: "alice"}
+	allowForSession(turn.sessionAllowKey("web_search"))
+	setChatAllow("alice", "a-helper", "web_search", true)
 
-	answer = "Allow once"
-	c := turn("conv-1").confirmFuncFor(sess)
-	c("web_search", `{"query":"a"}`)
-	c("web_search", `{"query":"b"}`)
-	if asked != 2 {
-		t.Fatalf("Allow once covered a later call: asked %d", asked)
+	c := turn.confirmFuncFor(sess)
+	for _, q := range []string{`{"query":"a"}`, `{"query":"b"}`, `{"query":"c"}`} {
+		if !c("web_search", q) {
+			t.Fatal("allowed on the card, still refused")
+		}
 	}
-
-	answer = "Allow for this session"
-	c("web_search", `{"query":"c"}`)
-	if !c("web_search", `{"query":"d"}`) || asked != 3 {
-		t.Errorf("allowed for the session, still asked: %d", asked)
+	if len(offered) != 3 {
+		t.Fatalf("a tool set to Ask was asked %d times in 3 calls", len(offered))
 	}
-	if !turn("conv-1").confirmFuncFor(sess)("web_search", `{"query":"e"}`) || asked != 3 {
-		t.Errorf("another run in the same conversation asked again: %d", asked)
-	}
-	turn("conv-2").confirmFuncFor(sess)("web_search", `{"query":"f"}`)
-	if asked != 4 {
-		t.Errorf("another conversation did not ask: %d", asked)
+	for _, yes := range offered {
+		if len(yes) != 1 || yes[0] != "Allow once" {
+			t.Errorf("the card offered %q; Ask offers Allow once and Deny only", yes)
+		}
 	}
 }

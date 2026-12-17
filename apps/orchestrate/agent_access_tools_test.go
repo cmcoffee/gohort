@@ -667,3 +667,46 @@ func TestTheRulesEditorCommitsAsYouGo(t *testing.T) {
 		}
 	}
 }
+
+// The In chat row takes Unset, Always allow and Ask, each one clearing the
+// others; with the tool set to Ask for every agent, this agent cannot set it
+// lower.
+func TestTheInChatRowTakesItsThreeChoices(t *testing.T) {
+	app, udb, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	rec := AgentRecord{ID: "a12", Name: "Wren", Owner: "alice", OrchestratorPrompt: "p"}
+	if _, err := saveAgent(udb, rec); err != nil {
+		t.Fatal(err)
+	}
+	patch := func(body string) int {
+		t.Helper()
+		r := httptest.NewRequest(http.MethodPatch,
+			"/api/agent-access/tool?agent=a12&name=web_search", strings.NewReader(body))
+		w := httptest.NewRecorder()
+		routed(app)(w, asUser(r, "alice"))
+		return w.Code
+	}
+	if code := patch(`{"chat":"allow"}`); code != http.StatusNoContent || !chatAllowed("alice", "a12", "web_search") {
+		t.Fatalf("Always allow did not take: %d", code)
+	}
+	if code := patch(`{"chat":"ask"}`); code != http.StatusNoContent ||
+		!UserToolAsksInChat(AuthDB(), "alice", "a12", "web_search") || chatAllowed("alice", "a12", "web_search") {
+		t.Fatalf("Ask did not replace Always allow: %d", code)
+	}
+	if code := patch(`{"chat":"unset"}`); code != http.StatusNoContent ||
+		UserToolAsksInChat(AuthDB(), "alice", "a12", "web_search") || chatAllowed("alice", "a12", "web_search") {
+		t.Fatalf("Unset left a decision: %d", code)
+	}
+	if code := patch(`{"unattended":"ask"}`); code != http.StatusNoContent {
+		t.Fatalf("unattended Ask: %d", code)
+	}
+	if code := patch(`{"unattended":"unset"}`); code != http.StatusNoContent || len(listAutoToolPolicies(RootDB, "alice")) != 0 {
+		t.Fatalf("unattended Unset left a record: %d", code)
+	}
+	SetUserToolAsksInChat(AuthDB(), "alice", "", "web_search", true)
+	for _, v := range []string{"allow", "unset"} {
+		if code := patch(`{"chat":"` + v + `"}`); code != http.StatusConflict {
+			t.Errorf("set to Ask for every agent, this agent's %s was taken: %d", v, code)
+		}
+	}
+}

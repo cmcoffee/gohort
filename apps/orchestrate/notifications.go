@@ -179,6 +179,20 @@ func (T *OrchestrateApp) notifyToolWithheld(owner, agentID, tool string) {
 	})
 }
 
+// notifyToolHeld tells the owner a call to a tool they set to Ask was held on
+// a run nobody was watching. Nothing is queued: Ask needs an answer on each
+// call, and the run that made this one has ended.
+func (T *OrchestrateApp) notifyToolHeld(owner, agentID, tool string) {
+	T.notify(owner, notices.Notice{
+		Agent: agentID,
+		Kind:  notices.KindStopped,
+		Title: fmt.Sprintf("%q was held on an unattended run", tool),
+		Body: fmt.Sprintf("%s is set to Ask for this agent's unattended runs, which means asking you on every call, and nobody was watching this one, so it was not run. "+
+			"To let scheduled runs use it, set its Unattended row to Always allow or Unset on the agent's Security page; "+
+			"otherwise do that work in a conversation where you are present.", tool),
+	})
+}
+
 // toolQueuedNotice is the other refusal: something IS waiting on the owner.
 // queueApproval rings it as the request is queued.
 //
