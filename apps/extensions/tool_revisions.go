@@ -32,18 +32,20 @@ func (T *Extensions) handleUserToolOne(w http.ResponseWriter, r *http.Request) {
 		http.NotFound(w, r)
 		return
 	}
-	store, key := ToolRevisionRing(AuthDB(), user, name)
+	store, key, ignore := ToolRevisionRing(AuthDB(), user, name)
 	locked := ""
 	if cur.Tool.Locked {
 		locked = "This tool is locked: unlock it before restoring a version."
 	}
 	revisions.Surface{
-		Store:        store,
-		Kind:         revisions.KindTool,
-		Key:          key,
-		Noun:         "tool",
-		Current:      cur.Tool,
-		Ignore:       []string{"trial", "trial_since"},
+		Store:   store,
+		Kind:    revisions.KindTool,
+		Key:     key,
+		Noun:    "tool",
+		Current: cur.Tool,
+		// What the tool does, not its switches: a version kept before
+		// switch flips stopped being versions reads "Nothing differs".
+		Ignore:       ignore,
 		LockedReason: locked,
 		Restore: func(ref string) error {
 			_, err := RestoreTempTool(AuthDB(), user, name, ref)

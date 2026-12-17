@@ -2376,7 +2376,10 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 						{Type: "button", Label: "Export", Method: "client",
 							PostTo: "export_tool", OnlyIf: "exportable", Group: toolMoreMenu},
 						// Its kept versions: every save keeps what it replaced.
-						{Type: "button", Label: "History", Method: "client", PostTo: "tool_history", Group: toolMoreMenu},
+						{Type: "button", Label: "History", Method: "client", PostTo: "tool_history", Group: toolMoreMenu,
+							// Only a tool kept in the person's store has versions:
+							// an orphan or a session draft has none to open.
+							OnlyIf: "exportable"},
 						// View the full tool definition (read parity with the admin's
 						// tool RecordView, scoped to the user's own pool). Source fetches
 						// the single record so heavy fields (script body, command

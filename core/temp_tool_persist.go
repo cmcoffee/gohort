@@ -15,6 +15,8 @@
 package core
 
 import (
+	"encoding/json"
+	"fmt"
 	"reflect"
 	"slices"
 	"sort"
@@ -2980,8 +2982,68 @@ func purgeTools(owner string) int {
 // since every person's pool lives in one table.
 func toolRingKey(username, name string) string { return username + ":" + name }
 
-// toolRevisionIgnore is what changes on a tool without anybody editing it.
-var toolRevisionIgnore = []string{"trial", "trial_since"}
+// toolRevisionIgnore is what a tool's kept versions leave out: the switches an
+// owner sets ON a tool (withoutGovernance) and the trial mark nobody sets.
+// Flipping one is not an edit of what the tool does, and a restore leaves
+// them as they are, so a version that differed only by one restored nothing
+// and pushed a real edit out of the ten kept.
+var toolRevisionIgnore = []string{"locked", "disabled", "builder_only", "bound_only", "no_unattended", "confirm_in_chat", "trial", "trial_since"}
+
+// toolEditedFields is what changed in what a tool does between two versions,
+// by field name, sorted; empty when only its switches moved.
+func toolEditedFields(old, next TempTool) []string {
+	a, aok := toolFieldMap(old)
+	b, bok := toolFieldMap(next)
+	if !aok || !bok {
+		if toolDefinitionChanged(old, next) {
+			return []string{"definition"}
+		}
+		return nil
+	}
+	var out []string
+	for k, v := range a {
+		if w, ok := b[k]; !ok || !reflect.DeepEqual(v, w) {
+			out = append(out, k)
+		}
+	}
+	for k := range b {
+		if _, ok := a[k]; !ok {
+			out = append(out, k)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// toolFieldMap is a tool as its JSON fields, without toolRevisionIgnore.
+func toolFieldMap(t TempTool) (map[string]any, bool) {
+	blob, err := json.Marshal(t)
+	if err != nil {
+		return nil, false
+	}
+	var m map[string]any
+	if json.Unmarshal(blob, &m) != nil {
+		return nil, false
+	}
+	for _, k := range toolRevisionIgnore {
+		delete(m, k)
+	}
+	return m, true
+}
+
+// editedReason is a kept version's reason with what changed in it: "edited:
+// script_body, description", at most four names before "and N more".
+func editedReason(reason string, fields []string) string {
+	if len(fields) == 0 {
+		return reason
+	}
+	shown := fields
+	more := ""
+	if len(shown) > 4 {
+		shown, more = shown[:4], fmt.Sprintf(" and %d more", len(fields)-4)
+	}
+	return reason + ": " + strings.Join(shown, ", ") + more
+}
 
 // writeToolPool stores a person's tool pool, keeping the version each tool's
 // definition had before this write (core/revisions): a save that changed what
@@ -2998,23 +3060,31 @@ func writeToolPool(db Database, username string, list []PersistentTempTool, reas
 	now := time.Now()
 	for i := range list {
 		old, ok := was[list[i].Tool.Name]
-		if !ok || !revisions.Differs(old.Tool, list[i].Tool, toolRevisionIgnore...) {
+		if !ok {
+			continue
+		}
+		// Only an edit of what the tool does is a version; its switches
+		// (toolRevisionIgnore) are not, and UpdatedAt stays the time of the
+		// last real edit, which is when the kept version was current from.
+		fields := toolEditedFields(old.Tool, list[i].Tool)
+		if len(fields) == 0 {
 			continue
 		}
 		stamp := old.UpdatedAt
 		if stamp.IsZero() {
 			stamp = old.ApprovedAt
 		}
-		revisions.Push(db, revisions.KindTool, toolRingKey(username, list[i].Tool.Name), old.Tool, stamp, reason)
+		revisions.Push(db, revisions.KindTool, toolRingKey(username, list[i].Tool.Name), old.Tool, stamp, editedReason(reason, fields))
 		list[i].UpdatedAt = now
 	}
 	db.Set(persistentTempToolsTable, username, list)
 }
 
 // ToolRevisionRing is where one person's tool's kept versions live: the store
-// and the key, for the history surface (core/revisions.Surface).
-func ToolRevisionRing(db Database, username, name string) (Database, string) {
-	return tempToolStore(db), toolRingKey(username, name)
+// and the key, and the fields a version leaves out (its switches), for the
+// history surface (core/revisions.Surface).
+func ToolRevisionRing(db Database, username, name string) (Database, string, []string) {
+	return tempToolStore(db), toolRingKey(username, name), slices.Clone(toolRevisionIgnore)
 }
 
 // RestoreTempTool puts a kept version of one of username's tools back, as a

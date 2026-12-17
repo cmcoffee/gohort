@@ -154,8 +154,8 @@ func TestAMaintainersFixRunsForEverybodyButTheOwner(t *testing.T) {
 	if kept.Tool.Name != "jira" || !strings.Contains(kept.Tool.Actions[0].URLTemplate, "/3/") || kept.Tool.Credential != "jira" {
 		t.Errorf("keeping did not put the fix into the tool, in place: %+v", kept.Tool)
 	}
-	store, key := ToolRevisionRing(AuthDB(), owner, "jira")
-	if h := revisions.List(store, revisions.KindTool, key); len(h) == 0 || h[0].Reason != "fix by mia kept" {
+	store, key, _ := ToolRevisionRing(AuthDB(), owner, "jira")
+	if h := revisions.List(store, revisions.KindTool, key); len(h) == 0 || !strings.HasPrefix(h[0].Reason, "fix by mia kept: ") {
 		t.Errorf("the tool's history does not keep the version the fix replaced: %+v", h)
 	}
 	if a, _ := loadAgent(udb, "a12"); len(a.ToolFixes) != 0 {

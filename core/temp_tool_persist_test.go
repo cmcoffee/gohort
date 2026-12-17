@@ -1730,25 +1730,29 @@ func TestAToolKeepsTheVersionsItReplaced(t *testing.T) {
 	trial.Trial = true
 	UpdatePersistentTempTool(db, "alice", trial)
 
-	store, key := ToolRevisionRing(db, "alice", "jira")
+	store, key, _ := ToolRevisionRing(db, "alice", "jira")
 	kept := revisions.List(store, revisions.KindTool, key)
 	if len(kept) != 2 {
 		t.Fatalf("kept %d versions, want 2 (a trial flag is not an edit): %+v", len(kept), kept)
 	}
 	var newest TempTool
 	json.Unmarshal(kept[0].Body, &newest)
-	if newest.CommandTemplate != "https://jira.example/2" || kept[0].Reason != "edited" {
+	if newest.CommandTemplate != "https://jira.example/2" || kept[0].Reason != "edited: command_template" {
 		t.Errorf("the newest kept version: %q (%s)", newest.CommandTemplate, kept[0].Reason)
 	}
 	if other := revisions.List(store, revisions.KindTool, toolRingKey("bob", "jira")); len(other) != 0 {
 		t.Errorf("alice's versions are kept under somebody else's tool: %+v", other)
 	}
 
-	// Switched off since: restoring an old version does not switch it back on.
+	// Switched off since: that is no version of its own (a switch is not an
+	// edit), and restoring an old version does not switch it back on.
 	off := v("https://jira.example/3")
 	off.Disabled = true
 	UpdatePersistentTempTool(db, "alice", off)
 	oldest := revisions.List(store, revisions.KindTool, key)
+	if len(oldest) != 2 {
+		t.Fatalf("switching it off kept a version: %d kept", len(oldest))
+	}
 	ref := strconv.Itoa(oldest[len(oldest)-1].Seq)
 	got, err := RestoreTempTool(db, "alice", "jira", ref)
 	if err != nil {
@@ -1787,8 +1791,9 @@ func TestARestoreKeepsTheToolsSafetySwitches(t *testing.T) {
 		t.Fatal(err)
 	}
 	tt.NoUnattended, tt.ConfirmInChat = true, true
+	tt.CommandTemplate = "https://x.example/2"
 	UpdatePersistentTempTool(db, "alice", tt)
-	store, key := ToolRevisionRing(db, "alice", "post")
+	store, key, _ := ToolRevisionRing(db, "alice", "post")
 	kept := revisions.List(store, revisions.KindTool, key)
 	if len(kept) == 0 {
 		t.Fatal("nothing kept")
@@ -1874,5 +1879,34 @@ func TestAToolKeepsWhenItJoined(t *testing.T) {
 	}
 	if got := took(); !got.Equal(adopted) {
 		t.Errorf("taking it again moved when it joined: %v, was %v", got, adopted)
+	}
+}
+
+// A tool's switches are not edits: flipping one keeps no version, so ten
+// flips cannot push a real edit out of the ten kept, and a version's reason
+// names what changed in it.
+func TestAToolsSwitchesAreNotVersions(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	tt := TempTool{Name: "post", Mode: TempToolModeAPI, CommandTemplate: "https://x.example/1", Method: "POST", Description: "one"}
+	if err := AdminPersistTempTool(db, "alice", tt); err != nil {
+		t.Fatal(err)
+	}
+	for i := 0; i < 12; i++ {
+		tt.Disabled = i%2 == 0
+		tt.Locked, tt.BuilderOnly, tt.NoUnattended = i%3 == 0, i%4 == 0, i%5 == 0
+		UpdatePersistentTempTool(db, "alice", tt)
+	}
+	store, key, _ := ToolRevisionRing(db, "alice", "post")
+	if n := len(revisions.List(store, revisions.KindTool, key)); n != 0 {
+		t.Fatalf("switch flips kept %d versions", n)
+	}
+	tt.CommandTemplate, tt.Description = "https://x.example/2", "two"
+	UpdatePersistentTempTool(db, "alice", tt)
+	kept := revisions.List(store, revisions.KindTool, key)
+	if len(kept) != 1 || kept[0].Reason != "edited: command_template, description" {
+		t.Fatalf("an edit kept %+v", kept)
+	}
+	if got := editedReason("edited", []string{"a", "b", "c", "d", "e", "f"}); got != "edited: a, b, c, d and 2 more" {
+		t.Errorf("a long list reads %q", got)
 	}
 }
