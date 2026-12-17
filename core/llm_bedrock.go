@@ -1500,7 +1500,8 @@ func requestPayload(req *http.Request) ([]byte, error) {
 //
 // A session that cannot be had (trust policy changed, role gone, STS
 // unreachable) never stops the call: it is signed with the tier's own
-// credentials as before, counted as untagged for that person, and the assume
+// credentials as before, counted as untagged for that person (the Cost page
+// shows it, and the administrators are told once a day), and the assume
 // is not tried again for billRetryAfter, so a broken role costs one STS call
 // a minute per person rather than one per model call.
 
@@ -1572,7 +1573,7 @@ func (b *bedrockBilling) callCreds(ctx context.Context, base *bedrockCreds) (aws
 	if err == nil {
 		return c, nil
 	}
-	billNoteUntagged(person, value, err)
+	billNoteUntagged(person, err)
 	return base.get()
 }
 
@@ -1629,34 +1630,11 @@ func (s *billSession) get(ctx context.Context, b *bedrockBilling, value string) 
 	return awsCreds{}, err
 }
 
-// billUntagged counts, per person, the model calls that went out untagged
-// because their session could not be had, and the last reason. The Cost
-// page's tagged-against-untagged split reads it.
-var billUntagged = struct {
-	sync.Mutex
-	m map[string]*billUntaggedCount
-}{m: map[string]*billUntaggedCount{}}
-
-type billUntaggedCount struct {
-	Calls  int
-	Reason string
-	Last   time.Time
-}
-
-func billNoteUntagged(person, value string, err error) {
-	if person == "" {
-		person = "(" + value + ")"
-	}
-	billUntagged.Lock()
-	defer billUntagged.Unlock()
-	n := billUntagged.m[person]
-	if n == nil {
-		n = &billUntaggedCount{}
-		billUntagged.m[person] = n
-	}
-	n.Calls++
-	n.Reason = err.Error()
-	n.Last = time.Now()
+// billNoteUntagged records that a call for person went out untagged, and
+// why, in the ledger the Cost page reads; the administrators are told once a
+// day (costledger.OnUntagged).
+func billNoteUntagged(person string, err error) {
+	costledger.NoteUntagged(person, err.Error())
 }
 
 // billTagValue is v as AWS takes it in a tag value: letters, digits, spaces

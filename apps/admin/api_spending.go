@@ -119,7 +119,7 @@ func (a *AdminApp) handleSpendingPeople(c *jsonapi.Call) (any, error) {
 	for p := range people {
 		row := spendingRow{Person: p, Spent: spendDollars(spent[p]), Default: defText, Limit: spendLimitText(p)}
 		if billing {
-			row.BillingOn, row.Billing = true, billingTagText(p)
+			row.BillingOn, row.Billing = true, billingTagText(p)+untaggedText(month, p)
 		}
 		if o := costledger.PersonOverride(p); o > 0 {
 			row.Override = &o
@@ -248,4 +248,22 @@ func (a *AdminApp) handleBillingTagSave(c *jsonapi.Call, in struct {
 	}
 	RecordActivity(c.R, activity.Settings, c.User, "set the Billing tag of "+p+" to "+what)
 	return map[string]string{"person": p, "billing_tag": v}, nil
+}
+
+// untaggedText is how many of person's calls went out untagged this month and
+// the last reason, after their Billing tag; "" when none did.
+func untaggedText(month, person string) string {
+	u := costledger.UntaggedIn(month, person)
+	if u.Calls == 0 {
+		return ""
+	}
+	reason := u.Reason
+	if r := []rune(reason); len(r) > 160 {
+		reason = string(r[:160]) + "..."
+	}
+	calls := "calls"
+	if u.Calls == 1 {
+		calls = "call"
+	}
+	return fmt.Sprintf("; %d %s untagged this month, last %s: %s", u.Calls, calls, u.Last.Format("2 Jan 15:04"), reason)
 }

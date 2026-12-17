@@ -217,3 +217,29 @@ func TestEveryAppsRequestsCarryWhoPays(t *testing.T) {
 		t.Errorf("a streaming request's payer: %+v", got)
 	}
 }
+
+// A Bedrock call sent untagged is the administrators' to fix, so they are the
+// ones told: one notice each, its count carrying the repeats, and nothing to
+// the person whose calls they were.
+func TestUntaggedCallsAreToldToTheAdministrators(t *testing.T) {
+	withUsers(t)
+	AuthSetUser(AuthDB(), "dana", "pw", false)
+	prevRoot := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prevRoot })
+
+	tellAdminsUntagged("dana", "AccessDenied: not authorized to perform sts:TagSession")
+	tellAdminsUntagged("dana", "AccessDenied: again")
+	got := notices.List(RootDB, "dale")
+	if len(got) != 1 || got[0].Count != 2 || got[0].Title != "Bedrock calls are going out untagged" ||
+		!strings.Contains(got[0].Body, "dana's calls") || !strings.Contains(got[0].Body, "again") {
+		t.Errorf("the administrator's notices: %+v", got)
+	}
+	if n := notices.List(RootDB, "dana"); len(n) != 0 {
+		t.Errorf("dana was told about her own calls: %+v", n)
+	}
+	tellAdminsUntagged("", "STS unreachable")
+	if got := notices.List(RootDB, "dale"); len(got) != 1 || !strings.Contains(got[0].Body, "Work with no one behind it") {
+		t.Errorf("shared work: %+v", got)
+	}
+}

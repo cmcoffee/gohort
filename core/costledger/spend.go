@@ -330,3 +330,57 @@ func SetBillingTag(person, value string) {
 	}
 	db.Set(billingTable, person, strings.TrimSpace(value))
 }
+
+// --- untagged calls -----------------------------------------------------
+
+// untaggedTable keeps, per person and month, the model calls that went out
+// without their Billing tag because their role session could not be had.
+const untaggedTable = "billing_untagged" // "<YYYY-MM>|<person>" -> Untagged
+
+// Untagged is a month of one person's calls that went out untagged: how
+// many, the last reason, and when. Person "" is work with no one behind it.
+type Untagged struct {
+	Person string    `json:"person"`
+	Calls  int64     `json:"calls"`
+	Reason string    `json:"reason"`
+	Last   time.Time `json:"last"`
+	// Told is the day OnUntagged was last called for it, so it is called
+	// once a day however many calls follow.
+	Told string `json:"told,omitempty"`
+}
+
+// OnUntagged, when set, is told the first time each day that a person's
+// calls went out untagged, and why.
+var OnUntagged func(person, reason string)
+
+// NoteUntagged records a call for person that went out untagged, and why.
+func NoteUntagged(person, reason string) {
+	db := ledgerDB()
+	if db == nil {
+		return
+	}
+	now := time.Now()
+	k := Month(now) + "|" + person
+	day := now.In(time.Local).Format("2006-01-02")
+	spendMu.Lock()
+	var u Untagged
+	db.Get(untaggedTable, k, &u)
+	u.Person, u.Reason, u.Last = person, reason, now
+	u.Calls++
+	tell := u.Told != day
+	u.Told = day
+	db.Set(untaggedTable, k, u)
+	spendMu.Unlock()
+	if tell && OnUntagged != nil {
+		OnUntagged(person, reason)
+	}
+}
+
+// UntaggedIn is person's untagged calls in month.
+func UntaggedIn(month, person string) Untagged {
+	var u Untagged
+	if db := ledgerDB(); db != nil {
+		db.Get(untaggedTable, month+"|"+person, &u)
+	}
+	return u
+}

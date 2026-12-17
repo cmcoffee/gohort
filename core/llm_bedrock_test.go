@@ -1501,9 +1501,9 @@ func billingTestSetup(t *testing.T) {
 	t.Setenv("AWS_SESSION_TOKEN", "")
 	costledger.SetCostLedgerDB(&DBase{Store: kvlite.MemStore()})
 	t.Cleanup(func() { costledger.SetCostLedgerDB(nil) })
-	billUntagged.Lock()
-	billUntagged.m = map[string]*billUntaggedCount{}
-	billUntagged.Unlock()
+	prevTell := costledger.OnUntagged
+	costledger.OnUntagged = nil
+	t.Cleanup(func() { costledger.OnUntagged = prevTell })
 }
 
 func forPerson(ctx context.Context, person string) context.Context {
@@ -1588,10 +1588,7 @@ func TestARefusedRoleFallsBackToTheTiersOwnCredentialsAndIsCounted(t *testing.T)
 	if n := sts.calls(); n != 1 {
 		t.Errorf("STS was asked %d times, want 1 (a refusal is not retried on every call)", n)
 	}
-	billUntagged.Lock()
-	n := billUntagged.m["alice"]
-	billUntagged.Unlock()
-	if n == nil || n.Calls != 2 || !strings.Contains(n.Reason, "AccessDenied") {
+	if n := costledger.UntaggedIn(costledger.ThisMonth(), "alice"); n.Calls != 2 || !strings.Contains(n.Reason, "AccessDenied") {
 		t.Errorf("alice's untagged calls = %+v, want 2 with the refusal's reason", n)
 	}
 }

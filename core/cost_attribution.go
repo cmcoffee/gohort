@@ -84,6 +84,7 @@ func chargeModelUse(ctx context.Context, tier LLMTier, resp *Response) {
 // A person whose month's spending crossed 80% of their cap is told so on
 // their bell, once a month.
 func init() {
+	costledger.OnUntagged = tellAdminsUntagged
 	costledger.OnWarn = func(person string, spent, cap float64) {
 		if RootDB == nil {
 			return
@@ -114,4 +115,30 @@ func withRequestSpender(r *http.Request) context.Context {
 		return ctx
 	}
 	return costledger.WithSpender(ctx, costledger.Spender{Person: person, Key: key})
+}
+
+// tellAdminsUntagged tells every administrator, once a day per person, that a
+// Bedrock tier billing each person separately sent their calls untagged. One
+// notice each, its count and newest body carrying the repeats.
+func tellAdminsUntagged(person, reason string) {
+	if RootDB == nil || AuthDB == nil || AuthDB() == nil {
+		return
+	}
+	who := "Work with no one behind it"
+	if person != "" {
+		who = person + "'s calls"
+	}
+	for _, u := range AuthListUsers(AuthDB()) {
+		if !u.Admin {
+			continue
+		}
+		notices.Record(RootDB, notices.Notice{
+			Owner: u.Username, Kind: notices.KindReport,
+			Title: "Bedrock calls are going out untagged",
+			Body: who + " went out today without their billing tag, because the tier could not take on its billing role: " + reason +
+				". Nothing was stopped: they were signed with the tier's own credentials, so AWS bills them to no one in particular. " +
+				"The tier's Test (Admin, Models) says what is wrong with the role; Cost, Spending by person shows how many calls went untagged this month.",
+			Link: "/admin/",
+		})
+	}
 }

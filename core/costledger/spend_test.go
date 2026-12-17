@@ -202,3 +202,30 @@ func TestEightyPercentIsToldOnce(t *testing.T) {
 		t.Error("the month does not remember she was told")
 	}
 }
+
+// A person's untagged calls are counted per month with the last reason, and
+// OnUntagged (the administrators' notice) is called once a day per person,
+// not once a call.
+func TestUntaggedCallsAreCountedAndToldOnceADay(t *testing.T) {
+	withLedger(t)
+	var told []string
+	prev := OnUntagged
+	OnUntagged = func(person, reason string) { told = append(told, person+": "+reason) }
+	t.Cleanup(func() { OnUntagged = prev })
+
+	NoteUntagged("alice", "first")
+	NoteUntagged("alice", "second")
+	NoteUntagged("", "shared work")
+	if u := UntaggedIn(ThisMonth(), "alice"); u.Calls != 2 || u.Reason != "second" || u.Last.IsZero() {
+		t.Errorf("alice's month: %+v", u)
+	}
+	if u := UntaggedIn(ThisMonth(), ""); u.Calls != 1 {
+		t.Errorf("work with no one behind it: %+v", u)
+	}
+	if u := UntaggedIn(ThisMonth(), "bob"); u.Calls != 0 {
+		t.Errorf("bob had nothing untagged: %+v", u)
+	}
+	if got := strings.Join(told, "|"); got != "alice: first|: shared work" {
+		t.Errorf("told %q, want each person once today", got)
+	}
+}

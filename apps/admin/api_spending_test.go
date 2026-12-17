@@ -147,3 +147,33 @@ func TestTheBillingRoleMustBeAnIAMRole(t *testing.T) {
 		}
 	}
 }
+
+// A person whose calls went out untagged this month has it on their row,
+// after their Billing tag: how many, and the last reason.
+func TestARowSaysHowManyCallsWentOutUntagged(t *testing.T) {
+	prevAuth, prevRoot := AuthDB, RootDB
+	db := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(db, "alice", "pw", false)
+	AuthDB = func() Database { return db }
+	RootDB = db
+	costledger.SetCostLedgerDB(db)
+	prevTell := costledger.OnUntagged
+	costledger.OnUntagged = nil
+	t.Cleanup(func() {
+		AuthDB, RootDB = prevAuth, prevRoot
+		costledger.SetCostLedgerDB(nil)
+		costledger.OnUntagged = prevTell
+	})
+	db.Set(LLMTable, "provider", "bedrock")
+	db.Set(LLMTable, "bill_role", "arn:aws:iam::123456789012:role/gohort-bedrock")
+	a := &AdminApp{db: db}
+	costledger.NoteUntagged("alice", "AccessDenied: no sts:TagSession")
+	costledger.NoteUntagged("alice", "AccessDenied: no sts:TagSession")
+	c := &jsonapi.Call{User: "root", R: httptest.NewRequest("GET", "/admin/api/spending/people", nil)}
+	v, _ := a.handleSpendingPeople(c)
+	b, _ := json.Marshal(v)
+	if s := string(b); !strings.Contains(s, "Billing tag: alice (their username); 2 calls untagged this month, last ") ||
+		!strings.Contains(s, ": AccessDenied: no sts:TagSession") {
+		t.Errorf("alice's row: %s", s)
+	}
+}
