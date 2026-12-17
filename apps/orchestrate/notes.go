@@ -39,7 +39,7 @@ func (t *chatTurn) operatingNotes() OperatingNotes {
 	if !t.agent.EnableNotes {
 		return OperatingNotes{}
 	}
-	if t.incognitoSession() {
+	if t.cleanRoom() {
 		return OperatingNotes{}
 	}
 	return ResolveOperatingNotes(t.memStore(), factsNamespace(t.agent.ID), t.agent.SeedNotes)
@@ -380,12 +380,25 @@ func (t *chatTurn) updateNotesToolDef() AgentToolDef {
 			Required:    []string{"text"},
 			Caps:        []Capability{CapWrite},
 		},
-		Handler: datedArg(t.datedText, "text", notesWriteHandler(t.memStore(), factsNamespace(t.agent.ID), t.agent.SeedNotes, agentNotesCopy, OperatingNotesCap)),
+		Handler: t.cleanRoomRefuses("not saved", "working notes carry over to later conversations",
+			datedArg(t.datedText, "text", notesWriteHandler(t.memStore(), factsNamespace(t.agent.ID), t.agent.SeedNotes, agentNotesCopy, OperatingNotesCap))),
 	}
 }
 
 // datedArg runs h with args[field] dated (relative_dates.go), or refuses the
 // call when a phrase in it could mean two days.
+// cleanRoomRefuses wraps a tool that would carry something into later
+// conversations or out of earlier ones: in a clean room (incognito, Fresh)
+// it answers with the refusal the model can read, and does not run.
+func (t *chatTurn) cleanRoomRefuses(verb, because string, h func(context.Context, map[string]any) (string, error)) func(context.Context, map[string]any) (string, error) {
+	return func(ctx context.Context, args map[string]any) (string, error) {
+		if t.cleanRoom() {
+			return "", t.refuseDurableMemoryInCleanRoom(verb, because)
+		}
+		return h(ctx, args)
+	}
+}
+
 func datedArg(dated func(string) (string, error), field string, h func(context.Context, map[string]any) (string, error)) func(context.Context, map[string]any) (string, error) {
 	return func(ctx context.Context, args map[string]any) (string, error) {
 		if s, ok := args[field].(string); ok && strings.TrimSpace(s) != "" {

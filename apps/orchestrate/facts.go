@@ -76,7 +76,7 @@ func (t *chatTurn) storeFactNote(note string, domain ClaimDomain, origin MemSour
 	// The write half of the clean room. Checked before anything else so a
 	// refused session never runs the dedup, relevance and supersession machinery
 	// on a note that cannot be stored anyway.
-	if t.incognitoSession() {
+	if t.cleanRoom() {
 		return "", t.refuseDurableMemoryInCleanRoom("not saved", "a pinned note would outlive the conversation that made it")
 	}
 	// An app that keeps no memory, or a person who asked it not to remember

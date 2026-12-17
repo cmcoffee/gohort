@@ -696,9 +696,10 @@ func AuthSetPrivateModeForAgent(db Database, username, agentID string, enabled b
 	db.Set(AuthTable, "user:"+username, user)
 }
 
-// AuthGetInferredDisabledForAgent — symmetric to PrivateMode variant.
-// Per-agent set NON-EMPTY → independent semantics (default false for
-// agents without explicit entries). Map empty → back-compat to global.
+// AuthGetInferredDisabledForAgent is Fresh for one agent: the agent's own
+// setting when the person set it either way, else their Fresh by default
+// (InferredDisabled). Setting it on one agent used to end the default for
+// every other agent, so Fresh by default stopped working after one click.
 func AuthGetInferredDisabledForAgent(db Database, username, agentID string) bool {
 	if agentID == "" {
 		return AuthGetInferredDisabled(db, username)
@@ -709,9 +710,6 @@ func AuthGetInferredDisabledForAgent(db Database, username, agentID string) bool
 	}
 	if v, ok := user.InferredDisabledPerAgent[agentID]; ok {
 		return v
-	}
-	if len(user.InferredDisabledPerAgent) > 0 {
-		return false
 	}
 	return user.InferredDisabled
 }

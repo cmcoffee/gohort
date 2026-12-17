@@ -88,7 +88,7 @@ func sessionRecallOn(a AgentRecord) bool {
 
 // sessionRecallActive reports whether this turn can recall earlier sessions.
 func (t *chatTurn) sessionRecallActive() bool {
-	return t != nil && sessionRecallOn(t.agent) && !t.recallCorpusOnly() && !t.incognitoSession()
+	return t != nil && sessionRecallOn(t.agent) && !t.recallCorpusOnly() && !t.cleanRoom()
 }
 
 // noteSessionMarker rewrites this session's marker after a turn. Off the

@@ -460,6 +460,10 @@ func (t *chatTurn) facts() []MemoryFact {
 			own = append(own, ListMemoryFacts(odb, factsNamespace(t.agent.ID))...)
 		}
 	}
+	// Fresh: only what the person saved themselves.
+	if t.cleanRoom() {
+		return ownSavedFacts(own)
+	}
 	return own
 }
 
@@ -476,6 +480,63 @@ func (t *chatTurn) incognitoSession() bool {
 	return t.session != nil && t.session.Incognito
 }
 
+// cleanRoom reports whether this turn takes nothing from past conversations
+// and leaves nothing for later ones: an incognito session, or Fresh (the
+// composer's switch, read per agent, carried to the sub-agents a Fresh turn
+// starts). The two differ only in the facts block: Fresh keeps the facts the
+// person saved themselves (ownSavedFacts), incognito keeps none.
+func (t *chatTurn) cleanRoom() bool {
+	return t != nil && (t.incognitoSession() || t.inferredDisabled)
+}
+
+// freshKey marks a context whose runs are Fresh: "on" from a Fresh turn, so
+// the sub-agents it starts are Fresh too, or "setting" from a message the
+// person sent another way (MCP), read from their per-agent setting when the
+// run is built (freshFor).
+type freshKey struct{}
+
+func withFresh(ctx context.Context, on bool) context.Context {
+	if !on {
+		return ctx
+	}
+	return context.WithValue(ctx, freshKey{}, "on")
+}
+
+func withFreshSetting(ctx context.Context) context.Context {
+	return context.WithValue(ctx, freshKey{}, "setting")
+}
+
+// freshFor reports whether a run built under ctx for user's agent is Fresh.
+// A scheduled run or a channel message carries no mark: Fresh is switched on
+// by the person in a conversation, and it is theirs.
+func freshFor(ctx context.Context, user, agentID string) bool {
+	if ctx == nil {
+		return false
+	}
+	switch ctx.Value(freshKey{}) {
+	case "on":
+		return true
+	case "setting":
+		return user != "" && agentID != "" && AuthGetInferredDisabledForAgent(AuthDB(), user, agentID)
+	}
+	return false
+}
+
+// ownSavedFacts keeps the facts a person entered themselves (the memory
+// editor, an app's starting facts). Under Fresh the rest are notes the agent
+// took from conversations: what it was told, what it concluded, what a
+// sub-agent handed back, and facts from before sources were recorded, which
+// cannot be told apart.
+func ownSavedFacts(facts []MemoryFact) []MemoryFact {
+	var out []MemoryFact
+	for _, f := range facts {
+		if f.Source == MemSourceUserStated {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
 // refuseDurableMemoryInCleanRoom is the single refusal for a durable-memory
 // write or delete attempted in an incognito session.
 //
@@ -485,6 +546,9 @@ func (t *chatTurn) incognitoSession() bool {
 // still describes the capability, and an absent tool gets improvised around
 // rather than reported. So the tool stays mounted and explains itself.
 func (t *chatTurn) refuseDurableMemoryInCleanRoom(verb, because string) error {
+	if !t.incognitoSession() {
+		return fmt.Errorf("%s: Fresh is on for this conversation, where %s. Notes from past conversations are neither read into it nor saved from it: the user switched that on, it is not a fault to route around. Say so plainly instead of retrying; they can save it themselves in your memory editor, or switch Fresh off and tell you again.", verb, because)
+	}
 	return fmt.Errorf("%s: this is an incognito (clean-room) session, where %s. Durable memory is neither read into this conversation nor written out of it, that is what the user asked for when they opened it, not a fault to route around. Say so plainly instead of retrying; if it should persist, they can tell you again in an ordinary session.", verb, because)
 }
 

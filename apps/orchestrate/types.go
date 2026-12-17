@@ -1701,6 +1701,9 @@ func askStateOf(raw json.RawMessage) json.RawMessage {
 }
 
 type ChatMessage struct {
+	// Fresh marks a message of a turn sent with Fresh on (or incognito): a
+	// fold of the thread later takes no facts or graph entries from it.
+	Fresh   bool              `json:"fresh,omitempty"`
 	Role    string            `json:"role"`
 	Content string            `json:"content"`
 	Created time.Time         `json:"created,omitempty"`

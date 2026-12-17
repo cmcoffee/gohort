@@ -876,7 +876,7 @@ func chatModes() []ui.ChatMode {
 		{
 			Label:     "Fresh",
 			Icon:      "eraser",
-			Title:     "Fresh: the agent answers without the notes it has gathered from past conversations, and saves none, for this and later messages until you switch it off. Your saved facts and uploaded documents still apply. Use it when you want an answer not shaped by its own history.",
+			Title:     "Fresh: the agent answers without anything from past conversations (no notes it took, no findings, no earlier sessions) and saves nothing from this one, for this and later messages until you switch it off. Facts you saved yourself and uploaded documents still apply. Use it when you want an answer not shaped by its own history.",
 			GetURL:    "api/settings/memory",
 			PostURL:   "api/settings/memory/set",
 			Field:     "inferred_disabled",

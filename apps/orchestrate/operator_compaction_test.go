@@ -1043,3 +1043,20 @@ func TestTheOutOfViewNoteNamesWhatWasDropped(t *testing.T) {
 		t.Errorf("the note carries more than it should (%d bytes):\n%s", len(note), note)
 	}
 }
+
+// A fold mines no graph entries from a Fresh turn's messages, and no facts
+// from a span that holds one.
+func TestAFoldMinesNothingFromFreshMessages(t *testing.T) {
+	stored := []ChatMessage{{Content: "a"}, {Content: "b", Fresh: true}, {Content: "c", Fresh: true}, {Content: "d"}}
+	folded := []Message{{Content: "b"}, {Content: "c"}, {Content: "d"}}
+	kept := notFresh(stored, folded, 1)
+	if len(kept) != 1 || kept[0].Content != "d" {
+		t.Errorf("graph input kept %v", kept)
+	}
+	if !spanHasFresh(stored, 0, 2) || spanHasFresh(stored, 3, 4) || spanHasFresh(stored, 0, 1) {
+		t.Error("a span's Fresh messages are not found")
+	}
+	if !strings.Contains(mustReadFile(t, "operator_compaction.go"), "!spanHasFresh(sess.Messages, st.SummarizedThrough, newSt.SummarizedThrough)") {
+		t.Error("a fold's facts no longer skip a span with a Fresh message")
+	}
+}

@@ -324,7 +324,7 @@ func (pr *planRun) assemblePrompt() {
 	// do the worker and synthesis prompts, which this function cannot reach.
 	// The flag is still read below, where the cortex standing context is a
 	// separate inheritance this session also severs.
-	incognito := t.session != nil && t.session.Incognito
+	incognito := t.cleanRoom() // Fresh too: the cortex block is what arrived before
 	pr.facts = t.facts()
 	notes := t.operatingNotes()
 	pr.sys = prependAgentContext(persona, t.agent, pr.facts, notes)

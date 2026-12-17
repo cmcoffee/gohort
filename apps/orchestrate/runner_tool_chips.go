@@ -235,6 +235,7 @@ func (t *chatTurn) keepDelivered(b64 string) {
 // ends. Only the planned path carried them, and most chat turns end as a
 // direct reply: a song played live and was gone when the thread was reopened.
 func (t *chatTurn) withDelivered(m ChatMessage) ChatMessage {
+	m.Fresh = t.cleanRoom() // a fold mines no notes from it (operator_compaction.go)
 	m.Attachments = t.takeDeliveredAttachments()
 	m.Files = t.takeDeliveredFiles()
 	return m

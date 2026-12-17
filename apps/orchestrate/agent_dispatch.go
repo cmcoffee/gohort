@@ -508,7 +508,10 @@ func (T *OrchestrateApp) buildDispatchTurnExtrasWithOwner(ctx context.Context, t
 		// the session's own tools ask them (change_approval.go).
 		changeThread: subSess.ChatSessionID,
 		sentBy:       subSess.DispatchParentAgentID,
+		// Started by a Fresh turn, or asked Fresh from MCP (freshFor).
+		inferredDisabled: freshFor(ctx, runtimeUser, target.ID),
 	}
+	subTurn.ctx = withFresh(ctx, subTurn.inferredDisabled)
 	// An app's run for someone other than its owner remembers in their copy.
 	subTurn.rememberFor(ctx)
 	// Intent-aware catalog assembly (Tier-1 tool elevation): the caller

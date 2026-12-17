@@ -602,7 +602,9 @@ func (T *OrchestrateApp) foldOperatorHistory(udb Database, owner string, agent A
 		// Async + gated; idempotent with the per-turn writes. Not for an agent whose
 		// inferred memory is off or a session that keeps nothing (graphExtractAllowed).
 		if graphExtractAllowed(agent, sess.Incognito) {
-			extractGraphFromFold(udb, factsNamespace(agent.ID), folded, T.WorkerChat)
+			if kept := notFresh(sess.Messages, folded, firstIndex); len(kept) > 0 {
+				extractGraphFromFold(udb, factsNamespace(agent.ID), kept, T.WorkerChat)
+			}
 		}
 		return nil
 	}
@@ -642,7 +644,9 @@ func (T *OrchestrateApp) foldOperatorHistory(udb Database, owner string, agent A
 	// DisableExplicit (the write lands in the always-in-prompt Explicit
 	// store, which this gate previously ignored — the least-governed
 	// writer into the most expensive store).
-	if !agent.DisableInferred && !agent.DisableExplicit {
+	// The fold's facts are drawn from the whole span, so one Fresh message in
+	// it keeps them all out: there is no telling which came from it.
+	if !agent.DisableInferred && !agent.DisableExplicit && !spanHasFresh(sess.Messages, st.SummarizedThrough, newSt.SummarizedThrough) {
 		for _, f := range facts {
 			if f = strings.TrimSpace(f); f != "" {
 				// Full policy, same as the model's own store_fact: worker
@@ -1309,4 +1313,33 @@ func dropKeptContext(db Database, prefix string) int {
 		}
 	}
 	return n
+}
+
+// notFresh is the folded messages less those of a Fresh turn (ChatMessage.Fresh).
+// folded starts at stored[firstIndex].
+func notFresh(stored []ChatMessage, folded []Message, firstIndex int) []Message {
+	var out []Message
+	for i, m := range folded {
+		if j := firstIndex + i; j >= 0 && j < len(stored) && stored[j].Fresh {
+			continue
+		}
+		out = append(out, m)
+	}
+	return out
+}
+
+// spanHasFresh reports whether stored[from:to] holds a message of a Fresh turn.
+func spanHasFresh(stored []ChatMessage, from, to int) bool {
+	if from < 0 {
+		from = 0
+	}
+	if to > len(stored) {
+		to = len(stored)
+	}
+	for i := from; i < to; i++ {
+		if stored[i].Fresh {
+			return true
+		}
+	}
+	return false
 }

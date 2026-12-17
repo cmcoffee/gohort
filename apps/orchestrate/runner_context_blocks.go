@@ -696,7 +696,7 @@ func (t *chatTurn) builderExistingToolsBlockFor(db Database, user string) string
 // classifier — the LLM picks the slug now, not a side worker call.
 // Empty when there's no accumulator yet.
 func (t *chatTurn) renderKnownTopicsBlock() string {
-	if t == nil || t.app == nil || t.app.DB == nil {
+	if t == nil || t.app == nil || t.app.DB == nil || t.cleanRoom() {
 		return ""
 	}
 	topics := t.visibleTopics(listAgentTopics(t.app.DB, t.memName(), t.agent.ID))

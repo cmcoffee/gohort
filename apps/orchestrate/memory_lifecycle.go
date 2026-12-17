@@ -487,7 +487,7 @@ func lastActive(f MemoryFact) time.Time {
 // one per turn, and only in a conversation that may touch durable memory.
 func (t *chatTurn) openItemTurnNote(userMsg string) string {
 	idle := openIdleFor()
-	if t == nil || idle <= 0 || t.udb == nil || t.incognitoSession() {
+	if t == nil || idle <= 0 || t.udb == nil || t.cleanRoom() {
 		return ""
 	}
 	key := t.user + "\x00" + t.agent.ID + "\x00" + t.chatSessionID()

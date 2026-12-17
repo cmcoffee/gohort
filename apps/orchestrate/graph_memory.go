@@ -159,7 +159,7 @@ func (t *chatTurn) linkEntitiesToolDef() AgentToolDef {
 			// UpsertGraphEntity / LinkGraphEdge below write straight into the
 			// user's own namespace — so a clean room refuses it for the same
 			// reason it refuses store_fact.
-			if t.incognitoSession() {
+			if t.cleanRoom() {
 				return "", t.refuseDurableMemoryInCleanRoom("not recorded", "a relationship written into the graph would outlive the conversation that made it")
 			}
 			subject := strings.TrimSpace(stringArg(args, "subject"))
@@ -353,6 +353,9 @@ func (t *chatTurn) forgetGraphToolDef() AgentToolDef {
 			Caps: []Capability{CapWrite},
 		},
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			if t.cleanRoom() {
+				return "", t.refuseDurableMemoryInCleanRoom("nothing deleted", "a deletion would outlive the conversation that asked for it, and cannot be undone")
+			}
 			if err := t.strangerMayNotForget(); err != nil {
 				return "", err
 			}
@@ -419,6 +422,9 @@ func (t *chatTurn) recallAboutToolDef() AgentToolDef {
 			Caps:     []Capability{CapRead},
 		},
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			if t.cleanRoom() {
+				return "", t.refuseDurableMemoryInCleanRoom("nothing read", "what the graph holds came from earlier conversations")
+			}
 			name := strings.TrimSpace(stringArg(args, "name"))
 			if name == "" {
 				return "", errors.New("name is required")

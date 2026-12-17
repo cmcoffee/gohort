@@ -1104,3 +1104,22 @@ func TestASignInReturnsToWhereItWasSent(t *testing.T) {
 		t.Errorf("signed in already: went to %q", w.Header().Get("Location"))
 	}
 }
+
+// Fresh by default holds for every agent the person has not set either way;
+// setting one agent no longer ends it for the rest.
+func TestFreshByDefaultSurvivesSettingOneAgent(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	db.Set(AuthTable, "user:alice", AuthUser{Username: "alice", PassHash: "x", InferredDisabled: true})
+	AuthSetInferredDisabledForAgent(db, "alice", "a1", false)
+	if AuthGetInferredDisabledForAgent(db, "alice", "a1") {
+		t.Error("the agent switched off is Fresh")
+	}
+	if !AuthGetInferredDisabledForAgent(db, "alice", "a2") {
+		t.Error("an agent never set lost Fresh by default after another was set")
+	}
+	db.Set(AuthTable, "user:bob", AuthUser{Username: "bob", PassHash: "x"})
+	AuthSetInferredDisabledForAgent(db, "bob", "a1", true)
+	if !AuthGetInferredDisabledForAgent(db, "bob", "a1") || AuthGetInferredDisabledForAgent(db, "bob", "a2") {
+		t.Error("with no default, only the agent set is Fresh")
+	}
+}

@@ -323,15 +323,14 @@ func (T *AgentsApp) handleChatPage(w http.ResponseWriter, r *http.Request, agent
 			SendField: "private_mode",
 		})
 	}
-	// "Fresh" suppresses the Reference Memory layer for this turn.
-	// Hidden when the agent has DisableInferred set (nothing to control)
-	// since the agent is already configured to never use that layer.
-	// Otherwise any end-user gets the per-(user, agent) opt-in.
-	if !agent.DisableInferred {
+	// "Fresh" leaves out everything from past conversations but the facts the
+	// person saved (chatTurn.cleanRoom), so it has something to do on every
+	// agent, one with its findings layer off included.
+	{
 		modes = append(modes, ui.ChatMode{
 			Label:     "Fresh",
 			Icon:      "eraser",
-			Title:     "Fresh: the agent answers without the notes it has gathered from past conversations. Your saved facts and uploaded documents still apply. Stays on for later messages until you switch it off.",
+			Title:     "Fresh: the agent answers without anything from past conversations (no notes it took, no findings, no earlier sessions) and saves nothing from this one, for this and later messages until you switch it off. Facts you saved yourself and uploaded documents still apply.",
 			GetURL:    "api/settings/memory",
 			PostURL:   "api/settings/memory/set",
 			Field:     "inferred_disabled",

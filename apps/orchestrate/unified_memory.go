@@ -611,6 +611,9 @@ func (t *chatTurn) recallSearch(query string, args map[string]any) (string, erro
 	// stale prior.
 	if layers["pinned"] {
 		facts := SearchMemoryFactsVec(t.memStore(), t.factsNS(), query, qVec)
+		if t.cleanRoom() {
+			facts = ownSavedFacts(facts)
+		}
 		if len(facts) > perLayer {
 			facts = facts[:perLayer]
 		}
@@ -630,7 +633,7 @@ func (t *chatTurn) recallSearch(query string, args map[string]any) (string, erro
 			}
 			pinScores.emit()
 			sections = append(sections, strings.TrimRight(b.String(), "\n"))
-		} else if hole := explainRetiredHole(t.memStore(), t.factsNS(), query); hole != "" {
+		} else if hole := explainRetiredHole(t.memStore(), t.factsNS(), query); hole != "" && !t.cleanRoom() {
 			sections = append(sections, "[pinned] "+hole)
 		}
 	}
@@ -1114,7 +1117,7 @@ func (t *chatTurn) forgetToolDef() AgentToolDef {
 			// guard at all: the legacy forget_fact carried one, and with the
 			// legacy surface removed there was no guarded path left. Found by
 			// pointing an incognito test at the verb that replaced it.
-			if t.incognitoSession() {
+			if t.cleanRoom() {
 				return "", t.refuseDurableMemoryInCleanRoom("nothing deleted",
 					"a deletion would outlive the conversation that asked for it, and cannot be undone")
 			}
@@ -1404,7 +1407,8 @@ func (t *chatTurn) historySources() []string {
 	}
 	// The agent's home thread is the owner's, the cortex: someone else on a
 	// channel searches it only when the owner shares it, as in the prompt.
-	if !t.ownLayerShared(defaultShareCortex) {
+	// Under Fresh it is another conversation, so this one's alone.
+	if !t.ownLayerShared(defaultShareCortex) || t.cleanRoom() {
 		return out
 	}
 	return append(out, home)

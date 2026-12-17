@@ -584,6 +584,14 @@ func (sr *sendRun) startRun() {
 	inflightCancels.Store(runSessKey(sr.user, sr.sess.ID), sr.cancel)
 }
 
+// fresh reports whether this message is sent Fresh: the composer's switch
+// as the page sent it, or as it is saved for this agent (a page that has not
+// loaded it yet, a client that does not send it), and always in an
+// incognito session.
+func (sr *sendRun) fresh() bool {
+	return sr.req.InferredDisabled || sr.sess.Incognito || AuthGetInferredDisabledForAgent(AuthDB(), sr.user, sr.agent.ID)
+}
+
 func (sr *sendRun) recordUserMessage() {
 	// Append the user message to the persisted thread now; failures
 	// downstream still leave the user's input visible on reload.
@@ -597,7 +605,7 @@ func (sr *sendRun) recordUserMessage() {
 			sr.req.Hidden = true // their bubbles are already on screen
 		}
 	}
-	userMsg := ChatMessage{Role: "user", Content: sr.req.Message, Created: time.Now(), Hidden: sr.req.Hidden}
+	userMsg := ChatMessage{Role: "user", Content: sr.req.Message, Created: time.Now(), Hidden: sr.req.Hidden, Fresh: sr.fresh()}
 	if len(sr.req.IntakeValues) > 0 {
 		userMsg.IntakeValues = sr.req.IntakeValues
 		// Which fields arrived, and the kind: never the person's answers.
@@ -785,6 +793,9 @@ func (sr *sendRun) buildTurn() {
 	if sr.agent.Owner != "" && sr.agent.Owner != sr.user && sr.agent.Owner != seedOwner {
 		ownerUser, sr.ownerUDB = sr.agent.Owner, UserDB(sr.T.DB, sr.agent.Owner)
 	}
+	// A Fresh turn's sub-agents run Fresh (freshFor).
+	fresh := sr.fresh()
+	sr.ctx = withFresh(sr.ctx, fresh)
 	sr.turn = &chatTurn{
 		app:         sr.T,
 		prep:        sr.prep,
@@ -801,7 +812,7 @@ func (sr *sendRun) buildTurn() {
 		network:     sr.turnConnector,
 		// Incognito (clean-room) sessions also suppress the inferred memory layer
 		// (write side) — nothing accumulates back, matching "no baggage out".
-		inferredDisabled: sr.req.InferredDisabled || sr.sess.Incognito,
+		inferredDisabled: fresh,
 		spokenReply:      sr.req.SpokenReply,
 		dictated:         sr.req.Dictated,
 		userImages:       decodeUserImages(sr.req.Images),

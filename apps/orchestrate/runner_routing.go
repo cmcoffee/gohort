@@ -301,7 +301,12 @@ func (t *chatTurn) frameworkConversationalTools(sess *ToolSession) []AgentToolDe
 	// Not on a run that remembers for someone else (memName): the feed is the
 	// owner's, and an app's run for another person neither writes nor reads it.
 	if t.memUser == "" {
-		out = append(out, cortexDeliverableTools(t.udb, t.agent.ID, t.datedText)...) // file_deliverable + note_to_cortex; nil for non-cortex
+		for _, d := range cortexDeliverableTools(t.udb, t.agent.ID, t.datedText) { // file_deliverable + note_to_cortex; nil for non-cortex
+			if d.Tool.Name == "note_to_cortex" {
+				d.Handler = t.cleanRoomRefuses("not noted", "a note to your home thread is read in later conversations", d.Handler)
+			}
+			out = append(out, d)
+		}
 	}
 	// (send_to_builder removed — agents reach Builder by DIRECT dispatch
 	// (agents action="run", agent="builder") and iterate with it in-thread, rather
