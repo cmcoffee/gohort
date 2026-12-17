@@ -1293,6 +1293,10 @@ func (T *Extensions) handleUserSkills(c *jsonapi.Call) (any, error) {
 		Agents string `json:"agents,omitempty"`
 		// The tool calls it is read before, as words (skill_read_before.go).
 		ReadBefore string `json:"read_before,omitempty"`
+		// The tools it may call and the collections it may search, named
+		// (skill_grants_card.go).
+		AllowedTools string `json:"allowed_tools,omitempty"`
+		Collections  string `json:"collections,omitempty"`
 		// Where this skill sits on the three rungs. A published skill has
 		// left the author's pool, so without listing it here they would
 		// watch it disappear and have no way back.
@@ -1307,6 +1311,7 @@ func (T *Extensions) handleUserSkills(c *jsonapi.Call) (any, error) {
 		PublishNow bool `json:"publish_now"`
 	}
 	admin := UserIsAdmin(user)
+	colNames := userCollectionNames(user)
 	toSkillRow := func(s SkillRecord, published bool) row {
 		updated := ""
 		if !s.Updated.IsZero() {
@@ -1317,6 +1322,8 @@ func (T *Extensions) handleUserSkills(c *jsonapi.Call) (any, error) {
 			ID: s.ID, Name: s.Name, Description: s.Description,
 			Triggers: triggerCount(s.Triggers), Disabled: s.Disabled, Updated: updated,
 			Conditions: s.ConditionLine(), ReadBefore: readBeforeLine(s.ReadBefore),
+			AllowedTools: strings.Join(nonNilStrings(s.AllowedTools), ", "),
+			Collections:  collectionNames(colNames, s.AttachedCollections),
 			Published: published, PublishPending: pending, EditPending: published && s.AwaitingApproval,
 			CanPublish: !published && !pending && !admin,
 			PublishNow: !published && !pending && admin,
@@ -2599,7 +2606,7 @@ func (T *Extensions) skillsSection() ui.Section {
 			ui.Subsection{
 				Title:    "Your skills",
 				Subtitle: "Behavior packs your agents draw on.",
-				Detail: "A skill is instructions the assistant applies when its triggers or description match the turn. Author or edit one right here (name, triggers, instructions, the tools it may call and the collections it may search), or ask Builder in Agents for skills that ship their own code.\n\n" +
+				Detail: "A skill is instructions the assistant applies when its triggers or description match the turn. Author or edit one right here: Edit holds what it says (name, triggers, instructions), and its card what it is connected to (the agents that have it, the tool calls it guides, the tools it may call and the collections it may search; click a value to change it). Ask Builder in Agents for skills that ship their own code.\n\n" +
 					"A skill can apply by case: open it and add conditions (if the customer is on version 4, as written; else if on 3, other instructions; else, upgrade first). gohort settles them before handing the skill over, and the agent gets only the case that applies. Disable to mute a skill without losing it; delete to retire it.\n\n" +
 					"Share a skill from its Share: people, a team you are on, or Everyone. People and teams are your own call; Everyone waits for an administrator, is badged Everyone here, and everybody else keeps the version they approved until they approve your next one. Taking Everyone out of the list brings it back to you.",
 				Body: ui.Stack{Children: []ui.Component{
@@ -2631,6 +2638,8 @@ func (T *Extensions) skillsSection() ui.Section {
 							// its own setting, so the card is where it changes.
 							{Field: "agents", Label: "Agents", Card: "field", Opens: "Agents", Empty: "None, choose"},
 							{Field: "read_before", Label: linkedCallsLabel, Card: "field", Opens: linkedCallsLabel, Empty: "None, choose"},
+							{Field: "allowed_tools", Label: allowedToolsLabel, Card: "field", Opens: allowedToolsLabel, Empty: "The agent's own"},
+							{Field: "collections", Label: collectionsLabel, Card: "field", Opens: collectionsLabel, Empty: "None, choose"},
 						},
 						RowActions: []ui.RowAction{
 							// Edit the skill's behavior fields. Source prefills; the id
@@ -2668,38 +2677,13 @@ func (T *Extensions) skillsSection() ui.Section {
 										},
 									}},
 								},
-								// The two grants, as pickers rather than typed
-								// names. Their own controls, posting the record
-								// back on each flip: a chip is a decision, and
-								// making it wait for a Save button underneath a
-								// long form is how it gets lost.
-								ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.78rem);color:var(--text-mute);text-transform:uppercase;letter-spacing:0.04em;margin-top:0.8rem">Allowed tools</div><div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">Tools the assistant may call while this skill is in use. None selected means it uses whatever the agent already has.</div>`},
-								ui.ChipPicker{
-									OptionsSource: "api/skill-tools",
-									RecordSource:  "api/skills?id={id}",
-									Field:         "allowed_tools",
-									PostTo:        "api/skills?id={id}",
-									Method:        "PATCH",
-									NameField:     "name",
-									LabelField:    "name",
-									DescField:     "description",
-								},
-								ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.78rem);color:var(--text-mute);text-transform:uppercase;letter-spacing:0.04em;margin-top:0.8rem">Attached collections</div><div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">Document collections this skill can search. They stay out of scope on turns the skill is not in use.</div>`},
-								ui.ChipPicker{
-									OptionsSource: "api/skill-collections",
-									RecordSource:  "api/skills?id={id}",
-									Field:         "attached_collections",
-									PostTo:        "api/skills?id={id}",
-									Method:        "PATCH",
-									NameField:     "id",
-									LabelField:    "name",
-									DescField:     "description",
-								},
 							}}),
 							// Which of your agents may use it: the agent's Skills tab,
 							// from the skill's side.
 							skillAgentsDialog(),
 							readBeforeDialog(""),
+							allowedToolsDialog(),
+							collectionsDialog(),
 							// Who has it is its own decision, in its own dialog, as a
 							// tool's is under Security: under the form it read as part
 							// of editing the skill.

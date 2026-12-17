@@ -175,16 +175,28 @@ func TestEverySkillCardShowsTheSameControls(t *testing.T) {
 		t.Fatal("no skills table")
 	}
 	// A setting the card shows opens from its value (Col.Opens), not from a
-	// button: the Agents and Linked tool calls values are the way in.
+	// button: Agents, Linked tool calls and the two grants are the way in.
 	opened := map[string]bool{}
 	for _, c := range tbl["columns"].([]any) {
 		if o, _ := c.(map[string]any)["opens"].(string); o != "" {
 			opened[o] = true
 		}
 	}
-	for _, want := range []string{"Agents", linkedCallsLabel} {
+	for _, want := range []string{"Agents", linkedCallsLabel, allowedToolsLabel, collectionsLabel} {
 		if !opened[want] {
 			t.Errorf("the card's %s value does not open its setting", want)
+		}
+	}
+	// The grants are the card's, not the Edit dialog's: a picker under the
+	// form read as part of what the skill says.
+	for _, a := range tbl["row_actions"].([]any) {
+		m := a.(map[string]any)
+		if m["label"] != "Edit" {
+			continue
+		}
+		raw, _ := json.Marshal(m)
+		if strings.Contains(string(raw), "api/skill-tools") || strings.Contains(string(raw), "api/skill-collections") {
+			t.Error("the Edit dialog still carries a grant picker")
 		}
 	}
 	var shown, more []string

@@ -50,3 +50,20 @@ func TestAPickerSavesEachMemberAtOneLevel(t *testing.T) {
 		}
 	}
 }
+
+// A picker's Intro is its help line in either mode. Chips mode dropped it,
+// so a dialog of bare chips never said what choosing one meant.
+func TestAChipPickerSaysWhatItIsFor(t *testing.T) {
+	js := readRuntimeFile(t, "10_basics.js")
+	i := strings.Index(js, "    function renderChips(options, selected, persist) {")
+	if i < 0 {
+		t.Fatal("no renderChips")
+	}
+	body := js[i : i+700]
+	if !strings.Contains(body, "if (cfg.intro) wrap.appendChild(el('div', {class: 'ui-cp-intro'") {
+		t.Error("chips mode does not show the intro")
+	}
+	if !strings.Contains(body, "cfg.empty_text") {
+		t.Error("chips mode does not say when there is nothing to choose")
+	}
+}

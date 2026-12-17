@@ -1993,6 +1993,7 @@ select:-webkit-autofill {
 
 /* --- ChipPicker --- */
 .ui-chips { display: flex; flex-wrap: wrap; gap: 0.4rem; }
+.ui-chips > .ui-cp-intro, .ui-chips > .ui-cp-empty { flex-basis: 100%; margin-bottom: 0.2rem; }
 .ui-chip {
   font-size: var(--fs-sm); padding: 0.45rem 0.7rem; border-radius: 999px;
   background: var(--bg-1); color: var(--text-mute); border: 1px solid var(--border);

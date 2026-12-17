@@ -2092,6 +2092,13 @@
 
     // --- chips mode: inline toggle chips (unchanged behavior) ---
     function renderChips(options, selected, persist) {
+      // The intro and the empty text are the picker's, whichever mode: in
+      // chips mode they were dropped, so a dialog of bare chips never said
+      // what choosing one meant.
+      if (cfg.intro) wrap.appendChild(el('div', {class: 'ui-cp-intro', text: cfg.intro}));
+      if (!options.length && cfg.empty_text) {
+        wrap.appendChild(el('div', {class: 'ui-cp-empty', text: cfg.empty_text}));
+      }
       options.forEach(function(opt) {
         var chip = el('span', {
           class: 'ui-chip' + (selected.indexOf(valueOf(opt)) >= 0 ? ' on' : ''),
