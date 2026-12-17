@@ -303,3 +303,30 @@ func OverCap(ctx context.Context, extra float64) string {
 	}
 	return ""
 }
+
+// --- billing tags -------------------------------------------------------
+
+// billingTable keeps each person's Billing tag: the value their Bedrock calls
+// carry as a session tag when the tier bills each person separately
+// (docs/design/bedrock-billing-profiles.md). Beside the caps because it is
+// the same kind of setting, set by the same administrator on the same row.
+const billingTable = "billing_tags" // person -> value
+
+// BillingTag is the value person's model calls are tagged with on the AWS
+// bill, "" when none is set (their username is used then).
+func BillingTag(person string) string {
+	var v string
+	if db := ledgerDB(); db != nil && person != "" {
+		db.Get(billingTable, person, &v)
+	}
+	return v
+}
+
+// SetBillingTag sets person's Billing tag; "" goes back to their username.
+func SetBillingTag(person, value string) {
+	db := ledgerDB()
+	if db == nil || person == "" {
+		return
+	}
+	db.Set(billingTable, person, strings.TrimSpace(value))
+}

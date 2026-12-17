@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -17,7 +18,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/cmcoffee/gohort/core/costledger"
 	"github.com/cmcoffee/snugforge/apiclient"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 func TestBedrockModelID(t *testing.T) {
@@ -1416,5 +1419,245 @@ func TestApplicationProfilesAreListedByName(t *testing.T) {
 		if got[i] != want[i] {
 			t.Errorf("choice %d = %+v, want %+v", i, got[i], want[i])
 		}
+	}
+}
+
+// fakeSTS stands in for STS: it hands out a session whose key names the tag
+// value it was asked for, or refuses every call when refuse is set, and
+// remembers what it was asked.
+type fakeSTS struct {
+	mu     sync.Mutex
+	asked  []url.Values
+	auth   []string
+	refuse bool
+}
+
+func (f *fakeSTS) serve(t *testing.T) {
+	t.Helper()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		form, _ := url.ParseQuery(string(b))
+		f.mu.Lock()
+		f.asked = append(f.asked, form)
+		f.auth = append(f.auth, r.Header.Get("Authorization"))
+		refuse := f.refuse
+		f.mu.Unlock()
+		if refuse {
+			w.WriteHeader(http.StatusForbidden)
+			io.WriteString(w, `<ErrorResponse><Error><Type>Sender</Type><Code>AccessDenied</Code>`+
+				`<Message>not authorized to perform sts:TagSession</Message></Error></ErrorResponse>`)
+			return
+		}
+		v := form.Get("Tags.member.1.Value")
+		io.WriteString(w, `<AssumeRoleResponse><AssumeRoleResult><Credentials>`+
+			`<AccessKeyId>ASIA-`+v+`</AccessKeyId><SecretAccessKey>s</SecretAccessKey>`+
+			`<SessionToken>tok-`+v+`</SessionToken>`+
+			`<Expiration>`+time.Now().Add(time.Hour).UTC().Format(time.RFC3339)+`</Expiration>`+
+			`</Credentials></AssumeRoleResult></AssumeRoleResponse>`)
+	}))
+	t.Cleanup(srv.Close)
+	old := stsEndpoint
+	stsEndpoint = func(string) string { return srv.URL + "/" }
+	t.Cleanup(func() { stsEndpoint = old })
+}
+
+func (f *fakeSTS) calls() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.asked)
+}
+
+// fakeBedrockSigner answers every model call and records which access key
+// signed it.
+func fakeBedrockSigner(t *testing.T) (host string, signedBy func() []string) {
+	t.Helper()
+	var mu sync.Mutex
+	var keys []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		a := r.Header.Get("Authorization")
+		k := ""
+		if i := strings.Index(a, "Credential="); i >= 0 {
+			k = strings.SplitN(a[i+len("Credential="):], "/", 2)[0]
+		}
+		mu.Lock()
+		keys = append(keys, k)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		io.WriteString(w, `{"id":"msg_1","model":"m","stop_reason":"end_turn",
+			"content":[{"type":"text","text":"ok"}],"usage":{"input_tokens":3,"output_tokens":1}}`)
+	}))
+	t.Cleanup(srv.Close)
+	return strings.TrimPrefix(srv.URL, "http://"), func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return append([]string(nil), keys...)
+	}
+}
+
+func billingTestSetup(t *testing.T) {
+	t.Helper()
+	t.Setenv("AWS_ACCESS_KEY_ID", "AKIDBASE")
+	t.Setenv("AWS_SECRET_ACCESS_KEY", "SECRETBASE")
+	t.Setenv("AWS_SESSION_TOKEN", "")
+	costledger.SetCostLedgerDB(&DBase{Store: kvlite.MemStore()})
+	t.Cleanup(func() { costledger.SetCostLedgerDB(nil) })
+	billUntagged.Lock()
+	billUntagged.m = map[string]*billUntaggedCount{}
+	billUntagged.Unlock()
+}
+
+func forPerson(ctx context.Context, person string) context.Context {
+	return costledger.WithSpender(ctx, costledger.Spender{Person: person})
+}
+
+const testBillRole = "arn:aws:iam::123456789012:role/gohort-bedrock"
+
+// The point of billing each person separately: a model call is signed as the
+// session of the person it is for, tagged with their name, and AWS bills the
+// tag. Work with no person behind it carries the shared value, a person with
+// a Billing tag carries that instead, and one person's burst of calls is one
+// STS call, not one per call.
+func TestEachPersonsModelCallsAreSignedAsTheirTaggedSession(t *testing.T) {
+	billingTestSetup(t)
+	sts := &fakeSTS{}
+	sts.serve(t)
+	host, signedBy := fakeBedrockSigner(t)
+
+	auth := bedrockAuth{billRole: testBillRole}
+	api := &apiclient.APIClient{URLScheme: "http", VerifySSL: false}
+	llm, err := newBedrockRuntimeLLM(auth, "anthropic.claude-sonnet-5", "us-west-2", host, api)
+	if err != nil {
+		t.Fatalf("construct: %v", err)
+	}
+	costledger.SetBillingTag("bob", "dept-42")
+
+	for _, ctx := range []context.Context{
+		forPerson(t.Context(), "alice"),
+		forPerson(t.Context(), "alice"),
+		t.Context(),
+		forPerson(t.Context(), "bob"),
+	} {
+		if _, err := llm.Chat(ctx, []Message{{Role: "user", Content: "hi"}}); err != nil {
+			t.Fatalf("chat: %v", err)
+		}
+	}
+
+	want := []string{"ASIA-alice", "ASIA-alice", "ASIA-shared", "ASIA-dept-42"}
+	if got := signedBy(); strings.Join(got, ",") != strings.Join(want, ",") {
+		t.Errorf("calls were signed by %v, want %v", got, want)
+	}
+	if n := sts.calls(); n != 3 {
+		t.Errorf("STS was asked %d times, want 3 (alice's two calls share one session)", n)
+	}
+	first := sts.asked[0]
+	for k, v := range map[string]string{
+		"Action": "AssumeRole", "RoleArn": testBillRole, "RoleSessionName": "gohort-alice",
+		"DurationSeconds": "3600", "Tags.member.1.Key": "gohort-person", "Tags.member.1.Value": "alice",
+	} {
+		if first.Get(k) != v {
+			t.Errorf("STS was asked %s=%q, want %q", k, first.Get(k), v)
+		}
+	}
+	if a := sts.auth[0]; !strings.Contains(a, "Credential=AKIDBASE/") || !strings.Contains(a, "/us-west-2/sts/aws4_request") {
+		t.Errorf("the assume was not signed with the tier's own credentials for STS: %s", a)
+	}
+}
+
+// A role that cannot be taken on never stops anyone's work: the call is signed
+// with the tier's own credentials as before, counted as untagged for that
+// person, and STS is not asked again on every call while it is refusing.
+func TestARefusedRoleFallsBackToTheTiersOwnCredentialsAndIsCounted(t *testing.T) {
+	billingTestSetup(t)
+	sts := &fakeSTS{refuse: true}
+	sts.serve(t)
+	host, signedBy := fakeBedrockSigner(t)
+
+	api := &apiclient.APIClient{URLScheme: "http", VerifySSL: false}
+	llm, err := newBedrockRuntimeLLM(bedrockAuth{billRole: testBillRole}, "anthropic.claude-sonnet-5", "us-west-2", host, api)
+	if err != nil {
+		t.Fatalf("construct: %v", err)
+	}
+	for i := 0; i < 2; i++ {
+		if _, err := llm.Chat(forPerson(t.Context(), "alice"), []Message{{Role: "user", Content: "hi"}}); err != nil {
+			t.Fatalf("chat %d: %v (a refused role must not fail the call)", i, err)
+		}
+	}
+	if got := signedBy(); strings.Join(got, ",") != "AKIDBASE,AKIDBASE" {
+		t.Errorf("calls were signed by %v, want the tier's own key both times", got)
+	}
+	if n := sts.calls(); n != 1 {
+		t.Errorf("STS was asked %d times, want 1 (a refusal is not retried on every call)", n)
+	}
+	billUntagged.Lock()
+	n := billUntagged.m["alice"]
+	billUntagged.Unlock()
+	if n == nil || n.Calls != 2 || !strings.Contains(n.Reason, "AccessDenied") {
+		t.Errorf("alice's untagged calls = %+v, want 2 with the refusal's reason", n)
+	}
+}
+
+// All three Bedrock APIs sign through the same choice: the Messages-API
+// client as well as InvokeModel (and Converse, which is InvokeModel's client).
+func TestTheMessagesAPIClientIsBilledByPersonToo(t *testing.T) {
+	billingTestSetup(t)
+	sts := &fakeSTS{}
+	sts.serve(t)
+	host, signedBy := fakeBedrockSigner(t)
+
+	api := &apiclient.APIClient{URLScheme: "http", VerifySSL: false}
+	llm, err := newBedrockLLM(bedrockAuth{billRole: testBillRole, billKey: "cost-centre"}, "claude-sonnet-5", "us-west-2", host, api)
+	if err != nil {
+		t.Fatalf("construct: %v", err)
+	}
+	if _, err := llm.Chat(forPerson(t.Context(), "alice"), []Message{{Role: "user", Content: "hi"}}); err != nil {
+		t.Fatalf("chat: %v", err)
+	}
+	if got := signedBy(); len(got) != 1 || got[0] != "ASIA-alice" {
+		t.Errorf("the call was signed by %v, want alice's session", got)
+	}
+	if k := sts.asked[0].Get("Tags.member.1.Key"); k != "cost-centre" {
+		t.Errorf("tag key = %q, want the tier's", k)
+	}
+}
+
+// A tier that signs with a Bedrock API key has no role session to tag, so the
+// setting does nothing there rather than breaking the tier.
+func TestABedrockAPIKeyIsNeverBilledByPerson(t *testing.T) {
+	if b := (bedrockAuth{bearer: "bedrock-key", billRole: testBillRole}).billing(nil, "us-west-2"); b != nil {
+		t.Error("a tier with a Bedrock API key was given billing by person")
+	}
+	if b := (bedrockAuth{}).billing(&bedrockCreds{}, "us-west-2"); b != nil {
+		t.Error("billing by person was on with no role set")
+	}
+}
+
+// What AWS takes in a tag value and in a session name differ; a username or
+// Billing tag outside them is cleaned, not refused.
+func TestTagValuesAndSessionNamesAreCleanedToWhatAWSTakes(t *testing.T) {
+	for in, want := range map[string]string{
+		"alice":            "alice",
+		" dept 42 ":        "dept 42",
+		"a.b@c:d/e=f+g-h_": "a.b@c:d/e=f+g-h_",
+		"semi;colon<x>":    "semi-colon-x-",
+		"Zoë":              "Zoë",
+	} {
+		if got := billTagValue(in); got != want {
+			t.Errorf("billTagValue(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := billTagValue(strings.Repeat("x", 300)); len(got) != 256 {
+		t.Errorf("a long value kept %d characters, want 256", len(got))
+	}
+	for in, want := range map[string]string{
+		"alice":   "gohort-alice",
+		"dept 42": "gohort-dept-42",
+		"Zoë":     "gohort-Zo-",
+	} {
+		if got := billSessionName(in); got != want {
+			t.Errorf("billSessionName(%q) = %q, want %q", in, got, want)
+		}
+	}
+	if got := billSessionName(strings.Repeat("x", 100)); len(got) != 64 {
+		t.Errorf("a long session name kept %d characters, want 64", len(got))
 	}
 }

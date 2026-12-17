@@ -1275,12 +1275,20 @@ func dropInvalidlyNamedTools(tools []Tool, caller string) []Tool {
 
 // LLMProviderConfig holds stored configuration for an LLM provider.
 type LLMProviderConfig struct {
-	Provider            string
-	Model               string
-	APIKey              string
-	Endpoint            string
-	Region              string        // AWS region (bedrock only); blank falls back to AWS_REGION, then us-east-1. Part of both the hostname and the SigV4 signature.
-	Profile             string        // AWS profile (bedrock only); blank falls back to AWS_PROFILE. Selects which credentials/SSO session to use — the credentials themselves are never stored here.
+	Provider string
+	Model    string
+	APIKey   string
+	Endpoint string
+	Region   string // AWS region (bedrock only); blank falls back to AWS_REGION, then us-east-1. Part of both the hostname and the SigV4 signature.
+	Profile  string // AWS profile (bedrock only); blank falls back to AWS_PROFILE. Selects which credentials/SSO session to use — the credentials themselves are never stored here.
+	// BillRole, on a Bedrock tier that signs with AWS credentials, bills each
+	// person separately: every model call is signed as a session of this
+	// role, tagged BillTagKey=<the person's Billing tag, else their username,
+	// else BillShared for work with no person behind it>, and AWS's bill
+	// splits by the tag. Blank is off. See docs/design/bedrock-billing-profiles.md.
+	BillRole            string
+	BillTagKey          string        // the session tag's key; blank is gohort-person
+	BillShared          string        // the value for work with no person behind it; blank is shared
 	BedrockAPI          string        // Which Bedrock API to speak: "converse" = the Converse API, any Bedrock model (needs bedrock:InvokeModel; the default for a new setup); "" / "messages" = the Messages-API endpoint, Claude only (needs bedrock-mantle:CreateInference); "invoke" = bedrock-runtime InvokeModel, Claude only (needs bedrock:InvokeModel).
 	ContextSize         int           // Working context window (tokens). Ollama/llama.cpp: sent as num_ctx. Anthropic/Bedrock: the cap agent-loop history compaction keys on (0 = 200K default — deliberately under the 1M API window; see anthropicDefaultContextSize).
 	ConnectTimeout      time.Duration // Dial timeout; defaults to 10s if zero.
@@ -1326,7 +1334,8 @@ type LLMProviderConfig struct {
 
 // bedrockAuth is how this config's Bedrock client signs.
 func (cfg LLMProviderConfig) bedrockAuth() bedrockAuth {
-	return bedrockAuth{bearer: cfg.APIKey, profile: cfg.Profile, keys: cfg.awsKeys}
+	return bedrockAuth{bearer: cfg.APIKey, profile: cfg.Profile, keys: cfg.awsKeys,
+		billRole: cfg.BillRole, billKey: cfg.BillTagKey, billShared: cfg.BillShared}
 }
 
 // --- a tier's key ---------------------------------------------------------

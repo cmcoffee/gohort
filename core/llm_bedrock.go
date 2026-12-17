@@ -37,6 +37,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"encoding/xml"
 	"fmt"
 	"io"
 	"net/http"
@@ -52,7 +53,9 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
+	"github.com/cmcoffee/gohort/core/costledger"
 	"github.com/cmcoffee/snugforge/apiclient"
 )
 
@@ -310,6 +313,9 @@ func awsCLITooOld(ver string) bool {
 type bedrockAuth struct {
 	bearer, profile string
 	keys            *awsCreds
+	// billRole, billKey and billShared bill each person separately (see
+	// bedrockBilling); billRole blank is off.
+	billRole, billKey, billShared string
 }
 
 // creds are the AWS credentials a, without a bearer token, signs with,
@@ -787,6 +793,7 @@ func newBedrockLLM(auth bedrockAuth, model, region, endpoint string, api *apicli
 	if bearer != "" {
 		Debug("[bedrock]: using bearer-token auth (region=%s)", region)
 	}
+	billing := auth.billing(provider, region)
 
 	// AuthFunc runs at send time, after doRequest has attached the body and
 	// GetBody, which is what makes SigV4 possible here at all: the signature
@@ -805,7 +812,7 @@ func newBedrockLLM(auth bedrockAuth, model, region, endpoint string, api *apicli
 				rc.Close()
 			}
 		}
-		creds, err := provider.get()
+		creds, err := billing.callCreds(req.Context(), provider)
 		if err != nil {
 			Debug("[bedrock]: credential refresh failed, sending unsigned: %v", err)
 			return
@@ -1474,4 +1481,301 @@ func requestPayload(req *http.Request) ([]byte, error) {
 	}
 	defer rc.Close()
 	return io.ReadAll(rc)
+}
+
+// ---- billing each person separately --------------------------------------
+//
+// AWS splits a Bedrock bill by who made each call: when the caller is a role
+// session carrying a session tag, the tag can be activated as a
+// cost-allocation tag and Cost Explorer groups by it. AWS's own pattern for a
+// shared role is the one here: assume the role once per person with the tag,
+// keep the session for its hour, sign that person's calls with it. It covers
+// every Bedrock API gohort speaks and every model, with nothing created per
+// person in AWS. The design and its sources: docs/design/bedrock-billing-profiles.md.
+//
+// Who a call is for is costledger's Spender, the same person gohort's own
+// ledger charges, so the AWS bill and the Cost page agree. Only model calls
+// are signed as the session; the control-plane lookups keep the tier's own
+// credentials.
+//
+// A session that cannot be had (trust policy changed, role gone, STS
+// unreachable) never stops the call: it is signed with the tier's own
+// credentials as before, counted as untagged for that person, and the assume
+// is not tried again for billRetryAfter, so a broken role costs one STS call
+// a minute per person rather than one per model call.
+
+const (
+	billDefaultKey    = "gohort-person"
+	billDefaultShared = "shared"
+	// billSessionSeconds is the session asked for: an hour, the most a role
+	// chained from another role's session may have, and the least any role
+	// allows as its maximum.
+	billSessionSeconds = 3600
+	billRetryAfter     = time.Minute
+)
+
+// bedrockBilling signs each model call as a tagged session of one role.
+type bedrockBilling struct {
+	role, key, shared, region string
+	base                      *bedrockCreds
+
+	mu       sync.Mutex
+	sessions map[string]*billSession // by tag value
+}
+
+// billSession is one tag value's session of the role, or why there is none.
+type billSession struct {
+	mu       sync.Mutex
+	cur      awsCreds
+	expires  time.Time
+	failedAt time.Time
+	failure  string
+}
+
+// billing is a's bedrockBilling over the tier's own credentials base, nil when
+// billing by person is off or cannot apply. A Bedrock API key cannot be
+// tagged: it is not a role session, so the setting is said once and ignored.
+func (a bedrockAuth) billing(base *bedrockCreds, region string) *bedrockBilling {
+	role := strings.TrimSpace(a.billRole)
+	if role == "" {
+		return nil
+	}
+	if a.bearer != "" || base == nil {
+		Log("[bedrock] billing each person separately needs AWS credentials; this tier signs with a Bedrock API key, so its calls are not tagged")
+		return nil
+	}
+	key := strings.TrimSpace(a.billKey)
+	if key == "" {
+		key = billDefaultKey
+	}
+	shared := strings.TrimSpace(a.billShared)
+	if shared == "" {
+		shared = billDefaultShared
+	}
+	return &bedrockBilling{role: role, key: key, shared: shared, region: region, base: base,
+		sessions: map[string]*billSession{}}
+}
+
+// callCreds is what a model call under ctx signs with: the tagged session of
+// the person it is for when b bills by person, else the tier's own
+// credentials. A nil b is billing off.
+func (b *bedrockBilling) callCreds(ctx context.Context, base *bedrockCreds) (awsCreds, error) {
+	if b == nil {
+		return base.get()
+	}
+	person := costledger.SpenderFrom(ctx).Person
+	value := b.value(person)
+	if value == "" {
+		return base.get()
+	}
+	c, err := b.session(value).get(ctx, b, value)
+	if err == nil {
+		return c, nil
+	}
+	billNoteUntagged(person, value, err)
+	return base.get()
+}
+
+// value is the tag person's calls carry: their Billing tag, else their
+// username, else b's shared value for work with no person behind it; cleaned
+// to what AWS takes in a tag value.
+func (b *bedrockBilling) value(person string) string {
+	v := b.shared
+	if person != "" {
+		v = person
+		if t := costledger.BillingTag(person); t != "" {
+			v = t
+		}
+	}
+	return billTagValue(v)
+}
+
+func (b *bedrockBilling) session(value string) *billSession {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	s := b.sessions[value]
+	if s == nil {
+		s = &billSession{}
+		b.sessions[value] = s
+	}
+	return s
+}
+
+// get is s's credentials, assuming the role again when they are near expiry.
+// One caller assumes while others for the same value wait, so a burst of
+// calls for one person makes one STS call.
+func (s *billSession) get(ctx context.Context, b *bedrockBilling, value string) (awsCreds, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	now := time.Now()
+	if s.cur.AccessKey != "" && now.Before(s.expires.Add(-credRefreshMargin)) {
+		return s.cur, nil
+	}
+	if !s.failedAt.IsZero() && now.Sub(s.failedAt) < billRetryAfter {
+		return awsCreds{}, Error(s.failure)
+	}
+	base, err := b.base.get()
+	if err == nil {
+		var c awsCreds
+		var exp time.Time
+		c, exp, err = assumeRoleTagged(ctx, base, b.region, b.role, billSessionName(value), b.key, value)
+		if err == nil {
+			s.cur, s.expires, s.failedAt, s.failure = c, exp, time.Time{}, ""
+			return c, nil
+		}
+	}
+	s.cur, s.failedAt, s.failure = awsCreds{}, now, err.Error()
+	Log("[bedrock] could not bill %s=%s separately, so its calls go untagged for now: %v", b.key, value, err)
+	return awsCreds{}, err
+}
+
+// billUntagged counts, per person, the model calls that went out untagged
+// because their session could not be had, and the last reason. The Cost
+// page's tagged-against-untagged split reads it.
+var billUntagged = struct {
+	sync.Mutex
+	m map[string]*billUntaggedCount
+}{m: map[string]*billUntaggedCount{}}
+
+type billUntaggedCount struct {
+	Calls  int
+	Reason string
+	Last   time.Time
+}
+
+func billNoteUntagged(person, value string, err error) {
+	if person == "" {
+		person = "(" + value + ")"
+	}
+	billUntagged.Lock()
+	defer billUntagged.Unlock()
+	n := billUntagged.m[person]
+	if n == nil {
+		n = &billUntaggedCount{}
+		billUntagged.m[person] = n
+	}
+	n.Calls++
+	n.Reason = err.Error()
+	n.Last = time.Now()
+}
+
+// billTagValue is v as AWS takes it in a tag value: letters, digits, spaces
+// and _ . : / = + - @, at most 256 characters. Anything else becomes "-".
+func billTagValue(v string) string {
+	v = strings.TrimSpace(v)
+	var b strings.Builder
+	n := 0
+	for _, r := range v {
+		if n == 256 {
+			break
+		}
+		if unicode.IsLetter(r) || unicode.IsDigit(r) || unicode.IsSpace(r) || strings.ContainsRune("_.:/=+-@", r) {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+		n++
+	}
+	return b.String()
+}
+
+// billSessionName is the session's name for value, which CloudTrail and the
+// invocation logs show as part of the caller: "gohort-" and value in what AWS
+// takes there (ASCII letters, digits and _ + = , . @ -), 2 to 64 characters.
+func billSessionName(value string) string {
+	var b strings.Builder
+	b.WriteString("gohort-")
+	for _, r := range value {
+		if b.Len() == 64 {
+			break
+		}
+		if r < 128 && (r == '_' || r == '+' || r == '=' || r == ',' || r == '.' || r == '@' || r == '-' ||
+			(r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || (r >= '0' && r <= '9')) {
+			b.WriteRune(r)
+		} else {
+			b.WriteByte('-')
+		}
+	}
+	return b.String()
+}
+
+// stsEndpoint is the STS address for region, a variable so a test can stand
+// in for STS.
+var stsEndpoint = func(region string) string { return "https://sts." + region + ".amazonaws.com/" }
+
+// stsAssumeRoleReply and stsErrorReply are the parts of STS's XML replies
+// read here.
+type stsAssumeRoleReply struct {
+	Result struct {
+		Credentials struct {
+			AccessKeyID     string `xml:"AccessKeyId"`
+			SecretAccessKey string `xml:"SecretAccessKey"`
+			SessionToken    string `xml:"SessionToken"`
+			Expiration      string `xml:"Expiration"`
+		} `xml:"Credentials"`
+	} `xml:"AssumeRoleResult"`
+}
+
+type stsErrorReply struct {
+	Error struct {
+		Code    string `xml:"Code"`
+		Message string `xml:"Message"`
+	} `xml:"Error"`
+}
+
+// assumeRoleTagged takes on role as session, tagged key=value, signing with
+// base, and returns the session's credentials and when they expire. It runs
+// on its own clock: a model call cancelled while its person's session is
+// being had must not mark the role as failing for everyone after it.
+func assumeRoleTagged(ctx context.Context, base awsCreds, region, role, session, key, value string) (awsCreds, time.Time, error) {
+	form := url.Values{}
+	form.Set("Action", "AssumeRole")
+	form.Set("Version", "2011-06-15")
+	form.Set("RoleArn", role)
+	form.Set("RoleSessionName", session)
+	form.Set("DurationSeconds", strconv.Itoa(billSessionSeconds))
+	form.Set("Tags.member.1.Key", key)
+	form.Set("Tags.member.1.Value", value)
+	body := []byte(form.Encode())
+
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 15*time.Second)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, stsEndpoint(region), bytes.NewReader(body))
+	if err != nil {
+		return awsCreds{}, time.Time{}, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded; charset=utf-8")
+	if err := signAWSV4(req, body, base, region, "sts", time.Now().UTC()); err != nil {
+		return awsCreds{}, time.Time{}, err
+	}
+	resp, err := (&http.Client{}).Do(req)
+	if err != nil {
+		return awsCreds{}, time.Time{}, fmt.Errorf("could not reach STS: %w", err)
+	}
+	defer resp.Body.Close()
+	reply, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return awsCreds{}, time.Time{}, err
+	}
+	if resp.StatusCode != http.StatusOK {
+		var e stsErrorReply
+		if xml.Unmarshal(reply, &e) == nil && e.Error.Code != "" {
+			return awsCreds{}, time.Time{}, fmt.Errorf("STS refused to let this machine take on %s tagged %s: %s: %s", role, key, e.Error.Code, e.Error.Message)
+		}
+		return awsCreds{}, time.Time{}, fmt.Errorf("STS answered %d to taking on %s", resp.StatusCode, role)
+	}
+	var r stsAssumeRoleReply
+	if err := xml.Unmarshal(reply, &r); err != nil {
+		return awsCreds{}, time.Time{}, fmt.Errorf("STS answered something other than credentials: %w", err)
+	}
+	c := r.Result.Credentials
+	if c.AccessKeyID == "" || c.SecretAccessKey == "" || c.SessionToken == "" {
+		return awsCreds{}, time.Time{}, Error("STS answered without credentials")
+	}
+	exp, err := time.Parse(time.RFC3339, c.Expiration)
+	if err != nil {
+		exp = time.Now().Add(billSessionSeconds * time.Second)
+	}
+	return awsCreds{AccessKey: c.AccessKeyID, SecretKey: c.SecretAccessKey, Session: c.SessionToken,
+		Source: "role " + role + " as " + session}, exp, nil
 }

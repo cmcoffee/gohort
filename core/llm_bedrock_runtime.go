@@ -134,6 +134,7 @@ func newBedrockRuntimeLLM(auth bedrockAuth, model, region, endpoint string, api 
 	}
 	c.creds = creds
 	c.ctl = &bedrockControl{region: region, bearer: bearer, creds: creds}
+	billing := auth.billing(creds, region)
 
 	api.AuthFunc = func(req *http.Request) {
 		if bearer != "" {
@@ -149,7 +150,7 @@ func newBedrockRuntimeLLM(auth bedrockAuth, model, region, endpoint string, api 
 				rc.Close()
 			}
 		}
-		creds, err := c.creds.get()
+		creds, err := billing.callCreds(req.Context(), c.creds)
 		if err != nil {
 			Debug("[bedrock-runtime]: credential refresh failed, sending unsigned: %v", err)
 			return
