@@ -178,7 +178,7 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		"run_by":       {Type: "string", Description: "(relink) The agent that runs the parked schedule from now on, by name or id."},
 		"when":         {Type: "string", Enum: []string{"at", "every", "value_crosses", "output_changes", "posted", "agent_says"}, Description: "(create) The trigger; see the description."},
 		"find":         {Type: "string", Description: "(edit) A passage copied exactly from get, appearing once, to change with replace."},
-		"part":         {Type: "string", Description: "(edit) check: a monitor's question (get shows it)."},
+		"part":         {Type: "string", Description: "(edit) check or format_script, as get shows them."},
 		"replace":      {Type: "string", Description: "(edit, with find) What the found passage becomes. Empty removes it."},
 		"append":       {Type: "string", Description: "(edit) A line added at the end; the rest is kept."},
 		"then":         {Type: "string", Description: "(create, edit) What to do when it fires, in plain words. On edit it replaces ALL of it."},
@@ -1413,6 +1413,9 @@ func scheduleEdit(owner, controllerAgentID string, hasFleet bool, name string, c
 		if change.Part == partCheck {
 			return "", fmt.Errorf("%q is a scheduled run, which asks nothing between runs: only a monitor that asks an agent (agent_says) has a check. Change what it does without part", name)
 		}
+		if change.Part == partScript {
+			return "", fmt.Errorf("%q is a scheduled run: only a monitor that watches a tool's output (output_changes) has a format script. Change what it does without part", name)
+		}
 		next, err := change.apply(sa.Mission)
 		if err != nil {
 			return "", fmt.Errorf("%q: %w", name, err)
@@ -1427,6 +1430,9 @@ func scheduleEdit(owner, controllerAgentID string, hasFleet bool, name string, c
 		}
 		if change.Part == partCheck {
 			return monitorCheckEdit(m, change)
+		}
+		if change.Part == partScript {
+			return monitorScriptEdit(m, change)
 		}
 		next, err := change.apply(m.WakeBrief)
 		if err != nil {
@@ -1468,6 +1474,37 @@ func monitorCheckEdit(m EventMonitor, change missionChange) (string, error) {
 		return msg + " " + change.said(next), nil
 	}
 	return msg + " From the next check it asks: " + truncate(next, 400), nil
+}
+
+// monitorScriptEdit changes the format script of an output_changes monitor.
+//
+// The baseline stays: the script decides what a change is handed over as,
+// not what counts as a change, so a change an older script already dropped
+// is not seen again. The result says so, since that is the thing somebody
+// fixing a missed alert needs to know.
+func monitorScriptEdit(m EventMonitor, change missionChange) (string, error) {
+	if m.Kind != EventKindWatch {
+		return "", fmt.Errorf("%q does not watch a tool's output, so it has no format script. Change what it hands over without part", m.Name)
+	}
+	old := m.FormatScript
+	if strings.TrimSpace(old) == "" && change.Then == "" {
+		return "", fmt.Errorf("%q has no format script yet, so there is nothing to find or append to: give the whole script in format_script", m.Name)
+	}
+	next, err := change.apply(old)
+	if err != nil {
+		return "", fmt.Errorf("%q: %w", m.Name, err)
+	}
+	m.FormatScript = strings.TrimSpace(next)
+	SaveEventMonitor(RootDB, m)
+	msg := fmt.Sprintf("Changed %q's format script; it checks %s as before, and from its next change the new script decides what is handed over. "+
+		"A change already seen is not seen again: the next alert needs the output to change after this.", m.Name, monitorCadence(m))
+	if m.FormatScript == "" {
+		msg = fmt.Sprintf("Removed %q's format script; it checks %s as before, and each change is handed over as the built-in diff.", m.Name, monitorCadence(m))
+	}
+	if change.Find != "" || change.Append != "" {
+		return msg + " " + change.said(next), nil
+	}
+	return msg, nil
 }
 
 // scheduleReach is whether this agent may read or change a schedule that runs
@@ -1531,6 +1568,16 @@ func scheduleGet(owner, controllerAgentID string, hasFleet bool, name string) (s
 			out += fmt.Sprintf("\n\nWhat it asks at each check, in full (change it with edit and part=\"check\"); it fires when the answer begins with %q:\n\n%s",
 				chFirst(strings.TrimSpace(m.MatchContains), "YES"), strings.TrimSpace(m.Check))
 		}
+		out += monitorWatchDetail(m)
+		// What the checks found. A monitor that stayed silent looks the
+		// same whether nothing happened or a change was dropped, and the
+		// history is what says which: without it an agent asked why one
+		// missed something made up a cause.
+		if lines := monitorCheckLines(m, len(m.RecentChecks)); len(lines) > 0 {
+			out += "\n\nIts recent checks, newest first (the last " + strconv.Itoa(len(lines)) + " are kept):\n- " + strings.Join(lines, "\n- ")
+		} else {
+			out += "\n\nNo checks recorded yet."
+		}
 		return out, nil
 	}
 	return "", fmt.Errorf("no scheduled run or monitor named %q that you can read: schedule(action=\"list\") shows them", name)
@@ -1557,35 +1604,69 @@ type missionChange struct {
 // partCheck is the part of an edit that names a poll monitor's question.
 const partCheck = "check"
 
+// partScript is the part that names an output_changes monitor's format
+// script, which decides whether a change is handed over at all. It could be
+// set only on create, so an agent asked why a watch stayed silent could
+// neither read the script that dropped the change nor fix it, and changed
+// the handed-over text instead, which changes nothing about what fires.
+const partScript = "format_script"
+
 func missionChangeFromArgs(args map[string]any) missionChange {
 	c := missionChange{Then: strings.TrimSpace(oArgStr(args, "then")), Find: oArgStr(args, "find"),
 		Replace: oArgStr(args, "replace"), Append: strings.TrimSpace(oArgStr(args, "append"))}
 	check := strings.TrimSpace(oArgStr(args, "check"))
+	script := strings.TrimSpace(oArgStr(args, "format_script"))
 	switch part := strings.ToLower(strings.TrimSpace(oArgStr(args, "part"))); part {
 	case "", "then":
-		if check != "" && part == "" {
+		switch {
+		case part != "":
+		case check != "" && script != "":
+			c.bad = "check is a monitor's question and format_script a watch's script: change one at a time"
+			return c
+		case check != "":
 			c.Part = partCheck
+		case script != "":
+			c.Part = partScript
 		}
 	case partCheck:
 		c.Part = partCheck
+	case partScript, "script":
+		c.Part = partScript
 	default:
-		c.bad = fmt.Sprintf("part is %q: it is then (what it does, the default) or check (a monitor's question)", part)
+		c.bad = fmt.Sprintf("part is %q: it is then (what it does, the default), check (a monitor's question) or format_script (a watch's script)", part)
 	}
-	if c.Part == partCheck {
+	switch c.Part {
+	case partCheck:
 		if c.Then != "" {
 			c.bad = "with part=\"check\" the whole new question goes in check, not then: then is what it does when it fires"
 		}
 		c.Then = check
-	} else if check != "" {
-		c.bad = "check is a monitor's question and then is what it does: change one at a time"
+		if script != "" {
+			c.bad = "check is a monitor's question and format_script a watch's script: change one at a time"
+		}
+	case partScript:
+		if c.Then != "" {
+			c.bad = "with part=\"format_script\" the whole new script goes in format_script, not then: then is what it hands over when it fires"
+		}
+		c.Then = script
+		if check != "" {
+			c.bad = "check is a monitor's question and format_script a watch's script: change one at a time"
+		}
+	default:
+		if check != "" || script != "" {
+			c.bad = "then is what it does, and check or format_script is how a monitor checks: change one at a time"
+		}
 	}
 	return c
 }
 
 // noun is the text the change is to, in the words a card or a refusal uses.
 func (c missionChange) noun() string {
-	if c.Part == partCheck {
+	switch c.Part {
+	case partCheck:
 		return "what it asks at each check"
+	case partScript:
+		return "its format script"
 	}
 	return "what it does"
 }

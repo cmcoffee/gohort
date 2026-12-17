@@ -809,3 +809,82 @@ func TestAnAgentReadsAndChangesAMonitorsQuestion(t *testing.T) {
 		t.Errorf("the run's mission changed: %q", sa.Mission)
 	}
 }
+
+// A watch's format script decides whether a change is handed over at all.
+// get showed only what it hands over and edit could change only that, so an
+// agent asked why a release watch stayed silent could not see the script
+// that dropped the change, made up a cause, and "fixed" the handed-over text,
+// which changes nothing about what fires.
+func TestAnAgentReadsAndChangesAWatchsScript(t *testing.T) {
+	linkTestSetup(t)
+	w := EventMonitor{Name: "rel-watch", Owner: "u", WakeAgent: "a1", Kind: EventKindWatch,
+		ToolName: "fetch_url", ToolArgs: map[string]any{"url": "https://example.test/releases.atom"}, IntervalSeconds: 3600,
+		WakeBrief: "Tell the user the version.", FormatScript: "import json,sys\nprint('SKIP')"}
+	if err := json.Unmarshal([]byte(`{"recent_checks":[{"at":"2026-12-16T08:40:00Z","outcome":"skipped","detail":"changed, but the format script skipped it"}]}`), &w); err != nil {
+		t.Fatal(err)
+	}
+	SaveEventMonitor(RootDB, w)
+	SaveEventMonitor(RootDB, EventMonitor{Name: "bare-watch", Owner: "u", WakeAgent: "a1", Kind: EventKindWatch,
+		ToolName: "fetch_url", IntervalSeconds: 600, WakeBrief: "Say what changed."})
+	SaveEventMonitor(RootDB, EventMonitor{Name: "ask-watch", Owner: "u", WakeAgent: "a1", Kind: EventKindPoll,
+		CheckAgent: "a1", IntervalSeconds: 600, WakeBrief: "b", Check: "Out yet? YES or NONE."})
+	SaveStandingAgent(RootDB, StandingAgent{Name: "digest", Owner: "u", AgentID: "a1", Mission: "Post the digest."})
+	tool := scheduleToolDef(nil, "u", "a1", nil, &recordingRecurring{})
+	call := func(args map[string]any) (string, error) { return tool.Handler(context.Background(), args) }
+
+	got, err := call(map[string]any{"action": "get", "name": "rel-watch"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Tell the user the version.", "fetch_url", "https://example.test/releases.atom",
+		"print('SKIP')", `part="format_script"`, "recent checks", "skipped: changed, but the format script skipped it"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("get does not show %q:\n%s", want, got)
+		}
+	}
+	if got, _ := call(map[string]any{"action": "get", "name": "bare-watch"}); !strings.Contains(got, "no format script") || !strings.Contains(got, "No checks recorded yet") {
+		t.Errorf("a watch with no script and no checks should say both:\n%s", got)
+	}
+
+	// One passage, through find + replace on the script.
+	out, err := call(map[string]any{"action": "edit", "name": "rel-watch", "part": "format_script", "find": "print('SKIP')", "replace": "print(sys.stdin.read())"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	m, _ := GetEventMonitor(RootDB, "u", "rel-watch")
+	if !strings.Contains(m.FormatScript, "print(sys.stdin.read())") || m.WakeBrief != "Tell the user the version." {
+		t.Errorf("the edit changed the wrong text: script %q, brief %q", m.FormatScript, m.WakeBrief)
+	}
+	if !strings.Contains(out, "already seen is not seen again") {
+		t.Errorf("the result does not say a dropped change stays dropped:\n%s", out)
+	}
+	// The whole script, without part: format_script names it.
+	if _, err := call(map[string]any{"action": "edit", "name": "rel-watch", "format_script": "print('new')"}); err != nil {
+		t.Fatal(err)
+	}
+	if m, _ = GetEventMonitor(RootDB, "u", "rel-watch"); m.FormatScript != "print('new')" {
+		t.Errorf("format_script on edit: %q", m.FormatScript)
+	}
+	// Emptied by replace: the built-in diff again.
+	if out, err = call(map[string]any{"action": "edit", "name": "rel-watch", "part": "format_script", "find": "print('new')", "replace": ""}); err != nil || !strings.Contains(out, "built-in diff") {
+		t.Errorf("removing the script: %v\n%s", err, out)
+	}
+
+	for name, args := range map[string]map[string]any{
+		"then with part=format_script": {"part": "format_script", "then": "x", "format_script": "y"},
+		"check and script together":    {"check": "x", "format_script": "y"},
+		"script and then together":     {"part": "then", "format_script": "x", "then": "y"},
+		"find on a watch with none":    {"part": "format_script", "find": "a", "replace": "b"},
+	} {
+		args["action"], args["name"] = "edit", "rel-watch"
+		if _, err := call(args); err == nil {
+			t.Errorf("%s was accepted", name)
+		}
+	}
+	if _, err := call(map[string]any{"action": "edit", "name": "ask-watch", "format_script": "print(1)"}); err == nil {
+		t.Error("a monitor that asks an agent took a format script")
+	}
+	if _, err := call(map[string]any{"action": "edit", "name": "digest", "format_script": "print(1)"}); err == nil {
+		t.Error("a scheduled run took a format script")
+	}
+}

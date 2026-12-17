@@ -6,6 +6,9 @@ package orchestrate
 // shows the checks that WOULD have fired and why they did not.
 
 import (
+	"encoding/json"
+	"fmt"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,6 +29,38 @@ func monitorCheckLines(m EventMonitor, n int) []string {
 		out = append(out, line)
 	}
 	return out
+}
+
+// monitorWatchDetail is how a monitor that checks without asking anyone
+// checks, for schedule get: what an output_changes monitor runs and its
+// format script, or what a value_crosses one fetches and compares. "" for
+// the kinds that have neither.
+//
+// get showed only what a monitor hands over when it fires. For a watch that
+// is the half that does not decide whether it fires: the script that drops a
+// change was invisible to the agent asked why one stayed silent.
+func monitorWatchDetail(m EventMonitor) string {
+	switch m.Kind {
+	case EventKindWatch:
+		args, _ := json.Marshal(m.ToolArgs)
+		out := fmt.Sprintf("\n\nWhat it runs at each check: %s %s. It hands over a change when that output differs from the last check's.", m.ToolName, args)
+		if script := strings.TrimSpace(m.FormatScript); script != "" {
+			out += "\n\nIts format script, in full, which decides what a change is handed over as, and drops it when it prints SKIP or nothing (change it with edit and part=\"format_script\"):\n\n" + script
+		} else {
+			out += " It has no format script: each change is handed over as the built-in diff."
+		}
+		return out
+	case EventKindHTTP:
+		where := m.JSONPath
+		if where == "" && m.Regex != "" {
+			where = "regex " + strconv.Quote(m.Regex)
+		}
+		if where == "" {
+			where = "the whole body"
+		}
+		return fmt.Sprintf("\n\nWhat it checks: fetches %s, reads %s, and fires when it is %s %s.", m.URL, where, m.CompareOp, m.Threshold)
+	}
+	return ""
 }
 
 // lastCheckNote is a monitor's latest check for a one-line listing, or "".
