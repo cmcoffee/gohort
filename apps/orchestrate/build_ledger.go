@@ -142,7 +142,7 @@ func buildOutcomesSection() ui.Section {
 	src := orchPath("api/console/build-outcomes")
 	return ui.Section{
 		Group:    "Agents",
-		Title:    "Build outcomes",
+		Title:    "Build Outcomes",
 		Subtitle: "Every tool test and app verify agents ran: what failed, on which model, and how many tries it took to get green.",
 		Detail: "A build is one push to green: the verifications of a tool or an app from its last pass up to the next one. First-try is a build that passed its first verification; open is one that has not passed yet.\n\n" +
 			"Failure kinds are ranked by how many different tools and apps hit them, so a habit shows above one stuck build. Unproven runs found nothing wrong but could not prove the thing works (a write never fired, a tool tested without cases); they count toward tries, not failures.\n\n" +

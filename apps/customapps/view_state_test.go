@@ -117,10 +117,10 @@ func TestTheGearShowsWhatTheAppSavedForThePerson(t *testing.T) {
 	if !strings.Contains(page("bob"), "Settings...") {
 		t.Error("bob has something saved and no gear to clear it from")
 	}
-	if s := settings("bob"); !strings.Contains(s, "What it saved for you") || !strings.Contains(s, "/prep/_view/reset") {
+	if s := settings("bob"); !strings.Contains(s, "Saved Data") || !strings.Contains(s, "/prep/_view/reset") {
 		t.Errorf("bob's settings do not offer to clear what it saved")
 	}
-	if strings.Contains(settings("alice"), "What it saved for you") {
+	if strings.Contains(settings("alice"), "Saved Data") {
 		t.Error("the owner, with nothing saved, is offered to clear it")
 	}
 }

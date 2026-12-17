@@ -132,7 +132,7 @@ func (a *AdminApp) setupWizardPage() ui.Page {
 		ShowTitle: true,
 		MaxWidth:  "760px",
 		Sections: []ui.Section{{
-			Title:    "Connect a language model",
+			Title:    "Connect a Language Model",
 			Subtitle: "Nothing works without one, so it is the only thing first-run setup asks for.",
 			Detail:   "Everything else has a working default you can tune afterward.",
 			Body: ui.FormPanel{
@@ -480,7 +480,7 @@ func (a *AdminApp) unmappedRefusalNotice(now time.Time) (DashboardNotice, bool) 
 		Text: fmt.Sprintf("%s refused a setting of a request in a way gohort cannot adapt to yet, so calls carrying it fail. Its words are under Learned from model refusals.",
 			strings.Join(models, ", ")),
 		Action: "Open Models",
-		URL:    a.WebPath() + "/" + adminSectionLink("Learned from model refusals"),
+		URL:    a.WebPath() + "/" + adminSectionLink("Learned From Model Refusals"),
 	}, true
 }
 

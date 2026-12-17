@@ -8,7 +8,7 @@ import (
 // from a file, and taking everything out as one.
 func (a *AdminApp) importExportSections() []ui.Section {
 	return []ui.Section{{
-		Title:    "Import and export",
+		Title:    "Import and Export",
 		Subtitle: "Bring in an extension someone exported, or take everything out as one file.",
 		Detail: "A bundle carries connectors, tools, API credentials, skills, pipelines, agents and the rest, as recipes. Import previews what it would add and what it depends on before anything lands, and everything lands as a DRAFT: connectors unapproved, tools pending, credentials inert. A name that already exists is skipped.\n\n" +
 			"No secret ever travels: a credential arrives with its settings and asks for its secret here.",
@@ -92,7 +92,7 @@ func (a *AdminApp) extensionsSections() []ui.Section {
 					},
 					ui.ModalButton{
 						Label:    "Add MCP server",
-						Title:    "Add MCP server",
+						Title:    "Add MCP Server",
 						Subtitle: "Point at a remote MCP server's Streamable-HTTP endpoint. Test before enabling.",
 						Variant:  "primary",
 						Width:    "640px",
@@ -110,7 +110,7 @@ func (a *AdminApp) extensionsSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "MCP Tools (exposed to external clients)",
+			Title:    "MCP Tools (Exposed to External Clients)",
 			Subtitle: "App-contributed tools on gohort's own inbound MCP endpoint (/mcp/).",
 			Detail:   "This is what an external MCP client, say Claude Desktop authenticated with a bridge key, can call to drive your apps. Each tool is OFF by default: expose only the ones you want reachable from outside. The built-in ask_agent and recent_results tools are always available.",
 			Body: ui.Stack{
@@ -251,7 +251,7 @@ func (a *AdminApp) extensionsSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "Other integrations",
+			Title:    "Other Integrations",
 			Subtitle: "MCP servers, desktop programs, watches, messaging relays, bots and peer relays: each moves to a page of its own later, and until then is approved here.",
 			Detail: "These are not connectors (a connector is a REST service gohort calls for a job): an MCP server's tools, a program on someone's machine, a poll that wakes an agent, a messaging relay or bot, an adapted System Hook, a peer's relay. Each keeps working as it did and moves to a page of its own in a later step.\n\n" +
 				"Approve to MATERIALIZE one: its tools register for agents, and a remote_mcp connector becomes an enabled MCP server, which also appears under MCP Servers above. The assistant drafts them and never handles a secret: auth is a referenced API credential or per-user OAuth. Nothing runs until you approve, and Delete tears it down.",
@@ -385,7 +385,7 @@ func (a *AdminApp) templatesSection() ui.Section {
 func templateSaveButton() ui.ModalButton {
 	yesNo := []ui.SelectOption{{Value: "", Label: "No"}, {Value: "yes", Label: "Yes"}}
 	return ui.ModalButton{
-		Label: "Make a new one from what you have built...", Title: "Save as a template", Align: "left",
+		Label: "Make a new one from what you have built...", Title: "Save as a Template", Align: "left",
 		Subtitle: "Pick what goes in, then turn the values that differ between deployments into questions.",
 		Width:    "720px",
 		Body: ui.FormPanel{

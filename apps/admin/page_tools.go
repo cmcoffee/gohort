@@ -8,7 +8,7 @@ import (
 func (a *AdminApp) toolsSections() []ui.Section {
 	return []ui.Section{
 		{
-			Title:    "Drafted tools waiting for review",
+			Title:    "Drafted Tools Waiting for Review",
 			Subtitle: "Tools an assistant drafted for a user, waiting for your approval before that user's agents can use them.",
 			Detail:   "Approve to keep one in its owner's pool; reject to discard. Approving shares it with nobody: that is a request of its own, under Requests to share. The description is the assistant's own summary of what the tool does.",
 			Body: ui.Table{
@@ -78,7 +78,7 @@ func (a *AdminApp) toolsSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "Users' tools",
+			Title:    "Users' Tools",
 			Subtitle: "Every user's own tools, in their pools: a directory, not the shared catalog.",
 			Detail:   "Which of their agents use a tool is the owner's choice, made on their own Extensions page. A tool reaches other users when its owner asks for it to be shared, and you approve the ask under Requests to share; Shared tools lists what is shared. Your own tools you can Share directly from here.\n\nAccess, on a shared tool, sets which users may add it. Unshare takes it back from everyone, and Delete removes it for good. Export a tool, or all of them, as a portable bundle. A ⚠ badge marks a tool whose credential dependency is missing.",
 			Body: ui.Stack{Children: []ui.Component{
@@ -237,7 +237,7 @@ func (a *AdminApp) toolsSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "Apps' own tools",
+			Title:    "Apps' Own Tools",
 			Subtitle: "Tools that are part of an app, kept in the app's own tool space.",
 			Detail: "Each app's tools are its own: they never collide with a person's tools of the same name, and only that app's agents load them. They change only through Builder or Anvil, as part of the app, so they cannot be edited here.\n\n" +
 				"A tool that reaches no further than gohort's own tools loads at once. One that reaches a credential or raw network waits until an administrator approves it, under Requests to share, one request per app; a change to it asks again.\n\n" +
@@ -406,7 +406,7 @@ func (a *AdminApp) toolsSections() []ui.Section {
 					},
 					ui.ModalButton{
 						Label:    "Add category",
-						Title:    "New category",
+						Title:    "New Category",
 						Subtitle: "A named heading tools can claim. Define the name + the description the model reads; tools reference it by name.",
 						Variant:  "primary",
 						Width:    "560px",

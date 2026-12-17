@@ -107,7 +107,7 @@ func TestTheEditPageOffersTheMoveOnlyWhenThereIsOne(t *testing.T) {
 		ed.personaRulesSection()
 		return ed.sections
 	}
-	if s := sections("a1"); len(s) != 4 || s[2].Title != "Rules in the persona" {
+	if s := sections("a1"); len(s) != 4 || s[2].Title != "Rules in the Persona" {
 		t.Errorf("the move should be offered right after the persona: %+v", s)
 	}
 	if s := sections("a2"); len(s) != 3 {

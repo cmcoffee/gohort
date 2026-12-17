@@ -58,7 +58,7 @@ func policyOptions(noun string) []ui.SelectOption {
 // personalIntegrationsSection is the Governance section that sets them.
 func personalIntegrationsSection() ui.Section {
 	return ui.Section{
-		Title:    "Personal integrations",
+		Title:    "Personal Integrations",
 		Subtitle: "Whether people add their own API credentials, MCP servers and Teams bots, or the administrator sets them up.",
 		Detail: "A policy governs adding a new one. What someone already has keeps working; turn any of it off on the Integrations tab, in User-owned credentials and Personal MCP servers.\n\n" +
 			"Needs approval holds each new one off until you enable it below. An administrator is never held by either policy.\n\n" +
@@ -220,7 +220,7 @@ func (a *AdminApp) handlePersonalTeamsBotDelete(c *jsonapi.Call, _ struct{}) (an
 // personalTeamsBotsSection is the Governance list of them.
 func personalTeamsBotsSection() ui.Section {
 	return ui.Section{
-		Title:    "Personal Teams bots",
+		Title:    "Personal Teams Bots",
 		Subtitle: "Microsoft Teams bots people add for themselves, under Extensions > Integrations.",
 		Detail: "Each is a bot its owner registered in Azure. It answers in Teams with its owner's agents, in the conversations they let it, and replies under the bot's own name. " +
 			"Approve enables one that is waiting; switching one off holds it off, and the owner cannot switch it back on. Check the app id is one your organisation knows before approving it.",
@@ -254,7 +254,7 @@ func personalTeamsBotsSection() ui.Section {
 // personalMCPServersSection is the Governance list of them.
 func personalMCPServersSection() ui.Section {
 	return ui.Section{
-		Title:    "Personal MCP servers",
+		Title:    "Personal MCP Servers",
 		Subtitle: "MCP servers people add for themselves, on their Extensions page.",
 		Detail: "Each one's tools reach only its owner's agents, in the owner's own runs. Approve enables one that is waiting; switching one off holds it off, and the owner cannot switch it back on. " +
 			"The tools column is what the server offered when it last answered, so you can see what you are approving; Check asks it again.",

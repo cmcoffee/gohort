@@ -77,7 +77,7 @@ func (T *CustomApps) adminApps(r *http.Request) []AdminAppEntry {
 			e.Settings = plural(len(body), "control")
 			e.Page = func() []ui.Section {
 				return []ui.Section{{
-					Title: "Operator controls",
+					Title: "Operator Controls",
 					Subtitle: "Who may reach " + spec.Name + ", how it is exposed, and what it may cost. " +
 						"Its owner builds and edits it; these are the deployment's limits on it.",
 					Wide: true,

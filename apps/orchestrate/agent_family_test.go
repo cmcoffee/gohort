@@ -526,8 +526,8 @@ func TestAParentDecidesForItsSubAgents(t *testing.T) {
 		return w.Body.String()
 	}
 	sub, top := page("a-critic"), page("a-writer")
-	for _, gone := range []string{`"group":"Share"`, "Who may call it", "Agents I list", "Let this agent message somebody",
-		"Which agents it can call", "Selected agents", "Ask, allow or never, per agent", "Builder and apps"} {
+	for _, gone := range []string{`"group":"Share"`, "Callers", "Agents I List", "Add a Contact",
+		"Agents It Can Call", "Selected Agents", "Agent Approvals", "Builder and Apps"} {
 		if strings.Contains(sub, gone) {
 			t.Errorf("a sub-agent's Security page still offers %s", gone)
 		}
@@ -535,7 +535,7 @@ func TestAParentDecidesForItsSubAgents(t *testing.T) {
 			t.Errorf("a top-level agent's Security page lost %s", gone)
 		}
 	}
-	for _, want := range []string{"A sub-agent does not delegate", "Only Writer, the agent it belongs to", "Decided on Writer's Security page", "Writer is forced Private, so this agent is too"} {
+	for _, want := range []string{"Delegation by Its Parent", "Only Writer, the agent it belongs to", "Decided on Writer's Security page", "Writer is forced Private, so this agent is too"} {
 		if !strings.Contains(sub, want) {
 			t.Errorf("a sub-agent's Security page should say %q", want)
 		}

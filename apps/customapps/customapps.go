@@ -706,7 +706,7 @@ func (T *CustomApps) handleIndex(w http.ResponseWriter, r *http.Request) {
   });
 }`).Render(),
 		Sections: []ui.Section{{
-			Title:    "Your apps",
+			Title:    "Your Apps",
 			Subtitle: "Apps Builder made for you, and apps colleagues shared with you. Open one here; the gear on your dashboard's My apps section puts it on your front page. Drag an app by its grip to reorder; your dashboard follows the same order. Import brings in an app somebody exported; Update takes a newer export of one you imported, from the same person's copy, as a draft to try before it goes live.",
 			// The row reads in two lines: what the app is called and where it
 			// stands, then what it does. One line held a name, a description

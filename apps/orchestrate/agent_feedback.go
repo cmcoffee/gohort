@@ -191,7 +191,7 @@ func (T *OrchestrateApp) handleAgentFeedbackPage(w http.ResponseWriter, r *http.
 	ui.Page{
 		Title: "Feedback on " + chFirst(a.Name, a.ID), ShowTitle: true, BackURL: T.WebPath() + "/", MaxWidth: "960px",
 		Sections: []ui.Section{{
-			Title:    "Replies people marked",
+			Title:    "Replies People Marked",
 			Subtitle: "Thumbs on this agent's replies, yours and from people you share it with. Builder reads them when you change the agent. Fix one with Builder, send it to the admin (a thumbs-down as a model problem, a thumbs-up as a good example), or dismiss it.",
 			Body: ui.Table{Source: src, RecordsField: "feedback", RowKey: "id",
 				Columns: []ui.Col{

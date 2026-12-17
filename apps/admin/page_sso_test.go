@@ -169,12 +169,12 @@ func TestMicrosoftSignInIsAdminOnlyAndBesideSignIn(t *testing.T) {
 	if st := f.get(t); !strings.Contains(st["redirect_uri"].(string), "Set External URL first") {
 		t.Errorf("no External URL: %q", st["redirect_uri"])
 	}
-	if sectionTab("Microsoft sign-in", "") != "People" || sectionRank["Microsoft sign-in"] != sectionRank["Sign-in"]+1 {
-		t.Errorf("Microsoft sign-in is on %q at %d", sectionTab("Microsoft sign-in", ""), sectionRank["Microsoft sign-in"])
+	if sectionTab("Microsoft Sign-In", "") != "People" || sectionRank["Microsoft Sign-In"] != sectionRank["Sign-In"]+1 {
+		t.Errorf("Microsoft sign-in is on %q at %d", sectionTab("Microsoft Sign-In", ""), sectionRank["Microsoft Sign-In"])
 	}
 	found := false
 	for _, s := range (&AdminApp{}).systemSections() {
-		found = found || s.Title == "Microsoft sign-in"
+		found = found || s.Title == "Microsoft Sign-In"
 	}
 	if !found {
 		t.Error("the section is not on the admin page")

@@ -104,7 +104,7 @@ func httpsWords(s serverconf.Settings) string {
 // webServerSection is the page's section, on the Overview tab after Site.
 func webServerSection() ui.Section {
 	return ui.Section{
-		Title:    "Web server",
+		Title:    "Web Server",
 		Subtitle: "Where gohort listens, HTTPS, and who may reach the admin pages. The address, HTTPS and the app limit apply when the service restarts; the two address lists apply at once.",
 		Detail: "These are the [web] settings in gohort.ini, the same ones gohort --setup edits.\n\n" +
 			"HTTPS: give a certificate and its key (PEM files on this machine), or choose a self-signed certificate, which browsers warn about. The files are checked before saving, so a certificate that does not load cannot stop the server coming back after its restart. Behind a reverse proxy that handles HTTPS, leave both off and list the proxy under Trusted proxies.\n\n" +

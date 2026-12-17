@@ -338,7 +338,7 @@ func (T *KnowledgeApp) suggestionsSection(user, collectionID string) (ui.Section
 	}
 	base := "/orchestrate/api/collections/" + url.PathEscape(collectionID) + "/suggestions"
 	return ui.Section{
-		Title:    "Suggestions from agents",
+		Title:    "Suggestions From Agents",
 		Subtitle: "Agents that read this collection can suggest an update when they learn something it should know. Nothing changes until somebody acts on it.",
 		Detail: "A reading agent never writes to the collection itself: one that did would later read its own conclusions back as fact. It files a suggestion naming its source instead.\n\n" +
 			"They wait here for you: no agent is in charge of a collection, so nothing acts on a suggestion until somebody does.\n\n" +
@@ -420,7 +420,7 @@ func (T *KnowledgeApp) sharingSection(user, collectionID string) (ui.Section, bo
 	}
 	base := "/orchestrate/api/collections/" + url.PathEscape(collectionID)
 	return ui.Section{
-		Title:    "Shared with",
+		Title:    "Shared With",
 		Subtitle: "Other people, a team you are on, or Everyone, who may use this collection, each person at the access you choose on their chip. Empty means private to you.",
 		Detail: "Everybody added starts at READ: it appears in their collections, they can attach it to their agents and search it. " +
 			"They cannot rename it, delete it or change who it reaches, and there is only ever one copy, so a document you add later is shared too, and one you remove is gone for everyone.\n\n" +

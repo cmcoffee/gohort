@@ -517,7 +517,7 @@ func draftedGuardsSection() ui.Section {
 	}
 	return ui.Section{
 		Group:    "Agents",
-		Title:    "Drafted guards",
+		Title:    "Drafted Guards",
 		Subtitle: "Reply guards drafted from flagged replies. Use Draft a guard on a flagged reply to start one.",
 		Detail: "A model reads the flagged reply, what was said about it, and the fixed set of checks a guard may use, and drafts a guard: checks that must all hold, and the note the model is sent when it fires. " +
 			"It is then tested: it should catch the replies kept as cases and leave the good examples alone.\n\n" +

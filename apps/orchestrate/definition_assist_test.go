@@ -547,13 +547,13 @@ func TestAMachinesPageIsTheEditor(t *testing.T) {
 		app.handleMachinePage(w, asUser(httptest.NewRequest("GET", "/orchestrate/machine?id="+def.ID+q, nil), user))
 		return w.Body.String()
 	}
-	if body := get(""); !strings.Contains(body, "Add a step") || strings.Contains(body, "window.orchDefinitionAssist(") {
+	if body := get(""); !strings.Contains(body, "Add a Step") || strings.Contains(body, "window.orchDefinitionAssist(") {
 		t.Error("with no model to answer, the page should be the editor with no Builder button")
 	}
 	app.LLM = &FakeLLM{}
 	for _, q := range []string{"", "&hand=1"} {
 		body := get(q)
-		for _, want := range []string{"Add a step", "machine-map", "window.orchDefinitionAssist(", `"base":"/orchestrate/api/machines/` + def.ID + `/conversation"`} {
+		for _, want := range []string{"Add a Step", "machine-map", "window.orchDefinitionAssist(", `"base":"/orchestrate/api/machines/` + def.ID + `/conversation"`} {
 			if !strings.Contains(body, want) {
 				t.Errorf("the machine's page (%q) is missing %q", q, want)
 			}
@@ -579,12 +579,12 @@ func TestAPipelinesPageIsTheEditor(t *testing.T) {
 		app.handlePipelinePage(w, asUser(httptest.NewRequest("GET", "/orchestrate/pipeline?id="+def.ID, nil), user))
 		return w.Body.String()
 	}
-	if body := get(); !strings.Contains(body, "What it will do") || strings.Contains(body, "window.orchDefinitionAssist(") {
+	if body := get(); !strings.Contains(body, "What It Will Do") || strings.Contains(body, "window.orchDefinitionAssist(") {
 		t.Error("with no model to answer, the page should be the editor with no Builder button")
 	}
 	app.LLM = &FakeLLM{}
 	body := get()
-	for _, want := range []string{"What it will do", "window.orchDefinitionAssist(", `"base":"/orchestrate/api/pipelines/` + def.ID + `/conversation"`} {
+	for _, want := range []string{"What It Will Do", "window.orchDefinitionAssist(", `"base":"/orchestrate/api/pipelines/` + def.ID + `/conversation"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the pipeline's page is missing %q", want)
 		}

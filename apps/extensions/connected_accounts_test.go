@@ -19,12 +19,12 @@ func TestConnectedAccountsNotGivenAreOffTheExtensionsPage(t *testing.T) {
 		app.servePage(w, req(http.MethodGet, "/"))
 		return w.Body.String()
 	}
-	if !strings.Contains(page(), `"title":"Connected accounts"`) {
+	if !strings.Contains(page(), `"title":"Connected Accounts"`) {
 		t.Fatal("no Connected accounts before the feature is narrowed")
 	}
 	SetFeatureAllowedUsers(RootDB, PersonalFeature.ConnectedAccounts.Key, []string{"someone-else"})
 	t.Cleanup(func() { SetFeatureAllowedUsers(RootDB, PersonalFeature.ConnectedAccounts.Key, []string{FeatureEveryone}) })
-	if p := page(); strings.Contains(p, `"title":"Connected accounts"`) || !strings.Contains(p, `"title":"Tools"`) {
+	if p := page(); strings.Contains(p, `"title":"Connected Accounts"`) || !strings.Contains(p, `"title":"Tools"`) {
 		t.Error("Connected accounts is still on the page, or the page lost more than it")
 	}
 }

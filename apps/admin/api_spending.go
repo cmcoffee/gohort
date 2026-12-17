@@ -35,7 +35,7 @@ func (a *AdminApp) registerSpendingRoutes(sub *http.ServeMux) {
 // spendingSection is the Cost tab's per-person spending and limits.
 func spendingSection() ui.Section {
 	return ui.Section{
-		Title:    "Spending by person",
+		Title:    "Spending by Person",
 		Subtitle: "What each person spent this month, and the most they may spend in a month.",
 		Detail: "Spending is what is priced: model use at the rates under Prices below, and each call through a priced credential or connector, charged to the person it was done for (the signed-in person, or the owner of the key that asked). A local model priced at 0 costs nothing.\n\n" +
 			"Once a person reaches their limit, work that costs money stops until the month turns over or the limit is raised: a new turn is refused, a turn under way finishes on the worker model, and a priced call is not sent. At 80% they are told once. A person can set a lower limit of their own, and a limit per API key, on their Account page. Blank or 0 is no limit.",

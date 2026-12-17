@@ -113,7 +113,7 @@ func (T *HelloAgent) handlePage(w http.ResponseWriter, r *http.Request) {
 				},
 			},
 			{
-				Title:    "Client action (SDK demo)",
+				Title:    "Client Action (SDK Demo)",
 				Subtitle: "Button, action, and modal are all framework primitives: no hand-written HTML/JS.",
 				Body: ui.Toolbar{Actions: []ui.ToolbarAction{
 					{Label: "Say hello", Method: "client", URL: "hello_greet", Variant: "primary"},
@@ -141,7 +141,7 @@ func (T *HelloAgent) handlePage(w http.ResponseWriter, r *http.Request) {
 // writing HTML/CSS/DOM JS by hand.
 const helloGreetJS = `function(ctx){
   window.uiOpenModal({
-    title: 'Hello from a client action',
+    title: 'Hello From a Client Action',
     subtitle: 'This button + modal were wired entirely in Go via ui.Toolbar, ui.Head, and window.uiOpenModal.',
     mount: function(body){
       var p = document.createElement('p');

@@ -936,7 +936,7 @@ func systemDepsSection() ui.Section {
 					},
 					ui.ModalButton{
 						Label: "Add...", Variant: "primary", Align: "left", Width: flowFormWidth,
-						Title:    "Add a custom input or output",
+						Title:    "Add a Custom Input or Output",
 						Subtitle: "Saved off: test it from its row, then turn it on.",
 						Body:     addForm(),
 					},

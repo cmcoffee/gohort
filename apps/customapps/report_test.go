@@ -359,7 +359,7 @@ setTimeout(function() {
 	if err := json.Unmarshal(b, &out); err != nil {
 		t.Fatalf("%v: %s", err, b)
 	}
-	if out.BeforeRuntime != 0 || out.Title != "Report a problem" || out.Cancel != "Cancel" || out.Send != "Send" || !out.Ticked {
+	if out.BeforeRuntime != 0 || out.Title != "Report a Problem" || out.Cancel != "Cancel" || out.Send != "Send" || !out.Ticked {
 		t.Errorf("the dialog as it opens: %+v", out)
 	}
 	if out.EmptyCalls != 0 || out.Empty == "" {

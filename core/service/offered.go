@@ -402,7 +402,7 @@ func settingChoices() []OfferedChoice {
 
 // StaleChoicesPage is the admin section the stale names are listed and
 // mapped on, and the page the dashboard's card names for them.
-const StaleChoicesPage = "Names no longer offered"
+const StaleChoicesPage = "Names No Longer Offered"
 
 // SpeechVoiceChoice is the choice id of the voice speech speaks in: the
 // deployment's, and any an app adds (an agent's own).

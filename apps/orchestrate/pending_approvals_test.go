@@ -235,7 +235,7 @@ func TestEveryQueuedRequestRingsTheBell(t *testing.T) {
 	if list := notices.List(root, "cy"); len(list) != 0 {
 		t.Errorf("a suggestion rang the bell: %+v", list)
 	}
-	if !strings.HasSuffix(approvalsLink(), "/agent/"+fleetSecurityID+"/access#requests/waiting-on-you") {
+	if !strings.HasSuffix(approvalsLink(), "/agent/"+fleetSecurityID+"/access#requests/pending-requests") {
 		t.Errorf("the requests link: %s", approvalsLink())
 	}
 }

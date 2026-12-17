@@ -43,48 +43,48 @@ var adminLayout = []struct {
 	// with the chart they feed.
 	// The activity log sits under System Status: what happened on the
 	// deployment, beside how it is doing now.
-	{"Overview", []string{"System Status", "Activity Log", "Software Update", "Site", "Web server", "Cost History (Last 30 Days)", "Cost by source", "Spending by person", "Prices"}},
+	{"Overview", []string{"System Status", "Activity Log", "Software Update", "Site", "Web Server", "Cost History (Last 30 Days)", "Cost by Source", "Spending by Person", "Prices"}},
 	{"People", []string{
-		"Sign-in", "Microsoft sign-in", "Users", "External contacts", "Teams", "Default Apps",
-		"Feature Access", "Personal integrations",
+		"Sign-In", "Microsoft Sign-In", "Users", "External Contacts", "Teams", "Default Apps",
+		"Feature Access", "Personal Integrations",
 	}},
-	{"Models", []string{"Worker LLM", "Lead LLM", "Decision Offloading", "Model Privacy", "Learned from model refusals", "Request overrides", "LLM Routing", "Local Model Scheduler"}},
+	{"Models", []string{"Worker LLM", "Lead LLM", "Decision Offloading", "Model Privacy", "Learned From Model Refusals", "Request Overrides", "LLM Routing", "Local Model Scheduler"}},
 	// System Hooks first: the settings below it are what some of its rows
 	// point to. The Keystore next: the keys every page below names.
 	{"Services", []string{
 		"System Hooks", "Keystore", "Embeddings", "System One", "Audio Transcription (STT)", "Speech (TTS)", "Media Generation",
 		"Web Search", "Page Rendering (Browser)", "Mail (SMTP)", "Research Sources",
-		"Connectors", "Names no longer offered", "Templates",
+		"Connectors", "Names No Longer Offered", "Templates",
 	}},
 	{"Integrations", []string{
-		"API Credentials", "User-owned credentials", "File stores",
-		"MCP Servers", "Personal MCP servers", "MCP Tools (exposed to external clients)",
-		"Bridges", "Personal Teams bots", "Other integrations", "Ollama Proxy", "Ollama Proxy limits",
-		"Resource Sharing", "Peers", "Shared With", "Import and export",
+		"API Credentials", "User-Owned Credentials", "File Stores",
+		"MCP Servers", "Personal MCP Servers", "MCP Tools (Exposed to External Clients)",
+		"Bridges", "Personal Teams Bots", "Other Integrations", "Ollama Proxy", "Ollama Proxy Limits",
+		"Resource Sharing", "Peers", "Shared With", "Import and Export",
 	}},
 	{"Tools & Skills", []string{
-		"Drafted tools waiting for review", "Users' tools", "Agent-Scoped Tools", "Apps' own tools", "Orphaned Tools",
-		"Categories", "Shared tools", "Skills",
+		"Drafted Tools Waiting for Review", "Users' Tools", "Agent-Scoped Tools", "Apps' Own Tools", "Orphaned Tools",
+		"Categories", "Shared Tools", "Skills",
 	}},
 	// What every agent is held to, and what reaches the whole deployment:
 	// the rules, the security ceiling, the requests to share and what is
 	// shared, and what users have built.
 	{"Oversight", []string{
-		"Rules", "Channel Wake Rules", "Agent security across the deployment",
-		"Agent Capabilities: Outward & Spending", "Sites agents may send to", "Package sources", "Outbound record",
-		"Requests to share", "Shared with everyone",
-		"User-owned agents", "User-owned pipelines", "User-owned machines",
+		"Rules", "Channel Wake Rules", "Deployment Security",
+		"Agent Capabilities: Outward & Spending", "Sites Agents May Send To", "Package Sources", "Outbound Record",
+		"Requests to Share", "Shared With Everyone",
+		"User-Owned Agents", "User-Owned Pipelines", "User-Owned Machines",
 	}},
 	// How the checks on agents' replies are doing: the queues to review
 	// first, then the records.
 	{"Quality", []string{
-		"Flagged replies", "Drafted guards", "Correction checks", "Overturned firings",
-		"Recent firings", "Build outcomes",
+		"Flagged Replies", "Drafted Guards", "Correction Checks", "Overturned Firings",
+		"Recent Firings", "Build Outcomes",
 	}},
 	{AppsTabGroup, nil},
 	{tuningTab, nil},
 	{"Maintenance", []string{
-		"Scheduled Tasks", "Reclaim space", "Reports", "Housekeeping", "Migrations",
+		"Scheduled Tasks", "Reclaim Space", "Reports", "Housekeeping", "Migrations",
 		"Vector Index", "Database Browser",
 	}},
 }
@@ -484,12 +484,12 @@ func (a *AdminApp) serveAdminPage(w http.ResponseWriter, r *http.Request, tab st
 	// because the Apps tab names those tabs in its links.
 	wideSections := map[string]bool{
 		"System Status": true, "Users": true, "LLM Routing": true, "Activity Log": true,
-		"Cost History (Last 30 Days)": true, "Cost by source": true, "Spending by person": true, "Scheduled Tasks": true,
-		"API Credentials": true, "MCP Servers": true, "Connectors": true, "Names no longer offered": true, "Other integrations": true, "Research Sources": true,
-		"Keystore": true, "Drafted tools waiting for review": true, "Users' tools": true, "System Hooks": true,
-		"Requests to share": true, "Shared tools": true,
-		"Agent-Scoped Tools": true, "Apps' own tools": true, "Orphaned Tools": true,
-		"Skills": true, "Teams": true, "External contacts": true,
+		"Cost History (Last 30 Days)": true, "Cost by Source": true, "Spending by Person": true, "Scheduled Tasks": true,
+		"API Credentials": true, "MCP Servers": true, "Connectors": true, "Names No Longer Offered": true, "Other Integrations": true, "Research Sources": true,
+		"Keystore": true, "Drafted Tools Waiting for Review": true, "Users' Tools": true, "System Hooks": true,
+		"Requests to Share": true, "Shared Tools": true,
+		"Agent-Scoped Tools": true, "Apps' Own Tools": true, "Orphaned Tools": true,
+		"Skills": true, "Teams": true, "External Contacts": true,
 		"Templates":  true,
 		"Migrations": true, "Database Browser": true,
 		"Agent Capabilities: Outward & Spending": true,
@@ -753,4 +753,4 @@ var configureToolAction = `function(ctx){
 
 // (credentialScopeManageAction removed — the per-agent credential scope pill is
 // gone: tier-1 "which users" is the credential's Access button, and tier-2
-// per-agent scope moved to the agent editor's "External credentials".)
+// per-agent scope moved to the agent editor's "External Credentials".)

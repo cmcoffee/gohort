@@ -15,7 +15,7 @@ import (
 
 const (
 	targetsAPI          = "/publish/api/targets"
-	targetsSectionTitle = "Publishing targets"
+	targetsSectionTitle = "Publishing Targets"
 )
 
 func init() {
@@ -119,7 +119,7 @@ func targetsExtensionSection(r *http.Request, user string) (ui.Section, bool) {
 			"Switch agents on under Agents to let them publish there too, through a publish tool.",
 		Body: ui.Stack{Children: []ui.Component{
 			ui.ModalButton{
-				Label: "New target", Title: "A place to publish",
+				Label: "New target", Title: "A Place to Publish",
 				Subtitle: "An API integration or an agent, and how to publish there.",
 				Width:    "620px",
 				Body:     form(""),
@@ -157,7 +157,7 @@ const targetPillsHead = `<script>
       var base = '` + targetsAPI + `/' + encodeURIComponent(r.id) + '/agents';
       var reload = ctx && ctx.reload;
       window.uiOpenSimpleModal({
-        title: 'Agents that may publish to ' + (r.label || 'this target'),
+        title: 'Agents That May Publish to ' + (r.label || 'this target'),
         width: '560px',
         mount: function(body){
           var host = document.createElement('div');

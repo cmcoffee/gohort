@@ -58,7 +58,7 @@ func TestTheOwnerReadsTheirAppsRuns(t *testing.T) {
 	}
 
 	page := appAs(t, T, spec, "alice", httptest.NewRequest(http.MethodGet, "/apps/wx/_runs", nil))
-	if page.Code != 200 || !strings.Contains(page.Body.String(), "Recent runs") {
+	if page.Code != 200 || !strings.Contains(page.Body.String(), "Recent Runs") {
 		t.Errorf("the owner's page: %d", page.Code)
 	}
 	if w := appAs(t, T, spec, "bob", httptest.NewRequest(http.MethodGet, "/apps/wx/_runs/list", nil)); w.Code != http.StatusNotFound {

@@ -98,7 +98,7 @@ func (a *AdminApp) systemSections() []ui.Section {
 		// Where it listens and who may reach it, under what it is called.
 		webServerSection(),
 		{
-			Title:    "Sign-in",
+			Title:    "Sign-In",
 			Subtitle: "Who may sign up, how long a sign-in lasts, and what locks an account out. Saved automatically as you edit.",
 			Body: ui.FormPanel{
 				Assist: true,
@@ -147,7 +147,7 @@ func (a *AdminApp) systemSections() []ui.Section {
 			Subtitle: "Add people, approve pending signups, manage access, sign someone out everywhere, or delete accounts.",
 			Detail:   "Add user invites someone by email (they open a link and set their own password) or sets a password for them now. Granting or revoking admin is here too, and Reset password on a row sets a new one or sends a reset link. Deleting revokes every credential the account holds: sessions, access tokens, desktop and bridge keys, connected accounts. Pending users see a placeholder page until approved.",
 			Body: ui.Stack{Children: []ui.Component{ui.ModalButton{
-				Label: "Add user", Title: "Add user", Variant: "primary",
+				Label: "Add user", Title: "Add User", Variant: "primary",
 				Subtitle: "Invite them by email, or set a password for them now.",
 				Body:     ui.Card{HTML: userAdminHTML},
 			}, ui.Table{
@@ -256,7 +256,7 @@ func (a *AdminApp) systemSections() []ui.Section {
 			}}},
 		},
 		{
-			Title:    "External contacts",
+			Title:    "External Contacts",
 			Subtitle: "Everyone a user's agents have served as external contacts, through Teams or an External contacts key, across every owner.",
 			Detail:   "They have no account, so they never appear above. Each runs in a store of their own. Their owner looks after them on the agent's Access page; this is the same list for every owner, for when one is gone or a request to be forgotten reaches you. Delete removes the person from every agent of that owner's they reached.",
 			Body:     outsidePeopleAdminTable(),
@@ -270,7 +270,7 @@ func (a *AdminApp) systemSections() []ui.Section {
 					// A new team, from a dialog as the other lists make
 					// theirs: its name and a note. Its row's Edit below gives
 					// it apps, sharing and the rest.
-					ui.ModalButton{Label: "＋ New team", Variant: "primary", Align: "left", Title: "New team",
+					ui.ModalButton{Label: "＋ New team", Variant: "primary", Align: "left", Title: "New Team",
 						Subtitle: "Name it here, then use Edit on its row to give it apps.",
 						Body: ui.FormPanel{
 							PostURL:     "api/app-groups",

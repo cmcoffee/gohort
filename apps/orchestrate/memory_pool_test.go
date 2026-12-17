@@ -459,7 +459,7 @@ func TestTheShareTabOffersPoolingAndWarnsForAChatbot(t *testing.T) {
 	ap := &accessPage{T: app, agent: AgentRecord{ID: "a1", Owner: "alice"}, user: "alice", patchURL: "x"}
 	var share ui.FormPanel
 	for _, sec := range ap.shareSections() {
-		if sec.Title == "What a recipient sees" {
+		if sec.Title == "What a Recipient Sees" {
 			share, _ = sec.Body.(ui.FormPanel)
 		}
 	}

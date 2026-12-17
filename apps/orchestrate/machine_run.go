@@ -57,7 +57,7 @@ func (T *OrchestrateApp) handleMachineRuns(w http.ResponseWriter, r *http.Reques
 	// answered before the deployment check for that reason.
 	if !def.Unattended && sub == "stream" {
 		http.Error(w, "this machine converses rather than runs: it has a step that waits for a person, and nobody is waiting here. "+
-			"Use Try it to rehearse it, or attach it to an agent and talk to it.", http.StatusBadRequest)
+			"Use Test Run to rehearse it, or attach it to an agent and talk to it.", http.StatusBadRequest)
 		return
 	}
 	if probs := machineRunProblems(udb, user, def); len(probs) > 0 && sub == "stream" {
@@ -250,7 +250,7 @@ func unattendedRunSection(def MachineDef) ui.Section {
 	// button would disagree about whether the thing can run.
 	if probs := def.Problems(); len(probs) > 0 {
 		return ui.Section{
-			Title: "Run it",
+			Title: "Run It",
 			Wide:  true,
 			Subtitle: "Not yet. A machine that RUNS needs no step that waits for a person, and one step that finishes it " +
 				"(no \"then go to\"). Fix these and the run panel appears here.",
@@ -258,7 +258,7 @@ func unattendedRunSection(def MachineDef) ui.Section {
 		}
 	}
 	return ui.Section{
-		Title:    "Run it",
+		Title:    "Run It",
 		Wide:     true,
 		NoChrome: true, // the panel manages its own layout
 		Body:     machineRunPanel(def),

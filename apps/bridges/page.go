@@ -37,7 +37,7 @@ func (T *Bridges) handleDashboard(w http.ResponseWriter, r *http.Request) {
 		},
 		Sections: []ui.Section{
 			{
-				Title: "Master switch",
+				Title: "Master Switch",
 				Body: ui.Stack{Children: []ui.Component{
 					ui.ToggleGroup{
 						Source: "/bridges/api/config",
@@ -63,7 +63,7 @@ func (T *Bridges) handleDashboard(w http.ResponseWriter, r *http.Request) {
 				}},
 			},
 			{
-				Title:    "Message bridges",
+				Title:    "Message Bridges",
 				Subtitle: "Services that send messages in as they arrive, such as a Teams bot or iMessage. Each brings its messages into a channel an agent answers.",
 				Detail:   "iMessage runs as the gohort-desktop daemon; others, Telegram and Slack, are server-side. Toggle one off to pause just that bridge; status shows the last check-in.",
 				// The way to add one, right here: the setup is on another page,
@@ -119,7 +119,7 @@ func (T *Bridges) handleDashboard(w http.ResponseWriter, r *http.Request) {
 				// so this view stays a thin projection with no duplicated
 				// storage. (Poll → CHANNEL target and unified creation are
 				// Stages B/C; today a poll bridge wakes its agent's thread.)
-				Title:    "Polling bridges",
+				Title:    "Polling Bridges",
 				Subtitle: "Services gohort checks on a schedule, passing on what changed.",
 				Detail:   "The call goes through a saved credential, and when the response changes it delivers into the target: a channel, where its agent reacts in that conversation, or an agent's own thread.\n\nAgents create these with the bridge tool; pause or delete one here. Zero LLM cost until something changes.",
 				Body: ui.Table{
@@ -192,7 +192,7 @@ func (T *Bridges) handleDashboard(w http.ResponseWriter, r *http.Request) {
 					// last message) or type a specific number / handle.
 					ui.ModalButton{
 						Label:    "+ Add conversation",
-						Title:    "Add a conversation",
+						Title:    "Add a Conversation",
 						Subtitle: "Pick a contact who's messaged you, or enter a number to pre-bind one before they do.",
 						Variant:  "primary",
 						Align:    "left",
@@ -323,7 +323,7 @@ func (T *Bridges) handleDashboard(w http.ResponseWriter, r *http.Request) {
 				}},
 			},
 			{
-				Title:    "Connector keys",
+				Title:    "Connector Keys",
 				Subtitle: "Keys a server-side connector signs in with.",
 				Detail:   "Minting one shows the secret ONCE, so copy it then. Put it in the connector's config. The iMessage desktop daemon registers its own key, so you do not mint one for it here. An MCP client takes an MCP key from your Account page instead: a connector key does not open MCP.",
 				Body: ui.KeyManager{

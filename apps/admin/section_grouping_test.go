@@ -76,7 +76,7 @@ func TestEachSectionIsListedOnce(t *testing.T) {
 // ones most likely to drift back: they are declared far from the map.
 func TestTheMaintenanceGroupsAreOnTheMaintenanceTab(t *testing.T) {
 	groups, _ := adminSectionMaps(t)
-	for _, title := range []string{"Reclaim space", "Reports", "Housekeeping", "Migrations"} {
+	for _, title := range []string{"Reclaim Space", "Reports", "Housekeeping", "Migrations"} {
 		if groups[title] != "Maintenance" {
 			t.Errorf("%q is on the %q tab, want Maintenance", title, groups[title])
 		}
@@ -106,7 +106,7 @@ func adminSectionMaps(t *testing.T) (map[string]string, map[string]int) {
 func TestGovernanceListsTheToolCatalogNotWhoAdoptedIt(t *testing.T) {
 	var tools *ui.Section
 	for i, s := range (&AdminApp{}).governanceSections() {
-		if s.Title == "Shared tools" {
+		if s.Title == "Shared Tools" {
 			tools = &(&AdminApp{}).governanceSections()[i]
 		}
 		if strings.Contains(strings.ToLower(s.Title), "adoption") {

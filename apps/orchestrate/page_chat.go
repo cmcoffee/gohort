@@ -848,14 +848,14 @@ func chatFleetNav() []ui.OrchestratorNavItem {
 		// Fleet-scoped on purpose. This handler answers fleet-wide
 		// only when given no agent, and the menu appended one to
 		// every request, so until now it could never actually do so.
-		{Label: "Guardrail blocks", Menu: "Fleet", AllAgents: true, Scope: "fleet", Source: "api/console/guardrail-blocks", Layout: "cards"},
+		{Label: "Guardrail Blocks", Menu: "Fleet", AllAgents: true, Scope: "fleet", Source: "api/console/guardrail-blocks", Layout: "cards"},
 		// Tool actions that have failed repeatedly and never once
 		// succeeded — the standing tally the outcome ledger keeps per
 		// action, which until now surfaced as ONE breadcrumb on the
 		// fifth failure in whichever thread tripped it. Forget clears
 		// one tally after the definition is fixed; a success clears it
 		// on its own.
-		{Label: "Broken tools", Menu: "Fleet", AllAgents: true, Scope: "fleet", Source: "api/console/broken-tools", Layout: "cards", RowActions: []ui.OrchestratorRowAction{
+		{Label: "Broken Tools", Menu: "Fleet", AllAgents: true, Scope: "fleet", Source: "api/console/broken-tools", Layout: "cards", RowActions: []ui.OrchestratorRowAction{
 			{Label: "Forget", Method: "POST", URL: "api/console/broken-tools/forget", Confirm: "Forget this action's failure tally? It starts counting again from zero; if the definition is still wrong it will be back here after five more failures."},
 		}},
 	}

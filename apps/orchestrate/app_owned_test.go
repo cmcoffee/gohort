@@ -56,7 +56,7 @@ func TestAnAppsOwnItemsOpenNoEditor(t *testing.T) {
 		if strings.HasSuffix(what, "in the chat") && !strings.HasPrefix(strings.TrimSpace(body), "{") {
 			t.Errorf("the %s is not the page's declaration the chat draws: %.80q", what, body)
 		}
-		if !strings.Contains(body, "Part of the app Help Desk") || !strings.Contains(body, "changes only with Builder or Anvil") {
+		if !strings.Contains(body, "Part of the App Help Desk") || !strings.Contains(body, "changes only with Builder or Anvil") {
 			t.Errorf("the %s's page does not say it is the app's", what)
 		}
 		if !strings.Contains(body, "/apps/desk/") || !strings.Contains(body, "intake.target=desk") {

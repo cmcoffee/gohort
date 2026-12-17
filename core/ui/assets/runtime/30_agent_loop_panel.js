@@ -2035,7 +2035,7 @@
             modalActions.unshift({label: 'Copy', onClick: function(api, btn) { copyDiag(btn); }});
           }
           window.uiOpenModal({
-            title: 'Session diagnostics',
+            title: 'Session Diagnostics',
             subtitle: 'Framework decisions in this conversation: content suppressed, discarded, or retried on your behalf. Newest first.',
             width: 'min(640px, 94vw)',
             actions: modalActions,

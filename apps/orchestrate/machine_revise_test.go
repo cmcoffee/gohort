@@ -216,7 +216,7 @@ func TestARevisionCanBeTakenBack(t *testing.T) {
 	}
 	// The editor offers it, and only now that there is one.
 	page := renderMachinePage(t, app, user, def.ID)
-	if !strings.Contains(page, "Undo the revision") || !strings.Contains(page, "machine_undo") || !strings.Contains(page, "Last change") {
+	if !strings.Contains(page, "Undo the revision") || !strings.Contains(page, "machine_undo") || !strings.Contains(page, "Last Change") {
 		t.Error("the page does not offer the undo it just made possible")
 	}
 
@@ -234,7 +234,7 @@ func TestARevisionCanBeTakenBack(t *testing.T) {
 		t.Error("undo is one step, not a toggle — pressing it twice must not walk forward again")
 	}
 	// And with nothing to undo, the section is gone and the endpoint says so.
-	if p := renderMachinePage(t, app, user, def.ID); strings.Contains(p, "Undo the revision") || strings.Contains(p, "Last change") {
+	if p := renderMachinePage(t, app, user, def.ID); strings.Contains(p, "Undo the revision") || strings.Contains(p, "Last Change") {
 		t.Error("a machine with no revision behind it should not offer to undo one")
 	}
 	r = httptest.NewRequest("POST", "/api/machines/"+def.ID+"/undo", nil)

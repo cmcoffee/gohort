@@ -346,7 +346,7 @@ const guideUpdateSourcesJS = `function(ctx){
       if (!gid || !window.uiOpenSimpleModal) return;
       var texts = __TEXTS__;
       var qp = 'id=' + encodeURIComponent(gid);
-      window.uiOpenSimpleModal({title:'Update from linked sources', width:'520px', mount: function(body, dlg){
+      window.uiOpenSimpleModal({title:'Update From Linked Sources', width:'520px', mount: function(body, dlg){
         body.appendChild(el('p', {class:'guide-kn-intro', text:'Guides set to Distill in Sources are read in full, and what this guide\u2019s brief needs from them goes to its Curator. The Author checks the sections against the other Sources and revises what has drifted.'}));
         var extra = el('input', {type:'text', placeholder:'e.g. only the Install section: the rest is still right'});
         extra.style.width = '100%'; extra.style.padding = '0.45rem 0.6rem'; extra.style.background = 'var(--bg-0)';

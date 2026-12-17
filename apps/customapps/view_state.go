@@ -129,12 +129,12 @@ func (T *CustomApps) handleViewReset(w http.ResponseWriter, r *http.Request, app
 			"The app's records are kept."
 	}
 	ui.Page{
-		Title:     "Clear what it saved",
+		Title:     "Clear What It Saved",
 		ShowTitle: true,
 		BackURL:   base + "/",
 		MaxWidth:  "560px",
 		Sections: []ui.Section{{
-			Title:    "Clear what " + spec.Name + " saved for you?",
+			Title:    "Clear What " + spec.Name + " Saved for You?",
 			Subtitle: what,
 			Body: ui.FormPanel{
 				PostURL:        base + "/_view/reset",
@@ -202,7 +202,7 @@ func viewSection(appdb Database, spec AppSpec, base string) *ui.Section {
 		return nil
 	}
 	return &ui.Section{
-		Title:    "What it saved for you",
+		Title:    "Saved Data",
 		Subtitle: fmt.Sprintf("%s keeps %d item(s) so you can carry on where you left off, on every device. Clear them to start it as if new; its records are kept.", spec.Name, len(state)),
 		Body:     ui.Toolbar{Actions: []ui.ToolbarAction{{Label: "Clear", Method: "GET", URL: base + "/_view/reset"}}},
 	}

@@ -109,7 +109,7 @@ func TestTheAccessPageOffersOneHandoffTable(t *testing.T) {
 	w := httptest.NewRecorder()
 	app.handleAgentPage(w, asUser(r, "alice"))
 	body := w.Body.String()
-	for _, want := range []string{"Add an agent", "Ask, allow or never, per agent", "view=handoffs", "/api/agent-access/handoff?agent=a-pebble", "policy=clear", "not listed below asks you the first time"} {
+	for _, want := range []string{"Add an Agent", "Agent Approvals", "view=handoffs", "/api/agent-access/handoff?agent=a-pebble", "policy=clear", "not listed below asks you the first time"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the access page is missing %q", want)
 		}

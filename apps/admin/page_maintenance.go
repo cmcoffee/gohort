@@ -51,7 +51,7 @@ func (a *AdminApp) maintenanceSections() []ui.Section {
 									{Label: "Created", Field: "created", Format: "reltime"},
 								},
 							},
-							ui.JSONView{Field: "payload", Title: "Task payload"},
+							ui.JSONView{Field: "payload", Title: "Task Payload"},
 						},
 					}),
 					{
@@ -77,7 +77,7 @@ func (a *AdminApp) maintenanceSections() []ui.Section {
 		// have to click to discover is a section you do not know is there, and
 		// the heading above each one already says what it is.
 		{
-			Title:    "Reclaim space",
+			Title:    "Reclaim Space",
 			Subtitle: "Each dry run lists exactly what the delete beneath it would remove.",
 			Detail:   "Run the dry run first: deletes are permanent.",
 			Body:     maintenanceList("Reclaim space", "Nothing to reclaim is registered."),
@@ -292,12 +292,12 @@ func storeHealthSection() ui.Section {
 	if h.Reads == 0 && h.Writes == 0 {
 		return ui.Section{}
 	}
-	title := "The database has been failing"
+	title := "The Database Has Been Failing"
 	if h.Writes > 0 {
 		// Said differently on purpose: a read that fails degrades an answer, a
 		// write that fails loses somebody's work, and the second deserves the
 		// louder heading.
-		title = "The database has been losing writes"
+		title = "The Database Has Been Losing Writes"
 	}
 	return ui.Section{
 		Title:    title,

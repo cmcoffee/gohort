@@ -100,7 +100,7 @@ func maintainedSkillFormFields() []ui.FormField {
 // its form.
 func maintainedSkillsSubsection() ui.Subsection {
 	return ui.Subsection{
-		Title:    "Skills you maintain",
+		Title:    "Skills You Maintain",
 		Subtitle: "Other people's skills you may change for them.",
 		Detail: "Their owner made you a maintainer: you change the description, triggers, instructions, conditions and linked tool calls on their skill, and their history of it names you, so they can see what changed and go back.\n\n" +
 			"Its name, the tools and collections it carries, who it is shared with, publishing, disabling and deleting it stay with its owner.",

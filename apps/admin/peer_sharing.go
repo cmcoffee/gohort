@@ -1242,7 +1242,7 @@ func LLMProviderOptions(usePrimary bool) []ui.SelectOption {
 const peerKeyShowOnceJS = `
 window.__peerKeyShowOnce = function(label, key) {
   window.uiOpenModal({
-    title: 'Peer key for ' + (label || 'this peer'),
+    title: 'Peer Key for ' + (label || 'this peer'),
     subtitle: 'Copy it now, this is the only time it is shown. It goes in the OTHER instance\'s Peers form, ' +
       'where it is exchanged once for rotating credentials. If it is lost, re-issue the key from this table.',
     width: '620px',

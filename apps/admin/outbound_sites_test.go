@@ -120,15 +120,15 @@ func TestTheAdminSiteListTakesAWholeDomain(t *testing.T) {
 func TestTheAdminSiteListIsOnOversight(t *testing.T) {
 	found := false
 	for _, s := range (&AdminApp{}).governanceSections() {
-		if s.Title == "Sites agents may send to" {
+		if s.Title == "Sites Agents May Send To" {
 			found = true
 		}
 	}
-	if !found || sectionGroup["Sites agents may send to"] != "Oversight" {
-		t.Errorf("the site list is not on the Oversight tab (built %v, tab %q)", found, sectionGroup["Sites agents may send to"])
+	if !found || sectionGroup["Sites Agents May Send To"] != "Oversight" {
+		t.Errorf("the site list is not on the Oversight tab (built %v, tab %q)", found, sectionGroup["Sites Agents May Send To"])
 	}
 	for _, c := range tuningExtraPanes["Sign-in & security"] {
-		if sub, ok := c.(ui.Subsection); ok && strings.Contains(sub.Title, "Sites agents may send to") {
+		if sub, ok := c.(ui.Subsection); ok && strings.Contains(sub.Title, "Sites Agents May Send To") {
 			t.Error("the site list is still among the Tuning knobs too")
 		}
 	}
@@ -212,7 +212,7 @@ func TestThePackageSourcesThroughTheirRoutes(t *testing.T) {
 	}
 	var found bool
 	for _, sec := range (&AdminApp{}).governanceSections() {
-		if sec.Title == "Package sources" {
+		if sec.Title == "Package Sources" {
 			found = true
 		}
 	}

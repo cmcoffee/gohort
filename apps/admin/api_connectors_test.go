@@ -165,7 +165,7 @@ func TestAConnectorsEditorShowsItsJob(t *testing.T) {
 		titles = append(titles, s.Title)
 	}
 	got := strings.Join(titles, ", ")
-	if strings.Contains(got, "Contracts") || !strings.Contains(got, "Connectors, Other integrations") {
+	if strings.Contains(got, "Contracts") || !strings.Contains(got, "Connectors, Other Integrations") {
 		t.Errorf("the sections: %s", got)
 	}
 }

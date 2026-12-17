@@ -27,7 +27,7 @@ type tuningHome struct {
 }
 
 var tuningHomes = map[string]tuningHome{
-	"Request overrides": {Plain: []string{
+	"Request Overrides": {Plain: []string{
 		"tune_prompt_cache",
 		"tune_sampling_temperature_think", "tune_sampling_top_k_think", "tune_sampling_top_p_think",
 		"tune_sampling_temperature_nothink", "tune_sampling_top_k_nothink", "tune_sampling_top_p_nothink",
@@ -52,18 +52,18 @@ var tuningHomes = map[string]tuningHome{
 		"tune_secure_api_max_response_bytes_pipe", "tune_secure_api_max_save_bytes", "tune_secure_api_audit_ring_size",
 	}},
 	"MCP Servers": {Advanced: []string{"tune_mcp_handshake_timeout", "tune_mcp_call_timeout"}},
-	"MCP Tools (exposed to external clients)": {Plain: []string{"mcp_oauth_signin"}},
+	"MCP Tools (Exposed to External Clients)": {Plain: []string{"mcp_oauth_signin"}},
 	"Bridges": {Advanced: []string{
 		"tune_bridge_sender_wakes_per_min", "tune_bridge_connector_wakes_per_min",
 		"tune_bridge_reply_budget", "tune_bridge_person_reply_budget", "tune_bridge_self_thread_budget",
 		"tune_bridge_reply_window_min", "tune_bridge_loop_cooldown_min",
 	}},
-	"External contacts":                    {Plain: []string{"tune_outside_all_per_day", "tune_outside_all_spend_usd"}},
-	"Drafted tools waiting for review":     {Advanced: []string{"tune_lend_review_low_lines"}},
-	"Rules":                                {Advanced: []string{"tune_guardrail_action_arg_chars"}},
-	"Agent security across the deployment": {Plain: []string{"tune_shell_network_closed", "tune_mac_sandbox_personal_reads_closed"}},
-	"Scheduled Tasks":                      {Advanced: []string{"tune_cron_min_gap", "tune_watch_idle_days"}},
-	"Reclaim space": {
+	"External Contacts":                {Plain: []string{"tune_outside_all_per_day", "tune_outside_all_spend_usd"}},
+	"Drafted Tools Waiting for Review": {Advanced: []string{"tune_lend_review_low_lines"}},
+	"Rules":                            {Advanced: []string{"tune_guardrail_action_arg_chars"}},
+	"Deployment Security":              {Plain: []string{"tune_shell_network_closed", "tune_mac_sandbox_personal_reads_closed"}},
+	"Scheduled Tasks":                  {Advanced: []string{"tune_cron_min_gap", "tune_watch_idle_days"}},
+	"Reclaim Space": {
 		Plain: []string{"tune_disk_floor_gb", "tune_disk_floor_pct", "tune_image_reap"},
 		Advanced: []string{
 			"tune_image_reap_ring_days", "tune_image_reap_delivered_days", "tune_image_reap_orphan_hours",

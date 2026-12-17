@@ -31,7 +31,7 @@ func init() {
 		return []AdminAppEntry{
 			{Key: "carol/notes", Name: "Notes", Owner: "carol", Access: "its owner only", Settings: "2 controls",
 				Page: func() []ui.Section {
-					return []ui.Section{{Title: "Operator controls", Body: ui.EmptyState{Title: "notes controls"}}}
+					return []ui.Section{{Title: "Operator Controls", Body: ui.EmptyState{Title: "notes controls"}}}
 				},
 				Head: "<!-- notes head -->"},
 			{Key: "carol/bare", Name: "Bare", Owner: "carol", Disabled: true},
@@ -124,7 +124,7 @@ func TestAnAppHasItsOwnPage(t *testing.T) {
 	for _, want := range []string{
 		`"title":"Fake /pagetestclaims"`, // the app's name heads the page
 		`"back_url":"/admin/apps"`,       // and the back arrow returns to the table
-		`"title":"About"`, `"title":"Model routing"`,
+		`"title":"About"`, `"title":"Model Routing"`,
 		`"url":"/admin/apps","active":true`, // Apps stays marked in the menu
 	} {
 		if !strings.Contains(page, want) {

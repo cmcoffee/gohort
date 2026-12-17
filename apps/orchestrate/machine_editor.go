@@ -318,7 +318,7 @@ func metaPanel(def MachineDef, base string, cat editorCatalog) ui.FormPanel {
 func addPanel(def MachineDef, base string) ui.ModalButton {
 	return ui.ModalButton{
 		Label:    "Add a step",
-		Title:    "Add a step",
+		Title:    "Add a Step",
 		Subtitle: "One part of the conversation. Name it and say what it does; wire where it goes afterwards.",
 		Width:    "640px",
 		Body: ui.FormPanel{

@@ -138,7 +138,7 @@ func TestAKeyMadeForAnAppIsListedAndRevokedThere(t *testing.T) {
 func TestAnAppsMCPSectionIsOnItsSettings(t *testing.T) {
 	T, spec := mcpApp(t)
 	w := appAs(t, T, spec, "u", httptest.NewRequest("GET", "/apps/books/_settings", nil))
-	if !strings.Contains(w.Body.String(), "Use from an MCP client") || !strings.Contains(w.Body.String(), appMCPKeyAction) {
+	if !strings.Contains(w.Body.String(), "Use From an MCP Client") || !strings.Contains(w.Body.String(), appMCPKeyAction) {
 		t.Errorf("the Settings page has no MCP section: %d %s", w.Code, w.Body.String())
 	}
 	SetFeatureAllowedUsers(RootDB, "mcp", []string{"someone-else"})

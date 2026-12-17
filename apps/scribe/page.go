@@ -27,7 +27,7 @@ func (T *Scribe) servePage(w http.ResponseWriter, r *http.Request) {
 		ChildNoun:   "pages",
 		NewButton: ui.ModalButton{
 			Label: "New",
-			Title: "New document",
+			Title: "New Document",
 			Body: ui.FormPanel{
 				PostURL:     "new",
 				SubmitLabel: "Create",
@@ -401,7 +401,7 @@ const scribeImportPageAction = `function(ctx){
       if (!window.uiOpenSimpleModal) return;
       fetch('import/page', {credentials:'same-origin'}).then(function(r){ return r.ok ? r.json() : {places: []}; }).then(function(d){
         var places = (d && d.places) || [];
-        window.uiOpenSimpleModal({title:'Import a published page', width:'560px', mount: function(body, dlg){
+        window.uiOpenSimpleModal({title:'Import a Published Page', width:'560px', mount: function(body, dlg){
           var intro = el('p', {class:'guide-kn-intro', text:'Start a guide from a page that is already published, and keep it there: publishing the guide updates that page instead of making a new one, and edits made on the page come back to the guide.'});
           body.appendChild(intro);
           if (!places.length) {
@@ -503,7 +503,7 @@ const scribeImageAction = `function(ctx){
       if (!gid || !window.uiOpenSimpleModal) return;
       var qp = 'id=' + encodeURIComponent(gid);
       fetch('image?' + qp, {credentials:'same-origin'}).then(function(r){ return r.json(); }).then(function(d){
-        window.uiOpenSimpleModal({title:'Header image', width:'560px', mount: function(body, dlg){
+        window.uiOpenSimpleModal({title:'Header Image', width:'560px', mount: function(body, dlg){
           if (!d || !d.can_edit){
             body.appendChild(el('p', {class:'guide-kn-intro', text:'Only the owner or a maintainer of this guide can change its header image.'}));
             return;
@@ -1011,7 +1011,7 @@ const guideKnowledgeAction = `function(ctx){
       var gid = ctx.recordId;
       if (!gid || !window.uiOpenSimpleModal) return;
       var qp = 'guide=' + encodeURIComponent(gid);
-      window.uiOpenSimpleModal({title:'Attach knowledge', width:'560px', mount: function(body){
+      window.uiOpenSimpleModal({title:'Attach Knowledge', width:'560px', mount: function(body){
         window.uiMountComponent({
           type:'chip_picker', mode:'attach',
           options_source:'collections?' + qp,
@@ -1042,7 +1042,7 @@ const guideSourcesAction = `function(ctx){
       var gid = ctx.recordId;
       if (!gid || !window.uiOpenSimpleModal) return;
       var qp = 'guide=' + encodeURIComponent(gid);
-      window.uiOpenSimpleModal({title:'Guide sources', width:'560px', mount: function(body){
+      window.uiOpenSimpleModal({title:'Guide Sources', width:'560px', mount: function(body){
         window.uiMountComponent({
           type:'chip_picker', mode:'attach',
           options_source:'references?' + qp,
@@ -1110,7 +1110,7 @@ const guideSettingsAction = `function(ctx){
       var qp = 'id=' + encodeURIComponent(gid);
       fetch('settings?' + qp, {credentials:'same-origin'}).then(function(r){ return r.json(); }).then(function(d){
         var canManage = !!(d && d.can_manage);
-        window.uiOpenSimpleModal({title:'Edit guide', width:'520px', mount: function(body, dlg){
+        window.uiOpenSimpleModal({title:'Edit Guide', width:'520px', mount: function(body, dlg){
           if (!canManage){
             body.appendChild(el('p', {class:'guide-kn-intro', text:'Only the owner can change these settings.'}));
             return;
@@ -1146,7 +1146,7 @@ const guideSettingsAction = `function(ctx){
             var session = Math.random().toString(36).slice(2) + Date.now().toString(36);
             window.uiOpenAssist({
               mode: 'discuss',
-              title: 'Discuss: writing brief',
+              title: 'Discuss: Writing Brief',
               subtitle: 'The guide\u2019s assistant asks what the guide is for, then writes the brief. Using the draft puts it in the box; Save keeps it.',
               initial: bta.value,
               ask: bta.value.trim() ? 'Help me improve this guide\u2019s writing brief. Ask me what you need to know first.' : 'Help me write this guide\u2019s writing brief. Ask me what you need to know first.',
@@ -1209,7 +1209,7 @@ const guidePublishAction = `function(ctx){
       if (!gid || !window.uiOpenSimpleModal) return;
       var qp = 'id=' + encodeURIComponent(gid);
       fetch('publish/state?' + qp, {credentials:'same-origin'}).then(function(r){ return r.json(); }).then(function(d){
-        window.uiOpenSimpleModal({title:'Publish guide', width:'760px', mount: function(body, dlg){
+        window.uiOpenSimpleModal({title:'Publish Guide', width:'760px', mount: function(body, dlg){
           var targets = (d && d.targets) || [];
           // Where publishing targets are made, opened in a new tab so this
           // guide stays put; reopening Publish picks up the new target.

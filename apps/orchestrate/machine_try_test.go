@@ -59,7 +59,7 @@ func TestRunRefusesAConversationalMachine(t *testing.T) {
 	if w.Code != http.StatusBadRequest {
 		t.Fatalf("want 400, got %d: %s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "Try it") {
+	if !strings.Contains(w.Body.String(), "Test Run") {
 		t.Errorf("the refusal should name the door this machine DOES have: %s", w.Body.String())
 	}
 }
@@ -113,15 +113,15 @@ func TestRunSessionsListIsServedForAnyMachine(t *testing.T) {
 func TestRunSectionOnlyForMachinesThatRun(t *testing.T) {
 	runs := MachineDef{Name: "Nightly", Unattended: true,
 		Phases: []MachinePhase{{Name: "write", Prompt: "w"}}}
-	if unattendedRunSection(runs).Title != "Run it" {
+	if unattendedRunSection(runs).Title != "Run It" {
 		t.Error("a machine that runs should offer the door")
 	}
 	converses := MachineDef{Name: "Chatty",
 		Phases: []MachinePhase{{Name: "talk", Prompt: "hi", Resident: true}}}
 	kept := withoutEmptySections([]ui.Section{
-		{Title: "Try it", Body: ui.Card{}},
+		{Title: "Test Run", Body: ui.Card{}},
 		unattendedRunSection(converses),
-		{Title: "What a turn costs", Subtitle: "cheap"},
+		{Title: "What a Turn Costs", Subtitle: "cheap"},
 	})
 	for _, s := range kept {
 		if strings.TrimSpace(s.Title) == "" {
@@ -146,7 +146,7 @@ func TestAMachineThatCannotRunYetExplainsItselfInTheSection(t *testing.T) {
 			{Name: "answer", Prompt: "answer", Resident: true},
 		}}
 	sec := unattendedRunSection(converted)
-	if sec.Title != "Run it" {
+	if sec.Title != "Run It" {
 		t.Fatalf("the section should still be there to explain itself, got %+v", sec)
 	}
 	card, ok := sec.Body.(ui.Card)
@@ -173,7 +173,7 @@ func TestAMachineThatCannotRunYetExplainsItselfInTheSection(t *testing.T) {
 // one), so the filter must not take those with it.
 func TestOnlyWhollyEmptySectionsAreDropped(t *testing.T) {
 	kept := withoutEmptySections([]ui.Section{
-		{Title: "What a turn costs", Subtitle: "two model calls"},
+		{Title: "What a Turn Costs", Subtitle: "two model calls"},
 		{Subtitle: "untitled but says something"},
 		{},
 	})

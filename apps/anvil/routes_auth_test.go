@@ -182,10 +182,10 @@ func TestOnlyAnAdministratorAddsAProject(t *testing.T) {
 	}
 	// New project is everyone's; adding one by its address is in an
 	// administrator's menu only.
-	if page := get("alice", "/"); strings.Contains(page, "Add a repository or a directory") || !strings.Contains(page, "New project") || !strings.Contains(page, "adding one by its address is an administrator") || !strings.Contains(page, "Start a new repository") {
+	if page := get("alice", "/"); strings.Contains(page, "Add a Repository or a Directory") || !strings.Contains(page, "New project") || !strings.Contains(page, "adding one by its address is an administrator") || !strings.Contains(page, "Start a new repository") {
 		t.Error("a user's Anvil home offers to add a repository by its address, does not say who does, or does not offer a new repository")
 	}
-	if page := get("root", "/"); !strings.Contains(page, "Add a repository or a directory") || !strings.Contains(page, "Start a new repository") {
+	if page := get("root", "/"); !strings.Contains(page, "Add a Repository or a Directory") || !strings.Contains(page, "Start a new repository") {
 		t.Error("an administrator's New project menu lacks adding a repository or starting one")
 	}
 	if code := do("alice", "GET", "/projects", ""); code != http.StatusFound {

@@ -90,7 +90,7 @@ func publishAdminSection() ui.Section {
 	api := "/anvil/api/publish/settings"
 	return ui.Section{
 		Group:    "Apps",
-		Title:    "Publishing repositories",
+		Title:    "Publishing Repositories",
 		Subtitle: "Whether users may push a repository they started in Anvil, or brought as a bundle, to a repository elsewhere.",
 		Detail: "Anyone may start a new repository in Anvil: it brings nothing in, and counts against their Anvil disk. Publishing sends it out: the person gives an https address and a token, and the server pushes their committed history there.\n\n" +
 			"For anyone but an administrator the address must be https and on the public internet: the host is looked up once, refused when it is on a private or internal network, and git is held to the address checked, as for a clone. Only the person presses Push; the assistant commits but cannot push.\n\n" +

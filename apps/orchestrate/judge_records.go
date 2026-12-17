@@ -1085,7 +1085,7 @@ func firingsSections() []ui.Section {
 	return []ui.Section{
 		{
 			Group:    "Agents",
-			Title:    "Correction checks",
+			Title:    "Correction Checks",
 			Subtitle: "The checks that catch a model's reply going wrong and send it back: each one's mode per model, what it caught, and every firing in the last 30 days.",
 			Detail: "On corrects the reply. Shadow counts what the guard would have done and leaves the reply alone, which is how to try a guard on a model before trusting it, or to see whether one misfires. Off does not run it; a judge guard then makes no model call. " +
 				"A check that can ask has a second switch. Correct takes the reply back at once. Ask first puts the finding to the agent: if it says it was mistaken it is corrected, and if it points at a tool result that shows the check wrong, and those words are in the record, its reply stands. Either way its answer is filed with the firing below. The row suggests a switch when its record calls for one, and never switches by itself.\n\n" +
@@ -1106,7 +1106,7 @@ func firingsSections() []ui.Section {
 		},
 		{
 			Group:    "Agents",
-			Title:    "Overturned firings",
+			Title:    "Overturned Firings",
 			Subtitle: "Convictions a closer reading, the agent's cited answer or an appeal cleared, grouped by finding and arm.",
 			Detail:   "Export as test case downloads a record in the judge's own evidence shape, to turn into a regression test. The export names the evidence fields the record does not keep.",
 			Wide:     true,
@@ -1115,7 +1115,7 @@ func firingsSections() []ui.Section {
 		},
 		{
 			Group:    "Agents",
-			Title:    "Recent firings",
+			Title:    "Recent Firings",
 			Subtitle: "The latest firings, newest first. Expand one for both readings, the quoted sentence and what the retry produced.",
 			Wide:     true,
 			Body: ui.Table{Source: api, RecordsField: "records", RowKey: "id", Columns: recordCols, RowActions: rowActions,

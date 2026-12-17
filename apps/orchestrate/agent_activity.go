@@ -205,7 +205,7 @@ func (ap *accessPage) activitySections() []ui.Section {
 	return []ui.Section{
 		{
 			Group: "Activity",
-			Title: "Tool calls in its chats",
+			Title: "Tool Calls in Its Chats",
 			Subtitle: "Every tool it called in a chat thread over the last 30 days, newest first, up to 300. A sub-agent's calls are here under its name. " +
 				"The band is the one the Tools tab gives that tool now.",
 			Detail: "Read from the calls kept on each reply, since a chat turn writes no run record. What its schedules, monitors and delegations did is under Runs.",
@@ -228,7 +228,7 @@ func (ap *accessPage) activitySections() []ui.Section {
 		},
 		{
 			Group: "Activity",
-			Title: "Changes to it",
+			Title: "Changes to It",
 			Subtitle: "Each edit its version history kept, newest first: what changed, and who, where an agent or a maintainer made it. " +
 				"The version is the one the edit replaced, which Revert on the editor can bring back.",
 			Body: ui.Table{
@@ -261,7 +261,7 @@ func (ap *accessPage) activitySections() []ui.Section {
 		},
 		{
 			Group: "Activity",
-			Title: "Credentials it used",
+			Title: "Credentials It Used",
 			Subtitle: "Each credential it or a sub-agent called in the last 30 days: calls, writes (anything but a read), errors, and the hosts it wrote to. " +
 				"A call made before calls were recorded with their agent does not name one, so it is not counted here.",
 			Body: ui.Table{
@@ -280,7 +280,7 @@ func (ap *accessPage) activitySections() []ui.Section {
 		},
 		{
 			Group:    "Activity",
-			Title:    "Stopped by its guardrails",
+			Title:    "Stopped by Its Guardrails",
 			Subtitle: "What a guardrail kept it from doing, newest first.",
 			Body: ui.Table{
 				Source:    T.WebPrefix() + "/api/console/guardrail-blocks?agent=" + agent,

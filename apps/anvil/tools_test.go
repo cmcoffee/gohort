@@ -102,8 +102,8 @@ func TestAnvilsSettingsCarryItsNetwork(t *testing.T) {
 	if !ok || form.Source != "api/network" || len(form.Fields) != 1 || form.Fields[0].Field != "workspace_network" {
 		t.Fatalf("the network section: %+v", sec)
 	}
-	if !strings.Contains(sec.Title, "all your Anvil projects") {
-		t.Errorf("the section does not say it covers every project: %q", sec.Title)
+	if !strings.Contains(sec.Subtitle, "all your Anvil projects") {
+		t.Errorf("the section does not say it covers every project: %q", sec.Subtitle)
 	}
 }
 

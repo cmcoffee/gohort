@@ -895,7 +895,7 @@ func replyGuardSections() []ui.Section {
 	return []ui.Section{
 		{
 			Group:    "Agents",
-			Title:    "Flagged replies",
+			Title:    "Flagged Replies",
 			Subtitle: "Replies people marked with a thumbs-down, with what they said was wrong. The cases a new reply guard would be built from.",
 			Detail: "Keep one that shows a pattern worth a guard; dismiss one that does not. A kept case is what a future guard is tested against: it must catch it.\n\n" +
 				"Good examples are replies marked with a thumbs-up. A future guard must NOT catch the ones you keep; one you have not kept counts for nothing, so a thumbs-up pressed on a bad reply cannot teach a guard to let it through.\n\n" +

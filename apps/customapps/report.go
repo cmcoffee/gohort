@@ -579,13 +579,13 @@ func (T *CustomApps) handleReportsPage(w http.ResponseWriter, r *http.Request, s
 	}
 	base := T.WebPath() + "/" + spec.Slug
 	ui.Page{
-		Title:         spec.Name + " reports",
+		Title:         spec.Name + " Reports",
 		ShowTitle:     true,
 		BackURL:       base + "/",
 		MaxWidth:      "900px",
 		ExtraHeadHTML: reportsPageJS,
 		Sections: []ui.Section{{
-			Title: "Reported problems",
+			Title: "Reported Problems",
 			Subtitle: "What people you shared this app with said went wrong, newest first. " +
 				"Open one for what a check of the app as they see it found, then fix it with Builder.",
 			Detail: "A person reports a problem from the app's header. When they send diagnostic information, the app is loaded again as them, " +
@@ -686,7 +686,7 @@ const reportDialogJS = `<script>(function(){
     err.style.cssText = 'color:var(--danger);margin-top:10px';
     err.setAttribute('role', 'alert');
     window.uiOpenModal({
-      title: 'Report a problem',
+      title: 'Report a Problem',
       subtitle: 'Goes to the person who shared this app with you.',
       width: '480px',
       closeLabel: 'Cancel',

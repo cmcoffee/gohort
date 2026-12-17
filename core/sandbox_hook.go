@@ -478,7 +478,7 @@ func (h *SandboxHook) handleConn(conn net.Conn) {
 				// install. Name the setting that decides it instead.
 				msg = "hook \"relay\" refused: network from this agent's workspace is Blocked, so commands here cannot download anything, package installs included. " +
 					"Tell the person: the owner can allow it for this agent under Network on its Security page (for Anvil: Network, on a project's Settings page), " +
-					"or an administrator can change the default for all agents under Admin, Agent security across the deployment. A limit set there can only be lifted by an administrator."
+					"or an administrator can change the default for all agents under Admin, Deployment Security. A limit set there can only be lifted by an administrator."
 			}
 			h.refuseHookCall(conn, req.Method, msg)
 			return

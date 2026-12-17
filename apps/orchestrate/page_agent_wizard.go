@@ -355,7 +355,7 @@ func (T *OrchestrateApp) renderAgentWizard(w http.ResponseWriter, r *http.Reques
 	}
 
 	aboutStep := ui.FormStep{
-		Title:    "About you",
+		Title:    "About You",
 		ShowWhen: "!template;agent_kind:assistant",
 		Intro:    "Optional, and worth it: what your assistant knows about you from the start. It keeps these as its working notes: view or edit them any time.",
 		Fields: []ui.FormField{
@@ -515,11 +515,11 @@ func (T *OrchestrateApp) renderAgentWizard(w http.ResponseWriter, r *http.Reques
 		head += wizardDescribeHTML()
 	}
 	title := "New agent"
-	sectionTitle := "Guided setup"
+	sectionTitle := "Guided Setup"
 	sectionSub := "Answer a few questions and the agent's working prompt is drafted for you. Nothing is created until the last step."
 	if firstRun {
 		title = "Welcome"
-		sectionTitle = "Create your personal assistant"
+		sectionTitle = "Create Your Personal Assistant"
 		sectionSub = "You don't have any agents of your own yet. Answer a few questions and your assistant is drafted for you: nothing is created until the last step."
 		head += wizardSkipLinkHTML(T.hasSharedReachableAgents(r, user))
 	}
@@ -1241,7 +1241,7 @@ func wizardDescribeHTML() string {
 
   function open(){
     window.uiOpenModal({
-      title:'Describe it',
+      title:'Describe It',
       subtitle:'Say what you want it to do. You will see the agent before anything is created.',
       width:'680px',
       closeLabel:'Cancel',

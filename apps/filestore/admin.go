@@ -25,7 +25,7 @@ import (
 func (T *FileStoreApp) adminSection() ui.Section {
 	return ui.Section{
 		Group:    "Files",
-		Title:    "File stores",
+		Title:    "File Stores",
 		Wide:     true,
 		Subtitle: "Folders on this server agents can search and read, and act on only through the tools you give them.",
 		Detail:   "Attach a store to an agent, under Sources, and it gets tools to list what is there, search it by regular expression, and read a window around a hit, never a whole file.\n\nSubfolders are optional: a parent whose subfolders are per-ticket or per-run works, and so does a flat folder of files. Logs are the obvious case, but anything you would grep rather than embed belongs here: config trees, exports, source dumps.\n\nTo RUN something against a folder, to download into it, unpack an archive or run an extractor, register the binary as a command on the store's row. A person runs it from there; to let agents run it, map it with Builder under Map with Builder and turn Agents on, and an agent can then run only the lines you approved. Files move between stores by Pull, and an app gets a store only when you grant it one under Apps that may use it.",
@@ -67,7 +67,7 @@ func (T *FileStoreApp) adminSection() ui.Section {
 						// goes the moment someone is added.
 						ui.Card{Source: "/filestore/api/stores?slug={slug}&view=reach", RefreshOn: []string{"/filestore/api/stores"}},
 						ui.Subsection{
-							Title:    "Who may reach it",
+							Title:    "Who May Reach It",
 							Subtitle: "Nobody, until you add them. People and teams start with Full Access, Everyone with Read Only / No Commands; press a level to switch it.",
 							Detail: "Read Only / No Commands: browse, search and read the store's files. An agent of theirs attached to the store gets its list, search and read tools, and the evidence tools when the store indexes evidence.\n\n" +
 								"Full Access: everything Read Only / No Commands allows, and also upload files and run the store's commands. An agent of theirs also gets the store's approved commands, and pulling from the store this one pulls from, but only when the agent's attachment allows changes.\n\n" +
@@ -320,7 +320,7 @@ func (T *FileStoreApp) adminSection() ui.Section {
 						},
 						ui.ModalButton{
 							Label:    "+ Add a command",
-							Title:    "Register a command against this folder",
+							Title:    "Register a Command Against This Folder",
 							Subtitle: "An absolute path on this server, run as `<command> <folder>` with no shell.",
 							Width:    "620px",
 							Body: ui.FormPanel{
@@ -383,7 +383,7 @@ func (T *FileStoreApp) adminSection() ui.Section {
 						},
 						ui.ModalButton{
 							Label:    "+ Grant an app",
-							Title:    "Let an app use this store",
+							Title:    "Let an App Use This Store",
 							Subtitle: "Reading is always included. Tick what else it may do.",
 							Width:    "520px",
 							Body: ui.FormPanel{
@@ -422,7 +422,7 @@ func (T *FileStoreApp) adminSection() ui.Section {
 						},
 						ui.ModalButton{
 							Label:    "+ Give to an agent",
-							Title:    "Give this store to an agent",
+							Title:    "Give This Store to an Agent",
 							Subtitle: "Adds it to the agent's Sources. Giving it again changes what it may do.",
 							Width:    "520px",
 							Body: ui.FormPanel{
@@ -459,7 +459,7 @@ func (T *FileStoreApp) adminSection() ui.Section {
 			},
 			ui.ModalButton{
 				Label:    "Add file store",
-				Title:    "Add a file store",
+				Title:    "Add a File Store",
 				Subtitle: "A folder on this server. Its subfolders, if it has any, become the groups an agent can scope a search to.",
 				Variant:  "primary",
 				Width:    "560px",

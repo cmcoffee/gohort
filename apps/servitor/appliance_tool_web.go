@@ -151,7 +151,7 @@ func capabilitiesSectionActions() []ui.RowAction {
 // capabilitiesSection is the review surface, added to the manage page.
 func capabilitiesSection() ui.Section {
 	return ui.Section{
-		Title: "Requested capabilities",
+		Title: "Requested Capabilities",
 		Subtitle: "Commands an agent asked to be able to run, and the ones you have already allowed. " +
 			"Read the command before approving: an approved capability runs whenever the agent decides to use it, " +
 			"without asking again, subject to the risk categories you have granted that agent. " +

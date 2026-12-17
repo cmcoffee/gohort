@@ -96,7 +96,7 @@ func (T *CustomApps) handleRunsPage(w http.ResponseWriter, r *http.Request, spec
 	// Find the record (runs_find.go), for a data source that reads them.
 	if slices.ContainsFunc(spec.DataSources, searchable) {
 		sections = append(sections, ui.Section{
-			Title:    "Find the record that breaks a data source",
+			Title:    "Find a Bad Record",
 			Subtitle: "When a data source fails on your records, this finds the one record it fails on.",
 			Detail: "A data source gets all of your records at once, so when one bad record breaks it, the run says only that it failed. " +
 				"This runs it on your records, then on none, then on halves of them, keeping the half it still fails on, until one record is left. " +
@@ -116,12 +116,12 @@ func (T *CustomApps) handleRunsPage(w http.ResponseWriter, r *http.Request, spec
 		})
 	}
 	ui.Page{
-		Title:     spec.Name + " runs",
+		Title:     spec.Name + " Runs",
 		ShowTitle: true,
 		BackURL:   base + "/",
 		MaxWidth:  "900px",
 		Sections: append(sections, ui.Section{
-			Title: "Recent runs",
+			Title: "Recent Runs",
 			Subtitle: "Each time a data source or action of this app ran: when, how it started, and how it ended, newest first. " +
 				"Open a run for its error and what its script logged. A run that took half its time limit or more is marked, before it fails.",
 			Detail: "A data source runs when someone opens the page; an action runs when someone presses it or on its schedule. " +

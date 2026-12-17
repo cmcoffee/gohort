@@ -40,7 +40,7 @@ func (a *AdminApp) researchSourcesSections() []ui.Section {
 			},
 			ui.ModalButton{
 				Label:    "Add source",
-				Title:    "Add a research source",
+				Title:    "Add a Research Source",
 				Subtitle: "Pick a search connector and say when it is asked.",
 				Variant:  "primary",
 				Width:    "640px",

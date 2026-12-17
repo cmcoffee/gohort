@@ -2253,7 +2253,7 @@ func credentialRowActions() []ui.RowAction {
 // integration uses is set.
 func (T *Extensions) connectedAccountsSection() ui.Section {
 	return ui.Section{
-		Title:    "Connected accounts",
+		Title:    "Connected Accounts",
 		Wide:     true,
 		Subtitle: "Every key and sign-in your integrations use: connect, replace a key, or reconnect here.",
 		Detail: "Two kinds sit here. Your own APIs, set up under Integrations, show the key each one uses. " +
@@ -2282,7 +2282,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 		Title: "Tools",
 		Body: ui.Stack{Children: []ui.Component{
 			ui.Subsection{
-				Title:    "Your tools",
+				Title:    "Your Tools",
 				Subtitle: "Everything built for you, grouped by category.",
 				Detail:   "The category is the same heading a tool appears under in the tool picker and each app's tool list. Every tool is filed into one automatically among the categories already in use. You can set one yourself from the Categories list directly below this table: open one and tick its tools. Yours always wins, and a tool you untick from a category is not filed back into it. A tool sits under \"Uncategorized\" only until it has been filed.\n\nUnder each description, the agents named are the ones that can use that tool, where none named means your global pool and every agent, and Security is where you change that.\n\nShare a tool from its Security: people, a team you are on, or Everyone. Everyone waits for an administrator, and a tool shared with Everyone runs for everybody else as the version they approved. Your edits change your own copy; Request update asks for them to become the next version, and taking Everyone out of the list takes it back.\n\nTools the assistant authored but nobody has vouched for are badged Unconfirmed, and are dropped automatically if left that way. \"Orphaned Tools\" lost their agent when it was deleted. Filter the list with the box above.",
 				// Tools first, then the categories that head them. Categories used to
@@ -2526,7 +2526,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 					},
 					ui.ModalButton{
 						Label:    "Add category",
-						Title:    "New category",
+						Title:    "New Category",
 						Subtitle: "Name it, then tick the tools that belong in it. A category exists because tools point at it: an empty one has nothing to show.",
 						Width:    "560px",
 						Body: ui.FormPanel{
@@ -2556,7 +2556,7 @@ func (T *Extensions) toolsSection(user string) ui.Section {
 				}},
 			},
 			ui.Subsection{
-				Title:    "Shared tools",
+				Title:    "Shared Tools",
 				Subtitle: "Tools shared with you or with Everyone. Add one to put it in your pool for your agents.",
 				Detail: "Add the ones you want and they become available to your agents; remove any you do not use. Agents on an added tool puts it on only the agents you tick; the Agents column names them, and blank means all of them.\n\n" +
 					"A tool shared with Everyone runs as the version an administrator approved, and a new version reaches you when one is approved. " +
@@ -2622,7 +2622,7 @@ func (T *Extensions) skillsSection() ui.Section {
 		Title: "Skills",
 		Body: ui.Stack{Children: []ui.Component{
 			ui.Subsection{
-				Title:    "Your skills",
+				Title:    "Your Skills",
 				Subtitle: "Behavior packs your agents draw on.",
 				Detail: "A skill is instructions the assistant applies when its triggers or description match the turn. Author or edit one right here: Edit holds what it says (name, triggers, instructions), and its card what it is connected to (the agents that have it, the tool calls it guides, the tools it may call and the collections it may search; click a value to change it). Ask Builder in Agents for skills that ship their own code.\n\n" +
 					"A skill can apply by case: open it and add conditions (if the customer is on version 4, as written; else if on 3, other instructions; else, upgrade first). gohort settles them before handing the skill over, and the agent gets only the case that applies. Disable to mute a skill without losing it; delete to retire it.\n\n" +
@@ -2747,7 +2747,7 @@ func (T *Extensions) skillsSection() ui.Section {
 					},
 					ui.ModalButton{
 						Label:    "Add skill",
-						Title:    "New skill",
+						Title:    "New Skill",
 						Subtitle: "A behavior pack: instructions your agents apply when the triggers match. For a skill that ships code or grants tools, use Builder instead.",
 						Variant:  "primary",
 						Width:    "640px",
@@ -2765,7 +2765,7 @@ func (T *Extensions) skillsSection() ui.Section {
 			},
 			maintainedSkillsSubsection(),
 			ui.Subsection{
-				Title:    "Shared with everyone",
+				Title:    "Shared With Everyone",
 				Subtitle: "Behaviour packs that apply to everybody, including you.",
 				Detail: "These activate on your turns when their triggers match, the same as your own, whether or not you went looking for them. A skill of your own with the same name is tried first.\n\n" +
 					"They carry no code: a shared skill's bundled tools stay with its author. Its attached collections are references, and each one only answers for people who can already read it.\n\n" +
@@ -2885,7 +2885,7 @@ func toolSecurityJS() string {
 // Agents is.
 func toolWhoJS() string {
 	return toolDialogJS(`window.uiOpenSimpleModal({
-    title: 'Who can use ' + name,
+    title: 'Who Can Use ' + name,
     width: '520px',
     mount: function(body){ who(body); }
   });`)

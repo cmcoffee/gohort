@@ -705,7 +705,7 @@ func (T *Anvil) handleEvalPage(w http.ResponseWriter, r *http.Request) {
 		BackURL:   "/anvil",
 		MaxWidth:  "1100px",
 		Sections: []ui.Section{{
-			Title: "Run the task set",
+			Title: "Run the Task Set",
 			Subtitle: fmt.Sprintf("%d small coding tasks in Go, Python and JavaScript, each in a scratch repository with a check Anvil never sees. "+
 				"A run takes each task in turn and scores it passed or failed. It uses real model time, one run at a time.", n),
 			Body: ui.ActionList{
@@ -737,7 +737,7 @@ func (T *Anvil) handleEvalPage(w http.ResponseWriter, r *http.Request) {
 				EmptyText: "Nothing run yet.",
 			},
 		}, {
-			Title:    "The latest run, task by task",
+			Title:    "The Latest Run, Task by Task",
 			Subtitle: "What each task asked, whether its hidden check passed, and what Anvil said it had done.",
 			Body: ui.Table{
 				Source: "api/eval/latest",

@@ -167,7 +167,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 				// Test connection links down to the check tests, so they are
 				// found without scrolling past the list.
 				ui.Subsection{
-					Title:    "Offload map",
+					Title:    "Offload Map",
 					Subtitle: "A check goes to the Offload model, or asks System One first, only once its test cases came out all right there twice in a row. Everything else stays on the worker. A row's switch keeps that check on the worker whatever the map says.",
 					Detail: "A mapping is kept against what earned it: the Offload model as it runs, System One's choice, and the check's own prompts. When any of those changes, that check goes back to the worker, and the map tests it again on its own a few minutes later. " +
 						"A model that missed a case is not tested on it again until Map the checks (below) is pressed, so a check it cannot do does not cost a run every few minutes. " +
@@ -199,7 +199,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "Learned from model refusals",
+			Title:    "Learned From Model Refusals",
 			Subtitle: "Where a model refused part of a request, what gohort sends it instead.",
 			Detail: "A model that refuses part of a request (a way of turning thinking off, a setting it does not take, pictures) is believed: gohort sends what its refusal points to, " +
 				"keeps that for the model, and retries the call, so the call does not fail on it. Each row stands 30 days, then the model is sent the request as configured again, " +
@@ -236,7 +236,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "Request overrides",
+			Title:    "Request Overrides",
 			Subtitle: "Edits made to every request sent to a model, where a refusal had no automatic fix.",
 			Detail: "An override leaves a field out, sets one, or renames one, in every request sent to that model. " +
 				"It is made from a refusal's Need help? above, where an assistant works out the edit and tries it on the model before you save it. " +
@@ -295,7 +295,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "Ollama Proxy limits",
+			Title:    "Ollama Proxy Limits",
 			Subtitle: "How much raw model use the proxy allows through its key.",
 			Detail:   "Raw compute has no agent in front of it, so no agent's spend limit applies: these are its limits. Everyone using the proxy key counts together, since the key names nobody; an administrator using their own key counts alone. Over a limit, the client is told which and to wait. A request from this machine with no key is not counted.",
 			Body: ui.FormPanel{

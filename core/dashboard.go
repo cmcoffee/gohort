@@ -537,8 +537,8 @@ const runningCardPath = "/_running"
 // turn, as /api/live shows it, on everyone's dashboard: a section of its own
 // named for it, drawn as its rows and not as a card (liveBandHTML).
 func runningCard(r *http.Request) dashApp {
-	a := dashApp{name: "Running now", desc: "Work under way, and what is waiting its turn.",
-		path: runningCardPath, group: "Running now", groupAt: -10,
+	a := dashApp{name: "Running Now", desc: "Work under way, and what is waiting its turn.",
+		path: runningCardPath, group: "Running Now", groupAt: -10,
 		live: "/api/dashboard/running", every: 10, sizes: []string{"wide"}, follows: liveTopic}
 	if UserHasAppAccess(r, "/monitor") {
 		a.link = "/monitor"
@@ -581,8 +581,8 @@ func waitingCard(r *http.Request) (dashApp, bool) {
 	if !ok {
 		return dashApp{}, false
 	}
-	return dashApp{name: "Waiting on you", desc: "Requests that stopped for your answer.",
-		path: waitingCardPath, group: "Waiting on you", groupAt: -11, link: link,
+	return dashApp{name: "Pending Requests", desc: "Requests that stopped for your answer.",
+		path: waitingCardPath, group: "Pending Requests", groupAt: -11, link: link,
 		live: "/api/dashboard/waiting", every: 30, sizes: []string{"wide"}, follows: approvalsTopic,
 		quiet: len(rows) == 0}, true
 }
@@ -593,7 +593,7 @@ func (d dashboardHost) handleWaiting(w http.ResponseWriter, r *http.Request) {
 	v := liveView{Empty: "Nothing is waiting on you.", Tone: "attention"}
 	_, rows, _ := waitingOn(r)
 	for _, e := range rows {
-		row := liveRow{ID: e.ID, Label: readoutLine(chooseStr(e.Label, "Untitled")), Status: e.Status, Tag: e.App, Href: e.Href, State: "waiting", Panel: "Waiting on you"}
+		row := liveRow{ID: e.ID, Label: readoutLine(chooseStr(e.Label, "Untitled")), Status: e.Status, Tag: e.App, Href: e.Href, State: "waiting", Panel: "Pending Requests"}
 		row.Goto, row.GotoLabel = liveGoto(e)
 		v.Rows = append(v.Rows, row)
 	}

@@ -75,7 +75,7 @@ func TestABlockedNetworkIsSaidFirstAndNotRemembered(t *testing.T) {
 	}
 	c := &toolCtx{project: Project{ID: "p 1", Name: "kiteline"}}
 	got := c.packageInstallRefusal(context.Background(), "npm i react")
-	for _, want := range []string{"NOT STARTED: Anvil's network is turned off", "/anvil/project?id=p+1", "Network, for all your Anvil projects", "Allowed", "Do not suggest an outage"} {
+	for _, want := range []string{"NOT STARTED: Anvil's network is turned off", "/anvil/project?id=p+1", "Project Network", "Allowed", "Do not suggest an outage"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %q", want, got)
 		}

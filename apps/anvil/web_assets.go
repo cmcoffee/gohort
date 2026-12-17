@@ -1002,7 +1002,7 @@ const anvilPermissionsJS = `function(ctx) {
 // place. A build command that stopped being true is worse than no memory at
 // all, because it is stated with exactly the confidence of one that works.
 const anvilNotesJS = `function(ctx) {
-  var m = window.uiOpenModal({title: 'What Anvil learned', subtitle: window.anvilProjectName(), width: '680px'});
+  var m = window.uiOpenModal({title: 'What Anvil Learned', subtitle: window.anvilProjectName(), width: '680px'});
   var body = m.body;
   var pid = window.anvilRequireProject(body);
   if (!pid) return;

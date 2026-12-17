@@ -480,7 +480,7 @@ func (ed *agentEditor) formFields() {
 			// call are the blast radius, which is a security question asked
 			// when you are not editing, and they live on the agent's Security
 			// page under Delegation with the target list beside them.
-			ui.FormField{Type: "header", Label: "Intake form",
+			ui.FormField{Type: "header", Label: "Intake Form",
 				Help: "Optional structured input form for a new session's first turn."},
 			// A list, one row a field: the label, what kind of answer, its
 			// choices when it has some, whether it must be answered. The
@@ -600,7 +600,7 @@ func (ed *agentEditor) personaRulesSection() {
 	}
 	n := len(ruleItems(moved))
 	sec := ui.Section{
-		Title: "Rules in the persona",
+		Title: "Rules in the Persona",
 		Subtitle: fmt.Sprintf("The persona has a Rules section (%d rule%s). Rules belong in the agent's Rules, under Configure: "+
 			"read first by both the model that talks and the one that works, and winning every conflict. "+
 			"In the persona they reach only the first, with no weight of their own.", n, plural(n)),
@@ -662,7 +662,7 @@ func (ed *agentEditor) picturesSection() {
 	// deciding whether to keep the row.
 	if id != "" {
 		ed.sections = append(ed.sections, ui.Section{
-			Title:    "Picture library",
+			Title:    "Picture Library",
 			Subtitle: "Every picture this agent has kept for reuse. Look at them.",
 			Detail:   "A name, a caption and an origin can all be confidently wrong together, and only the picture settles it.\n\n\"Unrecorded\" origin means nobody captured where it came from. It may be something the agent made, so do not trust it as a likeness until you have looked.\n\nForget what should not be here, and label anyone the agent has not identified, so a request naming them finds the right face. If two rows show the same person, both are flagged: the agent will pick one and you will not know which, so forget whichever is wrong.",
 			Body: ui.Table{
@@ -716,7 +716,7 @@ func (ed *agentEditor) shareSection() {
 		// not, and a recipient either reads a memory layer or does not,
 		// whatever the agent would say. This form is for what the agent IS.
 		ed.sections = append(ed.sections, ui.Section{
-			Title:    "What it reaches",
+			Title:    "What It Reaches",
 			Indent:   1,
 			Wide:     true,
 			Subtitle: "Everything it depends on, and how far each of those goes today.",
@@ -799,7 +799,7 @@ func (ed *agentEditor) shapeSection() {
 					n, plural(n))
 			}
 			ed.sections = append(ed.sections, ui.Section{
-				Title: "Built from the " + shapeName + " shape",
+				Title: "Built From the " + shapeName + " Shape",
 				Subtitle: "Fields you have changed here are yours permanently. " + kept +
 					" That is how a framework improvement reaches an agent you made months ago. Stop following to freeze this agent exactly as it reads now.",
 				Body: ui.DisplayPanel{
@@ -838,7 +838,7 @@ func (ed *agentEditor) usedBySection() {
 					}
 				}
 				ed.sections = append(ed.sections, ui.Section{
-					Title:    "Used by",
+					Title:    "Used By",
 					Subtitle: "These run through this agent. Changing it changes them; deleting it stops them working until they are pointed at another agent.",
 					Body: ui.DisplayPanel{
 						Source: orchPath("api/agents/") + id + "/used-by",
@@ -991,7 +991,7 @@ func (ed *agentEditor) deleteSection() {
 			deleteRedirect = "..?agent=" + url.QueryEscape(ed.editRec.OwnedBy)
 		}
 		ed.sections = append(ed.sections, ui.Section{
-			Title:    "Delete agent",
+			Title:    "Delete Agent",
 			Subtitle: "Permanently remove this agent. This cannot be undone.",
 			Detail:   "Its sessions, memory, knowledge and any sub-agents it owns go with it, and its channels are removed. The schedules it runs can be kept parked for 30 days, to be relinked to a replacement agent, or deleted with it: the delete asks.",
 			Body: ui.DisplayPanel{
@@ -1094,7 +1094,7 @@ func agentAssistHTML(id string) string {
 
   function open(){
     window.uiOpenModal({
-      title:'✨ Get assistance with this agent',
+      title:'✨ Get Assistance With This Agent',
       subtitle:'Ask for a change to any part of it and review what it proposes. Nothing is saved until you apply.',
       width:'760px',
       mount:function(body,api){

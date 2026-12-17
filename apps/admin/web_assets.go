@@ -291,7 +291,7 @@ const connectorEditSpecAction = `function(ctx){
   fetch('api/connectors/spec?name=' + encodeURIComponent(name), {cache:'no-store', credentials:'same-origin'})
     .then(function(res){ if(!res.ok) return res.text().then(function(t){ throw new Error(t||('HTTP '+res.status)); }); return res.json(); })
     .then(function(data){
-      window.uiOpenSimpleModal({ title: 'Edit spec: ' + name + ' (' + (data.kind||'') + ')', width: '760px', mount: function(body, dlg){
+      window.uiOpenSimpleModal({ title: 'Edit Spec: ' + name + ' (' + (data.kind||'') + ')', width: '760px', mount: function(body, dlg){
         var note = document.createElement('div');
         note.style.cssText = 'margin:0 0 8px;font-size:12px;opacity:0.75;line-height:1.45;';
         note.textContent = 'Edit the connector spec as JSON. Saving re-validates it against the connector kind; if the connector is approved it re-materializes immediately (e.g. an image backend picks up new options right away).';
@@ -503,7 +503,7 @@ const checkTestsReportAction = `function(){
     return r.json();
   }).then(function(d){
     var text = (d && d.text) || '';
-    window.uiOpenSimpleModal({title: 'Check tests report', width: '820px', mount: function(body, dlg){
+    window.uiOpenSimpleModal({title: 'Check Tests Report', width: '820px', mount: function(body, dlg){
       var ta = document.createElement('textarea');
       ta.className = 'ui-input'; ta.readOnly = true; ta.value = text; ta.rows = 22;
       ta.style.cssText = 'width:100%;box-sizing:border-box;font-family:var(--mono, monospace);font-size:var(--fs-sm, 0.8rem);white-space:pre';

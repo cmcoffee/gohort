@@ -321,7 +321,7 @@ func (T *Extensions) integrationsSection(r *http.Request, user string) ui.Sectio
 	if len(fields) > 0 {
 		children = append(children, ui.ModalButton{
 			Label:    "Add",
-			Title:    "Add an integration",
+			Title:    "Add an Integration",
 			Subtitle: "Choose what you are connecting; its form follows.",
 			Variant:  "primary",
 			Width:    "600px",

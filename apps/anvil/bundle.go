@@ -100,7 +100,7 @@ func bundleAdminSection() ui.Section {
 	api := "/anvil/api/bundle/settings"
 	return ui.Section{
 		Group:    "Apps",
-		Title:    "Repositories brought as a bundle",
+		Title:    "Bundled Repositories",
 		Subtitle: "Whether users may bring a repository to Anvil as a git bundle file, and how much they may bring.",
 		Detail: "Adding a repository by its address, or a folder on this server, stays an administrator's: an address makes the server reach out from inside its own network, and a path reaches its files. A bundle is a file the person already has, made with git bundle create on their own machine, so neither applies.\n\n" +
 			"A bundle is unpacked in the sandbox, reaching only the uploaded file and the new checkout, and without this server's git config. The person takes their work back with Download as a bundle or Download changes, or pushes it elsewhere with Publish when publishing is allowed.\n\n" +

@@ -104,7 +104,7 @@ func (a *AdminApp) handleOutboundSettingsSave(c *jsonapi.Call, f outboundSetting
 // tab after the sites list.
 func outboundRecordSection() ui.Section {
 	return ui.Section{
-		Title:    "Outbound record",
+		Title:    "Outbound Record",
 		Subtitle: "What agents sent, or tried to send, out of the deployment that someone should see. Ordinary traffic is not listed.",
 		Detail: "Listed: a web search or source query that names a project's private terms, carries what looks like a ticket ID, or names an internal host or address; a send to a site nobody has trusted, refused, asked about, or held for its owner; an HTTPS connection a script's proxy refused.\n\n" +
 			"Private terms come from the work: Anvil names a project's name, its repository and its hosts. A query to a source whose address is inside this network is not leaving, and is not checked.\n\n" +

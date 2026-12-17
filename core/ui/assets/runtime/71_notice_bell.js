@@ -107,7 +107,7 @@
                 !(ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey)) {
               ev.preventDefault();
               panel.style.display = 'none';
-              window.uiOpenPanel({url: link, title: 'Waiting on you', item: true});
+              window.uiOpenPanel({url: link, title: 'Pending Requests', item: true});
               setTimeout(load, 500);
             }
           });

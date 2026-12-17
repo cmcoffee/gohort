@@ -646,7 +646,7 @@ func (T *Account) servePage(w http.ResponseWriter, r *http.Request) {
 	sections := []ui.Section{
 		{
 			// The name the account goes by (core's /api/me/name). Optional.
-			Title:    "Your name",
+			Title:    "Your Name",
 			Subtitle: "What gohort calls you. Anyone else sees it beside your username, " + user + ".",
 			Body: ui.FormPanel{
 				Source:  "/api/me/name",
@@ -685,14 +685,14 @@ func (T *Account) servePage(w http.ResponseWriter, r *http.Request) {
 		{
 			// Kept in each browser, as the browser's own permission is: on
 			// here says nothing about a phone (core/ui 71_notice_bell.js).
-			Title:    "Notifications in this browser",
+			Title:    "Notifications in This Browser",
 			Subtitle: "Whether this browser tells you when something waits for your answer. Set on each browser and device you use.",
 			Body:     ui.ClientRegion{Action: "ui_browser_notifications"},
 		},
 		{
 			// Kept in each browser too: a desktop has room for it beside
 			// Send and a phone does not (core/ui 30_agent_loop_panel.js).
-			Title:    "Context meter in this browser",
+			Title:    "Context Meter in This Browser",
 			Subtitle: "Whether a chat shows, beside Send, how much of the model's context its last call took. Set on each browser and device you use.",
 			Body:     ui.ClientRegion{Action: "ui_context_meter"},
 		},
@@ -723,7 +723,7 @@ func (T *Account) servePage(w http.ResponseWriter, r *http.Request) {
 		// still has an identity connected (so it can be disconnected).
 		if s := oidc.LoadSettings(db); s.Enabled || len(oidc.LinksFor(db, user)) > 0 {
 			sections = append(sections, ui.Section{
-				Title:    "Microsoft sign-in",
+				Title:    "Microsoft Sign-In",
 				Subtitle: "Sign in with your work Microsoft account instead of your password. Your password keeps working.",
 				Body:     ui.Card{HTML: ssoHTML},
 			})
@@ -739,7 +739,7 @@ func (T *Account) servePage(w http.ResponseWriter, r *http.Request) {
 	sections = append(sections, spendingSection(keysGiven))
 	if keysGiven {
 		sections = append(sections, ui.Section{
-			Title:    "API keys (personal access)",
+			Title:    "API Keys (Personal Access)",
 			Subtitle: "Tokens for connecting an external client to your own gohort agents.",
 			Detail:   "For example Claude Desktop over MCP, or a voice platform over the OpenAI-compatible /v1 endpoint. Send it as the client's X-API-Key header, or as \"Authorization: Bearer <token>\". It is shown once at creation and can be revoked any time. Keys expire after the period your administrator sets; when one does, create a new one.\n\nEach key is SCOPED under Configure access: what it connects with (the Model API, MCP), and what it can reach (your agents, apps that take requests, channels). It reaches only what is ticked, whichever way it connects. A new key reaches nothing until you tick something. Keys created before scoping existed are marked Unrestricted; set a scope to lock them down.",
 			Body:     ui.Card{HTML: tokensHTML},
@@ -1489,7 +1489,7 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
   function openNew(){
     var offered = (CAT.kinds||[]).filter(function(k){ return KINDS[k]; });
     window.uiOpenSimpleModal({
-      title: 'New API key',
+      title: 'New API Key',
       subtitle: offered.length === 1 ? KINDS[offered[0]].label + ' key' : 'Each key does one thing. Make another for anything else.',
       width: '620px',
       mount: function(body, dlg){

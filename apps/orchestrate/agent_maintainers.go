@@ -230,7 +230,7 @@ func renderMaintainerEditor(w http.ResponseWriter, r *http.Request, a AgentRecor
 				},
 			},
 		}, {
-			Title:    "What it reaches",
+			Title:    "What It Reaches",
 			Wide:     true,
 			Subtitle: "Everything it depends on, as " + a.Owner + " sees it.",
 			Detail: "Its tools, skills, documents and recipes travel with it. A credential is " + a.Owner + "'s key: you can move it to Theirs (everybody uses their own) or Disallow, or from writes down to reads, " +

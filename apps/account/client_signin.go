@@ -65,7 +65,7 @@ func (T *Account) serveClientSignin(w http.ResponseWriter, r *http.Request) {
 func clientSigninPage(w http.ResponseWriter, r *http.Request, body ui.Card) {
 	w.Header().Set("Cache-Control", "no-store")
 	ui.Page{
-		Title:     "Sign in an MCP client",
+		Title:     "Sign In an MCP Client",
 		ShowTitle: true,
 		BackURL:   "/",
 		MaxWidth:  "640px",

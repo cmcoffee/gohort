@@ -345,7 +345,7 @@ func (ap *accessPage) buildPage() {
 		// A default nobody can reach is not a default. The fleet page is one
 		// arrow away from every agent that reads it.
 		Nav: append(HubNav("/orchestrate"), ui.NavLink{
-			Label: "All agents",
+			Label: "All Agents",
 			URL:   T.WebPrefix() + "/agent/" + fleetSecurityID + "/access",
 		}),
 		ShowTitle: true,
@@ -382,7 +382,7 @@ func (ap *accessPage) sections() []ui.Section {
 
 // requestActions is what answers a waiting request, on an agent's Security
 // page and on the all-agents page alike: one list, so the page the dashboard
-// opens for "Waiting on you" cannot show the requests without the buttons
+// opens for "Pending Requests" cannot show the requests without the buttons
 // that answer them, as it once did. Ported from the card list one for one,
 // conditions included. These unblock a stopped run, so a control that
 // silently stopped appearing would leave a turn waiting with no way to
@@ -427,12 +427,12 @@ func requestActions(T *OrchestrateApp) []ui.RowAction {
 	}
 }
 
-// requestsSections is the Requests tab's sections, from "Waiting on you" on.
+// requestsSections is the Requests tab's sections, from "Pending Requests" on.
 func (ap *accessPage) requestsSections() []ui.Section {
 	return []ui.Section{
 		{
 			Group:    "Requests",
-			Title:    "Waiting on you",
+			Title:    "Pending Requests",
 			Subtitle: "A run has stopped and is holding for an answer. Nothing here is a setting: each row is one decision, once.",
 			Detail: "Allow once runs this call and asks again next time. Always allow runs it and records the grant, which then appears under the tab it belongs to. " +
 				"Offers are different: nothing is blocked on them and the tool already works, so they read Scope it and Dismiss rather than borrowing approval words for a refusal that is not happening.",
@@ -456,11 +456,11 @@ func (ap *accessPage) requestsSections() []ui.Section {
 	}
 }
 
-// toolsSections is the Tools tab's sections, from "What this agent can do" on.
+// toolsSections is the Tools tab's sections, from "Capabilities" on.
 func (ap *accessPage) toolsSections() []ui.Section {
 	return []ui.Section{
 		{
-			Title:    "What this agent can do",
+			Title:    "Capabilities",
 			Group:    "Tools",
 			Subtitle: agentAccessSummary(ap.agent, ap.reach) + " " + accessCaveat,
 			Detail: "Grouped by what a call can touch, because that is what a decision here is about. A tool that reaches a system you connected or the open internet " +
@@ -550,7 +550,7 @@ func (ap *accessPage) toolsSections() []ui.Section {
 		},
 		{
 			Group:    "Tools",
-			Title:    "Tools approved later",
+			Title:    "Tools Approved Later",
 			Subtitle: "Whether a custom tool approved from now on reaches this agent by itself, or only when you give it.",
 			Detail: "An agent whose Tools list is all ticked loads every custom tool you approve, the day you approve it, whatever it does: one that runs shell commands included. " +
 				"Off, it keeps the custom tools it has now, and one approved later reaches it only when you tick it in its Tools list or scope the tool to it. " +
@@ -568,7 +568,7 @@ func (ap *accessPage) toolsSections() []ui.Section {
 		},
 		{
 			Group:    "Tools",
-			Title:    "Parts of a tool it may not use",
+			Title:    "Parts of a Tool It May Not Use",
 			Subtitle: "A grouped tool is one grant with several jobs inside it: workspace reads files, writes them, and runs commands. A toolbox is too: a Jira toolbox searches, and creates issues.",
 			Detail: "Without this the choice is all of it or none, because a tool is offered on the union of what its actions need.\n\n" +
 				"Ticked here, the action is dropped from the schema the model sees, so it never plans around one it cannot have, and refused at the call as well for a name it guessed or carried over.\n\n" +
@@ -613,7 +613,7 @@ func (ap *accessPage) delegationSections() []ui.Section {
 	secs = append(secs,
 		ui.Section{
 			Group:    "Delegation",
-			Title:    "Which agents it can call",
+			Title:    "Agents It Can Call",
 			Subtitle: "Allow none stops every call to another agent. Its own sub-agents are always reachable.",
 			Detail: "Whatever this agent hands work to runs with that agent's tools, not this one's, so this is the widest limit on what it can set off.\n\n" +
 				"Allow all reaches any agent listed in the fleet. Only allow and Allow all except use the list under it; the other two ignore the list. " +
@@ -622,7 +622,7 @@ func (ap *accessPage) delegationSections() []ui.Section {
 				form(ui.FormField{Field: "dispatch_mode", Type: "select", Label: "Dispatch policy",
 					Options: dispatchModeOptions(effectiveDispatchMode(ap.agent))}),
 				ui.Subsection{
-					Title:    "Selected agents",
+					Title:    "Selected Agents",
 					Subtitle: dispatchTargetSubtitle(effectiveDispatchMode(ap.agent)),
 					Body:     agentPicker("allowed_dispatch_targets", "dispatch-target"),
 				},
@@ -630,7 +630,7 @@ func (ap *accessPage) delegationSections() []ui.Section {
 		},
 		ui.Section{
 			Group:    "Delegation",
-			Title:    "Ask, allow or never, per agent",
+			Title:    "Agent Approvals",
 			Subtitle: ap.unlistedHandoffs(),
 			Detail: "Always allow runs the handoff without asking, Ask first waits for you every time, and Never refuses it. " +
 				"Answering Always allow on a card in the chat, or on the Requests tab, adds the agent here too.\n\n" +
@@ -652,7 +652,7 @@ func (ap *accessPage) delegationSections() []ui.Section {
 					},
 				},
 				ui.Subsection{
-					Title: "Add an agent",
+					Title: "Add an Agent",
 					Body: ui.FormPanel{
 						PostURL:     ap.handoffAddURL,
 						Method:      "POST",
@@ -664,7 +664,7 @@ func (ap *accessPage) delegationSections() []ui.Section {
 					},
 				},
 				ui.Subsection{
-					Title:    "Set for every agent",
+					Title:    "Set for Every Agent",
 					Subtitle: "Read here because this agent has no ruling of its own. A change here changes it for every such agent.",
 					Body: ui.Table{
 						Source:    ap.decisions("delegation", "fleet"),
@@ -681,7 +681,7 @@ func (ap *accessPage) delegationSections() []ui.Section {
 		},
 		ui.Section{
 			Group:    "Delegation",
-			Title:    "Who may call it",
+			Title:    "Callers",
 			Subtitle: "Decided here, whatever the calling agent's own settings say.",
 			Detail: "Listed in the fleet off: other agents do not see it, and a call to it is refused unless the caller is set to Only allow with this agent on its list. " +
 				"It stays in your own Agents picker either way.\n\n" +
@@ -698,7 +698,7 @@ func (ap *accessPage) delegationSections() []ui.Section {
 						}},
 				),
 				ui.Subsection{
-					Title:    "Agents I list",
+					Title:    "Agents I List",
 					Subtitle: "Used only while it accepts calls from Only the agents I list.",
 					Body:     agentPicker("allowed_callers", "dispatch-target"),
 				},
@@ -731,7 +731,7 @@ func (ap *accessPage) delegationSections() []ui.Section {
 }
 
 // subAgentsTitle is the one Delegation section a sub-agent's own page keeps.
-const subAgentsTitle = "Its sub-agents"
+const subAgentsTitle = "Sub-Agents"
 
 // builderAndAppsSection is what else the agent may hand work to besides your
 // agents: Builder, and the apps that take work from an agent (ask_app).
@@ -758,7 +758,7 @@ func (ap *accessPage) builderAndAppsSection() ui.Section {
 	}
 	return ui.Section{
 		Group:    "Delegation",
-		Title:    "Builder and apps",
+		Title:    "Builder and Apps",
 		Subtitle: "Help besides your agents. Both are off until you turn them on.",
 		Detail:   detail,
 		Body:     ui.FormPanel{Source: ap.patchURL, PostURL: ap.patchURL, Method: "PATCH", Fields: fields},
@@ -771,7 +771,7 @@ func (ap *accessPage) builderAndAppsSection() ui.Section {
 func (ap *accessPage) runSightSection() ui.Section {
 	sec := ui.Section{
 		Group:    "Delegation",
-		Title:    "Who can read its runs",
+		Title:    "Run Visibility",
 		Subtitle: "A run holds everything an agent fetched and produced. Each agent reads its own and its sub-agents'.",
 		Detail: "Let one agent read another's when it should know what that one already did, so it does not do it again. Each agent picked comes with its sub-agents.\n\n" +
 			"An overseer reads every agent's runs and what every schedule does: give that to the one agent you ask what is going on across your fleet.\n\n" +
@@ -795,7 +795,7 @@ func (ap *accessPage) runSightSection() ui.Section {
 			},
 		},
 		ui.Subsection{
-			Title: "It also reads the runs of",
+			Title: "It Also Reads the Runs Of",
 			Body: ui.ChipPicker{
 				OptionsSource: ap.T.WebPrefix() + "/api/agents?role=run-source&self=" + url.QueryEscape(ap.agent.ID),
 				RecordSource:  ap.patchURL,
@@ -842,25 +842,25 @@ func (ap *accessPage) runReaders() ui.Subsection {
 		body = line("Agents that read its runs", readers) + "<br>" + line("Overseers", overseers)
 	}
 	return ui.Subsection{
-		Title:    "Who reads this agent's runs",
+		Title:    "Who Reads This Agent's Runs",
 		Subtitle: "Set on each reader.",
 		Body:     ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">` + body + `</div>`},
 	}
 }
 
-// limitsSections is the Limits tab's sections, from "Who may change any of this" on.
+// limitsSections is the Limits tab's sections, from "Who Can Change Settings" on.
 func (ap *accessPage) limitsSections() []ui.Section {
 	return []ui.Section{
 		{
 			Group:    "Limits",
-			Title:    "Who may change any of this",
+			Title:    "Who Can Change Settings",
 			Subtitle: "You, from here and from the editor. An agent that authors asks you first.",
 			Detail: "An agent holding the authoring toolset (Builder, or one you gave it to) can change any agent you own: its prompt, its rules, its tool allowlist, and what is attached to it. Before it changes or deletes one that already exists, or attaches a tool, skill, pipeline, machine or bulletin board to it, it asks you, once per agent per chat. With nobody watching, the change waits in your approval queue instead.\n\n" +
 				"It cannot LOOSEN a ceiling either way: the spend cap, the action limits and the privacy lock only ratchet tighter, and an attempt to raise one is reverted and reported.",
 		},
 		{
 			Group:    "Limits",
-			Title:    "How much it may spend and how often",
+			Title:    "Spending and Run Limits",
 			Subtitle: "Ceilings the framework keeps, not rules the agent is asked to follow.",
 			Detail: "Written into a prompt instead - \"post at most six times a day\" - these are rules the model has to count for itself, and one did: it counted its own posts out of a listing, read UTC timestamps as local, and posted anyway.\n\n" +
 				"Counted here, a call is refused when the allowance is spent and the agent is told when it frees up. Only SUCCESSFUL calls count, so an outage never spends the day.\n\n" +
@@ -893,7 +893,7 @@ func (ap *accessPage) limitsSections() []ui.Section {
 		},
 		{
 			Group:    "Limits",
-			Title:    "How long a turn may run",
+			Title:    "How Long a Turn May Run",
 			Subtitle: "A turn works in stretches of rounds and gets another while it is making progress, up to this ceiling.",
 			Detail: fmt.Sprintf("At the end of each stretch the turn is checked, first by what its calls did and then by an overseer that reads what was asked and what the agent found. On course, it gets another stretch. Repeating itself, failing the same way, drifting from the request, or already able to answer, it wraps up and says what is left. Each check shows in the chat as one line.\n\n"+
 				"The ceiling is where it stops however well it is going. The stretch length is Rounds per stretch, on the agent's Settings under Budgets. Cost is limited separately, by the spend limit above and each person's spending cap.\n\n"+
@@ -912,12 +912,12 @@ func (ap *accessPage) limitsSections() []ui.Section {
 	}
 }
 
-// guardrailsSections is the Guardrails tab's sections, from "Checks that hold whether or not it agrees" on.
+// guardrailsSections is the Guardrails tab's sections, from "Enforced Checks" on.
 func (ap *accessPage) guardrailsSections() []ui.Section {
 	return []ui.Section{
 		{
 			Group: "Guardrails",
-			Title: "Checks that hold whether or not it agrees",
+			Title: "Enforced Checks",
 			Subtitle: "A guardrail is enforcement, not guidance. An independent check reads the turn and stops it, " +
 				"so it holds even when the agent decided otherwise, and the agent cannot edit it away.",
 			Detail: "Its counterpart is Rules, under Configure: guidance prepended to the prompt that the agent follows, " +
@@ -930,7 +930,7 @@ func (ap *accessPage) guardrailsSections() []ui.Section {
 		},
 		{
 			Group:    "Guardrails",
-			Title:    "How carefully they are checked",
+			Title:    "How Carefully They Are Checked",
 			Subtitle: "Quick answers straight off. Moderate and Thorough reason first, which catches more and false-alarms less, at a few seconds per checked reply.",
 			Body: ui.FormPanel{
 				// Owner-only, like the guardrails themselves: never the
@@ -949,12 +949,12 @@ func (ap *accessPage) guardrailsSections() []ui.Section {
 	}
 }
 
-// networkSections is the Network tab's sections, from "What its sandbox may reach" on.
+// networkSections is the Network tab's sections, from "Sandbox Network" on.
 func (ap *accessPage) networkSections() []ui.Section {
 	return []ui.Section{
 		{
 			Group:    "Network",
-			Title:    "What its sandbox may reach",
+			Title:    "Sandbox Network",
 			Subtitle: "Shell and file work happen in one sandbox, and these govern all of it.",
 			Body: ui.FormPanel{
 				Source:  ap.patchURL,
@@ -977,7 +977,7 @@ func (ap *accessPage) networkSections() []ui.Section {
 		},
 		{
 			Group:    "Network",
-			Title:    "What may leave this deployment at all",
+			Title:    "What May Leave This Deployment at All",
 			Subtitle: "The ceiling above is about the sandbox. This one is about the turn, and it takes the agent's model with it.",
 			Detail: "Private mode drops every network tool for the turn and holds the run on the local worker, so nothing reaches a hosted model or an outside service. The workspace ceiling above is narrower on purpose: it stops code in the sandbox dialling out while the agent keeps its tools and its model.\n\n" +
 				"FORCED is the one that does not move. The per-turn toggle cannot clear it, a dispatch to this agent inherits it, and an agent with authoring tools cannot turn it off on itself - an update that tries is reverted.\n\n" +
@@ -998,7 +998,7 @@ func (ap *accessPage) networkSections() []ui.Section {
 		},
 		{
 			Group:    "Network",
-			Title:    "Sites it may send changes to",
+			Title:    "Sites It May Send Changes To",
 			Subtitle: "A POST, PUT, PATCH or DELETE to a site none of your API credentials cover asks first. These are the sites you decided about, for every agent you own.",
 			Detail: "Covers the fetch_url tool, an api tool with no credential, and a script's fetch, curl, wget or plain-http request. Reads never ask, and a site an API credential covers follows that credential's own setting instead.\n\n" +
 				"In a chat it shows a card. A script cannot wait for one, so it is refused and told to use fetch_url, which can ask. A run nobody is watching is refused and waits in your requests; approving it trusts the site.\n\n" +
@@ -1015,7 +1015,7 @@ func (ap *accessPage) networkSections() []ui.Section {
 		},
 		{
 			Group:    "Network",
-			Title:    "Add a site",
+			Title:    "Add a Site",
 			Subtitle: "Decide about a site before an agent first sends to it, such as a webhook a scheduled run will post to.",
 			Body: ui.FormPanel{
 				PostURL:     ap.grantURL("writehost"),
@@ -1033,7 +1033,7 @@ func (ap *accessPage) networkSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "How it stands now",
+			Title:    "How It Stands Now",
 			Group:    "Network",
 			Subtitle: "The sandbox its shell and file work happen in.",
 			Detail:   "Separate from its tools, and answering for all of them: a custom shell tool and the workspace tool run in the same sandbox, so these rows govern both.",
@@ -1052,12 +1052,12 @@ func (ap *accessPage) networkSections() []ui.Section {
 	}
 }
 
-// accessSections is the Access tab's sections, from "This agent's own" on.
+// accessSections is the Access tab's sections, from "This Agent Only" on.
 func (ap *accessPage) accessSections() []ui.Section {
 	return []ui.Section{
 		{
 			Group: "Access",
-			Title: "This agent's own",
+			Title: "This Agent Only",
 			Subtitle: "Decisions that apply to this agent and nothing else. " +
 				"Where a control on this tab already carries its own state it is not repeated here, because the control IS the decision.",
 			Body: ui.Table{
@@ -1085,13 +1085,13 @@ func (ap *accessPage) publishPending() bool {
 	return publishPending(agentPromotionKind, ap.agent.Owner, agentPromotionName(ap.agent.ID, "exposed"))
 }
 
-// shareSections is the Share tab's sections, from "Who may run this agent" on.
+// shareSections is the Share tab's sections, from "Sharing" on.
 func (ap *accessPage) shareSections() []ui.Section {
 	T := ap.T
 	return []ui.Section{
 		{
 			Group: "Share",
-			Title: "Who may run this agent",
+			Title: "Sharing",
 			// Says where Everyone stands: granted, waiting on an
 			// administrator, or not asked for.
 			Subtitle: shareSubtitleFor(ap.agent, ap.publishPending()),
@@ -1113,7 +1113,7 @@ func (ap *accessPage) shareSections() []ui.Section {
 		},
 		{
 			Group:    "Share",
-			Title:    "Who may maintain this agent",
+			Title:    "Who May Maintain This Agent",
 			Subtitle: "People or teams who adjust it for you: its prompt, rules and behaviour.",
 			Detail: "A maintainer opens this agent in an editor of their own and changes its words and behaviour; the change is yours, on this agent, and its history says who made it, so you can roll it back.\n\n" +
 				"What stays yours: who uses it and who maintains it, publishing, its guardrails and security settings, what it remembers, and giving it a tool, skill or collection. A maintainer may take one of those away from it, never add one. Running it is a separate grant: add them above too if they should use it.",
@@ -1130,7 +1130,7 @@ func (ap *accessPage) shareSections() []ui.Section {
 		},
 		{
 			Group:    "Share",
-			Title:    "External contacts",
+			Title:    "External Contacts",
 			Subtitle: "Whether people with no gohort account can talk to this agent, as external contacts: through Teams, or a platform's chat calling with an External contacts key.",
 			Detail: "For example a chat widget on a customer portal, whose server calls /v1 with a key of the kind \"External contacts\" (Account, API keys) and names the person each call is for.\n\n" +
 				"Each person runs in a store of their own: what they tell the agent, and their conversations, stay with them and never reach you or anyone else. The agent's saved notes reach them only if you share them (\"Its saved notes\", below), read-only; your cortex and its saved findings never do. Nothing they say changes the agent's own memory. Your own chats with it are unchanged.\n\n" +
@@ -1161,28 +1161,28 @@ func (ap *accessPage) shareSections() []ui.Section {
 		},
 		{
 			Group:    "Share",
-			Title:    "People it has served",
+			Title:    "People It Has Served",
 			Subtitle: "Every external contact who has talked to this agent, each in a store of their own.",
 			Detail:   "They have no login, so looking after them is yours. View shows what the agent saved about one of them and their conversations. Clear memory forgets what it saved and keeps the conversations. Delete removes them entirely, from every one of your agents they reached: what to do when someone asks to be forgotten.",
 			Body:     outsidePeopleTableUI(T.WebPrefix(), T.WebPrefix()+"/api/outside-people?agent="+url.QueryEscape(ap.agent.ID), false),
 		},
 		{
 			Group:    "Share",
-			Title:    "Published app name",
+			Title:    "Published App Name",
 			Subtitle: "What this agent is called to the people it is published to. Blank uses its own name.",
 			Body: ui.FormPanel{
 				Source:  ap.patchURL,
 				PostURL: ap.patchURL,
 				Method:  "PATCH",
 				Fields: []ui.FormField{
-					{Field: "public_name", Type: "text", Label: "Published app name",
+					{Field: "public_name", Type: "text", Label: "Published App Name",
 						Placeholder: "(uses the agent name when blank)"},
 				},
 			},
 		},
 		{
 			Group:    "Share",
-			Title:    "What a recipient sees",
+			Title:    "What a Recipient Sees",
 			Subtitle: "Which of its memory layers travel with the agent when somebody else runs it.",
 			Detail:   "Each is enforcement, not guidance: a recipient either reads the layer or does not, whatever the agent would say. Their own sessions and memory under it stay theirs.",
 			Body: ui.FormPanel{
@@ -1212,12 +1212,12 @@ func (ap *accessPage) shareSections() []ui.Section {
 	}
 }
 
-// accessReachSections is the Access tab's sections, from "Let this agent message somebody" on.
+// accessReachSections is the Access tab's sections, from "Add a Contact" on.
 func (ap *accessPage) accessReachSections() []ui.Section {
 	return []ui.Section{
 		{
 			Group:    "Access",
-			Title:    "Let this agent message somebody",
+			Title:    "Add a Contact",
 			Subtitle: "Grants a decision that does not exist yet. Everything else on this tab changes one that does.",
 			Body: ui.FormPanel{
 				PostURL:     ap.grantURL("contact"),
@@ -1234,7 +1234,7 @@ func (ap *accessPage) accessReachSections() []ui.Section {
 		},
 		{
 			Group: "Access",
-			Title: "Applies to every agent",
+			Title: "Applies to Every Agent",
 			Subtitle: "Decisions you made once for the whole fleet, which this agent reads because it has decided nothing of its own. " +
 				"Shown apart because they reach further: changing one here changes it for every agent that has not overridden it. Set them together under Security for all agents.",
 			Body: ui.Table{
@@ -1249,7 +1249,7 @@ func (ap *accessPage) accessReachSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "Knowledge and memory",
+			Title:    "Knowledge and Memory",
 			Group:    "Access",
 			Subtitle: "What it reads before answering.",
 			Detail:   "Attached collections travel with the agent to anybody it is shared with. Its memory layers are per-person: what one user tells it is not what another gets back.",
@@ -1287,7 +1287,7 @@ func (ap *accessPage) serve() bool {
 		credAPI := T.WebPrefix() + "/api/agent-credentials?id=" + url.QueryEscape(ap.agent.ID)
 		ap.page.Sections = append(ap.page.Sections, ui.Section{
 			Group:    "Tools",
-			Title:    "External credentials",
+			Title:    "External Credentials",
 			Subtitle: "The APIs you have been granted. All are on by default.",
 			Detail:   "Uncheck any this agent should not reach; that drops the tools which dispatch through them from its kit.\n\nSecured credentials are not listed. Their access follows their tool bindings, not per-agent scope.",
 			Body: ui.ChipPicker{
@@ -1343,8 +1343,8 @@ func subAgentSecuritySections(secs []ui.Section, udb Database, top string) []ui.
 		parent = chFirst(p.Name, p.ID)
 	}
 	drop := map[string]bool{
-		"Let this agent message somebody":     true,
-		"How much it may spend and how often": true,
+		"Add a Contact":           true,
+		"Spending and Run Limits": true,
 	}
 	out := make([]ui.Section, 0, len(secs)+2)
 	for _, s := range secs {
@@ -1359,18 +1359,18 @@ func subAgentSecuritySections(secs []ui.Section, udb Database, top string) []ui.
 	return append(out,
 		ui.Section{
 			Group: "Delegation",
-			Title: "A sub-agent does not delegate",
+			Title: "Delegation by Its Parent",
 			Subtitle: "It calls no other agent, pipeline or machine: it does its work with its own tools, and " + parent + " does the delegating. " +
 				"Only " + parent + ", the agent it belongs to, and Builder checking what it built, can call it. So there is nothing to set here.",
 		},
 		ui.Section{
 			Group:    "Limits",
-			Title:    "How much it may spend and how often",
+			Title:    "Spending and Run Limits",
 			Subtitle: "Decided on " + parent + "'s Security page. What this agent spends and runs counts against " + parent + "'s limits, so they hold for the whole family and there is nothing to set here.",
 		},
 		ui.Section{
 			Group:    "Access",
-			Title:    "Who it may message",
+			Title:    "Contacts",
 			Subtitle: "Decided on " + parent + "'s Security page. This agent sends through " + parent + "'s channels, so the people " + parent + " may message, or must ask about, are its people too. A block already recorded for this agent still holds.",
 		},
 	)
@@ -1389,7 +1389,7 @@ func (ap *accessPage) ownLoginWarning() []ui.Section {
 	}
 	return []ui.Section{{
 		Group:    "Delegation",
-		Title:    "This agent uses your own login",
+		Title:    "Signs In as You",
 		Subtitle: "Its tools sign in as you (" + strings.Join(logins, ", ") + "), and any of your agents can hand it work, so any of them can act as you through it.",
 		Detail: "Accepting work only from agents you list closes that. The list starts empty, so no other agent can reach it until you add one below, and an agent you add is checked along the whole chain: work handed through it by an agent not on the list is refused, as is work someone other than you started.\n\n" +
 			"Leave it open only if every agent you have, and every one you add later, should be able to act as you.",

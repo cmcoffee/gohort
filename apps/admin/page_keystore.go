@@ -49,7 +49,7 @@ func (a *AdminApp) keystoreSections() []ui.Section {
 			},
 			ui.ModalButton{
 				Label:    "Add a key",
-				Title:    "Add a key",
+				Title:    "Add a Key",
 				Subtitle: "One per provider account. Pick the provider to fill in where its key may be sent.",
 				Variant:  "primary",
 				Width:    "640px",

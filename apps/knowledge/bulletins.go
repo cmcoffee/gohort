@@ -33,7 +33,7 @@ func bulletinsSection() ui.Section {
 		Body: ui.Stack{Children: []ui.Component{
 			ui.ModalButton{
 				Label:    "New board",
-				Title:    "Make a board agents can follow",
+				Title:    "Make a Board Agents Can Follow",
 				Subtitle: "Name it for what it carries, like news or motd.",
 				Width:    "480px",
 				Body: ui.FormPanel{

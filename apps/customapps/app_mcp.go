@@ -84,7 +84,7 @@ func (T *CustomApps) mcpSection(r *http.Request, spec AppSpec, user, owner, base
 	if user != owner && !ok {
 		return nil
 	}
-	sec := &ui.Section{Title: "Use from an MCP client"}
+	sec := &ui.Section{Title: "Use From an MCP Client"}
 	switch {
 	case !ok:
 		sec.Subtitle = "This app offers nothing beyond its page yet, so an MCP client would find nothing to use. Builder or Anvil can mark an action, a data source or its pipeline as offered."

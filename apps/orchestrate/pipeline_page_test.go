@@ -118,7 +118,7 @@ func TestThePipelinePageReadsInTheOrderItRuns(t *testing.T) {
 		t.Error("no way to remove a stage")
 	}
 	// A new stage lands at the end.
-	if !strings.Contains(body, "Add a stage") {
+	if !strings.Contains(body, "Add a Stage") {
 		t.Error("no way to add one")
 	}
 	// Name and description are editable, because the description is what
@@ -154,7 +154,7 @@ func TestThePipelinePageShowsWhatIsWorthALook(t *testing.T) {
 	w := httptest.NewRecorder()
 	app.handlePipelinePage(w, asUser(r, user))
 	body := w.Body.String()
-	if !strings.Contains(body, "Worth a look") || !strings.Contains(body, "stage plan") {
+	if !strings.Contains(body, "Warnings") || !strings.Contains(body, "stage plan") {
 		t.Errorf("the finding the tool reports should be on the page too:\n%s", body[:min(len(body), 400)])
 	}
 	// And it must not read as breakage.
@@ -274,7 +274,7 @@ func TestAPipelineCanBeGivenToAnAgentFromItsOwnPage(t *testing.T) {
 	// And the control is on the page.
 	page := httptest.NewRecorder()
 	app.handlePipelinePage(page, asUser(httptest.NewRequest("GET", "/orchestrate/pipeline?id="+def.ID, nil), user))
-	if !strings.Contains(page.Body.String(), "Assign to agents") {
+	if !strings.Contains(page.Body.String(), "Assign to Agents") {
 		t.Error("the page cannot attach the pipeline it describes")
 	}
 }
@@ -474,13 +474,13 @@ func TestBothEditorsPresentTheSameOrder(t *testing.T) {
 		Previous: &PipelineDef{Name: "P", Stages: []PipelineStage{{Name: "s", Kind: StageWorker, Prompt: "before"}}}})
 
 	shared := map[string]string{
-		"The machine": "identity", "The pipeline": "identity",
-		"Last change": "last",
-		"Add a step":  "add", "Add a stage": "add",
-		"Try it": "try", "Run it": "try",
-		"What a turn costs": "cost", "What a run costs": "cost",
-		"Assign to agents": "assign",
-		"Worth a look":     "advice",
+		"The Machine": "identity", "The Pipeline": "identity",
+		"Last Change": "last",
+		"Add a Step":  "add", "Add a Stage": "add",
+		"Test Run": "try", "Run It": "try",
+		"What a Turn Costs": "cost", "What a Run Costs": "cost",
+		"Assign to Agents": "assign",
+		"Warnings":         "advice",
 	}
 	rail := func(name, url string) []string {
 		r := httptest.NewRequest("GET", url, nil)

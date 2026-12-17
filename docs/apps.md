@@ -75,7 +75,7 @@ The gear on an app's page opens its settings:
 
 - **Agent**: which agent answers the app's chat.
 - **Settings**: the app's own values.
-- **What it remembers**: what the app's agents remember about you. Only you
+- **Memory**: what the app's agents remember about you. Only you
   see this.
 - **Change it**: ask Builder to change the app.
 - **Your view**: **Reset view** clears your filters and layout choices.

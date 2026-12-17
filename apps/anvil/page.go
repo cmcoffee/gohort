@@ -180,7 +180,7 @@ func (T *Anvil) serveHome(w http.ResponseWriter, r *http.Request, user string, i
 	if bundles {
 		ways = append(ways, ui.ModalButton{
 			Label:    "Upload a bundle",
-			Title:    "Bring a repository as a git bundle",
+			Title:    "Bring a Repository as a Git Bundle",
 			Subtitle: "A file you make on your own machine. It becomes a checkout of your own here.",
 			Width:    "560px",
 			Body:     T.bundleUploadPanel(),
@@ -190,7 +190,7 @@ func (T *Anvil) serveHome(w http.ResponseWriter, r *http.Request, user string, i
 	if apps := appOptions(user); len(apps) > 0 {
 		ways = append(ways, ui.ModalButton{
 			Label:    "One of your apps",
-			Title:    "Open one of your apps",
+			Title:    "Open One of Your Apps",
 			Subtitle: "Its files, to change with the assistant. Preview shows your changes to you alone; Install puts them live.",
 			Width:    "560px",
 			Body:     withAllowNetwork(appProjectForm(user), user),
@@ -199,7 +199,7 @@ func (T *Anvil) serveHome(w http.ResponseWriter, r *http.Request, user string, i
 	if isAdmin {
 		ways = append(ways, ui.ModalButton{
 			Label:    "A repository or a directory",
-			Title:    "Add a repository or a directory",
+			Title:    "Add a Repository or a Directory",
 			Subtitle: "A repository is checked out for you. A directory is edited in place.",
 			Width:    "560px",
 			Body:     withAllowNetwork(T.projectForm(true, false, nil), user),
@@ -482,7 +482,7 @@ func (T *Anvil) handleProjectSettingsPage(w http.ResponseWriter, r *http.Request
 		Confirm: removeWarning(p)})
 
 	page := ui.Page{
-		Title:     p.Name + ": settings",
+		Title:     p.Name + ": Settings",
 		ShowTitle: true,
 		// Back to the conversation, which is where you came from now that
 		// Settings acts on the open project rather than being reached from a
@@ -518,8 +518,8 @@ func networkSection(user string) ui.Section {
 		}
 	}
 	return ui.Section{
-		Title:    "Network, for all your Anvil projects",
-		Subtitle: "Whether commands Anvil runs may download packages and reach the internet.",
+		Title:    "Project Network",
+		Subtitle: "For all your Anvil projects: whether the commands Anvil runs may download packages and reach the internet.",
 		Body: ui.FormPanel{
 			Source: "api/network", PostURL: "api/network", Method: "POST", SubmitLabel: "Save",
 			Fields: []ui.FormField{field},

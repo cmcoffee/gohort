@@ -193,7 +193,7 @@ func (a *AdminApp) credentialsSections() []ui.Section {
 					// the secret blank to keep the stored value).
 					ui.ModalButton{
 						Label:    "Add credential",
-						Title:    "Add API credential",
+						Title:    "Add API Credential",
 						Subtitle: "Pick a type. Bearer, header, query and basic attach a static secret; OAuth2 mints and refreshes one from a grant.",
 						Variant:  "primary",
 						Width:    "640px",

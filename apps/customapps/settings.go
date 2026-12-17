@@ -332,7 +332,7 @@ func (T *CustomApps) handleSettingsPage(w http.ResponseWriter, r *http.Request, 
 		sections = append(sections, *view)
 	}
 	ui.Page{
-		Title:     spec.Name + " settings",
+		Title:     spec.Name + " Settings",
 		ShowTitle: true,
 		BackURL:   base + "/",
 		MaxWidth:  "720px",

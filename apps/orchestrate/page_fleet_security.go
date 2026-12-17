@@ -53,7 +53,7 @@ func (T *OrchestrateApp) renderFleetSecurity(w http.ResponseWriter, r *http.Requ
 	band := func(group, kind, empty string) ui.Section {
 		return ui.Section{
 			Group:    group,
-			Title:    "Applies to every agent",
+			Title:    "All Agents",
 			Subtitle: "Read where an agent has decided nothing of its own. An agent that has is not changed by this.",
 			Body: ui.Table{
 				Source:     decisions(kind),
@@ -66,7 +66,7 @@ func (T *OrchestrateApp) renderFleetSecurity(w http.ResponseWriter, r *http.Requ
 	}
 
 	page := ui.Page{
-		Title:     "Standing decisions: all agents",
+		Title:     "Standing Decisions: All Agents",
 		ShowTitle: true,
 		BackURL:   T.WebPrefix() + "/",
 		MaxWidth:  "980px",
@@ -75,7 +75,7 @@ func (T *OrchestrateApp) renderFleetSecurity(w http.ResponseWriter, r *http.Requ
 		Sections: []ui.Section{
 			{
 				Group:    "Tools",
-				Title:    "Your tools in chat, on every agent",
+				Title:    "Chat Tools",
 				Subtitle: "Default, Always allow or Ask, for every agent that holds the tool.",
 				Detail: "Ask stops the tool on every call on every agent, with Allow once and Deny and nothing that sticks; no agent can set it lower. " +
 					"Always allow is the answer for an agent with none of its own, and an agent can still be given its own. " +
@@ -93,7 +93,7 @@ func (T *OrchestrateApp) renderFleetSecurity(w http.ResponseWriter, r *http.Requ
 			},
 			{
 				Group:    "Tools",
-				Title:    "Agents that take every new tool",
+				Title:    "Agents That Take Every New Tool",
 				Subtitle: "Each of these loads every custom tool you approve from now on, the day you approve it, whatever it does.",
 				Detail: "That includes a tool that runs shell commands. It is how agents made before this choice existed still work; agents made since start with it off.\n\n" +
 					"Stop keeps the custom tools an agent has now, and a tool you approve later reaches it only when you give it: tick it in the agent's Tools list, or scope the tool to it. " +
@@ -121,7 +121,7 @@ func (T *OrchestrateApp) renderFleetSecurity(w http.ResponseWriter, r *http.Requ
 			band("Delegation", "delegation", "No delegation decision binds every agent."),
 			{
 				Group:    "Requests",
-				Title:    "Waiting on you",
+				Title:    "Pending Requests",
 				Subtitle: "Across every agent. A run has stopped and is holding for an answer.",
 				Body: ui.Table{
 					Source:    T.WebPrefix() + "/api/console/permissions?kind=requests",

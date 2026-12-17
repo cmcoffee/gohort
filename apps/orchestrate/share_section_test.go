@@ -24,7 +24,7 @@ import (
 func shareSectionSource(t *testing.T) string {
 	t.Helper()
 	src := mustRead(t, "page_agent_access.go")
-	i := strings.Index(src, `Title: "Who may run this agent"`)
+	i := strings.Index(src, `Title: "Sharing"`)
 	if i < 0 {
 		t.Fatal("no audience control on the Security page")
 	}
@@ -40,8 +40,8 @@ func shareSectionSource(t *testing.T) string {
 func TestSharingArrivesInOnePlace(t *testing.T) {
 	block := shareSectionSource(t)
 	for _, part := range []string{
-		`Title: "Who may run this agent"`,   // Everyone, people, teams
-		`Title:    "What a recipient sees"`, // what travels
+		`Title: "Sharing"`,                  // Everyone, people, teams
+		`Title:    "What a Recipient Sees"`, // what travels
 	} {
 		if !strings.Contains(block, part) {
 			t.Errorf("missing %s from the Share tab", part)

@@ -160,7 +160,7 @@ func approvalAlwaysMeans(action string) bool {
 // approvalsLink is where every waiting request is answered: the Requests tab
 // of the all-agents Security page, at its Waiting on you section.
 func approvalsLink() string {
-	return orchPath("agent/"+fleetSecurityID+"/access") + "#requests/waiting-on-you"
+	return orchPath("agent/"+fleetSecurityID+"/access") + "#requests/pending-requests"
 }
 
 // sameRequest reports whether two pending requests ask the same thing: the

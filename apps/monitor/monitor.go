@@ -217,7 +217,7 @@ func taskSections(source string) (title, backURL string, sections []ui.Section) 
 	table.RowActions, table.RowLink = nil, ""
 	table.EmptyText = "That task is no longer listed: finished app work is kept for about half an hour."
 	return "Task", "/monitor", []ui.Section{{
-		Title:  "This task",
+		Title:  "This Task",
 		Detail: "The app work you followed: what it is doing and how long it has run. It refreshes every 3 seconds. When it ends this says so, and how long it took; the app's own page has how it went.",
 		Body:   table,
 	}}
@@ -229,7 +229,7 @@ func monitorSections(source, focus string) (title, backURL string, sections []ui
 	table := monitorTable(source)
 	title, backURL = "Monitor", "/"
 	sections = []ui.Section{{
-		Title:    "Running & recent",
+		Title:    "Running & Recent",
 		Subtitle: "What is running now, then what finished recently, newest first. Work you started says You. Open an agent's Trace to see each step it took; click an app's row to open it. " + strings.TrimPrefix(LiveDetailsNote, "* "),
 		Detail: "Running comes first: agent turns (chat, scheduled, standing, channel, dispatch, and the OpenAI endpoint) with their sub-agents nested (↳) under the turn that called them, then apps, pipelines and queued work. Cancel appears on the runs that can be stopped. " +
 			"A finished agent run says how it ended (completed, failed, canceled). An app only reports that it ended, so its row says \"ended\" and the app's own page has the result. " +
@@ -257,7 +257,7 @@ func monitorSections(source, focus string) (title, backURL string, sections []ui
 		// them, and the dialog this opens in has little room. The info
 		// icon keeps the rest.
 		sections = []ui.Section{{
-			Title:  "This task",
+			Title:  "This Task",
 			Detail: "The run you followed, and any sub-agents it started. It refreshes every 3 seconds, and disappears shortly after it finishes.",
 			Body:   table,
 		}, {

@@ -90,7 +90,7 @@ func settingsAgents(chat AgentRecord, c AppChat) []appagents.AppAgentSpec {
 // with the agent in ?agent=.
 func (T *OrchestrateApp) appAgentSettingsPage(udb Database, agents []appagents.AppAgentSpec, back string) ui.Page {
 	if len(agents) == 0 {
-		return ui.Page{Title: "Agent settings", ShowTitle: true, BackURL: chFirst(back, "..")}
+		return ui.Page{Title: "Agent Settings", ShowTitle: true, BackURL: chFirst(back, "..")}
 	}
 	app := chFirst(agents[0].OwningApp, "This app")
 	var sections []ui.Section

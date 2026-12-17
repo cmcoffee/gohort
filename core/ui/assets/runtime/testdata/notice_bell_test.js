@@ -78,7 +78,7 @@ check('following it reads the notice on the way',
 // Something waiting on the person opens over the page as the dashboard's
 // Waiting on you does, not by leaving it; a modified click still leaves.
 check('a waiting notice opens as a dialog over the page',
-  /it\.kind === 'blocked' && window\.uiOpenPanel[\s\S]{0,200}?preventDefault\(\)[\s\S]{0,200}?uiOpenPanel\(\{url: link, title: 'Waiting on you', item: true\}\)/.test(src));
+  /it\.kind === 'blocked' && window\.uiOpenPanel[\s\S]{0,200}?preventDefault\(\)[\s\S]{0,200}?uiOpenPanel\(\{url: link, title: 'Pending Requests', item: true\}\)/.test(src));
 check('a modified click is left to the link',
   /!\(ev\.metaKey \|\| ev\.ctrlKey \|\| ev\.shiftKey \|\| ev\.altKey\)/.test(src));
 

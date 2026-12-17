@@ -225,7 +225,7 @@ func TestEveryAuthoredAppIsARowInTheAdminList(t *testing.T) {
 	if weather.Page == nil || !strings.HasSuffix(weather.Settings, "control") && !strings.HasSuffix(weather.Settings, "controls") {
 		t.Fatalf("weather has a control and no page: %+v", weather)
 	}
-	if secs := weather.Page(); len(secs) != 1 || secs[0].Title != "Operator controls" {
+	if secs := weather.Page(); len(secs) != 1 || secs[0].Title != "Operator Controls" {
 		t.Errorf("weather's page: %+v", secs)
 	} else if st, ok := secs[0].Body.(ui.Stack); !ok || len(st.Children) == 0 {
 		t.Errorf("weather's controls are not on its page: %#v", secs[0].Body)

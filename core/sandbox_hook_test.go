@@ -707,7 +707,7 @@ func TestAProxyRefusedByTheWorkspaceNamesTheSetting(t *testing.T) {
 	go func() { b.Write([]byte(`{"method":"relay","params":{}}` + "\n")) }()
 	out, _ := io.ReadAll(b)
 	got := string(out)
-	for _, want := range []string{"HTTP/1.1 403", "network from this agent's workspace is Blocked", "Security page", "Anvil: Network, on a project's Settings page", "Agent security across the deployment"} {
+	for _, want := range []string{"HTTP/1.1 403", "network from this agent's workspace is Blocked", "Security page", "Anvil: Network, on a project's Settings page", "Deployment Security"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("missing %q in %q", want, got)
 		}

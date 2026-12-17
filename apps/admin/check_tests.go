@@ -381,7 +381,7 @@ func checkTestsPanel() ui.Component {
 	}
 	return ui.Subsection{
 		ID:    checkTestsAnchor,
-		Title: "Check tests",
+		Title: "Check Tests",
 		Subtitle: "Each check's test cases, with known right answers, asked of the worker, the Offload model and System One, side by side. " +
 			"Green right, red wrong; grey fail: no answer at all (an error or a timeout), which says nothing about the model's judgement; amber right, unsure: System One was right but its answer was not used (below its bar, or one the full check decides); grey wrong, unsure: wrong, but not used, so no harm.",
 		Detail: "Map the checks asks every case through the check's own code (the prompt it builds, the reply it reads) of each model in turn, so a row shows how they did on the same case, and gives each check to the cheapest model that got all its cases right twice in a row: a check one clean run short is run again straight away, so one press settles the map. " +

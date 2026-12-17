@@ -356,11 +356,11 @@ func handleDesktopSigninPage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ui.Page{
-		Title:     "Sign in the desktop app",
+		Title:     "Sign In the Desktop App",
 		ShowTitle: true,
 		MaxWidth:  "560px",
 		Sections: []ui.Section{{
-			Title:    "Sign in the Gohort desktop app as " + user + "?",
+			Title:    "Sign In the Gohort Desktop App as " + user + "?",
 			Subtitle: "Code: " + phrase + ". Confirm only if you just pressed Sign in on the desktop app on your computer and it shows this same code. If it does not, close this page: someone may be trying to sign their app in as you.",
 			Body: ui.FormPanel{
 				PostURL:     "/desktop/signin/confirm?code=" + url.QueryEscape(code),

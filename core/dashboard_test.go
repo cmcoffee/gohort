@@ -172,7 +172,7 @@ func TestTheCustomizePageGroupsCardsByKind(t *testing.T) {
 	for _, it := range got.Records {
 		groups = append(groups, it.Group+":"+it.Name)
 	}
-	want := "Running now:Running now Apps:Agents Apps:My Apps Apps:Notes My apps:Voidrunner Agents:Helper"
+	want := "Running Now:Running Now Apps:Agents Apps:My Apps Apps:Notes My apps:Voidrunner Agents:Helper"
 	if s := strings.Join(groups, " "); s != want {
 		t.Errorf("groups: %s", s)
 	}
@@ -333,7 +333,7 @@ func TestTheDashboardOutlinesTheSectionsCustomizeLists(t *testing.T) {
 		r.Method, r.Body = http.MethodPost, io.NopCloser(strings.NewReader(`{"shown": true}`))
 		host.handleDashboardShow(w, r)
 	}
-	want := "Featured:/home Running now:/_running Orchestrator:/knowledge Orchestrator:/bridges " +
+	want := "Featured:/home Running Now:/_running Orchestrator:/knowledge Orchestrator:/bridges " +
 		"Apps:/orchestrate Apps:/mail Apps:/apps Apps:/notes Apps:/wiki " +
 		"My apps:/apps/alpha My apps:/apps/beta Agents:/agents/helper :" + adminAppPath
 	if got := customizeBands(t, host); got != want {
@@ -366,7 +366,7 @@ func TestTheDashboardOutlinesTheSectionsCustomizeLists(t *testing.T) {
 	live := `<div class="cluster band live-band">`
 	if strings.Count(page, live) != 1 {
 		t.Error("Running now is not drawn exactly once as a live section")
-	} else if band := page[at(live):at(`cluster-head"><span>Orchestrator`)]; strings.Contains(band, "band-gear") || !strings.Contains(band, ">Running now<") {
+	} else if band := page[at(live):at(`cluster-head"><span>Orchestrator`)]; strings.Contains(band, "band-gear") || !strings.Contains(band, ">Running Now<") {
 		t.Errorf("Running now has a gear, or lost its title: %s", band)
 	}
 	if !(at(`href="/home/"`) < at(live) && at(live) < at(`cluster-head"><span>Orchestrator`) &&
@@ -398,7 +398,7 @@ func TestCustomizeOrdersEachBandAndNoCardLeavesIt(t *testing.T) {
 	if code != http.StatusNoContent {
 		t.Fatalf("saving the order: %d", code)
 	}
-	want := "Featured:/home Running now:/_running Orchestrator:/knowledge Orchestrator:/bridges " +
+	want := "Featured:/home Running Now:/_running Orchestrator:/knowledge Orchestrator:/bridges " +
 		"Apps:/wiki Apps:/mail Apps:/notes Apps:/orchestrate Apps:/apps " +
 		"My apps:/apps/beta My apps:/apps/alpha Agents:/agents/helper :" + adminAppPath
 	if got := customizeBands(t, host); got != want {
@@ -441,7 +441,7 @@ func TestOrderingMyAppsLeavesTheOrchestratorGroupInTabOrder(t *testing.T) {
 	if got := strings.Join(paths, " "); got != "/knowledge/ /bridges/" {
 		t.Errorf("the dashboard draws the group as %s", got)
 	}
-	if got := customizeBands(t, host); !strings.HasPrefix(got, "Featured:/home Running now:/_running Orchestrator:/knowledge Orchestrator:/bridges ") {
+	if got := customizeBands(t, host); !strings.HasPrefix(got, "Featured:/home Running Now:/_running Orchestrator:/knowledge Orchestrator:/bridges ") {
 		t.Errorf("Customize lists %s", got)
 	}
 }
@@ -587,7 +587,7 @@ func TestRunningNowLinksOnlyForWhoCanOpenIt(t *testing.T) {
 	if strings.Contains(p, `href="/monitor"`) {
 		t.Error("a viewer without the live sessions page is offered it")
 	}
-	if !strings.Contains(p, ">Running now<") || !strings.Contains(p, `data-live="/api/dashboard/running"`) {
+	if !strings.Contains(p, ">Running Now<") || !strings.Contains(p, `data-live="/api/dashboard/running"`) {
 		t.Error("the running card is missing")
 	}
 	if strings.Contains(p, "live-panel") || strings.Contains(p, "%LIVEHEAD%") {
@@ -597,7 +597,7 @@ func TestRunningNowLinksOnlyForWhoCanOpenIt(t *testing.T) {
 	// whose dashboard took its baseline before it arrived.
 	saveDashPrefs("bo", dashPrefs{SeenInit: true})
 	p = page("bo")
-	if at := strings.Index(p, ">Running now<"); at < 0 || strings.Contains(p[at:at+200], "card-new") {
+	if at := strings.Index(p, ">Running Now<"); at < 0 || strings.Contains(p[at:at+200], "card-new") {
 		t.Error("the running card is marked New")
 	}
 }

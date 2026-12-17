@@ -29,7 +29,7 @@ const ssoCertLife = 2 * 365 * 24 * time.Hour
 
 func (a *AdminApp) ssoSections() []ui.Section {
 	return []ui.Section{{
-		Title:    "Microsoft sign-in",
+		Title:    "Microsoft Sign-In",
 		Subtitle: "Let people sign in with their work Microsoft account (one Entra directory). Saved automatically as you edit.",
 		Detail: "In Microsoft Entra (portal.azure.com, App registrations), in this order:\n\n" +
 			"1. New registration: any name, \"Accounts in this organizational directory only\" (single tenant), redirect URI type Web, the Redirect URI shown below.\n" +

@@ -77,7 +77,7 @@ func machinesExtensionSection(r *http.Request, user string) (ui.Section, bool) {
 				// rather than an upload path.
 				ui.ModalButton{
 					Label:    "Import...",
-					Title:    "Bring in a machine somebody exported",
+					Title:    "Bring In a Machine Somebody Exported",
 					Subtitle: "Pick a .machine.json recipe. It lands as a machine of your own, a copy with its own id, and opens in the editor.",
 					Width:    "480px",
 					Body: ui.FormPanel{
@@ -104,7 +104,7 @@ func machinesExtensionSection(r *http.Request, user string) (ui.Section, bool) {
 					{Field: "name", Flex: 1},
 					{Field: "phases", Label: "Steps", Mute: true},
 					{Field: "status", Label: "State", Mute: true, Flex: 2},
-					{Field: "used_by_text", Label: "Used by", Mute: true, Flex: 2},
+					{Field: "used_by_text", Label: "Used By", Mute: true, Flex: 2},
 				},
 				RowActions: []ui.RowAction{
 					// Assignment from the LIST, the way Extensions › Tools does it.
@@ -304,7 +304,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 			JS(machinePreviewRefreshJS),
 		Sections: []ui.Section{
 			{
-				Title:    "The machine",
+				Title:    "The Machine",
 				Group:    railSteps,
 				Wide:     true,
 				Subtitle: "Its name, and where a new conversation begins.",
@@ -352,7 +352,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 	// rehearsal and the agents that carry it sit apart from the cost.
 	page.Sections = append(page.Sections, []ui.Section{
 		{
-			Title:    "Add a step",
+			Title:    "Add a Step",
 			Group:    railSteps,
 			Wide:     true,
 			Subtitle: "Name it and say what it does; wire it up in its own section afterwards, where every option is real.",
@@ -366,7 +366,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		// ever show its configuration — you authored twelve fields per
 		// step and then opened a chat and hoped.
 		{
-			Title:    "Try it",
+			Title:    "Test Run",
 			Group:    railTry,
 			Wide:     true,
 			Subtitle: "Hold a rehearsal conversation with it: send a message and watch where it goes.",
@@ -380,12 +380,12 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		// withoutEmptySections.
 		inRailGroup(railTry, unattendedRunSection(def)),
 		{
-			// "Assign to agents", matching the button that does the
+			// "Assign to Agents", matching the button that does the
 			// same job from the list. The heading used to ask a
 			// question ("Who runs it"), which describes the state and
 			// leaves you to work out that the checklist under it
 			// CHANGES that state.
-			Title: "Assign to agents",
+			Title: "Assign to Agents",
 			Group: railTry,
 			Wide:  true,
 			Subtitle: "An unattached machine does nothing: an agent has to carry it into its conversations. " +
@@ -405,7 +405,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 			// steps cost a model call and which turns pay a guard check,
 			// and the person choosing between one step and three should
 			// see the price where they are choosing.
-			Title:    "What a turn costs",
+			Title:    "What a Turn Costs",
 			Group:    railChecks,
 			Wide:     true,
 			Subtitle: costText(def),
@@ -416,7 +416,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		// Extensions row already said how much was outstanding before
 		// you opened it.
 		{
-			Title: "Worth a look",
+			Title: "Warnings",
 			Group: railChecks,
 			// Separate from the checklist below, and phrased as a
 			// suggestion: this reads prompt wording, which is a guess
@@ -431,7 +431,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 			}),
 		},
 		{
-			Title: "What is still missing",
+			Title: "What Is Still Missing",
 			Group: railChecks,
 			// Validate's own findings, phrased as work remaining. A
 			// machine mid-build has problems by definition; reporting
@@ -455,12 +455,12 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 		// Attaching it to agents is the owner's: the agents are theirs.
 		kept := page.Sections[:0]
 		for _, sec := range page.Sections {
-			if sec.Title != "Assign to agents" {
+			if sec.Title != "Assign to Agents" {
 				kept = append(kept, sec)
 			}
 		}
 		page.Sections = append(kept, ui.Section{
-			Title:    "Shared with you to edit",
+			Title:    "Shared With You to Edit",
 			Group:    railSharing,
 			Subtitle: defOwner + " shared this machine with you and lets you change it. Your changes are to " + defOwner + "'s copy, which everyone it is shared with runs; who it is shared with, the agents that carry it, and deleting it stay " + defOwner + "'s.",
 		})
@@ -473,7 +473,7 @@ func (T *OrchestrateApp) handleMachinePage(w http.ResponseWriter, r *http.Reques
 	// Share with users — the owner's decision, so the section exists only on
 	// the owner's page. A recipient gets the note on theirs instead.
 	page.Sections = append(page.Sections, ui.Section{
-		Title:    "Who may run this machine",
+		Title:    "Sharing",
 		Group:    railSharing,
 		Subtitle: recipeShareSubtitle("machine", def.Published, publishPending(machinePromotionKind, def.Owner, def.Name)),
 		Detail: "They run YOUR procedure against THEIR agents, tools and credentials: nothing of yours travels with the share, and nothing of theirs comes back. " +
@@ -552,7 +552,7 @@ func (T *OrchestrateApp) serveSharedMachinePage(w http.ResponseWriter, r *http.R
 			ClientAction("machine_try_reset", machineTryResetJS).
 			ClientAction("machine_duplicate", orchJS(machineDuplicateJS)),
 		Sections: []ui.Section{{
-			Title: "Shared with you",
+			Title: "Shared With You",
 			Wide:  true,
 			Subtitle: owner + " shared this machine with you. You can run it, put it on a timetable, let your agents dispatch it, and duplicate it; " +
 				"the definition stays theirs, and every run happens against your own agents, tools and credentials rather than " + owner + "'s.",
@@ -584,7 +584,7 @@ func (T *OrchestrateApp) serveSharedMachinePage(w http.ResponseWriter, r *http.R
 		})
 	}
 	page.Sections = append(page.Sections, ui.Section{
-		Title:    "Try it",
+		Title:    "Test Run",
 		Wide:     true,
 		Subtitle: "Hold a rehearsal conversation with it: send a message and watch where it goes.",
 		Detail:   "Real driver, no tools, and the step it lands in is not run: it shows the PATH, not the answer.",
@@ -697,7 +697,7 @@ func machineLastChangeSection(def MachineDef) ui.Section {
 		return ui.Section{}
 	}
 	return ui.Section{
-		Title:    "Last change",
+		Title:    "Last Change",
 		Wide:     true,
 		Subtitle: "The last change Builder proposed and you applied is in place, and the version before it is kept.",
 		Detail:   "Undo puts that version back. Every version is also in the machine's history.",

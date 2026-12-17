@@ -64,7 +64,7 @@
   function showPreview(opts, p, text, filename) {
     var n = p.would_import || 0, s = p.would_skip || 0;
     window.uiOpenModal({
-      title: 'Import preview',
+      title: 'Import Preview',
       subtitle: filename + ', nothing has been imported yet. ' +
         (opts.subtitle || 'Everything imported lands as a draft for review; a name that already exists is skipped.'),
       width: '760px',

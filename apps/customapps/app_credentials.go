@@ -462,7 +462,7 @@ func reachSection(spec AppSpec, user, owner, base string) *ui.Section {
 	}
 	ownServers := []ui.SelectOption{ownServer, ownWithhold}
 	return &ui.Section{
-		Title:    "What it reaches",
+		Title:    "What It Reaches",
 		Subtitle: "Your credentials and sign-ins this app uses, and how it lends each to the people you share it with.",
 		Detail: "When someone else uses the app, its scripts reach your credentials as THEM: their own account first, then yours as chosen here. " +
 			"Mine for reads is the usual one: they read with your key, and a write waits for their own account (Extensions, Connected accounts). " +

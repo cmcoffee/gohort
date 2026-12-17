@@ -140,7 +140,7 @@ func (p *panes) page(path string) []ui.Section {
 	}}
 	if len(RouteStagesForApp(path)) > 0 {
 		secs = append(secs, ui.Section{
-			Title:    "Model routing",
+			Title:    "Model Routing",
 			Subtitle: "The model tier each of its steps runs on. The same dials as LLMs › LLM Routing: a change in one is in the other.",
 			Body:     routingTable(path, []string{"api/routing"}),
 		})
@@ -163,7 +163,7 @@ func (p *panes) page(path string) []ui.Section {
 	// it on the tab it already lives on.
 	if len(p.elsewhere(path)) > 0 {
 		secs = append(secs, ui.Section{
-			Title:    "Other settings",
+			Title:    "Other Settings",
 			Subtitle: "Settings it keeps on other tabs. Each link opens the tab it is on.",
 			Body: ui.Table{
 				Source: appPanelsSource(path),

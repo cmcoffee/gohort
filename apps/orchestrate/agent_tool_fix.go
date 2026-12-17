@@ -602,7 +602,7 @@ func (T *OrchestrateApp) agentToolFixResolve(c *jsonapi.Call, _ struct{}) (any, 
 // toolFixMaintainerSection is the maintainer editor's "Fix a tool".
 func toolFixMaintainerSection(src, owner string) ui.Section {
 	return ui.Section{
-		Title:    "Fix a tool",
+		Title:    "Fix a Tool",
 		Wide:     true,
 		Subtitle: "When one of its tools breaks and " + owner + " is away: a fix everybody but " + owner + " runs at once, until " + owner + " keeps or discards it.",
 		Detail: "Your fix runs under the tool's own name, so every setting " + owner + " made for it on this agent still holds. It runs only where a call cannot write as anybody but the person running it: reads on " + owner + "'s key, writes on their own account. Anyone " + owner + " lent the key to with writes, and " + owner + "'s own runs, keep the tool as it is. " +
@@ -634,7 +634,7 @@ func toolFixMaintainerSection(src, owner string) ui.Section {
 // toolFixOwnerSection is the owner's "Fixes from maintainers".
 func toolFixOwnerSection(src string) ui.Section {
 	return ui.Section{
-		Title:    "Fixes from maintainers",
+		Title:    "Fixes From Maintainers",
 		Indent:   1,
 		Wide:     true,
 		Subtitle: "Fixes of your tools a maintainer made: people using this agent run them until you keep or discard them, except you and anyone you lent the key to with writes.",

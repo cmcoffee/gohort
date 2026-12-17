@@ -27,7 +27,7 @@ changes as you make them.
 Open the agent and choose **Agent › Share**. It opens the **Share** tab of the
 agent's Security page:
 
-- **Who may run this agent**: the people, teams or Everyone who may use it.
+- **Sharing**: the people, teams or Everyone who may use it.
 - **Who may maintain this agent**: people who adjust it for you (see
   [Maintainers](#maintainers)).
 - **What a recipient sees**: which of your memory layers travel with it

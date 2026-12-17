@@ -122,8 +122,8 @@ func (c *toolCtx) packageInstallRefusal(ctx context.Context, command string) str
 	}
 	if strings.Contains(r.detail, workspaceNetworkBlocked) {
 		return fmt.Sprintf("NOT STARTED: Anvil's network is turned off, so %s cannot download anything. "+
-			"Tell the person this first, plainly, and how to turn it on: open this project's Settings (/anvil/project?id=%s) and set \"Network, for all your Anvil projects\" to Allowed, then ask again. "+
-			"If that setting is not offered, an administrator has limited it, under Admin, Agent security across the deployment. "+
+			"Tell the person this first, plainly, and how to turn it on: open this project's Settings (/anvil/project?id=%s) and set \"Project Network\" to Allowed, then ask again. "+
+			"If that setting is not offered, an administrator has limited it, under Admin, Deployment Security. "+
 			"Do not suggest an outage or retrying before then: nothing will download until it is on.", manager, url.QueryEscape(c.project.ID))
 	}
 	return fmt.Sprintf("NOT STARTED. Package installs do not work in this sandbox right now: %s could not reach its registry. What it said:\n%s\n"+

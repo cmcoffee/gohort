@@ -642,7 +642,7 @@ func (T *OrchestrateApp) serveAppOwnedPage(w http.ResponseWriter, r *http.Reques
 				URL: T.WebPath() + "/?agent=seed-builder&intake.action=Change&intake.kind=App&intake.target=" + url.QueryEscape(slug)})
 	}
 	sec := ui.Section{
-		Title: "Part of the app " + app,
+		Title: "Part of the App " + app,
 		Subtitle: "This " + kind + " is " + app + "'s and lives inside it: the app runs it, and it changes only with Builder or Anvil, " +
 			"which run the app's checks and keep its history. Deleting the app deletes it too.",
 	}

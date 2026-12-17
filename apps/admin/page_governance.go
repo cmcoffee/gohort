@@ -19,7 +19,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 		// The trail those decisions leave, and what queries leaving say.
 		outboundRecordSection(),
 		{
-			Title:    "User-owned credentials",
+			Title:    "User-Owned Credentials",
 			Subtitle: "Credentials users create for themselves, on their Extensions page.",
 			Detail: "The admin API Credentials list above shows only GLOBAL creds, so without this the admin plane is blind to these.\n\n" +
 				"The Lent column is the one to read first. A READ lend returns data the borrower could have asked the owner for; a WRITE lend arrives at the far end as the OWNER, so the page says they edited it and only the dispatch ledger records who actually made the call.\n\n" +
@@ -72,7 +72,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 		personalMCPServersSection(),
 		personalTeamsBotsSection(),
 		{
-			Title:    "Shared tools",
+			Title:    "Shared Tools",
 			Subtitle: "Tools their owners have shared with Everyone: who may add each, and the version they run.",
 			Detail: "A tool reaches other people through its owner's share list: people they name, a team, or Everyone. Everyone is the one an administrator agrees to, and those tools are listed here.\n\n" +
 				"Shared is not loaded. Each user opts in from their own Extensions catalog and picks which of their agents load it, which is their business and not shown here: an admin who wants somebody to stop using a tool takes away the permission rather than the preference. Access does that for one person; Unshare does it for everybody.\n\n" +
@@ -153,7 +153,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "User-owned agents",
+			Title:    "User-Owned Agents",
 			Subtitle: "Agents users create, and optionally peer-share with specific other users.",
 			Detail:   "Sharing is the owner's to decide, and Everyone theirs to ask for; this is the admin's audit and take-back. A shared agent runs in its owner's context with each recipient's own credentials, so no secret travels.\n\nRevoke share clears the recipient list; the owner keeps the agent. An agent shared with Everyone is taken back under Sharing, Shared with everyone, beside every other kind shared that way.",
 			Body: ui.Table{
@@ -182,7 +182,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "User-owned pipelines",
+			Title:    "User-Owned Pipelines",
 			Subtitle: "Pipelines users author, and optionally peer-share.",
 			Detail:   "The same audit as agents above, for the other half of the user plane: a share you cannot see is a share you cannot govern.\n\nA shared pipeline is a RECIPE. Recipients run the owner's definition against their own agents, tools and credentials, and cannot edit it. Revoke clears the recipient list; the owner keeps the pipeline.",
 			Body: ui.Table{
@@ -223,7 +223,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "User-owned machines",
+			Title:    "User-Owned Machines",
 			Subtitle: "Machines users author, and optionally peer-share.",
 			Detail:   "The third kind in the user plane, governed exactly like the other two.\n\nA shared machine is a PROCEDURE. Recipients run the owner's definition against their own agents, tools and credentials, and cannot edit it. A machine marked Runs can be put on a timetable or dispatched by an agent; the rest are only ever reached by a person talking to them.\n\nRevoke clears the recipient list; the owner keeps the machine.",
 			Body: ui.Table{
@@ -256,7 +256,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "Requests to share",
+			Title:    "Requests to Share",
 			Subtitle: "What owners have asked to share with Everyone, waiting for your decision.",
 			Detail: "Approve a tool request to share it with Everyone: each user then adds it from their Extensions page. A tool request marked Update asks for a shared tool's next version: Review shows what changes, and approving it changes what every user who added the tool runs. What you approve is the definition as it was when the owner asked.\n\n" +
 				"Approve an app request to share it with every signed-in user: each gets their own copy, and its scripts run with the owner's credentials, which is why an admin sees it first.\n\n" +
@@ -329,7 +329,7 @@ func (a *AdminApp) governanceSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "Shared with everyone",
+			Title:    "Shared With Everyone",
 			Subtitle: "Agents, pipelines, machines, skills, knowledge, apps and guides their owners have shared with Everyone.",
 			Detail: "Each was shared by its owner, or by you approving their request. Take back ends the sharing and leaves the thing with its owner: an agent, pipeline or machine loses Everyone and keeps the people and teams its owner named, a skill or a collection returns to its owner's own list with nobody else on it, an app stops being shared with every signed-in user, and a guide loses Everyone. Nothing is deleted, and the owner gets a notice saying so.\n\n" +
 				"Tools are listed under Tools & Skills > Shared tools, with their own way to take one back.",

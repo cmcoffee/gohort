@@ -424,8 +424,8 @@ func TestEditorPageLeadsWithTheMachine(t *testing.T) {
 	// section — so "the machine comes first" is about where the criticism
 	// sits relative to the phase sections, not a literal "Steps" title.
 	steps := strings.Index(body, `Title:    p.Name,`)
-	missing := strings.Index(body, `Title: "What is still missing"`)
-	advice := strings.Index(body, `Title: "Worth a look"`)
+	missing := strings.Index(body, `Title: "What Is Still Missing"`)
+	advice := strings.Index(body, `Title: "Warnings"`)
 	if steps < 0 || missing < 0 || advice < 0 {
 		t.Fatal("expected sections are missing")
 	}
@@ -1200,9 +1200,9 @@ func TestTheWholeEditorPageRenders(t *testing.T) {
 
 	// Every section the page promises, and one per step.
 	for _, want := range []string{
-		"The machine", "triage", "dig", "log check", "answer",
-		"Add a step", "Try it", "What a turn costs",
-		"Assign to agents", "Worth a look", "What is still missing",
+		"The Machine", "triage", "dig", "log check", "answer",
+		"Add a Step", "Test Run", "What a Turn Costs",
+		"Assign to Agents", "Warnings", "What Is Still Missing",
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("the page is missing %q", want)

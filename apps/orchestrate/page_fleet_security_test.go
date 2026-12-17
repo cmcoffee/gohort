@@ -85,7 +85,7 @@ func TestTheFleetPageRendersWithNothingSet(t *testing.T) {
 	if w.Code != http.StatusOK {
 		t.Fatalf("the fleet page does not render: %d %s", w.Code, w.Body.String())
 	}
-	if !strings.Contains(w.Body.String(), "all agents") {
+	if !strings.Contains(w.Body.String(), "All Agents") {
 		t.Error("the page does not say what it is about")
 	}
 }

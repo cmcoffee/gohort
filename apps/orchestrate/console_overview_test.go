@@ -46,8 +46,8 @@ func TestNavMenusAreNamedAndScoped(t *testing.T) {
 		{"Scheduler", "Fleet"},
 		{"Runs", "Fleet"},
 		{"Spend", "Fleet"},
-		{"Guardrail blocks", "Fleet"},
-		{"Broken tools", "Fleet"},
+		{"Guardrail Blocks", "Fleet"},
+		{"Broken Tools", "Fleet"},
 	}
 	if len(entries) != len(want) {
 		t.Fatalf("the nav has %d menu entries, expected %d:\n%s", len(entries), len(want), navSummary(entries))
@@ -310,7 +310,7 @@ func TestOverviewCardsCarrySectionsAndRunMarkers(t *testing.T) {
 		t.Fatal(err)
 	}
 	body := string(raw)
-	for _, want := range []string{`"_section":"At a glance"`, `"_run":true`, `"_id":"run-1"`} {
+	for _, want := range []string{`"_section":"At a Glance"`, `"_run":true`, `"_id":"run-1"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("missing %s from the wire form:\n%s", want, body)
 		}

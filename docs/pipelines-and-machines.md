@@ -41,7 +41,7 @@ kept under its name, and a later stage reads it in its instructions:
 | **Panel** | Several voices on one question in parallel, for up to four rounds, each round reading the last. A voice is one of your agents, or a role ("the skeptic") the model plays |
 | **Machine** | Runs a whole machine as one stage, such as once per item of a fanout |
 
-**Add a stage** offers the first eight. Panel and Machine stages are written
+**Add a Stage** offers the first eight. Panel and Machine stages are written
 through Builder or ✨ Get assistance.
 
 A stage can declare **typed output fields** (a list, a number, a yes/no), so
@@ -67,16 +67,16 @@ skeptic review the draft".
 - **The pipeline**: its name and what it is for, with **Version history** and
   **Duplicate** (a copy to experiment on).
 - **One section per stage**, with only the settings that kind of stage has,
-  and **Add a stage**.
+  and **Add a Stage**.
 - **Run it**: a real run, with each stage streaming in as it finishes. A
   finished run can offer follow-ups: further pipelines run from its result.
 - **What a run costs**: worked out from the definition before you pay for a
   run.
-- **What it will do** and **Worth a look**: what the definition says, and
+- **What It Will Do** and **Warnings**: what the definition says, and
   what it looks like it might not have meant. Neither refuses a save.
-- **Assign to agents**: tick the agents that get it as `run_<name>`. An
+- **Assign to Agents**: tick the agents that get it as `run_<name>`. An
   agent can hold several pipelines. One assigned to nothing does nothing.
-- **Who may run this pipeline**: share it (see [Sharing](sharing.md)). A
+- **Sharing**: share it (see [Sharing](sharing.md)). A
   person you share it with runs it against their own agents, tools and
   credentials, not yours; **Can edit** lets them change it too.
 
@@ -131,14 +131,14 @@ independent evidence.
 ### The machine's page
 
 - **The machine**: its name, and where a new conversation begins.
-- **One section per step**, and **Add a step**.
+- **One section per step**, and **Add a Step**.
 - **Try it**: a rehearsal conversation. Send a message and watch which step it
   lands in; keep sending to see a guard fire or a handoff happen. It shows the
   path, not the answer.
-- **What a turn costs**, **Worth a look** and **What is still missing**.
-- **Assign to agents**: an agent runs one machine at a time, so ticking an
+- **What a Turn Costs**, **Warnings** and **What Is Still Missing**.
+- **Assign to Agents**: an agent runs one machine at a time, so ticking an
   agent that runs another moves it to this one.
-- **Who may run this machine**: share it, as for a pipeline.
+- **Sharing**: share it, as for a pipeline.
 
 On an agent's page, **Configure › Machines** sets the agent's machine.
 

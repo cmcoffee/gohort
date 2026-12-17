@@ -70,7 +70,7 @@ func pipelinesExtensionSection(r *http.Request, user string) (ui.Section, bool) 
 				// its contents, so this is a form rather than an upload.
 				ui.ModalButton{
 					Label:    "Import...",
-					Title:    "Bring in a pipeline somebody exported",
+					Title:    "Bring In a Pipeline Somebody Exported",
 					Subtitle: "Pick a .pipeline.json recipe. It lands as a pipeline of your own, with its own id.",
 					Width:    "480px",
 					Body: ui.FormPanel{
@@ -189,7 +189,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 			JS(pipelineMapHereJS).
 			ClientAction("pipeline_duplicate", orchJS(pipelineDuplicateJS)),
 		Sections: []ui.Section{{
-			Title:    "The pipeline",
+			Title:    "The Pipeline",
 			Group:    railSteps,
 			Wide:     true,
 			Subtitle: "Its name and what it is for.",
@@ -236,7 +236,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 		// button by pointing at its own endpoints rather than growing a
 		// second, worse version of them.
 		ui.Section{
-			Title:    "Run it",
+			Title:    "Run It",
 			Group:    railTry,
 			Wide:     true,
 			NoChrome: true, // the panel manages its own layout
@@ -274,7 +274,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 		// nothing is a tool no agent has, which is the single most
 		// useful fact about one and was read-only.
 		ui.Section{
-			Title: "Assign to agents",
+			Title: "Assign to Agents",
 			Group: railTry,
 			Wide:  true,
 			Subtitle: "A pipeline reaches an agent as a tool named run_" + strings.ToLower(strings.ReplaceAll(def.Name, " ", "_")) + ". " +
@@ -293,7 +293,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 			// Derived, not written: the definition knows which stages
 			// call a model, and a fanout or a loop turns one line of a
 			// stage list into twelve calls.
-			Title:    "What a run costs",
+			Title:    "What a Run Costs",
 			Group:    railChecks,
 			Wide:     true,
 			Subtitle: "Before you pay for one: worked out from the definition, not from a run.",
@@ -304,7 +304,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 			},
 		},
 		ui.Section{
-			Title:    "What it will do",
+			Title:    "What It Will Do",
 			Group:    railChecks,
 			Wide:     true,
 			Subtitle: "Worked out from the definition, without running anything.",
@@ -316,7 +316,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 			},
 		},
 		ui.Section{
-			Title:    "Worth a look",
+			Title:    "Warnings",
 			Group:    railChecks,
 			Wide:     true,
 			Subtitle: "Nothing here refuses a save. It is what the pipeline looks like it might not have meant.",
@@ -332,7 +332,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 	// picker you cannot use is a page that has to explain itself twice.
 	if mine {
 		page.Sections = append(page.Sections, ui.Section{
-			Title:    "Who may run this pipeline",
+			Title:    "Sharing",
 			Group:    railSharing,
 			Subtitle: recipeShareSubtitle("pipeline", def.Published, publishPending(pipelinePromotionKind, def.Owner, def.Name)),
 			Detail: "They run YOUR recipe against THEIR agents, tools and credentials: nothing of yours travels with the share, and nothing of theirs comes back. " +
@@ -363,7 +363,7 @@ func (T *OrchestrateApp) handlePipelinePage(w http.ResponseWriter, r *http.Reque
 			can = " You can run it, duplicate it and change it: your changes are to " + defOwner + "'s copy, which everyone it is shared with runs. Who it is shared with, the agents that carry it and deleting it stay theirs"
 		}
 		page.Sections = append(page.Sections, ui.Section{
-			Title:    "Shared with you",
+			Title:    "Shared With You",
 			Group:    railSharing,
 			Subtitle: who + can + ", and it runs against your own agents, tools and credentials rather than " + defOwner + "'s.",
 		})
@@ -452,7 +452,7 @@ func pipelineLastChangeSection(def PipelineDef) ui.Section {
 		return ui.Section{}
 	}
 	return ui.Section{
-		Title:    "Last change",
+		Title:    "Last Change",
 		Wide:     true,
 		Subtitle: "The last change Builder proposed and you applied is in place, and the version before it is kept.",
 		Detail:   "Undo puts that version back. Every version is also in the pipeline's history.",
@@ -680,7 +680,7 @@ func pipelineStageSections(def PipelineDef, cat editorCatalog) []ui.Section {
 	}
 	// The add form, last, so the rail ends where a new stage would go.
 	out = append(out, ui.Section{
-		Title:    "Add a stage",
+		Title:    "Add a Stage",
 		Wide:     true,
 		Subtitle: "It lands at the end. Wire it up afterwards, where every option is a real stage.",
 		Body: ui.FormPanel{
@@ -953,7 +953,7 @@ func pipelineBodySections(def PipelineDef, parent PipelineStage, base string, ca
 		})
 	}
 	out = append(out, ui.Section{
-		Title:    bodyStageSectionTitle(parent.Name, "add a step"),
+		Title:    bodyStageSectionTitle(parent.Name, "Add a Step"),
 		Wide:     true,
 		Indent:   1,
 		Subtitle: "It lands at the end of " + strconv.Quote(parent.Name) + "'s body. Wire it up afterwards, where every option is real.",

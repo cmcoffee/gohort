@@ -126,7 +126,7 @@ func memorySection(spec AppSpec, base string) *ui.Section {
 		},
 	)
 	return &ui.Section{
-		Title:    "What it remembers",
+		Title:    "Memory",
 		Subtitle: "What this app's agents remember about you. Only you see this: what it remembers about anyone else is theirs.",
 		Body:     ui.Stack{Children: parts},
 	}
@@ -143,7 +143,7 @@ func changeSection(spec AppSpec, user, owner string) *ui.Section {
 		return nil
 	}
 	return &ui.Section{
-		Title:    "Change it",
+		Title:    "Edit Memory",
 		Subtitle: "Builder changes the app for you: its page, scripts, agents and tools, with its checks and history.",
 		Body:     ui.Toolbar{Actions: []ui.ToolbarAction{{Label: "Change with Builder", Method: "GET", URL: link}}},
 	}

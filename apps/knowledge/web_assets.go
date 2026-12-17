@@ -964,7 +964,7 @@ const documentsDetailAssets = `<style>
     }
     inpX.addEventListener('input', describe);
     var modal = window.uiOpenModal({
-      title: 'Paste into this collection',
+      title: 'Paste Into This Collection',
       width: 'min(880px, 96vw)',
       subtitle: 'One document, named by its title. Paste again under the same title to replace it.',
       actions: [
@@ -1065,7 +1065,7 @@ const documentsDetailAssets = `<style>
     }).then(function(out) {
       clearInterval(timer); btn.textContent = orig; btn.disabled = false;
       st.textContent = '';
-      window.uiOpenSimpleModal({title: 'Collection audit', width: '720px', mount: function(body) {
+      window.uiOpenSimpleModal({title: 'Collection Audit', width: '720px', mount: function(body) {
         var md = document.createElement('div'); md.className = 'docs-audit-report';
         body.appendChild(md);
         window.uiRenderMarkdown(md, (out && out.report) || '_(no report)_');

@@ -471,7 +471,7 @@ func fixWalkButton() ui.ModalButton {
 	p.Walk = &ui.AssistWalk{Source: "api/system-deps?fix=1", Label: "enables", Empty: "Every job here can run on this machine."}
 	return ui.ModalButton{
 		Label: "✨ Need help with what cannot run here?", Align: "left", Width: ui.AssistWidth,
-		Title:    "Help with what cannot run here",
+		Title:    "Help With What Cannot Run Here",
 		Subtitle: "One job after another: a flow of tools you have, on the left, with help on the right. Each saves off: test it from its row, then turn it on.",
 		Body:     p,
 	}

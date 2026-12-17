@@ -188,7 +188,7 @@ func (T *MCPServer) handleStatusPage(w http.ResponseWriter, r *http.Request) {
 		BackURL:   "/",
 		MaxWidth:  "800px",
 		Sections: []ui.Section{{
-			Title:    "Inbound MCP endpoint",
+			Title:    "Inbound MCP Endpoint",
 			Subtitle: "Point an MCP client at the endpoint below and authenticate with an access token.",
 			Detail:   "The transport is Streamable HTTP. Create a personal access token on your Account page and send it in the X-API-Key header. The client can then dispatch to your agents via tools/call.",
 			Body: ui.DisplayPanel{

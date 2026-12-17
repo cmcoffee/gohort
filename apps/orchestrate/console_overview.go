@@ -72,11 +72,11 @@ const cardTextMax = 1000
 // Section headings. Named once so the two panes agree on what a section is
 // called and a heading cannot drift between them.
 const (
-	secGlance    = "At a glance"
-	secRuns      = "Recent runs"
-	secStanding  = "Standing work"
-	secAttention = "Needs attention"
-	secSpend     = "Spend by agent"
+	secGlance    = "At a Glance"
+	secRuns      = "Recent Runs"
+	secStanding  = "Standing Work"
+	secAttention = "Needs Attention"
+	secSpend     = "Spend by Agent"
 )
 
 // overviewRunLimit bounds the ledger scan behind both panes. Runs are read

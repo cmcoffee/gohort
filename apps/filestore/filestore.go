@@ -82,7 +82,7 @@ func init() {
 	registerRetentionMaintenance(app)
 	registerEvidenceMaintenance(app)
 	RegisterAgentGrantor(AgentGrantor{
-		Name: "filestore", Label: "File stores",
+		Name: "filestore", Label: "File Stores",
 		Granted: func(user, agentID string) []AgentGrant {
 			return registeredFileStoreApp.grantsFor(user, agentID)
 		},
@@ -280,5 +280,5 @@ func (T *FileStoreApp) Main() error {
 // keeps it off the dashboard: the section is reached from admin.
 func (T *FileStoreApp) WebPath() string { return "/filestore" }
 func (T *FileStoreApp) WebHidden() bool { return true }
-func (T *FileStoreApp) WebName() string { return "File stores" }
+func (T *FileStoreApp) WebName() string { return "File Stores" }
 func (T *FileStoreApp) WebDesc() string { return "Folders on this server an agent can search." }

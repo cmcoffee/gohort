@@ -108,7 +108,7 @@ func TestTheOwnerChoosesHowTheAppLendsEachCredential(t *testing.T) {
 	if _, got := rows("alice"); len(got) != 2 || got[0]["name"] != "other" || !strings.Contains(got[0]["how"].(string), "used since") {
 		t.Errorf("after a run used another: %v", got)
 	}
-	if !strings.Contains(appAs(t, T, spec, "alice", httptest.NewRequest(http.MethodGet, "/apps/prep/_settings", nil)).Body.String(), "What it reaches") {
+	if !strings.Contains(appAs(t, T, spec, "alice", httptest.NewRequest(http.MethodGet, "/apps/prep/_settings", nil)).Body.String(), "What It Reaches") {
 		t.Error("the Settings page has no What it reaches")
 	}
 	T.deleteApp("alice", "prep")

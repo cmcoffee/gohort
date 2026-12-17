@@ -51,17 +51,17 @@ func TestTheAgentEditorDrawsTheSectionsEachKindHas(t *testing.T) {
 		has, lack []string
 	}{
 		{"/agent/new", "", []string{title("New agent"), title("Agent"), `"templates":`},
-			[]string{title("Picture library"), title("Delete agent")}},
+			[]string{title("Picture Library"), title("Delete Agent")}},
 		{"/agent/new?owned_by=a-main", "", []string{title("New sub-agent"), title("Sub-agent"), `"field":"owned_by","type":"hidden","default":"a-main"`},
-			[]string{title("Intake form"), `"templates":`}},
-		{"/agent/a-main", "a-main", []string{title("Edit agent"), title("Intake form"), title("Picture library"),
-			title("What it reaches"), "Built from the ", title("Delete agent"),
+			[]string{title("Intake Form"), `"templates":`}},
+		{"/agent/a-main", "a-main", []string{title("Edit agent"), title("Intake Form"), title("Picture Library"),
+			title("What It Reaches"), "Built From the ", title("Delete Agent"),
 			`"back_url":"..?agent=a-main"`},
 			[]string{`"templates":`, title("Move")}},
-		{"/agent/a-child", "a-child", []string{title("Edit sub-agent"), title("Picture library"), title("Delete agent")},
-			[]string{title("Intake form"), title("What it reaches")}},
+		{"/agent/a-child", "a-child", []string{title("Edit sub-agent"), title("Picture Library"), title("Delete Agent")},
+			[]string{title("Intake Form"), title("What It Reaches")}},
 		{"/agent/seed-builder", "seed-builder", []string{title("Edit agent")},
-			[]string{title("What it reaches"), title("Delete agent"), "Built from the"}},
+			[]string{title("What It Reaches"), title("Delete Agent"), "Built From the"}},
 	} {
 		page := render(c.url, c.id)
 		for _, want := range c.has {

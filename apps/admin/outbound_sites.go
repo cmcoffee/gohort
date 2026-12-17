@@ -174,13 +174,13 @@ func packageSourceRemove(confirm string) ui.RowAction {
 // defaults, on the Oversight tab after the sites agents may send to.
 func packageSourcesSection() ui.Section {
 	return ui.Section{
-		Title:    "Package sources",
+		Title:    "Package Sources",
 		Subtitle: "Sites a command may download from through gohort's proxy without asking anyone: where npm, pip, go, cargo and gem fetch packages.",
 		Detail: "A command in the sandbox has no network of its own. Package installers reach the internet through gohort's proxy, which connects only to the sites listed here and to sites an owner has trusted for their agent. Any other connection is refused, and the command is told which site and who can allow it.\n\n" +
 			"A site covers that exact name, not others under the same domain. A Never under Sites agents may send to still wins over these lists, and an agent whose workspace may not open connections reaches none of them.",
 		Body: ui.Stack{Children: []ui.Component{
 			ui.Subsection{
-				Title:    "Built-in",
+				Title:    "Built-In",
 				Subtitle: "Come with gohort and stay current with each release. Removing one stops installs that need it, for everybody, until it is restored.",
 				Body: ui.Stack{Children: []ui.Component{
 					ui.Table{
@@ -198,7 +198,7 @@ func packageSourcesSection() ui.Section {
 				}},
 			},
 			ui.Subsection{
-				Title:    "Added by an administrator",
+				Title:    "Added by an Administrator",
 				Subtitle: "Sites this deployment trusts beyond the built-ins, such as a company mirror.",
 				Body: ui.Stack{Children: []ui.Component{
 					ui.Table{
@@ -310,7 +310,7 @@ var adminSiteChoices = []ui.SelectOption{
 // capabilities above it).
 func outboundSitesSection() ui.Section {
 	return ui.Section{
-		Title:    "Sites agents may send to",
+		Title:    "Sites Agents May Send To",
 		Subtitle: "For every user: Never refuses a site for everyone, Always allow trusts it for everyone. A site not listed is each owner's to decide.",
 		Detail: "Covers what each owner's own list covers: a POST, PUT, PATCH or DELETE to a site none of the user's API credentials cover, from fetch_url, an api tool or a script, and an HTTPS connection through a script's proxy (pip, npm, Python requests), where gohort cannot see whether it reads or uploads. Reads are not checked.\n\n" +
 			"Never here wins over everything: an owner's Always allow and the package sources below. Always allow here gives way to an owner who set the site to Never for their own agents.\n\n" +

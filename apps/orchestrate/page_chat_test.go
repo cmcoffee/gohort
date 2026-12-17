@@ -94,7 +94,7 @@ func TestTheChatPageIsAssembledInSteps(t *testing.T) {
 
 	// The agent's own menu, then the fleet's.
 	nav := navItemsOf(t, body)
-	if len(nav) < 2 || nav[0].Label != "Overview" || nav[0].Menu != "Manage" || nav[len(nav)-1].Label != "Broken tools" || nav[len(nav)-1].Menu != "Fleet" {
+	if len(nav) < 2 || nav[0].Label != "Overview" || nav[0].Menu != "Manage" || nav[len(nav)-1].Label != "Broken Tools" || nav[len(nav)-1].Menu != "Fleet" {
 		t.Errorf("menu order: first %+v, last %+v", nav[0], nav[len(nav)-1])
 	}
 	var modes []ui.ChatMode

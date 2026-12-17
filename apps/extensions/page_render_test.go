@@ -28,7 +28,7 @@ func TestTheExtensionsPageRenders(t *testing.T) {
 		t.Fatalf("signed in: %d, want 200", w.Code)
 	}
 	page := w.Body.String()
-	for _, place := range []string{`"title":"Integrations"`, `"title":"Connected accounts"`, `"title":"Tools"`, `"title":"Skills"`} {
+	for _, place := range []string{`"title":"Integrations"`, `"title":"Connected Accounts"`, `"title":"Tools"`, `"title":"Skills"`} {
 		if !strings.Contains(page, place) {
 			t.Errorf("the page is missing %s", place)
 		}
