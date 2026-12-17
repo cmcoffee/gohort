@@ -1779,3 +1779,36 @@ func assumeRoleTagged(ctx context.Context, base awsCreds, region, role, session,
 	return awsCreds{AccessKey: c.AccessKeyID, SecretKey: c.SecretAccessKey, Session: c.SessionToken,
 		Source: "role " + role + " as " + session}, exp, nil
 }
+
+// BillingCheck takes on cfg's billing role for person's calls, as a model
+// call for them would, and says what their calls are tagged with: "" when
+// cfg does not bill each person separately, an error saying why their calls
+// would go out untagged. For the tier's Test, which shows the result before
+// anyone relies on the bill.
+func (cfg LLMProviderConfig) BillingCheck(ctx context.Context, person string) (string, error) {
+	auth := cfg.bedrockAuth()
+	if !strings.EqualFold(strings.TrimSpace(cfg.Provider), "bedrock") || strings.TrimSpace(auth.billRole) == "" {
+		return "", nil
+	}
+	if auth.bearer != "" {
+		return "", Error("billing each person separately needs AWS credentials, and this tier signs with a Bedrock API key, which cannot be tagged")
+	}
+	base, err := auth.creds()
+	if err != nil {
+		return "", err
+	}
+	b := auth.billing(base, bedrockRegion(cfg.Region))
+	creds, err := base.get()
+	if err != nil {
+		return "", err
+	}
+	value := b.value(person)
+	if _, _, err := assumeRoleTagged(ctx, creds, b.region, b.role, billSessionName(value), b.key, value); err != nil {
+		return "", err
+	}
+	who := "work with no one behind it"
+	if person != "" {
+		who = person + "'s calls"
+	}
+	return fmt.Sprintf("%s are tagged %s=%s", who, b.key, value), nil
+}

@@ -611,6 +611,16 @@ func tierReach(fields []ui.FormField) []ui.FormField {
 			ShowWhen: "provider:bedrock",
 			Help:     "AWS Bedrock only. Blank uses $AWS_PROFILE.",
 			Detail:   "Credentials are never stored here. For SSO, run `aws sso login` on the gohort host. The API key above is optional: a Bedrock API key (bearer token), or an AWS key pair as ACCESS_KEY_ID:SECRET_ACCESS_KEY."},
+		{Field: "bill_role", Label: "Bill each person separately", Type: "text", Placeholder: "IAM role ARN; blank for off", SaveOnBlur: true,
+			ShowWhen: "provider:bedrock",
+			Help:     "Splits this tier's AWS bill by person: each person's calls are signed as a session of this role, tagged with their Billing tag (their username when none is set). Test shows the tag your calls carry.",
+			Detail:   billRoleDetail},
+		{Field: "bill_tag_key", Label: "Tag key", Type: "text", Placeholder: "gohort-person", SaveOnBlur: true,
+			ShowWhen: "provider:bedrock;bill_role",
+			Help:     "The session tag each call carries. Activate it in AWS Billing as a cost-allocation tag to group spending by it."},
+		{Field: "bill_shared", Label: "Tag for shared work", Type: "text", Placeholder: "shared", SaveOnBlur: true,
+			ShowWhen: "provider:bedrock;bill_role",
+			Help:     "The value for work no one person started: knowledge-collection upkeep, admin jobs, a peer's calls."},
 	}
 	at := -1
 	for i, f := range fields {
@@ -642,3 +652,13 @@ func judgeProviderOptions() []ui.SelectOption {
 	}
 	return out
 }
+
+// billRoleDetail is the AWS side of billing each person separately, behind
+// the field's info icon.
+const billRoleDetail = "In AWS, once:\n\n" +
+	"1. Create a role for gohort's model calls. Its permissions: the Bedrock actions this tier uses (bedrock:InvokeModel and bedrock:InvokeModelWithResponseStream for Converse and InvokeModel, bedrock-mantle:CreateInference for the Messages API). Its trust policy: lets the identity gohort signs as call sts:AssumeRole and sts:TagSession.\n" +
+	"2. Give the identity gohort signs as sts:AssumeRole on that role.\n" +
+	"3. In Billing, from the payer account, activate the tag key below as a cost-allocation tag (type IAM principal), and create a CUR 2.0 export that includes the caller identity.\n\n" +
+	"Cost Explorer then groups this tier's spending by person, about a day later; nothing before activation is tagged. " +
+	"A session is taken on once per person and kept for its hour. If it cannot be (the trust policy changed, the role is gone), the call is sent with this tier's own credentials as before and counted as untagged for that person, so nobody's work stops over a tag.\n\n" +
+	"It needs AWS credentials: a tier that signs with a Bedrock API key cannot be tagged. Each person's tag is set on Cost, Spending by person."

@@ -105,9 +105,9 @@ func (a *AdminApp) setupWizardPage() ui.Page {
 	providerStep := ui.FormStep{
 		Title: "Provider",
 		Intro: "Pick where the model runs. A local server (Ollama, llama.cpp or vLLM) needs its address; Anthropic, OpenAI, Gemini and AWS Bedrock need their key. Another hosted model (OpenRouter, Groq and others) is OpenAI with its address: the address field offers them. You can add a second, higher-precision model later: this sets the one most work runs on.",
-		Fields: tierReach([]ui.FormField{
+		Fields: withoutBilling(tierReach([]ui.FormField{
 			{Field: "provider", Label: "Provider", Type: "select", Required: true, Options: LLMProviderOptions(false)},
-		}),
+		})),
 	}
 
 	modelStep := ui.FormStep{
@@ -217,6 +217,9 @@ func (a *AdminApp) testLLM(w http.ResponseWriter, r *http.Request, table string)
 		AWSRegion   string `json:"aws_region"`
 		AWSProfile  string `json:"aws_profile"`
 		BedrockAPI  string `json:"bedrock_api"`
+		BillRole    string `json:"bill_role"`
+		BillTagKey  string `json:"bill_tag_key"`
+		BillShared  string `json:"bill_shared"`
 		ContextSize int    `json:"context_size"`
 		NativeTools bool   `json:"native_tools"`
 	}
@@ -235,6 +238,9 @@ func (a *AdminApp) testLLM(w http.ResponseWriter, r *http.Request, table string)
 		Region:     req.AWSRegion,
 		Profile:    req.AWSProfile,
 		BedrockAPI: req.BedrockAPI,
+		BillRole:   strings.TrimSpace(req.BillRole),
+		BillTagKey: strings.TrimSpace(req.BillTagKey),
+		BillShared: strings.TrimSpace(req.BillShared),
 		// Short deadlines: this is an interactive check, and a provider that
 		// needs more than this to answer "ok" is not going to make a usable
 		// chat surface anyway.
@@ -281,6 +287,20 @@ func (a *AdminApp) testLLM(w http.ResponseWriter, r *http.Request, table string)
 	if table == JudgeLLMTable {
 		a.testJudge(ctx, w, llm, req.Model, serverNote)
 		return
+	}
+	// Billing each person separately, before the hello: the hello is signed
+	// as the tester's session, and a role that cannot be taken on would send
+	// it untagged without a word, which is what this is here to say.
+	billNote := ""
+	if err := billRoleOK(req.BillRole); err != nil {
+		writeTestResult(w, false, "", err.Error())
+		return
+	}
+	if tagged, err := cfg.BillingCheck(ctx, AuthCurrentUser(r)); err != nil {
+		writeTestResult(w, false, "", "Billing each person separately FAILED, so calls would go out untagged: "+err.Error())
+		return
+	} else if tagged != "" {
+		billNote = " Billing each person separately: " + tagged + "."
 	}
 
 	// From here the test takes several calls, so it says which one it is on:
@@ -334,7 +354,7 @@ func (a *AdminApp) testLLM(w http.ResponseWriter, r *http.Request, table string)
 	adapted := ProbeRequestFields(ctx, llm, func(i, n int, name string) {
 		progress(fmt.Sprintf("probing %d of %d: %s", i, n, name))
 	})
-	writeTestResult(w, true, connected+" Handoff check:"+h.lines()+probeLine(adapted), "")
+	writeTestResult(w, true, connected+billNote+" Handoff check:"+h.lines()+probeLine(adapted), "")
 }
 
 // probeLine is the Test result's word on the probes: what was adapted to,
@@ -573,4 +593,17 @@ func (a *AdminApp) testJudge(ctx context.Context, w http.ResponseWriter, llm LLM
 	}
 	adapted := ProbeRequestFields(ctx, llm, nil)
 	writeTestResult(w, true, "Connected: "+model+" answered a check in "+took.String()+", in JSON with thinking off, as the checks ask."+serverNote+probeLine(adapted), "")
+}
+
+// withoutBilling is fields less billing each person separately: a first
+// setup connects a model, and splitting the AWS bill by person is set
+// afterwards on the tier, once there are people to split it by.
+func withoutBilling(fields []ui.FormField) []ui.FormField {
+	out := fields[:0:0]
+	for _, f := range fields {
+		if !strings.HasPrefix(f.Field, "bill_") {
+			out = append(out, f)
+		}
+	}
+	return out
 }

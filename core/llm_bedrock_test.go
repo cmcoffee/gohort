@@ -1661,3 +1661,31 @@ func TestTagValuesAndSessionNamesAreCleanedToWhatAWSTakes(t *testing.T) {
 		t.Errorf("a long session name kept %d characters, want 64", len(got))
 	}
 }
+
+// The tier's Test takes on the role as the person testing and says what
+// their calls are tagged with, or why they would go out untagged; a tier not
+// billing by person says nothing about it.
+func TestTheBillingCheckSaysWhatTheTestersCallsAreTaggedWith(t *testing.T) {
+	billingTestSetup(t)
+	sts := &fakeSTS{}
+	sts.serve(t)
+	cfg := LLMProviderConfig{Provider: "bedrock", Region: "us-west-2", BillRole: testBillRole}
+
+	if got, err := cfg.BillingCheck(t.Context(), "alice"); err != nil || got != "alice's calls are tagged gohort-person=alice" {
+		t.Errorf("the check said %q, %v", got, err)
+	}
+	if sts.calls() != 1 || sts.asked[0].Get("RoleSessionName") != "gohort-alice" {
+		t.Errorf("STS was asked %v", sts.asked)
+	}
+	sts.refuse = true
+	if _, err := cfg.BillingCheck(t.Context(), "alice"); err == nil || !strings.Contains(err.Error(), "AccessDenied") {
+		t.Errorf("a refused role: %v", err)
+	}
+	if got, err := (LLMProviderConfig{Provider: "bedrock"}).BillingCheck(t.Context(), "alice"); got != "" || err != nil {
+		t.Errorf("no role set, yet the check said %q, %v", got, err)
+	}
+	keyed := LLMProviderConfig{Provider: "bedrock", APIKey: "bedrock-api-key", BillRole: testBillRole}
+	if _, err := keyed.BillingCheck(t.Context(), "alice"); err == nil || !strings.Contains(err.Error(), "Bedrock API key") {
+		t.Errorf("a tier with a Bedrock API key: %v", err)
+	}
+}

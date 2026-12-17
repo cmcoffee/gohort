@@ -71,3 +71,79 @@ func TestSpendingByPersonListsEveryoneAndTheirLimit(t *testing.T) {
 		t.Error("a limit below 0 was saved")
 	}
 }
+
+// A person's Billing tag is set on their row of Spending by person, and the
+// row shows it, only while a Bedrock tier bills each person separately: with
+// no such tier, the line and its button would be about nothing.
+func TestTheBillingTagShowsOnlyWhileATierBillsEachPerson(t *testing.T) {
+	prevAuth, prevRoot := AuthDB, RootDB
+	db := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(db, "alice", "pw", false)
+	AuthSetUser(db, "bob", "pw", false)
+	AuthDB = func() Database { return db }
+	RootDB = db
+	costledger.SetCostLedgerDB(db)
+	t.Cleanup(func() { AuthDB, RootDB = prevAuth, prevRoot; costledger.SetCostLedgerDB(nil) })
+	a := &AdminApp{db: db}
+	people := func() string {
+		c := &jsonapi.Call{User: "root", R: httptest.NewRequest("GET", "/admin/api/spending/people", nil)}
+		v, _ := a.handleSpendingPeople(c)
+		b, _ := json.Marshal(v)
+		return string(b)
+	}
+	if s := people(); strings.Contains(s, "billing") {
+		t.Errorf("no tier bills by person, yet the rows speak of it: %s", s)
+	}
+
+	db.Set(LeadLLMTable, "provider", "bedrock")
+	db.Set(LeadLLMTable, "bill_role", "arn:aws:iam::123456789012:role/gohort-bedrock")
+	save := func(person, tag string) error {
+		c := &jsonapi.Call{User: "root", R: httptest.NewRequest("POST", "/admin/api/spending/billing-tag?person="+person, nil)}
+		_, err := a.handleBillingTagSave(c, struct {
+			BillingTag string `json:"billing_tag"`
+		}{tag})
+		return err
+	}
+	if err := save("bob", " dept-42 "); err != nil {
+		t.Fatal(err)
+	}
+	s := people()
+	if !strings.Contains(s, `"person":"alice"`) || !strings.Contains(s, `"billing":"Billing tag: alice (their username)","billing_on":true`) {
+		t.Errorf("alice has no tag of her own, so her username is it: %s", s)
+	}
+	if !strings.Contains(s, `"billing":"Billing tag: dept-42","billing_on":true`) || costledger.BillingTag("bob") != "dept-42" {
+		t.Errorf("bob's tag, trimmed: %s", s)
+	}
+	c := &jsonapi.Call{User: "root", R: httptest.NewRequest("GET", "/admin/api/spending/billing-tag?person=bob", nil)}
+	if v, _ := a.handleBillingTag(c); v.(map[string]string)["billing_tag"] != "dept-42" {
+		t.Errorf("the dialog reads back %v", v)
+	}
+	if err := save("bob", ""); err != nil || costledger.BillingTag("bob") != "" {
+		t.Errorf("clearing the tag goes back to the username: %v", err)
+	}
+	if err := save("bob", strings.Repeat("x", 300)); err == nil {
+		t.Error("a tag longer than AWS takes was saved")
+	}
+	if err := save("", "x"); err == nil {
+		t.Error("a tag was saved for nobody")
+	}
+}
+
+// The role is checked as it is typed: an inference profile's ARN, the thing
+// most easily pasted by mistake, is named as such.
+func TestTheBillingRoleMustBeAnIAMRole(t *testing.T) {
+	for _, ok := range []string{"", "arn:aws:iam::123456789012:role/gohort-bedrock", " arn:aws-us-gov:iam::123456789012:role/path/to/r ",
+		"arn:aws-cn:iam::123456789012:role/a+b=c,d.e@f-g"} {
+		if err := billRoleOK(ok); err != nil {
+			t.Errorf("%q refused: %v", ok, err)
+		}
+	}
+	if err := billRoleOK("arn:aws:bedrock:us-east-1:123456789012:application-inference-profile/abc"); err == nil || !strings.Contains(err.Error(), "inference profile") {
+		t.Errorf("an inference profile: %v", err)
+	}
+	for _, bad := range []string{"gohort-bedrock", "arn:aws:iam::12345:role/x", "arn:aws:iam::123456789012:user/x"} {
+		if err := billRoleOK(bad); err == nil {
+			t.Errorf("%q accepted", bad)
+		}
+	}
+}

@@ -55,6 +55,9 @@ func (d dbCFG) llm() LLMProviderConfig {
 	global.db.Get(LLMTable, "aws_region", &c.Region)
 	global.db.Get(LLMTable, "aws_profile", &c.Profile)
 	global.db.Get(LLMTable, "bedrock_api", &c.BedrockAPI)
+	global.db.Get(LLMTable, "bill_role", &c.BillRole)
+	global.db.Get(LLMTable, "bill_tag_key", &c.BillTagKey)
+	global.db.Get(LLMTable, "bill_shared", &c.BillShared)
 	global.db.Get(LLMTable, "context_size", &c.ContextSize)
 	global.db.Get(LLMTable, "disable_thinking", &c.DisableThinking)
 	c.ThinkingBudget = DEFAULT_THINKING_BUDGET
@@ -85,6 +88,9 @@ func (d dbCFG) leadLLM() LLMProviderConfig {
 	global.db.Get(LeadLLMTable, "aws_region", &c.Region)
 	global.db.Get(LeadLLMTable, "aws_profile", &c.Profile)
 	global.db.Get(LeadLLMTable, "bedrock_api", &c.BedrockAPI)
+	global.db.Get(LeadLLMTable, "bill_role", &c.BillRole)
+	global.db.Get(LeadLLMTable, "bill_tag_key", &c.BillTagKey)
+	global.db.Get(LeadLLMTable, "bill_shared", &c.BillShared)
 	global.db.Get(LeadLLMTable, "context_size", &c.ContextSize)
 	global.db.Get(LeadLLMTable, "disable_thinking", &c.DisableThinking)
 	c.ThinkingBudget = DEFAULT_THINKING_BUDGET

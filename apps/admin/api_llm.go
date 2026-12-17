@@ -3,6 +3,7 @@ package admin
 import (
 	"fmt"
 	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -368,6 +369,7 @@ func (a *AdminApp) handleLLMConfig(table string, worker bool) func(c *jsonapi.Ca
 		}
 		// GET — current values; api_key is masked (never returned).
 		var provider, model, endpoint, awsRegion, awsProfile, bedrockAPI string
+		var billRole, billTagKey, billShared string
 		var contextSize, reqTimeout, noThinkBudget int
 		var nativeTools, disableThinking, noImages, ntPrependSys, ntPrependUser bool
 		ntKwarg, ntBudget := true, true // defaults when no-think was never configured
@@ -378,6 +380,9 @@ func (a *AdminApp) handleLLMConfig(table string, worker bool) func(c *jsonapi.Ca
 		a.db.Get(table, "aws_region", &awsRegion)
 		a.db.Get(table, "aws_profile", &awsProfile)
 		a.db.Get(table, "bedrock_api", &bedrockAPI)
+		a.db.Get(table, "bill_role", &billRole)
+		a.db.Get(table, "bill_tag_key", &billTagKey)
+		a.db.Get(table, "bill_shared", &billShared)
 		a.db.Get(table, "native_tools", &nativeTools)
 		a.db.Get(table, "disable_thinking", &disableThinking)
 		a.db.Get(table, "no_images", &noImages)
@@ -404,6 +409,9 @@ func (a *AdminApp) handleLLMConfig(table string, worker bool) func(c *jsonapi.Ca
 			"aws_region":              awsRegion,
 			"aws_profile":             awsProfile,
 			"bedrock_api":             bedrockAPI,
+			"bill_role":               billRole,
+			"bill_tag_key":            billTagKey,
+			"bill_shared":             billShared,
 			"_live":                   liveTierDescription(table),
 			"_kept_key":               LLMProviderConfig{Provider: provider, Endpoint: endpoint}.KeptKey(a.db, table),
 			"api_key_from":            tierKeyFrom(a.db, table, LLMProviderConfig{Provider: provider, Endpoint: endpoint}),
@@ -450,6 +458,9 @@ type llmConfigSave struct {
 	AWSRegion            string `json:"aws_region"`
 	AWSProfile           string `json:"aws_profile"`
 	BedrockAPI           string `json:"bedrock_api"`
+	BillRole             string `json:"bill_role"`
+	BillTagKey           string `json:"bill_tag_key"`
+	BillShared           string `json:"bill_shared"`
 	ContextSize          int    `json:"context_size"`
 	RequestTimeout       int    `json:"request_timeout_seconds"`
 	NativeTools          bool   `json:"native_tools"`
@@ -485,6 +496,9 @@ func (a *AdminApp) handleLLMConfigSave(table string, worker bool) func(c *jsonap
 		if err := tierProviderOK(req.Provider); err != nil {
 			return nil, jsonapi.BadRequest(err.Error())
 		}
+		if err := billRoleOK(req.BillRole); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
+		}
 		// The checks read what the worker reads, so the Judge model is one
 		// this deployment runs: a local server, or a peer.
 		if table == JudgeLLMTable && strings.TrimSpace(req.Provider) != "" {
@@ -518,6 +532,9 @@ func (a *AdminApp) handleLLMConfigSave(table string, worker bool) func(c *jsonap
 		a.db.Set(table, "aws_region", strings.TrimSpace(req.AWSRegion))
 		a.db.Set(table, "aws_profile", strings.TrimSpace(req.AWSProfile))
 		a.db.Set(table, "bedrock_api", req.BedrockAPI)
+		a.db.Set(table, "bill_role", strings.TrimSpace(req.BillRole))
+		a.db.Set(table, "bill_tag_key", strings.TrimSpace(req.BillTagKey))
+		a.db.Set(table, "bill_shared", strings.TrimSpace(req.BillShared))
 		a.db.Unset(table, "config")
 		a.db.Set(table, "native_tools", req.NativeTools)
 		a.db.Set(table, "disable_thinking", req.DisableThinking)
@@ -1035,4 +1052,21 @@ func (a *AdminApp) handleLLMAdaptationForget(c *jsonapi.Call, _ struct{}) (any, 
 	}
 	adminChange(c.R, activity.Settings, "forgot what %s refused (%s): it is sent as configured again", model, field)
 	return map[string]bool{"ok": true}, nil
+}
+
+// billRoleRE is an IAM role's ARN, in any AWS partition.
+var billRoleRE = regexp.MustCompile(`^arn:aws[a-z-]*:iam::\d{12}:role/[\w+=,.@/-]+$`)
+
+// billRoleOK refuses a "Bill each person separately" value that is not a
+// role's ARN, at the moment it is typed: anything else comes back from STS
+// on the first call as a refusal naming nothing in the form.
+func billRoleOK(role string) error {
+	role = strings.TrimSpace(role)
+	if role == "" || billRoleRE.MatchString(role) {
+		return nil
+	}
+	if strings.Contains(role, ":inference-profile/") || strings.Contains(role, ":application-inference-profile/") {
+		return fmt.Errorf("%q is an inference profile; Bill each person separately takes the ARN of an IAM role (arn:aws:iam::<account>:role/<name>)", role)
+	}
+	return fmt.Errorf("%q is not an IAM role's ARN (arn:aws:iam::<account>:role/<name>)", role)
 }
