@@ -1414,6 +1414,16 @@ select:-webkit-autofill {
 .ui-row-cells-2 > .ui-table-cell:empty { display: none; }
 .ui-table-cell a.ui-table-link { color: var(--accent); text-decoration: none; }
 .ui-table-cell a.ui-table-link:hover { text-decoration: underline; }
+/* A value that opens its own setting (Col.Opens): reads as the value, with
+   the underline and colour of something to click. */
+.ui-table-cell button.ui-table-opens {
+  all: unset; cursor: pointer; color: var(--accent); min-width: 0;
+  overflow: hidden; text-overflow: clip; overflow-wrap: anywhere;
+  text-decoration: underline dotted color-mix(in srgb, var(--accent) 55%, transparent); text-underline-offset: 0.2em;
+}
+.ui-table-cell button.ui-table-opens:hover { text-decoration-style: solid; }
+.ui-table-cell button.ui-table-opens:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; border-radius: 2px; }
+.ui-table-cell button.ui-table-opens.empty { color: var(--text-mute); font-style: italic; }
 .ui-table-empty { color: var(--text-mute); font-size: var(--fs-md); padding: 0.5rem 0; }
 /* Table.Cards: the rows as cards in a grid. A card's name and badges on
  * top, then its columns with a Card role (Col.Card), then its buttons under

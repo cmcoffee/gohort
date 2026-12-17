@@ -17,8 +17,8 @@ import (
 )
 
 // readBeforeDialog is the Read before action on a skill's row. owner is "" on
-// the person's own skills (under More, as the card's other extras are), and
-// the row's owner field ("{owner}") on a skill they maintain.
+// the person's own skills (opened from the card's Read before value), and the
+// row's owner field ("{owner}") on a skill they maintain (a row button).
 func readBeforeDialog(owner string) ui.RowAction {
 	src := "api/skill-read-before?id={id}"
 	inval := "api/skills"
@@ -40,9 +40,6 @@ func readBeforeDialog(owner string) ui.RowAction {
 		},
 		Invalidate: []string{inval},
 	})
-	if owner == "" {
-		a.Group = toolMoreMenu
-	}
 	return a
 }
 

@@ -124,8 +124,12 @@ func TestARowsFormSavesFromTheFooter(t *testing.T) {
 		t.Skip("node not installed")
 	}
 	basics := readRuntimeFile(t, "10_basics.js")
+	// The row's button, and a value that opens the same dialog (Col.Opens),
+	// both go through openRowModal.
 	row := strings.Index(basics, "} else if (act.type === 'modal') {")
-	if row < 0 || !strings.Contains(basics[row:row+1500], "openComponentDialog({") {
+	opener := strings.Index(basics, "    function openRowModal(act, rec) {")
+	if row < 0 || !strings.Contains(basics[row:row+1500], "openRowModal(act, rec)") ||
+		opener < 0 || !strings.Contains(basics[opener:opener+400], "openComponentDialog({") {
 		t.Fatal("a row's dialog does not open the way a ModalButton's does")
 	}
 	prelude := readRuntimeFile(t, "00_prelude.js")

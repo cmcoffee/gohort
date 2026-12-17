@@ -493,6 +493,10 @@
     // side ("grid") or one full-width row each ("list"), or the steps of a
     // timeline ("timeline").
     var stepsOpen = {}; // timeline steps the reader opened, by row key
+    // A modal action a column opens (Col.Opens) is reached from the value,
+    // not drawn as a button as well.
+    var openedByColumn = {};
+    (cfg.columns || []).forEach(function(c) { if (c.opens) openedByColumn[c.opens] = true; });
     if (cfg.cards) {
       listEl.classList.add('ui-table-cards');
       if (cfg.cards === 'list') listEl.classList.add('ui-cards-list');
@@ -878,6 +882,19 @@
           // nothing is HTML-injected) instead of embedding raw <a> markup, which
           // a cell would escape and show as literal text. Guard the scheme so a
           // javascript:/data: URL in the data can't become a clickable link.
+          var opener = col.opens ? openedAction(col.opens) : null;
+          if (opener && ((opener.only_if && !lookup(rec, opener.only_if)) || (opener.hide_if && lookup(rec, opener.hide_if)))) opener = null;
+          if (opener) {
+            var shown = cellText == null || cellText === '' ? (col.empty || 'None') : String(cellText);
+            var ob = el('button', {type: 'button', class: 'ui-table-opens' + (shown !== String(cellText) ? ' empty' : ''),
+              title: (col.label || opener.label) + ': change', onclick: function(ev) {
+                ev.stopPropagation();
+                openRowModal(opener, rec);
+              }}, [shown]);
+            cell.appendChild(ob);
+            cellHost(col).appendChild(cell);
+            return;
+          }
           var href = col.link ? lookup(rec, col.link) : null;
           // "#section" too: a fragment can carry no scheme.
           if (href != null && /^(https?:\/\/|\/|#)/.test(String(href))) {
@@ -952,6 +969,7 @@
         (cfg.row_actions || []).forEach(function(act, ai) {
           if (act.leading) return;
           if (!cfg.cards && Number(act.line) === 2) return; // on the second line
+          if (act.type === 'modal' && openedByColumn[act.label]) return; // its column opens it
           if (act.group) {
             if (!actionGroups[act.group]) { actionGroups[act.group] = []; actionGroupOrder.push(act.group); }
             actionGroups[act.group].push({act: act, ai: ai});
@@ -1201,7 +1219,19 @@
       parent.appendChild(toggle);
     }
 
+    // openRowModal opens a "modal" row action's component for one record.
+    function openRowModal(act, rec) {
+      var renderCfg = JSON.parse(JSON.stringify(act.render));
+      substituteRefs(renderCfg, rec);
+      openComponentDialog({title: act.label || 'Edit', width: act.width, component: renderCfg, ctx: rec});
+    }
+    function openedAction(label) {
+      var found = null;
+      (cfg.row_actions || []).forEach(function(a) { if (!found && a.type === 'modal' && a.label === label) found = a; });
+      return found;
+    }
     function appendAction(parent, act, ai, rec, rowKey, rowEl) {
+      if (act.type === 'modal' && openedByColumn[act.label]) return;
       // Conditional rendering: skip when only_if field is falsy or
       // when hide_if field is truthy. Either gate alone is enough.
       if (act.only_if && !lookup(rec, act.only_if)) return;
@@ -1517,11 +1547,7 @@
         var mclasses = 'ui-row-btn';
         if (act.compact) mclasses += ' compact';
         if (act.variant) mclasses += ' ' + act.variant;
-        var mbtn = el('button', {class: mclasses, onclick: function() {
-          var renderCfg = JSON.parse(JSON.stringify(act.render));
-          substituteRefs(renderCfg, rec);
-          openComponentDialog({title: act.label || 'Edit', width: act.width, component: renderCfg, ctx: rec});
-        }}, [act.label || 'Edit']);
+        var mbtn = el('button', {class: mclasses, onclick: function() { openRowModal(act, rec); }}, [act.label || 'Edit']);
         parent.appendChild(mbtn);
       } else if (act.type === 'expand') {
         var btn2 = el('button', {class: 'ui-row-btn' + (act.compact ? ' compact' : ''), onclick: function() {

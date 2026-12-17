@@ -121,8 +121,9 @@ func (T *Extensions) handleSkillAgentsSet(c *jsonapi.Call, body *struct {
 	return jsonapi.Empty(http.StatusNoContent), nil
 }
 
-// skillAgentsDialog is the Agents action on a skill's card, under More. A skill
-// published to everyone reaches everybody's turns, so it has none.
+// skillAgentsDialog is the Agents action on a skill's card, opened from the
+// card's Agents value. A skill published to everyone reaches everybody's
+// turns, so it has none.
 func skillAgentsDialog() ui.RowAction {
 	a := ui.ModalActionIf("Agents", "", "published", ui.FormPanel{
 		Source:      "api/skill-agents?id={id}",
@@ -136,7 +137,5 @@ func skillAgentsDialog() ui.RowAction {
 		},
 		Invalidate: []string{"api/skills"},
 	})
-	// Under More, as a tool card's extras are: the card names who has it.
-	a.Group = toolMoreMenu
 	return a
 }

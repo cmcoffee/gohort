@@ -198,6 +198,15 @@ type Col struct {
 	//   - "field" — a labelled row, the column's Label beside its value. The
 	//     first one is set off by a rule, and an empty one is left out.
 	Card string `json:"card,omitempty"`
+	// Opens makes the value the way to change it: the Label of a "modal"
+	// RowAction on the same table, opened by a click on the value. The action
+	// is then not drawn as a button as well, so a setting a card shows is
+	// changed where it is read, not from a menu beside Delete. Where the
+	// action's OnlyIf/HideIf leave it out for a row, the value is plain text.
+	Opens string `json:"opens,omitempty"`
+	// Empty is what a column that Opens shows when the value is blank, so the
+	// way in is there before anything is set. Default "None".
+	Empty string `json:"empty,omitempty"`
 }
 
 // RowAction adds an interactive control to each table row.

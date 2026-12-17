@@ -174,19 +174,42 @@ func TestEverySkillCardShowsTheSameControls(t *testing.T) {
 	if tbl == nil {
 		t.Fatal("no skills table")
 	}
-	var shown []string
+	// A setting the card shows opens from its value (Col.Opens), not from a
+	// button: the Agents and Read before values are the way in.
+	opened := map[string]bool{}
+	for _, c := range tbl["columns"].([]any) {
+		if o, _ := c.(map[string]any)["opens"].(string); o != "" {
+			opened[o] = true
+		}
+	}
+	for _, want := range []string{"Agents", "Read before"} {
+		if !opened[want] {
+			t.Errorf("the card's %s value does not open its setting", want)
+		}
+	}
+	var shown, more []string
 	for _, a := range tbl["row_actions"].([]any) {
 		m := a.(map[string]any)
 		label, _ := m["label"].(string)
 		if m["type"] == "toggle" {
 			label = "switch"
 		}
+		if opened[label] {
+			if g, _ := m["group"].(string); g != "" || m["type"] != "modal" {
+				t.Errorf("%s opens from its value but is a %v under %q", label, m["type"], g)
+			}
+			continue
+		}
 		if g, _ := m["group"].(string); g == toolMoreMenu {
+			more = append(more, label)
 			continue
 		}
 		shown = append(shown, label)
 	}
 	if strings.Join(shown, ",") != "Edit,Share,switch" {
 		t.Errorf("a skill card shows %v, want the switch, Edit and Share", shown)
+	}
+	if strings.Join(more, ",") != "Export,Delete" {
+		t.Errorf("More holds %v, want only Export and Delete", more)
 	}
 }

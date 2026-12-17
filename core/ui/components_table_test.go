@@ -409,3 +409,31 @@ if (!process.exitCode) console.log('OK');
 		t.Error("a row's switch does not hold the left of its buttons")
 	}
 }
+
+// A value that opens its own setting (Col.Opens): the column names a modal
+// row action, the value becomes the way into it (a blank one reads Empty, so
+// the way in is there before anything is set), and the action is not drawn
+// as a button as well. Where the action is left out for a row, the value is
+// plain text.
+func TestAValueOpensItsOwnSetting(t *testing.T) {
+	raw, _ := json.Marshal(Col{Field: "agents", Opens: "Agents", Empty: "None, choose"})
+	if !strings.Contains(string(raw), `"opens":"Agents"`) || !strings.Contains(string(raw), `"empty":"None, choose"`) {
+		t.Fatalf("opens/empty are not on the wire: %s", raw)
+	}
+	b, err := os.ReadFile(filepath.Join("assets", "runtime", "10_basics.js"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	js := string(b)
+	for what, want := range map[string]string{
+		"the opened action is not a button":        "if (act.type === 'modal' && openedByColumn[act.label]) return;",
+		"nor folded under More":                    "if (act.type === 'modal' && openedByColumn[act.label]) return; // its column opens it",
+		"a blank value still offers the way in":    "(col.empty || 'None')",
+		"the value opens the action's dialog":      "openRowModal(opener, rec);",
+		"an action left out for a row leaves text": "if (opener && ((opener.only_if && !lookup(rec, opener.only_if)) || (opener.hide_if && lookup(rec, opener.hide_if)))) opener = null;",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("%s: %q is gone", what, want)
+		}
+	}
+}
