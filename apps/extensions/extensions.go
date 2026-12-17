@@ -2630,7 +2630,7 @@ func (T *Extensions) skillsSection() ui.Section {
 							// Who has it, and the calls it guides: each value opens
 							// its own setting, so the card is where it changes.
 							{Field: "agents", Label: "Agents", Card: "field", Opens: "Agents", Empty: "None, choose"},
-							{Field: "read_before", Label: "Read before", Card: "field", Opens: "Read before", Empty: "None, choose"},
+							{Field: "read_before", Label: linkedCallsLabel, Card: "field", Opens: linkedCallsLabel, Empty: "None, choose"},
 						},
 						RowActions: []ui.RowAction{
 							// Edit the skill's behavior fields. Source prefills; the id

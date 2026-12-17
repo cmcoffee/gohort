@@ -175,14 +175,14 @@ func TestEverySkillCardShowsTheSameControls(t *testing.T) {
 		t.Fatal("no skills table")
 	}
 	// A setting the card shows opens from its value (Col.Opens), not from a
-	// button: the Agents and Read before values are the way in.
+	// button: the Agents and Linked tool calls values are the way in.
 	opened := map[string]bool{}
 	for _, c := range tbl["columns"].([]any) {
 		if o, _ := c.(map[string]any)["opens"].(string); o != "" {
 			opened[o] = true
 		}
 	}
-	for _, want := range []string{"Agents", "Read before"} {
+	for _, want := range []string{"Agents", linkedCallsLabel} {
 		if !opened[want] {
 			t.Errorf("the card's %s value does not open its setting", want)
 		}

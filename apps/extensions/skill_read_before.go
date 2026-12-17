@@ -16,9 +16,15 @@ import (
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
-// readBeforeDialog is the Read before action on a skill's row. owner is "" on
-// the person's own skills (opened from the card's Read before value), and the
+// linkedCallsLabel is what the person sees for a skill's ReadBefore list: the
+// tool calls it is linked to, which an agent reads it before making. "Read
+// before" alone did not say it was about tool calls.
+const linkedCallsLabel = "Linked tool calls"
+
+// readBeforeDialog is the Linked tool calls action on a skill's row. owner is "" on
+// the person's own skills (opened from the card's Linked tool calls value), and the
 // row's owner field ("{owner}") on a skill they maintain (a row button).
+// Its label is linkedCallsLabel, which the card's column opens by.
 func readBeforeDialog(owner string) ui.RowAction {
 	src := "api/skill-read-before?id={id}"
 	inval := "api/skills"
@@ -26,15 +32,15 @@ func readBeforeDialog(owner string) ui.RowAction {
 		src += "&owner=" + owner
 		inval = "api/maintained-skills"
 	}
-	a := ui.ModalAction("Read before", ui.FormPanel{
+	a := ui.ModalAction(linkedCallsLabel, ui.FormPanel{
 		Source:      src,
 		PostURL:     src,
 		SubmitLabel: "Save",
 		Fields: []ui.FormField{
-			{Field: "read_before", Type: "checklist", Label: "Read this skill before",
+			{Field: "read_before", Type: "checklist", Label: linkedCallsLabel,
 				OptionsSource: "api/skill-read-before?options=1",
 				Placeholder:   "(no tools to choose from)",
-				Help:          "Tick the tool calls this skill guides: a whole tool, or one of its actions.",
+				Help:          "The tool calls this skill guides, a whole tool or one of its actions. An agent reads the skill before it makes one.",
 				Detail: "An agent with the skill that makes one of these calls without having read it is stopped once and told to read it first, " +
 					"however the request was worded. The call after that goes through, so a skill never keeps an agent from a tool."},
 		},
