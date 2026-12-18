@@ -25,6 +25,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/ui"
+	"github.com/cmcoffee/gohort/tools/temptool"
 )
 
 // toolRunState is the "How it runs" pills, the same contract the access
@@ -594,4 +595,86 @@ func ownedToolbox(db Database, user, name string) (TempTool, func(TempTool) erro
 		}
 		return nil
 	}, true
+}
+
+// toolChecksState serves "Before you approve": for each action of a toolbox
+// that changes something and takes a list of items, the owner's approval
+// checklist (TempToolAction.CheckWith / CheckItems): which of the toolbox's
+// reads shows what a call acts on, and which of the action's list parameters
+// names the items. The approval card then lists them to untick
+// (docs/design/approval-gate.md). Offered only while the tool asks before
+// every call (owner decision, 2026-12-17), or when one is already set, so it
+// can be taken away.
+func toolChecksState(db Database, user, name string) (any, error) {
+	tool, _, found := ownedToolbox(db, user, name)
+	if !found {
+		return nil, toolNotYourToolbox
+	}
+	type row struct {
+		Action string   `json:"action"`
+		With   string   `json:"with"`
+		Items  string   `json:"items"`
+		Lists  []string `json:"lists"`
+	}
+	reads := []string{}
+	for _, a := range tool.Actions {
+		if !temptool.ActionWrites(a) && !a.Disabled {
+			reads = append(reads, a.Name)
+		}
+	}
+	rows := []row{}
+	set := false
+	for _, a := range tool.Actions {
+		lists := temptool.ChecklistParams(tool, a.Name)
+		if !temptool.ActionWrites(a) || len(lists) == 0 {
+			continue
+		}
+		rows = append(rows, row{a.Name, a.CheckWith, a.CheckItems, lists})
+		set = set || a.CheckWith != ""
+	}
+	asks := tool.ConfirmInChat || UserToolAsksInChat(db, user, "", name)
+	note := "Before you approve a call, the card lists what it acts on, read with the action you choose, so you see the items rather than their ids and can untick any to leave alone. The call then runs once on what stays ticked."
+	switch {
+	case len(rows) == 0:
+		note = "None of this tool's actions that change something takes a list of items, so there is nothing to list before asking."
+	case len(reads) == 0:
+		note = "This tool has no action that only reads, so there is nothing to show what a call acts on."
+	case !asks && !set:
+		note = "Turn on Ask me before every call above to list what a call acts on before you approve it."
+	}
+	return map[string]any{"show": (asks || set) && len(rows) > 0 && len(reads) > 0, "asks": asks,
+		"actions": rows, "reads": reads, "note": note}, nil
+}
+
+// toolChecksSet sets one action's checklist, {action, with, items}; both
+// blank turns it off. Held to the tool (temptool.ValidateChecklist): the
+// action changes something, the read only reads, the items are one of the
+// action's lists.
+func toolChecksSet(db Database, user, name string, raw json.RawMessage) (any, error) {
+	tool, save, found := ownedToolbox(db, user, name)
+	if !found {
+		return nil, toolNotYourToolbox
+	}
+	var body struct {
+		Action string `json:"action"`
+		With   string `json:"with"`
+		Items  string `json:"items"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		return nil, jsonapi.BadRequest("bad body: " + err.Error())
+	}
+	action, with, items := strings.TrimSpace(body.Action), strings.TrimSpace(body.With), strings.TrimSpace(body.Items)
+	if err := temptool.ValidateChecklist(tool, action, with, items); err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	tool.Actions = append([]TempToolAction(nil), tool.Actions...)
+	for i := range tool.Actions {
+		if tool.Actions[i].Name == action {
+			tool.Actions[i].CheckWith, tool.Actions[i].CheckItems = with, items
+		}
+	}
+	if err := save(tool); err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	return jsonapi.Empty(http.StatusNoContent), nil
 }

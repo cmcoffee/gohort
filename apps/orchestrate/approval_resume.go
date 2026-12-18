@@ -199,6 +199,50 @@ func (t *chatTurn) noteConfirming(name string, args map[string]any) {
 		t.confirming = map[string]string{}
 	}
 	t.confirming[name] = string(b)
+	if t.confirmingLive == nil {
+		t.confirmingLive = map[string]map[string]any{}
+	}
+	t.confirmingLive[name] = args
+}
+
+// confirmingLiveArgs is the argument map of the call Confirm is being asked
+// about, the one the loop runs, or nil.
+func (t *chatTurn) confirmingLiveArgs(name string) map[string]any {
+	if t == nil {
+		return nil
+	}
+	t.confirmingMu.Lock()
+	defer t.confirmingMu.Unlock()
+	return t.confirmingLive[name]
+}
+
+// keepChecklistNote keeps the line the reply of a call narrowed on its
+// approval card starts with, for withChecklistNote.
+func (t *chatTurn) keepChecklistNote(name string, args map[string]any, note string) {
+	t.confirmingMu.Lock()
+	defer t.confirmingMu.Unlock()
+	if t.checklistNotes == nil {
+		t.checklistNotes = map[string]string{}
+	}
+	t.checklistNotes[toolCallKey(name, args)] = note
+}
+
+// withChecklistNote starts the reply of a call narrowed on its approval card
+// with what ran and what the person kept out, so the model does not read the
+// items left alone as a failure and try them again.
+func (t *chatTurn) withChecklistNote(name string, args map[string]any, out string) string {
+	if t == nil {
+		return out
+	}
+	t.confirmingMu.Lock()
+	k := toolCallKey(name, args)
+	note, ok := t.checklistNotes[k]
+	delete(t.checklistNotes, k)
+	t.confirmingMu.Unlock()
+	if !ok {
+		return out
+	}
+	return note + "\n\n" + out
 }
 
 func (t *chatTurn) confirmingArgs(name string) string {

@@ -268,11 +268,28 @@ func actionChanges(c *changereview.Check, before, after []TempToolAction) int {
 			continue
 		}
 		a, b := jsonFieldsOf(old), jsonFieldsOf(cur)
+		checklist := false
 		for _, k := range unionKeys(a, b) {
 			if a[k] == b[k] {
 				continue
 			}
 			switch {
+			// The approval checklist (check_with + check_items, one setting):
+			// taking it away leaves the person approving a batch blind to
+			// what is in it, so that is the loosening.
+			case k == "check_with" || k == "check_items":
+				if checklist {
+					continue
+				}
+				checklist = true
+				switch {
+				case b["check_with"] == "" || b["check_items"] == "":
+					c.Add(true, "no longer shows what %s acts on before asking", who)
+				case a["check_with"] == "" || a["check_items"] == "":
+					c.Add(false, "now shows what %s acts on before asking", who)
+				default:
+					c.Add(false, "changes what %s shows before asking", who)
+				}
 			case actionWordingFields[k]:
 				c.Add(false, "changes the %s of %s", fieldName(k), who)
 			case actionTextFields[k]:

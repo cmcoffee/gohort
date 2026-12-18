@@ -1111,6 +1111,7 @@ func (t *chatTurn) wrapToolsForActivity(sess *ToolSession, tools []AgentToolDef,
 			callStart := time.Now()
 			out, err := orig(ctx, args)
 			close(stopBeat)
+			out = t.withChecklistNote(name, args, out)
 			took := time.Since(callStart)
 			// Spill-to-workspace guard. When a tool result is larger
 			// than the inline cap, write the full body to the session

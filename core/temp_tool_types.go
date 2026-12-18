@@ -108,6 +108,17 @@ type TempToolAction struct {
 	// replies, and only actions of the same toolbox, so it reaches no new
 	// destination, and text in some other reply (a feed) cannot use it.
 	FollowUps []string `json:"follow_ups,omitempty"`
+	// CheckWith and CheckItems are the owner's approval checklist for an
+	// action that writes and is set to Ask (docs/design/approval-gate.md):
+	// CheckWith names another action of this toolbox that only reads and
+	// shows what a call touches, CheckItems this action's list parameter that
+	// names the items. Before the approval card is drawn the read runs for the
+	// items the call names, and the card lists them to untick; the call runs
+	// once on what stays ticked (temptool.ChecklistFor). Both blank is off.
+	// Set from the tool's Security panel only, and carried over an edit the
+	// way ConfirmInChat is, so Builder neither sets nor drops it.
+	CheckWith  string `json:"check_with,omitempty"`
+	CheckItems string `json:"check_items,omitempty"`
 }
 
 // TempTool is a runtime-defined tool created via create_temp_tool or

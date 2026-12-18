@@ -816,6 +816,12 @@ type chatTurn struct {
 	// holds, so the approval runs that call and not a retyping of it.
 	confirmingMu sync.Mutex
 	confirming   map[string]string
+	// confirmingLive is that call's own argument map, which the loop
+	// dispatches once Confirm says yes: an approval checklist narrows the
+	// call there (attachChecklist). checklistNotes is the line a narrowed
+	// call's reply starts with, by the narrowed call's toolCallKey.
+	confirmingLive map[string]map[string]any
+	checklistNotes map[string]string
 
 	// Per-turn tool log + dedup cache. Wrapped handlers append to
 	// the log on first call and short-circuit to the cached result

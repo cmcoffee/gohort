@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"bytes"
+	"os"
 	"strings"
 	"sync"
 	"testing"
@@ -9,6 +10,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // appToolConfirmation is what decides whether a host-app tool stops for the
@@ -307,5 +309,74 @@ func TestACardsChecklistNarrowsTheCallAndNeverWidensIt(t *testing.T) {
 
 	if kept, ok, _ = ask("deny", []string{"m1"}); ok || kept != nil {
 		t.Errorf("Deny ran %v", kept)
+	}
+}
+
+// A toolbox action set to Ask whose owner chose a read to show what it acts
+// on: the card lists the call's items from that read, and on Allow the call
+// the loop runs is narrowed to what stayed ticked, its reply starting with
+// what was kept out.
+func TestAnAskedToolboxCallRunsOnlyOnWhatStayedTicked(t *testing.T) {
+	ws, err := os.MkdirTemp("/var/tmp", "gohort-checklist-")
+	if err != nil {
+		t.Skipf("no writable dir outside /tmp: %v", err)
+	}
+	defer os.RemoveAll(ws)
+	reply := `[{"id":"m1","subject":"Invoice"},{"id":"m2","subject":"Lunch?"},{"id":"m3","subject":"Receipt"}]`
+	box := &TempTool{
+		Name: "mailbox", Description: "mail", Mode: TempToolModeToolbox, ConfirmInChat: true,
+		Actions: []TempToolAction{
+			{Name: "delete", Description: "deletes messages", Method: "DELETE", URLTemplate: "https://mail.example.com/m",
+				Params:    map[string]ToolParam{"ids": {Type: "array", Items: &ToolParam{Type: "string"}}},
+				CheckWith: "get", CheckItems: "ids"},
+			{Name: "get", Description: "shows messages", Reads: true, CommandTemplate: "printf '%s' '" + reply + "'",
+				Params: map[string]ToolParam{"ids": {Type: "array", Items: &ToolParam{Type: "string"}}}},
+		},
+	}
+	sess := &ToolSession{Username: "picker", ChatSessionID: "s1", DB: &DBase{Store: kvlite.MemStore()}, WorkspaceDir: ws}
+	if err := sess.AppendTempTool(box); err != nil {
+		t.Fatal(err)
+	}
+	buf := &syncBuf{}
+	turn := &chatTurn{user: "picker", sse: &sseWriter{live: buf}}
+	args := map[string]any{"action": "delete", "ids": []any{"m1", "m2", "m3"}}
+	turn.noteConfirming("mailbox", args)
+	confirm := turn.confirmFuncForAsks(sess, func(string) bool { return false })
+	done := answerNextCardPicking(t, "picker", "allow", []string{"m1", "m3"})
+	if !confirm("mailbox", "action: delete\nids: [m1 m2 m3]") {
+		t.Fatalf("the allow was not taken: %s", buf.String())
+	}
+	<-done
+	if !strings.Contains(buf.String(), `"fields":["Lunch?"]`) {
+		t.Errorf("the card did not list the read's rows: %s", buf.String())
+	}
+	if got := args["ids"].([]any); len(got) != 2 || got[0] != "m1" || got[1] != "m3" {
+		t.Errorf("the call runs on %v, want m1 and m3", got)
+	}
+	out := turn.withChecklistNote("mailbox", args, "deleted")
+	if !strings.HasPrefix(out, "Ran on 2 of the 3 items in ids") || !strings.Contains(out, "(m2)") || !strings.HasSuffix(out, "deleted") {
+		t.Errorf("reply %q", out)
+	}
+	if again := turn.withChecklistNote("mailbox", args, "deleted"); again != "deleted" {
+		t.Errorf("the note was given twice: %q", again)
+	}
+
+	// A read that cannot be drawn: the ordinary card, saying why, and the
+	// call untouched.
+	box.Actions[1].CommandTemplate = "printf 'not json'"
+	buf = &syncBuf{}
+	turn = &chatTurn{user: "picker", sse: &sseWriter{live: buf}}
+	args = map[string]any{"action": "delete", "ids": []any{"m1", "m2"}}
+	turn.noteConfirming("mailbox", args)
+	done = answerNextCardPicking(t, "picker", "allow", nil)
+	if !turn.confirmFuncForAsks(sess, func(string) bool { return false })("mailbox", "") {
+		t.Fatal("the allow was not taken")
+	}
+	<-done
+	if strings.Contains(buf.String(), `"items"`) || !strings.Contains(buf.String(), "No list of what it acts on: get did not reply with JSON") {
+		t.Errorf("want the ordinary card with the reason: %s", buf.String())
+	}
+	if got := args["ids"].([]any); len(got) != 2 {
+		t.Errorf("an ordinary card changed the call: %v", got)
 	}
 }

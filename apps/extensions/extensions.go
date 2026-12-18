@@ -2792,7 +2792,8 @@ func (T *Extensions) skillsSection() ui.Section {
 
 // handleToolAccess serves a tool's Security panel (tool_security.go):
 // ?section=run for How it runs, ?section=who for Who can use it, ?section=steps
-// for a toolbox's Replies may ask for. Which of the
+// for a toolbox's Replies may ask for, ?section=checks for its Before you
+// approve (toolChecksState). Which of the
 // user's OWN agents load a tool is theirs to decide; tier 1 (which USERS may
 // reach a shared tool) stays with the share picker and the admin page.
 //
@@ -2815,13 +2816,16 @@ func (T *Extensions) handleToolAccess(c *jsonapi.Call) (any, error) {
 	case "steps":
 		c.W.Header().Set("Cache-Control", "no-store")
 		return toolStepsState(db, user, name)
+	case "checks":
+		c.W.Header().Set("Cache-Control", "no-store")
+		return toolChecksState(db, user, name)
 	}
 	return nil, toolAccessUnknown
 }
 
 // handleToolAccessSet applies one change to the section. The body is the
-// section's own: {target, on} for run, {mode} or {agent, on} for who, and
-// {action, follow, on} for steps.
+// section's own: {target, on} for run, {mode} or {agent, on} for who,
+// {action, follow, on} for steps, and {action, with, items} for checks.
 func (T *Extensions) handleToolAccessSet(c *jsonapi.Call, raw json.RawMessage) (any, error) {
 	name, err := toolAccessName(c)
 	if err != nil {
@@ -2835,12 +2839,14 @@ func (T *Extensions) handleToolAccessSet(c *jsonapi.Call, raw json.RawMessage) (
 		return toolWhoSet(db, user, name, raw)
 	case "steps":
 		return toolStepsSet(db, user, name, raw)
+	case "checks":
+		return toolChecksSet(db, user, name, raw)
 	}
 	return nil, toolAccessUnknown
 }
 
 // toolAccessUnknown answers a section that is none of the three.
-var toolAccessUnknown = jsonapi.NotFound("unknown section: use section=run, section=who or section=steps")
+var toolAccessUnknown = jsonapi.NotFound("unknown section: use section=run, section=who, section=steps or section=checks")
 
 // toolAccessName is the tool /api/tool-access?name= names.
 func toolAccessName(c *jsonapi.Call) (string, error) {
@@ -2863,8 +2869,11 @@ func toolSecurityJS() string {
     width: '600px',
     mount: function(body){
       heading(body, 'How it runs');
-      pills(body, '&section=run');
+      var checksLoad = null;
+      pills(body, '&section=run', function(){ if (checksLoad) checksLoad(); });
       if (r.mode === 'toolbox') {
+        heading(body, 'Before you approve');
+        checksLoad = checks(body);
         heading(body, 'Replies may ask for');
         steps(body);
       }
@@ -2906,7 +2915,7 @@ func toolDialogJS(open string) string {
     h.textContent = text;
     body.appendChild(h);
   }
-  function pills(body, extra){
+  function pills(body, extra, after){
     var host = document.createElement('div');
     body.appendChild(host);
     window.uiRenderScopePills(host, {
@@ -2925,9 +2934,83 @@ func toolDialogJS(open string) string {
         }).then(function(res){
           if(!res.ok) return res.text().then(function(t){ throw new Error(t || ('HTTP ' + res.status)); });
           if(reload) reload();
+          if(after) after();
         });
       }
     });
+  }
+  // Before you approve: for each action that changes something and takes a
+  // list, which of the tool's reads shows what a call acts on, and which of
+  // its lists names the items (tool_security.go, toolChecksSet). Saved as
+  // soon as both are chosen, or when the read is cleared. Returns its load,
+  // so turning Ask on or off above redraws it.
+  function checks(body){
+    var host = document.createElement('div');
+    body.appendChild(host);
+    function line(css, text){
+      var el = document.createElement('div');
+      el.style.cssText = css;
+      if (text) el.textContent = text;
+      return el;
+    }
+    function select(options, value, blank){
+      var sel = document.createElement('select');
+      sel.className = 'ui-input';
+      [['', blank]].concat(options.map(function(o){ return [o, o]; })).forEach(function(o){
+        var opt = document.createElement('option');
+        opt.value = o[0]; opt.textContent = o[1];
+        sel.appendChild(opt);
+      });
+      sel.value = value || '';
+      return sel;
+    }
+    function render(d){
+      host.innerHTML = '';
+      host.appendChild(line('color:var(--text-mute);font-size:var(--fs-sm, 0.85rem);margin:0.1rem 0 0.4rem', (d && d.note) || ''));
+      if (!d || !d.show) return;
+      (d.actions || []).forEach(function(a){
+        var row = line('display:flex;align-items:center;gap:0.5rem;margin:0.25rem 0;flex-wrap:wrap');
+        var name = document.createElement('span');
+        name.style.cssText = 'min-width:6rem;font-weight:600';
+        name.textContent = a.action;
+        var lists = a.lists || [];
+        var withSel = select(d.reads || [], a.with, 'Show nothing first');
+        var itemsSel = select(lists, a.items, 'choose');
+        var said = document.createElement('span');
+        said.style.cssText = 'color:var(--text-mute);font-size:var(--fs-xs, 0.78rem)';
+        function save(){
+          var w = withSel.value, it = itemsSel.value;
+          if (w && !it && lists.length === 1) { it = lists[0]; itemsSel.value = it; }
+          if (w && !it) { said.textContent = 'Choose which list holds the items.'; return; }
+          if (!w) { it = ''; itemsSel.value = ''; }
+          said.textContent = 'Saving';
+          fetch('api/tool-access?' + qs + '&section=checks', {
+            method: 'POST', headers: {'Content-Type':'application/json'},
+            body: JSON.stringify({action: a.action, with: w, items: it})
+          }).then(function(res){
+            if(!res.ok) return res.text().then(function(t){ throw new Error(t || ('HTTP ' + res.status)); });
+            said.textContent = w ? 'Saved: the card lists them from ' + w + '.' : 'Saved: off.';
+          }).catch(function(e){ said.textContent = 'Could not save: ' + (e && e.message || e); });
+        }
+        withSel.addEventListener('change', save);
+        itemsSel.addEventListener('change', save);
+        row.appendChild(name);
+        row.appendChild(document.createTextNode('show'));
+        row.appendChild(withSel);
+        row.appendChild(document.createTextNode('items in'));
+        row.appendChild(itemsSel);
+        row.appendChild(said);
+        host.appendChild(row);
+      });
+    }
+    function load(){
+      fetch('api/tool-access?' + qs + '&section=checks', {cache:'no-store'}).then(function(res){
+        if(!res.ok) return res.text().then(function(t){ throw new Error(t || ('HTTP ' + res.status)); });
+        return res.json();
+      }).then(render, function(e){ host.textContent = 'Could not load: ' + (e && e.message || e); });
+    }
+    load();
+    return load;
   }
   // Who can use it: one choice of three, and the agents only under "Only
   // these agents" (tool_security.go, toolWhoSet).

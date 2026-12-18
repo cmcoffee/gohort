@@ -1,6 +1,6 @@
 # Approval checklist: see what you approve, and approve part of it
 
-Status: step 1 built (0.9.1151); steps 2 and 3 not built. Rewritten 2026-12-17 from the earlier "approval
+Status: steps 1 and 2 built (0.9.1151, 0.9.1152); step 3 not built. Rewritten 2026-12-17 from the earlier "approval
 gates" design (a card each tool could define, written by Builder) to a
 smaller shape: one owner setting on a toolbox action, and nothing new for
 Builder to learn. Agreed by the owner 2026-12-17 (see Decided).
@@ -150,6 +150,19 @@ fields, and custom wording on the card.
 2. The toolbox: the two settings, the read before asking, matching, the
    rebuilt call and the result line, in conversation. The Security section's
    two selects. Carried over unapproved edits and Builder updates.
+   **Built 0.9.1152**: `TempToolAction.CheckWith` / `CheckItems`;
+   `tools/temptool/approval_checklist.go` (ValidateChecklist, ChecklistFor,
+   NarrowCall); in orchestrate the Ask branch of `confirmFuncForAsks` calls
+   `attachChecklist`, and a yes narrows the call's own argument map (the one
+   `noteConfirming` was handed, which the loop then runs), so nothing is
+   stashed to be matched later. The reply starts with the kept-out line
+   (`withChecklistNote`). Settings in the tool's Security panel as "Before
+   you approve" (`section=checks`), shown while the tool asks before every
+   call (the fleet-wide mark or ConfirmInChat) or once set. Carried by
+   `carryChecklists` in AdminPersistTempTool and version restore; taking it
+   away is a widening in the admin release review. Not yet: a card kept for
+   later (timeout) is answered on the whole call, as today's card; the
+   kept card has no checklist.
 3. Nobody watching: the per-call queue entry drawing the same card on the
    Requests tab.
 

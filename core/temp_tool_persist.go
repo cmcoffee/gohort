@@ -1213,7 +1213,38 @@ func toolDefinitionChanged(a, b TempTool) bool {
 func withoutGovernance(t TempTool) TempTool {
 	t.Locked, t.Disabled, t.BuilderOnly, t.BoundOnly, t.NoUnattended = false, false, false, false, false
 	t.Trial, t.TrialSince, t.ConfirmInChat = false, time.Time{}, false
+	if len(t.Actions) > 0 {
+		t.Actions = append([]TempToolAction(nil), t.Actions...)
+		for i := range t.Actions {
+			t.Actions[i].CheckWith, t.Actions[i].CheckItems = "", ""
+		}
+	}
 	return t
+}
+
+// carryChecklists puts each action's approval checklist (CheckWith,
+// CheckItems) from prev onto the same-named action of next: owner governance
+// that an edit, which never carries it, must not clear. An action next no
+// longer has takes nothing.
+func carryChecklists(next *TempTool, prev TempTool) {
+	if next == nil || len(next.Actions) == 0 {
+		return
+	}
+	set := map[string]TempToolAction{}
+	for _, a := range prev.Actions {
+		if a.CheckWith != "" || a.CheckItems != "" {
+			set[a.Name] = a
+		}
+	}
+	if len(set) == 0 {
+		return
+	}
+	next.Actions = append([]TempToolAction(nil), next.Actions...)
+	for i, a := range next.Actions {
+		if p, ok := set[a.Name]; ok {
+			next.Actions[i].CheckWith, next.Actions[i].CheckItems = p.CheckWith, p.CheckItems
+		}
+	}
 }
 
 // AdminPersistTempTool writes a TempTool directly into the per-user
@@ -1312,6 +1343,9 @@ func AdminPersistTempTool(db Database, username string, t TempTool) error {
 		// confirm_in_chat on a genuinely dangerous new tool still lands. After
 		// that it is the owner's, changed from a governance surface.
 		next.Tool.ConfirmInChat = approved[i].Tool.ConfirmInChat
+		// The approval checklist on its actions is the owner's in the same
+		// way, and tool_def neither reads nor writes it.
+		carryChecklists(&next.Tool, approved[i].Tool)
 		// Wrapper-level state survives a re-persist too. ScopeAgents is the
 		// flattened namespace's scope — dropping it would silently promote an
 		// agent-scoped tool to shared on every Builder edit. Shared /
@@ -3119,6 +3153,7 @@ func RestoreTempTool(db Database, username, name, ref string) (TempTool, error) 
 		t.Name = name
 		t.Disabled, t.BuilderOnly, t.BoundOnly, t.Locked = cur.Disabled, cur.BuilderOnly, cur.BoundOnly, cur.Locked
 		t.NoUnattended, t.ConfirmInChat = cur.NoUnattended, cur.ConfirmInChat
+		carryChecklists(&t, cur)
 		t.Trial, t.TrialSince = cur.Trial, cur.TrialSince
 		pool[i].Tool = t
 		writeToolPool(db, username, pool, "restored version "+strconv.Itoa(rev.Seq))

@@ -329,3 +329,22 @@ func TestAToolReviewIsShownOnlyForWhatItReviewed(t *testing.T) {
 		t.Errorf("a review under way is not said:\n%s", review)
 	}
 }
+
+// An action's approval checklist (what it shows before asking) is a
+// safeguard: taking it away is a change that widens, adding it is not.
+func TestTakingAwayAnActionsChecklistWaitsForReview(t *testing.T) {
+	box := func(with, items string) TempTool {
+		return TempTool{Name: "mailbox", Mode: TempToolModeToolbox, Actions: []TempToolAction{
+			{Name: "delete", Method: "DELETE", URLTemplate: "https://mail.example.com/m", CheckWith: with, CheckItems: items},
+			{Name: "get", URLTemplate: "https://mail.example.com/m"},
+		}}
+	}
+	gone := toolChangeOf(box("get", "ids"), true, box("", ""), 40)
+	if gone.Low() || !strings.Contains(strings.Join(gone.Facts, "; "), "no longer shows what the action delete acts on before asking") {
+		t.Errorf("taking it away: low %v, facts %v", gone.Low(), gone.Facts)
+	}
+	added := toolChangeOf(box("", ""), true, box("get", "ids"), 40)
+	if !added.Low() || len(added.Facts) != 1 || !strings.Contains(added.Facts[0], "now shows what the action delete acts on") {
+		t.Errorf("adding it: low %v, facts %v", added.Low(), added.Facts)
+	}
+}

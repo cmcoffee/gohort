@@ -48,6 +48,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/textutil"
+	"github.com/cmcoffee/gohort/tools/temptool"
 )
 
 // toolConfirmTimeout is how long an escalated call waits for the owner's
@@ -276,7 +277,7 @@ func (t *chatTurn) confirmFuncForAsks(sess *ToolSession, asks ...func(string) bo
 		// which is why it is checked before the host-app path that reads them.
 		tt := toolRecordFor(sess, name)
 		if (tt != nil && tt.ConfirmInChat) || asksFirst(name) {
-			return t.escalateToolConfirm(toolConfirmRequest{
+			req := toolConfirmRequest{
 				tool: name,
 				// What it would DO, not just its name. The card is asking
 				// somebody to judge one call, and a name does not say whether
@@ -286,7 +287,15 @@ func (t *chatTurn) confirmFuncForAsks(sess *ToolSession, asks ...func(string) bo
 				detail:  confirmCallSummary(sess, name, args),
 				because: "you set this tool to Ask, which asks before every call",
 				args:    args,
-			})
+			}
+			// A toolbox action whose owner set it to show what a call acts
+			// on: the card lists it, and the call runs on what stays ticked.
+			narrow := t.attachChecklist(sess, name, &req)
+			ok := t.escalateToolConfirm(req)
+			if ok && narrow != nil {
+				narrow()
+			}
+			return ok
 		}
 		// A host-app tool that asked to be confirmed is asked about next:
 		// it declared its own sentence, which is more specific than
@@ -566,6 +575,52 @@ type toolConfirmRequest struct {
 	// with none ticked is a no. picked receives what a yes kept.
 	items  []confirmItem
 	picked *[]string
+	// note is a line put on the card under its question: why a checklist the
+	// tool asks for could not be drawn.
+	note string
+}
+
+// attachChecklist puts a toolbox action's approval checklist on req when its
+// owner set one (temptool.ChecklistFor) and returns what to do on a yes:
+// narrow the call's own arguments, the ones the loop runs, to what stayed
+// ticked, and keep the line its reply starts with. A list that could not be
+// drawn leaves the ordinary card with a note saying why. Nil when there is
+// nothing to do on a yes.
+func (t *chatTurn) attachChecklist(sess *ToolSession, name string, req *toolConfirmRequest) func() {
+	tt, action := toolForCall(sess, name)
+	if tt == nil || tt.Mode != TempToolModeToolbox {
+		return nil
+	}
+	live := t.confirmingLiveArgs(name)
+	if live == nil {
+		return nil
+	}
+	if action == "" {
+		action = StringArg(live, "action")
+	}
+	cl := temptool.ChecklistFor(sess, tt, action, live)
+	if cl.Missing != "" {
+		req.note = "No list of what it acts on: " + cl.Missing + "."
+		Log("[orchestrate.confirm] %s: approval checklist not drawn: %s", name, cl.Missing)
+		return nil
+	}
+	if len(cl.Items) == 0 {
+		return nil
+	}
+	req.items = make([]confirmItem, len(cl.Items))
+	for i, it := range cl.Items {
+		req.items[i] = confirmItem{ID: it.ID, Fields: it.Fields, Note: it.Note, Ticked: it.Ticked}
+	}
+	var kept []string
+	req.picked = &kept
+	return func() {
+		if kept == nil {
+			return
+		}
+		if note := temptool.NarrowCall(live, cl.Param, kept); note != "" {
+			t.keepChecklistNote(name, live, note)
+		}
+	}
 }
 
 // confirmItem is one row of a card's checklist (core/ui: a confirm card's
@@ -793,6 +848,9 @@ func (t *chatTurn) parkConfirm(req toolConfirmRequest, actions []map[string]any,
 		card["code_lang"] = "the arguments of a call to the " + req.tool + " tool"
 	}
 	t.sse.Send(card)
+	if strings.TrimSpace(req.note) != "" {
+		t.sse.Send(map[string]any{"kind": "confirm_note", "id": id, "text": req.note})
+	}
 	// The card lands below the bubble this round has open. A round that only
 	// called a tool leaves that bubble open, and the next round's text and
 	// tool calls were written into it, ABOVE the card they came after. Closed
