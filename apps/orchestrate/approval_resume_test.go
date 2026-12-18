@@ -1,9 +1,19 @@
 package orchestrate
 
 import (
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
+
+	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notices"
 )
 
 // A card nobody answered in time is kept: the call waits, the card is saved
@@ -142,5 +152,190 @@ func TestAnApprovedCallRunsAsApprovedWhateverItsSpelling(t *testing.T) {
 	}
 	if _, ok := woken.resumeCall("delete_mail", map[string]any{"uids": "101,202"}); ok {
 		t.Error("the approval was usable twice")
+	}
+}
+
+// A held call is answered on the Requests tab. Review reads what it acts on
+// now: a message deleted since shows as not found, unticked. Allow runs it
+// once, as the agent, on what stayed ticked and never more than the call
+// named, and the person and the agent's cortex both hear what came of it.
+func TestAnAllowedHeldCallRunsOnceOnWhatStayedTicked(t *testing.T) {
+	ws, err := os.MkdirTemp("/var/tmp", "gohort-heldcall-")
+	if err != nil {
+		t.Skipf("no writable dir outside /tmp: %v", err)
+	}
+	defer os.RemoveAll(ws)
+	SetWorkspacesDir(ws)
+	t.Cleanup(func() { SetWorkspacesDir("") })
+	app, udb, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	if _, err := saveAgent(udb, AgentRecord{ID: "a-wren", Owner: "alice", Name: "Wren", OrchestratorPrompt: "w"}); err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, path, body string) (int, string) {
+		var r *http.Request
+		if body == "" {
+			r = httptest.NewRequest(method, path, nil)
+		} else {
+			r = httptest.NewRequest(method, path, strings.NewReader(body))
+		}
+		w := httptest.NewRecorder()
+		routed(app)(w, asUser(r, "alice"))
+		return w.Code, w.Body.String()
+	}
+	// On the Requests tab it is answered by its Review, never by an Allow
+	// that runs without the list.
+	row := func(id string) map[string]any {
+		_, body := send(http.MethodGet, "/api/console/permissions", "")
+		var rows []map[string]any
+		json.Unmarshal([]byte(body), &rows)
+		for _, r := range rows {
+			if r["_id"] == id {
+				return r
+			}
+		}
+		return nil
+	}
+	reply := `[{"id":"m1","subject":"Invoice"},{"id":"m2","subject":"Lunch?"}]`
+	if err := AdminPersistTempTool(app.DB, "alice", *checklistMailbox(reply)); err != nil {
+		t.Fatal(err)
+	}
+	queue := func(ids ...string) Authorization {
+		js, _ := json.Marshal(map[string]any{"action": "delete", "ids": ids})
+		a, _ := queueApproval(Authorization{Owner: "alice", Action: approveCallAction, Agent: "a-wren", Brief: "mailbox", Text: string(js)}, notices.Notice{})
+		return a
+	}
+	result := func(body string) string {
+		var res map[string]string
+		json.Unmarshal([]byte(body), &res)
+		return res["result"]
+	}
+
+	a := queue("m1", "m2", "m3")
+	if r := row(a.ID); r == nil || r["_review"] != true || r["_request"] == true || !strings.Contains(fmt.Sprint(r["Detail"]), `ids: ["m1","m2","m3"]`) {
+		t.Errorf("the held call's row: %v", r)
+	}
+	code, body := send(http.MethodGet, "/api/console/approvals/review?id="+a.ID, "")
+	if code != http.StatusOK || !strings.Contains(body, `"fields":["Lunch?"]`) || !strings.Contains(body, `"id":"m3","note":"not found","ticked":false`) {
+		t.Fatalf("the review should list what the call acts on now: %d %s", code, body)
+	}
+	code, body = send(http.MethodPost, "/api/console/approvals/approve?id="+a.ID, `{"picked":["m1","m9"]}`)
+	got := result(body)
+	if code != http.StatusOK || !strings.Contains(got, `deleted ["m1"]`) || !strings.Contains(got, "unticked 2 (m2, m3)") {
+		t.Fatalf("want it run on m1 alone, saying what was left: %d %q", code, body)
+	}
+	if strings.Contains(got, "m9") {
+		t.Errorf("a tick widened the call: %q", got)
+	}
+	if _, found := GetAuthorization(RootDB, "alice", a.ID); found {
+		t.Error("the request is still waiting after it ran")
+	}
+	cortex, _ := loadChatSession(udb, "a-wren", cortexSessionID("a-wren"))
+	if n := len(cortex.Messages); n == 0 || !strings.Contains(cortex.Messages[n-1].Content, `deleted ["m1"]`) {
+		t.Errorf("the agent's cortex does not say what came of it: %+v", cortex.Messages)
+	}
+
+	// Allowed from a card that drew no list: what the read finds now runs.
+	b := queue("m2", "m3")
+	if _, body = send(http.MethodPost, "/api/console/approvals/approve?id="+b.ID, ""); !strings.Contains(result(body), `deleted ["m2"]`) {
+		t.Errorf("want m2 alone, m3 being gone: %s", body)
+	}
+	// Nothing ticked runs nothing.
+	c := queue("m1")
+	if _, body = send(http.MethodPost, "/api/console/approvals/approve?id="+c.ID, `{"picked":[]}`); !strings.Contains(result(body), "did not run") {
+		t.Errorf("an allow with nothing ticked: %s", body)
+	}
+	// Marked never unattended since it was queued: allowing it runs nothing.
+	e := queue("m1")
+	rec, _ := loadAgent(udb, "a-wren")
+	rec.NoUnattendedTools = []string{"mailbox"}
+	if _, err := saveAgent(udb, rec); err != nil {
+		t.Fatal(err)
+	}
+	if _, body = send(http.MethodPost, "/api/console/approvals/approve?id="+e.ID, `{"picked":["m1"]}`); !strings.Contains(result(body), "never to run without somebody watching") {
+		t.Errorf("a call marked never unattended since ran: %s", body)
+	}
+	// Denied: it does not run, and the agent is told.
+	d := queue("m2")
+	if code, _ = send(http.MethodPost, "/api/console/approvals/deny?id="+d.ID, ""); code != http.StatusNoContent {
+		t.Fatalf("deny answered %d", code)
+	}
+	cortex, _ = loadChatSession(udb, "a-wren", cortexSessionID("a-wren"))
+	if n := len(cortex.Messages); !strings.Contains(cortex.Messages[n-1].Content, "denied the held call to mailbox") {
+		t.Errorf("the agent was not told of the no: %q", cortex.Messages[n-1].Content)
+	}
+}
+
+// The Review dialog of a held call, driven in node against the shipped
+// script: it reads the call's list, Allow is dead while nothing is ticked,
+// and Allow posts what stayed ticked and shows what came of it.
+func TestTheHeldCallReviewPostsWhatStayedTicked(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	src := reviewCallHead()
+	if strings.Contains(src, "ORCH_BASE") {
+		t.Fatal("the script's links were not completed")
+	}
+	src = strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(src), "<script>")), "</script>")
+	harness := `
+function node(tag) {
+  var n = {tag: tag, kids: [], style: {}, textContent: '', disabled: false, className: '', listeners: {},
+    appendChild: function(k) { this.kids.push(k); k.parentNode = this; return k; },
+    addEventListener: function(ev, fn) { this.listeners[ev] = fn; },
+    remove: function() { this.removed = true; }};
+  return n;
+}
+var document = {createElement: node};
+var posts = [], reloaded = 0, footer = [], count = null, locked = null;
+var window = {UIClientActions: {},
+  uiRegisterClientAction: function(n, fn) { window.UIClientActions[n] = fn; },
+  uiOpenModal: function(o) { var body = node('div'); window.body = body; o.mount(body, {addAction: function(b) { footer.push(b); return b; }}); },
+  uiConfirmChecklist: function(items, onCount) { count = onCount; return {box: node('div'), picked: function() { return ['m1']; },
+    lock: function(ids) { locked = ids; }, sync: function() { onCount(1); }}; },
+  uiBusyButton: function() { return {stop: function() {}}; },
+  uiAlert: function(m) { console.log('FAIL alert ' + m); process.exit(1); }};
+function fetch(url, opts) {
+  if (/\/review\?id=h1$/.test(url)) {
+    return Promise.resolve({ok: true, json: function() { return Promise.resolve({who: 'Wren', tool: 'mailbox', args: ['ids: [m1 m2]'],
+      items: [{id: 'm1', fields: ['Invoice']}, {id: 'm2', fields: ['Lunch?']}]}); }});
+  }
+  posts.push([url, opts.body]);
+  return Promise.resolve({ok: true, text: function() { return Promise.resolve('{"result":"ran on m1"}'); }});
+}
+` + src + `
+window.UIClientActions.orchestrate_review_call({record: {_id: 'h1'}, reload: function() { reloaded++; }});
+setTimeout(function() {
+  var allow = footer.filter(function(b) { return b.textContent === 'Allow'; })[0];
+  if (!allow) { console.log('FAIL no Allow in the footer'); process.exit(1); }
+  count(0);
+  if (!allow.disabled) { console.log('FAIL Allow is live with nothing ticked'); process.exit(1); }
+  count(1);
+  allow.listeners.click();
+  setTimeout(function() {
+    if (posts.length !== 1 || !/\/orchestrate\/api\/console\/approvals\/approve\?id=h1$/.test(posts[0][0]) || posts[0][1] !== '{"picked":["m1"]}') {
+      console.log('FAIL posted ' + JSON.stringify(posts)); process.exit(1);
+    }
+    var said = window.body.kids.map(function(k) { return k.textContent; }).join('|');
+    if (said.indexOf('ran on m1') < 0 || reloaded !== 1 || JSON.stringify(locked) !== '["m1"]') {
+      console.log('FAIL after: ' + said + ' reloaded=' + reloaded + ' locked=' + JSON.stringify(locked)); process.exit(1);
+    }
+    console.log('OK');
+  }, 20);
+}, 20);
+`
+	tmp := filepath.Join(t.TempDir(), "review_call.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// Both pages that answer a held call load it.
+	if !strings.Contains(mustRead(t, "page_chat.go"), "orchestrateWebAssets + reviewCallHead()") {
+		t.Error("the console's thread cannot review a held call")
+	}
+	if !strings.Contains(mustRead(t, "page_agent_access.go"), "ExtraHeadHTML: reviewCallHead()") {
+		t.Error("the Requests tab cannot review a held call")
 	}
 }

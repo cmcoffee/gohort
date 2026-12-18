@@ -1,0 +1,96 @@
+<script>
+(function() {
+  // A held call (approve_call): one call a run nobody watched was held from
+  // making, to a toolbox action whose approval lists what it acts on. Review
+  // reads that list now and shows it as the live card does, ticked unless a
+  // row is gone; Allow runs the call once on what stays ticked, and says what
+  // came of it. Opened from the Requests tab and from the card in the
+  // agent's own thread.
+  function api(path, id) {
+    return ORCH_BASE + '/api/console/approvals/' + path + '?id=' + encodeURIComponent(id);
+  }
+  function line(text, mute) {
+    var d = document.createElement('div');
+    d.style.cssText = 'white-space:pre-wrap;overflow-wrap:anywhere' + (mute ? ';color:var(--text-mute)' : '');
+    d.textContent = text;
+    return d;
+  }
+  window.orchReviewHeldCall = function(id, done) {
+    if (!id) return;
+    window.uiOpenModal({
+      title: 'Allow this call?',
+      width: 'min(640px, 94vw)',
+      mount: function(body, m) {
+        var wait = line('Reading what it acts on now', true);
+        body.appendChild(wait);
+        var frames = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏', fi = 0, started = Date.now();
+        var tick = setInterval(function() {
+          var secs = Math.round((Date.now() - started) / 1000);
+          wait.textContent = frames.charAt(fi++ % frames.length) + ' Reading what it acts on now' + (secs >= 3 ? ' - ' + secs + 's' : '');
+        }, 120);
+        fetch(api('review', id), {credentials: 'same-origin'})
+          .then(function(r) { if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); }); return r.json(); })
+          .then(function(d) {
+            clearInterval(tick);
+            wait.remove();
+            body.appendChild(line(String(d.who || 'An agent') + ' wants to run ' + String(d.tool || 'a tool') + '.'));
+            if (d.args && d.args.length) body.appendChild(line(d.args.join('\n'), true));
+            if (d.note) body.appendChild(line(String(d.note), true));
+            var list = null, allow = null;
+            if (d.items && d.items.length && window.uiConfirmChecklist) {
+              list = window.uiConfirmChecklist(d.items, function(n) { if (allow) allow.disabled = n === 0; });
+              body.appendChild(list.box);
+            }
+            var deny = document.createElement('button');
+            deny.type = 'button';
+            deny.className = 'ui-row-btn danger';
+            deny.textContent = 'Deny';
+            allow = document.createElement('button');
+            allow.type = 'button';
+            allow.className = 'ui-row-btn primary';
+            allow.textContent = 'Allow';
+            if (list) list.sync();
+            function answer(path, btn, payload) {
+              var busy = window.uiBusyButton(btn);
+              allow.disabled = true; deny.disabled = true;
+              fetch(api(path, id), {method: 'POST', credentials: 'same-origin',
+                headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload || {})})
+                .then(function(r) { if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); }); return r.text(); })
+                .then(function(t) {
+                  busy.stop();
+                  var res = {};
+                  try { res = t ? JSON.parse(t) : {}; } catch (e) {}
+                  if (list) list.lock(path === 'approve' ? list.picked() : []);
+                  allow.remove(); deny.remove();
+                  body.appendChild(line(res.result || (path === 'approve' ? 'Allowed.' : 'Denied: it will not run.')));
+                  if (done) done(path);
+                })
+                .catch(function(err) {
+                  busy.stop();
+                  allow.disabled = false; deny.disabled = false;
+                  if (list) list.sync();
+                  window.uiAlert('Could not answer it: ' + String(err && err.message || err));
+                });
+            }
+            allow.addEventListener('click', function() {
+              answer('approve', allow, list ? {picked: list.picked()} : {});
+            });
+            deny.addEventListener('click', function() { answer('deny', deny); });
+            m.addAction(deny);
+            m.addAction(allow);
+          })
+          .catch(function(err) {
+            clearInterval(tick);
+            wait.textContent = 'Could not open it: ' + String(err && err.message || err);
+          });
+      }
+    });
+  };
+  window.uiRegisterClientAction('orchestrate_review_call', function(ctx) {
+    var rec = (ctx && (ctx.record || ctx.row)) || {};
+    window.orchReviewHeldCall(String(rec._id || (ctx && ctx.id) || ''), function() {
+      if (ctx && typeof ctx.reload === 'function') ctx.reload();
+    });
+  });
+})();
+</script>

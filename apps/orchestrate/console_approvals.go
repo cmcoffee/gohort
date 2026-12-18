@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"context"
 	"net/http"
 	"strings"
 
@@ -28,7 +29,7 @@ func approvalRequester(a Authorization) string {
 	return strings.TrimSpace(a.Agent)
 }
 
-func (T *OrchestrateApp) resolveApproval(c *jsonapi.Call, always bool) (any, error) {
+func (T *OrchestrateApp) resolveApproval(c *jsonapi.Call, always bool, picked *[]string) (any, error) {
 	r := c.R
 	user, udb := c.User, c.UDB
 	a, found := GetAuthorization(RootDB, user, r.URL.Query().Get("id"))
@@ -64,6 +65,13 @@ func (T *OrchestrateApp) resolveApproval(c *jsonapi.Call, always bool) (any, err
 	if a.Action == changeApprovalAction {
 		T.runApprovedChange(a)
 		return jsonapi.Empty(http.StatusNoContent), nil
+	}
+	// approve_call: one call a run nobody watched was held from making. It
+	// runs now, once, on what the Review left ticked, and the person sees what
+	// came of it. Not on the request's context: closing the page does not stop
+	// a call already allowed. "Always" grants nothing here.
+	if a.Action == approveCallAction {
+		return map[string]string{"result": T.runHeldCall(context.WithoutCancel(r.Context()), a, picked)}, nil
 	}
 	// propose_rule: an agent suggested a rule of its own (propose_rule.go).
 	// Approving adds it to the agent's Rules.
@@ -277,12 +285,25 @@ func bindReplyThread(owner, agent, chatID, handle, name string, wake bool) {
 	})
 }
 
-func (T *OrchestrateApp) handleApprovalApprove(c *jsonapi.Call, _ struct{}) (any, error) {
-	return T.resolveApproval(c, false)
+// approvalAnswer is what an approve may carry: for a held call, the ids its
+// Review left ticked. Absent is a page that drew no list.
+type approvalAnswer struct {
+	Picked *[]string `json:"picked"`
 }
 
-func (T *OrchestrateApp) handleApprovalAlways(c *jsonapi.Call, _ struct{}) (any, error) {
-	return T.resolveApproval(c, true)
+func (T *OrchestrateApp) handleApprovalApprove(c *jsonapi.Call, in *approvalAnswer) (any, error) {
+	return T.resolveApproval(c, false, in.picks())
+}
+
+func (T *OrchestrateApp) handleApprovalAlways(c *jsonapi.Call, in *approvalAnswer) (any, error) {
+	return T.resolveApproval(c, true, in.picks())
+}
+
+func (a *approvalAnswer) picks() *[]string {
+	if a == nil {
+		return nil
+	}
+	return a.Picked
 }
 
 // handleCredentialUpdateApply applies a user-APPROVED config change to the
@@ -352,6 +373,10 @@ func (T *OrchestrateApp) denyApproval(c *jsonapi.Call, mode string) (any, error)
 	// goes on telling the user it is waiting for approval.
 	if found && a.Action == "" {
 		T.noteDeniedDelegation(a)
+	}
+	// A held call: the agent's next run knows it was turned down.
+	if found && a.Action == approveCallAction {
+		appendCortexObs(udb, a.Agent, "Owner's answer", cortexKindOverflow, "The owner denied the held call to "+a.Brief+": it did not run. Do not try it again unless asked.")
 	}
 	if found && a.Action == proposeRuleAction {
 		recordProposalDecline(udb, a.Agent, proposalKindRule, a.Brief, a.Text, mode)

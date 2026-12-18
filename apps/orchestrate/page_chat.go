@@ -199,7 +199,7 @@ func (c *chatPage) buildHead() {
 		";\nwindow.ORCH_CHANNEL_AGENTS = " + string(cortexAgentsJSON) +
 		";\nwindow.ORCH_RECORD_AGENTS = " + string(recordAgentsJSON) +
 		";\nwindow.ORCH_PICTURE_DAYS = " + strconv.Itoa(int(TuneDuration(TunableImageReapDeliveredDays)/(24*time.Hour))) +
-		";</script>\n<script>" + ArtifactClientJS + "</script>\n" + TranscribeRuntimeFlagScript() + media.ReadAloudScript() + media.DictationScript() + "\n" + IntakeFormHead + orchestrateWebAssets + ReplyFlagsHead() + ReportCardHead + StepLinesHead + agentDeleteAskJS
+		";</script>\n<script>" + ArtifactClientJS + "</script>\n" + TranscribeRuntimeFlagScript() + media.ReadAloudScript() + media.DictationScript() + "\n" + IntakeFormHead + orchestrateWebAssets + reviewCallHead() + ReplyFlagsHead() + ReportCardHead + StepLinesHead + agentDeleteAskJS
 	c.phases.mark("head html concat")
 }
 
@@ -696,6 +696,9 @@ func chatAgentNav() []ui.OrchestratorNavItem {
 				{Label: "All agents", Method: "POST", URL: "api/console/permissions/promote", OnlyIf: "_promotable",
 					Confirm: "Let every agent you have message this contact, with whatever persona and rules each of them carries? Any agent you have specifically blocked stays blocked."},
 				{Label: "Deny", Method: "POST", URL: "api/console/approvals/deny", Variant: "danger", OnlyIf: "_request"},
+				// A held call: Review reads what it acts on now and answers it.
+				{Label: "Review", Method: "client", URL: "orchestrate_review_call", Variant: "success", OnlyIf: "_review"},
+				{Label: "Deny", Method: "POST", URL: "api/console/approvals/deny", Variant: "danger", OnlyIf: "_review"},
 				// An agent's proposal: its no is kept, so it is not
 				// proposed again; Not now is a no that lapses.
 				{Label: "Add it", Method: "POST", URL: "api/console/approvals/approve", Variant: "success", OnlyIf: "_proposal"},

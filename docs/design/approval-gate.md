@@ -165,6 +165,25 @@ fields, and custom wording on the card.
    kept card has no checklist.
 3. Nobody watching: the per-call queue entry drawing the same card on the
    Requests tab.
+   **Built 0.9.1153**: `autonomousGate.queueCall` queues an `approve_call`
+   authorization (Brief = the tool as called, Text = the call's arguments as
+   JSON) when a held unattended call is to a toolbox action with a checklist;
+   identical calls are one request. The gate sees the arguments through the
+   turn it runs in (`gate.watch`, wired on scheduled fires, both dispatch
+   paths and, through `withUnattendedGate`, standing runs). The Requests tab
+   row and the thread's pending card show Review (`assets/review_call.html`,
+   `window.orchReviewHeldCall`), which GETs `/api/console/approvals/review`:
+   the read runs then, and the list is drawn with `window.uiConfirmChecklist`
+   (the live card's list, now reachable from an app's dialog). Allow posts
+   `picked` to approve, which runs the call once as the agent
+   (`runHeldCall`: its network setting, workspace and credential limits),
+   narrowed by `NarrowCall`, and returns what came of it; the outcome, or a
+   Deny, goes to the agent's cortex. An allow with no list (a page that drew
+   none) keeps what the read finds now; a read that cannot be drawn runs the
+   call as asked, as today's card does. A never-unattended mark or a
+   credential denied since it was queued stops it at run time. Not covered:
+   a machine step's gate has no turn keeping the arguments, so a held call
+   there stays held as before.
 
 ## Decided (owner, 2026-12-17)
 

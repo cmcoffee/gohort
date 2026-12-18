@@ -117,6 +117,14 @@ func approvalDisplay(udb Database, user string, a Authorization) (who, detail st
 		if t := strings.TrimSpace(a.Text); t != "" {
 			detail += ". It was about to send: " + t
 		}
+	case approveCallAction:
+		if rec, found := loadAgent(udb, a.Agent); found {
+			who = rec.Name
+		}
+		detail = "run \"" + a.Brief + "\" once, held from a run nobody was watching. Review shows what it acts on now, to keep or untick"
+		if lines := namedArgs(a.Text); len(lines) > 0 {
+			detail += ". " + truncateObs(strings.Join(lines, "; "), 600)
+		}
 	case "scope_tool":
 		if rec, found := loadAgent(udb, a.Agent); found {
 			who = rec.Name
@@ -200,6 +208,10 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 		// stays set on both, so a proposal still counts on the badge.
 		Proposal bool `json:"_proposal,omitempty"`
 		Request  bool `json:"_request,omitempty"`
+		// Review marks a held call (approveCallAction), answered by opening
+		// it: what it acts on is read then, to keep or untick, so it has
+		// no Allow that runs without the list.
+		Review bool `json:"_review,omitempty"`
 		// NoAsk hides the "Needs approval" segment on a row that cannot hold
 		// it. A sandbox does not queue: its network namespace is cut at spawn
 		// or it is not, and a switched-off sub-action is gone from the schema
@@ -246,7 +258,8 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 			// has no meaning. Present just Approve / Deny for it.
 			OneShot:  a.Action == "activate_sub_agent" || a.Action == outboundWriteAction || a.Action == builderAsOwnerAction,
 			Proposal: approvalIsProposal(a.Action),
-			Request:  !approvalIsProposal(a.Action),
+			Request:  !approvalIsProposal(a.Action) && a.Action != approveCallAction,
+			Review:   a.Action == approveCallAction,
 		})
 	}
 	out = append(out, suggested...)

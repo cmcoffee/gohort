@@ -1067,7 +1067,12 @@ func (sd *syncDispatch) holdUnattended() {
 		sd.subTurn.neverUnattended = gate.holds
 		if sd.confirm == nil {
 			sd.confirm, sd.refusal = gate.confirm, gate.refusal
+			gate.watch(sd.subTurn)
 		}
+	}
+	// A caller's own gate (a standing run) sees this turn's calls too.
+	if g := unattendedGateFrom(sd.ctx); g != nil {
+		g.watch(sd.subTurn)
 	}
 	if sd.refusal == nil {
 		sd.refusal = confirmRefusalFrom(sd.ctx)
@@ -2447,6 +2452,7 @@ func (cr *continuingRun) configureLoop() {
 	dispatchPin, dispatchRoute := dispatchRouting(cr.ctx, cr.subTurn)
 	gate := T.newAutonomousGate(cr.agentOwner, cr.target.ID, cr.subSess)
 	cr.subTurn.neverUnattended = gate.holds
+	gate.watch(cr.subTurn)
 	cr.loopCfg = cr.subTurn.withLoopBase(AgentLoopConfig{
 		TierOverride: dispatchPin,
 		SystemPrompt: cr.sysPrompt,

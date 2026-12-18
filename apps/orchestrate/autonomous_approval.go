@@ -18,9 +18,11 @@ package orchestrate
 
 import (
 	"context"
+	"encoding/json"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notices"
 )
 
 // unattendedKey marks a context as a run nobody is watching: a standing or
@@ -97,6 +99,11 @@ type autonomousGate struct {
 	noUnattended map[string]bool
 	sess         *ToolSession // resolves a tool call to the credential it dispatches through
 	queued       []string     // tool names refused + queued this run (for the caller's attention line)
+	// callArgs is the arguments of the call the gate is being asked about, as
+	// JSON, from the turn the run loops in (watch), or nil. With them a held
+	// call to an action whose approval lists what it acts on is queued as
+	// that one call (queueCall).
+	callArgs func(name string) string
 	// withheld is the other refusal kind, kept apart because it means something
 	// different to the owner: nothing is waiting on them, they already decided.
 	withheld []string
@@ -335,6 +342,9 @@ func (g *autonomousGate) confirm(name, args string) bool {
 	// Set to Ask: held, and the owner told. A never-unattended mark is the
 	// stronger word and keeps its own refusal below.
 	if !g.noUnattended[name] && g.asksEach(name) {
+		if g.queueCall(name) {
+			return false
+		}
 		g.withheld = append(g.withheld, name)
 		g.why = "NOT RUN: the owner set " + name + " to Ask, which needs their answer on every call, and nobody is watching this run. " +
 			"Do not try to get the same result another way: finish without it, and say plainly that " + name + " needs doing while the owner is there."
@@ -369,6 +379,9 @@ func (g *autonomousGate) confirm(name, args string) bool {
 		g.why = "NOT RUN: " + name + " asks the owner first, and this unattended run has no agent the owner could approve it for. " +
 			"Do not try to get the same result another way: finish without it, and say plainly that " + name + " was not run."
 		Log("[orchestrate/autonomous] owner=%s withheld %q: it asks first, and an unattended run with no agent behind it has nobody to ask", g.owner, name)
+		return false
+	}
+	if g.queueCall(name) {
 		return false
 	}
 	g.queue(name, args)
@@ -524,4 +537,69 @@ func (g *autonomousGate) queue(name, args string) {
 	// the Authorizations pane is the primary surface either way.
 	appendCortexObs(UserDB(g.app.DB, g.owner), g.agentID, "Approval needed",
 		cortexKindOverflow, "Wanted to use \""+name+"\" on a scheduled run but it isn't pre-authorized. Approve it in the Authorizations pane to allow it on future runs.")
+}
+
+// watch lets the gate see the arguments of the calls the turn t asks it about.
+func (g *autonomousGate) watch(t *chatTurn) {
+	if g != nil && t != nil {
+		g.callArgs = t.confirmingArgs
+	}
+}
+
+// unattendedGateKey carries the gate a caller handed a dispatch its confirm
+// from (a standing run), so the dispatch can let it watch the turn it builds.
+type unattendedGateKey struct{}
+
+func withUnattendedGate(ctx context.Context, g *autonomousGate) context.Context {
+	return context.WithValue(ctx, unattendedGateKey{}, g)
+}
+
+func unattendedGateFrom(ctx context.Context) *autonomousGate {
+	if ctx == nil {
+		return nil
+	}
+	g, _ := ctx.Value(unattendedGateKey{}).(*autonomousGate)
+	return g
+}
+
+// maxHeldCallArgs bounds the arguments a queued call keeps. A call bigger than
+// this is held as any other is.
+const maxHeldCallArgs = 64 << 10
+
+// queueCall queues this one call for the owner when its tool is a toolbox
+// action whose approval lists what it acts on (TempToolAction.CheckWith).
+// Opening it on the Requests tab runs the read then, and Allow runs the call
+// once, on what stays ticked (approveCallAction). Nothing is granted for
+// later runs: the next call asks again. Any other held call stays as it was.
+// Reports whether it queued.
+func (g *autonomousGate) queueCall(name string) bool {
+	if g == nil || g.callArgs == nil || strings.TrimSpace(g.agentID) == "" {
+		return false
+	}
+	js := strings.TrimSpace(g.callArgs(name))
+	if js == "" || len(js) > maxHeldCallArgs {
+		return false
+	}
+	var args map[string]any
+	if json.Unmarshal([]byte(js), &args) != nil || args == nil {
+		return false
+	}
+	tt, action := heldCallTool(g.sess, g.app.DB, g.owner, name, args)
+	if checklistParam(tt, action) == "" {
+		return false
+	}
+	g.queued = append(g.queued, name)
+	queueApproval(Authorization{
+		Owner:  g.owner,
+		Action: approveCallAction,
+		Agent:  g.agentID,
+		Brief:  name,
+		Text:   js,
+	}, notices.Notice{})
+	appendCortexObs(UserDB(g.app.DB, g.owner), g.agentID, "Approval needed", cortexKindOverflow,
+		"Wanted to run \""+name+"\" on a run nobody was watching. It asks the owner each time, so this one call is waiting on their Requests tab. If they allow it, it runs then, on what they keep ticked, and what came of it is noted here.")
+	Log("[orchestrate/autonomous] agent=%s queued one call to %q for the owner, with what it acts on", g.agentID, name)
+	g.why = "NOT RUN: " + name + " asks the owner on every call, and nobody is watching this run. This one call is waiting for them with what it acts on; if they allow it, it runs then, on what they keep ticked, and you will find the outcome in your notes. " +
+		"Do not try to get the same result another way: finish without it, and say plainly that " + name + " is waiting for the owner."
+	return true
 }

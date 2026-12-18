@@ -483,3 +483,81 @@ func TestEveryUnattendedRunSendsHeldToolsToTheGate(t *testing.T) {
 		t.Errorf("found %d places an unattended run is handed to its gate, want 3", sites)
 	}
 }
+
+// checklistMailbox is a toolbox whose delete action's approval lists the
+// messages it acts on, read with get.
+func checklistMailbox(reply string) *TempTool {
+	return &TempTool{
+		Name: "mailbox", Description: "mail", Mode: TempToolModeToolbox,
+		Actions: []TempToolAction{
+			{Name: "delete", Description: "deletes messages", CommandTemplate: "printf 'deleted %s' {ids}",
+				Params:    map[string]ToolParam{"ids": {Type: "array", Items: &ToolParam{Type: "string"}}},
+				CheckWith: "get", CheckItems: "ids"},
+			{Name: "get", Description: "shows messages", Reads: true, CommandTemplate: "printf '%s' '" + reply + "'",
+				Params: map[string]ToolParam{"ids": {Type: "array", Items: &ToolParam{Type: "string"}}}},
+			{Name: "archive", Description: "archives messages", CommandTemplate: "printf 'archived'",
+				Params: map[string]ToolParam{"ids": {Type: "array", Items: &ToolParam{Type: "string"}}}},
+		},
+	}
+}
+
+// heldCallsFor is the one-call approvals waiting on alice for agentID.
+func heldCallsFor(agentID string) []Authorization {
+	var out []Authorization
+	for _, a := range ListAuthorizations(RootDB, "alice") {
+		if a.Action == approveCallAction && a.Agent == agentID {
+			out = append(out, a)
+		}
+	}
+	return out
+}
+
+// With nobody watching, a call to an action whose approval lists what it acts
+// on is queued as that one call, with its arguments, and nothing is granted
+// for later runs. Asked again, it is the same request. Any other held call is
+// held as before, and never unattended still refuses.
+func TestAHeldCallWithAChecklistIsQueuedAsThatOneCall(t *testing.T) {
+	app, udb, sess := unattendedGateFixture(t)
+	sess.TempTools = append(sess.TempTools, checklistMailbox(`[]`))
+	setAutoToolPolicy(RootDB, udb, "alice", "p", "mailbox", PolicyAsk)
+	turn := &chatTurn{user: "alice"}
+	call := func(args map[string]any) bool {
+		g := app.newAutonomousGate("alice", "c", sess)
+		g.watch(turn)
+		turn.noteConfirming("mailbox", args)
+		return g.confirm("mailbox", "")
+	}
+	if call(map[string]any{"action": "delete", "ids": []any{"m1", "m2"}}) {
+		t.Fatal("a held call ran with nobody watching")
+	}
+	held := heldCallsFor("c")
+	if len(held) != 1 || held[0].Brief != "mailbox" || !strings.Contains(held[0].Text, `"ids":["m1","m2"]`) {
+		t.Fatalf("want the one call queued with its arguments, got %+v", held)
+	}
+	if q := autonomousQueuedFor("c"); len(q) != 0 {
+		t.Errorf("a grant for later runs was queued too: %v", q)
+	}
+	call(map[string]any{"action": "delete", "ids": []any{"m1", "m2"}})
+	if n := len(heldCallsFor("c")); n != 1 {
+		t.Errorf("the same call asked twice is %d requests", n)
+	}
+
+	// An action that shows nothing first is held, as any call to a tool set
+	// to Ask is.
+	if call(map[string]any{"action": "archive", "ids": []any{"m1"}}) || len(heldCallsFor("c")) != 1 {
+		t.Errorf("an action with no checklist was queued as a call: %+v", heldCallsFor("c"))
+	}
+	// A gate that cannot see the call's arguments holds it.
+	if app.newAutonomousGate("alice", "c", sess).confirm("mailbox", "action: delete") || len(heldCallsFor("c")) != 1 {
+		t.Error("a call queued without its arguments")
+	}
+	// Never unattended is the owner's answer already.
+	rec, _ := loadAgent(udb, "c")
+	rec.NoUnattendedTools = []string{"mailbox"}
+	if _, err := saveAgent(udb, rec); err != nil {
+		t.Fatal(err)
+	}
+	if call(map[string]any{"action": "delete", "ids": []any{"m3"}}) || len(heldCallsFor("c")) != 1 {
+		t.Error("a tool marked never unattended was queued")
+	}
+}

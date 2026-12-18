@@ -12,13 +12,18 @@ package orchestrate
 // call, used once, so the woken turn is not asked the same question again.
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"strings"
 	"sync"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/outbound"
+	"github.com/cmcoffee/gohort/core/textutil"
+	"github.com/cmcoffee/gohort/tools/temptool"
 )
 
 // pendingApprovalTable keeps the cards waiting on an answer, by card id.
@@ -368,4 +373,188 @@ func (T *OrchestrateApp) stampKeptCard(p pendingApproval) {
 			return
 		}
 	}
+}
+
+// approveCallAction is one call an unattended run was held from making, to a
+// toolbox action whose approval lists what it acts on (queueCall). It is
+// answered on the Requests tab: Review runs the action's read then and draws
+// the checklist, and Allow runs that one call, as the agent, on what stays
+// ticked. Nothing about later calls changes.
+const approveCallAction = "approve_call"
+
+// heldCall is a queued call made ready to show or run: a tool session as the
+// agent that asked, its toolbox and action, and the call's arguments.
+type heldCall struct {
+	agent  AgentRecord
+	sess   *ToolSession
+	tool   *TempTool
+	action string
+	args   map[string]any
+}
+
+// heldCallTool is the toolbox and action a call names: from the run's own
+// session when there is one, else from the owner's stored tools, an action
+// expanded into its own tool (box_action) included. Nil for anything that is
+// not a toolbox.
+func heldCallTool(sess *ToolSession, db Database, owner, name string, args map[string]any) (*TempTool, string) {
+	tt, action := toolForCall(sess, name)
+	if tt == nil && db != nil {
+		for _, p := range LoadPersistentTempTools(db, owner) {
+			t := p.Tool
+			if t.Name == name {
+				tt, action = &t, ""
+				break
+			}
+			if t.Mode == TempToolModeToolbox && t.Expand && strings.HasPrefix(name, t.Name+"_") {
+				tt, action = &t, strings.TrimPrefix(name, t.Name+"_")
+			}
+		}
+	}
+	if tt == nil || tt.Mode != TempToolModeToolbox {
+		return nil, ""
+	}
+	if action == "" {
+		action = StringArg(args, "action")
+	}
+	return tt, action
+}
+
+// checklistParam is the list parameter an action's approval shows, or "" when
+// it shows nothing first.
+func checklistParam(tt *TempTool, action string) string {
+	if tt == nil {
+		return ""
+	}
+	for _, a := range tt.Actions {
+		if a.Name == action && a.CheckWith != "" && a.CheckItems != "" {
+			return a.CheckItems
+		}
+	}
+	return ""
+}
+
+// checklistItems is a checklist's rows as a card draws them.
+func checklistItems(cl temptool.Checklist) []confirmItem {
+	out := make([]confirmItem, len(cl.Items))
+	for i, it := range cl.Items {
+		out[i] = confirmItem{ID: it.ID, Fields: it.Fields, Note: it.Note, Ticked: it.Ticked}
+	}
+	return out
+}
+
+// openHeldCall readies a queued call to run as the agent that asked: its own
+// network setting, workspace and credential limits, as its runs have.
+func (T *OrchestrateApp) openHeldCall(ctx context.Context, a Authorization) (*heldCall, error) {
+	udb := UserDB(T.DB, a.Owner)
+	agent, ok := loadAgent(udb, a.Agent)
+	if !ok {
+		return nil, fmt.Errorf("the agent that asked is gone")
+	}
+	var args map[string]any
+	if json.Unmarshal([]byte(a.Text), &args) != nil || args == nil {
+		return nil, fmt.Errorf("its arguments were not kept")
+	}
+	ctx, conn := withAgentNetwork(ctx, a.Owner, agent, agentForcesPrivate(agent))
+	ctx = outbound.WithActor(ctx, outbound.Actor{Agent: agent.ID, AgentName: agent.Name, Owner: agent.Owner, User: a.Owner})
+	sess := &ToolSession{
+		LLM: T.LLM, LeadLLM: T.LeadLLM,
+		Username: a.Owner, DB: udb, AgentID: agent.ID,
+		ChatSessionID:     "approved:" + a.ID,
+		DeniedCredentials: credentialDenySet(agent, a.Owner),
+		Network:           conn,
+		Ctx:               ctx,
+	}
+	sess.WorkspaceDir = agentWorkspace(udb, a.Owner, agent)
+	sess.DirectCredentialRefusal = directCredentialRefusal(agent, sess)
+	tt, action := heldCallTool(nil, T.DB, a.Owner, a.Brief, args)
+	if tt == nil {
+		return nil, fmt.Errorf("%s is no longer one of your toolboxes", a.Brief)
+	}
+	return &heldCall{agent: agent, sess: sess, tool: tt, action: action, args: args}, nil
+}
+
+// handleHeldCallReview is what the Review of a queued call shows: who asks,
+// the call, and the action's checklist read now, or why there is none.
+func (T *OrchestrateApp) handleHeldCallReview(c *jsonapi.Call) (any, error) {
+	a, found := GetAuthorization(RootDB, c.User, c.R.URL.Query().Get("id"))
+	if !found || a.Action != approveCallAction {
+		return nil, jsonapi.NotFound("no such request")
+	}
+	who, _ := approvalDisplay(c.UDB, c.User, a)
+	out := map[string]any{"who": who, "tool": a.Brief, "args": namedArgs(a.Text)}
+	hc, err := T.openHeldCall(c.R.Context(), a)
+	if err != nil {
+		out["note"] = "It cannot run: " + err.Error() + "."
+		return out, nil
+	}
+	cl := temptool.ChecklistFor(hc.sess, hc.tool, hc.action, hc.args)
+	switch {
+	case cl.Missing != "":
+		out["note"] = "No list of what it acts on: " + cl.Missing + "."
+	case len(cl.Items) > 0:
+		out["items"] = checklistItems(cl)
+	}
+	return out, nil
+}
+
+// runHeldCall runs a queued call the owner allowed, once, as the agent that
+// asked, and notes what came of it in the agent's cortex, where its next run
+// reads it. picked is what the Review left ticked; nil (allowed from a card
+// that drew no list) keeps what the read finds now, and a call whose read
+// cannot be drawn runs as it was asked, as an ordinary card's Allow does. A
+// tick can only narrow the call: the ids that run are the call's own.
+func (T *OrchestrateApp) runHeldCall(ctx context.Context, a Authorization, picked *[]string) string {
+	udb := UserDB(T.DB, a.Owner)
+	said := func(text string) string {
+		appendCortexObs(udb, a.Agent, "Owner's answer", cortexKindOverflow, text)
+		Log("[orchestrate/approve-call] agent=%s %s: %s", a.Agent, a.Brief, textutil.Clip(text, 200))
+		return text
+	}
+	what := "the held call to " + a.Brief
+	hc, err := T.openHeldCall(ctx, a)
+	if err != nil {
+		return said("The owner allowed " + what + ", but it did not run: " + err.Error() + ".")
+	}
+	// Decided since it was queued: the owner's never-unattended mark, or a
+	// credential this agent may no longer use.
+	if T.newAutonomousGate(a.Owner, a.Agent, hc.sess).neverUnattended(a.Brief) {
+		return said("The owner allowed " + what + ", but it did not run: " + a.Brief + " has since been marked never to run without somebody watching.")
+	}
+	if cred := hc.tool.Credential; cred != "" && hc.sess.CredentialDenied(cred) {
+		return said("The owner allowed " + what + ", but it did not run: this agent may no longer use the API " + cred + ".")
+	}
+	note := ""
+	if param := checklistParam(hc.tool, hc.action); param != "" {
+		var kept []string
+		if picked != nil {
+			kept = *picked
+		} else if cl := temptool.ChecklistFor(hc.sess, hc.tool, hc.action, hc.args); cl.Missing == "" && len(cl.Items) > 0 {
+			kept = keptItems(checklistItems(cl), nil)
+			if kept == nil {
+				kept = []string{}
+			}
+		}
+		if kept != nil {
+			if len(kept) == 0 && picked != nil {
+				return said("The owner allowed " + what + " with nothing ticked, so it did not run.")
+			}
+			if len(kept) == 0 {
+				return said("The owner allowed " + what + ", but none of what it named is there any more, so it did not run.")
+			}
+			note = temptool.NarrowCall(hc.args, param, kept)
+		}
+	}
+	if hc.action != "" && StringArg(hc.args, "action") == "" {
+		hc.args["action"] = hc.action
+	}
+	tool := *hc.tool
+	res, err := temptool.DispatchTempToolDirect(hc.sess, &tool, hc.args)
+	head := "The owner allowed " + what + " that a run nobody was watching was held from making, and it ran."
+	if note != "" {
+		head += " " + note
+	}
+	if err != nil {
+		return said("The owner allowed " + what + ", and it ran but failed: " + err.Error())
+	}
+	return said(head + "\n\nResult: " + truncateObs(strings.TrimSpace(res), 1500))
 }

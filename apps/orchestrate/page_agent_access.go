@@ -356,6 +356,8 @@ func (ap *accessPage) buildPage() {
 		// questions arrive here and one long scroll made the reader sort them.
 		Tabbed:   true,
 		Sections: ap.sections(),
+		// Review on a held call's row (requestActions).
+		ExtraHeadHTML: reviewCallHead(),
 	}
 }
 
@@ -407,6 +409,11 @@ func requestActions(T *OrchestrateApp) []ui.RowAction {
 			PostTo:  always,
 			Confirm: "Approve, run, and always allow this in future?"},
 		{Type: "button", Label: "Deny", Variant: "danger", OnlyIf: "_request",
+			PostTo: deny},
+		// A held call: Review reads what it acts on now and answers it.
+		{Type: "button", Label: "Review", Variant: "success", OnlyIf: "_review",
+			Method: "client", PostTo: "orchestrate_review_call"},
+		{Type: "button", Label: "Deny", Variant: "danger", OnlyIf: "_review",
 			PostTo: deny},
 		// An agent's proposal: its no is kept, so it is not
 		// proposed again; Not now is a no that lapses.

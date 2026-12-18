@@ -732,7 +732,7 @@
       // An agent's proposal is answered Add it / Not now / No: its no is
       // kept, so it is not proposed again, and Not now is a no that lapses.
       var proposal = data.proposal === '1';
-      var approve = el('button', {class: 'ui-orch-connect-btn', type: 'button'}, [proposal ? 'Add it' : 'Approve']);
+      var approve = el('button', {class: 'ui-orch-connect-btn', type: 'button'}, [proposal ? 'Add it' : (data.action === 'approve_call' ? 'Review' : 'Approve')]);
       actions.appendChild(approve);
       var notNow = null;
       if (proposal) {
@@ -766,7 +766,17 @@
             window.uiAlert('Could not ' + verb + ' this request: ' + String(err && err.message || err));
           });
       }
-      approve.addEventListener('click', function() { act('approve', 'approve', proposal ? 'Added.' : 'Approved.'); });
+      approve.addEventListener('click', function() {
+        // A held call is answered by its Review, which reads what it acts
+        // on now (review_call.html).
+        if (data.action === 'approve_call' && window.orchReviewHeldCall) {
+          window.orchReviewHeldCall(authID, function(path) {
+            settle(path === 'approve' ? 'Allowed: it ran once.' : 'Denied: it did not run.');
+          });
+          return;
+        }
+        act('approve', 'approve', proposal ? 'Added.' : 'Approved.');
+      });
       deny.addEventListener('click', function() {
         act('deny', 'deny', proposal ? 'Declined: it will not be proposed again.' : 'Denied: the request was dropped.');
       });

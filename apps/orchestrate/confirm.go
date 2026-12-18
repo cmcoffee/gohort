@@ -607,10 +607,7 @@ func (t *chatTurn) attachChecklist(sess *ToolSession, name string, req *toolConf
 	if len(cl.Items) == 0 {
 		return nil
 	}
-	req.items = make([]confirmItem, len(cl.Items))
-	for i, it := range cl.Items {
-		req.items[i] = confirmItem{ID: it.ID, Fields: it.Fields, Note: it.Note, Ticked: it.Ticked}
-	}
+	req.items = checklistItems(cl)
 	var kept []string
 	req.picked = &kept
 	return func() {

@@ -1,3 +1,58 @@
+  // confirmChecklist is a card's list of things the answer applies to
+  // (d.items: [{id, fields?: [text], note?, ticked?}]): one row per item,
+  // its fields side by side (its id when it has none), a note in the muted
+  // color, ticked unless the item says ticked: false. All and None above
+  // it, and how many are ticked. onCount hears the ticked count on every
+  // change. picked() is the ticked ids, in the list's order; lock(ids) sets
+  // the ticks to ids (when given) and stops further changes. An app's own
+  // dialog draws the same list with window.uiConfirmChecklist.
+  function confirmChecklist(items, onCount) {
+    var rows = [];
+    var count = el('span', {class: 'ui-agent-confirm-items-count'});
+    function sync() {
+      var n = rows.filter(function(r) { return r.box.checked; }).length;
+      count.textContent = n + ' of ' + rows.length + ' ticked';
+      onCount(n);
+    }
+    function setAll(on) {
+      rows.forEach(function(r) { if (!r.box.disabled) r.box.checked = on; });
+      sync();
+    }
+    var head = el('div', {class: 'ui-agent-confirm-items-head'}, [count,
+      el('button', {type: 'button', class: 'ui-row-btn ui-agent-confirm-items-all', onclick: function() { setAll(true); }}, ['All']),
+      el('button', {type: 'button', class: 'ui-row-btn ui-agent-confirm-items-all', onclick: function() { setAll(false); }}, ['None'])]);
+    var list = el('div', {class: 'ui-agent-confirm-items-list'});
+    items.forEach(function(it) {
+      var box = el('input', {type: 'checkbox'});
+      box.checked = it.ticked !== false;
+      box.addEventListener('change', sync);
+      var fields = (it.fields || []).filter(function(f) { return String(f).trim() !== ''; });
+      if (!fields.length) fields = [String(it.id)];
+      var body = el('span', {class: 'ui-agent-confirm-item-b'}, fields.map(function(f) {
+        return el('span', {class: 'ui-agent-confirm-item-f'}, [String(f)]);
+      }));
+      if (it.note) body.appendChild(el('span', {class: 'ui-agent-confirm-item-note'}, [String(it.note)]));
+      list.appendChild(el('label', {class: 'ui-agent-confirm-item'}, [box, body]));
+      rows.push({id: String(it.id), box: box});
+    });
+    sync();
+    return {
+      box: el('div', {class: 'ui-agent-confirm-items'}, [head, list]),
+      picked: function() {
+        return rows.filter(function(r) { return r.box.checked; }).map(function(r) { return r.id; });
+      },
+      lock: function(ids) {
+        if (Array.isArray(ids)) {
+          rows.forEach(function(r) { r.box.checked = ids.indexOf(r.id) >= 0; });
+          count.textContent = ids.length + ' of ' + rows.length + ' kept ticked';
+        }
+        rows.forEach(function(r) { r.box.disabled = true; });
+      },
+      sync: sync,
+    };
+  }
+  window.uiConfirmChecklist = confirmChecklist;
+
   // uiWidescreenToggle puts the conversation's widescreen switch in the
   // pane's top corner. Widescreen widens the reading column to nearly the
   // whole pane, a healthy margin kept at each side (.ui-agent-wide), for the
@@ -6194,59 +6249,6 @@
         box.appendChild(el('div', {class: 'ui-agent-confirm-input-help'}, ['Could not work out other choices (' + ((err && err.message) || err) + '): the one below still works.']));
       });
       return box;
-    }
-
-    // confirmChecklist is a card's list of things the answer applies to
-    // (d.items: [{id, fields?: [text], note?, ticked?}]): one row per item,
-    // its fields side by side (its id when it has none), a note in the muted
-    // color, ticked unless the item says ticked: false. All and None above
-    // it, and how many are ticked. onCount hears the ticked count on every
-    // change. picked() is the ticked ids, in the list's order; lock(ids) sets
-    // the ticks to ids (when given) and stops further changes.
-    function confirmChecklist(items, onCount) {
-      var rows = [];
-      var count = el('span', {class: 'ui-agent-confirm-items-count'});
-      function sync() {
-        var n = rows.filter(function(r) { return r.box.checked; }).length;
-        count.textContent = n + ' of ' + rows.length + ' ticked';
-        onCount(n);
-      }
-      function setAll(on) {
-        rows.forEach(function(r) { if (!r.box.disabled) r.box.checked = on; });
-        sync();
-      }
-      var head = el('div', {class: 'ui-agent-confirm-items-head'}, [count,
-        el('button', {type: 'button', class: 'ui-row-btn ui-agent-confirm-items-all', onclick: function() { setAll(true); }}, ['All']),
-        el('button', {type: 'button', class: 'ui-row-btn ui-agent-confirm-items-all', onclick: function() { setAll(false); }}, ['None'])]);
-      var list = el('div', {class: 'ui-agent-confirm-items-list'});
-      items.forEach(function(it) {
-        var box = el('input', {type: 'checkbox'});
-        box.checked = it.ticked !== false;
-        box.addEventListener('change', sync);
-        var fields = (it.fields || []).filter(function(f) { return String(f).trim() !== ''; });
-        if (!fields.length) fields = [String(it.id)];
-        var body = el('span', {class: 'ui-agent-confirm-item-b'}, fields.map(function(f) {
-          return el('span', {class: 'ui-agent-confirm-item-f'}, [String(f)]);
-        }));
-        if (it.note) body.appendChild(el('span', {class: 'ui-agent-confirm-item-note'}, [String(it.note)]));
-        list.appendChild(el('label', {class: 'ui-agent-confirm-item'}, [box, body]));
-        rows.push({id: String(it.id), box: box});
-      });
-      sync();
-      return {
-        box: el('div', {class: 'ui-agent-confirm-items'}, [head, list]),
-        picked: function() {
-          return rows.filter(function(r) { return r.box.checked; }).map(function(r) { return r.id; });
-        },
-        lock: function(ids) {
-          if (Array.isArray(ids)) {
-            rows.forEach(function(r) { r.box.checked = ids.indexOf(r.id) >= 0; });
-            count.textContent = ids.length + ' of ' + rows.length + ' kept ticked';
-          }
-          rows.forEach(function(r) { r.box.disabled = true; });
-        },
-        sync: sync,
-      };
     }
 
     function submitConfirm(id, action, card, btn, input) {
