@@ -199,6 +199,17 @@ func (t *chatTurn) toolGroupsFor(sess *ToolSession, lazy []AgentToolDef) map[str
 			}
 		}
 	}
+	// This turn's groups are read before the filing starts, so a filing that
+	// finishes quickly cannot change them halfway: what is filed now groups
+	// from the next turn.
+	groups := groupTools(lazy, func(name string) (string, string, string) {
+		lt := tools[name]
+		if lt == nil {
+			return "", "", ""
+		}
+		cat, _ := toolcat.Of(t.toolOwner(), *lt)
+		return toolGroupKey(lt, cat)
+	})
 	if len(unfiled) > 0 && t.app != nil {
 		known := make([]*TempTool, 0, len(tools))
 		for _, td := range lazy {
@@ -208,14 +219,7 @@ func (t *chatTurn) toolGroupsFor(sess *ToolSession, lazy []AgentToolDef) map[str
 		}
 		t.fileToolsLater(known, unfiled)
 	}
-	return groupTools(lazy, func(name string) (string, string, string) {
-		lt := tools[name]
-		if lt == nil {
-			return "", "", ""
-		}
-		cat, _ := toolcat.Of(t.toolOwner(), *lt)
-		return toolGroupKey(lt, cat)
-	})
+	return groups
 }
 
 // toolOwner is whose tools these are: the pool the turn's agent draws from.

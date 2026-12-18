@@ -1,6 +1,9 @@
 # Bedrock billing by person: each person's model calls tagged on the AWS bill
 
-Status: design agreed, not built. Rewritten 2026-12-17 around IAM session tags,
+Status: steps 1-3 built (0.9.1142 signing as a tagged session, 0.9.1143 the
+tier section and per-person Billing tag, 0.9.1144 untagged calls counted on
+the Cost page and told to the administrators). Step 4, the real-account check,
+is not done yet. Rewritten 2026-12-17 around IAM session tags,
 after AWS's documentation showed application inference profiles do not reach
 the Messages-API endpoint (see "Why session tags" below). No data migration:
 every setting here is new and optional, and a deployment that sets none
