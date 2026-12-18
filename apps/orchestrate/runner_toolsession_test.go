@@ -2,10 +2,14 @@ package orchestrate
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/sandbox"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // An uploaded picture used to reach the LLM as vision content and nothing else:
@@ -87,6 +91,63 @@ func TestTheTurnShowsTheCardForALentKey(t *testing.T) {
 	for _, want := range []string{`"type":"connect_required"`, "Connect your own jira account", "alice lent you jira for reads", "/extensions#connected-accounts", "Open Connected accounts"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("the card is missing %q:\n%s", want, out)
+		}
+	}
+}
+
+// Only a turn its person sent from their own signed-in browser is attended,
+// and only an attended admin's turn may run unconfined under the admin-only
+// bypass: an admin's schedules, wakes, delegated agents and background sends
+// run under the admin's name with nobody watching.
+func TestOnlyAnAttendedAdminTurnIsStampedForTheSandbox(t *testing.T) {
+	adb := &DBase{Store: kvlite.MemStore()}
+	prev := AuthDB
+	AuthDB = func() Database { return adb }
+	t.Cleanup(func() { AuthDB = prev })
+	AuthSetUser(adb, "boss", "pw-boss-1", true)
+	AuthSetUser(adb, "peer", "pw-peer-1", false)
+	send := func(cookieFor string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/api/send", nil)
+		if cookieFor != "" {
+			r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(adb, cookieFor)})
+		}
+		return r
+	}
+	for _, c := range []struct {
+		name, cookie, user string
+		want               bool
+	}{
+		{"the admin's own browser", "boss", "boss", true},
+		{"the admin's own browser, the name in another case", "boss", "Boss", true},
+		{"no cookie (a send gohort made, or the deployment key)", "", "boss", false},
+		{"someone else's browser", "peer", "boss", false},
+	} {
+		if got := (&sendRun{r: send(c.cookie), user: c.user}).attended(); got != c.want {
+			t.Errorf("%s: attended %v, want %v", c.name, got, c.want)
+		}
+	}
+	// The send handler gives the turn what attended() said.
+	for _, cookie := range []string{"boss", ""} {
+		sr := &sendRun{T: &OrchestrateApp{}, r: send(cookie), user: "boss", udb: &DBase{Store: kvlite.MemStore()}, ctx: context.Background()}
+		sr.buildTurn()
+		if sr.turn == nil || sr.turn.attended != (cookie != "") {
+			t.Errorf("cookie for %q: the built turn is attended=%v", cookie, sr.turn != nil && sr.turn.attended)
+		}
+	}
+	for _, c := range []struct {
+		attended bool
+		want     bool
+	}{{true, true}, {false, false}} {
+		turn := &chatTurn{app: &OrchestrateApp{}, user: "boss", attended: c.attended, ctx: context.Background()}
+		sess := turn.newToolSession()
+		if sess.Attended != c.attended {
+			t.Errorf("the turn's session: Attended %v, want %v", sess.Attended, c.attended)
+		}
+		if got := sandbox.CallerIsAdmin(sess.ContextWithSandboxCaller(context.Background())); got != c.want {
+			t.Errorf("attended=%v: the session's stamp %v, want %v", c.attended, got, c.want)
+		}
+		if got := sandbox.CallerIsAdmin(turn.sandboxCallerCtx()); got != c.want {
+			t.Errorf("attended=%v: the turn's authoring-check stamp %v, want %v", c.attended, got, c.want)
 		}
 	}
 }

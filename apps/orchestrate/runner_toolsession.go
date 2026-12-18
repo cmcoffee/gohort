@@ -456,7 +456,7 @@ func (t *chatTurn) wireLiveCallbacks(sess *ToolSession) {
 // the one person entitled to run it, and report "no verdict" — the checker
 // meant to catch a typo silently declining to look.
 func (t *chatTurn) sandboxCallerCtx() context.Context {
-	if t == nil {
+	if t == nil || !t.attended {
 		return context.Background()
 	}
 	return ContextWithSandboxUser(context.Background(), t.user)
@@ -528,6 +528,7 @@ func (t *chatTurn) newToolSession() *ToolSession {
 		LLM:      t.app.LLM,
 		LeadLLM:  t.app.LeadLLM,
 		Username: t.user,
+		Attended: t.attended,
 		DB:       t.udb,
 		// Whose turn this is — an authoring tool commits what it writes to
 		// this agent rather than to a per-chat-session pool.

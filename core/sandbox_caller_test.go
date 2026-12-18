@@ -47,11 +47,16 @@ func TestSessionStampAgreesWithTheUserStamp(t *testing.T) {
 	AuthSetUser(db, "boss", "pw", true)
 	AuthSetUser(db, "peon", "pw", false)
 
-	if !stamped((&ToolSession{Username: "boss"}).ContextWithSandboxCaller(context.Background())) {
+	if !stamped((&ToolSession{Username: "boss", Attended: true}).ContextWithSandboxCaller(context.Background())) {
 		t.Error("an admin's session was not stamped")
 	}
-	if stamped((&ToolSession{Username: "peon"}).ContextWithSandboxCaller(context.Background())) {
+	if stamped((&ToolSession{Username: "peon", Attended: true}).ContextWithSandboxCaller(context.Background())) {
 		t.Error("a non-admin's session was stamped")
+	}
+	// An admin's schedule, wake or delegated agent runs under the admin's
+	// name with nobody watching: not stamped.
+	if stamped((&ToolSession{Username: "boss"}).ContextWithSandboxCaller(context.Background())) {
+		t.Error("an admin's unattended session was stamped")
 	}
 	var nilSess *ToolSession
 	if stamped(nilSess.ContextWithSandboxCaller(context.Background())) {

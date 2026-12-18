@@ -223,6 +223,15 @@ type ingestPair struct{ name, text string }
 // sendRun is one chat send, from the request body to the saved reply. Each
 // field is a local of the handler it was cut from; the handler is now the
 // order of the phases and the defers between them.
+// attended says whether the request that started this turn came from the
+// person the turn is for, signed in: it carries their own session cookie. A
+// send gohort makes itself (an install's measured run) or one made with the
+// deployment key carries none, and is not attended.
+func (sr *sendRun) attended() bool {
+	who := AuthCurrentUser(sr.r)
+	return who != "" && strings.EqualFold(who, sr.user)
+}
+
 type sendRun struct {
 	T                    *OrchestrateApp
 	w                    http.ResponseWriter
@@ -800,6 +809,7 @@ func (sr *sendRun) buildTurn() {
 	sr.ctx = withFresh(sr.ctx, fresh)
 	sr.turn = &chatTurn{
 		app:         sr.T,
+		attended:    sr.attended(),
 		prep:        sr.prep,
 		ctx:         sr.ctx,
 		sse:         sr.sse,

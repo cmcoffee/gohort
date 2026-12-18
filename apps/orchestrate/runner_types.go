@@ -112,6 +112,12 @@ var workerAbortTools = func() []string {
 type chatTurn struct {
 	app *OrchestrateApp
 	ctx context.Context
+	// attended: the person the turn is for sent it from their own signed-in
+	// browser (sendRun.attended), so they are at the keyboard. Unset on every
+	// other turn: a fire, a wake, a dispatch, a background send. Carried to
+	// the turn's ToolSession.Attended, which the admin-only unconfined
+	// bypass keys on.
+	attended bool
 	// memUser and memDB are whose memory this turn reads and writes when that
 	// is not user's: an app's agent run for someone other than its owner runs
 	// on the owner's account, and remembers in that person's own copy, the

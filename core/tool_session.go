@@ -36,6 +36,7 @@ type ToolSession struct {
 	Silenced          bool               // set true by the stay_silent tool — caller suppresses the LLM's text reply but still flushes attachments
 	SilencedReason    string             // why stay_silent was called, in the model's words: shown to the owner on the turn's card, never sent
 	PersonWaiting     bool               // a person sent this turn from their chat and is waiting for the reply: a silence keeps text written beside it, and one that would deliver nothing is sent back. See loopRun.silenceWithPersonWaiting (agent_loop_replyguards.go)
+	Attended          bool               // the person this session is for sent this turn from their own signed-in browser, so they are at the keyboard. Unset (a schedule, a wake, a delegated agent, a background send) is unattended. Only an attended admin session may run unconfined under GOHORT_ALLOW_UNSANDBOXED=admin; see ContextWithSandboxCaller
 	inThreadReply     []string           // what send_message addressed to the conversation this turn is answering: held and sent as the turn's reply, so it goes out once. See HoldInThreadReply.
 	availableTools    map[string]bool    // names that actually resolved for this caller; see SetAvailableTools/HasTool. nil = unknown, which callers must treat as "name no tools"
 	LLM               LLM                // optional LLM made available to tools that need sub-calls
@@ -942,11 +943,17 @@ func (s *ToolSession) ContextWithNetworkConnector(ctx context.Context) context.C
 // evaluator, an export generator) never gets stamped and is therefore not an
 // admin, which is the correct answer for all four: nobody is at the keyboard.
 //
+// An admin's schedules, wakes and delegated agents do pass through a session,
+// under the admin's own name, so the name alone is not enough: the session
+// must also be Attended, which is set only where the admin's own signed-in
+// browser sent the turn. Unset is unattended, the direction a forgotten case
+// should fall.
+//
 // Note this asks about the OWNER of the session, not about what the model
 // wants. An LLM cannot stamp itself admin; it can only run inside a session
-// that already belongs to one.
+// that already belongs to one, with that person watching.
 func (s *ToolSession) ContextWithSandboxCaller(ctx context.Context) context.Context {
-	if s == nil {
+	if s == nil || !s.Attended {
 		return ctx
 	}
 	return ContextWithSandboxUser(ctx, s.Username)

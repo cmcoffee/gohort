@@ -72,8 +72,11 @@ at the keyboard keeps their shell tools; agents, schedules, channel wakes, monit
 export generators and non-admin users stay fail-closed, because the untrusted party is the
 model, not the operator.
 
-A run is "an admin's" only if it reaches exec through a session owned by an admin user. Nothing
-the model says can stamp it: anything with no known human behind it is not an admin. An
+A run is "an admin's" only if it reaches exec through a session owned by an admin user who is
+at the keyboard: the turn was sent from that admin's own signed-in browser. The admin's
+schedules, wakes, delegated agents and background sends run under the admin's name with
+nobody watching, and are not. Nothing the model says can stamp it: anything with no known
+human behind it is not an admin. An
 unrecognized value is read as `off`, so a typo in this switch refuses rather than opens.
 
 The older `GOHORT_SANDBOX_REQUIRED` is still honored: `=1` forces `off`, and `=0` is
