@@ -634,21 +634,35 @@ func withinDir(path, dir string) bool {
 	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
-func bwrapArgv(workspaceDir, shellCmd string, allowNetwork bool) []string {
-	args := []string{
-		// Lifecycle.
+// bwrapIsolation is how every bwrap command line starts: lifecycle, the
+// namespaces, and no privilege. Network is each caller's own.
+//
+// Run as root, bwrap keeps every capability and makes no user namespace
+// unless told otherwise, and a sandboxed command with CAP_SYS_ADMIN can
+// remount its read-only binds or mount a host disk. --cap-drop ALL leaves
+// it none (a non-root bwrap already drops them, so it changes nothing
+// there), and --unshare-user-try puts it in its own user namespace where
+// the kernel allows one: the -try form, so a setuid bwrap on a host with
+// user namespaces switched off still runs, with the capabilities dropped.
+func bwrapIsolation() []string {
+	return []string{
 		"--die-with-parent", // kill child when bwrap dies
 		"--new-session",     // detach controlling tty
-		// Namespace isolation. PID/UTS/IPC are uncontroversial. Network
-		// is governed by the NetworkConnector — when the connector is
-		// blocked, --unshare-net is appended below to cut outbound off
-		// at the kernel level. When allowed, we keep the host's net
-		// namespace so curl / pip / etc. work normally.
 		"--unshare-pid",
 		"--unshare-uts",
 		"--unshare-ipc",
 		"--unshare-cgroup-try", // own cgroup when kernel supports it
+		"--unshare-user-try",
+		"--cap-drop", "ALL",
 	}
+}
+
+func bwrapArgv(workspaceDir, shellCmd string, allowNetwork bool) []string {
+	// Network is governed by the NetworkConnector: when the connector is
+	// blocked, --unshare-net is appended below to cut outbound off at the
+	// kernel level. When allowed, we keep the host's net namespace so
+	// curl / pip / etc. work normally.
+	args := bwrapIsolation()
 	// Network namespace isolation: when allowNetwork=false (privacy
 	// mode session OR tool didn't declare raw_network=true), --unshare-net
 	// creates a brand-new network namespace with no interfaces, blocking
@@ -827,13 +841,7 @@ func RunSandboxedShellPipeEnv(ctx context.Context, command, stdinData string, ex
 // mount is completely silent — it has no workspace to look in and no
 // author sitting next to it.
 func bwrapPipeArgv(shellCmd string) []string {
-	args := []string{
-		"--die-with-parent",
-		"--new-session",
-		"--unshare-pid",
-		"--unshare-uts",
-		"--unshare-ipc",
-		"--unshare-cgroup-try",
+	args := append(bwrapIsolation(),
 		"--unshare-net",
 		"--ro-bind", "/usr", "/usr",
 		"--ro-bind-try", "/bin", "/bin",
@@ -846,7 +854,7 @@ func bwrapPipeArgv(shellCmd string) []string {
 		"--dev", "/dev",
 		"--tmpfs", "/tmp",
 		"--chdir", "/tmp",
-	}
+	)
 	// Same two RO binds the shell path gets, and the same best-effort
 	// posture: a deployment that could not write them still runs, the
 	// imports just fail.
@@ -941,13 +949,7 @@ func scriptInterpreter(sb sandboxBackend, interpreter string) string {
 // bwrapScriptArgv builds bwrap args for a script invocation. Tighter
 // than bwrapArgv (no writable bind, no network).
 func bwrapScriptArgv(interpreter, script string) []string {
-	args := []string{
-		"--die-with-parent",
-		"--new-session",
-		"--unshare-pid",
-		"--unshare-uts",
-		"--unshare-ipc",
-		"--unshare-cgroup-try",
+	args := append(bwrapIsolation(),
 		"--unshare-net", // evaluator scripts don't need outbound; tighter security
 		"--ro-bind", "/usr", "/usr",
 		"--ro-bind-try", "/bin", "/bin",
@@ -960,7 +962,7 @@ func bwrapScriptArgv(interpreter, script string) []string {
 		"--dev", "/dev",
 		"--tmpfs", "/tmp",
 		"--chdir", "/tmp",
-	}
+	)
 	// Managed python deps: bind RO and point PYTHONPATH at the mount so
 	// generator scripts (xlsx/docx/pptx) can import their libraries even
 	// though this sandbox keeps --unshare-net and a read-only /usr. The

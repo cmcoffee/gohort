@@ -1,10 +1,13 @@
 package sandbox
 
 import (
+	"context"
 	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A run with the proxy grant gets HTTP(S)_PROXY through its relay, the token
@@ -81,5 +84,50 @@ func TestARunsOutputEndsWithWhatItsRelayRefused(t *testing.T) {
 	}
 	if res := withRelayNotes(SandboxedShellResult{Output: "ok\n"}, notingHook{}); res.Output != "ok\n" {
 		t.Errorf("a run with nothing refused: %q", res.Output)
+	}
+}
+
+// Every bwrap command line drops all capabilities and asks for its own user
+// namespace, before the command: run as root, bwrap otherwise keeps every
+// capability, and a sandboxed command could remount its read-only binds.
+func TestEveryBwrapRunHoldsNoPrivilege(t *testing.T) {
+	for name, argv := range map[string][]string{
+		"shell":  bwrapArgv("/tmp/ws", "true", true),
+		"pipe":   bwrapPipeArgv("true"),
+		"script": bwrapScriptArgv("python3", "pass"),
+	} {
+		end := slices.Index(argv, "--")
+		if end < 0 {
+			t.Fatalf("%s: no -- before the command: %v", name, argv)
+		}
+		flags := argv[:end]
+		if !slices.Contains(flags, "--unshare-user-try") {
+			t.Errorf("%s: no user namespace asked for: %v", name, flags)
+		}
+		if i := slices.Index(flags, "--cap-drop"); i < 0 || i+1 >= len(flags) || flags[i+1] != "ALL" {
+			t.Errorf("%s: capabilities not dropped: %v", name, flags)
+		}
+	}
+}
+
+// And a real sandboxed command holds none, and cannot gain one: nothing
+// effective, permitted or ambient, and no-new-privileges set, so a setuid or
+// file-capability program it runs gets nothing either. (Its bounding set is
+// not checked: bwrap leaves it full inside the user namespace it makes, and
+// with nothing held and no way to gain, it grants nothing.)
+func TestASandboxedCommandHasNoCapabilities(t *testing.T) {
+	if !activeSandbox().confines() {
+		t.Skip("no confining backend on this host")
+	}
+	if _, err := exec.LookPath("bwrap"); err != nil {
+		t.Skip("not a bubblewrap host")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	res := RunSandboxedShell(ctx, "grep -E '^(Cap(Eff|Prm|Amb)|NoNewPrivs):' /proc/self/status", limitTestWorkspace(t))
+	for _, want := range []string{"CapEff:\t0000000000000000", "CapPrm:\t0000000000000000", "CapAmb:\t0000000000000000", "NoNewPrivs:\t1"} {
+		if !strings.Contains(res.Output, want) {
+			t.Errorf("want %q in a sandboxed command's status:\n%s", want, res.Output)
+		}
 	}
 }

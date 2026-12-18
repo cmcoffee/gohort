@@ -45,7 +45,10 @@ data. When it *can*, that is a vulnerability.
 Shell and script tools run under one of three backends, and the third one is not a sandbox:
 
 - **bubblewrap** (Linux): a mount namespace. The workspace is writable, most of the
-  filesystem is read-only or absent, network follows the caller's grant.
+  filesystem is read-only or absent, network follows the caller's grant. A sandboxed
+  command holds no capabilities and cannot gain any (no-new-privileges), even when
+  gohort itself runs as root: every bwrap run drops them all and gets its own user
+  namespace where the kernel allows one.
 - **Seatbelt** (macOS, `sandbox-exec`): a deny-by-default profile with the workspace
   writable.
 - **unconfined**: no bwrap on a Linux host, or a macOS host where `sandbox-exec` is
