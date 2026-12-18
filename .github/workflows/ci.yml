@@ -6,8 +6,10 @@
 # versions go.mod pins, and -mod=readonly fails a go.mod/go.sum out of step
 # with the code. The private/ tree is not in the repo, so it is not built.
 #
-# The Go version is go.mod's own minimum, so code that needs a newer Go than
-# go.mod claims fails here instead of on someone else's machine.
+# The Go version is go.mod's toolchain line, the one releases build with
+# (the Makefile's GOTOOLCHAIN=auto). govulncheck runs against it, so a
+# reachable vulnerability in the standard library or a dependency fails the
+# build rather than waiting for someone to look.
 name: CI
 
 on:
@@ -53,6 +55,13 @@ jobs:
 
       - name: Vet
         run: go vet ./...
+
+      # Pinned, so the check changes only when this line does. GOFLAGS is
+      # cleared: "go run pkg@version" builds outside this module.
+      - name: Known vulnerabilities
+        env:
+          GOFLAGS: ""
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 ./...
 
       - name: Test
         run: |

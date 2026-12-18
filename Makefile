@@ -26,6 +26,13 @@ LDFLAGS   := -s -w
 # and a release build are the same kind of object.
 export CGO_ENABLED := 0
 
+# Build with the toolchain go.mod names, not whatever Go the machine has: a
+# distribution's Go can be set never to switch (GOTOOLCHAIN=local), and then
+# a release ships the standard library of the older one, fixes and all
+# missing. auto fetches go.mod's toolchain (checked against the Go checksum
+# database) when the local Go is older. Set GOTOOLCHAIN to override.
+export GOTOOLCHAIN ?= auto
+
 # What a release covers. Every one of these compiles from this tree today; a
 # platform that stops compiling belongs off this list rather than in a release
 # that half-works.
