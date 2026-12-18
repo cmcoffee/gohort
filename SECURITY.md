@@ -114,8 +114,12 @@ protect the data directory itself, with file permissions and disk encryption.
   as it is. That includes whole records saved encrypted (Servitor systems, Anvil projects,
   peers), not only credentials; the copy has them, under the padlock that was lost.
 
-The cipher is AES-CFB, which hides a value but does not detect a change to it: someone who can
-write the database file can alter an encrypted value undetected, though not read it. See
+The cipher is AES-256-GCM: each value has its own random nonce and is bound to the table and
+key it was written under, so a value that was changed, or copied over another, fails to open
+instead of reading as something else. Values written before (AES-CFB) still read, and are
+re-encrypted to GCM in the background when the database opens. Someone who can write the
+database file can still delete an encrypted value or put back an older one written under the
+same key, and can change anything that is not encrypted. See
 "The database padlock" in [docs/REFERENCE.md](docs/REFERENCE.md#the-database-padlock) for
 moving a database between machines.
 
