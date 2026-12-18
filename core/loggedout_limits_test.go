@@ -113,16 +113,105 @@ func TestASpentCheckRecordsNothing(t *testing.T) {
 	}
 }
 
-// A failed login counts against the address (an IPv6 one by its /64) and the
-// account, the account at a higher threshold.
+// A failed login counts against the account from its address (an IPv6 one by
+// its /64), the address over every account, and the account over every
+// address, the two wide ones at a higher threshold.
 func TestLoginLimitsCountTheBlockAndTheAccount(t *testing.T) {
 	a := loginLockKeys(net.ParseIP("2001:db8:1:2::5"), "Alice@Example.com")
 	b := loginLockKeys(net.ParseIP("2001:db8:1:2::9"), "alice@example.com")
-	if a[0] != b[0] || a[1] != b[1] || a[1] != "acct:alice@example.com" {
+	if len(a) != 3 || len(b) != 3 || a[0] != b[0] || a[1] != b[1] || a[2] != b[2] ||
+		a[0] != "pair:alice@example.com|2001:db8:1:2::/64" || a[1] != "src:2001:db8:1:2::/64" || a[2] != "acct:alice@example.com" {
 		t.Errorf("keys: %v %v", a, b)
 	}
-	if attemptsFor("acct:x") <= attemptsFor("203.0.113.1") {
-		t.Error("the account limit is not looser than the address limit")
+	if attemptsFor(a[2]) <= attemptsFor(a[0]) || attemptsFor(a[1]) <= attemptsFor(a[0]) {
+		t.Error("the wide limits are not looser than the account's from one address")
+	}
+}
+
+// A lockout shuts out whoever ran it up, not the owner and not an office:
+// guesses at an account from many addresses lock strangers out of it while
+// the owner still signs in from an address or a browser they used before;
+// one person's mistakes lock only them, from there, while a colleague behind
+// the same address signs in; and one address guessing many accounts is
+// stopped.
+func TestALockoutShutsOutOnlyTheGuesser(t *testing.T) {
+	db := loginFixture(t)
+	AuthSetUser(db, "colleague", "pw-c-123", false)
+	AuthSetUser(db, "third", "pw-t-123", false)
+	lockoutMu.Lock()
+	saved := lockouts
+	lockouts = map[string]*lockoutEntry{}
+	lockoutMu.Unlock()
+	knownSignIns.Lock()
+	savedKnown := knownSignIns.m
+	knownSignIns.m = map[string]map[string]time.Time{}
+	knownSignIns.Unlock()
+	t.Cleanup(func() {
+		lockoutMu.Lock()
+		lockouts = saved
+		lockoutMu.Unlock()
+		knownSignIns.Lock()
+		knownSignIns.m = savedKnown
+		knownSignIns.Unlock()
+	})
+	login := LoginHandler(db)
+	signIn := func(user, pass, remote string, device *http.Cookie) (*httptest.ResponseRecorder, bool) {
+		r := signInPost(user, pass, remote)
+		if device != nil {
+			r.AddCookie(device)
+		}
+		w := httptest.NewRecorder()
+		login(w, r)
+		return w, sessionCookie(w) != nil
+	}
+	w, ok := signIn("user-a", "pw-a-123", "198.51.100.10:4000", nil)
+	if !ok {
+		t.Fatal("precondition: the owner signs in")
+	}
+	var device *http.Cookie
+	for _, c := range w.Result().Cookies() {
+		if c.Name == signInDeviceCookie {
+			device = c
+		}
+	}
+	if device == nil || device.Value == "" || !device.HttpOnly {
+		t.Fatalf("no sign-in cookie for the browser: %+v", device)
+	}
+	// Guesses at the owner's account from many addresses.
+	for i := 0; i < attemptsFor("acct:user-a"); i++ {
+		signIn("user-a", "wrong", fmt.Sprintf("203.0.113.%d:4000", i+1), nil)
+	}
+	if _, ok := signIn("user-a", "pw-a-123", "203.0.113.200:4000", nil); ok {
+		t.Error("a stranger signed into an account under a spread-out guess")
+	}
+	if _, ok := signIn("user-a", "pw-a-123", "198.51.100.10:4000", nil); !ok {
+		t.Error("the owner, from an address they used before, was locked out")
+	}
+	if _, ok := signIn("user-a", "pw-a-123", "192.0.2.50:4000", device); !ok {
+		t.Error("the owner, in a browser they used before, was locked out")
+	}
+	if _, ok := signIn("user-a", "pw-a-123", "192.0.2.51:4000", &http.Cookie{Name: signInDeviceCookie, Value: "made-up"}); ok {
+		t.Error("a made-up sign-in cookie passed the lock")
+	}
+	// One person's mistakes behind an office address.
+	for i := 0; i < maxAttempts(); i++ {
+		signIn("third", "wrong", "198.51.100.77:4000", nil)
+	}
+	if _, ok := signIn("third", "pw-t-123", "198.51.100.77:4000", nil); ok {
+		t.Error("the account that ran up the count was not locked from that address")
+	}
+	if _, ok := signIn("colleague", "pw-c-123", "198.51.100.77:4000", nil); !ok {
+		t.Error("a colleague behind the same address was locked out")
+	}
+	if _, ok := signIn("third", "pw-t-123", "198.51.100.78:4000", nil); !ok {
+		t.Error("the person was locked out everywhere, not only from where they failed")
+	}
+	// One address guessing account after account.
+	for i := 0; i < attemptsFor("src:x"); i++ {
+		signIn(fmt.Sprintf("someone%d", i), "wrong", "203.0.113.250:4000", nil)
+	}
+	if _, ok := signIn("colleague", "pw-c-123", "203.0.113.250:4000", nil); ok {
+		t.Error("an address that guessed many accounts was not stopped")
 	}
 }
 

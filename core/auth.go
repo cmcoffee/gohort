@@ -61,12 +61,11 @@ var AuthAPIKey func() string
 // key decides how it may be presented.
 var AuthAPIKeyAllowQuery func() bool
 
-// AuthMaxAttempts returns the max failed login attempts before lockout.
-// Defaults to 5.
+// AuthMaxAttempts returns the failed login attempts at one account from one
+// address before that pair is locked (loginLockKeys). Defaults to 5.
 var AuthMaxAttempts func() int
 
-// AuthLockoutMinutes returns how long an IP is locked out after max
-// failed attempts. Defaults to 15.
+// AuthLockoutMinutes returns how long a lockout lasts. Defaults to 15.
 var AuthLockoutMinutes func() int
 
 // authPublicPaths holds paths that bypass cookie auth entirely.
@@ -199,23 +198,36 @@ func lockoutDuration() time.Duration {
 // passed are swept, so every new address a guesser uses is not kept forever.
 const lockoutSources = 4096
 
-// loginLockKeys are the counters a failed login charges: the source address,
-// with an IPv6 address taken as its /64 (one host holds the whole block, so
-// counting single addresses gave it unlimited fresh ones), and the account,
-// so guesses spread across many addresses still meet a limit. The account's
-// threshold is higher (accountAttemptsFactor): it is there to stop a
-// distributed guess, and set at the address limit it would hand anyone a way
-// to lock the owner out.
-func loginLockKeys(ip net.IP, username string) []string {
-	src := ""
-	if ip != nil {
-		src = ip.String()
-		if ip.To4() == nil {
-			src = ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
-		}
+// loginSource is the address a login is counted by: an IPv6 address taken as
+// its /64 (one host holds the whole block, so counting single addresses gave
+// it unlimited fresh ones).
+func loginSource(ip net.IP) string {
+	if ip == nil {
+		return ""
 	}
-	keys := []string{src}
-	if u := strings.ToLower(strings.TrimSpace(username)); u != "" {
+	if ip.To4() == nil {
+		return ip.Mask(net.CIDRMask(64, 128)).String() + "/64"
+	}
+	return ip.String()
+}
+
+// loginLockKeys are the counters a failed login charges:
+//   - "pair:" the account from this address, at the attempt limit: one
+//     person's mistakes lock only them, from there, not everyone behind the
+//     same office address;
+//   - "src:" the address over every account, so one address cannot guess
+//     account after account;
+//   - "acct:" the account over every address, so guesses spread across
+//     many addresses still meet a limit.
+//
+// The two wide ones are looser (accountAttemptsFactor), and a sign-in the
+// account has made before (knownSignIn) passes them, so neither hands anyone
+// a way to lock the owner, or an office, out.
+func loginLockKeys(ip net.IP, username string) []string {
+	src := loginSource(ip)
+	u := strings.ToLower(strings.TrimSpace(username))
+	keys := []string{"pair:" + u + "|" + src, "src:" + src}
+	if u != "" {
 		keys = append(keys, "acct:"+u)
 	}
 	return keys
@@ -224,10 +236,105 @@ func loginLockKeys(ip net.IP, username string) []string {
 const accountAttemptsFactor = 4
 
 func attemptsFor(key string) int {
-	if strings.HasPrefix(key, "acct:") {
+	if wideLockKey(key) {
 		return maxAttempts() * accountAttemptsFactor
 	}
 	return maxAttempts()
+}
+
+// wideLockKey is a counter over many accounts or many addresses, which a
+// known sign-in passes.
+func wideLockKey(key string) bool { return !strings.HasPrefix(key, "pair:") }
+
+// --- Known sign-ins ---
+//
+// What an account has signed in from before: the addresses, and a cookie
+// left in the browser. Kept in memory like the counters, for knownSignInFor;
+// both start over when gohort restarts.
+
+const (
+	signInDeviceCookie = "gohort_known_signin"
+	knownSignInFor     = 30 * 24 * time.Hour
+	knownSignInsKept   = 32 // per account
+)
+
+var knownSignIns = struct {
+	sync.Mutex
+	m map[string]map[string]time.Time // account -> "src:"/"dev:" marker -> when
+}{m: map[string]map[string]time.Time{}}
+
+// knownSignIn says whether this login is one the account has made before:
+// from a browser holding its sign-in cookie, or from an address it signed in
+// from.
+func knownSignIn(r *http.Request, username, src string) bool {
+	u := strings.ToLower(strings.TrimSpace(username))
+	if u == "" {
+		return false
+	}
+	knownSignIns.Lock()
+	defer knownSignIns.Unlock()
+	marks := knownSignIns.m[u]
+	fresh := func(k string) bool {
+		at, ok := marks[k]
+		return ok && time.Since(at) < knownSignInFor
+	}
+	if c, err := r.Cookie(signInDeviceCookie); err == nil && c.Value != "" && fresh("dev:"+c.Value) {
+		return true
+	}
+	return src != "" && fresh("src:"+src)
+}
+
+// rememberSignIn records a sign-in that worked: its address, and a cookie for
+// the browser (kept when it already holds one for this account).
+func rememberSignIn(w http.ResponseWriter, r *http.Request, username, src string) {
+	u := strings.ToLower(strings.TrimSpace(username))
+	if u == "" {
+		return
+	}
+	tok := ""
+	knownSignIns.Lock()
+	marks := knownSignIns.m[u]
+	if marks == nil {
+		marks = map[string]time.Time{}
+		knownSignIns.m[u] = marks
+	}
+	if c, err := r.Cookie(signInDeviceCookie); err == nil && c.Value != "" {
+		if _, ok := marks["dev:"+c.Value]; ok {
+			tok = c.Value
+		}
+	}
+	if tok == "" {
+		b := make([]byte, 16)
+		if _, err := rand.Read(b); err == nil {
+			tok = hex.EncodeToString(b)
+		}
+	}
+	now := time.Now()
+	if src != "" {
+		marks["src:"+src] = now
+	}
+	if tok != "" {
+		marks["dev:"+tok] = now
+	}
+	for len(marks) > knownSignInsKept {
+		oldest, at := "", now
+		for k, t := range marks {
+			if t.Before(at) {
+				oldest, at = k, t
+			}
+		}
+		if oldest == "" {
+			break
+		}
+		delete(marks, oldest)
+	}
+	knownSignIns.Unlock()
+	if tok != "" {
+		http.SetCookie(w, &http.Cookie{
+			Name: signInDeviceCookie, Value: tok, Path: "/login", HttpOnly: true,
+			SameSite: http.SameSiteLaxMode, Secure: requestIsHTTPS(r), MaxAge: int(knownSignInFor.Seconds()),
+		})
+	}
 }
 
 // recordFailedLogin increments the failure count for a key and locks it out
@@ -2043,10 +2150,11 @@ func LoginHandler(db Database) http.HandlerFunc {
 			password := r.FormValue("password")
 			ip := ClientIP(r).String()
 			keys := loginLockKeys(ClientIP(r), username)
+			known := knownSignIn(r, username, loginSource(ClientIP(r)))
 
 			// Check lockout before attempting auth.
 			for _, k := range keys {
-				if isLockedOut(k) {
+				if isLockedOut(k) && !(known && wideLockKey(k)) {
 					Log("[auth] locked out (%s) attempted login as %q from %s", k, username, ip)
 					RecordActivity(r, activity.SignInFailed, username, "refused: locked out after repeated failed attempts")
 					serveLoginPage(w, fmt.Sprintf("Too many failed attempts. Try again in %d minutes.", int(lockoutDuration().Minutes())))
@@ -2060,8 +2168,10 @@ func LoginHandler(db Database) http.HandlerFunc {
 				locked := false
 				for _, k := range keys {
 					if recordFailedLogin(k) {
-						locked = true
 						Log("[auth] %s locked out after %d failed attempts", k, attemptsFor(k))
+						if !(known && wideLockKey(k)) {
+							locked = true
+						}
 					}
 				}
 				if locked {
@@ -2079,9 +2189,10 @@ func LoginHandler(db Database) http.HandlerFunc {
 				return
 			}
 
-			for _, k := range keys {
-				clearLockout(k)
-			}
+			// A sign-in that worked clears its own counter only: the wide
+			// ones were run up by others, and stay for them.
+			clearLockout(keys[0])
+			rememberSignIn(w, r, username, loginSource(ClientIP(r)))
 			setSessionCookie(w, r, AuthCreateSession(db, username))
 			Log("[auth] user %q logged in from %s", username, ClientIP(r))
 			RecordActivity(r, activity.SignIn, username, "signed in")

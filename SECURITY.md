@@ -160,12 +160,19 @@ Before gohort faces anything wider than localhost:
 - A reverse proxy on the same machine is believed for the client's address and for HTTPS
   (`X-Forwarded-For`, `X-Forwarded-Proto`). A proxy on another host (a load balancer, a Docker
   network, a remote nginx) is believed only when listed in `trusted_proxies`. Leave it off and
-  every client looks like the proxy: one address for the login lockout, so a few bad guesses
-  lock everyone out, one address for `admin_allowed_ips`, and the session cookie loses Secure.
+  every client looks like the proxy: one address for the login lockout, so guesses at many
+  accounts lock everyone out, one address for `admin_allowed_ips`, and the session cookie loses
+  Secure.
   The machine itself is a trusted zone for addresses: anything running on it can name any
   client address in `X-Forwarded-For`. It still has to sign in like anyone else; an address
   only decides the logs, the per-address lockout and `admin_allowed_ips`, and the per-account
   lockout still applies.
+- Failed sign-ins are counted three ways (`max_login_attempts`, default 5): an account from
+  one address at the limit, so one person's mistakes lock only them, from there; an address
+  over every account and an account over every address at four times it. A browser or
+  address the account has signed in from before passes the two wide counts, so a guess at
+  an account does not lock its owner out. All of it is kept in memory and starts over at a
+  restart.
 - Multi-user means real accounts with per-user isolation, not a shared password. Create
   accounts rather than sharing one.
 - With a local model, prompts and tool output never leave the host. Wiring a hosted provider is a deliberate choice, and the per-agent privacy

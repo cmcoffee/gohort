@@ -654,7 +654,7 @@ func setup_fuzz() {
 	webmenu.StringVar(&webAdminUser, "Administrator Email", webAdminUser, "Login email for the web admin account.")
 	webmenu.SecretVar(&webAdminPass, "Administrator Password", webAdminPass, "Password for the web admin account (leave blank to keep current).")
 	webmenu.ShowWhen(func() bool { return webAdminUser != "" })
-	webmenu.IntVar(&webMaxLoginAttempts, "Max Login Attempts", webMaxLoginAttempts, "Failed login attempts before IP lockout.", 1, 100)
+	webmenu.IntVar(&webMaxLoginAttempts, "Max Login Attempts", webMaxLoginAttempts, "Failed login attempts at one account from one address before a lockout.", 1, 100)
 	webmenu.StringVar(&webAdminIPs, "Admin Allowed IPs", webAdminIPs, "Comma-separated CIDR/IP allowlist for /admin (empty = no IP restriction). Reaching it from this machine (an SSH tunnel) needs 127.0.0.1 listed.")
 	webmenu.StringVar(&webTrustedProxies, "Trusted Proxies", webTrustedProxies, "Comma-separated CIDR/IP of reverse proxies on OTHER hosts whose X-Forwarded-For is believed (a proxy on this machine always is). Empty = none.")
 
