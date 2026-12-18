@@ -182,14 +182,25 @@ var safe_env_names = map[string]bool{
 // so "pid=$(pgrep x)" stays free. The proxy variables are the lowercase
 // exception: curl and friends honour them.
 func (rc *risk_ctx) assignment(w sh_word) {
-	name := assignment_name(w)
-	if safe_env_names[name] || strings.HasPrefix(name, "LC_") {
-		return
+	if why := variable_risk(assignment_name(w)); why != "" {
+		rc.unverified(why)
+	}
+}
+
+// variable_risk is why setting the variable name is not read-only, or "" when
+// it is a lowercase shell variable or a safe_env_names one. A subscript
+// (name[i]) is the variable it indexes.
+func variable_risk(name string) string {
+	if i := strings.IndexByte(name, '['); i >= 0 {
+		name = name[:i]
+	}
+	if name == "" || safe_env_names[name] || strings.HasPrefix(name, "LC_") {
+		return ""
 	}
 	if strings.ToLower(name) == name && !strings.HasSuffix(name, "_proxy") {
-		return
+		return ""
 	}
-	rc.unverified("sets " + name + ", which can change what a command runs (a lowercase shell variable would not)")
+	return "sets " + name + ", which can change what a command runs (a lowercase shell variable would not)"
 }
 
 // write_sinks are redirect targets that discard output or route it back to the
@@ -373,7 +384,11 @@ func (rc *risk_ctx) invoke(words []sh_word, c *sh_command, more bool) {
 		return
 	}
 	if read_only_cmds[name] {
-		if why := read_only_risky_option(name, inv.args); why != "" {
+		why := read_only_risky_option(name, inv.args)
+		if why == "" {
+			why = builtin_risk(name, inv.args)
+		}
+		if why != "" {
 			rc.unverified(why)
 		}
 		return
@@ -398,14 +413,12 @@ var read_only_risky_opts = map[string][]string{
 	"zless":           {"-o", "-O", "--log-file", "--LOG-FILE", "+"},
 	"more":            {"+"},
 	"zmore":           {"+"},
-	"tree":            {"-o"},
 	"iconv":           {"-o", "--output"},
 	"shuf":            {"-o", "--output"},
 	"named-checkzone": {"-o"},
 	"ss":              {"-K", "--kill"},
 	"lshw":            {"-dump"},
 	"dmidecode":       {"--dump-bin"},
-	"hwinfo":          {"--log"},
 	"iptables-save":   {"-f", "--file"},
 	"ip6tables-save":  {"-f", "--file"},
 	"ausearch":        {"--checkpoint"},
@@ -413,6 +426,17 @@ var read_only_risky_opts = map[string][]string{
 	"vnstat":          {"--add", "--remove", "--rename", "-u", "--update", "--create", "--delete"},
 	"history":         {"-c", "-d", "-a", "-n", "-r", "-w", "-s"},
 	"systemd-analyze": {"set-log-level", "set-log-target", "log-level", "log-target", "service-watchdogs"},
+	"hash":            {"-p"},
+	"file":            {"-C", "--compile"},
+	"tree":            {"-o", "-R"},
+	"pidstat":         {"-e"},
+	"hwinfo":          {"--log", "--save-config"},
+	"lastlog":         {"-C", "--clear", "-S", "--set"},
+	"inxi":            {"-U", "--update", "--debug", "--ftp", "-W", "-w", "--weather", "-i", "--ip", "--wan", "--wan-ip-url", "--dig"},
+	"apt-cache":       {"gencaches", "-o", "--option", "-c", "--config-file", "-p", "--pkg-cache", "-s", "--src-cache"},
+	"pvscan":          {"--cache", "-a", "--activate"},
+	"vgscan":          {"--mknodes", "--cache", "--notifydbus"},
+	"lvscan":          {"--cache"},
 }
 
 // read_only_risky_option is why args make the read-only command name more than
@@ -432,6 +456,113 @@ func read_only_risky_option(name string, args []sh_word) string {
 			if option_matches(t, o) {
 				return name + " " + o + " can make it run another program or change something"
 			}
+		}
+	}
+	return ""
+}
+
+// The shell builtins on the read-only list that set variables or evaluate
+// their arguments as arithmetic. Setting PATH, LD_PRELOAD or BASH_ENV through
+// one (declare -x, read, printf -v) changes what a later command runs, as a
+// NAME=value word does; a name standing for another (declare -n) does it by
+// way of a lowercase one; an alias does it by the command's own name; and
+// arithmetic runs a $(...) written in quotes, where the gate reads it as text
+// (let 'a[$(id)]', test -v 'a[$(id)]').
+var (
+	declare_builtins    = set_of("declare", "typeset", "local", "readonly")
+	arithmetic_builtins = set_of("let", "declare", "typeset", "local", "readonly", "read", "unset",
+		"test", "[", "[[", "getopts", "shift", "exit", "return")
+	// read_value_opts take a value: read -a's is a variable name.
+	read_value_opts = set_of("-a", "-d", "-i", "-n", "-N", "-p", "-t", "-u")
+)
+
+// builtin_risk is why a read-only builtin's arguments make it more than a
+// read (see above), or "".
+func builtin_risk(name string, args []sh_word) string {
+	if arithmetic_builtins[name] {
+		for _, a := range args {
+			if !a.expanded && (strings.Contains(a.text, "$(") || strings.Contains(a.text, "`")) {
+				return name + " evaluates its arguments, and would run the $(...) in " + a.raw
+			}
+		}
+	}
+	var names []string
+	switch {
+	case declare_builtins[name]:
+		opts := true
+		for _, a := range args {
+			t := a.text
+			if opts && t == "--" {
+				opts = false
+				continue
+			}
+			if opts && (strings.HasPrefix(t, "-") || strings.HasPrefix(t, "+")) && len(t) > 1 {
+				if strings.HasPrefix(t, "-") && strings.ContainsRune(t[1:], 'n') {
+					return name + " " + t + " makes a name stand for another variable, which can set any variable"
+				}
+				continue
+			}
+			opts = false
+			n, _, _ := strings.Cut(t, "=")
+			names = append(names, n)
+		}
+	case name == "read":
+		opts := true
+		for i := 0; i < len(args); i++ {
+			t := args[i].text
+			if opts && t == "--" {
+				opts = false
+				continue
+			}
+			if opts && strings.HasPrefix(t, "-") && len(t) > 1 {
+				if read_value_opts[t] {
+					if t == "-a" && i+1 < len(args) {
+						names = append(names, args[i+1].text)
+					}
+					i++
+				} else if strings.HasPrefix(t, "-a") {
+					names = append(names, t[2:])
+				}
+				continue
+			}
+			opts = false
+			names = append(names, t)
+		}
+	case name == "printf":
+		for i, a := range args {
+			if a.text == "-v" && i+1 < len(args) {
+				v := args[i+1]
+				if !v.expanded && (strings.Contains(v.text, "$(") || strings.Contains(v.text, "`")) {
+					return "printf -v evaluates its variable name, and would run the $(...) in " + v.raw
+				}
+				names = append(names, v.text)
+			} else if strings.HasPrefix(a.text, "-v") && len(a.text) > 2 {
+				names = append(names, a.text[2:])
+			}
+		}
+	case name == "getopts":
+		if len(args) >= 2 {
+			names = append(names, args[1].text)
+		}
+	case name == "let":
+		for _, a := range args {
+			if a.expanded {
+				return "let evaluates " + a.raw + " as arithmetic, and what it expands to could run a command"
+			}
+			if i := strings.IndexAny(a.text, "+-*/%&|^<>="); i > 0 {
+				names = append(names, a.text[:i])
+			}
+		}
+	case name == "alias":
+		for _, a := range args {
+			if strings.Contains(a.text, "=") {
+				return "alias defines " + a.raw + ", which changes what a later command of that name runs"
+			}
+		}
+	}
+	for _, n := range names {
+		if why := variable_risk(strings.TrimSpace(n)); why != "" {
+			return name + " " + why
 		}
 	}
 	return ""
