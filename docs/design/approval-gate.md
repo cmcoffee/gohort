@@ -1,6 +1,6 @@
 # Approval checklist: see what you approve, and approve part of it
 
-Status: proposed, not built. Rewritten 2026-12-17 from the earlier "approval
+Status: step 1 built (0.9.1151); steps 2 and 3 not built. Rewritten 2026-12-17 from the earlier "approval
 gates" design (a card each tool could define, written by Builder) to a
 smaller shape: one owner setting on a toolbox action, and nothing new for
 Builder to learn. Agreed by the owner 2026-12-17 (see Decided).
@@ -142,6 +142,11 @@ fields, and custom wording on the card.
 ## Steps
 
 1. `core/ui`: the confirm card's item checklist and the answer's ticked ids.
+   **Built 0.9.1151**: `items` / `with_items` / `picked` on the confirm
+   event (documented on `AgentLoopPanel`); in orchestrate,
+   `toolConfirmRequest.items` puts the list on the card and `picked`
+   receives what a yes kept, held to the listed ids by `keptItems`; a yes
+   with nothing ticked is a no. Nothing sets `items` yet: step 2 does.
 2. The toolbox: the two settings, the read before asking, matching, the
    rebuilt call and the result line, in conversation. The Security section's
    two selects. Carried over unapproved edits and Builder updates.

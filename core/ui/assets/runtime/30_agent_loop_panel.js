@@ -5986,6 +5986,16 @@
         card.appendChild(el('div', {class: 'ui-agent-confirm-detail'}, [d.detail]));
       }
       var btns = el('div', {class: 'ui-agent-confirm-btns'});
+      // Answers that carry the ticked items (with_items) cannot be given
+      // while none is ticked: nothing ticked is a no, and the card's no is
+      // its own button.
+      var withItems = [];
+      if (d.items && d.items.length) {
+        card._uiChecklist = confirmChecklist(d.items, function(n) {
+          withItems.forEach(function(b) { b.disabled = n === 0; });
+        });
+        card.appendChild(card._uiChecklist.box);
+      }
       (d.actions || []).forEach(function(a) {
         var cls = 'ui-row-btn';
         if (a.variant) cls += ' ' + a.variant;
@@ -5995,8 +6005,10 @@
             submitConfirm(id, a, card, b);
           }},
           [a.label || a.value || 'OK']);
+        if (a.with_items && card._uiChecklist) withItems.push(b);
         btns.appendChild(b);
       });
+      if (card._uiChecklist) card._uiChecklist.sync();
       // Code the card asks about (a command, a call's arguments), as the
       // emitter names it: explained in plain words beside the decision,
       // never deciding it.
@@ -6073,13 +6085,17 @@
     // frames are buffered for reconnect, so a reload mid-run replays the
     // escalation card — and without the server's own record of the answer it
     // would come back armed, asking again about a call already allowed.
-    function settleConfirmCard(id, value, label) {
+    // picked, when the answer carried ticked items, is the ids it ran on: the
+    // checklist is set to them and locked, so a card replayed after a reload
+    // shows what was kept rather than everything ticked again.
+    function settleConfirmCard(id, value, label, picked) {
       var card = document.getElementById('confirm-' + id);
       if (window.uiWaitingEnd) window.uiWaitingEnd('confirm-' + id);
       if (!card || card.classList.contains('ui-agent-confirm-resolved')) return;
       card.classList.add('ui-agent-confirm-resolved', 'is-' + (value || 'done'));
       var notify = card.querySelector('.ui-agent-confirm-notify');
       if (notify && notify.parentNode) notify.parentNode.removeChild(notify);
+      if (card._uiChecklist) card._uiChecklist.lock(picked);
       card.querySelectorAll('button').forEach(function(b) { b.disabled = true; });
       var deny = value === 'deny' || value === 'no' || value === 'reject';
       var stamp = el('div', {class: 'ui-agent-confirm-status'},
@@ -6180,9 +6196,67 @@
       return box;
     }
 
+    // confirmChecklist is a card's list of things the answer applies to
+    // (d.items: [{id, fields?: [text], note?, ticked?}]): one row per item,
+    // its fields side by side (its id when it has none), a note in the muted
+    // color, ticked unless the item says ticked: false. All and None above
+    // it, and how many are ticked. onCount hears the ticked count on every
+    // change. picked() is the ticked ids, in the list's order; lock(ids) sets
+    // the ticks to ids (when given) and stops further changes.
+    function confirmChecklist(items, onCount) {
+      var rows = [];
+      var count = el('span', {class: 'ui-agent-confirm-items-count'});
+      function sync() {
+        var n = rows.filter(function(r) { return r.box.checked; }).length;
+        count.textContent = n + ' of ' + rows.length + ' ticked';
+        onCount(n);
+      }
+      function setAll(on) {
+        rows.forEach(function(r) { if (!r.box.disabled) r.box.checked = on; });
+        sync();
+      }
+      var head = el('div', {class: 'ui-agent-confirm-items-head'}, [count,
+        el('button', {type: 'button', class: 'ui-row-btn ui-agent-confirm-items-all', onclick: function() { setAll(true); }}, ['All']),
+        el('button', {type: 'button', class: 'ui-row-btn ui-agent-confirm-items-all', onclick: function() { setAll(false); }}, ['None'])]);
+      var list = el('div', {class: 'ui-agent-confirm-items-list'});
+      items.forEach(function(it) {
+        var box = el('input', {type: 'checkbox'});
+        box.checked = it.ticked !== false;
+        box.addEventListener('change', sync);
+        var fields = (it.fields || []).filter(function(f) { return String(f).trim() !== ''; });
+        if (!fields.length) fields = [String(it.id)];
+        var body = el('span', {class: 'ui-agent-confirm-item-b'}, fields.map(function(f) {
+          return el('span', {class: 'ui-agent-confirm-item-f'}, [String(f)]);
+        }));
+        if (it.note) body.appendChild(el('span', {class: 'ui-agent-confirm-item-note'}, [String(it.note)]));
+        list.appendChild(el('label', {class: 'ui-agent-confirm-item'}, [box, body]));
+        rows.push({id: String(it.id), box: box});
+      });
+      sync();
+      return {
+        box: el('div', {class: 'ui-agent-confirm-items'}, [head, list]),
+        picked: function() {
+          return rows.filter(function(r) { return r.box.checked; }).map(function(r) { return r.id; });
+        },
+        lock: function(ids) {
+          if (Array.isArray(ids)) {
+            rows.forEach(function(r) { r.box.checked = ids.indexOf(r.id) >= 0; });
+            count.textContent = ids.length + ' of ' + rows.length + ' kept ticked';
+          }
+          rows.forEach(function(r) { r.box.disabled = true; });
+        },
+        sync: sync,
+      };
+    }
+
     function submitConfirm(id, action, card, btn, input) {
       if (!cfg.confirm_url) return;
       var value = (action && action.value) || '';
+      var list = card._uiChecklist;
+      var picked = action && action.with_items && list ? list.picked() : undefined;
+      var body = {id: id, value: value};
+      if (input !== undefined) body.input = input;
+      if (picked !== undefined) body.picked = picked;
       // Disable all buttons immediately so a double-click doesn't
       // submit the same answer twice; flag the chosen one so the
       // resolved state can highlight which way the operator went.
@@ -6191,12 +6265,13 @@
       fetchJSON(cfg.confirm_url, {
         method: 'POST',
         headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(input === undefined ? {id: id, value: value} : {id: id, value: value, input: input}),
+        body: JSON.stringify(body),
       }).then(function() {
-        settleConfirmCard(id, value, (action && action.label) || value);
+        settleConfirmCard(id, value, (action && action.label) || value, picked);
       }).catch(function(err) {
         // Failed to record — re-enable so the operator can retry.
         card.querySelectorAll('button').forEach(function(b) { b.disabled = false; });
+        if (list) list.sync();
         if (btn) btn.classList.remove('chosen');
         showToast('Confirm failed: ' + (err && err.message || err));
       });
@@ -6723,7 +6798,7 @@
         // buffer alongside the question — which is what lets a reconnect
         // replay the card settled instead of arming it again.
         case 'confirm_resolved':
-          settleConfirmCard(ev.id, ev.value, ev.label);
+          settleConfirmCard(ev.id, ev.value, ev.label, ev.picked);
           break;
         case 'block':
           addBlock(ev, true);

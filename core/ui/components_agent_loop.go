@@ -78,6 +78,16 @@ import (
 // comes back armed, asking again about a call already allowed.
 // The runtime settles the matching card and ignores the frame if
 // the card is already settled, so emitting it is always safe.
+//
+// A confirm card may carry a checklist: `items: [{id, fields?, note?,
+// ticked?}]`, one row each, ticked unless `ticked: false`, its fields
+// (short strings) side by side, its id shown when it has none. An
+// action with `with_items: true` sends the ticked ids as `picked`
+// beside its value ({id, value, picked}) and cannot be pressed while
+// none is ticked; other actions post as before. A `confirm_resolved`
+// frame may carry `picked` too, which sets the replayed card's ticks
+// to what the answer kept. The server decides what the ids mean and
+// must hold the answer to the ids it offered.
 
 type AgentLoopPanel struct {
 	// Left rail — drives a generic list of named records. There

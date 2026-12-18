@@ -5446,7 +5446,7 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
  * A new scrolling column joins this list (ui TestNoItemInAScrollingColumnShrinks). */
 .ui-agent-convo-log > *, .ui-agent-activity-log > *, .ui-pl-transcript > *,
 .ui-chat-thread > *, .ui-assist-log > *, .ui-history > *, .ui-wb-list-body > *,
-.ui-agent-cmd-list > *, .ui-browse-list > * {
+.ui-agent-cmd-list > *, .ui-browse-list > *, .ui-agent-confirm-items-list > * {
   flex-shrink: 0;
 }
 /* The conversation reads in one centred column on a wide screen: the thread,
@@ -6042,6 +6042,25 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
 .ui-agent-confirm-choice-v { font-size: var(--fs-xs); white-space: pre-wrap; word-break: break-all; color: var(--text-mute); }
 .ui-agent-confirm-choice-warn { font-size: var(--fs-xs); color: var(--danger); white-space: pre-wrap; }
 .ui-agent-confirm-input-btns { display: flex; gap: 0.4rem; flex-wrap: wrap; }
+/* A card's checklist (d.items): how many are ticked with All and None, then
+   one row per item, its fields side by side, scrolling past a screenful. */
+.ui-agent-confirm-items { margin-bottom: 0.5rem; }
+.ui-agent-confirm-items-head { display: flex; align-items: center; gap: 0.4rem; margin-bottom: 0.3rem; font-size: var(--fs-xs); color: var(--text-mute); }
+.ui-agent-confirm-items-count { margin-right: auto; }
+.ui-agent-confirm-items-list {
+  display: flex; flex-direction: column; gap: 0.2rem; max-height: 16rem; overflow-y: auto;
+  border: 1px solid var(--border); border-radius: 6px; padding: 0.25rem; background: var(--bg-1);
+}
+.ui-agent-confirm-item {
+  display: flex; gap: 0.5rem; align-items: flex-start; cursor: pointer; min-height: 30px;
+  padding: 0.25rem 0.4rem; border-radius: 4px; contain: inline-size; min-width: 0;
+}
+.ui-agent-confirm-item:hover { background: var(--bg-2); }
+.ui-agent-confirm-item input { margin-top: 0.2rem; flex: none; }
+.ui-agent-confirm-item-b { display: flex; flex-wrap: wrap; gap: 0.15rem 0.75rem; min-width: 0; font-size: var(--fs-sm); }
+.ui-agent-confirm-item-f { overflow-wrap: anywhere; }
+.ui-agent-confirm-item-f + .ui-agent-confirm-item-f { color: var(--text-mute); }
+.ui-agent-confirm-item-note { font-size: var(--fs-xs); color: var(--text-mute); font-style: italic; }
 /* Resolved confirm card — the operator answered. Drop the warning
  * tint to a neutral/settled look and stamp the chosen disposition so
  * the card no longer reads as a pending, unacted prompt. */

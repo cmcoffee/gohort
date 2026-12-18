@@ -26,8 +26,8 @@ check('Back puts the buttons back', edit.indexOf('row.replaceWith(btns)') > 0);
 check('the field row is replaced when the card settles', edit.indexOf("class: 'ui-agent-confirm-btns ui-agent-confirm-edit'") > 0);
 
 var submit = src.slice(src.indexOf('function submitConfirm('), src.indexOf('window.uiResolveBlock'));
-check('input rides with the value', submit.indexOf('{id: id, value: value, input: input}') > 0);
-check('an answer without input posts as before', submit.indexOf('input === undefined ? {id: id, value: value}') > 0);
+check('input rides with the value', submit.indexOf('var body = {id: id, value: value};') > 0 &&
+  submit.indexOf('if (input !== undefined) body.input = input;') > 0 && submit.indexOf('body: JSON.stringify(body)') > 0);
 check('a refusal re-enables to fix it', /catch\(function\(err\) \{[\s\S]{0,200}b\.disabled = false/.test(submit));
 
 check('the field is styled', css.indexOf('.ui-agent-confirm-input {') >= 0 && css.indexOf('.ui-agent-confirm-edit {') >= 0);
@@ -57,7 +57,7 @@ var window = {uiWaitingEnd: function(key) { ended.push(key); }};
 function el(tag, attrs, kids) { return node(attrs && attrs['class']); }
 function keepPendingInterjectionsLast() { kept++; }
 function scrollConvo() { scrolled++; }
-eval(lift('function settleConfirmCard(id, value, label)'));
+eval(lift('function settleConfirmCard(id, value, label, picked)'));
 settleConfirmCard('c1', 'allow', 'Allow');
 check('answered, the card is followed by the thinking dots', convoLog.kids[0] === card && convoLog.kids[1] === thinkingEl);
 check('answered, the card stops waiting on the person', ended.length === 1 && ended[0] === 'confirm-c1');

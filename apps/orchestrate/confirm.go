@@ -72,6 +72,9 @@ type pendingToolConfirm struct {
 	// are not the allow/always pair. Nil means that pair, which is every card
 	// but the ones askInChat raises.
 	allows map[string]bool
+	// picked is the ticked ids the answer carried, for a card with a
+	// checklist; nil when it carried none. Written before ch is signalled.
+	picked []string
 }
 
 // toolConfirms holds the in-flight escalations by card id. Package-
@@ -557,6 +560,52 @@ type toolConfirmRequest struct {
 	// saved conversation (recordApproval). Empty for a question that is not
 	// about one call.
 	args string
+	// items, when set, puts a checklist on the card: the things the call
+	// would act on, each ticked unless it says otherwise. A yes then carries
+	// the ticked ids, held to the ids listed here (keptItems), and a yes
+	// with none ticked is a no. picked receives what a yes kept.
+	items  []confirmItem
+	picked *[]string
+}
+
+// confirmItem is one row of a card's checklist (core/ui: a confirm card's
+// items): the id the answer returns, up to a few short fields that say what
+// it is, a note (such as "not found"), and whether it starts ticked.
+type confirmItem struct {
+	ID     string   `json:"id"`
+	Fields []string `json:"fields,omitempty"`
+	Note   string   `json:"note,omitempty"`
+	Ticked bool     `json:"ticked"`
+}
+
+// keptItems is what a yes on a card with items runs on: the ids it ticked
+// that the card listed, in the card's order and once each. An id the card
+// did not list is dropped, so an answer can narrow a call and never widen
+// it. An answer that carried no ticks at all (nil: a page from before the
+// checklist, or a card relayed to another chat that cannot show one) keeps
+// what the card started with ticked, which is what that person saw asked.
+func keptItems(items []confirmItem, picked []string) []string {
+	if picked == nil {
+		var ids []string
+		for _, it := range items {
+			if it.Ticked {
+				ids = append(ids, it.ID)
+			}
+		}
+		return ids
+	}
+	want := make(map[string]bool, len(picked))
+	for _, id := range picked {
+		want[strings.TrimSpace(id)] = true
+	}
+	var ids []string
+	for _, it := range items {
+		if want[it.ID] {
+			ids = append(ids, it.ID)
+			delete(want, it.ID)
+		}
+	}
+	return ids
 }
 
 // escalateToolConfirm renders the approval card and parks until the
@@ -572,6 +621,12 @@ func (t *chatTurn) escalateToolConfirm(req toolConfirmRequest) bool {
 	// agreeing to a specific future, so the button has to name it.
 	if req.grant != nil || req.always != nil {
 		actions = append(actions, map[string]any{"label": req.grantLabel, "value": "always"})
+	}
+	// Every yes runs on what is ticked.
+	if len(req.items) > 0 {
+		for _, a := range actions {
+			a["with_items"] = true
+		}
 	}
 	actions = append(actions, map[string]any{"label": "Deny", "value": "deny", "variant": "danger"})
 	picked, ok := t.parkConfirm(req, actions, map[string]bool{"allow": true, "always": true, "session": true})
@@ -727,6 +782,9 @@ func (t *chatTurn) parkConfirm(req toolConfirmRequest, actions []map[string]any,
 		"detail":  detail,
 		"actions": actions,
 	}
+	if len(req.items) > 0 {
+		card["items"] = req.items
+	}
 	// A tool call's arguments whole, for the card's Code Review: the
 	// detail above is cut for reading, and a review of a cut call would
 	// explain part of it. A question asked in chat is not code.
@@ -782,6 +840,9 @@ func (t *chatTurn) parkConfirm(req toolConfirmRequest, actions []map[string]any,
 				label = fmt.Sprint(a["label"])
 			}
 		}
+		if len(req.items) > 0 {
+			return t.settleChecklist(req, id, picked, label, p.picked)
+		}
 		t.sendConfirmResolvedLabel(id, "allow", label)
 		t.recordApproval(req, label)
 		return picked, true
@@ -817,6 +878,28 @@ func (t *chatTurn) parkConfirm(req toolConfirmRequest, actions []map[string]any,
 		t.recordApproval(req, "Timed out: denied")
 		return "", false
 	}
+}
+
+// settleChecklist ends a yes on a card with a checklist: the ids it kept go
+// to req.picked and the card is stamped with how many of how many. A yes
+// that kept none is a no, as if Deny had been pressed.
+func (t *chatTurn) settleChecklist(req toolConfirmRequest, id, picked, label string, ticked []string) (string, bool) {
+	kept := keptItems(req.items, ticked)
+	if len(kept) == 0 {
+		t.turnDiag("tool-denied", fmt.Sprintf("The %s call was not run: nothing on its list was left ticked.", req.tool))
+		t.sendConfirmResolvedLabel(id, "deny", "Nothing ticked")
+		t.recordApproval(req, "Denied: nothing ticked")
+		return "deny", false
+	}
+	if req.picked != nil {
+		*req.picked = kept
+	}
+	label = fmt.Sprintf("%s: %d of %d", label, len(kept), len(req.items))
+	if t.sse != nil {
+		t.sse.Send(map[string]any{"kind": "confirm_resolved", "id": id, "value": "allow", "label": label, "picked": kept})
+	}
+	t.recordApproval(req, label)
+	return picked, true
 }
 
 // recordApproval files an approval card's answer with the turn's tool runs, so
@@ -869,10 +952,12 @@ func (t *chatTurn) sendConfirmResolvedLabel(id, value, label string) {
 	t.sse.Send(map[string]any{"kind": "confirm_resolved", "id": id, "value": value, "label": label})
 }
 
-// confirmAnswer is a confirm card's answer: which card, which button.
+// confirmAnswer is a confirm card's answer: which card, which button, and
+// for a card with a checklist the ids left ticked.
 type confirmAnswer struct {
-	ID    string `json:"id"`
-	Value string `json:"value"`
+	ID     string   `json:"id"`
+	Value  string   `json:"value"`
+	Picked []string `json:"picked,omitempty"`
 }
 
 // answerToolConfirm is the /api/confirm POST body's landing: the
@@ -893,12 +978,18 @@ func (T *OrchestrateApp) answerToolConfirm(c *jsonapi.Call, in confirmAnswer) (a
 	// Delete before signalling so a double-click can't send twice
 	// (both channels are buffered 1; the waiter also deletes on its way out).
 	toolConfirms.Delete(id)
-	p.resolve(strings.TrimSpace(in.Value))
+	p.resolveWith(strings.TrimSpace(in.Value), in.Picked)
 	return jsonapi.Empty(http.StatusNoContent), nil
 }
 
 // resolve hands the parked waiter the button that was clicked.
 func (p *pendingToolConfirm) resolve(value string) {
+	p.resolveWith(value, nil)
+}
+
+// resolveWith is resolve with the ticked ids of a card's checklist.
+func (p *pendingToolConfirm) resolveWith(value string, picked []string) {
+	p.picked = picked
 	// The answer goes FIRST: the waiter reads it non-blockingly the instant
 	// ch releases it, so writing them the other way round would race a
 	// standing grant into being dropped as an allow-once.
@@ -958,6 +1049,11 @@ func (t *chatTurn) parkConfirmVia(req toolConfirmRequest, actions []map[string]a
 	if picked == "" {
 		t.turnDiag("tool-denied", req.deniedNote("the person watching said no (or did not answer)"))
 		return "", false
+	}
+	// The other chat's card has no checklist: a yes there is a yes to what
+	// this card would have started with ticked.
+	if req.picked != nil && len(req.items) > 0 {
+		*req.picked = keptItems(req.items, nil)
 	}
 	if allows != nil {
 		return picked, allows[picked]

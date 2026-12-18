@@ -8,6 +8,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/jsonapi"
 )
 
 // appToolConfirmation is what decides whether a host-app tool stops for the
@@ -224,5 +225,87 @@ func TestAToolCardCarriesItsCallForCodeReview(t *testing.T) {
 	turn.askInChat("Go ahead?", "it will take a minute", []string{"Yes"})
 	if strings.Contains(buf.String(), `"code":`) {
 		t.Errorf("a question card carries code:\n%s", buf.String())
+	}
+}
+
+// answerNextCardPicking answers the next card asked of user with value and
+// the ids left ticked on its checklist, the way the page's POST does.
+func answerNextCardPicking(t *testing.T, user, value string, picked []string) chan struct{} {
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for i := 0; i < 500; i++ {
+			var id string
+			toolConfirms.Range(func(k, v any) bool {
+				if p := v.(*pendingToolConfirm); p.user == user {
+					id = k.(string)
+					return false
+				}
+				return true
+			})
+			if id != "" {
+				T := &OrchestrateApp{}
+				if _, err := T.answerToolConfirm(&jsonapi.Call{User: user}, confirmAnswer{ID: id, Value: value, Picked: picked}); err != nil {
+					t.Errorf("answer: %v", err)
+				}
+				return
+			}
+			time.Sleep(2 * time.Millisecond)
+		}
+	}()
+	return done
+}
+
+// A card with a checklist shows its items, and a yes runs on what was left
+// ticked: held to the ids the card listed, never one it did not, and with
+// nothing ticked it is a no.
+func TestACardsChecklistNarrowsTheCallAndNeverWidensIt(t *testing.T) {
+	items := []confirmItem{
+		{ID: "m1", Fields: []string{"Invoice", "billing@example.com"}, Ticked: true},
+		{ID: "m2", Fields: []string{"Lunch?", "pat@example.com"}, Ticked: true},
+		{ID: "m3", Note: "not found", Ticked: false},
+	}
+	ask := func(value string, picked []string) ([]string, bool, string) {
+		buf := &syncBuf{}
+		turn := &chatTurn{user: "picker", sse: &sseWriter{live: buf}}
+		var kept []string
+		done := answerNextCardPicking(t, "picker", value, picked)
+		ok := turn.escalateToolConfirm(toolConfirmRequest{tool: "mail_delete", prompt: "Allow mail_delete?",
+			because: "asks", items: items, picked: &kept})
+		<-done
+		return kept, ok, buf.String()
+	}
+
+	kept, ok, frames := ask("allow", []string{"m2", "m9", "m2"})
+	if !ok || len(kept) != 1 || kept[0] != "m2" {
+		t.Errorf("kept %v (ok %v), want only m2: an id the card did not list (m9) must not run", kept, ok)
+	}
+	if !strings.Contains(frames, `"items":[{"id":"m1","fields":["Invoice","billing@example.com"],"ticked":true}`) {
+		t.Errorf("the card did not carry its checklist: %s", frames)
+	}
+	if !strings.Contains(frames, `"with_items":true`) || strings.Count(frames, `"with_items":true`) != 1 {
+		t.Errorf("Allow once should carry the ticks and Deny should not: %s", frames)
+	}
+	if !strings.Contains(frames, `"label":"Allowed: 1 of 3","picked":["m2"]`) {
+		t.Errorf("the settled card should say what was kept: %s", frames)
+	}
+
+	kept, ok, frames = ask("allow", []string{})
+	if ok || kept != nil {
+		t.Errorf("nothing ticked ran (ok %v, kept %v): it must be a no", ok, kept)
+	}
+	if !strings.Contains(frames, `"label":"Nothing ticked"`) {
+		t.Errorf("a yes with nothing ticked should be stamped as such: %s", frames)
+	}
+
+	// An answer from a page that cannot show the checklist is a yes to what
+	// the card started with ticked, never to the item marked unticked.
+	kept, ok, _ = ask("allow", nil)
+	if !ok || strings.Join(kept, ",") != "m1,m2" {
+		t.Errorf("an answer without ticks kept %v (ok %v), want m1,m2", kept, ok)
+	}
+
+	if kept, ok, _ = ask("deny", []string{"m1"}); ok || kept != nil {
+		t.Errorf("Deny ran %v", kept)
 	}
 }
