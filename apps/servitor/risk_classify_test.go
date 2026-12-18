@@ -489,3 +489,78 @@ func TestRpmQueryInfoIsReadOnly(t *testing.T) {
 		}
 	}
 }
+
+// What a read runs can be planted ahead of it: words xargs takes from its
+// input, a repository's settings in a directory the run can write
+// (core.fsmonitor, core.pager and diff.external run on an ordinary git log),
+// and the variables that pick a program. Each asks; the plain reads beside
+// them do not.
+func TestARunCannotPlantWhatALaterReadRuns(t *testing.T) {
+	const scratch = "/tmp/servitor-abc123"
+	for _, cmd := range []string{
+		// xargs feeding a shell, an interpreter, or a command whose options run things.
+		"xargs -a /tmp/servitor-abc123/f sh -c",
+		"cat /tmp/servitor-abc123/f | xargs sh -c",
+		"cat /tmp/servitor-abc123/f | xargs bash",
+		"cat /tmp/servitor-abc123/f | xargs python3",
+		"xargs -I{} sh -c 'echo {}' < /tmp/servitor-abc123/f",
+		"cat /tmp/servitor-abc123/f | xargs git",
+		"cat /tmp/servitor-abc123/f | xargs find /var",
+		// git in a repository the run could have filled.
+		"git -C /tmp/servitor-abc123/r log",
+		"git -C /var/tmp/r log",
+		"git -C ../../tmp/servitor-abc123/r log",
+		"git -C $D log",
+		"git --git-dir=/tmp/servitor-abc123/r/.git log",
+		"git --git-dir /tmp/servitor-abc123/r log",
+		"git --work-tree=/tmp/servitor-abc123/r status",
+		"cd /tmp/servitor-abc123/r && git log",
+		"cd /tmp/servitor-abc123/r; git status",
+		"pushd /tmp/r; git log",
+		"env -C /tmp/servitor-abc123/r git log",
+		"env --chdir=/tmp/servitor-abc123/r git log",
+		// The repository's diff program.
+		"git diff --ext-diff",
+		"git log -p --ext-diff",
+		"git show --ext-diff HEAD",
+		// A repository's settings are not a free scratch write.
+		"mkdir -p /tmp/servitor-abc123/r/.git",
+		"echo x > /tmp/servitor-abc123/r/.git/config",
+		"cp /etc/hosts /tmp/servitor-abc123/r/.git/config",
+		// Variables that pick a program, however they are set.
+		"declare -x PATH=/tmp/servitor-abc123",
+		"typeset -x PATH=/tmp/servitor-abc123",
+		"local PATH=/tmp/servitor-abc123",
+		"printf -v PATH /tmp/servitor-abc123",
+		"read PATH < /tmp/servitor-abc123/f",
+		"export -n PATH",
+		"hash -p /tmp/servitor-abc123/x ls",
+		"declare GIT_PAGER=sh",
+		"declare -x EDITOR=vim",
+		"printf -v MANPAGER x",
+		"declare LD_PRELOAD=/tmp/servitor-abc123/x.so",
+		"read -r SYSTEMD_PAGER < /tmp/servitor-abc123/f",
+	} {
+		if cat, _ := classify_command_scoped(cmd, scratch); cat == RiskNone {
+			t.Errorf("%q ran as read-only; the gate must ask", cmd)
+		}
+	}
+	for _, cmd := range []string{
+		"cat /tmp/servitor-abc123/f | xargs grep -l x",
+		"ls /var/log | xargs wc -l",
+		"find /tmp/servitor-abc123 -name x -print0 | xargs -0 cat",
+		"git -C /srv/repo log",
+		"cd /srv/repo && git log --oneline",
+		"cd ~ && git status",
+		"cd ~/src/repo && git diff",
+		"cd /tmp && ls",
+		"git show HEAD",
+		"echo x > /tmp/servitor-abc123/gitnotes.txt",
+		"export PATH",
+		"export -n lowercase",
+	} {
+		if cat, reason := classify_command_scoped(cmd, scratch); cat != RiskNone {
+			t.Errorf("%q classified %q (%s); it only reads", cmd, cat, reason)
+		}
+	}
+}

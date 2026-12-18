@@ -40,6 +40,10 @@ type risk_ctx struct {
 	lookups *lookup_scope // where a lookup may go without asking; nil = the built-in local set
 	hits    []risk_hit
 	depth   int
+	// cwd_writable is set once the line changes into a directory this run
+	// could have filled itself (run_writable): git reads its settings from
+	// the repository it finds there, and a planted one runs programs.
+	cwd_writable bool
 }
 
 // max_shell_depth bounds recursion through bash -c / $(...) / sudo sh -c.
@@ -261,7 +265,48 @@ func (rc *risk_ctx) in_scratch(w sh_word) bool {
 			return false
 		}
 	}
-	return under_scratch(p, rc.scratch)
+	if !under_scratch(p, rc.scratch) {
+		return false
+	}
+	// A repository's settings make git run programs (core.fsmonitor,
+	// core.pager, diff.external), so writing them is not a free scratch
+	// write. git_rule also refuses a repository the run could have filled.
+	for _, seg := range segs {
+		if seg == ".git" {
+			rc.unverified("writes inside a .git directory, whose settings can make git run a program: " + w.raw)
+			return false
+		}
+	}
+	return true
+}
+
+// run_writable reports whether w names a directory this run could have filled
+// without asking: its scratch directory, a temp directory anyone can write
+// to, or a path decided at run time or climbing with "..", which the gate
+// cannot place.
+func (rc *risk_ctx) run_writable(w sh_word) bool {
+	if w.expanded {
+		return true
+	}
+	// "~" and "~/x" are the home directory, which the run cannot write
+	// without asking; any other pattern could land anywhere.
+	if w.glob && !(strings.HasPrefix(w.text, "~") && !strings.ContainsAny(w.text[1:], "*?[]{}~")) {
+		return true
+	}
+	for _, seg := range strings.Split(w.text, "/") {
+		if seg == ".." {
+			return true
+		}
+	}
+	if under_scratch(w.text, rc.scratch) {
+		return true
+	}
+	for _, d := range shared_temp_dirs {
+		if under_scratch(w.text, d) {
+			return true
+		}
+	}
+	return false
 }
 
 // all_in_scratch reports whether ws is non-empty and every entry is inside the
@@ -322,6 +367,12 @@ func program_path_refusal(word, scratch string) string {
 	}
 	return ""
 }
+
+// xargs_fixed are the commands xargs may run without asking: no option of
+// theirs runs a program or writes a file, so whatever words its input adds,
+// they only read.
+var xargs_fixed = set_of("grep", "egrep", "fgrep", "ls", "cat", "head", "tail", "wc", "stat", "du",
+	"md5sum", "sha1sum", "sha256sum", "sha512sum", "cksum", "basename", "dirname", "readlink", "realpath", "echo")
 
 // shared_temp_dirs are writable by every user and process on a host, and the
 // scratch directory lives under the first: a program there is whatever
@@ -884,8 +935,15 @@ func register_wrapper_rules() {
 			}
 			switch {
 			case t == "-i" || t == "--ignore-environment" || t == "-0" || t == "--null" || t == "-v" ||
-				t == "--debug" || t == "-" || strings.HasPrefix(t, "--unset=") || strings.HasPrefix(t, "--chdir="):
+				t == "--debug" || t == "-" || strings.HasPrefix(t, "--unset="):
+			case strings.HasPrefix(t, "--chdir="):
+				if v := args[i]; rc.run_writable(sh_word{text: strings.TrimPrefix(t, "--chdir="), raw: v.raw, expanded: v.expanded, glob: v.glob}) {
+					rc.cwd_writable = true
+				}
 			case t == "-u" || t == "--unset" || t == "-C" || t == "--chdir":
+				if t != "-u" && t != "--unset" && i+1 < len(args) && rc.run_writable(args[i+1]) {
+					rc.cwd_writable = true
+				}
 				i++
 			case t == "-S" || t == "--split-string":
 				if i+1 < len(args) {
@@ -1027,6 +1085,13 @@ func register_wrapper_rules() {
 		rest := inv.args[min(i, len(inv.args)):]
 		if len(rest) == 0 {
 			return // xargs alone runs echo
+		}
+		// xargs adds words from its input to the command, which the gate
+		// never sees: code for a shell or interpreter, or an option that
+		// runs a program (git -c, find -exec). Only a command no option of
+		// which runs or writes anything is judged by the words it shows.
+		if name, ok := program_name(rest[0].text, rc.scratch); !ok || rest[0].expanded || !xargs_fixed[name] {
+			rc.unverified("xargs adds words from its input to " + rest[0].raw + ", which the gate cannot see")
 		}
 		rc.invoke(rest, inv.cmd, true)
 	}
@@ -2303,6 +2368,19 @@ func register_platform_rules() {
 			"version", "net-list", "pool-list", "vol-list", "domblkinfo", "domifaddr", "domstats", "hostname",
 			"sysinfo", "uri", "net-info", "pool-info", "help"}, nil, RiskSysControl)
 	risk_rules["git"] = git_rule
+	for _, n := range []string{"cd", "pushd"} {
+		risk_rules[n] = func(rc *risk_ctx, inv *invocation) {
+			for _, a := range inv.args {
+				if strings.HasPrefix(a.text, "-") && a.text != "-" {
+					continue
+				}
+				if rc.run_writable(a) {
+					rc.cwd_writable = true
+				}
+				return
+			}
+		}
+	}
 	risk_rules["gh"] = func(rc *risk_ctx, inv *invocation) {
 		switch parse_args(inv.args).verb() {
 		case "":
@@ -2318,9 +2396,34 @@ func register_platform_rules() {
 // discard work, and the rest, which change the repository.
 func git_rule(rc *risk_ctx, inv *invocation) {
 	args := inv.args
+	// git reads its settings from the repository, and core.fsmonitor,
+	// core.pager or diff.external there run a program on an ordinary read.
+	// A repository in a directory this run could have filled is not one the
+	// gate can vouch for.
+	const planted = "git reads its settings from the repository, and one in a directory this run can write could make it run a program"
+	if rc.cwd_writable {
+		rc.unverified(planted + " (it runs after a change into such a directory)")
+		return
+	}
+	for _, a := range args {
+		if a.text == "--ext-diff" {
+			rc.unverified("git --ext-diff runs the repository's diff program")
+			return
+		}
+	}
 	i := 0
 	for i < len(args) && strings.HasPrefix(args[i].text, "-") {
 		t := args[i].text
+		repo, has := sh_word{}, false
+		if k, v, ok := strings.Cut(t, "="); ok && (k == "--git-dir" || k == "--work-tree") {
+			repo, has = sh_word{text: v, raw: args[i].raw, expanded: args[i].expanded, glob: args[i].glob}, true
+		} else if (t == "-C" || t == "--git-dir" || t == "--work-tree") && i+1 < len(args) {
+			repo, has = args[i+1], true
+		}
+		if has && rc.run_writable(repo) {
+			rc.unverified(planted + ": " + repo.raw)
+			return
+		}
 		switch {
 		case t == "-C" || t == "--git-dir" || t == "--work-tree" || t == "--namespace":
 			i++
@@ -2958,9 +3061,19 @@ func register_interpreter_rules() {
 		}
 	}
 	risk_rules["export"] = func(rc *risk_ctx, inv *invocation) {
+		unexport := false
 		for _, a := range inv.args {
-			if is_assignment(a) {
+			switch {
+			case is_assignment(a):
 				rc.assignment(a)
+			case strings.HasPrefix(a.text, "-"):
+				unexport = unexport || strings.Contains(a.text, "n")
+			case unexport:
+				// -n takes it out of what commands are given, which changes
+				// what they run as surely as setting it.
+				if why := variable_risk(a.text); why != "" {
+					rc.unverified("export -n " + why)
+				}
 			}
 		}
 	}
