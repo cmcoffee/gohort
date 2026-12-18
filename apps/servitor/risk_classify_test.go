@@ -39,6 +39,23 @@ func TestUnreadableOrUnknownCommandsAsk(t *testing.T) {
 		"awk 'BEGIN{system(\"id\")}'",
 		"sed -e 's/a/b/e' /etc/hosts",
 		"git -c core.pager=frobnicate log",
+		// A read-only command told to run a program through an option.
+		"sudo git grep -O'sh -c id' root",
+		"git grep --open-files-in-pager=vi root",
+		"sudo rg --pre=/tmp/x.sh root /etc",
+		"rg --pre /bin/sh root /etc",
+		"sudo man -P 'sh -c id' ls",
+		"man --pager=frobnicate ls",
+		"man -aP frobnicate ls",
+		"man -Hfirefox ls",
+		"less '+!id' /etc/hosts",
+		"ag --pager=frobnicate root",
+		// Or to change something.
+		"iconv -f latin1 -t utf8 -o /etc/passwd x",
+		"tree -o /etc/cron.d/x /",
+		"ss -K dst 10.0.0.1",
+		"systemd-analyze set-log-level debug",
+		"history -c",
 	} {
 		if cat, reason := classify_command(cmd); cat == RiskNone {
 			t.Errorf("%q ran as read-only; the gate must ask", cmd)
@@ -114,6 +131,18 @@ func TestReadOnlyInvestigationStaysUngated(t *testing.T) {
 		"sed -n '1,20p' /etc/nginx/nginx.conf",
 		"echo $HOME; printenv PATH",
 		"for f in /etc/*.conf; do wc -l $f; done",
+		// The commands whose risky options ask, used plainly.
+		"sudo rg -n 'Failed password' /var/log/secure",
+		"rg -- --pre /etc/app.conf",
+		"rg --pre-glob '*.gz' -n root /var/log",
+		"git grep -n root -- '*.conf'",
+		"man 5 passwd | head -40",
+		"man -k ssh",
+		"less /var/log/syslog",
+		"tree -L 2 /etc/nginx",
+		"iconv -f latin1 -t utf8 notes.txt",
+		"systemd-analyze blame | head",
+		"history | tail -20",
 		"if [ -f /etc/hosts ]; then cat /etc/hosts; fi",
 		"git log --oneline -20",
 		"LANG=C sort /etc/passwd | head",

@@ -373,9 +373,87 @@ func (rc *risk_ctx) invoke(words []sh_word, c *sh_command, more bool) {
 		return
 	}
 	if read_only_cmds[name] {
+		if why := read_only_risky_option(name, inv.args); why != "" {
+			rc.unverified(why)
+		}
 		return
 	}
 	rc.unverified("not a command the gate recognizes as read-only: " + name)
+}
+
+// read_only_risky_opts are the options that make a read-only command run
+// another program or change something: rg --pre runs a program on every file
+// it searches, man -P is the pager it runs, iconv -o writes a file, ss -K
+// kills connections. Without them the command only reads; with one the line is
+// unverified and asks. An entry starting with "-" is an option, matched also
+// with its value attached ("-Psh", "--pre=sh") and, for a one-letter option,
+// inside a bundle ("-aP"); "+" matches any word starting with it (less runs a
+// "+" word as its first command); any other entry is a word matched whole (a
+// verb such as systemd-analyze set-log-level).
+var read_only_risky_opts = map[string][]string{
+	"rg":              {"--pre"},
+	"ag":              {"--pager"},
+	"man":             {"-P", "--pager", "-H", "--html", "-X", "--gxditview", "-C", "--config-file"},
+	"less":            {"-o", "-O", "--log-file", "--LOG-FILE", "+"},
+	"zless":           {"-o", "-O", "--log-file", "--LOG-FILE", "+"},
+	"more":            {"+"},
+	"zmore":           {"+"},
+	"tree":            {"-o"},
+	"iconv":           {"-o", "--output"},
+	"shuf":            {"-o", "--output"},
+	"named-checkzone": {"-o"},
+	"ss":              {"-K", "--kill"},
+	"lshw":            {"-dump"},
+	"dmidecode":       {"--dump-bin"},
+	"hwinfo":          {"--log"},
+	"iptables-save":   {"-f", "--file"},
+	"ip6tables-save":  {"-f", "--file"},
+	"ausearch":        {"--checkpoint"},
+	"sensors":         {"-s", "--set"},
+	"vnstat":          {"--add", "--remove", "--rename", "-u", "--update", "--create", "--delete"},
+	"history":         {"-c", "-d", "-a", "-n", "-r", "-w", "-s"},
+	"systemd-analyze": {"set-log-level", "set-log-target", "log-level", "log-target", "service-watchdogs"},
+}
+
+// read_only_risky_option is why args make the read-only command name more than
+// a read (read_only_risky_opts), or "" when they do not. Words after "--" are
+// operands and are not looked at.
+func read_only_risky_option(name string, args []sh_word) string {
+	risky := read_only_risky_opts[name]
+	if len(risky) == 0 {
+		return ""
+	}
+	for _, a := range args {
+		t := a.text
+		if t == "--" {
+			return ""
+		}
+		for _, o := range risky {
+			if option_matches(t, o) {
+				return name + " " + o + " can make it run another program or change something"
+			}
+		}
+	}
+	return ""
+}
+
+// option_matches reports whether the word t is the option (or word) o as
+// read_only_risky_opts describes it.
+func option_matches(t, o string) bool {
+	switch {
+	case o == "+":
+		return strings.HasPrefix(t, "+")
+	case !strings.HasPrefix(o, "-"):
+		return t == o
+	case strings.HasPrefix(o, "--"):
+		return t == o || strings.HasPrefix(t, o+"=")
+	case len(o) == 2:
+		// A one-letter option: alone, with its value attached, or in a
+		// bundle of one-letter options.
+		return strings.HasPrefix(t, "-") && !strings.HasPrefix(t, "--") && strings.ContainsRune(t[1:], rune(o[1]))
+	}
+	// A long option written with one dash (lshw -dump).
+	return t == o || strings.HasPrefix(t, o+"=")
 }
 
 // stdin_fed reports whether the command's stdin carries data the caller chose:
@@ -2138,6 +2216,18 @@ func git_rule(rc *risk_ctx, inv *invocation) {
 	sub := pa.verb()
 	if o, ok := pa.value("--output", "-o"); ok && verb != "archive" && verb != "format-patch" {
 		rc.write(o, false)
+	}
+	// git grep -O opens what it finds in a program it names.
+	if verb == "grep" {
+		for _, a := range args[i+1:] {
+			if a.text == "--" {
+				break
+			}
+			if option_matches(a.text, "-O") || option_matches(a.text, "--open-files-in-pager") {
+				rc.unverified("git grep -O runs the program it names on what it finds")
+				return
+			}
+		}
 	}
 	switch verb {
 	case "status", "log", "diff", "show", "blame", "annotate", "shortlog", "describe", "rev-parse", "rev-list",
