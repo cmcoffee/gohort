@@ -1,6 +1,7 @@
 # A stand-in is swapped only where a login goes
 
-Status: built 0.9.1160 (2026-12-18), HTTP and connections. Follows the security pre-audit's
+Status: built 0.9.1160 (2026-12-18), HTTP and connections; SMTP's login-only
+rule 0.9.1170. Follows the security pre-audit's
 finding 4: a credential can be leaked through the service it logs in to.
 
 ## The problem
@@ -74,6 +75,20 @@ limits:
    as the meaningless string it is.
 2. **Only in the first 8 KiB the tool sends after encryption.** A login fits
    in that easily. Past it, stand-ins are not swapped.
+3. **On SMTP, only in the login.** A stand-in sent before AUTH, in `EHLO`,
+   `MAIL FROM` or `RCPT TO`, would otherwise be swapped there: a server that
+   takes mail without a login puts the EHLO name in a Received header and
+   the addresses in the message's routing, so the secret reaches a message's
+   readers or another domain, and the AUTH that follows fails because the
+   value was already spent. On SMTP a stand-in is swapped only in an `AUTH`
+   line or a bare line of its exchange right after one (AUTH LOGIN's
+   username and password); anywhere else it goes as it is, and is not
+   spent. A line with a CR or other control byte inside is not an AUTH
+   line. A connection is SMTP by its port (25, 465, 587, 2525), by a 220
+   greeting that names SMTP, or from the first SMTP command the tool sends
+   (`HELO`, `EHLO`, `LHLO`, `MAIL`, `RCPT`, `VRFY`, `EXPN`). Other
+   connections are unchanged: IMAP's LOGIN and an LDAP bind carry no
+   command that forwards what it is sent.
 
 A stand-in left unswapped is not an error on a connection: the server gets a
 string that means nothing. That is the same thing that happens today when a

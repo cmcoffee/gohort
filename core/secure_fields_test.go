@@ -20,6 +20,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -468,10 +469,11 @@ func testCert(t *testing.T) (tls.Certificate, *x509.CertPool) {
 // answers LOGIN and AUTH by echoing what it was sent. starttls: it starts
 // plain and upgrades on STARTTLS, as SMTP does.
 type lineServer struct {
-	mu    sync.Mutex
-	lines []string
-	raw   []byte // every byte read, as it arrives
-	addr  string
+	mu       sync.Mutex
+	lines    []string
+	raw      []byte // every byte read, as it arrives
+	addr     string
+	greeting string // what it says on connecting; "" is "* OK ready"
 }
 
 func (ls *lineServer) rawString() string {
@@ -518,7 +520,13 @@ func newLineServer(t *testing.T, starttls bool) (*lineServer, *x509.CertPool) {
 			}
 			go func(c net.Conn) {
 				defer c.Close()
-				fmt.Fprint(c, "* OK ready\r\n")
+				ls.mu.Lock()
+				greeting := ls.greeting
+				ls.mu.Unlock()
+				if greeting == "" {
+					greeting = "* OK ready\r\n"
+				}
+				fmt.Fprint(c, greeting)
 				br := bufio.NewReader(io.TeeReader(c, ls))
 				for {
 					line, err := br.ReadString('\n')
@@ -1085,6 +1093,113 @@ func TestAFieldsDraftWaitsForThePerson(t *testing.T) {
 	} {
 		if err := s.SaveAPIDraft(bad); err == nil {
 			t.Errorf("draft %s was saved", bad.Name)
+		}
+	}
+}
+
+// On SMTP a stand-in is swapped only in the login: an AUTH line, or a bare
+// line of its exchange right after one. In EHLO, MAIL FROM or RCPT TO, a
+// server that takes mail without a login could put the secret in a header or
+// send it to another domain, so there it goes as it is, and stays unspent
+// for the AUTH that follows.
+func TestSMTPSwapsAStandInOnlyInItsLogin(t *testing.T) {
+	ls, pool := newLineServer(t, false)
+	h, _ := connectionFixture(t, "tls", ls, pool)
+	stand := func(args map[string]any) string {
+		args["name"] = "mail"
+		return secretCall(t, h, args)["value"].(string)
+	}
+	pw := stand(map[string]any{"field": "password"})
+	plain := stand(map[string]any{"template": `\0{username}\0{password}`, "encode": "base64"})
+	b64pw := stand(map[string]any{"template": "{password}", "encode": "base64"})
+	session := func(lines ...string) {
+		code, _, c, br := dialCredential(t, h, "mail", h.RelayToken)
+		if code != 200 {
+			t.Fatalf("connect: %d", code)
+		}
+		readLine(t, c, br)
+		for _, l := range lines {
+			fmt.Fprint(c, l+"\r\n")
+			readLine(t, c, br)
+		}
+		c.Close()
+	}
+	has := func(line string) bool { return slices.Contains(ls.got(), line) }
+	realPlain := base64.StdEncoding.EncodeToString([]byte("\x00pat\x00" + mailPassword))
+	realB64 := base64.StdEncoding.EncodeToString([]byte(mailPassword))
+
+	// Before the login, as it is; the login itself swapped.
+	session("EHLO "+pw, "MAIL FROM:<"+pw+"@example.com>", "AUTH PLAIN "+plain, "RCPT TO:<"+pw+"@example.com>")
+	for _, l := range []string{"EHLO " + pw, "MAIL FROM:<" + pw + "@example.com>", "AUTH PLAIN " + realPlain, "RCPT TO:<" + pw + "@example.com>"} {
+		if !has(l) {
+			t.Errorf("the server did not get %q; it got %q", l, ls.got())
+		}
+	}
+	// AUTH LOGIN's bare lines, right after AUTH.
+	session("EHLO client", "AUTH LOGIN", "cGF0", b64pw)
+	if !has(realB64) {
+		t.Errorf("AUTH LOGIN's password line was not swapped: %q", ls.got())
+	}
+	// A stand-in refused before the login is not spent: the login swaps it.
+	session("EHLO "+pw, "AUTH LOGIN", "cGF0", pw)
+	if !has(mailPassword) {
+		t.Errorf("the stand-in refused in EHLO was spent: %q", ls.got())
+	}
+	// Lines are told apart however they arrive: two in one write, and an
+	// AUTH line in two, with MAIL FROM after it (each on its own connection:
+	// a value is swapped once on one).
+	raw := func(writes ...string) {
+		code, _, c, br := dialCredential(t, h, "mail", h.RelayToken)
+		if code != 200 {
+			t.Fatalf("connect: %d", code)
+		}
+		defer c.Close()
+		readLine(t, c, br)
+		for _, w := range writes {
+			fmt.Fprint(c, w)
+			if !strings.HasSuffix(w, "\n") {
+				time.Sleep(50 * time.Millisecond) // the rest of the line comes later
+				continue
+			}
+			for range strings.Count(w, "\n") {
+				readLine(t, c, br)
+			}
+		}
+	}
+	raw("EHLO piped\r\nAUTH PLAIN " + plain + "\r\n")
+	raw("EHLO split\r\n", "AUTH PLAIN ", plain+"\r\n", "MAIL FROM:<split-"+pw+">\r\n")
+	n := 0
+	for _, g := range ls.got() {
+		if g == "AUTH PLAIN "+realPlain {
+			n++
+		}
+	}
+	if n != 3 || !has("MAIL FROM:<split-"+pw+">") {
+		t.Errorf("piped and split lines: %d swapped AUTH PLAIN lines, want 3; the server got %q", n, ls.got())
+	}
+	// Not after anything else, and not past a CR in an AUTH line.
+	session("EHLO client", b64pw, "AUTH X\rRCPT TO:<"+pw+"@example.com>")
+	if !has(b64pw) || !has("AUTH X\rRCPT TO:<"+pw+"@example.com>") {
+		t.Errorf("a stand-in outside the login was swapped: %q", ls.got())
+	}
+	// A server that greets as SMTP makes it SMTP with no command from the
+	// tool.
+	ls.mu.Lock()
+	ls.greeting = "220 mx.example ESMTP ready\r\n"
+	ls.mu.Unlock()
+	session("NOOP greeted-" + pw)
+	if !has("NOOP greeted-" + pw) {
+		t.Errorf("a stand-in was swapped on a server that greeted as SMTP: %q", ls.got())
+	}
+	// A connection is SMTP by its port, or a greeting that says so.
+	if cc := newCredConn(nil, SecureCredential{Name: "m", Type: SecureCredFields, BaseURL: "tls://mail.example:587"}, "mail.example", nil, nil, nil); !cc.smtp {
+		t.Error("port 587 is not taken for SMTP")
+	}
+	for greeting, want := range map[string]bool{"220 mx.example ESMTP ready\r\n": true, "220 files.example FTP ready\r\n": false, "* OK IMAP ready\r\n": false} {
+		cc := &credConn{}
+		cc.heard([]byte(greeting))
+		if cc.smtp != want {
+			t.Errorf("greeting %q: smtp=%v", greeting, cc.smtp)
 		}
 	}
 }

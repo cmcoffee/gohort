@@ -623,6 +623,44 @@ type streamSwap struct {
 	pending []byte
 	once    bool
 	spent   map[string]bool // the values swapped, when once
+	// allow, when set, is asked before each swap with the line the stand-in
+	// sits in, up to it: what the stream has carried since its last newline,
+	// as the tool wrote it. false sends the stand-in as it is, unspent.
+	allow func(line []byte) bool
+	// onLine, when set, is told each line the stream has carried, as the
+	// tool wrote it (stand-ins, not secrets).
+	onLine func(line []byte)
+	line   []byte // the current line so far, as the tool wrote it
+}
+
+// swapLineMax is as much of a line as a stream keeps for allow: the start is
+// what says what a line is, and the login window is shorter.
+const swapLineMax = 16 << 10
+
+// lineTo is the line that orig[:end] ends in, as the tool wrote it.
+func (sw *streamSwap) lineTo(orig []byte, end int) []byte {
+	if i := bytes.LastIndexByte(orig[:end], '\n'); i >= 0 {
+		return orig[i+1 : end]
+	}
+	return append(append([]byte(nil), sw.line...), orig[:end]...)
+}
+
+// passed notes b, which the stream has carried: each line it completes goes
+// to onLine, and the rest starts the next.
+func (sw *streamSwap) passed(b []byte) {
+	for {
+		i := bytes.IndexByte(b, '\n')
+		if i < 0 {
+			break
+		}
+		if sw.onLine != nil {
+			sw.onLine(append(sw.line, b[:i]...))
+		}
+		sw.line, b = sw.line[:0], b[i+1:]
+	}
+	if room := swapLineMax - len(sw.line); room > 0 {
+		sw.line = append(sw.line, b[:min(len(b), room)]...)
+	}
 }
 
 // live is pairs without the values already swapped.
@@ -650,6 +688,8 @@ func (sw *streamSwap) flush() []byte {
 
 func (sw *streamSwap) feed(p []byte) []byte {
 	data := append(append([]byte(nil), sw.pending...), p...)
+	orig := data
+	off := 0 // where data starts in orig
 	sw.pending = nil
 	pairs := sw.live()
 	var out []byte
@@ -667,8 +707,13 @@ func (sw *streamSwap) feed(p []byte) []byte {
 			break
 		}
 		out = append(out, data[:at]...)
+		if sw.allow != nil && !sw.allow(sw.lineTo(orig, off+at)) {
+			out = append(out, from...)
+			data, off = data[at+len(from):], off+at+len(from)
+			continue
+		}
 		out = append(out, pairs[from]...)
-		data = data[at+len(from):]
+		data, off = data[at+len(from):], off+at+len(from)
 		if sw.once {
 			real := pairs[from]
 			if sw.spent == nil {
@@ -693,6 +738,9 @@ func (sw *streamSwap) feed(p []byte) []byte {
 	}
 	out = append(out, data[:len(data)-hold]...)
 	sw.pending = append([]byte(nil), data[len(data)-hold:]...)
+	if sw.allow != nil || sw.onLine != nil {
+		sw.passed(orig[:len(orig)-hold])
+	}
 	return out
 }
 
@@ -716,6 +764,83 @@ type credConn struct {
 	sent      int64
 	received  int64
 	fedSecure int64 // bytes the tool sent once the connection was encrypted
+	// smtp: the connection speaks SMTP (its port, its greeting, or a command
+	// the tool sent), where a stand-in is swapped only in the login
+	// (smtpLoginOnly). smtpAuth: the last line the tool sent was AUTH or a
+	// line of its exchange. greeted: the server's first bytes were read.
+	smtp, smtpAuth, greeted bool
+}
+
+// smtpPorts are the ports mail is submitted or relayed on.
+var smtpPorts = map[string]bool{"25": true, "465": true, "587": true, "2525": true}
+
+// smtpCommands are SMTP's own commands, any of which says a connection speaks
+// it. None is a command of IMAP, POP3 or LDAP.
+var smtpCommands = map[string]bool{"HELO": true, "EHLO": true, "LHLO": true, "MAIL": true, "RCPT": true, "VRFY": true, "EXPN": true}
+
+// smtpWord is the first word of an SMTP line, upper-cased.
+func smtpWord(line []byte) string {
+	w, _, _ := bytes.Cut(bytes.TrimLeft(line, " "), []byte(" "))
+	w, _, _ = bytes.Cut(w, []byte(":"))
+	return strings.ToUpper(string(w))
+}
+
+// plainLine reports whether line has no control character: a CR or other
+// control byte inside a line is where a server might see a second command.
+func plainLine(line []byte) bool {
+	for _, b := range line {
+		if b < 0x20 || b == 0x7f {
+			return false
+		}
+	}
+	return true
+}
+
+// smtpAuthLine reports whether line is (the start of) an AUTH command.
+func smtpAuthLine(line []byte) bool {
+	return plainLine(line) && smtpWord(line) == "AUTH" && bytes.Contains(line, []byte(" "))
+}
+
+// smtpLoginOnly is the out stream's allow on a connection: on SMTP a
+// stand-in is swapped only in the login, an AUTH line or a bare line of the
+// exchange right after one. Anywhere else (EHLO, MAIL FROM, RCPT TO), a
+// server that takes mail without a login could put the secret in a
+// message's headers or send it to another domain. Called with cc.mu held.
+func (cc *credConn) smtpLoginOnly(line []byte) bool {
+	if !cc.smtp && !smtpCommands[smtpWord(line)] {
+		return true
+	}
+	if smtpAuthLine(line) || (len(line) == 0 && cc.smtpAuth) {
+		return true
+	}
+	Log("[hook/connect] %q: a stand-in outside the SMTP login was sent as it is, not swapped", cc.c.Name)
+	return false
+}
+
+// sentLine is the out stream's onLine: it notes an SMTP command, and whether
+// the tool is in an AUTH exchange. Called with cc.mu held.
+func (cc *credConn) sentLine(line []byte) {
+	line = bytes.TrimSuffix(line, []byte("\r"))
+	if smtpCommands[smtpWord(line)] {
+		cc.smtp = true
+	}
+	bare := len(line) > 0 && plainLine(line) && !bytes.ContainsAny(line, " \t")
+	cc.smtpAuth = smtpAuthLine(line) || (cc.smtpAuth && bare)
+}
+
+// heard notes the server's first bytes: a 220 greeting naming SMTP says the
+// connection speaks it, whatever its port.
+func (cc *credConn) heard(p []byte) {
+	cc.mu.Lock()
+	defer cc.mu.Unlock()
+	if cc.greeted || len(p) == 0 {
+		return
+	}
+	cc.greeted = true
+	first, _, _ := bytes.Cut(p, []byte("\n"))
+	if bytes.HasPrefix(first, []byte("220")) && bytes.Contains(bytes.ToUpper(first), []byte("SMTP")) {
+		cc.smtp = true
+	}
 }
 
 // connLoginWindow is how much a tool sends, once a connection is encrypted,
@@ -739,6 +864,12 @@ func newCredConn(sess *ToolSession, c SecureCredential, host string, tool net.Co
 		}
 		return standInsFor(cc.credKey, sess)
 	}}
+	cc.out.allow, cc.out.onLine = cc.smtpLoginOnly, cc.sentLine
+	if _, addr, ok := connAddress(c); ok {
+		if _, port, err := net.SplitHostPort(addr); err == nil {
+			cc.smtp = smtpPorts[port]
+		}
+	}
 	cc.in = &streamSwap{pairs: cc.masks}
 	return cc
 }
@@ -834,6 +965,7 @@ func (cc *credConn) pumpIn(ctx context.Context) {
 		cc.mu.Unlock()
 		n, err := up.Read(buf)
 		if n > 0 {
+			cc.heard(buf[:n])
 			cc.toTool(cc.in.feed(buf[:n]))
 		}
 		if err != nil {
