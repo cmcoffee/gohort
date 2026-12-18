@@ -3,6 +3,10 @@ package orchestrate
 import (
 	"strings"
 	"testing"
+	"time"
+
+	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // Builder reached for scripts every time the declarative path was not obvious:
@@ -157,5 +161,49 @@ func TestBuilderThinksAtMediumEffort(t *testing.T) {
 	rec, ok := seedAgentByID("seed-builder")
 	if !ok || rec.Effort != "medium" {
 		t.Errorf("Builder's effort: %q", rec.Effort)
+	}
+}
+
+// gohort's built-in agents take a custom tool approved before they were
+// settled and not one approved after, unless it is given to them; Builder
+// still takes every tool. A copy of one takes the tools there are when it is
+// made, as any new agent does.
+func TestBuiltInAgentsDoNotTakeEveryNewTool(t *testing.T) {
+	udb := &DBase{Store: kvlite.MemStore()}
+	var seed AgentRecord
+	for _, a := range coreSeedAgents() {
+		if !isBuilderAgent(a.ID) {
+			seed = a
+			break
+		}
+	}
+	if seed.ID == "" {
+		t.Fatal("no built-in agent besides Builder")
+	}
+	if !seed.ToolsSettledAt.Equal(seedToolsSettledAt) || takesNewTools(udb, seed) {
+		t.Fatalf("%s takes every new tool: settled %v", seed.ID, seed.ToolsSettledAt)
+	}
+	before := PersistentTempTool{Tool: TempTool{Name: "old_tool"}, Since: seedToolsSettledAt.Add(-time.Hour)}
+	after := PersistentTempTool{Tool: TempTool{Name: "new_tool"}, Since: seedToolsSettledAt.Add(time.Hour)}
+	g := newPoolToolGate(udb, seed)
+	if g.heldBack(before) || !g.heldBack(after) {
+		t.Errorf("held back: before=%v after=%v, want false true", g.heldBack(before), g.heldBack(after))
+	}
+	seed.AddedTools = []string{"new_tool"}
+	if newPoolToolGate(udb, seed).heldBack(after) {
+		t.Error("a tool given to the built-in agent was held back")
+	}
+	builder, _ := seedAgentByID("seed-builder")
+	if newPoolToolGate(udb, builder).heldBack(after) {
+		t.Error("Builder no longer takes every tool")
+	}
+
+	root := &DBase{Store: kvlite.MemStore()}
+	clone, err := cloneAgent(root, seed.ID, "alice", "Mine", false)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if time.Since(clone.ToolsSettledAt) > time.Minute {
+		t.Errorf("a copy kept the framework's settled date: %v", clone.ToolsSettledAt)
 	}
 }

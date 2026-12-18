@@ -561,7 +561,7 @@ func (ap *accessPage) toolsSections() []ui.Section {
 			Subtitle: "Whether a custom tool approved from now on reaches this agent by itself, or only when you give it.",
 			Detail: "An agent whose Tools list is all ticked loads every custom tool you approve, the day you approve it, whatever it does: one that runs shell commands included. " +
 				"Off, it keeps the custom tools it has now, and one approved later reaches it only when you tick it in its Tools list or scope the tool to it. " +
-				"New agents start with this off.\n\n" +
+				"New agents and gohort's built-in agents start with this off.\n\n" +
 				"Editing a tool, or accepting an update to one you took from someone, does not make it new. gohort's own tools, connectors and your desktop's tools are not affected by this switch.",
 			Body: ui.FormPanel{
 				Source:  ap.patchURL,

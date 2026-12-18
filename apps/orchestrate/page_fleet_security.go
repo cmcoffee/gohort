@@ -95,7 +95,7 @@ func (T *OrchestrateApp) renderFleetSecurity(w http.ResponseWriter, r *http.Requ
 				Group:    "Tools",
 				Title:    "Agents That Take Every New Tool",
 				Subtitle: "Each of these loads every custom tool you approve from now on, the day you approve it, whatever it does.",
-				Detail: "That includes a tool that runs shell commands. It is how agents made before this choice existed still work; agents made since start with it off.\n\n" +
+				Detail: "That includes a tool that runs shell commands. It is how agents made before this choice existed still work; agents made since, and gohort's built-in agents, start with it off.\n\n" +
 					"Stop keeps the custom tools an agent has now, and a tool you approve later reaches it only when you give it: tick it in the agent's Tools list, or scope the tool to it. " +
 					"It is the same switch as \"New custom tools join on their own\" on the agent's Security page, which turns it back on. gohort's own tools, connectors and your desktop's tools are not affected.",
 				Body: ui.Stack{Children: []ui.Component{

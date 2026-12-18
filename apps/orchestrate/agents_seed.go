@@ -199,6 +199,11 @@ func cloneAgent(db Database, srcID, owner, newName string, promote bool) (AgentR
 	if promote {
 		clone.OwnedBy = ""
 	}
+	// A copy of a framework agent takes the tools there are now, as any new
+	// agent does (saveAgent stamps it), not the framework's settled date.
+	if src.Owner == seedOwner {
+		clone.ToolsSettledAt = time.Time{}
+	}
 	saved, err := saveAgent(db, clone)
 	if err != nil {
 		return saved, err
@@ -247,6 +252,22 @@ func sandboxPythonNoteSection() string {
 // under archetypes/. seedAgents() (see app_agents.go) wraps this to also fold
 // in cross-app registered App Agents, so all three resolve through the same
 // overlay machinery.
+//
+// Each is settled at seedToolsSettledAt unless its document says otherwise.
 func coreSeedAgents() []AgentRecord {
-	return append(builtinAgents(), archetypeRecords()...)
+	out := append(builtinAgents(), archetypeRecords()...)
+	for i := range out {
+		if out[i].ToolsSettledAt.IsZero() {
+			out[i].ToolsSettledAt = seedToolsSettledAt
+		}
+	}
+	return out
 }
+
+// seedToolsSettledAt is when the framework's own agents stopped taking every
+// new custom tool on their own (AgentRecord.ToolsSettledAt). A tool approved
+// before it still reaches them, so nothing a deployment already relied on goes
+// away; one approved after reaches a built-in agent only when it is given to
+// it, as with any agent made since. A copy of one is settled when it is made
+// (cloneAgent), and its owner's choice on the Security page overrides it.
+var seedToolsSettledAt = time.Date(2026, 12, 18, 0, 0, 0, 0, time.UTC)
