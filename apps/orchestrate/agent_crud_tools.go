@@ -814,6 +814,15 @@ func (updateAgentTool) RunWithSession(args map[string]any, sess *ToolSession) (s
 	priorLimits.ActionQuotas = maps.Clone(existing.ActionQuotas)
 	priorFields := agentFieldValues(existing)
 	mergeAgentArgs(&existing, args)
+	// A guide distilled from one this agent makes changes to is its own work
+	// coming back: refused here, where Builder attaches it. (create_agent
+	// cannot pair them: a new agent changes no source until its person
+	// switches Can make changes on.)
+	if v, ok := args["attached_sources"]; ok && v != nil {
+		if why := derivedSourceRefusal(sess.Username, existing.AttachedSources); why != "" {
+			return "", errors.New("attached_sources refused: " + why)
+		}
+	}
 	// Only rules this call writes: an agent whose stored rules have a stray
 	// heading still takes other edits.
 	if v, ok := args["rules"]; ok && v != nil {

@@ -37,6 +37,12 @@ type ReferenceItem struct {
 	// changing shape. Servitor's repos are the case: "Servitor: Repos" beside
 	// "Servitor: Systems", both stored as kind "system".
 	Group string `json:"-"`
+	// DerivedFrom is the items this one is made from, as "kind:item" refs:
+	// a guide that distills another names it here. An agent that writes to
+	// an item and also reads what is derived from it reads its own work back,
+	// and can report it back in, round and round; Builder is refused that
+	// pairing (orchestrate derivedSourceRefusal).
+	DerivedFrom []string `json:"-"`
 }
 
 // ReferenceGroup is one source's items, for grouped display in a picker.

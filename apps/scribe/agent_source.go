@@ -95,12 +95,38 @@ func (s guideSource) List(user string) []ReferenceItem {
 		return nil
 	}
 	var out []ReferenceItem
-	for _, g := range listGuides(udb) {
+	guides := listGuides(udb)
+	title := map[string]string{}
+	into := map[string][]string{} // a guide -> the guides distilled from it
+	for _, g := range guides {
+		title[g.ID] = firstNonEmpty(g.Title, "Untitled guide")
+	}
+	for _, g := range guides {
+		for _, id := range g.DistillFrom {
+			into[id] = append(into[id], title[g.ID])
+		}
+	}
+	for _, g := range guides {
 		desc := fmt.Sprintf("%d section%s", len(g.Sections), plural(len(g.Sections)))
 		if sub := strings.TrimSpace(g.Subtitle); sub != "" {
 			desc = sub + " - " + desc
 		}
-		out = append(out, ReferenceItem{ID: g.ID, Name: firstNonEmpty(g.Title, "Untitled guide"), Desc: desc})
+		// Which guides it is distilled from, and into: an agent writing a
+		// guide should not also read what is distilled from it.
+		var from, derived []string
+		for _, id := range g.DistillFrom {
+			if t, ok := title[id]; ok {
+				from = append(from, t)
+				derived = append(derived, guideSourceKind+":"+id)
+			}
+		}
+		if len(from) > 0 {
+			desc += " - distilled from " + strings.Join(from, ", ")
+		}
+		if len(into[g.ID]) > 0 {
+			desc += " - distilled into " + strings.Join(into[g.ID], ", ")
+		}
+		out = append(out, ReferenceItem{ID: g.ID, Name: title[g.ID], Desc: desc, DerivedFrom: derived})
 	}
 	return out
 }

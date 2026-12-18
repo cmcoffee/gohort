@@ -915,7 +915,11 @@ func surveyWorkspace(owner string) string {
 			continue
 		}
 		for _, it := range g.Items {
-			srcLines = append(srcLines, fmt.Sprintf("  - %s: %s (attach as %s:%s)", g.Label, it.Name, g.Kind, it.ID))
+			line := fmt.Sprintf("  - %s: %s (attach as %s:%s)", g.Label, it.Name, g.Kind, it.ID)
+			if d := strings.TrimSpace(it.Desc); d != "" {
+				line += ", " + oneLine(d, 120)
+			}
+			srcLines = append(srcLines, line)
 		}
 	}
 	section("SOURCES", len(srcLines))

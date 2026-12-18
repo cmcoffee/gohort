@@ -245,3 +245,26 @@ func TestAPooledAgentsRecipientReportsIntoTheOwnersGuide(t *testing.T) {
 		t.Errorf("the curator is not told who reported it:\n%s", p)
 	}
 }
+
+// A guide's listing says what it is distilled from and into, and names its
+// sources as DerivedFrom, so Builder sees the relationship and is refused an
+// agent that writes the source reading the distillation.
+func TestAGuideListingSaysWhatItIsDistilledFromAndInto(t *testing.T) {
+	src, udb, g := guideSourceFixture(t)
+	saveGuide(udb, Guide{ID: "gen", Owner: "u", Title: "General Practice", DistillFrom: []string{g.ID}})
+	saveGuide(udb, Guide{ID: "gone", Owner: "u", Title: "Orphan", DistillFrom: []string{"deleted-guide"}})
+	byID := map[string]ReferenceItem{}
+	for _, it := range src.List("u") {
+		byID[it.ID] = it
+	}
+	if d := byID[g.ID].Desc; !strings.Contains(d, "distilled into General Practice") || strings.Contains(d, "distilled from") {
+		t.Errorf("the source guide: %q", d)
+	}
+	gen := byID["gen"]
+	if !strings.Contains(gen.Desc, "distilled from Dump Triage") || len(gen.DerivedFrom) != 1 || gen.DerivedFrom[0] != "guide:"+g.ID {
+		t.Errorf("the distillation: %q %v", gen.Desc, gen.DerivedFrom)
+	}
+	if o := byID["gone"]; strings.Contains(o.Desc, "distilled") || len(o.DerivedFrom) != 0 {
+		t.Errorf("a distillation of a deleted guide: %q %v", o.Desc, o.DerivedFrom)
+	}
+}

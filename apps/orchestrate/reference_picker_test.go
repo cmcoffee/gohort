@@ -608,3 +608,75 @@ func TestAnotherAppListsTheAgentsWithASource(t *testing.T) {
 		t.Errorf("somebody else sees alice's agents: %+v", got)
 	}
 }
+
+// distillRefSource lists a guide, one distilled from it, one distilled from
+// that, and an unrelated one.
+type distillRefSource struct{}
+
+func (distillRefSource) Kind() string  { return "testdistill" }
+func (distillRefSource) Label() string { return "Test distills" }
+func (distillRefSource) List(user string) []ReferenceItem {
+	return []ReferenceItem{
+		{ID: "runbook", Name: "Runbook"},
+		{ID: "general", Name: "General Notes", DerivedFrom: []string{"testdistill:runbook"}},
+		{ID: "primer", Name: "Primer", DerivedFrom: []string{"testdistill:general"}},
+		{ID: "other", Name: "Other"},
+	}
+}
+func (distillRefSource) Fetch(ctx context.Context, user, itemID, query string) string { return "" }
+
+// An agent that makes changes to a guide is not given, by Builder, a guide
+// distilled from it, directly or down a chain: it would read its own work
+// back and could report it in again. Reading both, or writing the
+// distillation and reading its source, is allowed.
+func TestBuilderDoesNotGiveAnAgentADistillationOfWhatItWrites(t *testing.T) {
+	RegisterReferenceSource(distillRefSource{})
+	sel := func(item string, writes bool) ReferenceSelection {
+		return ReferenceSelection{Kind: "testdistill", ItemID: item, Writes: writes}
+	}
+	for _, c := range []struct {
+		name  string
+		sels  []ReferenceSelection
+		names []string // what a refusal names, or nil for none
+	}{
+		{"writes the guide, reads its distillation", []ReferenceSelection{sel("runbook", true), sel("general", false)}, []string{`"General Notes"`, `"Runbook"`}},
+		{"writes the guide, reads one two steps down", []ReferenceSelection{sel("runbook", true), sel("primer", false)}, []string{`"Primer"`, `"Runbook"`}},
+		{"writes the guide and its distillation", []ReferenceSelection{sel("runbook", true), sel("general", true)}, []string{`"General Notes"`}},
+		{"reads both", []ReferenceSelection{sel("runbook", false), sel("general", false)}, nil},
+		{"writes the distillation, reads its source", []ReferenceSelection{sel("general", true), sel("runbook", false)}, nil},
+		{"writes the guide, reads an unrelated one", []ReferenceSelection{sel("runbook", true), sel("other", false)}, nil},
+	} {
+		why := derivedSourceRefusal("u", c.sels)
+		if c.names == nil {
+			if why != "" {
+				t.Errorf("%s: refused: %s", c.name, why)
+			}
+			continue
+		}
+		for _, n := range c.names {
+			if !strings.Contains(why, n) {
+				t.Errorf("%s: the refusal does not name %s: %q", c.name, n, why)
+			}
+		}
+	}
+
+	// Through update_agent: the person switched Can make changes on for the
+	// runbook; Builder adding the distillation is refused and saves nothing.
+	RegisterReferenceSource(distillRefSource{})
+	sess, parent, _ := addToolTestSess(t)
+	parent.AttachedSources = ReferenceSelections{sel("runbook", true)}
+	if _, err := saveAgent(sess.DB, parent); err != nil {
+		t.Fatal(err)
+	}
+	sess.Username = "alice"
+	_, err := updateAgentTool{}.RunWithSession(map[string]any{"id": parent.ID, "attached_sources": []any{"testdistill:runbook", "testdistill:general"}}, sess)
+	if err == nil || !strings.Contains(err.Error(), "distilled from") {
+		t.Fatalf("update_agent attached a distillation of what the agent writes: %v", err)
+	}
+	if a, _ := loadAgent(sess.DB, parent.ID); len(a.AttachedSources) != 1 {
+		t.Errorf("the refused update was saved: %+v", a.AttachedSources)
+	}
+	if _, err := (updateAgentTool{}).RunWithSession(map[string]any{"id": parent.ID, "attached_sources": []any{"testdistill:runbook", "testdistill:other"}}, sess); err != nil {
+		t.Errorf("an unrelated source was refused: %v", err)
+	}
+}

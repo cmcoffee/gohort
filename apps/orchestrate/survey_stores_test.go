@@ -23,7 +23,7 @@ func TestSurveyShowsFileStoresAndSources(t *testing.T) {
 		"FILE STORES (2)",
 		`- Intake (store "intake"), 3 folder(s) | commands: extract (two steps)`,
 		`- Analysis (store "analysis"), 0 folder(s), pulls from intake`,
-		"SOURCES (", "- Test files: Prod logs (attach as testfiles:prod)",
+		"SOURCES (", "- Test files: Prod logs (attach as testfiles:prod), Nightly capture.",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("survey is missing %q:\n%s", want, out)

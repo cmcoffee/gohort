@@ -243,6 +243,64 @@ func sourceToolsFor(ref ReferenceSelection, tools []AgentToolDef) []AgentToolDef
 	return out
 }
 
+// derivedSourceRefusal is why an agent should not hold sels together, or "":
+// it writes to one of them (Can make changes) and another is derived from it
+// (ReferenceItem.DerivedFrom, a guide distilled from the guide it writes,
+// directly or down a chain). It would read its own work back and could
+// report it back in. Builder is refused it; the person's Sources picker
+// shows the relationship and leaves it to them.
+func derivedSourceRefusal(user string, sels []ReferenceSelection) string {
+	writes := map[string]bool{}
+	for _, s := range sels {
+		if s.Writes {
+			writes[s.Ref()] = true
+		}
+	}
+	if len(writes) == 0 || len(sels) < 2 {
+		return ""
+	}
+	from := map[string][]string{}
+	name := map[string]string{}
+	for _, g := range ReferenceGroups(user) {
+		for _, it := range g.Items {
+			ref := ReferenceSelection{Kind: g.Kind, ItemID: it.ID}.Ref()
+			from[ref] = it.DerivedFrom
+			name[ref] = it.Name
+		}
+	}
+	// root: for each item derived from a written one, directly or down a
+	// chain, the written one it comes from. A written item can be derived
+	// too (an agent writing a guide and its distillation both).
+	root := map[string]string{}
+	for changed := true; changed; {
+		changed = false
+		for ref, srcs := range from {
+			if _, done := root[ref]; done {
+				continue
+			}
+			for _, s := range srcs {
+				r, ok := root[s]
+				if writes[s] {
+					r, ok = s, true
+				}
+				if ok && r != ref {
+					root[ref] = r
+					changed = true
+					break
+				}
+			}
+		}
+	}
+	for _, s := range sels {
+		ref := s.Ref()
+		if r, ok := root[ref]; ok {
+			return fmt.Sprintf("%q is distilled from %q, which this agent makes changes to: it would read its own work back and could report it in again. "+
+				"Attach one of them, not both (the person can still do it themselves in the agent's Sources)", firstNonEmptyStr(name[ref], ref), firstNonEmptyStr(name[r], r))
+		}
+	}
+	return ""
+}
+
 // keepSourceWrites carries each source's "Can make changes" over from old to
 // sel, for a save that names its sources without it (Builder's
 // attached_sources is a list of "kind:item" strings). A source new to sel
