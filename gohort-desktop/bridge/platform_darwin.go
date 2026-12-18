@@ -10,6 +10,7 @@ import (
 	"strings"
 
 	"github.com/cmcoffee/gohort/gohort-desktop/core"
+	"github.com/cmcoffee/gohort/gohort-desktop/wsbridge"
 )
 
 const (
@@ -50,7 +51,13 @@ func promptWriteConsent(folder string) bool {
 // promptApproval shows the native 3-way dialog for a server-initiated
 // tool call. allow=true on "Allow once" or "Always allow"; always=true
 // only on "Always allow" (the caller persists that to the allow-list).
-func promptApproval(name string, _ map[string]any) (allow, always bool) {
+// An install or relay enable gets the 2-way Deny/Allow alert instead,
+// showing what would run (installConsentText): it is asked every time,
+// so an "Always allow" button there would promise something it does not do.
+func promptApproval(name string, args map[string]any) (allow, always bool) {
+	if wsbridge.IsInstallConsent(name) {
+		return nativeConfirm(installConsentText(name, args)), false
+	}
 	switch nativeApprove("Allow tool: "+name,
 		"The gohort server wants to run this tool on your Mac.") {
 	case 2:

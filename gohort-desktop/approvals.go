@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/cmcoffee/gohort/gohort-desktop/core"
+	"github.com/cmcoffee/gohort/gohort-desktop/wsbridge"
 )
 
 const (
@@ -167,7 +168,10 @@ func (s *approvalStore) Request(req ApprovalRequest, deliver func(ApprovalReques
 	// Two silent-approve paths: the master "trust everything" toggle,
 	// and the per-tool allow-list (the user already chose "Always
 	// allow" for this specific tool). Either one skips the prompt.
-	if s.AutoApprove() || s.IsToolAllowed(req.Name) {
+	// Neither covers an install or a relay enable: those are new code the
+	// server pushes, asked every time (see wsbridge.IsInstallConsent).
+	install := wsbridge.IsInstallConsent(req.Name)
+	if !install && (s.AutoApprove() || s.IsToolAllowed(req.Name)) {
 		return true
 	}
 	s.mu.Lock()
@@ -214,7 +218,7 @@ func (s *approvalStore) Resolve(id string, allow, always bool) {
 	if !ok {
 		return
 	}
-	if allow && always && p.name != "" {
+	if allow && always && p.name != "" && !wsbridge.IsInstallConsent(p.name) {
 		if err := s.AllowTool(p.name); err != nil {
 			core.Warn("[approval] persisting always-allow for %s failed: %v", p.name, err)
 		} else {
