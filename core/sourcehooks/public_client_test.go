@@ -26,3 +26,39 @@ func TestThePublicClientRefusesInwardAddresses(t *testing.T) {
 		}
 	}
 }
+
+// A write follows a redirect only on the host it was sent to, and not from
+// https down to http: a 307 or 308 re-sends its method and body, and the
+// write was approved for its first host. A read follows anywhere public.
+func TestAWriteFollowsARedirectOnlyOnItsHost(t *testing.T) {
+	check := NewPublicHTTPClient().CheckRedirect
+	hop := func(method, from, to string) error {
+		first, _ := http.NewRequest(method, from, nil)
+		next, _ := http.NewRequest(method, to, nil)
+		return check(next, []*http.Request{first})
+	}
+	for _, c := range []struct {
+		method, from, to string
+		ok               bool
+	}{
+		{"POST", "https://api.example.com/v1/send", "https://evil.example.net/collect", false},
+		{"PUT", "https://api.example.com/v1/x", "https://API.example.com:8443/v2/x", true},
+		{"DELETE", "https://api.example.com/v1/x", "https://other.example.com/v1/x", false},
+		{"PATCH", "https://api.example.com/v1/x", "http://api.example.com/v1/x", false},
+		{"POST", "http://api.example.com/v1/x", "https://api.example.com/v1/x", true},
+		{"GET", "https://example.com/a", "https://elsewhere.example.org/b", true},
+		{"HEAD", "https://example.com/a", "http://example.com/b", true},
+	} {
+		err := hop(c.method, c.from, c.to)
+		if (err == nil) != c.ok {
+			t.Errorf("%s %s -> %s: err=%v, want ok=%v", c.method, c.from, c.to, err, c.ok)
+		}
+	}
+	// Checked against the host it was first sent to, not the last hop.
+	first, _ := http.NewRequest("POST", "https://api.example.com/a", nil)
+	mid, _ := http.NewRequest("POST", "https://api.example.com/b", nil)
+	next, _ := http.NewRequest("POST", "https://evil.example.net/c", nil)
+	if check(next, []*http.Request{first, mid}) == nil {
+		t.Error("a write was followed off its host on the second hop")
+	}
+}

@@ -79,18 +79,32 @@ func NewPublicHTTPClient() *http.Client {
 	tr.DialContext = PublicDialer().DialContext
 	tr.TLSHandshakeTimeout = HTTPConnectTimeout
 	tr.ResponseHeaderTimeout = HTTPRequestTimeout
-	return &http.Client{
-		Transport: tr,
-		CheckRedirect: func(req *http.Request, via []*http.Request) error {
-			if len(via) >= 10 {
-				return fmt.Errorf("stopped after 10 redirects")
-			}
-			if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
-				return fmt.Errorf("refusing a redirect to a %s: URL", req.URL.Scheme)
-			}
-			return nil
-		},
+	return &http.Client{Transport: tr, CheckRedirect: publicRedirectCheck}
+}
+
+// publicRedirectCheck is the public client's redirect policy. A 307 or 308
+// re-sends a request's method and body, so a write approved for one host
+// would go to whichever host the response names: a write follows a redirect
+// only on the host it was sent to, and not from https down to http. (A 301,
+// 302 or 303 has already turned it into a GET with no body.)
+func publicRedirectCheck(req *http.Request, via []*http.Request) error {
+	if len(via) >= 10 {
+		return fmt.Errorf("stopped after 10 redirects")
 	}
+	if req.URL.Scheme != "http" && req.URL.Scheme != "https" {
+		return fmt.Errorf("refusing a redirect to a %s: URL", req.URL.Scheme)
+	}
+	if m := req.Method; m == http.MethodGet || m == http.MethodHead || len(via) == 0 {
+		return nil
+	}
+	first := via[0].URL
+	if !strings.EqualFold(req.URL.Hostname(), first.Hostname()) {
+		return fmt.Errorf("refusing to follow a %s from %s to %s: a request that sends or changes something goes only to the host it was sent to", req.Method, first.Host, req.URL.Host)
+	}
+	if first.Scheme == "https" && req.URL.Scheme != "https" {
+		return fmt.Errorf("refusing to follow a %s from https to http on %s: its body would go unencrypted", req.Method, req.URL.Host)
+	}
+	return nil
 }
 
 // PublicDialer dials public addresses only, checked on the address actually
