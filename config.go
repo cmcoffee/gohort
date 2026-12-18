@@ -439,15 +439,15 @@ func saveListenAddr(addr string) {
 	_ = global.cfg.TrimSave(cfgWebSection)
 }
 
-// noAccountsWarning is what serve says at start when nobody has an account:
-// until somebody does, anyone who can reach the server uses it as its
-// administrator. "" once an account exists.
-func noAccountsWarning(db Database) string {
+// noAccountsRefusal is why serve will not start: nobody has an account. It
+// used to start and warn, and until somebody made one, anyone who could reach
+// the server made themselves its administrator. "" once an account exists.
+func noAccountsRefusal(db Database) string {
 	if db == nil || AuthHasUsers(db) {
 		return ""
 	}
-	return "No accounts yet: anyone who can reach this server can use it and make themselves its administrator. " +
-		"Create the administrator now, with `gohort --setup` or in the browser at /admin/setup."
+	return "No accounts yet, so gohort will not start: until there is an administrator, whoever reached it first could make themselves one. " +
+		"Run `gohort --setup` to create the administrator, then start it again."
 }
 
 // newInstallApps are the apps a brand-new install's users get: someone an
@@ -500,30 +500,32 @@ func setup_quickstart() {
 	Stdout("A few questions to get you running. Everything else has a safe\n")
 	Stdout("default you can tune afterward in the full menu.\n")
 
-	// 1. Admin login — without one, the dashboard is wide open.
+	// 1. Admin login. Required: gohort serves nothing without an account.
 	if !AuthHasUsers(global.db) {
 		Stdout("\n--- Admin login ---\n")
-		Stdout("Without an admin account the dashboard is OPEN to anyone who can\nreach it. Create one now:\n")
-		user := strings.TrimSpace(GetInput("  Admin email/username (blank to skip): "))
-		if user != "" {
-			var pass string
-			for {
-				pass = nfo.GetSecret("  Password: ")
-				if pass == "" {
-					Stdout("  Password can't be blank.\n")
-					continue
-				}
-				if nfo.GetSecret("  Confirm password: ") != pass {
-					Stdout("  Passwords didn't match: try again.\n")
-					continue
-				}
-				break
+		Stdout("gohort serves nothing until it has an administrator. Create one now:\n")
+		user := ""
+		for user == "" {
+			user = strings.TrimSpace(GetInput("  Admin email/username: "))
+			if user == "" {
+				Stdout("  An administrator is required.\n")
 			}
-			AuthSetUser(global.db, user, pass, true)
-			Stdout("  Admin %q created.\n", user)
-		} else {
-			Warn("No admin user: dashboard access is unrestricted until you add one.")
 		}
+		var pass string
+		for {
+			pass = nfo.GetSecret("  Password: ")
+			if pass == "" {
+				Stdout("  Password can't be blank.\n")
+				continue
+			}
+			if nfo.GetSecret("  Confirm password: ") != pass {
+				Stdout("  Passwords didn't match: try again.\n")
+				continue
+			}
+			break
+		}
+		AuthSetUser(global.db, user, pass, true)
+		Stdout("  Admin %q created.\n", user)
 	}
 
 	// 2. Bind address — where the dashboard listens.

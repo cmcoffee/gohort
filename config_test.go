@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"strings"
 	"testing"
 
@@ -105,15 +106,29 @@ func TestANewInstallsUsersGetAgentsAndKnowledge(t *testing.T) {
 	}
 }
 
-// serve warns while nobody has an account, since until somebody does anyone
-// who reaches it is its administrator; once an account exists it says nothing.
-func TestServeWarnsWhileThereAreNoAccounts(t *testing.T) {
+// serve will not start while nobody has an account, since until somebody does
+// anyone who reached it would make themselves its administrator; once an
+// account exists it starts.
+func TestServeRefusesWhileThereAreNoAccounts(t *testing.T) {
 	db := &DBase{Store: kvlite.MemStore()}
-	if w := noAccountsWarning(db); !strings.Contains(w, "No accounts yet") || !strings.Contains(w, "gohort --setup") {
-		t.Errorf("with no accounts: %q", w)
+	if why := noAccountsRefusal(db); !strings.Contains(why, "No accounts yet") || !strings.Contains(why, "gohort --setup") {
+		t.Errorf("with no accounts: %q", why)
 	}
 	AuthSetUser(db, "root", "pw", true)
-	if w := noAccountsWarning(db); w != "" {
-		t.Errorf("with an account: %q", w)
+	if why := noAccountsRefusal(db); why != "" {
+		t.Errorf("with an account: %q", why)
+	}
+	src := func(name string) string {
+		b, err := os.ReadFile(name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return string(b)
+	}
+	if !strings.Contains(src("gohort.go"), "if why := noAccountsRefusal(global.db); why != \"\" {\n\t\t\tFatal(why)") {
+		t.Error("serve does not refuse to start with no accounts")
+	}
+	if strings.Contains(src("config.go"), "blank to skip") {
+		t.Error("setup still lets the administrator be skipped")
 	}
 }

@@ -2,6 +2,8 @@ module github.com/cmcoffee/gohort
 
 go 1.26.0
 
+toolchain go1.26.10
+
 require (
 	github.com/cmcoffee/snugforge v0.3.8
 	github.com/go-pdf/fpdf v1.4.3

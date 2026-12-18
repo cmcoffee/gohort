@@ -1759,6 +1759,10 @@ func refuseDeploymentKeyInQuery(w http.ResponseWriter, r *http.Request) {
 		http.StatusUnauthorized)
 }
 
+// noAccountsRefusal is what every request is told while gohort has no
+// accounts: it serves nothing until an administrator exists.
+const noAccountsRefusal = "This gohort has no accounts yet, so it serves nothing. On the server, run `gohort --setup` to create the administrator, then start it again."
+
 func AuthMiddleware(db Database, next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		// Login/logout/signup/forgot/reset endpoints are always accessible.
@@ -1856,25 +1860,14 @@ func AuthMiddleware(db Database, next http.Handler) http.Handler {
 			}
 		}
 
-		// If no users configured, pass through, for a Host the visitor could
-		// not have been steered to. With no accounts every request is trusted,
-		// so a web page the operator visits could otherwise point its own
-		// domain at this machine (DNS rebinding) and drive the instance.
+		// With no accounts nothing is served. It used to be: every request
+		// was trusted until somebody made an account, so whoever reached the
+		// server first, by a plain POST, became its administrator. serve does
+		// not start without an account (gohort --setup makes the first), so
+		// this is for an instance that lost its last one; gohort's own
+		// internal calls were let through above.
 		if !AuthHasUsers(db) {
-			if !hostCannotBeRebound(r.Host) {
-				http.Error(w, "this instance has no accounts yet, so it only answers on an IP address, a local name, or its configured dashboard address: open it that way, or create an account first", http.StatusForbidden)
-				return
-			}
-			// Nor driven from another site: with no accounts there is no
-			// cookie for SameSite to withhold, so a page the operator
-			// visits could post to this machine's address and be obeyed
-			// (make itself an administrator, repoint the models). The
-			// Origin check the signed-in path makes, made here too.
-			if IsStateChangingMethod(r.Method) && !SameOriginRequest(r) {
-				http.Error(w, "cross-origin state-changing request rejected", http.StatusForbidden)
-				return
-			}
-			next.ServeHTTP(w, r)
+			http.Error(w, noAccountsRefusal, http.StatusServiceUnavailable)
 			return
 		}
 

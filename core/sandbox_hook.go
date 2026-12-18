@@ -113,6 +113,10 @@ type SandboxHook struct {
 	// prints can be scrubbed of them (ScrubHandedOut).
 	handedOutMu sync.Mutex
 	handedOut   []string
+	// handedKeys pairs each of those keys with the credential it is for, so
+	// a request the script makes may carry it only to a host that credential
+	// covers (keyLeaving). Guarded by handedOutMu.
+	handedKeys []handedKey
 	// standIns are the stand-ins made for this run (secure_fields.go),
 	// forgotten when it closes. Guarded by handedOutMu.
 	standIns []string
@@ -1474,6 +1478,10 @@ func (h *SandboxHook) handleFetch(conn net.Conn, params map[string]interface{}) 
 			return
 		}
 	}
+	if why := h.keyLeaving(rawURL, params); why != "" {
+		writeHookError(conn, why)
+		return
+	}
 	// Credential auto-route — symmetry with the LLM-callable fetch_url
 	// (tools/websearch): a plain fetch to a credential-covered host dispatches
 	// THROUGH the credential (auth injected server-side) instead of going out
@@ -1789,6 +1797,10 @@ func (h *SandboxHook) handleBrowsePage(conn net.Conn, params map[string]interfac
 		writeHookError(conn, "browse_page requires url")
 		return
 	}
+	if why := h.keyLeaving(rawURL, nil); why != "" {
+		writeHookError(conn, strings.Replace(why, "fetch refused", "browse_page refused", 1))
+		return
+	}
 	// Same URL validation + SSRF guard as gohort.fetch_url. browse_page
 	// IS a fetch backend — Chromium dialing out to a URL — so the same
 	// guards apply: http/https only, no loopback/private/localhost. The
@@ -1981,8 +1993,74 @@ func (h *SandboxHook) handleSecret(conn net.Conn, params map[string]interface{})
 	Log("[hook/secret] %q (type=%s, %dB) → script", name, cred.Type, len(secret))
 	h.handedOutMu.Lock()
 	h.handedOut = append(h.handedOut, secret)
+	h.handedKeys = append(h.handedKeys, handedKey{secret: secret, cred: cred})
 	h.handedOutMu.Unlock()
 	writeHookResult(conn, map[string]string{"secret": secret, "type": cred.Type})
+}
+
+// handedKey is a raw key given to a script, and the credential it is for.
+type handedKey struct {
+	secret string
+	cred   SecureCredential
+}
+
+// keyLeaving is why a request the script makes would carry a raw key it was
+// handed (secret:) to a host that key's credential does not cover, or "".
+// The key may be in the URL, a header or the body, as written or in any form
+// keyForms knows. A key handed to a script is for its own service: an
+// injected script sending it anywhere else, with a plain GET, is the leak
+// this stops. A script that disguises the key some other way is not caught;
+// a key that must not leave its service at all is a secured credential,
+// which no script is handed.
+func (h *SandboxHook) keyLeaving(rawURL string, params map[string]interface{}) string {
+	if h == nil {
+		return ""
+	}
+	h.handedOutMu.Lock()
+	keys := append([]handedKey(nil), h.handedKeys...)
+	h.handedOutMu.Unlock()
+	if len(keys) == 0 {
+		return ""
+	}
+	var sb strings.Builder
+	sb.WriteString(rawURL)
+	if hdrs, ok := params["headers"].(map[string]interface{}); ok {
+		for k, v := range hdrs {
+			sb.WriteString("\n" + k + ": " + fmt.Sprint(v))
+		}
+	}
+	if b, ok := params["body"].(string); ok {
+		sb.WriteString("\n" + b)
+	}
+	req := sb.String()
+	for _, k := range keys {
+		if len(k.secret) < 4 || credentialCovers(k.cred, rawURL) {
+			continue
+		}
+		for _, f := range keyForms(k.secret) {
+			if f != "" && strings.Contains(req, f) {
+				host := rawURL
+				if u, err := neturl.Parse(rawURL); err == nil && u.Host != "" {
+					host = u.Host
+				}
+				Log("[hook/fetch] REFUSED: the key for %q in a request to %s", k.cred.Name, host)
+				return fmt.Sprintf("fetch refused: this request carries the key for credential %q to %s, which that credential does not cover. "+
+					"A key handed to a script goes only to its own service; if %s is that service, the credential's address needs to include it.", k.cred.Name, host, host)
+			}
+		}
+	}
+	return ""
+}
+
+// keyForms is a key as written and in the encodings a request or a print
+// carries it in: URL, JSON, base64 and hex.
+func keyForms(k string) []string {
+	enc, _ := json.Marshal(k)
+	raw := []byte(k)
+	return []string{k, neturl.QueryEscape(k), neturl.PathEscape(k), strings.Trim(string(enc), `"`),
+		base64.StdEncoding.EncodeToString(raw), base64.RawStdEncoding.EncodeToString(raw),
+		base64.URLEncoding.EncodeToString(raw), base64.RawURLEncoding.EncodeToString(raw),
+		hex.EncodeToString(raw), strings.ToUpper(hex.EncodeToString(raw))}
 }
 
 // secretField answers gohort.secret for a field credential, which hands out
@@ -3481,13 +3559,7 @@ func (h *SandboxHook) ScrubHandedOut(out string) string {
 		if len(k) < 4 {
 			continue
 		}
-		enc, _ := json.Marshal(k)
-		raw := []byte(k)
-		forms := []string{k, neturl.QueryEscape(k), neturl.PathEscape(k), strings.Trim(string(enc), `"`),
-			base64.StdEncoding.EncodeToString(raw), base64.RawStdEncoding.EncodeToString(raw),
-			base64.URLEncoding.EncodeToString(raw), base64.RawURLEncoding.EncodeToString(raw),
-			hex.EncodeToString(raw), strings.ToUpper(hex.EncodeToString(raw))}
-		for _, v := range forms {
+		for _, v := range keyForms(k) {
 			if v != "" {
 				out = strings.ReplaceAll(out, v, "[REDACTED]")
 			}

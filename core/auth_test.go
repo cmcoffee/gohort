@@ -849,34 +849,44 @@ func TestOnePersonHasOneName(t *testing.T) {
 	}
 }
 
-// With no accounts there is no cookie for SameSite to hold back, so a page
-// the operator visits elsewhere must not be able to post to this machine and
-// be obeyed. The instance's own pages still can.
-func TestWithNoAccountsAnotherSiteCannotChangeAnything(t *testing.T) {
+// With no accounts nothing is served: not a post from the instance's own
+// page, which is how whoever reached it first made themselves its
+// administrator, not a read, and not from loopback, where a same-host proxy
+// puts every visitor. With an account the usual sign-in decides.
+func TestWithNoAccountsNothingIsServed(t *testing.T) {
 	db := &DBase{Store: kvlite.MemStore()}
 	reached := false
 	h := AuthMiddleware(db, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		reached = true
 		w.WriteHeader(http.StatusOK)
 	}))
-	send := func(method, origin string) int {
+	send := func(method, target, origin, peer string) (int, string) {
 		reached = false
-		r := httptest.NewRequest(method, "http://10.0.0.5:8080/admin/api/users", strings.NewReader("{}"))
+		r := httptest.NewRequest(method, target, strings.NewReader("{}"))
 		if origin != "" {
 			r.Header.Set("Origin", origin)
 		}
+		if peer != "" {
+			r.RemoteAddr = peer
+		}
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, r)
-		return w.Code
+		return w.Code, w.Body.String()
 	}
-	if code := send("POST", "https://attacker.example"); code != http.StatusForbidden || reached {
-		t.Errorf("a cross-site post was obeyed: %d", code)
+	for _, c := range []struct{ method, target, origin, peer string }{
+		{"POST", "http://10.0.0.5:8080/admin/api/users", "http://10.0.0.5:8080", ""},
+		{"POST", "http://10.0.0.5:8080/admin/api/users", "https://attacker.example", ""},
+		{"GET", "http://10.0.0.5:8080/", "", ""},
+		{"POST", "http://127.0.0.1:8080/admin/api/users", "http://127.0.0.1:8080", "127.0.0.1:5555"},
+	} {
+		code, body := send(c.method, c.target, c.origin, c.peer)
+		if reached || code != http.StatusServiceUnavailable || !strings.Contains(body, "gohort --setup") {
+			t.Errorf("%s %s from %q: %d %q, reached=%v", c.method, c.target, c.peer, code, body, reached)
+		}
 	}
-	if code := send("POST", "http://10.0.0.5:8080"); code != 200 || !reached {
-		t.Errorf("the instance's own page was refused: %d", code)
-	}
-	if code := send("GET", "https://attacker.example"); code != 200 || !reached {
-		t.Errorf("a cross-site read was refused: %d", code)
+	db.Set(AuthTable, "user:alice", AuthUser{Username: "alice"})
+	if code, _ := send("GET", "http://10.0.0.5:8080/", "", ""); reached || code == http.StatusServiceUnavailable {
+		t.Errorf("with an account, a signed-out visitor got %d, reached=%v", code, reached)
 	}
 }
 

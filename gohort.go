@@ -586,8 +586,8 @@ func main() {
 
 		ollama_proxy.StartOllamaServer(OllamaProxyPortFunc())
 		wireSelfUpdate()
-		if w := noAccountsWarning(global.db); w != "" {
-			Warn(w)
+		if why := noAccountsRefusal(global.db); why != "" {
+			Fatal(why)
 		}
 		listen := serveAddr(bindAddr)
 		wireServerSettings(listen, bindAddr)
