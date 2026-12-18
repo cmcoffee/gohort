@@ -30,6 +30,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appstores"
@@ -756,6 +757,9 @@ func surveyWorkspace(owner string) string {
 	const cap = 60
 	udb := agentUserDB(RootDB, owner)
 	var b strings.Builder
+	// Where the time goes: one log line per survey, naming any slow section.
+	timer := newSurveyTimer(time.Now())
+	defer func() { Log("%s", timer.line(owner, time.Now())) }()
 	fmt.Fprintf(&b, "gohort workspace for %s: orient before you build; REUSE what already exists rather than re-guessing or rebuilding.\n", owner)
 
 	// Map credential -> the api tools already wired to it, so both the TOOLS
@@ -770,6 +774,8 @@ func surveyWorkspace(owner string) string {
 			}
 		}
 	}
+
+	timer.mark("tool records", time.Now())
 
 	section := func(title string, n int) {
 		fmt.Fprintf(&b, "\n%s (%d):\n", title, n)
@@ -813,6 +819,7 @@ func surveyWorkspace(owner string) string {
 		fmt.Fprintf(&b, "  • %s%s (id %s), %s | tools: %s\n", a.Name, tags, a.ID, oneLine(a.Description, 80), surface)
 	}
 	capNote(len(agents))
+	timer.mark("agents", time.Now())
 
 	section("TOOLS", len(tools))
 	fmt.Fprintf(&b, "  (author/edit with tool_def; to reuse a credential's working paths, copy a sibling below)\n")
@@ -841,6 +848,7 @@ func surveyWorkspace(owner string) string {
 		}
 	}
 	capNote(len(tools))
+	timer.mark("tools", time.Now())
 
 	// Credentials: user-owned + globals the user may use, deduped by name.
 	creds := surveyCredentials(owner)
@@ -860,6 +868,7 @@ func surveyWorkspace(owner string) string {
 		}
 	}
 	capNote(len(creds))
+	timer.mark("credentials", time.Now())
 
 	// MCP servers: the tools an administrator connected, which an agent uses
 	// by name like any other. Listed so a request involving one starts from
@@ -872,6 +881,7 @@ func surveyWorkspace(owner string) string {
 	for _, cfg := range servers {
 		fmt.Fprintf(&b, "  - %s: %s, %d tool(s)\n", cfg.Name, mcpServerState(owner, cfg), len(mcpServerTools(cfg.Name)))
 	}
+	timer.mark("mcp servers", time.Now())
 
 	// File stores and the commands registered on them. An app built on a
 	// store uses its commands (store_command) instead of its own download or
@@ -907,6 +917,7 @@ func surveyWorkspace(owner string) string {
 		}
 		capNote(len(stores))
 	}
+	timer.mark("file stores", time.Now())
 	// The other sources an agent can attach (systems, document spaces, an MCP
 	// server exposed as a source), by the id an attachment names them with.
 	var srcLines []string
@@ -930,6 +941,7 @@ func surveyWorkspace(owner string) string {
 		b.WriteString(l + "\n")
 	}
 	capNote(len(srcLines))
+	timer.mark("sources", time.Now())
 
 	apps := ListAppSpecs(owner)
 	section("APPS", len(apps))
@@ -945,6 +957,7 @@ func surveyWorkspace(owner string) string {
 		fmt.Fprintf(&b, "  • %s (/apps/%s/)%s: %s\n", a.Name, a.Slug, agentNote, oneLine(a.Desc, 70))
 	}
 	capNote(len(apps))
+	timer.mark("apps", time.Now())
 
 	pipes := ListPipelineDefs(udb, owner)
 	section("PIPELINES", len(pipes))
@@ -955,6 +968,7 @@ func surveyWorkspace(owner string) string {
 		fmt.Fprintf(&b, "  • %s (%d stages): %s\n", p.Name, len(p.Stages), oneLine(p.Description, 70))
 	}
 	capNote(len(pipes))
+	timer.mark("pipelines", time.Now())
 
 	monitors := ListEventMonitors(RootDB, owner)
 	section("EVENT MONITORS", len(monitors))
@@ -980,6 +994,7 @@ func surveyWorkspace(owner string) string {
 		fmt.Fprintf(&b, "  • %s [%s]%s -> wake %s%s\n", m.Name, orNone(m.Kind), src, wake, state)
 	}
 	capNote(len(monitors))
+	timer.mark("monitors", time.Now())
 
 	standing := ListStandingAgents(RootDB, owner)
 	section("STANDING AGENTS", len(standing))
@@ -1006,6 +1021,7 @@ func surveyWorkspace(owner string) string {
 		fmt.Fprintf(&b, "  • %s -> %s @ %s%s\n", s.Name, target, orNone(when), state)
 	}
 	capNote(len(standing))
+	timer.mark("standing agents", time.Now())
 
 	return b.String()
 }
@@ -1045,6 +1061,38 @@ func surveyCredentials(owner string) []SecureCredential {
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	return out
+}
+
+// surveySlowSection is how long a survey section takes before its log line
+// names it.
+const surveySlowSection = 100 * time.Millisecond
+
+// surveyTimer times a survey's sections, for one log line naming the slow
+// ones: a survey that takes a while says where.
+type surveyTimer struct {
+	start, last time.Time
+	slow        []string
+}
+
+func newSurveyTimer(now time.Time) *surveyTimer {
+	return &surveyTimer{start: now, last: now}
+}
+
+// mark ends the section called name at now.
+func (st *surveyTimer) mark(name string, now time.Time) {
+	if d := now.Sub(st.last); d >= surveySlowSection {
+		st.slow = append(st.slow, name+" "+d.Round(time.Millisecond).String())
+	}
+	st.last = now
+}
+
+// line is the log line for a survey that ended at now.
+func (st *surveyTimer) line(owner string, now time.Time) string {
+	out := fmt.Sprintf("[builder.survey] user=%q took %s", owner, now.Sub(st.start).Round(time.Millisecond))
+	if len(st.slow) > 0 {
+		out += ", slow: " + strings.Join(st.slow, ", ")
+	}
 	return out
 }
 
