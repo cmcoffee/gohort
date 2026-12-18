@@ -703,7 +703,19 @@
             window.uiAlert('Could not answer it: ' + String(err && err.message || err));
           });
       }
-      approve.addEventListener('click', function() { answer('allow'); });
+      // A call whose card listed what it acts on is approved through its
+      // Review, which reads that list again: never by an Approve that runs
+      // the whole call.
+      if (d.review && window.orchReviewKeptCard) {
+        approve.textContent = 'Review';
+        approve.addEventListener('click', function() {
+          window.orchReviewKeptCard(id, function(path, res) {
+            settle((res && res.answer) || (path === 'approve' ? 'allow' : 'deny'));
+          });
+        });
+      } else {
+        approve.addEventListener('click', function() { answer('allow'); });
+      }
       deny.addEventListener('click', function() { answer('deny'); });
       return {wrap: wrap, body: null};
     });

@@ -49,10 +49,18 @@ type pendingApproval struct {
 	// approved (approvedCall). Empty on a card kept before it was recorded,
 	// which falls back to a pass for the text in Args.
 	Call string `json:"call,omitempty"`
+	// Review is set when the call's card carried a checklist (a toolbox
+	// action whose approval lists what it acts on): the kept card is answered
+	// by a Review that reads that list again, and Allow holds Call to what
+	// stays ticked (narrowKeptCall).
+	Review bool `json:"review,omitempty"`
 	Prompt    string    `json:"prompt"`
 	Detail    string    `json:"detail"`
 	Created   time.Time `json:"created"`
 	Answer    string    `json:"answer,omitempty"` // "", "allow" or "deny"
+	// narrowed is "n of m" when this answer held the call to fewer of its
+	// items; for the reply and the wake only, never stored.
+	narrowed string
 }
 
 // keepForLater turns a card that timed out into one that waits: the record,
@@ -69,6 +77,7 @@ func (t *chatTurn) keepForLater(req toolConfirmRequest, oldCardID string) bool {
 		Tool: req.tool, Args: req.args, Prompt: req.prompt, Detail: req.detail, Created: time.Now(),
 		Call: t.confirmingArgs(req.tool),
 	}
+	p.Review = len(req.items) > 0 && p.Call != ""
 	RootDB.Set(pendingApprovalTable, p.ID, p)
 	t.sendConfirmResolvedLabel(oldCardID, "deny", "Not answered yet: kept below")
 	block := p.block()
@@ -104,7 +113,7 @@ func (t *chatTurn) confirmRefusal(string) string {
 func (p pendingApproval) block() map[string]any {
 	return map[string]any{
 		"kind": "block", "type": "kept_approval", "id": p.ID,
-		"prompt": p.Prompt, "detail": p.Detail, "answer": p.Answer,
+		"prompt": p.Prompt, "detail": p.Detail, "answer": p.Answer, "review": p.Review,
 		// Answerable until answered, whatever is written after it.
 		"keep_open": true,
 	}
@@ -290,25 +299,43 @@ func takeResumePass(owner, agentID, tool, args string) bool {
 
 // --- answering a kept card ---------------------------------------------------
 
-// handleApprovalAnswer is POST /api/approvals/answer {id, answer: allow|deny}.
+// handleApprovalAnswer is POST /api/approvals/answer {id, answer: allow|deny,
+// picked}. picked is what a kept card's Review left ticked.
 func (T *OrchestrateApp) handleApprovalAnswer(c *jsonapi.Call, body struct {
-	ID     string `json:"id"`
-	Answer string `json:"answer"`
+	ID     string    `json:"id"`
+	Answer string    `json:"answer"`
+	Picked *[]string `json:"picked"`
 }) (any, error) {
 	user := c.User
 	if body.Answer != "allow" && body.Answer != "deny" {
 		return nil, jsonapi.BadRequest("send id and answer (allow or deny)")
 	}
-	p, err := T.answerPendingApproval(user, strings.TrimSpace(body.ID), body.Answer)
+	p, err := T.answerKeptCard(user, strings.TrimSpace(body.ID), body.Answer, body.Picked)
 	if err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
-	return map[string]any{"ok": true, "answer": p.Answer}, nil
+	result := "Denied. The agent was told and will not make it."
+	if p.Answer == "allow" {
+		result = "Approved. The agent was woken to make the call and carry on."
+		if p.narrowed != "" {
+			result = "Approved on what stayed ticked (" + p.narrowed + "). The agent was woken to make that call and carry on."
+		}
+	}
+	return map[string]any{"ok": true, "answer": p.Answer, "result": result}, nil
 }
 
 // answerPendingApproval records the answer and wakes the agent in the
 // conversation the card is in.
 func (T *OrchestrateApp) answerPendingApproval(user, id, answer string) (pendingApproval, error) {
+	return T.answerKeptCard(user, id, answer, nil)
+}
+
+// answerKeptCard is answerPendingApproval with what a Review left ticked: an
+// Allow on a card with a checklist holds the call to those of its own ids
+// (narrowKeptCall), and the agent is woken to make that narrower call. With
+// nothing picked (nil: an answer that did not come through the Review) the
+// call stays as the card asked it.
+func (T *OrchestrateApp) answerKeptCard(user, id, answer string, picked *[]string) (pendingApproval, error) {
 	var p pendingApproval
 	if RootDB == nil || id == "" || !RootDB.Get(pendingApprovalTable, id, &p) || p.Owner != user {
 		return p, Error("no such approval waiting")
@@ -320,10 +347,22 @@ func (T *OrchestrateApp) answerPendingApproval(user, id, answer string) (pending
 		RootDB.Unset(pendingApprovalTable, id)
 		return p, Error("this approval expired; ask the agent again")
 	}
+	if answer == "allow" && p.Review && picked != nil {
+		call, kept, err := T.narrowKeptCall(p, *picked)
+		if err != nil {
+			return p, err
+		}
+		if call != p.Call {
+			p.Call, p.narrowed = call, kept
+		}
+	}
 	p.Answer = answer
 	RootDB.Set(pendingApprovalTable, id, p)
 	T.stampKeptCard(p)
 	args := strings.ReplaceAll(strings.TrimSpace(p.Args), "\n", "; ")
+	if p.narrowed != "" {
+		args = strings.Join(namedArgs(p.Call), "; ")
+	}
 	var note wakeNote
 	if answer == "allow" {
 		grantResumePass(p)
@@ -332,6 +371,10 @@ func (T *OrchestrateApp) answerPendingApproval(user, id, answer string) (pending
 		how := "Make that call now with exactly those arguments"
 		if p.Call != "" {
 			how = "Make that call now with exactly these arguments: " + p.Call
+		}
+		if p.narrowed != "" {
+			how = "They approved it on fewer items than you asked: the arguments below hold only what they left ticked. " +
+				"Leave the rest alone and do not try them again unless asked. " + how
 		}
 		note = wakeNote{
 			prompt: approvalWakeMarker + " The owner APPROVED the call you were waiting on: " + p.Tool + " (" + args + "). " +
@@ -352,6 +395,57 @@ func (T *OrchestrateApp) answerPendingApproval(user, id, answer string) (pending
 		}
 	}()
 	return p, nil
+}
+
+// narrowKeptCall is a kept card's call held to what its Review left ticked:
+// the ids the call itself named, never one it did not, and how many those are
+// as "n of m". An error, and nothing answered, when none would be left or the
+// action no longer lists what it acts on.
+func (T *OrchestrateApp) narrowKeptCall(p pendingApproval, picked []string) (call, kept string, err error) {
+	var args map[string]any
+	if json.Unmarshal([]byte(p.Call), &args) != nil || args == nil {
+		return "", "", Error("its arguments were not kept")
+	}
+	param := checklistParam(heldCallTool(nil, T.DB, p.Owner, p.Tool, args))
+	if param == "" {
+		return "", "", Error(p.Tool + " no longer lists what it acts on; open the card again")
+	}
+	before := len(listIDs(args[param]))
+	if temptool.NarrowCall(args, param, picked) == "" {
+		return p.Call, "", nil
+	}
+	after := len(listIDs(args[param]))
+	if after == 0 {
+		return "", "", Error("nothing it named was left ticked, so nothing was approved")
+	}
+	b, err := json.Marshal(args)
+	if err != nil {
+		return "", "", err
+	}
+	return string(b), fmt.Sprintf("%d of %d", after, before), nil
+}
+
+// listIDs is the entries of a list argument, as NarrowCall reads one: a list,
+// or a string holding a JSON list.
+func listIDs(v any) []any {
+	if s, ok := v.(string); ok {
+		var list []any
+		if json.Unmarshal([]byte(strings.TrimSpace(s)), &list) == nil {
+			return list
+		}
+		return nil
+	}
+	switch l := v.(type) {
+	case []any:
+		return l
+	case []string:
+		out := make([]any, len(l))
+		for i, x := range l {
+			out[i] = x
+		}
+		return out
+	}
+	return nil
 }
 
 // stampKeptCard writes the answer onto the card saved in the conversation, so
@@ -481,11 +575,35 @@ func (T *OrchestrateApp) handleHeldCallReview(c *jsonapi.Call) (any, error) {
 		return nil, jsonapi.NotFound("no such request")
 	}
 	who, _ := approvalDisplay(c.UDB, c.User, a)
+	return T.reviewHeldCall(c.R.Context(), a, who), nil
+}
+
+// handleKeptCardReview is the Review of a kept card whose call had a
+// checklist: the same read as a held call's, as the agent that asked.
+func (T *OrchestrateApp) handleKeptCardReview(c *jsonapi.Call) (any, error) {
+	var p pendingApproval
+	id := strings.TrimSpace(c.R.URL.Query().Get("id"))
+	if RootDB == nil || id == "" || !RootDB.Get(pendingApprovalTable, id, &p) || p.Owner != c.User || !p.Review {
+		return nil, jsonapi.NotFound("no such approval waiting")
+	}
+	if p.Answer != "" {
+		return nil, jsonapi.BadRequest("this was already answered")
+	}
+	return T.reviewHeldCall(c.R.Context(), Authorization{ID: p.ID, Owner: p.Owner, Agent: p.AgentID, Brief: p.Tool, Text: p.Call}, ""), nil
+}
+
+// reviewHeldCall is what a Review shows: who asks (the agent's name when who
+// is empty), the call, and the action's checklist read now, or why there is
+// none.
+func (T *OrchestrateApp) reviewHeldCall(ctx context.Context, a Authorization, who string) map[string]any {
 	out := map[string]any{"who": who, "tool": a.Brief, "args": namedArgs(a.Text)}
-	hc, err := T.openHeldCall(c.R.Context(), a)
+	hc, err := T.openHeldCall(ctx, a)
 	if err != nil {
 		out["note"] = "It cannot run: " + err.Error() + "."
-		return out, nil
+		return out
+	}
+	if who == "" {
+		out["who"] = hc.agent.Name
 	}
 	cl := temptool.ChecklistFor(hc.sess, hc.tool, hc.action, hc.args)
 	switch {
@@ -494,7 +612,7 @@ func (T *OrchestrateApp) handleHeldCallReview(c *jsonapi.Call) (any, error) {
 	case len(cl.Items) > 0:
 		out["items"] = checklistItems(cl)
 	}
-	return out, nil
+	return out
 }
 
 // runHeldCall runs a queued call the owner allowed, once, as the agent that

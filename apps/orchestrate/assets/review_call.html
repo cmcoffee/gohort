@@ -5,7 +5,9 @@
   // reads that list now and shows it as the live card does, ticked unless a
   // row is gone; Allow runs the call once on what stays ticked, and says what
   // came of it. Opened from the Requests tab and from the card in the
-  // agent's own thread.
+  // agent's own thread. A kept card (a live card nobody answered in time)
+  // whose call had a checklist opens the same dialog, reading and answering
+  // through its own endpoints: via says where (keptCardVia).
   function api(path, id) {
     return ORCH_BASE + '/api/console/approvals/' + path + '?id=' + encodeURIComponent(id);
   }
@@ -15,8 +17,27 @@
     d.textContent = text;
     return d;
   }
-  window.orchReviewHeldCall = function(id, done) {
+  // keptCardVia reads and answers a kept card: the answer wakes the agent to
+  // make the call, held to what stayed ticked.
+  function keptCardVia(id) {
+    return {
+      review: ORCH_BASE + '/api/approvals/review?id=' + encodeURIComponent(id),
+      send: function(path, payload) {
+        var body = {id: id, answer: path === 'approve' ? 'allow' : 'deny'};
+        if (payload && payload.picked) body.picked = payload.picked;
+        return {url: ORCH_BASE + '/api/approvals/answer', body: body};
+      }
+    };
+  }
+  window.orchReviewKeptCard = function(id, done) {
+    if (id) window.orchReviewHeldCall(id, done, keptCardVia(id));
+  };
+  window.orchReviewHeldCall = function(id, done, via) {
     if (!id) return;
+    via = via || {
+      review: api('review', id),
+      send: function(path, payload) { return {url: api(path, id), body: payload || {}}; }
+    };
     window.uiOpenModal({
       title: 'Allow this call?',
       width: 'min(640px, 94vw)',
@@ -28,7 +49,7 @@
           var secs = Math.round((Date.now() - started) / 1000);
           wait.textContent = frames.charAt(fi++ % frames.length) + ' Reading what it acts on now' + (secs >= 3 ? ' - ' + secs + 's' : '');
         }, 120);
-        fetch(api('review', id), {credentials: 'same-origin'})
+        fetch(via.review, {credentials: 'same-origin'})
           .then(function(r) { if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); }); return r.json(); })
           .then(function(d) {
             clearInterval(tick);
@@ -53,8 +74,9 @@
             function answer(path, btn, payload) {
               var busy = window.uiBusyButton(btn);
               allow.disabled = true; deny.disabled = true;
-              fetch(api(path, id), {method: 'POST', credentials: 'same-origin',
-                headers: {'Content-Type': 'application/json'}, body: JSON.stringify(payload || {})})
+              var to = via.send(path, payload);
+              fetch(to.url, {method: 'POST', credentials: 'same-origin',
+                headers: {'Content-Type': 'application/json'}, body: JSON.stringify(to.body)})
                 .then(function(r) { if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); }); return r.text(); })
                 .then(function(t) {
                   busy.stop();
@@ -63,7 +85,7 @@
                   if (list) list.lock(path === 'approve' ? list.picked() : []);
                   allow.remove(); deny.remove();
                   body.appendChild(line(res.result || (path === 'approve' ? 'Allowed.' : 'Denied: it will not run.')));
-                  if (done) done(path);
+                  if (done) done(path, res);
                 })
                 .catch(function(err) {
                   busy.stop();

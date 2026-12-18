@@ -339,3 +339,170 @@ setTimeout(function() {
 		t.Error("the Requests tab cannot review a held call")
 	}
 }
+
+// A live card with a checklist that nobody answered in time is kept, and the
+// kept card is answered through a Review that reads the list again: Allow
+// holds the call the woken agent makes to what stayed ticked, never more than
+// it named, and nothing ticked approves nothing.
+func TestAKeptCardWithAChecklistIsApprovedOnWhatStayedTicked(t *testing.T) {
+	ws, err := os.MkdirTemp("/var/tmp", "gohort-keptcard-")
+	if err != nil {
+		t.Skipf("no writable dir outside /tmp: %v", err)
+	}
+	defer os.RemoveAll(ws)
+	SetWorkspacesDir(ws)
+	t.Cleanup(func() { SetWorkspacesDir("") })
+	app, udb, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	prev := toolConfirmTimeout
+	toolConfirmTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { toolConfirmTimeout = prev })
+	if _, err := saveAgent(udb, AgentRecord{ID: "a-wren", Owner: "alice", Name: "Wren", OrchestratorPrompt: "w"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := AdminPersistTempTool(app.DB, "alice", *checklistMailbox(`[{"id":"m1","subject":"Invoice"},{"id":"m2","subject":"Lunch?"}]`)); err != nil {
+		t.Fatal(err)
+	}
+	send := func(method, path, body string) (int, map[string]any) {
+		var r *http.Request
+		if body == "" {
+			r = httptest.NewRequest(method, path, nil)
+		} else {
+			r = httptest.NewRequest(method, path, strings.NewReader(body))
+		}
+		w := httptest.NewRecorder()
+		routed(app)(w, asUser(r, "alice"))
+		var out map[string]any
+		json.Unmarshal(w.Body.Bytes(), &out)
+		if out == nil {
+			out = map[string]any{"raw": w.Body.String()}
+		}
+		return w.Code, out
+	}
+	keep := func(sid string, items []confirmItem) string {
+		sess := &ChatSession{ID: sid, AgentID: "a-wren"}
+		turn := &chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-wren", Name: "Wren"},
+			sse: &sseWriter{live: &syncBuf{}}, session: sess}
+		turn.noteConfirming("mailbox", map[string]any{"action": "delete", "ids": []any{"m1", "m2", "m3"}})
+		if turn.escalateToolConfirm(toolConfirmRequest{tool: "mailbox", prompt: "Allow mailbox to run?", because: "asks",
+			args: `action: delete` + "\n" + `ids: ["m1","m2","m3"]`, items: items}) {
+			t.Fatal("an unanswered card let the call through")
+		}
+		bubbles := turn.drainMidTurnBubbles()
+		if len(bubbles) != 1 {
+			t.Fatalf("no kept card: %+v", bubbles)
+		}
+		sess.Messages = append(sess.Messages, bubbles...)
+		if _, err := saveChatSession(udb, *sess); err != nil {
+			t.Fatal(err)
+		}
+		if items != nil && bubbles[0].Block["review"] != true {
+			t.Errorf("a kept card with a checklist is not answered by its Review: %v", bubbles[0].Block)
+		}
+		if items == nil && bubbles[0].Block["review"] == true {
+			t.Errorf("a kept card with no checklist asks for a Review: %v", bubbles[0].Block)
+		}
+		id, _ := bubbles[0].Block["id"].(string)
+		return id
+	}
+	listed := []confirmItem{{ID: "m1", Ticked: true}, {ID: "m2", Ticked: true}, {ID: "m3", Ticked: true}}
+	woken := &chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-wren", Name: "Wren"}}
+
+	id := keep("s-kept", listed)
+	code, rv := send(http.MethodGet, "/api/approvals/review?id="+id, "")
+	if b, _ := json.Marshal(rv); code != http.StatusOK || rv["who"] != "Wren" ||
+		!strings.Contains(string(b), `"fields":["Lunch?"]`) || !strings.Contains(string(b), `"id":"m3","note":"not found","ticked":false`) {
+		t.Fatalf("the review should read what the call acts on now: %d %s", code, b)
+	}
+	// Nothing ticked approves nothing, and the card stays answerable.
+	if code, out := send(http.MethodPost, "/api/approvals/answer", `{"id":"`+id+`","answer":"allow","picked":["m9"]}`); code == http.StatusOK {
+		t.Fatalf("an allow with none of its own ids ticked was taken: %v", out)
+	}
+	code, out := send(http.MethodPost, "/api/approvals/answer", `{"id":"`+id+`","answer":"allow","picked":["m1","m9"]}`)
+	if code != http.StatusOK || out["answer"] != "allow" || !strings.Contains(fmt.Sprint(out["result"]), "1 of 3") {
+		t.Fatalf("want it approved on m1 alone: %d %v", code, out)
+	}
+	var p pendingApproval
+	RootDB.Get(pendingApprovalTable, id, &p)
+	if !strings.Contains(p.Call, `"ids":["m1"]`) {
+		t.Errorf("the kept call was not held to what stayed ticked: %q", p.Call)
+	}
+	if _, ok := woken.resumeCall("mailbox", map[string]any{"action": "delete", "ids": []any{"m1", "m2", "m3"}}); ok {
+		t.Error("the woken agent's call on everything it first named ran on the approval")
+	}
+	got, ok := woken.resumeCall("mailbox", map[string]any{"action": "delete", "ids": []any{"m1"}})
+	if !ok || fmt.Sprint(got["ids"]) != "[m1]" {
+		t.Errorf("the narrowed call does not run as approved: %v %v", ok, got)
+	}
+	if code, _ := send(http.MethodGet, "/api/approvals/review?id="+id, ""); code == http.StatusOK {
+		t.Error("an answered card can still be reviewed")
+	}
+
+	// A card that had no checklist keeps its plain Approve, and has no Review.
+	plain := keep("s-plain", nil)
+	if code, _ := send(http.MethodGet, "/api/approvals/review?id="+plain, ""); code == http.StatusOK {
+		t.Error("a card with no checklist has a Review")
+	}
+}
+
+// The kept card opens the same Review dialog, reading and answering through
+// the kept card's own endpoints, and the card is answered by it, never by a
+// plain Approve, when it has a list.
+func TestAKeptCardsReviewAnswersThroughItsOwnEndpoints(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	src := reviewCallHead()
+	src = strings.TrimSuffix(strings.TrimSpace(strings.TrimPrefix(strings.TrimSpace(src), "<script>")), "</script>")
+	harness := `
+function node(tag) {
+  return {tag: tag, kids: [], style: {}, textContent: '', disabled: false, className: '', listeners: {},
+    appendChild: function(k) { this.kids.push(k); k.parentNode = this; return k; },
+    addEventListener: function(ev, fn) { this.listeners[ev] = fn; },
+    remove: function() { this.removed = true; }};
+}
+var document = {createElement: node};
+var reads = [], posts = [], footer = [], answered = null;
+var window = {
+  uiRegisterClientAction: function() {},
+  uiOpenModal: function(o) { var body = node('div'); window.body = body; o.mount(body, {addAction: function(b) { footer.push(b); return b; }}); },
+  uiConfirmChecklist: function(items, onCount) { return {box: node('div'), picked: function() { return ['m1']; },
+    lock: function() {}, sync: function() { onCount(1); }}; },
+  uiBusyButton: function() { return {stop: function() {}}; },
+  uiAlert: function(m) { console.log('FAIL alert ' + m); process.exit(1); }};
+function fetch(url, opts) {
+  if (!opts || !opts.method) {
+    reads.push(url);
+    return Promise.resolve({ok: true, json: function() { return Promise.resolve({who: 'Wren', tool: 'mailbox',
+      items: [{id: 'm1'}, {id: 'm2'}]}); }});
+  }
+  posts.push([url, opts.body]);
+  return Promise.resolve({ok: true, text: function() { return Promise.resolve('{"answer":"allow","result":"Approved on what stayed ticked (1 of 2)."}'); }});
+}
+` + src + `
+window.orchReviewKeptCard('k1', function(path, res) { answered = res && res.answer; });
+setTimeout(function() {
+  if (reads.length !== 1 || reads[0] !== '/orchestrate/api/approvals/review?id=k1') { console.log('FAIL read ' + JSON.stringify(reads)); process.exit(1); }
+  var allow = footer.filter(function(b) { return b.textContent === 'Allow'; })[0];
+  allow.listeners.click();
+  setTimeout(function() {
+    if (posts.length !== 1 || posts[0][0] !== '/orchestrate/api/approvals/answer' || posts[0][1] !== '{"id":"k1","answer":"allow","picked":["m1"]}') {
+      console.log('FAIL posted ' + JSON.stringify(posts)); process.exit(1);
+    }
+    if (answered !== 'allow') { console.log('FAIL the card was not told: ' + answered); process.exit(1); }
+    console.log('OK');
+  }, 20);
+}, 20);
+`
+	tmp := filepath.Join(t.TempDir(), "kept_review.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	card := mustRead(t, "assets/web_assets.html")
+	if !strings.Contains(card, "if (d.review && window.orchReviewKeptCard) {") || !strings.Contains(card, "approve.textContent = 'Review';") {
+		t.Error("a kept card with a list is not answered through its Review")
+	}
+}

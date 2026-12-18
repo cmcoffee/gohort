@@ -90,8 +90,9 @@ fields; it has dropped fields before).
 7. Unticking everything is the same as Deny.
 
 If the card times out it is kept like any other card (`approval_resume.go`)
-and the turn ends waiting; the kept record stores the person's selection, so
-the woken turn's repeat of the call runs on what was ticked.
+and the turn ends waiting. The kept card is answered through a Review that
+reads the list again, and the kept call is held to what stayed ticked, so the
+woken turn's repeat of the call runs on that alone.
 
 ## With nobody watching
 
@@ -160,9 +161,8 @@ fields, and custom wording on the card.
    you approve" (`section=checks`), shown while the tool asks before every
    call (the fleet-wide mark or ConfirmInChat) or once set. Carried by
    `carryChecklists` in AdminPersistTempTool and version restore; taking it
-   away is a widening in the admin release review. Not yet: a card kept for
-   later (timeout) is answered on the whole call, as today's card; the
-   kept card has no checklist.
+   away is a widening in the admin release review. A card kept for later
+   (timeout): **built 0.9.1154**, below.
 3. Nobody watching: the per-call queue entry drawing the same card on the
    Requests tab.
    **Built 0.9.1153**: `autonomousGate.queueCall` queues an `approve_call`
@@ -184,6 +184,17 @@ fields, and custom wording on the card.
    credential denied since it was queued stops it at run time. Not covered:
    a machine step's gate has no turn keeping the arguments, so a held call
    there stays held as before.
+4. A live card with a checklist that nobody answered in time.
+   **Built 0.9.1154**: `keepForLater` marks the kept record `Review` when the
+   card carried a list. The kept card then shows Review in place of Approve
+   and opens the same dialog (`window.orchReviewKeptCard`), which reads
+   through `/api/approvals/review` (the held call's read, as the agent) and
+   answers through `/api/approvals/answer` with `picked`. An Allow holds the
+   kept call to the call's own ids that stayed ticked (`narrowKeptCall`)
+   before the pass is granted, and the wake tells the agent the call is
+   narrower and to leave the rest alone. None of its own ids ticked is
+   refused and the card stays open. An answer that carries no `picked`
+   (not through the Review) is taken on the call as the card asked it.
 
 ## Decided (owner, 2026-12-17)
 
