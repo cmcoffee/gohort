@@ -501,7 +501,9 @@ func TestAPathTheRunMustOpenIsReadableDespiteTheDataDeny(t *testing.T) {
 		Reach: []string{bundle, uploads},
 	})
 	p := cmd.Args[2]
-	deny := strings.Index(p, `(deny file-read* (subpath "`+data+`"))`)
+	// Open at the end: a path with a second spelling (macOS's /var is
+	// /private/var) is denied under both, in one rule.
+	deny := strings.Index(p, `(deny file-read* (subpath "`+data+`")`)
 	file := strings.Index(p, `(literal "`+bundle+`")`)
 	dir := strings.Index(p, `(subpath "`+uploads+`")`)
 	if deny < 0 {

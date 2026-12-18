@@ -77,6 +77,13 @@ func InUse(path string) bool {
 	return false
 }
 
+// clean is path as one spelling: absolute, and with its symlinks resolved
+// through the deepest part of it that exists, so a hold and a sweep that
+// reached the same folder by different routes agree. On macOS every temp
+// folder has two (/var is /private/var), and a hold taken on one went unseen
+// by a sweep walking the other. A held folder may not exist yet (a staging
+// folder about to be made), so what is past the existing part is kept as
+// written.
 func clean(path string) string {
 	if strings.TrimSpace(path) == "" {
 		return ""
@@ -84,7 +91,19 @@ func clean(path string) string {
 	if abs, err := filepath.Abs(path); err == nil {
 		path = abs
 	}
-	return filepath.Clean(path)
+	path = filepath.Clean(path)
+	rest := ""
+	for dir := path; ; {
+		if r, err := filepath.EvalSymlinks(dir); err == nil {
+			return filepath.Join(r, rest)
+		}
+		parent := filepath.Dir(dir)
+		if parent == dir {
+			return path
+		}
+		rest = filepath.Join(filepath.Base(dir), rest)
+		dir = parent
+	}
 }
 
 // within reports whether p is strictly inside dir.

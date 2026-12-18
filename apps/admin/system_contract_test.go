@@ -49,7 +49,10 @@ func TestSystemRoutesContract(t *testing.T) {
 	do := func(user, method, path, body string) { ct.run(mux, adb, user, method, path, body) }
 
 	// A dependency row leaves out what the host lacks, so its keys are the
-	// host's too: the names of what is probed are the code's.
+	// host's too: the names of what is probed are the code's. Two rows are
+	// named per platform (core/deps tests which name each one gets); they are
+	// recorded under their Linux names, so one golden holds on macOS too.
+	platformName := map[string]string{"textutil": "antiword", "sandbox-exec": "bwrap"}
 	depNames := func(out string) string {
 		var rows []struct{ Name string }
 		if json.Unmarshal([]byte(out), &rows) != nil {
@@ -58,6 +61,9 @@ func TestSystemRoutesContract(t *testing.T) {
 		names := make([]string, len(rows))
 		for i, r := range rows {
 			names[i] = r.Name
+			if linux, ok := platformName[r.Name]; ok {
+				names[i] = linux
+			}
 		}
 		sort.Strings(names)
 		return "probes " + strings.Join(names, ",")

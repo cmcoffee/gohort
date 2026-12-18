@@ -28,6 +28,14 @@ func TestMain(m *testing.M) {
 		}
 		return resolveOnDisk(p)
 	}
+	// Store paths are reported resolved (a store root is EvalSymlinks'd), so
+	// the tests' temp folders are made under the resolved temp dir: on macOS
+	// /var is /private/var, and every comparison of what a command was handed
+	// against t.TempDir() read as different. core/pathhold tests that the
+	// two spellings are one folder where that matters.
+	if real, err := filepath.EvalSymlinks(os.TempDir()); err == nil {
+		os.Setenv("TMPDIR", real)
+	}
 	os.Exit(m.Run())
 }
 

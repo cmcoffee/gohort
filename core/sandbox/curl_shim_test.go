@@ -64,7 +64,12 @@ func newShimHarness(t *testing.T) *shimHarness {
 	if _, err := exec.LookPath("python3"); err != nil {
 		t.Skip("python3 not available")
 	}
-	root := t.TempDir()
+	// Resolved: the stand-in reports a saved file by its real path, and on
+	// macOS the temp dir has a second spelling (/var is /private/var).
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
 	h := &shimHarness{t: t, bin: filepath.Join(root, "bin"), fake: filepath.Join(root, "fake"),
 		real: filepath.Join(root, "real"), work: filepath.Join(root, "work")}
 	for _, d := range []string{h.bin, h.fake, h.real, h.work} {

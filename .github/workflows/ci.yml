@@ -10,6 +10,12 @@
 # (the Makefile's GOTOOLCHAIN=auto). govulncheck runs against it, so a
 # reachable vulnerability in the standard library or a dependency fails the
 # build rather than waiting for someone to look.
+#
+# gohort runs on macOS too, where the sandbox is Seatbelt and a temp dir under
+# /var is really /private/var, so the same build, vet and tests run there. The
+# desktop app (gohort-desktop, its own module) is built on macOS the way its
+# Makefile builds it: the viewer with Wails's desktop,production tags, the
+# menu-bar agent with plain cgo. Its tests run on both systems.
 name: CI
 
 on:
@@ -67,6 +73,69 @@ jobs:
         run: |
           set -o pipefail
           go test -count=1 ./... 2>&1 | tee test.log
+
+      - name: Desktop app tests
+        # After a failure above too, so one failure does not hide another.
+        if: ${{ !cancelled() }}
+        working-directory: gohort-desktop
+        run: |
+          set -o pipefail
+          go vet ./...
+          go test -count=1 ./... 2>&1 | tee -a ../test.log
+
+      # A job's log is readable only when signed in; its annotations are
+      # public. So a failure's lines go into one annotation, where anyone
+      # (or a script without a token) can see which test failed and why.
+      - name: Report failing tests
+        if: failure()
+        run: |
+          # The lines after an assertion carry its reason (a subprocess's
+          # output, a diff), so each match brings a few with it.
+          # -a: a log holding one non-text byte is "binary" to grep, which
+          # then says only that it matched, on stderr, and the failure
+          # reads as having no --- FAIL line.
+          lines=$(grep -a -E -A6 -- '^(--- FAIL|panic:)|_test\.go:[0-9]+:|^FAIL\s.*\[' test.log | grep -a -v '^ok ' | head -120 || true)
+          [ -z "$lines" ] && lines="the tests failed without a --- FAIL line; see the Test step's log"
+          msg=$(printf '%s' "$lines" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+          echo "::error title=Failing tests::${msg}"
+
+  macos:
+    runs-on: macos-15
+    timeout-minutes: 40
+    env:
+      GOWORK: "off"
+      GOFLAGS: -mod=readonly
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build
+        run: go build ./...
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: |
+          set -o pipefail
+          go test -count=1 ./... 2>&1 | tee test.log
+
+      # The viewer as wails build compiles it (these tags select Wails's real
+      # macOS frontend), and the menu-bar agent as the Makefile builds it.
+      - name: Desktop app
+        # After a failure above too, so one failure does not hide another.
+        if: ${{ !cancelled() }}
+        working-directory: gohort-desktop
+        run: |
+          set -o pipefail
+          go build -tags desktop,production -o /dev/null .
+          go build -o /dev/null ./cmd/gohort-bridge
+          go vet -tags desktop,production ./...
+          go test -count=1 ./... 2>&1 | tee -a ../test.log
 
       # A job's log is readable only when signed in; its annotations are
       # public. So a failure's lines go into one annotation, where anyone
