@@ -514,8 +514,8 @@ func setup_quickstart() {
 		var pass string
 		for {
 			pass = nfo.GetSecret("  Password: ")
-			if pass == "" {
-				Stdout("  Password can't be blank.\n")
+			if why := PasswordProblem(pass); why != "" {
+				Stdout("  %s\n", why)
 				continue
 			}
 			if nfo.GetSecret("  Confirm password: ") != pass {
@@ -739,7 +739,15 @@ func setup_fuzz() {
 		if pass == "(configured)" {
 			pass = ""
 		}
-		AuthSetUser(global.db, webAdminUser, pass, true)
+		if why := PasswordProblem(pass); pass != "" && why != "" {
+			Stdout("  Administrator password not saved: %s\n", why)
+			pass = ""
+		}
+		// No account made without a password: one nobody can sign in to
+		// would still count as an administrator.
+		if _, exists := AuthGetUser(global.db, webAdminUser); exists || pass != "" {
+			AuthSetUser(global.db, webAdminUser, pass, true)
+		}
 	}
 
 	Stdout(NONE)

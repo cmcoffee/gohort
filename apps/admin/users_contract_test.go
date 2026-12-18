@@ -49,6 +49,9 @@ func TestUsersRoutesContract(t *testing.T) {
 	do("root", "POST", "/api/users", `{"username":"erin","invite":true}`)
 	do("root", "POST", "/api/users", `{"username":`)
 	do("root", "POST", "/api/users", ``)
+	// The deployment's password rule, on a new user and on an edit.
+	do("root", "POST", "/api/users", `{"username":"frank","password":"longenough"}`)
+	do("root", "PUT", "/api/users/carol", `{"password":"short"}`)
 
 	do("alice", "POST", "/api/feature-access?feature=desktop", `{"allowed_users":["alice"]}`)
 	do("root", "POST", "/api/feature-access?feature=desktop", `{"allowed_users":["alice"]}`)

@@ -183,6 +183,12 @@ Before gohort faces anything wider than localhost:
   address the account has signed in from before passes the two wide counts, so a guess at
   an account does not lock its owner out. All of it is kept in memory and starts over at a
   restart.
+- A new password needs at least 8 characters and one that is not a letter, digit or
+  space. Both are settings on the admin System page: the length can be raised, never set
+  under 8, and the special character can be switched off. The rule is checked wherever a
+  password is set (sign-up, a reset link, the account page, an admin, `gohort --setup`);
+  a password set before it keeps working until it is next changed. Passwords are stored
+  with bcrypt.
 - Multi-user means real accounts with per-user isolation, not a shared password. Create
   accounts rather than sharing one.
 - With a local model, prompts and tool output never leave the host. Wiring a hosted provider is a deliberate choice, and the per-agent privacy

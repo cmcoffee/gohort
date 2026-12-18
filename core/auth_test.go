@@ -1151,3 +1151,83 @@ func TestFreshByDefaultSurvivesSettingOneAgent(t *testing.T) {
 		t.Error("with no default, only the agent set is Fresh")
 	}
 }
+
+// A new password is held to the deployment's rule: at least the configured
+// length, never under 8, and, unless the setting is explicitly off, a
+// character that is not a letter, digit or space.
+func TestANewPasswordFollowsTheDeploymentRule(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	prev := AuthDB
+	AuthDB = func() Database { return db }
+	t.Cleanup(func() { AuthDB = prev })
+	check := func(when string, cases map[string]bool) {
+		t.Helper()
+		for pw, ok := range cases {
+			if why := PasswordProblem(pw); (why == "") != ok {
+				t.Errorf("%s: %q: problem %q, want ok=%v", when, pw, why, ok)
+			}
+		}
+	}
+	check("defaults", map[string]bool{
+		"sh0rt!":                       false,
+		"longenough":                   false, // no special character
+		"long enough":                  false, // a space is not one
+		"long-enough":                  true,
+		"pässwört!":                    true, // counted in characters, not bytes
+		"seven!!":                      false,
+		strings.Repeat("a", 128) + "!": false,
+		strings.Repeat("a", 127) + "!": true,
+	})
+	if why := PasswordProblem("longenough"); !strings.Contains(why, "at least 8 characters") || !strings.Contains(why, "not a letter, digit or space") {
+		t.Errorf("the message does not state the rule: %q", why)
+	}
+	db.Set(WebTable, "password_min_length", 12)
+	check("minimum 12", map[string]bool{"eleven-char": false, "twelve-chars": true})
+	db.Set(WebTable, "password_min_length", 4)
+	check("a minimum under the floor", map[string]bool{"abc!": false, "abcdefg!": true})
+	db.Set(WebTable, "password_require_special", "off")
+	check("special off", map[string]bool{"longenough": true, "short": false})
+	if why := PasswordProblem("longenough1"); why != "" {
+		t.Errorf("special off still asked for one: %q", why)
+	}
+	db.Set(WebTable, "password_require_special", "of")
+	check("a setting that is not an explicit off", map[string]bool{"longenough": false})
+	AuthDB = nil
+	check("no database", map[string]bool{"longenough": false, "long-enough": true})
+}
+
+// Sign-up and a reset link hold a new password to the deployment's rule: a
+// weak one makes no account and changes no password.
+func TestSignupAndResetRefuseAWeakPassword(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	prevSignup := AuthSignupAllowed
+	AuthSignupAllowed = func() bool { return true }
+	t.Cleanup(func() { AuthSignupAllowed = prevSignup })
+	post := func(h http.HandlerFunc, target, addr string, form url.Values) string {
+		r := httptest.NewRequest(http.MethodPost, target, strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		r.RemoteAddr = addr
+		w := httptest.NewRecorder()
+		h(w, r)
+		return w.Body.String()
+	}
+	body := post(SignupHandler(db), "http://gohort.test/signup", "198.51.100.71:4000",
+		url.Values{"email": {"weak@example.test"}, "password": {"longenough"}, "confirm": {"longenough"}})
+	if _, ok := AuthGetUser(db, "weak@example.test"); ok || !strings.Contains(body, "Use at least 8 characters") {
+		t.Errorf("a sign-up with a weak password made an account (or did not say why): %v", ok)
+	}
+	post(SignupHandler(db), "http://gohort.test/signup", "198.51.100.72:4000",
+		url.Values{"email": {"strong@example.test"}, "password": {"long-enough"}, "confirm": {"long-enough"}})
+	if _, ok := AuthGetUser(db, "strong@example.test"); !ok {
+		t.Error("a sign-up with a password that meets the rule made no account")
+	}
+
+	AuthSetUser(db, "kept@example.test", "old-pass-1", false)
+	token := createResetToken(db, "kept@example.test")
+	body = post(ResetHandler(db), "http://gohort.test/reset?token="+token, "198.51.100.73:4000",
+		url.Values{"password": {"longenough"}, "confirm": {"longenough"}})
+	u, _ := AuthGetUser(db, "kept@example.test")
+	if ok, _ := verifyPassword(u.PassHash, "old-pass-1"); !ok || !strings.Contains(body, "Use at least 8 characters") {
+		t.Errorf("a reset to a weak password changed it (or did not say why): old still works=%v", ok)
+	}
+}

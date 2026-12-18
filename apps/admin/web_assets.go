@@ -44,7 +44,7 @@ const adminUsersModalJS = `function el(tag, attrs, kids){ var n=document.createE
       var mode = rSet.checked ? 'set' : 'link';
       var body = {mode:mode};
       msg.textContent=''; msg.className='admu-msg';
-      if(mode==='set'){ if(pw.value.length<6){ msg.textContent='Password must be at least 6 characters.'; msg.className='admu-msg err'; return; } body.password=pw.value; }
+      if(mode==='set'){ body.password=pw.value; }
       doBtn.disabled=true; var o=doBtn.textContent; doBtn.textContent='Working...';
       fetch('api/users/'+encodeURIComponent(user)+'/reset-password', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body:JSON.stringify(body)})
         .then(function(r){ return r.ok ? r.json() : r.text().then(function(t){ throw new Error(t||('HTTP '+r.status)); }); })

@@ -460,7 +460,12 @@ const (
 	// fields and one field of it, which the person's credential form saves
 	// (apps/extensions). Everything else of it is unexported (HEAD stood at
 	// the edge of the slack, 2478).
-	coreExportCeiling = 2455
+	// 2456: PasswordProblem, the deployment's password rule, asked by every
+	// place a password is set (sign-up and reset here, the account page, the
+	// admin user API, setup). It reads auth's own settings beside the lockout
+	// ones, so it lives with them; the policy reader and the floor are
+	// unexported (HEAD stood at the edge of the slack, 2480).
+	coreExportCeiling = 2456
 
 	// coreExportSlack is a small band on the export count only. A file here
 	// legitimately grows an exported helper or two during ordinary work, and a

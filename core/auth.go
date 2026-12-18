@@ -15,6 +15,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/cmcoffee/gohort/core/accountname"
 	"github.com/cmcoffee/gohort/core/activity"
@@ -67,6 +69,61 @@ var AuthMaxAttempts func() int
 
 // AuthLockoutMinutes returns how long a lockout lasts. Defaults to 15.
 var AuthLockoutMinutes func() int
+
+// passwordFloor is the fewest characters any password setting allows, and
+// passwordMax the most a password may have.
+const (
+	passwordFloor = 8
+	passwordMax   = 128
+)
+
+// PasswordProblem is why pw cannot be set as a password under the
+// deployment's rule, or "" when it can. Every place a password is set or
+// changed asks it, so the rule is one rule; a password already set is not
+// re-judged.
+func PasswordProblem(pw string) string {
+	minLen, special := passwordPolicy()
+	rule := fmt.Sprintf("Use at least %d characters", minLen)
+	if special {
+		rule += ", including one that is not a letter, digit or space (such as ! or -)"
+	}
+	n := utf8.RuneCountInString(pw)
+	switch {
+	case n > passwordMax:
+		return fmt.Sprintf("Use %d characters or fewer.", passwordMax)
+	case n < minLen:
+		return rule + "."
+	case special && !strings.ContainsFunc(pw, isPasswordSpecial):
+		return rule + "."
+	}
+	return ""
+}
+
+// passwordPolicy is the deployment's password rule, as the System page saves
+// it: the fewest characters a new password may have, never under
+// passwordFloor, and whether it needs a special character. Unset or
+// unreadable is the floor with a special character: anything but an explicit
+// "off" requires one.
+func passwordPolicy() (minLen int, special bool) {
+	if AuthDB == nil {
+		return passwordFloor, true
+	}
+	db := AuthDB()
+	if db == nil {
+		return passwordFloor, true
+	}
+	var n int
+	var s string
+	db.Get(WebTable, "password_min_length", &n)
+	db.Get(WebTable, "password_require_special", &s)
+	return max(n, passwordFloor), s != "off"
+}
+
+// isPasswordSpecial reports whether r counts as a special character: printable
+// and not a letter, digit or space.
+func isPasswordSpecial(r rune) bool {
+	return unicode.IsPrint(r) && !unicode.IsLetter(r) && !unicode.IsDigit(r) && !unicode.IsSpace(r)
+}
 
 // authPublicPaths holds paths that bypass cookie auth entirely.
 // Apps register these via RegisterPublicPath for endpoints that
@@ -2287,12 +2344,8 @@ func SignupHandler(db Database) http.HandlerFunc {
 				return
 			}
 			email = canonical
-			if len(password) < 6 {
-				serveSignupPage(w, "Password must be at least 6 characters.")
-				return
-			}
-			if len(password) > 128 {
-				serveSignupPage(w, "Password must be 128 characters or fewer.")
+			if why := PasswordProblem(password); why != "" {
+				serveSignupPage(w, why)
 				return
 			}
 			if password != confirm {
@@ -2549,15 +2602,10 @@ func ResetHandler(db Database) http.HandlerFunc {
 				serveResetPage(w, "", "This reset link is invalid or has expired.")
 				return
 			}
-			if len(password) < 6 {
+			if why := PasswordProblem(password); why != "" {
 				// Re-create the token since consumeResetToken deleted it.
 				new_token := createResetToken(db, username)
-				serveResetPage(w, new_token, "Password must be at least 6 characters.")
-				return
-			}
-			if len(password) > 128 {
-				new_token := createResetToken(db, username)
-				serveResetPage(w, new_token, "Password must be 128 characters or fewer.")
+				serveResetPage(w, new_token, why)
 				return
 			}
 			if password != confirm {
@@ -2718,8 +2766,8 @@ func BuildAuthSetup(db Database) (*Options, *authSetupState) {
 			return true
 		}
 		password := GetInput("Password: ")
-		if password == "" {
-			Stderr("\n  Password cannot be empty.\n\n")
+		if why := PasswordProblem(password); why != "" {
+			Stderr("\n  %s\n\n", why)
 			return true
 		}
 		admin_input := GetInput("Admin? (y/n): ")
@@ -2740,8 +2788,8 @@ func BuildAuthSetup(db Database) (*Options, *authSetupState) {
 			return true
 		}
 		password := GetInput("New password: ")
-		if password == "" {
-			Stderr("\n  Password cannot be empty.\n\n")
+		if why := PasswordProblem(password); why != "" {
+			Stderr("\n  %s\n\n", why)
 			return true
 		}
 		AuthSetUser(db, username, password, user.Admin)

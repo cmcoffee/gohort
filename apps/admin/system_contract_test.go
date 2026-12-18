@@ -98,6 +98,9 @@ func TestSystemRoutesContract(t *testing.T) {
 	do("root", "PATCH", "/api/settings", `{"allow_signup":true}`)
 	do("root", "PATCH", "/api/settings", `{"session_days":14,"max_login_attempts":7,"lockout_minutes":30,"session_absolute_days":0}`)
 	do("root", "PATCH", "/api/settings", `{"session_days":999,"lockout_minutes":0}`)
+	// The password rule: never under 8, and its two settings saved.
+	do("root", "PATCH", "/api/settings", `{"password_min_length":4}`)
+	do("root", "PATCH", "/api/settings", `{"password_min_length":12,"password_require_special":false}`)
 	do("root", "PUT", "/api/settings", `{"service_name":"Example","external_url":"https://example.test","notify_from":"ops@example.test","site_name":" Site ","doc_brand":" Brand "}`)
 	do("root", "POST", "/api/settings", `{"default_apps":["/chat"],"api_key_allow_query":false}`)
 	do("root", "PATCH", "/api/settings", `{"ui_theme":"nope"}`)

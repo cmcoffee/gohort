@@ -118,6 +118,11 @@ func (a *AdminApp) systemSections() []ui.Section {
 						Detail: "Two looser limits, four times this, stop one address guessing many accounts and many addresses guessing one account. A browser or address the account has signed in from before passes those two, so a guess at someone's account never locks the person out, and one person's mistakes never lock out everyone behind the same office address."},
 					{Field: "lockout_minutes", Label: "Lockout duration (minutes)", Type: "number",
 						Min: 1, Max: 1440, Help: "Default 15."},
+					{Field: "password_min_length", Label: "Minimum password length", Type: "number",
+						Min: 8, Max: 128, Help: "Default 8, and never lower. The fewest characters a new password may have.",
+						Detail: "Checked wherever a password is set: sign-up, a reset link, changing your own, an admin setting one, and gohort --setup. A password already set keeps working until it is next changed."},
+					{Field: "password_require_special", Label: "Require a special character", Type: "toggle",
+						Help: "Default on. A new password needs a character that is not a letter, digit or space, such as ! or -."},
 					{Field: "api_key_allow_query", Label: "Accept the deployment API key in the URL", Type: "toggle",
 						Help:   "Off, the recommended setting, accepts the key only as the X-Gohort-Key header.",
 						Detail: "A credential in a URL reaches browser history, Referer headers on any outbound link, and the log of every proxy in between, and the key is a blanket authentication bypass.\n\nTurn this on only while an integration that cannot send a header is being moved, and expect a refused call to say exactly this."},
@@ -493,7 +498,7 @@ const userAdminHTML = `<div class="uadm">
     var method=(document.querySelector('input[name="uadm-add-method"]:checked')||{}).value;
     var body={username:email, admin:$('uadm-add-admin').checked, invite: method==='invite'};
     var shownName=$('uadm-add-name').value.trim(); if(shownName) body.display_name=shownName;
-    if(method==='password'){ var pw=$('uadm-add-pw').value; if(pw.length<6){ setMsg(msg,'Password must be at least 6 characters.',false); return; } body.password=pw; }
+    if(method==='password'){ body.password=$('uadm-add-pw').value; }
     var btn=$('uadm-add-btn'); btn.disabled=true; var orig=btn.textContent; btn.textContent='Working...';
     fetch('api/users',{method:'POST',credentials:'same-origin',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)})
       .then(function(r){ return r.ok ? r.json() : r.text().then(function(t){ throw new Error(t||('HTTP '+r.status)); }); })

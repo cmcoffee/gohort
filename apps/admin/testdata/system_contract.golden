@@ -27,7 +27,7 @@ root POST /api/apps "{}"
 alice GET /api/settings ""
   403 forbidden
 root GET /api/settings ""
-  200 {"_proxy_key_state":"Not set: nothing from another machine gets in.","allow_signup":false,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses... (1094 bytes, sha1 56b5d60e9cd88b8787c33e7825018ac6276c9a73)
+  200 {"_proxy_key_state":"Not set: nothing from another machine gets in.","allow_signup":false,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses... (1150 bytes, sha1 e0f8e4761ca2073eb05f5496e423dd58adc82e7d)
 (signed out) GET /api/settings?app=/nope ""
   403 forbidden
 alice GET /api/settings?app=/nope ""
@@ -130,6 +130,10 @@ root PATCH /api/settings "{\"session_days\":14,\"max_login_attempts\":7,\"lockou
   200 {"status":"updated"}
 root PATCH /api/settings "{\"session_days\":999,\"lockout_minutes\":0}"
   200 {"status":"updated"}
+root PATCH /api/settings "{\"password_min_length\":4}"
+  400 the minimum password length is 8 to 128 characters
+root PATCH /api/settings "{\"password_min_length\":12,\"password_require_special\":false}"
+  200 {"status":"updated"}
 root PUT /api/settings "{\"service_name\":\"Example\",\"external_url\":\"https://example.test\",\"notify_from\":\"ops@example.test\",\"site_name\":\" Site \",\"doc_brand\":\" Brand \"}"
   200 {"status":"updated"}
 root POST /api/settings "{\"default_apps\":[\"/chat\"],\"api_key_allow_query\":false}"
@@ -177,7 +181,7 @@ root PATCH /api/settings "{\"tune_account_key_lifetime\":90}"
 root PATCH /api/settings?app=/nope "{\"tune_account_key_lifetime\":3650}"
   200 {"status":"updated"}
 root GET /api/settings ""
-  200 {"_proxy_key_state":"Not set: nothing from another machine gets in.","allow_signup":true,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses ... (1189 bytes, sha1 1db5ebff5e363baeb97ed9bd0c6add88da56377e)
+  200 {"_proxy_key_state":"Not set: nothing from another machine gets in.","allow_signup":true,"api_key_allow_query":false,"channel_default_wake_rules":"WAKE when the incoming message mentions or addresses ... (1247 bytes, sha1 8776f2f4de88896faebfbc951acf5c47ba0685f0)
 alice POST /api/settings/reset-tunables ""
   403 forbidden
 root POST /api/settings/reset-tunables?category=nope ""
@@ -202,7 +206,7 @@ root POST /api/cost-rates "{}"
   405 method not allowed
 root GET /api/cost-rates ""
   200 {"worker_input_per_1k":0.0015,"worker_output_per_1k":0,"lead_input_per_1k":0.003,"lead_output_per_1k":0.009,"cache_read_multiplier":0.1,"cache_write_multiplier":1.25,"configured":true,"worker_input_per_1m":1.5,"worker_output_per_1m":0,"lead_input_per_1m":3,"lead_output_per_1m":9}
-activity log, 33 entries:
+activity log, 35 entries:
   settings root: cleared timezone (host zone; applies on restart)
   settings root: reverted tunables to defaults (app="/nope")
   settings root: reverted tunables to defaults (category="")
@@ -221,6 +225,8 @@ activity log, 33 entries:
   settings root: set notify_from="ops@example.test"
   settings root: set ollama_proxy_bind=127.0.0.1
   settings root: set ollama_proxy_port=11500
+  settings root: set password_min_length=12
+  settings root: set password_require_special=off
   settings root: set service_name="Example"
   settings root: set session_absolute_days=0
   settings root: set session_days=14

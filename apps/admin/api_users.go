@@ -885,6 +885,9 @@ func (a *AdminApp) handleAddUser(c *jsonapi.Call, req struct {
 	if req.Password == "" {
 		return nil, jsonapi.BadRequest("password required (or choose to send an invite link)")
 	}
+	if why := PasswordProblem(req.Password); why != "" {
+		return nil, jsonapi.BadRequest(why)
+	}
 	AuthSetUser(a.db, req.Username, req.Password, req.Admin)
 	if req.DisplayName != "" {
 		a.setDisplayName(req.Username, req.DisplayName)
@@ -955,8 +958,8 @@ func (a *AdminApp) handleResetPassword(c *jsonapi.Call, req *resetPasswordBody) 
 	}
 	current := c.User
 	if req.Mode == "set" {
-		if len(req.Password) < 6 || len(req.Password) > 128 {
-			return nil, jsonapi.BadRequest("Password must be 6–128 characters.")
+		if why := PasswordProblem(req.Password); why != "" {
+			return nil, jsonapi.BadRequest(why)
 		}
 		if !AuthAdminSetPassword(a.db, username, req.Password) {
 			return nil, jsonapi.Status(http.StatusInternalServerError, "could not set password")
@@ -1013,6 +1016,11 @@ func (a *AdminApp) handleUpdateUser(c *jsonapi.Call, req struct {
 		return nil, jsonapi.BadRequest("cannot remove admin from yourself")
 	}
 
+	if req.Password != "" {
+		if why := PasswordProblem(req.Password); why != "" {
+			return nil, jsonapi.BadRequest(why)
+		}
+	}
 	AuthSetUser(a.db, username, req.Password, admin)
 	Log("[admin] user %q updated user %q", current, username)
 	return map[string]string{"status": "updated"}, nil

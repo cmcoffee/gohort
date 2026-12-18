@@ -609,12 +609,9 @@ func (T *Account) handlePassword(c *jsonapi.Call, req struct {
 	Current string `json:"current"`
 	New     string `json:"new"`
 }) (any, error) {
-	// Match the signup/reset policy (6–128 chars).
-	if len(req.New) < 6 {
-		return nil, jsonapi.BadRequest("New password must be at least 6 characters.")
-	}
-	if len(req.New) > 128 {
-		return nil, jsonapi.BadRequest("New password is too long.")
+	// The deployment's password rule, the same everywhere one is set.
+	if why := PasswordProblem(req.New); why != "" {
+		return nil, jsonapi.BadRequest(why)
 	}
 	if !AuthChangePassword(AuthDB(), c.User, req.Current, req.New, c.R) {
 		return nil, jsonapi.Forbidden("Current password is incorrect.")
@@ -1243,7 +1240,6 @@ const passwordHTML = `<div class="acct-pw">
   btn.addEventListener('click', function(){
     setMsg('', true);
     if(!cur.value){ setMsg('Enter your current password.', false); cur.focus(); return; }
-    if(nw.value.length < 6){ setMsg('New password must be at least 6 characters.', false); nw.focus(); return; }
     if(nw.value !== cf.value){ setMsg('New passwords do not match.', false); cf.focus(); return; }
     btn.disabled=true; var orig=btn.textContent; btn.textContent='Changing...';
     fetch('api/password', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'},

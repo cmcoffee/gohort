@@ -141,6 +141,11 @@ func (a *AdminApp) handleGetSettings(c *jsonapi.Call) (any, error) {
 	session_absolute_set := a.db.Get(WebTable, "session_absolute_days", &session_absolute_days)
 	a.db.Get(WebTable, "max_login_attempts", &max_attempts)
 	a.db.Get(WebTable, "lockout_minutes", &lockout_minutes)
+	var pwMin int
+	var pwSpecial string
+	a.db.Get(WebTable, "password_min_length", &pwMin)
+	a.db.Get(WebTable, "password_require_special", &pwSpecial)
+	pwMin = max(pwMin, 8)
 	a.db.Get(WebTable, "service_name", &service_name)
 	a.db.Get(WebTable, "external_url", &external_url)
 	a.db.Get(WebTable, "notify_from", &notify_from)
@@ -219,19 +224,21 @@ func (a *AdminApp) handleGetSettings(c *jsonapi.Call) (any, error) {
 	var apiKeyAllowQuery string
 	a.db.Get(WebTable, "api_key_allow_query", &apiKeyAllowQuery)
 	resp := map[string]interface{}{
-		"api_key_allow_query":   apiKeyAllowQuery == "on",
-		"allow_signup":          allow_signup,
-		"session_days":          session_days,
-		"session_absolute_days": session_absolute_days,
-		"max_login_attempts":    max_attempts,
-		"lockout_minutes":       lockout_minutes,
-		"service_name":          service_name,
-		"external_url":          external_url,
-		"notify_from":           notify_from,
-		"default_apps":          AuthGetDefaultApps(a.db),
-		"ollama_proxy_enabled":  ollama_proxy_enabled,
-		"ollama_proxy_port":     ollama_proxy_port,
-		"ollama_proxy_bind":     ollama_proxy_bind,
+		"api_key_allow_query":      apiKeyAllowQuery == "on",
+		"allow_signup":             allow_signup,
+		"session_days":             session_days,
+		"session_absolute_days":    session_absolute_days,
+		"max_login_attempts":       max_attempts,
+		"lockout_minutes":          lockout_minutes,
+		"password_min_length":      pwMin,
+		"password_require_special": pwSpecial != "off",
+		"service_name":             service_name,
+		"external_url":             external_url,
+		"notify_from":              notify_from,
+		"default_apps":             AuthGetDefaultApps(a.db),
+		"ollama_proxy_enabled":     ollama_proxy_enabled,
+		"ollama_proxy_port":        ollama_proxy_port,
+		"ollama_proxy_bind":        ollama_proxy_bind,
 		// The proxy's key is never sent back: blank on the form keeps it.
 		"ollama_proxy_key":           "",
 		"_proxy_key_state":           proxyKeyState(),
@@ -278,6 +285,8 @@ func (a *AdminApp) handleUpdateSettings(c *jsonapi.Call, raw json.RawMessage) (a
 		SessionAbsoluteDays     *int      `json:"session_absolute_days,omitempty"`
 		MaxLoginAttempts        *int      `json:"max_login_attempts,omitempty"`
 		LockoutMinutes          *int      `json:"lockout_minutes,omitempty"`
+		PasswordMinLength       *int      `json:"password_min_length,omitempty"`
+		PasswordRequireSpecial  *bool     `json:"password_require_special,omitempty"`
 		ServiceName             *string   `json:"service_name,omitempty"`
 		ExternalURL             *string   `json:"external_url,omitempty"`
 		NotifyFrom              *string   `json:"notify_from,omitempty"`
@@ -329,6 +338,18 @@ func (a *AdminApp) handleUpdateSettings(c *jsonapi.Call, raw json.RawMessage) (a
 	if req.MaxLoginAttempts != nil && *req.MaxLoginAttempts >= 1 && *req.MaxLoginAttempts <= 100 {
 		a.db.Set(WebTable, "max_login_attempts", *req.MaxLoginAttempts)
 		adminChange(r, activity.Settings, "set max_login_attempts=%d", *req.MaxLoginAttempts)
+	}
+	if req.PasswordMinLength != nil {
+		if *req.PasswordMinLength < 8 || *req.PasswordMinLength > 128 {
+			return nil, jsonapi.BadRequest("the minimum password length is 8 to 128 characters")
+		}
+		a.db.Set(WebTable, "password_min_length", *req.PasswordMinLength)
+		adminChange(r, activity.Settings, "set password_min_length=%d", *req.PasswordMinLength)
+	}
+	if req.PasswordRequireSpecial != nil {
+		v := map[bool]string{true: "on", false: "off"}[*req.PasswordRequireSpecial]
+		a.db.Set(WebTable, "password_require_special", v)
+		adminChange(r, activity.Settings, "set password_require_special=%s", v)
 	}
 	if req.LockoutMinutes != nil && *req.LockoutMinutes >= 1 && *req.LockoutMinutes <= 1440 {
 		a.db.Set(WebTable, "lockout_minutes", *req.LockoutMinutes)

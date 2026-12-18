@@ -62,6 +62,10 @@ root POST /api/users "{\"username\":"
   400 invalid JSON: unexpected EOF
 root POST /api/users ""
   400 invalid JSON: EOF
+root POST /api/users "{\"username\":\"frank\",\"password\":\"longenough\"}"
+  400 Use at least 8 characters, including one that is not a letter, digit or space (such as ! or -).
+root PUT /api/users/carol "{\"password\":\"short\"}"
+  400 Use at least 8 characters, including one that is not a letter, digit or space (such as ! or -).
 alice POST /api/feature-access?feature=desktop "{\"allowed_users\":[\"alice\"]}"
   403 forbidden
 root POST /api/feature-access?feature=desktop "{\"allowed_users\":[\"alice\"]}"
@@ -183,7 +187,7 @@ root POST /api/users/alice/reject ""
 root POST /api/users/carol/reset-password ""
   200 {"emailed":false,"link":"http:///reset?token=<hex>","status":"link_sent"}
 root POST /api/users/carol/reset-password "{\"mode\":\"set\",\"password\":\"short\"}"
-  400 Password must be 6–128 characters.
+  400 Use at least 8 characters, including one that is not a letter, digit or space (such as ! or -).
 root POST /api/users/carol/reset-password "{\"mode\":\"set\",\"password\":\"pw-777777\"}"
   200 {"status":"password_set"}
 root POST /api/users/carol/reset-password "{\"mode\":\"set\",\"password\":"
