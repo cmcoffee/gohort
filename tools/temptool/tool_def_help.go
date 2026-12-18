@@ -555,6 +555,10 @@ value only as a fetch_via:<name> call (or a fetch to its server) leaves.
   auth = mail.format("{username}:{password}", encode="base64")
   fetch_via("mail", url, headers={"Authorization": "Basic " + auth})
 The stand-in is meaningless anywhere else, so never print it as a value.
+gohort swaps it only where a login goes: a header, a query parameter's
+whole value, or a body field named for a credential (password, token,
+api_key, client_secret, or the credential's own field name). A request
+with it anywhere else (the URL path, a message's text) is refused.
 
 A fields credential whose Base URL is tls://host:port or
 starttls://host:port is a server the script talks to over a connection.

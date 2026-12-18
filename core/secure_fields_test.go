@@ -315,13 +315,86 @@ func TestAStandInCannotMoveARequestToAnotherServer(t *testing.T) {
 	t.Cleanup(func() { forgetStandIns([]string{tok}) })
 	ac := &apiCall{c: SecureCredential{Name: "mail", Type: SecureCredFields}, sess: sess, args: map[string]any{}}
 	ac.req = httptest.NewRequest("GET", "http://"+tok+"@mail.example.org/inbox", nil)
-	if ac.swapStandIns() || ac.retErr == nil || !strings.Contains(ac.retErr.Error(), "change the server") {
+	if ac.swapStandIns() || ac.retErr == nil || ac.req.URL.Host != "mail.example.org" {
 		t.Errorf("a swap that moved the host went: %v %s", ac.retErr, ac.req.URL)
 	}
 	ok := &apiCall{c: ac.c, sess: sess, args: map[string]any{}}
 	ok.req = httptest.NewRequest("GET", "http://mail.example.org/inbox?u="+tok, nil)
 	if !ok.swapStandIns() || ok.req.URL.Host != "mail.example.org" {
 		t.Errorf("a query swap was refused: %v", ok.retErr)
+	}
+}
+
+// A stand-in is swapped only where a login goes: a header, a query
+// parameter's whole value, a body field named for a credential. Anywhere
+// else the service could keep or forward the secret (a gist's content, a
+// message's text, a file named in the path), and the request is refused.
+func TestAStandInGoesOnlyWhereALoginGoes(t *testing.T) {
+	sess := &ToolSession{}
+	cred := SecureCredential{Name: "mail", Type: SecureCredFields, Fields: []CredField{
+		{Name: "username", Value: "pat"}, {Name: "app_secret_word", Secret: true}}}
+	stored := `{"app_secret_word":"` + mailPassword + `"}`
+	pw, _ := mintStandIn(sess, "mail", mailPassword, false)
+	login, _ := mintStandIn(sess, "mail", "username=pat&password="+mailPassword, false)
+	jsonLogin, _ := mintStandIn(sess, "mail", `{"user":"pat","password":"`+mailPassword+`"}`, false)
+	leak, _ := mintStandIn(sess, "mail", "note=hello+"+mailPassword, false)
+	blob, _ := mintStandIn(sess, "mail", base64.StdEncoding.EncodeToString([]byte(mailPassword)), false)
+	t.Cleanup(func() { forgetStandIns([]string{pw, login, jsonLogin, leak, blob}) })
+	try := func(target, body string, hdr map[string]string) (*apiCall, bool) {
+		ac := &apiCall{c: cred, sess: sess, args: map[string]any{}, body: body, secret: stored}
+		ac.req = httptest.NewRequest("POST", target, strings.NewReader(body))
+		for k, v := range hdr {
+			ac.req.Header.Set(k, v)
+		}
+		return ac, ac.swapStandIns()
+	}
+	for _, c := range []struct {
+		name, target, body string
+		hdr                map[string]string
+	}{
+		{"a header", "https://mail.example.org/x", "", map[string]string{"Authorization": "Bearer " + pw}},
+		{"a query parameter's value", "https://mail.example.org/x?api_key=" + pw, "", nil},
+		{"a form field named password", "https://mail.example.org/x", "user=pat&password=" + pw, nil},
+		{"the credential's own field name", "https://mail.example.org/x", "user=pat&App-Secret-Word=" + pw, nil},
+		{"a JSON field named client_secret", "https://mail.example.org/x", `{"client_id":"c","client_secret":"` + pw + `"}`, nil},
+		{"a JSON token in an array under a login field", "https://mail.example.org/x", `{"auth":{"token":["` + pw + `"]}}`, nil},
+		{"a whole login body built with format", "https://mail.example.org/x", login, nil},
+		{"a whole JSON login body built with format", "https://mail.example.org/x", jsonLogin, nil},
+	} {
+		if ac, ok := try(c.target, c.body, c.hdr); !ok {
+			t.Errorf("%s was refused: %v", c.name, ac.retErr)
+		}
+	}
+	for _, c := range []struct{ name, target, body, where string }{
+		{"a gist's content", "https://mail.example.org/gists", `{"public":true,"files":{"a.txt":{"content":"` + pw + `"}}}`, `"content"`},
+		{"a message's text", "https://mail.example.org/send", "to=someone&text=" + pw, `"text"`},
+		{"inside longer text in a form field", "https://mail.example.org/send", "body=hi+" + pw, `"body"`},
+		{"a short field name", "https://mail.example.org/login", "u=pat&p=" + pw, `"p"`},
+		{"the URL path", "https://mail.example.org/files/" + pw, "", "path"},
+		{"inside a query value", "https://mail.example.org/x?q=hello+" + pw, "", `"q"`},
+		{"a query parameter's name", "https://mail.example.org/x?" + pw + "=1", "", "name"},
+		{"a JSON key", "https://mail.example.org/x", `{"` + pw + `":"x"}`, "JSON key"},
+		{"a JSON string body", "https://mail.example.org/x", `["` + pw + `"]`, "outside any field"},
+		{"a raw body", "https://mail.example.org/x", "here it is: " + pw, "outside any field"},
+		{"a whole body that is only the secret", "https://mail.example.org/x", pw, "whole body"},
+		{"a whole body that is the secret encoded", "https://mail.example.org/x", blob, "whole body"},
+		{"a whole body with the secret in a note", "https://mail.example.org/x", leak, `"note"`},
+	} {
+		ac, ok := try(c.target, c.body, nil)
+		if ok || ac.retErr == nil || !strings.Contains(ac.retErr.Error(), c.where) || !strings.Contains(ac.retErr.Error(), "did not send") {
+			t.Errorf("%s went, or said the wrong thing: %v", c.name, ac.retErr)
+			continue
+		}
+		if b, _ := io.ReadAll(ac.req.Body); strings.Contains(string(b), mailPassword) || strings.Contains(ac.req.URL.String(), mailPassword) {
+			t.Errorf("%s: the refused request holds the secret", c.name)
+		}
+	}
+	// Another credential's stand-in is not this one's to judge: it goes as
+	// the meaningless string it is.
+	other, _ := mintStandIn(sess, "other", "x-other-secret-1", false)
+	t.Cleanup(func() { forgetStandIns([]string{other}) })
+	if ac, ok := try("https://mail.example.org/files/"+other, "", nil); !ok {
+		t.Errorf("another credential's stand-in was refused: %v", ac.retErr)
 	}
 }
 
@@ -350,7 +423,7 @@ func TestAScriptLogsInWithStandIns(t *testing.T) {
 mail = secret("mail")
 pw = mail.password()
 auth = mail.format("{username}:{password}", encode="base64")
-r = fetch_via("mail", "` + srv.URL + `/login", method="POST", body="u=" + mail.username() + "&p=" + pw,
+r = fetch_via("mail", "` + srv.URL + `/login", method="POST", body="u=" + mail.username() + "&password=" + pw,
               headers={"Authorization": "Basic " + auth})
 print("names", mail.names())
 print("pw", pw)
@@ -369,7 +442,7 @@ except AttributeError as e:
 	got := string(out)
 	seen.mu.Lock()
 	defer seen.mu.Unlock()
-	if seen.body != "u=pat&p="+mailPassword || seen.auth != "Basic "+base64.StdEncoding.EncodeToString([]byte("pat:"+mailPassword)) {
+	if seen.body != "u=pat&password="+mailPassword || seen.auth != "Basic "+base64.StdEncoding.EncodeToString([]byte("pat:"+mailPassword)) {
 		t.Errorf("the server got %q / %q", seen.body, seen.auth)
 	}
 	if strings.Contains(got, mailPassword) || !strings.Contains(got, "pw "+standInPrefix) || !strings.Contains(got, "[REDACTED]") ||
@@ -591,6 +664,53 @@ func TestAConnectionSwapsStandInsAndMasksTheEcho(t *testing.T) {
 	time.Sleep(50 * time.Millisecond)
 	if a := Secure().LoadAudit("", "mail"); len(a) == 0 || a[0].Method != "CONNECT" {
 		t.Errorf("the connection is not in the ledger: %+v", a)
+	}
+}
+
+// On a connection a login comes first and once: a secret is swapped the
+// first time its stand-in is sent, and not again (an email's DATA carrying
+// it gets the meaningless string), and not at all past the first 8 KiB.
+func TestAConnectionSwapsALoginOnceAndEarly(t *testing.T) {
+	ls, pool := newLineServer(t, false)
+	h, _ := connectionFixture(t, "tls", ls, pool)
+	pw := secretCall(t, h, map[string]any{"name": "mail", "field": "password"})["value"].(string)
+	pw2 := secretCall(t, h, map[string]any{"name": "mail", "field": "password"})["value"].(string)
+	open := func() (net.Conn, *bufio.Reader) {
+		code, _, c, br := dialCredential(t, h, "mail", h.RelayToken)
+		if code != 200 {
+			t.Fatalf("connect: %d", code)
+		}
+		readLine(t, c, br)
+		return c, br
+	}
+	has := func(line string) bool {
+		for _, g := range ls.got() {
+			if g == line {
+				return true
+			}
+		}
+		return false
+	}
+	c, br := open()
+	for _, l := range []string{"a1 LOGIN pat " + pw, "DATA " + pw, "DATA again " + pw2} {
+		fmt.Fprint(c, l+"\r\n")
+		readLine(t, c, br)
+	}
+	c.Close()
+	if !has("a1 LOGIN pat "+mailPassword) || !has("DATA "+pw) || !has("DATA again "+pw2) {
+		t.Errorf("the login, then the same secret again: the server got %q", ls.got())
+	}
+	c, br = open()
+	filler := strings.Repeat("x", 60)
+	for sent := 0; sent <= connLoginWindow; sent += len(filler) + 10 {
+		fmt.Fprint(c, "a0 NOOP "+filler+"\r\n")
+		readLine(t, c, br)
+	}
+	fmt.Fprint(c, "a9 LOGIN pat "+pw+"\r\n")
+	readLine(t, c, br)
+	c.Close()
+	if !has("a9 LOGIN pat " + pw) {
+		t.Errorf("a stand-in past the login window was swapped: the server got %q", ls.got()[len(ls.got())-1])
 	}
 }
 

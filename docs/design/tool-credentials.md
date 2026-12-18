@@ -107,11 +107,12 @@ one row in the credential's ledger (CONNECT, bytes back).
   `fetch_via` applies (Secured binding, the agent's credential scope, lending) applies to minting a
   stand-in.
 
-What is left, said plainly: the tool chooses where on the credential's own server the password
-goes, so it could put it somewhere that server keeps it (a saved message) and read it back changed
-in a way the masking doesn't recognise. That needs a server that both stores what it is sent and
-transforms it on the way back, and it only ever reaches a server the owner chose. Anthropic's
-Managed Agents vaults make the same trade and say so ("unless a service sends the secret back").
+Where on the credential's own server the secret may go is held too
+(docs/design/stand-in-placement.md, 0.9.1160): over HTTP a stand-in is swapped
+only in a header, as a query parameter's whole value, or in a body field named
+for a credential, and a request with one anywhere else is refused; on a
+connection each secret is swapped once, in the first 8 KiB, so a login works
+and a message's body carrying the stand-in gets the meaningless string.
 
 ### 5. Builder's part (phase 3, built 0.9.1086)
 

@@ -235,6 +235,9 @@ func (ac *apiCall) swapStandIns() bool {
 	if len(pairs) == 0 {
 		return true
 	}
+	if err := ac.standInPlacement(pairs); err != nil {
+		return ac.exit("", err)
+	}
 	for k, vs := range ac.req.Header {
 		for i, v := range vs {
 			vs[i] = swapIn(v, pairs)
@@ -244,7 +247,7 @@ func (ac *apiCall) swapStandIns() bool {
 	if raw := ac.req.URL.String(); strings.Contains(raw, standInPrefix) {
 		u, err := url.Parse(swapIn(raw, pairs))
 		if err != nil || !strings.EqualFold(u.Scheme, ac.req.URL.Scheme) || !strings.EqualFold(u.Host, ac.req.URL.Host) {
-			return ac.exit("", fmt.Errorf("credential %q: a stand-in in the URL would change the server it goes to, so it is not sent (put the value in the path or query, encoded with encode=\"url\")", ac.c.Name))
+			return ac.exit("", fmt.Errorf("credential %q: a stand-in in the URL would change the server it goes to, so it is not sent (put the value in a query parameter, encoded with encode=\"url\")", ac.c.Name))
 		}
 		ac.req.URL = u
 	}
@@ -255,6 +258,171 @@ func (ac *apiCall) swapStandIns() bool {
 		ac.req.GetBody = func() (io.ReadCloser, error) { return io.NopCloser(strings.NewReader(nb)), nil }
 	}
 	return true
+}
+
+// A stand-in is swapped only where a login goes (docs/design/
+// stand-in-placement.md): in a header, as a query parameter's whole value, or
+// in a body field named for a credential. Anywhere else (a path, a gist's
+// content, a message's text) the service could keep or forward the secret,
+// so the request is refused before it is sent.
+
+// credentialFieldNames are the body field names that read as a credential,
+// written as credFieldName leaves them.
+var credentialFieldNames = map[string]bool{
+	"password": true, "passwd": true, "pass": true, "pwd": true, "secret": true,
+	"clientsecret": true, "token": true, "accesstoken": true, "refreshtoken": true,
+	"idtoken": true, "apitoken": true, "authtoken": true, "apikey": true, "key": true,
+	"privatekey": true, "auth": true, "credential": true, "credentials": true,
+	"pin": true, "otp": true, "passcode": true, "assertion": true, "clientassertion": true,
+}
+
+// credFieldName is a field name as credentialFieldNames holds it: lower case,
+// without - and _.
+func credFieldName(k string) string {
+	return strings.NewReplacer("-", "", "_", "").Replace(strings.ToLower(strings.TrimSpace(k)))
+}
+
+// loginField says whether a body field named k is where a login goes: a
+// common credential name, or one of this credential's own secret fields.
+func (ac *apiCall) loginField(k string) bool {
+	n := credFieldName(k)
+	if credentialFieldNames[n] {
+		return true
+	}
+	for _, f := range ac.c.Fields {
+		if f.Secret && credFieldName(f.Name) == n {
+			return true
+		}
+	}
+	return false
+}
+
+// standInPlacement refuses a request that carries one of pairs' stand-ins
+// anywhere a login does not go. Headers are not looked at: every place in
+// them is a login's.
+func (ac *apiCall) standInPlacement(pairs map[string]string) error {
+	refuse := func(where string) error {
+		return fmt.Errorf("gohort did not send this: credential %q's secret would go %s, which is not where a login goes. "+
+			"It is sent only in a header, as a query parameter's whole value, or in a body field named for a credential "+
+			"(password, token, api_key, or one of %s's own secret fields)", ac.c.Name, where, ac.c.Name)
+	}
+	holds := func(s string) bool {
+		for t := range pairs {
+			if strings.Contains(s, t) {
+				return true
+			}
+		}
+		return false
+	}
+	u := ac.req.URL
+	if holds(u.Path) || holds(u.RawPath) || holds(u.Fragment) || (u.User != nil && holds(u.User.String())) {
+		return refuse("in the URL's path")
+	}
+	if holds(u.RawQuery) {
+		q, err := url.ParseQuery(u.RawQuery)
+		if err != nil {
+			return refuse("in a query it cannot read")
+		}
+		for k, vs := range q {
+			if holds(k) {
+				return refuse("in a query parameter's name")
+			}
+			for _, v := range vs {
+				if holds(v) && pairs[v] == "" {
+					return refuse(fmt.Sprintf("inside the query parameter %q's value", k))
+				}
+			}
+		}
+	}
+	if ac.body == "" || ac.stream != nil || ac.args[secureUploadArg] != nil || !holds(ac.body) {
+		return nil
+	}
+	if real, whole := pairs[strings.TrimSpace(ac.body)]; whole {
+		// The stand-in is the whole body (a login body built with format):
+		// what it stands for is held to the same rule, with the secret
+		// values in place of stand-ins.
+		needles := map[string]bool{real: true}
+		for _, v := range fieldSecrets(ac.secret) {
+			if len(v) >= minRedactedSecret {
+				needles[v] = true
+			}
+		}
+		return ac.bodyPlacement(real, needles, refuse, true)
+	}
+	needles := map[string]bool{}
+	for t := range pairs {
+		needles[t] = true
+	}
+	return ac.bodyPlacement(ac.body, needles, refuse, false)
+}
+
+// bodyPlacement checks that every needle in body sits in a login field. A
+// JSON body is read as JSON, anything else as a form. whole is a body made
+// whole from one stand-in: a needle that is all of it has no field around it.
+func (ac *apiCall) bodyPlacement(body string, needles map[string]bool, refuse func(string) error, whole bool) error {
+	holds := func(s string) bool {
+		for n := range needles {
+			if strings.Contains(s, n) {
+				return true
+			}
+		}
+		return false
+	}
+	if t := strings.TrimSpace(body); strings.HasPrefix(t, "{") || strings.HasPrefix(t, "[") {
+		var v any
+		if json.Unmarshal([]byte(t), &v) == nil {
+			return ac.jsonPlacement(v, "", holds, refuse)
+		}
+	}
+	q, err := url.ParseQuery(strings.TrimSpace(body))
+	if err != nil {
+		return refuse("in a body it cannot read as a form or JSON")
+	}
+	for k, vs := range q {
+		if holds(k) {
+			if whole {
+				return refuse("as the whole body")
+			}
+			return refuse("in the body, outside any field")
+		}
+		for _, v := range vs {
+			if holds(v) && !ac.loginField(k) {
+				return refuse(fmt.Sprintf("in the body field %q", k))
+			}
+		}
+	}
+	return nil
+}
+
+// jsonPlacement walks a JSON body: a needle may be in a string under a login
+// field, and nowhere else (a key, a string at the top, a field of another
+// name). An array's strings are under the field that holds the array.
+func (ac *apiCall) jsonPlacement(v any, key string, holds func(string) bool, refuse func(string) error) error {
+	switch t := v.(type) {
+	case map[string]any:
+		for k, sub := range t {
+			if holds(k) {
+				return refuse("in a JSON key")
+			}
+			if err := ac.jsonPlacement(sub, k, holds, refuse); err != nil {
+				return err
+			}
+		}
+	case []any:
+		for _, sub := range t {
+			if err := ac.jsonPlacement(sub, key, holds, refuse); err != nil {
+				return err
+			}
+		}
+	case string:
+		if holds(t) && (key == "" || !ac.loginField(key)) {
+			if key == "" {
+				return refuse("in the body, outside any field")
+			}
+			return refuse(fmt.Sprintf("in the body field %q", key))
+		}
+	}
+	return nil
 }
 
 // fieldRedactions is what a field credential's reply must not show: every
@@ -448,10 +616,28 @@ func (s *SecureAPI) connectionRefusal(sess *ToolSession, c SecureCredential, too
 // streamSwap replaces values in a byte stream as it passes, holding a tail
 // that may be the start of one until more arrives (or credConnHold passes,
 // and it goes as it is). pairs is read on each pass, so a value made after
-// the stream began is swapped too.
+// the stream began is swapped too. once swaps each value at most once: a
+// later stand-in for a value already swapped goes as it is.
 type streamSwap struct {
 	pairs   func() map[string]string
 	pending []byte
+	once    bool
+	spent   map[string]bool // the values swapped, when once
+}
+
+// live is pairs without the values already swapped.
+func (sw *streamSwap) live() map[string]string {
+	pairs := sw.pairs()
+	if !sw.once || len(sw.spent) == 0 {
+		return pairs
+	}
+	out := make(map[string]string, len(pairs))
+	for k, v := range pairs {
+		if !sw.spent[v] {
+			out[k] = v
+		}
+	}
+	return out
 }
 
 func (sw *streamSwap) holding() bool { return len(sw.pending) > 0 }
@@ -465,7 +651,7 @@ func (sw *streamSwap) flush() []byte {
 func (sw *streamSwap) feed(p []byte) []byte {
 	data := append(append([]byte(nil), sw.pending...), p...)
 	sw.pending = nil
-	pairs := sw.pairs()
+	pairs := sw.live()
 	var out []byte
 	for len(data) > 0 {
 		at, from := -1, ""
@@ -483,6 +669,18 @@ func (sw *streamSwap) feed(p []byte) []byte {
 		out = append(out, data[:at]...)
 		out = append(out, pairs[from]...)
 		data = data[at+len(from):]
+		if sw.once {
+			real := pairs[from]
+			if sw.spent == nil {
+				sw.spent = map[string]bool{}
+			}
+			sw.spent[real] = true
+			for k, v := range pairs {
+				if v == real {
+					delete(pairs, k)
+				}
+			}
+		}
 	}
 	hold := 0
 	for k := range pairs {
@@ -517,7 +715,15 @@ type credConn struct {
 	secrets   []string // the credential's secret values, read once
 	sent      int64
 	received  int64
+	fedSecure int64 // bytes the tool sent once the connection was encrypted
 }
+
+// connLoginWindow is how much a tool sends, once a connection is encrypted,
+// in which its stand-ins are swapped: a login comes first and is short.
+// Past it, and for a value already swapped once, a stand-in goes as the
+// meaningless string it is, so a secret is not written into a message's
+// body (docs/design/stand-in-placement.md).
+const connLoginWindow = 8 << 10
 
 func newCredConn(sess *ToolSession, c SecureCredential, host string, tool net.Conn, toolIn io.Reader, raw net.Conn) *credConn {
 	cc := &credConn{c: c, credKey: credStoreKey(c.Owner, c.Name), sess: sess, host: host, tool: tool, toolIn: toolIn,
@@ -527,7 +733,12 @@ func newCredConn(sess *ToolSession, c SecureCredential, host string, tool net.Co
 			cc.secrets = append(cc.secrets, v)
 		}
 	}
-	cc.out = &streamSwap{pairs: func() map[string]string { return standInsFor(cc.credKey, sess) }}
+	cc.out = &streamSwap{once: true, pairs: func() map[string]string {
+		if cc.fedSecure > connLoginWindow {
+			return nil
+		}
+		return standInsFor(cc.credKey, sess)
+	}}
 	cc.in = &streamSwap{pairs: cc.masks}
 	return cc
 }
@@ -697,6 +908,7 @@ func (cc *credConn) toUp(p []byte, flush bool) error {
 		data = cc.out.flush()
 	case cc.encrypted:
 		data = cc.out.feed(p)
+		cc.fedSecure += int64(len(p))
 	}
 	if len(data) == 0 {
 		return nil

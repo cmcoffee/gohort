@@ -1,6 +1,6 @@
 # A stand-in is swapped only where a login goes
 
-Status: design, not built (2026-12-18). Follows the security pre-audit's
+Status: built 0.9.1160 (2026-12-18), HTTP and connections. Follows the security pre-audit's
 finding 4: a credential can be leaked through the service it logs in to.
 
 ## The problem
@@ -45,13 +45,14 @@ URL-encoded, base64 inside a header) must be one of these:
    name.
 2. **A query parameter's whole value** (`?api_key=...`). Not part of a longer
    value, and never in the path: a path names things the server keeps.
-3. **A body field's whole value**, in a form body or a JSON body (at any
-   depth), when the field's name reads as a credential:
-   - one of the credential's own field names (the owner already named them:
-     `password`, `app_password`, `client_secret`);
+3. **A body field's value**, in a form body or a JSON body (at any depth,
+   an array's strings counting as the field that holds it), when the field's
+   name reads as a credential:
+   - one of the credential's own secret field names (the owner already named
+     them: `password`, `app_password`, `client_secret`);
    - or a common credential name: `password`, `passwd`, `pass`, `pwd`,
      `secret`, `client_secret`, `token`, `access_token`, `refresh_token`,
-     `id_token`, `api_key`, `apikey`, `key`, `private_key`, `auth`,
+     `id_token`, `api_token`, `auth_token`, `api_key`, `apikey`, `key`, `private_key`, `auth`,
      `credential`, `credentials`, `pin`, `otp`, `passcode`, `assertion`,
      `client_assertion`.
    Matched without regard to case, `-` and `_`.
@@ -91,6 +92,11 @@ The refusal is written to the credential's ledger like a refused call.
 
 ## Not covered
 
+- **A token in the URL path.** Some APIs take theirs there (a bot token in
+  `/bot<token>/`). Those are refused; a credential of another type, whose auth
+  gohort adds itself, reaches them.
+- **A login that is not a form or JSON** (an XML or SOAP body) is refused: it
+  cannot be read as fields.
 - **An unusual field name.** An API that takes its secret in a field the list
   does not name (say `login_secret`) is refused until the credential has a
   field of that name, which the owner can add. If that proves awkward, a later
