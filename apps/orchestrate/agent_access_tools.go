@@ -484,7 +484,7 @@ func stillAsksFor(owner, name string, tt *TempTool, row accessToolRow) stillAsks
 			continue
 		case c.RequiresConfirm && s.confirmsEach == "":
 			s.confirmsEach = cn
-		case c.ConfirmWrites && s.confirmsWrites == "":
+		case c.AsksBeforeWrites() && s.confirmsWrites == "":
 			s.confirmsWrites = cn
 		}
 	}

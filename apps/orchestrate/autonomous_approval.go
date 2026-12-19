@@ -464,7 +464,7 @@ func (g *autonomousGate) writeWaitsForOwner(name, args string) bool {
 	}
 	writes := callMayWrite(tt, action, name, args)
 	for _, cn := range creds {
-		if c, ok := Secure().Resolve(cn, g.owner); ok && c.ConfirmWrites && writes {
+		if c, ok := Secure().Resolve(cn, g.owner); ok && !c.RequiresConfirm && credentialAsksAbout(c, tt, action, args, writes) {
 			return true
 		}
 	}

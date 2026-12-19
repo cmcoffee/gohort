@@ -36,10 +36,15 @@ type apiSecurity struct {
 	OnlyAgents []string `json:"only_agents"`
 	Ask        string   `json:"ask"` // never | writes | always
 	Lending    string   `json:"lending"`
+	// DeploymentAsks says the administrator has every key ask before writes
+	// (Secure().DeploymentAsksBeforeWrites), so Never acts as Before a write. Shown,
+	// never saved: the key keeps its own setting for when that is turned off.
+	DeploymentAsks bool `json:"deployment_asks"`
 }
 
 func apiSecurityOf(c SecureCredential) apiSecurity {
-	out := apiSecurity{Reach: apiReachAll, OnlyAgents: append([]string{}, c.OnlyAgents...), Ask: "never", Lending: c.Lending}
+	out := apiSecurity{Reach: apiReachAll, OnlyAgents: append([]string{}, c.OnlyAgents...), Ask: "never", Lending: c.Lending,
+		DeploymentAsks: Secure().DeploymentAsksBeforeWrites()}
 	switch {
 	case c.Secured:
 		out.Reach = apiReachTools
@@ -132,6 +137,9 @@ func apiSecurityFields() []ui.FormField {
 		},
 			Help:   "A write asks you first in the chat; in a run nobody is watching (a schedule, a channel message) it waits in your approval queue.",
 			Detail: "Before every call suits anything that reaches real people or spends money. Before a write suits a key your agents mostly read with."},
+		{Field: "deployment_asks_note", Type: "header", Label: "Your administrator has every key ask before a write",
+			Help:     "So Never acts as Before a write here while that is on. What you choose is kept for when it is turned off.",
+			ShowWhen: "deployment_asks"},
 		{Field: "lending", Label: "May this be lent to other people?", Type: "select",
 			Options: []ui.SelectOption{
 				{Value: "", Label: "Not decided"},

@@ -40,6 +40,16 @@ func TestAuthorizeRequestAsHoldsToTheCredential(t *testing.T) {
 	if got, err := sign("root", "tracker", "https://mcp.example.com/mcp"); err == nil || got != "" || !strings.Contains(err.Error(), "asks before writes") {
 		t.Errorf("a credential that asks before writes signed an MCP POST: %q %v", got, err)
 	}
+	// The deployment's ask before writes does not reach MCP servers: every
+	// MCP request is a POST, reads included, so it would turn every server off.
+	if err := s.mutateOwned("root", "tracker", func(c *SecureCredential) { c.ConfirmWrites = false }); err != nil {
+		t.Fatal(err)
+	}
+	AuthDB().Set(WebTable, askBeforeAPIWritesKey, "on")
+	if got, err := sign("root", "tracker", "https://mcp.example.com/mcp"); err != nil || got != "Bearer k-123" {
+		t.Errorf("the deployment's ask before writes turned off an MCP server's key: %q %v", got, err)
+	}
+	AuthDB().Set(WebTable, askBeforeAPIWritesKey, "off")
 	if err := s.mutateOwned("root", "tracker", func(c *SecureCredential) { c.ConfirmWrites, c.AllowedMethods = false, []string{"GET"} }); err != nil {
 		t.Fatal(err)
 	}

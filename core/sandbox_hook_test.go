@@ -716,3 +716,53 @@ func TestAProxyRefusedByTheWorkspaceNamesTheSetting(t *testing.T) {
 		t.Errorf("the app script advice reached a proxy refusal: %q", got)
 	}
 }
+
+// A script's fetch to a host a key covers that asks before writes: a write
+// the owner listed as a read (a search sent as a POST) goes through the key,
+// judged on the address, body and headers it goes out with; any other write
+// is refused there, to be made through a tool that asks.
+func TestAScriptsListedReadGoesThroughAKeyThatAsksBeforeWrites(t *testing.T) {
+	s := reachFixture(t)
+	if err := s.Save(SecureCredential{Name: "tracker", Type: SecureCredBearer, BaseURL: "https://tracker.example", ConfirmWrites: true}, "k"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetReadCalls("", "tracker", []string{"POST /search"}); err != nil {
+		t.Fatal(err)
+	}
+	h := &SandboxHook{Capabilities: []string{"fetch"}, Sess: &ToolSession{Username: "root"}}
+	for _, c := range []struct {
+		why, url, body string
+		headers        map[string]any
+		refused        bool
+	}{
+		{"a listed read", "https://tracker.example/search", `{"q":"x"}`, nil, false},
+		{"a write nobody listed", "https://tracker.example/issue", "{}", nil, true},
+		{"a listed read made a write by its body", "https://tracker.example/search", `{"_method":"DELETE"}`, nil, true},
+		{"a listed read made a write by a header", "https://tracker.example/search", "", map[string]any{"X-HTTP-Method": "DELETE"}, true},
+	} {
+		cred, refusal := h.credentialRoute(c.url, "POST", c.body, c.headers)
+		if got := refusal != ""; got != c.refused {
+			t.Errorf("%s: refused=%v (%q), want %v", c.why, got, refusal, c.refused)
+		}
+		if !c.refused && cred != "tracker" {
+			t.Errorf("%s: not routed through the key: %q", c.why, cred)
+		}
+	}
+	// The fetch a script sends judges the body and headers it sends: a
+	// listed read made a write by either is refused before anything is
+	// dialled.
+	for why, params := range map[string]map[string]interface{}{
+		"a header": {"body": "{}", "headers": map[string]interface{}{"X-HTTP-Method-Override": "DELETE"}},
+		"its body": {"body": `{"_method":"DELETE"}`},
+	} {
+		params["url"], params["method"] = "https://tracker.example/search", "POST"
+		a, b := net.Pipe()
+		go func() {
+			h.handleFetch(a, params)
+			a.Close()
+		}()
+		if out, _ := io.ReadAll(b); !strings.Contains(string(out), "asks before") {
+			t.Errorf("a script's listed read made a write by %s was not refused: %s", why, out)
+		}
+	}
+}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -76,5 +77,28 @@ func TestProbeMonitorValueReadsWithoutArming(t *testing.T) {
 	}
 	if len(ListEventMonitors(RootDB, "u")) != 0 {
 		t.Error("a probe saved a monitor")
+	}
+}
+
+// A standing poll through a key that asks before writes may make a write the
+// owner listed as a read (a search sent as a POST), and no other.
+func TestAPollMakesAListedReadThroughAKeyThatAsksBeforeWrites(t *testing.T) {
+	s := reachFixture(t)
+	if err := s.Save(SecureCredential{Name: "tracker", Type: SecureCredBearer, BaseURL: "https://tracker.invalid", ConfirmWrites: true}, "k"); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SetReadCalls("", "tracker", []string{"POST /search"}); err != nil {
+		t.Fatal(err)
+	}
+	sess := &ToolSession{Username: "root"}
+	_, err := invokeCredentialPoll(sess, "call_tracker", map[string]any{"url": "https://tracker.invalid/issue", "method": "POST", "body": "{}"})
+	if err == nil || !strings.Contains(err.Error(), "asks before") {
+		t.Errorf("a write nobody listed was polled: %v", err)
+	}
+	// The listed read gets past the ask; nothing answers at .invalid, so it
+	// fails there instead.
+	_, err = invokeCredentialPoll(sess, "call_tracker", map[string]any{"url": "https://tracker.invalid/search", "method": "POST", "body": "{}"})
+	if err != nil && strings.Contains(err.Error(), "asks before") {
+		t.Errorf("a listed read was refused as a write: %v", err)
 	}
 }

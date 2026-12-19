@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"io/fs"
 	"mime"
 	"mime/multipart"
 	"net/http"
@@ -14,6 +15,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"sync"
 	"testing"
@@ -2600,6 +2602,129 @@ func TestConfirmWritesAsksOnlyBeforeChanges(t *testing.T) {
 		if td.Tool.Name == "fetch_url_tracker" && !td.NeedsConfirm {
 			t.Error("fetch_url_tracker is not put before the confirm gate")
 		}
+	}
+}
+
+// The administrator's "ask before writes through any API": every key asks
+// before a call that changes something, whatever its own setting, the way
+// Before a write does. Reads still pass, a key that asks before every call
+// still does, and turning it off gives each key back its own setting.
+func TestTheDeploymentMakesEveryKeyAskBeforeWrites(t *testing.T) {
+	s := reachFixture(t)
+	if err := s.Save(SecureCredential{Name: "tracker", Type: SecureCredBearer, BaseURL: "https://tracker.example"}, "k"); err != nil {
+		t.Fatal(err)
+	}
+	quiet := SecureCredential{Name: "tracker"}
+	if deploymentAsksBeforeWrites() || quiet.AsksBefore("POST") || quiet.AsksAtAll() {
+		t.Fatal("off by default, a key set to Never asked")
+	}
+	AuthDB().Set(WebTable, askBeforeAPIWritesKey, "on")
+	if !deploymentAsksBeforeWrites() || !quiet.AsksBeforeWrites() {
+		t.Fatal("the switch is on and a key set to Never does not ask before writes")
+	}
+	for m, want := range map[string]bool{"GET": false, "HEAD": false, "POST": true, "DELETE": true, "": true} {
+		if got := quiet.AsksBefore(m); got != want {
+			t.Errorf("%q: asks=%v, want %v", m, got, want)
+		}
+	}
+	if !quiet.AsksAtAll() {
+		t.Error("a key's tools are not put before the confirm gate")
+	}
+	if !(SecureCredential{RequiresConfirm: true}).AsksBefore("GET") {
+		t.Error("a key that asks before every call stopped asking before reads")
+	}
+	if err := s.PollMayUse("root", "tracker", "POST"); err == nil {
+		t.Error("a standing poll writes through a key that now asks before writes")
+	}
+	for _, td := range s.BuildTools(&ToolSession{Username: "root"}) {
+		if td.Tool.Name == "fetch_url_tracker" && !td.NeedsConfirm {
+			t.Error("fetch_url_tracker is not put before the confirm gate")
+		}
+	}
+	AuthDB().Set(WebTable, askBeforeAPIWritesKey, "off")
+	if quiet.AsksBefore("POST") {
+		t.Error("off again, the key did not get its own setting back")
+	}
+}
+
+// Whether a write asks is decided through AsksBeforeWrites, never by reading
+// the key's own ConfirmWrites, so the administrator's switch reaches every
+// gate. The exceptions are core's own: the method itself, and MCP signing,
+// which the switch leaves out on purpose.
+func TestOnlyCoreReadsAKeysOwnAskBeforeWrites(t *testing.T) {
+	decides := regexp.MustCompile(`\.ConfirmWrites\s*(&&|\|\|)|(&&|\|\||!)\s*[A-Za-z_.()]*\.ConfirmWrites`)
+	allowed := map[string]bool{
+		filepath.Join("core", "secure_api.go"):       true,
+		filepath.Join("core", "secure_api_oauth.go"): true,
+	}
+	root := ".."
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			if name := d.Name(); name == "private" || name == "gohort-desktop" || strings.HasPrefix(name, ".") && path != root {
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		if !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
+		if allowed[rel] {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		if decides.Match(b) {
+			t.Errorf("%s decides on a key's own ConfirmWrites; ask AsksBeforeWrites, which the administrator's switch reaches", rel)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A call the owner listed as one that only reads (a search sent as a POST) is
+// not asked about by a key that asks before writes, judged on everything that
+// could make it a write after all.
+func TestAListedReadIsNotAskedAboutBeforeAWrite(t *testing.T) {
+	c := SecureCredential{Name: "jira", ConfirmWrites: true,
+		ReadCalls: []string{"POST /rest/api/3/search/jql", "POST /rest/api/3/issue/*/view"}}
+	const base = "https://jira.example"
+	for _, tc := range []struct {
+		why, method, url, body string
+		headers                map[string]any
+		asks                   bool
+	}{
+		{"a listed read", "POST", base + "/rest/api/3/search/jql", "{}", nil, false},
+		{"a listed read, by its pattern", "POST", base + "/rest/api/3/issue/ABC-1/view", "", nil, false},
+		{"a read by its method", "GET", base + "/rest/api/3/issue", "", nil, false},
+		{"a write nobody listed", "POST", base + "/rest/api/3/issue", "{}", nil, true},
+		{"a listed path, another method", "PUT", base + "/rest/api/3/search/jql", "", nil, true},
+		{"a template with a parameter in its path", "POST", base + "/rest/api/3/issue/{key}/view", "", nil, true},
+		{"a template with none", "POST", base + "/rest/api/3/search/jql?fields={fields}", "", nil, false},
+		{"a method override in the body", "POST", base + "/rest/api/3/search/jql", `{"_method":"DELETE"}`, nil, true},
+		{"a method override in a header", "POST", base + "/rest/api/3/search/jql", "", map[string]any{"X-HTTP-Method-Override": "DELETE"}, true},
+		{"a method override in the query", "POST", base + "/rest/api/3/search/jql?_method=DELETE", "", nil, true},
+		{"a path that walks elsewhere", "POST", base + "/rest/api/3/issue/../search/jql", "", nil, true},
+		{"an encoded slash", "POST", base + "/rest/api/3/issue/A%2Fdelete/view", "", nil, true},
+	} {
+		if got := c.AsksBeforeCall(tc.method, tc.url, tc.body, tc.headers); got != tc.asks {
+			t.Errorf("%s: asks=%v, want %v", tc.why, got, tc.asks)
+		}
+	}
+	every := c
+	every.ConfirmWrites, every.RequiresConfirm = false, true
+	if !every.AsksBeforeCall("POST", base+"/rest/api/3/search/jql", "{}", nil) {
+		t.Error("a key that asks before every call let a listed read through")
+	}
+	if c.listedRead("GET", base+"/rest/api/3/search/jql", "", nil) {
+		t.Error("a GET is a read by its method, not a listed one")
 	}
 }
 

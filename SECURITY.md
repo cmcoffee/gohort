@@ -142,7 +142,15 @@ take it. What gohort checks:
 - **The sandbox's HTTPS proxy goes only to package registries and trusted sites.** A tunnel
   shows the host and never the method, so a read and an upload look the same. Anything else
   is refused, and queued on an unattended run. An owner's block wins, even over a registry.
-- **A site a credential covers** follows that credential's own "ask before writes" setting.
+- **A site a credential covers** follows that credential's own "Ask me first" setting, and a
+  new credential starts at Never: **a write through a covered host is not asked about by
+  default.** Its owner can set it to ask before writes or before every call, and an
+  administrator can make every credential ask before writes (**Admin → Oversight → Writes
+  Through an API**, off by default). A call the owner listed as one that only reads (a
+  search sent as a POST) is not asked about, but only where the tool fixes the call's
+  address and nothing in it overrides the method. MCP servers are outside that switch:
+  every MCP request is a POST, reads included, so it is the server's tools whose names
+  suggest a change that ask in the chat instead.
 - **Raw sockets** are closed to shell tools by default (`tune_shell_network_closed`). A tool
   that declares `raw_network` asks before it runs in a chat; attaching it to an agent is the
   approval for unattended runs.

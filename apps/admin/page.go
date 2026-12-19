@@ -71,7 +71,7 @@ var adminLayout = []struct {
 	// shared, and what users have built.
 	{"Oversight", []string{
 		"Rules", "Channel Wake Rules", "Deployment Security",
-		"Agent Capabilities: Outward & Spending", "Sites Agents May Send To", "Package Sources", "Outbound Record",
+		"Agent Capabilities: Outward & Spending", "Writes Through an API", "Sites Agents May Send To", "Package Sources", "Outbound Record",
 		"Requests to Share", "Shared With Everyone",
 		"User-Owned Agents", "User-Owned Pipelines", "User-Owned Machines",
 	}},

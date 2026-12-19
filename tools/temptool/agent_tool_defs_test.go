@@ -413,6 +413,32 @@ func TestTempToolNeedsConfirmCredentialTier(t *testing.T) {
 	}
 }
 
+// With the administrator's ask before writes on, a tool that writes through a
+// key set to Never is put before the confirm gate, and one that only reads is
+// not.
+func TestTheDeploymentsAskBeforeWritesGatesAToolThatWrites(t *testing.T) {
+	store := &DBase{Store: kvlite.MemStore()}
+	prev := AuthDB
+	AuthDB = func() Database { return store }
+	defer func() { AuthDB = prev }()
+	if err := Secure().Save(SecureCredential{Name: "quiet_api", Type: SecureCredBearer,
+		BaseURL: "https://api.example.com"}, "tok"); err != nil {
+		t.Fatal(err)
+	}
+	writes := &TempTool{Mode: TempToolModeAPI, Credential: "quiet_api", Method: "POST"}
+	reads := &TempTool{Mode: TempToolModeAPI, Credential: "quiet_api", Method: "GET"}
+	if tempToolNeedsConfirm(writes) {
+		t.Fatal("off, a write through a key set to Never was gated")
+	}
+	store.Set(WebTable, "ask_before_api_writes", "on")
+	if !tempToolNeedsConfirm(writes) {
+		t.Error("on, a write through a key set to Never is not gated")
+	}
+	if tempToolNeedsConfirm(reads) {
+		t.Error("on, a read was gated")
+	}
+}
+
 // A tool on the user's OWN credential takes that credential's tier. Only global
 // credentials were looked at, so it was never found, failed closed, and asked
 // before every call; test would not live-probe it either.

@@ -458,7 +458,10 @@ func (s *SecureAPI) AuthorizeRequestAs(user, credName string, req *http.Request)
 		return fmt.Errorf("credential %q was lent to you for reads, and every MCP request is a POST: ask %s for a read-write share", credName, c.Owner)
 	case len(c.AllowedMethods) > 0 && !credSliceHas(c.AllowedMethods, http.MethodPost):
 		return fmt.Errorf("credential %q does not allow POST, and every MCP request is one", credName)
-	case c.AsksBefore(http.MethodPost):
+	// The key's own setting, not the deployment's ask before writes: MCP
+	// servers are outside that switch (SECURITY.md), and the server's tools
+	// that change something ask in the chat on their own.
+	case c.RequiresConfirm || c.ConfirmWrites:
 		return fmt.Errorf("credential %q asks before writes, and every MCP request is a POST, its reads included: the server's tools that change something ask in the chat instead, so turn the credential's asking off to use it here", credName)
 	}
 	if req == nil || req.URL == nil {

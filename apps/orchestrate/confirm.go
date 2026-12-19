@@ -173,6 +173,31 @@ func callMayWrite(tt *TempTool, action, name, args string) bool {
 	return true
 }
 
+// credentialAsksAbout reports whether credential c asks before this call.
+// Where the tool fixes the call's address, it is judged on the tool's own
+// templates, so a write the owner listed as a read (a search sent as a POST)
+// passes. A call whose address the model writes (fetch_url_<key>) is judged by
+// whether it may write, and its real address is judged where it is sent
+// without a gate (fetch_url's route, a script's fetch).
+func credentialAsksAbout(c SecureCredential, tt *TempTool, action, args string, writes bool) bool {
+	if tt != nil {
+		switch tt.Mode {
+		case TempToolModeAPI:
+			return c.AsksBeforeCall(methodOrGET(tt.Method), tt.CommandTemplate, tt.BodyTemplate, nil)
+		case TempToolModeToolbox:
+			if action == "" {
+				action = argFromPreview(args, "action")
+			}
+			for _, a := range tt.Actions {
+				if a.Name == action && strings.TrimSpace(a.URLTemplate) != "" {
+					return c.AsksBeforeCall(methodOrGET(a.Method), a.URLTemplate, a.BodyTemplate, nil)
+				}
+			}
+		}
+	}
+	return c.RequiresConfirm || (c.AsksBeforeWrites() && writes)
+}
+
 // methodOrGET is a method, GET when none is given (dispatch's default).
 func methodOrGET(m string) string {
 	if strings.TrimSpace(m) == "" {
@@ -312,7 +337,7 @@ func (t *chatTurn) confirmFuncForAsks(sess *ToolSession, asks ...func(string) bo
 		writes := callMayWrite(tt, action, name, args)
 		var cred string
 		for _, cn := range credentialsForToolCall(sess, name) {
-			if c, ok := Secure().Resolve(cn, t.user); ok && (c.RequiresConfirm || (c.ConfirmWrites && writes)) {
+			if c, ok := Secure().Resolve(cn, t.user); ok && credentialAsksAbout(c, tt, action, args, writes) {
 				cred = cn
 				break
 			}

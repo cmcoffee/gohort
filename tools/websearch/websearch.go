@@ -370,7 +370,10 @@ func (t *FetchURLTool) runImpl(args map[string]any, sess *ToolSession) (string, 
 			if method == "" {
 				method = "GET"
 			}
-			if c, ok := Secure().Resolve(credName, sess.Username); ok && c.AsksBefore(method) {
+			// A write the key's owner listed as a read (a search sent as a
+			// POST) is judged on the address and body it goes out with.
+			hdrs, _ := args["request_headers"].(map[string]any)
+			if c, ok := Secure().Resolve(credName, sess.Username); ok && c.AsksBeforeCall(method, target, StringArg(args, "body"), hdrs) {
 				return "", fmt.Errorf("this host is served by credential %q, which asks before %s calls: use fetch_url_%s, which asks the user first", credName, strings.ToUpper(method), credName)
 			}
 			out, derr := Secure().DispatchToolCallArgs(sess, credName, args)

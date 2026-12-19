@@ -132,7 +132,7 @@ func invokeCredentialPoll(sess *ToolSession, toolName string, toolArgs map[strin
 		if Secure().EffectiveSecured(c, sessUsername(sess)) {
 			return "", fmt.Errorf("credential %q is SECURED: a standing poll cannot use it; poll through a tool bound to it instead", credName)
 		}
-		if c.AsksBefore(method) {
+		if c.AsksBeforeCall(method, StringArg(toolArgs, "url"), StringArg(toolArgs, "body"), nil) {
 			// Nobody is there to ask: a poll never spends a key its owner
 			// wanted to approve call by call.
 			return "", fmt.Errorf("credential %q asks before %s calls, and a standing poll runs with nobody there to ask", credName, strings.ToUpper(method))

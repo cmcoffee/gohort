@@ -461,7 +461,7 @@ func tempToolNeedsConfirm(tt *TempTool, user ...string) bool {
 	}
 	if cred := strings.TrimSpace(tt.Credential); cred != "" {
 		if c, ok := Secure().Resolve(cred, owner); ok {
-			return c.RequiresConfirm || (c.ConfirmWrites && tempToolMayWrite(tt))
+			return c.RequiresConfirm || (c.AsksBeforeWrites() && tempToolMayWrite(tt))
 		}
 		return true // credential named but not resolvable — fail closed
 	}

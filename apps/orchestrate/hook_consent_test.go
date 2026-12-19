@@ -152,6 +152,87 @@ func TestConfirmWritesInChat(t *testing.T) {
 	}
 }
 
+// A call the key's owner listed as one that only reads (a search sent as a
+// POST) does not wait for them, where the tool fixes the call's address: in
+// an unattended run and in the chat alike. A parameter in the path, or an
+// address the model writes, still waits.
+func TestAListedReadDoesNotWaitForTheOwner(t *testing.T) {
+	store := &DBase{Store: kvlite.MemStore()}
+	prev := AuthDB
+	AuthDB = func() Database { return store }
+	t.Cleanup(func() { AuthDB = prev })
+	if err := Secure().Save(SecureCredential{Name: "tracker", Type: SecureCredBearer, BaseURL: "https://tracker.example", ConfirmWrites: true}, "k"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Secure().SetReadCalls("", "tracker", []string{"POST /search", "POST /issue/*/view"}); err != nil {
+		t.Fatal(err)
+	}
+	sess := &ToolSession{Username: "alice"}
+	sess.TempTools = []*TempTool{
+		{Name: "tracker_box", Mode: TempToolModeToolbox, Credential: "tracker", Actions: []TempToolAction{
+			{Name: "search", Method: "POST", URLTemplate: "https://tracker.example/search"},
+			{Name: "view", Method: "POST", URLTemplate: "https://tracker.example/issue/{id}/view"},
+			{Name: "close", Method: "POST", URLTemplate: "https://tracker.example/issue/close"},
+		}},
+		{Name: "tracker_find", Mode: TempToolModeAPI, Credential: "tracker", Method: "POST", CommandTemplate: "https://tracker.example/search"},
+	}
+	g := &autonomousGate{app: &OrchestrateApp{AppCore: AppCore{DB: &DBase{Store: kvlite.MemStore()}}}, owner: "alice", sess: sess, auto: map[string]bool{}}
+	turn := &chatTurn{user: "alice"}
+	chat := turn.confirmFuncFor(sess)
+	for _, c := range []struct {
+		name, args string
+		waits      bool
+	}{
+		{"tracker_box", "action: search", false},
+		{"tracker_find", "", false},
+		{"tracker_box", "action: view", true},
+		{"tracker_box", "action: close", true},
+		{"fetch_url_tracker", "method: POST\nurl: https://tracker.example/search", true},
+	} {
+		if got := g.writeWaitsForOwner(c.name, c.args); got != c.waits {
+			t.Errorf("unattended %s %q: waits=%v, want %v", c.name, c.args, got, c.waits)
+		}
+		// Nobody is watching this chat, so a call that asks is refused.
+		if got := !chat(c.name, c.args); got != c.waits {
+			t.Errorf("chat %s %q: asked=%v, want %v", c.name, c.args, got, c.waits)
+		}
+	}
+}
+
+// The administrator's ask before writes reaches a key set to Never: in an
+// unattended run its write waits for the owner and its read does not, and in
+// the chat its write asks.
+func TestTheDeploymentsAskBeforeWritesReachesEveryKey(t *testing.T) {
+	store := &DBase{Store: kvlite.MemStore()}
+	prev := AuthDB
+	AuthDB = func() Database { return store }
+	t.Cleanup(func() { AuthDB = prev })
+	if err := Secure().Save(SecureCredential{Name: "quiet", Type: SecureCredBearer, BaseURL: "https://quiet.example"}, "k"); err != nil {
+		t.Fatal(err)
+	}
+	sess := &ToolSession{Username: "alice"}
+	sess.TempTools = []*TempTool{{Name: "quiet_box", Mode: TempToolModeToolbox, Credential: "quiet",
+		Actions: []TempToolAction{{Name: "list"}, {Name: "close", Method: "DELETE"}}}}
+	g := &autonomousGate{app: &OrchestrateApp{AppCore: AppCore{DB: &DBase{Store: kvlite.MemStore()}}}, owner: "alice", sess: sess, auto: map[string]bool{}}
+	chat := (&chatTurn{user: "alice"}).confirmFuncFor(sess)
+	if g.writeWaitsForOwner("quiet_box", "action: close") || !chat("quiet_box", "action: close") {
+		t.Fatal("off, a key set to Never asked before a write")
+	}
+	store.Set(WebTable, "ask_before_api_writes", "on")
+	if !g.writeWaitsForOwner("quiet_box", "action: close") {
+		t.Error("a write through a key set to Never went out unattended with the switch on")
+	}
+	if g.writeWaitsForOwner("quiet_box", "action: list") {
+		t.Error("a read waited")
+	}
+	if chat("quiet_box", "action: close") {
+		t.Error("a write through a key set to Never went through the chat unasked with the switch on")
+	}
+	if !chat("quiet_box", "action: list") {
+		t.Error("a read was stopped in the chat")
+	}
+}
+
 // A run nobody is watching (a channel message, a delegated or pipeline run
 // with no viewer) asks through the owner's unattended gate: a call the
 // credential asks about is queued, not let through, and the owner's

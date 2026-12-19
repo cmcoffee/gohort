@@ -60,3 +60,44 @@ func TestAPISecurityPanel(t *testing.T) {
 		t.Fatalf("agents with none picked was not refused: %d", code)
 	}
 }
+
+// With the administrator's ask before writes on, a key's Security says so
+// beside Ask me first, and a key set to Never keeps Never for when it is
+// turned off: the note is shown, never saved.
+func TestAPISecuritySaysTheDeploymentAsksBeforeWrites(t *testing.T) {
+	app, req := authedExtensions(t)
+	r := req("POST", "/api/credentials")
+	r.Body = readCloser(`{"name":"weather","type":"bearer","base_url":"https://w.test","secret":"k"}`)
+	w := httptest.NewRecorder()
+	serve(app)(w, r)
+	if w.Code >= 300 {
+		t.Fatalf("create: %d %s", w.Code, w.Body.String())
+	}
+	view := func() apiSecurity {
+		t.Helper()
+		w := httptest.NewRecorder()
+		serve(app)(w, req("GET", "/api/credentials?name=weather&view=security"))
+		var got apiSecurity
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if view().DeploymentAsks {
+		t.Fatal("off, the panel says the administrator asks before writes")
+	}
+	AuthDB().Set(WebTable, "ask_before_api_writes", "on")
+	got := view()
+	if !got.DeploymentAsks || got.Ask != "never" {
+		t.Fatalf("on, the panel should say so and keep the key's own Never: %+v", got)
+	}
+	shown := false
+	for _, f := range apiSecurityFields() {
+		if f.ShowWhen == "deployment_asks" && f.Type == "header" {
+			shown = true
+		}
+	}
+	if !shown {
+		t.Error("nothing on the panel is shown when the administrator asks before writes")
+	}
+}

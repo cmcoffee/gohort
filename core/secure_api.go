@@ -2813,17 +2813,86 @@ func toolCallHeaderArgs(headers map[string]string) map[string]any {
 	return out
 }
 
+// askBeforeAPIWritesKey is the deployment's "ask before writes through any
+// API" switch, in the auth database's web table: "on" or "off". Set on the
+// admin page (Oversight); off, and so each key's own setting, by default.
+const askBeforeAPIWritesKey = "ask_before_api_writes"
+
+// DeploymentAsksBeforeWrites reports whether the administrator has every API
+// key ask before a call that changes something, whatever the key's own
+// setting. A floor: a key set to ask before every call still does.
+func (s *SecureAPI) DeploymentAsksBeforeWrites() bool { return deploymentAsksBeforeWrites() }
+
+func deploymentAsksBeforeWrites() bool {
+	if AuthDB == nil {
+		return false
+	}
+	db := AuthDB()
+	if db == nil {
+		return false
+	}
+	var v string
+	db.Get(WebTable, askBeforeAPIWritesKey, &v)
+	return v == "on"
+}
+
+// AsksBeforeWrites reports whether a call through c that changes something
+// is asked about first: the key's own setting, or the deployment's.
+func (c SecureCredential) AsksBeforeWrites() bool {
+	return c.ConfirmWrites || deploymentAsksBeforeWrites()
+}
+
 // AsksBefore reports whether a call with this HTTP method through c must be
 // approved first: every call when RequiresConfirm, a call that changes
-// something when ConfirmWrites. An unknown method ("") is read as a change,
-// since it could be one.
+// something when it asks before writes. An unknown method ("") is read as a
+// change, since it could be one. Where the call's address is known,
+// AsksBeforeCall also passes the calls the owner listed as reads.
 func (c SecureCredential) AsksBefore(method string) bool {
-	return c.RequiresConfirm || (c.ConfirmWrites && IsWriteMethod(method))
+	return c.RequiresConfirm || (c.AsksBeforeWrites() && IsWriteMethod(method))
+}
+
+// AsksBeforeCall is AsksBefore for one call whose address is known: a write
+// the owner listed as one that only reads (ReadCalls, a search sent as a
+// POST) is not asked about. rawURL may be a tool's URL template, which
+// counts as a listed read only with no {parameter} in its path: a value
+// there could walk the path to another endpoint at the server. A body or a
+// header that overrides the method is never a read.
+func (c SecureCredential) AsksBeforeCall(method, rawURL, body string, headers map[string]any) bool {
+	if !c.AsksBefore(method) {
+		return false
+	}
+	return c.RequiresConfirm || !c.listedRead(method, rawURL, body, headers)
+}
+
+// listedRead reports whether a call through c is one its owner listed as a
+// read although it is sent as a write (ReadCalls), judged on everything that
+// could make it a write after all: a {parameter} in a template's path, a
+// method override in the body, the query or a header, a path that could mean
+// another endpoint at the server. A GET, HEAD or OPTIONS is not "listed": it
+// reads by its method, which AsksBefore already says.
+func (c SecureCredential) listedRead(method, rawURL, body string, headers map[string]any) bool {
+	if !IsWriteMethod(method) {
+		return false
+	}
+	path := rawURL
+	if i := strings.IndexAny(path, "?#"); i >= 0 {
+		path = path[:i]
+	}
+	if strings.ContainsAny(path, "{}") || bodyOverridesMethod(method, body) {
+		return false
+	}
+	for k := range headers {
+		switch strings.ToLower(strings.TrimSpace(k)) {
+		case "x-http-method-override", "x-http-method", "x-method-override":
+			return false
+		}
+	}
+	return credentialCallReads(c, method, rawURL)
 }
 
 // AsksAtAll reports whether any call through c may need approval: the flag a
 // tool on it carries so the confirm gate is consulted per call.
-func (c SecureCredential) AsksAtAll() bool { return c.RequiresConfirm || c.ConfirmWrites }
+func (c SecureCredential) AsksAtAll() bool { return c.RequiresConfirm || c.AsksBeforeWrites() }
 
 // IsWriteMethod reports whether an HTTP method changes something: anything but
 // GET, HEAD and OPTIONS, including an unknown or templated one.

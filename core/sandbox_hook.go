@@ -1121,7 +1121,7 @@ func (h *SandboxHook) relayGit(conn net.Conn, req *http.Request) {
 		resp *http.Response
 		done func(int64)
 	)
-	credName, refusal := h.credentialRoute(rawURL, http.MethodGet)
+	credName, refusal := h.credentialRoute(rawURL, http.MethodGet, "", nil)
 	switch {
 	case refusal != "":
 		fail(http.StatusForbidden, refusal)
@@ -1384,7 +1384,7 @@ func (h *SandboxHook) handleDescribe(conn net.Conn, params map[string]interface{
 // that asks before some calls. One decision for every path a sandboxed
 // request takes (a script's fetch, curl, the git relay), so none of them is
 // a way around another.
-func (h *SandboxHook) credentialRoute(rawURL, method string) (credName, refusal string) {
+func (h *SandboxHook) credentialRoute(rawURL, method, body string, headers map[string]any) (credName, refusal string) {
 	user := sessUsername(h.Sess)
 	credName, rerr := Secure().autoRouteFor(h.Sess, rawURL)
 	switch {
@@ -1404,7 +1404,7 @@ func (h *SandboxHook) credentialRoute(rawURL, method string) (credName, refusal 
 		// credential is denied for this agent is blocked, not routed, so a
 		// script can't bypass the scope pill by fetching the host directly.
 		return "", "fetch blocked: host is served by credential \"" + credName + "\", which this agent is not allowed to use (revoked in its credential scope)"
-	case credentialAsksBefore(credName, user, method):
+	case credentialAsksBefore(credName, user, method, rawURL, body, headers):
 		// A credential that asks before this call is not reached by a
 		// plain fetch, which no consent gate sees: a tool declares
 		// fetch_via for it, and the call is confirmed like the tool's own.
@@ -1501,7 +1501,7 @@ func (h *SandboxHook) handleFetch(conn net.Conn, params map[string]interface{}) 
 	// scoped behind a credential. Only hosts covered by NO credential fall
 	// through to the SSRF refusal.
 	if h != nil && h.Sess != nil {
-		if credName, refusal := h.credentialRoute(rawURL, hookMethod(params)); refusal != "" {
+		if credName, refusal := h.credentialRoute(rawURL, hookMethod(params), hookBody(params), hookHeaders(params)); refusal != "" {
 			writeHookError(conn, refusal)
 			return
 		} else if credName != "" {
@@ -3531,9 +3531,21 @@ const tuneMacPersonalReadsClosed = "tune_mac_sandbox_personal_reads_closed"
 
 // credentialAsksEachCall reports whether the credential a name resolves to
 // for user is set to ask before every call.
-func credentialAsksBefore(name, user, method string) bool {
+func credentialAsksBefore(name, user, method, rawURL, body string, headers map[string]any) bool {
 	c, ok := Secure().Resolve(name, user)
-	return ok && c.AsksBefore(method)
+	return ok && c.AsksBeforeCall(method, rawURL, body, headers)
+}
+
+// hookBody and hookHeaders are a script request's body and headers, as its
+// fetch sends them.
+func hookBody(params map[string]interface{}) string {
+	b, _ := params["body"].(string)
+	return b
+}
+
+func hookHeaders(params map[string]interface{}) map[string]any {
+	h, _ := params["headers"].(map[string]interface{})
+	return h
 }
 
 // hookMethod is a script request's HTTP method, GET when it names none.

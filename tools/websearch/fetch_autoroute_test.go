@@ -104,3 +104,38 @@ func TestFetchURLPutsAnUncoveredWriteToTheOwner(t *testing.T) {
 		t.Fatalf("out %q err %v held %v", out, err, held)
 	}
 }
+
+// fetch_url to a host whose key asks before writes: a write the owner listed
+// as a read (a search sent as a POST) goes through the key on the address
+// and body it is sent with; any other write is pointed at the key's own tool,
+// which asks.
+func TestFetchURLSendsAListedReadThroughAKeyThatAsksBeforeWrites(t *testing.T) {
+	secStore := &DBase{Store: kvlite.MemStore()}
+	prev := AuthDB
+	AuthDB = func() Database { return secStore }
+	defer func() { AuthDB = prev }()
+	if err := Secure().Save(SecureCredential{Name: "tracker", Type: SecureCredBearer,
+		BaseURL: "https://tracker.invalid", ConfirmWrites: true}, "tok"); err != nil {
+		t.Fatal(err)
+	}
+	if err := Secure().SetReadCalls("", "tracker", []string{"POST /search"}); err != nil {
+		t.Fatal(err)
+	}
+	tool := &FetchURLTool{}
+	sess := &ToolSession{Username: "alice"}
+	asked := func(args map[string]any) bool {
+		_, err := tool.runImpl(args, sess)
+		return err != nil && strings.Contains(err.Error(), "which asks before")
+	}
+	if !asked(map[string]any{"url": "https://tracker.invalid/issue", "method": "POST", "body": "{}"}) {
+		t.Error("a write nobody listed went out through fetch_url")
+	}
+	if !asked(map[string]any{"url": "https://tracker.invalid/search", "method": "POST", "body": "{}",
+		"request_headers": map[string]any{"X-HTTP-Method-Override": "DELETE"}}) {
+		t.Error("a listed read made a write by its header went out through fetch_url")
+	}
+	// Nothing answers at .invalid, so a listed read fails there, past the ask.
+	if asked(map[string]any{"url": "https://tracker.invalid/search", "method": "POST", "body": "{}"}) {
+		t.Error("a listed read was pointed at the asking tool")
+	}
+}
