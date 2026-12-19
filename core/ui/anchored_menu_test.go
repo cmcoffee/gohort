@@ -502,6 +502,13 @@ var t4 = node('button'); body.appendChild(t4);
 var dd4 = window.uiDropdown(t4, {fill: function(b) { var x = node('button'); b.appendChild(x); }});
 t4.fire('click'); dd4.box().fire('click', {target: dd4.box().children[0]});
 check(!dd4.isOpen(), 'a button in a menu fill did not close it');
+// Except one that opens a menu of its own: that menu opens from inside this
+// one, which stays open beneath it.
+var t5 = node('button'); body.appendChild(t5);
+var dd5 = window.uiDropdown(t5, {fill: function(b) { var x = node('button'); x.setAttribute('aria-haspopup', 'menu'); b.appendChild(x); }});
+t5.fire('click'); dd5.box().fire('click', {target: dd5.box().children[0]});
+check(dd5.isOpen(), 'a button that opens its own menu closed the menu it sits in');
+dd5.close();
 
 // uiActionMenu: the gear's items run their action or go to their page.
 var got = null;
@@ -556,6 +563,8 @@ func TestTheHeaderAndSuggestionMenusAreDropdowns(t *testing.T) {
 		{"30_agent_loop_panel.js", "ui-side-menu"},
 		{"00_prelude.js", "ui-side-menu"},
 		{"10_basics.js", "ui-row-menu"},
+		{"70_misc.js", "ui-wb-menu"},
+		{"99_epilogue.js", "ui-page-tabs-menu"},
 	} {
 		src := readRuntimeFile(t, m.file)
 		at := strings.Index(src, "className: '"+m.class+"'")
@@ -575,6 +584,17 @@ func TestTheHeaderAndSuggestionMenusAreDropdowns(t *testing.T) {
 	}
 	if strings.Contains(readRuntimeFile(t, "71_notice_bell.js"), "document.addEventListener('click'") {
 		t.Error("the bell still listens for a click elsewhere itself; the dropdown does that")
+	}
+	// The two overflow menus keep the items that moved in a holder of their
+	// own between openings (the workbench's enable pass reaches the toolbar's
+	// there); each opening puts the holder in the box.
+	for file, want := range map[string]string{
+		"70_misc.js":     "className: 'ui-wb-menu ui-wb-more-menu', fill: function(box) { box.appendChild(moreMenu); }});",
+		"99_epilogue.js": "className: 'ui-page-tabs-menu', fill: function(box) { box.appendChild(menu); }})",
+	} {
+		if !strings.Contains(readRuntimeFile(t, file), want) {
+			t.Errorf("%s: the overflow menu does not put its holder in the dropdown's box", file)
+		}
 	}
 	pl := readRuntimeFile(t, "40_pipeline_panel.js")
 	if strings.Contains(pl, "prefillMenu.style.display") || strings.Contains(pl, "ui-pl-prefill-item") {

@@ -131,7 +131,9 @@ func TestWorkbenchToolbarOverflowsOnAPhone(t *testing.T) {
 		t.Error("the More button must be exempt from selection gating")
 	}
 	phone := regexp.MustCompile(`(?s)@media \(max-width: 700px\) \{\s*\.ui-wb \{.*?\n\}`).FindString(runtimeCSS)
-	if !strings.Contains(phone, ".ui-wb-actions { flex-wrap: nowrap; overflow: hidden; }") {
+	// Scoped under .ui-wb: the base .ui-wb-actions rule comes later in the
+	// file, and at equal weight it won and the bar wrapped instead.
+	if !strings.Contains(phone, ".ui-wb .ui-wb-actions { flex-wrap: nowrap; overflow: hidden; }") {
 		t.Error("on a phone the toolbar must hold one row for the overflow to measure against")
 	}
 }

@@ -32,29 +32,35 @@ components.workbench_panel({
   viewer_actions: [{label: 'Revise', kind: 'menu', children: [
     {label: 'Check', kind: 'client', url: 'x'},
     {label: 'Waiting', kind: 'client', url: 'y', only_if: 'waiting', count_field: 'waiting'},
+  ]}, {label: 'Library', kind: 'menu', scope: 'library', children: [
+    {label: 'Import', kind: 'client', url: 'imp', confirm: 'Import?'},
   ]}],
 });
+// A library menu's items take its scope, so they run with nothing open (here
+// as far as their confirm; an item without the scope stops before it).
+var asked = [];
+window.uiConfirm = function(q) { asked.push(q); return new Promise(function() {}); };
+var lib = menus.filter(function(x) { return x.trigger.textContent === 'Library ▾'; })[0];
+if (!lib) throw new Error('no Library menu');
+lib.opts.items()[0].onClick();
+if (asked.join() !== 'Import?') throw new Error('a library item did not run with nothing open: ' + asked.join());
 var m = menus.filter(function(x) { return x.trigger.textContent === 'Revise ▾'; })[0];
 if (!m) throw new Error('no Revise menu');
-var check = m.menu.children[0], waiting = m.menu.children[1];
-function openMenu() { if (m.trigger.on.click) { m.trigger.on.click({stopPropagation: function(){}}); m.trigger.on.click({stopPropagation: function(){}}); } }
+// What the menu lists when it opens: its items are made then, from the
+// record open at that moment.
+function shown() { return m.opts.items().map(function(it) { return it.label; }).join(','); }
 
 if (typeof window.uiWorkbenchOpen !== 'function') throw new Error('no window.uiWorkbenchOpen');
 Promise.resolve()
   .then(function() { window.uiWorkbenchOpen('busy'); return tick(); })
   .then(function() {
     if (fetched.indexOf('doc?id=busy') < 0) throw new Error('uiWorkbenchOpen fetched ' + fetched.join(','));
-    openMenu();
-    if (waiting.style.display === 'none') throw new Error('hidden while the record holds some');
-    if (waiting.textContent !== 'Waiting (3)') throw new Error('label ' + waiting.textContent);
-    if (check.style.display === 'none' || check.textContent !== 'Check') throw new Error('an ordinary item changed');
+    if (shown() !== 'Check,Waiting (3)') throw new Error('with some waiting the menu lists ' + shown());
     window.uiWorkbenchOpen('idle');
     return tick();
   })
   .then(function() {
-    openMenu();
-    if (waiting.style.display !== 'none') throw new Error('shown while the record holds none');
-    if (waiting.textContent !== 'Waiting') throw new Error('a zero count shows: ' + waiting.textContent);
+    if (shown() !== 'Check') throw new Error('with none waiting the menu lists ' + shown());
     console.log('OK');
   })
   .catch(function(e) { console.log('FAIL ' + e.message); });
@@ -100,9 +106,9 @@ global.document = {
 var menus = [], listeners = {};
 global.window = {
   addEventListener: function(k, fn) { (listeners[k] = listeners[k] || []).push(fn); },
-  uiAnchorMenu: function(trigger, menu) {
+  uiDropdown: function(trigger, opts) {
     var open = false;
-    menus.push({trigger: trigger, menu: menu});
+    menus.push({trigger: trigger, opts: opts});
     return {open: function() { open = true; }, close: function() { open = false; },
             toggle: function() { open = !open; }, isOpen: function() { return open; }};
   }};

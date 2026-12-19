@@ -75,7 +75,7 @@ global.document = {
   querySelector: function() { return null; }, querySelectorAll: function() { return []; },
 };
 global.window = {addEventListener: function(k, fn) { (global.winOn = global.winOn || {})[k] = fn; },
-  uiAnchorMenu: function() {
+  uiDropdown: function() {
     var open = false;
     return {open: function() { open = true; }, close: function() { open = false; },
             toggle: function() { open = !open; }, isOpen: function() { return open; }};

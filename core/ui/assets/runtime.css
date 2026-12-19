@@ -430,12 +430,9 @@ select:-webkit-autofill {
   font: inherit; font-size: var(--fs-sm); background: transparent; border: none; cursor: pointer;
 }
 .ui-page-tab-caret { color: var(--text-mute); }
-.ui-page-tabs-menu {
-  min-width: 10rem; max-width: calc(100vw - 8px);
-  flex-direction: column; gap: 0.1rem; padding: 0.25rem;
-  background: var(--bg-1); border: 1px solid var(--border);
-  border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.4);
-}
+/* A uiDropdown (placed and drawn by it), holding the tabs that moved. */
+.ui-dropdown.ui-page-tabs-menu { gap: 0.1rem; padding: 0.25rem; }
+.ui-page-tabs-items { display: contents; }
 .ui-page-tabs-menu .ui-page-tab { color: var(--text); padding: 0.45rem 0.7rem; border: none; border-radius: var(--btn-radius); }
 .ui-page-tabs-menu .ui-page-tab:hover { background: var(--bg-2); }
 .ui-page-tabs-menu .ui-page-tab.active::before { display: none; }
@@ -1078,8 +1075,10 @@ select:-webkit-autofill {
 
   .ui-wb-viewer-body { padding: 0.9rem 1rem; }
   /* One row; what does not fit moves into the bar's More menu (the runtime
-   * measures and moves it). */
-  .ui-wb-actions { flex-wrap: nowrap; overflow: hidden; }
+   * measures and moves it). Under .ui-wb so it outranks the base rule, which
+   * comes later in this file: at equal weight that one won, the bar wrapped,
+   * and nothing ever overflowed into More. */
+  .ui-wb .ui-wb-actions { flex-wrap: nowrap; overflow: hidden; }
   .ui-wb-close {
     display: inline-flex; align-items: center; justify-content: center;
     background: transparent; color: var(--text-mute);
@@ -1150,19 +1149,11 @@ select:-webkit-autofill {
 }
 .ui-wb-more-menu .ui-wb-action-btn:hover:not(:disabled) { background: var(--bg-2); border-color: transparent; }
 .ui-wb-more-menu .ui-wb-action-wrap { display: flex; }
-/* Placed by uiAnchorMenu, so nothing here positions it. */
-.ui-wb-menu {
-  min-width: 160px; max-width: calc(100vw - 8px);
-  background: var(--bg-1); border: 1px solid var(--border);
-  border-radius: 8px; box-shadow: 0 4px 12px rgba(0,0,0,0.4);
-  padding: 0.25rem; display: flex; flex-direction: column;
-}
-.ui-wb-menu-item {
-  background: transparent; border: none; color: var(--text);
-  text-align: left; padding: 0.45rem 0.7rem; border-radius: var(--btn-radius);
-  font-family: inherit; font-size: var(--fs-sm); cursor: pointer; white-space: nowrap;
-}
-.ui-wb-menu-item:hover { background: var(--bg-2); color: var(--text-hi); }
+/* The toolbar's menus: uiDropdowns (placed and drawn by it). The phone's More
+ * menu holds the buttons that moved, kept in .ui-wb-more-items between
+ * openings. */
+.ui-dropdown.ui-wb-menu { min-width: 160px; padding: 0.25rem; }
+.ui-wb-more-items { display: contents; }
 .ui-wb-hist-row { display: flex; align-items: center; gap: 0.6rem; padding: 0.5rem 0; border-bottom: 1px solid var(--border); }
 .ui-wb-hist-meta { flex: 1 1 auto; min-width: 0; display: flex; flex-direction: column; gap: 0.1rem; }
 .ui-wb-hist-note { font-size: var(--fs-sm); color: var(--text); }
@@ -7607,7 +7598,7 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
     min-width: var(--btn-h-sm); min-height: var(--btn-h-sm);
   }
   /* Rows in a menu or a list of choices: the full tap size. */
-  :is(.ui-wb-menu-item, .ui-side-menu-item, .ui-dropdown-item,
+  :is(.ui-side-menu-item, .ui-dropdown-item,
       .ui-form-nav-item, .ui-secnav-item, .ui-toolbar-menu > button,
       .ui-channel-row) {
     min-height: var(--tap, 44px);

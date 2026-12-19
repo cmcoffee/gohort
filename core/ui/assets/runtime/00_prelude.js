@@ -1689,10 +1689,12 @@
       if (typeof opts.fill === 'function') {
         opts.fill(b, dd);
         // Buttons a fill puts in a menu are its choices: one pressed is chosen.
+        // Not one that opens a menu of its own (aria-haspopup): that opens
+        // from inside this one, which stays open beneath it.
         if (role === 'menu') b.addEventListener('click', function(ev) {
           var t = ev.target;
           while (t && t !== b && !(t.tagName === 'BUTTON' || t.tagName === 'A')) t = t.parentNode;
-          if (t && t !== b) setTimeout(function() { dd.close(); }, 0);
+          if (t && t !== b && !(t.getAttribute && t.getAttribute('aria-haspopup'))) setTimeout(function() { dd.close(); }, 0);
         });
       } else {
         var list = typeof opts.items === 'function' ? opts.items() : opts.items;

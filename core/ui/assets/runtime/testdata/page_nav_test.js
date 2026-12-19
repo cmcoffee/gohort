@@ -72,13 +72,18 @@ if (from < 0 || to < from) { console.log('FAIL navStrip moved in 99_epilogue.js'
 function strip(nav, extraWin) {
   var doc = mkNode('document');
   var observed = null;
-  var menuOpen = false, menuEl = null;
+  var menuOpen = false, menuEl = null, dropdownFor = null, ddApi = null;
   var win = {
     addEventListener: function () {},
     ResizeObserver: function (cb) { observed = cb; this.observe = function () {}; },
-    uiAnchorMenu: function (toggle, menu) {
-      menuEl = menu;
-      return {
+    // The dropdown is the toolkit's, driven in its own test. Here: what the
+    // strip hands it, and the holder its fill puts in the box.
+    uiDropdown: function (toggle, opts) {
+      dropdownFor = toggle;
+      var box = mkNode('div');
+      opts.fill(box);
+      menuEl = box._kids[0];
+      return ddApi = {
         isOpen: function () { return menuOpen; },
         open: function () { menuOpen = true; },
         close: function () { menuOpen = false; },
@@ -106,6 +111,8 @@ function strip(nav, extraWin) {
     shown: function () { return row._kids.filter(function (k) { return k !== more; }).map(text); },
     folded: function () { return menuEl._kids.map(text); },
     menuOpen: function () { return menuOpen; },
+    dropdownFor: function () { return dropdownFor; },
+    open: function () { ddApi.open(); },
   };
 }
 
@@ -135,16 +142,11 @@ l.resize(200);
 check('a current tab at the end stays, and the ones before it fold', l.shown().indexOf('Agents') >= 0 && l.row.scrollWidth <= 200, l.shown().join());
 check('the row keeps its order around it', l.shown().join() === 'System,Agents', l.shown().join());
 
-// The More menu opens from its button and closes the ways a reader expects.
+// The More menu is a uiDropdown on the More button (which opens it, and closes
+// it on a click elsewhere or Escape), and a fit closes it.
 h.resize(250);
-fire(h.more, 'click');
-check('More opens the menu', h.menuOpen());
-fire(h.doc, 'click', {target: mkNode('div')});
-check('a click outside closes it', !h.menuOpen());
-fire(h.more, 'click');
-fire(h.doc, 'keydown', {key: 'Escape'});
-check('Escape closes it', !h.menuOpen());
-fire(h.more, 'click');
+check('More is a dropdown', h.dropdownFor() === h.more);
+h.open();
 h.resize(300);
 check('a resize closes it', !h.menuOpen());
 

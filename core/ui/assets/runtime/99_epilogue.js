@@ -347,20 +347,13 @@
     // (not copies), and every one is back in the row before each fit.
     var more = el('button', {type: 'button', class: 'ui-page-tab ui-page-tab-more', 'aria-haspopup': 'menu'},
       ['More', el('span', {class: 'ui-page-tab-caret', 'aria-hidden': 'true'}, ['\u25BE'])]);
-    var menu = el('div', {class: 'ui-page-tabs-menu', role: 'menu'});
+    // menu holds the tabs that moved, open or not; the dropdown (closed by a
+    // click elsewhere, Escape or a pick) puts it in its box when it opens.
+    var menu = el('div', {class: 'ui-page-tabs-items'});
     more.style.display = 'none';
     tabs.appendChild(more);
-    var anchor = window.uiAnchorMenu ? window.uiAnchorMenu(more, menu, {align: 'right', display: 'flex'}) : null;
-    if (anchor) {
-      more.addEventListener('click', function(ev) { ev.stopPropagation(); anchor.toggle(); });
-      // A menu that only its own button closes is one a reader gets stuck in.
-      document.addEventListener('click', function(ev) {
-        if (anchor.isOpen() && !menu.contains(ev.target)) anchor.close();
-      });
-      document.addEventListener('keydown', function(ev) {
-        if (ev.key === 'Escape' && anchor.isOpen()) { anchor.close(); more.focus(); }
-      });
-    }
+    var anchor = window.uiDropdown ? window.uiDropdown(more, {align: 'right', label: 'More pages',
+      className: 'ui-page-tabs-menu', fill: function(box) { box.appendChild(menu); }}) : null;
     var width = -1;
     function fit() {
       // Hidden or not yet laid out measures zero: wait for a width.

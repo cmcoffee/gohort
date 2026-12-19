@@ -130,18 +130,15 @@
       var moreWrap = el('div', {class: 'ui-wb-action-wrap ui-wb-more'});
       var moreBtn = el('button', {type: 'button', class: 'ui-wb-action-btn', 'data-ui-lib-action': '1',
         title: 'More actions'}, ['More ▾']);
-      moreMenu = el('div', {class: 'ui-wb-menu ui-wb-more-menu'});
-      var moreAnchor = window.uiAnchorMenu(moreBtn, moreMenu, {align: 'right', display: 'flex'});
+      // moreMenu holds the buttons that moved, open or not (the enable pass
+      // reaches them there); the dropdown puts it in its box when it opens.
+      moreMenu = el('div', {class: 'ui-wb-more-items'});
+      var moreDropdown = window.uiDropdown(moreBtn, {align: 'right', label: 'More actions',
+        className: 'ui-wb-menu ui-wb-more-menu', fill: function(box) { box.appendChild(moreMenu); }});
       moreWrap.appendChild(moreBtn);
       var barItems = Array.prototype.slice.call(actionBar.children);
       actionBar.appendChild(moreWrap);
       moreWrap.style.display = 'none';
-      moreBtn.addEventListener('click', function(ev) { ev.stopPropagation(); moreAnchor.toggle(); });
-      // An item's own handler runs first; then the menu gets out of the way.
-      moreMenu.addEventListener('click', function() { moreAnchor.close(); });
-      document.addEventListener('click', function(ev) {
-        if (moreAnchor.isOpen() && !moreWrap.contains(ev.target) && !moreMenu.contains(ev.target)) moreAnchor.close();
-      });
       var narrow = window.matchMedia ? window.matchMedia('(max-width: 700px)') : null;
       var fitQueued = false;
       function fitActions() {
@@ -149,7 +146,7 @@
         barItems.forEach(function(it) { actionBar.insertBefore(it, moreWrap); });
         moreWrap.style.display = 'none';
         // Hidden (the chat is showing) measures zero; fit again once shown.
-        if (!narrow || !narrow.matches || !actionBar.clientWidth) { moreAnchor.close(); return; }
+        if (!narrow || !narrow.matches || !actionBar.clientWidth) { moreDropdown.close(); return; }
         if (actionBar.scrollWidth <= actionBar.clientWidth) return;
         moreWrap.style.display = '';
         for (var i = barItems.length - 1; i >= 1 && actionBar.scrollWidth > actionBar.clientWidth; i--) {
@@ -567,50 +564,23 @@
       // items inherit that scope unless they set their own.
       if (a.scope === 'library') trigger.setAttribute('data-ui-lib-action', '1');
       else trigger.disabled = true;
-      var menu = el('div', {class: 'ui-wb-menu'});
-      // Anchored on the body: inside its column (overflow: hidden) the menu
-      // was clipped wherever it ran past the column's edge.
-      var anchor = window.uiAnchorMenu(trigger, menu, {display: 'flex'});
-      function closeMenu() {
-        anchor.close();
-        document.removeEventListener('click', onDocClick, true);
+      // A uiDropdown, its items made each time it opens: those that follow
+      // the open record (only_if, count_field) are as it is now.
+      function runFor(child) {
+        if (child.scope || !a.scope) return child;
+        var run = {};
+        for (var k in child) if (Object.prototype.hasOwnProperty.call(child, k)) run[k] = child[k];
+        run.scope = a.scope;
+        return run;
       }
-      function onDocClick(ev) { if (!wrap.contains(ev.target) && !menu.contains(ev.target)) closeMenu(); }
-      // Items that follow the open record (only_if, count_field) are brought
-      // up to date each time the menu opens.
-      var followers = [];
-      function refreshItems() {
-        followers.forEach(function(f) {
-          var c = f.child;
-          if (c.only_if) f.item.style.display = (lastRec && lastRec[c.only_if]) ? '' : 'none';
-          if (c.count_field) {
-            var n = lastRec && Number(lastRec[c.count_field]);
-            f.item.textContent = c.label + (n > 0 ? ' (' + n + ')' : '');
-          }
+      window.uiDropdown(trigger, {label: a.label || 'More', className: 'ui-wb-menu', items: function() {
+        return (a.children || []).filter(function(c) {
+          return !c.only_if || !!(lastRec && lastRec[c.only_if]);
+        }).map(function(c) {
+          var n = c.count_field && lastRec ? Number(lastRec[c.count_field]) : 0;
+          return {label: c.label + (n > 0 ? ' (' + n + ')' : ''), onClick: function() { runViewerAction(runFor(c), trigger); }};
         });
-      }
-      (a.children || []).forEach(function(child) {
-        var item = el('button', {class: 'ui-wb-menu-item', text: child.label});
-        if (child.only_if || child.count_field) followers.push({item: item, child: child});
-        var run = child;
-        if (!child.scope && a.scope) {
-          run = {};
-          for (var k in child) if (Object.prototype.hasOwnProperty.call(child, k)) run[k] = child[k];
-          run.scope = a.scope;
-        }
-        item.addEventListener('click', function() { closeMenu(); runViewerAction(run, trigger); });
-        menu.appendChild(item);
-      });
-      trigger.addEventListener('click', function(ev) {
-        ev.stopPropagation();
-        if (!anchor.isOpen()) {
-          refreshItems();
-          anchor.open();
-          document.addEventListener('click', onDocClick, true);
-        } else {
-          closeMenu();
-        }
-      });
+      }});
       wrap.appendChild(trigger);
       return wrap;
     }
