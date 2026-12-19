@@ -378,19 +378,26 @@ func TestNoItemInAScrollingColumnShrinks(t *testing.T) {
 	}
 }
 
-// uiActionMenu is the ⚙'s menu when an app has more than one kind of setting:
-// each item runs its client action or goes to its page, and the button opens
-// and closes it.
-func TestAnActionMenuRunsWhatItsItemsName(t *testing.T) {
+// uiDropdown owns everything about a menu but its place on the screen: it
+// is built when it opens and gone when it closes, a click elsewhere, Escape
+// and a choice close it, one is open at a time, and nothing it listened for
+// is left behind. uiActionMenu is built on it.
+func TestADropdownOpensAndClosesItself(t *testing.T) {
 	if _, err := exec.LookPath("node"); err != nil {
 		t.Skip("node not available")
 	}
 	src := readRuntimeFile(t, "00_prelude.js")
 	var fns []string
-	for _, name := range []string{"uiAnchorMenu", "uiActionMenu"} {
+	for _, name := range []string{"uiAnchorMenu", "uiDropdown", "uiActionMenu"} {
 		i := strings.Index(src, "window."+name+" = function(")
 		if i < 0 {
 			t.Fatalf("%s is gone", name)
+		}
+		// The dropdown's page-wide state sits just above it.
+		if name == "uiDropdown" {
+			if i = strings.Index(src, "var uiDropdownOpen = null"); i < 0 {
+				t.Fatal("the dropdown's open-one state moved")
+			}
 		}
 		end := strings.Index(src[i:], "\n  };")
 		if end < 0 {
@@ -399,58 +406,152 @@ func TestAnActionMenuRunsWhatItsItemsName(t *testing.T) {
 		fns = append(fns, src[i:i+end+len("\n  };")])
 	}
 	harness := `
+function Listeners() { this.l = []; }
+Listeners.prototype.add = function(ev, fn, cap) { this.l.push({ev: ev, fn: fn, cap: !!cap}); };
+Listeners.prototype.remove = function(ev, fn, cap) {
+  this.l = this.l.filter(function(x) { return !(x.ev === ev && x.fn === fn && x.cap === !!cap); });
+};
+Listeners.prototype.fire = function(ev, e) { this.l.filter(function(x) { return x.ev === ev; }).forEach(function(x) { x.fn(e); }); };
+Listeners.prototype.count = function() { return this.l.length; };
 function node(tag) {
-  var n = {tag: tag, style: {}, kids: [], on: {}, offsetWidth: 150, offsetHeight: 60,
-    appendChild: function(k) { this.kids.push(k); k.parent = this; },
-    addEventListener: function(ev, fn) { this.on[ev] = fn; },
-    contains: function(x) { for (; x; x = x.parent) if (x === this) return true; return false; },
+  var ls = new Listeners();
+  var n = {tagName: String(tag).toUpperCase(), style: {}, children: [], attrs: {}, parentNode: null,
+    className: '', id: '', title: '', disabled: false, offsetWidth: 150, offsetHeight: 60, offsetParent: {},
+    appendChild: function(k) { if (k.parentNode) k.parentNode.removeChild(k); this.children.push(k); k.parentNode = this; return k; },
+    removeChild: function(k) { var i = this.children.indexOf(k); if (i >= 0) this.children.splice(i, 1); k.parentNode = null; return k; },
+    setAttribute: function(k, v) { this.attrs[k] = String(v); },
+    removeAttribute: function(k) { delete this.attrs[k]; },
+    getAttribute: function(k) { return this.attrs[k]; },
+    addEventListener: function(ev, fn, cap) { ls.add(ev, fn, cap); },
+    removeEventListener: function(ev, fn, cap) { ls.remove(ev, fn, cap); },
+    fire: function(ev, e) { e = e || {}; e.target = e.target || n; ls.fire(ev, e); },
+    contains: function(x) { for (; x; x = x.parentNode) if (x === this) return true; return false; },
+    focus: function() { document.activeElement = n; },
+    querySelectorAll: function() {
+      var out = [];
+      (function walk(p) { p.children.forEach(function(c) { if (c.tagName === 'BUTTON' || c.tagName === 'A') out.push(c); walk(c); }); })(n);
+      return out;
+    },
     getBoundingClientRect: function() { return {left: 20, right: 46, top: 30, bottom: 60}; }};
-  Object.defineProperty(n, 'textContent', {set: function(v) { this.kids = []; this.text = v; }, get: function() { return this.text; }});
+  Object.defineProperty(n, 'textContent', {set: function(v) { this.children = []; this.text = v; }, get: function() { return this.text || this.children.map(function(c) { return c.textContent || ''; }).join(''); }});
   return n;
 }
-var docClick = null, ran = null;
-global.window = {innerWidth: 800, innerHeight: 600, addEventListener: function() {},
-  location: {href: '/app/'},
-  UIClientActions: {open_rules: function(ctx) { ran = ctx; }}};
-global.document = {body: node('body'), createElement: node,
-  addEventListener: function(ev, fn) { if (ev === 'click') docClick = fn; }};
+var winL = new Listeners(), docL = new Listeners();
+global.window = {innerWidth: 800, innerHeight: 600, location: {href: '/app/'},
+  addEventListener: function(ev, fn, cap) { winL.add(ev, fn, cap); },
+  removeEventListener: function(ev, fn, cap) { winL.remove(ev, fn, cap); }};
+global.document = {body: node('body'), createElement: node, activeElement: null,
+  addEventListener: function(ev, fn, cap) { docL.add(ev, fn, cap); },
+  removeEventListener: function(ev, fn, cap) { docL.remove(ev, fn, cap); }};
+global.setTimeout = function(fn) { fn(); };
+function check(ok, msg) { if (!ok) throw new Error(msg); }
 ` + strings.Join(fns, "\n") + `
-var gear = node('a');
+var body = document.body;
+var toggle = node('button');
+body.appendChild(toggle);
+var ran = [];
+var dd = window.uiDropdown(toggle, {items: function() { return [
+  {heading: 'Do'},
+  {label: 'Rename', detail: 'Give it a new name', onClick: function(c) { ran.push(['rename', dd.isOpen(), c.toggle === toggle]); }},
+  {label: 'Locked', disabled: true, onClick: function() { ran.push(['locked']); }},
+  {separator: true},
+  {label: 'Delete', danger: true, onClick: function() { ran.push(['delete']); }},
+]; }});
+check(toggle.attrs['aria-haspopup'] === 'menu' && toggle.attrs['aria-expanded'] === 'false', 'the toggle does not say it opens a menu');
+check(body.children.length === 1, 'a menu is on the page before it opens');
+var listening = winL.count() + docL.count();
+
+// A press on the toggle opens it, built fresh, said on the toggle.
+toggle.fire('click');
+var box = dd.box();
+check(dd.isOpen() && box && box.parentNode === body && box.attrs.role === 'menu', 'the toggle did not open it');
+check(toggle.attrs['aria-expanded'] === 'true' && toggle.attrs['aria-controls'] === box.id, 'the toggle does not say it is open');
+check(box.style.position === 'fixed', 'uiAnchorMenu did not place it');
+var kinds = box.children.map(function(c) { return c.className; }).join(',');
+check(kinds === 'ui-dropdown-heading,ui-dropdown-item,ui-dropdown-item,ui-dropdown-sep,ui-dropdown-item danger', 'the items drew as ' + kinds);
+check(box.children[1].textContent === 'RenameGive it a new name' && box.children[1].attrs.role === 'menuitem', 'an item lost its words or role');
+
+// A click on the toggle or inside is not a click elsewhere.
+docL.fire('click', {target: toggle});
+docL.fire('click', {target: box.children[0]});
+check(dd.isOpen(), 'a click on the toggle or inside closed it');
+
+// A disabled item does nothing; a choice closes the menu first, then runs.
+box.children[2].fire('click');
+check(!ran.length && dd.isOpen(), 'a disabled item ran or closed the menu');
+box.children[1].fire('click');
+check(ran.length === 1 && ran[0][0] === 'rename' && ran[0][1] === false && ran[0][2], 'the choice ran wrong: ' + JSON.stringify(ran));
+check(!dd.isOpen() && box.parentNode === null && toggle.attrs['aria-expanded'] === 'false' && !toggle.attrs['aria-controls'], 'a choice left the menu');
+check(winL.count() + docL.count() === listening, 'listeners were left behind: ' + (winL.count() + docL.count() - listening));
+
+// A click elsewhere closes it, and a second press on the toggle does.
+toggle.fire('click'); docL.fire('click', {target: body});
+check(!dd.isOpen() && body.children.length === 1, 'a click elsewhere left it open');
+toggle.fire('click'); toggle.fire('click');
+check(!dd.isOpen(), 'a second press did not close it');
+
+// The arrow keys walk the items that can be chosen, wrapping round.
+toggle.fire('click'); box = dd.box(); toggle.focus();
+var stopped = 0;
+function key(k) { winL.fire('keydown', {key: k, preventDefault: function() {}, stopPropagation: function() { stopped++; }}); }
+key('ArrowDown'); check(document.activeElement === box.children[1], 'ArrowDown did not reach the first item');
+key('ArrowDown'); check(document.activeElement === box.children[4], 'ArrowDown did not skip the disabled one');
+key('ArrowDown'); check(document.activeElement === box.children[1], 'ArrowDown did not wrap');
+key('End'); check(document.activeElement === box.children[4], 'End did not reach the last');
+key('Home'); check(document.activeElement === box.children[1], 'Home did not reach the first');
+// Escape closes it, goes no further (a dialog under it stays), and hands focus back.
+key('Escape');
+check(!dd.isOpen() && stopped === 1 && document.activeElement === toggle, 'Escape did not close it cleanly');
+
+// One open at a time, unless the second opens from inside the first.
+var t2 = node('button'); body.appendChild(t2);
+var dd2 = window.uiDropdown(t2, {role: 'dialog', fill: function(b) { var inner = node('button'); inner.id = 'inner'; b.appendChild(inner); }});
+check(t2.attrs['aria-haspopup'] === 'dialog', 'a panel says it is a menu');
+toggle.fire('click'); t2.fire('click');
+check(!dd.isOpen() && dd2.isOpen(), 'two were open at once');
+var inner = dd2.box().children[0];
+var dd3 = window.uiDropdown(inner, {items: [{label: 'x'}]});
+inner.fire('click');
+check(dd2.isOpen() && dd3.isOpen(), 'one opened from inside another closed its parent');
+// A panel stays open while a button in it is used.
+dd3.close(); inner.fire('click'); dd3.close();
+docL.fire('click', {target: inner});
+check(dd2.isOpen(), 'a click inside a panel closed it');
+// The page resizing closes it.
+winL.fire('resize', {});
+check(!dd2.isOpen() && body.children.length === 2, 'a resize left it open');
+check(winL.count() + docL.count() === listening, 'listeners left after all that: ' + (winL.count() + docL.count() - listening));
+
+// A fill in a menu: a button pressed in it is a choice.
+var t4 = node('button'); body.appendChild(t4);
+var dd4 = window.uiDropdown(t4, {fill: function(b) { var x = node('button'); b.appendChild(x); }});
+t4.fire('click'); dd4.box().fire('click', {target: dd4.box().children[0]});
+check(!dd4.isOpen(), 'a button in a menu fill did not close it');
+
+// uiActionMenu: the gear's items run their action or go to their page.
+var got = null;
+window.UIClientActions = {open_rules: function(ctx) { got = ctx; }};
+var gear = node('a'); body.appendChild(gear);
 var items = [{label: 'Rules', action: 'open_rules', title: 'House style'}, {label: 'Agent settings', url: 'chat/settings'}];
 window.uiActionMenu(gear, items);
-var menu = gear._uiActionMenu.menu;
-if (menu.style.display !== 'block') throw new Error('the menu did not open');
-if (menu.kids.length !== 2 || menu.kids[0].text !== 'Rules' || menu.kids[0].title !== 'House style') throw new Error('items wrong');
-
-// A click on the gear itself is not a click elsewhere.
-docClick({target: gear});
-if (menu.style.display !== 'block') throw new Error('the click that opened it closed it');
-
-menu.kids[0].on.click();
-if (!ran || ran.button !== gear || ran.item !== items[0]) throw new Error('the action did not run with its button');
-if (menu.style.display !== 'none') throw new Error('running an item left the menu open');
-
+var m = gear._uiActionMenu.box();
+check(m && m.children.length === 2 && m.children[0].title === 'House style', 'the action menu drew wrong');
+m.children[0].fire('click');
+check(got && got.button === gear && got.item === items[0] && !gear._uiActionMenu.isOpen(), 'the action did not run with its button');
 window.uiActionMenu(gear, items);
-if (menu.kids.length !== 2) throw new Error('reopening doubled the items: ' + menu.kids.length);
-menu.kids[1].on.click();
-if (window.location.href !== 'chat/settings') throw new Error('the link did not go: ' + window.location.href);
-
-window.uiActionMenu(gear, items);
-window.uiActionMenu(gear, items);
-if (menu.style.display !== 'none') throw new Error('a second click on the gear did not close it');
-
-window.uiActionMenu(gear, items);
-docClick({target: document.body});
-if (menu.style.display !== 'none') throw new Error('a click elsewhere did not close it');
+gear._uiActionMenu.box().children[1].fire('click');
+check(window.location.href === 'chat/settings', 'the link did not go: ' + window.location.href);
+window.uiActionMenu(gear, items); window.uiActionMenu(gear, items);
+check(!gear._uiActionMenu.isOpen(), 'a second press on the gear did not close it');
 console.log('OK');
 `
-	tmp := filepath.Join(t.TempDir(), "action_menu.js")
+	tmp := filepath.Join(t.TempDir(), "dropdown.js")
 	if err := os.WriteFile(tmp, []byte(harness), 0644); err != nil {
 		t.Fatal(err)
 	}
 	out, err := exec.Command("node", tmp).CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "OK") {
-		t.Fatalf("uiActionMenu:\n%s", out)
+		t.Fatalf("uiDropdown:\n%s", out)
 	}
 }
 

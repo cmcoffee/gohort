@@ -1533,22 +1533,210 @@
       if (left < 4) left = 4;
       menu.style.left = Math.round(left) + 'px';
     }
-    var api = {
-      isOpen: function() { return menu.style.display && menu.style.display !== 'none'; },
-      close: function() { menu.style.display = 'none'; },
-      open: function() { menu.style.display = shown; place(); },
-      toggle: function() { if (api.isOpen()) api.close(); else api.open(); },
-    };
     // A fixed menu does not travel with what it is anchored to, so anything
     // that moves the toggle underneath it leaves it pointing at nothing.
-    window.addEventListener('resize', function() { if (api.isOpen()) api.close(); });
+    // Listened for only while open: a menu built on every press (a table
+    // row's) would otherwise leave two listeners behind each time.
+    function onResize() { api.close(); }
     // Scrolling the menu's own list is not the toggle moving.
-    window.addEventListener('scroll', function(ev) {
-      if (!api.isOpen()) return;
+    function onScroll(ev) {
       if (ev && ev.target && menu.contains && menu.contains(ev.target)) return;
       api.close();
-    }, true);
+    }
+    var listening = false;
+    function listen(on) {
+      if (on === listening || !window.addEventListener) return;
+      listening = on;
+      if (on) {
+        window.addEventListener('resize', onResize);
+        window.addEventListener('scroll', onScroll, true);
+      } else if (window.removeEventListener) {
+        window.removeEventListener('resize', onResize);
+        window.removeEventListener('scroll', onScroll, true);
+      }
+    }
+    var api = {
+      isOpen: function() { return !!menu.style.display && menu.style.display !== 'none'; },
+      close: function() {
+        var was = api.isOpen();
+        menu.style.display = 'none';
+        listen(false);
+        if (was && typeof opts.onClose === 'function') opts.onClose();
+      },
+      open: function() { menu.style.display = shown; place(); listen(true); },
+      toggle: function() { if (api.isOpen()) api.close(); else api.open(); },
+    };
     return api;
+  };
+
+  // uiDropdown(toggle, opts) is a menu, or a small panel, that drops from
+  // toggle: the one shape every "▾" on a page takes. uiAnchorMenu places it;
+  // this owns the rest, so no caller writes it again:
+  //   - built when it opens and taken off the page when it closes, so a
+  //     button redrawn on every refresh leaves nothing behind;
+  //   - closed by a click anywhere else, by Escape (focus goes back to the
+  //     toggle, and a dialog under it stays open), by choosing an item, and
+  //     when the page scrolls or resizes under it;
+  //   - one open at a time: opening one closes any other, unless it opens
+  //     from inside that one;
+  //   - aria-haspopup, aria-expanded and aria-controls on the toggle, and in
+  //     a menu the arrow keys, Home and End move between its items.
+  // opts:
+  //   items  - a list, or a function giving one when it opens. Each is
+  //            {label, detail, title, onClick(ctx), href, disabled, danger,
+  //            checked}, {separator: true}, or {heading: 'text'}. onClick
+  //            gets {toggle, item, dropdown}, after the menu has closed.
+  //   fill   - function(box, dropdown) instead of items: anything at all in
+  //            the same box (a list of notices, a form, a page's own
+  //            buttons). role 'menu' (the default) keeps the arrow keys and
+  //            closes on a click of a button in it; role 'dialog' is a panel
+  //            that stays open while it is used.
+  //   role, align ('left' or 'right'), label (the box's accessible name),
+  //   className (added to the box), onOpen(dropdown), onClose(dropdown),
+  //   wire (default true: a click on toggle opens and closes it; false
+  //   when the caller does that itself).
+  // Returns {open, close, toggle, isOpen, box()}.
+  var uiDropdownOpen = null, uiDropdownSeq = 0;
+  window.uiDropdown = function(toggle, opts) {
+    opts = opts || {};
+    var role = opts.role || 'menu';
+    var id = 'ui-dropdown-' + (++uiDropdownSeq);
+    var box = null, anchor = null;
+    toggle.setAttribute('aria-haspopup', role === 'dialog' ? 'dialog' : 'menu');
+    toggle.setAttribute('aria-expanded', 'false');
+
+    function choices() {
+      if (!box) return [];
+      return Array.prototype.filter.call(box.querySelectorAll('button, a[href], [role="menuitem"]'), function(n) {
+        return !n.disabled && n.offsetParent !== null;
+      });
+    }
+    function onDropdownOutside(ev) {
+      if (!box) return;
+      if (box.contains(ev.target) || toggle.contains(ev.target)) return;
+      dd.close();
+    }
+    function onDropdownKey(ev) {
+      if (!box) return;
+      if (ev.key === 'Escape') {
+        // Captured on the window, ahead of a dialog's own Escape: one press
+        // closes the menu, not the dialog it opened from.
+        ev.preventDefault();
+        ev.stopPropagation();
+        dd.close();
+        if (toggle.focus) toggle.focus();
+        return;
+      }
+      if (role !== 'menu' || !box.contains(document.activeElement) && document.activeElement !== toggle) return;
+      var list = choices();
+      if (!list.length) return;
+      var at = list.indexOf(document.activeElement), next = -1;
+      if (ev.key === 'ArrowDown') next = at < 0 ? 0 : (at + 1) % list.length;
+      else if (ev.key === 'ArrowUp') next = at < 0 ? list.length - 1 : (at - 1 + list.length) % list.length;
+      else if (ev.key === 'Home') next = 0;
+      else if (ev.key === 'End') next = list.length - 1;
+      if (next < 0) return;
+      ev.preventDefault();
+      list[next].focus();
+    }
+    function item(it) {
+      if (it.separator) {
+        var sep = document.createElement('div');
+        sep.className = 'ui-dropdown-sep';
+        sep.setAttribute('role', 'separator');
+        return sep;
+      }
+      if (it.heading) {
+        var h = document.createElement('div');
+        h.className = 'ui-dropdown-heading';
+        h.textContent = it.heading;
+        return h;
+      }
+      var b = document.createElement('button');
+      b.type = 'button';
+      b.className = 'ui-dropdown-item' + (it.danger ? ' danger' : '');
+      var checkable = Object.prototype.hasOwnProperty.call(it, 'checked');
+      b.setAttribute('role', checkable ? 'menuitemcheckbox' : 'menuitem');
+      if (checkable) b.setAttribute('aria-checked', it.checked ? 'true' : 'false');
+      if (it.title) b.title = it.title;
+      if (it.disabled) b.disabled = true;
+      var label = document.createElement('span');
+      label.className = 'ui-dropdown-label';
+      label.textContent = it.label || '';
+      b.appendChild(label);
+      if (it.detail) {
+        var d = document.createElement('span');
+        d.className = 'ui-dropdown-detail';
+        d.textContent = it.detail;
+        b.appendChild(d);
+      }
+      b.addEventListener('click', function(ev) {
+        if (it.disabled) return;
+        // A menu item is a choice: the menu goes first, so whatever it opens
+        // (a dialog, another menu) is not closed along with it.
+        dd.close();
+        if (it.href) { window.location.href = it.href; return; }
+        if (typeof it.onClick === 'function') it.onClick({toggle: toggle, item: it, dropdown: dd, event: ev});
+      });
+      return b;
+    }
+    function build() {
+      var b = document.createElement('div');
+      b.id = id;
+      b.className = 'ui-dropdown' + (role === 'dialog' ? ' ui-dropdown-panel' : '') + (opts.className ? ' ' + opts.className : '');
+      b.setAttribute('role', role);
+      if (opts.label) b.setAttribute('aria-label', opts.label);
+      if (typeof opts.fill === 'function') {
+        opts.fill(b, dd);
+        // Buttons a fill puts in a menu are its choices: one pressed is chosen.
+        if (role === 'menu') b.addEventListener('click', function(ev) {
+          var t = ev.target;
+          while (t && t !== b && !(t.tagName === 'BUTTON' || t.tagName === 'A')) t = t.parentNode;
+          if (t && t !== b) setTimeout(function() { dd.close(); }, 0);
+        });
+      } else {
+        var list = typeof opts.items === 'function' ? opts.items() : opts.items;
+        (list || []).forEach(function(it) { if (it) b.appendChild(item(it)); });
+      }
+      return b;
+    }
+
+    var dd = {
+      isOpen: function() { return !!box; },
+      box: function() { return box; },
+      open: function() {
+        if (box) return;
+        if (uiDropdownOpen && uiDropdownOpen !== dd) {
+          var other = uiDropdownOpen.box();
+          if (!(other && other.contains(toggle))) uiDropdownOpen.close();
+        }
+        box = build();
+        anchor = window.uiAnchorMenu(toggle, box, {align: opts.align, display: 'flex', onClose: function() { dd.close(); }});
+        anchor.open();
+        toggle.setAttribute('aria-expanded', 'true');
+        toggle.setAttribute('aria-controls', id);
+        document.addEventListener('click', onDropdownOutside, true);
+        window.addEventListener('keydown', onDropdownKey, true);
+        uiDropdownOpen = dd;
+        if (typeof opts.onOpen === 'function') opts.onOpen(dd);
+      },
+      close: function() {
+        if (!box) return;
+        var was = box;
+        box = null;
+        document.removeEventListener('click', onDropdownOutside, true);
+        window.removeEventListener('keydown', onDropdownKey, true);
+        if (anchor) { var a = anchor; anchor = null; a.close(); }
+        if (was.parentNode) was.parentNode.removeChild(was);
+        toggle.setAttribute('aria-expanded', 'false');
+        toggle.removeAttribute('aria-controls');
+        if (uiDropdownOpen === dd) uiDropdownOpen = null;
+        if (typeof opts.onClose === 'function') opts.onClose(dd);
+      },
+      toggle: function() { if (box) dd.close(); else dd.open(); },
+    };
+    if (opts.wire !== false) toggle.addEventListener('click', function() { dd.toggle(); });
+    return dd;
   };
 
   // uiActionMenu opens a small menu under button, for a control that holds
@@ -1557,34 +1745,18 @@
   // a page ({label, url}); title is its tooltip. A second click on the
   // button, or a click anywhere else, closes it.
   window.uiActionMenu = function(button, items) {
-    var m = button._uiActionMenu;
-    if (!m) {
-      var menu = document.createElement('div');
-      menu.className = 'ui-side-menu';
-      m = button._uiActionMenu = {menu: menu, anchor: window.uiAnchorMenu(button, menu)};
-      document.addEventListener('click', function(ev) {
-        if (!m.anchor.isOpen()) return;
-        if (menu.contains(ev.target) || button.contains(ev.target)) return;
-        m.anchor.close();
-      });
+    var dd = button._uiActionMenu;
+    if (!dd) {
+      dd = button._uiActionMenu = window.uiDropdown(button, {wire: false, items: function() { return dd.items; }});
     }
-    if (m.anchor.isOpen()) { m.anchor.close(); return; }
-    m.menu.textContent = '';
-    (items || []).forEach(function(it) {
-      var b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'ui-side-menu-item';
-      b.textContent = it.label || '';
-      if (it.title) b.title = it.title;
-      b.addEventListener('click', function() {
-        m.anchor.close();
-        if (it.url) { window.location.href = it.url; return; }
+    if (dd.isOpen()) { dd.close(); return; }
+    dd.items = (items || []).map(function(it) {
+      return {label: it.label, title: it.title, href: it.url, onClick: function() {
         var fn = window.UIClientActions && window.UIClientActions[it.action];
         if (typeof fn === 'function') fn({button: button, item: it});
-      });
-      m.menu.appendChild(b);
+      }};
     });
-    m.anchor.open();
+    dd.open();
   };
 
   window.uiOpenModal = function(opts) {
