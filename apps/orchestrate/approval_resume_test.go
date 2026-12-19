@@ -925,3 +925,59 @@ func TestAKeptCardDoesNotWaitTheFullTimeout(t *testing.T) {
 		t.Fatal("the card waited out the full timeout instead of being kept after keepAfter")
 	}
 }
+
+// Queued mode an unanswered card started ends when the person shows they are
+// there: they answer a kept card, or write in the chat, while the turn runs.
+// The next call that needs approval then asks them live. Queued mode the
+// agent chose is its own plan and stays.
+func TestTheTurnAsksLiveAgainOnceThePersonIsThere(t *testing.T) {
+	_, udb, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	prev := toolConfirmTimeout
+	toolConfirmTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { toolConfirmTimeout = prev })
+	away := func(sid string) *chatTurn {
+		q := registerInjectionQueue(sid, "alice", "a-wren")
+		t.Cleanup(func() { releaseInjectionQueue(sid) })
+		turn := &chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-wren", Name: "Wren"}, queue: q,
+			sse: &sseWriter{live: &syncBuf{}}, session: &ChatSession{ID: sid, AgentID: "a-wren"}}
+		turn.escalateToolConfirm(toolConfirmRequest{tool: "gmail_delete_emails", prompt: "Allow gmail_delete_emails to run?",
+			because: "asks", args: `{"ids":["1"]}`})
+		if !turn.queuing() || !turn.approvalsAway() {
+			t.Fatal("an unanswered card did not start queued mode")
+		}
+		return turn
+	}
+
+	answered := away("s-answered")
+	answered.queue.PushFramework(approvalWakeMarker+" The owner APPROVED the call you were waiting on.", "approved")
+	answered.drainNotes()
+	if answered.queuing() || answered.approvalsAway() {
+		t.Error("answering a kept card left the turn queuing")
+	}
+
+	wrote := away("s-wrote")
+	wrote.queue.Push("also do the archive folder")
+	wrote.drainNotes()
+	if wrote.queuing() || wrote.approvalsAway() {
+		t.Error("writing in the chat left the turn queuing")
+	}
+
+	// Another framework note (a background result) says nothing about who is there.
+	other := away("s-other")
+	other.queue.PushFramework("[TASK DONE] the render finished", "done")
+	other.drainNotes()
+	if !other.queuing() {
+		t.Error("a background result took the turn out of queued mode")
+	}
+
+	// Chosen by the agent, then a card nobody answered: the person being
+	// there ends the "away" part, not the agent's own choice to queue.
+	chosen := away("s-chosen")
+	chosen.queueApprovals()
+	chosen.queue.Push("back now")
+	chosen.drainNotes()
+	if chosen.approvalsAway() || !chosen.queuing() {
+		t.Errorf("the agent's own choice to queue was undone: away=%v queuing=%v", chosen.approvalsAway(), chosen.queuing())
+	}
+}

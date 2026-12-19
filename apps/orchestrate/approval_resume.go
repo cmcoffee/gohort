@@ -116,6 +116,29 @@ func (t *chatTurn) approvalsAway() bool {
 	return t.approvals.away
 }
 
+// someoneIsThere takes the turn out of "nobody is answering": a kept card was
+// answered, or the person wrote in the chat, while the turn ran. Queued mode
+// that an unanswered card started ends with it, so the next call that needs
+// approval asks them live again; queued mode the agent chose
+// (queue_approvals) stays, being the agent's plan for its own work. Reports
+// whether anything changed.
+func (t *chatTurn) someoneIsThere() bool {
+	if t == nil {
+		return false
+	}
+	t.bubblesMu.Lock()
+	defer t.bubblesMu.Unlock()
+	q := &t.approvals
+	if !q.away {
+		return false
+	}
+	q.away = false
+	if !q.chosen {
+		q.on = false
+	}
+	return true
+}
+
 // queueApprovalsToolDef is queue_approvals: the agent puts its own turn in
 // queued mode, so a call that asks is kept as a card at once and it carries
 // on, instead of waiting on each card in turn. Only on a turn that can keep a
@@ -147,6 +170,9 @@ func (t *chatTurn) queueApprovals() string {
 	q := &t.approvals
 	switch {
 	case q.away:
+		// Recorded all the same: queuing because nobody answered ends if they
+		// come back (someoneIsThere), the agent's own choice does not.
+		q.chosen = true
 		return "Already queuing: an earlier card went unanswered this turn, so a call that needs approval is already kept without waiting."
 	case q.chosen:
 		return "Already queuing this turn."

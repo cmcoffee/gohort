@@ -810,9 +810,15 @@ func (t *chatTurn) drainNotes() []injectionNote {
 	if len(taken) == 0 {
 		return nil
 	}
-	personal := false
+	personal, answered := false, false
 	for _, n := range taken {
 		personal = personal || !n.Framework
+		answered = answered || (n.Framework && strings.Contains(n.Text, approvalWakeMarker))
+	}
+	// The person wrote, or answered a kept card: they are there, so a turn
+	// queuing because nobody answered goes back to asking them live.
+	if (personal || answered) && t.someoneIsThere() {
+		Log("[orchestrate.confirm] approvals asked live again: the person answered a card or wrote while the turn ran")
 	}
 	if t.session != nil {
 		if personal {
