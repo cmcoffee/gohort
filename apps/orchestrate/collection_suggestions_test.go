@@ -8,8 +8,10 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // suggestionSetup gives alice a collection her agent Reader reads, shared with
@@ -143,5 +145,56 @@ func TestDeletingACollectionDropsItsQueue(t *testing.T) {
 	T.dropAllSuggestions(c)
 	if n := len(T.listSuggestions(c)); n != 0 {
 		t.Errorf("%d suggestions outlived the drop", n)
+	}
+}
+
+// A held page left unanswered goes after the days the setting gives (7 by
+// default), counted from a ruling when one came since; 0 keeps them. Held
+// pages and suggestions are capped apart, so pages a run held leave room for
+// people's suggestions.
+func TestHeldPagesExpireAndAreCappedApart(t *testing.T) {
+	T, _ := suggestionSetup(t)
+	c, _ := loadCollection(UserDB(CollectionsDB(), "alice"), "alice", "col-a")
+	db := T.suggestionsDB(c)
+	now := time.Now()
+	put := func(s collectionSuggestion) {
+		s.Collection = c.ID
+		db.Set(collectionSuggestionsTable, c.ID+"/"+s.ID, s)
+	}
+	put(collectionSuggestion{ID: "old", Kind: heldKind, Text: "held long ago", Created: now.Add(-8 * 24 * time.Hour)})
+	put(collectionSuggestion{ID: "ruled", Kind: heldKind, Text: "ruled on lately", Created: now.Add(-8 * 24 * time.Hour), RulingAt: now.Add(-24 * time.Hour)})
+	put(collectionSuggestion{ID: "new", Kind: heldKind, Text: "held today", Created: now.Add(-time.Hour)})
+	put(collectionSuggestion{ID: "sugg", Text: "an old suggestion", Created: now.Add(-30 * 24 * time.Hour)})
+	ids := func() string {
+		var out []string
+		for _, r := range T.suggestionRows(c) {
+			out = append(out, r.ID)
+		}
+		return strings.Join(out, ",")
+	}
+	if got := ids(); got != "sugg,ruled,new" {
+		t.Fatalf("after a week: %s", got)
+	}
+	if _, ok := T.findSuggestion(c, "old"); ok {
+		t.Error("the expired page is still stored")
+	}
+
+	tdb := &DBase{Store: kvlite.MemStore()}
+	tdb.Set(WebTable, tuneHeldPageDays, float64(0))
+	SetTunablesDB(tdb)
+	t.Cleanup(func() { SetTunablesDB(nil) })
+	put(collectionSuggestion{ID: "older", Kind: heldKind, Text: "held a year ago", Created: now.Add(-365 * 24 * time.Hour)})
+	if got := ids(); !strings.Contains(got, "older") {
+		t.Errorf("0 should keep them: %s", got)
+	}
+
+	for i := 0; i < maxPendingSuggestions; i++ {
+		put(collectionSuggestion{ID: "h" + strings.Repeat("x", i+1), Kind: heldKind, Text: "page " + strings.Repeat("!", i), Created: now})
+	}
+	if _, err := T.addSuggestion(c, collectionSuggestion{Kind: heldKind, Text: "one page more"}); err == nil {
+		t.Error("held pages went past their cap")
+	}
+	if _, err := T.addSuggestion(c, collectionSuggestion{Text: "a person's suggestion"}); err != nil {
+		t.Errorf("held pages left no room for a suggestion: %v", err)
 	}
 }

@@ -39,7 +39,18 @@ import (
 // for it (core/reserved_tools.go).
 const suggestCollectionUpdateName = "suggest_collection_update"
 
-func init() { RegisterReservedToolName(suggestCollectionUpdateName) }
+// tuneHeldPageDays is how long a page the collection check held waits for
+// its owner before it goes.
+const tuneHeldPageDays = "tune_held_page_days"
+
+func init() {
+	RegisterReservedToolName(suggestCollectionUpdateName)
+	RegisterTunable(TunableSpec{App: "/orchestrate", Key: tuneHeldPageDays, Category: "Ingest & autofill",
+		Label:  "Held pages expire after (days, 0 = never)",
+		Help:   "A page the collection check held for its owner is dropped once it has waited this long unanswered.",
+		Detail: "Counted from when it was held, or from a Settle it ruling given since, so a fresh ruling gets the full time to be read. A held page left this long was not going to be answered, and holding it only pushes newer ones down the list.",
+		Kind:   KindInt, Default: 7, Min: 0, Max: 365})
+}
 
 // collectionSuggestionsTable holds pending suggestions, keyed "<collection>/<id>".
 const collectionSuggestionsTable = "collection_suggestions"
@@ -116,21 +127,35 @@ func (T *OrchestrateApp) listHeld(c Collection) []collectionSuggestion {
 }
 
 // suggestionRows is every row of a collection's queue, held pages included.
+// A held page past its time (tuneHeldPageDays) is dropped here, as the queue
+// is read: every page, curator and plan run reads it, so nothing else has to
+// come round to clear them.
 func (T *OrchestrateApp) suggestionRows(c Collection) []collectionSuggestion {
 	db := T.suggestionsDB(c)
 	if db == nil {
 		return nil
 	}
 	prefix := c.ID + "/"
+	now := time.Now()
 	var out []collectionSuggestion
+	expired := 0
 	for _, k := range db.Keys(collectionSuggestionsTable) {
 		if !strings.HasPrefix(k, prefix) {
 			continue
 		}
 		var s collectionSuggestion
-		if db.Get(collectionSuggestionsTable, k, &s) {
-			out = append(out, s)
+		if !db.Get(collectionSuggestionsTable, k, &s) {
+			continue
 		}
+		if s.heldExpired(now) {
+			db.Unset(collectionSuggestionsTable, k)
+			expired++
+			continue
+		}
+		out = append(out, s)
+	}
+	if expired > 0 {
+		Log("[orchestrate.collections] collection=%s: %d held page(s) unanswered for %d days expired", c.ID, expired, TuneInt(tuneHeldPageDays))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
 	return out
@@ -143,14 +168,25 @@ func (T *OrchestrateApp) addSuggestion(c Collection, s collectionSuggestion) (co
 	if db == nil {
 		return s, errors.New("suggestions are unavailable: the database is not open")
 	}
-	pending := T.suggestionRows(c)
-	for _, p := range pending {
+	rows := T.suggestionRows(c)
+	for _, p := range rows {
 		if strings.EqualFold(strings.TrimSpace(p.Text), strings.TrimSpace(s.Text)) {
 			return p, errAlreadySuggested
 		}
 	}
-	if len(pending) >= maxPendingSuggestions {
-		return s, fmt.Errorf("%d suggestions are already waiting on %q, the most it holds: nothing more can be suggested until some are dealt with", len(pending), c.Name)
+	// Held pages and suggestions are capped apart: pages a run held are not
+	// people's suggestions, and must not leave no room for them.
+	pending := 0
+	for _, p := range rows {
+		if (p.Kind == heldKind) == (s.Kind == heldKind) {
+			pending++
+		}
+	}
+	if pending >= maxPendingSuggestions {
+		if s.Kind == heldKind {
+			return s, fmt.Errorf("%d pages are already held on %q, the most it holds: nothing more is held until some are dealt with", pending, c.Name)
+		}
+		return s, fmt.Errorf("%d suggestions are already waiting on %q, the most it holds: nothing more can be suggested until some are dealt with", pending, c.Name)
 	}
 	s.ID = UUIDv4()
 	s.Collection = c.ID
@@ -160,6 +196,20 @@ func (T *OrchestrateApp) addSuggestion(c Collection, s collectionSuggestion) (co
 }
 
 var errAlreadySuggested = errors.New("already suggested")
+
+// heldExpired reports whether s is a held page that has waited past its time
+// for its owner, counted from when it was held or from a ruling given since.
+func (s collectionSuggestion) heldExpired(now time.Time) bool {
+	days := TuneInt(tuneHeldPageDays)
+	if s.Kind != heldKind || days <= 0 {
+		return false
+	}
+	since := s.Created
+	if s.RulingAt.After(since) {
+		since = s.RulingAt
+	}
+	return now.Sub(since) >= time.Duration(days)*24*time.Hour
+}
 
 // findSuggestion returns one pending suggestion of this collection.
 func (T *OrchestrateApp) findSuggestion(c Collection, id string) (collectionSuggestion, bool) {
