@@ -2180,6 +2180,9 @@ func credentialRowActions() []ui.RowAction {
 			PostURL:     "api/credentials",
 			SubmitLabel: "Save changes",
 			Fields:      credentialEditFields(),
+			// The row it was opened from reads api/integrations, and Your
+			// Tools badges a tool whose API is missing or off.
+			Invalidate: []string{"api/integrations", "api/tools"},
 		}),
 		// Mute/unmute without editing — a disabled credential drops
 		// out of the agent tool catalog until re-enabled.
@@ -2207,7 +2210,7 @@ func credentialRowActions() []ui.RowAction {
 				PostURL:     "api/credentials?action=security&name={name}",
 				SubmitLabel: "Save security",
 				Fields:      apiSecurityFields(),
-				Invalidate:  []string{"api/credentials"},
+				Invalidate:  []string{"api/credentials", "api/integrations"},
 			},
 			readCallsPanel(),
 			ui.Card{HTML: `<div style="font-size:var(--fs-xs, 0.78rem);color:var(--text-mute);text-transform:uppercase;letter-spacing:0.04em;margin-top:0.8rem">Lent to</div><div style="font-size:var(--fs-xs, 0.75rem);color:var(--text-mute)">Sharing an agent, app or tool lends this key to the people it is shared with, as that share's API choice says. Writes through your key arrive as you.</div>`},
@@ -2245,7 +2248,9 @@ func credentialRowActions() []ui.RowAction {
 			PostTo:     "api/credentials?name={name}",
 			Variant:    "danger",
 			Confirm:    "Delete this credential? Agents and tools using it stop working, and anyone you shared it with loses it.",
-			Optimistic: true},
+			Optimistic: true,
+			// A tool built on it is now missing its API.
+			Invalidate: []string{"api/tools"}},
 	}
 }
 

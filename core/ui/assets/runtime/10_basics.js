@@ -538,13 +538,11 @@
     var dragging = false, savingOrder = false;
 
     // Refetch when an external action invalidates our source. See
-    // window.uiInvalidate above for the helper. Compare exact URL —
-    // sources with placeholders ({id} etc.) won't ever match because
-    // they get resolved separately per row, so this is safe.
+    // window.uiInvalidate for the helper; uiSourceHit matches the same
+    // endpoint whatever its query, so a write naming one record
+    // (api/x?name=a) reaches the list of them (api/x?slug={slug}).
     window.addEventListener('ui-data-changed', function(ev) {
-      var sources = ev.detail && ev.detail.sources;
-      if (!sources) return;
-      if (sources.indexOf(cfg.source) >= 0) reload(true);
+      if (window.uiSourceHit(ev.detail && ev.detail.sources, cfg.source)) reload(true);
     });
 
     function reload(quiet) {
@@ -5995,8 +5993,7 @@
     // Without this, a display backed by source_script (e.g. a computed weather
     // panel) never updated after a form save, only on a manual page reload.
     window.addEventListener('ui-data-changed', function(ev) {
-      var sources = ev.detail && ev.detail.sources;
-      if (sources && cfg.source && sources.indexOf(cfg.source) >= 0) reload();
+      if (window.uiSourceHit(ev.detail && ev.detail.sources, cfg.source)) reload();
     });
     reload();
     uiAutoRefresh(cfg.auto_refresh_ms, reload);
@@ -6873,8 +6870,7 @@
       // document, so a chart listening there kept its old drawing after every
       // form save until the page was reloaded.
       window.addEventListener('ui-data-changed', function(ev) {
-        var sources = ev.detail && ev.detail.sources;
-        if (sources && cfg.source && sources.indexOf(cfg.source) >= 0) reload();
+        if (window.uiSourceHit(ev.detail && ev.detail.sources, cfg.source)) reload();
       });
     } else {
       render(specFromCfg());
@@ -7072,8 +7068,7 @@
     // form whose invalidate names this source) changes its rows' text, and
     // without this the list kept describing the old setting until a reload.
     window.addEventListener('ui-data-changed', function(ev) {
-      var sources = ev.detail && ev.detail.sources;
-      if (sources && cfg.source && sources.indexOf(cfg.source) >= 0) load();
+      if (window.uiSourceHit(ev.detail && ev.detail.sources, cfg.source)) load();
     });
     return wrap;
   };

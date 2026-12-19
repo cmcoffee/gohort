@@ -301,7 +301,7 @@ func webhookFields(adding bool) []ui.FormField {
 func webhookRowActions() []ui.RowAction {
 	return []ui.RowAction{
 		ui.ModalActionIf("Edit", "", "managed", ui.FormPanel{Source: "api/webhooks?name={name}", PostURL: "api/webhooks?name={name}",
-			SubmitLabel: "Save", Fields: webhookFields(false)}),
+			SubmitLabel: "Save", Fields: webhookFields(false), Invalidate: []string{"api/integrations"}}),
 		wideDialog("Calls", ui.Table{Source: "api/webhooks?calls={name}", Columns: []ui.Col{
 			{Field: "at", Label: "When", Mute: true}, {Field: "kind", Label: "Kind", Mute: true},
 			{Field: "outcome", Label: "What happened", Flex: 2}}, EmptyText: "Nothing has posted to it yet."}),

@@ -278,6 +278,8 @@ const categorySecurityJS = `function(ctx){
   if(!name){ window.uiAlert && window.uiAlert('No category selected.'); return; }
   var reload = ctx && ctx.reload;
   var qs = 'name=' + encodeURIComponent(name);
+  // The change is to the category's tools, so Your Tools above redraws too.
+  function tools(){ if (window.uiInvalidate) window.uiInvalidate(['api/tools']); }
   function heading(body, text){
     var h = document.createElement('div');
     h.style.cssText = 'font-size:var(--fs-xs, 0.78rem);color:var(--text-mute);text-transform:uppercase;letter-spacing:0.04em;margin:0.9rem 0 0.35rem';
@@ -295,7 +297,7 @@ const categorySecurityJS = `function(ctx){
       load: function(){ return fetch('api/category-security?' + qs + '&section=run', {cache:'no-store'}).then(jsonOrThrow); },
       toggle: function(key, on){
         return fetch('api/category-security?' + qs + '&section=run', {method:'POST', headers:{'Content-Type':'application/json'},
-          body: JSON.stringify({target: key, on: on})}).then(jsonOrThrow).then(function(){ if(reload) reload(); });
+          body: JSON.stringify({target: key, on: on})}).then(jsonOrThrow).then(function(){ if(reload) reload(); tools(); });
       }
     });
   }
@@ -317,7 +319,7 @@ const categorySecurityJS = `function(ctx){
         fetch('api/category-security?' + qs + '&section=who', {method:'POST', headers:{'Content-Type':'application/json'},
           body: JSON.stringify({mode: picked, agents: Object.keys(ticked)})})
           .then(jsonOrThrow)
-          .then(function(){ apply.disabled = false; if(reload) reload(); load(); })
+          .then(function(){ apply.disabled = false; if(reload) reload(); tools(); load(); })
           .catch(function(e){ apply.disabled = false; window.uiAlert && window.uiAlert('Could not change them: ' + (e && e.message || e)); load(); });
       };
       if (differ.length && window.uiConfirm) {

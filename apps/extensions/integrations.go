@@ -333,7 +333,9 @@ func (T *Extensions) integrationsSection(r *http.Request, user string) ui.Sectio
 				PostURL:      "api/integrations",
 				SubmitLabel:  "Add",
 				Fields:       append([]ui.FormField{picker}, fields...),
-				Invalidate:   []string{"api/integrations"},
+				// Your Tools badges a tool whose API is missing; adding it
+				// clears the badge.
+				Invalidate: []string{"api/integrations", "api/tools"},
 			},
 		})
 	}

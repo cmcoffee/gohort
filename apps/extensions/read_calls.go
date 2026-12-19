@@ -28,7 +28,7 @@ func readCallsPanel() ui.Component {
 				Detail: "A person you lend this key to for reads can make these calls with it, as well as every GET. In a path, * stands for one part (POST /rest/api/3/issue/*/transitions would cover every issue) and ** at the end for everything under it.\n\n" +
 					"Marking an action of one of your own toolboxes on this key as one that only reads adds it here for you, and so does Builder when it maps the API."},
 		},
-		Invalidate: []string{"api/credentials"},
+		Invalidate: []string{"api/credentials", "api/integrations"},
 	}
 }
 

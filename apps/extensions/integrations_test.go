@@ -410,3 +410,76 @@ settle(function() {
 		t.Error("the panel's own announcement is not skipped")
 	}
 }
+
+// announcedBy collects, for every form and row button in v (a page as the
+// browser receives it), what it announces when it saves, keyed by where it
+// posts. A form announces its own post_url as well (uiInvalidateSaved).
+func announcedBy(v any, into map[string][]string) {
+	switch n := v.(type) {
+	case map[string]any:
+		target, _ := n["post_url"].(string)
+		if target == "" {
+			target, _ = n["post_to"].(string)
+		}
+		if target != "" {
+			list := into[target]
+			if inv, ok := n["invalidate"].([]any); ok {
+				for _, s := range inv {
+					list = append(list, s.(string))
+				}
+			}
+			into[target] = list
+		}
+		for _, c := range n {
+			announcedBy(c, into)
+		}
+	case []any:
+		for _, c := range n {
+			announcedBy(c, into)
+		}
+	}
+}
+
+// A change made from a row under Integrations redraws what it changed. The
+// row's own dialogs announced only api/credentials, which no list on the
+// page reads, so an API edited, secured or given its read calls, or a
+// webhook edited, kept its old row until the page was reloaded. And Your
+// Tools badges a tool whose API is missing: adding, editing or deleting the
+// API left that badge as it was.
+func TestAChangeUnderIntegrationsRedrawsWhatItChanged(t *testing.T) {
+	app, req := authedExtensions(t)
+	serve(app)
+	b, err := json.Marshal(app.integrationsSection(req("GET", "/extensions"), "alice"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var page any
+	if err := json.Unmarshal(b, &page); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][]string{}
+	announcedBy(page, got)
+	for target, want := range map[string][]string{
+		"api/credentials": {"api/integrations", "api/tools"},
+		"api/credentials?action=security&name={name}":   {"api/integrations"},
+		"api/credentials?action=read_calls&name={name}": {"api/integrations"},
+		"api/webhooks?name={name}":                      {"api/integrations"},
+		"api/integrations":                              {"api/integrations", "api/tools"},
+		"api/credentials?name={name}":                   {"api/tools"},
+	} {
+		have, ok := got[target]
+		if !ok {
+			t.Errorf("nothing on the page posts to %s any more; this test follows it", target)
+			continue
+		}
+		for _, w := range want {
+			found := false
+			for _, h := range have {
+				found = found || h == w
+			}
+			if !found {
+				t.Errorf("%s announces %v, not %s", target, have, w)
+			}
+		}
+	}
+}

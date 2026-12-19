@@ -696,7 +696,8 @@ func (T *Anvil) projectForm(isAdmin, editing bool, others []ui.SelectOption) ui.
 		PostURL:     post,
 		Fields:      fields,
 		SubmitLabel: submitLabel(editing),
-		Invalidate:  []string{"api/projects"},
+		// The list on the page reads api/projects/cards.
+		Invalidate: []string{"api/projects", "api/projects/cards"},
 	}
 	return form
 }

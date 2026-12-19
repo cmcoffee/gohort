@@ -1188,6 +1188,22 @@
         {detail: {sources: sources}}));
     } catch (_) {}
   };
+  // uiSourceHit — does one of the announced sources name the data a view reads
+  // from `mine`? The same URL, or the same endpoint with another query. A write
+  // names the record it changed (api/x?name=a) while a list reads the whole set
+  // (api/x, or api/x?slug={slug}), and an exact comparison left that list
+  // showing the old rows until the page was reloaded. Comparing the part before
+  // '?' costs at worst one extra fetch.
+  window.uiSourceHit = function(sources, mine) {
+    if (!sources || !mine) return false;
+    mine = String(mine);
+    var base = mine.split('?')[0];
+    for (var i = 0; i < sources.length; i++) {
+      var s = String(sources[i]);
+      if (s === mine || s.split('?')[0] === base) return true;
+    }
+    return false;
+  };
   // uiInvalidateSaved — fire invalidation after a FORM save: the form's declared
   // invalidate sources PLUS the endpoint it just wrote to (post_url, else source).
   // This makes a list reading the SAME endpoint refresh automatically — so "add a

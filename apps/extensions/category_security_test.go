@@ -105,3 +105,27 @@ func TestCategorySecurityShowsDifferencesAndAppliesToAll(t *testing.T) {
 		t.Error("the category's setting did not reach every tool")
 	}
 }
+
+// A category's Security sets its tools, so Your Tools above it redraws: both
+// of the panel's saves announce api/tools. They redrew only the category list
+// the dialog was opened from, and the tools' own rows kept describing the old
+// setting until the page was reloaded.
+func TestACategorySaveRedrawsYourTools(t *testing.T) {
+	js := categorySecurityJS
+	if !strings.Contains(js, "function tools(){ if (window.uiInvalidate) window.uiInvalidate(['api/tools']); }") {
+		t.Fatal("the panel no longer announces api/tools the way this test reads it")
+	}
+	posts := strings.Split(js, "{method:'POST'")[1:]
+	if len(posts) != 2 {
+		t.Fatalf("the panel saves %d ways, not the two this test reads", len(posts))
+	}
+	for i, rest := range posts {
+		// The save's own .then chain: up to the next save, or its .catch.
+		if end := strings.Index(rest, ".catch("); end > 0 {
+			rest = rest[:end]
+		}
+		if !strings.Contains(rest, "tools();") {
+			t.Errorf("save %d does not announce api/tools: %s", i+1, rest)
+		}
+	}
+}
