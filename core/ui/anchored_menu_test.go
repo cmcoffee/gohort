@@ -565,6 +565,7 @@ func TestTheHeaderAndSuggestionMenusAreDropdowns(t *testing.T) {
 		{"10_basics.js", "ui-row-menu"},
 		{"70_misc.js", "ui-wb-menu"},
 		{"99_epilogue.js", "ui-page-tabs-menu"},
+		{"20_chat_panel.js", "ui-chat-tools-menu"},
 	} {
 		src := readRuntimeFile(t, m.file)
 		at := strings.Index(src, "className: '"+m.class+"'")
@@ -595,6 +596,26 @@ func TestTheHeaderAndSuggestionMenusAreDropdowns(t *testing.T) {
 		if !strings.Contains(readRuntimeFile(t, file), want) {
 			t.Errorf("%s: the overflow menu does not put its holder in the dropdown's box", file)
 		}
+	}
+	// The top-bar menus: dropdowns whose rows live in a holder between
+	// openings, and which keep the phone's sheet and its backdrop.
+	agent := readRuntimeFile(t, "30_agent_loop_panel.js")
+	for _, want := range []string{
+		"window.uiDropdown(btn, {align: 'right', label: name, className: 'ui-channel-menu ui-topbar-sheet',\n          fill: function(box) { box.appendChild(panel); },\n          onOpen: function() { setOpenTopbarMenu(m.close);",
+		"className: 'ui-toolbar-dropdown ui-topbar-sheet',\n          fill: function(box) { box.appendChild(menu); },\n          onOpen: function() { setOpenTopbarMenu(closeMenu); },\n          onClose: function() { clearOpenTopbarMenu(closeMenu); }});",
+	} {
+		if !strings.Contains(agent, want) {
+			t.Errorf("a top-bar menu is not a dropdown keeping its rows and the phone sheet: %q", want)
+		}
+	}
+	// Nothing but the dropdown itself places a menu by hand any more.
+	for _, f := range []string{"10_basics.js", "20_chat_panel.js", "30_agent_loop_panel.js", "40_pipeline_panel.js", "70_misc.js", "71_notice_bell.js", "99_epilogue.js"} {
+		if strings.Contains(readRuntimeFile(t, f), "uiAnchorMenu(") {
+			t.Errorf("%s still places a menu with uiAnchorMenu instead of being a uiDropdown", f)
+		}
+	}
+	if strings.Contains(runtimeCSS, ".ui-toolbar-menu") || strings.Contains(runtimeCSS, ".ui-chat-tools-popover") {
+		t.Error("the stylesheet still draws a menu the dropdown replaced")
 	}
 	pl := readRuntimeFile(t, "40_pipeline_panel.js")
 	if strings.Contains(pl, "prefillMenu.style.display") || strings.Contains(pl, "ui-pl-prefill-item") {

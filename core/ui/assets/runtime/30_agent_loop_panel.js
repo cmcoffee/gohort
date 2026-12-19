@@ -1503,39 +1503,28 @@
       function navMenuFor(item) {
         var name = (item && item.menu) || DEFAULT_NAV_MENU;
         if (navMenuByName[name]) return navMenuByName[name];
-        var panel = el('div', {class: 'ui-channel-menu ui-topbar-sheet', style: 'display:none;min-width:210px;max-width:calc(100vw - 8px);flex-direction:column;gap:0.1rem;padding:0.35rem;border:1px solid var(--border, rgba(127,127,127,0.3));border-radius:6px;background:var(--bg-1, #1b1b2b);box-shadow:0 6px 24px rgba(0,0,0,0.35)'});
+        // The menu's rows, kept here between openings (they are added as the
+        // nav is read, and their counts and visibility change while it is
+        // closed); each opening puts them in the dropdown's box.
+        var panel = el('div', {class: 'ui-topbar-items'});
         // The menu's name heads it as a sheet on a phone; hidden elsewhere,
         // where the button it hangs from already says it.
         panel.appendChild(el('div', {class: 'ui-topbar-sheet-title'}, [name]));
         var m = {name: name, panel: panel, items: [], hdrs: [], lastGroup: null, btn: null, dot: null, control: null};
-        m.close = function() { panel.style.display = 'none'; clearOpenTopbarMenu(m.close); };
+        m.close = function() { if (m.dropdown) m.dropdown.close(); };
         var dot = el('span', {class: 'ui-unread-dot', title: 'Pending items',
           style: 'display:none;width:7px;height:7px;border-radius:50%;background:var(--accent, #4a9eff);margin-left:0.35rem;flex:0 0 auto'}, ['']);
         var btn = el('button', {type: 'button', class: 'ui-row-btn', title: name,
-          onclick: function(ev) {
-            ev.stopPropagation();
-            var open = panel.style.display === 'none' || !panel.style.display;
-            if (open) {
-              setOpenTopbarMenu(m.close); // close any open toolbar menu first
-              m.anchor.open();
-              refreshChannelBadges();
-            } else {
-              m.close();
-            }
-          }}, [name + ' ▾']);
+          onclick: function(ev) { ev.stopPropagation(); }}, [name + ' ▾']);
         btn.appendChild(dot);
         m.btn = btn;
         m.dot = dot;
         m.control = el('div', {style: 'position:relative;display:none'}, [btn]);
-        m.anchor = window.uiAnchorMenu(btn, panel, {align: 'right', display: 'flex'});
-        // Close on any outside click. One listener per menu, each testing only
-        // its own control and panel (the panel lives on the body now), so a
-        // click inside one menu closes the others via their own listeners
-        // rather than through shared bookkeeping.
-        document.addEventListener('click', function(ev) {
-          if (panel.style.display && panel.style.display !== 'none' &&
-              !m.control.contains(ev.target) && !panel.contains(ev.target)) m.close();
-        });
+        // The phone's backdrop comes and goes with it (setOpenTopbarMenu).
+        m.dropdown = window.uiDropdown(btn, {align: 'right', label: name, className: 'ui-channel-menu ui-topbar-sheet',
+          fill: function(box) { box.appendChild(panel); },
+          onOpen: function() { setOpenTopbarMenu(m.close); refreshChannelBadges(); },
+          onClose: function() { clearOpenTopbarMenu(m.close); }});
         navMenus.push(m);
         navMenuByName[name] = m;
         return m;
@@ -2264,38 +2253,25 @@
         // button's rect) — the toolbar's list-top cascade kept pulling an
         // in-toolbar menu into normal flow, so we get it out of the toolbar's
         // DOM entirely. Only the toggle button lives in the actions bar.
-        var menu = el('div', {class: 'ui-toolbar-menu ui-topbar-sheet'}, [el('div', {class: 'ui-topbar-sheet-title'}, [gname])]);
-        var toggle = el('button', {type: 'button', class: 'ui-row-btn', title: gname + ' actions'}, [gname + ' ▾']);
-        function closeMenu() { menu.classList.remove('open'); clearOpenTopbarMenu(closeMenu); }
-        function openMenu() {
-          setOpenTopbarMenu(closeMenu); // close any other open top-bar menu first
-          var r = toggle.getBoundingClientRect();
-          var top = Math.round(r.bottom + 4);
-          menu.style.left = Math.round(r.left) + 'px';
-          menu.style.top = top + 'px';
-          menu.classList.add('open');
-          // Kept on screen once open (its width is only real then): from the
-          // button's left edge it ran off a phone's right side, and a long
-          // one off the bottom.
-          var left = Math.min(r.left, window.innerWidth - menu.offsetWidth - 4);
-          menu.style.left = Math.round(Math.max(4, left)) + 'px';
-          menu.style.maxHeight = Math.max(120, window.innerHeight - top - 8) + 'px';
-          menu.style.overflowY = 'auto';
-        }
+        // The group's rows, kept between openings (the toolbar's busy and
+        // enable passes reach them there); each opening puts them in the
+        // dropdown's box, which drops from the toggle, and on a phone as the
+        // top-bar sheet over its backdrop (setOpenTopbarMenu).
+        var menu = el('div', {class: 'ui-topbar-items'}, [el('div', {class: 'ui-topbar-sheet-title'}, [gname])]);
+        var toggle = el('button', {type: 'button', class: 'ui-row-btn', title: gname + ' actions',
+          onclick: function(ev) { ev.stopPropagation(); }}, [gname + ' ▾']);
+        var dropdown = null;
+        function closeMenu() { if (dropdown) dropdown.close(); }
         groupMap[gname].forEach(function(action) {
-          var item = el('button', {type: 'button', class: (action.variant ? action.variant : ''),
+          var item = el('button', {type: 'button', class: 'ui-toolbar-item' + (action.variant ? ' ' + action.variant : ''),
             title: action.title || '', 'data-action-label': action.label || ''}, [action.label || '(action)']);
           item.addEventListener('click', function() { closeMenu(); runToolbarAction(action, item); });
           menu.appendChild(item);
         });
-        document.body.appendChild(menu);
-        toggle.addEventListener('click', function(ev) {
-          ev.stopPropagation();
-          if (menu.classList.contains('open')) closeMenu(); else openMenu();
-        });
-        document.addEventListener('click', function(e) {
-          if (menu.classList.contains('open') && !menu.contains(e.target) && !toggle.contains(e.target)) closeMenu();
-        });
+        dropdown = window.uiDropdown(toggle, {label: gname + ' actions', className: 'ui-toolbar-dropdown ui-topbar-sheet',
+          fill: function(box) { box.appendChild(menu); },
+          onOpen: function() { setOpenTopbarMenu(closeMenu); },
+          onClose: function() { clearOpenTopbarMenu(closeMenu); }});
         actionsBar.appendChild(toggle);
       });
     })();

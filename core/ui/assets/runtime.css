@@ -4185,14 +4185,11 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
   -webkit-tap-highlight-color: transparent;
 }
 .ui-chat-tools-badge:hover { color: var(--text); border-color: var(--accent); }
-/* Placed by uiAnchorMenu (under the badge, kept on screen, height capped to
- * the room it has), so nothing here positions it. */
-.ui-chat-tools-popover {
+/* A uiDropdown panel under the badge: placed, closed and kept on screen by
+ * the dropdown, so only its size and spacing are set here. */
+.ui-dropdown.ui-chat-tools-menu {
   min-width: min(320px, calc(100vw - 8px)); max-width: min(480px, calc(100vw - 8px));
-  background: var(--bg-1); border: 1px solid var(--border); border-radius: 6px;
-  box-shadow: 0 4px 14px rgba(0,0,0,0.35);
-  padding: 0.4rem;
-  display: flex; flex-direction: column; gap: 0.3rem;
+  padding: 0.4rem; gap: 0.3rem;
 }
 .ui-chat-tools-row {
   padding: 0.35rem 0.45rem; border-radius: 4px;
@@ -5286,24 +5283,19 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
    * behind a scroll. */
   flex-wrap: wrap;
 }
-/* Toolbar overflow dropdown (Agent / Configure / Session ▾). The menu is
- * portaled to <body> and position:fixed (placed via JS from the button's rect)
- * so the list-top .ui-agent-actions cascade — which kept dragging it into flow
- * as a stacked/side-by-side row — can't reach it at all. */
-.ui-toolbar-menu {
-  position: fixed; z-index: 1000; min-width: 170px;
-  display: none; flex-direction: column; gap: 0.1rem; padding: 0.3rem;
-  border: 1px solid var(--border, rgba(127,127,127,0.3)); border-radius: var(--btn-radius);
-  background: var(--bg-1, #1b1b2b); box-shadow: 0 6px 24px rgba(0,0,0,0.35);
-}
-.ui-toolbar-menu.open { display: flex; }
-.ui-toolbar-menu button {
+/* The top-bar menus (Agent / Configure / Session, Manage / Fleet) are
+ * uiDropdowns: placed, closed and kept on screen by the dropdown. Their rows
+ * live in a holder of their own between openings, which lays them out as
+ * the box's own children. */
+.ui-topbar-items { display: contents; }
+.ui-dropdown.ui-toolbar-dropdown, .ui-dropdown.ui-channel-menu { min-width: 210px; }
+.ui-toolbar-item {
   display: block; width: 100%; text-align: left; padding: 0.4rem 0.6rem;
   border: none; background: transparent; cursor: pointer; font: inherit;
   font-size: var(--fs-sm); color: var(--text, inherit); border-radius: var(--btn-radius);
 }
-.ui-toolbar-menu button:hover { background: var(--bg-2, rgba(127,127,127,0.15)); }
-.ui-toolbar-menu button.danger { color: var(--danger, #d9534f); }
+.ui-toolbar-item:hover { background: var(--bg-2, rgba(127,127,127,0.15)); }
+.ui-toolbar-item.danger { color: var(--danger, #d9534f); }
 /* A top-bar menu's title and its backdrop: both for the phone sheet below,
  * hidden everywhere else. */
 .ui-topbar-sheet-title, .ui-topbar-sheet-backdrop { display: none; }
@@ -5341,11 +5333,11 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
     font-size: var(--fs-sm); font-weight: 700; color: var(--text-hi, var(--text));
     border-bottom: 1px solid var(--border);
   }
-  .ui-topbar-sheet > button {
+  .ui-topbar-sheet > .ui-topbar-items > button {
     min-height: 44px; padding: 0.6rem 0.5rem !important;
     font-size: var(--fs-md, 1rem) !important; border-radius: var(--btn-radius) !important;
   }
-  .ui-topbar-sheet > button + button { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent) !important; border-radius: 0 !important; }
+  .ui-topbar-sheet > .ui-topbar-items > button + button { border-top: 1px solid color-mix(in srgb, var(--border) 55%, transparent) !important; border-radius: 0 !important; }
 }
 /* Wider screens: the same menus, as a card hung under their button. The two
  * kinds (the grouped toolbar menus and the nav menus) were drawn apart, one
@@ -5361,17 +5353,17 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
     box-shadow: 0 10px 30px rgba(0, 0, 0, 0.35) !important;
     animation: ui-menu-drop 0.12s ease-out;
   }
-  .ui-topbar-sheet > button {
+  .ui-topbar-sheet > .ui-topbar-items > button {
     min-height: 2rem; padding: 0.45rem 0.7rem !important;
     border-radius: var(--btn-radius) !important; font-size: var(--fs-sm) !important;
     color: var(--text); transition: background 0.1s ease, color 0.1s ease;
   }
-  .ui-topbar-sheet > button:hover,
-  .ui-topbar-sheet > button:focus-visible {
+  .ui-topbar-sheet > .ui-topbar-items > button:hover,
+  .ui-topbar-sheet > .ui-topbar-items > button:focus-visible {
     background: var(--bg-2) !important; color: var(--text-hi, var(--text)); outline: none;
   }
-  .ui-topbar-sheet > button.danger:hover,
-  .ui-topbar-sheet > button.danger:focus-visible { color: var(--danger); }
+  .ui-topbar-sheet > .ui-topbar-items > button.danger:hover,
+  .ui-topbar-sheet > .ui-topbar-items > button.danger:focus-visible { color: var(--danger); }
 }
 @keyframes ui-menu-drop { from { opacity: 0; transform: translateY(-6px); } to { opacity: 1; transform: none; } }
 @keyframes ui-sheet-fade { from { opacity: 0; } to { opacity: 1; } }
@@ -7599,7 +7591,7 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
   }
   /* Rows in a menu or a list of choices: the full tap size. */
   :is(.ui-side-menu-item, .ui-dropdown-item,
-      .ui-form-nav-item, .ui-secnav-item, .ui-toolbar-menu > button,
+      .ui-form-nav-item, .ui-secnav-item, .ui-toolbar-item,
       .ui-channel-row) {
     min-height: var(--tap, 44px);
   }

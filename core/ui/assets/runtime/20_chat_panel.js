@@ -150,9 +150,9 @@
         toolsLoaded = true;
         toolsItems = Array.isArray(list) ? list : [];
         setBadgeLabel(toolsItems.length);
-        if (toolsPopover && toolsPopover.style.display !== 'none') renderToolsPopover();
+        if (toolsPopover) renderToolsPopover();
       }).catch(function(err) {
-        if (toolsPopover && toolsPopover.style.display !== 'none') {
+        if (toolsPopover) {
           // As text: an error's message is the server's answer, which can
           // carry what the request sent.
           toolsPopover.textContent = '';
@@ -164,39 +164,22 @@
       });
     }
     if (cfg.tools_url) {
-      toolsBadge = el('button', {
-        class: 'ui-chat-tools-badge',
-        title: 'Tools the LLM can use',
-        onclick: function() {
-          if (toolsAnchor.isOpen()) {
-            toolsAnchor.close();
-            return;
-          }
-          toolsAnchor.open();
-          if (toolsLoaded) {
-            renderToolsPopover();
-            return;
-          }
-          toolsPopover.innerHTML = '';
-          toolsPopover.appendChild(el('div', {class: 'ui-chat-tools-loading'}, [uiLoading()]));
+      toolsBadge = el('button', {class: 'ui-chat-tools-badge', title: 'Tools the LLM can use'}, ['🔧 Tools']);
+      // A panel dropping from the badge: the list is drawn into it while it is
+      // open (toolsPopover is its box then, null when closed), from what was
+      // fetched, or fetched now on the first opening.
+      window.uiDropdown(toolsBadge, {role: 'dialog', align: 'right', label: 'Tools', className: 'ui-chat-tools-menu',
+        fill: function(box) {
+          toolsPopover = box;
+          if (toolsLoaded) { renderToolsPopover(); return; }
+          box.appendChild(el('div', {class: 'ui-chat-tools-loading'}, [uiLoading()]));
           fetchTools();
         },
-      }, ['🔧 Tools']);
-      toolsPopover = el('div', {class: 'ui-chat-tools-popover', style: 'display:none'});
-      // Anchored on the body, under the badge and kept on screen, rather than
-      // hung from the badge's right edge (off a phone's left side) or switched
-      // to a bottom sheet below 600px.
-      var toolsAnchor = window.uiAnchorMenu(toolsBadge, toolsPopover, {align: 'right', display: 'flex'});
+        onClose: function() { toolsPopover = null; }});
       // Prefetch so the badge shows the count immediately. fetchTools
       // is defined above this block at the chat-panel function scope.
       fetchTools();
-      var toolsWrap = el('div', {class: 'ui-chat-tools-wrap'}, [toolsBadge]);
-      modesBar.appendChild(toolsWrap);
-      // Outside-click dismiss.
-      document.addEventListener('click', function(ev) {
-        if (toolsPopover.style.display === 'none') return;
-        if (!toolsWrap.contains(ev.target) && !toolsPopover.contains(ev.target)) toolsAnchor.close();
-      });
+      modesBar.appendChild(el('div', {class: 'ui-chat-tools-wrap'}, [toolsBadge]));
     }
 
     var thread   = el('div', {class: 'ui-chat-thread'});

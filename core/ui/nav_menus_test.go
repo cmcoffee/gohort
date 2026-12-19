@@ -55,11 +55,15 @@ function el(tag, attrs, kids) {
           contains: function() { return false; }};
 }
 global.document = {addEventListener: function() {}};
-global.window = {uiAnchorMenu: function(toggle, menu) {
-  return {open: function() { menu.style.display = 'flex'; }};
+global.window = {uiDropdown: function(toggle, opts) {
+  var open = false;
+  return {opts: opts, isOpen: function() { return open; },
+    open: function() { if (!open) { open = true; if (opts.onOpen) opts.onOpen(); } },
+    close: function() { if (open) { open = false; if (opts.onClose) opts.onClose(); } }};
 }};
-function clearOpenTopbarMenu() {}
-function setOpenTopbarMenu() {}
+var sheet = [];
+function clearOpenTopbarMenu(fn) { sheet.push('clear'); }
+function setOpenTopbarMenu(fn) { sheet.push('set'); }
 function refreshChannelBadges() {}
 ` + factory + `
 // Declaration order is the topbar order, and a repeat does not open a second.
@@ -76,12 +80,19 @@ if (labels !== 'Agent ▾|Cortex ▾|Fleet ▾|Manage ▾') throw new Error('but
 // Each panel is its own element, so one open menu cannot show another's items.
 if (navMenus[0].panel === navMenus[1].panel) throw new Error('two menus share one panel');
 
-// Closing is per menu and leaves the rest alone.
-navMenus[0].panel.style.display = 'flex';
-navMenus[1].panel.style.display = 'flex';
+// Each is a dropdown that puts its own rows in the box it opens.
+var box = el('div');
+navMenus[0].dropdown.opts.fill(box);
+if (box.kids[0] !== navMenus[0].panel) throw new Error('the dropdown does not show the menu\'s own rows');
+
+// Closing is per menu and leaves the rest alone, and the phone's backdrop
+// comes and goes with it.
+navMenus[0].dropdown.open();
+navMenus[1].dropdown.open();
 navMenus[0].close();
-if (navMenus[0].panel.style.display !== 'none') throw new Error('close did not hide its own panel');
-if (navMenus[1].panel.style.display !== 'flex') throw new Error('closing one menu closed another');
+if (navMenus[0].dropdown.isOpen()) throw new Error('close did not close its own menu');
+if (!navMenus[1].dropdown.isOpen()) throw new Error('closing one menu closed another');
+if (sheet.join(',') !== 'set,set,clear') throw new Error('the backdrop does not follow the menus: ' + sheet.join(','));
 
 console.log('OK');
 `
