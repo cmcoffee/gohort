@@ -22,6 +22,12 @@ import (
 func TestMain(m *testing.M) {
 	dir, err := os.MkdirTemp("/var/tmp", "anvil-test-")
 	if err == nil {
+		// Spelled the way the resolver will spell it: on macOS /var is
+		// /private/var, and a path resolved to its real self no longer
+		// equals the one a test built from TMPDIR.
+		if real, rerr := filepath.EvalSymlinks(dir); rerr == nil {
+			dir = real
+		}
 		os.Setenv("TMPDIR", dir)
 	}
 	code := m.Run()

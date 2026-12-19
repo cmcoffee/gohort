@@ -74,13 +74,20 @@ jobs:
           set -o pipefail
           go test -count=1 ./... 2>&1 | tee test.log
 
+      # gohort-desktop's go.mod replaces snugforge with the sibling checkout
+      # its Makefile builds against (../../snugforge from gohort-desktop), so
+      # CI clones it there, at the HEAD that build uses.
+      - name: Desktop app's snugforge
+        if: ${{ !cancelled() }}
+        run: git clone --depth 1 https://github.com/cmcoffee/snugforge.git "$GITHUB_WORKSPACE/../snugforge"
+
       - name: Desktop app tests
         # After a failure above too, so one failure does not hide another.
         if: ${{ !cancelled() }}
         working-directory: gohort-desktop
         run: |
           set -o pipefail
-          go vet ./...
+          go vet ./... 2>&1 | tee -a ../test.log
           go test -count=1 ./... 2>&1 | tee -a ../test.log
 
       # A job's log is readable only when signed in; its annotations are
@@ -94,7 +101,7 @@ jobs:
           # -a: a log holding one non-text byte is "binary" to grep, which
           # then says only that it matched, on stderr, and the failure
           # reads as having no --- FAIL line.
-          lines=$(grep -a -E -A6 -- '^(--- FAIL|panic:)|_test\.go:[0-9]+:|^FAIL\s.*\[' test.log | grep -a -v '^ok ' | head -120 || true)
+          lines=$(grep -a -E -A6 -- '^(--- FAIL|panic:)|_test\.go:[0-9]+:|^FAIL\s.*\[|\.go:[0-9]+:[0-9]+: |^go: ' test.log | grep -a -v '^ok ' | head -120 || true)
           [ -z "$lines" ] && lines="the tests failed without a --- FAIL line; see the Test step's log"
           msg=$(printf '%s' "$lines" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
           echo "::error title=Failing tests::${msg}"
@@ -126,15 +133,22 @@ jobs:
 
       # The viewer as wails build compiles it (these tags select Wails's real
       # macOS frontend), and the menu-bar agent as the Makefile builds it.
+      # gohort-desktop's go.mod replaces snugforge with the sibling checkout
+      # its Makefile builds against (../../snugforge from gohort-desktop), so
+      # CI clones it there, at the HEAD that build uses.
+      - name: Desktop app's snugforge
+        if: ${{ !cancelled() }}
+        run: git clone --depth 1 https://github.com/cmcoffee/snugforge.git "$GITHUB_WORKSPACE/../snugforge"
+
       - name: Desktop app
         # After a failure above too, so one failure does not hide another.
         if: ${{ !cancelled() }}
         working-directory: gohort-desktop
         run: |
           set -o pipefail
-          go build -tags desktop,production -o /dev/null .
-          go build -o /dev/null ./cmd/gohort-bridge
-          go vet -tags desktop,production ./...
+          go build -tags desktop,production -o /dev/null . 2>&1 | tee -a ../test.log
+          go build -o /dev/null ./cmd/gohort-bridge 2>&1 | tee -a ../test.log
+          go vet -tags desktop,production ./... 2>&1 | tee -a ../test.log
           go test -count=1 ./... 2>&1 | tee -a ../test.log
 
       # A job's log is readable only when signed in; its annotations are
@@ -148,7 +162,7 @@ jobs:
           # -a: a log holding one non-text byte is "binary" to grep, which
           # then says only that it matched, on stderr, and the failure
           # reads as having no --- FAIL line.
-          lines=$(grep -a -E -A6 -- '^(--- FAIL|panic:)|_test\.go:[0-9]+:|^FAIL\s.*\[' test.log | grep -a -v '^ok ' | head -120 || true)
+          lines=$(grep -a -E -A6 -- '^(--- FAIL|panic:)|_test\.go:[0-9]+:|^FAIL\s.*\[|\.go:[0-9]+:[0-9]+: |^go: ' test.log | grep -a -v '^ok ' | head -120 || true)
           [ -z "$lines" ] && lines="the tests failed without a --- FAIL line; see the Test step's log"
           msg=$(printf '%s' "$lines" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
           echo "::error title=Failing tests::${msg}"
