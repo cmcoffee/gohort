@@ -66,6 +66,14 @@ type pendingApproval struct {
 	narrowed string
 }
 
+// keepAfter is how long a card that can be kept waits before it is: the
+// person has stepped away, so the agent stops waiting on them and carries on,
+// and the card stays for them to answer when they are back. Short, because
+// nothing is lost by it (the card is answered the same way later); the full
+// toolConfirmTimeout is left for a card that cannot be kept, whose timeout is
+// a refusal.
+var keepAfter = time.Minute
+
 // queuedMax is how many calls one turn keeps for later once nobody is
 // answering. Past it the agent is told to stop and say what is waiting, so a
 // runaway run cannot bury the person in cards.
@@ -144,7 +152,9 @@ func (t *chatTurn) queueApprovals() string {
 		return "Already queuing this turn."
 	}
 	q.on, q.chosen = true, true
-	return "Queuing for the rest of this turn: a call that needs the owner's approval is kept as a card without waiting and has NOT run; carry on with what does not depend on it. " +
+	return "Queuing for the rest of this turn: a call that needs the owner's approval is kept as a card without waiting and has NOT run. " +
+		"Keep going with the rest of the task: make your remaining calls, including more calls of the same tool for other items; each is kept the same way at once. " +
+		"Only work that needs a kept call's result waits for their answer. " +
 		"A question you ask them still waits for their answer. When you finish, end with a short line listing what is waiting for their approval."
 }
 
@@ -157,7 +167,7 @@ func (t *chatTurn) queueApprovals() string {
 // keep a card in, or the question is not about one call; the caller then
 // denies as before.
 func (t *chatTurn) keepForLater(req toolConfirmRequest, oldCardID string) bool {
-	if t == nil || t.sse == nil || t.session == nil || RootDB == nil || strings.TrimSpace(req.args) == "" {
+	if !t.canKeep(req) {
 		return false
 	}
 	key := req.tool + "\x00" + strings.TrimSpace(req.args)
@@ -204,8 +214,9 @@ func (t *chatTurn) keepForLater(req toolConfirmRequest, oldCardID string) bool {
 		why, recorded = "you chose to queue approvals this turn", "Kept for later: the agent queued it"
 	}
 	t.waitingRefusal = "NOT RUN YET: " + why + ", so this " + req.tool + " call is kept as a card, waiting for their approval; " +
-		"you will be woken when they answer it. Carry on with whatever does not depend on it. " +
-		"Any other call that needs their approval in this turn is kept the same way, without waiting. " +
+		"you will be woken when they answer it. Keep going with the rest of the task now: make your remaining calls, " +
+		"including more " + req.tool + " calls for other items. Each one that needs their approval is kept the same way at once, without waiting. " +
+		"Only work that needs this call's result waits for their answer. " +
 		"Do not try to get the same result another way. When you finish, end with a short line listing what is waiting for their approval."
 	t.bubblesMu.Unlock()
 
@@ -229,6 +240,22 @@ func (t *chatTurn) keepForLater(req toolConfirmRequest, oldCardID string) bool {
 		t.recordApproval(req, recorded)
 	}
 	return true
+}
+
+// canKeep reports whether req's card can be kept for later in this turn: a
+// call (with arguments), in a turn with a viewer and a conversation to keep
+// the card in.
+func (t *chatTurn) canKeep(req toolConfirmRequest) bool {
+	return t != nil && t.sse != nil && t.session != nil && RootDB != nil && strings.TrimSpace(req.args) != ""
+}
+
+// answerWait is how long req's card waits for an answer: keepAfter when it
+// can be kept, else the full toolConfirmTimeout (never longer than that).
+func (t *chatTurn) answerWait(req toolConfirmRequest) time.Duration {
+	if t.canKeep(req) && keepAfter < toolConfirmTimeout {
+		return keepAfter
+	}
+	return toolConfirmTimeout
 }
 
 // keepCard draws a kept card live and saves it with the turn.

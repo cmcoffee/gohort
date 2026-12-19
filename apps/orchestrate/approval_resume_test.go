@@ -541,13 +541,16 @@ func TestAfterAnUnansweredCardLaterCallsAreKeptWithoutWaiting(t *testing.T) {
 
 	ask("ids: 1")
 	if why := turn.confirmRefusal("gmail_delete_emails"); !strings.Contains(why, "waiting for their approval") ||
-		!strings.Contains(why, "Carry on") || strings.Contains(why, "End your turn now") {
+		!strings.Contains(why, "Keep going") || strings.Contains(why, "End your turn now") {
 		t.Errorf("after the first unanswered card the agent is not told to carry on: %q", why)
 	}
 	// Any later card that waited would now hang the test.
 	toolConfirmTimeout = time.Hour
+	prevKeep := keepAfter
+	keepAfter = time.Hour
+	t.Cleanup(func() { keepAfter = prevKeep })
 	ask("ids: 2")
-	if why := turn.confirmRefusal("gmail_delete_emails"); !strings.Contains(why, "Carry on") {
+	if why := turn.confirmRefusal("gmail_delete_emails"); !strings.Contains(why, "Keep going") {
 		t.Errorf("a queued call does not tell the agent to carry on: %q", why)
 	}
 	ask("ids: 2")
@@ -840,5 +843,85 @@ func TestAnAgentCanChooseToQueueItsApprovals(t *testing.T) {
 	}
 	if why := away.confirmRefusal("gmail_delete_emails"); !strings.Contains(why, "not answering") {
 		t.Errorf("after an unanswered card the agent is not told the owner is not answering: %q", why)
+	}
+}
+
+// A card that can be kept waits keepAfter, a minute: nothing is lost by
+// keeping it, and the agent gets on with its work. One that cannot (a
+// question, a run nobody watches) waits the full timeout, which ends in a
+// refusal. Never longer than the full timeout either way.
+func TestAKeptCardWaitsAMinuteAndARefusalTheFullTime(t *testing.T) {
+	pinRootDB(t)
+	call := toolConfirmRequest{tool: "gmail_delete_emails", args: `{"ids":["1"]}`}
+	watched := &chatTurn{user: "alice", sse: &sseWriter{live: &syncBuf{}}, session: &ChatSession{ID: "s"}}
+	if got := watched.answerWait(call); got != keepAfter || keepAfter != time.Minute {
+		t.Errorf("a call that can be kept waits %s, want a minute", got)
+	}
+	if got := watched.answerWait(toolConfirmRequest{tool: questionCard, prompt: "Which one?"}); got != toolConfirmTimeout {
+		t.Errorf("a question waits %s, want the full %s", got, toolConfirmTimeout)
+	}
+	if got := (&chatTurn{user: "alice", sse: &sseWriter{live: &syncBuf{}}}).answerWait(call); got != toolConfirmTimeout {
+		t.Errorf("a call with no conversation to keep it in waits %s, want the full %s", got, toolConfirmTimeout)
+	}
+	prev := toolConfirmTimeout
+	toolConfirmTimeout = 10 * time.Second
+	t.Cleanup(func() { toolConfirmTimeout = prev })
+	if got := watched.answerWait(call); got != toolConfirmTimeout {
+		t.Errorf("a kept card waited %s, longer than the full timeout", got)
+	}
+}
+
+// What the agent is told when a call is kept: to go on with the rest of the
+// task, the same tool for other items included, and that only work needing
+// the kept call's result waits. An agent told only to "carry on with whatever
+// does not depend on it" read its next delete as depending on it and ended
+// the turn, so nothing more was ever kept.
+func TestAKeptCallTellsTheAgentToKeepGoing(t *testing.T) {
+	_, udb, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	prev := toolConfirmTimeout
+	toolConfirmTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { toolConfirmTimeout = prev })
+	turn := &chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-wren", Name: "Wren"},
+		sse: &sseWriter{live: &syncBuf{}}, session: &ChatSession{ID: "s-go", AgentID: "a-wren"}}
+	turn.escalateToolConfirm(toolConfirmRequest{tool: "gmail_delete_emails", prompt: "Allow gmail_delete_emails to run?",
+		because: "asks", args: `{"ids":["1"]}`})
+	why := turn.confirmRefusal("gmail_delete_emails")
+	for _, want := range []string{"Keep going with the rest of the task", "including more gmail_delete_emails calls for other items",
+		"kept the same way at once", "Only work that needs this call's result waits"} {
+		if !strings.Contains(why, want) {
+			t.Errorf("the kept call's note lacks %q: %q", want, why)
+		}
+	}
+	chosen := (&chatTurn{}).queueApprovals()
+	for _, want := range []string{"Keep going with the rest of the task", "including more calls of the same tool", "Only work that needs a kept call's result waits"} {
+		if !strings.Contains(chosen, want) {
+			t.Errorf("choosing to queue does not say %q: %q", want, chosen)
+		}
+	}
+}
+
+// The card that can be kept is kept after keepAfter, not after the full
+// timeout: with the full timeout an hour long, it is kept at once.
+func TestAKeptCardDoesNotWaitTheFullTimeout(t *testing.T) {
+	_, udb, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	prevFull, prevKeep := toolConfirmTimeout, keepAfter
+	toolConfirmTimeout, keepAfter = time.Hour, 20*time.Millisecond
+	t.Cleanup(func() { toolConfirmTimeout, keepAfter = prevFull, prevKeep })
+	turn := &chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-wren", Name: "Wren"},
+		sse: &sseWriter{live: &syncBuf{}}, session: &ChatSession{ID: "s-quick", AgentID: "a-wren"}}
+	done := make(chan bool, 1)
+	go func() {
+		done <- turn.escalateToolConfirm(toolConfirmRequest{tool: "gmail_delete_emails", prompt: "Allow gmail_delete_emails to run?",
+			because: "asks", args: `{"ids":["1"]}`})
+	}()
+	select {
+	case ran := <-done:
+		if ran || !turn.queuing() {
+			t.Errorf("the card was not kept: ran=%v queuing=%v", ran, turn.queuing())
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the card waited out the full timeout instead of being kept after keepAfter")
 	}
 }

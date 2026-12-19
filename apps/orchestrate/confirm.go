@@ -897,6 +897,7 @@ func (t *chatTurn) parkConfirm(req toolConfirmRequest, actions []map[string]any,
 	// here, so what follows opens a fresh bubble below the card. A round that
 	// streamed text keeps its own id and is finalized as usual.
 	t.setCurrentMsgID("")
+	wait := t.answerWait(req)
 	select {
 	case v := <-p.ch:
 		if !v {
@@ -944,11 +945,11 @@ func (t *chatTurn) parkConfirm(req toolConfirmRequest, actions []map[string]any,
 		t.sendConfirmResolvedLabel(id, "allow", label)
 		t.recordApproval(req, label)
 		return picked, true
-	case <-time.After(toolConfirmTimeout):
+	case <-time.After(wait):
 		// A call with a conversation to keep a card in waits for its answer
-		// instead of being denied (approval_resume.go).
+		// instead of being denied (approval_resume.go), after keepAfter.
 		if t.keepForLater(req, id) {
-			Log("[orchestrate.confirm] approval for %s (%s) not answered in %s: kept for later", req.tool, req.because, toolConfirmTimeout)
+			Log("[orchestrate.confirm] approval for %s (%s) not answered in %s: kept for later", req.tool, req.because, wait)
 			return "", false
 		}
 		Log("[orchestrate.confirm] approval for %s (%s) timed out after %s: denied", req.tool, req.because, toolConfirmTimeout)
