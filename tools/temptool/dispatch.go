@@ -601,7 +601,7 @@ func (sd *shellDispatch) deployScripts() bool {
 			if err := os.MkdirAll(filepath.Dir(scriptPath), 0700); err != nil {
 				return sd.exit("", fmt.Errorf("create parent dir for script %q on tool %q: %w", onDiskName, tt.Name, err))
 			}
-			if err := safefile.WriteFile(scriptPath, []byte(body), 0700); err != nil {
+			if err := safefile.ReplaceFile(scriptPath, []byte(body), 0700); err != nil {
 				return sd.exit("", fmt.Errorf("redeploy script %q for tool %q: %w", onDiskName, tt.Name, err))
 			}
 			Debug("[temptool] redeployed script_body to %s for tool %q (%dB)", scriptPath, tt.Name, len(body))
@@ -637,7 +637,7 @@ func (sd *shellDispatch) deployScripts() bool {
 		if existing, err := safefile.ReadFile(filePath); err == nil && string(existing) == wf.Content {
 			continue // already present with matching content — no-op
 		}
-		if err := safefile.WriteFile(filePath, []byte(wf.Content), mode); err != nil {
+		if err := safefile.ReplaceFile(filePath, []byte(wf.Content), mode); err != nil {
 			return sd.exit("", fmt.Errorf("redeploy workspace file %q for tool %q: %w", rel, tt.Name, err))
 		}
 		Debug("[temptool] redeployed workspace file %s for tool %q (%dB)", filePath, tt.Name, len(wf.Content))

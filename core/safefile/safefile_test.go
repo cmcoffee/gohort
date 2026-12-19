@@ -5,6 +5,8 @@ package safefile
 import (
 	"os"
 	"path/filepath"
+	"strings"
+	"sync"
 	"syscall"
 	"testing"
 )
@@ -230,5 +232,81 @@ func TestOpenFileInFollowsNoLinkOut(t *testing.T) {
 	f.Close()
 	if b, _ := os.ReadFile(secret); string(b) != "private" {
 		t.Fatalf("the server's file changed: %q", b)
+	}
+}
+
+// A file being replaced is never seen empty or part-written: the race that
+// made an app check's Python run an empty script while another check
+// rewrote the same one.
+func TestAFileBeingReplacedIsAlwaysWhole(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "action.py")
+	data := []byte(strings.Repeat("print('the whole script')\n", 2000))
+	if err := ReplaceFile(path, data, 0700); err != nil {
+		t.Fatal(err)
+	}
+	stop := make(chan struct{})
+	var wg sync.WaitGroup
+	for w := 0; w < 4; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if err := ReplaceFile(path, data, 0700); err != nil {
+					t.Error(err)
+					return
+				}
+			}
+		}()
+	}
+	bad := 0
+	for i := 0; i < 3000; i++ {
+		got, err := os.ReadFile(path)
+		if err != nil || len(got) != len(data) {
+			bad++
+		}
+	}
+	close(stop)
+	wg.Wait()
+	if bad > 0 {
+		t.Errorf("%d of 3000 reads saw the file missing, empty or cut short", bad)
+	}
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0700 {
+		t.Errorf("mode after replace: %v %v", info.Mode().Perm(), err)
+	}
+	left, _ := filepath.Glob(filepath.Join(dir, ".action.py.*"))
+	if len(left) != 0 {
+		t.Errorf("temporary files left behind: %v", left)
+	}
+}
+
+// ReplaceFile replaces a link at the path rather than writing through it,
+// and refuses a folder.
+func TestReplaceFileNeitherFollowsALinkNorReplacesAFolder(t *testing.T) {
+	dir := t.TempDir()
+	outside := filepath.Join(t.TempDir(), "secret")
+	if err := os.WriteFile(outside, []byte("keep"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "action.py")
+	if err := os.Symlink(outside, link); err != nil {
+		t.Skip("no symlinks here:", err)
+	}
+	if err := ReplaceFile(link, []byte("new"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(outside); string(b) != "keep" {
+		t.Errorf("wrote through the link: %q", b)
+	}
+	if info, err := os.Lstat(link); err != nil || !info.Mode().IsRegular() {
+		t.Errorf("the link was not replaced by a file: %v", err)
+	}
+	if err := ReplaceFile(dir, []byte("x"), 0600); err == nil {
+		t.Error("replaced a folder")
 	}
 }
