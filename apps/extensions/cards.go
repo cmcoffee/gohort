@@ -38,7 +38,22 @@ const connectionsHTML = `<div id="acct-conns" class="acct-conns">Loading...</div
   var API = '/account/api/connections';
   // A consent popup reports success via postMessage; refresh so the badge flips.
   // Your own MCP servers list it too, with what it now offers.
-  window.addEventListener('message', function(e){ if (e && e.data === 'gohort-mcp-connected'){ load(); if (window.uiInvalidate) window.uiInvalidate('api/mcp-servers'); } });
+  window.addEventListener('message', function(e){ if (e && e.data === 'gohort-mcp-connected'){ load(); announce('api/mcp-servers'); } });
+  // An API added, changed, switched or deleted under Integrations is
+  // announced as a change to what that list reads; reload so its row here
+  // shows (or goes) without a page reload. This list was read once, at page
+  // load, so a new API waited for one. The panel's own saves announce the
+  // same sources after reloading, so its own announcements are skipped.
+  var announcing = false;
+  function announce(sources){ if (!window.uiInvalidate) return; announcing = true; try { window.uiInvalidate(sources); } finally { announcing = false; } }
+  var feeds = {'api/integrations': 1, 'api/credentials': 1, 'api/mcp-servers': 1};
+  window.addEventListener('ui-data-changed', function(e){
+    if (announcing) return;
+    var sources = (e && e.detail && e.detail.sources) || [];
+    for (var i = 0; i < sources.length; i++) {
+      if (feeds[String(sources[i] || '').split('?')[0]]) { load(); return; }
+    }
+  });
   function el(t, a, k){ var n=document.createElement(t); if(a) for(var x in a){ if(x==='text') n.textContent=a[x]; else if(x==='class') n.className=a[x]; else n.setAttribute(x,a[x]); } (k||[]).forEach(function(c){ n.appendChild(typeof c==='string'?document.createTextNode(c):c); }); return n; }
   function post(body, btn){
     btn.disabled = true; var orig = btn.textContent; btn.textContent = '...';
@@ -47,7 +62,7 @@ const connectionsHTML = `<div id="acct-conns" class="acct-conns">Loading...</div
         // An own credential's "Needs its key" badge sits on its row under
         // Integrations, which reads api/integrations; api/credentials is the
         // forms in that row's dialogs.
-        if (window.uiInvalidate) window.uiInvalidate(['api/credentials', 'api/integrations']); })
+        announce(['api/credentials', 'api/integrations']); })
       .catch(function(e){ btn.disabled=false; btn.textContent=orig; window.uiAlert('Failed: '+(e&&e.message||e)); });
   }
   // kind rides along: one of your own credentials can share a name with one

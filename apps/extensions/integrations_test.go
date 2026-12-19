@@ -7,6 +7,9 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -342,5 +345,68 @@ func TestASavedKeyRedrawsTheIntegrationsList(t *testing.T) {
 	}
 	if !strings.Contains(connectionsHTML[start:end], "'"+list+"'") {
 		t.Errorf("a save under Connected accounts does not refresh %q, the list with the badge", list)
+	}
+}
+
+// The reverse of TestASavedKeyRedrawsTheIntegrationsList: an API added,
+// changed or deleted under Integrations redraws Connected accounts, which
+// read its list once, at page load, so a new API's key row waited for a page
+// reload. Its own saves reload it once, not again on their own announcement.
+func TestAnAPIAddedUnderIntegrationsShowsInConnectedAccounts(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	start := strings.Index(connectionsHTML, "<script>")
+	end := strings.LastIndex(connectionsHTML, "</script>")
+	if start < 0 || end < start {
+		t.Fatal("the Connected accounts script is not where this test looks")
+	}
+	src := connectionsHTML[start+len("<script>") : end]
+	harness := `
+function node() {
+  return {kids: [], style: {}, textContent: '', innerHTML: '', disabled: false, listeners: {},
+    setAttribute: function() {}, appendChild: function(k) { this.kids.push(k); return k; },
+    addEventListener: function(ev, fn) { this.listeners[ev] = fn; }};
+}
+var listeners = {}, loads = 0, posts = 0;
+var document = {getElementById: function() { return node(); }, createElement: node, createTextNode: function(t) { return {textContent: t}; }};
+var window = {
+  addEventListener: function(ev, fn) { (listeners[ev] = listeners[ev] || []).push(fn); },
+  uiInvalidate: function(sources) {
+    (listeners['ui-data-changed'] || []).forEach(function(fn) { fn({detail: {sources: Array.isArray(sources) ? sources : [sources]}}); });
+  },
+  uiAlert: function(m) { console.log('FAIL alert ' + m); process.exit(1); }};
+function fetch(url, opts) {
+  if (opts && opts.method === 'POST') { posts++; return Promise.resolve({ok: true, status: 204}); }
+  loads++;
+  return Promise.resolve({json: function() { return Promise.resolve([]); }});
+}
+` + src + `
+function settle(then) { setTimeout(then, 10); }
+settle(function() {
+  if (loads !== 1) { console.log('FAIL loads at page load: ' + loads); process.exit(1); }
+  window.uiInvalidate(['api/integrations']);
+  settle(function() {
+    if (loads !== 2) { console.log('FAIL an API added under Integrations did not reload the list: ' + loads); process.exit(1); }
+    window.uiInvalidate('api/credentials?name=weather');
+    window.uiInvalidate(['api/tools', 'api/skills']);
+    settle(function() {
+      if (loads !== 3) { console.log('FAIL want one reload for a credential change and none for tools: ' + loads); process.exit(1); }
+      console.log('OK');
+    });
+  });
+});
+`
+	tmp := filepath.Join(t.TempDir(), "conns.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	// Its own save reloads it and then announces the change; that
+	// announcement must not reload it a second time.
+	if !strings.Contains(src, "if (announcing) return;") {
+		t.Error("the panel's own announcement is not skipped")
 	}
 }
