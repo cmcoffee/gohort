@@ -55,6 +55,12 @@ type MemoryFact struct {
 	// fact cap can evict least-recently-updated first). Zero on facts saved before
 	// this field existed.
 	Updated time.Time `json:"updated,omitempty"`
+	// By says what wrote the note, for the person reading their agent's
+	// memory: "agent" (it pinned the note itself), "sweep" (a memory sweep
+	// combined notes into it), "import" (copied in from elsewhere), or "@" and
+	// the name of the person who added it on the Memory page. Empty on notes
+	// saved before it was recorded.
+	By string `json:"by,omitempty"`
 	// Vector is the note's embedding, computed once at save time and reused for
 	// dedup/supersession/search — so a namespace of N facts costs O(1) embed
 	// calls per save/search instead of O(N) re-embedding every existing note.
@@ -178,6 +184,8 @@ type FactWritePolicy struct {
 	Speaker        string
 	SpeakerHandle  string
 	SpeakerIsOwner bool
+	// By is what is writing the note (MemoryFact.By).
+	By string
 	// Ctx is the work this save is part of: the gate's and the supersession
 	// judge's calls run under it, so they stop with that work, are paid for
 	// by its person, and are watched by a check test. Nil runs them under
@@ -451,6 +459,7 @@ func StoreMemoryFactP(db Database, namespace, note string, p FactWritePolicy) Fa
 		Note:      note,
 		Created:   now,
 		Updated:   now,
+		By:        strings.TrimSpace(p.By),
 		// A fresh fact is confirmed-true as of now, its volatility is inferred from
 		// its subject (category-based, deterministic), and its Source comes from the
 		// write policy (MemSourceUnknown when the caller doesn't set one).
@@ -953,7 +962,7 @@ func sweepFacts(db Database, namespace string, chat FactChatFunc) {
 			retireFact(db, s, RetireMerged, "", now) // successor backfilled once we have the combined ID
 			removed++
 		}
-		res := StoreMemoryFactP(db, namespace, text, FactWritePolicy{})
+		res := StoreMemoryFactP(db, namespace, text, FactWritePolicy{By: "sweep"})
 		// FactDuplicate counts too: the combined text deduped against an
 		// existing live fact, so THAT fact is the survivor the sources merged
 		// into — leaving Successor empty would strand the tombstones with a

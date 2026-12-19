@@ -109,6 +109,7 @@ func (t *chatTurn) storeFactNote(note string, domain ClaimDomain, origin MemSour
 	res := StoreMemoryFactP(t.memStore(), t.factsNS(), note, FactWritePolicy{
 		Mode: t.agent.MemoryMode,
 		Chat: t.app.WorkerChat,
+		By:   "agent",
 		// The model authored this note from the session, not a human directly and
 		// not a tool result, so it does NOT license grounded specifics (an
 		// LLM-recorded figure may be a stale prior). Observed when it was told
@@ -220,7 +221,9 @@ func explainRetiredHole(db Database, namespace, query string) string {
 // deleted successor IDs. The GET sent each Note verbatim, so an unedited row
 // round-trips byte-identical — exact match identifies the untouched set. An
 // edited row is a delete + add, which is the honest shape of that change.
-func applyFactListEdit(udb Database, ns string, notes []string, chat FactChatFunc) {
+//
+// by is who is saving the list, recorded on the notes it adds.
+func applyFactListEdit(udb Database, ns string, notes []string, chat FactChatFunc, by string) {
 	existing := ListMemoryFacts(udb, ns)
 	posted := make(map[string]bool, len(notes))
 	var added []string
@@ -253,8 +256,26 @@ func applyFactListEdit(udb Database, ns string, notes []string, chat FactChatFun
 		// stale one it replaces instead of coexisting as a contradiction. These
 		// are human-entered, so Source = user_stated: they DO count as a
 		// grounding-eligible source (SourcedFactCorpus), unlike model-authored notes.
-		StoreMemoryFactP(udb, ns, n, FactWritePolicy{Chat: chat, Source: MemSourceUserStated})
+		StoreMemoryFactP(udb, ns, n, FactWritePolicy{Chat: chat, Source: MemSourceUserStated, By: "@" + by})
 	}
+}
+
+// factByLabel says, for viewer, what wrote a pinned note (MemoryFact.By).
+// Empty for a note saved before that was recorded.
+func factByLabel(by, viewer string) string {
+	switch {
+	case by == "agent":
+		return "Saved by the agent"
+	case by == "sweep":
+		return "Combined from other notes by a memory sweep"
+	case by == "import":
+		return "Imported"
+	case by == "@"+viewer:
+		return "Added by you"
+	case strings.HasPrefix(by, "@") && len(by) > 1:
+		return "Added by " + by[1:]
+	}
+	return ""
 }
 
 // --- HTTP handler ---------------------------------------------------------
@@ -285,12 +306,17 @@ func (T *OrchestrateApp) factsRoute(at memAt) http.HandlerFunc {
 			}
 			facts := ListMemoryFacts(m.udb, factsNamespace(m.agentID))
 			notes := make([]string, 0, len(facts))
+			by := make([]string, 0, len(facts))
 			for _, f := range facts {
 				notes = append(notes, f.Note)
+				by = append(by, factByLabel(f.By, c.User))
 			}
 			framing := memoryModeCopy(m.agent.MemoryMode)
 			return map[string]any{
 				"notes": notes,
+				// What wrote each note, beside it, for telling the agent's
+				// own from what something else put there. "" when unknown.
+				"by": by,
 				"framing": map[string]string{
 					"block_header": framing.Header,
 					"block_intro":  framing.Intro,
@@ -304,7 +330,7 @@ func (T *OrchestrateApp) factsRoute(at memAt) http.HandlerFunc {
 			if err != nil {
 				return nil, err
 			}
-			applyFactListEdit(m.udb, factsNamespace(m.agentID), body.Notes, T.WorkerChat)
+			applyFactListEdit(m.udb, factsNamespace(m.agentID), body.Notes, T.WorkerChat, c.User)
 			return jsonapi.Empty(http.StatusNoContent), nil
 		}),
 	}.Serve

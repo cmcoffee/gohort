@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -33,33 +34,60 @@ func seedFoldSession(t *testing.T, db Database, agentID, sessID string, n int) {
 	}
 }
 
-// A fact the fold surfaces is judged by the memory gate as part of the
-// fold's work: the fold's person pays for it, though the fold's run has
-// ended by then.
-func TestAFoldsFactIsJudgedUnderTheFold(t *testing.T) {
-	prev := QuickDecide
-	t.Cleanup(func() { QuickDecide = prev })
-	QuickDecide = nil
+// foldFindings are the findings compaction saved for agent ag, as text.
+func foldFindings(t *testing.T, agentID string) []string {
+	t.Helper()
+	var out []string
+	for _, c := range ChunksWhere(VectorDB, func(c EmbeddedChunk) bool {
+		return strings.HasPrefix(c.Source, knowledgeSource("u", agentID, "")) && isFoldFinding(c.ReportID)
+	}) {
+		// The heading the finding was saved under rides on the chunk.
+		out = append(out, c.Section+"|"+c.Title+"|"+c.Text)
+	}
+	return out
+}
+
+// withFindingStore gives a test a vector store of its own for findings.
+func withFindingStore(t *testing.T) {
+	t.Helper()
+	prev := VectorDB
+	VectorDB = &DBase{Store: kvlite.MemStore()}
+	InvalidateChunkCache()
+	t.Cleanup(func() { VectorDB = prev; InvalidateChunkCache() })
+}
+
+// A fact the fold surfaces is saved as a finding of the agent's, marked as
+// compaction's, and not pinned: drawn from a slice of the thread, it is for
+// recall to find, not for every prompt. The same fact from a later fold is
+// not saved again.
+func TestAFoldsFactsAreFindingsNotPinnedNotes(t *testing.T) {
+	withFindingStore(t)
 	db := &DBase{Store: kvlite.MemStore()}
-	llm := &payerLLM{FakeLLM: &FakeLLM{Turns: []FakeTurn{{Content: "Running summary of the thread.\nFACTS: user prefers metric units", Repeat: true}}},
-		marker: "A personal chatbot keeps", reply: `{"relevant": true, "supersedes": [], "kind": "fact"}`}
-	T := &OrchestrateApp{AppCore: AppCore{DB: db, LLM: llm}}
+	T := &OrchestrateApp{AppCore: AppCore{DB: db, LLM: &FakeLLM{Turns: []FakeTurn{{Content: "Running summary of the thread.\nFACTS: user prefers metric units", Repeat: true}}}}}
 	agent := AgentRecord{ID: "ag", Owner: "u", ContextDepth: 4, MemoryMode: "chatbot"}
+	// Another agent knowing the same thing does not stop this one keeping it.
+	ingestFoldFinding(context.Background(), db, "u", "other", "user prefers metric units")
 	seedFoldSession(t, db, "ag", "s1", 30)
 	T.foldOperatorHistory(db, "u", agent, "s1", CompactionConfig{KeepRecent: 4, Trigger: 6}, 0)
-	if paid := llm.paid(); len(paid) != 1 || paid[0].Person != "u" {
-		t.Errorf("the gate's payers: %+v", paid)
+	if facts := ListMemoryFacts(db, factsNamespace("ag")); len(facts) != 0 {
+		t.Errorf("the fold pinned a note: %+v", facts)
 	}
-	if facts := ListMemoryFacts(db, factsNamespace("ag")); len(facts) != 1 {
-		t.Errorf("the fold's fact: %+v", facts)
+	got := foldFindings(t, "ag")
+	if len(got) != 1 || !strings.Contains(got[0], "user prefers metric units") || !strings.Contains(got[0], foldFindingTitle) {
+		t.Fatalf("the fold's finding: %q", got)
+	}
+	seedFoldSession(t, db, "ag", "s2", 30)
+	T.foldOperatorHistory(db, "u", agent, "s2", CompactionConfig{KeepRecent: 4, Trigger: 6}, 0)
+	if got := foldFindings(t, "ag"); len(got) != 1 {
+		t.Errorf("the same fact was saved again: %q", got)
 	}
 }
 
 // TestFoldOperatorHistoryCycle drives one background-fold cycle synchronously:
-// the reloaded thread folds, the cursor + fold counter persist, the span is
-// archived under the fold-seq key, and the surfaced fact lands in Explicit
-// memory with Source=observed.
+// the reloaded thread folds, the cursor + fold counter persist, and the span is
+// archived under the fold-seq key.
 func TestFoldOperatorHistoryCycle(t *testing.T) {
+	withFindingStore(t)
 	db := &DBase{Store: kvlite.MemStore()}
 	T := &OrchestrateApp{AppCore: AppCore{DB: db, LLM: &FakeLLM{Turns: []FakeTurn{{Content: "Running summary of the thread.\nFACTS: user prefers metric units", Repeat: true}}}}}
 	agent := AgentRecord{ID: "ag", Owner: "u", ContextDepth: 4}
@@ -78,27 +106,29 @@ func TestFoldOperatorHistoryCycle(t *testing.T) {
 	if chunks := FetchRecallSpanChunks(db, source, source+"#f0"); len(chunks) == 0 {
 		t.Fatal("folded span was not archived under the fold-seq key")
 	}
-	facts := ListMemoryFacts(db, factsNamespace("ag"))
-	if len(facts) != 1 || facts[0].Source != MemSourceObserved {
-		t.Fatalf("fold fact should be stored once as observed, got %+v", facts)
-	}
 }
 
-// TestFoldRespectsMemoryToggles: a memory-off agent still folds (bounded
-// history) but seeds no facts.
+// TestFoldRespectsMemoryToggles: an agent with inferred memory off still
+// folds (bounded history) but keeps nothing the fold noted; one with only
+// pinned notes off keeps them, as findings are not pinned notes.
 func TestFoldRespectsMemoryToggles(t *testing.T) {
+	withFindingStore(t)
 	db := &DBase{Store: kvlite.MemStore()}
 	T := &OrchestrateApp{AppCore: AppCore{DB: db, LLM: &FakeLLM{Turns: []FakeTurn{{Content: "Summary.\nFACTS: something durable", Repeat: true}}}}}
-	agent := AgentRecord{ID: "ag2", Owner: "u", DisableExplicit: true}
+	off := AgentRecord{ID: "ag2", Owner: "u", DisableInferred: true}
 	seedFoldSession(t, db, "ag2", "s1", 30)
-
-	T.foldOperatorHistory(db, "u", agent, "s1", CompactionConfig{KeepRecent: 4, Trigger: 6}, 0)
-
+	T.foldOperatorHistory(db, "u", off, "s1", CompactionConfig{KeepRecent: 4, Trigger: 6}, 0)
 	if st := loadCompactState(db, "ag2", "s1"); st.SummarizedThrough == 0 {
 		t.Fatal("memory-off agent should still get its history folded")
 	}
-	if facts := ListMemoryFacts(db, factsNamespace("ag2")); len(facts) != 0 {
-		t.Fatalf("DisableExplicit agent must not receive fold facts, got %+v", facts)
+	if got := foldFindings(t, "ag2"); len(got) != 0 {
+		t.Fatalf("an agent with inferred memory off kept the fold's facts: %q", got)
+	}
+	pinsOff := AgentRecord{ID: "ag3", Owner: "u", DisableExplicit: true}
+	seedFoldSession(t, db, "ag3", "s1", 30)
+	T.foldOperatorHistory(db, "u", pinsOff, "s1", CompactionConfig{KeepRecent: 4, Trigger: 6}, 0)
+	if got := foldFindings(t, "ag3"); len(got) != 1 {
+		t.Errorf("pinned notes off should not keep the fold's findings out: %q", got)
 	}
 }
 

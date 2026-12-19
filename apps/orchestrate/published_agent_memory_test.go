@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -31,7 +32,7 @@ func TestPublishedAgentMemoryReadableByVisitor(t *testing.T) {
 	// Bob's turns left a fact and working notes in HIS store.
 	bobDB := UserDB(T.DB, "bob")
 	ns := factsNamespace(ag.ID)
-	if _, ok, _ := StoreMemoryFact(bobDB, ns, "Bob prefers tea over coffee."); !ok {
+	if res := StoreMemoryFactP(bobDB, ns, "Bob prefers tea over coffee.", FactWritePolicy{By: "@bob"}); res.Reason != FactStored {
 		t.Fatal("seed fact not stored")
 	}
 	SaveOperatingNotes(bobDB, ns, "Waiting on Bob's order number.")
@@ -53,12 +54,17 @@ func TestPublishedAgentMemoryReadableByVisitor(t *testing.T) {
 	}
 	var fd struct {
 		Notes []string `json:"notes"`
+		By    []string `json:"by"`
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &fd); err != nil {
 		t.Fatal(err)
 	}
 	if len(fd.Notes) != 1 || fd.Notes[0] != "Bob prefers tea over coffee." {
 		t.Fatalf("bob facts = %v, want his one fact", fd.Notes)
+	}
+	// Beside each note, what wrote it, as the person looking reads it.
+	if len(fd.By) != 1 || fd.By[0] != "Added by you" {
+		t.Errorf("bob's note says it was written %q", fd.By)
 	}
 	w = get("bob", "/agents/helper/api/notes", notes)
 	if w.Code != http.StatusOK {
@@ -90,6 +96,45 @@ func TestPublishedAgentMemoryReadableByVisitor(t *testing.T) {
 	}
 	if len(fd.Notes) != 0 {
 		t.Fatalf("alice sees bob's memory: %v", fd.Notes)
+	}
+
+	// A note Bob adds on the page is recorded as his.
+	r := httptest.NewRequest(http.MethodPost, "/agents/helper/api/facts",
+		strings.NewReader(`{"notes": ["Bob prefers tea over coffee.", "Bob's desk is on floor 3."]}`))
+	r.Header.Set("Content-Type", "application/json")
+	r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(adb, "bob")})
+	w = httptest.NewRecorder()
+	facts(w, r)
+	if w.Code >= 300 {
+		t.Fatalf("bob saves: %d %s", w.Code, w.Body.String())
+	}
+	added := false
+	for _, f := range ListMemoryFacts(bobDB, ns) {
+		if f.Note == "Bob's desk is on floor 3." {
+			added = true
+			if f.By != "@bob" {
+				t.Errorf("the note bob added says it was written by %q", f.By)
+			}
+		}
+	}
+	if !added {
+		t.Error("bob's added note was not saved")
+	}
+}
+
+// Notes copied in from elsewhere say they were imported.
+func TestImportedNotesSayTheyWereImported(t *testing.T) {
+	T, aliceDB, _ := newTestOrchestrate(t)
+	ag, err := saveAgent(aliceDB, AgentRecord{Owner: "alice", Name: "Helper", OrchestratorPrompt: "help"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := T.ImportAgentNotes("alice", ag.ID, []string{"Alice works from Lisbon."}); n != 1 {
+		t.Fatalf("imported %d", n)
+	}
+	facts := ListMemoryFacts(UserDB(T.DB, "alice"), factsNamespace(ag.ID))
+	if len(facts) != 1 || facts[0].By != "import" {
+		t.Errorf("imported: %+v", facts)
 	}
 }
 

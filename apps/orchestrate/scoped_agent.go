@@ -96,7 +96,7 @@ func (T *OrchestrateApp) SeedScopedMemory(scope AgentScope, notes ...string) err
 		// App-seeded instance facts → imported on the envelope (machine-
 		// loaded from the app's own records, not stated in-session). Worker
 		// chat kept: re-seeding a changed fact should supersede the stale one.
-		StoreMemoryFactP(db, ns, note, FactWritePolicy{Chat: T.WorkerChat, Source: MemSourceImported})
+		StoreMemoryFactP(db, ns, note, FactWritePolicy{Chat: T.WorkerChat, Source: MemSourceImported, By: "import"})
 	}
 	return nil
 }

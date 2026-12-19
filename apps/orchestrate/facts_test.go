@@ -76,7 +76,7 @@ func TestApplyFactListEditDiffsInsteadOfWiping(t *testing.T) {
 	applyFactListEdit(db, ns, []string{
 		"model observed the deploy uses JWT auth",
 		"team standup is at 09:30",
-	}, nil)
+	}, nil, "alice")
 
 	live := ListMemoryFacts(db, ns)
 	if len(live) != 2 {
@@ -151,5 +151,39 @@ func TestDropAgentSideDataWipesFactsAndGraph(t *testing.T) {
 	}
 	if e, ed := GraphCounts(db, ns); e != 0 || ed != 0 {
 		t.Fatalf("graph survived agent delete: %d entities, %d edges", e, ed)
+	}
+}
+
+// Each pinned note says on the Memory page what wrote it: the agent itself,
+// a person on the page (by name, or "you" for the one looking), a sweep, an
+// import, or nothing for a note saved before that was recorded.
+func TestTheMemoryPageSaysWhatWroteEachNote(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	T := &OrchestrateApp{AppCore: AppCore{DB: db, LLM: &FakeLLM{}}}
+	turn := &chatTurn{user: "u", udb: db, app: T, agent: AgentRecord{ID: "ag", Owner: "u"}, ctx: context.Background()}
+	if _, err := turn.storeFactNote("User's partner is named Sam.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	ns := factsNamespace("ag")
+	applyFactListEdit(db, ns, []string{"User's partner is named Sam.", "Standup is at 09:30."}, nil, "alice")
+	for _, f := range ListMemoryFacts(db, ns) {
+		want := map[string]string{"User's partner is named Sam.": "agent", "Standup is at 09:30.": "@alice"}[f.Note]
+		if f.By != want {
+			t.Errorf("%q written by %q, want %q", f.Note, f.By, want)
+		}
+	}
+	for _, c := range []struct{ by, viewer, want string }{
+		{"agent", "alice", "Saved by the agent"},
+		{"@alice", "alice", "Added by you"},
+		{"@alice", "bob", "Added by alice"},
+		{"sweep", "alice", "Combined from other notes by a memory sweep"},
+		{"import", "alice", "Imported"},
+		{"", "alice", ""},
+		{"@", "alice", ""},
+		{"something new", "alice", ""},
+	} {
+		if got := factByLabel(c.by, c.viewer); got != c.want {
+			t.Errorf("factByLabel(%q, %q) = %q, want %q", c.by, c.viewer, got, c.want)
+		}
 	}
 }

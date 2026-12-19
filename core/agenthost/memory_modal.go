@@ -190,7 +190,10 @@ const agentMemoryModalTemplate = `<script>
         if (ev.key === 'Enter') { ev.preventDefault(); runMemSearch(); }
       });
 
-      function renderRowList(container, arr, addLabel, emptyText) {
+      // labels, when given, runs beside arr: a line under each row saying
+      // where it came from ("Saved by the agent"), "" for none. A row deleted
+      // takes its label with it, and a row added has none.
+      function renderRowList(container, arr, addLabel, emptyText, labels) {
         container.innerHTML = '';
         arr.forEach(function(text, idx) {
           var row = document.createElement('div');
@@ -198,14 +201,31 @@ const agentMemoryModalTemplate = `<script>
           var inp = document.createElement('input');
           inp.type = 'text';
           inp.value = text;
-          inp.style.cssText = 'flex:1;background:var(--bg-0);color:var(--text);border:1px solid var(--border);border-radius:var(--btn-radius, 6px);padding:0.3rem 0.5rem;font:inherit';
+          inp.style.cssText = 'flex:1;min-width:0;background:var(--bg-0);color:var(--text);border:1px solid var(--border);border-radius:var(--btn-radius, 6px);padding:0.3rem 0.5rem;font:inherit';
           inp.addEventListener('input', function(){ arr[idx] = inp.value; });
           var del = document.createElement('button');
           del.textContent = String.fromCharCode(215);
           del.type = 'button';
           del.className = 'ui-icon-btn danger';
-          del.addEventListener('click', function(){ arr.splice(idx, 1); renderRowList(container, arr, addLabel, emptyText); });
-          row.appendChild(inp); row.appendChild(del);
+          del.addEventListener('click', function(){
+            arr.splice(idx, 1);
+            if (labels) labels.splice(idx, 1);
+            renderRowList(container, arr, addLabel, emptyText, labels);
+          });
+          var said = labels && labels[idx];
+          if (said) {
+            var col = document.createElement('div');
+            col.style.cssText = 'flex:1;min-width:0;display:flex;flex-direction:column;gap:0.1rem';
+            var by = document.createElement('div');
+            by.className = 'ui-memory-note-by';
+            by.style.cssText = 'font-size:var(--fs-xs, 0.76rem);color:var(--text-mute);padding-left:0.15rem';
+            by.textContent = said;
+            col.appendChild(inp); col.appendChild(by);
+            row.appendChild(col);
+          } else {
+            row.appendChild(inp);
+          }
+          row.appendChild(del);
           container.appendChild(row);
         });
         if (arr.length === 0) {
@@ -221,7 +241,8 @@ const agentMemoryModalTemplate = `<script>
         add.textContent = addLabel;
         add.addEventListener('click', function() {
           arr.push('');
-          renderRowList(container, arr, addLabel, emptyText);
+          if (labels) labels.push('');
+          renderRowList(container, arr, addLabel, emptyText, labels);
           var inputs = container.querySelectorAll('input[type=text]');
           var last = inputs[inputs.length - 1];
           if (last) last.focus();
@@ -396,6 +417,7 @@ const agentMemoryModalTemplate = `<script>
 
       // --- Facts section (store_fact entries, framing-aware) ---
       var facts = [];
+      var factsBy = [];
       var factsWrap = document.createElement('div');
       var factsTitle = document.createElement('div');
       factsTitle.style.cssText = 'font-weight:600;color:var(--text);margin-bottom:0.3rem';
@@ -415,10 +437,11 @@ const agentMemoryModalTemplate = `<script>
       fetch(MEMBASE + 'facts').then(function(r){ return r.ok ? r.json() : null; }).then(function(d) {
         if (!d) { renderRowList(factsList, facts, '+ Add', '(no entries yet)'); return; }
         facts = (d.notes || []).slice();
+        factsBy = (d.by || []).slice();
         var fr = d.framing || {};
         if (fr.block_header) factsTitle.textContent = String(fr.block_header).replace(/^#+\s*/, '');
         if (fr.block_intro) factsIntro.textContent = fr.block_intro;
-        renderRowList(factsList, facts, '+ Add', '(no entries yet)');
+        renderRowList(factsList, facts, '+ Add', '(no entries yet)', factsBy);
       }).catch(function() { renderRowList(factsList, facts, '+ Add', '(no entries yet)'); });
 
       // --- Working notes section (the update_notes block) ---

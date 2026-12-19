@@ -1036,4 +1036,29 @@ func TestASweepKeepsARecordOfWhatItDrops(t *testing.T) {
 	if got := provenance.RetireReasonLabel(provenance.RetireSwept); !strings.Contains(got, "sweep") {
 		t.Errorf("recall says it was %q", got)
 	}
+	// The note a merge leaves says a sweep wrote it.
+	merged := false
+	for _, f := range ListMemoryFacts(db, ns) {
+		if f.Note == "user drinks green tea" {
+			merged = true
+			if f.By != "sweep" {
+				t.Errorf("a merged note says it was written by %q", f.By)
+			}
+		}
+	}
+	if !merged {
+		t.Error("the merge left no note")
+	}
+}
+
+// A note records what wrote it, as the save named it.
+func TestANoteRecordsWhatWroteIt(t *testing.T) {
+	db := memDB(t)
+	res := StoreMemoryFactP(db, "agent:x", "user prefers tea", FactWritePolicy{By: " agent "})
+	if res.Reason != FactStored || res.Fact.By != "agent" {
+		t.Fatalf("saved: %+v", res)
+	}
+	if got, _ := GetMemoryFactByID(db, "agent:x", res.Fact.ID); got.By != "agent" {
+		t.Errorf("stored by %q", got.By)
+	}
 }

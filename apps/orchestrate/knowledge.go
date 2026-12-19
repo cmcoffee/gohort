@@ -788,6 +788,59 @@ func ingestAgentKnowledge(ctx context.Context, db Database, user, agentID, topic
 // own; marked after, a new contribution would count as user's own for that
 // one pass and could evict the oldest of them.
 func ingestAgentFinding(ctx context.Context, db Database, user, agentID, topic, title, body, by string) string {
+	// Each ingest gets a fresh reportID so prior entries persist:
+	// IngestReport replaces all chunks under the same reportID.
+	return ingestAgentFindingAs(ctx, db, user, agentID, topic, title, body, by,
+		fmt.Sprintf("orch-know-%s-%s-%d", agentID, user, time.Now().UnixNano()))
+}
+
+// foldFindingTitle heads a finding a compaction drew from a long
+// conversation.
+const foldFindingTitle = "Noted from an earlier conversation"
+
+// ingestFoldFinding saves one fact a compaction drew from a folded span of a
+// conversation, as a finding of the agent's: recall finds it, and it is not in
+// every prompt the way a pinned note is. Its id is marked (isFoldFinding) so
+// the finding cap counts these apart, and a long-running thread's facts never
+// push out what the agent saved itself.
+func ingestFoldFinding(ctx context.Context, db Database, user, agentID, body string) string {
+	return ingestAgentFindingAs(ctx, db, user, agentID, "", foldFindingTitle, body, "",
+		fmt.Sprintf("orch-know-%s-%s-fold%d", agentID, user, time.Now().UnixNano()))
+}
+
+// isFoldFinding reports whether a finding's id is one ingestFoldFinding gave:
+// "-fold" and digits at its end. A plain finding ends in "-" and digits, so a
+// name with "fold" in it does not read as one.
+func isFoldFinding(reportID string) bool {
+	i := strings.LastIndex(reportID, "-fold")
+	if i < 0 {
+		return false
+	}
+	n := reportID[i+len("-fold"):]
+	return n != "" && strings.Trim(n, "0123456789") == ""
+}
+
+// foldFindingSaved reports whether the agent's findings for user already hold
+// text, word for word (case and spacing aside): a compaction drawing the same
+// fact from fold after fold saves it once.
+func foldFindingSaved(user, agentID, text string) bool {
+	want := normalizeFindingText(text)
+	if VectorDB == nil || want == "" {
+		return false
+	}
+	prefix := knowledgeSource(user, agentID, "")
+	for _, c := range ChunksWhere(VectorDB, func(c EmbeddedChunk) bool {
+		return (c.Source == prefix || strings.HasPrefix(c.Source, prefix+":")) && strings.HasPrefix(c.ReportID, "orch-know-")
+	}) {
+		if strings.Contains(normalizeFindingText(c.Text), want) {
+			return true
+		}
+	}
+	return false
+}
+
+// ingestAgentFindingAs is ingestAgentFinding under the given reportID.
+func ingestAgentFindingAs(ctx context.Context, db Database, user, agentID, topic, title, body, by, reportID string) string {
 	if db == nil || user == "" || agentID == "" {
 		return ""
 	}
@@ -799,9 +852,6 @@ func ingestAgentFinding(ctx context.Context, db Database, user, agentID, topic, 
 	if title == "" {
 		title = "Note"
 	}
-	// Each ingest gets a fresh reportID so prior entries persist —
-	// IngestReport replaces all chunks under the same reportID.
-	reportID := fmt.Sprintf("orch-know-%s-%s-%d", agentID, user, time.Now().UnixNano())
 	doc := "## " + title + "\n\n" + body
 	// Chunks land in the dedicated shared vector store; recordAgentTopic
 	// writes per-agent metadata which stays on the app's own DB.
@@ -830,7 +880,10 @@ func ingestAgentFinding(ctx context.Context, db Database, user, agentID, topic, 
 // On a pooled agent the owner's copy also holds what other people added
 // (EmbeddedChunk.By). Those are counted apart, each group to the same limit,
 // so a busy pool evicts its own oldest contributions and never the owner's
-// findings, and the owner's saving never evicts what others added.
+// findings, and the owner's saving never evicts what others added. What
+// compaction noted from long conversations (isFoldFinding) is a group of its
+// own too, so a thread that runs for months does not push out what the agent
+// chose to save.
 func enforceFindingCap(user, agentID string) {
 	limit := TuneInt(tuneFindingHardCap)
 	if limit <= 0 || VectorDB == nil {
@@ -841,7 +894,7 @@ func enforceFindingCap(user, agentID string) {
 	type finding struct {
 		reportID string
 		date     time.Time
-		others   bool // added by someone other than user (a pooled agent's)
+		group    string // own, added by others (a pooled agent's), or from compaction
 	}
 	seen := map[string]int{} // reportID → index into findings
 	var findings []finding
@@ -862,20 +915,23 @@ func enforceFindingCap(user, agentID string) {
 			continue
 		}
 		seen[c.ReportID] = len(findings)
-		findings = append(findings, finding{c.ReportID, ts, c.By != ""})
-	}
-	var own, others []finding
-	for _, f := range findings {
-		if f.others {
-			others = append(others, f)
-		} else {
-			own = append(own, f)
+		group := "own"
+		switch {
+		case isFoldFinding(c.ReportID):
+			group = "from compaction"
+		case c.By != "":
+			group = "added by others"
 		}
+		findings = append(findings, finding{c.ReportID, ts, group})
+	}
+	byGroup := map[string][]finding{}
+	for _, f := range findings {
+		byGroup[f.group] = append(byGroup[f.group], f)
 	}
 	for _, group := range []struct {
 		what  string
 		found []finding
-	}{{"own", own}, {"added by others", others}} {
+	}{{"own", byGroup["own"]}, {"added by others", byGroup["added by others"]}, {"from compaction", byGroup["from compaction"]}} {
 		if len(group.found) <= limit {
 			continue
 		}

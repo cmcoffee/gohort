@@ -305,7 +305,7 @@ func (T *OrchestrateApp) ImportAgentNotes(owner, agentID string, notes []string)
 		// envelope so these rows are distinguishable from in-session writes
 		// (and stay out of the grounding corpus). No worker chat by design —
 		// imports are mechanical, not a supersession event.
-		res := StoreMemoryFactP(udb, ns, note, FactWritePolicy{Source: MemSourceImported})
+		res := StoreMemoryFactP(udb, ns, note, FactWritePolicy{Source: MemSourceImported, By: "import"})
 		if res.Reason == FactStored {
 			added++
 		}

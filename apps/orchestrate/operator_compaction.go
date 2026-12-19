@@ -638,30 +638,21 @@ func (T *OrchestrateApp) foldOperatorHistory(udb Database, owner string, agent A
 	// log line, and "why doesn't it remember what I said an hour ago" had no
 	// answer anywhere a person looks.
 	appendSessionDiag(udb, agent.ID, sessID, "history-folded", foldDiagDetail(st, newSt, len(cm)))
-	// Fact extraction respects BOTH memory toggles: DisableInferred (the
-	// fold facts are model-inferred — a phantom: dispatch with it forced
-	// on still gets its history bounded, just no fact seeding) AND
-	// DisableExplicit (the write lands in the always-in-prompt Explicit
-	// store, which this gate previously ignored — the least-governed
-	// writer into the most expensive store).
-	// The fold's facts are drawn from the whole span, so one Fresh message in
-	// it keeps them all out: there is no telling which came from it.
-	if !agent.DisableInferred && !agent.DisableExplicit && !spanHasFresh(sess.Messages, st.SummarizedThrough, newSt.SummarizedThrough) {
+	// The fold's facts are saved as findings, not pinned notes. Drawn from a
+	// slice of the thread without the reasons behind them, as pinned notes
+	// they sat in every later prompt reading as things the agent had settled,
+	// and some made no sense out of their conversation. As findings recall
+	// finds them when they bear on a question, and they stay out of every
+	// turn. They are the model's inference, so inferred memory off keeps them
+	// out. The fold's facts are drawn from the whole span, so one Fresh
+	// message in it keeps them all out: there is no telling which came from
+	// it.
+	if !agent.DisableInferred && !spanHasFresh(sess.Messages, st.SummarizedThrough, newSt.SummarizedThrough) {
 		for _, f := range facts {
-			if f = strings.TrimSpace(f); f != "" {
-				// Full policy, same as the model's own store_fact: worker
-				// chat enables supersession (a distilled fact that updates
-				// an earlier one replaces it), Mode engages the relevance
-				// gate in chatbot mode, and Source=observed keeps these
-				// model-authored notes OUT of the grounding corpus.
-				StoreMemoryFactP(udb, factsNamespace(agent.ID), f, FactWritePolicy{
-					Mode:   agent.MemoryMode,
-					Chat:   T.WorkerChat,
-					Source: MemSourceObserved,
-					// The compaction's work, paid for as it was; the run
-					// has ended by now, so not stopped with it.
-					Ctx: context.WithoutCancel(ctx),
-				})
+			if f = strings.TrimSpace(f); f != "" && !foldFindingSaved(owner, agent.ID, f) {
+				// The compaction's work, paid for as it was; the run has
+				// ended by now, so not stopped with it.
+				ingestFoldFinding(context.WithoutCancel(ctx), T.DB, owner, agent.ID, f)
 			}
 		}
 	}

@@ -294,7 +294,7 @@ func (m *agentMemoryArtifact) ImportArtifact(_ Database, recipe json.RawMessage,
 		for _, t := range targets {
 			ns := factsNamespace(t.agent.ID)
 			for _, f := range t.part.Facts {
-				if res := StoreMemoryFactP(udb, ns, f.Note, FactWritePolicy{Source: MemSourceImported}); res.Reason == FactStored {
+				if res := StoreMemoryFactP(udb, ns, f.Note, FactWritePolicy{Source: MemSourceImported, By: "import"}); res.Reason == FactStored {
 					facts++
 				}
 			}

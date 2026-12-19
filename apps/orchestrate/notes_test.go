@@ -185,7 +185,9 @@ func TestNotesAreNotCrossUserReadable(t *testing.T) {
 // The modal has to actually fetch the endpoint, or the handler is dead code.
 func TestTheModalWiresTheNotesPanel(t *testing.T) {
 	js := agenthost.AgentMemoryModalScript("agents_memory_modal", "'api/'")
-	for _, want := range []string{"Working notes", "MEMBASE + 'notes'", "from_seed"} {
+	for _, want := range []string{"Working notes", "MEMBASE + 'notes'", "from_seed",
+		// Each saved fact shows what wrote it, from the reply's "by".
+		"factsBy = (d.by || [])", "renderRowList(factsList, facts, '+ Add', '(no entries yet)', factsBy)"} {
 		if !strings.Contains(js, want) {
 			t.Errorf("the modal must carry %q", want)
 		}

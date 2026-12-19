@@ -161,3 +161,52 @@ func TestFindingCapCountsOthersApart(t *testing.T) {
 		}
 	}
 }
+
+// What compaction noted from long conversations is capped apart from what the
+// agent saved itself, so a thread that runs for months pushes out only its
+// own oldest notes.
+func TestFindingCapCountsCompactionsApart(t *testing.T) {
+	oldVDB := VectorDB
+	VectorDB = &DBase{Store: kvlite.MemStore()}
+	defer func() { VectorDB = oldVDB; InvalidateChunkCache() }()
+	InvalidateChunkCache()
+	tdb := &DBase{Store: kvlite.MemStore()}
+	tdb.Set(WebTable, tuneFindingHardCap, float64(2))
+	SetTunablesDB(tdb)
+	defer SetTunablesDB(nil)
+
+	base := knowledgeSource("u", "ag", "")
+	now := time.Now()
+	for i := 0; i < 2; i++ { // the agent's own, oldest of all
+		seedFindingChunk(VectorDB, fmt.Sprintf("own%d", i), base+":general",
+			fmt.Sprintf("orch-know-ag-u-%d", i), "agent's", now.Add(time.Duration(i-100)*time.Hour))
+	}
+	for i := 0; i < 4; i++ { // f0 oldest ... f3 newest
+		seedFindingChunk(VectorDB, fmt.Sprintf("f%d", i), base+":general",
+			fmt.Sprintf("orch-know-ag-u-fold%d", i), "compaction's", now.Add(time.Duration(i-4)*time.Hour))
+	}
+	InvalidateChunkCache()
+
+	enforceFindingCap("u", "ag")
+
+	remaining := map[string]bool{}
+	for _, c := range ChunksWhere(VectorDB, func(EmbeddedChunk) bool { return true }) {
+		remaining[c.ReportID] = true
+	}
+	for _, kept := range []string{"orch-know-ag-u-0", "orch-know-ag-u-1", "orch-know-ag-u-fold2", "orch-know-ag-u-fold3"} {
+		if !remaining[kept] {
+			t.Errorf("%s was evicted", kept)
+		}
+	}
+	for _, gone := range []string{"orch-know-ag-u-fold0", "orch-know-ag-u-fold1"} {
+		if remaining[gone] {
+			t.Errorf("%s survived past the limit for compaction's", gone)
+		}
+	}
+	for id, want := range map[string]bool{"orch-know-ag-u-fold12": true, "orch-know-ag-u-12": false,
+		"orch-know-ag-u-fold": false, "orch-know-foldx-u-12": false, "orch-know-ag-u-fold12x": false} {
+		if isFoldFinding(id) != want {
+			t.Errorf("isFoldFinding(%q) = %v", id, !want)
+		}
+	}
+}
