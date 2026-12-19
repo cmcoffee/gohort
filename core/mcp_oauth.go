@@ -325,8 +325,12 @@ func mcpRegisterClient(ctx context.Context, registrationEndpoint string, redirec
 	if len(uris) == 0 {
 		return "", "", fmt.Errorf("no redirect URI to register")
 	}
+	// The name the provider shows on its consent page and in its list of
+	// connected apps: the deployment's Service name, "Gohort" when unset.
+	// The provider keeps what it was given at registration, so a change
+	// reaches a server only when it is added again.
 	reqBody, _ := json.Marshal(map[string]any{
-		"client_name":                "gohort",
+		"client_name":                ServiceName(),
 		"redirect_uris":              uris,
 		"grant_types":                []string{"authorization_code", "refresh_token"},
 		"response_types":             []string{"code"},

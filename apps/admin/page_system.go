@@ -58,7 +58,7 @@ func (a *AdminApp) systemSections() []ui.Section {
 				Method: settingsSaveMethod,
 				Fields: []ui.FormField{
 					{Field: "service_name", Label: "Service name", Type: "text",
-						Placeholder: "gohort", Help: "Shown in the page title and email From: line."},
+						Placeholder: "Gohort", Help: "Shown in the page title, the email From: line, and as this app's name when gohort signs in to an outside service (an MCP server's consent page). A service already connected keeps the name it was given until it is added again."},
 					{Field: "site_name", Label: "Site name", Type: "text",
 						Placeholder: "e.g. SnugLab", Help: "Shown in exported-document footers."},
 					{Field: "doc_brand", Label: "Document brand", Type: "text",

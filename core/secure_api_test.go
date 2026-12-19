@@ -3878,3 +3878,30 @@ func TestADeploymentAppReachesTheDeploymentsKeyAsLent(t *testing.T) {
 		t.Error("a credential each person keys for themselves was lent")
 	}
 }
+
+// A name typed into a credential form is made into one rather than refused,
+// and a name a credential already has is kept as it is, so an older record
+// stays editable under its own name.
+func TestATypedCredentialNameIsMadeIntoOne(t *testing.T) {
+	s := &SecureAPI{db: &DBase{Store: kvlite.MemStore()}}
+	for typed, want := range map[string]string{
+		"github_api":              "github_api",
+		"_internal":               "_internal",
+		" My Confluence ":         "my_confluence",
+		"Team--Wiki (v2)!":        "team_wiki_v2",
+		"???":                     "",
+		strings.Repeat("Ab ", 40): strings.TrimRight(strings.Repeat("ab_", 22)[:64], "_"),
+	} {
+		if got := s.TypedName("alice", typed); got != want {
+			t.Errorf("%q saved as %q, want %q", typed, got, want)
+		}
+	}
+	// One saved before the "__" rule: its own name, for its owner only.
+	s.db.Set(secureAPITable, credStoreKey("alice", "old__name"), SecureCredential{Name: "old__name", Owner: "alice"})
+	if got := s.TypedName("alice", "old__name"); got != "old__name" {
+		t.Errorf("an existing record was renamed to %q", got)
+	}
+	if got := s.TypedName("bob", "old__name"); got != "old_name" {
+		t.Errorf("someone else's record kept bob's typed name: %q", got)
+	}
+}

@@ -4989,6 +4989,26 @@ func validCredName(s string) bool {
 	return validToolNameStr(s) && !strings.Contains(s, "__")
 }
 
+// TypedName is the name a credential typed into a form is saved under. A
+// name already in the rule is kept, and so is one naming a credential this
+// owner has (a record saved before a rule stays editable); anything else is
+// lowercased with each run of other characters one _, so "My Confluence" is
+// saved as my_confluence rather than refused.
+func (s *SecureAPI) TypedName(owner, typed string) string {
+	typed = strings.TrimSpace(typed)
+	if validCredName(typed) {
+		return typed
+	}
+	if typed != "" && s.ready() && s.db.Get(secureAPITable, credStoreKey(owner, typed), &SecureCredential{}) {
+		return typed
+	}
+	name := RefToolSlug(typed)
+	if len(name) > 64 {
+		name = strings.TrimRight(name[:64], "_")
+	}
+	return name
+}
+
 // validToolNameStr matches the temptool name validator. Inlined here
 // to avoid an import cycle.
 func validToolNameStr(s string) bool {

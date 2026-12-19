@@ -339,8 +339,12 @@ type credentialSave struct {
 
 // saveCredential answers a POST of the whole record: create or edit.
 func (a *AdminApp) saveCredential(c *jsonapi.Call, req credentialSave) (any, error) {
+	typed := strings.TrimSpace(req.Name)
+	if Secure().TypedName("", typed) == "" {
+		return nil, jsonapi.BadRequest("Give it a name with at least one letter or digit.")
+	}
 	cred := SecureCredential{
-		Name:              strings.TrimSpace(req.Name),
+		Name:              Secure().TypedName("", typed),
 		Type:              strings.TrimSpace(req.Type),
 		AllowedURLPattern: strings.TrimSpace(req.AllowedURLPattern),
 		BaseURL:           strings.TrimSpace(req.BaseURL),
@@ -386,8 +390,15 @@ func (a *AdminApp) saveCredential(c *jsonapi.Call, req credentialSave) (any, err
 	}
 	// By name only: the log is read by every administrator.
 	RecordActivity(c.R, activity.Credential, c.User, "saved the credential "+cred.Name)
+	saved := "Saved."
+	if cred.Name != typed {
+		saved = "Saved as " + cred.Name + "."
+	}
 	if made {
-		return map[string]string{"message": "Saved. A certificate was made for it: under Edit, download the public certificate and register it with the provider (for Microsoft Entra, the app registration's Certificates & secrets). Sign-in fails until it is there."}, nil
+		return map[string]string{"message": saved + " A certificate was made for it: under Edit, download the public certificate and register it with the provider (for Microsoft Entra, the app registration's Certificates & secrets). Sign-in fails until it is there."}, nil
+	}
+	if cred.Name != typed {
+		return map[string]string{"message": saved}, nil
 	}
 	return jsonapi.Empty(http.StatusNoContent), nil
 }

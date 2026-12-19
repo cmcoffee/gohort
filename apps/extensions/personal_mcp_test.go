@@ -137,3 +137,26 @@ func TestAPersonalMCPServerSignsInWithCredentialsOrOAuth(t *testing.T) {
 		t.Error("the add form has no ✨ helper")
 	}
 }
+
+// A server added under a name written any way is saved under the name made
+// of it, and the reply names it.
+func TestAServerAddedUnderAnyNameSaysWhatItIsCalled(t *testing.T) {
+	app, req := authedExtensions(t)
+	r := req("POST", "/api/mcp-servers")
+	r.Body = readCloser(`{"name":"My Wiki","url":"https://mcp.invalid/mcp","auth":"oauth"}`)
+	w := httptest.NewRecorder()
+	serve(app)(w, r)
+	if w.Code >= 300 || !strings.Contains(w.Body.String(), "Added my_wiki") {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if _, ok := mcppersonal.Load("alice", "my_wiki"); !ok {
+		t.Error("not saved as my_wiki")
+	}
+	r = req("POST", "/api/mcp-servers")
+	r.Body = readCloser(`{"name":"!!","url":"https://mcp.invalid/mcp","auth":"oauth"}`)
+	w = httptest.NewRecorder()
+	serve(app)(w, r)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "at least one letter or digit") {
+		t.Errorf("no name in it: %d %s", w.Code, w.Body)
+	}
+}

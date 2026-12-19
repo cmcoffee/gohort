@@ -338,8 +338,12 @@ func (T *Extensions) handleCredentialSave(c *jsonapi.Call, body credentialSave) 
 	}
 	// Owner = the calling user: Save keys this into the user's namespace, so
 	// it can never touch a global (admin) credential of the same name.
+	typed := strings.TrimSpace(body.Name)
+	if Secure().TypedName(user, typed) == "" {
+		return nil, jsonapi.BadRequest(noNameMsg)
+	}
 	cred := SecureCredential{
-		Name:        strings.TrimSpace(body.Name),
+		Name:        Secure().TypedName(user, typed),
 		Type:        body.Type,
 		BaseURL:     strings.TrimSpace(body.BaseURL),
 		ParamName:   strings.TrimSpace(body.ParamName),
@@ -418,6 +422,9 @@ func (T *Extensions) handleCredentialSave(c *jsonapi.Call, body credentialSave) 
 		if err := Secure().SetSecuredOwned(user, cred.Name, *body.Secured); err != nil {
 			return nil, jsonapi.BadRequest(err.Error())
 		}
+	}
+	if cred.Name != typed {
+		return map[string]string{"message": "Saved as " + cred.Name + "."}, nil
 	}
 	return jsonapi.Empty(http.StatusNoContent), nil
 }
@@ -1941,7 +1948,7 @@ const connectedAccountsURL = "/extensions#connected-accounts"
 
 func credentialFormFields() []ui.FormField {
 	return []ui.FormField{
-		{Field: "name", Label: "Name", Placeholder: "github_api", Help: "snake_case. Becomes fetch_url_<name> for your agents. Re-using a name updates that credential."},
+		{Field: "name", Label: "Name", Placeholder: "github_api", Help: "What to call it, written any way: it is saved in lowercase with _ between words, and your agents reach it as fetch_url_<name>. Re-using a name updates that credential."},
 		{Field: "type", Label: "Type", Type: "select", Options: []ui.SelectOption{
 			{Value: "bearer", Label: "Bearer (Authorization: Bearer ...)"},
 			{Value: "header", Label: "Custom header"},

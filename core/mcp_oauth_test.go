@@ -339,3 +339,30 @@ func TestMCPTestOAuthChecksSignInNotHandshake(t *testing.T) {
 		t.Fatalf("manual client: msg=%q err=%v", msg, err)
 	}
 }
+
+// The name an MCP server shows for this deployment (its consent page, its
+// list of connected apps) is the Service name, and Gohort when that is unset.
+func TestTheNameAnMCPServerShowsIsTheServiceName(t *testing.T) {
+	var got []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ClientName string `json:"client_name"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		got = append(got, body.ClientName)
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"client_id":"c-1"}`))
+	}))
+	defer srv.Close()
+	prev := ServiceNameFunc
+	defer func() { ServiceNameFunc = prev }()
+	for _, name := range []string{"", "Team Desk"} {
+		ServiceNameFunc = func() string { return name }
+		if _, _, err := mcpRegisterClient(context.Background(), srv.URL+"/register", "https://gohort.local/cb"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if strings.Join(got, "|") != "Gohort|Team Desk" {
+		t.Errorf("registered as %q", got)
+	}
+}

@@ -245,3 +245,19 @@ func TestACredentialSignsInWithACertificate(t *testing.T) {
 		t.Errorf("a credential with no certificate offered one: %d", w.Code)
 	}
 }
+
+// The admin's form takes a name written any way too, and says what it saved.
+func TestAnAdminCredentialNamedAnyWayIsSavedAndSaysSo(t *testing.T) {
+	f := newCredsFixture(t)
+	w := f.do(t, "POST", "/api/secure-api", `{"name":"Team Wiki","type":"bearer","base_url":"https://api.example.test","secret":"s-1"}`)
+	if w.Code >= 300 || !strings.Contains(w.Body.String(), `"Saved as team_wiki."`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if _, ok := Secure().Load("team_wiki"); !ok {
+		t.Error("not saved as team_wiki")
+	}
+	if w := f.do(t, "POST", "/api/secure-api", `{"name":" ?? ","type":"bearer","base_url":"https://api.example.test","secret":"s-1"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "at least one letter or digit") {
+		t.Errorf("no name in it: %d %s", w.Code, w.Body)
+	}
+	f.ok(t, "POST", "/api/secure-api", `{"name":"zz_plain","type":"bearer","base_url":"https://api.example.test","secret":"s-1"}`)
+}

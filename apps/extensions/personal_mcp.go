@@ -129,10 +129,18 @@ type mcpServerSave struct {
 	OneTool    bool   `json:"one_tool"`
 }
 
+// noNameMsg answers a name with nothing in it to make a name of.
+const noNameMsg = "Give it a name with at least one letter or digit."
+
 // handleMCPServerSave adds or updates a server, then checks it.
 func (T *Extensions) handleMCPServerSave(c *jsonapi.Call, body mcpServerSave) (any, error) {
 	user := c.User
-	body.Name = strings.TrimSpace(body.Name)
+	// Written any way: the messages below say "Added <name>" with the name
+	// it was saved under.
+	body.Name = mcppersonal.TypedName(body.Name)
+	if body.Name == "" {
+		return nil, jsonapi.BadRequest(noNameMsg)
+	}
 	// A NEW one answers to the administrator's policy; an edit to one
 	// they have is not adding one.
 	// Pointing one at another server is adding that server, as far as an
@@ -215,7 +223,7 @@ func mcpAddFields() []ui.FormField {
 	}
 	return []ui.FormField{
 		{Field: "name", Label: "Name", Required: true, Placeholder: "e.g. linear",
-			Help: "Lowercase letters, digits, dashes or underscores. Its tools are named <name>_<tool>."},
+			Help: "What to call it, written any way: it is saved in lowercase with _ between words. Its tools are named <name>_<tool>."},
 		{Field: "url", Label: "Address", Required: true, Placeholder: "https://mcp.example.com/mcp",
 			Help: "The server's Streamable HTTP endpoint. Public https addresses only."},
 		{Field: "auth", Label: "Signs in with", Type: "select", Options: []ui.SelectOption{

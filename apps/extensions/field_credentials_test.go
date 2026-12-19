@@ -92,3 +92,29 @@ func TestTheEditFormLeavesFieldValuesToConnectedAccounts(t *testing.T) {
 		t.Error("Connected accounts does not draw a fields credential's form")
 	}
 }
+
+// A credential named any way is saved under the name made of it and the
+// reply says so; one already a name saves quietly, as it always has.
+func TestACredentialNamedAnyWayIsSavedAndSaysSo(t *testing.T) {
+	app, req := authedExtensions(t)
+	post := func(body string) *httptest.ResponseRecorder {
+		r := req("POST", "/api/credentials")
+		r.Body = readCloser(body)
+		w := httptest.NewRecorder()
+		serve(app)(w, r)
+		return w
+	}
+	w := post(`{"name":"My Confluence","type":"bearer","base_url":"https://wiki.example.org","secret":"k-1"}`)
+	if w.Code >= 300 || !strings.Contains(w.Body.String(), `"Saved as my_confluence."`) {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	if _, ok := Secure().LoadUser("alice", "my_confluence"); !ok {
+		t.Error("not saved as my_confluence")
+	}
+	if w := post(`{"name":"plain_api","type":"bearer","base_url":"https://wiki.example.org","secret":"k-2"}`); w.Code != 204 {
+		t.Errorf("a name in the rule: %d %s", w.Code, w.Body)
+	}
+	if w := post(`{"name":" ?! ","type":"bearer","base_url":"https://wiki.example.org","secret":"k-3"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "at least one letter or digit") {
+		t.Errorf("no name in it: %d %s", w.Code, w.Body)
+	}
+}

@@ -178,6 +178,33 @@ func Load(owner, name string) (Server, bool) {
 // (the administrator's policy says so); an update keeps the state it has.
 // A server moved to another address loses its token and its tool list:
 // they were for the server it was.
+// TypedName is the name a server typed into a form is saved under: kept when
+// it is already a name, otherwise lowercased with each run of other characters
+// one _ ("My Confluence" is saved as my_confluence), rather than refused.
+func TypedName(typed string) string {
+	typed = strings.TrimSpace(typed)
+	if nameRE.MatchString(typed) {
+		return typed
+	}
+	var b strings.Builder
+	under := false
+	for _, r := range strings.ToLower(typed) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= '0' && r <= '9', r == '-', r == '_':
+			b.WriteRune(r)
+			under = false
+		case b.Len() > 0 && !under:
+			b.WriteByte('_')
+			under = true
+		}
+	}
+	name := strings.Trim(b.String(), "_-")
+	if len(name) > 40 {
+		name = strings.TrimRight(name[:40], "_-")
+	}
+	return name
+}
+
 func Save(s Server, token string, hold bool) error {
 	db := store()
 	if db == nil {

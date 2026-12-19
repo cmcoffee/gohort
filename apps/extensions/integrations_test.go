@@ -112,7 +112,7 @@ func TestTheAddFormGoesToTheChosenKind(t *testing.T) {
 		t.Error("another kind's fields made something")
 	}
 	// The kind's own refusal comes back as it gave it.
-	if code, body := do(`{"integration":"mcp","mcp__name":"Bad Name","mcp__url":"https://mcp.invalid/mcp"}`); code != http.StatusBadRequest || body == "" {
+	if code, body := do(`{"integration":"mcp","mcp__name":"!!","mcp__url":"https://mcp.invalid/mcp"}`); code != http.StatusBadRequest || body == "" {
 		t.Errorf("the kind's refusal: %d %s", code, body)
 	}
 	for _, bad := range []string{`{"integration":""}`, `{"integration":"nothing"}`, `not json`} {

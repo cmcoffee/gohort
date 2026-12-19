@@ -252,7 +252,7 @@ func credentialFormFields(editing bool) []ui.FormField {
 	}
 	return []ui.FormField{
 		{Field: "ident", Type: "header", Label: "Identity"},
-		{Field: "name", Label: "Name", Placeholder: "github_api", Help: "snake_case. Becomes call_<name> in the LLM catalog. Re-using a name updates that credential."},
+		{Field: "name", Label: "Name", Placeholder: "github_api", Help: "What to call it, written any way: it is saved in lowercase with _ between words, and becomes call_<name> in the LLM catalog. Re-using a name updates that credential."},
 		{Field: "type", Label: "Type", Type: "select", Options: []ui.SelectOption{
 			{Value: "bearer", Label: "Bearer (Authorization: Bearer ...)"},
 			{Value: "header", Label: "Custom header"},

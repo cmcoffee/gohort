@@ -512,3 +512,19 @@ func TestMovingAnApprovedServerWaitsForApprovalAgain(t *testing.T) {
 		t.Fatalf("a server moved to another host kept its approval: %+v", s)
 	}
 }
+
+// A server's name is made into one however it is written, never refused.
+func TestAServerNameIsMadeIntoOne(t *testing.T) {
+	for typed, want := range map[string]string{
+		"linear":                "linear",
+		" My Wiki ":             "my_wiki",
+		"Team-Desk":             "team-desk",
+		"-Odd  Name!-":          "odd_name",
+		"???":                   "",
+		strings.Repeat("x", 50): strings.Repeat("x", 40),
+	} {
+		if got := TypedName(typed); got != want {
+			t.Errorf("%q saved as %q, want %q", typed, got, want)
+		}
+	}
+}
