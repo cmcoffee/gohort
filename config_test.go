@@ -2,8 +2,10 @@ package main
 
 import (
 	"os"
+	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/snugforge/kvlite"
@@ -130,5 +132,62 @@ func TestServeRefusesWhileThereAreNoAccounts(t *testing.T) {
 	}
 	if strings.Contains(src("config.go"), "blank to skip") {
 		t.Error("setup still lets the administrator be skipped")
+	}
+}
+
+// The server log rotates at the size the settings give and keeps the number
+// of old files they give, and both read their defaults before the database
+// is open.
+func TestTheServerLogRotatesAsTheSettingsSay(t *testing.T) {
+	if TuneInt(tuneLogFileMB) != 10 || TuneInt(tuneLogFilesKept) != 10 {
+		t.Fatalf("defaults %d MB x %d, want 10 x 10", TuneInt(tuneLogFileMB), TuneInt(tuneLogFilesKept))
+	}
+	db := &DBase{Store: kvlite.MemStore()}
+	db.Set(WebTable, tuneLogFileMB, float64(1))
+	db.Set(WebTable, tuneLogFilesKept, float64(1))
+	SetTunablesDB(db)
+	t.Cleanup(func() { SetTunablesDB(nil) })
+
+	path := filepath.Join(t.TempDir(), "server.log")
+	w, err := openLogFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	chunk := []byte(strings.Repeat("x", 600<<10) + "\n")
+	for i := 0; i < 6; i++ {
+		if _, err := w.Write(chunk); err != nil {
+			t.Fatal(err)
+		}
+		time.Sleep(50 * time.Millisecond) // a rotation runs beside the writes
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		_, one := os.Stat(path + ".1")
+		_, two := os.Stat(path + ".2")
+		if one == nil && os.IsNotExist(two) {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("after 3.6 MB at 1 MB x 1 kept: %s.1 exists=%v, %s.2 exists=%v", path, one == nil, path, two == nil)
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if st, err := os.Stat(path + ".1"); err != nil || st.Size() > 2<<20 {
+		t.Errorf("the kept file is not one rotation's worth: %v %v", st, err)
+	}
+}
+
+// Every server log opens through openLogFile, so none keeps a size and count
+// of its own that the settings do not reach.
+func TestEveryServerLogOpensAtTheSettings(t *testing.T) {
+	src, err := os.ReadFile("config.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n := strings.Count(string(src), "nfo.LogFile("); n != 1 {
+		t.Errorf("nfo.LogFile is called %d times in config.go, want once, in openLogFile", n)
+	}
+	if n := strings.Count(string(src), "openLogFile(FormatPath("); n != 2 {
+		t.Errorf("%d logs open through openLogFile, want 2 (the server log and the trace log)", n)
 	}
 }

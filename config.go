@@ -1228,6 +1228,40 @@ func init_database() {
 	}
 }
 
+// The server log's rotation: each file grows to a size, then the oldest of
+// the files kept is dropped. By size rather than by days, so how far back it
+// reaches depends on how busy the deployment is (about five days at 10 x
+// 10 MB on a busy one). It is a debugging tool, not a record: the activity
+// log is the record. Read when the log opens, so a change applies at the
+// next start.
+const (
+	tuneLogFileMB    = "tune_log_file_mb"
+	tuneLogFilesKept = "tune_log_files_kept"
+)
+
+func init() {
+	RegisterTunable(TunableSpec{
+		Key: tuneLogFileMB, Category: "Storage & retention",
+		Label:  "Server log file size (MB)",
+		Help:   "How large the server log (gohort.log, and the trace log when tracing) grows before it starts a new file.",
+		Detail: "With the files kept, this sets how far back the log reaches: on a busy deployment 10 files of 10 MB is about five days. It applies when gohort next starts. The server log is for finding faults; what people and gohort did is in the activity log.",
+		Kind:   KindInt, Default: 10, Min: 1, Max: 1024,
+	})
+	RegisterTunable(TunableSpec{
+		Key: tuneLogFilesKept, Category: "Storage & retention",
+		Label:  "Server log files kept",
+		Help:   "How many full server log files are kept beside the current one; the oldest is removed when a new one starts.",
+		Detail: "The log keeps about this many times the file size on disk. It applies when gohort next starts.",
+		Kind:   KindInt, Default: 10, Min: 1, Max: 1000,
+	})
+}
+
+// openLogFile opens a rotating log at path, at the size and count the
+// settings say (their defaults until the database is open).
+func openLogFile(path string) (io.Writer, error) {
+	return nfo.LogFile(path, uint(TuneInt(tuneLogFileMB)), uint(TuneInt(tuneLogFilesKept)))
+}
+
 // init_logging initializes the logging system. STD/AUX go to the
 // main gohort.log; TRACE (wire-level HTTP / streaming chatter) goes
 // to a sibling gohort.trace.log so the main log stays readable. The
@@ -1236,7 +1270,7 @@ func init_database() {
 // inodes and confuses anyone debugging.
 func init_logging() {
 	logs_dir := loadPath("logs_dir", fmt.Sprintf("%s/logs", global.root))
-	file, err := nfo.LogFile(FormatPath(fmt.Sprintf("%s/%s.log", logs_dir, APPNAME)), 10, 10)
+	file, err := openLogFile(FormatPath(fmt.Sprintf("%s/%s.log", logs_dir, APPNAME)))
 	Critical(err)
 	nfo.SetFile(nfo.STD|nfo.AUX, file)
 	// AUX2 = a file-ONLY channel (nfo.AuxLog / core.AuxLog): it writes to the log
@@ -1278,7 +1312,7 @@ func setupTraceFile(logs_dir string) {
 	// bodies) that nothing would read. Set before the file is opened so
 	// the error-fallback path below is covered too.
 	SetTraceEnabled(true)
-	tfile, err := nfo.LogFile(FormatPath(fmt.Sprintf("%s/%s.trace.log", logs_dir, APPNAME)), 10, 10)
+	tfile, err := openLogFile(FormatPath(fmt.Sprintf("%s/%s.trace.log", logs_dir, APPNAME)))
 	if err != nil {
 		// Falling back to the main log preserves trace output instead
 		// of silently dropping it — better noisy log than no log.
