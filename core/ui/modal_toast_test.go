@@ -10,6 +10,9 @@ package ui
 // nothing looks like.
 
 import (
+	"io/fs"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -201,6 +204,72 @@ func TestRuntimeUsesNoNativeDialogs(t *testing.T) {
 		if call.MatchString(code) {
 			t.Errorf("native dialog in the runtime (use window.uiConfirm / uiAlert / uiPrompt): %s", strings.TrimSpace(line))
 		}
+	}
+}
+
+// Pages ask and notify through the toolkit. No page asks with the browser's
+// confirm(), and none falls back to it; none calls the runtime's private
+// showToast, which throws outside it. The desktop app's shim has answered a
+// confirm() with yes without asking ("Rebuild and restart the server?" ran
+// on the click), so a question that matters goes through window.uiConfirm,
+// and where that is missing the answer is no. Pages outside the runtime are
+// listed with why.
+func TestPagesAskAndNotifyThroughTheToolkit(t *testing.T) {
+	root := filepath.Join("..", "..")
+	noRuntime := map[string]bool{
+		"core/dashboard_page.go":       true, // the dashboard does not load the runtime
+		"core/editor/static/import.js": true, // the editor's own import helpers, outside the runtime
+	}
+	// The browser's confirm, a fallback to it, or a fallback that answers yes;
+	// the last two forms are a ternary's ":" line, which no Go line starts
+	// with, so they are read in Go sources too.
+	native := regexp.MustCompile(`window\.confirm\(|uiConfirm\s*\|\|\s*window\.confirm|uiConfirm\s*\?[^:]*:\s*Promise\.resolve\((true|confirm|window\.confirm)|^:\s*(confirm\(|Promise\.resolve\((true|confirm)\b)`)
+	bare := regexp.MustCompile(`(^|[^.\w])confirm\(`)
+	toast := regexp.MustCompile(`(^|[^.\w])showToast\(`)
+	err := filepath.WalkDir(root, func(path string, d fs.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		if d.IsDir() {
+			switch d.Name() {
+			case ".git", "node_modules", "testdata", "vendor", "docs":
+				return filepath.SkipDir
+			}
+			return nil
+		}
+		ext := filepath.Ext(path)
+		if ext != ".go" && ext != ".js" && ext != ".html" || strings.HasSuffix(path, "_test.go") || d.Name() == "custom.go" {
+			return nil
+		}
+		rel, _ := filepath.Rel(root, path)
+		rel = filepath.ToSlash(rel)
+		if noRuntime[rel] {
+			return nil
+		}
+		b, err := os.ReadFile(path)
+		if err != nil {
+			return err
+		}
+		for n, line := range strings.Split(string(b), "\n") {
+			code := strings.TrimSpace(line)
+			if strings.HasPrefix(code, "//") {
+				continue
+			}
+			// A bare confirm( is a Go method name in .go files; only page
+			// sources are read for it.
+			if native.MatchString(code) || (ext != ".go" && bare.MatchString(code)) {
+				t.Errorf("%s:%d asks with the browser's confirm (use window.uiConfirm; with none, the answer is no): %s", rel, n+1, code)
+			}
+			// showToast lives inside the runtime's closure: anywhere else a
+			// bare call throws, and the notice never shows.
+			if toast.MatchString(code) && !strings.HasPrefix(rel, "core/ui/assets/runtime/") {
+				t.Errorf("%s:%d calls the runtime's private showToast (use window.uiToast): %s", rel, n+1, code)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
 }
 

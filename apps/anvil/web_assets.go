@@ -349,7 +349,7 @@ const anvilHabitsJS = `
   }
   async function undo(ctx) {
     var cards = changesAfter(ctx.bubble);
-    if (!cards.length) { showToast('Nothing to undo: no change from this message on is still in place.'); return; }
+    if (!cards.length) { window.uiToast('Nothing to undo: no change from this message on is still in place.'); return; }
     var count = cards.reduce(function(n, c) { return n + c.dataset.editId.split(',').length; }, 0);
     var n = count === 1 ? 'the change' : 'the ' + count + ' changes';
     if (!(await window.anvilConfirm('Put back ' + n + ' the assistant made from this message on? Each file goes back to what it was before.'))) return;
@@ -365,7 +365,7 @@ const anvilHabitsJS = `
           if (c.anvilReverted && c.dataset.editId.split(',').every(function(id) { return back[id]; })) c.anvilReverted();
         });
         if ((d.reverted || []).length < count) window.anvilAlert(d.message);
-        else showToast(d.message);
+        else window.uiToast(d.message);
         if (window.anvilGitRefresh) window.anvilGitRefresh();
       })
       .catch(function(err) { window.anvilAlert(String(err.message || err)); })
@@ -700,9 +700,10 @@ window.anvilRow = function(title, sub) {
 // "Remove the project and delete its checkout" ran on the click; it now refuses,
 // which means a bare confirm() here would silently do nothing instead. uiConfirm
 // is the framework dialog, backed by a real modal in both clients, and is async.
+// With no runtime there is nobody to ask, so the answer is no.
 window.anvilConfirm = function(msg) {
   if (window.uiConfirm) return Promise.resolve(window.uiConfirm(msg));
-  return Promise.resolve(window.confirm(msg));
+  return Promise.resolve(false);
 };
 // The framework's alert, so a failure reads like every other notice on the
 // page; the browser's only where the runtime is missing.

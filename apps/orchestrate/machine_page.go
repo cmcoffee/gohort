@@ -725,7 +725,7 @@ const machineUndoJS = `function(ctx) {
   if (!id) return;
   Promise.resolve(window.uiConfirm
     ? window.uiConfirm('Put back the version from before the last revision? What the revision produced is discarded.')
-    : confirm('Put back the version from before the last revision?')).then(function(ok) {
+    : false).then(function(ok) {
     if (!ok) return;
     fetch(ORCH_BASE + '/api/machines/' + encodeURIComponent(id) + '/undo', {method: 'POST'})
       .then(function(r) {

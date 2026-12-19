@@ -1287,7 +1287,7 @@ const peerKeyIssuedAction = `function(ctx){
 // it short of re-issuing again.
 const peerKeyReissueAction = `async function(ctx){
   var rec = (ctx && ctx.record) || {};
-  var ok = await (window.uiConfirm || window.confirm)(
+  var ok = window.uiConfirm && await window.uiConfirm(
     'Re-issue the key for ' + (rec.label || 'this peer') + '? Its current credentials stop working immediately, ' +
     'and it cannot reconnect until the new key is pasted into its Peers form. Capabilities and scope are kept.');
   if (!ok) return;

@@ -3908,9 +3908,11 @@
         }
         notesSave.addEventListener('click', function() { notesPut(notesArea.value, 'Saved.'); });
         notesClear.addEventListener('click', function() {
-          if (!window.confirm('Clear this agent\'s working notes? It will start the next turn with none.')) return;
-          notesArea.value = '';
-          notesPut('', 'Cleared.');
+          window.uiConfirm('Clear this agent\'s working notes? It will start the next turn with none.').then(function(ok) {
+            if (!ok) return;
+            notesArea.value = '';
+            notesPut('', 'Cleared.');
+          });
         });
         fetch(notesURL).then(function(r){ return r.ok ? r.json() : null; }).then(function(d) {
           if (!d) { notesSection.style.display = 'none'; return; }

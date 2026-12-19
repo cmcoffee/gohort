@@ -188,7 +188,8 @@ const guideCuratorJS = `function(ctx){
                   // One that belongs in no guide: the curator only holds it.
                   var drop = el('button', {class:'ui-row-btn'}, ['Discard']);
                   drop.addEventListener('click', function(){
-                    if (!window.confirm('Discard this finding? It leaves the queue and goes in no guide.')) return;
+                    window.uiConfirm('Discard this finding? It leaves the queue and goes in no guide.').then(function(ok){
+                    if (!ok) return;
                     drop.disabled = true;
                     fetch('curator/discard', {method:'POST', headers:{'Content-Type':'application/json'},
                       body: JSON.stringify({finding_id: f.id})})
@@ -196,6 +197,7 @@ const guideCuratorJS = `function(ctx){
                         if (!r.ok) return r.text().then(function(t){ window.uiAlert(t); drop.disabled = false; });
                         load();
                       });
+                    });
                   });
                   row.appendChild(drop);
                   waiting.appendChild(row);

@@ -77,10 +77,7 @@
         // not have scrolled to.
         head.appendChild(el('button', {class: 'ui-bell-act', type: 'button',
           onclick: function() {
-            Promise.resolve(window.uiConfirm
-              ? window.uiConfirm('Clear all notifications? Anything still happening will tell you again.')
-              : window.confirm('Clear all notifications? Anything still happening will tell you again.')
-            ).then(function(okd) { if (okd) { post('/api/notifications/dismiss'); } });
+            window.uiConfirm('Clear all notifications? Anything still happening will tell you again.').then(function(okd) { if (okd) { post('/api/notifications/dismiss'); } });
           }}, ['Clear all']));
       }
       panel.appendChild(head);

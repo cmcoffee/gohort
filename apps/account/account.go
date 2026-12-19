@@ -1187,7 +1187,7 @@ const ssoHTML = `<div class="acct-sso">
         var off=document.createElement('button'); off.className='ui-row-btn'; off.textContent='Disconnect';
         off.addEventListener('click', function(){
           var ask='Disconnect '+l.shown_as+'? It will no longer sign in to this account.';
-          (window.uiConfirm ? window.uiConfirm(ask) : Promise.resolve(confirm(ask))).then(function(yes){
+          (window.uiConfirm ? window.uiConfirm(ask) : Promise.resolve(false)).then(function(yes){
           if(!yes) return;
           off.disabled=true;
           fetch('/api/sso/unlink', {method:'POST', credentials:'same-origin', headers:{'Content-Type':'application/json'}, body: JSON.stringify({key: l.key})})
@@ -1406,11 +1406,11 @@ const tokensHTML = `<div id="acct-tokens" class="acct-tokens">Loading...</div>
       if(t.scope && KINDS[t.kind]) rowEl.style.setProperty('--tone', KINDS[t.kind].tone);
       var holder = el('div',{},[rowEl]); // row + (optional) inline editor
       del.addEventListener('click',function(){
-        var go = window.uiConfirm ? window.uiConfirm('Revoke this API key? Any client using it stops working.') : Promise.resolve(true);
+        var go = window.uiConfirm ? window.uiConfirm('Revoke this API key? Any client using it stops working.') : Promise.resolve(false);
         go.then(function(ok){ if(!ok) return; fetch('api/tokens?id='+encodeURIComponent(t.id),{method:'DELETE',credentials:'same-origin'}).then(load); });
       });
       repBtn.addEventListener('click',function(){
-        var go = window.uiConfirm ? window.uiConfirm('Replace this key? A new key with the same name and access is made, and this one stops working at once: put the new secret into the client that uses it.') : Promise.resolve(true);
+        var go = window.uiConfirm ? window.uiConfirm('Replace this key? A new key with the same name and access is made, and this one stops working at once: put the new secret into the client that uses it.') : Promise.resolve(false);
         go.then(function(ok){
           if(!ok) return;
           repBtn.disabled = true;
