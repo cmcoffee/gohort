@@ -588,6 +588,69 @@ func TestAMixedRequestPutsTheHourFirst(t *testing.T) {
 	}
 }
 
+// A one-off call (no tools, one message) carries no cache marks on any Claude
+// path: it would pay to write a prefix nothing reads back. A call with tools,
+// or with a conversation before it, keeps them.
+func TestAOneOffCallIsSentWithoutCacheMarks(t *testing.T) {
+	withCacheSetting(t, nil)
+	one := []Message{{Role: "user", Content: "Judge this draft."}}
+	talk := []Message{{Role: "user", Content: "hi"}, {Role: "assistant", Content: "hello"}, {Role: "user", Content: "and?"}}
+	tools := []ChatOption{WithSystemPrompt("SYSTEM"), WithTools([]Tool{{Name: "a"}})}
+	plain := []ChatOption{WithSystemPrompt("SYSTEM")}
+
+	// Bedrock InvokeModel, which speaks the Messages format as the direct API does.
+	invoke := &bedrockRuntimeClient{model: "us.anthropic.claude-sonnet-5-5"}
+	for _, c := range []struct {
+		name   string
+		msgs   []Message
+		opts   []ChatOption
+		marked bool
+	}{
+		{"a one-off", one, plain, false},
+		{"one message with tools", one, tools, true},
+		{"a conversation without tools", talk, plain, true},
+	} {
+		body, err := invoke.buildBody(context.Background(), c.msgs, applyOpts(invoke.model, 1024, c.opts))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Contains(string(body), "cache_control"); got != c.marked {
+			t.Errorf("InvokeModel, %s: marked %v, want %v: %s", c.name, got, c.marked, body)
+		}
+	}
+
+	// The direct API.
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"m1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":1}}`))
+	}))
+	defer srv.Close()
+	direct, err := NewLLMFromConfig(LLMProviderConfig{Provider: "anthropic", Model: "claude-test-one-off", APIKey: "k", Endpoint: srv.URL + "/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := direct.Chat(context.Background(), one, plain...); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := direct.Chat(context.Background(), talk, plain...); err != nil {
+		t.Fatal(err)
+	}
+	if len(bodies) != 2 || strings.Contains(bodies[0], "cache_control") || !strings.Contains(bodies[1], "cache_control") {
+		t.Errorf("direct API: a one-off should go unmarked and a conversation marked: %q", bodies)
+	}
+	// And streamed: only the request is read here, so whatever the canned
+	// reply makes of the stream does not matter.
+	bodies = nil
+	direct.ChatStream(context.Background(), one, func(string) {}, plain...)
+	direct.ChatStream(context.Background(), talk, func(string) {}, plain...)
+	if len(bodies) != 2 || strings.Contains(bodies[0], "cache_control") || !strings.Contains(bodies[1], "cache_control") {
+		t.Errorf("direct API, streamed: a one-off should go unmarked and a conversation marked: %q", bodies)
+	}
+}
+
 // Nor on the direct API, as a header.
 func TestTheHourLongCacheDeclaresNoBetaHeader(t *testing.T) {
 	withCacheSetting(t, map[string]float64{tunePromptCache: promptCacheAlways})
@@ -602,7 +665,9 @@ func TestTheHourLongCacheDeclaresNoBetaHeader(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := llm.Chat(context.Background(), []Message{{Role: "user", Content: "hi"}}, WithSystemPrompt("SYSTEM")); err != nil {
+	// A conversation, so the hour-long marks are sent: a one-off goes unmarked.
+	talk := []Message{{Role: "user", Content: "hi"}, {Role: "assistant", Content: "hello"}, {Role: "user", Content: "and?"}}
+	if _, err := llm.Chat(context.Background(), talk, WithSystemPrompt("SYSTEM")); err != nil {
 		t.Fatal(err)
 	}
 	for _, b := range beta {

@@ -264,7 +264,7 @@ func (c *bedrockRuntimeClient) buildBody(ctx context.Context, messages []Message
 	if err != nil {
 		return nil, err
 	}
-	plan := promptCachePlanFor(ctx)
+	plan := cachePlanForCall(ctx, len(cfg.Tools), len(msgs))
 	addCacheBreakpoint(msgs, plan.tail)
 	thinking, outCfg, maxTokens := anthThinkingFor(cfg, cfg.MaxTokens)
 	return json.Marshal(bedrockInvokeRequest{
@@ -818,6 +818,10 @@ func (c *bedrockConverseClient) buildBody(messages []Message, cfg ChatConfig) ([
 	systemPrompt = joinNonEmpty(systemPrompt, lead)
 
 	req := cvRequest{Messages: buildConverseMessages(messages, len(cfg.Tools) > 0)}
+	// A one-off (no tools, one message) is sent unmarked: see cachePlanForCall.
+	if len(cfg.Tools) == 0 && len(req.Messages) <= 1 {
+		cache = false
+	}
 	if systemPrompt != "" {
 		req.System = []cvBlock{{Text: systemPrompt}}
 		if cache {

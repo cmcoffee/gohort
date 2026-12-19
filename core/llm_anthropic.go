@@ -238,6 +238,25 @@ type cachePlan struct {
 // promptCacheSetting is the deployment's setting.
 func promptCacheSetting() int { return TuneInt(tunePromptCache) }
 
+// cachePlanForCall is the lifetimes for one call: none at all for a call
+// that is a one-off, else the deployment's (promptCachePlanFor).
+//
+// A cache mark makes the call pay to WRITE what it marks (1.25 times input
+// for five minutes, twice for an hour) so that a later call starting with the
+// same bytes reads it back at a tenth. A call with no tools and a single
+// message (a pipeline step, a judge, a check) is the whole of its own
+// conversation: nothing after it starts the same way, so the write is never
+// read. Measured before this: over four days, one-off routes wrote 3.2M
+// tokens to the cache and read back under 1% of it, each call costing up to
+// twice what it would unmarked. An agent loop (tools) and a conversation
+// (earlier turns) keep their marks; their next call does start the same way.
+func cachePlanForCall(ctx context.Context, tools, messages int) cachePlan {
+	if tools == 0 && messages <= 1 {
+		return cachePlan{}
+	}
+	return promptCachePlanFor(ctx)
+}
+
 // promptCachePlanFor is the lifetimes for a request made under ctx.
 func promptCachePlanFor(ctx context.Context) cachePlan {
 	switch promptCacheSetting() {
@@ -1257,7 +1276,7 @@ func (c *anthropicClient) Chat(ctx context.Context, messages []Message, opts ...
 	if lead, rest := leadingSystemTurns(msgs); lead != "" {
 		systemPrompt, msgs = strings.TrimSpace(systemPrompt+"\n\n"+lead), rest
 	}
-	plan := promptCachePlanFor(ctx)
+	plan := cachePlanForCall(ctx, len(cfg.Tools), len(msgs))
 	addCacheBreakpoint(msgs, plan.tail)
 
 	thinking, outCfg, maxTokens := anthThinkingFor(cfg, cfg.MaxTokens)
@@ -1688,7 +1707,7 @@ func (c *anthropicClient) ChatStream(ctx context.Context, messages []Message, ha
 	if lead, rest := leadingSystemTurns(msgs); lead != "" {
 		systemPrompt, msgs = strings.TrimSpace(systemPrompt+"\n\n"+lead), rest
 	}
-	plan := promptCachePlanFor(ctx)
+	plan := cachePlanForCall(ctx, len(cfg.Tools), len(msgs))
 	addCacheBreakpoint(msgs, plan.tail)
 
 	thinking, outCfg, maxTokens := anthThinkingFor(cfg, cfg.MaxTokens)

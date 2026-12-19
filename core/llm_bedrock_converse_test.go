@@ -173,11 +173,15 @@ func TestConverseCacheRefusalRetriesWithout(t *testing.T) {
 		}
 		w.Write([]byte(`{"output":{"message":{"role":"assistant","content":[{"text":"ok"}]}},"stopReason":"end_turn","usage":{}}`))
 	})
-	resp, err := llm.Chat(t.Context(), []Message{{Role: "user", Content: "hi"}}, WithSystemPrompt("s"))
+	// A conversation, so the calls are marked: a one-off is sent unmarked.
+	talk := func(last string) []Message {
+		return []Message{{Role: "user", Content: "hi"}, {Role: "assistant", Content: "hello"}, {Role: "user", Content: last}}
+	}
+	resp, err := llm.Chat(t.Context(), talk("and?"), WithSystemPrompt("s"))
 	if err != nil || resp.Content != "ok" {
 		t.Fatalf("resp=%v err=%v", resp, err)
 	}
-	if _, err := llm.Chat(t.Context(), []Message{{Role: "user", Content: "again"}}, WithSystemPrompt("s")); err != nil {
+	if _, err := llm.Chat(t.Context(), talk("again"), WithSystemPrompt("s")); err != nil {
 		t.Fatal(err)
 	}
 	if len(*bodies) != 3 {
@@ -304,5 +308,29 @@ func TestABedrockStoppedReplySaysWhichFilter(t *testing.T) {
 	}
 	if converseStopDetail("end_turn") != "" || converseStopDetail("") != "" || converseStopDetail("model_context_window_exceeded") == "" {
 		t.Error("a detail only for a stop reason that was translated")
+	}
+}
+
+// Converse marks with cachePoint blocks, and a one-off (no tools, one
+// message) goes without them, as it does on the Messages-format paths.
+func TestConverseSendsAOneOffWithoutCachePoints(t *testing.T) {
+	llm, _, bodies := converseServer(t, "us.anthropic.claude-sonnet-5-5", func(n int, w http.ResponseWriter, _ map[string]any) {
+		w.Write([]byte(`{"output":{"message":{"role":"assistant","content":[{"text":"ok"}]}},"stopReason":"end_turn","usage":{}}`))
+	})
+	if _, err := llm.Chat(t.Context(), []Message{{Role: "user", Content: "Judge this."}}, WithSystemPrompt("s")); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := llm.Chat(t.Context(), []Message{{Role: "user", Content: "Judge this."}}, WithSystemPrompt("s"), WithTools([]Tool{{Name: "a"}})); err != nil {
+		t.Fatal(err)
+	}
+	if len(*bodies) != 2 {
+		t.Fatalf("requests = %d", len(*bodies))
+	}
+	marked := func(b map[string]any) bool {
+		raw, _ := json.Marshal(b)
+		return strings.Contains(string(raw), "cachePoint")
+	}
+	if marked((*bodies)[0]) || !marked((*bodies)[1]) {
+		t.Errorf("a one-off should go without cache points and a call with tools with them: %v", *bodies)
 	}
 }
