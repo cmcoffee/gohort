@@ -1592,3 +1592,22 @@ func TestCloudWindowsComeFromTheModel(t *testing.T) {
 		}
 	}
 }
+
+// A failed call waits 1, 4, 9, 16 then at most 30 seconds before the next
+// try, plus up to half again at random, so calls refused together do not all
+// try again at the same moment.
+func TestRetryWaitsSpreadCallsRefusedTogether(t *testing.T) {
+	for attempt, base := range map[int]time.Duration{0: time.Second, 1: 4 * time.Second, 3: 16 * time.Second, 9: 30 * time.Second} {
+		seen := map[time.Duration]bool{}
+		for i := 0; i < 200; i++ {
+			w := retryWait(attempt)
+			if w < base || w > base+base/2 {
+				t.Fatalf("attempt %d waited %v, want %v to %v", attempt, w, base, base+base/2)
+			}
+			seen[w] = true
+		}
+		if len(seen) < 50 {
+			t.Errorf("attempt %d: %d different waits in 200, so calls refused together retry together", attempt, len(seen))
+		}
+	}
+}

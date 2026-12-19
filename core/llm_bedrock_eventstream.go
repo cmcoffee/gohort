@@ -33,6 +33,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"strings"
 )
 
 const (
@@ -163,6 +164,22 @@ type bedrockChunkPayload struct {
 	Bytes []byte `json:"bytes"` // encoding/json base64-decodes []byte for us
 }
 
+// bedrockBusyStatus is the HTTP status an exception sent inside the stream
+// stands for when it says Bedrock cannot take the request now, so the retry
+// layer and a schedule treat it as the same refusal sent as a status:
+// waited out, not a failure of what asked. 0 for any other exception.
+func bedrockBusyStatus(kind string) int {
+	switch strings.ToLower(kind) {
+	case "throttlingexception", "modelnotreadyexception":
+		return 429
+	case "serviceunavailableexception":
+		return 503
+	case "internalserverexception":
+		return 500
+	}
+	return 0
+}
+
 // decodeBedrockEvent extracts the Anthropic stream event JSON from a frame.
 // Returns nil for frames that carry no event (keep-alives and anything else
 // AWS adds later), so callers can skip rather than fail.
@@ -184,7 +201,11 @@ func decodeBedrockEvent(f *eventStreamFrame) ([]byte, error) {
 			msg = string(f.Payload)
 		}
 		if kind != "" {
-			return nil, fmt.Errorf("bedrock stream error (%s): %s", kind, msg)
+			text := fmt.Sprintf("bedrock stream error (%s): %s", kind, msg)
+			if code := bedrockBusyStatus(kind); code != 0 {
+				return nil, &APIError{StatusCode: code, Message: text, Provider: "bedrock-runtime"}
+			}
+			return nil, fmt.Errorf("%s", text)
 		}
 		return nil, fmt.Errorf("bedrock stream error: %s", msg)
 	}

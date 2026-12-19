@@ -5,6 +5,8 @@ import (
 	"encoding/base64"
 	"encoding/binary"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -379,4 +381,38 @@ func TestBedrockChunkEnvelopeIsBase64(t *testing.T) {
 		t.Errorf("decoded = %s", decoded)
 	}
 	_ = io.EOF
+}
+
+// An exception inside the stream saying Bedrock cannot take the request now
+// is the same refusal as the status it stands for: retried, and to a schedule
+// the model being busy. Any other exception is not.
+func TestABusyExceptionInTheStreamIsRetried(t *testing.T) {
+	frame := func(kind string) error {
+		body, _ := json.Marshal(map[string]string{"message": "rate exceeded"})
+		f, _ := newEventStreamReader(bytes.NewReader(encodeEventStreamFrame(map[string]string{
+			":message-type": "exception", ":exception-type": kind,
+		}, body))).next()
+		_, err := decodeBedrockEvent(f)
+		// As finish hands it on when nothing had arrived yet.
+		return fmt.Errorf("stream read error: %w", err)
+	}
+	for kind, code := range map[string]int{"throttlingException": 429, "modelNotReadyException": 429,
+		"serviceUnavailableException": 503, "internalServerException": 500} {
+		err := frame(kind)
+		var api *APIError
+		if !errors.As(err, &api) || api.StatusCode != code || !strings.Contains(err.Error(), kind) {
+			t.Errorf("%s: %v, want status %d naming it", kind, err, code)
+		}
+		if !isTransientError(err) {
+			t.Errorf("%s is not retried", kind)
+		}
+		if ModelUnavailable(err) != (code != 500) {
+			t.Errorf("%s: model unavailable = %v", kind, ModelUnavailable(err))
+		}
+	}
+	for _, kind := range []string{"validationException", "modelStreamErrorException"} {
+		if err := frame(kind); isTransientError(err) || ModelUnavailable(err) {
+			t.Errorf("%s is retried: %v", kind, err)
+		}
+	}
 }

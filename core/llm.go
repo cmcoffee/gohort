@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"math/rand/v2"
 	"net"
 	"net/http"
 	"regexp"
@@ -2240,6 +2241,20 @@ func isEmptyResponseErr(err error) bool {
 // nonRetryableError wraps an error to signal that retry should not be attempted.
 type nonRetryableError struct{ error }
 
+// retryWait is how long a failed call waits before attempt+2: 1, 4, 9, 16,
+// then 25 or 30 seconds, plus up to half again at random. The random part is
+// what keeps calls refused together (many schedules starting at the same
+// minute and meeting a provider's quota) from all trying again at the same
+// moment and being refused together again.
+func retryWait(attempt int) time.Duration {
+	secs := math.Pow(float64(attempt+1), 2)
+	if secs > 30 {
+		secs = 30
+	}
+	base := time.Duration(secs * float64(time.Second))
+	return base + rand.N(base/2+1)
+}
+
 func doWithRetry(ctx context.Context, maxRetries int, opts []ChatOption, fn func() (*Response, error)) (*Response, error) {
 	// Allow per-call override via WithMaxRetries.
 	cfg := ChatConfig{}
@@ -2295,11 +2310,7 @@ func doWithRetry(ctx context.Context, maxRetries int, opts []ChatOption, fn func
 		}
 		lastErr = err
 		if attempt < maxRetries {
-			secs := math.Pow(float64(attempt+1), 2)
-			if secs > 30 {
-				secs = 30
-			}
-			backoff := time.Duration(secs) * time.Second
+			backoff := retryWait(attempt)
 			Log("[retry] attempt %d/%d failed: %v, retrying in %v", attempt+1, maxRetries, err, backoff)
 			select {
 			case <-ctx.Done():
