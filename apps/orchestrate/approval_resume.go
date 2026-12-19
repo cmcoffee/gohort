@@ -54,6 +54,11 @@ type pendingApproval struct {
 	// by a Review that reads that list again, and Allow holds Call to what
 	// stays ticked (narrowKeptCall).
 	Review bool `json:"review,omitempty"`
+	// SentBy is the agent whose chat the card waits in, when the call was
+	// made by a run it started for AgentID (agents(run)): the answer wakes
+	// that chat, which sends AgentID back to make the call. Empty when the
+	// call was the chat agent's own.
+	SentBy string `json:"sent_by,omitempty"`
 	// Batch is the turn that queued it (approvalQueue.batch), for the
 	// turn's answer-all card. Empty on a card kept on its own.
 	Batch     string    `json:"batch,omitempty"`
@@ -196,7 +201,14 @@ func (t *chatTurn) keepForLater(req toolConfirmRequest, oldCardID string) bool {
 	if !t.canKeep(req) {
 		return false
 	}
-	key := req.tool + "\x00" + strings.TrimSpace(req.args)
+	// Whose call it is: this turn's own, or a run it started (req.actor).
+	// The queue is this chat's; the call, its arguments and what the loop
+	// that made it is told are that run's.
+	who, sent := t, req.actor != nil && req.actor != t
+	if sent {
+		who = req.actor
+	}
+	key := who.agent.ID + "\x00" + req.tool + "\x00" + strings.TrimSpace(req.args)
 	t.bubblesMu.Lock()
 	q := &t.approvals
 	q.on = true
@@ -208,18 +220,19 @@ func (t *chatTurn) keepForLater(req toolConfirmRequest, oldCardID string) bool {
 	}
 	switch {
 	case q.calls[key]:
-		t.waitingRefusal = "NOT RUN YET: this exact " + req.tool + " call is already waiting for their approval as a card. " +
-			"Do not ask for it again. Carry on with whatever does not depend on it."
 		t.bubblesMu.Unlock()
+		who.setWaitingRefusal("NOT RUN YET: this exact " + req.tool + " call is already waiting for their approval as a card. " +
+			"Do not ask for it again. Carry on with whatever does not depend on it.")
 		if oldCardID != "" {
 			t.sendConfirmResolvedLabel(oldCardID, "deny", "Already waiting below")
 		}
 		t.recordApproval(req, "Not answered yet: already waiting")
 		return true
 	case len(q.calls) >= queuedMax:
-		t.waitingRefusal = fmt.Sprintf("NOT RUN: %d calls are already waiting for their approval in this turn, "+
-			"so this %s call was not kept. End your turn now with a short list of what is waiting for their approval.", len(q.calls), req.tool)
+		n := len(q.calls)
 		t.bubblesMu.Unlock()
+		who.setWaitingRefusal(fmt.Sprintf("NOT RUN: %d calls are already waiting for their approval in this turn, "+
+			"so this %s call was not kept. End your turn now with a short list of what is waiting for their approval.", n, req.tool))
 		if oldCardID != "" {
 			t.sendConfirmResolvedLabel(oldCardID, "deny", "Not answered; too many waiting")
 		}
@@ -238,18 +251,33 @@ func (t *chatTurn) keepForLater(req toolConfirmRequest, oldCardID string) bool {
 	why, recorded := "the owner is not answering", "Kept for later: nobody was answering"
 	if q.chosen {
 		why, recorded = "you chose to queue approvals this turn", "Kept for later: the agent queued it"
+		if sent {
+			why = "approvals are being queued this turn"
+		}
 	}
-	t.waitingRefusal = "NOT RUN YET: " + why + ", so this " + req.tool + " call is kept as a card, waiting for their approval; " +
-		"you will be woken when they answer it. Keep going with the rest of the task now: make your remaining calls, " +
+	t.bubblesMu.Unlock()
+	keep := "you will be woken when they answer it. Keep going with the rest of the task now"
+	end := "When you finish, end with a short line listing what is waiting for their approval."
+	if sent {
+		// The run ends before the answer comes: the chat that sent it is
+		// woken instead, and sends it back.
+		keep = "you will not be woken for it: when they answer, " + t.agentLabel() + " is told and can send you back to make it. " +
+			"Keep going with the rest of your task now"
+		end = "End your report with a short line listing what is waiting for their approval."
+	}
+	who.setWaitingRefusal("NOT RUN YET: " + why + ", so this " + req.tool + " call is kept as a card, waiting for their approval; " +
+		keep + ": make your remaining calls, " +
 		"including more " + req.tool + " calls for other items. Each one that needs their approval is kept the same way at once, without waiting. " +
 		"Only work that needs this call's result waits for their answer. " +
-		"Do not try to get the same result another way. When you finish, end with a short line listing what is waiting for their approval."
-	t.bubblesMu.Unlock()
+		"Do not try to get the same result another way. " + end)
 
 	p := pendingApproval{
-		ID: "approval-" + UUIDv4()[:12], Owner: t.user, AgentID: t.agent.ID, SessionID: t.session.ID,
+		ID: "approval-" + UUIDv4()[:12], Owner: t.user, AgentID: who.agent.ID, SessionID: t.session.ID,
 		Tool: req.tool, Args: req.args, Prompt: req.prompt, Detail: req.detail, Created: time.Now(),
-		Call: t.confirmingArgs(req.tool), Batch: batch,
+		Call: who.confirmingArgs(req.tool), Batch: batch,
+	}
+	if sent {
+		p.SentBy = t.agent.ID
 	}
 	p.Review = len(req.items) > 0 && p.Call != ""
 	RootDB.Set(pendingApprovalTable, p.ID, p)
@@ -302,6 +330,31 @@ func batchBlock(batch, answer string) map[string]any {
 		"kind": "block", "type": "kept_approval_batch", "id": batch, "answer": answer,
 		"keep_open": true,
 	}
+}
+
+// setWaitingRefusal is what the model is told in place of the no it is about
+// to get (confirmRefusal).
+func (t *chatTurn) setWaitingRefusal(why string) {
+	t.bubblesMu.Lock()
+	t.waitingRefusal = why
+	t.bubblesMu.Unlock()
+}
+
+// agentIDOr is t's agent, or other's when t is nil: whose call it is when a
+// confirm may be acting for a run it started (confirmFuncActing).
+func (t *chatTurn) agentIDOr(other *chatTurn) string {
+	if t == nil {
+		return other.agent.ID
+	}
+	return t.agent.ID
+}
+
+// agentLabel names t's agent for a card or a note: its name, else its id.
+func (t *chatTurn) agentLabel() string {
+	if n := strings.TrimSpace(t.agent.Name); n != "" {
+		return n
+	}
+	return t.agent.ID
 }
 
 // confirmRefusal is the agent loop's ConfirmRefusal: what the model is told
@@ -660,7 +713,9 @@ func (T *OrchestrateApp) answerKeptCard(user, id, answer string, picked *[]strin
 		args = strings.Join(namedArgs(p.Call), "; ")
 	}
 	var note wakeNote
-	if answer == "allow" {
+	if p.SentBy != "" {
+		note = p.sentWake(T.DB, answer)
+	} else if answer == "allow" {
 		grantResumePass(p)
 		// The arguments as they are sent, where they were kept: a summary of
 		// them was retyped with a value missing, and that is another call.
@@ -686,11 +741,56 @@ func (T *OrchestrateApp) answerKeptCard(user, id, answer string, picked *[]strin
 	}
 	Log("[orchestrate.approval] %s answered %q on %s (%s) for agent %s", user, answer, id, p.Tool, p.AgentID)
 	go func() {
-		if err := T.wakeSessionWithNote(taskOrigin{SessionID: p.SessionID, User: p.Owner, AgentID: p.AgentID}, note); err != nil {
+		if err := T.wakeSessionWithNote(taskOrigin{SessionID: p.SessionID, User: p.Owner, AgentID: p.chatAgent()}, note); err != nil {
 			Warn("[orchestrate.approval] could not wake session %s after %s: %v", p.SessionID, id, err)
 		}
 	}()
 	return p, nil
+}
+
+// chatAgent is the agent whose chat the card waits in, which its answer
+// wakes: the one that sent the agent that asked, else the one that asked. A
+// fresh turn started for the answer runs as it.
+func (p pendingApproval) chatAgent() string {
+	if p.SentBy != "" {
+		return p.SentBy
+	}
+	return p.AgentID
+}
+
+// sentWake is the answer to a card a sent agent's run left waiting
+// (pendingApproval.SentBy), for the chat that sent it: the run has ended, so
+// on an allow the pass is the sent agent's, and the chat is told to send it
+// back to make exactly that call.
+func (p pendingApproval) sentWake(db Database, answer string) wakeNote {
+	name := p.AgentID
+	if a, ok := loadAgent(UserDB(db, p.Owner), p.AgentID); ok && strings.TrimSpace(a.Name) != "" {
+		name = a.Name
+	}
+	args := strings.ReplaceAll(strings.TrimSpace(p.Args), "\n", "; ")
+	if p.narrowed != "" {
+		args = strings.Join(namedArgs(p.Call), "; ")
+	}
+	if answer != "allow" {
+		return wakeNote{
+			prompt: approvalWakeMarker + " The owner DENIED the call " + name + " was waiting on: " + p.Tool + " (" + args + "). " +
+				"Do not have it made, and do not get the same result another way. Tell them in a line what that leaves undone.",
+			history: "The owner denied " + p.Tool + " for " + name + " (" + args + ").",
+		}
+	}
+	grantResumePass(p)
+	how := "with exactly those arguments"
+	if p.Call != "" {
+		how = "with exactly these arguments: " + p.Call
+	}
+	if p.narrowed != "" {
+		how = "on fewer items than it asked: the arguments below hold only what they left ticked, so the rest is left alone. Have it make the call " + how
+	}
+	return wakeNote{
+		prompt: approvalWakeMarker + " The owner APPROVED the call " + name + " was waiting on: " + p.Tool + " (" + args + "). It has NOT run. " +
+			"Send it back to " + name + " (agents action run) to make that call now " + how + ", then finish what you were doing for them.",
+		history: "The owner approved " + p.Tool + " for " + name + " (" + args + ").",
+	}
 }
 
 // narrowKeptCall is a kept card's call held to what its Review left ticked:

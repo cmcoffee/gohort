@@ -981,3 +981,114 @@ func TestTheTurnAsksLiveAgainOnceThePersonIsThere(t *testing.T) {
 		t.Errorf("the agent's own choice to queue was undone: away=%v queuing=%v", chosen.approvalsAway(), chosen.queuing())
 	}
 }
+
+// A call made by a run the chat sent (agents(run)) is asked in the chat and,
+// unanswered, kept there for the SENT agent: its own arguments (never the
+// chat agent's earlier call to the same tool), a pass that only it can use,
+// what it is told says it will not be woken, and the answer wakes the chat
+// that sent it, which sends it back.
+func TestASentAgentsUnansweredCallIsKeptForIt(t *testing.T) {
+	app, udb, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	prev := toolConfirmTimeout
+	toolConfirmTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { toolConfirmTimeout = prev })
+	if _, err := saveAgent(UserDB(app.DB, "alice"), AgentRecord{ID: "a-scout", Name: "Scout", Owner: "alice", OrchestratorPrompt: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	sess := &ChatSession{ID: "s-sent", AgentID: "a-wren"}
+	chat := &chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-wren", Name: "Wren"},
+		sse: &sseWriter{live: &syncBuf{}}, session: sess}
+	sent := &chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-scout", Name: "Scout"}}
+	// The chat agent's own earlier call to the same tool, with other ids.
+	chat.noteConfirming("gmail_delete_emails", map[string]any{"ids": []any{"9"}})
+	sent.noteConfirming("gmail_delete_emails", map[string]any{"ids": []any{"1"}})
+
+	confirm, refusal := chat.runConfirmActing(sent, "a-scout", &ToolSession{Username: "alice"}, func(string) bool { return true })
+	if confirm("gmail_delete_emails", "ids: [1]") {
+		t.Fatal("an unanswered card let the sent agent's call through")
+	}
+	// The chat agent's own loop is not told about a call it did not make.
+	if own := chat.confirmRefusal("gmail_delete_emails"); own != "" {
+		t.Errorf("the chat agent was told about a call it did not make: %q", own)
+	}
+	why := refusal("gmail_delete_emails")
+	for _, want := range []string{"NOT RUN YET", "you will not be woken for it", "Wren is told and can send you back", "End your report"} {
+		if !strings.Contains(why, want) {
+			t.Errorf("the sent agent's note lacks %q: %q", want, why)
+		}
+	}
+
+	bubbles := chat.drainMidTurnBubbles()
+	if len(bubbles) != 1 || bubbles[0].Block["type"] != "kept_approval" {
+		t.Fatalf("the sent agent's card is not kept in the chat: %+v", bubbles)
+	}
+	if p, _ := bubbles[0].Block["prompt"].(string); !strings.HasPrefix(p, "Scout (sent by Wren): ") {
+		t.Errorf("the card does not say whose call it is: %q", p)
+	}
+	id, _ := bubbles[0].Block["id"].(string)
+	var rec pendingApproval
+	if !RootDB.Get(pendingApprovalTable, id, &rec) {
+		t.Fatal("the kept card was not recorded")
+	}
+	if rec.AgentID != "a-scout" || rec.SentBy != "a-wren" || rec.Call != `{"ids":["1"]}` {
+		t.Errorf("recorded for the wrong agent or call: agent=%q sent_by=%q call=%q", rec.AgentID, rec.SentBy, rec.Call)
+	}
+
+	sess.Messages = append(sess.Messages, bubbles...)
+	if _, err := saveChatSession(udb, *sess); err != nil {
+		t.Fatal(err)
+	}
+	// The answer wakes the chat that sent it (a live turn takes it as a note).
+	q := registerInjectionQueue(sess.ID, "alice", "a-wren")
+	t.Cleanup(func() { releaseInjectionQueue(sess.ID) })
+	if _, err := app.answerPendingApproval("alice", id, "allow"); err != nil {
+		t.Fatal(err)
+	}
+	var woke string
+	for end := time.Now().Add(5 * time.Second); woke == "" && time.Now().Before(end); time.Sleep(5 * time.Millisecond) {
+		for _, n := range q.Pending() {
+			woke = n.Text
+		}
+	}
+	if !strings.Contains(woke, "Send it back to Scout") {
+		t.Errorf("the chat that sent it was not woken to send it back: %q", woke)
+	}
+	if _, ok := takeApprovedCall("alice", "a-wren", "gmail_delete_emails", map[string]any{"ids": []any{"1"}}); ok {
+		t.Error("the chat agent can use the pass for the sent agent's call")
+	}
+	if _, ok := takeApprovedCall("alice", "a-scout", "gmail_delete_emails", map[string]any{"ids": []any{"1"}}); !ok {
+		t.Error("the sent agent has no pass for its approved call")
+	}
+
+	if got := rec.chatAgent(); got != "a-wren" {
+		t.Errorf("the answer would wake %q, not the chat that sent it", got)
+	}
+	if got := (pendingApproval{AgentID: "a-wren"}).chatAgent(); got != "a-wren" {
+		t.Errorf("a card of the chat agent's own would wake %q", got)
+	}
+	note := rec.sentWake(app.DB, "allow")
+	for _, want := range []string{approvalWakeMarker, "APPROVED the call Scout was waiting on", "Send it back to Scout", `{"ids":["1"]}`} {
+		if !strings.Contains(note.prompt, want) {
+			t.Errorf("the chat's wake lacks %q: %q", want, note.prompt)
+		}
+	}
+	if no := rec.sentWake(app.DB, "deny"); !strings.Contains(no.prompt, "DENIED the call Scout was waiting on") {
+		t.Errorf("the chat is not told of the denial: %q", no.prompt)
+	}
+}
+
+// agents(run) asks the chat's confirm on behalf of its own run: what the
+// sent agent is told comes from that run (runConfirmActing), not from the
+// chat's turn.
+func TestARunsConfirmActsForTheSentAgent(t *testing.T) {
+	_, turn, _ := inlineRun(t)
+	target := AgentRecord{ID: "scout-id", Name: "Scout", Owner: "u"}
+	sub := &chatTurn{app: turn.app, user: turn.user, udb: turn.udb, agent: target, ctx: t.Context()}
+	ar := &agentsRun{t: turn, target: target, subTurn: sub, subSess: &ToolSession{Username: "u"}, subSessID: "thread-1", ctx: t.Context()}
+	ar.prepareInput()
+	sub.setWaitingRefusal("NOT RUN YET: kept for Scout")
+	if got := ar.runRefusalFn("gmail_delete_emails"); got != "NOT RUN YET: kept for Scout" {
+		t.Errorf("the run is not told what its own kept call says: %q", got)
+	}
+}

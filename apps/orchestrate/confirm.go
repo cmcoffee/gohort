@@ -231,12 +231,28 @@ func toolCredentials(tt TempTool) []string {
 // used to approve every call, so a credential that asks first, "confirm
 // writes" and the owner's ask-before marks had no effect on them.
 func (t *chatTurn) runConfirm(agentID string, sess *ToolSession, asks ...func(string) bool) (confirm func(name, args string) bool, refusal func(string) string) {
+	return t.runConfirmActing(nil, agentID, sess, asks...)
+}
+
+// runConfirmActing is runConfirm for a run this turn started for another
+// agent (agents(run)), whose loop is actor: a card its call leaves waiting is
+// kept for THAT agent, with its own arguments, and what it is told comes from
+// actor (approval_resume.go). Nil actor is runConfirm.
+func (t *chatTurn) runConfirmActing(actor *chatTurn, agentID string, sess *ToolSession, asks ...func(string) bool) (confirm func(name, args string) bool, refusal func(string) string) {
 	// A test turn asks nobody; its probe holds what would act (agent_tests.go).
 	if t != nil && inAgentTest(t.ctx) {
 		return func(string, string) bool { return true }, nil
 	}
 	if t != nil && t.sse != nil {
-		return t.confirmFuncForAsks(sess, asks...), t.confirmRefusal
+		if actor == nil || actor == t {
+			return t.confirmFuncActing(sess, nil, asks...), t.confirmRefusal
+		}
+		return t.confirmFuncActing(sess, actor, asks...), func(name string) string {
+			if why := actor.confirmRefusal(name); why != "" {
+				return why
+			}
+			return t.confirmRefusal(name)
+		}
 	}
 	if t == nil || t.app == nil {
 		// No app to queue with: refuse rather than approve.
@@ -266,14 +282,25 @@ func (t *chatTurn) confirmFuncFor(sess *ToolSession) func(name, args string) boo
 // marks (and its delegators', see asksFirst), not this turn's. None given is
 // this turn's own.
 func (t *chatTurn) confirmFuncForAsks(sess *ToolSession, asks ...func(string) bool) func(name, args string) bool {
+	return t.confirmFuncActing(sess, nil, asks...)
+}
+
+// confirmFuncActing is confirmFuncForAsks with the turn whose loop makes the
+// calls, when that is a run this turn started for another agent (see
+// runConfirmActing). Every card it asks carries it (toolConfirmRequest.actor).
+func (t *chatTurn) confirmFuncActing(sess *ToolSession, actor *chatTurn, asks ...func(string) bool) func(name, args string) bool {
 	asksFirst := t.asksFirst
 	if len(asks) > 0 && asks[0] != nil {
 		asksFirst = asks[0]
 	}
+	if actor == t {
+		actor = nil
+	}
 	return func(name, args string) bool {
 		// The call its owner approved on a kept card, made by the turn that
-		// answer woke: already asked (approval_resume.go).
-		if takeResumePass(t.user, t.agent.ID, name, args) {
+		// answer woke: already asked (approval_resume.go). The pass is the
+		// agent's whose call it was.
+		if takeResumePass(t.user, actor.agentIDOr(t), name, args) {
 			return true
 		}
 		// The TOOL's own declaration, before anything inferred from what it
@@ -312,6 +339,7 @@ func (t *chatTurn) confirmFuncForAsks(sess *ToolSession, asks ...func(string) bo
 				detail:  confirmCallSummary(sess, name, args),
 				because: "you set this tool to Ask, which asks before every call",
 				args:    args,
+				actor:   actor,
 			}
 			// A toolbox action whose owner set it to show what a call acts
 			// on: the card lists it, and the call runs on what stays ticked.
@@ -331,7 +359,7 @@ func (t *chatTurn) confirmFuncForAsks(sess *ToolSession, asks ...func(string) bo
 			if spec.CanRemember() && t.chatAlwaysAllowed(name) {
 				return true
 			}
-			return t.confirmAppToolCall(name, spec, args)
+			return t.confirmAppToolCallAs(actor, name, spec, args)
 		}
 		tt, action := toolForCall(sess, name)
 		writes := callMayWrite(tt, action, name, args)
@@ -347,7 +375,7 @@ func (t *chatTurn) confirmFuncForAsks(sess *ToolSession, asks ...func(string) bo
 				if t.chatAlwaysAllowed(name) {
 					return true
 				}
-				return t.confirmReach(sess, name, args, why)
+				return t.confirmReachAs(actor, sess, name, args, why)
 			}
 			return true
 		}
@@ -359,6 +387,7 @@ func (t *chatTurn) confirmFuncForAsks(sess *ToolSession, asks ...func(string) bo
 				detail:  args,
 				args:    args,
 				because: fmt.Sprintf("credential %q asks before any call that changes something", cred),
+				actor:   actor,
 			})
 		}
 		// Resolve, not Load — the user's OWN credential shadows a global one and is
@@ -376,6 +405,7 @@ func (t *chatTurn) confirmFuncForAsks(sess *ToolSession, asks ...func(string) bo
 			detail:  args,
 			args:    args,
 			because: fmt.Sprintf("credential %q requires approval for each call", cred),
+			actor:   actor,
 		})
 	}
 }
@@ -426,6 +456,12 @@ func confirmationCoversCall(spec *ToolConfirmation, args string) bool {
 // standing grant answers it silently, otherwise the user is asked, and their
 // answer may become the next call's standing grant.
 func (t *chatTurn) confirmAppToolCall(name string, spec *ToolConfirmation, args string) bool {
+	return t.confirmAppToolCallAs(nil, name, spec, args)
+}
+
+// confirmAppToolCallAs is confirmAppToolCall for a call actor's loop made
+// (toolConfirmRequest.actor); nil is this turn's own.
+func (t *chatTurn) confirmAppToolCallAs(actor *chatTurn, name string, spec *ToolConfirmation, args string) bool {
 	argValue := argFromPreview(args, spec.GrantArg)
 	// A command reading a quoted heredoc is checked as its first line: the
 	// heredoc is text it reads (heredocHead). Never as a look around, since
@@ -504,6 +540,7 @@ func (t *chatTurn) confirmAppToolCall(name string, spec *ToolConfirmation, args 
 	if req.grant != nil {
 		req.grant.Label = req.grantLabel
 	}
+	req.actor = actor
 	return t.escalateToolConfirm(req)
 }
 
@@ -570,6 +607,12 @@ func argFromPreview(preview, argName string) string {
 // prose and swapping two of them produces a card that still renders — a bug
 // nobody would see until a user was staring at the wrong question.
 type toolConfirmRequest struct {
+	// actor is the turn whose loop made the call when that is a run this
+	// turn started for another agent (agents(run)); nil when it is this
+	// turn's own. The card is asked here, where somebody watches, and if it
+	// is kept it is kept for actor's agent, with actor's arguments
+	// (approval_resume.go).
+	actor   *chatTurn
 	tool    string
 	prompt  string
 	detail  string
@@ -836,6 +879,14 @@ func (t *chatTurn) parkConfirm(req toolConfirmRequest, actions []map[string]any,
 	// refused because nobody watches the sub-run.
 	if t != nil && t.sse == nil && t.askVia != nil {
 		return t.parkConfirmVia(req, actions, allows)
+	}
+	if req.actor == t {
+		req.actor = nil
+	}
+	if req.actor != nil && t != nil {
+		// Whose call it is: the person sees the agent that sent it, and the
+		// one asking. The kept card keeps the same words.
+		req.prompt = req.actor.agentLabel() + " (sent by " + t.agentLabel() + "): " + req.prompt
 	}
 	if t == nil || t.sse == nil {
 		Log("[orchestrate.confirm] %s stopped: %s, and this run has no interactive viewer, denied (fail closed)", req.tool, req.because)
@@ -1207,6 +1258,12 @@ func quotedList(names []string) string {
 // confirmReach asks about a tool that reaches past the hook, once per
 // conversation: "Allow for this session" covers its later calls.
 func (t *chatTurn) confirmReach(sess *ToolSession, name, args, why string) bool {
+	return t.confirmReachAs(nil, sess, name, args, why)
+}
+
+// confirmReachAs is confirmReach for a call actor's loop made
+// (toolConfirmRequest.actor); nil is this turn's own.
+func (t *chatTurn) confirmReachAs(actor *chatTurn, sess *ToolSession, name, args, why string) bool {
 	key := t.sessionAllowKey(name)
 	if sessionAllowed(key) {
 		return true
@@ -1226,6 +1283,7 @@ func (t *chatTurn) confirmReach(sess *ToolSession, name, args, why string) bool 
 		req.always = func() { setChatChoice(owner, agentID, name, PolicyAllow) }
 		req.grantLabel = "Always allow " + name
 	}
+	req.actor = actor
 	return t.escalateToolConfirm(req)
 }
 
