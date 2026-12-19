@@ -110,6 +110,7 @@ func TestTheAutoCurationSettingIsTheSchedule(t *testing.T) {
 func TestARefreshRunsThePlanAndRemembersIt(t *testing.T) {
 	// Loopback: refused before any connection, so nothing leaves the test.
 	df := planFixture(t, map[string]string{"pg releases": "1. Notes\n   http://127.0.0.1:9/notes\n   x\n"})
+	withActivityLog(t)
 	PreInitScheduler()
 	clear := func() {
 		for _, task := range ListScheduledTasks(collectionRefreshKind) {
@@ -131,6 +132,17 @@ func TestARefreshRunsThePlanAndRemembersIt(t *testing.T) {
 	}
 	if line := refreshLine("u", "col-r"); !strings.Contains(line, "Last on ") {
 		t.Errorf("the page's line: %q", line)
+	}
+	// The collection's History has it, as the refresh's own doing. Written
+	// as the run ends, so it may land a moment after the refresh returns.
+	var hist []string
+	for i := 0; i < 400 && len(hist) == 0; i++ {
+		if hist = historyLines("col-r"); len(hist) == 0 {
+			time.Sleep(5 * time.Millisecond)
+		}
+	}
+	if len(hist) == 0 || !strings.HasPrefix(hist[0], "Scheduled refresh: Refreshed: ") {
+		t.Errorf("History: %q", hist)
 	}
 
 	// Run again after a restart cut it off: the next refresh is already

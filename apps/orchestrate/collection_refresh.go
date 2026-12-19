@@ -190,7 +190,7 @@ func (T *OrchestrateApp) handleCollectionRefresh(ctx context.Context, raw json.R
 // runRefresh runs the curator for a refresh and waits for it, returning what
 // to note: its outcome, or why it did not run.
 func (T *OrchestrateApp) runRefresh(ctx context.Context, c Collection, p refreshTask) string {
-	run, started, err := T.startCuration(c, p.Owner, "Refreshing")
+	run, started, err := T.startCuration(c, p.Owner, "Refreshing", "Scheduled refresh")
 	if err != nil {
 		return "did not run: " + err.Error()
 	}

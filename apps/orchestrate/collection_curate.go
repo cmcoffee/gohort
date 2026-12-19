@@ -25,6 +25,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/activity"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 )
 
@@ -278,7 +279,7 @@ func (T *OrchestrateApp) collectionCurateStart(call *jsonapi.Call, _ struct{}) (
 	if err != nil {
 		return nil, err
 	}
-	_, started, err := T.startCuration(c, call.User, "Running the plan")
+	_, started, err := T.startCuration(c, call.User, "Running the plan", "")
 	if err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
@@ -289,9 +290,10 @@ func (T *OrchestrateApp) collectionCurateStart(call *jsonapi.Call, _ struct{}) (
 }
 
 // startCuration runs the collection's plan for user, under label: Run now's
-// run and a scheduled refresh's. started is false when a run is already
+// run and a scheduled refresh's. How it ended goes in the collection's
+// History, as user's (Run now) or as the automatic work auto names. started is false when a run is already
 // going (the run returned is that one); an error says why it cannot run.
-func (T *OrchestrateApp) startCuration(c Collection, user, label string) (run *curateRun, started bool, err error) {
+func (T *OrchestrateApp) startCuration(c Collection, user, label, auto string) (run *curateRun, started bool, err error) {
 	if !hasPlan(c) {
 		return nil, false, fmt.Errorf("this collection has no plan yet: Draft a plan under Curation, or list articles for it")
 	}
@@ -305,6 +307,19 @@ func (T *OrchestrateApp) startCuration(c Collection, user, label string) (run *c
 		Log("[orchestrate.curate] collection=%s user=%s: plan run, %s", c.ID, user, strings.ToLower(label))
 		return T.runPlan(ctx, udb, c, note)
 	})
+	if started {
+		go func() {
+			<-run.done
+			what := "Ran the plan"
+			if auto != "" {
+				what = "Refreshed"
+			}
+			if out, _ := run.status()["outcome"].(string); out != "" {
+				what += ": " + out
+			}
+			recordCollectionHistory(c, user, auto, what)
+		}()
+	}
 	return run, started, nil
 }
 
@@ -331,4 +346,116 @@ func (T *OrchestrateApp) collectionCurateStop(call *jsonapi.Call, _ struct{}) (a
 		run.stop()
 	}
 	return map[string]any{"ok": true}, nil
+}
+
+// A collection's History: a line in the activity log for each plan run (Run
+// now or the scheduled refresh), each document an agent adds, replaces or
+// removes, and held pages expiring, so its owner can look back and see "this
+// was done here". What the owner adds or removes by hand is not in it.
+// The lines live in the deployment's one activity log (core/activity), under
+// the collection as their subject, and are kept as long as it keeps anything.
+//
+//	GET /api/collections/{id}/history   the lines, newest first
+
+// collectionHistoryShown is how many lines the History dialog lists.
+const collectionHistoryShown = 200
+
+// collectionSubject is a collection's subject in the activity log.
+func collectionSubject(id string) string { return "collection:" + id }
+
+// recordCollectionHistory adds a line to c's History. user is who acted, or
+// whose behalf automatic work ran on; auto names that work ("Scheduled
+// refresh", "Agent Wren"), empty when the person did it.
+func recordCollectionHistory(c Collection, user, auto, detail string) {
+	if AuthDB == nil || strings.TrimSpace(c.ID) == "" || strings.TrimSpace(detail) == "" {
+		return
+	}
+	db := AuthDB()
+	if db == nil {
+		return
+	}
+	activity.Record(db, activity.Event{Kind: activity.Collection, User: user, Auto: auto,
+		Detail: detail, Subject: collectionSubject(c.ID)})
+}
+
+// noteAgentDocChange records an agent's change to c's documents, by the
+// agent's name. detail is the change, already worded ("Added "Runbook".").
+func noteAgentDocChange(c Collection, sess *ToolSession, detail string) {
+	if sess == nil {
+		return
+	}
+	who := "An agent"
+	if sess.AgentID != "" && sess.DB != nil {
+		if a, ok := loadAgent(sess.DB, sess.AgentID); ok && strings.TrimSpace(a.Name) != "" {
+			who = "Agent " + strings.TrimSpace(a.Name)
+		}
+	}
+	recordCollectionHistory(c, sess.Username, who, detail)
+}
+
+// docChangeLine words an added or replaced document for History.
+func docChangeLine(replaced bool, title string) string {
+	if replaced {
+		return fmt.Sprintf("Replaced %q; the version it replaced is kept as its older version.", title)
+	}
+	return fmt.Sprintf("Added %q.", title)
+}
+
+// collectionHistory lists c's History for the dialog: when, who, what.
+// Whoever may run its plan may read it.
+func (T *OrchestrateApp) collectionHistory(call *jsonapi.Call) (any, error) {
+	c, err := T.collectionAt(call, "steward")
+	if err != nil {
+		return nil, err
+	}
+	rows := []map[string]any{}
+	if AuthDB == nil {
+		return rows, nil
+	}
+	for _, e := range activity.ListSubject(AuthDB(), collectionSubject(c.ID), collectionHistoryShown) {
+		rows = append(rows, map[string]any{
+			"id":   e.ID,
+			"at":   e.At.UTC().Format(time.RFC3339),
+			"who":  historyWho(e, call.User),
+			"what": e.Detail,
+		})
+	}
+	return rows, nil
+}
+
+// historyWho says who made a change, for viewer: the automatic work by its
+// name, the viewer as "You", anyone else by name.
+func historyWho(e activity.Event, viewer string) string {
+	switch {
+	case e.Auto != "":
+		return e.Auto
+	case e.User == viewer:
+		return "You"
+	case e.User != "":
+		return e.User
+	}
+	return "gohort"
+}
+
+// heldExpiredLine is the History line for held pages that expired.
+func heldExpiredLine(titles []string, days int) string {
+	n := len(titles)
+	line := fmt.Sprintf("%d held page%s expired after %d days unanswered", n, plural(n), days)
+	shown := titles
+	if len(shown) > 3 {
+		shown = shown[:3]
+	}
+	var named []string
+	for _, t := range shown {
+		if t = strings.TrimSpace(t); t != "" {
+			named = append(named, fmt.Sprintf("%q", t))
+		}
+	}
+	if len(named) > 0 {
+		line += ": " + strings.Join(named, ", ")
+		if n > len(shown) {
+			line += fmt.Sprintf(" and %d more", n-len(shown))
+		}
+	}
+	return line + "."
 }

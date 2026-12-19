@@ -154,6 +154,7 @@ func TestDeletingACollectionDropsItsQueue(t *testing.T) {
 // people's suggestions.
 func TestHeldPagesExpireAndAreCappedApart(t *testing.T) {
 	T, _ := suggestionSetup(t)
+	withActivityLog(t)
 	c, _ := loadCollection(UserDB(CollectionsDB(), "alice"), "alice", "col-a")
 	db := T.suggestionsDB(c)
 	now := time.Now()
@@ -161,7 +162,7 @@ func TestHeldPagesExpireAndAreCappedApart(t *testing.T) {
 		s.Collection = c.ID
 		db.Set(collectionSuggestionsTable, c.ID+"/"+s.ID, s)
 	}
-	put(collectionSuggestion{ID: "old", Kind: heldKind, Text: "held long ago", Created: now.Add(-8 * 24 * time.Hour)})
+	put(collectionSuggestion{ID: "old", Kind: heldKind, Text: "held long ago", Title: "Old page", Created: now.Add(-8 * 24 * time.Hour)})
 	put(collectionSuggestion{ID: "ruled", Kind: heldKind, Text: "ruled on lately", Created: now.Add(-8 * 24 * time.Hour), RulingAt: now.Add(-24 * time.Hour)})
 	put(collectionSuggestion{ID: "new", Kind: heldKind, Text: "held today", Created: now.Add(-time.Hour)})
 	put(collectionSuggestion{ID: "sugg", Text: "an old suggestion", Created: now.Add(-30 * 24 * time.Hour)})
@@ -177,6 +178,10 @@ func TestHeldPagesExpireAndAreCappedApart(t *testing.T) {
 	}
 	if _, ok := T.findSuggestion(c, "old"); ok {
 		t.Error("the expired page is still stored")
+	}
+	// The collection's History says so.
+	if got := historyLines(c.ID); len(got) != 1 || got[0] != `Collection upkeep: 1 held page expired after 7 days unanswered: "Old page".` {
+		t.Errorf("History: %q", got)
 	}
 
 	tdb := &DBase{Store: kvlite.MemStore()}

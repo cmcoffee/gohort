@@ -63,6 +63,14 @@ func TestCurationIsThePlanAndWhenItRuns(t *testing.T) {
 			t.Errorf("Curation is missing %s:\n%s", want, out)
 		}
 	}
+	// History sits beside Run now: a dialog of what was done to the collection.
+	run, hist := strings.Index(out, `"button_text":"Run now"`), strings.Index(out, `"beside":[{"type":"modal_button","label":"History"`)
+	if hist < 0 || hist < run || hist > strings.Index(out, `"field":"refresh"`) {
+		t.Errorf("History is not beside Run now (at %d, Run now at %d):\n%s", hist, run, out)
+	}
+	if !strings.Contains(out, `"source":"/orchestrate/api/collections/col-1/history"`) {
+		t.Error("History does not read the collection's history")
+	}
 	// Run now heads the section: below the plan, a long plan hid it.
 	if run, plan := strings.Index(out, `"button_text":"Run now"`), strings.Index(out, `"field":"refresh"`); run < 0 || plan < 0 || run > plan {
 		t.Errorf("Run now is not first in Curation (at %d, Auto-Curation at %d)", run, plan)

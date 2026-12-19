@@ -360,6 +360,13 @@ func collectionsListTool() ChatTool {
 				return "", errors.New(why)
 			}
 			source := collectionSource(id)
+			title := docID
+			for _, ch := range ChunksWhere(VectorDB, func(x EmbeddedChunk) bool { return x.ReportID == docID && x.Source == source }) {
+				if t := strings.TrimSpace(ch.Title); t != "" {
+					title = t
+					break
+				}
+			}
 			removed := DeleteChunksWhere(VectorDB, func(x EmbeddedChunk) bool {
 				return x.ReportID == docID && x.Source == source
 			})
@@ -369,6 +376,7 @@ func collectionsListTool() ChatTool {
 			// What it had replaced is the current version again.
 			forgetSuccessorIn(VectorDB, c, docID)
 			Log("[orchestrate.collections] user=%q removed doc %q from collection %q (%d chunks)", sess.Username, docID, id, removed)
+			noteAgentDocChange(c, sess, fmt.Sprintf("Removed %q.", title))
 			return fmt.Sprintf("Removed document %q (%d chunks).", docID, removed), nil
 		},
 	})
@@ -408,6 +416,7 @@ func collectionsListTool() ChatTool {
 			}
 			saveCollection(sess.DB, c)
 			Log("[orchestrate.collections] user=%q add_text %q (%s) into collection %q (%d chunks, replaced=%v)", sess.Username, res.Name, res.Format, c.ID, res.Chunks, res.Replaced)
+			noteAgentDocChange(c, sess, docChangeLine(res.Replaced, res.Name))
 			if res.Replaced {
 				return fmt.Sprintf("Replaced document %q (%s, %d chunks) in the collection; doc_id %s. The version it replaced is kept as its older version.", res.Name, res.Format, res.Chunks, res.ID), nil
 			}
@@ -473,6 +482,7 @@ func collectionsListTool() ChatTool {
 			}
 			saveCollection(sess.DB, c)
 			Log("[orchestrate.collections] user=%q add_file %q as %q into collection %q (%d chars, %d chunks, replaced=%v)", sess.Username, src.Name, res.Name, c.ID, res.Chars, res.Chunks, res.Replaced)
+			noteAgentDocChange(c, sess, docChangeLine(res.Replaced, res.Name))
 			if res.Replaced {
 				return fmt.Sprintf("Replaced document %q (%d chunks) in the collection; doc_id %s. The version it replaced is kept as its older version.", res.Name, res.Chunks, res.ID), nil
 			}
@@ -549,6 +559,7 @@ func addURLToCollectionDoc(args map[string]any, sess *ToolSession, check pageChe
 	c.IngestedURLs = append(c.IngestedURLs, url)
 	saveCollection(sess.DB, c)
 	Log("[orchestrate.collections] user=%q ingested %q into collection %q (%d chunks)", sess.Username, url, c.ID, chunks)
+	noteAgentDocChange(c, sess, fmt.Sprintf("Added %q from %s.", name, url))
 	return fmt.Sprintf("Ingested %q (%d chunks) into the collection; doc_id %s.", name, chunks, reportID) + checked, reportID, replaces, nil
 }
 

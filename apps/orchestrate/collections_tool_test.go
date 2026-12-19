@@ -81,6 +81,7 @@ func TestACuratorIsTheUsersOwnAgent(t *testing.T) {
 // than piling up copies, and nothing outside the workspace or with no text.
 func TestAFileInTheWorkspaceGoesIntoTheCollection(t *testing.T) {
 	store := stewardStores(t)
+	withActivityLog(t)
 	udb := store("user1")
 	saveCollection(udb, Collection{ID: "col-a", Name: "Reports", Owner: "user1", CuratorAgent: "agent-7"})
 	ws := t.TempDir()
@@ -149,6 +150,12 @@ func TestAFileInTheWorkspaceGoesIntoTheCollection(t *testing.T) {
 	}
 	if len(docs()) != 2 {
 		t.Errorf("a refused file changed the collection: %v", docs())
+	}
+	// Each file that went in is in the collection's History; a refused one
+	// is not.
+	lines := historyLines("col-a")
+	if len(lines) < 2 || !strings.HasPrefix(lines[len(lines)-1], `An agent: Added "`) || !strings.Contains(strings.Join(lines, "\n"), "Replaced") {
+		t.Errorf("History: %q", lines)
 	}
 }
 

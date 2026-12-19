@@ -32,6 +32,11 @@ type Store interface {
 // time order.
 const Table = "activity_log"
 
+// SubjectTable indexes the events that are about something (Event.Subject),
+// keyed subject + "/" + the event's key, so one thing's history is read
+// without reading the whole log.
+const SubjectTable = "activity_log_subject"
+
 // The kinds of event. A kind names the subject, not the verb: the verb is in
 // the event's Detail.
 const (
@@ -46,6 +51,7 @@ const (
 	Settings     = "settings"
 	Maintenance  = "maintenance" // an administrator ran a maintenance pass
 	Update       = "update"      // an administrator updated the program or rolled it back
+	Collection   = "collection"  // a document collection was changed, by someone or by gohort
 )
 
 // Event is one thing that happened.
@@ -60,6 +66,13 @@ type Event struct {
 	Browser string `json:"browser,omitempty"`
 	// Detail says what happened, in words an administrator reads.
 	Detail string `json:"detail"`
+	// Subject is what the event is about ("collection:<id>"), for the people
+	// who look after that thing to read its history. Empty for an event only
+	// administrators read.
+	Subject string `json:"subject,omitempty"`
+	// Auto names the automatic work that did it ("Scheduled refresh"), when
+	// no one pressed anything. User is then whose behalf it ran on.
+	Auto string `json:"auto,omitempty"`
 }
 
 // RetentionDays is how long an event is kept. The framework points it at the
@@ -93,8 +106,13 @@ func Record(db Store, e Event) {
 	e.User = clip(e.User, 120)
 	e.Detail = clip(e.Detail, 400)
 	e.Browser = clip(e.Browser, 200)
+	e.Subject = clip(e.Subject, 200)
+	e.Auto = clip(e.Auto, 80)
 	e.ID = e.At.UTC().Format(keyTime) + "-" + randomSuffix()
 	db.Set(Table, e.ID, e)
+	if e.Subject != "" {
+		db.Set(SubjectTable, e.Subject+"/"+e.ID, true)
+	}
 	maybePrune(db, e.At)
 }
 
@@ -132,6 +150,34 @@ func List(db Store, f Filter) []Event {
 	return out
 }
 
+// ListSubject returns the events about subject, newest first, at most limit
+// of them (0 = all kept).
+func ListSubject(db Store, subject string, limit int) []Event {
+	if db == nil {
+		return nil
+	}
+	prefix := subject + "/"
+	var ids []string
+	for _, k := range db.Keys(SubjectTable) {
+		if strings.HasPrefix(k, prefix) {
+			ids = append(ids, k[len(prefix):])
+		}
+	}
+	sort.Sort(sort.Reverse(sort.StringSlice(ids)))
+	var out []Event
+	for _, id := range ids {
+		var e Event
+		if !db.Get(Table, id, &e) {
+			continue
+		}
+		out = append(out, e)
+		if limit > 0 && len(out) >= limit {
+			break
+		}
+	}
+	return out
+}
+
 // Prune removes the events older than the retention window and reports how
 // many it removed.
 func Prune(db Store, now time.Time) int {
@@ -149,6 +195,13 @@ func Prune(db Store, now time.Time) int {
 		if len(k) >= len(keyTime) && k[:len(keyTime)] < cutoff {
 			db.Unset(Table, k)
 			n++
+		}
+	}
+	// The index goes with them: its key ends in the event's.
+	for _, k := range db.Keys(SubjectTable) {
+		id := k[strings.LastIndex(k, "/")+1:]
+		if len(id) >= len(keyTime) && id[:len(keyTime)] < cutoff {
+			db.Unset(SubjectTable, k)
 		}
 	}
 	return n

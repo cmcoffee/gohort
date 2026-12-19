@@ -7,17 +7,17 @@ import (
 )
 
 // memStore is a Store in a map.
-type memStore map[string]map[string]Event
+type memStore map[string]map[string]interface{}
 
 func (m memStore) Set(table, key string, v interface{}) {
 	if m[table] == nil {
-		m[table] = map[string]Event{}
+		m[table] = map[string]interface{}{}
 	}
-	m[table][key] = v.(Event)
+	m[table][key] = v
 }
 func (m memStore) Get(table, key string, out interface{}) bool {
-	e, ok := m[table][key]
-	if ok {
+	v, ok := m[table][key]
+	if e, isEvent := v.(Event); ok && isEvent {
 		*out.(*Event) = e
 	}
 	return ok
@@ -85,5 +85,42 @@ func TestWhatAStrangerSentIsCut(t *testing.T) {
 	}
 	if !strings.HasPrefix(e.Browser, "é") || strings.ContainsRune(e.Browser, '�') {
 		t.Error("the cut split a character")
+	}
+}
+
+// An event about something is listed with that thing's history, newest
+// first and nothing else's; the index is pruned with the log.
+func TestASubjectsHistoryListsOnlyItsEvents(t *testing.T) {
+	db := memStore{}
+	now := time.Now()
+	Record(db, Event{At: now.Add(-3 * time.Minute), Kind: Collection, User: "alice", Detail: "added a", Subject: "collection:c1"})
+	Record(db, Event{At: now.Add(-2 * time.Minute), Kind: Collection, User: "alice", Detail: "added b", Subject: "collection:c2"})
+	Record(db, Event{At: now.Add(-1 * time.Minute), Kind: Collection, User: "alice", Detail: "refreshed", Subject: "collection:c1", Auto: "Scheduled refresh"})
+	Record(db, Event{At: now, Kind: SignIn, User: "alice"})
+	got := ListSubject(db, "collection:c1", 0)
+	if len(got) != 2 || got[0].Detail != "refreshed" || got[1].Detail != "added a" || got[0].Auto != "Scheduled refresh" {
+		t.Fatalf("c1's history: %+v", got)
+	}
+	if got := ListSubject(db, "collection:c1", 1); len(got) != 1 || got[0].Detail != "refreshed" {
+		t.Errorf("limited: %+v", got)
+	}
+	if got := ListSubject(db, "collection:c", 0); len(got) != 0 {
+		t.Errorf("a subject that is a prefix of another's matched: %+v", got)
+	}
+	if got := ListSubject(db, "", 0); len(got) != 0 {
+		t.Errorf("no subject listed %+v", got)
+	}
+	if n := len(db[SubjectTable]); n != 3 {
+		t.Errorf("index holds %d, want the 3 events with a subject", n)
+	}
+	prev := RetentionDays
+	RetentionDays = func() int { return 1 }
+	t.Cleanup(func() { RetentionDays = prev })
+	Prune(db, now.Add(36*time.Hour))
+	if n := len(db[SubjectTable]); n != 0 {
+		t.Errorf("the index kept %d entries past the window", n)
+	}
+	if got := ListSubject(db, "collection:c1", 0); len(got) != 0 {
+		t.Errorf("listed past the window: %+v", got)
 	}
 }

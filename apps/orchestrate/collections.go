@@ -280,6 +280,8 @@ func (T *OrchestrateApp) registerCollectionRoutes() {
 	}.Serve)
 	T.HandleFunc("/api/collections/{id}/curate/progress", jsonapi.Get(T.DB, T.collectionCurateProgress))
 	T.HandleFunc("/api/collections/{id}/curate/stop", jsonapi.Post(T.DB, T.collectionCurateStop))
+	// What was done to it, for the History dialog (collection_history.go).
+	T.HandleFunc("/api/collections/{id}/history", jsonapi.Get(T.DB, T.collectionHistory))
 	// A name and description drafted from what the owner said it is for
 	// (collection_naming.go).
 	T.HandleFunc("/api/collection-suggest", assist.Handler(T.collectionSuggestSpec()))

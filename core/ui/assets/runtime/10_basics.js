@@ -7058,6 +7058,12 @@
             ]),
             status, stopBtn, btn,
           ]);
+          // Beside: more for the same item, drawn after its button.
+          if (cfg.beside && cfg.beside.length) {
+            var beside = el('span', {class: 'ui-actionlist-beside'});
+            cfg.beside.forEach(function(c) { mountComponent(c, beside, item); });
+            row.appendChild(beside);
+          }
           wrap.appendChild(row);
         });
       }).catch(function(err){ wrap.textContent = 'Failed: ' + err.message; });

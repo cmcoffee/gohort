@@ -921,8 +921,9 @@ func (T *OrchestrateApp) handleAgentWizard(c *jsonapi.Call, req wizardRequest) (
 			Log("[orchestrate.wizard] could not record %s as %s's main agent: %v", saved.ID, user, err)
 		}
 	}
+	// What they said about themselves in the wizard: theirs, on the Memory page.
 	for _, f := range aboutYou {
-		StoreMemoryFact(udb, factsNamespace(saved.ID), f)
+		StoreMemoryFactP(udb, factsNamespace(saved.ID), f, FactWritePolicy{By: "@" + user})
 	}
 	return saved, nil
 }

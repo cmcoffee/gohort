@@ -3470,6 +3470,7 @@ input[type="checkbox"].ui-input { width: auto; }
 .ui-actionlist-desc  { font-size: var(--fs-xs); color: var(--text-mute); margin-top: 0.15rem; }
 .ui-actionlist-status { font-size: var(--fs-xs); color: var(--text-mute); min-width: 4rem; max-width: 100%; text-align: right; overflow-wrap: anywhere; }
 .ui-actionlist-empty { color: var(--text-mute); font-size: var(--fs-md); padding: 0.5rem 0; }
+.ui-actionlist-beside { display: inline-flex; align-items: center; gap: 0.4rem; }
 /* Phone. A key/value row whose value will not fit beside its label wraps it
  * to the line below at a word, not at any letter (break-all split ordinary
  * words mid-way). An action row whose button drops under its text keeps the

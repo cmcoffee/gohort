@@ -139,6 +139,7 @@ func (T *OrchestrateApp) suggestionRows(c Collection) []collectionSuggestion {
 	now := time.Now()
 	var out []collectionSuggestion
 	expired := 0
+	var expiredTitles []string
 	for _, k := range db.Keys(collectionSuggestionsTable) {
 		if !strings.HasPrefix(k, prefix) {
 			continue
@@ -150,12 +151,14 @@ func (T *OrchestrateApp) suggestionRows(c Collection) []collectionSuggestion {
 		if s.heldExpired(now) {
 			db.Unset(collectionSuggestionsTable, k)
 			expired++
+			expiredTitles = append(expiredTitles, s.Title)
 			continue
 		}
 		out = append(out, s)
 	}
 	if expired > 0 {
 		Log("[orchestrate.collections] collection=%s: %d held page(s) unanswered for %d days expired", c.ID, expired, TuneInt(tuneHeldPageDays))
+		recordCollectionHistory(c, c.Owner, "Collection upkeep", heldExpiredLine(expiredTitles, TuneInt(tuneHeldPageDays)))
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Created.Before(out[j].Created) })
 	return out

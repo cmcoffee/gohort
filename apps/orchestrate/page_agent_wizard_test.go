@@ -468,7 +468,8 @@ func TestTheFirstAssistantKeepsItsRules(t *testing.T) {
 	T, udb, user := newTestOrchestrate(t)
 	c := &jsonapi.Call{W: httptest.NewRecorder(), R: httptest.NewRequest(http.MethodPost, "/api/agents/wizard", nil), User: user, UDB: udb}
 	out, err := T.handleAgentWizard(c, wizardRequest{Kind: "assistant", FirstRun: "true", Name: "Ada",
-		Rules: "  Never send anything without asking first.\nKeep answers short.  ", Voice: " af_sky "})
+		Rules: "  Never send anything without asking first.\nKeep answers short.  ", Voice: " af_sky ",
+		CallYou: "Sam"})
 	if err != nil {
 		t.Fatalf("a first assistant with no purpose was refused: %v", err)
 	}
@@ -491,6 +492,16 @@ func TestTheFirstAssistantKeepsItsRules(t *testing.T) {
 	}
 	if got := recordedMainAgent(user); got != saved.ID {
 		t.Errorf("the first assistant is not recorded as the main agent: %q", got)
+	}
+	// What they said about themselves is pinned as theirs.
+	facts := ListMemoryFacts(udb, factsNamespace(saved.ID))
+	if len(facts) == 0 {
+		t.Fatal("nothing from the about-you step was pinned")
+	}
+	for _, f := range facts {
+		if f.By != "@"+user {
+			t.Errorf("%q was written by %q, want %q", f.Note, f.By, "@"+user)
+		}
 	}
 }
 

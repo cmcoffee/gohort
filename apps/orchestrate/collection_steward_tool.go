@@ -177,6 +177,7 @@ func (T *OrchestrateApp) submitHandler(act string, inner func(map[string]any, *T
 			if res.Replaced {
 				verb = "Replaced"
 			}
+			noteAgentDocChange(c, sess, docChangeLine(res.Replaced, res.Name))
 			msg := fmt.Sprintf("%s document %q (%s, %d chunks) in the collection; doc_id %s.", verb, res.Name, res.Format, res.Chunks, res.ID)
 			if res.Replaced {
 				msg += " The version it replaced is kept as its older version."
@@ -221,6 +222,7 @@ func (T *OrchestrateApp) submitHandler(act string, inner func(map[string]any, *T
 			if res.Replaced {
 				verb = "Replaced"
 			}
+			noteAgentDocChange(c, sess, docChangeLine(res.Replaced, res.Name))
 			msg := fmt.Sprintf("%s document %q (%d chunks) in the collection; doc_id %s.", verb, res.Name, res.Chunks, res.ID)
 			if res.Replaced {
 				msg += " The version it replaced is kept as its older version."

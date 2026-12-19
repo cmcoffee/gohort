@@ -73,10 +73,15 @@ func TestAnAlwaysAllowedSubmissionGoesInAndMarksWhatItReplaces(t *testing.T) {
 	const page = "https://example.com/guide-v4"
 	f := vetFixture(t, map[string]string{page: "Admin guide 4: the audit log is on by default."})
 	f.c.Submitters = map[string]string{"sub": trustAlways}
+	withActivityLog(t)
 	add, _ := f.T.submitTool([]Collection{f.c}, "sub").(*GroupedTool).Action("add_url")
 	out, err := add.Handler(map[string]any{"url": page, "supersedes": "Configuration reference"}, &ToolSession{DB: f.store("alice"), Username: "alice"})
 	if err != nil || !strings.Contains(out, "Ingested") || !strings.Contains(out, "marked as the older version") {
 		t.Fatalf("%q %v", out, err)
+	}
+	// The page is in the collection's History, with where it came from.
+	if got := historyLines(f.c.ID); len(got) != 1 || !strings.HasPrefix(got[0], `An agent: Added "`) || !strings.HasSuffix(got[0], " from "+page+".") {
+		t.Errorf("History: %q", got)
 	}
 	if n := f.llm.Calls(); n != 0 {
 		t.Errorf("an always-allowed page was checked: %d model calls", n)

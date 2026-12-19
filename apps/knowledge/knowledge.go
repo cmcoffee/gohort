@@ -242,6 +242,7 @@ func (T *KnowledgeApp) stewardSection(user, collectionID string) (ui.Section, bo
 	curate := "/orchestrate/api/collections/" + esc + "/curate"
 	plan := "/orchestrate/api/collections/" + esc + "/plan"
 	submitters := "/orchestrate/api/collections/" + esc + "/submitters"
+	history := "/orchestrate/api/collections/" + esc + "/history"
 	// Auto-Curation is the plan run on a schedule; off, it runs when Run now
 	// is pressed. Nothing else is chosen here: no agent is in charge.
 	fields := []ui.FormField{
@@ -277,6 +278,8 @@ func (T *KnowledgeApp) stewardSection(user, collectionID string) (ui.Section, bo
 				ProgressSource: curate + "/progress",
 				CancelTo:       curate + "/stop",
 				Invalidate:     []string{curate},
+				// What runs, agents and upkeep have done to it, to look back on.
+				Beside: []ui.Component{historyButton(history)},
 			},
 			ui.FormPanel{
 				Source:     base,
@@ -454,4 +457,28 @@ func (T *KnowledgeApp) sharingSection(user, collectionID string) (ui.Section, bo
 			Invalidate: []string{base},
 		}),
 	}, true
+}
+
+// historyButton opens the collection's History, read from source: plan runs,
+// agents' changes and held pages that expired. What the owner adds or removes
+// by hand on this page is not in it.
+func historyButton(source string) ui.ModalButton {
+	return ui.ModalButton{
+		Label:    "History",
+		Title:    "History",
+		Subtitle: "Plan runs, agents' changes and held pages that expired, newest first. Documents you add or remove yourself on this page are not listed. Kept as long as the activity log keeps its entries.",
+		Width:    "680px",
+		// Down a line, newest on top: who and when, then what in full.
+		Body: ui.Table{
+			Source: source,
+			RowKey: "id",
+			Cards:  "timeline",
+			Columns: []ui.Col{
+				{Field: "who", Label: "Who", Flex: 3},
+				{Field: "at", Label: "When", Format: "reltime", Mute: true},
+				{Field: "what", Label: "What", Card: "line"},
+			},
+			EmptyText: "No plan has run and no agent has changed anything here yet.",
+		},
+	}
 }

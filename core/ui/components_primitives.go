@@ -69,16 +69,26 @@ type ActionList struct {
 	// should disappear from the picker). Off by default so maintenance
 	// lists keep their per-row "done" status visible.
 	ReloadSelf bool `json:"reload_self,omitempty"`
+	// Beside is drawn next to each row's button, after it: for a second thing
+	// to do with the same item that is not another run of it, such as a
+	// ModalButton showing what past runs did. Each is mounted with the row's
+	// item as its record, as a component in a row expander is.
+	Beside []Component `json:"-"`
 }
 
 func (ActionList) componentType() string { return "action_list" }
 
 func (a ActionList) MarshalJSON() ([]byte, error) {
 	type alias ActionList
+	var beside []json.RawMessage
+	for _, c := range a.Beside {
+		beside = append(beside, marshalComponent(c))
+	}
 	return json.Marshal(struct {
 		Type string `json:"type"`
 		alias
-	}{"action_list", alias(a)})
+		BesideItems []json.RawMessage `json:"beside,omitempty"`
+	}{"action_list", alias(a), beside})
 }
 
 // JSONView renders a field's value as pretty-printed JSON inside a
