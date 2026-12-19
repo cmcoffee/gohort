@@ -3646,11 +3646,8 @@ input[type="checkbox"].ui-input { width: auto; }
  * inline value, and an offset that wins on one axis while the helper wins on the
  * other stretches the menu across the viewport. */
 .ui-side-menu-wrap { position: relative; flex: 0 0 auto; display: inline-flex; }
-.ui-side-menu {
-  min-width: 150px; padding: 0.25rem;
-  background: var(--bg-1, #1b1b2b); border: 1px solid var(--border);
-  border-radius: 6px; box-shadow: 0 4px 14px rgba(0,0,0,0.3);
-}
+/* The rail header's menus: uiDropdowns (placed and drawn by it). */
+.ui-dropdown.ui-side-menu { min-width: 150px; padding: 0.25rem; }
 .ui-side-menu-item {
   display: block; width: 100%; text-align: left; background: transparent;
   border: none; color: var(--text); font: inherit; font-size: var(--fs-sm);
@@ -7885,13 +7882,9 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
 
 /* A row's grouped actions (RowAction.Group): the menu its "<group> ▾" button
  * opens, anchored to the page by uiAnchorMenu, its buttons one per line. */
-.ui-row-menu {
-  flex-direction: column; align-items: stretch; gap: 0.25rem;
-  padding: 0.35rem; min-width: 10rem;
-  background: var(--bg-1, var(--bg)); color: var(--text);
-  border: 1px solid var(--border); border-radius: 8px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.25);
-}
+/* A row's grouped actions: a uiDropdown (which draws the box) holding the
+   actions' own buttons. */
+.ui-dropdown.ui-row-menu { gap: 0.25rem; }
 .ui-row-menu > .ui-row-btn { justify-content: flex-start; text-align: left; width: 100%; }
 
 /* --- uiDropdown: the one look of a menu or panel dropping from a button.

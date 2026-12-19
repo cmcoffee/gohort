@@ -93,31 +93,6 @@ console.log('OK');
 	}
 }
 
-// Placement lives in the helper. A stylesheet offset fights the inline value,
-// and one that wins on a single axis stretches the menu across the viewport —
-// which is what .ui-chat-new-wrap's right:0 would have done once left became
-// inline.
-func TestTheStylesheetDoesNotPlaceTheSideMenu(t *testing.T) {
-	b, err := os.ReadFile(filepath.Join("assets", "runtime.css"))
-	if err != nil {
-		t.Fatalf("reading runtime.css: %v", err)
-	}
-	css := string(b)
-	i := strings.Index(css, ".ui-side-menu {")
-	if i < 0 {
-		t.Fatal(".ui-side-menu is gone from runtime.css")
-	}
-	rule := css[i : i+strings.Index(css[i:], "}")]
-	for _, prop := range []string{"position:", "top:", "left:", "right:", "z-index:"} {
-		if strings.Contains(rule, prop) {
-			t.Errorf(".ui-side-menu sets %s — placement belongs to uiAnchorMenu, and a half-won offset stretches the menu", prop)
-		}
-	}
-	if strings.Contains(css, ".ui-chat-new-wrap .ui-side-menu { left: auto; right: 0; }") {
-		t.Error("the right-edge override is back; it fights the inline left and stretches the menu edge to edge")
-	}
-}
-
 // A topbar that holds controls must be visible, and whether it holds any is a
 // question about its contents, not about what the app declared.
 //
@@ -578,6 +553,9 @@ func TestTheHeaderAndSuggestionMenusAreDropdowns(t *testing.T) {
 		{"71_notice_bell.js", "ui-bell-panel"},
 		{"99_epilogue.js", "ui-live-menu"},
 		{"40_pipeline_panel.js", "ui-pl-prefill-menu"},
+		{"30_agent_loop_panel.js", "ui-side-menu"},
+		{"00_prelude.js", "ui-side-menu"},
+		{"10_basics.js", "ui-row-menu"},
 	} {
 		src := readRuntimeFile(t, m.file)
 		at := strings.Index(src, "className: '"+m.class+"'")

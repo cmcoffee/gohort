@@ -71,29 +71,27 @@ function el(tag, opts, kids) {
 var opened = [];
 function openComponentDialog(o) { opened.push(o); }
 var components = {};
-global.window = {uiAnchorMenu: function(toggle, menu) {
-  document.body.appendChild(menu);
-  return {open: function() { menu.shown = true; }, close: function() { menu.shown = false; }};
+// The dropdown is the toolkit's (and driven in its own test): here, what
+// this component hands it.
+var dropdowns = [];
+global.window = {uiDropdown: function(toggle, opts) {
+  dropdowns.push({toggle: toggle, opts: opts});
+  return {};
 }};
 ` + basics[from:to] + `
 var row = components.modal_button(` + string(raw) + `, {id: 'r1'});
 var toggle = row.children[0];
 if (toggle.textContent !== 'New ▾' || !/primary/.test(toggle.className)) throw new Error('the menu button reads ' + toggle.textContent + ' (' + toggle.className + ')');
 if (document.body.children.length) throw new Error('a menu was left on the page before it was opened');
-toggle.on.click({stopPropagation: function() {}});
-var menu = document.body.children[0];
-var labels = menu.children.map(function(b) { return b.textContent; }).join(',');
-if (!menu.shown || labels !== 'Empty,Upload') throw new Error('the open menu lists ' + labels);
-menu.children[1].on.click();
+if (dropdowns.length !== 1 || dropdowns[0].toggle !== toggle) throw new Error('the button is not a dropdown');
+var items = dropdowns[0].opts.items;
+var labels = items.map(function(it) { return it.label; }).join(',');
+if (labels !== 'Empty,Upload' || items[1].title !== 'A file of your own') throw new Error('the menu lists ' + labels + ' / ' + items[1].title);
+items[1].onClick();
 if (opened.length !== 1) throw new Error('choosing an item opened ' + opened.length + ' dialogs');
 var o = opened[0];
 if (o.title !== 'Upload' || o.subtitle !== 'A file of your own' || o.width !== '600px' || o.component.submit_label !== 'Upload' || o.ctx.id !== 'r1')
   throw new Error('the wrong dialog opened: ' + JSON.stringify(o));
-if (document.body.children.length) throw new Error('the menu stayed on the page after a choice');
-// A click elsewhere closes it, and takes it off the page.
-toggle.on.click({stopPropagation: function() {}});
-outside({target: document.body});
-if (document.body.children.length) throw new Error('a click elsewhere left the menu open');
 
 // A menu of one is that item, opened by the button itself.
 opened = [];

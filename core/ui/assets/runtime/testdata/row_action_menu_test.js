@@ -1,7 +1,7 @@
 // RowAction.Group: a row's grouped actions sit under one "<group> ▾" button,
-// not beside the others, and the menu is built when the button is pressed
-// and removed when it closes, so rows rebuilt on every refresh leave none
-// behind on the page.
+// not beside the others. The menu is a uiDropdown, built when the button is
+// pressed and removed when it closes, so rows rebuilt on every refresh leave
+// none behind on the page.
 var fs = require('fs');
 var src = fs.readFileSync(__dirname + '/../10_basics.js', 'utf8');
 
@@ -20,9 +20,13 @@ var i = src.indexOf('function appendActionMenu(');
 var body = i >= 0 ? src.slice(i, i + 2600) : '';
 check('the menu respects only_if and hide_if, and an empty one is not shown',
   body.indexOf('it.act.only_if') >= 0 && body.indexOf('it.act.hide_if') >= 0 && body.indexOf('if (!shown.length) return;') >= 0);
-check('the menu is built when its button is pressed', /toggle\.addEventListener\('click', function\(ev\) \{[\s\S]{0,200}var menu = el\('div', \{class: 'ui-row-menu'/.test(body));
-check('closing removes it from the page and its outside listener',
-  /open\.menu\.parentNode\.removeChild\(open\.menu\)/.test(body) && /document\.removeEventListener\('click', open\.outside, true\)/.test(body));
+var fn = body.slice(0, body.indexOf('\n    }\n'));
+check('the menu is a uiDropdown, which builds it on open and removes it on close',
+  /window\.uiDropdown\(toggle, \{[^\n]*className: 'ui-row-menu', fill: function\(box\) \{/.test(fn));
+check("the menu holds every shown action's own button",
+  fn.indexOf('shown.forEach(function(it) { appendAction(box, it.act, it.ai, rec, rowKey, rowEl); });') >= 0);
+check("pressing the button does not also open the row", /toggle\.addEventListener\('click', function\(ev\) \{ ev\.stopPropagation\(\); \}\);/.test(fn));
+check('nothing in it opens or closes a menu by hand', fn.indexOf('uiAnchorMenu') < 0 && fn.indexOf("document.addEventListener") < 0);
 
 if (fail) { console.log(fail + ' failed'); process.exit(1); }
 console.log('all passed');

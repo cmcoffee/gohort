@@ -68,8 +68,10 @@ var harness = new Function('el', 'cfg', 'list', 'opened', 'locked',
 var opened = [], locked = [];
 var r = harness(el, {threads_url: 'api/threads'}, threads, opened, locked);
 check('the way to the threads is the first item of the ⋯ menu, not a tab row',
-  /var moreItemCount = 0;\s*\/\/ Threads:[\s\S]{0,1200}?moreMenu\.appendChild\(threadsBtn\);\s*moreItemCount\+\+;\s*\}\s*if \(cfg\.mark_all_read_url\)/.test(src) &&
+  /var moreItemCount = 0;\s*\/\/ Threads:[\s\S]{0,1200}?moreItems\.push\(threadsBtn\);\s*moreItemCount\+\+;\s*\}\s*if \(cfg\.mark_all_read_url\)/.test(src) &&
   !/ui-rail-tabs?\b/.test(src));
+check('each opening of the menu puts every kept item in it',
+  /moreDropdown = window\.uiDropdown\(moreBtn, \{[^\n]*\n\s*fill: function\(box\) \{ moreItems\.forEach\(function\(b\) \{ box\.appendChild\(b\); \}\); \}\}\);/.test(src));
 check('the menu item flips between the two lists',
   /setRailView\(railView === 'threads' \? 'sessions' : 'threads'\);/.test(src));
 var prelude = fs.readFileSync(__dirname + '/../00_prelude.js', 'utf8');

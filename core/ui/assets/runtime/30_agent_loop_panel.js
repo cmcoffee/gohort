@@ -404,9 +404,12 @@
       // secondary action exists; each app opts into its members (mark_all_read_url
       // / bulk_select).
       var leftExtras = collapseBtn ? [collapseBtn] : [];
-      var moreMenu = el('div', {class: 'ui-side-menu', style: 'display:none'});
-      var moreAnchor = null; // set below, once the toggle exists
-      function closeMoreMenu() { if (moreAnchor) moreAnchor.close(); else moreMenu.style.display = 'none'; }
+      // The items are kept, not rebuilt: what they say is edited in place
+      // (markRailView, the Select toggle). Each opening of the menu, a
+      // uiDropdown, puts them in its box.
+      var moreItems = [];
+      var moreDropdown = null; // set below, once the toggle exists
+      function closeMoreMenu() { if (moreDropdown) moreDropdown.close(); }
       var moreItemCount = 0;
       // Threads: the agent's own conversations (over MCP, hand-offs, pipeline
       // steps). A place to check in on now and then, not a second list to
@@ -421,11 +424,11 @@
             closeMoreMenu();
             setRailView(railView === 'threads' ? 'sessions' : 'threads');
           }}, [cfg.threads_label || 'Threads']);
-        moreMenu.appendChild(threadsBtn);
+        moreItems.push(threadsBtn);
         moreItemCount++;
       }
       if (cfg.mark_all_read_url) {
-        moreMenu.appendChild(el('button', {class: 'ui-side-menu-item', onclick: function() {
+        moreItems.push(el('button', {class: 'ui-side-menu-item', onclick: function() {
           closeMoreMenu();
           fetch(substituteExtras(cfg.mark_all_read_url), {method: 'POST'})
             .then(function() { loadSessions(); })
@@ -452,23 +455,17 @@
             loadSessions();
           },
         }, ['Select']);
-        moreMenu.appendChild(sideSelectBtn);
+        moreItems.push(sideSelectBtn);
         moreItemCount++;
       }
       if (moreItemCount > 0) {
-        var moreBtn = el('button', {class: 'ui-chat-side-btn', title: 'More actions',
-          onclick: function(ev) {
-            ev.stopPropagation();
-            moreAnchor.toggle();
-          }}, ['⋯']);
-        // Anchored to the body rather than nested in the rail: the rail is
-        // overflow:hidden, is a transformed drawer on a phone, and is inside a
-        // scrolling dialog when list_position is "modal" — nested, the menu
-        // opened and had nowhere to be, which reads as a dead button.
-        moreAnchor = window.uiAnchorMenu(moreBtn, moreMenu);
-        // Any click outside the menu closes it. The toggle stops propagation,
-        // so its own click never reaches this.
-        document.addEventListener('click', closeMoreMenu);
+        var moreBtn = el('button', {type: 'button', class: 'ui-chat-side-btn', title: 'More actions'}, ['⋯']);
+        // A uiDropdown, so on the body rather than nested in the rail: the
+        // rail is overflow:hidden, is a transformed drawer on a phone, and is
+        // inside a scrolling dialog when list_position is "modal". Nested, the
+        // menu opened and had nowhere to be, which reads as a dead button.
+        moreDropdown = window.uiDropdown(moreBtn, {label: 'More actions', className: 'ui-side-menu',
+          fill: function(box) { moreItems.forEach(function(b) { box.appendChild(b); }); }});
         leftExtras.push(el('div', {class: 'ui-side-menu-wrap'}, [moreBtn]));
       }
       var sideHdrBuilt = renderSideHeader({

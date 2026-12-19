@@ -1191,39 +1191,21 @@
     }
 
     // appendActionMenu puts a row's grouped actions (RowAction.Group) under one
-    // "<group> ▾" button. The menu is built when the button is pressed and
-    // removed when it closes: rows are rebuilt on every refresh, and a menu
-    // made per row up front would leave one behind on the page each time.
+    // "<group> ▾" button: a uiDropdown whose box holds the actions' own
+    // buttons. It is built when it opens and removed when it closes, so the
+    // rows rebuilt on every refresh leave nothing behind; choosing an action
+    // closes it once the action's own handler has run.
     function appendActionMenu(parent, group, items, rec, rowKey, rowEl) {
       var shown = items.filter(function(it) {
         return !(it.act.only_if && !lookup(rec, it.act.only_if)) && !(it.act.hide_if && lookup(rec, it.act.hide_if));
       });
       if (!shown.length) return;
-      var toggle = el('button', {type: 'button', class: 'ui-row-btn ui-row-menu-btn', 'aria-haspopup': 'menu', 'aria-expanded': 'false'}, [group + ' \u25be']);
-      var open = null;
-      function closeMenu() {
-        if (!open) return;
-        open.api.close();
-        if (open.menu.parentNode) open.menu.parentNode.removeChild(open.menu);
-        document.removeEventListener('click', open.outside, true);
-        open = null;
-        toggle.setAttribute('aria-expanded', 'false');
-      }
-      toggle.addEventListener('click', function(ev) {
-        ev.stopPropagation();
-        if (open) { closeMenu(); return; }
-        var menu = el('div', {class: 'ui-row-menu', role: 'menu'});
-        shown.forEach(function(it) { appendAction(menu, it.act, it.ai, rec, rowKey, rowEl); });
-        // Choosing an action closes the menu once its own handler has run.
-        menu.addEventListener('click', function() { setTimeout(closeMenu, 0); });
-        var api = window.uiAnchorMenu(toggle, menu, {display: 'flex', align: 'right'});
-        open = {menu: menu, api: api, outside: function(e) {
-          if (!menu.contains(e.target) && e.target !== toggle) closeMenu();
-        }};
-        document.addEventListener('click', open.outside, true);
-        api.open();
-        toggle.setAttribute('aria-expanded', 'true');
-      });
+      var toggle = el('button', {type: 'button', class: 'ui-row-btn ui-row-menu-btn'}, [group + ' \u25be']);
+      // The row's own click (open the record) is not this button's.
+      toggle.addEventListener('click', function(ev) { ev.stopPropagation(); });
+      window.uiDropdown(toggle, {align: 'right', label: group, className: 'ui-row-menu', fill: function(box) {
+        shown.forEach(function(it) { appendAction(box, it.act, it.ai, rec, rowKey, rowEl); });
+      }});
       parent.appendChild(toggle);
     }
 
@@ -7308,37 +7290,12 @@
       row.appendChild(btn);
       return row;
     }
-    // Built when it opens and removed when it closes, as a row's menu is
-    // (appendActionMenu): uiAnchorMenu moves it to <body>, so one made up
-    // front would be left behind there each time the page draws this again.
-    var toggle = el('button', {type: 'button', class: btnClass + ' ui-row-menu-btn',
-      'aria-haspopup': 'menu', 'aria-expanded': 'false'}, [(cfg.label || 'Open') + ' \u25be']);
-    var open = null;
-    function closeMenu() {
-      if (!open) return;
-      open.api.close();
-      if (open.menu.parentNode) open.menu.parentNode.removeChild(open.menu);
-      document.removeEventListener('click', open.outside, true);
-      open = null;
-      toggle.setAttribute('aria-expanded', 'false');
-    }
-    toggle.addEventListener('click', function(ev) {
-      if (ev && ev.stopPropagation) ev.stopPropagation();
-      if (open) { closeMenu(); return; }
-      var menu = el('div', {class: 'ui-row-menu', role: 'menu'});
-      items.forEach(function(it) {
-        var b = el('button', {type: 'button', class: 'ui-row-btn', role: 'menuitem'}, [it.label || 'Open']);
-        b.addEventListener('click', function() { closeMenu(); openOne(it); });
-        menu.appendChild(b);
-      });
-      var api = window.uiAnchorMenu(toggle, menu, {display: 'flex'});
-      open = {menu: menu, api: api, outside: function(e) {
-        if (!menu.contains(e.target) && e.target !== toggle) closeMenu();
-      }};
-      document.addEventListener('click', open.outside, true);
-      api.open();
-      toggle.setAttribute('aria-expanded', 'true');
-    });
+    // A uiDropdown, built when it opens and removed when it closes.
+    var toggle = el('button', {type: 'button', class: btnClass + ' ui-row-menu-btn'}, [(cfg.label || 'Open') + ' \u25be']);
+    toggle.addEventListener('click', function(ev) { if (ev && ev.stopPropagation) ev.stopPropagation(); });
+    window.uiDropdown(toggle, {label: cfg.label || 'Open', items: items.map(function(it) {
+      return {label: it.label || 'Open', title: it.subtitle, onClick: function() { openOne(it); }};
+    })});
     row.appendChild(toggle);
     return row;
   };

@@ -2805,29 +2805,17 @@
     if (opts.noNew) {
       // Fixed-set list (a fixed catalog) — no create button.
     } else if (opts.newVariants && opts.newVariants.length) {
-      var nvMenu = el('div', {class: 'ui-side-menu', style: 'display:none'});
-      opts.newVariants.forEach(function(v) {
-        nvMenu.appendChild(el('button', {
-          class: 'ui-side-menu-item', title: v.title || '',
-          onclick: function() {
-            nvMenu.style.display = 'none';
-            if (typeof v.onSelect === 'function') v.onSelect();
-          },
-        }, [v.label]));
-      });
-      var nvCaret = el('button', {
-        class: 'ui-chat-new ui-chat-new-caret', title: 'New session options',
-        onclick: function(ev) {
-          ev.stopPropagation();
-          nvAnchor.toggle();
-        },
-      }, ['▾']);
-      // Right-aligned to the caret, and anchored to the body for the same
+      var nvCaret = el('button', {type: 'button', class: 'ui-chat-new ui-chat-new-caret', title: 'New session options'}, ['▾']);
+      // A uiDropdown, right-aligned to the caret and on the body for the same
       // reason as the "⋯" beside it: nested in the rail it is clipped by
       // overflow:hidden, by the mobile drawer's transform, and by the dialog
       // that hosts the rail when list_position is "modal".
-      var nvAnchor = window.uiAnchorMenu(nvCaret, nvMenu, {align: 'right'});
-      document.addEventListener('click', function() { nvAnchor.close(); });
+      window.uiDropdown(nvCaret, {align: 'right', label: 'New session options', className: 'ui-side-menu',
+        items: opts.newVariants.map(function(v) {
+          return {label: v.label, title: v.title || '', onClick: function() {
+            if (typeof v.onSelect === 'function') v.onSelect();
+          }};
+        })});
       children.push(el('div', {class: 'ui-side-menu-wrap ui-chat-new-wrap'}, [sideNew, nvCaret]));
     } else {
       children.push(sideNew);
