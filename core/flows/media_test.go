@@ -10,6 +10,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -64,6 +65,9 @@ func TestTheMediaFunctionsRunAsJobs(t *testing.T) {
 // it.
 func TestABoxHasNoNetwork(t *testing.T) {
 	needSandbox(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("reads Linux's /proc/net/dev; macOS closes the network in its Seatbelt profile, checked in core/sandbox")
+	}
 	dir, err := runDir()
 	if err != nil {
 		t.Fatal(err)

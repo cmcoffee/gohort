@@ -35,6 +35,12 @@ func netAllowed(t *testing.T, ctx context.Context, raw bool) bool {
 	if err != nil {
 		t.Fatalf("build: %v", err)
 	}
+	// Each backend says it its own way: bubblewrap by --unshare-net, Seatbelt
+	// by leaving (allow network*) out of its profile. The decision handed
+	// to both is the same one.
+	if i := slices.Index(c.Cmd.Args, "-p"); i >= 0 && i+1 < len(c.Cmd.Args) && strings.Contains(c.Cmd.Args[i+1], "(deny default)") {
+		return strings.Contains(c.Cmd.Args[i+1], "(allow network*)")
+	}
 	return !slices.Contains(c.Cmd.Args, "--unshare-net")
 }
 

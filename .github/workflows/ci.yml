@@ -101,7 +101,7 @@ jobs:
           # -a: a log holding one non-text byte is "binary" to grep, which
           # then says only that it matched, on stderr, and the failure
           # reads as having no --- FAIL line.
-          lines=$(grep -a -E -A6 -- '^(--- FAIL|panic:)|_test\.go:[0-9]+:|^FAIL\s.*\[|\.go:[0-9]+:[0-9]+: |^go: ' test.log | grep -a -v '^ok ' | head -120 || true)
+          lines=$(grep -a -E -A6 -- '^(--- FAIL|panic:)|_test\.go:[0-9]+:|^FAIL\s.*\[|\.go:[0-9]+:[0-9]+: |^go: ' test.log | grep -a -v -E '^ok |^go: downloading|: (warning|note): ' | head -200 || true)
           [ -z "$lines" ] && lines="the tests failed without a --- FAIL line; see the Test step's log"
           # awk, not sed: macOS's sed takes no label followed by ";", so the
           # lines stayed separate and the annotation kept only the first.
@@ -164,7 +164,7 @@ jobs:
           # -a: a log holding one non-text byte is "binary" to grep, which
           # then says only that it matched, on stderr, and the failure
           # reads as having no --- FAIL line.
-          lines=$(grep -a -E -A6 -- '^(--- FAIL|panic:)|_test\.go:[0-9]+:|^FAIL\s.*\[|\.go:[0-9]+:[0-9]+: |^go: ' test.log | grep -a -v '^ok ' | head -120 || true)
+          lines=$(grep -a -E -A6 -- '^(--- FAIL|panic:)|_test\.go:[0-9]+:|^FAIL\s.*\[|\.go:[0-9]+:[0-9]+: |^go: ' test.log | grep -a -v -E '^ok |^go: downloading|: (warning|note): ' | head -200 || true)
           [ -z "$lines" ] && lines="the tests failed without a --- FAIL line; see the Test step's log"
           # awk, not sed: macOS's sed takes no label followed by ";", so the
           # lines stayed separate and the annotation kept only the first.

@@ -24,7 +24,7 @@ func TestACommandRunsLikeAFlow(t *testing.T) {
 		t.Fatalf("copy: %v (%d bytes)", err, len(res.Out))
 	}
 	res, err = RunCommand(context.Background(), Command{
-		Steps:   []string{"printf %s {data}", "base64 -d {in}"},
+		Steps:   []string{"printf %s {data}", "base64 -d -i {in}"},
 		Values:  map[string]string{"data": base64.StdEncoding.EncodeToString(img)},
 		OutExt:  ".png",
 		Timeout: 20 * time.Second,

@@ -67,7 +67,7 @@ func TestALocalProgramServesACapability(t *testing.T) {
 	// A picture made from text: the program's output is the picture.
 	b64 := base64.StdEncoding.EncodeToString(img)
 	install(t, "local-gen", commandSpec(
-		map[string]any{"gen": map[string]any{"run": []any{"printf %s " + b64, "base64 -d {in}"}, "read": "file"},
+		map[string]any{"gen": map[string]any{"run": []any{"printf %s " + b64, "base64 -d -i {in}"}, "read": "file"},
 			"version": map[string]any{"run": []any{"printf ok"}, "read": "text"}},
 		map[string]any{"capability": "image.generate", "steps": []any{map[string]any{"call": "gen"}},
 			"output": map[string]any{"image": map[string]any{"from": "body"}}}))

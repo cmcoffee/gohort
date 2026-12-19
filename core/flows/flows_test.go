@@ -185,6 +185,9 @@ func TestAConversionIsStoppedAtItsTimeLimit(t *testing.T) {
 // production default).
 func TestAConversionHasNoNetwork(t *testing.T) {
 	needSandbox(t)
+	if runtime.GOOS != "linux" {
+		t.Skip("reads Linux's /proc/net/dev; macOS closes the network in its Seatbelt profile, checked in core/sandbox")
+	}
 	was := sandbox.ShellNetworkClosedByDefault
 	sandbox.ShellNetworkClosedByDefault = func() bool { return false }
 	defer func() { sandbox.ShellNetworkClosedByDefault = was }()
@@ -380,8 +383,13 @@ func TestLegacyDocHasAConverterOnEveryPlatform(t *testing.T) {
 func TestAProbeOnlyAsksWhatAProgramIs(t *testing.T) {
 	needSandbox(t)
 	out, err := Probe(context.Background(), "dd", "--help")
-	if err != nil || !strings.Contains(out, "Found at") || !strings.Contains(strings.ToLower(out), "usage") {
-		t.Fatalf("want dd's usage, got %v %q", err, out)
+	if err != nil || !strings.Contains(out, "Found at") {
+		t.Fatalf("want dd found and asked, got %v %q", err, out)
+	}
+	// GNU dd answers --help with its usage; BSD dd (macOS) refuses the
+	// operand, which the probe still reports as dd's answer.
+	if runtime.GOOS == "linux" && !strings.Contains(strings.ToLower(out), "usage") {
+		t.Fatalf("want dd's usage, got %q", out)
 	}
 	for _, bad := range [][2]string{{"dd", "if=/etc/passwd"}, {"dd; id", "--help"}, {"sh -c id", ""}, {"no-such-program-here", "--help"}} {
 		if _, err := Probe(context.Background(), bad[0], bad[1]); err == nil {
