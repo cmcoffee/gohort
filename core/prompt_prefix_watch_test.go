@@ -258,3 +258,28 @@ func TestOneOffCallsAreWatchedByCaller(t *testing.T) {
 		t.Errorf("a lead call is not watched:\n%s", got)
 	}
 }
+
+// Inside a loop, a call is compared with the same caller's: a tool the loop
+// runs can make a call of its own on the loop's context, with no tools and no
+// system prompt, and it is not the loop's catalog and prompt going and coming
+// back.
+func TestALoopsSideCallIsNotTheLoopChanging(t *testing.T) {
+	lines := captureLog(t)
+	turn := WithPromptTurn(context.Background(), "", "turn-side-call")
+	loop := withPromptLoop(turn)
+	app := &AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Content: "ok", Repeat: true}}}}
+	msgs := []Message{{Role: "user", Content: "go"}}
+	tools := []Tool{{Name: "fetch_url"}, {Name: "web_search"}}
+	app.WorkerChat(loop, msgs, WithRouteKey("app.test.worker"), WithSystemPrompt("AGENT"), WithTools(tools))
+	app.WorkerChat(loop, msgs) // the notes tool's own call: unnamed, bare
+	app.WorkerChat(loop, msgs, WithRouteKey("app.test.worker"), WithSystemPrompt("AGENT"), WithTools(tools))
+	app.WorkerChat(loop, msgs, WithRouteKey("app.test.lead"), WithSystemPrompt("AGENT, for the lead"), WithTools(tools))
+	app.WorkerChat(loop, msgs, WithRouteKey("app.test.worker"), WithSystemPrompt("AGENT"), WithTools(tools))
+	if len(*lines) != 0 {
+		t.Fatalf("a side call or the lead in a loop was compared with the loop's worker calls:\n%v", *lines)
+	}
+	app.WorkerChat(loop, msgs, WithRouteKey("app.test.worker"), WithSystemPrompt("AGENT, reworded"), WithTools(tools))
+	if got := strings.Join(*lines, "\n"); !strings.Contains(got, "loop ") || !strings.Contains(got, "route app.test.worker call 4: SYSTEM PROMPT CHANGED") {
+		t.Errorf("the loop's own prompt changing must still be named, with its loop and caller:\n%s", got)
+	}
+}

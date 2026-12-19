@@ -86,17 +86,26 @@ func withPromptLoop(ctx context.Context) context.Context {
 	return context.WithValue(ctx, promptLoopKey{}, promptLoops.Add(1))
 }
 
-// promptWatchKey is the record a call is compared within: its loop's; for a
-// call made outside any loop, its caller's (route) in the turn; else the
-// turn's. A turn makes many one-off calls beside its loops (a guardrail
-// check, a judge, a summary), each with a prompt of its own, and compared by
-// turn they read as one prompt rewritten on every call. A caller's repeated
-// calls share a prefix, and that is the comparison that means something.
+// promptWatchKey is the record a call is compared within: its caller's
+// (route) in its loop; for a call made outside any loop, its caller's in the
+// turn; else the turn's. A turn makes many one-off calls beside its loops (a
+// guardrail check, a judge, a summary), each with a prompt of its own, and
+// compared by turn they read as one prompt rewritten on every call. A
+// caller's repeated calls share a prefix, and that is the comparison that
+// means something.
+//
+// Inside a loop too: a tool the loop runs can make a call of its own on the
+// loop's context (the notes tool's unnamed one, with no tools and no system
+// prompt), and compared with the loop's calls it read as the loop's whole
+// catalog and prompt going, then coming back on the next round. The lead and
+// the worker of one loop are kept apart the same way, as each has its own
+// cache.
 func promptWatchKey(ctx context.Context, turn, route string) string {
+	route = strings.TrimSpace(route)
 	if n, ok := ctx.Value(promptLoopKey{}).(int64); ok {
-		return turn + " loop " + strconv.FormatInt(n, 10)
+		turn += " loop " + strconv.FormatInt(n, 10)
 	}
-	if route = strings.TrimSpace(route); route != "" {
+	if route != "" {
 		return turn + " route " + route
 	}
 	return turn
