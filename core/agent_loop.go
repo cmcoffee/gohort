@@ -458,7 +458,7 @@ func (T *AppCore) runAgentLoopInner(ctx context.Context, messages []Message, cfg
 		}
 		waited := ""
 		if lr.laneWait > 0 {
-			waited = fmt.Sprintf(" + %s waiting for people", lr.laneWait.Round(time.Millisecond))
+			waited = fmt.Sprintf(" + %s waiting for the model", lr.laneWait.Round(time.Millisecond))
 		}
 		Log("[agent_loop] turn time: %s total = %s in %d LLM call(s)%s + %s gohort (%d%%)",
 			total.Round(time.Millisecond), lr.llmWall.Round(time.Millisecond), lr.llmCalls, waited,
@@ -655,10 +655,23 @@ func (lr *loopRun) fitWindowToTier(lead bool) bool {
 	return shrank
 }
 
+// placeWait is the round's call waiting for a place at a hosted model
+// (shared_llm.go, places): reported as the run waiting, and counted as waiting
+// rather than as the model's time.
+func (lr *loopRun) placeWait(waited time.Duration, why string, done bool) {
+	if done {
+		lr.laneWait += waited
+	}
+	if lr.cfg.OnWait != nil {
+		lr.cfg.OnWait(waited, why, done)
+	}
+}
+
 // primaryCall is the round's model call, on whichever tier the round settled.
 // The context is a parameter because round 1 may run on one a request check
 // can cancel (FirstRoundGate); every retry after it uses the loop's own.
 func (lr *loopRun) primaryCall(ctx context.Context) {
+	ctx = withSlotWait(ctx, lr.placeWait)
 	if lr.rs.streamHandler != nil {
 		lr.rs.resp, lr.rs.err = lr.T.ChatStreamWithReport(ctx, lr.history, lr.rs.streamHandler, lr.rs.callOpts...)
 	} else {
@@ -721,7 +734,7 @@ type loopRun struct {
 	turnStarted time.Time
 	llmWall     time.Duration
 	llmCalls    int
-	laneWait    time.Duration // time the run gave way to people at its own calls (shared_llm.go)
+	laneWait    time.Duration // time the run waited at its own calls: for people (shared_llm.go), for a place (shared_llm.go, places)
 	requestAt   int           // index in history of the request this turn answers; -1 when none
 	maxRounds   int
 	// The last pictures shown to the model on a coming step: where in history
@@ -2436,13 +2449,13 @@ func (lr *loopRun) callModel() loopAction {
 	if !lr.roundGoesToDistinctLead() {
 		held, _ := holdForLaneWith(lr.ctx, WORKER, func(d time.Duration) {
 			if lr.cfg.OnWait != nil {
-				lr.cfg.OnWait(d, false)
+				lr.cfg.OnWait(d, "a person is using it", false)
 			}
 		})
 		if held > 0 {
 			lr.laneWait += held
 			if lr.cfg.OnWait != nil {
-				lr.cfg.OnWait(held, true)
+				lr.cfg.OnWait(held, "a person was using it", true)
 			}
 		}
 	}

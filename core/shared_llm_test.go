@@ -2,11 +2,13 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -448,7 +450,7 @@ func TestTheLoopGivesWayAtItsOwnCall(t *testing.T) {
 	start := time.Now()
 	resp, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "hi"}}, AgentLoopConfig{
 		MaxRounds: 2,
-		OnWait: func(waited time.Duration, isDone bool) {
+		OnWait: func(waited time.Duration, _ string, isDone bool) {
 			if isDone {
 				finished++
 				total = waited
@@ -918,5 +920,428 @@ func TestACachedCallIsLoggedWithItsCaller(t *testing.T) {
 	}
 	if strings.Join(lines, "\n") != strings.Join(want, "\n") {
 		t.Errorf("logged:\n%s\nwant:\n%s", strings.Join(lines, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+// placesForTest sets the limit and a short tick, and starts each test with no
+// queue.
+func placesForTest(t *testing.T, limit int) *atomic.Int64 {
+	t.Helper()
+	var n atomic.Int64
+	n.Store(int64(limit))
+	prevLimit, prevTick := hostedBackgroundLimit, slotTick
+	hostedBackgroundLimit = func() int { return int(n.Load()) }
+	slotTick = 5 * time.Millisecond
+	slotMu.Lock()
+	slotQueues = map[string]*slotQueue{}
+	slotMu.Unlock()
+	t.Cleanup(func() { hostedBackgroundLimit, slotTick = prevLimit, prevTick })
+	return &n
+}
+
+var background = WithRunLane(context.Background(), LaneBackground)
+
+// take takes a place and fails the test if it had to wait.
+func take(t *testing.T, ctx context.Context) func() {
+	t.Helper()
+	got := make(chan func(), 1)
+	go func() {
+		release, err := awaitHostedPlace(ctx, "bedrock/model")
+		if err != nil {
+			t.Error(err)
+		}
+		got <- release
+	}()
+	select {
+	case release := <-got:
+		return release
+	case <-time.After(time.Second):
+		t.Fatal("a call waited for a place it should not have")
+		return nil
+	}
+}
+
+// waitForPlace starts a call that waits for a place, and says when it got one.
+func waitForPlace(ctx context.Context, report slotWaitReport) (got chan func(), errs chan error) {
+	got, errs = make(chan func(), 1), make(chan error, 1)
+	if report != nil {
+		ctx = withSlotWait(ctx, report)
+	}
+	go func() {
+		release, err := awaitHostedPlace(ctx, "bedrock/model")
+		if err != nil {
+			errs <- err
+			return
+		}
+		got <- release
+	}()
+	return got, errs
+}
+
+func outFor(model string) int {
+	slotMu.Lock()
+	defer slotMu.Unlock()
+	if q := slotQueues[model]; q != nil {
+		return q.out
+	}
+	return 0
+}
+
+// Background calls to a hosted model go out a few at a time: past the limit
+// they wait, in the order they came, each reporting how many are ahead, and
+// one goes as each place comes back.
+func TestBackgroundCallsToAHostedModelTakeTurns(t *testing.T) {
+	placesForTest(t, 2)
+	a, b := take(t, background), take(t, background)
+
+	var mu sync.Mutex
+	var whys []string
+	report := func(_ time.Duration, why string, _ bool) {
+		mu.Lock()
+		whys = append(whys, why)
+		mu.Unlock()
+	}
+	first, _ := waitForPlace(background, report)
+	time.Sleep(20 * time.Millisecond)
+	second, _ := waitForPlace(background, nil)
+	time.Sleep(20 * time.Millisecond)
+	select {
+	case <-first:
+		t.Fatal("a third call went out past a limit of two")
+	case <-second:
+		t.Fatal("a fourth call went out past a limit of two")
+	default:
+	}
+	a()
+	a() // giving a place back twice gives back one
+	var release func()
+	select {
+	case release = <-first:
+	case <-second:
+		t.Fatal("the later call went first")
+	case <-time.After(time.Second):
+		t.Fatal("a place came back and the first waiting call did not go")
+	}
+	select {
+	case <-second:
+		t.Fatal("two calls went for one place")
+	case <-time.After(20 * time.Millisecond):
+	}
+	b()
+	select {
+	case r := <-second:
+		r()
+	case <-time.After(time.Second):
+		t.Fatal("the second waiting call never went")
+	}
+	release()
+	if n := outFor("bedrock/model"); n != 0 {
+		t.Errorf("%d places still out after every call ended", n)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(whys) < 2 || !strings.Contains(whys[0], "this call is next") || whys[len(whys)-1] != "other background work was using it" {
+		t.Errorf("what the wait reported: %q", whys)
+	}
+}
+
+// A call arriving after the limit was raised does not go ahead of the calls
+// already waiting: they take the new places first.
+func TestANewCallDoesNotGoAheadOfThoseWaiting(t *testing.T) {
+	limit := placesForTest(t, 1)
+	slotTick = time.Hour // nothing but the arrival hands places out
+	held := take(t, background)
+	waiting, _ := waitForPlace(background, nil)
+	time.Sleep(20 * time.Millisecond)
+	limit.Store(2)
+	late, _ := waitForPlace(background, nil)
+	select {
+	case r := <-waiting:
+		r()
+	case <-late:
+		t.Fatal("a call arriving after the limit was raised went ahead of one waiting")
+	case <-time.After(time.Second):
+		t.Fatal("the waiting call did not take the place a raised limit opened")
+	}
+	held()
+	(<-late)()
+}
+
+// A model on a provider's servers is hosted, and its background calls take a
+// place; one on hardware the deployment shares is not.
+func TestAHostedModelIsKnownWhenItsClientIsBuilt(t *testing.T) {
+	for _, c := range []struct {
+		cfg    LLMProviderConfig
+		hosted bool
+	}{
+		{LLMProviderConfig{Provider: "bedrock", BedrockAPI: "converse", APIKey: "tok", Model: "meta.llama3-70b-instruct-v1:0", Region: "us-west-2"}, true},
+		{LLMProviderConfig{Provider: "vllm", Model: "local", Endpoint: "http://127.0.0.1:1/v1", SeparateServer: true}, false},
+	} {
+		llm, err := NewLLMFromConfig(c.cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if r, ok := llm.(*retryLLM); !ok || r.hosted != c.hosted {
+			t.Errorf("%s: hosted = %v, want %v", c.cfg.Provider, ok && r.hosted, c.hosted)
+		}
+	}
+}
+
+// A call reports how many are ahead of it.
+func TestAWaitSaysHowManyAreAhead(t *testing.T) {
+	for ahead, want := range map[int]string{0: "this call is next", 1: "1 background call is ahead", 3: "3 background calls are ahead"} {
+		if got := slotWaitWhy(ahead, false); !strings.Contains(got, want) {
+			t.Errorf("%d ahead: %q", ahead, got)
+		}
+	}
+}
+
+// Only work marked as nobody waiting takes a place: a person's call, a call
+// nothing marked (an assist, an autofill) and a call with little time left on
+// its own deadline go at once with every place out, and the lowest lane waits
+// as background does. A limit of 0 holds nothing.
+func TestOnlyMarkedBackgroundWorkWaitsForAPlace(t *testing.T) {
+	limit := placesForTest(t, 1)
+	held := take(t, background)
+	short, cancel := context.WithTimeout(background, laneDeadlineFloor/2)
+	defer cancel()
+	for why, ctx := range map[string]context.Context{
+		"a person's call":         WithRunLane(context.Background(), LaneInteractive),
+		"a call nothing marked":   context.Background(),
+		"a call short on time":    short,
+		"a person's call beneath": WithRunLane(background, LaneInteractive),
+	} {
+		t.Run(why, func(t *testing.T) { take(t, ctx)() })
+	}
+	lowest, errs := waitForPlace(WithRunLane(context.Background(), LaneLowest), nil)
+	select {
+	case <-lowest:
+		t.Error("a lowest-lane call went out with every place taken")
+	case err := <-errs:
+		t.Error(err)
+	case <-time.After(30 * time.Millisecond):
+	}
+	held()
+	(<-lowest)()
+
+	limit.Store(0)
+	held = take(t, background)
+	take(t, background)()
+	held()
+}
+
+// A call that gives up waiting leaves no place taken, and the places it
+// waited behind still come back whole.
+func TestGivingUpWaitingLeavesNoPlaceTaken(t *testing.T) {
+	placesForTest(t, 1)
+	held := take(t, background)
+	ctx, cancel := context.WithCancel(background)
+	got, errs := waitForPlace(ctx, nil)
+	time.Sleep(20 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-errs:
+		if err != context.Canceled {
+			t.Errorf("gave up with %v", err)
+		}
+	case <-got:
+		t.Fatal("a cancelled call got a place")
+	case <-time.After(time.Second):
+		t.Fatal("a cancelled call kept waiting")
+	}
+	held()
+	if n := outFor("bedrock/model"); n != 0 {
+		t.Fatalf("%d places out after the only holder gave its back", n)
+	}
+	take(t, background)()
+}
+
+// Raising the limit lets waiting calls go without waiting for a place to come
+// back.
+func TestARaisedLimitLetsWaitingCallsGo(t *testing.T) {
+	limit := placesForTest(t, 1)
+	held := take(t, background)
+	got, _ := waitForPlace(background, nil)
+	time.Sleep(20 * time.Millisecond)
+	limit.Store(2)
+	select {
+	case r := <-got:
+		r()
+	case <-time.After(time.Second):
+		t.Fatal("a raised limit did not let the waiting call go")
+	}
+	held()
+}
+
+// placeCountingLLM is a model that counts the calls out at once.
+type placeCountingLLM struct {
+	LLM
+	mu        sync.Mutex
+	out, most int
+	fail      int // calls answered 429 before the first that works
+	order     []string
+}
+
+func (c *placeCountingLLM) call(ctx context.Context) (*Response, error) {
+	c.mu.Lock()
+	c.out++
+	c.most = max(c.most, c.out)
+	who, _ := ctx.Value(whoKey{}).(string)
+	c.order = append(c.order, who)
+	failing := c.fail > 0
+	if failing {
+		c.fail--
+	}
+	c.mu.Unlock()
+	time.Sleep(30 * time.Millisecond)
+	c.mu.Lock()
+	c.out--
+	c.mu.Unlock()
+	if failing {
+		return nil, &APIError{StatusCode: 429, Message: "slow down", Provider: "bedrock-runtime"}
+	}
+	return &Response{Content: "ok", StopReason: "end_turn"}, nil
+}
+
+func (c *placeCountingLLM) Chat(ctx context.Context, _ []Message, _ ...ChatOption) (*Response, error) {
+	return c.call(ctx)
+}
+
+func (c *placeCountingLLM) ChatStream(ctx context.Context, _ []Message, _ StreamHandler, _ ...ChatOption) (*Response, error) {
+	return c.call(ctx)
+}
+
+type whoKey struct{}
+
+// A hosted model's background calls go out a few at a time and a person's
+// all at once; a local model's are left to its own queue.
+func TestAHostedModelsBackgroundCallsGoOutAFewAtATime(t *testing.T) {
+	placesForTest(t, 2)
+	for _, c := range []struct {
+		why    string
+		hosted bool
+		ctx    context.Context
+		most   int
+	}{
+		{"background to a hosted model", true, background, 2},
+		{"a person's calls to a hosted model", true, WithRunLane(context.Background(), LaneInteractive), 6},
+		{"background to a local model", false, background, 6},
+	} {
+		inner := &placeCountingLLM{}
+		r := &retryLLM{inner: inner, hosted: c.hosted, model: "bedrock/model"}
+		var wg sync.WaitGroup
+		for i := 0; i < 6; i++ {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if i%2 == 0 {
+					r.Chat(c.ctx, []Message{{Role: "user", Content: "hi"}})
+				} else {
+					r.ChatStream(c.ctx, []Message{{Role: "user", Content: "hi"}}, nil)
+				}
+			}()
+		}
+		wg.Wait()
+		if inner.most != c.most {
+			t.Errorf("%s: %d out at once, want %d", c.why, inner.most, c.most)
+		}
+	}
+}
+
+// A call refused and waiting to try again gives its place to a call waiting
+// for one, rather than holding it through the wait.
+func TestARetryWaitGivesThePlaceAway(t *testing.T) {
+	placesForTest(t, 1)
+	inner := &placeCountingLLM{fail: 1}
+	r := &retryLLM{inner: inner, hosted: true, model: "bedrock/model"}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		r.Chat(context.WithValue(background, whoKey{}, "refused"), []Message{{Role: "user", Content: "hi"}})
+	}()
+	time.Sleep(10 * time.Millisecond)
+	r.Chat(context.WithValue(background, whoKey{}, "waiting"), []Message{{Role: "user", Content: "hi"}})
+	<-done
+	if got := strings.Join(inner.order, ","); got != "refused,waiting,refused" {
+		t.Errorf("calls went out as %s, want the waiting call between the refused call's tries", got)
+	}
+}
+
+// A scheduled task's work and a maintenance pass's are marked as background,
+// so their calls take a place.
+func TestScheduledAndMaintenanceWorkIsMarkedBackground(t *testing.T) {
+	db := memDB(t)
+	schedDBMu.Lock()
+	prev := schedDB
+	schedDB = db
+	schedDBMu.Unlock()
+	t.Cleanup(func() {
+		schedDBMu.Lock()
+		schedDB = prev
+		schedDBMu.Unlock()
+	})
+	fired := make(chan bool, 1)
+	RegisterScheduleHandler("test.lane_mark", func(ctx context.Context, _ json.RawMessage) {
+		lane, marked := laneMarked(ctx)
+		fired <- marked && lane == LaneBackground
+	})
+	if _, err := ScheduleTask("test.lane_mark", map[string]int{}, time.Now().Add(-time.Second)); err != nil {
+		t.Fatal(err)
+	}
+	fireDueTasks(context.Background(), db)
+	select {
+	case ok := <-fired:
+		if !ok {
+			t.Error("a scheduled task is not marked background")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("the scheduled task never fired")
+	}
+
+	seen := make(chan bool, 1)
+	saved := maintenanceFuncs
+	t.Cleanup(func() { maintenanceFuncs = saved })
+	RegisterMaintenanceFunc("Housekeeping", "lane_mark_probe", "Probe", "Reads its own lane.", func(ctx context.Context) int {
+		lane, marked := laneMarked(ctx)
+		seen <- marked && lane == LaneBackground
+		return 0
+	})
+	RunMaintenanceFunc(context.Background(), "lane_mark_probe")
+	if !<-seen {
+		t.Error("a maintenance pass is not marked background")
+	}
+}
+
+// The loop's own call waiting for a place is the run waiting: OnWait hears
+// why, and the reply counts the wait apart from the model's time.
+func TestTheLoopReportsWaitingForAPlace(t *testing.T) {
+	placesForTest(t, 1)
+	// No person's call on record from an earlier test: the run would give
+	// way to it first, which is the lanes' wait, not this one.
+	modelUseMu.Lock()
+	modelUses = map[LLMTier]*modelUse{}
+	modelUseMu.Unlock()
+	held := take(t, background)
+	go func() { time.Sleep(60 * time.Millisecond); held() }()
+	app := &AppCore{LLM: &retryLLM{inner: &FakeLLM{Turns: []FakeTurn{{Content: "done", Repeat: true}}}, hosted: true, model: "bedrock/model"}}
+	var whys []string
+	var total time.Duration
+	resp, _, err := app.RunAgentLoop(background, []Message{{Role: "user", Content: "hi"}}, AgentLoopConfig{
+		MaxRounds: 1,
+		OnWait: func(waited time.Duration, why string, done bool) {
+			whys = append(whys, why)
+			if done {
+				total = waited
+			}
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp == nil || resp.LaneWait < 50*time.Millisecond || total != resp.LaneWait {
+		t.Fatalf("the reply does not carry the wait: %+v, heard %s", resp, total)
+	}
+	if len(whys) < 2 || !strings.Contains(whys[0], "background") || whys[len(whys)-1] != "other background work was using it" {
+		t.Errorf("OnWait heard %q", whys)
 	}
 }

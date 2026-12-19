@@ -228,11 +228,13 @@ type AgentLoopConfig struct {
 	// OnStep is called after each LLM round for logging/observability. Optional.
 	OnStep StepCallback
 
-	// OnWait reports the loop giving way to people (the lanes, shared_llm.go):
-	// called when a wait at its own model call passes a moment, then once
-	// with done when the call goes, carrying the whole wait. Nil = nothing
-	// reported. A held run should look held, not slow.
-	OnWait func(waited time.Duration, done bool)
+	// OnWait reports the loop waiting at its own model call: giving way to
+	// people (the lanes, shared_llm.go) or for a place at a hosted model
+	// (shared_llm.go, places). Called while the wait goes on, then once with done
+	// when the call goes, carrying the whole wait; why says what it waits
+	// for, as a clause ("a person is using it"), in the past once done. Nil =
+	// nothing reported. A held run should look held, not slow.
+	OnWait func(waited time.Duration, why string, done bool)
 
 	// OnResponse is called with every LLM response the loop receives, one per
 	// call, including the rescue call that ends a turn at the round cap. The

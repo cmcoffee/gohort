@@ -3,6 +3,8 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -813,7 +815,9 @@ const (
 	// API call, and every run those start. Never held.
 	LaneInteractive RunLane = "interactive"
 	// LaneBackground is nobody waiting: schedules, monitors, maintenance, and
-	// any run nothing marked. Held while people use the model.
+	// any run nothing marked. Held while people use the model. Marked
+	// (the scheduler, a maintenance pass), it also waits for a place at a
+	// hosted model (shared_llm.go, places).
 	LaneBackground RunLane = "background"
 	// LaneLowest gives way to anything at all, people or not: for an agent
 	// whose runs are the least urgent thing on the box.
@@ -829,13 +833,22 @@ func WithRunLane(ctx context.Context, lane RunLane) context.Context {
 
 // RunLaneOf is the lane ctx carries; background when nothing set one.
 func RunLaneOf(ctx context.Context) RunLane {
-	if ctx == nil {
-		return LaneBackground
-	}
-	if l, ok := ctx.Value(runLaneKey{}).(RunLane); ok && l != "" {
+	if l, ok := laneMarked(ctx); ok {
 		return l
 	}
 	return LaneBackground
+}
+
+// laneMarked is the lane something set on ctx, and false when nothing did.
+// Unmarked reads as background for the lanes, but a place for a hosted call
+// (shared_llm.go, places) is taken only by work marked as background, because much
+// of what a person waits on is never marked at all.
+func laneMarked(ctx context.Context) (RunLane, bool) {
+	if ctx == nil {
+		return "", false
+	}
+	l, ok := ctx.Value(runLaneKey{}).(RunLane)
+	return l, ok && l != ""
 }
 
 // The waits. A turn makes its calls with tool work between them, so a lane
@@ -1461,4 +1474,186 @@ func AskQuick(ctx context.Context, q QuickChoice) (string, bool) {
 		return "", false
 	}
 	return ask(ctx, q)
+}
+
+// Places for background calls to a hosted model.
+//
+// A local model has a queue of its own (the Ollama and llama.cpp/vLLM
+// schedulers), so calls past its slots wait their turn there. A hosted one
+// (Bedrock, Anthropic, OpenAI and the like) has only the provider's quota:
+// every call goes out at once, and past the quota the provider refuses it.
+// Agents scheduled for the same minute all start then, and twenty runs each
+// sending a round at once met the quota together, retried together and were
+// refused together, while people's chats on the same model met it too.
+//
+// So work nobody is waiting on, the background and lowest lanes MARKED as
+// such where unattended work starts (the scheduler, a maintenance pass), takes
+// a place before a call to a hosted model goes out, and gives it back when the
+// call ends: at most hostedBackgroundLimit at once per model, the rest waiting
+// in the order they came. A call nothing marked is not held, because much of
+// what a person waits on (an assist, an autofill) is unmarked; and a call with
+// little time left on its own deadline is not held either (laneDeadlineFloor),
+// as at the lanes. A place is held for one attempt, not across a retry's wait,
+// so a call refused and waiting to try again leaves its place to another.
+
+const tuneHostedBackground = "tune_hosted_background_calls"
+
+func init() {
+	RegisterTunable(TunableSpec{
+		Key: tuneHostedBackground, Category: "Model calls",
+		Label: "Background calls to a hosted model at once",
+		Help:  "How many calls from schedules, monitors and maintenance go out to one hosted model (Bedrock, Anthropic, OpenAI and the like) at once; the rest wait their turn. People's calls never wait. 0 = no limit.",
+		Detail: "Many agents scheduled for the same time all start then, and together they can pass the provider's quota, which then refuses calls, people's included. " +
+			"Set this from your quota: a round of an agent sends tens of thousands of tokens and takes tens of seconds, so 4 at once is roughly 8 to 24 calls a minute. " +
+			"Local models are not affected: they queue at their own slots.",
+		Kind: KindInt, Default: 4, Min: 0, Max: 64,
+	})
+}
+
+// hostedBackgroundLimit is how many background calls go out to one hosted
+// model at once; 0 or less is no limit. A variable so a test can set it.
+var hostedBackgroundLimit = func() int { return TuneInt(tuneHostedBackground) }
+
+// slotTick is how often a waiting call reports its wait and looks for a place
+// a raised limit has opened. A variable so a test can shorten it.
+var slotTick = 2 * time.Second
+
+// slotQueue is one model's places: how many are out, and who waits, first
+// first.
+type slotQueue struct {
+	out     int
+	waiting []chan struct{}
+}
+
+var (
+	slotMu     sync.Mutex
+	slotQueues = map[string]*slotQueue{}
+)
+
+// pump hands free places to whoever has waited longest. slotMu held.
+func (q *slotQueue) pump(limit int) {
+	for len(q.waiting) > 0 && (limit <= 0 || q.out < limit) {
+		q.out++
+		close(q.waiting[0])
+		q.waiting = q.waiting[1:]
+	}
+}
+
+// release gives a place back, once however often it is called.
+func (q *slotQueue) release() func() {
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			limit := hostedBackgroundLimit()
+			slotMu.Lock()
+			q.out--
+			q.pump(limit)
+			slotMu.Unlock()
+		})
+	}
+}
+
+// slotWaitKey carries what a call reports while it waits for a place.
+type slotWaitKey struct{}
+
+// slotWaitReport is told how long a call has waited and why, on each tick
+// while it waits and once with done when it goes.
+type slotWaitReport func(waited time.Duration, why string, done bool)
+
+// withSlotWait has the calls under ctx report a wait for a place to report.
+func withSlotWait(ctx context.Context, report slotWaitReport) context.Context {
+	return context.WithValue(ctx, slotWaitKey{}, report)
+}
+
+// slotWaitWhy is the reason a wait reports: how many are ahead while it
+// lasts, and what it waited for once it is over.
+func slotWaitWhy(ahead int, done bool) string {
+	switch {
+	case done:
+		return "other background work was using it"
+	case ahead == 0:
+		return "other background work is using it, and this call is next"
+	case ahead == 1:
+		return "1 background call is ahead of this one"
+	}
+	return fmt.Sprintf("%d background calls are ahead of this one", ahead)
+}
+
+// heldForPlace reports whether a call under ctx takes a place: work marked as
+// nobody waiting on it, with time on its deadline to spare.
+func heldForPlace(ctx context.Context) bool {
+	lane, marked := laneMarked(ctx)
+	if !marked || lane == LaneInteractive {
+		return false
+	}
+	if dl, ok := ctx.Deadline(); ok && time.Until(dl) <= laneDeadlineFloor {
+		return false
+	}
+	return true
+}
+
+// awaitHostedPlace takes a place for one call to model, waiting for one when
+// they are all out, and returns what gives it back. A call that takes no
+// place gets a release that does nothing. A cancelled context ends the wait
+// with its error, and leaves no place taken.
+func awaitHostedPlace(ctx context.Context, model string) (func(), error) {
+	limit := hostedBackgroundLimit()
+	if limit <= 0 || !heldForPlace(ctx) {
+		return func() {}, nil
+	}
+	slotMu.Lock()
+	q := slotQueues[model]
+	if q == nil {
+		q = &slotQueue{}
+		slotQueues[model] = q
+	}
+	// Places a raised limit opened go to those already waiting first, so a
+	// call arriving now never goes ahead of them.
+	q.pump(limit)
+	if q.out < limit {
+		q.out++
+		slotMu.Unlock()
+		return q.release(), nil
+	}
+	mine := make(chan struct{})
+	q.waiting = append(q.waiting, mine)
+	ahead := len(q.waiting) - 1
+	slotMu.Unlock()
+
+	report, _ := ctx.Value(slotWaitKey{}).(slotWaitReport)
+	Log("[llm.slots] a background call to %s waits for a place: all %d are out, %d calls ahead of it", model, limit, ahead)
+	start := time.Now()
+	tick := time.NewTicker(slotTick)
+	defer tick.Stop()
+	for {
+		select {
+		case <-mine:
+			waited := time.Since(start)
+			if report != nil {
+				report(waited, slotWaitWhy(0, true), true)
+			}
+			Debug("[llm.slots] a background call to %s waited %s for a place", model, waited.Round(100*time.Millisecond))
+			return q.release(), nil
+		case <-ctx.Done():
+			slotMu.Lock()
+			if i := slices.Index(q.waiting, mine); i >= 0 {
+				q.waiting = slices.Delete(q.waiting, i, i+1)
+			} else {
+				// Given a place as it gave up: pass the place on.
+				q.out--
+				q.pump(hostedBackgroundLimit())
+			}
+			slotMu.Unlock()
+			return nil, ctx.Err()
+		case <-tick.C:
+			limit := hostedBackgroundLimit()
+			slotMu.Lock()
+			q.pump(limit) // a limit raised meanwhile lets more go
+			ahead := slices.Index(q.waiting, mine)
+			slotMu.Unlock()
+			if ahead >= 0 && report != nil {
+				report(time.Since(start), slotWaitWhy(ahead, false), false)
+			}
+		}
+	}
 }

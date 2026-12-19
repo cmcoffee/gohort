@@ -511,7 +511,10 @@ func fireDueTasks(ctx context.Context, db Database) {
 					schedDBMu.Unlock()
 				}
 			}()
-			handler(ctx, t.Payload)
+			// Nobody is waiting on a fired task: its model calls take a
+			// place at a hosted model (shared_llm.go, places). A handler running
+			// something a person waits on marks that itself, deeper.
+			handler(WithRunLane(ctx, LaneBackground), t.Payload)
 		}()
 	}
 }

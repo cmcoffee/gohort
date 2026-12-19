@@ -1742,8 +1742,12 @@ type retryLLM struct {
 	// place (LLMProviderConfig.NoImages, the image gate in llm.go).
 	noImages bool
 	// model names the model this client calls, provider/model: the subject of
-	// what it learns per model (imagesSubject).
+	// what it learns per model (imagesSubject), and the queue its background
+	// calls wait in when it is hosted.
 	model string
+	// hosted: a provider's model rather than one on hardware the deployment
+	// shares, so background calls to it take a place (shared_llm.go, places).
+	hosted bool
 	// What it learns of the model's pictures are request fields
 	// (request_adapt.go) with the model as their subject (imagesSubject):
 	// that it takes none (learnNoImages), and how many it takes in one
@@ -1966,6 +1970,19 @@ func (r *retryLLM) SystemOne(ctx context.Context, req map[string]any) (int, []by
 	return 0, nil, nil
 }
 
+// awaitPlace takes a place for one attempt at a hosted model, for work
+// nobody waits on (shared_llm.go, places). Giving up waiting is not retried.
+func (r *retryLLM) awaitPlace(ctx context.Context) (func(), error) {
+	if !r.hosted {
+		return func() {}, nil
+	}
+	release, err := awaitHostedPlace(ctx, r.model)
+	if err != nil {
+		return nil, &nonRetryableError{err}
+	}
+	return release, nil
+}
+
 func (r *retryLLM) Chat(ctx context.Context, messages []Message, opts ...ChatOption) (*Response, error) {
 	return r.chat(ctx, messages, opts...)
 }
@@ -1974,6 +1991,11 @@ func (r *retryLLM) chat(ctx context.Context, messages []Message, opts ...ChatOpt
 	ctx = r.withOverride(ctx)
 	messages = r.withinImageLimit(ctx, r.withoutImages(ctx, messages))
 	resp, err := doWithRetry(ctx, LLMMaxRetries(), opts, func() (*Response, error) {
+		release, err := r.awaitPlace(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 		// First attempt: original opts, original messages.
 		resp, err := r.inner.Chat(ctx, messages, opts...)
 		if r.peerRefused(err) {
@@ -2065,6 +2087,11 @@ func (r *retryLLM) chatStream(ctx context.Context, messages []Message, handler S
 		// unless the caller supplied the reset that makes it safe.
 		handlerCalled = false
 		chunks = 0
+		release, err := r.awaitPlace(ctx)
+		if err != nil {
+			return nil, err
+		}
+		defer release()
 		resp, err := r.inner.ChatStream(ctx, messages, wrappedHandler, opts...)
 		// A peer refusing the credential is caught before the transience rules
 		// see it, because a 401 is not transient and would otherwise end the
@@ -2566,7 +2593,8 @@ func NewLLMFromConfig(cfg LLMProviderConfig) (LLM, error) {
 	}
 
 	return &retryLLM{inner: inner, maxRetries: 5, peer: peerName, noImages: cfg.NoImages,
-		model: strings.ToLower(strings.TrimSpace(cfg.Provider)) + "/" + chFirstNonEmpty(strings.TrimSpace(cfg.Model), "(provider default)")}, nil
+		model:  strings.ToLower(strings.TrimSpace(cfg.Provider)) + "/" + chFirstNonEmpty(strings.TrimSpace(cfg.Model), "(provider default)"),
+		hosted: peerName == "" && !ProviderIsLocal(cfg.Provider)}, nil
 }
 
 // ModelChoice is one model a provider offers, as the Model field's picker

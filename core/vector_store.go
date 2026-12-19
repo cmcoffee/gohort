@@ -1554,6 +1554,10 @@ func RunMaintenanceFunc(ctx context.Context, key string) int {
 		// The key on the context is what lets a pass report progress
 		// without every pass's signature knowing about progress.
 		ctx = context.WithValue(ctx, maintenanceKeyCtx{}, key)
+		// A pass is bulk work over a store, whoever pressed its button: its
+		// model calls take a place at a hosted model (shared_llm.go, places), and
+		// its progress line is what shows it alive meanwhile.
+		ctx = WithRunLane(ctx, LaneBackground)
 		ctx, cancel := context.WithCancel(ctx)
 		defer cancel()
 		maintenanceProgress.mu.Lock()
