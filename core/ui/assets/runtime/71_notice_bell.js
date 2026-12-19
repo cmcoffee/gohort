@@ -54,15 +54,24 @@
     var btn = el('button', {
       class: 'ui-bell', type: 'button', title: 'Notifications', 'aria-label': 'Notifications'
     }, [uiBellGlyph(), count]);
-    var panel = el('div', {class: 'ui-bell-panel', style: 'display:none'});
     wrap.appendChild(btn);
-    wrap.appendChild(panel);
+    // The list is a uiDropdown panel: placed over everything, closed by a
+    // click elsewhere, Escape or a scroll, and off the page while closed.
+    // panel is its box while it is open; the newest list is kept so the box
+    // can be filled the moment it opens.
+    var panel = null, shown = [];
+    var dropdown = window.uiDropdown(btn, {role: 'dialog', align: 'right', label: 'Notifications', wire: false,
+      className: 'ui-bell-panel',
+      fill: function(box) { panel = box; render(shown); },
+      onClose: function() { panel = null; }});
 
     function post(url) {
       return fetch(url, {method: 'POST'}).then(load).catch(function() {});
     }
 
     function render(items) {
+      shown = items;
+      if (!panel) return;
       panel.innerHTML = '';
       var head = el('div', {class: 'ui-bell-head'}, ['Notifications']);
       if (items.length) {
@@ -103,7 +112,7 @@
             if (it.kind === 'blocked' && window.uiOpenPanel && ev.button === 0 &&
                 !(ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey)) {
               ev.preventDefault();
-              panel.style.display = 'none';
+              dropdown.close();
               window.uiOpenPanel({url: link, title: 'Pending Requests', item: true});
               setTimeout(load, 500);
             }
@@ -171,15 +180,11 @@
       });
     }
 
-    btn.onclick = function(ev) {
-      ev.stopPropagation();
-      var open = panel.style.display !== 'none';
-      panel.style.display = open ? 'none' : 'block';
-      if (!open) { load(); }
+    btn.onclick = function() {
+      if (dropdown.isOpen()) { dropdown.close(); return; }
+      dropdown.open();
+      load();
     };
-    document.addEventListener('click', function(ev) {
-      if (!wrap.contains(ev.target)) { panel.style.display = 'none'; }
-    });
 
     load();
     // Slower than the live pill's ten seconds on purpose. The pill answers

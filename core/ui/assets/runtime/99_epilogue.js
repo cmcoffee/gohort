@@ -875,9 +875,7 @@
       // the paint. Nothing sits to its right, so the reserved width is free.
       var liveBtn = el('button', {class: 'ui-live-pill', title: 'Active sessions across all apps', style: 'visibility:hidden'},
         [el('span', {class: 'ui-live-dot'}), el('span', {class: 'ui-live-text'}, ['Live'])]);
-      var liveMenu = el('div', {class: 'ui-live-menu', style: 'display:none'});
       liveWrap.appendChild(liveBtn);
-      liveWrap.appendChild(liveMenu);
       header.appendChild(liveWrap);
       // Notifications — the same shape as the pill beside it, and beside it for
       // the same reason: what is happening now, and what happened while you
@@ -901,6 +899,7 @@
       // under the list says so whatever is in it, so a person knows their own
       // is masked the same way to everyone else.
       function renderLiveMenu() {
+        if (!liveMenu) return;
         liveMenu.innerHTML = '';
         if (!liveItems.length) liveMenu.appendChild(el('div', {class: 'ui-live-empty'}, ['No active sessions.']));
         liveItems.forEach(renderLiveRow);
@@ -1024,7 +1023,7 @@
           // The tooltip carries what no color can: a dot is not readable to
           // everyone, and half a dot is less readable than a whole one.
           liveBtn.title = liveTitle(fg, bg, items.length - running.length);
-          if (liveMenu.style.display !== 'none') renderLiveMenu();
+          if (liveDropdown.isOpen()) renderLiveMenu();
         }).catch(function(){});
       }
       // An open menu re-reads the set every 2s. The change feed moves only
@@ -1032,26 +1031,30 @@
       // tool and latest line are none of those, so the menu sat on the moment
       // it opened. Only while it is open and the tab is shown: that is one
       // person watching.
+      //
+      // The menu is the shared dropdown, which closes it on a click elsewhere,
+      // Escape and a scroll, and takes it off the page when it does. Every one
+      // of those ends in its onClose, so the tick stops however it closed.
+      var liveMenu = null; // the open menu's box, while it is open
       var liveMenuTimer = null;
+      function stopLiveTick() {
+        liveMenu = null;
+        if (liveMenuTimer) { clearInterval(liveMenuTimer); liveMenuTimer = null; }
+      }
+      var liveDropdown = window.uiDropdown(liveBtn, {role: 'dialog', align: 'right', label: 'Work running now', wire: false,
+        className: 'ui-live-menu', fill: function(box) { liveMenu = box; renderLiveMenu(); }, onClose: stopLiveTick});
       function openLiveMenu() {
-        renderLiveMenu();
-        liveMenu.style.display = '';
+        liveDropdown.open();
         if (!liveMenuTimer) {
           liveMenuTimer = setInterval(function() { if (!document.hidden) refreshLive(); }, 2000);
         }
       }
       function closeLiveMenu() {
-        liveMenu.style.display = 'none';
-        if (liveMenuTimer) { clearInterval(liveMenuTimer); liveMenuTimer = null; }
+        liveDropdown.close();
       }
-      liveBtn.addEventListener('click', function(ev) {
-        ev.stopPropagation();
-        if (liveMenu.style.display === 'none') openLiveMenu();
-        else closeLiveMenu();
-      });
-      document.addEventListener('click', function(ev) {
-        if (liveMenu.style.display === 'none') return;
-        if (!liveWrap.contains(ev.target)) closeLiveMenu();
+      liveBtn.addEventListener('click', function() {
+        if (liveDropdown.isOpen()) closeLiveMenu();
+        else openLiveMenu();
       });
       refreshLive();
       // The change feed (/api/changes, core/changes): one long poll per page,

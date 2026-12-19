@@ -566,3 +566,40 @@ func TestAStepsWordsKeepAGapBeforeItsTime(t *testing.T) {
 		t.Error("a step's words have no gap before its time")
 	}
 }
+
+// The bell, the Live menu and a pipeline's suggestions are uiDropdowns: the
+// dropdown places them over everything (they used to sit at z-index 50 and
+// 60 inside the header and the form, clipped by what held them and under any
+// open dialog), closes them, and takes them off the page. So nothing in the
+// stylesheet places them, and none of them listens for a click elsewhere on
+// its own.
+func TestTheHeaderAndSuggestionMenusAreDropdowns(t *testing.T) {
+	for _, m := range []struct{ file, class string }{
+		{"71_notice_bell.js", "ui-bell-panel"},
+		{"99_epilogue.js", "ui-live-menu"},
+		{"40_pipeline_panel.js", "ui-pl-prefill-menu"},
+	} {
+		src := readRuntimeFile(t, m.file)
+		at := strings.Index(src, "className: '"+m.class+"'")
+		if at < 0 {
+			t.Errorf("%s: .%s is not the class of a uiDropdown", m.file, m.class)
+			continue
+		}
+		if open := strings.LastIndex(src[:at], "window.uiDropdown("); open < 0 || at-open > 300 {
+			t.Errorf("%s: .%s is not made by window.uiDropdown", m.file, m.class)
+		}
+		rule := cssRule(t, ".ui-dropdown."+m.class)
+		for _, prop := range []string{"position:", "top:", "left:", "right:", "z-index:"} {
+			if strings.Contains(rule, prop) {
+				t.Errorf(".%s sets %s: placement belongs to the dropdown", m.class, prop)
+			}
+		}
+	}
+	if strings.Contains(readRuntimeFile(t, "71_notice_bell.js"), "document.addEventListener('click'") {
+		t.Error("the bell still listens for a click elsewhere itself; the dropdown does that")
+	}
+	pl := readRuntimeFile(t, "40_pipeline_panel.js")
+	if strings.Contains(pl, "prefillMenu.style.display") || strings.Contains(pl, "ui-pl-prefill-item") {
+		t.Error("the suggestions are still shown, hidden or drawn by hand")
+	}
+}

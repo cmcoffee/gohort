@@ -183,10 +183,11 @@
         }
         return cfg.fields && cfg.fields[0] && cfg.fields[0].name;
       })();
-      // Popover that hosts an array of suggestions to pick from.
-      // Hidden until a list response lands; click any item to fill
-      // the target input. Click outside to dismiss.
-      var prefillMenu = el('div', {class: 'ui-pl-prefill-menu', style: 'display:none'});
+      // The suggestions to pick from, a uiDropdown under the button: opened
+      // when a list arrives, closed by a pick (which fills the target input),
+      // a click elsewhere or Escape.
+      var prefillItems = [];
+      var prefillMenu = null;
       var prefillWrap = el('div', {class: 'ui-pl-prefill-wrap'});
       var prefillRun = null; // {busy, ctl} while a suggestion is being fetched
       prefillBtn = el('button', {
@@ -228,7 +229,7 @@
               }
             } catch (_) {}
             if (arr && arr.length) {
-              prefillMenu.innerHTML = '';
+              prefillItems = [];
               // Field overrides let apps point at their own response
               // shape (one app returns {question, hook}; another
               // returns {topic, text}; etc.). Without overrides,
@@ -245,16 +246,11 @@
                   hook  = hField ? s[hField] : (s.hook || s.description || s.summary);
                 }
                 if (!label) return;
-                var children = [el('div', {class: 'ui-pl-prefill-item-q'}, [label])];
-                if (hook) children.push(el('div', {class: 'ui-pl-prefill-item-hook'}, [hook]));
-                var fillValue = label;
-                var item = el('div', {class: 'ui-pl-prefill-item', onclick: function() {
-                  if (target && formInputs[target]) formInputs[target].value = fillValue;
-                  prefillMenu.style.display = 'none';
-                }}, children);
-                prefillMenu.appendChild(item);
+                prefillItems.push({label: String(label), detail: hook ? String(hook) : '', onClick: function() {
+                  if (target && formInputs[target]) formInputs[target].value = label;
+                }});
               });
-              prefillMenu.style.display = '';
+              if (prefillItems.length) { prefillMenu.close(); prefillMenu.open(); }
               return;
             }
             if (t && target && formInputs[target]) formInputs[target].value = t;
@@ -274,14 +270,10 @@
         label || 'Suggest',
       ]);
       prefillWrap.appendChild(prefillBtn);
-      prefillWrap.appendChild(prefillMenu);
+      prefillMenu = window.uiDropdown(prefillBtn, {wire: false, align: 'right', label: 'Suggestions',
+        className: 'ui-pl-prefill-menu', items: function() { return prefillItems; }});
       if (first && formActions.firstChild) formActions.insertBefore(prefillWrap, formActions.firstChild);
       else formActions.appendChild(prefillWrap);
-      // Dismiss on outside click.
-      document.addEventListener('click', function(ev) {
-        if (prefillMenu.style.display === 'none') return;
-        if (!prefillWrap.contains(ev.target)) prefillMenu.style.display = 'none';
-      });
     }
     if (cfg.prefill_url) {
       addPrefill(cfg.prefill_url, cfg.prefill_label, false);

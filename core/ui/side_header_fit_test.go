@@ -106,7 +106,7 @@ func TestLiveMenuRowKeepsItsLabel(t *testing.T) {
 // scroll to it. A 320px floor is wider than a 320px phone has left after the
 // header's padding.
 func TestLiveMenuFitsANarrowViewport(t *testing.T) {
-	menu := cssRule(t, ".ui-live-menu")
+	menu := cssRule(t, ".ui-dropdown.ui-live-menu")
 	for _, want := range []string{"min-width: min(320px", "max-width: min(480px"} {
 		if !strings.Contains(menu, want) {
 			t.Errorf("the menu's width is not capped against the viewport (%s)", want)
@@ -140,12 +140,15 @@ func TestAnOpenLiveMenuKeepsItsRowsMoving(t *testing.T) {
 			t.Errorf("opening the menu should start a 2s re-read while the tab is shown; missing %q", want)
 		}
 	}
-	if !strings.Contains(body("closeLiveMenu"), "clearInterval(liveMenuTimer)") {
+	if !strings.Contains(body("stopLiveTick"), "clearInterval(liveMenuTimer)") {
 		t.Error("closing the menu should stop the re-read")
 	}
-	// Every way the menu closes goes through closeLiveMenu: a hide written
-	// anywhere else leaves the tick running behind a closed menu.
-	if n := strings.Count(src, "liveMenu.style.display = 'none'"); n != 1 {
-		t.Errorf("the menu is hidden in %d places; only closeLiveMenu should hide it", n)
+	// The menu is a uiDropdown, and every way one closes (a click elsewhere,
+	// Escape, a scroll, the pill) ends in its onClose: the tick stops there.
+	if !strings.Contains(src, "onClose: stopLiveTick") {
+		t.Error("the dropdown's close does not stop the tick")
+	}
+	if strings.Contains(src, "liveMenu.style.display") {
+		t.Error("the menu is shown or hidden by hand; the dropdown does that")
 	}
 }
