@@ -17,6 +17,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appagents"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // The page lists and saves the submitters: an agent stored as curator by an
@@ -198,5 +199,69 @@ func TestACheckedSubmissionMarksWhatTheCheckFoundItReplaces(t *testing.T) {
 	}
 	if chunks := f.T.docChunks(f.c, "doc-old"); len(chunks) == 0 || chunks[0].Reason != RetireSuperseded {
 		t.Errorf("the older document should be marked: %+v", chunks)
+	}
+}
+
+// A document replaced under its title keeps the version it replaced, as its
+// older version; only the last one is kept, so a report replaced on every
+// run does not pile up; and removing the document takes its kept version
+// with it rather than bringing that back.
+func TestAReplacedDocumentKeepsItsLastVersion(t *testing.T) {
+	savedVec := VectorDB
+	VectorDB = &DBase{Store: kvlite.MemStore()}
+	InvalidateChunkCache()
+	t.Cleanup(func() { VectorDB = savedVec; InvalidateChunkCache() })
+	c := Collection{ID: "notes", Owner: "u", Name: "Notes"}
+	paste := func(title, text string) pasteResult {
+		t.Helper()
+		res, err := pasteIntoCollection(context.Background(), VectorDB, c, title, text)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return res
+	}
+	text := func(doc string) (string, []EmbeddedChunk) {
+		chunks := ChunksWhere(VectorDB, func(x EmbeddedChunk) bool { return x.ReportID == doc })
+		var b strings.Builder
+		for _, ch := range chunks {
+			b.WriteString(ch.Text)
+		}
+		return b.String(), chunks
+	}
+	first := paste("Runbook", "Restart the service with the blue button, then wait.")
+	if first.Replaced {
+		t.Fatal("a first paste replaced something")
+	}
+	if got, _ := text(priorVersionID(first.ID)); got != "" {
+		t.Fatalf("a first paste kept a version: %q", got)
+	}
+	second := paste("Runbook", "Restart the service with the green button, then wait.")
+	if !second.Replaced || second.ID != first.ID {
+		t.Fatalf("the second paste: %+v", second)
+	}
+	kept, chunks := text(priorVersionID(first.ID))
+	if !strings.Contains(kept, "blue button") || strings.Contains(kept, "green") {
+		t.Fatalf("the kept version: %q", kept)
+	}
+	for _, ch := range chunks {
+		if ch.Reason != RetireSuperseded || ch.Successor != first.ID || ch.Source != collectionSource(c.ID) {
+			t.Fatalf("the kept version is not marked as the document's older version: %+v", ch)
+		}
+	}
+	if cur, _ := text(first.ID); !strings.Contains(cur, "green button") || strings.Contains(cur, "blue") {
+		t.Fatalf("the current version: %q", cur)
+	}
+	paste("Runbook", "Restart the service with the red button, then wait.")
+	if kept, _ := text(priorVersionID(first.ID)); !strings.Contains(kept, "green") || strings.Contains(kept, "blue") {
+		t.Errorf("only the last version is kept: %q", kept)
+	}
+	// A title that reads like the kept version's name is its own document.
+	if other := paste("Runbook prior", "A different note about the old runbook."); other.Replaced || other.ID == priorVersionID(first.ID) {
+		t.Errorf("a title took the kept version's place: %+v", other)
+	}
+	DeleteReportChunks(VectorDB, first.ID)
+	forgetSuccessorIn(VectorDB, c, first.ID)
+	if kept, _ := text(priorVersionID(first.ID)); kept != "" {
+		t.Errorf("a removed document's kept version came back: %q", kept)
 	}
 }

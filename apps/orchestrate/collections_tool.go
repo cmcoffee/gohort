@@ -408,11 +408,10 @@ func collectionsListTool() ChatTool {
 			}
 			saveCollection(sess.DB, c)
 			Log("[orchestrate.collections] user=%q add_text %q (%s) into collection %q (%d chunks, replaced=%v)", sess.Username, res.Name, res.Format, c.ID, res.Chunks, res.Replaced)
-			verb := "Added"
 			if res.Replaced {
-				verb = "Replaced"
+				return fmt.Sprintf("Replaced document %q (%s, %d chunks) in the collection; doc_id %s. The version it replaced is kept as its older version.", res.Name, res.Format, res.Chunks, res.ID), nil
 			}
-			return fmt.Sprintf("%s document %q (%s, %d chunks) in the collection; doc_id %s.", verb, res.Name, res.Format, res.Chunks, res.ID), nil
+			return fmt.Sprintf("Added document %q (%s, %d chunks) in the collection; doc_id %s.", res.Name, res.Format, res.Chunks, res.ID), nil
 		},
 	})
 
@@ -474,11 +473,10 @@ func collectionsListTool() ChatTool {
 			}
 			saveCollection(sess.DB, c)
 			Log("[orchestrate.collections] user=%q add_file %q as %q into collection %q (%d chars, %d chunks, replaced=%v)", sess.Username, src.Name, res.Name, c.ID, res.Chars, res.Chunks, res.Replaced)
-			verb := "Added"
 			if res.Replaced {
-				verb = "Replaced"
+				return fmt.Sprintf("Replaced document %q (%d chunks) in the collection; doc_id %s. The version it replaced is kept as its older version.", res.Name, res.Chunks, res.ID), nil
 			}
-			return fmt.Sprintf("%s document %q (%d chunks) in the collection; doc_id %s.", verb, res.Name, res.Chunks, res.ID), nil
+			return fmt.Sprintf("Added document %q (%d chunks) in the collection; doc_id %s.", res.Name, res.Chunks, res.ID), nil
 		},
 	})
 
@@ -596,7 +594,7 @@ func addFileToCollection(ctx context.Context, db Database, c Collection, title s
 		}
 	}
 	reportID := docReportPrefix("file", by) + c.ID + "-" + slugForReportID(title)
-	replaced := countReportChunks(db, reportID) > 0
+	replaced := keepPriorVersion(db, c, reportID)
 	doc := "## " + title + "\n\n" + text
 	if isPDFUpload(mime, src.Name) {
 		IngestPagedReport(ctx, db, collectionSource(c.ID), reportID, doc)

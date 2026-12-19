@@ -974,7 +974,8 @@ const pasteMinChars = 20
 // what plain prose is. The title is the document's handle — its reportID is
 // derived from it — so pasting again under the same title replaces the
 // document instead of adding a second copy. That is what makes a collection
-// a place to keep a note that changes, rather than a pile of its versions.
+// a place to keep a note that changes, rather than a pile of its versions;
+// the one it replaced is kept as its older version (keepPriorVersion).
 //
 // by names who added it when that is not a person by hand: "agent" for an
 // agent adding to an app's collection, whose document is the app's data and
@@ -998,7 +999,7 @@ func pasteIntoCollection(ctx context.Context, chunkDB Database, c Collection, ti
 		format = "json"
 	}
 	reportID := docReportPrefix("paste", by) + c.ID + "-" + slugForReportID(title)
-	replaced := countReportChunks(chunkDB, reportID) > 0
+	replaced := keepPriorVersion(chunkDB, c, reportID)
 	chunks := IngestDocument(ctx, chunkDB, collectionSource(c.ID), reportID, title, "## "+title+"\n\n"+text)
 	return pasteResult{ID: reportID, Name: title, Chunks: chunks, Format: format, Replaced: replaced}, nil
 }

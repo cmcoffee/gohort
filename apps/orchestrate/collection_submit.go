@@ -127,6 +127,37 @@ func (T *OrchestrateApp) markSuperseded(c Collection, doc, by string) bool {
 	return true
 }
 
+// keepPriorVersion moves doc's passages in c to its kept prior version,
+// marked as an older version of doc, before a replace (a paste or a file
+// under the same title) writes the new ones. A replace kept nothing before, so a
+// pasted runbook overwritten by mistake was gone. One version is kept, the
+// last: a report replaced on a schedule would otherwise keep a copy per run.
+// The passages are relabelled where they are, vectors and all, so nothing is
+// copied or embedded again. Reports
+// whether doc had passages to keep, which is whether this is a replace.
+func keepPriorVersion(db Database, c Collection, doc string) bool {
+	source := collectionSource(c.ID)
+	cur := ChunksWhere(db, func(x EmbeddedChunk) bool { return x.ReportID == doc && x.Source == source })
+	if len(cur) == 0 {
+		return false
+	}
+	prior := priorVersionID(doc)
+	DeleteChunksWhere(db, func(x EmbeddedChunk) bool { return x.ReportID == prior && x.Source == source })
+	now := time.Now()
+	for i := range cur {
+		cur[i].ReportID = prior
+		cur[i].Reason, cur[i].Successor, cur[i].RetiredAt = RetireSuperseded, doc, now
+	}
+	PutChunks(db, cur)
+	return true
+}
+
+// priorVersionID is the id doc's kept prior version is stored under. "~" is
+// in no title's slug (slugForReportID keeps letters, digits and "-"), so no
+// document of its own can be given this id; and it needs no escaping in the
+// address a document is removed by.
+func priorVersionID(doc string) string { return doc + "~prior" }
+
 // clearSuperseded makes doc in c current again.
 func (T *OrchestrateApp) clearSuperseded(c Collection, doc string) {
 	chunks := T.docChunks(c, doc)
@@ -150,6 +181,11 @@ func (T *OrchestrateApp) forgetSuccessor(c Collection, removed string) {
 // a tool with no app at hand.
 func forgetSuccessorIn(db Database, c Collection, removed string) {
 	source := collectionSource(c.ID)
+	// Its kept prior version goes with it: that is the same document's past,
+	// not another document it displaced, and made current it would bring back
+	// what was just removed.
+	prior := priorVersionID(removed)
+	DeleteChunksWhere(db, func(x EmbeddedChunk) bool { return x.ReportID == prior && x.Source == source })
 	var changed []EmbeddedChunk
 	for _, ch := range ChunksWhere(db, func(x EmbeddedChunk) bool {
 		return x.Reason == RetireSuperseded && x.Successor == removed && x.Source == source

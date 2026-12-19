@@ -99,10 +99,14 @@ func TestAFileInTheWorkspaceGoesIntoTheCollection(t *testing.T) {
 		t.Fatal("the keeper of a collection cannot add a file to it")
 	}
 	sess := &ToolSession{Username: "user1", DB: udb, WorkspaceDir: ws}
+	// The collection's current documents: an older version a replace kept
+	// is not one of them.
 	docs := func() map[string]int {
 		out := map[string]int{}
 		for _, ch := range ChunksWhere(VectorDB, func(x EmbeddedChunk) bool { return x.Source == collectionSource("col-a") }) {
-			out[ch.ReportID]++
+			if ch.Reason != RetireSuperseded {
+				out[ch.ReportID]++
+			}
 		}
 		return out
 	}
@@ -124,6 +128,9 @@ func TestAFileInTheWorkspaceGoesIntoTheCollection(t *testing.T) {
 	}
 	if !strings.HasPrefix(got, "Replaced") || len(docs()) != 1 {
 		t.Errorf("the same file again should replace it: %s, %v", got, docs())
+	}
+	if countReportChunks(VectorDB, priorVersionID("file-col-a-report-md")) == 0 {
+		t.Error("the version a file replaced was not kept")
 	}
 	if _, err := add.Handler(map[string]any{"path": "report.md", "title": "Q3 report"}, sess); err != nil {
 		t.Fatal(err)

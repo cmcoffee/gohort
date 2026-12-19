@@ -72,7 +72,9 @@ func TestClipTempPath(t *testing.T) {
 		if !strings.HasPrefix(filepath.Base(p), "phantom-vid-") && name != "../.." {
 			t.Errorf("%q should keep a temp name: %s", name, p)
 		}
-		if strings.Contains(p, "..") && name == "../.." {
+		// The file sits in the directory it was given: a name of dots is a
+		// file name ("-...mp3"), not a step up out of it.
+		if name == "../.." && (filepath.Clean(p) != p || !strings.HasPrefix(filepath.Base(filepath.Dir(p)), "gohort-clip-")) {
 			t.Errorf("a name must not climb out of its directory: %s", p)
 		}
 		removeClip(p)
@@ -85,6 +87,7 @@ func TestSafeClipName(t *testing.T) {
 		{"a/b\\c:d", "a-b-c-d"},
 		{"line\nbreak", "line break"},
 		{"..hidden", "hidden"},
+		{"../..", "-.."},
 		{"", ""},
 	}
 	for _, c := range cases {

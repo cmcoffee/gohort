@@ -999,13 +999,21 @@ func sweepFacts(db Database, namespace string, chat FactChatFunc) {
 		}
 		mergedGroups++
 	}
-	// Drops are clear junk: hard-delete, no tombstone. A junk note has nothing a
-	// future recall would want to explain, so it earns no history record.
+	// Drops are retired, not deleted: the sweep is a model's judgement, made
+	// with nobody watching, so what it took away keeps a record ("removed by a
+	// memory sweep") for as long as any other retired fact, and recall can
+	// still say it was there. Retention deletes it after that.
+	// Read from the store, not the list: a fact this sweep has just merged is
+	// retired there already, and keeps the merge's record.
+	now := time.Now()
 	for _, n := range drop {
-		if n >= 1 && n <= len(facts) {
-			if ForgetMemoryFactByID(db, namespace, facts[n-1].ID) {
-				removed++
-			}
+		if n < 1 || n > len(facts) {
+			continue
+		}
+		var cur MemoryFact
+		if db.Get(MemoryFactsTable, factDBKey(namespace, facts[n-1].ID), &cur) && !cur.Retired() {
+			retireFact(db, cur, provenance.RetireSwept, "", now)
+			removed++
 		}
 	}
 	if removed > 0 || mergedGroups > 0 {

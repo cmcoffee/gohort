@@ -178,6 +178,9 @@ func (T *OrchestrateApp) submitHandler(act string, inner func(map[string]any, *T
 				verb = "Replaced"
 			}
 			msg := fmt.Sprintf("%s document %q (%s, %d chunks) in the collection; doc_id %s.", verb, res.Name, res.Format, res.Chunks, res.ID)
+			if res.Replaced {
+				msg += " The version it replaced is kept as its older version."
+			}
 			return msg + T.afterSubmit(c, res.ID, replaces, stringArg(args, "supersedes")), nil
 		}
 	case "add_file":
@@ -219,6 +222,9 @@ func (T *OrchestrateApp) submitHandler(act string, inner func(map[string]any, *T
 				verb = "Replaced"
 			}
 			msg := fmt.Sprintf("%s document %q (%d chunks) in the collection; doc_id %s.", verb, res.Name, res.Chunks, res.ID)
+			if res.Replaced {
+				msg += " The version it replaced is kept as its older version."
+			}
 			return msg + T.afterSubmit(c, res.ID, replaces, stringArg(args, "supersedes")), nil
 		}
 	}

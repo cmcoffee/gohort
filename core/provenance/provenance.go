@@ -248,6 +248,7 @@ const (
 	RetirePast                           // an event aged out of the live set into reference memory (Successor = that finding)
 	RetireNotPursued                     // an open item nobody picked back up, closed after being asked about once
 	RetireExpired                        // a note saved as lasting only a while, past the end it was given
+	RetireSwept                          // a memory sweep judged it not worth keeping (no Successor)
 )
 
 // MemoryProvenance is embedded (anonymously) into the stored memory types, so
@@ -340,6 +341,8 @@ func RetireReasonLabel(r RetireReason) string {
 		return "closed as not pursued"
 	case RetireExpired:
 		return "expired: it was saved as lasting only a while"
+	case RetireSwept:
+		return "removed by a memory sweep as not worth keeping"
 	default:
 		return "retired"
 	}

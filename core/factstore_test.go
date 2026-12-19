@@ -1006,3 +1006,34 @@ func TestAGateReplyClipSaysHowItStopped(t *testing.T) {
 		}
 	}
 }
+
+// What a sweep drops keeps a record, as a merge does: retired as swept, not
+// deleted, so recall can still say it was there. A fact the same sweep has
+// merged keeps the merge's record even when the judge also dropped it.
+func TestASweepKeepsARecordOfWhatItDrops(t *testing.T) {
+	db := memDB(t)
+	ns := "agent:x"
+	now := time.Now()
+	for i, note := range []string{"user said ok", "user likes tea", "user enjoys green tea"} {
+		id := string(rune('a' + i))
+		db.Set(MemoryFactsTable, factDBKey(ns, id), MemoryFact{
+			Namespace: ns, ID: id, Note: note, Created: now.Add(-time.Duration(3-i) * time.Hour),
+		})
+	}
+	sweepFacts(db, ns, fakeChat(`{"drop": [1, 2], "merge": [{"keep": "user drinks green tea", "replace": [2, 3]}]}`, nil))
+	a, ok := GetMemoryFactByID(db, ns, "a")
+	if !ok || a.Reason != provenance.RetireSwept || a.RetiredAt.IsZero() || a.Note != "user said ok" {
+		t.Fatalf("a dropped fact: %+v (kept=%v)", a, ok)
+	}
+	if b, _ := GetMemoryFactByID(db, ns, "b"); b.Reason != RetireMerged {
+		t.Errorf("a merged fact the judge also dropped lost its merge record: %v", b.Reason)
+	}
+	for _, f := range ListMemoryFacts(db, ns) {
+		if f.ID == "a" {
+			t.Error("a dropped fact is still live")
+		}
+	}
+	if got := provenance.RetireReasonLabel(provenance.RetireSwept); !strings.Contains(got, "sweep") {
+		t.Errorf("recall says it was %q", got)
+	}
+}
