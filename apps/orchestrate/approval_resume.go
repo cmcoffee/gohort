@@ -74,12 +74,17 @@ var queuedMax = 25
 // approvalQueue is a turn's queued mode. A card nobody answered in time says
 // the person is away, so from then on in that turn a call that asks is kept
 // as a card at once instead of waiting out the timeout again, and the agent
-// carries on with what does not depend on it. The next turn asks live again.
+// carries on with what does not depend on it. The agent can also choose it
+// (queue_approvals), with independent work to get on with; the person may
+// well be there then, so a question still asks them live. The next turn asks
+// live again.
 type approvalQueue struct {
-	on    bool
-	calls map[string]bool // tool + arguments kept this turn, so a call is kept once
-	batch string          // ties the turn's kept cards to its answer-all card
-	shown bool            // the answer-all card has been drawn
+	on     bool
+	chosen bool            // the agent turned it on (queue_approvals)
+	away   bool            // a card went unanswered: nobody is there to ask
+	calls  map[string]bool // tool + arguments kept this turn, so a call is kept once
+	batch  string          // ties the turn's kept cards to its answer-all card
+	shown  bool            // the answer-all card has been drawn
 }
 
 // queuing reports whether this turn is in queued mode.
@@ -90,6 +95,57 @@ func (t *chatTurn) queuing() bool {
 	t.bubblesMu.Lock()
 	defer t.bubblesMu.Unlock()
 	return t.approvals.on
+}
+
+// approvalsAway reports whether a card went unanswered this turn, so nobody
+// is there to answer a question either.
+func (t *chatTurn) approvalsAway() bool {
+	if t == nil {
+		return false
+	}
+	t.bubblesMu.Lock()
+	defer t.bubblesMu.Unlock()
+	return t.approvals.away
+}
+
+// queueApprovalsToolDef is queue_approvals: the agent puts its own turn in
+// queued mode, so a call that asks is kept as a card at once and it carries
+// on, instead of waiting on each card in turn. Only on a turn that can keep a
+// card: one with a viewer and a conversation (keepForLater).
+func (t *chatTurn) queueApprovalsToolDef() (AgentToolDef, bool) {
+	if t == nil || t.sse == nil || t.session == nil {
+		return AgentToolDef{}, false
+	}
+	return AgentToolDef{
+		Tool: Tool{
+			Name: "queue_approvals",
+			Description: "Stop waiting on approval cards for the rest of this turn. After it, a call that needs the owner's approval is kept as a card for them to answer when they can, instead of you waiting for their answer, and you carry on with the work that does not depend on it; you are woken when they answer. " +
+				"Use it when you have several independent calls to make and some will ask, such as acting on many messages one by one. " +
+				"Do not use it when what you do next depends on such a call: a kept call has NOT run, so nothing it would have returned or changed exists yet. " +
+				"A question you ask the owner still waits for their answer.",
+			Parameters: map[string]ToolParam{},
+		},
+		Handler: func(context.Context, map[string]any) (string, error) {
+			return t.queueApprovals(), nil
+		},
+	}, true
+}
+
+// queueApprovals turns queued mode on for the rest of the turn, by the
+// agent's choice.
+func (t *chatTurn) queueApprovals() string {
+	t.bubblesMu.Lock()
+	defer t.bubblesMu.Unlock()
+	q := &t.approvals
+	switch {
+	case q.away:
+		return "Already queuing: an earlier card went unanswered this turn, so a call that needs approval is already kept without waiting."
+	case q.chosen:
+		return "Already queuing this turn."
+	}
+	q.on, q.chosen = true, true
+	return "Queuing for the rest of this turn: a call that needs the owner's approval is kept as a card without waiting and has NOT run; carry on with what does not depend on it. " +
+		"A question you ask them still waits for their answer. When you finish, end with a short line listing what is waiting for their approval."
 }
 
 // keepForLater turns a card that timed out into one that waits, and puts the
@@ -108,6 +164,9 @@ func (t *chatTurn) keepForLater(req toolConfirmRequest, oldCardID string) bool {
 	t.bubblesMu.Lock()
 	q := &t.approvals
 	q.on = true
+	if oldCardID != "" {
+		q.away = true
+	}
 	if q.calls == nil {
 		q.calls = map[string]bool{}
 	}
@@ -140,7 +199,11 @@ func (t *chatTurn) keepForLater(req toolConfirmRequest, oldCardID string) bool {
 	if second {
 		q.shown = true
 	}
-	t.waitingRefusal = "NOT RUN YET: the owner is not answering, so this " + req.tool + " call is kept as a card, waiting for their approval; " +
+	why, recorded := "the owner is not answering", "Kept for later: nobody was answering"
+	if q.chosen {
+		why, recorded = "you chose to queue approvals this turn", "Kept for later: the agent queued it"
+	}
+	t.waitingRefusal = "NOT RUN YET: " + why + ", so this " + req.tool + " call is kept as a card, waiting for their approval; " +
 		"you will be woken when they answer it. Carry on with whatever does not depend on it. " +
 		"Any other call that needs their approval in this turn is kept the same way, without waiting. " +
 		"Do not try to get the same result another way. When you finish, end with a short line listing what is waiting for their approval."
@@ -163,7 +226,7 @@ func (t *chatTurn) keepForLater(req toolConfirmRequest, oldCardID string) bool {
 	if oldCardID != "" {
 		t.recordApproval(req, "Not answered yet: kept for later")
 	} else {
-		t.recordApproval(req, "Kept for later: nobody was answering")
+		t.recordApproval(req, recorded)
 	}
 	return true
 }

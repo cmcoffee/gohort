@@ -262,6 +262,11 @@ func (t *chatTurn) frameworkConversationalTools(sess *ToolSession) []AgentToolDe
 	// Every agent may: the owner decides each one, so nothing is gained by
 	// withholding the question.
 	out = append(out, t.proposeRuleToolDef())
+	// Keeping approval cards for later instead of waiting on each, by the
+	// agent's choice, on a turn that can keep one (approval_resume.go).
+	if def, ok := t.queueApprovalsToolDef(); ok {
+		out = append(out, def)
+	}
 	// Writing a finding down as it works, so the finding outlives the result
 	// it came from once compaction trims that result (noteToolDef).
 	out = append(out, t.noteToolDef())

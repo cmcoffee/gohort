@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -744,5 +745,100 @@ setTimeout(function() {
 	}
 	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
 		t.Fatalf("%v\n%s", err, out)
+	}
+}
+
+// An agent can choose to queue: queue_approvals puts its own turn in queued
+// mode, so a call that asks is kept as a card at once, the agent is told it
+// chose this rather than that the owner is not answering, and a question
+// still asks the person live, since they may well be there. A turn that
+// cannot keep a card is never offered the tool.
+func TestAnAgentCanChooseToQueueItsApprovals(t *testing.T) {
+	_, udb, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	prev := toolConfirmTimeout
+	toolConfirmTimeout = time.Hour // any call that waited would hang the test
+	t.Cleanup(func() { toolConfirmTimeout = prev })
+	turn := &chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-mail", Name: "Mail"},
+		sse: &sseWriter{live: &syncBuf{}}, session: &ChatSession{ID: "s-chosen", AgentID: "a-mail"}}
+
+	offered := func(turn *chatTurn) bool {
+		for _, td := range turn.frameworkConversationalTools(&ToolSession{}) {
+			if td.Tool.Name == "queue_approvals" {
+				return true
+			}
+		}
+		return false
+	}
+	if !offered(turn) {
+		t.Fatal("a turn that can keep a card is not offered queue_approvals")
+	}
+	if offered(&chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-mail"}, session: &ChatSession{ID: "s"}}) {
+		t.Error("a turn with nobody watching is offered queue_approvals")
+	}
+	if offered(&chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-mail"}, sse: &sseWriter{live: &syncBuf{}}}) {
+		t.Error("a turn with no conversation is offered queue_approvals")
+	}
+
+	def, _ := turn.queueApprovalsToolDef()
+	if out, _ := def.Handler(context.Background(), nil); !strings.Contains(out, "has NOT run") || !turn.queuing() {
+		t.Fatalf("queue_approvals did not queue: %q", out)
+	}
+	if out, _ := def.Handler(context.Background(), nil); !strings.Contains(out, "Already queuing") {
+		t.Errorf("queuing twice: %q", out)
+	}
+
+	done := make(chan bool, 1)
+	go func() {
+		done <- turn.escalateToolConfirm(toolConfirmRequest{tool: "gmail_delete_emails",
+			prompt: "Allow gmail_delete_emails to run?", detail: "ids: 1", because: "asks", args: "ids: 1"})
+	}()
+	select {
+	case ok := <-done:
+		if ok {
+			t.Fatal("a queued call ran")
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a call the agent queued waited for an answer")
+	}
+	why := turn.confirmRefusal("gmail_delete_emails")
+	if !strings.Contains(why, "you chose to queue") || !strings.Contains(why, "waiting for their approval") || strings.Contains(why, "not answering") {
+		t.Errorf("the agent is not told it chose to queue: %q", why)
+	}
+	var kept bool
+	for _, c := range turn.toolCalls {
+		if c.Name == "approval" && c.Result == "Kept for later: the agent queued it" {
+			kept = true
+		}
+	}
+	if !kept {
+		t.Errorf("the approvals record does not say the agent queued it: %+v", turn.toolCalls)
+	}
+
+	answered := answerNextCard("alice", "yes0")
+	label, how := turn.askInChatEnded("Send the summary too?", "", []string{"Yes"})
+	<-answered
+	if label != "Yes" {
+		t.Errorf("a question after the agent chose to queue was not asked live: %q, %v", label, how)
+	}
+	if turn.approvalsAway() {
+		t.Error("choosing to queue said the person is away")
+	}
+
+	// After a card went unanswered, the tool says it is already queuing.
+	away := &chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-mail", Name: "Mail"},
+		sse: &sseWriter{live: &syncBuf{}}, session: &ChatSession{ID: "s-away", AgentID: "a-mail"}}
+	toolConfirmTimeout = 20 * time.Millisecond
+	away.escalateToolConfirm(toolConfirmRequest{tool: "gmail_delete_emails",
+		prompt: "Allow gmail_delete_emails to run?", detail: "ids: 2", because: "asks", args: "ids: 2"})
+	if !away.approvalsAway() {
+		t.Fatal("an unanswered card did not mark the person away")
+	}
+	def, _ = away.queueApprovalsToolDef()
+	if out, _ := def.Handler(context.Background(), nil); !strings.Contains(out, "went unanswered") {
+		t.Errorf("queue_approvals after an unanswered card: %q", out)
+	}
+	if why := away.confirmRefusal("gmail_delete_emails"); !strings.Contains(why, "not answering") {
+		t.Errorf("after an unanswered card the agent is not told the owner is not answering: %q", why)
 	}
 }
