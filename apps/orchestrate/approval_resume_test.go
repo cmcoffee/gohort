@@ -13,6 +13,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/notices"
 )
 
@@ -504,5 +505,244 @@ setTimeout(function() {
 	card := mustRead(t, "assets/web_assets.html")
 	if !strings.Contains(card, "if (d.review && window.orchReviewKeptCard) {") || !strings.Contains(card, "approve.textContent = 'Review';") {
 		t.Error("a kept card with a list is not answered through its Review")
+	}
+}
+
+// Once a card goes unanswered the turn is in queued mode: a later call that
+// asks is kept as a card at once, with no wait, and the agent is told to carry
+// on. The same call is kept once, a question is left unanswered at once, the
+// turn's answer-all card comes with its second kept card, and past the cap
+// nothing more is kept and the agent is told to stop.
+func TestAfterAnUnansweredCardLaterCallsAreKeptWithoutWaiting(t *testing.T) {
+	_, udb, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	prev, prevMax := toolConfirmTimeout, queuedMax
+	toolConfirmTimeout = 20 * time.Millisecond
+	t.Cleanup(func() { toolConfirmTimeout, queuedMax = prev, prevMax })
+	turn := &chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-mail", Name: "Mail"},
+		sse: &sseWriter{live: &syncBuf{}}, session: &ChatSession{ID: "s-queue", AgentID: "a-mail"}}
+	ask := func(args string) {
+		t.Helper()
+		done := make(chan bool, 1)
+		go func() {
+			done <- turn.escalateToolConfirm(toolConfirmRequest{tool: "gmail_delete_emails",
+				prompt: "Allow gmail_delete_emails to run?", detail: args, because: "asks", args: args})
+		}()
+		select {
+		case ok := <-done:
+			if ok {
+				t.Fatalf("%s: an unanswered call ran", args)
+			}
+		case <-time.After(5 * time.Second):
+			t.Fatalf("%s: the call waited for an answer", args)
+		}
+	}
+
+	ask("ids: 1")
+	if why := turn.confirmRefusal("gmail_delete_emails"); !strings.Contains(why, "waiting for their approval") ||
+		!strings.Contains(why, "Carry on") || strings.Contains(why, "End your turn now") {
+		t.Errorf("after the first unanswered card the agent is not told to carry on: %q", why)
+	}
+	// Any later card that waited would now hang the test.
+	toolConfirmTimeout = time.Hour
+	ask("ids: 2")
+	if why := turn.confirmRefusal("gmail_delete_emails"); !strings.Contains(why, "Carry on") {
+		t.Errorf("a queued call does not tell the agent to carry on: %q", why)
+	}
+	ask("ids: 2")
+	if why := turn.confirmRefusal("gmail_delete_emails"); !strings.Contains(why, "already waiting") {
+		t.Errorf("the same call asked twice: %q", why)
+	}
+	asked := make(chan askEnd, 1)
+	go func() {
+		label, how := turn.askInChatEnded("Send the summary too?", "", []string{"Yes"})
+		if label != "" {
+			how = askNo
+		}
+		asked <- how
+	}()
+	select {
+	case how := <-asked:
+		if how != askUnanswered {
+			t.Errorf("a question in queued mode ended %v, want unanswered", how)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("a question in queued mode waited for an answer")
+	}
+
+	var types []string
+	for _, b := range turn.drainMidTurnBubbles() {
+		types = append(types, fmt.Sprint(b.Block["type"]))
+	}
+	if strings.Join(types, ",") != "kept_approval,kept_approval,kept_approval_batch" {
+		t.Errorf("cards kept: %v, want two calls then the answer-all card", types)
+	}
+	batch := turn.approvals.batch
+	kept := 0
+	for _, id := range RootDB.Keys(pendingApprovalTable) {
+		var p pendingApproval
+		if RootDB.Get(pendingApprovalTable, id, &p) && p.Batch == batch && batch != "" {
+			kept++
+		}
+	}
+	if kept != 2 {
+		t.Errorf("%d cards kept in the turn's batch, want 2", kept)
+	}
+
+	queuedMax = 3
+	ask("ids: 3")
+	turn.confirmRefusal("gmail_delete_emails")
+	ask("ids: 4")
+	if why := turn.confirmRefusal("gmail_delete_emails"); !strings.Contains(why, "End your turn now") || !strings.Contains(why, "was not kept") {
+		t.Errorf("past the cap the agent is not told to stop: %q", why)
+	}
+	if n := len(turn.drainMidTurnBubbles()); n != 1 {
+		t.Errorf("%d cards drawn after the cap was reached, want 1 (the third call's)", n)
+	}
+
+	// The next turn asks live again.
+	fresh := &chatTurn{user: "alice", udb: udb, agent: AgentRecord{ID: "a-mail", Name: "Mail"},
+		sse: &sseWriter{live: &syncBuf{}}, session: &ChatSession{ID: "s-queue", AgentID: "a-mail"}}
+	if fresh.queuing() {
+		t.Error("a new turn started in queued mode")
+	}
+}
+
+// Approve all answers every card the turn kept that is still waiting, each as
+// its own one-call approval, and leaves a card with a checklist for its own
+// Review; Deny all denies those too. Nobody else can answer them, and the
+// answer-all card is stamped used once nothing is left.
+func TestAnswerAllAnswersEveryCardTheTurnKept(t *testing.T) {
+	app, udb, _ := newTestOrchestrate(t)
+	pinRootDB(t)
+	sess := ChatSession{ID: "s-all", AgentID: "a-mail"}
+	keep := func(id, args string, review bool) {
+		p := pendingApproval{ID: id, Owner: "alice", AgentID: "a-mail", SessionID: "s-all", Tool: "gmail_delete_emails",
+			Args: args, Call: `{"ids":"` + args + `"}`, Review: review, Batch: "batch-1", Created: time.Now()}
+		RootDB.Set(pendingApprovalTable, id, p)
+		sess.Messages = append(sess.Messages, ChatMessage{Role: "assistant", Block: p.block()})
+	}
+	keep("approval-a", "1", false)
+	keep("approval-b", "2", false)
+	keep("approval-c", "3", true)
+	RootDB.Set(pendingApprovalTable, "approval-other", pendingApproval{ID: "approval-other", Owner: "alice", AgentID: "a-mail",
+		SessionID: "s-all", Tool: "gmail_delete_emails", Args: "9", Batch: "batch-2", Created: time.Now()})
+	sess.Messages = append(sess.Messages, ChatMessage{Role: "assistant", Block: batchBlock("batch-1", "")})
+	if _, err := saveChatSession(udb, sess); err != nil {
+		t.Fatal(err)
+	}
+	call := func(user, answer string) (map[string]any, error) {
+		out, err := app.handleApprovalAnswerAll(&jsonapi.Call{User: user}, struct {
+			Batch  string `json:"batch"`
+			Answer string `json:"answer"`
+		}{"batch-1", answer})
+		m, _ := out.(map[string]any)
+		return m, err
+	}
+	if _, err := call("mallory", "allow"); err == nil {
+		t.Error("somebody else answered the owner's approvals")
+	}
+	res, err := call("alice", "allow")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := fmt.Sprint(res["answered"]); got != "[approval-a approval-b]" && got != "[approval-b approval-a]" {
+		t.Errorf("approved %v, want the two without a checklist", got)
+	}
+	if res["review"] != 1 || !strings.Contains(fmt.Sprint(res["result"]), "Review") {
+		t.Errorf("the card with a checklist was not left for its Review: %v", res)
+	}
+	for id, want := range map[string]string{"approval-a": "allow", "approval-b": "allow", "approval-c": "", "approval-other": ""} {
+		var p pendingApproval
+		RootDB.Get(pendingApprovalTable, id, &p)
+		if p.Answer != want {
+			t.Errorf("%s answered %q, want %q", id, p.Answer, want)
+		}
+	}
+	if _, ok := takeApprovedCall("alice", "a-mail", "gmail_delete_emails", map[string]any{"ids": "1"}); !ok {
+		t.Error("an approved call has no pass")
+	}
+	stored, _ := loadChatSession(udb, "a-mail", "s-all")
+	if b := stored.Messages[len(stored.Messages)-1].Block; b["answer"] != "" {
+		t.Errorf("the answer-all card was stamped while a card still waited: %v", b)
+	}
+
+	res, err = call("alice", "deny")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fmt.Sprint(res["answered"]) != "[approval-c]" {
+		t.Errorf("deny all answered %v, want the one left", res["answered"])
+	}
+	stored, _ = loadChatSession(udb, "a-mail", "s-all")
+	if b := stored.Messages[len(stored.Messages)-1].Block; b["answer"] != "deny" {
+		t.Errorf("the answer-all card was not stamped used: %v", b)
+	}
+	if res, _ = call("alice", "allow"); res["result"] != "Nothing was left waiting." || res["review"] != 0 {
+		t.Errorf("a batch with nothing left: %v", res)
+	}
+}
+
+// The answer-all card posts the turn's batch and settles, on the page, every
+// kept card the server says it answered, so none is left offering buttons for
+// a call already answered.
+func TestTheAnswerAllCardSettlesTheCardsItAnswered(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not installed")
+	}
+	page := mustRead(t, "assets/web_assets.html")
+	cut := func(from, to string) string {
+		i := strings.Index(page, from)
+		j := strings.Index(page[i+1:], to)
+		if i < 0 || j < 0 {
+			t.Fatalf("renderer not found: %s", from)
+		}
+		return page[i : i+1+j]
+	}
+	src := cut("window.uiRegisterBlockRenderer('kept_approval',", "// A turn's answer-all card") +
+		cut("window.uiRegisterBlockRenderer('kept_approval_batch',", "// Pending-approval card")
+	harness := `
+function node(tag) {
+  return {tag: tag, kids: [], style: {}, textContent: '', disabled: false, listeners: {},
+    classList: {add: function() {}},
+    appendChild: function(k) { this.kids.push(k); k.parentNode = this; return k; },
+    addEventListener: function(ev, fn) { this.listeners[ev] = fn; },
+    remove: function() { var p = this.parentNode; if (p) p.kids = p.kids.filter(function(k) { return k !== this; }, this); this.parentNode = null; }};
+}
+function el(tag, attrs, kids) { var n = node(tag); (kids || []).forEach(function(k) { n.textContent += String(k); }); return n; }
+var renderers = {}, posts = [];
+var window = {uiRegisterBlockRenderer: function(name, fn) { renderers[name] = fn; },
+  uiAlert: function(m) { console.log('FAIL alert ' + m); process.exit(1); }};
+function fetch(url, opts) {
+  posts.push([url, opts.body]);
+  return Promise.resolve({ok: true, json: function() {
+    return Promise.resolve({answered: ['approval-a'], review: 0, result: 'Approved 1. The agent was woken to carry on.'}); }});
+}
+` + src + `
+function texts(n, out) { out = out || []; out.push(n.textContent); n.kids.forEach(function(k) { texts(k, out); }); return out; }
+function button(n, label) { if (n.tag === 'button' && n.textContent === label) return n;
+  for (var i = 0; i < n.kids.length; i++) { var b = button(n.kids[i], label); if (b) return b; } return null; }
+var a = renderers['kept_approval']({id: 'approval-a', prompt: 'Allow gmail_delete_emails to run?'}).wrap;
+var b = renderers['kept_approval']({id: 'approval-b', prompt: 'Allow gmail_delete_emails to run?'}).wrap;
+var all = renderers['kept_approval_batch']({id: 'batch-1'}).wrap;
+button(all, 'Approve all waiting').listeners.click();
+setTimeout(function() {
+  if (posts.length !== 1 || posts[0][0] !== 'api/approvals/answer-all' || posts[0][1] !== '{"batch":"batch-1","answer":"allow"}') {
+    console.log('FAIL posted ' + JSON.stringify(posts)); process.exit(1);
+  }
+  if (button(a, 'Approve') || texts(a).join('|').indexOf('Approved.') < 0) { console.log('FAIL the answered card was not settled'); process.exit(1); }
+  if (!button(b, 'Approve')) { console.log('FAIL a card the server did not answer was settled'); process.exit(1); }
+  if (button(all, 'Approve all waiting') || texts(all).join('|').indexOf('Approved 1.') < 0) { console.log('FAIL the answer-all card did not say what it did'); process.exit(1); }
+  var used = renderers['kept_approval_batch']({id: 'batch-1', answer: 'allow'}).wrap;
+  if (button(used, 'Approve all waiting')) { console.log('FAIL a used answer-all card offered its buttons again'); process.exit(1); }
+  console.log('OK');
+}, 20);
+`
+	tmp := filepath.Join(t.TempDir(), "kept_batch.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if out, err := exec.Command("node", tmp).CombinedOutput(); err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("%v\n%s", err, out)
 	}
 }

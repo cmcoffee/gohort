@@ -820,6 +820,22 @@ func (t *chatTurn) parkConfirm(req toolConfirmRequest, actions []map[string]any,
 		}
 		return "", false
 	}
+	// Queued mode: a card already went unanswered this turn, so the person is
+	// away. A call is kept at once instead of waiting out the timeout again,
+	// and a question is left unanswered at once, as it would be after the
+	// wait (approval_resume.go).
+	if t.queuing() {
+		if req.tool == questionCard {
+			Log("[orchestrate.confirm] question %q not asked: nobody is answering this turn", req.prompt)
+			t.turnDiag("tool-denied", fmt.Sprintf("Not asked: \u201c%s\u201d. Nobody answered an earlier card this turn.", req.prompt))
+			t.recordApproval(req, "Not asked: nobody was answering")
+			return "", false
+		}
+		if t.keepForLater(req, "") {
+			Log("[orchestrate.confirm] approval for %s (%s) kept without waiting: nobody is answering this turn", req.tool, req.because)
+			return "", false
+		}
+	}
 	detail := req.detail
 	detail = textutil.Clip(detail, 600)
 	id := "toolconfirm-" + UUIDv4()[:8]

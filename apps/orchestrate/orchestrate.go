@@ -830,6 +830,7 @@ func (T *OrchestrateApp) registerHandlers() {
 	T.HandleFunc("/api/cancel", jsonapi.Post(T.DB, T.cancelOwnTurn))
 	T.HandleFunc("/api/confirm", jsonapi.Post(T.DB, T.answerToolConfirm))
 	T.HandleFunc("/api/approvals/answer", jsonapi.Post(T.DB, T.handleApprovalAnswer))
+	T.HandleFunc("/api/approvals/answer-all", jsonapi.Post(T.DB, T.handleApprovalAnswerAll))
 	T.HandleFunc("/api/approvals/review", jsonapi.Get(T.DB, T.handleKeptCardReview))
 	T.HandleFunc("/api/inject", T.injectRoute())
 	// Delivered attachments, so a reloaded thread still shows its pictures —

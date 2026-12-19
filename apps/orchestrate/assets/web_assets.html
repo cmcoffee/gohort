@@ -693,6 +693,8 @@
       }
       if (d.answer) { settle(d.answer); return {wrap: wrap, body: null}; }
       if (!id) { approve.disabled = true; deny.disabled = true; }
+      // The turn's answer-all card settles this one when it answers it.
+      (window.orchKeptSettle = window.orchKeptSettle || {})[id] = settle;
       function answer(value) {
         approve.disabled = true; deny.disabled = true;
         fetch('api/approvals/answer', {method: 'POST', credentials: 'same-origin',
@@ -716,6 +718,65 @@
       } else {
         approve.addEventListener('click', function() { answer('allow'); });
       }
+      deny.addEventListener('click', function() { answer('deny'); });
+      return {wrap: wrap, body: null};
+    });
+
+    // A turn's answer-all card: once a card went unanswered the agent kept
+    // every later call that asks as its own card and carried on, and this
+    // answers all of that turn's cards still waiting at once. Each is still
+    // one call; nothing sticks. A card with a checklist is approved only
+    // through its own Review, so Approve all leaves it waiting.
+    window.uiRegisterBlockRenderer('kept_approval_batch', function(d) {
+      var batch = String(d.id || '');
+      var wrap = el('div', {class: 'ui-orch-connect'});
+      wrap.appendChild(el('div', {class: 'ui-orch-connect-icon'}, ['\u270B']));
+      var msg = el('div', {class: 'ui-orch-connect-body'});
+      msg.appendChild(el('div', {class: 'ui-orch-connect-title'}, ['Several calls are waiting for your approval']));
+      var status = el('div', {class: 'ui-orch-connect-sub'}, ['Nobody answered, so the agent kept each call as a card and carried on. Answer them one by one, or all at once here.']);
+      msg.appendChild(status);
+      wrap.appendChild(msg);
+      var actions = el('div', {style: 'display:flex;gap:0.5rem;margin-top:0.55rem'});
+      var approve = el('button', {class: 'ui-orch-connect-btn', type: 'button'}, ['Approve all waiting']);
+      var deny = el('button', {class: 'ui-orch-connect-btn', type: 'button',
+        style: 'background:transparent;border:1px solid var(--border);color:var(--text-mute)'}, ['Deny all waiting']);
+      actions.appendChild(approve);
+      actions.appendChild(deny);
+      wrap.appendChild(actions);
+      function done(text) {
+        wrap.classList.add('connected');
+        if (actions.parentNode) actions.remove();
+        status.textContent = text;
+      }
+      if (d.answer) {
+        done(d.answer === 'allow' ? 'Approved all that were waiting.' : 'Denied all that were waiting.');
+        return {wrap: wrap, body: null};
+      }
+      if (!batch) { approve.disabled = true; deny.disabled = true; }
+      function answer(value) {
+        approve.disabled = true; deny.disabled = true;
+        fetch('api/approvals/answer-all', {method: 'POST', credentials: 'same-origin',
+          headers: {'Content-Type': 'application/json'}, body: JSON.stringify({batch: batch, answer: value})})
+          .then(function(r) {
+            if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); });
+            return r.json();
+          })
+          .then(function(res) {
+            var settle = window.orchKeptSettle || {};
+            (res.answered || []).forEach(function(id) { if (settle[id]) settle[id](value); });
+            if (res.review > 0) {
+              status.textContent = String(res.result || '');
+              approve.disabled = false; deny.disabled = false;
+              return;
+            }
+            done(String(res.result || ''));
+          })
+          .catch(function(err) {
+            approve.disabled = false; deny.disabled = false;
+            window.uiAlert('Could not answer them: ' + String(err && err.message || err));
+          });
+      }
+      approve.addEventListener('click', function() { answer('allow'); });
       deny.addEventListener('click', function() { answer('deny'); });
       return {wrap: wrap, body: null};
     });

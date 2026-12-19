@@ -206,6 +206,10 @@ type chatTurn struct {
 	// out and was kept for later (keepForLater), read once by confirmRefusal.
 	// Guarded by bubblesMu.
 	waitingRefusal string
+	// approvals is this turn's queued mode: once a card went unanswered, later
+	// calls that ask are kept at once (approval_resume.go). Guarded by
+	// bubblesMu.
+	approvals approvalQueue
 	// changeAsk, when set, answers the owner's approval of a change in place
 	// of the chat card (change_approval.go). Tests set it; nil uses the card.
 	changeAsk func(prompt, detail string, yes []string) string

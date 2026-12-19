@@ -54,6 +54,9 @@ type pendingApproval struct {
 	// by a Review that reads that list again, and Allow holds Call to what
 	// stays ticked (narrowKeptCall).
 	Review bool `json:"review,omitempty"`
+	// Batch is the turn that queued it (approvalQueue.batch), for the
+	// turn's answer-all card. Empty on a card kept on its own.
+	Batch     string    `json:"batch,omitempty"`
 	Prompt    string    `json:"prompt"`
 	Detail    string    `json:"detail"`
 	Created   time.Time `json:"created"`
@@ -63,36 +66,126 @@ type pendingApproval struct {
 	narrowed string
 }
 
-// keepForLater turns a card that timed out into one that waits: the record,
-// the card drawn in its place (live, and saved with the turn), and what the
-// model is told instead of a denial. False when this turn has no conversation
-// to keep a card in, or the question is not about one call; the caller then
+// queuedMax is how many calls one turn keeps for later once nobody is
+// answering. Past it the agent is told to stop and say what is waiting, so a
+// runaway run cannot bury the person in cards.
+var queuedMax = 25
+
+// approvalQueue is a turn's queued mode. A card nobody answered in time says
+// the person is away, so from then on in that turn a call that asks is kept
+// as a card at once instead of waiting out the timeout again, and the agent
+// carries on with what does not depend on it. The next turn asks live again.
+type approvalQueue struct {
+	on    bool
+	calls map[string]bool // tool + arguments kept this turn, so a call is kept once
+	batch string          // ties the turn's kept cards to its answer-all card
+	shown bool            // the answer-all card has been drawn
+}
+
+// queuing reports whether this turn is in queued mode.
+func (t *chatTurn) queuing() bool {
+	if t == nil {
+		return false
+	}
+	t.bubblesMu.Lock()
+	defer t.bubblesMu.Unlock()
+	return t.approvals.on
+}
+
+// keepForLater turns a card that timed out into one that waits, and puts the
+// turn in queued mode; in queued mode it keeps a call's card at once, with no
+// live card first (oldCardID ""). It writes the record, the card drawn in its
+// place (live, and saved with the turn), and what the model is told instead
+// of a denial. The same call kept twice in a turn is kept once, and past
+// queuedMax nothing more is kept. False when this turn has no conversation to
+// keep a card in, or the question is not about one call; the caller then
 // denies as before.
 func (t *chatTurn) keepForLater(req toolConfirmRequest, oldCardID string) bool {
 	if t == nil || t.sse == nil || t.session == nil || RootDB == nil || strings.TrimSpace(req.args) == "" {
 		return false
 	}
+	key := req.tool + "\x00" + strings.TrimSpace(req.args)
+	t.bubblesMu.Lock()
+	q := &t.approvals
+	q.on = true
+	if q.calls == nil {
+		q.calls = map[string]bool{}
+	}
+	switch {
+	case q.calls[key]:
+		t.waitingRefusal = "NOT RUN YET: this exact " + req.tool + " call is already waiting for their approval as a card. " +
+			"Do not ask for it again. Carry on with whatever does not depend on it."
+		t.bubblesMu.Unlock()
+		if oldCardID != "" {
+			t.sendConfirmResolvedLabel(oldCardID, "deny", "Already waiting below")
+		}
+		t.recordApproval(req, "Not answered yet: already waiting")
+		return true
+	case len(q.calls) >= queuedMax:
+		t.waitingRefusal = fmt.Sprintf("NOT RUN: %d calls are already waiting for their approval in this turn, "+
+			"so this %s call was not kept. End your turn now with a short list of what is waiting for their approval.", len(q.calls), req.tool)
+		t.bubblesMu.Unlock()
+		if oldCardID != "" {
+			t.sendConfirmResolvedLabel(oldCardID, "deny", "Not answered; too many waiting")
+		}
+		t.turnDiag("tool-denied", req.deniedNote(fmt.Sprintf("%d calls were already waiting for an answer, so it was not kept", len(q.calls))))
+		t.recordApproval(req, "Not kept: too many waiting")
+		return true
+	}
+	q.calls[key] = true
+	if q.batch == "" {
+		q.batch = "batch-" + UUIDv4()[:12]
+	}
+	batch, second := q.batch, len(q.calls) == 2 && !q.shown
+	if second {
+		q.shown = true
+	}
+	t.waitingRefusal = "NOT RUN YET: the owner is not answering, so this " + req.tool + " call is kept as a card, waiting for their approval; " +
+		"you will be woken when they answer it. Carry on with whatever does not depend on it. " +
+		"Any other call that needs their approval in this turn is kept the same way, without waiting. " +
+		"Do not try to get the same result another way. When you finish, end with a short line listing what is waiting for their approval."
+	t.bubblesMu.Unlock()
+
 	p := pendingApproval{
 		ID: "approval-" + UUIDv4()[:12], Owner: t.user, AgentID: t.agent.ID, SessionID: t.session.ID,
 		Tool: req.tool, Args: req.args, Prompt: req.prompt, Detail: req.detail, Created: time.Now(),
-		Call: t.confirmingArgs(req.tool),
+		Call: t.confirmingArgs(req.tool), Batch: batch,
 	}
 	p.Review = len(req.items) > 0 && p.Call != ""
 	RootDB.Set(pendingApprovalTable, p.ID, p)
-	t.sendConfirmResolvedLabel(oldCardID, "deny", "Not answered yet: kept below")
-	block := p.block()
+	if oldCardID != "" {
+		t.sendConfirmResolvedLabel(oldCardID, "deny", "Not answered yet: kept below")
+	}
+	t.keepCard(p.block(), "Waiting for your approval: "+p.Prompt)
+	if second {
+		t.keepCard(batchBlock(batch, ""), "Calls in this turn are waiting for your approval.")
+	}
+	if oldCardID != "" {
+		t.recordApproval(req, "Not answered yet: kept for later")
+	} else {
+		t.recordApproval(req, "Kept for later: nobody was answering")
+	}
+	return true
+}
+
+// keepCard draws a kept card live and saves it with the turn.
+func (t *chatTurn) keepCard(block map[string]any, content string) {
 	t.sse.Send(block)
 	t.bubblesMu.Lock()
 	t.midTurnBubbles = append(t.midTurnBubbles, ChatMessage{
-		Role: "assistant", Content: "Waiting for your approval: " + p.Prompt, Created: time.Now(), Block: block,
+		Role: "assistant", Content: content, Created: time.Now(), Block: block,
 	})
 	t.bubblesMu.Unlock()
-	t.waitingRefusal = "NOT RUN YET: the owner has not answered the approval for this " + req.tool + " call. " +
-		"It is kept in the conversation as a card they can answer later, and when they do you will be woken to carry on. " +
-		"End your turn now with one short line saying you are waiting for their approval of " + req.tool +
-		". Do not try to get the same result another way."
-	t.recordApproval(req, "Not answered yet: kept for later")
-	return true
+}
+
+// batchBlock is a turn's answer-all card (the "kept_approval_batch"
+// renderer): it answers every card the turn kept that is still waiting.
+// answer is set once it has been used.
+func batchBlock(batch, answer string) map[string]any {
+	return map[string]any{
+		"kind": "block", "type": "kept_approval_batch", "id": batch, "answer": answer,
+		"keep_open": true,
+	}
 }
 
 // confirmRefusal is the agent loop's ConfirmRefusal: what the model is told
@@ -322,6 +415,93 @@ func (T *OrchestrateApp) handleApprovalAnswer(c *jsonapi.Call, body struct {
 		}
 	}
 	return map[string]any{"ok": true, "answer": p.Answer, "result": result}, nil
+}
+
+// handleApprovalAnswerAll is POST /api/approvals/answer-all {batch, answer:
+// allow|deny}: every card that turn kept and is still waiting gets the same
+// answer, each as if answered on its own card (one call, nothing that
+// sticks). A card with a checklist is approved only through its own Review,
+// which reads that list again, so Approve all leaves it waiting; Deny all
+// denies it. The wakes the answers send land together and are taken as one.
+func (T *OrchestrateApp) handleApprovalAnswerAll(c *jsonapi.Call, body struct {
+	Batch  string `json:"batch"`
+	Answer string `json:"answer"`
+}) (any, error) {
+	batch := strings.TrimSpace(body.Batch)
+	if batch == "" || (body.Answer != "allow" && body.Answer != "deny") {
+		return nil, jsonapi.BadRequest("send batch and answer (allow or deny)")
+	}
+	answered, review, last, err := T.answerKeptBatch(c.User, batch, body.Answer)
+	if err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	verb := "Approved"
+	if body.Answer == "deny" {
+		verb = "Denied"
+	}
+	result := fmt.Sprintf("%s %d. The agent was woken to carry on.", verb, len(answered))
+	if len(answered) == 0 {
+		result = "Nothing was left waiting."
+	}
+	if review > 0 {
+		result += fmt.Sprintf(" Still waiting for a Review on their own cards: %d.", review)
+	}
+	if last.ID != "" && review == 0 {
+		T.stampBatchCard(last, body.Answer)
+	}
+	return map[string]any{"ok": true, "answer": body.Answer, "answered": answered, "review": review, "result": result}, nil
+}
+
+// answerKeptBatch answers every card of batch that user owns and is still
+// waiting: the ids answered, how many with a checklist were left for their
+// Review, and one card of the batch (where its conversation is). An error
+// when the batch has no card of user's.
+func (T *OrchestrateApp) answerKeptBatch(user, batch, answer string) (answered []string, review int, last pendingApproval, err error) {
+	if RootDB == nil {
+		return nil, 0, last, Error("no such approvals waiting")
+	}
+	answered = []string{}
+	for _, id := range RootDB.Keys(pendingApprovalTable) {
+		var p pendingApproval
+		if !RootDB.Get(pendingApprovalTable, id, &p) || p.Batch != batch || p.Owner != user {
+			continue
+		}
+		last = p
+		if p.Answer != "" || time.Since(p.Created) > pendingApprovalTTL {
+			continue
+		}
+		if answer == "allow" && p.Review {
+			review++
+			continue
+		}
+		if _, e := T.answerKeptCard(user, p.ID, answer, nil); e == nil {
+			answered = append(answered, p.ID)
+		}
+	}
+	if last.ID == "" {
+		return nil, 0, last, Error("no such approvals waiting")
+	}
+	return answered, review, last, nil
+}
+
+// stampBatchCard marks the batch's answer-all card used in its conversation,
+// so a page drawing it again does not offer it.
+func (T *OrchestrateApp) stampBatchCard(p pendingApproval, answer string) {
+	udb := UserDB(T.DB, p.Owner)
+	if udb == nil {
+		return
+	}
+	sess, ok := loadChatSession(udb, p.AgentID, p.SessionID)
+	if !ok {
+		return
+	}
+	for i := range sess.Messages {
+		if b := sess.Messages[i].Block; b != nil && b["type"] == "kept_approval_batch" && b["id"] == p.Batch {
+			sess.Messages[i].Block = batchBlock(p.Batch, answer)
+			_, _ = saveChatSession(udb, sess)
+			return
+		}
+	}
 }
 
 // answerPendingApproval records the answer and wakes the agent in the
