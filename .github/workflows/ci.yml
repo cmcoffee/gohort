@@ -105,7 +105,9 @@ jobs:
           [ -z "$lines" ] && lines="the tests failed without a --- FAIL line; see the Test step's log"
           # awk, not sed: macOS's sed takes no label followed by ";", so the
           # lines stayed separate and the annotation kept only the first.
-          msg=$(printf '%s\n' "$lines" | awk '{ gsub(/%/, "%25"); gsub(/\r/, "%0D"); printf "%s%%0A", $0 }')
+          # Each line cut at 300 characters: GitHub keeps 4096 of an
+          # annotation, and one linker command line filled all of them.
+          msg=$(printf '%s\n' "$lines" | awk '{ if (length($0) > 300) $0 = substr($0, 1, 300) "..."; gsub(/%/, "%25"); gsub(/\r/, "%0D"); printf "%s%%0A", $0 }')
           echo "::error title=Failing tests::${msg}"
 
   macos:
@@ -146,6 +148,12 @@ jobs:
         # After a failure above too, so one failure does not hide another.
         if: ${{ !cancelled() }}
         working-directory: gohort-desktop
+        # What wails build adds on macOS (its pkg/commands/build/base.go):
+        # its darwin frontend uses UTType without linking the framework
+        # that holds it, so a plain go build fails to link without these.
+        env:
+          CGO_CFLAGS: -mmacosx-version-min=10.13
+          CGO_LDFLAGS: -framework UniformTypeIdentifiers -mmacosx-version-min=10.13
         run: |
           set -o pipefail
           go build -tags desktop,production -o /dev/null . 2>&1 | tee -a ../test.log
@@ -168,5 +176,7 @@ jobs:
           [ -z "$lines" ] && lines="the tests failed without a --- FAIL line; see the Test step's log"
           # awk, not sed: macOS's sed takes no label followed by ";", so the
           # lines stayed separate and the annotation kept only the first.
-          msg=$(printf '%s\n' "$lines" | awk '{ gsub(/%/, "%25"); gsub(/\r/, "%0D"); printf "%s%%0A", $0 }')
+          # Each line cut at 300 characters: GitHub keeps 4096 of an
+          # annotation, and one linker command line filled all of them.
+          msg=$(printf '%s\n' "$lines" | awk '{ if (length($0) > 300) $0 = substr($0, 1, 300) "..."; gsub(/%/, "%25"); gsub(/\r/, "%0D"); printf "%s%%0A", $0 }')
           echo "::error title=Failing tests::${msg}"
