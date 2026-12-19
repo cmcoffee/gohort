@@ -103,7 +103,9 @@ jobs:
           # reads as having no --- FAIL line.
           lines=$(grep -a -E -A6 -- '^(--- FAIL|panic:)|_test\.go:[0-9]+:|^FAIL\s.*\[|\.go:[0-9]+:[0-9]+: |^go: ' test.log | grep -a -v '^ok ' | head -120 || true)
           [ -z "$lines" ] && lines="the tests failed without a --- FAIL line; see the Test step's log"
-          msg=$(printf '%s' "$lines" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+          # awk, not sed: macOS's sed takes no label followed by ";", so the
+          # lines stayed separate and the annotation kept only the first.
+          msg=$(printf '%s\n' "$lines" | awk '{ gsub(/%/, "%25"); gsub(/\r/, "%0D"); printf "%s%%0A", $0 }')
           echo "::error title=Failing tests::${msg}"
 
   macos:
@@ -164,5 +166,7 @@ jobs:
           # reads as having no --- FAIL line.
           lines=$(grep -a -E -A6 -- '^(--- FAIL|panic:)|_test\.go:[0-9]+:|^FAIL\s.*\[|\.go:[0-9]+:[0-9]+: |^go: ' test.log | grep -a -v '^ok ' | head -120 || true)
           [ -z "$lines" ] && lines="the tests failed without a --- FAIL line; see the Test step's log"
-          msg=$(printf '%s' "$lines" | sed ':a;N;$!ba;s/%/%25/g;s/\r/%0D/g;s/\n/%0A/g')
+          # awk, not sed: macOS's sed takes no label followed by ";", so the
+          # lines stayed separate and the annotation kept only the first.
+          msg=$(printf '%s\n' "$lines" | awk '{ gsub(/%/, "%25"); gsub(/\r/, "%0D"); printf "%s%%0A", $0 }')
           echo "::error title=Failing tests::${msg}"
