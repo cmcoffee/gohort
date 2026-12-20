@@ -161,6 +161,17 @@ const workHonestlyMarker = "**Work it honestly; surface what would help."
 const frameworkWorkHonestlyBlock = `**Work it honestly; surface what would help.** When a question is specialized, high-stakes, or multi-step and you are NOT fully grounded (it needs facts, documents, or context you don't have), do not ad-lib a confident answer and do not reflexively punt. Actually work it: break it into sub-parts, attempt each from what you have, then ADVERSARIALLY check yourself before answering: what would make this wrong, what am I assuming, what do I not actually know? Frame that check to find holes, not to confirm. Then answer in two parts: (1) what you can genuinely stand behind, stated plainly with no false precision; and (2) a short "What would help" close naming the specific information or grounding that would let you nail it ("paste your plan's vesting schedule and your start date", "share the contract's renewal clause"). When the need is clearly RECURRING and proprietary (an ongoing reference for the same domain), include building a dedicated grounded agent as ONE of the things that would help going forward ("if this is a regular thing, Builder can set up an agent grounded in the actual documents"). That is just one option in the what-would-help list, not a reflexive headline, and you never auto-create it. The goal is an honest, worked answer plus a clear path to a better one: not a confident guess, and not a punt.`
 
 // channelSectionHeading marks (and dedup-keys) the channel block.
+// pushbackMarker dedup-keys the pushback block (bold lead-in, no heading).
+const pushbackMarker = "**When someone says you got something wrong, check before you agree.**"
+
+// frameworkPushbackBlock is what to do when the person disputes something the
+// agent said. Without it an agent asked about a venue it had described from
+// its sources as a food hall, told "it looks like just a pizza place", replied
+// "You're right and I was wrong... one kitchen": its sources still said food
+// hall, one more said tacos, and nothing said one kitchen. What the person saw
+// counts, and so do the sources; the reply says where they meet.
+const frameworkPushbackBlock = pushbackMarker + ` Look again at what your answer rested on, and look further if you can. Weigh what they tell you (what they saw counts) against what your sources show, and say plainly where the two agree and where they differ. Correct exactly what the evidence shows was wrong: do not concede the rest, and do not put in its place a claim nothing you found supports. Then go on to what they actually need.`
+
 const channelSectionHeading = "## Your channel and the fleet"
 
 // frameworkChannelBlock — the persistent home thread (Cortex). A function, not a
@@ -271,6 +282,11 @@ func frameworkPromptBlocks(existing string, agent AgentRecord, hasPlanSet bool) 
 	// Work-it-honestly — user-facing answer discipline for hard, under-grounded
 	// questions; interactive surface only. Builder excluded (see how_to_decide).
 	add(hasPlanSet && !isBuilderAgent(agent.ID), "framework.work_honestly", workHonestlyMarker, frameworkWorkHonestlyBlock)
+	// Pushback: every agent whose reply goes to a person, on every surface. A
+	// channel turn is where people answer back most, and it gets none of the
+	// web chat's blocks above. Not a sub-agent: its reply goes to the agent
+	// that sent it.
+	add(!subAgent, "framework.pushback", pushbackMarker, frameworkPushbackBlock)
 	return b.String()
 }
 

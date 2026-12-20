@@ -222,7 +222,7 @@ func TestFrameworkBlocksAreRegistered(t *testing.T) {
 	}
 	for _, key := range []string{
 		"framework.how_to_decide", "framework.plan_set", "framework.clarifying",
-		"framework.work_honestly", "framework.export",
+		"framework.work_honestly", "framework.pushback", "framework.export",
 		"framework.builder_routing", "framework.channel", "framework.fleet",
 	} {
 		b, ok := have[key]
@@ -339,5 +339,27 @@ func TestFrameworkNamesAWrongResultAsABrokenTool(t *testing.T) {
 	}
 	if strings.Contains(frameworkPromptBlocks("", seedNamed(t, "Builder"), true), brokenToolMarker) {
 		t.Fatal("Builder fixes tools; the block is not for it")
+	}
+}
+
+// The pushback rule reaches every agent a person talks to, on the channel
+// surface as well as the web, where the web chat's other blocks do not go,
+// and not a sub-agent, whose reply goes to the agent that sent it.
+func TestFrameworkGivesThePushbackRuleWhereAPersonReads(t *testing.T) {
+	agent := AgentRecord{ID: "a-pb", Name: "Pebble"}
+	if web := frameworkPromptBlocks("", agent, true); !strings.Contains(web, pushbackMarker) {
+		t.Error("the web chat lacks the pushback rule")
+	}
+	if channel := frameworkPromptBlocks("", agent, false); !strings.Contains(channel, pushbackMarker) {
+		t.Error("a channel turn lacks the pushback rule")
+	}
+	sub := AgentRecord{ID: "a-sub", Name: "Scout", OwnedBy: "a-pb"}
+	if got := frameworkPromptBlocks("", sub, false); strings.Contains(got, pushbackMarker) {
+		t.Error("a sub-agent got the pushback rule")
+	}
+	for _, c := range []string{"\u2014", "\u2026"} {
+		if strings.Contains(frameworkPushbackBlock, c) {
+			t.Errorf("the pushback rule carries %q", c)
+		}
 	}
 }
