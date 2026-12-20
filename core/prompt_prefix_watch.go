@@ -33,6 +33,14 @@
 // its system prompt and tools match an earlier one byte for byte, so a slow
 // first token is either a prefix that moved (named here) or a cache that let
 // it go (said here as "same as its last conversation").
+//
+// And from turn to turn. A loop's first call is compared with what the same
+// caller's last call in the session's previous turn sent: a turn should send
+// that conversation unchanged and add to it, and where it sends an earlier
+// message differently the cache reads nothing past it (a read lands only where
+// an earlier request put a breakpoint), so the whole rest is written again.
+// The line names the message and what was there (docs/design/
+// stable-prompt-prefix.md, step 0).
 
 package core
 
@@ -41,6 +49,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"sort"
 	"strconv"
 	"strings"
 	"sync"
@@ -155,16 +164,87 @@ const maxWatchedTurns = 64
 // Called at the shared option-application point, so it sees what every
 // provider is about to send rather than one provider's rendering of it.
 func WatchPromptPrefix(ctx context.Context, system string, tools []Tool) {
-	watchPrompt(ctx, "", system, tools)
+	watchPrompt(ctx, "", system, tools, nil)
 }
 
 // watchPromptCall is the watch for one call about to go out, its caller
 // (route) read from the call's own options.
-func watchPromptCall(ctx context.Context, cfg ChatConfig) {
-	watchPrompt(ctx, cfg.RouteKey, cfg.SystemPrompt, cfg.Tools)
+func watchPromptCall(ctx context.Context, cfg ChatConfig, messages []Message) {
+	watchPrompt(ctx, cfg.RouteKey, cfg.SystemPrompt, cfg.Tools, messages)
 }
 
-func watchPrompt(ctx context.Context, route, system string, tools []Tool) {
+// sentConversation is the conversation a caller's last call in a labelled
+// session sent, as one sum per message, and the loop that sent it: what the
+// next turn's first call is compared with.
+type sentConversation struct {
+	loop int64
+	msgs []sentMessage
+}
+
+// sentMessage stands for one message sent: enough to tell whether the next
+// turn sent it the same, and to show where it did not.
+type sentMessage struct {
+	role  string
+	sum   string
+	bytes int
+	head  string // the start of the message as rendered
+}
+
+// sentHeadLen is how much of each message is kept to show at a divergence.
+// The usual culprit (a stamp or a note put on the front of the person's
+// message, a rebuilt tool round) shows in the first bytes.
+const sentHeadLen = 160
+
+// prefixConversations is the last call's conversation per session and caller.
+var prefixConversations = map[string]*sentConversation{}
+
+func sumMessages(messages []Message) []sentMessage {
+	out := make([]sentMessage, 0, len(messages))
+	for _, m := range messages {
+		b, _ := json.Marshal(m)
+		head := string(b)
+		if len(head) > sentHeadLen {
+			head = head[:sentHeadLen]
+		}
+		out = append(out, sentMessage{role: m.Role, sum: hashOf(string(b)), bytes: len(b), head: head})
+	}
+	return out
+}
+
+// watchConversation compares the conversation a new turn opens with against
+// what the same caller's last call in the previous turn sent. A turn should
+// send everything the last one did and add to it; where it sends something
+// else instead, the cache can read nothing past that point, and every byte
+// after it is written again. Called at a loop's first call for its caller,
+// with the lock held.
+func watchConversation(turn, convKey string, loop int64, now []sentMessage) {
+	last, ok := prefixConversations[convKey]
+	if !ok || last.loop == loop || len(last.msgs) == 0 || len(now) == 0 {
+		return
+	}
+	i := 0
+	for i < len(last.msgs) && i < len(now) && last.msgs[i].sum == now[i].sum {
+		i++
+	}
+	if i == len(last.msgs) {
+		Debug("[prefix-watch] %s: this turn sends the last turn's %d messages unchanged and adds %d", turn, len(last.msgs), len(now)-len(last.msgs))
+		return
+	}
+	after := 0
+	for _, m := range now[i:] {
+		after += m.bytes
+	}
+	was := last.msgs[i]
+	var is sentMessage
+	if i < len(now) {
+		is = now[i]
+	}
+	at := firstDiff(was.head, is.head)
+	Log("[prefix-watch] %s: this turn's conversation differs from the last turn's at message %d of %d (%s), so the cache reads nothing past it and about %d bytes after it are written again. Was %q, now %q",
+		turn, i+1, len(last.msgs), was.role, after, snippet(was.head, at), snippet(is.head, at))
+}
+
+func watchPrompt(ctx context.Context, route, system string, tools []Tool, messages []Message) {
 	label := promptTurn(ctx)
 	if label.turn == "" {
 		return
@@ -176,10 +256,39 @@ func watchPrompt(ctx context.Context, route, system string, tools []Tool) {
 		names = append(names, t.Name)
 		sums[t.Name] = toolSum(t)
 	}
+	// Only a loop's calls are compared turn to turn: a one-off call starts its
+	// own conversation every time. A conversation is a caller in a session with
+	// its tools: an agent sent on its own task in the same session runs on
+	// tools of its own, and its conversation is not a turn of this one. Not by
+	// the first message: the first turn's goes out stamped and is saved plain,
+	// so the second turn differs there in every session, and that is the most
+	// common case this is for.
+	loop, inLoop := ctx.Value(promptLoopKey{}).(int64)
+	var sent []sentMessage
+	sorted := append([]string(nil), names...)
+	sort.Strings(sorted)
+	convKey := label.turn + " route " + strings.TrimSpace(route) + " tools " + hashOf(strings.Join(sorted, ","))
+	if inLoop && messages != nil {
+		sent = sumMessages(messages)
+	}
 
 	prefixWatchMu.Lock()
 	defer prefixWatchMu.Unlock()
+	if sent != nil {
+		defer func() {
+			if _, ok := prefixConversations[convKey]; !ok && len(prefixConversations) >= maxWatchedTurns {
+				for k := range prefixConversations {
+					delete(prefixConversations, k)
+					break
+				}
+			}
+			prefixConversations[convKey] = &sentConversation{loop: loop, msgs: sent}
+		}()
+	}
 	prev, seen := prefixWatch[turn]
+	if !seen && sent != nil {
+		watchConversation(turn, convKey, loop, sent)
+	}
 	if !seen {
 		if len(prefixWatch) >= maxWatchedTurns {
 			for k := range prefixWatch {

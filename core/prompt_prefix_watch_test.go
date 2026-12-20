@@ -283,3 +283,60 @@ func TestALoopsSideCallIsNotTheLoopChanging(t *testing.T) {
 		t.Errorf("the loop's own prompt changing must still be named, with its loop and caller:\n%s", got)
 	}
 }
+
+// A turn's first call is compared with what the same caller's last call in
+// the previous turn sent: a turn that sends the last one's conversation and
+// adds to it is quiet, and one that sends an earlier message differently is
+// named at that message, since nothing past it can be read from the cache.
+func TestATurnIsComparedWithTheLastTurnsConversation(t *testing.T) {
+	lines := captureLog(t)
+	session := WithPromptTurn(context.Background(), "agent=c", "agent=c session=s1")
+	app := &AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Content: "ok", Repeat: true}}}}
+	opts := []ChatOption{WithRouteKey("app.test.worker"), WithSystemPrompt("AGENT"), WithTools([]Tool{{Name: "search"}})}
+	stamped := Message{Role: "user", Content: "[Current date & time: Sat]\n\nfind the ticket"}
+	plain := Message{Role: "user", Content: "find the ticket"}
+	call := Message{Role: "assistant", ToolCalls: []ToolCall{{ID: "toolu_1", Name: "search"}}}
+	result := Message{Role: "user", ToolResults: []ToolResult{{ID: "toolu_1", Content: "TICKET-1"}}}
+	reply := Message{Role: "assistant", Content: "Found TICKET-1."}
+	next := Message{Role: "user", Content: "and the next"}
+
+	turn1 := withPromptLoop(session)
+	app.WorkerChat(turn1, []Message{stamped}, opts...)
+	app.WorkerChat(turn1, []Message{stamped, call, result}, opts...)
+	// Calls within one turn are not compared this way.
+	if len(*lines) != 0 {
+		t.Fatalf("one turn's own calls were reported:\n%v", *lines)
+	}
+
+	// The next turn sends all of that and adds to it: quiet.
+	app.WorkerChat(withPromptLoop(session), []Message{stamped, call, result, reply, next}, opts...)
+	if len(*lines) != 0 {
+		t.Fatalf("a turn that adds to the last one's conversation was reported:\n%v", *lines)
+	}
+
+	// The second turn of a session as orchestrate sends it today: the first
+	// message went out stamped and comes back plain. Named at message 1.
+	app.WorkerChat(withPromptLoop(session), []Message{plain, call, result, reply, next}, opts...)
+	got := strings.Join(*lines, "\n")
+	if !strings.Contains(got, "differs from the last turn's at message 1 of 5 (user)") || !strings.Contains(got, "Current date") {
+		t.Errorf("a turn that sent its first message differently must be named at it, with what was there:\n%s", got)
+	}
+
+	// And a later message the same way, with how much followed it.
+	*lines = nil
+	app.WorkerChat(withPromptLoop(session), []Message{plain, call, result, reply, stamped, call, result}, opts...)
+	app.WorkerChat(withPromptLoop(session), []Message{plain, call, result, reply, plain, call, result, reply, next}, opts...)
+	got = strings.Join(*lines, "\n")
+	if !strings.Contains(got, "at message 5 of 7 (user)") || !strings.Contains(got, "bytes after it are written again") {
+		t.Errorf("a later message sent differently must be named at it:\n%s", got)
+	}
+
+	// An agent sent on its own task in the same session, on its own tools,
+	// opens another conversation: not a turn of this one.
+	*lines = nil
+	app.WorkerChat(withPromptLoop(session), []Message{{Role: "user", Content: "brief for the scout"}},
+		WithRouteKey("app.test.worker"), WithSystemPrompt("SCOUT"), WithTools([]Tool{{Name: "fetch"}}))
+	if len(*lines) != 0 {
+		t.Errorf("another conversation in the session was compared as a turn:\n%v", *lines)
+	}
+}
