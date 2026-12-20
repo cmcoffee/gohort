@@ -1436,6 +1436,15 @@ type ChatSession struct {
 	// committed after the last one finished gets a new card (plan_card.go).
 	WorkPlanCard string `json:"work_plan_card,omitempty"`
 
+	// Standing is the system prompt's changing blocks (saved facts, working
+	// notes, standing activity, available agents, known topics) as this
+	// conversation's first turn was given them, by block (memory.go,
+	// standingContext). Later turns build the system prompt from these so it
+	// does not change under the conversation, and a block that changed goes
+	// on the person's message instead. Nil on a session from before it
+	// existed: its next turn keeps what it is given, as a new one does.
+	Standing map[string]string `json:"-"`
+
 	Created time.Time `json:"Created"`
 	LastAt  time.Time `json:"LastAt"`
 

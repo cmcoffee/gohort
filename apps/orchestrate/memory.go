@@ -63,15 +63,22 @@ func renderRulesPromptSection(rules string) string {
 // next conversation reads the whole prompt cold. Measured: a long previous
 // tail made the next new conversation 5.2s instead of 0.5s.
 func prependAgentContext(base string, agent AgentRecord, facts []MemoryFact, notes OperatingNotes) string {
+	return prependAgentContextKept(base, agent, facts, notes, nil)
+}
+
+// prependAgentContextKept is prependAgentContext for a conversation that keeps
+// its facts and working notes as they were when it started (standing); nil
+// keeps nothing.
+func prependAgentContextKept(base string, agent AgentRecord, facts []MemoryFact, notes OperatingNotes, standing *standingContext) string {
 	out := base
 	// Working notes sit just below the facts block (weaker than durable facts,
 	// stronger than nothing) and above the persona — running state the agent
 	// maintains for itself. Advisory framing lives in the block copy.
-	if n := RenderOperatingNotesBlock(notes); n != "" {
+	if n := standing.block(standingNotes, RenderOperatingNotesBlock(notes)); n != "" {
 		out = n + out
 	}
 	c := memoryModeCopy(agent.MemoryMode)
-	if f := RenderMemoryFactsBlockWith(facts, c.Header, c.Intro); f != "" {
+	if f := standing.block(standingFacts, RenderMemoryFactsBlockWith(facts, c.Header, c.Intro)); f != "" {
 		out = f + out
 	}
 	if r := renderRulesPromptSection(agent.Rules); r != "" {
@@ -146,4 +153,135 @@ func memoryModeCopy(mode string) memoryModeText {
 			StoreToolSuffix: "This agent is in AGENT MODE: Explicit Memory is narrow. Use store_fact ONLY for GENERALIZED lessons that apply across many future jobs: design principles (\"check the sandbox before authoring tools that depend on binaries\"), recurring gotchas (\"endpoint X returns 200 with empty body on missing key, not 404, so check for that pattern\"), \"X fails, route Y instead\" type rules. Specific API details, working approaches for a single task, paragraph-length findings: those go in Reference Memory via memory(save) (searchable by similarity, not always in prompt). NOT for user personalization (\"user prefers concise replies\", \"user's name is Sarah\"): that's chatbot-mode territory and this agent is task-focused. If the lesson reads \"and then it worked\" with no generalized trap underneath: discard, that's a success story, not a lesson.",
 		}
 	}
+}
+
+// A conversation keeps the parts of its system prompt that change between
+// turns as they were when it started (docs/design/stable-prompt-prefix.md,
+// step 2). The system prompt sits before the conversation, so any change in
+// it re-wrote the rest of it and the whole conversation after it: a working
+// note written mid-session, a fact saved, a channel message arriving in the
+// standing activity, all cost the conversation. Kept, the system prompt
+// stays the same for the conversation's life, and a block that changed goes
+// on the person's newest message in full, saying it replaces the earlier
+// version. A new conversation gets every block live in its system prompt, as
+// before: moving them out of it is what made the hybrid worker's new
+// conversations start cold (see prependAgentContext).
+//
+// Full blocks, not differences: saved facts are numbered and forgotten by
+// number, and a partial list would leave the numbers ambiguous.
+
+// The kept blocks, by the key a conversation stores each under.
+const (
+	standingFacts     = "facts"
+	standingNotes     = "notes"
+	standingActivity  = "activity"
+	standingAgents    = "agents"
+	standingTopics    = "topics"
+	standingAvailable = "available" // a dispatched turn's agents and topics, built as one block
+)
+
+// standingTitles is what a change note calls each block.
+var standingTitles = map[string]string{
+	standingFacts:     "saved facts",
+	standingNotes:     "working notes",
+	standingActivity:  "recent standing activity",
+	standingAgents:    "available agents",
+	standingTopics:    "known topics",
+	standingAvailable: "available agents and known topics",
+}
+
+// standingContext is one turn's view of a conversation's kept blocks.
+type standingContext struct {
+	kept    map[string]string // the conversation's ChatSession.Standing
+	started bool              // it had none: this turn keeps what it is given
+	live    []standingBlock   // each block this turn carries, as it is now
+}
+
+type standingBlock struct{ key, kept, now string }
+
+// keepStanding is the kept blocks of the conversation sess, which this turn
+// fills in if it is the conversation's first (or the first since this
+// existed). Nil, keeping nothing, without a session.
+func keepStanding(sess *ChatSession) *standingContext {
+	if sess == nil {
+		return nil
+	}
+	st := &standingContext{started: sess.Standing == nil}
+	if st.started {
+		sess.Standing = map[string]string{}
+	}
+	st.kept = sess.Standing
+	return st
+}
+
+// block is the text the system prompt carries for key: live on a new
+// conversation (which keeps it), the kept text on a later turn, whose live
+// text notes then compares with what the conversation was last given.
+func (st *standingContext) block(key, live string) string {
+	if st == nil {
+		return live
+	}
+	if st.started {
+		st.kept[key] = live
+		return live
+	}
+	kept := st.kept[key] // a block the conversation started without is kept as empty
+	st.live = append(st.live, standingBlock{key: key, kept: kept, now: live})
+	return kept
+}
+
+// standingNoteHead opens every change note for key; how a later turn finds the
+// newest one in the conversation.
+func standingNoteHead(key string) string {
+	return "[Changed since this conversation started: your " + standingTitles[key] + ","
+}
+
+// standingNote is the change note for key carrying its live text.
+func standingNote(key, now string) string {
+	now = strings.TrimSpace(rewriteMemoryToolNames(now))
+	if now == "" {
+		return standingNoteHead(key) + " now empty. Disregard that section of your instructions and any earlier version of it in this conversation.]"
+	}
+	return standingNoteHead(key) + " as they stand now. This replaces that section of your instructions and any earlier version of it in this conversation.]\n\n" + now + "\n\n[End of the changed " + standingTitles[key] + ".]"
+}
+
+// notes is the change notes this turn's message carries: a block whose live
+// text differs from what the conversation was last given of it, the kept
+// text or, after it, the newest note for it in history (the conversation as
+// sent). A block changed back to its kept text after a note is noted again,
+// or the note would stand; one whose note fell out of the history window is
+// noted again, or the model would read only the kept text.
+func (st *standingContext) notes(history []Message) string {
+	if st == nil {
+		return ""
+	}
+	var out []string
+	for _, b := range st.live {
+		given := givenLast(history, b.key)
+		switch {
+		case given == "" && b.now == b.kept: // the system prompt's text, never noted over
+		case given != "" && strings.HasPrefix(given, standingNote(b.key, b.now)): // noted, and still so
+		default:
+			out = append(out, standingNote(b.key, b.now))
+		}
+	}
+	return strings.Join(out, "\n\n")
+}
+
+// givenLast is the newest change note for key in history, from its head to the
+// end of the message it rides (other notes and the turn's hints may follow
+// it), or "" when there is none. A note ends with its own end line, so one
+// that opens this text is that note whole.
+func givenLast(history []Message, key string) string {
+	head := standingNoteHead(key)
+	for i := len(history) - 1; i >= 0; i-- {
+		m := history[i]
+		if m.Role != "user" {
+			continue
+		}
+		if at := strings.LastIndex(m.Content, head); at >= 0 {
+			return m.Content[at:]
+		}
+	}
+	return ""
 }

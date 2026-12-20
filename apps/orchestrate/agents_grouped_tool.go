@@ -1666,7 +1666,7 @@ func (ar *agentsRun) buildPrompt() {
 	// the target's, which is the wrong agent's tool list to be stripping a
 	// target's persona sections against; gatedPersonaFor reads the target.
 	ar.subFacts = ar.subTurn.facts() // honours the Explicit Memory switch, as a web turn's read does
-	ar.sysPrompt = dispatchSystemPromptMem(t.ctx, ar.target, ar.subFacts, ar.subTurn.dispatchContextBlocks(), ar.customToolPrompt, ar.subSessID, t.udb, ar.subTurn.memStore(), t.user, surfaceUnattended)
+	ar.sysPrompt = dispatchSystemPromptMem(t.ctx, ar.target, ar.subFacts, ar.subTurn.dispatchContextBlocks(), ar.customToolPrompt, ar.subSessID, t.udb, ar.subTurn.memStore(), t.user, surfaceUnattended, nil)
 }
 
 func (ar *agentsRun) buildMessages() bool {

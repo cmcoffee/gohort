@@ -1087,7 +1087,7 @@ func (sd *syncDispatch) buildPrompt() {
 	if !sd.isPhantomDispatch {
 		sd.subFacts = sd.subTurn.facts()
 	}
-	sd.sysPrompt = dispatchSystemPromptMem(sd.ctx, sd.target, sd.subFacts, sd.availableBlock, sd.customToolPrompt, sd.subSessID, sd.runtimeDB, sd.subTurn.memStore(), sd.runtimeUser, surfaceUnattended)
+	sd.sysPrompt = dispatchSystemPromptMem(sd.ctx, sd.target, sd.subFacts, sd.availableBlock, sd.customToolPrompt, sd.subSessID, sd.runtimeDB, sd.subTurn.memStore(), sd.runtimeUser, surfaceUnattended, nil)
 	sd.sysPrompt += sd.T.sentJobAppMode(sd.ctx, sd.target, message)
 	// Only Builder reads the delegated marker (to skip its intake/confirm
 	// workflow); other agents ignore it. ask_user / approvals are already
@@ -1676,6 +1676,7 @@ func (T *OrchestrateApp) RunAgentSyncContinuingRich(ctx context.Context, run Age
 	defer bankScopedSpend(cr.ctx, spendOwner(cr.target, cr.agentOwner), cr.target)
 	cr.buildToolkit()
 	cr.buildTurn()
+	cr.openThread()
 	cr.buildPrompt()
 	cr.loadThread()
 	cr.buildMessages()
@@ -1765,6 +1766,9 @@ type continuingRun struct {
 	// sent is the turn as the model last saw it, kept on the stored reply
 	// (ChatMessage.Sent) so the next turn replays it.
 	sent            []Message
+	// standing is the thread's kept system-prompt blocks this turn
+	// (keepStanding); nil under an app's own prompt.
+	standing        *standingContext
 	runErr          error
 	cleanReply      string
 	replyParts      []string // cleanReply as separate messages, when send_message sent several (AgentSyncResult.Parts)
@@ -2203,7 +2207,13 @@ func (cr *continuingRun) buildPrompt() {
 	if !cr.isPhantomDispatch {
 		cr.subFacts = cr.subTurn.facts()
 	}
-	cr.sysPrompt = dispatchSystemPromptMem(cr.ctx, cr.target, cr.subFacts, cr.availableBlock, cr.customToolPrompt, cr.subSessionID, cr.runtimeDB, cr.subTurn.memStore(), cr.runtimeUser, surfaceForRun(run))
+	// The thread keeps its changing blocks as it started with them; a change
+	// goes on this turn's message (buildMessages). Not under an app's own
+	// complete prompt, which carries none of them.
+	if strings.TrimSpace(run.SystemPromptOverride) == "" {
+		cr.standing = keepStanding(&cr.priorSession)
+	}
+	cr.sysPrompt = dispatchSystemPromptMem(cr.ctx, cr.target, cr.subFacts, cr.availableBlock, cr.customToolPrompt, cr.subSessionID, cr.runtimeDB, cr.subTurn.memStore(), cr.runtimeUser, surfaceForRun(run), cr.standing)
 	// The third-party doctrine goes in the SYSTEM prompt, not on every message.
 	// It names nobody, so the text is byte-identical turn after turn and caches
 	// for the life of the thread; the volatile half — which of them is writing
@@ -2223,7 +2233,9 @@ func (cr *continuingRun) buildPrompt() {
 	}
 }
 
-func (cr *continuingRun) loadThread() {
+// openThread loads the thread this run continues, before the prompt is built:
+// the prompt keeps the thread's changing blocks as it started with them.
+func (cr *continuingRun) openThread() {
 	run := cr.run
 	// freshSession wipes the prior session BEFORE the load — caller
 	// (phantom's dispatch_agent fresh_session=true) is signaling a
@@ -2259,6 +2271,12 @@ func (cr *continuingRun) loadThread() {
 	if cr.priorSession.Title == "" {
 		cr.priorSession.Title = strings.TrimSpace(run.InputReportFrom)
 	}
+}
+
+// loadThread finishes the run's catalog and walks the agent's machine, on the
+// thread openThread loaded.
+func (cr *continuingRun) loadThread() {
+	run := cr.run
 	// The agent's machine runs here as it does in web chat (machine.go). It used
 	// to run ONLY there: a channel message, a wake or a delegation to an agent
 	// with a machine went straight to the agent, so a router that decided which
@@ -2396,6 +2414,11 @@ func (cr *continuingRun) buildMessages() {
 	llmMessage := cr.deliveredMessage
 	if sc := strings.TrimSpace(run.SurfaceContext); sc != "" {
 		llmMessage += "\n" + sc
+	}
+	// A kept block that changed since the thread started: the system prompt
+	// still carries it as it was (keepStanding).
+	if notes := cr.standing.notes(cr.llmMessages); notes != "" {
+		llmMessage += "\n\n" + notes
 	}
 	// Individuated media manifest — RUN-ONLY, same non-persisted treatment as
 	// SurfaceContext. Replaces the anonymous "N image(s)" count with a stable

@@ -177,8 +177,9 @@ func watchPromptCall(ctx context.Context, cfg ChatConfig, messages []Message) {
 // session sent, as one sum per message, and the loop that sent it: what the
 // next turn's first call is compared with.
 type sentConversation struct {
-	loop int64
-	msgs []sentMessage
+	loop   int64
+	msgs   []sentMessage
+	system string
 }
 
 // sentMessage stands for one message sent: enough to tell whether the next
@@ -217,9 +218,21 @@ func sumMessages(messages []Message) []sentMessage {
 // else instead, the cache can read nothing past that point, and every byte
 // after it is written again. Called at a loop's first call for its caller,
 // with the lock held.
-func watchConversation(turn, convKey string, loop int64, now []sentMessage) {
+//
+// The system prompt is compared the same way: it sits before the
+// conversation, so a turn whose system prompt changed writes it again from
+// the change, and the whole conversation after it.
+func watchConversation(turn, convKey string, loop int64, now []sentMessage, system string) {
 	last, ok := prefixConversations[convKey]
-	if !ok || last.loop == loop || len(last.msgs) == 0 || len(now) == 0 {
+	if !ok || last.loop == loop {
+		return
+	}
+	if last.system != system {
+		at := firstDiff(last.system, system)
+		Log("[prefix-watch] %s: this turn's system prompt differs from the last turn's at byte %d of %d, so the cache reads nothing past it: about %d bytes of it and the whole conversation are written again. Was %q, now %q",
+			turn, at, len(system), maxInt(len(system)-at, 0), snippet(last.system, at), snippet(system, at))
+	}
+	if len(last.msgs) == 0 || len(now) == 0 {
 		return
 	}
 	i := 0
@@ -282,12 +295,12 @@ func watchPrompt(ctx context.Context, route, system string, tools []Tool, messag
 					break
 				}
 			}
-			prefixConversations[convKey] = &sentConversation{loop: loop, msgs: sent}
+			prefixConversations[convKey] = &sentConversation{loop: loop, msgs: sent, system: system}
 		}()
 	}
 	prev, seen := prefixWatch[turn]
 	if !seen && sent != nil {
-		watchConversation(turn, convKey, loop, sent)
+		watchConversation(turn, convKey, loop, sent, system)
 	}
 	if !seen {
 		if len(prefixWatch) >= maxWatchedTurns {

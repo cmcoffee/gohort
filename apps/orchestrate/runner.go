@@ -178,6 +178,9 @@ type planRun struct {
 	inputGate func() FirstRoundVerdict // the pre_input check, run alongside round 1
 	relay     string                   // a machine step's reply_with, sent in place of a model turn
 	userSaid  string
+	// standing is the conversation's kept system-prompt blocks this turn
+	// (keepStanding); nil without a session.
+	standing  *standingContext
 	orchStart time.Time
 	resp      *Response
 	loopErr   error
@@ -329,7 +332,10 @@ func (pr *planRun) assemblePrompt() {
 	incognito := t.cleanRoom() // Fresh too: the cortex block is what arrived before
 	pr.facts = t.facts()
 	notes := t.operatingNotes()
-	pr.sys = prependAgentContext(persona, t.agent, pr.facts, notes)
+	// The conversation keeps its changing blocks as they were at its start;
+	// a change goes on this turn's message (prepareMessages).
+	pr.standing = keepStanding(t.session)
+	pr.sys = prependAgentContextKept(persona, t.agent, pr.facts, notes, pr.standing)
 	// Cortex awareness injection — recent STANDING context (received channel
 	// messages, monitor fires) as read-only background so the agent greets you
 	// already aware. Concise live-read; empty when nothing's recent. Cross-session
@@ -354,11 +360,11 @@ func (pr *planRun) assemblePrompt() {
 		switch {
 		case t.readsOwnerCortex():
 			if odb := UserDB(t.app.DB, t.memoryUnderlay()); odb != nil {
-				pr.sys += cortexContextBlock(odb, t.agent.ID)
+				pr.sys += pr.standing.block(standingActivity, cortexContextBlock(odb, t.agent.ID))
 				t.cortexReports = cortexContextLines(odb, t.agent.ID)
 			}
 		case t.session.ID != cortexSessionID(t.agent.ID) && t.ownLayerShared(defaultShareCortex):
-			pr.sys += cortexContextBlock(t.udb, t.agent.ID)
+			pr.sys += pr.standing.block(standingActivity, cortexContextBlock(t.udb, t.agent.ID))
 			t.cortexReports = cortexContextLines(t.udb, t.agent.ID)
 		}
 	}
@@ -406,7 +412,7 @@ func (pr *planRun) assemblePrompt() {
 	// Not in a step that leaves agents out: "delegate first" with no way to
 	// delegate is an instruction to reach for nothing.
 	if pr.mach.offers("agents") {
-		pr.sys += t.renderAvailableAgentsBlock() + t.renderBuilderUnreachableBlock()
+		pr.sys += pr.standing.block(standingAgents, t.renderAvailableAgentsBlock()+t.renderBuilderUnreachableBlock())
 	}
 	// Per-turn dispatch nudge: when this turn matches an agent's triggers,
 	// hint "dispatch to it FIRST" right after the catalog — the salient,
@@ -438,7 +444,7 @@ func (pr *planRun) assemblePrompt() {
 	// calling memory_save / memory_search instead of minting near-
 	// duplicates ("ssh_keys" vs "sshkey" vs "ssh-keys"). Replaces
 	// the per-turn topic auto-classifier — now the LLM picks.
-	pr.sys += t.renderKnownTopicsBlock()
+	pr.sys += pr.standing.block(standingTopics, t.renderKnownTopicsBlock())
 	// ("Available knowledge collections" block unmounted alongside
 	// dispatch_to_worker — there's no LLM-facing tool that
 	// references collections by ID right now, so advertising them
@@ -2032,6 +2038,12 @@ func (pr *planRun) prepareMessages() {
 	// turns so the worker model reuses it instead of re-prefilling ~16k every
 	// turn. The new user message is new each turn anyway, so carrying the
 	// hints there costs nothing in cache terms.
+	//
+	// A kept block that changed since the conversation started goes first:
+	// the system prompt still carries the block as it was (keepStanding).
+	if notes := pr.standing.notes(pr.llmMsgs); notes != "" {
+		pr.turnContext = notes + "\n\n" + pr.turnContext
+	}
 	if tc := strings.TrimSpace(pr.turnContext); tc != "" {
 		for i := len(pr.llmMsgs) - 1; i >= 0; i-- {
 			if pr.llmMsgs[i].Role == "user" {

@@ -340,3 +340,26 @@ func TestATurnIsComparedWithTheLastTurnsConversation(t *testing.T) {
 		t.Errorf("another conversation in the session was compared as a turn:\n%v", *lines)
 	}
 }
+
+// The system prompt is compared turn to turn as well: a saved fact or a
+// working note written between turns used to change it, and with it the
+// whole conversation after it.
+func TestATurnsSystemPromptIsComparedWithTheLastTurns(t *testing.T) {
+	lines := captureLog(t)
+	session := WithPromptTurn(context.Background(), "agent=d", "agent=d session=s1")
+	app := &AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Content: "ok", Repeat: true}}}}
+	ask := Message{Role: "user", Content: "hello"}
+	with := func(sys string) []ChatOption {
+		return []ChatOption{WithRouteKey("app.test.worker"), WithSystemPrompt(sys), WithTools([]Tool{{Name: "search"}})}
+	}
+	app.WorkerChat(withPromptLoop(session), []Message{ask}, with("RULES\n## Working notes\n- one")...)
+	app.WorkerChat(withPromptLoop(session), []Message{ask, {Role: "assistant", Content: "hi"}, ask}, with("RULES\n## Working notes\n- one")...)
+	if len(*lines) != 0 {
+		t.Fatalf("a turn with the same system prompt was reported:\n%v", *lines)
+	}
+	app.WorkerChat(withPromptLoop(session), []Message{ask, {Role: "assistant", Content: "hi"}, ask}, with("RULES\n## Working notes\n- two")...)
+	got := strings.Join(*lines, "\n")
+	if !strings.Contains(got, "system prompt differs from the last turn's at byte") || !strings.Contains(got, `Was "one", now "two"`) {
+		t.Errorf("a turn whose system prompt changed must be named at the byte, with what was there:\n%s", got)
+	}
+}

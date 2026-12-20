@@ -186,6 +186,27 @@ Salience: the blocks stay where they are at the start of each conversation.
 A change arrives next to the newest message, which models weigh heavily, and
 it says plainly that it replaces the earlier text.
 
+Built in 0.9.1209 (`standingContext` in `apps/orchestrate/memory.go`), on
+the web turn and on continuing threads (channels, dispatches); a one-off
+dispatch, an agent run, a scheduled fire and an app's own complete prompt keep
+nothing and build live as before. Where it differs from the above:
+
+- `Standing` holds each block as the system prompt carries it, and is not
+  updated by a change. What the conversation was last given of a block is
+  read from its history instead: the newest change note for it, which step 1
+  keeps verbatim. So a change is noted once, a block changed back after a
+  note is noted again (or the note would stand), and a note that fell out of
+  the history window is given again. Each note ends with its own end line, so
+  one block cut back to the start of its last note is not taken for it.
+- Not built: rebuilding from live text when the start moves anyway (a fold,
+  or the window trimming the front). On a continuing thread the prompt is
+  built before the thread's window is known. Nothing goes wrong without it;
+  a long thread carries the blocks it started with, and the current text in
+  a note near the end.
+- The prefix watch now compares the system prompt turn to turn as well
+  ("this turn's system prompt differs from the last turn's at byte"), which
+  step 0 did not, so the effect shows in the log.
+
 ### Not proposed
 
 - **Moving the changing blocks to the end of the system prompt**, with a
