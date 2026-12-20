@@ -1914,7 +1914,8 @@ func isTransientError(err error) bool {
 	// attempts × 5min = 15min ceiling), and a genuinely-slow workload
 	// signals "raise RequestTimeout" via that ceiling being hit
 	// repeatedly. Operators who want the strict no-retry behavior can
-	// set max_retries=1.
+	// set max_retries=1. doWithRetry takes that shot once
+	// (maxTimeoutRetries), however many retries are allowed.
 	if errors.Is(err, context.DeadlineExceeded) {
 		return true
 	}
@@ -2282,6 +2283,17 @@ func retryWait(attempt int) time.Duration {
 	return base + rand.N(base/2+1)
 }
 
+// maxTimeoutRetries is how many times doWithRetry tries again after a call
+// ran out of time.
+const maxTimeoutRetries = 1
+
+// ranOutOfTime reports a call that hit its deadline. A stream the idle
+// watchdog stopped is a different error (errStreamIdleTimeout) and keeps the
+// full retry count.
+func ranOutOfTime(err error) bool {
+	return errors.Is(err, context.DeadlineExceeded)
+}
+
 func doWithRetry(ctx context.Context, maxRetries int, opts []ChatOption, fn func() (*Response, error)) (*Response, error) {
 	// Allow per-call override via WithMaxRetries.
 	cfg := ChatConfig{}
@@ -2299,6 +2311,7 @@ func doWithRetry(ctx context.Context, maxRetries int, opts []ChatOption, fn func
 	// thinking-off ladder, an output maximum named, sampling left out. Up to
 	// four of them in one call.
 	offSteps := 0
+	timeouts := 0
 	for attempt := 0; attempt <= maxRetries; attempt++ {
 		resp, err := fn()
 		if err == nil {
@@ -2336,6 +2349,18 @@ func doWithRetry(ctx context.Context, maxRetries int, opts []ChatOption, fn func
 			return resp, err
 		}
 		lastErr = err
+		// A call that ran out its whole time gets one more try, not the
+		// full count: a fresh request can break a generation loop, but a
+		// prompt that loops twice loops every time, and each try costs the
+		// whole request timeout (two quote extractions spent an hour each
+		// at 10 minutes a try).
+		if ranOutOfTime(err) {
+			timeouts++
+			if timeouts > maxTimeoutRetries {
+				Log("[retry] attempt %d/%d failed: %v, ran out of time %d times, not retrying again", attempt+1, maxRetries, err, timeouts)
+				return resp, err
+			}
+		}
 		if attempt < maxRetries {
 			backoff := retryWait(attempt)
 			Log("[retry] attempt %d/%d failed: %v, retrying in %v", attempt+1, maxRetries, err, backoff)

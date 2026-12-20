@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"reflect"
 	"strings"
 	"sync"
@@ -1609,5 +1610,20 @@ func TestRetryWaitsSpreadCallsRefusedTogether(t *testing.T) {
 		if len(seen) < 50 {
 			t.Errorf("attempt %d: %d different waits in 200, so calls refused together retry together", attempt, len(seen))
 		}
+	}
+}
+
+// A call that runs out its whole time is tried once more, not the full retry
+// count: two quote extractions that looped to the 10-minute limit were each
+// sent six times and held a research run for an hour.
+func TestACallThatRanOutOfTimeIsTriedOnceMore(t *testing.T) {
+	timedOut := &url.Error{Op: "Post", URL: "http://worker/v1/chat/completions", Err: context.DeadlineExceeded}
+	calls := 0
+	_, err := doWithRetry(context.Background(), 5, nil, func() (*Response, error) {
+		calls++
+		return nil, timedOut
+	})
+	if calls != 2 || !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("sent %d times, err %v; want 2 sends and the deadline error", calls, err)
 	}
 }
