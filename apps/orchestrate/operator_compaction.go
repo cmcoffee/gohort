@@ -57,6 +57,20 @@ func init() {
 		Min:     0,
 		Max:     400000,
 	})
+	RegisterTunable(TunableSpec{
+		Key:      "tune_persistent_tail_refill_pct",
+		App:      "/orchestrate",
+		Category: "Turns & context",
+		Label:    "Fold a full thread down to (% of its tail budget)",
+		Help:     "When a long thread outgrows its tail budget, how much of the budget it keeps word for word after folding the rest into its summary.",
+		Detail: "A thread past its budget folds its oldest messages into the rolling summary. Folding only what overflowed, one or two messages, left it full again by the next turn, so it folded every turn, and each fold changed the start of the conversation the model is sent: the prompt cache then read nothing of it, and the whole history was paid for again on every turn.\n\n" +
+			"Folding further leaves room, so the next several turns fit without folding and the start of the conversation stays the same between folds. The cost is detail: right after a fold the model reads this share of the budget word for word, and the rest from the summary. " +
+			"100 folds only what overflowed, as before.",
+		Kind:    KindInt,
+		Default: 60,
+		Min:     20,
+		Max:     100,
+	})
 }
 
 // foldTriggerPct is the unsummarized-tail size (as a percent of the agent's
@@ -188,10 +202,19 @@ func (T *OrchestrateApp) compactOperatorHistory(udb Database, owner string, agen
 	// dropped now, pinned to the history as it stands, so the paste itself
 	// and the reply being written stay out of it; the next turn has the
 	// summary.
+	//
+	// It folds further than the cut, down to a share of the budget
+	// (foldDownTo): folding only what overflowed left the thread full again
+	// by the next turn, so it folded every turn, and every fold changed the
+	// start of the conversation the model is sent, which the prompt cache
+	// then read nothing of. Folded down, the next turns fit without a cut and
+	// the start holds until the thread fills again.
 	dropped := whole - len(tail)
 	switch {
 	case dropped > 0:
-		T.maybeFoldOperatorHistory(udb, owner, agent, sessID, CompactionConfig{KeepRecent: len(tail), Trigger: len(tail) + 1}, len(cm))
+		budget, _ := tailBudget(T.threadWindow(agent), warm)
+		keep := foldDownTo(tail, budget)
+		T.maybeFoldOperatorHistory(udb, owner, agent, sessID, CompactionConfig{KeepRecent: keep, Trigger: keep}, len(cm))
 	case len(cm)-through > cfg.Trigger && !(warm && len(cm)-through <= warmFoldLimit*effectiveKeep):
 		// A warm thread whose tail still fits its budget is not folded by
 		// count: the turns in it are the ones being worked on, and folding
@@ -328,6 +351,23 @@ const tailWindowShareCapPct = 35
 // second time. See chatMessageTokens.
 func capTailTokens(tail []ChatMessage, contextSize int, agentID, sessID string) []ChatMessage {
 	return capTail(tail, contextSize, false, agentID, sessID)
+}
+
+// foldDownTo is how many of a cut tail's newest messages a fold keeps word
+// for word: those that fit in tune_persistent_tail_refill_pct of the budget,
+// and at least the newest, which is the turn. Never more than the tail.
+func foldDownTo(tail []ChatMessage, budget int) int {
+	room := budget * TuneInt("tune_persistent_tail_refill_pct") / 100
+	kept, total := 0, 0
+	for i := len(tail) - 1; i >= 0; i-- {
+		n := chatMessageTokens(tail[i])
+		if kept > 0 && total+n > room {
+			break
+		}
+		total += n
+		kept++
+	}
+	return kept
 }
 
 // tailBudget is how much verbatim tail a turn carries: the configured cold

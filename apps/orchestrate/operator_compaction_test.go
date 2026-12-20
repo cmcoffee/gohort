@@ -1090,3 +1090,67 @@ func TestAFoldMinesNothingFromFreshMessages(t *testing.T) {
 		t.Error("a fold's facts no longer skip a span with a Fresh message")
 	}
 }
+
+// A thread past its tail budget folded only what overflowed, so it was full
+// again by the next turn and folded every turn, and every fold changed the
+// start of the conversation: the prompt cache read nothing of it, turn after
+// turn (the prefix watch's "differs from the last turn's at message 1"). It
+// folds down to a share of the budget now, and the next turn's view starts
+// exactly as the last one's did.
+func TestAFullThreadFoldsDownAndItsStartHolds(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	T := &OrchestrateApp{AppCore: AppCore{DB: db, LLM: &FakeLLM{Turns: []FakeTurn{{Content: "Summary.\nFACTS: none", Repeat: true}}}}}
+	agent := AgentRecord{ID: "ag-full", Owner: "u", ContextDepth: 1000} // a count that never folds: only the budget does
+	budget := TuneInt("tune_persistent_tail_tokens")
+	sess := ChatSession{ID: "s1", AgentID: agent.ID, Created: time.Now()}
+	msg := func(i int) ChatMessage {
+		role := "user"
+		if i%2 == 1 {
+			role = "assistant"
+		}
+		return ChatMessage{Role: role, Content: fmt.Sprintf("message %d ", i) + strings.Repeat("word ", 800)}
+	}
+	size := chatMessageTokens(msg(0))
+	n := budget/size + 10 // past the budget
+	for i := 0; i < n; i++ {
+		sess.Messages = append(sess.Messages, msg(i))
+	}
+	if _, err := saveChatSession(db, sess); err != nil {
+		t.Fatal(err)
+	}
+
+	T.compactOperatorHistory(db, "u", agent, "s1", sess.Messages)
+	deadline := time.Now().Add(3 * time.Second)
+	var st CompactState
+	for {
+		if st = loadCompactState(db, agent.ID, "s1"); st.SummarizedThrough > 0 && !operatorFoldBusy(agent.ID, "s1") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the thread past its budget never folded")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	left := 0
+	for _, m := range sess.Messages[st.SummarizedThrough:] {
+		left += chatMessageTokens(m)
+	}
+	if room := budget * TuneInt("tune_persistent_tail_refill_pct") / 100; left > room {
+		t.Errorf("the fold left %d tokens word for word, more than the %d it folds down to", left, room)
+	}
+
+	before := T.compactOperatorHistory(db, "u", agent, "s1", sess.Messages)
+	sess.Messages = append(sess.Messages, msg(n), msg(n+1))
+	after := T.compactOperatorHistory(db, "u", agent, "s1", sess.Messages)
+	if len(after) != len(before)+2 {
+		t.Fatalf("the next turn's view should be the last one's and the new turn: %d then %d messages", len(before), len(after))
+	}
+	for i := range before {
+		if before[i].Content != after[i].Content {
+			t.Fatalf("the next turn's view changed at message %d of %d: the cache reads nothing past it", i+1, len(before))
+		}
+	}
+	if operatorFoldBusy(agent.ID, "s1") || loadCompactState(db, agent.ID, "s1").FoldSeq != st.FoldSeq {
+		t.Error("a thread with room left folded again on the next turn")
+	}
+}

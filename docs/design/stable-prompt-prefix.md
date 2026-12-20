@@ -207,6 +207,19 @@ nothing and build live as before. Where it differs from the above:
   ("this turn's system prompt differs from the last turn's at byte"), which
   step 0 did not, so the effect shows in the log.
 
+### The window trimming the start of a long thread (0.9.1210)
+
+Found in step 0's first evening, not in the plan above: on a thread past its
+tail budget (a channel thread, or a web chat that outgrew its window), each
+turn cut the oldest message or two from the model's view and folded them into
+the rolling summary. The summary and the first message then changed every
+turn, and the cache read nothing of the conversation ("differs from the last
+turn's at message 1"). A fold the budget sets off now folds down to
+`tune_persistent_tail_refill_pct` of the budget (default 60): the next turns
+fit without a cut, and the start holds until the thread fills again. No
+stored change: the fold cursor is what holds the cut. 100 folds only what
+overflowed, as before.
+
 ### Not proposed
 
 - **Moving the changing blocks to the end of the system prompt**, with a
