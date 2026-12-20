@@ -18,6 +18,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"image"
 	"image/png"
 	"net/http"
@@ -26,6 +27,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"testing"
 	"time"
 
 	"github.com/cmcoffee/gohort/core/reqoverride"
@@ -567,4 +569,207 @@ func (r *retryLLM) withOverride(ctx context.Context) context.Context {
 		ops = reqoverride.Load(RootDB, r.model)
 	}
 	return reqoverride.Applying(ctx, ops)
+}
+
+// --- the model behind a served name -------------------------------------------
+
+// What gohort learns about a model is kept under the name requests carry,
+// and a local server keeps its name ("local") when the model behind it is
+// swapped: what Qwen 4 taught stayed with Muse Glimmer, and what Glimmer
+// needed was never learned. So each local server is asked, at most every
+// servedModelCheckEvery while it is in use, which model it runs. When that
+// changed, everything learned under the name is forgotten and the probes
+// run again (servedModelChanged).
+
+// servedModelsTable keeps the model each local server last said it runs,
+// keyed endpoint NUL name.
+const servedModelsTable = "served_models"
+
+const servedModelCheckEvery = 10 * time.Minute
+
+// servedModelWatch is off under go test, as windowDiscovery is: a test's
+// fake server would be asked for /v1/models in the background, outside
+// anything the test arranged. The tests of the watch turn it on.
+var servedModelWatch = !testing.Testing()
+
+type servedModelRecord struct {
+	Model string    `json:"model"`
+	Since time.Time `json:"since"`
+}
+
+var servedWatch struct {
+	sync.Mutex
+	due map[string]time.Time
+}
+
+// watchServedModel asks, in the background, which model is behind c.model
+// when it has not asked in servedModelCheckEvery. Called as each local
+// request starts, so a server swapped while gohort runs is noticed on its
+// next call without a timer of its own.
+func (c *openAIClient) watchServedModel() {
+	if !servedModelWatch || !c.llamacpp || c.model == "" || RootDB == nil {
+		return
+	}
+	key := c.endpoint + "\x00" + c.model
+	now := time.Now()
+	servedWatch.Lock()
+	if now.Before(servedWatch.due[key]) {
+		servedWatch.Unlock()
+		return
+	}
+	if servedWatch.due == nil {
+		servedWatch.due = map[string]time.Time{}
+	}
+	servedWatch.due[key] = now.Add(servedModelCheckEvery)
+	servedWatch.Unlock()
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Minute)
+		defer cancel()
+		c.checkServedModel(ctx, key)
+	}()
+}
+
+// checkServedModel records which model the server runs, and when it is not
+// the one recorded before, forgets what was learned under the name and
+// probes the new one.
+func (c *openAIClient) checkServedModel(ctx context.Context, key string) {
+	now := c.servedModel(ctx)
+	if now == "" {
+		return
+	}
+	var was servedModelRecord
+	had := RootDB.Get(servedModelsTable, key, &was)
+	if had && was.Model == now {
+		return
+	}
+	RootDB.Set(servedModelsTable, key, servedModelRecord{Model: now, Since: time.Now()})
+	if !had {
+		return
+	}
+	c.servedModelChanged(ctx, was.Model, now)
+}
+
+// servedModelChanged forgets what was learned under c.model and probes the
+// model now behind it. A request override is kept, since a person made it,
+// but named as made for the model before.
+func (c *openAIClient) servedModelChanged(ctx context.Context, was, now string) {
+	n := forgetSubject(c.model)
+	note := ""
+	if ops := reqoverride.Load(RootDB, c.provider()+"/"+c.model); len(ops) > 0 {
+		note = " Its request override (Models, Request Overrides) was made for the model before: Forget it there if this one does not need it."
+	}
+	Warn("[llm] the model behind %q at %s changed, from %s to %s: forgot the %d setting(s) learned for the one before and probing this one.%s",
+		c.model, c.endpoint, servedModelName(was), servedModelName(now), n, note)
+	if lines := ProbeRequestFields(ctx, c, nil); len(lines) > 0 {
+		Log("[llm] probing %s adapted to: %s", c.model, strings.Join(lines, "; "))
+	}
+}
+
+// servedModelName is a served model's last path part: the folder vLLM loaded
+// it from, rather than the whole path.
+func servedModelName(m string) string {
+	if i := strings.LastIndex(strings.TrimRight(m, "/"), "/"); i >= 0 && !strings.Contains(m, " ") {
+		return strings.TrimRight(m, "/")[i+1:]
+	}
+	return m
+}
+
+// forgetSubject puts subject back on every field's top step, and reports how
+// many it was moved below.
+func forgetSubject(subject string) int {
+	adaptEnsure()
+	adaptState.Lock()
+	var fields []string
+	for field, bySubject := range adaptState.steps {
+		if _, ok := bySubject[subject]; ok {
+			fields = append(fields, field)
+			delete(bySubject, subject)
+		}
+	}
+	db := adaptState.db
+	adaptState.Unlock()
+	if db != nil {
+		for _, field := range fields {
+			db.Unset(adaptTable, adaptKey(field, subject))
+		}
+	}
+	return len(fields)
+}
+
+// --- re-mapping a tier by hand ------------------------------------------------
+
+// remapTiers are the Re-map buttons on the Models page: for a name reused on
+// a server that does not say what it runs, or a model that seems off.
+var remapTiers = []struct {
+	key, label string
+	llm        func() LLM
+}{
+	{"models.remap.worker", "Worker", SharedWorkerLLM},
+	{"models.remap.lead", "Lead", SharedLeadLLM},
+	{"models.remap.offload", "Offload", JudgeLLM},
+}
+
+func init() {
+	for _, t := range remapTiers {
+		RegisterMaintenanceFunc("Models", t.key, "Re-map the "+t.label+" model",
+			"Forgets what gohort learned about the "+t.label+" model and probes it again: for a model swapped behind the same name, or one that seems off.",
+			func(ctx context.Context) int { return remapModel(ctx, t.label, t.llm()) })
+	}
+}
+
+// remapModel forgets what was learned under llm's model and probes it again,
+// reporting each probe as it goes. Returns how many settings it forgot.
+func remapModel(ctx context.Context, tier string, llm LLM) int {
+	subject := adaptSubject(llm)
+	if llm == nil || subject == "" {
+		ReportMaintenanceOutcome(ctx, "No "+tier+" model is set.")
+		return 0
+	}
+	n := forgetSubject(subject)
+	if oc, ok := innerLLM(llm).(*openAIClient); ok && oc.llamacpp && RootDB != nil {
+		// Record what the server runs now, so the next check does not take
+		// it for a change and probe it a second time.
+		if now := oc.servedModel(ctx); now != "" {
+			RootDB.Set(servedModelsTable, oc.endpoint+"\x00"+oc.model, servedModelRecord{Model: now, Since: time.Now()})
+		}
+	}
+	lines := ProbeRequestFields(ctx, llm, func(i, total int, name string) {
+		ReportMaintenanceProgress(ctx, fmt.Sprintf("probe %d of %d: %s", i, total, name))
+	})
+	if ctx.Err() != nil {
+		ReportMaintenanceOutcome(ctx, fmt.Sprintf("Stopped. Forgot %d learned setting(s) for %s.", n, subject))
+		return n
+	}
+	learned := "it took every probe as configured"
+	if len(lines) > 0 {
+		learned = "it now gets: " + strings.Join(lines, "; ")
+	}
+	ReportMaintenanceOutcome(ctx, fmt.Sprintf("Forgot %d learned setting(s) for %s and probed it again: %s.", n, subject, learned))
+	return n
+}
+
+// innerLLM is the client under the retry layer, or llm itself.
+func innerLLM(llm LLM) LLM {
+	if r, ok := llm.(*retryLLM); ok {
+		return r.inner
+	}
+	return llm
+}
+
+// adaptSubject is the name llm's learned settings are kept under: the model
+// its requests carry. "" when that cannot be read.
+func adaptSubject(llm LLM) string {
+	switch c := innerLLM(llm).(type) {
+	case *openAIClient:
+		return c.model
+	case *anthropicClient:
+		return c.model
+	case *geminiClient:
+		return c.model
+	case *bedrockRuntimeClient:
+		return c.model
+	case *bedrockConverseClient:
+		return c.rt.model
+	}
+	return ""
 }

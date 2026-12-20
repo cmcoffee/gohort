@@ -8,10 +8,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
 	"github.com/cmcoffee/gohort/core/reqoverride"
+	"github.com/cmcoffee/snugforge/apiclient"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -416,5 +418,122 @@ func TestTheRequestCarriesItsModelsOverride(t *testing.T) {
 	bodies := sent()
 	if !strings.Contains(string(bodies[len(bodies)-1]), `"temperature"`) {
 		t.Error("another model's request was edited")
+	}
+}
+
+// servedServer is a local server whose /v1/models says it runs *root, and
+// which answers every chat call; it counts both.
+func servedServer(t *testing.T, root *atomic.Value) (srv *httptest.Server, lists, chats *atomic.Int32) {
+	t.Helper()
+	lists, chats = new(atomic.Int32), new(atomic.Int32)
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/models") {
+			lists.Add(1)
+			io.WriteString(w, `{"object":"list","data":[{"id":"local","root":"`+root.Load().(string)+`"}]}`)
+			return
+		}
+		chats.Add(1)
+		io.WriteString(w, `{"choices":[{"message":{"content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`)
+	}))
+	t.Cleanup(srv.Close)
+	return srv, lists, chats
+}
+
+// A local server keeps its name when the model behind it is swapped. What was
+// learned under the name is forgotten when the server says it runs another
+// model, and the new one is probed; the first sight, and the same model seen
+// again, change nothing.
+func TestASwappedModelBehindTheSameNameStartsFresh(t *testing.T) {
+	prev := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prev })
+	forgetAdaptations(fieldTemplateOff)
+	t.Cleanup(func() { forgetAdaptations(fieldTemplateOff) })
+
+	var root atomic.Value
+	root.Store("/opt/vllm/models/Qwen4-35B-A3B-NVFP4")
+	srv, _, chats := servedServer(t, &root)
+	oc := newOpenAILLM("", "local", srv.URL+"/v1", &apiclient.APIClient{URLScheme: "http"}).(*openAIClient)
+	oc.llamacpp, oc.vllm = true, true
+	key := oc.endpoint + "\x00" + oc.model
+	learned := func() string { return adaptedStep("local", fieldTemplateOff) }
+
+	setAdaptedStep("local", fieldTemplateOff, templateOffLowest, nil)
+	oc.checkServedModel(t.Context(), key)
+	oc.checkServedModel(t.Context(), key)
+	if learned() != templateOffLowest || chats.Load() != 0 {
+		t.Fatalf("the first sight of a model, and the same one again, changed what was learned (%q) or probed it (%d calls)", learned(), chats.Load())
+	}
+
+	root.Store("/opt/vllm/models/Muse-Glimmer-1.5-30B-NVFP4")
+	oc.checkServedModel(t.Context(), key)
+	if learned() != "configured" {
+		t.Errorf("what was learned for the model before is still kept: %q", learned())
+	}
+	if chats.Load() == 0 {
+		t.Error("the new model was not probed")
+	}
+	var rec servedModelRecord
+	if !RootDB.Get(servedModelsTable, key, &rec) || rec.Model != "/opt/vllm/models/Muse-Glimmer-1.5-30B-NVFP4" {
+		t.Errorf("recorded %+v", rec)
+	}
+}
+
+// The check is asked at most once in servedModelCheckEvery, from the request
+// path, whatever the number of calls.
+func TestTheServedModelIsAskedNowAndThen(t *testing.T) {
+	prev, prevWatch := RootDB, servedModelWatch
+	RootDB, servedModelWatch = &DBase{Store: kvlite.MemStore()}, true
+	t.Cleanup(func() { RootDB, servedModelWatch = prev, prevWatch })
+
+	var root atomic.Value
+	root.Store("/opt/vllm/models/one")
+	srv, lists, _ := servedServer(t, &root)
+	oc := newOpenAILLM("", "local", srv.URL+"/v1", &apiclient.APIClient{URLScheme: "http"}).(*openAIClient)
+	oc.llamacpp, oc.vllm, oc.ownServer = true, true, true
+	for range 3 {
+		if _, err := oc.Chat(t.Context(), []Message{{Role: "user", Content: "hi"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for lists.Load() == 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	time.Sleep(50 * time.Millisecond)
+	if n := lists.Load(); n != 1 {
+		t.Errorf("three calls asked the server what it runs %d times, want once", n)
+	}
+}
+
+// Re-map forgets what was learned for a tier's model and probes it again,
+// and records what the server runs, so the next check does not probe twice.
+func TestReMapForgetsAndProbesATiersModel(t *testing.T) {
+	prev := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prev })
+	forgetAdaptations(fieldTemplateOff)
+	t.Cleanup(func() { forgetAdaptations(fieldTemplateOff) })
+
+	var root atomic.Value
+	root.Store("/opt/vllm/models/now")
+	srv, _, chats := servedServer(t, &root)
+	oc := newOpenAILLM("", "local", srv.URL+"/v1", &apiclient.APIClient{URLScheme: "http"}).(*openAIClient)
+	oc.llamacpp, oc.vllm = true, true
+	setAdaptedStep("local", fieldTemplateOff, templateOffLowest, nil)
+
+	if n := remapModel(t.Context(), "Worker", &retryLLM{inner: oc}); n != 1 {
+		t.Errorf("forgot %d setting(s), want 1", n)
+	}
+	if adaptedStep("local", fieldTemplateOff) != "configured" || chats.Load() == 0 {
+		t.Errorf("after Re-map: %q, %d probe call(s)", adaptedStep("local", fieldTemplateOff), chats.Load())
+	}
+	var rec servedModelRecord
+	if !RootDB.Get(servedModelsTable, oc.endpoint+"\x00local", &rec) || rec.Model != "/opt/vllm/models/now" {
+		t.Errorf("recorded %+v", rec)
+	}
+	if n := remapModel(t.Context(), "Lead", nil); n != 0 {
+		t.Errorf("a tier with no model forgot %d", n)
 	}
 }

@@ -874,3 +874,99 @@ func TestEveryClaudePathLearnsARefusedEffortLevel(t *testing.T) {
 	clearAdaptive(t)
 	forgetAdaptations(fieldEffortLevels)
 }
+
+// Muse Glimmer's chat template does not read enable_thinking and has no off:
+// asked not to think, it reasons at its default level, its highest. The
+// client learns that from what the model did (a thinking-off reply that is
+// mostly reasoning) and holds it to its lowest level from then on. Qwen 4's
+// template refuses a level beside enable_thinking=false: that refusal puts
+// the model back on enable_thinking alone, and keeps it there.
+func TestAModelThatReasonsWithThinkingOffIsHeldToItsLowestLevel(t *testing.T) {
+	forgetAdaptations(fieldTemplateOff)
+	forgetAdaptations(fieldTemplateEffort)
+	t.Cleanup(func() { forgetAdaptations(fieldTemplateOff); forgetAdaptations(fieldTemplateEffort) })
+
+	var mu sync.Mutex
+	refuseBoth := false // Qwen 4: a level beside enable_thinking=false is a conflict
+	reasoned := `{"choices":[{"message":{"content":"ok","reasoning_content":"thinking"},"finish_reason":"stop"}],"usage":{"prompt_tokens":5,"completion_tokens":700,"completion_tokens_details":{"reasoning_tokens":600}}}`
+	srv, sent := captureServer(t, http.StatusOK, func(b []byte) (int, string) {
+		var body struct {
+			Kw map[string]any `json:"chat_template_kwargs"`
+		}
+		json.Unmarshal(b, &body)
+		_, level := body.Kw["reasoning_effort"]
+		mu.Lock()
+		defer mu.Unlock()
+		if refuseBoth && level && body.Kw["enable_thinking"] == false {
+			return http.StatusBadRequest, `{"error":{"message":"conflict thinking settings: enable_thinking=False reasoning_effort='low'"}}`
+		}
+		if level {
+			return http.StatusOK, oaiOKBody
+		}
+		return http.StatusOK, reasoned
+	})
+	oc := newOpenAILLM("", "local", srv.URL, &apiclient.APIClient{URLScheme: "http"}).(*openAIClient)
+	oc.llamacpp, oc.vllm, oc.noThinkUseKwarg = true, true, true
+	llm := &retryLLM{inner: oc}
+	msgs := []Message{{Role: "user", Content: "hi"}}
+	kwargs := func(b []byte) map[string]any {
+		var body struct {
+			Kw map[string]any `json:"chat_template_kwargs"`
+		}
+		json.Unmarshal(b, &body)
+		return body.Kw
+	}
+	last := func() map[string]any { return kwargs(sent()[len(sent())-1]) }
+	off := func() map[string]any {
+		t.Helper()
+		if _, err := llm.Chat(t.Context(), msgs, WithThink(false)); err != nil {
+			t.Fatal(err)
+		}
+		return last()
+	}
+
+	// Some reasoning in a reply that is mostly answer is not taken for it.
+	no := false
+	oc.noteThinkOffIgnored(ChatConfig{Model: "local", Think: &no}, 1000, 300)
+	if got := adaptedStep("local", fieldTemplateOff); got != "configured" {
+		t.Fatalf("a reply mostly answer moved the model to %q", got)
+	}
+	if kw := off(); kw["reasoning_effort"] != nil || kw["enable_thinking"] != false {
+		t.Fatalf("the first thinking-off call sent %v, want enable_thinking=false alone", kw)
+	}
+	if got := adaptedStep("local", fieldTemplateOff); got != templateOffLowest {
+		t.Fatalf("a mostly-reasoning reply with thinking off left the model on %q", got)
+	}
+	if kw := off(); kw["reasoning_effort"] != "low" || kw["enable_thinking"] != false {
+		t.Fatalf("after it reasoned anyway, a thinking-off call sent %v, want its lowest level beside enable_thinking=false", kw)
+	}
+	// A call with thinking on is untouched by it.
+	if _, err := llm.Chat(t.Context(), msgs, WithThink(true)); err != nil {
+		t.Fatal(err)
+	}
+	if kw := last(); kw["enable_thinking"] != true || kw["reasoning_effort"] != nil {
+		t.Errorf("a thinking call sent %v", kw)
+	}
+
+	// The model behind the name is now one that refuses the pair.
+	mu.Lock()
+	refuseBoth = true
+	mu.Unlock()
+	before := len(sent())
+	if _, err := llm.Chat(t.Context(), msgs, WithThink(false)); err != nil {
+		t.Fatalf("the refused pair was not retried without the level: %v", err)
+	}
+	if got := adaptedStep("local", fieldTemplateOff); got != templateOffKept {
+		t.Fatalf("after the template refused the pair, the model is on %q", got)
+	}
+	if kw := last(); kw["reasoning_effort"] != nil || len(sent())-before != 2 {
+		t.Errorf("the retry sent %v after %d call(s)", kw, len(sent())-before)
+	}
+	// And a reply that reasons does not move it back.
+	if kw := off(); kw["reasoning_effort"] != nil {
+		t.Errorf("a model that refused the pair was sent it again: %v", kw)
+	}
+	if got := adaptedStep("local", fieldTemplateOff); got != templateOffKept {
+		t.Errorf("a reasoning reply moved a model that refused the pair to %q", got)
+	}
+}

@@ -340,6 +340,89 @@ var templateEffortDefault = []string{effortLow, effortMedium, effortXHigh}
 // a list that is refused in turn goes back to the configured words.
 const fieldTemplateEffort = "template_effort"
 
+// fieldTemplateOff is how a thinking-off call reaches a chat template:
+// enable_thinking=false alone (the top step, "configured"), or with the
+// template's lowest reasoning level beside it ("lowest"). Muse Glimmer's
+// template has no off and does not read enable_thinking: it reasons at its
+// default level, its highest, so every thinking-off call to it (the checks,
+// quote extraction, triage) reasoned at length. Qwen 4's honours
+// enable_thinking=false and raises on any level but off beside it.
+//
+// So a subject moves to "lowest" on what a model DID, not on a refusal: a
+// thinking-off reply that is mostly reasoning (noteThinkOffIgnored). If the
+// template then refuses the pair, it moves to "kept" (enable_thinking alone
+// again), where a reasoning reply no longer moves it, so it cannot swing
+// between the two.
+const fieldTemplateOff = "template_off"
+
+const (
+	templateOffLowest = "lowest"
+	templateOffKept   = "kept"
+)
+
+// templateOffReasoned is the reasoning a thinking-off reply may carry before
+// its template is taken not to read enable_thinking=false: more than this,
+// and more than half the reply. Qwen 4 with thinking off averaged 47 output
+// tokens a call; Glimmer averaged 566, most of it reasoning.
+const templateOffReasoned = 256
+
+// templateOffWord is the level a thinking-off call to model carries beside
+// enable_thinking=false, and false when it carries none.
+func templateOffWord(model string) (string, bool) {
+	if adaptedStep(model, fieldTemplateOff) != templateOffLowest {
+		return "", false
+	}
+	return templateEffortWord(model, effortLow, "")
+}
+
+// noteThinkOffIgnored moves model to "lowest" when a thinking-off reply was
+// mostly reasoning: its template did not read enable_thinking=false.
+func (c *openAIClient) noteThinkOffIgnored(cfg ChatConfig, output, reasoning int) {
+	if !c.llamacpp || cfg.Think == nil || *cfg.Think || cfg.DecidePrefix != "" {
+		return
+	}
+	if reasoning <= templateOffReasoned || reasoning*2 <= output {
+		return
+	}
+	if adaptedStep(cfg.Model, fieldTemplateOff) != "configured" {
+		return
+	}
+	setAdaptedStep(cfg.Model, fieldTemplateOff, templateOffLowest,
+		fmt.Errorf("asked not to think, it reasoned for %d of the %d tokens it wrote: its chat template does not read enable_thinking=false", reasoning, output))
+}
+
+func init() {
+	registerRequestField(requestField{
+		key: fieldTemplateOff,
+		top: "configured",
+		next: func(current string, err error) (string, bool) {
+			var api *APIError
+			if current != templateOffLowest || !errors.As(err, &api) || api.StatusCode != http.StatusBadRequest {
+				return "", false
+			}
+			msg := strings.ToLower(api.Message)
+			if strings.Contains(msg, "enable_thinking") || strings.Contains(msg, "reasoning_effort") || strings.Contains(msg, "reasoning effort") {
+				return templateOffKept, true
+			}
+			return "", false
+		},
+		said: func(model, _, to string, _ error) {
+			if to == templateOffKept {
+				Log("[llm] %s: its chat template refused a reasoning level beside enable_thinking=false: sending enable_thinking=false alone again", model)
+				return
+			}
+			Warn("[llm] %s: asked not to think, it reasoned anyway: its chat template does not read enable_thinking=false, so thinking-off calls now carry its lowest reasoning level too", model)
+		},
+		label: "Thinking off (chat template)",
+		sends: func(step string) string {
+			if step == templateOffKept {
+				return "enable_thinking=false alone: it refused its lowest reasoning level beside it"
+			}
+			return "enable_thinking=false and its lowest reasoning level, since it reasoned with thinking off"
+		},
+	})
+}
+
 // templateEffortRefusedRE is a template refusing the reasoning level it was
 // given: Qwen 4's template ("Unexpected reasoning effort medium") and its
 // encoder ("unsupported reasoning_effort value", and with the model named
@@ -663,6 +746,9 @@ func noteIfReasoningEffortRefused(payload oaiRequest, err error) error {
 	if _, sent := payload.ChatTemplateKwargs["reasoning_effort"]; sent && adaptFrom(payload.Model, fieldTemplateEffort, err) {
 		return adaptedRetry{field: fieldTemplateEffort, error: err}
 	}
+	if _, sent := payload.ChatTemplateKwargs["reasoning_effort"]; sent && payload.ChatTemplateKwargs["enable_thinking"] == false && adaptFrom(payload.Model, fieldTemplateOff, err) {
+		return adaptedRetry{field: fieldTemplateOff, error: err}
+	}
 	if payload.MaxTokens > 0 && adaptFrom(payload.Model, fieldMaxTokens, err) {
 		return adaptedRetry{field: fieldMaxTokens, error: err}
 	}
@@ -909,8 +995,15 @@ func (c *openAIClient) llamacppChatTemplateKwargs(cfg ChatConfig) map[string]any
 	if cfg.Think != nil {
 		if *cfg.Think {
 			kw["enable_thinking"] = true
-		} else if c.noThinkUseKwarg {
-			kw["enable_thinking"] = false
+		} else {
+			if c.noThinkUseKwarg {
+				kw["enable_thinking"] = false
+			}
+			// A template that does not read enable_thinking is held to its
+			// lowest level instead (fieldTemplateOff).
+			if w, ok := templateOffWord(cfg.Model); ok {
+				kw["reasoning_effort"] = w
+			}
 		}
 	}
 	// reasoning_effort: a chat template that takes a reasoning level reads it
@@ -979,17 +1072,10 @@ func (c *openAIClient) Ping(ctx context.Context) error {
 // embedding, speech, image and moderation models beside the chat ones; a
 // local server lists only what it was started with, so nothing is dropped.
 func openAIModelList(ctx context.Context, provider, endpoint, apiKey string, chatOnly bool) ([]string, error) {
-	u, err := url.Parse(strings.TrimSuffix(strings.TrimSpace(endpoint), "/"))
-	if err != nil || u.Host == "" {
-		return nil, Error("the endpoint " + endpoint + " is not a URL")
+	modelsURL, err := openAIModelsURL(endpoint)
+	if err != nil {
+		return nil, err
 	}
-	path := strings.TrimSuffix(u.Path, "/")
-	path = strings.TrimSuffix(path, "/chat/completions")
-	if !strings.HasSuffix(path, "/v1") {
-		path += "/v1"
-	}
-	u.Path = path + "/models"
-	u.RawQuery = ""
 	var result struct {
 		Data []struct {
 			ID string `json:"id"`
@@ -1000,7 +1086,7 @@ func openAIModelList(ctx context.Context, provider, endpoint, apiKey string, cha
 			req.Header.Set("Authorization", "Bearer "+apiKey)
 		}
 	}
-	if err := getModelList(ctx, provider, u.String(), auth, &result); err != nil {
+	if err := getModelList(ctx, provider, modelsURL, auth, &result); err != nil {
 		return nil, err
 	}
 	var ids []string
@@ -1011,6 +1097,62 @@ func openAIModelList(ctx context.Context, provider, endpoint, apiKey string, cha
 		ids = append(ids, m.ID)
 	}
 	return ids, nil
+}
+
+// openAIModelsURL is the /v1/models address beside a chat endpoint given
+// with or without its /v1.
+func openAIModelsURL(endpoint string) (string, error) {
+	u, err := url.Parse(strings.TrimSuffix(strings.TrimSpace(endpoint), "/"))
+	if err != nil || u.Host == "" {
+		return "", Error("the endpoint " + endpoint + " is not a URL")
+	}
+	path := strings.TrimSuffix(u.Path, "/")
+	path = strings.TrimSuffix(path, "/chat/completions")
+	if !strings.HasSuffix(path, "/v1") {
+		path += "/v1"
+	}
+	u.Path = path + "/models"
+	u.RawQuery = ""
+	return u.String(), nil
+}
+
+// servedModel is what a local server says is behind the name c.model: vLLM's
+// root (the model's path), else llama.cpp's meta (its size and shape) as
+// text. "" when it says neither, or cannot be asked.
+func (c *openAIClient) servedModel(ctx context.Context) string {
+	modelsURL, err := openAIModelsURL(c.endpoint)
+	if err != nil {
+		return ""
+	}
+	var result struct {
+		Data []struct {
+			ID   string          `json:"id"`
+			Root string          `json:"root"`
+			Meta json.RawMessage `json:"meta"`
+		} `json:"data"`
+	}
+	auth := func(req *http.Request) {
+		if c.apiKey != "" {
+			req.Header.Set("Authorization", "Bearer "+c.apiKey)
+		}
+	}
+	if getModelList(ctx, c.provider(), modelsURL, auth, &result) != nil {
+		return ""
+	}
+	for i, m := range result.Data {
+		// llama.cpp serves one model whatever the request names it.
+		if m.ID != c.model && len(result.Data) > 1 {
+			continue
+		}
+		if m.Root != "" {
+			return m.Root
+		}
+		if meta := strings.TrimSpace(string(m.Meta)); meta != "" && meta != "null" {
+			return result.Data[i].ID + " " + meta
+		}
+		return ""
+	}
+	return ""
 }
 
 // openAIChatModel reports whether an OpenAI catalog id is a model the chat
@@ -2452,6 +2594,9 @@ func (c *openAIClient) Chat(ctx context.Context, messages []Message, opts ...Cha
 		return c.chatViaOllamaNative(ctx, cfg, messages)
 	}
 
+	// Which model is behind the name, asked now and then (watchServedModel).
+	c.watchServedModel()
+
 	// llama.cpp is single-threaded. Serialize requests so concurrent
 	// callers (e.g. background consolidation + a new session) queue up
 	// here instead of racing to the server and getting 503s.
@@ -2622,6 +2767,7 @@ func (c *openAIClient) Chat(ctx context.Context, messages []Message, opts ...Cha
 	}
 	Debug("[%s]: Response: model=%s input_tokens=%d output_tokens=%d (reasoning=%d) tool_calls=%d finish=%s",
 		c.provider(), result.Model, result.Usage.PromptTokens, result.Usage.CompletionTokens, reasoningTokens, len(toolCalls), finishReason)
+	c.noteThinkOffIgnored(cfg, result.Usage.CompletionTokens, reasoningTokens)
 
 	// finish_reason == "length" with empty content means thinking burned the
 	// entire output budget. Surface this so the agent loop can retry instead
@@ -2728,6 +2874,8 @@ func (c *openAIClient) ChatStream(ctx context.Context, messages []Message, handl
 	if c.isOllama() {
 		return c.chatStreamViaOllamaNative(ctx, cfg, messages, handler)
 	}
+
+	c.watchServedModel()
 
 	// Serialize llama.cpp requests — see Chat() for rationale.
 	if c.llamacpp && !c.ownServer {
@@ -3015,6 +3163,7 @@ func (c *openAIClient) ChatStream(ctx context.Context, messages []Message, handl
 		reasoningTokens = estimateReasoningTokens(outputTokens, reasoning.String(), full.String(), toolCalls)
 	}
 	Debug("[%s]: Stream complete: model=%s input_tokens=%d output_tokens=%d (reasoning=%d) tool_calls=%d finish=%s (lines=%d content=%d skipped=%d, resp=%d chars)", c.provider(), model, inputTokens, outputTokens, reasoningTokens, len(toolCalls), finishReason, totalLines, contentCount, skipCount, full.Len())
+	c.noteThinkOffIgnored(cfg, outputTokens, reasoningTokens)
 	Trace("<-- STREAM COMPLETE: model=%s input_tokens=%d output_tokens=%d", model, inputTokens, outputTokens)
 	if full.Len() > 0 {
 		Trace("<-- RESPONSE TEXT:\n%s", full.String())

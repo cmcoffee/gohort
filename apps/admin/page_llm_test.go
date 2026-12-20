@@ -4,6 +4,8 @@ import (
 	"os"
 	"strings"
 	"testing"
+
+	. "github.com/cmcoffee/gohort/core"
 )
 
 // The thinking switch on a model reads positively: on lets the model think.
@@ -21,5 +23,27 @@ func TestTheThinkingSwitchReadsPositively(t *testing.T) {
 	}
 	if strings.Contains(s, "force think=false") {
 		t.Error("the old wording is back")
+	}
+}
+
+// Re-map sits under what was learned, one row per tier, and its group is one
+// the maintenance list lays out: an unknown group is folded into
+// Housekeeping, and the Models page's list would come back empty.
+func TestTheModelsPageOffersReMapForEachTier(t *testing.T) {
+	l := remapList()
+	if !strings.Contains(l.Source, "group=Models") || l.ButtonText != "Re-map" || l.ProgressSource == "" || l.CancelTo == "" {
+		t.Errorf("the Re-map list is %+v", l)
+	}
+	if !maintenanceGroupKnown("Models") {
+		t.Error("the Models group is not laid out, so its tasks show under Housekeeping")
+	}
+	var tiers []string
+	for _, f := range ListMaintenanceFuncs() {
+		if f.Group == "Models" {
+			tiers = append(tiers, f.Label)
+		}
+	}
+	if strings.Join(tiers, ", ") != "Re-map the Worker model, Re-map the Lead model, Re-map the Offload model" {
+		t.Errorf("Models tasks: %v", tiers)
 	}
 }

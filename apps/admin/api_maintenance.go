@@ -445,7 +445,7 @@ func dbProbeRecord(store interface {
 // the wrong section. Adding a maintenanceList for a group is only half of it;
 // the name has to be known here too, or the new list asks for a group the
 // endpoint has already renamed and renders empty.
-var maintenanceGroups = []string{"Embeddings", "Vector index", "Reclaim space", "Reports", "Housekeeping", "Migrations", "Check tests"}
+var maintenanceGroups = []string{"Embeddings", "Vector index", "Reclaim space", "Reports", "Housekeeping", "Migrations", "Check tests", "Models"}
 
 const maintenanceGroupOther = "Housekeeping"
 

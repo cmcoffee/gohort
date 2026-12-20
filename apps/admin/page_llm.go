@@ -200,11 +200,13 @@ func (a *AdminApp) llmSections() []ui.Section {
 		},
 		{
 			Title:    "Learned From Model Refusals",
-			Subtitle: "Where a model refused part of a request, what gohort sends it instead.",
+			Subtitle: "Where a model refused or ignored part of a request, what gohort sends it instead.",
 			Detail: "A model that refuses part of a request (a way of turning thinking off, a setting it does not take, pictures) is believed: gohort sends what its refusal points to, " +
-				"keeps that for the model, and retries the call, so the call does not fail on it. Each row stands 30 days, then the model is sent the request as configured again, " +
-				"since providers lift limits as well as add them. Forget does that now. A different model is a different row: changing a tier's model starts it fresh.",
-			Body: ui.Table{
+				"keeps that for the model, and retries the call, so the call does not fail on it. One that ignores a setting is caught by what it does: a model asked not to think that reasons anyway is sent its lowest reasoning level too. " +
+				"Each row stands 30 days, then the model is sent the request as configured again, since providers lift limits as well as add them. Forget does that now.\n\n" +
+				"Rows are kept under the model's name. A local server keeps its name when the model behind it is swapped, so gohort asks vLLM and llama.cpp every 10 minutes which model they run, " +
+				"and when that changed it forgets the rows for the name and probes the new model. Re-map does the same by hand, for a server that does not say what it runs, or a model that seems off.",
+			Body: ui.Stack{Children: []ui.Component{ui.Table{
 				Source:    "api/llm-adaptations",
 				RowKey:    "_id",
 				EmptyText: "No model has refused part of a request: each is sent every request as configured.",
@@ -234,6 +236,8 @@ func (a *AdminApp) llmSections() []ui.Section {
 						Confirm: "Send this model the request as configured again? If it refuses again, gohort learns it again from that refusal."},
 				},
 			},
+				remapList(),
+			}},
 		},
 		{
 			Title:    "Request Overrides",
@@ -662,3 +666,12 @@ const billRoleDetail = "In AWS, once:\n\n" +
 	"Cost Explorer then groups this tier's spending by person, about a day later; nothing before activation is tagged. " +
 	"A session is taken on once per person and kept for its hour. If it cannot be (the trust policy changed, the role is gone), the call is sent with this tier's own credentials as before and counted as untagged for that person, so nobody's work stops over a tag.\n\n" +
 	"It needs AWS credentials: a tier that signs with a Bedrock API key cannot be tagged. Each person's tag is set on Cost, Spending by person."
+
+// remapList is the Re-map button for each tier, under what was learned.
+func remapList() ui.ActionList {
+	l := maintenanceList("Models", "No model to re-map.")
+	l.ButtonText = "Re-map"
+	l.Confirm = "Forget what gohort learned about this model and probe it again? A few short calls are made to it."
+	l.Invalidate = []string{"api/llm-adaptations"}
+	return l
+}
