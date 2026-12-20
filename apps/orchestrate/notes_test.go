@@ -566,3 +566,20 @@ func TestARefusedNoteSaysHowMuchToCut(t *testing.T) {
 		}
 	}
 }
+
+// The worker call that condenses notes names itself, so the request and cache
+// logs say what it is rather than "unnamed".
+func TestCondensingNotesNamesItsCall(t *testing.T) {
+	prevHost := agenthost.Get()
+	stub := &FakeLLM{Turns: []FakeTurn{{Content: "## Open\nshort", Repeat: true}}}
+	o := &OrchestrateApp{}
+	o.LLM = stub
+	agenthost.Register(o)
+	t.Cleanup(func() { agenthost.Register(prevHost) })
+	if _, err := fitNotesByWorker(context.Background(), "## Open\n"+strings.Repeat("long ", 50), "Open", 100); err != nil {
+		t.Fatal(err)
+	}
+	if got := stub.Config(0).Caller; got != "notes.condense" {
+		t.Errorf("the condense call is named %q", got)
+	}
+}

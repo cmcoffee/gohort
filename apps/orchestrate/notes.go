@@ -266,7 +266,7 @@ func fitNotesByWorker(ctx context.Context, doc, keep string, target int) (string
 		"- Add nothing that is not already in the notes.\n"+
 		"- Reply with the notes alone: no commentary and no code fence.\n\n"+
 		"The notes:\n\n%s", target, keep, doc)
-	resp, err := o.WorkerChat(ctx, []Message{{Role: "user", Content: prompt}}, WithThink(false), WithMaxTokens(2000))
+	resp, err := o.WorkerChat(ctx, []Message{{Role: "user", Content: prompt}}, WithCaller("notes.condense"), WithThink(false), WithMaxTokens(2000))
 	if err != nil {
 		return "", err
 	}

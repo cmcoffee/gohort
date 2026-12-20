@@ -1527,6 +1527,7 @@ func (ar *agentsRun) buildTurn() {
 		// (change_approval.go).
 		changeThread: ar.subSessID,
 		sentBy:       t.agent.ID,
+		sender:       t,
 		// A Fresh caller's sub-agent runs Fresh.
 		inferredDisabled: t.cleanRoom(),
 		// The caller's ctx, so NetworkConnector propagates, stamped with

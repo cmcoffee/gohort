@@ -97,3 +97,20 @@ func TestARunGetsTheDispatchExtras(t *testing.T) {
 		t.Errorf("failure memory key %q, want %q (kept per thread)", cfg.FailureMemoryKey, want)
 	}
 }
+
+// The run agents(run) builds knows the turn that sent it, so the calls it and
+// the runs it sends make are asked in that chat (chatTurn.sender).
+func TestASentRunKnowsWhoSentIt(t *testing.T) {
+	df, turn, _ := inlineRun(t)
+	scout, ok := findAgentByNameOrID(df.udb, "u", "Scout")
+	if !ok {
+		t.Fatal("fixture: no Scout")
+	}
+	ar := &agentsRun{t: turn, target: scout, msg: "find it", args: map[string]any{}}
+	ar.buildSession()
+	ar.buildToolkit()
+	ar.buildTurn()
+	if ar.subTurn.sender != turn || ar.subTurn.watchedTurn() != turn {
+		t.Error("the sent run does not know the chat that sent it")
+	}
+}

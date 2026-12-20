@@ -380,3 +380,86 @@ func TestAnAskedToolboxCallRunsOnlyOnWhatStayedTicked(t *testing.T) {
 		t.Errorf("an ordinary card changed the call: %v", got)
 	}
 }
+
+// An agent this one sent decides its reach calls on its own In chat row: the
+// sender's Always allow does not wave it through, and Always allow on its card
+// sets its own row, not the sender's.
+func TestASentAgentsReachIsDecidedOnItsOwnRow(t *testing.T) {
+	newTestOrchestrate(t)
+	pinRootDB(t)
+	chat := &chatTurn{user: "alice", agent: AgentRecord{ID: "a-wren", Name: "Wren"}, sse: &sseWriter{live: &syncBuf{}}}
+	sent := &chatTurn{user: "alice", agent: AgentRecord{ID: "a-scout", Name: "Scout"}}
+	if !setChatChoice("alice", "a-wren", "fetch_url", PolicyAllow) {
+		t.Fatal("could not set the chat agent's row")
+	}
+	if !chat.chatAlwaysAllowedFor(nil, "fetch_url") {
+		t.Fatal("the chat agent's own Always allow is not read")
+	}
+	if chat.chatAlwaysAllowedFor(sent, "fetch_url") {
+		t.Error("the sent agent ran on its sender's Always allow")
+	}
+
+	done := answerNextCard("alice", "always")
+	if !chat.confirmReachAs(sent, &ToolSession{Username: "alice"}, "browse_page", "url: https://example.com", "reaches the internet") {
+		t.Fatal("the card answered Always allow did not let the call through")
+	}
+	<-done
+	if !chatAllowed("alice", "a-scout", "browse_page") {
+		t.Error("Always allow on the sent agent's card did not set its own row")
+	}
+	if chatAllowed("alice", "a-wren", "browse_page") {
+		t.Error("Always allow on the sent agent's card set its sender's row")
+	}
+	if !chat.chatAlwaysAllowedFor(sent, "browse_page") {
+		t.Error("the sent agent's next call would ask again")
+	}
+
+	// Through the sent agent's confirm: a tool with raw network access, set
+	// to Always allow for the sender only, still asks for the sent agent, and
+	// a Deny there refuses it.
+	if !setChatChoice("alice", "a-wren", "net_probe", PolicyAllow) {
+		t.Fatal("could not set the chat agent's row")
+	}
+	sess := &ToolSession{Username: "alice", TempTools: []*TempTool{{Name: "net_probe", RawNetwork: true}}}
+	done = answerNextCard("alice", "deny")
+	if chat.confirmFuncActing(sess, sent)("net_probe", "host: example.com") {
+		t.Error("the sent agent's reach ran on its sender's Always allow, without asking")
+	}
+	<-done
+}
+
+// A run that a sent agent sends in turn has nobody watching it either: its
+// calls are asked in the chat at the top of the chain, naming the agent that
+// sent it, instead of going to the unattended gate.
+func TestARunASentAgentSendsIsAskedInTheChat(t *testing.T) {
+	buf := &syncBuf{}
+	chat := &chatTurn{user: "alice", agent: AgentRecord{ID: "a-wren", Name: "Wren"}, sse: &sseWriter{live: buf}}
+	scout := &chatTurn{user: "alice", agent: AgentRecord{ID: "a-scout", Name: "Scout"}, sender: chat}
+	finder := &chatTurn{user: "alice", agent: AgentRecord{ID: "a-finder", Name: "Finder"}, sender: scout}
+	if scout.watchedTurn() != chat || finder.watchedTurn() != chat || chat.watchedTurn() != chat {
+		t.Fatal("the watched chat is not found up the chain")
+	}
+
+	asks := func(string) bool { return true } // the tool is set to Ask
+	confirm, _ := scout.runConfirmActing(finder, "a-finder", &ToolSession{Username: "alice"}, asks)
+	done := answerNextCard("alice", "allow")
+	if !confirm("web_search", "query: x") {
+		t.Fatal("the call allowed in the chat did not go through")
+	}
+	<-done
+	if out := buf.String(); !strings.Contains(out, "Finder (sent by Scout)") {
+		t.Errorf("the card was not asked in the chat, naming who sent the run:\n%s", out)
+	}
+
+	// A pipeline or other run the sent agent starts for itself is its own.
+	mark := len(buf.String())
+	own, _ := scout.runConfirm("a-scout", &ToolSession{Username: "alice"}, asks)
+	done = answerNextCard("alice", "allow")
+	if !own("web_search", "query: y") {
+		t.Fatal("the sent agent's own run was not asked in the chat")
+	}
+	<-done
+	if out := buf.String()[mark:]; !strings.Contains(out, "Scout (sent by Wren)") {
+		t.Errorf("the sent agent's own run was not named as its own:\n%s", out)
+	}
+}

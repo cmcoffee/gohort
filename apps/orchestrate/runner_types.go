@@ -199,6 +199,11 @@ type chatTurn struct {
 	// Without the thread every such run asked under one blank session, and
 	// an approval given to one covered the next.
 	changeThread, sentBy string
+	// sender is the turn that sent this run (agents(run)), nil on a turn of
+	// its own. A sent run has no viewer, and the calls it and the runs it
+	// sends in turn make are asked in the nearest chat up this chain that
+	// somebody is watching (watchedTurn); the card names the sender.
+	sender *chatTurn
 	// askBlock is the ask card this turn ended on (ui_ask with options, or
 	// ui_ask_form), saved on the question's message so a reload redraws it.
 	askBlock map[string]any

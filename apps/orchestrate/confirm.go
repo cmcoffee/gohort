@@ -234,6 +234,17 @@ func (t *chatTurn) runConfirm(agentID string, sess *ToolSession, asks ...func(st
 	return t.runConfirmActing(nil, agentID, sess, asks...)
 }
 
+// watchedTurn is the nearest turn up the sending chain (chatTurn.sender) that
+// somebody is watching, this one included; nil when none is.
+func (t *chatTurn) watchedTurn() *chatTurn {
+	for c := t; c != nil; c = c.sender {
+		if c.sse != nil {
+			return c
+		}
+	}
+	return nil
+}
+
 // runConfirmActing is runConfirm for a run this turn started for another
 // agent (agents(run)), whose loop is actor: a card its call leaves waiting is
 // kept for THAT agent, with its own arguments, and what it is told comes from
@@ -242,6 +253,18 @@ func (t *chatTurn) runConfirmActing(actor *chatTurn, agentID string, sess *ToolS
 	// A test turn asks nobody; its probe holds what would act (agent_tests.go).
 	if t != nil && inAgentTest(t.ctx) {
 		return func(string, string) bool { return true }, nil
+	}
+	// A sent run nobody watches, starting a run of its own (an agent it sends
+	// in turn, a pipeline): asked in the chat that sent it, as its own calls
+	// are, not queued as if nobody were there. The run is still the one
+	// acting; with no actor named, that is this sent run.
+	if t != nil && t.sse == nil {
+		if w := t.watchedTurn(); w != nil {
+			if actor == nil {
+				actor = t
+			}
+			return w.runConfirmActing(actor, agentID, sess, asks...)
+		}
 	}
 	if t != nil && t.sse != nil {
 		if actor == nil || actor == t {
@@ -356,7 +379,7 @@ func (t *chatTurn) confirmFuncActing(sess *ToolSession, actor *chatTurn, asks ..
 		if spec := t.appToolConfirmation(name); spec.Asks() && confirmationCoversCall(spec, args) {
 			// Set to Always allow: what the card's own Always allow would
 			// do, for every call. Not for a tool that refuses a standing yes.
-			if spec.CanRemember() && t.chatAlwaysAllowed(name) {
+			if spec.CanRemember() && t.chatAlwaysAllowedFor(actor, name) {
 				return true
 			}
 			return t.confirmAppToolCallAs(actor, name, spec, args)
@@ -372,7 +395,7 @@ func (t *chatTurn) confirmFuncActing(sess *ToolSession, actor *chatTurn, asks ..
 		}
 		if cred == "" {
 			if why := reachPastHook(tt); why != "" {
-				if t.chatAlwaysAllowed(name) {
+				if t.chatAlwaysAllowedFor(actor, name) {
 					return true
 				}
 				return t.confirmReachAs(actor, sess, name, args, why)
@@ -884,9 +907,14 @@ func (t *chatTurn) parkConfirm(req toolConfirmRequest, actions []map[string]any,
 		req.actor = nil
 	}
 	if req.actor != nil && t != nil {
-		// Whose call it is: the person sees the agent that sent it, and the
-		// one asking. The kept card keeps the same words.
-		req.prompt = req.actor.agentLabel() + " (sent by " + t.agentLabel() + "): " + req.prompt
+		// Whose call it is: the person sees the agent making it and the one
+		// that sent it, which for a run another sent run started is not this
+		// chat's agent. The kept card keeps the same words.
+		by := t
+		if s := req.actor.sender; s != nil {
+			by = s
+		}
+		req.prompt = req.actor.agentLabel() + " (sent by " + by.agentLabel() + "): " + req.prompt
 	}
 	if t == nil || t.sse == nil {
 		Log("[orchestrate.confirm] %s stopped: %s, and this run has no interactive viewer, denied (fail closed)", req.tool, req.because)
@@ -1276,10 +1304,11 @@ func (t *chatTurn) confirmReachAs(actor *chatTurn, sess *ToolSession, name, args
 		because:    "it " + why,
 		args:       args,
 	}
-	// Unset, so the card may make the decision: Always allow sets this
-	// agent's In chat row to Always allow, where it can be seen and changed,
-	// rather than a grant nobody looks at.
-	if owner, agentID := t.chatRowOwner(), t.agentIDOrEmpty(); owner != "" && agentID != "" {
+	// Unset, so the card may make the decision: Always allow sets the In
+	// chat row of the agent making the call to Always allow, where it can be
+	// seen and changed, rather than a grant nobody looks at. The agent making
+	// it: for an agent this one sent, its own row, not the sender's.
+	if owner, agentID := t.chatRowOwner(), t.actingAgentID(actor); owner != "" && agentID != "" {
 		req.always = func() { setChatChoice(owner, agentID, name, PolicyAllow) }
 		req.grantLabel = "Always allow " + name
 	}
@@ -1307,8 +1336,21 @@ func (t *chatTurn) agentIDOrEmpty() string {
 	return t.agent.ID
 }
 
-// chatAlwaysAllowed reports whether this agent's In chat row, or the row for
-// every agent, is Always allow for the tool.
-func (t *chatTurn) chatAlwaysAllowed(name string) bool {
-	return chatAllowed(t.chatRowOwner(), t.agentIDOrEmpty(), name)
+// chatAlwaysAllowedFor reports whether the In chat row of the agent making a
+// call, or the row for every agent, is Always allow for the tool, read in this
+// turn's owner's rows. actor is the run making it when this turn acts for a
+// run it started (toolConfirmRequest.actor); nil is this turn's own. An agent this one sent does not run on the
+// sender's Always allow; it asks, and its own card's Always allow sets its own
+// row (confirmReachAs).
+func (t *chatTurn) chatAlwaysAllowedFor(actor *chatTurn, name string) bool {
+	return chatAllowed(t.chatRowOwner(), t.actingAgentID(actor), name)
+}
+
+// actingAgentID is the agent making a call: actor's when this turn is acting
+// for a run it started, else this turn's own.
+func (t *chatTurn) actingAgentID(actor *chatTurn) string {
+	if actor != nil {
+		return actor.agentIDOrEmpty()
+	}
+	return t.agentIDOrEmpty()
 }
