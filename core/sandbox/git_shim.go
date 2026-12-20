@@ -82,7 +82,8 @@ def relay_notes():
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(10)
         s.connect(os.environ["GOHORT_HOOK_PATH"])
-        s.sendall(b'{"method":"relay_notes","params":{}}\n')
+        s.sendall((json.dumps({"method": "relay_notes", "params": {},
+                               "token": os.environ.get("GOHORT_RELAY_TOKEN", "")}) + "\n").encode())
         buf = b""
         while b"\n" not in buf:
             chunk = s.recv(65536)

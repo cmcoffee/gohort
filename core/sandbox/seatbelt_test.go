@@ -165,6 +165,30 @@ func TestTheHookStaysReachableWithNetworkDenied(t *testing.T) {
 	}
 }
 
+// A run allowed the network could connect to any socket it can name, and every
+// run's hook socket is in one folder: the folder is taken back after the
+// blanket allow, and this run's own socket given back after that (the last
+// matching rule applies, so the order is the rule). Without a hook of its own a
+// networked run gets the deny and nothing back.
+func TestANetworkedRunReachesNoOtherRunsHookSocket(t *testing.T) {
+	dir := filepath.Join(os.TempDir(), HookSocketDirName)
+	sock := filepath.Join(dir, "own.sock")
+	p := seatbeltProfile(seatbeltSpec{Workspace: "/ws", AllowNetwork: true, HookSocket: sock})
+	allow := strings.Index(p, "(allow network*)")
+	deny := strings.Index(p, `(deny network-outbound (subpath "`+dir+`")`)
+	own := strings.LastIndex(p, `(allow network-outbound (literal "`+sock+`")`)
+	if allow < 0 || deny < 0 || own < 0 {
+		t.Fatalf("the network rules are missing (allow %d, deny %d, own %d):\n%s", allow, deny, own, p)
+	}
+	if !(allow < deny && deny < own) {
+		t.Errorf("order: allow %d, folder denied %d, own socket given back %d:\n%s", allow, deny, own, p)
+	}
+	none := seatbeltProfile(seatbeltSpec{Workspace: "/ws", AllowNetwork: true})
+	if !strings.Contains(none, `(deny network-outbound (subpath "`+dir+`")`) || strings.Contains(none, `(allow network-outbound (literal`) {
+		t.Errorf("a networked run without a hook:\n%s", none)
+	}
+}
+
 // TestDataShapesGetNoWorkspaceAndNoNetwork — pipe and script runs are pure
 // transformation. bwrapPipeArgv and bwrapScriptArgv both pass --unshare-net
 // unconditionally and bind no workspace; the macOS backend has to match, or the

@@ -50,7 +50,9 @@ Shell and script tools run under one of three backends, and the third one is not
   gohort itself runs as root: every bwrap run drops them all and gets its own user
   namespace where the kernel allows one.
 - **Seatbelt** (macOS, `sandbox-exec`): a deny-by-default profile with the workspace
-  writable.
+  writable. Seatbelt cannot hide another run's hook socket the way a mount namespace
+  does, so every request a run sends gohort carries a token only that run is given, and
+  a run allowed the network is still denied every hook socket but its own.
 - **unconfined**: no bwrap on a Linux host, or a macOS host where `sandbox-exec` is
   missing or refused the probe profile. **Shell tools then run at the daemon's own
   privilege.**

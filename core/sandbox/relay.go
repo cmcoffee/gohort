@@ -34,13 +34,16 @@ const RelayPort = "GOHORT_RELAY_PORT"
 const RelayShim = `#!/usr/bin/env python3
 # The run's loopback relay: a byte pipe from 127.0.0.1:$GOHORT_RELAY_PORT to
 # gohort's hook. See core/sandbox/relay.go.
+import json
 import os
 import socket
 import sys
 import threading
 import time
 
-PREAMBLE = b'{"method":"relay","params":{}}\n'
+# Every request on the hook carries the run's token.
+PREAMBLE = (json.dumps({"method": "relay", "params": {},
+                        "token": os.environ.get("GOHORT_RELAY_TOKEN", "")}) + "\n").encode()
 
 
 def listening(port):

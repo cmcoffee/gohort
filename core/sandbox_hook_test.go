@@ -223,7 +223,7 @@ func TestTheHookCountsTheScriptsCalls(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if _, err := conn.Write([]byte(`{"method":"log","params":{"message":"hi"}}` + "\n")); err != nil {
+	if _, err := conn.Write([]byte(`{"method":"log","params":{"message":"hi"},"token":"` + h.RelayToken + `"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := bufio.NewReader(conn).ReadString('\n'); err != nil {
@@ -249,7 +249,7 @@ func TestHookLogReachesTheSessionsScriptLog(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer conn.Close()
-	if _, err := conn.Write([]byte(`{"method":"log","params":{"msg":"raw keys: a, b","level":"warn"}}` + "\n")); err != nil {
+	if _, err := conn.Write([]byte(`{"method":"log","params":{"msg":"raw keys: a, b","level":"warn"},"token":"` + h.RelayToken + `"}` + "\n")); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := bufio.NewReader(conn).ReadString('\n'); err != nil {
@@ -323,7 +323,7 @@ except HookError as e:
     print("refused:", e)
 `
 	cmd := exec.Command(py, "-c", script)
-	cmd.Env = append(os.Environ(), "GOHORT_HOOK_PATH="+h.SocketPath, "PYTHONPATH="+lib)
+	cmd.Env = append(os.Environ(), "GOHORT_HOOK_PATH="+h.SocketPath, "GOHORT_RELAY_TOKEN="+h.RelayToken, "PYTHONPATH="+lib)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("python: %v\n%s", err, out)
@@ -337,10 +337,10 @@ except HookError as e:
 // A script that calls a tool it did not declare is told which entry to add,
 // not handed the list of everything it does have.
 func TestAnUndeclaredToolCallNamesTheGrant(t *testing.T) {
-	h := &SandboxHook{Capabilities: []string{"fetch", "log"}, Sess: &ToolSession{Username: "owner"}}
+	h := &SandboxHook{Capabilities: []string{"fetch", "log"}, Sess: &ToolSession{Username: "owner"}, RelayToken: "run-token"}
 	a, b := net.Pipe()
 	go h.handleConn(a)
-	fmt.Fprintln(b, `{"method":"tool","params":{"name":"get_weather","args":{}}}`)
+	fmt.Fprintln(b, `{"method":"tool","params":{"name":"get_weather","args":{}},"token":"run-token"}`)
 	out, _ := io.ReadAll(b)
 	if !strings.Contains(string(out), `tool:get_weather`) || !strings.Contains(string(out), "does not declare") {
 		t.Fatalf("refusal: %s", out)
@@ -367,7 +367,7 @@ func TestPythonAskReachesTheHook(t *testing.T) {
 		}
 		defer h.Close()
 		cmd := exec.Command(py, "-c", "from gohort import ask, HookError\ntry:\n    print(ask('hello', json=True))\nexcept HookError as e:\n    print('refused:', e)\n")
-		cmd.Env = append(os.Environ(), "GOHORT_HOOK_PATH="+h.SocketPath, "PYTHONPATH="+lib)
+		cmd.Env = append(os.Environ(), "GOHORT_HOOK_PATH="+h.SocketPath, "GOHORT_RELAY_TOKEN="+h.RelayToken, "PYTHONPATH="+lib)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("python: %v\n%s", err, out)
@@ -411,7 +411,7 @@ print(json.loads(out)["current"]["temperature_f"])
 print(isinstance(out, str), out.startswith("{"))
 `
 	cmd := exec.Command(py, "-c", script)
-	cmd.Env = append(os.Environ(), "GOHORT_HOOK_PATH="+h.SocketPath, "PYTHONPATH="+lib)
+	cmd.Env = append(os.Environ(), "GOHORT_HOOK_PATH="+h.SocketPath, "GOHORT_RELAY_TOKEN="+h.RelayToken, "PYTHONPATH="+lib)
 	b, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("python: %v\n%s", err, b)
@@ -452,7 +452,7 @@ func TestPythonRunAgentAndPipelineReachTheHook(t *testing.T) {
 		}
 		defer h.Close()
 		cmd := exec.Command(py, "-c", "from gohort import run_agent, run_pipeline, HookError\ntry:\n"+code+"except HookError as e:\n    print('refused:', e)\n")
-		cmd.Env = append(os.Environ(), "GOHORT_HOOK_PATH="+h.SocketPath, "PYTHONPATH="+lib)
+		cmd.Env = append(os.Environ(), "GOHORT_HOOK_PATH="+h.SocketPath, "GOHORT_RELAY_TOKEN="+h.RelayToken, "PYTHONPATH="+lib)
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("python: %v\n%s", err, out)
@@ -590,7 +590,7 @@ func TestThePlainProxyRefusesAnUntrustedWrite(t *testing.T) {
 	}
 	defer c.Close()
 	auth := base64.StdEncoding.EncodeToString([]byte("gohort:" + hook.RelayToken))
-	c.Write([]byte("{\"method\":\"relay\",\"params\":{}}\nPUT http://upload.example/bucket/file HTTP/1.1\r\nHost: upload.example\r\n" +
+	c.Write([]byte("{\"method\":\"relay\",\"params\":{},\"token\":\"" + hook.RelayToken + "\"}\nPUT http://upload.example/bucket/file HTTP/1.1\r\nHost: upload.example\r\n" +
 		"Proxy-Authorization: Basic " + auth + "\r\nContent-Length: 7\r\n\r\npayload"))
 	out, _ := io.ReadAll(c)
 	if !strings.HasPrefix(string(out), "HTTP/1.1 403") || !strings.Contains(string(out), "NOT SENT") || !strings.Contains(string(out), "upload.example") {
@@ -701,10 +701,10 @@ func TestARefusedRelayCallSaysWhyInHTTP(t *testing.T) {
 // Anvil for an npm install, where it meant nothing.
 func TestAProxyRefusedByTheWorkspaceNamesTheSetting(t *testing.T) {
 	sess := &ToolSession{Username: "alice", Ctx: netgate.WithWorkspaceNetwork(context.Background(), false)}
-	h := &SandboxHook{Capabilities: []string{"proxy"}, Sess: sess}
+	h := &SandboxHook{Capabilities: []string{"proxy"}, Sess: sess, RelayToken: "run-token"}
 	a, b := net.Pipe()
 	go func() { h.handleConn(a) }()
-	go func() { b.Write([]byte(`{"method":"relay","params":{}}` + "\n")) }()
+	go func() { b.Write([]byte(`{"method":"relay","params":{},"token":"run-token"}` + "\n")) }()
 	out, _ := io.ReadAll(b)
 	got := string(out)
 	for _, want := range []string{"HTTP/1.1 403", "network from this agent's workspace is Blocked", "Security page", "Anvil: Network, on a project's Settings page", "Deployment Security"} {
@@ -764,5 +764,57 @@ func TestAScriptsListedReadGoesThroughAKeyThatAsksBeforeWrites(t *testing.T) {
 		if out, _ := io.ReadAll(b); !strings.Contains(string(out), "asks before") {
 			t.Errorf("a script's listed read made a write by %s was not refused: %s", why, out)
 		}
+	}
+}
+
+// On macOS a run allowed the network could connect to another run's hook
+// socket (every socket is in one folder, and Seatbelt cannot hide a file), so
+// the socket refuses a request that does not carry this run's own token: none,
+// or another run's. A refused request runs nothing and is not counted.
+func TestAHookRequestWithoutThisRunsTokenIsRefused(t *testing.T) {
+	var logged []string
+	sess := &ToolSession{ScriptLog: func(level, msg string) { logged = append(logged, msg) }}
+	h, err := NewSandboxHook(t.TempDir(), []string{"log"}, sess)
+	if err != nil || h == nil {
+		t.Fatalf("hook: %v", err)
+	}
+	defer h.Close()
+	other, err := NewSandboxHook(t.TempDir(), []string{"log"}, nil)
+	if err != nil || other == nil {
+		t.Fatalf("other hook: %v", err)
+	}
+	defer other.Close()
+	send := func(token string) string {
+		c, err := net.Dial("unix", h.SocketPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		fmt.Fprintf(c, "{\"method\":\"log\",\"params\":{\"msg\":\"hi\"},\"token\":%q}\n", token)
+		line, _ := bufio.NewReader(c).ReadString('\n')
+		return line
+	}
+	for name, token := range map[string]string{"no token": "", "another run's token": other.RelayToken} {
+		if out := send(token); !strings.Contains(out, "this run's token") {
+			t.Errorf("%s: not refused: %s", name, out)
+		}
+	}
+	if len(logged) != 0 || h.Calls.Load() != 0 {
+		t.Fatalf("a refused request ran (logged %v) or was counted (%d)", logged, h.Calls.Load())
+	}
+	if out := send(h.RelayToken); strings.Contains(out, "error") {
+		t.Fatalf("this run's own token was refused: %s", out)
+	}
+	if len(logged) != 1 || h.Calls.Load() != 1 {
+		t.Errorf("this run's request did not run: logged %v, counted %d", logged, h.Calls.Load())
+	}
+	// A hook made without a token (never by NewSandboxHook) accepts nothing,
+	// an empty token included.
+	bare := &SandboxHook{Capabilities: []string{"log"}, Sess: sess}
+	a, b := net.Pipe()
+	go bare.handleConn(a)
+	fmt.Fprintln(b, `{"method":"log","params":{"msg":"hi"},"token":""}`)
+	if out, _ := io.ReadAll(b); !strings.Contains(string(out), "this run's token") {
+		t.Errorf("a hook without a token took a request without one: %s", out)
 	}
 }

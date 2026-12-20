@@ -156,9 +156,12 @@ func TestAFieldCredentialTakesNoKeyByAnotherDoor(t *testing.T) {
 // does, and returns the result.
 func secretCall(t *testing.T, h *SandboxHook, params map[string]any) map[string]any {
 	t.Helper()
+	if h.RelayToken == "" {
+		h.RelayToken = "run-token" // every request carries the run's token
+	}
 	a, b := net.Pipe()
 	go h.handleConn(a)
-	req, _ := json.Marshal(map[string]any{"method": "secret", "params": params})
+	req, _ := json.Marshal(map[string]any{"method": "secret", "params": params, "token": h.RelayToken})
 	fmt.Fprintln(b, string(req))
 	out, _ := io.ReadAll(b)
 	var resp struct {
@@ -435,7 +438,7 @@ except AttributeError as e:
     print("missing", e)
 `
 	cmd := exec.Command(py, "-c", script)
-	cmd.Env = append(os.Environ(), "GOHORT_HOOK_PATH="+h.SocketPath, "PYTHONPATH="+lib)
+	cmd.Env = append(os.Environ(), "GOHORT_HOOK_PATH="+h.SocketPath, "GOHORT_RELAY_TOKEN="+h.RelayToken, "PYTHONPATH="+lib)
 	out, err := cmd.CombinedOutput()
 	if err != nil {
 		t.Fatalf("python: %v\n%s", err, out)
@@ -597,7 +600,7 @@ func dialCredential(t *testing.T, h *SandboxHook, name, token string) (int, stri
 	}
 	t.Cleanup(func() { c.Close() })
 	auth := base64.StdEncoding.EncodeToString([]byte("gohort:" + token))
-	fmt.Fprintf(c, "{\"method\":\"relay\",\"params\":{}}\nCONNECT credential.gohort:1 HTTP/1.1\r\nHost: credential.gohort:1\r\nX-Gohort-Credential: %s\r\nProxy-Authorization: Basic %s\r\n\r\n", name, auth)
+	fmt.Fprintf(c, "{\"method\":\"relay\",\"params\":{},\"token\":%q}\nCONNECT credential.gohort:1 HTTP/1.1\r\nHost: credential.gohort:1\r\nX-Gohort-Credential: %s\r\nProxy-Authorization: Basic %s\r\n\r\n", h.RelayToken, name, auth)
 	br := bufio.NewReader(c)
 	status, _ := br.ReadString('\n')
 	code := 0
@@ -775,7 +778,7 @@ func hookCall(t *testing.T, h *SandboxHook, method string, params map[string]any
 		t.Fatal(err)
 	}
 	defer c.Close()
-	req, _ := json.Marshal(map[string]any{"method": method, "params": params})
+	req, _ := json.Marshal(map[string]any{"method": method, "params": params, "token": h.RelayToken})
 	fmt.Fprintln(c, string(req))
 	out, _ := io.ReadAll(c)
 	var resp struct {
@@ -799,7 +802,7 @@ func TestAConnectionIsOpenedOnlyWhenAllowed(t *testing.T) {
 	a, b := net.Pipe()
 	go bare.handleConn(a)
 	auth := base64.StdEncoding.EncodeToString([]byte("gohort:" + h.RelayToken))
-	go fmt.Fprintf(b, "{\"method\":\"relay\",\"params\":{}}\nCONNECT credential.gohort:1 HTTP/1.1\r\nHost: credential.gohort:1\r\nX-Gohort-Credential: mail\r\nProxy-Authorization: Basic %s\r\n\r\n", auth)
+	go fmt.Fprintf(b, "{\"method\":\"relay\",\"params\":{},\"token\":%q}\nCONNECT credential.gohort:1 HTTP/1.1\r\nHost: credential.gohort:1\r\nX-Gohort-Credential: mail\r\nProxy-Authorization: Basic %s\r\n\r\n", h.RelayToken, auth)
 	out, _ := io.ReadAll(b)
 	if !strings.Contains(string(out), "403") || !strings.Contains(string(out), "connect:mail") {
 		t.Errorf("no connect grant: %s", out)
@@ -1201,5 +1204,30 @@ func TestSMTPSwapsAStandInOnlyInItsLogin(t *testing.T) {
 		if cc.smtp != want {
 			t.Errorf("greeting %q: smtp=%v", greeting, cc.smtp)
 		}
+	}
+}
+
+// The whole path of gohort.connect from Python: the script's library opens a
+// credential's server through the real hook, carrying the run's token, and
+// reads the server's greeting. Skips without python3.
+func TestPythonConnectReachesTheServerThroughTheHook(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3")
+	}
+	ls, pool := newLineServer(t, false)
+	h, _ := connectionFixture(t, "tls", ls, pool)
+	lib := t.TempDir()
+	os.WriteFile(filepath.Join(lib, "gohort.py"), []byte(SandboxHookPythonShim), 0o644)
+	script := `from gohort import connect
+s = connect("mail")
+print("greeting", s.makefile("rb").readline().decode().strip())
+s.close()
+`
+	cmd := exec.Command(py, "-c", script)
+	cmd.Env = append(os.Environ(), "GOHORT_HOOK_PATH="+h.SocketPath, "GOHORT_RELAY_TOKEN="+h.RelayToken, "PYTHONPATH="+lib)
+	out, err := cmd.CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "greeting * OK ready") {
+		t.Fatalf("python connect: %v\n%s", err, out)
 	}
 }

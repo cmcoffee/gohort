@@ -16,6 +16,9 @@
 //	request:  {"method": "...", "params": {...}}\n
 //	response: {"result": ...}\n   or   {"error": "..."}\n
 //
+// Every request also carries the run's token, "token": "<GOHORT_RELAY_TOKEN>",
+// and one without it is refused before anything else (carriesRunToken).
+//
 // Capability gating: only methods listed in the tool's
 // HookCapabilities are answered; others return a clear error. Empty
 // HookCapabilities ⇒ no hook is started at all (no socket file, no
@@ -86,6 +89,13 @@ type SandboxHook struct {
 	// loopback, and the secret a request through it must carry, because
 	// anything else on that loopback could otherwise use it. RunEnv hands
 	// both to the command.
+	//
+	// RelayToken is the run's token for the socket as well: every request on
+	// it carries the token (carriesRunToken). On macOS the socket's path is
+	// no secret: Seatbelt cannot hide a file the way bubblewrap's mounts do,
+	// every run's socket sits in one folder, and a run allowed the network
+	// could otherwise connect to another run's socket and act with that run's
+	// grants and credentials. The token is in this run's environment only.
 	RelayPort  int
 	RelayToken string
 	// workspaceDir is the folder the run writes in: describe names files
@@ -407,6 +417,7 @@ func (h *SandboxHook) handleConn(conn net.Conn) {
 	var req struct {
 		Method string                 `json:"method"`
 		Params map[string]interface{} `json:"params"`
+		Token  string                 `json:"token"`
 	}
 	if err := json.Unmarshal(line, &req); err != nil {
 		Log("[hook] invalid JSON request: %v (body=%d bytes)", err, len(line))
@@ -414,6 +425,15 @@ func (h *SandboxHook) handleConn(conn net.Conn) {
 		return
 	}
 	method = req.Method
+	// Before anything else, and before it is counted: a call from anything
+	// but this run is not a call this run made.
+	if !h.carriesRunToken(req.Token) {
+		Log("[hook] refused a %q call without this run's token", req.Method)
+		// refuseHookCall, so a relay client is answered in HTTP like any
+		// other relay refusal.
+		h.refuseHookCall(conn, req.Method, "refused: the request does not carry this run's token (GOHORT_RELAY_TOKEN). The gohort helper sends it; a script speaking to the socket itself must add \"token\" from that variable")
+		return
+	}
 	h.Calls.Add(1)
 	// The relay serves two grants (relayRequest decides per request), so
 	// either opens the connection.
@@ -1047,7 +1067,13 @@ func (h *SandboxHook) relayProxyAuthorized(req *http.Request) bool {
 		return false
 	}
 	_, pass, _ := strings.Cut(string(raw), ":")
-	return h.RelayToken != "" && subtle.ConstantTimeCompare([]byte(pass), []byte(h.RelayToken)) == 1
+	return h.carriesRunToken(pass)
+}
+
+// carriesRunToken reports whether tok is this run's token. A hook with no
+// token (never made by NewSandboxHook) accepts nothing.
+func (h *SandboxHook) carriesRunToken(tok string) bool {
+	return h.RelayToken != "" && subtle.ConstantTimeCompare([]byte(tok), []byte(h.RelayToken)) == 1
 }
 
 // relayGitTarget is the remote a rewritten git URL stood for: the path after
@@ -1083,7 +1109,7 @@ func relayGitTarget(rest, rawQuery string) string {
 // whatever its HTTP method, so it is held to a credential's rules for reads.
 func (h *SandboxHook) relayGit(conn net.Conn, req *http.Request) {
 	token, rest, _ := strings.Cut(strings.TrimPrefix(req.URL.EscapedPath(), "/"), "/")
-	if h.RelayToken == "" || subtle.ConstantTimeCompare([]byte(token), []byte(h.RelayToken)) != 1 {
+	if !h.carriesRunToken(token) {
 		relayReply(conn, http.StatusForbidden, "not this run's relay")
 		return
 	}
@@ -2948,7 +2974,8 @@ class _Gohort:
             # the command went on running on the server.
             s.settimeout(_HOOK_WAIT.get(method, 330))
             s.connect(self._path)
-            payload = (json.dumps({"method": method, "params": params or {}})
+            payload = (json.dumps({"method": method, "params": params or {},
+                                   "token": os.environ.get("GOHORT_RELAY_TOKEN", "")})
                        + "\n").encode("utf-8")
             s.sendall(payload)
             buf = b""
@@ -3193,7 +3220,7 @@ class _Gohort:
         s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
         s.settimeout(60)
         s.connect(self._path)
-        s.sendall(b'{"method":"relay","params":{}}\n' + (
+        s.sendall((json.dumps({"method": "relay", "params": {}, "token": token}) + "\n").encode() + (
             "CONNECT credential.gohort:1 HTTP/1.1\r\nHost: credential.gohort:1\r\nX-Gohort-Credential: %s\r\nProxy-Authorization: Basic %s\r\n\r\n"
             % (credential, auth)).encode())
         head = b""

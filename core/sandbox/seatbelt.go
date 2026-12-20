@@ -360,6 +360,17 @@ func seatbeltProfile(spec seatbeltSpec) string {
 
 	if spec.AllowNetwork {
 		b.WriteString("(allow network*)\n")
+		// Every run's hook socket is in one folder, and a run allowed the
+		// network could connect to any of them: another run's socket acts
+		// with that run's grants and credentials. So the folder is taken back
+		// and this run's own socket given back, in that order (the last
+		// matching rule applies). Each request also carries the run's token
+		// (core's carriesRunToken): this is the second of two locks. Other
+		// unix sockets (the resolver's, say) stay reachable.
+		b.WriteString("(deny network-outbound " + sbSubpath(filepath.Join(os.TempDir(), HookSocketDirName)) + ")\n")
+		if spec.HookSocket != "" {
+			b.WriteString("(allow network-outbound " + sbLiteral(spec.HookSocket) + ")\n")
+		}
 	} else if spec.HookSocket != "" {
 		// Even with outbound denied, the hook has to stay reachable — it is how
 		// a sandboxed script performs the network calls it is NOT allowed to

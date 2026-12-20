@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
@@ -12,9 +13,11 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/cmcoffee/gohort/core/filenotes"
 	"github.com/cmcoffee/gohort/core/netgate"
@@ -100,7 +103,7 @@ func TestCurlStandInIsHeldToTheHooksRules(t *testing.T) {
 	cmd := exec.Command(py, filepath.Join(bin, "curl"), "-sS", srv.URL+"/x")
 	cmd.Dir = work
 	cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "PYTHONPATH=" + lib,
-		"GOHORT_HOOK_PATH=" + hook.SocketPath, "GOHORT_NETWORK=closed"}
+		"GOHORT_HOOK_PATH=" + hook.SocketPath, "GOHORT_RELAY_TOKEN=" + hook.RelayToken, "GOHORT_NETWORK=closed"}
 	out, err := cmd.CombinedOutput()
 	var ee *exec.ExitError
 	if !errors.As(err, &ee) || ee.ExitCode() != 7 {
@@ -408,7 +411,7 @@ func TestRelayRefusesAnotherRunsToken(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer c.Close()
-		c.Write([]byte("{\"method\":\"relay\",\"params\":{}}\nGET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"))
+		c.Write([]byte("{\"method\":\"relay\",\"params\":{},\"token\":\"" + hook.RelayToken + "\"}\nGET " + path + " HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n"))
 		b, _ := io.ReadAll(c)
 		return string(b)
 	}
@@ -454,7 +457,7 @@ func TestAScriptNamesWhatItMade(t *testing.T) {
 	run := func(args ...string) (string, error) {
 		cmd := exec.Command(args[0], args[1:]...)
 		cmd.Dir = work
-		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "PYTHONPATH=" + lib, "GOHORT_HOOK_PATH=" + hook.SocketPath}
+		cmd.Env = []string{"PATH=" + bin + ":/usr/bin:/bin", "PYTHONPATH=" + lib, "GOHORT_HOOK_PATH=" + hook.SocketPath, "GOHORT_RELAY_TOKEN=" + hook.RelayToken}
 		out, err := cmd.CombinedOutput()
 		return string(out), err
 	}
@@ -474,5 +477,60 @@ func TestAScriptNamesWhatItMade(t *testing.T) {
 	}
 	if _, ok := filenotes.Get(outside); ok {
 		t.Error("a file outside the run's folder was noted")
+	}
+}
+
+// Both of the relay's own speakers carry the run's token through the real
+// hook: the forwarder in the run (_gohort_relay), which opens every proxied or
+// git connection to the socket, and the git stand-in's relay_notes. A
+// forwarder that left it out would be answered "does not carry this run's
+// token" instead of reaching the relay's own checks; relay_notes would come
+// back empty and git would never say why it failed.
+func TestTheRelayForwarderAndGitNotesCarryTheRunsToken(t *testing.T) {
+	py, err := exec.LookPath("python3")
+	if err != nil {
+		t.Skip("no python3")
+	}
+	hook, err := NewSandboxHook(t.TempDir(), []string{"proxy"}, &ToolSession{Username: "owner"})
+	if err != nil || hook == nil {
+		t.Fatalf("hook: %v", err)
+	}
+	defer hook.Close()
+	if hook.RelayPort == 0 {
+		t.Skip("no free loopback port for the relay")
+	}
+	bin := t.TempDir()
+	if err := os.WriteFile(filepath.Join(bin, "_gohort_relay"), []byte(sandbox.RelayShim), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(bin, "_gohort_git.py"), []byte(sandbox.GitShim), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	env := []string{"PATH=/usr/bin:/bin"}
+	for k, v := range hook.RunEnv() {
+		env = append(env, k+"="+v)
+	}
+	start := exec.Command(py, filepath.Join(bin, "_gohort_relay"))
+	start.Env = env
+	if out, err := start.CombinedOutput(); err != nil {
+		t.Fatalf("the relay did not start: %v %s", err, out)
+	}
+	// A git fetch with this run's token in its path, on a run with no fetch
+	// grant: refused by the relay itself, which keeps a note of it.
+	c, err := net.DialTimeout("tcp", "127.0.0.1:"+strconv.Itoa(hook.RelayPort), 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c.SetDeadline(time.Now().Add(10 * time.Second))
+	fmt.Fprintf(c, "GET /%s/https/host-a/org/repo.git/info/refs?service=git-upload-pack HTTP/1.1\r\nHost: 127.0.0.1\r\n\r\n", hook.RelayToken)
+	out, _ := io.ReadAll(c)
+	c.Close()
+	if !strings.Contains(string(out), "may not fetch") {
+		t.Fatalf("through the forwarder: %q", out)
+	}
+	notes := exec.Command(py, "-c", "import json, sys; sys.path.insert(0, sys.argv[1]); import _gohort_git; print(json.dumps(_gohort_git.relay_notes()))", bin)
+	notes.Env = env
+	if got, _ := notes.CombinedOutput(); !strings.Contains(string(got), "may not fetch") {
+		t.Errorf("relay_notes: %s", got)
 	}
 }
