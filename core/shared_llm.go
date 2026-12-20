@@ -1377,6 +1377,32 @@ func checkKeepsItsCap(cfg ChatConfig) bool {
 	return cfg.MaxTokens > 0 && (registeredCheck(cfg.RouteKey) || registeredCheck(cfg.Caller))
 }
 
+// A call with thinking off that asked for an output cap is sent a guard
+// against a runaway rather than its own cap: localGuardTimes its cap, and at
+// least localGuardFloor. Its own cap stays off for the reason above (an
+// underestimate clips the answer), but none at all let one quote extraction
+// on a messy PDF write for the whole 10-minute request timeout, six times.
+const (
+	localGuardTimes = 4
+	localGuardFloor = 4096
+)
+
+// localOutputCap is the max_tokens a call to a local server carries: a
+// registered check's own cap; for a call with thinking off that asked for
+// one, the runaway guard; otherwise none. A thinking call is left uncapped,
+// since long reasoning there is the work.
+func localOutputCap(cfg ChatConfig) int {
+	switch {
+	case cfg.MaxTokens <= 0:
+		return 0
+	case checkKeepsItsCap(cfg):
+		return cfg.MaxTokens
+	case cfg.Think != nil && !*cfg.Think:
+		return max(cfg.MaxTokens*localGuardTimes, localGuardFloor)
+	}
+	return 0
+}
+
 // QuickChoice is a check's question as a fixed choice, declared once: what
 // System One is told (System), what it decides about (State), the question
 // (Ask), and the answers. Each answer says whether it needs the full

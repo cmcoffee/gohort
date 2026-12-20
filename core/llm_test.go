@@ -1558,6 +1558,68 @@ func TestALocalModelKeepsACheckOutputCap(t *testing.T) {
 	}
 }
 
+// A call with thinking off that asks for a cap is sent a guard against a
+// runaway: four times its cap, at least 4096, streamed or not. A thinking
+// call, a call that asked for none, and one whose prompt leaves the guard no
+// room in the window go uncapped, as every local call did before: a quote
+// extraction asking for 1024 tokens wrote for ten minutes, six times over.
+func TestALocalCallWithThinkingOffHasARunawayGuard(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []string
+	stub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		bodies = append(bodies, string(b))
+		mu.Unlock()
+		if strings.Contains(string(b), `"stream":true`) {
+			w.Header().Set("Content-Type", "text/event-stream")
+			io.WriteString(w, "data: {\"choices\":[{\"delta\":{\"content\":\"ok\"},\"finish_reason\":\"stop\"}]}\n\ndata: [DONE]\n\n")
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"ok"},"finish_reason":"stop"}],"usage":{"prompt_tokens":1,"completion_tokens":1}}`))
+	}))
+	defer stub.Close()
+	llm, err := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Endpoint: stub.URL, SeparateServer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	hi := []Message{{Role: "user", Content: "hi"}}
+	big := []Message{{Role: "user", Content: strings.Repeat("A long article about orbital debris. ", 6000)}}
+	sent := func() string {
+		mu.Lock()
+		defer mu.Unlock()
+		return bodies[len(bodies)-1]
+	}
+	maxOf := func(body string) any {
+		var m map[string]any
+		json.Unmarshal([]byte(body), &m)
+		return m["max_tokens"]
+	}
+	for _, c := range []struct {
+		name string
+		msgs []Message
+		opts []ChatOption
+		want any
+	}{
+		{"thinking off, 500 asked", hi, []ChatOption{WithThink(false), WithMaxTokens(500)}, float64(4096)},
+		{"thinking off, 2000 asked", hi, []ChatOption{WithThink(false), WithMaxTokens(2000)}, float64(8000)},
+		{"thinking off, none asked", hi, []ChatOption{WithThink(false)}, nil},
+		{"thinking on, 1024 asked", hi, []ChatOption{WithThink(true), WithMaxTokens(1024)}, nil},
+		{"thinking off, a prompt that leaves no room", big, []ChatOption{WithThink(false), WithMaxTokens(1024)}, nil},
+	} {
+		llm.Chat(ctx, c.msgs, c.opts...)
+		if got := maxOf(sent()); got != c.want {
+			t.Errorf("%s: max_tokens %v, want %v", c.name, got, c.want)
+		}
+	}
+	llm.ChatStream(ctx, hi, func(string) {}, WithThink(false), WithMaxTokens(1024))
+	if got := maxOf(sent()); got != float64(4096) {
+		t.Errorf("streamed, thinking off, 1024 asked: max_tokens %v, want 4096", got)
+	}
+}
+
 // A cloud model is planned against its own window, held to the working cap;
 // one whose provider does not say is planned against the cloud default; a
 // configured size wins. OpenAI and Gemini take the configured size from the

@@ -212,6 +212,23 @@ func (c *openAIClient) isLocal() bool {
 	return c.llamacpp || c.ollama
 }
 
+// localMaxTokens is the max_tokens a call to this local server carries
+// (localOutputCap), or none when it might not fit beside the prompt: vLLM
+// refuses a request whose prompt and max_tokens pass its window, in words
+// gohort reads as the prompt being too long. The prompt is an estimate that
+// leaves out tool schemas, so a cap is sent only within three quarters of the
+// window; past that the call goes uncapped, as every local call did before.
+func (c *openAIClient) localMaxTokens(cfg ChatConfig, messages []Message) int {
+	n := localOutputCap(cfg)
+	if n == 0 {
+		return 0
+	}
+	if estimatePromptTokens(messages, cfg.SystemPrompt)+n > c.ContextSize()*3/4 {
+		return 0
+	}
+	return n
+}
+
 // provider returns the log tag for this client.
 func (c *openAIClient) provider() string {
 	if c.vllm {
@@ -2616,15 +2633,13 @@ func (c *openAIClient) Chat(ctx context.Context, messages []Message, opts ...Cha
 	if c.shouldApplyNoThinkDirective(cfg) {
 		messages = c.applyNoThinkDirective(&cfg, messages)
 	}
-	// Drop max_tokens for local providers (llama.cpp / Ollama).
-	// Local inference has no per-token billing or rate limit, so
-	// caller-supplied caps are defensive/legacy and have a nasty
-	// failure mode — clipping structured output mid-string when the
-	// caller underestimates response size. Cloud providers keep the
-	// cap as a billing guard.
+	// A local server is not sent the caller's cap as is (localOutputCap):
+	// local inference has no per-token billing, and a cap the caller
+	// underestimated clips structured output mid-string. Cloud providers
+	// keep the cap as a billing guard.
 	maxTokens := cfg.MaxTokens
-	if c.isLocal() && !checkKeepsItsCap(cfg) {
-		maxTokens = 0
+	if c.isLocal() {
+		maxTokens = c.localMaxTokens(cfg, messages)
 	}
 	cfg, messages = c.renderLateToolsInline(cfg, messages)
 	payload := oaiRequest{
@@ -2893,11 +2908,10 @@ func (c *openAIClient) ChatStream(ctx context.Context, messages []Message, handl
 	if c.shouldApplyNoThinkDirective(cfg) {
 		messages = c.applyNoThinkDirective(&cfg, messages)
 	}
-	// Drop max_tokens for local providers — see non-streaming path
-	// above for rationale.
+	// A local server's cap: see the non-streaming path above.
 	streamMaxTokens := cfg.MaxTokens
-	if c.isLocal() && !checkKeepsItsCap(cfg) {
-		streamMaxTokens = 0
+	if c.isLocal() {
+		streamMaxTokens = c.localMaxTokens(cfg, messages)
 	}
 	cfg, messages = c.renderLateToolsInline(cfg, messages)
 	payload := oaiRequest{
