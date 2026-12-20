@@ -238,6 +238,8 @@ func (t *chatTurn) withDelivered(m ChatMessage) ChatMessage {
 	m.Fresh = t.cleanRoom() // a fold mines no notes from it (operator_compaction.go)
 	m.Attachments = t.takeDeliveredAttachments()
 	m.Files = t.takeDeliveredFiles()
+	// The turn as sent rides the message that closes it, once.
+	m.Sent, t.sent = t.sent, nil
 	return m
 }
 

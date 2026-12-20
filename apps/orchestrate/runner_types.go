@@ -622,6 +622,10 @@ type chatTurn struct {
 	machineToolList []string
 
 	deliveredAtt []string
+	// sent is the turn as the model last saw it, from the orchestrator
+	// loop's returned history (keepSent), handed to the reply that closes
+	// the turn (withDelivered) and then cleared.
+	sent []Message
 	// The same for what is not a picture (a song, a video, a document).
 	deliveredFiles []deliveredFile
 	// sentFiles is each file this turn has sent, by name and contents, so a

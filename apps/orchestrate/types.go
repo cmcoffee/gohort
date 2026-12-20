@@ -1708,6 +1708,17 @@ type ChatMessage struct {
 	Content string            `json:"content"`
 	Created time.Time         `json:"created,omitempty"`
 	Usage   *ChatMessageUsage `json:"usage,omitempty"`
+	// Sent is the turn this reply closed as the model last saw it: the
+	// person's message with its date stamp and the turn's hints, then every
+	// round of calls and results, up to the last request of the turn. The
+	// next turn replays it unchanged instead of rebuilding the turn from
+	// Content and ToolCalls, so its conversation starts byte for byte as
+	// this turn's last request did and the provider's cache reads it
+	// (replayHistory). The model's copy only: the thread is drawn from
+	// Content and ToolCalls, and the page is never sent it. Nil on turns
+	// before it existed and on paths that do not record it, which are
+	// rebuilt as before.
+	Sent []Message `json:"-"`
 	// ToolCalls captures every tool the orchestrator + worker steps
 	// fired during this turn. Persisted so the session export gives a
 	// full debug trace (live UI shows them via SSE during the turn

@@ -1762,6 +1762,9 @@ type continuingRun struct {
 	isMessage       bool
 	resp            *Response
 	transcript      []Message
+	// sent is the turn as the model last saw it, kept on the stored reply
+	// (ChatMessage.Sent) so the next turn replays it.
+	sent            []Message
 	runErr          error
 	cleanReply      string
 	replyParts      []string // cleanReply as separate messages, when send_message sent several (AgentSyncResult.Parts)
@@ -2381,10 +2384,11 @@ func (cr *continuingRun) buildMessages() {
 	}
 	marked := markOwnerLookalikes(cr.agentOwner, append(bounded[:len(bounded):len(bounded)], live))
 	bounded, liveSender := marked[:len(marked)-1], marked[len(marked)-1].Sender
-	cr.llmMessages = make([]Message, 0, len(bounded)+1)
-	for _, m := range bounded {
-		cr.llmMessages = append(cr.llmMessages, Message{Role: m.Role, Content: llmHistoryContent(m)})
-	}
+	// A turn kept as it was sent replays from that (replayHistory); any
+	// other message is its words, attributed.
+	cr.llmMessages = replayHistory(bounded, func(_ int, m ChatMessage) []Message {
+		return []Message{{Role: m.Role, Content: llmHistoryContent(m)}}
+	})
 	// Provenance for the LLM ONLY — appended to the run-time copy of the user
 	// message so the agent knows which channel/transport this arrived on, but
 	// NOT persisted (the stored message below stays clean, so a long thread
@@ -2668,13 +2672,27 @@ func (cr *continuingRun) runLoop() bool {
 	// The session rides the loop's context, as on a web turn: a tool that
 	// queues something for the owner reads where it was asked from off it
 	// (stampRequestOrigin), and without it a queued request lost its way back.
+	at := len(cr.llmMessages) - 1
+	asked := ""
+	if at >= 0 {
+		asked = cr.llmMessages[at].Content
+	}
 	cr.resp, cr.transcript, cr.runErr = T.RunAgentLoop(cr.subSess.ContextWithSession(cr.ctx), cr.llmMessages, cr.loopCfg)
+	// The turn as the model saw it, for the stored reply to keep. Not when
+	// what came in is stored as a report card rather than as the person's
+	// message: there is no message for it to replay in place of.
+	if strings.TrimSpace(cr.run.InputReportFrom) == "" {
+		cr.sent = sentTurn(cr.transcript, at, asked)
+	}
 	// The agent's gap check, as one more pass when it finds gaps (GapCheck).
 	if cr.isMessage && cr.runErr == nil && cr.resp != nil && cr.loopCfg.PreEmptedReply == "" {
 		if follow := cr.subTurn.dispatchGapFollowUp(cr.message, cr.resp.Content); follow != "" {
 			again := append(append([]Message(nil), cr.llmMessages...), Message{Role: "assistant", Content: cr.resp.Content}, Message{Role: "user", Content: follow})
 			if r2, t2, err2 := T.RunAgentLoop(cr.ctx, again, cr.loopCfg); err2 == nil && r2 != nil && strings.TrimSpace(r2.Content) != "" {
 				cr.resp, cr.transcript = r2, append(cr.transcript, t2...)
+				// The reply is the second pass's, answering a request the
+				// thread does not keep: rebuild this turn as before.
+				cr.sent = nil
 			}
 		}
 	}
@@ -2800,7 +2818,7 @@ func (cr *continuingRun) saveExchange() {
 		if latest, ok := loadChatSession(cr.threadStore(), cr.target.ID, cr.subSessionID); ok && len(latest.Messages) > baseCount {
 			cr.priorSession.Messages = append(cr.priorSession.Messages, latest.Messages[baseCount:]...)
 		}
-		reply := ChatMessage{Role: "assistant", Content: cr.cleanReply, Created: now, Sender: assistantSender, Attachments: deliveredIDs, Files: deliveredFiles, ToolCalls: cr.savedToolCalls()}
+		reply := ChatMessage{Role: "assistant", Content: cr.cleanReply, Created: now, Sender: assistantSender, Attachments: deliveredIDs, Files: deliveredFiles, ToolCalls: cr.savedToolCalls(), Sent: cr.sent}
 		cr.priorSession.Messages = append(cr.priorSession.Messages,
 			storedRunInput(run, cr.deliveredMessage, now),
 			// ToolCalls is what a replayed turn shows as its tool chips, and

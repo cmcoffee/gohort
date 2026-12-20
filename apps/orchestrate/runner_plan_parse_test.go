@@ -1,8 +1,13 @@
 package orchestrate
 
 import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
+
+	. "github.com/cmcoffee/gohort/core"
 )
 
 // A plan whose every step only replies is refused; a step that does work is
@@ -242,5 +247,241 @@ func TestAListWithATrailingCommaIsStillAList(t *testing.T) {
 	}
 	if got := stringSliceFromArgs(map[string]any{"options": "red, green"}, "options"); strings.Join(got, "|") != "red|green" {
 		t.Errorf("a plain comma list changed: %q", got)
+	}
+}
+
+// wireBytes is a request's messages as a provider is sent them, near enough:
+// every field that reaches the wire, in order.
+func wireBytes(t *testing.T, msgs []Message) []string {
+	t.Helper()
+	out := make([]string, len(msgs))
+	for i, m := range msgs {
+		b, err := json.Marshal(m)
+		if err != nil {
+			t.Fatal(err)
+		}
+		out[i] = string(b)
+	}
+	return out
+}
+
+// The second turn's conversation must start byte for byte as the first
+// turn's last request did, or a provider's cache reads nothing past the first
+// turn's own message and every turn writes the whole conversation again (the
+// prefix watch's "differs from the last turn's" lines). Two turns through the
+// real send path: the first runs a tool round, so its last request holds the
+// stamped message, the call and its result.
+func TestTheNextTurnStartsAsTheLastRequestEnded(t *testing.T) {
+	T, udb, user := newTestOrchestrate(t)
+	pinRootDB(t)
+	rec, err := saveAgent(udb, AgentRecord{Name: "Helper", Owner: user, OrchestratorPrompt: "You help."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &FakeLLM{Turns: []FakeTurn{
+		{ToolCalls: []ToolCall{{ID: "call-1", Name: "find_tools", Args: map[string]any{"query": "weather"}}}},
+		{Content: "Answer one."},
+		{Content: "Answer two.", Repeat: true},
+	}}
+	T.LLM = fake
+	agent, _ := loadAgent(udb, rec.ID)
+	send := func(msg string) {
+		body := strings.NewReader(`{"message":"` + msg + `","session_id":"s-replay"}`)
+		T.handleSend(httptest.NewRecorder(), asUser(httptest.NewRequest(http.MethodPost, "/api/send?agent_id="+rec.ID, body), user), udb, user, agent)
+	}
+
+	send("First question")
+	firstCalls := fake.Calls()
+	last := -1
+	for i := 0; i < firstCalls; i++ {
+		for _, m := range fake.Sent(i) {
+			if len(m.ToolResults) > 0 {
+				last = i
+			}
+		}
+	}
+	if last < 0 {
+		t.Fatalf("precondition: the first turn ran no tool round (%d calls)", firstCalls)
+	}
+	ended := wireBytes(t, fake.Sent(last))
+	if fake.Sent(last)[len(ended)-1].Role != "user" {
+		t.Fatalf("precondition: the first turn's last request ends on its tool result")
+	}
+
+	send("Second question")
+	// The second turn's first loop call: the first after the first turn that
+	// carries a conversation (the checks and the titler send one message).
+	next := -1
+	for i := firstCalls; i < fake.Calls() && next < 0; i++ {
+		if len(fake.Sent(i)) > 1 {
+			next = i
+		}
+	}
+	if next < 0 {
+		t.Fatal("the second turn made no model call")
+	}
+	started := wireBytes(t, fake.Sent(next))
+	if len(started) < len(ended)+2 {
+		t.Fatalf("the second turn sent %d messages, too few to hold the first turn's last request (%d), its reply and the new message", len(started), len(ended))
+	}
+	for i := range ended {
+		if started[i] != ended[i] {
+			t.Fatalf("the second turn's conversation differs from the first turn's last request at message %d of %d:\nwas %s\nnow %s", i+1, len(ended), ended[i], started[i])
+		}
+	}
+	if reply := fake.Sent(next)[len(ended)]; reply.Role != "assistant" || !strings.HasPrefix(reply.Content, "Answer") {
+		t.Errorf("after the first turn comes its reply, got %s %q", reply.Role, reply.Content)
+	}
+	if asked := fake.Sent(next)[len(started)-1]; asked.Role != "user" || !strings.Contains(asked.Content, "Second question") {
+		t.Errorf("the new message comes last, got %s %q", asked.Role, asked.Content)
+	}
+	if first := fake.Sent(next)[0].Content; !strings.HasPrefix(first, "[Current date & time:") || !strings.Contains(first, "First question") {
+		t.Errorf("the first turn's message replays as it was sent, stamp and all: %s", started[0])
+	}
+
+	// The page is never sent the model's copy.
+	sess, _ := loadChatSession(udb, rec.ID, "s-replay")
+	kept := 0
+	for _, m := range sess.Messages {
+		if len(m.Sent) > 0 {
+			kept++
+		}
+		b, _ := json.Marshal(m)
+		if strings.Contains(string(b), `"sent"`) {
+			t.Errorf("a stored message's JSON carries the turn as sent: %s", b)
+		}
+	}
+	if kept != 2 {
+		t.Errorf("each reply keeps its turn as sent: %d of 2 did", kept)
+	}
+}
+
+// What the thread keeps changes under a turn (trimmed, folded, a message
+// stored between): its record then does not open with the person's message
+// and the turn is rebuilt as before, never replayed in the wrong place.
+func TestATurnWhoseRecordDoesNotLineUpIsRebuilt(t *testing.T) {
+	sent := []Message{
+		{Role: "user", Content: "[Current date & time: x]\n\nWhat is up?"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "c1", Name: "lookup", Args: map[string]any{"q": "up"}}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "c1", Content: "sky"}}},
+	}
+	reply := ChatMessage{Role: "assistant", Content: "The sky.", Sent: sent,
+		ToolCalls: []PersistedToolCall{{Name: "lookup", Args: map[string]any{"q": "up"}, Result: "sky"}}}
+
+	got := toLLMMessages([]ChatMessage{{Role: "user", Content: "What is up?"}, reply})
+	if len(got) != 4 || got[0].Content != sent[0].Content || got[1].ToolCalls[0].ID != "c1" || got[3].Content != "The sky." {
+		t.Fatalf("a turn that lines up replays as sent, then its reply: %+v", got)
+	}
+
+	// The person's message was trimmed away: the reply stands alone.
+	got = toLLMMessages([]ChatMessage{reply})
+	if len(got) == 0 || got[0].Role != "assistant" || strings.Contains(got[0].Content, "Current date") {
+		t.Errorf("a reply without its message rebuilds, never replays: %+v", got)
+	}
+	// Another message in the place of the person's.
+	got = toLLMMessages([]ChatMessage{{Role: "user", Content: "Something else"}, reply})
+	if got[0].Content != "Something else" || got[1].ToolCalls[0].ID == "c1" {
+		t.Errorf("a record about another message rebuilds: %+v", got)
+	}
+	// A person's message stored between the turn and its reply.
+	got = toLLMMessages([]ChatMessage{{Role: "user", Content: "What is up?"}, {Role: "user", Content: "hello?"}, reply})
+	for _, m := range got {
+		if strings.Contains(m.Content, "Current date") {
+			t.Errorf("a turn split by another message rebuilds: %+v", got)
+		}
+	}
+	// A note picked up mid-turn is inside the turn, and inside its record.
+	got = toLLMMessages([]ChatMessage{{Role: "user", Content: "What is up?"}, {Role: "user", Content: "also down", NoteID: "n1"}, reply})
+	if len(got) != 4 || got[0].Content != sent[0].Content {
+		t.Errorf("a mid-turn note does not split the turn: %+v", got)
+	}
+}
+
+// The stored copy is the turn as sent minus what the thread cannot or need
+// not keep, and the request built from it cannot edit the stored copy.
+func TestTheTurnAsSentIsKeptAndReplayedAsACopy(t *testing.T) {
+	hist := []Message{
+		{Role: "user", Content: "earlier"},
+		{Role: "assistant", Content: "ok"},
+		{Role: "user", Content: "[Current date & time: x]\n\nlook\n\nhint", Images: [][]byte{{1}}},
+		{Role: "assistant", Reasoning: "thinking", ToolCalls: []ToolCall{{ID: "c1", Name: "lookup", Args: map[string]any{"n": 3}}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "c1", Content: "found"}}},
+		{Role: "assistant", Content: "Here it is."},
+	}
+	if sentTurn(hist, 2, "something else") != nil {
+		t.Error("a history whose message at that place does not hold what was asked is not kept")
+	}
+	sent := sentTurn(hist, 2, "look")
+	if len(sent) != 3 {
+		t.Fatalf("kept from the person's message through the last request, without the answer: %d messages", len(sent))
+	}
+	if sent[0].Images != nil || sent[1].Reasoning != "" {
+		t.Error("picture bytes and reasoning are not kept")
+	}
+	if _, isFloat := sent[1].ToolCalls[0].Args["n"].(float64); !isFloat {
+		t.Error("arguments are kept as plain JSON values")
+	}
+	if hist[2].Images == nil || hist[3].Reasoning == "" {
+		t.Error("keeping the turn must not edit the loop's history")
+	}
+
+	stored := []ChatMessage{{Role: "user", Content: "look"}, {Role: "assistant", Content: "Here it is.", Sent: sent}}
+	req := toLLMMessages(stored)
+	req[2].ToolResults[0].Content = "elided"
+	req[1].ToolCalls[0].Args["n"] = 0
+	if stored[1].Sent[2].ToolResults[0].Content != "found" || stored[1].Sent[1].ToolCalls[0].Args["n"] != float64(3) {
+		t.Error("a request's edits reached the stored turn")
+	}
+}
+
+// The same on a channel thread, which builds its history on its own path
+// and used to replay only each message's words: the evening's six "differs
+// from the last turn's" lines were all on one. The run-only additions (where
+// the message came from, the stamp) and the tool round replay as sent.
+func TestAChannelThreadsNextTurnStartsAsTheLastRequestEnded(t *testing.T) {
+	df := newDispatchFixture(t,
+		FakeTurn{ToolCalls: []ToolCall{{ID: "call-1", Name: "lookup_order", Args: map[string]any{"id": "7"}}}},
+		FakeTurn{Content: "It shipped Tuesday."},
+		FakeTurn{Content: "You're welcome.", Repeat: true},
+	)
+	turn := func(msg string) {
+		df.run(AgentSyncRun{SubSessionID: "chan-replay", Message: msg, Kind: "channel", MessageSender: "Sam", SurfaceContext: "(arrived by text message)"})
+	}
+	turn("Where is order 7?")
+	firstCalls := df.llm.Calls()
+	last := -1
+	for i := 0; i < firstCalls; i++ {
+		for _, m := range df.llm.Sent(i) {
+			if len(m.ToolResults) > 0 {
+				last = i
+			}
+		}
+	}
+	if last < 0 {
+		t.Fatalf("precondition: the first turn ran no tool round (%d calls)", firstCalls)
+	}
+	ended := wireBytes(t, df.llm.Sent(last))
+
+	turn("Thanks")
+	next := -1
+	for i := firstCalls; i < df.llm.Calls() && next < 0; i++ {
+		if len(df.llm.Sent(i)) > 1 {
+			next = i
+		}
+	}
+	if next < 0 {
+		t.Fatal("the second turn made no model call")
+	}
+	started := wireBytes(t, df.llm.Sent(next))
+	if len(started) < len(ended)+2 {
+		t.Fatalf("the second turn sent %d messages, too few to hold the first turn's last request (%d), its reply and the new message", len(started), len(ended))
+	}
+	for i := range ended {
+		if started[i] != ended[i] {
+			t.Fatalf("the second turn's conversation differs from the first turn's last request at message %d of %d:\nwas %s\nnow %s", i+1, len(ended), ended[i], started[i])
+		}
+	}
+	if !strings.Contains(started[0], "arrived by text message") {
+		t.Errorf("the first message replays with what the run added to it: %s", started[0])
 	}
 }

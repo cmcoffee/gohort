@@ -136,6 +136,18 @@ What it costs and where it stops:
 - The dispatch history builder (`agent_dispatch.go`) rebuilds history the same
   way. It would get the same treatment as a second piece of work.
 
+Built in 0.9.1208 (`replayHistory` and `sentTurn` in
+`apps/orchestrate/runner_plan_parse.go`), on both history builders at once:
+the first evening of step 0's log showed every re-write on a channel thread,
+which builds its history on the dispatch path. A turn is the person's message
+and the replies and mid-turn notes after it; its reply's `Sent` replays only
+when its first message holds the stored message's words, so a thread trimmed
+or folded under a turn rebuilds it rather than replaying it in the wrong
+place. On a channel thread this replays earlier turns' tool rounds, which
+that path never did before (it sent each message's words only); `Sent` is
+not shown to the page (`json:"-"`). Turns before 0.9.1208 have no `Sent` and
+rebuild as before, so the saving starts from the first turn after the update.
+
 The 5-minute cache on the conversation still runs out when the person takes
 longer than five minutes to reply. Whether interactive chats should keep the
 conversation for an hour (fix 3 of the earlier plan) can be decided from step

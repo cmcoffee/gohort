@@ -2151,7 +2151,16 @@ func (pr *planRun) runLoop() {
 	logPromptComposition("plan", pr.sessID, pr.sys, pr.allTools, pr.llmMsgs)
 	// The session rides the loop's context, so a tool an app handed the loop
 	// (ToolSessionFromContext) can reach what the user attached to the message.
-	pr.resp, _, pr.loopErr = t.app.RunAgentLoop(pr.sess.ContextWithSession(pr.orchCtx), pr.llmMsgs, pr.loopConfig())
+	at := len(pr.llmMsgs) - 1
+	asked := ""
+	if at >= 0 {
+		asked = pr.llmMsgs[at].Content
+	}
+	var hist []Message
+	pr.resp, hist, pr.loopErr = t.app.RunAgentLoop(pr.sess.ContextWithSession(pr.orchCtx), pr.llmMsgs, pr.loopConfig())
+	// The turn as the model saw it, for the reply to keep: the next turn
+	// replays it so its conversation starts as this one's last request did.
+	t.sent = sentTurn(hist, at, asked)
 	pr.stopKeepalive()
 	// Consume the silence flag. stay_silent writes ToolSession.Silenced and,
 	// until now, nothing read it: the only thing that worked was agent_loop's

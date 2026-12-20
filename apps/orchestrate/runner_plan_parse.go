@@ -12,77 +12,249 @@ import (
 // --- helpers ---------------------------------------------------------------
 
 // toLLMMessages converts the on-disk ChatMessage slice to the LLM
-// Message slice the Chat call expects. Identity-shaped — the framework's
-// Message type uses Role + Content.
+// Message slice the Chat call expects. A turn kept as it was sent replays
+// from that (replayHistory); any other message is rebuilt by
+// rebuiltLLMMessages.
 func toLLMMessages(msgs []ChatMessage) []Message {
-	out := make([]Message, 0, len(msgs))
-	for mi, m := range msgs {
-		// Shared with the dispatch builder (llmHistoryContent): a named speaker's
-		// user turn keeps their name, an automated report card keeps its origin
-		// marker. Rendering history here on its own is what let a group room's
-		// participants collapse into one anonymous "user" voice in web chat.
-		base := Message{Role: m.Role, Content: llmHistoryContent(m)}
-		// Preserve tool calls + results across turns. ChatMessage.ToolCalls
-		// (set on the assistant turn that fired them) gets expanded into
-		// the LLM-protocol shape: the assistant message carries ToolCalls,
-		// followed by a synthetic user message carrying ToolResults.
-		// Without this, the LLM only sees the bare text content from
-		// prior turns and has to re-derive what actually happened —
-		// which manifests as "looping on what we're even talking about"
-		// and re-asking questions whose answers came from tool returns.
-		if m.Role == "assistant" && hasModelCalls(m.ToolCalls) {
-			calls := make([]ToolCall, 0, len(m.ToolCalls))
-			results := make([]ToolResult, 0, len(m.ToolCalls))
-			for ti, tc := range m.ToolCalls {
-				// A framework record (a machine step) is shown, never
-				// replayed: the model did not make that call.
-				if tc.Framework {
-					continue
-				}
-				// Stable per-(message, tool-index) IDs so the
-				// assistant's ToolCall.ID matches the corresponding
-				// ToolResult.ID within this conversion.
-				id := fmt.Sprintf("hist-%d-%d", mi, ti)
-				calls = append(calls, ToolCall{
-					ID:   id,
-					Name: tc.Name,
-					Args: tc.Args,
-				})
-				content := tc.Result
-				isErr := false
-				if tc.Err != "" {
-					content = "Error: " + tc.Err
-					isErr = true
-				}
-				results = append(results, ToolResult{
-					ID:      id,
-					Content: content,
-					IsError: isErr,
-				})
+	return replayHistory(msgs, rebuiltLLMMessages)
+}
+
+// rebuiltLLMMessages is one stored message rebuilt for the model from what
+// the thread keeps: its words, and on a reply its tool calls and results.
+func rebuiltLLMMessages(mi int, m ChatMessage) []Message {
+	// Shared with the dispatch builder (llmHistoryContent): a named speaker's
+	// user turn keeps their name, an automated report card keeps its origin
+	// marker. Rendering history here on its own is what let a group room's
+	// participants collapse into one anonymous "user" voice in web chat.
+	base := Message{Role: m.Role, Content: llmHistoryContent(m)}
+	// Preserve tool calls + results across turns. ChatMessage.ToolCalls
+	// (set on the assistant turn that fired them) gets expanded into
+	// the LLM-protocol shape: the assistant message carries ToolCalls,
+	// followed by a synthetic user message carrying ToolResults.
+	// Without this, the LLM only sees the bare text content from
+	// prior turns and has to re-derive what actually happened —
+	// which manifests as "looping on what we're even talking about"
+	// and re-asking questions whose answers came from tool returns.
+	if m.Role == "assistant" && hasModelCalls(m.ToolCalls) {
+		calls := make([]ToolCall, 0, len(m.ToolCalls))
+		results := make([]ToolResult, 0, len(m.ToolCalls))
+		for ti, tc := range m.ToolCalls {
+			// A framework record (a machine step) is shown, never
+			// replayed: the model did not make that call.
+			if tc.Framework {
+				continue
 			}
-			// The stored text is the reply written AFTER these calls, so it
-			// replays after their results. It used to ride the call message
-			// as if it came first, which left the turn ending on the
-			// results: to the model, a turn it had not answered yet. On
-			// Gemini the next user message then merged into the results
-			// block, and the model finished that message as its own ("for
-			// music generation and saves the result to the workspace?").
-			reply := base.Content
-			base.Content = ""
-			base.ToolCalls = calls
-			out = append(out, base)
-			out = append(out, Message{
-				Role:        "user",
-				ToolResults: results,
+			// Stable per-(message, tool-index) IDs so the
+			// assistant's ToolCall.ID matches the corresponding
+			// ToolResult.ID within this conversion.
+			id := fmt.Sprintf("hist-%d-%d", mi, ti)
+			calls = append(calls, ToolCall{
+				ID:   id,
+				Name: tc.Name,
+				Args: tc.Args,
 			})
-			if strings.TrimSpace(reply) != "" {
+			content := tc.Result
+			isErr := false
+			if tc.Err != "" {
+				content = "Error: " + tc.Err
+				isErr = true
+			}
+			results = append(results, ToolResult{
+				ID:      id,
+				Content: content,
+				IsError: isErr,
+			})
+		}
+		// The stored text is the reply written AFTER these calls, so it
+		// replays after their results. It used to ride the call message
+		// as if it came first, which left the turn ending on the
+		// results: to the model, a turn it had not answered yet. On
+		// Gemini the next user message then merged into the results
+		// block, and the model finished that message as its own ("for
+		// music generation and saves the result to the workspace?").
+		reply := base.Content
+		base.Content = ""
+		base.ToolCalls = calls
+		out := []Message{base}
+		out = append(out, Message{
+			Role:        "user",
+			ToolResults: results,
+		})
+		if strings.TrimSpace(reply) != "" {
+			out = append(out, Message{Role: "assistant", Content: reply})
+		}
+		return out
+	}
+	return []Message{base}
+}
+
+// A turn is replayed to the model as it was sent, not rebuilt from what the
+// thread keeps (docs/design/stable-prompt-prefix.md, step 1).
+//
+// The thread keeps a turn for the page: the person's words as typed, a reply,
+// the tool calls with their results. Rebuilding the model's history from that
+// loses what the model was actually sent: the date stamp and the turn's hints
+// on the person's message, each round as its own message with the model's own
+// call ids, the notes the loop added between rounds. So every turn's
+// conversation stopped matching the last turn's at the last turn's own
+// message, and a provider's cache read nothing past it: the first call of
+// every turn wrote the whole conversation again (the prefix watch's "differs
+// from the last turn's" lines). A local model's single restart point was never
+// a prefix of the next turn either.
+//
+// The fix keeps the turn as sent on its reply (ChatMessage.Sent) and replays
+// that in place of the turn. A turn without it (every turn before this, a
+// path that does not record it, one whose record does not line up with the
+// thread any more) is rebuilt as before.
+
+// replayHistory renders stored messages for the model. A turn whose reply
+// carries Sent is replayed from it: the person's message through the turn's
+// last round as the model last saw them, then the reply's words. Every other
+// message goes through render, the caller's own way of rebuilding one.
+//
+// A turn is the person's message (a user message that is not a note picked up
+// mid-turn) and the replies and mid-turn notes after it, up to the next
+// person's message. Only the first reply in it with Sent counts; whatever
+// follows that reply in the turn renders as before.
+func replayHistory(msgs []ChatMessage, render func(int, ChatMessage) []Message) []Message {
+	out := make([]Message, 0, len(msgs))
+	for i := 0; i < len(msgs); i++ {
+		if r := sentReplyFor(msgs, i); r >= 0 {
+			out = append(out, cloneSent(msgs[r].Sent)...)
+			if reply := llmHistoryContent(msgs[r]); strings.TrimSpace(reply) != "" {
 				out = append(out, Message{Role: "assistant", Content: reply})
 			}
+			i = r
 			continue
 		}
-		out = append(out, base)
+		out = append(out, render(i, msgs[i])...)
 	}
 	return out
+}
+
+// isPersonsMessage is a message that opens a turn: a user message that is not
+// a note the loop picked up between rounds (those are inside the turn, and
+// inside its Sent).
+func isPersonsMessage(m ChatMessage) bool {
+	return m.Role == "user" && m.NoteID == ""
+}
+
+// sentReplyFor is the index of the reply whose Sent replays the turn msgs[i]
+// opens, or -1. msgs[i] must be the person's message, and the Sent must open
+// with it, or the record is about some other message (the thread was trimmed
+// or folded under it) and the turn is rebuilt.
+func sentReplyFor(msgs []ChatMessage, i int) int {
+	if !isPersonsMessage(msgs[i]) {
+		return -1
+	}
+	for j := i + 1; j < len(msgs); j++ {
+		m := msgs[j]
+		if isPersonsMessage(m) {
+			return -1
+		}
+		if m.Role == "assistant" && len(m.Sent) > 0 {
+			if sentOpensWith(m.Sent, msgs[i]) {
+				return j
+			}
+			return -1
+		}
+	}
+	return -1
+}
+
+// sentOpensWith reports whether a turn as sent opens with the stored message:
+// a user message holding its words. The words as sent carry more (the stamp
+// in front, the turn's hints after), never less.
+func sentOpensWith(sent []Message, m ChatMessage) bool {
+	return len(sent) > 0 && sent[0].Role == "user" &&
+		strings.Contains(sent[0].Content, llmHistoryContent(m))
+}
+
+// cloneSent copies a stored turn for one request. The loop edits its history
+// in place (a stale result dropped, a failure streak collapsed), and those
+// edits must not reach the copy the thread keeps.
+func cloneSent(sent []Message) []Message {
+	out := make([]Message, len(sent))
+	for i, m := range sent {
+		m.ToolCalls = append([]ToolCall(nil), m.ToolCalls...)
+		for k := range m.ToolCalls {
+			if m.ToolCalls[k].Args != nil {
+				args := make(map[string]any, len(m.ToolCalls[k].Args))
+				for key, v := range m.ToolCalls[k].Args {
+					args[key] = v
+				}
+				m.ToolCalls[k].Args = args
+			}
+		}
+		m.ToolResults = append([]ToolResult(nil), m.ToolResults...)
+		out[i] = m
+	}
+	return out
+}
+
+// sentTurn is the turn to keep on its reply: the loop's returned history from
+// the person's message (at, in what the loop was handed) through the last
+// round the model was sent. asked is that message's text as handed to the
+// loop, which the loop stamps and adds to but never cuts, so a history whose
+// message at that place does not hold it has been reshaped under the turn and
+// nothing is kept.
+//
+// What the model answered last is not part of any request, so the history is
+// cut after the last user-role message: the reply replays from the stored
+// reply's words, as before.
+//
+// Kept as the thread can store it: no picture or video bytes (a turn with an
+// upload writes again from that message once), no reasoning (no provider this
+// replays to is sent it, and it is the bulk of a round), and arguments as plain
+// JSON values, which the session's encoding can always hold.
+func sentTurn(hist []Message, at int, asked string) []Message {
+	if at < 0 || at >= len(hist) || hist[at].Role != "user" || !strings.Contains(hist[at].Content, asked) {
+		return nil
+	}
+	turn := hist[at:]
+	for len(turn) > 0 && turn[len(turn)-1].Role != "user" {
+		turn = turn[:len(turn)-1]
+	}
+	out := make([]Message, 0, len(turn))
+	for _, m := range turn {
+		m.Images, m.Videos, m.Reasoning = nil, nil, ""
+		if len(m.ToolCalls) > 0 {
+			calls := make([]ToolCall, len(m.ToolCalls))
+			for k, tc := range m.ToolCalls {
+				args, ok := plainArgs(tc.Args)
+				if !ok {
+					return nil
+				}
+				tc.Args = args
+				calls[k] = tc
+			}
+			m.ToolCalls = calls
+		}
+		m.ToolResults = append([]ToolResult(nil), m.ToolResults...)
+		out = append(out, m)
+	}
+	return out
+}
+
+// plainArgs is a call's arguments as JSON values only (strings, numbers,
+// booleans, lists and objects of them). A provider sends them as JSON anyway,
+// so the request is the same; what changes is that a value of some other Go
+// type cannot fail the session's save. False when they are not JSON at all,
+// and then the turn is not kept: replayed without them it would not be the
+// turn as sent.
+func plainArgs(args map[string]any) (map[string]any, bool) {
+	if args == nil {
+		return nil, true
+	}
+	b, err := json.Marshal(args)
+	if err != nil {
+		return nil, false
+	}
+	var out map[string]any
+	if json.Unmarshal(b, &out) != nil {
+		return nil, false
+	}
+	return out, true
 }
 
 // hasModelCalls reports whether any of a message's tool records is a call the
