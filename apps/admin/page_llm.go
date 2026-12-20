@@ -24,7 +24,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 				// and what in this form does not match it.
 				TestURL:   "api/worker-llm/test",
 				TestLabel: "Test connection",
-				Fields: tierReach([]ui.FormField{
+				Fields: tierReach(append([]ui.FormField{
 					{Field: "provider", Label: "Provider", Type: "select", Options: LLMProviderOptions(false),
 						Help:   "Local providers, ollama, llama.cpp, vLLM or MLX, are the usual worker.",
 						Detail: tierProviderDetail},
@@ -54,18 +54,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 						ShowWhen: providerWhen(false, "anthropic", "openai", "bedrock", "ollama", "vllm"),
 						Help:     thinkingBudgetHelp},
 					effortDefaultField(), effortMaxField(),
-					{Field: "no_think_use_kwarg", Label: "No-think: send enable_thinking=false", Type: "toggle",
-						ShowWhen: workerNoThink()},
-					{Field: "no_think_send_budget", Label: "No-think: send thinking_budget cap", Type: "toggle",
-						ShowWhen: workerNoThinkBudget()},
-					{Field: "no_think_budget", Label: "No-think: budget value (tokens)", Type: "number", Min: 0, Max: 8192,
-						ShowWhen: workerNoThinkBudget() + ";no_think_send_budget",
-						Help:     "0 = built-in default (512)."},
-					{Field: "no_think_prepend_system", Label: "No-think: prepend /no_think to system prompt", Type: "toggle",
-						ShowWhen: workerNoThink()},
-					{Field: "no_think_prepend_user", Label: "No-think: prepend /no_think to last user message", Type: "toggle",
-						ShowWhen: workerNoThink()},
-				}),
+				}, noThinkFields(workerNoThink(), workerNoThinkBudget())...)),
 			},
 		},
 		{
@@ -78,7 +67,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 				TestURL:      "api/lead-llm/test",
 				TestLabel:    "Test connection",
 				TestShowWhen: "provider", // "(use primary)" has nothing of its own to test
-				Fields: tierReach([]ui.FormField{
+				Fields: tierReach(append([]ui.FormField{
 					// What is RUNNING, above what is stored. A save writes the
 					// config and then rebuilds, and a rebuild that fails leaves
 					// the previous client serving every call - so the fields
@@ -108,17 +97,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 						ShowWhen: providerWhen(false, "anthropic", "openai", "bedrock", "ollama", "vllm"),
 						Help:     thinkingBudgetHelp},
 					leadOnly(effortDefaultField()), leadOnly(effortMaxField()),
-					{Field: "no_think_use_kwarg", Label: "No-think: send enable_thinking=false", Type: "toggle",
-						ShowWhen: leadNoThink()},
-					{Field: "no_think_send_budget", Label: "No-think: send thinking_budget cap", Type: "toggle",
-						ShowWhen: leadNoThinkBudget()},
-					{Field: "no_think_budget", Label: "No-think: budget value (tokens)", Type: "number", Min: 0, Max: 8192,
-						ShowWhen: leadNoThinkBudget() + ";no_think_send_budget"},
-					{Field: "no_think_prepend_system", Label: "No-think: prepend /no_think to system prompt", Type: "toggle",
-						ShowWhen: leadNoThink()},
-					{Field: "no_think_prepend_user", Label: "No-think: prepend /no_think to last user message", Type: "toggle",
-						ShowWhen: leadNoThink()},
-				}),
+				}, noThinkFields(leadNoThink(), leadNoThinkBudget())...)),
 			},
 		},
 		{
@@ -350,6 +329,30 @@ func (a *AdminApp) llmSections() []ui.Section {
 // thinkingBudgetHelp is shared by both tiers: what 0 means, and whether the
 // value caps per-call budgets, depends on the provider reading it.
 const thinkingBudgetHelp = "Default 4096. On llama.cpp and peers, 0 = unlimited and this is the ceiling for per-agent and per-route budgets. On Gemini, 0 = 16384 and per-call budgets are not capped."
+
+// noThinkFields are how a tier's thinking is switched off, under a collapsed
+// Advanced header: plumbing for one model's chat template that gohort works
+// out itself from what a model refuses or ignores (the learned settings under
+// Learned From Model Refusals), so they are left as they are unless a model
+// needs one of them. show and showBudget are the tier's noThink and
+// noThinkBudget conditions.
+func noThinkFields(show, showBudget string) []ui.FormField {
+	return []ui.FormField{
+		{Type: "header", Label: "Advanced: turning thinking off", Collapsed: true, ShowWhen: show,
+			Help: "gohort works these out from how the model answers. Change one only if a model keeps thinking when asked not to."},
+		{Field: "no_think_use_kwarg", Label: "No-think: send enable_thinking=false", Type: "toggle",
+			ShowWhen: show},
+		{Field: "no_think_send_budget", Label: "No-think: send thinking_budget cap", Type: "toggle",
+			ShowWhen: showBudget},
+		{Field: "no_think_budget", Label: "No-think: budget value (tokens)", Type: "number", Min: 0, Max: 8192,
+			ShowWhen: showBudget + ";no_think_send_budget",
+			Help:     "0 = built-in default (512)."},
+		{Field: "no_think_prepend_system", Label: "No-think: prepend /no_think to system prompt", Type: "toggle",
+			ShowWhen: show},
+		{Field: "no_think_prepend_user", Label: "No-think: prepend /no_think to last user message", Type: "toggle",
+			ShowWhen: show},
+	}
+}
 
 // workerNoThink and leadNoThink show the no-think signal settings only for
 // providers that send them (llama.cpp, vLLM and peers). A "!" list also
