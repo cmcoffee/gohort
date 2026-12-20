@@ -9,6 +9,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/sitehelp"
 )
 
 func writeTestResult(w http.ResponseWriter, ok bool, message, errMsg string) {
@@ -109,6 +110,7 @@ func (a *AdminApp) RegisterRoutes(mux *http.ServeMux, prefix string) {
 	// In line, not in the background: it is one pass over the connectors,
 	// and the first page served should already show its outcome.
 	updateFromTemplates()
+	sitehelp.Register("admin", a.helpEntries)
 
 	sub := http.NewServeMux()
 

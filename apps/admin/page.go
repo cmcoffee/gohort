@@ -457,25 +457,7 @@ func (a *AdminApp) serveAdminPage(w http.ResponseWriter, r *http.Request, tab st
 		}
 		return secs
 	}
-	for _, b := range []struct {
-		name  string
-		build func() []ui.Section
-	}{
-		{"system", a.systemSections}, // the activity log among them
-		{"llm", a.llmSections},
-		{"cost", a.costSections},
-		{"capabilities", a.capabilitiesSections},
-		{"maintenance", a.maintenanceSections},
-		{"import-export", a.importExportSections},
-		{"credentials", a.credentialsSections},
-		{"governance", a.governanceSections},
-		{"extensions", a.extensionsSections},
-		{"offered-choices", func() []ui.Section { return []ui.Section{offeredChoicesSection()} }},
-		{"research-sources", a.researchSourcesSections},
-		{"keystore", a.keystoreSections},
-		{"tools", a.toolsSections},
-		{"skills", a.skillsSections},
-	} {
+	for _, b := range a.ownSections() {
 		page.Sections = append(page.Sections, timed(b.name, b.build)...)
 	}
 	// Which sections span the full grid width (tables, the cost chart,
@@ -500,15 +482,6 @@ func (a *AdminApp) serveAdminPage(w http.ResponseWriter, r *http.Request, tab st
 	sectionMaxWidth := map[string]string{
 		"Cost History (Last 30 Days)": "900px",
 	}
-	// Generated tunable sections — one FormPanel per registered category, built
-	// from core's tunable registry so a newly-registered knob appears here with
-	// no admin edit. Pre-grouped under the Tuning tab, which sectionTab keeps
-	// even for a category named like a section on another tab.
-	page.Sections = append(page.Sections, timed("tunables", buildTunableSections)...)
-	// Resource sharing — lending this instance's capabilities to a peer
-	// instance. Lands under Capabilities via sectionGroup, next to the
-	// Embeddings and Media Generation settings it shares.
-	page.Sections = append(page.Sections, timed("peer-sharing", peerSharingSections)...)
 	// The Apps tab: one table of apps (apps_tab.go).
 	builtOwn := time.Since(started)
 	panes := newPanes(r)
@@ -686,6 +659,44 @@ func adminTabRedirectScript(tabs []adminTab, where map[string]string, cur string
 		"if(at&&tabs[at]){if(at!==t||at!==cur)location.replace(tabs[at]+'#'+at+'/'+s);return;}" +
 		"if(t===cur||!tabs[t])return;location.replace(tabs[t]+location.hash);}" +
 		"window.addEventListener('hashchange',go);go();})();</script>"
+}
+
+// ownSectionBuilder builds one part of the administrator's own sections.
+type ownSectionBuilder struct {
+	name  string
+	build func() []ui.Section
+}
+
+// ownSections are the administrator's own sections, in page order, each
+// built without a request: the page builds from them, and so does the help
+// index (helpEntries), so none of them may need one. An app's sections,
+// under Apps, are the page's alone.
+func (a *AdminApp) ownSections() []ownSectionBuilder {
+	return []ownSectionBuilder{
+		{"system", a.systemSections}, // the activity log among them
+		{"llm", a.llmSections},
+		{"cost", a.costSections},
+		{"capabilities", a.capabilitiesSections},
+		{"maintenance", a.maintenanceSections},
+		{"import-export", a.importExportSections},
+		{"credentials", a.credentialsSections},
+		{"governance", a.governanceSections},
+		{"extensions", a.extensionsSections},
+		{"offered-choices", func() []ui.Section { return []ui.Section{offeredChoicesSection()} }},
+		{"research-sources", a.researchSourcesSections},
+		{"keystore", a.keystoreSections},
+		{"tools", a.toolsSections},
+		{"skills", a.skillsSections},
+		// Generated tunable sections — one FormPanel per registered category, built
+		// from core's tunable registry so a newly-registered knob appears here with
+		// no admin edit. Pre-grouped under the Tuning tab, which sectionTab keeps
+		// even for a category named like a section on another tab.
+		{"tunables", buildTunableSections},
+		// Resource sharing — lending this instance's capabilities to a peer
+		// instance. Lands under Capabilities via sectionGroup, next to the
+		// Embeddings and Media Generation settings it shares.
+		{"peer-sharing", peerSharingSections},
+	}
 }
 
 // adminSectionLink is the address of one of the administrator's sections, on

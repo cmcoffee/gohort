@@ -31,7 +31,7 @@ var authoringPrimitiveNames = []string{"app_def", "pipeline", "machine"}
 
 var frameworkToolNames = []string{
 	"ask_user", "ask_user_form", "present_build_plan", "mark_step_in_progress", "mark_step_done",
-	"mark_step_blocked", "revise_build_plan", "report_build_gaps", "load_tool", "find_tools",
+	"mark_step_blocked", "revise_build_plan", "report_build_gaps", "load_tool", "find_tools", "gohort_help",
 	"skip_step", "keep_going", "stay_silent", "send_status", "read_output", "release_output",
 	"background_work", "await_result", "delegate", "consult", "todo",
 }

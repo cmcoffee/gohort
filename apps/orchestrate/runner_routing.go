@@ -273,7 +273,7 @@ func (t *chatTurn) frameworkConversationalTools(sess *ToolSession) []AgentToolDe
 	// Keeping the exact lines a finding rests on, checked against where they
 	// came from (evidenceToolDef).
 	out = append(out, t.evidenceToolDef())
-	for _, n := range []string{"find_tools", "send_status", "stay_silent", "keep_going", "read_output", "release_output"} {
+	for _, n := range []string{"find_tools", "gohort_help", "send_status", "stay_silent", "keep_going", "read_output", "release_output"} {
 		if ct, ok := LookupChatTool(n); ok {
 			out = append(out, ChatToolToAgentToolDefWithSession(ct, sess))
 		}
