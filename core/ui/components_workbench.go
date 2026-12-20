@@ -132,6 +132,16 @@ type WorkbenchPanel struct {
 	// (defaults "Document" and "Assistant").
 	ViewerLabel string `json:"viewer_label,omitempty"`
 	ChatLabel   string `json:"chat_label,omitempty"`
+	// Reader makes it a place to read documents, not write them: no chat
+	// column (Chat is ignored), no delete on the list's rows (which otherwise
+	// falls back to RecordURL), no co-author buttons.
+	Reader bool `json:"reader,omitempty"`
+	// OpenParam names a query parameter holding the id of the record to
+	// open: the page opens the one its address names, the address follows
+	// the open record (so it can be linked to, and a reload comes back to
+	// it), and a link in a document to this page naming another record
+	// opens that one in place instead of loading the page again.
+	OpenParam string `json:"open_param,omitempty"`
 }
 
 // SelectionAction is a quick action for a co-authored document's highlighted

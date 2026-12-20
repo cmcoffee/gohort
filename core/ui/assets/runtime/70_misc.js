@@ -43,7 +43,7 @@
       return null;
     }
 
-    var root = el('div', {class: 'ui-wb'});
+    var root = el('div', {class: 'ui-wb' + (cfg.reader ? ' ui-wb-reader' : '')});
 
     // --- LEFT: list -------------------------------------------------------
     var left = el('div', {class: 'ui-wb-col ui-wb-list'});
@@ -225,7 +225,8 @@
     chatMount.empty_text    = chatCfg.empty_text || 'Ask the assistant to draft or add a section.';
     chatMount.placeholder   = chatCfg.placeholder || 'Ask the assistant...';
     if (chatMount.markdown === undefined) chatMount.markdown = true;
-    mountComponent(chatMount, right);
+    // reader: documents to read, not write, so there is no chat beside them.
+    if (!cfg.reader) mountComponent(chatMount, right);
 
     // Mobile: the list column becomes a slide-in drawer, reusing the same
     // makeDrawer machinery (hamburger header + backdrop) as the chat/
@@ -244,20 +245,24 @@
     // drawer header (makePaneSwitch). Stacked, each got a sliver of a small
     // screen and neither was readable. A reply landing in the hidden chat
     // lights a dot on its tab.
-    var panes = makePaneSwitch({
-      panes: [
-        {key: 'viewer', label: cfg.viewer_label || 'Document', els: [center]},
-        {key: 'chat',   label: cfg.chat_label || 'Assistant',  els: [right]},
-      ],
-      watch: {key: 'chat', el: right,
-        selector: '.ui-agent-msg-assistant:not(.ui-agent-thinking), .ui-agent-msg-failed'},
-    });
-    drawer.mobileHdr.appendChild(panes.el);
+    // A reader has one pane, so nothing to switch between.
+    var panes = {show: function() {}};
+    if (!cfg.reader) {
+      panes = makePaneSwitch({
+        panes: [
+          {key: 'viewer', label: cfg.viewer_label || 'Document', els: [center]},
+          {key: 'chat',   label: cfg.chat_label || 'Assistant',  els: [right]},
+        ],
+        watch: {key: 'chat', el: right,
+          selector: '.ui-agent-msg-assistant:not(.ui-agent-thinking), .ui-agent-msg-failed'},
+      });
+      drawer.mobileHdr.appendChild(panes.el);
+    }
 
     root.appendChild(drawer.mobileHdr);
     root.appendChild(left);
     root.appendChild(center);
-    root.appendChild(right);
+    if (!cfg.reader) root.appendChild(right);
     root.appendChild(drawer.backdrop);
 
     // wbFileKind is how a kept file is shown, from its content type.
@@ -547,7 +552,7 @@
         // a separate agent tool that writes elsewhere).
         var hint = el('div', {class: 'ui-wb-md-empty'});
         hint.appendChild(el('div', {text: 'This is empty.'}));
-        hint.appendChild(el('div', {text: 'Ask the assistant on the right for a section, then click "Add to document" under its reply to drop it in here.'}));
+        if (!cfg.reader) hint.appendChild(el('div', {text: 'Ask the assistant on the right for a section, then click "Add to document" under its reply to drop it in here.'}));
         viewerBody.appendChild(hint);
       }
     }
@@ -901,6 +906,18 @@
 
     function loadViewer(id) {
       selectedId = id;
+      // open_param: the open record is in the address, so it can be linked
+      // to, and a reload comes back to it.
+      if (cfg.open_param && window.history && history.replaceState) {
+        try {
+          var here = new URL(location.href);
+          if (here.searchParams.get(cfg.open_param) !== id) {
+            here.searchParams.set(cfg.open_param, id);
+            here.hash = '';
+            history.replaceState(history.state, '', here.toString());
+          }
+        } catch (e) {}
+      }
       // Expose the open record as this subtree's scope, so a panel mounted
       // inside the workbench can ask its own endpoints about THIS record
       // ({scope} in its URLs) instead of the server having to remember which
@@ -933,6 +950,9 @@
         // ending) must not replace the textarea; switching records does.
         if (editing && !switched) return;
         if (editing) closeEditor();
+        // The phone's title bar names the open record, however it was opened
+        // (a row, a link in a document, the address).
+        if (switched && rec && rec[itemLabel]) drawer.mobileTitle.textContent = rec[itemLabel];
         renderRecord(rec);
         // A co-authored document opens straight into its editor: writing it
         // is what the page is for.
@@ -944,7 +964,7 @@
     // the viewer reads (record_url). Falling back to record_url means EXISTING
     // workbench specs (authored before delete_url existed) still get the affordance
     // from live JS — no recreate needed.
-    var delURL = cfg.delete_url || cfg.record_url || '';
+    var delURL = cfg.reader ? '' : (cfg.delete_url || cfg.record_url || '');
     function deleteItem(id, label, under) {
       if (!delURL) return;
       var url = delURL.replace('{id}', encodeURIComponent(id));
@@ -1035,6 +1055,9 @@
           row.addEventListener('click', function() {
             loadViewer(id);
             drawer.mobileTitle.textContent = label;
+            // A reader's row with rows under it opens to them as well: a
+            // subject is picked to see what is in it.
+            if (cfg.reader && hasKids && !openRows[id]) { openRows[id] = true; loadList(); return; }
             drawer.closeDrawer();
             panes.show('viewer');
           });
@@ -1072,7 +1095,7 @@
     // specs authored before the coauthor flag still get the affordance live.
     // Not applicable when the body is server-rendered HTML (nothing to append
     // markdown to — the agent edits via its own tools in that case).
-    var coauthorOn = (cfg.coauthor !== false) && !!cfg.record_url && !!cfg.chat && !cfg.body_is_html;
+    var coauthorOn = (cfg.coauthor !== false) && !cfg.reader && !!cfg.record_url && !!cfg.chat && !cfg.body_is_html;
     if (coauthorOn && window.uiRegisterMessageDecorator) {
       window.uiRegisterMessageDecorator(function(msg) {
         if (!msg || msg.role !== 'assistant' || !msg.wrap) return;
@@ -1219,7 +1242,30 @@
       window.uiHighlightContext(viewerBody, {host: root, actions: cfg.selection_actions || []});
     }
 
+    // open_param: a link to this page naming a record opens it here, in
+    // place, rather than loading the page again; and the page opens the
+    // record its address names.
+    if (cfg.open_param) {
+      viewerBody.addEventListener('click', function(ev) {
+        var a = ev.target && ev.target.closest ? ev.target.closest('a[href]') : null;
+        if (!a || ev.defaultPrevented || ev.button !== 0 || ev.metaKey || ev.ctrlKey || ev.shiftKey || ev.altKey) return;
+        var to;
+        try { to = new URL(a.getAttribute('href'), location.href); } catch (e) { return; }
+        var id = to.searchParams.get(cfg.open_param);
+        if (!id || to.origin !== location.origin || to.pathname !== location.pathname) return;
+        ev.preventDefault();
+        loadViewer(id);
+        loadList();
+        if (viewerBody.scrollTo) viewerBody.scrollTo(0, 0);
+      });
+    }
+
     showEmpty();
+    if (cfg.open_param) {
+      var wanted = null;
+      try { wanted = new URLSearchParams(location.search).get(cfg.open_param); } catch (e) {}
+      if (wanted) loadViewer(wanted);
+    }
     loadList();
     return root;
   };

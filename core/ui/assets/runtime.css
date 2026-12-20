@@ -1114,6 +1114,8 @@ select:-webkit-autofill {
   color: var(--text);
 }
 .ui-wb-item-label { flex: 1 1 auto; white-space: nowrap; overflow: hidden; text-overflow: clip; animation: ui-cut-fade-x linear both; animation-timeline: scroll(self inline); }
+/* A reader's titles are what is picked by, so they wrap rather than fade. */
+.ui-wb-reader .ui-wb-item-label { white-space: normal; animation: none; line-height: 1.3; }
 .ui-wb-item:hover { background: var(--bg-2); }
 .ui-wb-item.active { background: var(--accent); color: var(--text-on-accent, #fff); }
 /* A nested list's fold arrow (WorkbenchPanel.ParentField); an empty one

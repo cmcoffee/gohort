@@ -19,9 +19,9 @@ var body = src.slice(start, end + 'mountComponent(chatMount, right);'.length);
 
 function mount(chatCfg) {
   var captured = null;
-  var fn = new Function('chatCfg', 'mountComponent', 'right',
+  var fn = new Function('chatCfg', 'mountComponent', 'right', 'cfg',
     body + '\nreturn chatMount;');
-  captured = fn(chatCfg, function(){}, null);
+  captured = fn(chatCfg, function(){}, null, {});
   return captured;
 }
 

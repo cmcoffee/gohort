@@ -1,0 +1,25 @@
+---
+topic: Connecting things
+order: 1
+---
+# Connect your accounts and keys
+
+Your agents can use services on your behalf: an API, an MCP server, a messaging service. You connect each one once, and its key or sign-in is kept for you.
+
+## Add a service
+
+1. Open **Extensions**.
+2. Under **Integrations**, press **Add an Integration** and choose what you are connecting. Its form follows.
+
+## Keys and sign-ins
+
+**Extensions › Connected Accounts** lists every key and sign-in your integrations use. Connect, replace a key, or reconnect one here.
+
+## Good to know
+
+- Keys are stored for you and never shown to an agent.
+- If someone shared an agent with you that uses their account, connecting your own here makes its calls go out as you.
+
+## Related
+
+[Share an agent, collection or tool](share.md)

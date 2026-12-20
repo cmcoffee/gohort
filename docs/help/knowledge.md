@@ -1,0 +1,30 @@
+---
+topic: Your agents
+order: 2
+---
+# Give an agent your documents
+
+A collection is a set of documents your agents search when they answer: manuals, runbooks, notes, web pages. Make it once and attach it to as many agents as you like.
+
+## Make a collection
+
+1. Open **Knowledge** and press **+ New collection**.
+2. Say what it is for, in your own words, then pick a name.
+3. Choose a kind. **My own files** is for documents you add yourself. **Reference** and **Keep up with a topic** also look for material on the web for you, if the server has web search.
+4. Pick which of your agents read it.
+
+## Add documents
+
+On the collection's page, **Upload** files (PDF, Word, text and more), use **Paste text...** for a note, or add web pages under **From the web**.
+
+## Attach it to an agent later
+
+Open the agent's chat and choose **Configure › Knowledge**.
+
+## Good to know
+
+Knowledge is documents you choose. What an agent learns on its own as you talk is its memory, which is separate.
+
+## Related
+
+[What your agent remembers](memory.md)

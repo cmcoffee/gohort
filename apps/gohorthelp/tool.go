@@ -47,7 +47,26 @@ func (t *HelpTool) RunWithSession(args map[string]any, sess *ToolSession) (strin
 	if sess != nil {
 		ctx = sess.Context()
 	}
-	return answer(sitehelp.Search(ctx, q, 5), askerIsAdmin(sess)), nil
+	admin := askerIsAdmin(sess)
+	return answer(forAsker(sitehelp.Search(ctx, q, 10), admin, 5), admin), nil
+}
+
+// forAsker is the first n hits this person may be told of. The reference
+// guides are for whoever runs gohort, so someone else is not told of them at
+// all: the place an administrator's setting lives is worth naming to anyone,
+// a section of the reference is not.
+func forAsker(hits []sitehelp.Hit, admin bool, n int) []sitehelp.Hit {
+	var out []sitehelp.Hit
+	for _, h := range hits {
+		if len(out) == n {
+			break
+		}
+		if h.Area == referenceTopic && !admin {
+			continue
+		}
+		out = append(out, h)
+	}
+	return out
 }
 
 // askerIsAdmin is whether the person this turn answers may see an
