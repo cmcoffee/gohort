@@ -1050,6 +1050,9 @@ func (ed *agentEditor) serve() {
 		SectionNav:    true,
 		Sections:      ed.sections,
 		ExtraHeadHTML: headHTML,
+		// One agent: filed under what it is, opened from the agents list,
+		// so the help index never names or links to this agent.
+		Help: &ui.PageHelp{Area: "Agents", Group: "An agent's settings", Link: ed.T.WebPath() + "/"},
 	}
 	page.ServeHTTP(w, r)
 }

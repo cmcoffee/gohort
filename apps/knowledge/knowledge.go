@@ -121,6 +121,7 @@ func (T *KnowledgeApp) handleListPage(w http.ResponseWriter, r *http.Request) {
 		ShowTitle: true,
 		BackURL:   "/",
 		MaxWidth:  "920px",
+		Help:      &ui.PageHelp{Area: "Knowledge"},
 		Nav:       HubNav("/knowledge"), // shared hub tabs, Knowledge active
 		// The shared bundle client defines itself and touches no DOM, so it
 		// is safe in <head>; the list script below calls it on click.
@@ -170,6 +171,8 @@ func (T *KnowledgeApp) handleDetailPage(w http.ResponseWriter, r *http.Request) 
 		Nav:       HubNav("/knowledge"), // shared hub tabs, Knowledge active
 		MaxWidth:  "920px",
 		Sections:  sections,
+		// One collection: filed under what it is, opened from the list.
+		Help: &ui.PageHelp{Area: "Knowledge", Group: "A collection's settings", Link: "/knowledge/"},
 	}
 	page.ServeHTTP(w, r)
 }

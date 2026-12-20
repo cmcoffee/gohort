@@ -1,6 +1,8 @@
 package orchestrate
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -398,5 +400,22 @@ func TestTheAgentFormSaysWhatItNeeds(t *testing.T) {
 	_, err = saveAgent(udb, AgentRecord{Name: "Ada", Owner: "user1"})
 	if err == nil || strings.Contains(err.Error(), "orchestrator_prompt") || !strings.Contains(err.Error(), "orchestrator prompt is required") {
 		t.Errorf("a save with no prompt: %v", err)
+	}
+}
+
+// The agent editor is in the help index as an agent's settings, opened from
+// the agents list: never under the agent's name or at its own address, and
+// so held to the index's rule for a record's page (core/sitehelp).
+func TestTheAgentEditorIsInTheHelpIndexAsAnyAgentsSettings(t *testing.T) {
+	app, _ := accessFixture(t, AgentRecord{ID: "a-pebble", Name: "Pebble"})
+	var got *ui.PageHelp
+	prev := ui.OnHelpPageViewed(func(_ *http.Request, p ui.Page) { got = p.Help })
+	t.Cleanup(func() { ui.OnHelpPageViewed(prev) })
+	app.handleAgentPage(httptest.NewRecorder(), asUser(httptest.NewRequest(http.MethodGet, "/agent/a-pebble", nil), "alice"))
+	if got == nil {
+		t.Fatal("the agent editor is not in the help index")
+	}
+	if got.Area != "Agents" || got.Group != "An agent's settings" || got.Link != app.WebPath()+"/" {
+		t.Errorf("want Agents > An agent's settings, opened from %q; got %+v", app.WebPath()+"/", *got)
 	}
 }

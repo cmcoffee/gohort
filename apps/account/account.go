@@ -755,6 +755,7 @@ func (T *Account) servePage(w http.ResponseWriter, r *http.Request) {
 		MaxWidth:      "640px",
 		Sections:      sections,
 		ExtraHeadHTML: extraHead,
+		Help:          &ui.PageHelp{Area: "Account"},
 	}.ServeHTTP(w, r)
 }
 

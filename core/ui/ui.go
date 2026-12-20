@@ -138,9 +138,40 @@ type Page struct {
 	// renderer an app already ships). Trusted strings only; the
 	// framework does not escape this.
 	ExtraHeadHTML string
+	// Help puts the page in the deployment's help index as people view it:
+	// each section's title, info-icon detail and field help, so "where do I"
+	// and "how do I" questions are answered from the page itself. Set it on
+	// a page whose sections describe settings in fixed words; leave it nil
+	// on a page made of someone's records. See PageHelp.
+	Help *PageHelp
 	// viewer is the request the page is drawn for, set by ServeHTTP, so it
 	// is drawn in its viewer's own theme and style (RenderPageJSONFor).
 	viewer *http.Request
+}
+
+// PageHelp says where a page is, for the help index (Page.Help).
+type PageHelp struct {
+	// Area is where the page is, as a person would name it: the app's name.
+	Area string
+	// Group narrows it, for a page that shows one record: "An agent's
+	// settings" rather than the agent's own name.
+	Group string
+	// Link opens the place. Empty means this page, at each section; set it
+	// on a page that shows one record, to the list a person opens it from,
+	// so the index never points at one person's record.
+	Link string
+}
+
+// helpPageViewed hears each view of a page that has Help set. One hearer:
+// the help index registers it (OnHelpPageViewed).
+var helpPageViewed func(r *http.Request, p Page)
+
+// OnHelpPageViewed sets what hears a view of a page that has Help set, and
+// returns what heard it before, for a test to put back.
+func OnHelpPageViewed(fn func(r *http.Request, p Page)) func(r *http.Request, p Page) {
+	prev := helpPageViewed
+	helpPageViewed = fn
+	return prev
 }
 
 // NavLink is one entry in a Page.Nav top menu: a label and the URL it
@@ -163,6 +194,9 @@ func (p Page) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Drawn for whoever is looking: their own theme and style when they chose
 	// them (core/look), else the deployment's.
 	p.viewer = r
+	if p.Help != nil && helpPageViewed != nil {
+		helpPageViewed(r, p)
+	}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Cache-Control", "no-store")
 	if err := p.Render(w); err != nil {

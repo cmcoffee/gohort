@@ -74,7 +74,7 @@ const (
 
 func answer(hits []sitehelp.Hit, admin bool) string {
 	if len(hits) == 0 {
-		return "Nothing in gohort's pages or guides covers this. Say you could not find it, rather than describing a page or setting from memory: it may not exist, or it may be named differently (try other words)."
+		return "Nothing in gohort's pages or guides covers this. Say you could not find it, rather than describing a page or setting from memory: it may not exist, it may be named differently (try other words), or it may be on a page nobody has opened since the server last started."
 	}
 	var b strings.Builder
 	for i, h := range hits {

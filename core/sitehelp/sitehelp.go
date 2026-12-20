@@ -54,18 +54,22 @@ func (e Entry) text() string {
 }
 
 type source struct {
-	name  string
-	build func() []Entry
+	name    string
+	build   func() []Entry
+	gen     int // bumped when the source changes
+	built   int // gen its entries were built at
+	entries []Entry
 }
 
 var (
 	mu      sync.Mutex
-	sources []source
-	gen     int // bumped by every Register
+	sources []*source
+	gen     int // bumped by every change to any source
 	built   = -1
 	index   []Entry
 	terms   []entryTerms
-	vectors [][]float32 // nil until every entry is embedded
+	vectors [][]float32              // nil until every entry is embedded
+	vecOf   = map[string][]float32{} // by an entry's text, kept across builds
 
 	buildMu sync.Mutex // one build at a time
 )
@@ -76,15 +80,24 @@ var (
 func Register(name string, build func() []Entry) {
 	mu.Lock()
 	defer mu.Unlock()
-	for i, s := range sources {
+	gen++
+	for _, s := range sources {
 		if s.name == name {
-			sources[i].build = build
-			gen++
+			s.build, s.gen = build, s.gen+1
 			return
 		}
 	}
-	sources = append(sources, source{name, build})
-	gen++
+	sources = append(sources, &source{name: name, build: build, gen: 1})
+}
+
+// changed marks a source to be built again at the next search. Held: mu.
+func changed(name string) {
+	for _, s := range sources {
+		if s.name == name {
+			s.gen++
+			gen++
+		}
+	}
 }
 
 // Entries is every place in the index, built on first use.
@@ -95,6 +108,9 @@ func Entries() []Entry {
 	return index
 }
 
+// ensure builds the sources that changed since the index was built, and
+// only those: a page viewed for the first time does not build every other
+// source again.
 func ensure() {
 	mu.Lock()
 	current := built == gen
@@ -109,18 +125,37 @@ func ensure() {
 		mu.Unlock()
 		return
 	}
-	g, srcs := gen, append([]source(nil), sources...)
+	g := gen
+	type job struct {
+		s   *source
+		gen int
+		run func() []Entry
+	}
+	var jobs []job
+	for _, s := range sources {
+		if s.built != s.gen {
+			jobs = append(jobs, job{s, s.gen, s.build})
+		}
+	}
 	mu.Unlock()
 
+	results := make([][]Entry, len(jobs))
+	for i, j := range jobs {
+		results[i] = buildSource(j.s.name, j.run)
+	}
+
+	mu.Lock()
+	for i, j := range jobs {
+		j.s.entries, j.s.built = results[i], j.gen
+	}
 	var all []Entry
-	for _, s := range srcs {
-		all = append(all, buildSource(s)...)
+	for _, s := range sources {
+		all = append(all, s.entries...)
 	}
 	ts := make([]entryTerms, len(all))
 	for i, e := range all {
 		ts[i] = termsOf(e)
 	}
-	mu.Lock()
 	index, terms, vectors, built = all, ts, nil, g
 	mu.Unlock()
 	go embedAll(g, all)
@@ -128,14 +163,14 @@ func ensure() {
 
 // buildSource runs one source's builder. A builder that fails takes only its
 // own entries out of the index.
-func buildSource(s source) (out []Entry) {
+func buildSource(name string, build func() []Entry) (out []Entry) {
 	defer func() {
 		if r := recover(); r != nil {
-			Log("[sitehelp] building %s's entries failed: %v", s.name, r)
+			Log("[sitehelp] building %s's entries failed: %v", name, r)
 			out = nil
 		}
 	}()
-	return s.build()
+	return build()
 }
 
 // embedDoc and embedQuery are the embedder, swapped in tests.
@@ -144,23 +179,40 @@ var (
 	embedQuery = Embed
 )
 
-// embedAll embeds the index in the background. Until every entry has its
-// vector, and whenever there is no embedder, search matches words.
+// embedAll embeds the index in the background, reusing the vector of any
+// entry whose text was embedded before. Until every entry has its vector,
+// and whenever there is no embedder, search matches words.
 func embedAll(g int, all []Entry) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	vs := make([][]float32, len(all))
 	for i, e := range all {
-		v, err := embedDoc(ctx, e.text())
-		if err != nil || len(v) == 0 {
-			Debug("[sitehelp] no embedder, so search matches words: %v", err)
-			return
+		text := e.text()
+		mu.Lock()
+		v, ok := vecOf[text]
+		mu.Unlock()
+		if !ok {
+			var err error
+			v, err = embedDoc(ctx, text)
+			if err != nil || len(v) == 0 {
+				Debug("[sitehelp] no embedder, so search matches words: %v", err)
+				return
+			}
+			mu.Lock()
+			vecOf[text] = v
+			mu.Unlock()
 		}
 		vs[i] = v
 	}
 	mu.Lock()
 	if built == g {
 		vectors = vs
+		// Only what the index holds now: a text that changed is not kept.
+		keep := make(map[string][]float32, len(all))
+		for i, e := range all {
+			keep[e.text()] = vs[i]
+		}
+		vecOf = keep
 	}
 	mu.Unlock()
 }

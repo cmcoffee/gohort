@@ -2155,6 +2155,7 @@ func (T *Extensions) servePage(w http.ResponseWriter, r *http.Request) {
 		MaxWidth:   "100%",
 		SectionNav: true, // left-rail sub-nav: one section (credentials/tools/...) at a time
 		Sections:   sections,
+		Help:       &ui.PageHelp{Area: "Extensions"},
 		// App-specific behavior stays in the app: core/ui supplies the generic
 		// pill renderer (uiRenderScopePills), this supplies the endpoint it
 		// talks to. No copy of the renderer lives here.

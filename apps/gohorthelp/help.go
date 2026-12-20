@@ -57,7 +57,7 @@ func (a *HelpApp) RegisterRoutes(mux *http.ServeMux, prefix string) {
 			Sections: []ui.Section{{
 				Title:    "Find your way around",
 				Subtitle: "Every page you can open and every guide, with what each is for. Type what you want to do to narrow the list, then open a row to go there.",
-				Detail:   "The list is built from the pages themselves: each one's title, its one-line purpose and the help behind its info icon. Your agents look things up the same way, with the gohort_help tool, so ask one \"where do I...\" or \"how do I...\" and it answers from here rather than from memory.\n\nAn administrator's settings are listed only for administrators.",
+				Detail:   "The list is built from the pages themselves: each one's title, its one-line purpose and the help behind its info icon. Your agents look things up the same way, with the gohort_help tool, so ask one \"where do I...\" or \"how do I...\" and it answers from here rather than from memory.\n\nAn administrator's settings are listed only for administrators. Pages built for each person, like Account, Extensions and an agent's settings, are listed once someone has opened them since the server last started.",
 				Body: ui.Table{
 					Source:            "api/places",
 					RowKey:            "id",
