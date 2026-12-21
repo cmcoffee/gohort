@@ -101,10 +101,10 @@ func TestAPersonalOAuthClientKeepsToPublicAddresses(t *testing.T) {
 }
 
 // The provider shows the name a client was registered under, and a sign-in
-// never updates it. A person's own server registers again on its next
-// sign-in once the Service name has changed; an administrator's does not,
-// as every user's sign-in rests on its one client.
-func TestAPersonalOAuthClientTakesANewServiceName(t *testing.T) {
+// never updates it. A server registers again on a sign-in once the Service
+// name has changed, unless someone else's sign-in rests on its client: a
+// person's own server always, an administrator's once nobody else is in.
+func TestAnOAuthClientTakesANewServiceName(t *testing.T) {
 	var names []string
 	mux := http.NewServeMux()
 	as := httptest.NewServer(mux)
@@ -163,16 +163,25 @@ func TestAPersonalOAuthClientTakesANewServiceName(t *testing.T) {
 		t.Errorf("a client with no remembered name kept it: %v", names)
 	}
 
-	// An administrator's server keeps its client.
+	// An administrator's server keeps its client while anyone else is signed
+	// in to it, and takes the new name once nobody is.
 	admin := MCPServerConfig{Name: "tracker", URL: rs.URL + "/mcp", AuthMode: MCPAuthOAuth}
 	if _, err := m.startOAuth(admin, MCPOAuthStart{User: "alice", RedirectURI: st.RedirectURI}); err != nil {
 		t.Fatal(err)
 	}
+	m.saveOAuthToken("tracker", "alice", mcpOAuthToken{AccessToken: "a", RefreshToken: "r"})
 	service = "Team Desk"
 	if _, err := m.startOAuth(admin, MCPOAuthStart{User: "bob", RedirectURI: st.RedirectURI}); err != nil {
 		t.Fatal(err)
 	}
 	if aoc, _ := m.loadOAuthCfg("tracker"); aoc.ClientID != "client-Gohort" || len(names) != 4 {
-		t.Errorf("an administrator's client was registered again on a sign-in: %q %v", aoc.ClientID, names)
+		t.Errorf("an administrator's client was registered again under someone else's sign-in: %q %v", aoc.ClientID, names)
+	}
+	// Alice's own sign-in does not hold it back from her.
+	if _, err := m.startOAuth(admin, MCPOAuthStart{User: "alice", RedirectURI: st.RedirectURI}); err != nil {
+		t.Fatal(err)
+	}
+	if aoc, _ := m.loadOAuthCfg("tracker"); aoc.ClientID != "client-Team Desk" || len(names) != 5 {
+		t.Errorf("the only one signed in reconnected and the client kept its name: %q %v", aoc.ClientID, names)
 	}
 }

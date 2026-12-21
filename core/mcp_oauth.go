@@ -82,9 +82,9 @@ type mcpOAuthConfig struct {
 	// created programmatically.
 	RegisteredRedirects []string `json:"registered_redirects,omitempty"`
 	// RegisteredName is the client_name it was registered under (the Service
-	// name then), so a person's own server can register again once that name
-	// changes: the provider keeps showing what it was given. Blank on a client
-	// that predates the field, which reads as a different name.
+	// name then), so the server can register again once that name changes:
+	// the provider keeps showing what it was given. Blank on a client that
+	// predates the field, which reads as a different name.
 	RegisteredName string `json:"registered_name,omitempty"`
 	// PublicOnly holds every call for this client, its token refreshes
 	// included, to public addresses (mcpOAuthDo).
@@ -332,10 +332,9 @@ func mcpRegisterClient(ctx context.Context, registrationEndpoint string, redirec
 	}
 	// The name the provider shows on its consent page and in its list of
 	// connected apps: the deployment's Service name, "Gohort" when unset.
-	// The provider keeps what it was given at registration: a person's own
-	// server registers again on its next sign-in once the name has changed
-	// (startOAuth); an administrator's keeps it, as every user's sign-in
-	// rests on that one client.
+	// The provider keeps what it was given at registration: a server
+	// registers again on a sign-in once the name has changed, unless someone
+	// else's sign-in rests on the client (startOAuth).
 	reqBody, _ := json.Marshal(map[string]any{
 		"client_name":                ServiceName(),
 		"redirect_uris":              uris,

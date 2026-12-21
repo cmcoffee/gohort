@@ -1359,6 +1359,17 @@ func (m *MCPManager) StartOAuth(user, server, redirectURI string) (string, error
 	return m.startOAuth(cfg, MCPOAuthStart{User: user, RedirectURI: redirectURI})
 }
 
+// othersSignedIn reports whether anyone but user holds a sign-in to server.
+func (m *MCPManager) othersSignedIn(server, user string) bool {
+	prefix, own := mcpOAuthTokKey(server, ""), mcpOAuthTokKey(server, user)
+	for _, k := range m.db.Keys(mcpServersTable) {
+		if strings.HasPrefix(k, prefix) && k != own {
+			return true
+		}
+	}
+	return false
+}
+
 // MCPOAuthStart is an authorization to begin for a server that is not one of
 // the administrator's: a person's own (core/mcppersonal). Server is the key
 // its OAuth client and tokens are kept under, which no administrator's server
@@ -1487,14 +1498,14 @@ func (m *MCPManager) startOAuth(cfg MCPServerConfig, st MCPOAuthStart) (string, 
 			redirectOrigins(oc.RegisteredRedirects), redirectOrigin(redirectURI))
 	}
 	//
-	// A person's own server registers again too when the Service name has
-	// changed since: the provider shows the name it was given at
-	// registration, on its consent page and its list of connected apps, and a
-	// sign-in never updates it. Only their own, as only their sign-in rests on
-	// that client, and they are signing in now. An administrator's is every
-	// user's, and a new client would leave each of their sign-ins unable to
-	// refresh.
-	renamed := personal && oc.RegisteredName != ServiceName()
+	// It registers again too when the Service name has changed since: the
+	// provider shows the name it was given at registration, on its consent
+	// page and its list of connected apps, and a sign-in never updates it.
+	// Only while nobody else's sign-in rests on the client: the one signing
+	// in now is replacing theirs, but a new client would leave anyone else's
+	// unable to refresh. A person's own server has only them; an
+	// administrator's has whoever has connected to it.
+	renamed := oc.RegisteredName != ServiceName() && (personal || !m.othersSignedIn(server, user))
 	if strings.TrimSpace(cfg.OAuthClientID) == "" && (!oc.knowsRedirect(redirectURI) || renamed) &&
 		strings.TrimSpace(oc.RegistrationEndpoint) != "" {
 		rctx, rcancel := context.WithTimeout(base, mcpHandshakeTimeout())
