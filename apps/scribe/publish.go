@@ -183,11 +183,11 @@ func (T *Scribe) handleRepublish(c *jsonapi.Call, _ struct{}) (any, error) {
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("Only this guide's owner or a maintainer can publish it.")
+		return nil, jsonapi.Forbidden("Only this document's owner or a maintainer can publish it.")
 	}
 	prev, ok := docs.FindPublishRecord(g.Published, kind)
 	if !ok {
-		return nil, jsonapi.BadRequest("This guide has not been published there yet: use Publish to choose where it should go.")
+		return nil, jsonapi.BadRequest("This document has not been published there yet: use Publish to choose where it should go.")
 	}
 	if j, running := currentPublishJob(g.ID); running && !j.Done {
 		return nil, jsonapi.Status(http.StatusConflict, "This guide is already being published to "+j.Target+".")

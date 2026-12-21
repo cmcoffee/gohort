@@ -69,7 +69,7 @@ func (T *Scribe) handleImageUpload(w http.ResponseWriter, r *http.Request, udb D
 		return
 	}
 	if !canEdit {
-		http.Error(w, "only this guide's owner or a maintainer can change it", http.StatusForbidden)
+		http.Error(w, "only this document's owner or a maintainer can change it", http.StatusForbidden)
 		return
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, maxGuideImageBytes+(1<<20))
@@ -108,7 +108,7 @@ func (T *Scribe) handleImageUpload(w http.ResponseWriter, r *http.Request, udb D
 	if r.URL.Query().Get("place") != "" {
 		title := placeImageInSection(&g, strings.TrimSpace(r.URL.Query().Get("section")), md)
 		if title == "" {
-			http.Error(w, "the guide has no section to put a picture in yet: add one first", http.StatusBadRequest)
+			http.Error(w, "the document has no section to put a picture in yet: add one first", http.StatusBadRequest)
 			return
 		}
 		saveGuideRev(ownerUDB, g, "Added a picture to "+title)

@@ -110,13 +110,13 @@ func undoAvailability(appDB, udb Database, user string, e CuratorEntry) (bool, s
 	}
 	g, owner, ownerUDB, ok := resolveGuide(appDB, udb, user, e.GuideID)
 	if !ok {
-		return false, "that guide no longer exists"
+		return false, "that document no longer exists"
 	}
 	if !(CanManageShared(user, owner, false) || wikiEditable(ownerUDB, g, owner, user)) {
-		return false, "only that guide's owner or a maintainer can change it"
+		return false, "only that document's owner or a maintainer can change it"
 	}
 	if _, revOK := loadRevision(ownerUDB, e.GuideID, e.PriorRev); !revOK {
-		return false, "the revision this would restore has aged out of the guide's history"
+		return false, "the revision this would restore has aged out of the document's history"
 	}
 	return true, ""
 }

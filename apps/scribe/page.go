@@ -105,7 +105,7 @@ func (T *Scribe) servePage(w http.ResponseWriter, r *http.Request) {
 		ImageUploadURL: "images?id={id}",
 		EmptyIcon:  "📖",
 		EmptyTitle: "Nothing selected",
-		EmptyHint:  "Pick a document on the left, or create one. Then ask the assistant to draft it, or write it yourself.",
+		EmptyHint:  "Pick a document from the list, or create one. Then ask the assistant to draft it, or write it yourself.",
 		// Per-document toolbar: preview/export, revision history, freshness audit.
 		ViewerActions: []ui.WorkbenchAction{
 			// Thirteen buttons were eight. Each menu holds one kind of thing:
@@ -274,7 +274,9 @@ func (T *Scribe) servePage(w http.ResponseWriter, r *http.Request) {
 			InjectURL:    "chat/inject",
 			Markdown:     true,
 			LockActivity: true,
-			EmptyText:    "Ask me to draft or revise: e.g. \"Add an introduction\", \"Expand the setup section\", or \"Rewrite this as a runbook.\"",
+			// Short enough to show whole: a longer one was cut to "..., or"
+			// with a "more" under it in the narrow column.
+			EmptyText:    "Ask me to draft or revise, e.g. \"Add an introduction\" or \"Make it a runbook\".",
 			Placeholder:  "Ask the Guide Author...",
 		}),
 	}
@@ -384,7 +386,7 @@ const scribeImportAction = `function(ctx){
           .then(function(r){ if (!r.ok) return r.text().then(function(t){ throw new Error(t || ('HTTP ' + r.status)); }); return r.json(); })
           .then(function(d){
             if (window.uiInvalidate) window.uiInvalidate('guides');
-            window.uiAlert('Imported "' + ((d && d.title) || 'guide') + '". It is in the list on the left.');
+            window.uiAlert('Imported "' + ((d && d.title) || 'document') + '". It is in the list.');
           })
           .catch(function(err){ window.uiAlert('Import failed: ' + (err && err.message || err)); });
       });
@@ -400,7 +402,7 @@ const scribeImportPageAction = `function(ctx){
       fetch('import/page', {credentials:'same-origin'}).then(function(r){ return r.ok ? r.json() : {places: []}; }).then(function(d){
         var places = (d && d.places) || [];
         window.uiOpenSimpleModal({title:'Import a Published Page', width:'560px', mount: function(body, dlg){
-          var intro = el('p', {class:'guide-kn-intro', text:'Start a guide from a page that is already published, and keep it there: publishing the guide updates that page instead of making a new one, and edits made on the page come back to the guide.'});
+          var intro = el('p', {class:'guide-kn-intro', text:'Start a document from a page that is already published, and keep it there: publishing the document updates that page instead of making a new one, and edits made on the page come back to the document.'});
           body.appendChild(intro);
           if (!places.length) {
             body.appendChild(el('p', {class:'guide-kn-intro', text:'Nothing you can read a page from is set up yet: connect Confluence, or make a publishing target in Extensions.'}));
@@ -411,7 +413,7 @@ const scribeImportPageAction = `function(ctx){
           var link = el('input', {class:'ui-input', type:'text', placeholder:'https://your-site.atlassian.net/wiki/spaces/OPS/pages/123456/Runbook'});
           var keepRow = el('label', {style:'display:flex;align-items:center;gap:0.5rem;margin-top:0.6rem'});
           var keep = el('input', {type:'checkbox'});
-          keepRow.appendChild(keep); keepRow.appendChild(document.createTextNode('Keep it published: update the page whenever the guide changes'));
+          keepRow.appendChild(keep); keepRow.appendChild(document.createTextNode('Keep it published: update the page whenever the document changes'));
           var briefRow = el('label', {style:'display:flex;align-items:center;gap:0.5rem;margin-top:0.4rem'});
           var brief = el('input', {type:'checkbox'});
           brief.checked = true;
@@ -437,7 +439,7 @@ const scribeImportPageAction = `function(ctx){
               show(j);
               if (j.done) {
                 clearInterval(timer); stop.remove();
-                if (j.ok) { if (window.uiInvalidate) window.uiInvalidate('guides'); status.appendChild(el('div', {text:'It is in the list on the left.'})); }
+                if (j.ok) { if (window.uiInvalidate) window.uiInvalidate('guides'); status.appendChild(el('div', {text:'It is in the list.'})); }
                 else { go.disabled = false; }
               }
             }).catch(function(){});
@@ -503,7 +505,7 @@ const scribeImageAction = `function(ctx){
       fetch('image?' + qp, {credentials:'same-origin'}).then(function(r){ return r.json(); }).then(function(d){
         window.uiOpenSimpleModal({title:'Header Image', width:'560px', mount: function(body, dlg){
           if (!d || !d.can_edit){
-            body.appendChild(el('p', {class:'guide-kn-intro', text:'Only the owner or a maintainer of this guide can change its header image.'}));
+            body.appendChild(el('p', {class:'guide-kn-intro', text:'Only the owner or a maintainer of this document can change its header image.'}));
             return;
           }
           var preview = el('div', {class:'scribe-img-preview'});
@@ -511,10 +513,12 @@ const scribeImageAction = `function(ctx){
             preview.innerHTML = '';
             if (url) { var img = el('img'); img.src = url; preview.appendChild(img); }
             else preview.appendChild(el('span', {class:'guide-pub-mute', text:'No header image yet.'}));
+            // Remove only while there is a header image to remove.
+            if (rm) rm.style.display = url ? '' : 'none';
           }
           showPreview(d.image_url);
           body.appendChild(preview);
-          var status = el('div', {class:'guide-kn-intro'});
+          var status = el('div', {class:'guide-kn-intro scribe-img-status'});
           // Working: the shared spinner with seconds, since generating can run
           // a while and a static word cannot be told from a stall.
           function busy(label){ status.textContent = ''; status.appendChild(window.uiLoading ? window.uiLoading(label) : document.createTextNode(label + '...')); }
@@ -525,6 +529,7 @@ const scribeImageAction = `function(ctx){
           var urlIn = el('input', {type:'text', placeholder:'...or paste an image URL, or a screenshot'});
           var use = el('button', {class:'ui-row-btn', text:'Use URL'});
           var rm = el('button', {class:'ui-row-btn', text:'Remove'});
+          rm.style.display = d.image_url ? '' : 'none';
           var up = el('button', {class:'ui-row-btn', text:'Upload'});
           function post(payload, label){
             busy(label);
@@ -656,7 +661,7 @@ const scribeChangesBlockJS = `function(d) {
   undo.type = 'button';
   undo.className = 'ui-row-btn scribe-changes-undo';
   undo.textContent = 'Undo these';
-  undo.title = 'Put the guide back the way it was before this turn';
+  undo.title = 'Put the document back the way it was before this turn';
   var note = document.createElement('span');
   note.className = 'scribe-changes-note';
   foot.appendChild(undo);
@@ -680,7 +685,7 @@ const scribeChangesBlockJS = `function(d) {
   paint(d);
   if (d.resolved) settle(d.resolved);
   undo.addEventListener('click', function() {
-    window.uiConfirm('Put the guide back the way it was before this turn? Anything changed in it since is undone too. The undo is saved in History, so it can be reversed.').then(function(ok) {
+    window.uiConfirm('Put the document back the way it was before this turn? Anything changed in it since is undone too. The undo is saved in History, so it can be reversed.').then(function(ok) {
       if (!ok) return;
       undo.disabled = true;
       note.textContent = '';
@@ -688,7 +693,7 @@ const scribeChangesBlockJS = `function(d) {
       fetch('restore?id=' + encodeURIComponent(data.guide || '') + '&rev=' + encodeURIComponent(data.rev || ''), {method: 'POST', credentials: 'same-origin'})
         .then(function(r) { if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); }); })
         .then(function() {
-          var msg = 'Undone: the guide is back the way this turn found it.';
+          var msg = 'Undone: the document is back the way this turn found it.';
           settle(msg);
           if (window.uiResolveBlock) { try { window.uiResolveBlock(d.id, msg); } catch (e) {} }
           if (window.uiInvalidate) window.uiInvalidate(['guides']);
@@ -722,6 +727,7 @@ const scribeImageCSS = `.guide-doc-image { display: block; width: 100%; max-heig
 .scribe-img-preview { min-height: 4rem; display: flex; align-items: center; justify-content: center; background: var(--bg-2); border: 1px solid var(--border); border-radius: 8px; margin-bottom: 0.8rem; overflow: hidden; }
 .scribe-img-preview img { width: 100%; max-height: 220px; object-fit: cover; display: block; }
 .scribe-img-url { display: flex; gap: 0.5rem; }
+.scribe-img-status:empty { display: none; }
 .scribe-img-with { margin-top: 0.9rem; border-top: 1px solid var(--border); padding-top: 0.7rem; }
 .scribe-img-slot { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: center; margin-top: 0.5rem; }
 .scribe-img-thumb { flex: 0 0 3rem; height: 3rem; border: 1px solid var(--border); border-radius: 6px; background: var(--bg-2); overflow: hidden; display: flex; align-items: center; justify-content: center; }
@@ -808,16 +814,18 @@ const guideDocCSS = `<style>
 // empty-state add link.
 const guideSectionCtrlCSS = `<style>
 .guide-section { position: relative; }
+/* Floated beside the heading, not laid over it: the heading's first line
+   makes room for every control and a long title wraps beneath them. Room
+   was kept for Discuss alone, and the hover-revealed controls covered the
+   rest of a long title. */
 .guide-sec-ctrls {
-  position: absolute; top: 0.1rem; right: 0; display: flex; gap: 0.25rem;
+  float: right; display: flex; gap: 0.25rem; margin: 0.55rem 0 0 0.75rem; position: relative; z-index: 1;
 }
 /* The editing controls appear on hover; Discuss is always there, the way
-   into a section for somebody who does not yet know what to change. The
-   heading keeps room for it so a long title does not run underneath. */
+   into a section for somebody who does not yet know what to change. */
 .guide-sec-ctrls .guide-sec-btn { opacity: 0; transition: opacity 0.12s; }
 .guide-sec-ctrls .guide-sec-discuss { opacity: 1; color: var(--accent); border-color: var(--accent); }
 .guide-section:hover .guide-sec-ctrls .guide-sec-btn, .guide-sec-ctrls:focus-within .guide-sec-btn { opacity: 1; }
-.guide-sec-ctrls + h2 { padding-right: 5.5rem; }
 .guide-sec-btn {
   cursor: pointer; background: var(--bg-2); color: var(--text-mute);
   border: 1px solid var(--border); border-radius: var(--btn-radius, 6px); padding: 0.12rem 0.45rem;
@@ -860,9 +868,8 @@ const guideSectionCtrlCSS = `<style>
   .guide-sec-ctrls .guide-sec-btn { opacity: 1; }
 }
 @media (max-width: 700px) {
-  .guide-sec-ctrls { position: static; justify-content: flex-end; margin-bottom: 0.5rem; }
+  .guide-sec-ctrls { float: none; justify-content: flex-end; margin: 0 0 0.5rem; }
   .guide-sec-ctrls .guide-sec-btn { opacity: 1; }
-  .guide-sec-ctrls + h2 { padding-right: 0; }
   .guide-add-btn { padding: 0.6rem 1rem; }
 }
 </style>`
@@ -937,7 +944,7 @@ const guideSectionCode = `(function(){
     window.uiOpenAssist({
       mode: 'discuss',
       title: 'Discuss: ' + (title || 'new section'),
-      subtitle: 'The guide\u2019s assistant asks first, then writes. Nothing changes in the guide until you use the draft.',
+      subtitle: 'The document\u2019s assistant asks first, then writes. Nothing changes in the document until you use the draft.',
       initial: text,
       ask: opening,
       send: function(req, done){
@@ -1034,7 +1041,7 @@ const guideKnowledgeAction = `function(ctx){
           post_to:'collections?' + qp,
           name_field:'id', label_field:'name', desc_field:'description',
           noun:'collection',
-          intro:'Pick the knowledge collections the Guide Author can search while drafting this guide. It searches them with the search_knowledge tool to ground sections in your own material.',
+          intro:'Pick the knowledge collections the Guide Author can search while drafting this document. It searches them with the search_knowledge tool to ground sections in your own material.',
           empty_text:'You have no knowledge collections yet. Create one in the Knowledge app, then attach it here.'
         }, body);
       }});
@@ -1056,7 +1063,7 @@ const guideSourcesAction = `function(ctx){
       var gid = ctx.recordId;
       if (!gid || !window.uiOpenSimpleModal) return;
       var qp = 'guide=' + encodeURIComponent(gid);
-      window.uiOpenSimpleModal({title:'Guide Sources', width:'560px', mount: function(body){
+      window.uiOpenSimpleModal({title:'Sources', width:'560px', mount: function(body){
         window.uiMountComponent({
           type:'chip_picker', mode:'attach',
           options_source:'references?' + qp,
@@ -1068,8 +1075,8 @@ const guideSourcesAction = `function(ctx){
           noun:'source',
           flag_field:'distill', flag_when_field:'can_distill',
           flag_label:'Distill', flag_off_label:'Consult',
-          flag_help:'Distill keeps this guide up to date from that one: each time its Curator changes it, what this guide\u2019s brief needs from the change is distilled in. Consult leaves it for the Author to look things up in when it needs to.',
-          intro:'Attach knowledge other gohort services have gathered: your Systems (servitor), connected document sources (e.g. Confluence), your agents and your other guides. The Guide Author looks things up in them when it needs to (Consult). A guide you attach can be set to Distill instead, to keep this one up to date from it.',
+          flag_help:'Distill keeps this document up to date from that one: each time its Curator changes it, what this document\u2019s brief needs from the change is distilled in. Consult leaves it for the Author to look things up in when it needs to.',
+          intro:'Attach knowledge other gohort services have gathered: your Systems (servitor), connected document sources (e.g. Confluence), your agents and your other documents. The Guide Author looks things up in them when it needs to (Consult). A document you attach can be set to Distill instead, to keep this one up to date from it.',
           empty_text:'No reference sources available yet. Systems appear once you have systems in the servitor app; document sources appear once connected.'
         }, body);
       }});
@@ -1086,7 +1093,7 @@ const guideShareAction = `function(ctx){
       fetch('share?' + qp, {credentials:'same-origin'}).then(function(r){
         window.uiOpenSimpleModal({title:'Share', width:'560px', mount: function(body){
           if (!r.ok){
-            body.appendChild(el('p', {class:'guide-kn-intro', text:'Only the owner can change who this guide is shared with.'}));
+            body.appendChild(el('p', {class:'guide-kn-intro', text:'Only the owner can change who this document is shared with.'}));
             return;
           }
           window.uiMountComponent({
@@ -1096,10 +1103,10 @@ const guideShareAction = `function(ctx){
             post_to:'share?' + qp, method:'PATCH',
             name_field:'value', label_field:'label', desc_field:'desc',
             noun:'person or team',
-            intro:'Who can open this guide: people, a team you are on, or everyone signed in. Each starts able to read and export it. Everyone needs an administrator to approve it.',
+            intro:'Who can open this document: people, a team you are on, or everyone signed in. Each starts able to read and export it. Everyone needs an administrator to approve it.',
             empty_text:'There is no one else on this deployment to share with yet.',
             flag_field:'editors', flag_label:'Maintainer', flag_off_label:'Can view',
-            flag_help:'Maintainer: change sections and write with the assistant. Only you can change sharing, delete the guide, or manage its knowledge and sources.',
+            flag_help:'Maintainer: change sections and write with the assistant. Only you can change sharing, delete the document, or manage its knowledge and sources.',
             invalidate:['guides']
           }, body);
         }});
@@ -1124,7 +1131,7 @@ const guideSettingsAction = `function(ctx){
       var qp = 'id=' + encodeURIComponent(gid);
       fetch('settings?' + qp, {credentials:'same-origin'}).then(function(r){ return r.json(); }).then(function(d){
         var canManage = !!(d && d.can_manage);
-        window.uiOpenSimpleModal({title:'Edit Guide', width:'520px', mount: function(body, dlg){
+        window.uiOpenSimpleModal({title:'Document Settings', width:'520px', mount: function(body, dlg){
           if (!canManage){
             body.appendChild(el('p', {class:'guide-kn-intro', text:'Only the owner can change these settings.'}));
             return;
@@ -1147,21 +1154,21 @@ const guideSettingsAction = `function(ctx){
               text:'Makes this a page of another of your documents: it is listed under it, and is private when that one is. Whoever may open that one may open this.'})]));
           // Writing brief: what this guide is for, followed by everything that
           // writes it (the Author, the Curator and its placements).
-          var bta = el('textarea', {rows:'5', placeholder:'e.g. This guide teaches other models how to read diagnostic dumps. Write every section as a general lesson: the symptom, where to look in the dump, what it means, how to confirm it, what to do. Leave out incident specifics.'});
+          var bta = el('textarea', {rows:'5', placeholder:'e.g. This document teaches other models how to read diagnostic dumps. Write every section as a general lesson: the symptom, where to look in the dump, what it means, how to confirm it, what to do. Leave out incident specifics.'});
           bta.value = (d && d.brief) || '';
           bta.style.width = '100%'; bta.style.padding = '0.45rem 0.6rem'; bta.style.background = 'var(--bg-0)';
           bta.style.color = 'var(--text)'; bta.style.border = '1px solid var(--border)'; bta.style.borderRadius = '6px';
           bta.style.resize = 'vertical'; bta.style.fontFamily = 'inherit';
           // Discuss: work the brief out with the guide's Author, which asks
           // before it writes. Its draft fills the box; Save keeps it.
-          var bdisc = el('button', {class:'ui-row-btn', type:'button', text:'✨ Discuss', title:'Work the brief out with the assistant: it asks what the guide is for, then writes it'});
+          var bdisc = el('button', {class:'ui-row-btn', type:'button', text:'✨ Discuss', title:'Work the brief out with the assistant: it asks what the document is for, then writes it'});
           bdisc.addEventListener('click', function(){
             if (!window.uiOpenAssist) return;
             var session = Math.random().toString(36).slice(2) + Date.now().toString(36);
             window.uiOpenAssist({
               mode: 'discuss',
               title: 'Discuss: Writing Brief',
-              subtitle: 'The guide\u2019s assistant asks what the guide is for, then writes the brief. Using the draft puts it in the box; Save keeps it.',
+              subtitle: 'The document\u2019s assistant asks what the document is for, then writes the brief. Using the draft puts it in the box; Save keeps it.',
               initial: bta.value,
               ask: bta.value.trim() ? 'Help me improve this guide\u2019s writing brief. Ask me what you need to know first.' : 'Help me write this guide\u2019s writing brief. Ask me what you need to know first.',
               send: function(req, done){
@@ -1177,7 +1184,7 @@ const guideSettingsAction = `function(ctx){
           body.appendChild(el('div', {class:'guide-edit-field'}, [el('label', {text:'Writing brief'}), bta,
             el('div', {style:'display:flex;align-items:flex-start;gap:0.6rem;margin-top:0.3rem'}, [
               el('div', {class:'guide-pub-mute', style:'font-size:0.8rem;flex:1',
-                text:'What this guide is for and how it is written. The Guide Author follows it when you edit, and the Curator decides by it what to keep, what to fold into an existing section, and what to drop.'}),
+                text:'What this document is for and how it is written. The Guide Author follows it when you edit, and the Curator decides by it what to keep, what to fold into an existing section, and what to drop.'}),
               bdisc])]));
           // Private (no internet).
           var pcb = el('input', {type:'checkbox'}); if (d && d.private) pcb.checked = true;
@@ -1190,7 +1197,7 @@ const guideSettingsAction = `function(ctx){
           body.appendChild(el('div', {class:'guide-set-head', text:'Findings'}));
           var ccb = el('input', {type:'checkbox'}); if (d && d.curate_on_report) ccb.checked = true;
           body.appendChild(el('label', {class:'guide-share-row'}, [ccb,
-            el('span', {text:'Curate findings as they arrive. When an agent reports something for this guide, the Guide Curator files it within about a minute, with no review first. Every change is in the Curator digest, with Undo.'})]));
+            el('span', {text:'Curate findings as they arrive. When an agent reports something for this document, the Guide Curator files it within about a minute, with no review first. Every change is in the Curator digest, with Undo.'})]));
           var save = dlg.addAction(el('button', {class:'ui-row-btn primary', text:'Save'}));
           save.addEventListener('click', function(){
             save.disabled = true; save.textContent = 'Saving...';
@@ -1223,7 +1230,7 @@ const guidePublishAction = `function(ctx){
       if (!gid || !window.uiOpenSimpleModal) return;
       var qp = 'id=' + encodeURIComponent(gid);
       fetch('publish/state?' + qp, {credentials:'same-origin'}).then(function(r){ return r.json(); }).then(function(d){
-        window.uiOpenSimpleModal({title:'Publish Guide', width:'760px', mount: function(body, dlg){
+        window.uiOpenSimpleModal({title:'Publish', width:'760px', mount: function(body, dlg){
           var targets = (d && d.targets) || [];
           // Where publishing targets are made, opened in a new tab so this
           // guide stays put; reopening Publish picks up the new target.
@@ -1238,7 +1245,7 @@ const guidePublishAction = `function(ctx){
             return;
           }
           if (!d.can_publish){
-            body.appendChild(el('p', {class:'guide-kn-intro', text:'Only the owner or a maintainer of this guide can publish it.'}));
+            body.appendChild(el('p', {class:'guide-kn-intro', text:'Only the owner or a maintainer of this document can publish it.'}));
             return;
           }
           var view = el('div', {});
@@ -1402,7 +1409,7 @@ const guidePublishAction = `function(ctx){
                     window.uiAlert('Could not change it: ' + (err && err.message || err)); });
               });
               view.appendChild(el('label', {class:'guide-share-row'}, [keepBox,
-                el('span', {text:'Keep published: update these copies each time the Guide Curator changes this guide, and bring edits made on them back through the Curator.'})]));
+                el('span', {text:'Keep published: update these copies each time the Guide Curator changes this document, and bring edits made on them back through the Curator.'})]));
             }
             // The person's own targets, each opening the Publisher on it.
             if (targets.length){
@@ -1429,7 +1436,7 @@ const guidePublishAction = `function(ctx){
             // A page this guide should keep, that it did not make: link it,
             // so the next update goes there instead of to a new page.
             view.appendChild(el('div', {class:'guide-set-head', text:'Already on a page somewhere?'}));
-            view.appendChild(el('p', {class:'guide-kn-intro', text:'Link this guide to that page and updates go there, in place of a new page. The next update replaces what the page says with this guide.'}));
+            view.appendChild(el('p', {class:'guide-kn-intro', text:'Link this document to that page and updates go there, in place of a new page. The next update replaces what the page says with this document.'}));
             var linkBtn = el('button', {class:'ui-row-btn', text:'Link to an existing page'});
             var linkForm = el('div', {style:'margin-top:0.5rem'});
             linkBtn.addEventListener('click', function(){

@@ -60,3 +60,48 @@ func TestASectionTakesAPictureAndTheHeaderStaysOnOneLine(t *testing.T) {
 		t.Error("the Documents header still has Rules")
 	}
 }
+
+// A section's controls sit beside its heading rather than over it, so a long
+// title wraps beneath them instead of running under the buttons that appear
+// on hover. Room used to be kept for Discuss alone.
+func TestSectionControlsDoNotCoverALongTitle(t *testing.T) {
+	if !strings.Contains(guideSectionCtrlCSS, "float: right; display: flex;") {
+		t.Error("the section controls are not floated beside the heading")
+	}
+	if strings.Contains(guideSectionCtrlCSS, "padding-right: 5.5rem") || strings.Contains(guideSectionCtrlCSS, "position: absolute; top: 0.1rem") {
+		t.Error("the section controls are laid over the heading again")
+	}
+}
+
+// What a person reads in Scribe says document, as its list does: the dialogs
+// said guide. The Guide Author and Guide Curator keep their names.
+func TestTheDialogsSayDocument(t *testing.T) {
+	page := read(t, "page.go")
+	for _, old := range []string{"'Guide Sources'", "'Publish Guide'", "'Edit Guide'", "Who can open this guide", "on the left"} {
+		if strings.Contains(page, old) {
+			t.Errorf("the page still says %s", old)
+		}
+	}
+	for _, f := range []string{"web.go", "images.go", "publish.go", "discuss.go", "curator_web.go"} {
+		if src := read(t, f); strings.Contains(src, "this guide's owner") || strings.Contains(src, "that guide's owner") {
+			t.Errorf("%s still refuses with \"guide's owner\"", f)
+		}
+	}
+	// The assistant's opening hint shows whole in the narrow chat column.
+	w := httptest.NewRecorder()
+	(&Scribe{}).servePage(w, httptest.NewRequest("GET", "/", nil))
+	if !strings.Contains(w.Body.String(), `Ask me to draft or revise, e.g.`) {
+		t.Error("the assistant's hint changed")
+	}
+}
+
+// The header image dialog offers Remove only while there is a header image,
+// and an empty status line leaves no gap.
+func TestHeaderImageRemoveOnlyWithAnImage(t *testing.T) {
+	page := read(t, "page.go")
+	for _, want := range []string{"rm.style.display = d.image_url ? '' : 'none';", "if (rm) rm.style.display = url ? '' : 'none';", ".scribe-img-status:empty { display: none; }"} {
+		if !strings.Contains(page, want) {
+			t.Errorf("the header image dialog lacks %s", want)
+		}
+	}
+}

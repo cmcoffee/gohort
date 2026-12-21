@@ -64,6 +64,14 @@ const guideCuratorJS = `function(ctx){
           return el('span', {class:'gc-pill gc-' + kind}, [label]);
         }
 
+        // Where a finding came from, said only when something is known: a
+        // finding with no source read "from unattributed", like an error.
+        function fromLine(o){
+          o = String(o || '').replace(/^unattributed(, )?/, '');
+          if (!o) return '';
+          return /^reported by /.test(o) ? o : 'from ' + o;
+        }
+
         function entryRow(runID, e){
           var row = el('div', {class:'gc-entry' + (e.undone ? ' gc-undone' : '')});
           row.appendChild(pill(e.kind));
@@ -71,7 +79,7 @@ const guideCuratorJS = `function(ctx){
           b.appendChild(el('div', {class:'gc-topic'}, [e.topic || '(no topic given)']));
           var meta = [];
           if (e.guide_name) meta.push(e.guide_name + (e.section ? ' → ' + e.section : ''));
-          if (e.origin) meta.push('from ' + e.origin);
+          if (fromLine(e.origin)) meta.push(fromLine(e.origin));
           if (meta.length) b.appendChild(el('div', {class:'gc-meta'}, [meta.join('  -  ')]));
           if (e.note) b.appendChild(el('div', {class:'gc-note'}, [e.note]));
           if (e.replaced) {
@@ -97,8 +105,11 @@ const guideCuratorJS = `function(ctx){
                 });
             });
             row.appendChild(btn);
-          } else if (e.undo_block) {
-            row.appendChild(el('span', {class:'gc-blocked'}, [e.undo_block]));
+          } else if (e.undo_block && e.kind !== 'held') {
+            // Why there is no Undo, under the entry: kept on one line at its
+            // right, it squeezed the finding to a word a line on a phone. A
+            // held finding changed nothing, which needs no saying.
+            b.appendChild(el('div', {class:'gc-meta'}, ['No undo: ' + e.undo_block]));
           }
           return row;
         }
@@ -187,7 +198,7 @@ const guideCuratorJS = `function(ctx){
                   b.appendChild(el('div', {class:'gc-topic'}, [f.topic || '(no topic given)']));
                   var meta = [];
                   if (f['for']) meta.push('for ' + f['for']);
-                  if (f.origin) meta.push('from ' + f.origin);
+                  if (fromLine(f.origin)) meta.push(fromLine(f.origin));
                   if (f.confidence) meta.push(f.confidence);
                   if (f.age) meta.push(f.age);
                   if (meta.length) b.appendChild(el('div', {class:'gc-meta'}, [meta.join('  -  ')]));
@@ -198,7 +209,7 @@ const guideCuratorJS = `function(ctx){
                   // One that belongs in no guide: the curator only holds it.
                   var drop = el('button', {class:'ui-row-btn'}, ['Discard']);
                   drop.addEventListener('click', function(){
-                    window.uiConfirm('Discard this finding? It leaves the queue and goes in no guide.').then(function(ok){
+                    window.uiConfirm('Discard this finding? It leaves the queue and goes in no document.').then(function(ok){
                     if (!ok) return;
                     drop.disabled = true;
                     fetch('curator/discard', {method:'POST', headers:{'Content-Type':'application/json'},

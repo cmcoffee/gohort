@@ -150,6 +150,8 @@ Promise.resolve()
     editBtn.on.click();
     var ta = panel.editorTextarea();
     if (!ta || ta.value !== 'the source text') throw new Error('the editor did not open on the source: ' + (ta && ta.value));
+    // Open, the toggle keeps its name: the editor has its own Cancel.
+    if (editBtn.textContent !== 'Edit') throw new Error('the open toggle reads ' + editBtn.textContent);
     // Type, then let a background refresh land — the chat finished a round.
     ta.value = 'half-typed edit';
     panel.loadViewer('a1');

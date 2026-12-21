@@ -130,7 +130,7 @@ func (T *Scribe) handleSectionDiscuss(w http.ResponseWriter, r *http.Request, ud
 		return
 	}
 	if !canEdit {
-		http.Error(w, "Only this guide's owner or a maintainer can work on its sections.", http.StatusForbidden)
+		http.Error(w, "Only this document's owner or a maintainer can work on its sections.", http.StatusForbidden)
 		return
 	}
 	var body discussBody
@@ -151,7 +151,7 @@ func (T *Scribe) handleSectionDiscuss(w http.ResponseWriter, r *http.Request, ud
 			}
 		}
 		if turn.section.ID == "" {
-			http.Error(w, "that section is no longer in the guide", http.StatusNotFound)
+			http.Error(w, "that section is no longer in the document", http.StatusNotFound)
 			return
 		}
 		turn.title = turn.section.Title
@@ -186,7 +186,7 @@ func (T *Scribe) handleBriefDiscuss(w http.ResponseWriter, r *http.Request, udb 
 		return
 	}
 	if !canManage {
-		http.Error(w, "Only the owner can change this guide's brief.", http.StatusForbidden)
+		http.Error(w, "Only the owner can change this document's brief.", http.StatusForbidden)
 		return
 	}
 	var body discussBody

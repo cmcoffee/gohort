@@ -293,7 +293,7 @@ func (T *Scribe) handleGuideDelete(c *jsonapi.Call, _ struct{}) (any, error) {
 		return nil, errNoGuide
 	}
 	if !canManage {
-		return nil, jsonapi.Forbidden("only the owner can delete this guide")
+		return nil, jsonapi.Forbidden("only the owner can delete this document")
 	}
 	// The guide's research collection is its OWNER's, so it is the owner's
 	// collection that goes with it. Passing the caller here meant an
@@ -462,7 +462,7 @@ func (T *Scribe) handleBody(c *jsonapi.Call, body struct {
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("only this guide's owner or a maintainer can change it")
+		return nil, jsonapi.Forbidden("only this document's owner or a maintainer can change it")
 	}
 	g.Sections = sectionsFromMarkdown(body.Markdown, g.Sections)
 	T.storeEmbeddedImages(&g, ownerUDB)
@@ -506,7 +506,7 @@ func (T *Scribe) guideImage(c *jsonapi.Call) (Guide, Database, error) {
 		return Guide{}, nil, errNoGuide
 	}
 	if !canEdit {
-		return Guide{}, nil, jsonapi.Forbidden("only this guide's owner or a maintainer can change it")
+		return Guide{}, nil, jsonapi.Forbidden("only this document's owner or a maintainer can change it")
 	}
 	return g, ownerUDB, nil
 }
@@ -553,7 +553,7 @@ func (T *Scribe) handleImageSet(c *jsonapi.Call, body *guideImageChange) (any, e
 			}
 			v := strings.TrimSpace(*p.in)
 			if v != "" && guidePicture(ownerUDB, g, v) == nil {
-				return nil, jsonapi.BadRequest("the " + p.what + " must be a picture uploaded to this guide")
+				return nil, jsonapi.BadRequest("the " + p.what + " must be a picture uploaded to this document")
 			}
 			*p.field = v
 			if v == "" {
@@ -661,7 +661,7 @@ func (T *Scribe) handleSettingsSave(c *jsonapi.Call, body struct {
 		return nil, errNoGuide
 	}
 	if !canManage {
-		return nil, jsonapi.Forbidden("only the owner can change this guide's settings")
+		return nil, jsonapi.Forbidden("only the owner can change this document's settings")
 	}
 	g.Title = firstNonEmpty(strings.TrimSpace(body.Title), "Untitled guide")
 	g.Subtitle = strings.TrimSpace(body.Subtitle)
@@ -672,7 +672,7 @@ func (T *Scribe) handleSettingsSave(c *jsonapi.Call, body struct {
 	if body.Brief != nil {
 		brief := strings.TrimSpace(*body.Brief)
 		if n := len([]rune(brief)); n > guideBriefMax {
-			return nil, jsonapi.BadRequest(fmt.Sprintf("the writing brief is %d characters; keep it to %d, it rides on every turn that writes this guide", n, guideBriefMax))
+			return nil, jsonapi.BadRequest(fmt.Sprintf("the writing brief is %d characters; keep it to %d, it rides on every turn that writes this document", n, guideBriefMax))
 		}
 		g.Brief = brief
 	}
@@ -709,7 +709,7 @@ func (T *Scribe) guideShareFor(c *jsonapi.Call) (Guide, string, promotion.Everyo
 		return Guide{}, "", promotion.EveryoneAsk{}, errNoGuide
 	}
 	if !CanManageShared(c.User, owner, RequestIsAdmin(c.R)) {
-		return Guide{}, "", promotion.EveryoneAsk{}, jsonapi.Forbidden("only the owner can change who this guide is shared with")
+		return Guide{}, "", promotion.EveryoneAsk{}, jsonapi.Forbidden("only the owner can change who this document is shared with")
 	}
 	return g, owner, guideEveryoneAsk(owner, g, RequestIsAdmin(c.R)), nil
 }
@@ -869,7 +869,7 @@ func (T *Scribe) handleRestore(c *jsonapi.Call, _ struct{}) (any, error) {
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("only this guide's owner or a maintainer can change it")
+		return nil, jsonapi.Forbidden("only this document's owner or a maintainer can change it")
 	}
 	revID := strings.TrimSpace(r.URL.Query().Get("rev"))
 	rev, ok := loadRevision(ownerUDB, id, revID)
@@ -942,7 +942,7 @@ func (T *Scribe) handleAudit(c *jsonapi.Call, _ struct{}) (any, error) {
 		return nil, errNoGuide
 	}
 	if !(CanManageShared(user, owner, RequestIsAdmin(r)) || wikiEditable(ownerUDB, g, owner, user)) {
-		return nil, jsonapi.Forbidden("only this guide's owner or a maintainer can change it")
+		return nil, jsonapi.Forbidden("only this document's owner or a maintainer can change it")
 	}
 	if len(g.Sections) == 0 {
 		return map[string]string{"report": "_This guide has no sections yet: nothing to check._"}, nil
@@ -1100,7 +1100,7 @@ func (T *Scribe) editableSection(c *jsonapi.Call) (Guide, int, Database, error) 
 		return Guide{}, 0, nil, err
 	}
 	if !canEdit {
-		return Guide{}, 0, nil, jsonapi.Forbidden("only this guide's owner or a maintainer can change it")
+		return Guide{}, 0, nil, jsonapi.Forbidden("only this document's owner or a maintainer can change it")
 	}
 	return g, idx, ownerUDB, nil
 }
@@ -1144,7 +1144,7 @@ func (T *Scribe) handleSectionMove(c *jsonapi.Call, _ struct{}) (any, error) {
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("only this guide's owner or a maintainer can change it")
+		return nil, jsonapi.Forbidden("only this document's owner or a maintainer can change it")
 	}
 	secs := g.sorted()
 	idx := -1
@@ -1179,7 +1179,7 @@ func (T *Scribe) handleSectionAdd(c *jsonapi.Call, body *struct {
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("only this guide's owner or a maintainer can change it")
+		return nil, jsonapi.Forbidden("only this document's owner or a maintainer can change it")
 	}
 	var title, markdown string
 	if body != nil {
@@ -1225,7 +1225,7 @@ func (T *Scribe) handleCollectionsSave(c *jsonapi.Call, body struct {
 		return nil, errNoGuide
 	}
 	if !canManage {
-		return nil, jsonapi.Forbidden("only the owner can change this guide's knowledge")
+		return nil, jsonapi.Forbidden("only the owner can change this document's knowledge")
 	}
 	g.Collections = body.Collections
 	saveGuide(ownerUDB, g) // not a content change — no revision snapshot
@@ -1290,7 +1290,7 @@ func (T *Scribe) handleReferencesSave(c *jsonapi.Call, body struct {
 		return nil, errNoGuide
 	}
 	if !canManage {
-		return nil, jsonapi.Forbidden("only the owner can change this guide's sources")
+		return nil, jsonapi.Forbidden("only the owner can change this document's sources")
 	}
 	sel := make([]ReferenceSelection, 0, len(body.References))
 	for _, id := range body.References {
@@ -1320,7 +1320,7 @@ func (T *Scribe) handleReferencesSave(c *jsonapi.Call, body struct {
 				if src, ok := loadGuide(ownerUDB, s.ItemID); ok {
 					name = firstNonEmpty(src.Title, name)
 				}
-				return nil, jsonapi.BadRequest(fmt.Sprintf("%q already distills from this guide, directly or through others: set one of them back to Consult first", name))
+				return nil, jsonapi.BadRequest(fmt.Sprintf("%q already distills from this document, directly or through others: set one of them back to Consult first", name))
 			}
 			from = append(from, s.ItemID)
 		}

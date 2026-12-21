@@ -285,7 +285,7 @@ func (T *Scribe) handleUpdateFromSources(c *jsonapi.Call, _ struct{}) (any, erro
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("Only this guide's owner or a maintainer can update it.")
+		return nil, jsonapi.Forbidden("Only this document's owner or a maintainer can update it.")
 	}
 	// The findings go to the owner's Curator, which is the one that files
 	// into the owner's guide.
@@ -347,7 +347,7 @@ const guideUpdateSourcesJS = `function(ctx){
       var texts = __TEXTS__;
       var qp = 'id=' + encodeURIComponent(gid);
       window.uiOpenSimpleModal({title:'Update From Linked Sources', width:'520px', mount: function(body, dlg){
-        body.appendChild(el('p', {class:'guide-kn-intro', text:'Guides set to Distill in Sources are read in full, and what this guide\u2019s brief needs from them goes to its Curator. The Author checks the sections against the other Sources and revises what has drifted.'}));
+        body.appendChild(el('p', {class:'guide-kn-intro', text:'Documents set to Distill in Sources are read in full, and what this document\u2019s brief needs from them goes to its Curator. The Author checks the sections against the other Sources and revises what has drifted.'}));
         var extra = el('input', {type:'text', placeholder:'e.g. only the Install section: the rest is still right'});
         extra.style.width = '100%'; extra.style.padding = '0.45rem 0.6rem'; extra.style.background = 'var(--bg-0)';
         extra.style.color = 'var(--text)'; extra.style.border = '1px solid var(--border)'; extra.style.borderRadius = '6px';
@@ -358,12 +358,12 @@ const guideUpdateSourcesJS = `function(ctx){
             .then(function(d){
               try { dlg.close(); dlg.remove(); } catch(e){}
               var names = (d && d.distilling) || [];
-              if (names.length) window.uiToast('Reading ' + names.join(', ') + ' in full for this guide: its Curator files what fits. On the Monitor while it runs.');
+              if (names.length) window.uiToast('Reading ' + names.join(', ') + ' in full for this document: its Curator files what fits. On the Monitor while it runs.');
               if (d && d.consult > 0) {
                 if (typeof window.uiComposeMessage !== 'function') { window.uiToast('No conversation on this page to ask the Author in.'); return; }
                 window.uiComposeMessage(text, {send: true});
               } else if (!names.length) {
-                window.uiAlert('This guide has no Sources to update from. Attach some in Sources: a guide there can be set to Distill.');
+                window.uiAlert('This guide has no Sources to update from. Attach some in Sources: a document there can be set to Distill.');
               }
             })
             .catch(function(err){ btn.disabled = false; btn.textContent = btn.dataset.label; window.uiAlert('Update failed: ' + (err && err.message || err)); });

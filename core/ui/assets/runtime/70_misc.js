@@ -94,9 +94,14 @@
       if (editToggle) {
         editBtn = el('button', {class: 'ui-wb-action-btn ui-wb-edit-btn', text: cfg.edit_label || 'Edit'});
         editBtn.disabled = true;
+        // While editing, the toggle keeps its own name, pressed, and closes
+        // the editor (asking first when there is a draft to lose). It read
+        // Cancel, beside the editor's own Cancel.
         editBtn.addEventListener('click', function() {
-          if (editing) { closeEditor(); renderRecord(lastRec); return; }
-          openEditor();
+          if (!editing) { openEditor(); return; }
+          var unsaved = editorTA && editorTA.value !== (editableText(lastRec) || '');
+          (unsaved ? window.uiConfirm('Close the editor? What you changed since the last Save goes.') : Promise.resolve(true))
+            .then(function(ok) { if (ok && editing) { closeEditor(); renderRecord(lastRec); } });
         });
         if (!editPlaced) actionBar.appendChild(editBtn);
       }
@@ -380,7 +385,7 @@
     function openEditor() {
       if (!cfg.edit_url || editableText(lastRec) === null) return;
       editing = true;
-      if (editBtn) { editBtn.textContent = 'Cancel'; editBtn.classList.add('active'); }
+      if (editBtn) { editBtn.classList.add('active'); editBtn.setAttribute('aria-pressed', 'true'); }
       viewerBody.innerHTML = '';
       var wrap = el('div', {class: 'ui-wb-edit'});
       var ta = el('textarea', {class: 'ui-wb-edit-ta', spellcheck: 'true'});
@@ -458,7 +463,7 @@
       editing = false;
       editorTA = null; editorSave = null;
       if (coauthor) { coauthor.destroy(); coauthor = null; }
-      if (editBtn) { editBtn.textContent = cfg.edit_label || 'Edit'; editBtn.classList.remove('active'); }
+      if (editBtn) { editBtn.classList.remove('active'); editBtn.setAttribute('aria-pressed', 'false'); }
     }
 
     // A picture dropped or pasted on the rendered document, with no editor
@@ -823,6 +828,14 @@
           });
         return;
       }
+      // A version's time as a person reads it ("3h ago, Dec 21, 7:31 AM"),
+      // the stored value on hover. One that is not a time is shown as given.
+      function histWhen(at) {
+        var t = at ? Date.parse(at) : NaN;
+        if (isNaN(t)) return at || '';
+        var d = new Date(t);
+        return relTime(at) + ', ' + d.toLocaleString([], {month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit'});
+      }
       if (a.kind === 'history') {
         fetch(url, {credentials: 'same-origin'})
           .then(function(r){ return r.ok ? r.json() : []; })
@@ -836,7 +849,7 @@
                 var row = el('div', {class: 'ui-wb-hist-row'});
                 row.appendChild(el('div', {class: 'ui-wb-hist-meta'}, [
                   el('span', {class: 'ui-wb-hist-note', text: it.note || '(change)'}),
-                  el('span', {class: 'ui-wb-hist-at', text: it.at || ''}),
+                  el('span', {class: 'ui-wb-hist-at', text: histWhen(it.at), title: it.at || ''}),
                 ]));
                 // Read a version without taking it. The usual reason to open
                 // history is that one section went missing and you want it

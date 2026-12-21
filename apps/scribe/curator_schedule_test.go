@@ -157,3 +157,44 @@ func TestTheCuratorSaysWhenItFilesOnItsOwn(t *testing.T) {
 		t.Errorf("all held last time: %q", got)
 	}
 }
+
+// Documents saved in the same second (an imported wiki's pages are) come back
+// in one order every time: by title, then id. They came back in the store's
+// order, which differed from one load to the next.
+func TestTheListOrderHoldsForDocumentsSavedTogether(t *testing.T) {
+	_, udb, _ := curatorWorld(t)
+	for _, g := range []Guide{{ID: "x", Title: "Charlie"}, {ID: "z", Title: "Alpha"}, {ID: "y", Title: "Bravo"}, {ID: "n", Title: "Newest"}} {
+		g.Owner, g.Updated = "alice", "2026-12-21T10:00:00Z"
+		if g.ID == "n" {
+			g.Updated = "2026-12-21T11:00:00Z"
+		}
+		udb.Set(guidesTable, g.ID, g)
+	}
+	var got []string
+	for _, g := range listGuides(udb) {
+		got = append(got, g.Title)
+	}
+	if strings.Join(got, ",") != "Newest,Alpha,Bravo,Charlie" {
+		t.Errorf("order: %v", got)
+	}
+}
+
+// The Curator's entries: a finding with no source says nothing of where it
+// came from, and why there is no Undo goes under the entry (never beside it,
+// where it squeezed the title on a phone), and not at all for a held one.
+func TestTheCuratorEntriesReadCleanly(t *testing.T) {
+	for _, want := range []string{
+		"o = String(o || '').replace(/^unattributed(, )?/, '');",
+		"if (fromLine(e.origin)) meta.push(fromLine(e.origin));",
+		"if (fromLine(f.origin)) meta.push(fromLine(f.origin));",
+		"} else if (e.undo_block && e.kind !== 'held') {",
+		"b.appendChild(el('div', {class:'gc-meta'}, ['No undo: ' + e.undo_block]));",
+	} {
+		if !strings.Contains(guideCuratorJS, want) {
+			t.Errorf("the Curator lacks %s", want)
+		}
+	}
+	if strings.Contains(guideCuratorJS, "row.appendChild(el('span', {class:'gc-blocked'}, [e.undo_block]))") {
+		t.Error("the no-undo reason is beside the entry again")
+	}
+}

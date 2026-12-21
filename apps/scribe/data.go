@@ -424,7 +424,17 @@ func listGuides(udb Database) []Guide {
 		}
 	}
 	markWikiPrivacy(out)
-	sort.SliceStable(out, func(i, j int) bool { return out[i].Updated > out[j].Updated })
+	// Saved in the same second (an imported wiki's pages are), the order
+	// was the store's, and differed from one load to the next.
+	sort.SliceStable(out, func(i, j int) bool {
+		if out[i].Updated != out[j].Updated {
+			return out[i].Updated > out[j].Updated
+		}
+		if out[i].Title != out[j].Title {
+			return out[i].Title < out[j].Title
+		}
+		return out[i].ID < out[j].ID
+	})
 	return out
 }
 

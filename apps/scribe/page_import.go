@@ -237,7 +237,7 @@ func (T *Scribe) handlePublishLink(c *jsonapi.Call, body struct {
 		return nil, errNoGuide
 	}
 	if !canEdit {
-		return nil, jsonapi.Forbidden("Only this guide's owner or a maintainer can change where it is published.")
+		return nil, jsonapi.Forbidden("Only this document's owner or a maintainer can change where it is published.")
 	}
 	var where string
 	for _, p := range importPlaces(r.Context(), user) {
