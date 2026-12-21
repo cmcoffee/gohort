@@ -114,4 +114,8 @@ func TestScribeOffersTheFullView(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"full_view":true`) {
 		t.Error("Scribe's workbench has no full view")
 	}
+	// Its own cap on the document would hold the full view's text narrower.
+	if !strings.Contains(guideDocCSS, ".ui-wb-full .guide-doc { max-width: none; }") {
+		t.Error("the document keeps its 760px cap in the full view")
+	}
 }

@@ -1201,13 +1201,17 @@ select:-webkit-autofill {
 @media (max-width: 700px) { .ui-wb-full-btn { display: none; } }
 /* In the full view the margins are free, so what is read by scanning rather
  * than by line (code, tables, pictures) may spread into them, up to half as
- * wide again as the measure and never past the viewer. Prose keeps the
- * measure: longer lines read worse, not better. Only as wide as the content:
+ * wide again as the measure and never past the viewer. Prose stays near the
+ * measure: much longer lines read worse, not better. Only as wide as the content:
  * a short code block or a small table stays on the text's edges, and a
  * picture keeps its own size. An app that wants them held to the measure
  * sets --wb-wide to it. Without container units the old cap stands. */
 @media (min-width: 701px) {
-  .ui-wb.ui-wb-full .ui-wb-viewer-body { container-type: inline-size; --wb-wide: calc(var(--wb-measure) * 1.5); }
+  /* The text gets a little more room too, about 105 characters a line
+   * against 90: with the page to itself a document is read more like one on
+   * a desk, and that is still short of where lines start losing the eye.
+   * An app sets --wb-full-measure to change it. */
+  .ui-wb.ui-wb-full .ui-wb-viewer-body { container-type: inline-size; --wb-measure: var(--wb-full-measure, 50rem); --wb-wide: calc(var(--wb-measure) * 1.5); }
   .ui-wb.ui-wb-full .ui-wb-md pre, .ui-wb.ui-wb-full .ui-wb-md table, .ui-wb.ui-wb-full .ui-wb-md img {
     position: relative; left: 50%; transform: translateX(-50%);
     max-width: min(var(--wb-wide), 100cqi);
