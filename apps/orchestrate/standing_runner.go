@@ -109,6 +109,14 @@ func (T *OrchestrateApp) runStanding(ctx context.Context, sa StandingAgent) Stan
 	if block := tnotes.block(); block != "" {
 		mission += "\n\n" + block
 	}
+	// How the last run of this schedule ended, when it did not end cleanly
+	// (failure_backoff.go). A stored schedule only: a delegation is a one-off
+	// with no earlier runs of its own.
+	if len(sa.DispatchedBy) == 0 {
+		if note := lastRunNote(sa.Owner, RunFilter{}.AboutStanding(sa.Name)); note != "" {
+			mission += "\n\n" + note
+		}
+	}
 	// Live-activity registration: a standing fire has no HTTP client, so
 	// without this it was invisible while running — only its completed
 	// RunRecord ever surfaced. Name prefers the schedule's own label

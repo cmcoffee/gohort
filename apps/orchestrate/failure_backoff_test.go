@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -244,5 +245,147 @@ func TestAScheduleWaitsForTheModelInsteadOfBackingOff(t *testing.T) {
 	standingFailureNote(errors.New("the agent is gone"), sa)
 	if cur, _ := GetStandingAgent(RootDB, "u", "digest"); cur.ConsecutiveFailures != 1 {
 		t.Errorf("another failure did not count: streak %d", cur.ConsecutiveFailures)
+	}
+}
+
+const lastRunHead = "[How the last run of this schedule went"
+
+// A run that completed with no failed calls leaves the next one nothing.
+func TestACleanRunLeavesTheNextOneNoNote(t *testing.T) {
+	r := RunRecord{Status: RunOK, Ended: time.Now(), Steps: []RunStep{{Name: "fetch_report", Result: "ok"}}}
+	if got := lastRunLine(r, time.UTC); got != "" {
+		t.Errorf("a clean run produced a note: %q", got)
+	}
+}
+
+// A run that recovered still hands on the calls it got wrong: the next run
+// makes the same call the same way otherwise.
+func TestARecoveredRunStillHandsOnItsFailedCalls(t *testing.T) {
+	r := RunRecord{Status: RunOK, Ended: time.Date(2026, 12, 20, 7, 0, 0, 0, time.UTC), Steps: []RunStep{
+		{Name: "fetch_report", Err: "missing required field \"range\""},
+		{Name: "post_summary", Result: "posted"},
+		{Name: "fetch_report", Err: "missing required field \"range\" again"},
+	}}
+	got := lastRunLine(r, time.UTC)
+	for _, want := range []string{lastRunHead, "2026-12-20 07:00", "fetch_report (2 times): missing required field \"range\"", "this task's notes"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the note is missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "post_summary") || strings.Contains(got, "again") || strings.Contains(got, "flagged") || strings.Contains(got, "it failed") {
+		t.Errorf("the note says more than the failed calls of a run that completed:\n%s", got)
+	}
+}
+
+// How a run ended comes from its status: a failure gives its error, a flagged
+// run the reason its summary leads with.
+func TestTheNoteSaysHowTheLastRunEnded(t *testing.T) {
+	failed := lastRunLine(RunRecord{Status: RunFailed, Err: "model unavailable\n  retry later", Summary: "Recurring fire errored"}, time.UTC)
+	if !strings.Contains(failed, "it failed: model unavailable retry later.") {
+		t.Errorf("a failed run's note does not give its error on one line:\n%s", failed)
+	}
+	flagged := lastRunLine(RunRecord{Status: RunAttention, Summary: "stopped early after 40 rounds, it used its rounds: cycle may be incomplete. " + strings.Repeat("digest ", 80)}, time.UTC)
+	if !strings.Contains(flagged, "it was flagged for attention: stopped early after 40 rounds") {
+		t.Errorf("a flagged run's note does not lead with its reason:\n%s", flagged)
+	}
+	if len(flagged) > 700 {
+		t.Errorf("a long summary was not cut: %d bytes", len(flagged))
+	}
+}
+
+// A run that failed many ways names a few and counts the rest.
+func TestTheNoteCapsTheFailedCalls(t *testing.T) {
+	var steps []RunStep
+	for _, n := range []string{"a", "b", "c", "d", "e", "f"} {
+		steps = append(steps, RunStep{Name: "tool_" + n, Err: "broke"})
+	}
+	got := failedCallsLine(steps)
+	if !strings.Contains(got, "tool_d: broke") || strings.Contains(got, "tool_e") || !strings.HasSuffix(got, "and 2 more") {
+		t.Errorf("the failed calls were not capped at %d: %q", lastRunFailedToolsShown, got)
+	}
+}
+
+// The note is read from the latest finished run of THIS schedule: another
+// schedule's failure is not its business, and a clean run ends it.
+func TestTheNoteReadsTheLatestRunOfThisSchedule(t *testing.T) {
+	root := depStores(t, "u")
+	saved := RootDB
+	RootDB = root
+	t.Cleanup(func() { RootDB = saved })
+	at := time.Now().Add(-time.Hour)
+	record := func(name string, status RunStatus, err string, offset time.Duration) {
+		RecordRun(RootDB, RunRecord{Owner: "u", Agent: name, Status: status, Err: err, Started: at.Add(offset), Ended: at.Add(offset + time.Minute)}.AboutStanding(name))
+	}
+	this := RunFilter{}.AboutStanding("nightly")
+	if got := lastRunNote("u", this); got != "" {
+		t.Errorf("a schedule with no runs got a note: %q", got)
+	}
+	record("nightly", RunFailed, "the feed was down", 0)
+	record("other", RunFailed, "not this one", 2*time.Minute)
+	record("nightly", RunRunning, "", 3*time.Minute)
+	got := lastRunNote("u", this)
+	if !strings.Contains(got, "the feed was down") || strings.Contains(got, "not this one") {
+		t.Errorf("the note is not this schedule's last finished run: %q", got)
+	}
+	record("nightly", RunOK, "", 4*time.Minute)
+	if got := lastRunNote("u", this); got != "" {
+		t.Errorf("a clean run did not end the note: %q", got)
+	}
+}
+
+// End to end on a recurring task: a fire that failed is in the next fire's
+// request, and a fire that worked ends it.
+func TestAFireIsToldHowTheLastOneEnded(t *testing.T) {
+	ff := newFireFixture(t, FakeTurn{Err: errors.New("model unavailable"), Repeat: true})
+	ff.fire(true)
+	next, ok := ff.successor()
+	if !ok {
+		t.Fatal("no armed successor to fire")
+	}
+	ff.llm = &FakeLLM{Turns: []FakeTurn{noteCall("checked"), {Content: "Posted.", Repeat: true}}}
+	orchRef.LLM = ff.llm
+	ff.p = next
+	ff.fire(true)
+	got := ff.request(0, "[SCHEDULED UPDATE: fire")
+	if !strings.Contains(got, lastRunHead) || !strings.Contains(got, "model unavailable") {
+		t.Fatalf("the fire after a failed one was not told how it ended:\n%s", got)
+	}
+
+	// The occurrence fired by hand is still queued beside the one it armed.
+	armed := false
+	for _, task := range ff.queued() {
+		var p orchUpdatePayload
+		if json.Unmarshal(task.Payload, &p) == nil && p.FireCount == next.FireCount+1 {
+			ff.p, armed = p, true
+		}
+	}
+	if !armed {
+		t.Fatal("no armed successor after the second fire")
+	}
+	calls := ff.llm.Calls()
+	ff.fire(true)
+	if got := ff.request(calls, "[SCHEDULED UPDATE: fire"); got == "" || strings.Contains(got, lastRunHead) {
+		t.Errorf("the fire after a clean one still carries the note:\n%s", got)
+	}
+}
+
+// End to end on a standing schedule: its run's prompt carries the note, and
+// a delegation, which has no runs of its own, does not.
+func TestAStandingRunIsToldHowTheLastOneEnded(t *testing.T) {
+	ff := newFireFixture(t, FakeTurn{Content: "Done.", Repeat: true})
+	sa := StandingAgent{Name: "nightly", Owner: "u", AgentID: ff.agent.ID, Mission: "Check the feed."}
+	RecordRun(RootDB, RunRecord{Owner: "u", Agent: sa.Name, Status: RunFailed, Err: "the feed was down", Started: time.Now().Add(-time.Hour), Ended: time.Now().Add(-time.Hour)}.AboutStanding(sa.Name))
+
+	orchRef.runStanding(t.Context(), sa)
+	if got := ff.request(0, sa.Mission); !strings.Contains(got, lastRunHead) || !strings.Contains(got, "the feed was down") {
+		t.Fatalf("the standing run was not told how its last run ended:\n%s", got)
+	}
+
+	calls := ff.llm.Calls()
+	delegated := sa
+	delegated.DispatchedBy = []string{"other-agent"}
+	orchRef.runStanding(t.Context(), delegated)
+	if got := ff.request(calls, sa.Mission); got == "" || strings.Contains(got, lastRunHead) {
+		t.Errorf("a delegation was handed the schedule's last run:\n%s", got)
 	}
 }

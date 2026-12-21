@@ -843,6 +843,14 @@ func (fr *fireRun) buildPrompt() {
 	if block := fr.tnotes.block(); block != "" {
 		fireContent += "\n\n" + block
 	}
+	// How the last run of this task ended, when it did not end cleanly
+	// (failure_backoff.go). Not on a task's wake: that delivers finished work
+	// and is no run of the schedule.
+	if !isTaskWake(p.Prompt) {
+		if note := lastRunNote(p.Username, RunFilter{Task: recurringName(p)}.AboutAgent(fr.agent.ID, "")); note != "" {
+			fireContent += "\n\n" + note
+		}
+	}
 	// The plan earlier runs left, or the ask to commit one (schedule_until.go).
 	if block := taskPlanBlock(p); block != "" {
 		fireContent += "\n\n" + block

@@ -183,3 +183,141 @@ func backoffNote(streak int, at time.Time, loc *time.Location) string {
 	return fmt.Sprintf(" Failed %d time(s) in a row, so the next run is backed off to %s: fix what the error names and it returns to its normal schedule on the first run that works.",
 		streak, at.In(loc).Format("Mon 2006-01-02 15:04"))
 }
+
+// ---- How the last run ended, told to the next one ----
+//
+// A run starts clean. A tool called wrong gets its error and, if it keeps
+// failing, a note (tool_failure_advice.go), but only inside that run: the
+// next morning's run makes the same call the same way, and a schedule that
+// keeps running out of rounds or keeps failing is told nothing about it. The
+// failures are on record (the run ledger keeps every run's ending and its
+// failed calls) and the Scheduler shows them to the owner; the run itself
+// never saw them.
+//
+// So the next run gets one line, read from the ledger when it starts: how
+// the last run ended, and the calls that failed in it. Nothing is stored for
+// this and nothing is written automatically. The line is rebuilt from the
+// latest run every time, so a clean run is the end of it, and what is worth
+// keeping beyond that is the run's to write in its task notes.
+
+// Caps on the line, so a run that failed a dozen different ways still reads
+// as one note and not as a log.
+const (
+	lastRunFailedToolsShown = 4
+	lastRunErrorChars       = 160
+	lastRunEndingChars      = 240
+)
+
+// lastRunNote is the note for a run of the schedule f selects, or "" when
+// the last run ended cleanly or there is none. Read from the ledger at start,
+// so the run this note is for has not been recorded yet.
+func lastRunNote(owner string, f RunFilter) string {
+	f.Limit = 3
+	for _, r := range ListRuns(RootDB, owner, f) {
+		if r.Status == RunRunning {
+			continue
+		}
+		full, ok := GetRun(RootDB, owner, r.ID)
+		if !ok {
+			return ""
+		}
+		return lastRunLine(full, UserLocation(owner))
+	}
+	return ""
+}
+
+// lastRunLine renders the note for one finished run. A run that completed
+// with no failed calls has nothing to say.
+func lastRunLine(r RunRecord, loc *time.Location) string {
+	ending := lastRunEnding(r)
+	failed := failedCallsLine(r.Steps)
+	if ending == "" && failed == "" {
+		return ""
+	}
+	when := r.Ended
+	if when.IsZero() {
+		when = r.Started
+	}
+	var b strings.Builder
+	b.WriteString("[How the last run of this schedule went")
+	if !when.IsZero() {
+		if loc == nil {
+			loc = time.UTC
+		}
+		b.WriteString(" (" + when.In(loc).Format("2006-01-02 15:04") + ")")
+	}
+	b.WriteString(":")
+	if ending != "" {
+		b.WriteString(" " + ending)
+	}
+	if failed != "" {
+		b.WriteString(" Calls that failed in it: " + failed + ".")
+	}
+	b.WriteString(" Do not repeat a failure whose cause you can see. If you work out what went wrong, put the fix in this task's notes so later runs have it.]")
+	return b.String()
+}
+
+// lastRunEnding says how a run that did not finish cleanly ended, from what
+// the ledger recorded. The summary of a flagged run leads with the reason, so
+// its start is the part kept.
+func lastRunEnding(r RunRecord) string {
+	switch r.Status {
+	case RunFailed:
+		why := oneLineError(firstNonEmpty(r.Err, r.Summary), lastRunEndingChars)
+		if why == "" {
+			return "it failed."
+		}
+		return "it failed: " + strings.TrimSuffix(why, ".") + "."
+	case RunAttention:
+		why := oneLineError(r.Summary, lastRunEndingChars)
+		if why == "" {
+			return "it was flagged for attention."
+		}
+		return "it was flagged for attention: " + strings.TrimSuffix(why, ".") + "."
+	}
+	return ""
+}
+
+// failedCallsLine lists the tools whose calls failed, in the order they first
+// failed, each with how often and its first error.
+func failedCallsLine(steps []RunStep) string {
+	type failure struct {
+		name  string
+		count int
+		err   string
+	}
+	var order []*failure
+	byName := map[string]*failure{}
+	for _, s := range steps {
+		name := strings.TrimSpace(s.Name)
+		if name == "" || strings.TrimSpace(s.Err) == "" {
+			continue
+		}
+		f := byName[name]
+		if f == nil {
+			f = &failure{name: name, err: oneLineError(s.Err, lastRunErrorChars)}
+			byName[name] = f
+			order = append(order, f)
+		}
+		f.count++
+	}
+	if len(order) == 0 {
+		return ""
+	}
+	var parts []string
+	for i, f := range order {
+		if i == lastRunFailedToolsShown {
+			parts = append(parts, fmt.Sprintf("and %d more", len(order)-i))
+			break
+		}
+		part := f.name
+		if f.count > 1 {
+			part += fmt.Sprintf(" (%d times)", f.count)
+		}
+		if f.err != "" {
+			part += ": " + f.err
+		}
+		parts = append(parts, part)
+	}
+	return strings.Join(parts, "; ")
+}
