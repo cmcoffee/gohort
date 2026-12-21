@@ -88,6 +88,20 @@ func (s systemOneStatus) line() string {
 	return fmt.Sprintf("Working: %s. The test question answered right at confidence %.2f in %d ms.", how, s.Conf, s.TookMS)
 }
 
+// short is the status as one short phrase, for a row with no room for
+// line's sentence (System Status): the section's Status says the rest.
+func (s systemOneStatus) short() string {
+	switch {
+	case s.Checking:
+		return "being checked"
+	case !s.OK:
+		return "unavailable (" + s.Err + ")"
+	case !s.Native:
+		return fmt.Sprintf("working, %d ms (first-token reading)", s.TookMS)
+	}
+	return fmt.Sprintf("working, %d ms", s.TookMS)
+}
+
 // systemOneProvider is what answers decisions: "" (off), a model, or a
 // connection.
 func systemOneProvider() string { return decide.Chosen() }
@@ -285,37 +299,96 @@ func systemOneChoices() []ui.SelectOption {
 		if _, _, isModel := systemOneModel(o.Value); isModel || o.Value == decide.ProviderServer {
 			continue // a connection named like a model would be read as the model
 		}
+		if _, isServer := serverChoice(o.Value); isServer {
+			continue
+		}
 		if ok, _, _ := decide.Privacy(o.Value); !ok && o.Value != saved {
 			continue
 		}
 		place(o)
 	}
-	out := []ui.SelectOption{{Value: "", Label: "Off"}, systemOneServerOption(saved)}
+	out := append([]ui.SelectOption{{Value: "", Label: "Off"}}, systemOneServerOptions(saved)...)
 	out = append(append(out, own...), allowed...)
 	return out
 }
 
-// systemOneServerOption is the decision server, offered as "vLLM" (as the
-// tiers' providers are named) and always: it is set up
-// by the fields it shows, so it is not found by asking. Once set, its status
-// is its help, and an address that is not private is marked as a model is.
-func systemOneServerOption(saved string) ui.SelectOption {
-	o := ui.SelectOption{Value: decide.ProviderServer, Label: "vLLM",
-		Help: "A vLLM server running a decision model (NVIDIA Nemotron Decision), at its own address: asked through its /v1/systemone only, never sent a chat."}
-	if !systemOneSet(decide.ProviderServer) {
-		return o
+// systemOneServer is a server that serves the System One API, offered under
+// its own name as the tiers' providers are: each is the decision server
+// (decide.ProviderServer) with its kind (decide.ServerKind), so the select
+// gives each a value of its own and the save keeps the two apart.
+type systemOneServer struct {
+	value, kind, label, address, help string
+}
+
+// systemOneServers are the servers System One may be answered by: those
+// with /v1/systemone. vLLM is the one tried with gohort; llama.cpp and
+// Ollama are built to their docs and marked so until one is.
+var systemOneServers = []systemOneServer{
+	{decide.ProviderServer, "vllm", "vLLM", "http://host:8000/v1",
+		"A vLLM server running a decision model (NVIDIA Nemotron Decision), at its own address: asked through its /v1/systemone only, never sent a chat."},
+	{"server_llamacpp", "llama.cpp", "llama.cpp (untested)", "http://host:8080/v1",
+		"A llama-server running a decision model (a ggml-org decision GGUF), asked through its /v1/systemone only. Built to llama.cpp's docs and not yet tried with gohort: Test tells you whether it answers."},
+	{"server_ollama", "ollama", "Ollama (untested)", "http://host:11434/v1",
+		"Ollama 0.35 or later running a decision model (Nimble, Tev1, Clef), asked through its /v1/systemone only. Built to Ollama's docs and not yet tried with gohort: Test tells you whether it answers."},
+}
+
+// name is the server as a person says it: its label, without the mark.
+func (s systemOneServer) name() string { return strings.TrimSuffix(s.label, " (untested)") }
+
+// serverChoice is the server a select value names, if it names one.
+func serverChoice(value string) (systemOneServer, bool) {
+	for _, s := range systemOneServers {
+		if s.value == value {
+			return s, true
+		}
 	}
-	if saved == decide.ProviderServer {
-		o.Help = currentSystemOne(decide.ProviderServer).line()
+	return systemOneServer{}, false
+}
+
+// keptServer is the kept decision server's entry, by its kind.
+func keptServer() systemOneServer {
+	k := decide.ServerKind()
+	for _, s := range systemOneServers {
+		if s.kind == k {
+			return s
+		}
 	}
-	switch ok, own, why := decide.Privacy(decide.ProviderServer); {
-	case !ok:
-		o.Label += " (not private: unavailable)"
-		o.Help = "Not used: " + why + "."
-	case !own:
-		o.Label += " (allowed: every model declared private)"
+	return systemOneServers[0]
+}
+
+// serverValues are the select's values for the servers, for ShowWhen.
+func serverValues() string {
+	v := make([]string, len(systemOneServers))
+	for i, s := range systemOneServers {
+		v[i] = s.value
 	}
-	return o
+	return strings.Join(v, "|")
+}
+
+// systemOneServerOptions are the servers, always offered: each is set up by
+// the fields it shows, so it is not found by asking. The kept one, once set,
+// has its status as its help, and an address that is not private is marked
+// as a model is.
+func systemOneServerOptions(saved string) []ui.SelectOption {
+	kept := keptServer()
+	var out []ui.SelectOption
+	for _, s := range systemOneServers {
+		o := ui.SelectOption{Value: s.value, Label: s.label, Help: s.help}
+		if s.kind == kept.kind && systemOneSet(decide.ProviderServer) {
+			if saved == decide.ProviderServer {
+				o.Help = currentSystemOne(decide.ProviderServer).line()
+			}
+			switch ok, own, why := decide.Privacy(decide.ProviderServer); {
+			case !ok:
+				o.Label += " (not private: unavailable)"
+				o.Help = "Not used: " + why + "."
+			case !own:
+				o.Label += " (allowed: every model declared private)"
+			}
+		}
+		out = append(out, o)
+	}
+	return out
 }
 
 func (a *AdminApp) registerSystemOneRoutes(sub *http.ServeMux) {
@@ -371,7 +444,11 @@ func systemOneConnection(choice string) string {
 func (a *AdminApp) handleSystemOne(c *jsonapi.Call) (any, error) {
 	p := systemOneProvider()
 	cfg, _ := decide.ServerConfig()
-	out := withValues(systemOneForm{Provider: p, ServerEndpoint: cfg.Endpoint, ServerModel: cfg.Model,
+	shown := p
+	if p == decide.ProviderServer {
+		shown = keptServer().value
+	}
+	out := withValues(systemOneForm{Provider: shown, ServerEndpoint: cfg.Endpoint, ServerModel: cfg.Model,
 		APIKeyFrom: tierKeyFrom(RootDB, systemOneTable, cfg)}, systemOneConnection(p), service.DecideChoice)
 	if kept := cfg.KeptKey(RootDB, systemOneTable); kept != "" {
 		out["_kept_key"] = kept
@@ -399,12 +476,14 @@ func (a *AdminApp) handleSystemOne(c *jsonapi.Call) (any, error) {
 // System One out (Decision Offloading's old Use setting) is set to ask it.
 func (a *AdminApp) handleSystemOneSave(c *jsonapi.Call, form withSettings[systemOneForm]) (any, error) {
 	p := strings.TrimSpace(form.Form.Provider)
-	if p == decide.ProviderServer {
+	if srv, ok := serverChoice(p); ok {
+		p = decide.ProviderServer
+		RootDB.Set(systemOneTable, decide.ServerKindKey, srv.kind)
 		// Chosen before its address is typed (the select saves first): kept,
 		// and unused until the address is set, Status saying so.
 		cfg := form.Form.serverConfig()
 		if own, why := ProviderLooksPrivate("vllm", cfg.Endpoint); cfg.Endpoint != "" && !own && !AllLLMsPrivate() {
-			return nil, jsonapi.BadRequest("Not private (" + why + "): System One sees what the checks see, so the vLLM server must be on this machine or its network, unless every model is declared private (Admin > Models)")
+			return nil, jsonapi.BadRequest("Not private (" + why + "): System One sees what the checks see, so the " + srv.name() + " server must be on this machine or its network, unless every model is declared private (Admin > Models)")
 		}
 		key := form.Form.keyChoice()
 		if err := key.check(cfg); err != nil {
@@ -454,7 +533,8 @@ func (a *AdminApp) handleSystemOneTest(c *jsonapi.Call, form withSettings[system
 	}
 	ctx := c.R.Context()
 	var st systemOneStatus
-	if p == decide.ProviderServer {
+	if srv, ok := serverChoice(p); ok {
+		p = decide.ProviderServer
 		cfg := form.Form.serverConfig()
 		m, err := decide.ServerLLM(cfg)
 		if err != nil {
@@ -464,7 +544,8 @@ func (a *AdminApp) handleSystemOneTest(c *jsonapi.Call, form withSettings[system
 			return testResultBody(false, "", "Not asked: it is not private ("+why+"), and only a private model may see what the checks see."), nil
 		}
 		kept, _ := decide.ServerConfig()
-		same := kept.Endpoint == cfg.Endpoint && kept.Model == cfg.Model && strings.TrimSpace(form.Form.APIKey) == ""
+		same := kept.Endpoint == cfg.Endpoint && kept.Model == cfg.Model && strings.TrimSpace(form.Form.APIKey) == "" &&
+			srv.kind == decide.ServerKind()
 		st = checkSystemOneOn(ctx, p, m, same && systemOneProvider() == p)
 	} else {
 		if conn := systemOneConnection(p); conn != "" {
@@ -506,24 +587,24 @@ func (a *AdminApp) handleSystemOneModels(c *jsonapi.Call, form systemOneForm) (a
 func systemOneSection() ui.Section {
 	fields := []ui.FormField{
 		{Field: "provider", Label: "Answered by", Type: "select", Options: systemOneChoices(),
-			Help:   "Off, vLLM (a server running a decision model), one of gohort's own models that answers System One, or a connection already made that does.",
-			Detail: "vLLM is a vLLM server running a decision model, asked through its /v1/systemone and never sent a chat. A model is offered once it answers a test question right, and only while it is private: System One sees what the checks see, messages and replies. A model or connection that is not private is offered only when every model is declared private (Admin > Models), and then marked. A connection's settings (its address, its model, a key) are set here below it."},
-		{Field: "server_endpoint", Label: "Server address", Type: "text", Placeholder: "http://host:8000/v1", SaveOnBlur: true,
-			ShowWhen: "provider:" + decide.ProviderServer,
-			Help:     "Where the vLLM server listens, ending in /v1. On this machine or its network: System One sees what the checks see."},
+			Help:   "Off, a server running a decision model (vLLM, llama.cpp, Ollama), one of gohort's own models that answers System One, or a connection already made that does.",
+			Detail: "vLLM, llama.cpp and Ollama are servers running a decision model, asked through their /v1/systemone and never sent a chat; llama.cpp and Ollama are built to their docs and marked untested until tried. A model is offered once it answers a test question right, and only while it is private: System One sees what the checks see, messages and replies. A model or connection that is not private is offered only when every model is declared private (Admin > Models), and then marked. A connection's settings (its address, its model, a key) are set here below it."},
+		{Field: "server_endpoint", Label: "Server address", Type: "text", Placeholder: "http://host:port/v1", SaveOnBlur: true,
+			ShowWhen: "provider:" + serverValues(),
+			Help:     "Where the server listens, ending in /v1: vLLM usually on port 8000, llama.cpp 8080, Ollama 11434. On this machine or its network: System One sees what the checks see."},
 		{Field: "server_model", Label: "Model", Type: "text", Placeholder: "its --served-model-name", SaveOnBlur: true,
-			ShowWhen:          "provider:" + decide.ProviderServer,
+			ShowWhen:          "provider:" + serverValues(),
 			SuggestionsSource: systemOneSource + "/models", SuggestionsLabel: "List models",
 			Help: "The name the server serves it as. List models asks the server."},
 		{Field: "api_key_from", Label: "API key from", Type: "select", Default: keyOwn,
-			ShowWhen:      "provider:" + decide.ProviderServer,
+			ShowWhen:      "provider:" + serverValues(),
 			OptionsSource: keystoreSource + "/choices?tier=1",
 			Help:          "Only for a server started with --api-key: a key kept under Services > Keystore, or one kept here.",
 			Detail:        "A key goes only to the address it was given for: change the address and give the key again."},
 		{Field: "api_key", Label: "API key", Type: "password", Placeholder: "(leave blank to keep current)", SaveOnBlur: true,
-			ShowWhen: "provider:" + decide.ProviderServer + ";api_key_from:" + keyOwn,
+			ShowWhen: "provider:" + serverValues() + ";api_key_from:" + keyOwn,
 			Help:     "Stored encrypted, for the address above, and sent as a bearer token."},
-		{Field: "_kept_key", Type: "readonly", Label: "Saved API key", ShowWhen: "provider:" + decide.ProviderServer + ";_kept_key"},
+		{Field: "_kept_key", Type: "readonly", Label: "Saved API key", ShowWhen: "provider:" + serverValues() + ";_kept_key"},
 	}
 	fields = append(fields, connectorSettingsFields(service.DecideChoice, "", "provider")...)
 	fields = append(fields, ui.FormField{Field: "_status", Label: "Status", Type: "readonly", ShowWhen: "provider"},
@@ -564,36 +645,44 @@ func systemOneSection() ui.Section {
 }
 
 // systemOneStatusRow is System One as System Status says it, with its state
-// (ok, warn or bad; "" when it is off). A decision model set as the Offload
-// model, which is not used, is said here only while nothing else answers
-// System One (the way a decision model was reached before): once something
-// does, System One is fine, and the leftover is the Offload card's to say.
+// (ok, warn or bad; "" when it is off, which reads "Disabled" in grey). A
+// decision model set as the Offload model, which is not used, is said here
+// only while System One is set to use the Offload model (the way a decision
+// model was reached before): otherwise the leftover is the Offload card's to
+// say.
 func systemOneStatusRow() (line, status string) {
-	_, initErr, _ := LiveJudgeLLM()
 	choice := decide.Chosen()
-	if initErr == decide.DecidesOnlyNote && (choice == "" || choice == decide.ProviderJudge) {
-		return "Not answered: the Offload model is a decision model, which answers only System One, so it is not used. Choose it under Models > System One, Answered by: vLLM, with its address and model; then clear the Offload model.", "bad"
+	if choice == "" {
+		// Off is a choice, not a fault: grey, whatever else is set.
+		return "Disabled", ""
+	}
+	if _, initErr, _ := LiveJudgeLLM(); initErr == decide.DecidesOnlyNote && choice == decide.ProviderJudge {
+		return "Not answered: the Offload model is a decision model. Choose vLLM under Models > System One.", "bad"
 	}
 	return systemOneChoiceStatus(choice)
 }
 
-// systemOneChoiceStatus is how choice is doing, for systemOneStatusRow.
+// systemOneChoiceStatus is how choice is doing, for systemOneStatusRow: one
+// short line, "vLLM: working, 97 ms", as a status row has room for.
 func systemOneChoiceStatus(choice string) (line, status string) {
 	if choice == "" {
-		return "Off: every check asks its full question.", ""
+		return "Disabled", ""
 	}
 	name := systemOneChoiceName(choice)
+	if n := []rune(name); strings.HasPrefix(name, "the ") {
+		name = strings.ToUpper(string(n[4:5])) + string(n[5:])
+	}
 	if until, why, resting := decide.Resting(); resting {
-		return fmt.Sprintf("Answered by %s, which failed (%s); checks skip it until %s.", name, why, until.Format("15:04")), "warn"
+		return fmt.Sprintf("%s: failed (%s), skipped until %s", name, why, until.Format("15:04")), "warn"
 	}
 	st := currentSystemOne(choice)
 	switch {
 	case st.Checking:
-		return "Answered by " + name + ". " + st.line(), "warn"
+		return name + ": " + st.short(), "warn"
 	case !st.OK:
-		return "Answered by " + name + ". " + st.line(), "bad"
+		return name + ": " + st.short(), "bad"
 	case !OffloadUses(MapSystemOne):
-		return "Answered by " + name + ", but switched off by an earlier Decision Offloading setting: save Models > System One to use it.", "warn"
+		return name + ": switched off by an earlier setting; save Models > System One", "warn"
 	}
-	return "Answered by " + name + ". " + st.line(), "ok"
+	return name + ": " + st.short(), "ok"
 }

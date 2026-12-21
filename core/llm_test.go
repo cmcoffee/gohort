@@ -1036,6 +1036,31 @@ func TestMLXIsALocalServer(t *testing.T) {
 	}
 }
 
+// LM Studio is a local server wherever MLX is, at its own default address
+// (1234), under its own name.
+func TestLMStudioIsALocalServer(t *testing.T) {
+	if !ProviderHasNativeTools("lmstudio") || !peerLendableProviders["lmstudio"] || !ProviderIsLocal("lmstudio") || !LocalDialect("lmstudio") {
+		t.Error("lmstudio is not treated as a local server everywhere llama.cpp is")
+	}
+	if ok, why := ProviderLooksPrivate("lmstudio", ""); !ok {
+		t.Errorf("LM Studio at its default address read as not private: %s", why)
+	}
+	llm, err := NewLLMFromConfig(LLMProviderConfig{Provider: "lmstudio", Model: "qwen/qwen3-8b"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	oc, ok := unwrapOpenAIClient(llm)
+	if !ok {
+		t.Fatal("lmstudio did not build the OpenAI-compatible client")
+	}
+	if oc.endpoint != "http://localhost:1234/v1" || oc.provider() != "lmstudio" || !oc.isLocal() || oc.vllm {
+		t.Errorf("endpoint %q tag %q local %v vllm %v", oc.endpoint, oc.provider(), oc.isLocal(), oc.vllm)
+	}
+	if ProviderTitle("lmstudio") != "LM Studio" {
+		t.Errorf("shown as %q", ProviderTitle("lmstudio"))
+	}
+}
+
 // unwrapOpenAIClient digs the OpenAI-compatible client out of the wrappers
 // NewLLMFromConfig puts around it.
 func unwrapOpenAIClient(l LLM) (*openAIClient, bool) {

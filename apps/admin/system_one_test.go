@@ -77,7 +77,7 @@ func TestSystemOneIsChosenUnderModels(t *testing.T) {
 	if systemOneProvider() != "" {
 		t.Error("a refused choice was stored")
 	}
-	if got := strings.Join(values(), " | "); got != "=Off | server=vLLM" {
+	if got := strings.Join(values(), " | "); got != "=Off | server=vLLM | server_llamacpp=llama.cpp (untested) | server_ollama=Ollama (untested)" {
 		t.Errorf("with no model that answers and no connection: %s", got)
 	}
 	if worker.Calls() == 0 || lead.Calls() != 0 {
@@ -110,7 +110,7 @@ func TestSystemOneIsChosenUnderModels(t *testing.T) {
 	conn("home-system-one", srv.URL+"/v1")
 	conn("far-system-one", "http://203.0.113.5/v1")
 	got := strings.Join(values(), " | ")
-	if !strings.HasPrefix(got, "=Off | server=vLLM | judge=Use the Offload model | home-system-one=") || strings.Contains(got, "far-system-one") ||
+	if !strings.HasPrefix(got, "=Off | server=vLLM | server_llamacpp=llama.cpp (untested) | server_ollama=Ollama (untested) | judge=Use the Offload model | home-system-one=") || strings.Contains(got, "far-system-one") ||
 		strings.Contains(got, "worker=") || strings.Contains(got, "lead=") || strings.Contains(got, "Add another") {
 		t.Errorf("the private choices: %s", got)
 	}
@@ -309,6 +309,95 @@ func TestADecisionServerIsSetUpUnderSystemOne(t *testing.T) {
 	}
 }
 
+// llama.cpp and Ollama are offered beside vLLM, each the decision server
+// with its kind: chosen by its own value, kept as the server and the kind,
+// read back as the value chosen, asked through /v1/systemone with the model
+// named (Ollama requires it) and with no label mass (neither sends one), and
+// named by its kind. A vLLM server's identity is as it was before kinds, so
+// its findings and mappings stand.
+func TestLlamaCppAndOllamaAnswerSystemOneAsServers(t *testing.T) {
+	saved := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = saved })
+	var models []string
+	chats := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/chat/completions") {
+			chats++
+		}
+		if !strings.HasSuffix(r.URL.Path, "/v1/systemone") {
+			http.Error(w, "no", 404)
+			return
+		}
+		var req struct {
+			Model string `json:"model"`
+		}
+		json.NewDecoder(r.Body).Decode(&req)
+		models = append(models, req.Model)
+		w.Write([]byte(`{"model":"nimble","answers":{"d":{"type":"choice","choice":"o00","probabilities":{"o00":0.97,"o01":0.03},"confidence":0.8}},"usage":{"input_tokens":90,"output_tokens":1}}`))
+	}))
+	defer srv.Close()
+	a := &AdminApp{db: RootDB}
+	sub := http.NewServeMux()
+	a.registerSystemOneRoutes(sub)
+	save := func(body string) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		sub.ServeHTTP(w, httptest.NewRequest("POST", "/"+systemOneSource, strings.NewReader(body)))
+		if w.Code >= 400 {
+			t.Fatalf("save %s: %d %s", body, w.Code, w.Body.String())
+		}
+	}
+	addr := srv.URL + "/v1"
+
+	save(`{"provider":"server"}`)
+	vllmID := decide.Identity(decide.ProviderServer)
+	if strings.Contains(vllmID, "vllm") {
+		t.Errorf("vLLM's identity changed with the kinds: %q", vllmID)
+	}
+	values := func() string {
+		var v []string
+		for _, o := range systemOneChoices() {
+			v = append(v, o.Value+"="+o.Label)
+		}
+		return strings.Join(v, " | ")
+	}
+	if got := values(); !strings.Contains(got, "server=vLLM | server_llamacpp=llama.cpp (untested) | server_ollama=Ollama (untested)") {
+		t.Errorf("the servers offered: %s", got)
+	}
+
+	for _, tc := range []struct{ value, kind, name string }{
+		{"server_llamacpp", "llama.cpp", "llama.cpp"},
+		{"server_ollama", "ollama", "Ollama"},
+	} {
+		save(`{"provider":"` + tc.value + `","server_endpoint":"` + addr + `","server_model":"nimble"}`)
+		if systemOneProvider() != decide.ProviderServer || decide.ServerKind() != tc.kind {
+			t.Fatalf("%s kept as %q, kind %q", tc.value, systemOneProvider(), decide.ServerKind())
+		}
+		got, _ := a.handleSystemOne(nil)
+		if g := got.(map[string]any); g["provider"] != tc.value {
+			t.Errorf("%s read back as %v", tc.value, g["provider"])
+		}
+		if id := decide.Identity(decide.ProviderServer); id == vllmID || !strings.Contains(id, tc.kind) {
+			t.Errorf("%s's identity %q is not its own", tc.value, id)
+		}
+		st := checkSystemOne(t.Context(), decide.ProviderServer)
+		if !st.OK || !st.Native {
+			t.Errorf("%s: %+v", tc.value, st)
+		}
+		if line, _ := systemOneStatusRow(); !strings.HasPrefix(line, tc.name+": working") {
+			t.Errorf("%s's status row: %q", tc.value, line)
+		}
+	}
+	if len(models) == 0 || models[len(models)-1] != "nimble" {
+		t.Errorf("the model was not named in the request: %q", models)
+	}
+	if chats != 0 {
+		t.Errorf("%d chat(s) reached the server", chats)
+	}
+}
+
 // System Status says what answers System One and how it is doing, and names
 // a decision model set as the Offload model, which is not used.
 func TestSystemStatusSaysHowSystemOneIs(t *testing.T) {
@@ -316,12 +405,12 @@ func TestSystemStatusSaysHowSystemOneIs(t *testing.T) {
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	t.Cleanup(func() { RootDB = saved; SetSharedJudgeLLM(nil, false, "", "") })
 	SetSharedJudgeLLM(nil, false, "", "")
-	if line, st := systemOneStatusRow(); st != "" || !strings.HasPrefix(line, "Off") {
+	if line, st := systemOneStatusRow(); st != "" || line != "Disabled" {
 		t.Errorf("off: %q %q", line, st)
 	}
 	RootDB.Set(systemOneTable, "provider", decide.ProviderServer)
 	RootDB.Set(systemOneTable, "status:"+decide.ProviderServer, systemOneStatus{Of: decide.Identity(decide.ProviderServer), At: time.Now(), Err: "connection refused"})
-	if line, st := systemOneStatusRow(); st != "bad" || !strings.Contains(line, "Answered by vLLM") || !strings.Contains(line, "connection refused") {
+	if line, st := systemOneStatusRow(); st != "bad" || !strings.HasPrefix(line, "vLLM: unavailable") || !strings.Contains(line, "connection refused") {
 		t.Errorf("a decision server that fails: %q %q", line, st)
 	}
 	RootDB.Set(systemOneTable, "status:"+decide.ProviderServer, systemOneStatus{Of: decide.Identity(decide.ProviderServer), At: time.Now(), OK: true, Native: true, Conf: 0.98, TookMS: 40})
@@ -332,12 +421,17 @@ func TestSystemStatusSaysHowSystemOneIs(t *testing.T) {
 	// answers: System One's own state, nothing more (the Offload card says
 	// the rest).
 	SetSharedJudgeLLM(nil, false, "", decide.DecidesOnlyNote)
-	if line, st := systemOneStatusRow(); st != "ok" || !strings.Contains(line, "Answered by vLLM") || strings.Contains(line, "Offload") {
+	if line, st := systemOneStatusRow(); st != "ok" || line != "vLLM: working, 40 ms" || strings.Contains(line, "Offload") {
 		t.Errorf("a decision model left as the Offload model: %q %q", line, st)
 	}
 	// Still the way System One is reached: nothing answers it.
 	RootDB.Set(systemOneTable, "provider", decide.ProviderJudge)
-	if line, st := systemOneStatusRow(); st != "bad" || !strings.Contains(line, "Not answered") || !strings.Contains(line, "Answered by: vLLM") {
+	if line, st := systemOneStatusRow(); st != "bad" || !strings.Contains(line, "Not answered") || !strings.Contains(line, "Choose vLLM") {
 		t.Errorf("a decision model as the Offload model, chosen for System One: %q %q", line, st)
+	}
+	// Off is grey, with the leftover too: off is a choice, not a fault.
+	RootDB.Set(systemOneTable, "provider", "")
+	if line, st := systemOneStatusRow(); st != "" || line != "Disabled" {
+		t.Errorf("off, with a decision model left as the Offload model: %q %q", line, st)
 	}
 }

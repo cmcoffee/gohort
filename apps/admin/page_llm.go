@@ -680,7 +680,7 @@ func judgeProviderOptions() []ui.SelectOption {
 	out := []ui.SelectOption{{Value: "", Label: "(use the worker)", Help: "The checks run on the worker model."}}
 	for _, o := range LLMProviderOptions(false) {
 		switch {
-		case o.Value == "ollama", o.Value == "llama.cpp", o.Value == "vllm", o.Value == "mlx":
+		case o.Value == "ollama", o.Value == "llama.cpp", o.Value == "vllm", o.Value == "mlx", o.Value == "lmstudio":
 		case o.Value == "openai":
 			o.Label = "OpenAI-compatible, at a local address"
 			o.Help = "A server on this network that speaks the OpenAI API: give its address below."

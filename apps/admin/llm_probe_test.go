@@ -41,6 +41,11 @@ func TestProbeTellsServersApart(t *testing.T) {
 	ollama := fakeModelServer(t, map[string]string{
 		"/api/version": `{"version":"0.9.0"}`,
 	})
+	// LM Studio's REST API lists what is downloaded and what is loaded.
+	lmstudio := fakeModelServer(t, map[string]string{
+		"/api/v1/models": `{"models":[{"type":"llm","key":"google/gemma-3-4b","loaded_instances":[]},{"type":"llm","key":"qwen/qwen3-8b","format":"gguf","loaded_instances":[{"id":"qwen/qwen3-8b","config":{"context_length":32768}}]}]}`,
+		"/v1/models":     `{"data":[{"id":"qwen/qwen3-8b","owned_by":"organization_owner"}]}`,
+	})
 	unknown := fakeModelServer(t, map[string]string{})
 
 	for _, c := range []struct {
@@ -52,6 +57,7 @@ func TestProbeTellsServersApart(t *testing.T) {
 		{"old llama.cpp", llamaOld + "/v1", serverProbe{Kind: "llama.cpp", Model: "local", Context: 32768}},
 		{"ollama", ollama, serverProbe{Kind: "ollama"}},
 		{"endpoint without /v1", vllm, serverProbe{Kind: "vllm", Model: "qwen (Qwen-27B-NVFP4)", Context: 204800}},
+		{"lm studio", lmstudio + "/v1", serverProbe{Kind: "lmstudio", Model: "qwen/qwen3-8b", Context: 32768}},
 		{"unknown", unknown + "/v1", serverProbe{}},
 		{"unreachable", "http://127.0.0.1:1/v1", serverProbe{}},
 	} {

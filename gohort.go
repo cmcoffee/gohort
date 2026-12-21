@@ -232,16 +232,19 @@ func main() {
 	}
 	LlamaCppBackendFunc = func() (string, string) {
 		cfg := dbcfg.llm()
-		// vLLM and MLX serve the same OpenAI-compatible API, so the proxy
-		// fronts them the same way.
-		if cfg.Provider != "llama.cpp" && cfg.Provider != "vllm" && cfg.Provider != "mlx" {
+		// vLLM, MLX and LM Studio serve the same OpenAI-compatible API, so
+		// the proxy fronts them the same way.
+		if cfg.Provider != "llama.cpp" && cfg.Provider != "vllm" && cfg.Provider != "mlx" && cfg.Provider != "lmstudio" {
 			return "", ""
 		}
 		ep := cfg.Endpoint
 		if ep == "" {
 			ep = "http://localhost:8080/v1"
-			if cfg.Provider == "vllm" {
+			switch cfg.Provider {
+			case "vllm":
 				ep = "http://localhost:8000/v1"
+			case "lmstudio":
+				ep = "http://localhost:1234/v1"
 			}
 		}
 		return ep, cfg.Model

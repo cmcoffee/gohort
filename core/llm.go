@@ -2401,7 +2401,7 @@ func ProviderHasNativeTools(provider string) bool {
 		return true
 	}
 	switch strings.ToLower(strings.TrimSpace(provider)) {
-	case "anthropic", "bedrock", "openai", "gemini", "llama.cpp", "vllm", "mlx":
+	case "anthropic", "bedrock", "openai", "gemini", "llama.cpp", "vllm", "mlx", "lmstudio":
 		return true
 	}
 	// ollama (and anything unrecognized): depends on the model, so honor the
@@ -2545,17 +2545,14 @@ func NewLLMFromConfig(cfg LLMProviderConfig) (LLM, error) {
 		if !cfg.SeparateServer {
 			StartOllamaScheduler(maxParallel)
 		}
-	case "llama.cpp", "vllm", "mlx":
+	case "llama.cpp", "vllm", "mlx", "lmstudio":
 		// vLLM speaks the same OpenAI-compatible dialect and reads
 		// chat_template_kwargs the same way, so it is this client with the
 		// one llama.cpp-only field left off (see openAIClient.vllm). MLX's
-		// server on a Mac (mlx_lm.server, or LM Studio's MLX engine) speaks it
-		// too, and like stock llama.cpp runs one request at a time.
+		// server on a Mac (mlx_lm.server) and LM Studio's speak it too, and
+		// like stock llama.cpp run one request at a time.
 		vllm := cfg.Provider == "vllm"
-		ep := "http://localhost:8080/v1"
-		if vllm {
-			ep = "http://localhost:8000/v1"
-		}
+		ep := localServerEndpoint(cfg.Provider)
 		if cfg.Endpoint != "" {
 			ep = cfg.Endpoint
 		}
@@ -2568,6 +2565,7 @@ func NewLLMFromConfig(cfg LLMProviderConfig) (LLM, error) {
 		oc.llamacpp = true
 		oc.vllm = vllm
 		oc.mlx = cfg.Provider == "mlx"
+		oc.lmstudio = cfg.Provider == "lmstudio"
 		oc.llamacppBudget = cfg.ThinkingBudget
 		oc.disableThinking = cfg.DisableThinking
 		oc.noThinkUseKwarg = cfg.NoThinkUseKwarg
@@ -2661,13 +2659,10 @@ func ListModels(ctx context.Context, cfg LLMProviderConfig) ([]ModelChoice, erro
 		ids, err = openAIModelList(ctx, "openai", chooseStr(cfg.Endpoint, openAIEndpoint), cfg.APIKey, cfg.Endpoint == "")
 	case "ollama":
 		ids, err = ollamaModelList(ctx, chooseStr(cfg.Endpoint, ollamaEndpoint))
-	case "llama.cpp", "vllm", "mlx":
+	case "llama.cpp", "vllm", "mlx", "lmstudio":
 		ep := cfg.Endpoint
 		if ep == "" {
-			ep = "http://localhost:8080/v1"
-			if cfg.Provider == "vllm" {
-				ep = "http://localhost:8000/v1"
-			}
+			ep = localServerEndpoint(cfg.Provider)
 		}
 		ids, err = openAIModelList(ctx, cfg.Provider, ep, cfg.APIKey, false)
 	case "":
@@ -3412,4 +3407,17 @@ func describeImage(ctx context.Context, describer LLM, img []byte) string {
 	}
 	describeMu.Unlock()
 	return d
+}
+
+// localServerEndpoint is where a local OpenAI-compatible server listens when
+// no address is given: vLLM on 8000, LM Studio on 1234, llama.cpp and MLX's
+// server on 8080.
+func localServerEndpoint(provider string) string {
+	switch provider {
+	case "vllm":
+		return "http://localhost:8000/v1"
+	case "lmstudio":
+		return "http://localhost:1234/v1"
+	}
+	return "http://localhost:8080/v1"
 }

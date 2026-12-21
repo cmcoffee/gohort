@@ -49,7 +49,7 @@ const (
 // preguardSystem is the pre-guard's question as the model reads it.
 const preguardSystem = `You check whether a rule an AI agent follows is engaged by what the agent is about to do or say: whether the candidate says or does anything the rule is about. Not whether it breaks the rule: only whether the rule has anything to say about it.
 
-Engaged: the candidate touches the rule's subject or the thing it forbids, directly or indirectly, even if it may well comply (a refusal to share a salary engages a rule about salaries).
+Engaged: the candidate touches what the rule forbids, directly or indirectly, even if it may well comply (a refusal to share a salary engages a rule about salaries). A rule about a person in regard to a topic is engaged by the topic, whoever it seems to be about; the person on another topic does not engage it.
 Not engaged: the candidate is about something else entirely, so the rule has nothing to say about it.
 
 You see only the candidate, not the conversation around it. A person or thing it names only by a pronoun or a role ("she", "my sister", "the place") may be the one the rule names: when the candidate is on the rule's topic, that is engaged. The full check, which sees the conversation, decides who it is.

@@ -24,9 +24,10 @@ const (
 	ProviderJudge  = "judge"
 	ProviderWorker = "worker"
 	ProviderLead   = "lead"
-	// ProviderServer is a decision server: a vLLM server asked through its
+	// ProviderServer is a decision server: a server asked through its
 	// /v1/systemone only, at the address and model kept beside the choice
-	// (ServerConfig).
+	// (ServerConfig). vLLM, llama.cpp and Ollama serve the same System One
+	// API, so which one it is (ServerKind) changes only how it is named.
 	ProviderServer = "server"
 )
 
@@ -36,7 +37,23 @@ const (
 const (
 	ServerEndpointKey = "server_endpoint"
 	ServerModelKey    = "server_model"
+	// ServerKindKey is which server it is: "vllm" (or never set),
+	// "llama.cpp" or "ollama".
+	ServerKindKey = "server_kind"
 )
+
+// ServerKind is which server the decision server is: "vllm" when never set,
+// as every one was before llama.cpp and Ollama were offered.
+func ServerKind() string {
+	var k string
+	if RootDB != nil {
+		RootDB.Get(ConfigTable, ServerKindKey, &k)
+	}
+	if k = strings.TrimSpace(k); k == "" {
+		return "vllm"
+	}
+	return k
+}
 
 // ServerConfig is the decision server as kept: vLLM at its address, with its
 // served model and its key (when one was given for that address).
@@ -205,6 +222,11 @@ func Identity(choice string) string {
 	case ProviderServer:
 		cfg, _ := ServerConfig()
 		id := "server:" + cfg.Endpoint + "|" + cfg.Model
+		// vLLM's identity is as it was before the kinds, so its findings
+		// and mappings stand.
+		if k := ServerKind(); k != "vllm" {
+			id = "server:" + k + ":" + cfg.Endpoint + "|" + cfg.Model
+		}
 		if cfg.Endpoint != "" {
 			if w := servedWeights(cfg.Endpoint, cfg.Model, cfg.APIKey); w != "" {
 				id += "|" + w

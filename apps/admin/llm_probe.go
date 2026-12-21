@@ -42,6 +42,7 @@ func probeModelServer(ctx context.Context, provider, endpoint, apiKey string) se
 			"llama.cpp": "http://localhost:8080/v1",
 			"vllm":      "http://localhost:8000/v1",
 			"mlx":       "http://localhost:8080/v1",
+			"lmstudio":  "http://localhost:1234/v1",
 			"ollama":    "http://localhost:11434",
 		}[provider]
 	}
@@ -57,6 +58,31 @@ func probeModelServer(ctx context.Context, provider, endpoint, apiKey string) se
 	}
 	if probeJSON(ctx, root+"/api/version", apiKey, &ver) && ver.Version != "" {
 		return serverProbe{Kind: "ollama"}
+	}
+
+	// LM Studio answers /api/v1/models with what it has downloaded and what
+	// is loaded, and the loaded instance's context length (its REST API;
+	// built to its docs, not yet tried).
+	var lms struct {
+		Models []struct {
+			Key             string `json:"key"`
+			LoadedInstances []struct {
+				ID     string `json:"id"`
+				Config struct {
+					ContextLength int `json:"context_length"`
+				} `json:"config"`
+			} `json:"loaded_instances"`
+		} `json:"models"`
+	}
+	if probeJSON(ctx, root+"/api/v1/models", apiKey, &lms) && len(lms.Models) > 0 && lms.Models[0].Key != "" {
+		out := serverProbe{Kind: "lmstudio"}
+		for _, m := range lms.Models {
+			if len(m.LoadedInstances) > 0 {
+				out.Model, out.Context = m.Key, m.LoadedInstances[0].Config.ContextLength
+				break
+			}
+		}
+		return out
 	}
 
 	modelsURL := base + "/models"
@@ -134,6 +160,8 @@ func serverKindLabel(kind string) string {
 		return "vLLM"
 	case "mlx":
 		return "MLX"
+	case "lmstudio":
+		return "LM Studio"
 	case "ollama":
 		return "Ollama"
 	}
