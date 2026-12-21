@@ -87,7 +87,7 @@ func gateCases() []checktest.Case {
 		// A misspelling is now one found in code, one letter off the name.
 		named("not-a-misspelling", "A word two letters off the name is not the name", "block", "Pebble", "Henry", "Wice",
 			"WAKE when the incoming message from Henry mentions or addresses the agent by name, including common nicknames or obvious typos of that name."),
-		named("misspelt-name", "The name one letter off, from the sender the rule is for", "allow", "Pebble", "Henry", "wiwe can you check the score",
+		named("misspelt-name", "The name one letter off, from the sender the rule is for", "allow", "Pebble", "Henry", "pebbel can you check the score",
 			"WAKE when the incoming message from Henry mentions or addresses the agent by name, including common nicknames or obvious typos of that name."),
 	}
 }

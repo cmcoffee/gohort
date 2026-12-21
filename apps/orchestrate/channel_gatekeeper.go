@@ -635,8 +635,8 @@ const nearNameMin = 4
 // nearName is the first word in text one letter off name (one missing, one
 // extra, one different, or two side by side swapped), ignoring case, as it is
 // written there; "" when none is, the name is shorter than nearNameMin, or the
-// word is the name itself. A name of several words is compared as one ("Wi
-// Wee" as "pebble").
+// word is the name itself. A name of several words is compared as one ("Mary
+// Ann" as "maryann").
 func nearName(text, name string) string {
 	want := []rune(strings.ToLower(strings.Join(strings.Fields(name), "")))
 	if len(want) < nearNameMin {

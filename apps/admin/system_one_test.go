@@ -19,7 +19,7 @@ import (
 // set: a model is offered once it answers the test question right, and only
 // while it is private; a connection that gives decisions is offered while
 // its address is private; with every model declared private the rest are
-// offered too, after, and marked; + Add another... ends the list. A finding is
+// offered too, after, and marked; nothing is added from here. A finding is
 // kept against what it was made on, asked again once that changes or a
 // failure has stood a while, and a choice that is not set up or not private
 // is refused.
@@ -77,7 +77,7 @@ func TestSystemOneIsChosenUnderModels(t *testing.T) {
 	if systemOneProvider() != "" {
 		t.Error("a refused choice was stored")
 	}
-	if got := strings.Join(values(), " | "); got != "=Off | server=A decision server (vLLM) | decide.choice=+ Add another..." {
+	if got := strings.Join(values(), " | "); got != "=Off | server=vLLM" {
 		t.Errorf("with no model that answers and no connection: %s", got)
 	}
 	if worker.Calls() == 0 || lead.Calls() != 0 {
@@ -110,8 +110,8 @@ func TestSystemOneIsChosenUnderModels(t *testing.T) {
 	conn("home-system-one", srv.URL+"/v1")
 	conn("far-system-one", "http://203.0.113.5/v1")
 	got := strings.Join(values(), " | ")
-	if !strings.HasPrefix(got, "=Off | server=A decision server (vLLM) | judge=Use the Offload model | home-system-one=") || strings.Contains(got, "far-system-one") ||
-		strings.Contains(got, "worker=") || strings.Contains(got, "lead=") || !strings.HasSuffix(got, "decide.choice=+ Add another...") {
+	if !strings.HasPrefix(got, "=Off | server=vLLM | judge=Use the Offload model | home-system-one=") || strings.Contains(got, "far-system-one") ||
+		strings.Contains(got, "worker=") || strings.Contains(got, "lead=") || strings.Contains(got, "Add another") {
 		t.Errorf("the private choices: %s", got)
 	}
 	SetAllLLMsPrivate(true)
@@ -265,7 +265,7 @@ func TestADecisionServerIsSetUpUnderSystemOne(t *testing.T) {
 	if decide.Model() != nil {
 		t.Error("a decision server with no address answers")
 	}
-	if got := checkSystemOne(t.Context(), decide.ProviderServer); got.OK || !strings.Contains(got.Err, "no address") {
+	if got := checkSystemOne(t.Context(), decide.ProviderServer); got.OK || !strings.Contains(got.Err, "no server address") {
 		t.Errorf("a decision server with no address: %+v", got)
 	}
 
@@ -280,7 +280,7 @@ func TestADecisionServerIsSetUpUnderSystemOne(t *testing.T) {
 		t.Errorf("Test of the form's decision server: %+v", out)
 	}
 	var st systemOneStatus
-	if RootDB.Get(systemOneTable, "status:"+decide.ProviderServer, &st); st.OK || !strings.Contains(st.Err, "no address") {
+	if RootDB.Get(systemOneTable, "status:"+decide.ProviderServer, &st); st.OK || !strings.Contains(st.Err, "no server address") {
 		t.Errorf("an unsaved Test was kept as the choice's finding: %+v", st)
 	}
 
@@ -321,7 +321,7 @@ func TestSystemStatusSaysHowSystemOneIs(t *testing.T) {
 	}
 	RootDB.Set(systemOneTable, "provider", decide.ProviderServer)
 	RootDB.Set(systemOneTable, "status:"+decide.ProviderServer, systemOneStatus{Of: decide.Identity(decide.ProviderServer), At: time.Now(), Err: "connection refused"})
-	if line, st := systemOneStatusRow(); st != "bad" || !strings.Contains(line, "the decision server") || !strings.Contains(line, "connection refused") {
+	if line, st := systemOneStatusRow(); st != "bad" || !strings.Contains(line, "Answered by vLLM") || !strings.Contains(line, "connection refused") {
 		t.Errorf("a decision server that fails: %q %q", line, st)
 	}
 	RootDB.Set(systemOneTable, "status:"+decide.ProviderServer, systemOneStatus{Of: decide.Identity(decide.ProviderServer), At: time.Now(), OK: true, Native: true, Conf: 0.98, TookMS: 40})
@@ -329,14 +329,15 @@ func TestSystemStatusSaysHowSystemOneIs(t *testing.T) {
 		t.Errorf("a decision server that works: %q", st)
 	}
 	// A decision model left as the Offload model once the decision server
-	// answers: System One's own state, and the leftover to clear.
+	// answers: System One's own state, nothing more (the Offload card says
+	// the rest).
 	SetSharedJudgeLLM(nil, false, "", decide.DecidesOnlyNote)
-	if line, st := systemOneStatusRow(); st != "warn" || !strings.Contains(line, "the decision server") || !strings.Contains(line, "clear it under Models > Decision Offloading") || strings.Contains(line, "Not answered") {
+	if line, st := systemOneStatusRow(); st != "ok" || !strings.Contains(line, "Answered by vLLM") || strings.Contains(line, "Offload") {
 		t.Errorf("a decision model left as the Offload model: %q %q", line, st)
 	}
 	// Still the way System One is reached: nothing answers it.
 	RootDB.Set(systemOneTable, "provider", decide.ProviderJudge)
-	if line, st := systemOneStatusRow(); st != "bad" || !strings.Contains(line, "Not answered") || !strings.Contains(line, "A decision server") {
+	if line, st := systemOneStatusRow(); st != "bad" || !strings.Contains(line, "Not answered") || !strings.Contains(line, "Answered by: vLLM") {
 		t.Errorf("a decision model as the Offload model, chosen for System One: %q %q", line, st)
 	}
 }

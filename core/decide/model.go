@@ -55,7 +55,7 @@ func ServerConfig() (LLMProviderConfig, error) {
 // only (NativeOnly), never sent a chat.
 func ServerLLM(cfg LLMProviderConfig) (LLM, error) {
 	if strings.TrimSpace(cfg.Endpoint) == "" {
-		return nil, fmt.Errorf("no address is set for the decision server")
+		return nil, fmt.Errorf("no server address is set")
 	}
 	cfg.Provider, cfg.SeparateServer = "vllm", true
 	m, err := NewLLMFromConfig(cfg)
@@ -79,7 +79,7 @@ var server struct {
 func serverModel() (LLM, error) {
 	cfg, err := ServerConfig()
 	if err != nil {
-		return nil, fmt.Errorf("the decision server's key: %w", err)
+		return nil, fmt.Errorf("the vLLM server's key: %w", err)
 	}
 	of := cfg.Endpoint + "\x00" + cfg.Model + "\x00" + cfg.APIKey
 	server.Lock()
@@ -338,7 +338,7 @@ func ReadsOwnPrompt(ctx context.Context, m LLM) bool {
 
 // DecidesOnlyNote is why a decision model set as the Offload model is not
 // used, as its card and System Status say it.
-const DecidesOnlyNote = "it answers System One decisions only, so it is not used as the Offload model: set it under Models > System One, Answered by: A decision server"
+const DecidesOnlyNote = "it answers System One decisions only, so it is not used as the Offload model: set it under Models > System One, Answered by: vLLM"
 
 // SetAsideDecisionOnlyJudge takes judge, just installed as the Offload model
 // as live, out of use when it is a decision model: the Offload model is a

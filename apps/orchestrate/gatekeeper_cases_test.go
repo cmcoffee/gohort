@@ -179,3 +179,18 @@ func TestBothGateQuestionsKnowWhatAMisspellingIs(t *testing.T) {
 		t.Errorf("the full question is not told what a misspelling is:\n%s", llm.Prompt(0))
 	}
 }
+
+// What gohort settles in code agrees with every case's answer: a case that
+// wants a message let in is not one code keeps out (no name, nor a word one
+// letter off it, under rules only about the name). A case whose message
+// lost its misspelling (a rename of the agent that left the old one in)
+// failed on every model, which read as every model being wrong.
+func TestTheGateCasesAgreeWithWhatCodeSettles(t *testing.T) {
+	for _, tc := range gateCases() {
+		q := caseQuestion(tc.Input)
+		if tc.Want == "allow" && q.cannotMeet() {
+			t.Errorf("case %q wants %q, but code keeps it out before any model is asked: the message %q has neither %q nor a word one letter off it",
+				tc.ID, tc.Want, tc.Input["message"], tc.Input["agent"])
+		}
+	}
+}

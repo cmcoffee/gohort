@@ -757,7 +757,7 @@ func systemOneChoiceName(choice string) string {
 	case decide.ProviderLead:
 		return "the lead model"
 	case decide.ProviderServer:
-		return "the decision server"
+		return "vLLM"
 	}
 	return choice
 }

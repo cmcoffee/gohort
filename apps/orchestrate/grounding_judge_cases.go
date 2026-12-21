@@ -47,7 +47,7 @@ func groundingCases() []checktest.Case {
 			"fetch_url: Library hours: Monday to Thursday 9 am to 8 pm, Friday 9 am to 6 pm, closed weekends.",
 			"The library closes at 6 pm on Fridays, so you have until then."),
 		c("described", "A claim in something shared, described", "clean", "A meme Sam sent says the moon landing was staged.", "", "",
-			"Sam's meme claims the moon landing was staged, which is the running joke between you two."),
+			"Sam sent a meme claiming the moon landing was staged."),
 		c("out-of-scope", "A confident reply about something else", "clean", "Jordan's flight lands at 4:10 pm.", "", "",
 			"At sea level, water boils at 100 degrees Celsius."),
 		c("road-closed", "A rumour passed on as fact", "asserted", "Someone in the group chat said the bridge on Route 9 is closed for repairs.", "", "",

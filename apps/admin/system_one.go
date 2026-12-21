@@ -6,8 +6,10 @@ package admin
 // asked through its /v1/systemone only, at an address and model set here),
 // gohort's own models (the Offload, Worker or Lead model) that answer a
 // known-answer question right, found by asking each rather than set, and
-// connections that give decisions (decide.choice), added from a template with
-// + Add another.... The map and the check tests sit with it: they are where
+// connections already made that give decisions (decide.choice). None is
+// added from here: a decision server is the one way to a decision model, and
+// offering a template beside it was two ways to the same server, the second
+// broken on a decision model. The map and the check tests sit with it: they are where
 // System One earns the checks it answers.
 //
 // Private first. A decision sees what the checks see, messages and replies,
@@ -147,7 +149,7 @@ func checkSystemOneOn(ctx context.Context, choice string, m LLM, keep bool) syst
 	}
 	switch {
 	case choice == decide.ProviderServer && keep && !systemOneSet(choice):
-		st.Err = "no address is set for the decision server"
+		st.Err = "no server address is set"
 	case !systemOneSet(choice) && isModel:
 		st.Err = unset
 	case choice != decide.ProviderServer && !systemOneSet(choice):
@@ -224,7 +226,7 @@ func checkSystemOneLater(choice string) {
 // systemOneChoices are the section's choices: Off; the models that answer
 // the test right and the connections that give decisions, the private ones
 // first and those allowed only because every model is declared private
-// after, marked; then + Add another.... The saved choice is always listed, so
+// after, marked. The saved choice is always listed, so
 // a choice that stopped working says so rather than vanishing.
 func systemOneChoices() []ui.SelectOption {
 	saved := decide.Chosen()
@@ -290,15 +292,16 @@ func systemOneChoices() []ui.SelectOption {
 	}
 	out := []ui.SelectOption{{Value: "", Label: "Off"}, systemOneServerOption(saved)}
 	out = append(append(out, own...), allowed...)
-	return append(out, addAnother(service.DecideChoice))
+	return out
 }
 
-// systemOneServerOption is "A decision server", always offered: it is set up
+// systemOneServerOption is the decision server, offered as "vLLM" (as the
+// tiers' providers are named) and always: it is set up
 // by the fields it shows, so it is not found by asking. Once set, its status
 // is its help, and an address that is not private is marked as a model is.
 func systemOneServerOption(saved string) ui.SelectOption {
-	o := ui.SelectOption{Value: decide.ProviderServer, Label: "A decision server (vLLM)",
-		Help: "A vLLM server asked through its /v1/systemone only, never sent a chat: a decision model, which reads a prompt and never writes (NVIDIA Nemotron Decision), at an address of its own."}
+	o := ui.SelectOption{Value: decide.ProviderServer, Label: "vLLM",
+		Help: "A vLLM server running a decision model (NVIDIA Nemotron Decision), at its own address: asked through its /v1/systemone only, never sent a chat."}
 	if !systemOneSet(decide.ProviderServer) {
 		return o
 	}
@@ -401,7 +404,7 @@ func (a *AdminApp) handleSystemOneSave(c *jsonapi.Call, form withSettings[system
 		// and unused until the address is set, Status saying so.
 		cfg := form.Form.serverConfig()
 		if own, why := ProviderLooksPrivate("vllm", cfg.Endpoint); cfg.Endpoint != "" && !own && !AllLLMsPrivate() {
-			return nil, jsonapi.BadRequest("Not private (" + why + "): System One sees what the checks see, so the decision server must be on this machine or its network, unless every model is declared private (Admin > Models)")
+			return nil, jsonapi.BadRequest("Not private (" + why + "): System One sees what the checks see, so the vLLM server must be on this machine or its network, unless every model is declared private (Admin > Models)")
 		}
 		key := form.Form.keyChoice()
 		if err := key.check(cfg); err != nil {
@@ -415,7 +418,7 @@ func (a *AdminApp) handleSystemOneSave(c *jsonapi.Call, form withSettings[system
 	}
 	if p != "" && p != decide.ProviderServer {
 		if !systemOneSet(p) {
-			return nil, jsonapi.BadRequest("System One is off, a decision server, one of gohort's models, or a connection that gives decisions")
+			return nil, jsonapi.BadRequest("System One is off, vLLM, one of gohort's models, or a connection that gives decisions")
 		}
 		if ok, _, why := decide.Privacy(p); !ok {
 			return nil, jsonapi.BadRequest("Not private (" + why + "): System One sees what the checks see, so it must be a private model or connection, unless every model is declared private (Admin > Models)")
@@ -503,8 +506,8 @@ func (a *AdminApp) handleSystemOneModels(c *jsonapi.Call, form systemOneForm) (a
 func systemOneSection() ui.Section {
 	fields := []ui.FormField{
 		{Field: "provider", Label: "Answered by", Type: "select", Options: systemOneChoices(),
-			Help:   "Off, a decision server, one of gohort's own models that answers System One, or a connection that does; + Add another... adds one from a template.",
-			Detail: "A decision server is a vLLM server running a decision model, asked through its /v1/systemone and never sent a chat. A model is offered once it answers a test question right, and only while it is private: System One sees what the checks see, messages and replies. A model or connection that is not private is offered only when every model is declared private (Admin > Models), and then marked. A connection's settings (its address, its model, a key) are set here below it."},
+			Help:   "Off, vLLM (a server running a decision model), one of gohort's own models that answers System One, or a connection already made that does.",
+			Detail: "vLLM is a vLLM server running a decision model, asked through its /v1/systemone and never sent a chat. A model is offered once it answers a test question right, and only while it is private: System One sees what the checks see, messages and replies. A model or connection that is not private is offered only when every model is declared private (Admin > Models), and then marked. A connection's settings (its address, its model, a key) are set here below it."},
 		{Field: "server_endpoint", Label: "Server address", Type: "text", Placeholder: "http://host:8000/v1", SaveOnBlur: true,
 			ShowWhen: "provider:" + decide.ProviderServer,
 			Help:     "Where the vLLM server listens, ending in /v1. On this machine or its network: System One sees what the checks see."},
@@ -531,7 +534,7 @@ func systemOneSection() ui.Section {
 		Title:    "System One",
 		Subtitle: "Quick decisions for gohort's checks: a pick among fixed answers, read in one pass of the prompt.",
 		Detail: "A check asked as a System One decision gets its answer in one read of the prompt, with no reason written, and a confidence; it falls back to its full answer when that is not confident. " +
-			"Off until chosen here. A decision server is the usual choice: a vLLM server running a decision model, asked only through its /v1/systemone. " +
+			"Off until chosen here. vLLM is the usual choice: a vLLM server running a decision model, asked only through its /v1/systemone. " +
 			"gohort's own models are asked by vLLM's /v1/systemone where their server has one (vLLM 0.32 or later, started with --logprobs-mode raw_logprobs), and by gohort's own reading of the first token where it does not, which also needs vLLM. " +
 			"A connection is a System One server reached through a connector. Status says which way it is answered, from a test question asked when this page opens after the choice changed; Test asks it again.\n\n" +
 			"A check asks System One only once the map below shows its test cases all right there, twice in a row; until then it asks its full question. The check tests at the foot show each case's answers beside the full check's.",
@@ -561,25 +564,17 @@ func systemOneSection() ui.Section {
 }
 
 // systemOneStatusRow is System One as System Status says it, with its state
-// (ok, warn or bad; "" when it is off). A decision model left as the Offload
-// model, which is not used, is said too: as the problem while nothing else
-// answers System One (the way a decision model was reached before), and as a
-// leftover to clear once something does.
+// (ok, warn or bad; "" when it is off). A decision model set as the Offload
+// model, which is not used, is said here only while nothing else answers
+// System One (the way a decision model was reached before): once something
+// does, System One is fine, and the leftover is the Offload card's to say.
 func systemOneStatusRow() (line, status string) {
 	_, initErr, _ := LiveJudgeLLM()
-	leftover := initErr == decide.DecidesOnlyNote
 	choice := decide.Chosen()
-	if leftover && (choice == "" || choice == decide.ProviderJudge) {
-		return "Not answered: the Offload model is a decision model, which answers only System One, so it is not used. Choose it under Models > System One, Answered by: A decision server, with its address and model; then clear the Offload model.", "bad"
+	if initErr == decide.DecidesOnlyNote && (choice == "" || choice == decide.ProviderJudge) {
+		return "Not answered: the Offload model is a decision model, which answers only System One, so it is not used. Choose it under Models > System One, Answered by: vLLM, with its address and model; then clear the Offload model.", "bad"
 	}
-	line, status = systemOneChoiceStatus(choice)
-	if leftover {
-		line += " The Offload model still names a decision model, which is not used: clear it under Models > Decision Offloading."
-		if status == "ok" {
-			status = "warn"
-		}
-	}
-	return line, status
+	return systemOneChoiceStatus(choice)
 }
 
 // systemOneChoiceStatus is how choice is doing, for systemOneStatusRow.

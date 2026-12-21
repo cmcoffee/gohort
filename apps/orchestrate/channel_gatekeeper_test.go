@@ -321,8 +321,8 @@ func TestTheGateIsToldOfAMisspeltNameOnlyWhenThereIsOne(t *testing.T) {
 	if strings.Contains(plain, "obvious typo") || !strings.Contains(plain, "is only a word gohort says below is one letter off your name") || strings.Contains(plain, "in the new message is one letter off") {
 		t.Errorf("a message with no misspelt name:\n%s", plain)
 	}
-	near := asked(gateQuestion{Rules: rules, AgentName: "Pebble", Sender: "Henry", Message: "wiwe, you there?", NearName: "wiwe"})
-	if !strings.Contains(near, `the word "wiwe" in the new message is one letter off your name`) {
+	near := asked(gateQuestion{Rules: rules, AgentName: "Pebble", Sender: "Henry", Message: "pebbel, you there?", NearName: "pebbel"})
+	if !strings.Contains(near, `the word "pebbel" in the new message is one letter off your name`) {
 		t.Errorf("a misspelt name was not told:\n%s", near)
 	}
 

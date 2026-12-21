@@ -95,7 +95,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 			Title:     "Decision Offloading",
 			Subtitle:  "Advanced: a second chat model for gohort's full checks, so the worker spends its time on the agents.",
 			Collapsed: true,
-			Detail: "This is for full checks, the ones that write their answer. System One's quick decisions are set above, under System One; a decision model is set there too (a decision server), never here: it cannot write.\n\n" +
+			Detail: "This is for full checks, the ones that write their answer. System One's quick decisions are set above, under System One; a decision model is set there too (Answered by: vLLM), never here: it cannot write.\n\n" +
 				"What it is for. Around every turn gohort makes short checks of its own: the guardrail checks before input, each action and each reply, the tool-result scan, the turn and grounding judges, the image source check, the memory checks. " +
 				"On the worker, each one waits its turn behind the agents' rounds, and the agents' next round waits behind it. An Offload model is a second, usually smaller, chat model that answers the checks instead, so neither waits for the other.\n\n" +
 				"Who it fits. A deployment whose worker is a hosted API: the checks stop being paid calls, and what they read stays on your hardware. A deployment with a second GPU or a spare machine (a small model there, such as a 4B or 9B), or a peer that lends a model. " +
