@@ -5,11 +5,9 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"net"
 	"strings"
 	"sync"
 	"sync/atomic"
-	"syscall"
 	"testing"
 	"time"
 
@@ -585,164 +583,21 @@ func TestALeadThatRecoversSaysSo(t *testing.T) {
 	}
 }
 
-// A check registered as a judge call goes to the Judge model when one is set,
-// by its route key or, without one, its caller; anything else stays on the
-// worker. A check switched off, a check with pictures for a judge that does
-// not read them, a lead call, and every check for a while after the judge
-// fails one (that one served by the worker instead) stay on the worker too.
-func TestChecksRunOnTheJudgeModel(t *testing.T) {
-	savedDB := RootDB
+// A check, however the map stands, is answered by the worker: the Offload
+// model that once took checks off it is retired (0.9.1227), so the worker
+// handle sends a mapped, switched-on check to the worker like any call.
+func TestAMappedCheckIsAnsweredByTheWorker(t *testing.T) {
+	savedDB, prevGate := RootDB, JudgeMapGate
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	prevW, prevL := SharedWorkerLLM(), SharedLeadLLM()
 	worker := &FakeLLM{Turns: []FakeTurn{{Content: "worker", Repeat: true}}}
-	judge := &FakeLLM{Turns: []FakeTurn{{Content: "judge", Repeat: true}}}
 	SetSharedLLMs(worker, nil)
-	SetSharedJudgeLLM(judge, false, "judge-model", "")
-	prevGate := JudgeMapGate
-	mapped := map[string]bool{"test.check": true, "test.caller_check": true}
-	JudgeMapGate = func(key, tier string) bool { return tier == MapJudge && mapped[key] }
-	t.Cleanup(func() {
-		RootDB = savedDB
-		SetSharedLLMs(prevW, prevL)
-		SetSharedJudgeLLM(nil, false, "", "")
-		JudgeMapGate = prevGate
-	})
-	RegisterJudgeCall(JudgeCall{Key: "test.check", Label: "A check"})
-	RegisterJudgeCall(JudgeCall{Key: "test.caller_check", Label: "A check by caller"})
-	h := ReloadableWorkerLLM()
-	ask := func(msgs []Message, opts ...ChatOption) string {
-		t.Helper()
-		resp, err := h.Chat(context.Background(), msgs, opts...)
-		if err != nil {
-			t.Fatalf("chat: %v", err)
-		}
-		return resp.Content
-	}
-	hi := []Message{{Role: "user", Content: "hi"}}
-
-	if got := ask(hi, WithRouteKey("test.check")); got != "judge" {
-		t.Errorf("a registered check went to the %s", got)
-	}
-	if resp, err := h.ChatStream(context.Background(), hi, func(string) {}, WithRouteKey("test.check")); err != nil || resp.Content != "judge" {
-		t.Errorf("a streamed check went elsewhere: %v %+v", err, resp)
-	}
-	if got := ask(hi, WithCaller("test.caller_check")); got != "judge" {
-		t.Errorf("a check named by its caller went to the %s", got)
-	}
-	if got := ask(hi, WithRouteKey("app.orchestrate.worker")); got != "worker" {
-		t.Errorf("an agent's own round went to the %s", got)
-	}
-	if got := ask(hi, WithRouteKey("test.check"), WithThink(true), WithEffort("low")); got != "worker" {
-		t.Errorf("a check that asks to think went to the %s", got)
-	}
-	if got := ask(hi, WithRouteKey("test.check"), WithThink(false)); got != "judge" {
-		t.Errorf("a check with thinking off went to the %s", got)
-	}
-	if got := ask([]Message{{Role: "user", Content: "look", Images: [][]byte{{1}}}}, WithRouteKey("test.check")); got != "worker" {
-		t.Errorf("a check with pictures, for a judge that does not read them, went to the %s", got)
-	}
-	if resp, _ := ReloadableLeadLLM().Chat(context.Background(), hi, WithRouteKey("test.check")); resp == nil || resp.Content != "worker" {
-		t.Errorf("a lead call (no lead set, so the worker) went elsewhere: %+v", resp)
-	}
-	// Not mapped (its cases not all right on this judge, or none), a check
-	// stays on the worker, switched on or not.
-	RegisterJudgeCall(JudgeCall{Key: "test.unmapped_check", Label: "A check the map has not given away"})
-	if got := ask(hi, WithRouteKey("test.unmapped_check")); got != "worker" {
-		t.Errorf("an unmapped check went to the %s", got)
-	}
-	// A question bigger than the judge is given goes to the worker.
-	if got := ask([]Message{{Role: "user", Content: strings.Repeat("word ", judgePromptLimit(judge)*2)}}, WithRouteKey("test.check")); got != "worker" {
-		t.Errorf("a long question went to the %s", got)
-	}
-	RootDB.Set(JudgeLLMTable, "off", []string{"test.check"})
-	if got := ask(hi, WithRouteKey("test.check")); got != "worker" || !JudgeCallOn("test.caller_check") {
-		t.Errorf("a check switched off went to the %s", got)
-	}
-	RootDB.Unset(JudgeLLMTable, "off")
-
-	// The judge fails: that check is served by the worker, and the next
-	// check goes straight to the worker, without trying the judge again.
-	failing := &FakeLLM{Turns: []FakeTurn{{Err: errors.New("connection refused"), Repeat: true}}}
-	SetSharedJudgeLLM(failing, false, "judge-model", "")
-	if got := ask(hi, WithRouteKey("test.check")); got != "worker" {
-		t.Errorf("a failed check was not served by the worker: %s", got)
-	}
-	tries := failing.Calls()
-	ask(hi, WithRouteKey("test.check"))
-	if failing.Calls() != tries {
-		t.Error("the judge was tried again straight after it failed")
-	}
-	if _, _, rest := LiveJudgeLLM(); !rest.After(time.Now()) {
-		t.Error("the judge's rest is not on record for the admin page")
-	}
-}
-
-// A registered check from a turn a person is waiting on goes first in the
-// local queue; the same check from background work, and an agent's own
-// round, keep their places.
-func TestACheckAPersonWaitsOnGoesFirst(t *testing.T) {
-	RegisterJudgeCall(JudgeCall{Key: "test.queue_check", Label: "A check"})
-	live := WithRunLane(context.Background(), LaneInteractive)
-	if !ollama.HasCheckPriority(checkPriority(live, ChatConfig{RouteKey: "test.queue_check"})) {
-		t.Error("a check in a turn a person waits on did not go first")
-	}
-	if !ollama.HasCheckPriority(checkPriority(live, ChatConfig{Caller: "test.queue_check"})) {
-		t.Error("a check named by its caller did not go first")
-	}
-	if ollama.HasCheckPriority(checkPriority(WithRunLane(context.Background(), LaneBackground), ChatConfig{RouteKey: "test.queue_check"})) {
-		t.Error("a background run's check went first")
-	}
-	if ollama.HasCheckPriority(checkPriority(live, ChatConfig{RouteKey: "app.orchestrate.worker"})) {
-		t.Error("an agent's own round went first")
-	}
-}
-
-// A judge that does not answer in its share of a check's time leaves the
-// rest to the worker: the check is answered inside its own deadline, not
-// timed out (a guardrail check that timed out on a busy judge failed closed
-// and blocked its action). The judge is then set aside.
-func TestASlowJudgeLeavesTimeForTheWorker(t *testing.T) {
-	savedDB := RootDB
-	RootDB = &DBase{Store: kvlite.MemStore()}
-	prevW, prevL := SharedWorkerLLM(), SharedLeadLLM()
-	never := make(chan struct{})
-	slow := &FakeLLM{Turns: []FakeTurn{{Content: "judge", Wait: never, Repeat: true}}}
-	worker := &FakeLLM{Turns: []FakeTurn{{Content: "worker", Repeat: true}}}
-	SetSharedLLMs(worker, nil)
-	SetSharedJudgeLLM(slow, false, "slow-judge", "")
-	prevGate := JudgeMapGate
 	JudgeMapGate = func(key, tier string) bool { return true }
-	t.Cleanup(func() {
-		close(never)
-		RootDB = savedDB
-		SetSharedLLMs(prevW, prevL)
-		SetSharedJudgeLLM(nil, false, "", "")
-		JudgeMapGate = prevGate
-	})
-	RegisterJudgeCall(JudgeCall{Key: "test.slow_check", Label: "A check"})
-
-	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
-	defer cancel()
-	began := time.Now()
-	resp, err := ReloadableWorkerLLM().Chat(ctx, []Message{{Role: "user", Content: "check"}}, WithRouteKey("test.slow_check"))
-	took := time.Since(began)
-	if err != nil || resp == nil || resp.Content != "worker" {
-		t.Fatalf("the check, with the judge silent: %v %+v", err, resp)
-	}
-	if took > 2*time.Second {
-		t.Errorf("the judge held the check %s of its 3s; its share is a third", took)
-	}
-	if _, _, rest := LiveJudgeLLM(); !rest.After(time.Now()) {
-		t.Error("a judge that ran out its share was not set aside")
-	}
-
-	// No deadline on the check: the judge still gets at most its cap.
-	if s, c := judgeShare(context.Background()); true {
-		d, ok := s.Deadline()
-		c()
-		if !ok || time.Until(d) > judgeShareMax {
-			t.Errorf("a check with no deadline gave the judge %v", time.Until(d))
-		}
+	t.Cleanup(func() { RootDB, JudgeMapGate = savedDB, prevGate; SetSharedLLMs(prevW, prevL) })
+	RegisterJudgeCall(JudgeCall{Key: "test.mapped", Label: "a mapped check"})
+	resp, err := ReloadableWorkerLLM().Chat(context.Background(), []Message{{Role: "user", Content: "hi"}}, WithRouteKey("test.mapped"))
+	if err != nil || resp.Content != "worker" {
+		t.Fatalf("a mapped check: %v %+v", err, resp)
 	}
 }
 
@@ -794,57 +649,52 @@ func TestChecksTakeASettledQuickAnswer(t *testing.T) {
 	}
 }
 
-// The Decision Offloading mode takes tiers out of what the map may use, and
-// only that: a check mapped to both tiers goes where the mode lets it, and
-// a mode never set, or not one of the modes, uses both.
+// A registered check from a turn a person is waiting on goes first in the
+// local queue; the same check from background work, and an agent's own
+// round, keep their places.
+func TestACheckAPersonWaitsOnGoesFirst(t *testing.T) {
+	RegisterJudgeCall(JudgeCall{Key: "test.queue_check", Label: "A check"})
+	live := WithRunLane(context.Background(), LaneInteractive)
+	if !ollama.HasCheckPriority(checkPriority(live, ChatConfig{RouteKey: "test.queue_check"})) {
+		t.Error("a check in a turn a person waits on did not go first")
+	}
+	if !ollama.HasCheckPriority(checkPriority(live, ChatConfig{Caller: "test.queue_check"})) {
+		t.Error("a check named by its caller did not go first")
+	}
+	if ollama.HasCheckPriority(checkPriority(WithRunLane(context.Background(), LaneBackground), ChatConfig{RouteKey: "test.queue_check"})) {
+		t.Error("a background run's check went first")
+	}
+	if ollama.HasCheckPriority(checkPriority(live, ChatConfig{RouteKey: "app.orchestrate.worker"})) {
+		t.Error("an agent's own round went first")
+	}
+}
+
+// The stored Decision Offloading mode takes System One out of what the map
+// may use, and only that; a mode never set, or not one of the modes, uses it.
 func TestTheOffloadModeCapsTheMap(t *testing.T) {
 	saved, prevGate := RootDB, JudgeMapGate
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	JudgeMapGate = func(key, tier string) bool { return key == "test.both" }
 	t.Cleanup(func() { RootDB, JudgeMapGate = saved, prevGate })
+	// System One's half of a stored mode is still read; nothing goes to the
+	// retired Offload model ("judge") under any mode.
 	cases := []struct {
-		mode      string
-		judge, s1 bool
+		mode string
+		s1   bool
 	}{
-		{"", true, true},
-		{"nonsense", true, true},
-		{OffloadBoth, true, true},
-		{OffloadSystemOne, false, true},
-		{OffloadModelOnly, true, false},
-		{OffloadOff, false, false},
+		{"", true},
+		{"nonsense", true},
+		{OffloadBoth, true},
+		{OffloadSystemOne, true},
+		{OffloadModelOnly, false},
+		{OffloadOff, false},
 	}
 	for _, c := range cases {
 		SetOffloadMode(c.mode)
-		if MappedTo("test.both", MapJudge) != c.judge || MappedTo("test.both", MapSystemOne) != c.s1 {
-			t.Errorf("mode %q: judge %v, System One %v; want %v, %v", c.mode,
-				MappedTo("test.both", MapJudge), MappedTo("test.both", MapSystemOne), c.judge, c.s1)
+		if MappedTo("test.both", "judge") || MappedTo("test.both", MapSystemOne) != c.s1 {
+			t.Errorf("mode %q: judge %v, System One %v; want false, %v", c.mode,
+				MappedTo("test.both", "judge"), MappedTo("test.both", MapSystemOne), c.s1)
 		}
-	}
-}
-
-// A check on the Offload model is tried once: any failure goes to the worker,
-// so retrying a refused connection only spent the check's time (1s, then 4s,
-// while a server restarted in a loop). The worker's own calls keep retrying.
-func TestTheOffloadModelIsTriedOnce(t *testing.T) {
-	refused := &net.OpError{Op: "dial", Net: "tcp", Err: syscall.ECONNREFUSED}
-	calls := 0
-	start := time.Now()
-	_, err := doWithRetry(context.Background(), 5, judgeOpts(nil), func() (*Response, error) {
-		calls++
-		return nil, refused
-	})
-	if err == nil || calls != 1 || time.Since(start) > time.Second {
-		t.Fatalf("calls %d in %s, err %v", calls, time.Since(start), err)
-	}
-	calls = 0
-	ctx, cancel := context.WithTimeout(context.Background(), 1500*time.Millisecond)
-	defer cancel()
-	doWithRetry(ctx, 5, nil, func() (*Response, error) {
-		calls++
-		return nil, refused
-	})
-	if calls < 2 {
-		t.Fatalf("an ordinary call stopped retrying a refused connection: %d call(s)", calls)
 	}
 }
 

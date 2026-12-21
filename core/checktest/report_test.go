@@ -52,7 +52,7 @@ func TestTheReportGivesTheMissesInFull(t *testing.T) {
 		"Unsure, not used, so no harm (1):\n- [Gate] A doubt, want allow: system one: block, ",
 		"wrong, unsure (confidence 0.60, needs 0.90)",
 		"Right on every model: 1 of 4 cases.",
-		"- Gate (gate): Offload model:",
+		"- Gate (gate): System One:",
 		strings.Repeat("r", reportInputClip) + "...\n",
 	} {
 		if !strings.Contains(got, want) {

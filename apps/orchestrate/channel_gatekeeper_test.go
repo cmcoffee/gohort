@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/decide"
 )
 
 // The gate judges a voice note by what was said, as it judges typed text. It
@@ -208,7 +209,7 @@ func TestTheGateAsksSystemOneFirst(t *testing.T) {
 	prevGate := JudgeMapGate
 	// The gate's System One form is mapped (its cases came out right).
 	JudgeMapGate = func(key, tier string) bool { return key == gatekeeperRoute && tier == MapSystemOne }
-	t.Cleanup(func() { RootDB = prevRoot; SetSharedJudgeLLM(nil, false, "", ""); JudgeMapGate = prevGate })
+	t.Cleanup(func() { RootDB = prevRoot; JudgeMapGate = prevGate })
 	SaveChannel(RootDB, Channel{ID: "c1", Owner: "u", Service: "imessage", Address: "chat-1", AgentID: df.agent.ID,
 		Gatekeeper: "Answer only questions about the weather."})
 	take := 0.95
@@ -219,17 +220,13 @@ func TestTheGateAsksSystemOneFirst(t *testing.T) {
 		fmt.Fprintf(w, `{"answers":{"d":{"probabilities":{"o00":%g,"o01":%g}}},"diagnostics":{"d":{"label_mass":1}}}`, take, 1-take)
 	}))
 	defer srv.Close()
-	judge, err := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Endpoint: srv.URL + "/v1", SeparateServer: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	SetSharedJudgeLLM(judge, false, "judge", "")
+	RootDB.Set(systemOneTable, decide.ServerEndpointKey, srv.URL+"/v1")
 	in := ChannelInbound{Owner: "u", AgentID: df.agent.ID, ChatID: "chat-1", SenderName: "Alice", Handle: "+15550100", Text: "will it rain tomorrow?"}
 
 	if df.app.channelGatekeeperAllow(t.Context(), in); asked != 0 {
 		t.Fatalf("System One was asked while off (%d asks)", asked)
 	}
-	RootDB.Set(systemOneTable, "provider", "judge")
+	RootDB.Set(systemOneTable, "provider", decide.ProviderServer)
 	before := df.llm.Calls()
 	if !df.app.channelGatekeeperAllow(t.Context(), in) || df.llm.Calls() != before || asked != 2 {
 		t.Errorf("a sure take-it-up: let through with %d full answers and %d System One asks, want 0 and 2", df.llm.Calls()-before, asked)

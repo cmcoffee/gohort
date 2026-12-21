@@ -708,7 +708,6 @@ var remapTiers = []struct {
 }{
 	{"models.remap.worker", "Worker", SharedWorkerLLM},
 	{"models.remap.lead", "Lead", SharedLeadLLM},
-	{"models.remap.offload", "Offload", JudgeLLM},
 }
 
 func init() {

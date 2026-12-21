@@ -212,8 +212,8 @@ func (T *Bridges) isLooping(ctx context.Context, lc loopCut) (bool, string) {
 }
 
 func init() {
-	// Listed for the Offload model: without a listing, the judge map could
-	// map the check to it and the call would never go there.
+	// Listed as a check, so the Check Map shows it with its switch and System
+	// One may be asked it first.
 	RegisterJudgeCall(JudgeCall{Key: loopCheckRoute, Label: "Loop check (Bridges)",
 		Help: "Whether a channel conversation whose agent has sent many replies quickly is stuck in a loop or still moving."})
 	checktest.Register(checktest.Check{

@@ -68,12 +68,12 @@ func TestTheMapIsEarnedTwiceAndLapses(t *testing.T) {
 	Register(echoCheck("reading", false, "yes"))
 	right := &FakeLLM{Turns: []FakeTurn{{Content: "yes", Repeat: true}}}
 	judge := func(id string, llm LLM) []Model {
-		return []Model{{Name: "judge", LLM: llm, Tier: MapJudge, Identity: id}}
+		return []Model{{Name: "judge", LLM: llm, Tier: testTier, Identity: id}}
 	}
 	// A model that says "yes" to everything gets the "no" case wrong.
 	Run(context.Background(), judge("j1", right))
-	if e, _ := MappingFor("scan"); e.Tiers[MapJudge].Clean != 0 || len(e.Tiers[MapJudge].Missed) != 1 {
-		t.Fatalf("a miss: %+v", e.Tiers[MapJudge])
+	if e, _ := MappingFor("scan"); e.Tiers[testTier].Clean != 0 || len(e.Tiers[testTier].Missed) != 1 {
+		t.Fatalf("a miss: %+v", e.Tiers[testTier])
 	}
 	if m := Missing(judge("j1", right)); len(m) != 0 {
 		t.Errorf("a check the judge missed is asked again: %v", m)
@@ -86,7 +86,7 @@ func TestTheMapIsEarnedTwiceAndLapses(t *testing.T) {
 	echo := &echoLLM{}
 	Run(context.Background(), judge("j2", echo))
 	e, _ := MappingFor("scan")
-	if r := e.Tiers[MapJudge]; r.Clean != 1 || r.mapped("j2") {
+	if r := e.Tiers[testTier]; r.Clean != 1 || r.mapped("j2") {
 		t.Fatalf("one clean run: %+v", r)
 	}
 	if m := Missing(judge("j2", echo)); len(m) != 1 {
@@ -94,26 +94,26 @@ func TestTheMapIsEarnedTwiceAndLapses(t *testing.T) {
 	}
 	Run(context.Background(), judge("j2", echo))
 	e, _ = MappingFor("scan")
-	if r := e.Tiers[MapJudge]; !r.mapped("j2") || r.mapped("j1") {
+	if r := e.Tiers[testTier]; !r.mapped("j2") || r.mapped("j1") {
 		t.Fatalf("two clean runs: %+v", r)
 	}
 	if m := Missing(judge("j2", echo)); len(m) != 0 {
 		t.Errorf("a mapped check is still missing: %v", m)
 	}
-	if r, _ := MappingFor("reading"); !r.Tiers[MapJudge].mapped("j2") {
+	if r, _ := MappingFor("reading"); !r.Tiers[testTier].mapped("j2") {
 		t.Errorf("the reading's results are not kept: %+v", r)
 	}
 
 	// The gate reads the identity the tier is now; a test model has none,
 	// so the gate is checked through its parts.
-	if !mapGateFor("scan", MapJudge, "j2") || mapGateFor("scan", MapJudge, "j1") {
+	if !mapGateFor("scan", testTier, "j2") || mapGateFor("scan", testTier, "j1") {
 		t.Error("the gate does not follow the model")
 	}
-	if mapGateFor("reading", MapJudge, "j2") {
+	if mapGateFor("reading", testTier, "j2") {
 		t.Error("a reading was given to the judge")
 	}
-	if !strings.Contains(Standing("reading", MapJudge), "kept on the worker") {
-		t.Errorf("a reading's standing: %q", Standing("reading", MapJudge))
+	if !strings.Contains(Standing("reading", testTier), "kept on the worker") {
+		t.Errorf("a reading's standing: %q", Standing("reading", testTier))
 	}
 
 	// The check changing (its cases, so its fingerprint) lapses it.
@@ -123,7 +123,7 @@ func TestTheMapIsEarnedTwiceAndLapses(t *testing.T) {
 	prints.mu.Lock()
 	prints.m = nil
 	prints.mu.Unlock()
-	if mapGateFor("scan", MapJudge, "j2") {
+	if mapGateFor("scan", testTier, "j2") {
 		t.Error("a changed check kept its mapping")
 	}
 	if m := Missing(judge("j2", echo)); len(m) != 1 {
@@ -237,13 +237,13 @@ func TestAFingerprintDoesNotRecurseThroughTheMap(t *testing.T) {
 		if asked > 5 {
 			t.Fatal("the fingerprint recursed through the map")
 		}
-		if mappedNow("self", MapJudge) {
+		if mappedNow("self", testTier) {
 			t.Error("a check counted as mapped while its fingerprint was being taken")
 		}
 		return inner(ctx, llm, tc)
 	}
 	Register(c)
-	saveMapping(Mapping{Key: "self", Fingerprint: "an-old-one", Tiers: map[string]TierResult{MapJudge: {Model: "j", Clean: 2}}})
+	saveMapping(Mapping{Key: "self", Fingerprint: "an-old-one", Tiers: map[string]TierResult{testTier: {Model: "j", Clean: 2}}})
 	if Fingerprint(c) == "" || asked != 1 {
 		t.Errorf("fingerprint taken with the check run %d times", asked)
 	}
@@ -254,13 +254,13 @@ func TestAFingerprintDoesNotRecurseThroughTheMap(t *testing.T) {
 func TestClearingTheMapSendsEverythingBack(t *testing.T) {
 	mapRegistry(t)
 	Register(echoCheck("scan", true, "yes"))
-	judge := []Model{{Name: "judge", LLM: &echoLLM{}, Tier: MapJudge, Identity: "j"}}
+	judge := []Model{{Name: "judge", LLM: &echoLLM{}, Tier: testTier, Identity: "j"}}
 	Run(context.Background(), judge)
 	Run(context.Background(), judge)
-	if !mapGateFor("scan", MapJudge, "j") {
+	if !mapGateFor("scan", testTier, "j") {
 		t.Fatal("setup: not mapped")
 	}
-	if n := ClearMap(); n != 1 || mapGateFor("scan", MapJudge, "j") || len(RootDB.Keys(mapTable)) != 0 {
+	if n := ClearMap(); n != 1 || mapGateFor("scan", testTier, "j") || len(RootDB.Keys(mapTable)) != 0 {
 		t.Errorf("after clearing %d: still mapped, or still stored", n)
 	}
 	if m := Missing(judge); len(m) != 1 {
@@ -298,3 +298,7 @@ func TestAFingerprintIsNotANoVerdict(t *testing.T) {
 		t.Errorf("a fingerprint rang the bell: %v", told)
 	}
 }
+
+// testTier is a map tier with nothing behind it but what a test gives it:
+// the map keeps a tier's results the same whatever the tier is.
+const testTier = "a tier"

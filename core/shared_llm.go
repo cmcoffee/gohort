@@ -301,17 +301,6 @@ type reloadableLLM struct {
 }
 
 func (r reloadableLLM) Chat(ctx context.Context, messages []Message, opts ...ChatOption) (*Response, error) {
-	if judge, key := r.judgeFor(messages, opts); judge != nil {
-		jctx, cancel := judgeShare(ctx)
-		resp, err := judge.Chat(jctx, messages, judgeOpts(r.withTierText(opts))...)
-		cancel()
-		if err == nil || ctx.Err() != nil {
-			r.record(ctx, resp)
-			logCacheUse(opts, resp)
-			return resp, err
-		}
-		judgeFailed(key, err)
-	}
 	llm := r.get()
 	if llm == nil {
 		return nil, noModelError()
@@ -329,17 +318,6 @@ func (r reloadableLLM) Chat(ctx context.Context, messages []Message, opts ...Cha
 }
 
 func (r reloadableLLM) ChatStream(ctx context.Context, messages []Message, handler StreamHandler, opts ...ChatOption) (*Response, error) {
-	if judge, key := r.judgeFor(messages, opts); judge != nil {
-		jctx, cancel := judgeShare(ctx)
-		resp, err := judge.ChatStream(jctx, messages, handler, judgeOpts(r.withTierText(opts))...)
-		cancel()
-		if err == nil || ctx.Err() != nil {
-			r.record(ctx, resp)
-			logCacheUse(opts, resp)
-			return resp, err
-		}
-		judgeFailed(key, err)
-	}
 	llm := r.get()
 	if llm == nil {
 		return nil, noModelError()
@@ -1027,22 +1005,12 @@ func holdForLaneWith(ctx context.Context, tier LLMTier, progress func(time.Durat
 // off that queue.
 //
 // A check is a worker call with a name (its route key, or its caller when
-// it has none) that registers as a judge call. The worker handle sends a
-// registered, switched-on check to the judge when one is set, and to the
-// worker as before when it is not, or when the judge has just failed: one
-// failure sets it aside for judgeRestFor, so a judge that is switched off
-// costs one timeout, not one per check. A check with pictures goes to the
-// judge only when the judge reads images, and a check that asks to think
-// goes to the worker (see judgeFor).
-//
-// Local or peer only: a check reads what the worker reads (the person's
-// messages, tool results, replies), so the judge is held to a model on
-// hardware this deployment controls (JudgePrivate), checked when it is saved
-// and again when it is built.
+// it has none) that registers as a judge call: the Check Map lists it, and
+// may give it to System One first (MapSystemOne). Its full answer is always
+// the worker's: the Offload model that once took it is retired (0.9.1227).
 
-// JudgeCall is one check that may run on the Judge model: Key is its route
-// key, or its caller when it has none; Label and Help say what it is on the
-// Judge model's list.
+// JudgeCall is one registered check: Key is its route key, or its caller
+// when it has none; Label and Help say what it is on the Check Map.
 type JudgeCall struct {
 	Key   string
 	Label string
@@ -1050,18 +1018,10 @@ type JudgeCall struct {
 }
 
 var judgeState struct {
-	mu          sync.RWMutex
-	llm         LLM
-	readsImages bool
-	live        string // what is running, for the admin page ("" when none)
-	initErr     string // why the configured judge did not build
-	restUntil   time.Time
-	calls       []JudgeCall
-	byKey       map[string]bool
+	mu    sync.RWMutex
+	calls []JudgeCall
+	byKey map[string]bool
 }
-
-// judgeRestFor is how long a judge that failed a call is passed over.
-const judgeRestFor = 3 * time.Minute
 
 // RegisterJudgeCall lists a check as one the Judge model may take. Called
 // from init(); a key registered twice keeps its first entry.
@@ -1086,8 +1046,8 @@ func JudgeCalls() []JudgeCall {
 }
 
 // JudgeCallOn reports whether check key is registered and not switched off
-// on the Judge model's list (JudgeLLMTable "off"). Every check is on until
-// switched off.
+// on the Check Map (JudgeLLMTable "off"). Every check is on until switched
+// off.
 func JudgeCallOn(key string) bool {
 	judgeState.mu.RLock()
 	registered := judgeState.byKey[key]
@@ -1095,131 +1055,10 @@ func JudgeCallOn(key string) bool {
 	return registered && OffloadAllowed(key)
 }
 
-// SetSharedJudgeLLM installs the Judge model (nil for none), whether it
-// reads images, and what it is as the admin page says it ("" for none).
-// initErr is why a configured judge did not build ("" when it did).
-func SetSharedJudgeLLM(llm LLM, readsImages bool, live, initErr string) {
-	judgeState.mu.Lock()
-	defer judgeState.mu.Unlock()
-	judgeState.llm, judgeState.readsImages = llm, readsImages
-	judgeState.live, judgeState.initErr = live, initErr
-	judgeState.restUntil = time.Time{}
-}
-
-// JudgeLLM is the Judge model itself, nil when none is set: for the check
-// tests (core/checktest), which run a check's cases on the judge directly
-// rather than through the worker handle's routing.
-func JudgeLLM() LLM {
-	judgeState.mu.RLock()
-	defer judgeState.mu.RUnlock()
-	return judgeState.llm
-}
-
-// LiveJudgeLLM is what the Judge model is running as, why a configured one
-// did not build, and until when it is passed over after a failure.
-func LiveJudgeLLM() (live, initErr string, restingUntil time.Time) {
-	judgeState.mu.RLock()
-	defer judgeState.mu.RUnlock()
-	return judgeState.live, judgeState.initErr, judgeState.restUntil
-}
-
-// JudgePrivate reports whether a provider and endpoint may serve as the
-// Judge model: a peer, or a model gohort reads as running on hardware this
-// deployment controls.
-func JudgePrivate(provider, endpoint string) (bool, string) {
-	if _, ok := PeerFromProvider(provider); ok {
-		return true, "a peer instance, which lends only its own local models"
-	}
-	return ProviderLooksPrivate(provider, endpoint)
-}
-
-// judgeFor is the Judge model, and the check's key, when this call is a
-// switched-on check the judge should take; nil to send it to the worker.
-func (r reloadableLLM) judgeFor(messages []Message, opts []ChatOption) (LLM, string) {
-	if r.lead {
-		return nil, ""
-	}
-	judgeState.mu.RLock()
-	judge, images, rest := judgeState.llm, judgeState.readsImages, judgeState.restUntil
-	judgeState.mu.RUnlock()
-	if judge == nil || time.Now().Before(rest) {
-		return nil, ""
-	}
-	var probe ChatConfig
-	for _, opt := range opts {
-		opt(&probe)
-	}
-	// A check goes to the judge only when it is on AND the judge map gives
-	// it to the judge: its cases were all right on this judge (core/checktest).
-	takes := func(k string) bool { return JudgeCallOn(k) && MappedTo(k, MapJudge) }
-	key := strings.TrimSpace(probe.RouteKey)
-	if !takes(key) {
-		key = strings.TrimSpace(probe.Caller)
-		if !takes(key) {
-			return nil, ""
-		}
-	}
-	if !images {
-		for _, m := range messages {
-			if len(m.Images) > 0 || len(m.Videos) > 0 {
-				return nil, ""
-			}
-		}
-	}
-	// A check that asks to think goes to the worker. The Judge model is a
-	// small model on a small card, quick at a short verdict and slow at a
-	// long reasoning: the turn judge's confirming reading thought for 2,582
-	// and 4,774 tokens there (43s and 78s), held up the checks behind it,
-	// and a reasoning budget did not bound it (vLLM ignores one). The
-	// readings that think are the rare, careful ones (a confirmation, a
-	// thorough guardrail), which is where the worker's larger model earns
-	// its place.
-	if probe.Think != nil && *probe.Think {
-		return nil, ""
-	}
-	// A big question goes to the worker. The map is earned on short cases,
-	// and a small judge reading a long tool output or a long list of notes
-	// is the call they never asked it.
-	if n, limit := EstimateMessagesTokens(messages)+EstimateTokens(probe.SystemPrompt), judgePromptLimit(judge); n > limit {
-		Debug("[judge] %s: a %d-token question is over the Offload model's %d, sent to the worker", key, n, limit)
-		return nil, ""
-	}
-	return judge, key
-}
-
-// tunableJudgePromptMax is the largest question, in tokens, a check may put
-// to the Judge model.
-const tunableJudgePromptMax = "tune_judge_prompt_max"
-
-func init() {
-	RegisterTunable(TunableSpec{Key: tunableJudgePromptMax, Category: "Model calls", Label: "Offload model: largest question (tokens)",
-		Help: "A check whose prompt is longer than this goes to the worker, not the Offload model.",
-		Detail: "The judge map is earned on short test cases, and a smaller model reading a long tool output or a long list of notes is the question those cases never asked it. " +
-			"Half the Offload model's context window is the limit whenever that is smaller.",
-		Kind: KindInt, Default: 6000, Min: 500, Max: 200000})
-}
-
-// judgePromptLimit is the largest question the Judge model is asked: the
-// tunable, or half its context window when that is smaller.
-func judgePromptLimit(judge LLM) int {
-	limit := TuneInt(tunableJudgePromptMax)
-	if limit <= 0 {
-		limit = 6000
-	}
-	if cs, ok := judge.(ContextSizer); ok {
-		if half := cs.ContextSize() / 2; half > 0 && half < limit {
-			limit = half
-		}
-	}
-	return limit
-}
-
-// The tiers a check can be mapped to, beside the worker every check falls
-// back to: the Judge model, and System One (core/decide).
-const (
-	MapJudge     = "judge"
-	MapSystemOne = "system one"
-)
+// MapSystemOne is the tier a check can be mapped to beside the worker every
+// check falls back to: System One (core/decide). The Offload model's tier
+// ("judge") is retired; mappings kept for it are left unread.
+const MapSystemOne = "system one"
 
 // JudgeMapGate reports whether check key is mapped to tier: its test cases
 // all came out right there, on the model that tier is now, for the check as
@@ -1234,8 +1073,8 @@ func MappedTo(key, tier string) bool {
 	return gate != nil && key != "" && OffloadUses(tier) && OffloadAllowed(key) && gate(key, tier)
 }
 
-// OffloadAllowed reports whether check key's switch on the judge map lets it
-// go to the Offload model or System One at all: on unless switched off,
+// OffloadAllowed reports whether check key's switch on the Check Map lets it
+// go to System One at all: on unless switched off,
 // except the warden pre-guard, off until switched on (PreguardRecord.On).
 func OffloadAllowed(key string) bool {
 	if key == PreguardRoute {
@@ -1253,11 +1092,12 @@ func OffloadAllowed(key string) bool {
 	return true
 }
 
-// The Decision Offloading modes: which tiers the map may give checks to.
-// A mode only ever takes a tier out. Check tests ask only the tiers the mode
-// uses (and the worker, which answers whatever is not offloaded); a tier
-// taken out keeps the mapping it had, so turning it back on uses that
-// mapping, and the next pass checks it is still current.
+// The Decision Offloading modes, as stored: which tiers the map may give
+// checks to. Decision Offloading is retired (0.9.1227) and its Offload model
+// with it, so only System One's half is read: a mode that left System One out
+// (off, or the Offload model alone) still does, until System One is saved,
+// which sets OffloadSystemOne. Check tests ask System One only while the
+// mode uses it; its kept mapping stays for when it does again.
 const (
 	OffloadBoth      = "both"
 	OffloadSystemOne = "system_one"
@@ -1289,56 +1129,17 @@ func SetOffloadMode(m string) {
 	}
 }
 
-// OffloadUses reports whether the mode lets checks go to tier.
+// OffloadUses reports whether the mode lets checks go to tier: System One
+// unless the mode left it out. No other tier is offloaded to.
 func OffloadUses(tier string) bool {
-	switch OffloadMode() {
-	case OffloadOff:
+	if tier != MapSystemOne {
 		return false
-	case OffloadSystemOne:
-		return tier == MapSystemOne
-	case OffloadModelOnly:
-		return tier == MapJudge
+	}
+	switch OffloadMode() {
+	case OffloadOff, OffloadModelOnly:
+		return false
 	}
 	return true
-}
-
-// judgeShareMax is the most time the Judge model is given for one check.
-const judgeShareMax = 20 * time.Second
-
-// judgeShare is the part of a check's time the Judge model may use: a third
-// of what is left of the check's deadline, at most judgeShareMax. The rest is
-// the worker's, should the judge not answer in time.
-//
-// The judge used to have the check's whole deadline, so a judge that was slow
-// (busy with a long reasoning on its small card) ran the check out of time
-// with nothing left to fall back on: a guardrail check timed out there and,
-// failing closed, blocked the action it was checking.
-func judgeShare(ctx context.Context) (context.Context, context.CancelFunc) {
-	share := judgeShareMax
-	if d, ok := ctx.Deadline(); ok {
-		if third := time.Until(d) / 3; third < share {
-			share = third
-		}
-	}
-	return context.WithTimeout(ctx, share)
-}
-
-// judgeOpts is a check's options as the Offload model gets them: tried once.
-// Any failure there already goes to the worker, so a retry only spends the
-// check's time. A server restarting in a loop refused every attempt and the
-// backoff (1s, then 4s) ran the check's share out before it fell back, about
-// 8s on each check, every time the rest below ran out.
-func judgeOpts(opts []ChatOption) []ChatOption {
-	return append(opts, WithMaxRetries(0))
-}
-
-// judgeFailed sets the judge aside for judgeRestFor after a failed call;
-// the call goes to the worker instead.
-func judgeFailed(key string, err error) {
-	judgeState.mu.Lock()
-	judgeState.restUntil = time.Now().Add(judgeRestFor)
-	judgeState.mu.Unlock()
-	Warn("[llm] the Offload model failed %s (%v): checks go to the worker for %s", key, err, judgeRestFor)
 }
 
 // checkPriority marks ctx so a check goes first in the local model queue
@@ -1356,7 +1157,7 @@ func checkPriority(ctx context.Context, cfg ChatConfig) context.Context {
 }
 
 // registeredCheck reports whether key names a registered check, switched
-// on for the Judge model or not.
+// on or not.
 func registeredCheck(key string) bool {
 	key = strings.TrimSpace(key)
 	if key == "" {

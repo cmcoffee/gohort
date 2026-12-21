@@ -42,8 +42,6 @@ import (
 const (
 	systemOneTable  = decide.ConfigTable
 	systemOneSource = "api/system-one"
-	// systemOneJudge is the provider "Use the Judge model".
-	systemOneJudge = decide.ProviderJudge
 	// systemOneRecheck is how long a failed check stands before the page
 	// asks again: a model that was down comes back with nothing changed.
 	systemOneRecheck = 10 * time.Minute
@@ -54,7 +52,6 @@ const (
 // systemOneModels are gohort's own models System One can use, in the order
 // offered.
 var systemOneModels = []struct{ value, label, unset string }{
-	{decide.ProviderJudge, "Use the Offload model", "no Offload model is set (Admin > Models > Decision Offloading)"},
 	{decide.ProviderWorker, "Use the Worker model", "no Worker model is set (Admin > Models)"},
 	{decide.ProviderLead, "Use the Lead model", "no separate Lead model is set (Admin > Models)"},
 }
@@ -102,6 +99,9 @@ func (s systemOneStatus) short() string {
 	return fmt.Sprintf("working, %d ms", s.TookMS)
 }
 
+// systemOneRetired is why a saved "Use the Offload model" answers nothing.
+const systemOneRetired = "the Offload model is retired: choose vLLM, another server, or one of gohort's models"
+
 // systemOneProvider is what answers decisions: "" (off), a model, or a
 // connection.
 func systemOneProvider() string { return decide.Chosen() }
@@ -124,8 +124,6 @@ func systemOneSet(choice string) bool {
 	case decide.ProviderServer:
 		cfg, _ := decide.ServerConfig()
 		return cfg.Endpoint != ""
-	case decide.ProviderJudge:
-		return JudgeLLM() != nil
 	case decide.ProviderWorker:
 		return SharedWorkerLLM() != nil
 	case decide.ProviderLead:
@@ -153,15 +151,12 @@ func checkSystemOneOn(ctx context.Context, choice string, m LLM, keep bool) syst
 	st := systemOneStatus{Of: systemOneIdentity(choice), At: time.Now()}
 	_, unset, isModel := systemOneModel(choice)
 	ok, _, why := decide.Privacy(choice)
-	if choice == decide.ProviderJudge && JudgeLLM() == nil {
-		if _, initErr, _ := LiveJudgeLLM(); initErr != "" {
-			unset = "the Offload model is not in use: " + initErr
-		}
-	}
 	if !keep {
 		ok = true
 	}
 	switch {
+	case choice == decide.ProviderJudge:
+		st.Err = systemOneRetired
 	case choice == decide.ProviderServer && keep && !systemOneSet(choice):
 		st.Err = "no server address is set"
 	case !systemOneSet(choice) && isModel:
@@ -309,6 +304,11 @@ func systemOneChoices() []ui.SelectOption {
 	}
 	out := append([]ui.SelectOption{{Value: "", Label: "Off"}}, systemOneServerOptions(saved)...)
 	out = append(append(out, own...), allowed...)
+	// A saved "Use the Offload model" stays listed, so the select shows it
+	// rather than reading Off, and says why it answers nothing.
+	if saved == decide.ProviderJudge {
+		out = append(out, ui.SelectOption{Value: saved, Label: "Use the Offload model (retired)", Help: systemOneRetired + "."})
+	}
 	return out
 }
 
@@ -509,7 +509,7 @@ func (a *AdminApp) handleSystemOneSave(c *jsonapi.Call, form withSettings[system
 	}
 	RootDB.Set(systemOneTable, "provider", p)
 	if p != "" && !OffloadUses(MapSystemOne) {
-		SetOffloadMode(offloadModeFor(OffloadUses(MapJudge), true))
+		SetOffloadMode(OffloadSystemOne)
 	}
 	acceptChanges(conn)
 	what := p
@@ -583,7 +583,7 @@ func (a *AdminApp) handleSystemOneModels(c *jsonapi.Call, form systemOneForm) (a
 }
 
 // systemOneSection is Models > System One: what answers it, then the map of
-// which checks it (and the Offload model) answer, then their test cases.
+// which checks it answers first, then their test cases.
 func systemOneSection() ui.Section {
 	fields := []ui.FormField{
 		{Field: "provider", Label: "Answered by", Type: "select", Options: systemOneChoices(),
@@ -626,15 +626,15 @@ func systemOneSection() ui.Section {
 				TestLabel:    "Test",
 				TestShowWhen: "provider",
 				TestLink:     &ui.FormLink{Label: "Test the checks ↓", Href: "#" + checkTestsAnchor},
-				Invalidate:   []string{"api/judge-llm/map", "api/judge-llm/mode"},
+				Invalidate:   []string{"api/judge-llm/map"},
 				Fields:       fields,
 			},
-			// Which checks System One (and the Offload model) answer, and
+			// Which checks System One answers first, and
 			// how each does on its cases: here, where they are earned.
 			ui.Subsection{
 				Title:    "Check Map",
-				Subtitle: "A check asks System One first, or goes to the Offload model, only once its test cases came out all right there twice in a row. Everything else stays on the worker. A row's switch keeps that check on the worker whatever the map says.",
-				Detail: "A mapping is kept against what earned it: System One's choice, the Offload model as it runs, and the check's own prompts. When any of those changes, that check goes back to the worker, and the map tests it again on its own a few minutes later. " +
+				Subtitle: "A check asks System One first only once its test cases came out all right there twice in a row. Everything else, and every full answer, stays on the worker. A row's switch keeps that check on the worker whatever the map says.",
+				Detail: "A mapping is kept against what earned it: System One's choice and the check's own prompts. When any of those changes, that check goes back to the worker, and the map tests it again on its own a few minutes later. " +
 					"A model that missed a case is not tested on it again until Map the checks (below) is pressed, so a check it cannot do does not cost a run every few minutes. " +
 					"A check with no test cases is never mapped.",
 				Body: judgeMapTable(),
@@ -646,18 +646,16 @@ func systemOneSection() ui.Section {
 
 // systemOneStatusRow is System One as System Status says it, with its state
 // (ok, warn or bad; "" when it is off, which reads "Disabled" in grey). A
-// decision model set as the Offload model, which is not used, is said here
-// only while System One is set to use the Offload model (the way a decision
-// model was reached before): otherwise the leftover is the Offload card's to
-// say.
+// saved "Use the Offload model", retired with it, answers nothing: said as
+// the fault it is, with what to do.
 func systemOneStatusRow() (line, status string) {
 	choice := decide.Chosen()
 	if choice == "" {
 		// Off is a choice, not a fault: grey, whatever else is set.
 		return "Disabled", ""
 	}
-	if _, initErr, _ := LiveJudgeLLM(); initErr == decide.DecidesOnlyNote && choice == decide.ProviderJudge {
-		return "Not answered: the Offload model is a decision model. Choose vLLM under Models > System One.", "bad"
+	if choice == decide.ProviderJudge {
+		return "Not answered: the Offload model is retired. Choose another under Models > System One.", "bad"
 	}
 	return systemOneChoiceStatus(choice)
 }

@@ -73,29 +73,11 @@ func TestATierSavesItsProviderAddressAndKey(t *testing.T) {
 	}
 }
 
-// The Judge model takes a local server or a peer, and refuses a hosted
-// model: the checks read everything the worker reads. Its list holds every
-// registered check, each on until switched off, and a switch stays put.
-func TestTheJudgeModelIsLocalAndListsItsChecks(t *testing.T) {
+// The Check Map's list holds every registered check, each on until switched
+// off, and a switch stays put.
+func TestTheCheckMapListsTheChecks(t *testing.T) {
 	providedWorld(t)
 	a := &AdminApp{db: RootDB}
-	if code, body := tierSave(a, JudgeLLMTable, `{"provider":"anthropic","model":"claude-x","api_key":"k"}`); code != http.StatusBadRequest || !strings.Contains(body, "locally or on a peer") {
-		t.Errorf("a hosted Judge model: %d %s", code, body)
-	}
-	var provider string
-	RootDB.Get(JudgeLLMTable, "provider", &provider)
-	if provider != "" {
-		t.Errorf("a refused Judge model was stored: %q", provider)
-	}
-	if code, body := tierSave(a, JudgeLLMTable, `{"provider":"vllm","model":"Qwen/Qwen3.5-4B","endpoint":"http://192.168.0.40:8000"}`); code >= 300 {
-		t.Errorf("a local Judge model: %d %s", code, body)
-	}
-	for _, p := range judgeProviderOptions() {
-		if p.Value == "anthropic" || p.Value == "gemini" || p.Value == "bedrock" {
-			t.Errorf("the Judge model offers the hosted %s", p.Value)
-		}
-	}
-
 	RegisterJudgeCall(JudgeCall{Key: "test.admin_check", Label: "A check"})
 	rows := func() map[string]judgeCallRow {
 		out, _ := a.handleJudgeCalls(&jsonapi.Call{R: httptest.NewRequest("GET", "/api/judge-llm/calls", nil)})

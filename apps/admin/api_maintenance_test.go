@@ -98,7 +98,7 @@ func TestAMaintenanceListNarrowsToOnePass(t *testing.T) {
 	if got := keys("/api/maintenance?group=Models&key=models.remap.lead"); strings.Join(got, ",") != "models.remap.lead" {
 		t.Errorf("the Lead card's row lists %v", got)
 	}
-	if got := keys("/api/maintenance?group=Models"); len(got) != 3 {
-		t.Errorf("the Models group lists %v, want all three tiers", got)
+	if got := keys("/api/maintenance?group=Models"); len(got) != 2 {
+		t.Errorf("the Models group lists %v, want both tiers", got)
 	}
 }

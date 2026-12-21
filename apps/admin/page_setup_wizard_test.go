@@ -1,10 +1,8 @@
 package admin
 
 import (
-	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -243,51 +241,13 @@ func TestSetupIsNotSkippedFromAnotherSite(t *testing.T) {
 	}
 }
 
-// The Judge model's test asks what the checks ask, one answer in JSON with
-// thinking off, and nothing more: no tool-call handoff, which checks never
-// use, so its failures would read a working judge as broken.
-func TestTheJudgeTestAsksWhatTheChecksAsk(t *testing.T) {
-	run := func(reply string) (map[string]any, *FakeLLM) {
-		t.Helper()
-		llm := &FakeLLM{Turns: []FakeTurn{{Content: reply, Repeat: true}}}
-		w := httptest.NewRecorder()
-		(&AdminApp{}).testJudge(context.Background(), w, llm, "ollama", "judge-4b", " Server: vLLM.")
-		var out map[string]any
-		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-			t.Fatalf("result: %v %s", err, w.Body)
-		}
-		return out, llm
-	}
-	out, llm := run(`{"answer": "yes"}`)
-	if out["ok"] != true || !strings.Contains(out["message"].(string), "in JSON with thinking off") {
-		t.Errorf("a judge that answers in JSON: %+v", out)
-	}
-	// The check, then the request probes (core/request_adapt.go); none of
-	// them a tool-call handoff.
-	if llm.Calls() < 1 {
-		t.Fatal("the test asked nothing")
-	}
-	for i := 0; i < llm.Calls(); i++ {
-		if c := llm.Config(i); len(c.Tools) > 0 {
-			t.Errorf("call %d carried tools: the judge is never handed off to", i)
-		}
-	}
-	cfg := llm.Config(0)
-	if !cfg.JSONMode || cfg.Think == nil || *cfg.Think {
-		t.Errorf("asked as a check is: json=%v think=%v", cfg.JSONMode, cfg.Think)
-	}
-	if out, _ := run("Sure! The sky is blue."); out["ok"] != false || !strings.Contains(asText(out["error"]), "not in the JSON the checks need") {
-		t.Errorf("a judge that answers in prose: %+v", out)
-	}
-}
-
 // asText is a decoded JSON value as a string, "" when it is not one.
 func asText(v any) string {
 	s, _ := v.(string)
 	return s
 }
 
-// A system with a Lead or an Offload model set and no Worker is not new: it is
+// A system with a Lead set and no Worker is not new: it is
 // not sent to the wizard, which sets only the Worker and hid the menu holding
 // the rest. It gets a card saying every turn stops, with the Worker's
 // settings a click away. A Worker that is set and did not start gets the
@@ -306,10 +266,6 @@ func TestAMissingWorkerOnAConfiguredSystemIsACardNotTheWizard(t *testing.T) {
 		t.Fatalf("no Worker on a configured system: %+v %v", n, ok)
 	}
 	db.Unset(LeadLLMTable, "provider")
-	db.Set(JudgeLLMTable, "provider", "vllm")
-	if systemNeedsSetup(db) {
-		t.Error("a system with an Offload model set is sent to first-run setup")
-	}
 	// Set, and did not start.
 	db.Set(LLMTable, "provider", "bedrock")
 	SetWorkerInitError("bedrock", "claude-x", errors.New("no AWS credentials found"))
@@ -343,56 +299,5 @@ func TestAnUnmappedRefusalIsACard(t *testing.T) {
 	}
 	if _, ok := a.unmappedRefusalNotice(time.Now().Add(8 * 24 * time.Hour)); ok {
 		t.Error("a refusal older than a week still makes a card")
-	}
-}
-
-// A decision model is no Offload model: it answers a chat with noise. Its
-// Test finds it by the one System One question it refuses (instructions
-// beside the question), sends it no chat, and says where it belongs. A chat
-// model on vLLM answers that question, and is tested as before.
-func TestADecisionModelFailsTheOffloadTestWithWhereItGoes(t *testing.T) {
-	saved := RootDB
-	RootDB = &DBase{Store: kvlite.MemStore()}
-	t.Cleanup(func() { RootDB = saved })
-
-	chats, decision := 0, true
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Type", "application/json")
-		if strings.HasSuffix(r.URL.Path, "/systemone") {
-			if decision {
-				w.WriteHeader(400)
-				w.Write([]byte(`{"error":{"message":"this model reads the checkpoint's own prompt, so it takes no instructions or chat_template_kwargs","code":400}}`))
-				return
-			}
-			w.Write([]byte(`{"answers":{"d":{"probabilities":{"o00":0.97,"o01":0.03}}},"diagnostics":{"d":{"label_mass":0.99}}}`))
-			return
-		}
-		chats++
-		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"answer\": \"yes\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":5}}`))
-	}))
-	defer srv.Close()
-	llm, err := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "decision", Endpoint: srv.URL + "/v1", SeparateServer: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	run := func() map[string]any {
-		t.Helper()
-		w := httptest.NewRecorder()
-		(&AdminApp{}).testJudge(context.Background(), w, llm, "vllm", "decision", "")
-		var out map[string]any
-		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
-			t.Fatalf("result: %v %s", err, w.Body)
-		}
-		return out
-	}
-	if out := run(); out["ok"] == true || !strings.Contains(fmt.Sprint(out["error"]), "Models > System One") {
-		t.Errorf("a decision model: %+v", out)
-	}
-	if chats != 0 {
-		t.Errorf("the Test sent a decision model %d chat(s)", chats)
-	}
-	decision = false
-	if out := run(); out["ok"] != true || chats == 0 {
-		t.Errorf("a chat model on vLLM: %+v, %d chat(s)", out, chats)
 	}
 }

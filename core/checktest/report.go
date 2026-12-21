@@ -39,7 +39,7 @@ func TextReport(rep RunReport, header []string) string {
 		if !ch.Structured {
 			continue
 		}
-		fmt.Fprintf(&b, "- %s (%s): Offload model: %s; System One: %s\n", ch.Label, ch.Key, Standing(ch.Key, MapJudge), Standing(ch.Key, MapSystemOne))
+		fmt.Fprintf(&b, "- %s (%s): System One: %s\n", ch.Label, ch.Key, Standing(ch.Key, MapSystemOne))
 	}
 
 	inputs := caseInputs()

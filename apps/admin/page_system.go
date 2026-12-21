@@ -33,8 +33,8 @@ func (a *AdminApp) systemSections() []ui.Section {
 					// to every tool at once.
 					{Label: "Background work", Field: "background_work", StatusField: "background_status"},
 					// What answers the checks' quick decisions, and a setup
-					// that leaves it unused (a decision model set as the
-					// Offload model), seen without opening Models.
+					// that leaves it unused (the retired Offload model
+					// still chosen), seen without opening Models.
 					{Label: "System One", Field: "system_one", StatusField: "system_one_status"},
 					{Label: "Shell sandbox", Field: "sandbox_backend", StatusField: "sandbox_status"},
 					{Label: "Script Python", Field: "script_python", StatusField: "script_python_status"},

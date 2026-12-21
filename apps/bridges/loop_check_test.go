@@ -91,7 +91,7 @@ func TestTheLoopCheckAsksSystemOneFirst(t *testing.T) {
 	prevGate := JudgeMapGate
 	// The loop check's System One form is mapped (its cases came out right).
 	JudgeMapGate = func(key, tier string) bool { return key == loopCheckRoute && tier == MapSystemOne }
-	t.Cleanup(func() { RootDB = prevRoot; SetSharedJudgeLLM(nil, false, "", ""); JudgeMapGate = prevGate })
+	t.Cleanup(func() { RootDB = prevRoot; JudgeMapGate = prevGate })
 	looping, asked := 0.0, 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		asked++
@@ -99,12 +99,8 @@ func TestTheLoopCheckAsksSystemOneFirst(t *testing.T) {
 		fmt.Fprintf(w, `{"answers":{"d":{"probabilities":{"o00":%g,"o01":%g}}},"diagnostics":{"d":{"label_mass":1}}}`, looping, 1-looping)
 	}))
 	defer srv.Close()
-	judge, err := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Endpoint: srv.URL + "/v1", SeparateServer: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	SetSharedJudgeLLM(judge, false, "judge", "")
-	RootDB.Set(decide.ConfigTable, "provider", decide.ProviderJudge)
+	RootDB.Set(decide.ConfigTable, decide.ServerEndpointKey, srv.URL+"/v1")
+	RootDB.Set(decide.ConfigTable, "provider", decide.ProviderServer)
 	worker := &FakeLLM{Turns: []FakeTurn{{Content: `{"reason": "new requests", "answer": "PROGRESS"}`, Repeat: true}}}
 	T := &Bridges{AppCore{DB: &DBase{Store: kvlite.MemStore()}, LLM: worker}}
 	for _, tc := range []struct {

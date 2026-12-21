@@ -92,52 +92,6 @@ func (a *AdminApp) llmSections() []ui.Section {
 			},
 		},
 		{
-			Title:     "Decision Offloading",
-			Subtitle:  "Advanced: a second chat model for gohort's full checks, so the worker spends its time on the agents.",
-			Collapsed: true,
-			Detail: "This is for full checks, the ones that write their answer. System One's quick decisions are set above, under System One; a decision model is set there too (Answered by: vLLM), never here: it cannot write.\n\n" +
-				"What it is for. Around every turn gohort makes short checks of its own: the guardrail checks before input, each action and each reply, the tool-result scan, the turn and grounding judges, the image source check, the memory checks. " +
-				"On the worker, each one waits its turn behind the agents' rounds, and the agents' next round waits behind it. An Offload model is a second, usually smaller, chat model that answers the checks instead, so neither waits for the other.\n\n" +
-				"Who it fits. A deployment whose worker is a hosted API: the checks stop being paid calls, and what they read stays on your hardware. A deployment with a second GPU or a spare machine (a small model there, such as a 4B or 9B), or a peer that lends a model. " +
-				"It helps little where the worker is a fast local server: the checks already answer quickly there.\n\n" +
-				"How to set it up. Run the model on its own server (vLLM suits bursts of checks best; llama.cpp and Ollama work too), give its address and model here, and Test connection. " +
-				"A check goes to it once the Check Map (under System One) shows its test cases all right on it, twice in a row; until then it stays on the worker. The map tests a new Offload model on its own a few minutes after it is set.\n\n" +
-				"Limits. Local or a peer only: the checks read everything the worker reads, the person's messages, tool results and replies, so a hosted model is refused. " +
-				"A smaller model is a weaker reader: a check it gets wrong is not mapped to it. " +
-				"A check with pictures always runs on the worker. The Offload model never thinks: a check that asks to think runs on the worker, and every other call is sent with thinking off. If it fails a call, that call and the next few minutes of checks run on the worker. Its tokens count with the worker's in usage.",
-			Body: ui.Stack{Children: []ui.Component{
-				ui.FormPanel{
-					Assist:       true,
-					Source:       "api/judge-llm",
-					TestURL:      "api/judge-llm/test",
-					TestLabel:    "Test connection",
-					TestShowWhen: "provider",
-					Actions:      []ui.FormAction{recheckAction("models.remap.offload")},
-					Invalidate:   []string{"api/judge-llm/calls", "api/judge-llm/map"},
-					Fields: tierReach(append([]ui.FormField{
-						{Field: "_live", Type: "readonly", Label: "In use"},
-						{Field: "_path", Type: "readonly", Label: "Decision path"},
-						{Field: "provider", Label: "Provider", Type: "select", Options: judgeProviderOptions(),
-							Help: "(use the worker) leaves the checks where they are. A peer offering inference appears here too."},
-						{Field: "model", Label: "Model", Type: "text", Placeholder: "e.g. Qwen/Qwen3.5-4B", SaveOnBlur: true,
-							ShowWhen:          "provider",
-							SuggestionsSource: "api/judge-llm/models", SuggestionsLabel: "List models",
-							Help: "List models asks the server what it serves."},
-					}, tierAdvanced(JudgeLLMTable, nil, "", "")...)),
-				},
-				// Whether full checks may go to it: the Offload model's half of
-				// the stored mode. System One's half is set by choosing what
-				// answers it.
-				ui.FormPanel{
-					Source:     "api/judge-llm/mode",
-					PostURL:    "api/judge-llm/mode",
-					Invalidate: []string{"api/judge-llm", "api/judge-llm/map"},
-					Fields: []ui.FormField{{Field: "full_checks", Label: "Send full checks to the Offload model", Type: "toggle",
-						Help: "Off keeps every full check on the worker; the map is kept, so switching it back on uses it at once. System One is not affected."}},
-				},
-			}},
-		},
-		{
 			Title:    "Model Privacy",
 			Subtitle: "Some stages are pinned to the worker tier and cannot escalate.",
 			Detail: "They handle material that must not reach a third-party model: SSH credentials, log contents, system facts." +
@@ -346,7 +300,6 @@ var tierTunables = map[string][]string{
 		"tune_stream_idle_timeout", "tune_stream_guard_max_chars", "tune_stream_guard_repeat_seg_len", "tune_stream_guard_repeat_threshold",
 		"tune_vision_max_dim", "tune_vision_jpeg_quality",
 	},
-	JudgeLLMTable: {"tune_judge_prompt_max"},
 }
 
 // thinkField and thinkingBudgetField are whether a tier thinks and how much,
@@ -671,26 +624,6 @@ func tierReach(fields []ui.FormField) []ui.FormField {
 	out := append([]ui.FormField{}, fields[:at+1]...)
 	out = append(out, reach...)
 	return append(out, fields[at+1:]...)
-}
-
-// judgeProviderOptions are the providers a Judge model may use: the local
-// servers, an OpenAI-compatible one at a local address, and peers. Hosted
-// providers are left off (the save refuses them too: JudgePrivate).
-func judgeProviderOptions() []ui.SelectOption {
-	out := []ui.SelectOption{{Value: "", Label: "(use the worker)", Help: "The checks run on the worker model."}}
-	for _, o := range LLMProviderOptions(false) {
-		switch {
-		case o.Value == "ollama", o.Value == "llama.cpp", o.Value == "vllm", o.Value == "mlx", o.Value == "lmstudio":
-		case o.Value == "openai":
-			o.Label = "OpenAI-compatible, at a local address"
-			o.Help = "A server on this network that speaks the OpenAI API: give its address below."
-		case strings.HasPrefix(o.Value, PeerProviderValue("")):
-		default:
-			continue
-		}
-		out = append(out, o)
-	}
-	return out
 }
 
 // billRoleDetail is the AWS side of billing each person separately, behind

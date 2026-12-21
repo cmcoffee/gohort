@@ -1,7 +1,6 @@
 package main
 
 import (
-	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/sha256"
@@ -18,7 +17,6 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appassets"
 	"github.com/cmcoffee/gohort/core/buildledger"
-	"github.com/cmcoffee/gohort/core/decide"
 	"github.com/cmcoffee/gohort/core/deps"
 	"github.com/cmcoffee/gohort/core/media"
 	"github.com/cmcoffee/gohort/core/outbound"
@@ -112,76 +110,18 @@ func (d dbCFG) leadLLM() LLMProviderConfig {
 	return c
 }
 
-// judgeLLM is the Judge model's config, the lead's shape, on a server of its
-// own (SeparateServer): the worker's queue and slot counts are not its.
-func (d dbCFG) judgeLLM() LLMProviderConfig {
-	var c LLMProviderConfig
-	global.db.Get(JudgeLLMTable, "provider", &c.Provider)
-	global.db.Get(JudgeLLMTable, "model", &c.Model)
-	global.db.Get(JudgeLLMTable, "endpoint", &c.Endpoint)
-	if err := c.LoadKey(global.db, JudgeLLMTable); err != nil {
-		Warn("[llm] the Offload model: %v", err)
+// noteRetiredOffload says once, at start, that an Offload model set before
+// Decision Offloading was retired (0.9.1227) is no longer used. Its settings
+// are left as they are: a peer key may still lend it, and nothing reads them
+// for checks.
+func noteRetiredOffload() {
+	var provider, model string
+	global.db.Get(JudgeLLMTable, "provider", &provider)
+	global.db.Get(JudgeLLMTable, "model", &model)
+	if strings.TrimSpace(provider) == "" {
+		return
 	}
-	global.db.Get(JudgeLLMTable, "context_size", &c.ContextSize)
-	// The Judge model never thinks. A check that asks to think goes to the
-	// worker (judgeFor), so every call that reaches the judge wants an
-	// answer straight off; and a model that thinks by default (Qwen3.5)
-	// asked by a check that forgot to say so would think for a minute on a
-	// small card, as a confirmation reading did at 43s and 78s. Forced here
-	// rather than offered as a setting, since no value but off is right.
-	c.DisableThinking = true
-	global.db.Get(JudgeLLMTable, "no_images", &c.NoImages)
-	global.db.Get(JudgeLLMTable, "native_tools", &c.NativeTools)
-	// A server of its own: not the worker's queue, and not its slot count.
-	c.SeparateServer = true
-	loadNoThinkConfig(JudgeLLMTable, &c)
-	var timeout_seconds int
-	global.db.Get(JudgeLLMTable, "request_timeout_seconds", &timeout_seconds)
-	if timeout_seconds > 0 {
-		c.RequestTimeout = time.Duration(timeout_seconds) * time.Second
-	}
-	return c
-}
-
-// reloadJudgeLLM builds the Judge model from its config and installs it, or
-// installs none when none is set. A judge that fails to build, or is not one
-// this deployment controls (JudgePrivate), is not installed: the checks stay
-// on the worker, and the admin page says why.
-func reloadJudgeLLM() error {
-	cfg := dbcfg.judgeLLM()
-	if cfg.Provider == "" {
-		SetSharedJudgeLLM(nil, false, "", "")
-		return nil
-	}
-	if ok, why := JudgePrivate(cfg.Provider, cfg.Endpoint); !ok {
-		err := fmt.Errorf("the Offload model must run locally or on a peer: %s", why)
-		SetSharedJudgeLLM(nil, false, "", err.Error())
-		return err
-	}
-	judge, err := NewLLMFromConfig(cfg)
-	if err != nil {
-		SetSharedJudgeLLM(nil, false, "", err.Error())
-		return fmt.Errorf("judge LLM: %w", err)
-	}
-	// Never given pictures: the checks it can be mapped to are text, and a
-	// vision stack kept loaded for none of them costs VRAM the GPU it shares
-	// needs. A check with pictures runs on the worker.
-	live := describeLLMConfig(cfg)
-	SetSharedJudgeLLM(judge, false, live, "")
-	Log("[llm] the Offload model is %s: checks run there", live)
-	// A decision model answers a chat with noise: one set here is found by
-	// asking (it refuses instructions beside a System One question) and
-	// taken out of use, its checks left on the worker, the card saying why.
-	// Asked after it is installed, off the caller's path, so a server that
-	// is slow to answer holds up nothing.
-	if strings.EqualFold(cfg.Provider, "vllm") {
-		go func() {
-			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
-			defer cancel()
-			decide.SetAsideDecisionOnlyJudge(ctx, judge, live)
-		}()
-	}
-	return nil
+	Log("[llm] the Offload model (%s %s) is no longer used: Decision Offloading is retired, full checks run on the worker, and System One is set under Models > System One", provider, model)
 }
 
 // loadNoThinkConfig overlays the no-think signal toggles from the given table
@@ -357,9 +297,7 @@ func reloadSharedLLMs() error {
 	}
 	SetPromptToolsMode(promptTools)
 	Log("[llm] reloaded shared LLMs (worker=%s/%s)", cfg.Provider, cfg.Model)
-	// The Judge model last: the worker and lead are already in place, so a
-	// judge that will not build leaves its checks on a worker that works.
-	return reloadJudgeLLM()
+	return nil
 }
 
 func (d dbCFG) mail() MailConfig {

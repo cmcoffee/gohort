@@ -55,7 +55,7 @@ func TestTheModelsPageOffersReCheckForEachTier(t *testing.T) {
 	if !maintenanceGroupKnown("Models") {
 		t.Error("the Models group is not laid out, so its tasks show under Housekeeping")
 	}
-	for source, key := range map[string]string{"api/worker-llm": "worker", "api/lead-llm": "lead", "api/judge-llm": "offload"} {
+	for source, key := range map[string]string{"api/worker-llm": "worker", "api/lead-llm": "lead"} {
 		f := tierForm(t, source)
 		if f.TestURL == "" || len(f.Actions) != 1 {
 			t.Errorf("%s: test %q, actions %+v", source, f.TestURL, f.Actions)
@@ -84,7 +84,7 @@ func TestTheModelsPageOffersReCheckForEachTier(t *testing.T) {
 			tiers = append(tiers, f.Label)
 		}
 	}
-	if strings.Join(tiers, ", ") != "Re-check the Worker model, Re-check the Lead model, Re-check the Offload model" {
+	if strings.Join(tiers, ", ") != "Re-check the Worker model, Re-check the Lead model" {
 		t.Errorf("Models tasks: %v", tiers)
 	}
 }
@@ -164,10 +164,6 @@ func TestATierKeepsItsSettingsInOneAdvancedArea(t *testing.T) {
 			}
 		}
 	}
-	adv := advancedOf(t, tierForm(t, "api/judge-llm"))
-	if len(adv) != 2 || adv[0].Type != "subheading" || adv[1].Field != "tune_judge_prompt_max" {
-		t.Errorf("offload Advanced: %+v", adv)
-	}
 	// Each knob in a tier's form is off the Tuning tab and off the generic
 	// section forms, so it is set in one place.
 	homed := homedTunables()
@@ -181,7 +177,7 @@ func TestATierKeepsItsSettingsInOneAdvancedArea(t *testing.T) {
 			}
 		}
 	}
-	for _, title := range []string{"Worker LLM", "Decision Offloading"} {
+	for _, title := range []string{"Worker LLM"} {
 		if _, ok := tuningHomes[title]; ok {
 			t.Errorf("%s still has a second settings form under it", title)
 		}

@@ -119,7 +119,7 @@ func Checks() []Check {
 }
 
 // Model is one model a run asks: its name in the results ("worker",
-// "judge") and the model itself.
+// "system one") and the model itself.
 type Model struct {
 	Name string
 	LLM  LLM
@@ -127,8 +127,7 @@ type Model struct {
 	// its full question; a check without one is left out for this model.
 	Decide bool
 	// Tier is the map tier the model's results are kept for (TierWorker,
-	// core.MapJudge, core.MapSystemOne); empty, its Name, or System One
-	// when Decide.
+	// core.MapSystemOne); empty, its Name, or System One when Decide.
 	Tier string
 	// Identity is what the model is for the map; empty, what its tier is
 	// now (TierModel). Set by a test.

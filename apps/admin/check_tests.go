@@ -24,8 +24,7 @@ import (
 // Models page rather than Maintenance.
 const checkTestsGroup = "Check tests"
 
-// checkTestsAnchor is the check tests' place on the page, which the Offload
-// model's Test the checks link scrolls to.
+// checkTestsAnchor is the check tests' place on the page.
 const checkTestsAnchor = "check-tests"
 
 func init() {
@@ -59,18 +58,14 @@ const (
 type checkMapAuto struct{}
 
 // checkTestModels are the models a run asks, each for its map tier: the
-// worker, which answers every check not offloaded; the Offload model when one
-// is set and the Decision Offloading mode uses it; and System One when it
-// answers and the mode uses it. A tier the mode does not use is not asked:
-// nothing goes to it, so its runs would cost time and say nothing about
-// what runs. Its kept mapping stays for when the mode uses it again.
+// worker, which answers every check's full question; and System One when it
+// answers and the mode uses it. System One left out by an old mode is not
+// asked: nothing goes to it, so its runs would cost time and say nothing
+// about what runs. Its kept mapping stays for when it is used again.
 func checkTestModels() []checktest.Model {
 	models := []checktest.Model{}
 	if w := SharedWorkerLLM(); w != nil {
 		models = append(models, checktest.Model{Name: "worker", LLM: w, Tier: checktest.TierWorker})
-	}
-	if j := JudgeLLM(); j != nil && OffloadUses(MapJudge) {
-		models = append(models, checktest.Model{Name: "offload", LLM: j, Tier: MapJudge})
 	}
 	// And whatever Services > System One has answer decisions, for the
 	// checks that have that form.
@@ -121,27 +116,20 @@ func runCheckMap(ctx context.Context) int {
 			}
 		}
 	}
-	offload, s1, worker := 0, 0, 0
+	s1, worker := 0, 0
 	for _, ch := range checktest.Checks() {
-		on := false
-		if MappedTo(ch.Key, MapJudge) {
-			offload++
-			on = true
-		}
 		if MappedTo(ch.Key, MapSystemOne) {
 			s1++
-			on = true
-		}
-		if !on {
+		} else {
 			worker++
 		}
 	}
-	outcome := fmt.Sprintf("Mapped: %d check(s) to the Offload model, %d to System One first; %d stay on the worker.", offload, s1, worker)
+	outcome := fmt.Sprintf("Mapped: %d check(s) to System One first; %d stay on the worker.", s1, worker)
 	if forms > 0 {
 		outcome += fmt.Sprintf(" %d asked in another form the worker gets right.", forms)
 	}
 	ReportMaintenanceOutcome(ctx, outcome)
-	return offload + s1
+	return s1
 }
 
 // startCheckMap looks for what the map is missing, a while after start and
@@ -198,10 +186,6 @@ type checkTestRow struct {
 	WorkerPass   string `json:"worker_pass,omitempty"`
 	WorkerTook   string `json:"worker_took,omitempty"`
 	WorkerReason string `json:"worker_reason,omitempty"`
-	Judge        string `json:"judge,omitempty"`
-	JudgePass    string `json:"judge_pass,omitempty"`
-	JudgeTook    string `json:"judge_took,omitempty"`
-	JudgeReason  string `json:"judge_reason,omitempty"`
 	S1           string `json:"s1,omitempty"`
 	S1Pass       string `json:"s1_pass,omitempty"`
 	S1Took       string `json:"s1_took,omitempty"`
@@ -229,7 +213,7 @@ func (a *AdminApp) handleCheckTests(c *jsonapi.Call) (any, error) {
 	for i, r := range rep.Rows {
 		row := checkTestRow{ID: fmt.Sprintf("%d", i), Check: r.Label, Case: r.Title, Want: r.Want, AllPass: true}
 		// "right", "wrong" or "fail" where a model was asked, and nothing
-		// where it was not (no Judge model, or a check with no System One
+		// where it was not (System One off, or a check with no System One
 		// form): read as a bool, a missing answer showed as wrong.
 		// Fail is no answer at all (an error, a timeout), which says nothing
 		// about how the model judges, so it is not shown as wrong.
@@ -253,14 +237,6 @@ func (a *AdminApp) handleCheckTests(c *jsonapi.Call) (any, error) {
 			row.Worker, row.WorkerPass, row.WorkerTook, row.WorkerReason = w.Got, mark(w), shortMillis(w.TookMS), "worker: "+reason(w)
 			row.AllPass = row.AllPass && w.Pass
 		}
-		j, ok := r.Answers["offload"]
-		if !ok {
-			j, ok = r.Answers["judge"] // a run kept from before the rename
-		}
-		if ok {
-			row.Judge, row.JudgePass, row.JudgeTook, row.JudgeReason = j.Got, mark(j), shortMillis(j.TookMS), "offload: "+reason(j)
-			row.AllPass = row.AllPass && j.Pass
-		}
 		if s, ok := r.Answers["system one"]; ok {
 			row.S1, row.S1Pass, row.S1Took, row.S1Reason = s.Got, mark(s), shortMillis(s.TookMS), "system one: "+reason(s)
 			// Unsure is not wrong: live, the full question would be asked.
@@ -270,7 +246,7 @@ func (a *AdminApp) handleCheckTests(c *jsonapi.Call) (any, error) {
 		for _, m := range []struct {
 			name string
 			keys []string
-		}{{"Worker", []string{"worker"}}, {"Offload model", []string{"offload", "judge"}}, {"System One", []string{"system one"}}} {
+		}{{"Worker", []string{"worker"}}, {"System One", []string{"system one"}}} {
 			for _, k := range m.keys {
 				an, ok := r.Answers[k]
 				if !ok {
@@ -323,16 +299,14 @@ func checkTestsReportHeader() []string {
 		worker = "none set"
 	}
 	out = append(out, "Worker: "+worker)
-	for _, t := range []struct{ tier, name string }{{MapJudge, "Offload model"}, {MapSystemOne, "System One"}} {
-		m := checktest.TierModel(t.tier)
-		switch {
-		case m == "":
-			m = "none set"
-		case !OffloadUses(t.tier):
-			m += " (not used by the Decision Offloading mode)"
-		}
-		out = append(out, t.name+": "+m)
+	s1 := checktest.TierModel(MapSystemOne)
+	switch {
+	case s1 == "":
+		s1 = "none set"
+	case !OffloadUses(MapSystemOne):
+		s1 += " (left out by an earlier Decision Offloading setting)"
 	}
+	out = append(out, "System One: "+s1)
 	learned := ListRequestAdaptations()
 	if len(learned) == 0 {
 		return append(out, "Learned from model refusals: none")
@@ -375,20 +349,20 @@ func checkTestsPanel() ui.Component {
 		Columns: []ui.Col{
 			{Field: "case", Label: "Case", Flex: 3},
 			{Field: "want", Label: "Want", Mute: true},
-			pass("worker_pass", "Worker"), pass("judge_pass", "Offload model"), pass("s1_pass", "System One"),
+			pass("worker_pass", "Worker"), pass("s1_pass", "System One"),
 			{Field: "detail", Label: "", Mute: true, Flex: 6, Line: 2},
 		},
 	}
 	return ui.Subsection{
 		ID:    checkTestsAnchor,
 		Title: "Check Tests",
-		Subtitle: "Each check's test cases, with known right answers, asked of the worker, the Offload model and System One, side by side. " +
+		Subtitle: "Each check's test cases, with known right answers, asked of the worker and System One, side by side. " +
 			"Green right, red wrong; grey fail: no answer at all (an error or a timeout), which says nothing about the model's judgement; amber right, unsure: System One was right but its answer was not used (below its bar, or one the full check decides); grey wrong, unsure: wrong, but not used, so no harm.",
 		Detail: "Map the checks asks every case through the check's own code (the prompt it builds, the reply it reads) of each model in turn, so a row shows how they did on the same case, and gives each check to the cheapest model that got all its cases right twice in a row: a check one clean run short is run again straight away, so one press settles the map. " +
 			"It also runs on its own, for just the checks whose mapping is missing, a few minutes after start and every " + checkMapEvery.String() + " after. Clear the map sends every check back to the worker and clears the last results, to start over. Local inference: free, and a few minutes. " +
 			"Cases a model got wrong come first, with each model's own reason; every case is also in the log ([checktest]). " +
 			"The cases are built in: messages the gatekeeper should let through or not, tool results the scan should pass or flag. " +
-			"With Services > System One set to use the Offload model, System One asks it the check as a fixed choice (no reason written), for the checks that have that form, with its confidence: how much faster it is, and whether it agrees. " +
+			"System One is asked the check as a fixed choice (no reason written), for the checks that have that form, with its confidence: how much faster it is, and whether it agrees. " +
 			"A System One answer that was not used is marked unsure, graded right or wrong: one below the confidence it needs to stand alone, or one it may never give alone (a flag, a diversion, a contradiction, which need the full check's written reason). Live, the full check decides those, so only a red wrong counts against a mapping. " +
 			"A case both models get wrong may be a case worth questioning rather than two wrong models.",
 		Body: ui.Stack{Children: []ui.Component{
@@ -403,26 +377,25 @@ func checkTestsPanel() ui.Component {
 	}
 }
 
-// judgeMapRow is one check on the judge map: what answers it now, how each
-// tier stands on it, and how long each took.
+// judgeMapRow is one check on the Check Map: what answers it now, how System
+// One stands on it, and how long each took.
 type judgeMapRow struct {
 	Key   string `json:"key"`
 	Label string `json:"label"`
-	// By is what answers the check now: "judge" or "worker" for its full
-	// answer, with "s1-" ahead when System One is asked first.
+	// By is what answers the check now: "worker" for its full answer, with
+	// "s1-" ahead when System One is asked first.
 	By    string `json:"by"`
-	Judge string `json:"judge"`
 	S1    string `json:"s1"`
 	Times string `json:"times,omitempty"`
-	// Switchable is a check that may go to the Offload model at all, and On
+	// Switchable is a check that may go to System One at all, and On
 	// whether it is allowed to: off, it stays on the worker whatever the
 	// map says.
 	Switchable bool `json:"switchable,omitempty"`
 	On         bool `json:"on"`
 }
 
-// handleJudgeMap is every check on the map: the Judge model's checks, then
-// the tested checks that run on the worker directly.
+// handleJudgeMap is every check on the map: the registered checks, then the
+// tested checks that run on the worker directly.
 func (a *AdminApp) handleJudgeMap(c *jsonapi.Call) (any, error) {
 	rows := []judgeMapRow{}
 	seen := map[string]bool{}
@@ -432,9 +405,9 @@ func (a *AdminApp) handleJudgeMap(c *jsonapi.Call) (any, error) {
 		labels[ch.Key] = ch.Label
 		structured[ch.Key] = ch.Structured
 	}
-	add := func(key, label string, judgeCall bool) {
-		// One switch per check that could be offloaded at all, for both the
-		// Offload model and System One. A reading never is, so has none.
+	add := func(key, label string) {
+		// One switch per check that could be offloaded at all. A reading
+		// never is, so has none.
 		allowed := OffloadAllowed(key)
 		row := judgeMapRow{Key: key, Label: label, By: "worker", S1: checktest.Standing(key, MapSystemOne),
 			Switchable: true, On: allowed}
@@ -444,23 +417,12 @@ func (a *AdminApp) handleJudgeMap(c *jsonapi.Call) (any, error) {
 		if key == PreguardRoute {
 			row.S1 += "\n" + preguardLine(LoadPreguard())
 		}
-		switch {
-		case !judgeCall:
-			row.Judge = "runs on the worker directly"
-		case !allowed:
-			row.Judge = "kept on the worker (switched off)"
-		default:
-			row.Judge = checktest.Standing(key, MapJudge)
-			if MappedTo(key, MapJudge) {
-				row.By = "judge"
-			}
-		}
 		if MappedTo(key, MapSystemOne) {
 			row.By = "s1-" + row.By
 		}
 		if e, ok := checktest.MappingFor(key); ok {
 			var times []string
-			for _, t := range []struct{ tier, name string }{{checktest.TierWorker, "worker"}, {MapJudge, "offload model"}, {MapSystemOne, "System One"}} {
+			for _, t := range []struct{ tier, name string }{{checktest.TierWorker, "worker"}, {MapSystemOne, "System One"}} {
 				if r, ok := e.Tiers[t.tier]; ok && r.MS > 0 {
 					times = append(times, t.name+" "+shortMillis(r.MS))
 				}
@@ -476,18 +438,18 @@ func (a *AdminApp) handleJudgeMap(c *jsonapi.Call) (any, error) {
 	// reading's results still show in the check tests below.
 	for _, jc := range JudgeCalls() {
 		if structured[jc.Key] {
-			add(jc.Key, jc.Label, true)
+			add(jc.Key, jc.Label)
 		}
 	}
 	for _, ch := range checktest.Checks() {
 		if !seen[ch.Key] && ch.Structured {
-			add(ch.Key, labels[ch.Key], false)
+			add(ch.Key, labels[ch.Key])
 		}
 	}
 	return rows, nil
 }
 
-// judgeMapTable is the judge map, for the Judge model section.
+// judgeMapTable is the Check Map, for the System One section.
 func judgeMapTable() ui.Table {
 	return ui.Table{
 		Source: "api/judge-llm/map",
@@ -498,14 +460,12 @@ func judgeMapTable() ui.Table {
 		Columns: []ui.Col{
 			{Field: "label", Label: "Check"},
 			{Field: "by", Label: "Answered by", Type: "badge", Badges: []ui.BadgeMapping{
-				{Value: "judge", Label: "Offload model", Color: "success"}, {Value: "worker", Label: "Worker"},
-				{Value: "s1-judge", Label: "System One, then Offload model", Color: "success"},
+				{Value: "worker", Label: "Worker"},
 				{Value: "s1-worker", Label: "System One, then worker", Color: "success"}}},
-			{Field: "judge", Label: "Offload model", Mute: true, Flex: 3, Line: 2},
 			{Field: "s1", Label: "System One", Mute: true, Flex: 3, Line: 2},
 			{Field: "times", Label: "Median case", Mute: true, Flex: 2},
 		},
-		// Allowed to go to the Offload model, on the check's own row: off, it
+		// Allowed to go to System One, on the check's own row: off, it
 		// stays on the worker whatever the map says. A switch can only keep
 		// a check off; the map decides what goes there.
 		RowActions: []ui.RowAction{

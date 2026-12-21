@@ -32,9 +32,7 @@ func TestSystemOneIsChosenUnderModels(t *testing.T) {
 	t.Cleanup(func() {
 		RootDB, AuthDB = savedRoot, savedAuth
 		SetSharedLLMs(savedWorker, savedLead)
-		SetSharedJudgeLLM(nil, false, "", "")
 	})
-	SetSharedJudgeLLM(nil, false, "", "")
 	// A worker on llama.cpp (no decisions) and a hosted Lead.
 	adb.Set(LLMTable, "provider", "llama.cpp")
 	adb.Set(LLMTable, "endpoint", "http://127.0.0.1:8080")
@@ -84,8 +82,7 @@ func TestSystemOneIsChosenUnderModels(t *testing.T) {
 		t.Errorf("the private worker must be asked and the hosted Lead never (%d, %d asks)", worker.Calls(), lead.Calls())
 	}
 
-	// A Judge model on a vLLM with its own System One, and connections on a
-	// private and on a public address.
+	// Connections on a private and on a public address.
 	native := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		native++
@@ -93,11 +90,6 @@ func TestSystemOneIsChosenUnderModels(t *testing.T) {
 		fmt.Fprint(w, `{"answers":{"d":{"probabilities":{"o00":0.9,"o01":0.1}}},"diagnostics":{"d":{"label_mass":1}}}`)
 	}))
 	defer srv.Close()
-	judge, err := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Endpoint: srv.URL + "/v1", SeparateServer: true})
-	if err != nil {
-		t.Fatal(err)
-	}
-	SetSharedJudgeLLM(judge, false, "judge", "")
 	conn := func(name, base string) {
 		spec := `{"provider":{"transport":"http","base_url":"` + base + `","auth":{"none":true},
 			"operations":{"decide":{"method":"POST","path":"/systemone","body":{"state":"{state}","questions":{"d":{"type":"choice","instructions":"{ask}","criteria":"{criteria}"}}}}}},
@@ -110,7 +102,7 @@ func TestSystemOneIsChosenUnderModels(t *testing.T) {
 	conn("home-system-one", srv.URL+"/v1")
 	conn("far-system-one", "http://203.0.113.5/v1")
 	got := strings.Join(values(), " | ")
-	if !strings.HasPrefix(got, "=Off | server=vLLM | server_llamacpp=llama.cpp (untested) | server_ollama=Ollama (untested) | judge=Use the Offload model | home-system-one=") || strings.Contains(got, "far-system-one") ||
+	if !strings.HasPrefix(got, "=Off | server=vLLM | server_llamacpp=llama.cpp (untested) | server_ollama=Ollama (untested) | home-system-one=") || strings.Contains(got, "far-system-one") ||
 		strings.Contains(got, "worker=") || strings.Contains(got, "lead=") || strings.Contains(got, "Add another") {
 		t.Errorf("the private choices: %s", got)
 	}
@@ -122,27 +114,27 @@ func TestSystemOneIsChosenUnderModels(t *testing.T) {
 	}
 	SetAllLLMsPrivate(false)
 
-	call("POST", "/"+systemOneSource, `{"provider":"judge"}`)
+	call("POST", "/"+systemOneSource, `{"provider":"home-system-one"}`)
 	call("GET", "/"+systemOneSource, "")
 	waitSystemOneChecks(t)
 	got2 := call("GET", "/"+systemOneSource, "")
-	if got2["provider"] != systemOneJudge || !strings.Contains(asText(got2["_status"]), "Working: native") {
-		t.Errorf("the Judge model chosen: %v", got2)
+	if got2["provider"] != "home-system-one" || !strings.Contains(asText(got2["_status"]), "Working:") {
+		t.Errorf("a connection chosen: %v", got2)
 	}
 	if decide.Model() == nil {
-		t.Error("the chosen Judge model does not answer decisions")
+		t.Error("the chosen connection does not answer decisions")
 	}
 	// Kept against what it was made on; a failure is asked again after a
 	// while, and a finding about something else at once.
 	var st systemOneStatus
-	RootDB.Get(systemOneTable, "status:judge", &st)
+	RootDB.Get(systemOneTable, "status:home-system-one", &st)
 	st.OK, st.Err = false, "an older finding"
-	RootDB.Set(systemOneTable, "status:judge", st)
+	RootDB.Set(systemOneTable, "status:home-system-one", st)
 	if got := call("GET", "/"+systemOneSource, ""); !strings.Contains(asText(got["_status"]), "an older finding") {
 		t.Errorf("a recent finding was not kept: %v", got["_status"])
 	}
 	st.At = time.Now().Add(-2 * systemOneRecheck)
-	RootDB.Set(systemOneTable, "status:judge", st)
+	RootDB.Set(systemOneTable, "status:home-system-one", st)
 	// Shown as it stands while it is asked again in the background, and the
 	// new finding is what the next load shows.
 	if got := call("GET", "/"+systemOneSource, ""); !strings.Contains(asText(got["_status"]), "an older finding") {
@@ -152,14 +144,14 @@ func TestSystemOneIsChosenUnderModels(t *testing.T) {
 	if got := call("GET", "/"+systemOneSource, ""); strings.Contains(asText(got["_status"]), "an older finding") {
 		t.Error("a failure that has stood a while was not asked again")
 	}
-	RootDB.Get(systemOneTable, "status:judge", &st)
-	st.Of, st.Err, st.OK = "a judge that is no longer set", "an older finding", false
-	RootDB.Set(systemOneTable, "status:judge", st)
+	RootDB.Get(systemOneTable, "status:home-system-one", &st)
+	st.Of, st.Err, st.OK = "a connection that is no longer set", "an older finding", false
+	RootDB.Set(systemOneTable, "status:home-system-one", st)
 	if got := call("GET", "/"+systemOneSource, ""); strings.Contains(asText(got["_status"]), "an older finding") || !strings.Contains(asText(got["_status"]), "Being checked now") {
 		t.Errorf("a finding about something else was shown as current, or the new check not said: %v", got["_status"])
 	}
 	waitSystemOneChecks(t)
-	if got := call("GET", "/"+systemOneSource, ""); !strings.Contains(asText(got["_status"]), "Working: native") {
+	if got := call("GET", "/"+systemOneSource, ""); !strings.Contains(asText(got["_status"]), "Working:") {
 		t.Errorf("after the check: %v", got["_status"])
 	}
 	// A connection is chosen and tested the same way.
@@ -291,7 +283,7 @@ func TestADecisionServerIsSetUpUnderSystemOne(t *testing.T) {
 	if systemOneProvider() != decide.ProviderServer || cfg.Endpoint != addr || cfg.Model != "decision" || cfg.APIKey != "sk-decision-0123456789" || err != nil {
 		t.Fatalf("kept: %q, %+v, %v", systemOneProvider(), cfg, err)
 	}
-	if OffloadMode() != OffloadBoth {
+	if !OffloadUses(MapSystemOne) {
 		t.Errorf("choosing System One left the mode at %q", OffloadMode())
 	}
 	if got := checkSystemOne(t.Context(), decide.ProviderServer); !got.OK || !got.Native {
@@ -398,13 +390,12 @@ func TestLlamaCppAndOllamaAnswerSystemOneAsServers(t *testing.T) {
 	}
 }
 
-// System Status says what answers System One and how it is doing, and names
-// a decision model set as the Offload model, which is not used.
+// System Status says what answers System One and how it is doing, names a
+// saved "Use the Offload model" as retired, and reads Disabled when off.
 func TestSystemStatusSaysHowSystemOneIs(t *testing.T) {
 	saved := RootDB
 	RootDB = &DBase{Store: kvlite.MemStore()}
-	t.Cleanup(func() { RootDB = saved; SetSharedJudgeLLM(nil, false, "", "") })
-	SetSharedJudgeLLM(nil, false, "", "")
+	t.Cleanup(func() { RootDB = saved })
 	if line, st := systemOneStatusRow(); st != "" || line != "Disabled" {
 		t.Errorf("off: %q %q", line, st)
 	}
@@ -417,21 +408,25 @@ func TestSystemStatusSaysHowSystemOneIs(t *testing.T) {
 	if _, st := systemOneStatusRow(); st != "ok" {
 		t.Errorf("a decision server that works: %q", st)
 	}
-	// A decision model left as the Offload model once the decision server
-	// answers: System One's own state, nothing more (the Offload card says
-	// the rest).
-	SetSharedJudgeLLM(nil, false, "", decide.DecidesOnlyNote)
-	if line, st := systemOneStatusRow(); st != "ok" || line != "vLLM: working, 40 ms" || strings.Contains(line, "Offload") {
-		t.Errorf("a decision model left as the Offload model: %q %q", line, st)
+	if line, _ := systemOneStatusRow(); line != "vLLM: working, 40 ms" {
+		t.Errorf("a decision server that works says: %q", line)
 	}
-	// Still the way System One is reached: nothing answers it.
+	// "Use the Offload model", saved before it was retired: nothing answers
+	// it, said as a fault with what to do, and the select still shows it.
 	RootDB.Set(systemOneTable, "provider", decide.ProviderJudge)
-	if line, st := systemOneStatusRow(); st != "bad" || !strings.Contains(line, "Not answered") || !strings.Contains(line, "Choose vLLM") {
-		t.Errorf("a decision model as the Offload model, chosen for System One: %q %q", line, st)
+	if line, st := systemOneStatusRow(); st != "bad" || !strings.Contains(line, "Not answered") || !strings.Contains(line, "retired") {
+		t.Errorf("the retired Offload choice: %q %q", line, st)
 	}
-	// Off is grey, with the leftover too: off is a choice, not a fault.
+	listed := false
+	for _, o := range systemOneChoices() {
+		listed = listed || (o.Value == decide.ProviderJudge && strings.Contains(o.Label, "retired"))
+	}
+	if !listed {
+		t.Error("a saved retired choice is not listed as retired")
+	}
+	// Off is grey: off is a choice, not a fault.
 	RootDB.Set(systemOneTable, "provider", "")
 	if line, st := systemOneStatusRow(); st != "" || line != "Disabled" {
-		t.Errorf("off, with a decision model left as the Offload model: %q %q", line, st)
+		t.Errorf("off: %q %q", line, st)
 	}
 }

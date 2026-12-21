@@ -126,20 +126,13 @@ func saveMapping(e Mapping) {
 }
 
 // TierModel is the model a tier is now, "" when it has none: the worker
-// always; the Judge model as it is running; System One's choice, by what is
-// behind it.
+// always; System One's choice, by what is behind it.
 func TierModel(tier string) string {
 	switch tier {
 	case TierWorker:
 		// The worker's model, served weights included, so what it earned
 		// (a form) is known to be stale when the weights change.
 		return decide.Identity(decide.ProviderWorker)
-	case MapJudge:
-		if JudgeLLM() == nil {
-			return ""
-		}
-		live, _, _ := LiveJudgeLLM()
-		return "judge:" + live
 	case MapSystemOne:
 		if decide.Model() == nil {
 			return ""
@@ -186,11 +179,7 @@ func formNow(key string) string {
 	if beingTaken(key) {
 		return decide.FormReasons
 	}
-	tier := TierWorker
-	if MappedTo(key, MapJudge) {
-		tier = MapJudge
-	}
-	return formFor(key, tier, TierModel(tier))
+	return formFor(key, TierWorker, TierModel(TierWorker))
 }
 
 // formFor is formNow with the tier and its model given.

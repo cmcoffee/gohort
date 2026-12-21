@@ -78,18 +78,11 @@ func (a *AdminApp) registerLLMRoutes(sub *http.ServeMux) {
 	// means "use the primary worker". Same key-masking + restart semantics.
 	sub.HandleFunc("/api/lead-llm", a.llmConfigRoutes(LeadLLMTable, false))
 
-	// The Judge model (judge_llm_config): the checks' own model, local or a
-	// peer only. Same form and key handling as the lead's; an empty provider
-	// leaves every check on the worker. Its list says which checks run there.
-	sub.HandleFunc("/api/judge-llm", a.llmConfigRoutes(JudgeLLMTable, false))
-	sub.HandleFunc("/api/judge-llm/test", a.handleLLMTest(JudgeLLMTable))
-	sub.HandleFunc("/api/judge-llm/models", jsonapi.Post(a.db, a.handleLLMModels(JudgeLLMTable), a.gate()))
+	// The Check Map (under System One): which checks System One is asked
+	// first, and each check's switch. Kept on its old paths; the Offload
+	// model they once served is retired (0.9.1227).
 	sub.HandleFunc("/api/judge-llm/calls", jsonapi.Get(a.db, a.handleJudgeCalls, a.gate()))
 	sub.HandleFunc("/api/judge-llm/map", jsonapi.Get(a.db, a.handleJudgeMap, a.gate()))
-	sub.HandleFunc("/api/judge-llm/mode", jsonapi.Methods{
-		"GET":  jsonapi.Get(a.db, a.handleOffloadMode, a.gate()),
-		"POST": jsonapi.Post(a.db, a.handleOffloadModeSave, a.gate()),
-	}.Serve)
 	sub.HandleFunc("/api/judge-llm/calls/toggle", jsonapi.Post(a.db, a.handleJudgeCallToggle, a.gate()))
 	sub.HandleFunc("/api/check-tests", jsonapi.Get(a.db, a.handleCheckTests, a.gate()))
 	sub.HandleFunc("/api/check-tests/report", jsonapi.Get(a.db, a.handleCheckTestsReport, a.gate()))
@@ -429,10 +422,6 @@ func (a *AdminApp) handleLLMConfig(table string, worker bool) func(c *jsonapi.Ca
 			"no_think_prepend_user":   ntPrependUser,
 			"api_key":                 "", // masked; blank on the form means "keep existing"
 		}
-		// The way a check's decision goes, on the Offload model's form only.
-		if p := decisionPathFor(table); p != "" {
-			out["_path"] = p
-		}
 		a.db.Get(table, "context_size", &contextSize)
 		out["context_size"] = contextSize
 		if worker {
@@ -543,13 +532,6 @@ func (a *AdminApp) handleLLMConfigSave(table string, worker bool) func(c *jsonap
 		if err := billRoleOK(req.BillRole); err != nil {
 			return nil, jsonapi.BadRequest(err.Error())
 		}
-		// The checks read what the worker reads, so the Judge model is one
-		// this deployment runs: a local server, or a peer.
-		if table == JudgeLLMTable && strings.TrimSpace(req.Provider) != "" {
-			if ok, why := JudgePrivate(strings.TrimSpace(req.Provider), strings.TrimSpace(req.Endpoint)); !ok {
-				return nil, jsonapi.BadRequest("the Offload model must run locally or on a peer, since the checks read everything the worker does: " + why)
-			}
-		}
 		// A Keystore key is checked before anything is saved: one that does
 		// not fit the provider and address being saved refuses the save.
 		tierCfg := LLMProviderConfig{Provider: strings.TrimSpace(req.Provider), Endpoint: strings.TrimSpace(req.Endpoint)}
@@ -649,37 +631,6 @@ func (a *AdminApp) newLeadSkipsImages() bool {
 	return workerProvider != "" && !workerNoImages && !AllLLMsPrivate()
 }
 
-// handleOffloadMode is whether full checks may go to the Offload model.
-// System One's part of the stored mode is set by choosing what answers it
-// (Models > System One), so this switch says only the Offload model's.
-func (a *AdminApp) handleOffloadMode(c *jsonapi.Call) (any, error) {
-	return map[string]any{"full_checks": OffloadUses(MapJudge)}, nil
-}
-
-// handleOffloadModeSave switches full checks to the Offload model on or off,
-// keeping whether System One is used as it was: the stored mode is the pair.
-func (a *AdminApp) handleOffloadModeSave(c *jsonapi.Call, req struct {
-	FullChecks bool `json:"full_checks"`
-}) (any, error) {
-	SetOffloadMode(offloadModeFor(req.FullChecks, OffloadUses(MapSystemOne)))
-	adminChange(c.R, activity.Settings, "Decision Offloading: full checks %s", map[bool]string{true: "on", false: "off"}[req.FullChecks])
-	return map[string]any{"full_checks": OffloadUses(MapJudge)}, nil
-}
-
-// offloadModeFor is the stored mode for whether full checks may go to the
-// Offload model and whether System One may be asked.
-func offloadModeFor(fullChecks, systemOne bool) string {
-	switch {
-	case fullChecks && systemOne:
-		return OffloadBoth
-	case fullChecks:
-		return OffloadModelOnly
-	case systemOne:
-		return OffloadSystemOne
-	}
-	return OffloadOff
-}
-
 // preguardLine is the warden pre-guard's record as the section says it.
 func preguardLine(r PreguardRecord) string {
 	var b strings.Builder
@@ -700,58 +651,11 @@ func preguardLine(r PreguardRecord) string {
 	return b.String()
 }
 
-// decisionPathFor is the Decision Offloading section's path, for the
-// Offload model's form: "" on the other tiers' forms.
-func decisionPathFor(table string) string {
-	if table != JudgeLLMTable {
-		return ""
-	}
-	return decisionPath()
-}
-
-// decisionPath is the way a check's decision goes, from what is set: System
-// One when a connection or model answers it, the Offload model when one is
-// set, and the worker always last. Said outright because an unset Offload
-// model reads as "offloading is off" while System One is still in use.
-func decisionPath() string {
-	var steps, idle []string
-	// Resting after a failure, System One is skipped: said so, with until
-	// when, rather than left out as if it were not set.
-	resting := ""
-	if until, why, ok := decide.Resting(); ok && decide.For(decide.Chosen()) != nil {
-		resting = fmt.Sprintf("\nSystem One failed (%s); checks skip it until %s, then try it again.", why, until.Format("15:04"))
-	}
-	if decide.Model() != nil {
-		if OffloadUses(MapSystemOne) {
-			steps = append(steps, "System One ("+systemOneChoiceName(decide.Chosen())+")")
-		} else {
-			idle = append(idle, "System One")
-		}
-	}
-	if JudgeLLM() != nil {
-		live, _, _ := LiveJudgeLLM()
-		if OffloadUses(MapJudge) {
-			steps = append(steps, "Offload model ("+live+")")
-		} else {
-			idle = append(idle, "the Offload model")
-		}
-	}
-	steps = append(steps, "Worker")
-	out := strings.Join(steps, " → ") + "\nA check takes a step only where the Check Map (under System One) shows it earned it; otherwise it goes on to the next."
-	if len(steps) == 1 {
-		out = "Worker only: every check runs on the worker."
-	}
-	if len(idle) > 0 {
-		out += "\nSet but switched off: " + strings.Join(idle, " and ") + "."
-	}
-	return out + resting
-}
-
 // systemOneChoiceName is a System One choice as the path says it.
 func systemOneChoiceName(choice string) string {
 	switch choice {
 	case decide.ProviderJudge:
-		return "the Offload model"
+		return "the Offload model (retired)"
 	case decide.ProviderWorker:
 		return "the worker model"
 	case decide.ProviderLead:
@@ -763,9 +667,6 @@ func systemOneChoiceName(choice string) string {
 }
 
 func liveTierDescription(table string) string {
-	if table == JudgeLLMTable {
-		return liveJudgeDescription()
-	}
 	worker, lead := LiveLLMs()
 	live := worker
 	if table == LeadLLMTable {
@@ -994,24 +895,7 @@ func tierProviderOK(provider string) error {
 	return fmt.Errorf("%q is not a provider a tier runs on", p)
 }
 
-// liveJudgeDescription is what the Judge model is running as, or why it is
-// not, and whether a failure has the checks on the worker for now.
-func liveJudgeDescription() string {
-	live, initErr, rest := LiveJudgeLLM()
-	switch {
-	case initErr != "":
-		return "Not running: " + initErr + ". The checks run on the worker."
-	case live == "":
-		return "No Offload model: the checks run on the worker."
-	}
-	out := "Running now: " + live
-	if time.Now().Before(rest) {
-		out += ". It failed a call, so the checks run on the worker until " + rest.Format("15:04") + ", then try it again."
-	}
-	return out
-}
-
-// judgeCallRow is one check on the Judge model's list.
+// judgeCallRow is one registered check.
 type judgeCallRow struct {
 	Key   string `json:"key"`
 	Label string `json:"label"`
@@ -1022,8 +906,8 @@ type judgeCallRow struct {
 	Tested string `json:"tested,omitempty"`
 }
 
-// handleJudgeCalls is every check that may run on the Judge model, and
-// whether it does.
+// handleJudgeCalls is every registered check, and whether it is switched
+// on.
 func (a *AdminApp) handleJudgeCalls(c *jsonapi.Call) (any, error) {
 	rows := []judgeCallRow{}
 	tested := map[string]bool{}
@@ -1040,8 +924,9 @@ func (a *AdminApp) handleJudgeCalls(c *jsonapi.Call) (any, error) {
 	return rows, nil
 }
 
-// handleJudgeCallToggle switches check ?key= on or off for the Judge model:
-// off, it stays on the worker. Every check is on until switched off.
+// handleJudgeCallToggle switches check ?key= on or off on the Check Map:
+// off, System One is not asked it and it stays on the worker. Every check is
+// on until switched off.
 func (a *AdminApp) handleJudgeCallToggle(c *jsonapi.Call, req struct {
 	On bool `json:"on"`
 }) (any, error) {
@@ -1075,7 +960,7 @@ func (a *AdminApp) handleJudgeCallToggle(c *jsonapi.Call, req struct {
 		off = append(off, key)
 	}
 	a.db.Set(JudgeLLMTable, "off", off)
-	adminChange(c.R, activity.Settings, "Offload model: %s %s", key, map[bool]string{true: "on", false: "off (stays on the worker)"}[req.On])
+	adminChange(c.R, activity.Settings, "Check Map: %s %s", key, map[bool]string{true: "on", false: "off (stays on the worker)"}[req.On])
 	return jsonapi.Empty(http.StatusNoContent), nil
 }
 

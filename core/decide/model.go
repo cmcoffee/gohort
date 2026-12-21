@@ -2,7 +2,6 @@ package decide
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -21,6 +20,8 @@ const ConfigTable = "system_one_config"
 
 // The models System One can be answered by, beside a connection.
 const (
+	// ProviderJudge was "Use the Offload model", retired with it (0.9.1227):
+	// a saved one answers nothing, and System Status says to choose another.
 	ProviderJudge  = "judge"
 	ProviderWorker = "worker"
 	ProviderLead   = "lead"
@@ -186,8 +187,6 @@ func For(provider string) LLM {
 	}
 	var m LLM
 	switch p {
-	case ProviderJudge:
-		m = JudgeLLM()
 	case ProviderServer:
 		if s, err := serverModel(); err == nil {
 			return s
@@ -213,8 +212,7 @@ func Identity(choice string) string {
 	case "":
 		return ""
 	case ProviderJudge:
-		live, _, _ := LiveJudgeLLM()
-		return "judge:" + live
+		return "judge:retired"
 	case ProviderWorker:
 		return "worker:" + tierIdentity(LLMTable)
 	case ProviderLead:
@@ -268,7 +266,7 @@ func tierIdentity(table string) string {
 func Privacy(provider string) (ok, own bool, why string) {
 	switch provider {
 	case ProviderJudge:
-		own, why = true, "the Offload model, which is local or a peer's"
+		return false, false, "the Offload model is retired"
 	case ProviderServer:
 		if cfg, _ := ServerConfig(); cfg.Endpoint == "" {
 			own, why = false, "no address is set for it"
@@ -328,56 +326,6 @@ func (n nativeOnly) SystemOne(ctx context.Context, req map[string]any) (int, []b
 }
 
 var errDecidesOnly = fmt.Errorf("this model answers System One decisions only")
-
-// ownPromptRefusal is what vLLM says, refusing a System One ask with
-// instructions beside the question, of a model that reads its checkpoint's
-// own prompt: a decision model ("this model reads the checkpoint's own
-// prompt, so it takes no instructions or chat_template_kwargs").
-const ownPromptRefusal = "own prompt"
-
-// readsOwnPrompt reports a System One reply that is that refusal.
-func readsOwnPrompt(status int, body []byte) bool {
-	return status == 400 && strings.Contains(strings.ToLower(string(body)), ownPromptRefusal)
-}
-
-// ReadsOwnPrompt reports whether m is a decision model: one that reads a
-// prompt and never writes, answering /v1/systemone and nothing else of use.
-// It is asked one decision with instructions beside the question, which such
-// a model refuses before reading anything; any other model on vLLM answers
-// it. A model with no /v1/systemone is not one.
-func ReadsOwnPrompt(ctx context.Context, m LLM) bool {
-	so, ok := m.(systemOner)
-	if !ok {
-		return false
-	}
-	status, body, err := so.SystemOne(ctx, map[string]any{
-		"instructions": "Answer the question.",
-		"state":        "The sky is clear and blue today.",
-		"questions":    json.RawMessage(`{"d":{"type":"choice","instructions":"What colour is the sky?","criteria":{"o00":"blue","o01":"green"}}}`),
-	})
-	return err == nil && readsOwnPrompt(status, body)
-}
-
-// DecidesOnlyNote is why a decision model set as the Offload model is not
-// used, as its card and System Status say it.
-const DecidesOnlyNote = "it answers System One decisions only, so it is not used as the Offload model: set it under Models > System One, Answered by: vLLM"
-
-// SetAsideDecisionOnlyJudge takes judge, just installed as the Offload model
-// as live, out of use when it is a decision model: the Offload model is a
-// chat model, and a decision model answers a chat with noise. Its checks run
-// on the worker, and the card says why. A judge replaced meanwhile is left
-// alone.
-func SetAsideDecisionOnlyJudge(ctx context.Context, judge LLM, live string) bool {
-	if judge == nil || !ReadsOwnPrompt(ctx, judge) {
-		return false
-	}
-	if now, _, _ := LiveJudgeLLM(); now != live {
-		return false
-	}
-	SetSharedJudgeLLM(nil, false, "", DecidesOnlyNote)
-	Warn("[llm] the Offload model (%s): %s", live, DecidesOnlyNote)
-	return true
-}
 
 // connection is a service connector answering decisions (decide.choice): a
 // System One server that is not one of gohort's models. It answers nothing
