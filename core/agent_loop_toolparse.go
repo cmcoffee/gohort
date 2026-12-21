@@ -3,6 +3,7 @@ package core
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 
@@ -505,6 +506,39 @@ func mentionedUncalledTool(content string, handlers map[string]ToolHandlerFunc, 
 		}
 	}
 	return name, needsArgs
+}
+
+// toolRanEarlier reports whether a call to the tool named is in history: an
+// earlier round or turn of this conversation ran it.
+func toolRanEarlier(history []Message, name string) bool {
+	for _, m := range history {
+		for _, tc := range m.ToolCalls {
+			if tc.Name == name {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// leadInBeforeTool is a phrase that leads into running something, close
+// before a tool's name: "let me fetch_url", "I'll run get_joke now".
+var leadInBeforeTool = regexp.MustCompile(`(?i)\b(?:let me|let's|i'll|i will|i'm going to|i am going to|going to|now i|i can|i'd)\b[^.!?\n]{0,40}$`)
+
+// leadsIntoTool reports whether content names the tool as a step about to
+// be taken rather than work described: a lead-in phrase just before the
+// name, or a reply that ends on the name or a colon.
+func leadsIntoTool(content, name string) bool {
+	lower := strings.ToLower(content)
+	at := lastTokenIndex(lower, strings.ToLower(name))
+	if at < 0 {
+		return false
+	}
+	if leadInBeforeTool.MatchString(lower[:at]) {
+		return true
+	}
+	tail := strings.TrimSpace(lower[at+len(name):])
+	return tail == "" || strings.HasSuffix(strings.TrimSpace(lower), ":") || strings.Trim(tail, ".`*)( ") == ""
 }
 
 // mentionsToken reports whether needle occurs in haystack bounded by

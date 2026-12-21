@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -619,6 +620,86 @@ func TestReadingTheAgentsAnswer(t *testing.T) {
 		tool, quote, verb := readClaimAnswer(in)
 		if [3]string{tool, quote, verb} != want {
 			t.Errorf("%q: got %q %q %q, want %v", in, tool, quote, verb, want)
+		}
+	}
+}
+
+// mentionTool is a tool with a required argument, named in prose by the
+// replies below.
+func mentionTool() AgentToolDef {
+	return AgentToolDef{
+		Tool:    Tool{Name: "fetch_url", Description: "Fetch a page.", Parameters: map[string]ToolParam{"url": {Type: "string"}}},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) { return "page", nil },
+	}
+}
+
+func runMention(t *testing.T, history []Message, turns ...FakeTurn) (*FakeLLM, []string) {
+	t.Helper()
+	stub := &FakeLLM{Turns: turns}
+	var diags []string
+	_, _, err := (&AppCore{LLM: stub}).RunAgentLoop(context.Background(), history, AgentLoopConfig{
+		MaxRounds: 4, Tools: []AgentToolDef{mentionTool()},
+		OnDiag: func(kind, detail string) { diags = append(diags, kind) },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return stub, diags
+}
+
+// A reply naming a tool that ran earlier in the conversation describes that
+// work: it is left alone. Corrected, the retry answered the correction's
+// note ("Nothing new ran for that one"), which the person never saw.
+func TestAToolThatRanBeforeNamedInAReplyIsLeftAlone(t *testing.T) {
+	history := []Message{
+		{Role: "user", Content: "how bad could the flood advisory get?"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "c1", Name: "fetch_url", Args: map[string]any{"url": "https://example.com/tides"}}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "c1", Content: "tides"}}},
+		{Role: "assistant", Content: "Thursday morning's high is the one to watch."},
+		{Role: "user", Content: "I think both my GPUs are earning their keep now"},
+	}
+	stub, diags := runMention(t, history, FakeTurn{Content: "Sure, though tonight's weather work was mostly fetch_url, not inference: the big card read the pages and wrote them back."})
+	if stub.Calls() != 1 || slices.Contains(diags, "tool-mention-corrected") {
+		t.Errorf("a reply describing earlier fetch_url work was corrected: %d call(s), %v", stub.Calls(), diags)
+	}
+}
+
+// A tool named as a step about to be taken is still a missed call, even when
+// it ran before; the retry is told the person cannot see the note, so it
+// answers their message and not the note.
+func TestALeadInToAToolStillGetsCorrected(t *testing.T) {
+	for name, history := range map[string][]Message{
+		"never ran": {{Role: "user", Content: "what does the tide page say?"}},
+		"ran before": {
+			{Role: "user", Content: "check the tides"},
+			{Role: "assistant", ToolCalls: []ToolCall{{ID: "c1", Name: "fetch_url", Args: map[string]any{"url": "https://example.com/tides"}}}},
+			{Role: "user", ToolResults: []ToolResult{{ID: "c1", Content: "tides"}}},
+			{Role: "assistant", Content: "High at 9:27."},
+			{Role: "user", Content: "and the surf?"},
+		},
+	} {
+		stub, diags := runMention(t, history, FakeTurn{Content: "Let me fetch_url the surf report."}, FakeTurn{Content: "Surf is 15 to 25 feet."})
+		if !slices.Contains(diags, "tool-mention-corrected") || stub.Calls() != 2 {
+			t.Errorf("%s: a lead-in to fetch_url was not corrected: %d call(s), %v", name, stub.Calls(), diags)
+			continue
+		}
+		if p := stub.Prompt(1); !strings.Contains(p, "they cannot see it, so do not mention it") {
+			t.Errorf("%s: the retry is not told the person cannot see the note", name)
+		}
+	}
+}
+
+func TestLeadsIntoTool(t *testing.T) {
+	for content, want := range map[string]bool{
+		"Let me fetch_url the surf report.":                            true,
+		"I'll run fetch_url on that page now.":                         true,
+		"Checking the page with fetch_url":                             true,
+		"Next step: fetch_url:":                                        true,
+		"Tonight's work was mostly fetch_url, not inference.":          false,
+		"The fetch_url call earlier got the tide table, so we're set.": false,
+	} {
+		if got := leadsIntoTool(content, "fetch_url"); got != want {
+			t.Errorf("leadsIntoTool(%q) = %v, want %v", content, got, want)
 		}
 	}
 }

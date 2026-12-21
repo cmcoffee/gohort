@@ -323,7 +323,16 @@ func (t transport) raw(ctx context.Context, rawURL, method string, body io.Reade
 	case t.sameHost(rawURL) && cred != nil:
 		return Secure().OpenConnectionStream(t.sess, *cred, StreamRequest{URL: rawURL, Method: method, Headers: headers, Body: body, Timeout: timeout})
 	case t.sameHost(rawURL):
-		resp, err := doPlain(ctx, sourcehooks.NewBoundedHTTPClient(), rawURL, method, headers, body, timeout)
+		client := sourcehooks.NewBoundedHTTPClient()
+		// A speech request says how long to wait for the first byte (learned
+		// from the server's recent answers, or the full wait on a retry) in
+		// place of the general time to first byte.
+		if d, ok := media.FirstByteWait(ctx); ok {
+			if tr, isTr := client.Transport.(*http.Transport); isTr {
+				tr.ResponseHeaderTimeout = d
+			}
+		}
+		resp, err := doPlain(ctx, client, rawURL, method, headers, body, timeout)
 		return resp, nil, err
 	case body != nil:
 		return nil, nil, fmt.Errorf("a request with a body goes only to the service's own host, not %s", clip(rawURL, 120))

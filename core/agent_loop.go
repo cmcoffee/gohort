@@ -3257,6 +3257,14 @@ func (lr *loopRun) finalRoundToolMentionGuard() loopAction {
 	contentIsPreamble := len(strings.TrimSpace(lr.rs.resp.Content)) <= noArgCorrectionMaxContentLen
 	if toolMentionCorrection && contentIsPreamble && !lr.cfg.DisableToolMentionCorrection && !lr.toolFiredThisTurn {
 		name, needsArgs := mentionedUncalledTool(lr.rs.resp.Content, lr.handlers, lr.toolDefs)
+		// A tool that already ran in this conversation, named in a reply
+		// that does not lead into running it, is the work being described
+		// ("tonight's weather work was mostly fetch_url"), not a call that
+		// went missing. Corrected, the retry answered a note the person
+		// never saw.
+		if name != "" && toolRanEarlier(lr.history, name) && !leadsIntoTool(lr.rs.resp.Content, name) {
+			name = ""
+		}
 		if name != "" && !(lr.corrections.available(correctionToolMention) && lr.round < lr.maxRounds) {
 			lr.noteUncorrected(correctionToolMention, "The reply again named a tool in prose without calling it; no further re-prompt was left to spend.")
 		} else if name != "" && lr.guardActs(correctionToolMention) {
@@ -3275,7 +3283,7 @@ func (lr *loopRun) finalRoundToolMentionGuard() loopAction {
 			}
 			lr.history = append(lr.history, Message{
 				Role:    "user",
-				Content: fmt.Sprintf(frameworkNoticeTag+"Your previous response referred to the %q tool but did not actually call it (%s). That tool IS available to you on this turn: do not say you lack access to what it reaches. If you intend to use it, emit the real structured tool call NOW. If you did NOT mean to use it, answer the user directly and do not claim you used it.", name, why),
+				Content: fmt.Sprintf(frameworkNoticeTag+"Your previous response referred to the %q tool but did not actually call it (%s). That tool IS available to you on this turn: do not say you lack access to what it reaches. If you intend to use it, emit the real structured tool call NOW. If you did NOT mean to use it, write your reply to the user's last message as if this note had not been sent: they cannot see it, so do not mention it, the tool, or what did or did not run, and do not claim you used the tool.", name, why),
 			})
 			return actContinue
 		}

@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // A bare mp3 frame header: what a speech server sends for response_format mp3
@@ -331,5 +332,90 @@ func TestAVoiceMixIsSaidTheWayTheServerReadsIt(t *testing.T) {
 		if alt, ok := otherVoiceMix(v); ok {
 			t.Errorf("%q has no other form, got %q", v, alt)
 		}
+	}
+}
+
+// stallErr is a timeout as net/http reports one.
+type stallErr struct{}
+
+func (stallErr) Error() string   { return "net/http: timeout awaiting response headers" }
+func (stallErr) Timeout() bool   { return true }
+func (stallErr) Temporary() bool { return true }
+
+// A server that does not answer has said nothing about the voice: it is
+// asked again in the same voice, with the full wait, and never in another
+// voice. A 5xx is asked again too, but a 5xx twice still falls back: some
+// servers answer an unknown voice with a 500. Kokoro left a one-second piece unanswered for 15 seconds, the
+// timeout was taken for a refused voice, and the reply was spoken in the
+// deployment's voice in place of the agent's.
+func TestASilentServerIsAskedAgainInTheSameVoice(t *testing.T) {
+	prevSvc, prevCfg := SpeechService, GetSpeechConfig()
+	t.Cleanup(func() { SpeechService = prevSvc; SetSpeechConfig(prevCfg) })
+	SetSpeechConfig(SpeechConfig{Enabled: true, Provider: "local-speech", Voice: "af_nova"})
+	for name, fail := range map[string]error{
+		"a timeout": fmt.Errorf("speak: %w", stallErr{}),
+		"a 5xx":     fmt.Errorf("local-speech: the provider answered HTTP 503: busy"),
+		"a drop":    fmt.Errorf("speak: Post \"http://speech/v1/audio/speech\": EOF"),
+	} {
+		var asked []string
+		var waits []time.Duration
+		calls, always := 0, false
+		SpeechService = func(ctx context.Context, connector, text, voice string) ([]byte, string, error) {
+			calls++
+			asked = append(asked, voice)
+			d, _ := FirstByteWait(ctx)
+			waits = append(waits, d)
+			if calls == 1 || always {
+				return nil, "", fail
+			}
+			return fakeMP3, ".mp3", nil
+		}
+		if _, _, err := SpeakIn(context.Background(), "Hi.", "am_puck,am_onyx"); err != nil || strings.Join(asked, "|") != "am_puck,am_onyx|am_puck,am_onyx" {
+			t.Errorf("%s: err %v, asked %q", name, err, asked)
+		}
+		if len(waits) == 2 && waits[1] != speechFullWait {
+			t.Errorf("%s: the retry waited %v for the first byte, not the full %v", name, waits[1], speechFullWait)
+		}
+		asked, always = nil, true
+		_, _, err := SpeakIn(context.Background(), "Hi.", "am_puck,am_onyx")
+		got := strings.Join(asked, "|")
+		if name == "a 5xx" {
+			// Failing twice falls back, as any refusal does.
+			if !strings.HasPrefix(got, "am_puck,am_onyx|am_puck,am_onyx|") || !strings.Contains(got, "af_nova") {
+				t.Errorf("a 5xx twice should fall back to another voice: asked %q", got)
+			}
+			continue
+		}
+		// Silent twice: the speech fails, in no other voice.
+		if err == nil || got != "am_puck,am_onyx|am_puck,am_onyx" {
+			t.Errorf("%s twice: err %v, asked %q", name, err, got)
+		}
+	}
+}
+
+// The first wait is learned from the server's recent answers: three times
+// the slowest, between 4 and 15 seconds, and 15 until it has answered.
+func TestTheFirstWaitIsLearnedFromTheServer(t *testing.T) {
+	p := "test-speech-wait"
+	if d := firstByteWait(p); d != speechWaitCeiling {
+		t.Errorf("before any answer: %v", d)
+	}
+	noteSpeechTime(p, 300*time.Millisecond)
+	if d := firstByteWait(p); d != speechWaitFloor {
+		t.Errorf("after a 300ms answer: %v, want the floor", d)
+	}
+	noteSpeechTime(p, 2*time.Second)
+	if d := firstByteWait(p); d != 6*time.Second {
+		t.Errorf("after a 2s answer: %v, want 6s", d)
+	}
+	noteSpeechTime(p, 9*time.Second)
+	if d := firstByteWait(p); d != speechWaitCeiling {
+		t.Errorf("after a 9s answer: %v, want the ceiling", d)
+	}
+	for i := 0; i < speechWaitKept; i++ {
+		noteSpeechTime(p, time.Second)
+	}
+	if d := firstByteWait(p); d != speechWaitFloor {
+		t.Errorf("once the slow answer has aged out: %v", d)
 	}
 }

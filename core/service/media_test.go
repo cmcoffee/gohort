@@ -541,3 +541,31 @@ func TestAMusicToolKnowsHowLongItTakes(t *testing.T) {
 		t.Errorf("after a song it reports %s", d)
 	}
 }
+
+// A speech call waits for the server's first byte only as long as the
+// speech asked (media.WithFirstByteWait), in place of the general wait: a
+// server silent past it fails fast, and a request given longer is waited for.
+func TestASpeechCallWaitsForTheFirstByteAsLongAsAsked(t *testing.T) {
+	world(t)
+	delay := 400 * time.Millisecond
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == "GET" {
+			w.Header().Set("Content-Type", "application/json")
+			w.Write([]byte(`{"voices":["af_nova"]}`))
+			return
+		}
+		time.Sleep(delay)
+		w.Header().Set("Content-Type", "audio/mpeg")
+		w.Write(mp3ish)
+	}))
+	defer srv.Close()
+	install(t, "local-speech", templateSpec(t, "openai-compatible-speech", srv.URL+"/v1"))
+	short := media.WithFirstByteWait(context.Background(), 100*time.Millisecond)
+	if _, _, err := speakVia(short, "local-speech", "Hi.", "af_nova"); err == nil || !strings.Contains(err.Error(), "timeout") {
+		t.Errorf("a server silent past the wait asked: %v", err)
+	}
+	long := media.WithFirstByteWait(context.Background(), 5*time.Second)
+	if _, _, err := speakVia(long, "local-speech", "Hi.", "af_nova"); err != nil {
+		t.Errorf("a server given longer: %v", err)
+	}
+}

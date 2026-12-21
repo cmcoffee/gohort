@@ -15,8 +15,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"regexp"
 	"strings"
@@ -161,7 +163,7 @@ func Speak(ctx context.Context, text string) ([]byte, string, error) {
 func SpeakIn(ctx context.Context, text, voice string) ([]byte, string, error) {
 	cfg := GetSpeechConfig()
 	wanted := firstNonBlank(voice, cfg.Voice)
-	var firstErr error
+	var firstErr, lastErr error
 	tried := map[string]bool{}
 	try := func(v string) ([]byte, string, bool) {
 		if tried[v] {
@@ -171,6 +173,7 @@ func SpeakIn(ctx context.Context, text, voice string) ([]byte, string, error) {
 		c := cfg
 		c.Voice = v
 		audio, ext, err := SpeakWith(ctx, c, text)
+		lastErr = err
 		if err == nil {
 			if firstErr != nil {
 				nfo.Log("[speech] the voice %q was refused (%v): spoke in %s instead", wanted, firstErr, voiceLabel(v))
@@ -195,8 +198,9 @@ func SpeakIn(ctx context.Context, text, voice string) ([]byte, string, error) {
 		if audio, ext, ok := try(v); ok {
 			return audio, ext, nil
 		}
-		// Off, unset, or the caller gave up: no other voice changes that.
-		if !cfg.Enabled || ctx.Err() != nil {
+		// Off, unset, the caller gave up, or the server did not answer at all:
+		// no other voice changes that, and one would be the wrong voice.
+		if !cfg.Enabled || ctx.Err() != nil || speechUnanswered(lastErr) {
 			return nil, "", firstErr
 		}
 	}
@@ -242,8 +246,10 @@ func voiceLabel(v string) string {
 // SpeakWith is Speak against an explicit config, for the admin Test button,
 // which tries the form as typed before it is saved.
 func SpeakWith(ctx context.Context, cfg SpeechConfig, text string) ([]byte, string, error) {
-	audio, ext, err := speakOnce(ctx, cfg, text)
-	if err == nil || ctx.Err() != nil {
+	audio, ext, err := speakPatiently(ctx, cfg, text)
+	// A server that did not answer has said nothing about the voice: another
+	// form of it is no likelier to be answered.
+	if err == nil || ctx.Err() != nil || speechUnanswered(err) {
 		return audio, ext, err
 	}
 	// A mix of voices written the way the other kind of Kokoro server reads
@@ -257,11 +263,123 @@ func SpeakWith(ctx context.Context, cfg SpeechConfig, text string) ([]byte, stri
 	}
 	c := cfg
 	c.Voice = alt
-	if a, e, err2 := speakOnce(ctx, c, text); err2 == nil {
+	if a, e, err2 := speakPatiently(ctx, c, text); err2 == nil {
 		nfo.Log("[speech] the server took the voice mix %q written as %q", cfg.Voice, alt)
 		return a, e, nil
 	}
 	return nil, "", err
+}
+
+// speechFullWait is how long a retry waits for a server's first byte: the
+// ceiling the request already has, since a server asked again after a stall
+// is given its time.
+const speechFullWait = 2 * time.Minute
+
+// speakPatiently is speakOnce with a short first wait and one retry in the
+// same voice. The first request waits for the server's first byte only a few
+// times its recent answers (firstByteWait): Kokoro left a one-second piece
+// unanswered for the whole 15 seconds, then answered a fresh request at once,
+// and a voice-by-voice fallback on that timeout spoke the reply in the wrong
+// voice. A stall (no answer in time, a dropped connection, a 5xx) is asked
+// once more in the same voice with the full wait, so a slow server still
+// finishes; anything else (a refusal) is the caller's to handle.
+func speakPatiently(ctx context.Context, cfg SpeechConfig, text string) ([]byte, string, error) {
+	started := time.Now()
+	audio, ext, err := speakOnce(WithFirstByteWait(ctx, firstByteWait(cfg.Provider)), cfg, text)
+	if err == nil {
+		noteSpeechTime(cfg.Provider, time.Since(started))
+		return audio, ext, nil
+	}
+	if ctx.Err() != nil || !speechStalled(err) {
+		return nil, "", err
+	}
+	nfo.Log("[speech] %s did not answer in %s (%v): asking again in the same voice", cfg.Provider, time.Since(started).Round(time.Second), err)
+	started = time.Now()
+	audio, ext, err = speakOnce(WithFirstByteWait(ctx, speechFullWait), cfg, text)
+	if err == nil {
+		noteSpeechTime(cfg.Provider, time.Since(started))
+	}
+	return audio, ext, err
+}
+
+// speechStalled reports an error worth asking again in the same voice: the
+// server did not answer (speechUnanswered), or failed on its side (a 5xx).
+var speech5xxRE = regexp.MustCompile(`\bHTTP 5\d\d\b`)
+
+func speechStalled(err error) bool {
+	return speechUnanswered(err) || err != nil && speech5xxRE.MatchString(err.Error())
+}
+
+// speechUnanswered reports an error that says the server did not answer at
+// all: a timeout, or a dropped or refused connection. That says nothing about
+// the voice, so no other voice is tried on it. A 5xx is not one: some servers
+// answer an unknown voice with a 500, and another voice is how that recovers.
+var speechUnansweredRE = regexp.MustCompile(`(?i)timeout|connection reset|connection refused|\bEOF\b|broken pipe`)
+
+func speechUnanswered(err error) bool {
+	if err == nil {
+		return false
+	}
+	var ne net.Error
+	if errors.As(err, &ne) && ne.Timeout() {
+		return true
+	}
+	return errors.Is(err, context.DeadlineExceeded) || speechUnansweredRE.MatchString(err.Error())
+}
+
+// The first-byte wait is learned per speech server from its recent answers.
+const (
+	speechWaitFloor   = 4 * time.Second
+	speechWaitCeiling = 15 * time.Second
+	speechWaitKept    = 20
+)
+
+var speechTimes = struct {
+	sync.Mutex
+	by map[string][]time.Duration
+}{by: map[string][]time.Duration{}}
+
+// noteSpeechTime keeps how long provider took to answer, the last few.
+func noteSpeechTime(provider string, d time.Duration) {
+	speechTimes.Lock()
+	defer speechTimes.Unlock()
+	t := append(speechTimes.by[provider], d)
+	if len(t) > speechWaitKept {
+		t = t[len(t)-speechWaitKept:]
+	}
+	speechTimes.by[provider] = t
+}
+
+// firstByteWait is how long a first request to provider waits for its
+// first byte: three times its slowest recent answer, between the floor and
+// the ceiling; the ceiling (the general wait it had before) until it has
+// answered.
+func firstByteWait(provider string) time.Duration {
+	speechTimes.Lock()
+	defer speechTimes.Unlock()
+	t := speechTimes.by[provider]
+	if len(t) == 0 {
+		return speechWaitCeiling
+	}
+	var slowest time.Duration
+	for _, d := range t {
+		slowest = max(slowest, d)
+	}
+	return min(max(3*slowest, speechWaitFloor), speechWaitCeiling)
+}
+
+type firstByteWaitKey struct{}
+
+// WithFirstByteWait carries how long a speech request waits for the server's
+// first byte, for the connector call to use in place of the general wait.
+func WithFirstByteWait(ctx context.Context, d time.Duration) context.Context {
+	return context.WithValue(ctx, firstByteWaitKey{}, d)
+}
+
+// FirstByteWait is the wait WithFirstByteWait carried, if any.
+func FirstByteWait(ctx context.Context) (time.Duration, bool) {
+	d, ok := ctx.Value(firstByteWaitKey{}).(time.Duration)
+	return d, ok && d > 0
 }
 
 // speakOnce is one request for text spoken, in cfg's voice exactly.

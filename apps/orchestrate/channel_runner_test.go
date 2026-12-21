@@ -528,8 +528,10 @@ func TestAFailedVoiceStillSendsTheText(t *testing.T) {
 	if reply.Text != "Sure, at noon." || len(reply.Audios) != 0 {
 		t.Errorf("text alone when speech fails: text=%q audios=%d", reply.Text, len(reply.Audios))
 	}
-	if len(spoken()) != 1 {
-		t.Errorf("the speech server should have been asked once: %q", spoken())
+	// A 500 is asked once more in the same voice (a server failing on its
+	// side may answer a fresh request), and then given up.
+	if len(spoken()) != 2 {
+		t.Errorf("the speech server should have been asked twice, the retry in the same voice: %q", spoken())
 	}
 }
 
