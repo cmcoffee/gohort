@@ -507,7 +507,7 @@ func TestTheServedModelIsAskedNowAndThen(t *testing.T) {
 	}
 }
 
-// Re-map forgets what was learned for a tier's model and probes it again,
+// Re-check forgets what was learned for a tier's model and probes it again,
 // and records what the server runs, so the next check does not probe twice.
 func TestReMapForgetsAndProbesATiersModel(t *testing.T) {
 	prev := RootDB
@@ -527,7 +527,7 @@ func TestReMapForgetsAndProbesATiersModel(t *testing.T) {
 		t.Errorf("forgot %d setting(s), want 1", n)
 	}
 	if adaptedStep("local", fieldTemplateOff) != "configured" || chats.Load() == 0 {
-		t.Errorf("after Re-map: %q, %d probe call(s)", adaptedStep("local", fieldTemplateOff), chats.Load())
+		t.Errorf("after Re-check: %q, %d probe call(s)", adaptedStep("local", fieldTemplateOff), chats.Load())
 	}
 	var rec servedModelRecord
 	if !RootDB.Get(servedModelsTable, oc.endpoint+"\x00local", &rec) || rec.Model != "/opt/vllm/models/now" {

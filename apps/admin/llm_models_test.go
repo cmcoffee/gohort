@@ -15,7 +15,6 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
-	"github.com/cmcoffee/gohort/core/ui"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -97,7 +96,11 @@ func TestLLMModelFieldsHaveAList(t *testing.T) {
 			continue
 		}
 		delete(want, sec.Title)
-		panel := sec.Body.(ui.FormPanel)
+		forms := formPanelsIn(sec.Body)
+		if len(forms) != 1 {
+			t.Fatalf("%s: body is %T with %d forms", sec.Title, sec.Body, len(forms))
+		}
+		panel := forms[0]
 		found := false
 		for _, f := range panel.Fields {
 			if f.Field == "model" {
@@ -128,7 +131,11 @@ func TestLLMConnectionFieldsSaveOnBlur(t *testing.T) {
 		if sec.Title != "Worker LLM" && sec.Title != "Lead LLM" {
 			continue
 		}
-		for _, f := range sec.Body.(ui.FormPanel).Fields {
+		forms := formPanelsIn(sec.Body)
+		if len(forms) != 1 {
+			t.Fatalf("%s: body is %T with %d forms", sec.Title, sec.Body, len(forms))
+		}
+		for _, f := range forms[0].Fields {
 			if want[f.Field] && !f.SaveOnBlur {
 				t.Errorf("%s: %s saves while typing", sec.Title, f.Field)
 			}

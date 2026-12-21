@@ -698,8 +698,10 @@ func forgetSubject(subject string) int {
 
 // --- re-mapping a tier by hand ------------------------------------------------
 
-// remapTiers are the Re-map buttons on the Models page: for a name reused on
-// a server that does not say what it runs, or a model that seems off.
+// remapTiers are the Re-check buttons on each model's card on the Models
+// page: for a name reused on a server that does not say what it runs, or a
+// model that seems off. The keys keep their first name, since a pass's
+// history is kept under its key.
 var remapTiers = []struct {
 	key, label string
 	llm        func() LLM
@@ -711,8 +713,8 @@ var remapTiers = []struct {
 
 func init() {
 	for _, t := range remapTiers {
-		RegisterMaintenanceFunc("Models", t.key, "Re-map the "+t.label+" model",
-			"Forgets what gohort learned about the "+t.label+" model and probes it again: for a model swapped behind the same name, or one that seems off.",
+		RegisterMaintenanceFunc("Models", t.key, "Re-check the "+t.label+" model",
+			"Forgets what gohort learned about the "+t.label+" model and works it out again with a few short calls: how to turn its thinking off, the effort levels it takes, sampling, its output limit and pictures. For a model swapped behind the same name, or one that seems off.",
 			func(ctx context.Context) int { return remapModel(ctx, t.label, t.llm()) })
 	}
 }

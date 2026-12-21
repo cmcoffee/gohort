@@ -11,7 +11,6 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
-	"github.com/cmcoffee/gohort/core/ui"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -61,10 +60,11 @@ func TestLLMEffortSettingsSaveAndLoadPerTier(t *testing.T) {
 
 func TestLLMFormsOfferEffortOnBothTiers(t *testing.T) {
 	for _, s := range (&AdminApp{}).llmSections()[:2] {
-		panel, ok := s.Body.(ui.FormPanel)
-		if !ok {
-			t.Fatalf("%s: body is %T", s.Title, s.Body)
+		forms := formPanelsIn(s.Body)
+		if len(forms) != 1 {
+			t.Fatalf("%s: body is %T with %d forms", s.Title, s.Body, len(forms))
 		}
+		panel := forms[0]
 		seen := map[string]bool{}
 		for _, f := range panel.Fields {
 			seen[f.Field] = true

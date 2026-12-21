@@ -2,6 +2,7 @@ package admin
 
 import (
 	"fmt"
+	"net/url"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -16,7 +17,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 			Title:    "Worker LLM",
 			Subtitle: "The primary, local model most work runs on.",
 			Detail:   "Applies immediately on save, because the live LLM is rebuilt and nothing restarts. The API key is kept encrypted, for the address it was given for; blank keeps the current one.",
-			Body: ui.FormPanel{
+			Body: ui.Stack{Children: []ui.Component{ui.FormPanel{
 				Assist: true,
 				Source: "api/worker-llm",
 				// Says what is actually at a local endpoint as well as whether
@@ -46,7 +47,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 						Help:     "Disable for models without tool-calling support (ollama)."},
 					{Type: "header", Label: "Capabilities"},
 					readsImagesField(""),
-					{Type: "header", Label: "Thinking"},
+					thinkingHeader(),
 					{Field: "disable_thinking", Label: "Let the model think", Type: "toggle", Invert: true,
 						ShowWhen: providerWhen(false, "anthropic", "openai", "bedrock"),
 						Help:     "Off sends every request with thinking turned off, whatever an agent asks for."},
@@ -55,13 +56,13 @@ func (a *AdminApp) llmSections() []ui.Section {
 						Help:     thinkingBudgetHelp},
 					effortDefaultField(), effortMaxField(),
 				}, noThinkFields(workerNoThink(), workerNoThinkBudget())...)),
-			},
+			}, recheckRow("models.remap.worker")}},
 		},
 		{
 			Title:    "Lead LLM",
 			Subtitle: "The precision, remote model for high-stakes stages.",
 			Detail:   "Routing sends \"lead\" stages here. Provider \"(use primary)\" reuses the worker. Applies immediately on save with no restart; the API key is kept encrypted, for the address it was given for, and blank keeps the current one.",
-			Body: ui.FormPanel{
+			Body: ui.Stack{Children: []ui.Component{ui.FormPanel{
 				Assist:       true,
 				Source:       "api/lead-llm",
 				TestURL:      "api/lead-llm/test",
@@ -89,7 +90,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 						Help:     "Disable for models without tool-calling support (ollama)."},
 					{Type: "header", Label: "Capabilities", ShowWhen: "provider"},
 					leadReadsImagesField(),
-					{Type: "header", Label: "Thinking"},
+					thinkingHeader(),
 					{Field: "disable_thinking", Label: "Let the model think", Type: "toggle", Invert: true,
 						ShowWhen: providerWhen(false, "anthropic", "openai", "bedrock"),
 						Help:     "Off sends every request with thinking turned off, whatever an agent asks for."},
@@ -98,7 +99,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 						Help:     thinkingBudgetHelp},
 					leadOnly(effortDefaultField()), leadOnly(effortMaxField()),
 				}, noThinkFields(leadNoThink(), leadNoThinkBudget())...)),
-			},
+			}, recheckRow("models.remap.lead")}},
 		},
 		{
 			Title:    "Decision Offloading",
@@ -141,6 +142,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 							Help: "List models asks the server what it serves."},
 					}),
 				},
+				recheckRow("models.remap.offload"),
 				// Which checks it answers, and how it does on their cases, at
 				// the foot of its own section: one place for the Judge model.
 				// Test connection links down to the check tests, so they are
@@ -184,7 +186,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 				"keeps that for the model, and retries the call, so the call does not fail on it. One that ignores a setting is caught by what it does: a model asked not to think that reasons anyway is sent its lowest reasoning level too. " +
 				"Each row stands 30 days, then the model is sent the request as configured again, since providers lift limits as well as add them. Forget does that now.\n\n" +
 				"Rows are kept under the model's name. A local server keeps its name when the model behind it is swapped, so gohort asks vLLM and llama.cpp every 10 minutes which model they run, " +
-				"and when that changed it forgets the rows for the name and probes the new model. Re-map does the same by hand, for a server that does not say what it runs, or a model that seems off.",
+				"and when that changed it forgets the rows for the name and probes the new model. Re-check model, on each model's card above, does the same by hand, for a server that does not say what it runs, or a model that seems off.",
 			Body: ui.Stack{Children: []ui.Component{ui.Table{
 				Source:    "api/llm-adaptations",
 				RowKey:    "_id",
@@ -215,7 +217,6 @@ func (a *AdminApp) llmSections() []ui.Section {
 						Confirm: "Send this model the request as configured again? If it refuses again, gohort learns it again from that refusal."},
 				},
 			},
-				remapList(),
 			}},
 		},
 		{
@@ -670,11 +671,22 @@ const billRoleDetail = "In AWS, once:\n\n" +
 	"A session is taken on once per person and kept for its hour. If it cannot be (the trust policy changed, the role is gone), the call is sent with this tier's own credentials as before and counted as untagged for that person, so nobody's work stops over a tag.\n\n" +
 	"It needs AWS credentials: a tier that signs with a Bedrock API key cannot be tagged. Each person's tag is set on Cost, Spending by person."
 
-// remapList is the Re-map button for each tier, under what was learned.
-func remapList() ui.ActionList {
-	l := maintenanceList("Models", "No model to re-map.")
-	l.ButtonText = "Re-map"
-	l.Confirm = "Forget what gohort learned about this model and probe it again? A few short calls are made to it."
+// recheckRow is the Re-check button for one tier's model, on that model's
+// card: the maintenance pass registered under key, with its progress and
+// Stop. Its findings land in Learned From Model Refusals.
+func recheckRow(key string) ui.ActionList {
+	l := maintenanceList("Models", "")
+	l.Source += "&key=" + url.QueryEscape(key)
+	l.ButtonText = "Re-check"
+	l.Confirm = "Forget what gohort learned about this model and work it out again? A few short calls are made to it."
 	l.Invalidate = []string{"api/llm-adaptations"}
 	return l
+}
+
+// thinkingHeader opens how much a tier thinks, collapsed under Advanced
+// beside how its thinking is turned off (noThinkFields): both are set once,
+// for speed and cost, and are out of the way after.
+func thinkingHeader() ui.FormField {
+	return ui.FormField{Type: "header", Label: "Advanced: how much it thinks", Collapsed: true,
+		Help: "Whether the model thinks, and how hard. For speed and cost."}
 }

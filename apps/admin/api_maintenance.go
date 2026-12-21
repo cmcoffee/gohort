@@ -84,11 +84,12 @@ func (a *AdminApp) handleMaintenanceCancel(c *jsonapi.Call, _ struct{}) (any, er
 }
 
 // handleMaintenanceList is the registered passes, each with how it went last
-// time. ?group= narrows the list to one admin section. A registrant that
+// time. ?group= narrows the list to one admin section, and ?key= to one pass,
+// for a button laid out beside what it acts on. A registrant that
 // named no group, or one the page does not lay out, is shown under
 // Housekeeping so no button can vanish.
 func (a *AdminApp) handleMaintenanceList(c *jsonapi.Call) (any, error) {
-	want := c.R.URL.Query().Get("group")
+	want, only := c.R.URL.Query().Get("group"), c.R.URL.Query().Get("key")
 	all := ListMaintenanceFuncs()
 	out := all[:0:0]
 	for _, f := range all {
@@ -96,7 +97,7 @@ func (a *AdminApp) handleMaintenanceList(c *jsonapi.Call) (any, error) {
 		if !maintenanceGroupKnown(g) {
 			g = maintenanceGroupOther
 		}
-		if want == "" || g == want {
+		if (want == "" || g == want) && (only == "" || f.Key == only) {
 			out = append(out, f)
 		}
 	}

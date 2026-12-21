@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -64,5 +65,40 @@ func TestTheDatabaseBrowserShowsNoSecret(t *testing.T) {
 	}
 	if code, _ := get("/api/db/record?table=secure_api_credentials&key=nope__secret"); code != http.StatusNotFound {
 		t.Errorf("a missing record answered %d, want not found", code)
+	}
+}
+
+// A maintenance button laid out beside what it acts on asks for its own pass
+// by key: a model card's Re-check row lists that tier's pass alone, and the
+// group's list without a key still lists all of them.
+func TestAMaintenanceListNarrowsToOnePass(t *testing.T) {
+	adb := &DBase{Store: kvlite.MemStore()}
+	adb.Set(AuthTable, "user:root", AuthUser{Username: "root", Admin: true})
+	prevAuth, prevRoot := AuthDB, RootDB
+	AuthDB = func() Database { return adb }
+	RootDB = adb
+	t.Cleanup(func() { AuthDB, RootDB = prevAuth, prevRoot })
+
+	app := &AdminApp{}
+	mux := http.NewServeMux()
+	app.RegisterRoutes(mux, "")
+	keys := func(path string) []string {
+		r := httptest.NewRequest("GET", path, nil)
+		r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(adb, "root")})
+		w := httptest.NewRecorder()
+		mux.ServeHTTP(w, r)
+		var rows []struct{ Key string }
+		json.Unmarshal(w.Body.Bytes(), &rows)
+		var out []string
+		for _, r := range rows {
+			out = append(out, r.Key)
+		}
+		return out
+	}
+	if got := keys("/api/maintenance?group=Models&key=models.remap.lead"); strings.Join(got, ",") != "models.remap.lead" {
+		t.Errorf("the Lead card's row lists %v", got)
+	}
+	if got := keys("/api/maintenance?group=Models"); len(got) != 3 {
+		t.Errorf("the Models group lists %v, want all three tiers", got)
 	}
 }
