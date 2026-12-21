@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"crypto/aes"
 	"crypto/cipher"
 	"crypto/sha256"
@@ -17,6 +18,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appassets"
 	"github.com/cmcoffee/gohort/core/buildledger"
+	"github.com/cmcoffee/gohort/core/decide"
 	"github.com/cmcoffee/gohort/core/deps"
 	"github.com/cmcoffee/gohort/core/media"
 	"github.com/cmcoffee/gohort/core/outbound"
@@ -164,11 +166,20 @@ func reloadJudgeLLM() error {
 	// Never given pictures: the checks it can be mapped to are text, and a
 	// vision stack kept loaded for none of them costs VRAM the GPU it shares
 	// needs. A check with pictures runs on the worker.
-	SetSharedJudgeLLM(judge, false, describeLLMConfig(cfg), "")
-	if OffloadMode() == OffloadSystemOne && strings.EqualFold(cfg.Provider, "vllm") {
-		Log("[llm] the Offload model is %s: System One only, asked through its /v1/systemone and sent no chat", describeLLMConfig(cfg))
-	} else {
-		Log("[llm] the Offload model is %s: checks run there", describeLLMConfig(cfg))
+	live := describeLLMConfig(cfg)
+	SetSharedJudgeLLM(judge, false, live, "")
+	Log("[llm] the Offload model is %s: checks run there", live)
+	// A decision model answers a chat with noise: one set here is found by
+	// asking (it refuses instructions beside a System One question) and
+	// taken out of use, its checks left on the worker, the card saying why.
+	// Asked after it is installed, off the caller's path, so a server that
+	// is slow to answer holds up nothing.
+	if strings.EqualFold(cfg.Provider, "vllm") {
+		go func() {
+			ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
+			defer cancel()
+			decide.SetAsideDecisionOnlyJudge(ctx, judge, live)
+		}()
 	}
 	return nil
 }

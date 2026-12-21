@@ -15,7 +15,7 @@ import (
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
-// System One is off until chosen under Services. Its choices are found, not
+// System One is off until chosen under Models. Its choices are found, not
 // set: a model is offered once it answers the test question right, and only
 // while it is private; a connection that gives decisions is offered while
 // its address is private; with every model declared private the rest are
@@ -23,7 +23,7 @@ import (
 // kept against what it was made on, asked again once that changes or a
 // failure has stood a while, and a choice that is not set up or not private
 // is refused.
-func TestSystemOneIsChosenUnderServices(t *testing.T) {
+func TestSystemOneIsChosenUnderModels(t *testing.T) {
 	savedRoot, savedAuth := RootDB, AuthDB
 	savedWorker, savedLead := SharedWorkerLLM(), SharedLeadLLM()
 	RootDB = &DBase{Store: kvlite.MemStore()}
@@ -77,7 +77,7 @@ func TestSystemOneIsChosenUnderServices(t *testing.T) {
 	if systemOneProvider() != "" {
 		t.Error("a refused choice was stored")
 	}
-	if got := strings.Join(values(), " | "); got != "=Off | decide.choice=+ Add another..." {
+	if got := strings.Join(values(), " | "); got != "=Off | server=A decision server (vLLM) | decide.choice=+ Add another..." {
 		t.Errorf("with no model that answers and no connection: %s", got)
 	}
 	if worker.Calls() == 0 || lead.Calls() != 0 {
@@ -110,7 +110,7 @@ func TestSystemOneIsChosenUnderServices(t *testing.T) {
 	conn("home-system-one", srv.URL+"/v1")
 	conn("far-system-one", "http://203.0.113.5/v1")
 	got := strings.Join(values(), " | ")
-	if !strings.HasPrefix(got, "=Off | judge=Use the Offload model | home-system-one=") || strings.Contains(got, "far-system-one") ||
+	if !strings.HasPrefix(got, "=Off | server=A decision server (vLLM) | judge=Use the Offload model | home-system-one=") || strings.Contains(got, "far-system-one") ||
 		strings.Contains(got, "worker=") || strings.Contains(got, "lead=") || !strings.HasSuffix(got, "decide.choice=+ Add another...") {
 		t.Errorf("the private choices: %s", got)
 	}
@@ -186,11 +186,11 @@ func TestSystemOneIsChosenUnderServices(t *testing.T) {
 	found := false
 	for _, tab := range adminLayout {
 		for _, s := range tab.sections {
-			found = found || (tab.tab == "Services" && s == "System One")
+			found = found || (tab.tab == "Models" && s == "System One")
 		}
 	}
 	if !found {
-		t.Error("System One is not a section of the Services tab")
+		t.Error("System One is not a section of the Models tab")
 	}
 }
 
@@ -207,4 +207,136 @@ func waitSystemOneChecks(t *testing.T) {
 		time.Sleep(5 * time.Millisecond)
 	}
 	t.Fatal("a System One check did not finish")
+}
+
+// A decision server is set by its fields: the address is required and must
+// be private, the model is listed from the server, the key is kept for the
+// address and sent, and Test asks the form's values through /v1/systemone
+// without a chat, keeping what it found only for what is saved. Choosing it
+// turns System One on where an older mode left it out.
+func TestADecisionServerIsSetUpUnderSystemOne(t *testing.T) {
+	saved := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = saved })
+	SetOffloadMode(OffloadModelOnly)
+
+	var bearer []string
+	chats := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/models"):
+			w.Write([]byte(`{"data":[{"id":"decision","root":"/models/Decision-8B"}]}`))
+		case strings.HasSuffix(r.URL.Path, "/systemone"):
+			bearer = append(bearer, r.Header.Get("Authorization"))
+			w.Write([]byte(`{"answers":{"d":{"probabilities":{"o00":0.98,"o01":0.02}}},"diagnostics":{"d":{"label_mass":1}}}`))
+		default:
+			chats++
+			http.Error(w, "no", 500)
+		}
+	}))
+	defer srv.Close()
+	a := &AdminApp{db: RootDB}
+	sub := http.NewServeMux()
+	a.registerSystemOneRoutes(sub)
+	call := func(path, body string) (map[string]any, int) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		sub.ServeHTTP(w, httptest.NewRequest("POST", path, strings.NewReader(body)))
+		var out map[string]any
+		if json.Unmarshal(w.Body.Bytes(), &out) != nil {
+			out = map[string]any{"_body": w.Body.String()}
+		}
+		return out, w.Code
+	}
+	addr := srv.URL + "/v1"
+
+	if _, code := call("/"+systemOneSource, `{"provider":"server","server_endpoint":"http://203.0.113.5/v1","server_model":"decision"}`); code < 400 {
+		t.Error("a decision server at a public address was saved")
+	}
+	if systemOneProvider() != "" {
+		t.Fatal("a refused decision server was chosen")
+	}
+	// Chosen before its address is typed (the select saves first): kept,
+	// unused, and the status says what is missing.
+	if _, code := call("/"+systemOneSource, `{"provider":"server"}`); code >= 400 || systemOneProvider() != decide.ProviderServer {
+		t.Fatalf("choosing a decision server before its address: %d", code)
+	}
+	if decide.Model() != nil {
+		t.Error("a decision server with no address answers")
+	}
+	if got := checkSystemOne(t.Context(), decide.ProviderServer); got.OK || !strings.Contains(got.Err, "no address") {
+		t.Errorf("a decision server with no address: %+v", got)
+	}
+
+	out, _ := call("/"+systemOneSource+"/models", `{"provider":"server","server_endpoint":"`+addr+`"}`)
+	if fmt.Sprint(out["suggestions"]) != "[decision]" {
+		t.Errorf("List models: %+v", out)
+	}
+
+	// Test before saving: the form's address, not kept.
+	out, _ = call("/"+systemOneSource+"/test", `{"provider":"server","server_endpoint":"`+addr+`","server_model":"decision"}`)
+	if out["ok"] != true || !strings.Contains(fmt.Sprint(out["message"]), "native") {
+		t.Errorf("Test of the form's decision server: %+v", out)
+	}
+	var st systemOneStatus
+	if RootDB.Get(systemOneTable, "status:"+decide.ProviderServer, &st); st.OK || !strings.Contains(st.Err, "no address") {
+		t.Errorf("an unsaved Test was kept as the choice's finding: %+v", st)
+	}
+
+	if out, code := call("/"+systemOneSource, `{"provider":"server","server_endpoint":"`+addr+`","server_model":"decision","api_key_from":"`+keyOwn+`","api_key":"sk-decision-0123456789"}`); code >= 400 {
+		t.Fatalf("saving the decision server: %d %+v", code, out)
+	}
+	cfg, err := decide.ServerConfig()
+	if systemOneProvider() != decide.ProviderServer || cfg.Endpoint != addr || cfg.Model != "decision" || cfg.APIKey != "sk-decision-0123456789" || err != nil {
+		t.Fatalf("kept: %q, %+v, %v", systemOneProvider(), cfg, err)
+	}
+	if OffloadMode() != OffloadBoth {
+		t.Errorf("choosing System One left the mode at %q", OffloadMode())
+	}
+	if got := checkSystemOne(t.Context(), decide.ProviderServer); !got.OK || !got.Native {
+		t.Errorf("the saved decision server: %+v", got)
+	}
+	if last := bearer[len(bearer)-1]; last != "Bearer sk-decision-0123456789" {
+		t.Errorf("the key was sent as %q", last)
+	}
+	if chats != 0 {
+		t.Errorf("%d chat(s) reached the decision server", chats)
+	}
+	got, _ := a.handleSystemOne(nil)
+	if g := got.(map[string]any); g["server_endpoint"] != addr || g["server_model"] != "decision" || !strings.Contains(fmt.Sprint(g["_kept_key"]), "6789") {
+		t.Errorf("the form read back: %+v", g)
+	}
+}
+
+// System Status says what answers System One and how it is doing, and names
+// a decision model set as the Offload model, which is not used.
+func TestSystemStatusSaysHowSystemOneIs(t *testing.T) {
+	saved := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = saved; SetSharedJudgeLLM(nil, false, "", "") })
+	SetSharedJudgeLLM(nil, false, "", "")
+	if line, st := systemOneStatusRow(); st != "" || !strings.HasPrefix(line, "Off") {
+		t.Errorf("off: %q %q", line, st)
+	}
+	RootDB.Set(systemOneTable, "provider", decide.ProviderServer)
+	RootDB.Set(systemOneTable, "status:"+decide.ProviderServer, systemOneStatus{Of: decide.Identity(decide.ProviderServer), At: time.Now(), Err: "connection refused"})
+	if line, st := systemOneStatusRow(); st != "bad" || !strings.Contains(line, "the decision server") || !strings.Contains(line, "connection refused") {
+		t.Errorf("a decision server that fails: %q %q", line, st)
+	}
+	RootDB.Set(systemOneTable, "status:"+decide.ProviderServer, systemOneStatus{Of: decide.Identity(decide.ProviderServer), At: time.Now(), OK: true, Native: true, Conf: 0.98, TookMS: 40})
+	if _, st := systemOneStatusRow(); st != "ok" {
+		t.Errorf("a decision server that works: %q", st)
+	}
+	// A decision model left as the Offload model once the decision server
+	// answers: System One's own state, and the leftover to clear.
+	SetSharedJudgeLLM(nil, false, "", decide.DecidesOnlyNote)
+	if line, st := systemOneStatusRow(); st != "warn" || !strings.Contains(line, "the decision server") || !strings.Contains(line, "clear it under Models > Decision Offloading") || strings.Contains(line, "Not answered") {
+		t.Errorf("a decision model left as the Offload model: %q %q", line, st)
+	}
+	// Still the way System One is reached: nothing answers it.
+	RootDB.Set(systemOneTable, "provider", decide.ProviderJudge)
+	if line, st := systemOneStatusRow(); st != "bad" || !strings.Contains(line, "Not answered") || !strings.Contains(line, "A decision server") {
+		t.Errorf("a decision model as the Offload model, chosen for System One: %q %q", line, st)
+	}
 }

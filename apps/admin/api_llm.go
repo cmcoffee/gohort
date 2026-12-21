@@ -18,7 +18,6 @@ import (
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/keystore"
 	"github.com/cmcoffee/gohort/core/media"
-	"github.com/cmcoffee/gohort/core/ui"
 )
 
 // registerLLMRoutes wires the llm API under the admin sub-mux.
@@ -554,18 +553,9 @@ func (a *AdminApp) handleLLMConfigSave(table string, worker bool) func(c *jsonap
 		// A Keystore key is checked before anything is saved: one that does
 		// not fit the provider and address being saved refuses the save.
 		tierCfg := LLMProviderConfig{Provider: strings.TrimSpace(req.Provider), Endpoint: strings.TrimSpace(req.Endpoint)}
-		from := strings.TrimSpace(req.APIKeyFrom)
-		if from == keyNone && !tierCfg.KeyOptional() {
-			return nil, jsonapi.BadRequest(ProviderTitle(tierCfg.Provider) + "'s own API needs a key: give one, or pick one from the Keystore")
-		}
-		if from != "" && from != keyOwn && from != keyNone {
-			e, ok := keystore.Get(RootDB, from)
-			if !ok {
-				return nil, jsonapi.BadRequest("no such Keystore key")
-			}
-			if err := tierCfg.KeystoreFits(e); err != nil {
-				return nil, jsonapi.BadRequest(err.Error())
-			}
+		key := tierKeyChoice{from: req.APIKeyFrom, typed: req.APIKey}
+		if err := key.check(tierCfg); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
 		}
 		// Trimmed on the way in, so the STORED value is clean and the form
 		// stops displaying a leading space nobody can see. The providers trim
@@ -599,22 +589,8 @@ func (a *AdminApp) handleLLMConfigSave(table string, worker bool) func(c *jsonap
 		if worker {
 			a.db.Set(table, "request_timeout_seconds", req.RequestTimeout)
 		}
-		switch k := strings.TrimSpace(req.APIKey); {
-		case from == keyNone:
-			tierCfg.ClearKey(a.db, table)
-		case from != "" && from != keyOwn:
-			if err := tierCfg.SaveKeyRef(a.db, table, from); err != nil {
-				return nil, jsonapi.BadRequest(err.Error())
-			}
-		case k != "" && k != secretUnchanged:
-			// The first key for this provider goes into the Keystore, which
-			// the tier then names; with one already there, it is the tier's.
-			if _, err := tierCfg.KeepTypedKey(a.db, table, k); err != nil {
-				return nil, jsonapi.BadRequest(err.Error())
-			}
-		case from == keyOwn && TierKeystoreRef(a.db, table) != "":
-			// Back to a key of its own with none typed: it has none.
-			tierCfg.SaveKeyRef(a.db, table, "")
+		if err := key.save(a.db, table, tierCfg); err != nil {
+			return nil, jsonapi.BadRequest(err.Error())
 		}
 		// Apply live — rebuild the shared LLMs from the new config so the change
 		// takes effect without a restart. Best-effort: on a bad config the prior
@@ -673,36 +649,35 @@ func (a *AdminApp) newLeadSkipsImages() bool {
 	return workerProvider != "" && !workerNoImages && !AllLLMsPrivate()
 }
 
-// offloadModeOptions are the Decision Offloading modes, as the select offers
-// them.
-func offloadModeOptions() []ui.SelectOption {
-	return []ui.SelectOption{
-		{Value: OffloadBoth, Label: "Offload model and System One", Help: "System One is asked first where the map gives it a check, then the Offload model, then the worker."},
-		{Value: OffloadSystemOne, Label: "System One only", Help: "System One is asked first where the map gives it a check; full checks stay on the worker. For a peer's System One without lending it your full checks, set the peer as the Offload model and System One to use it."},
-		{Value: OffloadModelOnly, Label: "Offload model only", Help: "Full checks go to the Offload model where the map gives them to it; System One is not asked."},
-		{Value: OffloadOff, Label: "Off", Help: "Every check runs on the worker. The map is kept, so turning this back on uses it at once."},
-	}
-}
-
-// handleOffloadMode is the Decision Offloading mode.
+// handleOffloadMode is whether full checks may go to the Offload model.
+// System One's part of the stored mode is set by choosing what answers it
+// (Models > System One), so this switch says only the Offload model's.
 func (a *AdminApp) handleOffloadMode(c *jsonapi.Call) (any, error) {
-	return map[string]any{"mode": OffloadMode()}, nil
+	return map[string]any{"full_checks": OffloadUses(MapJudge)}, nil
 }
 
-// handleOffloadModeSave sets the Decision Offloading mode.
+// handleOffloadModeSave switches full checks to the Offload model on or off,
+// keeping whether System One is used as it was: the stored mode is the pair.
 func (a *AdminApp) handleOffloadModeSave(c *jsonapi.Call, req struct {
-	Mode string `json:"mode"`
+	FullChecks bool `json:"full_checks"`
 }) (any, error) {
-	known := false
-	for _, o := range offloadModeOptions() {
-		known = known || o.Value == req.Mode
+	SetOffloadMode(offloadModeFor(req.FullChecks, OffloadUses(MapSystemOne)))
+	adminChange(c.R, activity.Settings, "Decision Offloading: full checks %s", map[bool]string{true: "on", false: "off"}[req.FullChecks])
+	return map[string]any{"full_checks": OffloadUses(MapJudge)}, nil
+}
+
+// offloadModeFor is the stored mode for whether full checks may go to the
+// Offload model and whether System One may be asked.
+func offloadModeFor(fullChecks, systemOne bool) string {
+	switch {
+	case fullChecks && systemOne:
+		return OffloadBoth
+	case fullChecks:
+		return OffloadModelOnly
+	case systemOne:
+		return OffloadSystemOne
 	}
-	if !known {
-		return nil, jsonapi.BadRequest("no Decision Offloading mode named " + req.Mode)
-	}
-	SetOffloadMode(req.Mode)
-	adminChange(c.R, activity.Settings, "Decision Offloading: %s", req.Mode)
-	return map[string]any{"mode": OffloadMode()}, nil
+	return OffloadOff
 }
 
 // preguardLine is the warden pre-guard's record as the section says it.
@@ -710,7 +685,7 @@ func preguardLine(r PreguardRecord) string {
 	var b strings.Builder
 	switch {
 	case r.On && !MappedTo(PreguardRoute, MapSystemOne):
-		b.WriteString("Pre-guard on, but not used yet: its cases are not mapped to System One, or the Use mode leaves System One out.")
+		b.WriteString("Pre-guard on, but not used yet: its cases are not mapped to System One, or System One is off.")
 	case r.On:
 		b.WriteString("Pre-guard on: System One skips the agent's own rules it is sure are not engaged.")
 	default:
@@ -762,12 +737,12 @@ func decisionPath() string {
 		}
 	}
 	steps = append(steps, "Worker")
-	out := strings.Join(steps, " → ") + "\nA check takes a step only where the map below shows it earned it; otherwise it goes on to the next."
+	out := strings.Join(steps, " → ") + "\nA check takes a step only where the Check Map (under System One) shows it earned it; otherwise it goes on to the next."
 	if len(steps) == 1 {
 		out = "Worker only: every check runs on the worker."
 	}
 	if len(idle) > 0 {
-		out += "\nSet but not used in this mode: " + strings.Join(idle, " and ") + "."
+		out += "\nSet but switched off: " + strings.Join(idle, " and ") + "."
 	}
 	return out + resting
 }
@@ -781,6 +756,8 @@ func systemOneChoiceName(choice string) string {
 		return "the worker model"
 	case decide.ProviderLead:
 		return "the lead model"
+	case decide.ProviderServer:
+		return "the decision server"
 	}
 	return choice
 }
@@ -920,6 +897,50 @@ func (q llmModelsQuery) config() LLMProviderConfig {
 		Profile:    strings.TrimSpace(q.AWSProfile),
 		BedrockAPI: strings.TrimSpace(q.BedrockAPI),
 	}
+}
+
+// tierKeyChoice is what a form says of a model's key: where it comes from
+// (a Keystore key's id, keyOwn or keyNone) and a key typed in. The model
+// tiers and the decision server (Models > System One) keep theirs alike.
+type tierKeyChoice struct{ from, typed string }
+
+// check refuses a choice that cannot be kept for cfg, before anything is
+// saved: no key where the provider needs one, or a Keystore key that is
+// gone, of the wrong kind, or not given for cfg's address.
+func (k tierKeyChoice) check(cfg LLMProviderConfig) error {
+	from := strings.TrimSpace(k.from)
+	if from == keyNone && !cfg.KeyOptional() {
+		return fmt.Errorf("%s's own API needs a key: give one, or pick one from the Keystore", ProviderTitle(cfg.Provider))
+	}
+	if from != "" && from != keyOwn && from != keyNone {
+		e, ok := keystore.Get(RootDB, from)
+		if !ok {
+			return fmt.Errorf("no such Keystore key")
+		}
+		if err := cfg.KeystoreFits(e); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// save keeps the choice in table: none, the Keystore key it names, the key
+// typed (the first for its provider goes into the Keystore, which the table
+// then names), or, back to a key of its own with none typed, none.
+func (k tierKeyChoice) save(db Database, table string, cfg LLMProviderConfig) error {
+	from, typed := strings.TrimSpace(k.from), strings.TrimSpace(k.typed)
+	switch {
+	case from == keyNone:
+		cfg.ClearKey(db, table)
+	case from != "" && from != keyOwn:
+		return cfg.SaveKeyRef(db, table, from)
+	case typed != "" && typed != secretUnchanged:
+		_, err := cfg.KeepTypedKey(db, table, typed)
+		return err
+	case from == keyOwn && TierKeystoreRef(db, table) != "":
+		cfg.SaveKeyRef(db, table, "")
+	}
+	return nil
 }
 
 // tierKeyFrom is what the tier's "API key from" shows: the Keystore key it

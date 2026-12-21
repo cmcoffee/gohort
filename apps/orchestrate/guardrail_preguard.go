@@ -11,9 +11,9 @@ package orchestrate
 //
 // It turns a safety check's mistake from blocking too much into missing
 // something, so it is held tightly:
-//   - Off until switched on (Admin > Models > Decision Offloading), and used
+//   - Off until switched on (Admin > Models > System One, Check Map), and used
 //     only where the judge map gives it to System One (its cases, twice
-//     clean) and the Use mode includes System One.
+//     clean) and System One is answered by something.
 //   - Only "not engaged" at preguardSure or more skips; "engaged" or
 //     anything less goes to the warden.
 //   - The deployment's rules are never skipped: the floor is always judged.

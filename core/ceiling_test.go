@@ -465,11 +465,7 @@ const (
 	// admin user API, setup). It reads auth's own settings beside the lockout
 	// ones, so it lives with them; the policy reader and the floor are
 	// unexported (HEAD stood at the edge of the slack, 2480).
-	// 2457: JudgeDecidesOnly, whether the Offload model answers System One
-	// decisions and nothing else (System One only, on vLLM). It reads the
-	// client's kind, which is core's own, and core/decide asks it to keep
-	// such a model off chat (HEAD stood at the edge of the slack, 2481).
-	coreExportCeiling = 2457
+	coreExportCeiling = 2456
 
 	// coreExportSlack is a small band on the export count only. A file here
 	// legitimately grows an exported helper or two during ordinary work, and a

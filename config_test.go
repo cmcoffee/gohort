@@ -1,6 +1,8 @@
 package main
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"strings"
@@ -8,6 +10,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/decide"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -189,5 +192,57 @@ func TestEveryServerLogOpensAtTheSettings(t *testing.T) {
 	}
 	if n := strings.Count(string(src), "openLogFile(FormatPath("); n != 2 {
 		t.Errorf("%d logs open through openLogFile, want 2 (the server log and the trace log)", n)
+	}
+}
+
+// A decision model saved as the Offload model is loaded, found by the
+// question it refuses, and taken out of use with why: its checks run on the
+// worker. A chat model on vLLM stays.
+func TestADecisionModelIsNotLoadedAsTheOffloadModel(t *testing.T) {
+	saved, savedRoot := global.db, RootDB
+	prev := JudgeLLM()
+	live, initErr, _ := LiveJudgeLLM()
+	t.Cleanup(func() {
+		global.db, RootDB = saved, savedRoot
+		SetSharedJudgeLLM(prev, false, live, initErr)
+	})
+	db := &DBase{Store: kvlite.MemStore()}
+	global.db, RootDB = db, db
+	decision := true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if strings.HasSuffix(r.URL.Path, "/systemone") && decision {
+			w.WriteHeader(400)
+			w.Write([]byte(`{"error":{"message":"this model reads the checkpoint's own prompt, so it takes no instructions or chat_template_kwargs"}}`))
+			return
+		}
+		w.Write([]byte(`{"answers":{"d":{"probabilities":{"o00":0.9,"o01":0.1}}}}`))
+	}))
+	defer srv.Close()
+	db.Set(JudgeLLMTable, "provider", "vllm")
+	db.Set(JudgeLLMTable, "model", "decision")
+	db.Set(JudgeLLMTable, "endpoint", srv.URL+"/v1")
+
+	settled := func(want bool) bool {
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if _, why, _ := LiveJudgeLLM(); (why == decide.DecidesOnlyNote) == want {
+				return true
+			}
+		}
+		return false
+	}
+	if err := reloadJudgeLLM(); err != nil {
+		t.Fatal(err)
+	}
+	if !settled(true) || JudgeLLM() != nil {
+		t.Fatal("a decision model stayed the Offload model")
+	}
+	decision = false
+	if err := reloadJudgeLLM(); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(200 * time.Millisecond)
+	if !settled(false) || JudgeLLM() == nil {
+		t.Error("a chat model on vLLM was taken out of use")
 	}
 }

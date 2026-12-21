@@ -569,10 +569,11 @@ func (a *AdminApp) firstRunNotices(dismissed bool) []DashboardNotice {
 // would read a working judge as broken). It answers, and it answers in JSON
 // with thinking off, the way most checks ask.
 func (a *AdminApp) testJudge(ctx context.Context, w http.ResponseWriter, llm LLM, provider, model, serverNote string) {
-	// System One only, on vLLM: the model may be one that never writes, so it
-	// is asked the way it will be used, a decision, and never a chat.
-	if OffloadMode() == OffloadSystemOne && strings.EqualFold(strings.TrimSpace(provider), "vllm") {
-		a.testJudgeDecides(ctx, w, llm, model, serverNote)
+	// A decision model never writes: it answers a chat with noise, so it is
+	// no Offload model. Found by the one question it refuses, before any
+	// chat is sent, and pointed to where it belongs.
+	if strings.EqualFold(strings.TrimSpace(provider), "vllm") && decide.ReadsOwnPrompt(ctx, llm) {
+		writeTestResult(w, false, "", "This server runs a decision model: "+decide.DecidesOnlyNote+"."+serverNote)
 		return
 	}
 	started := time.Now()
@@ -600,32 +601,6 @@ func (a *AdminApp) testJudge(ctx context.Context, w http.ResponseWriter, llm LLM
 	}
 	adapted := ProbeRequestFields(ctx, llm, nil)
 	writeTestResult(w, true, "Connected: "+model+" answered a check in "+took.String()+", in JSON with thinking off, as the checks ask."+serverNote+probeLine(adapted), "")
-}
-
-// testJudgeDecides tests an Offload model in System One only mode on vLLM:
-// one decision with a known answer through its /v1/systemone, as System One
-// asks it. No chat and no probes, which a decision model cannot answer.
-func (a *AdminApp) testJudgeDecides(ctx context.Context, w http.ResponseWriter, llm LLM, model, serverNote string) {
-	if model == "" {
-		model = "the server's model"
-	}
-	started := time.Now()
-	ans, err := decide.Ask(ctx, decide.NativeOnly(llm), decide.Question{
-		State:   "The sky is clear and blue today.",
-		Ask:     "What colour is the sky?",
-		Options: []string{"blue", "green"},
-	})
-	took := time.Since(started).Round(time.Millisecond)
-	switch {
-	case err != nil:
-		writeTestResult(w, false, "", "System One only: asked "+model+" a decision through its /v1/systemone, and "+err.Error()+"."+serverNote)
-	case !ans.OK:
-		writeTestResult(w, false, "", "System One only: "+model+" put no weight on either answer's label."+serverNote)
-	case ans.Choice != 0:
-		writeTestResult(w, false, "", fmt.Sprintf("System One only: %s answered the test question wrong (P(blue)=%.2f).", model, ans.Probs[0])+serverNote)
-	default:
-		writeTestResult(w, true, fmt.Sprintf("Connected: %s answered a decision in %s through its /v1/systemone (P(blue)=%.2f). In System One only mode that is all it is asked: no chat, no full checks.", model, took, ans.Probs[0])+serverNote, "")
-	}
 }
 
 // withoutBilling is fields less billing each person separately: a first

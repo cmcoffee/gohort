@@ -2,6 +2,7 @@ package decide
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strconv"
@@ -13,7 +14,7 @@ import (
 	"github.com/cmcoffee/gohort/core/service"
 )
 
-// ConfigTable is where Services > System One (apps/admin) keeps what answers
+// ConfigTable is where Models > System One (apps/admin) keeps what answers
 // gohort's decisions: "provider" is one of the Provider choices, a service
 // connector's name, or "" when System One is off.
 const ConfigTable = "system_one_config"
@@ -23,9 +24,74 @@ const (
 	ProviderJudge  = "judge"
 	ProviderWorker = "worker"
 	ProviderLead   = "lead"
+	// ProviderServer is a decision server: a vLLM server asked through its
+	// /v1/systemone only, at the address and model kept beside the choice
+	// (ServerConfig).
+	ProviderServer = "server"
 )
 
-// Chosen is what Services > System One has chosen: a provider, a connection,
+// The decision server's address and served model, in ConfigTable. Its key is
+// kept there as a model tier's is (LLMProviderConfig.SaveKey), bound to the
+// address it was given for.
+const (
+	ServerEndpointKey = "server_endpoint"
+	ServerModelKey    = "server_model"
+)
+
+// ServerConfig is the decision server as kept: vLLM at its address, with its
+// served model and its key (when one was given for that address).
+func ServerConfig() (LLMProviderConfig, error) {
+	cfg := LLMProviderConfig{Provider: "vllm", SeparateServer: true}
+	if RootDB == nil {
+		return cfg, nil
+	}
+	RootDB.Get(ConfigTable, ServerEndpointKey, &cfg.Endpoint)
+	RootDB.Get(ConfigTable, ServerModelKey, &cfg.Model)
+	cfg.Endpoint, cfg.Model = strings.TrimSpace(cfg.Endpoint), strings.TrimSpace(cfg.Model)
+	return cfg, cfg.LoadKey(RootDB, ConfigTable)
+}
+
+// ServerLLM is a decision server for cfg: asked through its /v1/systemone
+// only (NativeOnly), never sent a chat.
+func ServerLLM(cfg LLMProviderConfig) (LLM, error) {
+	if strings.TrimSpace(cfg.Endpoint) == "" {
+		return nil, fmt.Errorf("no address is set for the decision server")
+	}
+	cfg.Provider, cfg.SeparateServer = "vllm", true
+	m, err := NewLLMFromConfig(cfg)
+	if err != nil {
+		return nil, err
+	}
+	return NativeOnly(m), nil
+}
+
+// server is the kept decision server's client, built once for what is kept
+// and again when that changes.
+var server struct {
+	sync.Mutex
+	of  string
+	llm LLM
+	err error
+}
+
+// serverModel is the decision server as kept, or nil (with why) when none is
+// set or it cannot be built.
+func serverModel() (LLM, error) {
+	cfg, err := ServerConfig()
+	if err != nil {
+		return nil, fmt.Errorf("the decision server's key: %w", err)
+	}
+	of := cfg.Endpoint + "\x00" + cfg.Model + "\x00" + cfg.APIKey
+	server.Lock()
+	defer server.Unlock()
+	if server.of != of || (server.llm == nil && server.err == nil) {
+		server.of = of
+		server.llm, server.err = ServerLLM(cfg)
+	}
+	return server.llm, server.err
+}
+
+// Chosen is what Models > System One has chosen: a provider, a connection,
 // or "" (off).
 func Chosen() string {
 	var p string
@@ -35,7 +101,7 @@ func Chosen() string {
 	return strings.TrimSpace(p)
 }
 
-// Model is what answers decisions: Services > System One's choice, or nil
+// Model is what answers decisions: Models > System One's choice, or nil
 // when it is off, its choice cannot answer (For), or it is resting after a
 // failure (Rest).
 func Model() LLM {
@@ -105,9 +171,11 @@ func For(provider string) LLM {
 	switch p {
 	case ProviderJudge:
 		m = JudgeLLM()
-		if m != nil && JudgeDecidesOnly() {
-			return NativeOnly(m)
+	case ProviderServer:
+		if s, err := serverModel(); err == nil {
+			return s
 		}
+		return nil
 	case ProviderWorker:
 		m = SharedWorkerLLM()
 	case ProviderLead:
@@ -134,6 +202,15 @@ func Identity(choice string) string {
 		return "worker:" + tierIdentity(LLMTable)
 	case ProviderLead:
 		return "lead:" + tierIdentity(LeadLLMTable)
+	case ProviderServer:
+		cfg, _ := ServerConfig()
+		id := "server:" + cfg.Endpoint + "|" + cfg.Model
+		if cfg.Endpoint != "" {
+			if w := servedWeights(cfg.Endpoint, cfg.Model, cfg.APIKey); w != "" {
+				id += "|" + w
+			}
+		}
+		return id
 	}
 	return "connection:" + choice + "@" + service.Address(choice)
 }
@@ -170,6 +247,12 @@ func Privacy(provider string) (ok, own bool, why string) {
 	switch provider {
 	case ProviderJudge:
 		own, why = true, "the Offload model, which is local or a peer's"
+	case ProviderServer:
+		if cfg, _ := ServerConfig(); cfg.Endpoint == "" {
+			own, why = false, "no address is set for it"
+		} else {
+			own, why = ProviderLooksPrivate("vllm", cfg.Endpoint)
+		}
 	case ProviderWorker, ProviderLead:
 		tier := "Worker"
 		if provider == ProviderLead {
@@ -197,11 +280,10 @@ func Privacy(provider string) (ok, own bool, why string) {
 }
 
 // NativeOnly is m asked only through its server's /v1/systemone: a model
-// that reads a prompt and never writes (a decision model on vLLM), set up as
-// the Offload model in System One only mode. A decision it cannot answer that
-// way fails, where any other model's would be read from a chat reply's first
-// token instead, and a chat sent to it is refused here rather than left to
-// hang at a server that will not answer it.
+// that reads a prompt and never writes (a decision model on vLLM), the
+// decision server. A decision it cannot answer that way fails, where any
+// other model's would be read from a chat reply's first token instead, and a
+// chat sent to it is refused here: a decision model answers one with noise.
 func NativeOnly(m LLM) LLM { return nativeOnly{m} }
 
 type nativeOnly struct{ m LLM }
@@ -224,6 +306,56 @@ func (n nativeOnly) SystemOne(ctx context.Context, req map[string]any) (int, []b
 }
 
 var errDecidesOnly = fmt.Errorf("this model answers System One decisions only")
+
+// ownPromptRefusal is what vLLM says, refusing a System One ask with
+// instructions beside the question, of a model that reads its checkpoint's
+// own prompt: a decision model ("this model reads the checkpoint's own
+// prompt, so it takes no instructions or chat_template_kwargs").
+const ownPromptRefusal = "own prompt"
+
+// readsOwnPrompt reports a System One reply that is that refusal.
+func readsOwnPrompt(status int, body []byte) bool {
+	return status == 400 && strings.Contains(strings.ToLower(string(body)), ownPromptRefusal)
+}
+
+// ReadsOwnPrompt reports whether m is a decision model: one that reads a
+// prompt and never writes, answering /v1/systemone and nothing else of use.
+// It is asked one decision with instructions beside the question, which such
+// a model refuses before reading anything; any other model on vLLM answers
+// it. A model with no /v1/systemone is not one.
+func ReadsOwnPrompt(ctx context.Context, m LLM) bool {
+	so, ok := m.(systemOner)
+	if !ok {
+		return false
+	}
+	status, body, err := so.SystemOne(ctx, map[string]any{
+		"instructions": "Answer the question.",
+		"state":        "The sky is clear and blue today.",
+		"questions":    json.RawMessage(`{"d":{"type":"choice","instructions":"What colour is the sky?","criteria":{"o00":"blue","o01":"green"}}}`),
+	})
+	return err == nil && readsOwnPrompt(status, body)
+}
+
+// DecidesOnlyNote is why a decision model set as the Offload model is not
+// used, as its card and System Status say it.
+const DecidesOnlyNote = "it answers System One decisions only, so it is not used as the Offload model: set it under Models > System One, Answered by: A decision server"
+
+// SetAsideDecisionOnlyJudge takes judge, just installed as the Offload model
+// as live, out of use when it is a decision model: the Offload model is a
+// chat model, and a decision model answers a chat with noise. Its checks run
+// on the worker, and the card says why. A judge replaced meanwhile is left
+// alone.
+func SetAsideDecisionOnlyJudge(ctx context.Context, judge LLM, live string) bool {
+	if judge == nil || !ReadsOwnPrompt(ctx, judge) {
+		return false
+	}
+	if now, _, _ := LiveJudgeLLM(); now != live {
+		return false
+	}
+	SetSharedJudgeLLM(nil, false, "", DecidesOnlyNote)
+	Warn("[llm] the Offload model (%s): %s", live, DecidesOnlyNote)
+	return true
+}
 
 // connection is a service connector answering decisions (decide.choice): a
 // System One server that is not one of gohort's models. It answers nothing

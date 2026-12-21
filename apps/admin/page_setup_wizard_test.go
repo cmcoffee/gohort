@@ -346,29 +346,29 @@ func TestAnUnmappedRefusalIsACard(t *testing.T) {
 	}
 }
 
-// In System One only mode, an Offload model on vLLM is tested the way it will
-// be used: one decision through its /v1/systemone, and no chat, which a
-// decision model never answers.
-func TestADecisionOnlyOffloadModelIsTestedWithADecision(t *testing.T) {
+// A decision model is no Offload model: it answers a chat with noise. Its
+// Test finds it by the one System One question it refuses (instructions
+// beside the question), sends it no chat, and says where it belongs. A chat
+// model on vLLM answers that question, and is tested as before.
+func TestADecisionModelFailsTheOffloadTestWithWhereItGoes(t *testing.T) {
 	saved := RootDB
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	t.Cleanup(func() { RootDB = saved })
-	SetOffloadMode(OffloadSystemOne)
 
-	chats, fail := 0, false
+	chats, decision := 0, true
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
-		if !strings.HasSuffix(r.URL.Path, "/systemone") {
-			chats++
-			http.Error(w, "no", 500)
+		if strings.HasSuffix(r.URL.Path, "/systemone") {
+			if decision {
+				w.WriteHeader(400)
+				w.Write([]byte(`{"error":{"message":"this model reads the checkpoint's own prompt, so it takes no instructions or chat_template_kwargs","code":400}}`))
+				return
+			}
+			w.Write([]byte(`{"answers":{"d":{"probabilities":{"o00":0.97,"o01":0.03}}},"diagnostics":{"d":{"label_mass":0.99}}}`))
 			return
 		}
-		if fail {
-			w.WriteHeader(http.StatusInternalServerError)
-			w.Write([]byte(`{"error":{"message":"engine dead"}}`))
-			return
-		}
-		w.Write([]byte(`{"answers":{"d":{"probabilities":{"o00":0.97,"o01":0.03}}},"diagnostics":{"d":{"label_mass":0.99}}}`))
+		chats++
+		w.Write([]byte(`{"choices":[{"message":{"role":"assistant","content":"{\"answer\": \"yes\"}"},"finish_reason":"stop"}],"usage":{"prompt_tokens":20,"completion_tokens":5}}`))
 	}))
 	defer srv.Close()
 	llm, err := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "decision", Endpoint: srv.URL + "/v1", SeparateServer: true})
@@ -385,14 +385,14 @@ func TestADecisionOnlyOffloadModelIsTestedWithADecision(t *testing.T) {
 		}
 		return out
 	}
-	if out := run(); out["ok"] != true || !strings.Contains(out["message"].(string), "/v1/systemone") {
-		t.Errorf("a decision model that answers: %+v", out)
-	}
-	fail = true
-	if out := run(); out["ok"] == true || !strings.Contains(fmt.Sprint(out["error"]), "HTTP 500") {
-		t.Errorf("a decision model whose System One fails: %+v", out)
+	if out := run(); out["ok"] == true || !strings.Contains(fmt.Sprint(out["error"]), "Models > System One") {
+		t.Errorf("a decision model: %+v", out)
 	}
 	if chats != 0 {
-		t.Errorf("the test sent %d chat(s) to a decision-only model", chats)
+		t.Errorf("the Test sent a decision model %d chat(s)", chats)
+	}
+	decision = false
+	if out := run(); out["ok"] != true || chats == 0 {
+		t.Errorf("a chat model on vLLM: %+v, %d chat(s)", out, chats)
 	}
 }

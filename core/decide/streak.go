@@ -43,7 +43,7 @@ func streakNotice(check, model, reason string, n int) notices.Notice {
 		Kind:  notices.KindStopped,
 		Title: fmt.Sprintf("%s is giving no verdict on %s", name, model),
 		Body: fmt.Sprintf("The last %d replies from %s to %s (%s) could not be used, so each time the check fell back to what it does without a verdict. The last reply was %s.\n\n"+
-			"Admin > Models > Decision Offloading > Check tests shows each case's reply. Mapping the check to another model, or changing what it asks, ends this.",
+			"Admin > Models > System One > Check tests shows each case's reply. Mapping the check to another model, or changing what it asks, ends this.",
 			n, model, name, check, reason),
 	}
 }

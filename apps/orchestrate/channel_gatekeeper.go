@@ -809,7 +809,7 @@ func (q gateQuestion) systemOneQuestion() decide.Question {
 	}
 }
 
-// systemOneTable is where Services > System One keeps what answers gohort's
+// systemOneTable is where Models > System One keeps what answers gohort's
 // decisions (core/decide).
 const systemOneTable = decide.ConfigTable
 

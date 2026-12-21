@@ -11,7 +11,6 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/checktest"
 	"github.com/cmcoffee/gohort/core/jsonapi"
-	"github.com/cmcoffee/gohort/core/ui"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -59,22 +58,28 @@ func TestCheckTestsShowFailuresFirst(t *testing.T) {
 	}
 }
 
-// The check tests sit at the foot of the Judge model's section, found from
-// a link beside its Test connection that scrolls to them, and their results
-// refresh themselves while a run writes them case by case.
+// The map and the check tests sit in System One's section, found from a link
+// beside its Test that scrolls to them, and their results refresh themselves
+// while a run writes them case by case. The Offload model's section, for
+// full checks, holds neither.
 func TestTheCheckTestsAreFoundAndRefresh(t *testing.T) {
-	var judge ui.Section
-	for _, s := range (&AdminApp{}).llmSections() {
-		if s.Title == "Decision Offloading" {
-			judge = s
-		}
-	}
-	b, _ := json.Marshal(judge.Body)
+	saved := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = saved })
+	b, _ := json.Marshal(systemOneSection().Body)
 	page := string(b)
 	for _, want := range []string{`"test_link":{"label":"Test the checks ↓","href":"#check-tests"}`, `"id":"check-tests"`,
-		`"source":"api/check-tests"`, `"auto_refresh_ms":3000`} {
+		`"source":"api/check-tests"`, `"auto_refresh_ms":3000`, `"title":"Check Map"`} {
 		if !strings.Contains(page, want) {
-			t.Errorf("the Judge model section lacks %s", want)
+			t.Errorf("the System One section lacks %s", want)
+		}
+	}
+	for _, s := range (&AdminApp{}).llmSections() {
+		if s.Title != "Decision Offloading" {
+			continue
+		}
+		if b, _ := json.Marshal(s.Body); strings.Contains(string(b), `"id":"check-tests"`) || !s.Collapsed {
+			t.Errorf("Decision Offloading holds the check tests, or is open by default (collapsed %v)", s.Collapsed)
 		}
 	}
 }
@@ -153,36 +158,51 @@ func TestTheDecisionPathSaysWhatIsInUse(t *testing.T) {
 	}
 }
 
-// The mode saves, reads back, refuses a name it does not know, and the
-// Decision path follows it, naming what is set but not used.
-func TestTheOffloadModeIsChosenAndShown(t *testing.T) {
+// The full-checks switch sets the Offload model's half of the mode and keeps
+// System One's as it was; it reads back, and the Decision path follows it,
+// naming what is set but switched off.
+func TestTheFullChecksSwitchKeepsSystemOnesHalf(t *testing.T) {
 	saved := RootDB
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	t.Cleanup(func() { RootDB = saved; SetSharedJudgeLLM(nil, false, "", "") })
 	a := &AdminApp{db: RootDB}
-	save := func(mode string) error {
-		_, err := a.handleOffloadModeSave(&jsonapi.Call{R: httptest.NewRequest("POST", "/api/judge-llm/mode", nil)}, struct {
-			Mode string `json:"mode"`
-		}{mode})
-		return err
+	save := func(on bool) {
+		t.Helper()
+		if _, err := a.handleOffloadModeSave(&jsonapi.Call{R: httptest.NewRequest("POST", "/api/judge-llm/mode", nil)}, struct {
+			FullChecks bool `json:"full_checks"`
+		}{on}); err != nil {
+			t.Fatal(err)
+		}
 	}
-	if err := save("sideways"); err == nil {
-		t.Error("an unknown mode was saved")
+	cases := []struct {
+		from string
+		on   bool
+		want string
+	}{
+		{OffloadBoth, false, OffloadSystemOne},
+		{OffloadSystemOne, true, OffloadBoth},
+		{OffloadModelOnly, false, OffloadOff},
+		{OffloadOff, true, OffloadModelOnly},
 	}
-	if err := save(OffloadSystemOne); err != nil || OffloadMode() != OffloadSystemOne {
-		t.Fatalf("saving System One only: %v, mode %q", err, OffloadMode())
+	for _, c := range cases {
+		SetOffloadMode(c.from)
+		save(c.on)
+		if OffloadMode() != c.want {
+			t.Errorf("from %q, full checks %v: mode %q, want %q", c.from, c.on, OffloadMode(), c.want)
+		}
 	}
+	SetOffloadMode(OffloadSystemOne)
 	out, _ := a.handleOffloadMode(&jsonapi.Call{R: httptest.NewRequest("GET", "/api/judge-llm/mode", nil)})
-	if out.(map[string]any)["mode"] != OffloadSystemOne {
+	if out.(map[string]any)["full_checks"] != false {
 		t.Errorf("read back %+v", out)
 	}
 	SetSharedJudgeLLM(&FakeLLM{}, false, "vLLM/small", "")
-	if p := decisionPath(); !strings.HasPrefix(p, "Worker only") || !strings.Contains(p, "Set but not used in this mode: the Offload model") {
-		t.Errorf("System One only, with an Offload model set and no System One: %q", p)
+	if p := decisionPath(); !strings.HasPrefix(p, "Worker only") || !strings.Contains(p, "Set but switched off: the Offload model") {
+		t.Errorf("full checks off, with an Offload model set and no System One: %q", p)
 	}
-	save(OffloadBoth)
+	save(true)
 	if p := decisionPath(); !strings.HasPrefix(p, "Offload model (vLLM/small) → Worker") {
-		t.Errorf("both: %q", p)
+		t.Errorf("full checks on: %q", p)
 	}
 }
 

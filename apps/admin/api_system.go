@@ -118,6 +118,7 @@ func (a *AdminApp) handleStatus(c *jsonapi.Call) (any, error) {
 	// saying so (docs/design/sandbox-python.md).
 	status["script_python"], status["script_python_status"] = scriptPythonLine(deps.ChosenPython())
 	status["background_status"] = map[bool]string{true: "ok", false: "bad"}[len(failed) == 0]
+	status["system_one"], status["system_one_status"] = systemOneStatusRow()
 	return status, nil
 }
 

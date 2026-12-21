@@ -492,7 +492,7 @@ func init() {
 		Name:   DecideChoice,
 		About:  "A System One decision: a pick among fixed options, read from a model's first token. criteria is an object of the options, keyed o00, o01, ... in the order they are shown; probabilities is an object of each key's share among the options, and label_mass how much of the model's probability fell on the options at all (0 to 1).",
 		Checks: "probabilities names the options asked, with numbers that are not all zero. The test asks what colour a clear blue sky is, and blue must come out ahead.",
-		Where:  "Admin > Services > System One: \"Answered by\"",
+		Where:  "Admin > Models > System One: \"Answered by\"",
 		Gives:  "System One",
 		Inputs: []Port{
 			{Name: "instructions", Type: TypeText},

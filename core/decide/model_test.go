@@ -151,21 +151,133 @@ func TestAnOverLongInputDoesNotSetSystemOneAside(t *testing.T) {
 	}
 }
 
-// "Use the Offload model" asks a decision-only Offload model through its
-// /v1/systemone only; in any other mode it is the model as it is.
-func TestTheOffloadChoiceIsAskedNativelyWhenItDecidesOnly(t *testing.T) {
+// decisionServer is a vLLM server running a decision model: its
+// /v1/systemone refuses instructions beside the question and answers
+// without them, its /v1/models lists what it serves, and a chat is counted.
+func decisionServer(t *testing.T) (*httptest.Server, *int) {
+	t.Helper()
+	var mu sync.Mutex
+	chats := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch {
+		case strings.HasSuffix(r.URL.Path, "/models"):
+			w.Write([]byte(`{"data":[{"id":"decision","root":"/models/Decision-8B"}]}`))
+		case strings.HasSuffix(r.URL.Path, "/systemone"):
+			var req map[string]any
+			json.NewDecoder(r.Body).Decode(&req)
+			if _, ok := req["instructions"]; ok {
+				w.WriteHeader(400)
+				w.Write([]byte(`{"error":{"message":"this model reads the checkpoint's own prompt, so it takes no instructions or chat_template_kwargs","code":400}}`))
+				return
+			}
+			w.Write([]byte(`{"answers":{"d":{"probabilities":{"o00":0.99,"o01":0.01}}},"diagnostics":{"d":{"label_mass":1}}}`))
+		default:
+			mu.Lock()
+			chats++
+			mu.Unlock()
+			http.Error(w, "no", 500)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	return srv, &chats
+}
+
+// A decision server is answered by what is kept beside the choice: its
+// address and model, asked through /v1/systemone only, never a chat. What it
+// is says the address, the model and the weights served; whether it may be
+// used is where its address is.
+func TestADecisionServerIsAskedAtItsKeptAddress(t *testing.T) {
 	privateWorld(t)
-	judge, err := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "decision", Endpoint: "http://127.0.0.1:1/v1", SeparateServer: true})
-	if err != nil {
-		t.Fatal(err)
+	srv, chats := decisionServer(t)
+	if For(ProviderServer) != nil {
+		t.Fatal("a decision server with no address answers")
 	}
-	SetSharedJudgeLLM(judge, false, "vllm/decision", "")
-	SetOffloadMode(OffloadSystemOne)
-	if _, ok := For(ProviderJudge).(nativeOnly); !ok {
-		t.Errorf("System One only on vLLM: For gave %T, want it asked natively only", For(ProviderJudge))
+	if ok, _, why := Privacy(ProviderServer); ok {
+		t.Errorf("a decision server with no address may be used (%s)", why)
 	}
-	SetOffloadMode(OffloadBoth)
-	if _, ok := For(ProviderJudge).(nativeOnly); ok {
-		t.Error("with full checks offloaded too, the Offload model was held to decisions")
+	RootDB.Set(ConfigTable, ServerEndpointKey, srv.URL+"/v1")
+	RootDB.Set(ConfigTable, ServerModelKey, "decision")
+	m := For(ProviderServer)
+	if _, ok := m.(nativeOnly); !ok {
+		t.Fatalf("For gave %T, want it asked natively only", m)
+	}
+	a, err := Ask(context.Background(), m, Question{System: "You check colours.", State: "The sky is blue.", Ask: "What colour?", Options: []string{"blue", "green"}, Both: true})
+	if err != nil || !a.OK || !a.Native || a.Choice != 0 || *chats != 0 {
+		t.Errorf("the decision: %+v %v, %d chat(s)", a, err, *chats)
+	}
+	if id := Identity(ProviderServer); id != "server:"+srv.URL+"/v1|decision|/models/Decision-8B" {
+		t.Errorf("identity %q", id)
+	}
+	if ok, own, _ := Privacy(ProviderServer); !ok || !own {
+		t.Error("a decision server on this machine may not be used")
+	}
+	RootDB.Set(ConfigTable, ServerEndpointKey, "http://203.0.113.5/v1")
+	if ok, _, _ := Privacy(ProviderServer); ok {
+		t.Error("a decision server at a public address may be used")
+	}
+	if For(ProviderServer) != nil {
+		t.Error("a decision server at a public address answers")
+	}
+}
+
+// A decision model is found by the question it refuses; a chat model on
+// vLLM answers it, and a server with no /v1/systemone is not one.
+func TestADecisionModelIsFoundByWhatItRefuses(t *testing.T) {
+	srv, chats := decisionServer(t)
+	m, _ := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "decision", Endpoint: srv.URL + "/v1", SeparateServer: true})
+	if !ReadsOwnPrompt(context.Background(), m) {
+		t.Error("a decision model was not found")
+	}
+	if *chats != 0 {
+		t.Errorf("finding it sent %d chat(s)", *chats)
+	}
+	chat := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"answers":{"d":{"probabilities":{"o00":0.9,"o01":0.1}}}}`))
+	}))
+	defer chat.Close()
+	c, _ := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "local", Endpoint: chat.URL + "/v1", SeparateServer: true})
+	if ReadsOwnPrompt(context.Background(), c) {
+		t.Error("a chat model on vLLM was taken for a decision model")
+	}
+	if ReadsOwnPrompt(context.Background(), &FakeLLM{}) {
+		t.Error("a model with no /v1/systemone was taken for a decision model")
+	}
+	// Any other refusal is not that one: a chat model refusing the ask for
+	// its own reason is still a chat model.
+	other := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(400)
+		w.Write([]byte(`{"error":{"message":"This model's maximum context length is 4096 tokens"}}`))
+	}))
+	defer other.Close()
+	o, _ := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "local", Endpoint: other.URL + "/v1", SeparateServer: true})
+	if ReadsOwnPrompt(context.Background(), o) {
+		t.Error("another refusal was taken for a decision model's")
+	}
+}
+
+// A decision model installed as the Offload model is taken out of use, with
+// why; a chat model stays, and so does one installed in its place meanwhile.
+func TestADecisionModelIsSetAsideAsTheOffloadModel(t *testing.T) {
+	privateWorld(t)
+	srv, _ := decisionServer(t)
+	m, _ := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "decision", Endpoint: srv.URL + "/v1", SeparateServer: true})
+
+	SetSharedJudgeLLM(m, false, "vLLM/decision", "")
+	SetSharedJudgeLLM(&FakeLLM{}, false, "vLLM/other", "")
+	if SetAsideDecisionOnlyJudge(context.Background(), m, "vLLM/decision") || JudgeLLM() == nil {
+		t.Error("a judge replaced meanwhile was set aside")
+	}
+	SetSharedJudgeLLM(m, false, "vLLM/decision", "")
+	if !SetAsideDecisionOnlyJudge(context.Background(), m, "vLLM/decision") || JudgeLLM() != nil {
+		t.Fatal("a decision model stayed the Offload model")
+	}
+	if _, initErr, _ := LiveJudgeLLM(); initErr != DecidesOnlyNote {
+		t.Errorf("why it is not in use: %q", initErr)
+	}
+	SetSharedJudgeLLM(&FakeLLM{}, false, "vLLM/chat", "")
+	if SetAsideDecisionOnlyJudge(context.Background(), JudgeLLM(), "vLLM/chat") || JudgeLLM() == nil {
+		t.Error("a chat model was set aside")
 	}
 }
