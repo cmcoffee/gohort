@@ -355,4 +355,18 @@ func TestWorkbenchFullViewIsOptInAndWideOnly(t *testing.T) {
 	if !strings.Contains(string(css), "@media (min-width: 701px) {\n  .ui-wb.ui-wb-full > .ui-wb-list, .ui-wb.ui-wb-full > .ui-wb-chat { display: none; }\n}") {
 		t.Error("the full view's hiding is not limited to wide screens")
 	}
+	// In it, code, tables and pictures may spread past the measure, as far
+	// as their content needs, and never past the viewer. Prose keeps it.
+	for _, want := range []string{
+		"--wb-wide: calc(var(--wb-measure) * 1.5);",
+		"max-width: min(var(--wb-wide), 100cqi);",
+		".ui-wb.ui-wb-full .ui-wb-md pre, .ui-wb.ui-wb-full .ui-wb-md table { width: max-content; min-width: 100%; }",
+	} {
+		if !strings.Contains(string(css), want) {
+			t.Errorf("full view: missing %q", want)
+		}
+	}
+	if strings.Contains(string(css), ".ui-wb-full .ui-wb-md {") || strings.Contains(string(css), ".ui-wb-full .ui-wb-md p {") || strings.Contains(string(css), ".ui-wb-full .ui-wb-md p,") {
+		t.Error("the full view widens the prose")
+	}
 }
