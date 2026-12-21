@@ -129,7 +129,8 @@ func (g *guideTarget) SubmitFinding(user string, f DocFinding) (string, error) {
 	udb.Set(findingsTable, f.ID, f)
 	prunePendingFindings(udb)
 	// A finding for a guide that curates as findings arrive is curated shortly
-	// after it lands; any other waits for the threshold or the interval. Both
+	// after it lands; any other the next time the model is free (or at the
+	// threshold, or within the hour, whichever comes first). Both
 	// run in the background: a producer reporting a finding is
 	// mid-investigation and must not wait on a curator batch.
 	if id := strings.TrimSpace(f.Document); id != "" {
@@ -139,6 +140,7 @@ func (g *guideTarget) SubmitFinding(user string, f DocFinding) (string, error) {
 		}
 	}
 	g.app.maybeRunCurator(user)
+	g.app.curateWhenFree(user)
 	return f.ID, nil
 }
 

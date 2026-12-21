@@ -24,6 +24,7 @@ import (
 const (
 	tuneCuratorThreshold = "tune_guides_curator_threshold"
 	tuneCuratorInterval  = "tune_guides_curator_interval_min"
+	tuneCuratorIdleMax   = "tune_guides_curator_idle_max_min"
 )
 
 func init() {
@@ -43,6 +44,14 @@ func init() {
 		Detail: "It fires even if the threshold was never reached. 0 disables interval firing.",
 		Kind:   KindInt, Default: 60, Min: 0, Max: 1440,
 	})
+	RegisterTunable(TunableSpec{
+		App: "/scribe",
+		Key: tuneCuratorIdleMax, Category: "Scribe",
+		Label:  "Guide curator: longest wait for a free model (minutes)",
+		Help:   "A new finding is filed the next time the worker model has been free for two minutes, or after this long at the latest.",
+		Detail: "0 leaves new findings to the batch threshold and the interval.",
+		Kind:   KindInt, Default: 60, Min: 0, Max: 1440,
+	})
 	// A manual trigger in the admin panel. Present because the two automatic
 	// firings are both delayed by design: without this there is no way to see
 	// what the curator does with a batch you just produced.
@@ -52,6 +61,9 @@ func init() {
 }
 
 func curatorThreshold() int { return TuneInt(tuneCuratorThreshold) }
+func curatorIdleMax() time.Duration {
+	return time.Duration(TuneInt(tuneCuratorIdleMax)) * time.Minute
+}
 func curatorInterval() time.Duration {
 	return time.Duration(TuneInt(tuneCuratorInterval)) * time.Minute
 }
@@ -141,6 +153,10 @@ func curatorWhen(udb Database, user string, pending int, now time.Time) string {
 	if heldAndNothingNew(udb, now) {
 		return "The last run held these: no document fits them yet. They are offered again when a new finding comes in, or in a day."
 	}
+	// Waiting for the model to be free: by the latest it will wait.
+	if latest, ok := curateIdleLatest(user); ok {
+		return fmt.Sprintf("Filed on its own the next time the model is free, by %s at the latest. Curate now files them straight away.", latest.Format("15:04"))
+	}
 	if every <= 0 {
 		if n <= 0 {
 			return "Filing on its own is switched off (Admin > Tuning, Scribe): Curate now files them."
@@ -206,6 +222,74 @@ func (T *Scribe) curateSoon(user string) {
 		curateSoonMu.Unlock()
 		T.runCuratorGuarded(AppContext(), user, "on report")
 	})
+}
+
+// The wait for a free model. A finding with no document that asked to be
+// curated on arrival waited for the hourly sweep, or for enough to pile up,
+// and sat in Waiting for most of an hour while the GPU was often idle. Now it
+// is filed the first time the worker model has been free for curateIdleQuiet,
+// and after curatorIdleMax at the latest. An investigation reports its
+// findings while it keeps the model busy, so they land as one batch.
+// Variables so a test can shorten them.
+var (
+	curateIdleQuiet = 2 * time.Minute
+	curateIdleTick  = 15 * time.Second
+	curateIdleMu    sync.Mutex
+	curateIdleSince = map[string]time.Time{} // user -> when their wait began
+	// curateModelFree says whether the worker model has been free for quiet.
+	curateModelFree = func(quiet time.Duration) bool { return !ModelInUse(WORKER, quiet) }
+	curateIdleCap   = curatorIdleMax
+)
+
+// curateWhenFree starts the wait for user, unless one is already going: the
+// finding joins the batch that wait will run.
+func (T *Scribe) curateWhenFree(user string) {
+	max := curateIdleCap()
+	if max <= 0 {
+		return
+	}
+	curateIdleMu.Lock()
+	if _, waiting := curateIdleSince[user]; waiting {
+		curateIdleMu.Unlock()
+		return
+	}
+	began := time.Now()
+	curateIdleSince[user] = began
+	curateIdleMu.Unlock()
+	go func() {
+		ctx := AppContext()
+		// One tick before the first look, so findings reported together
+		// land in one batch even on a model nobody else is using.
+		for {
+			select {
+			case <-ctx.Done():
+				curateIdleMu.Lock()
+				delete(curateIdleSince, user)
+				curateIdleMu.Unlock()
+				return
+			case <-time.After(curateIdleTick):
+			}
+			if time.Since(began) >= max || curateModelFree(curateIdleQuiet) {
+				break
+			}
+		}
+		curateIdleMu.Lock()
+		delete(curateIdleSince, user)
+		curateIdleMu.Unlock()
+		T.runCuratorGuarded(ctx, user, "model free")
+	}()
+}
+
+// curateIdleLatest is when the wait for user runs at the latest, while one
+// is going.
+func curateIdleLatest(user string) (time.Time, bool) {
+	curateIdleMu.Lock()
+	defer curateIdleMu.Unlock()
+	began, ok := curateIdleSince[user]
+	if !ok {
+		return time.Time{}, false
+	}
+	return began.Add(curateIdleCap()), true
 }
 
 // startCuratorLoop begins the interval sweep. Called once from Routes.

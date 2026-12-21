@@ -174,6 +174,10 @@ func TestAGuideCanCurateAsFindingsArrive(t *testing.T) {
 	if ran() {
 		t.Fatal("a guide without the setting was curated on its first report")
 	}
+	// It waits for the model to be free instead (or the hour).
+	if _, waiting := curateIdleLatest(user); !waiting {
+		t.Error("a finding for a guide without the setting started no wait for a free model")
+	}
 
 	g.CurateOnReport = true
 	saveGuide(udb, g)

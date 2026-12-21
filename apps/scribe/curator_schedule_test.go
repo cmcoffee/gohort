@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -196,5 +197,82 @@ func TestTheCuratorEntriesReadCleanly(t *testing.T) {
 	}
 	if strings.Contains(guideCuratorJS, "row.appendChild(el('span', {class:'gc-blocked'}, [e.undo_block]))") {
 		t.Error("the no-undo reason is beside the entry again")
+	}
+}
+
+// shortIdleWait shortens the wait for a free model and makes the model's
+// state the test's to set.
+func shortIdleWait(t *testing.T, max time.Duration) *atomic.Bool {
+	t.Helper()
+	free := &atomic.Bool{}
+	prevTick, prevFree, prevCap := curateIdleTick, curateModelFree, curateIdleCap
+	curateIdleTick = 10 * time.Millisecond
+	curateModelFree = func(time.Duration) bool { return free.Load() }
+	curateIdleCap = func() time.Duration { return max }
+	t.Cleanup(func() { curateIdleTick, curateModelFree, curateIdleCap = prevTick, prevFree, prevCap })
+	return free
+}
+
+func soonTrue(cond func() bool) bool {
+	deadline := time.Now().Add(3 * time.Second)
+	for !cond() && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+	return cond()
+}
+
+// A new finding is filed the next time the worker model is free, not at the
+// hourly sweep: it waits while the model is busy, one wait per person (a
+// second finding joins it), and the Curator window says so.
+func TestAFindingIsFiledWhenTheModelIsFree(t *testing.T) {
+	T, udb, _ := curatorWorld(t)
+	free := shortIdleWait(t, time.Hour)
+	udb.Set(findingsTable, "f1", mkFinding("disk", "the disk fills at night", "observed"))
+	ran := func() bool { _, ok := lastCuratorRun.Load("alice"); return ok }
+
+	T.curateWhenFree("alice")
+	first, ok := curateIdleLatest("alice")
+	if !ok {
+		t.Fatal("a finding started no wait")
+	}
+	time.Sleep(5 * time.Millisecond)
+	T.curateWhenFree("alice")
+	if again, _ := curateIdleLatest("alice"); !again.Equal(first) {
+		t.Error("a second finding started its own wait instead of joining the first")
+	}
+	time.Sleep(80 * time.Millisecond)
+	if ran() {
+		t.Fatal("curated while the model was busy")
+	}
+	if got := curatorWhen(udb, "alice", 1, time.Now()); !strings.Contains(got, "the next time the model is free, by ") {
+		t.Errorf("the window says %q", got)
+	}
+	free.Store(true)
+	if !soonTrue(ran) {
+		t.Fatal("not curated once the model was free")
+	}
+	if _, waiting := curateIdleLatest("alice"); waiting {
+		t.Error("the wait is still listed after it ran")
+	}
+}
+
+// A model that is never free does not keep a finding waiting past the cap.
+func TestAFindingWaitsNoLongerThanTheCap(t *testing.T) {
+	T, udb, _ := curatorWorld(t)
+	shortIdleWait(t, 60*time.Millisecond)
+	udb.Set(findingsTable, "f1", mkFinding("disk", "the disk fills at night", "observed"))
+	T.curateWhenFree("alice")
+	if !soonTrue(func() bool { _, ok := lastCuratorRun.Load("alice"); return ok }) {
+		t.Fatal("a busy model kept the finding waiting past the cap")
+	}
+}
+
+// Switched off (0), a new finding starts no wait.
+func TestTheFreeModelWaitCanBeSwitchedOff(t *testing.T) {
+	T, _, _ := curatorWorld(t)
+	shortIdleWait(t, 0)
+	T.curateWhenFree("alice")
+	if _, waiting := curateIdleLatest("alice"); waiting {
+		t.Error("a wait started with the setting at 0")
 	}
 }
