@@ -99,3 +99,80 @@ func TestAPersonalOAuthClientKeepsToPublicAddresses(t *testing.T) {
 		t.Error("a personal sign-in was started under an administrator's server name")
 	}
 }
+
+// The provider shows the name a client was registered under, and a sign-in
+// never updates it. A person's own server registers again on its next
+// sign-in once the Service name has changed; an administrator's does not,
+// as every user's sign-in rests on its one client.
+func TestAPersonalOAuthClientTakesANewServiceName(t *testing.T) {
+	var names []string
+	mux := http.NewServeMux()
+	as := httptest.NewServer(mux)
+	defer as.Close()
+	mux.HandleFunc("/.well-known/oauth-authorization-server", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"issuer": as.URL, "authorization_endpoint": as.URL + "/authorize",
+			"token_endpoint": as.URL + "/token", "registration_endpoint": as.URL + "/register"})
+	})
+	mux.HandleFunc("/register", func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ClientName string `json:"client_name"`
+		}
+		json.NewDecoder(r.Body).Decode(&body)
+		names = append(names, body.ClientName)
+		json.NewEncoder(w).Encode(map[string]any{"client_id": "client-" + body.ClientName})
+	})
+	rsMux := http.NewServeMux()
+	rs := httptest.NewServer(rsMux)
+	defer rs.Close()
+	rsMux.HandleFunc("/.well-known/oauth-protected-resource", func(w http.ResponseWriter, r *http.Request) {
+		json.NewEncoder(w).Encode(map[string]any{"resource": rs.URL + "/mcp", "authorization_servers": []string{as.URL}})
+	})
+	prev := ServiceNameFunc
+	defer func() { ServiceNameFunc = prev }()
+	service := "gohort"
+	ServiceNameFunc = func() string { return service }
+
+	m := &MCPManager{db: &DBase{Store: kvlite.MemStore()}, oauthPending: map[string]mcpPendingAuth{}}
+	st := MCPOAuthStart{User: "alice", Server: "personal:alice/x", URL: rs.URL + "/mcp", RedirectURI: "https://gohort.example.com/account/mcp/callback"}
+	start := func() string {
+		t.Helper()
+		if _, err := m.StartOAuthFor(st); err != nil {
+			t.Fatal(err)
+		}
+		oc, _ := m.loadOAuthCfg(st.Server)
+		return oc.ClientID
+	}
+	if id := start(); id != "client-gohort" {
+		t.Fatalf("first sign-in registered %q", id)
+	}
+	if start(); len(names) != 1 {
+		t.Errorf("a sign-in under the same name registered again: %v", names)
+	}
+	service = "Gohort"
+	if id := start(); id != "client-Gohort" {
+		t.Errorf("after the rename the client is still %q (registered %v)", id, names)
+	}
+	if start(); len(names) != 2 {
+		t.Errorf("registered again with no change of name: %v", names)
+	}
+	// One registered before the name was remembered takes it on its next sign-in.
+	oc, _ := m.loadOAuthCfg(st.Server)
+	oc.RegisteredName = ""
+	m.saveOAuthCfg(st.Server, oc)
+	if start(); len(names) != 3 {
+		t.Errorf("a client with no remembered name kept it: %v", names)
+	}
+
+	// An administrator's server keeps its client.
+	admin := MCPServerConfig{Name: "tracker", URL: rs.URL + "/mcp", AuthMode: MCPAuthOAuth}
+	if _, err := m.startOAuth(admin, MCPOAuthStart{User: "alice", RedirectURI: st.RedirectURI}); err != nil {
+		t.Fatal(err)
+	}
+	service = "Team Desk"
+	if _, err := m.startOAuth(admin, MCPOAuthStart{User: "bob", RedirectURI: st.RedirectURI}); err != nil {
+		t.Fatal(err)
+	}
+	if aoc, _ := m.loadOAuthCfg("tracker"); aoc.ClientID != "client-Gohort" || len(names) != 4 {
+		t.Errorf("an administrator's client was registered again on a sign-in: %q %v", aoc.ClientID, names)
+	}
+}

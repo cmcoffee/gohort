@@ -1398,6 +1398,9 @@ func (m *MCPManager) startOAuth(cfg MCPServerConfig, st MCPOAuthStart) (string, 
 	if publicOnly {
 		base = mcpPublicOnly(base)
 	}
+	// A person's own server has no record to set endpoints on, and its
+	// client is one the provider registers or one its owner did.
+	personal := !mcpNameRE.MatchString(server)
 	oc, ok := m.loadOAuthCfg(server)
 	if !ok || oc.AuthEndpoint == "" {
 		ctx, cancel := context.WithTimeout(base, mcpHandshakeTimeout())
@@ -1421,9 +1424,6 @@ func (m *MCPManager) startOAuth(cfg MCPServerConfig, st MCPOAuthStart) (string, 
 		if disc.Resource == "" {
 			disc.Resource = mcpCanonicalResource(cfg.URL)
 		}
-		// A person's own server has no record to set endpoints on, and its
-		// client is one the provider registers or one its owner did.
-		personal := !mcpNameRE.MatchString(server)
 		if personal && (disc.AuthEndpoint == "" || disc.TokenEndpoint == "") {
 			if discErr != nil {
 				return "", fmt.Errorf("OAuth discovery failed (%w): a server that does not publish its OAuth endpoints is one an administrator adds", discErr)
@@ -1460,6 +1460,7 @@ func (m *MCPManager) startOAuth(cfg MCPServerConfig, st MCPOAuthStart) (string, 
 			disc.ClientID = clientID
 			disc.ClientSecret = clientSecret
 			disc.RegisteredRedirects = all
+			disc.RegisteredName = ServiceName()
 		}
 		disc.PublicOnly = publicOnly
 		oc = disc
@@ -1485,19 +1486,34 @@ func (m *MCPManager) startOAuth(cfg MCPServerConfig, st MCPOAuthStart) (string, 
 		return "", fmt.Errorf("this server's OAuth client is registered for %s, not %s: set External URL in Admin > Overview > Site so every consent uses the same address",
 			redirectOrigins(oc.RegisteredRedirects), redirectOrigin(redirectURI))
 	}
-	if strings.TrimSpace(cfg.OAuthClientID) == "" && !oc.knowsRedirect(redirectURI) &&
+	//
+	// A person's own server registers again too when the Service name has
+	// changed since: the provider shows the name it was given at
+	// registration, on its consent page and its list of connected apps, and a
+	// sign-in never updates it. Only their own, as only their sign-in rests on
+	// that client, and they are signing in now. An administrator's is every
+	// user's, and a new client would leave each of their sign-ins unable to
+	// refresh.
+	renamed := personal && oc.RegisteredName != ServiceName()
+	if strings.TrimSpace(cfg.OAuthClientID) == "" && (!oc.knowsRedirect(redirectURI) || renamed) &&
 		strings.TrimSpace(oc.RegistrationEndpoint) != "" {
 		rctx, rcancel := context.WithTimeout(base, mcpHandshakeTimeout())
 		defer rcancel()
 		all := MCPRedirectURIs(redirectURI, oc.RegisteredRedirects...)
 		if clientID, clientSecret, err := mcpRegisterClient(rctx, oc.RegistrationEndpoint, all...); err == nil {
-			Log("[mcp] %q: re-registered the OAuth client to accept %s (it held %v)",
-				server, redirectURI, oc.RegisteredRedirects)
+			if renamed {
+				Log("[mcp] %q: registered the OAuth client again as %q (it was %q)",
+					server, ServiceName(), oc.RegisteredName)
+			} else {
+				Log("[mcp] %q: re-registered the OAuth client to accept %s (it held %v)",
+					server, redirectURI, oc.RegisteredRedirects)
+			}
 			oc.ClientID, oc.ClientSecret, oc.RegisteredRedirects = clientID, clientSecret, all
+			oc.RegisteredName = ServiceName()
 			m.saveOAuthCfg(server, oc)
 		} else {
-			Log("[mcp] %q: the registered OAuth client does not hold %s and re-registration failed: %v",
-				server, redirectURI, err)
+			Log("[mcp] %q: registering the OAuth client again failed, keeping the one it has: %v",
+				server, err)
 		}
 	}
 	verifier, challenge := mcpPKCE()
