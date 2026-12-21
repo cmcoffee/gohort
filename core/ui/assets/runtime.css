@@ -2267,16 +2267,28 @@ input[type="checkbox"].ui-input { width: auto; }
   font-size: var(--fs-xs); color: var(--text-mute);
   margin-top: 0.25rem; line-height: 1.4;
 }
-/* Subheading (FormField type="subheading") — a heading inside a header's
- * group, folding with it: smaller, no rule, not a group of its own. */
+/* Subheading (FormField type="subheading") — a card inside a header's group,
+ * folding with it: its title on top, its fields inside, drawn as a
+ * ui.Subsection is, so the kinds of setting under one closed header read as
+ * separate boxes. */
+.ui-form-subcard {
+  border: 1px solid color-mix(in srgb, var(--border) 80%, transparent);
+  border-radius: calc(var(--btn-radius) * 1.5);
+  background: color-mix(in srgb, var(--bg-0) 55%, var(--bg-1));
+  padding: 0.15rem 0.9rem 0.35rem;
+  margin-top: 0.7rem;
+}
 .ui-form-field.ui-form-section.ui-form-subsection {
-  padding: 0.8rem 0 0.2rem;
+  padding: 0.6rem 0 0.45rem;
   border-top: none;
+  border-bottom: 1px solid color-mix(in srgb, var(--border) 60%, transparent);
   margin-top: 0;
 }
 .ui-form-subsection .ui-form-section-title {
-  font-size: var(--fs-xs); color: var(--text-mute);
+  font-size: var(--fs-sm); font-weight: 600; color: var(--text-hi);
+  text-transform: none; letter-spacing: 0;
 }
+.ui-form-subcard > .ui-form-field:last-child { border-bottom: none; }
 /* Collapsible header (Collapsed:true) — click to fold/unfold the group below. */
 .ui-form-section.ui-form-collapsible { cursor: pointer; user-select: none; }
 .ui-form-section.ui-form-collapsible .ui-form-section-title::after {
@@ -2352,6 +2364,7 @@ input[type="checkbox"].ui-input { width: auto; }
 @media (max-width: 700px) {
   .ui-section { --sec-py: 0.85rem; --sec-px: 0.8rem; }
   .ui-subsection { padding: 0.65rem 0.7rem; }
+  .ui-form-subcard { padding: 0.1rem 0.7rem 0.3rem; }
   .ui-form-field { padding: 0.6rem 0; }
   .ui-form-submit:not(.ui-wizard-next) { width: 100%; }
   .ui-wizard-nav > button { flex: 1 1 0; }

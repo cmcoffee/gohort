@@ -5304,11 +5304,26 @@
       // Parameterized on host so the flat form and each wizard step share
       // one implementation. Backward-safe: with no collapsed headers,
       // collapseBody stays null and every field lands in the host as before.
+      //
+      // A subheading opens a card inside the group it is in: its title on
+      // top, the fields after it inside, up to the next heading. Several
+      // kinds of setting under one closed header then read as separate
+      // boxes rather than one long run with small titles between. A named
+      // subheading's show_when shows and hides the whole card.
       function renderFieldsInto(host, fields) {
         var collapseBody = null;
+        var subcard = null;
         fields.forEach(function(f){
           var fieldEl = renderField(f);
+          if ((f.type || '') === 'subheading') {
+            subcard = el('div', {class: 'ui-form-subcard'});
+            subcard.appendChild(fieldEl);
+            (collapseBody || host).appendChild(subcard);
+            if (f.field && fieldEls[f.field] === fieldEl) fieldEls[f.field] = subcard;
+            return;
+          }
           if ((f.type || '') === 'header') {
+            subcard = null;
             collapseBody = null; // a header ends any prior group
             if (f.collapsed) {
               var body = el('div', {class: 'ui-form-collapse-body', style: 'display:none'});
@@ -5325,7 +5340,7 @@
               return;
             }
           }
-          (collapseBody || host).appendChild(fieldEl);
+          (subcard || collapseBody || host).appendChild(fieldEl);
         });
       }
       // renderSideNav — headers become a left rail instead of accordions.
@@ -5437,7 +5452,15 @@
         });
         testRowEl = testRow;
         if (cfg.test_show_when && !matchesShowWhen(cfg.test_show_when)) testRow.style.display = 'none';
-        host.appendChild(testRow);
+        // Above the form's first closed group: Test checks the settings
+        // shown, and the folded ones are set once and left, so the buttons
+        // stay with the fields they are about rather than after everything.
+        var fold = null;
+        for (var c = host.firstChild; c; c = c.nextSibling) {
+          if (c.classList && c.classList.contains('ui-form-collapsible')) { fold = c; break; }
+        }
+        if (fold) host.insertBefore(testRow, fold);
+        else host.appendChild(testRow);
       }
       // HistoryURL — the kept versions of this record. Click GETs the list and
       // shows it in the shared modal; every button on a row comes from the

@@ -196,3 +196,122 @@ func TestATestLinkSitsBesideTheTestButton(t *testing.T) {
 		}
 	}
 }
+
+// A subheading is a card inside the group it is in: its title, then its
+// fields, up to the next heading, so the kinds of setting under one closed
+// header read as separate boxes. A header ends the card; a named
+// subheading's show_when hides the whole card, not only its title. Run in
+// node against the real grouping code.
+func TestASubheadingOpensACardInsideItsGroup(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not available")
+	}
+	src := readRuntimeFile(t, "10_basics.js")
+	i := strings.Index(src, "      function renderFieldsInto(host, fields) {")
+	if i < 0 {
+		t.Fatal("renderFieldsInto is gone")
+	}
+	end := strings.Index(src[i:], "\n      }\n")
+	if end < 0 {
+		t.Fatal("could not bound renderFieldsInto")
+	}
+	fn := src[i : i+end+len("\n      }\n")]
+	harness := `
+function node(cls) {
+  var n = {cls: cls, kids: [], style: {}, classList: {add: function(c) { n.cls += ' ' + c; }, toggle: function() {}},
+    setAttribute: function() {}, addEventListener: function() {}};
+  n.appendChild = function(c) { n.kids.push(c); };
+  return n;
+}
+function el(tag, attrs) { return node((attrs && attrs.class) || tag); }
+var fieldEls = {};
+function renderField(f) {
+  var n = node(f.label);
+  if (f.field) fieldEls[f.field] = n;
+  return n;
+}
+function must(ok, msg) { if (!ok) throw new Error(msg); }
+function names(n) { return n.kids.map(function(k) { return k.cls.split(' ')[0]; }).join(','); }
+` + fn + `
+var host = node('host');
+renderFieldsInto(host, [
+  {label: 'Top'},
+  {type: 'header', label: 'Advanced', collapsed: true},
+  {type: 'subheading', label: 'Thinks'},
+  {label: 'budget'},
+  {type: 'subheading', label: 'Off', field: '_off'},
+  {label: 'kwarg'},
+  {label: 'prepend'},
+  {type: 'header', label: 'Plain'},
+  {label: 'after'},
+  {type: 'subheading', label: 'Loose'},
+  {label: 'inner'}
+]);
+must(names(host) === 'Top,Advanced,ui-form-collapse-body,Plain,after,ui-form-subcard', 'host: ' + names(host));
+var body = host.kids[2];
+must(names(body) === 'ui-form-subcard,ui-form-subcard', 'closed group: ' + names(body));
+must(names(body.kids[0]) === 'Thinks,budget', 'first card: ' + names(body.kids[0]));
+must(names(body.kids[1]) === 'Off,kwarg,prepend', 'second card: ' + names(body.kids[1]));
+must(fieldEls['_off'] === body.kids[1], 'a named subheading does not hide its whole card');
+must(names(host.kids[5]) === 'Loose,inner', 'a card outside a closed group: ' + names(host.kids[5]));
+console.log('OK');
+`
+	tmp := filepath.Join(t.TempDir(), "subcard.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("node", tmp).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("subheading cards:\n%s", out)
+	}
+}
+
+// A form's Test row sits above its first closed group, with the settings it
+// tests, rather than after everything folded away below them; a form with
+// no closed group keeps it at the end. Run in node against the real
+// placement code.
+func TestTheTestRowSitsAboveTheClosedGroups(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not available")
+	}
+	src := readRuntimeFile(t, "10_basics.js")
+	i := strings.Index(src, "        var fold = null;\n")
+	end := strings.Index(src, "        else host.appendChild(testRow);\n")
+	if i < 0 || end < i {
+		t.Fatal("the Test row's placement moved")
+	}
+	place := src[i : end+len("        else host.appendChild(testRow);\n")]
+	harness := `
+function node(cls) {
+  var n = {cls: cls, kids: [], classList: {contains: function(c) { return cls.split(' ').indexOf(c) >= 0; }}};
+  n.appendChild = function(c) { n.kids.push(c); link(n); };
+  n.insertBefore = function(c, ref) { n.kids.splice(n.kids.indexOf(ref), 0, c); link(n); };
+  return n;
+}
+function link(n) {
+  n.firstChild = n.kids[0] || null;
+  n.kids.forEach(function(k, i) { k.nextSibling = n.kids[i + 1] || null; });
+}
+function names(n) { return n.kids.map(function(k) { return k.cls.split(' ')[0]; }).join(','); }
+function place(host, testRow) {
+` + place + `
+}
+var host = node('host');
+['model', 'ui-form-section', 'ui-form-section ui-form-collapsible', 'body'].forEach(function(c) { host.appendChild(node(c)); });
+place(host, node('test'));
+if (names(host) !== 'model,ui-form-section,test,ui-form-section,body') throw new Error('with a closed group: ' + names(host));
+var plain = node('host');
+plain.appendChild(node('model'));
+place(plain, node('test'));
+if (names(plain) !== 'model,test') throw new Error('without one: ' + names(plain));
+console.log('OK');
+`
+	tmp := filepath.Join(t.TempDir(), "testrow.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("node", tmp).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("Test row placement:\n%s", out)
+	}
+}
