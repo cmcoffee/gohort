@@ -29,7 +29,7 @@ func TestPageURLsAreRouted(t *testing.T) {
 		{`EditURL:    "body?id={id}"`, `T.HandleFunc("/body",`},
 		{`URL: "scribe_import"`, `case path == "import":`},
 		{`URL: "scribe_image"`, `T.HandleFunc("/image",`},
-		{`URL: "scribe_rules"`, `case path == "rules":`},
+		{`action: 'scribe_rules'`, `case path == "rules":`},
 	} {
 		if !strings.Contains(page, w.decl) {
 			t.Errorf("the page no longer declares %s", w.decl)
@@ -144,19 +144,19 @@ func TestSettingsSitsWithTheDocumentItEdits(t *testing.T) {
 // it is written under — the two that could not be clicked.
 func TestLibraryActionsDoNotFollowTheSelection(t *testing.T) {
 	page := read(t, "page.go")
-	for _, lbl := range []string{"Rules", "Import"} {
-		re := regexp.MustCompile(`\{Label: "` + lbl + `"[^}]*Scope: "library"`)
-		if !re.MatchString(page) {
-			t.Errorf("%s is about the library, so it must be library-scoped or it greys out with nothing selected", lbl)
-		}
+	if !regexp.MustCompile(`\{Label: "Import"[^}]*Scope: "library"`).MatchString(page) {
+		t.Error("Import is about the library, so it must be library-scoped or it greys out with nothing selected")
 	}
-	// Rules is about every document, so it sits with the library controls.
-	// Among the per-document buttons it read as one of them, and looked broken
-	// for staying lit with nothing open.
+	// Rules is about every document, so it is under the ⚙ beside the title,
+	// usable with nothing open. Among the per-document buttons it read as one
+	// of them; in the list header it pushed New onto a line of its own.
 	list := between(t, page, "ListActions: []ui.WorkbenchAction{", "\n\t\t},")
 	viewer := between(t, page, "ViewerActions: []ui.WorkbenchAction{", "\n\t\t},")
-	if !strings.Contains(list, `"Rules"`) || strings.Contains(viewer, `"Rules"`) {
-		t.Error("Rules belongs in the list header with the library controls, not the document toolbar")
+	if strings.Contains(list, `"Rules"`) || strings.Contains(viewer, `"Rules"`) {
+		t.Error("Rules is under the ⚙, not in the list header or the document toolbar")
+	}
+	if !strings.Contains(scribeSettingsAction, "action: 'scribe_rules'") {
+		t.Error("the ⚙ menu no longer offers Rules")
 	}
 	// Both imports create a document, so they share one library menu.
 	if !regexp.MustCompile(`\{Label: "Import", Kind: "menu", Scope: "library"`).MatchString(list) {

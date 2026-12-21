@@ -35,3 +35,28 @@ func TestScribesGearOpensItsSettings(t *testing.T) {
 		}
 	}
 }
+
+// Each section of a document someone may edit has a Picture button, beside
+// Edit, that puts a picture into that section; the page's handler sends it
+// with the section, placed. The Documents header holds no Rules: it is under
+// the ⚙, and a fourth button pushed New onto a line of its own.
+func TestASectionTakesAPictureAndTheHeaderStaysOnOneLine(t *testing.T) {
+	g := Guide{ID: "g1", Title: "A guide", Sections: []Section{{ID: "s1", Title: "One", Markdown: "Text."}}}
+	html := renderGuideHTML(g, true)
+	if !strings.Contains(html, `data-guide-act="picture"`) {
+		t.Error("a section has no Picture button")
+	}
+	if strings.Contains(renderGuideHTML(g, false), `data-guide-act="picture"`) {
+		t.Error("a read-only document offers Picture")
+	}
+	for _, want := range []string{"act === 'picture'", "'&place=1' + sp"} {
+		if !strings.Contains(guideSectionCode, want) {
+			t.Errorf("the section handler lacks %s", want)
+		}
+	}
+	w := httptest.NewRecorder()
+	(&Scribe{}).servePage(w, httptest.NewRequest("GET", "/", nil))
+	if strings.Contains(w.Body.String(), `"url":"scribe_rules"`) {
+		t.Error("the Documents header still has Rules")
+	}
+}

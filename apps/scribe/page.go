@@ -80,11 +80,9 @@ func (T *Scribe) servePage(w http.ResponseWriter, r *http.Request) {
 			// routes take no document, so it is the library's. The open
 			// document's own findings are under Revise.
 			{Label: "Curator", Kind: "client", URL: "guides_curator", Scope: "library"},
-			// The house style the Guide Author writes under. It is about every
-			// document, not the open one, so it sits with the library controls
-			// rather than among the per-document buttons, where it read as one of
-			// them.
-			{Label: "Rules", Kind: "client", URL: "scribe_rules", Scope: "library"},
+			// The house style (Rules) is under the ⚙ beside the title, with the
+			// rest of what a person sets for themselves. It was here too, and the
+			// fourth button pushed New onto a line of its own.
 		},
 		// Center — the rendered document (server HTML: title, header image,
 		// contents once there are three or more sections, sections).
@@ -992,6 +990,22 @@ const guideSectionCode = `(function(){
         discuss(gp, '', t, '', function(m){ return jpost('section/add?' + gp, {title: t, markdown: m}); },
           'I want to add a section, working title "' + t + '". Ask me what you need to know first.');
       });
+    } else if (act === 'picture'){
+      // Picked here, placed at the end of this section and saved, as a
+      // picture dropped on the section is.
+      var pick = el('input', {type:'file', accept:'image/png,image/jpeg,image/gif,image/webp'});
+      pick.addEventListener('change', function(){
+        var f = pick.files && pick.files[0];
+        if (!f) return;
+        var fd = new FormData(); fd.append('file', f);
+        var was = btn.textContent; btn.disabled = true; btn.textContent = 'Adding...';
+        fetch('images?id=' + encodeURIComponent(gid) + '&place=1' + sp, {method:'POST', credentials:'same-origin', body: fd})
+          .then(function(r){ if (!r.ok) return r.text().then(function(t){ throw new Error(t || ('HTTP ' + r.status)); }); })
+          .then(refresh)
+          .catch(function(err){ window.uiAlert('Could not add the picture: ' + (err && err.message || err)); })
+          .then(function(){ btn.disabled = false; btn.textContent = was; });
+      });
+      pick.click();
     } else if (act === 'delete'){
       window.uiConfirm('Delete this section? You can restore it from History.').then(function(ok){
         if (!ok) return;

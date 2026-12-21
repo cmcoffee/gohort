@@ -15,6 +15,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -120,6 +121,45 @@ func (T *Scribe) runCuratorGuarded(ctx context.Context, user, why string) {
 	}
 }
 
+// nextCuratorSweep is when the interval sweep next looks at the queues, for
+// the Curator window to say when what is waiting gets filed on its own.
+var nextCuratorSweep atomic.Value // time.Time
+
+// curatorWhen is when the findings waiting for user are filed without anyone
+// pressing Curate now, said as the Curator window says it; "" when nothing
+// is waiting. The window offered Curate now and said only "on a timer", which
+// read as a queue that waits for the button.
+func curatorWhen(udb Database, user string, pending int, now time.Time) string {
+	if pending <= 0 || udb == nil {
+		return ""
+	}
+	n, every := curatorThreshold(), curatorInterval()
+	more := ""
+	if n > pending {
+		more = fmt.Sprintf(", or as soon as %d are waiting", n)
+	}
+	if heldAndNothingNew(udb, now) {
+		return "The last run held these: no document fits them yet. They are offered again when a new finding comes in, or in a day."
+	}
+	if every <= 0 {
+		if n <= 0 {
+			return "Filing on its own is switched off (Admin > Tuning, Scribe): Curate now files them."
+		}
+		return fmt.Sprintf("Filed on its own once %d are waiting.", n)
+	}
+	at, _ := nextCuratorSweep.Load().(time.Time)
+	if at.IsZero() || at.Before(now) {
+		at = now.Add(every)
+	}
+	// The sweep passes over a user it ran for less than an interval ago.
+	if last, ok := lastCuratorRun.Load(user); ok {
+		if t, isTime := last.(time.Time); isTime && at.Sub(t) < every {
+			at = at.Add(every)
+		}
+	}
+	return fmt.Sprintf("Filed on its own by about %s%s. Curate now files them straight away.", at.Format("15:04"), more)
+}
+
 // curatorAgain marks a user whose findings arrived while a run was in flight.
 var curatorAgain sync.Map // user -> true
 
@@ -184,6 +224,7 @@ func (T *Scribe) startCuratorLoop() {
 				continue
 			}
 			T.sweepCurator(AppContext())
+			nextCuratorSweep.Store(time.Now().Add(every))
 			time.Sleep(every)
 		}
 	}()

@@ -122,3 +122,38 @@ func TestThePersonDiscardsAWaitingFinding(t *testing.T) {
 		t.Errorf("discarding one no longer waiting: %d", code)
 	}
 }
+
+// The Curator window says when what is waiting is filed without the button:
+// by the next sweep (one later when the last run was under an interval ago),
+// with the threshold when it is still ahead; held findings, and filing
+// switched off, are said as what they are.
+func TestTheCuratorSaysWhenItFilesOnItsOwn(t *testing.T) {
+	_, udb, _ := curatorWorld(t)
+	prevSweep, _ := nextCuratorSweep.Load().(time.Time)
+	t.Cleanup(func() { nextCuratorSweep.Store(prevSweep) })
+	now := time.Date(2026, 12, 21, 1, 0, 0, 0, time.Local)
+	if got := curatorWhen(udb, "alice", 0, now); got != "" {
+		t.Errorf("nothing waiting: %q", got)
+	}
+	for _, id := range []string{"f1", "f2"} {
+		f := mkFinding("disk", "the disk fills at night", "observed")
+		f.ID = id
+		udb.Set(findingsTable, id, f)
+	}
+	nextCuratorSweep.Store(now.Add(20 * time.Minute))
+	got := curatorWhen(udb, "alice", 2, now)
+	if !strings.Contains(got, "by about 01:20") || !strings.Contains(got, "as soon as 5 are waiting") || !strings.Contains(got, "Curate now") {
+		t.Errorf("two waiting, the sweep in 20 minutes: %q", got)
+	}
+	// Run for alice 30 minutes ago: the sweep in 20 minutes passes her over,
+	// so it is the one after.
+	lastCuratorRun.Store("alice", now.Add(-30*time.Minute))
+	if got := curatorWhen(udb, "alice", 2, now); !strings.Contains(got, "by about 02:20") {
+		t.Errorf("run under an interval before the next sweep: %q", got)
+	}
+	lastCuratorRun.Delete("alice")
+	heldRun(udb, now.Add(-time.Hour), "f1", "f2")
+	if got := curatorWhen(udb, "alice", 2, now); !strings.Contains(got, "held these") {
+		t.Errorf("all held last time: %q", got)
+	}
+}

@@ -95,6 +95,8 @@ func (T *Scribe) handleCuratorRuns(c *jsonapi.Call) (any, error) {
 	return map[string]any{
 		"runs":    out,
 		"pending": pending,
+		// When what is waiting is filed without the button.
+		"auto": curatorWhen(udb, user, pending, time.Now()),
 	}, nil
 }
 

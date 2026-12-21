@@ -185,8 +185,13 @@ func TestTheFindingsForOneDocumentAreItsOwn(t *testing.T) {
 			Entries []struct{ Topic string }
 		}
 		Pending int
+		Auto    string
 	}
 	json.Unmarshal([]byte(get("/curator/runs?guide=a")), &runs)
+	// What is waiting comes with when it is filed without the button.
+	if !strings.Contains(runs.Auto, "Filed on its own") {
+		t.Errorf("no word on when the waiting findings are filed: %q", runs.Auto)
+	}
 	if runs.Pending != 2 || len(runs.Runs) != 1 || runs.Runs[0].ID != "r1" || len(runs.Runs[0].Entries) != 1 || runs.Runs[0].Entries[0].Topic != "placed in a" {
 		t.Errorf("one document's runs: %+v", runs)
 	}

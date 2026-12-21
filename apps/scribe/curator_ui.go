@@ -18,6 +18,7 @@ import "strings"
 const guideCuratorCSS = `
 .gc-head { display:flex; align-items:baseline; gap:0.6rem; flex-wrap:wrap; margin-bottom:0.8rem; }
 .gc-pending { color: var(--text-mute); font-size:var(--fs-sm, 0.85rem); }
+.gc-auto { flex-basis:100%; color: var(--text-mute); font-size:var(--fs-sm, 0.85rem); }
 .gc-run { border:1px solid var(--border); border-radius:8px; padding:0.7rem 0.8rem; margin-bottom:0.7rem; }
 .gc-run-top { display:flex; align-items:baseline; gap:0.5rem; flex-wrap:wrap; }
 .gc-age { color: var(--text-mute); font-size:var(--fs-sm, 0.8rem); }
@@ -132,8 +133,17 @@ const guideCuratorJS = `function(ctx){
             var head = el('div', {class:'gc-head'});
             head.appendChild(el('span', {class:'gc-pending'},
               [d.pending ? (d.pending + ' finding(s) waiting to be curated' + (gid ? ' for this document' : '')) : 'Nothing waiting']));
+            // When it happens without the button: the window used to offer
+            // only Curate now, which read as a queue waiting to be told.
+            if (d.auto) {
+              head.appendChild(el('div', {class:'gc-auto'}, [d.auto]));
+              head.appendChild(el('div', {class:'gc-auto'}, [gid
+                ? "To have this document's findings filed within a minute of arriving, turn on Curate findings as they arrive in its Settings."
+                : "A document can have its findings filed within a minute of arriving: Curate findings as they arrive, in its Settings."]));
+            }
             if (d.pending) {
-              now = el('button', {class:'ui-row-btn primary'}, ['Curate now']);
+              // Not the primary action: the curator runs on its own.
+              now = el('button', {class:'ui-row-btn'}, ['Curate now']);
               now.addEventListener('click', function(){
                 // A run is a model call over every waiting finding and can
                 // take a minute: a moving frame and the seconds say it is
@@ -206,7 +216,7 @@ const guideCuratorJS = `function(ctx){
             }
             if (!d.runs || !d.runs.length) {
               host.appendChild(el('div', {class:'gc-empty'},
-                [gid ? 'No curator run has changed this document yet.' : 'The curator has not run yet. It runs automatically once enough findings pile up, or on a timer.']));
+                [gid ? 'No curator run has changed this document yet.' : 'No runs yet.']));
               return;
             }
             host.appendChild(el('div', {class:'gc-h'}, ['Past runs']));

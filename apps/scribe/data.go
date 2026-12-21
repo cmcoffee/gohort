@@ -676,6 +676,9 @@ func renderGuideHTML(g Guide, controls bool) string {
 		if controls {
 			b.WriteString(`<div class="guide-sec-ctrls">` +
 				`<button type="button" class="guide-sec-btn" data-guide-act="edit" title="Edit">Edit</button>` +
+				// A picture into this section, from a file: the same upload a
+				// picture dropped on the section makes (images.go, place=1).
+				`<button type="button" class="guide-sec-btn" data-guide-act="picture" title="Add a picture to this section">Picture</button>` +
 				`<button type="button" class="guide-sec-btn" data-guide-act="up" title="Move up">&uarr;</button>` +
 				`<button type="button" class="guide-sec-btn" data-guide-act="down" title="Move down">&darr;</button>` +
 				`<button type="button" class="guide-sec-btn guide-sec-del" data-guide-act="delete" title="Delete">&times;</button>` +
