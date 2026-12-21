@@ -2267,6 +2267,16 @@ input[type="checkbox"].ui-input { width: auto; }
   font-size: var(--fs-xs); color: var(--text-mute);
   margin-top: 0.25rem; line-height: 1.4;
 }
+/* Subheading (FormField type="subheading") — a heading inside a header's
+ * group, folding with it: smaller, no rule, not a group of its own. */
+.ui-form-field.ui-form-section.ui-form-subsection {
+  padding: 0.8rem 0 0.2rem;
+  border-top: none;
+  margin-top: 0;
+}
+.ui-form-subsection .ui-form-section-title {
+  font-size: var(--fs-xs); color: var(--text-mute);
+}
 /* Collapsible header (Collapsed:true) — click to fold/unfold the group below. */
 .ui-form-section.ui-form-collapsible { cursor: pointer; user-select: none; }
 .ui-form-section.ui-form-collapsible .ui-form-section-title::after {

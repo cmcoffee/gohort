@@ -30,6 +30,12 @@ func TestEveryKnobIsShownInOnePlace(t *testing.T) {
 		}
 	}
 	note("Sign-in", tunableFieldsFor(signInTunables...))
+	// A model tier's call settings, in that tier's own form.
+	for _, sec := range (&AdminApp{}).llmSections() {
+		for _, fp := range formPanelsIn(sec.Body) {
+			note("Models > "+sec.Title, fp.Fields)
+		}
+	}
 	apps := map[string]bool{}
 	for _, s := range AllTunableSpecs() {
 		if s.App != "" && isListableApp(s.App) && !apps[s.App] {

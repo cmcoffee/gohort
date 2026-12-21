@@ -35,7 +35,7 @@ check('a field link reads the loaded value and keeps its target', got[1].attrs.h
 check('no links, no buttons', fieldLinkButtons({}).length === 0);
 
 // Wired in both places: a heading's links under its help, and the Edit row.
-var header = basics.match(/if \(t === 'header'\) \{([\s\S]*?)\n        return fieldWrap;\n      \}/);
+var header = basics.match(/if \(t === 'header' \|\| t === 'subheading'\) \{([\s\S]*?)\n        return fieldWrap;\n      \}/);
 check('a heading draws its links', !!header && /fieldLinkButtons\(f\)/.test(header[1]));
 check('the Edit row uses the same links', /var fieldLinks = fieldLinkButtons\(f\);/.test(basics));
 

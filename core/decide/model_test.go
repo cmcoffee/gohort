@@ -3,6 +3,7 @@ package decide
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"math"
 	"net/http"
@@ -130,5 +131,22 @@ func TestOnlyAPrivateChoiceAnswersDecisions(t *testing.T) {
 	}
 	if For("no-such-connection") != nil {
 		t.Error("a connection that does not exist answers decisions")
+	}
+}
+
+// An input longer than System One's server takes is that one check's
+// problem: it asks its full question, and System One stays in use for the
+// next. Any other failure still sets it aside, so a broken server is not
+// asked again and again.
+func TestAnOverLongInputDoesNotSetSystemOneAside(t *testing.T) {
+	clearRest()
+	t.Cleanup(clearRest)
+	Rest(fmt.Errorf("the server's System One answered HTTP 400: This model's maximum context length is 16384 tokens. However, you requested 20311 tokens"))
+	if _, _, resting := Resting(); resting {
+		t.Fatal("an over-long input set System One aside")
+	}
+	Rest(fmt.Errorf("the server's System One answered HTTP 500: internal error"))
+	if _, why, resting := Resting(); !resting || !strings.Contains(why, "HTTP 500") {
+		t.Errorf("a server failure did not set it aside (%q)", why)
 	}
 }

@@ -35,7 +35,7 @@ root PUT /api/worker-thinking "{}"
 alice GET /api/worker-llm ""
   403 forbidden
 root GET /api/worker-llm ""
-  200 {"_kept_key":"","_live":"","api_key":"","api_key_from":"none","aws_profile":"","aws_region":"","bedrock_api":"","bill_role":"","bill_shared":"","bill_tag_key":"","context_size":0,"default_effort":"","... (505 bytes, sha1 b112dd5e387c3fd86a6ca743ec668718483d0698)
+  200 {"_kept_key":"","_live":"","api_key":"","api_key_from":"none","aws_profile":"","aws_region":"","bedrock_api":"","bill_role":"","bill_shared":"","bill_tag_key":"","context_size":0,"default_effort":"","... (824 bytes, sha1 1f84959361f0a631bd538d254f554c13943d1791)
 root PUT /api/worker-llm "{}"
   405 method not allowed
 (signed out) GET /api/lead-llm ""
@@ -151,7 +151,7 @@ alice POST /api/worker-llm "{\"provider\":\"ollama\",\"model\":\"qwen3:8b\"}"
 root POST /api/worker-llm "{\"provider\":\" ollama \",\"model\":\" qwen3:8b \",\"endpoint\":\" <stub> \",\"api_key\":\"s3cr3t-llm-w\",\"context_size\":8192,\"request_timeout_seconds\":120,\"default_effort\":\" HIGH \",\"max_effort\":\"extreme\",\"thinking_budget\":2048}"
   204 
 root GET /api/worker-llm ""
-  200 {"_kept_key":"from the Keystore: Worker model key (set, given <today>)","_live":"","api_key":"","api_key_from":"k-<hex>","aws_profile":"","aws_region":"","bedrock_api":"","bill_role":"","bill_shared":... (595 bytes, sha1 78fd51ae12b43a9a6dc5a638af9243e7bdb8cc3e)
+  200 {"_kept_key":"from the Keystore: Worker model key (set, given <today>)","_live":"","api_key":"","api_key_from":"k-<hex>","aws_profile":"","aws_region":"","bedrock_api":"","bill_role":"","bill_shared":... (914 bytes, sha1 a190c3345d7916fd22e2c361129fcc0832d40f99)
 root POST /api/worker-llm/models "{\"provider\":\"ollama\",\"endpoint\":\"<stub>\"}"
   200 {"note":"What Ollama offers. Pick one, or type any id in the field.","suggestions":["llama3.2","qwen3:8b"]}
 root POST /api/worker-llm "{\"provider\":\"ollama\",\"model\":\"qwen3:8b\",\"endpoint\":\"<stub>\"}"
@@ -165,7 +165,7 @@ root POST /api/worker-llm "{\"provider\":"
 root POST /api/worker-llm ""
   400 invalid JSON: EOF
 root GET /api/worker-llm ""
-  200 {"_kept_key":"from the Keystore: Worker model key (set, given <today>)","_live":"","api_key":"","api_key_from":"k-<hex>","aws_profile":"","aws_region":"","bedrock_api":"","bill_role":"","bill_shared":... (581 bytes, sha1 20dae621691848da51fab973408f14a815655d2c)
+  200 {"_kept_key":"from the Keystore: Worker model key (set, given <today>)","_live":"","api_key":"","api_key_from":"k-<hex>","aws_profile":"","aws_region":"","bedrock_api":"","bill_role":"","bill_shared":... (900 bytes, sha1 34993d91a196697348af3137e5462b428c3216bb)
 root POST /api/worker-llm "{\"provider\":\"ollama\",\"model\":\"qwen3:8b\",\"endpoint\":\"<stub>\"}"
   204 
 root GET /api/lead-llm ""

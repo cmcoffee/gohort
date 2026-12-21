@@ -31,6 +31,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -45,21 +46,7 @@ var maintenanceListRe = regexp.MustCompile(`maintenanceList\(\s*"([^"]+)"`)
 // (checkTestsGroup) is matched through the constant's value.
 func renderedMaintenanceGroups(t *testing.T) map[string]bool {
 	t.Helper()
-	files, err := filepath.Glob("apps/admin/*.go")
-	if err != nil {
-		t.Fatal(err)
-	}
-	var all strings.Builder
-	for _, f := range files {
-		if strings.HasSuffix(f, "_test.go") {
-			continue
-		}
-		src, err := os.ReadFile(f)
-		if err != nil {
-			t.Fatal(err)
-		}
-		all.Write(src)
-	}
+	all := adminSource(t)
 	consts := map[string]string{}
 	for _, m := range regexp.MustCompile(`(\w+Group) = "([^"]+)"`).FindAllStringSubmatch(all.String(), -1) {
 		consts[m[1]] = m[2]
@@ -77,6 +64,35 @@ func renderedMaintenanceGroups(t *testing.T) map[string]bool {
 		t.Fatal("no maintenance lists render at all; the admin page has been reshaped")
 	}
 	return out
+}
+
+// adminSource is the admin app's code, tests left out.
+func adminSource(t *testing.T) *strings.Builder {
+	t.Helper()
+	files, err := filepath.Glob("apps/admin/*.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var all strings.Builder
+	for _, f := range files {
+		if strings.HasSuffix(f, "_test.go") {
+			continue
+		}
+		src, err := os.ReadFile(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		all.Write(src)
+	}
+	return &all
+}
+
+// runByKey reports whether the admin page names a function's key itself: a
+// button on the card for what it works on (a model's Re-check), rather than
+// a row in its group's list. Such a function is where its card is.
+func runByKey(t *testing.T, key string) bool {
+	t.Helper()
+	return key != "" && strings.Contains(adminSource(t).String(), strconv.Quote(key))
 }
 
 // Every registered function reaches SOME button: its own group's list, or the
@@ -109,7 +125,7 @@ func TestAFunctionAppearsUnderTheGroupItNamed(t *testing.T) {
 			continue
 		}
 		switch {
-		case !rendered[f.Group]:
+		case !rendered[f.Group] && !runByKey(t, f.Key):
 			t.Errorf("%q names group %q, which the admin page does not lay out: it falls into %s",
 				f.Label, f.Group, maintenanceFallbackGroup(t))
 		case !known[f.Group]:

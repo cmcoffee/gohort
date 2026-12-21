@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -354,7 +356,7 @@ func (a *AdminApp) handleLocalSchedulerSave(c *jsonapi.Call, req struct {
 func (a *AdminApp) llmConfigRoutes(table string, worker bool) http.HandlerFunc {
 	return jsonapi.Methods{
 		"GET":  jsonapi.Get(a.db, a.handleLLMConfig(table, worker), a.gate()),
-		"POST": jsonapi.Post(a.db, a.handleLLMConfigSave(table, worker), a.gate()),
+		"POST": jsonapi.Post(a.db, a.handleLLMConfigPost(table, worker), a.gate()),
 	}.Serve
 }
 
@@ -438,6 +440,13 @@ func (a *AdminApp) handleLLMConfig(table string, worker bool) func(c *jsonapi.Ca
 			a.db.Get(table, "request_timeout_seconds", &reqTimeout)
 			out["request_timeout_seconds"] = reqTimeout
 		}
+		// The deployment knobs in this tier's Advanced area, at their
+		// effective values, as the Tuning tab reads them.
+		for _, k := range tierTunables[table] {
+			if s, ok := LookupTunable(k); ok {
+				out[k] = tunableWireValue(s)
+			}
+		}
 		// A tier still naming a connection, which tiers no longer use, reads
 		// as not set, and says so: never as some other provider.
 		if name, ok := media.LegacyConnection(provider); ok {
@@ -474,6 +483,42 @@ type llmConfigSave struct {
 	NoThinkBudget        int    `json:"no_think_budget"`
 	NoThinkPrependSystem bool   `json:"no_think_prepend_system"`
 	NoThinkPrependUser   bool   `json:"no_think_prepend_user"`
+}
+
+// handleLLMConfigPost is a tier form's save: the tier's own settings
+// (handleLLMConfigSave), then the deployment knobs in its Advanced area
+// (tierTunables), off the same body, as api/settings stores them: a value
+// equal to the default is no setting, and one unchanged is left alone. Only
+// the tier's own knobs are taken, so this form cannot set another's.
+func (a *AdminApp) handleLLMConfigPost(table string, worker bool) func(c *jsonapi.Call, raw json.RawMessage) (any, error) {
+	save := a.handleLLMConfigSave(table, worker)
+	return func(c *jsonapi.Call, raw json.RawMessage) (any, error) {
+		// Decoded as jsonapi.Post would have, so a bad body is refused in the
+		// same words.
+		var req llmConfigSave
+		if err := json.NewDecoder(bytes.NewReader(raw)).Decode(&req); err != nil {
+			return nil, jsonapi.BadRequest("invalid JSON: " + err.Error())
+		}
+		out, err := save(c, req)
+		if err != nil {
+			return out, err
+		}
+		var specs []TunableSpec
+		for _, k := range tierTunables[table] {
+			if s, ok := LookupTunable(k); ok {
+				specs = append(specs, s)
+			}
+		}
+		var generic map[string]any
+		if len(specs) > 0 && json.Unmarshal(raw, &generic) == nil && a.applyTunables(generic, specs, c.R) {
+			InvalidateTunables()
+			// A connect timeout is read as a client is built.
+			if err := ReloadLLMs(); err != nil {
+				Log("[admin] LLM reload after a tier's call settings changed failed: %v", err)
+			}
+		}
+		return out, nil
+	}
 }
 
 // handleLLMConfigSave saves a tier's config and rebuilds the LLMs from it.

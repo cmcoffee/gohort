@@ -221,6 +221,123 @@ func TestActionListRejoinsARunInProgress(t *testing.T) {
 	}
 }
 
+// uiRunButton is the one long-job button, an ActionList row's and a
+// FormPanel Action's alike, run in node against a stub page. A page arriving
+// mid-run rejoins it (spinner, the live count, Stop) and sees it end; a click
+// confirms, POSTs, and either reports the reply or, for {running: true},
+// watches the run to its outcome; Stop asks the cancel URL.
+func TestARunButtonRejoinsWatchesAndStops(t *testing.T) {
+	if _, err := exec.LookPath("node"); err != nil {
+		t.Skip("node not available")
+	}
+	src := readRuntimeFile(t, "10_basics.js")
+	i := strings.Index(src, "window.uiRunButton = function(o) {")
+	end := strings.Index(src, "\n  // end uiRunButton")
+	if i < 0 || end < i {
+		t.Fatal("uiRunButton is gone")
+	}
+	fn := src[i:end]
+
+	harness := `
+var timers = [], calls = [], toasts = [], invalidated = [], replies = {};
+global.window = {
+  uiConfirm: function() { return Promise.resolve(true); },
+  uiInvalidate: function(l) { invalidated.push(l.join(',')); }
+};
+global.setInterval = function(f) { timers.push(f); return timers.length; };
+global.clearInterval = function(id) { timers[id - 1] = null; };
+global.setTimeout = function() {};
+function tick() { timers.forEach(function(f) { if (f) f(); }); }
+function live() { return timers.filter(Boolean).length; }
+function el(tag, attrs, children) {
+  var n = {tag: tag, style: {}, textContent: (children || []).join(''), disabled: false};
+  Object.keys(attrs || {}).forEach(function(k) { if (k !== 'style') n[k] = attrs[k]; });
+  return n;
+}
+function showToast(m) { toasts.push(m); }
+function fetchJSON(url, opts) {
+  calls.push((opts && opts.method || 'GET') + ' ' + url);
+  var r = replies[url];
+  if (typeof r === 'function') r = r();
+  return r instanceof Error ? Promise.reject(r) : Promise.resolve(r);
+}
+function settle() { return new Promise(function(r) { setImmediate(r); }); }
+function must(ok, msg) { if (!ok) throw new Error(msg); }
+` + fn + `
+(async function() {
+  // A page arriving mid-run picks it up where it is.
+  replies['p'] = {progress: '3 of 10'};
+  var rb = window.uiRunButton({label: 'Re-check', postTo: 'go', progressURL: 'p', cancelTo: 'stop', invalidate: ['list']});
+  await settle(); await settle();
+  must(rb.btn.disabled, 'a rejoined run leaves the button live');
+  must(/3 of 10$/.test(rb.status.textContent), 'rejoined without the count: ' + rb.status.textContent);
+  must(rb.stop && rb.stop.style.display === '', 'no Stop beside a rejoined run');
+  // Stop asks; the run's own ending clears the row.
+  replies['stop'] = {message: 'stopping'};
+  rb.stop.onclick();
+  await settle();
+  must(calls.indexOf('POST stop') >= 0, 'Stop did not ask the cancel URL');
+  must(rb.stop.disabled, 'Stop can be pressed twice');
+  replies['p'] = {outcome: 'stopped at 4 of 10'};
+  tick(); await settle(); await settle();
+  must(rb.status.textContent === 'stopped at 4 of 10', 'the ending was not shown: ' + rb.status.textContent);
+  must(!rb.btn.disabled && rb.stop.style.display === 'none', 'the row did not settle');
+  must(live() === 0, 'timers left running: ' + live());
+  must(invalidated.join('|') === 'list', 'what it changed was not refreshed');
+
+  // A click that comes back done says so and refreshes.
+  calls = []; invalidated = [];
+  replies['p'] = {};
+  var done = null;
+  var rb2 = window.uiRunButton({label: 'Run', postTo: 'go', method: 'POST', confirm: 'sure?', progressURL: 'p',
+    invalidate: ['list'], afterDone: function(r) { done = r; }});
+  await settle();
+  must(rb2.stop === null, 'Stop with nowhere to send it');
+  replies['go'] = {message: 'all set'};
+  await rb2.btn.onclick(); await settle();
+  must(calls.indexOf('POST go') >= 0, 'the click did not POST');
+  must(rb2.status.textContent === 'done' && toasts.indexOf('all set') >= 0, 'the reply was not reported');
+  must(done && done.message === 'all set' && invalidated.join('|') === 'list', 'afterDone or invalidate missed');
+  must(live() === 0, 'the spinner outlived the reply');
+
+  // {running: true} keeps watching until the progress source has an outcome.
+  replies['go'] = {running: true};
+  replies['p'] = {progress: '1 of 2'};
+  await rb2.btn.onclick(); await settle();
+  tick(); await settle(); tick();
+  must(rb2.btn.disabled && /1 of 2$/.test(rb2.status.textContent), 'a started run was not watched: ' + rb2.status.textContent);
+  replies['p'] = {outcome: 'finished'};
+  tick(); await settle(); await settle();
+  must(rb2.status.textContent === 'finished' && !rb2.btn.disabled && live() === 0, 'a watched run did not end');
+
+  // A refused confirm sends nothing; a failure clears the spinner.
+  calls = [];
+  window.uiConfirm = function() { return Promise.resolve(false); };
+  await rb2.btn.onclick();
+  must(calls.length === 0, 'a refused confirm still posted');
+  window.uiConfirm = function() { return Promise.resolve(true); };
+  replies['go'] = new Error('boom');
+  await rb2.btn.onclick(); await settle(); await settle();
+  must(toasts.indexOf('Failed: boom') >= 0 && !rb2.btn.disabled && live() === 0, 'a failure left the row spinning');
+  console.log('OK');
+})().catch(function(e) { console.log('FAIL ' + e.message); });
+`
+	tmp := filepath.Join(t.TempDir(), "runbutton.js")
+	if err := os.WriteFile(tmp, []byte(harness), 0644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command("node", tmp).CombinedOutput()
+	if err != nil || !strings.Contains(string(out), "OK") {
+		t.Fatalf("uiRunButton:\n%s", out)
+	}
+	// Both surfaces use it, rather than each keeping its own copy.
+	for _, use := range []string{"var rb = window.uiRunButton({label: itemBtnText", "var rb = window.uiRunButton({label: a.label"} {
+		if !strings.Contains(src, use) {
+			t.Errorf("not on the shared button: %s", use)
+		}
+	}
+}
+
 // Vertically the menu fits the room it has: below the toggle, scrolling inside
 // itself when taller than that, and upward only when it does not fit below and
 // there is more room above. Scrolling its own list does not close it; only the

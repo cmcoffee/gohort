@@ -17,7 +17,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 			Title:    "Worker LLM",
 			Subtitle: "The primary, local model most work runs on.",
 			Detail:   "Applies immediately on save, because the live LLM is rebuilt and nothing restarts. The API key is kept encrypted, for the address it was given for; blank keeps the current one.",
-			Body: ui.Stack{Children: []ui.Component{ui.FormPanel{
+			Body: ui.FormPanel{
 				Assist: true,
 				Source: "api/worker-llm",
 				// Says what is actually at a local endpoint as well as whether
@@ -25,6 +25,7 @@ func (a *AdminApp) llmSections() []ui.Section {
 				// and what in this form does not match it.
 				TestURL:   "api/worker-llm/test",
 				TestLabel: "Test connection",
+				Actions:   []ui.FormAction{recheckAction("models.remap.worker")},
 				Fields: tierReach(append([]ui.FormField{
 					{Field: "provider", Label: "Provider", Type: "select", Options: LLMProviderOptions(false),
 						Help:   "Local providers, ollama, llama.cpp, vLLM or MLX, are the usual worker.",
@@ -47,27 +48,22 @@ func (a *AdminApp) llmSections() []ui.Section {
 						Help:     "Disable for models without tool-calling support (ollama)."},
 					{Type: "header", Label: "Capabilities"},
 					readsImagesField(""),
-					thinkingHeader(),
-					{Field: "disable_thinking", Label: "Let the model think", Type: "toggle", Invert: true,
-						ShowWhen: providerWhen(false, "anthropic", "openai", "bedrock"),
-						Help:     "Off sends every request with thinking turned off, whatever an agent asks for."},
-					{Field: "thinking_budget", Label: "Thinking budget (tokens)", Type: "number", Min: 0, Max: 131072,
-						ShowWhen: providerWhen(false, "anthropic", "openai", "bedrock", "ollama", "vllm"),
-						Help:     thinkingBudgetHelp},
-					effortDefaultField(), effortMaxField(),
-				}, noThinkFields(workerNoThink(), workerNoThinkBudget())...)),
-			}, recheckRow("models.remap.worker")}},
+				}, tierAdvanced(LLMTable, []ui.FormField{
+					thinkField(), thinkingBudgetField(), effortDefaultField(), effortMaxField(),
+				}, workerNoThink(), workerNoThinkBudget())...)),
+			},
 		},
 		{
 			Title:    "Lead LLM",
 			Subtitle: "The precision, remote model for high-stakes stages.",
 			Detail:   "Routing sends \"lead\" stages here. Provider \"(use primary)\" reuses the worker. Applies immediately on save with no restart; the API key is kept encrypted, for the address it was given for, and blank keeps the current one.",
-			Body: ui.Stack{Children: []ui.Component{ui.FormPanel{
+			Body: ui.FormPanel{
 				Assist:       true,
 				Source:       "api/lead-llm",
 				TestURL:      "api/lead-llm/test",
 				TestLabel:    "Test connection",
-				TestShowWhen: "provider", // "(use primary)" has nothing of its own to test
+				TestShowWhen: "provider", // "(use primary)" has nothing of its own to test, or re-check
+				Actions:      []ui.FormAction{recheckAction("models.remap.lead")},
 				Fields: tierReach(append([]ui.FormField{
 					// What is RUNNING, above what is stored. A save writes the
 					// config and then rebuilds, and a rebuild that fails leaves
@@ -90,16 +86,10 @@ func (a *AdminApp) llmSections() []ui.Section {
 						Help:     "Disable for models without tool-calling support (ollama)."},
 					{Type: "header", Label: "Capabilities", ShowWhen: "provider"},
 					leadReadsImagesField(),
-					thinkingHeader(),
-					{Field: "disable_thinking", Label: "Let the model think", Type: "toggle", Invert: true,
-						ShowWhen: providerWhen(false, "anthropic", "openai", "bedrock"),
-						Help:     "Off sends every request with thinking turned off, whatever an agent asks for."},
-					{Field: "thinking_budget", Label: "Thinking budget (tokens)", Type: "number", Min: 0, Max: 131072,
-						ShowWhen: providerWhen(false, "anthropic", "openai", "bedrock", "ollama", "vllm"),
-						Help:     thinkingBudgetHelp},
-					leadOnly(effortDefaultField()), leadOnly(effortMaxField()),
-				}, noThinkFields(leadNoThink(), leadNoThinkBudget())...)),
-			}, recheckRow("models.remap.lead")}},
+				}, tierAdvanced(LeadLLMTable, []ui.FormField{
+					thinkField(), thinkingBudgetField(), leadOnly(effortDefaultField()), leadOnly(effortMaxField()),
+				}, leadNoThink(), leadNoThinkBudget())...)),
+			},
 		},
 		{
 			Title:    "Decision Offloading",
@@ -130,8 +120,9 @@ func (a *AdminApp) llmSections() []ui.Section {
 					TestLabel:    "Test connection",
 					TestShowWhen: "provider",
 					TestLink:     &ui.FormLink{Label: "Test the checks ↓", Href: "#" + checkTestsAnchor},
+					Actions:      []ui.FormAction{recheckAction("models.remap.offload")},
 					Invalidate:   []string{"api/judge-llm/calls", "api/judge-llm/map"},
-					Fields: tierReach([]ui.FormField{
+					Fields: tierReach(append([]ui.FormField{
 						{Field: "_live", Type: "readonly", Label: "In use"},
 						{Field: "_path", Type: "readonly", Label: "Decision path"},
 						{Field: "provider", Label: "Provider", Type: "select", Options: judgeProviderOptions(),
@@ -140,9 +131,8 @@ func (a *AdminApp) llmSections() []ui.Section {
 							ShowWhen:          "provider",
 							SuggestionsSource: "api/judge-llm/models", SuggestionsLabel: "List models",
 							Help: "List models asks the server what it serves."},
-					}),
+					}, tierAdvanced(JudgeLLMTable, nil, "", "")...)),
 				},
-				recheckRow("models.remap.offload"),
 				// Which checks it answers, and how it does on their cases, at
 				// the foot of its own section: one place for the Judge model.
 				// Test connection links down to the check tests, so they are
@@ -331,15 +321,68 @@ func (a *AdminApp) llmSections() []ui.Section {
 // value caps per-call budgets, depends on the provider reading it.
 const thinkingBudgetHelp = "Default 4096. On llama.cpp and peers, 0 = unlimited and this is the ceiling for per-agent and per-route budgets. On Gemini, 0 = 16384 and per-call budgets are not capped."
 
-// noThinkFields are how a tier's thinking is switched off, under a collapsed
-// Advanced header: plumbing for one model's chat template that gohort works
-// out itself from what a model refuses or ignores (the learned settings under
-// Learned From Model Refusals), so they are left as they are unless a model
-// needs one of them. show and showBudget are the tier's noThink and
-// noThinkBudget conditions.
+// tierAdvanced is a tier's one closed Advanced area: every setting on its
+// card that is set once and left, each kind under a heading of its own. How
+// much it thinks (think, when the tier has those fields); how its thinking is
+// turned off (when show is set), which gohort works out itself from what a
+// model refuses or ignores, so it is left alone unless a model needs it; and
+// the deployment's knobs for its calls (tierTunables). One area, so nothing
+// about a tier is folded away in two places.
+func tierAdvanced(table string, think []ui.FormField, show, showBudget string) []ui.FormField {
+	out := []ui.FormField{{Type: "header", Label: "Advanced", Collapsed: true,
+		Help: "Set once and left: how hard the model thinks, how its thinking is turned off, and how calls to it are made."}}
+	if len(think) > 0 {
+		out = append(out, ui.FormField{Type: "subheading", Label: "How much it thinks",
+			Help: "Whether the model thinks, and how hard. For speed and cost."})
+		out = append(out, think...)
+	}
+	if show != "" {
+		out = append(out, noThinkFields(show, showBudget)...)
+	}
+	if knobs := tunableFieldsFor(tierTunables[table]...); len(knobs) > 0 {
+		out = append(out, ui.FormField{Type: "subheading", Label: "Every call to it",
+			Help: "Retries, time limits and guards on what comes back. Deployment-wide defaults; change one only for a slow or unusual server."})
+		out = append(out, knobs...)
+	}
+	return out
+}
+
+// tierTunables are the deployment knobs that sit in a tier's Advanced area,
+// by the tier's table. Its form reads them with the tier (handleLLMConfig) and
+// saves them with it (handleLLMConfigPost); homedTunables keeps them off the
+// Tuning tab.
+var tierTunables = map[string][]string{
+	LLMTable: {
+		"tune_llm_retries", "tune_llm_connect_timeout", "tune_llm_request_timeout", "tune_llm_vision_request_timeout",
+		"tune_stream_idle_timeout", "tune_stream_guard_max_chars", "tune_stream_guard_repeat_seg_len", "tune_stream_guard_repeat_threshold",
+		"tune_vision_max_dim", "tune_vision_jpeg_quality",
+	},
+	JudgeLLMTable: {"tune_judge_prompt_max"},
+}
+
+// thinkField and thinkingBudgetField are whether a tier thinks and how much,
+// the same on both tiers.
+func thinkField() ui.FormField {
+	return ui.FormField{Field: "disable_thinking", Label: "Let the model think", Type: "toggle", Invert: true,
+		ShowWhen: providerWhen(false, "anthropic", "openai", "bedrock"),
+		Help:     "Off sends every request with thinking turned off, whatever an agent asks for."}
+}
+func thinkingBudgetField() ui.FormField {
+	return ui.FormField{Field: "thinking_budget", Label: "Thinking budget (tokens)", Type: "number", Min: 0, Max: 131072,
+		ShowWhen: providerWhen(false, "anthropic", "openai", "bedrock", "ollama", "vllm"),
+		Help:     thinkingBudgetHelp}
+}
+
+// noThinkFields are how a tier's thinking is switched off, under their own
+// heading in its Advanced area: plumbing for one model's chat template that
+// gohort works out itself from what a model refuses or ignores (the learned
+// settings under Learned From Model Refusals), so they are left as they are
+// unless a model needs one of them. show and showBudget are the tier's
+// noThink and noThinkBudget conditions; the heading is named so it hides with
+// them on a provider that has none.
 func noThinkFields(show, showBudget string) []ui.FormField {
 	return []ui.FormField{
-		{Type: "header", Label: "Advanced: turning thinking off", Collapsed: true, ShowWhen: show,
+		{Field: "_nothink_head", Type: "subheading", Label: "Turning thinking off", ShowWhen: show,
 			Help: "gohort works these out from how the model answers. Change one only if a model keeps thinking when asked not to."},
 		{Field: "no_think_use_kwarg", Label: "No-think: send enable_thinking=false", Type: "toggle",
 			ShowWhen: show},
@@ -671,22 +714,19 @@ const billRoleDetail = "In AWS, once:\n\n" +
 	"A session is taken on once per person and kept for its hour. If it cannot be (the trust policy changed, the role is gone), the call is sent with this tier's own credentials as before and counted as untagged for that person, so nobody's work stops over a tag.\n\n" +
 	"It needs AWS credentials: a tier that signs with a Bedrock API key cannot be tagged. Each person's tag is set on Cost, Spending by person."
 
-// recheckRow is the Re-check button for one tier's model, on that model's
-// card: the maintenance pass registered under key, with its progress and
-// Stop. Its findings land in Learned From Model Refusals.
-func recheckRow(key string) ui.ActionList {
-	l := maintenanceList("Models", "")
-	l.Source += "&key=" + url.QueryEscape(key)
-	l.ButtonText = "Re-check"
-	l.Confirm = "Forget what gohort learned about this model and work it out again? A few short calls are made to it."
-	l.Invalidate = []string{"api/llm-adaptations"}
-	return l
-}
-
-// thinkingHeader opens how much a tier thinks, collapsed under Advanced
-// beside how its thinking is turned off (noThinkFields): both are set once,
-// for speed and cost, and are out of the way after.
-func thinkingHeader() ui.FormField {
-	return ui.FormField{Type: "header", Label: "Advanced: how much it thinks", Collapsed: true,
-		Help: "Whether the model thinks, and how hard. For speed and cost."}
+// recheckAction is Re-check model, beside a tier's Test connection: the
+// maintenance pass registered under key (the Models group on Maintenance),
+// with its progress and Stop. Its findings land in Learned From Model
+// Refusals.
+func recheckAction(key string) ui.FormAction {
+	k := url.QueryEscape(key)
+	return ui.FormAction{
+		Label:          "Re-check model",
+		PostTo:         "api/maintenance?key=" + k,
+		Method:         "POST",
+		Confirm:        "Forget what gohort learned about this model and work it out again? A few short calls are made to it.",
+		ProgressSource: "api/maintenance/progress?key=" + k,
+		CancelTo:       "api/maintenance/cancel?key=" + k,
+		Invalidate:     []string{"api/llm-adaptations"},
+	}
 }

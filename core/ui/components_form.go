@@ -155,6 +155,14 @@ type FormPanel struct {
 	// Href is a page address, or "#id" for a part of this page (a Subsection
 	// with that ID), which the page scrolls to. Shown with the Test button.
 	TestLink *FormLink `json:"test_link,omitempty"`
+	// Actions are buttons beside the Test button, for something to do with
+	// what the form configures that is not a setting: work on the server,
+	// started by a POST. Each runs as an ActionList row's button does, with
+	// a spinner and the seconds while it runs, its ProgressSource's line
+	// while it has one, Stop when it names CancelTo, and a page arriving
+	// mid-run rejoining it. They sit in the Test row, so a TestShowWhen that
+	// hides the row hides them too.
+	Actions []FormAction `json:"actions,omitempty"`
 
 	// HistoryURL — when set, renders a "History" button next to the form's
 	// other controls. Click GETs the URL and shows what comes back in the
@@ -313,14 +321,35 @@ func (f FormPanel) MarshalJSON() ([]byte, error) {
 func EmptyHeadings(fields []FormField) []string {
 	var out []string
 	for i, f := range fields {
-		if f.Type != "header" {
-			continue
-		}
-		if i+1 == len(fields) || fields[i+1].Type == "header" {
+		if emptyHeading(fields, i) {
 			out = append(out, f.Label)
 		}
 	}
 	return out
+}
+
+// emptyHeading reports whether fields[i] is a heading with no field under it.
+// A header's group runs to the next header, so the subheadings inside it do
+// not count as its fields: one whose subheadings are all empty is empty too.
+// A subheading's runs to the next heading of either kind.
+func emptyHeading(fields []FormField, i int) bool {
+	t := fields[i].Type
+	if t != "header" && t != "subheading" {
+		return false
+	}
+	for _, f := range fields[i+1:] {
+		switch {
+		case f.Type == "header":
+			return true
+		case f.Type == "subheading":
+			if t == "subheading" {
+				return true
+			}
+		default:
+			return false
+		}
+	}
+	return true
 }
 
 // dropEmptyHeadings is fields without the headings EmptyHeadings names.
@@ -330,12 +359,28 @@ func dropEmptyHeadings(fields []FormField) []FormField {
 	}
 	out := make([]FormField, 0, len(fields))
 	for i, f := range fields {
-		if f.Type == "header" && (i+1 == len(fields) || fields[i+1].Type == "header") {
+		if emptyHeading(fields, i) {
 			continue
 		}
 		out = append(out, f)
 	}
 	return out
+}
+
+// FormAction is one of a FormPanel's Actions: a button that POSTs to PostTo
+// (Method, default POST) after Confirm, when set, is agreed to.
+// ProgressSource, CancelTo and Invalidate work as ActionList's do, with
+// nothing substituted in them. ShowWhen shows it only while the expression
+// holds, in FormField.ShowWhen's grammar.
+type FormAction struct {
+	Label          string   `json:"label"`
+	PostTo         string   `json:"post_to"`
+	Method         string   `json:"method,omitempty"`
+	Confirm        string   `json:"confirm,omitempty"`
+	ProgressSource string   `json:"progress_source,omitempty"`
+	CancelTo       string   `json:"cancel_to,omitempty"`
+	Invalidate     []string `json:"invalidate,omitempty"`
+	ShowWhen       string   `json:"show_when,omitempty"`
 }
 
 // FormField describes one input in a FormPanel.
@@ -381,7 +426,13 @@ func dropEmptyHeadings(fields []FormField) []FormField {
 //     optional subtitle below it. Use to split a long
 //     FormPanel into grouped chunks (Identity / Persona /
 //     Memory / Privacy / etc.) without breaking the
-//     single-save pattern. Field name is ignored.
+//     single-save pattern. A named one (Field set) obeys
+//     ShowWhen; an unnamed one always shows.
+//   - "subheading" — a smaller heading INSIDE a header's group: it does not
+//     start a group of its own, so under a Collapsed header it
+//     folds with the rest. For one closed Advanced area holding
+//     several kinds of setting, each under its own heading.
+//     Named, it obeys ShowWhen as a header does.
 //   - "readonly" — displays the value from Source and contributes nothing
 //     to the save payload. For a form that must SHOW something
 //     computed — a derived status, a summary of what the

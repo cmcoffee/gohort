@@ -36,12 +36,66 @@ func TestAFormDropsAHeadingWithNothingUnderIt(t *testing.T) {
 	}
 }
 
+// A subheading sits inside a header's group, so a header followed by one is
+// not empty; a subheading with nothing before the next heading is, and a
+// header whose subheadings are all empty is empty with them.
+func TestASubheadingIsInsideItsHeadersGroup(t *testing.T) {
+	fields := []FormField{
+		{Type: "header", Label: "Advanced", Collapsed: true},
+		{Type: "subheading", Label: "Kept"},
+		{Field: "a", Label: "A"},
+		{Type: "subheading", Label: "Bare"},
+		{Type: "header", Label: "Hollow"},
+		{Type: "subheading", Label: "Inner"},
+		{Type: "header", Label: "Last"},
+		{Field: "b", Label: "B"},
+		{Type: "subheading", Label: "Trailing"},
+	}
+	if got := EmptyHeadings(fields); strings.Join(got, ",") != "Bare,Hollow,Inner,Trailing" {
+		t.Fatalf("EmptyHeadings = %v", got)
+	}
+	b, err := json.Marshal(FormPanel{Fields: fields})
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := string(b)
+	for _, gone := range []string{"Bare", "Hollow", "Inner", "Trailing"} {
+		if strings.Contains(s, `"`+gone+`"`) {
+			t.Errorf("%s was served: %s", gone, s)
+		}
+	}
+	for _, kept := range []string{"Advanced", "Kept", "Last"} {
+		if !strings.Contains(s, `"`+kept+`"`) {
+			t.Errorf("%s went missing: %s", kept, s)
+		}
+	}
+}
+
+// A form's Actions reach the browser under the names the runtime reads.
+func TestAFormActionIsServedAsTheRuntimeReadsIt(t *testing.T) {
+	b, err := json.Marshal(FormPanel{TestURL: "t", Actions: []FormAction{{Label: "Go", PostTo: "p", Method: "POST",
+		Confirm: "c", ProgressSource: "s", CancelTo: "x", Invalidate: []string{"i"}, ShowWhen: "w"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := `"actions":[{"label":"Go","post_to":"p","method":"POST","confirm":"c","progress_source":"s","cancel_to":"x","invalidate":["i"],"show_when":"w"}]`
+	if !strings.Contains(string(b), want) {
+		t.Errorf("served %s", b)
+	}
+	src := readRuntimeFile(t, "10_basics.js")
+	for _, name := range []string{"cfg.actions", "a.label", "a.post_to", "a.method", "a.confirm", "a.progress_source", "a.cancel_to", "a.invalidate", "a.show_when"} {
+		if !strings.Contains(src, name) {
+			t.Errorf("the runtime does not read %s", name)
+		}
+	}
+}
+
 // A named heading shows and hides by its show_when, as a field does: a form
 // that shows one group of fields at a time hides that group's headings with
 // it. An unnamed one is not registered, so it always shows.
 func TestANamedHeadingFollowsItsShowWhen(t *testing.T) {
 	basics := mustRuntimePart(t, "10_basics.js")
-	at := strings.Index(basics, "if (t === 'header') {")
+	at := strings.Index(basics, "if (t === 'header' || t === 'subheading') {")
 	if at < 0 {
 		t.Fatal("the heading branch is gone")
 	}

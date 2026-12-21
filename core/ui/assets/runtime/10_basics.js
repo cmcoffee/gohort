@@ -3001,6 +3001,8 @@
     // testRowEl is the form's Test button row, when it has one; applyVisibility
     // shows it only while cfg.test_show_when holds.
     var testRowEl = null;
+    // actionEls are the form's Actions that carry a show_when, each with it.
+    var actionEls = [];
 
     // selectActionKey is the value an action option is drawn with: one no
     // real option has, so it can never be saved as the field's value.
@@ -3033,6 +3035,9 @@
       if (testRowEl && cfg.test_show_when) {
         testRowEl.style.display = matchesShowWhen(cfg.test_show_when) ? 'flex' : 'none';
       }
+      actionEls.forEach(function(a) {
+        a.el.style.display = matchesShowWhen(a.when) ? 'inline-flex' : 'none';
+      });
       if (stepVisibilityHook) stepVisibilityHook();
     }
 
@@ -3070,8 +3075,11 @@
       // breaking the single-save pattern (one FormPanel = one record).
       // Uses Label for the section title and Help for an optional
       // subtitle under it.
-      if (t === 'header') {
+      if (t === 'header' || t === 'subheading') {
         fieldWrap.classList.add('ui-form-section');
+        // A subheading sits inside a header's group (renderFieldsInto only
+        // starts a group on a header), so under a closed one it folds too.
+        if (t === 'subheading') fieldWrap.classList.add('ui-form-subsection');
         if (f.label) {
           fieldWrap.appendChild(window.uiAttachInfo(
             el('div', {class: 'ui-form-section-title'}, [f.label]), f.detail));
@@ -5400,9 +5408,33 @@
       // result next to the button. Works in both auto-save and
       // submit-button modes; in submit-button mode it sits before the
       // submit so the natural flow is [Test] then [Save].
+      // Actions sit in the same row, right after the Test button, so
+      // checking a thing and working on it are side by side; with no Test,
+      // they get a row of their own.
       function appendTestRow(host) {
-        if (!cfg.test_url) return;
-        var testRow = buildTestRow(cfg.test_url, cfg.test_label, cfg.test_link);
+        var actions = cfg.actions || [];
+        if (!cfg.test_url && !actions.length) return;
+        var testRow;
+        if (cfg.test_url) {
+          testRow = buildTestRow(cfg.test_url, cfg.test_label, cfg.test_link);
+        } else {
+          testRow = el('div', {class: 'ui-form-test-row',
+            style: 'display:flex;align-items:center;gap:0.6rem;margin-top:0.5rem;flex-wrap:wrap'});
+        }
+        var after = cfg.test_url ? testRow.firstChild : null;
+        actions.forEach(function(a) {
+          var rb = window.uiRunButton({label: a.label, postTo: a.post_to, method: a.method,
+            confirm: a.confirm, progressURL: a.progress_source || '', cancelTo: a.cancel_to || '',
+            invalidate: a.invalidate});
+          var span = el('span', {class: 'ui-form-action',
+            style: 'display:inline-flex;align-items:center;gap:0.4rem'}, [rb.btn, rb.status, rb.stop]);
+          if (a.show_when) {
+            actionEls.push({el: span, when: a.show_when});
+            if (!matchesShowWhen(a.show_when)) span.style.display = 'none';
+          }
+          testRow.insertBefore(span, after ? after.nextSibling : null);
+          after = span;
+        });
         testRowEl = testRow;
         if (cfg.test_show_when && !matchesShowWhen(cfg.test_show_when)) testRow.style.display = 'none';
         host.appendChild(testRow);
@@ -6860,6 +6892,155 @@
     return wrap;
   };
 
+  // uiRunButton is a button for work on the server that can outlive the page
+  // that started it: a maintenance pass, a re-check, an import. One for every
+  // surface that offers one (an ActionList row, a FormPanel's Actions), so
+  // each shows the same spinner, live count, Stop and ending.
+  //
+  // o: label, confirm, postTo, method (default POST), progressURL,
+  // cancelTo, invalidate, afterDone(reply). URLs are used as given.
+  // Returns {btn, status, stop}: the button, the status line beside it, and
+  // Stop (null without cancelTo), for the caller to lay out.
+  //
+  // The running display is a thing that can be STARTED rather than a
+  // consequence of clicking. A run outlives the page that started it, so the
+  // page can arrive to find one already going: after a reload, in a second
+  // tab, or on coming back from somewhere else. Both entrances need the same
+  // spinner, the same live count and the same ending, so one function begins
+  // it from either the click or the arrival probe. An earlier version painted
+  // the spinner inline in the click handler, which is why a returning page
+  // showed an idle row while the pass was still running.
+  //
+  // A spinner, not an ellipsis: a run that takes minutes has to look alive,
+  // and a static "..." is indistinguishable from a hung one.
+  window.uiRunButton = function(o) {
+    var status = el('span', {class: 'ui-actionlist-status'});
+    var purl = o.progressURL || '';
+    var btn;
+    var running = null; // {stop} while a run is being shown here
+    // Stop, beside the spinner while a run is shown, when there is somewhere
+    // to send it. Anything long enough to watch is long enough to stop. It
+    // only asks: the run's own ending (its POST returning, or an outcome on
+    // the progress source) clears the row.
+    var stopBtn = null;
+    if (o.cancelTo) {
+      stopBtn = el('button', {class: 'ui-row-btn', type: 'button', onclick: function() {
+        stopBtn.disabled = true;
+        stopBtn.textContent = 'Stopping';
+        fetchJSON(o.cancelTo, {method: 'POST'}).then(function(r) {
+          if (r && r.message) showToast(r.message);
+        }).catch(function(err) {
+          stopBtn.disabled = false;
+          stopBtn.textContent = 'Stop';
+          showToast('Failed: ' + err.message);
+        });
+      }}, ['Stop']);
+      stopBtn.style.display = 'none';
+    }
+    function showRunning(sinceMs, onDone, firstNote) {
+      if (running) return running;
+      if (stopBtn) {
+        stopBtn.disabled = false;
+        stopBtn.textContent = 'Stop';
+        stopBtn.style.display = '';
+      }
+      // firstNote: what the arrival probe already read, so a rejoined row
+      // says where the run is at once rather than "working" until the first
+      // poll lands.
+      var frames = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏', fi = 0, note = firstNote || '';
+      var started = sinceMs || Date.now();
+      btn.disabled = true;
+      function paint() {
+        var secs = Math.round((Date.now() - started) / 1000);
+        status.textContent = frames[fi % frames.length] + ' ' +
+          (note || (secs >= 3 ? secs + 's' : 'working'));
+        fi++;
+      }
+      paint();
+      var spin = setInterval(paint, 120);
+      var poll = null;
+      if (purl) {
+        poll = setInterval(function() {
+          fetchJSON(purl).then(function(p) {
+            if (!p) return;
+            if (typeof p.progress === 'string' && p.progress) { note = p.progress; return; }
+            // Progress gone and an outcome in its place: the pass ended, and
+            // this page is watching rather than waiting on a POST, so nothing
+            // else will tell it.
+            if (p.outcome && onDone) onDone(p.outcome);
+          }).catch(function(){});
+        }, 1500);
+      }
+      running = {stop: function() {
+        clearInterval(spin);
+        if (poll) clearInterval(poll);
+        running = null;
+        btn.disabled = false;
+        if (stopBtn) stopBtn.style.display = 'none';
+      }};
+      return running;
+    }
+    // ended is a run this page watched to its end without a POST to wait on:
+    // what it changed is refreshed (invalidate), or a list beside it would
+    // show the state from before the run.
+    function ended(outcome) {
+      if (running) running.stop();
+      status.textContent = outcome;
+      if (o.invalidate) window.uiInvalidate(o.invalidate);
+    }
+
+    btn = el('button', {class: 'ui-row-btn', type: 'button', onclick: async function() {
+      if (o.confirm && !(await window.uiConfirm(o.confirm))) return;
+      var run = showRunning(Date.now(), null);
+      fetchJSON(o.postTo, {method: o.method || 'POST'}).then(function(r) {
+        run.stop();
+        // {running: true}: the action STARTED work that outlives this request
+        // (a job of minutes or hours). Its return is not its end, so keep the
+        // spinner and poll the progress source until an outcome arrives,
+        // exactly as a page arriving mid-run would.
+        if (r && typeof r === 'object' && r.running && purl) {
+          if (r.message) showToast(r.message);
+          showRunning(Date.now(), ended);
+          return;
+        }
+        // Prefer an explicit {message}; else surface a {fixed}/{removed}
+        // digit; else a bare "done".
+        if (r && typeof r === 'object' && r.message) {
+          status.textContent = 'done';
+          showToast(r.message);
+        } else if (r && typeof r === 'object') {
+          var n = r.fixed != null ? r.fixed : (r.removed != null ? r.removed : null);
+          status.textContent = n != null ? ('done - ' + n) : 'done';
+        } else {
+          status.textContent = 'done';
+        }
+        setTimeout(function(){ status.textContent = ''; }, 4000);
+        if (o.invalidate) window.uiInvalidate(o.invalidate);
+        if (o.afterDone) o.afterDone(r);
+      }).catch(function(err) {
+        run.stop();
+        status.textContent = '';
+        showToast('Failed: ' + err.message);
+      });
+    }}, [o.label]);
+
+    // On arrival: is one already running, and how did the last one end? A
+    // page that did not start the run has no POST to wait on, so this is the
+    // only way it learns either.
+    if (purl) {
+      fetchJSON(purl).then(function(p) {
+        if (!p || running) return;
+        if (p.progress) {
+          showRunning(Date.now(), ended, p.progress);
+        } else if (p.outcome) {
+          status.textContent = p.outcome;
+        }
+      }).catch(function(){});
+    }
+    return {btn: btn, status: status, stop: stopBtn};
+  };
+  // end uiRunButton
+
   components.action_list = function(cfg) {
     var wrap = el('div', {class: 'ui-actionlist'}, [uiLoading()]);
     var labelField = cfg.label_field || 'Label';
@@ -6874,7 +7055,6 @@
           return;
         }
         items.forEach(function(item) {
-          var status = el('span', {class: 'ui-actionlist-status'});
           // Per-item overrides (additive, backward-compatible): an item may
           // carry its own button label + confirm prompt, so a list can render
           // distinctly-labeled buttons (e.g. app action buttons) rather than
@@ -6882,148 +7062,11 @@
           var itemBtnText = item.button || btnText;
           var itemConfirm = item.confirm || cfg.confirm;
           var purl = cfg.progress_source ? substitute(cfg.progress_source, item) : '';
-          var btn;
-
-          // The running display, as a thing that can be STARTED rather than a
-          // consequence of clicking.
-          //
-          // A run outlives the page that started it, so the page can arrive to
-          // find one already going — after a reload, in a second tab, or on
-          // coming back from somewhere else. Both entrances need the same
-          // spinner, the same live count and the same ending, so this is one
-          // function that either the click or the arrival probe begins. The
-          // earlier version painted the spinner inline in the click handler,
-          // which is why a returning page showed an idle row while the pass
-          // was still running.
-          //
-          // A spinner, not an ellipsis: a run that takes minutes has to look
-          // alive, and a static "..." is indistinguishable from a hung one.
-          var running = null; // {stop} while a run is being shown here
-          // Stop, beside the spinner while a run is shown, when the list
-          // names where to send it. Anything long enough to watch is long
-          // enough to stop. It only asks: the run's own ending (its POST
-          // returning, or an outcome on the progress source) clears the row.
-          var stopBtn = null;
-          if (cfg.cancel_to) {
-            stopBtn = el('button', {class: 'ui-row-btn', type: 'button', onclick: function() {
-              stopBtn.disabled = true;
-              stopBtn.textContent = 'Stopping';
-              fetchJSON(substitute(cfg.cancel_to, item), {method: 'POST'}).then(function(r) {
-                if (r && r.message) showToast(r.message);
-              }).catch(function(err) {
-                stopBtn.disabled = false;
-                stopBtn.textContent = 'Stop';
-                showToast('Failed: ' + err.message);
-              });
-            }}, ['Stop']);
-            stopBtn.style.display = 'none';
-          }
-          function showRunning(sinceMs, onDone, firstNote) {
-            if (running) return running;
-            if (stopBtn) {
-              stopBtn.disabled = false;
-              stopBtn.textContent = 'Stop';
-              stopBtn.style.display = '';
-            }
-            // firstNote: what the arrival probe already read, so a rejoined
-            // row says where the run is at once rather than "working" until
-            // the first poll lands.
-            var frames = '⠋⠙⠹⠸⠼⠴⠦⠧⠇⠏', fi = 0, note = firstNote || '';
-            var started = sinceMs || Date.now();
-            btn.disabled = true;
-            function paint() {
-              var secs = Math.round((Date.now() - started) / 1000);
-              status.textContent = frames[fi % frames.length] + ' ' +
-                (note || (secs >= 3 ? secs + 's' : 'working'));
-              fi++;
-            }
-            paint();
-            var spin = setInterval(paint, 120);
-            var poll = null;
-            if (purl) {
-              poll = setInterval(function() {
-                fetchJSON(purl).then(function(p) {
-                  if (!p) return;
-                  if (typeof p.progress === 'string' && p.progress) { note = p.progress; return; }
-                  // Progress gone and an outcome in its place: the pass ended,
-                  // and this page is watching rather than waiting on a POST, so
-                  // nothing else will tell it.
-                  if (p.outcome && onDone) onDone(p.outcome);
-                }).catch(function(){});
-              }, 1500);
-            }
-            running = {stop: function() {
-              clearInterval(spin);
-              if (poll) clearInterval(poll);
-              running = null;
-              btn.disabled = false;
-              if (stopBtn) stopBtn.style.display = 'none';
-            }};
-            return running;
-          }
-
-          btn = el('button', {class: 'ui-row-btn', onclick: async function() {
-            if (itemConfirm && !(await window.uiConfirm(itemConfirm))) return;
-            var url = substitute(cfg.post_to, item);
-            var run = showRunning(Date.now(), null);
-            fetchJSON(url, {method: cfg.method || 'POST'}).then(function(r) {
-              run.stop();
-              // {running: true}: the action STARTED work that outlives this
-              // request (a job of minutes or hours). Its return is not its
-              // end, so keep the spinner and poll the progress source until an
-              // outcome arrives, exactly as a page arriving mid-run would.
-              if (r && typeof r === 'object' && r.running && purl) {
-                if (r.message) showToast(r.message);
-                showRunning(Date.now(), function(outcome) {
-                  if (running) running.stop();
-                  status.textContent = outcome;
-                  if (cfg.invalidate) window.uiInvalidate(cfg.invalidate);
-                });
-                return;
-              }
-              // Prefer an explicit {message}; else surface a {fixed}/{removed}
-              // digit; else a bare "done".
-              if (r && typeof r === 'object' && r.message) {
-                status.textContent = 'done';
-                showToast(r.message);
-              } else if (r && typeof r === 'object') {
-                var n = r.fixed != null ? r.fixed : (r.removed != null ? r.removed : null);
-                status.textContent = n != null ? ('done - ' + n) : 'done';
-              } else {
-                status.textContent = 'done';
-              }
-              setTimeout(function(){ status.textContent = ''; }, 4000);
-              // Refresh sibling lists (a Table behind the modal) and,
-              // when asked, drop the acted row from this picker.
-              if (cfg.invalidate) window.uiInvalidate(cfg.invalidate);
-              if (cfg.reload_self) load();
-            }).catch(function(err) {
-              run.stop();
-              status.textContent = '';
-              showToast('Failed: ' + err.message);
-            });
-          }}, [itemBtnText]);
-
-          // On arrival: is one already running, and how did the last one end?
-          // A page that did not start the run has no POST to wait on, so this
-          // is the only way it learns either.
-          if (purl) {
-            fetchJSON(purl).then(function(p) {
-              if (!p || running) return;
-              if (p.progress) {
-                // A run this page joined ends like one it started: what it
-                // changed is refreshed (Invalidate), or a list beside it
-                // would show the state from before the run.
-                showRunning(Date.now(), function(outcome) {
-                  if (running) running.stop();
-                  status.textContent = outcome;
-                  if (cfg.invalidate) window.uiInvalidate(cfg.invalidate);
-                }, p.progress);
-              } else if (p.outcome) {
-                status.textContent = p.outcome;
-              }
-            }).catch(function(){});
-          }
+          var rb = window.uiRunButton({label: itemBtnText, confirm: itemConfirm,
+            postTo: substitute(cfg.post_to, item), method: cfg.method, progressURL: purl,
+            cancelTo: cfg.cancel_to ? substitute(cfg.cancel_to, item) : '',
+            invalidate: cfg.invalidate, afterDone: cfg.reload_self ? load : null});
+          var status = rb.status, stopBtn = rb.stop, btn = rb.btn;
 
           var row = el('div', {class: 'ui-actionlist-row'}, [
             el('div', {class: 'ui-actionlist-text'}, [

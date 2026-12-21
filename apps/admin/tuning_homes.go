@@ -32,12 +32,6 @@ var tuningHomes = map[string]tuningHome{
 		"tune_sampling_temperature_think", "tune_sampling_top_k_think", "tune_sampling_top_p_think",
 		"tune_sampling_temperature_nothink", "tune_sampling_top_k_nothink", "tune_sampling_top_p_nothink",
 	}},
-	"Worker LLM": {AdvancedLabel: "Advanced: every model call", Advanced: []string{
-		"tune_llm_retries", "tune_llm_connect_timeout", "tune_llm_request_timeout", "tune_llm_vision_request_timeout",
-		"tune_stream_idle_timeout", "tune_stream_guard_max_chars", "tune_stream_guard_repeat_seg_len", "tune_stream_guard_repeat_threshold",
-		"tune_vision_max_dim", "tune_vision_jpeg_quality",
-	}},
-	"Decision Offloading": {Advanced: []string{"tune_judge_prompt_max"}},
 	"Embeddings": {Advanced: []string{
 		"tune_chunk_chars", "tune_document_extract_timeout", "tune_knowledge_ingest_timeout",
 	}},
@@ -78,8 +72,8 @@ var tuningHomes = map[string]tuningHome{
 }
 
 // homedTunables is every knob shown somewhere other than the Tuning tab: the
-// ones with a home above, and the Sign-in ones, which that section lists in
-// its own form.
+// ones with a home above, the Sign-in ones, which that section lists in its
+// own form, and a model tier's, in that tier's own form (tierTunables).
 func homedTunables() map[string]bool {
 	out := map[string]bool{}
 	for _, h := range tuningHomes {
@@ -89,6 +83,11 @@ func homedTunables() map[string]bool {
 	}
 	for _, k := range signInTunables {
 		out[k] = true
+	}
+	for _, keys := range tierTunables {
+		for _, k := range keys {
+			out[k] = true
+		}
 	}
 	return out
 }

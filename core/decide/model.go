@@ -58,9 +58,17 @@ var rest struct {
 
 // Rest sets System One aside for restFor after err, an answer that failed
 // (an error, or no answer in time), with one warning for the whole rest.
-// A stop from the caller is not a failure of System One's.
+// A stop from the caller is not a failure of System One's. Nor is an input
+// longer than its server takes: that one check asks its full question, as
+// every caller does on an error, and the next, shorter one is still
+// answered. Resting on it would send every check to the worker for three
+// minutes over one long tool result.
 func Rest(err error) {
 	if err == nil || errors.Is(err, context.Canceled) {
+		return
+	}
+	if IsContextExceededError(err) {
+		Debug("[decide] System One refused an input as longer than it takes (%v): that check asks its full question; System One stays in use", err)
 		return
 	}
 	rest.Lock()
