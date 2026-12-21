@@ -335,3 +335,24 @@ tick()
 		t.Fatalf("the nested list does not hold its contract:\n%s", out)
 	}
 }
+
+// FullView goes out on the wire only when asked for, and the runtime it
+// switches on hides the list and the chat on wide screens only: a full view
+// remembered from a desktop must not hide a phone's panes.
+func TestWorkbenchFullViewIsOptInAndWideOnly(t *testing.T) {
+	on, _ := json.Marshal(WorkbenchPanel{ListURL: "docs", FullView: true})
+	if !strings.Contains(string(on), `"full_view":true`) {
+		t.Errorf("full_view missing from the wire form: %s", on)
+	}
+	off, _ := json.Marshal(WorkbenchPanel{ListURL: "docs"})
+	if strings.Contains(string(off), "full_view") {
+		t.Errorf("full_view sent when not asked for: %s", off)
+	}
+	css, err := os.ReadFile(filepath.Join("assets", "runtime.css"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(css), "@media (min-width: 701px) {\n  .ui-wb.ui-wb-full > .ui-wb-list, .ui-wb.ui-wb-full > .ui-wb-chat { display: none; }\n}") {
+		t.Error("the full view's hiding is not limited to wide screens")
+	}
+}

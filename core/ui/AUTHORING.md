@@ -209,6 +209,7 @@ core/ui/` is the authoritative history.
 | A bar chart | `ui.BarChart` |
 | A code editor with diff + history | `ui.CodeEditorPanel` |
 | A document the person writes with an agent: select a passage, ask about it, review the proposed change as a diff | `ui.WorkbenchPanel{ProposeEdits: true}`, or `window.uiCoauthor` on your own textarea (see Co-authored documents below) |
+| A way to read a workbench's open record with the list and the chat out of the way | `ui.WorkbenchPanel{FullView: true}`: a button at the end of the viewer's toolbar (wide screens only), Escape or the button again to come back, remembered per page |
 | A button in your own HTML (ExtraHeadHTML, a client action's modal) | `class="ui-row-btn"`, with `primary` / `danger` / `ui-btn-sm` as needed. It takes the shared size, rounding and touch size; a hand-styled button takes none of them |
 | A one-glyph button in your own HTML (remove ×, edit ✎, ✨) | `class="ui-icon-btn"` (add `danger` for a remove). Never padding and a font size of your own: on a phone that is a 20px target |
 | A list of editable entries in your own HTML, some of them long (rules, notes, examples) | A `textarea` per entry through `window.uiExpandingLine(ta, {oneLine, buttonClass, onInput})`: it reads on one line and opens to the whole entry while edited, or from the arrow it returns. `oneLine` when each entry is one stored line |

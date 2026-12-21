@@ -103,6 +103,9 @@ func (T *Scribe) servePage(w http.ResponseWriter, r *http.Request) {
 		// Pictures pasted, dropped or picked in the editor: stored with the
 		// guide and inserted as markdown (images.go).
 		ImageUploadURL: "images?id={id}",
+		// A button at the end of the toolbar hides the list and the chat, for
+		// reading or reviewing a long document with the page to itself.
+		FullView: true,
 		EmptyIcon:  "📖",
 		EmptyTitle: "Nothing selected",
 		EmptyHint:  "Pick a document from the list, or create one. Then ask the assistant to draft it, or write it yourself.",

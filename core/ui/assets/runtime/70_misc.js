@@ -84,7 +84,7 @@
     // A co-authored document IS its editor (propose_edits): no Edit toggle,
     // whose "Cancel" beside the editor's own read as two ways to lose a draft.
     var editToggle = cfg.edit_url && !cfg.propose_edits;
-    if ((cfg.viewer_actions && cfg.viewer_actions.length) || editToggle) {
+    if ((cfg.viewer_actions && cfg.viewer_actions.length) || editToggle || cfg.full_view) {
       actionBar = el('div', {class: 'ui-wb-actions'});
       // The Edit toggle leads the bar: it changes what the rest of the bar acts
       // on (the source, not the rendering), so it should be the first thing read.
@@ -124,6 +124,7 @@
         b.addEventListener('click', function() { runViewerAction(a, b); });
         actionBar.appendChild(b);
       });
+      if (cfg.full_view) actionBar.appendChild(fullViewButton());
       center.appendChild(actionBar);
 
       // Phone: one row. Wrapped, a long toolbar took four or five rows and
@@ -262,6 +263,44 @@
           selector: '.ui-agent-msg-assistant:not(.ui-agent-thinking), .ui-agent-msg-failed'},
       });
       drawer.mobileHdr.appendChild(panes.el);
+    }
+
+    // --- full view (full_view) -----------------------------------------------
+    // Hides the list and the chat so the open record has the page, at the
+    // viewer's reading width. In the page, not the browser's full screen:
+    // there Escape belongs to the browser, so closing a dialog with it would
+    // also leave the view. Remembered per page, in this browser.
+    function fullViewButton() {
+      var key = 'ui-wb-full:' + location.pathname;
+      var on = false;
+      var expand = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>';
+      var shrink = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4"/></svg>';
+      var b = el('button', {type: 'button', class: 'ui-wb-action-btn ui-wb-full-btn', 'data-ui-lib-action': '1'});
+      function set(v, keep) {
+        on = !!v;
+        root.classList.toggle('ui-wb-full', on);
+        b.classList.toggle('active', on);
+        b.setAttribute('aria-pressed', on ? 'true' : 'false');
+        b.innerHTML = on ? shrink : expand;
+        var tip = on ? 'Show the list and the assistant again (Esc)' : 'Full view: the document on its own';
+        b.title = tip; b.setAttribute('aria-label', tip);
+        if (keep) { try { if (on) localStorage.setItem(key, '1'); else localStorage.removeItem(key); } catch (e) {} }
+      }
+      b.addEventListener('click', function() { set(!on, true); });
+      // Escape leaves it, unless something on top of the page (a dialog, a
+      // menu, the editor) is what Escape is for.
+      document.addEventListener('keydown', function(ev) {
+        if (!on || ev.key !== 'Escape' || ev.defaultPrevented) return;
+        var t = ev.target;
+        if (t && (t.closest && t.closest('textarea, input, select, [contenteditable="true"], .ui-modal, [role="dialog"], [role="menu"]'))) return;
+        var over = document.querySelectorAll('.ui-modal-overlay, .ui-modal-dialog, [role="dialog"], [role="menu"]');
+        for (var i = 0; i < over.length; i++) { if (over[i].getClientRects().length) return; }
+        set(false, true);
+      });
+      var was = false;
+      try { was = localStorage.getItem(key) === '1'; } catch (e) {}
+      set(was, false);
+      return b;
     }
 
     root.appendChild(drawer.mobileHdr);

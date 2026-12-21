@@ -105,3 +105,13 @@ func TestHeaderImageRemoveOnlyWithAnImage(t *testing.T) {
 		}
 	}
 }
+
+// Scribe offers the workbench's full view: the list and the assistant step
+// aside for reading or reviewing a long document.
+func TestScribeOffersTheFullView(t *testing.T) {
+	w := httptest.NewRecorder()
+	(&Scribe{}).servePage(w, httptest.NewRequest("GET", "/", nil))
+	if !strings.Contains(w.Body.String(), `"full_view":true`) {
+		t.Error("Scribe's workbench has no full view")
+	}
+}

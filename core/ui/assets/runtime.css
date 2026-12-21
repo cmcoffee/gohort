@@ -1190,6 +1190,15 @@ select:-webkit-autofill {
    *   .ui-wb-viewer-body { --wb-measure: 48rem; } */
   --wb-measure: 42rem;
 }
+/* Full view (WorkbenchPanel.FullView): the list and the chat step aside and
+ * the open record has the page, still at the reading measure above. Wide
+ * screens only: on a phone the viewer already has the screen, and a full view
+ * remembered from a desktop must not hide a phone's panes. */
+.ui-wb-full-btn { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; }
+@media (min-width: 701px) {
+  .ui-wb.ui-wb-full > .ui-wb-list, .ui-wb.ui-wb-full > .ui-wb-chat { display: none; }
+}
+@media (max-width: 700px) { .ui-wb-full-btn { display: none; } }
 .ui-wb-viewer-title { margin: 0 0 1rem; font-size: 1.35rem; color: var(--text-hi); }
 /* Title and body share the measure so they sit on the same left edge — capping
  * only the prose would step the heading out past it. */
