@@ -165,7 +165,11 @@ func reloadJudgeLLM() error {
 	// vision stack kept loaded for none of them costs VRAM the GPU it shares
 	// needs. A check with pictures runs on the worker.
 	SetSharedJudgeLLM(judge, false, describeLLMConfig(cfg), "")
-	Log("[llm] the Offload model is %s: checks run there", describeLLMConfig(cfg))
+	if OffloadMode() == OffloadSystemOne && strings.EqualFold(cfg.Provider, "vllm") {
+		Log("[llm] the Offload model is %s: System One only, asked through its /v1/systemone and sent no chat", describeLLMConfig(cfg))
+	} else {
+		Log("[llm] the Offload model is %s: checks run there", describeLLMConfig(cfg))
+	}
 	return nil
 }
 

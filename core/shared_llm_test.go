@@ -1345,3 +1345,45 @@ func TestTheLoopReportsWaitingForAPlace(t *testing.T) {
 		t.Errorf("OnWait heard %q", whys)
 	}
 }
+
+// An Offload model answers decisions only when the mode is System One only
+// and it runs on vLLM, whose /v1/systemone asks it directly. Any other server,
+// or any other mode, is a chat model as before.
+func TestAnOffloadModelDecidesOnlyOnVLLMInSystemOneOnlyMode(t *testing.T) {
+	saved := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	prev := JudgeLLM()
+	live, initErr, _ := LiveJudgeLLM()
+	t.Cleanup(func() {
+		RootDB = saved
+		SetSharedJudgeLLM(prev, false, live, initErr)
+	})
+	judge := func(provider string) LLM {
+		llm, err := NewLLMFromConfig(LLMProviderConfig{Provider: provider, Model: "decision", Endpoint: "http://127.0.0.1:1/v1", SeparateServer: true})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return llm
+	}
+	cases := []struct {
+		provider, mode string
+		want           bool
+	}{
+		{"vllm", OffloadSystemOne, true},
+		{"vllm", OffloadBoth, false},
+		{"vllm", OffloadModelOnly, false},
+		{"llama.cpp", OffloadSystemOne, false},
+		{"", OffloadSystemOne, false},
+	}
+	for _, c := range cases {
+		if c.provider == "" {
+			SetSharedJudgeLLM(nil, false, "", "")
+		} else {
+			SetSharedJudgeLLM(judge(c.provider), false, c.provider+"/decision", "")
+		}
+		SetOffloadMode(c.mode)
+		if got := JudgeDecidesOnly(); got != c.want {
+			t.Errorf("%q in mode %q: decides only %v, want %v", c.provider, c.mode, got, c.want)
+		}
+	}
+}

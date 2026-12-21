@@ -105,6 +105,9 @@ func For(provider string) LLM {
 	switch p {
 	case ProviderJudge:
 		m = JudgeLLM()
+		if m != nil && JudgeDecidesOnly() {
+			return NativeOnly(m)
+		}
 	case ProviderWorker:
 		m = SharedWorkerLLM()
 	case ProviderLead:
@@ -192,6 +195,35 @@ func Privacy(provider string) (ok, own bool, why string) {
 	}
 	return own, own, why
 }
+
+// NativeOnly is m asked only through its server's /v1/systemone: a model
+// that reads a prompt and never writes (a decision model on vLLM), set up as
+// the Offload model in System One only mode. A decision it cannot answer that
+// way fails, where any other model's would be read from a chat reply's first
+// token instead, and a chat sent to it is refused here rather than left to
+// hang at a server that will not answer it.
+func NativeOnly(m LLM) LLM { return nativeOnly{m} }
+
+type nativeOnly struct{ m LLM }
+
+func (n nativeOnly) Chat(context.Context, []Message, ...ChatOption) (*Response, error) {
+	return nil, errDecidesOnly
+}
+
+func (n nativeOnly) ChatStream(context.Context, []Message, StreamHandler, ...ChatOption) (*Response, error) {
+	return nil, errDecidesOnly
+}
+
+// SystemOne is the model's own, through whatever wraps it.
+func (n nativeOnly) SystemOne(ctx context.Context, req map[string]any) (int, []byte, error) {
+	so, ok := n.m.(systemOner)
+	if !ok {
+		return 0, nil, nil
+	}
+	return so.SystemOne(ctx, req)
+}
+
+var errDecidesOnly = fmt.Errorf("this model answers System One decisions only")
 
 // connection is a service connector answering decisions (decide.choice): a
 // System One server that is not one of gohort's models. It answers nothing

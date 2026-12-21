@@ -727,6 +727,12 @@ func remapModel(ctx context.Context, tier string, llm LLM) int {
 		ReportMaintenanceOutcome(ctx, "No "+tier+" model is set.")
 		return 0
 	}
+	// Every probe is a chat, and a decision-only Offload model answers none:
+	// each would wait out its time for nothing.
+	if tier == "Offload" && JudgeDecidesOnly() {
+		ReportMaintenanceOutcome(ctx, "Nothing to re-check: in System One only mode the Offload model is asked only System One decisions, through its /v1/systemone, and what Re-check works out (thinking, effort, sampling, output limit, pictures) is for chat.")
+		return 0
+	}
 	n := forgetSubject(subject)
 	if oc, ok := innerLLM(llm).(*openAIClient); ok && oc.llamacpp && RootDB != nil {
 		// Record what the server runs now, so the next check does not take

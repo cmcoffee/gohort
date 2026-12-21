@@ -195,17 +195,36 @@ func askNative(ctx context.Context, llm LLM, q Question, order []int) ([]float64
 		crit.Write(desc)
 	}
 	crit.WriteString("}")
-	question, _ := json.Marshal(strings.TrimSpace(q.Ask))
+	_, only := llm.(nativeOnly)
+	ask := strings.TrimSpace(q.Ask)
+	// A decision model reads its checkpoint's own prompt: it refuses
+	// instructions beside the question and chat template settings (HTTP
+	// 400), so the check's rules are put in the question's own
+	// instructions, which it reads.
+	if sys := strings.TrimSpace(q.System); only && sys != "" {
+		ask = sys + "\n\n" + ask
+	}
+	question, _ := json.Marshal(ask)
 	questions := `{"d":{"type":"choice","instructions":` + string(question) + `,"criteria":` + crit.String() + `}}`
 	req := map[string]any{
-		"state":                strings.TrimSpace(q.State),
-		"instructions":         strings.TrimSpace(q.System),
-		"questions":            json.RawMessage(questions),
-		"chat_template_kwargs": map[string]any{"enable_thinking": false},
+		"state":     strings.TrimSpace(q.State),
+		"questions": json.RawMessage(questions),
+	}
+	if !only {
+		req["instructions"] = strings.TrimSpace(q.System)
+		req["chat_template_kwargs"] = map[string]any{"enable_thinking": false}
 	}
 	status, body, err := so.SystemOne(ctx, req)
 	if err != nil {
 		return nil, 0, false, err
+	}
+	// A decision-only model has no chat to read a first token from: what
+	// would send another model to that reading is this one's failure.
+	if only && status != http.StatusOK {
+		if status == 0 {
+			return nil, 0, false, fmt.Errorf("the server has no /v1/systemone (it is not vLLM)")
+		}
+		return nil, 0, false, fmt.Errorf("the server's System One answered HTTP %d: %s", status, strings.TrimSpace(string(body)))
 	}
 	switch {
 	case status == 0, status == http.StatusNotFound, status == http.StatusMethodNotAllowed, status == http.StatusNotImplemented:

@@ -537,3 +537,34 @@ func TestReMapForgetsAndProbesATiersModel(t *testing.T) {
 		t.Errorf("a tier with no model forgot %d", n)
 	}
 }
+
+// Re-check sends a decision-only Offload model nothing: every probe is a
+// chat, which it never answers, so each would only wait out its time.
+func TestReCheckLeavesADecisionOnlyOffloadModelAlone(t *testing.T) {
+	prev := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	prevJudge := JudgeLLM()
+	live, initErr, _ := LiveJudgeLLM()
+	t.Cleanup(func() {
+		RootDB = prev
+		SetSharedJudgeLLM(prevJudge, false, live, initErr)
+	})
+	var root atomic.Value
+	root.Store("/opt/vllm/models/decision")
+	srv, _, chats := servedServer(t, &root)
+	oc := newOpenAILLM("", "decision", srv.URL+"/v1", &apiclient.APIClient{URLScheme: "http"}).(*openAIClient)
+	oc.llamacpp, oc.vllm = true, true
+	judge := &retryLLM{inner: oc}
+	SetSharedJudgeLLM(judge, false, "vllm/decision", "")
+	SetOffloadMode(OffloadSystemOne)
+
+	remapModel(t.Context(), "Offload", judge)
+	if n := chats.Load(); n != 0 {
+		t.Errorf("Re-check sent a decision-only Offload model %d chat(s)", n)
+	}
+	SetOffloadMode(OffloadBoth)
+	remapModel(t.Context(), "Offload", judge)
+	if chats.Load() == 0 {
+		t.Error("with full checks offloaded, Re-check did not probe the Offload model")
+	}
+}

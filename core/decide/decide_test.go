@@ -253,3 +253,112 @@ func TestAFailedSystemOneAskIsReadFromTheFirstToken(t *testing.T) {
 		t.Errorf("both asks chose it at about 0.9: confidence %v", a.Confidence)
 	}
 }
+
+// A decision-only model is asked through its /v1/systemone and nothing else:
+// a failed ask is the decision's failure, where any other model's would be
+// read from a chat reply, and a chat sent to it is refused before it reaches
+// a server that would never answer it.
+func TestADecisionOnlyModelIsNeverSentAChat(t *testing.T) {
+	var mu sync.Mutex
+	natives, chats, fail := 0, 0, true
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if !strings.HasSuffix(r.URL.Path, "/systemone") {
+			chats++
+			http.Error(w, "no", 500)
+			return
+		}
+		natives++
+		if fail {
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"error":{"message":"engine dead","code":500}}`))
+			return
+		}
+		w.Write([]byte(`{"answers":{"d":{"probabilities":{"o00":0.95,"o01":0.05}}},"diagnostics":{"d":{"label_mass":0.97}}}`))
+	}))
+	defer srv.Close()
+	llm, err := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "decision", Endpoint: srv.URL + "/v1", SeparateServer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	only := NativeOnly(llm)
+	q := Question{State: "The sky is clear and blue today.", Ask: "What colour is the sky?", Options: []string{"blue", "green"}, Both: true}
+
+	if _, err := Ask(context.Background(), only, q); err == nil || !strings.Contains(err.Error(), "HTTP 500") {
+		t.Errorf("a failed native ask: %v, want the server's failure", err)
+	}
+	if _, err := only.Chat(context.Background(), []Message{{Role: "user", Content: "ok?"}}); err == nil {
+		t.Error("a chat to a decision-only model was not refused")
+	}
+	mu.Lock()
+	fail = false
+	mu.Unlock()
+	a, err := Ask(context.Background(), only, q)
+	if err != nil || !a.OK || !a.Native || a.Choice != 0 {
+		t.Errorf("a native decision: %+v %v", a, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if chats != 0 {
+		t.Errorf("%d chat request(s) reached the server", chats)
+	}
+	if natives == 0 {
+		t.Error("the server's /v1/systemone was never asked")
+	}
+}
+
+// A decision model reads its checkpoint's own prompt and refuses
+// instructions beside the question, or chat template settings, with HTTP
+// 400. It is asked without them, the check's rules put in the question's own
+// instructions, ahead of the question; any other model is asked as before.
+func TestADecisionOnlyModelGetsTheRulesInItsQuestion(t *testing.T) {
+	var mu sync.Mutex
+	var bodies []map[string]any
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var req map[string]any
+		json.NewDecoder(r.Body).Decode(&req)
+		mu.Lock()
+		bodies = append(bodies, req)
+		mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		if _, ok := req["instructions"]; ok {
+			http.Error(w, `{"error":{"message":"this model reads the checkpoint's own prompt, so it takes no instructions or chat_template_kwargs","code":400}}`, 400)
+			return
+		}
+		if _, ok := req["chat_template_kwargs"]; ok {
+			http.Error(w, `{"error":{"message":"this model reads the checkpoint's own prompt, so it takes no instructions or chat_template_kwargs","code":400}}`, 400)
+			return
+		}
+		w.Write([]byte(`{"answers":{"d":{"probabilities":{"o00":0.99,"o01":0.01}}},"diagnostics":{"d":{"label_mass":1}}}`))
+	}))
+	defer srv.Close()
+	llm, err := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "decision", Endpoint: srv.URL + "/v1", SeparateServer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	q := Question{System: "Keep durable facts; drop small talk.", State: `New note: "birthday is June 14"`,
+		Ask: "Is this note worth keeping?", Options: []string{"Keep", "Drop"}, Both: true}
+	a, err := Ask(context.Background(), NativeOnly(llm), q)
+	if err != nil || !a.OK || a.Choice != 0 {
+		t.Fatalf("the decision: %+v %v", a, err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(bodies) == 0 {
+		t.Fatal("nothing was asked")
+	}
+	d := bodies[0]["questions"].(map[string]any)["d"].(map[string]any)
+	if got := d["instructions"]; got != "Keep durable facts; drop small talk.\n\nIs this note worth keeping?" {
+		t.Errorf("the question's instructions: %q", got)
+	}
+	// Any other model on vLLM keeps them where they were.
+	bodies = nil
+	mu.Unlock()
+	Ask(context.Background(), llm, q)
+	mu.Lock()
+	if len(bodies) == 0 || bodies[0]["instructions"] != "Keep durable facts; drop small talk." || bodies[0]["chat_template_kwargs"] == nil {
+		t.Errorf("a chat model's ask lost its instructions or template settings: %v", bodies)
+	}
+}

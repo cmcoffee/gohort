@@ -150,3 +150,22 @@ func TestAnOverLongInputDoesNotSetSystemOneAside(t *testing.T) {
 		t.Errorf("a server failure did not set it aside (%q)", why)
 	}
 }
+
+// "Use the Offload model" asks a decision-only Offload model through its
+// /v1/systemone only; in any other mode it is the model as it is.
+func TestTheOffloadChoiceIsAskedNativelyWhenItDecidesOnly(t *testing.T) {
+	privateWorld(t)
+	judge, err := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "decision", Endpoint: "http://127.0.0.1:1/v1", SeparateServer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	SetSharedJudgeLLM(judge, false, "vllm/decision", "")
+	SetOffloadMode(OffloadSystemOne)
+	if _, ok := For(ProviderJudge).(nativeOnly); !ok {
+		t.Errorf("System One only on vLLM: For gave %T, want it asked natively only", For(ProviderJudge))
+	}
+	SetOffloadMode(OffloadBoth)
+	if _, ok := For(ProviderJudge).(nativeOnly); ok {
+		t.Error("with full checks offloaded too, the Offload model was held to decisions")
+	}
+}

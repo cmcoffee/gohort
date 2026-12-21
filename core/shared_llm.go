@@ -1302,6 +1302,20 @@ func OffloadUses(tier string) bool {
 	return true
 }
 
+// JudgeDecidesOnly reports whether the Offload model answers System One
+// decisions and nothing else: the mode is System One only and the model is on
+// vLLM, whose /v1/systemone asks it directly. A decision model (one that
+// reads a prompt and never writes) can be set up this way, so gohort sends it
+// no chat at all: not a check, not a test, not a probe, and no first-token
+// reading when its System One fails.
+func JudgeDecidesOnly() bool {
+	if OffloadMode() != OffloadSystemOne {
+		return false
+	}
+	oc, ok := innerLLM(JudgeLLM()).(*openAIClient)
+	return ok && oc.vllm
+}
+
 // judgeShareMax is the most time the Judge model is given for one check.
 const judgeShareMax = 20 * time.Second
 

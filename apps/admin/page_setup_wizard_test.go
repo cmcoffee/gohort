@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -250,7 +251,7 @@ func TestTheJudgeTestAsksWhatTheChecksAsk(t *testing.T) {
 		t.Helper()
 		llm := &FakeLLM{Turns: []FakeTurn{{Content: reply, Repeat: true}}}
 		w := httptest.NewRecorder()
-		(&AdminApp{}).testJudge(context.Background(), w, llm, "judge-4b", " Server: vLLM.")
+		(&AdminApp{}).testJudge(context.Background(), w, llm, "ollama", "judge-4b", " Server: vLLM.")
 		var out map[string]any
 		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
 			t.Fatalf("result: %v %s", err, w.Body)
@@ -342,5 +343,56 @@ func TestAnUnmappedRefusalIsACard(t *testing.T) {
 	}
 	if _, ok := a.unmappedRefusalNotice(time.Now().Add(8 * 24 * time.Hour)); ok {
 		t.Error("a refusal older than a week still makes a card")
+	}
+}
+
+// In System One only mode, an Offload model on vLLM is tested the way it will
+// be used: one decision through its /v1/systemone, and no chat, which a
+// decision model never answers.
+func TestADecisionOnlyOffloadModelIsTestedWithADecision(t *testing.T) {
+	saved := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = saved })
+	SetOffloadMode(OffloadSystemOne)
+
+	chats, fail := 0, false
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if !strings.HasSuffix(r.URL.Path, "/systemone") {
+			chats++
+			http.Error(w, "no", 500)
+			return
+		}
+		if fail {
+			w.WriteHeader(http.StatusInternalServerError)
+			w.Write([]byte(`{"error":{"message":"engine dead"}}`))
+			return
+		}
+		w.Write([]byte(`{"answers":{"d":{"probabilities":{"o00":0.97,"o01":0.03}}},"diagnostics":{"d":{"label_mass":0.99}}}`))
+	}))
+	defer srv.Close()
+	llm, err := NewLLMFromConfig(LLMProviderConfig{Provider: "vllm", Model: "decision", Endpoint: srv.URL + "/v1", SeparateServer: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	run := func() map[string]any {
+		t.Helper()
+		w := httptest.NewRecorder()
+		(&AdminApp{}).testJudge(context.Background(), w, llm, "vllm", "decision", "")
+		var out map[string]any
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+			t.Fatalf("result: %v %s", err, w.Body)
+		}
+		return out
+	}
+	if out := run(); out["ok"] != true || !strings.Contains(out["message"].(string), "/v1/systemone") {
+		t.Errorf("a decision model that answers: %+v", out)
+	}
+	fail = true
+	if out := run(); out["ok"] == true || !strings.Contains(fmt.Sprint(out["error"]), "HTTP 500") {
+		t.Errorf("a decision model whose System One fails: %+v", out)
+	}
+	if chats != 0 {
+		t.Errorf("the test sent %d chat(s) to a decision-only model", chats)
 	}
 }
