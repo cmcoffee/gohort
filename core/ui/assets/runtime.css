@@ -989,23 +989,22 @@ select:-webkit-autofill {
   height: calc(100vh - 90px);
   height: calc(var(--ui-vh, 100dvh) - var(--ui-chrome-h, 90px));
   min-height: 420px;
-  /* Stop spreading once the columns have what they want, and centre what is
-   * left over.
+  /* Stop spreading on a very wide screen, and centre what is left over.
    *
-   * The number is not chosen, it is added up: the list at 240, the chat at its
-   * 820 cap, and a viewer holding the 42rem reading measure with a modest
-   * margin — 1889px. Past that every column is already at the width it stops
-   * improving at, so the only thing more screen buys is a wider gap in the
-   * middle of the document. On a 3440 that gap was 800px a side while the text
-   * sat in a 672px ribbon: a workspace pulled apart rather than laid out.
+   * At 2560 the columns already have more than they use: the list at 240, the
+   * chat at its 480 cap, and a viewer holding the 64rem text with room either
+   * side for code, tables and pictures to spread into. Past that every column
+   * is at the width it stops improving at, and an ultrawide's extra width as a
+   * gap in the middle of the document reads as a workspace pulled apart, so it
+   * goes to outer margin instead.
    *
-   * As outer margin instead, the whole thing reads as one workspace on a large
-   * desk, which is what a desktop app does on an ultrawide. Nothing below
-   * ~1932px is affected — at 1920 the columns still add up to less than this.
+   * It was 1900px, added up for a narrower text and an 820px chat; on a
+   * window between that and a 2560 it left empty strips either side of a
+   * document that wanted the room.
    *
    * A property, so an app whose viewer genuinely wants the width (a wide table,
    * a canvas) opts out in its page head: .ui-wb { --wb-max: none; } */
-  --wb-max: 1900px;
+  --wb-max: 2560px;
   max-width: var(--wb-max);
   margin-inline: auto;
 }
@@ -1016,28 +1015,19 @@ select:-webkit-autofill {
 }
 .ui-wb-list   { flex: 0 0 240px; }
 .ui-wb-viewer { flex: 1 1 0; }
-/* The chat takes a SHARE of a wide screen, not a fixed slice of it.
+/* The chat takes a SHARE of the workbench, between 360px and 480px: about a
+ * quarter of it, so on a laptop it stays at the floor and on a 1920 monitor it
+ * stops at 480.
  *
- * At a flat 380px the viewer was the only column that grew, so every pixel past
- * about 1400px went to the document — which does not use it, now that the
- * document is set to a reading measure below. That cap is what makes this safe:
- * the text has a floor it cannot be squeezed under, so width handed to the chat
- * comes out of margin rather than out of the words.
+ * It used to climb to 820px, on the idea that the document did not need the
+ * width. It did: the document is what the page is for, and with the chat at
+ * 625px on a 1920 the text sat in a narrow column beside it. 480px still holds
+ * a readable chat; a person who wants the document alone hides the chat
+ * (WorkbenchPanel.FullView).
  *
- * The curve is written as a line rather than a plain percentage so the low end
- * can be held still. A bare NNvw either grows too slowly to matter at 1920 or
- * starts eating the document at 1440, and 1440 is where the layout was already
- * right. calc(54vw - 398px) is pinned to hit the 380px floor at 1440 — nothing
- * at or below a laptop moves at all — and climbs at about half of each further
- * pixel from there: ~640px of chat on a 1920 monitor, the 820px cap at 2256.
- *
- * The cap is where a chat column stops being better for being wider; past it
- * the text in the chat has the same measure problem the document had. On a
- * monitor wide enough to reach it there is margin left over on both sides of
- * the document, and no chat width fixes that — the answer there is to stop the
- * whole workbench spreading (a max-width on .ui-wb), not to keep inflating one
- * column. */
-.ui-wb-chat   { flex: 0 0 clamp(380px, calc(54vw - 398px), 820px); }
+ * A share of the WORKBENCH, not of the window (a flex-basis percentage is of
+ * the container), so it stops where the workbench stops at --wb-max. */
+.ui-wb-chat   { flex: 0 0 clamp(360px, 26%, 480px); }
 /* Mobile-only ✕ in the list header (closes the drawer). */
 .ui-wb-close { display: none; }
 /* Tablet: soften the fixed side-column widths so the viewer keeps room.
@@ -1180,44 +1170,46 @@ select:-webkit-autofill {
    * heading stepping out past the text it belongs to. One rem value is the
    * same number for both.
    *
-   * 42rem, not the textbook ~36rem/78ch, because of what this viewer actually
-   * holds: technical documents with code blocks and tables. At 36rem ordinary
-   * code lines start scrolling sideways, and a horizontal scrollbar on a
-   * snippet is a worse read than a slightly long paragraph. ~90 characters at
-   * the body size is still well inside the range where the return sweep works.
+   * 64rem, about 135 characters at the body size, well past the textbook
+   * ~36rem/78ch, because of what this viewer actually holds: technical
+   * documents with code blocks and tables, read in the middle of a workspace.
+   * At 42rem, then 50rem, the text sat in a ribbon down the middle of a wide
+   * column with empty margins either side, and the owner found it too narrow
+   * to work in. 64rem fills the middle column on a 1920 screen; the cap only
+   * shows once the assistant is hidden.
    *
    * An app that wants it different overrides one property in its page head:
    *   .ui-wb-viewer-body { --wb-measure: 48rem; } */
-  --wb-measure: 42rem;
+  --wb-measure: 64rem;
 }
-/* Full view (WorkbenchPanel.FullView): the list and the chat step aside and
- * the open record has the page, still at the reading measure above. Wide
- * screens only: on a phone the viewer already has the screen, and a full view
- * remembered from a desktop must not hide a phone's panes. */
-.ui-wb-full-btn { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; }
+/* Wide screens: what is read by scanning rather than by line (code, tables,
+ * pictures standing on their own line) may spread into the margins either
+ * side of the text, up to half as wide again as the measure and never past
+ * the viewer. Only as wide as the content: a short code block or a small table
+ * stays on the text's edges, and a picture keeps its own size. A picture
+ * inside a sentence is left where it is (the runtime marks the ones that stand
+ * alone with .ui-wb-fig). An app that wants them held to the measure sets
+ * --wb-wide to it. Without container units the old cap stands.
+ *
+ * Under .ui-wb-viewer-body, so a report dialog's .ui-wb-md is untouched and
+ * the rules outrank the 100% cap below. */
 @media (min-width: 701px) {
-  .ui-wb.ui-wb-full > .ui-wb-list, .ui-wb.ui-wb-full > .ui-wb-chat { display: none; }
-}
-@media (max-width: 700px) { .ui-wb-full-btn { display: none; } }
-/* In the full view the margins are free, so what is read by scanning rather
- * than by line (code, tables, pictures) may spread into them, up to half as
- * wide again as the measure and never past the viewer. Prose stays near the
- * measure: much longer lines read worse, not better. Only as wide as the content:
- * a short code block or a small table stays on the text's edges, and a
- * picture keeps its own size. An app that wants them held to the measure
- * sets --wb-wide to it. Without container units the old cap stands. */
-@media (min-width: 701px) {
-  /* The text gets a little more room too, about 105 characters a line
-   * against 90: with the page to itself a document is read more like one on
-   * a desk, and that is still short of where lines start losing the eye.
-   * An app sets --wb-full-measure to change it. */
-  .ui-wb.ui-wb-full .ui-wb-viewer-body { container-type: inline-size; --wb-measure: var(--wb-full-measure, 50rem); --wb-wide: calc(var(--wb-measure) * 1.5); }
-  .ui-wb.ui-wb-full .ui-wb-md pre, .ui-wb.ui-wb-full .ui-wb-md table, .ui-wb.ui-wb-full .ui-wb-md img {
+  .ui-wb-viewer-body { container-type: inline-size; --wb-wide: calc(var(--wb-measure) * 1.5); }
+  .ui-wb-viewer-body .ui-wb-md pre, .ui-wb-viewer-body .ui-wb-md table, .ui-wb-viewer-body .ui-wb-md img.ui-wb-fig {
     position: relative; left: 50%; transform: translateX(-50%);
     max-width: min(var(--wb-wide), 100cqi);
   }
-  .ui-wb.ui-wb-full .ui-wb-md pre, .ui-wb.ui-wb-full .ui-wb-md table { width: max-content; min-width: 100%; }
+  .ui-wb-viewer-body .ui-wb-md pre, .ui-wb-viewer-body .ui-wb-md table { width: max-content; min-width: 100%; }
 }
+/* Hide the assistant (WorkbenchPanel.FullView): the chat steps aside and the
+ * viewer takes its room; the list stays. Wide screens only: on a phone the
+ * viewer already has the screen, and a choice remembered from a desktop must
+ * not hide a phone's chat. */
+.ui-wb-full-btn { margin-left: auto; display: inline-flex; align-items: center; justify-content: center; }
+@media (min-width: 701px) {
+  .ui-wb.ui-wb-full > .ui-wb-chat { display: none; }
+}
+@media (max-width: 700px) { .ui-wb-full-btn { display: none; } }
 .ui-wb-viewer-title { margin: 0 0 1rem; font-size: 1.35rem; color: var(--text-hi); }
 /* Title and body share the measure so they sit on the same left edge — capping
  * only the prose would step the heading out past it. */

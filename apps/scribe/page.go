@@ -743,9 +743,9 @@ const scribeImageCSS = `.guide-doc-image { display: block; width: 100%; max-heig
 // a centered measure, a contents block, numbered section headings. Scoped under
 // .guide-doc so it never leaks into other surfaces. Uses theme tokens for color.
 const guideDocCSS = `<style>
-.guide-doc { max-width: 760px; margin: 0 auto; padding: 0.5rem 0 3rem; }
-/* The workbench's full view sets the width there; 760px would cap it. */
-.ui-wb-full .guide-doc { max-width: none; }
+/* No width of its own: the workbench's reading measure sets it, and lets
+ * code, tables and pictures past it on a wide screen. */
+.guide-doc { margin: 0 auto; padding: 0.5rem 0 3rem; }
 .guide-doc-head h1 { font-size: 1.9rem; line-height: 1.2; margin: 0 0 0.3rem; color: var(--text-hi); }
 .guide-doc-sub { font-size: var(--fs-lg, 1.02rem); color: var(--text-mute); margin: 0 0 1.4rem; }
 .guide-wiki-trail { font-size: var(--fs-sm, 0.85rem); color: var(--text-mute); margin: 0 0 0.8rem; }

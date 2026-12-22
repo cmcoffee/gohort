@@ -106,16 +106,20 @@ func TestHeaderImageRemoveOnlyWithAnImage(t *testing.T) {
 	}
 }
 
-// Scribe offers the workbench's full view: the list and the assistant step
-// aside for reading or reviewing a long document.
+// Scribe offers the workbench's button that hides the assistant, for reading
+// or reviewing a long document.
 func TestScribeOffersTheFullView(t *testing.T) {
 	w := httptest.NewRecorder()
 	(&Scribe{}).servePage(w, httptest.NewRequest("GET", "/", nil))
 	if !strings.Contains(w.Body.String(), `"full_view":true`) {
-		t.Error("Scribe's workbench has no full view")
+		t.Error("Scribe's workbench has no button to hide the assistant")
 	}
-	// Its own cap on the document would hold the full view's text narrower.
-	if !strings.Contains(guideDocCSS, ".ui-wb-full .guide-doc { max-width: none; }") {
-		t.Error("the document keeps its 760px cap in the full view")
+	// A cap of its own on the document would hold it narrower than the
+	// workbench's measure, and its code and pictures with it.
+	if !strings.Contains(guideDocCSS, ".guide-doc { margin: 0 auto; padding: 0.5rem 0 3rem; }") {
+		t.Error("the document lost its centring")
+	}
+	if strings.Contains(guideDocCSS, "760px") {
+		t.Error("the document keeps its own 760px cap")
 	}
 }

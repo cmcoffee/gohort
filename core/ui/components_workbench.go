@@ -143,10 +143,10 @@ type WorkbenchPanel struct {
 	// opens that one in place instead of loading the page again.
 	OpenParam string `json:"open_param,omitempty"`
 	// FullView puts a button at the end of the viewer's toolbar that hides
-	// the list and the chat, so the open record has the page to itself, at
-	// the viewer's reading width. The button again, or Escape, brings them
-	// back, and the browser remembers which it was for the page. Wide screens
-	// only: on a phone the viewer already has the screen.
+	// the chat, so the open record takes its room; the list stays. The button
+	// again, or Escape, brings the chat back, and the browser remembers which
+	// it was for the page. Wide screens only: on a phone the viewer already
+	// has the screen.
 	FullView bool `json:"full_view,omitempty"`
 }
 

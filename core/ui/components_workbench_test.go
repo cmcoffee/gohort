@@ -337,8 +337,8 @@ tick()
 }
 
 // FullView goes out on the wire only when asked for, and the runtime it
-// switches on hides the list and the chat on wide screens only: a full view
-// remembered from a desktop must not hide a phone's panes.
+// switches on hides the chat, not the list, on wide screens only: a choice
+// remembered from a desktop must not hide a phone's chat.
 func TestWorkbenchFullViewIsOptInAndWideOnly(t *testing.T) {
 	on, _ := json.Marshal(WorkbenchPanel{ListURL: "docs", FullView: true})
 	if !strings.Contains(string(on), `"full_view":true`) {
@@ -352,23 +352,48 @@ func TestWorkbenchFullViewIsOptInAndWideOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(string(css), "@media (min-width: 701px) {\n  .ui-wb.ui-wb-full > .ui-wb-list, .ui-wb.ui-wb-full > .ui-wb-chat { display: none; }\n}") {
-		t.Error("the full view's hiding is not limited to wide screens")
+	if !strings.Contains(string(css), "@media (min-width: 701px) {\n  .ui-wb.ui-wb-full > .ui-wb-chat { display: none; }\n}") {
+		t.Error("the chat's hiding is not limited to wide screens")
 	}
-	// In it the text gets a little more room, and code, tables and pictures
-	// may spread past it, as far as their content needs and never past the
-	// viewer. Prose is not let loose to the viewer's width.
+	if strings.Contains(string(css), ".ui-wb-full > .ui-wb-list") {
+		t.Error("the full view hides the list")
+	}
+}
+
+// The viewer uses the middle of a wide screen without being asked: the text
+// at a 64rem measure, and code, tables and pictures standing on their own
+// line spreading past it, as far as their content needs and never past the
+// viewer. Prose is not let loose to the viewer's width, and a report dialog's
+// markdown is left alone.
+func TestWorkbenchViewerUsesTheMiddle(t *testing.T) {
+	css, err := os.ReadFile(filepath.Join("assets", "runtime.css"))
+	if err != nil {
+		t.Fatal(err)
+	}
 	for _, want := range []string{
-		"--wb-measure: var(--wb-full-measure, 50rem);",
-		"--wb-wide: calc(var(--wb-measure) * 1.5);",
+		"--wb-measure: 64rem;",
+		".ui-wb-viewer-body { container-type: inline-size; --wb-wide: calc(var(--wb-measure) * 1.5); }",
+		".ui-wb-viewer-body .ui-wb-md pre, .ui-wb-viewer-body .ui-wb-md table, .ui-wb-viewer-body .ui-wb-md img.ui-wb-fig {",
 		"max-width: min(var(--wb-wide), 100cqi);",
-		".ui-wb.ui-wb-full .ui-wb-md pre, .ui-wb.ui-wb-full .ui-wb-md table { width: max-content; min-width: 100%; }",
+		".ui-wb-viewer-body .ui-wb-md pre, .ui-wb-viewer-body .ui-wb-md table { width: max-content; min-width: 100%; }",
+		// The chat's share is of the workbench, which stops at --wb-max; of
+		// the window it squeezed the document on a very wide screen. And it
+		// stops at 480px: wider, it took the room the document wanted.
+		".ui-wb-chat   { flex: 0 0 clamp(360px, 26%, 480px); }",
+		"--wb-max: 2560px;",
 	} {
 		if !strings.Contains(string(css), want) {
-			t.Errorf("full view: missing %q", want)
+			t.Errorf("viewer: missing %q", want)
 		}
 	}
-	if strings.Contains(string(css), ".ui-wb-full .ui-wb-md {") || strings.Contains(string(css), ".ui-wb-full .ui-wb-md p {") || strings.Contains(string(css), ".ui-wb-full .ui-wb-md p,") {
-		t.Error("the full view widens the prose")
+	i := strings.Index(string(css), ".ui-wb-viewer-body { container-type: inline-size;")
+	if i < 0 || !strings.Contains(string(css)[strings.LastIndex(string(css)[:i], "@media"):i], "@media (min-width: 701px)") {
+		t.Error("the spread is not limited to wide screens")
+	}
+	if strings.Contains(string(css), ".ui-wb-md img {") || strings.Contains(string(css), ".ui-wb-md img,") {
+		t.Error("every picture spreads, including one inside a sentence")
+	}
+	if strings.Contains(string(css), ".ui-wb-md p {") || strings.Contains(string(css), ".ui-wb-md p,") {
+		t.Error("the prose is widened past the measure")
 	}
 }

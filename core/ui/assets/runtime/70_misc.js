@@ -273,16 +273,18 @@
     function fullViewButton() {
       var key = 'ui-wb-full:' + location.pathname;
       var on = false;
-      var expand = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2 6V2h4M10 2h4v4M14 10v4h-4M6 14H2v-4"/></svg>';
-      var shrink = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M6 2v4H2M14 6h-4V2M10 14v-4h4M2 10h4v4"/></svg>';
+      // A window with its right-hand panel: filled while the assistant shows,
+      // an empty outline while it is hidden.
+      var shown = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M10 2.5v11" /><rect x="10" y="2.5" width="4.5" height="11" fill="currentColor" stroke="none"/></svg>';
+      var hidden = '<svg viewBox="0 0 16 16" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" aria-hidden="true"><rect x="1.5" y="2.5" width="13" height="11" rx="1.5"/><path d="M10 2.5v11" /></svg>';
       var b = el('button', {type: 'button', class: 'ui-wb-action-btn ui-wb-full-btn', 'data-ui-lib-action': '1'});
       function set(v, keep) {
         on = !!v;
         root.classList.toggle('ui-wb-full', on);
         b.classList.toggle('active', on);
         b.setAttribute('aria-pressed', on ? 'true' : 'false');
-        b.innerHTML = on ? shrink : expand;
-        var tip = on ? 'Show the list and the assistant again (Esc)' : 'Full view: the document on its own';
+        b.innerHTML = on ? hidden : shown;
+        var tip = on ? 'Show the assistant again (Esc)' : 'Hide the assistant: the document takes its room';
         b.title = tip; b.setAttribute('aria-label', tip);
         if (keep) { try { if (on) localStorage.setItem(key, '1'); else localStorage.removeItem(key); } catch (e) {} }
       }
@@ -574,6 +576,29 @@
       files.forEach(function(f) { placePicture(f, ''); });
     });
 
+    // markFigures marks the pictures that stand on their own line (nothing
+    // beside them but other blocks, or a link around one alone), which wide
+    // screens let spread past the text. A picture inside a sentence is not
+    // marked: moved, it would leave the words it sits among.
+    var BLOCK_TAG = /^(P|DIV|PRE|TABLE|UL|OL|DL|H[1-6]|BLOCKQUOTE|HEADER|FOOTER|SECTION|ARTICLE|NAV|ASIDE|FIGURE|HR|DETAILS)$/;
+    function standsAlone(node) {
+      var sibs = node.parentNode ? node.parentNode.childNodes : [];
+      for (var i = 0; i < sibs.length; i++) {
+        var s = sibs[i];
+        if (s === node) continue;
+        if (s.nodeType === 3 && s.textContent.trim()) return false;
+        if (s.nodeType === 1 && !BLOCK_TAG.test(s.tagName)) return false;
+      }
+      return true;
+    }
+    function markFigures(box) {
+      box.querySelectorAll('img').forEach(function(img) {
+        var holder = img;
+        if (img.parentElement && img.parentElement.tagName === 'A' && standsAlone(img)) holder = img.parentElement;
+        if (standsAlone(holder)) img.classList.add('ui-wb-fig');
+      });
+    }
+
     // renderRecord paints a fetched record into the viewer: title, then the
     // body as trusted server HTML or as markdown, or the empty-document hint.
     function renderRecord(rec) {
@@ -590,6 +615,7 @@
         // otherwise render the field as markdown.
         if (cfg.body_is_html) { md.innerHTML = bodyVal; }
         else { uiRenderMarkdown(md, bodyVal); }
+        markFigures(md);
       } else {
         // Empty doc — guide the user to the ACTUAL commit path (the chat reply's
         // "Add to document" button), not "ask the assistant" (which led people to
