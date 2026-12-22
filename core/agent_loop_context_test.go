@@ -2225,6 +2225,11 @@ func TestManySmallResultsRemindOnceBeforeTrimming(t *testing.T) {
 		}
 		return stub, n
 	}
+	// Trimmed only to the budget, so the result the reminder rides on is
+	// still whole at the end. Trimmed deeper (the default), it is cut to a
+	// note by then, and the fake's recorded calls share the run's messages,
+	// so no call would still show it.
+	withCacheSetting(t, map[string]float64{"tune_agent_loop_trim_to_pct": 100})
 	if _, n := run(12000, []AgentToolDef{small, note}); n != 1 {
 		t.Errorf("the reminder before trimming was given %d times, want once", n)
 	}
@@ -2448,5 +2453,72 @@ func TestTheReadsKeptForTheCheckAreCapped(t *testing.T) {
 	lr.keepRead("tail")
 	if len(lr.turnReads) != 2 || lr.turnReads[1] != "tail" || lr.turnReadBytes != turnReadsMax-6 {
 		t.Errorf("kept %d reads, %d bytes", len(lr.turnReads), lr.turnReadBytes)
+	}
+}
+
+// A run over its history budget trims well below it, to
+// tune_agent_loop_trim_to_pct of it, so the next calls fit without another
+// trim: each trim changes an early message and the prompt cache writes the
+// whole run again. Observed: a trim from 143,336 to 139,974 tokens against a
+// budget of 143,206, and the next call wrote 186,471 tokens to the cache.
+// 100 trims only to the budget, as before.
+func TestAFullRunTrimsWellBelowItsBudget(t *testing.T) {
+	build := func() []Message {
+		msgs := []Message{{Role: "user", Content: "find the outage"}}
+		for i := 0; i < 16; i++ {
+			id := fmt.Sprintf("r%d", i)
+			msgs = append(msgs,
+				Message{Role: "assistant", ToolCalls: []ToolCall{{ID: id, Name: "grep_log"}}},
+				Message{Role: "user", ToolResults: []ToolResult{{ID: id, Content: strings.Repeat(fmt.Sprintf("line %d of a long result\n", i), 180)}}})
+		}
+		return msgs
+	}
+	trim := func(pct float64) (before, after, budget int) {
+		withCacheSetting(t, map[string]float64{"tune_agent_loop_trim_to_pct": pct})
+		msgs := build()
+		before = EstimateMessagesTokens(msgs)
+		budget = compactHistory(msgs, "system", 0, 24000, false, nil)
+		return before, EstimateMessagesTokens(msgs), budget
+	}
+	before, after, budget := trim(60)
+	if before <= budget {
+		t.Fatalf("the history (%d) is not over its budget (%d); the test needs it over", before, budget)
+	}
+	if after > budget*60/100 {
+		t.Errorf("trimmed to %d tokens, want at most 60%% of the %d budget (%d)", after, budget, budget*60/100)
+	}
+	_, after100, budget100 := trim(100)
+	if after100 > budget100 || after100 <= budget100*60/100 {
+		t.Errorf("at 100 it trimmed to %d tokens, want just under the %d budget, as before", after100, budget100)
+	}
+
+	// The default is 60.
+	withCacheSetting(t, nil)
+	if n := TuneInt("tune_agent_loop_trim_to_pct"); n != 60 {
+		t.Errorf("tune_agent_loop_trim_to_pct defaults to %d, want 60", n)
+	}
+
+	// The same for what earlier calls SENT (a page written through a tool),
+	// which is trimmed once the results are as short as they go, even when
+	// cutting the results alone brought the run back under its budget.
+	withCacheSetting(t, map[string]float64{"tune_agent_loop_trim_to_pct": 60})
+	msgs := []Message{{Role: "user", Content: "write the pages"}}
+	for i := 0; i < 16; i++ {
+		id := fmt.Sprintf("w%d", i)
+		result := "saved"
+		if i < 2 {
+			result = strings.Repeat("a long listing of what was saved\n", 480)
+		}
+		msgs = append(msgs,
+			Message{Role: "assistant", ToolCalls: []ToolCall{{ID: id, Name: "write_page", Args: map[string]any{"body": strings.Repeat(fmt.Sprintf("paragraph %d of a long page\n", i), 90)}}}},
+			Message{Role: "user", ToolResults: []ToolResult{{ID: id, Content: result}}})
+	}
+	before = EstimateMessagesTokens(msgs)
+	budget = compactHistory(msgs, "system", 0, 24000, false, nil)
+	if before <= budget {
+		t.Fatalf("the sent pages (%d) are not over the budget (%d); the test needs them over", before, budget)
+	}
+	if after := EstimateMessagesTokens(msgs); after > budget*60/100 {
+		t.Errorf("old pages trimmed to %d tokens, want at most 60%% of the %d budget (%d)", after, budget, budget*60/100)
 	}
 }

@@ -650,9 +650,17 @@ func compactHistory(msgs []Message, systemPrompt string, toolTokens, contextSize
 		}
 		return budget // nothing old enough to safely elide
 	}
+	// Over budget, it trims further than the budget: down to
+	// tune_agent_loop_trim_to_pct of it. Each trim changes an early message,
+	// so the prompt cache reads nothing of the conversation after it and the
+	// next call writes all of it again. Trimming only to the line left the run
+	// over it again a few calls later, and it paid that rewrite every few
+	// calls. Observed: a trim from 143,336 to 139,974 tokens against a budget
+	// of 143,206, and the next call wrote 186,471 tokens to the cache.
+	target := budget * TuneInt("tune_agent_loop_trim_to_pct") / 100
 	elided := 0
 	for _, i := range trIdx[:len(trIdx)-keepRecentToolMsgs] {
-		if total <= budget {
+		if total <= target {
 			break
 		}
 		for j := range msgs[i].ToolResults {
@@ -674,8 +682,8 @@ func compactHistory(msgs []Message, systemPrompt string, toolTokens, contextSize
 	// rides in its call's arguments, and on an authoring thread that is most
 	// of the history.
 	argsReclaimed := 0
-	if total > budget {
-		argsReclaimed = elideOldToolArgs(msgs, total, budget, keepRecentToolMsgs, keep)
+	if total > target {
+		argsReclaimed = elideOldToolArgs(msgs, total, target, keepRecentToolMsgs, keep)
 		total -= argsReclaimed
 	}
 	if elided > 0 || argsReclaimed > 0 {
@@ -686,9 +694,25 @@ func compactHistory(msgs []Message, systemPrompt string, toolTokens, contextSize
 		// Log (not Debug): compaction firing is infrequent (only over
 		// budget or when the LLM asks) and notable — surface it so long-
 		// session context management is visible without --debug.
-		Log("[agent_loop] compaction (%s): elided %d old tool-result body(ies) and ~%d tokens of old tool-call arguments, est %d→%d tokens (budget=%d, window=%d)", mode, elided, argsReclaimed, origTotal, total, budget, contextSize)
+		Log("[agent_loop] compaction (%s): elided %d old tool-result body(ies) and ~%d tokens of old tool-call arguments, est %d→%d tokens (budget=%d, trimmed toward %d, window=%d)", mode, elided, argsReclaimed, origTotal, total, budget, target, contextSize)
 	}
 	return budget
+}
+
+func init() {
+	RegisterTunable(TunableSpec{
+		Key:      "tune_agent_loop_trim_to_pct",
+		Category: "Turns & context",
+		Label:    "Trim a full agent run down to (% of its history budget)",
+		Help:     "When a run's history outgrows its budget, how far below the budget it trims old tool results.",
+		Detail: "A long agent run whose history passes its budget shortens its oldest tool results. Trimming only to the budget left it over again a few calls later, so it trimmed every few calls, and each trim changed an early message: the prompt cache then read nothing of the conversation after it, and the whole run was written to the cache again.\n\n" +
+			"Trimming further leaves room, so the next calls fit without a trim and the conversation stays the same between trims. The cost is detail: more of the older results are cut to a note at once (the newest few are always kept whole, and the agent can run a tool again). " +
+			"100 trims only to the budget, as before.",
+		Kind:    KindInt,
+		Default: 60,
+		Min:     20,
+		Max:     100,
+	})
 }
 
 // capOversizedResults truncates any single tool result that could not fit in a
