@@ -23,6 +23,30 @@ import (
 // kept against what it was made on, asked again once that changes or a
 // failure has stood a while, and a choice that is not set up or not private
 // is refused.
+// settleSystemOneChecks waits for the System One checks running in the
+// background to finish, at a test's start and again at its end before its
+// database is put back. A check started by one test (a page load, a save)
+// writes what it found into RootDB when it ends, which may be the next
+// test's: CI saw a status set by the next test overwritten, and its row
+// read "being checked".
+func settleSystemOneChecks(t *testing.T) {
+	t.Helper()
+	wait := func() {
+		deadline := time.Now().Add(10 * time.Second)
+		for time.Now().Before(deadline) {
+			running := false
+			systemOneChecking.Range(func(any, any) bool { running = true; return false })
+			if !running {
+				return
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		t.Error("a background System One check was still running after 10s")
+	}
+	wait()
+	t.Cleanup(wait)
+}
+
 func TestSystemOneIsChosenUnderModels(t *testing.T) {
 	savedRoot, savedAuth := RootDB, AuthDB
 	savedWorker, savedLead := SharedWorkerLLM(), SharedLeadLLM()
@@ -33,6 +57,7 @@ func TestSystemOneIsChosenUnderModels(t *testing.T) {
 		RootDB, AuthDB = savedRoot, savedAuth
 		SetSharedLLMs(savedWorker, savedLead)
 	})
+	settleSystemOneChecks(t)
 	// A worker on llama.cpp (no decisions) and a hosted Lead.
 	adb.Set(LLMTable, "provider", "llama.cpp")
 	adb.Set(LLMTable, "endpoint", "http://127.0.0.1:8080")
@@ -210,6 +235,7 @@ func TestADecisionServerIsSetUpUnderSystemOne(t *testing.T) {
 	saved := RootDB
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	t.Cleanup(func() { RootDB = saved })
+	settleSystemOneChecks(t)
 	SetOffloadMode(OffloadModelOnly)
 
 	var bearer []string
@@ -311,6 +337,7 @@ func TestLlamaCppAndOllamaAnswerSystemOneAsServers(t *testing.T) {
 	saved := RootDB
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	t.Cleanup(func() { RootDB = saved })
+	settleSystemOneChecks(t)
 	var models []string
 	chats := 0
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -396,6 +423,7 @@ func TestSystemStatusSaysHowSystemOneIs(t *testing.T) {
 	saved := RootDB
 	RootDB = &DBase{Store: kvlite.MemStore()}
 	t.Cleanup(func() { RootDB = saved })
+	settleSystemOneChecks(t)
 	if line, st := systemOneStatusRow(); st != "" || line != "Disabled" {
 		t.Errorf("off: %q %q", line, st)
 	}
