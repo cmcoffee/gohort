@@ -378,8 +378,8 @@ func TestWorkbenchViewerUsesTheMiddle(t *testing.T) {
 		".ui-wb-viewer-body .ui-wb-md pre, .ui-wb-viewer-body .ui-wb-md table { width: max-content; min-width: 100%; }",
 		// The chat's share is of the workbench, which stops at --wb-max; of
 		// the window it squeezed the document on a very wide screen. And it
-		// stops at 480px: wider, it took the room the document wanted.
-		".ui-wb-chat   { flex: 0 0 clamp(360px, 26%, 480px); }",
+		// stops at 540px: wider, it took the room the document wanted.
+		".ui-wb-chat   { flex: 0 0 clamp(370px, 28%, 540px); }",
 		"--wb-max: 2560px;",
 	} {
 		if !strings.Contains(string(css), want) {

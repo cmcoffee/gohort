@@ -992,7 +992,7 @@ select:-webkit-autofill {
   /* Stop spreading on a very wide screen, and centre what is left over.
    *
    * At 2560 the columns already have more than they use: the list at 240, the
-   * chat at its 480 cap, and a viewer holding the 64rem text with room either
+   * chat at its 540 cap, and a viewer holding the 64rem text with room either
    * side for code, tables and pictures to spread into. Past that every column
    * is at the width it stops improving at, and an ultrawide's extra width as a
    * gap in the middle of the document reads as a workspace pulled apart, so it
@@ -1015,19 +1015,20 @@ select:-webkit-autofill {
 }
 .ui-wb-list   { flex: 0 0 240px; }
 .ui-wb-viewer { flex: 1 1 0; }
-/* The chat takes a SHARE of the workbench, between 360px and 480px: about a
- * quarter of it, so on a laptop it stays at the floor and on a 1920 monitor it
- * stops at 480.
+/* The chat takes a SHARE of the workbench, between 370px and 540px: a little
+ * over a quarter of it, so on a laptop it sits near the floor and on a 1920
+ * monitor it is about 530px.
  *
  * It used to climb to 820px, on the idea that the document did not need the
  * width. It did: the document is what the page is for, and with the chat at
- * 625px on a 1920 the text sat in a narrow column beside it. 480px still holds
- * a readable chat; a person who wants the document alone hides the chat
+ * 625px on a 1920 the text sat in a narrow column beside it. 480px then
+ * proved a little tight for the chat; 540px still leaves the 64rem text room
+ * on a 1920. A person who wants the document alone hides the chat
  * (WorkbenchPanel.FullView).
  *
  * A share of the WORKBENCH, not of the window (a flex-basis percentage is of
  * the container), so it stops where the workbench stops at --wb-max. */
-.ui-wb-chat   { flex: 0 0 clamp(360px, 26%, 480px); }
+.ui-wb-chat   { flex: 0 0 clamp(370px, 28%, 540px); }
 /* Mobile-only ✕ in the list header (closes the drawer). */
 .ui-wb-close { display: none; }
 /* Tablet: soften the fixed side-column widths so the viewer keeps room.
