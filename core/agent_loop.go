@@ -2398,6 +2398,9 @@ func (lr *loopRun) prepareCall() loopAction {
 	// Date lives on the latest user turn (stamped above), not the system
 	// prompt — keep applyOpts from re-injecting it and poisoning the cache.
 	lr.rs.opts = append(lr.rs.opts, WithoutAutoDate())
+	if lr.cfg.PersonTurn {
+		lr.rs.opts = append(lr.rs.opts, WithPersonTurn())
+	}
 	if lr.cfg.MaskDebugOutput {
 		lr.rs.opts = append(lr.rs.opts, WithMaskDebug())
 	}

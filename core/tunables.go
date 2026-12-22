@@ -317,11 +317,11 @@ func init() {
 	RegisterTunable(TunableSpec{Key: TunableLLMMaxRetries, Category: "Model calls", Label: "LLM retry attempts",
 		Help: "Retries for a failed LLM call before giving up (per-call override still applies).", Kind: KindInt, Default: 5, Min: 0, Max: 20})
 	RegisterTunable(TunableSpec{Key: tunePromptCache, Category: "Model calls", Label: "Prompt cache lifetime",
-		Help:    "How long a Claude model keeps a cached prompt: 5 minutes, an hour, or the tools and system prompt an hour (Auto).",
+		Help:    "How long a Claude model keeps a cached prompt: 5 minutes, an hour, or Auto (an hour for the tools and system prompt, and for the conversation on a person's turn).",
 		Choices: []string{"5 minutes everywhere", "Auto", "1 hour everywhere"},
 		Detail: "Claude reads a cached prompt at a tenth of the input price, and writes one at 1.25x input to keep it 5 minutes or 2x to keep it an hour. A conversation whose next turn comes after the cache expired writes its whole prompt again.\n\n" +
-			"Auto keeps the tools and system prompt an hour, since every call of the same agent starts with them, and the conversation 5 minutes. Every round of tool calls writes its new content to the cache, so on a busy deployment the conversation's writes are most of the cache bill, and the hour's 2x on all of them costs more than it saves unless a person's long pauses are most of the writes.\n\n" +
-			"1 hour everywhere puts every call on the long cache, scheduled ones included: the way to try the hour on conversations, comparing the cost page's written and cached rows before and after. 5 minutes everywhere is how gohort cached before this setting. Only Claude models (direct or on Bedrock) cache this way; it changes nothing for other providers. The cost estimate prices each write at its own lifetime.",
+			"Auto keeps the tools and system prompt an hour, since every call of the same agent starts with them. The conversation is kept an hour on a turn a person sent from their browser, because their next message often comes after a pause of a few minutes, and one such pause writes the whole conversation again; that costs many times what the hour adds to the turn's own writes. Every other run (a schedule, a background or delegated run) keeps its conversation 5 minutes: it is rarely continued, so an hour's 2x would be paid for writes nobody reads.\n\n" +
+			"1 hour everywhere puts every call on the long cache, scheduled ones included. 5 minutes everywhere is how gohort cached before this setting. Only Claude models (direct or on Bedrock) cache this way; it changes nothing for other providers. The cost estimate prices each write at its own lifetime.",
 		Kind: KindChoice, Default: promptCacheAuto, Min: 0, Max: 2,
 		// The on/off switch this replaces: on meant an hour everywhere.
 		FormerKey: "tune_prompt_cache_1h", Former: map[float64]float64{1: promptCacheAlways}})

@@ -679,7 +679,7 @@ func (sr *sendRun) recordUserMessage() {
 		// load of this long-lived thread instead of growing it forever; older
 		// content stays recoverable via recall_history. Cursor stays consistent.
 		sr.sess.Messages = sr.T.trimStoredHistory(sr.udb, sr.agent, sr.sess.ID, sr.sess.Messages)
-	} else if coldPastItsBudget(sr.sess.Messages, window, time.Now()) {
+	} else if sr.pickedUpCold(window) {
 		// A conversation picked up after its prompt cache has gone would be
 		// paid for whole on the first round: this turn runs on the folded
 		// view (the cold budget's tail and a summary of the rest), as a
@@ -689,6 +689,14 @@ func (sr *sendRun) recordUserMessage() {
 		sr.planMsgs = sr.T.compactOperatorHistory(sr.udb, sr.user, sr.agent, sr.sess.ID, sr.sess.Messages)
 	}
 	sr.planMsgs = withHostTurnContext(sr.planMsgs, agenthost.TurnContext(sr.r.Context()))
+}
+
+// pickedUpCold reports whether this conversation comes back after its cached
+// prompt has gone, with more history than the cold budget (coldPastItsBudget).
+// A turn its person sent from their browser is a person's turn, whose
+// conversation the Auto prompt cache keeps an hour, not five minutes.
+func (sr *sendRun) pickedUpCold(window int) bool {
+	return coldPastItsBudget(sr.sess.Messages, window, time.Now(), sr.attended())
 }
 
 // withHostTurnContext is msgs with the host app's turn context

@@ -191,7 +191,7 @@ func (T *OrchestrateApp) compactOperatorHistory(udb Database, owner string, agen
 	// Sized to the window of the tier the turn runs on, and to whether the
 	// thread is warm: a turn right after the last keeps more of it verbatim,
 	// one starting cold is folded down to the cold budget (capTail).
-	warm := threadWarm(msgs, time.Now())
+	warm := threadWarm(msgs, time.Now(), false)
 	uncut := tail
 	tail = capTail(tail, T.threadWindow(agent), warm, agent.ID, sessID)
 	// A tail cut to its token budget drops messages the rolling summary does
@@ -243,13 +243,20 @@ const warmFoldLimit = 4
 
 // conversationCacheLifetime is how long a conversation's cached prompt lasts
 // after its last call, as the deployment's prompt cache setting asks for it
-// (core's tune_prompt_cache: Always, 2, keeps it an hour; Off and Auto keep
-// the conversation five minutes). Inside it, sending a long history again
-// costs a tenth of its price; past it, the next call pays for all of it. A
-// local server's prefix cache holds for about as long on a busy GPU.
-func conversationCacheLifetime() time.Duration {
-	if TuneInt("tune_prompt_cache") == 2 {
+// (core's tune_prompt_cache: Always, 2, keeps it an hour; Auto, 1, keeps it an
+// hour on a person's turn and five minutes otherwise; Off five minutes).
+// person is a turn its person sent (AgentLoopConfig.PersonTurn). Inside it,
+// sending a long history again costs a tenth of its price; past it, the next
+// call pays for all of it. A local server's prefix cache holds for about as
+// long on a busy GPU.
+func conversationCacheLifetime(person bool) time.Duration {
+	switch TuneInt("tune_prompt_cache") {
+	case 2:
 		return time.Hour
+	case 1:
+		if person {
+			return time.Hour
+		}
 	}
 	return 5 * time.Minute
 }
@@ -257,22 +264,25 @@ func conversationCacheLifetime() time.Duration {
 // threadWarm reports whether a thread's last reply is recent enough that its
 // prompt is still cached (conversationCacheLifetime): the newest assistant
 // message, the turn's own message aside. A message with no time is cold.
-func threadWarm(msgs []ChatMessage, now time.Time) bool {
+func threadWarm(msgs []ChatMessage, now time.Time, person bool) bool {
 	for i := len(msgs) - 1; i >= 0; i-- {
 		if msgs[i].Role != "assistant" {
 			continue
 		}
 		at := msgs[i].Created
-		return !at.IsZero() && now.Sub(at) <= conversationCacheLifetime()
+		return !at.IsZero() && now.Sub(at) <= conversationCacheLifetime(person)
 	}
 	return false
 }
 
 // coldPastItsBudget reports whether a conversation starts this turn cold
 // (threadWarm) with more history than the cold budget allows (tailBudget), so
-// sending it whole would pay for all of it again.
-func coldPastItsBudget(msgs []ChatMessage, contextSize int, now time.Time) bool {
-	if threadWarm(msgs, now) {
+// sending it whole would pay for all of it again. A person's turn is warm for
+// as long as its conversation is cached: an hour under Auto, so a reply after
+// a pause is not folded down, which would change the start of the
+// conversation the hour kept.
+func coldPastItsBudget(msgs []ChatMessage, contextSize int, now time.Time, person bool) bool {
+	if threadWarm(msgs, now, person) {
 		return false
 	}
 	budget, _ := tailBudget(contextSize, false)

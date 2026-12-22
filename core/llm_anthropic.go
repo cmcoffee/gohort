@@ -198,7 +198,13 @@ func newAnthropicLLM(apiKey string, model string, api *apiclient.APIClient) LLM 
 // content, and on a busy deployment those writes are most of the cache bill,
 // so the hour's 2x on all of them outweighs the rewrites it saves after a
 // person's pause unless pauses are most of the writes. Auto therefore keeps
-// the conversation 5 minutes; Always is there to try the hour on it. A
+// the conversation 5 minutes, except on a person's turn (ChatConfig.PersonTurn):
+// there the next turn often comes after a pause of a few minutes to an hour,
+// and one such pause rewrites the whole conversation at 1.25x, many times what
+// the hour adds to a turn's writes. Measured on a hosted model: a run's
+// ordinary writes came to about 57k tokens, so ~43k extra at 2x, against
+// ~290k for one rewrite of its 230k conversation. Always holds every
+// conversation an hour, a schedule's included. A
 // request may mix the two as long as the hour-long points come first, and
 // here they do: tools, then system, then the conversation.
 
@@ -207,7 +213,7 @@ const tunePromptCache = "tune_prompt_cache"
 
 const (
 	promptCacheOff    = 0 // 5 minutes everywhere
-	promptCacheAuto   = 1 // the tools and system prompt an hour, the conversation 5 minutes
+	promptCacheAuto   = 1 // the tools and system prompt an hour, the conversation 5 minutes (an hour on a person's turn)
 	promptCacheAlways = 2 // an hour everywhere
 )
 
@@ -250,19 +256,23 @@ func promptCacheSetting() int { return TuneInt(tunePromptCache) }
 // tokens to the cache and read back under 1% of it, each call costing up to
 // twice what it would unmarked. An agent loop (tools) and a conversation
 // (earlier turns) keep their marks; their next call does start the same way.
-func cachePlanForCall(ctx context.Context, tools, messages int) cachePlan {
+func cachePlanForCall(ctx context.Context, tools, messages int, person bool) cachePlan {
 	if tools == 0 && messages <= 1 {
 		return cachePlan{}
 	}
-	return promptCachePlanFor(ctx)
+	return promptCachePlanFor(ctx, person)
 }
 
-// promptCachePlanFor is the lifetimes for a request made under ctx.
-func promptCachePlanFor(ctx context.Context) cachePlan {
+// promptCachePlanFor is the lifetimes for a request made under ctx; person
+// is a loop's own call on a person's turn (ChatConfig.PersonTurn).
+func promptCachePlanFor(ctx context.Context, person bool) cachePlan {
 	switch promptCacheSetting() {
 	case promptCacheOff:
 		return cachePlan{shortCache, shortCache}
 	case promptCacheAlways:
+		return cachePlan{longCache, longCache}
+	}
+	if person {
 		return cachePlan{longCache, longCache}
 	}
 	return cachePlan{longCache, shortCache}
@@ -1276,7 +1286,7 @@ func (c *anthropicClient) Chat(ctx context.Context, messages []Message, opts ...
 	if lead, rest := leadingSystemTurns(msgs); lead != "" {
 		systemPrompt, msgs = strings.TrimSpace(systemPrompt+"\n\n"+lead), rest
 	}
-	plan := cachePlanForCall(ctx, len(cfg.Tools), len(msgs))
+	plan := cachePlanForCall(ctx, len(cfg.Tools), len(msgs), cfg.PersonTurn)
 	addCacheBreakpoint(msgs, plan.tail)
 
 	thinking, outCfg, maxTokens := anthThinkingFor(cfg, cfg.MaxTokens)
@@ -1707,7 +1717,7 @@ func (c *anthropicClient) ChatStream(ctx context.Context, messages []Message, ha
 	if lead, rest := leadingSystemTurns(msgs); lead != "" {
 		systemPrompt, msgs = strings.TrimSpace(systemPrompt+"\n\n"+lead), rest
 	}
-	plan := cachePlanForCall(ctx, len(cfg.Tools), len(msgs))
+	plan := cachePlanForCall(ctx, len(cfg.Tools), len(msgs), cfg.PersonTurn)
 	addCacheBreakpoint(msgs, plan.tail)
 
 	thinking, outCfg, maxTokens := anthThinkingFor(cfg, cfg.MaxTokens)

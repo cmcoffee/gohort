@@ -330,3 +330,16 @@ func TestTheReadBacksOfCutText(t *testing.T) {
 		}
 	}
 }
+
+// The orchestrator's loop runs as a person's turn when its person sent it from
+// their browser (chatTurn.attended), so the conversation is cached an hour;
+// every other turn (a fire, a wake, a dispatch) runs as before.
+func TestAnAttendedTurnRunsAsAPersonsTurn(t *testing.T) {
+	for _, attended := range []bool{true, false} {
+		turn := &chatTurn{user: "u", attended: attended}
+		pr := &planRun{t: turn, resp: &Response{}, telem: newTurnTelemetry(), cancelOrch: func() {}}
+		if got := pr.loopConfig().PersonTurn; got != attended {
+			t.Errorf("attended %v: PersonTurn %v", attended, got)
+		}
+	}
+}

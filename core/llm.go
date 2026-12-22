@@ -876,6 +876,13 @@ type ChatConfig struct {
 	// The multi-turn agent loop uses this; one-shot callers leave it off and
 	// keep the (cache-irrelevant, single-turn) system-prompt date.
 	SuppressAutoDate bool
+	// PersonTurn: the call is an agent loop's own, on a turn a person sent
+	// and is likely to answer, maybe after a pause. Under the Auto prompt
+	// cache its conversation is cached for an hour rather than five
+	// minutes, so a reply after a coffee does not write the whole
+	// conversation again (cachePlanForCall). Set by the loop from
+	// AgentLoopConfig.PersonTurn, never by a side call.
+	PersonTurn bool
 	// ReasoningHandler, when non-nil, receives reasoning-channel
 	// chunks as the model emits them — separate from the main
 	// content StreamHandler. UI surfaces (chat web) use this to
@@ -928,6 +935,12 @@ func WithSystemPrompt(prompt string) ChatOption {
 // spot). See ChatConfig.SuppressAutoDate.
 func WithoutAutoDate() ChatOption {
 	return func(c *ChatConfig) { c.SuppressAutoDate = true }
+}
+
+// WithPersonTurn marks the call as an agent loop's own on a person's turn
+// (ChatConfig.PersonTurn).
+func WithPersonTurn() ChatOption {
+	return func(c *ChatConfig) { c.PersonTurn = true }
 }
 
 // currentContextStamp is the bracketed date+time marker prefixed onto the latest

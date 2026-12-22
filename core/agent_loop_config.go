@@ -190,6 +190,14 @@ func (cfg AgentLoopConfig) wantsLead() bool {
 }
 
 type AgentLoopConfig struct {
+	// PersonTurn: a person sent this turn and is likely to answer it, maybe
+	// after a pause (a web chat). The loop's own calls carry it
+	// (WithPersonTurn), so under the Auto prompt cache the conversation is
+	// held an hour rather than five minutes. Unset for scheduled,
+	// background and delegated runs: their conversation is rarely
+	// continued, and an hour's write costs twice the input price against
+	// five minutes' 1.25.
+	PersonTurn bool
 	// CapturePrompt keeps the round-1 prompt AS TEXT on the turn's digest, for
 	// the agent whose owner switched capture on. Off by default and meant to
 	// stay off: it is ~50KB a turn, and it is the conversation, so it belongs

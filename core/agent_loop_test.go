@@ -1255,3 +1255,22 @@ func TestAnApprovedCallRunsWithTheApprovedArguments(t *testing.T) {
 		t.Errorf("another call was not asked about: asked %v noted %v", asked, noted)
 	}
 }
+
+// A loop on a person's turn marks its own calls (AgentLoopConfig.PersonTurn),
+// so the conversation is cached an hour; a loop on any other run does not.
+func TestAPersonsTurnMarksTheLoopsCalls(t *testing.T) {
+	run := func(person bool) *FakeLLM {
+		stub := &FakeLLM{Turns: []FakeTurn{{Content: "done"}}}
+		app := &AppCore{LLM: stub, LeadLLM: stub}
+		if _, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "hi"}}, AgentLoopConfig{MaxRounds: 2, PersonTurn: person}); err != nil {
+			t.Fatal(err)
+		}
+		return stub
+	}
+	if s := run(true); s.Calls() == 0 || !s.Config(0).PersonTurn {
+		t.Error("a person's turn: the loop's call was not marked")
+	}
+	if s := run(false); s.Calls() == 0 || s.Config(0).PersonTurn {
+		t.Error("a run nobody sent: the loop's call was marked")
+	}
+}

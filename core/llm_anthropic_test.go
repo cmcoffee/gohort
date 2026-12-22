@@ -529,17 +529,20 @@ func TestPromptCacheLifetimesFollowTheSetting(t *testing.T) {
 		stored     map[string]float64
 		ctx        context.Context
 		head, tail string
+		person     bool
 	}{
-		{"auto", nil, context.Background(), "1h", "5m"},
-		{"off", map[string]float64{tunePromptCache: promptCacheOff}, context.Background(), "5m", "5m"},
-		{"always, a schedule included", map[string]float64{tunePromptCache: promptCacheAlways}, context.Background(), "1h", "1h"},
-		{"the old switch on reads as always", map[string]float64{"tune_prompt_cache_1h": 1}, context.Background(), "1h", "1h"},
-		{"the old switch off reads as auto", map[string]float64{"tune_prompt_cache_1h": 0}, context.Background(), "1h", "5m"},
-		{"a saved setting beats the old switch", map[string]float64{"tune_prompt_cache_1h": 1, tunePromptCache: promptCacheOff}, context.Background(), "5m", "5m"},
+		{"auto", nil, context.Background(), "1h", "5m", false},
+		{"auto, a person's turn holds the conversation an hour", nil, context.Background(), "1h", "1h", true},
+		{"off, a person's turn too", map[string]float64{tunePromptCache: promptCacheOff}, context.Background(), "5m", "5m", true},
+		{"off", map[string]float64{tunePromptCache: promptCacheOff}, context.Background(), "5m", "5m", false},
+		{"always, a schedule included", map[string]float64{tunePromptCache: promptCacheAlways}, context.Background(), "1h", "1h", false},
+		{"the old switch on reads as always", map[string]float64{"tune_prompt_cache_1h": 1}, context.Background(), "1h", "1h", false},
+		{"the old switch off reads as auto", map[string]float64{"tune_prompt_cache_1h": 0}, context.Background(), "1h", "5m", false},
+		{"a saved setting beats the old switch", map[string]float64{"tune_prompt_cache_1h": 1, tunePromptCache: promptCacheOff}, context.Background(), "5m", "5m", false},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			withCacheSetting(t, c.stored)
-			p := promptCachePlanFor(c.ctx)
+			p := promptCachePlanFor(c.ctx, c.person)
 			if ttlOf(p.head) != c.head || ttlOf(p.tail) != c.tail {
 				t.Errorf("head %s tail %s, want %s %s", ttlOf(p.head), ttlOf(p.tail), c.head, c.tail)
 			}
@@ -1050,5 +1053,74 @@ func TestAModelThatThinksUnaskedIsOnTheAdaptiveShape(t *testing.T) {
 func TestThePromptCacheSettingKeepsItsKeyAndAlwaysValue(t *testing.T) {
 	if tunePromptCache != "tune_prompt_cache" || promptCacheAlways != 2 {
 		t.Error("the prompt cache setting's key or its Always value changed: update apps/orchestrate conversationCacheLifetime")
+	}
+}
+
+// On a person's turn the conversation's mark carries the hour on the wire
+// (Bedrock InvokeModel, which builds the same Messages request as the direct
+// API); the same call off a person's turn keeps five minutes.
+func TestAPersonsTurnSendsTheConversationForAnHour(t *testing.T) {
+	withCacheSetting(t, nil)
+	c := &bedrockRuntimeClient{model: "us.anthropic.claude-sonnet-5-5"}
+	talk := []Message{{Role: "user", Content: "hi"}, {Role: "assistant", Content: "hello"}, {Role: "user", Content: "and?"}}
+	tail := func(opts ...ChatOption) string {
+		t.Helper()
+		body, err := c.buildBody(context.Background(), talk, applyOpts(c.model, 1024, append([]ChatOption{WithSystemPrompt("SYSTEM"), WithTools([]Tool{{Name: "a"}})}, opts...)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Earlier messages go as plain text; the newest carries the mark.
+		var got struct {
+			Messages []struct {
+				Content json.RawMessage `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		var last []struct {
+			CacheControl *cacheControl `json:"cache_control"`
+		}
+		if err := json.Unmarshal(got.Messages[len(got.Messages)-1].Content, &last); err != nil || len(last) == 0 {
+			t.Fatalf("the newest message carries no blocks: %s", got.Messages[len(got.Messages)-1].Content)
+		}
+		return ttlOf(last[len(last)-1].CacheControl)
+	}
+	if got := tail(WithPersonTurn()); got != "1h" {
+		t.Errorf("a person's turn sent its conversation for %s, want 1h", got)
+	}
+	if got := tail(); got != "5m" {
+		t.Errorf("a run nobody sent sent its conversation for %s, want 5m", got)
+	}
+
+	// The direct API, plain and streamed. Counted, not decoded: the tools
+	// and system prompt carry the hour either way, so a person's turn sends
+	// three hour-long marks and any other run two.
+	var bodies []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		bodies = append(bodies, string(b))
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(`{"id":"m1","type":"message","role":"assistant","content":[{"type":"text","text":"ok"}],"stop_reason":"end_turn","usage":{"input_tokens":3,"output_tokens":1}}`))
+	}))
+	defer srv.Close()
+	direct, err := NewLLMFromConfig(LLMProviderConfig{Provider: "anthropic", Model: "claude-test-person-turn", APIKey: "k", Endpoint: srv.URL + "/v1"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	base := []ChatOption{WithSystemPrompt("SYSTEM"), WithTools([]Tool{{Name: "a"}})}
+	person := append(append([]ChatOption{}, base...), WithPersonTurn())
+	direct.Chat(context.Background(), talk, person...)
+	direct.Chat(context.Background(), talk, base...)
+	direct.ChatStream(context.Background(), talk, func(string) {}, person...)
+	direct.ChatStream(context.Background(), talk, func(string) {}, base...)
+	hours := func(b string) int { return strings.Count(b, `"ttl":"1h"`) }
+	if len(bodies) != 4 {
+		t.Fatalf("direct API: %d requests, want 4", len(bodies))
+	}
+	for i, want := range []int{3, 2, 3, 2} {
+		if got := hours(bodies[i]); got != want {
+			t.Errorf("direct API request %d (%s): %d hour-long marks, want %d", i+1, []string{"person", "other", "person, streamed", "other, streamed"}[i], got, want)
+		}
 	}
 }

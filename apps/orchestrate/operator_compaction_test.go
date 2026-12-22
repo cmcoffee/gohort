@@ -947,14 +947,61 @@ func TestAThreadIsWarmWhileItsCacheLasts(t *testing.T) {
 	msgs := func(ago time.Duration) []ChatMessage {
 		return []ChatMessage{{Role: "user", Content: "q"}, {Role: "assistant", Content: "a", Created: now.Add(-ago)}, {Role: "user", Content: "next", Created: now}}
 	}
-	if !threadWarm(msgs(time.Minute), now) {
+	if !threadWarm(msgs(time.Minute), now, false) {
 		t.Error("a reply a minute ago is warm")
 	}
-	if threadWarm(msgs(20*time.Minute), now) {
+	if threadWarm(msgs(20*time.Minute), now, false) {
 		t.Error("a reply twenty minutes ago is cold")
 	}
-	if threadWarm([]ChatMessage{{Role: "assistant", Content: "a"}}, now) || threadWarm([]ChatMessage{{Role: "user", Content: "q"}}, now) {
+	if threadWarm([]ChatMessage{{Role: "assistant", Content: "a"}}, now, false) || threadWarm([]ChatMessage{{Role: "user", Content: "q"}}, now, false) {
 		t.Error("a reply with no time, or none at all, is cold")
+	}
+}
+
+// On a person's turn the conversation is cached an hour under Auto (core
+// cachePlanForCall), so it is warm for that hour; Off keeps it five minutes
+// for a person too, and Always an hour for everyone.
+func TestAPersonsChatIsWarmForTheHourItIsCached(t *testing.T) {
+	now := time.Now()
+	msgs := func(ago time.Duration) []ChatMessage {
+		return []ChatMessage{{Role: "user", Content: "q"}, {Role: "assistant", Content: "a", Created: now.Add(-ago)}, {Role: "user", Content: "next", Created: now}}
+	}
+	setting := func(v float64) {
+		tdb := &DBase{Store: kvlite.MemStore()}
+		tdb.Set(WebTable, "tune_prompt_cache", v)
+		SetTunablesDB(tdb)
+	}
+	t.Cleanup(func() { SetTunablesDB(nil) })
+
+	SetTunablesDB(nil) // Auto, the default
+	if !threadWarm(msgs(20*time.Minute), now, true) {
+		t.Error("Auto: a person's chat twenty minutes on is warm")
+	}
+	if threadWarm(msgs(20*time.Minute), now, false) {
+		t.Error("Auto: a run nobody sent is cold after five minutes")
+	}
+	if threadWarm(msgs(61*time.Minute), now, true) {
+		t.Error("Auto: a person's chat past the hour is cold")
+	}
+	setting(0) // Off
+	if threadWarm(msgs(20*time.Minute), now, true) {
+		t.Error("Off: a person's chat is cold after five minutes")
+	}
+	setting(2) // Always
+	if !threadWarm(msgs(20*time.Minute), now, false) {
+		t.Error("Always: any chat is warm for the hour")
+	}
+
+	// And a person's chat picked up twenty minutes on goes whole rather
+	// than folded, which would change the start the hour kept.
+	SetTunablesDB(nil)
+	big := msgsOf(60000, 60000)
+	big = append(big, ChatMessage{Role: "assistant", Content: "a reply", Created: now.Add(-20 * time.Minute)}, ChatMessage{Role: "user", Content: "back again"})
+	if coldPastItsBudget(big, 200_000, now, true) {
+		t.Error("a person's chat twenty minutes on was folded")
+	}
+	if !coldPastItsBudget(big, 200_000, now, false) {
+		t.Error("a run nobody sent, twenty minutes on, was not folded")
 	}
 }
 
@@ -1014,15 +1061,15 @@ func TestAColdChatPastItsBudgetIsFolded(t *testing.T) {
 	now := time.Now()
 	big := msgsOf(60000, 60000)
 	big = append(big, ChatMessage{Role: "assistant", Content: "a reply", Created: now.Add(-time.Hour)}, ChatMessage{Role: "user", Content: "back again"})
-	if !coldPastItsBudget(big, 200_000, now) {
+	if !coldPastItsBudget(big, 200_000, now, false) {
 		t.Error("a cold chat past its budget should be folded for the turn")
 	}
 	big[len(big)-2].Created = now.Add(-time.Minute)
-	if coldPastItsBudget(big, 200_000, now) {
+	if coldPastItsBudget(big, 200_000, now, false) {
 		t.Error("a warm chat goes whole")
 	}
 	small := []ChatMessage{{Role: "user", Content: "q"}, {Role: "assistant", Content: "a", Created: now.Add(-time.Hour)}}
-	if coldPastItsBudget(small, 200_000, now) {
+	if coldPastItsBudget(small, 200_000, now, false) {
 		t.Error("a cold chat within its budget goes whole")
 	}
 }

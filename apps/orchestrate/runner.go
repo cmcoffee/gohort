@@ -2457,6 +2457,9 @@ func (pr *planRun) finish() (steps []PlanStep, question, directReply string, err
 func (pr *planRun) loopConfig() AgentLoopConfig {
 	t := pr.t
 	return t.withLoopBase(AgentLoopConfig{
+		// A web turn its person sent: they are likely to answer, maybe after
+		// a pause, so the conversation is cached an hour (core cachePlanForCall).
+		PersonTurn: t.attended,
 		// A machine step's reply_with: the reply IS the text, and no model runs.
 		// Empty on every other turn.
 		PreEmptedReply: pr.relay,

@@ -264,7 +264,7 @@ func (c *bedrockRuntimeClient) buildBody(ctx context.Context, messages []Message
 	if err != nil {
 		return nil, err
 	}
-	plan := cachePlanForCall(ctx, len(cfg.Tools), len(msgs))
+	plan := cachePlanForCall(ctx, len(cfg.Tools), len(msgs), cfg.PersonTurn)
 	addCacheBreakpoint(msgs, plan.tail)
 	thinking, outCfg, maxTokens := anthThinkingFor(cfg, cfg.MaxTokens)
 	return json.Marshal(bedrockInvokeRequest{
