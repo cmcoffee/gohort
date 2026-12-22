@@ -3438,6 +3438,8 @@ input[type="checkbox"].ui-input { width: auto; }
 .ui-display-row-block {
   flex-direction: column; align-items: stretch; gap: 0.35rem;
 }
+/* A block's label with its Copy button at the far end. */
+.ui-display-block-head { display: flex; align-items: center; justify-content: space-between; gap: 0.5rem; }
 .ui-display-value-block {
   margin: 0; padding: 0.5rem 0.65rem;
   background: var(--bg-0); border: 1px solid var(--border); border-radius: 4px;

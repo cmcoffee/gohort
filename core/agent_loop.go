@@ -3001,7 +3001,7 @@ func (lr *loopRun) finalRoundTextToolCall() loopAction {
 			Reasoning: lr.rs.resp.Reasoning,
 			ToolCalls: lr.rs.resp.ToolCalls,
 		}
-	} else if strings.Contains(lr.rs.resp.Content, "<function=") || strings.Contains(lr.rs.resp.Content, "<tool_call>") {
+	} else if toolCallMarkupLeft(lr.rs.resp.Content) {
 		// Orphaned XML — the model emitted a tool-call attempt
 		// but the name didn't resolve (typo, hallucinated tool
 		// name like "run_shell_command" instead of "run_local").
@@ -3243,31 +3243,8 @@ func (lr *loopRun) finalRoundToolMentionGuard() loopAction {
 	// mean to, answer directly" out. Flip the const to disable if it
 	// ever proves noisy.
 	const toolMentionCorrection = true
-	// Full-reply gate (double-emit prevention). This correction fires by
-	// re-prompting, and re-prompting a round whose content ALREADY
-	// streamed to the client makes the retry stream a SECOND time — the
-	// "...What API?" + "Fair point, I was just describing..." double. That's
-	// only worth the risk when the round is a genuine PREAMBLE ("Let me
-	// get_joke") that plausibly meant to fire the tool. When the content
-	// is a full reply that merely MENTIONS a tool in passing, it's
-	// exposition, not a missed call — a complete answer never needed a
-	// tool to exist, so re-prompting can only produce restated noise.
-	// Gate on the same lead-in/full-answer cutoff the runner uses for
-	// the analogous mis-emit case (leadInMaxLen, 600): only nudge when
-	// the visible reply is short enough to be a lead-in. Source-side and
-	// lossless — a skipped correction leaves the full answer standing.
-	const noArgCorrectionMaxContentLen = 600
-	contentIsPreamble := len(strings.TrimSpace(lr.rs.resp.Content)) <= noArgCorrectionMaxContentLen
-	if toolMentionCorrection && contentIsPreamble && !lr.cfg.DisableToolMentionCorrection && !lr.toolFiredThisTurn {
-		name, needsArgs := mentionedUncalledTool(lr.rs.resp.Content, lr.handlers, lr.toolDefs)
-		// A tool that already ran in this conversation, named in a reply
-		// that does not lead into running it, is the work being described
-		// ("tonight's weather work was mostly fetch_url"), not a call that
-		// went missing. Corrected, the retry answered a note the person
-		// never saw.
-		if name != "" && toolRanEarlier(lr.history, name) && !leadsIntoTool(lr.rs.resp.Content, name) {
-			name = ""
-		}
+	if toolMentionCorrection && !lr.cfg.DisableToolMentionCorrection {
+		name, needsArgs := lr.toolMentionTrips(lr.rs.resp.Content)
 		if name != "" && !(lr.corrections.available(correctionToolMention) && lr.round < lr.maxRounds) {
 			lr.noteUncorrected(correctionToolMention, "The reply again named a tool in prose without calling it; no further re-prompt was left to spend.")
 		} else if name != "" && lr.guardActs(correctionToolMention) {
@@ -3389,7 +3366,7 @@ func (lr *loopRun) finalRoundStallGuards() loopAction {
 	stalledOnErrors := lr.cumulativeToolErrors > 0 && !recovered && (len(trimmedContent) < 30 || promised)
 	// A promise to report back later is backed only by a job actually running
 	// in the background; with none, earlier tool work does not cover it.
-	stalledOnNothing := promised && (!lr.toolFiredThisTurn || ((promiseIsForNow(trimmedContent) || promisesALaterReport(trimmedContent)) && !lr.cfg.backgrounded()))
+	stalledOnNothing := lr.promiseStalls(trimmedContent)
 	gaveUp := roundsLeft >= 5 && (stalledOnErrors || stalledOnNothing)
 	// Two guards, not one. With errors pending it is the give-up guard; a
 	// promise with nothing errored and nothing called is "Promises an action

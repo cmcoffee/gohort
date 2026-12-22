@@ -22,6 +22,7 @@ import (
 	"html"
 	"net/http"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -433,10 +434,26 @@ type replyGuardRow struct {
 	Suggest string `json:"suggest,omitempty"`
 	Last    string `json:"last,omitempty"`
 	Samples string `json:"samples,omitempty"`
+	// Cases is the misfires among the samples as known replies, ready to
+	// paste into a built-in guard's list (guardCaseLiteral).
+	Cases string `json:"cases,omitempty"`
 }
 
 // guardMisfireWarning is the row's warning when most of a guard's recent
 // corrections whose turn has ended look like misfires, at least two of them.
+// guardCaseLiteral is a misfired sample as a known reply for its guard: the
+// literal a built-in guard's case list takes (guardCase in core's
+// agent_loop_replyguards_cases_test.go), with Trips false. A sample keeps the
+// reply's last part only, and not what ran before it, so the title says when
+// the start is missing and the comment asks for the rest.
+func guardCaseLiteral(model string, smp replyguard.Sample) string {
+	title := fmt.Sprintf("misfired on %s, %s (%s)", model, smp.At.Format("2006-01-02"), smp.Outcome)
+	if strings.HasPrefix(smp.Text, "...") {
+		title += ", the reply's end only"
+	}
+	return fmt.Sprintf("{Title: %s, Trips: false,\n\tReply: %s},\n", strconv.Quote(title), strconv.Quote(smp.Text))
+}
+
 func guardMisfireWarning(misfired, judged int) string {
 	if misfired < 2 || misfired*2 < judged {
 		return ""
@@ -552,7 +569,7 @@ func (T *OrchestrateApp) handleReplyGuards(c *jsonapi.Call) (any, error) {
 					row.Warning = fmt.Sprintf("Set on %s; the %s is now %s. Review it, or Remove to follow All tiers.", own.SetOn, scope, model)
 				}
 			}
-			var b strings.Builder
+			var b, cases strings.Builder
 			var last time.Time
 			judged := 0
 			for _, st := range stats {
@@ -582,6 +599,9 @@ func (T *OrchestrateApp) handleReplyGuards(c *jsonapi.Call) (any, error) {
 							row.Misfired++
 						}
 					}
+					if !g.Authored && replyguard.Misfire(smp.Outcome) {
+						cases.WriteString(guardCaseLiteral(st.Model, smp))
+					}
 					fmt.Fprintf(&b, "[%s, %s, %s]\n%s\n", smp.At.Local().Format("Jan 2 15:04"), st.Model, tag, smp.Text)
 					if smp.After != "" && smp.Outcome != replyguard.OutcomeUnchanged {
 						fmt.Fprintf(&b, "  then sent: %s\n", smp.After)
@@ -605,6 +625,11 @@ func (T *OrchestrateApp) handleReplyGuards(c *jsonapi.Call) (any, error) {
 				row.Suggest = guardTripSuggestion(eff.OnTrip, judged, row.Misfired, row.Agreed, row.Stood, row.Unbacked)
 			}
 			row.Samples = strings.TrimSpace(b.String())
+			if cases.Len() > 0 {
+				row.Cases = "// " + g.ID + ": replies it caught that were fine. Add them to its list in\n" +
+					"// core/agent_loop_replyguards_cases_test.go, with what ran before each if the\n" +
+					"// guard reads it (Earlier, ToolsRan), and fix the guard until they pass.\n" + cases.String()
+			}
 			rows = append(rows, row)
 		}
 	}
@@ -864,6 +889,7 @@ func replyGuardControls() []ui.Component {
 					{Label: "When it was asked first", Field: "asks"},
 					{Label: "When it fires", Field: "fires", Block: true},
 					{Label: "Recent replies it caught, and what each came to", Field: "samples", Block: true},
+					{Label: "Its misfires as test cases, so the guard can be fixed and stay fixed", Field: "cases", Block: true, Copy: true, HideEmpty: true},
 				}}),
 			},
 			// Under the guard's three rows, in its card, since it acts on the

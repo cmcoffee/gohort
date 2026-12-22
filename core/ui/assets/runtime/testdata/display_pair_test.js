@@ -16,6 +16,7 @@ function mkNode(cls) {
     classList: { _s: (cls || '').split(' ').filter(Boolean),
       contains: function(c) { return this._s.indexOf(c) >= 0; } },
     setAttribute: function(k, v) { this._attrs[k] = v; },
+    addEventListener: function(ev, fn) { this['on' + ev] = fn; },
     appendChild: function(k) { this._kids.push(k); return k; },
   };
   return n;
@@ -34,11 +35,13 @@ function fmt(v) { return v == null ? '' : String(v); }
 
 // Pull uiDisplayPair (and its lookup dependency) out of the fragment.
 var sandbox = { el: el, fmt: fmt };
+var toasts = [], copied = [];
+var nav = { clipboard: { writeText: function(t) { copied.push(t); return { then: function(f) { f(); return { catch: function() {} }; } }; } } };
 var body = src.slice(src.indexOf('function lookup(obj, path)'));
 body = body.slice(0, body.indexOf('function showToast('));
-new Function('el', 'fmt', 'window', 'requestAnimationFrame',
+new Function('el', 'fmt', 'window', 'requestAnimationFrame', 'showToast', 'navigator',
   body + '; this.lookup = lookup; this.uiDisplayPair = uiDisplayPair; this.uiKeepBlockScroll = uiKeepBlockScroll;')
-  .call(sandbox, el, fmt, {}, function(f) { f(); });
+  .call(sandbox, el, fmt, {}, function(f) { f(); }, function(m) { toasts.push(m); }, nav);
 var uiDisplayPair = sandbox.uiDisplayPair;
 var uiKeepBlockScroll = sandbox.uiKeepBlockScroll;
 
@@ -96,6 +99,22 @@ var fw = mkNode();
 uiDisplayPair(fw, { lines: 'one\ntwo' }, { label: 'Doing', field: 'lines', block: true, follow: true });
 var fpre = fw._kids[0]._kids[1];
 ok(fpre && fpre._attrs['data-pair'] === 'lines' && fpre._attrs['data-follow'] === '1', 'a follow block carries data-pair and data-follow');
+
+// A copy pair carries a Copy button by its label that copies the block's
+// text; an empty one has nothing to copy and no button.
+var cw = mkNode();
+uiDisplayPair(cw, { snippet: '{Title: "x", Trips: false}' }, { label: 'Cases', field: 'snippet', block: true, copy: true });
+var chead = cw._kids[0]._kids[0];
+var cbtn = chead.classList.contains('ui-display-block-head') && chead._kids[1];
+ok(cbtn && cbtn.textContent === 'Copy', 'a copy block has a Copy button by its label');
+if (cbtn) cbtn.onclick();
+ok(copied[0] === '{Title: "x", Trips: false}' && toasts[0] === 'Copied.', 'Copy copies the block text: ' + JSON.stringify(copied));
+var ce = mkNode();
+uiDisplayPair(ce, { snippet: '' }, { label: 'Cases', field: 'snippet', block: true, copy: true });
+ok(!ce._kids[0]._kids[0].classList.contains('ui-display-block-head'), 'an empty copy block has no button');
+var cn = mkNode();
+uiDisplayPair(cn, { snippet: 'x' }, { label: 'Cases', field: 'snippet', block: true });
+ok(!cn._kids[0]._kids[0].classList.contains('ui-display-block-head'), 'a block without copy has no button');
 
 // A redraw keeps the reader's place: a follow block at its end goes to the new
 // end, one scrolled up stays put, a plain block keeps its offset.

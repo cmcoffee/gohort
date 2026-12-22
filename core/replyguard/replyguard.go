@@ -701,9 +701,12 @@ func ClassifyOutcome(caught, after string, toolRan bool) string {
 
 // answeredNoteRE is how a reply to a correction reads, in the words these
 // replies used: "Nothing is stopping me, there's simply nothing left to run",
-// "Nothing's pending", "the line was conditional", "no tool call to make".
-// The person never saw the correction, so to them it answers nothing.
-var answeredNoteRE = regexp.MustCompile(`\b(?:nothing(?: is|'s) (?:stopping|pending|blocking|left)|nothing (?:left )?to (?:run|do|execute|call)|no (?:background )?(?:job|task|work) (?:is |left )?(?:in flight|pending|running)|no tool call to make|(?:was|were) (?:only )?conditional|no action (?:is )?(?:needed|required|pending)|not (?:a |an )?(?:task|promise) i was (?:about|going) to)\b`)
+// "Nothing's pending", "the line was conditional", "no tool call to make",
+// and after a tool-mention correction "Nothing new ran for that one", "I was
+// just describing", "I didn't mean to call it". The person never saw the
+// correction, so to them it answers nothing. Narrow on purpose: "nothing ran
+// overnight" is an answer about a system, so only "nothing new ran" counts.
+var answeredNoteRE = regexp.MustCompile(`\b(?:nothing(?: is|'s) (?:stopping|pending|blocking|left)|nothing (?:left )?to (?:run|do|execute|call)|no (?:background )?(?:job|task|work) (?:is |left )?(?:in flight|pending|running)|no tool call to make|(?:was|were) (?:only )?conditional|no action (?:is )?(?:needed|required|pending)|not (?:a |an )?(?:task|promise) i was (?:about|going) to|nothing new (?:ran|was run|got run)|i was (?:just|only) (?:describing|explaining|mentioning|referring to)|(?:didn't|did not) mean to (?:call|run|use))\b`)
 
 func answersTheNote(reply string) bool {
 	return answeredNoteRE.MatchString(strings.ToLower(strings.ReplaceAll(reply, "\u2019", "'")))

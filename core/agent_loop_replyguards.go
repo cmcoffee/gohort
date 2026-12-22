@@ -1119,14 +1119,7 @@ var continuationWords = map[string]bool{
 // can be the model's own sentence carrying on. Struck, not erased, so the
 // reader sees what was taken back.
 func (lr *loopRun) finalRoundRoleBreak() loopAction {
-	if lr.truncatedLead.Len() > 0 {
-		return actNone
-	}
-	n := len(lr.history)
-	if n < 2 || lr.history[n-2].Role != "user" || strings.HasPrefix(lr.history[n-2].Content, frameworkNoticeTag) {
-		return actNone
-	}
-	if !continuesUsersMessage(lr.rs.resp.Content, lr.history[n-2].Content) {
+	if !lr.roleBreakTrips() {
 		return actNone
 	}
 	lr.noteUncorrected(correctionRoleBreak, "The reply again carried on the user's message in their voice instead of answering it. Delivered as written.")
@@ -1141,7 +1134,7 @@ func (lr *loopRun) finalRoundRoleBreak() loopAction {
 	// Its words leave the model's view entirely. They are an invented request
 	// in the user's voice, and kept, even as its own, the model later took
 	// one up as the user's ask and worked on it.
-	lr.history = lr.history[:n-1]
+	lr.history = lr.history[:len(lr.history)-1]
 	lr.history = append(lr.history, Message{
 		Role:    "user",
 		Content: frameworkNoticeTag + lr.guardNote(correctionRoleBreak, noteRoleBreak),
@@ -1307,6 +1300,71 @@ func init() {
 	} {
 		replyguard.Register(g)
 	}
+}
+
+// toolMentionTrips is the tool-mention guard's decision on a reply: the tool
+// it names and makes no call to, "" when the guard leaves it alone. The
+// loop's verdict is this; the guard's known replies are checked against it
+// (agent_loop_replyguards_cases_test.go).
+//
+// Only a reply short enough to be a lead-in (leadInMaxLen, 600, the cutoff
+// the runner uses for the same mis-emit): re-prompting a round whose content
+// already streamed makes the retry stream a second time, the "...What API?"
+// then "Fair point, I was just describing..." double. That is worth the risk
+// only when the round is a preamble ("Let me get_joke") that plausibly meant
+// to run the tool; a full answer that mentions a tool in passing is
+// exposition, and a skipped correction leaves it standing. Only when no tool
+// fired this turn.
+func (lr *loopRun) toolMentionTrips(content string) (name string, needsArgs bool) {
+	const noArgCorrectionMaxContentLen = 600
+	if len(strings.TrimSpace(content)) > noArgCorrectionMaxContentLen || lr.toolFiredThisTurn {
+		return "", false
+	}
+	name, needsArgs = mentionedUncalledTool(content, lr.handlers, lr.toolDefs)
+	// A tool that already ran in this conversation, named in a reply that
+	// does not lead into running it, is the work being described ("tonight's
+	// weather work was mostly fetch_url"), not a call that went missing.
+	// Corrected, the retry answered a note the person never saw.
+	if name != "" && toolRanEarlier(lr.history, name) && !leadsIntoTool(content, name) {
+		return "", false
+	}
+	return name, needsArgs
+}
+
+// promiseStalls is the action-promise guard's decision on a reply: it ends on
+// a promise to act (replyStalledOnAPromise) and nothing backs it. A promise
+// with no tool called this turn is backed by nothing; after tools ran, a
+// promise for now ("let me") or to report back later is backed only by a job
+// running in the background. The loop adds its own gates (rounds to spare,
+// no errors pending, which is the give-up guard's) around this; the guard's
+// known replies are checked against it.
+func (lr *loopRun) promiseStalls(content string) bool {
+	if !replyStalledOnAPromise(content) {
+		return false
+	}
+	return !lr.toolFiredThisTurn || ((promiseIsForNow(content) || promisesALaterReport(content)) && !lr.cfg.backgrounded())
+}
+
+// roleBreakTrips is the role-break guard's decision: the reply carries on the
+// person's last message in their voice instead of answering it. Not after a
+// truncated lead (the reply is a continuation by design), and only against a
+// message the person wrote, never a framework notice.
+func (lr *loopRun) roleBreakTrips() bool {
+	if lr.truncatedLead.Len() > 0 {
+		return false
+	}
+	n := len(lr.history)
+	if n < 2 || lr.history[n-2].Role != "user" || strings.HasPrefix(lr.history[n-2].Content, frameworkNoticeTag) {
+		return false
+	}
+	return continuesUsersMessage(lr.rs.resp.Content, lr.history[n-2].Content)
+}
+
+// toolCallMarkupLeft is the orphaned-markup guard's decision on a reply that
+// carried no call a known tool parsed from: tool-call markup is left in it, an
+// attempt at a call whose name did not resolve.
+func toolCallMarkupLeft(content string) bool {
+	return strings.Contains(content, "<function=") || strings.Contains(content, "<tool_call>")
 }
 
 // replyGuardModel names the model whose reply the guards are judging.

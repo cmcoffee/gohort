@@ -1,10 +1,14 @@
 package orchestrate
 
 import (
+	"go/ast"
+	"go/parser"
+	"go/types"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -269,5 +273,54 @@ func TestAReplyCheckChangeIsInTheActivityLog(t *testing.T) {
 		if !strings.Contains(all, want) {
 			t.Errorf("missing %q in:\n%s", want, all)
 		}
+	}
+}
+
+// A misfire on a built-in guard is offered as a known reply for its case
+// list: valid Go of the case's shape, Trips false, the reply as caught. A
+// correction that worked is not offered.
+func TestAMisfireIsOfferedAsAKnownReply(t *testing.T) {
+	replyguard.SetStore(&DBase{Store: kvlite.MemStore()})
+	defer replyguard.SetStore(nil)
+	caught := "Tonight's weather work was mostly fetch_url, not \"inference\"."
+	sid := replyguard.RecordSample("tool-mention", "worker", "model-a", caught, true)
+	replyguard.Outcome("tool-mention", "model-a", sid, "Nothing new ran for that one.", false)
+	good := replyguard.RecordSample("tool-mention", "worker", "model-a", "Let me fetch_url the report.", true)
+	replyguard.Outcome("tool-mention", "model-a", good, "Here it is.", true)
+
+	out, err := (&OrchestrateApp{}).handleReplyGuards(&jsonapi.Call{W: httptest.NewRecorder(), R: httptest.NewRequest(http.MethodGet, "/x", nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var row replyGuardRow
+	for _, r := range out.(map[string]any)["records"].([]replyGuardRow) {
+		if r.Key == "tool-mention|"+replyguard.AllTiers {
+			row = r
+		}
+	}
+	if row.Cases == "" {
+		t.Fatal("the misfire was not offered as a case")
+	}
+	if strings.Contains(row.Cases, "Let me fetch_url") {
+		t.Error("a correction that worked was offered as a reply to leave alone")
+	}
+	var lits []string
+	for _, l := range strings.Split(row.Cases, "\n") {
+		if !strings.HasPrefix(l, "//") {
+			lits = append(lits, l)
+		}
+	}
+	expr, err := parser.ParseExpr("[]struct{Title string; Trips bool; Reply string}{" + strings.Join(lits, "\n") + "}")
+	if err != nil {
+		t.Fatalf("not Go of the case's shape: %v\n%s", err, row.Cases)
+	}
+	lit := expr.(*ast.CompositeLit).Elts[0].(*ast.CompositeLit)
+	fields := map[string]string{}
+	for _, e := range lit.Elts {
+		kv := e.(*ast.KeyValueExpr)
+		fields[kv.Key.(*ast.Ident).Name] = types.ExprString(kv.Value)
+	}
+	if reply, _ := strconv.Unquote(fields["Reply"]); reply != caught || fields["Trips"] != "false" {
+		t.Errorf("case = %v", fields)
 	}
 }

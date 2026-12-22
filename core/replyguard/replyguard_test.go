@@ -258,6 +258,13 @@ func TestACorrectionIsJudgedByWhatItCameTo(t *testing.T) {
 		{"Nothing's pending. The picture went out with my last message and there's no job left in flight.", false, OutcomeAnswered},
 		{"The \"I'll reroll it\" line was conditional on you asking.", false, OutcomeAnswered},
 		{"The tag is in the corner now; it rendered small.", false, OutcomeRewritten},
+		// After the tool-mention guard misfired on 2026-12-21.
+		{"Nothing new ran for that one: the numbers were from the earlier fetch.", false, OutcomeAnswered},
+		{"Fair point, I was just describing the earlier fetch_url work.", false, OutcomeAnswered},
+		{"I didn't mean to call it; the forecast I gave stands.", false, OutcomeAnswered},
+		// Answers about a system that use the same words are rewrites.
+		{"Nothing ran overnight: the cron job was disabled on Friday.", false, OutcomeRewritten},
+		{"Nothing new on the dashboard since this morning.", false, OutcomeRewritten},
 	} {
 		if got := ClassifyOutcome(caught, c.after, c.toolRan); got != c.want {
 			t.Errorf("%q: %s, want %s", c.after, got, c.want)

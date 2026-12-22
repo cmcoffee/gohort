@@ -2612,11 +2612,13 @@
 
     // A BLOCK pair: multi-line content on its own row, under the label.
     if (p.block || p.code) {
-      var rowB = el('div', {class: 'ui-display-row ui-display-row-block'}, [
-        el('span', {class: 'ui-display-label'}, [p.label]),
-      ]);
       var pre = el('pre', {class: 'ui-display-value-block'});
       pre.textContent = (value == null || value === '') ? '' : String(value);
+      var head = el('span', {class: 'ui-display-label'}, [p.label]);
+      if (p.copy && pre.textContent) {
+        head = el('div', {class: 'ui-display-block-head'}, [head, uiCopyButton(pre)]);
+      }
+      var rowB = el('div', {class: 'ui-display-row ui-display-row-block'}, [head]);
       // Named, so a panel that redraws can put the reader back where they
       // were (uiKeepBlockScroll); follow pins it to the newest line.
       pre.setAttribute('data-pair', p.field || p.label || '');
@@ -2635,6 +2637,33 @@
       el('span', {class: 'ui-display-label'}, [p.label]),
       el('span', {class: cls}, [value]),
     ]));
+  }
+
+  // uiCopyButton is a compact Copy button for the text of el: the async
+  // clipboard where the page may use it, else the text selected and copied.
+  function uiCopyButton(src) {
+    var b = el('button', {type: 'button', class: 'ui-row-btn compact'}, ['Copy']);
+    b.addEventListener('click', function() {
+      var text = src.textContent || '';
+      var done = function() { showToast('Copied.'); };
+      var bySelection = function() {
+        var r = document.createRange();
+        r.selectNodeContents(src);
+        var sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(r);
+        try {
+          if (document.execCommand('copy')) { done(); return; }
+        } catch (_) {}
+        showToast('Copy failed: the text is selected, copy it by hand.');
+      };
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(done).catch(bySelection);
+      } else {
+        bySelection();
+      }
+    });
+    return b;
   }
 
   // Exported as window.uiToast so an APP can raise one. It was a prelude

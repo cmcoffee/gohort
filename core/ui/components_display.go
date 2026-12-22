@@ -39,6 +39,9 @@ type DisplayPair struct {
 	// newlines and scroll horizontally on overflow — script bodies,
 	// pipeline step dumps, full command_templates. Implies Mono.
 	Block bool `json:"block,omitempty"`
+	// Copy puts a Copy button by a Block pair's label that copies its value,
+	// for text meant to be pasted elsewhere (a command, a snippet).
+	Copy bool `json:"copy,omitempty"`
 	// Code says the value is code, and what kind ("shell command template",
 	// "Python", "a diff"): the block carries a Code Review button that opens
 	// a plain-words reading of it (window.uiCodeReview). Implies Block.
