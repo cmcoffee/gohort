@@ -976,6 +976,7 @@ func (lr *loopRun) exit(resp *Response, history []Message, err error) loopAction
 	if err == nil {
 		lr.guardOutgoing(resp)
 		lr.settleGuardOutcomes(resp)
+		lr.countGuardTurn(resp)
 	}
 	lr.ret = loopResult{resp, history, err}
 	return actReturn

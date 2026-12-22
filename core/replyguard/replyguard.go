@@ -89,6 +89,9 @@ const (
 	legacyModes   = "reply_guard_modes" // per-model modes, before tiers
 	statsTable    = "reply_guard_stats"
 	tiersTable    = "reply_guard_tiers"
+	// turnsTable keeps each tier's runs per model and the guards' firings
+	// over those same runs (TurnTally).
+	turnsTable = "reply_guard_turns"
 	// maxSamples is how many recent replies a guard keeps per model: enough to
 	// judge whether it is catching the right thing, not a log.
 	maxSamples = 8
@@ -581,6 +584,77 @@ func CurrentModel(tier string) string {
 	return current[NormalizeTier(tier)]
 }
 
+// TurnTally is one tier's agent runs on one model, and how often each guard
+// fired over those same runs, counted from Since. A guard's Stat counts from
+// its first firing ever, long before runs were counted, so a rate is taken
+// from here: firings over the runs they happened in.
+type TurnTally struct {
+	Tier  string         `json:"tier"`
+	Model string         `json:"model"`
+	Turns int            `json:"turns"`
+	Fired map[string]int `json:"fired,omitempty"`
+	Since time.Time      `json:"since"`
+	Last  time.Time      `json:"last"`
+}
+
+// CountTurn records an agent run that ended with a reply from model serving
+// tier, and notes the model as the tier's current one (NoteModel), so a
+// change of model is seen on the next run rather than the next firing.
+func CountTurn(tier, model string) {
+	NoteModel(tier, model)
+	tier, model = NormalizeTier(tier), NormalizeModel(model)
+	if tier == "" || model == "unknown" {
+		return
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if store == nil {
+		return
+	}
+	updateTallyLocked(tier, model, func(t *TurnTally) { t.Turns++ })
+}
+
+// updateTallyLocked applies f to the tally of tier and model, starting one.
+func updateTallyLocked(tier, model string, f func(*TurnTally)) {
+	k := tier + "|" + model
+	now := time.Now()
+	var t TurnTally
+	if !store.Get(turnsTable, k, &t) || t.Model == "" {
+		t = TurnTally{Tier: tier, Model: model, Since: now}
+	}
+	f(&t)
+	t.Last = now
+	store.Set(turnsTable, k, t)
+}
+
+// ModelChangeOn is the tally of the model a tier runs now (cur) and of the
+// one it ran before (old: the most recently used other model on the tier).
+// ok is false until the tier has run on two models since runs were counted.
+func ModelChangeOn(tier string) (old, cur TurnTally, ok bool) {
+	tier = NormalizeTier(tier)
+	mu.Lock()
+	defer mu.Unlock()
+	loadSettingsLocked()
+	now := current[tier]
+	if store == nil || tier == "" || now == "" {
+		return old, cur, false
+	}
+	var haveCur, haveOld bool
+	for _, k := range store.Keys(turnsTable) {
+		var t TurnTally
+		if !store.Get(turnsTable, k, &t) || t.Tier != tier {
+			continue
+		}
+		switch {
+		case t.Model == now:
+			cur, haveCur = t, true
+		case !haveOld || t.Last.After(old.Last):
+			old, haveOld = t, true
+		}
+	}
+	return old, cur, haveCur && haveOld
+}
+
 // Record tallies one firing: acted when the guard corrected the reply, not
 // when it only recorded it in shadow mode. The reply's tail is kept as a
 // sample, and the tier the model was serving is noted with it.
@@ -601,6 +675,14 @@ func RecordSample(id, tier, model, reply string, acted bool) string {
 	st.ID, st.Model = id, model
 	if t := NormalizeTier(tier); t != "" {
 		st.Tier = t
+		if model != "unknown" {
+			updateTallyLocked(t, model, func(tt *TurnTally) {
+				if tt.Fired == nil {
+					tt.Fired = map[string]int{}
+				}
+				tt.Fired[id]++
+			})
+		}
 	}
 	if acted {
 		st.Acted++

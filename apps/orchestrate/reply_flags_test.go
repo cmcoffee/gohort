@@ -324,3 +324,124 @@ func TestAMisfireIsOfferedAsAKnownReply(t *testing.T) {
 		t.Errorf("case = %v", fields)
 	}
 }
+
+// After a tier changes model, a guard's row compares its firings per 100 runs
+// on the two, once each has 20 runs; it suggests Shadow when most recent
+// corrections on the new model misfired, and for a judge (a call per check)
+// that has gone quiet. Never with too few runs, and never Shadow for a guard
+// not on.
+func TestAGuardRowComparesATiersModels(t *testing.T) {
+	tally := func(model string, runs, fired int) replyguard.TurnTally {
+		return replyguard.TurnTally{Tier: "worker", Model: model, Turns: runs, Fired: map[string]int{"g": fired}}
+	}
+	plain := replyguard.Guard{ID: "g"}
+	judge := replyguard.Guard{ID: "g", Judge: true}
+	for _, c := range []struct {
+		name            string
+		g               replyguard.Guard
+		mode            replyguard.Mode
+		old, cur        replyguard.TurnTally
+		judged, misfire int
+		want            []string
+		none            bool
+	}{
+		{name: "too few on the new model", g: plain, mode: replyguard.On, old: tally("a", 200, 4), cur: tally("b", 19, 6), none: true},
+		{name: "too few on the old model", g: plain, mode: replyguard.On, old: tally("a", 10, 4), cur: tally("b", 100, 6), none: true},
+		{name: "rates", g: plain, mode: replyguard.On, old: tally("a", 200, 4), cur: tally("b", 100, 14),
+			want: []string{"On b it fires 14.0 per 100 runs; 2.0 per 100 on a."}},
+		{name: "misfiring on the new model", g: plain, mode: replyguard.On, old: tally("a", 200, 4), cur: tally("b", 100, 14), judged: 7, misfire: 5,
+			want: []string{"5 of its last 7 corrections on b misfired: consider Shadow on the worker."}},
+		{name: "misfiring, already shadowed", g: plain, mode: replyguard.Shadow, old: tally("a", 200, 4), cur: tally("b", 100, 14), judged: 7, misfire: 5,
+			want: []string{"5 of its last 7 corrections on b misfired."}},
+		{name: "half is not most", g: plain, mode: replyguard.On, old: tally("a", 200, 4), cur: tally("b", 100, 14), judged: 6, misfire: 3,
+			want: []string{"per 100 on a."}},
+		{name: "two misfires are not a pattern", g: plain, mode: replyguard.On, old: tally("a", 200, 4), cur: tally("b", 100, 14), judged: 2, misfire: 2,
+			want: []string{"per 100 on a."}},
+		{name: "a judge gone quiet", g: judge, mode: replyguard.On, old: tally("a", 200, 4), cur: tally("b", 300, 0),
+			want: []string{"Has not fired in 300 runs on b (2.0 per 100 on a).", "consider Shadow on the worker"}},
+		{name: "a plain guard gone quiet", g: plain, mode: replyguard.On, old: tally("a", 200, 4), cur: tally("b", 300, 0),
+			want: []string{"Has not fired in 300 runs on b"}},
+		{name: "quiet, not for long", g: judge, mode: replyguard.On, old: tally("a", 200, 4), cur: tally("b", 299, 0), none: true},
+		{name: "quiet on both", g: judge, mode: replyguard.On, old: tally("a", 200, 0), cur: tally("b", 400, 0), none: true},
+	} {
+		got := guardModelChangeNote(c.g, "worker", c.mode, c.old, c.cur, c.judged, c.misfire)
+		if c.none {
+			if got != "" {
+				t.Errorf("%s: %q, want nothing", c.name, got)
+			}
+			continue
+		}
+		for _, w := range c.want {
+			if !strings.Contains(got, w) {
+				t.Errorf("%s: %q, want it to say %q", c.name, got, w)
+			}
+		}
+		if strings.Contains(got, "misfired") != (c.judged >= 3 && c.misfire*2 > c.judged) {
+			t.Errorf("%s: misfire part wrong: %q", c.name, got)
+		}
+		if strings.Contains(got, "consider Shadow") && c.mode != replyguard.On {
+			t.Errorf("%s: Shadow suggested for a guard not on: %q", c.name, got)
+		}
+		if !c.g.Judge && strings.Contains(got, "Has not fired") && strings.Contains(got, "Shadow") {
+			t.Errorf("%s: a quiet guard that costs nothing was offered Shadow: %q", c.name, got)
+		}
+	}
+}
+
+// The console shows the comparison on the tier's row, from the runs counted.
+func TestTheConsoleShowsATiersModelChange(t *testing.T) {
+	replyguard.SetStore(&DBase{Store: kvlite.MemStore()})
+	defer replyguard.SetStore(nil)
+	for i := 0; i < 40; i++ {
+		replyguard.CountTurn(replyguard.Worker, "model-a")
+	}
+	replyguard.RecordSample("tool-mention", replyguard.Worker, "model-a", "x", true)
+	for i := 0; i < 20; i++ {
+		replyguard.CountTurn(replyguard.Worker, "model-b")
+	}
+	for i := 0; i < 3; i++ {
+		replyguard.RecordSample("tool-mention", replyguard.Worker, "model-b", "x", true)
+	}
+	// Misfires on the old model are the old model's: the new one's note does
+	// not count them.
+	for i := 0; i < 3; i++ {
+		sid := replyguard.RecordSample("tool-mention", replyguard.Worker, "model-a", "same reply", true)
+		replyguard.Outcome("tool-mention", "model-a", sid, "same reply", false)
+	}
+	out, err := (&OrchestrateApp{}).handleReplyGuards(&jsonapi.Call{W: httptest.NewRecorder(), R: httptest.NewRequest(http.MethodGet, "/x", nil)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]replyGuardRow{}
+	for _, r := range out.(map[string]any)["records"].([]replyGuardRow) {
+		rows[r.Key] = r
+	}
+	if got := rows["tool-mention|worker"].Change; !strings.Contains(got, "On model-b it fires 15.0 per 100 runs; 10.0 per 100 on model-a.") || strings.Contains(got, "misfired") {
+		t.Errorf("worker row: %q", got)
+	}
+	if rows["tool-mention|lead"].Change != "" || rows["tool-mention|"+replyguard.AllTiers].Change != "" {
+		t.Error("only the tier that changed model compares")
+	}
+}
+
+// A guard an app registers is accounted for as core's are: core's own are
+// proved by known replies in core (agent_loop_replyguards_cases_test.go),
+// which cannot see a guard registered here, so this says what each of these
+// decides from.
+func TestAppReplyGuardsSayWhatTheyDecideFrom(t *testing.T) {
+	notByWording := map[string]string{
+		earlyAnswerGuard: "decided by the length of text written beside a tool call",
+	}
+	core, err := os.ReadFile("../../core/agent_loop_replyguards.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, g := range replyguard.Guards() {
+		if g.Authored || strings.Contains(string(core), `"`+g.ID+`"`) {
+			continue
+		}
+		if _, ok := notByWording[g.ID]; !ok {
+			t.Errorf("%s is registered outside core with no known replies and no reason: add it here with what it decides from, or give it cases", g.ID)
+		}
+	}
+}

@@ -2,8 +2,10 @@ package replyguard
 
 import (
 	"encoding/json"
+	"sort"
 	"strings"
 	"testing"
+	"time"
 )
 
 // memStore is a JSON round-tripping map, the way the real store encodes.
@@ -28,6 +30,7 @@ func (m memStore) Keys(table string) []string {
 	for k := range m[table] {
 		out = append(out, k)
 	}
+	sort.Strings(out) // a fixed order, so a test can put the answer last
 	return out
 }
 
@@ -372,5 +375,64 @@ func TestWhatTheModelSaidWhenAskedIsTallied(t *testing.T) {
 	}
 	if !Misfire(OutcomeStood) {
 		t.Error("a reply that stood is counted with the misfires")
+	}
+}
+
+// Runs are counted per tier and model, firings over the same runs, and a
+// tier's change of model is told apart once it has run on two.
+func TestRunsAreCountedPerTierAndModel(t *testing.T) {
+	SetStore(memStore{})
+	defer SetStore(nil)
+	Register(Guard{ID: "tally-test", Name: "Tally test"})
+	for i := 0; i < 25; i++ {
+		CountTurn(Worker, "Model-A")
+	}
+	RecordSample("tally-test", Worker, "model-a", "a reply", true)
+	RecordSample("tally-test", Worker, "model-a", "a reply", false)
+	if _, _, ok := ModelChangeOn(Worker); ok {
+		t.Error("one model is no change")
+	}
+	for i := 0; i < 3; i++ {
+		CountTurn(Worker, "model-b")
+	}
+	CountTurn("", "model-c") // no tier: not counted
+	CountTurn(Lead, "")      // no model: not counted
+	CountTurn(Worker, "  ")  // nor a blank one
+	old, cur, ok := ModelChangeOn(Worker)
+	if !ok || old.Model != "model-a" || cur.Model != "model-b" {
+		t.Fatalf("change = %v %+v %+v", ok, old, cur)
+	}
+	if old.Turns != 25 || old.Fired["tally-test"] != 2 || cur.Turns != 3 || cur.Fired["tally-test"] != 0 {
+		t.Errorf("old %+v cur %+v", old, cur)
+	}
+	if CurrentModel(Worker) != "model-b" {
+		t.Error("a run notes the tier's model")
+	}
+	if _, _, ok := ModelChangeOn(Lead); ok {
+		t.Error("the lead ran nothing")
+	}
+	// Lead runs on another model, later: the worker's comparison ignores them.
+	CountTurn(Lead, "model-x")
+	if old, _, _ := ModelChangeOn(Worker); old.Model != "model-a" {
+		t.Errorf("the worker compared against the lead's model %q", old.Model)
+	}
+	// Back on the first model: the one before is now model-b.
+	CountTurn(Worker, "model-a")
+	if old, cur, _ := ModelChangeOn(Worker); old.Model != "model-b" || cur.Model != "model-a" || cur.Turns != 26 {
+		t.Errorf("back on model-a: old %+v cur %+v", old, cur)
+	}
+}
+
+// The model a tier ran before is the most recently used of its others, not
+// the first found: here the keys list model-a (oldest) first.
+func TestTheModelBeforeIsTheLatestOther(t *testing.T) {
+	SetStore(memStore{})
+	defer SetStore(nil)
+	for _, m := range []string{"model-a", "model-z", "model-m"} {
+		CountTurn(Worker, m)
+		time.Sleep(2 * time.Millisecond)
+	}
+	if old, cur, ok := ModelChangeOn(Worker); !ok || old.Model != "model-z" || cur.Model != "model-m" {
+		t.Errorf("old %q cur %q, want model-z then model-m", old.Model, cur.Model)
 	}
 }

@@ -434,6 +434,9 @@ type replyGuardRow struct {
 	Suggest string `json:"suggest,omitempty"`
 	Last    string `json:"last,omitempty"`
 	Samples string `json:"samples,omitempty"`
+	// Change compares the guard on a tier's new model with the one before
+	// (guardModelChangeNote).
+	Change string `json:"change,omitempty"`
 	// Cases is the misfires among the samples as known replies, ready to
 	// paste into a built-in guard's list (guardCaseLiteral).
 	Cases string `json:"cases,omitempty"`
@@ -441,6 +444,47 @@ type replyGuardRow struct {
 
 // guardMisfireWarning is the row's warning when most of a guard's recent
 // corrections whose turn has ended look like misfires, at least two of them.
+// Comparing a guard across a tier's change of model: each model needs this
+// many runs before its rate means anything, and a guard quiet for this many
+// on the new model is said to be.
+const (
+	guardChangeMinRuns   = 20
+	guardChangeQuietRuns = 300
+)
+
+// guardModelChangeNote compares a guard on a tier's current model with the
+// model the tier ran before, from the runs counted on each (TurnTally):
+// firings per 100 runs on both, and what to consider. A suggestion only,
+// never a change. judged and misfired are the current model's recent
+// corrections and how many of them misfired. "" when there is nothing to
+// say yet: either model with too few runs, or a guard neither model tripped.
+func guardModelChangeNote(g replyguard.Guard, tier string, mode replyguard.Mode, old, cur replyguard.TurnTally, judged, misfired int) string {
+	if cur.Turns < guardChangeMinRuns || old.Turns < guardChangeMinRuns {
+		return ""
+	}
+	nowFired, wasFired := cur.Fired[g.ID], old.Fired[g.ID]
+	per100 := func(n, runs int) string { return strconv.FormatFloat(float64(n)*100/float64(runs), 'f', 1, 64) }
+	if nowFired == 0 {
+		if cur.Turns < guardChangeQuietRuns || wasFired == 0 {
+			return ""
+		}
+		note := fmt.Sprintf("Has not fired in %d runs on %s (%s per 100 on %s).", cur.Turns, cur.Model, per100(wasFired, old.Turns), old.Model)
+		if g.Judge && mode == replyguard.On {
+			note += fmt.Sprintf(" It costs a model call each check: consider Shadow on the %s.", tier)
+		}
+		return note
+	}
+	note := fmt.Sprintf("On %s it fires %s per 100 runs; %s per 100 on %s.", cur.Model, per100(nowFired, cur.Turns), per100(wasFired, old.Turns), old.Model)
+	if judged >= 3 && misfired*2 > judged {
+		note += fmt.Sprintf(" %d of its last %d corrections on %s misfired", misfired, judged, cur.Model)
+		if mode == replyguard.On {
+			note += fmt.Sprintf(": consider Shadow on the %s", tier)
+		}
+		note += "."
+	}
+	return note
+}
+
 // guardCaseLiteral is a misfired sample as a known reply for its guard: the
 // literal a built-in guard's case list takes (guardCase in core's
 // agent_loop_replyguards_cases_test.go), with Trips false. A sample keeps the
@@ -515,6 +559,15 @@ func (T *OrchestrateApp) handleReplyGuards(c *jsonapi.Call) (any, error) {
 		return nil, err
 	}
 	stats := replyguard.Stats()
+	type change struct {
+		old, cur replyguard.TurnTally
+		ok       bool
+	}
+	changes := map[string]change{}
+	for _, scope := range []string{replyguard.Lead, replyguard.Worker} {
+		o, c, ok := replyguard.ModelChangeOn(scope)
+		changes[scope] = change{o, c, ok}
+	}
 	var rows []replyGuardRow
 	for _, g := range replyguard.Guards() {
 		group := g.Name
@@ -608,6 +661,22 @@ func (T *OrchestrateApp) handleReplyGuards(c *jsonapi.Call) (any, error) {
 					}
 					b.WriteString("\n")
 				}
+			}
+			if ch := changes[scope]; ch.ok {
+				var cj, cm int // the current model's judged corrections and misfires
+				for _, st := range stats {
+					if st.ID == g.ID && st.Model == ch.cur.Model {
+						for _, smp := range st.Samples {
+							if smp.Outcome != "" {
+								cj++
+								if replyguard.Misfire(smp.Outcome) {
+									cm++
+								}
+							}
+						}
+					}
+				}
+				row.Change = guardModelChangeNote(g, scope, eff.Mode, ch.old, ch.cur, cj, cm)
 			}
 			if !last.IsZero() {
 				row.Last = last.Format(time.RFC3339)
@@ -876,6 +945,7 @@ func replyGuardControls() []ui.Component {
 				{Field: "follows", Label: "", Mute: true},
 				{Field: "warning", Label: "", Flex: 3, Line: 2},
 				{Field: "suggest", Label: "", Flex: 3, Line: 2},
+				{Field: "change", Label: "", Flex: 3, Line: 2},
 				{Field: "desc", Label: "", Flex: 4, Mute: true, Line: 2},
 			},
 			RowActions: []ui.RowAction{

@@ -14,6 +14,7 @@ package core
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -22,6 +23,7 @@ import (
 	"testing"
 
 	"github.com/cmcoffee/gohort/core/replyguard"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 func TestOneKindRunningOutLeavesTheOthersArmed(t *testing.T) {
@@ -701,5 +703,24 @@ func TestLeadsIntoTool(t *testing.T) {
 		if got := leadsIntoTool(content, "fetch_url"); got != want {
 			t.Errorf("leadsIntoTool(%q) = %v, want %v", content, got, want)
 		}
+	}
+}
+
+// A run that ends with a reply is counted against the tier and model that
+// wrote it, so a guard's firings can be read per run on each model.
+func TestAFinishedRunIsCountedForItsModel(t *testing.T) {
+	replyguard.SetStore(&DBase{Store: kvlite.MemStore()})
+	defer replyguard.SetStore(nil)
+	lr := &loopRun{}
+	lr.exit(&Response{Content: "done", Tier: WORKER, Model: "model-a"}, nil, nil)
+	lr.exit(&Response{Content: "done", Tier: LEAD, Model: "model-l"}, nil, nil)
+	lr.exit(&Response{Content: "failed", Tier: WORKER, Model: "model-a"}, nil, errors.New("down"))
+	if replyguard.CurrentModel(replyguard.Worker) != "model-a" || replyguard.CurrentModel(replyguard.Lead) != "model-l" {
+		t.Fatalf("runs did not note their models: worker %q lead %q", replyguard.CurrentModel(replyguard.Worker), replyguard.CurrentModel(replyguard.Lead))
+	}
+	lr.exit(&Response{Content: "done", Tier: WORKER, Model: "model-b"}, nil, nil)
+	old, cur, ok := replyguard.ModelChangeOn(replyguard.Worker)
+	if !ok || old.Turns != 1 || cur.Turns != 1 {
+		t.Errorf("a failed run was counted, or a finished one missed: old %+v cur %+v", old, cur)
 	}
 }

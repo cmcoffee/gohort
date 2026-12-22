@@ -1538,6 +1538,21 @@ type guardPending struct {
 // that was fine: the same reply came back, or one answering the correction.
 // That is how tonight's misfires read, and until now only a person reading
 // the conversation could see it.
+// countGuardTurn counts the run against the tier and model that wrote its
+// reply, so a guard's firings can be read per run on each model
+// (replyguard.TurnTally), and a tier's change of model is seen at once.
+func (lr *loopRun) countGuardTurn(resp *Response) {
+	if resp == nil {
+		return
+	}
+	switch resp.Tier {
+	case LEAD:
+		replyguard.CountTurn(replyguard.Lead, resp.Model)
+	case WORKER:
+		replyguard.CountTurn(replyguard.Worker, resp.Model)
+	}
+}
+
 func (lr *loopRun) settleGuardOutcomes(resp *Response) {
 	if resp == nil {
 		return
