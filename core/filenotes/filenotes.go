@@ -52,15 +52,23 @@ var mu sync.Mutex
 const maxRequest = 160
 
 // Record notes the file at path as made now, keeping a title it already had
-// when n names none. A path whose folder cannot be written is not noted.
+// when n names none and the title is for this version of the file. A path
+// whose folder cannot be written is not noted.
+//
+// A tool that writes the same name every time (generated_music.mp3) remade
+// the file under an old song's title: the new song went out named for the
+// last one. So a title stays only while the note is at least as new as the
+// file. A file named as it is made (a script naming it before its run ends)
+// has a note made as new as the file by SetTitle, and keeps it.
 func Record(path string, n Note) {
 	if n.Made.IsZero() {
 		n.Made = time.Now()
 	}
 	n.Request = clip(oneLine(n.Request), maxRequest)
 	n.Title = clip(oneLine(n.Title), maxRequest)
+	written := modTime(path)
 	update(path, func(cur Note, ok bool) Note {
-		if ok && n.Title == "" {
+		if ok && n.Title == "" && !cur.Made.Before(written) {
 			n.Title = cur.Title
 		}
 		return n
@@ -69,11 +77,15 @@ func Record(path string, n Note) {
 
 // SetTitle names the file at path, keeping the rest of its note (or starting
 // one, for a file nothing noted).
+//
+// The note is brought up to the file's own time when the file is newer: the
+// title is for the file as it is now, which Record goes by.
 func SetTitle(path, title string) {
 	title = clip(oneLine(title), maxRequest)
+	written := modTime(path)
 	update(path, func(cur Note, ok bool) Note {
-		if !ok {
-			cur.Made = modTime(path)
+		if !ok || cur.Made.Before(written) {
+			cur.Made = written
 		}
 		cur.Title = title
 		return cur

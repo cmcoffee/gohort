@@ -24,6 +24,7 @@ func TestANoteSaysWhatAFileIs(t *testing.T) {
 	dir := t.TempDir()
 	song := write(t, dir, "generated_music-6.mp3")
 	at := time.Date(2026, 10, 28, 20, 6, 0, 0, time.Local)
+	os.Chtimes(song, at, at)
 	Record(song, Note{By: "generate_music", Request: "turn this in to a country rock song,\n generate the music", Made: at})
 	SetTitle(song, "Gas Prices Are Too High")
 	if got, want := LineFor(song), `"Gas Prices Are Too High", made by generate_music Oct 28 20:06, for "turn this in to a country rock song, generate the music"`; got != want {
@@ -67,5 +68,40 @@ func TestNotesTravelAndTidy(t *testing.T) {
 	SetTitle(write(t, a, "untracked.png"), "A cat")
 	if n, _ := Get(filepath.Join(a, "untracked.png")); n.Title != "A cat" || n.Made.IsZero() {
 		t.Errorf("titling a file nothing noted starts a note: %+v", n)
+	}
+}
+
+// A file written again under the same name is a new file: the title the last
+// one had does not carry over to it, so a song is not sent under the last
+// song's name. Named as it is made, before it is recorded, it keeps the name.
+func TestARemadeFileDoesNotKeepTheLastOnesTitle(t *testing.T) {
+	dir := t.TempDir()
+	song := write(t, dir, "generated_music.mp3")
+	old := time.Now().Add(-time.Hour)
+	os.Chtimes(song, old, old)
+	SetTitle(song, "Money in the Cloud")
+	Record(song, Note{By: "generate_music", Request: "a song about money"})
+	if n, _ := Get(song); n.Title != "Money in the Cloud" {
+		t.Fatalf("a song named as it was made lost its name: %+v", n)
+	}
+
+	newer := time.Now().Add(time.Minute)
+	os.WriteFile(song, []byte("another song"), 0o644)
+	os.Chtimes(song, newer, newer)
+	Record(song, Note{By: "generate_music", Request: "a song about breakfast"})
+	if n, _ := Get(song); n.Title != "" || n.Request != "a song about breakfast" {
+		t.Errorf("the remade song kept the last one's title: %+v", n)
+	}
+
+	newest := newer.Add(time.Minute)
+	os.WriteFile(song, []byte("a third song"), 0o644)
+	os.Chtimes(song, newest, newest)
+	SetTitle(song, "Breakfast at the Cafe")
+	if n, _ := Get(song); !n.Made.Equal(newest) {
+		t.Errorf("naming a newer file left its note at %v, want %v", n.Made, newest)
+	}
+	Record(song, Note{By: "generate_music"})
+	if n, _ := Get(song); n.Title != "Breakfast at the Cafe" {
+		t.Errorf("a song named before it was recorded lost its name: %+v", n)
 	}
 }
