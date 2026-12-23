@@ -472,6 +472,11 @@
     function inline(s) {
       s = s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
       s = s.replace(/(^|[^*])\*([^*\n]+)\*/g, '$1<em>$2</em>');
+      // _emphasis_ too, only at a word's edge: after a space, an opening
+      // bracket or a quote, and before a space or punctuation. Underscores
+      // sit inside names (max_tokens) and addresses (/a/_draft_/), which this
+      // leaves alone; a reply's own notes are written as _(...)_.
+      s = s.replace(/(^|[\s(\["'])_([^_\s](?:[^_\n]*[^_\s])?)_(?=$|[\s.,;:!?)\]"'])/g, '$1<em>$2</em>');
       // Markdown links — accept absolute http(s) URLs AND relative
       // paths starting with ?, #, or / so internal cross-links
       // (e.g. ?id=<id> for cross-links) render as anchors.

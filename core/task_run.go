@@ -432,7 +432,11 @@ func secondDetachNotice(tool string, prior TaskRun, of int) string {
 	if of > 1 {
 		fmt.Fprintf(&b, "You are not being told no: you are being told EARLY. This is now a set of %d: the one already running is the first, and when it lands you will be told to start the next, and so on until the set is done. Nothing is lost by waiting, and you do not need to remember the count.\n", of)
 	} else {
-		b.WriteString("If you MEANT to make several, they still happen: one at a time, not all at once. Say how many you intend on the FIRST call (the count parameter, where the tool has one) and you will be told to start the next as each finishes.\n")
+		// This tool cannot run a set, so nothing will start this call later.
+		// The notice used to say "they still happen" and point at a count
+		// parameter; a model making a second picture with a tool that has
+		// none told the person both were coming, and only one ever did.
+		b.WriteString("This call will NOT be made later: only the one already running is coming. Do not say this one is on its way. If they asked for more than one, say the first is coming and that you will make the next once it has arrived.\n")
 	}
 	// The wording matters, and this notice used to get it wrong in a way that
 	// showed up verbatim in front of a user. It explained the situation with the

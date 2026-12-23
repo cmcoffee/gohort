@@ -49,7 +49,7 @@ const minFindingsForNewGuide = 3
 func init() {
 	appagents.RegisterAppAgent(appagents.AppAgentSpec{
 		ID:          curatorAgentID,
-		OwningApp:   "Scribe",
+		OwningApp:   owningApp,
 		Name:        "Guide Curator",
 		Description: "Decides what reported findings become documentation, which guide they belong in, what they replace, and what is not worth keeping.",
 		// No research surface. The curator's job is editorial judgment over

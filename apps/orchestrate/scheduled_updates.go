@@ -35,6 +35,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/media"
 	"github.com/cmcoffee/gohort/core/pacing"
 	"github.com/cmcoffee/gohort/core/timing"
@@ -494,6 +495,8 @@ func fireOrchestrateUpdate(ctx context.Context, p orchUpdatePayload, reArm bool)
 		}()
 	}
 	fr.loadThread()
+	fr.appTurn()
+	defer fr.endAppTurn()
 	fr.buildPrompt()
 	fr.buildSession()
 	defer DeleteSessionTempTools(fr.udb, fr.schedSessID)
@@ -568,10 +571,15 @@ type fireRun struct {
 	carriedAttachments int
 	// held are the pictures a held step kept back, for this wake to send if
 	// it starts no further pass (sendHeldIfStalled).
-	held             []string
-	tools            []AgentToolDef
-	err              error
-	extraTools       []AgentToolDef
+	held       []string
+	tools      []AgentToolDef
+	err        error
+	extraTools []AgentToolDef
+	// appTools are what the agent's app adds to its turn (appTurn), appPub
+	// the publisher their cards go through, and appEnd ends their lifetime.
+	appTools         []AgentToolDef
+	appPub           *AppBlockPublisher
+	appEnd           context.CancelFunc
 	availableBlock   string
 	customToolPrompt string
 	subTurn          *chatTurn
@@ -775,6 +783,45 @@ func (fr *fireRun) loadThread() {
 	}
 }
 
+// appTurn gives an app's agent, on this turn that no request started, what
+// its app gives it on a send: the app's tools, and its changes to the agent
+// for the turn (agenthost.RegisterAppTurn). The wake after a background job
+// ran with the agent's stored tools only, so the Guide Author woke with a
+// finished picture and no tool to place it in the guide. Only for an agent
+// that is part of an app, in a conversation the app filed under what it is
+// about. Before the prompt and the toolkit are built, which read the agent.
+func (fr *fireRun) appTurn() {
+	app, about := strings.TrimSpace(fr.agent.OwningApp), strings.TrimSpace(fr.sess.AppContext)
+	if app == "" || about == "" {
+		return
+	}
+	build := agenthost.AppTurnFor(app)
+	if build == nil {
+		return
+	}
+	wasPrivate := agentForcesPrivate(fr.agent)
+	a := AppAgentOf(fr.agent)
+	var ctx context.Context
+	ctx, fr.appEnd = context.WithCancel(fr.ctx)
+	fr.appPub = &AppBlockPublisher{}
+	fr.appTools = build(ctx, agenthost.AppTurn{User: fr.p.Username, AppContext: about, Agent: &a, Publisher: fr.appPub})
+	fr.agent = appRecord(a)
+	// A turn the app made private (a Private guide) is off the network from
+	// here, as its send is: the gate set before the app was asked was the
+	// agent's own.
+	if !wasPrivate && agentForcesPrivate(fr.agent) {
+		fr.connectNetwork()
+	}
+	Log("[orchestrate/scheduled] %s's turn for agent %s in session %s: %d app tools", app, fr.agent.ID, fr.p.SessionID, len(fr.appTools))
+}
+
+// endAppTurn ends the lifetime of the tools appTurn built.
+func (fr *fireRun) endAppTurn() {
+	if fr.appEnd != nil {
+		fr.appEnd()
+	}
+}
+
 func (fr *fireRun) buildPrompt() {
 	p := fr.p
 	// Bound the history this fire runs on, with the same rolling-summary
@@ -958,6 +1005,10 @@ func (fr *fireRun) buildToolkit() {
 	fr.ctx = fr.subTurn.withChannelStranger(fr.ctx)
 	fr.subTurn.ctx = fr.subTurn.withChannelStranger(fr.subTurn.ctx)
 	fr.tools = append(fr.tools, fr.extraTools...)
+	if fr.appPub != nil {
+		bindPublisher(fr.appPub, fr.subTurn)
+		fr.tools = append(fr.tools, fr.appTools...)
+	}
 	// The one lever an attempt has over its own schedule: an objective that
 	// cannot finish because it is WAITING on something may say when to try
 	// again (docs/design/objective-pacing.md). Mounted by the fire rather than by the

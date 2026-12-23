@@ -841,10 +841,9 @@ func TestBlindSentinelCountsAsNeitherRatedNorBest(t *testing.T) {
 func TestADeclaredSetLeavesAnInstructionToStartTheNext(t *testing.T) {
 	const chat = "sess-imgseries-1"
 	t.Cleanup(func() { CloseTaskSeries(chat, "image") })
-	tool := &ImageTool{}
 	sess := &ToolSession{ChatSessionID: chat, Detached: true}
 
-	out := tool.noteSeriesPiece(sess, map[string]any{"prompt": "a red bicycle", "variations": 3}, "Stored.")
+	out := noteSeriesPiece(sess, map[string]any{"prompt": "a red bicycle", "variations": 3}, "Stored.")
 	if !strings.Contains(out, "picture 1 of the 3") {
 		t.Errorf("the result must say where in the set this is:\n%s", out)
 	}
@@ -859,7 +858,7 @@ func TestADeclaredSetLeavesAnInstructionToStartTheNext(t *testing.T) {
 	// Second piece: the model does not re-declare the count, and must not have
 	// to. Only the first call carries it.
 	sess2 := &ToolSession{ChatSessionID: chat, Detached: true}
-	out = tool.noteSeriesPiece(sess2, map[string]any{"prompt": "a red bicycle, from above"}, "Stored.")
+	out = noteSeriesPiece(sess2, map[string]any{"prompt": "a red bicycle, from above"}, "Stored.")
 	if !strings.Contains(out, "picture 2 of the 3") {
 		t.Errorf("the count must survive a call that omits it:\n%s", out)
 	}
@@ -869,7 +868,7 @@ func TestADeclaredSetLeavesAnInstructionToStartTheNext(t *testing.T) {
 
 	// Last piece: nothing more to start, and the set is closed behind it.
 	sess3 := &ToolSession{ChatSessionID: chat, Detached: true}
-	out = tool.noteSeriesPiece(sess3, map[string]any{"prompt": "a red bicycle at night"}, "Stored.")
+	out = noteSeriesPiece(sess3, map[string]any{"prompt": "a red bicycle at night"}, "Stored.")
 	if !strings.Contains(out, "picture 3 of the 3") {
 		t.Errorf("the final piece must still say which it is:\n%s", out)
 	}
@@ -882,9 +881,8 @@ func TestADeclaredSetLeavesAnInstructionToStartTheNext(t *testing.T) {
 }
 
 func TestASinglePictureStartsNothing(t *testing.T) {
-	tool := &ImageTool{}
 	sess := &ToolSession{ChatSessionID: "sess-imgseries-2", Detached: true}
-	out := tool.noteSeriesPiece(sess, map[string]any{"prompt": "a red bicycle"}, "Stored.")
+	out := noteSeriesPiece(sess, map[string]any{"prompt": "a red bicycle"}, "Stored.")
 	if out != "Stored." {
 		t.Errorf("an ordinary render must be left alone:\n%s", out)
 	}
@@ -897,13 +895,12 @@ func TestASinglePictureStartsNothing(t *testing.T) {
 // has to STOP. The version that did neither said "call image again now" after
 // every render, identically, forever: eighteen pictures, five delivered.
 func TestAnInlineSetCountsAndThenStops(t *testing.T) {
-	tool := &ImageTool{}
 	sess := &ToolSession{ChatSessionID: "sess-imgseries-3"}
 	args := map[string]any{"prompt": "a red bicycle", "variations": 3}
 
 	for i := 1; i <= 2; i++ {
 		sess.CountImageRender() // the render the tool would have counted
-		out := tool.noteSeriesPiece(sess, args, "Stored.")
+		out := noteSeriesPiece(sess, args, "Stored.")
 		if !strings.Contains(out, fmt.Sprintf("picture %d of the 3", i)) {
 			t.Errorf("render %d must say where in the set it is:\n%s", i, out)
 		}
@@ -915,7 +912,7 @@ func TestAnInlineSetCountsAndThenStops(t *testing.T) {
 	}
 
 	sess.CountImageRender()
-	out := tool.noteSeriesPiece(sess, args, "Stored.")
+	out := noteSeriesPiece(sess, args, "Stored.")
 	if !strings.Contains(out, "LAST of the 3") || !strings.Contains(out, "Do NOT render another") {
 		t.Errorf("the set must terminate at the number the model asked for:\n%s", out)
 	}
@@ -962,7 +959,7 @@ func TestTheCapLeavesDetachedRendersAlone(t *testing.T) {
 func TestALonePictureGetsNoSetNote(t *testing.T) {
 	sess := &ToolSession{ChatSessionID: "sess-imgseries-3b"}
 	sess.CountImageRender()
-	out := (&ImageTool{}).noteSeriesPiece(sess, map[string]any{"prompt": "a red bicycle"}, "Stored.")
+	out := noteSeriesPiece(sess, map[string]any{"prompt": "a red bicycle"}, "Stored.")
 	if out != "Stored." {
 		t.Errorf("one picture is not a set:\n%s", out)
 	}
@@ -974,11 +971,10 @@ func TestALonePictureGetsNoSetNote(t *testing.T) {
 func TestASetThatGoesInlineStopsCountingRatherThanRenumbering(t *testing.T) {
 	const chat = "sess-imgseries-4"
 	t.Cleanup(func() { CloseTaskSeries(chat, "image") })
-	tool := &ImageTool{}
-	tool.noteSeriesPiece(&ToolSession{ChatSessionID: chat, Detached: true},
+	noteSeriesPiece(&ToolSession{ChatSessionID: chat, Detached: true},
 		map[string]any{"prompt": "a red bicycle", "variations": 3}, "Stored.")
 
-	tool.noteSeriesPiece(&ToolSession{ChatSessionID: chat},
+	noteSeriesPiece(&ToolSession{ChatSessionID: chat},
 		map[string]any{"prompt": "a red bicycle, from above"}, "Stored.")
 	if TaskSeriesOpen(chat, "image") {
 		t.Error("a set finishing inline must close, or a later render becomes piece 3 of nothing")

@@ -58,8 +58,20 @@ func (t *GenerateImageTool) RunWithSession(args map[string]any, sess *ToolSessio
 	// The standalone tool has no backend selector — it always renders through
 	// the configured default. Backend choice arrives via the grouped `image`
 	// tool, which owns the reachability check.
-	return generateImageInto(sess, StringArg(args, "prompt"), "", false)
+	out, err := generateImageInto(sess, StringArg(args, "prompt"), "", false)
+	if err != nil {
+		return "", err
+	}
+	return noteSeriesPiece(sess, args, out), nil
 }
+
+// SeriesCapable: like `image` and every rest_image tool, a render books itself
+// against the set once it lands and asks for the next. It has no count to
+// declare, so a set is the second call this turn, refused and booked
+// (ExtendTaskSeries). Without this the second picture of "show the two side by
+// side" was refused, the refusal pointed at a count this tool does not have,
+// and the reply promised a picture nothing was going to make.
+func (t *GenerateImageTool) SeriesCapable() bool { return true }
 
 // generateImage runs the generate action. Split out of the switch for the same
 // reason editImage is: the argument checks are worth testing without a live

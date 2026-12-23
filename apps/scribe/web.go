@@ -169,12 +169,7 @@ func (T *Scribe) route(w http.ResponseWriter, r *http.Request) {
 // manager, OR anyone when the guide is shared for edit). ownerUDB is the store all
 // content ops must use. When found is false the handler should 404.
 func (T *Scribe) resolve(r *http.Request, reqUDB Database, user, id string) (g Guide, ownerUDB Database, canManage, canEdit, found bool) {
-	g, owner, oudb, ok := resolveGuide(T.DB, reqUDB, user, id)
-	if !ok {
-		return Guide{}, nil, false, false, false
-	}
-	canManage = CanManageShared(user, owner, RequestIsAdmin(r))
-	return g, oudb, canManage, canManage || wikiEditable(oudb, g, owner, user), true
+	return T.resolveAs(reqUDB, user, RequestIsAdmin(r), id)
 }
 
 // handleList feeds the workbench's left list: [{id, title, shared, own}]. It
@@ -1408,15 +1403,6 @@ func (T *Scribe) handleChatSend(w http.ResponseWriter, r *http.Request, udb Data
 	// Both cases share one tool builder (the closures resolve the open guide to
 	// its owner's store); we just hand the reader a filtered slice.
 
-	// Dispatch follows the guide's Sources, and nothing else. No open guide, no
-	// dispatch — see guideDispatchPolicy. Set before the tool build so it holds
-	// on every path below, reader and editor alike.
-	agent.DispatchMode, agent.AllowedDispatchTargets = guideDispatchPolicy(Guide{})
-
-	// House-style rules ride every turn, after the agent's own prompt so they
-	// sit closest to the conversation and weigh heaviest.
-	agent.OrchestratorPrompt += DocRulesSection(udb, rulesNamespace)
-
 	// One answer for the whole turn: which document this send is about. Read
 	// from the request rather than the stored marker, so a send that arrives
 	// right after a switch edits — and is filed under — the document the author
@@ -1431,13 +1417,40 @@ func (T *Scribe) handleChatSend(w http.ResponseWriter, r *http.Request, udb Data
 	turnCtx, endTurn := turnContext(r)
 	defer endTurn()
 
-	var tools []AgentToolDef
 	// The turn's changes go on one card in the conversation (turn_changes.go).
 	pub := &agenthost.Publisher{}
-	if g, _, _, canEdit, found := T.resolve(r, udb, user, guideID); found {
+	tools := T.guideTurn(turnCtx, udb, user, RequestIsAdmin(r), &agent, guideID, pub)
+	// The stamp files the session under the document it is about, which is what
+	// the Past sessions list reads back. Latched, it filed a conversation under
+	// the previous document — so the list could be correct and still show the
+	// wrong thing.
+	stampAppContext(r, guideID)
+	orch.PublicHandleSendWithAppToolsPublishing(w, r, agent, followTurn(tools, endTurn), pub)
+}
+
+// guideTurn is what a turn on guideID gives the Guide Author: the co-author
+// tools for the guide (read-only ones for a reader), and the turn's changes to
+// agent (dispatch to the guide's Sources only, the house rules, the guide's
+// brief, a picture tool where the deployment draws, a Private guide kept off
+// the network). The chat send and a turn no request started (wakeTurn) both
+// build it here, so the two cannot drift. The tools are built on ctx, which
+// ends with the turn.
+func (T *Scribe) guideTurn(ctx context.Context, udb Database, user string, isAdmin bool, agent *agenthost.Agent, guideID string, pub *agenthost.Publisher) []AgentToolDef {
+	orch := agenthost.Get()
+	// Dispatch follows the guide's Sources, and nothing else. No open guide, no
+	// dispatch — see guideDispatchPolicy. Set before the tool build so it holds
+	// on every path below, reader and editor alike.
+	agent.DispatchMode, agent.AllowedDispatchTargets = guideDispatchPolicy(Guide{})
+
+	// House-style rules ride every turn, after the agent's own prompt so they
+	// sit closest to the conversation and weigh heaviest.
+	agent.OrchestratorPrompt += DocRulesSection(udb, rulesNamespace)
+
+	var tools []AgentToolDef
+	if g, _, _, canEdit, found := T.resolveAs(udb, user, isAdmin, guideID); found {
 		agent.DispatchMode, agent.AllowedDispatchTargets = guideDispatchPolicy(g)
 		agent.OrchestratorPrompt += guideBriefSection(g)
-		sc := coauthorScope{Ctx: turnCtx, UDB: udb, Orch: orch, User: user, CanEdit: canEdit, Guide: guideID}
+		sc := coauthorScope{Ctx: ctx, UDB: udb, Orch: orch, User: user, CanEdit: canEdit, Guide: guideID}
 		all := T.coauthorTools(sc)
 		if canEdit {
 			tools = newTurnChanges(pub, func() (Guide, Database, bool) {
@@ -1472,12 +1485,17 @@ func (T *Scribe) handleChatSend(w http.ResponseWriter, r *http.Request, udb Data
 			tools = FilterToolsByCaps(tools, []Capability{CapRead, CapWrite})
 		}
 	}
-	// The stamp files the session under the document it is about, which is what
-	// the Past sessions list reads back. Latched, it filed a conversation under
-	// the previous document — so the list could be correct and still show the
-	// wrong thing.
-	stampAppContext(r, guideID)
-	orch.PublicHandleSendWithAppToolsPublishing(w, r, agent, followTurn(tools, endTurn), pub)
+	return tools
+}
+
+// resolveAs is resolve for a caller known by name rather than by request.
+func (T *Scribe) resolveAs(reqUDB Database, user string, isAdmin bool, id string) (g Guide, ownerUDB Database, canManage, canEdit, found bool) {
+	g, owner, oudb, ok := resolveGuide(T.DB, reqUDB, user, id)
+	if !ok {
+		return Guide{}, nil, false, false, false
+	}
+	canManage = CanManageShared(user, owner, isAdmin)
+	return g, oudb, canManage, canManage || wikiEditable(oudb, g, owner, user), true
 }
 
 // withHighlight puts in the turn the passage a send carries ("selection":

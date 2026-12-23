@@ -529,3 +529,23 @@ func TestTaskLabelKeepsAURLWhole(t *testing.T) {
 		t.Errorf("a prompt must still be cut at 60: %q", got)
 	}
 }
+
+// A tool that cannot run a set has nothing that will start a refused call
+// later, so its refusal must not say the call still happens. It did, and
+// pointed at a count parameter the tool lacked: the model told the person two
+// pictures were coming, and one came.
+func TestARefusalForAToolWithNoSetPromisesNothingLater(t *testing.T) {
+	notice := secondDetachNotice("make_video", TaskRun{ID: "task-1"}, 0)
+	for _, banned := range []string{"they still happen", "count parameter"} {
+		if strings.Contains(notice, banned) {
+			t.Errorf("the refusal promises what nothing will do (%q):\n%s", banned, notice)
+		}
+	}
+	if !strings.Contains(notice, "will NOT be made later") {
+		t.Errorf("the refusal does not say this call is gone:\n%s", notice)
+	}
+	// A set's refusal still says the next piece is coming, because it is.
+	if set := secondDetachNotice("image", TaskRun{ID: "task-1"}, 2); strings.Contains(set, "will NOT be made later") {
+		t.Errorf("a set's refusal says its next piece will not come:\n%s", set)
+	}
+}

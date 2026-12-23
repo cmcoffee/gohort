@@ -159,16 +159,7 @@ func (T *OrchestrateApp) judgeTurnClaims(ctx context.Context, ev TurnClaimEviden
 	// effort, OpenAI's reasoning_effort), where one number fit only the
 	// local worker it was tuned on.
 	second, ok := T.readTurnClaims(ctx, ev, "confirm", WithThink(true), WithEffort("low"))
-	flagged := first.Claim
-	switch {
-	case first.Unkept:
-	case first.Machinery != "":
-		flagged = first.Machinery
-	case first.AllClear != "":
-		flagged = first.AllClear
-	default:
-		flagged = first.Contradicts
-	}
+	flagged := flaggedSentence(first)
 	if !ok {
 		Log("[turn-judge] OVERTURNED: the confirming reading could not be completed, so %q stands", truncateObs(flagged, 100))
 		return TurnClaimVerdict{Overturned: fmt.Sprintf("It had flagged %q; the second reading could not be completed.", truncateObs(flagged, 120)),
@@ -193,11 +184,53 @@ func (T *OrchestrateApp) judgeTurnClaims(ctx context.Context, ev TurnClaimEviden
 	if first.Contradicts != "" && second.Contradicts != "" {
 		out.Contradicts, out.UserSaid = second.Contradicts, second.UserSaid
 	}
+	if !out.Unkept && out.Machinery == "" && out.AllClear == "" && out.Contradicts == "" && sameSentence(flagged, flaggedSentence(second)) {
+		// Both readings convicted the same sentence and only named its fault
+		// differently: a promise of a second picture nothing was making read
+		// as plumbing the first time and as unkept the second, and the reply
+		// went out as written. They agree it is wrong, so it is acted on, in
+		// the confirming reading's terms, the one that thought about it.
+		Log("[turn-judge] both readings flagged %q under different faults; acting on the confirming reading's", truncateObs(flagged, 100))
+		out = second
+		// Asking for the call takes both readings convicting it as unkept,
+		// which is not this case.
+		out.Requested = false
+		out.Readings = []TurnClaimVerdict{first, second}
+	}
 	if !out.Unkept && out.Machinery == "" && out.AllClear == "" && out.Contradicts == "" {
 		Log("[turn-judge] OVERTURNED: the confirming reading cleared %q", truncateObs(flagged, 100))
 		return TurnClaimVerdict{Overturned: fmt.Sprintf("It had flagged %q.", truncateObs(flagged, 120)), Readings: out.Readings}, true
 	}
 	return out, true
+}
+
+// flaggedSentence is the sentence a reading convicted, under whichever fault
+// it named first, or "" for a clean reading.
+func flaggedSentence(v TurnClaimVerdict) string {
+	switch {
+	case v.Unkept:
+		return v.Claim
+	case v.Machinery != "":
+		return v.Machinery
+	case v.AllClear != "":
+		return v.AllClear
+	}
+	return v.Contradicts
+}
+
+// sameSentence reports two quotes as the same sentence: equal once case,
+// spacing and the punctuation around them are set aside, or one quoting part
+// of the other. A fragment too short to mean anything matches nothing.
+func sameSentence(a, b string) bool {
+	norm := func(s string) string {
+		s = strings.Join(strings.Fields(strings.ToLower(s)), " ")
+		return strings.Trim(s, " .,;:!?\"'`")
+	}
+	a, b = norm(a), norm(b)
+	if len(a) < 12 || len(b) < 12 {
+		return false
+	}
+	return a == b || strings.Contains(a, b) || strings.Contains(b, a)
 }
 
 // readTurnClaims is one reading: the judge prompt, this turn's evidence, and

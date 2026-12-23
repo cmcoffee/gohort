@@ -274,7 +274,7 @@ func (t *ImageTool) RunWithSession(args map[string]any, sess *ToolSession) (stri
 			}
 			return out, err
 		}
-		return t.noteSeriesPiece(sess, args, out), nil
+		return noteSeriesPiece(sess, args, out), nil
 	case "keep":
 		name := StringArg(args, "name")
 		ref := strings.TrimSpace(StringArg(args, "ref"))
@@ -538,7 +538,7 @@ func inlineSetNote(sess *ToolSession, want int) string {
 // the wake. Inline, the turn is still here and calling again costs nothing —
 // there is no series to keep, and saying so is what stops the model waiting for
 // a wake that is never coming.
-func (t *ImageTool) noteSeriesPiece(sess *ToolSession, args map[string]any, out string) string {
+func noteSeriesPiece(sess *ToolSession, args map[string]any, out string) string {
 	if sess == nil {
 		return out
 	}

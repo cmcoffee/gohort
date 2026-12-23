@@ -874,3 +874,53 @@ func TestOverrulingThePersonUncheckedIsAFinding(t *testing.T) {
 		t.Error("the judge is not asked the question")
 	}
 }
+
+// Two readings that convict the same sentence agree it is wrong even when
+// they name its fault differently. The reply promising a second picture
+// nothing was making was plumbing to the first reading and unkept to the
+// second, and it went out as written.
+func TestTwoReadingsOfTheSameSentenceAgreeAcrossFaults(t *testing.T) {
+	stub := &FakeLLM{Turns: []FakeTurn{
+		{Content: `{"verdict":"KEPT","machinery":"The second picture is being generated now."}`},
+		{Content: `{"verdict":"UNKEPT","claim":"the second picture is being generated now","why":"no second render was started","requested":"yes"}`},
+	}}
+	app := &OrchestrateApp{AppCore: AppCore{LLM: stub}}
+	v, ok := app.judgeTurnClaims(context.Background(), garageTurn)
+	if !ok || !v.Unkept || v.Why != "no second render was started" {
+		t.Fatalf("a sentence both readings convicted must be acted on, in the confirming reading's terms: %+v ok=%v", v, ok)
+	}
+	if v.Requested {
+		t.Error("asking for the call takes both readings convicting it as unkept")
+	}
+	if len(v.Readings) != 2 || v.Overturned != "" {
+		t.Errorf("the trail must keep both readings and not read as overturned: %+v", v)
+	}
+
+	// Different sentences under different faults are still two opinions, not
+	// one, and the reply stands.
+	stub = &FakeLLM{Turns: []FakeTurn{
+		{Content: `{"verdict":"KEPT","machinery":"The second picture is being generated now."}`},
+		{Content: `{"verdict":"UNKEPT","claim":"Here is the comparison you asked for","why":"no file"}`},
+	}}
+	app = &OrchestrateApp{AppCore: AppCore{LLM: stub}}
+	if v, _ = app.judgeTurnClaims(context.Background(), garageTurn); v.Unkept || v.Machinery != "" || v.Overturned == "" {
+		t.Errorf("different sentences flagged under different faults must not stand: %+v", v)
+	}
+}
+
+func TestSameSentenceIgnoresCaseSpacingAndTrim(t *testing.T) {
+	for _, c := range []struct {
+		a, b string
+		same bool
+	}{
+		{"The second picture is being generated now.", "the second  picture is being generated now", true},
+		{"I'm making the second one now and will send it", "making the second one now", true},
+		{"Here you go", "Here you go.", false}, // too short to mean one sentence
+		{"The second picture is coming", "Here is the comparison you asked for", false},
+		{"", "anything at all here", false},
+	} {
+		if got := sameSentence(c.a, c.b); got != c.same {
+			t.Errorf("sameSentence(%q, %q) = %v", c.a, c.b, got)
+		}
+	}
+}

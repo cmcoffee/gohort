@@ -42,7 +42,7 @@ func init() {
 	// chat turn (see web.go), so AllowedTools here is just its research surface.
 	appagents.RegisterAppAgent(appagents.AppAgentSpec{
 		ID:           guideAgentID,
-		OwningApp:    "Scribe",
+		OwningApp:    owningApp,
 		Name:         "Guide Author",
 		Description:  "Drafts and edits guides in Scribe, writing clear, well-structured markdown and committing it into the open guide.",
 		AllowedTools: []string{"web_search", "fetch_url", "ask_user", "ask_user_form"},
@@ -135,6 +135,7 @@ func (T *Scribe) Routes() {
 	RegisterDocumentTarget(&guideTarget{app: T})
 	// The mic in the Guide Author's chat hears the author's name.
 	T.registerDictationNames()
+	T.registerWakeTurn()
 	// Everyone on a guide is approved by an administrator (guide_everyone.go).
 	T.registerGuidePromotion()
 	// A guide as a Source an agent is attached to: it reads and searches the
