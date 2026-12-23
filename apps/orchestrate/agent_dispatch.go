@@ -25,6 +25,7 @@ import (
 	"crypto/sha256"
 	"errors"
 	"fmt"
+	"html"
 	"slices"
 	"sort"
 	"strings"
@@ -3423,7 +3424,10 @@ func agentWhose(a AgentRecord, viewer string) string {
 //     named must be what the name means.
 //   - several framework matches are ambiguous too.
 func resolveAgentName(own, shared, framework []AgentRecord, key, viewer string) (AgentRecord, bool, error) {
-	key = strings.TrimSpace(key)
+	// A model can write a name's "&" as "&amp;": "Lyric &amp; Music
+	// Generator" was not found, and the hand-off cost a round. No agent's
+	// name holds an entity, so one in a name is read as what it stands for.
+	key = strings.TrimSpace(html.UnescapeString(key))
 	if key == "" {
 		return AgentRecord{}, false, nil
 	}

@@ -1220,3 +1220,16 @@ func TestAnAppsFinishCheckFollowsTheRunsOwn(t *testing.T) {
 		t.Errorf("the app's alone: %q", got)
 	}
 }
+
+// A name written with an HTML entity for one of its characters resolves to
+// the agent by that name: a model wrote "Lyric &amp; Music Generator" for
+// "Lyric & Music Generator", was told it was not found, and lost a round.
+func TestANameWrittenWithAnEntityResolves(t *testing.T) {
+	own := []AgentRecord{{ID: "lyrics", Name: "Lyric & Music Generator", Owner: "u"}, {ID: "other", Name: "Lyric Lab", Owner: "u"}}
+	for _, key := range []string{"Lyric &amp; Music Generator", "Lyric &#38; Music Generator", "Lyric & Music Generator"} {
+		got, ok, err := resolveAgentName(own, nil, nil, key, "u")
+		if err != nil || !ok || got.ID != "lyrics" {
+			t.Errorf("%q resolved to %q (ok=%v err=%v)", key, got.ID, ok, err)
+		}
+	}
+}
