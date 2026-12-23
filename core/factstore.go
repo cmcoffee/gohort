@@ -1175,18 +1175,17 @@ const factReviewSystem = "You review a user's long-term memory for its owner, wh
 // automatic sweep (review false) is CONSERVATIVE: only clear junk and clear
 // restatements, so a sweep can only ever remove what the model explicitly
 // named. A review is a person's Tidy: wider, with dates and reasons, since
-// nothing happens until they approve. An error is a failed call or a reply
-// that could not be read.
+// nothing happens until they approve; see judgeFactReview. An error is a
+// failed call or a reply that could not be read.
 func judgeFactSweep(ctx context.Context, chat FactChatFunc, facts []MemoryFact, review bool) ([]factDrop, []factMerge, error) {
 	if chat == nil || len(facts) == 0 {
 		return nil, nil, nil
 	}
+	if review {
+		return judgeFactReview(ctx, chat, facts)
+	}
 	var list strings.Builder
 	for i, f := range facts {
-		if review {
-			fmt.Fprintf(&list, "%d. (saved %s) %s\n", i+1, graphStamp(f.Updated, f.Created).Format("2006-01-02"), f.Note)
-			continue
-		}
 		fmt.Fprintf(&list, "%d. %s\n", i+1, f.Note)
 	}
 	prompt, system, timeout, max := fmt.Sprintf(`Below is a numbered list of short memory facts kept about a user and injected into every prompt. The list has grown large. Prune it CONSERVATIVELY.
@@ -1199,19 +1198,6 @@ Keep anything you are unsure about. Deleting a real fact is far worse than leavi
 FACTS:
 %s
 Reply with ONLY JSON: {"drop": [numbers], "merge": [{"keep": "combined text", "replace": [numbers]}]}. Use empty arrays when there is nothing to do.`, list.String()), factSweepSystem, 30*time.Second, 512
-	if review {
-		prompt, system, timeout, max = fmt.Sprintf(`Below is a numbered list of the notes an assistant keeps about the person it works for. Every note is put in front of the assistant on every turn. Today is %s. Its owner asked for it to be tidied, and will see each proposal and approve or refuse it before anything changes.
-
-Propose:
-- drop: a note that no longer belongs. That is one that is empty or meaningless, one about something that is over (an event that has passed, a one-off task that was finished), one a later note in the list contradicts or replaces, or one that records work in progress rather than a lasting fact. Say why in a few words.
-- merge: notes that say the same thing in different words, or read naturally as one note. Give the combined text, the numbers it replaces, and why.
-
-Leave a note alone when you cannot say plainly why it should go. A note being old or specific is not a reason. Deleting a true note the assistant still needs is worse than leaving one that is stale.
-
-NOTES:
-%s
-Reply with ONLY JSON: {"drop": [{"n": number, "why": "reason"}], "merge": [{"keep": "combined text", "replace": [numbers], "why": "reason"}]}. Use empty arrays when there is nothing to propose.`, time.Now().Format("2006-01-02"), list.String()), factReviewSystem, 2*time.Minute, 2048
-	}
 	cctx, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
 	resp, err := chat(cctx, []Message{{Role: "user", Content: prompt}}, WithSystemPrompt(system),
@@ -1232,6 +1218,114 @@ Reply with ONLY JSON: {"drop": [{"n": number, "why": "reason"}], "merge": [{"kee
 		return nil, nil, errors.New("the model's answer could not be read")
 	}
 	return parsed.Drop, parsed.Merge, nil
+}
+
+// factVerdict is one note's verdict in a review: keep, drop, or merge (it is
+// one of the notes a proposed merge replaces).
+type factVerdict struct {
+	N       int    `json:"n"`
+	Verdict string `json:"verdict"`
+	Why     string `json:"why"`
+}
+
+// judgeFactReview is a person's Tidy: the judge gives every note a verdict, in
+// order, so one press reaches the whole list. Asked only "what should go", a
+// judge named the plainest few and each press found more. A note the reply
+// left without a verdict is asked about once more; one still without a
+// verdict is kept. The reply's room grows with the notes asked about.
+func judgeFactReview(ctx context.Context, chat FactChatFunc, facts []MemoryFact) ([]factDrop, []factMerge, error) {
+	var list strings.Builder
+	for i, f := range facts {
+		fmt.Fprintf(&list, "%d. (saved %s) %s\n", i+1, graphStamp(f.Updated, f.Created).Format("2006-01-02"), f.Note)
+	}
+	judged := map[int]bool{}
+	ask := func(only []int) ([]factDrop, []factMerge, error) {
+		asked, scope, rest := len(facts), "", "One entry in \"notes\" for every note"
+		if len(only) > 0 {
+			nums := make([]string, len(only))
+			for i, n := range only {
+				nums[i] = strconv.Itoa(n)
+			}
+			asked = len(only)
+			scope = "The other notes have their verdicts. Give one now for each of these numbers only: " + strings.Join(nums, ", ") + ". A merge may still include any note in the list.\n\n"
+			rest = "One entry in \"notes\" for each of those numbers"
+		}
+		prompt := fmt.Sprintf(`Below is a numbered list of the notes an assistant keeps about the person it works for. Every note is put in front of the assistant on every turn. Today is %s. Its owner asked for it to be tidied, and will see each proposal and approve or refuse it before anything changes.
+
+Go through the notes in order and give each one a verdict:
+- keep: it still belongs. This is the verdict for any note you cannot say plainly why to remove. A note being old or specific is not a reason.
+- drop: it no longer belongs. That is one that is empty or meaningless, one about something that is over (an event that has passed, a one-off task that was finished), one a later note in the list contradicts or replaces, or one that records work in progress rather than a lasting fact. Say why in a few words.
+- merge: it says the same thing as other notes in different words, or reads naturally as one note with them. Give the group under "merge": the combined text, the numbers it replaces, and why.
+
+Deleting a true note the assistant still needs is worse than leaving one that is stale.
+
+NOTES:
+%s
+%sReply with ONLY JSON: {"notes": [{"n": number, "verdict": "keep"}, {"n": number, "verdict": "drop", "why": "reason"}, {"n": number, "verdict": "merge"}], "merge": [{"keep": "combined text", "replace": [numbers], "why": "reason"}]}. %s; "merge" is empty when nothing merges.`,
+			time.Now().Format("2006-01-02"), list.String(), scope, rest)
+		timeout := min(2*time.Minute+time.Duration(asked)*time.Second, 6*time.Minute)
+		cctx, cancel := context.WithTimeout(ctx, timeout)
+		defer cancel()
+		resp, err := chat(cctx, []Message{{Role: "user", Content: prompt}}, WithSystemPrompt(factReviewSystem),
+			WithCaller("memory.sweep"),
+			WithThink(false),
+			WithMaxTokens(min(1024+48*asked, 16384)))
+		if err != nil {
+			return nil, nil, err
+		}
+		if resp == nil {
+			return nil, nil, errors.New("the model returned nothing")
+		}
+		var parsed struct {
+			Notes []factVerdict `json:"notes"`
+			Drop  []factDrop    `json:"drop"`
+			Merge []factMerge   `json:"merge"`
+		}
+		if DecodeJSON(ResponseText(resp), &parsed) != nil {
+			return nil, nil, errors.New("the model's answer could not be read")
+		}
+		drops := parsed.Drop
+		for _, d := range parsed.Drop {
+			judged[d.N] = true
+		}
+		for _, v := range parsed.Notes {
+			judged[v.N] = true
+			if strings.EqualFold(strings.TrimSpace(v.Verdict), "drop") {
+				drops = append(drops, factDrop{N: v.N, Why: v.Why})
+			}
+		}
+		for _, m := range parsed.Merge {
+			for _, n := range m.Replace {
+				judged[n] = true
+			}
+		}
+		return drops, parsed.Merge, nil
+	}
+	missing := func() (out []int) {
+		for n := 1; n <= len(facts); n++ {
+			if !judged[n] {
+				out = append(out, n)
+			}
+		}
+		return out
+	}
+	drops, merges, err := ask(nil)
+	if err != nil {
+		return nil, nil, err
+	}
+	if left := missing(); len(left) > 0 {
+		Log("[memory.tidy] %d of %d note(s) had no verdict: asking again for them", len(left), len(facts))
+		more, moreMerges, err := ask(left)
+		if err != nil {
+			Log("[memory.tidy] asking again failed (%v): those notes are kept", err)
+			return drops, merges, nil
+		}
+		drops, merges = append(drops, more...), append(merges, moreMerges...)
+		if left = missing(); len(left) > 0 {
+			Log("[memory.tidy] %d note(s) still had no verdict: kept", len(left))
+		}
+	}
+	return drops, merges, nil
 }
 
 // enforceFactHardCap evicts least-recently-updated facts until the namespace holds

@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"errors"
+	"fmt"
 	"reflect"
 	"strings"
 	"sync"
@@ -1224,5 +1225,119 @@ func TestAMergeWithOneNoteChangedIsLeftWhole(t *testing.T) {
 	_, merged, skipped := FactSweepPlan{Merge: []factSweepMerge{{Keep: "all three", Sources: srcs}}}.Apply(db, ns)
 	if merged != 0 || skipped != 1 || len(ListMemoryFacts(db, ns)) != 3 {
 		t.Fatalf("merged=%d skipped=%d live=%d, want 0 1 3", merged, skipped, len(ListMemoryFacts(db, ns)))
+	}
+}
+
+// tidyCall is one call a Tidy made to its judge: the prompt and the room it
+// gave the reply.
+type tidyCall struct {
+	prompt string
+	max    int
+}
+
+// tidyJudge answers each call with the next reply, recording what it was
+// asked. A reply of "" is a failed call.
+func tidyJudge(calls *[]tidyCall, replies ...string) FactChatFunc {
+	return func(ctx context.Context, msgs []Message, opts ...ChatOption) (*Response, error) {
+		var c ChatConfig
+		for _, o := range opts {
+			o(&c)
+		}
+		*calls = append(*calls, tidyCall{msgs[0].Content, c.MaxTokens})
+		if len(*calls) > len(replies) || replies[len(*calls)-1] == "" {
+			return nil, errors.New("down")
+		}
+		return &Response{Content: replies[len(*calls)-1]}, nil
+	}
+}
+
+// A Tidy's judge gives every note a verdict, so one press goes through the
+// whole list: asked only what should go, a judge named the plainest few and
+// each press found more. The reply's room grows with the notes.
+func TestATidyGivesEveryNoteAVerdict(t *testing.T) {
+	db := memDB(t)
+	ns := "agent:x"
+	seedTidy(db, ns)
+	var calls []tidyCall
+	plan, err := PlanFactSweep(context.Background(), db, ns, tidyJudge(&calls,
+		`{"notes": [{"n": 1, "verdict": "drop", "why": "the trip is over"}, {"n": 2, "verdict": "merge"}, {"n": 3, "verdict": "merge"}],
+		"merge": [{"keep": "user wants short answers", "replace": [2, 3], "why": "same preference"}]}`), true)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if len(calls) != 1 {
+		t.Fatalf("every note had a verdict, yet the judge was called %d times", len(calls))
+	}
+	if !strings.Contains(calls[0].prompt, "give each one a verdict") || !strings.Contains(calls[0].prompt, `"verdict": "keep"`) {
+		t.Errorf("the judge was not asked for a verdict on every note:\n%s", calls[0].prompt)
+	}
+	if calls[0].max != 1024+48*3 {
+		t.Errorf("reply room = %d, want %d for 3 notes", calls[0].max, 1024+48*3)
+	}
+	if len(plan.Drop) != 1 || plan.Drop[0].ID != "old" || plan.Drop[0].Why != "the trip is over" {
+		t.Errorf("drops = %+v, want the old note with its reason", plan.Drop)
+	}
+	if len(plan.Merge) != 1 || len(plan.Merge[0].Sources) != 2 {
+		t.Errorf("merges = %+v", plan.Merge)
+	}
+
+	// A note named only in a drop or a merge has its verdict too.
+	calls = nil
+	if _, err := PlanFactSweep(context.Background(), db, ns, tidyJudge(&calls,
+		`{"drop": [{"n": 1, "why": "the trip is over"}], "merge": [{"keep": "user wants short answers", "replace": [2, 3]}]}`), true); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) != 1 {
+		t.Errorf("notes named in a drop and a merge were asked about again: %d calls", len(calls))
+	}
+
+	// A long list's room is capped.
+	for i := 0; i < 400; i++ {
+		db.Set(MemoryFactsTable, factDBKey(ns, fmt.Sprintf("n%d", i)), MemoryFact{Namespace: ns, ID: fmt.Sprintf("n%d", i),
+			Note: fmt.Sprintf("user note number %d", i), Created: time.Now(), Updated: time.Now()})
+	}
+	calls = nil
+	if _, err := PlanFactSweep(context.Background(), db, ns, tidyJudge(&calls, `{"notes": [], "merge": []}`, `{"notes": []}`), true); err != nil {
+		t.Fatal(err)
+	}
+	if len(calls) == 0 || calls[0].max != 16384 {
+		t.Errorf("reply room for 403 notes = %+v, want capped at 16384", calls)
+	}
+}
+
+// A note the reply left without a verdict is asked about once more, by
+// number; one still without a verdict, or a second call that fails, keeps
+// it, and what the first call proposed stands.
+func TestATidyAsksAgainForNotesLeftWithoutAVerdict(t *testing.T) {
+	db := memDB(t)
+	ns := "agent:x"
+	seedTidy(db, ns)
+	first := `{"notes": [{"n": 1, "verdict": "drop", "why": "the trip is over"}, {"n": 2, "verdict": "keep"}]}`
+
+	var calls []tidyCall
+	plan, err := PlanFactSweep(context.Background(), db, ns, tidyJudge(&calls, first,
+		`{"notes": [{"n": 3, "verdict": "drop", "why": "says the same as 2"}]}`), true)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if len(calls) != 2 {
+		t.Fatalf("the judge was called %d times, want 2", len(calls))
+	}
+	if !strings.Contains(calls[1].prompt, "these numbers only: 3.") || calls[1].max != 1024+48 {
+		t.Errorf("the second call did not ask about note 3 alone (room %d):\n%s", calls[1].max, calls[1].prompt)
+	}
+	if len(plan.Drop) != 2 || plan.Drop[0].ID != "old" || plan.Drop[1].ID != "new" {
+		t.Errorf("drops = %+v, want the first call's and the second's", plan.Drop)
+	}
+
+	for name, second := range map[string]string{"still no verdict": `{"notes": []}`, "the second call fails": ""} {
+		calls = nil
+		plan, err := PlanFactSweep(context.Background(), db, ns, tidyJudge(&calls, first, second), true)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if len(calls) != 2 || len(plan.Drop) != 1 || plan.Drop[0].ID != "old" {
+			t.Errorf("%s: %d calls, drops %+v; want 2 calls and only the first call's drop", name, len(calls), plan.Drop)
+		}
 	}
 }
