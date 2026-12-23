@@ -130,6 +130,7 @@ const loopLimit = 3
 type probeRun struct {
 	T                *Servitor
 	ctx              context.Context
+	tally            investigationTally // counts for the investigation's log line
 	id               string
 	userID           string
 	ownerUser        string
@@ -2232,6 +2233,7 @@ func (pr *probeRun) mapProbeTool() probeAction {
 					}),
 				)
 			})
+			pr.tally.probe(workerErr, workerResp)
 			if workerErr != nil {
 				return "", workerErr
 			}
@@ -2580,17 +2582,19 @@ func (pr *probeRun) mapInvestigate() probeAction {
 		MaskDebugOutput: true,
 		ChatOptions:     append([]ChatOption{WithTemperature(0.3), WithThink(true)}, orchestratorThinkOpts()...),
 		OnRoundReset:    pr.stepResetCb,
-		OnRoundStart:    pr.stuckMsgFn,
+		OnRoundStart:    func() []Message { pr.tally.round(); return pr.stuckMsgFn() },
 		PendingWorkFn:   pr.pendingPlanWork,
 		// Analyzing a repo that may define LLM tools: the investigator
 		// legitimately names tools like store_fact when describing the
 		// code, so don't nudge it as if it meant to call them.
 		DisableToolMentionCorrection: pr.appliance.Type == "repo",
 	})
+	pr.tally.start("map", investigatorRoundBudget)
 	withHeartbeat(pr.ctx, pr.id, "Investigator", func() {
 		pr.m.invResp, pr.m.invHistory, pr.m.invErr = pr.a.RunAgentLoop(pr.ctx,
 			[]Message{{Role: "user", Content: pr.m.invMsg.String()}}, pr.m.invCfg)
 	})
+	stalled := false
 	// Productive continuation — a single round budget often isn't
 	// enough to work a 10–15 step plan to completion, so the
 	// investigator kept "running out of rounds" and synthesizing a
@@ -2613,6 +2617,7 @@ func (pr *probeRun) mapInvestigate() probeAction {
 		if pr.m.prevPending >= 0 && pending >= pr.m.prevPending {
 			emit(pr.id, probeEvent{Kind: "status", Text: fmt.Sprintf(
 				"Investigator stalled with %d step(s) still pending: wrapping up with findings so far.", pending)})
+			stalled = true
 			break
 		}
 		pr.m.prevPending = pending
@@ -2620,10 +2625,13 @@ func (pr *probeRun) mapInvestigate() probeAction {
 			"Investigator reached its round budget with %d step(s) pending: continuing the investigation...", pending)})
 		// Fresh stuck-detector window for the new budget.
 		pr.m.stuckTrackedStep, pr.m.stuckRoundCount, pr.m.softNudgeFired, pr.m.firmNudgeFired = 0, 0, false, false
+		pr.tally.pass()
 		withHeartbeat(pr.ctx, pr.id, "Investigator (continued)", func() {
 			pr.m.invResp, pr.m.invHistory, pr.m.invErr = pr.a.RunAgentLoop(pr.ctx, pr.m.invHistory, pr.m.invCfg)
 		})
 	}
+	capped := pr.m.invResp != nil && pr.m.invResp.HitRoundCap
+	Log("%s", pr.tally.line(pr.id, pr.m.plan, endedHow(pr.ctx.Err(), pr.m.invErr, capped, pr.pendingPlanWork(), stalled)))
 	if pr.m.invErr != nil && pr.ctx.Err() == nil {
 		emit(pr.id, probeEvent{Kind: "error", Text: "Investigator error: " + pr.m.invErr.Error()})
 		// Don't return — synthesize what was gathered.
@@ -2878,6 +2886,7 @@ func (pr *probeRun) chatProbeTool() probeAction {
 					}),
 				)
 			})
+			pr.tally.probe(err, workerResp)
 			if err != nil {
 				return "", err
 			}
@@ -2995,8 +3004,9 @@ func (pr *probeRun) chatInvestigate() probeAction {
 		// uses to ask a system a question.
 		TierOverride: applianceTierOverride(pr.appliance.OrchestratorTier),
 		ChatOptions:  append([]ChatOption{WithTemperature(0.2), WithThink(true)}, orchestratorThinkOpts()...),
-		OnRoundStart: pr.drainInjections,
+		OnRoundStart: func() []Message { pr.tally.round(); return pr.drainInjections() },
 	}
+	pr.tally.start("ask", pr.c.leadLoop.MaxRounds)
 	withHeartbeat(pr.ctx, pr.id, "Investigator: working", func() {
 		pr.c.res, pr.c.err = pr.c.orch.RunScopedAgentRich(pr.ctx, pr.c.leadScope, agenthost.Run{
 			SubSessionID:         pr.id,
@@ -3026,6 +3036,7 @@ func (pr *probeRun) chatInvestigate() probeAction {
 		} else {
 			emit(pr.id, probeEvent{Kind: "status", Text: "Investigator reached its round budget: continuing the investigation..."})
 		}
+		pr.tally.pass()
 		withHeartbeat(pr.ctx, pr.id, "Investigator: working (continued)", func() {
 			pr.c.res, pr.c.err = pr.c.orch.RunScopedAgentRich(pr.ctx, pr.c.leadScope, agenthost.Run{
 				SubSessionID:         pr.id,
@@ -3043,11 +3054,94 @@ func (pr *probeRun) chatInvestigate() probeAction {
 			break // nothing new AND nothing planned left — stop rather than grind
 		}
 	}
+	Log("%s", pr.tally.line(pr.id, pr.c.chatPlan.Plan, endedHow(pr.ctx.Err(), pr.c.err, pr.c.res.HitRoundCap, pr.c.chatPlan.Pending(), false)))
 	if pr.c.err != nil && pr.ctx.Err() == nil {
 		emit(pr.id, probeEvent{Kind: "error", Text: pr.c.err.Error()})
 		return actReturn
 	}
 	return actNone
+}
+
+// investigationTally is one investigation's counts, for the line the log gets
+// when it ends: how far into its budget it went, how its plan stood, how its
+// probes went, and why it stopped. Counts only, nothing about the system.
+type investigationTally struct {
+	mu     sync.Mutex
+	kind   string // "map" (a profile pass) or "ask" (a question)
+	budget int    // rounds per pass
+	passes int
+	rounds int
+	probes int
+	failed int
+}
+
+func (it *investigationTally) start(kind string, budget int) {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	it.kind, it.budget, it.passes, it.rounds, it.probes, it.failed = kind, budget, 1, 0, 0, 0
+}
+
+func (it *investigationTally) pass() {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	it.passes++
+}
+
+func (it *investigationTally) round() {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	it.rounds++
+}
+
+// probe counts one probe, failed when it errored or brought nothing back.
+// Probes run side by side on a profile pass, hence the lock.
+func (it *investigationTally) probe(err error, resp *Response) {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	it.probes++
+	if err != nil || resp == nil || strings.TrimSpace(resp.Content) == "" {
+		it.failed++
+	}
+}
+
+// line is the investigation's log line.
+func (it *investigationTally) line(id string, plan *WorkPlan, ended string) string {
+	it.mu.Lock()
+	defer it.mu.Unlock()
+	planPart := "no plan"
+	if plan != nil && plan.IsSet() {
+		var done, blocked, left int
+		for _, s := range plan.Snapshot() {
+			switch s.Status {
+			case WorkStepDone:
+				done++
+			case WorkStepBlocked:
+				blocked++
+			default:
+				left++
+			}
+		}
+		planPart = fmt.Sprintf("plan %d done, %d blocked, %d left", done, blocked, left)
+	}
+	return fmt.Sprintf("[servitor] investigation %s (%s): %d pass(es), %d of %d rounds, %s, %d probe(s) (%d failed), ended: %s",
+		id, it.kind, it.passes, it.rounds, it.passes*it.budget, planPart, it.probes, it.failed, ended)
+}
+
+// endedHow says why an investigation stopped.
+func endedHow(stop, err error, capped bool, pending int, stalled bool) string {
+	switch {
+	case stop != nil:
+		return "stopped"
+	case err != nil:
+		return "error"
+	case !capped:
+		return "finished"
+	case stalled:
+		return "out of rounds, stalled"
+	case pending > 0:
+		return fmt.Sprintf("out of rounds, %d step(s) left", pending)
+	}
+	return "out of rounds"
 }
 
 func (pr *probeRun) chatAfter() probeAction {

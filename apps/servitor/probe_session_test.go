@@ -2,6 +2,7 @@ package servitor
 
 import (
 	"context"
+	"errors"
 	"strconv"
 	"strings"
 	"sync"
@@ -272,5 +273,89 @@ func TestFilingFindingsIsListedAsItsOwn(t *testing.T) {
 	rows := loopRowsDuring(t, ctx)
 	if len(rows) != 1 || rows[0].Owner != "alice" || rows[0].Label != "Servitor: filing what it found on box" {
 		t.Fatalf("filing is listed for the session's user: %+v", rows)
+	}
+}
+
+// An investigation ends with one log line of counts: passes, rounds of the
+// budget, how the plan stood, how the probes went, and why it stopped.
+func TestAnInvestigationEndsWithItsCounts(t *testing.T) {
+	var it investigationTally
+	it.start("map", 75)
+	it.pass()
+	for i := 0; i < 97; i++ {
+		it.round()
+	}
+	it.probe(nil, &Response{Content: "port 5432 open"})
+	it.probe(errors.New("timed out"), nil)
+	it.probe(nil, &Response{Content: "  "})
+	it.probe(nil, nil)
+	it.probe(errors.New("cut off"), &Response{Content: "half an answer"})
+	plan := &WorkPlan{}
+	if err := plan.SetSteps([]string{"a", "b", "c", "d"}, []string{"a", "b", "c", "d"}); err != nil {
+		t.Fatal(err)
+	}
+	plan.RecordFindings(1, "found")
+	plan.MarkBlocked(2, "no access")
+	got := it.line("sess-1", plan, "out of rounds, 2 step(s) left")
+	want := "[servitor] investigation sess-1 (map): 2 pass(es), 97 of 150 rounds, plan 1 done, 1 blocked, 2 left, 5 probe(s) (4 failed), ended: out of rounds, 2 step(s) left"
+	if got != want {
+		t.Errorf("got  %s\nwant %s", got, want)
+	}
+	it.start("ask", 75)
+	if got := it.line("sess-2", nil, "finished"); !strings.Contains(got, "(ask): 1 pass(es), 0 of 75 rounds, no plan, 0 probe(s) (0 failed), ended: finished") {
+		t.Errorf("a fresh start: %s", got)
+	}
+	if got := it.line("sess-3", &WorkPlan{}, "finished"); !strings.Contains(got, ", no plan, ") {
+		t.Errorf("a plan never set: %s", got)
+	}
+}
+
+func TestWhyAnInvestigationStopped(t *testing.T) {
+	boom := errors.New("boom")
+	for _, c := range []struct {
+		stop, err       error
+		capped, stalled bool
+		pending         int
+		want            string
+	}{
+		{stop: context.Canceled, err: boom, capped: true, want: "stopped"},
+		{err: boom, capped: true, want: "error"},
+		{pending: 3, want: "finished"},
+		{capped: true, stalled: true, pending: 2, want: "out of rounds, stalled"},
+		{capped: true, pending: 2, want: "out of rounds, 2 step(s) left"},
+		{capped: true, pending: 1, want: "out of rounds, 1 step(s) left"},
+		{capped: true, want: "out of rounds"},
+	} {
+		if got := endedHow(c.stop, c.err, c.capped, c.pending, c.stalled); got != c.want {
+			t.Errorf("%+v: %q, want %q", c, got, c.want)
+		}
+	}
+}
+
+// Both investigator paths keep the tally the same way: started with the
+// budget, a pass per continuation, a round per loop round, every probe
+// counted, and the line logged once the passes end. A source sweep, as for
+// the tier: the two paths are hundreds of lines apart.
+func TestBothInvestigatorPathsLogTheirCounts(t *testing.T) {
+	body := webSource(t)
+	for _, want := range []string{
+		`pr.tally.start("map", investigatorRoundBudget)`,
+		`pr.tally.start("ask", pr.c.leadLoop.MaxRounds)`,
+		`OnRoundStart:    func() []Message { pr.tally.round(); return pr.stuckMsgFn() },`,
+		`OnRoundStart: func() []Message { pr.tally.round(); return pr.drainInjections() },`,
+		`pr.tally.probe(workerErr, workerResp)`,
+		`pr.tally.probe(err, workerResp)`,
+		`Log("%s", pr.tally.line(pr.id, pr.m.plan, endedHow(pr.ctx.Err(), pr.m.invErr, capped, pr.pendingPlanWork(), stalled)))`,
+		`Log("%s", pr.tally.line(pr.id, pr.c.chatPlan.Plan, endedHow(pr.ctx.Err(), pr.c.err, pr.c.res.HitRoundCap, pr.c.chatPlan.Pending(), false)))`,
+	} {
+		if strings.Count(body, want) != 1 {
+			t.Errorf("want exactly one %s", want)
+		}
+	}
+	if n := strings.Count(body, "pr.tally.pass()"); n != 2 {
+		t.Errorf("%d continuation(s) count a pass, want 2 (one per path)", n)
+	}
+	if !strings.Contains(body, "\t\t\tstalled = true\n\t\t\tbreak") {
+		t.Error("a stalled map pass is not marked as stalled")
 	}
 }
