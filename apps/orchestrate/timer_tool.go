@@ -82,7 +82,7 @@ func timerToolDef(sess *ToolSession, owner, agentID string) AgentToolDef {
 				return "", fmt.Errorf("saved but scheduling failed: %w", err)
 			}
 			return fmt.Sprintf("Timer %q set for %s (%s from now). When it goes off I am woken here with: %s. It fires once and then removes itself.",
-				name, at.Format("Mon Jan 2 3:04 PM MST"), humanUntil(at.Sub(now)), note), nil
+				name, timerWhen(at, oArgStr(args, "at")), humanUntil(at.Sub(now)), note), nil
 		},
 	}
 }
@@ -101,6 +101,16 @@ func parseTimerAt(s string, now time.Time) (time.Time, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return time.Time{}, fmt.Errorf("at is required: a time of day (\"13:10\", \"1:10pm\"), a delay (\"in 20 minutes\"), or an ISO8601 timestamp")
+	}
+	// A time in another zone ("9am EST") is read in that zone, so nobody has
+	// to convert it: a model asked for 9am EST from the west coast made it
+	// noon, three hours the wrong way.
+	if rest, loc := timerZone(s); loc != nil {
+		t, err := parseTimerAt(rest, now.In(loc))
+		if err != nil {
+			return time.Time{}, err
+		}
+		return t.In(now.Location()), nil
 	}
 	if mm := timerDelayRe.FindStringSubmatch(s); mm != nil {
 		d, err := parseTimerDelay(mm[1])
@@ -141,6 +151,54 @@ func parseTimerAt(s string, now time.Time) (time.Time, error) {
 		return t, nil
 	}
 	return time.Time{}, fmt.Errorf("could not read %q as a time: use a time of day (\"13:10\", \"1:10pm\"), a delay (\"in 20 minutes\"), or an ISO8601 timestamp", s)
+}
+
+// timerZoneNames are the zone abbreviations a time may end with, beside an
+// IANA name ("America/New_York"). Each names the zone, so a summer "EST"
+// still means New York's clock.
+var timerZoneNames = map[string]string{
+	"ET": "America/New_York", "EST": "America/New_York", "EDT": "America/New_York",
+	"CT": "America/Chicago", "CST": "America/Chicago", "CDT": "America/Chicago",
+	"MT": "America/Denver", "MST": "America/Denver", "MDT": "America/Denver",
+	"PT": "America/Los_Angeles", "PST": "America/Los_Angeles", "PDT": "America/Los_Angeles",
+	"UTC": "UTC", "GMT": "UTC",
+}
+
+// timerZone splits a zone off the end of a time ("9am EST", "9:00
+// America/New_York"): the time without it and the zone, or s and nil when it
+// ends in none.
+func timerZone(s string) (string, *time.Location) {
+	s = strings.TrimSpace(s)
+	i := strings.LastIndex(s, " ")
+	if i < 0 {
+		return s, nil
+	}
+	tail := strings.TrimSpace(s[i+1:])
+	name := timerZoneNames[strings.ToUpper(tail)]
+	if name == "" && strings.Contains(tail, "/") {
+		name = tail
+	}
+	if name == "" {
+		return s, nil
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		return s, nil
+	}
+	return strings.TrimSpace(s[:i]), loc
+}
+
+// timerWhen is when a timer goes off, as its confirmation says it: in the
+// owner's zone, and in the zone the time was given in when that is another
+// ("Wed Dec 23 6:00 AM PST (9:00 AM EST)").
+func timerWhen(at time.Time, spec string) string {
+	when := at.Format("Mon Jan 2 3:04 PM MST")
+	if _, loc := timerZone(spec); loc != nil {
+		if there := at.In(loc).Format("3:04 PM MST"); !strings.HasSuffix(when, there) {
+			when += " (" + there + ")"
+		}
+	}
+	return when
 }
 
 // parseTimerDelay reads the part after "in": "20 minutes", "1h30m", "90s",

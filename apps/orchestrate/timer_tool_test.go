@@ -132,3 +132,61 @@ func TestCreateEventMonitorRefusesAnUncomparableThreshold(t *testing.T) {
 		t.Errorf("the refused monitor was saved anyway: %d", len(ms))
 	}
 }
+
+// A time given in another zone is read in that zone and comes back in the
+// owner's: 9am EST asked for late in the evening on the west coast is 6am
+// Pacific the next morning, not noon. The confirmation names both clocks.
+func TestATimeInAnotherZoneIsReadInIt(t *testing.T) {
+	la, err := time.LoadLocation("America/Los_Angeles")
+	if err != nil {
+		t.Skip("no zone data")
+	}
+	now := time.Date(2026, 12, 22, 23, 21, 0, 0, la)
+	sixAM := time.Date(2026, 12, 23, 6, 0, 0, 0, la)
+	for _, in := range []string{"9am EST", "9:00 am ET", "9:00 America/New_York", "9am edt"} {
+		got, err := parseTimerAt(in, now)
+		if err != nil || !got.Equal(sixAM) || got.Location() != la {
+			t.Errorf("%q: %s (%v), want %s in the owner's zone", in, got, err, sixAM)
+		}
+	}
+	if got, _ := parseTimerAt("7am CST", now); !got.Equal(time.Date(2026, 12, 23, 5, 0, 0, 0, la)) {
+		t.Errorf("7am CST: %s", got)
+	}
+	if got, _ := parseTimerAt("14:00 UTC", now); !got.Equal(time.Date(2026, 12, 23, 6, 0, 0, 0, la)) {
+		t.Errorf("14:00 UTC: %s", got)
+	}
+	// One already past in its own zone is that zone's tomorrow: 11pm here is
+	// 2am in New York, so 1am EST is tomorrow night's.
+	if got, _ := parseTimerAt("1am EST", now); !got.Equal(time.Date(2026, 12, 23, 22, 0, 0, 0, la)) {
+		t.Errorf("1am EST: %s", got)
+	}
+	for _, s := range []string{"3 pm", "in 20 minutes", "9am Nowhere/Land", "9am XYZ"} {
+		if _, loc := timerZone(s); loc != nil {
+			t.Errorf("%q read as naming zone %s", s, loc)
+		}
+	}
+	if w := timerWhen(sixAM, "9am EST"); w != "Wed Dec 23 6:00 AM PST (9:00 AM EST)" {
+		t.Errorf("the confirmation reads %q", w)
+	}
+	if w := timerWhen(sixAM, "6am PST"); w != "Wed Dec 23 6:00 AM PST" {
+		t.Errorf("a time in the owner's own zone repeats it: %q", w)
+	}
+}
+
+// A timer set in another zone says back both times, so a misread zone shows
+// in the confirmation rather than when it goes off.
+func TestATimerSetInAnotherZoneSaysItsTimeThere(t *testing.T) {
+	if _, err := time.LoadLocation("Asia/Tokyo"); err != nil {
+		t.Skip("no zone data")
+	}
+	pinRootDB(t)
+	PreInitScheduler()
+	tool := scheduleTool(t, &ToolSession{Username: "dale", ChatSessionID: "sess-1"}, "agent-1")
+	out, err := tool.Handler(context.Background(), map[string]any{"when": "at", "time": "2pm Asia/Tokyo", "then": "call the office"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "(2:00 PM JST)") {
+		t.Errorf("the confirmation does not say the time in the zone it was given in: %q", out)
+	}
+}

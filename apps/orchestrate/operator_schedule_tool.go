@@ -182,7 +182,7 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		"replace":      {Type: "string", Description: "(edit, with find) What the found passage becomes. Empty removes it."},
 		"append":       {Type: "string", Description: "(edit) A line added at the end; the rest is kept."},
 		"then":         {Type: "string", Description: "(create, edit) What to do when it fires, in plain words. On edit it replaces ALL of it."},
-		"time":         {Type: "string", Description: "(create) When, as the user said it, in their own zone (never convert to UTC). at: \"1:10pm\", \"in 20 minutes\", or ISO8601. every: \"daily 08:00\", \"weekdays 17:00\", \"FRI 21:30\", \"every 15 minutes\", \"hourly\", \"09:00,13:00\", \"monthly on the 28th at 9am\" / \"monthly on the last day at 9am\" / \"monthly on the 2nd to last day at 9am\", \"every year on Dec 25 at 9am\". Monitors: optional times of day to check (\"08:00,18:00\") instead of check_every."},
+		"time":         {Type: "string", Description: "(create) When, in the user's own words: keep a zone they named (\"9am EST\"). at: \"1:10pm\", \"in 20 minutes\", or ISO8601. every: \"daily 08:00\", \"weekdays 17:00\", \"FRI 21:30\", \"every 15 minutes\", \"hourly\", \"09:00,13:00\", \"monthly on the 28th at 9am\" / \"monthly on the last day at 9am\" / \"monthly on the 2nd to last day at 9am\", \"every year on Dec 25 at 9am\". Monitors: optional times of day to check (\"08:00,18:00\") instead of check_every."},
 		"name":         {Type: "string", Description: "Short name: optional on create, required to act on one."},
 		"agent":        {Type: "string", Description: "An existing agent, by name or id, default you: who is woken (at), runs it (every) or checks (agent_says); for list / delete, whose schedules (\"all\" lists every agent you own)."},
 		"pipeline":     {Type: "string", Description: "(every, instead of agent) A stored pipeline to run; `then` becomes its input."},
@@ -811,7 +811,7 @@ func scheduleOwnTimer(owner string, rec recurringImpl, timeSpec, then, name stri
 	if err != nil {
 		return "", err
 	}
-	return fmt.Sprintf("Timer %q set for %s (%s from now), once: %s.\n%s", name, at.Format("Mon Jan 2 3:04 PM MST"), humanUntil(at.Sub(now)), then, out), nil
+	return fmt.Sprintf("Timer %q set for %s (%s from now), once: %s.\n%s", name, timerWhen(at, timeSpec), humanUntil(at.Sub(now)), then, out), nil
 }
 
 // standingRandomGaps reads a random cadence for a scheduled agent: the gap
