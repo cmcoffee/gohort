@@ -241,6 +241,11 @@ func (s guideSource) ItemToolsWithSession(sess *ToolSession, user, itemID string
 		}
 		agentID, sessionID = sess.AgentID, sess.ChatSessionID
 	}
+	// Pictures go straight in only for the guide's owner's own agents; one
+	// working for someone else reports what it found, as above.
+	if reportedBy == "" {
+		tools = append(tools, s.illustrateTool(user, id, title, slug))
+	}
 	return append(tools, AgentToolDef{
 		Tool: Tool{
 			Name: "report_to_" + slug + "_guide",
@@ -289,6 +294,44 @@ func (s guideSource) ItemToolsWithSession(sess *ToolSession, user, itemID string
 }
 
 // agentName is the reporting agent's name for the digest, or its id.
+// illustrateTool puts a picture or a diagram into the guide. An agent with
+// the guide as a source could read it and report findings, and nothing else:
+// asked to illustrate a guide, one drew its diagrams with show_html, on a page
+// of their own that never reached the guide.
+func (s guideSource) illustrateTool(user, id, title, slug string) AgentToolDef {
+	return AgentToolDef{
+		Tool: Tool{
+			Name: "illustrate_" + slug + "_guide",
+			Description: fmt.Sprintf("Put a picture or a diagram into the guide %q, at the end of one of its sections. ", title) +
+				"image is a picture: the handle or filename a generate tool returned, media#N for one attached to this message, or an http(s) URL. " +
+				"diagram is one you draw: complete HTML or SVG, drawn to a picture as it is with nothing loaded from outside, so it carries all its own styles and shapes. Give one of the two. " +
+				"Pictures and diagrams for this guide go in with this: a page shown with show_html does not reach the guide.",
+			Parameters: map[string]ToolParam{
+				"section": {Type: "string", Description: "Title of the section it goes in, as read_" + slug + "_guide lists them."},
+				"image":   {Type: "string", Description: "A picture: the handle or filename a generate tool returned, media#N, or an http(s) URL."},
+				"diagram": {Type: "string", Description: "A diagram to draw instead: complete HTML or SVG, self-contained."},
+				"caption": {Type: "string", Description: "What it shows, in a few words: the alt text."},
+			},
+			Required: []string{"section"},
+			Caps:     []Capability{CapWrite},
+		},
+		SerialFirePerBatch: true,
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			udb := s.udb(user)
+			g, ok := s.guide(user, id)
+			if udb == nil || !ok {
+				return "", fmt.Errorf("the guide %q is no longer there", title)
+			}
+			section := str(args, "section")
+			idx := findIdx(g, section)
+			if idx < 0 {
+				return "", fmt.Errorf("no section titled %q in %q; its sections: %s", section, title, sectionTitles(g))
+			}
+			return s.app.placePicture(ctx, g, udb, idx, picture{ref: str(args, "image"), diagram: str(args, "diagram"), caption: str(args, "caption")})
+		},
+	}
+}
+
 func (s guideSource) agentName(user, agentID string) string {
 	if orch := agenthost.Get(); orch != nil {
 		if a, ok := orch.LookupAppAgent(user, agentID); ok && strings.TrimSpace(a.Name) != "" {

@@ -6,6 +6,7 @@ package scribe
 
 import (
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
@@ -99,5 +100,65 @@ func TestTheCoAuthorPlacesAnAttachedPicture(t *testing.T) {
 	}
 	if _, err := addImage.Handler(ctx, map[string]any{"section_title": "Nope", "image": "media#1"}); err == nil || !strings.Contains(err.Error(), "Setup") {
 		t.Errorf("a missing section should list the ones there are: %v", err)
+	}
+}
+
+// drawDiagrams stands in for the browser: each diagram draws to tinyPNG, and
+// one whose markup says FAIL does not draw.
+func drawDiagrams(t *testing.T) *[]string {
+	t.Helper()
+	var drawn []string
+	saved := renderDiagram
+	renderDiagram = func(_ context.Context, markup string) ([]byte, error) {
+		if strings.Contains(markup, "FAIL") {
+			return nil, errors.New("the browser is not there")
+		}
+		drawn = append(drawn, markup)
+		return tinyPNG, nil
+	}
+	t.Cleanup(func() { renderDiagram = saved })
+	return &drawn
+}
+
+// The co-author draws a diagram into a section as the PNG it renders to,
+// never as its markup; it takes a picture or a diagram, not both or neither.
+func TestTheCoAuthorDrawsADiagramIntoASection(t *testing.T) {
+	drawn := drawDiagrams(t)
+	root := &DBase{Store: kvlite.MemStore()}
+	udb := UserDB(root, "u")
+	T := &Scribe{AppCore: AppCore{DB: root}}
+	orch := &orchestrate.OrchestrateApp{AppCore: AppCore{DB: root}}
+	saveGuideRev(udb, Guide{ID: "g1", Owner: "u", Title: "Guide", Sections: []Section{{ID: "a", Title: "Setup", Order: 1, Markdown: "Install it."}}}, "new")
+	var addImage AgentToolDef
+	for _, td := range T.coauthorTools(coauthorScope{Ctx: context.Background(), UDB: udb, Orch: orch, User: "u", CanEdit: true, Guide: "g1"}) {
+		if td.Tool.Name == "add_image" {
+			addImage = td
+		}
+	}
+	svg := `<svg xmlns="http://www.w3.org/2000/svg" width="40" height="20"><rect width="40" height="20"/></svg>`
+	if _, err := addImage.Handler(context.Background(), map[string]any{"section_title": "Setup", "diagram": svg}); err != nil {
+		t.Fatal(err)
+	}
+	g, _ := loadGuide(udb, "g1")
+	md := g.Sections[0].Markdown
+	ref := guideImageRefRE.FindStringSubmatch(md)
+	var img guideImage
+	if len(*drawn) != 1 || !strings.Contains(md, "![Diagram](/scribe/img?g=g1&i=") || strings.Contains(md, "<svg") ||
+		ref == nil || !udb.Get(guideImagesTable, guideImageKey(ref[1], ref[2]), &img) || img.Mime != "image/png" {
+		t.Errorf("the diagram did not land as a picture:\n%s", md)
+	}
+	for name, args := range map[string]map[string]any{
+		"both":    {"section_title": "Setup", "diagram": svg, "image": "media#1"},
+		"neither": {"section_title": "Setup"},
+	} {
+		if _, err := addImage.Handler(context.Background(), args); err == nil || !strings.Contains(err.Error(), "give one of") {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	if _, err := addImage.Handler(context.Background(), map[string]any{"section_title": "Setup", "diagram": "<p>FAIL</p>"}); err == nil || !strings.Contains(err.Error(), "could not be drawn") {
+		t.Errorf("a diagram that would not draw: %v", err)
+	}
+	if g, _ := loadGuide(udb, "g1"); strings.Count(g.Sections[0].Markdown, "![") != 1 {
+		t.Errorf("a refused call changed the guide:\n%s", g.Sections[0].Markdown)
 	}
 }

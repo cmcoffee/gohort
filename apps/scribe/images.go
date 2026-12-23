@@ -10,7 +10,9 @@
 package scribe
 
 import (
+	"context"
 	"encoding/base64"
+	"fmt"
 	"io"
 	"net/http"
 	"net/url"
@@ -19,6 +21,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/tools/browser"
 )
 
 // guideImagesTable holds a guide's pictures, keyed "<guide id>/<image id>".
@@ -146,6 +149,69 @@ func placeImageInSection(g *Guide, sectionID, md string) string {
 	}
 	g.Sections[idx].Markdown = body + md + "\n"
 	return g.Sections[idx].Title
+}
+
+// renderDiagram draws HTML or SVG as a PNG (tools/browser); tests swap it.
+var renderDiagram = browser.RenderDiagram
+
+// picture is what an agent puts into a section: a picture by its handle or
+// address, or a diagram it drew as HTML or SVG. One of the two.
+type picture struct {
+	ref, diagram, caption string
+}
+
+// placePicture puts p at the end of section idx of g, saves the guide, and
+// says where it went. Both ways an agent illustrates a guide come here: the
+// co-author's add_image and illustrate_<guide>_guide on an agent that has the
+// guide as a source. A diagram goes in as the PNG it draws to, never as its
+// markup: SVG can carry script.
+func (T *Scribe) placePicture(ctx context.Context, g Guide, udb Database, idx int, p picture) (string, error) {
+	ref, diagram, caption := strings.TrimSpace(p.ref), strings.TrimSpace(p.diagram), strings.TrimSpace(p.caption)
+	if (ref == "") == (diagram == "") {
+		return "", fmt.Errorf("give one of image (media#N for a picture attached to this message, the handle a generate tool returned, or an http(s) URL) or diagram (complete HTML or SVG to draw)")
+	}
+	var data []byte
+	var mime, src string
+	if diagram != "" {
+		if caption == "" {
+			caption = "Diagram"
+		}
+		png, err := renderDiagram(ctx, diagram)
+		if err != nil {
+			return "", fmt.Errorf("the diagram could not be drawn: %v", err)
+		}
+		ref, data, mime = "the diagram", png, "image/png"
+	} else {
+		if caption == "" {
+			caption = "Screenshot"
+		}
+		// The session resolves every kind of handle; a web address the turn
+		// cannot fetch (a Private guide) is linked as it is instead.
+		err := fmt.Errorf("nothing is attached to this message: outside a turn there are no handles")
+		if sess := ToolSessionFromContext(ctx); sess != nil {
+			data, mime, err = sess.ResolveImageRef(ref)
+		}
+		if err != nil {
+			if !strings.HasPrefix(ref, "http://") && !strings.HasPrefix(ref, "https://") {
+				return "", fmt.Errorf("%s could not be placed: %v. Pass media#N for a picture attached to this message, the handle a generate tool returned, or an http(s) URL", ref, err)
+			}
+			src = ref
+		}
+	}
+	if src == "" {
+		if len(data) > maxGuideImageBytes {
+			return "", fmt.Errorf("%s is larger than 5 MB: make it smaller", ref)
+		}
+		if !guideImageTypes[mime] {
+			return "", fmt.Errorf("%s is %s, not a PNG, JPEG, GIF or WebP picture", ref, mime)
+		}
+		imgID := newID()
+		udb.Set(guideImagesTable, guideImageKey(g.ID, imgID), guideImage{Mime: mime, Data: data, Name: caption, Created: now()})
+		src = T.guideImagePath(g.ID, imgID)
+	}
+	title := placeImageInSection(&g, g.Sections[idx].ID, "!["+strings.NewReplacer("[", "", "]", "").Replace(caption)+"]("+src+")")
+	saveGuideRev(udb, g, "Added a picture to "+title)
+	return fmt.Sprintf("Placed the picture at the end of the %q section in %q.", title, g.Title), nil
 }
 
 // imageAltFrom turns an uploaded file name into alt text: a pasted screenshot

@@ -631,25 +631,18 @@ func (T *Scribe) addImageTool(sc coauthorScope) AgentToolDef {
 		Tool: Tool{
 			Name:        "add_image",
 			Caps:        []Capability{CapWrite},
-			Description: "Put a picture into a section of the open guide, as its own paragraph at the end of that section. image is media#1, media#2 ... for a picture the user attached to THIS message (the message says which ids exist), the handle or filename a generate_image call handed back, or an http(s) URL of a picture. Use it when the user sends a screenshot and says where it goes, and after generating a picture for a section: make it first, then place it with this. Never describe a picture in words where the picture should be.",
+			Description: "Put a picture into a section of the open guide, as its own paragraph at the end of that section. image is media#1, media#2 ... for a picture the user attached to THIS message (the message says which ids exist), the handle or filename a generate_image call handed back, or an http(s) URL of a picture. Or draw a diagram: diagram is complete HTML or SVG, drawn to a picture as it is with nothing loaded from outside, so it carries all its own styles and shapes. Give image or diagram. Use it when the user sends a screenshot and says where it goes, after generating a picture for a section (make it first, then place it with this), and for any diagram the guide needs: a page shown with show_html does not reach the guide. Never describe a picture in words where the picture should be.",
 			Parameters: map[string]ToolParam{
 				"section_title": {Type: "string", Description: "Title of the section the picture goes in (must match an existing section)."},
 				"image":         {Type: "string", Description: "media#N for a picture attached to this message, image#N or the filename a generate tool returned, or an http(s) URL."},
+				"diagram":       {Type: "string", Description: "A diagram to draw instead of a picture: complete HTML or SVG, self-contained."},
 				"caption":       {Type: "string", Description: "What the picture shows, in a few words: the alt text. Optional."},
 			},
-			Required: []string{"section_title", "image"},
+			Required: []string{"section_title"},
 		},
 		SerialFirePerBatch: true,
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
-			title := strings.TrimSpace(fmt.Sprint(args["section_title"]))
-			ref := strings.TrimSpace(fmt.Sprint(args["image"]))
-			caption := strings.TrimSpace(fmt.Sprint(args["caption"]))
-			if caption == "" || caption == "<nil>" {
-				caption = "Screenshot"
-			}
-			if ref == "" || ref == "<nil>" {
-				return "", fmt.Errorf("image is required: media#N for a picture attached to this message, or an http(s) URL")
-			}
+			title := str(args, "section_title")
 			g, ownerUDB, _, ok := T.openGuide(sc)
 			if !ok {
 				return "", fmt.Errorf("no guide is open: ask the user to select or create one first")
@@ -658,34 +651,7 @@ func (T *Scribe) addImageTool(sc coauthorScope) AgentToolDef {
 			if idx < 0 {
 				return "", fmt.Errorf("no section titled %q, existing sections: %s", title, sectionTitles(g))
 			}
-			// The session resolves every kind of handle; a web address the turn
-			// cannot fetch (a Private guide) is linked as it is instead.
-			var src string
-			isURL := strings.HasPrefix(ref, "http://") || strings.HasPrefix(ref, "https://")
-			sess := ToolSessionFromContext(ctx)
-			data, mime, err := []byte(nil), "", fmt.Errorf("nothing is attached to this message: outside a turn there are no handles")
-			if sess != nil {
-				data, mime, err = sess.ResolveImageRef(ref)
-			}
-			switch {
-			case err == nil:
-				if len(data) > maxGuideImageBytes {
-					return "", fmt.Errorf("%s is larger than 5 MB: ask for a smaller picture", ref)
-				}
-				if !guideImageTypes[mime] {
-					return "", fmt.Errorf("%s is %s, not a PNG, JPEG, GIF or WebP picture", ref, mime)
-				}
-				imgID := newID()
-				ownerUDB.Set(guideImagesTable, guideImageKey(g.ID, imgID), guideImage{Mime: mime, Data: data, Name: caption, Created: now()})
-				src = T.guideImagePath(g.ID, imgID)
-			case isURL:
-				src = ref
-			default:
-				return "", fmt.Errorf("%s could not be placed: %v. Pass media#N for a picture attached to this message, the handle a generate tool returned, or an http(s) URL", ref, err)
-			}
-			title = placeImageInSection(&g, g.Sections[idx].ID, "!["+strings.NewReplacer("[", "", "]", "").Replace(caption)+"]("+src+")")
-			saveGuideRev(ownerUDB, g, "Added a picture to "+title)
-			return fmt.Sprintf("Placed the picture at the end of the %q section in %q.", title, g.Title), nil
+			return T.placePicture(ctx, g, ownerUDB, idx, picture{ref: str(args, "image"), diagram: str(args, "diagram"), caption: str(args, "caption")})
 		},
 	}
 }

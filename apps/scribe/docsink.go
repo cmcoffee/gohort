@@ -4,10 +4,12 @@ package scribe
 // Scribe". The page arrives as HTML and becomes a document through the same
 // import an exported HTML file takes (docFromHTML), so a saved artifact and a
 // re-imported export land the same way: text, headings, tables and pictures,
-// split into sections at its ## headings. Anything a script drew (a chart on a
-// canvas) has no text to keep; Print and Download carry those.
+// split into sections at its ## headings. Its drawings (an SVG diagram, a chart
+// a script drew on a canvas) are turned into pictures first, in a browser with
+// no network (tools/browser FlattenDrawings), so they come too.
 
 import (
+	"context"
 	"fmt"
 	"net/http"
 	"regexp"
@@ -15,7 +17,11 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/docsink"
+	"github.com/cmcoffee/gohort/tools/browser"
 )
+
+// flattenDrawings turns a page's drawings into pictures; tests swap it.
+var flattenDrawings = browser.FlattenDrawings
 
 // scriptStyleRe matches a script or style element, contents included.
 var scriptStyleRe = regexp.MustCompile(`(?is)<(script|style)\b[^>]*>.*?</(script|style)\s*>`)
@@ -39,6 +45,16 @@ func (T *Scribe) saveFromHTML(user, title, html string) (url, stored string, err
 	udb := UserDB(T.DB, user)
 	if udb == nil {
 		return "", "", fmt.Errorf("no store for this user")
+	}
+	// Its drawings become pictures first. The import keeps <img> and nothing
+	// else that draws, so a page's diagrams were left behind and only its
+	// text was saved.
+	if browser.HasDrawings(html) {
+		if flat, ferr := flattenDrawings(context.Background(), html); ferr != nil {
+			Log("[scribe] saving %q keeps its text only: its drawings could not be turned into pictures (%v)", title, ferr)
+		} else {
+			html = flat
+		}
 	}
 	// An artifact's scripts and styles are its machinery, not its text: left
 	// in, the converter keeps their source as paragraphs.

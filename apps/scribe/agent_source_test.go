@@ -272,3 +272,42 @@ func TestAGuideListingSaysWhatItIsDistilledFromAndInto(t *testing.T) {
 		t.Errorf("a distillation of a deleted guide: %q %v", o.Desc, o.DerivedFrom)
 	}
 }
+
+// The guide owner's own agent can put a picture or a diagram into the guide
+// it has as a source; an agent reporting into someone else's guide cannot,
+// and a section that is not there is named back with the ones that are.
+func TestAnAgentIllustratesItsOwnGuide(t *testing.T) {
+	drawn := drawDiagrams(t)
+	src, udb, g := guideSourceFixture(t)
+	tools := toolsByName(src.ItemToolsWithSession(&ToolSession{Username: "u", AgentID: "a-triage"}, "u", g.ID))
+	draw, ok := tools["illustrate_dump_triage_guide"]
+	if !ok {
+		t.Fatal("the owner's agent has no picture tool")
+	}
+	if _, ok := toolsByName(src.ItemToolsWithSession(nil, "u", g.ID))["illustrate_dump_triage_guide"]; !ok {
+		t.Error("the Sources picker does not see that the guide takes pictures")
+	}
+	out, err := draw.Handler(context.Background(), map[string]any{"section": "disk full", "diagram": "<div>flow</div>", "caption": "How /var fills"})
+	if err != nil || !strings.Contains(out, "Disk full") {
+		t.Fatalf("%v %q", err, out)
+	}
+	got, _ := loadGuide(udb, g.ID)
+	for _, sec := range got.Sections {
+		if has := strings.Contains(sec.Markdown, "![How /var fills](/scribe/img?g=tg&i="); has != (sec.ID == "s2") {
+			t.Errorf("section %s holds the diagram: %v\n%s", sec.Title, has, sec.Markdown)
+		}
+	}
+	if len(*drawn) != 1 {
+		t.Errorf("drew %d diagram(s)", len(*drawn))
+	}
+	if _, err := draw.Handler(context.Background(), map[string]any{"section": "Nope", "diagram": "<div/>"}); err == nil || !strings.Contains(err.Error(), "Reading a dump") {
+		t.Errorf("a missing section: %v", err)
+	}
+	pooled := toolsByName(src.ItemToolsWithSession(&ToolSession{Username: "bob", AgentID: "a-triage", FindingsTo: "u"}, "bob", g.ID))
+	if _, ok := pooled["illustrate_dump_triage_guide"]; ok {
+		t.Error("an agent working for someone else can put pictures into the owner's guide")
+	}
+	if _, ok := pooled["report_to_dump_triage_guide"]; !ok {
+		t.Error("an agent working for someone else lost its way to report")
+	}
+}
