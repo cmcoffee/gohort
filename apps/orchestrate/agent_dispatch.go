@@ -599,6 +599,10 @@ type syncRunResult struct {
 	// so a caller can flag itself incomplete rather than reporting a truncated
 	// result as ok.
 	HitRoundCap bool
+	// CutShort says its round check-ins ended it early: the ceiling, or a
+	// check that found it stuck or drifting (round_checkin.go). A run cut
+	// short does not get to end its schedule (finishHeld).
+	CutShort bool
 	// Trace is the run's tool trace. A caller that records the run to the
 	// ledger needs it: without it the record says what the agent said and
 	// nothing about what it did, which is the difference between a log and a
@@ -680,6 +684,7 @@ func (T *OrchestrateApp) runAgentSyncAppTools(ctx context.Context, agentOwner, r
 	return syncRunResult{
 		Text:        strings.TrimSpace(sd.resp.Content),
 		HitRoundCap: sd.resp.HitRoundCap,
+		CutShort:    sd.checkins.ranOut(),
 		Trace:       sd.toolTrace,
 		Detections:  sd.subTurn.scanDetectionCount(),
 		TaintBlocks: sd.subTurn.taintBlockCount(),

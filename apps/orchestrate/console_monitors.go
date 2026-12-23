@@ -835,6 +835,10 @@ func scheduleStopLabel(cause, note string) string {
 	case StoppedByOwner:
 		return "paused"
 	case StoppedByEnd:
+		// Its own run ended it: said as that, not as a check passed.
+		if strings.HasPrefix(note, endedByItsRun) {
+			return note
+		}
 		if strings.TrimSpace(note) != "" {
 			return "✓ done: " + note
 		}

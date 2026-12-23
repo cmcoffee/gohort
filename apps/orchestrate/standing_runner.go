@@ -175,6 +175,7 @@ func (T *OrchestrateApp) runStanding(ctx context.Context, sa StandingAgent) Stan
 	run, err := T.runAgentSyncAppTools(withUnattendedGate(withConfirmRefusal(ctx, gate.refusal), gate), sa.Owner, sa.Owner, sa.AgentID, mission, gate.confirm,
 		append(append(standingPacingTool(sa, pacingAsk), tnotes.tool()...), finishTool(finishReq)...), liveRun, sa.DispatchedBy...)
 	out, hitRoundCap, toolTrace := run.Text, run.HitRoundCap, run.Trace
+	cutShort := hitRoundCap || run.CutShort
 	if err != nil {
 		liveRun.Complete(RunStatusFailed)
 	} else {
@@ -358,10 +359,14 @@ func (T *OrchestrateApp) runStanding(ctx context.Context, sa StandingAgent) Stan
 	// The run said the job is over. Stopped the way a schedule that reached
 	// its end is, so it reads as done and is filed under Done, with the run's
 	// own reason. Re-read: a pause or an edit during the run is the owner's.
-	if why, ok := finishReq.get(); ok {
+	if why, ok := finishReq.get(); ok && cutShort {
+		held := finishHeld(why)
+		Log("[orchestrate/standing] %s/%s %s", sa.Owner, sa.Name, held)
+		res.Summary = sentence(held) + res.Summary
+	} else if ok {
 		if cur, found := GetStandingAgent(RootDB, sa.Owner, sa.Name); found && !cur.Paused {
 			cur.Paused = true
-			cur.StopCause, cur.StopNote = StoppedByEnd, why
+			cur.StopCause, cur.StopNote = StoppedByEnd, endedByItsRun+why
 			SaveStandingAgent(RootDB, cur)
 			Log("[orchestrate/standing] %s/%s finished itself: %s", sa.Owner, sa.Name, why)
 			res.Summary = sentence("finished, it will not run again: "+why) + res.Summary

@@ -155,3 +155,16 @@ func TestAWebhookWakeIsNotTheOwner(t *testing.T) {
 		t.Error("a webhook wake no longer marks its run as a non-owner request")
 	}
 }
+
+// The waker hands applyMonitorFinish whether the woken turn ran out of rounds,
+// so a turn cut short does not stop its monitor (TestAMonitorWakeCutShortKeepsWatching
+// covers the helper). Read from source, as above: the waker is a closure.
+func TestAWakeCutShortIsToldToTheMonitorFinish(t *testing.T) {
+	src, err := os.ReadFile("operator_wake.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), "applyMonitorFinish(m, finishReq, res.HitRoundCap)") {
+		t.Error("the wake no longer tells the monitor's finish whether its turn ran out of rounds")
+	}
+}

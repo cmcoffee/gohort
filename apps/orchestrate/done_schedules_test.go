@@ -308,3 +308,82 @@ func TestAFinishedTaskCanBeEditedAndRestarted(t *testing.T) {
 		t.Errorf("restarted twice: %d", w.Code)
 	}
 }
+
+// A finished task whose note predates the copy is rebuilt from the run ledger:
+// the brief its last run at or before the end carried, under its name and its
+// agent. Its timing is gone, so the dialog says so and shows what it was. One
+// with no run left to rebuild from stays Keep and Remove.
+func TestAFinishedTaskWithNoCopyIsRebuiltFromItsRuns(t *testing.T) {
+	app, _ := familyFixture(t)
+	PreInitScheduler()
+	call := func(method, url, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, url, strings.NewReader(body))
+		w := httptest.NewRecorder()
+		routed(app)(w, asUser(r, "alice"))
+		return w
+	}
+	ended := time.Now().Add(-time.Hour)
+	note := func(uid, task string) {
+		RootDB.Set(recurringFinishedTable, parkedKey(schedKindRecurring, "alice", uid), finishedRecurring{
+			Owner: "alice", AgentID: "a-writer", UID: uid, Label: "Run an engagement cycle.", Task: task,
+			Cadence: "at random, every 30-60 minutes between 08:30 and 19:30", Why: "ended by its run: wrong call", Ended: ended})
+	}
+	note("t-legacy", "Random engagement")
+	note("t-gone", "Nothing ran it")
+	run := func(agent, task, brief string, at time.Time) {
+		RecordRun(RootDB, RunRecord{Owner: "alice", Agent: "Writer", Task: task, Trigger: "schedule", Brief: brief,
+			Status: RunOK, Started: at, Ended: at}.AboutAgent(agent))
+	}
+	const brief = "Run an engagement cycle.\nReply to two posts."
+	run("a-writer", "Random engagement", "an older version", ended.Add(-3*time.Hour))
+	run("a-writer", "Random engagement", brief, ended.Add(-30*time.Second))
+	run("a-writer", "Random engagement", "a later task of the same name", ended.Add(time.Hour))
+	run("a-critic", "Random engagement", "another agent's", ended.Add(-10*time.Second))
+	run("a-writer", "Another task", "another task's", ended.Add(-5*time.Second))
+	run("a-writer", "Random engagement", "A job finished. "+taskWakeMarker, ended.Add(-2*time.Second))
+
+	restart := map[string]bool{}
+	for _, r := range finishedRecurringRows("alice", "") {
+		restart[r["_uid"].(string)] = r["_restart"] == true
+	}
+	if !restart["t-legacy"] || restart["t-gone"] {
+		t.Errorf("which can be restarted: %v", restart)
+	}
+
+	w := call("GET", "/api/console/recurring/finished/get?id=t-legacy", "")
+	var v struct {
+		Name       string `json:"name"`
+		Prompt     string `json:"prompt"`
+		TimingLost bool   `json:"timing_lost"`
+		Cadence    string `json:"cadence"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || v.Prompt != brief || v.Name != "Random engagement" || !v.TimingLost ||
+		!strings.Contains(v.Cadence, "30-60 minutes") {
+		t.Fatalf("the restart dialog got %d %+v %v", w.Code, v, err)
+	}
+	if w := call("GET", "/api/console/recurring/finished/get?id=t-gone", ""); w.Code != http.StatusNotFound {
+		t.Errorf("a task with nothing to rebuild from opened: %d", w.Code)
+	}
+
+	if w := call("POST", "/api/console/recurring/finished/restart?id=t-legacy",
+		`{"prompt":"`+strings.ReplaceAll(brief, "\n", `\n`)+`","name":"Random engagement","timing":{"how":"every","every_seconds":3600}}`); w.Code >= 300 {
+		t.Fatalf("restart: %d %s", w.Code, w.Body.String())
+	}
+	var back *orchUpdatePayload
+	for _, rt := range listAgentRecurringTasks("alice", "") {
+		if recurringTaskUID(rt.Payload) == "t-legacy" {
+			p := rt.Payload
+			back = &p
+		}
+	}
+	if back == nil || back.Prompt != brief || back.Name != "Random engagement" || back.AgentID != "a-writer" || back.SessionID != cortexSessionID("a-writer") {
+		t.Fatalf("the restarted task: %+v", back)
+	}
+
+	// A task with no name of its own is labelled by its brief's first line,
+	// and rebuilt without one.
+	if p := rebuiltTask("alice", finishedRecurring{UID: "u", AgentID: "a-writer", Task: "Run an engagement cycle."}, brief); p.Name != "" {
+		t.Errorf("a derived label came back as a name: %q", p.Name)
+	}
+}

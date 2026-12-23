@@ -439,10 +439,7 @@ func registerOperatorWake(app *OrchestrateApp) {
 				return delivered, "the wake turn failed: " + err.Error()
 			}
 			delivered = true
-			if why, ok := finishReq.get(); ok {
-				StopEventMonitor(RootDB, m.Owner, m.Name, MonitorStopMet,
-					"Stopped: the agent it woke said what it watches for is over: "+why+" Nothing is broken; resume it to watch again.")
-			}
+			applyMonitorFinish(m, finishReq, res.HitRoundCap)
 			// Woke a sub-agent: what it made of the event goes to its parent's
 			// home thread too (agent_family.go).
 			if reportToParent(UserDB(app.DB, owner), wakeAgent, ChatMessage{Role: "assistant", Content: res.Text,
@@ -748,4 +745,21 @@ func (T *OrchestrateApp) handleOperatorEvent(w http.ResponseWriter, r *http.Requ
 	// Operator's full turn.
 	go FireEventMonitor(context.Background(), RootDB, m, summary)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// applyMonitorFinish stops a monitor whose woken turn said what it watches for
+// is over (finishTool), unless that turn ran out of rounds: a turn cut short
+// is the one least to be trusted about that (finishHeld), so the monitor
+// keeps watching.
+func applyMonitorFinish(m EventMonitor, ask *finishAsk, cutShort bool) {
+	why, ok := ask.get()
+	if !ok {
+		return
+	}
+	if cutShort {
+		Log("[operator.wake] %s/%s %s", m.Owner, m.Name, finishHeld(why))
+		return
+	}
+	StopEventMonitor(RootDB, m.Owner, m.Name, MonitorStopMet,
+		"Stopped: the agent it woke said what it watches for is over: "+why+" Nothing is broken; resume it to watch again.")
 }

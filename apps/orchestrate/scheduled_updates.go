@@ -1388,6 +1388,16 @@ func (fr *fireRun) applyFinish() {
 		Log("[orchestrate/scheduled] task %q asked to finish, but the fire failed (%v): it keeps its schedule", recurringName(p), fr.runErr)
 		return
 	}
+	// Cut short: out of rounds, or ended by its round check-ins (the
+	// ceiling, or a check that found it stuck or drifting). Set aside, and
+	// said on the card and in the log.
+	if fr.checkins.ranOut() || (fr.resp != nil && fr.resp.HitRoundCap) {
+		fr.finishLine = finishHeld(why)
+		Log("[orchestrate/scheduled] task %q %s", recurringName(p), fr.finishLine)
+		appendSessionDiag(fr.udb, p.AgentID, p.SessionID, "recurring-finish-held",
+			fmt.Sprintf("Recurring task %q %s.", recurringName(p), fr.finishLine))
+		return
+	}
 	if fr.armedID != "" {
 		if err := CancelOrchestrateUpdate(p.SessionID, fr.armedID); err != nil {
 			Log("[orchestrate/scheduled] task %q asked to finish, but its next fire could not be cancelled: %v", recurringName(p), err)
@@ -1400,7 +1410,8 @@ func (fr *fireRun) applyFinish() {
 	appendSessionDiag(fr.udb, p.AgentID, p.SessionID, "recurring-finished",
 		fmt.Sprintf("Recurring task %q ended itself on fire %d: %s", recurringName(p), p.FireCount+1, why))
 	recordScheduledDrop(p, RunOK, "Finished: "+why+". The run ended its schedule; it will not run again.")
-	noteRecurringFinished(p, "✓ finished: "+why)
+	// Its own run's word, not a goal judged met: the row says who ended it.
+	noteRecurringFinished(p, endedByItsRun+why)
 	dropRecurringTaskNotes(p)
 }
 

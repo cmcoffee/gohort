@@ -286,6 +286,20 @@ func (f *finishAsk) get() (string, bool) {
 	return f.why, f.why != ""
 }
 
+// endedByItsRun leads the stop note of a schedule its own run ended
+// (finish_schedule), so its row says who ended it rather than the "✓ done" of
+// a goal judged met or an end date reached: the run's word is not a check.
+const endedByItsRun = "ended by its run: "
+
+// finishHeld is what is said, in the log and on the run, when a run asked to
+// end its schedule while being stopped early. That run is the one least to be
+// trusted about whether the job is over: a run told to wrap up took the
+// wrap-up for the end of the schedule (seen: a recurring task that looped,
+// was told to wrap up, and ended itself for good), so its ask is set aside.
+func finishHeld(why string) string {
+	return "asked to end its schedule while being stopped early, so it keeps running (" + why + ")"
+}
+
 // finishTool mounts the lever on a run of a schedule that has NO goal.
 //
 // A schedule with an `until` is never given it: there a check after each run
@@ -307,21 +321,32 @@ func finishTool(ask *finishAsk) []AgentToolDef {
 			Description: "End the schedule this run belongs to, for good: there will be no more runs. " +
 				"Call it when what the schedule exists for is over: the thing it watches for has happened, the job it was set up to do is complete, or the reason for it has gone. " +
 				"Still do this run's work and report as usual; the schedule ends after this run. " +
-				"Not for a run that simply found nothing new this time, and not to skip work you could do now.",
+				"Not for a run that simply found nothing new this time, not to skip work you could do now, and not because this run is being wrapped up or ran out of rounds: that ends only this run, and the schedule runs again as usual. " +
+				"Called by mistake: call it again with undo=true before this run ends.",
 			Parameters: map[string]ToolParam{
-				"why": {Type: "string", Description: "One sentence: what happened that means it is over. Shown to the owner on the schedule."},
+				"why":  {Type: "string", Description: "One sentence: what happened that means it is over. Shown to the owner on the schedule."},
+				"undo": {Type: "boolean", Description: "true takes back an earlier call in this run: the schedule keeps running. why is not needed with it."},
 			},
-			Required: []string{"why"},
 		},
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			if BoolArg(args, "undo") {
+				ask.mu.Lock()
+				had := ask.why != ""
+				ask.why = ""
+				ask.mu.Unlock()
+				if !had {
+					return "Nothing to take back: this run had not asked to end the schedule. It keeps running.", nil
+				}
+				return "Taken back: the schedule keeps running after this run.", nil
+			}
 			why := strings.TrimSpace(StringArg(args, "why"))
 			if why == "" {
-				return "", fmt.Errorf("say what happened: %s(why=\"the package shipped on Tuesday\")", finishScheduleTool)
+				return "", fmt.Errorf("say what happened: %s(why=\"the package shipped on Tuesday\"), or undo=true to take back an earlier call", finishScheduleTool)
 			}
 			ask.mu.Lock()
 			ask.why = truncateObs(why, 300)
 			ask.mu.Unlock()
-			return "The schedule ends after this run; it will not run again. Finish this run's work and report as usual.", nil
+			return "The schedule ends after this run; it will not run again. If that was a mistake, call " + finishScheduleTool + "(undo=true) before this run ends. Otherwise finish this run's work and report as usual.", nil
 		},
 	}}
 }

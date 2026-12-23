@@ -51,8 +51,12 @@ type finishedRecurring struct {
 	Ended   time.Time `json:"ended"`
 	// Task is the whole task as it last ran, so it can be edited and put
 	// back on its schedule (console_recurring.go). Nil on notes written
-	// before it was kept: those can only be read.
+	// before it was kept: those are rebuilt from the run ledger
+	// (legacyBriefs), without their timing.
 	Payload *orchUpdatePayload `json:"payload,omitempty"`
+	// rebuilt marks a task rebuilt that way, for the dialog to say its
+	// timing has to be set again. Never stored.
+	rebuilt bool
 }
 
 // noteRecurringFinished records that a recurring task finished and why. Every
@@ -107,7 +111,9 @@ func listFinishedRecurring(owner, agentID string) []finishedRecurring {
 // past the expiry, and Remove clears it now.
 func finishedRecurringRows(owner, agentID string) []map[string]any {
 	var out []map[string]any
-	for _, f := range listFinishedRecurring(owner, agentID) {
+	notes := listFinishedRecurring(owner, agentID)
+	legacy := legacyBriefs(owner, notes)
+	for _, f := range notes {
 		kept := doneKept(schedKindRecurring, owner, f.UID)
 		state := f.Why
 		if state == "" {
@@ -133,7 +139,7 @@ func finishedRecurringRows(owner, agentID string) []map[string]any {
 			"_task":     f.Task,
 			"_keep":     !kept,
 			"_unkeep":   kept,
-			"_restart":  restartable(f),
+			"_restart":  restartable(f) || legacy[f.UID] != "",
 			"_at_rest":  true,
 			"ended":     f.Ended.UTC().Format(time.RFC3339),
 		})
@@ -148,13 +154,65 @@ func restartable(f finishedRecurring) bool {
 	return f.Payload != nil && !isTaskWake(f.Payload.Prompt)
 }
 
-// finishedTaskFor is the owner's finished task by its uid, when its note kept
-// the task to restart. Accepts the row's kind-qualified ref as well.
+// legacyBriefs is the directive each finished task with no copy of itself
+// last ran with, by uid: notes written before the note kept the task. Every
+// run records its brief whole in the run ledger, under the task's name and
+// its agent, so the latest one at or before the task ended is the task's own.
+// One pass over the owner's runs, and none when every note has its copy.
+func legacyBriefs(owner string, notes []finishedRecurring) map[string]string {
+	out := map[string]string{}
+	var want []finishedRecurring
+	for _, f := range notes {
+		if f.Payload == nil && strings.TrimSpace(f.Task) != "" && f.AgentID != "" {
+			want = append(want, f)
+		}
+	}
+	if len(want) == 0 || RootDB == nil {
+		return out
+	}
+	for _, r := range ListRuns(RootDB, owner, RunFilter{}) { // newest first
+		brief := strings.TrimSpace(r.Brief)
+		if brief == "" || isTaskWake(brief) {
+			continue
+		}
+		for _, f := range want {
+			if out[f.UID] == "" && r.Task == f.Task && r.Subject == (RunRecord{}).AboutAgent(f.AgentID).Subject &&
+				!r.Started.After(f.Ended.Add(time.Minute)) {
+				out[f.UID] = brief
+			}
+		}
+	}
+	return out
+}
+
+// rebuiltTask is a finished task with no copy of itself, made again from its
+// note and the brief it last ran with. Its timing is gone (the note kept only
+// its description), so the dialog has it set again. It runs in its agent's
+// Cortex, where every recurring task runs.
+func rebuiltTask(owner string, f finishedRecurring, brief string) *orchUpdatePayload {
+	name := strings.TrimSpace(f.Task)
+	if name == firstLineLabel(brief) {
+		name = "" // it had no name of its own: its label is the brief's first line
+	}
+	return &orchUpdatePayload{UID: f.UID, Username: owner, AgentID: f.AgentID,
+		SessionID: cortexSessionID(f.AgentID), Prompt: brief, Name: name}
+}
+
+// finishedTaskFor is the owner's finished task by its uid, when it can be
+// restarted: its note kept the task, or the run ledger still has what it
+// last ran with. Accepts the row's kind-qualified ref as well.
 func finishedTaskFor(user, id string) (finishedRecurring, bool) {
 	uid := strings.TrimPrefix(strings.TrimSpace(id), schedKindRecurring+":")
 	var f finishedRecurring
 	if uid == "" || RootDB == nil || !RootDB.Get(recurringFinishedTable, parkedKey(schedKindRecurring, user, uid), &f) {
 		return f, false
+	}
+	if f.Payload == nil {
+		brief := legacyBriefs(user, []finishedRecurring{f})[f.UID]
+		if brief == "" {
+			return f, false
+		}
+		f.Payload, f.rebuilt = rebuiltTask(user, f, brief), true
 	}
 	if !restartable(f) || f.Payload.Username != user {
 		return f, false
@@ -174,6 +232,12 @@ func (T *OrchestrateApp) handleConsoleFinishedGet(c *jsonapi.Call) (any, error) 
 	v := recurringEditView(UserDB(T.DB, c.User), c.User, f.UID, *f.Payload)
 	v["linked"] = false
 	v["why"] = f.Why
+	v["timing_lost"] = f.rebuilt
+	if f.rebuilt {
+		// Nothing to show for when it ran but the note's description of
+		// it: the dialog opens on its defaults and says what it was.
+		v["timing"], v["cadence"] = nil, f.Cadence
+	}
 	return v, nil
 }
 

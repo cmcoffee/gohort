@@ -7586,8 +7586,11 @@
           saveUrl: function(id) { return 'api/console/recurring/finished/restart?id=' + encodeURIComponent(id); },
           saveLabel: 'Restart',
           help: function(task) {
-            return 'It ' + (task.why ? 'stopped: ' + task.why : 'finished') +
-              '. Change what you need, then Restart puts it back on its schedule, counting its runs from zero.';
+            var lost = task.timing_lost
+              ? ' Its timing was not kept' + (task.cadence ? ' (it ran ' + task.cadence + ')' : '') + ': set when it runs.'
+              : '';
+            return 'It ' + (task.why ? 'stopped: ' + task.why : 'finished') + '.' + lost +
+              ' Change what you need, then Restart puts it back on its schedule, counting its runs from zero.';
           },
           what: function(host, task) {
             var collect = recurringWhatFields(host, task);

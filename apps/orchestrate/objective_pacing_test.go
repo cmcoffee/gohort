@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 	"time"
@@ -402,8 +403,8 @@ func TestAFireWithNoGoalCanEndItsTask(t *testing.T) {
 	if !found {
 		t.Error("the ledger does not record that the task ended")
 	}
-	if rows := finishedRecurringRows("u", ff.agent.ID); len(rows) != 1 || !strings.Contains(rows[0]["state"].(string), "the package shipped") {
-		t.Errorf("the ended task is not listed under Completed: %+v", rows)
+	if rows := finishedRecurringRows("u", ff.agent.ID); len(rows) != 1 || !strings.Contains(rows[0]["state"].(string), "ended by its run: the package shipped") {
+		t.Errorf("the ended task is not listed under Completed as ended by its run: %+v", rows)
 	}
 }
 
@@ -452,8 +453,73 @@ func TestAStandingRunWithNoGoalCanEndItsSchedule(t *testing.T) {
 	if !ok {
 		t.Fatal("the schedule is gone")
 	}
-	if !sa.Paused || sa.StopCause != StoppedByEnd || sa.StopNote != "the release is out" || !standingDone(sa) {
+	if !sa.Paused || sa.StopCause != StoppedByEnd || sa.StopNote != endedByItsRun+"the release is out" || !standingDone(sa) {
 		t.Errorf("the schedule did not end as done: paused=%v cause=%q note=%q", sa.Paused, sa.StopCause, sa.StopNote)
+	}
+	// Its row says its own run ended it, not "✓ done" as a check passed.
+	if lbl := scheduleStopLabel(StandingStopCause(sa), StandingStopNote(sa)); lbl != "ended by its run: the release is out" {
+		t.Errorf("the row reads %q", lbl)
+	}
+	if lbl := scheduleStopLabel(StoppedByEnd, "reached its last day"); lbl != "✓ done: reached its last day" {
+		t.Errorf("an end date reached reads %q", lbl)
+	}
+}
+
+// A run that asked to end its schedule by mistake can take it back, in the
+// same run; taking back what was never asked is said as such.
+func TestTheFinishLeverCanBeTakenBack(t *testing.T) {
+	ask := &finishAsk{}
+	tool := finishTool(ask)[0]
+	if out, err := tool.Handler(context.Background(), map[string]any{"undo": true}); err != nil || !strings.Contains(out, "Nothing to take back") {
+		t.Errorf("undo with nothing asked: %q %v", out, err)
+	}
+	out, err := tool.Handler(context.Background(), map[string]any{"why": "it shipped"})
+	if err != nil || !strings.Contains(out, "undo=true") {
+		t.Errorf("the ask does not say how to take it back: %q %v", out, err)
+	}
+	if out, err := tool.Handler(context.Background(), map[string]any{"undo": "true"}); err != nil || !strings.Contains(out, "Taken back") {
+		t.Errorf("undo: %q %v", out, err)
+	}
+	if why, ok := ask.get(); ok {
+		t.Errorf("taken back, the ask still reads %q", why)
+	}
+}
+
+// A fire its round check-ins cut short does not get to end its task: the run
+// told to wrap up is the one that took the wrap-up for the end of the task.
+// It keeps its schedule, and its card and the agent's issues say why.
+func TestAFireCutShortKeepsItsTask(t *testing.T) {
+	// Six rounds of tool calls on a six-round agent, then the wrap-up's
+	// answer.
+	turns := []FakeTurn{finishCall("the work is done")}
+	for i := 0; i < 5; i++ {
+		turns = append(turns, noteCall(fmt.Sprintf("step %d", i)))
+	}
+	turns = append(turns, FakeTurn{Content: "Got partway.", Repeat: true})
+	ff := newFireFixture(t, turns...)
+	ff.agent.MaxWorkerRounds, ff.agent.ExplorerHardCap = 6, 6
+	if _, err := saveAgent(ff.udb, ff.agent); err != nil {
+		t.Fatal(err)
+	}
+	ff.fire(true)
+	if q := ff.queued(); len(q) != 1 {
+		t.Fatalf("a fire cut short ended its task: %d occurrence(s) armed, want 1", len(q))
+	}
+	cards := ff.cards()
+	if len(cards) != 1 || !strings.Contains(cards[0].ReportDetail, "asked to end its schedule while being stopped early, so it keeps running (the work is done)") {
+		t.Errorf("the card does not say the ask was set aside: %+v", cards)
+	}
+	if rows := finishedRecurringRows("u", ff.agent.ID); len(rows) != 0 {
+		t.Errorf("a task that keeps running is listed under Completed: %+v", rows)
+	}
+	var diags []SessionDiag
+	ff.udb.Get(sessionDiagTable, ff.agent.ID+":"+ff.p.SessionID, &diags)
+	said := false
+	for _, d := range diags {
+		said = said || (d.Kind == "recurring-finish-held" && strings.Contains(d.Detail, "the work is done"))
+	}
+	if !said {
+		t.Errorf("the agent's issues do not say the ask was set aside: %+v", diags)
 	}
 }
 
@@ -489,5 +555,93 @@ func TestARecurringTaskThatMeetsItsGoalIsListedUnderCompleted(t *testing.T) {
 	rows := finishedRecurringRows("u", ff.agent.ID)
 	if len(rows) != 1 || !strings.Contains(rows[0]["state"].(string), "goal met") {
 		t.Errorf("the task that met its goal is not listed under Completed: %+v", rows)
+	}
+}
+
+// The same when a check-in ends the run rather than its rounds running out:
+// here the stuck check, which ends a run repeating itself, as the progress
+// check ended the looping fire that took its wrap-up for the end.
+func TestAFireACheckInEndsKeepsItsTask(t *testing.T) {
+	turns := []FakeTurn{finishCall("the work is done")}
+	for i := 0; i < 5; i++ {
+		turns = append(turns, noteCall("the same note"))
+	}
+	turns = append(turns, FakeTurn{Content: "Got partway.", Repeat: true})
+	ff := newFireFixture(t, turns...)
+	ff.agent.MaxWorkerRounds, ff.agent.ExplorerHardCap = 6, 20
+	if _, err := saveAgent(ff.udb, ff.agent); err != nil {
+		t.Fatal(err)
+	}
+	ff.fire(true)
+	if q := ff.queued(); len(q) != 1 {
+		t.Fatalf("a fire its check-in ended ended its task: %d occurrence(s) armed, want 1", len(q))
+	}
+	if cards := ff.cards(); len(cards) != 1 || !strings.Contains(cards[0].ReportDetail, "so it keeps running") {
+		t.Errorf("the card: %+v", cards)
+	}
+}
+
+// A scheduled agent's run cut short, by its rounds or by a check-in, keeps
+// its schedule too, and its run says so.
+func TestAStandingRunCutShortKeepsItsSchedule(t *testing.T) {
+	for name, c := range map[string]struct {
+		hardCap int
+		note    func(int) string
+	}{
+		"out of rounds":    {6, func(i int) string { return fmt.Sprintf("step %d", i) }},
+		"stopped as stuck": {20, func(int) string { return "the same note" }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			root := depStores(t, "alice")
+			turns := []FakeTurn{finishCall("the release is out")}
+			for i := 0; i < 5; i++ {
+				turns = append(turns, noteCall(c.note(i)))
+			}
+			turns = append(turns, FakeTurn{Content: "Got partway.", Repeat: true})
+			app := &OrchestrateApp{AppCore: AppCore{DB: root, LLM: &FakeLLM{Turns: turns}}}
+			orchRef = app
+			registerStandingRunner(app)
+			t.Cleanup(func() { RegisterStandingRunner(nil); RegisterStandingReporter(nil) })
+			saveAgent(UserDB(root, "alice"), AgentRecord{ID: "a-rel", Owner: "alice", Name: "Releases", OrchestratorPrompt: "Watch for the release.",
+				MaxWorkerRounds: 6, ExplorerHardCap: c.hardCap})
+			SaveStandingAgent(RootDB, StandingAgent{Owner: "alice", Name: "Release watch", AgentID: "a-rel", Mission: "Check whether the release is out.", IntervalSeconds: 3600})
+			if _, err := RunStandingAgentNow(context.Background(), RootDB, "alice", "Release watch"); err != nil {
+				t.Fatal(err)
+			}
+			sa, _ := GetStandingAgent(RootDB, "alice", "Release watch")
+			if sa.Paused || standingDone(sa) {
+				t.Errorf("a run cut short ended its schedule: paused=%v cause=%q note=%q", sa.Paused, sa.StopCause, sa.StopNote)
+			}
+			found := false
+			for _, r := range ListRuns(RootDB, "alice", RunFilter{}) {
+				found = found || strings.Contains(r.Summary, "so it keeps running (the release is out)")
+			}
+			if !found {
+				t.Error("the run does not say its ask was set aside")
+			}
+		})
+	}
+}
+
+// A monitor's woken turn that said it is over stops the monitor, unless the
+// turn ran out of rounds.
+func TestAMonitorWakeCutShortKeepsWatching(t *testing.T) {
+	pinRootDB(t)
+	for _, cut := range []bool{true, false} {
+		m := EventMonitor{Owner: "alice", Name: "ship", Kind: "webhook", WakeAgent: "a1"}
+		SaveEventMonitor(RootDB, m)
+		ask := &finishAsk{}
+		finishTool(ask)[0].Handler(context.Background(), map[string]any{"why": "it shipped"})
+		applyMonitorFinish(m, ask, cut)
+		got, _ := GetEventMonitor(RootDB, "alice", "ship")
+		if got.Paused == cut {
+			t.Errorf("cut short %v: paused %v", cut, got.Paused)
+		}
+	}
+	m := EventMonitor{Owner: "alice", Name: "quiet", Kind: "webhook", WakeAgent: "a1"}
+	SaveEventMonitor(RootDB, m)
+	applyMonitorFinish(m, &finishAsk{}, false)
+	if got, _ := GetEventMonitor(RootDB, "alice", "quiet"); got.Paused {
+		t.Error("a turn that asked nothing stopped its monitor")
 	}
 }
