@@ -1223,3 +1223,35 @@ func TestAnUntimedRequestHasANilClock(t *testing.T) {
 		t.Error("an untimed request reported a build")
 	}
 }
+
+// countsCalls is an app that counts how often the dashboard asks it for its
+// cards and its pins.
+type countsCalls struct {
+	pinApp
+	cards, pins *int
+}
+
+func (c countsCalls) DashboardCards(*http.Request) []DashboardCard {
+	*c.cards++
+	return nil
+}
+func (c countsCalls) DashboardPinnable(*http.Request) []DashboardCard {
+	*c.pins++
+	return nil
+}
+
+// A dashboard load asks each app for its cards and its pins once. Its
+// sections collected them a second time, so every app's calls ran twice a
+// load, and one app's took most of the page's time.
+func TestADashboardLoadAsksEachAppOnce(t *testing.T) {
+	withUsers(t)
+	cards, pins := 0, 0
+	host := dashboardHost{apps: []dashApp{
+		{name: "Notes", desc: "notes", path: "/notes", app: pinApp{}},
+		{name: "Counted", desc: "counted", path: "/counted", app: countsCalls{cards: &cards, pins: &pins}},
+	}}
+	host.handleRoot(httptest.NewRecorder(), asUser(t, "/", "dale"))
+	if cards != 1 || pins != 1 {
+		t.Errorf("one load asked for cards %d times and pins %d times, want once each", cards, pins)
+	}
+}

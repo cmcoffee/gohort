@@ -32,6 +32,7 @@ import (
 	"slices"
 	"sort"
 	"strings"
+	"sync"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
@@ -75,7 +76,7 @@ func (T *OrchestrateApp) ListGrantableApps() []GrantableApp {
 func (T *OrchestrateApp) DashboardCards(r *http.Request) []DashboardCard {
 	var out []DashboardCard
 
-	entries := T.ListExposedAgents()
+	entries := T.exposedAgentsFor(r)
 	if len(entries) == 0 {
 		return out
 	}
@@ -164,7 +165,7 @@ func (T *OrchestrateApp) DashboardPinnable(r *http.Request) []DashboardCard {
 		return nil
 	}
 	published := map[string]bool{}
-	for _, e := range T.ListExposedAgents() {
+	for _, e := range T.exposedAgentsFor(r) {
 		if e.Owner == user && e.ShowOnDashboard {
 			published[e.AgentID] = true
 		}
@@ -334,6 +335,37 @@ func CortexSessionID(agentID string) string { return cortexSessionID(agentID) }
 // a row is the caller's AgentReachableBy check, made with the row's Slug.
 func (T *OrchestrateApp) ListExposedAgents() []ExposedAgentEntry {
 	pool := T.exposedPool()
+	out := make([]ExposedAgentEntry, 0, len(pool))
+	for _, e := range pool {
+		out = append(out, e.ExposedAgentEntry)
+	}
+	return out
+}
+
+// exposedMemo holds the pool for the request it was built for, so one
+// dashboard load walks every user's agents once: its cards and its pins
+// each read the pool, and walking it took most of the load's time.
+var exposedMemo sync.Map // context.Context -> []exposedPoolEntry
+
+// exposedAgentsFor is ListExposedAgents for one request, walked once however
+// many times the request asks. Only a request whose context ends is kept, and
+// only until it does: a context that never ends (context.Background) would
+// hand one request's pool to the next.
+func (T *OrchestrateApp) exposedAgentsFor(r *http.Request) []ExposedAgentEntry {
+	var pool []exposedPoolEntry
+	if r == nil || r.Context().Done() == nil {
+		pool = T.exposedPool()
+	} else {
+		ctx := r.Context()
+		if v, ok := exposedMemo.Load(ctx); ok {
+			pool = v.([]exposedPoolEntry)
+		} else {
+			pool = T.exposedPool()
+			if _, loaded := exposedMemo.LoadOrStore(ctx, pool); !loaded {
+				context.AfterFunc(ctx, func() { exposedMemo.Delete(ctx) })
+			}
+		}
+	}
 	out := make([]ExposedAgentEntry, 0, len(pool))
 	for _, e := range pool {
 		out = append(out, e.ExposedAgentEntry)

@@ -912,7 +912,9 @@ func (d dashboardHost) handleRoot(w http.ResponseWriter, r *http.Request) {
 	}
 	prefs := loadDashPrefs(user)
 	arrivePins(user, pinnable, &prefs)
-	bands := d.bandsFor(r, user, &prefs)
+	// The sections from the cards collected above: collecting them again
+	// asked every app for its cards twice a load.
+	bands := bandsFrom(user, &prefs, orderedFrom(r, defaults, pinnable, prefs))
 	teams := viewerTeams(user)
 	simple := simpleDashboardFor(user, teams)
 	visible := applyDashPrefs(defaults, pinnable, prefs)
@@ -1720,8 +1722,13 @@ type dashBands struct {
 // bandsFor reads the viewer's sections. The first time it runs for a person
 // it takes the "seen" baseline, so the cards already there are not all new.
 func (d dashboardHost) bandsFor(r *http.Request, user string, p *dashPrefs) dashBands {
+	return bandsFrom(user, p, d.orderedCards(r, *p))
+}
+
+// bandsFrom is bandsFor over cards already collected and ordered
+// (orderedFrom).
+func bandsFrom(user string, p *dashPrefs, all []dashApp) dashBands {
 	b := dashBands{fresh: map[string]int{}, hidden: map[string]bool{}}
-	all := d.orderedCards(r, *p)
 	if user != "" && !p.SeenInit {
 		p.SeenInit = true
 		p.Seen = p.Seen[:0:0]
@@ -1890,6 +1897,13 @@ func dashBand(a dashApp) string {
 // the viewer's own order, then the default one.
 func (d dashboardHost) orderedCards(r *http.Request, p dashPrefs) []dashApp {
 	defaults, pinnable := d.cards(r)
+	return orderedFrom(r, defaults, pinnable, p)
+}
+
+// orderedFrom is orderedCards for cards already collected: the dashboard
+// collects them once per load and orders the same list for its sections,
+// rather than asking every app for its cards a second time.
+func orderedFrom(r *http.Request, defaults, pinnable []dashApp, p dashPrefs) []dashApp {
 	var all []dashApp
 	seen := map[string]bool{}
 	for _, a := range defaults {

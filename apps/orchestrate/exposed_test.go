@@ -1,10 +1,12 @@
 package orchestrate
 
 import (
+	"context"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appagents"
@@ -110,5 +112,67 @@ func TestTheDashboardOffersNoRetiredSeedsAsYourOwn(t *testing.T) {
 		if _, _, ok := T.LookupExposedAgent(req, id); ok {
 			t.Errorf("a card for %s opens a chat with it", id)
 		}
+	}
+}
+
+// One dashboard load walks every user's agents once: its cards and its pins
+// both read the pool, and the walks took most of the load's time. The pool is
+// kept for that request only, never handed to the next, and not at all for a
+// request whose context never ends.
+func TestOneRequestWalksTheAgentPoolOnce(t *testing.T) {
+	T := slugClashFixture(t)
+	publish := func(id, name string) {
+		UserDB(T.DB, "alice").Set(agentsTable, id, AgentRecord{ID: id, Name: name, Owner: "alice", OrchestratorPrompt: "help", Everyone: true, ShowOnDashboard: true})
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	r := httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx)
+	first := T.exposedAgentsFor(r)
+	publish("dddd4444-0000-4000-8000-000000000005", "Late Arrival")
+	if again := T.exposedAgentsFor(r); len(again) != len(first) {
+		t.Errorf("the same request walked the pool again: %d rows, then %d", len(first), len(again))
+	}
+
+	// A request that never ends is not kept: the next one would get its pool.
+	bg := httptest.NewRequest(http.MethodGet, "/", nil)
+	if got := T.exposedAgentsFor(bg); len(got) != len(first)+1 {
+		t.Errorf("an unending request was handed a kept pool: %d rows, want %d", len(got), len(first)+1)
+	}
+	publish("eeee5555-0000-4000-8000-000000000006", "Later Still")
+	if got := T.exposedAgentsFor(httptest.NewRequest(http.MethodGet, "/", nil)); len(got) != len(first)+2 {
+		t.Errorf("one unending request's pool reached the next: %d rows, want %d", len(got), len(first)+2)
+	}
+
+	// Once the request ends its pool goes, and a later one reads the store.
+	cancel()
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		if _, kept := exposedMemo.Load(ctx); !kept {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("a finished request's pool was kept")
+		}
+		time.Sleep(5 * time.Millisecond)
+	}
+	ctx2, cancel2 := context.WithCancel(context.Background())
+	defer cancel2()
+	if got := T.exposedAgentsFor(httptest.NewRequest(http.MethodGet, "/", nil).WithContext(ctx2)); len(got) != len(first)+2 {
+		t.Errorf("a new request was handed an old pool: %d rows, want %d", len(got), len(first)+2)
+	}
+}
+
+// The dashboard's two calls are the ones that read the pool per request.
+func TestTheDashboardsCallsShareTheRequestsPool(t *testing.T) {
+	T := slugClashFixture(t)
+	for name, call := range map[string]func(*http.Request) []DashboardCard{
+		"cards": T.DashboardCards, "pins": T.DashboardPinnable,
+	} {
+		ctx, cancel := context.WithCancel(context.Background())
+		r := slugViewer(t, "alice").WithContext(ctx)
+		call(r)
+		if _, kept := exposedMemo.Load(ctx); !kept {
+			t.Errorf("the dashboard's %s walked the pool without keeping it for the request's other call", name)
+		}
+		cancel()
 	}
 }
