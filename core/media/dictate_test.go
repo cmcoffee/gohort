@@ -117,14 +117,17 @@ const dictationSetup = `
 var fail = 0;
 function check(label, cond) { if (cond) console.log('ok   ' + label); else { fail++; console.log('FAIL ' + label); } }
 function sleep(ms) { return new Promise(function(r) { setTimeout(r, ms); }); }
-// until waits for cond, ten milliseconds at a time, for at most ms. A step
-// waiting on the meter's own timers to stop a recording is decided by those
-// timers, not by a guess at how long they take: they run late on a busy
-// machine, and a fixed sleep then read a stop that had not happened yet.
+// until waits for cond, looking every ten milliseconds, for at most ms of
+// real time. A step waiting on the meter's own timers to stop a recording is
+// decided by those timers, not by a guess at how long they take: they run
+// late on a busy machine, and a fixed sleep then read a stop that had not
+// happened yet. The limit is real time (not a count of looks, which late
+// timers stretch), and not Date.now, which the audio harness speeds up.
 function until(cond, ms) {
+  var start = process.hrtime();
+  function spent() { var d = process.hrtime(start); return d[0] * 1e3 + d[1] / 1e6; }
   return new Promise(function(r) {
-    var left = ms;
-    (function tick() { if (cond() || left <= 0) return r(); left -= 10; setTimeout(tick, 10); })();
+    (function tick() { if (cond() || spent() >= ms) return r(); setTimeout(tick, 10); })();
   });
 }
 var listeners = {};
@@ -507,18 +510,42 @@ window.AudioContext.prototype.createAnalyser = function() {
 var realNow = Date.now, t0 = realNow();
 Date.now = function() { return t0 + (realNow() - t0) * 20; };
 eval(dictationJS);
+// The page's own timers decide each step (the warm-up, the stop, the send),
+// so a step waits for what it is about to check, up to a cap well past what
+// any machine takes, rather than sleeping a guess at how long they take: on a
+// busy runner they ran late, and a check read a stop that had not happened.
+var cap = 3000;
+function recording(n) { return until(function() { return recorders.length === n && recorders[n - 1].started; }, cap); }
+// metered waits for the meter to read the room once: its floor starts at the
+// first reading, so speech there before it would be taken for the room. A
+// reading is counted, not looked at: the quiet room reads as level 0.
+var ticks = 0;
+function metered(n) { var t = ticks + (n || 1); return until(function() { return ticks >= t; }, cap); }
+// bySilence reports whether recording i, a short one, was ended by the
+// silence stop: its length in the log is under quietMs (15s on the page's
+// clock), the long wait for nothing said, which also stops it and sends it.
+// Only for a recording that short: once speech arms the silence stop, the
+// long wait no longer applies, and a longer recording runs past it.
+function bySilence(i) {
+  var m = pending[i] && / ms=(\d+) /.exec(pending[i].opts.headers['X-Dictation-Meter']);
+  return !!m && +m[1] < 15000;
+}
+function idle() { return until(function() { return mic.button.textContent === '\ud83c\udfa4'; }, cap); }
+var mic;
 (async function() {
   await sleep(10);
-  var mic = actions[0];
+  mic = actions[0];
+  var setProp = mic.button.style.setProperty;
+  mic.button.style.setProperty = function(k, v) { if (k === '--ui-act-level') ticks++; return setProp.call(this, k, v); };
   // A real microphone hisses a little the moment it is open; the start cue
   // waits for that (waitForSound), so the room's noise is there from the tap.
   loud = 0.003;
   mic.onclick(mic);
   check('the tap wakes the audio, where a phone allows it', made === 1 && resumed === 1);
-  await sleep(30);
+  await until(function() { return tones.length > 0; }, cap);
   check('a rising tone when the microphone opens', tones.join() === 'up');
   check('recording waits for the tone, so it is not heard', recorders.length === 0);
-  await sleep(250);
+  await recording(1);
   check('then records', recorders.length === 1 && recorders[0].started);
   check('and says it stops on silence', mic.button.title.indexOf('stops when you go quiet') >= 0);
 
@@ -526,35 +553,39 @@ eval(dictationJS);
   loud = 0.003; await sleep(150);
   check('room noise is not speech', pending.length === 0);
   loud = 0.2; await sleep(400);
+  await until(function() { return parseFloat(mic.button.style.props['--ui-act-level']) > 0.9; }, cap);
   check('the button rings with the level', parseFloat(mic.button.style.props['--ui-act-level']) > 0.9);
   check('talking keeps it recording', pending.length === 0);
-  loud = 0.003; await until(function() { return pending.length === 1; }, 600); await sleep(50);
+  loud = 0.003; await until(function() { return pending.length === 1; }, cap);
   check('going quiet after speech stops it and sends it', pending.length === 1);
   check('saying what the meter heard, and how long each step took, for the log', /^live=1 voiced=\d+ first=\d+ peak=0\.\d{3} ctx=running ms=\d+ open=\d+ warm=\d+ rec=\d+ began=\d+ stop=\d+$/.test(pending[0].opts.headers['X-Dictation-Meter']));
   check('with a falling tone', tones.join() === 'up,down');
   // Two let go per recording: the warm-up's listener, then the meter.
   check('the meter is let go and the ring cleared', disconnected === 2 && mic.button.style.props['--ui-act-level'] === '0.00');
   pending[0].res(written('Hello.'));
-  await sleep(10);
+  await idle();
 
   // A noisy room raises the floor: its noise is not speech, and speech over
-  // it still is.
-  mic.onclick(mic); await sleep(250);
+  // it still is. The room is noisy from the tap, so the meter's first
+  // reading (where the floor starts) is the room, not the quiet before it.
+  loud = 0.06;
+  mic.onclick(mic); await recording(2); await metered();
   check('each tap makes a fresh context and closes the last, so one gone deaf does not stay deaf', made === 2 && closed === 1 && resumed === 2);
-  loud = 0.06; await sleep(400);
+  await sleep(400);
   check('a noisy room is not taken for speech', pending.length === 1);
   loud = 0.4; await sleep(500);
-  loud = 0.06; await until(function() { return pending.length === 2; }, 600); await sleep(50);
+  check('speech over it keeps it recording', pending.length === 1);
+  loud = 0.06; await until(function() { return pending.length === 2; }, cap);
   check('speech over it, then its noise again, stops it', pending.length === 2);
   pending[1].res(written('Hello again.'));
-  await sleep(10);
+  await idle();
 
   // Nothing said at all: after the quiet wait it cancels, and nothing is
   // sent to be written out.
-  mic.onclick(mic); await sleep(250);
+  mic.onclick(mic); await recording(3); await metered();
   loud = 0.003; await sleep(500);
   check('a short silence before speaking does not stop it', !recorders[2].stopped);
-  await until(function() { return recorders[2].stopped; }, 900); await sleep(50);
+  await until(function() { return recorders[2].stopped; }, cap); await idle();
   check('a long one with nothing said cancels, sending nothing', recorders[2].stopped && pending.length === 2 &&
     mic.button.textContent === '🎤' && mic.button.title.indexOf('Nothing was heard') === 0);
   check('with the falling tone, the meter let go and the ring cleared', tones[tones.length - 1] === 'down' &&
@@ -562,48 +593,48 @@ eval(dictationJS);
 
   // Stop pressed before anything was said cancels the same way: a silent
   // clip sent anyway comes back as words the transcriber made up.
-  mic.onclick(mic); await sleep(250);
+  mic.onclick(mic); await recording(4); await metered();
   loud = 0.003; await sleep(100);
-  mic.onclick(mic); await sleep(10);
+  mic.onclick(mic); await until(function() { return recorders[3].stopped; }, cap); await idle();
   check('stop pressed with nothing heard cancels, sending nothing', recorders[3].stopped && pending.length === 2 &&
     mic.button.textContent === '🎤' && mic.button.title.indexOf('Nothing was heard') === 0 && tones[tones.length - 1] === 'down');
-  mic.onclick(mic); await sleep(250);
+  mic.onclick(mic); await recording(5); await metered();
   loud = 0.3; await sleep(500);
-  mic.onclick(mic); await sleep(10);
+  mic.onclick(mic); await until(function() { return pending.length === 3; }, cap);
   check('stop pressed after speaking sends it', recorders[4].stopped && pending.length === 3);
   pending[2].res(written('Yes.'));
-  await sleep(10);
+  await idle();
   // A word too short for the silence stop to count is still kept: a short
   // "yes" and then stop is sent, not thrown away.
   loud = 0.003;
-  mic.onclick(mic); await sleep(250);
-  loud = 0.3; await sleep(150);
+  mic.onclick(mic); await recording(6); await metered();
+  // A word is counted in the meter's readings, not in time: it adds up what
+  // it heard a reading at a time, and on a slow machine 150ms held two.
+  loud = 0.3; await metered(3);
   loud = 0.003;
-  mic.onclick(mic); await sleep(10);
+  mic.onclick(mic); await until(function() { return pending.length === 4; }, cap);
   check('a short word and then stop is sent', recorders[5].stopped && pending.length === 4);
   pending[3].res(written('Yes.'));
-  await sleep(10);
-  mic.onclick(mic); await sleep(250);
-  loud = 0.3; await sleep(150);
-  // Within half a second: the long wait for nothing said is three quarters
-  // of one at this clock, so a stop by then is the silence stop.
-  loud = 0.003; await until(function() { return pending.length === 5; }, 500);
-  check('a short word and then quiet stops it, without the long wait', recorders[6].stopped && pending.length === 5);
+  await idle();
+  mic.onclick(mic); await recording(7); await metered();
+  loud = 0.3; await metered(4);
+  loud = 0.003; await until(function() { return pending.length === 5; }, cap);
+  check('a short word and then quiet stops it, without the long wait', recorders[6].stopped && pending.length === 5 && bySilence(4));
   if (pending[4]) pending[4].res(written('Yes.'));
-  await sleep(10);
+  await idle();
 
   // A meter that never gets a signal knows nothing, so Stop sends.
   loud = 0;
-  mic.onclick(mic); await sleep(250);
+  mic.onclick(mic); await recording(8);
   await sleep(100);
-  mic.onclick(mic); await sleep(10);
+  mic.onclick(mic); await until(function() { return pending.length === 6; }, cap);
   check('a meter with no signal does not cancel a press', recorders[7].stopped && pending.length === 6);
   pending[5].res(written('Yes.'));
-  await sleep(10);
+  await idle();
 
   // Pressed during the tone: nothing records.
   var recs = recorders.length;
-  mic.onclick(mic); await sleep(20); mic.onclick(mic); await sleep(250);
+  mic.onclick(mic); await sleep(20); mic.onclick(mic); await idle(); await sleep(250);
   check('pressing during the tone cancels before any recording', recorders.length === recs && mic.button.textContent === '🎤');
 
   // A microphone that opens silent (a headset switching into its call mode):
@@ -611,25 +642,28 @@ eval(dictationJS);
   // meanwhile; then the cue, and the wait is in the log.
   loud = 0;
   var tonesBefore = tones.length;
-  mic.onclick(mic); await sleep(30);
+  mic.onclick(mic); await until(function() { return /^[\u2800-\u28ff]$/.test(mic.button.textContent); }, cap);
   check('no cue while the microphone is still silent', tones.length === tonesBefore && recorders.length === recs);
   check('the button spins while it waits', /^[\u2800-\u28ff]$/.test(mic.button.textContent));
-  loud = 0.003; await sleep(250);
+  loud = 0.003; await recording(recs + 1); await metered();
   check('the cue once it delivers sound, then it records', tones[tones.length - 1] === 'up' && recorders.length === recs + 1 && recorders[recs].started);
   loud = 0.3; await sleep(300);
-  loud = 0.003; await sleep(400);
+  loud = 0.003; await until(function() { return pending.length === 7; }, cap);
   check('and the wait is in the log', pending.length === 7 && / warm=\d+ /.test(pending[6].opts.headers['X-Dictation-Meter']) &&
     !/ warm=-1 /.test(pending[6].opts.headers['X-Dictation-Meter']));
   pending[6].res(written('Yes.'));
-  await sleep(10);
+  await idle();
 
   // One that never delivers sound is cued anyway once the wait is up: some
   // web views report silence for good, and a press must never hang.
   loud = 0;
   recs = recorders.length;
-  mic.onclick(mic); await sleep(500);
+  mic.onclick(mic); await recording(recs + 1);
   check('a microphone silent for good is cued after the wait', recorders.length === recs + 1 && recorders[recs].started);
-  mic.onclick(mic); await sleep(10);
+  // Past the double-tap window (tapMs): a press sooner is taken back. Real
+  // time passes at least this long, so this is a wait, not a guess.
+  await sleep(100);
+  mic.onclick(mic); await until(function() { return pending.length === 8; }, cap);
   check('and says it never heard it', pending.length === 8 && / warm=-1 /.test(pending[7].opts.headers['X-Dictation-Meter']));
   process.exit(fail ? 1 : 0);
 })();
