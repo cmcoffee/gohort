@@ -173,6 +173,64 @@ func callMayWrite(tt *TempTool, action, name, args string) bool {
 	return true
 }
 
+// markActed marks each call in a run's trace that changed something outside
+// gohort, for the already-done list a repeating job's next run is shown
+// (doneListNote). Judged while the run's tools are still loaded, by the rules
+// the confirm gate uses (callActed). A failed call changed nothing, and a
+// framework record is no call at all.
+func markActed(sess *ToolSession, defs []AgentToolDef, calls []PersistedToolCall) {
+	for i := range calls {
+		if calls[i].Err != "" || calls[i].Framework {
+			continue
+		}
+		calls[i].Acted = callActed(sess, defs, calls[i].Name, calls[i].Args)
+	}
+}
+
+// callActed reports whether one call that succeeded changed something
+// outside gohort: a saved API tool or toolbox action by its HTTP method (an
+// action marked as one that reads is a read), a fetch sent with a write
+// method, or a tool that reaches the network and asks first (a Builder tool
+// that asks, an MCP tool exposed on its own). A grouped tool's ask-first mark
+// is shared by all its actions, so it cannot say which of them changed
+// anything and is not counted.
+func callActed(sess *ToolSession, defs []AgentToolDef, name string, args map[string]any) bool {
+	if tt, action := toolForCall(sess, name); tt != nil {
+		switch tt.Mode {
+		case TempToolModeAPI:
+			return IsWriteMethod(methodOrGET(tt.Method))
+		case TempToolModeToolbox:
+			if action == "" {
+				action = StringArg(args, "action")
+			}
+			for _, a := range tt.Actions {
+				if a.Name == action {
+					return !a.Reads && IsWriteMethod(methodOrGET(a.Method))
+				}
+			}
+			return false
+		}
+	}
+	if name == "fetch_url" || strings.HasPrefix(name, "fetch_url_") || strings.HasPrefix(name, bridgeCredToolPrefix) {
+		return IsWriteMethod(methodOrGET(StringArg(args, "method")))
+	}
+	for _, d := range defs {
+		if d.Tool.Name != name {
+			continue
+		}
+		if !d.NeedsConfirm || len(d.Tool.ActionCaps) > 0 {
+			return false
+		}
+		for _, c := range d.Tool.Caps {
+			if c == CapNetwork {
+				return true
+			}
+		}
+		return false
+	}
+	return false
+}
+
 // credentialAsksAbout reports whether credential c asks before this call.
 // Where the tool fixes the call's address, it is judged on the tool's own
 // templates, so a write the owner listed as a read (a search sent as a POST)

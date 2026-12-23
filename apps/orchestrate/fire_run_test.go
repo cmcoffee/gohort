@@ -344,3 +344,15 @@ func TestOnlyAnInputOrOutputBlockStopsTheTurn(t *testing.T) {
 		t.Error("a refused request no longer marks the turn stopped")
 	}
 }
+
+// A recurring task's fire is shown what its earlier fires changed outside
+// gohort (doneListNote), from the run ledger.
+func TestARecurringFireIsShownWhatItAlreadyDid(t *testing.T) {
+	ff := newFireFixture(t, FakeTurn{Content: "Nothing new.", Repeat: true})
+	RecordRun(RootDB, RunRecord{Owner: "u", Agent: ff.agent.Name, Task: recurringName(ff.p), Trigger: "schedule", Status: RunOK,
+		Started: time.Now().Add(-time.Hour), Steps: []RunStep{{Name: "forum", Args: `{"action":"reply","parent_id":"c7"}`, Acted: true}}}.AboutAgent(ff.agent.ID))
+	ff.fire(true)
+	if ff.llm.Calls() == 0 || !strings.Contains(ff.llm.Prompt(0), "forum reply (parent_id=c7)") {
+		t.Errorf("the fire was not shown what it already did:\n%s", ff.llm.Prompt(0))
+	}
+}

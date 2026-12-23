@@ -20,7 +20,10 @@
 package orchestrate
 
 import (
+	"encoding/json"
 	"fmt"
+	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -224,6 +227,112 @@ func lastRunNote(owner string, f RunFilter) string {
 		return lastRunLine(full, UserLocation(owner))
 	}
 	return ""
+}
+
+// doneListNote is what earlier runs of a repeating job did outside gohort,
+// newest first: the calls markActed marked, read from the run ledger. A
+// job's notes are free text the model keeps and condenses, and condensing
+// lost what earlier runs had posted, so runs went back to threads they had
+// already answered. This list is kept by the framework. It covers the last
+// week, up to 30 entries in about 2,000 characters, and says how many it
+// left out. Empty when no earlier run changed anything.
+func doneListNote(owner string, f RunFilter, now time.Time) string {
+	const (
+		window   = 7 * 24 * time.Hour
+		maxRuns  = 20
+		maxItems = 30
+		maxChars = 2000
+	)
+	f.Limit = maxRuns
+	loc := UserLocation(owner)
+	if loc == nil {
+		loc = time.Local
+	}
+	var b strings.Builder
+	items, more := 0, 0
+	for _, r := range ListRuns(RootDB, owner, f) {
+		if r.Status == RunRunning {
+			continue
+		}
+		if now.Sub(r.Started) > window {
+			break
+		}
+		full, ok := GetRun(RootDB, owner, r.ID)
+		if !ok {
+			continue
+		}
+		for i := len(full.Steps) - 1; i >= 0; i-- {
+			if !full.Steps[i].Acted {
+				continue
+			}
+			line := doneLine(full.Steps[i], r.Started.In(loc))
+			if items >= maxItems || b.Len()+len(line) > maxChars {
+				more++
+				continue
+			}
+			b.WriteString(line)
+			items++
+		}
+	}
+	if items == 0 {
+		return ""
+	}
+	out := "[Already done by earlier runs of this task, newest first. Do not repeat these unless the task says to.]\n" + b.String()
+	if more > 0 {
+		out += fmt.Sprintf("(and %d earlier)\n", more)
+	}
+	return strings.TrimRight(out, "\n")
+}
+
+// doneLine is one entry of the already-done list: when, the tool and its
+// action, what it acted on (ids, addresses, names), and the start of any text
+// it sent.
+func doneLine(st RunStep, when time.Time) string {
+	var args map[string]any
+	_ = json.Unmarshal([]byte(st.Args), &args)
+	name := st.Name
+	if a := strings.TrimSpace(StringArg(args, "action")); a != "" {
+		name += " " + a
+	}
+	clip := func(s string, n int) string {
+		s = strings.Join(strings.Fields(s), " ")
+		if len(s) > n {
+			s = strings.TrimSpace(s[:n]) + "..."
+		}
+		return s
+	}
+	keys := make([]string, 0, len(args))
+	for k := range args {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	var targets []string
+	for _, k := range keys {
+		lk := strings.ToLower(k)
+		if !(lk == "id" || lk == "url" || lk == "to" || lk == "channel" || lk == "recipient" || lk == "name" || lk == "path" ||
+			strings.HasSuffix(lk, "_id") || strings.HasSuffix(lk, "_name") || strings.HasSuffix(lk, "_url")) {
+			continue
+		}
+		switch v := args[k].(type) {
+		case string:
+			if v = strings.TrimSpace(v); v != "" {
+				targets = append(targets, k+"="+clip(v, 80))
+			}
+		case float64:
+			targets = append(targets, k+"="+strconv.FormatFloat(v, 'f', -1, 64))
+		}
+	}
+	line := "- " + when.Format("Jan 2 15:04") + " " + name
+	if len(targets) > 0 {
+		line += " (" + strings.Join(targets, ", ") + ")"
+	}
+	for _, k := range []string{"title", "content", "text", "body", "message", "comment", "subject"} {
+		if v := strings.TrimSpace(StringArg(args, k)); v != "" {
+			line += ": \"" + clip(v, 100) + "\""
+			break
+		}
+	}
+	return line + "\n"
 }
 
 // lastRunLine renders the note for one finished run. A run that completed

@@ -1290,6 +1290,7 @@ func (sd *syncDispatch) runLoop() {
 	// The turn's tool trace, read once: the commitment ledger asks whether the
 	// turn did anything, and the caller recording the run wants the trace itself.
 	sd.toolTrace = persistedToolCallsFromTranscript(sd.syncTranscript)
+	markActed(sd.subSess, sd.tools, sd.toolTrace)
 	// Close the books on what this turn said it would do. See commitment_ledger.go.
 	// Not for a test turn: what it said it would do was never going to be done.
 	if sd.runErr == nil && sd.resp != nil && !inAgentTest(sd.ctx) {

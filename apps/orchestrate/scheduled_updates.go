@@ -850,6 +850,9 @@ func (fr *fireRun) buildPrompt() {
 		if note := lastRunNote(p.Username, RunFilter{Task: recurringName(p)}.AboutAgent(fr.agent.ID, "")); note != "" {
 			fireContent += "\n\n" + note
 		}
+		if note := doneListNote(p.Username, RunFilter{Task: recurringName(p)}.AboutAgent(fr.agent.ID, ""), time.Now()); note != "" {
+			fireContent += "\n\n" + note
+		}
 	}
 	// The plan earlier runs left, or the ask to commit one (schedule_until.go).
 	if block := taskPlanBlock(p); block != "" {
@@ -1282,6 +1285,7 @@ func (fr *fireRun) prepareRecord() {
 	if len(fr.toolTrace) == 0 {
 		fr.toolTrace = persistedToolCallsFromTranscript(fr.transcript)
 	}
+	markActed(fr.subSess, fr.tools, fr.toolTrace)
 	fr.steps = runStepsFromToolCalls(fr.toolTrace)
 }
 
@@ -2263,7 +2267,7 @@ func runStepsFromToolCalls(calls []PersistedToolCall) []RunStep {
 				args = string(b)
 			}
 		}
-		out = append(out, RunStep{Name: c.Name, Args: args, Result: c.Result, Err: c.Err})
+		out = append(out, RunStep{Name: c.Name, Args: args, Result: c.Result, Err: c.Err, Acted: c.Acted})
 	}
 	return out
 }
@@ -2289,7 +2293,7 @@ func persistedToolCallsFromSteps(steps []RunStep) []PersistedToolCall {
 	}
 	out := make([]PersistedToolCall, 0, len(steps))
 	for _, st := range steps {
-		pc := PersistedToolCall{Name: st.Name, Result: st.Result, Err: st.Err}
+		pc := PersistedToolCall{Name: st.Name, Result: st.Result, Err: st.Err, Acted: st.Acted}
 		if a := strings.TrimSpace(st.Args); a != "" {
 			var args map[string]any
 			if err := json.Unmarshal([]byte(a), &args); err == nil {

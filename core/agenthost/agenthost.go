@@ -541,6 +541,10 @@ type ToolCall struct {
 	Result string         `json:"result,omitempty"`
 	Err    string         `json:"err,omitempty"`
 	Cached bool           `json:"cached,omitempty"` // true = wrapper returned cached body (no fresh dispatch)
+	// Acted marks a call that changed something outside gohort (a post, a
+	// reply, a message sent), so a repeating job's next run can be shown what
+	// its earlier runs already did. Set when a scheduled run's trace is built.
+	Acted bool `json:"acted,omitempty"`
 	// Framework marks a record the FRAMEWORK wrote, not a call the model made:
 	// a machine step the turn walked before the model saw the message. Shown
 	// with the turn's other tool runs, never replayed to the model as a call it

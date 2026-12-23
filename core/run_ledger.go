@@ -84,6 +84,7 @@ type RunStep struct {
 	Args   string `json:"args,omitempty"`   // JSON-encoded call args, as the caller serialized them
 	Result string `json:"result,omitempty"` // handler output (empty when Err set)
 	Err    string `json:"err,omitempty"`    // set when the call failed
+	Acted  bool   `json:"acted,omitempty"`  // it changed something outside gohort (agenthost.ToolCall.Acted)
 }
 
 // RunRecord is one entry in the ledger. Raw is the only sensitive field

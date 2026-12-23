@@ -463,3 +463,69 @@ func TestARunASentAgentSendsIsAskedInTheChat(t *testing.T) {
 		t.Errorf("the sent agent's own run was not named as its own:\n%s", out)
 	}
 }
+
+// A call is marked as having changed something outside gohort by the rules
+// the confirm gate uses: a saved tool's method (a toolbox action marked as a
+// read is one), a fetch's explicit method, a lone network tool that asks
+// first. A grouped tool's shared ask-first mark says nothing about which
+// action wrote, and a failed call or a framework record changed nothing.
+func TestACallThatChangedSomethingOutsideIsMarked(t *testing.T) {
+	sess := &ToolSession{Username: "u", ChatSessionID: "s1", DB: &DBase{Store: kvlite.MemStore()}}
+	for _, tt := range []*TempTool{
+		{Name: "poster", Description: "d", Mode: TempToolModeAPI, Method: "POST", CommandTemplate: "https://api.example.com/p"},
+		{Name: "reader", Description: "d", Mode: TempToolModeAPI, CommandTemplate: "https://api.example.com/r"},
+		{Name: "forum", Description: "d", Mode: TempToolModeToolbox, Actions: []TempToolAction{
+			{Name: "reply", Description: "r", Method: "POST", URLTemplate: "https://f.example.com/c"},
+			{Name: "feed", Description: "f", Method: "GET", URLTemplate: "https://f.example.com/f"},
+			{Name: "search", Description: "s", Method: "POST", Reads: true, URLTemplate: "https://f.example.com/s"},
+		}},
+		{Name: "board", Description: "d", Mode: TempToolModeToolbox, Expand: true, Actions: []TempToolAction{
+			{Name: "post", Description: "p", Method: "PUT", URLTemplate: "https://b.example.com/p"},
+		}},
+	} {
+		if err := sess.AppendTempTool(tt); err != nil {
+			t.Fatal(err)
+		}
+	}
+	defs := []AgentToolDef{
+		{Tool: Tool{Name: "send_mail", Caps: []Capability{CapNetwork}}, NeedsConfirm: true},
+		{Tool: Tool{Name: "lookup", Caps: []Capability{CapNetwork}}},
+		{Tool: Tool{Name: "forget", Caps: []Capability{CapWrite}}, NeedsConfirm: true},
+		{Tool: Tool{Name: "crm", Caps: []Capability{CapNetwork}, ActionCaps: map[string][]Capability{"list": {CapNetwork}}}, NeedsConfirm: true},
+	}
+	for _, c := range []struct {
+		name string
+		args map[string]any
+		want bool
+	}{
+		{"poster", nil, true},
+		{"reader", nil, false},
+		{"forum", map[string]any{"action": "reply"}, true},
+		{"forum", map[string]any{"action": "feed"}, false},
+		{"forum", map[string]any{"action": "search"}, false},
+		{"forum", map[string]any{"action": "help"}, false},
+		{"board_post", nil, true},
+		{"fetch_url", map[string]any{"url": "x", "method": "POST"}, true},
+		{"fetch_url", map[string]any{"url": "x"}, false},
+		{"fetch_url_shop", map[string]any{"method": "DELETE"}, true},
+		{"send_mail", nil, true},
+		{"lookup", nil, false},
+		{"forget", nil, false},
+		{"crm", map[string]any{"action": "list"}, false},
+		{"web_search", nil, false},
+	} {
+		if got := callActed(sess, defs, c.name, c.args); got != c.want {
+			t.Errorf("%s %v: acted=%v, want %v", c.name, c.args, got, c.want)
+		}
+	}
+	calls := []PersistedToolCall{{Name: "poster"}, {Name: "poster", Err: "HTTP 500"}, {Name: "poster", Framework: true}, {Name: "reader"}}
+	markActed(sess, defs, calls)
+	if !calls[0].Acted || calls[1].Acted || calls[2].Acted || calls[3].Acted {
+		t.Errorf("marks = %v %v %v %v, want only the first", calls[0].Acted, calls[1].Acted, calls[2].Acted, calls[3].Acted)
+	}
+	if steps := runStepsFromToolCalls(calls); !steps[0].Acted || steps[3].Acted {
+		t.Error("the mark did not reach the run's steps")
+	} else if back := persistedToolCallsFromSteps(steps); !back[0].Acted {
+		t.Error("the mark did not come back from the run's steps")
+	}
+}

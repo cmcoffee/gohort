@@ -3,8 +3,10 @@ package orchestrate
 import (
 	"context"
 	"fmt"
+	"os"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -151,5 +153,42 @@ func TestARoundCapNoticeSkipsADeletedReporter(t *testing.T) {
 	}
 	if !said {
 		t.Errorf("no round-cap notice in the runner's Cortex: %+v", diags)
+	}
+}
+
+// A scheduled agent's run is shown what its earlier runs changed outside
+// gohort; a recurring task's fire is too, and both runs mark what they
+// change as their trace is built. The marks and the recurring fire's prompt
+// are read from source: those paths need a live run with a tool that writes.
+func TestAScheduledRunIsShownWhatItAlreadyDid(t *testing.T) {
+	root := depStores(t, "alice")
+	llm := &FakeLLM{Turns: []FakeTurn{{Content: "Nothing new.", Repeat: true}}}
+	app := &OrchestrateApp{AppCore: AppCore{DB: root, LLM: llm}}
+	orchRef = app
+	registerStandingRunner(app)
+	t.Cleanup(func() { RegisterStandingRunner(nil); RegisterStandingReporter(nil) })
+	saveAgent(UserDB(root, "alice"), AgentRecord{ID: "a-eng", Owner: "alice", Name: "Engager", OrchestratorPrompt: "Engage."})
+	SaveStandingAgent(RootDB, StandingAgent{Owner: "alice", Name: "Engagement", AgentID: "a-eng", Mission: "Reply to new comments.", IntervalSeconds: 3600})
+	RecordRun(RootDB, RunRecord{Owner: "alice", Agent: "Engagement", Trigger: "schedule", Status: RunOK, Started: time.Now().Add(-time.Hour),
+		Steps: []RunStep{{Name: "forum", Args: `{"action":"reply","parent_id":"c7"}`, Acted: true}}}.AboutStanding("Engagement"))
+	if _, err := RunStandingAgentNow(context.Background(), RootDB, "alice", "Engagement"); err != nil {
+		t.Fatal(err)
+	}
+	if llm.Calls() == 0 || !strings.Contains(llm.Prompt(0), "forum reply (parent_id=c7)") {
+		t.Errorf("the run was not shown what it already did:\n%s", llm.Prompt(0))
+	}
+	for file, want := range map[string][]string{
+		"agent_dispatch.go":    {"sd.toolTrace = persistedToolCallsFromTranscript(sd.syncTranscript)\n\tmarkActed(sd.subSess, sd.tools, sd.toolTrace)"},
+		"scheduled_updates.go": {"markActed(fr.subSess, fr.tools, fr.toolTrace)\n\tfr.steps = runStepsFromToolCalls(fr.toolTrace)", "doneListNote(p.Username, RunFilter{Task: recurringName(p)}.AboutAgent(fr.agent.ID, \"\"), time.Now())"},
+	} {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, w := range want {
+			if !strings.Contains(string(src), w) {
+				t.Errorf("%s no longer has %q", file, w)
+			}
+		}
 	}
 }

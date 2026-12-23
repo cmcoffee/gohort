@@ -389,3 +389,59 @@ func TestAStandingRunIsToldHowTheLastOneEnded(t *testing.T) {
 		t.Errorf("a delegation was handed the schedule's last run:\n%s", got)
 	}
 }
+
+// A repeating job's next run is shown what its earlier runs changed outside
+// gohort, newest first, from the run ledger: only marked calls, this
+// schedule's own runs, the last week, and a count of what did not fit.
+func TestTheNextRunIsShownWhatEarlierRunsDid(t *testing.T) {
+	pinRootDB(t)
+	now := time.Now()
+	rec := func(name string, ago time.Duration, steps ...RunStep) {
+		RecordRun(RootDB, RunRecord{Owner: "alice", Agent: name, Trigger: "schedule", Status: RunOK,
+			Started: now.Add(-ago), Ended: now.Add(-ago), Steps: steps}.AboutStanding(name))
+	}
+	f := RunFilter{}.AboutStanding("Series")
+	if got := doneListNote("alice", f, now); got != "" {
+		t.Errorf("no runs, yet: %q", got)
+	}
+	rec("Series", 30*time.Hour, RunStep{Name: "forum", Args: `{"action":"reply","parent_id":"c1","content":"First   reply\nhere"}`, Acted: true})
+	rec("Series", 2*time.Hour,
+		RunStep{Name: "forum", Args: `{"action":"feed","submolt_name":"general"}`},
+		RunStep{Name: "forum", Args: `{"action":"reply","parent_id":"c2","post_id":12345678,"content":"Second reply"}`, Acted: true},
+		RunStep{Name: "forum", Args: `{"action":"delete_comment","comment_id":"c9"}`, Acted: true},
+		RunStep{Name: "forum", Args: `{"action":"reply","parent_id":"c3"}`, Acted: true, Err: ""})
+	rec("Series", 9*24*time.Hour, RunStep{Name: "forum", Args: `{"action":"reply","parent_id":"old"}`, Acted: true})
+	rec("Other", time.Hour, RunStep{Name: "forum", Args: `{"action":"reply","parent_id":"elsewhere"}`, Acted: true})
+	RecordRun(RootDB, RunRecord{Owner: "alice", Agent: "Series", Trigger: "schedule", Status: RunRunning, Started: now.Add(-time.Minute),
+		Steps: []RunStep{{Name: "forum", Args: `{"action":"reply","parent_id":"unfinished"}`, Acted: true}}}.AboutStanding("Series"))
+
+	got := doneListNote("alice", f, now)
+	if !strings.HasPrefix(got, "[Already done by earlier runs of this task, newest first. Do not repeat these unless the task says to.]") {
+		t.Fatalf("no header: %q", got)
+	}
+	order := []string{"forum reply (parent_id=c3)", "forum delete_comment (comment_id=c9)",
+		`forum reply (parent_id=c2, post_id=12345678): "Second reply"`, `forum reply (parent_id=c1): "First reply here"`}
+	last := -1
+	for _, want := range order {
+		i := strings.Index(got, want)
+		if i < 0 || i < last {
+			t.Errorf("missing or out of order %q in:\n%s", want, got)
+		}
+		last = i
+	}
+	for _, not := range []string{"feed", "old", "elsewhere", "unfinished"} {
+		if strings.Contains(got, not) {
+			t.Errorf("listed %q:\n%s", not, got)
+		}
+	}
+
+	var many []RunStep
+	for i := 0; i < 40; i++ {
+		many = append(many, RunStep{Name: "forum", Args: fmt.Sprintf(`{"action":"reply","parent_id":"m%d"}`, i), Acted: true})
+	}
+	rec("Busy", time.Hour, many...)
+	got = doneListNote("alice", RunFilter{}.AboutStanding("Busy"), now)
+	if strings.Count(got, "\n- ") != 30 || !strings.HasSuffix(got, "(and 10 earlier)") {
+		t.Errorf("a long list was not capped at 30 with a count:\n%s", got)
+	}
+}

@@ -116,6 +116,9 @@ func (T *OrchestrateApp) runStanding(ctx context.Context, sa StandingAgent) Stan
 		if note := lastRunNote(sa.Owner, RunFilter{}.AboutStanding(sa.Name)); note != "" {
 			mission += "\n\n" + note
 		}
+		if note := doneListNote(sa.Owner, RunFilter{}.AboutStanding(sa.Name), time.Now()); note != "" {
+			mission += "\n\n" + note
+		}
 	}
 	// Live-activity registration: a standing fire has no HTTP client, so
 	// without this it was invisible while running — only its completed
