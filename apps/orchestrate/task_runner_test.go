@@ -885,6 +885,16 @@ func TestAWakeInAStrangersConversationKeepsTheirLimits(t *testing.T) {
 		t.Fatalf("the owner's own task was recorded as a stranger's: %+v", r)
 	}
 	calls := ff.llm.Calls()
+	// The wake turn runs in the task's goroutine and the job leaves the list
+	// only once that turn has returned, its deferred writes included. Waited
+	// for here, registered after the fixture so it runs before the fixture puts
+	// RootDB back: the turn's last writes used to race that reset.
+	t.Cleanup(func() {
+		deadline := time.Now().Add(30 * time.Second)
+		for len(ListBackgroundJobs(origin.SessionID)) > 0 && time.Now().Before(deadline) {
+			time.Sleep(20 * time.Millisecond)
+		}
+	})
 	orchRef.startTask(backgroundTask{origin: origin, agentName: ff.agent.Name, title: "a picture", label: "a picture"},
 		func(ctx context.Context) (TaskProduct, error) {
 			return TaskProduct{
