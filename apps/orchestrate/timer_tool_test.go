@@ -190,3 +190,76 @@ func TestATimerSetInAnotherZoneSaysItsTimeThere(t *testing.T) {
 		t.Errorf("the confirmation does not say the time in the zone it was given in: %q", out)
 	}
 }
+
+// edit moves a timer to a new time, re-armed there, and leaves what it does
+// alone; given a text change too, it makes both. A scheduled run, a monitor
+// that checks, and a name that is not there are each refused with what to do
+// instead, and an edit with nothing in it still says what an edit takes.
+func TestEditMovesATimer(t *testing.T) {
+	db := pinRootDB(t)
+	PreInitScheduler()
+	tool := scheduleTool(t, &ToolSession{Username: "dale", ChatSessionID: "sess-1"}, "agent-1")
+	if _, err := tool.Handler(context.Background(), map[string]any{"when": "at", "time": "in 4 hours", "name": "song", "then": "send the song"}); err != nil {
+		t.Fatal(err)
+	}
+	out, err := tool.Handler(context.Background(), map[string]any{"action": "edit", "name": "song", "time": "in 2 hours"})
+	if err != nil || !strings.Contains(out, "now goes off") || !strings.Contains(out, "unchanged") {
+		t.Fatalf("moving the timer: %v %q", err, out)
+	}
+	m, _ := GetEventMonitor(db, "dale", "song")
+	if d := time.Until(m.FireAt); d < 110*time.Minute || d > 130*time.Minute {
+		t.Errorf("fires in %s, want about 2 hours", d)
+	}
+	if !m.NextCheck.Equal(m.FireAt) || m.WakeBrief != "send the song" {
+		t.Errorf("not re-armed at its new time, or its text changed: next %s fire %s brief %q", m.NextCheck, m.FireAt, m.WakeBrief)
+	}
+	if out, err := tool.Handler(context.Background(), map[string]any{"action": "edit", "name": "song", "time": "in 3 hours", "append": "with a short note"}); err != nil || !strings.Contains(out, "now goes off") {
+		t.Fatalf("moving it and changing its text: %v %q", err, out)
+	}
+	if m, _ := GetEventMonitor(db, "dale", "song"); !strings.HasSuffix(m.WakeBrief, "with a short note") || time.Until(m.FireAt) < 170*time.Minute {
+		t.Errorf("both changes were not made: %+v", m)
+	}
+	if _, err := tool.Handler(context.Background(), map[string]any{"action": "edit", "name": "nothing-here", "time": "in 1 hour"}); err == nil || !strings.Contains(err.Error(), "no timer named") {
+		t.Errorf("a name that is not there: %v", err)
+	}
+	SaveEventMonitor(db, EventMonitor{Name: "checker", Owner: "dale", Kind: EventKindPoll, Check: "is it up?", WakeAgent: "agent-1", IntervalSeconds: 3600})
+	if _, err := tool.Handler(context.Background(), map[string]any{"action": "edit", "name": "checker", "time": "in 1 hour"}); err == nil || !strings.Contains(err.Error(), "not a timer") {
+		t.Errorf("a monitor that checks: %v", err)
+	}
+	SaveStandingAgent(db, StandingAgent{Name: "daily", Owner: "dale", AgentID: "agent-1", Mission: "x", Cron: "daily 08:00"})
+	if _, err := tool.Handler(context.Background(), map[string]any{"action": "edit", "name": "daily", "time": "9am"}); err == nil || !strings.Contains(err.Error(), "is a scheduled run") {
+		t.Errorf("a scheduled run: %v", err)
+	}
+	if _, err := tool.Handler(context.Background(), map[string]any{"action": "edit", "name": "song"}); err == nil || !strings.Contains(err.Error(), "or time (when a timer goes off)") {
+		t.Errorf("an empty edit: %v", err)
+	}
+	// A bad text change refuses the whole edit: the timer is not moved first.
+	before, _ := GetEventMonitor(db, "dale", "song")
+	if _, err := tool.Handler(context.Background(), map[string]any{"action": "edit", "name": "song", "time": "in 1 hour", "then": "x", "append": "y"}); err == nil {
+		t.Error("an edit with two kinds of text change was accepted")
+	}
+	if after, _ := GetEventMonitor(db, "dale", "song"); !after.FireAt.Equal(before.FireAt) {
+		t.Errorf("a refused edit still moved the timer: %s -> %s", before.FireAt, after.FireAt)
+	}
+	// Another agent's timer is that agent's to move, unless this one reaches it.
+	SaveEventMonitor(db, EventMonitor{Name: "theirs", Owner: "dale", Kind: EventKindTimer, WakeAgent: "agent-9", FireAt: time.Now().Add(time.Hour)})
+	if _, err := scheduleRetime("dale", "agent-1", false, "theirs", "in 2 hours"); err == nil || !strings.Contains(err.Error(), "wakes another agent") {
+		t.Errorf("moved another agent's timer: %v", err)
+	}
+	// Its approval card says what moves.
+	var asked []string
+	ask := &ToolSession{Username: "dale", ApproveChange: func(kind, name, what string, _ ChangeOp) string {
+		asked = append(asked, what)
+		return "NOT DONE"
+	}}
+	scheduleChangeApproval(ask, "dale", "agent-1", "edit", "theirs", map[string]any{"time": "6am"})
+	if len(asked) != 1 || asked[0] != "Go off at 6am instead." {
+		t.Errorf("the approval card reads %q", asked)
+	}
+	if d := editDescription(map[string]any{"time": "6am"}); d != "Go off at 6am instead." {
+		t.Errorf("the approval card reads %q", d)
+	}
+	if d := editDescription(map[string]any{"time": "6am", "append": "and a note"}); d != "Go off at 6am instead. Add to what it does: and a note" {
+		t.Errorf("the approval card reads %q", d)
+	}
+}

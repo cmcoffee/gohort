@@ -182,7 +182,7 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		"replace":      {Type: "string", Description: "(edit, with find) What the found passage becomes. Empty removes it."},
 		"append":       {Type: "string", Description: "(edit) A line added at the end; the rest is kept."},
 		"then":         {Type: "string", Description: "(create, edit) What to do when it fires, in plain words. On edit it replaces ALL of it."},
-		"time":         {Type: "string", Description: "(create) When, in the user's own words: keep a zone they named (\"9am EST\"). at: \"1:10pm\", \"in 20 minutes\", or ISO8601. every: \"daily 08:00\", \"weekdays 17:00\", \"FRI 21:30\", \"every 15 minutes\", \"hourly\", \"09:00,13:00\", \"monthly on the 28th at 9am\" / \"monthly on the last day at 9am\" / \"monthly on the 2nd to last day at 9am\", \"every year on Dec 25 at 9am\". Monitors: optional times of day to check (\"08:00,18:00\") instead of check_every."},
+		"time":         {Type: "string", Description: "(create; edit, to move a timer) When, in the user's own words: keep a zone they named (\"9am EST\"). at: \"1:10pm\", \"in 20 minutes\", or ISO8601. every: \"daily 08:00\", \"weekdays 17:00\", \"FRI 21:30\", \"every 15 minutes\", \"hourly\", \"09:00,13:00\", \"monthly on the 28th at 9am\" (or \"the last day\", \"the 2nd to last day\"), \"every year on Dec 25 at 9am\". Monitors: optional times of day to check (\"08:00,18:00\") instead of check_every."},
 		"name":         {Type: "string", Description: "Short name: optional on create, required to act on one."},
 		"agent":        {Type: "string", Description: "An existing agent, by name or id, default you: who is woken (at), runs it (every) or checks (agent_says); for list / delete, whose schedules (\"all\" lists every agent you own)."},
 		"pipeline":     {Type: "string", Description: "(every, instead of agent) A stored pipeline to run; `then` becomes its input."},
@@ -284,13 +284,22 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 					return "", fmt.Errorf("edit needs name: the schedule to change (schedule(action=\"list\") shows them and what each does)")
 				}
 				change := missionChangeFromArgs(args)
-				if err := change.valid(); err != nil {
+				retime := strings.TrimSpace(oArgStr(args, "time"))
+				if err := change.valid(); err != nil && (retime == "" || change.given()) {
 					return "", err
 				}
 				if msg := scheduleChangeApproval(sess, owner, controllerAgentID, "edit", name, args); msg != "" {
 					return msg, nil
 				}
-				return scheduleEdit(owner, controllerAgentID, hasOp, name, change)
+				if retime == "" {
+					return scheduleEdit(owner, controllerAgentID, hasOp, name, change)
+				}
+				out, err := scheduleRetime(owner, controllerAgentID, hasOp, name, retime)
+				if err != nil || !change.given() {
+					return out, err
+				}
+				more, err := scheduleEdit(owner, controllerAgentID, hasOp, name, change)
+				return out + " " + more, err
 			case "relink":
 				if name == "" {
 					return "", fmt.Errorf("relink needs name: the parked schedule (schedule(action=\"list\", agent=\"all\") marks them \"needs relink\")")
@@ -1246,7 +1255,7 @@ func scheduleChangeApproval(sess *ToolSession, owner, actingAgent, action, name 
 	verb := map[string]string{
 		"pause": "Pause it.", "resume": "Resume it.",
 		"delete": "Delete it and cancel its schedule.", "cancel": "Delete it and cancel its schedule.", "remove": "Delete it and cancel its schedule.",
-		"edit":   missionChangeFromArgs(args).describe(),
+		"edit":   editDescription(args),
 		"relink": "Hand it to " + chFirst(strings.TrimSpace(oArgStr(args, "run_by")), "another agent") + " to run.",
 	}[action]
 	if verb == "" {
@@ -1450,6 +1459,53 @@ func scheduleEdit(owner, controllerAgentID string, hasFleet bool, name string, c
 		return fmt.Sprintf("Changed what %q hands over when it fires; it checks as before. %s", name, change.said(next)), nil
 	}
 	return "", fmt.Errorf("no scheduled run or monitor named %q (a recurring task of your own changes by create with the same name, its when and time): schedule(action=\"list\") shows them", name)
+}
+
+// editDescription is an edit as its approval card says it: a new time for a
+// timer, a change to the text, or both.
+func editDescription(args map[string]any) string {
+	change := missionChangeFromArgs(args)
+	retime := strings.TrimSpace(oArgStr(args, "time"))
+	if retime == "" {
+		return change.describe()
+	}
+	moved := "Go off at " + retime + " instead."
+	if change.given() {
+		return moved + " " + change.describe()
+	}
+	return moved
+}
+
+// scheduleRetime moves when a timer goes off. A timer set for the wrong
+// moment could only be changed by deleting it and setting it again: an agent
+// told "9am EST is 6am" appended "fire at 6:00 AM" to what the timer hands
+// over, saw it still set for 9, and only then deleted it. What it does is
+// left as it is.
+func scheduleRetime(owner, controllerAgentID string, hasFleet bool, name, spec string) (string, error) {
+	if _, ok := GetStandingAgent(RootDB, owner, name); ok {
+		return "", fmt.Errorf("%q is a scheduled run: edit moves a timer's time only. To run it at other times, create it again with the same name, its when and the new time", name)
+	}
+	m, ok := GetEventMonitor(RootDB, owner, name)
+	if !ok {
+		return "", fmt.Errorf("no timer named %q (a timer of your own with no fleet tools is a recurring task: create it again with the same name and the new time): schedule(action=\"list\") shows them", name)
+	}
+	if !scheduleReach(owner, controllerAgentID, hasFleet)(m.WakeAgent) {
+		return "", fmt.Errorf("%q wakes another agent; only it, or the owner, can change when it goes off", name)
+	}
+	if m.Kind != EventKindTimer {
+		return "", fmt.Errorf("%q is a monitor that checks %s, not a timer: edit moves a timer's time only. Delete it and create it again to check at other times", name, monitorCadence(m))
+	}
+	now := time.Now().In(UserLocation(owner))
+	at, err := parseTimerAt(spec, now)
+	if err != nil {
+		return "", err
+	}
+	m.FireAt = at
+	SaveEventMonitor(RootDB, m)
+	if err := ScheduleEventMonitor(RootDB, m); err != nil {
+		return "", fmt.Errorf("saved but scheduling failed: %w", err)
+	}
+	return fmt.Sprintf("%q now goes off %s (%s from now); what it does is unchanged.", name, timerWhen(at, spec), humanUntil(at.Sub(now))), nil
 }
 
 // monitorCheckEdit changes the question a poll monitor asks at each check.
@@ -1744,6 +1800,11 @@ func (c missionChange) describe() string {
 	return "Change " + c.noun() + ": " + clip(c.Then)
 }
 
+// given reports whether the edit changes any text.
+func (c missionChange) given() bool {
+	return c.Then != "" || c.Find != "" || c.Append != "" || c.bad != ""
+}
+
 func (c missionChange) valid() error {
 	if c.bad != "" {
 		return Error(c.bad)
@@ -1756,7 +1817,7 @@ func (c missionChange) valid() error {
 	}
 	switch {
 	case kinds == 0:
-		return Error("edit needs one of: then (the whole new text; check for a monitor's question), find + replace (one passage changed), or append (a line added at the end)")
+		return Error("edit needs one of: then (the whole new text; check for a monitor's question), find + replace (one passage changed), append (a line added at the end), or time (when a timer goes off)")
 	case kinds > 1:
 		return Error("edit takes one kind of change at a time: then, find + replace, or append")
 	}
