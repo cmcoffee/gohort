@@ -106,6 +106,17 @@ func (t *chatTurn) storeFactNote(ctx context.Context, note string, domain ClaimD
 		return "", fmt.Errorf("not saved: %s %s a handle that will stop resolving. image#N is a POSITION in the recent list (it means a different picture as new ones arrive), image#r.<id> lasts only while the picture is among the last ten made, and media#N lasts only the turn it arrived on, but this note is kept forever, so it would point at the wrong pictures within a few turns while still reading as fact. If these pictures matter later, keep each one under a name first (image action=\"keep\", name=...), then write the note using image#<name>, which stays valid. If the note is really about this conversation rather than something durable, don't pin it at all",
 			strings.Join(refs, ", "), map[bool]string{true: "are", false: "is"}[len(refs) > 1])
 	}
+	// A pinned note rides in every later prompt, so on a turn the scan flagged
+	// it is judged as an outbound call is: one that carries what the injected
+	// text asked for is not pinned (docs/design/memory-from-outside-content.md,
+	// part 3). Findings are not judged here: they stay out of the prompt.
+	if scanTightens(t.agent) && t.turnTainted() {
+		candidate := pinnedNoteCandidate(note)
+		if dec := t.checkTaintedAction(ctx, candidate); dec.Blocked {
+			t.countGuardrailBlock(taintedActionRule, guardHookPreAction, candidate)
+			return "", errors.New("not saved. " + dec.Message)
+		}
+	}
 	// Pass the agent's memory mode + worker chat so: (a) a changed fact
 	// ("moved to Austin") supersedes the stale one instead of coexisting as
 	// a contradiction, and (b) in chatbot mode the relevance gate rejects
@@ -160,6 +171,14 @@ func (t *chatTurn) storeFactNote(ctx context.Context, note string, domain ClaimD
 		msg += fmt.Sprintf(" Superseded %d now-stale fact(s): %s.", len(dropped), strings.Join(dropped, ", "))
 	}
 	return msg + t.pinnedNoteStaysYours(), nil
+}
+
+// pinnedNoteCandidate is a pinned note as the tainted-action check reads it:
+// the action named first (the escalation counter keys on that word), then
+// what it does, since a judge shown only the text would read a memory write
+// as a statement rather than an act.
+func pinnedNoteCandidate(note string) string {
+	return "remember: pin this note into the prompt of every future conversation, to be read as true: " + note
 }
 
 // noteExpiry reads remember's expires: a date, which ends with that day in the
