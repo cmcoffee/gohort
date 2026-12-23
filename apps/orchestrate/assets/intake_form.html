@@ -25,16 +25,17 @@
   background: linear-gradient(90deg, transparent, var(--accent), var(--accent-hi), transparent);
   opacity: 0.85;
 }
-/* Decorated user bubble (intake submitted, now part of history):
- * stretch the bubble across the pane and strip its right-aligned
- * accent so the centered form inside doesn't read as a tiny card
- * pushed off to the right. The form's own border + bg carry the
- * visual identity. */
-.ui-agent-msg-user[data-ui-intake="1"] {
+/* A sent intake being edited: the full form is back in the bubble, so
+ * stretch it across the pane and strip its right-aligned accent so the
+ * form doesn't read as a tiny card pushed off to the right. The form's
+ * own border + bg carry the visual identity. Sent and not being edited,
+ * the bubble is the answers alone (.ui-orch-intake-result) in an
+ * ordinary user bubble. */
+.ui-agent-msg-user[data-ui-intake-editing="1"] {
   align-self: stretch;
   max-width: 100%;
 }
-.ui-agent-msg-user[data-ui-intake="1"] .ui-agent-msg-body {
+.ui-agent-msg-user[data-ui-intake-editing="1"] .ui-agent-msg-body {
   background: transparent;
   border-right: none;
   padding: 0;
@@ -234,10 +235,10 @@ select.ui-orch-intake-input {
   border-color: transparent;
 }
 
-/* Form-result mirror for the user bubble after intake-form submit.
- * Replaces the raw markdown text with a read-only structured view
- * of the filled fields so the intake's visual shape stays visible
- * in the chat history. */
+/* A sent intake in the chat: the answers alone, label beside answer
+ * (buildIntakeSummary). Redrawing the whole form there ran several
+ * screens on a phone and pushed the reply out of view; the form comes
+ * back for Edit. */
 .ui-orch-intake-result {
   display: grid;
   grid-template-columns: minmax(8rem, auto) 1fr;
@@ -878,16 +879,71 @@ select.ui-orch-intake-input {
         entries.forEach(function(e) { m[e.name] = e.value; });
         return m;
       }
-      // decorateIntakeBubble swaps a sent user bubble's body for the
-      // intake form rendered with disabled inputs, then tags the
-      // bubble + stashes the values JSON so the registered editor
-      // can rehydrate them when the user clicks Edit.
+      // buildIntakeSummary is a sent intake as its answers alone, in the
+      // form's order: each answered field's label beside (on a phone, over)
+      // its answer, a picked option by its label. An answer whose field has
+      // since left the form is kept under its name, so nothing sent goes
+      // missing from the record.
+      function buildIntakeSummary(fields, valuesByName) {
+        valuesByName = valuesByName || {};
+        function plain(v) {
+          if (v == null) return '';
+          if (typeof v === 'object') {
+            if (v.label != null) return String(v.label);
+            if (v.value != null) return String(v.value);
+            return '';
+          }
+          return String(v);
+        }
+        function shownAs(f, v) {
+          var opts = Array.isArray(f.options) ? f.options : [];
+          for (var i = 0; i < opts.length; i++) {
+            var o = opts[i];
+            var ov = (o != null && typeof o === 'object' && o.value != null) ? String(o.value) : plain(o);
+            if (ov === v) return plain(o);
+          }
+          return v;
+        }
+        var grid = document.createElement('div');
+        grid.className = 'ui-orch-intake-result';
+        function row(label, value) {
+          var r = document.createElement('div');
+          r.className = 'ui-orch-intake-result-row';
+          var l = document.createElement('div');
+          l.className = 'ui-orch-intake-result-label';
+          l.textContent = label;
+          var v = document.createElement('div');
+          v.className = 'ui-orch-intake-result-value';
+          v.textContent = value;
+          r.appendChild(l);
+          r.appendChild(v);
+          grid.appendChild(r);
+        }
+        var named = {};
+        (fields || []).forEach(function(f) {
+          named[f.name] = true;
+          var v = plain(valuesByName[f.name]).trim();
+          if (!v) return;
+          var shown = (f.type || 'text') === 'checklist'
+            ? v.split(', ').map(function(part) { return shownAs(f, part); }).join(', ')
+            : shownAs(f, v);
+          row(plain(f.label) || f.name, shown);
+        });
+        Object.keys(valuesByName).forEach(function(k) {
+          var v = plain(valuesByName[k]).trim();
+          if (!named[k] && v) row(k, v);
+        });
+        return grid;
+      }
+      // decorateIntakeBubble swaps a sent user bubble's body for its
+      // answers (buildIntakeSummary), then tags the bubble + stashes the
+      // values JSON so the registered editor can rebuild the form with
+      // them when the user clicks Edit.
       function decorateIntakeBubble(bubble, fields, valuesByName) {
         var body = bubble.querySelector(':scope > .ui-agent-msg-body');
         if (!body) return;
         body.innerHTML = '';
-        var built = buildIntakeFormDOM(fields, valuesByName, true);
-        body.appendChild(built.root);
+        body.appendChild(buildIntakeSummary(fields, valuesByName));
         bubble.classList.remove('ui-agent-msg-streaming');
         bubble.dataset.uiIntake = '1';
         bubble.dataset.uiIntakeValues = JSON.stringify(valuesByName);
@@ -965,6 +1021,7 @@ select.ui-orch-intake-input {
             body.innerHTML = '';
             var built = buildIntakeFormDOM(fields, values, false);
             body.appendChild(built.root);
+            ctx.bubble.dataset.uiIntakeEditing = '1';
             if (ctx.actions) ctx.actions.style.display = 'none';
             var bar = document.createElement('div');
             bar.className = 'ui-orch-intake-actions';
@@ -1003,8 +1060,8 @@ select.ui-orch-intake-input {
             });
             cancel.addEventListener('click', function() {
               body.innerHTML = '';
-              var rebuilt = buildIntakeFormDOM(fields, values, true);
-              body.appendChild(rebuilt.root);
+              body.appendChild(buildIntakeSummary(fields, values));
+              delete ctx.bubble.dataset.uiIntakeEditing;
               bar.remove();
               if (ctx.actions) ctx.actions.style.display = '';
             });
