@@ -468,9 +468,11 @@ func TestAnEditThatChangedNoTimingKeepsItsPlaceInTheQueue(t *testing.T) {
 // there, which is what makes a silent loss worth a test.
 func TestRetimingATaskDoesNotDeleteItsGoal(t *testing.T) {
 	src := readFile(t, "console_recurring.go")
-	i := strings.Index(src, "func (T *OrchestrateApp) handleConsoleRecurringUpdate")
+	// The spec is built apart from the handler, so a finished task's
+	// restart is built the same way (recurringEditSpec).
+	i := strings.Index(src, "func recurringEditSpec(")
 	if i < 0 {
-		t.Fatal("the update handler has been renamed")
+		t.Fatal("the edit's spec builder has been renamed")
 	}
 	body := src[i:]
 	if j := strings.Index(body, "\nfunc "); j > 0 {
@@ -511,18 +513,20 @@ func TestRetimingATaskDoesNotDeleteItsGoal(t *testing.T) {
 // first line forever.
 func TestAnUnnamedTaskDoesNotGetNamedByBeingOpened(t *testing.T) {
 	src := readFile(t, "console_recurring.go")
-	i := strings.Index(src, "func (T *OrchestrateApp) handleConsoleRecurringGet")
+	// The fields are built apart from the handler, so a finished task's
+	// editor is handed the same ones (recurringEditView).
+	i := strings.Index(src, "func recurringEditView(")
 	if i < 0 {
-		t.Fatal("the get handler has been renamed")
+		t.Fatal("the editor's field builder has been renamed")
 	}
 	body := src[i:]
 	if j := strings.Index(body, "\nfunc "); j > 0 {
 		body = body[:j]
 	}
-	if strings.Contains(body, `"name":             recurringName(p)`) {
+	if strings.Contains(strings.Join(strings.Fields(body), " "), `"name": recurringName(p)`) {
 		t.Error("the editor is handed the DERIVED name, which it posts straight back as a stored one")
 	}
-	if !strings.Contains(body, `"name":             strings.TrimSpace(p.Name)`) {
+	if !strings.Contains(strings.Join(strings.Fields(body), " "), `"name": strings.TrimSpace(p.Name)`) {
 		t.Error("the editor is not handed the stored name")
 	}
 }

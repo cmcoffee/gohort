@@ -3,6 +3,7 @@ package orchestrate
 import (
 	"context"
 	"net/http"
+	"slices"
 	"sort"
 	"strings"
 	"time"
@@ -93,9 +94,27 @@ func (T *OrchestrateApp) handleConsoleAgentOptions(c *jsonapi.Call) (any, error)
 	if r.URL.Query().Get("with_default") == "1" {
 		opts = append(opts, opt{Value: "__default__", Label: "Default agent (recommended)"})
 	}
-	for _, a := range listAgents(UserDB(T.DB, user), user) {
-		// Relink targets are things a person may point work at: hidden
-		// app-internal agents, clone-only templates, and retired seeds are not.
+	for _, a := range scheduleAgentChoices(UserDB(T.DB, user), user) {
+		opts = append(opts, opt(a))
+	}
+	return opts, nil
+}
+
+// scheduleAgentChoice is one agent a schedule can be pointed at.
+type scheduleAgentChoice struct {
+	Value string `json:"value"`
+	Label string `json:"label"`
+	Group string `json:"group,omitempty"`
+}
+
+// scheduleAgentChoices are the agents a person may point a schedule at, for
+// the relink picker and the scheduled-agent editor's Runs as / Reports to:
+// hidden app-internal agents, clone-only templates and retired seeds are not.
+// Their own agents first, then each app's: the picker draws a heading where
+// the group changes.
+func scheduleAgentChoices(udb Database, user string) []scheduleAgentChoice {
+	var opts []scheduleAgentChoice
+	for _, a := range listAgents(udb, user) {
 		if fleetHidden(a.ID) || appOwnedAgent(a) {
 			continue
 		}
@@ -103,12 +122,33 @@ func (T *OrchestrateApp) handleConsoleAgentOptions(c *jsonapi.Call) (any, error)
 		if label == "" {
 			label = a.ID
 		}
-		opts = append(opts, opt{Value: a.ID, Label: label, Group: agentGroupFor(a, "Your agents")})
+		opts = append(opts, scheduleAgentChoice{Value: a.ID, Label: label, Group: agentGroupFor(a, "Your agents")})
 	}
-	// Your own agents first, then each app's: the picker draws a heading
-	// where the group changes.
 	sort.SliceStable(opts, func(i, j int) bool { return appGroupsLast(opts[i].Group, opts[j].Group) })
-	return opts, nil
+	return opts
+}
+
+// scheduleAgentChoosable reports whether id is one of those agents.
+func scheduleAgentChoosable(udb Database, user, id string) bool {
+	return slices.ContainsFunc(scheduleAgentChoices(udb, user), func(o scheduleAgentChoice) bool { return o.Value == id })
+}
+
+// scheduleAgentChoicesWith is the choices plus the agents a schedule already
+// names, so an editor never shows an agent the list leaves out as a blank
+// pick. The schedule may report to Builder, say, which nobody would pick.
+func scheduleAgentChoicesWith(udb Database, user string, ids ...string) []scheduleAgentChoice {
+	opts := scheduleAgentChoices(udb, user)
+	for _, id := range ids {
+		if id = strings.TrimSpace(id); id == "" || slices.ContainsFunc(opts, func(o scheduleAgentChoice) bool { return o.Value == id }) {
+			continue
+		}
+		label := id
+		if a, ok := loadAgent(udb, id); ok && strings.TrimSpace(a.Name) != "" {
+			label = strings.TrimSpace(a.Name)
+		}
+		opts = append(opts, scheduleAgentChoice{Value: id, Label: label})
+	}
+	return opts
 }
 
 // handleConsoleAgentRelink re-points a broken standing agent at a live target
@@ -227,7 +267,20 @@ func (T *OrchestrateApp) handleConsoleAgentGet(c *jsonapi.Call) (any, error) {
 		// it has to know which it is looking at.
 		"runs":        standingRunsLabel(user, sa),
 		"targets_run": sa.TargetsPipeline() || sa.TargetsMachine(),
+		// Which agent does the work (empty for a pipeline or machine), and
+		// which one its runs report to, with the agents either can be moved
+		// to. A record older than the reporter field reports to its runner.
+		"runs_as":       sa.AgentID,
+		"reports_to":    standingReporter(sa),
+		"agent_options": scheduleAgentChoicesWith(UserDB(T.DB, user), user, sa.AgentID, standingReporter(sa)),
 	}, nil
+}
+
+// standingReporter is the agent a scheduled agent's runs report to: the one
+// it was set up from, or for a record older than that field, the one that
+// runs it (standing_runner.go reads it the same way).
+func standingReporter(sa StandingAgent) string {
+	return firstNonEmptyStr(strings.TrimSpace(sa.ReportAgentID), sa.AgentID)
 }
 
 // handleConsoleAgentUpdate edits a standing agent's schedule (a cron spec OR an
@@ -249,9 +302,21 @@ func (T *OrchestrateApp) handleConsoleAgentUpdate(c *jsonapi.Call, body standing
 	if !found {
 		return nil, jsonapi.NotFound("no such standing agent")
 	}
+	udb := UserDB(T.DB, user)
+	runner, reporter, err := standingAgentsEdit(udb, user, sa, body)
+	if err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	// Its "Who does it" picker listed the sub-agents of the agent it ran
+	// as, so moving it to another agent hands the work to that agent
+	// itself, dropping a handoff line that named a sub-agent of the old one.
+	if runner != sa.AgentID {
+		self := ""
+		body.For = &self
+	}
 	// The editor showed the mission without its handoff line, so the line is
 	// rebuilt from the picker before the mission is checked and stored.
-	mission, err := scheduleHandoffEdit(UserDB(T.DB, user), user, sa.AgentID, sa.Mission, body.Mission, body.For)
+	mission, err := scheduleHandoffEdit(udb, user, runner, sa.Mission, body.Mission, body.For)
 	if err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
@@ -259,6 +324,17 @@ func (T *OrchestrateApp) handleConsoleAgentUpdate(c *jsonapi.Call, body standing
 	before := sa
 	if err := applyStandingUpdate(&sa, body); err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
+	}
+	moved := runner != before.AgentID
+	if moved {
+		// What Relink does, from the editor: a schedule parked because
+		// its agent was deleted runs again once it names a live one.
+		sa.AgentID, sa.Broken, sa.BrokenReason, sa.BrokenCause = runner, false, "", ""
+	}
+	if reporter != standingReporter(before) {
+		// The session it was set up in belongs to the agent it reported to
+		// before; its runs now go to the new one's Cortex.
+		sa.ReportAgentID, sa.ReportSessionID = reporter, ""
 	}
 	if sa.Paused || !standingNeedsRearm(before, sa) {
 		SaveStandingAgent(RootDB, sa)
@@ -276,8 +352,38 @@ func (T *OrchestrateApp) handleConsoleAgentUpdate(c *jsonapi.Call, body standing
 		}
 		return nil, jsonapi.BadRequest(err.Error())
 	}
+	if moved {
+		clearParked(schedKindStanding, user, sa.Name)
+	}
 	summarizeMissionLater(sa)
 	return jsonapi.Empty(http.StatusNoContent), nil
+}
+
+// standingAgentsEdit is the agent a scheduled agent will run as and the one
+// it will report to after an edit: what is stored, unless the editor sent a
+// change, which has to name an agent its owner could pick.
+func standingAgentsEdit(udb Database, user string, sa StandingAgent, body standingUpdateBody) (runner, reporter string, err error) {
+	runner, reporter = sa.AgentID, standingReporter(sa)
+	if body.RunsAs != nil {
+		if v := strings.TrimSpace(*body.RunsAs); v != runner {
+			if sa.TargetsPipeline() || sa.TargetsMachine() {
+				return "", "", Error("it runs a pipeline or machine, not an agent")
+			}
+			if !scheduleAgentChoosable(udb, user, v) {
+				return "", "", Error("no such agent to run it")
+			}
+			runner = v
+		}
+	}
+	if body.ReportsTo != nil {
+		if v := strings.TrimSpace(*body.ReportsTo); v != reporter {
+			if !scheduleAgentChoosable(udb, user, v) {
+				return "", "", Error("no such agent to report to")
+			}
+			reporter = v
+		}
+	}
+	return runner, reporter, nil
 }
 
 // standingUpdateBody is what the Scheduler's scheduled-agent editor posts.
@@ -307,6 +413,10 @@ type standingUpdateBody struct {
 	// For is the "Who does it" picker: "" for the agent itself, or a
 	// sub-agent's id. Sent only when it was changed.
 	For *string `json:"for"`
+	// RunsAs and ReportsTo move it to another agent: the one that runs it,
+	// and the one whose Cortex its runs report to. Sent only when changed.
+	RunsAs    *string `json:"runs_as"`
+	ReportsTo *string `json:"reports_to"`
 }
 
 // applyStandingUpdate writes the posted schedule and mission onto sa, refusing

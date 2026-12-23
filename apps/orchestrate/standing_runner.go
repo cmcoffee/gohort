@@ -431,7 +431,7 @@ func (T *OrchestrateApp) reportStanding(ctx context.Context, sa StandingAgent, r
 	// where the report has to be landing (agent_family.go).
 	holder := topAgentOf(udb, sa.AgentID)
 	if reportAgent != holder || reportSession != cortexSessionID(holder) {
-		appendCortexObs(udb, sa.AgentID, label, reportKind, cortexPointer(body, "full report in the cortex of the agent it reports to"))
+		appendCortexObs(udb, sa.AgentID, label, reportKind, cortexPointer(body, reportGoesTo(udb, reportAgent)))
 	}
 	if body == "" {
 		return // nothing to report
@@ -724,4 +724,18 @@ func delegatingAgentName(udb Database, chain []string) string {
 		return id
 	}
 	return ""
+}
+
+// reportGoesTo is where the pointer line says a run's full report went, by
+// the reporting agent's name: "the agent it reports to" sent people looking
+// for which agent that was.
+func reportGoesTo(udb Database, agentID string) string {
+	if a, ok := loadAgent(udb, agentID); ok {
+		// The pointer wraps this in brackets, so a bracket in the name
+		// would end it early.
+		if name := strings.NewReplacer("[", "(", "]", ")", "\n", " ").Replace(strings.TrimSpace(a.Name)); name != "" {
+			return "full report in the cortex of " + name
+		}
+	}
+	return "full report in the cortex of the agent it reports to"
 }

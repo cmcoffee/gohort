@@ -49,6 +49,10 @@ type finishedRecurring struct {
 	Cadence string    `json:"cadence"`
 	Why     string    `json:"why"`
 	Ended   time.Time `json:"ended"`
+	// Task is the whole task as it last ran, so it can be edited and put
+	// back on its schedule (console_recurring.go). Nil on notes written
+	// before it was kept: those can only be read.
+	Payload *orchUpdatePayload `json:"payload,omitempty"`
 }
 
 // noteRecurringFinished records that a recurring task finished and why. Every
@@ -68,7 +72,7 @@ func noteRecurringFinished(p orchUpdatePayload, why string) {
 	RootDB.Set(recurringFinishedTable, parkedKey(schedKindRecurring, p.Username, uid), finishedRecurring{
 		Owner: p.Username, AgentID: p.AgentID, UID: uid, Label: label,
 		Task: recurringName(p), Cadence: recurringDetail(p),
-		Why: strings.TrimSpace(why), Ended: time.Now(),
+		Why: strings.TrimSpace(why), Ended: time.Now(), Payload: &p,
 	})
 }
 
@@ -98,8 +102,9 @@ func listFinishedRecurring(owner, agentID string) []finishedRecurring {
 }
 
 // finishedRecurringRows are the Completed rows for an owner's finished tasks.
-// Read only: the task is gone, so there is nothing to run, pause or edit.
-// Keep holds a row past the expiry, and Remove clears it now.
+// The task is gone, so there is nothing to run or pause; Edit and restart
+// puts it back on its schedule from the copy its note keeps. Keep holds a row
+// past the expiry, and Remove clears it now.
 func finishedRecurringRows(owner, agentID string) []map[string]any {
 	var out []map[string]any
 	for _, f := range listFinishedRecurring(owner, agentID) {
@@ -128,11 +133,81 @@ func finishedRecurringRows(owner, agentID string) []map[string]any {
 			"_task":     f.Task,
 			"_keep":     !kept,
 			"_unkeep":   kept,
+			"_restart":  restartable(f),
 			"_at_rest":  true,
 			"ended":     f.Ended.UTC().Format(time.RFC3339),
 		})
 	}
 	return out
+}
+
+// restartable reports whether a finished task can be edited and restarted:
+// its note kept the task, and the task was a schedule rather than a
+// background job's result coming back, which runs once.
+func restartable(f finishedRecurring) bool {
+	return f.Payload != nil && !isTaskWake(f.Payload.Prompt)
+}
+
+// finishedTaskFor is the owner's finished task by its uid, when its note kept
+// the task to restart. Accepts the row's kind-qualified ref as well.
+func finishedTaskFor(user, id string) (finishedRecurring, bool) {
+	uid := strings.TrimPrefix(strings.TrimSpace(id), schedKindRecurring+":")
+	var f finishedRecurring
+	if uid == "" || RootDB == nil || !RootDB.Get(recurringFinishedTable, parkedKey(schedKindRecurring, user, uid), &f) {
+		return f, false
+	}
+	if !restartable(f) || f.Payload.Username != user {
+		return f, false
+	}
+	return f, true
+}
+
+// handleConsoleFinishedGet is a finished task's editable fields, for Edit and
+// restart (GET .../recurring/finished/get?id=<uid>): the edit dialog's, plus
+// why it ended. Not linked: a restarted task runs on its own time, since the
+// group it ran in may have gone on without it.
+func (T *OrchestrateApp) handleConsoleFinishedGet(c *jsonapi.Call) (any, error) {
+	f, ok := finishedTaskFor(c.User, c.R.URL.Query().Get("id"))
+	if !ok {
+		return nil, jsonapi.NotFound("no finished task to restart by that id")
+	}
+	v := recurringEditView(UserDB(T.DB, c.User), c.User, f.UID, *f.Payload)
+	v["linked"] = false
+	v["why"] = f.Why
+	return v, nil
+}
+
+// handleConsoleFinishedRestart puts a finished task back on its schedule with
+// the edit dialog's changes (POST .../recurring/finished/restart?id=<uid>),
+// then clears its Completed row. It starts over: its runs, hours, attempts
+// and plan are counted from nothing, as a task made new would be; its notes
+// stay, under the same uid. An end date already past is refused, or it would
+// end again before it ran.
+func (T *OrchestrateApp) handleConsoleFinishedRestart(c *jsonapi.Call, body recurringEditBody) (any, error) {
+	user := c.User
+	f, ok := finishedTaskFor(user, c.R.URL.Query().Get("id"))
+	if !ok {
+		return nil, jsonapi.NotFound("no finished task to restart by that id")
+	}
+	found := *f.Payload
+	spec, err := recurringEditSpec(UserDB(T.DB, user), user, &found, body)
+	if err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	spec.FireCount, spec.WorkedSeconds, spec.Plan = 0, 0, nil
+	spec.Attempts, spec.AttemptsBase = nil, 0
+	spec.LinkGroup = ""
+	if !spec.Timing.StopAt.IsZero() && !spec.Timing.StopAt.After(time.Now()) {
+		return nil, jsonapi.BadRequest("its last day has passed: pick a later one under Until, or clear it")
+	}
+	id, err := ScheduleOrchestrateUpdate(spec)
+	if err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	k := parkedKey(schedKindRecurring, user, f.UID)
+	RootDB.Unset(recurringFinishedTable, k)
+	RootDB.Unset(doneKeptTable, k)
+	return map[string]any{"id": id}, nil
 }
 
 // handleConsoleFinishedRemove clears a finished task's Completed row now

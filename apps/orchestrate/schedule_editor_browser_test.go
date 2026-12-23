@@ -60,6 +60,7 @@ func TestTheScheduleEditorSendsWhatWasTypedInBothHalves(t *testing.T) {
 		"function monitorWhenFields(host, mon) {",
 		"function schedForField(host, rec) {",
 		"function standingWhatFields(host, sa) {",
+		"function standingAgentFields(host, sa) {",
 		"function standingWhenFields(host, sa) {",
 		"function schedHHMM(m) {",
 		"function schedMinutes(v) {",
@@ -116,6 +117,47 @@ func TestTheScheduleEditorSendsWhatWasTypedInBothHalves(t *testing.T) {
         if (!posted.timing || posted.timing.how !== 'daily' || posted.timing.times[0] !== 540) fail('the timing half did not travel: ' + JSON.stringify(posted));
         if (posted.timing.days !== 0) fail('every day should send days 0: ' + posted.timing.days);
         if ('cron' in posted || 'interval_minutes' in posted) fail('the old fields were sent beside the new ones');`,
+		},
+		{
+			// Runs as, Reports to, then Who does it: the three selects in order.
+			// A new runner is sent with the reporter, and Who does it is not,
+			// since it listed the old runner's sub-agents.
+			name:   "a scheduled agent can be moved to another agent to run it and report to",
+			action: "orchestrate_edit_standing",
+			record: `{name: 'nightly', mission: 'review yesterday', timing: {how: 'daily', times: [540]},
+			          runs_as: 'a-w', reports_to: 'a-l',
+			          agent_options: [{value: 'a-w', label: 'Writer'}, {value: 'a-l', label: 'Lead'}, {value: 'a-s', label: 'Scout'}],
+			          'for': '', for_options: [{value: '', label: 'Writer'}, {value: 'a-sub', label: 'Critic'}]}`,
+			edit: `var sel = global.made.select;
+        if (!sel || sel.length < 3) fail('Runs as, Reports to and Who does it are not all drawn: ' + (sel || []).length);
+        if (sel[0].value !== 'a-w' || sel[1].value !== 'a-l') fail('they open on ' + sel[0].value + ' / ' + sel[1].value);
+        sel[0].value = 'a-s'; sel[1].value = 'a-s'; sel[2].value = 'a-sub';`,
+			checks: `
+        if (!posted) fail('nothing was sent: ' + alerted);
+        if (posted.runs_as !== 'a-s' || posted.reports_to !== 'a-s') fail('the move: ' + JSON.stringify(posted));
+        if ('for' in posted) fail('Who does it was sent with a new runner: ' + posted['for']);`,
+		},
+		{
+			name:   "a scheduled agent left on its agents sends neither",
+			action: "orchestrate_edit_standing",
+			record: `{name: 'nightly', mission: 'review yesterday', timing: {how: 'daily', times: [540]},
+			          runs_as: 'a-w', reports_to: 'a-l', agent_options: [{value: 'a-w', label: 'Writer'}, {value: 'a-l', label: 'Lead'}]}`,
+			checks: `
+        if (!posted) fail('nothing was sent: ' + alerted);
+        if ('runs_as' in posted || 'reports_to' in posted) fail('unchanged agents were sent: ' + JSON.stringify(posted));`,
+		},
+		{
+			name:   "a pipeline schedule offers only Reports to",
+			action: "orchestrate_edit_standing",
+			record: `{name: 'nightly', mission: 'x', targets_run: true, timing: {how: 'daily', times: [540]},
+			          runs_as: '', reports_to: 'a-l', agent_options: [{value: 'a-l', label: 'Lead'}, {value: 'a-s', label: 'Scout'}]}`,
+			edit: `var sel = (global.made.select || []).filter(function(x) {
+          return x.children.some(function(o) { return o.value === 'a-l'; });
+        });
+        if (sel.length !== 1) fail('want only Reports to, have ' + sel.length + ' agent pickers');
+        sel[0].value = 'a-s';`,
+			checks: `
+        if (!posted || posted.reports_to !== 'a-s' || 'runs_as' in posted) fail('sent: ' + JSON.stringify(posted));`,
 		},
 		{
 			name:   "a poll monitor sends its brief, its condition and its interval",

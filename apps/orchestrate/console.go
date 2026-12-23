@@ -233,6 +233,9 @@ func (T *OrchestrateApp) registerConsoleRoutes() {
 	T.HandleFunc("/api/console/scheduler/keep", jsonapi.Post(T.DB, T.handleConsoleScheduleKeep))
 	T.HandleFunc("/api/console/scheduler/unkeep", jsonapi.Post(T.DB, T.handleConsoleScheduleKeep))
 	T.HandleFunc("/api/console/scheduler/finished/remove", jsonapi.Delete(T.DB, T.handleConsoleFinishedRemove))
+	// A finished task's Edit and restart: its fields, then the restart.
+	T.HandleFunc("/api/console/recurring/finished/get", jsonapi.Get(T.DB, T.handleConsoleFinishedGet))
+	T.HandleFunc("/api/console/recurring/finished/restart", jsonapi.Post(T.DB, T.handleConsoleFinishedRestart))
 	// One task's working notes: what its fires have left for each other. GET
 	// reads, POST replaces (the same write path update_notes uses). Scoped by
 	// (kind, id) from the row, and only for tasks this user owns. See

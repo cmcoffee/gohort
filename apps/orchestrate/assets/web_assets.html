@@ -7422,6 +7422,7 @@
       //                     left off entirely)
       //   when(host, rec) → collect() | null
       //   whatNote / whenNote — optional one-liners under each heading
+      //   saveLabel  — the save button's text, "Save" when not given
       function schedEditor(ctx, spec) {
         var id = ctx && ctx.id;
         if (!id) return;
@@ -7443,7 +7444,7 @@
 
             var saveBtn = document.createElement('button');
             saveBtn.className = 'ui-orch-modal-btn primary';
-            saveBtn.textContent = 'Save';
+            saveBtn.textContent = spec.saveLabel || 'Save';
             saveBtn.onclick = function() {
               // A half that cannot validate returns null and has already said
               // why, so the save stops without touching the server.
@@ -7561,6 +7562,32 @@
           saveUrl: function(id) { return 'api/console/recurring/update?id=' + encodeURIComponent(id); },
           help: function(task) {
             return 'Runs ' + (task.cadence || 'on a schedule') + ' - fired ' + (task.fire_count || 0) + ' time(s).';
+          },
+          what: function(host, task) {
+            var collect = recurringWhatFields(host, task);
+            return function() {
+              var body = collect();
+              if (!body.prompt.trim()) { window.uiAlert('Enter a directive for the task.'); return null; }
+              return body;
+            };
+          },
+          when: function(host, task) { return recurringWhenFields(host, task); }
+        });
+      });
+
+      // Edit and restart a FINISHED recurring task, from its Completed row.
+      // Finishing deleted the task; its note kept a copy, which this edits
+      // and puts back on its schedule. It starts over: runs, hours and
+      // attempts are counted from nothing.
+      window.uiRegisterClientAction('orchestrate_restart_schedule', function(ctx) {
+        schedEditor(ctx, {
+          title: 'Restart a finished task',
+          getUrl: function(id) { return 'api/console/recurring/finished/get?id=' + encodeURIComponent(id); },
+          saveUrl: function(id) { return 'api/console/recurring/finished/restart?id=' + encodeURIComponent(id); },
+          saveLabel: 'Restart',
+          help: function(task) {
+            return 'It ' + (task.why ? 'stopped: ' + task.why : 'finished') +
+              '. Change what you need, then Restart puts it back on its schedule, counting its runs from zero.';
           },
           what: function(host, task) {
             var collect = recurringWhatFields(host, task);
@@ -9194,7 +9221,13 @@
         // the def's own name), and demanding one would mean its timing could
         // not be changed without inventing an input nothing reads.
         var missionWasSet = !!(sa.mission || '').trim();
-        var addFor = schedForField(host, sa);
+        var addAgents = standingAgentFields(host, sa);
+        // The "Who does it" picker lists the sub-agents of the agent it runs
+        // as, so it goes away when that changes: the new agent does it.
+        var forHost = document.createElement('div');
+        host.appendChild(forHost);
+        var addFor = schedForField(forHost, sa);
+        addAgents.onRunnerChange(function(changed) { forHost.style.display = changed ? 'none' : ''; });
         var mission = schedArea(sa.mission || '', 5, isRun
           ? 'What this run is given each time it starts.'
           : 'The standing brief handed to the agent on every run. e.g. "review yesterday\'s failed runs and say what broke"');
@@ -9205,9 +9238,44 @@
             return null;
           }
           var body = {mission: mission.value};
-          addFor(body);
+          if (!addAgents(body)) addFor(body);
           return body;
         };
+      }
+
+      // Which agent runs a scheduled agent, and which one its runs report
+      // to. A pipeline or machine schedule runs no agent, so it gets only
+      // the second. Returns a function that adds runs_as / reports_to to a
+      // save body when changed, answering whether the runner changed.
+      function standingAgentFields(host, sa) {
+        var opts = (sa.agent_options || []).map(function(o) { return [o.value, o.label]; });
+        var runs = null, reports = null;
+        var runsWas = sa.runs_as || '', reportsWas = sa.reports_to || '';
+        var listeners = [];
+        if (!sa.targets_run && runsWas && opts.length) {
+          runs = schedSelect(opts, runsWas);
+          host.appendChild(schedLabeled('Runs as', runs));
+          runs.addEventListener('change', function() {
+            var changed = runs.value !== runsWas;
+            listeners.forEach(function(fn) { fn(changed); });
+          });
+        }
+        if (reportsWas && opts.length) {
+          reports = schedSelect(opts, reportsWas);
+          host.appendChild(schedLabeled('Reports to', reports));
+          var note = document.createElement('div');
+          note.className = 'ui-orch-sec-pick-desc';
+          note.textContent = 'Each run\u2019s report goes to this agent\u2019s Cortex.';
+          host.appendChild(note);
+        }
+        var add = function(body) {
+          var moved = false;
+          if (runs && runs.value !== runsWas) { body.runs_as = runs.value; moved = true; }
+          if (reports && reports.value !== reportsWas) body.reports_to = reports.value;
+          return moved;
+        };
+        add.onRunnerChange = function(fn) { listeners.push(fn); };
+        return add;
       }
 
       // When a scheduled agent runs. A frequency picker drives which time

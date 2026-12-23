@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"encoding/json"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -205,5 +206,105 @@ func TestAFinishedRecurringTaskIsListedUnderCompleted(t *testing.T) {
 	}
 	if err := call("DELETE", "/api/console/scheduler/finished/remove", ref); err == nil {
 		t.Error("removing a note that is gone was accepted")
+	}
+}
+
+// A finished task's note keeps the task, so its Completed row can be edited
+// and put back on its schedule: counted from zero, under the same uid, and
+// gone from Completed. A note kept before that, a background job's result
+// and another person's task cannot be restarted, and an end date already past
+// is refused with the note left in place.
+func TestAFinishedTaskCanBeEditedAndRestarted(t *testing.T) {
+	app, _ := familyFixture(t)
+	PreInitScheduler()
+	call := func(method, url, body string) *httptest.ResponseRecorder {
+		t.Helper()
+		r := httptest.NewRequest(method, url, strings.NewReader(body))
+		w := httptest.NewRecorder()
+		routed(app)(w, asUser(r, "alice"))
+		return w
+	}
+	p := orchUpdatePayload{UID: "t-build", Username: "alice", AgentID: "a-writer", SessionID: cortexSessionID("a-writer"),
+		Prompt: "Check the build", IntervalSeconds: 3600, FireCount: 5, MaxFires: 5, WorkedSeconds: 600,
+		Attempts: []ObjectiveAttempt{{Reason: "not yet"}}, LinkGroup: "g-morning", CreatedAt: "2026-12-01T00:00:00Z"}
+	noteRecurringFinished(p, "ended: reached its 5-fire cap (max_fires)")
+	wake := p
+	wake.UID, wake.Prompt = "t-wake", "The job finished. "+taskWakeMarker
+	noteRecurringFinished(wake, "✓ finished: delivered")
+	RootDB.Set(recurringFinishedTable, parkedKey(schedKindRecurring, "alice", "t-old"),
+		finishedRecurring{Owner: "alice", AgentID: "a-writer", UID: "t-old", Label: "old", Ended: time.Now()})
+
+	restart := map[string]bool{}
+	for _, r := range finishedRecurringRows("alice", "") {
+		restart[r["_uid"].(string)] = r["_restart"] == true
+	}
+	if !restart["t-build"] || restart["t-wake"] || restart["t-old"] {
+		t.Errorf("which can be restarted: %v", restart)
+	}
+
+	w := call("GET", "/api/console/recurring/finished/get?id=t-build", "")
+	var v struct {
+		Prompt string `json:"prompt"`
+		Why    string `json:"why"`
+		Linked bool   `json:"linked"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil || v.Prompt != "Check the build" || !strings.Contains(v.Why, "5-fire cap") || v.Linked {
+		t.Fatalf("the restart dialog got %d %+v %v", w.Code, v, err)
+	}
+	for _, id := range []string{"t-wake", "t-old"} {
+		if w := call("GET", "/api/console/recurring/finished/get?id="+id, ""); w.Code != http.StatusNotFound {
+			t.Errorf("opened %s: %d", id, w.Code)
+		}
+		if w := call("POST", "/api/console/recurring/finished/restart?id="+id, `{"timing":{"how":"every","every_seconds":3600}}`); w.Code != http.StatusNotFound {
+			t.Errorf("restarted %s: %d", id, w.Code)
+		}
+	}
+	// The route signs in as alice (asUser), so another person is asked of
+	// the lookup both handlers go through. Their note key is their own, and
+	// a task copied under it that names someone else is refused too.
+	if _, ok := finishedTaskFor("bob", "t-build"); ok {
+		t.Error("bob found alice's finished task")
+	}
+	stray := p
+	stray.UID = "t-stray"
+	RootDB.Set(recurringFinishedTable, parkedKey(schedKindRecurring, "bob", "t-stray"),
+		finishedRecurring{Owner: "bob", UID: "t-stray", Payload: &stray, Ended: time.Now()})
+	if _, ok := finishedTaskFor("bob", "t-stray"); ok {
+		t.Error("bob can restart a task that runs as alice")
+	}
+
+	// Its last day already past: refused, and it stays under Completed.
+	past := time.Now().AddDate(0, 0, -2).In(UserLocation("alice")).Format("2006-01-02")
+	if w := call("POST", "/api/console/recurring/finished/restart?id=t-build",
+		`{"prompt":"Check the build","timing":{"how":"every","every_seconds":3600},"until":{"stop_on":"`+past+`","max_runs":10}}`); w.Code != http.StatusBadRequest {
+		t.Errorf("a restart ending in the past: %d %s", w.Code, w.Body.String())
+	}
+	if _, ok := finishedTaskFor("alice", "t-build"); !ok {
+		t.Fatal("a refused restart took the note away")
+	}
+
+	if w := call("POST", "/api/console/recurring/finished/restart?id=recurring:t-build",
+		`{"prompt":"Check the build twice","timing":{"how":"every","every_seconds":3600},"until":{"max_runs":10}}`); w.Code >= 300 {
+		t.Fatalf("restart: %d %s", w.Code, w.Body.String())
+	}
+	var back *orchUpdatePayload
+	for _, rt := range listAgentRecurringTasks("alice", "") {
+		if recurringTaskUID(rt.Payload) == "t-build" {
+			p := rt.Payload
+			back = &p
+		}
+	}
+	if back == nil {
+		t.Fatal("the restarted task is not on the schedule")
+	}
+	if back.Prompt != "Check the build twice" || back.FireCount != 0 || back.MaxFires != 10 || back.WorkedSeconds != 0 ||
+		len(back.Attempts) != 0 || back.LinkGroup != "" || back.CreatedAt != p.CreatedAt {
+		t.Errorf("the restarted task: %+v", *back)
+	}
+	if _, ok := finishedTaskFor("alice", "t-build"); ok {
+		t.Error("the restarted task is still under Completed")
+	}
+	if w := call("POST", "/api/console/recurring/finished/restart?id=t-build", `{"timing":{"how":"every","every_seconds":3600}}`); w.Code != http.StatusNotFound {
+		t.Errorf("restarted twice: %d", w.Code)
 	}
 }

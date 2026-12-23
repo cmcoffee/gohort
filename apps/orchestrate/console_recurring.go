@@ -347,49 +347,54 @@ func (T *OrchestrateApp) handleConsoleRecurringGet(c *jsonapi.Call) (any, error)
 		if rt.TaskID != id {
 			continue
 		}
-		p := rt.Payload
-		pattern := p.Pattern
-		if pattern == "" {
-			pattern = RecurringFixed
-		}
-		// A task handed to a sub-agent shows its directive without the
-		// handoff line and the sub-agent in the "Who does it" picker.
-		prompt, forID := p.Prompt, ""
-		var forOptions []scheduleForOption
-		if !isTaskWake(p.Prompt) {
-			prompt, forID, forOptions = scheduleHandoffView(udb, user, p.AgentID, p.Prompt)
-		}
-		return map[string]any{
-			"id": rt.TaskID,
-			// The STORED name, not the derived one. recurringName falls back
-			// to the directive's first line, and handing that to the editor's
-			// Name box posts it straight back as an explicit name: rewriting
-			// an unnamed task's directive would leave its card titled with the
-			// OLD first line forever. Empty here shows the placeholder that
-			// says where the label comes from.
-			"name":             strings.TrimSpace(p.Name),
-			"prompt":           prompt,
-			"for":              forID,
-			"for_options":      forOptions,
-			"pattern":          pattern,
-			"interval_minutes": p.IntervalSeconds / 60,
-			"daily_at":         strings.ReplaceAll(fmtDailyAt(p.AtMinutes), " ", ""),
-			"times_per_day":    p.TimesPerDay,
-			"min_gap_minutes":  p.MinGapSeconds / 60,
-			"max_gap_minutes":  p.MaxGapSeconds / 60,
-			"has_window":       p.HasWindow,
-			"active_from":      fmtHHMM(p.WindowFromMin),
-			"active_to":        fmtHHMM(p.WindowToMin),
-			"max_fires":        p.MaxFires,
-			"fire_count":       p.FireCount,
-			"cadence":          recurringDetail(p),
-			"timing":           recurringTimingOut(p),
-			"until":            recurringUntilOut(p),
-			"after_end":        p.AfterEnd,
-			"linked":           p.LinkGroup != "",
-		}, nil
+		return recurringEditView(udb, user, rt.TaskID, rt.Payload), nil
 	}
 	return nil, jsonapi.NotFound("recurring task not found")
+}
+
+// recurringEditView is a recurring task's editable fields, for the edit
+// dialog: a live task's, or a finished one's from the copy its note keeps.
+func recurringEditView(udb Database, user, id string, p orchUpdatePayload) map[string]any {
+	pattern := p.Pattern
+	if pattern == "" {
+		pattern = RecurringFixed
+	}
+	// A task handed to a sub-agent shows its directive without the
+	// handoff line and the sub-agent in the "Who does it" picker.
+	prompt, forID := p.Prompt, ""
+	var forOptions []scheduleForOption
+	if !isTaskWake(p.Prompt) {
+		prompt, forID, forOptions = scheduleHandoffView(udb, user, p.AgentID, p.Prompt)
+	}
+	return map[string]any{
+		"id": id,
+		// The STORED name, not the derived one. recurringName falls back
+		// to the directive's first line, and handing that to the editor's
+		// Name box posts it straight back as an explicit name: rewriting
+		// an unnamed task's directive would leave its card titled with the
+		// OLD first line forever. Empty here shows the placeholder that
+		// says where the label comes from.
+		"name":             strings.TrimSpace(p.Name),
+		"prompt":           prompt,
+		"for":              forID,
+		"for_options":      forOptions,
+		"pattern":          pattern,
+		"interval_minutes": p.IntervalSeconds / 60,
+		"daily_at":         strings.ReplaceAll(fmtDailyAt(p.AtMinutes), " ", ""),
+		"times_per_day":    p.TimesPerDay,
+		"min_gap_minutes":  p.MinGapSeconds / 60,
+		"max_gap_minutes":  p.MaxGapSeconds / 60,
+		"has_window":       p.HasWindow,
+		"active_from":      fmtHHMM(p.WindowFromMin),
+		"active_to":        fmtHHMM(p.WindowToMin),
+		"max_fires":        p.MaxFires,
+		"fire_count":       p.FireCount,
+		"cadence":          recurringDetail(p),
+		"timing":           recurringTimingOut(p),
+		"until":            recurringUntilOut(p),
+		"after_end":        p.AfterEnd,
+		"linked":           p.LinkGroup != "",
+	}
 }
 
 // handleConsoleRecurringUpdate edits a recurring task's schedule in place: rebuild
@@ -397,7 +402,41 @@ func (T *OrchestrateApp) handleConsoleRecurringGet(c *jsonapi.Call) (any, error)
 // posted timing, unschedule the old, schedule the edited one. On a validation
 // error the original is restored so a bad edit never destroys the task. POST
 // ?id=<id> with a JSON timing body.
-func (T *OrchestrateApp) handleConsoleRecurringUpdate(c *jsonapi.Call, body struct {
+func (T *OrchestrateApp) handleConsoleRecurringUpdate(c *jsonapi.Call, body recurringEditBody) (any, error) {
+	r := c.R
+	user := c.User
+	id := strings.TrimSpace(r.URL.Query().Get("id"))
+	var found *orchUpdatePayload
+	for _, rt := range listAgentRecurringTasks(user, "") {
+		if rt.TaskID == id {
+			p := rt.Payload
+			found = &p
+			break
+		}
+	}
+	if found == nil {
+		return nil, jsonapi.NotFound("recurring task not found")
+	}
+	spec, err := recurringEditSpec(UserDB(T.DB, user), user, found, body)
+	if err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	// Remove the old first (so the per-session cap has room for the replacement).
+	UnscheduleTask(id)
+	newID, err := ScheduleOrchestrateUpdate(spec)
+	if err != nil {
+		// Restore the original so a rejected edit doesn't destroy the task.
+		if next, cerr := computeNextFire(found, time.Now().In(UserLocation(found.Username))); cerr == nil {
+			_, _ = ScheduleTask(OrchestrateScheduledUpdateKind, *found, next)
+		}
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	return map[string]any{"id": newID}, nil
+}
+
+// recurringEditBody is what the recurring task editor posts, to edit a task
+// or to restart a finished one.
+type recurringEditBody struct {
 	Pattern         string `json:"pattern"`
 	IntervalMinutes int    `json:"interval_minutes"`
 	DailyAt         string `json:"daily_at"`
@@ -424,21 +463,12 @@ func (T *OrchestrateApp) handleConsoleRecurringUpdate(c *jsonapi.Call, body stru
 	// AfterEnd, when sent, counts the gap from when a run ends (schedule_until.go);
 	// omitted keeps what the task has.
 	AfterEnd *bool `json:"after_end"`
-}) (any, error) {
-	r := c.R
-	user := c.User
-	id := strings.TrimSpace(r.URL.Query().Get("id"))
-	var found *orchUpdatePayload
-	for _, rt := range listAgentRecurringTasks(user, "") {
-		if rt.TaskID == id {
-			p := rt.Payload
-			found = &p
-			break
-		}
-	}
-	if found == nil {
-		return nil, jsonapi.NotFound("recurring task not found")
-	}
+}
+
+// recurringEditSpec is the task an edit makes of found: its agent, session,
+// goal and progress carried over, with what the editor sent in place of the
+// rest. found itself is left alone, for a rejected edit to restore.
+func recurringEditSpec(udb Database, user string, found *orchUpdatePayload, body recurringEditBody) (RecurringSpec, error) {
 	// Directive + name are editable now (not just timing). Base = the stored
 	// values; a provided prompt (non-empty; prompt is required) or name overrides.
 	// Computed into LOCALS, not mutated onto found — the rejected-edit restore path
@@ -456,15 +486,15 @@ func (T *OrchestrateApp) handleConsoleRecurringUpdate(c *jsonapi.Call, body stru
 	// The editor showed the directive without its handoff line (see the get
 	// above), so the line is rebuilt from the picker.
 	if !isTaskWake(found.Prompt) {
-		text, err := scheduleHandoffEdit(UserDB(T.DB, user), user, found.AgentID, found.Prompt, posted, body.For)
+		text, err := scheduleHandoffEdit(udb, user, found.AgentID, found.Prompt, posted, body.For)
 		if err != nil {
-			return nil, jsonapi.BadRequest(err.Error())
+			return RecurringSpec{}, Error(err.Error())
 		}
 		if text != nil {
 			prompt = *text
 		}
 		if strings.TrimSpace(prompt) == "" {
-			return nil, jsonapi.BadRequest("directive (prompt) is required")
+			return RecurringSpec{}, Error("directive (prompt) is required")
 		}
 	}
 	spec := RecurringSpec{
@@ -509,13 +539,13 @@ func (T *OrchestrateApp) handleConsoleRecurringUpdate(c *jsonapi.Call, body stru
 	}
 	if body.Until != nil {
 		if err := applyRecurringUntil(&spec, user, *body.Until); err != nil {
-			return nil, jsonapi.BadRequest(err.Error())
+			return RecurringSpec{}, Error(err.Error())
 		}
 	}
 	if spec.Pattern == RecurringDaily || (spec.Pattern == "" && strings.TrimSpace(body.DailyAt) != "") {
 		mins, derr := parseDailyAt(body.DailyAt)
 		if derr != nil {
-			return nil, jsonapi.BadRequest(derr.Error())
+			return RecurringSpec{}, Error(derr.Error())
 		}
 		spec.Pattern, spec.AtMinutes = RecurringDaily, mins
 	}
@@ -525,32 +555,22 @@ func (T *OrchestrateApp) handleConsoleRecurringUpdate(c *jsonapi.Call, body stru
 	from := strings.TrimSpace(body.ActiveFrom)
 	to := strings.TrimSpace(body.ActiveTo)
 	if (from == "") != (to == "") {
-		return nil, jsonapi.BadRequest("active_from and active_to must be set together")
+		return RecurringSpec{}, Error("active_from and active_to must be set together")
 	}
 	if from != "" {
 		fMin, ferr := parseHHMM(from)
 		if ferr != nil {
-			return nil, jsonapi.BadRequest(ferr.Error())
+			return RecurringSpec{}, Error(ferr.Error())
 		}
 		tMin, terr := parseHHMM(to)
 		if terr != nil {
-			return nil, jsonapi.BadRequest(terr.Error())
+			return RecurringSpec{}, Error(terr.Error())
 		}
 		spec.HasWindow = true
 		spec.WindowFromMin = fMin
 		spec.WindowToMin = tMin
 	}
-	// Remove the old first (so the per-session cap has room for the replacement).
-	UnscheduleTask(id)
-	newID, err := ScheduleOrchestrateUpdate(spec)
-	if err != nil {
-		// Restore the original so a rejected edit doesn't destroy the task.
-		if next, cerr := computeNextFire(found, time.Now().In(UserLocation(found.Username))); cerr == nil {
-			_, _ = ScheduleTask(OrchestrateScheduledUpdateKind, *found, next)
-		}
-		return nil, jsonapi.BadRequest(err.Error())
-	}
-	return map[string]any{"id": newID}, nil
+	return spec, nil
 }
 
 // handleConsoleRecurringForOptions is the "Who does it" picker for the New
