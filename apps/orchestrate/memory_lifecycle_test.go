@@ -326,3 +326,41 @@ func TestLongIdleAndClosedNotesAreNotRaised(t *testing.T) {
 		t.Error("a recent item that was just asked about closed early")
 	}
 }
+
+// A finding saved while the conversation in view held outside content is
+// marked so on every one of its chunks, and only its own: the owner can find
+// what was saved that way, and the share can be counted
+// (docs/design/memory-from-outside-content.md). One saved without it is not.
+func TestAFindingSavedWithOutsideContentInViewIsMarked(t *testing.T) {
+	saved := VectorDB
+	VectorDB = &DBase{Store: kvlite.MemStore()}
+	InvalidateChunkCache()
+	t.Cleanup(func() { VectorDB = saved; InvalidateChunkCache() })
+	T, udb, user := newTestOrchestrate(t)
+	turn := &chatTurn{app: T, ctx: context.Background(), user: user, udb: udb, agent: AgentRecord{ID: "ag", Owner: user}}
+	for _, c := range []struct {
+		ctx     context.Context
+		content string
+		want    bool
+	}{
+		{WithOutsideContentInView(context.Background()), "The vendor's status page says the API moves to v3 in March and v2 stops answering in June.", true},
+		{context.Background(), "The user keeps the build notes in the shared drive under releases, one file per version.", false},
+	} {
+		if _, err := turn.memorySave(c.ctx, map[string]any{"content": c.content, "topic": "notes"}); err != nil {
+			t.Fatal(err)
+		}
+		n := 0
+		for _, ch := range ChunksWhere(VectorDB, func(ch EmbeddedChunk) bool { return strings.Contains(ch.Text, c.content[:30]) }) {
+			n++
+			if ch.Exposed != c.want {
+				t.Errorf("%q: chunk %s Exposed=%v, want %v", c.content[:30], ch.ID, ch.Exposed, c.want)
+			}
+		}
+		if n == 0 {
+			t.Fatalf("%q was not saved", c.content[:30])
+		}
+	}
+	if markFindingExposed("") != 0 || markFindingExposed("orch-know-none") != 0 {
+		t.Error("nothing to mark is nothing marked")
+	}
+}

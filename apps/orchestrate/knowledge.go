@@ -1252,7 +1252,9 @@ Findings live under snake_case topic slugs; reuse from the
 
 // memorySave is the save-action implementation. Extracted so the
 // grouped memoryToolDef can route through it cleanly.
-func (t *chatTurn) memorySave(args map[string]any) (string, error) {
+// memorySave saves a finding. ctx is the remember call's: it says whether the
+// conversation in view held outside content, which the finding records.
+func (t *chatTurn) memorySave(callCtx context.Context, args map[string]any) (string, error) {
 	topic := normalizeTopic(stringArg(args, "topic"))
 	// A finding saved in a conversation about one document stays with it
 	// (MemoryPerDocument): under that document's topic, which seesFinding
@@ -1327,6 +1329,13 @@ func (t *chatTurn) memorySave(args map[string]any) (string, error) {
 	if kind, at := provenance.ClassifyMemKind(content, time.Now()); kind == provenance.MemKindEvent && reportID != "" && VectorDB != nil {
 		tagFindingChunks(reportID, chunkKindEvent, at, MemoryProvenance{})
 	}
+	// Written with outside content in view: it may restate what that content
+	// told the agent (docs/design/memory-from-outside-content.md).
+	exposed := OutsideContentInView(callCtx)
+	if exposed && reportID != "" {
+		markFindingExposed(reportID)
+	}
+	Log("[memory] agent=%s saved a finding (exposed=%v)", t.agent.ID, exposed)
 	return fmt.Sprintf("Saved %d chars under topic %q in Memory. Future similar questions can retrieve this via %s.%s%s",
 		len(content), topic, memRecallPhrase(), conflictNote, poolNote), nil
 }

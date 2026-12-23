@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"context"
 	"strings"
 	"testing"
 	"time"
@@ -33,10 +34,10 @@ func TestAnAppsMemoryIsTheAppsAndEachPersonsOwn(t *testing.T) {
 		return out
 	}
 
-	if _, err := as("u", clerk).storeFactNote("Owner likes tea.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err != nil {
+	if _, err := as("u", clerk).storeFactNote(context.Background(), "Owner likes tea.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := as("guest", clerk).storeFactNote("Guest works nights.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err != nil {
+	if _, err := as("guest", clerk).storeFactNote(context.Background(), "Guest works nights.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	got := notes(as("u", other))
@@ -55,7 +56,7 @@ func TestAnAppsMemoryIsTheAppsAndEachPersonsOwn(t *testing.T) {
 		t.Fatalf("what the app remembers about the guest: %+v", facts)
 	}
 	applocal.SetAppMemoryOptOut(guestDB, "u", "desk", true)
-	if _, err := as("guest", clerk).storeFactNote("Guest has a cat.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err == nil || !strings.Contains(err.Error(), "not to remember them") {
+	if _, err := as("guest", clerk).storeFactNote(context.Background(), "Guest has a cat.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err == nil || !strings.Contains(err.Error(), "not to remember them") {
 		t.Errorf("a save about a person who turned it off: %v", err)
 	}
 	if got := notes(as("guest", clerk)); len(got) != 2 {
@@ -68,7 +69,7 @@ func TestAnAppsMemoryIsTheAppsAndEachPersonsOwn(t *testing.T) {
 	spec, _ := LoadAppSpec("u", "desk")
 	spec.Memory = "off"
 	SaveAppSpec(spec)
-	if _, err := as("u", clerk).storeFactNote("Owner likes coffee.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err == nil || !strings.Contains(err.Error(), "keeps no memory") {
+	if _, err := as("u", clerk).storeFactNote(context.Background(), "Owner likes coffee.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err == nil || !strings.Contains(err.Error(), "keeps no memory") {
 		t.Errorf("a save in an app that keeps no memory: %v", err)
 	}
 	if got := notes(as("u", clerk)); len(got) != 1 || got[0] != "Prices are in euros." {

@@ -404,7 +404,7 @@ func (t *chatTurn) rememberToolDef() AgentToolDef {
 				if err != nil {
 					return "", err
 				}
-				return t.storeFactNote(content, claimDomainArg(args), claimOriginArg(args), expires)
+				return t.storeFactNote(ctx, content, claimDomainArg(args), claimOriginArg(args), expires)
 			}
 			if t.inferredOff() {
 				// Deliberately does NOT steer to pin=true: reference material
@@ -413,7 +413,7 @@ func (t *chatTurn) rememberToolDef() AgentToolDef {
 				return "", errors.New("recall memory is disabled for this agent: the finding was NOT saved. Do not re-save it with pin=true unless it is genuinely a short durable preference or instruction that belongs in every prompt; reference material should simply not be saved here")
 			}
 			// memorySave reads content/topic/subject straight off args.
-			return t.memorySave(args)
+			return t.memorySave(ctx, args)
 		},
 	}
 }

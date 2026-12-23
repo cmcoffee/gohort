@@ -24,6 +24,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/media"
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 const operatorCompactStateTable = "operator_compact_state"
@@ -698,11 +699,18 @@ func (T *OrchestrateApp) foldOperatorHistory(udb Database, owner string, agent A
 	// message in it keeps them all out: there is no telling which came from
 	// it.
 	if !agent.DisableInferred && !spanHasFresh(sess.Messages, st.SummarizedThrough, newSt.SummarizedThrough) {
+		// Drawn from a span that held outside content, a fact may restate it
+		// (docs/design/memory-from-outside-content.md).
+		exposed := spanHasOutside(sess.Messages, st.SummarizedThrough, newSt.SummarizedThrough)
 		for _, f := range facts {
 			if f = strings.TrimSpace(f); f != "" && !foldFindingSaved(owner, agent.ID, f) {
 				// The compaction's work, paid for as it was; the run has
 				// ended by now, so not stopped with it.
-				ingestFoldFinding(context.WithoutCancel(ctx), T.DB, owner, agent.ID, f)
+				id := ingestFoldFinding(context.WithoutCancel(ctx), T.DB, owner, agent.ID, f)
+				if exposed && id != "" {
+					markFindingExposed(id)
+				}
+				Log("[memory] agent=%s saved a finding from a fold (exposed=%v)", agent.ID, exposed)
 			}
 		}
 	}
@@ -1370,6 +1378,40 @@ func notFresh(stored []ChatMessage, folded []Message, firstIndex int) []Message 
 }
 
 // spanHasFresh reports whether stored[from:to] holds a message of a Fresh turn.
+// spanHasOutside reports whether stored[from:to] held content from outside
+// the system: in a message, a tool call's recorded result, or what a turn
+// sent the model (textutil.OutsideContent).
+func spanHasOutside(stored []ChatMessage, from, to int) bool {
+	if from < 0 {
+		from = 0
+	}
+	if to > len(stored) {
+		to = len(stored)
+	}
+	for i := from; i < to; i++ {
+		m := stored[i]
+		if _, ok := textutil.OutsideContent(m.Content); ok {
+			return true
+		}
+		for _, tc := range m.ToolCalls {
+			if _, ok := textutil.OutsideContent(tc.Result); ok {
+				return true
+			}
+		}
+		for _, sm := range m.Sent {
+			if _, ok := textutil.OutsideContent(sm.Content); ok {
+				return true
+			}
+			for _, tr := range sm.ToolResults {
+				if _, ok := textutil.OutsideContent(tr.Content); ok {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
 func spanHasFresh(stored []ChatMessage, from, to int) bool {
 	if from < 0 {
 		from = 0

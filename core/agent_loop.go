@@ -66,6 +66,54 @@ func ToolCallIDFrom(ctx context.Context) string {
 	return id
 }
 
+// outsideInViewKey marks a tool call made while the conversation in view held
+// outside content (OutsideContentInView).
+type outsideInViewKey struct{}
+
+// OutsideContentInView reports whether the tool call running on ctx was made
+// while the conversation the model could see held content from outside the
+// system: a result under the untrusted banner, one the injection scan flagged,
+// or a fenced inbound block (textutil.OutsideContent). What the call writes
+// may restate that content, so a memory write records it
+// (MemoryProvenance.Exposed). False off a loop's call.
+func OutsideContentInView(ctx context.Context) bool {
+	if ctx == nil {
+		return false
+	}
+	v, _ := ctx.Value(outsideInViewKey{}).(bool)
+	return v
+}
+
+// WithOutsideContentInView marks ctx as a tool call made while the
+// conversation in view held outside content: what the loop gives such a call,
+// for a caller that runs a tool outside it.
+func WithOutsideContentInView(ctx context.Context) context.Context {
+	return context.WithValue(ctx, outsideInViewKey{}, true)
+}
+
+// holdsOutsideContent reports whether any message's text or tool result
+// carries outside content.
+func holdsOutsideContent(msgs []Message) bool {
+	for _, m := range msgs {
+		if _, ok := textutil.OutsideContent(m.Content); ok {
+			return true
+		}
+		for _, tr := range m.ToolResults {
+			if _, ok := textutil.OutsideContent(tr.Content); ok {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// noteOutsideInView settles, once for the round's calls and on the loop's
+// own goroutine (the history is not read from the calls' goroutines), whether
+// the conversation in view holds outside content.
+func (lr *loopRun) noteOutsideInView() {
+	lr.rs.outsideInView = holdsOutsideContent(lr.history)
+}
+
 // safeInvoke runs a tool handler, converting a panic into an ordinary error.
 // A tool handler is arbitrary app code; without this a panic (a) crashes the
 // whole process in the parallel-tool branch, where the handler runs in a bare
@@ -79,6 +127,9 @@ func ToolCallIDFrom(ctx context.Context) string {
 // makes is not judged a second time on its way out (core/outbound).
 func (lr *loopRun) toolCallCtx(tc ToolCall) context.Context {
 	ctx := WithToolCallID(lr.ctx, tc.ID)
+	if lr.rs.outsideInView {
+		ctx = WithOutsideContentInView(ctx)
+	}
 	if lr.rulesJudged[tc.ID] {
 		ctx = outbound.WithRulesJudged(ctx)
 	}
@@ -969,6 +1020,7 @@ type roundState struct {
 	streamHandler         StreamHandler
 	callOpts              []ChatOption
 	roundUsedLead         bool
+	outsideInView         bool // the history held outside content when the round's calls began (noteOutsideInView)
 	results               []ToolResult
 	toolErrors            int
 	guardBlockedThisRound bool
@@ -2888,6 +2940,7 @@ func (lr *loopRun) recordResponse() loopAction {
 		// Execute the tool.
 		// No text: a prompt-tool round's content IS the call, written as prose.
 		traceRound(lr.ctx, lr.round, "")
+		lr.noteOutsideInView()
 		output, toolErr := safeInvoke(lr.toolCallCtx(*tc), tc.Name, lr.handlers[tc.Name], tc.Args)
 		lr.toolFiredThisTurn = true
 		lr.toolsRun++
@@ -4682,6 +4735,7 @@ func (lr *loopRun) debugToolErr(name string, err error) {
 
 func (lr *loopRun) dispatchTools() loopAction {
 	if len(lr.rs.work) > 0 {
+		lr.noteOutsideInView()
 		lr.toolFiredThisTurn = true
 		lr.toolsRun++
 		traceRound(lr.ctx, lr.round, lr.rs.resp.Content)

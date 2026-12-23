@@ -324,6 +324,21 @@ func tagFindingChunks(reportID, kind string, at time.Time, from MemoryProvenance
 	return len(tagged)
 }
 
+// markFindingExposed records on every chunk of a finding that it was written
+// with outside content in view (MemoryProvenance.Exposed). Returns how many.
+func markFindingExposed(reportID string) int {
+	if VectorDB == nil || reportID == "" {
+		return 0
+	}
+	var marked []EmbeddedChunk
+	for _, c := range ChunksWhere(VectorDB, func(c EmbeddedChunk) bool { return c.ReportID == reportID }) {
+		c.MemoryProvenance.Exposed = true
+		marked = append(marked, c)
+	}
+	PutChunks(VectorDB, marked)
+	return len(marked)
+}
+
 // dateEventFindings walks the saved findings and (1) classifies ones written
 // before events were recognised, (2) marks a dated event past once it has aged,
 // so recall hints stop offering it. Returns how many it changed.

@@ -12,6 +12,7 @@
 package orchestrate
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"net/http"
@@ -68,7 +69,10 @@ func claimOriginArg(args map[string]any) MemSource {
 	return MemSourceInferred
 }
 
-func (t *chatTurn) storeFactNote(note string, domain ClaimDomain, origin MemSource, expires time.Time) (string, error) {
+// storeFactNote pins note for the agent. ctx is the remember call's: it says
+// whether the conversation in view held outside content (OutsideContentInView),
+// which the note records.
+func (t *chatTurn) storeFactNote(ctx context.Context, note string, domain ClaimDomain, origin MemSource, expires time.Time) (string, error) {
 	note = strings.TrimSpace(note)
 	if note == "" {
 		return "", errors.New("note is required")
@@ -128,6 +132,9 @@ func (t *chatTurn) storeFactNote(note string, domain ClaimDomain, origin MemSour
 		SpeakerIsOwner: t.requesterOwnerHandle,
 		// A note that holds only a while leaves the saved notes at its end.
 		Expires: expires,
+		// Written with outside content in view: it may restate what that
+		// content told the agent (docs/design/memory-from-outside-content.md).
+		Exposed: OutsideContentInView(ctx),
 		// The gate runs as part of this turn: it stops with it and is paid
 		// for by its person.
 		Ctx: t.ctx,
@@ -138,6 +145,8 @@ func (t *chatTurn) storeFactNote(note string, domain ClaimDomain, origin MemSour
 	case FactRejected:
 		return "Not saved. That reads as a passing detail rather than a durable fact worth injecting into every future turn. If it's a lasting preference, identity fact, or standing instruction, rephrase it as one and try again.", nil
 	}
+	// Counted, for the share of notes written with outside content in view.
+	Log("[memory] agent=%s pinned a note (exposed=%v)", t.agent.ID, res.Fact.Exposed)
 	msg := fmt.Sprintf("Stored: %q. Will appear in every future turn's %q block.", res.Fact.Note, t.factsBlockName())
 	if !res.Fact.ExpiresAt.IsZero() {
 		msg = fmt.Sprintf("Stored: %q. Will appear in every future turn's %q block until %s, then it leaves your notes.",
@@ -260,9 +269,23 @@ func applyFactListEdit(udb Database, ns string, notes []string, chat FactChatFun
 	}
 }
 
-// factByLabel says, for viewer, what wrote a pinned note (MemoryFact.By).
-// Empty for a note saved before that was recorded.
-func factByLabel(by, viewer string) string {
+// factByLabel says, for viewer, what wrote a pinned note (MemoryFact.By),
+// and when it was written with outside content in view (exposed), says that
+// too, so the owner can review those. Empty for a note saved before either
+// was recorded.
+func factByLabel(by, viewer string, exposed bool) string {
+	label := factWriterLabel(by, viewer)
+	if !exposed {
+		return label
+	}
+	if label == "" {
+		return "Saved while reading outside content"
+	}
+	return label + ", while reading outside content"
+}
+
+// factWriterLabel says, for viewer, what wrote a pinned note.
+func factWriterLabel(by, viewer string) string {
 	switch {
 	case by == "agent":
 		return "Saved by the agent"
@@ -309,7 +332,7 @@ func (T *OrchestrateApp) factsRoute(at memAt) http.HandlerFunc {
 			by := make([]string, 0, len(facts))
 			for _, f := range facts {
 				notes = append(notes, f.Note)
-				by = append(by, factByLabel(f.By, c.User))
+				by = append(by, factByLabel(f.By, c.User, f.Exposed))
 			}
 			framing := memoryModeCopy(m.agent.MemoryMode)
 			return map[string]any{

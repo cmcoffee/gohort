@@ -186,6 +186,9 @@ type FactWritePolicy struct {
 	SpeakerIsOwner bool
 	// By is what is writing the note (MemoryFact.By).
 	By string
+	// Exposed records that the conversation in view held outside content
+	// when the note was written (MemoryProvenance.Exposed).
+	Exposed bool
 	// Ctx is the work this save is part of: the gate's and the supersession
 	// judge's calls run under it, so they stop with that work, are paid for
 	// by its person, and are watched by a check test. Nil runs them under
@@ -465,7 +468,7 @@ func StoreMemoryFactP(db Database, namespace, note string, p FactWritePolicy) Fa
 		// write policy (MemSourceUnknown when the caller doesn't set one).
 		MemoryProvenance: MemoryProvenance{AsOf: now, Volatility: classifyVolatility(note), Source: p.Source, Domain: domainFor(p, note),
 			Speaker: strings.TrimSpace(p.Speaker), SpeakerHandle: strings.TrimSpace(p.SpeakerHandle), SpeakerIsOwner: p.SpeakerIsOwner,
-			ExpiresAt: p.Expires},
+			ExpiresAt: p.Expires, Exposed: p.Exposed},
 		Vector: newVec,
 	}
 	if len(newVec) > 0 {
@@ -962,7 +965,13 @@ func sweepFacts(db Database, namespace string, chat FactChatFunc) {
 			retireFact(db, s, RetireMerged, "", now) // successor backfilled once we have the combined ID
 			removed++
 		}
-		res := StoreMemoryFactP(db, namespace, text, FactWritePolicy{By: "sweep"})
+		// A combined note restates its sources, so it was written with outside
+		// content in view if any of them was.
+		exposed := false
+		for _, s := range srcs {
+			exposed = exposed || s.Exposed
+		}
+		res := StoreMemoryFactP(db, namespace, text, FactWritePolicy{By: "sweep", Exposed: exposed})
 		// FactDuplicate counts too: the combined text deduped against an
 		// existing live fact, so THAT fact is the survivor the sources merged
 		// into — leaving Successor empty would strand the tombstones with a

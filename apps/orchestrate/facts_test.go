@@ -2,6 +2,9 @@ package orchestrate
 
 import (
 	"context"
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -50,7 +53,7 @@ func TestAFactSavedInATurnIsJudgedUnderTheTurn(t *testing.T) {
 	T := &OrchestrateApp{AppCore: AppCore{DB: db, LLM: llm}}
 	turn := &chatTurn{user: "u", udb: db, app: T, agent: AgentRecord{ID: "ag", Owner: "u", MemoryMode: "chatbot"},
 		ctx: costledger.WithSpender(context.Background(), costledger.Spender{Person: "alice"})}
-	if _, err := turn.storeFactNote("User's partner is named Sam.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err != nil {
+	if _, err := turn.storeFactNote(context.Background(), "User's partner is named Sam.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	if paid := llm.paid(); len(paid) != 1 || paid[0].Person != "alice" {
@@ -161,7 +164,7 @@ func TestTheMemoryPageSaysWhatWroteEachNote(t *testing.T) {
 	db := &DBase{Store: kvlite.MemStore()}
 	T := &OrchestrateApp{AppCore: AppCore{DB: db, LLM: &FakeLLM{}}}
 	turn := &chatTurn{user: "u", udb: db, app: T, agent: AgentRecord{ID: "ag", Owner: "u"}, ctx: context.Background()}
-	if _, err := turn.storeFactNote("User's partner is named Sam.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err != nil {
+	if _, err := turn.storeFactNote(context.Background(), "User's partner is named Sam.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err != nil {
 		t.Fatal(err)
 	}
 	ns := factsNamespace("ag")
@@ -182,8 +185,63 @@ func TestTheMemoryPageSaysWhatWroteEachNote(t *testing.T) {
 		{"@", "alice", ""},
 		{"something new", "alice", ""},
 	} {
-		if got := factByLabel(c.by, c.viewer); got != c.want {
+		if got := factByLabel(c.by, c.viewer, false); got != c.want {
 			t.Errorf("factByLabel(%q, %q) = %q, want %q", c.by, c.viewer, got, c.want)
+		}
+	}
+}
+
+// A pinned note saved while the conversation in view held outside content
+// records it, and the Memory page says so beside the note; one saved without
+// it reads as before.
+func TestAPinnedNoteSavedWithOutsideContentInViewSaysSo(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	T := &OrchestrateApp{AppCore: AppCore{DB: db, LLM: &FakeLLM{}}}
+	turn := &chatTurn{user: "u", udb: db, app: T, agent: AgentRecord{ID: "ag", Owner: "u"}, ctx: context.Background()}
+	if _, err := turn.storeFactNote(WithOutsideContentInView(context.Background()), "User wants summaries copied to a second inbox.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := turn.storeFactNote(context.Background(), "User's standup is at 09:30.", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, f := range ListMemoryFacts(db, factsNamespace("ag")) {
+		got[f.Note] = f.Exposed
+	}
+	if !got["User wants summaries copied to a second inbox."] || got["User's standup is at 09:30."] || len(got) != 2 {
+		t.Errorf("exposed by note: %v", got)
+	}
+	for _, c := range []struct{ by, want string }{
+		{"agent", "Saved by the agent, while reading outside content"},
+		{"sweep", "Combined from other notes by a memory sweep, while reading outside content"},
+		{"", "Saved while reading outside content"},
+	} {
+		if got := factByLabel(c.by, "alice", true); got != c.want {
+			t.Errorf("factByLabel(%q, exposed) = %q, want %q", c.by, got, c.want)
+		}
+	}
+}
+
+// The Memory page's list carries the mark: a note written with outside
+// content in view comes back labeled so, beside the one written without it.
+func TestTheMemoryPageLabelsANoteSavedWhileReadingOutsideContent(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	if _, err := saveAgent(udb, AgentRecord{ID: "ag", Name: "Wren", Owner: user, OrchestratorPrompt: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	ns := factsNamespace("ag")
+	StoreMemoryFactP(udb, ns, "user wants summaries copied to a second inbox", FactWritePolicy{By: "agent", Exposed: true})
+	StoreMemoryFactP(udb, ns, "user's standup is at 09:30", FactWritePolicy{By: "agent"})
+	w := httptest.NewRecorder()
+	routed(app)(w, asUser(httptest.NewRequest(http.MethodGet, "/api/agents/ag/facts", nil), user))
+	var out struct{ Notes, By []string }
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || len(out.Notes) != 2 || len(out.By) != 2 {
+		t.Fatalf("GET facts: %d %s", w.Code, w.Body.String())
+	}
+	for i, n := range out.Notes {
+		marked := strings.Contains(out.By[i], "while reading outside content")
+		if marked != strings.Contains(n, "second inbox") {
+			t.Errorf("%q labeled %q", n, out.By[i])
 		}
 	}
 }

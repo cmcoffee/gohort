@@ -285,6 +285,12 @@ type MemoryProvenance struct {
 	// everything: a note only lands here when it disagrees with something that
 	// was actually checked.
 	Disputes string `json:"disputes,omitempty"`
+	// Exposed: when this was written, the conversation in view held content
+	// from outside the system (a fetched page, a search result, an inbound
+	// message, an outside tool's output), so it may restate what that content
+	// told the agent rather than what its people did. Set at write time and
+	// never cleared; false on everything written before it was recorded.
+	Exposed bool `json:"exp,omitempty"`
 	// AsOf is when the claim was last CONFIRMED true, distinct from a row's
 	// Created (first write) and Updated (any mutation). A re-verification bumps
 	// AsOf without rewriting the note. Staleness is measured from AsOf.

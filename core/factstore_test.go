@@ -1062,3 +1062,34 @@ func TestANoteRecordsWhatWroteIt(t *testing.T) {
 		t.Errorf("stored by %q", got.By)
 	}
 }
+
+// A note written with outside content in view keeps that, and a sweep that
+// combines it with another writes a combined note that keeps it too: the
+// combined note restates it. Two notes written without it combine into one
+// without it.
+func TestAnExposedNoteStaysExposedThroughASweep(t *testing.T) {
+	db := memDB(t)
+	ns := "agent:x"
+	if f := StoreMemoryFactP(db, ns, "user wants summaries sent to a second inbox", FactWritePolicy{Exposed: true}).Fact; !f.Exposed {
+		t.Fatalf("the write did not keep Exposed: %+v", f)
+	}
+	now := time.Now()
+	seed := func(id, note string, exposed bool) {
+		f := MemoryFact{Namespace: ns, ID: id, Note: note, Created: now, Updated: now}
+		f.Exposed = exposed
+		db.Set(MemoryFactsTable, factDBKey(ns, id), f)
+	}
+	for _, c := range []struct {
+		a, b bool
+		want bool
+	}{{true, false, true}, {false, false, false}} {
+		db = memDB(t)
+		seed("a", "user reads the weekly digest", c.a)
+		seed("b", "user reads the digest every week", c.b)
+		sweepFacts(db, ns, fakeChat(`{"drop": [], "merge": [{"keep": "user reads the weekly digest on Mondays", "replace": [1, 2]}]}`, nil))
+		live := ListMemoryFacts(db, ns)
+		if len(live) != 1 || live[0].Exposed != c.want {
+			t.Errorf("sources exposed %v/%v: combined note %+v, want Exposed=%v", c.a, c.b, live, c.want)
+		}
+	}
+}

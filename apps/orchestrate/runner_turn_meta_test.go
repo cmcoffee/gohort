@@ -67,7 +67,7 @@ func TestFreshKeepsOnlyWhatYouSavedYourself(t *testing.T) {
 
 	// Out: every write, and the graph and deletes, refuse with a line the
 	// model can read and pass on.
-	if _, err := fresh.storeFactNote("worth keeping", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err == nil ||
+	if _, err := fresh.storeFactNote(context.Background(), "worth keeping", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err == nil ||
 		!strings.Contains(err.Error(), "Fresh is on") {
 		t.Errorf("remember (pinned) under Fresh: %v", err)
 	}
@@ -107,7 +107,7 @@ func TestFreshKeepsOnlyWhatYouSavedYourself(t *testing.T) {
 	if len(incog.facts()) != 0 {
 		t.Error("incognito now keeps the person's facts")
 	}
-	if _, err := incog.storeFactNote("x", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err == nil || !strings.Contains(err.Error(), "incognito") {
+	if _, err := incog.storeFactNote(context.Background(), "x", ClaimDomainUnknown, MemSourceObserved, time.Time{}); err == nil || !strings.Contains(err.Error(), "incognito") {
 		t.Errorf("incognito's refusal changed: %v", err)
 	}
 }
