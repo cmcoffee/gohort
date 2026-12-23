@@ -15,7 +15,8 @@
 # /var is really /private/var, so the same build, vet and tests run there. The
 # desktop app (gohort-desktop, its own module) is built on macOS the way its
 # Makefile builds it: the viewer with Wails's desktop,production tags, the
-# menu-bar agent with plain cgo. Its tests run on both systems.
+# menu-bar agent with plain cgo. Its tests run on both systems, and
+# govulncheck reads its dependencies on macOS.
 name: CI
 
 on:
@@ -160,6 +161,20 @@ jobs:
           go build -o /dev/null ./cmd/gohort-bridge 2>&1 | tee -a ../test.log
           go vet -tags desktop,production ./... 2>&1 | tee -a ../test.log
           go test -count=1 ./... 2>&1 | tee -a ../test.log
+
+      # The desktop app's own dependencies, which the check in the test job
+      # (the main module's) never reaches: it fell 27 known vulnerabilities
+      # behind unseen. Here, with the viewer's tags, so it reads the code the
+      # app is built from. Pinned like that one; GOFLAGS cleared for the same
+      # reason.
+      - name: Desktop app's known vulnerabilities
+        if: ${{ !cancelled() }}
+        working-directory: gohort-desktop
+        env:
+          GOFLAGS: ""
+          CGO_CFLAGS: -mmacosx-version-min=10.13
+          CGO_LDFLAGS: -framework UniformTypeIdentifiers -mmacosx-version-min=10.13
+        run: go run golang.org/x/vuln/cmd/govulncheck@v1.11.0 -tags desktop,production ./...
 
       # A job's log is readable only when signed in; its annotations are
       # public. So a failure's lines go into one annotation, where anyone
