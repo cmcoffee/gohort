@@ -1858,6 +1858,8 @@ func (ar *agentsRun) prepareInput() {
 	if ar.prior.ID == "" {
 		ar.prior.ID, ar.prior.AgentID, ar.prior.Created = ar.subSessID, ar.target.ID, time.Now()
 	}
+	// The agent that sent it waits for the answer (loopRun.silenceWithPersonWaiting).
+	ar.subSess.PersonWaiting = true
 	// The passes a web turn's catalog gets over all of it (dispatch_catalog.go).
 	ar.tools = ar.subTurn.finalizeDispatchCatalog(ar.subSess, ar.tools)
 	ar.sysPrompt += ar.subTurn.dispatchCatalogPrompt()
@@ -1990,12 +1992,18 @@ func (ar *agentsRun) configureLoop() {
 func (ar *agentsRun) runLoop() bool {
 	t := ar.t
 	caller := ar.caller
-	ar.resp, ar.transcript, ar.runErr = t.app.RunAgentLoop(ar.ctx, ar.llmMessages, ar.checkedCfg())
+	// The loop reads the run's own session off its context, as a sync
+	// dispatch's and a continuing run's do: without it, what this run set
+	// on its session (PersonWaiting, so a silence keeps the answer written
+	// beside it) never reached the loop, and a fanned-out item came back
+	// empty.
+	loopCtx := ar.subSess.ContextWithSession(ar.ctx)
+	ar.resp, ar.transcript, ar.runErr = t.app.RunAgentLoop(loopCtx, ar.llmMessages, ar.checkedCfg())
 	// The agent's gap check, as one more pass when it finds gaps (GapCheck).
 	if ar.runErr == nil && ar.resp != nil && ar.gDecline == "" {
 		if follow := ar.subTurn.dispatchGapFollowUp(ar.msg, ar.resp.Content); follow != "" {
 			again := append(append([]Message(nil), ar.llmMessages...), Message{Role: "assistant", Content: ar.resp.Content}, Message{Role: "user", Content: follow})
-			if r2, t2, err2 := t.app.RunAgentLoop(ar.ctx, again, ar.checkedCfg()); err2 == nil && r2 != nil && strings.TrimSpace(r2.Content) != "" {
+			if r2, t2, err2 := t.app.RunAgentLoop(loopCtx, again, ar.checkedCfg()); err2 == nil && r2 != nil && strings.TrimSpace(r2.Content) != "" {
 				ar.resp = r2
 				ar.transcript = append(ar.transcript, t2...)
 			}

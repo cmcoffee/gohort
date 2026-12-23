@@ -1233,3 +1233,38 @@ func TestANameWrittenWithAnEntityResolves(t *testing.T) {
 		}
 	}
 }
+
+// An agent handed work answers it even when it also calls stay_silent: the
+// one-line answer written beside the silence goes back to whoever asked, by
+// fan-out, by agents run and by a sync dispatch. A run nobody handed over (a
+// channel message, a wake) may still end in silence.
+func TestAHandedOverRunThatGoesSilentStillAnswers(t *testing.T) {
+	answerAndHush := FakeTurn{Content: "SWARM ok", Repeat: true,
+		ToolCalls: []ToolCall{{ID: "s1", Name: "stay_silent", Args: map[string]any{"reason": "answered above"}}}}
+	df, turn, _ := inlineRun(t, answerAndHush)
+	saved := RootDB
+	RootDB = df.udb
+	t.Cleanup(func() { RootDB = saved })
+	out, err := turn.agentsHandler(true, false)(turn.ctx, map[string]any{"action": "fan_out", "agent": "Scout", "items": []any{"one", "two"}})
+	if err != nil || !strings.Contains(out, "2 items, 2 answered, 0 failed.") || strings.Count(out, "SWARM ok") != 2 {
+		t.Errorf("fan-out: %v\n%s", err, out)
+	}
+	if out, err := turn.agentsRunActionFor(toolCard{}, nil, map[string]any{"agent": "Scout", "message": "ping"}); err != nil || !strings.Contains(out, "SWARM ok") {
+		t.Errorf("agents run: %v\n%s", err, out)
+	}
+	if out, err := df.app.RunAgentSync(turn.ctx, "u", "u", "Scout", "ping"); err != nil || !strings.Contains(out, "SWARM ok") {
+		t.Errorf("sync dispatch: %v %q", err, out)
+	}
+	scout, _ := findAgentByNameOrID(df.udb, "u", "Scout")
+	res, err := df.app.RunAgentSyncContinuingRich(turn.ctx, AgentSyncRun{AgentOwner: "u", RuntimeUser: "u", AgentKey: scout.ID,
+		SubSessionID: "chan-silence", Message: "ping"})
+	if err != nil || strings.Contains(res.Text, "SWARM ok") {
+		t.Errorf("a run nobody handed over lost its silence: %v %q", err, res.Text)
+	}
+	// The same run handed over by an agent (a detached fan-out item) answers.
+	res, err = df.app.RunAgentSyncContinuingRich(turn.ctx, AgentSyncRun{AgentOwner: "u", RuntimeUser: "u", AgentKey: scout.ID,
+		SubSessionID: "fan-silence", Message: "ping", DelegatorAgentID: "caller"})
+	if err != nil || !strings.Contains(res.Text, "SWARM ok") {
+		t.Errorf("a continuing run an agent handed over: %v %q", err, res.Text)
+	}
+}

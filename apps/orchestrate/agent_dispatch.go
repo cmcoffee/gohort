@@ -1140,6 +1140,10 @@ func (sd *syncDispatch) enterMachine() {
 		}
 		ephemeral = false
 	}
+	// Whoever asked is waiting for the answer (a pipeline stage, a machine, a
+	// check): a silence keeps the text written beside it, and one that would
+	// answer nothing is sent back (loopRun.silenceWithPersonWaiting).
+	sd.subSess.PersonWaiting = true
 	// The passes a web turn's catalog gets over all of it (dispatch_catalog.go).
 	sd.tools = sd.subTurn.finalizeDispatchCatalog(sd.subSess, sd.tools)
 	sd.sysPrompt += sd.subTurn.dispatchCatalogPrompt()
@@ -2318,6 +2322,11 @@ func (cr *continuingRun) loadThread() {
 	// Only for a MESSAGE, from a person or an agent. A wake whose input is a
 	// report card (a monitor firing) is the framework telling the agent
 	// something happened, which is not what a machine is there to route.
+	// An agent that handed this over waits for its answer, so a silence there
+	// keeps the text beside it: a fanned-out Builder wrote its one-line answer
+	// and called stay_silent with it, and the item came back empty. A channel
+	// message or a wake may still end in silence.
+	cr.subSess.PersonWaiting = strings.TrimSpace(run.DelegatorAgentID) != ""
 	// The passes a web turn's catalog gets over all of it (dispatch_catalog.go).
 	cr.tools = cr.subTurn.finalizeDispatchCatalog(cr.subSess, cr.tools)
 	cr.sysPrompt += cr.subTurn.dispatchCatalogPrompt()

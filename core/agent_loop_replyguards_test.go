@@ -456,7 +456,7 @@ func TestASilenceThatDeliversNothingIsSentBackToTheModel(t *testing.T) {
 	var told bool
 	for _, m := range stub.Sent(1) {
 		for _, r := range m.ToolResults {
-			if r.ID == "q1" && r.IsError && strings.Contains(r.Content, "the person is waiting for your reply") {
+			if r.ID == "q1" && r.IsError && strings.Contains(r.Content, "is waiting for your reply") {
 				told = true
 			}
 		}

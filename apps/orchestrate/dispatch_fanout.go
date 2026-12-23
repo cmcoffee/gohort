@@ -176,6 +176,7 @@ type fanOut struct {
 	results []fanResult
 	done    int
 	failed  int
+	empty   int // ran without error and said nothing
 }
 
 type fanResult struct {
@@ -348,9 +349,12 @@ func (fo *fanOut) finishItem(i int, msg string, start time.Time, out string, err
 	fo.mu.Lock()
 	defer fo.mu.Unlock()
 	fo.results[i] = fanResult{ran: true, answer: out, err: errStr, runID: rec.ID}
-	if err != nil {
+	switch {
+	case err != nil:
 		fo.failed++
-	} else {
+	case strings.TrimSpace(out) == "":
+		fo.empty++
+	default:
 		fo.done++
 	}
 }
@@ -359,7 +363,7 @@ func (fo *fanOut) finishItem(i int, msg string, start time.Time, out string, err
 func (fo *fanOut) progress() string {
 	fo.mu.Lock()
 	defer fo.mu.Unlock()
-	line := fmt.Sprintf("%d of %d done", fo.done+fo.failed, len(fo.items))
+	line := fmt.Sprintf("%d of %d done", fo.done+fo.failed+fo.empty, len(fo.items))
 	if fo.failed > 0 {
 		line += fmt.Sprintf(" - %d failed", fo.failed)
 	}
@@ -379,6 +383,9 @@ func (fo *fanOut) answer() string {
 	}
 	var b strings.Builder
 	fmt.Fprintf(&b, "Fan-out to %s: %d items, %d answered, %d failed", fo.target.Name, len(fo.items), fo.done, fo.failed)
+	if fo.empty > 0 {
+		fmt.Fprintf(&b, ", %d with no answer", fo.empty)
+	}
 	if notRun > 0 {
 		fmt.Fprintf(&b, ", %d not run (stopped first)", notRun)
 	}
@@ -391,6 +398,8 @@ func (fo *fanOut) answer() string {
 			b.WriteString("Not run: the fan-out was stopped before it started.\n")
 		case r.err != "":
 			fmt.Fprintf(&b, "Failed: %s\n", truncateObs(r.err, 300))
+		case strings.TrimSpace(r.answer) == "":
+			b.WriteString("No answer: it ended without replying.\n")
 		default:
 			a := strings.TrimSpace(r.answer)
 			if len([]rune(a)) > room {

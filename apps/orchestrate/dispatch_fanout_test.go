@@ -248,6 +248,9 @@ func TestAFanOutRunsEachItemAFewAtATime(t *testing.T) {
 		if i == 2 {
 			return "", errors.New("gamma timed out")
 		}
+		if i == 3 {
+			return "  ", nil // ended saying nothing
+		}
 		return "answer " + fo.items[i], nil
 	})
 	if most != 2 || len(sent) != 5 {
@@ -262,9 +265,10 @@ func TestAFanOutRunsEachItemAFewAtATime(t *testing.T) {
 		t.Errorf("progress said %q", reports)
 	}
 	out := fo.answer()
-	if !strings.HasPrefix(out, "Fan-out to Scout: 5 items, 4 answered, 1 failed.\n") ||
+	if !strings.HasPrefix(out, "Fan-out to Scout: 5 items, 3 answered, 1 failed, 1 with no answer.\n") ||
 		!strings.Contains(out, "## Item 3: gamma\nFailed: gamma timed out\n") ||
-		strings.Index(out, "answer alpha") > strings.Index(out, "answer beta") || strings.Index(out, "answer delta") > strings.Index(out, "answer epsilon") {
+		!strings.Contains(out, "## Item 4: delta\nNo answer: it ended without replying.\n") ||
+		strings.Index(out, "answer alpha") > strings.Index(out, "answer beta") || strings.Index(out, "answer beta") > strings.Index(out, "answer epsilon") {
 		t.Errorf("the answer reads:\n%s", out)
 	}
 	runs := ListRuns(RootDB, "u", RunFilter{Task: fo.label}.AboutAgent(turn.agent.ID, ""))
