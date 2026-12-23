@@ -345,3 +345,64 @@ func TestAToolboxsActionsCanBeSwitchedOffOneByOne(t *testing.T) {
 		}
 	}
 }
+
+// foldedTestBackend stands for one image backend's own tool: registered,
+// folded into image, out of the default pool.
+type foldedTestBackend struct{}
+
+func (foldedTestBackend) Name() string                       { return RestImageToolPrefix + "foldtest" }
+func (foldedTestBackend) Desc() string                       { return "Make a picture." }
+func (foldedTestBackend) Params() map[string]ToolParam       { return map[string]ToolParam{} }
+func (foldedTestBackend) Caps() []Capability                 { return []Capability{CapRead} }
+func (foldedTestBackend) Run(map[string]any) (string, error) { return "made", nil }
+
+// redirectedTestTool stands for a retired tool that points at its successor:
+// registered, out of the pool for that reason and not because it was folded.
+type redirectedTestTool struct{ foldedTestBackend }
+
+func (redirectedTestTool) Name() string                     { return "redirect_foldtest" }
+func (redirectedTestTool) RedirectTo(*ToolSession) []string { return []string{"web_search"} }
+
+func init() {
+	RegisterChatTool(foldedTestBackend{})
+	RegisterChatTool(redirectedTestTool{})
+}
+
+// A tool folded into a grouped one stays out of the default pool and the open
+// agent's catalog, and an agent whose list names it still gets it.
+func TestAnAgentListedOntoAFoldedToolKeepsIt(t *testing.T) {
+	name := foldedTestBackend{}.Name()
+	if slices.Contains(availableWorkerToolNames(), name) {
+		t.Fatal("the folded tool is in the default pool")
+	}
+	for label, c := range map[string]struct {
+		allowed []string
+		want    bool
+	}{
+		"listed":   {[]string{"web_search", name}, true},
+		"unlisted": {[]string{"web_search"}, false},
+		"open":     {nil, false},
+	} {
+		wc := &workerCatalog{t: &chatTurn{agent: AgentRecord{AllowedTools: c.allowed}}, sess: &ToolSession{Username: "alice"}}
+		wc.chooseNames()
+		if got := slices.Contains(wc.toolNames, name); got != c.want {
+			t.Errorf("%s agent has the folded tool: %v, want %v", label, got, c.want)
+		}
+	}
+	// Only a folded tool comes back: one out of the pool for another reason
+	// (here, retired with a successor) stays out though listed, and so does
+	// a folded tool the admin blocked.
+	listed := []string{"web_search", name, redirectedTestTool{}.Name()}
+	wc := &workerCatalog{t: &chatTurn{agent: AgentRecord{AllowedTools: listed}}, sess: &ToolSession{Username: "alice"}}
+	wc.chooseNames()
+	if slices.Contains(wc.toolNames, redirectedTestTool{}.Name()) {
+		t.Error("a listed tool out of the pool for another reason came back")
+	}
+	BlockedTools[name] = true
+	t.Cleanup(func() { delete(BlockedTools, name) })
+	wc = &workerCatalog{t: &chatTurn{agent: AgentRecord{AllowedTools: listed}}, sess: &ToolSession{Username: "alice"}}
+	wc.chooseNames()
+	if slices.Contains(wc.toolNames, name) {
+		t.Error("a blocked folded tool came back because it was listed")
+	}
+}

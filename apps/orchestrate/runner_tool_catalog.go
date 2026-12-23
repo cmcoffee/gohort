@@ -108,6 +108,19 @@ func (wc *workerCatalog) chooseNames() {
 		// interactive / published-app surface to parity.) Only build the
 		// per-session credential set when some allowlisted name went
 		// unmatched above — the common all-registered case skips it.
+		// The tools folded into a grouped one (generate_image into image, the
+		// video family into video, each image backend's own tool) left the
+		// default pool, not an agent's list: one that names one keeps it
+		// (isSupersededWorkerTool). The intersect above dropped them, so
+		// Scribe's guide author, handed generate_image to draw a section's
+		// picture, never saw it and told the user to switch image generation on.
+		if matched < len(allow) {
+			for _, ct := range FilterChatTools(BlockedTools) {
+				if n := ct.Name(); allow[n] && isSupersededWorkerTool(n) && !slices.Contains(wc.toolNames, n) {
+					wc.toolNames = append(wc.toolNames, n)
+				}
+			}
+		}
 		if matched < len(allow) {
 			for _, td := range Secure().BuildTools(sess) {
 				if n := td.Tool.Name; allow[n] && !slices.Contains(wc.toolNames, n) {
