@@ -21,6 +21,8 @@ package core
 import (
 	"github.com/cmcoffee/gohort/core/textutil"
 	"context"
+	"encoding/json"
+	"errors"
 	"fmt"
 	"sort"
 	"strconv"
@@ -935,35 +937,133 @@ func maybeSweepFacts(db Database, namespace string, chat FactChatFunc) {
 // applies both, then enforces the hard cap. All index-to-ID resolution happens up
 // front so mutations don't shift the indices the judge referenced.
 func sweepFacts(db Database, namespace string, chat FactChatFunc) {
-	facts := ListMemoryFacts(db, namespace)
-	if len(facts) == 0 {
-		return
+	plan, err := PlanFactSweep(context.Background(), db, namespace, chat, false)
+	if err == nil {
+		removed, merged, _ := plan.Apply(db, namespace)
+		if removed > 0 || merged > 0 {
+			Log("[factstore] sweep on %s: removed %d fact(s), merged %d cluster(s)", namespace, removed, merged)
+		}
 	}
-	drop, merges := judgeFactSweep(chat, facts)
-	removed, mergedGroups := 0, 0
+	enforceFactHardCap(db, namespace)
+	enforceTombstoneRetention(db, namespace)
+}
+
+// factSweepItem is one saved note a sweep proposes to take out, by ID, with
+// the text it had when judged (Apply leaves a note that changed
+// since) and, on a review, why.
+type factSweepItem struct {
+	ID   string `json:"id"`
+	Note string `json:"note"`
+	Why  string `json:"why,omitempty"`
+}
+
+// factSweepMerge is saved notes a sweep proposes to combine into Keep.
+type factSweepMerge struct {
+	Keep    string          `json:"keep"`
+	Sources []factSweepItem `json:"sources"`
+	Why     string          `json:"why,omitempty"`
+}
+
+// FactSweepPlan is what a sweep's judge proposed for a namespace's saved
+// notes: what to drop, what to combine, and how many notes it read. Nothing
+// changes until Apply.
+type FactSweepPlan struct {
+	Drop  []factSweepItem  `json:"drop"`
+	Merge []factSweepMerge `json:"merge"`
+	Read  int              `json:"read"`
+}
+
+// PlanFactSweep asks the worker what to prune from namespace's saved notes,
+// changing nothing. review is a person's Tidy, who approves each proposal:
+// the judge sees when each note was saved, may also propose notes that are
+// outdated or about something already over, and says why for each. The
+// automatic sweep (review false) asks only for clear junk and restatements.
+// An error is a judge that failed or answered unreadably, which is not the
+// same as one with nothing to propose.
+func PlanFactSweep(ctx context.Context, db Database, namespace string, chat FactChatFunc, review bool) (FactSweepPlan, error) {
+	facts := ListMemoryFacts(db, namespace)
+	plan := FactSweepPlan{Read: len(facts)}
+	if len(facts) == 0 {
+		return plan, nil
+	}
+	if chat == nil {
+		return plan, errors.New("no worker model to judge the notes")
+	}
+	drops, merges, err := judgeFactSweep(ctx, chat, facts, review)
+	if err != nil {
+		return plan, err
+	}
+	item := func(n int, why string) (factSweepItem, bool) {
+		if n < 1 || n > len(facts) {
+			return factSweepItem{}, false
+		}
+		f := facts[n-1]
+		return factSweepItem{ID: f.ID, Note: f.Note, Why: strings.TrimSpace(why)}, true
+	}
+	merged := map[int]bool{}
+	for _, m := range merges {
+		text := strings.TrimSpace(m.Keep)
+		var srcs []factSweepItem
+		seen := map[int]bool{}
+		for _, n := range m.Replace {
+			if it, ok := item(n, ""); ok && !seen[n] && !merged[n] {
+				seen[n] = true
+				srcs = append(srcs, it)
+			}
+		}
+		if text == "" || len(srcs) < 2 {
+			continue
+		}
+		for n := range seen {
+			merged[n] = true
+		}
+		plan.Merge = append(plan.Merge, factSweepMerge{Keep: text, Sources: srcs, Why: strings.TrimSpace(m.Why)})
+	}
+	// A note proposed for a merge is not also proposed for dropping: the merge
+	// is the proposal about it.
+	dropped := map[int]bool{}
+	for _, d := range drops {
+		if it, ok := item(d.N, d.Why); ok && !merged[d.N] && !dropped[d.N] {
+			dropped[d.N] = true
+			plan.Drop = append(plan.Drop, it)
+		}
+	}
+	return plan, nil
+}
+
+// Apply carries out the plan on namespace's saved notes. A proposal
+// whose notes are gone or changed since it was judged is skipped whole, and
+// counted: the judgement was about the text it read. Returns the notes
+// retired, the merges made, and the proposals skipped.
+func (plan FactSweepPlan) Apply(db Database, namespace string) (removed, merged, skipped int) {
+	// live reads a proposed note from the store as it stands now.
+	live := func(it factSweepItem) (MemoryFact, bool) {
+		var cur MemoryFact
+		if !db.Get(MemoryFactsTable, factDBKey(namespace, it.ID), &cur) || cur.Retired() || cur.Note != it.Note {
+			return MemoryFact{}, false
+		}
+		return cur, true
+	}
 	// Merges: tombstone the sources as RetireMerged FIRST so they leave the live
 	// set (which keeps the combined note from deduping against a source about to
 	// be gone), then store the combined note (plain policy so it can't recurse
 	// into another sweep) and point each source's Successor at it — so a later
 	// recall for a merged source can follow the pointer to the surviving note.
-	for _, m := range merges {
+	for _, m := range plan.Merge {
 		text := strings.TrimSpace(m.Keep)
-		if text == "" || len(m.Replace) < 2 {
-			continue
-		}
 		var srcs []MemoryFact
-		for _, n := range m.Replace {
-			if n >= 1 && n <= len(facts) {
-				srcs = append(srcs, facts[n-1])
+		for _, it := range m.Sources {
+			if cur, ok := live(it); ok {
+				srcs = append(srcs, cur)
 			}
 		}
-		if len(srcs) < 2 {
+		if text == "" || len(m.Sources) < 2 || len(srcs) != len(m.Sources) {
+			skipped++
 			continue
 		}
 		now := time.Now()
 		for _, s := range srcs {
 			retireFact(db, s, RetireMerged, "", now) // successor backfilled once we have the combined ID
-			removed++
 		}
 		// A combined note restates its sources, so it was written with outside
 		// content in view if any of them was.
@@ -988,11 +1088,12 @@ func sweepFacts(db Database, namespace string, chat FactChatFunc) {
 			// didn't happen this sweep.
 			for _, s := range srcs {
 				db.Set(MemoryFactsTable, factDBKey(s.Namespace, s.ID), s)
-				removed--
 			}
 			Log("[factstore] sweep merge on %s: combined note not stored (%v), %d source fact(s) restored", namespace, res.Reason, len(srcs))
+			skipped++
 			continue
 		}
+		removed += len(srcs)
 		// The combined note is a REWORDING of its sources, not new evidence —
 		// storing it under the empty policy laundered provenance (Source reset
 		// to unknown, AsOf to now, volatility re-classified from the merged
@@ -1015,54 +1116,80 @@ func sweepFacts(db Database, namespace string, chat FactChatFunc) {
 			}
 			db.Set(MemoryFactsTable, factDBKey(namespace, m.ID), m)
 		}
-		mergedGroups++
+		merged++
 	}
-	// Drops are retired, not deleted: the sweep is a model's judgement, made
-	// with nobody watching, so what it took away keeps a record ("removed by a
-	// memory sweep") for as long as any other retired fact, and recall can
-	// still say it was there. Retention deletes it after that.
-	// Read from the store, not the list: a fact this sweep has just merged is
-	// retired there already, and keeps the merge's record.
+	// Drops are retired, not deleted: what a sweep took away keeps a record
+	// ("removed by a memory sweep") for as long as any other retired fact,
+	// and recall can still say it was there. Retention deletes it after that.
+	// Read from the store, not the plan: a note a merge above has just
+	// retired keeps the merge's record.
 	now := time.Now()
-	for _, n := range drop {
-		if n < 1 || n > len(facts) {
+	for _, it := range plan.Drop {
+		cur, ok := live(it)
+		if !ok {
+			skipped++
 			continue
 		}
-		var cur MemoryFact
-		if db.Get(MemoryFactsTable, factDBKey(namespace, facts[n-1].ID), &cur) && !cur.Retired() {
-			retireFact(db, cur, provenance.RetireSwept, "", now)
-			removed++
-		}
+		retireFact(db, cur, provenance.RetireSwept, "", now)
+		removed++
 	}
-	if removed > 0 || mergedGroups > 0 {
-		Log("[factstore] sweep on %s: removed %d fact(s), merged %d cluster(s)", namespace, removed, mergedGroups)
-	}
-	enforceFactHardCap(db, namespace)
-	enforceTombstoneRetention(db, namespace)
+	return removed, merged, skipped
 }
 
-// factMerge is one cluster the sweep collapses: Replace holds the 1-based indices
-// to remove, Keep the combined note that stands in for them.
+// factMerge is one cluster the judge proposes collapsing: Replace holds the
+// 1-based indices to remove, Keep the combined note that stands in for them.
 type factMerge struct {
 	Keep    string `json:"keep"`
 	Replace []int  `json:"replace"`
+	Why     string `json:"why,omitempty"`
 }
 
-// judgeFactSweep asks the worker to prune a large fact list CONSERVATIVELY. Best-
-// effort: any error or unparseable reply yields no changes, so a sweep can only
-// ever remove what the model explicitly named.
-func judgeFactSweep(chat FactChatFunc, facts []MemoryFact) (drop []int, merges []factMerge) {
+// factDrop is one note the judge proposes dropping, by 1-based index. The
+// automatic sweep's judge answers a bare number; a review's, an object with
+// the reason.
+type factDrop struct {
+	N   int
+	Why string
+}
+
+func (d *factDrop) UnmarshalJSON(b []byte) error {
+	if err := json.Unmarshal(b, &d.N); err == nil {
+		return nil
+	}
+	var o struct {
+		N   int    `json:"n"`
+		Why string `json:"why"`
+	}
+	if err := json.Unmarshal(b, &o); err != nil {
+		return err
+	}
+	d.N, d.Why = o.N, o.Why
+	return nil
+}
+
+const factSweepSystem = "You conservatively prune a user's long-term memory: remove only clear junk, merge only clear restatements, keep everything else. Reply with ONLY the requested JSON object."
+
+const factReviewSystem = "You review a user's long-term memory for its owner, who approves each proposal before anything changes: propose what no longer belongs, with a reason, and keep everything you cannot give a reason for. Reply with ONLY the requested JSON object."
+
+// judgeFactSweep asks the worker what to prune from a fact list. The
+// automatic sweep (review false) is CONSERVATIVE: only clear junk and clear
+// restatements, so a sweep can only ever remove what the model explicitly
+// named. A review is a person's Tidy: wider, with dates and reasons, since
+// nothing happens until they approve. An error is a failed call or a reply
+// that could not be read.
+func judgeFactSweep(ctx context.Context, chat FactChatFunc, facts []MemoryFact, review bool) ([]factDrop, []factMerge, error) {
 	if chat == nil || len(facts) == 0 {
-		return nil, nil
+		return nil, nil, nil
 	}
 	var list strings.Builder
 	for i, f := range facts {
+		if review {
+			fmt.Fprintf(&list, "%d. (saved %s) %s\n", i+1, graphStamp(f.Updated, f.Created).Format("2006-01-02"), f.Note)
+			continue
+		}
 		fmt.Fprintf(&list, "%d. %s\n", i+1, f.Note)
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
-	defer cancel()
-	resp, err := chat(ctx, []Message{
-		{Role: "user", Content: fmt.Sprintf(`Below is a numbered list of short memory facts kept about a user and injected into every prompt. The list has grown large. Prune it CONSERVATIVELY.
+	prompt, system, timeout, max := fmt.Sprintf(`Below is a numbered list of short memory facts kept about a user and injected into every prompt. The list has grown large. Prune it CONSERVATIVELY.
 
 - drop: numbers of facts that are clearly worthless to keep - empty, meaningless, or transient one-offs that will never matter again. Do NOT drop a fact just because it is specific or old; only clear junk.
 - merge: groups of facts that state the SAME thing in different words, or that read naturally as a single fact. For each group give the combined replacement text and the two-or-more numbers it replaces.
@@ -1071,22 +1198,40 @@ Keep anything you are unsure about. Deleting a real fact is far worse than leavi
 
 FACTS:
 %s
-Reply with ONLY JSON: {"drop": [numbers], "merge": [{"keep": "combined text", "replace": [numbers]}]}. Use empty arrays when there is nothing to do.`, list.String())},
-	}, WithSystemPrompt("You conservatively prune a user's long-term memory: remove only clear junk, merge only clear restatements, keep everything else. Reply with ONLY the requested JSON object."),
+Reply with ONLY JSON: {"drop": [numbers], "merge": [{"keep": "combined text", "replace": [numbers]}]}. Use empty arrays when there is nothing to do.`, list.String()), factSweepSystem, 30*time.Second, 512
+	if review {
+		prompt, system, timeout, max = fmt.Sprintf(`Below is a numbered list of the notes an assistant keeps about the person it works for. Every note is put in front of the assistant on every turn. Today is %s. Its owner asked for it to be tidied, and will see each proposal and approve or refuse it before anything changes.
+
+Propose:
+- drop: a note that no longer belongs. That is one that is empty or meaningless, one about something that is over (an event that has passed, a one-off task that was finished), one a later note in the list contradicts or replaces, or one that records work in progress rather than a lasting fact. Say why in a few words.
+- merge: notes that say the same thing in different words, or read naturally as one note. Give the combined text, the numbers it replaces, and why.
+
+Leave a note alone when you cannot say plainly why it should go. A note being old or specific is not a reason. Deleting a true note the assistant still needs is worse than leaving one that is stale.
+
+NOTES:
+%s
+Reply with ONLY JSON: {"drop": [{"n": number, "why": "reason"}], "merge": [{"keep": "combined text", "replace": [numbers], "why": "reason"}]}. Use empty arrays when there is nothing to propose.`, time.Now().Format("2006-01-02"), list.String()), factReviewSystem, 2*time.Minute, 2048
+	}
+	cctx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	resp, err := chat(cctx, []Message{{Role: "user", Content: prompt}}, WithSystemPrompt(system),
 		WithCaller("memory.sweep"),
 		WithThink(false),
-		WithMaxTokens(512))
-	if err != nil || resp == nil {
-		return nil, nil
+		WithMaxTokens(max))
+	if err != nil {
+		return nil, nil, err
+	}
+	if resp == nil {
+		return nil, nil, errors.New("the model returned nothing")
 	}
 	var parsed struct {
-		Drop  []int       `json:"drop"`
+		Drop  []factDrop  `json:"drop"`
 		Merge []factMerge `json:"merge"`
 	}
 	if DecodeJSON(ResponseText(resp), &parsed) != nil {
-		return nil, nil
+		return nil, nil, errors.New("the model's answer could not be read")
 	}
-	return parsed.Drop, parsed.Merge
+	return parsed.Drop, parsed.Merge, nil
 }
 
 // enforceFactHardCap evicts least-recently-updated facts until the namespace holds

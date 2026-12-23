@@ -465,7 +465,13 @@ const (
 	// admin user API, setup). It reads auth's own settings beside the lockout
 	// ones, so it lives with them; the policy reader and the floor are
 	// unexported (HEAD stood at the edge of the slack, 2480).
-	coreExportCeiling = 2456
+	// 2482: FactSweepPlan and PlanFactSweep, the memory sweep's judgement
+	// apart from its changes, which the Memory page's Tidy shows a person
+	// before anything is applied (apps/orchestrate). Applying is a method on
+	// the plan and the proposal items are unexported; HEAD stood at 2480
+	// with this session's memory-provenance helpers, and the band is
+	// re-centred on the count rather than raised by the slack.
+	coreExportCeiling = 2482
 
 	// coreExportSlack is a small band on the export count only. A file here
 	// legitimately grows an exported helper or two during ordinary work, and a

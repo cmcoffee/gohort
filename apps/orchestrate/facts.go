@@ -19,9 +19,11 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/costledger"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 )
 
@@ -374,6 +376,242 @@ func (T *OrchestrateApp) factsRoute(at memAt) http.HandlerFunc {
 			}
 			applyFactListEdit(m.udb, factsNamespace(m.agentID), body.Notes, T.WorkerChat, c.User)
 			return jsonapi.Empty(http.StatusNoContent), nil
+		}),
+	}.Serve
+}
+
+// Tidy: the memory sweep on a person's request, with them approving.
+//
+// The automatic sweep (core sweepFacts) starts only once an agent holds 40
+// notes and asks only for clear junk, because nobody watches it. An agent
+// below that line, half of whose notes went stale, was never looked at. Tidy
+// runs the sweep's judge on demand at any size, asks it the wider question a
+// reviewer can afford (what is over, what a later note replaced, what is
+// work rather than a fact, each with a reason), and changes nothing until the
+// owner picks what goes. What it removes is retired the way a sweep's is,
+// so recall still knows it was there.
+//
+// The judge is one model call over every note, long enough to watch, so the
+// run is a job: it runs off the request (a closed page does not stop it), a
+// page opened mid-run rejoins it, it can be stopped, and its proposals stay
+// for tidyKept after it ends. Kept in memory, not stored: a restart loses an
+// unapplied proposal, which costs one more Tidy and leaves memory as it was.
+
+// tidyKept is how long a finished Tidy's proposals or outcome stay.
+const tidyKept = 30 * time.Minute
+
+// tidyJob is one agent's Tidy, for one person.
+type tidyJob struct {
+	mu      sync.Mutex
+	state   string // running | ready | applied | stopped | failed
+	started time.Time
+	ended   time.Time
+	notes   int
+	plan    FactSweepPlan
+	problem string
+	outcome string
+	cancel  context.CancelFunc
+	done    chan struct{} // closed when the check has returned
+}
+
+var (
+	tidyMu   sync.Mutex
+	tidyJobs = map[string]*tidyJob{}
+)
+
+func tidyKey(user, agentID string) string { return user + "\x00" + agentID }
+
+// tidyOf is the person's Tidy of agentID, nil when there is none or the one
+// there ended more than tidyKept ago.
+func tidyOf(user, agentID string) *tidyJob {
+	tidyMu.Lock()
+	defer tidyMu.Unlock()
+	j := tidyJobs[tidyKey(user, agentID)]
+	if j == nil {
+		return nil
+	}
+	j.mu.Lock()
+	expired := j.state != "running" && time.Since(j.ended) > tidyKept
+	j.mu.Unlock()
+	if expired {
+		delete(tidyJobs, tidyKey(user, agentID))
+		return nil
+	}
+	return j
+}
+
+// tidyStatus is what the page reads: the state, how long it has run, how many
+// notes the judge is reading, and once ready the proposals.
+type tidyStatus struct {
+	State   string `json:"state"`
+	Elapsed int    `json:"elapsed"`
+	Notes   int    `json:"notes"`
+	Problem string `json:"problem,omitempty"`
+	Outcome string `json:"outcome,omitempty"`
+	// The proposals (drop, merge), once ready.
+	FactSweepPlan
+}
+
+func (j *tidyJob) status() tidyStatus {
+	if j == nil {
+		return tidyStatus{State: "idle"}
+	}
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	end := j.ended
+	if j.state == "running" {
+		end = time.Now()
+	}
+	st := tidyStatus{State: j.state, Elapsed: int(end.Sub(j.started).Seconds()), Notes: j.notes,
+		Problem: j.problem, Outcome: j.outcome}
+	if j.state == "ready" {
+		st.FactSweepPlan = j.plan
+	}
+	return st
+}
+
+// startTidy begins a Tidy of the notes in ns on udb, or returns the one
+// already running. ctx is the request's: the run is cut from its cancel, so a
+// closed page does not stop it, and keeps who pays for it.
+func (T *OrchestrateApp) startTidy(ctx context.Context, user, agentID string, udb Database, ns string) *tidyJob {
+	tidyMu.Lock()
+	defer tidyMu.Unlock()
+	if j := tidyJobs[tidyKey(user, agentID)]; j != nil {
+		j.mu.Lock()
+		running := j.state == "running"
+		j.mu.Unlock()
+		if running {
+			return j
+		}
+	}
+	ctx = costledger.WithSpender(context.WithoutCancel(ctx), costledger.Spender{Person: user, Agent: agentID})
+	ctx, cancel := context.WithCancel(ctx)
+	j := &tidyJob{state: "running", started: time.Now(), notes: len(ListMemoryFacts(udb, ns)), cancel: cancel, done: make(chan struct{})}
+	tidyJobs[tidyKey(user, agentID)] = j
+	go func() {
+		defer close(j.done)
+		defer cancel()
+		var plan FactSweepPlan
+		var err error
+		func() {
+			defer func() {
+				if r := recover(); r != nil {
+					err = fmt.Errorf("the check stopped unexpectedly")
+					Log("[memory.tidy] agent=%s panic: %v", agentID, r)
+				}
+			}()
+			plan, err = PlanFactSweep(ctx, udb, ns, T.WorkerChat, true)
+		}()
+		j.mu.Lock()
+		defer j.mu.Unlock()
+		j.ended = time.Now()
+		switch {
+		case ctx.Err() != nil && j.state == "stopped":
+		case err != nil:
+			j.state, j.problem = "failed", err.Error()
+		default:
+			j.state, j.plan = "ready", plan
+		}
+		Log("[memory.tidy] agent=%s read %d note(s) in %s: %s, %d to drop, %d merge(s)",
+			agentID, j.notes, j.ended.Sub(j.started).Round(time.Second), j.state, len(plan.Drop), len(plan.Merge))
+	}()
+	return j
+}
+
+// stop ends a running Tidy; its judge call is cancelled with it.
+func (j *tidyJob) stop() {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.state != "running" {
+		return
+	}
+	j.state, j.ended = "stopped", time.Now()
+	j.cancel()
+}
+
+// apply carries out the proposals the person kept: drop holds the IDs of
+// notes to drop, merge the positions of the merges to make. Each is checked
+// against the store as it stands, so a note edited since the check is left.
+func (j *tidyJob) apply(udb Database, ns string, drop []string, merge []int) (string, error) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.state != "ready" {
+		return "", errors.New("there are no proposals to apply; run Tidy again")
+	}
+	keep := map[string]bool{}
+	for _, id := range drop {
+		keep[id] = true
+	}
+	var chosen FactSweepPlan
+	for _, it := range j.plan.Drop {
+		if keep[it.ID] {
+			chosen.Drop = append(chosen.Drop, it)
+		}
+	}
+	for _, i := range merge {
+		if i >= 0 && i < len(j.plan.Merge) {
+			chosen.Merge = append(chosen.Merge, j.plan.Merge[i])
+		}
+	}
+	removed, merged, skipped := chosen.Apply(udb, ns)
+	out := fmt.Sprintf("Took out %d note(s)", removed)
+	if merged > 0 {
+		out += fmt.Sprintf(" and wrote %d combined note(s) in their place", merged)
+	}
+	out += "."
+	if skipped > 0 {
+		out += fmt.Sprintf(" Left %d proposal(s) whose notes changed since the check.", skipped)
+	}
+	Log("[memory.tidy] namespace=%s applied: %s", ns, out)
+	j.state, j.outcome, j.plan = "applied", out, FactSweepPlan{}
+	return out, nil
+}
+
+// tidyRoute is the Memory pane's Tidy: GET reads where it stands, POST
+// {action: "start" | "stop" | "apply"} moves it. apply takes the note IDs to
+// drop and the positions of the merges to make, out of what the check
+// proposed; the rest are left as they are.
+func (T *OrchestrateApp) tidyRoute(at memAt) http.HandlerFunc {
+	return jsonapi.Methods{
+		"GET": jsonapi.Get(T.DB, func(c *jsonapi.Call) (tidyStatus, error) {
+			m, err := T.memoryOf(c, at)
+			if err != nil {
+				return tidyStatus{}, err
+			}
+			return tidyOf(m.user, m.agentID).status(), nil
+		}),
+		"POST": jsonapi.Post(T.DB, func(c *jsonapi.Call, body struct {
+			Action string   `json:"action"`
+			Drop   []string `json:"drop"`
+			Merge  []int    `json:"merge"`
+		}) (tidyStatus, error) {
+			m, err := T.memoryOf(c, at)
+			if err != nil {
+				return tidyStatus{}, err
+			}
+			if m.agent.DisableExplicit {
+				return tidyStatus{}, jsonapi.Status(http.StatusConflict, "saved notes are off for this agent")
+			}
+			ns := factsNamespace(m.agentID)
+			switch body.Action {
+			case "start":
+				return T.startTidy(c.R.Context(), m.user, m.agentID, m.udb, ns).status(), nil
+			case "stop":
+				if j := tidyOf(m.user, m.agentID); j != nil {
+					j.stop()
+				}
+			case "apply":
+				j := tidyOf(m.user, m.agentID)
+				if j == nil {
+					return tidyStatus{}, jsonapi.Status(http.StatusConflict, "there are no proposals to apply; run Tidy again")
+				}
+				if _, err := j.apply(m.udb, ns, body.Drop, body.Merge); err != nil {
+					return tidyStatus{}, jsonapi.Status(http.StatusConflict, err.Error())
+				}
+			default:
+				return tidyStatus{}, jsonapi.Status(http.StatusBadRequest, "action is start, stop or apply")
+			}
+			return tidyOf(m.user, m.agentID).status(), nil
 		}),
 	}.Serve
 }

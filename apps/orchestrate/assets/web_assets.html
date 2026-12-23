@@ -3756,6 +3756,187 @@
         factsSection.appendChild(factsList);
         m.body.appendChild(factsSection);
 
+        // --- Tidy (the memory sweep on request) ---
+        // The automatic sweep starts only past 40 notes and takes only clear
+        // junk, with nobody watching. Tidy asks the same judge, at any size,
+        // what no longer belongs and why, and changes nothing until the owner
+        // ticks what goes. The check is one model call over every note, so it
+        // runs as a job on the server: the page polls it, a page opened mid-run
+        // picks it back up, and Stop ends it. Removed notes are retired, not
+        // deleted, the way the sweep's are.
+        var tidyURL = 'api/agents/' + encodeURIComponent(id) + '/tidy';
+        var factsHead = document.createElement('div');
+        factsHead.style.cssText = 'display:flex;align-items:center;justify-content:space-between;gap:0.5rem;margin-bottom:0.3rem';
+        factsSection.insertBefore(factsHead, factsTitle);
+        factsHead.appendChild(factsTitle);
+        factsTitle.style.marginBottom = '0';
+        var tidyBtn = document.createElement('button');
+        tidyBtn.type = 'button';
+        tidyBtn.title = 'Ask the worker model which notes are stale or repeat each other. Nothing changes until you pick what goes.';
+        tidyBtn.style.cssText = 'padding:0.2rem 0.6rem;background:var(--bg-1);border:1px solid var(--border);border-radius:4px;color:var(--text);font-size:0.76rem;cursor:pointer';
+        tidyBtn.textContent = 'Tidy';
+        factsHead.appendChild(tidyBtn);
+        var tidyWrap = document.createElement('div');
+        tidyWrap.style.cssText = 'margin-bottom:0.6rem;padding:0.6rem 0.7rem;border:1px solid var(--border);border-radius:6px;background:var(--bg-1);display:none';
+        factsSection.insertBefore(tidyWrap, factsList);
+        var factsLoaded = null; // the list as last fetched, to tell unsaved edits
+        var tidyTimer = null;
+        function tidyPost(body) {
+          return fetch(tidyURL, {method: 'POST', headers: {'Content-Type': 'application/json'}, body: JSON.stringify(body)})
+            .then(function(r) {
+              if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); });
+              return r.json();
+            });
+        }
+        function tidyPoll() {
+          clearTimeout(tidyTimer);
+          // The modal closed: stop asking. The job runs on without the page.
+          if (!document.body.contains(tidyWrap)) return;
+          fetch(tidyURL).then(function(r) { return r.ok ? r.json() : null; })
+            .then(function(st) { if (st) renderTidy(st); })
+            .catch(function() { tidyTimer = setTimeout(tidyPoll, 2000); });
+        }
+        function tidyLine(text, mute) {
+          var p = document.createElement('div');
+          p.style.cssText = 'font-size:0.83rem;color:' + (mute ? 'var(--text-mute)' : 'var(--text)');
+          p.textContent = text;
+          return p;
+        }
+        function tidyClose() {
+          var b = document.createElement('button');
+          b.type = 'button';
+          b.className = 'ui-orch-list-del';
+          b.style.marginLeft = 'auto';
+          b.textContent = 'Close';
+          b.onclick = function() { tidyWrap.style.display = 'none'; };
+          return b;
+        }
+        function renderTidy(st) {
+          tidyWrap.innerHTML = '';
+          tidyBtn.disabled = st.state === 'running';
+          if (st.state === 'idle') { tidyWrap.style.display = 'none'; return; }
+          tidyWrap.style.display = '';
+          var bar = document.createElement('div');
+          bar.style.cssText = 'display:flex;align-items:center;gap:0.5rem';
+          if (st.state === 'running') {
+            bar.appendChild(window.uiLoading('Checking ' + st.notes + ' note' + (st.notes === 1 ? '' : 's') + ' for what is stale or repeated'));
+            var stop = document.createElement('button');
+            stop.type = 'button';
+            stop.className = 'ui-orch-list-del';
+            stop.style.marginLeft = 'auto';
+            stop.textContent = 'Stop';
+            stop.onclick = function() {
+              stop.disabled = true;
+              tidyPost({action: 'stop'}).then(renderTidy).catch(function(e) { window.uiAlert('Stop failed: ' + e.message); });
+            };
+            bar.appendChild(stop);
+            tidyWrap.appendChild(bar);
+            tidyTimer = setTimeout(tidyPoll, 2000);
+            return;
+          }
+          if (st.state !== 'ready') {
+            var msg = st.state === 'applied' ? st.outcome
+              : st.state === 'stopped' ? 'Tidy was stopped after ' + st.elapsed + 's. Nothing changed.'
+              : 'The check did not finish: ' + (st.problem || 'no answer') + '. Nothing changed.';
+            bar.appendChild(tidyLine(msg));
+            bar.appendChild(tidyClose());
+            tidyWrap.appendChild(bar);
+            return;
+          }
+          var drops = st.drop || [], merges = st.merge || [];
+          if (!drops.length && !merges.length) {
+            bar.appendChild(tidyLine('Checked ' + st.notes + ' note' + (st.notes === 1 ? '' : 's') + ' in ' + st.elapsed + 's: nothing looks stale or repeated.'));
+            bar.appendChild(tidyClose());
+            tidyWrap.appendChild(bar);
+            return;
+          }
+          tidyWrap.appendChild(tidyLine('Checked ' + st.notes + ' notes in ' + st.elapsed + 's. Untick anything that should stay, then Apply. Removed notes can still be found by recall, marked as removed.', true));
+          var list = document.createElement('div');
+          list.style.cssText = 'display:flex;flex-direction:column;gap:0.45rem;margin:0.5rem 0';
+          var boxes = [];
+          function row(kind, key, head, body, why) {
+            var r = document.createElement('label');
+            r.style.cssText = 'display:flex;gap:0.5rem;align-items:flex-start;font-size:0.83rem;cursor:pointer';
+            var cb = document.createElement('input');
+            cb.type = 'checkbox';
+            cb.checked = true;
+            cb.style.marginTop = '0.2rem';
+            cb.addEventListener('change', count);
+            boxes.push({kind: kind, key: key, cb: cb});
+            var t = document.createElement('div');
+            t.style.minWidth = '0';
+            var h = document.createElement('div');
+            h.style.cssText = 'color:var(--text-mute);font-size:0.75rem';
+            h.textContent = head + (why ? ': ' + why : '');
+            t.appendChild(h);
+            body.forEach(function(b) { t.appendChild(b); });
+            r.appendChild(cb);
+            r.appendChild(t);
+            list.appendChild(r);
+          }
+          function note(text, struck) {
+            var d = document.createElement('div');
+            d.style.cssText = 'color:var(--text);overflow-wrap:anywhere' + (struck ? ';text-decoration:line-through;opacity:0.75' : '');
+            d.textContent = text;
+            return d;
+          }
+          drops.forEach(function(it) { row('drop', it.id, 'Remove', [note(it.note, true)], it.why); });
+          merges.forEach(function(mg, i) {
+            var body = (mg.sources || []).map(function(src) { return note(src.note, true); });
+            var into = note(mg.keep);
+            into.style.marginTop = '0.15rem';
+            into.insertBefore(document.createTextNode('Becomes: '), into.firstChild);
+            body.push(into);
+            row('merge', i, 'Combine ' + (mg.sources || []).length, body, mg.why);
+          });
+          tidyWrap.appendChild(list);
+          var apply = document.createElement('button');
+          apply.type = 'button';
+          apply.className = 'ui-orch-btn';
+          apply.style.cssText = 'padding:0.2rem 0.6rem;background:var(--accent,#6366f1);border:1px solid var(--accent,#6366f1);border-radius:4px;color:var(--text-on-accent,#fff);font-size:0.76rem;cursor:pointer';
+          function count() {
+            var n = boxes.filter(function(b) { return b.cb.checked; }).length;
+            apply.textContent = 'Apply ' + n;
+            apply.disabled = n === 0;
+          }
+          count();
+          apply.onclick = function() {
+            var go = Promise.resolve(true);
+            if (factsLoaded !== null && JSON.stringify(facts) !== factsLoaded) {
+              go = window.uiConfirm('The notes list below has unsaved edits. Applying reloads it, and those edits are lost. Apply anyway?');
+            }
+            go.then(function(ok) {
+              if (!ok) return;
+              var body = {action: 'apply', drop: [], merge: []};
+              boxes.forEach(function(b) { if (b.cb.checked) body[b.kind].push(b.key); });
+              var busy = window.uiBusyButton(apply);
+              tidyPost(body).then(function(st) {
+                busy.stop();
+                renderTidy(st);
+                // The Save button posts the whole list, so it must hold what
+                // the store holds now, not what was there before the apply.
+                reloadFacts();
+                refreshAgentCounts();
+              }).catch(function(e) { busy.stop(); window.uiAlert('Apply failed: ' + e.message); });
+            });
+          };
+          var foot = document.createElement('div');
+          foot.style.cssText = 'display:flex;align-items:center;gap:0.5rem';
+          foot.appendChild(apply);
+          foot.appendChild(tidyClose());
+          tidyWrap.appendChild(foot);
+        }
+        tidyBtn.onclick = function() {
+          tidyBtn.disabled = true;
+          tidyPost({action: 'start'}).then(renderTidy).catch(function(e) {
+            tidyBtn.disabled = false;
+            window.uiAlert('Tidy could not start: ' + e.message);
+          });
+        };
+        // A Tidy started earlier, from this page or another, is picked back
+        // up: still running, its proposals, or how it ended.
+        tidyPoll();
+
         function renderFacts() {
           factsList.innerHTML = '';
           facts.forEach(function(text, idx) {
@@ -3798,21 +3979,25 @@
         // while the request is out reads as an agent that remembers nothing.
         factsList.appendChild(window.uiLoading('Loading notes'));
 
-        fetch(factsURL).then(function(r){ return r.ok ? r.json() : null; })
-          .then(function(d){
-            if (!d) { renderFacts(); return; }
-            facts = (d.notes || []).slice();
-            var fr = d.framing || {};
-            if (fr.block_header) {
-              // Strip the leading "## " markdown so the modal title
-              // renders as plain text styled by our CSS.
-              factsTitle.textContent = fr.block_header.replace(/^#+\s*/, '');
-            }
-            if (fr.block_intro) {
-              factsHelp.textContent = fr.block_intro;
-            }
-            renderFacts();
-          }).catch(function(){ renderFacts(); });
+        function reloadFacts() {
+          fetch(factsURL).then(function(r){ return r.ok ? r.json() : null; })
+            .then(function(d){
+              if (!d) { renderFacts(); return; }
+              facts = (d.notes || []).slice();
+              factsLoaded = JSON.stringify(facts);
+              var fr = d.framing || {};
+              if (fr.block_header) {
+                // Strip the leading "## " markdown so the modal title
+                // renders as plain text styled by our CSS.
+                factsTitle.textContent = fr.block_header.replace(/^#+\s*/, '');
+              }
+              if (fr.block_intro) {
+                factsHelp.textContent = fr.block_intro;
+              }
+              renderFacts();
+            }).catch(function(){ renderFacts(); });
+        }
+        reloadFacts();
 
         // --- Working notes section (the update_notes block) ---
         // The agent rewrites this itself, unprompted, and it renders nearest

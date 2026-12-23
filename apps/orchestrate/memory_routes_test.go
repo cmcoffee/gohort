@@ -41,6 +41,7 @@ func TestEveryMemoryRouteTakesItsMethodsAndRefusesTheSignedOut(t *testing.T) {
 		"facts":                         "GET POST",
 		"notes":                         "GET POST",
 		"memaudit":                      "GET POST",
+		"tidy":                          "GET POST",
 		"memsearch":                     "GET DELETE",
 		"inferred":                      "GET",
 		"inferred/x":                    "DELETE",

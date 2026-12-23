@@ -1093,3 +1093,136 @@ func TestAnExposedNoteStaysExposedThroughASweep(t *testing.T) {
 		}
 	}
 }
+
+// seedTidy puts three notes in ns, oldest first, so the judge's numbers are
+// 1 = old, 2 = mid, 3 = new.
+func seedTidy(db Database, ns string) {
+	now := time.Now()
+	for i, n := range []struct{ id, note string }{
+		{"old", "user is flying to the conference on March 3"},
+		{"mid", "user prefers short answers"},
+		{"new", "user likes brief replies"},
+	} {
+		age := time.Duration(3-i) * time.Hour
+		db.Set(MemoryFactsTable, factDBKey(ns, n.id), MemoryFact{Namespace: ns, ID: n.id, Note: n.note,
+			Created: now.Add(-age), Updated: now.Add(-age)})
+	}
+}
+
+// A review plans and changes nothing; its judge sees each note's date and
+// today's, and is asked for reasons. Proposals come back by ID with the text
+// judged, and a note proposed for a merge is not also proposed for dropping.
+func TestAReviewProposesWithoutChangingAnything(t *testing.T) {
+	db := memDB(t)
+	ns := "agent:x"
+	seedTidy(db, ns)
+	var prompt string
+	chat := func(ctx context.Context, msgs []Message, opts ...ChatOption) (*Response, error) {
+		prompt = msgs[0].Content
+		return &Response{Content: `{"drop": [{"n": 1, "why": "the trip is over"}, {"n": 2, "why": "dup"}],
+			"merge": [{"keep": "user wants short answers", "replace": [2, 3], "why": "same preference"}]}`}, nil
+	}
+	plan, err := PlanFactSweep(context.Background(), db, ns, chat, true)
+	if err != nil {
+		t.Fatalf("plan: %v", err)
+	}
+	if !strings.Contains(prompt, "(saved ") || !strings.Contains(prompt, "Today is ") || !strings.Contains(prompt, `"why"`) {
+		t.Errorf("a review's judge was not shown dates or asked why:\n%s", prompt)
+	}
+	if plan.Read != 3 || len(plan.Drop) != 1 || plan.Drop[0].ID != "old" || plan.Drop[0].Why != "the trip is over" ||
+		plan.Drop[0].Note != "user is flying to the conference on March 3" {
+		t.Errorf("drops = %+v, want only the old note with its reason", plan.Drop)
+	}
+	if len(plan.Merge) != 1 || len(plan.Merge[0].Sources) != 2 || plan.Merge[0].Sources[0].ID != "mid" ||
+		plan.Merge[0].Sources[1].ID != "new" || plan.Merge[0].Why != "same preference" {
+		t.Errorf("merges = %+v", plan.Merge)
+	}
+	if n := len(ListMemoryFacts(db, ns)); n != 3 {
+		t.Errorf("planning changed the store: %d notes live, want 3", n)
+	}
+
+	// The automatic sweep's judge is asked the narrow question, without dates.
+	if _, err := PlanFactSweep(context.Background(), db, ns, chat, false); err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(prompt, "(saved ") || !strings.Contains(prompt, "CONSERVATIVELY") {
+		t.Errorf("the automatic sweep's prompt changed:\n%s", prompt)
+	}
+}
+
+// A judge that fails, or answers what cannot be read, is an error: a person
+// waiting on Tidy is told it did not finish, not that nothing was stale.
+func TestAReviewWhoseJudgeFailsSaysSo(t *testing.T) {
+	db := memDB(t)
+	ns := "agent:x"
+	seedTidy(db, ns)
+	if _, err := PlanFactSweep(context.Background(), db, ns, fakeChat("", errors.New("down")), true); err == nil {
+		t.Error("a failed call planned as if nothing were stale")
+	}
+	if _, err := PlanFactSweep(context.Background(), db, ns, fakeChat("not json at all", nil), true); err == nil {
+		t.Error("an unreadable answer planned as if nothing were stale")
+	}
+	if _, err := PlanFactSweep(context.Background(), db, ns, nil, true); err == nil {
+		t.Error("no model planned as if nothing were stale")
+	}
+}
+
+// Applying carries out what was proposed, retiring as a sweep does, and
+// leaves whole any proposal whose notes changed after the check: the
+// judgement was about the text it read.
+func TestApplyingLeavesWhatChangedSinceTheCheck(t *testing.T) {
+	db := memDB(t)
+	ns := "agent:x"
+	seedTidy(db, ns)
+	plan := FactSweepPlan{
+		Drop: []factSweepItem{{ID: "old", Note: "user is flying to the conference on March 3"}},
+		Merge: []factSweepMerge{{Keep: "user wants short answers", Sources: []factSweepItem{
+			{ID: "mid", Note: "user prefers short answers"}, {ID: "new", Note: "user likes brief replies"}}}},
+	}
+	// The person edits one merge source after the check.
+	var mid MemoryFact
+	db.Get(MemoryFactsTable, factDBKey(ns, "mid"), &mid)
+	mid.Note = "user prefers short answers, except for code"
+	db.Set(MemoryFactsTable, factDBKey(ns, "mid"), mid)
+
+	removed, merged, skipped := plan.Apply(db, ns)
+	if removed != 1 || merged != 0 || skipped != 1 {
+		t.Fatalf("removed=%d merged=%d skipped=%d, want 1 0 1", removed, merged, skipped)
+	}
+	f, ok := GetMemoryFactByID(db, ns, "old")
+	if !ok || f.Reason != provenance.RetireSwept {
+		t.Errorf("the dropped note was not retired as swept: %+v", f)
+	}
+	for _, id := range []string{"mid", "new"} {
+		if f, ok := GetMemoryFactByID(db, ns, id); !ok || f.Retired() {
+			t.Errorf("%s was retired by a merge whose other note had changed", id)
+		}
+	}
+
+	// Unchanged, the merge goes through.
+	plan.Merge[0].Sources[0].Note = mid.Note
+	if _, merged, skipped := (FactSweepPlan{Merge: plan.Merge}).Apply(db, ns); merged != 1 || skipped != 0 {
+		t.Fatalf("merged=%d skipped=%d, want 1 0", merged, skipped)
+	}
+	live := ListMemoryFacts(db, ns)
+	if len(live) != 1 || live[0].Note != "user wants short answers" {
+		t.Errorf("live after merge = %+v", live)
+	}
+}
+
+// A merge is applied whole or not at all: with one of three notes changed,
+// the other two are not combined without it.
+func TestAMergeWithOneNoteChangedIsLeftWhole(t *testing.T) {
+	db := memDB(t)
+	ns := "agent:x"
+	seedTidy(db, ns)
+	var srcs []factSweepItem
+	for _, f := range ListMemoryFacts(db, ns) {
+		srcs = append(srcs, factSweepItem{ID: f.ID, Note: f.Note})
+	}
+	srcs[0].Note = "what the note said before it was edited"
+	_, merged, skipped := FactSweepPlan{Merge: []factSweepMerge{{Keep: "all three", Sources: srcs}}}.Apply(db, ns)
+	if merged != 0 || skipped != 1 || len(ListMemoryFacts(db, ns)) != 3 {
+		t.Fatalf("merged=%d skipped=%d live=%d, want 0 1 3", merged, skipped, len(ListMemoryFacts(db, ns)))
+	}
+}

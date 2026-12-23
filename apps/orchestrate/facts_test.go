@@ -323,3 +323,154 @@ func TestAPinnedNoteOnAFlaggedTurnIsJudged(t *testing.T) {
 		t.Errorf("judged off a flagged, scanning turn: %q", judged)
 	}
 }
+
+// tidyCall sends one request to an agent's Tidy route and reads its status.
+func tidyCall(t *testing.T, app *OrchestrateApp, user, agentID string, ctx context.Context, body any) (int, tidyStatus) {
+	t.Helper()
+	method, payload := http.MethodGet, ""
+	if body != nil {
+		b, _ := json.Marshal(body)
+		method, payload = http.MethodPost, string(b)
+	}
+	r := httptest.NewRequest(method, "/api/agents/"+agentID+"/tidy", strings.NewReader(payload)).WithContext(ctx)
+	r.Header.Set("Content-Type", "application/json")
+	w := httptest.NewRecorder()
+	routed(app)(w, asUser(r, user))
+	var st tidyStatus
+	json.Unmarshal(w.Body.Bytes(), &st)
+	return w.Code, st
+}
+
+// tidyAgent saves an agent with three distinct notes, and forgets its Tidy
+// when the test ends (the jobs are kept in memory, across tests).
+func tidyAgent(t *testing.T, udb Database, user, agentID string) {
+	t.Helper()
+	if _, err := saveAgent(udb, AgentRecord{ID: agentID, Name: "Wren " + agentID, Owner: user, OrchestratorPrompt: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, n := range []string{"user's standup is at 09:30", "user is flying out on March 3", "user prefers tea"} {
+		StoreMemoryFactP(udb, factsNamespace(agentID), n, FactWritePolicy{By: "agent"})
+	}
+	t.Cleanup(func() {
+		tidyMu.Lock()
+		delete(tidyJobs, tidyKey(user, agentID))
+		tidyMu.Unlock()
+	})
+}
+
+// waitTidy polls the route until the Tidy is no longer running.
+func waitTidy(t *testing.T, app *OrchestrateApp, user, agentID string) tidyStatus {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for time.Now().Before(deadline) {
+		if _, st := tidyCall(t, app, user, agentID, context.Background(), nil); st.State != "running" {
+			return st
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	t.Fatal("Tidy still running after 5s")
+	return tidyStatus{}
+}
+
+// Tidy runs off the request that started it (the page closing does not stop
+// it), a later page finds it still running, its proposals wait for the
+// owner, and only what the owner ticked is taken out.
+func TestTidyProposesAndTakesOutOnlyWhatIsTicked(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	tidyAgent(t, udb, user, "tidy-a")
+	release := make(chan struct{})
+	app.LLM = &FakeLLM{Turns: []FakeTurn{{Wait: release, Content: `{"drop": [
+		{"n": 1, "why": "first"}, {"n": 2, "why": "second"}, {"n": 3, "why": "third"}], "merge": []}`}}}
+
+	reqCtx, closePage := context.WithCancel(context.Background())
+	if code, st := tidyCall(t, app, user, "tidy-a", reqCtx, map[string]any{"action": "start"}); code != http.StatusOK || st.State != "running" || st.Notes != 3 {
+		t.Fatalf("start: %d %+v", code, st)
+	}
+	closePage()
+	if _, st := tidyCall(t, app, user, "tidy-a", context.Background(), nil); st.State != "running" {
+		t.Fatalf("a page opened mid-run did not find it running: %+v", st)
+	}
+	// Start again mid-run joins the one running; it does not ask the model twice.
+	if _, st := tidyCall(t, app, user, "tidy-a", context.Background(), map[string]any{"action": "start"}); st.State != "running" {
+		t.Fatalf("a second start mid-run: %+v", st)
+	}
+	close(release)
+	st := waitTidy(t, app, user, "tidy-a")
+	if st.State != "ready" || len(st.Drop) != 3 || st.Drop[0].Why != "first" {
+		t.Fatalf("after the check: %+v", st)
+	}
+	if n := app.LLM.(*FakeLLM).Calls(); n != 1 {
+		t.Errorf("the model was asked %d times, want 1", n)
+	}
+	if n := len(ListMemoryFacts(udb, factsNamespace("tidy-a"))); n != 3 {
+		t.Fatalf("the check changed the notes before anyone applied: %d live", n)
+	}
+
+	ticked := st.Drop[1]
+	code, st := tidyCall(t, app, user, "tidy-a", context.Background(), map[string]any{"action": "apply", "drop": []string{ticked.ID}})
+	if code != http.StatusOK || st.State != "applied" || !strings.Contains(st.Outcome, "Took out 1 note") {
+		t.Fatalf("apply: %d %+v", code, st)
+	}
+	live := ListMemoryFacts(udb, factsNamespace("tidy-a"))
+	if len(live) != 2 {
+		t.Fatalf("%d notes live after taking out one of three", len(live))
+	}
+	for _, f := range live {
+		if f.ID == ticked.ID {
+			t.Errorf("the ticked note %q is still live", f.Note)
+		}
+	}
+	if code, _ := tidyCall(t, app, user, "tidy-a", context.Background(), map[string]any{"action": "apply", "drop": []string{live[0].ID}}); code != http.StatusConflict {
+		t.Errorf("a second apply of the same proposals answered %d, want 409", code)
+	}
+}
+
+// Stop ends a running Tidy and nothing changes; a failed check says so.
+func TestTidyStoppedOrFailedChangesNothing(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	tidyAgent(t, udb, user, "tidy-s")
+	release := make(chan struct{})
+	defer close(release)
+	app.LLM = &FakeLLM{Turns: []FakeTurn{{Wait: release, Content: `{"drop": [{"n": 1, "why": "x"}], "merge": []}`}}}
+	tidyCall(t, app, user, "tidy-s", context.Background(), map[string]any{"action": "start"})
+	if _, st := tidyCall(t, app, user, "tidy-s", context.Background(), map[string]any{"action": "stop"}); st.State != "stopped" {
+		t.Fatalf("after stop: %+v", st)
+	}
+	// Stop cancels the model call itself, not just the label: the check
+	// returns while the model is still holding it.
+	select {
+	case <-tidyOf(user, "tidy-s").done:
+	case <-time.After(2 * time.Second):
+		t.Fatal("the model call ran on after Stop")
+	}
+	if st := waitTidy(t, app, user, "tidy-s"); st.State != "stopped" || len(st.Drop) != 0 {
+		t.Fatalf("a stopped Tidy ended as %+v", st)
+	}
+
+	tidyAgent(t, udb, user, "tidy-f")
+	app.LLM = &FakeLLM{Turns: []FakeTurn{{Content: "I would rather not say"}}}
+	tidyCall(t, app, user, "tidy-f", context.Background(), map[string]any{"action": "start"})
+	if st := waitTidy(t, app, user, "tidy-f"); st.State != "failed" || st.Problem == "" {
+		t.Fatalf("an unreadable answer ended as %+v", st)
+	}
+	for _, id := range []string{"tidy-s", "tidy-f"} {
+		if n := len(ListMemoryFacts(udb, factsNamespace(id))); n != 3 {
+			t.Errorf("%s: %d notes live, want all 3", id, n)
+		}
+	}
+}
+
+// Tidy is the owner's: an agent with saved notes switched off has none to
+// tidy, and nobody else's agent is reachable through it.
+func TestTidyOnlyForTheOwnersSavedNotes(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	if _, err := saveAgent(udb, AgentRecord{ID: "tidy-off", Name: "Off", Owner: user, OrchestratorPrompt: "p", DisableExplicit: true}); err != nil {
+		t.Fatal(err)
+	}
+	if code, _ := tidyCall(t, app, user, "tidy-off", context.Background(), map[string]any{"action": "start"}); code != http.StatusConflict {
+		t.Errorf("Tidy on an agent with saved notes off answered %d, want 409", code)
+	}
+	if code, _ := tidyCall(t, app, user, "nobody-has-this", context.Background(), map[string]any{"action": "start"}); code != http.StatusNotFound {
+		t.Errorf("Tidy on an unknown agent answered %d, want 404", code)
+	}
+}

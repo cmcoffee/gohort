@@ -74,6 +74,7 @@ func (T *OrchestrateApp) registerMemoryRoutes() {
 	T.HandleFunc("/api/agents/{id}/facts", T.factsRoute(at))
 	T.HandleFunc("/api/agents/{id}/notes", T.notesRoute(at))
 	T.HandleFunc("/api/agents/{id}/memaudit", T.memoryAuditRoute(at))
+	T.HandleFunc("/api/agents/{id}/tidy", T.tidyRoute(at))
 	T.HandleFunc("/api/agents/{id}/memsearch", T.memorySearchRoute(at))
 	T.HandleFunc("/api/agents/{id}/inferred", T.inferredListRoute(at))
 	T.HandleFunc("/api/agents/{id}/inferred/{item}", T.inferredDeleteRoute(at))
