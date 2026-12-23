@@ -4,6 +4,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/snugforge/kvlite"
@@ -177,5 +178,28 @@ func TestANewEntityThatLooksLikeAnOldOneIsPointedOut(t *testing.T) {
 	}
 	if out := call(link, map[string]any{"subject": "Sam", "relation": "visits", "object": "Samarkand"}); strings.Contains(out, "is new, and") {
 		t.Errorf("a name inside a longer word matched: %s", out)
+	}
+}
+
+// recall_about lists a superseded link as past, with its end date; a link the
+// fade retired did not end, so it is not listed at all.
+func TestAFadedLinkIsNotShownAsAPastRelationship(t *testing.T) {
+	udb := &DBase{Store: kvlite.MemStore()}
+	ns := "agent:a"
+	bob, _ := UpsertGraphEntity(udb, ns, "person", "Bob", nil, nil)
+	acme, _ := UpsertGraphEntity(udb, ns, "org", "Acme", nil, nil)
+	globex, _ := UpsertGraphEntity(udb, ns, "org", "Globex", nil, nil)
+	initech, _ := UpsertGraphEntity(udb, ns, "org", "Initech", nil, nil)
+	LinkGraphEdge(udb, ns, bob.ID, "works_at", acme.ID, "", false)
+	LinkGraphEdge(udb, ns, bob.ID, "works_at", globex.ID, "", true) // Acme becomes past
+	LinkGraphEdgeP(udb, ns, bob.ID, "invested_in", initech.ID, "", false, MemoryProvenance{Source: MemSourceObserved})
+	FadeGraph(udb, ns, time.Now().Add(time.Hour), true)
+
+	out := renderGraphRecall(udb, ns, bob, 1)
+	if !strings.Contains(out, "(past) works at → Acme") {
+		t.Errorf("the superseded link is not listed as past:\n%s", out)
+	}
+	if strings.Contains(strings.ToLower(out), "initech") {
+		t.Errorf("a faded link is listed:\n%s", out)
 	}
 }

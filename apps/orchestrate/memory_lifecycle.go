@@ -42,6 +42,8 @@ const (
 	tuneOpenIdleDays   = "tune_memory_open_idle_days"
 	tuneOpenAnswerDays = "tune_memory_open_answer_days"
 	tuneOpenCloseDays  = "tune_memory_open_close_days"
+	tuneGraphFadeDays  = "tune_memory_graph_fade_days"
+	tuneGraphFadeApply = "tune_memory_graph_fade_apply"
 
 	memoryLifecycleKey = "memory_lifecycle"
 	memoryMovesTable   = "memory_moves"
@@ -73,8 +75,18 @@ func init() {
 		Help:   "An open item nobody has touched for this long closes as not pursued, without being raised in a conversation.",
 		Detail: "Below this age an idle open item is asked about once; past it, asking is more noise than help (a month-old \"pending\" is rarely still live). Closed items can be restored from the agent's Memory panel.",
 		Kind:   KindInt, Default: 30, Min: 0, Max: 365})
+	RegisterTunable(TunableSpec{App: "/orchestrate", Key: tuneGraphFadeDays, Category: "Memory",
+		Label:  "Days before an unmentioned graph link fades (0 = never)",
+		Help:   "A link the graph extraction made, and nothing has mentioned again in this many days, is retired; so is an entity left with no links and no details.",
+		Detail: "A mention in any conversation refreshes a link, so the age is how long since anyone brought it up, not since it was read. Links made by hand with link_entities never fade, nor does an entity with any detail recorded. Each day's retirements are listed in the agent's Memory panel with one Undo.",
+		Kind:   KindInt, Default: 180, Min: 0, Max: 3650})
+	RegisterTunable(TunableSpec{App: "/orchestrate", Key: tuneGraphFadeApply, Category: "Memory",
+		Label:  "Retire faded graph links (off = only log them)",
+		Help:   "Off, the daily pass only writes to the log what it would retire. On, it retires it.",
+		Detail: "Starts off so the counts can be read in the log (lines with \"graph agent=\") before anything changes.",
+		Kind:   KindBool, Default: 0})
 	RegisterMaintenanceFunc("Housekeeping", memoryLifecycleKey, "Age out past events and stale open items",
-		"Runs daily on its own. Moves saved notes about past events into reference memory, closes open items nobody picked back up after being asked, and dates event findings so recall hints stop offering old ones. Every move can be undone from the agent's Memory panel.",
+		"Runs daily on its own. Moves saved notes about past events into reference memory, closes open items nobody picked back up after being asked, dates event findings so recall hints stop offering old ones, and retires graph links nobody has mentioned in months. Every move can be undone from the agent's Memory panel.",
 		runMemoryLifecycle)
 }
 
@@ -97,21 +109,23 @@ func openAnswerFor() time.Duration {
 // memoryMove is one thing the lifecycle moved out of the live notes, kept so
 // the owner can see it and put it back.
 type memoryMove struct {
-	ID      string    `json:"id"`
-	At      time.Time `json:"at"`
-	AgentID string    `json:"agent_id"`
-	Kind    string    `json:"kind"` // "past_event" | "not_pursued" | "expired"
-	FactID  string    `json:"fact_id"`
-	Note    string    `json:"note"`              // the saved note as it was
-	Finding string    `json:"finding,omitempty"` // the reference-memory report a past event became
+	ID      string     `json:"id"`
+	At      time.Time  `json:"at"`
+	AgentID string     `json:"agent_id"`
+	Kind    string     `json:"kind"` // "past_event" | "not_pursued" | "expired" | "graph_faded"
+	FactID  string     `json:"fact_id"`
+	Note    string     `json:"note"`              // the saved note as it was; for graph_faded, what was retired
+	Finding string     `json:"finding,omitempty"` // the reference-memory report a past event became
+	Graph   *GraphFade `json:"graph,omitempty"`   // graph_faded: the keys to put back
 }
 
 // lifecycleTally is what one pass did, for its outcome line.
 type lifecycleTally struct {
 	users, events, closed, expired, dated, threads int
+	faded, wouldFade                               int // graph links + entities retired, or that would be in log-only mode
 }
 
-func (lt lifecycleTally) moved() int { return lt.events + lt.closed + lt.expired }
+func (lt lifecycleTally) moved() int { return lt.events + lt.closed + lt.expired + lt.faded }
 
 // runMemoryLifecycle is the daily pass over every user's agent memory.
 func runMemoryLifecycle(ctx context.Context) int {
@@ -138,8 +152,11 @@ func runMemoryLifecycle(ctx context.Context) int {
 	if ctx.Err() == nil {
 		lt.dated = dateEventFindings(now)
 	}
-	line := fmt.Sprintf("Checked %d users: %d past event(s) moved to reference memory, %d open item(s) closed, %d expired note(s) let go, %d finding(s) dated, %d idle app conversation(s) removed",
-		lt.users, lt.events, lt.closed, lt.expired, lt.dated, lt.threads)
+	line := fmt.Sprintf("Checked %d users: %d past event(s) moved to reference memory, %d open item(s) closed, %d expired note(s) let go, %d finding(s) dated, %d idle app conversation(s) removed, %d graph link(s) and entit(ies) retired",
+		lt.users, lt.events, lt.closed, lt.expired, lt.dated, lt.threads, lt.faded)
+	if lt.wouldFade > 0 {
+		line += fmt.Sprintf(" (graph fading is log-only: %d would be retired)", lt.wouldFade)
+	}
 	if ctx.Err() != nil {
 		line = "Stopped early. " + line
 	}
@@ -230,7 +247,109 @@ func lifecycleForUser(ctx context.Context, user string, now time.Time, lt *lifec
 			}
 		}
 	}
+	fadeGraphs(ctx, udb, now, lt)
 	pruneMemoryMoves(udb, now)
+}
+
+// fadeGraphs runs FadeGraph over each of the user's agent graphs. Log-only
+// until tuneGraphFadeApply is on: the line says what would go, so the counts
+// can be read before anything is retired. Applied, each agent's retirements
+// are one move, undone together.
+func fadeGraphs(ctx context.Context, udb Database, now time.Time, lt *lifecycleTally) {
+	days := TuneInt(tuneGraphFadeDays)
+	if days <= 0 {
+		return
+	}
+	apply := TuneBool(tuneGraphFadeApply)
+	for _, ns := range graphNamespaces(udb) {
+		if ctx.Err() != nil {
+			return
+		}
+		agentID := strings.TrimPrefix(ns, "agent:")
+		f := FadeGraph(udb, ns, now.AddDate(0, 0, -days), apply)
+		n := len(f.Edges) + len(f.Entities)
+		if n == 0 {
+			continue
+		}
+		summary := graphFadeSummary(udb, ns, f, days)
+		if !apply {
+			lt.wouldFade += n
+			Log("[orchestrate.memory.lifecycle] graph agent=%s would retire (log only): %s", agentID, summary)
+			continue
+		}
+		lt.faded += n
+		recordMemoryMove(udb, memoryMove{AgentID: agentID, Kind: "graph_faded", Note: summary, Graph: &f}, now)
+	}
+}
+
+// graphNamespaces lists the agent graph namespaces a user has entities or
+// links in.
+func graphNamespaces(udb Database) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, table := range []string{GraphEntityTable, GraphEdgeTable} {
+		for _, k := range udb.Keys(table) {
+			i := strings.IndexByte(k, '/')
+			if i <= 0 || !strings.HasPrefix(k, "agent:") {
+				continue
+			}
+			if ns := k[:i]; !seen[ns] {
+				seen[ns] = true
+				out = append(out, ns)
+			}
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// graphFadeSummary says in words what a fade retired: counts, then the first
+// few links as sentences ("Bob works at Acme"), for the Memory panel and the
+// log. Names come from the stored records, retired or not.
+func graphFadeSummary(udb Database, ns string, f GraphFade, days int) string {
+	name := func(id string) string {
+		var e GraphEntity
+		if udb.Get(GraphEntityTable, ns+"/"+id, &e) && e.Name != "" {
+			return e.Name
+		}
+		if i := strings.IndexByte(id, ':'); i >= 0 {
+			return id[i+1:]
+		}
+		return id
+	}
+	var parts []string
+	if n := len(f.Edges); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d link%s", n, plural2(n, "", "s")))
+	}
+	if n := len(f.Entities); n > 0 {
+		parts = append(parts, fmt.Sprintf("%d entit%s", n, plural2(n, "y", "ies")))
+	}
+	out := strings.Join(parts, " and ") + fmt.Sprintf(" not mentioned in %d days", days)
+	const shown = 5
+	var eg []string
+	for i, k := range f.Edges {
+		if i == shown {
+			eg = append(eg, fmt.Sprintf("and %d more", len(f.Edges)-shown))
+			break
+		}
+		t := strings.SplitN(strings.TrimPrefix(k, ns+"/"), "|", 3)
+		if len(t) == 3 {
+			eg = append(eg, name(t[0])+" "+strings.ReplaceAll(t[1], "_", " ")+" "+name(t[2]))
+		}
+	}
+	if len(eg) == 0 {
+		for i, k := range f.Entities {
+			if i == shown {
+				eg = append(eg, fmt.Sprintf("and %d more", len(f.Entities)-shown))
+				break
+			}
+			eg = append(eg, name(strings.TrimPrefix(k, ns+"/")))
+		}
+	}
+	if len(eg) > 0 {
+		out += ": " + strings.Join(eg, "; ")
+	}
+	return out
 }
 
 // pastTenseFinding rewrites an event note as one dated past-tense sentence,
@@ -445,6 +564,18 @@ func undoMemoryMove(udb Database, agentID, moveID string) error {
 		return fmt.Errorf("no such move")
 	}
 	ns := factsNamespace(agentID)
+	if m.Kind == "graph_faded" {
+		n := 0
+		if m.Graph != nil {
+			n = m.Graph.Restore(udb, ns)
+		}
+		udb.Unset(memoryMovesTable, moveID)
+		if n == 0 {
+			return fmt.Errorf("nothing from this move is still kept, so nothing was put back")
+		}
+		Log("[orchestrate.memory.lifecycle] agent=%s undid graph_faded: %d put back", agentID, n)
+		return nil
+	}
 	f, ok := GetMemoryFactByID(udb, ns, m.FactID)
 	if !ok {
 		udb.Unset(memoryMovesTable, moveID)

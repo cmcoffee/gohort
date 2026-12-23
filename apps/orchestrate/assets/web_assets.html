@@ -3465,7 +3465,7 @@
         movesWrap.appendChild(movesTitle);
         var movesIntro = document.createElement('p');
         movesIntro.style.cssText = 'margin:0 0 0.5rem;color:var(--text-mute);font-size:0.83rem';
-        movesIntro.textContent = 'Past events moved to reference memory, where search still finds them, and open items closed after going unanswered. Undo puts one back in the saved notes.';
+        movesIntro.textContent = 'What the daily housekeeping took out: past events moved to reference memory, where search still finds them, open items closed after going unanswered, notes whose end date passed, and graph links nobody mentioned in months. Undo puts one back.';
         movesWrap.appendChild(movesIntro);
         var movesList = document.createElement('div');
         movesList.style.cssText = 'display:flex;flex-direction:column;gap:0.45rem';
@@ -3475,7 +3475,7 @@
           movesList.innerHTML = '';
           if (!moves || !moves.length) { movesWrap.style.display = 'none'; return; }
           movesWrap.style.display = '';
-          movesTitle.textContent = 'Moved out of saved notes (' + moves.length + ')';
+          movesTitle.textContent = 'Moved by daily housekeeping (' + moves.length + ')';
           moves.forEach(function(mv) {
             var row = document.createElement('div');
             row.style.cssText = 'display:flex;gap:0.5rem;align-items:flex-start;border-left:2px solid var(--border);padding-left:0.55rem';
@@ -3484,11 +3484,18 @@
             var what = document.createElement('div');
             what.style.cssText = 'font-size:0.78rem;font-weight:600;color:var(--text)';
             var when = mv.at ? new Date(mv.at).toLocaleDateString() : '';
-            what.textContent = (mv.kind === 'past_event' ? 'Past event, moved to reference memory' : 'Open item, closed as not pursued') + (when ? ' - ' + when : '');
+            var kinds = {
+              past_event: 'Past event, moved to reference memory',
+              not_pursued: 'Open item, closed as not pursued',
+              expired: 'Note past its end date, let go',
+              graph_faded: 'Graph memory, retired for going unmentioned'
+            };
+            what.textContent = (kinds[mv.kind] || 'Moved') + (when ? ' - ' + when : '');
             meta.appendChild(what);
             var q = document.createElement('div');
             q.style.cssText = 'font-size:0.78rem;color:var(--text);opacity:0.85;white-space:pre-wrap;word-break:break-word;margin-top:0.15rem';
-            q.textContent = '“' + (mv.note || '') + '”';
+            // A note is quoted as it was; a graph move's text is a summary.
+            q.textContent = mv.kind === 'graph_faded' ? (mv.note || '') : '“' + (mv.note || '') + '”';
             meta.appendChild(q);
             row.appendChild(meta);
             var undo = document.createElement('button');
@@ -3496,7 +3503,7 @@
             undo.className = 'ui-row-btn compact';
             undo.style.cssText = 'font-size:0.78rem;padding:0.25rem 0.5rem;min-width:0;flex:0 0 auto';
             undo.textContent = 'Undo';
-            undo.title = 'Put it back in the saved notes';
+            undo.title = mv.kind === 'graph_faded' ? 'Put these back in the graph' : 'Put it back in the saved notes';
             undo.addEventListener('click', function() {
               undo.disabled = true;
               undo.textContent = 'Undoing...';

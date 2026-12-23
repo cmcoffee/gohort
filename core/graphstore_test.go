@@ -2,10 +2,12 @@ package core
 
 import (
 	"fmt"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/cmcoffee/gohort/core/provenance"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -547,5 +549,142 @@ func TestAGraphWriteReloadsOnlyItsOwnNamespace(t *testing.T) {
 	UpsertGraphEntity(other, "agent:x", "person", "Lee", nil, nil)
 	if _, ok := FindGraphEntity(db, "agent:x", "Lee"); !ok {
 		t.Error("a write through another handle onto the same rows was not seen")
+	}
+}
+
+// seedFade writes a small graph straight to the store, dated: links and
+// entities untouched for a year beside ones from last week, a hand-made link,
+// a detail, and a superseded link kept as history.
+func seedFade(t *testing.T, db Database, ns string) (old, recent time.Time) {
+	t.Helper()
+	now := time.Now()
+	old, recent = now.AddDate(-1, 0, 0), now.AddDate(0, 0, -7)
+	ent := func(id, name string, at time.Time, attrs map[string]string) {
+		db.Set(GraphEntityTable, graphEntityKey(ns, id), GraphEntity{Namespace: ns, ID: id, Kind: "person", Name: name,
+			Attrs: attrs, Created: at, Updated: at})
+	}
+	edge := func(from, rel, to string, at time.Time, p MemoryProvenance) {
+		e := GraphEdge{Namespace: ns, From: from, Rel: rel, To: to, Created: at, Updated: at}
+		e.MemoryProvenance = p
+		db.Set(GraphEdgeTable, graphEdgeKey(ns, from, rel, to), e)
+	}
+	for _, id := range []string{"bob", "acme", "carol", "frank", "dave", "hank", "ivy"} {
+		ent(id, strings.ToUpper(id[:1])+id[1:], old, nil)
+	}
+	ent("gina", "Gina", recent, nil)
+	ent("tea", "Tea", old, nil)
+	ent("erin", "Erin", recent, nil)
+	ent("joe", "Joe", old, map[string]string{"role": "landlord"})
+	observed := MemoryProvenance{Source: MemSourceObserved}
+	edge("bob", "works_at", "acme", old, observed)           // extracted, a year untouched: fades
+	edge("carol", "knows", "frank", old, MemoryProvenance{}) // hand-made: never fades
+	edge("gina", "likes", "tea", recent, observed)           // mentioned last week
+	hist := observed
+	hist.Reason, hist.RetiredAt = RetireSuperseded, recent
+	edge("hank", "lived_in", "ivy", old, hist) // history recall still names
+	spent := observed
+	spent.Reason, spent.RetiredAt = provenance.RetireSwept, now.AddDate(-2, 0, 0)
+	edge("gone", "was", "away", old, spent) // retired past retention
+	return old, recent
+}
+
+// The daily fade retires an extracted link nobody mentioned since the cutoff,
+// then any entity it leaves with nothing; a hand-made link, a recent mention,
+// a detail and the ends of a kept past relationship all stay. Log-only
+// writes nothing.
+func TestTheGraphFadeRetiresOnlyWhatNobodyMentioned(t *testing.T) {
+	db := memDB(t)
+	ns := "agent:x"
+	seedFade(t, db, ns)
+	before := time.Now().AddDate(0, 0, -180)
+
+	shadow := FadeGraph(db, ns, before, false)
+	wantEdges := []string{graphEdgeKey(ns, "bob", "works_at", "acme")}
+	wantEnts := []string{graphEntityKey(ns, "acme"), graphEntityKey(ns, "bob"), graphEntityKey(ns, "dave")}
+	if !reflect.DeepEqual(shadow.Edges, wantEdges) || !reflect.DeepEqual(shadow.Entities, wantEnts) || shadow.Pruned != 0 {
+		t.Fatalf("log-only fade = %+v\nwant edges %v entities %v", shadow, wantEdges, wantEnts)
+	}
+	if _, ok := GetGraphEntity(db, ns, "bob"); !ok || len(GraphEdgesFrom(db, ns, "bob")) != 1 {
+		t.Fatal("log-only fade changed the graph")
+	}
+	var spent GraphEdge
+	if !db.Get(GraphEdgeTable, graphEdgeKey(ns, "gone", "was", "away"), &spent) {
+		t.Fatal("log-only fade pruned a retired record")
+	}
+
+	applied := FadeGraph(db, ns, before, true)
+	if !reflect.DeepEqual(applied.Edges, wantEdges) || !reflect.DeepEqual(applied.Entities, wantEnts) || applied.Pruned != 1 {
+		t.Fatalf("applied fade = %+v", applied)
+	}
+	if db.Get(GraphEdgeTable, graphEdgeKey(ns, "gone", "was", "away"), &spent) {
+		t.Error("a retired record past retention was kept")
+	}
+	for _, id := range []string{"bob", "acme", "dave"} {
+		if _, ok := GetGraphEntity(db, ns, id); ok {
+			t.Errorf("%s is still live after fading", id)
+		}
+	}
+	if _, ok := FindGraphEntity(db, ns, "Bob"); ok || len(GraphEdgesFrom(db, ns, "bob")) != 0 {
+		t.Error("a faded entity or link still answers a lookup")
+	}
+	for _, id := range []string{"carol", "frank", "gina", "tea", "erin", "joe", "hank", "ivy"} {
+		if _, ok := GetGraphEntity(db, ns, id); !ok {
+			t.Errorf("%s faded and should not have", id)
+		}
+	}
+	if ents, edges := GraphCounts(db, ns); ents != 8 || edges != 2 {
+		t.Errorf("counts after fade = %d entities, %d links; want 8, 2", ents, edges)
+	}
+	// A store that is not an interned handle reads uncached: the same answers.
+	type plainDB struct{ Database }
+	plain := plainDB{db}
+	if ents, edges := GraphCounts(plain, ns); ents != 8 || edges != 2 {
+		t.Errorf("uncached counts after fade = %d entities, %d links; want 8, 2", ents, edges)
+	}
+	if _, ok := GetGraphEntity(plain, ns, "bob"); ok || len(ListGraphEntities(plain, ns)) != 8 {
+		t.Error("an uncached read still sees a faded entity")
+	}
+	// Faded links are not past relationships.
+	for _, e := range RetiredGraphEdgesFrom(db, ns, "bob") {
+		if e.Reason != provenance.RetireSwept {
+			t.Errorf("faded link retired as %v", e.Reason)
+		}
+	}
+}
+
+// Restore puts back exactly what a fade took, with its clock started over so
+// the next pass leaves it; a mention brings a faded entity back on its own.
+func TestAFadedGraphComesBack(t *testing.T) {
+	db := memDB(t)
+	ns := "agent:x"
+	seedFade(t, db, ns)
+	before := time.Now().AddDate(0, 0, -180)
+	f := FadeGraph(db, ns, before, true)
+	if n := f.Restore(db, "agent:other"); n != 0 {
+		t.Errorf("restore under another namespace put back %d", n)
+	}
+	if n := f.Restore(db, ns); n != 4 {
+		t.Fatalf("restored %d, want 4", n)
+	}
+	if _, ok := GetGraphEntity(db, ns, "bob"); !ok || len(GraphEdgesFrom(db, ns, "bob")) != 1 {
+		t.Fatal("restore did not bring bob and his link back")
+	}
+	if again := FadeGraph(db, ns, before, true); len(again.Edges)+len(again.Entities) != 0 {
+		t.Errorf("the next pass took back what was restored: %+v", again)
+	}
+
+	// A mention brings a faded entity back under its own ID, not as a
+	// second "Kim" beside the retired one.
+	kim, _ := UpsertGraphEntity(db, ns, "person", "Kim", nil, nil)
+	FadeGraph(db, ns, time.Now().Add(time.Hour), true) // everything unlinked is "old" now
+	if _, ok := GetGraphEntity(db, ns, kim.ID); ok {
+		t.Fatal("Kim should have faded")
+	}
+	back, _ := UpsertGraphEntity(db, ns, "person", "Kim", nil, nil)
+	if back.ID != kim.ID {
+		t.Errorf("a mention made %q beside the faded %q", back.ID, kim.ID)
+	}
+	if got, ok := FindGraphEntity(db, ns, "Kim"); !ok || got.ID != kim.ID {
+		t.Error("a mention did not bring the faded entity back")
 	}
 }

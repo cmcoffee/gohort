@@ -364,3 +364,68 @@ func TestAFindingSavedWithOutsideContentInViewIsMarked(t *testing.T) {
 		t.Error("nothing to mark is nothing marked")
 	}
 }
+
+// Graph fading starts log-only: the pass counts what it would retire and
+// changes nothing. Switched on, it retires the same, records one move that
+// says what in words, and Undo on the Memory panel puts it all back. A fade
+// age of 0 turns it off.
+func TestTheGraphFadeLogsFirstThenRetiresWithAnUndo(t *testing.T) {
+	app, req, udb := authedApp(t)
+	prev := orchestrateBaseDB
+	orchestrateBaseDB = app.DB
+	t.Cleanup(func() { orchestrateBaseDB = prev })
+	if _, err := saveAgent(udb, AgentRecord{ID: "agent-1", Owner: "alice", Name: "Helper", OrchestratorPrompt: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	ns := factsNamespace("agent-1")
+	bob, _ := UpsertGraphEntity(udb, ns, "person", "Bob", nil, nil)
+	acme, _ := UpsertGraphEntity(udb, ns, "org", "Acme", nil, nil)
+	LinkGraphEdgeP(udb, ns, bob.ID, "works_at", acme.ID, "", false, MemoryProvenance{Source: MemSourceObserved})
+	later := time.Now().AddDate(1, 0, 0) // a year on, nobody having mentioned them
+
+	var lt lifecycleTally
+	fadeGraphs(context.Background(), udb, later, &lt)
+	if lt.wouldFade != 3 || lt.faded != 0 || len(listMemoryMoves(udb, "agent-1")) != 0 {
+		t.Fatalf("log-only pass: would=%d faded=%d moves=%d", lt.wouldFade, lt.faded, len(listMemoryMoves(udb, "agent-1")))
+	}
+	if _, ok := GetGraphEntity(udb, ns, bob.ID); !ok {
+		t.Fatal("the log-only pass retired something")
+	}
+
+	tdb := &DBase{Store: kvlite.MemStore()}
+	tdb.Set(WebTable, tuneGraphFadeApply, float64(1))
+	SetTunablesDB(tdb)
+	t.Cleanup(func() { SetTunablesDB(nil) })
+	lt = lifecycleTally{}
+	fadeGraphs(context.Background(), udb, later, &lt)
+	moves := listMemoryMoves(udb, "agent-1")
+	if lt.faded != 3 || len(moves) != 1 || moves[0].Kind != "graph_faded" {
+		t.Fatalf("applied pass: faded=%d moves=%+v", lt.faded, moves)
+	}
+	if want := "1 link and 2 entities not mentioned in 180 days: Bob works at Acme"; moves[0].Note != want {
+		t.Errorf("move says %q, want %q", moves[0].Note, want)
+	}
+	if _, ok := GetGraphEntity(udb, ns, bob.ID); ok {
+		t.Fatal("Bob is still live after the applied pass")
+	}
+
+	w := httptest.NewRecorder()
+	routed(app)(w, req(http.MethodPost, "/api/agents/agent-1/memaudit", map[string]any{"undo": moves[0].ID}))
+	if w.Code != http.StatusOK {
+		t.Fatalf("undo: %d %s", w.Code, w.Body.String())
+	}
+	if _, ok := GetGraphEntity(udb, ns, bob.ID); !ok || len(GraphEdgesFrom(udb, ns, bob.ID)) != 1 {
+		t.Error("undo did not put Bob and his link back")
+	}
+	if len(listMemoryMoves(udb, "agent-1")) != 0 {
+		t.Error("the undone move is still listed")
+	}
+
+	tdb.Set(WebTable, tuneGraphFadeDays, float64(0))
+	InvalidateTunables()
+	lt = lifecycleTally{}
+	fadeGraphs(context.Background(), udb, later.AddDate(5, 0, 0), &lt)
+	if lt.faded+lt.wouldFade != 0 {
+		t.Errorf("a fade age of 0 still faded %d", lt.faded+lt.wouldFade)
+	}
+}

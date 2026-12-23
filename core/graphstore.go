@@ -34,6 +34,8 @@ import (
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cmcoffee/gohort/core/provenance"
 )
 
 // Graph table names. Shared across apps (like MemoryFactsTable) so a future
@@ -94,11 +96,10 @@ type GraphEntity struct {
 	Attrs     map[string]string `json:"attrs,omitempty"`
 	Created   time.Time         `json:"created"`
 	Updated   time.Time         `json:"updated"`
-	// MemoryProvenance is reserved: the graph layer has no hygiene pass (sweep /
-	// eviction / merge) yet, so these fields sit unset. Embedded now so a future
-	// graph-tombstone or entity-staleness pass inherits the same vocabulary as the
-	// fact store rather than inventing a second one. Zero value = live, unknown
-	// origin, never decays; all fields omitempty, so unused adds nothing to the wire.
+	// MemoryProvenance carries retirement: FadeGraph retires an entity left with
+	// no links, no attributes and no mention for months (Reason=RetireSwept), and
+	// live reads leave it out until a mention brings it back or retention
+	// deletes it. Zero value = live; all fields omitempty.
 	MemoryProvenance
 }
 
@@ -216,7 +217,7 @@ func getGraphEntity(db Database, namespace, id string) (GraphEntity, bool) {
 	if db == nil || namespace == "" || id == "" {
 		return GraphEntity{}, false
 	}
-	if db.Get(GraphEntityTable, graphEntityKey(namespace, id), &e) {
+	if db.Get(GraphEntityTable, graphEntityKey(namespace, id), &e) && !e.Retired() {
 		return e, true
 	}
 	return GraphEntity{}, false
@@ -267,8 +268,9 @@ func graphEntitiesShared(db Database, namespace string) []GraphEntity {
 	return loadGraphEntities(db, namespace)
 }
 
-// loadGraphEntities reads a namespace's entities from the store (prefix scan,
-// a decode per entity), sorted by name.
+// loadGraphEntities reads a namespace's live entities from the store (prefix
+// scan, a decode per entity), sorted by name. An entity FadeGraph retired is
+// left out, as a retired edge is.
 func loadGraphEntities(db Database, namespace string) []GraphEntity {
 	prefix := namespace + "/"
 	var out []GraphEntity
@@ -277,7 +279,7 @@ func loadGraphEntities(db Database, namespace string) []GraphEntity {
 			continue
 		}
 		var e GraphEntity
-		if db.Get(GraphEntityTable, k, &e) {
+		if db.Get(GraphEntityTable, k, &e) && !e.Retired() {
 			out = append(out, e)
 		}
 	}
@@ -405,10 +407,10 @@ func UpsertGraphEntity(db Database, namespace, kind, name string, aliases []stri
 
 // enforceGraphEntityCap evicts least-recently-updated entities until the
 // namespace holds at most TunableGraphEntityCap. Eviction is a hard delete
-// (DeleteGraphEntity drops the node's edges with it): the graph deliberately
-// has no retirement for entities — a crowded-out node earns a log line, not a
-// tombstone, because recall_about on a deleted node reads as a clean miss
-// rather than resurfacing stale relationships. ents is the caller's
+// (DeleteGraphEntity drops the node's edges with it): a crowded-out node earns
+// a log line, not a tombstone, because recall_about on a deleted node reads as
+// a clean miss rather than resurfacing stale relationships. (FadeGraph's
+// retirement is the other way out, by age and with an undo.) ents is the caller's
 // already-loaded live list (post-insert) so no second scan is needed. No-op
 // when the cap is 0 (disabled).
 func enforceGraphEntityCap(db Database, namespace string, ents []GraphEntity) {
@@ -807,9 +809,13 @@ func GraphCounts(db Database, namespace string) (entities, edges int) {
 	if db == nil || namespace == "" {
 		return 0, 0
 	}
+	if v := graphViewOf(db, namespace); v != nil {
+		return len(v.ents), len(v.edges)
+	}
 	prefix := namespace + "/"
 	for _, k := range db.Keys(GraphEntityTable) {
-		if strings.HasPrefix(k, prefix) {
+		var e GraphEntity // decode to skip retired entities from the live count
+		if strings.HasPrefix(k, prefix) && db.Get(GraphEntityTable, k, &e) && !e.Retired() {
 			entities++
 		}
 	}
@@ -875,6 +881,114 @@ func RetiredGraphEdgesFrom(db Database, namespace, from string) []GraphEdge {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].RetiredAt.After(out[j].RetiredAt) })
 	return out
+}
+
+// GraphFade is what one FadeGraph pass retired, or would retire, in a
+// namespace: store keys, so Restore can put exactly these back. Pruned counts
+// retired records past retention that the pass deleted; those are gone.
+type GraphFade struct {
+	Edges    []string `json:"edges,omitempty"`
+	Entities []string `json:"entities,omitempty"`
+	Pruned   int      `json:"pruned,omitempty"`
+}
+
+// FadeGraph retires what nobody has mentioned since before: a live edge the
+// extractor wrote (one with a Source; a hand-made link has none and never
+// fades), then an entity left with no live edge, no attribute and no mention.
+// A mention refreshes Updated on both, so the age is "not mentioned since",
+// not "not read". An entity named by a superseded edge stays, so recall can
+// still name both ends of a past relationship. Retired records past retention
+// (TunableFactTombstoneDays, as for notes) are deleted. With apply false
+// nothing is written, and the result says what would have been.
+func FadeGraph(db Database, namespace string, before time.Time, apply bool) GraphFade {
+	var fade GraphFade
+	namespace = strings.TrimSpace(namespace)
+	if db == nil || namespace == "" {
+		return fade
+	}
+	now := time.Now()
+	days := TuneInt(TunableFactTombstoneDays)
+	spent := func(p MemoryProvenance) bool {
+		return days <= 0 || p.RetiredAt.Before(now.AddDate(0, 0, -days))
+	}
+	prefix := namespace + "/"
+	linked := map[string]bool{}
+	for _, k := range db.Keys(GraphEdgeTable) {
+		var e GraphEdge
+		if !strings.HasPrefix(k, prefix) || !db.Get(GraphEdgeTable, k, &e) {
+			continue
+		}
+		if e.Retired() {
+			if apply && spent(e.MemoryProvenance) {
+				graphDel(db, namespace, GraphEdgeTable, k)
+				fade.Pruned++
+			} else if e.Reason == RetireSuperseded {
+				linked[e.From], linked[e.To] = true, true
+			}
+			continue
+		}
+		if e.Source == MemSourceUnknown || !graphStamp(e.Updated, e.Created).Before(before) {
+			linked[e.From], linked[e.To] = true, true
+			continue
+		}
+		fade.Edges = append(fade.Edges, k)
+		if apply {
+			e.Reason, e.RetiredAt = provenance.RetireSwept, now
+			graphPut(db, namespace, GraphEdgeTable, k, e)
+		}
+	}
+	for _, k := range db.Keys(GraphEntityTable) {
+		var e GraphEntity
+		if !strings.HasPrefix(k, prefix) || !db.Get(GraphEntityTable, k, &e) {
+			continue
+		}
+		if e.Retired() {
+			if apply && spent(e.MemoryProvenance) {
+				graphDel(db, namespace, GraphEntityTable, k)
+				fade.Pruned++
+			}
+			continue
+		}
+		if linked[e.ID] || len(e.Attrs) > 0 || !graphStamp(e.Updated, e.Created).Before(before) {
+			continue
+		}
+		fade.Entities = append(fade.Entities, k)
+		if apply {
+			e.Reason, e.RetiredAt = provenance.RetireSwept, now
+			graphPut(db, namespace, GraphEntityTable, k, e)
+		}
+	}
+	sort.Strings(fade.Edges)
+	sort.Strings(fade.Entities)
+	return fade
+}
+
+// Restore puts back what a FadeGraph pass retired in namespace, if it is
+// still there and still retired by the fade, and starts its clock over so the
+// next pass does not take it again. Returns how many came back.
+func (f GraphFade) Restore(db Database, namespace string) (restored int) {
+	namespace = strings.TrimSpace(namespace)
+	if db == nil || namespace == "" {
+		return 0
+	}
+	now, prefix := time.Now(), namespace+"/"
+	for _, k := range f.Edges {
+		var e GraphEdge
+		if strings.HasPrefix(k, prefix) && db.Get(GraphEdgeTable, k, &e) && e.Reason == provenance.RetireSwept {
+			e.Reason, e.RetiredAt, e.Updated = RetireLive, time.Time{}, now
+			graphPut(db, namespace, GraphEdgeTable, k, e)
+			restored++
+		}
+	}
+	for _, k := range f.Entities {
+		var e GraphEntity
+		if strings.HasPrefix(k, prefix) && db.Get(GraphEntityTable, k, &e) && e.Reason == provenance.RetireSwept {
+			e.Reason, e.RetiredAt, e.Updated = RetireLive, time.Time{}, now
+			graphPut(db, namespace, GraphEntityTable, k, e)
+			restored++
+		}
+	}
+	return restored
 }
 
 // --- small local helpers (no strconv dependency, matching factstore style) ---

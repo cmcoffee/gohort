@@ -520,7 +520,12 @@ func renderGraphRecall(db Database, ns string, e GraphEntity, depth int) string 
 	}
 	// Past (superseded) relationships — a corrected single-valued relation keeps a
 	// validity window so recall can distinguish "used to" from "currently."
+	// Only those: a link the daily pass retired for going unmentioned did not
+	// end, nobody brought it up, and "(past) ... until" would say it ended.
 	for _, ed := range RetiredGraphEdgesFrom(db, ns, e.ID) {
+		if ed.Reason != RetireSuperseded {
+			continue
+		}
 		line := fmt.Sprintf("- (past) %s → %s", strings.ReplaceAll(ed.Rel, "_", " "), graphEndName(db, ns, ed.To))
 		if !ed.RetiredAt.IsZero() {
 			line += " (until " + ed.RetiredAt.Format("2006-01-02") + ")"
