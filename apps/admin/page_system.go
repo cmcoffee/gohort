@@ -23,9 +23,14 @@ func (a *AdminApp) systemSections() []ui.Section {
 				Pairs: []ui.DisplayPair{
 					{Label: "TLS enabled", Field: "tls_enabled"},
 					{Label: "TLS self-signed", Field: "tls_self_signed"},
-					{Label: "Auth enabled", Field: "auth_enabled"},
+					// Says what it measures: true once any account exists,
+					// and with none every page opens without signing in.
+					{Label: "Sign-in required", Field: "auth_enabled"},
 					{Label: "User count", Field: "user_count"},
-					{Label: "Active sessions", Field: "active_sessions"},
+					// Agent turns, runs and queued jobs going now, the top
+					// bar's live list; not who is signed in. "Active
+					// sessions" read as signed-in people, so 0 looked wrong.
+					{Label: "Running now", Field: "active_sessions"},
 					{Label: "Public signup", Field: "allow_signup"},
 					// What is confining LLM-issued shell commands on this
 					// host. Sits in System Status rather than behind a

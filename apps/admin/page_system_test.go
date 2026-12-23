@@ -104,3 +104,24 @@ func TestANewTeamComesFromADialog(t *testing.T) {
 	}
 	t.Fatal("no Teams section")
 }
+
+// System Status names what each figure measures. "Auth enabled" is whether
+// any account exists, so whether pages ask anyone to sign in; "Active
+// sessions" counted the runs going now, and read as signed-in people, so a
+// busy admin saw 0 and took it for a fault.
+func TestSystemStatusSaysWhatItCounts(t *testing.T) {
+	a := &AdminApp{}
+	dp, ok := a.systemSections()[0].Body.(ui.DisplayPanel)
+	if !ok {
+		t.Fatal("System Status is not the first section's display")
+	}
+	got := map[string]string{}
+	for _, p := range dp.Pairs {
+		got[p.Field] = p.Label
+	}
+	for field, want := range map[string]string{"auth_enabled": "Sign-in required", "active_sessions": "Running now"} {
+		if got[field] != want {
+			t.Errorf("%s is labelled %q, want %q", field, got[field], want)
+		}
+	}
+}
