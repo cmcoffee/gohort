@@ -368,6 +368,14 @@ func (pr *planRun) assemblePrompt() {
 			t.cortexReports = cortexContextLines(t.udb, t.agent.ID)
 		}
 	}
+	// The tracked plan, as it is stored. Kept like the blocks above, so a
+	// change to it, or its last copy falling out of the history window,
+	// puts it on the person's message again (conversationPlanBlock).
+	if t.agent.WorkPlan && t.session != nil {
+		if block := pr.standing.block(standingPlan, conversationPlanBlock(t.session.WorkPlan)); block != "" {
+			pr.sys += "\n\n" + block
+		}
+	}
 	// (credentialFirstGuidance is Builder-persona territory now: the
 	// credential-draft tools were pulled from the non-Builder catalog — see the
 	// tool-count note at the tool_def append below — so the 4K guidance block

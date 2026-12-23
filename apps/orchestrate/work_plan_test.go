@@ -8,6 +8,8 @@ package orchestrate
 
 import (
 	"context"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -242,5 +244,149 @@ func TestATodoListSaysWhereItIs(t *testing.T) {
 	p = planProgress([]PlanCardStep{{Title: "a", Status: "pending"}, {Title: "b", Status: "in_progress"}})
 	if p["label"] != "b" {
 		t.Errorf("the step under way is not named: %v", p)
+	}
+}
+
+// twoStepPlan is a plan with its first step done and its second to do.
+func twoStepPlan(t *testing.T) *WorkPlan {
+	t.Helper()
+	p := &WorkPlan{}
+	if err := p.SetSteps([]string{"read the logs", "check the config"}, []string{"what failed", "whether the port is set"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := p.RecordFindings(1, "the disk filled at 02:10"); err != nil {
+		t.Fatal(err)
+	}
+	return p
+}
+
+// The plan as the agent reads it: what each done step found, what each open
+// one is for, and nothing once none of it is left to do.
+func TestThePlanViewCarriesWhatEachStepFound(t *testing.T) {
+	p := twoStepPlan(t)
+	view := conversationPlanBlock(p)
+	for _, want := range []string{"1 of 2 steps done", "1. [done] read the logs: the disk filled at 02:10", "2. [pending] check the config: whether the port is set"} {
+		if !strings.Contains(view, want) {
+			t.Errorf("the plan view is missing %q:\n%s", want, view)
+		}
+	}
+	if conversationPlanBlock(nil) != "" || conversationPlanBlock(&WorkPlan{}) != "" {
+		t.Error("no plan, or one never set, has nothing to show")
+	}
+	p.RecordFindings(2, "it was")
+	if got := conversationPlanBlock(p); got != "" {
+		t.Errorf("a finished plan is not carried into every turn after it:\n%s", got)
+	}
+}
+
+// The plan rides each turn as a kept block: in a new conversation's system
+// prompt, and on the person's message when it has changed since, so a step
+// late in the work reads what the early steps found and not a summary of it.
+func TestEachTurnIsGivenThePlanAsItIsStored(t *testing.T) {
+	T, udb, user := newTestOrchestrate(t)
+	pinRootDB(t)
+	rec, err := saveAgent(udb, AgentRecord{Name: "Planner", Owner: user, OrchestratorPrompt: "You plan.", WorkPlan: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := saveChatSession(udb, ChatSession{ID: "s-plan", AgentID: rec.ID, WorkPlan: twoStepPlan(t)}); err != nil {
+		t.Fatal(err)
+	}
+	fake := &FakeLLM{Turns: []FakeTurn{{Content: "Noted.", Repeat: true}}}
+	T.LLM = fake
+	agent, _ := loadAgent(udb, rec.ID)
+	send := func(msg string) int {
+		from := fake.Calls()
+		body := strings.NewReader(`{"message":"` + msg + `","session_id":"s-plan"}`)
+		T.handleSend(httptest.NewRecorder(), asUser(httptest.NewRequest(http.MethodPost, "/api/send?agent_id="+rec.ID, body), user), udb, user, agent)
+		i := loopCallFor(fake, from, "You plan.", msg)
+		if i < 0 {
+			t.Fatalf("no loop call answered %q", msg)
+		}
+		return i
+	}
+	head := standingNoteHead(standingPlan)
+	last := func(i int) string { m := fake.Sent(i); return m[len(m)-1].Content }
+
+	first := send("Where are we")
+	sys := fake.Config(first).SystemPrompt
+	if !strings.Contains(sys, "the disk filled at 02:10") {
+		t.Fatalf("the first turn's system prompt does not carry the plan:\n%s", sys)
+	}
+
+	// The plan moves between turns, as a wake or the turn's own calls move it.
+	stored, _ := loadChatSession(udb, rec.ID, "s-plan")
+	stored.WorkPlan.SetStatus(2, WorkStepInProgress)
+	saveChatSession(udb, stored)
+	second := send("Keep going")
+	if got := fake.Config(second).SystemPrompt; got != sys {
+		t.Errorf("a plan that moved changed the conversation's system prompt at byte %d", firstDiffAt(sys, got))
+	}
+	if msg := last(second); !strings.Contains(msg, head) || !strings.Contains(msg, "2. [in_progress] check the config") {
+		t.Errorf("the moved plan does not go on the next message:\n%s", msg)
+	}
+	if third := send("And now"); strings.Contains(last(third), head) {
+		t.Error("a plan already given is given again while the conversation still holds it")
+	}
+}
+
+// An agent without a tracked plan is given none, whatever its conversation
+// holds.
+func TestNoPlanViewWithoutTheFlag(t *testing.T) {
+	fr := &fireRun{agent: AgentRecord{ID: "a"}, sess: ChatSession{WorkPlan: twoStepPlan(t)}}
+	if got := fr.conversationPlanView(); got != "" {
+		t.Errorf("an agent with no tracked plan was shown one:\n%s", got)
+	}
+	if got := fr.conversationPlanTools(); got != nil {
+		t.Errorf("an agent with no tracked plan was given its tools: %d", len(got))
+	}
+	fr.agent.WorkPlan = true
+	fr.p.Until = "the build is green"
+	if fr.conversationPlanView() != "" {
+		t.Error("a run with a goal has the task's plan, not the conversation's as well")
+	}
+}
+
+// A wake is a turn in the conversation: a tracked-plan agent woken by a
+// finished background job is shown the plan and can move it, and the move is
+// kept on the stored conversation, card and all.
+func TestAWakeCarriesOnFromTheStoredPlan(t *testing.T) {
+	ff := newFireFixture(t,
+		FakeTurn{ToolCalls: []ToolCall{{ID: "c1", Name: "record_step_findings", Args: map[string]any{"step_id": 2, "findings": "the port was still the old one"}}}},
+		FakeTurn{Content: "Both checks are done.", Repeat: true})
+	a, err := saveAgent(ff.udb, AgentRecord{Name: "Planner", Owner: "u", OrchestratorPrompt: "You plan.", WorkPlan: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	ff.agent = a
+	ff.p.AgentID = a.ID
+	ff.p.Prompt = taskWakeMarker + " The work you started earlier is done: the config check."
+	if _, err := saveChatSession(ff.udb, ChatSession{ID: ff.p.SessionID, AgentID: a.ID, WorkPlan: twoStepPlan(t)}); err != nil {
+		t.Fatal(err)
+	}
+	ff.fire(false)
+
+	shown := false
+	for i := 0; i < ff.llm.Calls(); i++ {
+		if strings.Contains(ff.llm.Config(i).SystemPrompt, "1. [done] read the logs: the disk filled at 02:10") {
+			shown = true
+		}
+	}
+	if !shown {
+		t.Error("the wake was not shown the plan as it is stored")
+	}
+	stored, ok := loadChatSession(ff.udb, a.ID, ff.p.SessionID)
+	if !ok || stored.WorkPlan == nil {
+		t.Fatal("the conversation lost its plan")
+	}
+	if steps := stored.WorkPlan.Snapshot(); len(steps) != 2 || steps[1].Status != WorkStepDone || steps[1].Findings != "the port was still the old one" {
+		t.Errorf("the wake's move to the plan was not kept: %+v", steps)
+	}
+	card := stored.keptPlanCard(stored.WorkPlanCard)
+	if card == nil || len(card.Plan) != 2 || card.Plan[1].Status != "done" {
+		t.Errorf("the plan's card was not kept with it: %+v", card)
+	}
+	if len(stored.Messages) == 0 {
+		t.Error("keeping the plan dropped the wake's own messages")
 	}
 }

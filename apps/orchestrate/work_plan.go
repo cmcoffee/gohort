@@ -17,6 +17,7 @@ import (
 	"fmt"
 	"strings"
 	"sync"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -75,6 +76,96 @@ func (t *chatTurn) workPlanChanged(c WorkPlanChange) {
 	t.session.WorkPlanCard = card
 	t.paintPlanCard(card, planCardSteps(c.Steps), c.Reason)
 	t.saveSession()
+}
+
+// conversationPlanBlock is the tracked plan as the agent reads it, at the
+// start of a turn and on a wake: "" with no plan, or none of it left to do.
+//
+// The plan is stored, and the agent used to see it only in the results of
+// the calls that moved it. Those are what a long conversation trims, so a
+// step late in the work went on a summary of what the early steps found
+// rather than on the findings themselves. Given as it is stored, the record
+// outlasts the trim; on a chat turn it is a kept block (memory.go), so it is
+// given again when it changes or when its last copy falls out of view.
+func conversationPlanBlock(plan *WorkPlan) string {
+	if plan == nil || !plan.IsSet() || plan.Pending() == 0 {
+		return ""
+	}
+	steps := plan.Snapshot()
+	done, _ := planDone(plan)
+	var b strings.Builder
+	fmt.Fprintf(&b, "[YOUR PLAN IN THIS CONVERSATION, as it is stored: %d of %d steps done. Older tool results fall out of what you can see; this does not. What a done step found is what that step established: build on it rather than working it out again.\n", done, len(steps))
+	b.WriteString(planStepLines(steps))
+	b.WriteString("Carry on from the first step not done: mark_step_in_progress, do its work, then record_step_findings or mark_step_blocked. Use revise_plan when what is left no longer fits.]")
+	return b.String()
+}
+
+// conversationPlanView is the plan block a wake's system prompt carries, for
+// an agent that keeps a tracked plan. A run with a goal has the task's plan
+// instead (taskPlanBlock): one plan per run.
+func (fr *fireRun) conversationPlanView() string {
+	if !fr.agent.WorkPlan || fr.p.hasGoal() {
+		return ""
+	}
+	if block := conversationPlanBlock(fr.sess.WorkPlan); block != "" {
+		return "\n\n" + block
+	}
+	return ""
+}
+
+// conversationPlanTools mounts the conversation's tracked plan on a wake, as
+// a chat turn mounts it (workPlanTools). A background job finishing, a wait
+// ending, a schedule firing: each is a turn in the conversation, and a
+// tracked-plan agent woke with neither its plan nor the tools to move it.
+func (fr *fireRun) conversationPlanTools() []AgentToolDef {
+	if !fr.agent.WorkPlan {
+		return nil
+	}
+	if fr.sess.WorkPlan == nil {
+		fr.sess.WorkPlan = &WorkPlan{}
+	}
+	set := WorkPlanTools(WorkPlanToolSpec{
+		Plan:     fr.sess.WorkPlan,
+		PlanID:   "workplan:" + fr.loadSession,
+		OnChange: fr.keepConversationPlan,
+	})
+	return set.All()
+}
+
+// keepConversationPlan writes a wake's change to the plan onto the stored
+// conversation, with its card, under the lock appends take. The stored copy,
+// not the wake's: a message that arrived while the wake ran is kept.
+//
+// The card is chosen as a chat turn chooses it (workPlanChanged): a plan set
+// over a finished one gets a card of its own. It is not drawn live; the page
+// shows it from the stored conversation.
+func (fr *fireRun) keepConversationPlan(c WorkPlanChange) {
+	agentID, sid := fr.p.AgentID, fr.loadSession
+	withSessionAppend(agentID, sid, func() {
+		sess, ok := loadChatSession(fr.udb, agentID, sid)
+		if !ok {
+			sess = fr.sess
+		}
+		sess.WorkPlan = fr.sess.WorkPlan.Copy()
+		card := sess.WorkPlanCard
+		if card == "" {
+			card = c.PlanID
+		}
+		if c.Kind == "set" {
+			if prev := sess.keptPlanCard(card); prev == nil || !planStepsOpen(prev.Plan) {
+				card = "workplan:" + sess.ID + "-" + UUIDv4()[:8]
+			}
+		}
+		sess.WorkPlanCard = card
+		at := time.Now()
+		if prev := sess.keptPlanCard(card); prev != nil && !prev.At.IsZero() {
+			at = prev.At
+		}
+		sess.upsert_ui_block(UIBlock{Type: "orchestrate_plan", ID: card, Plan: planCardSteps(c.Steps), At: at}, nil)
+		if _, err := saveChatSession(fr.udb, sess); err != nil {
+			Log("[orchestrate/scheduled] keeping the plan for session %s: %v", sid, err)
+		}
+	})
 }
 
 // restoreWorkPlanCard re-paints the checklist at the head of a turn that

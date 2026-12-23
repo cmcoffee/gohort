@@ -289,6 +289,16 @@ func taskPlanBlock(p orchUpdatePayload) string {
 	done, _ := planDone(p.Plan)
 	var b strings.Builder
 	fmt.Fprintf(&b, "[THE PLAN FOR THIS TASK, set by its first run and carried from run to run: %d of %d steps done.\n", done, len(steps))
+	b.WriteString(planStepLines(steps))
+	b.WriteString("Pick up at the first step not done: mark_step_in_progress, do its work, then record_step_findings or mark_step_blocked. A step an earlier run left in progress was cut short: do it again. Use revise_plan when what is left no longer fits.]")
+	return b.String()
+}
+
+// planStepLines is a plan's steps as a run is shown them, one line each: what
+// a done step found, why a blocked one stopped, what an open one is for. The
+// same lines for a task's plan and a conversation's.
+func planStepLines(steps []WorkPlanStep) string {
+	var b strings.Builder
 	for _, s := range steps {
 		line := s.WhatToFind
 		switch s.Status {
@@ -299,7 +309,6 @@ func taskPlanBlock(p orchUpdatePayload) string {
 		}
 		fmt.Fprintf(&b, "%d. [%s] %s: %s\n", s.ID, s.Status, s.Title, truncateObs(strings.TrimSpace(line), planStepLineMax))
 	}
-	b.WriteString("Pick up at the first step not done: mark_step_in_progress, do its work, then record_step_findings or mark_step_blocked. A step an earlier run left in progress was cut short: do it again. Use revise_plan when what is left no longer fits.]")
 	return b.String()
 }
 
@@ -310,10 +319,10 @@ var planToolNames = []string{"set_plan", "mark_step_in_progress", "record_step_f
 // planTools mounts the task's plan on this run, for a task with a goal: the
 // plan earlier runs left, or an empty one for the first run to set. Every
 // change to it is written onto the task at once (saveOccurrence).
+//
+// A run with no goal mounts the conversation's tracked plan instead, for an
+// agent that keeps one (conversationPlanTools).
 func (fr *fireRun) planTools() []AgentToolDef {
-	if !fr.p.hasGoal() {
-		return nil
-	}
 	held := map[string]bool{}
 	for _, t := range fr.tools {
 		held[t.Tool.Name] = true
@@ -322,6 +331,9 @@ func (fr *fireRun) planTools() []AgentToolDef {
 		if held[n] {
 			return nil
 		}
+	}
+	if !fr.p.hasGoal() {
+		return fr.conversationPlanTools()
 	}
 	fr.plan = fr.p.Plan
 	if fr.plan == nil {

@@ -178,6 +178,7 @@ const (
 	standingAgents    = "agents"
 	standingTopics    = "topics"
 	standingAvailable = "available" // a dispatched turn's agents and topics, built as one block
+	standingPlan      = "plan"      // the conversation's tracked plan (conversationPlanBlock)
 )
 
 // standingTitles is what a change note calls each block.
@@ -188,6 +189,7 @@ var standingTitles = map[string]string{
 	standingAgents:    "available agents",
 	standingTopics:    "known topics",
 	standingAvailable: "available agents and known topics",
+	standingPlan:      "plan steps",
 }
 
 // standingContext is one turn's view of a conversation's kept blocks.

@@ -1059,6 +1059,9 @@ func (fr *fireRun) prepareLoop() {
 	// Built after the catalog was finalized (prepareInput), unlike the other
 	// dispatch paths, so the catalog's prompt text is added here.
 	fr.sysPrompt += fr.subTurn.dispatchCatalogPrompt()
+	// The conversation's tracked plan, as it is stored, so a wake carries on
+	// from it rather than from what the trimmed history still shows.
+	fr.sysPrompt += fr.conversationPlanView()
 
 	fr.started = time.Now()
 	// Think the SAME way every other surface runs this agent. resolveDispatchThink
