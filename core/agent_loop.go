@@ -708,14 +708,74 @@ func (lr *loopRun) primaryCall(ctx context.Context) {
 	}
 }
 
+// gatesThisRound reports whether this round's texts pass the caller's
+// privacy gate: it goes to the lead and the caller has one (LeadGate).
+func (lr *loopRun) gatesThisRound() bool {
+	return lr.cfg.LeadGate != nil && lr.rs.roundUsedLead
+}
+
 // outgoing is what this round sends: the history, or for a round bound for
-// the lead, what the caller's privacy gate lets through (LeadGate). The
-// worker fallback sends lr.history itself, so it reads the original.
+// the lead, the history with every text through the caller's privacy gate.
+// The worker fallback sends lr.history itself, so it reads the original.
 func (lr *loopRun) outgoing() []Message {
-	if lr.cfg.LeadGate != nil && lr.rs.roundUsedLead {
-		return lr.cfg.LeadGate(lr.history)
+	if !lr.gatesThisRound() {
+		return lr.history
 	}
-	return lr.history
+	return GateMessages(lr.history, lr.cfg.LeadGate)
+}
+
+// GateMessages is msgs with every text passed through gate: each message's
+// text, reasoning, tool results and tool-call arguments. Copied, never
+// changed in place: the caller's record of the conversation keeps what it
+// had. How a privacy gate is applied to a conversation bound for the lead.
+func GateMessages(msgs []Message, gate func(string) string) []Message {
+	out := make([]Message, len(msgs))
+	for i, m := range msgs {
+		m.Content = gate(m.Content)
+		m.Reasoning = gate(m.Reasoning)
+		if len(m.ToolResults) > 0 {
+			trs := make([]ToolResult, len(m.ToolResults))
+			for j, tr := range m.ToolResults {
+				tr.Content = gate(tr.Content)
+				trs[j] = tr
+			}
+			m.ToolResults = trs
+		}
+		if len(m.ToolCalls) > 0 {
+			tcs := make([]ToolCall, len(m.ToolCalls))
+			for j, tc := range m.ToolCalls {
+				if tc.Args != nil {
+					tc.Args, _ = gateArg(tc.Args, gate).(map[string]any)
+				}
+				tcs[j] = tc
+			}
+			m.ToolCalls = tcs
+		}
+		out[i] = m
+	}
+	return out
+}
+
+// gateArg is a tool call's argument with every string in it passed through
+// gate, copied rather than changed in place.
+func gateArg(v any, gate func(string) string) any {
+	switch x := v.(type) {
+	case string:
+		return gate(x)
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, e := range x {
+			out[k] = gateArg(e, gate)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, e := range x {
+			out[i] = gateArg(e, gate)
+		}
+		return out
+	}
+	return v
 }
 
 // First pass: resolve handlers and handle confirmations serially.
@@ -2524,6 +2584,12 @@ func (lr *loopRun) callModel() loopAction {
 	lr.rs.roundUsedLead = false
 	if lr.deescalated == "" && !lr.T.LeadDenied() {
 		lr.rs.roundUsedLead = lr.cfg.wantsLead()
+	}
+	// A round bound for the lead sends the system prompt through the
+	// caller's privacy gate too (LeadGate). Copied: opts is reused every
+	// round, and the worker fallback builds its own from it.
+	if lr.gatesThisRound() && lr.systemPrompt != "" {
+		lr.rs.callOpts = append(append([]ChatOption{}, lr.rs.callOpts...), WithSystemPrompt(lr.cfg.LeadGate(lr.systemPrompt)))
 	}
 	// Round 1 may be running alongside a check on the request
 	// (FirstRoundGate): its call gets a context the check can cancel, and

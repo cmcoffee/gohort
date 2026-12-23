@@ -1307,27 +1307,16 @@ func sentText(msgs []Message) string {
 	return b.String()
 }
 
-// TestALeadRoundSendsWhatTheGateLetsThrough: a round bound for the lead sends
-// what LeadGate returns, on the streamed path and the plain one, for every
-// round and for a round retried after the prompt was refused as too large, while the run's own history keeps the original. A round on the
-// worker, and a lead round handed to the worker when the lead fails, send the
-// history as it is.
+// TestALeadRoundSendsWhatTheGateLetsThrough: every text a round bound for the
+// lead sends (the system prompt, the messages, tool results, tool-call
+// arguments) has been through LeadGate, on the streamed path and the plain
+// one, for every round and for a round retried after the prompt was refused
+// as too large, while the run's own history keeps the original. A round on
+// the worker, and a lead round handed to the worker when the lead fails,
+// send everything as it is.
 func TestALeadRoundSendsWhatTheGateLetsThrough(t *testing.T) {
 	const secret = "hunter2-the-secret"
-	gate := func(msgs []Message) []Message {
-		out := make([]Message, len(msgs))
-		for i, m := range msgs {
-			m.Content = strings.ReplaceAll(m.Content, secret, "[gone]")
-			trs := make([]ToolResult, len(m.ToolResults))
-			for j, tr := range m.ToolResults {
-				tr.Content = strings.ReplaceAll(tr.Content, secret, "[gone]")
-				trs[j] = tr
-			}
-			m.ToolResults = trs
-			out[i] = m
-		}
-		return out
-	}
+	gate := func(text string) string { return strings.ReplaceAll(text, secret, "[gone]") }
 	probe := AgentToolDef{
 		Tool: Tool{Name: "probe", Description: "test tool", Parameters: map[string]ToolParam{"q": {Type: "string", Description: "q"}}},
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
@@ -1338,14 +1327,18 @@ func TestALeadRoundSendsWhatTheGateLetsThrough(t *testing.T) {
 		t.Helper()
 		app, _ := withTierStubs(t, "test.leadgate", func(n int) []ToolCall {
 			if n == 1 || (tooLarge && n == 2) {
-				return []ToolCall{{ID: "1", Name: "probe", Args: map[string]any{"q": "x"}}}
+				return []ToolCall{{ID: "1", Name: "probe", Args: map[string]any{"q": "look up " + secret}}}
 			}
 			return nil
 		})
 		sent = map[string][]string{}
 		for _, llm := range []LLM{app.LLM, app.LeadLLM} {
 			s := llm.(*tierStubLLM)
-			s.onMessages = func(msgs []Message) { sent[s.name] = append(sent[s.name], sentText(msgs)) }
+			var system string
+			s.onOpts = func(opts []ChatOption) { system = applyOpts("", 0, opts).SystemPrompt }
+			s.onMessages = func(msgs []Message) {
+				sent[s.name] = append(sent[s.name], "system: "+system+"\n"+sentText(msgs))
+			}
 			if leadDown && s.name == "lead" {
 				s.err = fmt.Errorf("lead is down")
 			}
@@ -1355,7 +1348,8 @@ func TestALeadRoundSendsWhatTheGateLetsThrough(t *testing.T) {
 				s.errOnce = ErrContextExceeded
 			}
 		}
-		cfg := AgentLoopConfig{TierOverride: tier, Tools: []AgentToolDef{probe}, MaxRounds: 4, LeadGate: gate}
+		cfg := AgentLoopConfig{TierOverride: tier, Tools: []AgentToolDef{probe}, MaxRounds: 4, LeadGate: gate,
+			SystemPrompt: "The vault key is " + secret + "."}
 		if tier == LEAD && leadDown {
 			cfg.TierOverride = TierUnset
 			cfg.ChatOptions = []ChatOption{WithRouteKey("test.leadgate")}
@@ -1379,20 +1373,27 @@ func TestALeadRoundSendsWhatTheGateLetsThrough(t *testing.T) {
 			if strings.Contains(s, secret) {
 				t.Errorf("stream=%v: lead round %d was sent the secret:\n%s", stream, i+1, s)
 			}
-			if !strings.Contains(s, "[gone]") {
-				t.Errorf("stream=%v: lead round %d was not sent the gate's copy:\n%s", stream, i+1, s)
+			if !strings.Contains(s, "[gone]") || !strings.Contains(s, "The vault key is [gone].") {
+				t.Errorf("stream=%v: lead round %d was not sent the gate's copy, system prompt included:\n%s", stream, i+1, s)
 			}
+			if strings.Contains(s, "the probe read [gone]") && !strings.Contains(s, "look up [gone]") {
+				t.Errorf("stream=%v: lead round %d was sent the earlier call's arguments ungated:\n%s", stream, i+1, s)
+			}
+		}
+		if last := sent["lead"][len(sent["lead"])-1]; !strings.Contains(last, "look up [gone]") {
+			t.Errorf("stream=%v: the last lead round should carry the earlier call, gated:\n%s", stream, last)
 		}
 		if !strings.Contains(sentText(transcript), "the probe read "+secret) {
 			t.Errorf("stream=%v: the run's own history must keep the tool's result as it was", stream)
 		}
 	}
 	sent, _ := run(t, WORKER, false, false, false)
-	if len(sent["worker"]) == 0 || !strings.Contains(sent["worker"][len(sent["worker"])-1], "the probe read "+secret) {
+	if len(sent["worker"]) == 0 || !strings.Contains(sent["worker"][len(sent["worker"])-1], "the probe read "+secret) ||
+		!strings.Contains(sent["worker"][0], "The vault key is "+secret) {
 		t.Errorf("a worker round must send the history as it is; got %q", sent["worker"])
 	}
 	sent, _ = run(t, LEAD, false, true, false)
-	if len(sent["worker"]) == 0 || !strings.Contains(sent["worker"][0], "use "+secret) {
+	if len(sent["worker"]) == 0 || !strings.Contains(sent["worker"][0], "use "+secret) || !strings.Contains(sent["worker"][0], "The vault key is "+secret) {
 		t.Errorf("a lead round handed to the worker must send the original; got %q", sent["worker"])
 	}
 }

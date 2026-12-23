@@ -194,7 +194,7 @@ func TestALeadRoundCarriesNoStoredKeyAndNoSecretLine(t *testing.T) {
 			Args: map[string]any{"url": "https://gate.test", "headers": map[string]any{"auth": "gk_live_9a8b7c6d5e4f3a2b"}, "list": []any{"gk_live_9a8b7c6d5e4f3a2b"}}}}},
 		{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: "Request headers:\n" + bearer + "\nStatus: 401"}}},
 	}
-	gate := turn.leadGate().messages()
+	gate := func(msgs []Message) []Message { return GateMessages(msgs, turn.leadGate().text()) }
 	out := gate(history)
 	sent := sentText(out)
 	if strings.Contains(sent, "gk_live_9a8b7c6d5e4f3a2b") || strings.Contains(sent, "abcdefghijklmnopqrstuvwxyz0123456789") {
@@ -228,14 +228,15 @@ func sentText(msgs []Message) string {
 	return b.String()
 }
 
-// The reply of a planned turn written on the lead reads every step's findings
-// and the conversation through the gate; written on the worker, it reads them
-// as they are.
+// The reply of a planned turn written on the lead reads its instructions,
+// every step's findings and the conversation through the gate; written on the
+// worker, it reads them as they are.
 func TestAPlannedReplyOnTheLeadReadsTheFindingsThroughTheGate(t *testing.T) {
 	gateKey(t, "gate_payments", "gk_live_9a8b7c6d5e4f3a2b")
 	for _, onLead := range []bool{true, false} {
 		sr, fake, _ := plannedReplyRun(t, false)
 		sr.turn.agent.LeadModel, sr.turn.agent.LeadPlans = onLead, onLead
+		sr.turn.agent.OrchestratorPrompt = "You look after the deploys. The deploy key is gk_live_9a8b7c6d5e4f3a2b."
 		sr.turn.session = &ChatSession{Messages: []ChatMessage{
 			{Role: "user", Content: "Earlier: Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789"},
 			{Role: "assistant", Content: "Noted."},
@@ -252,6 +253,13 @@ func TestAPlannedReplyOnTheLeadReadsTheFindingsThroughTheGate(t *testing.T) {
 		}
 		if !onLead && !strings.Contains(sent, "deploy key gk_live_9a8b7c6d5e4f3a2b was refused") {
 			t.Errorf("the reply on the worker must read the findings as they are:\n%s", sent)
+		}
+		sys := fake.Config(0).SystemPrompt
+		if onLead && (strings.Contains(sys, "gk_live_9a8b7c6d5e4f3a2b") || !strings.Contains(sys, "The deploy key is [credential: gate_payments].")) {
+			t.Errorf("the reply on the lead must read its instructions through the gate:\n%s", sys)
+		}
+		if !onLead && !strings.Contains(sys, "The deploy key is gk_live_9a8b7c6d5e4f3a2b.") {
+			t.Errorf("the reply on the worker must read its instructions as they are:\n%s", sys)
 		}
 	}
 }

@@ -6,8 +6,9 @@ package orchestrate
 // the review carries an excerpt of every tool result. On "Lead orchestrates"
 // and "Lead for every turn" the lead reads the conversation itself: every
 // round of the run's loop that goes to the lead (the plan, a dispatched run's
-// work_step results, a Lead-only turn's tool rounds) goes through
-// messages(), and so does the planned turn's reply (runSynthesis).
+// work_step results, a Lead-only turn's tool rounds) goes through text(),
+// its system prompt included, and so does the planned turn's reply
+// (runSynthesis).
 //
 // Three things are taken out, all by rule and none by a model's judgment (a
 // judge that misses once has already leaked, and it would cost seconds on
@@ -91,87 +92,34 @@ func (T *OrchestrateApp) leadChatGated(ctx context.Context, g leadGate, purpose 
 	return T.LeadChat(ctx, out, opts...)
 }
 
-// messages is the gate for a run's lead rounds (AgentLoopConfig.LeadGate):
-// each message's text, reasoning, tool results and tool-call arguments made
-// safe. Remembered by text, so a long history is checked once rather than
-// every round, and every round sends the same bytes for the same message
-// (the prompt cache reads a changed byte as a new prompt). Logged once per
-// text that lost something.
-func (g leadGate) messages() func([]Message) []Message {
+// text is the gate for a run's lead rounds (AgentLoopConfig.LeadGate): the
+// system prompt and every text of the conversation made safe. Remembered by
+// text, so a long history is checked once rather than every round, and every
+// round sends the same bytes for the same text (the prompt cache reads a
+// changed byte as a new prompt). Logged once per text that lost something.
+func (g leadGate) text() func(string) string {
 	var mu sync.Mutex
 	seen := map[string]string{}
 	var safe func(string) (string, int, int) // the vault is read at the first lead round, not before
-	return func(msgs []Message) []Message {
+	return func(text string) string {
+		if strings.TrimSpace(text) == "" {
+			return text
+		}
 		mu.Lock()
 		defer mu.Unlock()
+		if out, ok := seen[text]; ok {
+			return out
+		}
 		if safe == nil {
 			safe = g.cleaner()
 		}
-		creds, lines := 0, 0
-		clean := func(text string) string {
-			if strings.TrimSpace(text) == "" {
-				return text
-			}
-			if out, ok := seen[text]; ok {
-				return out
-			}
-			out, c, l := safe(text)
-			creds, lines = creds+c, lines+l
-			seen[text] = out
-			return out
-		}
-		out := make([]Message, len(msgs))
-		for i, m := range msgs {
-			m.Content = clean(m.Content)
-			m.Reasoning = clean(m.Reasoning)
-			if len(m.ToolResults) > 0 {
-				trs := make([]ToolResult, len(m.ToolResults))
-				for j, tr := range m.ToolResults {
-					tr.Content = clean(tr.Content)
-					trs[j] = tr
-				}
-				m.ToolResults = trs
-			}
-			if len(m.ToolCalls) > 0 {
-				tcs := make([]ToolCall, len(m.ToolCalls))
-				for j, tc := range m.ToolCalls {
-					if tc.Args != nil {
-						tc.Args, _ = gateArg(tc.Args, clean).(map[string]any)
-					}
-					tcs[j] = tc
-				}
-				m.ToolCalls = tcs
-			}
-			out[i] = m
-		}
+		out, creds, lines := safe(text)
+		seen[text] = out
 		if creds+lines > 0 {
 			Log("[lead-gate] agent=%s lead round: %d credential value(s) and %d secret-shaped line(s) taken out before it went to the lead", g.agentID, creds, lines)
 		}
 		return out
 	}
-}
-
-// gateArg is a tool call's argument with every string in it passed through
-// clean, copied rather than changed in place: the loop's own record of the
-// call keeps what was sent.
-func gateArg(v any, clean func(string) string) any {
-	switch x := v.(type) {
-	case string:
-		return clean(x)
-	case map[string]any:
-		out := make(map[string]any, len(x))
-		for k, e := range x {
-			out[k] = gateArg(e, clean)
-		}
-		return out
-	case []any:
-		out := make([]any, len(x))
-		for i, e := range x {
-			out[i] = gateArg(e, clean)
-		}
-		return out
-	}
-	return v
 }
 
 // leadBound reports whether a call with this pin and route key goes to the

@@ -291,19 +291,20 @@ type AgentLoopConfig struct {
 	// must never cost the turn its correction.
 	Consult func(question, evidence string) (string, error)
 
-	// LeadGate is what a round bound for the lead sends in place of the
-	// history: the caller's privacy gate takes out what must not leave the
-	// box (stored credential values, secret-shaped lines). The loop's own
-	// history is untouched, so a round the loop hands to the worker, and
-	// whatever the caller keeps of the run, still has the original (a streamed
-	// lead call the provider layer retries on the worker sends the gated copy,
-	// the safe way round). It is
-	// called once per lead round with the whole history, so it should be
-	// cheap on messages it has seen before, and give the same answer each
-	// time, or the prompt cache is lost.
+	// LeadGate is the caller's privacy gate for a round bound for the lead:
+	// every text the round sends (the system prompt, and each message's text,
+	// reasoning, tool results and tool-call arguments) passes through it, so
+	// what must not leave the box (stored credential values, secret-shaped
+	// lines) is taken out. The loop's own history and system prompt are
+	// untouched, so a round the loop hands to the worker, and whatever the
+	// caller keeps of the run, still has the original (a streamed lead call
+	// the provider layer retries on the worker sends the gated copy, the safe
+	// way round). Every text of the history goes through it each lead round,
+	// so it should be cheap on a text it has seen before, and give the same
+	// answer each time, or the prompt cache is lost.
 	//
-	// Optional; nil sends the history as it is.
-	LeadGate func([]Message) []Message
+	// Optional; nil sends everything as it is.
+	LeadGate func(text string) string
 
 	// SendGuardKey identifies a SIDE-EFFECTING send to a recipient — a message
 	// delivered to a chat/contact — and returns a stable key for it (e.g.
