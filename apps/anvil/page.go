@@ -289,7 +289,7 @@ func (T *Anvil) serveWorkspace(w http.ResponseWriter, r *http.Request, udb Datab
 			NoChrome: true,
 			Body:     T.chatPanel([]ui.SelectOption{{Value: p.ID, Label: label}}, p.ID, empty, T.toolbarActions(p, user, isAdmin)),
 		}},
-		Head: anvilHead([]Project{p}, user, isAdmin).CSS(anvilWorkspaceCSS).JS(gitFormsJS(p)),
+		Head: anvilHead([]Project{p}, user, isAdmin).CSS(anvilWorkspaceCSS).JS(gitFormsJS(p)).HTML(dictationHead()),
 	}
 	page.ServeHTTP(w, r)
 }

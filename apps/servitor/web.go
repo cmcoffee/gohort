@@ -165,6 +165,8 @@ func (T *Servitor) RegisterRoutes(mux *http.ServeMux, prefix string) {
 	// instance, and a provider registered with a nil one would degrade to "no
 	// model available" on every request forever.
 	RegisterServitorInstance(T)
+	// The chat page's mic hears Servitor's name and the picked system's.
+	T.registerDictationNames()
 	// Bucket migration: if the "servitor" bucket is empty, fall back to the
 	// previous bucket name ("sysprobe"), and then to the even older "ssh_probe".
 	// Bucket() on a substore navigates to the sibling via the underlying store.

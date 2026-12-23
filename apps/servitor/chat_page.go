@@ -128,7 +128,8 @@ func (T *Servitor) handleChatPage(w http.ResponseWriter, r *http.Request) {
 		Nav: []ui.NavLink{{Label: "Settings: which risky commands run without asking", Icon: "settings", Action: "servitor_permissions"}},
 		// ExtraHeadHTML loads servitor's block renderers + CSS for
 		// app-specific events (intent, plan, etc.). See web_assets.go.
-		ExtraHeadHTML: applianceTypesScript + servitorWebAssets + applianceMemoryModalScript,
+		// Dictation and reading replies aloud ride in last (dictation.go).
+		ExtraHeadHTML: applianceTypesScript + servitorWebAssets + applianceMemoryModalScript + dictationHead(),
 		Sections: []ui.Section{
 			{
 				NoChrome: true,

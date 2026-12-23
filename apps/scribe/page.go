@@ -318,6 +318,7 @@ func (T *Scribe) servePage(w http.ResponseWriter, r *http.Request) {
 			ClientAction("guides_publish", guidePublishAction).
 			ClientAction("scribe_rules", scribeRulesAction).
 			ClientAction("scribe_settings", scribeSettingsAction).
+			HTML(dictationHead()).
 			ClientAction("scribe_import", scribeImportAction).
 			ClientAction("scribe_import_page", scribeImportPageAction).
 			ClientAction("guides_update_sources", guideUpdateSourcesAction).
