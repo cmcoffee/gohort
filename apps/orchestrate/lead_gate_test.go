@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -172,6 +173,117 @@ func TestEveryRunShowsTheModelWhatItsToolsQueue(t *testing.T) {
 	} {
 		if !strings.Contains(readFile(t, c.file), c.want) {
 			t.Errorf("%s no longer has %q", c.file, c.want)
+		}
+	}
+}
+
+// Every round of a run that goes to the lead (a Lead orchestrates plan, a
+// dispatched run's work_step results, a Lead-only turn's tool rounds) is sent
+// through the gate: a stored key named in its place and a secret-shaped line
+// dropped, in the text, the tool results and the arguments of earlier calls.
+// What it was given is left as it was, and the same history gives the same
+// bytes each round, or the prompt cache is lost.
+func TestALeadRoundCarriesNoStoredKeyAndNoSecretLine(t *testing.T) {
+	gateKey(t, "gate_payments", "gk_live_9a8b7c6d5e4f3a2b")
+	_, _, user := newTestOrchestrate(t)
+	turn := &chatTurn{ctx: context.Background(), user: user, agent: AgentRecord{ID: "a1"}}
+	const bearer = "Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789"
+	history := []Message{
+		{Role: "user", Content: "My key is gk_live_9a8b7c6d5e4f3a2b, why does it fail?"},
+		{Role: "assistant", Reasoning: "they pasted gk_live_9a8b7c6d5e4f3a2b", ToolCalls: []ToolCall{{ID: "1", Name: "fetch_url",
+			Args: map[string]any{"url": "https://gate.test", "headers": map[string]any{"auth": "gk_live_9a8b7c6d5e4f3a2b"}, "list": []any{"gk_live_9a8b7c6d5e4f3a2b"}}}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: "Request headers:\n" + bearer + "\nStatus: 401"}}},
+	}
+	gate := turn.leadGate().messages()
+	out := gate(history)
+	sent := sentText(out)
+	if strings.Contains(sent, "gk_live_9a8b7c6d5e4f3a2b") || strings.Contains(sent, "abcdefghijklmnopqrstuvwxyz0123456789") {
+		t.Errorf("a secret reached the lead:\n%s", sent)
+	}
+	if strings.Count(sent, "[credential: gate_payments]") != 4 || !strings.Contains(sent, "Status: 401") || !strings.Contains(sent, "why does it fail?") {
+		t.Errorf("each key must be named in its place and the rest kept:\n%s", sent)
+	}
+	if kept := sentText(history); !strings.Contains(kept, "gk_live_9a8b7c6d5e4f3a2b") || !strings.Contains(kept, bearer) ||
+		history[1].ToolCalls[0].Args["headers"].(map[string]any)["auth"] != "gk_live_9a8b7c6d5e4f3a2b" {
+		t.Errorf("the run's own history was changed:\n%s", kept)
+	}
+	if again := sentText(gate(history)); again != sent {
+		t.Errorf("the same history gave different bytes the second round:\n%s\n---\n%s", sent, again)
+	}
+}
+
+// sentText is everything messages carry: text, reasoning, tool results and
+// tool-call arguments.
+func sentText(msgs []Message) string {
+	var b strings.Builder
+	for _, m := range msgs {
+		b.WriteString(m.Content + "\n" + m.Reasoning + "\n")
+		for _, tr := range m.ToolResults {
+			b.WriteString(tr.Content + "\n")
+		}
+		for _, tc := range m.ToolCalls {
+			fmt.Fprintf(&b, "%v\n", tc.Args)
+		}
+	}
+	return b.String()
+}
+
+// The reply of a planned turn written on the lead reads every step's findings
+// and the conversation through the gate; written on the worker, it reads them
+// as they are.
+func TestAPlannedReplyOnTheLeadReadsTheFindingsThroughTheGate(t *testing.T) {
+	gateKey(t, "gate_payments", "gk_live_9a8b7c6d5e4f3a2b")
+	for _, onLead := range []bool{true, false} {
+		sr, fake, _ := plannedReplyRun(t, false)
+		sr.turn.agent.LeadModel, sr.turn.agent.LeadPlans = onLead, onLead
+		sr.turn.session = &ChatSession{Messages: []ChatMessage{
+			{Role: "user", Content: "Earlier: Authorization: Bearer abcdefghijklmnopqrstuvwxyz0123456789"},
+			{Role: "assistant", Content: "Noted."},
+			{Role: "user", Content: "What failed last night?"},
+		}}
+		sr.steps[0].Output = "Build #812 failed: the deploy key gk_live_9a8b7c6d5e4f3a2b was refused."
+		if !sr.synthesize() {
+			t.Fatal("the reply was not written")
+		}
+		sent := sentText(fake.Sent(0))
+		leaked := strings.Contains(sent, "gk_live_9a8b7c6d5e4f3a2b") || strings.Contains(sent, "abcdefghijklmnopqrstuvwxyz0123456789")
+		if onLead && (leaked || !strings.Contains(sent, "deploy key [credential: gate_payments] was refused")) {
+			t.Errorf("the reply on the lead must read the findings through the gate:\n%s", sent)
+		}
+		if !onLead && !strings.Contains(sent, "deploy key gk_live_9a8b7c6d5e4f3a2b was refused") {
+			t.Errorf("the reply on the worker must read the findings as they are:\n%s", sent)
+		}
+	}
+}
+
+// Every run's loop carries the gate, so whichever of a turn's rounds go to
+// the lead (the plan, a step pinned to the lead, a sub-agent on Lead only)
+// pass it.
+func TestEveryRunsLeadRoundsPassTheGate(t *testing.T) {
+	T, udb, user := newTestOrchestrate(t)
+	turn := &chatTurn{app: T, ctx: context.Background(), user: user, udb: udb, agent: AgentRecord{ID: "a1"}}
+	if turn.withLoopBase(AgentLoopConfig{}).LeadGate == nil {
+		t.Error("a run's loop does not send its lead rounds through the gate")
+	}
+}
+
+// leadBound reads a call's tier the way the agent loop does: a pin decides,
+// either way, before the route key is read.
+func TestTheReplyIsGatedWhenItGoesToTheLead(t *testing.T) {
+	lead, worker := orchestratorRouteKey("a1", true), orchestratorRouteKey("a1", false)
+	for _, c := range []struct {
+		pin  LLMTier
+		key  string
+		want bool
+	}{
+		{TierUnset, lead, true},
+		{TierUnset, worker, false},
+		{TierUnset, "", false},
+		{LEAD, worker, true},
+		{WORKER, lead, false},
+	} {
+		if got := leadBound(c.pin, c.key); got != c.want {
+			t.Errorf("leadBound(%v, %q) = %v, want %v", c.pin, c.key, got, c.want)
 		}
 	}
 }

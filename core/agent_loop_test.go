@@ -26,6 +26,13 @@ type tierStubLLM struct {
 	content string
 	// onOpts, when set, receives each call's ChatOptions (sampling assertions).
 	onOpts func([]ChatOption)
+	// onMessages, when set, receives each call's messages (what was sent).
+	onMessages func([]Message)
+	// err, when set, is what every call returns (a lead that is down).
+	err error
+	// errOnce, when set, is what the first call returns (a prompt refused as
+	// too large, then retried).
+	errOnce error
 }
 
 func (s *tierStubLLM) Chat(ctx context.Context, messages []Message, opts ...ChatOption) (*Response, error) {
@@ -37,6 +44,15 @@ func (s *tierStubLLM) Chat(ctx context.Context, messages []Message, opts ...Chat
 
 	if s.onOpts != nil {
 		s.onOpts(opts)
+	}
+	if s.onMessages != nil {
+		s.onMessages(messages)
+	}
+	if s.err != nil {
+		return nil, s.err
+	}
+	if s.errOnce != nil && n == 1 {
+		return nil, s.errOnce
 	}
 	resp := &Response{InputTokens: 100_000, OutputTokens: 200}
 	if tcs := s.reply(n); len(tcs) > 0 {
@@ -1272,5 +1288,111 @@ func TestAPersonsTurnMarksTheLoopsCalls(t *testing.T) {
 	}
 	if s := run(false); s.Calls() == 0 || s.Config(0).PersonTurn {
 		t.Error("a run nobody sent: the loop's call was marked")
+	}
+}
+
+// sentText is everything a call's messages carried: text, reasoning, tool
+// results and tool-call arguments.
+func sentText(msgs []Message) string {
+	var b strings.Builder
+	for _, m := range msgs {
+		b.WriteString(m.Content + "\n" + m.Reasoning + "\n")
+		for _, tr := range m.ToolResults {
+			b.WriteString(tr.Content + "\n")
+		}
+		for _, tc := range m.ToolCalls {
+			fmt.Fprintf(&b, "%v\n", tc.Args)
+		}
+	}
+	return b.String()
+}
+
+// TestALeadRoundSendsWhatTheGateLetsThrough: a round bound for the lead sends
+// what LeadGate returns, on the streamed path and the plain one, for every
+// round and for a round retried after the prompt was refused as too large, while the run's own history keeps the original. A round on the
+// worker, and a lead round handed to the worker when the lead fails, send the
+// history as it is.
+func TestALeadRoundSendsWhatTheGateLetsThrough(t *testing.T) {
+	const secret = "hunter2-the-secret"
+	gate := func(msgs []Message) []Message {
+		out := make([]Message, len(msgs))
+		for i, m := range msgs {
+			m.Content = strings.ReplaceAll(m.Content, secret, "[gone]")
+			trs := make([]ToolResult, len(m.ToolResults))
+			for j, tr := range m.ToolResults {
+				tr.Content = strings.ReplaceAll(tr.Content, secret, "[gone]")
+				trs[j] = tr
+			}
+			m.ToolResults = trs
+			out[i] = m
+		}
+		return out
+	}
+	probe := AgentToolDef{
+		Tool: Tool{Name: "probe", Description: "test tool", Parameters: map[string]ToolParam{"q": {Type: "string", Description: "q"}}},
+		Handler: func(ctx context.Context, args map[string]any) (string, error) {
+			return "the probe read " + secret, nil
+		},
+	}
+	run := func(t *testing.T, tier LLMTier, stream, leadDown, tooLarge bool) (sent map[string][]string, transcript []Message) {
+		t.Helper()
+		app, _ := withTierStubs(t, "test.leadgate", func(n int) []ToolCall {
+			if n == 1 || (tooLarge && n == 2) {
+				return []ToolCall{{ID: "1", Name: "probe", Args: map[string]any{"q": "x"}}}
+			}
+			return nil
+		})
+		sent = map[string][]string{}
+		for _, llm := range []LLM{app.LLM, app.LeadLLM} {
+			s := llm.(*tierStubLLM)
+			s.onMessages = func(msgs []Message) { sent[s.name] = append(sent[s.name], sentText(msgs)) }
+			if leadDown && s.name == "lead" {
+				s.err = fmt.Errorf("lead is down")
+			}
+			// Both refuse the first call: a streamed lead call that fails is
+			// tried on the worker before the loop sees the error.
+			if tooLarge {
+				s.errOnce = ErrContextExceeded
+			}
+		}
+		cfg := AgentLoopConfig{TierOverride: tier, Tools: []AgentToolDef{probe}, MaxRounds: 4, LeadGate: gate}
+		if tier == LEAD && leadDown {
+			cfg.TierOverride = TierUnset
+			cfg.ChatOptions = []ChatOption{WithRouteKey("test.leadgate")}
+		}
+		if stream {
+			cfg.Stream = func(string) {}
+		}
+		_, transcript, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "use " + secret}}, cfg)
+		if err != nil {
+			t.Fatalf("loop: %v", err)
+		}
+		return sent, transcript
+	}
+	for _, c := range []struct{ stream, tooLarge bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
+		stream := c.stream
+		sent, transcript := run(t, LEAD, stream, false, c.tooLarge)
+		if len(sent["lead"]) < 2 {
+			t.Fatalf("stream=%v: the lead should have had both rounds; got %d", stream, len(sent["lead"]))
+		}
+		for i, s := range sent["lead"] {
+			if strings.Contains(s, secret) {
+				t.Errorf("stream=%v: lead round %d was sent the secret:\n%s", stream, i+1, s)
+			}
+			if !strings.Contains(s, "[gone]") {
+				t.Errorf("stream=%v: lead round %d was not sent the gate's copy:\n%s", stream, i+1, s)
+			}
+		}
+		if !strings.Contains(sentText(transcript), "the probe read "+secret) {
+			t.Errorf("stream=%v: the run's own history must keep the tool's result as it was", stream)
+		}
+	}
+	sent, _ := run(t, WORKER, false, false, false)
+	if len(sent["worker"]) == 0 || !strings.Contains(sent["worker"][len(sent["worker"])-1], "the probe read "+secret) {
+		t.Errorf("a worker round must send the history as it is; got %q", sent["worker"])
+	}
+	sent, _ = run(t, LEAD, false, true, false)
+	if len(sent["worker"]) == 0 || !strings.Contains(sent["worker"][0], "use "+secret) {
+		t.Errorf("a lead round handed to the worker must send the original; got %q", sent["worker"])
 	}
 }

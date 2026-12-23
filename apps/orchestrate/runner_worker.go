@@ -751,6 +751,11 @@ func (t *chatTurn) runSynthesis(userMsg string, steps []PlanStep, notes []inject
 	// turn so its lens governs the synthesis reply. No trigger hints here —
 	// synthesis has no tools, so a "go consult it" nudge would be useless.
 	synthSys += t.renderTriggeredSkills()
+	// The reply written on the lead reads every step's findings: they pass
+	// the privacy gate first, as the plan round's history did (lead_gate.go).
+	if leadBound(tierPin, routeKey) {
+		msgs = t.leadGate().messages()(msgs)
+	}
 	t.thinkNewCall()
 	resp, err := t.app.ChatStreamWithReport(t.ctx,
 		msgs,

@@ -6429,6 +6429,19 @@ func (s *SecureAPI) RedactSecretsFor(user, text string) (string, int) {
 	if s == nil || strings.TrimSpace(text) == "" || !s.ready() {
 		return text, 0
 	}
+	return s.SecretRedactorFor(user)(text)
+}
+
+// SecretRedactorFor is RedactSecretsFor with the vault read once: the values
+// the user's turns can reach are loaded now, and the function returned
+// replaces them in any text it is given. For a caller with many texts to
+// clean (a whole conversation bound for the lead), where reading the vault
+// per text would cost a store read and a decryption per credential each time.
+// A credential added after this call is not in it.
+func (s *SecureAPI) SecretRedactorFor(user string) func(text string) (string, int) {
+	if s == nil || !s.ready() {
+		return func(text string) (string, int) { return text, 0 }
+	}
 	type known struct{ name, value string }
 	var secrets []known
 	creds := s.List()
@@ -6455,14 +6468,16 @@ func (s *SecureAPI) RedactSecretsFor(user, text string) (string, int) {
 	}
 	// Longest first, so a secret that contains another is replaced whole.
 	sort.Slice(secrets, func(i, j int) bool { return len(secrets[i].value) > len(secrets[j].value) })
-	n := 0
-	for _, k := range secrets {
-		if c := strings.Count(text, k.value); c > 0 {
-			text = strings.ReplaceAll(text, k.value, "[credential: "+k.name+"]")
-			n += c
+	return func(text string) (string, int) {
+		n := 0
+		for _, k := range secrets {
+			if c := strings.Count(text, k.value); c > 0 {
+				text = strings.ReplaceAll(text, k.value, "[credential: "+k.name+"]")
+				n += c
+			}
 		}
+		return text, n
 	}
-	return text, n
 }
 
 // urlWithoutQuery is raw with its query string and fragment taken off.

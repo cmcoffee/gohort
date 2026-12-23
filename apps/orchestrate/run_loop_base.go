@@ -54,6 +54,9 @@ func (t *chatTurn) withLoopBase(cfg AgentLoopConfig) AgentLoopConfig {
 	// had no guard, neither of its steps had the stamp, and the continuing
 	// run, the agents tool and that step ignored capture.
 	cfg.SendGuardKey = sendGuardKey
+	// What a round sends the lead passes the privacy gate (lead_gate.go);
+	// rounds on the worker are not touched.
+	cfg.LeadGate = t.leadGate().messages()
 	cfg.StampLocation = UserLocation(t.user)
 	cfg.CapturePrompt = t.agent.CapturePrompt
 	// What compaction takes out of view is kept for recall to read back,

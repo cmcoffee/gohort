@@ -673,7 +673,7 @@ func (lr *loopRun) placeWait(waited time.Duration, why string, done bool) {
 func (lr *loopRun) primaryCall(ctx context.Context) {
 	ctx = withSlotWait(ctx, lr.placeWait)
 	if lr.rs.streamHandler != nil {
-		lr.rs.resp, lr.rs.err = lr.T.ChatStreamWithReport(ctx, lr.history, lr.rs.streamHandler, lr.rs.callOpts...)
+		lr.rs.resp, lr.rs.err = lr.T.ChatStreamWithReport(ctx, lr.outgoing(), lr.rs.streamHandler, lr.rs.callOpts...)
 	} else {
 		// A binding private pin redirects all routing to worker — no escalation.
 		useLead := !lr.T.LeadDenied() && lr.cfg.wantsLead()
@@ -704,8 +704,18 @@ func (lr *loopRun) primaryCall(ctx context.Context) {
 		// Empty/timeout/empty-error retry happens inside retryLLM
 		// (core/llm.go) — every caller gets it for free, including
 		// direct WorkerChat/LeadChat and chat-handler ChatStream.
-		lr.rs.resp, lr.rs.err = callFn(ctx, lr.history, lr.rs.callOpts...)
+		lr.rs.resp, lr.rs.err = callFn(ctx, lr.outgoing(), lr.rs.callOpts...)
 	}
+}
+
+// outgoing is what this round sends: the history, or for a round bound for
+// the lead, what the caller's privacy gate lets through (LeadGate). The
+// worker fallback sends lr.history itself, so it reads the original.
+func (lr *loopRun) outgoing() []Message {
+	if lr.cfg.LeadGate != nil && lr.rs.roundUsedLead {
+		return lr.cfg.LeadGate(lr.history)
+	}
+	return lr.history
 }
 
 // First pass: resolve handlers and handle confirmations serially.
@@ -2560,7 +2570,7 @@ func (lr *loopRun) callModel() loopAction {
 
 		lr.shrinkToWindow(window, true)
 		if lr.rs.streamHandler != nil {
-			lr.rs.resp, lr.rs.err = lr.T.ChatStreamWithReport(lr.ctx, lr.history, lr.rs.streamHandler, lr.rs.callOpts...)
+			lr.rs.resp, lr.rs.err = lr.T.ChatStreamWithReport(lr.ctx, lr.outgoing(), lr.rs.streamHandler, lr.rs.callOpts...)
 		} else {
 			useLead := !lr.T.LeadDenied() && lr.cfg.wantsLead()
 			if lr.deescalated != "" {
@@ -2574,7 +2584,7 @@ func (lr *loopRun) callModel() loopAction {
 					lr.rs.callOpts = append(lr.rs.callOpts, WithNoTierFallback())
 				}
 			}
-			lr.rs.resp, lr.rs.err = callFn(lr.ctx, lr.history, lr.rs.callOpts...)
+			lr.rs.resp, lr.rs.err = callFn(lr.ctx, lr.outgoing(), lr.rs.callOpts...)
 		}
 		if lr.rs.err != nil && IsContextExceededError(lr.rs.err) {
 			// Log, not Debug. This is the moment somebody needs the
