@@ -55,6 +55,22 @@ func TestRunLedgerRoundTrip(t *testing.T) {
 
 // TestRunLedgerOwnerIsolation: one owner's runs are invisible to another,
 // both in ListRuns and GetRun. This is the cross-user leakage guard.
+// A run's failed calls are counted from its steps when it is recorded, for
+// its schedule's report card; a count the caller gave is kept.
+func TestARecordedRunCountsItsFailedCalls(t *testing.T) {
+	db := memDB(t)
+	rec := RecordRun(db, RunRecord{Owner: "alice", Agent: "w", Status: RunOK,
+		Steps: []RunStep{{Name: "a"}, {Name: "b", Err: "404"}, {Name: "c", Err: "timeout"}}})
+	got := ListRuns(db, "alice", RunFilter{})
+	if len(got) != 1 || got[0].ToolErrors != 2 || rec.ToolErrors != 2 {
+		t.Fatalf("failed calls recorded as %+v (returned %d), want 2", got, rec.ToolErrors)
+	}
+	RecordRun(db, RunRecord{Owner: "bob", Agent: "w", Status: RunOK, ToolErrors: 5, Steps: []RunStep{{Name: "b", Err: "404"}}})
+	if got := ListRuns(db, "bob", RunFilter{}); len(got) != 1 || got[0].ToolErrors != 5 {
+		t.Errorf("a given count was replaced: %+v", got)
+	}
+}
+
 func TestRunLedgerOwnerIsolation(t *testing.T) {
 	db := memDB(t)
 	a := RecordRun(db, RunRecord{Owner: "alice", Agent: "x", Status: RunOK})

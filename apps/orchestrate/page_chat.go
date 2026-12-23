@@ -584,7 +584,7 @@ func chatAgentNav() []ui.OrchestratorNavItem {
 				{Label: "Relink", Method: "POST", URL: "api/console/monitors/relink", PickerSource: "api/console/agent-options?with_default=1", PickerTitle: "Relink (Default agent, or pick a specific one)", OnlyIf: "_relink_monitor"},
 				{Label: "Delete", Method: "DELETE", URL: "api/console/monitors/delete", Variant: "danger", OnlyIf: "_del_monitor", Confirm: "Delete this event monitor?"},
 				// Finished schedules: held past the 30-day cleanup, or let go.
-				schedActRestart, schedActKeep, schedActUnkeep, schedActRemoveFinished,
+				schedActReportCard, schedActRestart, schedActKeep, schedActUnkeep, schedActRemoveFinished,
 			}},
 		// Permissions — pinned ABOVE the session list (it's an action
 		// queue, not browse-config), and combines BOTH pending
@@ -822,7 +822,7 @@ func chatFleetNav() []ui.OrchestratorNavItem {
 				{Label: "Relink", Method: "POST", URL: "api/console/monitors/relink", PickerSource: "api/console/agent-options?with_default=1", PickerTitle: "Relink (Default agent, or pick a specific one)", OnlyIf: "_relink_monitor"},
 				{Label: "Delete", Method: "DELETE", URL: "api/console/monitors/delete", Variant: "danger", OnlyIf: "_del_monitor", Confirm: "Delete this event monitor?"},
 				// Finished schedules: held past the 30-day cleanup, or let go.
-				schedActRestart, schedActKeep, schedActUnkeep, schedActRemoveFinished,
+				schedActReportCard, schedActRestart, schedActKeep, schedActUnkeep, schedActRemoveFinished,
 			}},
 		// The durable record behind the live view: every scheduled,
 		// standing, monitor and dispatched run this user owns, newest
@@ -1070,7 +1070,10 @@ var (
 	// cleared now rather than waiting out the thirty days.
 	// One whose note kept the whole task can be edited and put back on its
 	// schedule (done_schedules.go).
-	schedActRestart        = ui.OrchestratorRowAction{Label: "Edit and restart", Method: "client", URL: "orchestrate_restart_schedule", OnlyIf: "_restart"}
+	schedActRestart = ui.OrchestratorRowAction{Label: "Edit and restart", Method: "client", URL: "orchestrate_restart_schedule", OnlyIf: "_restart"}
+	// How a scheduled agent's or recurring task's recent runs went against the
+	// ones before (schedule_row_state.go), in the framework's detail view.
+	schedActReportCard     = ui.OrchestratorRowAction{Label: "Report card", Method: "GET", URL: "api/console/scheduler/report_card", ShowResult: true, OnlyIf: "_card", IDField: "_ref"}
 	schedActRemoveFinished = ui.OrchestratorRowAction{Label: "Remove", Method: "DELETE", URL: "api/console/scheduler/finished/remove", OnlyIf: "_finished", IDField: "_ref", Variant: "danger", Confirm: "Remove this finished task from the list? The task itself already ended."}
 )
 

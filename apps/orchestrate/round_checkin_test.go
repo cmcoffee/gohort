@@ -98,6 +98,9 @@ func TestATurnMakingProgressGetsAnotherStretch(t *testing.T) {
 	if !strings.Contains(h.rc.stopped, "ceiling") {
 		t.Errorf("stopped for %q", h.rc.stopped)
 	}
+	if k := h.rc.cutKind(); k != "rounds" {
+		t.Errorf("recorded as cut short for %q, want rounds", k)
+	}
 	note := h.notes
 	if len(note) != 1 || !strings.Contains(note[0].Content, "no more rounds") {
 		t.Errorf("the model was told %+v", note)
@@ -121,6 +124,9 @@ func TestATurnThatIsCirclingOrFailingStopsWithoutAProgressCheck(t *testing.T) {
 		if len(h.diags) != 1 || h.diags[0] != "round-checkin-stuck" {
 			t.Errorf("%s: diagnostics %v", name, h.diags)
 		}
+		if k := h.rc.cutKind(); k != "stuck" {
+			t.Errorf("%s: recorded as cut short for %q, want stuck", name, k)
+		}
 	}
 }
 
@@ -136,8 +142,9 @@ func TestTheProgressCheckEndsADriftingTurn(t *testing.T) {
 		diag    string
 		why     string
 		cut     bool
+		kind    string
 	}{
-		"drifting":  {answer: progressDrifting, stopped: 7, diag: "round-checkin-drifting", why: "drifting from what was asked: polishing the report", cut: true},
+		"drifting":  {answer: progressDrifting, stopped: 7, diag: "round-checkin-drifting", why: "drifting from what was asked: polishing the report", cut: true, kind: "drifting"},
 		"enough":    {answer: progressEnough, stopped: 7, diag: "round-checkin-enough", why: "having enough to answer: polishing the report"},
 		"no answer": {err: errors.New("worker down"), stopped: 0, diag: "round-checkin-unjudged"},
 	}
@@ -153,6 +160,9 @@ func TestTheProgressCheckEndsADriftingTurn(t *testing.T) {
 		}
 		if h.rc.ranOut() != c.cut {
 			t.Errorf("%s: counted as cut short: %v, want %v", name, h.rc.ranOut(), c.cut)
+		}
+		if k := h.rc.cutKind(); k != c.kind {
+			t.Errorf("%s: recorded as cut short for %q, want %q", name, k, c.kind)
 		}
 		if c.why != "" {
 			note := h.notes

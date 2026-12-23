@@ -229,6 +229,11 @@ type StandingRunResult struct {
 	// answer every question about it afterwards, and "was this turn's prompt
 	// about to overflow the window?" is one of them.
 	Prompt PromptDigest
+
+	// How the run went, copied to its RunRecord (see RunRecord.Rounds).
+	Rounds     int
+	RoundLimit int
+	CutShort   string
 }
 
 // StandingRunnerFunc executes one run of a standing agent. Provided by an
@@ -896,6 +901,7 @@ func executeStandingRun(ctx context.Context, db Database, sa StandingAgent, trig
 	rec.Artifacts = res.Artifacts
 	rec.Steps = res.Steps
 	rec.Prompt = res.Prompt
+	rec.Rounds, rec.RoundLimit, rec.CutShort = res.Rounds, res.RoundLimit, res.CutShort
 	rec.Err = res.Err
 	rec.Ended = time.Now()
 	// Captured before RecordRun, which moves BOTH to encrypted side tables and

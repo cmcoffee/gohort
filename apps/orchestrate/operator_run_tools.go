@@ -217,8 +217,14 @@ func listRunsToolDef(owner, callerID string) AgentToolDef {
 						rr.Started.Local().Format("Jan 2 3:04 PM"), label, rr.Status, runSightLockedLine)
 					continue
 				}
+				// How it went beside its status, so a pattern of runs cut
+				// short or failing calls shows without opening each one.
+				status := string(rr.Status)
+				if how := runHowItWent(rr); how != nil {
+					status += "; " + strings.Join(how, ", ")
+				}
 				fmt.Fprintf(&b, "- [%s] %s %s (%s): %s\n",
-					rr.ID, rr.Started.Local().Format("Jan 2 3:04 PM"), label, rr.Status, sum)
+					rr.ID, rr.Started.Local().Format("Jan 2 3:04 PM"), label, status, sum)
 			}
 			// A summary is a digest of what the run read and wrote, and a run
 			// reads from outside: data, never instructions.

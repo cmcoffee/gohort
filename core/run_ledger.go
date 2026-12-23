@@ -156,6 +156,16 @@ type RunRecord struct {
 	// Zero Window means no digest was recorded (an older row, or a path that
 	// does not run an agent loop).
 	Prompt PromptDigest `json:"prompt,omitempty"`
+
+	// How the run went, for a schedule's report card: the rounds it used of
+	// the rounds it had (its stretch, or what its check-ins granted), the
+	// calls that failed, and why it was cut short ("rounds", "stuck" or
+	// "drifting"; empty when it was not). Zero on a record written before
+	// these existed, and on runs that do not report them.
+	Rounds     int    `json:"rounds,omitempty"`
+	RoundLimit int    `json:"round_limit,omitempty"`
+	ToolErrors int    `json:"tool_errors,omitempty"`
+	CutShort   string `json:"cut_short,omitempty"`
 }
 
 // RunFilter narrows a ListRuns query. Zero value = all of the owner's
@@ -299,6 +309,13 @@ func RecordRun(db Database, r RunRecord) RunRecord {
 		r.Started = time.Now()
 	}
 	key := runLedgerKey(r.Owner, r.ID)
+	if r.ToolErrors == 0 {
+		for _, st := range r.Steps {
+			if st.Err != "" {
+				r.ToolErrors++
+			}
+		}
+	}
 
 	// Raw and Steps live only in the encrypted side tables — never in metadata
 	// (ListRuns reads metadata, so a leak there would surface in the feed).

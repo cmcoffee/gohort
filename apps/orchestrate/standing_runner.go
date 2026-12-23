@@ -194,11 +194,14 @@ func (T *OrchestrateApp) runStanding(ctx context.Context, sa StandingAgent) Stan
 		// edit during it is the owner's word (failure_backoff.go).
 		backoff := standingFailureNote(err, sa)
 		return StandingRunResult{
-			Status:  RunFailed,
-			Summary: "Run failed: " + err.Error() + backoff,
-			Err:     err.Error(),
-			Steps:   steps,
-			Prompt:  promptDigest(),
+			Status:     RunFailed,
+			Summary:    "Run failed: " + err.Error() + backoff,
+			Err:        err.Error(),
+			Steps:      steps,
+			Prompt:     promptDigest(),
+			Rounds:     run.Rounds,
+			RoundLimit: run.RoundLimit,
+			CutShort:   run.CutKind,
 		}
 	}
 	// This run worked, so whatever was failing is not failing now. Written
@@ -212,11 +215,14 @@ func (T *OrchestrateApp) runStanding(ctx context.Context, sa StandingAgent) Stan
 	}
 
 	res := StandingRunResult{
-		Status:  RunOK,
-		Summary: standingSummary(out),
-		Raw:     out,
-		Steps:   steps,
-		Prompt:  promptDigest(),
+		Status:     RunOK,
+		Rounds:     run.Rounds,
+		RoundLimit: run.RoundLimit,
+		CutShort:   run.CutKind,
+		Summary:    standingSummary(out),
+		Raw:        out,
+		Steps:      steps,
+		Prompt:     promptDigest(),
 	}
 	if blockedTool := gate.blocked(); blockedTool != "" {
 		res.Status = RunAttention
@@ -404,6 +410,7 @@ func (T *OrchestrateApp) reportStanding(ctx context.Context, sa StandingAgent, r
 	if reportAgent == "" {
 		return // nothing left to report to: a pipeline's agent was deleted
 	}
+	noteScheduleSliding(udb, sa.Owner, RunFilter{}.AboutStanding(sa.Name), reportAgent, home, sa.Name)
 	reportFrom, reportKind := sa.Name, cortexKindScheduled
 	// A delegation is a request from another agent, not a schedule, and
 	// the record it runs on is named after its TARGET, by id since grants

@@ -228,6 +228,7 @@ func (T *OrchestrateApp) registerConsoleRoutes() {
 	// Just the schedules that need attention, for the nav badge: cheap where
 	// the whole list is not (console_scheduler.go).
 	T.HandleFunc("/api/console/scheduler/attention", jsonapi.Get(T.DB, T.handleConsoleSchedulerAttention))
+	T.HandleFunc("/api/console/scheduler/report_card", jsonapi.Get(T.DB, T.handleConsoleReportCard))
 	// Keep a finished schedule past the cleanup, or let it go. See
 	// done_schedules.go.
 	T.HandleFunc("/api/console/scheduler/keep", jsonapi.Post(T.DB, T.handleConsoleScheduleKeep))

@@ -847,10 +847,10 @@ func (fr *fireRun) buildPrompt() {
 	// (failure_backoff.go). Not on a task's wake: that delivers finished work
 	// and is no run of the schedule.
 	if !isTaskWake(p.Prompt) {
-		if note := lastRunNote(p.Username, RunFilter{Task: recurringName(p)}.AboutAgent(fr.agent.ID, "")); note != "" {
+		if note := lastRunNote(p.Username, recurringRunFilter(p)); note != "" {
 			fireContent += "\n\n" + note
 		}
-		if note := doneListNote(p.Username, RunFilter{Task: recurringName(p)}.AboutAgent(fr.agent.ID, ""), time.Now()); note != "" {
+		if note := doneListNote(p.Username, recurringRunFilter(p), time.Now()); note != "" {
 			fireContent += "\n\n" + note
 		}
 	}
@@ -1256,7 +1256,18 @@ func (fr *fireRun) record(status RunStatus, summary, raw, errStr string) {
 		Started: fr.started,
 		Ended:   time.Now(),
 		Err:     errStr,
+		// How it went, for the task's report card.
+		Rounds:     fr.lastRound,
+		RoundLimit: fr.checkins.budget(),
+		CutShort:   cutKindOf(fr.resp != nil && fr.resp.HitRoundCap, fr.checkins),
 	}.AboutAgent(fr.agent.ID))
+	noteScheduleSliding(fr.udb, p.Username, recurringRunFilter(p), p.AgentID, p.SessionID, recurringName(p))
+}
+
+// recurringRunFilter finds a recurring task's own runs in the ledger: by its
+// name and the agent that runs it.
+func recurringRunFilter(p orchUpdatePayload) RunFilter {
+	return RunFilter{Task: recurringName(p)}.AboutAgent(p.AgentID, "")
 }
 
 func (fr *fireRun) prepareRecord() {

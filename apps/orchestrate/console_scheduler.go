@@ -150,6 +150,7 @@ func addLastRunBadges(rows []map[string]any, ix *standingRunIndex) {
 		m["_status"], m["_status_tone"] = label, tone
 		// The standing row's own cell said the same in grey.
 		delete(m, "status")
+		addReportCard(m, ix, f)
 	}
 }
 

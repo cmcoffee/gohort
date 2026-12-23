@@ -449,3 +449,20 @@ func TestTheFleetLineRidesAnOverseersTurnOnce(t *testing.T) {
 		t.Error("an agent that is no overseer had its turns marked")
 	}
 }
+
+// Each run on the list says how it went beside its status, when it was
+// recorded with rounds: rounds of its limit, failed calls, and why it was
+// cut short. A run from before then shows its status alone.
+func TestTheRunListSaysHowEachRunWent(t *testing.T) {
+	f := newSightFixture(t)
+	RecordRun(RootDB, RunRecord{Owner: "alice", Agent: f.poster.Name, Trigger: "schedule", Status: RunAttention, Summary: "cut run",
+		Rounds: 6, RoundLimit: 6, CutShort: "rounds", Steps: []RunStep{{Name: "fetch_url", Err: "404"}}, Started: time.Now()}.AboutAgent(f.poster.ID))
+	RecordRun(RootDB, RunRecord{Owner: "alice", Agent: f.poster.Name, Trigger: "schedule", Status: RunOK, Summary: "clean run",
+		Rounds: 2, RoundLimit: 6, Started: time.Now().Add(-time.Minute)}.AboutAgent(f.poster.ID))
+	out := f.list(t, f.poster)
+	for _, want := range []string{"(attention; 6 of 6 rounds, 1 failed call(s), cut short (rounds)): cut run", "(ok; 2 of 6 rounds, 0 failed call(s)): clean run", "(ok): Poster summary"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("the list does not say %q:\n%s", want, out)
+		}
+	}
+}

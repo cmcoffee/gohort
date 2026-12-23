@@ -21,6 +21,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/jsonapi"
 )
 
 // scheduleFailingLabel is what a schedule in trouble says on its row. Empty
@@ -120,4 +121,221 @@ func standingNeedsRearm(before, after StandingAgent) bool {
 		return true
 	}
 	return after.SchedulerID == "" || after.NextRun.IsZero() || after.NextRun.Before(time.Now())
+}
+
+// A schedule's report card: how its recent runs went against the ones before
+// them, from the run ledger, with no model call. cardRecent runs are judged
+// against up to cardRuns-cardRecent earlier ones.
+const (
+	cardRecent = 5
+	cardRuns   = 20
+)
+
+// reportCard is one schedule's card. New means too few runs to judge.
+type reportCard struct {
+	Runs    []RunRecord // newest first, at most cardRuns
+	New     bool
+	Sliding bool
+	Reasons []string // what slid, when Sliding
+}
+
+// reportCardOf judges runs (newest first, finished only). A schedule is
+// sliding when 2 or more of its last 5 runs were cut short, when its runs
+// needing attention or failing rose by 2 or more against the rate before,
+// or when its tool errors per run doubled and reached 3.
+func reportCardOf(runs []RunRecord) reportCard {
+	if len(runs) > cardRuns {
+		runs = runs[:cardRuns]
+	}
+	c := reportCard{Runs: runs}
+	if len(runs) < cardRecent {
+		c.New = true
+		return c
+	}
+	recent, earlier := runs[:cardRecent], runs[cardRecent:]
+	count := func(rs []RunRecord, f func(RunRecord) bool) (n int) {
+		for _, r := range rs {
+			if f(r) {
+				n++
+			}
+		}
+		return n
+	}
+	errs := func(rs []RunRecord) (n int) {
+		for _, r := range rs {
+			n += r.ToolErrors
+		}
+		return n
+	}
+	cut := func(r RunRecord) bool { return r.CutShort != "" }
+	bad := func(r RunRecord) bool { return r.Status == RunAttention || r.Status == RunFailed }
+	if n := count(recent, cut); n >= 2 {
+		c.Reasons = append(c.Reasons, fmt.Sprintf("%d of the last %d runs were cut short", n, cardRecent))
+	}
+	nowBad, before := count(recent, bad), 0.0
+	if len(earlier) > 0 {
+		before = float64(count(earlier, bad)) * cardRecent / float64(len(earlier))
+	}
+	if float64(nowBad)-before >= 2 {
+		c.Reasons = append(c.Reasons, fmt.Sprintf("%d of the last %d runs needed attention or failed, against about %.0f in %d before",
+			nowBad, cardRecent, before, cardRecent))
+	}
+	nowErr, beforeErr := float64(errs(recent))/cardRecent, 0.0
+	if len(earlier) > 0 {
+		beforeErr = float64(errs(earlier)) / float64(len(earlier))
+	}
+	if nowErr >= 3 && nowErr >= 2*beforeErr {
+		c.Reasons = append(c.Reasons, fmt.Sprintf("tool errors rose to %.1f a run, from %.1f", nowErr, beforeErr))
+	}
+	c.Sliding = len(c.Reasons) > 0
+	return c
+}
+
+// slidingLabel is the line a sliding schedule's row carries; empty otherwise.
+func (c reportCard) slidingLabel() string {
+	if !c.Sliding {
+		return ""
+	}
+	return "sliding: " + strings.Join(c.Reasons, "; ")
+}
+
+// card is a schedule's report card from the request's one read of the
+// ledger: a list of schedules refreshes often, and a read per row would
+// decode the whole ledger once for every row.
+func (ix *standingRunIndex) card(f RunFilter) reportCard {
+	var mine []RunRecord
+	for _, r := range ix.all() {
+		if r.Status != RunRunning && f.Matches(r) {
+			if mine = append(mine, r); len(mine) == cardRuns {
+				break
+			}
+		}
+	}
+	return reportCardOf(mine)
+}
+
+// addReportCard gives a live scheduled agent's or recurring task's Scheduler
+// row its Report card action, and when it is sliding, says so on the row's
+// warning line beside any failing streak or park. It does not raise the
+// attention badge, which is read from the schedule records alone.
+func addReportCard(m map[string]any, ix *standingRunIndex, f RunFilter) {
+	if kind := m["_kind"]; (kind != schedKindStanding && kind != schedKindRecurring) || schedFlag(m, "_done") {
+		return
+	}
+	m["_card"] = true
+	if label := ix.card(f).slidingLabel(); label != "" {
+		m["_warn"] = true
+		m["_warn_why"] = strings.Join(nonBlank([]string{schedStr(m, "_warn_why"), label}), "; ")
+	}
+}
+
+// noteScheduleSliding leaves one notice in a schedule's report session when
+// the run just recorded turned it sliding: judged with and without that run,
+// so the notice comes once, when it slides, and not on every run after.
+func noteScheduleSliding(udb Database, owner string, f RunFilter, agentID, sessionID, name string) {
+	if udb == nil || agentID == "" {
+		return
+	}
+	f.Limit = 0
+	var runs []RunRecord
+	for _, r := range ListRuns(RootDB, owner, f) {
+		if r.Status != RunRunning {
+			if runs = append(runs, r); len(runs) == cardRuns+1 {
+				break
+			}
+		}
+	}
+	now := reportCardOf(runs)
+	if !now.Sliding || reportCardOf(runs[1:]).Sliding {
+		return
+	}
+	if sessionID == "" {
+		sessionID = cortexSessionID(agentID)
+	}
+	why := strings.Join(now.Reasons, "; ")
+	Log("[orchestrate/schedule] %s/%s is sliding: %s", owner, name, why)
+	appendSessionDiag(udb, agentID, sessionID, "schedule-sliding",
+		fmt.Sprintf("Scheduled %q is sliding: %s. Its Report card on the Scheduler shows its recent runs.", name, why))
+}
+
+// handleConsoleReportCard is a schedule's report card, for its row's Report
+// card action (GET ?id=<the row's _ref>): the verdict, what slid, and one line per
+// recent run, newest first.
+func (T *OrchestrateApp) handleConsoleReportCard(c *jsonapi.Call) (any, error) {
+	f, name, ok := reportCardFilter(c.User, strings.TrimSpace(c.R.URL.Query().Get("id")))
+	if !ok {
+		return nil, jsonapi.NotFound("no such schedule")
+	}
+	var runs []RunRecord
+	for _, r := range ListRuns(RootDB, c.User, f) {
+		if r.Status != RunRunning {
+			if runs = append(runs, r); len(runs) == cardRuns {
+				break
+			}
+		}
+	}
+	card := reportCardOf(runs)
+	verdict := "steady: its last runs went no worse than the ones before"
+	switch {
+	case card.New:
+		verdict = fmt.Sprintf("new: %d run(s) so far, %d needed to judge", len(card.Runs), cardRecent)
+	case card.Sliding:
+		verdict = card.slidingLabel()
+	}
+	loc := UserLocation(c.User)
+	if loc == nil {
+		loc = time.Local
+	}
+	lines := []string{}
+	for _, r := range card.Runs {
+		lines = append(lines, reportCardLine(r, loc))
+	}
+	return map[string]any{"schedule": name, "verdict": verdict, "runs": lines}, nil
+}
+
+// reportCardLine is one run on a report card: when, how it ended, rounds of
+// its limit, failed calls, and why it was cut short. A run recorded before
+// these were kept says so rather than reading as a clean one.
+func reportCardLine(r RunRecord, loc *time.Location) string {
+	parts := []string{r.Started.In(loc).Format("Jan 2 15:04"), string(r.Status)}
+	how := runHowItWent(r)
+	if how == nil {
+		return strings.Join(append(parts, "(recorded before rounds were kept)"), " - ")
+	}
+	return strings.Join(append(parts, how...), " - ")
+}
+
+// runHowItWent is how a run went, as a report card and list_runs say it:
+// rounds of its limit, failed calls, and why it was cut short. Nil for a run
+// recorded before these were kept, or one that does not report them.
+func runHowItWent(r RunRecord) []string {
+	if r.RoundLimit == 0 {
+		return nil
+	}
+	how := []string{fmt.Sprintf("%d of %d rounds", r.Rounds, r.RoundLimit), fmt.Sprintf("%d failed call(s)", r.ToolErrors)}
+	if r.CutShort != "" {
+		how = append(how, "cut short ("+r.CutShort+")")
+	}
+	return how
+}
+
+// reportCardFilter finds the runs a Scheduler row's _ref names (kind:id: a
+// scheduled agent by name, a recurring task by its task id), and the
+// schedule's name.
+func reportCardFilter(user, ref string) (RunFilter, string, bool) {
+	kind, id, _ := strings.Cut(ref, ":")
+	switch kind {
+	case schedKindStanding:
+		name := id
+		if _, ok := GetStandingAgent(RootDB, user, name); ok {
+			return RunFilter{}.AboutStanding(name), name, true
+		}
+	case schedKindRecurring:
+		for _, rt := range listAgentRecurringTasks(user, "") {
+			if rt.TaskID == id {
+				return recurringRunFilter(rt.Payload), firstNonEmptyStr(firstLineLabel(rt.Payload.Prompt), recurringName(rt.Payload)), true
+			}
+		}
+	}
+	return RunFilter{}, "", false
 }

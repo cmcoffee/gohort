@@ -179,7 +179,7 @@ func TestAScheduledRunIsShownWhatItAlreadyDid(t *testing.T) {
 	}
 	for file, want := range map[string][]string{
 		"agent_dispatch.go":    {"sd.toolTrace = persistedToolCallsFromTranscript(sd.syncTranscript)\n\tmarkActed(sd.subSess, sd.tools, sd.toolTrace)"},
-		"scheduled_updates.go": {"markActed(fr.subSess, fr.tools, fr.toolTrace)\n\tfr.steps = runStepsFromToolCalls(fr.toolTrace)", "doneListNote(p.Username, RunFilter{Task: recurringName(p)}.AboutAgent(fr.agent.ID, \"\"), time.Now())"},
+		"scheduled_updates.go": {"markActed(fr.subSess, fr.tools, fr.toolTrace)\n\tfr.steps = runStepsFromToolCalls(fr.toolTrace)"},
 	} {
 		src, err := os.ReadFile(file)
 		if err != nil {

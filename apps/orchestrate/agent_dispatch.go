@@ -603,6 +603,11 @@ type syncRunResult struct {
 	// check that found it stuck or drifting (round_checkin.go). A run cut
 	// short does not get to end its schedule (finishHeld).
 	CutShort bool
+	// Rounds is how many rounds it used of RoundLimit, and CutKind why it
+	// was cut short, for the run's record (RunRecord.Rounds).
+	Rounds     int
+	RoundLimit int
+	CutKind    string
 	// Trace is the run's tool trace. A caller that records the run to the
 	// ledger needs it: without it the record says what the agent said and
 	// nothing about what it did, which is the difference between a log and a
@@ -685,11 +690,23 @@ func (T *OrchestrateApp) runAgentSyncAppTools(ctx context.Context, agentOwner, r
 		Text:        strings.TrimSpace(sd.resp.Content),
 		HitRoundCap: sd.resp.HitRoundCap,
 		CutShort:    sd.checkins.ranOut(),
+		Rounds:      sd.telem.rounds,
+		RoundLimit:  sd.checkins.budget(),
+		CutKind:     cutKindOf(sd.resp.HitRoundCap, sd.checkins),
 		Trace:       sd.toolTrace,
 		Detections:  sd.subTurn.scanDetectionCount(),
 		TaintBlocks: sd.subTurn.taintBlockCount(),
 		Usage:       sd.spent(),
 	}, nil
+}
+
+// cutKindOf is why a run was cut short, in a run record's terms: "rounds"
+// when its loop ran out of rounds, else what its check-ins say.
+func cutKindOf(hitRoundCap bool, rc *roundCheckins) string {
+	if hitRoundCap {
+		return "rounds"
+	}
+	return rc.cutKind()
 }
 
 // syncDispatch is one turn-free run, from the request's checks to the report

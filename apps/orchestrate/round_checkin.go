@@ -174,6 +174,7 @@ type roundCheckins struct {
 	rounds  []checkinRound
 	pending []Message // said to the model at the next round's start
 	stopped string    // why the last check ended the turn, once one has
+	kind    string    // the diagnostic kind of that ending (end)
 	// done means the check that ended it found the work had what it needed
 	// (the progress check's "enough"): an end, not a cut, so nothing is missing.
 	done   bool
@@ -350,7 +351,7 @@ func (rc *roundCheckins) check() bool {
 // the diagnostics. Always false.
 func (rc *roundCheckins) end(why, kind string) bool {
 	at := rc.used - 1
-	rc.stopped = why
+	rc.stopped, rc.kind = why, kind
 	line := fmt.Sprintf("Checked at round %d: wrapping up, since %s.", at, why)
 	Log("[orchestrate] %s round check-in: %s", strings.ToLower(rc.what), line)
 	if rc.show != nil {
@@ -477,3 +478,22 @@ func (rc *roundCheckins) wire(cfg *AgentLoopConfig) {
 // flagging it read as a failure ("stopped early ... may be incomplete") on a
 // run that went right.
 func (rc *roundCheckins) ranOut() bool { return rc != nil && rc.stopped != "" && !rc.done }
+
+// cutKind is why the check-ins cut the turn short, in a run record's terms
+// (RunRecord.CutShort): "rounds" at the ceiling, "stuck" or "drifting".
+// Empty when they did not cut it, including when they ended it because it
+// had what it needed.
+func (rc *roundCheckins) cutKind() string {
+	if !rc.ranOut() {
+		return ""
+	}
+	switch rc.kind {
+	case "round-ceiling":
+		return "rounds"
+	case "round-checkin-stuck":
+		return "stuck"
+	case "round-checkin-drifting":
+		return "drifting"
+	}
+	return ""
+}
