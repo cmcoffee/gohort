@@ -143,3 +143,25 @@ func TestAScheduledAgentCanMoveToAnotherAgent(t *testing.T) {
 		t.Errorf("the pipeline schedule after moving its reporter: %+v", p)
 	}
 }
+
+// The editor names a reporter that was deleted as one, and says where its
+// runs report meanwhile.
+func TestTheEditorNamesADeletedReporter(t *testing.T) {
+	app, _ := familyFixture(t)
+	SaveStandingAgent(RootDB, StandingAgent{Owner: "alice", Name: "series", AgentID: "a-writer", ReportAgentID: "a-gone", Mission: "m", IntervalSeconds: 3600})
+	r := httptest.NewRequest("GET", "/api/console/agents/get?id=series", nil)
+	w := httptest.NewRecorder()
+	routed(app)(w, asUser(r, "alice"))
+	var v struct {
+		Opts []scheduleAgentChoice `json:"agent_options"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+		t.Fatalf("get: %v %s", err, w.Body.String())
+	}
+	for _, o := range v.Opts {
+		if o.Value == "a-gone" && o.Label == "Deleted agent (reports go to the one that runs it)" {
+			return
+		}
+	}
+	t.Errorf("the deleted reporter is not named as one: %+v", v.Opts)
+}

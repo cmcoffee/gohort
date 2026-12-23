@@ -28,7 +28,6 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
-	"github.com/cmcoffee/gohort/core/textutil"
 	"github.com/cmcoffee/gohort/tools/temptool"
 )
 
@@ -474,7 +473,7 @@ func fenceAgentsOutput(out string, err error) (string, error) {
 	if err != nil || strings.TrimSpace(out) == "" {
 		return out, err
 	}
-	return untrustedContentFence + textutil.DefuseMarkers(out), nil
+	return untrustedContentFence + fencedBody(out), nil
 }
 
 // agentResultFencePrefix opens the banner on what another agent, a pipeline

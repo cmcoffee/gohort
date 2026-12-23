@@ -233,11 +233,7 @@ func (T *OrchestrateApp) runStanding(ctx context.Context, sa StandingAgent) Stan
 		// issues trail so it shows up in the ⚠ affordance, not just the run log.
 		res.Status = RunAttention
 		res.Summary = "Ran out of worker rounds before finishing: raise this agent's round limit or narrow its task. " + res.Summary
-		reportAgent := strings.TrimSpace(sa.ReportAgentID)
-		if reportAgent == "" {
-			reportAgent = sa.AgentID
-		}
-		reportSession := strings.TrimSpace(sa.ReportSessionID)
+		reportAgent, reportSession, _ := standingReportTo(UserDB(T.DB, sa.Owner), sa)
 		if reportSession == "" {
 			reportSession = cortexSessionID(reportAgent)
 		}
@@ -261,11 +257,7 @@ func (T *OrchestrateApp) runStanding(ctx context.Context, sa StandingAgent) Stan
 	if run.Detections > 0 {
 		res.Status = RunAttention
 		res.Summary = scanDetectionSummary(run.Detections, run.TaintBlocks) + " " + res.Summary
-		reportAgent := strings.TrimSpace(sa.ReportAgentID)
-		if reportAgent == "" {
-			reportAgent = sa.AgentID
-		}
-		reportSession := strings.TrimSpace(sa.ReportSessionID)
+		reportAgent, reportSession, _ := standingReportTo(UserDB(T.DB, sa.Owner), sa)
 		if reportSession == "" {
 			reportSession = cortexSessionID(reportAgent)
 		}
@@ -401,11 +393,14 @@ func (T *OrchestrateApp) reportStanding(ctx context.Context, sa StandingAgent, r
 			"Asked: "+truncateObs(sa.Mission, 200)+" "+cortexPointer(body, "result went back to the conversation that asked"))
 		return
 	}
-	reportAgent := strings.TrimSpace(sa.ReportAgentID)
-	if reportAgent == "" {
-		reportAgent = sa.AgentID // legacy records: fall back to the target agent's channel
+	reportAgent, home, gone := standingReportTo(udb, sa)
+	if gone {
+		Log("[orchestrate/standing] %s/%s reports to agent %s, which no longer exists: its report went to the agent that runs it",
+			sa.Owner, sa.Name, sa.ReportAgentID)
 	}
-	home := sa.ReportSessionID
+	if reportAgent == "" {
+		return // nothing left to report to: a pipeline's agent was deleted
+	}
 	reportFrom, reportKind := sa.Name, cortexKindScheduled
 	// A delegation is a request from another agent, not a schedule, and
 	// the record it runs on is named after its TARGET, by id since grants
@@ -729,6 +724,27 @@ func delegatingAgentName(udb Database, chain []string) string {
 		return id
 	}
 	return ""
+}
+
+// standingReportTo is the agent a standing run reports to and the session it
+// was set up in. A record older than the reporter field reports to the agent
+// that runs it. So does one whose reporter was deleted (gone): its report was
+// written to a thread no page shows, and only the pointer line was ever seen.
+func standingReportTo(udb Database, sa StandingAgent) (agent, session string, gone bool) {
+	agent, session = strings.TrimSpace(sa.ReportAgentID), strings.TrimSpace(sa.ReportSessionID)
+	if agent != "" && udb != nil {
+		agent = resolvedAgentID(udb, sa.Owner, agent)
+		if _, ok := loadAgent(udb, agent); !ok {
+			agent, session, gone = "", "", true
+		}
+	}
+	if agent == "" {
+		agent = strings.TrimSpace(sa.AgentID)
+		if udb != nil {
+			agent = resolvedAgentID(udb, sa.Owner, agent)
+		}
+	}
+	return agent, session, gone
 }
 
 // reportGoesTo is where the pointer line says a run's full report went, by

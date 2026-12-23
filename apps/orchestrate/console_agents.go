@@ -143,7 +143,11 @@ func scheduleAgentChoicesWith(udb Database, user string, ids ...string) []schedu
 			continue
 		}
 		label := id
-		if a, ok := loadAgent(udb, id); ok && strings.TrimSpace(a.Name) != "" {
+		a, ok := loadAgent(udb, id)
+		switch {
+		case !ok:
+			label = "Deleted agent"
+		case strings.TrimSpace(a.Name) != "":
 			label = strings.TrimSpace(a.Name)
 		}
 		opts = append(opts, scheduleAgentChoice{Value: id, Label: label})
@@ -272,8 +276,25 @@ func (T *OrchestrateApp) handleConsoleAgentGet(c *jsonapi.Call) (any, error) {
 		// to. A record older than the reporter field reports to its runner.
 		"runs_as":       sa.AgentID,
 		"reports_to":    standingReporter(sa),
-		"agent_options": scheduleAgentChoicesWith(UserDB(T.DB, user), user, sa.AgentID, standingReporter(sa)),
+		"agent_options": standingAgentOptions(UserDB(T.DB, user), user, sa),
 	}, nil
+}
+
+// standingAgentOptions is what a scheduled agent's Runs as and Reports to
+// can be set to, its current two included. A reporter that was deleted says
+// where its runs report meanwhile (standingReportTo), so it reads as needing
+// a choice rather than as an id.
+func standingAgentOptions(udb Database, user string, sa StandingAgent) []scheduleAgentChoice {
+	reporter := standingReporter(sa)
+	opts := scheduleAgentChoicesWith(udb, user, sa.AgentID, reporter)
+	if _, _, gone := standingReportTo(udb, sa); gone {
+		for i := range opts {
+			if opts[i].Value == reporter {
+				opts[i].Label = "Deleted agent (reports go to the one that runs it)"
+			}
+		}
+	}
+	return opts
 }
 
 // standingReporter is the agent a scheduled agent's runs report to: the one
