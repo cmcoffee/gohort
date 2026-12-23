@@ -197,3 +197,40 @@ func TestAFinishedPassIsAStepWhenAnotherStarts(t *testing.T) {
 		t.Error("a step is taken once")
 	}
 }
+
+// One background job per tool per turn, until that job is gone: once its
+// result was taken in the turn (or it was stopped), nothing more comes from
+// it, and the next call may start one. Still listed, delivering or not, it
+// holds the slot; so does a slot claimed but not yet recorded.
+func TestASlotIsFreeOnceItsJobIsGone(t *testing.T) {
+	sess := &ToolSession{ChatSessionID: "slot-gone"}
+	if _, free := sess.ClaimDetachSlot("agents"); !free {
+		t.Fatal("the first claim was refused")
+	}
+	if _, free := sess.ClaimDetachSlot("agents"); free {
+		t.Fatal("a slot claimed but not yet recorded was given out again")
+	}
+	sess.RecordDetachSlot("agents", TaskRun{Label: "agents run: Builder"})
+	if _, free := sess.ClaimDetachSlot("agents"); free {
+		t.Fatal("a slot recorded before its job had an id was given out again")
+	}
+	sess.RecordDetachSlot("agents", TaskRun{ID: "run-1", Label: "agents run: Builder"})
+	if _, free := sess.ClaimDetachSlot("agents"); free {
+		t.Fatal("a job its host never listed was taken as ended")
+	}
+	RegisterBackgroundJob("slot-gone", TaskRun{ID: "run-1"}, nil)
+	if prior, free := sess.ClaimDetachSlot("agents"); free || prior.ID != "run-1" {
+		t.Fatalf("a running job's slot was given out: free=%v prior=%+v", free, prior)
+	}
+	FinishBackgroundJob("slot-gone", "run-1")
+	if _, free := sess.ClaimDetachSlot("agents"); free {
+		t.Fatal("a job whose result is on its way gave up its slot")
+	}
+	CompleteBackgroundJob("slot-gone", "run-1")
+	if _, free := sess.ClaimDetachSlot("agents"); !free {
+		t.Fatal("the slot stayed held after its job was gone")
+	}
+	if _, free := sess.ClaimDetachSlot("agents"); free {
+		t.Fatal("the slot just taken again was given out a second time")
+	}
+}

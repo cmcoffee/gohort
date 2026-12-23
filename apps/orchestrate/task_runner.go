@@ -170,7 +170,7 @@ func (T *OrchestrateApp) startTask(bt backgroundTask, fn func(ctx context.Contex
 			if r := recover(); r != nil {
 				run.Complete(RunStatusFailed)
 				FinishBackgroundJob(bt.origin.SessionID, run.ID)
-				T.deliverTaskResult(bt.origin, bt.label, TaskProduct{}, fmt.Errorf("task panicked: %v", r))
+				T.deliverTaskResult(bt.origin, run.ID, bt.label, TaskProduct{}, fmt.Errorf("task panicked: %v", r))
 			}
 		}()
 		out, err := fn(ctx)
@@ -204,7 +204,7 @@ func (T *OrchestrateApp) startTask(bt backgroundTask, fn func(ctx context.Contex
 		// and the turn delivering it was being told the work was still
 		// running. It stays listed, as on its way, until it arrives.
 		FinishBackgroundJob(bt.origin.SessionID, run.ID)
-		T.deliverTaskResult(bt.origin, bt.label, out, err)
+		T.deliverTaskResult(bt.origin, run.ID, bt.label, out, err)
 	}()
 	return job
 }
@@ -386,7 +386,7 @@ func (r taskRequester) applyTo(t *chatTurn, sess *ToolSession, chatID string) {
 	}
 }
 
-func (T *OrchestrateApp) deliverTaskResult(origin taskOrigin, label string, out TaskProduct, taskErr error) {
+func (T *OrchestrateApp) deliverTaskResult(origin taskOrigin, runID, label string, out TaskProduct, taskErr error) {
 	// What came back, and what to do about it, kept apart. The first half is
 	// FACT and is worth keeping in the thread: it names the handle for a
 	// finished picture, the id of a produced file — the thing the user's next
@@ -394,6 +394,13 @@ func (T *OrchestrateApp) deliverTaskResult(origin taskOrigin, label string, out 
 	// instruction for one turn only, and an instruction left lying in history
 	// is one the model can read again three turns later and obey a second time.
 	note := buildWakeNote(origin.SessionID, label, out, taskErr)
+	// A turn waiting on this work takes it as its call's result, in place of
+	// a wake. Not a step in a longer chain: its wake turn starts the next
+	// pass or sends what the step held, which a waiting call cannot.
+	chainFree := len(out.Held)+len(out.Carried) == 0 && strings.TrimSpace(out.Continuation) == ""
+	if handToTaskWaiter(runID, taskHandoff{runID: runID, note: note, own: chainFree}) {
+		return
+	}
 	// Give a live turn a moment to take it as a note before starting one of our
 	// own: landing mid-answer reads better than a second message arriving on
 	// top of one already streaming.
@@ -402,6 +409,252 @@ func (T *OrchestrateApp) deliverTaskResult(origin taskOrigin, label string, out 
 		Warn("[task] could not deliver result into session %s: %v", origin.SessionID, err)
 		T.reportUndelivered(origin, label, note, err)
 	}
+}
+
+// --- Waiting on background work in the turn (background_work wait) --------
+
+// How long a turn may wait on its background work, and how often the wait
+// says how it is going.
+const (
+	taskWaitDefault = 120 * time.Second
+	taskWaitMost    = 600 * time.Second
+	taskWaitTick    = 2 * time.Second
+)
+
+// taskHandoff is a finished task's result handed to the turn waiting on it.
+// own is false for a step in a longer chain, which its own wake delivers.
+type taskHandoff struct {
+	runID string
+	note  wakeNote
+	own   bool
+}
+
+var (
+	taskWaitMu sync.Mutex
+	// taskWaiters is run id to the channel of the turn waiting on it. One
+	// waiter per run; the channel holds a slot for every run it waits on.
+	taskWaiters = map[string]chan taskHandoff{}
+)
+
+// handToTaskWaiter gives a finished task's result to a turn waiting on it,
+// and reports whether that turn takes it in place of a wake. Under the lock,
+// with the waiter's registration removed in the same step, so a result goes
+// to the waiting call or to a wake, never both and never neither.
+func handToTaskWaiter(runID string, h taskHandoff) bool {
+	taskWaitMu.Lock()
+	defer taskWaitMu.Unlock()
+	ch, ok := taskWaiters[runID]
+	if !ok {
+		return false
+	}
+	delete(taskWaiters, runID)
+	ch <- h
+	return h.own
+}
+
+// taskWait is one background_work wait: the runs it waits on and what came
+// back for them.
+type taskWait struct {
+	t       *chatTurn
+	sess    *ToolSession
+	session string
+	ids     []string
+	labels  map[string]string
+	ch      chan taskHandoff
+	got     map[string]taskHandoff
+	ended   map[string]bool
+	limit   time.Duration
+}
+
+// waitableBackgroundWork lets background_work's wait action run here, where
+// the results are delivered: the core tool declares it, this turn does it.
+func (t *chatTurn) waitableBackgroundWork(tools []AgentToolDef, sess *ToolSession) {
+	for i := range tools {
+		orig := tools[i].Handler
+		if tools[i].Tool.Name != "background_work" || orig == nil {
+			continue
+		}
+		tools[i].Handler = func(ctx context.Context, args map[string]any) (string, error) {
+			if !strings.EqualFold(strings.TrimSpace(StringArg(args, "action")), "wait") {
+				return orig(ctx, args)
+			}
+			return t.waitForBackgroundWork(ctx, args, sess)
+		}
+	}
+}
+
+// waitForBackgroundWork keeps the turn until the work it names ends, or the
+// time runs out, and returns what came back. Work still running then comes
+// back as its own message, as it would have.
+func (t *chatTurn) waitForBackgroundWork(ctx context.Context, args map[string]any, sess *ToolSession) (string, error) {
+	w, err := t.newTaskWait(args, sess)
+	if w == nil || err != nil {
+		return "Nothing is running in the background for this conversation, so there is nothing to wait for.", err
+	}
+	defer w.release()
+	start := time.Now()
+	deadline := time.NewTimer(w.limit)
+	defer deadline.Stop()
+	tick := time.NewTicker(taskWaitTick)
+	defer tick.Stop()
+	prog := t.newDispatchProgress(toolCardFrom(ctx), "background work")
+	stopped := false
+	for len(w.got)+len(w.ended) < len(w.ids) && !stopped {
+		select {
+		case <-ctx.Done():
+			stopped = true
+		case <-deadline.C:
+			stopped = true
+		case h := <-w.ch:
+			w.got[h.runID] = h
+		case <-tick.C:
+			w.notice()
+			prog.say(w.line(time.Since(start)))
+		}
+	}
+	w.release()
+	reply := w.reply(time.Since(start), ctx.Err() != nil)
+	prog.say(w.line(time.Since(start)))
+	return reply, nil
+}
+
+// newTaskWait registers a wait on the running work args names. nil when
+// nothing is running to wait on.
+func (t *chatTurn) newTaskWait(args map[string]any, sess *ToolSession) (*taskWait, error) {
+	w := &taskWait{t: t, sess: sess, session: sess.DeliverySession(), labels: map[string]string{},
+		got: map[string]taskHandoff{}, ended: map[string]bool{}, limit: taskWaitDefault}
+	if n := intArg(args, "seconds"); n > 0 {
+		w.limit = time.Duration(n) * time.Second
+		if w.limit > taskWaitMost {
+			w.limit = taskWaitMost
+		}
+	}
+	want := strings.TrimSpace(StringArg(args, "task"))
+	var running []TaskRun
+	for _, j := range ListBackgroundJobs(w.session) {
+		if !j.Delivering && (want == "" || j.ID == want) {
+			running = append(running, j)
+		}
+	}
+	if len(running) == 0 {
+		if want != "" {
+			return nil, fmt.Errorf("no work %q is running for this conversation: action=list shows what is", want)
+		}
+		return nil, nil
+	}
+	w.ch = make(chan taskHandoff, len(running))
+	taskWaitMu.Lock()
+	defer taskWaitMu.Unlock()
+	for _, j := range running {
+		if _, taken := taskWaiters[j.ID]; taken {
+			continue // another turn is waiting on it already
+		}
+		taskWaiters[j.ID] = w.ch
+		w.ids = append(w.ids, j.ID)
+		w.labels[j.ID] = j.Label
+	}
+	if len(w.ids) == 0 {
+		return nil, fmt.Errorf("another turn is already waiting on that work")
+	}
+	return w, nil
+}
+
+// release takes back the registrations of runs nothing came back for, and
+// keeps any result handed over in the meantime. Safe to call twice.
+func (w *taskWait) release() {
+	taskWaitMu.Lock()
+	defer taskWaitMu.Unlock()
+	for _, id := range w.ids {
+		if taskWaiters[id] == w.ch {
+			delete(taskWaiters, id)
+		}
+	}
+	w.drain()
+}
+
+// drain keeps every result already handed over.
+func (w *taskWait) drain() {
+	for {
+		select {
+		case h := <-w.ch:
+			w.got[h.runID] = h
+		default:
+			return
+		}
+	}
+}
+
+// notice marks the runs that ended with nothing handed here: stopped, or
+// gone some other way. A result is handed before its run leaves the list, so
+// one not drained by then is not coming.
+func (w *taskWait) notice() {
+	w.drain()
+	live := map[string]bool{}
+	for _, j := range ListBackgroundJobs(w.session) {
+		live[j.ID] = true
+	}
+	for _, id := range w.ids {
+		if _, ok := w.got[id]; !ok && !live[id] {
+			w.ended[id] = true
+		}
+	}
+}
+
+// line is the wait's progress: what it waits on, and for how long.
+func (w *taskWait) line(d time.Duration) string {
+	left := len(w.ids) - len(w.got) - len(w.ended)
+	if left == 0 {
+		return fmt.Sprintf("done waiting - %ds", int(d.Seconds()))
+	}
+	if len(w.ids) == 1 {
+		line := "waiting on " + w.labels[w.ids[0]]
+		for _, j := range ListBackgroundJobs(w.session) {
+			if j.ID == w.ids[0] && strings.TrimSpace(j.Progress) != "" {
+				line += " (" + truncateObs(j.Progress, 80) + ")"
+			}
+		}
+		return fmt.Sprintf("%s - %ds", line, int(d.Seconds()))
+	}
+	return fmt.Sprintf("waiting on %d of %d - %ds", left, len(w.ids), int(d.Seconds()))
+}
+
+// reply is what the wait call returns: each result that came back, how each
+// run that ended without one went, and what is still running.
+func (w *taskWait) reply(d time.Duration, stopped bool) string {
+	var b strings.Builder
+	files := 0
+	ended := map[string]string{}
+	for _, j := range RecentlyEndedJobs(w.session) {
+		ended[j.ID] = j.Progress
+	}
+	for _, id := range w.ids {
+		h, ok := w.got[id]
+		switch {
+		case ok && h.own:
+			b.WriteString(strings.TrimSpace(h.note.history) + "\n\n")
+			if files == 0 {
+				files = claimTaskAttachments(w.session, w.sess)
+			}
+		case ok:
+			fmt.Fprintf(&b, "%s: finished. It is one step of a longer piece of work, so its result comes as its own message.\n\n", w.labels[id])
+		case w.ended[id]:
+			how := ended[id]
+			if how == "" {
+				how = "ended"
+			}
+			fmt.Fprintf(&b, "%s: %s.\n\n", w.labels[id], how)
+		default:
+			fmt.Fprintf(&b, "%s: still running after %ds. It comes back as its own message when it ends; nothing more to do for it now.\n\n", w.labels[id], int(d.Seconds()))
+		}
+	}
+	if stopped {
+		b.WriteString("The wait was stopped.\n")
+	}
+	if files > 0 {
+		fmt.Fprintf(&b, "The %d file(s) it made are ATTACHED to the reply you are about to send: they go out with it. Do not attach them again.\n", files)
+	}
+	b.WriteString("Use what came back in your reply now.")
+	return strings.TrimSpace(b.String())
 }
 
 // reportUndelivered puts a result that could not wake its conversation into

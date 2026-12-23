@@ -353,7 +353,7 @@ func (d *DetachLedger) claim(tool string) (prior TaskRun, ok bool) {
 	if d.slots == nil {
 		d.slots = map[string]TaskRun{}
 	}
-	if held, taken := d.slots[tool]; taken {
+	if held, taken := d.slots[tool]; taken && !detachHolderGone(held) {
 		return held, false
 	}
 	// Placeholder holds the slot for the gap between claiming it and knowing
@@ -361,6 +361,32 @@ func (d *DetachLedger) claim(tool string) (prior TaskRun, ok bool) {
 	// pass.
 	d.slots[tool] = TaskRun{}
 	return TaskRun{}, true
+}
+
+// detachHolderGone reports whether the job holding a slot has already ended,
+// in the turn that started it: its result was taken by background_work wait,
+// or it was stopped. Nothing from it is still to arrive later, so the next
+// job delivers the one message, not a second. Kept held, the slot refused the
+// next call with "the first job is still working" a moment after the turn had
+// read that job's result. It takes the job list's record that the job ended:
+// a job missing from the list proves nothing, since a host may not list its
+// jobs at all. A slot between claim and record (no id yet) stays held.
+func detachHolderGone(held TaskRun) bool {
+	id, session := strings.TrimSpace(held.ID), strings.TrimSpace(held.Session)
+	if id == "" || session == "" {
+		return false
+	}
+	for _, j := range ListBackgroundJobs(session) {
+		if j.ID == id {
+			return false
+		}
+	}
+	for _, j := range RecentlyEndedJobs(session) {
+		if j.ID == id {
+			return true
+		}
+	}
+	return false
 }
 
 func (d *DetachLedger) record(tool string, run TaskRun) {

@@ -271,16 +271,18 @@ func (t *backgroundWorkTool) Name() string { return "background_work" }
 func (t *backgroundWorkTool) IsFrameworkTool() bool { return true }
 func (t *backgroundWorkTool) Desc() string {
 	return "See and STOP work you started that is still running in the background (a long render, a set of pictures, an install, a dispatched agent). " +
-		"actions: list (what is still running for this conversation, for how long and what it last did, and what ended here in the last hour and how), stop (stop it). " +
+		"actions: list (what is still running for this conversation, for how long and what it last did, and what ended here in the last hour and how), stop (stop it), wait (stay in this turn until it ends and take its result here, instead of it coming back as its own message later). " +
+		"Use wait when your reply needs the result and it should end within a couple of minutes; otherwise end the turn and let it come back. While you wait the person sees no reply. " +
 		"When asked whether work you started is done, check with list: never guess from files. " +
 		"Use stop the moment the user changes their mind (\"actually don't\", \"forget the rest\", \"cancel that\"), instead of telling them it is on the way. " +
 		"Stopping a set stops the whole set, not just the piece in flight. Nothing you stop will be delivered, and nothing further will arrive."
 }
 func (t *backgroundWorkTool) Params() map[string]ToolParam {
 	return map[string]ToolParam{
-		"action": {Type: "string", Enum: []string{"list", "stop"}, Description: "list | stop."},
-		"task": {Type: "string", Description: "(stop) Optional task id from action=\"list\". " +
-			"Leave it out to stop EVERYTHING still running for this conversation, which is what \"forget it\" usually means."},
+		"action": {Type: "string", Enum: []string{"list", "stop", "wait"}, Description: "list | stop | wait."},
+		"task": {Type: "string", Description: "(stop, wait) Optional task id from action=\"list\". " +
+			"Leave it out to stop, or wait for, EVERYTHING still running for this conversation; \"forget it\" usually means stop all."},
+		"seconds": {Type: "number", Description: "(wait) How long to wait at most, in seconds: default 120, at most 600. Work still running then comes back as its own message as usual."},
 	}
 }
 func (t *backgroundWorkTool) Caps() []Capability { return []Capability{CapRead} }
@@ -342,8 +344,12 @@ func (t *backgroundWorkTool) RunWithSession(args map[string]any, sess *ToolSessi
 		}
 		b.WriteString("Say so in one line. Do NOT describe jobs, queues or how the work was running: they asked you to stop, not how it stopped.")
 		return b.String(), nil
+	case "wait":
+		// The host that runs the work takes the result to a waiting turn
+		// (orchestrate wraps this action); anywhere else there is none.
+		return "", fmt.Errorf("background_work wait is not available here: end your turn, and the result comes back as its own message when the work ends")
 	}
-	return "", fmt.Errorf("unknown action %q for background_work: use list | stop", StringArg(args, "action"))
+	return "", fmt.Errorf("unknown action %q for background_work: use list | stop | wait", StringArg(args, "action"))
 }
 
 // splitDelivering separates work still running from work finished and being

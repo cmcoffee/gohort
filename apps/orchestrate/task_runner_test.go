@@ -1023,3 +1023,211 @@ func TestATaskStoppedByARestartIsReportedInItsConversation(t *testing.T) {
 		t.Errorf("records after the sweep: %v, want only the task started since", keys)
 	}
 }
+
+// waitTask starts a background task for sid that finishes when release is
+// closed, with out as its result.
+func waitTask(t *testing.T, app *OrchestrateApp, sid, label string, out TaskProduct, release chan struct{}) TaskRun {
+	t.Helper()
+	return app.startTask(backgroundTask{origin: taskOrigin{SessionID: sid, User: "u", AgentID: "a1"}, title: label, label: label},
+		func(ctx context.Context) (TaskProduct, error) {
+			select {
+			case <-release:
+			case <-ctx.Done():
+			}
+			return out, nil
+		})
+}
+
+// waitCall runs background_work wait as the turn's catalog wraps it.
+func waitCall(sid string, args map[string]any) (string, error) {
+	sess := &ToolSession{ChatSessionID: sid}
+	tools := []AgentToolDef{{Tool: Tool{Name: "background_work"}, Handler: func(context.Context, map[string]any) (string, error) {
+		return "core handled it", nil
+	}}}
+	(&chatTurn{}).waitableBackgroundWork(tools, sess)
+	return tools[0].Handler(context.Background(), args)
+}
+
+// A turn that waits on its background work takes the result as the call's
+// result: the conversation is not woken with it after, and the run is gone
+// from the list once it ends. Other actions still reach the core tool.
+func TestAWaitTakesTheResultInsteadOfAWake(t *testing.T) {
+	const sid = "wait-takes-result"
+	q := RegisterInjectionQueue(sid, "u", "a1")
+	defer ReleaseInjectionQueue(sid)
+	release := make(chan struct{})
+	waitTask(t, &OrchestrateApp{}, sid, "song: rain", TaskProduct{Text: "made rain.mp3", Images: []string{"aW1n"}}, release)
+	go func() { time.Sleep(300 * time.Millisecond); close(release) }()
+	out, err := waitCall(sid, map[string]any{"action": "wait", "seconds": 10})
+	if err != nil || !strings.Contains(out, "made rain.mp3") || !strings.Contains(out, "song: rain") {
+		t.Fatalf("the wait returned %v:\n%s", err, out)
+	}
+	if !strings.Contains(out, "1 file(s) it made are ATTACHED") {
+		t.Errorf("the picture it made was not taken into the reply:\n%s", out)
+	}
+	time.Sleep(taskWakeGrace + 500*time.Millisecond)
+	if n := len(q.Pending()); n != 0 {
+		t.Errorf("the result taken by the wait also woke the conversation (%d notes)", n)
+	}
+	if jobs := ListBackgroundJobs(sid); len(jobs) != 0 {
+		t.Errorf("still listed after its result was taken: %+v", jobs)
+	}
+	if out, _ := waitCall(sid, map[string]any{"action": "list"}); out != "core handled it" {
+		t.Errorf("list did not reach the core tool: %q", out)
+	}
+}
+
+// A wait that runs out leaves the work running, and its result comes back
+// as its own message as usual.
+func TestAWaitThatRunsOutLeavesTheWakeToDeliver(t *testing.T) {
+	const sid = "wait-runs-out"
+	q := RegisterInjectionQueue(sid, "u", "a1")
+	defer ReleaseInjectionQueue(sid)
+	release := make(chan struct{})
+	waitTask(t, &OrchestrateApp{}, sid, "render: city", TaskProduct{Text: "made city.png"}, release)
+	out, err := waitCall(sid, map[string]any{"action": "wait", "seconds": 1})
+	if err != nil || !strings.Contains(out, "render: city: still running") {
+		t.Fatalf("a wait that ran out returned %v:\n%s", err, out)
+	}
+	taskWaitMu.Lock()
+	left := len(taskWaiters)
+	taskWaitMu.Unlock()
+	if left != 0 {
+		t.Errorf("%d registration(s) left behind by a wait that ended", left)
+	}
+	close(release)
+	deadline := time.Now().Add(taskWakeGrace + 3*time.Second)
+	for len(q.Pending()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the result never came back after the wait ran out")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+}
+
+// A step in a longer chain finishes the wait but is delivered by its own
+// wake, which starts the next pass; work stopped while waited on says so.
+func TestAWaitLeavesAChainStepToItsWakeAndSaysWhenWorkStops(t *testing.T) {
+	const sid = "wait-chain-step"
+	q := RegisterInjectionQueue(sid, "u", "a1")
+	defer ReleaseInjectionQueue(sid)
+	release := make(chan struct{})
+	waitTask(t, &OrchestrateApp{}, sid, "blend: pass 1", TaskProduct{Text: "pass one", Continuation: "start pass 2"}, release)
+	go func() { time.Sleep(200 * time.Millisecond); close(release) }()
+	out, _ := waitCall(sid, map[string]any{"action": "wait", "seconds": 10})
+	if !strings.Contains(out, "one step of a longer piece of work") || strings.Contains(out, "pass one") {
+		t.Errorf("a chain step's wait returned:\n%s", out)
+	}
+	deadline := time.Now().Add(taskWakeGrace + 3*time.Second)
+	for len(q.Pending()) == 0 {
+		if time.Now().After(deadline) {
+			t.Fatal("the chain step was not delivered by its own wake")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+
+	const sid2 = "wait-stopped"
+	never := make(chan struct{})
+	job := waitTask(t, &OrchestrateApp{}, sid2, "install: tools", TaskProduct{}, never)
+	go func() { time.Sleep(300 * time.Millisecond); CancelBackgroundJobs(sid2, job.ID) }()
+	out, _ = waitCall(sid2, map[string]any{"action": "wait", "seconds": 10})
+	if !strings.Contains(out, "install: tools: stopped before it finished") {
+		t.Errorf("work stopped while waited on:\n%s", out)
+	}
+}
+
+// Nothing running, a task id that is not running, and work another turn is
+// already waiting on are each said plainly, without waiting.
+func TestAWaitOnNothingSaysSo(t *testing.T) {
+	if out, err := waitCall("wait-nothing", map[string]any{"action": "wait"}); err != nil || !strings.Contains(out, "nothing to wait for") {
+		t.Errorf("nothing running: %v %q", err, out)
+	}
+	if _, err := waitCall("wait-nothing", map[string]any{"action": "wait", "task": "nope"}); err == nil || !strings.Contains(err.Error(), "action=list") {
+		t.Errorf("an id not running: %v", err)
+	}
+	const sid = "wait-twice"
+	release := make(chan struct{})
+	job := waitTask(t, &OrchestrateApp{}, sid, "song: snow", TaskProduct{Text: "made snow.mp3"}, release)
+	// Stopped, not finished, at the end: a finished task with no live turn
+	// would start a wake turn that outlives the test.
+	defer CancelBackgroundJobs(sid, job.ID)
+	done := make(chan struct{})
+	go func() { waitCall(sid, map[string]any{"action": "wait", "seconds": 2}); close(done) }()
+	time.Sleep(100 * time.Millisecond)
+	if _, err := waitCall(sid, map[string]any{"action": "wait"}); err == nil || !strings.Contains(err.Error(), "already waiting") {
+		t.Errorf("a second wait on the same work: %v", err)
+	}
+	<-done
+}
+
+// A result handed over as the wait gives up is kept, not lost: handed under
+// the lock, the registration goes with it.
+func TestAResultHandedAsTheWaitEndsIsKept(t *testing.T) {
+	w := &taskWait{ids: []string{"r1"}, labels: map[string]string{"r1": "song: hail"}, ch: make(chan taskHandoff, 1),
+		got: map[string]taskHandoff{}, ended: map[string]bool{}, sess: &ToolSession{}}
+	taskWaitMu.Lock()
+	taskWaiters["r1"] = w.ch
+	taskWaitMu.Unlock()
+	if !handToTaskWaiter("r1", taskHandoff{runID: "r1", note: wakeNote{history: "made hail.mp3"}, own: true}) {
+		t.Fatal("a waiting turn did not take the result")
+	}
+	if handToTaskWaiter("r1", taskHandoff{runID: "r1", own: true}) {
+		t.Error("one result was handed twice")
+	}
+	w.release()
+	if !strings.Contains(w.reply(time.Second, false), "made hail.mp3") {
+		t.Errorf("the result handed as the wait ended was lost:\n%s", w.reply(time.Second, false))
+	}
+}
+
+// A wait asks for at most ten minutes and defaults to two, and does not wait
+// on work whose result is already on its way.
+func TestAWaitIsBoundedAndSkipsWorkAlreadyDelivering(t *testing.T) {
+	const sid = "wait-bounds"
+	RegisterBackgroundJob(sid, TaskRun{ID: "b-run", Label: "song: fog"}, nil)
+	defer CompleteBackgroundJob(sid, "b-run")
+	for _, c := range []struct {
+		args map[string]any
+		want time.Duration
+	}{
+		{map[string]any{}, taskWaitDefault},
+		{map[string]any{"seconds": 30}, 30 * time.Second},
+		{map[string]any{"seconds": 99999}, taskWaitMost},
+	} {
+		w, err := (&chatTurn{}).newTaskWait(c.args, &ToolSession{ChatSessionID: sid})
+		if err != nil || w == nil {
+			t.Fatalf("%v: %v", c.args, err)
+		}
+		if w.limit != c.want {
+			t.Errorf("%v: waits %s, want %s", c.args, w.limit, c.want)
+		}
+		w.release()
+	}
+	FinishBackgroundJob(sid, "b-run")
+	if _, err := (&chatTurn{}).newTaskWait(map[string]any{"task": "b-run"}, &ToolSession{ChatSessionID: sid}); err == nil {
+		t.Error("a wait took on work whose result is already on its way")
+	}
+}
+
+// The catalog a turn loads hands background_work's wait to this side, the one
+// that delivers results, also when it is rebuilt name by name after a name
+// that would not resolve.
+func TestTheTurnsCatalogTakesTheWait(t *testing.T) {
+	for _, names := range [][]string{{"background_work"}, {"background_work", "no_such_tool_here"}} {
+		wc := &workerCatalog{t: &chatTurn{}, sess: &ToolSession{Username: "u", ChatSessionID: "wait-catalog"}, toolNames: names}
+		wc.loadTools()
+		found := false
+		for _, td := range wc.tools {
+			if td.Tool.Name != "background_work" {
+				continue
+			}
+			found = true
+			if out, err := td.Handler(context.Background(), map[string]any{"action": "wait"}); err != nil || !strings.Contains(out, "nothing to wait for") {
+				t.Errorf("%v: the wait reached the core tool: %v %q", names, err, out)
+			}
+		}
+		if !found {
+			t.Errorf("%v: background_work is not in the catalog", names)
+		}
+	}
+}

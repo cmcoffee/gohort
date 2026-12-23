@@ -261,6 +261,9 @@ func (wc *workerCatalog) loadTools() {
 	t := wc.t
 	sess := wc.sess
 	wc.tools, wc.err = GetAgentToolsWithSession(sess, wc.toolNames...)
+	// background_work's wait runs here, where results are delivered; set
+	// last, so a catalog rebuilt name by name below gets it too.
+	defer func() { t.waitableBackgroundWork(wc.tools, sess) }()
 	if wc.err != nil {
 		// One unresolvable name used to abort the whole catalog build, which
 		// took the capability toolsets appended BELOW down with it — an agent
