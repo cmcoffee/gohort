@@ -279,8 +279,11 @@ type chatTurn struct {
 	attachedToolNames map[string]bool
 	// activityWrapped names the tools wrapToolsForActivity has wrapped this
 	// turn, so a later pass over the whole catalog (finalizeDispatchCatalog)
-	// wraps only the rest instead of scanning a result twice.
+	// wraps only the rest instead of scanning a result twice. Guarded by
+	// activityMu: a fan-out's items wrap their catalogs from this turn at
+	// once (markActivityWrapped, activityWrappedHas).
 	activityWrapped map[string]bool
+	activityMu      sync.Mutex
 	// priorWork is what ran for this turn BEFORE its loop began — machine
 	// steps, and whatever a step delegated. Guarded by toolMu.
 	priorWork []string

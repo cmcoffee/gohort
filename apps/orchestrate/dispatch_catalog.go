@@ -41,7 +41,7 @@ func (t *chatTurn) finalizeDispatchCatalog(sess *ToolSession, tools []AgentToolD
 	}
 	tools = t.applyGuardrailToolWithholding(tools)
 	for i := range tools {
-		if !t.activityWrapped[tools[i].Tool.Name] {
+		if !t.activityWrappedHas(tools[i].Tool.Name) {
 			t.wrapToolsForActivity(sess, tools[i:i+1], t.agent)
 		}
 	}

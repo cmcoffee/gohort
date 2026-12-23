@@ -62,6 +62,9 @@ func (t *chatTurn) agentsGroupedToolDef(allowRun bool) AgentToolDef {
 	if isBuilderAgent(t.agent.ID) {
 		desc = "Inspect the fleet and test what you build. Three actions: list (see what agents exist), get (read one agent's full record + set authoring focus), run (send a test message to an agent, pipeline or machine you created or changed in this conversation, or to the agent or pipeline of an app you created or changed, and read what it does). run reaches ONLY those: it tests your work, it does not hand work to the fleet, and anything else is refused. Do the work itself with your own tools."
 	}
+	if allowRun && !isBuilderAgent(t.agent.ID) {
+		desc += fmt.Sprintf(" fan_out sends one agent the same brief once per item (up to %d items, a few at a time, each a fresh run) and hands back every answer in item order: use it instead of a run call per item when the same work applies to a list.", TuneInt("tune_fan_out_max_items"))
+	}
 	if !allowRun {
 		desc = "Inspect other agents in the fleet. Two actions: list (see what agents exist), get (read one agent's full record + set authoring focus). This catalog variant is READ-ONLY: dispatch (run) is intentionally disabled for this agent because its job is authoring/composition, not delegation. If you need to delegate execution work, use plan_set with worker steps; if you need a specialist's domain knowledge during authoring, dispatch a plan_set worker with web_search / fetch_url."
 	}
@@ -147,6 +150,12 @@ func (t *chatTurn) agentsGroupedToolDef(allowRun bool) AgentToolDef {
 				"Leave it out for \"go do X and let me know\"; pass true for a quick \"find out X so I can use it\"."
 		}
 		params["await"] = ToolParam{Type: "boolean", Description: awaitDesc}
+		if !isBuilderAgent(t.agent.ID) {
+			params["items"] = ToolParam{Type: "array", Items: &ToolParam{Type: "string"},
+				Description: fmt.Sprintf("(fan_out) What to send the agent, one fresh run each, up to %d. Each run gets message with {item} replaced by its item, or its item after message when message has no {item}. Name the agent with agent.", TuneInt("tune_fan_out_max_items"))}
+			params["at_once"] = ToolParam{Type: "integer",
+				Description: fmt.Sprintf("(fan_out) How many items run at the same time: %d, the most, when left out.", TuneInt("tune_fan_out_at_once"))}
+		}
 		params["queue"] = ToolParam{Type: "boolean", Description: "(run, agent) TRUE only for a second, DIFFERENT piece of work the user asked of an agent already working on one from this conversation: it runs after that one. Leave it out otherwise; the same request asked again is refused."}
 		// CapNetwork is tagged here even though the bare tool itself
 		// doesn't make HTTP calls: the `run` action dispatches into a
@@ -205,6 +214,9 @@ func (t *chatTurn) agentsGroupedToolDef(allowRun bool) AgentToolDef {
 		acts := []string{"list", "get"}
 		if allowRun {
 			acts = append(acts, "find", "run")
+			if !isBuilderAgent(t.agent.ID) {
+				acts = append(acts, "fan_out")
+			}
 		}
 		if allowRunTool {
 			acts = append(acts, "run_tool")
@@ -299,6 +311,21 @@ func (t *chatTurn) agentsHandler(allowRun, allowRunTool bool) ToolHandlerFunc {
 				return queued, nil
 			}
 			return fenceAgentResult(stringArg(args, "agent"))(t.agentsRunActionFor(toolCardFrom(ctx), ToolSessionFromContext(ctx), args))
+		case "fan_out":
+			if !allowRun {
+				return "", fmt.Errorf("agents(fan_out) is not available to this agent: it hands work to another agent, and this agent does not hand work off")
+			}
+			if isBuilderAgent(t.agent.ID) {
+				return "", fmt.Errorf("agents(fan_out) is not for Builder: test what you built with action=run")
+			}
+			fo, err := t.newFanOut(args)
+			if err != nil {
+				return "", err
+			}
+			if err := fo.check(); err != nil {
+				return "", err
+			}
+			return fenceAgentResult(fo.target.Name)(fo.runInline(ctx, toolCardFrom(ctx), ToolSessionFromContext(ctx)), nil)
 		case "run_tool":
 			if !allowRunTool {
 				return "", fmt.Errorf("agents(run_tool) is not available to this agent: it's a Builder-only allowance for verifying an agent's tools directly")
@@ -308,6 +335,9 @@ func (t *chatTurn) agentsHandler(allowRun, allowRunTool bool) ToolHandlerFunc {
 			acts := []string{"list", "get"}
 			if allowRun {
 				acts = append(acts, "find", "run")
+				if !isBuilderAgent(t.agent.ID) {
+					acts = append(acts, "fan_out")
+				}
 			}
 			if allowRunTool {
 				acts = append(acts, "run_tool")
@@ -573,6 +603,16 @@ func agentsToolHelp(allowRun, allowRunTool bool) string {
 
                     Required: message, plus exactly one of agent /
                     pipeline / machine.
+
+  action="fan_out": the same work for each item of a list, sent
+                    to ONE agent: each item is a fresh run of it,
+                    a few at a time, and the answers come back
+                    together in item order. Required: agent, items
+                    (a list). message is the brief every item gets:
+                    write {item} where the item goes, or it is
+                    added after the brief. at_once: how many run at
+                    the same time (the default is the most). Use it
+                    instead of one run call per item.
 `
 	} else {
 		base += `
@@ -1203,11 +1243,21 @@ func (t *chatTurn) agentsRunAction(args map[string]any) (string, error) {
 // order they always were.
 func (t *chatTurn) agentsRunActionFor(card toolCard, caller *ToolSession, args map[string]any) (string, error) {
 	ar := &agentsRun{t: t, card: card, caller: caller, args: args}
+	return ar.run()
+}
+
+// run is the phases of one agents(run) in order, and the defers between
+// them: a hand-off, or one item of a fan-out (fanOf).
+func (ar *agentsRun) run() (string, error) {
+	t := ar.t
 	if !ar.admit() {
 		return ar.ret, ar.retErr
 	}
-	if err := t.alreadyDelegated(ar.target, ar.args); err != nil {
-		return "", err
+	// An item runs in a thread of its own, which nothing else is using.
+	if ar.fanOf == "" {
+		if err := t.alreadyDelegated(ar.target, ar.args); err != nil {
+			return "", err
+		}
 	}
 	ar.buildSession()
 	defer beginDelegation(ar.subSessID, ar.msg)()
@@ -1220,6 +1270,9 @@ func (t *chatTurn) agentsRunActionFor(card toolCard, caller *ToolSession, args m
 	defer DeleteSessionTempTools(t.udb, ar.subSessID)
 	ar.buildToolkit()
 	ar.buildTurn()
+	if ar.fanOf != "" {
+		ar.subTurn.ctx = withFanItem(ar.subTurn.ctx)
+	}
 	ar.buildCatalog()
 	ar.buildPrompt()
 	if !ar.buildMessages() {
@@ -1246,6 +1299,7 @@ type agentsRun struct {
 	card              toolCard
 	caller            *ToolSession
 	args              map[string]any
+	fanOf             string // the item of a fan-out this run is, by its thread (fanThreadID); empty for a hand-off
 	target            AgentRecord
 	msg               string
 	err               error
@@ -1333,7 +1387,7 @@ func (ar *agentsRun) admit() bool {
 	//       to one target in a turn. Ceiling is generous, and higher still when
 	//       the dispatcher is the Builder, whose job is to sweep an agent's
 	//       whole toolset.
-	if block := t.dispatchCap(ar.target.ID, ar.target.Name, ar.msg); block != "" {
+	if block := ar.capBlock(); block != "" {
 		Log("[orchestrate.agents.run] per-turn dispatch cap hit: %s → %s, blocking further dispatch", t.agent.ID, ar.target.ID)
 		// Returned as an ERROR, never as a normal result. A normal result rides
 		// through fenceAgentsOutput, which wraps it in the untrusted-content
@@ -1354,14 +1408,25 @@ func (ar *agentsRun) admit() bool {
 	// A narrowed agent delegating to one that is not needs the owner's say-so
 	// (dispatch_escalation.go). After the warden: if the caller's own rules
 	// refuse the request outright there is nothing to authorize.
-	if err := t.confirmDispatchEdge(ar.target); err != nil {
-		return ar.exit("", err)
+	if ar.fanOf == "" {
+		if err := t.confirmDispatchEdge(ar.target); err != nil {
+			return ar.exit("", err)
+		}
 	}
 	// And the delegator's rules ride into the run, so a target with none of its
 	// own is not a way around the caller's (delegated_guardrails.go). A copy: this is
 	// the record for THIS delegation and is never written back.
 	ar.target = inheritDelegatorGuardrails(t.agent, ar.target)
 	return true
+}
+
+// capBlock is the per-turn dispatch cap's word on this run. A fan-out's item
+// is not counted: the fan-out counted once, and its own item limit bounds it.
+func (ar *agentsRun) capBlock() string {
+	if ar.fanOf != "" {
+		return ""
+	}
+	return ar.t.dispatchCap(ar.target.ID, ar.target.Name, ar.msg)
 }
 
 // subAgentChannel is the conversation a delegating turn answers, for the
@@ -1399,6 +1464,9 @@ func (ar *agentsRun) buildSession() {
 	// Not registered in the SubSession lifecycle index; that index drives
 	// async promotion, which orchestrate doesn't do (dispatch is sync).
 	ar.subSessID = t.dispatchThreadID(ar.target.ID)
+	if ar.fanOf != "" {
+		ar.subSessID = fanThreadID(ar.subSessID, ar.fanOf)
+	}
 	ar.started = time.Now()
 	// A new job in a thread that outlasts it: what an earlier job was
 	// approved to change is asked about again (change_approval.go).
@@ -1641,12 +1709,9 @@ func (ar *agentsRun) buildCatalog() {
 	// leaves these alone. Wrapped a second time by the sub-turn, each call was
 	// drawn under a card the page was never sent, so it lost its place under
 	// the dispatch, and its result was scanned twice.
-	if ar.subTurn.activityWrapped == nil {
-		ar.subTurn.activityWrapped = map[string]bool{}
-	}
 	for _, td := range ar.tools {
 		if td.Handler != nil {
-			ar.subTurn.activityWrapped[td.Tool.Name] = true
+			ar.subTurn.markActivityWrapped(td.Tool.Name)
 		}
 	}
 }
@@ -2048,7 +2113,8 @@ func (t *chatTurn) agentsDispatchPolicy(allowRun bool) DetachPolicy {
 		return DetachPolicy{} // read-only variant: nothing here can detach
 	}
 	handoff := func(args map[string]any, sess *ToolSession) bool {
-		return strings.TrimSpace(stringArg(args, "action")) == "run" &&
+		act := strings.TrimSpace(stringArg(args, "action"))
+		return (act == "run" || act == "fan_out") &&
 			!boolArgDefault(args, "await", !sess.Unattended())
 	}
 	return DetachPolicy{
@@ -2063,6 +2129,15 @@ func (t *chatTurn) agentsDispatchPolicy(allowRun bool) DetachPolicy {
 		Preflight: func(args map[string]any, sess *ToolSession) error {
 			if !handoff(args, sess) {
 				return nil
+			}
+			// A fan-out settles here everything it would ask: by the time it
+			// runs in the background nobody can answer.
+			if strings.TrimSpace(stringArg(args, "action")) == "fan_out" {
+				fo, err := t.newFanOut(args)
+				if err != nil {
+					return err
+				}
+				return fo.check()
 			}
 			// Which target kind was named decides which gate refuses it.
 			// Running the agent gate over a pipeline dispatch would reject
@@ -2104,6 +2179,17 @@ func (t *chatTurn) agentsDispatchPolicy(allowRun bool) DetachPolicy {
 			return t.confirmDispatchEdge(target)
 		},
 		Detached: func(args map[string]any, d *ToolSession) (string, error) {
+			if strings.TrimSpace(stringArg(args, "action")) == "fan_out" {
+				fo, err := t.newFanOut(args)
+				if err != nil {
+					return "", err
+				}
+				// Checked, never asked, as a detached run is (Preflight asked).
+				if !t.dispatchEdgeApproved(fo.target) {
+					return "", fmt.Errorf("agents(fan_out): %q was not run, this agent is not approved to delegate to it", fo.target.Name)
+				}
+				return fenceAgentResult(fo.target.Name)(fo.runDetached(d), nil)
+			}
 			if strings.TrimSpace(stringArg(args, "pipeline")) != "" {
 				def, msg, err := t.pipelineDispatchGate(args)
 				if err != nil {
@@ -2219,6 +2305,9 @@ func (t *chatTurn) agentsDispatchPolicy(allowRun bool) DetachPolicy {
 			}
 			if m := strings.TrimSpace(stringArg(args, "machine")); m != "" {
 				return "agents run machine: " + truncateObs(m, 40)
+			}
+			if strings.TrimSpace(stringArg(args, "action")) == "fan_out" {
+				return fmt.Sprintf("agents fan out: %s, %d items", truncateObs(stringArg(args, "agent"), 40), len(stringSliceFromArgs(args, "items")))
 			}
 			return "agents run: " + truncateObs(stringArg(args, "agent"), 40)
 		},

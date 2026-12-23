@@ -1,10 +1,14 @@
 package orchestrate
 
 import (
+	"context"
+	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -199,5 +203,321 @@ func TestStaleAllowlistHealsForCatalogAndGateAlike(t *testing.T) {
 	}
 	if _, _, err := turn.agentsRunGate(map[string]any{"agent": stranger.Name, "message": "hi"}); err == nil {
 		t.Fatal("a live allowlist must still refuse a target it does not name")
+	}
+}
+
+// fanFixture is a fan-out of items from Clerk to Scout, built without the
+// gate, for the tests of how the items run.
+func fanFixture(t *testing.T, items ...string) (*fanOut, *chatTurn) {
+	t.Helper()
+	df, turn, _ := inlineRun(t, FakeTurn{Content: "Found it.", Repeat: true})
+	_ = df
+	saved := RootDB
+	RootDB = df.udb
+	t.Cleanup(func() { RootDB = saved })
+	scout, _ := findAgentByNameOrID(df.udb, "u", "Scout")
+	fo := &fanOut{t: turn, args: map[string]any{"agent": "Scout"}, target: scout, brief: "Check {item}.", items: items,
+		results: make([]fanResult, len(items)), started: time.Now(), id: "f1", atOnce: 2, label: "Fan-out to Scout: Check {item}."}
+	return fo, turn
+}
+
+// Items run at most atOnce at a time, each with its own message; one that
+// fails is kept as failed and the rest still run; each is filed in the run
+// ledger as the caller's run named after the fan-out; and the combined answer
+// is in item order whatever order they finished in.
+func TestAFanOutRunsEachItemAFewAtATime(t *testing.T) {
+	fo, turn := fanFixture(t, "alpha", "beta", "gamma", "delta", "epsilon")
+	var mu sync.Mutex
+	running, most := 0, 0
+	var sent []string
+	var reports []string
+	fo.run(context.Background(), func(line string) {
+		mu.Lock()
+		reports = append(reports, line)
+		mu.Unlock()
+	}, func(i int, msg string) (string, error) {
+		mu.Lock()
+		running++
+		most = max(most, running)
+		sent = append(sent, msg)
+		mu.Unlock()
+		time.Sleep(time.Duration(5-i) * 5 * time.Millisecond)
+		mu.Lock()
+		running--
+		mu.Unlock()
+		if i == 2 {
+			return "", errors.New("gamma timed out")
+		}
+		return "answer " + fo.items[i], nil
+	})
+	if most != 2 || len(sent) != 5 {
+		t.Fatalf("%d ran at once (want 2), %d sent", most, len(sent))
+	}
+	for _, it := range fo.items {
+		if !slices.Contains(sent, "Check "+it+".") {
+			t.Errorf("no item was sent %q: %q", "Check "+it+".", sent)
+		}
+	}
+	if last := reports[len(reports)-1]; !strings.HasPrefix(last, "5 of 5 done - 1 failed - ") || !strings.HasPrefix(reports[0], "0 of 5 done - ") {
+		t.Errorf("progress said %q", reports)
+	}
+	out := fo.answer()
+	if !strings.HasPrefix(out, "Fan-out to Scout: 5 items, 4 answered, 1 failed.\n") ||
+		!strings.Contains(out, "## Item 3: gamma\nFailed: gamma timed out\n") ||
+		strings.Index(out, "answer alpha") > strings.Index(out, "answer beta") || strings.Index(out, "answer delta") > strings.Index(out, "answer epsilon") {
+		t.Errorf("the answer reads:\n%s", out)
+	}
+	runs := ListRuns(RootDB, "u", RunFilter{Task: fo.label}.AboutAgent(turn.agent.ID, ""))
+	if len(runs) != 5 {
+		t.Fatalf("%d ledger runs for the fan-out, want 5", len(runs))
+	}
+	failed := 0
+	for _, r := range runs {
+		if r.Trigger != "fan_out" || r.Agent != turn.agent.Name || !strings.HasPrefix(r.Brief, "Check ") {
+			t.Errorf("a run was filed as %+v", r)
+		}
+		if r.Status == RunFailed {
+			failed++
+		}
+	}
+	if failed != 1 {
+		t.Errorf("%d failed runs filed, want 1", failed)
+	}
+}
+
+// Stopped, a fan-out starts no further item; those left are reported as not
+// run, and an answer past its share is trimmed with the run that holds it.
+func TestAStoppedFanOutSaysWhatItDidNotRun(t *testing.T) {
+	fo, _ := fanFixture(t, "alpha", "beta", "gamma", "delta")
+	fo.atOnce = 1
+	ctx, cancel := context.WithCancel(context.Background())
+	long := strings.Repeat("x", fanOutAnswerRoom)
+	fo.run(ctx, func(string) {}, func(i int, msg string) (string, error) {
+		if i == 1 {
+			cancel()
+		}
+		return long, nil
+	})
+	out := fo.answer()
+	if !strings.HasPrefix(out, "Fan-out to Scout: 4 items, 2 answered, 0 failed, 2 not run (stopped first).\n") ||
+		strings.Count(out, "Not run: the fan-out was stopped before it started.") != 2 {
+		t.Errorf("the answer reads:\n%.600s", out)
+	}
+	if n := strings.Count(out, "(Trimmed to fit: the whole answer is run "); n != 2 || len(out) > fanOutAnswerRoom+2000 {
+		t.Errorf("%d answers trimmed, %d chars in all", n, len(out))
+	}
+	if fo.results[0].runID == "" || !strings.Contains(out, fo.results[0].runID) {
+		t.Errorf("a trimmed answer does not name its run %q", fo.results[0].runID)
+	}
+}
+
+// What each item is sent: the brief with {item} filled, the item after a
+// brief without one, the item alone with no brief.
+func TestAFanOutItemsMessage(t *testing.T) {
+	fo := &fanOut{items: []string{"a.example"}}
+	for brief, want := range map[string]string{"Check {item} and {item}.": "Check a.example and a.example.", "Check it.": "Check it.\n\nItem: a.example", "": "a.example"} {
+		fo.brief = brief
+		if got := fo.message(0); got != want {
+			t.Errorf("brief %q sent %q, want %q", brief, got, want)
+		}
+	}
+}
+
+// A fan_out the agent cannot run is refused before anything starts: an item
+// starting one of its own, a pipeline, no items, more than the most, an agent
+// it cannot reach. at_once can lower the setting, never raise it.
+func TestAFanOutIsRefusedWhenItCannotRun(t *testing.T) {
+	_, turn, _ := inlineRun(t, FakeTurn{Content: "Found it.", Repeat: true})
+	most := TuneInt("tune_fan_out_max_items")
+	tooMany := make([]any, most+1)
+	for i := range tooMany {
+		tooMany[i] = "x"
+	}
+	cases := map[string]struct {
+		args map[string]any
+		want string
+	}{
+		"pipeline":  {map[string]any{"pipeline": "p", "items": []any{"a"}}, "agent only"},
+		"no items":  {map[string]any{"agent": "Scout"}, "items is required"},
+		"too many":  {map[string]any{"agent": "Scout", "items": tooMany}, "Nothing was run"},
+		"no agent":  {map[string]any{"agent": "Nobody", "items": []any{"a"}}, "not found"},
+		"no target": {map[string]any{"items": []any{"a"}}, "action=fan_out"},
+	}
+	for name, c := range cases {
+		if _, err := turn.newFanOut(c.args); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+	nested := &chatTurn{app: turn.app, user: "u", udb: turn.udb, agent: turn.agent, ctx: withFanItem(turn.ctx)}
+	if _, err := nested.newFanOut(map[string]any{"agent": "Scout", "items": []any{"a"}}); err == nil || !strings.Contains(err.Error(), "cannot start another") {
+		t.Errorf("an item started a fan-out: %v", err)
+	}
+	fo, err := turn.newFanOut(map[string]any{"agent": "Scout", "items": []any{"a"}, "at_once": float64(99), "message": "Check {item}.\nMore."})
+	if err != nil || fo.atOnce != TuneInt("tune_fan_out_at_once") || fo.label != "Fan-out to Scout: Check {item}." {
+		t.Fatalf("%+v %v", fo, err)
+	}
+	if fo, _ := turn.newFanOut(map[string]any{"agent": "Scout", "items": []any{"a"}, "at_once": float64(1)}); fo.atOnce != 1 {
+		t.Errorf("at_once 1 ran %d at once", fo.atOnce)
+	}
+}
+
+// End to end through the agents tool: each item is a fresh run of the agent
+// in a thread of its own, removed once it has answered; the answers come back
+// together and fenced; an item's run cannot fan out again; and a fan-out
+// counts once toward the per-turn hand-off cap however many items it has.
+func TestAFanOutRunsThroughTheAgentsTool(t *testing.T) {
+	df, turn, buf := inlineRun(t, FakeTurn{Content: "Found it.", Repeat: true})
+	saved := RootDB
+	RootDB = df.udb
+	t.Cleanup(func() { RootDB = saved })
+	items := []any{}
+	for i := 0; i < maxTotalTargetDispatch+1; i++ {
+		items = append(items, fmt.Sprintf("site-%d", i))
+	}
+	h := turn.agentsHandler(true, false)
+	out, err := h(turn.ctx, map[string]any{"action": "fan_out", "agent": "Scout", "message": "Is {item} up?", "items": items[:3]})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Fan-out to Scout: 3 items, 3 answered, 0 failed.") || strings.Count(out, "Found it.") != 3 || !strings.Contains(out, agentResultFence("Scout")) {
+		t.Errorf("the answer reads:\n%s", out)
+	}
+	asked := map[string]bool{}
+	for i := 0; i < df.llm.Calls(); i++ {
+		for j := 0; j < 3; j++ {
+			if strings.Contains(df.llm.Prompt(i), fmt.Sprintf("Is site-%d up?", j)) {
+				asked[fmt.Sprint(j)] = true
+				if strings.Contains(df.llm.Prompt(i), fmt.Sprintf("Is site-%d up?", (j+1)%3)) {
+					t.Errorf("one run was shown another item:\n%s", df.llm.Prompt(i))
+				}
+			}
+		}
+	}
+	if len(asked) != 3 {
+		t.Errorf("items asked: %v", asked)
+	}
+	scout, _ := findAgentByNameOrID(df.udb, "u", "Scout")
+	for _, k := range df.udb.Keys(sessionTable(scout.ID)) {
+		if strings.Contains(k, "~fan-") {
+			t.Errorf("an item's thread was left behind: %s", k)
+		}
+	}
+	// More than fanOutAskAbove items in a watched chat asks once first. Told
+	// no, nothing runs; told yes, every item runs, past the per-turn cap of
+	// hand-offs to one target, in one call.
+	big := map[string]any{"action": "fan_out", "agent": "Scout", "message": "Is {item} up?", "items": items, "await": true}
+	before := df.llm.Calls()
+	go answerFanAsk("u", false)
+	if _, err := h(turn.ctx, big); err == nil || !strings.Contains(err.Error(), fmt.Sprintf("did not allow %d runs", len(items))) || df.llm.Calls() != before {
+		t.Errorf("a fan-out told no: %v, %d model calls", err, df.llm.Calls()-before)
+	}
+	if !strings.Contains(buf.String(), fmt.Sprintf("Let Clerk run Scout %d times, once for each item?", len(items))) {
+		t.Errorf("the question was not asked:\n%.2000s", buf.String())
+	}
+	go answerFanAsk("u", true)
+	if out, err := h(turn.ctx, big); err != nil || !strings.Contains(out, fmt.Sprintf("%d answered, 0 failed", len(items))) {
+		t.Errorf("a fan-out past the hand-off cap: %v\n%.300s", err, out)
+	}
+	// Ten or fewer are not asked about.
+	few := map[string]any{"action": "fan_out", "agent": "Scout", "message": "Is {item} up?", "items": items[:fanOutAskAbove], "await": true}
+	if out, err := h(turn.ctx, few); err != nil || !strings.Contains(out, fmt.Sprintf("%d answered", fanOutAskAbove)) {
+		t.Errorf("a fan-out of %d: %v", fanOutAskAbove, err)
+	}
+}
+
+// answerFanAsk answers the first card parked for user, as soon as it is.
+func answerFanAsk(user string, allow bool) {
+	for i := 0; i < 2000; i++ {
+		answered := false
+		toolConfirms.Range(func(k, v any) bool {
+			if p := v.(*pendingToolConfirm); p.user == user {
+				toolConfirms.Delete(k)
+				p.ch <- allow
+				answered = true
+				return false
+			}
+			return true
+		})
+		if answered {
+			return
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// A target that would wait on the owner is refused whole, before anything
+// runs, rather than queued once per item: one the user set to Ask, and one
+// this agent needs approval to reach with nobody watching to give it. A
+// watched chat is asked for that approval once, for every item.
+func TestAFanOutThatWouldWaitOnTheOwnerIsRefused(t *testing.T) {
+	df, turn, _ := inlineRun(t, FakeTurn{Content: "Found it.", Repeat: true})
+	saved := RootDB
+	RootDB = df.udb
+	t.Cleanup(func() { RootDB = saved })
+	args := map[string]any{"agent": "Scout", "items": []any{"a", "b"}}
+	slim := turn.agent
+	slim.AllowedTools = []string{"web_search"}
+	narrowed := &chatTurn{app: turn.app, user: "u", udb: turn.udb, agent: slim, ctx: turn.ctx}
+	fo, err := narrowed.newFanOut(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fo.check(); err == nil || !strings.Contains(err.Error(), "nobody is here to give it") {
+		t.Errorf("unattended and not approved: %v", err)
+	}
+	if df.llm.Calls() != 0 {
+		t.Errorf("%d model calls for fan-outs that were refused", df.llm.Calls())
+	}
+	watched := &chatTurn{app: turn.app, user: "u", udb: turn.udb, agent: slim, ctx: turn.ctx, sse: turn.sse}
+	fo, _ = watched.newFanOut(args)
+	go answerFanAsk("u", false)
+	if err := fo.check(); err == nil || !strings.Contains(err.Error(), "not run") {
+		t.Errorf("a watched chat that said no to the hand-off: %v", err)
+	}
+	scout, _ := findAgentByNameOrID(df.udb, "u", "Scout")
+	SetDelegationPolicy(RootDB, "u", turn.agent.ID, scout.ID, PolicyAsk)
+	fo, err = turn.newFanOut(args)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := fo.check(); err == nil || !strings.Contains(err.Error(), "set \"Scout\" to Ask") {
+		t.Errorf("a target set to Ask: %v", err)
+	}
+}
+
+// Handed off (await false), the items run after the turn, through the
+// detached run path, each in its own thread that is removed after; progress
+// goes on the job and the answers come back together.
+func TestAHandedOffFanOutRunsInTheBackground(t *testing.T) {
+	df, turn, _ := inlineRun(t, FakeTurn{Content: "Found it.", Repeat: true})
+	saved := RootDB
+	RootDB = df.udb
+	t.Cleanup(func() { RootDB = saved })
+	fo, err := turn.newFanOut(map[string]any{"agent": "Scout", "message": "Is {item} up?", "items": []any{"a.example", "b.example"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := fo.runDetached(&ToolSession{Username: "u", DB: df.udb})
+	if !strings.Contains(out, "Fan-out to Scout: 2 items, 2 answered, 0 failed.") || strings.Count(out, "Found it.") != 2 {
+		t.Errorf("the answer reads:\n%s", out)
+	}
+	for i := 0; i < df.llm.Calls(); i++ {
+		if p := df.llm.Prompt(i); strings.Contains(p, "Is a.example up?") && strings.Contains(p, "Is b.example up?") {
+			t.Errorf("one run was shown both items:\n%s", p)
+		}
+	}
+	scout, _ := findAgentByNameOrID(df.udb, "u", "Scout")
+	for _, k := range df.udb.Keys(sessionTable(scout.ID)) {
+		if strings.Contains(k, "~fan-") {
+			t.Errorf("an item's thread was left behind: %s", k)
+		}
+	}
+	pol := turn.agentsDispatchPolicy(true)
+	sess := &ToolSession{Username: "u"}
+	if !pol.Always(map[string]any{"action": "fan_out", "await": false}, sess) || pol.Always(map[string]any{"action": "fan_out"}, sess) {
+		t.Error("a fan-out with await false is not handed off, or one without it is")
+	}
+	if l := pol.Label(map[string]any{"action": "fan_out", "agent": "Scout", "items": []any{"a", "b"}}); l != "agents fan out: Scout, 2 items" {
+		t.Errorf("the job is labelled %q", l)
 	}
 }

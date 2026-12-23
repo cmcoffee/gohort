@@ -876,6 +876,23 @@ const toolHeartbeat = 15 * time.Second
 // the scan scope is a per-agent setting and reading it off the wrong record
 // would mean an agent whose owner turned scanning ON goes unscanned whenever
 // something else dispatches it.
+// markActivityWrapped records that name has been wrapped this turn.
+func (t *chatTurn) markActivityWrapped(name string) {
+	t.activityMu.Lock()
+	defer t.activityMu.Unlock()
+	if t.activityWrapped == nil {
+		t.activityWrapped = map[string]bool{}
+	}
+	t.activityWrapped[name] = true
+}
+
+// activityWrappedHas reports whether name has been wrapped this turn.
+func (t *chatTurn) activityWrappedHas(name string) bool {
+	t.activityMu.Lock()
+	defer t.activityMu.Unlock()
+	return t.activityWrapped[name]
+}
+
 func (t *chatTurn) wrapToolsForActivity(sess *ToolSession, tools []AgentToolDef, receiver AgentRecord, labelPrefix ...string) []AgentToolDef {
 	prefix := ""
 	if len(labelPrefix) > 0 {
@@ -887,10 +904,7 @@ func (t *chatTurn) wrapToolsForActivity(sess *ToolSession, tools []AgentToolDef,
 		if orig == nil {
 			continue
 		}
-		if t.activityWrapped == nil {
-			t.activityWrapped = map[string]bool{}
-		}
-		t.activityWrapped[name] = true
+		t.markActivityWrapped(name)
 		// Fence network-tool results as untrusted external content. Wrap the RAW
 		// handler so the fence rides through the cache + activity emission below
 		// (cache stores fenced; the model always sees the marker). TrustedOutput
