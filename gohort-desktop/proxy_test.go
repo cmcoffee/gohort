@@ -189,7 +189,8 @@ func TestTerminalRightClickOffersPaste(t *testing.T) {
 // uiOpenPanel), the same one the dashboard uses, and falls back to the
 // shim's own overlay only on a page without it. Inside a frame (a panel) it
 // asks the main window, so nothing opens a second overlay inside the panel,
-// and a framed page gets no Refresh button of its own.
+// and a framed page gets no Refresh button of its own. A page made in memory
+// (blob: or data:) is shown as a document in the shim's overlay instead.
 func TestWindowOpenUsesThePanel(t *testing.T) {
 	node, err := exec.LookPath("node")
 	if err != nil {
@@ -211,6 +212,7 @@ var calls = [];
 function is_external(url){return /^https?:\/\//i.test(url);}
 function __desktop_open_external(u){calls.push('external '+u);}
 function open_overlay(u){calls.push('overlay '+u);}
+function __desktop_open_doc(u){calls.push('doc '+u);}
 var location = {href: 'https://gohort.example/x', origin: 'https://gohort.example'};
 function page(win){ var window = win; window.self = win; if (!win.top) win.top = win; ` + open + cross + ` return win; }
 var top = page({uiOpenPanel: function(o){ calls.push('panel ' + o.url); }});
@@ -220,6 +222,9 @@ top.open('https://elsewhere.example/z');
 page({}).open('/apps/w');
 var framed = page({top: top});
 framed.open('/apps/v');
+top.open('blob:https://gohort.example/1a2b');
+framed.open('blob:https://gohort.example/3c4d');
+top.open('data:text/html;base64,PGgxPg==');
 console.log(calls.join('|'));
 `
 	f, err := os.CreateTemp(t.TempDir(), "open_*.js")
@@ -232,11 +237,23 @@ console.log(calls.join('|'));
 	if err != nil {
 		t.Fatalf("harness: %v\n%s", err, out)
 	}
-	want := "panel /apps/x|panel https://gohort.example/apps/y|external https://elsewhere.example/z|overlay /apps/w|panel /apps/v"
+	want := "panel /apps/x|panel https://gohort.example/apps/y|external https://elsewhere.example/z|overlay /apps/w|panel /apps/v" +
+		"|doc blob:https://gohort.example/1a2b|doc blob:https://gohort.example/3c4d|doc data:text/html;base64,PGgxPg=="
 	if got := strings.TrimSpace(string(out)); got != want {
 		t.Errorf("window.open went\n  %s\nwant\n  %s", got, want)
 	}
 	if !strings.Contains(js, "function add_refresh(){if(window.top!==window.self)return;") {
 		t.Error("a framed page gets the Refresh button")
+	}
+	// A page made in memory (the artifact pane's ↗) is read and shown in the
+	// shim's own overlay, sandboxed, never loaded as an address: loaded as one
+	// it took the whole window, with nothing on it leading back.
+	for _, want := range []string{
+		"function __desktop_open_doc(u){fetch(u).then(function(r){return r.text();}).then(function(h){open_overlay(u,h);})",
+		"if(html!=null){iframe.setAttribute('sandbox','allow-scripts allow-modals');iframe.srcdoc=html;}else{iframe.src=url;}",
+	} {
+		if !strings.Contains(js, want) {
+			t.Errorf("the shim lost %q", want)
+		}
 	}
 }
