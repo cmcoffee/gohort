@@ -60,10 +60,28 @@ func TestAWorkerStepGetsTheOwnersToolsAndPrivateCutsWhatDialsOut(t *testing.T) {
 		t.Fatal(err)
 	}
 	got := offeredTo(fake, 0)
-	for _, want := range []string{"lookup_ticket", "weather_api", "recall_about", "update_notes", "agents"} {
+	for _, want := range []string{"lookup_ticket", "weather_api", "load_tool", "update_notes", "agents"} {
 		if !slices.Contains(got, want) {
 			t.Fatalf("the worker should be handed %s: %v", want, got)
 		}
+	}
+	// The graph trio waits behind load_tool, as on the turn's own catalog:
+	// named in the step's prompt, not sent as schemas, and still reachable by
+	// a direct call.
+	sys := fake.Config(0).SystemPrompt
+	for _, n := range []string{"link_entities", "recall_about", "forget_graph"} {
+		if slices.Contains(got, n) {
+			t.Errorf("%s was sent inline to the worker: %v", n, got)
+		}
+		if !strings.Contains(sys, "- `"+n+"`") {
+			t.Errorf("%s missing from the step's load-before-use index", n)
+		}
+		if td, ok := turn.lazyToolDef(n); !ok || td.Tool.Name != n {
+			t.Errorf("%s does not resolve when the step calls it directly", n)
+		}
+	}
+	if strings.Count(sys, onDemandToolIndexHeader) != 1 {
+		t.Error("the index header must appear once in the step's prompt")
 	}
 
 	turn.privateMode = true

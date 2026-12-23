@@ -1830,6 +1830,13 @@ func (ar *agentsRun) prepareInput() {
 	if ar.subTurn.applyDispatchLeadPlans(ar.subSess, ar.runPin, ar.msg, &ar.sysPrompt, &ar.tools, ar.runConfirmFn) {
 		ar.runFallback, ar.runDynamic = nil, nil
 	}
+	// The graph trio waits behind load_tool, where a loaded tool can be
+	// called: not on a lead that handed its work tools to work_step.
+	if ar.runFallback != nil {
+		var index string
+		ar.tools, index = ar.subTurn.deferGraphToolsIn(ar.tools)
+		ar.sysPrompt += index
+	}
 	ar.buildCheck = newDispatchBuildCheck(ar.target, ar.subSess)
 	// The target's own standing on the model, if it has one; else the
 	// caller's lane rides down (run_lane.go).

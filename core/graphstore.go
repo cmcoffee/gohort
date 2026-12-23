@@ -32,6 +32,7 @@ package core
 import (
 	"sort"
 	"strings"
+	"sync"
 	"time"
 )
 
@@ -180,7 +181,11 @@ func FindGraphEntity(db Database, namespace, nameOrAlias string) (GraphEntity, b
 	if db == nil || namespace == "" {
 		return GraphEntity{}, false
 	}
-	return matchGraphEntity(ListGraphEntities(db, namespace), nameOrAlias)
+	e, ok := matchGraphEntity(graphEntitiesShared(db, namespace), nameOrAlias)
+	if !ok {
+		return GraphEntity{}, false
+	}
+	return cloneGraphEntity(e), true
 }
 
 // matchGraphEntity resolves a name/alias against an already-loaded entity
@@ -217,22 +222,54 @@ func getGraphEntity(db Database, namespace, id string) (GraphEntity, bool) {
 	return GraphEntity{}, false
 }
 
-// GetGraphEntity fetches one entity by its exact ID — an O(1) key lookup, unlike
+// GetGraphEntity fetches one entity by its exact ID — an O(1) lookup, unlike
 // FindGraphEntity which resolves by name/alias with a full-namespace scan. Use
 // this when you already hold the ID (e.g. resolving an edge endpoint to its name):
 // passing an ID to FindGraphEntity is both slower AND wrong, since it matches
-// names/aliases, not IDs.
+// names/aliases, not IDs. Served from the cached view when there is one.
 func GetGraphEntity(db Database, namespace, id string) (GraphEntity, bool) {
+	if v := graphViewOf(db, strings.TrimSpace(namespace)); v != nil {
+		i, ok := v.byID[id]
+		if !ok {
+			return GraphEntity{}, false
+		}
+		return cloneGraphEntity(v.ents[i]), true
+	}
 	return getGraphEntity(db, namespace, id)
 }
 
-// ListGraphEntities returns every entity in a namespace (prefix scan),
-// sorted by name. Empty when nothing's stored or the db handle is nil.
+// ListGraphEntities returns every entity in a namespace, sorted by name: a
+// copy the caller may change. Empty when nothing's stored or the db handle is
+// nil.
 func ListGraphEntities(db Database, namespace string) []GraphEntity {
+	shared := graphEntitiesShared(db, namespace)
+	if len(shared) == 0 {
+		return nil
+	}
+	out := make([]GraphEntity, len(shared))
+	for i, e := range shared {
+		out[i] = cloneGraphEntity(e)
+	}
+	return out
+}
+
+// graphEntitiesShared is a namespace's entities, sorted by name, from the
+// cached view when there is one. READ ONLY: the slice and each entity's
+// Aliases and Attrs may be the cache's own.
+func graphEntitiesShared(db Database, namespace string) []GraphEntity {
 	namespace = strings.TrimSpace(namespace)
 	if db == nil || namespace == "" {
 		return nil
 	}
+	if v := graphViewOf(db, namespace); v != nil {
+		return v.ents
+	}
+	return loadGraphEntities(db, namespace)
+}
+
+// loadGraphEntities reads a namespace's entities from the store (prefix scan,
+// a decode per entity), sorted by name.
+func loadGraphEntities(db Database, namespace string) []GraphEntity {
 	prefix := namespace + "/"
 	var out []GraphEntity
 	for _, k := range db.Keys(GraphEntityTable) {
@@ -293,9 +330,9 @@ func GraphEntitiesMentionedIn(db Database, namespace, text string, limit int) []
 	}
 	low := strings.ToLower(text)
 	var out []GraphEntity
-	for _, e := range ListGraphEntities(db, namespace) {
+	for _, e := range graphEntitiesShared(db, namespace) {
 		if graphEntityMentionedInLower(e, low) {
-			out = append(out, e)
+			out = append(out, cloneGraphEntity(e))
 			if limit > 0 && len(out) >= limit {
 				break
 			}
@@ -331,7 +368,7 @@ func UpsertGraphEntity(db Database, namespace, kind, name string, aliases []stri
 			changed := mergeGraphEntity(&e, name, aliases, attrs)
 			if changed || graphTouchDue(e, now) {
 				e.Updated = now
-				db.Set(GraphEntityTable, graphEntityKey(namespace, e.ID), e)
+				graphPut(db, namespace, GraphEntityTable, graphEntityKey(namespace, e.ID), e)
 			}
 			return e, false
 		}
@@ -359,7 +396,7 @@ func UpsertGraphEntity(db Database, namespace, kind, name string, aliases []stri
 		Created:   now,
 		Updated:   now,
 	}
-	db.Set(GraphEntityTable, graphEntityKey(namespace, id), e)
+	graphPut(db, namespace, GraphEntityTable, graphEntityKey(namespace, id), e)
 	// A NEW node is the only event that can push the namespace past the
 	// entity cap (merges don't grow it), so the bound is enforced here.
 	enforceGraphEntityCap(db, namespace, append(ents, e))
@@ -412,7 +449,7 @@ func enforceGraphEdgeCap(db Database, namespace string) {
 	evicted := 0
 	for i := 0; i < len(edges)-limit; i++ {
 		e := edges[i]
-		db.Unset(GraphEdgeTable, graphEdgeKey(namespace, e.From, e.Rel, e.To))
+		graphDel(db, namespace, GraphEdgeTable, graphEdgeKey(namespace, e.From, e.Rel, e.To))
 		evicted++
 	}
 	if evicted > 0 {
@@ -451,7 +488,7 @@ func touchGraphEntity(db Database, namespace, id string, now time.Time) {
 		return
 	}
 	e.Updated = now
-	db.Set(GraphEntityTable, graphEntityKey(namespace, id), e)
+	graphPut(db, namespace, GraphEntityTable, graphEntityKey(namespace, id), e)
 }
 
 // mergeGraphEntity folds new aliases + attrs into an existing node. Returns
@@ -538,7 +575,7 @@ func LinkGraphEdgeP(db Database, namespace, from, rel, to, note string, replace 
 			}
 			if old.Retired() {
 				if retDays <= 0 || old.RetiredAt.Before(cutoff) {
-					db.Unset(GraphEdgeTable, k) // spent tombstone
+					graphDel(db, namespace, GraphEdgeTable, k) // spent tombstone
 				}
 				continue
 			}
@@ -546,7 +583,7 @@ func LinkGraphEdgeP(db Database, namespace, from, rel, to, note string, replace 
 			old.RetiredAt = now
 			old.Successor = to // the entity that replaced this relationship's target
 			old.Updated = now
-			db.Set(GraphEdgeTable, k, old)
+			graphPut(db, namespace, GraphEdgeTable, k, old)
 		}
 	}
 	edge := GraphEdge{Namespace: namespace, From: from, Rel: rel, To: to, Note: strings.TrimSpace(note), Created: now, Updated: now}
@@ -575,7 +612,7 @@ func LinkGraphEdgeP(db Database, namespace, from, rel, to, note string, replace 
 			edge.Source = prior.Source
 		}
 	}
-	db.Set(GraphEdgeTable, key, edge)
+	graphPut(db, namespace, GraphEdgeTable, key, edge)
 	touchGraphEntity(db, namespace, from, now)
 	touchGraphEntity(db, namespace, to, now)
 	// Only a NEW triple can push the namespace past the edge cap — rewrites
@@ -590,12 +627,18 @@ func LinkGraphEdgeP(db Database, namespace, from, rel, to, note string, replace 
 // decoding, so the scan reads only this node's edges; decoding every edge to
 // test From cost ~190ms per hinted turn at 500 entities.
 func GraphEdgesFrom(db Database, namespace, from string) []GraphEdge {
+	if v := graphViewOf(db, strings.TrimSpace(namespace)); v != nil {
+		return v.edgesAt(v.from[from])
+	}
 	return scanGraphEdges(db, namespace, graphEdgeKeyFrom(from), func(e GraphEdge) bool { return e.From == from })
 }
 
-// GraphEdgesTo returns a node's inbound edges (key-suffix match, then decode;
-// no reverse index yet).
+// GraphEdgesTo returns a node's inbound edges: from the cached view's reverse
+// index, or uncached by key-suffix match, then decode.
 func GraphEdgesTo(db Database, namespace, to string) []GraphEdge {
+	if v := graphViewOf(db, strings.TrimSpace(namespace)); v != nil {
+		return v.edgesAt(v.to[to])
+	}
 	return scanGraphEdges(db, namespace, graphEdgeKeyTo(to), func(e GraphEdge) bool { return e.To == to })
 }
 
@@ -635,13 +678,20 @@ func scanGraphEdges(db Database, namespace string, keyMatch func(string) bool, k
 			out = append(out, e)
 		}
 	}
-	sort.Slice(out, func(i, j int) bool {
-		if out[i].Rel != out[j].Rel {
-			return out[i].Rel < out[j].Rel
-		}
-		return out[i].To < out[j].To
-	})
+	sort.Slice(out, func(i, j int) bool { return graphEdgeLess(out[i], out[j]) })
 	return out
+}
+
+// graphEdgeLess orders edges by (rel, to, from): one order for every listing,
+// cached or not, with no ties, so the same graph reads back the same bytes.
+func graphEdgeLess(a, b GraphEdge) bool {
+	if a.Rel != b.Rel {
+		return a.Rel < b.Rel
+	}
+	if a.To != b.To {
+		return a.To < b.To
+	}
+	return a.From < b.From
 }
 
 // DeleteGraphEntity removes an entity and EVERY edge touching it (inbound or
@@ -656,7 +706,7 @@ func DeleteGraphEntity(db Database, namespace, id string) bool {
 	if _, ok := getGraphEntity(db, namespace, id); !ok {
 		return false
 	}
-	db.Unset(GraphEntityTable, graphEntityKey(namespace, id))
+	graphDel(db, namespace, GraphEntityTable, graphEntityKey(namespace, id))
 	prefix := namespace + "/"
 	isFrom, isTo := graphEdgeKeyFrom(id), graphEdgeKeyTo(id)
 	for _, k := range db.Keys(GraphEdgeTable) {
@@ -668,7 +718,7 @@ func DeleteGraphEntity(db Database, namespace, id string) bool {
 		}
 		var e GraphEdge
 		if db.Get(GraphEdgeTable, k, &e) && (e.From == id || e.To == id) {
-			db.Unset(GraphEdgeTable, k)
+			graphDel(db, namespace, GraphEdgeTable, k)
 		}
 	}
 	return true
@@ -689,7 +739,7 @@ func DeleteGraphEdge(db Database, namespace, from, rel, to string) bool {
 	if !db.Get(GraphEdgeTable, key, &GraphEdge{}) {
 		return false
 	}
-	db.Unset(GraphEdgeTable, key)
+	graphDel(db, namespace, GraphEdgeTable, key)
 	return true
 }
 
@@ -715,7 +765,7 @@ func DeleteGraphEntityAttr(db Database, namespace, id, key string) bool {
 		e.Attrs = nil
 	}
 	e.Updated = time.Now()
-	db.Set(GraphEntityTable, graphEntityKey(namespace, id), e)
+	graphPut(db, namespace, GraphEntityTable, graphEntityKey(namespace, id), e)
 	return true
 }
 
@@ -746,7 +796,7 @@ func DeleteGraphEntityAlias(db Database, namespace, id, alias string) bool {
 	}
 	e.Aliases = out
 	e.Updated = time.Now()
-	db.Set(GraphEntityTable, graphEntityKey(namespace, id), e)
+	graphPut(db, namespace, GraphEntityTable, graphEntityKey(namespace, id), e)
 	return true
 }
 
@@ -788,13 +838,13 @@ func WipeGraphNamespace(db Database, namespace string) (entities, edges int) {
 	prefix := namespace + "/"
 	for _, k := range db.Keys(GraphEntityTable) {
 		if strings.HasPrefix(k, prefix) {
-			db.Unset(GraphEntityTable, k)
+			graphDel(db, namespace, GraphEntityTable, k)
 			entities++
 		}
 	}
 	for _, k := range db.Keys(GraphEdgeTable) {
 		if strings.HasPrefix(k, prefix) {
-			db.Unset(GraphEdgeTable, k)
+			graphDel(db, namespace, GraphEdgeTable, k)
 			edges++
 		}
 	}
@@ -848,6 +898,155 @@ func dedupeFold(in []string, exclude string) []string {
 		}
 	}
 	return out
+}
+
+// The graph's read cache.
+//
+// Every read used to list the namespace's keys and decode each row: a turn's
+// recall hint (the entities a message names, their edges and neighbours) took
+// about 90ms on a live graph, every turn, and the Memory page's graph view
+// two to three seconds. A view holds a namespace's decoded entities and live
+// edges, indexed by id and by each end, per store handle (Sub and Bucket
+// handles are interned, so one store is one pointer).
+//
+// It is kept honest by a count of writes per namespace (graphGens), bumped
+// by graphPut and graphDel AFTER the write lands: a view remembers the count
+// it was read at, and a write to its namespace in any store makes it read
+// again. Per namespace and not per handle, so two handles onto the same rows
+// can never disagree; a write to one agent's graph leaves another's view
+// standing. Every write to the two tables in the codebase goes through this
+// file. A view is also read again past graphViewMaxAge, for anything that
+// changes a store without going through it (a restore).
+//
+// Readers get copies: the cached slices and maps are never handed out, so a
+// caller that changes what it was given cannot change the cache.
+const (
+	// graphViewMax bounds the cached views; past it the oldest read is dropped.
+	// At the caps (2,000 entities, 8,000 edges) a view is about 3MB.
+	graphViewMax = 16
+	// graphViewMaxAge is how long a view stands with no write seen.
+	graphViewMaxAge = 10 * time.Minute
+)
+
+type graphViewKey struct {
+	db *DBase
+	ns string
+}
+
+// graphView is one namespace's graph as last read.
+type graphView struct {
+	gen   uint64
+	at    time.Time
+	ents  []GraphEntity    // sorted by name
+	byID  map[string]int   // entity id -> index in ents
+	edges []GraphEdge      // live edges, in graphEdgeLess order
+	from  map[string][]int // entity id -> indexes of its outbound edges
+	to    map[string][]int // entity id -> indexes of its inbound edges
+}
+
+var (
+	graphViewMu sync.Mutex
+	graphViews  = map[graphViewKey]*graphView{}
+	// graphGens counts the writes to each namespace (graphWrote).
+	graphGens = map[string]uint64{}
+)
+
+// graphPut and graphDel are the only writes to the graph tables: the write,
+// then the count that tells every cached view it may be stale.
+func graphPut(db Database, namespace, table, key string, value interface{}) {
+	db.Set(table, key, value)
+	graphWrote(namespace)
+}
+
+func graphDel(db Database, namespace, table, key string) {
+	db.Unset(table, key)
+	graphWrote(namespace)
+}
+
+// graphWrote counts a write to namespace.
+func graphWrote(namespace string) {
+	graphViewMu.Lock()
+	graphGens[strings.TrimSpace(namespace)]++
+	graphViewMu.Unlock()
+}
+
+// graphViewOf is namespace's cached view on db, read again when a write has
+// happened since or it has aged out. Nil for a store that is not an interned
+// handle, which is read uncached.
+func graphViewOf(db Database, namespace string) *graphView {
+	h, ok := db.(*DBase)
+	if !ok || h == nil || namespace == "" {
+		return nil
+	}
+	key := graphViewKey{db: h, ns: namespace}
+	// The count is taken BEFORE reading, so a write landing during the read
+	// leaves this view behind the count and the next reader reads again.
+	now := time.Now()
+	graphViewMu.Lock()
+	gen := graphGens[namespace]
+	v := graphViews[key]
+	graphViewMu.Unlock()
+	if v != nil && v.gen == gen && now.Sub(v.at) < graphViewMaxAge {
+		return v
+	}
+	v = loadGraphView(db, namespace, gen, now)
+	graphViewMu.Lock()
+	defer graphViewMu.Unlock()
+	if _, held := graphViews[key]; !held && len(graphViews) >= graphViewMax {
+		var oldest graphViewKey
+		var oldestAt time.Time
+		for k, cv := range graphViews {
+			if oldestAt.IsZero() || cv.at.Before(oldestAt) {
+				oldest, oldestAt = k, cv.at
+			}
+		}
+		delete(graphViews, oldest)
+	}
+	graphViews[key] = v
+	return v
+}
+
+// loadGraphView reads a namespace's graph from the store into a view.
+func loadGraphView(db Database, namespace string, gen uint64, at time.Time) *graphView {
+	v := &graphView{gen: gen, at: at, ents: loadGraphEntities(db, namespace),
+		byID: map[string]int{}, from: map[string][]int{}, to: map[string][]int{}}
+	for i, e := range v.ents {
+		v.byID[e.ID] = i
+	}
+	v.edges = scanGraphEdges(db, namespace, nil, func(GraphEdge) bool { return true })
+	for i, e := range v.edges {
+		v.from[e.From] = append(v.from[e.From], i)
+		v.to[e.To] = append(v.to[e.To], i)
+	}
+	return v
+}
+
+// edgesAt copies the view's edges at idx, which are in graphEdgeLess order.
+func (v *graphView) edgesAt(idx []int) []GraphEdge {
+	if len(idx) == 0 {
+		return nil
+	}
+	out := make([]GraphEdge, len(idx))
+	for i, n := range idx {
+		out[i] = v.edges[n]
+	}
+	return out
+}
+
+// cloneGraphEntity is e with Aliases and Attrs of its own, for handing out a
+// cached entity. An edge needs no such copy: it holds no slice or map.
+func cloneGraphEntity(e GraphEntity) GraphEntity {
+	if e.Aliases != nil {
+		e.Aliases = append([]string(nil), e.Aliases...)
+	}
+	if e.Attrs != nil {
+		attrs := make(map[string]string, len(e.Attrs))
+		for k, v := range e.Attrs {
+			attrs[k] = v
+		}
+		e.Attrs = attrs
+	}
+	return e
 }
 
 func copyAttrs(in map[string]string) map[string]string {

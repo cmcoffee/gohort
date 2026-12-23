@@ -202,3 +202,72 @@ func TestBuildersInstructionsAreTheirOwnSection(t *testing.T) {
 		t.Fatal("the instructions should follow the facts block, under their own heading")
 	}
 }
+
+// The graph trio leaves a catalog that is not the turn's own for the
+// load-before-use index: only the trio, the rest in order, a def the turn
+// already indexed kept (and still listed for this prompt), and a catalog
+// without them left as it was.
+func TestGraphToolsWaitBehindLoadToolOffTheWebTurn(t *testing.T) {
+	turn := &chatTurn{user: "u", agent: AgentRecord{ID: "a1"}}
+	def := func(name, desc string) AgentToolDef {
+		return AgentToolDef{Tool: Tool{Name: name, Description: desc}}
+	}
+	first := def("recall_about", "Look up everything known about a named thing.")
+	turn.deferredAuthoringDefs = map[string]AgentToolDef{"recall_about": first}
+	turn.deferredAuthoringLoaded = map[string]bool{}
+	tools := []AgentToolDef{def("web_search", "Search."), def("link_entities", "Record a relationship."),
+		def("recall_about", "a second recall_about"), def("schedule", "Schedule."), def("forget_graph", "Forget an entity.")}
+	kept, index := turn.deferGraphToolsIn(tools)
+	if got := strings.Join(namesOf(kept), ","); got != "web_search,schedule" {
+		t.Errorf("kept %s, want web_search,schedule", got)
+	}
+	if !strings.HasPrefix(index, onDemandToolIndexHeader) {
+		t.Errorf("index lacks its header:\n%s", index)
+	}
+	for _, n := range []string{"link_entities", "recall_about", "forget_graph"} {
+		if !strings.Contains(index, "- `"+n+"`") {
+			t.Errorf("%s missing from the index:\n%s", n, index)
+		}
+		if td, ok := turn.lazyToolDef(n); !ok || td.Tool.Name != n {
+			t.Errorf("%s does not resolve when called by name", n)
+		}
+	}
+	if turn.deferredAuthoringDefs["recall_about"].Tool.Description != first.Tool.Description || strings.Contains(index, "a second") {
+		t.Error("the def the turn already indexed was replaced")
+	}
+	plain := []AgentToolDef{def("web_search", "Search.")}
+	if kept, index := turn.deferGraphToolsIn(plain); index != "" || len(kept) != 1 {
+		t.Errorf("a catalog without the trio changed: %v %q", namesOf(kept), index)
+	}
+}
+
+// Every dispatch path defers the graph trio once per catalog it finalizes,
+// and after deciding whether the lead plans: a lead that handed its work
+// tools to work_step has no fallback to call a loaded tool through.
+func TestEveryDispatchPathDefersTheGraphToolsAfterTheLeadDecides(t *testing.T) {
+	for file, want := range map[string]int{"agent_dispatch.go": 2, "agents_grouped_tool.go": 1, "scheduled_updates.go": 1} {
+		src, err := os.ReadFile(file)
+		if err != nil {
+			t.Skip("source unavailable")
+		}
+		body := string(src)
+		if n := strings.Count(body, ".deferGraphToolsIn("); n != want {
+			t.Errorf("%s defers the graph tools %d time(s), want %d", file, n, want)
+		}
+		at := 0
+		for {
+			i := strings.Index(body[at:], ".deferGraphToolsIn(")
+			if i < 0 {
+				break
+			}
+			lead := strings.LastIndex(body[:at+i], ".applyDispatchLeadPlans(")
+			if lead < 0 || at+i-lead > 900 {
+				t.Errorf("%s defers the graph tools without deciding the lead's plan first", file)
+			} else if between := body[lead : at+i]; !strings.Contains(between, "Fallback != nil {") &&
+				!strings.Contains(between, "ToolFallbackResolver != nil {") && !strings.HasPrefix(strings.TrimSpace(body[strings.LastIndex(body[:lead], "\n"):lead]), "if !") {
+				t.Errorf("%s defers the graph tools without asking whether a loaded tool can be called", file)
+			}
+			at += i + 1
+		}
+	}
+}

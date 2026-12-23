@@ -1153,6 +1153,13 @@ func (sd *syncDispatch) prepareInput() {
 	if sd.subTurn.applyDispatchLeadPlans(sd.subSess, sd.dispatchPin, message, &sd.sysPrompt, &sd.tools, confirm) {
 		sd.dispatchFallback, sd.dispatchDynamic = nil, nil
 	}
+	// The graph trio waits behind load_tool, where a loaded tool can be
+	// called: not on a lead that handed its work tools to work_step.
+	if sd.dispatchFallback != nil {
+		var index string
+		sd.tools, index = sd.subTurn.deferGraphToolsIn(sd.tools)
+		sd.sysPrompt += index
+	}
 	sd.buildCheck = newDispatchBuildCheck(sd.target, sd.subSess)
 }
 
@@ -2687,6 +2694,14 @@ func (cr *continuingRun) prepareInput() {
 	// plans on the lead hands its work to work_step (runner_lead_plans_dispatch.go).
 	if cr.subTurn.applyDispatchLeadPlans(cr.subSess, cr.loopCfg.TierOverride, cr.message, &cr.loopCfg.SystemPrompt, &cr.loopCfg.Tools, cr.loopCfg.Confirm) {
 		cr.loopCfg.ToolFallbackResolver, cr.loopCfg.DynamicTools = nil, nil
+	}
+	// The graph trio waits behind load_tool, where a loaded tool can be
+	// called: not for a person outside, nor on a lead that handed its work
+	// tools to work_step (both clear the resolver above).
+	if cr.loopCfg.ToolFallbackResolver != nil {
+		var index string
+		cr.loopCfg.Tools, index = cr.subTurn.deferGraphToolsIn(cr.loopCfg.Tools)
+		cr.loopCfg.SystemPrompt += index
 	}
 }
 

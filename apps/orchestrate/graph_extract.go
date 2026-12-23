@@ -396,6 +396,10 @@ func extractGraphFromText(db Database, namespace, text string, chat FactChatFunc
 	}
 	if written > 0 {
 		Debug("[graph-extract] wrote %d edge(s) (ns=%s)", written, namespace)
+		// Read the graph again now, off the turn: the writes left its cached
+		// view stale, and the next turn's recall hint would otherwise pay for
+		// the read (core/graphstore.go, the read cache).
+		GetGraphEntity(db, namespace, "")
 	}
 	return written
 }

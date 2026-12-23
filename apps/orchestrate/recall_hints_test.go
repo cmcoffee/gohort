@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"context"
 	"fmt"
 	"os"
 	"strings"
@@ -401,5 +402,25 @@ func TestAGraphFactSaysWhereItCameFrom(t *testing.T) {
 	// recall_about says the same.
 	if got := renderGraphRecall(db, ns, card, 1); !strings.Contains(got, "350W (picked up in conversation, 2026-11-30, unconfirmed)") {
 		t.Errorf("recall_about does not say where a fact came from:\n%s", got)
+	}
+}
+
+// The whole hint phase carries the graph's part, which runs beside the
+// searches: a message naming an entity the graph knows comes back with its
+// facts in the block, with no corpus at all to search.
+func TestTheHintBlockCarriesTheGraphPart(t *testing.T) {
+	saved := VectorDB
+	VectorDB = &DBase{Store: kvlite.MemStore()}
+	InvalidateChunkCache()
+	t.Cleanup(func() { VectorDB = saved; InvalidateChunkCache() })
+	db := (&DBase{Store: kvlite.MemStore()}).Sub("user:u")
+	ns := factsNamespace("a1")
+	robin, _ := UpsertGraphEntity(db, ns, "person", "Robin", nil, nil)
+	acme, _ := UpsertGraphEntity(db, ns, "org", "Acme", nil, nil)
+	LinkGraphEdge(db, ns, acme.ID, "belongs_to", robin.ID, "", false)
+	turn := &chatTurn{app: &OrchestrateApp{AppCore: AppCore{DB: db}}, agent: AgentRecord{ID: "a1", RecallHints: true}, udb: db, user: "u", ctx: context.Background()}
+	block := turn.renderRecallHints("how are Robin's companies doing these days")
+	if !strings.Contains(block, "Acme belongs to Robin") {
+		t.Errorf("the block lost the graph's part:\n%s", block)
 	}
 }

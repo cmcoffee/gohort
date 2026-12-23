@@ -2,8 +2,11 @@ package core
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // seedGraphEntity writes a node directly with a controlled Updated stamp so
@@ -424,5 +427,125 @@ func TestAGraphCapPinnedAtItsOldDefaultFollowsTheNewOne(t *testing.T) {
 	InvalidateTunables()
 	if e, _ := GraphCaps(); e != 750 {
 		t.Errorf("a value somebody chose was overridden: %d", e)
+	}
+}
+
+// The read cache answers what the store holds: a write through the store is
+// seen on the next read, a copy handed out cannot change it, two stores never
+// share a view, and a store that is not an interned handle reads uncached.
+func TestTheGraphCacheAnswersWhatTheStoreHolds(t *testing.T) {
+	root := &DBase{Store: kvlite.MemStore()}
+	alice, bob := root.Sub("user:alice"), root.Sub("user:bob")
+	ns := "agent:x"
+	robin, _ := UpsertGraphEntity(alice, ns, "person", "Robin Vale", []string{"Robin"}, map[string]string{"title": "lead"})
+	if got := ListGraphEntities(alice, ns); len(got) != 1 {
+		t.Fatalf("first read: %+v", got)
+	}
+	acme, _ := UpsertGraphEntity(alice, ns, "org", "Acme Tools", nil, nil)
+	LinkGraphEdge(alice, ns, robin.ID, "works_at", acme.ID, "", false)
+	if got := ListGraphEntities(alice, ns); len(got) != 2 {
+		t.Errorf("an entity written after a read was not seen: %+v", got)
+	}
+	if got := GraphEdgesFrom(alice, ns, robin.ID); len(got) != 1 || got[0].To != acme.ID {
+		t.Errorf("an edge written after a read was not seen: %+v", got)
+	}
+	if got := GraphEdgesTo(alice, ns, acme.ID); len(got) != 1 || got[0].From != robin.ID {
+		t.Errorf("inbound: %+v", got)
+	}
+
+	// A caller changing what it was handed does not change the cache.
+	got, _ := FindGraphEntity(alice, ns, "Robin")
+	got.Attrs["title"] = "changed"
+	got.Aliases[0] = "changed"
+	listed := ListGraphEntities(alice, ns)
+	for i := range listed {
+		if listed[i].Attrs != nil {
+			listed[i].Attrs["title"] = "changed"
+		}
+		if len(listed[i].Aliases) > 0 {
+			listed[i].Aliases[0] = "changed"
+		}
+	}
+	if again, _ := GetGraphEntity(alice, ns, robin.ID); again.Attrs["title"] != "lead" || again.Aliases[0] != "Robin" {
+		t.Errorf("a handed-out copy changed the cache: %+v", again)
+	}
+
+	// Two people's stores, the same namespace: separate views.
+	if got := ListGraphEntities(bob, ns); len(got) != 0 {
+		t.Errorf("bob's store read alice's graph: %+v", got)
+	}
+
+	// The cache is really read: a row put in behind its back is not seen
+	// until a write goes through the store or the view ages out.
+	alice.Set(GraphEntityTable, graphEntityKey(ns, "person:sam"), GraphEntity{Namespace: ns, ID: "person:sam", Kind: "person", Name: "Sam"})
+	if _, ok := FindGraphEntity(alice, ns, "Sam"); ok {
+		t.Error("a read went to the store, not the cache")
+	}
+	graphViewMu.Lock()
+	graphViews[graphViewKey{db: alice.(*DBase), ns: ns}].at = time.Now().Add(-graphViewMaxAge)
+	graphViewMu.Unlock()
+	if _, ok := FindGraphEntity(alice, ns, "Sam"); !ok {
+		t.Error("an aged-out view was not read again")
+	}
+	if !DeleteGraphEntity(alice, ns, acme.ID) {
+		t.Fatal("delete")
+	}
+	if _, ok := GetGraphEntity(alice, ns, acme.ID); ok || len(GraphEdgesFrom(alice, ns, robin.ID)) != 0 {
+		t.Error("a deleted entity and its edge were still read")
+	}
+
+	// Not an interned handle: read uncached, and the same answers.
+	type plainDB struct{ Database }
+	plain := plainDB{alice}
+	if graphViewOf(plain, ns) != nil {
+		t.Error("a non-handle store was cached")
+	}
+	if got := ListGraphEntities(plain, ns); len(got) != 2 {
+		t.Errorf("uncached read: %+v", got)
+	}
+}
+
+// Inbound edges from several entities under one relation come back in one
+// order, cached or not, so the same graph puts the same bytes in a prompt.
+func TestGraphEdgesComeBackInOneOrder(t *testing.T) {
+	db := (&DBase{Store: kvlite.MemStore()}).Sub("user:u")
+	ns := "agent:x"
+	for _, from := range []string{"person:c", "person:a", "person:b"} {
+		LinkGraphEdge(db, ns, from, "knows", "person:z", "", false)
+	}
+	want := "person:a person:b person:c"
+	read := func(edges []GraphEdge) string {
+		var ids []string
+		for _, e := range edges {
+			ids = append(ids, e.From)
+		}
+		return strings.Join(ids, " ")
+	}
+	if got := read(GraphEdgesTo(db, ns, "person:z")); got != want {
+		t.Errorf("cached: %s", got)
+	}
+	if got := read(scanGraphEdges(db, ns, graphEdgeKeyTo("person:z"), func(GraphEdge) bool { return true })); got != want {
+		t.Errorf("uncached: %s", got)
+	}
+}
+
+// A write is counted against its namespace: another agent's graph keeps its
+// view, while a write to the same namespace through another handle onto the
+// same rows still makes it read again.
+func TestAGraphWriteReloadsOnlyItsOwnNamespace(t *testing.T) {
+	root := &DBase{Store: kvlite.MemStore()}
+	db := root.Sub("user:u")
+	UpsertGraphEntity(db, "agent:x", "person", "Robin", nil, nil)
+	UpsertGraphEntity(db, "agent:y", "person", "Sam", nil, nil)
+	x := graphViewOf(db, "agent:x")
+	UpsertGraphEntity(db, "agent:y", "person", "Dana", nil, nil)
+	if graphViewOf(db, "agent:x") != x {
+		t.Error("a write to agent:y reloaded agent:x's view")
+	}
+	// Another handle onto the same rows: a fresh wrapper, not the interned Sub.
+	other := &DBase{Store: root.Store.Sub("user:u")}
+	UpsertGraphEntity(other, "agent:x", "person", "Lee", nil, nil)
+	if _, ok := FindGraphEntity(db, "agent:x", "Lee"); !ok {
+		t.Error("a write through another handle onto the same rows was not seen")
 	}
 }

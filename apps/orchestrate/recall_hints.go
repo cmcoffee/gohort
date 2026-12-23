@@ -113,6 +113,28 @@ func (t *chatTurn) renderRecallHints(userMsg string) string {
 	// the window just as dark. A stage that can block the user reports its own
 	// cost, or the next investigation is another read of the source.
 	phaseStart := time.Now()
+	// The graph's part needs only the message, not its vector, so it runs
+	// beside the embed and the two searches instead of after them. Its store
+	// and namespace are resolved here, on the turn's goroutine, so the part
+	// itself touches no turn state.
+	graphDB, graphNS, agentID := t.memStore(), t.factsNS(), t.agent.ID
+	type graphPart struct {
+		hints []recallHint
+		took  time.Duration
+	}
+	graphDone := make(chan graphPart, 1)
+	go func() {
+		start := time.Now()
+		var part graphPart
+		defer func() {
+			if r := recover(); r != nil {
+				Debug("[recall.hints] agent=%s graph part panicked: %v", agentID, r)
+			}
+			part.took = time.Since(start)
+			graphDone <- part
+		}()
+		part.hints = graphHintsFor(graphDB, graphNS, q, recallGraphMax)
+	}()
 	embedStart := time.Now()
 	qVec := t.embedQuery(ctx, q)
 	embedMS := time.Since(embedStart)
@@ -141,10 +163,11 @@ func (t *chatTurn) renderRecallHints(userMsg string) string {
 	merged := mergeScoredHints(scored, max)
 
 	// Graph bridges: structural pointers for named entities the agent has a graph
-	// for. No cosine score; appended after the scored hits.
-	graphStart := time.Now()
-	graph := t.graphBridgeHints(q, recallGraphMax)
-	graphMS := time.Since(graphStart)
+	// for. No cosine score; appended after the scored hits. graph= in the log
+	// is the part's own time, run beside the rest, so the steps no longer add
+	// up to total.
+	part := <-graphDone
+	graph, graphMS := part.hints, part.took
 
 	// One line, every step, always — the phase is on the critical path of every
 	// message, so its cost belongs in the log whether or not it was slow. Above
@@ -297,14 +320,23 @@ func (t *chatTurn) graphBridgeHints(userMsg string, max int) []recallHint {
 	if t == nil || t.memStore() == nil || max <= 0 {
 		return nil
 	}
-	ns := t.factsNS()
-	mentioned := GraphEntitiesMentionedIn(t.memStore(), ns, userMsg, max*2)
+	return graphHintsFor(t.memStore(), t.factsNS(), userMsg, max)
+}
+
+// graphHintsFor is graphBridgeHints over a store and namespace already
+// resolved, so it can run off the turn's goroutine: it touches no turn state
+// (factsNS fills its answer in on first use, which is a write).
+func graphHintsFor(db Database, ns, userMsg string, max int) []recallHint {
+	if db == nil || max <= 0 {
+		return nil
+	}
+	mentioned := GraphEntitiesMentionedIn(db, ns, userMsg, max*2)
 	if len(mentioned) == 0 {
 		return nil
 	}
 	var out []recallHint
 	for _, e := range mentioned {
-		facts := graphFactLines(t.memStore(), ns, e, recallGraphFacts, recallGraphNeighbors)
+		facts := graphFactLines(db, ns, e, recallGraphFacts, recallGraphNeighbors)
 		if len(facts) == 0 {
 			continue // nothing recorded worth carrying
 		}

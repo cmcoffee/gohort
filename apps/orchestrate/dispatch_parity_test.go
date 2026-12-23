@@ -84,9 +84,13 @@ func TestDispatchPathsRenderTheSameBlocks(t *testing.T) {
 
 	// What the channel/dispatch path would build for the same target.
 	subSess := &ToolSession{LLM: llm, LeadLLM: llm, Username: "u", DB: udb, AgentID: target.ID}
-	_, availableBlock, customToolPrompt, _ := app.buildDispatchTurnExtras(context.Background(), target, "u", udb, subSess)
+	extras, availableBlock, customToolPrompt, subTurn := app.buildDispatchTurnExtras(context.Background(), target, "u", udb, subSess)
 	external := dispatchSystemPrompt(t.Context(), target, ListMemoryFacts(udb, factsNamespace(target.ID)),
 		availableBlock, customToolPrompt, "chan:1", udb, "u", surfaceUnattended)
+	// As the sync path does once it knows the lead is not planning: the graph
+	// tools wait behind load_tool, and the prompt lists them.
+	_, graphIndex := subTurn.deferGraphToolsIn(extras)
+	external += graphIndex
 
 	gotInline, gotExternal := promptHeadings(inline), promptHeadings(external)
 	if strings.Join(gotInline, "|") != strings.Join(gotExternal, "|") {

@@ -1107,7 +1107,13 @@ func (fr *fireRun) runLoop() {
 	// An agent that plans on the lead hands the fire's work to work_step
 	// (runner_lead_plans_dispatch.go). This loop has no lazy tool fallback
 	// or mid-run tool feed to turn off.
-	fr.subTurn.applyDispatchLeadPlans(fr.subSess, firePin, p.Prompt, &fr.sysPrompt, &fr.tools, fr.gate.confirm)
+	// Otherwise the graph trio waits behind load_tool, as on a web turn: this
+	// loop resolves a loaded tool (ToolFallbackResolver below).
+	if !fr.subTurn.applyDispatchLeadPlans(fr.subSess, firePin, p.Prompt, &fr.sysPrompt, &fr.tools, fr.gate.confirm) {
+		var index string
+		fr.tools, index = fr.subTurn.deferGraphToolsIn(fr.tools)
+		fr.sysPrompt += index
+	}
 	// The session rides the loop's context, as on a web turn: a tool that
 	// queues something for the owner reads where it was asked from off it
 	// (stampRequestOrigin), and without it a queued request lost its way back.

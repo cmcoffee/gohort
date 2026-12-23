@@ -92,10 +92,13 @@ type workerStep struct {
 	// emits the final step output via the plan block in the chat
 	// pane. Capturing chunks here gives a non-empty fallback when
 	// the LLM responds in reasoning-only.
-	fullOut       strings.Builder
-	workerLabel   string
-	brief         string
-	sysPrompt     string
+	fullOut     strings.Builder
+	workerLabel string
+	brief       string
+	sysPrompt   string
+	// graphIndex is the load-before-use section for the graph tools this
+	// step's catalog deferred (deferGraphToolsIn), for its prompt.
+	graphIndex    string
 	stopKeepalive func()
 	f             bool
 	softCap       int
@@ -334,6 +337,19 @@ func (ws *workerStep) narrowForTurn() {
 		}
 		ws.toolNames = kept
 	}
+	// The graph trio waits behind load_tool, as it does on the turn's own
+	// catalog. A step had no load_tool, so it gets one with the index; its
+	// loop already resolves a loaded tool (ToolFallbackResolver, lazyToolDef).
+	if tools, index := t.deferGraphToolsIn(ws.tools); index != "" {
+		ws.tools, ws.graphIndex = append(tools, t.loadToolToolDef(ws.sess)), index
+		names := ws.toolNames[:0]
+		for _, n := range ws.toolNames {
+			if !graphOnDemandTools[n] {
+				names = append(names, n)
+			}
+		}
+		ws.toolNames = append(names, "load_tool")
+	}
 	Log("[orchestrate.tools] step %d resolved %d tools: %v",
 		cur.ID, len(ws.tools), ws.toolNames)
 }
@@ -416,6 +432,7 @@ func (ws *workerStep) buildPrompt() {
 	if frag := RenderToolPromptFragments(ws.tools); frag != "" {
 		ws.sysPrompt += "\n\n" + frag
 	}
+	ws.sysPrompt += ws.graphIndex
 	// Universal authoring directives for Builder-spawned workers.
 	// Workers don't see Builder's OrchestratorPrompt (only the brief
 	// + per-tool fragments), so the cross-cutting rules that apply

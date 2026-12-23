@@ -1543,6 +1543,50 @@ func (t *chatTurn) deferOnDemandTools(tools []AgentToolDef) []AgentToolDef {
 	return kept
 }
 
+// graphOnDemandTools are the onDemandTools a catalog other than the web
+// turn's own carries: the entity-graph trio. Over six days of the live log
+// (2026-12-16 to 22) link_entities was called 0 times and recall_about 5 in
+// 6,851 tool calls, while worker steps and dispatched, channel and scheduled
+// runs sent all three inline (about 1.1k tokens a round). schedule stays
+// inline there: a channel's "remind me tomorrow" is common enough that a
+// load round would cost more than its schema.
+var graphOnDemandTools = map[string]bool{"link_entities": true, "recall_about": true, "forget_graph": true}
+
+// deferGraphToolsIn moves the graph trio out of a catalog that is not the
+// turn's own (a worker step, a dispatched run) into the turn's load-before-use
+// index, and returns the index section for that catalog's own prompt. A name
+// the turn already indexed (the web turn deferred it before its steps ran)
+// keeps its first def and still gets its line, since this prompt is built
+// apart from the turn's.
+//
+// Only for a catalog that can call what load_tool brings back: load_tool in
+// it and ToolFallbackResolver (lazyToolDef) wired on its loop.
+func (t *chatTurn) deferGraphToolsIn(tools []AgentToolDef) ([]AgentToolDef, string) {
+	kept := tools[:0:0]
+	var moved []string
+	var index strings.Builder
+	for _, td := range tools {
+		if !graphOnDemandTools[td.Tool.Name] {
+			kept = append(kept, td)
+			continue
+		}
+		if t.deferredAuthoringDefs == nil {
+			t.deferredAuthoringDefs = map[string]AgentToolDef{}
+			t.deferredAuthoringLoaded = map[string]bool{}
+		}
+		if _, held := t.deferredAuthoringDefs[td.Tool.Name]; !held {
+			t.deferredAuthoringDefs[td.Tool.Name] = td
+		}
+		index.WriteString(deferredIndexLine(t.deferredAuthoringDefs[td.Tool.Name]))
+		moved = append(moved, td.Tool.Name)
+	}
+	if len(moved) == 0 {
+		return tools, ""
+	}
+	Log("[orchestrate.tools] agent=%s: %v deferred behind load_tool", t.agent.ID, moved)
+	return kept, onDemandToolIndexHeader + index.String()
+}
+
 // builderOnDemandTools are the authoring tools Builder reaches for rarely
 // enough to sit behind load_tool. Builder keeps its catalog inline because it
 // authors constantly, but not all of it: over four days of logs (2026-10-08
