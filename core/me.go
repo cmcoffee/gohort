@@ -222,12 +222,14 @@ if(Math.max(end,last)<1500)return;
 sent=true;
 early.sort(function(a,b){return b.responseEnd-a.responseEnd;});
 var reqs=early.slice(0,8).map(function(e){return{u:e.name,s:ms(e.startTime),q:ms((e.requestStart||e.startTime)-e.startTime),f:ms(e.responseStart),e:ms(e.responseEnd)};});
+var lp=null;try{lp=JSON.parse(sessionStorage.getItem('ui-left-page')||'null');if(lp&&!(Date.now()-lp.at<60000))lp=null;}catch(e){}
 var paint=0;(performance.getEntriesByType('paint')||[]).forEach(function(p){if(p.name==='first-contentful-paint')paint=p.startTime;});
 fetch('` + mePageTimingPath + `',{method:'POST',credentials:'same-origin',keepalive:true,headers:{'Content-Type':'application/json'},
 body:JSON.stringify({page:'dashboard',queued:ms(n.requestStart-n.fetchStart),first:ms(n.responseStart),html:ms(n.responseEnd),
 ready:ms(n.domContentLoadedEventEnd),loaded:ms(n.loadEventEnd),us:ms(n.unloadEventStart),ue:ms(n.unloadEventEnd),reqs:reqs,
 head:ms(marks.head),body:ms(marks.body),cards:ms(marks.cards),setup:ms(marks.setup),script:ms(marks.script),paint:ms(paint),
-hidden:!!marks.hidden,shown:ms(marks.shown),long:ms(marks.long),longest:ms(marks.longest),left:left?Math.max(1,ms(now)):0})});}
+hidden:!!marks.hidden,shown:ms(marks.shown),long:ms(marks.long),longest:ms(marks.longest),left:left?Math.max(1,ms(now)):0,
+before:lp?{p:String(lp.path||''),e:lp.elements|0,f:lp.frames|0,fe:lp.inFrames|0}:null})});}
 window.addEventListener('load',function(){setTimeout(function(){send(false);},4000);});
 window.addEventListener('pagehide',function(){send(true);});
 }catch(e){}})();</script>`
@@ -272,7 +274,15 @@ type pageTimingReport struct {
 	// navigation timing; both 0 when there was none or it was another site's.
 	UnloadStart int `json:"us"`
 	UnloadEnd   int `json:"ue"`
-	Reqs        []struct {
+	// The size of the page before as it was left (00_prelude.js), nil when it
+	// was not a runtime page or was left more than a minute ago.
+	Before *struct {
+		Path     string `json:"p"`
+		Elements int    `json:"e"`
+		Frames   int    `json:"f"`
+		InFrames int    `json:"fe"`
+	} `json:"before"`
+	Reqs []struct {
 		URL      string `json:"u"`
 		Start    int    `json:"s"`
 		Queued   int    `json:"q"`
@@ -368,6 +378,16 @@ func (rep pageTimingReport) inPage() string {
 	}
 	if rep.UnloadEnd > 0 {
 		out += fmt.Sprintf("; the page before was unloaded from %dms to %dms", rep.UnloadStart, rep.UnloadEnd)
+	}
+	if b := rep.Before; b != nil {
+		path := b.Path
+		if len(path) > 60 {
+			path = path[:60]
+		}
+		out += fmt.Sprintf("; the page before (%s) had %d elements", path, b.Elements)
+		if b.Frames > 0 {
+			out += fmt.Sprintf(" and %d frames holding %d more", b.Frames, b.InFrames)
+		}
 	}
 	if rep.Hidden {
 		if rep.Shown > 0 {

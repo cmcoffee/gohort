@@ -314,10 +314,14 @@ func TestEachTurnIsGivenThePlanAsItIsStored(t *testing.T) {
 		t.Fatalf("the first turn's system prompt does not carry the plan:\n%s", sys)
 	}
 
-	// The plan moves between turns, as a wake or the turn's own calls move it.
-	stored, _ := loadChatSession(udb, rec.ID, "s-plan")
-	stored.WorkPlan.SetStatus(2, WorkStepInProgress)
-	saveChatSession(udb, stored)
+	// The plan moves between turns, as a wake moves it: under the lock
+	// appends take, since the first turn's titling saves the conversation
+	// in the background and would otherwise land on top of the move.
+	withSessionAppend(rec.ID, "s-plan", func() {
+		stored, _ := loadChatSession(udb, rec.ID, "s-plan")
+		stored.WorkPlan.SetStatus(2, WorkStepInProgress)
+		saveChatSession(udb, stored)
+	})
 	second := send("Keep going")
 	if got := fake.Config(second).SystemPrompt; got != sys {
 		t.Errorf("a plan that moved changed the conversation's system prompt at byte %d", firstDiffAt(sys, got))

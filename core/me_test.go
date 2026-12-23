@@ -1,6 +1,7 @@
 package core
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"os"
@@ -450,5 +451,36 @@ console.log(sent.length === 0 ? 'NONE' : sent.join(' | '));
 	}
 	if got := run(0, 900, true); got != "NONE" {
 		t.Errorf("a quick page left was reported: %s", got)
+	}
+}
+
+// A dashboard that sat before its first line ran says how large the page
+// before it was as it was left: in the desktop app the two share a thread,
+// and every such stall so far followed a large agent page.
+func TestASlowLoadSaysHowLargeThePageBeforeWas(t *testing.T) {
+	var rep pageTimingReport
+	if err := json.Unmarshal([]byte(`{"html":320,"head":3190,"before":{"p":"/orchestrate/","e":48000,"f":2,"fe":900}}`), &rep); err != nil {
+		t.Fatal(err)
+	}
+	got := rep.inPage()
+	for _, want := range []string{"it started running 2870ms after it arrived", "the page before (/orchestrate/) had 48000 elements and 2 frames holding 900 more"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in: %s", want, got)
+		}
+	}
+	rep.Before = nil
+	if strings.Contains(rep.inPage(), "page before (") {
+		t.Error("a report with no page before named one")
+	}
+}
+
+// The page left writes what the dashboard reads, under the same key.
+func TestThePageBeforeIsWrittenWhereTheDashboardReadsIt(t *testing.T) {
+	prelude, err := os.ReadFile("ui/assets/runtime/00_prelude.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(prelude), "sessionStorage.setItem('ui-left-page'") || !strings.Contains(pageTimingScript, "sessionStorage.getItem('ui-left-page')") {
+		t.Error("the page left and the dashboard do not agree on where its size is kept")
 	}
 }

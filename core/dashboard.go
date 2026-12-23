@@ -1,7 +1,9 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	httppprof "net/http/pprof"
 	"net/url"
@@ -469,15 +471,21 @@ func (d dashboardHost) cards(r *http.Request) (defaults, pinnable []dashApp) {
 		if !AppEnabledHere(a.path) {
 			continue
 		}
+		began := time.Now()
 		for _, c := range src.DashboardCards(r) {
 			visible = append(visible, sourceCard(c))
 		}
+		dashClockOf(r).app(a.path+" cards", began)
 	}
 	if AuthCurrentUser(r) != "" {
+		began := time.Now()
 		visible = append(visible, runningCard(r))
+		dashClockOf(r).app("running card", began)
+		began = time.Now()
 		if a, ok := waitingCard(r); ok {
 			visible = append(visible, a)
 		}
+		dashClockOf(r).app("waiting card", began)
 	}
 	for i := range visible {
 		if visible[i].app != nil {
@@ -489,9 +497,11 @@ func (d dashboardHost) cards(r *http.Request) (defaults, pinnable []dashApp) {
 		if !ok || !AppEnabledHere(a.path) {
 			continue
 		}
+		began := time.Now()
 		for _, c := range src.DashboardPinnable(r) {
 			pinnable = append(pinnable, sourceCard(c))
 		}
+		dashClockOf(r).app(a.path+" pins", began)
 	}
 	return visible, pinnable
 }
@@ -893,7 +903,9 @@ func (d dashboardHost) handleRoot(w http.ResponseWriter, r *http.Request) {
 		http.Redirect(w, r, "/desktop/signin?code="+url.QueryEscape(c.Value), http.StatusFound)
 		return
 	}
+	r, clock := startDashClock(r)
 	defaults, pinnable := d.cards(r)
+	clock.stage("cards")
 	if path, ok := onlyApp(user, defaults, pinnable); ok {
 		http.Redirect(w, r, path, http.StatusFound)
 		return
@@ -916,6 +928,7 @@ func (d dashboardHost) handleRoot(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+	clock.stage("preferences and sections")
 	markFresh(user, visible, &prefs)
 	markPanels(visible, teams)
 	for i := range visible {
@@ -943,15 +956,23 @@ func (d dashboardHost) handleRoot(w http.ResponseWriter, r *http.Request) {
 	// the ORIGINAL list, like card sources, so a hidden app can still speak —
 	// but never a switched-off one, whose links would land on the 503 the
 	// availability gate answers with.
+	clock.stage("arranging")
 	var notices []DashboardNotice
 	for _, a := range d.apps {
 		src, ok := a.app.(DashboardNoticeSource)
 		if !ok || !AppEnabledHere(a.path) {
 			continue
 		}
+		began := time.Now()
 		notices = append(notices, src.DashboardNotices(r)...)
+		clock.app(a.path+" notices", began)
 	}
+	clock.stage("notices")
 	serve_dashboard(w, r, visible, notices, bands, simple)
+	clock.stage("page")
+	if line := clock.report(user); line != "" {
+		Log("%s", line)
+	}
 }
 
 // viewerTeams is the teams user is on, by name.
@@ -2340,4 +2361,104 @@ func handleDocSinkSave(w http.ResponseWriter, r *http.Request) {
 	}
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(map[string]string{"url": url, "title": stored})
+}
+
+// Where a dashboard load's server time goes. The page took 200 to 300ms to
+// build on every load, and its log line says only the total. Each stage of
+// handleRoot, and each app's share of the card, pin and notice calls, is
+// timed, and a load past dashSlowBuild says where its time went in one line.
+
+// dashSlowBuild is how long a build may take before its stages are logged.
+const dashSlowBuild = 150 * time.Millisecond
+
+// dashClock times one dashboard build. Its methods are safe on nil, so a
+// call site need not know whether this request is being timed.
+type dashClock struct {
+	mu     sync.Mutex
+	start  time.Time
+	mark   time.Time
+	stages []dashStage
+	apps   map[string]time.Duration
+}
+
+type dashStage struct {
+	name string
+	took time.Duration
+}
+
+type dashClockKey struct{}
+
+// startDashClock times the build r is for, and returns r carrying it.
+func startDashClock(r *http.Request) (*http.Request, *dashClock) {
+	now := time.Now()
+	c := &dashClock{start: now, mark: now, apps: map[string]time.Duration{}}
+	return r.WithContext(context.WithValue(r.Context(), dashClockKey{}, c)), c
+}
+
+// dashClockOf is the build r is timed under, nil when it is not.
+func dashClockOf(r *http.Request) *dashClock {
+	c, _ := r.Context().Value(dashClockKey{}).(*dashClock)
+	return c
+}
+
+// stage closes the stage since the last one under name.
+func (c *dashClock) stage(name string) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	now := time.Now()
+	c.stages = append(c.stages, dashStage{name, now.Sub(c.mark)})
+	c.mark = now
+}
+
+// app adds what one app's call since began took to that app's share.
+func (c *dashClock) app(name string, since time.Time) {
+	if c == nil {
+		return
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.apps[name] += time.Since(since)
+}
+
+// report is the line for a slow build, "" for one within dashSlowBuild.
+func (c *dashClock) report(user string) string {
+	if c == nil {
+		return ""
+	}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	total := c.mark.Sub(c.start)
+	if total < dashSlowBuild {
+		return ""
+	}
+	var stages []string
+	for _, s := range c.stages {
+		stages = append(stages, fmt.Sprintf("%s %dms", s.name, s.took.Milliseconds()))
+	}
+	type share struct {
+		name string
+		took time.Duration
+	}
+	var shares []share
+	for n, d := range c.apps {
+		if d >= 5*time.Millisecond {
+			shares = append(shares, share{n, d})
+		}
+	}
+	sort.Slice(shares, func(i, j int) bool { return shares[i].took > shares[j].took })
+	if len(shares) > 6 {
+		shares = shares[:6]
+	}
+	var apps []string
+	for _, s := range shares {
+		apps = append(apps, fmt.Sprintf("%s %dms", s.name, s.took.Milliseconds()))
+	}
+	line := fmt.Sprintf("[dashboard-timing] the dashboard for %s took %dms to build: %s", user, total.Milliseconds(), strings.Join(stages, ", "))
+	if len(apps) > 0 {
+		line += "; slowest app calls: " + strings.Join(apps, ", ")
+	}
+	return line
 }

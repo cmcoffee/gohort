@@ -1,6 +1,23 @@
 (function() {
   'use strict';
 
+  // The size of a page as it is left, for the page after it to report with
+  // a slow load. In the desktop app the page left and the page opened share
+  // one thread, and a dashboard has sat seconds before its first line ran
+  // after a large page; this says how large. Same-origin frames are counted
+  // too, since a panel is one.
+  window.addEventListener('pagehide', function() {
+    try {
+      var frames = document.getElementsByTagName('iframe'), inFrames = 0;
+      for (var i = 0; i < frames.length; i++) {
+        try { inFrames += frames[i].contentDocument.getElementsByTagName('*').length; } catch (e) {}
+      }
+      sessionStorage.setItem('ui-left-page', JSON.stringify({path: location.pathname,
+        elements: document.getElementsByTagName('*').length, frames: frames.length,
+        inFrames: inFrames, at: Date.now()}));
+    } catch (e) {}
+  });
+
   // Storage polyfill, injected into EVERY authored document. The sandbox is
   // allow-scripts WITHOUT allow-same-origin, so the document has an opaque
   // origin and merely TOUCHING window.localStorage throws SecurityError —

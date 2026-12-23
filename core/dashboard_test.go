@@ -1170,3 +1170,56 @@ func TestOtherPeoplesWorkReachesThePageMasked(t *testing.T) {
 		t.Error("the dashboard does not draw the note or the badge")
 	}
 }
+
+// slowCards is an app whose dashboard cards take a while to work out.
+type slowCards struct {
+	pinApp
+	took time.Duration
+}
+
+func (s slowCards) DashboardCards(*http.Request) []DashboardCard {
+	time.Sleep(s.took)
+	return nil
+}
+
+// A dashboard that took long to build says where the time went: its stages,
+// and the apps whose calls took it. Every load took 200 to 300ms and the log
+// said only the total.
+func TestASlowDashboardBuildSaysWhereItsTimeWent(t *testing.T) {
+	withUsers(t)
+	lines := captureLog(t)
+	host := dashboardHost{apps: []dashApp{
+		{name: "Notes", desc: "notes", path: "/notes", app: pinApp{}},
+		{name: "Slow", desc: "slow", path: "/slow", app: slowCards{took: dashSlowBuild + 20*time.Millisecond}},
+	}}
+	host.handleRoot(httptest.NewRecorder(), asUser(t, "/", "dale"))
+	got := strings.Join(*lines, "\n")
+	for _, want := range []string{"[dashboard-timing] the dashboard for dale took", "cards ", "notices ", "page ", "slowest app calls: /slow cards "} {
+		if !strings.Contains(got, want) {
+			t.Errorf("the slow build's line is missing %q:\n%s", want, got)
+		}
+	}
+	if strings.Contains(got, "/notes") {
+		t.Errorf("an app that took no time is named among the slowest:\n%s", got)
+	}
+
+	// A quick build says nothing.
+	*lines = nil
+	host.apps[1].app = slowCards{}
+	host.handleRoot(httptest.NewRecorder(), asUser(t, "/", "dale"))
+	if strings.Contains(strings.Join(*lines, "\n"), "[dashboard-timing]") {
+		t.Errorf("a quick build was logged:\n%s", strings.Join(*lines, "\n"))
+	}
+}
+
+// A request that is not being timed times nothing, without a check at each
+// call.
+func TestAnUntimedRequestHasANilClock(t *testing.T) {
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	c := dashClockOf(r)
+	c.stage("cards")
+	c.app("/x", time.Now())
+	if c != nil || c.report("u") != "" {
+		t.Error("an untimed request reported a build")
+	}
+}
