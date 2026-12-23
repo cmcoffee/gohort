@@ -19,7 +19,7 @@ func (t *StaySilentTool) Name() string          { return "stay_silent" }
 func (t *StaySilentTool) IsFrameworkTool() bool { return true } // always-wired round-shape essential
 func (t *StaySilentTool) Caps() []Capability    { return nil }  // control-flow signal — no side effects
 func (t *StaySilentTool) Desc() string {
-	return "Suppress your text reply this turn: user receives NO text. Use only when (a) attachments you produced are the message, or (b) you decided to take no action. Do NOT use after completing requested work: user wants confirmation. Calling this closes the turn. Say why in reason."
+	return "Suppress your text reply this turn: user receives NO text. Use only when (a) attachments you produced are the message, (b) you decided to take no action, or (c) their message only answers a goodbye or good wish you already gave (wishing it back, \"you too\", thanks after a farewell), so a reply would restart an exchange that is over: set last_word for (c). A goodbye or wish they start is answered, once. Do NOT use after completing requested work: user wants confirmation. Calling this closes the turn. Say why in reason."
 }
 
 // The reason is the one thing the owner learns about a turn that said
@@ -27,7 +27,8 @@ func (t *StaySilentTool) Desc() string {
 // reason that reads the same as a turn that failed.
 func (t *StaySilentTool) Params() map[string]ToolParam {
 	return map[string]ToolParam{
-		"reason": {Type: "string", Description: "One short line saying why you are staying quiet, for the owner's view of this turn; it is never sent. For example: \"the picture is the reply\", \"they were talking to someone else\", \"nothing new since the last report\"."},
+		"reason":    {Type: "string", Description: "One short line saying why you are staying quiet, for the owner's view of this turn; it is never sent. For example: \"the picture is the reply\", \"they were talking to someone else\", \"nothing new since the last report\"."},
+		"last_word": {Type: "boolean", Description: "True only for (c): their message closes a goodbye or good wish you already gave, and asks nothing."},
 	}
 }
 
@@ -47,5 +48,6 @@ func (t *StaySilentTool) RunWithSession(args map[string]any, sess *ToolSession) 
 	if r, _ := args["reason"].(string); strings.TrimSpace(r) != "" {
 		sess.SilencedReason = strings.TrimSpace(r)
 	}
+	sess.SilencedLastWord, _ = args["last_word"].(bool)
 	return silenceConfirmation, nil
 }

@@ -1585,8 +1585,12 @@ const silenceSentBack = "Not silenced: the person is waiting for your reply in t
 //     nothing would reach the person: the call is sent back, lifted, and the
 //     model answers next round.
 //   - A silence whose reply is an attachment stands.
+//   - A silence marked last_word stands when the person's message could only
+//     be the end of a goodbye: short and asking nothing. Answering "you too"
+//     with another "you too" kept a farewell going round. One marked so on a
+//     message that asks something, or says more, is sent back as above.
 //
-// Each lift leaves a breadcrumb on the turn.
+// Each lift leaves a breadcrumb on the turn, and so does a last word kept.
 func (lr *loopRun) silenceWithPersonWaiting(sess *ToolSession, idx int) bool {
 	text := ""
 	if lr.rs.resp != nil {
@@ -1602,6 +1606,11 @@ func (lr *loopRun) silenceWithPersonWaiting(sess *ToolSession, idx int) bool {
 	if len(sess.Images)+len(sess.Videos)+len(sess.inThreadReply) > 0 {
 		return true
 	}
+	if sess.SilencedLastWord && closesAnExchange(LatestUserContent(lr.messages)) {
+		Log("[agent_loop] round %d: stay_silent kept as the last word of a goodbye (reason given: %q)", lr.round, why)
+		lr.emitDiag("silence-last-word", fmt.Sprintf("The model stayed quiet on a message it read as the end of a goodbye (its reason: %q).", why))
+		return true
+	}
 	sess.Silenced, sess.SilencedReason = false, ""
 	// The round's results message in history holds this same slice
 	// (ToolResults: lr.rs.results), so the model reads this next round.
@@ -1609,6 +1618,18 @@ func (lr *loopRun) silenceWithPersonWaiting(sess *ToolSession, idx int) bool {
 	Log("[agent_loop] round %d: stay_silent would have left a waiting person with nothing; sent back to the model (reason given: %q)", lr.round, why)
 	lr.emitDiag("silence-sent-back", fmt.Sprintf("The model called stay_silent with no reply and nothing to deliver (its reason: %q). The person was waiting, so it was asked to answer.", why))
 	return false
+}
+
+// closesAnExchange reports whether a person's message is short enough, and
+// asks nothing, to be only the end of a goodbye ("You too!", a wish returned
+// with a name). The model says whether it is one; this bounds what it may
+// leave unanswered when somebody is waiting.
+func closesAnExchange(msg string) bool {
+	msg = strings.TrimSpace(msg)
+	if msg == "" || strings.ContainsAny(msg, "?\uFF1F") {
+		return false
+	}
+	return len([]rune(msg)) <= 80 && len(strings.Fields(msg)) <= 12
 }
 
 // --- asking before correcting (replyguard.TripAsk) ---------------------------

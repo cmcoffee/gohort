@@ -399,6 +399,7 @@ func silentTool() AgentToolDef {
 			if sess := ToolSessionFromContext(ctx); sess != nil {
 				sess.Silenced = true
 				sess.SilencedReason, _ = args["reason"].(string)
+				sess.SilencedLastWord, _ = args["last_word"].(bool)
 			}
 			return "Silence acknowledged.", nil
 		},
@@ -722,5 +723,63 @@ func TestAFinishedRunIsCountedForItsModel(t *testing.T) {
 	old, cur, ok := replyguard.ModelChangeOn(replyguard.Worker)
 	if !ok || old.Turns != 1 || cur.Turns != 1 {
 		t.Errorf("a failed run was counted, or a finished one missed: old %+v cur %+v", old, cur)
+	}
+}
+
+// runSilenceOn is runSilence answering msg.
+func runSilenceOn(t *testing.T, sess *ToolSession, msg string, turns ...FakeTurn) (*Response, *FakeLLM, []string) {
+	t.Helper()
+	stub := &FakeLLM{Turns: turns}
+	var diags []string
+	resp, _, err := (&AppCore{LLM: stub}).RunAgentLoop(sess.ContextWithSession(context.Background()),
+		[]Message{{Role: "assistant", Content: "Merry Christmas, Sam!"}, {Role: "user", Content: msg}}, AgentLoopConfig{
+			MaxRounds: 4, Tools: []AgentToolDef{silentTool()},
+			OnDiag: func(kind, detail string) { diags = append(diags, kind) },
+		})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, stub, diags
+}
+
+// A person waiting who only returns a goodbye or wish already given can be
+// left the last word: a silence marked last_word stands on a short message
+// that asks nothing, with a breadcrumb. Marked so on a message that asks
+// something or says more, or not marked at all, it is sent back as before.
+func TestTheLastWordOfAGoodbyeCanGoUnanswered(t *testing.T) {
+	lastWord := func(id string) []ToolCall {
+		return []ToolCall{{ID: id, Name: "stay_silent", Args: map[string]any{"reason": "they returned the wish", "last_word": true}}}
+	}
+	for _, msg := range []string{"Merry Christmas to you too, Max!", "Merry Xmas, Sam. You too.", "thanks, you too"} {
+		sess := &ToolSession{PersonWaiting: true}
+		resp, stub, diags := runSilenceOn(t, sess, msg, FakeTurn{ToolCalls: lastWord("q1")}, FakeTurn{Content: "And to you!"})
+		if !sess.Silenced || stub.Calls() != 1 || resp.Content != "" || len(diags) != 1 || diags[0] != "silence-last-word" {
+			t.Errorf("%q: silenced=%v calls=%d content=%q diags=%v", msg, sess.Silenced, stub.Calls(), resp.Content, diags)
+		}
+	}
+	for _, msg := range []string{"You too! Are we still on for Friday?", "Merry Christmas! I also wanted to ask you about the order that was late last week and whether it shipped"} {
+		sess := &ToolSession{PersonWaiting: true}
+		resp, stub, diags := runSilenceOn(t, sess, msg, FakeTurn{ToolCalls: lastWord("q1")}, FakeTurn{Content: "Yes, Friday stands."})
+		if sess.Silenced || stub.Calls() != 2 || resp.Content != "Yes, Friday stands." || len(diags) != 1 || diags[0] != "silence-sent-back" {
+			t.Errorf("%q: silenced=%v calls=%d content=%q diags=%v", msg, sess.Silenced, stub.Calls(), resp.Content, diags)
+		}
+	}
+	unmarked := &ToolSession{PersonWaiting: true}
+	if _, stub, _ := runSilenceOn(t, unmarked, "You too!", FakeTurn{ToolCalls: quiet("q1")}, FakeTurn{Content: "Thanks!"}); unmarked.Silenced || stub.Calls() != 2 {
+		t.Errorf("a silence not marked last_word stood: calls=%d", stub.Calls())
+	}
+}
+
+func TestWhatCanOnlyCloseAnExchange(t *testing.T) {
+	for msg, want := range map[string]bool{
+		"You too!": true, "Merry Xmas, Sam. You too.": true, "": false, "   ": false,
+		"You too? Wait, what did you mean": false, "それはどう？": false,
+		"one two three four five six seven eight nine ten eleven twelve":          true,
+		"one two three four five six seven eight nine ten eleven twelve thirteen": false,
+		strings.Repeat("a", 81): false,
+	} {
+		if got := closesAnExchange(msg); got != want {
+			t.Errorf("%q: %v, want %v", msg, got, want)
+		}
 	}
 }

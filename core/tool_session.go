@@ -35,6 +35,7 @@ type ToolSession struct {
 	imageRefsFrozen   []string           // what image#1, image#2 ... meant when this round's tool calls were written; index i is the stable ref for image#(i+1), "" where the picture has no stable id. Positional refs in tool arguments resolve against THIS, not the live ring. See SnapshotImageRefs.
 	Silenced          bool               // set true by the stay_silent tool — caller suppresses the LLM's text reply but still flushes attachments
 	SilencedReason    string             // why stay_silent was called, in the model's words: shown to the owner on the turn's card, never sent
+	SilencedLastWord  bool               // stay_silent said the person's message only closes a goodbye or wish already given; see loopRun.silenceWithPersonWaiting
 	PersonWaiting     bool               // a person sent this turn from their chat and is waiting for the reply: a silence keeps text written beside it, and one that would deliver nothing is sent back. See loopRun.silenceWithPersonWaiting (agent_loop_replyguards.go)
 	Attended          bool               // the person this session is for sent this turn from their own signed-in browser, so they are at the keyboard. Unset (a schedule, a wake, a delegated agent, a background send) is unattended. Only an attended admin session may run unconfined under GOHORT_ALLOW_UNSANDBOXED=admin; see ContextWithSandboxCaller
 	inThreadReply     []string           // what send_message addressed to the conversation this turn is answering: held and sent as the turn's reply, so it goes out once. See HoldInThreadReply.
