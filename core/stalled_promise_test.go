@@ -608,3 +608,58 @@ func TestAPromiseToReportBackNeedsAJobRunning(t *testing.T) {
 		}
 	}
 }
+
+// A follow-up to a promise correction that does the work and then writes the
+// first reply again around it is the answer, but the first is folded behind a
+// line so the two do not read as the agent answering twice. Seen 2026-12-23:
+// "I'll treat those as current from here on" was corrected, the retry saved
+// the note and said the same two sentences again under it. A follow-up that
+// says something new after the work leaves the first open. The correction
+// itself says the first reply is on screen and asks for only what is new.
+func TestAReplyRestatedAfterTheWorkFoldsTheCorrectedOne(t *testing.T) {
+	replyguard.SetStore(guardStore{})
+	defer replyguard.SetStore(nil)
+	const original = "The build passed on the second try. I'll check the deploy next."
+	run := func(after string) (*Response, []string, int) {
+		t.Helper()
+		stub := &FakeLLM{Turns: []FakeTurn{
+			{Content: original},
+			{ToolCalls: []ToolCall{{ID: "c1", Name: "check_deploy", Args: map[string]any{}}}},
+			{Content: after, Repeat: true},
+		}}
+		app := &AppCore{LLM: stub, LeadLLM: stub}
+		var folds []string
+		corrected := 0
+		cfg := AgentLoopConfig{MaxRounds: 12,
+			CorrectRound:  func(reason string) { corrected++ },
+			FoldCorrected: func(line string) { folds = append(folds, line) },
+			Tools: []AgentToolDef{{
+				Tool:    Tool{Name: "check_deploy", Description: "checks the deploy"},
+				Handler: func(context.Context, map[string]any) (string, error) { return "deploy is live", nil },
+			}}}
+		resp, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "how did it go?"}}, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return resp, folds, corrected
+	}
+	restated := "The build passed on the second try, and the deploy checked out next."
+	if !restatesReply(restated, original) {
+		t.Fatalf("the test's restatement does not restate: overlap too low")
+	}
+	resp, folds, corrected := run(restated)
+	if corrected != 1 {
+		t.Fatalf("the promise was not corrected: corrected=%d", corrected)
+	}
+	if resp.Content != restated || len(folds) != 1 || folds[0] != restatedAfterWorkLine {
+		t.Errorf("a restatement after the work: delivered %q, folds=%q; want the follow-up delivered and the first folded once", resp.Content, folds)
+	}
+	other := "The deploy is live on all three hosts."
+	resp, folds, _ = run(other)
+	if resp.Content != other || len(folds) != 0 {
+		t.Errorf("a follow-up that says something new folded the first: %q folds=%q", resp.Content, folds)
+	}
+	if !strings.Contains(noteActionPromise, "already on the user's screen") || !strings.Contains(noteActionPromise, "only what is new") {
+		t.Error("the correction no longer says the first reply is on screen and asks for only what is new")
+	}
+}

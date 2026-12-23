@@ -1655,6 +1655,20 @@ func (pr *planRun) foldRound(line, detail string) {
 	t.setCurrentMsgID("")
 }
 
+// foldCorrected folds the last reply correctRound marked behind line, live
+// and in the transcript, keeping its mark (AgentLoopConfig.FoldCorrected): the
+// reply after it did the work and then said it again. Nothing marked, nothing
+// to fold.
+func (pr *planRun) foldCorrected(line string) {
+	id := pr.lastCorrectedID
+	if id == "" || strings.TrimSpace(line) == "" {
+		return
+	}
+	fold := MessageFold{Line: line}
+	pr.t.sse.Send(map[string]any{"kind": "chunk_folded", "id": id, "line": fold.Line, "detail": fold.Detail})
+	pr.t.foldLastCorrectedBubble(fold)
+}
+
 // mayShowStruck reports whether a reply about to be struck may be shown at
 // all. Only a held stream needs asking: an agent without an output guardrail
 // already streamed the text live.
@@ -2504,6 +2518,7 @@ func (pr *planRun) loopConfig() AgentLoopConfig {
 		StrikeRound:    pr.strikeRound,
 		CorrectRound:   pr.correctRound,
 		FoldRound:      pr.foldRound,
+		FoldCorrected:  pr.foldCorrected,
 		LabelNextRound: pr.labelNextRound,
 		// Feed view_video's sampled frames to the model on the next round so it
 		// actually sees the clip instead of describing it blind.

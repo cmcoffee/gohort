@@ -27,6 +27,7 @@ func runCorrectedTurn(t *testing.T, turns []FakeTurn, cfg AgentLoopConfig) (Chat
 	cfg.StrikeRound = pr.strikeRound
 	cfg.CorrectRound = pr.correctRound
 	cfg.FoldRound = pr.foldRound
+	cfg.FoldCorrected = pr.foldCorrected
 	cfg.LabelNextRound = pr.labelNextRound
 	if cfg.MaxRounds == 0 {
 		cfg.MaxRounds = 6
@@ -246,6 +247,52 @@ func TestTheChatTurnWiresCorrectRound(t *testing.T) {
 	body := funcBody(t, readFile(t, "runner.go"), "func (pr *planRun) loopConfig() AgentLoopConfig {")
 	if !strings.Contains(body, "CorrectRound:   pr.correctRound,") {
 		t.Error("the chat turn's loop config does not wire CorrectRound, so its corrected replies settle bare")
+	}
+}
+
+// Corrected, the reply did the work and then said the first reply again: the
+// first stays, marked corrected and folded behind a line, live and in the
+// saved turn, so the page shows one answer with the first one click away.
+// Seen 2026-12-23: both showed open, near word for word.
+func TestACorrectedReplySaidAgainAfterTheWorkIsFolded(t *testing.T) {
+	const promise = "Good, that's settled. I'll treat those as current from here on."
+	const again = "Good, that's settled, and I've marked those as confirmed, so I'll treat those as current from here on."
+	look := AgentToolDef{
+		Tool:    Tool{Name: "save_note", Description: "saves a note", Parameters: map[string]ToolParam{"text": {Type: "string"}}},
+		Handler: func(context.Context, map[string]any) (string, error) { return "saved", nil },
+	}
+	sess, live := runCorrectedTurn(t, []FakeTurn{
+		{Content: promise},
+		{Content: "Saving it.", ToolCalls: []ToolCall{{ID: "1", Name: "save_note", Args: map[string]any{"text": "confirmed"}}}},
+		{Content: again, Repeat: true},
+	}, AgentLoopConfig{MaxRounds: 12, Tools: []AgentToolDef{look}})
+	if len(sess.Messages) < 3 {
+		t.Fatalf("want the folded first reply, the tool round's line and the follow-up, got %+v", sess.Messages)
+	}
+	first, last := sess.Messages[0], sess.Messages[len(sess.Messages)-1]
+	if first.Content != promise || first.Corrected == "" || first.Folded == nil || !strings.HasPrefix(first.Folded.Line, "Said again in the reply below") {
+		t.Errorf("the first reply must be saved corrected and folded: %+v", first)
+	}
+	// The corrected reply is the one folded, not the last bubble before it.
+	for _, m := range sess.Messages[1:] {
+		if m.Folded != nil {
+			t.Errorf("a reply that was not corrected was folded: %+v", m)
+		}
+	}
+	if last.Content != again || last.Folded != nil {
+		t.Errorf("the follow-up must stand open as the answer: %+v", last)
+	}
+	if !strings.Contains(live, `"kind":"chunk_folded"`) || !strings.Contains(live, "Said again in the reply below") {
+		t.Errorf("the page must be told to fold the first reply:\n%s", live)
+	}
+}
+
+// The chat turn's own loop hands the hook to the loop; the test above wires it
+// by hand.
+func TestTheChatTurnWiresFoldCorrected(t *testing.T) {
+	body := funcBody(t, readFile(t, "runner.go"), "func (pr *planRun) loopConfig() AgentLoopConfig {")
+	if !strings.Contains(body, "FoldCorrected:  pr.foldCorrected,") {
+		t.Error("the chat turn's loop config does not wire FoldCorrected, so a corrected reply said again after the work stays open")
 	}
 }
 

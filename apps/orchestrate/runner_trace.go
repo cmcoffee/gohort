@@ -119,6 +119,19 @@ func (t *chatTurn) uncorrectLastBubble() {
 	}
 }
 
+// foldLastCorrectedBubble folds the last bubble marked corrected, keeping the
+// mark, so a reload shows it folded as the live screen did.
+func (t *chatTurn) foldLastCorrectedBubble(fold MessageFold) {
+	t.bubblesMu.Lock()
+	defer t.bubblesMu.Unlock()
+	for i := len(t.midTurnBubbles) - 1; i >= 0; i-- {
+		if t.midTurnBubbles[i].Corrected != "" {
+			t.midTurnBubbles[i].Folded = &fold
+			return
+		}
+	}
+}
+
 // captureLabelledBubble records a bubble shown under a label. The text and
 // label are remembered too, because the bubble is usually the turn's final
 // reply and gets deduplicated against it on save; finalReplyLabel hands the

@@ -1618,6 +1618,18 @@ func (lr *loopRun) foldRound(line, detail string) {
 	lr.settleRound()
 }
 
+// foldCorrected folds the last corrected reply behind line (see
+// AgentLoopConfig.FoldCorrected). Nothing on hosts that did not wire it.
+func (lr *loopRun) foldCorrected(line string) {
+	if lr.cfg.FoldCorrected != nil {
+		lr.cfg.FoldCorrected(line)
+	}
+}
+
+// restatedAfterWorkLine is what a corrected reply is folded behind when the
+// reply after it did the work and then said it again.
+const restatedAfterWorkLine = "Said again in the reply below, once the work was done."
+
 // withdrawCorrection takes back the last correction mark: the follow-up was
 // dropped and the marked reply is the turn's answer after all.
 func (lr *loopRun) withdrawCorrection() {
@@ -1799,7 +1811,19 @@ func (lr *loopRun) dropRestatedPromiseRetry() loopAction {
 		return actNone
 	}
 	lr.promiseRetry = nil
-	if len(lr.turnToolCalls) != g.toolCalls || !restatesReply(lr.rs.resp.Content, g.original) {
+	if !restatesReply(lr.rs.resp.Content, g.original) {
+		return actNone
+	}
+	if len(lr.turnToolCalls) != g.toolCalls {
+		// It did the work this time, and then wrote the first reply again
+		// around it. Both are true and the follow-up is the answer, but open
+		// side by side they read as the agent answering twice. Observed
+		// 2026-12-23: "I'll treat those as current from here on" was
+		// corrected, the retry saved the note and then said the same two
+		// sentences again under it. The first is folded, not dropped: it
+		// is on the record, one click away.
+		Debug("[agent_loop] the reply after an action-promise correction did the work and restated the original: folding the original")
+		lr.foldCorrected(restatedAfterWorkLine)
 		return actNone
 	}
 	Debug("[agent_loop] the reply after an action-promise correction called nothing and only restated the original: dropping it, the original stands")

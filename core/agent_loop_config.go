@@ -386,6 +386,13 @@ type AgentLoopConfig struct {
 	// that resembles it must still be shown. Nil falls back to SettleRound.
 	FoldRound func(line, detail string)
 
+	// FoldCorrected folds the last reply CorrectRound marked behind line (one
+	// line, ready to show), keeping its mark: the reply that followed the
+	// correction did the work and then said the marked reply again, so the
+	// two read as the agent answering twice. The marked reply stays one click
+	// away. Nil folds nothing.
+	FoldCorrected func(line string)
+
 	// LabelNextRound asks the app to show the NEXT reply bubble it finalizes
 	// with a small label (e.g. "Correction"), live and in the saved
 	// transcript, so a follow-up the framework asked for reads as one instead
