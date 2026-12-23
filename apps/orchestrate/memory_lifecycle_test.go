@@ -429,3 +429,94 @@ func TestTheGraphFadeLogsFirstThenRetiresWithAnUndo(t *testing.T) {
 		t.Errorf("a fade age of 0 still faded %d", lt.faded+lt.wouldFade)
 	}
 }
+
+// The weekly sweep reaches an agent below the sweep threshold: it drops what
+// the strict judge calls junk, merges restatements, and marks the agent
+// swept. Swept, it is not due again within the week, nor after it unless a
+// note changed; a judge that fails marks nothing, so the next day tries again.
+func TestTheWeeklySweepReachesAnAgentWithFewNotes(t *testing.T) {
+	prev := orchRef
+	t.Cleanup(func() { orchRef = prev })
+	db := &DBase{Store: kvlite.MemStore()}
+	ns := factsNamespace("a1")
+	putFact(db, "a1", "f1", "Prefers tea in the morning", provenance.MemKindFact, 48*time.Hour, nil)
+	putFact(db, "a1", "f2", "ok", provenance.MemKindFact, 48*time.Hour, nil)
+	putFact(db, "a1", "f3", "Likes tea in the mornings", provenance.MemKindFact, 48*time.Hour, nil)
+	now := time.Now()
+	if !memorySweepDue(db, ns, now) {
+		t.Fatal("an agent never swept, with notes, is not due")
+	}
+
+	orchRef = &OrchestrateApp{AppCore: AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Content: "not json"}}}}}
+	if _, _, err := sweepAgentNotes(context.Background(), db, "u", ns); err == nil {
+		t.Fatal("a judge that answered nothing readable was taken as nothing to do")
+	}
+	if !memorySweepDue(db, ns, now) || liveIDs(db, "a1") != "f1,f2,f3" {
+		t.Fatalf("a failed check marked the agent swept or changed its notes: %s", liveIDs(db, "a1"))
+	}
+
+	orchRef = &OrchestrateApp{AppCore: AppCore{LLM: &FakeLLM{Turns: []FakeTurn{{Content: `{"drop": [2], "merge": [{"keep": "Prefers tea in the morning", "replace": [1, 3]}]}`}}}}}
+	removed, merged, err := sweepAgentNotes(context.Background(), db, "u", ns)
+	if err != nil || removed != 3 || merged != 1 { // one dropped, two merged into one
+		t.Fatalf("removed=%d merged=%d err=%v", removed, merged, err)
+	}
+	live := ListMemoryFacts(db, ns)
+	if len(live) != 1 || live[0].Note != "Prefers tea in the morning" {
+		t.Errorf("after the sweep: %+v", live)
+	}
+	if memorySweepDue(db, ns, now.Add(6*24*time.Hour)) {
+		t.Error("due again within the week")
+	}
+	changed := ListMemoryFacts(db, ns)[0]
+	changed.Updated = now.Add(24 * time.Hour)
+	db.Set(MemoryFactsTable, ns+"/"+changed.ID, changed)
+	if memorySweepDue(db, ns, now.Add(3*24*time.Hour)) {
+		t.Error("a note changed inside the week made it due before the week was out")
+	}
+	changed.Updated = now
+	db.Set(MemoryFactsTable, ns+"/"+changed.ID, changed)
+	if memorySweepDue(db, ns, now.Add(8*24*time.Hour)) {
+		t.Error("due after a week with no note changed")
+	}
+	f := live[0]
+	f.Updated = now.Add(time.Hour)
+	db.Set(MemoryFactsTable, ns+"/"+f.ID, f)
+	if !memorySweepDue(db, ns, now.Add(8*24*time.Hour)) {
+		t.Error("not due after a week in which a note changed")
+	}
+	if memorySweepDue(db, factsNamespace("nobody"), now) {
+		t.Error("an agent with no notes is due")
+	}
+}
+
+// The daily loop runs the weekly sweep after the daily pass.
+func TestTheDailyLoopRunsTheWeeklySweep(t *testing.T) {
+	src := readSourceFile(t, "memory_lifecycle.go")
+	i := strings.Index(src, "RunMaintenanceFunc(context.WithoutCancel(AppContext()), memoryLifecycleKey)")
+	j := strings.Index(src, "RunMaintenanceFunc(context.WithoutCancel(AppContext()), memorySweepKey)")
+	if i < 0 || j < i {
+		t.Error("the daily loop does not run the weekly sweep after the daily pass")
+	}
+}
+
+// The pass goes through every user's agents: an agent with a changed note is
+// swept, and the next day's pass finds nothing due.
+func TestTheWeeklyPassSweepsEachUsersAgents(t *testing.T) {
+	root := depStores(t, "u")
+	prev := orchRef
+	t.Cleanup(func() { orchRef = prev })
+	udb := UserDB(root, "u")
+	putFact(udb, "ag", "keep", "Prefers tea in the morning", provenance.MemKindFact, 48*time.Hour, nil)
+	putFact(udb, "ag", "junk", "ok", provenance.MemKindFact, 48*time.Hour, nil)
+	llm := &FakeLLM{Turns: []FakeTurn{{Content: `{"drop": [2], "merge": []}`, Repeat: true}}}
+	orchRef = &OrchestrateApp{AppCore: AppCore{LLM: llm}}
+	if n := runMemorySweep(context.Background()); n != 1 || liveIDs(udb, "ag") != "keep" {
+		t.Fatalf("the first pass changed %d, left %s", n, liveIDs(udb, "ag"))
+	}
+	if llm.Calls() != 1 || strings.Contains(llm.Config(0).SystemPrompt, "approves each proposal") {
+		t.Errorf("the sweep was not the strict one (%d call(s)): %q", llm.Calls(), llm.Config(0).SystemPrompt)
+	}
+	if n := runMemorySweep(context.Background()); n != 0 || llm.Calls() != 1 {
+		t.Errorf("the next day's pass swept again: %d, %d call(s)", n, llm.Calls())
+	}
+}

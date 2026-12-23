@@ -34,6 +34,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/costledger"
 	"github.com/cmcoffee/gohort/core/provenance"
 )
 
@@ -88,6 +89,9 @@ func init() {
 	RegisterMaintenanceFunc("Housekeeping", memoryLifecycleKey, "Age out past events and stale open items",
 		"Runs daily on its own. Moves saved notes about past events into reference memory, closes open items nobody picked back up after being asked, dates event findings so recall hints stop offering old ones, and retires graph links nobody has mentioned in months. Every move can be undone from the agent's Memory panel.",
 		runMemoryLifecycle)
+	RegisterMaintenanceFunc("Housekeeping", memorySweepKey, "Sweep saved notes weekly",
+		"Runs on its own. Each agent's saved notes are swept at most once a week, and only when a note was saved or changed since the last sweep, whatever how many it has. It is the strict pass that already runs once an agent has many notes: it drops clear junk and notes that only restate another, and merges notes that say the same thing. Nothing is dropped for being old or over; that is Tidy, which you review. Swept notes are kept as retired for the retention window.",
+		runMemorySweep)
 }
 
 func eventFreshFor() time.Duration {
@@ -700,8 +704,110 @@ func startMemoryLifecycleLoop() {
 			time.Sleep(5 * time.Minute)
 			for {
 				RunMaintenanceFunc(context.WithoutCancel(AppContext()), memoryLifecycleKey)
+				// Checked daily, swept weekly: each agent's last sweep is
+				// kept, so a restart neither skips a week nor repeats one.
+				RunMaintenanceFunc(context.WithoutCancel(AppContext()), memorySweepKey)
 				time.Sleep(24 * time.Hour)
 			}
 		}()
 	})
+}
+
+// --- the weekly sweep -----------------------------------------------------------
+
+const (
+	memorySweepKey = "memory_weekly_sweep"
+	// memorySweptTable keeps, per notes namespace, when the weekly sweep last
+	// went through it (Unix nanoseconds, taken after it applied, so the notes
+	// its own merges made are older than it).
+	memorySweptTable = "orchestrate_memory_swept"
+	memorySweepEvery = 7 * 24 * time.Hour
+)
+
+// runMemorySweep is the weekly strict sweep over every user's agent notes.
+// The sweep that runs as notes are saved waits for an agent to reach the
+// sweep threshold, so an agent with fewer notes kept every restatement and
+// scrap it ever saved. This one reaches every agent whose notes changed.
+func runMemorySweep(ctx context.Context) int {
+	if orchestrateBaseDB == nil || orchRef == nil {
+		return 0
+	}
+	users := AuthListUsers(AuthDB())
+	now := time.Now()
+	var swept, removed, merged, failed int
+	start, lastTick := now, now
+	for i, u := range users {
+		udb := UserDB(orchestrateBaseDB, u.Username)
+		if udb == nil {
+			continue
+		}
+		for _, ns := range factNamespaces(udb) {
+			if ctx.Err() != nil {
+				break
+			}
+			if time.Since(lastTick) >= 2*time.Second {
+				lastTick = time.Now()
+				ReportMaintenanceProgress(ctx, fmt.Sprintf("%d of %d users - %d agent(s) swept - %s",
+					i, len(users), swept, time.Since(start).Round(time.Second)))
+			}
+			if !memorySweepDue(udb, ns, now) {
+				continue
+			}
+			r, m, err := sweepAgentNotes(ctx, udb, u.Username, ns)
+			if err != nil {
+				failed++
+				continue
+			}
+			swept++
+			removed += r
+			merged += m
+		}
+	}
+	line := fmt.Sprintf("Swept the notes of %d agent(s): %d note(s) retired, %d merge(s)", swept, removed, merged)
+	if failed > 0 {
+		line += fmt.Sprintf("; %d could not be checked and are tried again tomorrow", failed)
+	}
+	if ctx.Err() != nil {
+		line = "Stopped early. " + line
+	}
+	ReportMaintenanceOutcome(ctx, line)
+	Log("[orchestrate.memory.sweep] %s", line)
+	return removed + merged
+}
+
+// memorySweepDue reports whether ns is due its weekly sweep: a week or more
+// since the last one, and a note saved or changed since.
+func memorySweepDue(udb Database, ns string, now time.Time) bool {
+	var lastNano int64
+	udb.Get(memorySweptTable, ns, &lastNano)
+	last := time.Unix(0, lastNano)
+	if lastNano > 0 && now.Sub(last) < memorySweepEvery {
+		return false
+	}
+	for _, f := range ListMemoryFacts(udb, ns) {
+		if lastNano == 0 || f.Created.After(last) || f.Updated.After(last) {
+			return true
+		}
+	}
+	return false
+}
+
+// sweepAgentNotes runs the strict sweep over one agent's notes, paid for as
+// that agent's work, and marks the namespace swept. removed counts every
+// note retired, a merge's replaced notes included. A judge that failed
+// marks nothing, so tomorrow tries again.
+func sweepAgentNotes(ctx context.Context, udb Database, user, ns string) (removed, merged int, err error) {
+	agentID := strings.TrimPrefix(ns, "agent:")
+	ctx = costledger.WithSpender(ctx, costledger.Spender{Person: user, Agent: agentID})
+	plan, err := PlanFactSweep(ctx, udb, ns, orchRef.WorkerChat, false)
+	if err != nil {
+		Log("[orchestrate.memory.sweep] agent=%s: the check failed (%v); tried again tomorrow", agentID, err)
+		return 0, 0, err
+	}
+	removed, merged, _ = plan.Apply(udb, ns)
+	udb.Set(memorySweptTable, ns, time.Now().UnixNano())
+	if removed > 0 || merged > 0 {
+		Log("[orchestrate.memory.sweep] agent=%s: read %d note(s), retired %d, made %d merge(s)", agentID, plan.Read, removed, merged)
+	}
+	return removed, merged, nil
 }
