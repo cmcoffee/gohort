@@ -229,7 +229,7 @@ body:JSON.stringify({page:'dashboard',queued:ms(n.requestStart-n.fetchStart),fir
 ready:ms(n.domContentLoadedEventEnd),loaded:ms(n.loadEventEnd),us:ms(n.unloadEventStart),ue:ms(n.unloadEventEnd),reqs:reqs,
 head:ms(marks.head),body:ms(marks.body),cards:ms(marks.cards),setup:ms(marks.setup),script:ms(marks.script),paint:ms(paint),
 hidden:!!marks.hidden,shown:ms(marks.shown),long:ms(marks.long),longest:ms(marks.longest),left:left?Math.max(1,ms(now)):0,
-before:lp?{p:String(lp.path||''),e:lp.elements|0,f:lp.frames|0,fe:lp.inFrames|0}:null})});}
+before:lp?{p:String(lp.path||''),e:lp.elements|0,f:lp.frames|0,fe:lp.inFrames|0,o:lp.open|0,l:!!lp.loaded,a:lp.added|0}:null})});}
 window.addEventListener('load',function(){setTimeout(function(){send(false);},4000);});
 window.addEventListener('pagehide',function(){send(true);});
 }catch(e){}})();</script>`
@@ -281,6 +281,12 @@ type pageTimingReport struct {
 		Elements int    `json:"e"`
 		Frames   int    `json:"f"`
 		InFrames int    `json:"fe"`
+		// How long it had been open, whether it had finished loading, and
+		// how many elements it added in its last two seconds. Open is 0 from
+		// a page that ran an older runtime, which noted none of the three.
+		Open   int  `json:"o"`
+		Loaded bool `json:"l"`
+		Added  int  `json:"a"`
 	} `json:"before"`
 	Reqs []struct {
 		URL      string `json:"u"`
@@ -387,6 +393,13 @@ func (rep pageTimingReport) inPage() string {
 		out += fmt.Sprintf("; the page before (%s) had %d elements", path, b.Elements)
 		if b.Frames > 0 {
 			out += fmt.Sprintf(" and %d frames holding %d more", b.Frames, b.InFrames)
+		}
+		if b.Open > 0 {
+			state := "had finished loading"
+			if !b.Loaded {
+				state = "had not finished loading"
+			}
+			out += fmt.Sprintf("; it was left %dms after it opened, %s, and added %d elements in its last 2s", b.Open, state, b.Added)
 		}
 	}
 	if rep.Hidden {

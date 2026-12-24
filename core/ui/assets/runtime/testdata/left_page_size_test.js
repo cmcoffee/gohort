@@ -1,6 +1,7 @@
 // A page notes its size as it is left, for the page after it to report with a
 // slow load: in the desktop app a dashboard sat seconds before its first line
-// ran, every time after a large agent page.
+// ran, every time after a large agent page. It also notes how long it had been
+// open, whether it had loaded, and how much it added in its last two seconds.
 var fs = require('fs');
 var src = fs.readFileSync(__dirname + '/../00_prelude.js', 'utf8');
 
@@ -9,32 +10,53 @@ function check(label, cond, got) {
   if (cond) console.log('ok   ' + label);
   else { fail++; console.log('FAIL ' + label + '\n  got ' + JSON.stringify(got)); }
 }
-var start = "window.addEventListener('pagehide', function() {";
+var start = "  (function() {\n    var added = [];";
 var i = src.indexOf(start);
 if (i < 0) { console.log('FAIL the page no longer notes its size as it is left'); process.exit(1); }
 var depth = 0, j = src.indexOf('{', i);
+// the block is "(function() { ... })();": find its closing brace
 for (; j < src.length; j++) {
   if (src[j] === '{') depth++;
   else if (src[j] === '}' && --depth === 0) break;
 }
-var listener = null, stored = {};
+var listener = null, stored = {}, observed = null, observing = null;
+var clock = 0;
+var performance = {now: function() { return clock; }};
+function MutationObserver(fn) { observed = fn; }
+MutationObserver.prototype.observe = function(target, opts) { observing = opts; };
+function node(kids) { return {nodeType: 1, getElementsByTagName: function() { return els(kids); }}; }
+var textNode = {nodeType: 3};
 var window = {addEventListener: function(ev, fn) { if (ev === 'pagehide') listener = fn; }};
 var sessionStorage = {setItem: function(k, v) { stored[k] = v; }};
 var location = {pathname: '/an-app/'};
 function els(n) { var a = []; a.length = n; return a; }
 var frameDoc = {getElementsByTagName: function() { return els(40); }};
-var document = {getElementsByTagName: function(tag) {
+var document = {readyState: 'interactive', getElementsByTagName: function(tag) {
   if (tag === 'iframe') return [{contentDocument: frameDoc}, {get contentDocument() { throw new Error('cross-origin'); }}];
   return els(1200);
 }};
-eval(src.slice(i, j + 1) + ');');
+eval(src.slice(i, j + 1) + ')();');
 
 check('a listener is registered for leaving', typeof listener === 'function', listener);
+check('it watches the whole page for what is added', typeof observed === 'function' && observing && observing.subtree && observing.childList, observing);
+clock = 1000;
+observed([{addedNodes: [node(99), textNode]}]); // 100 elements, long before leaving
+clock = 4000;
+observed([{addedNodes: [node(29)]}, {addedNodes: [node(9)]}]); // 40, a moment before
+observed([{addedNodes: [textNode]}]); // a ticking label adds no element
+clock = 4500;
 listener();
 var got = JSON.parse(stored['ui-left-page'] || 'null');
 check('it keeps where the page was', got && got.path === '/an-app/', got);
 check('it keeps how many elements it had', got && got.elements === 1200, got);
 check('it counts frames, and what a same-origin frame holds', got && got.frames === 2 && got.inFrames === 40, got);
+check('it keeps how long the page had been open', got && got.open === 4500, got);
+check('it keeps whether the page had finished loading', got && got.loaded === false, got);
+check('it counts only the elements added in its last two seconds', got && got.added === 40, got);
+document.readyState = 'complete';
+listener();
+got = JSON.parse(stored['ui-left-page'] || 'null');
+check('a loaded page says so', got && got.loaded === true, got);
 check('it keeps when, so a stale note is not reported', got && typeof got.at === 'number' && Math.abs(Date.now() - got.at) < 5000, got);
 
 if (fail) { console.log(fail + ' FAIL'); process.exit(1); }

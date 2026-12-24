@@ -4,19 +4,43 @@
   // The size of a page as it is left, for the page after it to report with
   // a slow load. In the desktop app the page left and the page opened share
   // one thread, and a dashboard has sat seconds before its first line ran
-  // after a large page; this says how large. Same-origin frames are counted
-  // too, since a panel is one.
-  window.addEventListener('pagehide', function() {
+  // after a large page; this says how large, how long it had been open,
+  // whether it had finished loading, and how many elements it added in its
+  // last two seconds: a page still being built as it is left is the case to
+  // tell apart. Same-origin frames are counted too, since a panel is one.
+  (function() {
+    var added = [];
     try {
-      var frames = document.getElementsByTagName('iframe'), inFrames = 0;
-      for (var i = 0; i < frames.length; i++) {
-        try { inFrames += frames[i].contentDocument.getElementsByTagName('*').length; } catch (e) {}
-      }
-      sessionStorage.setItem('ui-left-page', JSON.stringify({path: location.pathname,
-        elements: document.getElementsByTagName('*').length, frames: frames.length,
-        inFrames: inFrames, at: Date.now()}));
+      new MutationObserver(function(list) {
+        var now = performance.now(), n = 0;
+        for (var i = 0; i < list.length; i++) {
+          var nodes = list[i].addedNodes;
+          for (var k = 0; k < nodes.length; k++) {
+            if (nodes[k].nodeType === 1) n += 1 + nodes[k].getElementsByTagName('*').length;
+          }
+        }
+        if (!n) return;
+        added.push([now, n]);
+        if (added.length > 256) added = added.filter(function(a) { return now - a[0] < 2000; });
+      }).observe(document, {childList: true, subtree: true});
     } catch (e) {}
-  });
+    window.addEventListener('pagehide', function() {
+      try {
+        var frames = document.getElementsByTagName('iframe'), inFrames = 0;
+        for (var i = 0; i < frames.length; i++) {
+          try { inFrames += frames[i].contentDocument.getElementsByTagName('*').length; } catch (e) {}
+        }
+        var now = performance.now(), recent = 0;
+        for (var a = 0; a < added.length; a++) {
+          if (now - added[a][0] < 2000) recent += added[a][1];
+        }
+        sessionStorage.setItem('ui-left-page', JSON.stringify({path: location.pathname,
+          elements: document.getElementsByTagName('*').length, frames: frames.length,
+          inFrames: inFrames, open: Math.round(now), loaded: document.readyState === 'complete',
+          added: recent, at: Date.now()}));
+      } catch (e) {}
+    });
+  })();
 
   // Storage polyfill, injected into EVERY authored document. The sandbox is
   // allow-scripts WITHOUT allow-same-origin, so the document has an opaque

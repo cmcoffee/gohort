@@ -484,3 +484,34 @@ func TestThePageBeforeIsWrittenWhereTheDashboardReadsIt(t *testing.T) {
 		t.Error("the page left and the dashboard do not agree on where its size is kept")
 	}
 }
+
+// A page left while it was still being built says so: how long it had been
+// open, that it had not finished loading, and how much it was still adding.
+// A note from an older runtime has none of the three and claims none.
+func TestASlowLoadSaysWhetherThePageBeforeWasStillBeingBuilt(t *testing.T) {
+	var rep pageTimingReport
+	if err := json.Unmarshal([]byte(`{"html":96,"head":2052,"before":{"p":"/an-app/","e":6577,"o":1100,"l":false,"a":4200}}`), &rep); err != nil {
+		t.Fatal(err)
+	}
+	want := "it was left 1100ms after it opened, had not finished loading, and added 4200 elements in its last 2s"
+	if got := rep.inPage(); !strings.Contains(got, want) {
+		t.Errorf("missing %q in: %s", want, got)
+	}
+	rep.Before.Loaded = true
+	if got := rep.inPage(); !strings.Contains(got, "had finished loading") || strings.Contains(got, "not finished") {
+		t.Errorf("a loaded page read as unfinished: %s", got)
+	}
+	rep.Before.Open = 0
+	if got := rep.inPage(); strings.Contains(got, "after it opened") {
+		t.Errorf("a note with no open time claimed one: %s", got)
+	}
+}
+
+// The dashboard forwards the three under the keys the report reads.
+func TestTheDashboardForwardsHowThePageBeforeWasLeft(t *testing.T) {
+	for _, want := range []string{"o:lp.open|0", "l:!!lp.loaded", "a:lp.added|0"} {
+		if !strings.Contains(pageTimingScript, want) {
+			t.Errorf("the dashboard's report does not forward %q", want)
+		}
+	}
+}
