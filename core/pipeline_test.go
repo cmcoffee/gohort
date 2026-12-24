@@ -7,10 +7,13 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"sort"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // A run used to be owned by the request that started it: closing the tab
@@ -1319,5 +1322,58 @@ func TestToolStage_DeclaredOutputMismatchFails(t *testing.T) {
 	}
 	if len(seen) != 1 {
 		t.Errorf("the tool should have been called exactly once (no repair retry), got %d", len(seen))
+	}
+}
+
+// noticeFixture is an auth store holding the given users, with every
+// notification captured instead of sent. mailed returns who got one, sorted.
+func noticeFixture(t *testing.T, users ...AuthUser) (mailed func() []string) {
+	t.Helper()
+	db := &DBase{Store: kvlite.MemStore()}
+	for _, u := range users {
+		db.Set(AuthTable, "user:"+u.Username, u)
+	}
+	var mu sync.Mutex
+	var got []string
+	prevDB, prevSend := AuthDB, sendNotice
+	AuthDB = func() Database { return db }
+	sendNotice = func(to, subject, body string) {
+		mu.Lock()
+		got = append(got, to)
+		mu.Unlock()
+	}
+	t.Cleanup(func() { AuthDB, sendNotice = prevDB, prevSend })
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		out := append([]string(nil), got...)
+		sort.Strings(out)
+		return out
+	}
+}
+
+// An admin who switched Email notifications off was still mailed when a run
+// finished: the switch took them off the run's notice list, and the admin
+// copy went to every admin not on that list. The copy now follows each
+// admin's own switch, and one who is on the list is still mailed once.
+func TestAFinishedRunMailsOnlyAdminsWhoWantTheEmails(t *testing.T) {
+	mailed := noticeFixture(t,
+		AuthUser{Username: "quiet-admin@example.com", Admin: true},
+		AuthUser{Username: "keen-admin@example.com", Admin: true, NotifyDefault: true},
+		AuthUser{Username: "keen-user@example.com", NotifyDefault: true},
+	)
+	cfg := PipelineConfig{App: "an-app", Label: "a topic", LinkPath: "/an-app/?id=", Ephemeral: true}
+	pipelineNotify(cfg, "run-1", "rec-1")
+	if got := strings.Join(mailed(), ","); got != "keen-admin@example.com" {
+		t.Fatalf("nobody started it: mailed %q, want only the admin with the emails on", got)
+	}
+
+	mailed = noticeFixture(t,
+		AuthUser{Username: "keen-admin@example.com", Admin: true, NotifyDefault: true},
+	)
+	cfg.NotifyUser = "keen-admin@example.com"
+	pipelineNotify(cfg, "run-2", "rec-2")
+	if got := strings.Join(mailed(), ","); got != "keen-admin@example.com" {
+		t.Fatalf("the admin started it: mailed %q, want them once", got)
 	}
 }

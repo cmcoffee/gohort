@@ -74,7 +74,7 @@ func pipelineQueueRemove(id string, cfg PipelineConfig) {
 }
 
 // pipelineNotify sends a finished run's notices: each user on its notify list
-// and the admin. Needs a record id and a link path; a run with neither has
+// and each admin whose Email notifications switch is on. Needs a record id and a link path; a run with neither has
 // nothing to point anyone at. An ephemeral run has no queue entry to hold the
 // list, so its one NotifyUser is the list.
 func pipelineNotify(cfg PipelineConfig, id, recordID string) {
@@ -96,7 +96,7 @@ func pipelineNotify(cfg PipelineConfig, id, recordID string) {
 	for _, nu := range users {
 		NotifyUser(nu, subject, body)
 	}
-	NotifyAdmin(subject, body, users...)
+	notifyAdmins(subject, body, true, users...)
 }
 
 // pipelineID is the id a run goes by: the caller's, else a fresh one.

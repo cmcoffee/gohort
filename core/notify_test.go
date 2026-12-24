@@ -34,3 +34,16 @@ func TestNotificationsGoThroughAMailConnector(t *testing.T) {
 		t.Errorf("with no connectors linked: %v", err)
 	}
 }
+
+// A sign-up waiting for approval is not news an admin can switch off: it
+// still reaches an admin whose Email notifications switch is off.
+func TestAnApprovalNoticeStillReachesAnAdminWithTheEmailsOff(t *testing.T) {
+	mailed := noticeFixture(t,
+		AuthUser{Username: "quiet-admin@example.com", Admin: true},
+		AuthUser{Username: "a-user@example.com"},
+	)
+	NotifyAdmin("new sign-up", "body")
+	if got := strings.Join(mailed(), ","); got != "quiet-admin@example.com" {
+		t.Fatalf("mailed %q, want the admin", got)
+	}
+}

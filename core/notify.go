@@ -181,6 +181,16 @@ func sendMailCtx(ctx context.Context, addr, host string, auth smtp.Auth, from, t
 // addresses configured as their username. Optional exclude usernames
 // are skipped to avoid duplicate notifications.
 func NotifyAdmin(subject, body string, exclude ...string) {
+	notifyAdmins(subject, body, false, exclude...)
+}
+
+// notifyAdmins mails each admin with an email username, apart from exclude.
+// optedIn keeps it to admins whose own Email notifications switch is on: a
+// finished run is news an admin can switch off, where a sign-up waiting for
+// approval is not. Without it, switching the emails off took an admin off
+// the run's notice list and so out of the exclude list, and the admin copy
+// mailed them anyway.
+func notifyAdmins(subject, body string, optedIn bool, exclude ...string) {
 	if AuthDB == nil {
 		return
 	}
@@ -190,17 +200,26 @@ func NotifyAdmin(subject, body string, exclude ...string) {
 	}
 	db := AuthDB()
 	for _, u := range AuthListUsers(db) {
+		if optedIn && !u.NotifyDefault {
+			continue
+		}
 		if u.Admin && isValidEmail(u.Username) && !skip[u.Username] {
-			go SendNotification(u.Username, subject, body)
+			sendNotice(u.Username, subject, body)
 		}
 	}
+}
+
+// sendNotice sends one notification in the background. A test swaps it to
+// see who would have been mailed.
+var sendNotice = func(to, subject, body string) {
+	go SendNotification(to, subject, body)
 }
 
 // NotifyUser sends a notification to a specific user if their username
 // is a valid email address.
 func NotifyUser(username, subject, body string) {
 	if isValidEmail(username) {
-		go SendNotification(username, subject, body)
+		sendNotice(username, subject, body)
 	}
 }
 
