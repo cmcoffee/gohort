@@ -7,7 +7,10 @@
   // after a large page; this says how large, how long it had been open,
   // whether it had finished loading, and how many elements it added in its
   // last two seconds: a page still being built as it is left is the case to
-  // tell apart. Same-origin frames are counted too, since a panel is one.
+  // tell apart. Same-origin frames are counted too, since a panel is one. And
+  // how many animations it was running, and how many of those follow a scroll
+  // position (each faded cut-off line has one), since an engine tears those
+  // down too; left out where the browser cannot list them.
   (function() {
     var added = [];
     try {
@@ -34,10 +37,20 @@
         for (var a = 0; a < added.length; a++) {
           if (now - added[a][0] < 2000) recent += added[a][1];
         }
+        var anims, scrolled;
+        try {
+          if (document.getAnimations) {
+            var list = document.getAnimations();
+            anims = list.length; scrolled = 0;
+            for (var j = 0; j < list.length; j++) {
+              if (list[j].timeline && list[j].timeline !== document.timeline) scrolled++;
+            }
+          }
+        } catch (e) {}
         sessionStorage.setItem('ui-left-page', JSON.stringify({path: location.pathname,
           elements: document.getElementsByTagName('*').length, frames: frames.length,
           inFrames: inFrames, open: Math.round(now), loaded: document.readyState === 'complete',
-          added: recent, at: Date.now()}));
+          added: recent, anims: anims, scrolled: scrolled, at: Date.now()}));
       } catch (e) {}
     });
   })();

@@ -1,7 +1,8 @@
 // A page notes its size as it is left, for the page after it to report with a
 // slow load: in the desktop app a dashboard sat seconds before its first line
 // ran, every time after a large agent page. It also notes how long it had been
-// open, whether it had loaded, and how much it added in its last two seconds.
+// open, whether it had loaded, how much it added in its last two seconds, and
+// how many animations it was running and how many of those follow a scroll.
 var fs = require('fs');
 var src = fs.readFileSync(__dirname + '/../00_prelude.js', 'utf8');
 
@@ -58,5 +59,20 @@ listener();
 got = JSON.parse(stored['ui-left-page'] || 'null');
 check('a loaded page says so', got && got.loaded === true, got);
 check('it keeps when, so a stale note is not reported', got && typeof got.at === 'number' && Math.abs(Date.now() - got.at) < 5000, got);
+check('a browser that cannot list animations leaves the counts out', got && got.anims === undefined, got);
+
+var docTimeline = {};
+document.timeline = docTimeline;
+document.getAnimations = function() {
+  return [{timeline: docTimeline}, {timeline: {}}, {timeline: {}}, {timeline: null}];
+};
+listener();
+got = JSON.parse(stored['ui-left-page'] || 'null');
+check('it counts the animations it was running', got && got.anims === 4, got);
+check('it counts those that follow a scroll position', got && got.scrolled === 2, got);
+document.getAnimations = function() { throw new Error('torn down'); };
+listener();
+got = JSON.parse(stored['ui-left-page'] || 'null');
+check('a failing count still leaves the rest of the note', got && got.elements === 1200 && got.anims === undefined, got);
 
 if (fail) { console.log(fail + ' FAIL'); process.exit(1); }

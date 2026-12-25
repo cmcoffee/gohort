@@ -229,7 +229,7 @@ body:JSON.stringify({page:'dashboard',queued:ms(n.requestStart-n.fetchStart),fir
 ready:ms(n.domContentLoadedEventEnd),loaded:ms(n.loadEventEnd),us:ms(n.unloadEventStart),ue:ms(n.unloadEventEnd),reqs:reqs,
 head:ms(marks.head),body:ms(marks.body),cards:ms(marks.cards),setup:ms(marks.setup),script:ms(marks.script),paint:ms(paint),
 hidden:!!marks.hidden,shown:ms(marks.shown),long:ms(marks.long),longest:ms(marks.longest),left:left?Math.max(1,ms(now)):0,
-before:lp?{p:String(lp.path||''),e:lp.elements|0,f:lp.frames|0,fe:lp.inFrames|0,o:lp.open|0,l:!!lp.loaded,a:lp.added|0}:null})});}
+before:lp?{p:String(lp.path||''),e:lp.elements|0,f:lp.frames|0,fe:lp.inFrames|0,o:lp.open|0,l:!!lp.loaded,a:lp.added|0,n:lp.anims==null?null:lp.anims|0,s:lp.scrolled|0}:null})});}
 window.addEventListener('load',function(){setTimeout(function(){send(false);},4000);});
 window.addEventListener('pagehide',function(){send(true);});
 }catch(e){}})();</script>`
@@ -287,6 +287,11 @@ type pageTimingReport struct {
 		Open   int  `json:"o"`
 		Loaded bool `json:"l"`
 		Added  int  `json:"a"`
+		// How many animations it was running and how many of them follow a
+		// scroll position. Nil from a browser that cannot list them or a page
+		// that ran an older runtime.
+		Anims    *int `json:"n"`
+		Scrolled int  `json:"s"`
 	} `json:"before"`
 	Reqs []struct {
 		URL      string `json:"u"`
@@ -400,6 +405,9 @@ func (rep pageTimingReport) inPage() string {
 				state = "had not finished loading"
 			}
 			out += fmt.Sprintf("; it was left %dms after it opened, %s, and added %d elements in its last 2s", b.Open, state, b.Added)
+		}
+		if b.Anims != nil {
+			out += fmt.Sprintf("; it was running %d animations, %d of them following a scroll position", *b.Anims, b.Scrolled)
 		}
 	}
 	if rep.Hidden {

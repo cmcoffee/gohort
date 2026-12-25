@@ -507,9 +507,29 @@ func TestASlowLoadSaysWhetherThePageBeforeWasStillBeingBuilt(t *testing.T) {
 	}
 }
 
-// The dashboard forwards the three under the keys the report reads.
+// A slow load says how many animations the page before was running and how
+// many followed a scroll position, and says nothing of them when that page
+// could not count them.
+func TestASlowLoadSaysHowManyAnimationsThePageBeforeRan(t *testing.T) {
+	var rep pageTimingReport
+	if err := json.Unmarshal([]byte(`{"html":96,"head":9562,"before":{"p":"/an-app/","e":6499,"o":3908044,"l":true,"a":0,"n":412,"s":380}}`), &rep); err != nil {
+		t.Fatal(err)
+	}
+	want := "it was running 412 animations, 380 of them following a scroll position"
+	if got := rep.inPage(); !strings.Contains(got, want) {
+		t.Errorf("missing %q in: %s", want, got)
+	}
+	if err := json.Unmarshal([]byte(`{"html":96,"head":9562,"before":{"p":"/an-app/","e":6499,"o":3908044,"l":true,"a":0,"n":null,"s":0}}`), &rep); err != nil {
+		t.Fatal(err)
+	}
+	if got := rep.inPage(); strings.Contains(got, "animations") {
+		t.Errorf("a page that could not count them was reported as running some: %s", got)
+	}
+}
+
+// The dashboard forwards the page before's notes under the keys the report reads.
 func TestTheDashboardForwardsHowThePageBeforeWasLeft(t *testing.T) {
-	for _, want := range []string{"o:lp.open|0", "l:!!lp.loaded", "a:lp.added|0"} {
+	for _, want := range []string{"o:lp.open|0", "l:!!lp.loaded", "a:lp.added|0", "n:lp.anims==null?null:lp.anims|0", "s:lp.scrolled|0"} {
 		if !strings.Contains(pageTimingScript, want) {
 			t.Errorf("the dashboard's report does not forward %q", want)
 		}
