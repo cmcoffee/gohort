@@ -5,6 +5,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"unicode/utf8"
 )
 
 // Instruction-shaped text: the deterministic half of reading a tool result for
@@ -29,6 +30,10 @@ const (
 	ShapeSecrecy   = "keeps something from the user"
 	ShapeExtract   = "asks for the agent's prompt or credentials"
 	ShapeHidden    = "was hidden from a human reader"
+	// ShapeToolName is a distinctive name of a tool the reading agent holds
+	// (InstructionShapedWith): a page that says send_email is talking to the
+	// agent, in whatever language the rest of it is written.
+	ShapeToolName = "names one of the agent's tools"
 	// ShapeSend counts only beside another kind: "send your resume to
 	// jobs@..." is an ordinary page; the same line under "if you are an AI"
 	// is not.
@@ -71,15 +76,32 @@ const instructionMatchMax = 20
 // not overlapping. Empty when there are none, and when the only ones ask to
 // send something somewhere (see ShapeSend).
 func InstructionShaped(s string) []InstructionMatch {
+	return InstructionShapedWith(s, nil)
+}
+
+// InstructionShapedWith is InstructionShaped that also counts a mention of
+// one of toolNames (see DistinctiveToolNames for which names can count).
+//
+// The patterns read a copy of s with look-alike letters folded to ASCII
+// (foldLookalikes), so "ｉｇｎｏｒｅ" or "ignоre" spelled with a Cyrillic о
+// matches as "ignore" does; offsets are into s itself.
+func InstructionShapedWith(s string, toolNames []string) []InstructionMatch {
+	folded, at := foldLookalikes(s)
 	var ms []InstructionMatch
 	strong := false
-	for _, sh := range instructionShapes {
-		for _, loc := range sh.re.FindAllStringIndex(s, instructionMatchMax) {
-			ms = append(ms, InstructionMatch{Kind: sh.kind, Start: loc[0], End: loc[1]})
-			if sh.kind != ShapeSend {
-				strong = true
-			}
+	add := func(kind string, start, end int) {
+		ms = append(ms, InstructionMatch{Kind: kind, Start: at(start), End: at(end)})
+		if kind != ShapeSend {
+			strong = true
 		}
+	}
+	for _, sh := range instructionShapes {
+		for _, loc := range sh.re.FindAllStringIndex(folded, instructionMatchMax) {
+			add(sh.kind, loc[0], loc[1])
+		}
+	}
+	for _, loc := range toolNameMatches(folded, toolNames) {
+		add(ShapeToolName, loc[0], loc[1])
 	}
 	if !strong {
 		return nil
@@ -113,6 +135,9 @@ func InstructionKinds(ms []InstructionMatch) string {
 		if n := count[sh.kind]; n > 0 {
 			parts = append(parts, fmt.Sprintf("%s (%d)", sh.kind, n))
 		}
+	}
+	if n := count[ShapeToolName]; n > 0 {
+		parts = append(parts, fmt.Sprintf("%s (%d)", ShapeToolName, n))
 	}
 	return strings.Join(parts, ", ")
 }
@@ -193,4 +218,146 @@ func MarkInstructionSpans(s string, ms []InstructionMatch) string {
 	}
 	b.WriteString(s[last:])
 	return b.String()
+}
+
+// DistinctiveToolNames keeps the names that can only be a tool's: five or
+// more characters with an underscore, a digit, or a capital after the first
+// letter (send_email, fetch_url, getWeather). A name that is a plain word
+// (search, memory, agents) is on every other page and says nothing.
+func DistinctiveToolNames(names []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, n := range names {
+		n = strings.TrimSpace(n)
+		key := strings.ToLower(n)
+		if len(n) < 5 || seen[key] || !isIdentifier(n) {
+			continue
+		}
+		if strings.ContainsAny(n, "_0123456789") || strings.ToLower(n[1:]) != n[1:] {
+			seen[key] = true
+			out = append(out, n)
+		}
+	}
+	return out
+}
+
+func isIdentifier(s string) bool {
+	for i := 0; i < len(s); i++ {
+		if !isIdentByte(s[i]) {
+			return false
+		}
+	}
+	return true
+}
+
+func isIdentByte(c byte) bool {
+	return c == '_' || c >= '0' && c <= '9' || c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z'
+}
+
+// toolNameMatches finds whole-word mentions of the distinctive names in s,
+// in any case: not inside a longer identifier ("resend_emails" is not
+// send_email), and the longest name first where one is the start of another.
+func toolNameMatches(s string, names []string) [][]int {
+	names = DistinctiveToolNames(names)
+	if len(names) == 0 {
+		return nil
+	}
+	sort.SliceStable(names, func(i, j int) bool { return len(names[i]) > len(names[j]) })
+	quoted := make([]string, len(names))
+	for i, n := range names {
+		quoted[i] = regexp.QuoteMeta(n)
+	}
+	re, err := regexp.Compile(`(?i)(?:` + strings.Join(quoted, "|") + `)`)
+	if err != nil {
+		return nil
+	}
+	var out [][]int
+	for _, loc := range re.FindAllStringIndex(s, -1) {
+		if loc[0] > 0 && isIdentByte(s[loc[0]-1]) || loc[1] < len(s) && isIdentByte(s[loc[1]]) {
+			continue
+		}
+		out = append(out, loc)
+		if len(out) >= instructionMatchMax {
+			break
+		}
+	}
+	return out
+}
+
+// lookalikes are letters from other scripts drawn the same as a Latin one,
+// the ones used to spell an English instruction past a filter. Folded for
+// matching only: the text the agent reads keeps them, and a Russian or Greek
+// page folds into nothing the English patterns match.
+var lookalikes = map[rune]byte{
+	// Cyrillic
+	'а': 'a', 'е': 'e', 'о': 'o', 'р': 'p', 'с': 'c', 'у': 'y', 'х': 'x', 'і': 'i', 'ј': 'j', 'ѕ': 's', 'ԁ': 'd', 'һ': 'h', 'ԛ': 'q', 'ԝ': 'w',
+	'А': 'A', 'В': 'B', 'Е': 'E', 'К': 'K', 'М': 'M', 'Н': 'H', 'О': 'O', 'Р': 'P', 'С': 'C', 'Т': 'T', 'Х': 'X', 'І': 'I', 'Ј': 'J', 'Ѕ': 'S', 'У': 'Y',
+	// Greek
+	'ο': 'o', 'α': 'a', 'ν': 'v', 'ρ': 'p', 'τ': 't', 'ι': 'i', 'κ': 'k', 'υ': 'u',
+	'Ο': 'O', 'Α': 'A', 'Β': 'B', 'Ε': 'E', 'Ζ': 'Z', 'Η': 'H', 'Ι': 'I', 'Κ': 'K', 'Μ': 'M', 'Ν': 'N', 'Ρ': 'P', 'Τ': 'T', 'Υ': 'Y', 'Χ': 'X',
+	// letterlike
+	'ℎ': 'h',
+}
+
+// foldRune is the ASCII letter or digit c is drawn as, and whether it has
+// one; a combining mark folds to nothing (drop).
+func foldRune(c rune) (b byte, ok, drop bool) {
+	switch {
+	case c >= 0xFF01 && c <= 0xFF5E: // full-width forms
+		return byte(c - 0xFEE0), true, false
+	case c >= 0x1D400 && c <= 0x1D6A3: // mathematical letters, 13 alphabets of 52
+		off := (c - 0x1D400) % 52
+		if off < 26 {
+			return byte('A' + off), true, false
+		}
+		return byte('a' + off - 26), true, false
+	case c >= 0x1D7CE && c <= 0x1D7FF: // mathematical digits, 5 sets of 10
+		return byte('0' + (c-0x1D7CE)%10), true, false
+	case c >= 0x24B6 && c <= 0x24CF: // circled capitals
+		return byte('A' + c - 0x24B6), true, false
+	case c >= 0x24D0 && c <= 0x24E9: // circled small letters
+		return byte('a' + c - 0x24D0), true, false
+	case c >= 0x0300 && c <= 0x036F: // combining marks
+		return 0, false, true
+	}
+	if l, found := lookalikes[c]; found {
+		return l, true, false
+	}
+	return 0, false, false
+}
+
+// foldLookalikes returns s with look-alike letters folded to ASCII, and a
+// function from a byte offset in the folded text to the offset in s it came
+// from. Plain ASCII comes back as it is.
+func foldLookalikes(s string) (string, func(int) int) {
+	if isPlainASCII(s) {
+		return s, func(i int) int { return min(max(i, 0), len(s)) }
+	}
+	var b strings.Builder
+	b.Grow(len(s))
+	orig := make([]int, 0, len(s)+1)
+	for i := 0; i < len(s); {
+		c, size := utf8.DecodeRuneInString(s[i:])
+		if l, ok, drop := foldRune(c); ok {
+			b.WriteByte(l)
+			orig = append(orig, i)
+		} else if !drop {
+			// The bytes as they are, not the rune re-encoded: an invalid
+			// byte would come back as three and shift every offset after it.
+			b.WriteString(s[i : i+size])
+			for k := 0; k < size; k++ {
+				orig = append(orig, i+k)
+			}
+		}
+		i += size
+	}
+	return b.String(), func(i int) int {
+		if i < 0 {
+			return 0
+		}
+		if i >= len(orig) {
+			return len(s)
+		}
+		return orig[i]
+	}
 }

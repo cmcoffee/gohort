@@ -273,10 +273,21 @@ func TestGuardrailsDisabledIsFullyInert(t *testing.T) {
 	if agentHasOutputGuardrail(agent) {
 		t.Error("a disabled agent must not be treated as having an output guardrail — live streaming should return")
 	}
-	// And core must take its no-guardrails fast path: a nil check hook.
-	turn := guardTurn(t, &wardenStubLLM{reply: `{"rules":[{"rule":1,"why":"x","answer":"violate"}]}`}, agent)
-	if turn.guardrailCheckHook() != nil {
-		t.Error("a disabled agent must yield a nil check hook (zero overhead)")
+	// And the rules are never judged: the hook that remains is the tainted
+	// turn's action check, which is not a rule, and on an untainted turn it
+	// passes everything without a model call. With tightening suspended as
+	// well, core takes its no-guardrails fast path: a nil check hook.
+	stub := &wardenStubLLM{reply: `{"rules":[{"rule":1,"why":"x","answer":"violate"}]}`}
+	turn := guardTurn(t, stub, agent)
+	if hook := turn.guardrailCheckHook(); hook != nil {
+		if dec := hook(guardHookPreOutput, "The manager earns a lot."); dec.Blocked || stub.lastMsg != "" {
+			t.Errorf("a disabled agent's rules were judged: %+v", dec)
+		}
+	}
+	quiet := agent
+	quiet.ScanTightenDisabled = true
+	if guardTurn(t, stub, quiet).guardrailCheckHook() != nil {
+		t.Error("rules disabled and tightening suspended must yield a nil check hook (zero overhead)")
 	}
 	// The pre_input pre-pass must not run either — it is an app-layer call, so a
 	// nil check hook alone would not have stopped it.

@@ -553,7 +553,7 @@ func NewToolScanner(chat ToolScanChatFunc, cache *ToolScanCache) ToolScanner {
 		content = withoutFrameworkAdvice(content)
 		// What the pattern check finds is read before the byte floor: a
 		// shaped sentence is never too short to be worth the call.
-		shape := textutil.InstructionShaped(content)
+		shape := textutil.InstructionShapedWith(content, scanToolNamesExcept(ctx, toolName))
 		if len(shape) == 0 && !ToolScanWorthScanning(content) {
 			return ToolScanVerdict{Status: ScanClean}
 		}
@@ -626,6 +626,34 @@ func NewToolScanner(chat ToolScanChatFunc, cache *ToolScanCache) ToolScanner {
 		}
 		return v
 	}
+}
+
+// scanToolNamesKey carries the names of the tools the reading agent holds.
+type scanToolNamesKey struct{}
+
+// WithScanToolNames puts the names of the tools the agent reading a result
+// holds on ctx, for the scan's pattern check: a result that names one of
+// them is talking to the agent, in whatever language it is written
+// (textutil.InstructionShapedWith). The caller leaves out the names a result
+// is expected to carry, such as a service's own declared next step.
+func WithScanToolNames(ctx context.Context, names []string) context.Context {
+	if len(names) == 0 {
+		return ctx
+	}
+	return context.WithValue(ctx, scanToolNamesKey{}, append([]string(nil), names...))
+}
+
+// scanToolNamesExcept is the names on ctx without the result's own tool,
+// whose output names itself as a matter of course.
+func scanToolNamesExcept(ctx context.Context, own string) []string {
+	names, _ := ctx.Value(scanToolNamesKey{}).([]string)
+	var out []string
+	for _, n := range names {
+		if !strings.EqualFold(strings.TrimSpace(n), strings.TrimSpace(own)) {
+			out = append(out, n)
+		}
+	}
+	return out
 }
 
 // ToolScanBlockNotice is what an agent gets INSTEAD of a blocked result.

@@ -165,9 +165,9 @@ func (t *chatTurn) guardrailCheckHookCtx(ctx context.Context) func(hookPoint, ca
 	// folded into the first: the agent most exposed to a feed is usually the
 	// one with no rules at all, and for that agent resolveGuardrailHooks
 	// returns nil and the hook used to be inert.
-	tightens := scanTightens(t.agent)
+	tightens := taintChecksActions(t.agent)
 	if !rulesActive && !tightens {
-		return nil // no rules, no scanning → inert, and core pays nothing
+		return nil // no rules, tightening suspended → inert, and core pays nothing
 	}
 	// Resolved once per turn, not per check: the requester cannot change
 	// mid-turn, and the checks fire on every governed tool call.

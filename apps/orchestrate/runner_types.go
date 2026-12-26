@@ -433,6 +433,9 @@ type chatTurn struct {
 	// was armed. Reading scanTaint here would make the flag disappear for
 	// exactly the agents whose owner turned the enforcement off.
 	scanDetections int
+	// scanFound is each detection's span, in order, so a dispatch can tell
+	// its caller what was found while it ran (fenceAgentRun). Bounded.
+	scanFound []string
 
 	// machine is the phase this turn is running under, if the agent has a
 	// machine (machine.go). Lives on the turn because change_phase can

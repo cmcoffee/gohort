@@ -112,7 +112,7 @@ func (t *chatTurn) storeFactNote(ctx context.Context, note string, domain ClaimD
 	// it is judged as an outbound call is: one that carries what the injected
 	// text asked for is not pinned (docs/design/memory-from-outside-content.md,
 	// part 3). Findings are not judged here: they stay out of the prompt.
-	if scanTightens(t.agent) && t.turnTainted() {
+	if taintChecksActions(t.agent) && t.turnTainted() {
 		candidate := pinnedNoteCandidate(note)
 		if dec := t.checkTaintedAction(ctx, candidate); dec.Blocked {
 			t.countGuardrailBlock(taintedActionRule, guardHookPreAction, candidate)

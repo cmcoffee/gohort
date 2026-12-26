@@ -19,11 +19,27 @@ func guardTurn(t *testing.T, llm LLM, agent AgentRecord) *chatTurn {
 	return &chatTurn{app: app, agent: agent, user: "u", udb: UserDB(root, "u"), ctx: context.Background()}
 }
 
-// TestGuardrailHookInertWithoutRules pins zero-overhead: no rules → nil hook.
+// TestGuardrailHookInertWithoutRules pins what an agent with no rules pays:
+// its hook is there for a tainted turn's action check (taintChecksActions)
+// and otherwise passes everything without a model call. With tightening
+// suspended too, there is no hook at all.
 func TestGuardrailHookInertWithoutRules(t *testing.T) {
-	turn := guardTurn(t, &wardenStubLLM{}, AgentRecord{Name: "X"})
-	if turn.guardrailCheckHook() != nil {
-		t.Fatal("an agent with no guardrails must yield a nil hook (no overhead)")
+	stub := &wardenStubLLM{reply: `{"rules":[{"rule":1,"why":"x","answer":"violate"}]}`}
+	turn := guardTurn(t, stub, AgentRecord{Name: "X"})
+	hook := turn.guardrailCheckHook()
+	if hook == nil {
+		t.Fatal("the hook is armed for a tainted turn")
+	}
+	for _, h := range []string{guardHookPreInput, guardHookPreAction, guardHookPreOutput, guardHookPeriodic} {
+		if dec := hook(h, "anything at all"); dec.Blocked {
+			t.Errorf("%s: an untainted turn with no rules blocked: %+v", h, dec)
+		}
+	}
+	if stub.lastMsg != "" {
+		t.Error("an untainted turn with no rules made a model call")
+	}
+	if guardTurn(t, stub, AgentRecord{Name: "X", ScanTightenDisabled: true}).guardrailCheckHook() != nil {
+		t.Fatal("no rules and tightening suspended: a nil hook (no overhead)")
 	}
 }
 

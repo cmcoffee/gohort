@@ -300,17 +300,17 @@ func (t *chatTurn) agentsHandler(allowRun, allowRunTool bool) ToolHandlerFunc {
 				// Fenced like the agent path: a pipeline's stages run workers
 				// and dispatch agents whose tools reach the network, so the
 				// output can carry attacker-influenced content.
-				return fenceAgentResult("the pipeline " + stringArg(args, "pipeline"))(t.agentsRunPipelineActionFor(toolCardFrom(ctx), args))
+				return t.fenceAgentRun("the pipeline " + stringArg(args, "pipeline"))(t.agentsRunPipelineActionFor(toolCardFrom(ctx), args))
 			}
 			if strings.TrimSpace(stringArg(args, "machine")) != "" {
 				// Fenced for the same reason: a machine's steps run workers
 				// with tools, and one of them may delegate to an agent.
-				return fenceAgentResult("the machine " + stringArg(args, "machine"))(t.agentsRunMachineActionFor(toolCardFrom(ctx), args))
+				return t.fenceAgentRun("the machine " + stringArg(args, "machine"))(t.agentsRunMachineActionFor(toolCardFrom(ctx), args))
 			}
 			if queued, ok := t.queueAskedDispatch(ctx, args); ok {
 				return queued, nil
 			}
-			return fenceAgentResult(stringArg(args, "agent"))(t.agentsRunActionFor(toolCardFrom(ctx), ToolSessionFromContext(ctx), args))
+			return t.fenceAgentRun(stringArg(args, "agent"))(t.agentsRunActionFor(toolCardFrom(ctx), ToolSessionFromContext(ctx), args))
 		case "fan_out":
 			if !allowRun {
 				return "", fmt.Errorf("agents(fan_out) is not available to this agent: it hands work to another agent, and this agent does not hand work off")
@@ -325,7 +325,7 @@ func (t *chatTurn) agentsHandler(allowRun, allowRunTool bool) ToolHandlerFunc {
 			if err := fo.check(); err != nil {
 				return "", err
 			}
-			return fenceAgentResult(fo.target.Name)(fo.runInline(ctx, toolCardFrom(ctx), ToolSessionFromContext(ctx)), nil)
+			return t.fenceAgentRun(fo.target.Name)(fo.runInline(ctx, toolCardFrom(ctx), ToolSessionFromContext(ctx)), nil)
 		case "run_tool":
 			if !allowRunTool {
 				return "", fmt.Errorf("agents(run_tool) is not available to this agent: it's a Builder-only allowance for verifying an agent's tools directly")
