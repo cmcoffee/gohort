@@ -125,3 +125,28 @@ func TestTheSourceJudgeIsShownItsSources(t *testing.T) {
 		t.Error("an em-dash or ellipsis character in the judge's prompt")
 	}
 }
+
+// The source judge is shown the fact trace, with the rule that a detail it
+// places is not UNSUPPORTED; with no trace it reads as before.
+func TestTheSourceJudgeIsShownTheFactTrace(t *testing.T) {
+	trace := "WHERE THE REPLY'S DETAILS CAME FROM, found by a text search of everything this conversation read, in full (not judged; a detail found here is in what was read):\n- \"Tuesday\": found in fetch_url https://news.example/b\n"
+	for _, traced := range []string{trace, ""} {
+		fake := &FakeLLM{Turns: []FakeTurn{{Content: `{"findings":[]}`}}}
+		app := &OrchestrateApp{}
+		app.LLM = fake
+		if _, ok := app.judgeTurnSources(context.Background(), sourcecheck.Evidence{
+			Reply:   "He testifies Tuesday.",
+			Sources: []sourcecheck.Source{{Label: "fetch_url https://news.example/a", Text: "closed interviews next week"}},
+			Traced:  traced,
+		}); !ok {
+			t.Fatal("a clean verdict is an opinion")
+		}
+		p := fake.Prompt(0)
+		if has := strings.Contains(p, `"Tuesday": found in fetch_url`) && strings.Contains(p, "do not call a claim UNSUPPORTED for it"); has != (traced != "") {
+			t.Errorf("traced %v: the judge was shown the trace = %v:\n%s", traced != "", has, p)
+		}
+		if traced != "" && strings.Index(p, "DETAILS CAME FROM") > strings.Index(p, "THE REPLY:") {
+			t.Error("the trace comes after the reply")
+		}
+	}
+}

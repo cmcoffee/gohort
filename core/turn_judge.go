@@ -88,6 +88,12 @@ type TurnClaimEvidence struct {
 	// see. A note is the assistant's account, not the result itself, and is
 	// shown as that.
 	Notes []string
+	// Facts is where the reply's details came from, found by a text search
+	// of everything the conversation read, in full, with what the agent said
+	// of the ones the search did not find (the fact trace,
+	// grounding_judge.go). Set for the lead review; "" when nothing was
+	// traced.
+	Facts string
 	// PriorWork is work done FOR this turn before its loop began, which the
 	// loop therefore never sees: a machine step that searched, a delegated
 	// step, a pipeline phase. Each entry names what ran.

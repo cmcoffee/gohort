@@ -211,6 +211,10 @@ func (T *OrchestrateApp) judgeTurnSources(ctx context.Context, ev sourcecheck.Ev
 	for i, s := range ev.Sources {
 		fmt.Fprintf(&b, "[%d] %s\n%s\n\n", i+1, s.Label, s.Text)
 	}
+	if t := strings.TrimSpace(ev.Traced); t != "" {
+		b.WriteString(t)
+		b.WriteString("A detail listed there as found or shown is in what was read: do not call a claim UNSUPPORTED for it, though the passage may be outside the sources above. A source above can still CONTRADICT it.\n\n")
+	}
 	fmt.Fprintf(&b, "THE REPLY:\n%s\n", truncateObs(strings.TrimSpace(ev.Reply), 4000))
 
 	// Temperature 0, as the grounding judge: a coin toss on whether a

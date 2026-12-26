@@ -956,6 +956,9 @@ type loopRun struct {
 	turnToolOutputs            []string
 	claimAsk                   claimAskResult // the model's answer when a finding was put to it (agent_loop_replyguards.go)
 	turnReads                  []string // in full, for the quote check alone (keepRead)
+	turnReadLabels             []string    // the call each of turnReads came from, for the fact trace
+	factTrace                  *factTraced // the reply's details and where they came from (grounding_judge.go)
+	factAnswers                map[string]factAnswer // what the agent showed or knew, by detail, for the rest of the turn
 	turnReadBytes              int
 	turnChangedState           bool
 	repeatFail                 map[string]int
@@ -3937,6 +3940,14 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 		}
 	}
 
+	// The fact trace, ahead of the judges that read facts: the reply's
+	// details looked up in everything read, the agent asked about the ones
+	// not found, and only a detail it cannot show sent back. What it found
+	// goes to the source check and the lead review (grounding_judge.go).
+	if act := lr.traceFacts(ev); act != actNone {
+		return act
+	}
+
 	// Sources: the reply read against what the conversation read from
 	// outside, for an agent with its source check on. A date, a number, a
 	// role or an order of events that a source contradicts, or that none of
@@ -3959,6 +3970,9 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 		if lr.corrections.exhausted(correctionUnsourced) {
 			lr.emitDiag("unsourced-claim-uncorrected", fmt.Sprintf("The reply still says %q after correction, which its sources do not bear out. Delivered as written.", truncForLog(fs[0].Claim, 120)))
 		}
+	}
+	if lr.factTrace != nil && lr.factTrace.reply == ev.Reply {
+		ev.Facts = lr.factTrace.block()
 	}
 	return lr.leadReview(ev)
 }
@@ -4038,7 +4052,7 @@ const reviewedDraftLine = "Draft, sent back by the review."
 // can touch any part of it, and for work where a change needs some.
 func leadReviewCorrection(changes string) string {
 	return "A reviewer read your reply against what this turn ran and got back, and sends it back:\n" + changes +
-		"\n\nMake these changes. Where one needs work done, do it with your tools first. Then give the complete reply again. Do not mention the review, and do not apologize."
+		"\n\nMake these changes. Where one needs work the turn has not done, do it with your tools first; do not run again what the turn already read. Then give the complete reply again. Do not mention the review, and do not apologize."
 }
 
 func (lr *loopRun) finalRoundOutputGuardrail() loopAction {
@@ -5402,7 +5416,7 @@ func (lr *loopRun) settleToolRound() loopAction {
 		// tell a reply quoting framework output from one inventing it. It
 		// convicted five such sentences in a single exported session, each
 		// quoted verbatim from a result sitting right here.
-		lr.keepRead(result)
+		lr.keepRead(label, result)
 		out := label
 		if ex := toolResultExcerpt(result, toolOutputExcerptMax); ex != "" {
 			out += ": " + ex

@@ -2448,9 +2448,9 @@ func TestTheAgentsOwnWritingIsNotAQuote(t *testing.T) {
 // What is kept for the check stops at turnReadsMax.
 func TestTheReadsKeptForTheCheckAreCapped(t *testing.T) {
 	lr := &loopRun{}
-	lr.keepRead(strings.Repeat("a", turnReadsMax-10))
-	lr.keepRead(strings.Repeat("b", 11))
-	lr.keepRead("tail")
+	lr.keepRead("a", strings.Repeat("a", turnReadsMax-10))
+	lr.keepRead("b", strings.Repeat("b", 11))
+	lr.keepRead("t", "tail")
 	if len(lr.turnReads) != 2 || lr.turnReads[1] != "tail" || lr.turnReadBytes != turnReadsMax-6 {
 		t.Errorf("kept %d reads, %d bytes", len(lr.turnReads), lr.turnReadBytes)
 	}

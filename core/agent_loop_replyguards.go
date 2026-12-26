@@ -43,6 +43,7 @@ const (
 	correctionUnreadQuote     = "unread-quote"
 	correctionAllClear        = "all-clear-against-alerts"
 	correctionContradicts     = "contradicts-unchecked"
+	correctionUntraced        = "untraced-detail"
 )
 
 const (
@@ -1296,6 +1297,7 @@ func init() {
 		{ID: correctionUnreadQuote, Name: "Quotes lines it never read", Desc: "The reply quotes, as exact lines, text that is in nothing the agent read or kept this turn: a line written from memory after its reads were trimmed, with a number or name come out wrong. Checked when the agent kept evidence or the turn trimmed its reads. The model is asked once to re-read the lines and quote them as they are, or take them out."},
 		{ID: correctionAllClear, Name: "Says all clear against its own alerts", Desc: "The turn judge catches a reply calling things quiet, clear or idle while the standing activity it was shown reports a problem. Starts in shadow: it counts what it would have caught and changes nothing until it is turned on.", Judge: true, Default: replyguard.Shadow},
 		{ID: correctionContradicts, Name: "Tells the user they are wrong without checking", Desc: "The turn judge catches a reply telling the person something they stated is wrong or not so (a date, an event, a release, who holds a role) when nothing this turn checked it. The model is asked to look it up first, or say it is not sure.", Judge: true},
+		{ID: correctionUntraced, Name: "Details it cannot show a source for", Desc: "The reply's checkable details (figures, dates, times, versions, ids, paths, quoted phrases) are looked up by text search in everything the conversation read, in full. The agent is asked where each one the search cannot find came from, and only a detail it cannot show (no answer, unsure, or copied words that are in nothing it read) is sent back. What the search found is handed to the lead review and the source check. Runs only for agents with one of those on."},
 		{ID: correctionUnsourced, Name: "Says what its sources do not", Desc: "A judge reads a reply against the pages and results the conversation read, and catches a date, number, role or order of events they contradict or do not give. Runs only for agents with the source check on.", Judge: true},
 	} {
 		replyguard.Register(g)

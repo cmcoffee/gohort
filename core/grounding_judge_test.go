@@ -9,7 +9,10 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/cmcoffee/gohort/core/facttrace"
+	"github.com/cmcoffee/gohort/core/replyguard"
 	"github.com/cmcoffee/gohort/core/sourcecheck"
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 func groundingEv(reply string, unchecked ...string) TurnGroundingEvidence {
@@ -410,5 +413,251 @@ func TestOutsideContentIsKnownByItsBanner(t *testing.T) {
 	}
 	if !abridged || total > sourcesTotalMax || srcs[0].Text[0] != 'j' {
 		t.Errorf("read %d sources, %d chars, abridged=%v, newest first=%v", len(srcs), total, abridged, len(srcs) > 0 && srcs[0].Text[0] == 'j')
+	}
+}
+
+// factTurn runs one turn on an agent whose lead review records what it is
+// shown and approves. The conversation read a disk report earlier; the turn
+// counts as work.
+func factTurn(t *testing.T, turns ...FakeTurn) (*Response, *FakeLLM, *correctionHooks, []TurnClaimEvidence) {
+	t.Helper()
+	history := []Message{
+		{Role: "user", Content: "how full is the database disk?"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "1", Name: "disk_report", Args: map[string]any{"host": "db-01"}}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: "/dev/nvme1n1p1 size 1600G used 1537G avail 63G use% 96 mounted /var/lib/pg\nfilled since 2026-12-24"}}},
+		{Role: "user", Content: "and when did it start filling?"},
+	}
+	stub := &FakeLLM{Turns: turns}
+	h := &correctionHooks{}
+	var reviewed []TurnClaimEvidence
+	resp, _, err := (&AppCore{LLM: stub, LeadLLM: stub}).RunAgentLoop(context.Background(), history, h.wire(AgentLoopConfig{
+		MaxRounds: 6,
+		PriorWork: func() []string { return []string{"read the disk report"} },
+		TurnReview: func(ev TurnClaimEvidence) (bool, string, bool) {
+			reviewed = append(reviewed, ev)
+			return false, "", true
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return resp, stub, h, reviewed
+}
+
+// Every detail is in what was read: nobody is asked, nothing is rewritten,
+// and the review is told where each one was found.
+func TestFactsFoundBySearchGoToTheReviewWithNoAsk(t *testing.T) {
+	resp, stub, h, reviewed := factTurn(t, FakeTurn{Content: "It is at 96% (1,537G of 1600G) and has been filling since 2026-12-24."})
+	if stub.Calls() != 1 || len(h.labels) != 0 || resp.Content != "It is at 96% (1,537G of 1600G) and has been filling since 2026-12-24." {
+		t.Fatalf("calls %d labels %v reply %q", stub.Calls(), h.labels, resp.Content)
+	}
+	if len(reviewed) != 1 {
+		t.Fatalf("reviewed %d times", len(reviewed))
+	}
+	f := reviewed[0].Facts
+	for _, want := range []string{"WHERE THE REPLY'S DETAILS CAME FROM", `"96": found in disk_report`, `"1,537": found in disk_report`, `"2026-12-24": found in disk_report`} {
+		if !strings.Contains(f, want) {
+			t.Errorf("the review was not told %q:\n%s", want, f)
+		}
+	}
+}
+
+// A detail the search cannot find, which the agent shows it read (in other
+// words than the reply's), stands: one side question, no rewrite, and the
+// review is told what the agent quoted.
+func TestADetailTheAgentShowsItReadStands(t *testing.T) {
+	resp, stub, h, reviewed := factTurn(t,
+		FakeTurn{Content: "It is about 1.5 TB used, filling since 2026-12-24."},
+		FakeTurn{Content: "1. WORKED OUT: size 1600G used 1537G | converted GB to TB and rounded"},
+	)
+	if stub.Calls() != 2 || len(h.labels) != 0 || !strings.HasPrefix(resp.Content, "It is about 1.5 TB") {
+		t.Fatalf("calls %d labels %v reply %q", stub.Calls(), h.labels, resp.Content)
+	}
+	q := stub.Sent(1)
+	if len(q) == 0 || !strings.Contains(q[len(q)-1].Content, `1. "1.5"`) || strings.Contains(q[len(q)-1].Content, "2026-12-24") {
+		t.Errorf("the question should list only the detail the search missed: %+v", q[len(q)-1].Content)
+	}
+	if !strings.Contains(reviewed[0].Facts, `"1.5": the agent worked it out (converted GB to TB and rounded) from "size 1600G used 1537G"`) {
+		t.Errorf("the review was not told how it was worked out:\n%s", reviewed[0].Facts)
+	}
+	if !h.sawDiag("fact-trace") {
+		t.Errorf("no trail entry: %v", h.diags)
+	}
+}
+
+// Of two details the search cannot find, the one the agent knows stands and
+// the one it is unsure of is sent back, alone.
+func TestOnlyTheDetailTheAgentCannotShowIsSentBack(t *testing.T) {
+	resp, stub, h, _ := factTurn(t,
+		FakeTurn{Content: "It grows about 31G a day; PostgreSQL 16 keeps WAL under /var/lib/pg."},
+		FakeTurn{Content: "1. UNSURE\n2. KNOWN: from what I know"},
+		FakeTurn{Content: "It is filling; I have not measured how fast. PostgreSQL 16 keeps WAL under /var/lib/pg.", Repeat: true},
+	)
+	// The rewrite still says 16, which the agent said it knew: not asked again.
+	if stub.Calls() != 3 {
+		t.Fatalf("want reply, question, rewrite: calls %d", stub.Calls())
+	}
+	var correction string
+	for _, m := range stub.Sent(2) {
+		if strings.Contains(m.Content, "could not show it") {
+			correction = m.Content
+		}
+	}
+	if !strings.Contains(correction, `1. "31" (you said you were unsure)`) || strings.Contains(correction, `"16"`) {
+		t.Errorf("the correction should name the unsure detail alone:\n%s", correction)
+	}
+	if len(h.labels) != 1 || h.labels[0] != untracedLabel || !strings.HasPrefix(resp.Content, "It is filling") {
+		t.Errorf("labels %v reply %q", h.labels, resp.Content)
+	}
+}
+
+// Words the agent copied that are in nothing it read do not back a detail:
+// sent back, saying so. Too few words show nothing either.
+func TestACopiedQuoteThatIsNotInWhatWasReadIsSentBack(t *testing.T) {
+	for _, answer := range []string{"1. READ: disk_report | grows by 31 gigabytes every day", "1. READ: disk_report | 1537G",
+		"1. READ: disk_report | used ... avail ... mounted ... filled"} {
+		_, stub, h, _ := factTurn(t,
+			FakeTurn{Content: "It grows about 31G a day."},
+			FakeTurn{Content: answer},
+			FakeTurn{Content: "It is filling.", Repeat: true},
+		)
+		var correction string
+		for _, m := range stub.Sent(2) {
+			if strings.Contains(m.Content, "could not show it") {
+				correction = m.Content
+			}
+		}
+		if correction == "" || len(h.labels) != 1 {
+			t.Errorf("%q must not back the detail: labels %v", answer, h.labels)
+		}
+		if !strings.Contains(correction, "in nothing it read") && !strings.Contains(correction, "copied too little") && !strings.Contains(correction, "is in nothing") {
+			t.Errorf("%q: the correction does not say what was wrong:\n%s", answer, correction)
+		}
+	}
+}
+
+// An agent that cannot be asked is not sent back on the search alone: a
+// detail nothing places is not thereby wrong. The review is told.
+func TestNoAnswerMeansNoRewrite(t *testing.T) {
+	resp, stub, h, reviewed := factTurn(t,
+		FakeTurn{Content: "It grows about 31G a day."},
+		FakeTurn{Err: context.DeadlineExceeded},
+	)
+	if stub.Calls() != 2 || len(h.labels) != 0 || resp.Content != "It grows about 31G a day." {
+		t.Fatalf("calls %d labels %v reply %q", stub.Calls(), h.labels, resp.Content)
+	}
+	if !strings.Contains(reviewed[0].Facts, `"31": not found by the search; the agent could not be asked`) {
+		t.Errorf("the review was not told:\n%s", reviewed[0].Facts)
+	}
+}
+
+// An agent with no review and no source check is left as it was: no trace,
+// no question.
+func TestNoFactTraceWithoutAJudgeThatReadsFacts(t *testing.T) {
+	stub := &FakeLLM{Turns: []FakeTurn{{Content: "It grows about 31G a day."}}}
+	_, _, err := (&AppCore{LLM: stub}).RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "how fast?"}}, AgentLoopConfig{
+		MaxRounds: 3, PriorWork: func() []string { return []string{"read the disk report"} },
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stub.Calls() != 1 {
+		t.Errorf("an agent with no judge that reads facts was asked: calls %d", stub.Calls())
+	}
+}
+
+// In shadow the agent is still asked and the review still told, but nothing
+// is rewritten.
+func TestAFactTraceInShadowRewritesNothing(t *testing.T) {
+	replyguard.SetStore(guardStore{})
+	defer replyguard.SetStore(nil)
+	if err := replyguard.Put(replyguard.Setting{ID: correctionUntraced, Scope: replyguard.AllTiers, Mode: replyguard.Shadow}); err != nil {
+		t.Fatal(err)
+	}
+	resp, stub, h, reviewed := factTurn(t,
+		FakeTurn{Content: "It grows about 31G a day."},
+		FakeTurn{Content: "1. UNSURE"},
+	)
+	if stub.Calls() != 2 || len(h.labels) != 0 || resp.Content != "It grows about 31G a day." {
+		t.Fatalf("calls %d labels %v reply %q", stub.Calls(), h.labels, resp.Content)
+	}
+	if !strings.Contains(reviewed[0].Facts, `"31": not found, and the agent could not show where it came from (it was unsure)`) {
+		t.Errorf("the review was not told:\n%s", reviewed[0].Facts)
+	}
+}
+
+// The source check is shown the trace, and its finding that no source gives a
+// claim is dropped when the trace placed every detail of that claim; a
+// contradiction stands, and so does a claim the trace did not place.
+func TestTheSourceCheckReadsTheTraceAndDropsWhatItSettles(t *testing.T) {
+	history := []Message{
+		{Role: "user", Content: "when does the hearing start?"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "1", Name: "fetch_url", Args: map[string]any{"url": "https://news.example/a"}}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: textutil.UntrustedData("web page", "The hearing opens 2026-01-14 at 09:30 in room 401.")}}},
+		{Role: "user", Content: "and the room?"},
+	}
+	var seen sourcecheck.Evidence
+	stub := &FakeLLM{Turns: []FakeTurn{{Content: "It opens 2026-01-14 at 09:30 in room 401, lasting 3 days."}, {Content: "1. UNSURE"}, {Content: "It opens 2026-01-14 at 09:30 in room 401.", Repeat: true}}}
+	h := &correctionHooks{}
+	_, _, err := (&AppCore{LLM: stub}).RunAgentLoop(context.Background(), history, h.wire(AgentLoopConfig{
+		MaxRounds: 6,
+		TurnSourceJudge: func(ev sourcecheck.Evidence) (sourcecheck.Verdict, bool) {
+			seen = ev
+			return sourcecheck.Verdict{Findings: []sourcecheck.Finding{
+				{Kind: sourcecheck.Unsupported, Claim: "It opens 2026-01-14 at 09:30 in room 401", Why: "not in the excerpt"},
+			}}, true
+		},
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(seen.Traced, `"09:30": found in fetch_url`) {
+		t.Errorf("the source judge was not shown the trace:\n%s", seen.Traced)
+	}
+	if len(h.struck) != 0 {
+		t.Errorf("a finding the trace settled struck the reply: %v", h.struck)
+	}
+	// A source that says otherwise still strikes, though the trace placed
+	// every detail of the claim.
+	stub = &FakeLLM{Turns: []FakeTurn{{Content: "It opens 2026-01-14 at 09:30 in room 401."}, {Content: "It opens 2026-01-14 at 09:30.", Repeat: true}}}
+	h = &correctionHooks{}
+	judged := 0
+	if _, _, err := (&AppCore{LLM: stub}).RunAgentLoop(context.Background(), history, h.wire(AgentLoopConfig{
+		MaxRounds: 6,
+		TurnSourceJudge: func(ev sourcecheck.Evidence) (sourcecheck.Verdict, bool) {
+			judged++
+			if judged > 1 {
+				return sourcecheck.Verdict{}, true
+			}
+			return sourcecheck.Verdict{Findings: []sourcecheck.Finding{
+				{Kind: sourcecheck.Contradicted, Claim: "It opens 2026-01-14 at 09:30 in room 401", Source: "moved to room 12", Why: "a later page moved it"},
+			}}, true
+		},
+	})); err != nil {
+		t.Fatal(err)
+	}
+	if len(h.struck) != 1 {
+		t.Errorf("a contradiction must strike whatever the trace found: struck %v", h.struck)
+	}
+	ft := &factTraced{reply: "r", traces: facttrace.Find(facttrace.Details("opens 2026-01-14, lasting 3 days, in room 401"),
+		[]facttrace.Source{{Label: "a", Text: "opens 2026-01-14 in room 401"}}), answers: map[int]factAnswer{}}
+	if ft.settles("lasting 31 days") || ft.settles("It was moved.") || !ft.settles("in room 401 on 2026-01-14") {
+		t.Error("settles: a claim is settled only when every detail of it was placed")
+	}
+}
+
+// A rewrite that keeps a detail the agent could not show is not let through
+// on the strength of its own draft, which is still in the history: asked
+// again, and sent back again.
+func TestARewriteDoesNotFindItsDetailInTheDraftItReplaces(t *testing.T) {
+	_, stub, h, _ := factTurn(t,
+		FakeTurn{Content: "It grows about 31G a day."},
+		FakeTurn{Content: "1. UNSURE"},
+		FakeTurn{Content: "It grows roughly 31G each day."},
+		FakeTurn{Content: "1. UNSURE"},
+		FakeTurn{Content: "It is filling.", Repeat: true},
+	)
+	if stub.Calls() != 5 || len(h.labels) != 2 {
+		t.Errorf("want reply, question, rewrite, question, rewrite: calls %d labels %v", stub.Calls(), h.labels)
 	}
 }

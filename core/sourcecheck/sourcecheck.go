@@ -37,6 +37,10 @@ type Evidence struct {
 	// Abridged is true when sources were cut or left out for length, which
 	// makes "no source says it" weaker evidence than it looks.
 	Abridged bool
+	// Traced is where the reply's details were found by a text search of
+	// everything the conversation read, in full (core's fact trace), for the
+	// judge to read beside the sources; "" when nothing was traced.
+	Traced string
 }
 
 // Finding kinds.

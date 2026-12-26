@@ -21,8 +21,12 @@
 package core
 
 import (
+	"fmt"
+	"regexp"
+	"strconv"
 	"strings"
 
+	"github.com/cmcoffee/gohort/core/facttrace"
 	"github.com/cmcoffee/gohort/core/sourcecheck"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
@@ -276,9 +280,446 @@ func (lr *loopRun) sourceJudge(reply string) []sourcecheck.Finding {
 	if len(srcs) == 0 {
 		return nil
 	}
-	v, ok := lr.cfg.TurnSourceJudge(sourcecheck.Evidence{Reply: reply, Sources: srcs, Abridged: abridged})
+	ev := sourcecheck.Evidence{Reply: reply, Sources: srcs, Abridged: abridged}
+	ft := lr.factTrace
+	if ft != nil && ft.reply == reply {
+		ev.Traced = ft.block()
+	} else {
+		ft = nil
+	}
+	v, ok := lr.cfg.TurnSourceJudge(ev)
 	if !ok {
 		return nil
 	}
-	return v.Usable()
+	// A finding that no source gives a claim whose every detail the trace
+	// placed in what was read is the judge not seeing it: dropped.
+	var out []sourcecheck.Finding
+	for _, f := range v.Usable() {
+		if f.Kind == sourcecheck.Unsupported && ft.settles(f.Claim) {
+			Debug("[agent_loop] source check: %q dropped, its details are in what was read", truncForLog(f.Claim, 80))
+			continue
+		}
+		out = append(out, f)
+	}
+	return out
+}
+
+// The fact trace (facttrace): the reply's checkable details looked up in
+// everything the conversation read, in full, before any judge reads the
+// reply. The judges are shown excerpts, newest first, and on a turn that ran
+// many tools most of what was read is not in them: a judge that could not
+// see where a number came from sent the reply back for it, and the agent,
+// told to make the change, rewrote a correct reply to get past. Where a
+// detail came from is a search. What the search cannot place, the agent is
+// asked about, with an answer that can be checked (words copied from what it
+// read). Only a detail it cannot show is sent back, and only that detail.
+// What the trace found is handed to the judges, so they weigh it instead of
+// guessing from excerpts.
+
+// factTraced is the trace of one reply: each detail, where the search found
+// it, and for the rest what the agent said when asked.
+type factTraced struct {
+	reply   string
+	traces  []facttrace.Trace
+	answers map[int]factAnswer // by trace index, for details the search did not find
+	askErr  string             // why the agent could not be asked, when it could not
+}
+
+// factAnswer is the agent's account of one detail the search did not find.
+type factAnswer struct {
+	how   string // factRead, factWorked, factKnown, factUnsure
+	tool  string
+	quote string
+	step  string
+	why   string // for an account that did not hold: what was wrong with it
+}
+
+const (
+	factRead   = "read"
+	factWorked = "worked out"
+	factKnown  = "known"
+	factUnsure = "unsure"
+)
+
+// backed is whether the agent showed where the detail came from: words it
+// copied that are in what it read.
+func (a factAnswer) backed() bool { return (a.how == factRead || a.how == factWorked) && a.why == "" }
+
+// factAskQuestion asks the agent where the details the search could not find
+// came from. Each line is one detail; the copied words are looked up.
+const factAskQuestion = "A text search found these details from your last reply in nothing this conversation read (tool results, the person's messages, your instructions and notes, earlier replies):\n%s\n" +
+	"For each, say where it came from. Answer with one line per detail, numbered as above, and nothing else:\n" +
+	"N. READ: <tool name> | <words copied exactly from that result that give it>\n" +
+	"N. WORKED OUT: <words copied exactly from what you read> | <the step you took from them, such as summed or converted>\n" +
+	"N. KNOWN: from what you know, not from anything read\n" +
+	"N. UNSURE\n" +
+	"The copied words are looked up in what you read, and a paraphrase will not be found. Say UNSURE for a detail you cannot place."
+
+// factAnswerRE reads one line of the agent's answer.
+var factAnswerRE = regexp.MustCompile(`(?i)^\s*(\d+)\s*[.):-]?\s*(READ|WORKED OUT|WORKED|KNOWN|UNSURE)\b\s*:?\s*(.*)$`)
+
+// factTraceWanted is whether a judge that reads facts will read this reply:
+// the lead review of a turn that did work, or the source check. The trace is
+// for them; an agent with neither is left as it was.
+func (lr *loopRun) factTraceWanted(ev TurnClaimEvidence) bool {
+	if lr.guardOff(correctionUntraced) || strings.TrimSpace(ev.Reply) == "" {
+		return false
+	}
+	review := lr.cfg.TurnReview != nil && ev.TurnDidWork()
+	sources := lr.cfg.TurnSourceJudge != nil && !lr.guardOff(correctionUnsourced) && sourcecheck.WorthChecking(ev.Reply)
+	return review || sources
+}
+
+// factSources is everything the conversation read or was given, labelled by
+// where it came from: this turn's results in full, earlier results, what the
+// agent sent its tools, the person's messages, earlier replies, the
+// instructions. Not the reply itself or a draft this turn sent back, and not
+// a framework notice, which can quote the reply back.
+func (lr *loopRun) factSources(reply string) []facttrace.Source {
+	var out []facttrace.Source
+	for i, r := range lr.turnReads {
+		label := "a result this turn"
+		if i < len(lr.turnReadLabels) && lr.turnReadLabels[i] != "" {
+			label = lr.turnReadLabels[i]
+		}
+		out = append(out, facttrace.Source{Label: label, Text: r})
+	}
+	calls := map[string]ToolCall{}
+	for _, m := range lr.history {
+		for _, c := range m.ToolCalls {
+			calls[c.ID] = c
+		}
+	}
+	for _, m := range lr.history {
+		for _, r := range m.ToolResults {
+			out = append(out, facttrace.Source{Label: sourceLabel(calls[r.ID]), Text: r.Content})
+		}
+	}
+	// An earlier reply counts only from before this turn: a draft this turn
+	// sent back is still in the history, and its rewrite must not find its
+	// details in the draft.
+	before := map[string]bool{}
+	for _, m := range lr.messages {
+		if m.Role == "assistant" && m.Content != "" {
+			before[m.Content] = true
+		}
+	}
+	for _, m := range lr.history {
+		if strings.HasPrefix(m.Content, frameworkNoticeTag) && !strings.Contains(m.Content, notesCarriedHeader) {
+			continue
+		}
+		for _, c := range m.ToolCalls {
+			out = append(out, facttrace.Source{Label: "what it sent " + chooseStr(c.Name, "a tool"), Text: keptCallText(c.Name, c.Args)})
+		}
+		switch {
+		case m.Content == "" || (m.Role == "assistant" && m.Content == reply):
+		case m.Role == "user":
+			out = append(out, facttrace.Source{Label: "the person's message", Text: m.Content})
+		case m.Role == "assistant":
+			if before[m.Content] {
+				out = append(out, facttrace.Source{Label: "an earlier reply", Text: m.Content})
+			}
+		default:
+			out = append(out, facttrace.Source{Label: "the instructions", Text: m.Content})
+		}
+	}
+	for _, list := range [][]string{lr.turnToolOutputs, lr.cfg.priorWork(), lr.cfg.priorTurnWork()} {
+		for _, s := range list {
+			out = append(out, facttrace.Source{Label: "work done for this turn", Text: s})
+		}
+	}
+	if strings.TrimSpace(lr.systemPrompt) != "" {
+		out = append(out, facttrace.Source{Label: "the instructions and notes", Text: lr.systemPrompt})
+	}
+	return out
+}
+
+// traceFacts traces the reply's details, asks the agent about the ones the
+// search did not find, and sends back only those it could not show. The
+// trace is kept on the loop for the judges that follow (factTrace).
+func (lr *loopRun) traceFacts(ev TurnClaimEvidence) loopAction {
+	if !lr.factTraceWanted(ev) {
+		lr.factTrace = nil
+		return actNone
+	}
+	if lr.factTrace != nil && lr.factTrace.reply == ev.Reply {
+		return actNone
+	}
+	srcs := lr.factSources(ev.Reply)
+	ft := &factTraced{reply: ev.Reply, traces: facttrace.Find(facttrace.Details(ev.Reply), srcs), answers: map[int]factAnswer{}}
+	lr.factTrace = ft
+	// What the agent already showed or said it knew, earlier this turn, is
+	// not asked about again.
+	var missing []int
+	for i, t := range ft.traces {
+		if t.Found {
+			continue
+		}
+		if a, ok := lr.factAnswers[factKey(t.Detail)]; ok {
+			ft.answers[i] = a
+			continue
+		}
+		missing = append(missing, i)
+	}
+	Debug("[agent_loop] fact trace: %d detail(s), %d to ask about", len(ft.traces), len(missing))
+	if len(missing) == 0 {
+		if len(ft.answers) > 0 {
+			lr.emitDiag("fact-trace", ft.summary())
+		}
+		return actNone
+	}
+	var list strings.Builder
+	for n, i := range missing {
+		fmt.Fprintf(&list, "%d. %q\n", n+1, ft.traces[i].Text)
+	}
+	answer, err := lr.askModel(fmt.Sprintf(factAskQuestion, strings.TrimRight(list.String(), "\n")))
+	if err != nil {
+		ft.askErr = err.Error()
+		Debug("[agent_loop] fact trace: the agent could not be asked (%v); nothing is sent back", err)
+		return actNone
+	}
+	hay := factHaystack(srcs)
+	for n, a := range readFactAnswers(answer) {
+		if n < 1 || n > len(missing) {
+			continue
+		}
+		if (a.how == factRead || a.how == factWorked) && a.why == "" && !factQuoteHolds(hay, a.quote) {
+			a.why = fmt.Sprintf("%q is in nothing it read", truncForLog(a.quote, 120))
+		}
+		ft.answers[missing[n-1]] = a
+	}
+	var toFix []int
+	for _, i := range missing {
+		a, ok := ft.answers[i]
+		if !ok {
+			a = factAnswer{how: factUnsure, why: "it gave no answer for it"}
+			ft.answers[i] = a
+		}
+		if a.how == factKnown || a.backed() {
+			if lr.factAnswers == nil {
+				lr.factAnswers = map[string]factAnswer{}
+			}
+			lr.factAnswers[factKey(ft.traces[i].Detail)] = a
+			continue
+		}
+		toFix = append(toFix, i)
+	}
+	lr.emitDiag("fact-trace", ft.summary())
+	if len(toFix) == 0 {
+		return actNone
+	}
+	if !lr.corrections.available(correctionUntraced) || lr.round >= lr.maxRounds || !lr.guardActs(correctionUntraced) {
+		if lr.corrections.exhausted(correctionUntraced) {
+			lr.emitDiag("untraced-detail-uncorrected", "The reply still has details the agent could not show a source for after correction. Delivered as written.")
+		}
+		return actNone
+	}
+	Debug("[agent_loop] fact trace: %d detail(s) the agent could not show, sending back: correction %d/%d",
+		len(toFix), lr.corrections.spend(correctionUntraced), maxCorrectionsPerKind)
+	correction := ft.correction(toFix)
+	if lr.cfg.DiscardRound != nil {
+		lr.cfg.DiscardRound()
+	} else {
+		lr.foldRound(untracedDraftLine, ft.foldDetail(toFix))
+	}
+	lr.history[len(lr.history)-1] = Message{Role: "assistant", Content: lr.rs.resp.Content, Reasoning: lr.rs.resp.Reasoning}
+	if lr.cfg.SettleRound != nil && lr.cfg.DiscardRound == nil {
+		lr.labelNextRound(untracedLabel)
+	}
+	lr.history = append(lr.history, Message{Role: "user", Content: frameworkNoticeTag + correction})
+	return actContinue
+}
+
+// untracedLabel is what the revision is shown under; untracedDraftLine is the
+// line the draft it replaces is folded behind.
+const (
+	untracedLabel     = "Revised: details it could not show a source for"
+	untracedDraftLine = "Draft, with details it could not show a source for."
+)
+
+// factKey is how a detail is remembered across the turn's rounds.
+func factKey(d facttrace.Detail) string { return d.Kind + "\x00" + strings.ToLower(squash(d.Text)) }
+
+// readFactAnswers reads the agent's numbered lines; the first answer for a
+// number counts.
+func readFactAnswers(answer string) map[int]factAnswer {
+	out := map[int]factAnswer{}
+	for _, line := range strings.Split(answer, "\n") {
+		line = strings.TrimSpace(strings.Trim(strings.TrimSpace(line), "*_`>"))
+		m := factAnswerRE.FindStringSubmatch(line)
+		if m == nil {
+			continue
+		}
+		n, err := strconv.Atoi(m[1])
+		if err != nil {
+			continue
+		}
+		if _, dup := out[n]; dup {
+			continue
+		}
+		rest := strings.TrimSpace(strings.Trim(strings.TrimSpace(m[3]), "*_`"))
+		a := factAnswer{}
+		switch strings.ToUpper(m[2]) {
+		case "READ":
+			a.how = factRead
+			tool, quote, ok := strings.Cut(rest, "|")
+			if !ok {
+				tool, quote = "", rest
+			}
+			a.tool, a.quote = strings.TrimSpace(tool), trimQuoteMarks(quote)
+		case "WORKED OUT", "WORKED":
+			a.how = factWorked
+			quote, step, _ := strings.Cut(rest, "|")
+			a.quote, a.step = trimQuoteMarks(quote), strings.TrimSpace(step)
+		case "KNOWN":
+			a.how = factKnown
+		default:
+			a.how = factUnsure
+		}
+		if (a.how == factRead || a.how == factWorked) && len([]rune(squash(a.quote))) < claimAskMinQuote {
+			a.why = "it copied too little of what it read to show anything"
+		}
+		out[n] = a
+	}
+	return out
+}
+
+// trimQuoteMarks takes the quotation marks off copied words.
+func trimQuoteMarks(s string) string {
+	return strings.TrimSpace(strings.Trim(strings.TrimSpace(s), "\"'\u201C\u201D`"))
+}
+
+// factHaystack is every source folded to lower case and single spaces, for
+// looking up the agent's copied words.
+func factHaystack(srcs []facttrace.Source) string {
+	var b strings.Builder
+	for _, s := range srcs {
+		b.WriteString(s.Text)
+		b.WriteByte('\n')
+	}
+	return strings.ToLower(squash(b.String()))
+}
+
+// factQuoteHolds is whether copied words are in what was read: the quote
+// check's own rule (a cut marked "..." allowed, a leading location taken
+// off), and at least one piece long enough to show something.
+func factQuoteHolds(hay, quote string) bool {
+	q := strings.ToLower(quote)
+	long := false
+	for _, piece := range strings.Split(strings.ReplaceAll(q, "\u2026", "..."), "...") {
+		if len([]rune(squash(strings.Trim(piece, " .,;:")))) >= claimAskMinQuote {
+			long = true
+		}
+	}
+	return long && quoteFound(hay, q)
+}
+
+// summary is the trail line for the trace: how many details, how many the
+// search found, and what the agent said of the rest.
+func (ft *factTraced) summary() string {
+	found, read, worked, known, unshown := 0, 0, 0, 0, 0
+	for i, t := range ft.traces {
+		if t.Found {
+			found++
+			continue
+		}
+		a := ft.answers[i]
+		switch {
+		case a.backed() && a.how == factRead:
+			read++
+		case a.backed():
+			worked++
+		case a.how == factKnown:
+			known++
+		default:
+			unshown++
+		}
+	}
+	s := fmt.Sprintf("Checked %d details in the reply against everything the conversation read: %d found by search", len(ft.traces), found)
+	if ft.askErr != "" {
+		return s + fmt.Sprintf("; the agent could not be asked about the other %d (%s), so none was sent back.", len(ft.traces)-found, ft.askErr)
+	}
+	return s + fmt.Sprintf("; of the rest, the agent showed where %d came from, worked out %d, knew %d, and could not show %d.", read, worked, known, unshown)
+}
+
+// correction is what the agent is told about the details it could not show.
+func (ft *factTraced) correction(toFix []int) string {
+	var b strings.Builder
+	b.WriteString("Asked where these details in your reply came from, you could not show it:\n")
+	for n, i := range toFix {
+		a := ft.answers[i]
+		why := "you said you were unsure"
+		if a.why != "" {
+			why = a.why
+		}
+		fmt.Fprintf(&b, "%d. %q (%s)\n", n+1, ft.traces[i].Text, why)
+	}
+	b.WriteString("Send the reply again with each of these fixed: check it with a real tool call and use what it returns, or say plainly that it is not confirmed, or leave it out. Keep everything else as it was. Do not mention this check, and do not apologize.")
+	return b.String()
+}
+
+// foldDetail is what is shown beside the folded draft.
+func (ft *factTraced) foldDetail(toFix []int) string {
+	var parts []string
+	for _, i := range toFix {
+		parts = append(parts, fmt.Sprintf("%q", ft.traces[i].Text))
+	}
+	return "Asked, the agent could not show where these came from: " + strings.Join(parts, ", ") + "."
+}
+
+// block is the trace as a judge reads it: each detail and where it came
+// from. "" when nothing was traced.
+func (ft *factTraced) block() string {
+	if ft == nil || len(ft.traces) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("WHERE THE REPLY'S DETAILS CAME FROM, found by a text search of everything this conversation read, in full (not judged; a detail found here is in what was read):\n")
+	for i, t := range ft.traces {
+		switch a, asked := ft.answers[i]; {
+		case t.Found:
+			fmt.Fprintf(&b, "- %q: found in %s: %q\n", t.Text, t.Label, truncForLog(t.Line, 200))
+		case !asked && ft.askErr != "":
+			fmt.Fprintf(&b, "- %q: not found by the search; the agent could not be asked\n", t.Text)
+		case a.backed() && a.how == factRead:
+			fmt.Fprintf(&b, "- %q: not found as written; the agent says it read it in %s: %q (those words are in what it read)\n", t.Text, chooseStr(a.tool, "a result"), truncForLog(a.quote, 200))
+		case a.backed():
+			fmt.Fprintf(&b, "- %q: the agent worked it out (%s) from %q (those words are in what it read)\n", t.Text, chooseStr(a.step, "no step given"), truncForLog(a.quote, 200))
+		case a.how == factKnown:
+			fmt.Fprintf(&b, "- %q: not found; the agent says it is from what it knows, not from anything read\n", t.Text)
+		default:
+			why := "it was unsure"
+			if a.why != "" {
+				why = a.why
+			}
+			fmt.Fprintf(&b, "- %q: not found, and the agent could not show where it came from (%s)\n", t.Text, why)
+		}
+	}
+	return b.String()
+}
+
+// settles is whether the trace settles a source-check finding of a claim no
+// source gives: every checkable detail of the claim was found by the search
+// or shown by the agent in what it read. A claim with no such detail is not
+// settled here; that one stays the judge's.
+func (ft *factTraced) settles(claim string) bool {
+	if ft == nil {
+		return false
+	}
+	ds := facttrace.Details(claim)
+	if len(ds) == 0 {
+		return false
+	}
+	shown := map[string]bool{}
+	for i, t := range ft.traces {
+		if t.Found || ft.answers[i].backed() {
+			shown[t.Kind+"\x00"+strings.ToLower(squash(t.Text))] = true
+		}
+	}
+	for _, d := range ds {
+		if !shown[d.Kind+"\x00"+strings.ToLower(squash(d.Text))] {
+			return false
+		}
+	}
+	return true
 }

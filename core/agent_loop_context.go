@@ -2466,15 +2466,17 @@ func (lr *loopRun) unsupportedQuotes(reply string) []string {
 // checked against the rest as before.
 const turnReadsMax = 4 << 20
 
-// keepRead keeps a tool's whole result for the quote check, within
+// keepRead keeps a tool's whole result, with the call it came from, for the
+// quote check and the fact trace, within
 // turnReadsMax, and never for the model. turnToolOutputs keeps 600
 // characters of each, and a turn that cut its results to fit, which is when
 // the check runs, was told it quoted lines it had read from the cut part.
-func (lr *loopRun) keepRead(result string) {
+func (lr *loopRun) keepRead(label, result string) {
 	if result == "" || lr.turnReadBytes+len(result) > turnReadsMax {
 		return
 	}
 	lr.turnReads = append(lr.turnReads, result)
+	lr.turnReadLabels = append(lr.turnReadLabels, label)
 	lr.turnReadBytes += len(result)
 }
 

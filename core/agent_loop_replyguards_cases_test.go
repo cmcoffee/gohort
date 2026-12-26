@@ -121,6 +121,7 @@ var guardsNotByWording = map[string]string{
 	correctionAllClear:        "judged by a model",
 	correctionContradicts:     "judged by a model",
 	correctionUnsourced:       "judged by a model",
+	correctionUntraced:        "decided by a text search and the agent's checked answer",
 }
 
 // guardCases are the known replies, by guard.

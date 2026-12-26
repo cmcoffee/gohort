@@ -360,7 +360,11 @@ func TestAReplySentBackByTheReviewIsSavedFolded(t *testing.T) {
 	const revised = "The 9:40 is cancelled; take the 10:10, which is on time."
 	look := AgentToolDef{
 		Tool:    Tool{Name: "search", Description: "searches", Parameters: map[string]ToolParam{"q": {Type: "string"}}},
-		Handler: func(context.Context, map[string]any) (string, error) { return "the 9:40 is cancelled", nil },
+		// Both trains are in the result: the revision's details are traced to
+		// it, so nothing but the review sends the reply back.
+		Handler: func(context.Context, map[string]any) (string, error) {
+			return "the 9:40 is cancelled; the 10:10 is on time", nil
+		},
 	}
 	reviews := 0
 	sess, live := runCorrectedTurn(t, []FakeTurn{

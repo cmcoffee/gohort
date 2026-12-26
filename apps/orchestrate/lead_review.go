@@ -55,6 +55,14 @@ Do not send it back for style, tone, length, or wording you would have chosen di
 
 Answer with JSON only: {"verdict": "APPROVE"} or {"verdict": "SEND_BACK", "changes": "a numbered list; each item says what is wrong and what the returned results show, specific enough to act on"}.`
 
+// leadReviewTracedNote is added to the brief when the loop traced the reply's
+// details: where each came from is settled by search before the review, so
+// the review does not send a reply back for a detail it could not find in
+// its excerpts, which on a turn that ran many tools is most of what was read.
+const leadReviewTracedNote = `
+
+Before you read it, every checkable detail of the reply (figures, dates, times, versions, ids, paths, quoted phrases) was looked up by a text search in everything the conversation read, in full, and the assistant was asked about any the search did not find. That is under WHERE THE REPLY'S DETAILS CAME FROM. Take it as settled where a detail came from: do not send the reply back for a detail it lists as found or shown, or for one you cannot find in the excerpts. A detail it lists as from what the assistant knows is yours to weigh. Send a detail back only when what was read, as quoted there or in the excerpts, says otherwise.`
+
 // leadReviewer is the turn's TurnReview hook, or nil when this agent's turns
 // are not reviewed: not chosen, already on the lead, or unable to reach it.
 func (t *chatTurn) leadReviewer(ctx context.Context) func(TurnClaimEvidence) (bool, string, bool) {
@@ -141,8 +149,12 @@ func firstChange(changes string) string {
 func (T *OrchestrateApp) reviewTurn(ctx context.Context, g leadGate, ev TurnClaimEvidence) (bool, string, bool) {
 	agentID := g.agentID
 	started := time.Now()
+	brief := leadReviewSysPrompt
+	if strings.TrimSpace(ev.Facts) != "" {
+		brief += leadReviewTracedNote
+	}
 	resp, err := T.leadChatGated(ctx, g, "review", []Message{{Role: "user", Content: leadReviewEvidence(ev)}},
-		WithSystemPrompt(leadReviewSysPrompt), WithJSONMode(), WithRouteKey(leadReviewRouteKey))
+		WithSystemPrompt(brief), WithJSONMode(), WithRouteKey(leadReviewRouteKey))
 	took := time.Since(started).Round(100 * time.Millisecond)
 	if err != nil || resp == nil {
 		Log("[lead-review] agent=%s: no review (%v); the reply goes out as written", agentID, err)
@@ -245,6 +257,10 @@ func leadReviewEvidence(ev TurnClaimEvidence) string {
 		for _, n := range ev.Notes {
 			fmt.Fprintf(&b, "- %s\n", truncateObs(n, 600))
 		}
+	}
+	if f := strings.TrimSpace(ev.Facts); f != "" {
+		b.WriteString(f)
+		b.WriteString("\n")
 	}
 	if len(ev.PriorWork) > 0 {
 		fmt.Fprintf(&b, "ALSO DONE FOR THIS TURN BEFORE THE ASSISTANT ANSWERED: %s\n", strings.Join(ev.PriorWork, "; "))

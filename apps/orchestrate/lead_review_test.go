@@ -356,3 +356,41 @@ console.log('OK');
 		t.Errorf("firstChange: %q", first)
 	}
 }
+
+// A traced turn: the review is told where each detail came from, ahead of the
+// reply, and its brief says not to send a reply back for a detail the trace
+// placed or one missing from its excerpts. An untraced turn (a planned turn's
+// review) reads as before.
+func TestTheReviewIsHandedTheFactTrace(t *testing.T) {
+	app, udb, user := newTestOrchestrate(t)
+	pinRootDB(t)
+	trace := "WHERE THE REPLY'S DETAILS CAME FROM, found by a text search of everything this conversation read, in full (not judged; a detail found here is in what was read):\n- \"02:14\": found in read_log: \"node-3 oom-killed at 02:14\"\n"
+	ev := TurnClaimEvidence{Request: "why did the batch fail?", Reply: "node-3 was OOM-killed at 02:14.",
+		ToolCalls: []string{"read_log"}, ToolOutputs: []string{"read_log: ...first lines...last lines..."}, Facts: trace}
+	p := leadReviewEvidence(ev)
+	if !strings.Contains(p, `- "02:14": found in read_log`) {
+		t.Fatalf("the review was not shown the trace:\n%s", p)
+	}
+	if strings.Index(p, "WHERE THE REPLY'S DETAILS CAME FROM") > strings.Index(p, "THE REPLY:") {
+		t.Error("the trace comes after the reply, where it reads as part of it")
+	}
+	if strings.Contains(leadReviewEvidence(TurnClaimEvidence{Request: "q", Reply: "r"}), "DETAILS CAME FROM") {
+		t.Error("an untraced turn is shown an empty trace")
+	}
+	for _, facts := range []string{trace, ""} {
+		fake := &FakeLLM{Turns: []FakeTurn{{Content: `{"verdict":"APPROVE"}`, Repeat: true}}}
+		app.LLM, app.LeadLLM = fake, fake
+		turn := &chatTurn{app: app, agent: AgentRecord{ID: "a1", LeadReview: true}, user: user, udb: udb, ctx: context.Background()}
+		ev.Facts = facts
+		if _, _, ok := turn.leadReviewer(context.Background())(ev); !ok {
+			t.Fatal("no review")
+		}
+		brief := fake.Config(0).SystemPrompt
+		if has := strings.Contains(brief, "Take it as settled where a detail came from"); has != (facts != "") {
+			t.Errorf("facts %v: the brief carries the trace note = %v", facts != "", has)
+		}
+	}
+	if strings.ContainsAny(leadReviewTracedNote, "\u2014\u2026") {
+		t.Error("an em-dash or ellipsis character in the brief")
+	}
+}
