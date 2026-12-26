@@ -19,9 +19,13 @@
   // down is what the next one waits on, the cost moves here where it is
   // measured, and the wait goes with it. The note is counted first, and the
   // other pagehide handlers read no element (the console's acts only on a
-  // page kept to come back to, which is never emptied).
+  // page kept to come back to, which is never emptied). The wait has only
+  // followed a page open a long time, so it also notes what the page held
+  // that could pile up while open: listeners on the window and document,
+  // timers, observers, open event streams and requests waiting (heldCounter
+  // below); a count that climbs with the time a page was open is the leak.
   (function() {
-    var added = [];
+    var added = [], readHeld = null;
     try {
       new MutationObserver(function(list) {
         var now = performance.now(), n = 0;
@@ -65,11 +69,13 @@
             }
           }
         } catch (e) {}
+        var held;
+        try { if (readHeld) held = readHeld(); } catch (e) {}
         var note = {path: location.pathname,
           elements: document.getElementsByTagName('*').length, frames: frames.length,
           inFrames: inFrames, open: Math.round(now), loaded: document.readyState === 'complete',
           added: recent, anims: anims, scrolled: scrolled, cancelled: cancelled,
-          cancelMs: cancelMs};
+          cancelMs: cancelMs, held: held};
         if (!(ev && ev.persisted) && document.body) {
           try {
             var t1 = performance.now();
@@ -81,7 +87,199 @@
         sessionStorage.setItem('ui-left-page', JSON.stringify(note));
       } catch (e) {}
     });
+    try { readHeld = heldCounter(window, document); } catch (e) {}
   })();
+
+  // heldCounter keeps count of what a page holds that could pile up while
+  // it is open, and returns a function that reads the counts. Installed
+  // after the leave listener, so its own listener and observer are not
+  // counted. It only counts: every call goes on to the browser's own
+  // function with the same arguments and returns what that returned, and a
+  // count that cannot be kept is left out, never guessed.
+  //   - listeners on the window and the document, kept as the browser keeps
+  //     them (the same function, type and capture is one listener), with the
+  //     types holding the most; a once listener leaves the count when it
+  //     fires, and one given a signal when the signal aborts.
+  //   - repeating timers running and one-off timers waiting.
+  //   - observers watching anything (mutation, resize, intersection); one the
+  //     browser has collected leaves the count where it can say so.
+  //   - event streams open, and requests made with fetch still waiting on a
+  //     response.
+  // Nothing here holds an element or an observer: the counts would otherwise
+  // be a leak of their own.
+  function heldCounter(win, doc) {
+    var lists = {w: [], d: []};
+    function watchListeners(target, list) {
+      var add = target.addEventListener, rem = target.removeEventListener;
+      if (typeof add !== 'function' || typeof rem !== 'function') return;
+      function find(type, fn, capture) {
+        for (var i = 0; i < list.length; i++) {
+          var e = list[i];
+          if (e.t === type && e.f === fn && e.c === capture) return i;
+        }
+        return -1;
+      }
+      function drop(type, fn, capture) {
+        var i = find(type, fn, capture);
+        if (i < 0) return;
+        var e = list[i];
+        list.splice(i, 1);
+        if (e.h) { try { rem.call(target, type, e.h, capture); } catch (x) {} }
+      }
+      target.addEventListener = function(type, fn, opts) {
+        var r = add.apply(this == null ? target : this, arguments);
+        try {
+          var capture = typeof opts === 'boolean' ? opts : !!(opts && opts.capture);
+          var signal = opts && typeof opts === 'object' ? opts.signal : null;
+          if (fn && !(signal && signal.aborted) && find(type, fn, capture) < 0) {
+            var e = {t: String(type), f: fn, c: capture};
+            list.push(e);
+            if (opts && typeof opts === 'object' && opts.once) {
+              e.h = function() { drop(type, fn, capture); };
+              add.call(target, type, e.h, {capture: capture, once: true});
+            }
+            if (signal && signal.addEventListener) {
+              signal.addEventListener('abort', function() { drop(type, fn, capture); });
+            }
+          }
+        } catch (x) {}
+        return r;
+      };
+      target.removeEventListener = function(type, fn, opts) {
+        var r = rem.apply(this == null ? target : this, arguments);
+        try { drop(String(type), fn, typeof opts === 'boolean' ? opts : !!(opts && opts.capture)); } catch (x) {}
+        return r;
+      };
+    }
+    watchListeners(win, lists.w);
+    watchListeners(doc, lists.d);
+
+    var intervals = {}, nIntervals = 0, timeouts = {}, nTimeouts = 0, timersKept = false;
+    var setT = win.setTimeout, clearT = win.clearTimeout, setI = win.setInterval, clearI = win.clearInterval;
+    function forget(id) {
+      if (intervals[id]) { delete intervals[id]; nIntervals--; }
+      if (timeouts[id]) { delete timeouts[id]; nTimeouts--; }
+    }
+    if (typeof setT === 'function' && typeof clearT === 'function' &&
+        typeof setI === 'function' && typeof clearI === 'function') {
+      timersKept = true;
+      win.setTimeout = function(fn) {
+        if (typeof fn !== 'function') return setT.apply(win, arguments);
+        var args = Array.prototype.slice.call(arguments), id;
+        args[0] = function() {
+          if (timeouts[id]) { delete timeouts[id]; nTimeouts--; }
+          return fn.apply(this, arguments);
+        };
+        id = setT.apply(win, args);
+        if (!timeouts[id]) { timeouts[id] = 1; nTimeouts++; }
+        return id;
+      };
+      win.setInterval = function() {
+        var id = setI.apply(win, arguments);
+        if (!intervals[id]) { intervals[id] = 1; nIntervals++; }
+        return id;
+      };
+      win.clearTimeout = function(id) { forget(id); return clearT.apply(win, arguments); };
+      win.clearInterval = function(id) { forget(id); return clearI.apply(win, arguments); };
+    }
+
+    var watching = {mutation: 0, resize: 0, intersection: 0}, kinds = {};
+    var gone = typeof win.FinalizationRegistry === 'function' ?
+      new win.FinalizationRegistry(function(rec) { if (rec.on) { rec.on = false; watching[rec.kind]--; } }) : null;
+    function watchObservers(C, kind) {
+      if (typeof C !== 'function' || !C.prototype) return;
+      var P = C.prototype, obs = P.observe, disc = P.disconnect, unobs = P.unobserve;
+      if (typeof obs !== 'function' || typeof disc !== 'function') return;
+      kinds[kind] = true;
+      function rec(o) {
+        if (!o.__uiHeld) {
+          o.__uiHeld = {kind: kind, on: false, n: 0, seen: typeof WeakSet === 'function' ? new WeakSet() : null};
+          if (gone) gone.register(o, o.__uiHeld);
+        }
+        return o.__uiHeld;
+      }
+      P.observe = function(target) {
+        var r = obs.apply(this, arguments);
+        try {
+          var h = rec(this);
+          if (h.seen && target && typeof target === 'object' && !h.seen.has(target)) { h.seen.add(target); h.n++; }
+          if (!h.on) { h.on = true; watching[kind]++; }
+        } catch (x) {}
+        return r;
+      };
+      P.disconnect = function() {
+        var r = disc.apply(this, arguments);
+        try {
+          var h = this.__uiHeld;
+          if (h) {
+            if (h.on) { h.on = false; watching[kind]--; }
+            h.n = 0;
+            if (h.seen) h.seen = new WeakSet();
+          }
+        } catch (x) {}
+        return r;
+      };
+      if (typeof unobs === 'function') {
+        P.unobserve = function(target) {
+          var r = unobs.apply(this, arguments);
+          try {
+            var h = this.__uiHeld;
+            if (h && h.seen && h.seen.has(target)) {
+              h.seen.delete(target);
+              h.n--;
+              if (h.n <= 0 && h.on) { h.on = false; watching[kind]--; }
+            }
+          } catch (x) {}
+          return r;
+        };
+      }
+    }
+    watchObservers(win.MutationObserver, 'mutation');
+    watchObservers(win.ResizeObserver, 'resize');
+    watchObservers(win.IntersectionObserver, 'intersection');
+
+    var streams = [], streamsKept = false;
+    var ES = win.EventSource;
+    if (typeof ES === 'function') {
+      streamsKept = true;
+      var Counted = function(url, init) {
+        var es = arguments.length > 1 ? new ES(url, init) : new ES(url);
+        streams = streams.filter(function(x) { return x.readyState !== 2; });
+        streams.push(es);
+        return es;
+      };
+      Counted.prototype = ES.prototype;
+      Counted.CONNECTING = 0; Counted.OPEN = 1; Counted.CLOSED = 2;
+      win.EventSource = Counted;
+    }
+
+    var waiting = 0, fetchKept = false, fetchFn = win.fetch;
+    if (typeof fetchFn === 'function') {
+      fetchKept = true;
+      win.fetch = function() {
+        var p = fetchFn.apply(win, arguments), done = false;
+        waiting++;
+        var end = function() { if (!done) { done = true; waiting--; } };
+        try { p.then(end, end); } catch (x) { end(); }
+        return p;
+      };
+    }
+
+    return function() {
+      var byType = {}, all = lists.w.concat(lists.d);
+      for (var i = 0; i < all.length; i++) byType[all[i].t] = (byType[all[i].t] || 0) + 1;
+      var top = Object.keys(byType).sort(function(a, b) { return byType[b] - byType[a] || (a < b ? -1 : 1); })
+        .slice(0, 4).map(function(t) { return t + ' ' + byType[t]; }).join(', ');
+      var out = {wl: lists.w.length, dl: lists.d.length, top: top};
+      if (timersKept) { out.iv = nIntervals; out.to = nTimeouts; }
+      if (kinds.mutation) out.om = watching.mutation;
+      if (kinds.resize) out.or = watching.resize;
+      if (kinds.intersection) out.oi = watching.intersection;
+      if (streamsKept) out.es = streams.filter(function(x) { return x.readyState !== 2; }).length;
+      if (fetchKept) out.ff = waiting;
+      return out;
+    };
+  }
 
   // Storage polyfill, injected into EVERY authored document. The sandbox is
   // allow-scripts WITHOUT allow-same-origin, so the document has an opaque

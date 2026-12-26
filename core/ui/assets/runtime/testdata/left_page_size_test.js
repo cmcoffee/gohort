@@ -11,7 +11,7 @@ function check(label, cond, got) {
   if (cond) console.log('ok   ' + label);
   else { fail++; console.log('FAIL ' + label + '\n  got ' + JSON.stringify(got)); }
 }
-var start = "  (function() {\n    var added = [];";
+var start = "  (function() {\n    var added = [], readHeld = null;";
 var i = src.indexOf(start);
 if (i < 0) { console.log('FAIL the page no longer notes its size as it is left'); process.exit(1); }
 var depth = 0, j = src.indexOf('{', i);
@@ -36,7 +36,15 @@ var document = {readyState: 'interactive', getElementsByTagName: function(tag) {
   if (tag === 'iframe') return [{contentDocument: frameDoc}, {get contentDocument() { throw new Error('cross-origin'); }}];
   return els(1200);
 }};
+// What the page held comes from heldCounter, installed after the leave
+// listener so that listener is not one of the counts.
+var heldRead = {wl: 7, dl: 2}, listenerBeforeCounter = null, heldThrows = false;
+function heldCounter(w, d) {
+  listenerBeforeCounter = typeof listener === 'function' && w === window && d === document;
+  return function() { if (heldThrows) throw new Error('no'); return heldRead; };
+}
 eval(src.slice(i, j + 1) + ')();');
+check('the counter is installed after the leave listener', listenerBeforeCounter === true, listenerBeforeCounter);
 
 check('a listener is registered for leaving', typeof listener === 'function', listener);
 check('it watches the whole page for what is added', typeof observed === 'function' && observing && observing.subtree && observing.childList, observing);
@@ -125,5 +133,17 @@ delete stored['ui-left-page'];
 listener({persisted: false});
 got = JSON.parse(stored['ui-left-page'] || 'null');
 check('a page with no body leaves the note', got && got.elements === 1200 && got.emptyMs === undefined, got);
+
+// What it held goes into the note; a reader that fails leaves the note.
+document.body = {set textContent(v) {}};
+delete stored['ui-left-page'];
+listener({persisted: true});
+got = JSON.parse(stored['ui-left-page'] || 'null');
+check('the note says what the page held', got && got.held && got.held.wl === 7 && got.held.dl === 2, got);
+heldThrows = true;
+delete stored['ui-left-page'];
+listener({persisted: true});
+got = JSON.parse(stored['ui-left-page'] || 'null');
+check('a count that fails still leaves the note', got && got.elements === 1200 && got.held === undefined, got);
 
 if (fail) { console.log(fail + ' FAIL'); process.exit(1); }

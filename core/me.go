@@ -229,7 +229,7 @@ body:JSON.stringify({page:'dashboard',queued:ms(n.requestStart-n.fetchStart),fir
 ready:ms(n.domContentLoadedEventEnd),loaded:ms(n.loadEventEnd),us:ms(n.unloadEventStart),ue:ms(n.unloadEventEnd),reqs:reqs,
 head:ms(marks.head),body:ms(marks.body),cards:ms(marks.cards),setup:ms(marks.setup),script:ms(marks.script),paint:ms(paint),
 hidden:!!marks.hidden,shown:ms(marks.shown),long:ms(marks.long),longest:ms(marks.longest),left:left?Math.max(1,ms(now)):0,
-before:lp?{p:String(lp.path||''),e:lp.elements|0,f:lp.frames|0,fe:lp.inFrames|0,o:lp.open|0,l:!!lp.loaded,a:lp.added|0,n:lp.anims==null?null:lp.anims|0,s:lp.scrolled|0,c:lp.cancelled==null?null:lp.cancelled|0,cm:lp.cancelMs|0,em:lp.emptyMs==null?null:lp.emptyMs|0}:null})});}
+before:lp?{p:String(lp.path||''),e:lp.elements|0,f:lp.frames|0,fe:lp.inFrames|0,o:lp.open|0,l:!!lp.loaded,a:lp.added|0,n:lp.anims==null?null:lp.anims|0,s:lp.scrolled|0,c:lp.cancelled==null?null:lp.cancelled|0,cm:lp.cancelMs|0,em:lp.emptyMs==null?null:lp.emptyMs|0,h:lp.held&&typeof lp.held==="object"?lp.held:null}:null})});}
 window.addEventListener('load',function(){setTimeout(function(){send(false);},4000);});
 window.addEventListener('pagehide',function(){send(true);});
 }catch(e){}})();</script>`
@@ -248,6 +248,64 @@ document.addEventListener('visibilitychange',function(){if(!document.hidden&&!m.
 if(window.PerformanceObserver){try{new PerformanceObserver(function(l){l.getEntries().forEach(function(e){
 m.long=(m.long||0)+e.duration;if(e.duration>(m.longest||0))m.longest=e.duration;});}).observe({type:'longtask',buffered:true});}catch(e){}}
 }catch(e){}})();</script>`
+
+// leftPageHeld is what the page before held as it was left that could pile
+// up while it was open: listeners on the window and document (with the types
+// holding the most), timers, observers, event streams and fetches waiting.
+// A pointer is a count that page could not keep.
+type leftPageHeld struct {
+	WindowListeners   int    `json:"wl"`
+	DocumentListeners int    `json:"dl"`
+	Top               string `json:"top"`
+	Intervals         *int   `json:"iv"`
+	Timeouts          *int   `json:"to"`
+	Mutation          *int   `json:"om"`
+	Resize            *int   `json:"or"`
+	Intersection      *int   `json:"oi"`
+	Streams           *int   `json:"es"`
+	Fetches           *int   `json:"ff"`
+}
+
+// sentence says what the page before held, leaving out what it could not
+// count.
+func (h *leftPageHeld) sentence() string {
+	// Event type names from the page: kept to one short line.
+	top := strings.Map(func(r rune) rune {
+		if r < 0x20 || r == 0x7f {
+			return -1
+		}
+		return r
+	}, h.Top)
+	if len(top) > 120 {
+		top = top[:120]
+	}
+	out := fmt.Sprintf("it held %d listeners on the window and %d on the document", h.WindowListeners, h.DocumentListeners)
+	if top != "" {
+		out += " (most: " + top + ")"
+	}
+	if h.Intervals != nil && h.Timeouts != nil {
+		out += fmt.Sprintf(", %d repeating timers and %d waiting timeouts", *h.Intervals, *h.Timeouts)
+	}
+	var obs []string
+	for _, k := range []struct {
+		n    *int
+		name string
+	}{{h.Mutation, "mutation"}, {h.Resize, "resize"}, {h.Intersection, "intersection"}} {
+		if k.n != nil {
+			obs = append(obs, fmt.Sprintf("%d %s", *k.n, k.name))
+		}
+	}
+	if len(obs) > 0 {
+		out += ", observers watching: " + strings.Join(obs, ", ")
+	}
+	if h.Streams != nil {
+		out += fmt.Sprintf(", %d open event streams", *h.Streams)
+	}
+	if h.Fetches != nil {
+		out += fmt.Sprintf(", %d fetches waiting", *h.Fetches)
+	}
+	return out
+}
 
 // pageTimingReport is what pageTimingScript sends, in milliseconds from the
 // moment the page was asked for.
@@ -300,6 +358,10 @@ type pageTimingReport struct {
 		// How long emptying its own body took as it was left. Nil when it
 		// did not: a page kept to come back to, or an older runtime.
 		EmptyMs *int `json:"em"`
+		// What it held that could pile up while open (heldCounter in
+		// 00_prelude.js). Nil from an older runtime; a count the browser
+		// could not keep is nil within it.
+		Held *leftPageHeld `json:"h"`
 	} `json:"before"`
 	Reqs []struct {
 		URL      string `json:"u"`
@@ -422,6 +484,9 @@ func (rep pageTimingReport) inPage() string {
 		}
 		if b.EmptyMs != nil {
 			out += fmt.Sprintf("; it then emptied itself, which took %dms", *b.EmptyMs)
+		}
+		if b.Held != nil {
+			out += "; " + b.Held.sentence()
 		}
 	}
 	if rep.Hidden {

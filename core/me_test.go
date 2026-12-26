@@ -568,9 +568,49 @@ func TestASlowLoadSaysHowLongThePageBeforeTookToEmpty(t *testing.T) {
 	}
 }
 
+// The slow load after a page says what that page held that could pile up
+// while it was open, and leaves out a count its browser could not keep.
+func TestASlowLoadSaysWhatThePageBeforeHeld(t *testing.T) {
+	var rep pageTimingReport
+	if err := json.Unmarshal([]byte(`{"html":92,"head":1971,"before":{"p":"/an-app/","e":6808,"o":5932710,"l":true,"a":0,"h":{"wl":41,"dl":12,"top":"resize 30, keydown\n 9","iv":6,"to":14,"om":2,"or":7,"oi":0,"es":1,"ff":2}}}`), &rep); err != nil {
+		t.Fatal(err)
+	}
+	got := rep.inPage()
+	for _, want := range []string{
+		"it held 41 listeners on the window and 12 on the document (most: resize 30, keydown 9)",
+		"6 repeating timers and 14 waiting timeouts",
+		"observers watching: 2 mutation, 7 resize, 0 intersection",
+		"1 open event streams", "2 fetches waiting",
+	} {
+		if !strings.Contains(got, want) {
+			t.Errorf("missing %q in: %s", want, got)
+		}
+	}
+	var some pageTimingReport
+	if err := json.Unmarshal([]byte(`{"html":92,"head":1971,"before":{"p":"/an-app/","e":6808,"o":1000,"l":true,"a":0,"h":{"wl":3,"dl":1,"top":"","or":2}}}`), &some); err != nil {
+		t.Fatal(err)
+	}
+	got = some.inPage()
+	if !strings.Contains(got, "it held 3 listeners on the window and 1 on the document, observers watching: 2 resize") {
+		t.Errorf("a page with some counts was reported wrongly: %s", got)
+	}
+	for _, gone := range []string{"most:", "timers", "mutation", "event streams", "fetches"} {
+		if strings.Contains(got, gone) {
+			t.Errorf("a count the page did not keep was reported (%q): %s", gone, got)
+		}
+	}
+	var old pageTimingReport
+	if err := json.Unmarshal([]byte(`{"html":92,"head":1971,"before":{"p":"/an-app/","e":6808,"o":1000,"l":true,"a":0,"h":null}}`), &old); err != nil {
+		t.Fatal(err)
+	}
+	if got := old.inPage(); strings.Contains(got, "held") {
+		t.Errorf("a page that counted nothing was reported as holding: %s", got)
+	}
+}
+
 // The dashboard forwards the page before's notes under the keys the report reads.
 func TestTheDashboardForwardsHowThePageBeforeWasLeft(t *testing.T) {
-	for _, want := range []string{"o:lp.open|0", "l:!!lp.loaded", "a:lp.added|0", "n:lp.anims==null?null:lp.anims|0", "s:lp.scrolled|0", "c:lp.cancelled==null?null:lp.cancelled|0", "cm:lp.cancelMs|0", "em:lp.emptyMs==null?null:lp.emptyMs|0"} {
+	for _, want := range []string{"o:lp.open|0", "l:!!lp.loaded", "a:lp.added|0", "n:lp.anims==null?null:lp.anims|0", "s:lp.scrolled|0", "c:lp.cancelled==null?null:lp.cancelled|0", "cm:lp.cancelMs|0", "em:lp.emptyMs==null?null:lp.emptyMs|0", `h:lp.held&&typeof lp.held==="object"?lp.held:null`} {
 		if !strings.Contains(pageTimingScript, want) {
 			t.Errorf("the dashboard's report does not forward %q", want)
 		}
