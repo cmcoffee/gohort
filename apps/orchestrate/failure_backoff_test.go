@@ -4,11 +4,13 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -443,5 +445,368 @@ func TestTheNextRunIsShownWhatEarlierRunsDid(t *testing.T) {
 	got = doneListNote("alice", RunFilter{}.AboutStanding("Busy"), now)
 	if strings.Count(got, "\n- ") != 30 || !strings.HasSuffix(got, "(and 10 earlier)") {
 		t.Errorf("a long list was not capped at 30 with a count:\n%s", got)
+	}
+}
+
+// patRun is one finished run, newest-first order decided by the caller,
+// with these steps.
+func patRun(at time.Time, steps ...RunStep) RunRecord {
+	return RunRecord{Status: RunOK, Started: at, Ended: at, Steps: steps}
+}
+
+func failStep(name, args, err string) RunStep { return RunStep{Name: name, Args: args, Err: err} }
+func okStep(name, args string) RunStep      { return RunStep{Name: name, Args: args, Result: "ok"} }
+
+// patternOf is the pattern for tool, or fails the test.
+func patternOf(t *testing.T, pats []failPattern, tool string) failPattern {
+	t.Helper()
+	for _, p := range pats {
+		if p.tool == tool {
+			return p
+		}
+	}
+	t.Fatalf("no pattern for %q in %+v", tool, pats)
+	return failPattern{}
+}
+
+// A failure that keeps coming back is sorted by what the record says caused
+// it: the service's error or the same call working at another time is the
+// service; refused access or a tool that never worked is setup; a call that
+// fails while the tool works with other arguments is the call, with both
+// arguments kept. Ids in the error do not split it; status codes do.
+func TestARepeatedFailureIsSortedByWhatCausedIt(t *testing.T) {
+	now := time.Now()
+	var runs []RunRecord
+	for i := 0; i < 6; i++ {
+		steps := []RunStep{
+			failStep("feed", `{"q":"news"}`, "HTTP 503 Service Unavailable"),
+			failStep("lookup", `{"id":"a"}`, "lookup broke oddly"),
+			failStep("post", `{"title":""}`, fmt.Sprintf("invalid field title for item %d", 10000+i)),
+			failStep("mail", `{}`, "api error (401) bad key"),
+			failStep("never", `{"x":1}`, "it did a strange thing"),
+		}
+		if i >= 4 { // the never-working tool fails in only 4 runs: short of setup
+			steps = steps[:4]
+		}
+		if i == 4 {
+			steps = append(steps, okStep("lookup", `{"id":"a"}`), okStep("post", `{"title":"Hello"}`))
+		}
+		if i == 2 { // the feed works for another query: a service that is up, unreliably
+			steps = append(steps, okStep("feed", `{"q":"sport"}`))
+		}
+		if i == 5 { // an older working call: the newest one is shown
+			steps = append(steps, okStep("post", `{"title":"Old"}`))
+		}
+		runs = append(runs, patRun(now.Add(-time.Duration(i)*time.Hour), steps...))
+	}
+	pats := failurePatterns(runs)
+	if p := patternOf(t, pats, "feed"); p.kind != failService || !strings.Contains(p.why, "service's") || len(p.runs) != 6 {
+		t.Errorf("a 503 every run is the service: %+v", p)
+	}
+	if p := patternOf(t, pats, "lookup"); p.kind != failService || !strings.Contains(p.why, "same call worked") {
+		t.Errorf("a call that worked as sent at another time is the service: %+v", p)
+	}
+	if p := patternOf(t, pats, "post"); p.kind != failCall || p.failArgs != `{"title":""}` || p.workArgs != `{"title":"Hello"}` || len(p.runs) != 6 {
+		t.Errorf("a call that fails while the tool works otherwise is the call, ids grouped: %+v", p)
+	}
+	if p := patternOf(t, pats, "mail"); p.kind != failSetup || !strings.Contains(p.why, "access was refused") || !p.raise() {
+		t.Errorf("a 401 is setup, raised: %+v", p)
+	}
+	if p := patternOf(t, pats, "never"); p.kind != failCall || p.raise() {
+		t.Errorf("4 runs without working is not yet setup: %+v", p)
+	}
+	more := append(append([]RunRecord{}, runs...), patRun(now.Add(-7*time.Hour), failStep("never", `{"x":2}`, "it did a strange thing")))
+	if p := patternOf(t, failurePatterns(more), "never"); p.kind != failSetup || !strings.Contains(p.why, "not worked once in the last 7 runs") {
+		t.Errorf("5 runs without working is setup: %+v", p)
+	}
+	// A service down in every one of 5 runs is not flaky: it is for its owner.
+	var down []RunRecord
+	for i := 0; i < 5; i++ {
+		down = append(down, patRun(now.Add(-time.Duration(i)*time.Hour), failStep("feed", "{}", "request timed out")))
+	}
+	if p := patternOf(t, failurePatterns(down), "feed"); p.kind != failSetup || !p.raise() {
+		t.Errorf("a service that never answered in 5 runs: %+v", p)
+	}
+	if pats[0].tool != "mail" || pats[0].raise() != true {
+		t.Errorf("a raised pattern does not lead: %+v", pats[0])
+	}
+
+	// The status codes are read on their own, and a number that is not one
+	// is not.
+	for _, c := range []struct {
+		e   string
+		re  *regexp.Regexp
+		has bool
+	}{{"api error (502)", errServiceRE, true}, {"429 Too Many", errServiceRE, true}, {"wrote 500 words", errServiceRE, false},
+		{"HTTP 403", errAuthRE, true}, {"401 Unauthorized", errAuthRE, true}, {"room 401 is full", errAuthRE, false}} {
+		if got := errHas(c.e, c.re, nil); got != c.has {
+			t.Errorf("errHas(%q) = %v, want %v", c.e, got, c.has)
+		}
+	}
+
+	// A 401 and a 503 of one tool are two failures, not one.
+	mixed := []RunRecord{}
+	for i := 0; i < 3; i++ {
+		mixed = append(mixed, patRun(now.Add(-time.Duration(i)*time.Hour),
+			failStep("api", "{}", "http 401 unauthorized"), failStep("api", "{}", "http 503 down")))
+	}
+	if got := failurePatterns(mixed); len(got) != 2 || got[0].kind != failSetup || got[1].kind != failService {
+		t.Errorf("a 401 and a 503 grouped together: %+v", got)
+	}
+	if errKey("api error (401)") == errKey("api error (503)") || errKey("item 12345 gone") != errKey("item 67890 gone") {
+		t.Errorf("status codes merged, or ids kept apart: %q %q", errKey("api error (401)"), errKey("item 12345 gone"))
+	}
+
+	// A tool's action is part of what failed.
+	acts := []RunRecord{}
+	for i := 0; i < 3; i++ {
+		acts = append(acts, patRun(now.Add(-time.Duration(i)*time.Hour),
+			failStep("forum", `{"action":"reply"}`, "no"), okStep("forum", `{"action":"feed"}`)))
+	}
+	if p := patternOf(t, failurePatterns(acts), "forum reply"); p.workArgs != "" {
+		t.Errorf("another action working counted for this one: %+v", p)
+	}
+}
+
+// Only a failure in 3 or more runs is a pattern, and only while it is still
+// happening: one that last failed before the last 5 runs is over.
+func TestOnlyAFailureThatKeepsComingBackIsAPattern(t *testing.T) {
+	now := time.Now()
+	at := func(i int, steps ...RunStep) RunRecord { return patRun(now.Add(-time.Duration(i)*time.Hour), steps...) }
+	twice := []RunRecord{at(0, failStep("a", "{}", "x")), at(1, failStep("a", "{}", "x")), at(2)}
+	if got := failurePatterns(twice); len(got) != 0 {
+		t.Errorf("2 runs made a pattern: %+v", got)
+	}
+	thrice := append(twice, at(3, failStep("a", "{}", "x"), failStep("a", "{}", "x")))
+	if got := failurePatterns(thrice); len(got) != 1 || len(got[0].runs) != 3 {
+		t.Errorf("3 runs, one failing twice, is a pattern of 3 runs: %+v", got)
+	}
+	var over []RunRecord
+	for i := 0; i < 5; i++ {
+		over = append(over, at(i))
+	}
+	for i := 5; i < 9; i++ {
+		over = append(over, at(i, failStep("a", "{}", "x")))
+	}
+	if got := failurePatterns(over); len(got) != 0 {
+		t.Errorf("a failure that stopped 5 runs ago is still raised: %+v", got)
+	}
+	over[4] = at(4, failStep("a", "{}", "x"))
+	if got := failurePatterns(over); len(got) != 1 {
+		t.Errorf("a failure in the 5th newest run is still happening: %+v", got)
+	}
+}
+
+// A run that wrote the task's notes after a failure, followed by the same
+// failure again, is a fix that did not hold: said with the date and how many
+// runs since, and raised once it has failed in 2 runs after. A write before
+// any failure, or after the last one, is not.
+func TestAFixInTheNotesThatDidNotHoldIsSaid(t *testing.T) {
+	now := time.Date(2026, 12, 20, 9, 0, 0, 0, time.UTC)
+	fail := failStep("post", `{"title":""}`, "invalid field title")
+	notes := okStep("update_notes", `{"text":"send a title"}`)
+	at := func(i int, steps ...RunStep) RunRecord { return patRun(now.Add(-time.Duration(i)*time.Hour), steps...) }
+
+	runs := []RunRecord{at(0, fail), at(1, fail), at(2, notes), at(3, fail), at(4, fail)}
+	p := patternOf(t, failurePatterns(runs), "post")
+	if p.since != 2 || !p.notesAt.Equal(runs[2].Started) || !p.raise() {
+		t.Fatalf("a fix that failed in 2 runs since: %+v", p)
+	}
+	line := p.line(len(runs), time.UTC)
+	for _, want := range []string{"notes were changed on Dec 20 07:00", "failed the same way in 2 run(s) since", "did not fix it", "Its owner has been told."} {
+		if !strings.Contains(line, want) {
+			t.Errorf("the line lacks %q: %s", want, line)
+		}
+	}
+
+	runs = []RunRecord{at(0, fail), at(1, fail, notes), at(2, fail)}
+	if p := patternOf(t, failurePatterns(runs), "post"); p.since != 1 || p.raise() {
+		t.Errorf("notes written in a failing run, failed once since: %+v", p)
+	}
+	if line := patternOf(t, failurePatterns(runs), "post").line(3, time.UTC); strings.Contains(line, "owner has been told") {
+		t.Errorf("told the owner after one run: %s", line)
+	}
+	runs = []RunRecord{at(0, notes), at(1, fail), at(2, fail), at(3, fail)}
+	if p := patternOf(t, failurePatterns(runs), "post"); !p.notesAt.IsZero() || p.since != 0 {
+		t.Errorf("notes written after the last failure: %+v", p)
+	}
+	runs = []RunRecord{at(0, fail), at(1, fail), at(2, fail), at(3, notes)}
+	if p := patternOf(t, failurePatterns(runs), "post"); !p.notesAt.IsZero() {
+		t.Errorf("notes written before any failure: %+v", p)
+	}
+	failedNotes := failStep("update_notes", "{}", "too long")
+	runs = []RunRecord{at(0, fail), at(1, fail), at(2, fail, failedNotes)}
+	if p := patternOf(t, failurePatterns(runs), "post"); !p.notesAt.IsZero() {
+		t.Errorf("a notes write that failed counted: %+v", p)
+	}
+	// A flaky service coming back after a notes write is not a failed fix.
+	svc := failStep("feed", "{}", "request timed out")
+	runs = []RunRecord{at(0, svc), at(1, svc), at(2, notes), at(3, svc)}
+	if p := patternOf(t, failurePatterns(runs), "feed"); p.since != 0 || p.raise() {
+		t.Errorf("a timeout after notes read as a failed fix: %+v", p)
+	}
+}
+
+// Each kind is told what to do about it, in its own words: the service is
+// tried once more and gone around; the call is shown both arguments; setup
+// is not worked around and is said to need its owner.
+func TestEachKindOfFailureIsToldItsOwnWay(t *testing.T) {
+	svc := failPattern{tool: "feed", err: "HTTP 503", kind: failService, why: "the error is the service's (a timeout, a rate limit or a server error)", runs: []int{0, 1, 2}}
+	got := svc.line(10, time.UTC)
+	for _, want := range []string{`- feed failed with "HTTP 503" in 3 of the last 10 runs.`, "The error is the service's", "service being unreliable", "try it once more", "Do not change how you call it", "do not write a fix"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("service line lacks %q: %s", want, got)
+		}
+	}
+	call := failPattern{tool: "post", err: "bad", kind: failCall, runs: []int{0, 1, 2}, failArgs: `{"title":""}`, workArgs: `{"title":"x"}`}
+	if got := call.line(10, time.UTC); !strings.Contains(got, `a call that failed sent {"title":""}; one that worked sent {"title":"x"}`) || strings.Contains(got, "notes") {
+		t.Errorf("call line: %s", got)
+	}
+	call.workArgs, call.failArgs = "", "{}"
+	if got := call.line(10, time.UTC); !strings.Contains(got, "a call that failed sent no arguments") || strings.Contains(got, "one that worked") {
+		t.Errorf("call line with no working call: %s", got)
+	}
+	setup := failPattern{tool: "mail", err: "401", kind: failSetup, why: "the error says access was refused", runs: []int{0, 1, 2}}
+	if got := setup.line(10, time.UTC); !strings.Contains(got, "The error says access was refused, so no different call fixes it") || !strings.Contains(got, "mail needs fixing by its owner") {
+		t.Errorf("setup line: %s", got)
+	}
+	if got := setup.cardLine(); !strings.Contains(got, "needs fixing, no call will: the error says access was refused") {
+		t.Errorf("setup card line: %s", got)
+	}
+	if got := svc.cardLine(); !strings.Contains(got, "the service is unreliable") {
+		t.Errorf("service card line: %s", got)
+	}
+	call.since = 2
+	if got := call.cardLine(); !strings.Contains(got, "how it is called; failed in 2 run(s) since its notes were changed") {
+		t.Errorf("call card line: %s", got)
+	}
+	if got := recordedErr("api error (401)\n\nNote: mail looks broken rather than your call"); got != "api error (401)" {
+		t.Errorf("the framework's advice stayed in the error: %q", got)
+	}
+}
+
+// End to end on a recurring task: a fire after runs that kept failing is
+// told what they show, its owner is told of the failure no call fixes, once
+// however many runs it holds for, and the report card lists it.
+func TestAFireIsToldWhatItsRunsShowAndTheOwnerOfWhatNoCallFixes(t *testing.T) {
+	ff := newFireFixture(t, FakeTurn{Content: "Posted.", Repeat: true})
+	f := recurringRunFilter(ff.p)
+	if got := runHistoryNote("u", f); got != "" {
+		t.Errorf("no runs, yet a note: %q", got)
+	}
+	start := time.Now().Add(-10 * time.Hour)
+	for i := 0; i < 3; i++ {
+		RecordRun(RootDB, RunRecord{Owner: "u", Agent: ff.agent.Name, Task: recurringName(ff.p), Trigger: "schedule", Status: RunOK,
+			Started: start.Add(time.Duration(i) * time.Hour), Ended: start.Add(time.Duration(i) * time.Hour),
+			Steps: []RunStep{failStep("mail", `{"to":"x"}`, "api error (401) bad key"), okStep("feed", "{}")}}.AboutAgent(ff.agent.ID))
+	}
+	for i := 0; i < 3; i++ { // a flaky feed: told to the run, never raised
+		RecordRun(RootDB, RunRecord{Owner: "u", Agent: ff.agent.Name, Task: recurringName(ff.p), Trigger: "schedule", Status: RunOK,
+			Started: start.Add(time.Duration(i)*time.Hour + time.Minute), Ended: start.Add(time.Duration(i)*time.Hour + time.Minute),
+			Steps: []RunStep{failStep("feed", "{}", "request timed out")}}.AboutAgent(ff.agent.ID))
+	}
+	RecordRun(RootDB, RunRecord{Owner: "u", Agent: "Other", Task: "other task", Status: RunOK, Started: start,
+		Steps: []RunStep{failStep("zzz", "{}", "not this schedule")}}.AboutAgent(ff.agent.ID))
+
+	note := runHistoryNote("u", f)
+	if !strings.HasPrefix(note, "[What this schedule's last runs show, from its run record: Failures that keep coming back:\n- mail failed with") ||
+		!strings.Contains(note, "needs fixing by its owner") || !strings.Contains(note, "- feed failed with") || strings.Contains(note, "zzz") || strings.Contains(note, "going worse") {
+		t.Fatalf("the note reads: %s", note)
+	}
+
+	ff.fire(true)
+	if got := ff.request(0, "[SCHEDULED UPDATE: fire"); !strings.Contains(got, "[What this schedule's last runs show") || !strings.Contains(got, "mail failed with") {
+		t.Fatalf("the fire was not told what its runs show:\n%s", got)
+	}
+	raised := func() (n []notices.Notice) {
+		for _, x := range notices.List(RootDB, "u") {
+			if strings.Contains(x.Title, "keeps failing at mail") {
+				n = append(n, x)
+			}
+		}
+		return n
+	}
+	got := raised()
+	if len(got) != 1 || got[0].Agent != ff.agent.ID || got[0].Kind != notices.KindStopped || !strings.Contains(got[0].Body, "access was refused") {
+		t.Fatalf("the owner was not told once of the failure no call fixes: %+v", got)
+	}
+	for _, x := range notices.List(RootDB, "u") {
+		if strings.Contains(x.Title, "feed") {
+			t.Errorf("a flaky service was raised with the owner: %+v", x)
+		}
+	}
+	raiseStuckFailures("u", ff.agent.ID, recurringName(ff.p), finishedRuns("u", f, cardRuns, true))
+	if got := raised(); len(got) != 1 || got[0].Count != 2 {
+		t.Errorf("a second raise was a new notice, not a count: %+v", got)
+	}
+	rows := consoleRecurringRows("u", ff.agent.ID)
+	if len(rows) != 1 {
+		t.Fatalf("recurring rows %+v", rows)
+	}
+	view := reportCardGet(orchRef, "u", fmt.Sprint(schedRow(t, orchRef, "u", rows[0].ID)["_ref"]))
+	if lines, _ := view["failures that repeat"].([]string); len(lines) != 2 || !strings.Contains(lines[0], "mail failed with") || !strings.Contains(lines[0], "needs fixing") ||
+		!strings.Contains(lines[1], "feed failed with") || !strings.Contains(lines[1], "the service is unreliable") {
+		t.Errorf("the report card does not list the failure: %+v", view)
+	}
+}
+
+// A scheduled agent's run is told what its runs show too, and a delegation,
+// which has no runs of its own, is not.
+func TestAStandingRunIsToldWhatItsRunsShow(t *testing.T) {
+	ff := newFireFixture(t, FakeTurn{Content: "Done.", Repeat: true})
+	sa := StandingAgent{Name: "nightly", Owner: "u", AgentID: ff.agent.ID, Mission: "Check the feed."}
+	for i := 0; i < 3; i++ {
+		at := time.Now().Add(-time.Duration(i+1) * time.Hour)
+		RecordRun(RootDB, RunRecord{Owner: "u", Agent: sa.Name, Status: RunOK, Started: at, Ended: at,
+			Steps: []RunStep{failStep("feed", "{}", "request timed out"), okStep("feed", `{"q":"b"}`)}}.AboutStanding(sa.Name))
+	}
+	orchRef.runStanding(t.Context(), sa)
+	if got := ff.request(0, sa.Mission); !strings.Contains(got, "[What this schedule's last runs show") || !strings.Contains(got, "service being unreliable") {
+		t.Fatalf("the standing run was not told what its runs show:\n%s", got)
+	}
+	calls := ff.llm.Calls()
+	delegated := sa
+	delegated.DispatchedBy = []string{"other-agent"}
+	orchRef.runStanding(t.Context(), delegated)
+	if got := ff.request(calls, sa.Mission); got == "" || strings.Contains(got, "[What this schedule's last runs show") {
+		t.Errorf("a delegation was handed the schedule's runs:\n%s", got)
+	}
+}
+
+// The note says when the schedule is sliding, by the report card's own
+// reasons, even with no failure that repeats, and lists at most a few
+// failures, saying how many it left out.
+func TestTheRunHistoryNoteSaysItSlidesAndCapsItsFailures(t *testing.T) {
+	pinRootDB(t)
+	f := RunFilter{}.AboutStanding("nightly")
+	start := time.Now().Add(-48 * time.Hour)
+	rec := func(i int, cut string, steps ...RunStep) {
+		at := start.Add(time.Duration(i) * time.Hour)
+		RecordRun(RootDB, RunRecord{Owner: "u", Agent: "nightly", Status: RunOK, CutShort: cut, Started: at, Ended: at, Steps: steps}.AboutStanding("nightly"))
+	}
+	for i := 0; i < 15; i++ {
+		rec(i, "")
+	}
+	for i := 15; i < 20; i++ {
+		cut := ""
+		if i >= 18 {
+			cut = "stuck"
+		}
+		rec(i, cut)
+	}
+	got := runHistoryNote("u", f)
+	if got != "[What this schedule's last runs show, from its run record: it has been going worse lately: 2 of the last 5 runs were cut short.]" {
+		t.Errorf("the sliding note reads: %q", got)
+	}
+	for i := 20; i < 23; i++ {
+		var steps []RunStep
+		for _, tool := range []string{"a", "b", "c", "d", "e"} {
+			steps = append(steps, failStep(tool, "{}", "request timed out"), okStep(tool, `{"q":1}`))
+		}
+		rec(i, "", steps...)
+	}
+	got = runHistoryNote("u", f)
+	if n := strings.Count(got, "\n- "); n != patternsShown || !strings.HasSuffix(got, "\n(and 2 more)]") {
+		t.Errorf("%d failures listed, want %d and a count of the rest: %s", n, patternsShown, got)
 	}
 }

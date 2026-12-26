@@ -22,12 +22,14 @@ package orchestrate
 import (
 	"encoding/json"
 	"fmt"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notices"
 )
 
 // maxBackoffDoublings caps the curve at 16x the schedule's own cadence. Past
@@ -429,4 +431,364 @@ func failedCallsLine(steps []RunStep) string {
 		parts = append(parts, part)
 	}
 	return strings.Join(parts, "; ")
+}
+
+// ---- What the schedule's recent runs show, told to the next one ----
+//
+// The note above looks one run back. A failure that comes every other run,
+// or one a run "fixed" in its notes that came back anyway, never shows in
+// one run, and the report card that does see the trend was shown only to
+// the owner. So the next run also gets what its last runs show together,
+// read from the ledger with no model call: whether the schedule is
+// sliding (the report card's own judgement), and each failure that keeps
+// coming back, sorted by what the record says caused it.
+//
+// Sorting is the point. A flaky service and a wrong call fail the same way
+// in one run and look nothing alike across twenty: the same call working
+// at another time, or an error that is the service's (a timeout, a rate
+// limit, a server error), is the service; a call that fails while the tool
+// works with other arguments is the caller, and the arguments of each say
+// what to change; refused access, or a tool that has not worked once in
+// many runs, is setup that no call fixes, so its owner is told. Each kind
+// gets a different instruction, since "change how you call it" is the
+// wrong advice for a service that is down half the time.
+
+const (
+	// patternMinRuns: a failure in this many runs of the window is a pattern.
+	patternMinRuns = 3
+	// patternNeverRuns: failing in this many runs and working in none is
+	// setup, not a call the run can change.
+	patternNeverRuns = cardRecent
+	// patternsShown caps the note at a few patterns, worst first.
+	patternsShown   = 3
+	patternArgChars = 200
+)
+
+// failKind is what the record says a repeated failure comes from.
+type failKind int
+
+const (
+	failCall    failKind = iota // how the run calls it
+	failService                 // the service is unreliable
+	failSetup                   // access or setup: no call fixes it
+)
+
+// failPattern is one failure that keeps coming back: one tool (and action)
+// failing with one error, across runs.
+type failPattern struct {
+	tool     string // the tool, with its action when it has one
+	err      string // the error as first recorded, one line
+	kind     failKind
+	why      string // what decided the kind, as the run is told it
+	runs     []int  // the runs it failed in, as indexes newest first
+	failArgs string // what the newest failing call sent
+	workArgs string // what the newest working call of the tool sent, if any
+	// notesAt is when the task's notes were last written after it had
+	// failed this way, and since how many runs it failed in after that:
+	// a fix in the notes that did not hold. Zero when no such write.
+	notesAt time.Time
+	since   int
+}
+
+// raise reports whether the owner should hear of it: setup, or a fix in
+// the notes that has not held for 2 runs.
+func (p failPattern) raise() bool {
+	return p.kind == failSetup || (p.kind == failCall && p.since >= 2)
+}
+
+var (
+	errIDRE        = regexp.MustCompile(`\b[0-9a-f]*[0-9][0-9a-f]*\b`)
+	errServiceRE   = regexp.MustCompile(`\b(?:status|error|http|code)\D{0,4}(?:429|5\d\d)\b|\b(?:429|5\d\d) (?:too many|internal|bad gateway|service|gateway|server)`)
+	errAuthRE      = regexp.MustCompile(`\b(?:status|error|http|code)\D{0,4}(?:401|403)\b|\b(?:401|403) (?:unauthori|forbidden)`)
+	errServiceWord = []string{"timeout", "timed out", "deadline exceeded", "did not respond", "rate limit", "too many requests",
+		"connection reset", "connection refused", "no such host", "temporarily", "unavailable", "unexpected eof", "overloaded",
+		"try again later", "bad gateway", "gateway timeout", "internal server error"}
+	errAuthWord = []string{"unauthorized", "forbidden", "permission denied", "access denied", "not authorized", "invalid api key",
+		"invalid token", "expired token", "token expired", "token has expired", "authentication failed", "invalid credentials"}
+)
+
+// recordedErr is a step's error without the advice the framework added to
+// it (the text after its first blank line), on one line.
+func recordedErr(s string) string {
+	if head, _, ok := strings.Cut(strings.TrimSpace(s), "\n\n"); ok && strings.TrimSpace(head) != "" {
+		s = head
+	}
+	return oneLineError(s, lastRunErrorChars)
+}
+
+// errKey is what makes two errors the same: lowercase, with ids and other
+// long numbers taken out, so the same failure on a different record groups.
+// Three-digit numbers stay: they are status codes, and a 401 is not a 503.
+func errKey(err string) string {
+	return errIDRE.ReplaceAllStringFunc(strings.ToLower(err), func(t string) string {
+		if len(t) >= 4 {
+			return "#"
+		}
+		return t
+	})
+}
+
+func errHas(e string, re *regexp.Regexp, words []string) bool {
+	e = strings.ToLower(e)
+	if re.MatchString(e) {
+		return true
+	}
+	for _, w := range words {
+		if strings.Contains(e, w) {
+			return true
+		}
+	}
+	return false
+}
+
+// stepLabel is a step's tool, with its action when it has one.
+func stepLabel(st RunStep) string {
+	var args map[string]any
+	_ = json.Unmarshal([]byte(st.Args), &args)
+	if a := strings.TrimSpace(StringArg(args, "action")); a != "" {
+		return st.Name + " " + a
+	}
+	return st.Name
+}
+
+// failurePatterns finds the failures that keep coming back in runs (newest
+// first, with their steps), worst first: each failing in patternMinRuns or
+// more of them, and in one of the last cardRecent, so one that has stopped
+// is not raised again.
+func failurePatterns(runs []RunRecord) []failPattern {
+	byKey := map[string]*failPattern{}
+	var order []*failPattern
+	failedArgs := map[string]map[string]bool{} // pattern key -> args of its failing calls
+	worked := map[string]bool{}                // label + args of calls that worked
+	workArgs := map[string]string{}            // label -> args of its newest working call
+	var notesRuns []int
+	for i, r := range runs {
+		wroteNotes := false
+		for _, st := range r.Steps {
+			name := strings.TrimSpace(st.Name)
+			if name == "" {
+				continue
+			}
+			label := stepLabel(st)
+			if strings.TrimSpace(st.Err) == "" {
+				worked[label+"\x00"+st.Args] = true
+				if _, ok := workArgs[label]; !ok {
+					workArgs[label] = st.Args
+				}
+				if name == "update_notes" {
+					wroteNotes = true
+				}
+				continue
+			}
+			e := recordedErr(st.Err)
+			key := label + "\x00" + errKey(e)
+			p := byKey[key]
+			if p == nil {
+				p = &failPattern{tool: label, err: e, failArgs: st.Args}
+				byKey[key], failedArgs[key] = p, map[string]bool{}
+				order = append(order, p)
+			}
+			failedArgs[key][st.Args] = true
+			if n := len(p.runs); n == 0 || p.runs[n-1] != i {
+				p.runs = append(p.runs, i)
+			}
+		}
+		if wroteNotes {
+			notesRuns = append(notesRuns, i)
+		}
+	}
+	var out []failPattern
+	for _, p := range order {
+		if len(p.runs) < patternMinRuns || p.runs[0] >= cardRecent {
+			continue
+		}
+		key := p.tool + "\x00" + errKey(p.err)
+		sameWorked := false
+		for args := range failedArgs[key] {
+			if worked[p.tool+"\x00"+args] {
+				sameWorked = true
+			}
+		}
+		p.workArgs = workArgs[p.tool]
+		switch {
+		case errHas(p.err, errAuthRE, errAuthWord):
+			p.kind, p.why = failSetup, "the error says access was refused"
+		case p.workArgs == "" && len(p.runs) >= patternNeverRuns:
+			p.kind, p.why = failSetup, fmt.Sprintf("it has not worked once in the last %d runs", len(runs))
+		case errHas(p.err, errServiceRE, errServiceWord):
+			p.kind, p.why = failService, "the error is the service's (a timeout, a rate limit or a server error)"
+		case sameWorked:
+			p.kind, p.why = failService, "the same call worked at another time"
+		default:
+			p.kind = failCall
+			// The newest notes write that came at or after a failure of
+			// this kind and was followed by another.
+			for _, j := range notesRuns {
+				before, after := false, 0
+				for _, k := range p.runs {
+					if k >= j {
+						before = true
+					} else {
+						after++
+					}
+				}
+				if before && after > 0 {
+					p.notesAt, p.since = runs[j].Started, after
+					break
+				}
+			}
+		}
+		out = append(out, *p)
+	}
+	sort.SliceStable(out, func(a, b int) bool {
+		if out[a].raise() != out[b].raise() {
+			return out[a].raise()
+		}
+		return len(out[a].runs) > len(out[b].runs)
+	})
+	return out
+}
+
+// clipArgs is a call's arguments, short enough to read in a line.
+func clipArgs(args string) string {
+	args = strings.TrimSpace(args)
+	if args == "" || args == "{}" {
+		return "no arguments"
+	}
+	return oneLineError(args, patternArgChars)
+}
+
+// line is a pattern as the next run is told it.
+func (p failPattern) line(window int, loc *time.Location) string {
+	var b strings.Builder
+	fmt.Fprintf(&b, "- %s failed with %q in %d of the last %d runs.", p.tool, p.err, len(p.runs), window)
+	switch p.kind {
+	case failService:
+		fmt.Fprintf(&b, " %s, so this is the service being unreliable, not how you call it: if the run needs it, try it once more, then go on without it and say what is missing. Do not change how you call it, and do not write a fix for it in the notes.",
+			upperFirst(p.why))
+	case failSetup:
+		fmt.Fprintf(&b, " %s, so no different call fixes it: do not work around it with other tools or calls. Do the rest of the task and say plainly in your result that %s needs fixing by its owner, who has been told.",
+			upperFirst(p.why), p.tool)
+	default:
+		if p.workArgs != "" {
+			fmt.Fprintf(&b, " It worked in other calls, so it is how it is called: a call that failed sent %s; one that worked sent %s. Call it the way that worked, or read the error for what it wants.",
+				clipArgs(p.failArgs), clipArgs(p.workArgs))
+		} else {
+			fmt.Fprintf(&b, " The error is not the service's, so check how it is called: a call that failed sent %s. Read the error for what it wants.", clipArgs(p.failArgs))
+		}
+		if !p.notesAt.IsZero() {
+			fmt.Fprintf(&b, " This task's notes were changed on %s, after it had failed this way, and it has failed the same way in %d run(s) since: what the notes say about it did not fix it. Work out the cause again from the error and correct the notes.",
+				p.notesAt.In(loc).Format("Jan 2 15:04"), p.since)
+			if p.raise() {
+				b.WriteString(" Its owner has been told.")
+			}
+		}
+	}
+	return b.String()
+}
+
+// cardLine is a pattern as the owner reads it on the report card.
+func (p failPattern) cardLine() string {
+	kind := "how it is called"
+	switch p.kind {
+	case failService:
+		kind = "the service is unreliable: " + p.why
+	case failSetup:
+		kind = "needs fixing, no call will: " + p.why
+	}
+	line := fmt.Sprintf("%s failed with %q in %d run(s) - %s", p.tool, p.err, len(p.runs), kind)
+	if p.since > 0 {
+		line += fmt.Sprintf("; failed in %d run(s) since its notes were changed", p.since)
+	}
+	return line
+}
+
+func upperFirst(s string) string {
+	if s == "" {
+		return s
+	}
+	return strings.ToUpper(s[:1]) + s[1:]
+}
+
+// finishedRuns is the newest n finished runs f selects, newest first; with
+// steps, each is read in full (GetRun) for its tool trace.
+func finishedRuns(owner string, f RunFilter, n int, steps bool) []RunRecord {
+	f.Limit = 0
+	var runs []RunRecord
+	for _, r := range ListRuns(RootDB, owner, f) {
+		if r.Status == RunRunning {
+			continue
+		}
+		if steps {
+			if full, ok := GetRun(RootDB, owner, r.ID); ok {
+				r = full
+			}
+		}
+		if runs = append(runs, r); len(runs) == n {
+			break
+		}
+	}
+	return runs
+}
+
+// runHistoryNote is what the last runs of the schedule f selects show
+// together, for its next run: that it is sliding, and the failures that
+// keep coming back. "" when neither.
+func runHistoryNote(owner string, f RunFilter) string {
+	runs := finishedRuns(owner, f, cardRuns, true)
+	card := reportCardOf(runs)
+	pats := failurePatterns(runs)
+	if !card.Sliding && len(pats) == 0 {
+		return ""
+	}
+	loc := UserLocation(owner)
+	if loc == nil {
+		loc = time.Local
+	}
+	var b strings.Builder
+	b.WriteString("[What this schedule's last runs show, from its run record:")
+	if card.Sliding {
+		b.WriteString(" it has been going worse lately: " + strings.Join(card.Reasons, "; ") + ".")
+	}
+	if len(pats) > 0 {
+		b.WriteString(" Failures that keep coming back:")
+		for i, p := range pats {
+			if i == patternsShown {
+				fmt.Fprintf(&b, "\n(and %d more)", len(pats)-i)
+				break
+			}
+			b.WriteString("\n" + p.line(len(runs), loc))
+		}
+	}
+	b.WriteString("]")
+	return b.String()
+}
+
+// raiseStuckFailures tells the owner of each failure in runs that no call
+// will fix, or that a fix in the notes did not. Told after every run it
+// holds for: notices fold on their title, so a repeat is a count on one
+// notice, not a new one.
+func raiseStuckFailures(owner, agentID, name string, runs []RunRecord) {
+	if orchRef == nil {
+		return
+	}
+	for _, p := range failurePatterns(runs) {
+		if !p.raise() {
+			continue
+		}
+		body := fmt.Sprintf("It failed with %q in %d of its last %d runs, and %s. ", p.err, len(p.runs), len(runs), p.why)
+		if p.kind == failCall {
+			body = fmt.Sprintf("It failed with %q in %d of its last %d runs. Its notes were changed after it failed, and it has failed the same way in %d run(s) since, so the agent has not found the fix. ",
+				p.err, len(p.runs), len(runs), p.since)
+		}
+		body += "Its runs are told to carry on without it. The schedule's Report card on the Scheduler lists its runs."
+		Log("[orchestrate/schedule] %s/%s keeps failing at %s: %s", owner, name, p.tool, p.err)
+		orchRef.notify(owner, notices.Notice{
+			Agent: agentID,
+			About: name,
+			Kind:  notices.KindStopped,
+			Title: fmt.Sprintf("%q keeps failing at %s", name, p.tool),
+			Body:  body,
+		})
+	}
 }

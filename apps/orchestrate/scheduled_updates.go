@@ -900,6 +900,9 @@ func (fr *fireRun) buildPrompt() {
 		if note := doneListNote(p.Username, recurringRunFilter(p), time.Now()); note != "" {
 			fireContent += "\n\n" + note
 		}
+		if note := runHistoryNote(p.Username, recurringRunFilter(p)); note != "" {
+			fireContent += "\n\n" + note
+		}
 	}
 	// The plan earlier runs left, or the ask to commit one (schedule_until.go).
 	if block := taskPlanBlock(p); block != "" {

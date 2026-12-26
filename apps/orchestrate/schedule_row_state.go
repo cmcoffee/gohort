@@ -231,19 +231,16 @@ func addReportCard(m map[string]any, ix *standingRunIndex, f RunFilter) {
 
 // noteScheduleSliding leaves one notice in a schedule's report session when
 // the run just recorded turned it sliding: judged with and without that run,
-// so the notice comes once, when it slides, and not on every run after.
+// so the notice comes once, when it slides, and not on every run after. It
+// also tells the owner of any failure in those runs that no call will fix
+// (raiseStuckFailures), which folds into one notice however often it holds.
 func noteScheduleSliding(udb Database, owner string, f RunFilter, agentID, sessionID, name string) {
 	if udb == nil || agentID == "" {
 		return
 	}
-	f.Limit = 0
-	var runs []RunRecord
-	for _, r := range ListRuns(RootDB, owner, f) {
-		if r.Status != RunRunning {
-			if runs = append(runs, r); len(runs) == cardRuns+1 {
-				break
-			}
-		}
+	runs := finishedRuns(owner, f, cardRuns+1, true)
+	if len(runs) > 0 {
+		raiseStuckFailures(owner, agentID, name, runs[:min(len(runs), cardRuns)])
 	}
 	now := reportCardOf(runs)
 	if !now.Sliding || reportCardOf(runs[1:]).Sliding {
@@ -266,14 +263,7 @@ func (T *OrchestrateApp) handleConsoleReportCard(c *jsonapi.Call) (any, error) {
 	if !ok {
 		return nil, jsonapi.NotFound("no such schedule")
 	}
-	var runs []RunRecord
-	for _, r := range ListRuns(RootDB, c.User, f) {
-		if r.Status != RunRunning {
-			if runs = append(runs, r); len(runs) == cardRuns {
-				break
-			}
-		}
-	}
+	runs := finishedRuns(c.User, f, cardRuns, true)
 	card := reportCardOf(runs)
 	verdict := "steady: its last runs went no worse than the ones before"
 	switch {
@@ -290,7 +280,15 @@ func (T *OrchestrateApp) handleConsoleReportCard(c *jsonapi.Call) (any, error) {
 	for _, r := range card.Runs {
 		lines = append(lines, reportCardLine(r, loc))
 	}
-	return map[string]any{"schedule": name, "verdict": verdict, "runs": lines}, nil
+	out := map[string]any{"schedule": name, "verdict": verdict, "runs": lines}
+	var repeats []string
+	for _, p := range failurePatterns(runs) {
+		repeats = append(repeats, p.cardLine())
+	}
+	if len(repeats) > 0 {
+		out["failures that repeat"] = repeats
+	}
+	return out, nil
 }
 
 // reportCardLine is one run on a report card: when, how it ended, rounds of
