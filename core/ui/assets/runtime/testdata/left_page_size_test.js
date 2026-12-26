@@ -98,4 +98,32 @@ listener();
 got = JSON.parse(stored['ui-left-page'] || 'null');
 check('a failing count still leaves the rest of the note', got && got.elements === 1200 && got.anims === undefined, got);
 
+// Emptying: the note counts the page first, then the body is emptied and
+// how long that took is noted; a page kept to come back to stays whole.
+document.getAnimations = function() { return []; };
+var emptied = false;
+document.body = {set textContent(v) { if (v === '') { emptied = true; clock += 1650; } }};
+var realGet = document.getElementsByTagName;
+document.getElementsByTagName = function(tag) { return emptied ? [] : realGet(tag); };
+clock = 9000;
+listener({persisted: false});
+got = JSON.parse(stored['ui-left-page'] || 'null');
+check('a page left for good empties itself', emptied === true, emptied);
+check('it counts the page before emptying it', got && got.elements === 1200 && got.frames === 2, got);
+check('it notes how long emptying took', got && got.emptyMs === 1650, got);
+emptied = false;
+listener({persisted: true});
+got = JSON.parse(stored['ui-left-page'] || 'null');
+check('a page kept to come back to is not emptied', emptied === false && got.emptyMs === undefined, {emptied: emptied, got: got});
+document.body = {set textContent(v) { throw new Error('no'); }};
+delete stored['ui-left-page'];
+listener({persisted: false});
+got = JSON.parse(stored['ui-left-page'] || 'null');
+check('a body that will not empty still leaves the note', got && got.elements === 1200 && got.emptyMs === undefined, got);
+delete document.body;
+delete stored['ui-left-page'];
+listener({persisted: false});
+got = JSON.parse(stored['ui-left-page'] || 'null');
+check('a page with no body leaves the note', got && got.elements === 1200 && got.emptyMs === undefined, got);
+
 if (fail) { console.log(fail + ' FAIL'); process.exit(1); }

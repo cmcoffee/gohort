@@ -548,9 +548,29 @@ func TestASlowLoadSaysWhatCancellingThePageBeforesAnimationsTook(t *testing.T) {
 	}
 }
 
+// A page left for good empties itself, and the slow load after it says how
+// long that took; a page that did not empty itself says nothing of it.
+func TestASlowLoadSaysHowLongThePageBeforeTookToEmpty(t *testing.T) {
+	var rep pageTimingReport
+	if err := json.Unmarshal([]byte(`{"html":92,"head":1971,"before":{"p":"/an-app/","e":6808,"o":479302,"l":true,"a":0,"n":1548,"s":1546,"c":1546,"cm":2,"em":1650}}`), &rep); err != nil {
+		t.Fatal(err)
+	}
+	want := "it then emptied itself, which took 1650ms"
+	if got := rep.inPage(); !strings.Contains(got, want) {
+		t.Errorf("missing %q in: %s", want, got)
+	}
+	var kept pageTimingReport
+	if err := json.Unmarshal([]byte(`{"html":92,"head":1971,"before":{"p":"/an-app/","e":6808,"o":479302,"l":true,"a":0,"em":null}}`), &kept); err != nil {
+		t.Fatal(err)
+	}
+	if got := kept.inPage(); strings.Contains(got, "emptied") {
+		t.Errorf("a page that did not empty itself was reported as emptying: %s", got)
+	}
+}
+
 // The dashboard forwards the page before's notes under the keys the report reads.
 func TestTheDashboardForwardsHowThePageBeforeWasLeft(t *testing.T) {
-	for _, want := range []string{"o:lp.open|0", "l:!!lp.loaded", "a:lp.added|0", "n:lp.anims==null?null:lp.anims|0", "s:lp.scrolled|0", "c:lp.cancelled==null?null:lp.cancelled|0", "cm:lp.cancelMs|0"} {
+	for _, want := range []string{"o:lp.open|0", "l:!!lp.loaded", "a:lp.added|0", "n:lp.anims==null?null:lp.anims|0", "s:lp.scrolled|0", "c:lp.cancelled==null?null:lp.cancelled|0", "cm:lp.cancelMs|0", "em:lp.emptyMs==null?null:lp.emptyMs|0"} {
 		if !strings.Contains(pageTimingScript, want) {
 			t.Errorf("the dashboard's report does not forward %q", want)
 		}

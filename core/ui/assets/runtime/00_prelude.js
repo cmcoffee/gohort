@@ -14,7 +14,12 @@
   // good (not kept to come back to) cancels those scroll-following ones
   // itself and notes how many and how long that took: a test of whether the
   // engine tearing them down is the wait, since the next page's report says
-  // whether the wait went with them.
+  // whether the wait went with them. It then empties its own body and notes
+  // how long that took: the page is hidden by then, and if tearing the page
+  // down is what the next one waits on, the cost moves here where it is
+  // measured, and the wait goes with it. The note is counted first, and the
+  // other pagehide handlers read no element (the console's acts only on a
+  // page kept to come back to, which is never emptied).
   (function() {
     var added = [];
     try {
@@ -60,11 +65,20 @@
             }
           }
         } catch (e) {}
-        sessionStorage.setItem('ui-left-page', JSON.stringify({path: location.pathname,
+        var note = {path: location.pathname,
           elements: document.getElementsByTagName('*').length, frames: frames.length,
           inFrames: inFrames, open: Math.round(now), loaded: document.readyState === 'complete',
           added: recent, anims: anims, scrolled: scrolled, cancelled: cancelled,
-          cancelMs: cancelMs, at: Date.now()}));
+          cancelMs: cancelMs};
+        if (!(ev && ev.persisted) && document.body) {
+          try {
+            var t1 = performance.now();
+            document.body.textContent = '';
+            note.emptyMs = Math.round(performance.now() - t1);
+          } catch (e) {}
+        }
+        note.at = Date.now();
+        sessionStorage.setItem('ui-left-page', JSON.stringify(note));
       } catch (e) {}
     });
   })();
