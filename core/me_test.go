@@ -527,9 +527,30 @@ func TestASlowLoadSaysHowManyAnimationsThePageBeforeRan(t *testing.T) {
 	}
 }
 
+// A page left for good cancels its scroll-following animations itself, and
+// the slow load after it says how many and how long that took; a page that
+// cancelled none says nothing of it.
+func TestASlowLoadSaysWhatCancellingThePageBeforesAnimationsTook(t *testing.T) {
+	var rep pageTimingReport
+	if err := json.Unmarshal([]byte(`{"html":96,"head":9562,"before":{"p":"/an-app/","e":6659,"o":2416981,"l":true,"a":0,"n":1539,"s":1537,"c":1537,"cm":8900}}`), &rep); err != nil {
+		t.Fatal(err)
+	}
+	want := "it cancelled 1537 of those as it was left, which took 8900ms"
+	if got := rep.inPage(); !strings.Contains(got, want) {
+		t.Errorf("missing %q in: %s", want, got)
+	}
+	var kept pageTimingReport
+	if err := json.Unmarshal([]byte(`{"html":96,"head":9562,"before":{"p":"/an-app/","e":6659,"o":2416981,"l":true,"a":0,"n":1539,"s":1537,"c":null,"cm":0}}`), &kept); err != nil {
+		t.Fatal(err)
+	}
+	if got := kept.inPage(); strings.Contains(got, "cancelled") {
+		t.Errorf("a page that cancelled nothing was reported as cancelling: %s", got)
+	}
+}
+
 // The dashboard forwards the page before's notes under the keys the report reads.
 func TestTheDashboardForwardsHowThePageBeforeWasLeft(t *testing.T) {
-	for _, want := range []string{"o:lp.open|0", "l:!!lp.loaded", "a:lp.added|0", "n:lp.anims==null?null:lp.anims|0", "s:lp.scrolled|0"} {
+	for _, want := range []string{"o:lp.open|0", "l:!!lp.loaded", "a:lp.added|0", "n:lp.anims==null?null:lp.anims|0", "s:lp.scrolled|0", "c:lp.cancelled==null?null:lp.cancelled|0", "cm:lp.cancelMs|0"} {
 		if !strings.Contains(pageTimingScript, want) {
 			t.Errorf("the dashboard's report does not forward %q", want)
 		}

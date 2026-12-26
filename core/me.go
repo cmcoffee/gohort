@@ -229,7 +229,7 @@ body:JSON.stringify({page:'dashboard',queued:ms(n.requestStart-n.fetchStart),fir
 ready:ms(n.domContentLoadedEventEnd),loaded:ms(n.loadEventEnd),us:ms(n.unloadEventStart),ue:ms(n.unloadEventEnd),reqs:reqs,
 head:ms(marks.head),body:ms(marks.body),cards:ms(marks.cards),setup:ms(marks.setup),script:ms(marks.script),paint:ms(paint),
 hidden:!!marks.hidden,shown:ms(marks.shown),long:ms(marks.long),longest:ms(marks.longest),left:left?Math.max(1,ms(now)):0,
-before:lp?{p:String(lp.path||''),e:lp.elements|0,f:lp.frames|0,fe:lp.inFrames|0,o:lp.open|0,l:!!lp.loaded,a:lp.added|0,n:lp.anims==null?null:lp.anims|0,s:lp.scrolled|0}:null})});}
+before:lp?{p:String(lp.path||''),e:lp.elements|0,f:lp.frames|0,fe:lp.inFrames|0,o:lp.open|0,l:!!lp.loaded,a:lp.added|0,n:lp.anims==null?null:lp.anims|0,s:lp.scrolled|0,c:lp.cancelled==null?null:lp.cancelled|0,cm:lp.cancelMs|0}:null})});}
 window.addEventListener('load',function(){setTimeout(function(){send(false);},4000);});
 window.addEventListener('pagehide',function(){send(true);});
 }catch(e){}})();</script>`
@@ -292,6 +292,11 @@ type pageTimingReport struct {
 		// that ran an older runtime.
 		Anims    *int `json:"n"`
 		Scrolled int  `json:"s"`
+		// How many of those scroll-following ones it cancelled itself as it
+		// was left, and how long that took. Nil when it cancelled none: a page
+		// kept to come back to, or one that ran an older runtime.
+		Cancelled *int `json:"c"`
+		CancelMs  int  `json:"cm"`
 	} `json:"before"`
 	Reqs []struct {
 		URL      string `json:"u"`
@@ -408,6 +413,9 @@ func (rep pageTimingReport) inPage() string {
 		}
 		if b.Anims != nil {
 			out += fmt.Sprintf("; it was running %d animations, %d of them following a scroll position", *b.Anims, b.Scrolled)
+		}
+		if b.Cancelled != nil {
+			out += fmt.Sprintf("; it cancelled %d of those as it was left, which took %dms", *b.Cancelled, b.CancelMs)
 		}
 	}
 	if rep.Hidden {

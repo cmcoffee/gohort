@@ -10,7 +10,11 @@
   // tell apart. Same-origin frames are counted too, since a panel is one. And
   // how many animations it was running, and how many of those follow a scroll
   // position (each faded cut-off line has one), since an engine tears those
-  // down too; left out where the browser cannot list them.
+  // down too; left out where the browser cannot list them. A page left for
+  // good (not kept to come back to) cancels those scroll-following ones
+  // itself and notes how many and how long that took: a test of whether the
+  // engine tearing them down is the wait, since the next page's report says
+  // whether the wait went with them.
   (function() {
     var added = [];
     try {
@@ -27,7 +31,7 @@
         if (added.length > 256) added = added.filter(function(a) { return now - a[0] < 2000; });
       }).observe(document, {childList: true, subtree: true});
     } catch (e) {}
-    window.addEventListener('pagehide', function() {
+    window.addEventListener('pagehide', function(ev) {
       try {
         var frames = document.getElementsByTagName('iframe'), inFrames = 0;
         for (var i = 0; i < frames.length; i++) {
@@ -37,20 +41,30 @@
         for (var a = 0; a < added.length; a++) {
           if (now - added[a][0] < 2000) recent += added[a][1];
         }
-        var anims, scrolled;
+        var anims, scrolled, cancelled, cancelMs;
         try {
           if (document.getAnimations) {
-            var list = document.getAnimations();
-            anims = list.length; scrolled = 0;
+            var list = document.getAnimations(), follow = [];
+            anims = list.length;
             for (var j = 0; j < list.length; j++) {
-              if (list[j].timeline && list[j].timeline !== document.timeline) scrolled++;
+              if (list[j].timeline && list[j].timeline !== document.timeline) follow.push(list[j]);
+            }
+            scrolled = follow.length;
+            if (!(ev && ev.persisted)) {
+              var t0 = performance.now();
+              cancelled = 0;
+              for (var c = 0; c < follow.length; c++) {
+                try { follow[c].cancel(); cancelled++; } catch (e) {}
+              }
+              cancelMs = Math.round(performance.now() - t0);
             }
           }
         } catch (e) {}
         sessionStorage.setItem('ui-left-page', JSON.stringify({path: location.pathname,
           elements: document.getElementsByTagName('*').length, frames: frames.length,
           inFrames: inFrames, open: Math.round(now), loaded: document.readyState === 'complete',
-          added: recent, anims: anims, scrolled: scrolled, at: Date.now()}));
+          added: recent, anims: anims, scrolled: scrolled, cancelled: cancelled,
+          cancelMs: cancelMs, at: Date.now()}));
       } catch (e) {}
     });
   })();

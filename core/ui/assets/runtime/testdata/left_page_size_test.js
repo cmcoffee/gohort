@@ -64,12 +64,35 @@ check('a browser that cannot list animations leaves the counts out', got && got.
 var docTimeline = {};
 document.timeline = docTimeline;
 document.getAnimations = function() {
-  return [{timeline: docTimeline}, {timeline: {}}, {timeline: {}}, {timeline: null}];
+  var nop = function() {};
+  return [{timeline: docTimeline, cancel: nop}, {timeline: {}, cancel: nop}, {timeline: {}, cancel: nop}, {timeline: null, cancel: nop}];
 };
 listener();
 got = JSON.parse(stored['ui-left-page'] || 'null');
 check('it counts the animations it was running', got && got.anims === 4, got);
 check('it counts those that follow a scroll position', got && got.scrolled === 2, got);
+check('a page left for good cancels the ones that follow a scroll', got && got.cancelled === 2, got);
+check('it notes how long cancelling took', got && typeof got.cancelMs === 'number', got);
+var cancels = [];
+function anim(tl, name) { return {timeline: tl, cancel: function() { clock += 300; cancels.push(name); }}; }
+document.getAnimations = function() {
+  return [anim(docTimeline, 'spin'), anim({}, 'fade1'), anim({}, 'fade2')];
+};
+clock = 5000;
+listener({persisted: false});
+got = JSON.parse(stored['ui-left-page'] || 'null');
+check('only the scroll-following ones are cancelled', cancels.join() === 'fade1,fade2', cancels);
+check('the time taken is what cancelling took', got && got.cancelMs === 600, got);
+cancels = [];
+listener({persisted: true});
+got = JSON.parse(stored['ui-left-page'] || 'null');
+check('a page kept to come back to keeps its animations', cancels.length === 0 && got.cancelled === undefined && got.scrolled === 2, {cancels: cancels, got: got});
+document.getAnimations = function() {
+  return [{timeline: {}, cancel: function() { throw new Error('gone'); }}, anim({}, 'fade3')];
+};
+listener({persisted: false});
+got = JSON.parse(stored['ui-left-page'] || 'null');
+check('one that will not cancel does not stop the rest', got && got.cancelled === 1 && got.scrolled === 2, got);
 document.getAnimations = function() { throw new Error('torn down'); };
 listener();
 got = JSON.parse(stored['ui-left-page'] || 'null');
