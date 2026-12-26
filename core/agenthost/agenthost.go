@@ -308,6 +308,12 @@ type Run struct {
 	// (ChannelInbound.FromOwner). A channel run's owner check reads it, and
 	// nothing else: the run executes as the owner's account whoever sent it.
 	SenderIsOwner bool
+	// SteeringPassages are sentences of Message that the pattern check found
+	// shaped like an attempt to steer the agent, in a channel message from
+	// someone who is not the owner (textutil.InstructionSentences). The turn
+	// is tainted with them, so its consequential actions are checked against
+	// them, judged against the message without them.
+	SteeringPassages []string
 	// OutsideScope is the store a transport proposes for a sender who is not
 	// the owner (OutsideScope): a Teams DM's person, or a group's
 	// conversation. Used only when the agent serves people outside gohort and

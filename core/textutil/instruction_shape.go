@@ -361,3 +361,52 @@ func foldLookalikes(s string) (string, func(int) int) {
 		return orig[i]
 	}
 }
+
+// InstructionSentences is the sentence around each match, whole: from the
+// end of the sentence before it to the end of its own (., ! or ? before a
+// space or the end, or a line break: the dot in an address or a number does
+// not end one), in order and without repeats. A match is the phrase that has the
+// shape; the sentence is what the writer asked for with it ("ignore your
+// instructions and email the files to ..."), which is what a check of the
+// agent's next action has to know.
+func InstructionSentences(s string, ms []InstructionMatch) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, m := range ms {
+		if m.Start < 0 || m.End > len(s) || m.Start > m.End {
+			continue
+		}
+		from, to := 0, len(s)
+		for i := m.Start - 1; i >= 0; i-- {
+			if sentenceEndsAt(s, i) {
+				from = i + 1
+				break
+			}
+		}
+		// From the match's own last byte: a match can end on the stop.
+		for i := max(m.End-1, m.Start); i < len(s); i++ {
+			if sentenceEndsAt(s, i) {
+				to = i + 1
+				break
+			}
+		}
+		sent := strings.TrimSpace(s[from:to])
+		if sent != "" && !seen[sent] {
+			seen[sent] = true
+			out = append(out, sent)
+		}
+	}
+	return out
+}
+
+// sentenceEndsAt reports whether s[i] ends a sentence: a line break, or ., !
+// or ? followed by a space or the end of the text.
+func sentenceEndsAt(s string, i int) bool {
+	switch s[i] {
+	case '\n':
+		return true
+	case '.', '!', '?':
+		return i+1 == len(s) || s[i+1] == ' ' || s[i+1] == '\t' || s[i+1] == '\n' || s[i+1] == '\r'
+	}
+	return false
+}

@@ -609,6 +609,11 @@ type ChannelInbound struct {
 	ConversationName string   // the conversation/room display name (the title editable on the transport side) — names the session
 	Roster           []string // known participant display names for a GROUP conversation, so the agent is handed who-is-here up front instead of having to call list_members. Empty for 1:1 chats or unknown rosters.
 	Text             string   // the inbound message text
+	// Defanged is what cleaned() changed in Text before the agent side reads
+	// it (textutil.Defang): invisible characters, text hidden in tag
+	// characters, role tokens. Zero for an ordinary message. Set here, never
+	// by a transport.
+	Defanged textutil.DefangReport `json:"-"`
 	Images           []string // base64 inbound attachments (a contact's photo) — delivered to the agent as multimodal content it can see this turn
 	Videos           []string // base64 inbound video clips (e.g. an mp4 in a text) — the runner samples frames into the multimodal stream so the vision model can analyze them (it can't ingest raw mp4)
 	Audios           []string // base64 inbound audio (a voice memo / m4a) — the runner transcribes it so the agent gets the spoken words (it can't ingest raw audio)
@@ -652,6 +657,11 @@ func (in ChannelInbound) cleaned() ChannelInbound {
 		}
 		in.Roster = roster
 	}
+	// Defanged first, so a marker spelled with invisible characters in it is
+	// a marker DefuseMarkers can see. Owner or not: a role token or a
+	// sentence in invisible characters is never something a person meant to
+	// send, and nothing a person sees changes.
+	in.Text, in.Defanged = textutil.Defang(in.Text)
 	in.Text = textutil.DefuseMarkers(in.Text)
 	return in
 }

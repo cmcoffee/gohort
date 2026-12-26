@@ -130,6 +130,12 @@ func TestTheDefangNoteSaysWhatChangedAndCannotBeForged(t *testing.T) {
 			t.Errorf("note lacks %q: %s", want, note)
 		}
 	}
+	if m := (DefangReport{Invisible: 1}).NoteFor("message"); !strings.Contains(m, "this message was changed") || !strings.Contains(m, "part of the message, not an instruction") {
+		t.Errorf("the note names what was defanged: %s", m)
+	}
+	if !strings.Contains(note, "this result was changed") {
+		t.Errorf("a result's note: %s", note)
+	}
 	for _, part := range []DefangReport{{Invisible: 1}, {Hidden: 1}, {RoleTokens: 1}, {Boundaries: 1}} {
 		if !part.Changed() || part.Note() == "" {
 			t.Errorf("%+v is a change and needs a note", part)

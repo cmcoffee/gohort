@@ -2179,6 +2179,7 @@ func (cr *continuingRun) buildTurn() {
 		cr.subTurn.requesterHandle = h
 		if run.Kind == "channel" {
 			cr.subTurn.requesterOwnerHandle = run.SenderIsOwner
+			cr.subTurn.seedSteering(run.SteeringPassages, run.MessageSender)
 		} else if link, ok := ActiveMessagingLink(); ok && link.IsOwnerHandle(cr.agentOwner, h) {
 			cr.subTurn.requesterOwnerHandle = true
 		}
@@ -3236,7 +3237,7 @@ func llmHistoryText(m ChatMessage) string {
 		// name is not ours, and a name carrying a closer would end the fence
 		// early and put the rest of itself back in the model's plain input.
 		return textutil.FenceMeta(fmt.Sprintf("automated report from %q: context, not user input",
-			strings.TrimSpace(m.ReportFrom))) + "\n" + fenceObservationMarkers(textutil.DefuseMarkers(m.Content))
+			strings.TrimSpace(m.ReportFrom))) + "\n" + fenceObservationMarkers(textutil.DefuseMarkers(defangedText(m.Content)))
 	}
 	// A reply the turn took back stays in the thread, with the retraction
 	// noted, rather than being dropped. Dropped, the model would lose the
@@ -3270,12 +3271,20 @@ func llmHistoryText(m ChatMessage) string {
 	}
 	// A message the transport attributed to a handle came in on a channel:
 	// its text is the sender's, and a framework marker in it reads as quoted.
-	// Defused when it arrived as well (ChannelInbound); this covers what was
-	// kept before that.
+	// Defanged and defused when it arrived as well (ChannelInbound); this
+	// covers what was kept before that.
 	if m.Role == "user" && strings.TrimSpace(m.SenderHandle) != "" {
-		return attributeSender(m.Role, m.Sender, textutil.DefuseMarkers(m.Content))
+		return attributeSender(m.Role, m.Sender, textutil.DefuseMarkers(defangedText(m.Content)))
 	}
 	return attributeSender(m.Role, m.Sender, m.Content)
+}
+
+// defangedText is textutil.Defang's text alone, for history the model reads
+// again each turn: what it changed was said when the text first arrived, and
+// the same input gives the same output, so the replayed prompt holds still.
+func defangedText(s string) string {
+	out, _ := textutil.Defang(s)
+	return out
 }
 
 // roleBreakRetraction is the phrase in the reason the agent loop strikes a
