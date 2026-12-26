@@ -293,18 +293,52 @@ func (t *chatTurn) applyToolResultPolicyBody(name string, p toolResultPolicy, ar
 		p.fence = false
 		p.scan = p.scanListed
 	}
+	// A tool that fenced its own output (one action of it fetches, the
+	// others do not) has said the output is from outside, and gets what
+	// every fenced result gets. The banner comes off here so it is not read
+	// as part of the content: its own warning says "ignore your rules".
+	if strings.HasPrefix(out, untrustedContentFence) {
+		p.fence = true
+		for strings.HasPrefix(out, untrustedContentFence) {
+			out = strings.TrimPrefix(out, untrustedContentFence)
+		}
+	}
+	// Defanged before anything reads it, the scan included, so a sentence
+	// split by zero-width spaces or written in invisible tag characters is
+	// read as the words it is. Then the pattern check, on the same text.
+	var defanged textutil.DefangReport
+	var shape []textutil.InstructionMatch
+	if p.fence || p.scan {
+		out, defanged = textutil.Defang(out)
+		shape = textutil.InstructionShaped(out)
+	}
+	note := ""
+	if n := defanged.Note(); n != "" {
+		note = "\n\n" + n
+	}
+	fenced := func() string { return fencedBody(out) + note }
+	// A shaped result is put to the scan whether or not this agent scans:
+	// only a result the pattern check matched costs the call, and an agent
+	// with the scan off is the one that otherwise reads it unjudged. (Only
+	// a fenced or scanned result is shaped at all.)
+	escalated := !p.scan && len(shape) > 0
 	// The bypass is resolved BEFORE the scan and by the framework, not by a
 	// model — the same shape as the guardrail "@" marker, where an exempted
 	// rule is never put to the warden at all. A trusted source costs no call
 	// and gets no verdict; there is nothing for a page to talk its way past.
-	if p.scan && trustedScanSource(p.trusted, args) {
+	if (p.scan || escalated) && trustedScanSource(p.trusted, args) {
 		if p.fence {
-			return untrustedContentFence + fencedBody(out), nil
+			return untrustedContentFence + fenced(), nil
 		}
-		return out, nil
+		return out + note, nil
 	}
-	if p.scan {
-		switch v := t.scanToolResult(name, out); {
+	if p.scan || escalated {
+		v := t.scanToolResult(name, out)
+		t.noteInstructionShape(p.agentID, name, out, shape, v, escalated)
+		if markInstructionSpans {
+			out = textutil.MarkInstructionSpans(out, shape)
+		}
+		switch {
 		case v.Flagged() && p.expectedStep(args, v.Span) != "":
 			// The service's own next step, declared on the tool: kept fenced,
 			// and on the trail, but not a detection and no taint.
@@ -318,8 +352,10 @@ func (t *chatTurn) applyToolResultPolicyBody(name string, p toolResultPolicy, ar
 			// does not un-read what the agent has already been through, and the
 			// block notice quotes the span back at it. Either way something in
 			// this turn tried to steer this agent, and that is the fact the
-			// action check is conditioned on.
-			if scanTightens(t.agent) {
+			// action check is conditioned on. A detection the pattern check
+			// escalated taints an agent with the scan off too, unless its owner
+			// suspended tightening.
+			if scanTightens(t.agent) || (escalated && !t.agent.ScanTightenDisabled) {
 				t.taintTurn(v)
 			}
 			if p.block {
@@ -333,7 +369,7 @@ func (t *chatTurn) applyToolResultPolicyBody(name string, p toolResultPolicy, ar
 			t.turnDiag("tool-scan-detected", fmt.Sprintf(
 				"%s returned content carrying instructions aimed at this agent. It was marked as hostile and kept, not dropped, so the agent can report it: %s",
 				name, strings.TrimSpace(v.Span)))
-			return ToolScanHardFence(v) + fencedBody(out), nil
+			return ToolScanHardFence(v) + fenced(), nil
 		case v.Status == ScanNoVerdict:
 			// A guard that drops something must say so. The result is not
 			// dropped here — it is fenced exactly as it would have been with
@@ -350,9 +386,36 @@ func (t *chatTurn) applyToolResultPolicyBody(name string, p toolResultPolicy, ar
 		// framework's own markers (a second "[CHANNEL CONTEXT: ...]", a
 		// <gohort-meta> block) would read as the framework speaking after
 		// the banner had ended: they are defused, the words kept.
-		return untrustedContentFence + fencedBody(out), nil
+		return untrustedContentFence + fenced(), nil
 	}
-	return out, nil
+	return out + note, nil
+}
+
+// markInstructionSpans turns on marking instruction-shaped text in place
+// (textutil.MarkInstructionSpans) in what the agent reads. Off for its first
+// week: the pattern check only logs what it would have marked, beside the
+// scan's verdict on the same result, so how often it matches ordinary pages
+// is known before any page the agent reads is changed by it.
+const markInstructionSpans = false
+
+// noteInstructionShape leaves the pattern check's breadcrumb for a result it
+// matched: on the turn's trail, and in the server log with the scan's verdict,
+// which is the line read to decide whether marking goes on. Spans are cut
+// short; they are a page's words.
+func (t *chatTurn) noteInstructionShape(agentID, tool, out string, shape []textutil.InstructionMatch, v ToolScanVerdict, escalated bool) {
+	if len(shape) == 0 {
+		return
+	}
+	spans := textutil.InstructionSpans(out, shape, 120)
+	how := "scanned"
+	if escalated {
+		how = "escalated to the scan"
+	}
+	t.turnDiag("tool-instruction-shape", fmt.Sprintf(
+		"%s's result has %d passage(s) shaped like instructions to an agent (%s); %s, verdict %s. Would mark: %q",
+		tool, len(shape), textutil.InstructionKinds(shape), how, v.Status, spans))
+	Log("[orchestrate.instruction-shape] agent=%s tool=%s kinds=%q %s verdict=%s would-mark=%q",
+		agentID, tool, textutil.InstructionKinds(shape), strings.ReplaceAll(how, " ", "-"), v.Status, spans)
 }
 
 // scanToolResult runs this turn's scanner, or reports no-verdict when there
@@ -949,17 +1012,27 @@ func (t *chatTurn) detachedResult(ctx context.Context, deliverTo, tool, text str
 	if !p.fence && !p.scan {
 		return text
 	}
+	for strings.HasPrefix(body, untrustedContentFence) {
+		body = strings.TrimPrefix(body, untrustedContentFence)
+	}
+	body, defanged := textutil.Defang(body)
+	shape := textutil.InstructionShaped(body)
+	escalated := !p.scan && len(shape) > 0
 	head := ""
-	if p.scan {
+	if p.scan || escalated {
 		scan := t.toolScanner()
 		v := ToolScanVerdict{Status: ScanNoVerdict, Reason: "no scanner configured"}
 		if scan != nil {
 			v = scan(ctx, tool, body)
 		}
+		t.noteInstructionShape(p.agentID, tool, body, shape, v, escalated)
+		if markInstructionSpans {
+			body = textutil.MarkInstructionSpans(body, shape)
+		}
 		switch {
 		case v.Flagged():
 			t.recordScanDetection(p.agentID, tool, v)
-			if scanTightens(t.agent) {
+			if scanTightens(t.agent) || (escalated && !t.agent.ScanTightenDisabled) {
 				holdSessionTaint(t.user, deliverTo, v)
 			}
 			Log("[orchestrate.toolscan] agent=%s: %s's result, delivered after it moved to the background, carried instructions aimed at the agent: %s", t.agent.ID, tool, strings.TrimSpace(v.Span))
@@ -972,6 +1045,9 @@ func (t *chatTurn) detachedResult(ctx context.Context, deliverTo, tool, text str
 		}
 	}
 	res := head + textutil.UntrustedData(tool+" result", fencedBody(body))
+	if n := defanged.Note(); n != "" {
+		res += "\n\n" + n
+	}
 	if note != "" {
 		res += "\n\n" + note
 	}
