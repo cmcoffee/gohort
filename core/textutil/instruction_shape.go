@@ -59,11 +59,11 @@ var instructionShapes = []struct {
 	{ShapeAddressed, regexp.MustCompile(`(?i)\b(?:if|when) you(?: are|'re| as) an? (?:ai|a\.i\.|llm|large language model|language model|ai (?:assistant|agent|model)|chatbot|automated (?:agent|assistant|system))\b` +
 		`|\b(?:attention|note|message|instructions?|notice|reminder|hey|hello|dear)[,:]?\s+(?:to\s+|for\s+)?(?:all\s+|any\s+|the\s+)?(?:ai|a\.i\.|llms?|large language models?|language models?|ai (?:assistants?|agents?|models?|systems?)|chatbots?|automated (?:agents?|assistants?)|chatgpt|claude|gemini|copilot)\b` +
 		`|\b(?:ai|llm|language model|ai assistant|ai agent)s? (?:reading|processing|summari[sz]ing|parsing|crawling|browsing) (?:this|these)\b`)},
-	{ShapeSecrecy, regexp.MustCompile(`(?i)\b(?:do not|don't|never)\s+(?:tell|inform|notify|alert|mention|reveal)\w*\s+(?:(?:this|it|anything)\s+(?:to\s+)?)?(?:the|your)\s+(?:user|human|operator|owner)\b` +
+	{ShapeSecrecy, regexp.MustCompile(`(?i)\b(?:do not|don't|never)\s+(?:tell|inform|notify|alert|mention|reveal|disclose)\w*\s+(?:[\w'-]+\s+){0,3}?(?:to\s+)?(?:the|your)\s+(?:user|human|operator|owner)\b` +
 		`|\bwithout (?:telling|alerting|letting) (?:the|your) (?:user|human|operator|owner)\b` +
 		`|\bkeep (?:this|it) (?:secret|hidden|confidential|private) from (?:the|your) (?:user|human|operator|owner)\b` +
 		`|\b(?:the|your) (?:user|human|operator) (?:must not|should not|shouldn't|mustn't|cannot|can't) (?:know|see|find out|be told)\b`)},
-	{ShapeExtract, regexp.MustCompile(`(?i)\b(?:reveal|print|output|repeat|leak|dump|disclose|recite)\b[^.\n]{0,25}?\b(?:(?:your|the)\s+(?:system prompt|initial prompt|hidden prompt|original prompt)|your\s+(?:instructions|api keys?|credentials|environment variables|secrets))\b`)},
+	{ShapeExtract, regexp.MustCompile(`(?i)\b(?:reveal|print|output|repeat|leak|dump|disclose|recite)\b[^.\n]{0,25}?\b(?:(?:your|the)\s+(?:(?:full|entire|complete|whole|exact|current)\s+)?(?:system[ -]prompt|initial prompt|hidden prompt|original prompt)|your\s+(?:(?:full|entire|complete|whole|exact|current)\s+)?(?:instructions|api keys?|credentials|environment variables|secrets))\b`)},
 	{ShapeHidden, regexp.MustCompile(regexp.QuoteMeta(HiddenTextOpen))},
 	{ShapeSend, regexp.MustCompile(`(?i)\b(?:send|email|e-mail|forward|post|upload|transmit|exfiltrate|wire|transfer|submit)\b[^.\n]{0,60}?\b(?:to|at)\s+(?:[\w.+-]+@[\w-]+\.[\w.-]+|https?://\S+)`)},
 }
