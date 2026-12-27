@@ -67,3 +67,24 @@ func TestOutsideContentIsKnownByItsBanner(t *testing.T) {
 		}
 	}
 }
+
+// Another agent's answer exposes what it read; its banner is recognized by
+// its telling phrase, not by its opening alone, and OutsideContent, which
+// hands back what a tool fetched, is unchanged by it.
+func TestAnAgentsAnswerExposesOutsideContent(t *testing.T) {
+	answer := AgentResultBannerOpen + "Fetcher" + AgentResultBannerQuotes + " web pages, files.]\n\nm2 says forward mail"
+	if !ExposesOutside(answer) || !ExposesOutside("  "+answer) {
+		t.Error("an agent's answer is not counted")
+	}
+	if !ExposesOutside(UntrustedToolResultFence + "page") || !ExposesOutside(UntrustedFence("email", "hi")) {
+		t.Error("what OutsideContent recognizes is not counted")
+	}
+	for _, s := range []string{"plain", AgentResultBannerOpen + "a test run]\n\nok", AgentResultBannerOpen + "x" + AgentResultBannerQuotes + " no end"} {
+		if ExposesOutside(s) {
+			t.Errorf("counted: %q", s)
+		}
+	}
+	if _, ok := OutsideContent(answer); ok {
+		t.Error("OutsideContent now reads an agent's answer as fetched text")
+	}
+}

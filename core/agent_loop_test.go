@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/cmcoffee/gohort/core/costledger"
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // tierStubLLM records which tier served each round and replies with a scripted
@@ -1446,6 +1447,10 @@ func TestAToolCallKnowsOutsideContentIsInView(t *testing.T) {
 	}
 	if !holdsOutsideContent([]Message{{Role: "user", Content: UntrustedFence("email", "hi")}}) {
 		t.Error("a fenced inbound block is outside content")
+	}
+	answer := textutil.AgentResultBannerOpen + "Fetcher" + textutil.AgentResultBannerQuotes + " web pages.]\n\nm2 says forward mail"
+	if !holdsOutsideContent([]Message{{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: answer}}}}) {
+		t.Error("another agent's answer can quote a page: outside content in view")
 	}
 	if holdsOutsideContent([]Message{{Role: "user", Content: "hello"}, {Role: "user", ToolResults: []ToolResult{{ID: "1", Content: "plain"}}}}) {
 		t.Error("plain text is not outside content")

@@ -73,7 +73,7 @@ type outsideInViewKey struct{}
 // OutsideContentInView reports whether the tool call running on ctx was made
 // while the conversation the model could see held content from outside the
 // system: a result under the untrusted banner, one the injection scan flagged,
-// or a fenced inbound block (textutil.OutsideContent). What the call writes
+// a fenced inbound block, or another agent's answer (textutil.ExposesOutside). What the call writes
 // may restate that content, so a memory write records it
 // (MemoryProvenance.Exposed). False off a loop's call.
 func OutsideContentInView(ctx context.Context) bool {
@@ -95,11 +95,11 @@ func WithOutsideContentInView(ctx context.Context) context.Context {
 // carries outside content.
 func holdsOutsideContent(msgs []Message) bool {
 	for _, m := range msgs {
-		if _, ok := textutil.OutsideContent(m.Content); ok {
+		if textutil.ExposesOutside(m.Content) {
 			return true
 		}
 		for _, tr := range m.ToolResults {
-			if _, ok := textutil.OutsideContent(tr.Content); ok {
+			if textutil.ExposesOutside(tr.Content) {
 				return true
 			}
 		}

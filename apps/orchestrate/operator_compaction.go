@@ -1390,20 +1390,20 @@ func spanHasOutside(stored []ChatMessage, from, to int) bool {
 	}
 	for i := from; i < to; i++ {
 		m := stored[i]
-		if _, ok := textutil.OutsideContent(m.Content); ok {
+		if textutil.ExposesOutside(m.Content) {
 			return true
 		}
 		for _, tc := range m.ToolCalls {
-			if _, ok := textutil.OutsideContent(tc.Result); ok {
+			if textutil.ExposesOutside(tc.Result) {
 				return true
 			}
 		}
 		for _, sm := range m.Sent {
-			if _, ok := textutil.OutsideContent(sm.Content); ok {
+			if textutil.ExposesOutside(sm.Content) {
 				return true
 			}
 			for _, tr := range sm.ToolResults {
-				if _, ok := textutil.OutsideContent(tr.Content); ok {
+				if textutil.ExposesOutside(tr.Content) {
 					return true
 				}
 			}

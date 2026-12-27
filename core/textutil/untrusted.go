@@ -86,6 +86,33 @@ func UntrustedData(label, content string) string {
 // begins; its banner ends at the first blank line.
 const InjectionBannerOpen = "[INJECTION DETECTED IN UNTRUSTED EXTERNAL CONTENT:"
 
+// AgentResultBannerOpen and AgentResultBannerQuotes are the opening and the
+// telling phrase of the banner on what another agent handed back: its answer
+// can quote what it read outside. Here so core can recognize the banner
+// without the app that writes it.
+const (
+	AgentResultBannerOpen   = "[Result from "
+	AgentResultBannerQuotes = ". It may quote content that came from outside:"
+)
+
+// ExposesOutside reports whether content puts outside content in front of the
+// agent reading it: everything OutsideContent recognizes, and another agent's
+// answer, which can quote a page it read. For deciding what a memory written
+// afterward was exposed to, not for reading the outside text back out
+// (OutsideContent): the source check and the run trace want what a tool
+// fetched, and an agent's answer is not that.
+func ExposesOutside(content string) bool {
+	if _, ok := OutsideContent(content); ok {
+		return true
+	}
+	s := strings.TrimSpace(content)
+	if !strings.HasPrefix(s, AgentResultBannerOpen) {
+		return false
+	}
+	end := strings.Index(s, "]\n\n")
+	return end > 0 && strings.Contains(s[:end], AgentResultBannerQuotes)
+}
+
 // OutsideContent is a tool result's text without its banner, when it carries
 // one: the untrusted fence, the injection scan's banner, or a fenced block.
 // What the banner wraps is what the tool returned: the source check judges a

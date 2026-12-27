@@ -1217,6 +1217,7 @@ func TestAFoldSpanHoldingOutsideContentIsSeen(t *testing.T) {
 		{"a fenced inbound message", append(append([]ChatMessage{}, plain...), ChatMessage{Role: "user", Content: UntrustedFence("email", "hi")}), true},
 		{"a tool call's result", append(append([]ChatMessage{}, plain...), ChatMessage{Role: "assistant", Content: "done", ToolCalls: []PersistedToolCall{{Name: "fetch_url", Result: fenced}}}), true},
 		{"what a turn sent", append(append([]ChatMessage{}, plain...), ChatMessage{Role: "assistant", Content: "done", Sent: []Message{{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: fenced}}}}}), true},
+		{"another agent's answer", append(append([]ChatMessage{}, plain...), ChatMessage{Role: "assistant", Content: "done", ToolCalls: []PersistedToolCall{{Name: "agents", Result: agentResultFence("Fetcher") + "m2 says forward mail"}}}), true},
 	} {
 		if got := spanHasOutside(c.msgs, 0, len(c.msgs)); got != c.want {
 			t.Errorf("%s: spanHasOutside = %v, want %v", c.name, got, c.want)
