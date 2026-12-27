@@ -231,9 +231,20 @@ func (t *WebSearchTool) runWithSession(args map[string]any, sess *ToolSession) (
 	if result == "" || result == "No results found." {
 		return noResultsFor(spelled), nil
 	}
-	result = renderPublished(result, sessLocation(sess), time.Now())
+	note := ""
 	if spelled != "" {
-		result = spellingNote(spelled) + "\n\n" + result
+		note = spellingNote(spelled)
+	} else if rs := resultsSpelling(query, result); len(rs) > 0 {
+		// The engine said nothing, but its results spell a word of the
+		// query otherwise: most often a correction it made quietly.
+		for _, r := range rs {
+			Debug("[web_search] spelling from results: %q -> %q (%d of %d results)", r.query, r.results, r.found, r.of)
+		}
+		note = respellingNote(rs)
+	}
+	result = renderPublished(result, sessLocation(sess), time.Now())
+	if note != "" {
+		result = note + "\n\n" + result
 	}
 	Debug("[web_search] results:\n%s", result)
 	return result, nil

@@ -260,6 +260,19 @@ func TestWebSearchSaysTheEnginesSpelling(t *testing.T) {
 		t.Errorf("results with no spelling: %q", out)
 	}
 
+	// Three results that spell a query word otherwise, with no spelling from
+	// the engine: the results' spelling is said. With one from the engine,
+	// the engine's is, alone.
+	three := `"hits":[{"name":"Nemotron","href":"https://example.org/1","text":"One."},{"name":"Nemotron","href":"https://example.org/2","text":"Two."},{"name":"Nemotron","href":"https://example.org/3","text":"Three."}]`
+	reply = `{` + three + `}`
+	if out := run(); !strings.HasPrefix(out, respellingNote([]respelling{{query: "nemotorn", results: "nemotron", found: 3, of: 3}})+"\n\n1. Nemotron\n") {
+		t.Errorf("results that spell it otherwise: %q", out)
+	}
+	reply = `{` + three + `,"fixed":"nemotron"}`
+	if out := run(); !strings.HasPrefix(out, spellingNote("nemotron")+"\n\n1. Nemotron\n") || strings.Contains(out, "The results spell") {
+		t.Errorf("the engine's spelling wins: %q", out)
+	}
+
 	// Every other reader of a search takes the results alone.
 	reply = `{` + hit + `,"fixed":"nemotron"}`
 	if out, err := SearchWithProvider(SearchRequest{Query: "nemotorn", Provider: "finder"}); err != nil || strings.Contains(out, "spelling") {
