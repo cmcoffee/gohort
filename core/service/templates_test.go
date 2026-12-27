@@ -1051,3 +1051,69 @@ func TestOptionsPathIsChecked(t *testing.T) {
 		t.Errorf("refused a good one: %v", err)
 	}
 }
+
+// Each search template reads its engine's own spelling of the query into
+// corrected: Brave's altered query, Google's spelling.correctedQuery and
+// SearXNG's first correction. SearchSpelled gives it beside the results,
+// found or not; Search gives the results alone, as it always did. An
+// engine that gives no spelling, or gives the query back in another case
+// or spacing, gives none.
+func TestTheSearchTemplatesReadTheEnginesSpelling(t *testing.T) {
+	world(t)
+	var reply string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(reply))
+	}))
+	defer srv.Close()
+	ctx := context.Background()
+	for _, c := range []struct{ id, results, spelling string }{
+		{"brave-search", `"web":{"results":[{"title":"A","url":"https://a.example/1","description":"One."}]}`, `"query":{"original":"nemotorn","altered":"nemotron"}`},
+		{"google-search", `"items":[{"title":"A","link":"https://a.example/1","snippet":"One."}]`, `"spelling":{"correctedQuery":"nemotron"}`},
+		{"searxng-search", `"results":[{"title":"A","url":"https://a.example/1","content":"One."}]`, `"corrections":["nemotron","nemotrons"]`},
+	} {
+		spec := templateSpec(t, c.id, srv.URL)
+		if err := validateSpec(t, spec); err != nil {
+			t.Fatalf("%s: %v", c.id, err)
+		}
+		install(t, c.id, spec)
+		conn, _ := GetConnector(RootDB, c.id)
+		SetConnectionConfig(RootDB, conn, map[string]string{"cx": "engine-1", "base_url": srv.URL})
+		reply = "{" + c.results + "," + c.spelling + "}"
+		out, spelled, err := SearchSpelled(ctx, c.id, "nemotorn")
+		if err != nil || spelled != "nemotron" || !strings.HasPrefix(out, "1. A\n   https://a.example/1\n   One.") {
+			t.Errorf("%s: %q %q %v", c.id, out, spelled, err)
+		}
+		if plain, err := Search(ctx, c.id, "nemotorn"); err != nil || plain != out {
+			t.Errorf("%s: Search gave %q %v, want the results alone", c.id, plain, err)
+		}
+		reply = "{" + c.spelling + "}"
+		if out, spelled, err := SearchSpelled(ctx, c.id, "nemotorn"); err != nil || out != "No results found." || spelled != "nemotron" {
+			t.Errorf("%s with no results: %q %q %v", c.id, out, spelled, err)
+		}
+		reply = "{" + c.results + "}"
+		if _, spelled, err := SearchSpelled(ctx, c.id, "nemotorn"); err != nil || spelled != "" {
+			t.Errorf("%s with no spelling: %q %v", c.id, spelled, err)
+		}
+		reply = "{" + c.results + "," + c.spelling + "}"
+		if _, spelled, err := SearchSpelled(ctx, c.id, "  NEMOTRON "); err != nil || spelled != "" {
+			t.Errorf("%s given the query back: %q %v", c.id, spelled, err)
+		}
+	}
+}
+
+// The engine's spelling is said on one line, and no longer than a query.
+func TestAnEnginesSpellingIsOneShortLine(t *testing.T) {
+	if got := correctedSpelling("nemotorn  cascade", "  nemotron\n\tcascade "); got != "nemotron cascade" {
+		t.Errorf("spacing: %q", got)
+	}
+	if got := correctedSpelling("x", strings.Repeat("ab", 150)); len(got) != 200 {
+		t.Errorf("a long spelling is %d long, want 200", len(got))
+	}
+	if got := correctedSpelling("Nemotron  Cascade", "nemotron cascade"); got != "" {
+		t.Errorf("the query back: %q", got)
+	}
+	if got := correctedSpelling("x", " \n "); got != "" {
+		t.Errorf("a blank spelling: %q", got)
+	}
+}

@@ -63,6 +63,9 @@
                       "snippet": "content",
                       "published": "publishedDate"
                     }
+                  },
+                  "corrected": {
+                    "path": "corrections.0"
                   }
                 },
                 "defaults": {

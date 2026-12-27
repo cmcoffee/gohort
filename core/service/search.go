@@ -23,7 +23,8 @@ import (
 func init() {
 	sourcehooks.ConnectorSources = searchSources
 	sourcehooks.ConnectorSearch = func(ctx context.Context, name, query string) (string, error) {
-		return search(ctx, name, query, outbound.KindSource)
+		out, _, err := search(ctx, name, query, outbound.KindSource)
+		return out, err
 	}
 }
 

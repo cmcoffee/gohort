@@ -218,18 +218,42 @@ func (t *WebSearchTool) runWithSession(args map[string]any, sess *ToolSession) (
 	if sess != nil {
 		ctx = sess.Context()
 	}
-	result, err := SearchWithProvider(SearchRequest{
+	result, spelled, err := searchWithProvider(SearchRequest{
 		Query: query, Provider: provider, APIKey: cfg.APIKey, Endpoint: cfg.Endpoint, Source: cfg.Source,
 		Ctx: ctx,
 	})
 	// The operator's own searches are priced too. Recording only a peer's would
 	// make a shared key look like the peer was spending all of it.
 	recordSearchCost(cfg, provider)
-	if err == nil && result != "" && result != "No results found." {
-		result = renderPublished(result, sessLocation(sess), time.Now())
-		Debug("[web_search] results:\n%s", result)
+	if err != nil {
+		return result, err
 	}
-	return result, err
+	if result == "" || result == "No results found." {
+		return noResultsFor(spelled), nil
+	}
+	result = renderPublished(result, sessLocation(sess), time.Now())
+	if spelled != "" {
+		result = spellingNote(spelled) + "\n\n" + result
+	}
+	Debug("[web_search] results:\n%s", result)
+	return result, nil
+}
+
+// spellingNote says the spelling the engine gave for a query, its own and
+// not a guess: the agent passes it on, and the user says which they meant.
+// A model left to correct spellings itself "fixes" names it has not seen.
+func spellingNote(spelled string) string {
+	return fmt.Sprintf("The search engine gave a different spelling of this query: %q (these results may be for it). If the answer depends on the spelling, tell the user the spelling the engine gave and ask which they meant; do not swap it in yourself.", spelled)
+}
+
+// noResultsFor is what web_search says when a search finds nothing: with
+// the engine's spelling when it gave one, and otherwise that a misspelled
+// name is said to the user rather than guessed at.
+func noResultsFor(spelled string) string {
+	if spelled != "" {
+		return "No results found. " + spellingNote(spelled)
+	}
+	return "No results found. If a name or word in the query may be misspelled, tell the user and ask which they meant rather than guessing a spelling."
 }
 
 // sessLocation is the zone of the user a tool runs for, the deployment's
@@ -1025,6 +1049,13 @@ func isBinaryMime(mime string) bool {
 // SearchWithProvider runs a search query using a specific provider.
 // This is exported so callers can run cross-provider searches.
 func SearchWithProvider(req SearchRequest) (string, error) {
+	out, _, err := searchWithProvider(req)
+	return out, err
+}
+
+// searchWithProvider is SearchWithProvider, and the spelling the engine
+// gave for the query (a search connector's corrected), "" for none.
+func searchWithProvider(req SearchRequest) (string, string, error) {
 	query, provider := req.Query, req.Provider
 	ctx := req.Ctx
 	if ctx == nil {
@@ -1036,7 +1067,7 @@ func SearchWithProvider(req SearchRequest) (string, error) {
 	} else {
 		Debug("[web_search] provider=%s query=%q", provider, query)
 	}
-	var result string
+	var result, spelled string
 	var err error
 	name, named := media.ChosenConnection(provider)
 	if named {
@@ -1053,23 +1084,23 @@ func SearchWithProvider(req SearchRequest) (string, error) {
 			dest = "the search lent by " + strings.TrimPrefix(req.Source, "peer:")
 		}
 		if refusal := outbound.CheckQuery(ctx, outbound.Query{Kind: outbound.KindSearch, Dest: dest, Text: query}); refusal != "" {
-			return "", errors.New(refusal)
+			return "", "", errors.New(refusal)
 		}
 	}
 	switch {
 	case provider == "none":
-		return "", fmt.Errorf("web search is disabled: an admin turns it on under Admin > Services > Web Search")
+		return "", "", fmt.Errorf("web search is disabled: an admin turns it on under Admin > Services > Web Search")
 	case provider == "duckduckgo":
 		result, err = searchDuckDuckGo(query)
 	case named:
 		// A service connector that searches (core/service, web.search),
 		// chosen under Web Search: it counts and prices its own calls.
-		result, err = service.Search(ctx, name, query)
+		result, spelled, err = service.SearchSpelled(ctx, name, query)
 	case provider == "searxng" && strings.HasPrefix(req.Source, "peer:"):
 		// A peer lends its search in SearXNG's shape (ResolveSearchProvider).
 		result, err = searchPeer(req)
 	default:
-		return "", fmt.Errorf("web search is set to %q, which is not an engine here: choose one under Admin > Services > Web Search, or add a connector that searches from a template (Brave, Serper, Tavily, Google Programmable Search, SearXNG)", provider)
+		return "", "", fmt.Errorf("web search is set to %q, which is not an engine here: choose one under Admin > Services > Web Search, or add a connector that searches from a template (Brave, Serper, Tavily, Google Programmable Search, SearXNG)", provider)
 	}
 	if err != nil {
 		Debug("[web_search] error: %s", err)
@@ -1085,7 +1116,7 @@ func SearchWithProvider(req SearchRequest) (string, error) {
 	// consumed a request slot. Only true cache hits (which never
 	// reach SearchWithProvider) skip the count.
 	ProcessUsage().AddSearchCall()
-	return result, err
+	return result, spelled, err
 }
 
 // CrossProviderSearch runs a search query using the configured provider.

@@ -437,12 +437,15 @@ func init() {
 		units: func(map[string]any, Result) float64 { return 1 },
 	})
 	// web.search is a search engine: results are a list of objects with a
-	// title, a url and a snippet, and when the engine says, published. A search can find nothing; its test, of a
+	// title, a url and a snippet, and when the engine says, published.
+	// corrected is the engine's own spelling of the query (Google's "did
+	// you mean", Brave's altered query), so the agent can say so rather
+	// than guess at a spelling itself. A search can find nothing; its test, of a
 	// phrase every engine knows, must find something, which is what proves
 	// a spec reads the results from the right place.
 	register(Contract{
 		Name:   "web.search",
-		About:  "A search of the web. results is a list of objects: title, url and snippet, and published when the engine says when a page was published.",
+		About:  "A search of the web. results is a list of objects: title, url and snippet, and published when the engine says when a page was published. corrected, when the engine gives one, is the spelling it suggested for the query or searched instead.",
 		Checks: "results is a list, and every url in it is an http or https address. The test, a search for a common phrase, must find at least one.",
 		Where:  "Admin > Services > Web Search: \"Search with\"",
 		Gives:  "Web search",
@@ -450,7 +453,7 @@ func init() {
 			{Name: "query", Type: TypeText, Required: true},
 			{Name: "count", Type: TypeNumber},
 		},
-		Outputs: []Port{{Name: "results", Type: TypeJSON, Required: true}},
+		Outputs: []Port{{Name: "results", Type: TypeJSON, Required: true}, {Name: "corrected", Type: TypeText}},
 		Units:   []string{"search"},
 		Test:    map[string]any{"query": "open source software", "count": 3},
 		Check:   checkResults("results"),

@@ -64,6 +64,9 @@
                       "snippet": "description",
                       "published": "page_age|age"
                     }
+                  },
+                  "corrected": {
+                    "path": "query.altered"
                   }
                 },
                 "defaults": {

@@ -161,29 +161,38 @@ func addressIsInternal(raw string) bool {
 // results in the numbered shape every search provider gives the web_search
 // tool ("1. Title\n   URL\n   Snippet"), or "No results found."
 func Search(ctx context.Context, name, query string) (string, error) {
+	out, _, err := search(ctx, name, query, outbound.KindSearch)
+	return out, err
+}
+
+// SearchSpelled is Search, and the spelling the engine gave for the query
+// when it gave one (corrected): "" when it gave none or the same words.
+// Only the agent's web_search says it; every other reader takes results.
+func SearchSpelled(ctx context.Context, name, query string) (string, string, error) {
 	return search(ctx, name, query, outbound.KindSearch)
 }
 
 // search is Search, the query checked first (core/outbound) as kind: one
 // that names ctx's private work is watched or refused unless the connector's
 // address is inside the deployment, where it is not leaving at all.
-func search(ctx context.Context, name, query, kind string) (string, error) {
+func search(ctx context.Context, name, query, kind string) (string, string, error) {
 	if refusal := outbound.CheckQuery(ctx, outbound.Query{
 		Kind: kind, Dest: name, Text: query,
 		Internal: func() bool { return addressIsInternal(Address(name)) },
 	}); refusal != "" {
-		return "", errors.New(refusal)
+		return "", "", errors.New(refusal)
 	}
 	res, err := Call(ctx, nil, name, "web.search", map[string]any{"query": query})
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
 	rs, err := SearchResults(res)
 	if err != nil {
-		return "", err
+		return "", "", err
 	}
+	spelled := correctedSpelling(query, res["corrected"].Text)
 	if len(rs) == 0 {
-		return "No results found.", nil
+		return "No results found.", spelled, nil
 	}
 	// No more than the spec asks for: an engine that takes no count (SearXNG)
 	// answers with every result it has.
@@ -202,7 +211,21 @@ func search(ctx context.Context, name, query, kind string) (string, error) {
 			b.WriteString("\n   " + s)
 		}
 	}
-	return MarkUnopenable(b.String()), nil
+	return MarkUnopenable(b.String()), spelled, nil
+}
+
+// correctedSpelling is the engine's spelling of query, on one line and no
+// longer than a query is: "" when it gave none, or gave the query back
+// (the same words, whatever their case or spacing).
+func correctedSpelling(query, corrected string) string {
+	c := strings.Join(strings.Fields(corrected), " ")
+	if strings.EqualFold(c, strings.Join(strings.Fields(query), " ")) {
+		return ""
+	}
+	if r := []rune(c); len(r) > 200 {
+		c = string(r[:200])
+	}
+	return c
 }
 
 // ImageSearch finds pictures with the service connector named name, no more

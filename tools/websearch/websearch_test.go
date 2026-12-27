@@ -195,3 +195,77 @@ func TestAFetchedFeedIsReadAsText(t *testing.T) {
 		}
 	}
 }
+
+// The agent's web_search says the engine's spelling of a query, ahead of
+// the results or after finding none, and asks the agent to put it to the
+// user, not swap it in. With no spelling, a search that finds nothing says
+// a misspelled name goes to the user rather than a guess. Results with no
+// spelling come back as they always did.
+func TestWebSearchSaysTheEnginesSpelling(t *testing.T) {
+	savedRoot, savedAuth, savedCfg := RootDB, AuthDB, LoadWebSearchConfigFunc
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	auth := &DBase{Store: kvlite.MemStore()}
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { RootDB, AuthDB, LoadWebSearchConfigFunc = savedRoot, savedAuth, savedCfg })
+	LoadWebSearchConfigFunc = func() WebSearchConfig { return WebSearchConfig{Provider: "finder"} }
+	var reply string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		w.Write([]byte(reply))
+	}))
+	defer srv.Close()
+	spec := `{"provider":{"transport":"http","base_url":"` + srv.URL + `","auth":{"none":true},
+		"operations":{"search":{"url":"/find?q={query}"}}},
+		"provides":[{"capability":"web.search","steps":[{"call":"search"}],
+		"output":{"results":{"path":"hits","fields":{"title":"name","url":"href","snippet":"text"}},"corrected":{"path":"fixed"}}}]}`
+	if err := SaveConnector(RootDB, Connector{Name: "finder", Kind: "service", Spec: []byte(spec)}); err != nil {
+		t.Fatal(err)
+	}
+	ApproveConnector(RootDB, "finder")
+	hit := `"hits":[{"name":"Nemotron","href":"https://example.org/n","text":"A model."}]`
+	tool := &WebSearchTool{}
+	run := func() string {
+		t.Helper()
+		out, err := tool.Run(map[string]any{"query": "nemotorn"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
+
+	reply = `{` + hit + `,"fixed":"nemotron"}`
+	out := run()
+	if want := spellingNote("nemotron") + "\n\n1. Nemotron\n   https://example.org/n\n   A model."; out != want {
+		t.Errorf("results with a spelling:\n%s\nwant\n%s", out, want)
+	}
+	if !strings.Contains(out, `"nemotron"`) || !strings.Contains(out, "tell the user") || !strings.Contains(out, "do not swap it in") {
+		t.Errorf("the note: %q", out)
+	}
+	if src := ParseSearchResults(out); len(src) != 1 || src[0].URL != "https://example.org/n" {
+		t.Errorf("the note hides the result from a reader: %+v", src)
+	}
+
+	reply = `{"fixed":"nemotron"}`
+	if out := run(); out != "No results found. "+spellingNote("nemotron") {
+		t.Errorf("no results with a spelling: %q", out)
+	}
+
+	reply = `{}`
+	if out := run(); !strings.HasPrefix(out, "No results found. ") || !strings.Contains(out, "misspelled") || !strings.Contains(out, "rather than guessing") {
+		t.Errorf("no results and no spelling: %q", out)
+	}
+
+	reply = `{` + hit + `}`
+	if out := run(); out != "1. Nemotron\n   https://example.org/n\n   A model." {
+		t.Errorf("results with no spelling: %q", out)
+	}
+
+	// Every other reader of a search takes the results alone.
+	reply = `{` + hit + `,"fixed":"nemotron"}`
+	if out, err := SearchWithProvider(SearchRequest{Query: "nemotorn", Provider: "finder"}); err != nil || strings.Contains(out, "spelling") {
+		t.Errorf("SearchWithProvider: %q %v", out, err)
+	}
+	if out, err := SearchWithProvider(SearchRequest{Query: "nemotorn", Provider: "finder"}); err != nil || out != "1. Nemotron\n   https://example.org/n\n   A model." {
+		t.Errorf("SearchWithProvider: %q %v", out, err)
+	}
+}
