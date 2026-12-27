@@ -608,9 +608,31 @@ func TestASlowLoadSaysWhatThePageBeforeHeld(t *testing.T) {
 	}
 }
 
+// A page that added elements in its last two seconds says where they went,
+// the three that took the most; a name is kept to one short line, and a
+// page that added nothing, or ran an older runtime, names nowhere.
+func TestASlowLoadSaysWhereThePageBeforesLastElementsWent(t *testing.T) {
+	var rep pageTimingReport
+	if err := json.Unmarshal([]byte(`{"html":101,"head":2605,"before":{"p":"/an-app/","e":7062,"o":456230,"l":true,"a":6396,"aw":[{"w":"div.ui-chat-messages","n":4100},{"w":"#rail\n","n":2000},{"w":"","n":200},{"w":"span","n":0},{"w":"`+strings.Repeat("y", 70)+`","n":90},{"w":"ul.more","n":6}]}}`), &rep); err != nil {
+		t.Fatal(err)
+	}
+	want := "added 6396 elements in its last 2s (most into div.ui-chat-messages 4100, #rail 2000, " + strings.Repeat("y", 48) + " 90)"
+	if got := rep.inPage(); !strings.Contains(got, want) {
+		t.Errorf("missing %q in: %s", want, got)
+	}
+	rep.Before.Added = 0
+	if got := rep.inPage(); strings.Contains(got, "most into") {
+		t.Errorf("a page that added nothing named where: %s", got)
+	}
+	rep.Before.Added, rep.Before.AddedWhere = 6396, nil
+	if got := rep.inPage(); strings.Contains(got, "most into") || !strings.Contains(got, "added 6396 elements in its last 2s") {
+		t.Errorf("an older runtime named where: %s", got)
+	}
+}
+
 // The dashboard forwards the page before's notes under the keys the report reads.
 func TestTheDashboardForwardsHowThePageBeforeWasLeft(t *testing.T) {
-	for _, want := range []string{"o:lp.open|0", "l:!!lp.loaded", "a:lp.added|0", "n:lp.anims==null?null:lp.anims|0", "s:lp.scrolled|0", "c:lp.cancelled==null?null:lp.cancelled|0", "cm:lp.cancelMs|0", "em:lp.emptyMs==null?null:lp.emptyMs|0", `h:lp.held&&typeof lp.held==="object"?lp.held:null`} {
+	for _, want := range []string{"o:lp.open|0", "l:!!lp.loaded", "a:lp.added|0", "aw:Array.isArray(lp.addedWhere)?lp.addedWhere.slice(0,3):null", "n:lp.anims==null?null:lp.anims|0", "s:lp.scrolled|0", "c:lp.cancelled==null?null:lp.cancelled|0", "cm:lp.cancelMs|0", "em:lp.emptyMs==null?null:lp.emptyMs|0", `h:lp.held&&typeof lp.held==="object"?lp.held:null`} {
 		if !strings.Contains(pageTimingScript, want) {
 			t.Errorf("the dashboard's report does not forward %q", want)
 		}

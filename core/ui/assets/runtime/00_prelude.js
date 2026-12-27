@@ -24,19 +24,22 @@
   // that could pile up while open: listeners on the window and document,
   // timers, observers, open event streams and requests waiting (heldCounter
   // below); a count that climbs with the time a page was open is the leak.
+  // A page that added most of itself in its last two seconds (a turn ended
+  // and a panel redrew) also says where those went: the element each batch
+  // was added into, by its id or its tag and first class, the three that
+  // took the most, so a redraw names the container that did it.
   (function() {
     var added = [], readHeld = null;
     try {
       new MutationObserver(function(list) {
-        var now = performance.now(), n = 0;
+        var now = performance.now();
         for (var i = 0; i < list.length; i++) {
-          var nodes = list[i].addedNodes;
+          var nodes = list[i].addedNodes, n = 0;
           for (var k = 0; k < nodes.length; k++) {
             if (nodes[k].nodeType === 1) n += 1 + nodes[k].getElementsByTagName('*').length;
           }
+          if (n) added.push([now, n, addedInto(list[i].target)]);
         }
-        if (!n) return;
-        added.push([now, n]);
         if (added.length > 256) added = added.filter(function(a) { return now - a[0] < 2000; });
       }).observe(document, {childList: true, subtree: true});
     } catch (e) {}
@@ -46,10 +49,15 @@
         for (var i = 0; i < frames.length; i++) {
           try { inFrames += frames[i].contentDocument.getElementsByTagName('*').length; } catch (e) {}
         }
-        var now = performance.now(), recent = 0;
+        var now = performance.now(), recent = 0, into = {};
         for (var a = 0; a < added.length; a++) {
-          if (now - added[a][0] < 2000) recent += added[a][1];
+          if (now - added[a][0] < 2000) {
+            recent += added[a][1];
+            into[added[a][2]] = (into[added[a][2]] || 0) + added[a][1];
+          }
         }
+        var where = Object.keys(into).sort(function(x, y) { return into[y] - into[x] || (x < y ? -1 : 1); })
+          .slice(0, 3).map(function(w) { return {w: w, n: into[w]}; });
         var anims, scrolled, cancelled, cancelMs;
         try {
           if (document.getAnimations) {
@@ -74,7 +82,7 @@
         var note = {path: location.pathname,
           elements: document.getElementsByTagName('*').length, frames: frames.length,
           inFrames: inFrames, open: Math.round(now), loaded: document.readyState === 'complete',
-          added: recent, anims: anims, scrolled: scrolled, cancelled: cancelled,
+          added: recent, addedWhere: where, anims: anims, scrolled: scrolled, cancelled: cancelled,
           cancelMs: cancelMs, held: held};
         if (!(ev && ev.persisted) && document.body) {
           try {
@@ -88,6 +96,15 @@
       } catch (e) {}
     });
     try { readHeld = heldCounter(window, document); } catch (e) {}
+
+    // addedInto names the element a batch was added into: its id, or its
+    // tag and first class, short; the document itself as "document".
+    function addedInto(t) {
+      if (!t || t.nodeType !== 1) return t && t.nodeType === 9 ? 'document' : '?';
+      if (t.id) return '#' + String(t.id).slice(0, 40);
+      var c = typeof t.className === 'string' ? t.className.trim().split(/\s+/)[0] : '';
+      return String(t.tagName || '?').toLowerCase() + (c ? '.' + c.slice(0, 40) : '');
+    }
   })();
 
   // heldCounter keeps count of what a page holds that could pile up while

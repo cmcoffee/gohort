@@ -62,6 +62,7 @@ check('it counts frames, and what a same-origin frame holds', got && got.frames 
 check('it keeps how long the page had been open', got && got.open === 4500, got);
 check('it keeps whether the page had finished loading', got && got.loaded === false, got);
 check('it counts only the elements added in its last two seconds', got && got.added === 40, got);
+check('a batch added into nothing it can name is counted under "?"', got && JSON.stringify(got.addedWhere) === JSON.stringify([{w: '?', n: 40}]), got && got.addedWhere);
 document.readyState = 'complete';
 listener();
 got = JSON.parse(stored['ui-left-page'] || 'null');
@@ -145,5 +146,46 @@ delete stored['ui-left-page'];
 listener({persisted: true});
 got = JSON.parse(stored['ui-left-page'] || 'null');
 check('a count that fails still leaves the note', got && got.elements === 1200 && got.held === undefined, got);
+
+// Where the last two seconds' elements went: the element each batch was
+// added into, by its id or its tag and first class, the three that took the
+// most, most first.
+heldThrows = false;
+check('with nothing added lately, nowhere is named', got && got.addedWhere && got.addedWhere.length === 0, got);
+clock = 20000;
+observed([
+  {target: {nodeType: 1, id: 'rail', tagName: 'DIV', className: 'x'}, addedNodes: [node(99)]},
+  {target: {nodeType: 1, tagName: 'DIV', className: '  ui-chat-messages big'}, addedNodes: [node(299)]},
+  {target: {nodeType: 9}, addedNodes: [node(0)]},
+  {target: {nodeType: 1, tagName: 'SPAN', className: ''}, addedNodes: [node(4)]},
+]);
+observed([{target: {nodeType: 1, id: 'rail', tagName: 'DIV'}, addedNodes: [node(9), textNode]}]);
+clock = 20500;
+listener({persisted: true});
+got = JSON.parse(stored['ui-left-page'] || 'null');
+check('it adds up every batch of its last two seconds', got && got.added === 416, got);
+check('it says where they went, the most first, three at most',
+  got && JSON.stringify(got.addedWhere) === JSON.stringify([{w: 'div.ui-chat-messages', n: 300}, {w: '#rail', n: 110}, {w: 'span', n: 5}]), got && got.addedWhere);
+clock = 30000;
+observed([
+  {target: {nodeType: 1, tagName: 'svg', className: {baseVal: 'icon'}}, addedNodes: [node(1)]},
+  {target: {nodeType: 1, tagName: 'P', className: 'b'}, addedNodes: [node(1)]},
+  {target: {nodeType: 1, tagName: 'P', className: 'a'}, addedNodes: [node(1)]},
+  {target: {nodeType: 1, id: 'x'.repeat(60), tagName: 'DIV'}, addedNodes: [node(0)]},
+]);
+listener({persisted: true});
+got = JSON.parse(stored['ui-left-page'] || 'null');
+check('an element whose class is no string is named by its tag, and as many in two go by name',
+  got && JSON.stringify(got.addedWhere.map(function(a) { return a.w; })) === JSON.stringify(['p.a', 'p.b', 'svg']), got && got.addedWhere);
+clock = 33000;
+observed([{target: {nodeType: 1, id: 'x'.repeat(60), tagName: 'DIV'}, addedNodes: [node(5)]}]);
+listener({persisted: true});
+got = JSON.parse(stored['ui-left-page'] || 'null');
+clock = 36000;
+observed([{target: {nodeType: 9}, addedNodes: [node(2)]}]);
+listener({persisted: true});
+var doc = JSON.parse(stored['ui-left-page'] || 'null');
+check('elements added into the document itself are said to be', doc && doc.addedWhere.length === 1 && doc.addedWhere[0].w === 'document' && doc.addedWhere[0].n === 3, doc && doc.addedWhere);
+check('a long name is cut short', got && got.addedWhere.length === 1 && got.addedWhere[0].w === '#' + 'x'.repeat(40), got && got.addedWhere);
 
 if (fail) { console.log(fail + ' FAIL'); process.exit(1); }
