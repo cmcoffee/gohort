@@ -328,7 +328,7 @@ func (t *chatTurn) agentsRunMachineActionFor(card toolCard, args map[string]any)
 	}
 	// Cancellable: the ctx it hands back is what the walk runs under, so Stop
 	// and Cancel reach this machine instead of reporting success at nothing.
-	ctx, liveRun := t.app.runsRegistry().CreateCancellable(t.ctx, t.user, "", "")
+	ctx, liveRun := t.app.runsRegistry().CreateCancellable(t.handOffCtx(t.ctx), t.user, "", "")
 	ctx = withToolCard(ctx, card) // its stages report on the dispatching call's card
 	liveRun.Describe("machine", machineRunLabel(t, def), truncateObs(msg, 100)).
 		Parent(parentRunFromCtx(t.ctx))
@@ -377,7 +377,7 @@ func (t *chatTurn) runDetachedMachine(d *ToolSession, def MachineDef, msg string
 	// the turn that handed this off ended, and a warden call on a dead context
 	// fails the check instead of running it. What the turn's context carried
 	// that binds the work is put back on it (carryHandOff).
-	ctx := carryHandOff(t.ctx, d.Context())
+	ctx := carryHandOff(t.handOffCtx(t.ctx), d.Context())
 	if err := t.guardMachineInput(ctx, def, msg); err != nil {
 		return "", err
 	}

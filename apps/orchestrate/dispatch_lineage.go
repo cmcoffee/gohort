@@ -20,6 +20,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
@@ -75,10 +76,44 @@ func carryHandOff(from, to context.Context) context.Context {
 	to = carryNonOwnerRequester(from, to)
 	to = carryAppReach(from, to)
 	to = carryDispatchLineage(from, to)
+	to = withHandOffTaint(to, handOffTaintFrom(from))
 	if isUnattended(from) {
 		to = withUnattended(to)
 	}
 	return to
+}
+
+type handOffTaintKey struct{}
+
+// withHandOffTaint marks ctx as handed over by a turn that read content
+// carrying instructions aimed at it: notes are what that content asked
+// (the turn's flagged passages), added to any ctx already carries, once
+// each. The run it starts takes them on (adoptHandOffTaint), so a brief
+// written from a poisoned page is judged as one: the taint stayed on the
+// turn that read it, and the agent it handed work to started clean.
+func withHandOffTaint(ctx context.Context, notes []string) context.Context {
+	if len(notes) == 0 {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	all := handOffTaintFrom(ctx)
+	for _, n := range notes {
+		if n = strings.TrimSpace(n); n != "" && !containsString(all, n) {
+			all = append(all, n)
+		}
+	}
+	return context.WithValue(ctx, handOffTaintKey{}, all)
+}
+
+// handOffTaintFrom is the taint ctx carries from the turns above, or none.
+func handOffTaintFrom(ctx context.Context) []string {
+	if ctx == nil {
+		return nil
+	}
+	notes, _ := ctx.Value(handOffTaintKey{}).([]string)
+	return append([]string(nil), notes...)
 }
 
 // carryAppReach puts from's app credential rules on to (core/appreach): an

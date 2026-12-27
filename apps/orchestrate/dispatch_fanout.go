@@ -446,7 +446,7 @@ func (fo *fanOut) runDetached(d *ToolSession) string {
 		}
 		thread := fanThreadID(base, fo.itemThread(i))
 		defer deleteChatSession(t.udb, fo.target.ID, thread)
-		res, err := t.app.RunAgentSyncContinuingRich(withFanItem(carryHandOff(t.ctx, ctx)), AgentSyncRun{
+		res, err := t.app.RunAgentSyncContinuingRich(withFanItem(carryHandOff(t.handOffCtx(t.ctx), ctx)), AgentSyncRun{
 			AgentOwner: t.user, RuntimeUser: t.user, AgentKey: fo.target.ID,
 			SubSessionID: thread, MessageSender: t.agent.Name,
 			DeliverySessionID: d.DeliverySession(),

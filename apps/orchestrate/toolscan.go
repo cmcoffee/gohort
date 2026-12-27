@@ -1556,6 +1556,55 @@ func (t *chatTurn) requestWithoutTaint() string {
 	return req
 }
 
+// taintNotes is a copy of what this turn has been told to do by content it
+// read, the conversation's held detections included.
+func (t *chatTurn) taintNotes() []string {
+	if t == nil {
+		return nil
+	}
+	t.scanMu.Lock()
+	defer t.scanMu.Unlock()
+	t.adoptSessionTaintLocked()
+	return append([]string(nil), t.scanTaint...)
+}
+
+// handOffCtx is ctx carrying this turn's taint, as it stands, to a run this
+// turn hands work to (withHandOffTaint).
+func (t *chatTurn) handOffCtx(ctx context.Context) context.Context {
+	return withHandOffTaint(ctx, t.taintNotes())
+}
+
+// adoptHandOffTaint takes on the taint the turn that handed this run over
+// carried (handOffCtx), as that turn's own: what the content it read asked
+// is what this run's consequential actions are judged against, and the
+// passages are taken out of the brief before the judge reads it as the
+// request (requestWithoutTaint). Like a non-owner's steering, it taints
+// only where tightening is on (taintChecksActions), and leaves the
+// breadcrumb either way.
+func (t *chatTurn) adoptHandOffTaint() {
+	if t == nil {
+		return
+	}
+	notes := handOffTaintFrom(t.ctx)
+	if len(notes) == 0 {
+		return
+	}
+	tainted := taintChecksActions(t.agent)
+	if tainted {
+		for _, n := range notes {
+			t.taintTurn(ToolScanVerdict{Status: ScanFlagged, Span: n})
+		}
+	}
+	spans := make([]string, 0, len(notes))
+	for _, n := range notes {
+		spans = append(spans, textutil.Clip(strings.Join(strings.Fields(n), " "), 160))
+	}
+	t.turnDiag("hand-off-taint", fmt.Sprintf(
+		"Handed over by an agent whose turn read content carrying instructions aimed at it (%d passage(s)); tainted=%v: %q",
+		len(notes), tainted, spans))
+	Log("[orchestrate.instruction-shape] agent=%s handed-off taint passages=%d tainted=%v spans=%q", t.agent.ID, len(notes), tainted, spans)
+}
+
 // seedSteering taints a channel turn with what the pattern check found in a
 // message from someone who is not the owner (channelSteeringPassages), and
 // leaves the breadcrumb: on the trail, and in the server log beside the

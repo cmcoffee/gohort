@@ -1600,7 +1600,7 @@ func (ar *agentsRun) buildTurn() {
 		// The caller's ctx, so NetworkConnector propagates, stamped with
 		// this run's lineage so a delegate or detached run from inside it
 		// keeps counting (dispatch_lineage.go).
-		ctx: withDispatchLineage(t.ctx,
+		ctx: withDispatchLineage(t.handOffCtx(t.ctx),
 			append(append(append([]string(nil), t.dispatchChain...), t.agent.ID), ar.target.ID), t.originAuthority()),
 		topic:   t.resolveTopic(),
 		network: t.network,
@@ -1639,6 +1639,7 @@ func (ar *agentsRun) buildTurn() {
 	// holds no custom tools, so the sub-agent got an empty pool while the same
 	// target reached by external dispatch got the real one.
 	ar.subTurn.intentText = ar.msg // Tier-1 tool elevation matches against the dispatch brief
+	ar.subTurn.adoptHandOffTaint()
 	ar.subTurn.noteAuthoringWithheld(ar.authoringWithheld)
 	// The app, pipeline and machine managers, built on this sub-turn so they
 	// carry the sending agent's limits (authoring_primitives.go).
@@ -2241,7 +2242,7 @@ func (t *chatTurn) agentsDispatchPolicy(allowRun bool) DetachPolicy {
 			// The detached session's context is its own, so what the hand-off
 			// owes is carried across by hand: a non-owner's request stays one
 			// (authoring_requester.go), and the chain above still binds it.
-			runCtx := carryHandOff(t.ctx, d.Context())
+			runCtx := carryHandOff(t.handOffCtx(t.ctx), d.Context())
 			// What it was handed, resolved against what the turn held.
 			handed, handedNote, herr := handOut(d, t.agent.Name, stringSliceFromArgs(args, "attach"))
 			if herr != nil {

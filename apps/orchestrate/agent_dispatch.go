@@ -533,6 +533,8 @@ func (T *OrchestrateApp) buildDispatchTurnExtrasWithOwner(ctx context.Context, t
 	extra, customToolPrompt = subTurn.dispatchExtraTools(subSess, poolUser, poolDB)
 	extraTools = append(extraTools, extra...)
 	availableBlock = subTurn.dispatchContextBlocks()
+	// Taint handed over by the turn above (dispatch_lineage.go).
+	subTurn.adoptHandOffTaint()
 	return extraTools, availableBlock, customToolPrompt, subTurn
 }
 

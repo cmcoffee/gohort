@@ -345,7 +345,11 @@ func (t *chatTurn) pipelineStageDispatch() func(context.Context, string, string)
 	user := t.user
 	app := t.app
 	caller := t.agent
+	// The turn's taint as it stood when the pipeline was handed over: a value,
+	// like the rest, so the detached path carries it too.
+	taint := t.taintNotes()
 	return func(c context.Context, agentID, stageInput string) (string, error) {
+		c = withHandOffTaint(c, taint)
 		// What the TARGET accepts, the same question agents(run) asks of a
 		// direct dispatch. A pipeline is a second route to an agent, and a
 		// restriction that held only on the first one was a way around it:
@@ -459,7 +463,7 @@ func (t *chatTurn) runDetachedPipeline(d *ToolSession, def PipelineDef, msg stri
 	// fails the check instead of running it. Everything here that touches a
 	// model gets d.Context() for the same reason. What the turn's context
 	// carried that binds the work is put back on it (carryHandOff).
-	ctx := carryHandOff(t.ctx, d.Context())
+	ctx := carryHandOff(t.handOffCtx(t.ctx), d.Context())
 	if err := t.guardPipelineInput(ctx, def, msg); err != nil {
 		return "", err
 	}
