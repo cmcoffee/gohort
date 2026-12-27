@@ -223,13 +223,12 @@ func (t *chatTurn) computeDispatchableFleet() []AgentRecord {
 	// whole catalog for any agent with a materialized tool list (seed-chat
 	// after the first tool approval, every custom agent). The tool was
 	// present but the model never saw WHAT it could dispatch to, so it
-	// fell back to agents(action="list") or just didn't delegate. Gate
-	// only on the no-tools sentinel: an agent an admin set to zero tools
-	// genuinely shouldn't be told to delegate.
-	if isNoToolsSentinel(t.agent.AllowedTools) {
-		Debug("[orchestrate] available-agents: suppressed for agent=%q, no-tools sentinel (admin set zero tools)", t.agent.ID)
-		return nil
-	}
+	// fell back to agents(action="list") or just didn't delegate. The
+	// no-tools sentinel is no gate either: it takes away the OPTIONAL tools,
+	// and agents is a framework tool, there under it too. Gating on it hid
+	// the catalog from an agent with Allow all that held the tool (one made
+	// with only framework tools in its list, which heal to the sentinel).
+	// Whether an agent may delegate is its dispatch policy, below.
 	// Dispatch policy (see AgentRecord.DispatchMode / effectiveDispatchMode):
 	// all = any non-hidden; only = allowlist (explicit pick wins over Hidden);
 	// except = any non-hidden minus the list; none = nothing. Only count targets

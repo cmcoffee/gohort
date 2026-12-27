@@ -7,6 +7,7 @@ package orchestrate
 // the grant in both directions.
 
 import (
+	"slices"
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -103,5 +104,33 @@ func TestAllowNoneListsOwnSubAgents(t *testing.T) {
 			names = append(names, a.Name)
 		}
 		t.Fatalf("Allow none must list the agent's own sub-agent alone, got %v", names)
+	}
+}
+
+// An agent with no optional tools (the no-tools sentinel) still holds the
+// agents tool, a framework tool, so with Allow all it is shown the agents it
+// may call. One made with only framework tools in its list (remember,
+// recall) heals to the sentinel; hiding its catalog left it holding a
+// dispatch tool and told of no one. Allow none still lists no one else.
+func TestAnAgentWithNoOptionalToolsSeesItsAgents(t *testing.T) {
+	root := &DBase{Store: kvlite.MemStore()}
+	udb := UserDB(root, "u")
+	if _, err := saveAgent(udb, AgentRecord{Name: "Other", Owner: "u", OrchestratorPrompt: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	names := func(agent AgentRecord) []string {
+		turn := &chatTurn{agent: agent, udb: udb, user: "u", askVia: approveEveryChange}
+		var out []string
+		for _, a := range turn.computeDispatchableFleet() {
+			out = append(out, a.Name)
+		}
+		return out
+	}
+	none := []string{noToolsSentinel}
+	if got := names(AgentRecord{ID: "a1", Owner: "u", AllowedTools: none}); !slices.Contains(got, "Other") {
+		t.Errorf("no optional tools and Allow all: want Other listed, got %v", got)
+	}
+	if got := names(AgentRecord{ID: "a1", Owner: "u", AllowedTools: none, DispatchMode: dispatchNone}); len(got) != 0 {
+		t.Errorf("no optional tools and Allow none: want no one, got %v", got)
 	}
 }
