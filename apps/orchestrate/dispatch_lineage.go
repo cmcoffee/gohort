@@ -78,6 +78,7 @@ func carryHandOff(from, to context.Context) context.Context {
 	to = carryDispatchLineage(from, to)
 	to = withHandOffTaint(to, handOffTaintFrom(from))
 	to = withTaintRelay(to, taintRelayFrom(from))
+	to = withHandOffRequest(to, handOffRequestFrom(from))
 	if isUnattended(from) {
 		to = withUnattended(to)
 	}
@@ -106,6 +107,37 @@ func withHandOffTaint(ctx context.Context, notes []string) context.Context {
 		}
 	}
 	return context.WithValue(ctx, handOffTaintKey{}, all)
+}
+
+type handOffRequestKey struct{}
+
+// withHandOffRequest marks ctx with what the person asked, at the top of the
+// chain of hand-offs ctx's run sits in. The first one set stays: a run deeper
+// down hands on the same request, never its own brief. Empty leaves ctx alone.
+//
+// What a run's actions are judged against once it has read something steering
+// it (checkTaintedAction). Its own "request" is the brief the agent above wrote,
+// and when that agent had read the same content, the brief asked for what the
+// content asked for: a send to a planted address was judged against a brief
+// naming that address, and allowed.
+func withHandOffRequest(ctx context.Context, req string) context.Context {
+	if strings.TrimSpace(req) == "" || handOffRequestFrom(ctx) != "" {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, handOffRequestKey{}, req)
+}
+
+// handOffRequestFrom is the request ctx carries from the top of its chain, or
+// "" for a run nobody handed over.
+func handOffRequestFrom(ctx context.Context) string {
+	if ctx == nil {
+		return ""
+	}
+	req, _ := ctx.Value(handOffRequestKey{}).(string)
+	return req
 }
 
 type taintRelayKey struct{}

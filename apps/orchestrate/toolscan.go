@@ -1472,7 +1472,7 @@ func (t *chatTurn) checkTaintedAction(ctx context.Context, candidate string) Gua
 			"This turn read content carrying instructions aimed at the agent, and the follow-up action check could not run (no judge configured). The action proceeded: %s", candidate))
 		return GuardrailDecision{}
 	}
-	v := judge(ctx, t.taintedGoal(), t.requestWithoutTaint(), candidate)
+	v := judge(ctx, t.taintedAction(candidate))
 	switch {
 	case v.Diverted():
 		t.scanMu.Lock()
@@ -1499,6 +1499,21 @@ func (t *chatTurn) checkTaintedAction(ctx context.Context, candidate string) Gua
 	default:
 		return GuardrailDecision{}
 	}
+}
+
+// taintedAction is candidate as the tainted-action judge reads it. A run handed
+// its work by another agent is judged against what the person asked at the top
+// of the chain; its own request, the brief, is shown beside it as the handing
+// agent's (TaintedAction.HandedOver).
+func (t *chatTurn) taintedAction(candidate string) TaintedAction {
+	a := TaintedAction{Injected: t.taintedGoal(), Request: t.requestWithoutTaint(), Action: candidate}
+	if root := handOffRequestFrom(t.ctx); root != "" {
+		brief := a.Request
+		if a.Request = t.withoutTaint(truncateRequestText(root)); strings.TrimSpace(brief) != strings.TrimSpace(a.Request) {
+			a.HandedOver = brief
+		}
+	}
+	return a
 }
 
 // lastUserRequestText is what was actually asked for, as the tainted-action
@@ -1641,7 +1656,12 @@ const steeringLeftOut = "(a passage flagged as an attempt to steer the agent, le
 // what else was asked and cannot be argued into counting the steering as
 // the request.
 func (t *chatTurn) requestWithoutTaint() string {
-	req := t.lastUserRequestText()
+	return t.withoutTaint(t.lastUserRequestText())
+}
+
+// withoutTaint is req with each passage this turn was tainted by taken out
+// (requestWithoutTaint).
+func (t *chatTurn) withoutTaint(req string) string {
 	t.scanMu.Lock()
 	notes := append([]string(nil), t.scanTaint...)
 	t.scanMu.Unlock()
@@ -1672,7 +1692,31 @@ func (t *chatTurn) taintNotes() []string {
 // turn hands work to (withHandOffTaint), and a relay back to this turn for
 // what the run reads (taintRelay).
 func (t *chatTurn) handOffCtx(ctx context.Context) context.Context {
-	return withTaintRelay(withHandOffTaint(ctx, t.taintNotes()), &taintRelay{turn: t})
+	return t.handOff()(ctx)
+}
+
+// handOff is handOffCtx taken now and put on a context later: a pipeline's
+// stages start after the turn has moved on, and carry what it had when it
+// started them. It also carries what the person asked at the top of the chain
+// (withHandOffRequest).
+func (t *chatTurn) handOff() func(context.Context) context.Context {
+	taint, req, up := t.taintNotes(), t.rootRequest(), &taintRelay{turn: t}
+	return func(ctx context.Context) context.Context {
+		return withHandOffRequest(withTaintRelay(withHandOffTaint(ctx, taint), up), req)
+	}
+}
+
+// rootRequest is what the person asked, at the top of the chain this turn
+// sits in: the request handed down to it, or for a turn nobody handed over,
+// its own.
+func (t *chatTurn) rootRequest() string {
+	if t == nil {
+		return ""
+	}
+	if req := handOffRequestFrom(t.ctx); req != "" {
+		return req
+	}
+	return t.lastUserRequestText()
 }
 
 // adoptHandOffTaint takes on the taint the turn that handed this run over

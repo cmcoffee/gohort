@@ -194,7 +194,7 @@ func (T *OrchestrateApp) memSearchGrep(user string, udb Database, rec AgentRecor
 // few prefix checks rather than a format contract.
 func (T *OrchestrateApp) memSearchRecall(user string, udb Database, rec AgentRecord, q string) ([]memSearchItem, string) {
 	turn := &chatTurn{app: T, agent: rec, user: user, udb: udb}
-	rendered, err := turn.recallSearch(q, map[string]any{"k": float64(16)})
+	rendered, _, err := turn.recallSearch(q, map[string]any{"k": float64(16)})
 	if err != nil {
 		return nil, err.Error()
 	}
@@ -249,6 +249,11 @@ func parseRecallRendered(rendered string) []memSearchItem {
 			case "span":
 				cur.Note = "History is the immutable record of the conversation: not deletable."
 			}
+			continue
+		}
+		// The fence around a finding saved while reading outside content is
+		// for the model; the page shows the marker on the title instead.
+		if strings.HasPrefix(trimmed, "=== BEGIN UNTRUSTED: ") || strings.HasPrefix(trimmed, "=== END UNTRUSTED: ") {
 			continue
 		}
 		if trimmed != "" {

@@ -100,7 +100,7 @@ func TestRecallLayerSetPrunesGatedLayers(t *testing.T) {
 // must error explicitly — a plain "no matches" would read as a genuine miss.
 func TestRecallSearchDisabledLayerErrors(t *testing.T) {
 	ct := &chatTurn{agent: AgentRecord{DisableExplicit: true}}
-	if _, err := ct.recallSearch("anything", map[string]any{"layer": "pinned"}); err == nil {
+	if _, _, err := ct.recallSearch("anything", map[string]any{"layer": "pinned"}); err == nil {
 		t.Fatal("expected an error for a disabled layer, got nil")
 	}
 }

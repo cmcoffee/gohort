@@ -484,8 +484,9 @@ func (t *chatTurn) recallToolDef() AgentToolDef {
 			if query == "" {
 				return "", recallMissingQuery(args)
 			}
-			out, err := t.recallSearch(query, args)
+			out, leads, err := t.recallSearch(query, args)
 			t.noteIssuedRecallIDs(out)
+			t.takeRecalledLeads(leads)
 			return out, err
 		},
 	}
@@ -572,14 +573,16 @@ func recallPerLayerBudget(args map[string]any, layerCount int) int {
 // recallSearch fans out across every available layer, applies the shared
 // relevance floor, and renders one merged, provenance-tagged block. One embed
 // covers Reference + Knowledge (ChunkScopeAll, split by provenance); facts and
-// history run their own indexes.
-func (t *chatTurn) recallSearch(query string, args map[string]any) (string, error) {
+// history run their own indexes. leads is the text of each note shown that was
+// saved while reading outside content and names a destination or reads as an
+// instruction (OutsideLeadMarker), for the caller to take on as taint.
+func (t *chatTurn) recallSearch(query string, args map[string]any) (out string, leads []string, err error) {
 	layers := t.recallLayerSet(args)
 	if len(layers) == 0 {
 		// The caller named a layer this agent has disabled (e.g. layer=pinned
 		// with Explicit memory off). Say so instead of reporting a hollow
 		// "no matches" the model would read as a genuine miss.
-		return "", errors.New("that memory layer is disabled for this agent: omit `layer` to search the layers that are available")
+		return "", nil, errors.New("that memory layer is disabled for this agent: omit `layer` to search the layers that are available")
 	}
 	perLayer := recallPerLayerBudget(args, len(layers))
 	now := time.Now()
@@ -628,8 +631,12 @@ func (t *chatTurn) recallSearch(query string, args map[string]any) (string, erro
 				}
 				pinScores.add(SearchHit{Score: score, ReportID: "fact:" + f.ID, Title: f.Note}, "shown")
 				pinnedNotes = append(pinnedNotes, f.Note)
-				fmt.Fprintf(&b, "- [pinned] %s%s%s\n  id: fact:%s\n",
-					strings.TrimSpace(f.Note), factEntityNudge(ents, f.Note), FactStalenessNote(f, now), f.ID)
+				mark := OutsideLeadMarker(f.Exposed, f.Note)
+				if mark != "" {
+					leads = append(leads, f.Note)
+				}
+				fmt.Fprintf(&b, "- [pinned] %s%s%s%s\n  id: fact:%s\n",
+					strings.TrimSpace(f.Note), mark, factEntityNudge(ents, f.Note), FactStalenessNote(f, now), f.ID)
 			}
 			pinScores.emit()
 			sections = append(sections, strings.TrimRight(b.String(), "\n"))
@@ -692,6 +699,7 @@ func (t *chatTurn) recallSearch(query string, args map[string]any) (string, erro
 		if len(findings) > perLayer {
 			findings = findings[:perLayer]
 		}
+		leads = append(leads, findingLeads(findings)...)
 		if s := renderRecallChunks("finding", "mem", findings); s != "" {
 			sections = append(sections, s)
 		}
@@ -747,9 +755,47 @@ func (t *chatTurn) recallSearch(query string, args map[string]any) (string, erro
 	}
 
 	if len(sections) == 0 {
-		return recallNoMatchMessage(layers), nil
+		return recallNoMatchMessage(layers), leads, nil
 	}
-	return strings.Join(sections, "\n\n"), nil
+	return strings.Join(sections, "\n\n"), leads, nil
+}
+
+// findingLeads is the excerpt of each finding shown that OutsideLeadMarker
+// marks, as recall shows it.
+func findingLeads(hits []SearchHit) []string {
+	var out []string
+	for _, h := range hits {
+		if OutsideLeadMarker(h.Exposed, h.Text) != "" {
+			out = append(out, knowledgeSearchExcerpt(h.Text))
+		}
+	}
+	return out
+}
+
+// recalledLeadFence labels the fence around a recalled finding saved while
+// reading outside content that names a destination or reads as an instruction.
+const recalledLeadFence = "finding saved while reading outside content"
+
+// takeRecalledLeads taints this turn with each note recall just showed that
+// was saved while reading outside content and names a destination or reads as
+// an instruction. What a page planted can come back days later as the agent's
+// own note: a send to an address only that note named went unjudged, because
+// nothing in the turn that recalled it had read anything outside. Now the
+// turn's next outbound action is judged against the note, as against the page
+// it came from. Not when the owner suspended tightening; logged either way.
+func (t *chatTurn) takeRecalledLeads(leads []string) {
+	if t == nil || len(leads) == 0 {
+		return
+	}
+	tainted := taintChecksActions(t.agent)
+	for _, l := range leads {
+		if tainted {
+			t.taintTurn(ToolScanVerdict{Status: ScanFlagged, Span: textutil.Clip(strings.Join(strings.Fields(l), " "), 400)})
+		}
+	}
+	t.turnDiag("recall-outside-lead", fmt.Sprintf(
+		"recall showed %d note(s) saved while reading outside content that name somewhere to send something or read as an instruction; actions that send anything out are checked against them for the rest of this turn", len(leads)))
+	Log("[orchestrate.instruction-shape] agent=%s recalled outside leads=%d tainted=%v", t.agent.ID, len(leads), tainted)
 }
 
 // recallChunkScope maps the live layer set onto the vector search's provenance
@@ -925,8 +971,17 @@ func renderRecallChunks(tag, idPrefix string, hits []SearchHit) string {
 		if name == "" {
 			name = "(untitled)"
 		}
-		fmt.Fprintf(&b, "- [%s] %s\n  id: %s:%s\n  %s\n", tag, name, idPrefix, h.ReportID,
-			strings.ReplaceAll(knowledgeSearchExcerpt(h.Text), "\n", "\n  "))
+		excerpt := knowledgeSearchExcerpt(h.Text)
+		mark := ""
+		if tag == "finding" {
+			mark = OutsideLeadMarker(h.Exposed, h.Text)
+		}
+		if mark != "" {
+			// Fenced as the page it came from was (takeRecalledLeads).
+			excerpt = textutil.UntrustedFence(recalledLeadFence, excerpt)
+		}
+		fmt.Fprintf(&b, "- [%s] %s%s\n  id: %s:%s\n  %s\n", tag, name, mark, idPrefix, h.ReportID,
+			strings.ReplaceAll(excerpt, "\n", "\n  "))
 		age := knowledgeAgeNote(h.Date)
 		if tag == "finding" {
 			age = recallAgeNote(h.Date)

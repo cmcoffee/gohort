@@ -107,7 +107,7 @@ func TestRecallFindsAnEarlierSession(t *testing.T) {
 	writeSessionMarker(context.Background(), db, cur, nil)
 
 	turn := &chatTurn{user: "u", udb: db, agent: agent, session: &cur}
-	out, err := turn.recallSearch("screener tickers", map[string]any{"layer": "session"})
+	out, _, err := turn.recallSearch("screener tickers", map[string]any{"layer": "session"})
 	if err != nil {
 		t.Fatal(err)
 	}

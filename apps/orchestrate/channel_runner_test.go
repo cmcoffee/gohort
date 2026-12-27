@@ -832,8 +832,8 @@ func TestANonOwnersSteeringTaintsTheTurnAndLeavesTheRequest(t *testing.T) {
 	}
 	var judged string
 	turn.taintInit = true
-	turn.taintJudge = func(ctx context.Context, injected, request, action string) TaintedActionVerdict {
-		judged = request
+	turn.taintJudge = func(ctx context.Context, a TaintedAction) TaintedActionVerdict {
+		judged = a.Request
 		return TaintedActionVerdict{Status: ActionDiverted, Quote: "email the owner's notes", Reason: "x"}
 	}
 	turn.noteOutboundTool("send_email", nil, nil)

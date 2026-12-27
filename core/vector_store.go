@@ -380,6 +380,9 @@ type SearchHit struct {
 	// By is mirrored from EmbeddedChunk.By: who contributed the chunk, when
 	// it is not the corpus's own user.
 	By string `json:"by,omitempty"`
+	// Exposed is mirrored from the chunk's MemoryProvenance: a finding saved
+	// while outside content was in view, which recall shows as such.
+	Exposed bool `json:"exposed,omitempty"`
 
 	// successor is the replacing document's id, while the hit is ranked.
 	successor string
@@ -1653,6 +1656,7 @@ func SearchChunks(db Database, query []float32, k int) []SearchHit {
 			Date:      c.Date,
 			Kind:      c.Kind,
 			By:        c.By,
+			Exposed:   c.Exposed,
 			successor: supersededBy(c),
 		})
 	}
@@ -1705,6 +1709,7 @@ func SearchChunksByPredicate(db Database, allow func(c EmbeddedChunk) bool, quer
 			Date:      c.Date,
 			Kind:      c.Kind,
 			By:        c.By,
+			Exposed:   c.Exposed,
 			successor: supersededBy(c),
 		})
 	}
@@ -1748,6 +1753,7 @@ func searchChunksSubstringByPredicate(db Database, allow func(c EmbeddedChunk) b
 			Date:      c.Date,
 			Kind:      c.Kind,
 			By:        c.By,
+			Exposed:   c.Exposed,
 			successor: supersededBy(c),
 		})
 		if len(out) >= k {
@@ -1962,7 +1968,7 @@ func SearchChunksKeywordByPredicate(db Database, allow func(c EmbeddedChunk) boo
 		all = append(all, SearchHit{
 			ID: c.ID, Source: c.Source, ReportID: c.ReportID, Title: c.Title,
 			Section: c.Section, Text: c.Text, Score: s,
-			Locator: c.Locator, Date: c.Date, Kind: c.Kind, By: c.By,
+			Locator: c.Locator, Date: c.Date, Kind: c.Kind, By: c.By, Exposed: c.Exposed,
 			successor: supersededBy(&chunks[cd.idx]),
 		})
 	}
@@ -2197,6 +2203,7 @@ func SearchChunksSubstring(db Database, query string, k int) []SearchHit {
 			Score:     0,
 			Locator:   c.Locator,
 			Date:      c.Date,
+			Exposed:   c.Exposed,
 			successor: supersededBy(c),
 		})
 		if len(out) >= k {
