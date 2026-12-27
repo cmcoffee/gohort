@@ -397,6 +397,10 @@ type chatTurn struct {
 	scanMu      sync.Mutex
 	scanner     ToolScanner
 	scannerInit bool
+	// reachNames is the tools this turn reaches through the agents it may
+	// hand work to, worked out once (reachToolNames).
+	reachOnce  sync.Once
+	reachNames []string
 
 	// scanTaint is what THIS turn has been told to do by content it read —
 	// one entry per detection, holding the flagged span.

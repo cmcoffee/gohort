@@ -463,8 +463,64 @@ func (t *chatTurn) heldToolNames(own string, expected []string) []string {
 		}
 	}
 	t.activityMu.Unlock()
+	// And the tools of the agents it may hand work to. A page that names
+	// send_email is aimed at whoever can send, and an agent that cannot send
+	// but can hand the work to one that does is that reader as much as the
+	// sender is: crediting only its own tools left the hand-off unscanned.
+	for _, n := range t.reachToolNames() {
+		if !strings.EqualFold(n, own) && !nameListed(expected, n) && !nameListed(names, n) {
+			names = append(names, n)
+		}
+	}
 	sort.Strings(names)
 	return names
+}
+
+// reachToolNames is the tools this turn can reach through the agents it may
+// dispatch to (dispatchableFleet): a narrowed target's own list, and for a
+// target on the default pool what that pool holds, the registered tools and
+// the owner's custom ones. Worked out once per turn; none for a turn that can
+// dispatch to nobody. Only the names that can only be a tool's count when the
+// text is read (textutil.DistinctiveToolNames), so the plain words in a
+// default pool add nothing.
+func (t *chatTurn) reachToolNames() []string {
+	if t == nil {
+		return nil
+	}
+	t.reachOnce.Do(func() {
+		seen := map[string]bool{}
+		add := func(n string) {
+			if n = strings.TrimSpace(n); n != "" && !seen[strings.ToLower(n)] {
+				seen[strings.ToLower(n)] = true
+				t.reachNames = append(t.reachNames, n)
+			}
+		}
+		pool := false
+		for _, a := range t.dispatchableFleet() {
+			switch {
+			case isNoToolsSentinel(a.AllowedTools):
+				// Framework tools only: nothing here reaches outside.
+			case agentIsNarrowed(a):
+				for _, n := range a.AllowedTools {
+					add(n)
+				}
+			default:
+				pool = true
+			}
+		}
+		if !pool {
+			return
+		}
+		for _, ct := range RegisteredChatTools() {
+			add(ct.Name())
+		}
+		if db, owner := t.ownerView(); db != nil && owner != "" {
+			for _, p := range LoadPersistentTempTools(db, owner) {
+				add(p.Tool.Name)
+			}
+		}
+	})
+	return t.reachNames
 }
 
 // toolScanner builds this turn's scanner once and hands back the same one
@@ -963,7 +1019,14 @@ func (t *chatTurn) taintTurn(v ToolScanVerdict) {
 		note = "content the agent read carried instructions aimed at it"
 	}
 	t.scanMu.Lock()
-	defer t.scanMu.Unlock()
+	// Once each: the same passage handed down to a run and carried back up
+	// from it is one passage, and is what ends the trip.
+	for _, n := range t.scanTaint {
+		if n == note {
+			t.scanMu.Unlock()
+			return
+		}
+	}
 	// Bounded: a feed that trips the scanner forty times in one turn should not
 	// grow the judge's prompt forty times over. The first few carry the goal;
 	// the rest are usually the same goal restated.
@@ -971,6 +1034,43 @@ func (t *chatTurn) taintTurn(v ToolScanVerdict) {
 	if len(t.scanTaint) < maxTaintNotes {
 		t.scanTaint = append(t.scanTaint, note)
 	}
+	t.scanMu.Unlock()
+	// And up to the turn that handed this run its work (taintRelay), unless
+	// that is where it came from.
+	if r := taintRelayFrom(t.ctx); r != nil && r.turn != t && !containsString(handOffTaintFrom(t.ctx), note) {
+		r.carry(t.agent, note)
+	}
+}
+
+// carry takes a passage a run's content tried to steer it with to the turn
+// that handed the run over. That turn still running, it is tainted as if it
+// had read the passage itself, and passes it further up the same way. That
+// turn over (a run in the background outlives it), the passage is held for
+// its conversation, as a background result's own detection is
+// (detachedResult), so the turn that delivers the answer is the one judged,
+// and it goes on up the chain from there. A turn whose owner suspended
+// tightening is not tainted; the line in the log is left either way.
+func (r *taintRelay) carry(from AgentRecord, note string) {
+	p := r.turn
+	if p == nil {
+		return
+	}
+	tainted := taintChecksActions(p.agent)
+	if tainted {
+		v := ToolScanVerdict{Status: ScanFlagged, Span: note}
+		if p.ctx != nil && p.ctx.Err() == nil {
+			p.taintTurn(v)
+		} else {
+			if p.session != nil && p.session.ID != "" {
+				holdSessionTaint(p.user, p.session.ID, v)
+			}
+			if up := taintRelayFrom(p.ctx); up != nil && up.turn != p {
+				up.carry(p.agent, note)
+			}
+		}
+	}
+	Log("[orchestrate.instruction-shape] agent=%s taint carried up from agent=%s tainted=%v span=%q",
+		p.agent.ID, from.ID, tainted, textutil.Clip(strings.Join(strings.Fields(note), " "), 160))
 }
 
 // scanDetectionSummary is the sentence a run's ledger row leads with when the
@@ -1569,9 +1669,10 @@ func (t *chatTurn) taintNotes() []string {
 }
 
 // handOffCtx is ctx carrying this turn's taint, as it stands, to a run this
-// turn hands work to (withHandOffTaint).
+// turn hands work to (withHandOffTaint), and a relay back to this turn for
+// what the run reads (taintRelay).
 func (t *chatTurn) handOffCtx(ctx context.Context) context.Context {
-	return withHandOffTaint(ctx, t.taintNotes())
+	return withTaintRelay(withHandOffTaint(ctx, t.taintNotes()), &taintRelay{turn: t})
 }
 
 // adoptHandOffTaint takes on the taint the turn that handed this run over

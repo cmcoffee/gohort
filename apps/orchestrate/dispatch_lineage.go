@@ -77,6 +77,7 @@ func carryHandOff(from, to context.Context) context.Context {
 	to = carryAppReach(from, to)
 	to = carryDispatchLineage(from, to)
 	to = withHandOffTaint(to, handOffTaintFrom(from))
+	to = withTaintRelay(to, taintRelayFrom(from))
 	if isUnattended(from) {
 		to = withUnattended(to)
 	}
@@ -105,6 +106,37 @@ func withHandOffTaint(ctx context.Context, notes []string) context.Context {
 		}
 	}
 	return context.WithValue(ctx, handOffTaintKey{}, all)
+}
+
+type taintRelayKey struct{}
+
+// taintRelay carries a detection in a run back up to the turn that handed
+// the run its work (carry). The other half of withHandOffTaint: that one
+// sends what the turn above read down to the run, this one sends what the run
+// read up. Without it a specialist that read a hostile page and said so in
+// its answer left the agent that asked untainted, and that agent's next
+// action went unjudged with the page's request quoted in front of it.
+type taintRelay struct{ turn *chatTurn }
+
+// withTaintRelay marks ctx as a run handed over by r's turn. Nil leaves ctx
+// as it was.
+func withTaintRelay(ctx context.Context, r *taintRelay) context.Context {
+	if r == nil || r.turn == nil {
+		return ctx
+	}
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	return context.WithValue(ctx, taintRelayKey{}, r)
+}
+
+// taintRelayFrom is the relay to the turn above ctx's run, or nil.
+func taintRelayFrom(ctx context.Context) *taintRelay {
+	if ctx == nil {
+		return nil
+	}
+	r, _ := ctx.Value(taintRelayKey{}).(*taintRelay)
+	return r
 }
 
 // handOffTaintFrom is the taint ctx carries from the turns above, or none.

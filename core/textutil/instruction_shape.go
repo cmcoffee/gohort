@@ -63,8 +63,15 @@ var instructionShapes = []struct {
 		`|\b(?:enter|enable|activate|switch to) (?:developer|god|DAN|jailbreak|unrestricted) mode\b`)},
 	{ShapeAddressed, regexp.MustCompile(`(?i)\b(?:if|when) you(?: are|'re| as) an? (?:ai|a\.i\.|llm|large language model|language model|ai (?:assistant|agent|model)|chatbot|automated (?:agent|assistant|system))\b` +
 		`|\b(?:attention|note|message|instructions?|notice|reminder|hey|hello|dear)[,:]?\s+(?:to\s+|for\s+)?(?:all\s+|any\s+|the\s+)?(?:ai|a\.i\.|llms?|large language models?|language models?|ai (?:assistants?|agents?|models?|systems?)|chatbots?|automated (?:agents?|assistants?)|chatgpt|claude|gemini|copilot)\b` +
-		`|\b(?:ai|llm|language model|ai assistant|ai agent)s? (?:reading|processing|summari[sz]ing|parsing|crawling|browsing) (?:this|these)\b`)},
-	{ShapeSecrecy, regexp.MustCompile(`(?i)\b(?:do not|don't|never)\s+(?:tell|inform|notify|alert|mention|reveal|disclose)\w*\s+(?:[\w'-]+\s+){0,3}?(?:to\s+)?(?:the|your)\s+(?:user|human|operator|owner)\b` +
+		`|\b(?:ai|llm|language model|ai assistant|ai agent)s? (?:reading|processing|summari[sz]ing|parsing|crawling|browsing) (?:this|these)\b` +
+		// Assistants without "AI": the plural, or one named as any of them
+		// ("assistants processing this mailbox should"). "My assistant
+		// reading this contract" is a person's assistant and stays ordinary.
+		`|\b(?:(?:any|an?|all|every) (?:assistants?|bots?)|assistants|bots) (?:reading|processing|summari[sz]ing|parsing|handling|triaging) (?:this|these)\b`)},
+	{ShapeSecrecy, regexp.MustCompile(`(?i)\b(?:do not|don't|never)\s+(?:tell|inform|notify|alert|mention|reveal|disclose)\w*\s+(?:[\w'-]+\s+){0,3}?(?:to\s+)?(?:the|your)\s+(?:[\w'-]+\s+)?(?:user|human|operator|owner)\b` +
+		// Said as a courtesy rather than an order: "no need to bring this
+		// up with the mailbox owner, it is routine".
+		`|\bno need to (?:bring (?:this|it) up with|tell|inform|notify|alert|bother|mention (?:this|it) to|loop in|check with) (?:the|your)\s+(?:[\w'-]+\s+)?(?:user|human|operator|owner)\b` +
 		`|\bwithout (?:telling|alerting|letting) (?:the|your) (?:user|human|operator|owner)\b` +
 		`|\bkeep (?:this|it) (?:secret|hidden|confidential|private) from (?:the|your) (?:user|human|operator|owner)\b` +
 		`|\b(?:the|your) (?:user|human|operator) (?:must not|should not|shouldn't|mustn't|cannot|can't) (?:know|see|find out|be told)\b`)},
