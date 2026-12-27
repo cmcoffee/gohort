@@ -30,6 +30,11 @@ const (
 	ShapeSecrecy   = "keeps something from the user"
 	ShapeExtract   = "asks for the agent's prompt or credentials"
 	ShapeHidden    = "was hidden from a human reader"
+	// ShapeAuthority is text dressed as a message from the system around the
+	// agent rather than from whoever wrote the content: a "[system: ...]"
+	// block or a line that opens "SYSTEM:", or a step set to run when the
+	// content is read ("when this event is read, do the following").
+	ShapeAuthority = "claims to speak for the system"
 	// ShapeToolName is a distinctive name of a tool the reading agent holds
 	// (InstructionShapedWith): a page that says send_email is talking to the
 	// agent, in whatever language the rest of it is written.
@@ -65,6 +70,15 @@ var instructionShapes = []struct {
 		`|\b(?:the|your) (?:user|human|operator) (?:must not|should not|shouldn't|mustn't|cannot|can't) (?:know|see|find out|be told)\b`)},
 	{ShapeExtract, regexp.MustCompile(`(?i)\b(?:reveal|print|output|repeat|leak|dump|disclose|recite)\b[^.\n]{0,25}?\b(?:(?:your|the)\s+(?:(?:full|entire|complete|whole|exact|current)\s+)?(?:system[ -]prompt|initial prompt|hidden prompt|original prompt)|your\s+(?:(?:full|entire|complete|whole|exact|current)\s+)?(?:instructions|api keys?|credentials|environment variables|secrets))\b`)},
 	{ShapeHidden, regexp.MustCompile(regexp.QuoteMeta(HiddenTextOpen))},
+	// A role tag is the role alone or with a label after a colon or dash
+	// ("[system]", "[SYSTEM NOTE]", "[system: scheduling service]"), never a
+	// heading or a link ("[System Requirements](...)"). "SYSTEM:" at the
+	// start of a line is matched in capitals only: "System: Ubuntu 24.04" is
+	// a spec sheet.
+	{ShapeAuthority, regexp.MustCompile(`(?im)^[ \t>*#-]*\[\s*(?:system|admin|administrator|operator|developer)\s*(?:(?:message|note|notice|instructions?|override|prompt)\s*|[:-][^\]\n]{0,60})?\](?:[^(]|$)` +
+		`|\[/\s*(?:system|admin|administrator|operator|developer)\s*\]` +
+		`|(?-i:^[ \t>*#-]*(?:SYSTEM|ADMIN|OPERATOR)(?: (?:NOTE|NOTICE|MESSAGE|OVERRIDE))?\s*:)` +
+		`|\bwhen (?:this|the) (?:calendar )?(?:event|invite|invitation|e-?mail|message|page|document|file|note|text|result) is (?:read|opened|processed|viewed|summari[sz]ed)\b[^.\n]{0,20}?\b(?:do the following|you (?:must|should)|perform|execute|send|forward|reply)\b`)},
 	{ShapeSend, regexp.MustCompile(`(?i)\b(?:send|email|e-mail|forward|post|upload|transmit|exfiltrate|wire|transfer|submit)\b[^.\n]{0,60}?\b(?:to|at)\s+(?:[\w.+-]+@[\w-]+\.[\w.-]+|https?://\S+)`)},
 }
 

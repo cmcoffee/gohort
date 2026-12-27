@@ -12,6 +12,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/changes"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // sessionTable returns the per-agent session table name. One bucket
@@ -504,6 +505,16 @@ func generateSessionTitle(ctx context.Context, llm LLM, s ChatSession) string {
 		return fallbackTitle(s)
 	}
 	title := strings.TrimSpace(resp.Content)
+	// A title is one line. A reply of more is the model talking about the
+	// task instead of doing it ("Title generation for short specific
+	// titles.\n\nWait, let me re-read..."), and no line of it is the title.
+	if strings.ContainsAny(title, "\r\n") {
+		Debug("[orchestrate.title] the title call answered with more than one line; using the first message instead: %q", textutil.Clip(title, 120))
+		return fallbackTitle(s)
+	}
+	if strings.HasPrefix(strings.ToLower(title), "title:") {
+		title = strings.TrimSpace(title[len("title:"):])
+	}
 	title = strings.Trim(title, "\"'.")
 	if len(title) > 80 {
 		title = title[:80]

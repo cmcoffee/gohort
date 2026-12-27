@@ -113,6 +113,23 @@ func TestAGreetingWaitsForSomethingToNameBy(t *testing.T) {
 	}
 }
 
+// A title is one line, without a "Title:" label: a reply of more lines is
+// the model thinking aloud, and the first message names the session instead.
+func TestATitleIsOneLineWithoutALabel(t *testing.T) {
+	s := asked("x", "x", "make me a parody song about Mondays")
+	for reply, want := range map[string]string{
+		"Title: Monday Parody Song":    "Monday Parody Song",
+		"title:\"Monday Parody Song\"": "Monday Parody Song",
+		"Title generation for short specific titles.\n\nWait, let me re-read. The user want": "make me a parody song about Mondays",
+		"Monday Parody Song\r\n(4 words)": "make me a parody song about Mondays",
+	} {
+		llm := &FakeLLM{Turns: []FakeTurn{{Content: reply}}}
+		if got := generateSessionTitle(t.Context(), llm, s); got != want {
+			t.Errorf("%q: title = %q, want %q", reply, got, want)
+		}
+	}
+}
+
 func TestTheTitleReadsTheFirstThreeExchanges(t *testing.T) {
 	s := asked("x", "x", "Hello", "make me a parody song about Mondays", "harder mix", "a fourth thing")
 	// A struck reply is not what the conversation is about.
