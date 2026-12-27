@@ -230,6 +230,11 @@ func ServeDashboard(addr string) error {
 	// un-pinned page renders in the admin-selected theme (falls back to the
 	// ui default when unset).
 	ui.RegisterThemeResolver(func() string { return AuthGetUITheme(AuthDB()) })
+	// The desktop app draws cut text with the static fade: its webview stalls
+	// for seconds arriving at a page after one with thousands of scroll-timeline
+	// fades, and this is the test of whether those timelines are why (read the
+	// "[page-timing]" lines: "following a scroll position" should read 0).
+	ui.RegisterStaticCutFade(func(r *http.Request) bool { return DesktopClientUser(r) != "" })
 	ui.RegisterStyleResolver(func() string { return AuthGetUIStyle(AuthDB()) })
 
 	// Authentication endpoints.

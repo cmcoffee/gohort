@@ -17,6 +17,11 @@
 }
 @keyframes ui-cut-fade-x { from, to { -webkit-mask-image: var(--ui-fade-x); mask-image: var(--ui-fade-x); } }
 @keyframes ui-cut-fade-y { from, to { -webkit-mask: var(--ui-fade-y); mask: var(--ui-fade-y); } }
+/* The static cut fade (ui.RegisterStaticCutFade): the same keyframes on the
+ * ordinary clock. With no duration and a fill of both, the mask simply holds,
+ * and no element gets a scroll timeline of its own. Text that fits fades at
+ * its end too. !important so it also reaches the fades set inline by script. */
+html[data-cut-fade="static"] * { animation-timeline: auto !important; }
 
 * { box-sizing: border-box; }
 html, body {

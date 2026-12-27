@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strings"
 	"testing"
 	"time"
@@ -384,5 +385,18 @@ func TestDesktopSigninStartsAreLimitedPerAddress(t *testing.T) {
 	}
 	if code := start("198.51.100.8"); code != http.StatusOK {
 		t.Errorf("another address was held up: %d", code)
+	}
+}
+
+// The desktop app's pages are drawn with the static cut fade, keyed on the
+// same check that tells the desktop app apart from a browser on the same
+// account (DesktopClientUser), so a browser keeps the scroll-timeline fade.
+func TestTheDesktopAppGetsTheStaticCutFade(t *testing.T) {
+	src, err := os.ReadFile("dashboard.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(src), `ui.RegisterStaticCutFade(func(r *http.Request) bool { return DesktopClientUser(r) != "" })`) {
+		t.Error("the desktop app's pages are not drawn with the static cut fade")
 	}
 }

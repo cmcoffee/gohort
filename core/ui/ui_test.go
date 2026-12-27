@@ -1,6 +1,7 @@
 package ui
 
 import (
+	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -20,5 +21,46 @@ func TestANavIconReachesThePage(t *testing.T) {
 	}
 	if !strings.Contains(out, `{"label":"Records","url":"r"}`) {
 		t.Errorf("a plain entry gained fields:\n%s", out)
+	}
+}
+
+// A viewer the host marks for the static cut fade gets a page that says so,
+// and the stylesheet moves every fade, inline ones included, off its scroll
+// timeline there. Any other viewer, and a page drawn for nobody in particular,
+// keeps the scroll-timeline fade.
+func TestAMarkedViewerGetsTheStaticCutFade(t *testing.T) {
+	defer RegisterStaticCutFade(nil)
+	draw := func(p Page) string {
+		b := httptest.NewRecorder()
+		p.ServeHTTP(b, httptest.NewRequest("GET", "/x", nil))
+		return b.Body.String()
+	}
+	const mark = `data-cut-fade="static"`
+	p := Page{Title: "t"}
+	RegisterStaticCutFade(nil)
+	if strings.Contains(draw(p), mark) {
+		t.Error("marked with no check registered")
+	}
+	RegisterStaticCutFade(func(r *http.Request) bool { return r.Header.Get("X-Test-Viewer") == "yes" })
+	var none strings.Builder
+	if err := RenderPageJSONFor(&none, nil, []byte("{}"), "", "", "t"); err != nil || strings.Contains(none.String(), mark) {
+		t.Errorf("drawn for no request: %v", err)
+	}
+	if strings.Contains(draw(p), mark) {
+		t.Error("an unmarked viewer got the static fade")
+	}
+	b := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/x", nil)
+	r.Header.Set("X-Test-Viewer", "yes")
+	p.ServeHTTP(b, r)
+	if out := b.Body.String(); !strings.Contains(out, `<html lang="en" data-theme=`) || !strings.Contains(out, `"`+` `+mark+`>`) {
+		t.Errorf("the marked viewer's page: %.200q", out)
+	}
+	var w strings.Builder
+	if err := RenderPageJSON(&w, []byte("{}"), "", "", "t"); err != nil || strings.Contains(w.String(), mark) {
+		t.Errorf("a page drawn for nobody was marked: %v", err)
+	}
+	if !strings.Contains(runtimeCSS, `html[data-cut-fade="static"] * { animation-timeline: auto !important; }`) {
+		t.Error("the stylesheet has no static cut fade")
 	}
 }

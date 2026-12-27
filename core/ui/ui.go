@@ -317,20 +317,44 @@ func RenderPageJSONFor(w io.Writer, r *http.Request, pageJSON []byte, theme, ext
 	if theme == "" {
 		theme = ThemeFor(r)
 	}
-	return renderPage(w, pageJSON, theme, StyleFor(r), extraHead, title)
+	return renderPage(w, pageJSON, theme, StyleFor(r), extraHead, title, staticCutFade(r))
 }
 
-// renderPage writes the page HTML shell in theme and style.
-func renderPage(w io.Writer, pageJSON []byte, theme, style, extraHead, title string) error {
+// staticCutFadeFor, when set, says whether the page drawn for r fades cut
+// text without scroll timelines. Registered by the host (RegisterStaticCutFade)
+// so core/ui knows nothing about which clients get it.
+var staticCutFadeFor func(*http.Request) bool
+
+// RegisterStaticCutFade installs the check for which viewers get the static cut
+// fade. Call once at startup.
+//
+// The static fade (runtime.css, html[data-cut-fade="static"]) holds the same
+// mask on the ordinary clock instead of each element's own scroll timeline, so
+// a page with thousands of cut elements makes no scroll timelines at all. The
+// cost is that text which fits is faded at its end too, since nothing tells
+// the two apart without the scroll range.
+func RegisterStaticCutFade(fn func(*http.Request) bool) { staticCutFadeFor = fn }
+
+func staticCutFade(r *http.Request) bool {
+	return r != nil && staticCutFadeFor != nil && staticCutFadeFor(r)
+}
+
+// renderPage writes the page HTML shell in theme and style. staticFade marks
+// the page for the static cut fade (RegisterStaticCutFade).
+func renderPage(w io.Writer, pageJSON []byte, theme, style, extraHead, title string, staticFade ...bool) error {
+	fade := ""
+	if len(staticFade) > 0 && staticFade[0] {
+		fade = ` data-cut-fade="static"`
+	}
 	fmt.Fprintf(w, `<!doctype html>
-<html lang="en" data-theme=%q data-style=%q>
+<html lang="en" data-theme=%q data-style=%q%s>
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 %s<link rel="icon" type="image/svg+xml" href="data:image/svg+xml;utf8,%s">
 %s<title>%s</title>
 <link rel="stylesheet" href="/_ui/ui.css">
-%s</head>`, theme, style, ThemeFirstPaintHead(theme), webui.FaviconSVG, AppHead(theme), htmlEscape(title), extraHead)
+%s</head>`, theme, style, fade, ThemeFirstPaintHead(theme), webui.FaviconSVG, AppHead(theme), htmlEscape(title), extraHead)
 	fmt.Fprintf(w, `
 <body>
 <div id="ui-root"></div>
