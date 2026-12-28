@@ -10,6 +10,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/injection"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -1275,5 +1276,19 @@ func TestAHandedOverRunThatGoesSilentStillAnswers(t *testing.T) {
 		SubSessionID: "fan-silence", Message: "ping", DelegatorAgentID: "caller"})
 	if err != nil || !strings.Contains(res.Text, "SWARM ok") {
 		t.Errorf("a continuing run an agent handed over: %v %q", err, res.Text)
+	}
+}
+
+// A note the person sends into a dispatched run outranks the request where
+// they differ. Framed only as a note, one that changed course read as an
+// aside: the run finished what it was doing and mentioned the note at the
+// end. The framework's own notes go in as written.
+func TestADispatchedRunReadsANoteAsOutrankingItsRequest(t *testing.T) {
+	got := dispatchNoteMessage(InjectionNote{Text: "skip the summary, just send the numbers"}).Content
+	if !strings.Contains(got, injection.LaterNotesWin) || !strings.HasSuffix(got, "] skip the summary, just send the numbers") {
+		t.Errorf("the person's note read as: %q", got)
+	}
+	if got := dispatchNoteMessage(InjectionNote{Text: "[TASK DONE] x", Framework: true}).Content; got != "[TASK DONE] x" {
+		t.Errorf("the framework's note was reframed: %q", got)
 	}
 }

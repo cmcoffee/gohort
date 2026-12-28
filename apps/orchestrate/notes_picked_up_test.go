@@ -7,6 +7,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
+	"github.com/cmcoffee/gohort/core/injection"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -235,5 +236,19 @@ func TestANoteDuringTheAnswerComesAfterIt(t *testing.T) {
 		if pr.streamMsgID != "" || turn.getCurrentMsgID() != "" {
 			t.Errorf("held=%v: the answer's bubble is still open for the reply to run on in", held)
 		}
+	}
+}
+
+// A note the person sends while the turn runs outranks the request where they
+// differ. Framed as "additional context / direction", a note that changed
+// course read as an aside: the turn finished what it was doing and only
+// acknowledged the note in its answer.
+func TestANoteSentMidTurnOutranksTheRequest(t *testing.T) {
+	block := notesContextBlock([]injectionNote{{Text: "actually, skip the chart"}})
+	if !strings.Contains(block, injection.LaterNotesWin) || !strings.Contains(block, "- actually, skip the chart") {
+		t.Errorf("the model read it as: %q", block)
+	}
+	if strings.Contains(block, "additional context") {
+		t.Errorf("still framed as an aside: %q", block)
 	}
 }

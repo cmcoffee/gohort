@@ -12,6 +12,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/costledger"
+	"github.com/cmcoffee/gohort/core/injection"
 )
 
 // A map's investigator runs a round's probes side by side, never more than
@@ -357,5 +358,14 @@ func TestBothInvestigatorPathsLogTheirCounts(t *testing.T) {
 	}
 	if !strings.Contains(body, "\t\t\tstalled = true\n\t\t\tbreak") {
 		t.Error("a stalled map pass is not marked as stalled")
+	}
+}
+
+// A note the person sends mid-investigation outranks the question it started
+// from where they differ, in the same words every run that takes notes uses.
+func TestANoteMidInvestigationOutranksTheQuestion(t *testing.T) {
+	got := userNoteContent("only look at the second host")
+	if !strings.Contains(got, injection.LaterNotesWin) || !strings.HasSuffix(got, "] only look at the second host") {
+		t.Errorf("the note read as: %q", got)
 	}
 }

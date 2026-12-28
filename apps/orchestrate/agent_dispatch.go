@@ -34,6 +34,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/appstores"
+	"github.com/cmcoffee/gohort/core/injection"
 	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/outbound"
@@ -2502,11 +2503,7 @@ func (cr *continuingRun) configureLoop() {
 			}
 			out := make([]Message, 0, len(drained))
 			for _, n := range drained {
-				content := "[MID-FLIGHT NOTE: submitted by the user while this run was in progress] " + n.Text
-				if n.Framework {
-					content = n.Text // the framework's own, carrying its own marker
-				}
-				out = append(out, Message{Role: "user", Content: content})
+				out = append(out, dispatchNoteMessage(n))
 			}
 			return out
 		}
@@ -3720,4 +3717,14 @@ func withAppFinishCheck(check func(string) (string, string), app func(string) st
 		}
 		return app(reply), ""
 	}
+}
+
+// dispatchNoteMessage is one mid-flight note as a dispatched run reads it:
+// the person's, marked as theirs and as outranking the request where they
+// differ; the framework's own as written, carrying its own marker.
+func dispatchNoteMessage(n InjectionNote) Message {
+	if n.Framework {
+		return Message{Role: "user", Content: n.Text}
+	}
+	return Message{Role: "user", Content: "[MID-FLIGHT NOTE: submitted by the user while this run was in progress. " + injection.LaterNotesWin + "] " + n.Text}
 }

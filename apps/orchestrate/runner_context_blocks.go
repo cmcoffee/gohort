@@ -8,6 +8,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/injection"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
 
@@ -904,7 +905,7 @@ func notesContextBlock(notes []injectionNote) string {
 	}
 	if len(mine) > 0 {
 		b.WriteString("## User notes added mid-flight\n")
-		b.WriteString("The user added the following notes after the turn started. Treat as additional context / direction:\n\n")
+		b.WriteString("The user sent these while the turn ran. " + injection.LaterNotesWin + "\n\n")
 		for _, n := range mine {
 			b.WriteString("- ")
 			b.WriteString(strings.ReplaceAll(strings.TrimSpace(n.Text), "\n", " "))

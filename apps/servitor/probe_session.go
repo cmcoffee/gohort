@@ -15,6 +15,7 @@ import (
 	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/bundle"
 	"github.com/cmcoffee/gohort/core/costledger"
+	"github.com/cmcoffee/gohort/core/injection"
 	"github.com/cmcoffee/gohort/core/textutil"
 	"golang.org/x/crypto/ssh"
 )
@@ -2921,7 +2922,7 @@ func (pr *probeRun) drainInjections() []Message {
 	ids := make([]string, 0, len(notes))
 	texts := make([]string, 0, len(notes))
 	for _, n := range notes {
-		out = append(out, Message{Role: "user", Content: "[USER NOTE: submitted mid-investigation] " + n.Text})
+		out = append(out, Message{Role: "user", Content: userNoteContent(n.Text)})
 		ids = append(ids, n.ID)
 		texts = append(texts, n.Text)
 	}
@@ -3351,3 +3352,9 @@ func (pr *probeRun) finishTurn() probeAction {
 // stub or error note. Below it (or a big collapse vs. the prior profile), the
 // existing profile is preserved rather than overwritten.
 const minMapProfileChars = 250
+
+// userNoteContent is a note the person sent mid-investigation, as the model
+// reads it: marked as theirs, and as outranking the request where they differ.
+func userNoteContent(text string) string {
+	return "[USER NOTE: submitted mid-investigation. " + injection.LaterNotesWin + "] " + text
+}

@@ -49,6 +49,13 @@ const (
 	MaxInjectionQueueDepth = 25
 )
 
+// LaterNotesWin is the rule a person's mid-flight note reaches the model
+// with, wherever a run takes notes in. Framed only as "additional context",
+// a note that changed course read as an aside: the run finished what it was
+// doing and acknowledged the note at the end. One sentence, shared, so every
+// run that takes notes says the same thing.
+const LaterNotesWin = "A note sent during the run came after the request it started from: where it changes or contradicts that request, follow the note, and drop work it makes unnecessary."
+
 // InjectionNote is one queued mid-flight note.
 //
 // EditLocked is set while the user is actively editing the note in
