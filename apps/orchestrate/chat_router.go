@@ -383,7 +383,7 @@ func (T *OrchestrateApp) sessionGet(c *jsonapi.Call, at sessionAt) (any, error) 
 	// An actionable card the user already answered must not come back
 	// asking again. Cards answered IN the chat carry a stored Resolved
 	// stamp; cards whose subject was settled elsewhere (the admin typed
-	// the secret in Admin > APIs) get theirs derived here, on the copy
+	// the secret in Administrator > Integrations > API Credentials) get theirs derived here, on the copy
 	// being served — the stored record is left alone so a re-drafted
 	// credential gets a live card again.
 	s.UIBlocks = settleResolvedBlocks(s.UIBlocks, user)

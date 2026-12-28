@@ -109,7 +109,14 @@ func TestAuthoringCatalogStaysWithinBudget(t *testing.T) {
 	// and update, about 125 bytes as one line, so Builder can open an app's
 	// knowledge collection to the app's users. In a whole-package run the
 	// catalog was about 35 bytes under the old budget before it.
-	const budgetBytes = 92000
+	//
+	// 92000 -> 92500 (0.9.1307): source_check on create_agent and
+	// update_agent, about 210 bytes each as one line, so Builder can turn on
+	// an agent's source check like its other checks; and the credential page
+	// named as it is (Admin > API Credentials, not the retired Admin > APIs),
+	// about 11 bytes in each of its mentions. In a whole-package run the
+	// catalog came to 92407 bytes with both.
+	const budgetBytes = 92500
 	if auth > budgetBytes {
 		t.Errorf("the authoring catalog is %d bytes (~%d tokens), past the %d-byte budget.\n"+
 			"Every Builder-capable agent pays this on every turn. Either trim a description, "+

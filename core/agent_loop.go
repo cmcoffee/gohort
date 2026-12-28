@@ -1525,7 +1525,7 @@ func (lr *loopRun) setupPrompt() {
 	lr.addLeadClause(prompts.GlobalRulesKey, prompts.GlobalRulesClause())
 	// Secret handling — universal. Stops any agent from soliciting API
 	// credentials in chat (the OPNsense-controller failure mode); auth is
-	// injected server-side via Admin > APIs credentials, so the secret never
+	// injected server-side via Administrator > Integrations > API Credentials, so the secret never
 	// belongs in the conversation or the tool-call logs.
 	lr.addClause(prompts.SecretsKey, prompts.SecretsClause())
 

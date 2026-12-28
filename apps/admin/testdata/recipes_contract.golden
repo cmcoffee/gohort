@@ -71,7 +71,7 @@ root GET /api/templates/export?id=nope ""
 root POST /api/templates/install?id=ct-echo "{\"answers\":{}}"
   400 Greeting is needed
 root POST /api/templates/install?id=ct-echo "{\"answers\":{\"greeting\":\"hello\"}}"
-  200 {"bundle":"gohort.bundle/v1","imported":1,"skipped":0,"outcomes":[{"type":"tool","name":"ct_echo","status":"imported"}],"checklist":[{"type":"tool","name":"ct_echo","action":"Waiting for an administra... (455 bytes, sha1 22612f3b5cf792851220a2188483de82640b0f37)
+  200 {"bundle":"gohort.bundle/v1","imported":1,"skipped":0,"outcomes":[{"type":"tool","name":"ct_echo","status":"imported"}],"checklist":[{"type":"tool","name":"ct_echo","action":"Waiting for an administra... (561 bytes, sha1 257e0c2f1bb69558085c320cdfcecb9746bf86d8)
 root POST /api/templates/install?id=nope "{\"answers\":{}}"
   400 no template "nope"
 root POST /api/templates/install?id=ct-echo "{\"answers\":"

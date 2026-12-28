@@ -105,7 +105,7 @@ type orphanWithOwner struct {
 	HasMissing bool     `json:"has_missing"`
 }
 
-// toolsOverview is one GET of Admin › Tools: every user's tools by where
+// toolsOverview is one GET of Admin › Tools & Skills: every user's tools by where
 // they live (the pending queue, the shared pool, the tools scoped to agents,
 // the orphans), or a single tool's access list for the picker. Each field is
 // a local of listPersistentTools, which is now the order of the phases.

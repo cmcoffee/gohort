@@ -133,7 +133,7 @@ func TieIns(db Database) map[string][]string {
 	var stores []string
 	db.Get(PricesTable, "connectors", &stores)
 	for _, n := range stores {
-		add(n, "Prices")
+		add(n, "Store Prices")
 	}
 	for _, c := range ListConnectors(db) {
 		if c.Kind != flows.ConnectorKind || !c.Approved {

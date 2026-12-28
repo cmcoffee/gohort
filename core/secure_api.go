@@ -1919,7 +1919,7 @@ func (s *SecureAPI) enforceSecuredBindingOn(c SecureCredential, ok bool, credNam
 		// deny set removes the auto-route), which these dispatch paths bypass.
 		// Applies to unnamed callers (persistent shell / run_local) too.
 		if !s.userMayUseIn(c, user, agent) {
-			return fmt.Errorf("credential %q is not shared with you: an admin grants access via Access in Admin > APIs", credName)
+			return fmt.Errorf("credential %q is not shared with you: an admin grants access via Access in Administrator > Integrations > API Credentials", credName)
 		}
 		return nil
 	}
@@ -1932,14 +1932,14 @@ func (s *SecureAPI) enforceSecuredBindingOn(c SecureCredential, ok bool, credNam
 	// through bound tools); it never widens WHO. The admin's Access list is
 	// shown for secured credentials again for the same reason.
 	if !s.userMayUseIn(c, user, agent) {
-		return fmt.Errorf("credential %q is not shared with you: an admin grants access via Access in Admin > APIs", credName)
+		return fmt.Errorf("credential %q is not shared with you: an admin grants access via Access in Administrator > Integrations > API Credentials", credName)
 	}
 	toolName = strings.TrimSpace(toolName)
 	if toolName == "" {
 		return nil
 	}
 	if credSliceHas(c.RevokedToolBindings, toolName) {
-		return fmt.Errorf("credential %q is SECURED and tool %q's binding was REVOKED: an admin re-approves it in Admin > APIs to restore access. Stop and ask the person; do not route around it with another tool, a fetch or a script", credName, toolName)
+		return fmt.Errorf("credential %q is SECURED and tool %q's binding was REVOKED: an admin re-approves it in Administrator > Integrations > API Credentials to restore access. Stop and ask the person; do not route around it with another tool, a fetch or a script", credName, toolName)
 	}
 	if !credSliceHas(c.ApprovedToolBindings, toolName) {
 		// A DEPLOYMENT key is bound to a new tool only by an administrator:
@@ -1948,7 +1948,7 @@ func (s *SecureAPI) enforceSecuredBindingOn(c SecureCredential, ok bool, credNam
 		// (and a revoked binding came back under a new tool name). An admin's
 		// own run still binds, so authoring for the deployment stays one step.
 		if c.Owner == "" && !UserIsAdmin(user) {
-			return fmt.Errorf("credential %q is SECURED and tool %q is not bound to it yet: an administrator approves the binding in Admin > APIs. To repair a tool that is bound, change it in place (tool_def action=\"update\") rather than making a new one. Otherwise stop and ask the person; do not route around it with another tool, a fetch or a script", credName, toolName)
+			return fmt.Errorf("credential %q is SECURED and tool %q is not bound to it yet: an administrator approves the binding in Administrator > Integrations > API Credentials. To repair a tool that is bound, change it in place (tool_def action=\"update\") rather than making a new one. Otherwise stop and ask the person; do not route around it with another tool, a fetch or a script", credName, toolName)
 		}
 		// Declaring-but-unrecorded (a tool authored before the binding record, or
 		// via a path that didn't record it): auto-bind it on first dispatch.
@@ -2199,7 +2199,7 @@ func secureCredUserSecuredKey(name, user string) string { return name + "__usecu
 // per_user credential the record is the only admin-owned part. The secret is
 // the user's, entered on their Account page, and whether every agent they have
 // gets a generic call_<name> route to spend it is a decision about their key,
-// not the deployment's. Unsecuring one in Admin > APIs opened EVERY user's own
+// not the deployment's. Unsecuring one in Administrator > Integrations > API Credentials opened EVERY user's own
 // token to the auto-routed tool at once, including users who never asked.
 //
 // This is the same gap SetSecuredOwned closed for a fully user-owned
@@ -2963,7 +2963,7 @@ func (s *SecureAPI) callerMayDispatch(c SecureCredential, sess *ToolSession) err
 		if user == "" {
 			return fmt.Errorf("credential %q is limited to named people, and this call runs as no one: it cannot use it", c.Name)
 		}
-		return fmt.Errorf("credential %q is not shared with you: an admin grants access via Access in Admin > APIs", c.Name)
+		return fmt.Errorf("credential %q is not shared with you: an admin grants access via Access in Administrator > Integrations > API Credentials", c.Name)
 	}
 	if sess.CredentialDenied(c.Name) {
 		return fmt.Errorf("credential %q is switched off for this agent (its credential scope)", c.Name)
@@ -2984,7 +2984,7 @@ func (s *SecureAPI) PollMayUse(owner, name string, method ...string) error {
 		return fmt.Errorf("no API credential named %q", name)
 	}
 	if !s.UserMayUse(c, owner) {
-		return fmt.Errorf("credential %q is not shared with you: an admin grants access via Access in Admin > APIs", name)
+		return fmt.Errorf("credential %q is not shared with you: an admin grants access via Access in Administrator > Integrations > API Credentials", name)
 	}
 	if s.EffectiveSecured(c, owner) {
 		return fmt.Errorf("credential %q is SECURED: a standing poll cannot use it; poll through a tool bound to it instead", name)
@@ -4120,10 +4120,10 @@ func (s *SecureAPI) AutoRouteCredential(rawURL string, user ...string) (string, 
 		name := covering[0]
 		_, enabled, hasSecret := s.CredentialStatus(name)
 		if !enabled {
-			return "", fmt.Errorf("this host is covered by credential %q, but it's DISABLED: fetch_url will not send unauthenticated to a credential-covered host. An admin enables it in Admin > APIs; then retry", name)
+			return "", fmt.Errorf("this host is covered by credential %q, but it's DISABLED: fetch_url will not send unauthenticated to a credential-covered host. An admin enables it in Administrator > Integrations > API Credentials; then retry", name)
 		}
 		if !hasSecret {
-			return "", fmt.Errorf("this host is covered by credential %q, but no secret is set: an admin must paste the key in Admin > APIs, then retry. fetch_url will not send unauthenticated to a credential-covered host", name)
+			return "", fmt.Errorf("this host is covered by credential %q, but no secret is set: an admin must paste the key in Administrator > Integrations > API Credentials, then retry. fetch_url will not send unauthenticated to a credential-covered host", name)
 		}
 		return name, nil
 	default:
@@ -4222,7 +4222,7 @@ func (s *SecureAPI) SecuredCoverRefusal(rawURL, user string, inTool bool) error 
 	if len(cover.ApprovedToolBindings) > 0 {
 		tools = strings.Join(cover.ApprovedToolBindings, ", ")
 	}
-	who := "an administrator can unsecure it in Admin > APIs"
+	who := "an administrator can unsecure it in Administrator > Integrations > API Credentials"
 	if cover.Owner != "" {
 		who = "its owner can unsecure it in Extensions > Integrations"
 	}
@@ -4623,7 +4623,7 @@ func credMisconfigEscalation(name, baseErr string, count int) error {
 	if count < credRejectThreshold {
 		return fmt.Errorf("%s", baseErr)
 	}
-	return fmt.Errorf("%s. STOP: this credential has been rejected %d times in a row. Its Base URL, Allowed Endpoints, or scheme is MISCONFIGURED, and trying different URLs will NOT fix it. Do not retry. Report this exact error to the user and ask them to correct the %q credential in Admin > APIs (Base URL must match the request's scheme+host, e.g. http:// vs https://; an Allowed Endpoint like /api/* permits everything under /api/).", baseErr, count, name)
+	return fmt.Errorf("%s. STOP: this credential has been rejected %d times in a row. Its Base URL, Allowed Endpoints, or scheme is MISCONFIGURED, and trying different URLs will NOT fix it. Do not retry. Report this exact error to the user and ask them to correct the %q credential in Administrator > Integrations > API Credentials (Base URL must match the request's scheme+host, e.g. http:// vs https://; an Allowed Endpoint like /api/* permits everything under /api/).", baseErr, count, name)
 }
 
 // credentialRedirectCheck keeps a credentialed request inside the credential's
@@ -5733,7 +5733,7 @@ func noteCredentialHandover(owner, name string, bindings []string) {
 		"You reach it the same way everybody else does."
 	switch len(bindings) {
 	case 0:
-		body += " Nothing is bound to it yet, so nothing can currently use it — an admin binds the tools in Admin > APIs."
+		body += " Nothing is bound to it yet, so nothing can currently use it — an admin binds the tools in Administrator > Integrations > API Credentials."
 	case 1:
 		body += " One tool is bound to it: " + bindings[0] + "."
 	default:

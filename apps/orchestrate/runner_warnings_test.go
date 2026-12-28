@@ -108,7 +108,14 @@ func TestAuthoringCallIsWrite(t *testing.T) {
 			t.Errorf("expected a write: %+v", tc.Args)
 		}
 	}
-	read := []string{"get", "list", "help", "test", "verify"}
+	// Writes the old write list never named: publishing or committing an
+	// app, editing one phase of a machine.
+	for _, a := range []string{"publish", "commit", "patch_html", "update_phase", "revert"} {
+		if !authoringCallIsWrite(PersistedToolCall{Name: "app_def", Args: map[string]any{"action": a}}) {
+			t.Errorf("action %q changes something, so it is a write", a)
+		}
+	}
+	read := []string{"get", "list", "help", "test", "verify", "validate", "revisions"}
 	for _, a := range read {
 		if authoringCallIsWrite(PersistedToolCall{Name: "app_def", Args: map[string]any{"action": a}}) {
 			t.Errorf("action %q is a read, not a write", a)
@@ -324,6 +331,24 @@ func TestFalselyClaimedUnavailableNamesTheTool(t *testing.T) {
 	for reply, want := range cases {
 		if got := falselyClaimedUnavailable(reply); got != want {
 			t.Errorf("falselyClaimedUnavailable(%q) = %q, want %q", reply, got, want)
+		}
+	}
+}
+
+// The names are the tools' own. "pipeline_def" named an argument, not a tool,
+// so a turn that authored a pipeline or a machine read as one that authored
+// nothing. Every authoring tool is also one the triage gate holds, so the two
+// lists cannot drift apart.
+func TestTheAuthoringToolsAreTheRealTools(t *testing.T) {
+	tc := &chatTurn{}
+	for _, name := range []string{tc.pipelineGroupedToolDef().Tool.Name, tc.machineGroupedToolDef().Tool.Name} {
+		if !agentAuthoringToolNames[name] {
+			t.Errorf("%q is an authoring tool but not counted as one", name)
+		}
+	}
+	for name := range agentAuthoringToolNames {
+		if !triageGatedTools[name] {
+			t.Errorf("%q counts as authoring but the triage gate does not hold it", name)
 		}
 	}
 }

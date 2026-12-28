@@ -108,9 +108,16 @@ func (T *OrchestrateApp) judgeTurnGrounding(ctx context.Context, ev TurnGroundin
 		}
 		out.Verdict, out.Claim, out.Basis = fields["verdict"], fields["claim"], fields["basis"]
 	}
-	if !strings.EqualFold(strings.TrimSpace(out.Verdict), "ASSERTED") {
+	switch strings.ToUpper(strings.TrimSpace(out.Verdict)) {
+	case "ASSERTED":
+	case "CLEAN":
 		Debug("[grounding-judge] CLEAN (%d unverified note(s) in scope)", len(ev.Unchecked))
 		return TurnGroundingVerdict{}, true
+	default:
+		// {} or a word the prompt never offered is no answer: a judge that
+		// says nothing has not cleared the reply.
+		Debug("[grounding-judge] no verdict in %q: no opinion", truncateObs(resp.Content, 120))
+		return TurnGroundingVerdict{}, false
 	}
 	claim, basis := strings.TrimSpace(out.Claim), strings.TrimSpace(out.Basis)
 	if claim == "" || basis == "" {

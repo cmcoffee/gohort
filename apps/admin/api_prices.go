@@ -26,7 +26,7 @@ func (a *AdminApp) registerPricesRoutes(sub *http.ServeMux) {
 	sub.HandleFunc("/api/prices/test", jsonapi.Post(a.db, a.handlePricesTest, a.gate()))
 }
 
-// pricesForm is what the Prices page shows and posts: the stores asked.
+// pricesForm is what the Store Prices page shows and posts: the stores asked.
 type pricesForm struct {
 	Connectors []string `json:"connectors"`
 }
@@ -112,7 +112,7 @@ func (a *AdminApp) handlePricesTest(c *jsonapi.Call, f pricesForm) (any, error) 
 	return testResultBody(true, msg, ""), nil
 }
 
-// pricesFormFields are the Prices page's choices: every store connector.
+// pricesFormFields are the Store Prices page's choices: every store connector.
 func pricesFormFields() []ui.FormField {
 	return []ui.FormField{{
 		Field: "connectors", Label: "Look up prices with", Type: "checklist",
@@ -120,6 +120,6 @@ func pricesFormFields() []ui.FormField {
 		Help:    "The stores find_prices asks, all at once. Add a store from a template with Add a store...; its key is set on its row under Connectors.",
 		Detail: "Each store is a connector that gives product.lookup: its address, its key, and where in its reply the title, price, stock and link are. find_prices asks every store ticked here at once and gives agents one list, in stock first and cheapest first. " +
 			"An agent is offered find_prices only while at least one store is ticked, and reaches the stores its credential scope allows. " +
-			"A store's key goes under Settings on its row in Admin > Extensions > Connectors. Test looks up a common product at the ticked stores, saved or not.",
+			"A store's key goes under Settings on its row in Administrator > Services > Connectors. Test looks up a common product at the ticked stores, saved or not.",
 	}}
 }

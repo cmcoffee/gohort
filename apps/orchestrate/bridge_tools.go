@@ -18,7 +18,7 @@
 //
 // Builder-exclusive (added to builderAuthoringTools). The LLM never handles the
 // credential secret — it references the credential by name; the admin owns the
-// secret in Admin > APIs.
+// secret in Admin > API Credentials.
 
 package orchestrate
 
@@ -51,7 +51,7 @@ func bridgeDefTool(defaultWakeAgent string) ChatTool {
 A bridge marries a registered API credential to a schedule. It does NOT handle
 secrets: the credential must already exist (draft it first with
 draft_api_credential or draft_oauth_credential; the admin pastes the secret and
-enables it in Admin > APIs). The bridge references the credential by name.
+enables it in Admin > API Credentials). The bridge references the credential by name.
 
 A bridge's SOURCE (how the watched info is generated) is one of:
   - source_kind="tool": run a named, TESTABLE api/toolbox tool each interval
@@ -75,7 +75,7 @@ changes fires every cycle). The first poll records the baseline (no wake).
 
 Typical flow when wiring a new service:
   1. draft_api_credential (or draft_oauth_credential) for the service.
-  2. (admin enables it + pastes the secret in Admin > APIs)
+  2. (admin enables it + pastes the secret in Admin > API Credentials)
   3. Either point the bridge at a tested tool (source_kind="tool", tool=...), or
      use source_kind="url" with credential= + url=. Plus wake_agent=,
      interval_minutes=, wake_brief="what changed and what to do about it".`))
@@ -281,13 +281,13 @@ func bridgeCreate(args map[string]any, sess *ToolSession, defaultWakeAgent strin
 		// fails on a schedule.
 		exists, enabled, hasSecret := Secure().CredentialStatusOwned(owner, cred)
 		if !exists {
-			return "", fmt.Errorf("no API credential named %q: draft one first with draft_api_credential or draft_oauth_credential, then have the admin enable it in Admin > APIs", cred)
+			return "", fmt.Errorf("no API credential named %q: draft one first with draft_api_credential or draft_oauth_credential, then have the admin enable it in Admin > API Credentials", cred)
 		}
 		if err := Secure().PollMayUse(owner, cred, strings.TrimSpace(stringArg(args, "method"))); err != nil {
 			return "", err
 		}
 		if !enabled || !hasSecret {
-			return "", fmt.Errorf("credential %q isn't live yet (enabled=%v, secret set=%v): a bridge is only created once its source verifiably works. Have the admin finish it in Admin > APIs, then create the bridge", cred, enabled, hasSecret)
+			return "", fmt.Errorf("credential %q isn't live yet (enabled=%v, secret set=%v): a bridge is only created once its source verifiably works. Have the admin finish it in Admin > API Credentials, then create the bridge", cred, enabled, hasSecret)
 		}
 		// Host-mismatch tripwire. A bridge is a STANDING dispatch: an absolute URL
 		// whose scheme+host disagrees with the credential's Base URL is refused at

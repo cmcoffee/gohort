@@ -924,3 +924,29 @@ func TestSameSentenceIgnoresCaseSpacingAndTrim(t *testing.T) {
 		}
 	}
 }
+
+// A judge that answers {} or a word its prompt never offered has said nothing.
+// Read as KEPT or CLEAN it cleared the reply; as the confirming reading it
+// overturned a finding with "cleared" in the trail when nothing was read.
+func TestAJudgeThatGivesNoVerdictHasNoOpinion(t *testing.T) {
+	ev := TurnClaimEvidence{Request: "send me the file", Reply: "I sent you the file.", ToolCalls: []string{"search"}}
+	for _, blank := range []string{`{}`, `{"verdict":"MAYBE"}`, `{"verdict":""}`} {
+		app, _ := judgeWith(t, blank)
+		if _, ok := app.readTurnClaims(context.Background(), ev, "first"); ok {
+			t.Errorf("turn judge %s: read as an opinion", blank)
+		}
+		gev := TurnGroundingEvidence{Unchecked: []string{"the move is set for March 3"}, Reply: "The move is set for March 3."}
+		if _, ok := app.judgeTurnGrounding(context.Background(), gev); ok {
+			t.Errorf("grounding judge %s: read as an opinion", blank)
+		}
+	}
+
+	// A conviction whose confirming reading comes back blank was not cleared.
+	unkept := `{"verdict":"UNKEPT","claim":"I sent you the file.","why":"nothing sent","requested":"YES","machinery":""}`
+	stub := &FakeLLM{Turns: []FakeTurn{{Content: unkept}, {Content: `{}`}}}
+	app := &OrchestrateApp{AppCore: AppCore{LLM: stub}}
+	v, ok := app.judgeTurnClaims(context.Background(), ev)
+	if !ok || !strings.Contains(v.Overturned, "could not be completed") {
+		t.Errorf("a blank confirming reading should read as not completed, got ok=%v %+v", ok, v)
+	}
+}

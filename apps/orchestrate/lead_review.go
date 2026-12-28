@@ -174,6 +174,12 @@ func (T *OrchestrateApp) reviewTurn(ctx context.Context, g leadGate, ev TurnClai
 	}
 	verdict := strings.ToUpper(strings.TrimSpace(out.Verdict))
 	changes := strings.TrimSpace(out.Changes)
+	if verdict != "APPROVE" && verdict != "SEND_BACK" {
+		// {} or a word the brief never offered is no review, not an approval:
+		// the step says so rather than "approved".
+		Log("[lead-review] agent=%s: no verdict in %q; the reply goes out as written", agentID, truncateObs(resp.Content, 120))
+		return false, "", false
+	}
 	if verdict != "SEND_BACK" || changes == "" {
 		Log("[lead-review] agent=%s: approved in %s (tools=%d, tier=%s)", agentID, took, len(ev.ToolCalls), resp.Tier)
 		return false, "", true

@@ -72,7 +72,7 @@ func (h remoteMCPHandler) Validate(c Connector) error {
 			return fmt.Errorf("auth_mode secure_api requires secure_cred (a registered SecureAPI credential name)")
 		}
 		if exists, _, _ := Secure().CredentialStatus(s.SecureCred); !exists {
-			return fmt.Errorf("no credential named %q: draft it first (draft_oauth_credential) and have the admin enable it in Admin > APIs", s.SecureCred)
+			return fmt.Errorf("no credential named %q: draft it first (draft_oauth_credential) and have the admin enable it in Administrator > Integrations > API Credentials", s.SecureCred)
 		}
 		// Its token is sent only inside the credential's allow-list, so a
 		// server outside it would fail on every call: say so now, where the
@@ -137,7 +137,7 @@ func (h remoteMCPHandler) probe(ctx context.Context, c Connector) (string, error
 	case errors.Is(err, mcpclient.ErrUnauthorized) && MCPAuthMode(s.AuthMode) == MCPAuthOAuth:
 		return fmt.Sprintf("Reached %s, which asks for sign-in, as a server that signs in per person does. Once the connector is approved, each person connects it under their account, and its tools list then.", s.URL), nil
 	case errors.Is(err, mcpclient.ErrUnauthorized) && MCPAuthMode(s.AuthMode) == MCPAuthSecure:
-		return "", fmt.Errorf("reached %s, but it refused credential %q: check the credential is enabled in Admin > APIs and grants access to this server (%v)", s.URL, s.SecureCred, err)
+		return "", fmt.Errorf("reached %s, but it refused credential %q: check the credential is enabled in Administrator > Integrations > API Credentials and grants access to this server (%v)", s.URL, s.SecureCred, err)
 	case errors.Is(err, mcpclient.ErrUnauthorized):
 		return "", fmt.Errorf("reached %s, but it requires sign-in: set auth_mode to secure_api (with a credential) or oauth (%v)", s.URL, err)
 	}

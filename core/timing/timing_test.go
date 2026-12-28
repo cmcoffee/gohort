@@ -105,6 +105,11 @@ func TestDone(t *testing.T) {
 	if (Spec{How: HowDaily, Times: []int{540}}).Done(at(30, 0, 0), 1000) {
 		t.Error("no stops is indefinitely")
 	}
+	for runs, want := range map[int]string{1: "every day at 09:00, 1 run in all", 5: "every day at 09:00, 5 runs in all"} {
+		if got := (Spec{How: HowDaily, Times: []int{540}, MaxRuns: runs}).Label(); got != want {
+			t.Errorf("%d runs: %q, want %q", runs, got, want)
+		}
+	}
 }
 
 func TestValidate(t *testing.T) {

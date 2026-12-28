@@ -226,7 +226,7 @@ func (toolArtifact) UserImportable() bool { return true }
 func (toolArtifact) HomeApp() string      { return "/extensions" }
 
 func (toolArtifact) ImportFollowUp() string {
-	return "Waiting for an administrator to approve it (Admin > Tools, Pending). It cannot run until then."
+	return "Waiting for an administrator to approve it (Administrator > Tools & Skills > Drafted Tools Waiting for Review). It cannot run until then."
 }
 
 func (toolArtifact) MissingFollowUp() string {
@@ -1140,7 +1140,7 @@ func ingestImportedCollectionChunks(id, name string, chunks []PortableChunk) {
 // never in the struct — so the recipe is just the config with runtime/identity
 // fields zeroed. On import the config lands as a DRAFT: DISABLED with a
 // "(pending)" secret placeholder (via SaveAPIDraft / SaveOAuthDraft), so it is
-// inert until the admin supplies the secret in Admin > APIs and enables it.
+// inert until the admin supplies the secret in Administrator > Integrations > API Credentials and enables it.
 // Global (admin) scope — Owner is ignored. Per-user secrets never travel either;
 // each install's users supply their own on their Account page.
 type credentialArtifact struct{}
@@ -1148,7 +1148,7 @@ type credentialArtifact struct{}
 func (credentialArtifact) ArtifactType() string { return "credential" }
 
 func (credentialArtifact) ImportFollowUp() string {
-	return "Has no secret yet and is switched off. Add its secret and enable it in Admin > APIs."
+	return "Has no secret yet and is switched off. Add its secret and enable it in Administrator > Integrations > API Credentials."
 }
 
 func (credentialArtifact) MissingFollowUp() string {

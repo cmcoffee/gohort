@@ -234,21 +234,25 @@ func claimBuilderTriage(udb Database, firstMessage string) *BuilderTriage {
 }
 
 // triageGatedTools are the authoring tools the gate holds shut; a read action
-// on one of them passes (triageReadActions).
+// on one of them passes (authoringReadActions).
 var triageGatedTools = map[string]bool{
 	"create_agent": true, "update_agent": true, "clone_agent": true, "delete_agent": true,
 	"add_tool": true, "tool_def": true, "app_def": true, "skill_def": true,
-	"pipeline_def": true, "pipeline": true, "machine": true,
+	"pipeline": true, "machine": true,
 	"connector": true, "bridge": true, "collections": true, "tool_template": true,
 	"draft_api_credential": true, "draft_oauth_credential": true,
 	"update_api_credential": true, "store_credential_secret": true,
 }
 
-// triageReadActions pass the gate: they look, they do not change. Listed
-// rather than the writes, so an action nobody thought of stays shut.
-var triageReadActions = map[string]bool{
+// authoringReadActions are the authoring tools' actions that look and do not
+// change: they pass the triage gate, and a failed one is not a failed write
+// (authoringCallIsWrite). Listed rather than the writes, so an action nobody
+// thought of (publish, commit, update_phase) counts as a change.
+var authoringReadActions = map[string]bool{
 	"get": true, "list": true, "help": true, "test": true, "verify": true,
 	"run": true, "search": true, "show": true, "status": true, "check": true,
+	"validate": true, "revisions": true, "stores": true, "program": true,
+	"examples": true, "example": true,
 }
 
 // triageBlocks reports whether a call would change something while the
@@ -258,7 +262,7 @@ func triageBlocks(tr *BuilderTriage, name string, args map[string]any) bool {
 		return false
 	}
 	action, _ := args["action"].(string)
-	return !triageReadActions[strings.ToLower(strings.TrimSpace(action))]
+	return !authoringReadActions[strings.ToLower(strings.TrimSpace(action))]
 }
 
 // triageRefusal is what a refused write says.

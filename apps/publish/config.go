@@ -73,7 +73,7 @@ func (T *PublishApp) saveConfig(c PublishConfig) {
 // setUpYourOwn is where a person goes when a destination cannot be used: a
 // publishing target of their own, through one of their own integrations. The
 // deployment's destinations are an admin's to set up, and pointing someone who
-// is not one at Admin > Publishing sent them somewhere they cannot act.
+// is not one at the admin's Publishing settings sent them somewhere they cannot act.
 const setUpYourOwn = "publish through a target of your own instead: make one in Extensions, Publishing targets, from one of your API or MCP integrations or one of your agents"
 
 // credentialUsable reports whether a named SecureAPI credential exists, is

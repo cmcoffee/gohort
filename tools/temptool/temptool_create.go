@@ -459,7 +459,7 @@ func parseHookCapabilities(args map[string]any, toolName string) ([]string, erro
 				case method == "secret" && cr.Type != SecureCredFields:
 					return nil, fmt.Errorf("credential %q is SECURED, a tool cannot take its raw secret (secret:%s). Route the call through the credential with fetch_via:%s instead, the secret stays server-side and the binding is automatic", name, name, name)
 				case Secure().ToolBindingRevoked(name, toolName):
-					return nil, fmt.Errorf("credential %q is SECURED and tool %q's binding was REVOKED by an admin: ask them to restore it in Admin > APIs, or use a different tool name", name, toolName)
+					return nil, fmt.Errorf("credential %q is SECURED and tool %q's binding was REVOKED by an admin: ask them to restore it in Administrator > Integrations > API Credentials, or use a different tool name", name, toolName)
 				default:
 					// Auto-resolve: record the binding so it shows in the admin
 					// effective-access view; access is governed by the tool's scope.

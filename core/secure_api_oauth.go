@@ -250,7 +250,7 @@ func (s *SecureAPI) mintOAuthGrantCtx(ctx context.Context, c SecureCredential, s
 		form.Set("username", c.Username)
 		pw, ok := s.loadPassword(c.Name)
 		if !ok || strings.TrimSpace(pw) == "" {
-			return "", "", 0, fmt.Errorf("password grant for %q has no password set: paste it in Admin > APIs", c.Name)
+			return "", "", 0, fmt.Errorf("password grant for %q has no password set: paste it in Administrator > Integrations > API Credentials", c.Name)
 		}
 		form.Set("password", pw)
 		basicAuth = true // client_id:client_secret via HTTP Basic
@@ -573,7 +573,7 @@ func (s *SecureAPI) SaveOAuthDraft(c SecureCredential) error {
 // admin completes" path for bearer / header / query / basic_auth APIs (the
 // OPNsense case). Stored DISABLED with a "(pending)" secret placeholder; the
 // admin pastes the real value (api key / bearer token / "key:secret" basic
-// pair) in Admin > APIs and enables it. Validates so a malformed draft is
+// pair) in Administrator > Integrations > API Credentials and enables it. Validates so a malformed draft is
 // rejected up front.
 func (s *SecureAPI) SaveAPIDraft(c SecureCredential) error {
 	if !s.ready() {

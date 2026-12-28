@@ -119,8 +119,8 @@ Governance for remote_mcp: create leaves it UNAPPROVED and inert. Tell the user
 an admin must approve it in Admin > Connectors (there they confirm the endpoint +
 auth). You NEVER handle a secret:
   - auth_mode="secure_api" references a SecureAPI credential by NAME (draft it
-    first with draft_oauth_credential; the admin pastes the secret in Admin >
-    APIs);
+    first with draft_oauth_credential; the admin pastes the secret in
+    Admin > API Credentials);
   - auth_mode="oauth" is per-user hosted login (each user connects their own
     account);
   - auth_mode="none" for a public server.
@@ -865,7 +865,7 @@ func connectorTest(args map[string]any, sess *ToolSession) (string, error) {
 	}
 	preview, probed, err := ProbeConnector(ctx, c)
 	if err != nil {
-		return "", fmt.Errorf("%q validates, but the live check failed: %w\n(If its credential isn't enabled yet, an admin must add its secret and enable it in Admin > APIs first.)", name, err)
+		return "", fmt.Errorf("%q validates, but the live check failed: %w\n(If its credential isn't enabled yet, an admin must add its secret and enable it in Admin > API Credentials first.)", name, err)
 	}
 	next := "Approve it in Admin > Connectors to go live."
 	switch {

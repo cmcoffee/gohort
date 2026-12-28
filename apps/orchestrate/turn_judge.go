@@ -279,6 +279,13 @@ func (T *OrchestrateApp) readTurnClaims(ctx context.Context, ev TurnClaimEvidenc
 		out.AllClear, out.Against = fields["all_clear"], fields["against"]
 		out.Contradicts, out.UserSaid = fields["contradicts"], fields["user_said"]
 	}
+	if v := strings.ToUpper(strings.TrimSpace(out.Verdict)); v != "KEPT" && v != "UNKEPT" {
+		// {} or a word the prompt never offered is no answer. Read as KEPT it
+		// cleared the reply, and as a confirming reading it overturned a
+		// finding with "cleared" in the trail when nothing had been read.
+		Debug("[turn-judge] %s reading: no verdict in %q: no opinion", pass, truncateObs(resp.Content, 120))
+		return TurnClaimVerdict{}, false
+	}
 	machinery := strings.TrimSpace(out.Machinery)
 	allClear, against := strings.TrimSpace(out.AllClear), strings.TrimSpace(out.Against)
 	if len(ev.PriorReports) == 0 {

@@ -527,11 +527,12 @@ func recordMemoryMove(udb Database, m memoryMove, now time.Time) {
 }
 
 // memoryMovesKept is how long a move can be undone: as long as the retired
-// note it points at is kept.
+// note it points at is kept. Retention 0 deletes a retired note at once, so
+// no move can be undone and none is kept.
 func memoryMovesKept() time.Duration {
 	days := TuneInt(TunableFactTombstoneDays)
 	if days <= 0 {
-		days = 30
+		return 0
 	}
 	return time.Duration(days) * 24 * time.Hour
 }

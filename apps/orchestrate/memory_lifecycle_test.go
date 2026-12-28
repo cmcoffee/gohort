@@ -234,6 +234,25 @@ func TestTheMemoryPanelListsMovesAndUndoesThem(t *testing.T) {
 	}
 }
 
+// With retention 0 a retired note is deleted at once, so there is nothing to
+// put back: no move is offered for undo, and the ledger keeps none.
+func TestNoUndoIsOfferedWhenRetiredNotesAreNotKept(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	tdb := &DBase{Store: kvlite.MemStore()}
+	tdb.Set(WebTable, TunableFactTombstoneDays, float64(0))
+	SetTunablesDB(tdb)
+	t.Cleanup(func() { SetTunablesDB(nil) })
+	f := putFact(db, "ag", "open-1", "Pending edits on the portrait", provenance.MemKindOpenItem, 30*24*time.Hour, nil)
+	closeOpenItem(db, "ag", f, time.Now().Add(-time.Minute))
+	if moves := listMemoryMoves(db, "ag"); len(moves) != 0 {
+		t.Fatalf("retention 0 keeps no retired note, so no undo: %+v", moves)
+	}
+	pruneMemoryMoves(db, time.Now())
+	if n := len(db.Keys(memoryMovesTable)); n != 0 {
+		t.Errorf("the ledger should keep no move it cannot undo, %d left", n)
+	}
+}
+
 // The worker rewrites a moved event as dated history; a rewrite that lost the
 // date gets it back, and one that came back as something else is not trusted.
 func TestAPastEventIsRewrittenAsDatedHistory(t *testing.T) {

@@ -99,7 +99,7 @@ root POST /api/artifacts/preview "{\"bundle\":\"something else\"}"
 root POST /api/artifacts/preview ""
   400 empty artifact bundle
 root POST /api/artifacts/import "{\"bundle\":\"gohort.bundle/v1\",\"artifacts\":[{\"type\":\"tool\",\"name\":\"ct_imported\",\"recipe\":{\"name\":\"ct_imported\",\"description\":\"Came in a bundle.\",\"command_template\":\"echo hi\",\"mode\":\"shell\"}}]}"
-  200 {"bundle":"gohort.bundle/v1","imported":1,"skipped":0,"outcomes":[{"type":"tool","name":"ct_imported","status":"imported"}],"checklist":[{"type":"tool","name":"ct_imported","action":"Waiting for an ad... (467 bytes, sha1 9a4335f5057f4498a163d1aef05c37d359a2ac6c)
+  200 {"bundle":"gohort.bundle/v1","imported":1,"skipped":0,"outcomes":[{"type":"tool","name":"ct_imported","status":"imported"}],"checklist":[{"type":"tool","name":"ct_imported","action":"Waiting for an ad... (573 bytes, sha1 3b6810f9773da3229c253eae956eb7df1206f39d)
 root POST /api/artifacts/import "not json"
   400 invalid JSON: invalid character 'o' in literal null (expecting 'u')
 alice DELETE /api/connectors?name=ct-art ""

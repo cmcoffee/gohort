@@ -73,7 +73,7 @@ func TestAStoresOffersAreReadTheSameWay(t *testing.T) {
 	}
 }
 
-// find_prices asks every store the Prices page names at once and gives one
+// find_prices asks every store the Store Prices page names at once and gives one
 // list, in stock first and cheapest first, each offer named for its store;
 // a store that fails is said, not hidden. With no store named it is not
 // offered at all.
@@ -98,8 +98,8 @@ func TestFindPricesAsksEveryStoreAtOnce(t *testing.T) {
 	if got := PriceConnectors(RootDB); strings.Join(got, ",") != "alpha,beta,broken" {
 		t.Fatalf("the stores asked: %v", got)
 	}
-	if uses := TieIns(RootDB)["beta"]; len(uses) != 1 || uses[0] != "Prices" {
-		t.Errorf("a store asked says the Prices page uses it: %v", uses)
+	if uses := TieIns(RootDB)["beta"]; len(uses) != 1 || uses[0] != "Store Prices" {
+		t.Errorf("a store asked says the Store Prices page uses it: %v", uses)
 	}
 	if desc, params := tool.SchemaWithSession(nil); desc == "" || params["query"].Type != "string" {
 		t.Fatal("find_prices is not offered with stores to ask")

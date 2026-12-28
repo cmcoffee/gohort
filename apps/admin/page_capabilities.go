@@ -94,7 +94,7 @@ func (a *AdminApp) capabilitiesSections() []ui.Section {
 			},
 		},
 		{
-			Title:    "Prices",
+			Title:    "Store Prices",
 			Subtitle: "The stores agents' find_prices tool asks.",
 			Detail:   "A store is a connector that looks up a product's offers (product.lookup): add one from a template with Add a store..., set its key on its row under Connectors, and tick it here. find_prices asks every ticked store at once and gives one list, in stock first and cheapest first. A store with no public API is read with the browser instead.",
 			Body: ui.Stack{
@@ -276,7 +276,7 @@ func transcribeFormFields() []ui.FormField {
 // speechFormFields builds the speech (TTS) settings: on or off, the
 // connector or peer that speaks, and the voice, chosen from its list. Its
 // address, model and key are its own, set up, tested and fixed under Admin >
-// Extensions > Connectors, as transcription's are.
+// Services > Connectors, as transcription's are.
 func speechFormFields() []ui.FormField {
 	choices := append(serviceProviderOptions("speech.synthesize", "Speak"), SpeechProviderOptions()...)
 	fields := []ui.FormField{staleField,

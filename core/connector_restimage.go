@@ -1088,7 +1088,7 @@ func (s RestImageSpec) generate(sess *ToolSession, p restImageParams) (restImage
 		return out, fmt.Errorf("the image backend failed to run this workflow: %s", truncateForError(failure))
 	}
 	if !ready {
-		return out, fmt.Errorf("image generation timed out after %s. If the backend is simply slow (a large model loading, or a GPU shared with something else), raise this connector's render timeout in Admin > Connectors, or the deadline in Admin > Tunables > Timeouts", wait)
+		return out, fmt.Errorf("image generation timed out after %s. If the backend is simply slow (a large model loading, or a GPU shared with something else), raise this connector's render timeout in Administrator > Services > Connectors, or the deadline in Administrator > Tuning > Images", wait)
 	}
 	if useMap {
 		fields := resolvePollFields(map[string]string{

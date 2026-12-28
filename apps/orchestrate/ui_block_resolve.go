@@ -24,7 +24,7 @@ import (
 //
 //   - IN the chat: the renderer POSTs here, and the note it would have shown
 //     is stamped onto the block. Replay renders that note instead of buttons.
-//   - OUT of band: the admin finishes the credential in Admin > APIs and never
+//   - OUT of band: the admin finishes the credential in Administrator > Integrations > API Credentials and never
 //     touches the card. Nothing POSTs, so the stamp is DERIVED at load from
 //     the subject's live state (settleResolvedBlocks). The card that asks for
 //     a secret has no business asking once the secret exists, regardless of
@@ -114,7 +114,7 @@ func (T *OrchestrateApp) blockResolveRoute(at func(c *jsonapi.Call) (agentID, si
 //
 // owner scopes the lookup the same way the card itself does: a card marked
 // owned="1" names a credential in the user's OWN namespace (Extensions > My
-// API credentials), everything else names a global one (Admin > APIs).
+// API credentials), everything else names a global one (Administrator > Integrations > API Credentials).
 func settleResolvedBlocks(blocks []UIBlock, owner string) []UIBlock {
 	for i := range blocks {
 		b := &blocks[i]

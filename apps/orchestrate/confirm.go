@@ -1,7 +1,7 @@
 // Tool-call escalation — the two-tier send-allowance model.
 //
 // Every service credential carries an admin-owned "Require confirm
-// before each call" toggle (Admin > APIs). Tier 1 (toggle OFF —
+// before each call" toggle (Administrator > Integrations > API Credentials). Tier 1 (toggle OFF —
 // e.g. an agent's own social account): calls through the credential
 // dispatch silently, no human in the loop. Tier 2 (toggle ON — e.g.
 // a messaging surface that reaches real people): each call escalates

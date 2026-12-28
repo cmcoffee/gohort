@@ -12,7 +12,7 @@ import (
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
-// The Prices page names the stores find_prices asks: only a connector that
+// The Store Prices page names the stores find_prices asks: only a connector that
 // looks up prices is taken, what is saved reads back, and Test with nothing
 // ticked says to tick a store rather than reporting a lookup of nothing.
 func TestThePricesPageNamesStores(t *testing.T) {

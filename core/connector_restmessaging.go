@@ -182,7 +182,7 @@ func (h restMessagingHandler) Validate(c Connector) error {
 	}
 	// Its requests run as the owner, so the owner must be allowed the key.
 	if cr, ok := Secure().Resolve(s.Credential, c.Owner); ok && !Secure().UserMayUse(cr, c.Owner) {
-		return fmt.Errorf("credential %q is not shared with %s, whose connector this is: an admin grants access via Access in Admin > APIs", s.Credential, c.Owner)
+		return fmt.Errorf("credential %q is not shared with %s, whose connector this is: an admin grants access via Access in Administrator > Integrations > API Credentials", s.Credential, c.Owner)
 	}
 	if s.WebhookProvider != "" {
 		// PUSH mode: the provider owns inbound (handshake + verify + extraction), so

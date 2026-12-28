@@ -112,7 +112,7 @@ func (t *CreateAPIToolTool) RunWithSession(args map[string]any, sess *ToolSessio
 	// this keeps create-time validation consistent with it.
 	cr, ok := Secure().Resolve(credName, sess.Username)
 	if !ok {
-		return "", fmt.Errorf("credential %q is not registered. Register it in Extensions > Integrations (or Admin > APIs for a shared one), then enable it", credName)
+		return "", fmt.Errorf("credential %q is not registered. Register it in Extensions > Integrations (or Administrator > Integrations > API Credentials for a shared one), then enable it", credName)
 	}
 	// A secured credential auto-binds to any tool that declares it (api-mode
 	// dispatches server-side; secret never exposed) — no approval step, access
@@ -120,7 +120,7 @@ func (t *CreateAPIToolTool) RunWithSession(args map[string]any, sess *ToolSessio
 	// deny. See docs/design/secured-credential-tool-binding.md.
 	if cr.Secured {
 		if Secure().ToolBindingRevoked(credName, name) {
-			return "", fmt.Errorf("credential %q is SECURED and tool %q's binding was REVOKED by an admin: ask them to restore it in Admin > APIs", credName, name)
+			return "", fmt.Errorf("credential %q is SECURED and tool %q's binding was REVOKED by an admin: ask them to restore it in Administrator > Integrations > API Credentials", credName, name)
 		}
 		_ = Secure().ApproveToolBinding(credName, name)
 	}

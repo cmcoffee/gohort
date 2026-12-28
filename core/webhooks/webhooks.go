@@ -434,7 +434,7 @@ func (h Webhook) AddressFor(r *http.Request) (string, bool) {
 		return addr, true
 	}
 	if host, local := localOnlyHost(r); local && !externalURLSet() {
-		return host + " is this network's own address, which a service outside cannot reach: set this site's public address as its External URL (Admin > System, Site), or reach it through a peer relay", false
+		return host + " is this network's own address, which a service outside cannot reach: set this site's public address as its External URL (Administrator > Overview > Site), or reach it through a peer relay", false
 	}
 	return h.Address(SiteAddress(r))
 }

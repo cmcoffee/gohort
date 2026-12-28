@@ -22,24 +22,21 @@ var agentAuthoringToolNames = map[string]bool{
 	"tool_def":     true,
 	"app_def":      true,
 	"skill_def":    true,
-	"pipeline_def": true,
-}
-
-// authoringWriteActions are the grouped-authoring-tool actions that CHANGE
-// something. The grouped tools (app_def, tool_def, ...) also read — get, list,
-// help, test, verify — and a successful read must not vouch for a failed
-// write. The live case: app_def get succeeded, all three app_def updates
-// errored, and the reply announced the fixes as applied; counting the read as
-// authoring-that-worked is what let the claim through.
-var authoringWriteActions = map[string]bool{
-	"create": true, "update": true, "delete": true, "patch": true,
-	"add": true, "remove": true, "set": true, "save": true,
+	"pipeline":     true,
+	"machine":      true,
 }
 
 // authoringCallIsWrite reports whether a persisted authoring call attempted a
 // change. Single-purpose tools (create_agent, add_tool) always do; a grouped
 // tool is judged by its action argument, and an unreadable/absent action is
 // treated as a write so the guard fails toward catching the claim.
+//
+// The grouped authoring tools (app_def, tool_def, ...) also read: get, list,
+// help, test, verify. A successful read must not vouch for a failed write.
+// The live case: app_def get succeeded, all three app_def updates errored,
+// and the reply announced the fixes as applied; counting the read as
+// authoring-that-worked is what let the claim through. The reads are listed
+// once, in authoringReadActions, and every other action is a write.
 func authoringCallIsWrite(tc PersistedToolCall) bool {
 	raw, ok := tc.Args["action"]
 	if !ok {
@@ -53,7 +50,7 @@ func authoringCallIsWrite(tc PersistedToolCall) bool {
 	if action == "" {
 		return true
 	}
-	return authoringWriteActions[action]
+	return !authoringReadActions[action]
 }
 
 // injectFalseUnavailabilityWarning catches a reply that blames the

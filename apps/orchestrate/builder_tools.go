@@ -197,7 +197,7 @@ func builderAuthoringTools(sess *ToolSession, t *chatTurn) []AgentToolDef {
 // emitCredentialSetupCard drops a credential_setup block into the chat. owned=true
 // marks a USER-owned draft (API credentials) — the card then points the user
 // to finish it in their own surface; owned=false is a global/admin draft that
-// routes to Admin > APIs.
+// routes to Admin > API Credentials.
 func (t *chatTurn) emitCredentialSetupCard(name, credType, grant, secretLabel string, owned bool) {
 	if t == nil || t.sse == nil {
 		return
@@ -234,17 +234,17 @@ func (t *chatTurn) emitCredentialSetupCard(name, credType, grant, secretLabel st
 // the API's OAuth flow (grant, token endpoint, scopes, allowed URLs) and
 // fills the config; the credential is created DISABLED with no secret, and
 // the admin pastes the secret + enables it via the in-chat setup card or
-// Admin > APIs. Builder never handles the secret.
+// Admin > API Credentials. Builder never handles the secret.
 func draftOAuthCredentialToolDef(t *chatTurn) AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "draft_oauth_credential",
-			Description: "Scaffold an OAuth2 API credential for the admin to finish. YOU research the API's OAuth (grant type, https token endpoint, scopes, the URL space it covers) from its docs and fill the config in; the credential is created DISABLED and the admin pastes the SECRET in Admin > APIs and enables it. Use when the user wants to wire up an authenticated API (eBay, Google, etc.). You never see or handle the secret. After drafting, tell the user WHICH secret the admin must paste: client_secret (e.g. eBay Cert ID) for client_credentials, the RSA private key for jwt_bearer, the refresh token for refresh_token.",
+			Description: "Scaffold an OAuth2 API credential for the admin to finish. YOU research the API's OAuth (grant type, https token endpoint, scopes, the URL space it covers) from its docs and fill the config in; the credential is created DISABLED and the admin pastes the SECRET in Admin > API Credentials and enables it. Use when the user wants to wire up an authenticated API (eBay, Google, etc.). You never see or handle the secret. After drafting, tell the user WHICH secret the admin must paste: client_secret (e.g. eBay Cert ID) for client_credentials, the RSA private key for jwt_bearer, the refresh token for refresh_token.",
 			Parameters: map[string]ToolParam{
 				"name":         {Type: "string", Description: "Short lowercase id (letters/digits/underscores), e.g. \"ebay\". Becomes fetch_url_<name> once live."},
 				"grant":        {Type: "string", Enum: []string{"client_credentials", "jwt_bearer", "refresh_token", "password"}, Description: "The grant the API uses: eBay/most vendor APIs = client_credentials; Google service accounts = jwt_bearer; APIs that need a user login (client id+secret AND username+password) = password."},
 				"token_url":    {Type: "string", Description: "The https token endpoint, e.g. https://api.ebay.com/identity/v1/oauth2/token."},
-				"base_url":     {Type: "string", Description: "The server this credential talks to, host only, e.g. https://api.ebay.com. The admin manages which endpoints under it are allowed, in Admin > APIs."},
+				"base_url":     {Type: "string", Description: "The server this credential talks to, host only, e.g. https://api.ebay.com. The admin manages which endpoints under it are allowed, in Admin > API Credentials."},
 				"scope":        {Type: "string", Description: "(optional) Requested scopes, space-separated, e.g. https://api.ebay.com/oauth/api_scope."},
 				"client_id":    {Type: "string", Description: "(optional) The non-secret client/app ID, if the user gave it; otherwise the admin adds it."},
 				"username":     {Type: "string", Description: "(password grant) the resource-owner username to log in as. The password itself is a secret the admin pastes."},
@@ -262,7 +262,7 @@ func draftOAuthCredentialToolDef(t *chatTurn) AgentToolDef {
 			// included, from any user's chat. Same guard as draft_api_credential.
 			credName := strings.TrimSpace(stringArg(args, "name"))
 			if _, enabled, hasSecret := Secure().CredentialStatus(credName); enabled || hasSecret {
-				return fmt.Sprintf("The deployment already has a working credential called %q: NOT re-drafting it. A re-draft would overwrite its configuration and disable it. To use it, pass credential=%q to tool_def. If its configuration is wrong, an administrator changes it in Admin > APIs. If you need a separate credential, give it a different name.", credName, credName), nil
+				return fmt.Sprintf("The deployment already has a working credential called %q: NOT re-drafting it. A re-draft would overwrite its configuration and disable it. To use it, pass credential=%q to tool_def. If its configuration is wrong, an administrator changes it in Admin > API Credentials. If you need a separate credential, give it a different name.", credName, credName), nil
 			}
 			c := SecureCredential{
 				Name:        credName,
@@ -289,7 +289,7 @@ func draftOAuthCredentialToolDef(t *chatTurn) AgentToolDef {
 				OAuthGrantPassword:          "the client secret AND the user's password (two separate fields)",
 			}[c.Grant]
 			t.emitCredentialSetupCard(c.Name, SecureCredOAuth2, c.Grant, secretNeeded, false)
-			return fmt.Sprintf("Drafted OAuth2 credential %q (grant=%s), created DISABLED. A setup card is now showing in the chat: an admin can paste %s and enable it right there (Admin > APIs works too), then hit Test. It goes live as fetch_url_%s. %s",
+			return fmt.Sprintf("Drafted OAuth2 credential %q (grant=%s), created DISABLED. A setup card is now showing in the chat: an admin can paste %s and enable it right there (Admin > API Credentials works too), then hit Test. It goes live as fetch_url_%s. %s",
 				c.Name, c.Grant, secretNeeded, c.Name, credentialWaitNote(c.Name)), nil
 		},
 	}
@@ -310,7 +310,7 @@ func draftAPICredentialToolDef(t *chatTurn) AgentToolDef {
 				"name":        {Type: "string", Description: "Short lowercase id (letters/digits/underscores), e.g. \"opnsense\". Becomes fetch_url_<name> once live."},
 				"type":        {Type: "string", Enum: []string{"bearer", "header", "query", "basic_auth", "fields"}, Description: "How the API authenticates: bearer = Authorization: Bearer <token>; header = a custom header (set param_name, e.g. X-API-Key); query = key in a query param (set param_name); basic_auth = HTTP Basic (secret is username:password; OPNsense uses key:secret); fields = a script's login (set fields)."},
 				"fields":      {Type: "array", Description: "(fields) Each {name, label, secret, value}: secret=true is what the person types; else a setting with its value. A server's base_url is tls:// or starttls://host:port.", Items: &ToolParam{Type: "object"}},
-				"base_url":    {Type: "string", Description: "The server this credential talks to, host only, no path, e.g. https://192.168.0.1. The admin manages which specific endpoints under it are allowed, in Admin > APIs."},
+				"base_url":    {Type: "string", Description: "The server this credential talks to, host only, no path, e.g. https://192.168.0.1. The admin manages which specific endpoints under it are allowed, in Admin > API Credentials."},
 				"param_name":  {Type: "string", Description: "(header/query only) the header or query-param name, e.g. X-API-Key or apikey."},
 				"description": {Type: "string", Description: "(optional) What this credential is for."},
 			},
@@ -450,7 +450,7 @@ func updateAPICredentialToolDef(t *chatTurn) AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "update_api_credential",
-			Description: "Propose a CONFIG change to an EXISTING api credential the user owns: e.g. correct its base_url. This never deletes, re-creates, or disables the credential and never touches the secret: it shows the user an old→new diff with an Approve button, and on approval ONLY the config changes (the secret + enabled state are preserved). A base_url on a DIFFERENT host cannot keep the stored secret: the user makes that change in Extensions › API credentials and pastes the secret again. Use this instead of re-drafting or asking the user to delete a credential when a working credential's setting is wrong. You cannot change the secret (the user does that) and cannot edit a global/admin credential (an admin does that in Admin > APIs).",
+			Description: "Propose a CONFIG change to an EXISTING api credential the user owns: e.g. correct its base_url. This never deletes, re-creates, or disables the credential and never touches the secret: it shows the user an old→new diff with an Approve button, and on approval ONLY the config changes (the secret + enabled state are preserved). A base_url on a DIFFERENT host cannot keep the stored secret: the user makes that change in Extensions › API credentials and pastes the secret again. Use this instead of re-drafting or asking the user to delete a credential when a working credential's setting is wrong. You cannot change the secret (the user does that) and cannot edit a global/admin credential (an admin does that in Admin > API Credentials).",
 			Parameters: map[string]ToolParam{
 				"name":        {Type: "string", Description: "The existing credential to update (in the user's own API credentials)."},
 				"base_url":    {Type: "string", Description: "(optional) New base URL, e.g. https://p188-caldav.icloud.com/195178399. Omit to leave unchanged."},
@@ -463,7 +463,7 @@ func updateAPICredentialToolDef(t *chatTurn) AgentToolDef {
 			name := strings.TrimSpace(stringArg(args, "name"))
 			cur, ok := Secure().LoadUser(t.user, name)
 			if !ok {
-				return fmt.Sprintf("No credential named %q in the user's API credentials to update. If it's a global/admin credential, an admin edits it in Admin > APIs. If it doesn't exist yet, draft_api_credential first.", name), nil
+				return fmt.Sprintf("No credential named %q in the user's API credentials to update. If it's a global/admin credential, an admin edits it in Admin > API Credentials. If it doesn't exist yet, draft_api_credential first.", name), nil
 			}
 			var changes []credConfigChange
 			if nv := strings.TrimSpace(stringArg(args, "base_url")); nv != "" && nv != cur.BaseURL {
@@ -535,7 +535,7 @@ func storeCredentialSecretToolDef(t *chatTurn) AgentToolDef {
 // whether a drafted credential is now configured (exists + enabled + secret
 // pasted) WITHOUT ever returning the secret. Builder calls it before declaring
 // a build done so it can't ship an agent wired to a still-disabled credential —
-// instead it tells the user to finish it in Admin > APIs and come back.
+// instead it tells the user to finish it in Admin > API Credentials and come back.
 func checkCredentialToolDef(t *chatTurn) AgentToolDef {
 	owner := ""
 	if t != nil {
@@ -578,7 +578,7 @@ func checkCredentialToolDef(t *chatTurn) AgentToolDef {
 			seeAllCalls := UserIsAdmin(owner)
 			if c, ok := Secure().Resolve(name, owner); ok {
 				if !Secure().UserMayUse(c, owner) {
-					return fmt.Sprintf("Credential %q exists but is not shared with you: an admin grants access via Access in Admin > APIs. NOT READY for you.", name), nil
+					return fmt.Sprintf("Credential %q exists but is not shared with you: an admin grants access via Access in Admin > API Credentials. NOT READY for you.", name), nil
 				}
 				seeAllCalls = seeAllCalls || (c.Owner != "" && c.Owner == owner)
 				auditOwner = c.Owner
@@ -716,7 +716,7 @@ func checkCredentialToolDef(t *chatTurn) AgentToolDef {
 			if !enabled {
 				missing = append(missing, "still disabled")
 			}
-			return fmt.Sprintf("Credential %q is NOT READY (%s). Tell the user to open Admin > APIs, finish it (paste the secret, enable it), then come back: do NOT declare the build complete or wire anything to it yet.%s", name, strings.Join(missing, "; "), cfg), nil
+			return fmt.Sprintf("Credential %q is NOT READY (%s). Tell the user to open Admin > API Credentials, finish it (paste the secret, enable it), then come back: do NOT declare the build complete or wire anything to it yet.%s", name, strings.Join(missing, "; "), cfg), nil
 		},
 	}
 }

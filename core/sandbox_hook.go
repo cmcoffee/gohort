@@ -1952,7 +1952,7 @@ func (h *SandboxHook) handleSecret(conn net.Conn, params map[string]interface{})
 	owner := sessUsername(h.Sess)
 	cred, ok := sec.resolveFor(h.Sess, name)
 	if !ok {
-		writeHookError(conn, fmt.Sprintf("no credential named %q registered: register it via Extensions > Integrations (or Admin > APIs) first", name))
+		writeHookError(conn, fmt.Sprintf("no credential named %q registered: register it via Extensions > Integrations (or Administrator > Integrations > API Credentials) first", name))
 		return
 	}
 	if cred.Type == SecureCredFields {

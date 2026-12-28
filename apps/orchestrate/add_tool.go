@@ -306,7 +306,7 @@ func (addToolTool) RunWithSession(args map[string]any, sess *ToolSession) (strin
 		// secret). Same gate the shell path enforces on fetch_via:/secret:.
 		if credential != "" {
 			if cr, ok := Secure().Load(credential); ok && cr.Secured {
-				return "", fmt.Errorf("credential %q is SECURED: locked to the tools that already use it; a new tool can't declare it. Ask an admin to unsecure it in Admin > APIs to change which tools use it", credential)
+				return "", fmt.Errorf("credential %q is SECURED: locked to the tools that already use it; a new tool can't declare it. Ask an admin to unsecure it in Admin > API Credentials to change which tools use it", credential)
 			}
 		}
 		tt.Mode = TempToolModeAPI

@@ -126,7 +126,7 @@ func TestTimeoutSaysWhereToRaiseIt(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "timed out") {
 		t.Fatalf("want a timeout, got: %v", err)
 	}
-	for _, want := range []string{"render timeout", "Tunables"} {
+	for _, want := range []string{"render timeout", "Tuning > Images"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("timeout should point at %q:\n%v", want, err)
 		}

@@ -140,7 +140,7 @@ func resolveTemplatePieces(user string, raw any) ([]ArtifactSel, error) {
 			// "no tool at all" about one Builder just wrote sends it off to
 			// build a second. A template carries tools that run, so it
 			// carries reviewed ones.
-			return nil, fmt.Errorf("the tool %q is waiting for an administrator's approval (Admin > Tools, Pending); approve it, then save the template", name)
+			return nil, fmt.Errorf("the tool %q is waiting for an administrator's approval (Administrator > Tools & Skills > Drafted Tools Waiting for Review); approve it, then save the template", name)
 		case len(matches) == 0:
 			sort.Strings(names)
 			if len(names) > 25 {

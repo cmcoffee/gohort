@@ -32,7 +32,7 @@ func init() {
 	// lead) and it was DEAD: an app agent's reasoning tier is chosen by
 	// orchestrate from the agent's own LeadModel flag, and this key was never
 	// passed as a RouteKey by anything. What it produced was a dropdown in
-	// Admin > Routing that looked like the control and moved nothing — worse
+	// the admin's routing section that looked like the control and moved nothing — worse
 	// than no control at all, because it answers the question wrongly for
 	// whoever finds it first. The tier is per PROJECT now (Project.Reasoning),
 	// which is the granularity that actually matters here: a refactor across

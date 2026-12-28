@@ -84,6 +84,8 @@ func TestTheLeadReviewerReadsTheVerdict(t *testing.T) {
 		{`{"verdict":"APPROVE"}`, false, true, ""},
 		{`{"verdict":"SEND_BACK","changes":""}`, false, true, ""},
 		{`I think it is fine`, false, false, ""},
+		{`{}`, false, false, ""},
+		{`{"verdict":"MAYBE"}`, false, false, ""},
 	} {
 		fake := &FakeLLM{Turns: []FakeTurn{{Content: c.answer, Repeat: true}}}
 		app.LLM, app.LeadLLM = fake, fake

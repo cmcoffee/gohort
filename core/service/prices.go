@@ -50,8 +50,8 @@ func init() {
 		About: "A store's offers for a product. offers is a list of objects: title, price (a number), url (where to buy it), and when the store says: currency, in_stock (true or false), store, condition, delivery, upc and ean. " +
 			"A price given as text (\"$1,299.99\") is read as its number, and in stock as yes or no from words such as \"available\" or \"sold out\".",
 		Checks: "offers is a list, and every offer in it has a price and an http or https address. The test, a lookup of a common product, must find at least one.",
-		Where:  "Admin > Services > Prices: \"Look up prices with\"",
-		Gives:  "Prices",
+		Where:  "Admin > Services > Store Prices: \"Look up prices with\"",
+		Gives:  "Store Prices",
 		Inputs: []Port{
 			{Name: "query", Type: TypeText, Required: true},
 			{Name: "count", Type: TypeNumber},
@@ -235,7 +235,7 @@ func textOf(v any) string {
 	return string(b)
 }
 
-// PriceConnectors are the stores find_prices asks: the ones the Prices page
+// PriceConnectors are the stores find_prices asks: the ones the Store Prices page
 // names that give product.lookup and have no change waiting.
 func PriceConnectors(db Database) []string {
 	if db == nil {
@@ -417,7 +417,7 @@ func (p PriceLookup) Text(query string) string {
 	return b.String()
 }
 
-// findPricesTool is find_prices: every store the Prices page names, asked at
+// findPricesTool is find_prices: every store the Store Prices page names, asked at
 // once.
 type findPricesTool struct{}
 
@@ -452,7 +452,7 @@ func (t *findPricesTool) stores(sess *ToolSession) []string {
 	return out
 }
 
-// SchemaWithSession offers the tool only while the Prices page names a store
+// SchemaWithSession offers the tool only while the Store Prices page names a store
 // this session may reach.
 func (t *findPricesTool) SchemaWithSession(sess *ToolSession) (string, map[string]ToolParam) {
 	if len(t.stores(sess)) == 0 {
@@ -472,7 +472,7 @@ func (t *findPricesTool) RunWithSession(args map[string]any, sess *ToolSession) 
 	}
 	stores := t.stores(sess)
 	if len(stores) == 0 {
-		return "", fmt.Errorf("find_prices has no stores to ask: an administrator connects them under Admin > Services > Prices")
+		return "", fmt.Errorf("find_prices has no stores to ask: an administrator connects them under Admin > Services > Store Prices")
 	}
 	count := 0
 	if n, ok := args["count"].(float64); ok && n > 0 {

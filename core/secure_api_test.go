@@ -2349,7 +2349,7 @@ func TestAFetchToASecuredHostSaysWhatToDo(t *testing.T) {
 	if err == nil {
 		t.Fatal("a fetch to a secured host was let through without its key")
 	}
-	for _, want := range []string{`"gitlab"`, "gitlab_files", `action="update"`, "stop and ask", "Admin > APIs"} {
+	for _, want := range []string{`"gitlab"`, "gitlab_files", `action="update"`, "stop and ask", "Integrations > API Credentials"} {
 		if !strings.Contains(err.Error(), want) {
 			t.Errorf("refusal lacks %q: %v", want, err)
 		}

@@ -366,7 +366,7 @@ func (T *OrchestrateApp) accessWorkspaceRows(rec AgentRecord) []accessSideRow {
 		net.Policy, net.Detail = "no", "its tools and its model are unaffected"
 	case sandbox.ShellNetworkClosedByDefault():
 		net.Policy, net.Detail = "when declared", "this deployment requires raw_network on the tool record"
-		net.Where = "Admin → Tunables → Security"
+		net.Where = "Administrator → Tuning → Sign-in & security"
 	default:
 		net.Policy, net.Detail = "yes", "code in the workspace shares the host's network"
 	}

@@ -445,8 +445,13 @@ func (s Spec) Label() string {
 		// the start of Dec 1, so the label names the last day it runs.
 		b.WriteString(", until " + s.StopAt.Add(-time.Second).Format("Jan 2"))
 	}
-	if s.MaxRuns > 0 {
-		b.WriteString(", " + plural(s.MaxRuns, "run") + " in all")
+	// A count, not a unit: plural gives "every hour" its "hour", and a
+	// single run read as ", run in all".
+	switch {
+	case s.MaxRuns == 1:
+		b.WriteString(", 1 run in all")
+	case s.MaxRuns > 1:
+		b.WriteString(fmt.Sprintf(", %d runs in all", s.MaxRuns))
 	}
 	return b.String()
 }

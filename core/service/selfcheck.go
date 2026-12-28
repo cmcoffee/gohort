@@ -118,7 +118,7 @@ func otherCheck(c Connector) []string {
 		case cred.AwaitingApproval:
 			out = append(out, "it is in use and its credential "+name+" waits for an administrator's approval, so its calls are refused")
 		case cred.Disabled || cred.AdminDisabled:
-			out = append(out, "it is in use and its credential "+name+" is switched off, so its calls are refused: enable it under Admin > APIs")
+			out = append(out, "it is in use and its credential "+name+" is switched off, so its calls are refused: enable it under Administrator > Integrations > API Credentials")
 		}
 	}
 	return out

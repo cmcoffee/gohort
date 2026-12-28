@@ -53,7 +53,7 @@ var adminLayout = []struct {
 	// point to. The Keystore next: the keys every page below names.
 	{"Services", []string{
 		"System Hooks", "Keystore", "Embeddings", "Audio Transcription (STT)", "Speech (TTS)", "Media Generation",
-		"Web Search", "Page Rendering (Browser)", "Mail (SMTP)", "Research Sources",
+		"Web Search", "Store Prices", "Page Rendering (Browser)", "Mail (SMTP)", "Research Sources",
 		"Connectors", "Names No Longer Offered", "Templates",
 	}},
 	{"Integrations", []string{
