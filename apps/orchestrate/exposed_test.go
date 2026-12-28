@@ -176,3 +176,42 @@ func TestTheDashboardsCallsShareTheRequestsPool(t *testing.T) {
 		cancel()
 	}
 }
+
+// An agent its owner shared with someone already has a card on the owner's
+// dashboard (the owner reaches every agent of theirs in the pool), so the
+// gear does not offer it again as a card of their own: that showed the same
+// agent twice, one card per path. An agent shared with nobody is still offered.
+func TestASharedAgentIsOnItsOwnersDashboardOnce(t *testing.T) {
+	T, udb, user := newTestOrchestrate(t)
+	pinRootDB(t)
+	shared, err := saveAgent(udb, AgentRecord{Owner: user, Name: "Lent", OrchestratorPrompt: "Help.", AllowedUsers: []string{"bob"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	kept, err := saveAgent(udb, AgentRecord{Owner: user, Name: "Kept", OrchestratorPrompt: "Help."})
+	if err != nil {
+		t.Fatal(err)
+	}
+	token := AuthCreateSession(T.DB, user)
+	req := httptest.NewRequest(http.MethodGet, "/", nil)
+	req.AddCookie(&http.Cookie{Name: "gohort_session", Value: token})
+	cards := 0
+	for _, c := range T.DashboardCards(req) {
+		if c.Path == "/agents/"+ExposedSlug(shared) {
+			cards++
+		}
+	}
+	if cards != 1 {
+		t.Fatalf("the shared agent has %d cards on its owner's dashboard, want 1, so this proves nothing", cards)
+	}
+	offered := map[string]bool{}
+	for _, c := range T.DashboardPinnable(req) {
+		offered[c.Path] = true
+	}
+	if offered["/agents/"+shared.ID] {
+		t.Error("the gear offers the shared agent again beside its card")
+	}
+	if !offered["/agents/"+kept.ID] {
+		t.Error("an agent shared with nobody is no longer offered")
+	}
+}

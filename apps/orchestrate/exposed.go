@@ -164,15 +164,20 @@ func (T *OrchestrateApp) DashboardPinnable(r *http.Request) []DashboardCard {
 	if udb == nil {
 		return nil
 	}
-	published := map[string]bool{}
+	// An agent of theirs that already has a card here, published or shared
+	// with someone: DashboardCards shows its owner every one of their agents
+	// in the pool, so a pin beside it was the same agent twice, one card
+	// opening /agents/<id> and the other /agents/<slug>. An app's agent has
+	// no card there and none here (pinnableOwnAgent).
+	carded := map[string]bool{}
 	for _, e := range T.exposedAgentsFor(r) {
-		if e.Owner == user && e.ShowOnDashboard {
-			published[e.AgentID] = true
+		if e.Owner == user && !e.AppOwned {
+			carded[e.AgentID] = true
 		}
 	}
 	var out []DashboardCard
 	for _, a := range listAgents(udb, user) {
-		if published[a.ID] || !pinnableOwnAgent(a) {
+		if carded[a.ID] || !pinnableOwnAgent(a) {
 			continue
 		}
 		desc := strings.TrimSpace(a.Description)
