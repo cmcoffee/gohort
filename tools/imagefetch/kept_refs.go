@@ -21,6 +21,8 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // maxSchemaKeptRefs is how many references are named before the list defers to
@@ -114,7 +116,7 @@ func truncateLabel(s string, max int) string {
 	if cut := strings.LastIndex(s[:max], " "); cut > max/2 {
 		return s[:cut] + "..."
 	}
-	return s[:max] + "..."
+	return textutil.HeadBytes(s, max) + "..."
 }
 
 // describeKeptRefs renders the list for the schema. An unlabelled reference

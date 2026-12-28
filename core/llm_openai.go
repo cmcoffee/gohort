@@ -25,6 +25,8 @@ import (
 	"github.com/cmcoffee/gohort/core/media"
 	"github.com/cmcoffee/snugforge/apiclient"
 	"github.com/cmcoffee/snugforge/iotimeout"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 func visionMaxDim() int { return TuneInt("tune_vision_max_dim") }      // longest side for images sent to LLM
@@ -2277,7 +2279,7 @@ func truncateForDebug(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	return s[:max] + fmt.Sprintf("\n... [truncated, %d total bytes]", len(s))
+	return textutil.HeadBytes(s, max) + fmt.Sprintf("\n... [truncated, %d total bytes]", len(s))
 }
 
 // chatViaOllamaNative sends a chat request to ollama's native /api/chat

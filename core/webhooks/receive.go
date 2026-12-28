@@ -25,6 +25,8 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 const (
@@ -343,7 +345,7 @@ func (e event) summary(label string) string {
 		text = "(the event had no text)"
 	}
 	if len(text) > maxText {
-		text = text[:maxText] + "\n(cut: the event was longer)"
+		text = textutil.HeadBytes(text, maxText) + "\n(cut: the event was longer)"
 	}
 	return fmt.Sprintf("%s\n\n%s", head, text)
 }

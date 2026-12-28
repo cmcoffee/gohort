@@ -13,7 +13,6 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
-	"unicode/utf8"
 
 	"github.com/cmcoffee/gohort/core/changes"
 	"github.com/cmcoffee/gohort/core/ui"
@@ -23,6 +22,8 @@ import (
 	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/notices"
 	"github.com/cmcoffee/gohort/core/webui"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // rootRoutes are framework endpoints a core package serves at the root,
@@ -635,11 +636,7 @@ func readoutLine(s string) string {
 	if len(s) <= readoutLineMax {
 		return s
 	}
-	n := readoutLineMax
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	cut := s[:n]
+	cut := textutil.HeadBytes(s, readoutLineMax)
 	if i := strings.LastIndexByte(cut, ' '); i > readoutLineMax*2/3 {
 		cut = cut[:i]
 	}

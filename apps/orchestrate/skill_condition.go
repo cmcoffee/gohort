@@ -22,6 +22,8 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // skillVerdict is one conditional skill's answer for this turn: whether it
@@ -146,7 +148,7 @@ func checkConditionalSkillsIn(t *chatTurn, skills []SkillRecord, userMsg string,
 func excerptLine(s string, max int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if len(s) > max {
-		cut := s[:max]
+		cut := textutil.HeadBytes(s, max)
 		if i := strings.LastIndex(cut, " "); i > max/2 {
 			cut = cut[:i]
 		}

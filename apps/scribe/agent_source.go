@@ -38,6 +38,8 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 type guideSource struct{ app *Scribe }
@@ -450,7 +452,7 @@ func passage(md string, at int) string {
 	const whole, around = 1500, 700
 	if len(md) <= whole || at < 0 {
 		if len(md) > whole {
-			return md[:whole] + " ..."
+			return textutil.HeadBytes(md, whole) + " ..."
 		}
 		return md
 	}

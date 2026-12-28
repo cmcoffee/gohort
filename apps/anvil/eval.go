@@ -52,6 +52,8 @@ import (
 	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/ui"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 //go:embed evaltasks
@@ -450,7 +452,7 @@ func truncateEval(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "..."
+	return textutil.HeadBytes(s, n) + "..."
 }
 
 // runEval runs every task under s, reporting as it goes, and stores the run.

@@ -39,6 +39,8 @@ import (
 	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/ownreports"
 	"github.com/cmcoffee/gohort/core/provenance"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 func init() {
@@ -1199,7 +1201,7 @@ func knowledgeSearchExcerpt(text string) string {
 	if len(text) <= knowledgeSearchExcerptMaxChars {
 		return text
 	}
-	cut := text[:knowledgeSearchExcerptMaxChars]
+	cut := textutil.HeadBytes(text, knowledgeSearchExcerptMaxChars)
 	if idx := strings.LastIndex(cut, " "); idx > knowledgeSearchExcerptMaxChars/2 {
 		cut = cut[:idx]
 	}

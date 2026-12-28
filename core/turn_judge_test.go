@@ -13,6 +13,7 @@ import (
 	"context"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/cmcoffee/gohort/core/prompts"
 	"github.com/cmcoffee/gohort/core/replyguard"
@@ -912,5 +913,30 @@ func TestAContradictionIsCorrectedByDefaultAndCountedInShadow(t *testing.T) {
 	}
 	if _, h, _ = run(); !h.sawDiag("contradiction-corrected") {
 		t.Errorf("with the other findings off, the contradiction is still checked: diags=%v", h.diags)
+	}
+}
+
+// Every cut that shortens prose or tool output for a model, a log or a page
+// lands between characters. Text cut at a byte count split a multi-byte
+// character and left half of it behind: a replacement glyph on the page and a
+// stray byte in a judge's prompt.
+func TestTextCutsKeepWholeCharacters(t *testing.T) {
+	text := strings.Repeat("café 東京 \U0001F3DA naïve ", 12)
+	for n := 1; n < 90; n++ {
+		for name, got := range map[string]string{
+			"toolResultExcerpt":      toolResultExcerpt(text, n),
+			"truncateMiddle":         truncateMiddle(text, n),
+			"truncateForDebug":       truncateForDebug(text, n),
+			"clipStageText":          clipStageText(text, n),
+			"relevantExcerpt":        relevantExcerpt(text, "nothing alike", n),
+			"excerptText":            excerptText(text, n),
+			"truncateEvent":          truncateEvent(text, n),
+			"readoutLine":            readoutLine(text),
+			"readoutLine, no spaces": readoutLine(strings.Repeat("東京x", 60)),
+		} {
+			if !utf8.ValidString(got) {
+				t.Fatalf("%s at %d split a character: %q", name, n, got)
+			}
+		}
 	}
 }

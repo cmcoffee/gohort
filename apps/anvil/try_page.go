@@ -32,6 +32,8 @@ import (
 	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/appcheck"
 	"github.com/cmcoffee/gohort/core/appdraft"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 const (
@@ -379,7 +381,7 @@ func lookAt(ctx context.Context, shot []byte, question string) string {
 func oneLine(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if len(s) > n {
-		s = s[:n] + "..."
+		s = textutil.HeadBytes(s, n) + "..."
 	}
 	return s
 }

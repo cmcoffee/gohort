@@ -17,6 +17,8 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/media"
 	_ "golang.org/x/image/webp" // register the WebP decoder for image.Decode
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // fetchValidImage downloads a URL and returns the image RE-ENCODED AS JPEG
@@ -268,5 +270,5 @@ func truncate(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	return s[:n] + "..."
+	return textutil.HeadBytes(s, n) + "..."
 }

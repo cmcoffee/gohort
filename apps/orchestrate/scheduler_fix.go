@@ -35,13 +35,14 @@ import (
 	"net/url"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/assist"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/timing"
 	"github.com/cmcoffee/gohort/core/ui"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // schedFixAsk is what the window opens on: why it keeps failing when its card
@@ -737,7 +738,7 @@ func scheduleAssistGist(desc string) string {
 		if cut < 80 {
 			cut = 140
 		}
-		d = strings.TrimRight(d[:cut], " ,;:") + "..."
+		d = strings.TrimRight(textutil.HeadBytes(d, cut), " ,;:") + "..."
 	}
 	return d
 }
@@ -1210,8 +1211,5 @@ func scheduleAssistCut(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + "\n(cut here; it goes on)"
+	return textutil.HeadBytes(s, n) + "\n(cut here; it goes on)"
 }

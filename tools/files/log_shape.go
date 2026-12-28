@@ -35,6 +35,8 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 const (
@@ -1177,7 +1179,7 @@ func capQuery(s string) string {
 	if len(s) <= maxQueryReturnBytes {
 		return strings.TrimRight(s, "\n")
 	}
-	cut := s[:maxQueryReturnBytes]
+	cut := textutil.HeadBytes(s, maxQueryReturnBytes)
 	if i := strings.LastIndexByte(cut, '\n'); i > 0 {
 		cut = cut[:i]
 	}

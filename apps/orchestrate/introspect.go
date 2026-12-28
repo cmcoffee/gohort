@@ -6,6 +6,8 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // introspectToolDef builds the per-turn `introspect` tool: read-only,
@@ -402,7 +404,7 @@ func (t *chatTurn) pendingRequestsSection() string {
 		who, what := approvalDisplay(t.udb, t.user, r)
 		what = strings.Join(strings.Fields(what), " ")
 		if len(what) > pendingRequestMax {
-			what = strings.TrimSpace(what[:pendingRequestMax]) + "..."
+			what = strings.TrimSpace(textutil.HeadBytes(what, pendingRequestMax)) + "..."
 		}
 		fmt.Fprintf(&b, "- %s: %s (asked %s)\n", chFirst(strings.TrimSpace(who), "an agent"), what, r.Requested.Local().Format("Jan 2 3:04 PM"))
 		n++

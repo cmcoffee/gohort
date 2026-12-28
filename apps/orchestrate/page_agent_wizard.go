@@ -23,6 +23,8 @@ import (
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/media"
 	"github.com/cmcoffee/gohort/core/ui"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // assistantShape is the shape an assistant built by this wizard follows: the
@@ -1115,7 +1117,7 @@ func wizardFallbackDescription(purpose string) string {
 	}
 	s = strings.TrimSpace(strings.TrimSuffix(strings.TrimSpace(s), "\n"))
 	if len(s) > 160 {
-		s = strings.TrimSpace(s[:157]) + "..."
+		s = strings.TrimSpace(textutil.HeadBytes(s, 157)) + "..."
 	}
 	return s
 }

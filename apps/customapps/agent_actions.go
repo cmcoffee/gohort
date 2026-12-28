@@ -37,6 +37,8 @@ import (
 	"github.com/cmcoffee/gohort/core/appcheck"
 	"github.com/cmcoffee/gohort/core/bgrun"
 	"github.com/cmcoffee/gohort/tools/appscript"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // agentToolsFor is everything the app's agent gets in the app's chat: what
@@ -362,5 +364,5 @@ func capJSON(b []byte) string {
 	if len(b) <= agentReadMax {
 		return string(b)
 	}
-	return string(b[:agentReadMax]) + fmt.Sprintf("\n[... cut: %d more bytes]", len(b)-agentReadMax)
+	return textutil.HeadBytes(string(b), agentReadMax) + fmt.Sprintf("\n[... cut: %d more bytes]", len(b)-agentReadMax)
 }

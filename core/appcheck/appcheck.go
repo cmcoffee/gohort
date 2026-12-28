@@ -17,6 +17,8 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // Reference is what a check is, for whoever writes one: Builder's app_def
@@ -598,10 +600,7 @@ func text(v any, asJSON string) string {
 
 func clip(s string) string {
 	s = strings.TrimSpace(s)
-	if len(s) > 200 {
-		return s[:200] + "..."
-	}
-	return s
+	return textutil.Clip(s, 200)
 }
 
 // StepsProbePrefix marks a page check's steps handed to the browser through

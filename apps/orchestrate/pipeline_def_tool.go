@@ -27,6 +27,8 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 func (t *chatTurn) pipelineGroupedToolDef() AgentToolDef {
@@ -672,7 +674,7 @@ func slimPipelineJSON(def PipelineDef) []byte {
 		if len(s) <= n {
 			return s
 		}
-		return s[:n] + fmt.Sprintf("...[%d chars total: previewed; re-send the full stage prompt to change it, or get full=true to read it]", len(s))
+		return textutil.HeadBytes(s, n) + fmt.Sprintf("...[%d chars total: previewed; re-send the full stage prompt to change it, or get full=true to read it]", len(s))
 	}
 	type stageSummary struct {
 		Name    string            `json:"name"`

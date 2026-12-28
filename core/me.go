@@ -18,6 +18,8 @@ import (
 	"github.com/cmcoffee/gohort/core/displayname"
 	"github.com/cmcoffee/gohort/core/gettingstarted"
 	"github.com/cmcoffee/gohort/core/notices"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 const (
@@ -308,9 +310,7 @@ func (h *leftPageHeld) sentence() string {
 		}
 		return r
 	}, h.Top)
-	if len(top) > 120 {
-		top = top[:120]
-	}
+	top = textutil.HeadBytes(top, 120)
 	out := fmt.Sprintf("it held %d listeners on the window and %d on the document", h.WindowListeners, h.DocumentListeners)
 	if top != "" {
 		out += " (most: " + top + ")"

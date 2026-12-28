@@ -30,6 +30,8 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/notices"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // maxBackoffDoublings caps the curve at 16x the schedule's own cadence. Past
@@ -299,7 +301,7 @@ func doneLine(st RunStep, when time.Time) string {
 	clip := func(s string, n int) string {
 		s = strings.Join(strings.Fields(s), " ")
 		if len(s) > n {
-			s = strings.TrimSpace(s[:n]) + "..."
+			s = strings.TrimSpace(textutil.HeadBytes(s, n)) + "..."
 		}
 		return s
 	}

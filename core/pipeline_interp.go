@@ -1164,7 +1164,7 @@ func toolStageBody(out string) (string, error) {
 func clipStageText(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if len(s) > n {
-		return s[:n] + " ..."
+		return textutil.HeadBytes(s, n) + " ..."
 	}
 	return s
 }
@@ -2480,7 +2480,7 @@ func relevantExcerpt(text, claim string, max int) string {
 		size += len(paras[s.i]) + 1
 	}
 	if len(keep) == 0 {
-		return text[:max]
+		return textutil.HeadBytes(text, max)
 	}
 	var b strings.Builder
 	for i, p := range paras {

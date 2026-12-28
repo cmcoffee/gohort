@@ -26,6 +26,8 @@ import (
 	"strconv"
 	"strings"
 	"unicode"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // Manifest is one release: what it is, and each platform's binary.
@@ -259,8 +261,5 @@ func ReadManifest(manifest, sig []byte, keys []Key, product string) (Manifest, e
 }
 
 func clip(s string) string {
-	if len(s) > 40 {
-		return s[:40] + "..."
-	}
-	return s
+	return textutil.Clip(s, 40)
 }

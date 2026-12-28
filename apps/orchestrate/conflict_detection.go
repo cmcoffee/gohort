@@ -22,6 +22,8 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/decide"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // TunableConflictDetection gates the finding conflict rail.
@@ -158,7 +160,7 @@ func conflictJudgeExcerpt(text string) string {
 	if len(text) <= conflictJudgeExcerptMaxChars {
 		return text
 	}
-	cut := text[:conflictJudgeExcerptMaxChars]
+	cut := textutil.HeadBytes(text, conflictJudgeExcerptMaxChars)
 	if idx := strings.LastIndex(cut, " "); idx > conflictJudgeExcerptMaxChars/2 {
 		cut = cut[:idx]
 	}

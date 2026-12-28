@@ -30,9 +30,10 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	. "github.com/cmcoffee/gohort/core"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // TunableGraphExtract gates automatic entity extraction. Off by default: it costs
@@ -288,13 +289,10 @@ func labelledExtractInput(user, assistant string) string {
 // truncateRunes cuts s to at most n bytes on a rune boundary — a byte slice can
 // split a UTF-8 sequence and hand the worker prompt an invalid trailing byte.
 func truncateRunes(s string, n int) string {
-	if len(s) <= n || n <= 0 {
+	if n <= 0 {
 		return s
 	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n]
+	return textutil.HeadBytes(s, n)
 }
 
 // graphTriple is one extracted subject-relation-object relationship.

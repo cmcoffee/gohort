@@ -28,6 +28,8 @@ import (
 	"unicode/utf8"
 
 	"github.com/cmcoffee/snugforge/nfo"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // SpeechTable is the kvlite table holding the persisted speech config. Here
@@ -486,7 +488,7 @@ func speechExt(b []byte) (string, bool) {
 func clipSpeechError(b []byte) string {
 	s := strings.TrimSpace(string(b))
 	if len(s) > 300 {
-		s = s[:300] + "..."
+		s = textutil.HeadBytes(s, 300) + "..."
 	}
 	return s
 }

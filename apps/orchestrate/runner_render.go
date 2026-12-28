@@ -105,7 +105,7 @@ func truncate(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	return s[:max] + "\n...[truncated]"
+	return textutil.HeadBytes(s, max) + "\n...[truncated]"
 }
 
 // planBlockID is the stable id for one plan's in-chat block. Each

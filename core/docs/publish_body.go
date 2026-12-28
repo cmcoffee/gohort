@@ -425,7 +425,7 @@ func ClipForModel(out string, n, max int) string {
 			return env + strings.TrimSuffix(buf.String(), "\n")
 		}
 	}
-	return fmt.Sprintf("%s\n[cut here: %d characters in all, kept whole as result %d]", out[:max], len(out), n)
+	return fmt.Sprintf("%s\n[cut here: %d characters in all, kept whole as result %d]", textutil.HeadBytes(out, max), len(out), n)
 }
 
 func clipLongStrings(v any, n int) any {

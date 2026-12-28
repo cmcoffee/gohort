@@ -32,6 +32,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // CollectionsTable is the per-user metadata table for user-scoped
@@ -735,7 +737,7 @@ func excerptText(text string, max int) string {
 	if max <= 0 || len(text) <= max {
 		return text
 	}
-	cut := text[:max]
+	cut := textutil.HeadBytes(text, max)
 	if idx := strings.LastIndex(cut, " "); idx > max/2 {
 		cut = cut[:idx]
 	}
@@ -780,7 +782,7 @@ func AssembleChunkDoc(chunks []EmbeddedChunk, maxChars int) string {
 	}
 	out := strings.TrimSpace(b.String())
 	if len(out) > maxChars {
-		truncated := out[:maxChars]
+		truncated := textutil.HeadBytes(out, maxChars)
 		if idx := strings.LastIndex(truncated, "\n\n"); idx > maxChars/2 {
 			truncated = truncated[:idx]
 		}

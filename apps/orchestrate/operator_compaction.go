@@ -20,7 +20,6 @@ import (
 	"strings"
 	"sync"
 	"time"
-	"unicode/utf8"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/media"
@@ -512,15 +511,7 @@ const (
 
 // clipRunes is s cut to at most n bytes on a rune boundary, marked "..." when
 // cut.
-func clipRunes(s string, n int) string {
-	if len(s) <= n {
-		return s
-	}
-	for n > 0 && !utf8.RuneStart(s[n]) {
-		n--
-	}
-	return s[:n] + "..."
-}
+func clipRunes(s string, n int) string { return textutil.Clip(s, n) }
 
 // chatMessageTokens estimates one stored message the way the model will see it:
 // what was said, plus every tool result persisted on it.

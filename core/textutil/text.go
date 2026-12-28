@@ -59,13 +59,41 @@ func Clip(s string, n int) string {
 	if len(s) <= n {
 		return s
 	}
+	return HeadBytes(s, n) + "..."
+}
+
+// HeadBytes is the start of s, at most n bytes of it, ending on a whole
+// character. A cut written s[:n] splits any multi-byte character straddling
+// the limit, and the half left behind is invalid UTF-8: a replacement glyph
+// on the page, and a byte a model reads as garbage. Each truncator adds its
+// own marker after this.
+func HeadBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
 	if n < 0 {
 		n = 0
 	}
 	for n > 0 && !utf8.RuneStart(s[n]) {
 		n--
 	}
-	return s[:n] + "..."
+	return s[:n]
+}
+
+// TailBytes is the end of s, at most n bytes of it, starting on a whole
+// character: HeadBytes for a cut that keeps the last part.
+func TailBytes(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	if n < 0 {
+		n = 0
+	}
+	from := len(s) - n
+	for from < len(s) && !utf8.RuneStart(s[from]) {
+		from++
+	}
+	return s[from:]
 }
 
 // ArgClip is one string argument of a tool call as a one-line summary shows

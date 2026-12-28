@@ -31,6 +31,8 @@ import (
 	"fmt"
 	"strconv"
 	"strings"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // TurnClaimEvidence is everything the judge needs to tell a reply that reports
@@ -585,7 +587,7 @@ func toolResultExcerpt(content string, max int) string {
 	// carries the notes, so the tail gets the larger share.
 	head := max / 3
 	tail := max - head
-	return s[:head] + " ...[" + strconv.Itoa(len(s)-max) + " chars elided]... " + s[len(s)-tail:]
+	return textutil.HeadBytes(s, head) + " ...[" + strconv.Itoa(len(s)-max) + " chars elided]... " + textutil.TailBytes(s, tail)
 }
 
 // toolOutputEvidence renders the per-call excerpts into the block a judge

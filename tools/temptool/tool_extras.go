@@ -14,6 +14,8 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // carriedWorkspaceFiles is the create-args key an update uses for the helper
@@ -134,7 +136,7 @@ func truncateNotes(s string) string {
 	if len(s) <= maxToolNotes {
 		return s
 	}
-	return s[:maxToolNotes] + "\n\n(notes cut at " + fmt.Sprint(maxToolNotes) + " bytes)"
+	return textutil.HeadBytes(s, maxToolNotes) + "\n\n(notes cut at " + fmt.Sprint(maxToolNotes) + " bytes)"
 }
 
 // cleanBase is a filename with any directory dropped.

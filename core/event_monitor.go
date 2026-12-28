@@ -37,6 +37,8 @@ import (
 
 	"github.com/cmcoffee/gohort/core/notes"
 	"github.com/cmcoffee/gohort/core/timing"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // EventPollKind is the scheduler task kind for interval poll monitors. Exported
@@ -2199,10 +2201,7 @@ func SplitHTTPStatus(s string) (status, body string) {
 // capBody bounds the stored prior-output snapshot used for diffing.
 func capBody(s string) string {
 	const max = 4096
-	if len(s) > max {
-		return s[:max]
-	}
-	return s
+	return textutil.HeadBytes(s, max)
 }
 
 // diffLines produces a compact line-level diff of two text blobs: lines present
@@ -2599,7 +2598,7 @@ func truncateEvent(s string, max int) string {
 	if len(s) <= max {
 		return s
 	}
-	return strings.TrimSpace(s[:max]) + "..."
+	return strings.TrimSpace(textutil.HeadBytes(s, max)) + "..."
 }
 
 // A watch monitor fires when the hash of its tool's output changes. That is

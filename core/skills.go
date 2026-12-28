@@ -38,6 +38,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 const skillsTable = "skills"
@@ -423,7 +425,7 @@ func conditionEvidence(v any, text string) string {
 		}
 	}
 	if len(ev) > 240 {
-		ev = ev[:240] + "..."
+		ev = textutil.HeadBytes(ev, 240) + "..."
 	}
 	if ev == "" {
 		return ""

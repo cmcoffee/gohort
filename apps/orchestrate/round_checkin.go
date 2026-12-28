@@ -37,6 +37,8 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/decide"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // defaultRoundCeiling is a turn's most rounds when the agent sets none: a
@@ -266,7 +268,7 @@ func checkinSignature(tc ToolCall) string {
 func cutForCheckin(s string, n int) string {
 	s = strings.Join(strings.Fields(s), " ")
 	if len(s) > n {
-		s = s[:n] + " [cut]"
+		s = textutil.HeadBytes(s, n) + " [cut]"
 	}
 	return s
 }

@@ -33,6 +33,8 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/sandbox"
+
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // Name is the tool's name.
@@ -395,8 +397,5 @@ func joinNonEmpty(a, b string) string {
 
 func oneLine(s string) string {
 	s = strings.Join(strings.Fields(s), " ")
-	if len(s) > 300 {
-		s = s[:300] + "..."
-	}
-	return s
+	return textutil.Clip(s, 300)
 }

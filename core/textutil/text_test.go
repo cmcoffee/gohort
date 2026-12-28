@@ -159,6 +159,34 @@ func TestClip(t *testing.T) {
 	}
 }
 
+// A cut by bytes keeps whole characters at either end, and never more than
+// it was given room for.
+func TestHeadAndTailBytesKeepWholeCharacters(t *testing.T) {
+	for _, c := range []struct {
+		in         string
+		n          int
+		head, tail string
+	}{
+		{"short", 10, "short", "short"},
+		{"café au lait", 4, "caf", "lait"},
+		{"au lait café", 5, "au la", "café"},
+		{"au lait café", 4, "au l", "afé"},
+		{"ok \U0001F3DA end", 5, "ok ", " end"},
+		{"\U0001F3DA\U0001F3DA", 5, "\U0001F3DA", "\U0001F3DA"},
+		{"abc", 0, "", ""},
+		{"abc", -1, "", ""},
+		{"", 3, "", ""},
+	} {
+		h, tl := HeadBytes(c.in, c.n), TailBytes(c.in, c.n)
+		if h != c.head || tl != c.tail {
+			t.Errorf("%q at %d: head %q tail %q, want %q %q", c.in, c.n, h, tl, c.head, c.tail)
+		}
+		if !utf8.ValidString(h) || !utf8.ValidString(tl) || (c.n >= 0 && (len(h) > c.n || len(tl) > c.n)) {
+			t.Errorf("%q at %d: %q %q broke a character or the limit", c.in, c.n, h, tl)
+		}
+	}
+}
+
 // A new session's name is its first message, trimmed and clipped; an empty
 // one is still named.
 func TestFirstMessageTitle(t *testing.T) {

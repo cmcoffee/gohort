@@ -529,7 +529,7 @@ func generateSessionTitle(ctx context.Context, llm LLM, s ChatSession) string {
 // bytes, enough to say what it is about.
 func titleInput(msg string) string {
 	if len(msg) > 600 {
-		return msg[:600]
+		return textutil.HeadBytes(msg, 600)
 	}
 	return msg
 }
