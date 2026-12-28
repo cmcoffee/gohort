@@ -249,3 +249,34 @@ func TestAnAppSetsItsAgentsWorkspaceNetwork(t *testing.T) {
 		t.Errorf("Allowed past the deployment's limit: %v", err)
 	}
 }
+
+// Pending requests are cards, on an agent's Security page and the all-agents
+// page alike: the request below its name, wrapped, not cut to one line, and a
+// Details button that opens all of it from the request's own record. The
+// buttons that answer a request are all still there.
+func TestPendingRequestsAreCardsWithTheirDetails(t *testing.T) {
+	T := &OrchestrateApp{}
+	tbl := pendingRequestsTable(T, "src", "none")
+	if tbl.Cards != "list" {
+		t.Fatalf("pending requests are %q, not cards", tbl.Cards)
+	}
+	roles := map[string]string{}
+	for _, c := range tbl.Columns {
+		roles[c.Field] = c.Card
+	}
+	if roles["Detail"] != "box" || roles["_what"] != "sub" || roles["_from"] != "field" {
+		t.Errorf("the card's lines: %v", roles)
+	}
+	b, _ := json.Marshal(tbl.RowActions[0])
+	if tbl.RowActions[0].Label != "Details" || !strings.Contains(string(b), "/api/console/approvals/detail?id={_id}") {
+		t.Errorf("the first action should open the request whole: %s", b)
+	}
+	if got, want := len(tbl.RowActions)-1, len(requestActions(T)); got != want {
+		t.Errorf("%d answering actions, want %d", got, want)
+	}
+	for _, f := range []string{"page_agent_access.go", "page_fleet_security.go"} {
+		if !strings.Contains(mustRead(t, f), "pendingRequestsTable(") {
+			t.Errorf("%s lists pending requests its own way", f)
+		}
+	}
+}

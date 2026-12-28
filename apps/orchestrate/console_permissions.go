@@ -145,6 +145,122 @@ func approvalDisplay(udb Database, user string, a Authorization) (who, detail st
 	return who, detail
 }
 
+// approvalKinds names each kind of request in a few words, for the line under
+// who it is from. The detail says what this one asks; the kind says what sort
+// of thing it is, which is what a reader going down several decides by.
+var approvalKinds = map[string]string{
+	"":                    "Hand off work",
+	"send_message":        "Send a message",
+	"converse_contact":    "Hold a conversation",
+	"activate_sub_agent":  "Turn on a sub-agent",
+	buildAgentAction:      "Build a sub-agent",
+	builderAsOwnerAction:  "Run a Builder job as you",
+	"bind_thread":         "Read replies in a thread",
+	proposeRuleAction:     "Add a rule",
+	changeApprovalAction:  "Make a change",
+	outboundWriteAction:   "Send to a site you have not trusted",
+	"autonomous_tool":     "Run a tool unattended",
+	approveCallAction:     "Run a held call",
+	"scope_tool":          "Scope a tool",
+	orphanMemoryRefAction: "Fix a memory",
+}
+
+// approvalKind is a request's kind in words, "Request" for one not named.
+func approvalKind(a Authorization) string {
+	if a.Action == changeApprovalAction && a.Deletes {
+		return "Delete something"
+	}
+	if k, ok := approvalKinds[a.Action]; ok {
+		return k
+	}
+	return "Request"
+}
+
+// approvalAskedBy is the agent that asked, when the row is named for someone
+// else: a message is named by who it goes to, a handoff by its target.
+// Empty when the name on the row already says it.
+func approvalAskedBy(udb Database, a Authorization, who string) string {
+	from := strings.TrimSpace(a.FromAgent)
+	if from == "" {
+		from = strings.TrimSpace(a.Agent)
+	}
+	if from == "" {
+		return ""
+	}
+	if rec, ok := loadAgent(udb, from); ok && rec.Name != "" {
+		from = rec.Name
+	}
+	if from == who || strings.HasPrefix(who, from+" → ") {
+		return ""
+	}
+	return from
+}
+
+// approvalDetail is one request whole, for its Details dialog. The row on the
+// card is cut to fit, and a held call's arguments are cut before they reach
+// it; a decision is made on all of it, so here nothing is.
+func approvalDetail(udb Database, user string, a Authorization) map[string]any {
+	who, detail := approvalDisplay(udb, user, a)
+	if a.Action == approveCallAction {
+		// The row's line carries the arguments cut at 600; here they are
+		// in their own block, whole.
+		detail = "run \"" + a.Brief + "\" once, held from a run nobody was watching. Review shows what it acts on now, to keep or untick"
+	}
+	out := map[string]any{
+		"who":       who,
+		"kind":      approvalKind(a),
+		"asked":     a.Requested.Local().Format("Jan 2, 2006 3:04 PM"),
+		"asked_by":  approvalAskedBy(udb, a, who),
+		"request":   detail,
+		"arguments": "",
+		"message":   "",
+	}
+	switch a.Action {
+	case approveCallAction:
+		out["arguments"] = strings.Join(wholeArgs(a.Text), "\n")
+	case "send_message":
+		out["message"] = a.Text
+	}
+	var with []string
+	if n := len(a.Images); n > 0 {
+		with = append(with, plural2(n, "1 picture", fmt.Sprintf("%d pictures", n)))
+	}
+	if n := len(a.Videos); n > 0 {
+		with = append(with, plural2(n, "1 video or audio file", fmt.Sprintf("%d video or audio files", n)))
+	}
+	out["attachments"] = strings.Join(with, ", ")
+	switch {
+	case a.FromSession != "":
+		out["came_from"] = "a conversation in this app"
+	case a.FromChatID != "" || a.FromHandle != "":
+		out["came_from"] = "a channel conversation" + parenIf(a.FromHandle)
+	default:
+		out["came_from"] = "a run nobody was watching"
+	}
+	if a.FromPrivate {
+		out["private"] = "Yes: the approved work runs Private too, with no network"
+	}
+	return out
+}
+
+// parenIf is " (s)", or nothing for an empty s.
+func parenIf(s string) string {
+	if s = strings.TrimSpace(s); s == "" {
+		return ""
+	}
+	return " (" + s + ")"
+}
+
+// handleApprovalDetail is GET /api/console/approvals/detail?id=: one of the
+// person's own pending requests, whole.
+func (T *OrchestrateApp) handleApprovalDetail(c *jsonapi.Call) (any, error) {
+	a, found := GetAuthorization(RootDB, c.User, c.R.URL.Query().Get("id"))
+	if !found {
+		return nil, jsonapi.NotFound("no such request")
+	}
+	return approvalDetail(c.UDB, c.User, a), nil
+}
+
 // handoffPair names a held handoff as "asker → target", or the target alone
 // when the record names no asker.
 func handoffPair(udb Database, user string, a Authorization) string {
@@ -191,8 +307,14 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 		Status    string `json:"Status,omitempty"`
 		Requested string `json:"Requested,omitempty"`
 		ID        string `json:"_id"`
-		Pending   bool   `json:"_pending,omitempty"`
-		Managed   bool   `json:"_managed,omitempty"` // a standing policy row (Remove; segmented control when it has a Policy)
+		// What is a request's kind in words and From the agent that asked
+		// when the row is named for someone else: the lines under the name
+		// on a request's card. Underscored so the chat's Security cards,
+		// which show every plain field, are unchanged.
+		What    string `json:"_what,omitempty"`
+		From    string `json:"_from,omitempty"`
+		Pending bool   `json:"_pending,omitempty"`
+		Managed bool   `json:"_managed,omitempty"` // a standing policy row (Remove; segmented control when it has a Policy)
 		// Promotable marks a row scoped to ONE agent, which can be widened to
 		// every agent. The all-agents row does not carry it: a control offering
 		// to do what is already done is the same fault as one offering a state
@@ -244,6 +366,7 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 		if approvalIsSuggestion(a.Action) {
 			suggested = append(suggested, permRow{
 				Who: who, Detail: detail, Status: "Suggested",
+				What: approvalKind(a), From: approvalAskedBy(udb, a, who),
 				Requested: a.Requested.Local().Format("Jan 2 3:04 PM"),
 				ID:        a.ID, Suggested: true,
 			})
@@ -251,6 +374,7 @@ func (T *OrchestrateApp) handleConsolePermissions(c *jsonapi.Call) (any, error) 
 		}
 		out = append(out, permRow{
 			Who: who, Detail: detail, Status: "Pending",
+			What: approvalKind(a), From: approvalAskedBy(udb, a, who),
 			Requested: a.Requested.Local().Format("Jan 2 3:04 PM"),
 			ID:        a.ID, Pending: true,
 			// Activating a drafted sub-agent is a ONE-TIME decision — approving it

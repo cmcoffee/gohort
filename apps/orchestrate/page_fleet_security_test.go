@@ -28,7 +28,11 @@ func TestTheFleetPageShowsOnlyFleetWideDecisions(t *testing.T) {
 	if i < 0 {
 		t.Fatal("the fleet page cannot answer what is waiting")
 	}
-	if strings.Contains(src[i:i+80], "scope=fleet") {
+	end := i + 80
+	if end > len(src) {
+		end = len(src)
+	}
+	if strings.Contains(src[i:end], "scope=fleet") {
 		t.Error("pending requests are scoped to fleet-wide rows, so most would be invisible")
 	}
 }

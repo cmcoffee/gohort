@@ -114,7 +114,15 @@ func toolFacts(sess *ToolSession, name string) (string, []Capability) {
 //
 // Values are truncated but never summarised: the point is to show what would
 // be sent, and a paraphrase of an argument is not the argument.
-func namedArgs(args string) []string {
+func namedArgs(args string) []string { return argLines(args, clipArgValue) }
+
+// wholeArgs is namedArgs with every value whole, for a request's Details,
+// where the reader asked to see all of it.
+func wholeArgs(args string) []string { return argLines(args, argValue) }
+
+// argLines is the call's arguments one per line, decisive ones first, each
+// value written by show.
+func argLines(args string, show func(any) string) []string {
 	raw := parseCallArgs(args)
 	if len(raw) == 0 {
 		return nil
@@ -140,7 +148,7 @@ func namedArgs(args string) []string {
 	})
 	out := make([]string, 0, len(keys))
 	for _, k := range keys {
-		out = append(out, k+": "+clipArgValue(raw[k]))
+		out = append(out, k+": "+show(raw[k]))
 	}
 	return out
 }
@@ -181,6 +189,17 @@ func parseCallArgs(args string) map[string]any {
 // clipArgValue renders one value, bounded. A card nobody can read past is the
 // same as no card.
 func clipArgValue(v any) string {
+	s := argValue(v)
+	const max = 300
+	if len(s) > max {
+		return textutil.Clip(s, max) + " (" + fmt.Sprintf("%d", len(s)) + " chars)"
+	}
+	return s
+}
+
+// argValue is one argument's value as text: a string as it is, anything else
+// as JSON.
+func argValue(v any) string {
 	s := ""
 	switch t := v.(type) {
 	case string:
@@ -194,10 +213,5 @@ func clipArgValue(v any) string {
 			s = fmt.Sprint(t)
 		}
 	}
-	s = strings.TrimSpace(s)
-	const max = 300
-	if len(s) > max {
-		return textutil.Clip(s, max) + " (" + fmt.Sprintf("%d", len(s)) + " chars)"
-	}
-	return s
+	return strings.TrimSpace(s)
 }

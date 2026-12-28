@@ -434,6 +434,47 @@ func requestActions(T *OrchestrateApp) []ui.RowAction {
 	}
 }
 
+// pendingRequestsTable is the list of waiting requests, on an agent's Security
+// page and on the all-agents page alike. Each is a card, not a line: who it is
+// from and what kind of request on top, what it asks in full below, then when
+// it was asked and by which agent. A line cut the request to one row, which
+// left nothing to decide on. Details opens all of it, a held call's arguments
+// included, which the card still shortens.
+func pendingRequestsTable(T *OrchestrateApp, source, empty string) ui.Table {
+	return ui.Table{
+		Source:    source,
+		RowKey:    "_id",
+		EmptyText: empty,
+		Cards:     "list",
+		Columns: []ui.Col{
+			{Field: "Who", Label: ""},
+			{Field: "_what", Label: "", Card: "sub"},
+			{Field: "Detail", Label: "", Card: "box"},
+			{Field: "_from", Label: "Asked by", Card: "field"},
+			{Field: "Requested", Label: "Asked", Card: "field"},
+		},
+		// The buttons that answer a request are shared with every page that
+		// lists them. These unblock a stopped run, so a control that
+		// silently stopped appearing would leave a turn waiting with no way
+		// to answer it.
+		RowActions: append([]ui.RowAction{ui.ModalAction("Details", ui.DisplayPanel{
+			Source: T.WebPrefix() + "/api/console/approvals/detail?id={_id}",
+			Pairs: []ui.DisplayPair{
+				{Label: "From", Field: "who"},
+				{Label: "Kind", Field: "kind"},
+				{Label: "Asked", Field: "asked"},
+				{Label: "Asked by", Field: "asked_by", HideEmpty: true},
+				{Label: "Came from", Field: "came_from", HideEmpty: true},
+				{Label: "Request", Field: "request"},
+				{Label: "Arguments", Field: "arguments", Block: true, HideEmpty: true},
+				{Label: "Message", Field: "message", Block: true, HideEmpty: true},
+				{Label: "Attachments", Field: "attachments", HideEmpty: true},
+				{Label: "Private", Field: "private", HideEmpty: true},
+			},
+		})}, requestActions(T)...),
+	}
+}
+
 // requestsSections is the Requests tab's sections, from "Pending Requests" on.
 func (ap *accessPage) requestsSections() []ui.Section {
 	return []ui.Section{
@@ -443,22 +484,8 @@ func (ap *accessPage) requestsSections() []ui.Section {
 			Subtitle: "A run has stopped and is holding for an answer. Nothing here is a setting: each row is one decision, once.",
 			Detail: "Allow once runs this call and asks again next time. Always allow runs it and records the grant, which then appears under the tab it belongs to. " +
 				"Offers are different: nothing is blocked on them and the tool already works, so they read Scope it and Dismiss rather than borrowing approval words for a refusal that is not happening.",
-			Body: ui.Table{
-				Source:    ap.decisions("requests", ""),
-				RowKey:    "_id",
-				EmptyText: "Nothing is waiting. A run that stops for an answer appears here.",
-				Columns: []ui.Col{
-					{Field: "Who", Label: ""},
-					{Field: "Detail", Label: "", Mute: true},
-					{Field: "Requested", Label: "Asked", Mute: true},
-				},
-				// Ported from the card list one for one, conditions
-				// included. These unblock a stopped run, so a control that
-				// silently stopped appearing would leave a turn waiting
-				// with no way to answer it.
-				// Shared with the all-agents page, which answers the same requests.
-				RowActions: requestActions(ap.T),
-			},
+			Body: pendingRequestsTable(ap.T, ap.decisions("requests", ""),
+				"Nothing is waiting. A run that stops for an answer appears here."),
 		},
 	}
 }

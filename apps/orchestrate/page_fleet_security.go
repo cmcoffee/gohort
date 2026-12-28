@@ -123,19 +123,9 @@ func (T *OrchestrateApp) renderFleetSecurity(w http.ResponseWriter, r *http.Requ
 				Group:    "Requests",
 				Title:    "Pending Requests",
 				Subtitle: "Across every agent. A run has stopped and is holding for an answer.",
-				Body: ui.Table{
-					Source:    T.WebPrefix() + "/api/console/permissions?kind=requests",
-					RowKey:    "_id",
-					EmptyText: "Nothing is waiting.",
-					Columns: []ui.Col{
-						{Field: "Who", Label: ""},
-						{Field: "Detail", Label: "", Mute: true},
-						{Field: "Requested", Label: "Asked", Mute: true},
-					},
-					// The dashboard's Waiting on you opens this page: the
-					// requests come with what answers them.
-					RowActions: requestActions(T),
-				},
+				// The dashboard's Waiting on you opens this page: the
+				// requests come with what answers them.
+				Body: pendingRequestsTable(T, T.WebPrefix()+"/api/console/permissions?kind=requests", "Nothing is waiting."),
 			},
 		},
 	}

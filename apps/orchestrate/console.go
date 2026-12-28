@@ -187,6 +187,7 @@ func (T *OrchestrateApp) registerConsoleRoutes() {
 	T.HandleFunc("/api/console/approvals/deny", jsonapi.Post(T.DB, T.handleApprovalDeny))
 	T.HandleFunc("/api/console/approvals/not-now", jsonapi.Post(T.DB, T.handleApprovalNotNow))
 	T.HandleFunc("/api/console/approvals/review", jsonapi.Get(T.DB, T.handleHeldCallReview))
+	T.HandleFunc("/api/console/approvals/detail", jsonapi.Get(T.DB, T.handleApprovalDetail))
 	T.HandleFunc("/api/console/credential-update/apply", jsonapi.Post(T.DB, T.handleCredentialUpdateApply))
 	T.HandleFunc("/api/console/credential-key/replace", jsonapi.Post(T.DB, T.handleKeyReplacement))
 	T.HandleFunc("/api/console/channel/clear", jsonapi.Post(T.DB, T.handleChannelClear))

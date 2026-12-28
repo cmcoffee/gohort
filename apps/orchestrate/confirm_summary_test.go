@@ -89,3 +89,23 @@ func TestALongValueIsClippedAndSaysSo(t *testing.T) {
 		t.Errorf("the clip does not say how much is missing: %q", got)
 	}
 }
+
+// A confirm's argument lines cut a long value to keep the card readable, and
+// say how long it was; a request's Details shows the same lines whole, in the
+// same order.
+func TestArgumentLinesAreCutOnTheCardAndWholeInDetails(t *testing.T) {
+	long := strings.Repeat("x", 900)
+	args := `{"body":"` + long + `","to":"ops@example.test"}`
+	cut, whole := namedArgs(args), wholeArgs(args)
+	if len(cut) != 2 || len(whole) != 2 || cut[0][:3] != whole[0][:3] {
+		t.Fatalf("the lines differ in number or order: %q / %q", cut, whole)
+	}
+	for i := range cut {
+		if strings.HasPrefix(cut[i], "body: ") && (len(cut[i]) > 400 || !strings.Contains(cut[i], "(900 chars)")) {
+			t.Errorf("the card's body line is not cut: %d bytes", len(cut[i]))
+		}
+	}
+	if !strings.Contains(strings.Join(whole, "\n"), long) {
+		t.Error("Details cut the body")
+	}
+}
