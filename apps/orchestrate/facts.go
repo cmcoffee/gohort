@@ -147,7 +147,7 @@ func (t *chatTurn) storeFactNote(ctx context.Context, note string, domain ClaimD
 		Expires: expires,
 		// Written with outside content in view: it may restate what that
 		// content told the agent (docs/design/memory-from-outside-content.md).
-		Exposed: OutsideContentInView(ctx),
+		Exposed: t.writeExposed(ctx),
 		// The gate runs as part of this turn: it stops with it and is paid
 		// for by its person.
 		Ctx: t.ctx,

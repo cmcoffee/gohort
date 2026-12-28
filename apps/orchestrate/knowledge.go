@@ -1331,7 +1331,7 @@ func (t *chatTurn) memorySave(callCtx context.Context, args map[string]any) (str
 	}
 	// Written with outside content in view: it may restate what that content
 	// told the agent (docs/design/memory-from-outside-content.md).
-	exposed := OutsideContentInView(callCtx)
+	exposed := t.writeExposed(callCtx)
 	if exposed && reportID != "" {
 		markFindingExposed(reportID)
 	}

@@ -1127,6 +1127,16 @@ func (t *chatTurn) taintBlockCount() int {
 }
 
 // turnTainted reports whether a detection has landed in this turn.
+// writeExposed reports whether a memory written by the call on ctx was written
+// exposed to outside content (MemoryProvenance.Exposed): outside content was
+// in view when the call was made, or this turn is tainted. A tainted turn read
+// something steering it even when nothing in its own view says so: a run
+// handed a brief by an agent that read a poisoned page sees only the brief,
+// and a note it saved from it was stored as clean.
+func (t *chatTurn) writeExposed(ctx context.Context) bool {
+	return OutsideContentInView(ctx) || t.turnTainted()
+}
+
 func (t *chatTurn) turnTainted() bool {
 	if t == nil {
 		return false
