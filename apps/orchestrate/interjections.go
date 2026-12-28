@@ -172,3 +172,34 @@ func hideFrameworkNotes(msgs []ChatMessage) {
 		}
 	}
 }
+
+// redirectGrace is how long a redirect lets a tool call already running
+// finish before stopping it as Stop does.
+var redirectGrace = 20 * time.Second
+
+// redirectTurn is POST /api/redirect?id=<session>: the person sent something
+// to do instead of the turn in progress. The turn stops between its steps: the
+// model stops writing at once, a tool call already running finishes (for up to
+// redirectGrace, then it is stopped as Stop stops it), and what the turn did is
+// saved with why it stopped. What they sent goes next as their message (the
+// panel's sendUnreadNotes). Keyed by the caller and the session, as Stop is, so
+// it reaches only a turn the caller started. 404 when nothing is running: the
+// turn ended first, and their message goes as it would have anyway.
+func (T *OrchestrateApp) redirectTurn(c *jsonapi.Call, in *cancelTarget) (any, error) {
+	sid := strings.TrimSpace(c.R.URL.Query().Get("id"))
+	if sid == "" && in != nil {
+		sid = strings.TrimSpace(in.SessionID)
+	}
+	v, ok := inflightRedirects.Load(runSessKey(c.User, sid))
+	if sid == "" || !ok {
+		return nil, jsonapi.NotFound("nothing is running in this conversation")
+	}
+	rd := v.(*turnRedirect)
+	if rd.asked.Swap(true) {
+		return jsonapi.Empty(http.StatusNoContent), nil
+	}
+	Log("[orchestrate] session=%s redirected: the person sent something to do instead", sid)
+	rd.soft()
+	time.AfterFunc(redirectGrace, rd.hard)
+	return jsonapi.Empty(http.StatusNoContent), nil
+}

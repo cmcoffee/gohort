@@ -5700,6 +5700,11 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
   border-right-color: var(--warning, #d98c34);
   opacity: 0.6;
 }
+/* "Do this instead" on a note still waiting (AgentLoopPanel.RedirectURL).
+ * Gone once the note is read, or the turn ended or was redirected: the note's
+ * own line says what happened then. */
+.ui-agent-redirect { display: flex; justify-content: flex-end; margin-top: 0.3rem; }
+.ui-agent-interjection:is(.consumed, .ui-agent-interjection-undelivered, .ui-agent-interjection-failed) > .ui-agent-redirect { display: none; }
 .ui-agent-interjection-note {
   margin-top: 0.35rem;
   font-size: var(--fs-xs);

@@ -23,6 +23,29 @@ func TestADetachedTurnKeepsItsPrivateTerms(t *testing.T) {
 	}
 }
 
+// A detached turn can be stopped two ways: Stop ends it and everything it
+// started; a redirect's soft stop ends the turn itself and is registered for
+// redirectTurn to find, while Stop stays as it was.
+func TestADetachedTurnCanBeStoppedBetweenItsSteps(t *testing.T) {
+	sr := &sendRun{r: httptest.NewRequest("POST", "/api/send", nil), user: "alice", sess: ChatSession{ID: "s9"}}
+	sr.detachContext()
+	defer sr.cancel()
+	if sr.softStop == nil {
+		t.Fatal("the turn has no soft stop")
+	}
+	sr.softStop()
+	if sr.ctx.Err() == nil {
+		t.Error("the soft stop did not end the turn")
+	}
+
+	hard := &sendRun{r: httptest.NewRequest("POST", "/api/send", nil)}
+	hard.detachContext()
+	hard.cancel()
+	if hard.ctx.Err() == nil {
+		t.Error("Stop no longer ends the turn")
+	}
+}
+
 // A web chat its person sent and picks up twenty minutes on is still warm
 // (the Auto prompt cache keeps a person's conversation an hour), so it goes
 // whole; the same history sent by nobody signed in is cold and folded.

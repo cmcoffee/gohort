@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"sort"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -84,6 +85,7 @@ func (T *OrchestrateApp) handleSendWithAppToolsPublishing(w http.ResponseWriter,
 	defer func() {
 		sr.cancel()
 		inflightCancels.Delete(runSessKey(user, sr.sess.ID))
+		inflightRedirects.Delete(runSessKey(user, sr.sess.ID))
 		// Mark the run done. Complete is idempotent; the panic
 		// recovery defer below runs FIRST (LIFO) and gets to upgrade
 		// to Failed if a panic occurred, so the unconditional
@@ -249,6 +251,8 @@ type sendRun struct {
 	isNewSession         bool
 	ctx                  context.Context
 	cancel               context.CancelFunc
+	softStop             context.CancelFunc // stops the turn between steps (redirectTurn)
+	redirected           atomic.Bool        // the person sent something to do instead
 	run                  *Run
 	sse                  *sseWriter
 	planMsgs             []ChatMessage
@@ -553,6 +557,9 @@ func (sr *sendRun) detachContext() {
 	// A person is waiting on this turn, so its calls, and every dispatch it
 	// makes, go first on the model (core/run_lane.go).
 	sr.ctx = WithRunLane(sr.ctx, LaneInteractive)
+	// Last, so the soft stop ends the context the turn runs on while a tool
+	// call it started runs on, out of its reach (redirectTurn).
+	sr.ctx, sr.softStop = WithSoftStop(sr.ctx)
 }
 
 func (sr *sendRun) startRun() {
@@ -591,6 +598,7 @@ func (sr *sendRun) startRun() {
 	// inflightCancels stays populated for /api/cancel backward compat
 	// (the cancel endpoint key is sessionID, same shape as before).
 	inflightCancels.Store(runSessKey(sr.user, sr.sess.ID), sr.cancel)
+	inflightRedirects.Store(runSessKey(sr.user, sr.sess.ID), &turnRedirect{soft: sr.softStop, hard: sr.cancel, asked: &sr.redirected})
 }
 
 // fresh reports whether this message is sent Fresh: the composer's switch
@@ -881,8 +889,18 @@ func (sr *sendRun) buildTurn() {
 // and ten tool calls, tool edits among them, vanished, and the next turn
 // could neither see nor explain work it had done.
 func (sr *sendRun) cancelled() {
-	persistIncompleteTurnTrace(&sr.sess, sr.udb, sr.turn, "it was cancelled")
+	persistIncompleteTurnTrace(&sr.sess, sr.udb, sr.turn, sr.stopReason())
 	sr.sse.Send(map[string]any{"kind": "error", "text": "cancelled"})
+}
+
+// stopReason is why a stopped turn stopped, as its saved record says: the
+// person redirected it (redirectTurn), or it was cancelled. The next turn
+// reads it, and it is what keeps that turn from taking up the old plan again.
+func (sr *sendRun) stopReason() string {
+	if sr.redirected.Load() {
+		return "you sent something to do instead"
+	}
+	return "it was cancelled"
 }
 
 func (sr *sendRun) plan() bool {

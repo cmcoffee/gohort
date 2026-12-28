@@ -86,3 +86,56 @@ func TestUnreadNotesWaitForTheLastTurnToSaveThem(t *testing.T) {
 		t.Errorf("did not wait for the note to be saved: %+v", got.Messages)
 	}
 }
+
+// "Do this instead" stops the person's own running turn between its steps
+// (the soft stop), once, and stops it outright after redirectGrace if a tool
+// call is still running then. Another person's turn, or a conversation with
+// nothing running, answers 404: the panel then sends the notes at once.
+func TestARedirectStopsTheTurnBetweenItsSteps(t *testing.T) {
+	app, req, _ := authedApp(t)
+	prevGrace := redirectGrace
+	redirectGrace = 30 * time.Millisecond
+	t.Cleanup(func() { redirectGrace = prevGrace })
+
+	var soft, hard int32
+	asked := &sendRun{}
+	inflightRedirects.Store(runSessKey("alice", "s1"), &turnRedirect{
+		soft: func() { soft++ }, hard: func() { hard++ }, asked: &asked.redirected})
+	inflightRedirects.Store(runSessKey("bob", "s2"), &turnRedirect{
+		soft: func() { t.Error("another person's turn was stopped") }, hard: func() {}, asked: &(&sendRun{}).redirected})
+	t.Cleanup(func() {
+		inflightRedirects.Delete(runSessKey("alice", "s1"))
+		inflightRedirects.Delete(runSessKey("bob", "s2"))
+	})
+
+	post := func(id string) int {
+		w := httptest.NewRecorder()
+		routed(app)(w, req(http.MethodPost, "/api/redirect?id="+id, nil))
+		return w.Code
+	}
+	if code := post("s1"); code != http.StatusNoContent {
+		t.Fatalf("redirect answered %d", code)
+	}
+	if soft != 1 || hard != 0 || !asked.redirected.Load() {
+		t.Fatalf("soft=%d hard=%d redirected=%v: the turn should stop between steps first", soft, hard, asked.redirected.Load())
+	}
+	if asked.stopReason() != "you sent something to do instead" {
+		t.Errorf("the saved turn says it stopped because %q", asked.stopReason())
+	}
+	if code := post("s1"); code != http.StatusNoContent || soft != 1 {
+		t.Errorf("a second press stopped it again (%d, soft=%d)", code, soft)
+	}
+	time.Sleep(120 * time.Millisecond)
+	if hard != 1 {
+		t.Errorf("a call still running after the grace was not stopped (hard=%d)", hard)
+	}
+	if code := post("s2"); code != http.StatusNotFound {
+		t.Errorf("another person's turn answered %d", code)
+	}
+	if code := post("nothing-running"); code != http.StatusNotFound {
+		t.Errorf("a conversation with nothing running answered %d", code)
+	}
+	if (&sendRun{}).stopReason() != "it was cancelled" {
+		t.Error("a plain Stop no longer reads as cancelled")
+	}
+}

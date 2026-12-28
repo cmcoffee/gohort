@@ -287,6 +287,14 @@ type AgentLoopPanel struct {
 	// the user can type a follow-up note while the agent is
 	// running, and the agent picks it up between rounds.
 	InjectURL string `json:"inject_url,omitempty"`
+	// RedirectURL — when set (with InjectURL), a note still waiting for the
+	// running turn carries "Do this instead": the person wants the note done
+	// in place of the work in progress, not added to it. The panel POSTs
+	// ?id=<session> here, which should stop the turn between its steps, and
+	// when the turn ends sends the waiting notes on as the next message, as
+	// ResendUnreadNotes does (from_notes set). A 404 means the turn already
+	// ended, and the notes go the same way.
+	RedirectURL string `json:"redirect_url,omitempty"`
 	// CommandsURL lists saved prompts offered as slash commands, as in
 	// Claude Code: GET returns [{name, description, prompt}] ({extras} such
 	// as {project_id} are substituted). Typing "/" at the start of an empty

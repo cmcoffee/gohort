@@ -833,6 +833,7 @@ func (T *OrchestrateApp) registerHandlers() {
 	T.HandleFunc("/api/approvals/answer-all", jsonapi.Post(T.DB, T.handleApprovalAnswerAll))
 	T.HandleFunc("/api/approvals/review", jsonapi.Get(T.DB, T.handleKeptCardReview))
 	T.HandleFunc("/api/inject", T.injectRoute())
+	T.HandleFunc("/api/redirect", jsonapi.Post(T.DB, T.redirectTurn))
 	// Delivered attachments, so a reloaded thread still shows its pictures —
 	// and so a message posted with nobody watching can show one at all.
 	T.HandleFunc("/api/attachment", T.handleAttachment)

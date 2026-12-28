@@ -345,6 +345,7 @@ func (c *chatPage) page(nav []ui.NavLink) ui.Page {
 					CancelURL:            "api/cancel",
 					ConfirmURL:           "api/confirm",
 					InjectURL:            "api/inject",
+					RedirectURL:          "api/redirect",
 					// A note the agent never read goes on as the next
 					// message; handleSend takes it from_notes.
 					ResendUnreadNotes: true,

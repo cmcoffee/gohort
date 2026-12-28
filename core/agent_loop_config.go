@@ -159,6 +159,41 @@ func traceRound(ctx context.Context, round int, said string) {
 
 // traceToolStart tells the trace on ctx, if there is one, that a call is
 // starting, and returns what to call when it ends (nil when nothing listens).
+// softStopKey carries, on a context made by WithSoftStop, the context it was
+// made from: the one whose ending still reaches a running tool call.
+type softStopKey struct{}
+
+// WithSoftStop returns a context whose cancel stops a run BETWEEN its steps:
+// the model's writing and the loop end at once, while a tool call already
+// running goes on until it returns, or until ctx itself ends. For a person
+// who sends something to do instead of the work in progress: a call cut off
+// mid-flight can leave a message half sent or a file half written, which is
+// worse than the few seconds it takes to finish. A caller that must not wait
+// on a slow call cancels ctx afterwards, which stops everything as before.
+func WithSoftStop(ctx context.Context) (context.Context, context.CancelFunc) {
+	soft, cancel := context.WithCancel(ctx)
+	return context.WithValue(soft, softStopKey{}, ctx), cancel
+}
+
+// toolRunContext is the context a tool call runs on: ctx with its values and
+// deadline, out of reach of a soft stop (WithSoftStop) but not of the context
+// the soft stop was made from. release frees what it set up; call it when the
+// call returns. Without a soft stop it is ctx itself.
+func toolRunContext(ctx context.Context) (run context.Context, release func()) {
+	hard, ok := ctx.Value(softStopKey{}).(context.Context)
+	if !ok {
+		return ctx, func() {}
+	}
+	base := context.WithoutCancel(ctx)
+	cancelDeadline := func() {}
+	if d, ok := ctx.Deadline(); ok {
+		base, cancelDeadline = context.WithDeadline(base, d)
+	}
+	run, cancel := context.WithCancel(base)
+	stop := context.AfterFunc(hard, cancel)
+	return run, func() { stop(); cancel(); cancelDeadline() }
+}
+
 func traceToolStart(ctx context.Context, name string, args map[string]any) func(string, error) {
 	if t := toolTraceFrom(ctx); t != nil {
 		return t.ToolStarted(name, args)

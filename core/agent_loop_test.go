@@ -1456,3 +1456,58 @@ func TestAToolCallKnowsOutsideContentIsInView(t *testing.T) {
 		t.Error("plain text is not outside content")
 	}
 }
+
+// A soft stop pressed while a tool call runs lets that call finish: its
+// context is not cancelled under it and its result is kept, and the loop asks
+// the model for nothing more. A plain cancel still reaches the call, as Stop
+// always has.
+func TestASoftStopLetsTheRunningCallFinishAndEndsTheLoop(t *testing.T) {
+	run := func(stopSoftly bool) (cancelled bool, modelCalls int, kept bool) {
+		hard, stopAll := context.WithCancel(context.Background())
+		defer stopAll()
+		ctx, soft := WithSoftStop(hard)
+		started := make(chan struct{})
+		var sawCancel atomic.Bool
+		tool := AgentToolDef{
+			Tool: Tool{Name: "send", Description: "d", Caps: []Capability{CapWrite}, Parameters: map[string]ToolParam{}},
+			Handler: func(c context.Context, args map[string]any) (string, error) {
+				close(started)
+				time.Sleep(80 * time.Millisecond)
+				sawCancel.Store(c.Err() != nil)
+				return "sent", nil
+			},
+		}
+		fake := &FakeLLM{Turns: []FakeTurn{{ToolCalls: []ToolCall{{ID: "1", Name: "send", Args: map[string]any{}}}}, {Content: "more", Repeat: true}}}
+		app := &AppCore{LLM: fake}
+		go func() {
+			<-started
+			if stopSoftly {
+				soft()
+			} else {
+				stopAll()
+			}
+		}()
+		_, msgs, _ := app.RunAgentLoop(ctx, []Message{{Role: "user", Content: "go"}}, AgentLoopConfig{Tools: []AgentToolDef{tool}, MaxRounds: 5})
+		for _, m := range msgs {
+			for _, r := range m.ToolResults {
+				if r.Content == "sent" {
+					kept = true
+				}
+			}
+		}
+		return sawCancel.Load(), fake.Calls(), kept
+	}
+	cancelled, calls, kept := run(true)
+	if cancelled {
+		t.Error("the soft stop cancelled the running call")
+	}
+	if !kept {
+		t.Error("the call's result was not kept")
+	}
+	if calls != 1 {
+		t.Errorf("the model was asked %d times; after a soft stop nothing more", calls)
+	}
+	if cancelled, _, _ := run(false); !cancelled {
+		t.Error("a plain cancel no longer reaches the running call")
+	}
+}

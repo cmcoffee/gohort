@@ -6849,12 +6849,15 @@
           // here, and the turn is over. Not hooked into enableInput, which also
           // fires on session OPEN — marking there would condemn a note belonging
           // to a run that is still going.
-          var unread = markUndeliveredInterjections('The agent finished before reading this' + (cfg.resend_unread_notes
+          // A redirect's notes were marked when it was pressed, and go now
+          // whatever the turn did meanwhile (finishRedirect).
+          var unread = redirectPending ? [] : markUndeliveredInterjections('The agent finished before reading this' + (cfg.resend_unread_notes
             ? ', so it goes to the agent now as your next message.'
             : '. It stays in the conversation and goes with your next message.'));
           sawTurnEnd = true;
           enableInput();
-          if (cfg.resend_unread_notes && unread.length) sendUnreadNotes(unread);
+          if (redirectPending) finishRedirect();
+          else if (cfg.resend_unread_notes && unread.length) sendUnreadNotes(unread);
           else fetchNextSuggest();
           setStatus('');
           // A turn can move whatever the app's status pill reports.
@@ -6875,6 +6878,16 @@
           break;
         case 'error':
           endWaitingCards();
+          // A turn stopped by a redirect ends as cancelled. That is what was
+          // asked for, not a failure: no failed bubble, and the notes go on.
+          if (redirectPending && ev.text === 'cancelled') {
+            if (thinkingEl && thinkingEl.parentNode) { thinkingEl.remove(); thinkingEl = null; }
+            setStatus('');
+            sawTurnEnd = true;
+            enableInput();
+            finishRedirect();
+            break;
+          }
           addActivity('error', '', ev.text || 'unknown error');
           // AND in the conversation. The activity pane is a collapsible side
           // rail; a turn that failed there and nowhere else leaves the thread
@@ -6891,12 +6904,15 @@
           errBody.textContent = 'Could not complete this turn: ' + (ev.text || 'unknown error');
           errBubble.appendChild(errBody);
           convoLog.appendChild(errBubble);
-          markUndeliveredInterjections('The turn failed before the agent read this. It stays in the conversation and goes with your next message.');
+          if (!redirectPending) markUndeliveredInterjections('The turn failed before the agent read this. It stays in the conversation and goes with your next message.');
           keepPendingInterjectionsLast();
           scrollConvo(true);
           setStatus('');
           sawTurnEnd = true;
           enableInput();
+          // Redirected, then failed some other way: what they asked for
+          // instead still goes.
+          if (redirectPending) finishRedirect();
           break;
       }
     }
@@ -7237,6 +7253,46 @@
       renderAttachments();
     }
 
+    // addRedirectAction puts "Do this instead" on a note still waiting for the
+    // running turn (AgentLoopPanel.RedirectURL), for a note meant in place of
+    // the work in progress rather than added to it. Its own row, outside the
+    // action bar, which is redrawn whole. CSS hides it once the note is read
+    // or the turn is over, when there is nothing left to redirect.
+    function addRedirectAction(bubble) {
+      if (!cfg.redirect_url || !bubble) return;
+      var btn = el('button', {class: 'ui-agent-msg-act', title: 'Stop what the agent is doing, and do this instead'}, ['Do this instead']);
+      btn.addEventListener('click', function() { redirectToNotes(btn); });
+      bubble.appendChild(el('div', {class: 'ui-agent-redirect'}, [btn]));
+    }
+
+    // redirectToNotes asks the server to stop the turn between its steps, and
+    // keeps the waiting notes to send as the next message when the turn ends
+    // (finishRedirect, from the done and error frames). A 404 is a turn that
+    // ended first: they go now.
+    var redirectPending = null; // {texts, bubbles} a redirect sends once the turn ends
+    function redirectToNotes(btn) {
+      if (!activeSessionId || redirectPending) return;
+      btn.disabled = true;
+      var texts = markUndeliveredInterjections('Stopping the turn to do this instead. It goes to the agent as your next message once the turn stops.');
+      redirectPending = {texts: texts, bubbles: unreadBubbles.slice()};
+      var url = cfg.redirect_url + (cfg.redirect_url.indexOf('?') >= 0 ? '&' : '?') + 'id=' + encodeURIComponent(activeSessionId);
+      fetch(url, {method: 'POST'}).then(function(r) {
+        if (r.status === 404) { if (!turnLive) finishRedirect(); return; }
+        if (!r.ok) return r.text().then(function(t) { throw new Error(t || r.status); });
+      }).catch(function(err) {
+        redirectPending = null;
+        showToast('Could not stop the turn: ' + (err && err.message || err));
+      });
+    }
+
+    function finishRedirect() {
+      var rp = redirectPending;
+      redirectPending = null;
+      if (!rp || !rp.texts.length) return;
+      unreadBubbles = rp.bubbles;
+      sendUnreadNotes(rp.texts);
+    }
+
     // announceSent tells a page script a message went out (ui-agent-sent,
     // detail.text): the counterpart of ui-agent-turn-done, for one that acts
     // on the reply to a particular send.
@@ -7421,6 +7477,7 @@
           noteBubble.bubble.dataset.sessionId = activeSessionId;
           noteBubble.bubble.dataset.noteText = text; // as sent, for sendUnreadNotes
           noteBubble.bubble.dataset.injectUrl = cfg.inject_url;
+          addRedirectAction(noteBubble.bubble);
           // The note STAYS at the bottom from here — keepPendingInterjectionsLast
           // re-appends it under anything that arrives while it is still queued,
           // and stops the moment the agent drains it (.consumed).
@@ -7734,6 +7791,7 @@
       // Say it before the request goes out: the agent has already stopped
       // reading by the time the user's finger leaves the button, and a note
       // still styled as "waiting" is claiming something that is over.
+      redirectPending = null; // Stop wins over a redirect pressed before it
       markUndeliveredInterjections('The agent was stopped before reading this. It stays in the conversation and goes with your next message.');
       if (activeSessionId && cfg.cancel_url) {
         fetchJSON(cfg.cancel_url + '?id=' + encodeURIComponent(activeSessionId),
@@ -9102,6 +9160,9 @@
       // Picked from the modal picker: the choice is made, so get out of the way
       // rather than leaving the reader to dismiss a list they are done with.
       closeSessionPicker();
+      // A redirect pressed in the conversation being left belongs to it: its
+      // notes are saved there and go with the next message sent in it.
+      redirectPending = null;
       // -1, NOT 0. Both read as "reset" here, but they are opposite requests on
       // the wire: -1 sends no limit at all and lets the server apply its own
       // default, while 0 IS a limit, and the one value the server defines as

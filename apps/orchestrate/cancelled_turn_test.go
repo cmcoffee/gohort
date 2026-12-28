@@ -41,7 +41,7 @@ func TestEveryCancelExitSavesTheTurn(t *testing.T) {
 	if n := strings.Count(body, `"text": "cancelled"`); n != 1 {
 		t.Errorf("the cancelled notice should be sent from one place, the helper that saves first; found %d", n)
 	}
-	if !strings.Contains(body, `persistIncompleteTurnTrace(&sr.sess, sr.udb, sr.turn, "it was cancelled")`) {
+	if !strings.Contains(body, `persistIncompleteTurnTrace(&sr.sess, sr.udb, sr.turn, sr.stopReason())`) {
 		t.Error("the cancel helper should save the turn")
 	}
 	if strings.Count(body, "case <-sr.ctx.Done():\n\t\t\tsr.cancelled()")+strings.Count(body, "case <-sr.ctx.Done():\n\t\t\t\t\tsr.cancelled()") != 2 {

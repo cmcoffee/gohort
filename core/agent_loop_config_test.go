@@ -17,6 +17,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 func TestATurnNoteLandsOnTheNewestUserMessage(t *testing.T) {
@@ -251,5 +252,47 @@ func TestALongTurnNoteIsWarnedOncePerAgent(t *testing.T) {
 		if len(history[0].Content) <= turnNoteWarnChars {
 			t.Errorf("turn %d: the long note was not appended", i+1)
 		}
+	}
+}
+
+// A soft stop ends a run between its steps. The run's own context ends at
+// once, so the model stops writing and the loop stops; a tool call already
+// running keeps going on its own context, with the run's values and deadline,
+// until the context the soft stop was made from ends. Without a soft stop a
+// call runs on the run's context, as it always did.
+func TestASoftStopLetsARunningToolCallFinish(t *testing.T) {
+	type key struct{}
+	hard, stopAll := context.WithDeadline(context.Background(), time.Now().Add(time.Hour))
+	defer stopAll()
+	run, stopSoft := WithSoftStop(hard)
+	run = context.WithValue(run, key{}, "spender")
+
+	call, release := toolRunContext(run)
+	defer release()
+	stopSoft()
+	if run.Err() == nil {
+		t.Fatal("the soft stop did not end the run's own context")
+	}
+	if call.Err() != nil {
+		t.Fatal("the soft stop reached a running tool call")
+	}
+	if call.Value(key{}) != "spender" {
+		t.Error("the call lost the run's values")
+	}
+	if d, ok := call.Deadline(); !ok || d.Before(time.Now().Add(59*time.Minute)) {
+		t.Error("the call lost the run's deadline")
+	}
+	stopAll()
+	select {
+	case <-call.Done():
+	case <-time.After(time.Second):
+		t.Fatal("ending the run's parent did not reach the call")
+	}
+
+	plain := context.Background()
+	if got, done := toolRunContext(plain); got != plain {
+		t.Error("without a soft stop the call should run on the run's context")
+	} else {
+		done()
 	}
 }

@@ -125,8 +125,12 @@ func (lr *loopRun) noteOutsideInView() {
 // toolCallCtx is the context a tool call runs on: its call id, and the mark
 // that this turn's rule check already judged it (rulesJudged), so a search it
 // makes is not judged a second time on its way out (core/outbound).
-func (lr *loopRun) toolCallCtx(tc ToolCall) context.Context {
-	ctx := WithToolCallID(lr.ctx, tc.ID)
+//
+// A soft stop (WithSoftStop) does not reach the call: release, called when it
+// returns, frees what that took.
+func (lr *loopRun) toolCallCtx(tc ToolCall) (context.Context, func()) {
+	base, release := toolRunContext(lr.ctx)
+	ctx := WithToolCallID(base, tc.ID)
 	if lr.rs.outsideInView {
 		ctx = WithOutsideContentInView(ctx)
 	}
@@ -138,7 +142,7 @@ func (lr *loopRun) toolCallCtx(tc ToolCall) context.Context {
 	if toolProbeFrom(ctx) != nil {
 		ctx = withProbeKind(ctx, lr.callCaps(tc), lr.needsConfirm[tc.Name] || lr.asksFirst(tc.Name))
 	}
-	return ctx
+	return ctx, release
 }
 
 func safeInvoke(ctx context.Context, name string, handler ToolHandlerFunc, args map[string]any) (output string, err error) {
@@ -2968,7 +2972,9 @@ func (lr *loopRun) recordResponse() loopAction {
 		// No text: a prompt-tool round's content IS the call, written as prose.
 		traceRound(lr.ctx, lr.round, "")
 		lr.noteOutsideInView()
-		output, toolErr := safeInvoke(lr.toolCallCtx(*tc), tc.Name, lr.handlers[tc.Name], tc.Args)
+		callCtx, release := lr.toolCallCtx(*tc)
+		output, toolErr := safeInvoke(callCtx, tc.Name, lr.handlers[tc.Name], tc.Args)
+		release()
 		lr.toolFiredThisTurn = true
 		lr.toolsRun++
 		toolErrors := 0
@@ -4781,7 +4787,9 @@ func (lr *loopRun) dispatchTools() loopAction {
 	if len(lr.rs.work) == 1 {
 		// Single call — no goroutine overhead.
 		w := lr.rs.work[0]
-		output, err := safeInvoke(lr.toolCallCtx(w.tc), w.tc.Name, w.handler, w.tc.Args)
+		callCtx, release := lr.toolCallCtx(w.tc)
+		output, err := safeInvoke(callCtx, w.tc.Name, w.handler, w.tc.Args)
+		release()
 		if err != nil {
 			lr.debugToolErr(toolCallLabel(w.tc), err)
 			lr.rs.results[w.index] = ToolResult{ID: w.tc.ID, Content: fmt.Sprintf("Error: %s", err), IsError: true}
@@ -4795,7 +4803,9 @@ func (lr *loopRun) dispatchTools() loopAction {
 		var wg sync.WaitGroup
 		var errCount int32
 		invokeStore := func(w toolWork) {
-			output, err := safeInvoke(lr.toolCallCtx(w.tc), w.tc.Name, w.handler, w.tc.Args)
+			callCtx, release := lr.toolCallCtx(w.tc)
+			output, err := safeInvoke(callCtx, w.tc.Name, w.handler, w.tc.Args)
+			release()
 			if err != nil {
 				lr.debugToolErr(toolCallLabel(w.tc), err)
 				lr.rs.results[w.index] = ToolResult{ID: w.tc.ID, Content: fmt.Sprintf("Error: %s", err), IsError: true}

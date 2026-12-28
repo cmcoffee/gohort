@@ -21,7 +21,18 @@ import (
 var (
 	inflightCancels    sync.Map // runSessKey(user, sessionID) -> context.CancelFunc
 	inflightConnectors sync.Map // sessionID -> *NetworkConnector
+	// inflightRedirects holds each running chat turn's redirect, for a person
+	// who sends something to do instead (redirectTurn).
+	inflightRedirects sync.Map // runSessKey(user, sessionID) -> *turnRedirect
 )
+
+// turnRedirect is how a running turn is redirected: soft stops it between
+// its steps (WithSoftStop), hard as Stop does, and asked records that it was
+// redirected, so the turn says why when it saves what it did.
+type turnRedirect struct {
+	soft, hard context.CancelFunc
+	asked      *atomic.Bool
+}
 
 // Per-agent limits fall back to these when the agent record leaves
 // the field at zero (older records, freshly cloned starters). Kept
