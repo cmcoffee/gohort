@@ -2309,50 +2309,161 @@ func (lr *loopRun) keepEvidence() {
 // name, a tool's wording or the person's own words, and sending replies back
 // for those ("Follow the folder", `returned_roots`) cost rounds and found
 // nothing made up. Short lines are words, not quotes, and are left alone.
+//
+// The reply is read as the web view shows it (mdToHTML in the runtime's
+// prelude): a fence runs from one ``` to the next wherever it stands, its
+// label is the single word on its opening line, and a quoted line is
+// compared as rendered, without the bold, links or code marks the agent
+// dressed it in. TestTheQuoteCheckReadsTheReplyAsTheWebViewDoes keeps the two
+// in step.
 var (
-	replyQuoteBlockRE = regexp.MustCompile(`(?m)^>\s?(.{15,})$`)
-	replyFenceRE      = regexp.MustCompile("(?s)```([a-zA-Z0-9_+-]*)\\n(.*?)```")
+	replyQuoteLineRE = regexp.MustCompile(`^>`)
+	replyFenceRE     = regexp.MustCompile("(?s)```(.*?)```")
+	replyFenceLangRE = regexp.MustCompile(`^([A-Za-z0-9_+.#-]*)[ \t]*\n`)
 )
 
-func replyQuotes(reply string) []string {
-	var out []string
-	add := func(s string) {
-		s = strings.Trim(strings.TrimSpace(s), ".,;:")
-		s = strings.TrimSuffix(s, "...")
-		if len(s) >= 12 && !quoteIsLocationRE.MatchString(s) {
-			out = append(out, s)
-		}
-	}
+// outputFenceLangs are the labels of a fenced block that sets out what a
+// tool or a program printed, the web view's own list of blocks that are not
+// code, less "md" and "markdown", which are the agent's prose. A block with
+// one of these labels, or with none, is held to what was read: that is where
+// made-up log lines turned up. Any other label is code the agent wrote (a
+// command to run, a script, a config to paste) or a draft in markdown.
+var outputFenceLangs = map[string]bool{"text": true, "txt": true, "plain": true, "plaintext": true,
+	"output": true, "log": true, "logs": true, "console": true}
+
+// replyFence is one fenced block as the web view finds it.
+type replyFence struct {
+	lang, body string
+	oneLine    bool // written on one line ("```npm install```"): a command, not lines read
+}
+
+func replyFences(reply string) []replyFence {
+	var out []replyFence
 	for _, m := range replyFenceRE.FindAllStringSubmatch(reply, -1) {
-		// A block labelled as code is the agent's own writing (a command to
-		// run, a script, a config to paste), not a line it read.
-		if codeFenceLangs[strings.ToLower(m[1])] {
-			continue
+		f := replyFence{body: m[1], oneLine: !strings.Contains(m[1], "\n")}
+		if l := replyFenceLangRE.FindStringSubmatch(m[1]); l != nil {
+			f.lang, f.body = l[1], m[1][len(l[0]):]
 		}
-		for _, line := range strings.Split(m[2], "\n") {
-			if len(strings.TrimSpace(line)) >= 15 {
-				add(line)
-			}
-		}
-	}
-	for _, m := range replyQuoteBlockRE.FindAllStringSubmatch(replyFenceRE.ReplaceAllString(reply, ""), -1) {
-		add(m[1])
+		out = append(out, f)
 	}
 	return out
 }
 
-// codeFenceLangs are the labels of a fenced block the agent writes rather
-// than quotes. A block with no label, or one labelled as output ("text",
-// "log", "console"), is still held to what was read: that is where made-up
-// log lines turned up.
-var codeFenceLangs = map[string]bool{}
+// quoteBlock is one block of the reply that sets out lines: a fence, or a run
+// of blockquote lines. first is its first line, as shown; lines are the ones
+// long enough to hold to what was read.
+type quoteBlock struct {
+	first string
+	lines []string
+}
 
-func init() {
-	for _, l := range strings.Fields("bash sh shell zsh fish powershell ps1 cmd bat python py go golang js javascript ts typescript jsx tsx " +
-		"java kotlin c cpp c++ h cs csharp rust rs ruby rb php perl lua swift scala r sql json yaml yml toml ini xml html css " +
-		"dockerfile makefile hcl terraform nginx apache diff patch regex graphql proto") {
-		codeFenceLangs[l] = true
+// The first line of a message the agent drafted: a subject line, or a
+// greeting ("Hi Dana,", "Dear team,"), which is a short line of its own. A
+// long line that opens with one ("Hello from the build server: step 3
+// failed") is a line of output.
+var (
+	messageSubjectRE  = regexp.MustCompile(`(?i)^(?:subject|re|fwd?)\s*:`)
+	messageGreetingRE = regexp.MustCompile(`(?i)^(?:hi|hello|hey|dear|greetings|good (?:morning|afternoon|evening))\b`)
+)
+
+// messageGreetingMax is the longest line taken for a greeting.
+const messageGreetingMax = 60
+
+// message is whether the block opens as a message: a draft the agent wrote,
+// such as an email to a customer, and not lines it read.
+func (b quoteBlock) message() bool {
+	return messageSubjectRE.MatchString(b.first) || (len(b.first) <= messageGreetingMax && messageGreetingRE.MatchString(b.first))
+}
+
+func replyQuoteBlocks(reply string) []quoteBlock {
+	var out []quoteBlock
+	keep := func(b *quoteBlock, s string) {
+		s = strings.Trim(strings.TrimSpace(s), ".,;:")
+		s = strings.TrimSuffix(s, "...")
+		if len(s) >= 12 && !quoteIsLocationRE.MatchString(s) {
+			b.lines = append(b.lines, s)
+		}
 	}
+	for _, f := range replyFences(reply) {
+		if f.oneLine || (f.lang != "" && !outputFenceLangs[strings.ToLower(f.lang)]) {
+			continue
+		}
+		var b quoteBlock
+		for _, line := range strings.Split(f.body, "\n") {
+			if b.first == "" {
+				b.first = strings.TrimSpace(line)
+			}
+			if len(strings.TrimSpace(line)) >= 15 {
+				keep(&b, line)
+			}
+		}
+		out = append(out, b)
+	}
+	var run *quoteBlock
+	for _, line := range strings.Split(replyFenceRE.ReplaceAllString(reply, "\n"), "\n") {
+		if !replyQuoteLineRE.MatchString(line) {
+			run = nil
+			continue
+		}
+		if run == nil {
+			out = append(out, quoteBlock{})
+			run = &out[len(out)-1]
+		}
+		text := quotePlain(strings.TrimLeft(line, "> \t"))
+		if run.first == "" {
+			run.first = strings.TrimSpace(text)
+		}
+		if len(text) >= 15 {
+			keep(run, text)
+		}
+	}
+	return out
+}
+
+// replyQuotes is every line the reply quotes, in its blocks' order.
+func replyQuotes(reply string) []string {
+	var out []string
+	for _, b := range replyQuoteBlocks(reply) {
+		out = append(out, b.lines...)
+	}
+	return out
+}
+
+// The web view's rules inside a line, which a quoted line is read through:
+// code spans first and left as they are, then bold, emphasis and links.
+var (
+	mdCodeSpanRE = regexp.MustCompile("`([^`\n]+)`")
+	mdStrongRE   = regexp.MustCompile(`\*\*([^*\n]+)\*\*`)
+	mdEmRE       = regexp.MustCompile(`(^|[^*])\*([^*\n]+)\*`)
+	mdUnderEmRE  = regexp.MustCompile(`(^|[\s(\["'])_([^_\s](?:[^_\n]*[^_\s])?)_($|[\s.,;:!?)\]"'])`)
+	mdLinkRE     = regexp.MustCompile(`\[([^\]]+)\]\((?:https?:|[?#/])[^)\s]*\)`)
+	mdAutoLinkRE = regexp.MustCompile(`<(https?://[^\s<>]+)>`)
+	mdLeadMarkRE = regexp.MustCompile(`(?m)^[ \t]*(?:#{1,6}[ \t]+|[-*+][ \t]+|\d+[.)][ \t]+)`)
+)
+
+// quotePlain is text as the web view shows it, its markdown taken as
+// formatting: "> **Error:** see [the guide](https://x)" reads "Error: see the
+// guide". What is in a code span stays as written, as it does on the page,
+// and so does an underscore inside a name (max_tokens).
+func quotePlain(s string) string {
+	var b strings.Builder
+	last := 0
+	for _, m := range mdCodeSpanRE.FindAllStringSubmatchIndex(s, -1) {
+		b.WriteString(quotePlainProse(s[last:m[0]]))
+		b.WriteString(s[m[2]:m[3]])
+		last = m[1]
+	}
+	b.WriteString(quotePlainProse(s[last:]))
+	return b.String()
+}
+
+func quotePlainProse(s string) string {
+	s = mdLeadMarkRE.ReplaceAllString(s, "")
+	s = mdStrongRE.ReplaceAllString(s, "$1")
+	s = mdEmRE.ReplaceAllString(s, "$1$2")
+	s = mdUnderEmRE.ReplaceAllString(s, "$1$2$3")
+	s = mdLinkRE.ReplaceAllString(s, "$1")
+	return mdAutoLinkRE.ReplaceAllString(s, "$1")
 }
 
 // quotePlaceholderRE is a placeholder or a mask in a quote, which the agent
@@ -2418,8 +2529,8 @@ func (lr *loopRun) unsupportedQuotes(reply string) []string {
 	if !hasEvidence(lr.history) && !lr.cutThisTurn() {
 		return nil
 	}
-	quotes := replyQuotes(reply)
-	if len(quotes) == 0 {
+	blocks := replyQuoteBlocks(reply)
+	if len(blocks) == 0 {
 		return nil
 	}
 	var hay strings.Builder
@@ -2452,11 +2563,35 @@ func (lr *loopRun) unsupportedQuotes(reply string) []string {
 	}
 	hay.WriteString(lr.systemPrompt)
 	seen := squash(hay.String())
-	var out []string
-	for _, q := range quotes {
-		if !quoteFound(seen, q) {
-			out = append(out, q)
+	// What was read, rendered as well, made only when a quote is not in it as
+	// written: a line quoted from the system prompt, a skill or a README the
+	// agent opened is markdown there, and the quote, read as shown, is not.
+	plainSeen := ""
+	found := func(q string) bool {
+		if quoteFound(seen, q) {
+			return true
 		}
+		if plainSeen == "" {
+			plainSeen = squash(quotePlain(hay.String()))
+		}
+		return quoteFound(plainSeen, q)
+	}
+	var out []string
+	for _, b := range blocks {
+		var missing []string
+		for _, q := range b.lines {
+			if !found(q) {
+				missing = append(missing, q)
+			}
+		}
+		// A message the agent drafted (an email to a customer) is in nothing
+		// it read, every line of it, and is its own writing: its details are
+		// the fact trace's to check. One with lines that were read quotes a
+		// message it read, and the rest of it is held.
+		if b.message() && len(missing) == len(b.lines) {
+			continue
+		}
+		out = append(out, missing...)
 	}
 	return out
 }

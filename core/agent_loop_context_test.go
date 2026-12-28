@@ -2,9 +2,13 @@ package core
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strconv"
@@ -2520,5 +2524,201 @@ func TestAFullRunTrimsWellBelowItsBudget(t *testing.T) {
 	}
 	if after := EstimateMessagesTokens(msgs); after > budget*60/100 {
 		t.Errorf("old pages trimmed to %d tokens, want at most 60%% of the %d budget (%d)", after, budget, budget*60/100)
+	}
+}
+
+// checkedTurn is a turn the quote check holds to what it read: one that cut
+// a result to fit.
+func checkedTurn(system string, reads ...string) *loopRun {
+	lr := &loopRun{systemPrompt: system, turnToolOutputs: reads}
+	lr.history = []Message{
+		{Role: "user", Content: "help me with this"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "1", Name: "workspace"}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "1", Content: "[earlier tool result elided to fit the context]"}}},
+	}
+	return lr
+}
+
+// A message the agent drafts (an email to a customer) is in nothing it read,
+// every line of it, and was sent back for re-reading as though it were made
+// up: drafts with frontier models as worker and lead were revised each time.
+// One whose lines were read is a message it is quoting, and is still held.
+func TestADraftedMessageIsTheAgentsOwnWriting(t *testing.T) {
+	lr := checkedTurn("", "Hi team,\nThe March invoice was charged twice to our card ending 4417.\nPlease refund the duplicate.")
+	draft := "Subject: Your replacement unit has shipped\n\nHi Dana,\n\nThanks for your patience while we sorted this out.\nYour replacement left our warehouse today and should arrive this week.\n\nBest regards,\nSupport"
+	for name, reply := range map[string]string{
+		"fence":      "Here is a draft:\n```\n" + draft + "\n```",
+		"text fence": "Here is a draft:\n```text\n" + draft + "\n```",
+		"blockquote": "Here is a draft:\n\n> " + strings.ReplaceAll(draft, "\n", "\n> "),
+		"markdown":   "```markdown\nHello Dana,\n\nYour **replacement** has shipped and should arrive this week.\n```",
+	} {
+		if q := lr.unsupportedQuotes(reply); len(q) != 0 {
+			t.Errorf("%s: a drafted message was held to what was read: %q", name, q)
+		}
+	}
+	quoted := "> Hi team,\n> The March invoice was charged twice to our card ending 4417.\n> Please refund the duplicate charge right away."
+	if q := lr.unsupportedQuotes(quoted); len(q) != 1 || q[0] != "Please refund the duplicate charge right away" {
+		t.Errorf("a quoted message with a line changed: unsupported = %q, want only that line", q)
+	}
+	if q := lr.unsupportedQuotes("```\nFATAL: a made-up log line for this test\n```"); len(q) != 1 {
+		t.Errorf("a made-up line that is no message was let through: %q", q)
+	}
+	// Each run of quoted lines is a block of its own: a drafted message, then
+	// prose, then a made-up line, is not one block that opens with a greeting.
+	two := "A draft:\n\n> Hi Dana,\n> Your replacement has shipped and arrives this week.\n\nAnd the log said:\n\n> FATAL: a made-up log line for this test"
+	if q := lr.unsupportedQuotes(two); len(q) != 1 || q[0] != "FATAL: a made-up log line for this test" {
+		t.Errorf("a quote after a draft was taken as part of it: unsupported = %q", q)
+	}
+	// A greeting is a short line of its own; a long line that opens with one
+	// is a line of output, held as any other.
+	long := "```\nHello from the build server: step 3 of 9 failed with exit code 137 after the cache restore timed out twice in a row\n```"
+	if q := lr.unsupportedQuotes(long); len(q) != 1 {
+		t.Errorf("a long line opening with a greeting was taken for a message: %q", q)
+	}
+}
+
+// A quoted line is compared as the web view shows it: the bold, links and
+// code marks the agent dressed it in are formatting, not words it changed.
+// What was read is rendered too when the quote is not in it as written, for
+// a line quoted from markdown (the system prompt, a skill, a README).
+func TestAQuotedLineIsComparedAsTheWebViewShowsIt(t *testing.T) {
+	lr := checkedTurn("**Note:** keep the `max_tokens` cap at 4096 on every model",
+		"Error: connection refused by upstream\nsee the setup guide before you start\nRetries exhausted after five attempts\nworker *a* stalled at step_two")
+	reply := "> **Error:** connection refused by upstream\n\n> see the [setup guide](https://example.test/guide) before you start\n\n" +
+		"> - *Retries exhausted* after five attempts\n\n> Note: keep the max_tokens cap at 4096 on every model\n\n```\nworker *a* stalled at step_two\n```"
+	if q := lr.unsupportedQuotes(reply); len(q) != 0 {
+		t.Errorf("a formatted quote of a line that was read was held: %q", q)
+	}
+	if q := lr.unsupportedQuotes("> **Error:** connection refused by the proxy"); len(q) != 1 || q[0] != "Error: connection refused by the proxy" {
+		t.Errorf("a reworded line: unsupported = %q, want it, as shown", q)
+	}
+	for in, want := range map[string]string{
+		"set max_tokens and use_cache now":           "set max_tokens and use_cache now",
+		"keep `*.go` and `a_b_` as **they are**":     "keep *.go and a_b_ as they are",
+		"see <https://example.test/a> and _this one_": "see https://example.test/a and this one",
+		"## 1. Step one":                              "1. Step one",
+		"keep `**raw**` as it is written":            "keep **raw** as it is written",
+		"save it as report_final_ for now":            "save it as report_final_ for now",
+	} {
+		if got := quotePlain(in); got != want {
+			t.Errorf("quotePlain(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// Fences are found as the web view finds them: from one ``` to the next
+// wherever it stands, so a command written on one line does not pair with
+// the opening of the next block, and any label but an output one is code.
+func TestFencesAreFoundAsTheWebViewFindsThem(t *testing.T) {
+	reply := "Run ```docker compose up -d --build``` and then look:\n```\n2026-12-06 02:41:07 kernel: eth0 link is down\n```\n" +
+		"```c#\nConsole.WriteLine(\"the agent wrote this line\");\n```\n```mermaid\ngraph TD; Agent-->Wrote this diagram\n```"
+	if got, want := replyQuotes(reply), []string{"2026-12-06 02:41:07 kernel: eth0 link is down"}; !slices.Equal(got, want) {
+		t.Errorf("quotes = %q, want %q", got, want)
+	}
+}
+
+// The check reads a reply as the web view's renderer (mdToHTML in the
+// runtime's prelude) does: the same fenced blocks, the same text for a line
+// once rendered, and the same labels for output. Run against the renderer
+// itself, so a change to either shows here.
+func TestTheQuoteCheckReadsTheReplyAsTheWebViewDoes(t *testing.T) {
+	node, err := exec.LookPath("node")
+	if err != nil {
+		t.Skip("node is not installed")
+	}
+	src, err := os.ReadFile("ui/assets/runtime/00_prelude.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	prelude := string(src)
+	start := strings.Index(prelude, "\n  function mdToHTML(")
+	end := strings.Index(prelude[start+1:], "\n  }\n")
+	if start < 0 || end < 0 {
+		t.Fatal("mdToHTML is not in the prelude")
+	}
+	fn := prelude[start+1 : start+1+end+4]
+
+	replies := []string{
+		"Run ```docker compose up -d --build``` and then:\n```\n2026-12-06 kernel: eth0 link is down\n```",
+		"```bash\nls -la /var/log\n```\ntext\n```log\nline one of the log\nline two\n```",
+		"- item ```npm install``` x\n```c#\nvar a = 1;\n```",
+		"```  \nno label, trailing spaces\n```\n```text\n*not* emphasis in here\n```",
+	}
+	lines := []string{
+		"**Error:** connection refused by upstream",
+		"see the [setup guide](https://example.test/guide) before you start",
+		"keep `*.go` and `a_b_` as **they are**, with max_tokens and use_cache",
+		"see <https://example.test/a> and _this one_ (and *that one*)",
+		"- a bullet with **bold** in it",
+		"# A heading line",
+		"keep `**raw**` as it is written",
+		"save it as report_final_ for now",
+	}
+	// Quoted lines: each run is one quote on the page and one block to the
+	// check, its lines read the same.
+	quoted := "> **Error:** connection refused by upstream\n> see the [setup guide](https://example.test/guide) now\n\nprose between them\n\n> > a second quote, inside one"
+	in, _ := json.Marshal(map[string][]string{"replies": replies, "lines": lines, "quoted": {quoted}})
+	script := fn + "\nvar window = {};\nvar input = " + string(in) + ";\n" +
+		"console.log(JSON.stringify({replies: input.replies.map(mdToHTML), lines: input.lines.map(mdToHTML), quoted: input.quoted.map(mdToHTML)}));\n"
+	path := filepath.Join(t.TempDir(), "md.js")
+	if err := os.WriteFile(path, []byte(script), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(node, path).Output()
+	if err != nil {
+		t.Fatalf("node: %v", err)
+	}
+	var got struct{ Replies, Lines, Quoted []string }
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("node printed %q: %v", out, err)
+	}
+	preRE := regexp.MustCompile(`(?s)<pre><code>(.*?)</code></pre>`)
+	blockTagRE := regexp.MustCompile(`</?(?:p|li|ul|ol|h\d|br|pre|div)\b[^>]*>`)
+	tagRE := regexp.MustCompile(`<[^>]+>`)
+	for i, reply := range replies {
+		var web, ours []string
+		for _, m := range preRE.FindAllStringSubmatch(got.Replies[i], -1) {
+			web = append(web, html.UnescapeString(m[1]))
+		}
+		for _, f := range replyFences(reply) {
+			ours = append(ours, f.body)
+		}
+		if !slices.Equal(web, ours) {
+			t.Errorf("reply %d: the web view's blocks are %q, the check's are %q", i, web, ours)
+		}
+	}
+	for i, line := range lines {
+		web := squash(html.UnescapeString(tagRE.ReplaceAllString(blockTagRE.ReplaceAllString(got.Lines[i], " "), "")))
+		if ours := squash(quotePlain(line)); web != ours {
+			t.Errorf("%q: the web view shows %q, the check reads %q", line, web, ours)
+		}
+	}
+	var web []string
+	for _, bq := range regexp.MustCompile(`(?s)<blockquote>(.*?)</blockquote>`).FindAllStringSubmatch(got.Quoted[0], -1) {
+		web = append(web, squash(html.UnescapeString(tagRE.ReplaceAllString(blockTagRE.ReplaceAllString(bq[1], " | "), ""))))
+	}
+	var ours []string
+	for _, b := range replyQuoteBlocks(quoted) {
+		ours = append(ours, strings.Join(b.lines, " | "))
+	}
+	for i := range web {
+		web[i] = strings.Trim(strings.ReplaceAll(squash(strings.ReplaceAll(web[i], "| |", "|")), "| |", "|"), " |")
+	}
+	if !slices.Equal(web, ours) || len(ours) != 2 {
+		t.Errorf("the web view quotes %q, the check reads %q", web, ours)
+	}
+	m := regexp.MustCompile(`/\^\(([a-z|]+)\)\$/i\.test\(lang\)`).FindStringSubmatch(prelude)
+	if m == nil {
+		t.Fatal("the web view's list of blocks that are not code is not in the prelude")
+	}
+	web = strings.Split(m[1], "|")
+	ours = []string{"md", "markdown"}
+	for l := range outputFenceLangs {
+		ours = append(ours, l)
+	}
+	slices.Sort(web)
+	slices.Sort(ours)
+	if !slices.Equal(web, ours) {
+		t.Errorf("the web view's blocks that are not code are %q; the check's output labels and prose are %q", web, ours)
 	}
 }

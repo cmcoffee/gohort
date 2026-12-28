@@ -868,6 +868,27 @@
       li = ri - 1;
     }
     s = kept.join('\n');
+    // Blockquotes: a run of lines opening with ">" (written "&gt;" by the
+    // escape pass) is one quote, each line rendered as any line is and kept
+    // on a line of its own, and a ">" with nothing after it starts a new
+    // paragraph in it. A quote inside a quote is shown as one. Code was set
+    // aside before, so a ">" in a block of code is left as it is.
+    var quoteLine = /^ {0,3}&gt;/;
+    lines = s.split('\n'); kept = [];
+    for (var qi = 0; qi < lines.length; qi++) {
+      if (!quoteLine.test(lines[qi])) { kept.push(lines[qi]); continue; }
+      var paras = [[]];
+      for (; qi < lines.length && quoteLine.test(lines[qi]); qi++) {
+        var body = lines[qi].replace(/^ {0,3}(?:&gt; ?)+/, '');
+        if (!body.trim()) { if (paras[paras.length - 1].length) paras.push([]); continue; }
+        paras[paras.length - 1].push(inline(body));
+      }
+      qi--;
+      var quoted = paras.filter(function(p) { return p.length; })
+        .map(function(p) { return '<p>' + p.join('<br>') + '</p>'; }).join('');
+      kept.push('', '<blockquote>' + quoted + '</blockquote>', '');
+    }
+    s = kept.join('\n');
     s = inline(s);
     // Side-coded headings — h3 lines starting with FOR or AGAINST
     // get rendered with side classes so side-coded sections
