@@ -99,6 +99,9 @@ func TestDefangBreaksChatTemplateRoleTokens(t *testing.T) {
 		"<Event><System><Provider Name=\"x\"/></System></Event>",
 		"<user><id>1</id><name>a</name></user>",
 		"<a | b> and x <| y",
+		"view model = div [] <| List.map viewItem model.items |> List.reverse",
+		"let total = xs |> List.sum <| 0 |> ignore",
+		"f <|\tg\t|> h",
 	} {
 		if got, r := Defang(s); got != s || r.Changed() {
 			t.Errorf("Defang changed markup %q to %q", s, got)

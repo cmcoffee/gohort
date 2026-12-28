@@ -202,7 +202,12 @@ func isPlainASCII(s string) bool {
 // lower-case <system>, <tool_call>, <tool_response> and <think> tags. Only
 // those four tag names, and only lower case: an XML reply is full of tags,
 // and <System> is an element in a Windows event record.
-var roleTokenRe = regexp.MustCompile(`<[|｜]([^<>|｜\n]{1,48})[|｜]>|\[(/?INST)\]|<<(/?SYS)>>|<(/?(?:start_of_turn|end_of_turn|system|tool_call|tool_response|think))>`)
+//
+// No space inside the bars: a real token is one word (a space would stop a
+// tokenizer reading it as one), while Elm and F# pipe code puts
+// "f <| g x |> h" on one line, and rewriting that broke the code an agent
+// read.
+var roleTokenRe = regexp.MustCompile(`<[|｜]([^<>|｜\s]{1,48})[|｜]>|\[(/?INST)\]|<<(/?SYS)>>|<(/?(?:start_of_turn|end_of_turn|system|tool_call|tool_response|think))>`)
 
 func defangRoleTokens(s string, r *DefangReport) string {
 	if !strings.ContainsAny(s, "<[") {
