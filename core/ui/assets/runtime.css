@@ -5627,8 +5627,13 @@ textarea.ui-modal-input { resize: vertical; min-height: 5rem; line-height: 1.5; 
  * the width of its widest sibling. A reply is round all over (twice the
  * button radius, so the style sets it); your own message keeps the plainer
  * card it had, the button's radius, with its accent stripe. */
+/* No wider than the message, though: a code block with a long unbroken line
+ * (a signed URL) made the bubble as wide as the line, which ran the reply off
+ * the conversation's right edge and, on a phone, the page out from under the
+ * session list. Held here, the block scrolls inside its own box. */
 .ui-agent-msg-body {
   align-self: flex-start;
+  max-width: 100%; min-width: 0;
   padding: 0.55rem 0.85rem;
   border-radius: calc(var(--btn-radius) * 2);
   border: 1px solid var(--border);

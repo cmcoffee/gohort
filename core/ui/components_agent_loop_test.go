@@ -4,6 +4,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"testing"
 )
@@ -343,5 +344,22 @@ console.log('OK');
 	out, err := exec.Command("node", tmp).CombinedOutput()
 	if err != nil || !strings.Contains(string(out), "OK") {
 		t.Fatalf("a reply can still show above the card it followed:\n%s", out)
+	}
+}
+
+// A message's body fits what was said (align-self rather than stretch), so it
+// is as wide as its widest unbreakable line unless something holds it: a code
+// block with a long signed URL in it made the reply as wide as the line, ran
+// it off the conversation's right edge, and on a phone pushed the page out
+// from under the session list. Held to the message's width, the block
+// scrolls in its own box, as a wide table does.
+func TestAMessageBodyIsNoWiderThanItsMessage(t *testing.T) {
+	m := regexp.MustCompile(`(?m)^\.ui-agent-msg-body\s*\{([^}]*)\}`).FindStringSubmatch(runtimeCSS)
+	if m == nil {
+		t.Fatal("the .ui-agent-msg-body rule is gone")
+	}
+	body := strings.ReplaceAll(m[1], " ", "")
+	if strings.Contains(body, "align-self:flex-") && !strings.Contains(body, "max-width:100%") {
+		t.Errorf("a message body sized to what it holds has no max-width, so a long code line widens the reply past the conversation:\n%s", m[1])
 	}
 }
