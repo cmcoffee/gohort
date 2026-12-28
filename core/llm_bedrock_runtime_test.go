@@ -199,3 +199,41 @@ func TestTheCanonicalPathMatchesWhatAWSComputed(t *testing.T) {
 		t.Errorf("an empty path is %q, want /", got)
 	}
 }
+
+// Converse marks a Claude conversation where the previous request ended too,
+// as InvokeModel does; another model keeps the newest message's point alone,
+// since it may take fewer cache points than Claude's four.
+func TestConverseMarksWhereThePreviousRequestEnded(t *testing.T) {
+	talk := []Message{{Role: "user", Content: "hi"}, {Role: "assistant", Content: "hello"}, {Role: "user", Content: "and?"}}
+	points := func(model string) []int {
+		t.Helper()
+		c := &bedrockConverseClient{rt: &bedrockRuntimeClient{model: model}}
+		body, err := c.buildBody(talk, applyOpts(model, 1024, []ChatOption{WithTools([]Tool{{Name: "a"}})}))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Messages []struct {
+				Content []map[string]any `json:"content"`
+			} `json:"messages"`
+		}
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Fatal(err)
+		}
+		var at []int
+		for i, m := range got.Messages {
+			for _, b := range m.Content {
+				if _, ok := b["cachePoint"]; ok {
+					at = append(at, i)
+				}
+			}
+		}
+		return at
+	}
+	if got := points("us.anthropic.claude-haiku-5-5-v1:0"); len(got) != 2 || got[0] != 0 || got[1] != 2 {
+		t.Errorf("Claude on Converse: cache points on messages %v, want [0 2]", got)
+	}
+	if got := points("us.amazon.nova-pro-v1:0"); len(got) > 1 {
+		t.Errorf("another model on Converse: cache points on messages %v, want the newest alone", got)
+	}
+}

@@ -1183,6 +1183,87 @@ func addCacheBreakpoint(msgs []anthMessage, cc *cacheControl) {
 	}
 }
 
+// markConversationCache sets the conversation's cache points: the newest
+// message, as addCacheBreakpoint always has, and the last message of the
+// request before this one (previousRequestEnd).
+//
+// A request's cache is found by looking back from each point at most 20
+// content blocks for an entry an earlier request wrote. With the newest
+// message as the only point, a round that added 20 blocks or more (a reply
+// with many tool calls and their results; outside the Claude API a run of
+// tool blocks counts block by block) put the previous request's entry out of
+// reach, and the whole conversation was written again at write prices. The
+// second point sits where the previous request wrote, so its lookup starts
+// on that entry: a read, and no extra write. Four points are allowed; the
+// tools and the system prompt hold the other two.
+//
+// It returns how many content blocks follow the earlier point (all of them
+// when there is none), for the cache log line (logClaudeCache).
+func markConversationCache(msgs []anthMessage, cc *cacheControl) (since int) {
+	addCacheBreakpoint(msgs, cc)
+	prev := previousRequestEnd(msgs)
+	if cc != nil && prev >= 0 {
+		addCacheBreakpoint(msgs[prev:prev+1], cc)
+	}
+	for _, m := range msgs[prev+1:] {
+		since += anthBlockCount(m)
+	}
+	return since
+}
+
+// previousRequestEnd is the index of the message the request before this one
+// ended with: the user message before the newest reply. In a tool loop that is
+// the last round's tool results; on a new turn, the previous turn's last call.
+// -1 when the conversation has no earlier reply.
+func previousRequestEnd(msgs []anthMessage) int {
+	return previousRequestEndOf(len(msgs), func(i int) string { return msgs[i].Role })
+}
+
+// previousRequestEndOf is previousRequestEnd over any message shape, given
+// the count and each message's role (Converse's messages are their own type).
+func previousRequestEndOf(n int, role func(int) string) int {
+	reply := -1
+	for i := n - 2; i >= 0; i-- {
+		if role(i) == "assistant" {
+			reply = i
+			break
+		}
+	}
+	for i := reply - 1; i >= 0; i-- {
+		if role(i) == "user" {
+			return i
+		}
+	}
+	return -1
+}
+
+// anthBlockCount is how many content blocks a message holds: a plain string
+// is one.
+func anthBlockCount(m anthMessage) int {
+	var blocks []json.RawMessage
+	if err := json.Unmarshal(m.Content, &blocks); err == nil {
+		return len(blocks)
+	}
+	return 1
+}
+
+// logClaudeCache says what one Claude call did with the prompt cache, by what
+// the call was for: read, written for 5 minutes or an hour, and how many
+// content blocks the request added past its earlier cache point (since, -1
+// when the path does not count them). A route that writes and rarely reads is
+// what the cache bill is made of, and the totals alone could not say which.
+func logClaudeCache(tag string, cfg ChatConfig, since int, r *Response) {
+	if r == nil {
+		return
+	}
+	blocks := ""
+	if since >= 0 {
+		blocks = fmt.Sprintf(" since_mark=%d", since)
+	}
+	Debug("[%s] cache (route=%s, read=%d write=%d write_1h=%d%s)",
+		tag, routeForLog(cfg), r.CacheReadTokens, r.CacheWriteTokens, r.CacheWrite1hTokens, blocks)
+}
+
 // parseAnthResponse extracts text content and tool calls from an Anthropic response.
 //
 // Claude bills thinking as output and reports no breakdown, so its thinking
@@ -1287,7 +1368,7 @@ func (c *anthropicClient) Chat(ctx context.Context, messages []Message, opts ...
 		systemPrompt, msgs = strings.TrimSpace(systemPrompt+"\n\n"+lead), rest
 	}
 	plan := cachePlanForCall(ctx, len(cfg.Tools), len(msgs), cfg.PersonTurn)
-	addCacheBreakpoint(msgs, plan.tail)
+	since := markConversationCache(msgs, plan.tail)
 
 	thinking, outCfg, maxTokens := anthThinkingFor(cfg, cfg.MaxTokens)
 	payload := anthRequest{
@@ -1336,6 +1417,7 @@ func (c *anthropicClient) Chat(ctx context.Context, messages []Message, opts ...
 	r := parseAnthResponse(result)
 	warnStopReason(r.StopReason, r.StopDetail)
 	Debug("[anthropic]: Response: model=%s input_tokens=%d output_tokens=%d cache_read=%d cache_write=%d tool_calls=%d stop=%s", r.Model, r.InputTokens, r.OutputTokens, result.Usage.CacheReadInputTokens, result.Usage.CacheCreationInputTokens, len(r.ToolCalls), r.StopReason)
+	logClaudeCache("anthropic", cfg, since, r)
 	return r, nil
 }
 
@@ -1718,7 +1800,7 @@ func (c *anthropicClient) ChatStream(ctx context.Context, messages []Message, ha
 		systemPrompt, msgs = strings.TrimSpace(systemPrompt+"\n\n"+lead), rest
 	}
 	plan := cachePlanForCall(ctx, len(cfg.Tools), len(msgs), cfg.PersonTurn)
-	addCacheBreakpoint(msgs, plan.tail)
+	since := markConversationCache(msgs, plan.tail)
 
 	thinking, outCfg, maxTokens := anthThinkingFor(cfg, cfg.MaxTokens)
 	payload := anthRequest{
@@ -1770,7 +1852,9 @@ func (c *anthropicClient) ChatStream(ctx context.Context, messages []Message, ha
 		st.feed([]byte(strings.TrimPrefix(line, "data: ")))
 	}
 
-	return st.finish("anthropic", guard.stalled(scanner.Err(), "anthropic", c.model))
+	r, err := st.finish("anthropic", guard.stalled(scanner.Err(), "anthropic", c.model))
+	logClaudeCache("anthropic", cfg, since, r)
+	return r, err
 }
 
 // noteIfAdaptiveThinking records the model's own answer about which thinking

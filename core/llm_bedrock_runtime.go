@@ -243,6 +243,14 @@ func hoistSystemMessages(messages []Message) (lead string, rest []Message) {
 // tool marshalling, cache breakpoints, and system blocks stay identical to
 // every other Anthropic-shaped path.
 func (c *bedrockRuntimeClient) buildBody(ctx context.Context, messages []Message, cfg ChatConfig) ([]byte, error) {
+	body, _, err := c.buildMarkedBody(ctx, messages, cfg)
+	return body, err
+}
+
+// buildMarkedBody is buildBody, also saying how many content blocks follow
+// the conversation's earlier cache point (markConversationCache), for the
+// call's cache log line.
+func (c *bedrockRuntimeClient) buildMarkedBody(ctx context.Context, messages []Message, cfg ChatConfig) ([]byte, int, error) {
 	systemPrompt := cfg.SystemPrompt
 	if cfg.JSONMode {
 		jsonInstr := "You must respond with valid JSON only. No markdown, no explanation, just JSON."
@@ -262,12 +270,12 @@ func (c *bedrockRuntimeClient) buildBody(ctx context.Context, messages []Message
 	}
 	msgs, err := buildAnthMessages(messages)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	plan := cachePlanForCall(ctx, len(cfg.Tools), len(msgs), cfg.PersonTurn)
-	addCacheBreakpoint(msgs, plan.tail)
+	since := markConversationCache(msgs, plan.tail)
 	thinking, outCfg, maxTokens := anthThinkingFor(cfg, cfg.MaxTokens)
-	return json.Marshal(bedrockInvokeRequest{
+	body, err := json.Marshal(bedrockInvokeRequest{
 		AnthropicVersion: bedrockAnthropicVersion,
 		Messages:         msgs,
 		MaxTokens:        clampMaxTokens(cfg.Model, maxTokens),
@@ -276,13 +284,14 @@ func (c *bedrockRuntimeClient) buildBody(ctx context.Context, messages []Message
 		System:           buildSystemBlocks(systemPrompt, plan.head),
 		Tools:            buildAnthTools(cfg.Tools, plan.head),
 	})
+	return body, since, err
 }
 
 // Chat sends a non-streaming InvokeModel request.
 func (c *bedrockRuntimeClient) Chat(ctx context.Context, messages []Message, opts ...ChatOption) (*Response, error) {
 	cfg := applyOpts(c.model, anthDefaultMaxTokens, opts)
 	c.effort.resolve(&cfg)
-	body, err := c.buildBody(ctx, messages, cfg)
+	body, since, err := c.buildMarkedBody(ctx, messages, cfg)
 	if err == nil {
 		body = overrideBody(ctx, body)
 	}
@@ -346,6 +355,7 @@ func (c *bedrockRuntimeClient) Chat(ctx context.Context, messages []Message, opt
 	warnStopReason(r.StopReason, r.StopDetail)
 	Debug("[bedrock-runtime]: Response: model=%s input_tokens=%d output_tokens=%d tool_calls=%d stop=%s",
 		r.Model, r.InputTokens, r.OutputTokens, len(r.ToolCalls), r.StopReason)
+	logClaudeCache("bedrock-runtime", cfg, since, r)
 	return r, nil
 }
 
@@ -361,16 +371,18 @@ func (c *bedrockRuntimeClient) streamPath() string {
 // events in its binary event-stream encoding rather than SSE — but the events
 // inside are the ordinary Anthropic ones, so the frames are unwrapped and fed
 // to the same accumulator the SSE reader uses. See llm_bedrock_eventstream.go.
-func (c *bedrockRuntimeClient) ChatStream(ctx context.Context, messages []Message, handler StreamHandler, opts ...ChatOption) (*Response, error) {
+func (c *bedrockRuntimeClient) ChatStream(ctx context.Context, messages []Message, handler StreamHandler, opts ...ChatOption) (out *Response, _ error) {
 	cfg := applyOpts(c.model, anthDefaultStreamMaxTokens, opts)
 	c.effort.resolve(&cfg)
-	body, err := c.buildBody(ctx, messages, cfg)
+	body, since, err := c.buildMarkedBody(ctx, messages, cfg)
 	if err == nil {
 		body = overrideBody(ctx, body)
 	}
 	if err != nil {
 		return nil, err
 	}
+	// The stream ends at any of several returns (st.finish); each is logged.
+	defer func() { logClaudeCache("bedrock-runtime", cfg, since, out) }()
 
 	path := c.streamPath()
 	Debug("[bedrock-runtime]: Sending streaming request to %s%s", c.api.Server, path)
@@ -846,6 +858,15 @@ func (c *bedrockConverseClient) buildBody(messages []Message, cfg ChatConfig) ([
 	if cache && len(req.Messages) > 0 {
 		last := &req.Messages[len(req.Messages)-1]
 		last.Content = append(last.Content, cvBlock{CachePoint: &cvCachePoint{Type: "default"}})
+		// Where the previous request ended too, as on the InvokeModel path
+		// (markConversationCache). Claude only: it takes four cache points,
+		// and other models here may take fewer.
+		if claude {
+			if prev := previousRequestEndOf(len(req.Messages), func(i int) string { return req.Messages[i].Role }); prev >= 0 {
+				m := &req.Messages[prev]
+				m.Content = append(m.Content, cvBlock{CachePoint: &cvCachePoint{Type: "default"}})
+			}
+		}
 	}
 
 	maxTokens := cfg.MaxTokens
@@ -1159,6 +1180,7 @@ func (c *bedrockConverseClient) Chat(ctx context.Context, messages []Message, op
 	warnStopReason(r.StopReason, r.StopDetail)
 	Debug("[bedrock-converse]: Response: model=%s input_tokens=%d output_tokens=%d tool_calls=%d stop=%s",
 		r.Model, r.InputTokens, r.OutputTokens, len(r.ToolCalls), r.StopReason)
+	logClaudeCache("bedrock-converse", cfg, -1, r)
 	return r, nil
 }
 
@@ -1253,13 +1275,15 @@ func (cs *converseStream) apply(kind string, payload []byte) {
 }
 
 // ChatStream streams a Converse response token by token.
-func (c *bedrockConverseClient) ChatStream(ctx context.Context, messages []Message, handler StreamHandler, opts ...ChatOption) (*Response, error) {
+func (c *bedrockConverseClient) ChatStream(ctx context.Context, messages []Message, handler StreamHandler, opts ...ChatOption) (out *Response, _ error) {
 	cfg := applyOpts(c.rt.model, c.defaultMaxTokens(true), opts)
 	c.rt.effort.resolve(&cfg)
 	resp, err := c.post(ctx, c.path("converse-stream"), "application/vnd.amazon.eventstream", messages, cfg)
 	if err != nil {
 		return nil, err
 	}
+	// The stream ends at any of several returns (st.finish); each is logged.
+	defer func() { logClaudeCache("bedrock-converse", cfg, -1, out) }()
 	defer resp.Body.Close()
 
 	st := &anthStreamState{handler: handler, reasoning: cfg.ReasoningHandler, model: c.rt.model, unasked: unaskedThinking(cfg)}

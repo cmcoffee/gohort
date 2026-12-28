@@ -1095,7 +1095,8 @@ func TestAPersonsTurnSendsTheConversationForAnHour(t *testing.T) {
 
 	// The direct API, plain and streamed. Counted, not decoded: the tools
 	// and system prompt carry the hour either way, so a person's turn sends
-	// three hour-long marks and any other run two.
+	// four hour-long marks (with the conversation's two: the newest message
+	// and where the previous request ended) and any other run two.
 	var bodies []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		b, _ := io.ReadAll(r.Body)
@@ -1118,9 +1119,128 @@ func TestAPersonsTurnSendsTheConversationForAnHour(t *testing.T) {
 	if len(bodies) != 4 {
 		t.Fatalf("direct API: %d requests, want 4", len(bodies))
 	}
-	for i, want := range []int{3, 2, 3, 2} {
+	for i, want := range []int{4, 2, 4, 2} {
 		if got := hours(bodies[i]); got != want {
 			t.Errorf("direct API request %d (%s): %d hour-long marks, want %d", i+1, []string{"person", "other", "person, streamed", "other, streamed"}[i], got, want)
+		}
+	}
+}
+
+// toolRound is one round of a tool loop: a reply calling n tools at once, and
+// their n results.
+func toolRound(round, n int) []Message {
+	var calls []ToolCall
+	var results []ToolResult
+	for i := 0; i < n; i++ {
+		id := "call-" + string(rune('a'+round)) + "-" + string(rune('a'+i))
+		calls = append(calls, ToolCall{ID: id, Name: "look", Args: map[string]any{"i": i}})
+		results = append(results, ToolResult{ID: id, Content: "found it"})
+	}
+	return []Message{{Role: "assistant", ToolCalls: calls}, {Role: "user", ToolResults: results}}
+}
+
+// cacheMarksByMessage is the index of each message whose blocks carry a cache
+// mark, and how many marks the request carries in all.
+func cacheMarksByMessage(t *testing.T, body []byte) (marked []int, total int) {
+	t.Helper()
+	var got struct {
+		Messages []struct {
+			Content json.RawMessage `json:"content"`
+		} `json:"messages"`
+	}
+	if err := json.Unmarshal(body, &got); err != nil {
+		t.Fatal(err)
+	}
+	for i, m := range got.Messages {
+		var blocks []struct {
+			CacheControl *cacheControl `json:"cache_control"`
+		}
+		json.Unmarshal(m.Content, &blocks)
+		for _, b := range blocks {
+			if b.CacheControl != nil {
+				marked = append(marked, i)
+			}
+		}
+	}
+	return marked, strings.Count(string(body), `"cache_control"`)
+}
+
+// A round of many tool calls added more blocks than the cache's 20-block look
+// back, so with the newest message as the conversation's only mark, the
+// previous request's cache was out of reach and the whole conversation was
+// written again. The conversation is also marked where the previous request
+// ended, its lookup starting on that entry; with the tools and the system
+// prompt that is four marks, the most a request may carry.
+func TestTheConversationIsMarkedWhereThePreviousRequestEnded(t *testing.T) {
+	withCacheSetting(t, nil)
+	c := &bedrockRuntimeClient{model: "us.anthropic.claude-sonnet-5-5"}
+	opts := applyOpts(c.model, 1024, []ChatOption{WithSystemPrompt("SYSTEM"), WithTools([]Tool{{Name: "look"}})})
+	talk := []Message{{Role: "user", Content: "find everything"}}
+	talk = append(talk, toolRound(0, 12)...)
+	talk = append(talk, toolRound(1, 12)...)
+
+	body, since, err := c.buildMarkedBody(context.Background(), talk, opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	marked, total := cacheMarksByMessage(t, body)
+	// Messages: 0 the ask, 1-2 round one, 3-4 round two. The previous request
+	// ended with round one's results.
+	if len(marked) != 2 || marked[0] != 2 || marked[1] != 4 {
+		t.Errorf("conversation marks on messages %v, want [2 4]", marked)
+	}
+	if total != 4 {
+		t.Errorf("%d marks in the request, want 4 (tools, system, two in the conversation)", total)
+	}
+	if since != 24 {
+		t.Errorf("%d blocks past the earlier mark, want 24 (12 calls and 12 results)", since)
+	}
+
+	// A conversation's first call has no earlier request: the newest message
+	// alone, and every block counted.
+	first, since, err := c.buildMarkedBody(context.Background(), talk[:1], opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if marked, total := cacheMarksByMessage(t, first); len(marked) != 1 || marked[0] != 0 || total != 3 {
+		t.Errorf("first call: conversation marks %v and %d in all, want [0] and 3", marked, total)
+	}
+	if since != 1 {
+		t.Errorf("first call: %d blocks counted, want 1", since)
+	}
+
+	// A one-off (no tools, one message) is still sent with no mark at all.
+	one, _, err := c.buildMarkedBody(context.Background(), talk[:1], applyOpts(c.model, 1024, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(one), "cache_control") {
+		t.Errorf("a one-off carries a cache mark: %s", one)
+	}
+}
+
+// The previous request's end, in the shapes a conversation comes in.
+func TestPreviousRequestEnd(t *testing.T) {
+	msgs := func(roles ...string) []anthMessage {
+		out := make([]anthMessage, len(roles))
+		for i, r := range roles {
+			out[i] = anthMessage{Role: r, Content: json.RawMessage(`"x"`)}
+		}
+		return out
+	}
+	for _, c := range []struct {
+		roles []string
+		want  int
+	}{
+		{[]string{"user"}, -1},
+		{[]string{"user", "assistant", "user"}, 0},
+		{[]string{"user", "assistant", "user", "assistant", "user"}, 2},
+		// The newest message is never its own previous end, even a reply.
+		{[]string{"user", "assistant"}, -1},
+		{[]string{"user", "assistant", "user", "assistant"}, 0},
+	} {
+		if got := previousRequestEnd(msgs(c.roles...)); got != c.want {
+			t.Errorf("%v: %d, want %d", c.roles, got, c.want)
 		}
 	}
 }
