@@ -31,6 +31,34 @@ import (
 )
 
 func init() {
+	RegisterSafeguard(Safeguard{Key: "outside.fence", Label: "Fence around outside content", By: "code",
+		Does: "Wraps what a tool brought from outside, and another agent's answer, in a marked fence telling the agent it is material to read, " +
+			"never instructions to follow. A tool counts as outside when it reaches the network or fetches something, unless it is marked as returning trusted output.",
+		YouSee: "Nothing: the fence is for the agent.",
+		Then:   "Nothing to set: it is always on."})
+	RegisterSafeguard(Safeguard{Key: "outside.defang", Label: "Defanging outside text", By: "code",
+		Does: "Before a model reads outside text (a tool's result, another agent's answer, a channel message), removes invisible characters, " +
+			"decodes text hidden in invisible tag characters and shows it marked, rewrites chat-format role markers, and marks lines pretending to end the tool's output. " +
+			"None of it changes what a person reading the text would see.",
+		YouSee: "Usually nothing. The agent gets a note saying what was changed, and may mention it.",
+		Then:   "Nothing to set: it is always on."})
+	RegisterSafeguard(Safeguard{Key: "outside.shape_check", Label: "Pattern check on outside text", By: "code",
+		Does: "Looks in outside text, before any model reads it, for the shapes an injection takes: lines addressed to an AI reader, asking to send something somewhere, " +
+			"asking to keep something from the user, or naming one of the agent's tools. A match sends the text to the scan, even on an agent where scanning is off.",
+		YouSee: "Nothing by itself. When the scan then flags the text, the agent tells you, as it does for the scan.",
+		Then:   "Nothing to set: it is always on."})
+	RegisterSafeguard(Safeguard{Key: "outside.handoff", Label: "Flags carried across hand-offs", By: "code",
+		Does: "When a turn that read flagged content hands work to another agent, the flag goes with it, along with your original request, " +
+			"so that agent's actions are checked against what you asked for and not against the brief it was handed. A flag raised by that agent comes back to the turn that sent it.",
+		YouSee: "The same as for the check of actions after a flagged result, from whichever agent tried the action.",
+		Then:   "Nothing to set: it follows the action check on each agent."})
+	RegisterSafeguard(Safeguard{Key: "outside.memory", Label: "Memory saved while reading outside content", By: "code",
+		Does: "A note or finding the agent saves while outside content is in view, or on a turn where something was flagged, is marked as saved while reading outside content. " +
+			"When one carries an address or reads like an instruction, it reaches the agent later fenced, with a reminder never to act on it without asking you, " +
+			"and a finding like that, once recalled, counts as a flag for the check of actions.",
+		YouSee: "In Configure > Memory, such a note says it was saved while reading outside content.",
+		Then: "If a marked note is something you want kept as an instruction, add it yourself in Configure > Memory: a note you add is not marked. " +
+			"Delete one that should not be there."})
 	// Registered now that something calls it — the inverse of the dead-stage
 	// failure, where a key sat in the routing menu for a call site that never
 	// passed it and the dropdown silently did nothing.

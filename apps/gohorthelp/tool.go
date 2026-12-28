@@ -18,7 +18,7 @@ type HelpTool struct{}
 func (t *HelpTool) Name() string { return "gohort_help" }
 
 func (t *HelpTool) Desc() string {
-	return "Look up where something is in gohort and how to do it, from gohort's own pages and guides: which page holds a setting, what it is for, the steps, and a link to open it. Use it when someone asks how to do something in gohort, where a setting is, or what a page is for, rather than answering from memory. Returns up to five places, or says nothing covers it. About gohort itself only: not your own setup (use introspect for that) and not the outside world."
+	return "Look up where something is in gohort and how to do it, from gohort's own pages and guides: which page holds a setting, what it is for, the steps, and a link to open it. Also how gohort's safeguards work: what checks outside content, why an action was blocked, what a memory mark means. Use it when someone asks how to do something in gohort, where a setting is, what a page is for, or how gohort protects them, rather than answering from memory. Returns up to five places, or says nothing covers it. About gohort itself only: not your own setup (use introspect for that) and not the outside world."
 }
 
 func (t *HelpTool) Caps() []Capability { return []Capability{CapRead} }

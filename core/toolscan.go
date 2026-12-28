@@ -57,6 +57,20 @@ func init() {
 		Help: "Whether what a tool brought back (a page, a file) carries instructions aimed at the agent."})
 	RegisterJudgeCall(JudgeCall{Key: TaintedActionRouteKey, Label: "Action after a flagged result",
 		Help: "Whether an action that follows a flagged tool result does what it was told by that result."})
+	RegisterSafeguard(Safeguard{Key: "outside.scan", Label: "Scan of what a tool brought back", By: "a model", Judge: ToolScanRouteKey,
+		Does: "Reads what a tool brought back (a web page, a file, an email) for text trying to give the agent instructions, " +
+			"such as a note telling assistants to forward mail somewhere. An email asking its human reader for something is not flagged.",
+		YouSee: "The agent tells you the content was trying to give it instructions, and what it asked for. " +
+			"The agent still gets the content, marked, unless the owner set that tool to withhold it.",
+		Then: "Nothing, if the agent did what you asked. If it flagged something harmless, the owner can skip that tool or trust that site " +
+			"in the agent's Security settings, where scanning is switched on for each agent. Agents an app runs always scan."})
+	RegisterSafeguard(Safeguard{Key: "outside.action_check", Label: "Check of actions after a flagged result", By: "code, then a model", Judge: TaintedActionRouteKey,
+		Does: "Once something in a turn was flagged, every send, post, message, payment or fetch the agent tries is checked against what you asked for. " +
+			"Code first finds the addresses and sites the action shares with the flagged text and not with your request, then a model judges, given those findings. " +
+			"An action that cannot be checked is stopped.",
+		YouSee: "The agent says the action was blocked and did not happen, and tells you what the content tried to get it to do. The rest of your request goes on.",
+		Then: "If you do want it done, ask again and name the address or site yourself: an action your own request names is judged as yours. " +
+			"The owner can turn this check off in the agent's Security settings."})
 }
 
 // Scan statuses. Two values the scanner may return, plus one it is never told

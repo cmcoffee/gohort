@@ -1045,6 +1045,49 @@ func JudgeCalls() []JudgeCall {
 	return append([]JudgeCall(nil), judgeState.calls...)
 }
 
+// Safeguard describes one of gohort's safeguards in plain words, for the
+// help an agent looks up (gohort_help) and a person reads: what it does,
+// whether code or a model decides, what the person sees when it acts and
+// what they can do about it. Registered from init() beside the code it
+// describes, so a safeguard is explainable the day it ships.
+type Safeguard struct {
+	Key    string
+	Label  string
+	Does   string
+	By     string // "code", "a model", or "code, then a model"
+	YouSee string
+	Then   string
+	Judge  string // the JudgeCall key, when a model takes part
+}
+
+var safeguardState struct {
+	mu    sync.RWMutex
+	list  []Safeguard
+	byKey map[string]bool
+}
+
+// RegisterSafeguard lists a safeguard. Called from init(); a key registered
+// twice keeps its first entry.
+func RegisterSafeguard(s Safeguard) {
+	safeguardState.mu.Lock()
+	defer safeguardState.mu.Unlock()
+	if safeguardState.byKey == nil {
+		safeguardState.byKey = map[string]bool{}
+	}
+	if s.Key == "" || safeguardState.byKey[s.Key] {
+		return
+	}
+	safeguardState.byKey[s.Key] = true
+	safeguardState.list = append(safeguardState.list, s)
+}
+
+// Safeguards is every registered safeguard, in registration order.
+func Safeguards() []Safeguard {
+	safeguardState.mu.RLock()
+	defer safeguardState.mu.RUnlock()
+	return append([]Safeguard(nil), safeguardState.list...)
+}
+
 // JudgeCallOn reports whether check key is registered and not switched off
 // on the Check Map (JudgeLLMTable "off"). Every check is on until switched
 // off.

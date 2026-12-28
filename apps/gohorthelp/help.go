@@ -20,6 +20,7 @@ func init() {
 	RegisterWebApp(&HelpApp{})
 	RegisterChatTool(&HelpTool{})
 	sitehelp.Register("help", helpEntries)
+	sitehelp.Register("safeguards", safeguardEntries)
 }
 
 type HelpApp struct{}

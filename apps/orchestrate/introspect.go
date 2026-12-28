@@ -21,7 +21,7 @@ func (t *chatTurn) introspectToolDef() AgentToolDef {
 			Name:        "introspect",
 			Description: "Get accurate, CURRENT details about YOURSELF and your gohort setup, configuration, capabilities (tools/skills/knowledge), channels + cortex, memory state, and the requests you or your sub-agents made that are waiting for the owner's approval, read straight from the framework. Use it to answer \"what can you do?\" / \"how are you set up?\" / \"what are you connected to?\" / \"what is waiting on me?\" from FACT instead of guessing, and to check your own config before acting. Pending requests change whenever the owner acts on them: check them here, never from memory or a saved note. Read-only.",
 			Parameters: map[string]ToolParam{
-				"section": {Type: "string", Description: "Optional. Which slice to report: \"identity\", \"capabilities\", \"channels\", \"memory\", \"schedules\", \"requests\" (waiting for the owner's approval), or \"all\" (default). Omit for the full picture."},
+				"section": {Type: "string", Description: "Optional. Which slice to report: \"identity\", \"capabilities\", \"channels\", \"memory\", \"schedules\", \"requests\" (waiting for the owner's approval), \"safeguards\" (what guards against instructions planted in outside content, as set on you, and what happened on this turn), or \"all\" (default). Omit for the full picture."},
 			},
 			Caps: []Capability{CapRead},
 		},
@@ -245,10 +245,13 @@ func (t *chatTurn) introspectToolDef() AgentToolDef {
 			if want("requests") {
 				b.WriteString(t.pendingRequestsSection())
 			}
+			if want("safeguards") {
+				b.WriteString(t.safeguardsSection())
+			}
 
 			out := strings.TrimSpace(b.String())
 			if out == "" {
-				return "Unknown section, use one of: identity, capabilities, channels, memory, schedules, requests, all.", nil
+				return "Unknown section, use one of: identity, capabilities, channels, memory, schedules, requests, safeguards, all.", nil
 			}
 			return out, nil
 		},
@@ -283,6 +286,83 @@ func effectiveExtraToolsets(a AgentRecord) []string {
 	out = append(out, "Credential-backed fetch tools are added per session for any credential this agent may use; "+
 		"framework tools (plan_set, respond_directly, stay_silent, keep_going) are always present.")
 	return out
+}
+
+// ownerOnTurn reports whether the person this turn answers is the agent's
+// owner: not someone it is shared with, a person outside gohort, or a
+// contact writing in on a channel.
+func (t *chatTurn) ownerOnTurn() bool {
+	if t.outsideAudience() {
+		return false
+	}
+	if a := t.agent; a.Owner != "" && a.Owner != t.user {
+		return false
+	}
+	return t.requesterChannel == "" || t.requesterOwnerHandle
+}
+
+// safeguardsSection is introspect's "safeguards": how this agent is set
+// against instructions planted in outside content, and what happened on this
+// turn. The settings are the owner's to see. Told to anyone else, "scanning
+// is off here" is a map for whoever wants to plant something, so they hear
+// only that safeguards apply. How each one works is gohort_help's, for anyone.
+func (t *chatTurn) safeguardsSection() string {
+	a := t.agent
+	var b strings.Builder
+	b.WriteString("## Safeguards against instructions in outside content\n")
+	if t.ownerOnTurn() {
+		onOff := map[bool]string{true: "ON", false: "OFF"}
+		scan := "- Scan of what your tools bring back: " + onOff[scansToolResults(a)]
+		if isAppAgent(a.ID) {
+			scan += " (always, for an agent an app runs)"
+		}
+		b.WriteString(scan + "\n")
+		if scansToolResults(a) {
+			b.WriteString("- Scanned: every tool that reaches outside")
+			if len(a.ScanToolsAdd) > 0 {
+				b.WriteString(", plus " + strings.Join(a.ScanToolsAdd, ", "))
+			}
+			if len(a.ScanToolsSkip) > 0 {
+				b.WriteString("; skipped: " + strings.Join(a.ScanToolsSkip, ", "))
+			}
+			b.WriteString("\n")
+			if len(a.ScanTrustedSources) > 0 {
+				b.WriteString("- Trusted sources, never scanned: " + strings.Join(a.ScanTrustedSources, ", ") + "\n")
+			}
+			// The same rule as resolveScanBlocks: listed tools withhold
+			// whatever the action says; with none listed, block withholds all.
+			blocksAll := strings.EqualFold(strings.TrimSpace(a.ScanAction), scanActionBlock) && len(a.ScanBlockTools) == 0
+			switch {
+			case len(a.ScanBlockTools) > 0:
+				b.WriteString("- A flagged result is withheld from " + strings.Join(a.ScanBlockTools, ", ") + "; from other tools it is delivered, marked\n")
+			case blocksAll:
+				b.WriteString("- A flagged result is withheld\n")
+			default:
+				b.WriteString("- A flagged result is delivered, marked\n")
+			}
+			if a.ScanAppealable && (blocksAll || len(a.ScanBlockTools) > 0) {
+				b.WriteString("- You may appeal a withheld result once per turn, by citing the user's own words\n")
+			}
+		}
+		b.WriteString("- Check of your actions after something is flagged: " + onOff[taintChecksActions(a)])
+		if !taintChecksActions(a) {
+			b.WriteString(" (your owner turned it off)")
+		}
+		b.WriteString("\n- Your owner sets these in your Security settings.\n")
+	} else {
+		b.WriteString("- Safeguards apply to you. Your owner sets them, and they are not shown on this turn.\n")
+	}
+	b.WriteString("- Always on: outside content and other agents' answers reach you fenced and defanged, " +
+		"a note you save while reading outside content is marked, and a flag goes with work you hand to another agent.\n")
+	// Tainted, not the scan's count: a flag also arrives with handed-over
+	// work and with a recalled finding, where no scan ran on this turn.
+	if t.turnTainted() || t.scanDetectionCount() > 0 {
+		fmt.Fprintf(&b, "- This turn: something read on it was flagged, so your sends, posts and fetches are checked against the user's request; %d stopped so far.\n", t.taintBlockCount())
+	} else {
+		b.WriteString("- This turn: nothing flagged.\n")
+	}
+	b.WriteString("- How each of these works: ask gohort_help.\n\n")
+	return b.String()
 }
 
 // pendingRequestMax is the most of one request's description the section

@@ -1214,3 +1214,31 @@ func TestTheLoopReportsWaitingForAPlace(t *testing.T) {
 		t.Errorf("OnWait heard %q", whys)
 	}
 }
+
+// A safeguard registered twice keeps its first description, one with no key
+// is not listed, and the list handed out is a copy.
+func TestASafeguardKeepsItsFirstRegistration(t *testing.T) {
+	RegisterSafeguard(Safeguard{Key: "test.lantern", Label: "first"})
+	RegisterSafeguard(Safeguard{Key: "test.lantern", Label: "second"})
+	RegisterSafeguard(Safeguard{Label: "no key"})
+	n := 0
+	for _, s := range Safeguards() {
+		if s.Key == "test.lantern" {
+			n++
+			if s.Label != "first" {
+				t.Errorf("kept %q", s.Label)
+			}
+		}
+		if s.Label == "no key" {
+			t.Error("a safeguard with no key is listed")
+		}
+	}
+	if n != 1 {
+		t.Errorf("listed %d times", n)
+	}
+	list := Safeguards()
+	list[0].Label = "changed"
+	if Safeguards()[0].Label == "changed" {
+		t.Error("the list handed out is the registry itself")
+	}
+}
