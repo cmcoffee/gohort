@@ -309,7 +309,7 @@ func (t *chatTurn) ownerOnTurn() bool {
 func (t *chatTurn) safeguardsSection() string {
 	a := t.agent
 	var b strings.Builder
-	b.WriteString("## Safeguards against instructions in outside content\n")
+	b.WriteString("## Safeguards on this agent\n")
 	if t.ownerOnTurn() {
 		onOff := map[bool]string{true: "ON", false: "OFF"}
 		scan := "- Scan of what your tools bring back: " + onOff[scansToolResults(a)]
@@ -348,12 +348,21 @@ func (t *chatTurn) safeguardsSection() string {
 		if !taintChecksActions(a) {
 			b.WriteString(" (your owner turned it off)")
 		}
-		b.WriteString("\n- Your owner sets these in your Security settings.\n")
+		b.WriteString("\n")
+		if strings.TrimSpace(a.Guardrails) != "" {
+			b.WriteString("- Guardrails: set by your owner, checked on each request, action and reply\n")
+		} else {
+			b.WriteString("- Guardrails: none set by your owner\n")
+		}
+		b.WriteString("- Your owner sets these in your Security settings.\n")
+		b.WriteString("- Source check of your replies against what you read: " + onOff[a.SourceCheck] + " (set in your settings, not Security)\n")
 	} else {
 		b.WriteString("- Safeguards apply to you. Your owner sets them, and they are not shown on this turn.\n")
 	}
 	b.WriteString("- Always on: outside content and other agents' answers reach you fenced and defanged, " +
-		"a note you save while reading outside content is marked, and a flag goes with work you hand to another agent.\n")
+		"a note you save while reading outside content is marked, and a flag goes with work you hand to another agent. " +
+		"Each reply is checked before it reaches the user, and tool calls that keep going nowhere are stopped. " +
+		"Tools marked Ask, and changes to what already exists, ask first.\n")
 	// Tainted, not the scan's count: a flag also arrives with handed-over
 	// work and with a recalled finding, where no scan ran on this turn.
 	if t.turnTainted() || t.scanDetectionCount() > 0 {

@@ -1302,6 +1302,22 @@ func init() {
 	} {
 		replyguard.Register(g)
 	}
+	// The checks above as one safeguard; gohort_help lists each of them by
+	// its own Name and Desc beside this.
+	RegisterSafeguard(Safeguard{Key: "reply.checks", Label: "Checks on a reply before it reaches you", By: "code",
+		Does: "Reads each reply for mistakes a model makes in ways a program can notice: stopping mid-sentence, being cut off at the length limit, " +
+			"promising to do something and calling nothing, writing a tool call out as text, saying a file was sent when nothing made one, " +
+			"and, on an agent with the source check or lead review on, a figure, date or quoted line it cannot show in anything the conversation read. A reply that trips one is sent back to be fixed.",
+		YouSee: "A reply marked Corrected, with the reply after it finishing the job, or a reply struck through or folded behind a line saying why. " +
+			"Nothing is deleted: the first reply stays in the conversation.",
+		Then: "Use the thumbs-down under a reply corrected for no reason, or one that should have been caught, and say what was wrong. " +
+			"An administrator sets each check On, Shadow (count only) or Off for each model under Administrator > Quality > Correction Checks."})
+	RegisterSafeguard(Safeguard{Key: "loop.repeat", Label: "Stopping repeated tool calls", By: "code",
+		Does: "Stops a tool call that keeps going nowhere: the same call failing the same way three times, the same call returning the same thing again and again, " +
+			"or the same failure coming back however the call is varied. It also caps how many calls one round may make, and how often one turn may send work to the same agent.",
+		YouSee: "Usually nothing. The agent is told to stop and try something else or tell you what is in the way, and may say so. " +
+			"A turn that keeps failing the same way, or spends a great deal on the lead model, carries on with the worker model instead.",
+		Then: "Nothing to set: it is always on. If the agent says it stopped trying, the reason it gives is the failure that kept coming back."})
 }
 
 // toolMentionTrips is the tool-mention guard's decision on a reply: the tool

@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/replyguard"
 	"github.com/cmcoffee/gohort/core/sitehelp"
 )
 
@@ -38,5 +39,38 @@ func TestASafeguardIsFoundByTheQuestionAPersonAsks(t *testing.T) {
 	}
 	if !found {
 		t.Errorf("the question does not find the action check: %+v", hits)
+	}
+}
+
+// Each check on a reply is its own entry, by what it catches, so a question
+// about one correction finds the check that made it; a check with nothing to
+// say is left out.
+func TestEachReplyCheckIsFoundByWhatItCatches(t *testing.T) {
+	replyguard.Register(replyguard.Guard{ID: "test-silent", Name: "Test silent check"})
+	var midSentence, silent int
+	for _, e := range safeguardEntries() {
+		if e.Group != replyGroup {
+			continue
+		}
+		switch e.Title {
+		case "Stops mid-sentence":
+			midSentence++
+			if !strings.Contains(e.Purpose, "joining word") || !strings.Contains(e.Steps, "Correction Checks") {
+				t.Errorf("the mid-sentence entry: %+v", e)
+			}
+		case "Test silent check":
+			silent++
+		}
+	}
+	if midSentence != 1 || silent != 0 {
+		t.Errorf("mid-sentence %d, silent %d: want 1, 0", midSentence, silent)
+	}
+	hits := sitehelp.Search(context.Background(), "why did my reply get corrected for stopping mid-sentence", 5)
+	found := false
+	for _, h := range hits {
+		found = found || h.Title == "Stops mid-sentence"
+	}
+	if !found {
+		t.Errorf("the question does not find the mid-sentence check: %+v", hits)
 	}
 }

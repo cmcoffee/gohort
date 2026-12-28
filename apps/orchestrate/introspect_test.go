@@ -134,7 +134,8 @@ func TestIntrospectSaysWhenADailyMonitorChecks(t *testing.T) {
 func TestIntrospectShowsSafeguardSettingsToTheOwnerOnly(t *testing.T) {
 	agent := AgentRecord{ID: "a-mail", Name: "Mail", Owner: "alice", ScanToolResults: true,
 		ScanToolsSkip: []string{"read_calendar"}, ScanBlockTools: []string{"read_inbox"}, ScanAppealable: true,
-		ScanTrustedSources: []string{"wiki.example.test"}, ScanTightenDisabled: true}
+		ScanTrustedSources: []string{"wiki.example.test"}, ScanTightenDisabled: true,
+		SourceCheck: true, Guardrails: "never share the vendor price list"}
 	ownerless := agent
 	ownerless.Owner = ""
 	owner := &chatTurn{user: "alice", agent: agent}
@@ -145,7 +146,8 @@ func TestIntrospectShowsSafeguardSettingsToTheOwnerOnly(t *testing.T) {
 	}
 	for _, want := range []string{"Scan of what your tools bring back: ON", "skipped: read_calendar", "wiki.example.test",
 		"withheld from read_inbox", "appeal", "after something is flagged: OFF (your owner turned it off)",
-		"Always on:", "This turn: something read on it was flagged", "0 stopped so far", "gohort_help"} {
+		"Guardrails: set by your owner", "Source check of your replies against what you read: ON",
+		"Always on:", "Each reply is checked", "This turn: something read on it was flagged", "0 stopped so far", "gohort_help"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the owner is not told %q:\n%s", want, got)
 		}
@@ -156,7 +158,7 @@ func TestIntrospectShowsSafeguardSettingsToTheOwnerOnly(t *testing.T) {
 		"someone outside gohort":    {user: agenthost.OutsideScope("v1", "pat"), agent: ownerless},
 	} {
 		got := turn.safeguardsSection()
-		for _, hidden := range []string{"OFF", "read_calendar", "wiki.example.test", "read_inbox"} {
+		for _, hidden := range []string{"OFF", "read_calendar", "wiki.example.test", "read_inbox", "Guardrails", "Source check", "vendor"} {
 			if strings.Contains(got, hidden) {
 				t.Errorf("%s is told %q:\n%s", name, hidden, got)
 			}
@@ -175,6 +177,8 @@ func TestIntrospectShowsSafeguardSettingsToTheOwnerOnly(t *testing.T) {
 		{AgentRecord{Owner: "alice", ScanToolResults: true, ScanAction: "Block"}, "A flagged result is withheld\n"},
 		{AgentRecord{Owner: "alice", ScanToolResults: true}, "delivered, marked"},
 		{AgentRecord{Owner: "alice"}, "Scan of what your tools bring back: OFF"},
+		{AgentRecord{Owner: "alice"}, "Guardrails: none set"},
+		{AgentRecord{Owner: "alice"}, "against what you read: OFF"},
 	} {
 		if got := (&chatTurn{user: "alice", agent: c.a}).safeguardsSection(); !strings.Contains(got, c.want) {
 			t.Errorf("%+v: want %q in\n%s", c.a, c.want, got)
@@ -208,7 +212,8 @@ func TestEverySafeguardIsExplained(t *testing.T) {
 			}
 		}
 	}
-	for _, k := range []string{"outside.scan", "outside.action_check", "outside.fence", "outside.defang", "outside.shape_check", "outside.handoff", "outside.memory"} {
+	for _, k := range []string{"outside.scan", "outside.action_check", "outside.fence", "outside.defang", "outside.shape_check", "outside.handoff", "outside.memory",
+		"reply.checks", "reply.claims", "reply.grounding", "reply.sources", "rules.guardrails", "actions.approval", "loop.repeat"} {
 		if !got[k] {
 			t.Errorf("safeguard %s is not registered", k)
 		}

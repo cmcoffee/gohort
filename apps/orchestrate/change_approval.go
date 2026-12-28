@@ -47,6 +47,18 @@ import (
 	"github.com/cmcoffee/gohort/core/notices"
 )
 
+func init() {
+	RegisterSafeguard(Safeguard{Key: "actions.approval", Label: "Asking before an action", By: "code",
+		Does: "Before something that cannot be taken back or that reaches outside gohort, the agent stops and asks: a tool marked Ask, " +
+			"the first change to something that already exists (what it made in the same conversation is its own and does not ask), a write through an API key set to ask, " +
+			"and a command on a system that has not been allowed. Work one agent sends to another still asks for the tools the sender marks Ask.",
+		YouSee: "A card in the conversation showing what is about to happen and with what. With nobody watching (a schedule, a channel, background work) " +
+			"it waits instead: the bell rings and it is listed under Pending Requests on the agent's Security page.",
+		Then: "Allow it once, or for the rest of the conversation or always where those are offered (an always is saved on the agent's Security page, where it can be removed), or deny it. " +
+			"A change to something that already exists is never allowed always: it asks again in the next conversation. " +
+			"The agent's owner marks tools Ask on the agent's Security page; an administrator can mark a tool Ask for every agent."})
+}
+
 // changeApprovalAction is the approval-queue entry for a change made with
 // nobody watching.
 const changeApprovalAction = "approve_change"

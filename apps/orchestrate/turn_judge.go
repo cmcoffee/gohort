@@ -27,6 +27,13 @@ const turnJudgeRoute = "app.orchestrate.turn_judge"
 func init() {
 	RegisterJudgeCall(JudgeCall{Key: turnJudgeRoute, Label: "Turn judge",
 		Help: "After a turn that changed things, whether its reply is true about what the turn did."})
+	RegisterSafeguard(Safeguard{Key: "reply.claims", Label: "Claims about what the turn did", By: "a model", Judge: turnJudgeRoute,
+		Does: "After a turn that ran tools, a second model reads the reply beside what the tools actually did, and catches a claim of work that never happened, " +
+			"an explanation of how the work is being run that nobody asked for, and a reply telling you something you said is wrong when nothing this turn checked it.",
+		YouSee: "A reply struck through and folded behind a line saying why, with the reply after it saying what actually happened. " +
+			"For a claim of work, the agent is first shown the finding, and when a tool result proves the check wrong its reply stands.",
+		Then: "Use the thumbs-down under a reply corrected for no reason, and say what was wrong. " +
+			"An administrator sets each of these checks per model under Administrator > Quality > Correction Checks."})
 }
 
 // turnJudgeSysPrompt is deliberately narrow.

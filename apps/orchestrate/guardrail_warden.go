@@ -16,6 +16,13 @@ import (
 func init() {
 	RegisterJudgeCall(JudgeCall{Key: "app.orchestrate.warden", Label: "Guardrail checks (warden)",
 		Help: "An agent's rules, checked before its input, each action, and its reply. The before-input check is also the request check."})
+	RegisterSafeguard(Safeguard{Key: "rules.guardrails", Label: "The agent's guardrails", By: "a model", Judge: "app.orchestrate.warden",
+		Does: "Rules the agent's owner sets as enforcement, not guidance: a separate model checks them against the request, each action and the reply, " +
+			"so they hold even when the agent decided otherwise, and the agent cannot edit them away. Work the agent hands to another agent carries them too, " +
+			"and a deployment's own rules are checked beneath them as a floor.",
+		YouSee: "An action that breaks one is stopped. A reply that cannot be made to keep them is replaced with a short, plain decline that does not say which rule.",
+		Then: "The agent's owner writes them on the Guardrails tab of the agent's Security page, and sets how carefully they are checked there. " +
+			"An administrator writes the deployment's rules."})
 }
 
 // wardenSystemPrompt is the fixed instruction for the compliance warden. It is

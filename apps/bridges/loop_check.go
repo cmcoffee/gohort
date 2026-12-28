@@ -216,6 +216,13 @@ func init() {
 	// One may be asked it first.
 	RegisterJudgeCall(JudgeCall{Key: loopCheckRoute, Label: "Loop check (Bridges)",
 		Help: "Whether a channel conversation whose agent has sent many replies quickly is stuck in a loop or still moving."})
+	RegisterSafeguard(Safeguard{Key: "loop.channel", Label: "Loop guard on channel conversations", By: "code, then a model", Judge: loopCheckRoute,
+		Does: "Counts the agent's replies into one channel conversation over a short window. When the count passes its limit (low for a thread you address to yourself, " +
+			"where the agent's own replies can come back to it, higher for a conversation with someone else), a model reads the recent messages: going round with nothing new, " +
+			"or still moving. Moving resets the count, at most twice a window; a loop, or no answer, stops the agent answering that conversation for a cooldown.",
+		YouSee: "The agent stops answering in that conversation for a while. Messages that arrive meanwhile are still recorded; nothing wakes the agent until the cooldown ends.",
+		Then: "Wait out the cooldown, or ask an administrator to raise the limits, the window or the cooldown in the Bridges settings, " +
+			"which is worth doing when ordinary quick back-and-forth keeps tripping it."})
 	checktest.Register(checktest.Check{
 		Key:    loopCheckRoute,
 		Label:  "Loop check (Bridges)",

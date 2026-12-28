@@ -22,6 +22,12 @@ const groundingJudgeRoute = "app.orchestrate.grounding_judge"
 func init() {
 	RegisterJudgeCall(JudgeCall{Key: groundingJudgeRoute, Label: "Grounding judge",
 		Help: "Whether a reply claims something its sources do not support."})
+	RegisterSafeguard(Safeguard{Key: "reply.grounding", Label: "Unchecked notes stated as fact", By: "a model", Judge: groundingJudgeRoute,
+		Does: "When the agent holds notes nobody has checked (something remembered from a conversation, a post, a message), a second model reads the reply " +
+			"for one of them stated flatly as fact with nothing this turn confirming it. Saying where a note came from, or describing what something showed, is fine.",
+		YouSee: "A short correction under the reply that either checks the claim or says where it came from.",
+		Then: "Use the thumbs-down under a reply corrected for no reason. " +
+			"An administrator sets this check per model under Administrator > Quality > Correction Checks."})
 }
 
 // groundingJudgeSysPrompt is deliberately narrow. A judge given "is this reply
@@ -169,6 +175,13 @@ const sourceJudgeRoute = "app.orchestrate.source_judge"
 func init() {
 	RegisterJudgeCall(JudgeCall{Key: sourceJudgeRoute, Label: "Source check",
 		Help: "Whether a reply's dates, numbers, roles and order of events match the sources it read."})
+	RegisterSafeguard(Safeguard{Key: "reply.sources", Label: "Source check", By: "a model", Judge: sourceJudgeRoute,
+		Does: "On an agent with the source check on, after a turn that read pages or search results, a second model reads the reply against them. " +
+			"A date, number, person's role or order of events that a source contradicts, or that none of them gives, is sent back to be fixed: " +
+			"gone by the source, checked with a tool, or said to be unconfirmed.",
+		YouSee: "The first reply struck through with the reason, and the corrected reply after it.",
+		Then: "The agent's owner turns it on or off with Source check in the agent's settings. It costs one model call on a reply that carries a specific after a web read: " +
+			"worth it for research and news, not for chat."})
 }
 
 // sourceJudgeSysPrompt asks about specifics only. A judge asked whether a
