@@ -1,0 +1,59 @@
+# Re-run CI's macOS job once when GitHub never gave it a machine.
+#
+# GitHub's free macOS arm64 runners are short on capacity, so the macos job
+# in ci.yml sometimes waits 15 minutes for one, is never picked up ("The job
+# was not acquired by Runner of type hosted even after multiple attempts"),
+# and is cancelled with none of its steps run. The run shows red though
+# nothing failed, and the desktop app's build, tests and vulnerability check
+# are skipped for that push.
+#
+# This re-runs just that job, once: only on a push to main, only on the run's
+# first attempt (so a second miss stays red for a person to see), only when
+# the job was cancelled with no steps recorded (a job that ran and failed, or
+# was cancelled partway, is left alone), and only when the run's commit is
+# still main's newest. A newer push has its own run, and re-running an older
+# one would cancel that newer run under ci.yml's cancel-in-progress rule.
+#
+# It reads run and job ids from the API and runs no code from the repo, so
+# it needs no checkout.
+
+name: Retry macOS when no runner came
+
+on:
+  workflow_run:
+    workflows: [CI]
+    types: [completed]
+    branches: [main]
+
+permissions:
+  actions: write
+  contents: read
+
+jobs:
+  retry:
+    if: >-
+      github.event.workflow_run.event == 'push' &&
+      github.event.workflow_run.run_attempt == 1 &&
+      github.event.workflow_run.conclusion != 'success'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RUN: ${{ github.event.workflow_run.id }}
+      SHA: ${{ github.event.workflow_run.head_sha }}
+    steps:
+      - name: Re-run a macOS job that never got a runner
+        run: |
+          latest=$(gh api "repos/$REPO/commits/main" --jq .sha)
+          if [ "$latest" != "$SHA" ]; then
+            echo "main has moved on to $latest, whose own run covers it; nothing to retry."
+            exit 0
+          fi
+          job=$(gh api "repos/$REPO/actions/runs/$RUN/jobs" --jq '.jobs[] | select(.name == "macos" and .conclusion == "cancelled" and ((.steps // []) | length) == 0) | .id')
+          if [ -z "$job" ]; then
+            echo "The macOS job was given a runner; nothing to retry."
+            exit 0
+          fi
+          echo "The macOS job ($job) was never given a runner; re-running it once."
+          gh api -X POST "repos/$REPO/actions/jobs/$job/rerun"
