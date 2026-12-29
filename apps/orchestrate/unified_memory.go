@@ -41,6 +41,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	corenotes "github.com/cmcoffee/gohort/core/notes"
 	"github.com/cmcoffee/gohort/core/provenance"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
@@ -376,7 +377,7 @@ func (t *chatTurn) rememberToolDef() AgentToolDef {
 				// not the other would classify the identical note differently
 				// depending on which tool the model happened to reach for.
 				"domain":  {Type: "string", Enum: []string{"self", "world"}, Description: "(pin=true) Whether the person telling you this SETTLES it. \"self\" = about them: a preference, their name, their goals, they are the authority. \"world\" = true or false independently of who said it: a server, a version, how some system behaves, being told is not having checked, and recall marks these so a remark is not later quoted as established fact."},
-				"expires": {Type: "string", Description: "(pin=true) When the note stops being true, for one that holds only a while: a date (2026-10-25, it ends with that day) or a span from now (6h, 3d, 2w). Leave it out for a note that stays true."},
+				"expires": {Type: "string", Description: "(pin=true) When the note stops being true, for one that holds only a while: " + corenotes.ExpiryHelp + ". Leave it out for a note that stays true."},
 				"origin":  {Type: "string", Enum: []string{"told", "concluded"}, Description: "(pin=true) Where the note came from. \"told\" = someone said it to you. \"concluded\" = you worked it out yourself, from tool results or your own reasoning. Recall labels the two differently, so a conclusion is never later passed off as something the user said. Left out, it is saved as concluded."},
 				"topic":   {Type: "string", Description: "(findings only) snake_case bucket slug, e.g. `acme_api`. Reuse one from the \"Known topics\" block when it fits, or mint a new one. Omit for `general`."},
 				"subject": {Type: "string", Description: "(findings only) short heading for THIS finding, e.g. \"Acme API rotates tokens every 24h\". Optional."},

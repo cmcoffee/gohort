@@ -27,6 +27,7 @@ package orchestrate
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"net/url"
 	"strings"
@@ -39,12 +40,39 @@ import (
 	"github.com/cmcoffee/gohort/core/ui"
 )
 
-// ledgerScope is one scope's entries: the store and namespace they live at.
+// ledgerScope is one scope's entries: the store and namespace they live at,
+// and the zone of the person they are kept for, which an expiry is read and
+// shown in.
 type ledgerScope struct {
 	db   Database
 	ns   string
 	task bool
+	loc  *time.Location
 }
+
+// zone is the scope's person's zone, or the server's when it has none.
+func (s ledgerScope) zone() *time.Location {
+	if s.loc == nil {
+		return time.Local
+	}
+	return s.loc
+}
+
+// expiry reads an expiry said to the ledger, in the scope's zone, by the
+// reader every expiry shares.
+func (s ledgerScope) expiry(raw string, now time.Time) (time.Time, error) {
+	at, err := notes.Expiry(raw, s.zone(), now)
+	switch {
+	case errors.Is(err, notes.ErrExpiryPast):
+		return time.Time{}, fmt.Errorf("expires %q is already past", strings.TrimSpace(raw))
+	case err != nil:
+		return time.Time{}, fmt.Errorf("expires %q: give %s", strings.TrimSpace(raw), notes.ExpiryHelp)
+	}
+	return at, nil
+}
+
+// shown is an expiry as the scope's person reads it.
+func (s ledgerScope) shown(at time.Time) string { return at.In(s.zone()).Format(notes.ExpiryLayout) }
 
 func (s ledgerScope) live() bool { return s.db != nil && strings.TrimSpace(s.ns) != "" }
 
@@ -52,19 +80,29 @@ func (s ledgerScope) live() bool { return s.db != nil && strings.TrimSpace(s.ns)
 func (s ledgerScope) store() notes.LedgerScope { return notes.LedgerScope{DB: s.db, NS: s.ns} }
 
 // ledger is a task's entries, at its notes' namespace beside its records.
-func (t taskNotes) ledger() ledgerScope { return ledgerScope{db: RootDB, ns: t.ns, task: true} }
+func (t taskNotes) ledger() ledgerScope {
+	return ledgerScope{db: RootDB, ns: t.ns, task: true, loc: ownerZone(t.owner)}
+}
+
+// ownerZone is a person's zone, or nil (the server's) for no one.
+func ownerZone(owner string) *time.Location {
+	if strings.TrimSpace(owner) == "" {
+		return nil
+	}
+	return UserLocation(owner)
+}
 
 // agentLedger is the agent's own entries, in its memory store (the person's
 // copy for an app run on someone else's behalf, as its memory is).
 func (t *chatTurn) agentLedger() ledgerScope {
-	return ledgerScope{db: t.memStore(), ns: factsNamespace(t.agent.ID)}
+	return ledgerScope{db: t.memStore(), ns: factsNamespace(t.agent.ID), loc: ownerZone(t.user)}
 }
 
 // ledgerListPage is how many entries a list returns at a time.
 const ledgerListPage = 50
 
 // ledgerExpiresHelp says what an expiry may be.
-const ledgerExpiresHelp = "a span (24h, 7d) or a date (2027-01-05); omit to keep until removed. An expired entry reads as not there."
+const ledgerExpiresHelp = notes.ExpiryHelp + "; omit to keep until removed. An expired entry reads as not there."
 
 // ledgerToolDef is the ledger tool bound to scope.
 func ledgerToolDef(scope ledgerScope) AgentToolDef {
@@ -113,7 +151,7 @@ func (s ledgerScope) handle(ctx context.Context, args map[string]any) (string, e
 	case "check":
 		return s.check(list, stringSliceFromArgs(args, "keys"), now)
 	case "set":
-		entries, err := ledgerEntriesArg(args, now)
+		entries, err := s.entriesArg(args, now)
 		if err != nil {
 			return "", fmt.Errorf("not saved: %v", err)
 		}
@@ -158,7 +196,7 @@ func (s ledgerScope) check(list string, keys []string, now time.Time) (string, e
 	for _, k := range keys {
 		key := strings.TrimSpace(k)
 		if e, ok := got[key]; ok {
-			fmt.Fprintf(&b, "%s = %s\n", key, ledgerValueLine(e))
+			fmt.Fprintf(&b, "%s = %s\n", key, s.valueLine(e))
 		} else {
 			fmt.Fprintf(&b, "%s: not in it\n", key)
 		}
@@ -219,7 +257,7 @@ func (s ledgerScope) list(list, prefix string, offset int, now time.Time) string
 	var b strings.Builder
 	fmt.Fprintf(&b, "%s, %d to %d of %d, newest first:\n", list, offset+1, offset+len(page), total)
 	for _, e := range page {
-		fmt.Fprintf(&b, "%s = %s\n", e.Key, ledgerValueLine(e))
+		fmt.Fprintf(&b, "%s = %s\n", e.Key, s.valueLine(e))
 	}
 	if next := offset + len(page); next < total {
 		fmt.Fprintf(&b, "More: list with offset %d.", next)
@@ -232,9 +270,9 @@ func (s ledgerScope) held(list string) string {
 	return fmt.Sprintf("It holds %s of %s.", notes.Thousands(s.store().CountList(list)), notes.Thousands(notes.LedgerCap))
 }
 
-// ledgerValueLine is an entry's value, when it was set, by the owner when it
+// valueLine is an entry's value, when it was set, by the owner when it
 // was, and when it expires when it does.
-func ledgerValueLine(e notes.LedgerEntry) string {
+func (s ledgerScope) valueLine(e notes.LedgerEntry) string {
 	v := e.Value
 	if v == "" {
 		v = "(no value)"
@@ -244,15 +282,15 @@ func ledgerValueLine(e notes.LedgerEntry) string {
 		when = "set by the owner " + e.Set.Local().Format("2006-01-02 15:04")
 	}
 	if !e.Expires.IsZero() {
-		when += ", until " + e.Expires.Local().Format(notes.LedgerExpiryLayout)
+		when += ", until " + s.shown(e.Expires)
 	}
 	return fmt.Sprintf("%s (%s)", v, when)
 }
 
-// ledgerEntriesArg reads set's entries: the entries array, and a lone key and
+// entriesArg reads set's entries: the entries array, and a lone key and
 // value beside it, each with its expiry (its own, or the call's).
-func ledgerEntriesArg(args map[string]any, now time.Time) ([]notes.LedgerEntry, error) {
-	all, err := notes.LedgerExpiry(StringArg(args, "expires"), now)
+func (s ledgerScope) entriesArg(args map[string]any, now time.Time) ([]notes.LedgerEntry, error) {
+	all, err := s.expiry(StringArg(args, "expires"), now)
 	if err != nil {
 		return nil, err
 	}
@@ -263,7 +301,7 @@ func ledgerEntriesArg(args map[string]any, now time.Time) ([]notes.LedgerEntry, 
 			case map[string]any:
 				e := notes.LedgerEntry{Key: fmt.Sprint(orEmpty(v["key"])), Value: fmt.Sprint(orEmpty(v["value"])), Expires: all}
 				if own := strings.TrimSpace(fmt.Sprint(orEmpty(v["expires"]))); own != "" {
-					if e.Expires, err = notes.LedgerExpiry(own, now); err != nil {
+					if e.Expires, err = s.expiry(own, now); err != nil {
 						return nil, fmt.Errorf("%s: %v", e.Key, err)
 					}
 				}
@@ -390,7 +428,7 @@ func (T *OrchestrateApp) agentLedgerAt(c *jsonapi.Call) (ledgerAt, error) {
 		return ledgerAt{}, err
 	}
 	return ledgerAt{
-		scope: ledgerScope{db: m.udb, ns: factsNamespace(m.agentID)},
+		scope: ledgerScope{db: m.udb, ns: factsNamespace(m.agentID), loc: ownerZone(c.User)},
 		title: m.agent.Name,
 		base:  "api/agents/" + url.PathEscape(m.agentID) + "/ledger",
 	}, nil
@@ -446,7 +484,7 @@ func (T *OrchestrateApp) ledgerRoutes(prefix string, at ledgerResolver) {
 			}
 			until := ""
 			if !e.Expires.IsZero() {
-				until = e.Expires.Local().Format(notes.LedgerExpiryLayout)
+				until = a.scope.shown(e.Expires)
 			}
 			rows = append(rows, ledgerRow{Key: e.Key, Value: e.Value, When: textutil.Ago(now.Sub(e.Set)), By: by, Until: until})
 		}
@@ -479,7 +517,7 @@ func (T *OrchestrateApp) ledgerRoutes(prefix string, at ledgerResolver) {
 			}
 			out := map[string]any{"key": e.Key, "value": e.Value, "expires": ""}
 			if !e.Expires.IsZero() {
-				out["expires"] = e.Expires.Local().Format(notes.LedgerExpiryLayout)
+				out["expires"] = a.scope.shown(e.Expires)
 			}
 			return out, nil
 		}),
@@ -505,7 +543,7 @@ func (T *OrchestrateApp) ledgerRoutes(prefix string, at ledgerResolver) {
 				key = body.Key
 			}
 			now := time.Now()
-			exp, err := notes.LedgerExpiry(body.Expires, now)
+			exp, err := a.scope.expiry(body.Expires, now)
 			if err != nil {
 				return nil, jsonapi.BadRequest(err.Error())
 			}

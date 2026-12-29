@@ -203,32 +203,6 @@ func TestAnExpiredEntryIsGone(t *testing.T) {
 	}
 }
 
-// Expiry reads a span, a day count or a date; a past moment and nonsense are
-// refused; "" and "never" never expire.
-func TestLedgerExpiryReadsSpansAndDates(t *testing.T) {
-	now := time.Date(2026, 12, 28, 16, 0, 0, 0, time.UTC)
-	for in, want := range map[string]time.Time{
-		"90m":                  now.Add(90 * time.Minute),
-		"24h":                  now.Add(24 * time.Hour),
-		"7d":                   now.Add(7 * 24 * time.Hour),
-		"2027-01-05":           time.Date(2027, 1, 5, 0, 0, 0, 0, time.UTC),
-		"2027-01-05T10:00:00Z": time.Date(2027, 1, 5, 10, 0, 0, 0, time.UTC),
-		"2027-01-05 10:30":     time.Date(2027, 1, 5, 10, 30, 0, 0, time.UTC),
-		"":                     {},
-		"never":                {},
-	} {
-		got, err := LedgerExpiry(in, now)
-		if err != nil || !got.Equal(want) {
-			t.Errorf("%q: %v %v", in, got, err)
-		}
-	}
-	for _, bad := range []string{"soon", "2026-12-01", "-1h"} {
-		if _, err := LedgerExpiry(bad, now); err == nil {
-			t.Errorf("%q was taken", bad)
-		}
-	}
-}
-
 // A list is newest first, narrowed by a key prefix or a search of key and
 // value, a page at a time, with the total that matched.
 func TestALedgerListIsNewestFirst(t *testing.T) {

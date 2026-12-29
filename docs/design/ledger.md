@@ -73,8 +73,11 @@ value is up to 500 characters: a few words about the key, not a document.
 
 ## Expiry
 
-An entry may carry an expiry: a span (`90m`, `24h`, `7d`) or a date
-(`2027-01-05`, or with a time). After it the entry reads as not there, and it
+An entry may carry an expiry: a span (`90m`, `6h`, `3d`, `2w`) or a date
+(`2027-01-05`, which ends with that day, or with a time). Dates are read and
+shown in the person's zone. The reader is the one `remember` uses for a
+pinned note (`notes.Expiry`, 0.9.1325), so a date ends at the same moment in
+both. After it the entry reads as not there, and it
 is removed when next met (a check, a listing, or a full list making room). One
 set without `expires` keeps no expiry, so setting a key again without one
 makes it permanent. The case it is for: an id to skip for a week, then try

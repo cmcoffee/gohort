@@ -37,7 +37,6 @@ import (
 	"fmt"
 	"regexp"
 	"sort"
-	"strconv"
 	"strings"
 	"time"
 )
@@ -171,38 +170,6 @@ func LedgerKey(key string) (string, error) {
 		return "", fmt.Errorf("key %q is %d characters, over %d: use the id, not a description", firstChars(k, 40), len([]rune(k)), LedgerKeyCap)
 	}
 	return k, nil
-}
-
-// LedgerExpiryLayout is how an expiry is written back to a reader, and read
-// again when they save it unchanged.
-const LedgerExpiryLayout = "2006-01-02 15:04"
-
-// LedgerExpiry reads when an entry given "expires" stops counting, from now:
-// a span ("90m", "24h", "7d") or a date or time ("2027-01-05", RFC 3339). ""
-// is never. A moment already past is refused.
-func LedgerExpiry(expires string, now time.Time) (time.Time, error) {
-	v := strings.TrimSpace(strings.ToLower(expires))
-	if v == "" || v == "never" {
-		return time.Time{}, nil
-	}
-	var at time.Time
-	if n, err := strconv.Atoi(strings.TrimSuffix(v, "d")); err == nil && strings.HasSuffix(v, "d") {
-		at = now.Add(time.Duration(n) * 24 * time.Hour)
-	} else if d, err := time.ParseDuration(v); err == nil {
-		at = now.Add(d)
-	} else if t, err := time.Parse(time.RFC3339, strings.TrimSpace(expires)); err == nil {
-		at = t
-	} else if t, err := time.ParseInLocation(LedgerExpiryLayout, v, now.Location()); err == nil {
-		at = t
-	} else if t, err := time.ParseInLocation("2006-01-02", v, now.Location()); err == nil {
-		at = t
-	} else {
-		return time.Time{}, fmt.Errorf("expires %q: give a span (90m, 24h, 7d) or a date (2027-01-05)", expires)
-	}
-	if !at.After(now) {
-		return time.Time{}, fmt.Errorf("expires %q is already past", expires)
-	}
-	return at, nil
 }
 
 // Lists are the scope's lists that hold anything, by name.

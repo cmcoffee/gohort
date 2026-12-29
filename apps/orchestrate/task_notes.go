@@ -36,6 +36,9 @@ import (
 // owner keeps the tenancy the records already have.
 type taskNotes struct {
 	ns string
+	// owner: whose task it is, whose zone its ledger reads and shows an
+	// expiry in.
+	owner string
 	// group: the row is a link group's shared note (schedule_links.go), which
 	// every member reads and writes while it is linked.
 	group bool
@@ -53,7 +56,7 @@ func (t taskNotes) cap() int {
 }
 
 func newTaskNotes(surface, owner, id string) taskNotes {
-	return taskNotes{ns: notes.TaskNamespace(surface, owner, id)}
+	return taskNotes{ns: notes.TaskNamespace(surface, owner, id), owner: owner}
 }
 
 // live reports whether this fire has a notes row at all.

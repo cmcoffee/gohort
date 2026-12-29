@@ -391,3 +391,36 @@ func TestIntrospectSaysWhatIsInTheLedger(t *testing.T) {
 		t.Errorf("on a fire: %q", got)
 	}
 }
+
+// A date said to remember and to the ledger ends at the same moment: the end
+// of that day in the person's zone. The two once had a reader each, and the
+// ledger ended a date at its start, in the server's zone. What the editor
+// shows is in that zone too, so saving it unchanged keeps the same moment.
+func TestALedgerExpiryEndsWhereARememberedOneDoes(t *testing.T) {
+	now := time.Now()
+	day := now.AddDate(0, 0, 10).Format("2006-01-02")
+	note, err := noteExpiry(day, "u", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	// A zone no server here runs in, so showing in the server's would not
+	// read back the same.
+	zone := time.FixedZone("UTC+5:45", 5*3600+45*60)
+	s := ledgerScope{loc: UserLocation("u")}
+	entry, err := s.expiry(day, now)
+	if err != nil || !entry.Equal(note) {
+		t.Errorf("%s: the ledger ends at %v (%v), remember at %v", day, entry, err, note)
+	}
+	away := ledgerScope{loc: zone}
+	at, _ := away.expiry("2w", now)
+	back, err := away.expiry(away.shown(at), now)
+	if err != nil || !back.Equal(at.Truncate(time.Minute)) {
+		t.Errorf("shown %q read back as %v (%v), want %v", away.shown(at), back, err, at.Truncate(time.Minute))
+	}
+	if _, err := s.expiry("soon", now); err == nil || !strings.Contains(err.Error(), notes.ExpiryHelp) {
+		t.Errorf("an unread expiry should say what is read: %v", err)
+	}
+	if _, err := noteExpiry("1999-01-01", "u", now); err == nil || !strings.Contains(err.Error(), "already past") {
+		t.Errorf("remember should still refuse a past date: %v", err)
+	}
+}

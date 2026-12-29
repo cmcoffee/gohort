@@ -16,8 +16,6 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"regexp"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -25,6 +23,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/costledger"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	corenotes "github.com/cmcoffee/gohort/core/notes"
 )
 
 // factsNamespace returns the MemoryFact namespace for one agent.
@@ -183,31 +182,18 @@ func pinnedNoteCandidate(note string) string {
 	return "remember: pin this note into the prompt of every future conversation, to be read as true: " + note
 }
 
-// noteExpiry reads remember's expires: a date, which ends with that day in the
-// user's zone, or a span from now (6h, 3d, 2w). Empty is no end.
+// noteExpiry reads remember's expires in the user's zone, by the reader every
+// expiry shares (notes.Expiry). Empty is no end.
 func noteExpiry(raw, user string, now time.Time) (time.Time, error) {
-	raw = strings.ToLower(strings.TrimSpace(raw))
-	if raw == "" {
-		return time.Time{}, nil
+	at, err := corenotes.Expiry(raw, UserLocation(user), now)
+	switch {
+	case errors.Is(err, corenotes.ErrExpiryPast):
+		return time.Time{}, fmt.Errorf("not saved: expires %s is already past, so the note is no longer true", strings.TrimSpace(raw))
+	case err != nil:
+		return time.Time{}, fmt.Errorf("not saved: expires must be %s, got %q", corenotes.ExpiryHelp, raw)
 	}
-	if d, err := time.ParseInLocation("2006-01-02", raw, UserLocation(user)); err == nil {
-		end := d.AddDate(0, 0, 1)
-		if !end.After(now) {
-			return time.Time{}, fmt.Errorf("not saved: expires %s is already past, so the note is no longer true", raw)
-		}
-		return end, nil
-	}
-	if m := noteExpirySpan.FindStringSubmatch(raw); m != nil {
-		n, _ := strconv.Atoi(m[1])
-		if n > 0 {
-			unit := map[string]time.Duration{"h": time.Hour, "d": 24 * time.Hour, "w": 7 * 24 * time.Hour}[m[2]]
-			return now.Add(time.Duration(n) * unit), nil
-		}
-	}
-	return time.Time{}, fmt.Errorf("not saved: expires must be a date (2026-10-25) or a span (6h, 3d, 2w), got %q", raw)
+	return at, nil
 }
-
-var noteExpirySpan = regexp.MustCompile(`^(\d+)\s*([hdw])$`)
 
 // explainRetiredHole builds a recall message for a query that matched no LIVE
 // fact but is relevant to one or more retired (tombstoned) ones — so the model
