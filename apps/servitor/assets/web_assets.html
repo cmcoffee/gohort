@@ -1045,6 +1045,47 @@
       var rootPassIn = el('input', {type: 'password', class: 'ui-form-input', autocomplete: 'new-password',
         placeholder: rec.has_root_password ? '(saved; type to replace)' : 'optional', value: ''});
       var clearRootIn = el('input', {type: 'checkbox'});
+      // The host key pinned for this system on its first connection, and a
+      // different one a connection was refused for presenting. Trusting that
+      // one is its own step, with the key shown: a save keeps the pin.
+      var hostKeyBox = el('div', {});
+      function loadHostKey() {
+        if (!isEdit || !rec.id) return;
+        fetch('api/appliance-host-key?id=' + encodeURIComponent(rec.id), {credentials: 'same-origin'})
+          .then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(k) {
+            hostKeyBox.innerHTML = '';
+            if (!k) return;
+            hostKeyBox.appendChild(el('label', {}, ['Host key']));
+            hostKeyBox.appendChild(el('div', {class: 'ui-form-hint'}, [k.pinned
+              ? 'Pinned: ' + k.pinned + '. A connection to a host presenting any other key is refused.'
+              : 'None yet: the key the host presents on the next connection is pinned.']));
+            if (!k.offered) return;
+            var trust = el('button', {type: 'button', class: 'ui-row-btn'}, ['Trust new key']);
+            trust.addEventListener('click', async function() {
+              if (!(await window.uiConfirm('Trust ' + k.offered + ' as this system\'s host key? Only after checking it on the machine itself.'))) return;
+              trust.disabled = true;
+              trust.textContent = 'Trusting';
+              fetch('api/appliance-host-key', {method: 'POST', credentials: 'same-origin',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify({id: rec.id, fingerprint: k.offered})})
+                .then(function(r) { if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); }); })
+                .then(loadHostKey)
+                .catch(function(e) {
+                  trust.disabled = false;
+                  trust.textContent = 'Trust new key';
+                  window.uiAlert('Not trusted: ' + e.message);
+                });
+            });
+            hostKeyBox.appendChild(el('div', {class: 'ui-form-hint'}, [
+              'The host presented a different key, so the connection was refused. New key: ' + k.offered + '. ' +
+              'If the machine was rebuilt, compare it with the fingerprint on the machine (ssh-keygen -lf on its host key file), then trust it. ' +
+              'If it was not rebuilt, something may be intercepting the connection: do not trust it.']));
+            hostKeyBox.appendChild(trust);
+          })
+          .catch(function() {});
+      }
+      loadHostKey();
       var sshSection = el('div', {class: 'ui-servitor-app-section'}, [
         el('label', {}, ['Host *']), hostIn,
         el('label', {}, ['Port']),   portIn,
@@ -1057,6 +1098,7 @@
            '(the file without .pub). If it has a passphrase, put the passphrase in Password. Both are stored ' +
            'in the server database and never shown again. With neither, an administrator\'s system uses the ' +
            'server\'s own SSH key.']),
+        hostKeyBox,
       ]);
       // The root passwords, for a system reached over SSH and for one on a
       // peer alike: a peer's own saved passwords are never given to a command

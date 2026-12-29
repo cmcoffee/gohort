@@ -413,9 +413,12 @@ func (T *Servitor) handleApplianceSave(c *jsonapi.Call, req Appliance) (any, err
 	T.setApplianceShared(req.ID, owner, req.Shared)
 	T.indexNamedShares(owner, req.ID, req.AllowedUsers)
 	dropConn(owner, req.ID) // force reconnect with new credentials
-	// Saving a system is the owner saying "this is the machine": the next
-	// connection trusts whatever key it presents now (a rebuilt host).
-	if req.Type == "ssh" {
+	// A new system, or one moved to another address, trusts the key its
+	// host presents first. Any other save keeps the pin: a save is an edit
+	// (a description, a password), not the owner vouching for whatever
+	// answers next, and a rebuilt host is trusted by name with Trust new key
+	// (handleHostKeyTrust).
+	if req.Type == "ssh" && (!hadPrev || prev.Type != "ssh" || !strings.EqualFold(sshAddr(prev.Host, prev.Port), sshAddr(req.Host, req.Port))) {
 		forgetHostKey(owner, req.ID, req.Host, req.Port)
 	}
 	// Repo appliances: clone + ingest under the OWNER (one shared clone) on
@@ -463,6 +466,50 @@ func (T *Servitor) handleAppliance(c *jsonapi.Call) (any, error) {
 	a.LeadTierAvailable = AllLLMsPrivate()
 	a.IsolatedAvailable = isolatedAllowedFor(a.Owner)
 	return a, nil
+}
+
+// hostKeySystem is the SSH system id names, for one who may manage it.
+func (T *Servitor) hostKeySystem(c *jsonapi.Call, id string) (Appliance, string, error) {
+	if id == "" || c.UDB == nil {
+		return Appliance{}, "", jsonapi.NotFound("not found")
+	}
+	a, owner, _, found := T.resolveAppliance(c.User, c.UDB, id)
+	if !found || a.Type != "ssh" || a.PeerName != "" {
+		return Appliance{}, "", jsonapi.NotFound("not found")
+	}
+	a.Owner = owner
+	if !canManageAppliance(c.User, a, servitorIsAdmin(c.R)) {
+		return Appliance{}, "", jsonapi.Forbidden("only the system's owner can review its host key")
+	}
+	return a, owner, nil
+}
+
+// handleHostKey is an SSH system's host key: the pinned one, and one a
+// connection was refused for presenting.
+func (T *Servitor) handleHostKey(c *jsonapi.Call) (any, error) {
+	a, owner, err := T.hostKeySystem(c, c.R.URL.Query().Get("id"))
+	if err != nil {
+		return nil, err
+	}
+	pinned, offered := hostKeyState(owner, a.ID, sshAddr(a.Host, a.Port))
+	return map[string]string{"pinned": pinned, "offered": offered}, nil
+}
+
+// handleHostKeyTrust pins the key a refused connection presented, named by
+// its fingerprint: the owner trusting a rebuilt machine.
+func (T *Servitor) handleHostKeyTrust(c *jsonapi.Call, req struct {
+	ID          string `json:"id"`
+	Fingerprint string `json:"fingerprint"`
+}) (any, error) {
+	a, owner, err := T.hostKeySystem(c, req.ID)
+	if err != nil {
+		return nil, err
+	}
+	if err := trustHostKey(owner, a.ID, sshAddr(a.Host, a.Port), strings.TrimSpace(req.Fingerprint)); err != nil {
+		return nil, jsonapi.BadRequest(err.Error())
+	}
+	dropConn(owner, a.ID)
+	return map[string]any{"ok": true}, nil
 }
 
 // handleApplianceDelete removes a system: the owner or an admin only.

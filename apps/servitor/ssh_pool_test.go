@@ -114,3 +114,51 @@ func TestNoHostKeyIsTrustedWithoutAStore(t *testing.T) {
 		t.Fatalf("a host key was trusted with no store to pin it in: %v", err)
 	}
 }
+
+// A key a connection was refused for is kept for the owner to see, and only
+// that key can be trusted in its place; trusted, it is the pin and the old
+// one is refused.
+func TestARefusedHostKeyIsTrustedOnlyByName(t *testing.T) {
+	prev := hostKeyStore
+	hostKeyStore = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { hostKeyStore = prev })
+	old, rebuilt, other := newHostKey(t), newHostKey(t), newHostKey(t)
+	addr := "box.example:22"
+	cb := pinnedHostKey("alice", "sys1", addr)
+	cb(addr, nil, old)
+	if pinned, offered := hostKeyState("alice", "sys1", addr); pinned != ssh.FingerprintSHA256(old) || offered != "" {
+		t.Fatalf("after first contact: pinned %q offered %q", pinned, offered)
+	}
+	if err := cb(addr, nil, rebuilt); err == nil || !strings.Contains(err.Error(), "Trust new key") {
+		t.Fatalf("a changed key: %v", err)
+	}
+	pinned, offered := hostKeyState("alice", "sys1", addr)
+	if pinned != ssh.FingerprintSHA256(old) || offered != ssh.FingerprintSHA256(rebuilt) {
+		t.Fatalf("the refused key is not kept beside the pin: pinned %q offered %q", pinned, offered)
+	}
+	if _, o := hostKeyState("bob", "sys1", addr); o != "" {
+		t.Error("another person's system sees the refused key")
+	}
+	if err := trustHostKey("alice", "sys1", addr, ssh.FingerprintSHA256(other)); err == nil {
+		t.Error("a key the host never presented was trusted")
+	}
+	if err := trustHostKey("alice", "sys1", addr, ssh.FingerprintSHA256(rebuilt)); err != nil {
+		t.Fatalf("trusting the refused key: %v", err)
+	}
+	if pinned, offered := hostKeyState("alice", "sys1", addr); pinned != ssh.FingerprintSHA256(rebuilt) || offered != "" {
+		t.Errorf("after trusting: pinned %q offered %q", pinned, offered)
+	}
+	var left string
+	if hostKeyStore.Get(hostKeyOfferedTable, hostPinKey("alice", "sys1", addr), &left) {
+		t.Errorf("the trusted key is still kept as refused: %q", left)
+	}
+	if err := cb(addr, nil, rebuilt); err != nil {
+		t.Errorf("the trusted key: %v", err)
+	}
+	if err := cb(addr, nil, old); err == nil {
+		t.Error("the old key still passes")
+	}
+	if _, offered := hostKeyState("alice", "sys1", addr); offered != ssh.FingerprintSHA256(old) {
+		t.Errorf("the latest refused key is not the one shown: %q", offered)
+	}
+}

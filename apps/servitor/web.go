@@ -242,6 +242,12 @@ func (T *Servitor) routes(sub *http.ServeMux) {
 		"GET":  jsonapi.Get(T.DB, T.handleApplianceList),
 		"POST": jsonapi.Post(T.DB, T.handleApplianceSave),
 	}.Serve)
+	// An SSH system's host key, and trusting the new one a rebuilt machine
+	// presented (ssh_pool.go).
+	sub.HandleFunc("/api/appliance-host-key", jsonapi.Methods{
+		"GET":  jsonapi.Get(T.DB, T.handleHostKey),
+		"POST": jsonapi.Post(T.DB, T.handleHostKeyTrust, jsonapi.MaxBody(1<<12)),
+	}.Serve)
 	sub.HandleFunc("/api/appliances/", T.handleApplianceMemory) // /api/appliances/<id>/{facts,graph,inferred,...} — shared agent-memory surface
 	sub.HandleFunc("/api/appliance/", jsonapi.Methods{
 		"GET":    jsonapi.Get(T.DB, T.handleAppliance),

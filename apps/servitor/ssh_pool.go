@@ -143,12 +143,16 @@ var hostKeyStore Database
 
 const hostKeyTable = "ssh_host_keys"
 
+// hostKeyOfferedTable keeps, per system pin, the key a refused connection
+// presented: what its owner is shown, and the only key Trust new key takes.
+const hostKeyOfferedTable = "ssh_host_keys_offered"
+
 // pinnedHostKey is trust on first use. The first key a host presents is
 // recorded; a later connection presenting a different one is refused rather
 // than handed the saved password, which is what accepting any key did for
-// anybody able to sit between gohort and the machine. Saving the appliance
-// again (forgetHostKey) re-trusts the host's current key, for a machine that
-// was really rebuilt.
+// anybody able to sit between gohort and the machine. The refused key is
+// kept for the owner to see, and they trust it by name (trustHostKey), for a
+// machine that was really rebuilt.
 //
 // With no store to keep pins in, every key is refused: trusting whatever
 // answered would hand the saved password to anybody between gohort and the
@@ -170,11 +174,52 @@ func pinnedHostKey(owner, system, addr string) ssh.HostKeyCallback {
 			hostKeyStore.Get(hostKeyTable, strings.ToLower(addr), &pinned)
 		}
 		if pinned != "" && pinned != fp {
-			return fmt.Errorf("the SSH host key for %s has CHANGED (was %s, now %s). If the machine was rebuilt, save the system again to trust its new key; otherwise something may be intercepting the connection", addr, pinned, fp)
+			hostKeyStore.Set(hostKeyOfferedTable, k, fp)
+			return fmt.Errorf("the SSH host key for %s has CHANGED (was %s, now %s). If the machine was rebuilt, check the new fingerprint on the machine itself, then open the system in Servitor and choose Trust new key under Host key; otherwise something may be intercepting the connection", addr, pinned, fp)
 		}
 		hostKeyStore.Set(hostKeyTable, k, fp)
 		return nil
 	}
+}
+
+// sshAddr is the "host:port" a system's host key is pinned under.
+func sshAddr(host string, port int) string {
+	if port == 0 {
+		port = 22
+	}
+	return net.JoinHostPort(host, fmt.Sprint(port))
+}
+
+// hostKeyState is one system's pinned host key ("" before its first
+// connection), and the different one a connection was refused for
+// presenting since, if any.
+func hostKeyState(owner, system, addr string) (pinned, offered string) {
+	if hostKeyStore == nil {
+		return "", ""
+	}
+	k := hostPinKey(owner, system, addr)
+	if !hostKeyStore.Get(hostKeyTable, k, &pinned) {
+		hostKeyStore.Get(hostKeyTable, strings.ToLower(addr), &pinned)
+	}
+	hostKeyStore.Get(hostKeyOfferedTable, k, &offered)
+	return pinned, offered
+}
+
+// trustHostKey pins fp as one system's host key: its owner trusting the key
+// a refused connection presented, after being shown it. Only that key: one
+// presented after they looked is not the one they checked.
+func trustHostKey(owner, system, addr, fp string) error {
+	if hostKeyStore == nil {
+		return fmt.Errorf("servitor has no store to pin host keys in")
+	}
+	_, offered := hostKeyState(owner, system, addr)
+	if offered == "" || fp != offered {
+		return fmt.Errorf("that is not the key the host last presented: open the system again to see the one it did")
+	}
+	k := hostPinKey(owner, system, addr)
+	hostKeyStore.Set(hostKeyTable, k, fp)
+	hostKeyStore.Unset(hostKeyOfferedTable, k)
+	return nil
 }
 
 // hostPinKey is where one system's pin of its host's key is kept.
@@ -183,15 +228,14 @@ func hostPinKey(owner, system, addr string) string {
 }
 
 // forgetHostKey lets one system's next connection trust whatever its host
-// presents, for the owner saying the machine was rebuilt. Only that system's
-// pin: an empty pin, so a pin made by host alone is not consulted for it
-// either, and nobody else's is touched.
+// presents: a new system, or one moved to another address. Only that
+// system's pin: an empty pin, so a pin made by host alone is not consulted
+// for it either, and nobody else's is touched.
 func forgetHostKey(owner, system, host string, port int) {
 	if hostKeyStore == nil || strings.TrimSpace(host) == "" {
 		return
 	}
-	if port == 0 {
-		port = 22
-	}
-	hostKeyStore.Set(hostKeyTable, hostPinKey(owner, system, net.JoinHostPort(host, fmt.Sprint(port))), "")
+	k := hostPinKey(owner, system, sshAddr(host, port))
+	hostKeyStore.Set(hostKeyTable, k, "")
+	hostKeyStore.Unset(hostKeyOfferedTable, k)
 }
