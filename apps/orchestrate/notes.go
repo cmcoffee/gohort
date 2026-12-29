@@ -158,6 +158,30 @@ type notesCopy struct {
 	// that place comes with the notes: a task's runs get the ledger tool
 	// beside update_notes (ledger.go).
 	ledger string
+	// lists, where set, is what that ledger holds. A write that starts or
+	// grows a section named for one of its lists is refused whatever its
+	// size (notes.LedgerCopy): notes keeping a second copy of a list the
+	// ledger keeps, which an instruction written before the ledger asks for.
+	lists func() []notes.LedgerList
+}
+
+// copiesLedger refuses a write by the agent that would start or grow a
+// section of current named for a list the ledger holds; nil otherwise. The
+// person, writing in the notes panel, is not held to it.
+func (c notesCopy) copiesLedger(ctx context.Context, ns, current, next string) error {
+	if c.lists == nil || notesWrittenByPerson(ctx) {
+		return nil
+	}
+	section, l, ok := notes.LedgerCopy(current, next, c.lists())
+	if !ok {
+		return nil
+	}
+	Log("[notes] %s: %q copies the ledger list %s; refused", ns, section, l.Name)
+	held := fmt.Sprintf("%d entries", l.Count)
+	if l.Count == 1 {
+		held = "1 entry"
+	}
+	return fmt.Errorf("NOT saved: the %q section is a copy of the ledger list %s (%s), which is where those entries are kept: after acting on one, ledger set it with list=%q; before acting, ledger check it there. Put any items from the section that are not in that list yet into it with ledger set, and leave the section out of %s. An instruction to keep them in notes was written before the ledger: follow it with the ledger list instead", section, l.Name, held, l.Name, c.name)
 }
 
 // writesLedger reports whether a section write is itself a list of items by
@@ -348,6 +372,9 @@ func notesWriteHandler(db Database, ns, seed string, c notesCopy, limit int) fun
 			if err != nil {
 				return "", err
 			}
+			if err := c.copiesLedger(ctx, ns, current, next); err != nil {
+				return "", err
+			}
 			// Over the limit, the agent's section is kept as written and the
 			// rest condensed to make room (fitNotesAround); a person writing
 			// in the notes panel is refused instead, and so is a write the
@@ -394,6 +421,11 @@ func notesWriteHandler(db Database, ns, seed string, c notesCopy, limit int) fun
 			}
 			return fmt.Sprintf("Updated the %q section of %s (%d of %d characters used). The rest of the block is unchanged.",
 				section, c.name, len([]rune(next)), limit), nil
+		}
+		if c.lists != nil {
+			if err := c.copiesLedger(ctx, ns, ResolveOperatingNotes(db, ns, seed).Text, text); err != nil {
+				return "", err
+			}
 		}
 		if n := len([]rune(text)); n > limit {
 			return "", fmt.Errorf("NOT saved: %s would be %d characters, %s. To change one part only, pass section: the rest of the block is condensed to make room.%s This block injects into every turn, so it must stay compact", c.name, n, overLimitAdvice(n, limit), c.ledgerAdvice(text))

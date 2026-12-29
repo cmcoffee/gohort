@@ -144,3 +144,14 @@ A write to a task's notes refused over the limit, whose largest section (or
 the section being written) is a list of items by id, says that list belongs in
 the ledger, in a list named for what it holds. Such a section write is refused
 rather than condensing the rest of the notes around it.
+
+A section named for a list the agent's ledger already keeps is refused at
+any size (0.9.1329): `ENGAGED` beside the list `engaged`, the names matched
+apart from case, with a space or `-` read as `_`. Under 8 items the shape
+check above never fires, and a run that had just set its reply in `engaged`
+then wrote a 359-character `ENGAGED` section to its notes, following an
+instruction written before the ledger. The refusal names the list and says
+to follow such an instruction with the ledger instead. A section already
+there may stay as it was, shrink or be removed; only a write that starts or
+grows one is refused. The owner, writing in the notes panel, is not held to
+it.

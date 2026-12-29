@@ -490,3 +490,45 @@ func TestALedgerExpiryEndsWhereARememberedOneDoes(t *testing.T) {
 		t.Errorf("remember should still refuse a past date: %v", err)
 	}
 }
+
+// A task's notes refuse to start or grow a section named for a list its
+// agent's ledger keeps, however short: the ENGAGED section a run wrote in
+// notes right after setting the same reply in the ledger list engaged. One
+// already there may stay, shrink or go, a section named for no list is
+// written as before, and the owner writing in the notes panel is not held
+// to it.
+// Observed: 2026-12-29 00:51, a run set its reply in engaged, then wrote a
+// 359-character ENGAGED section to its notes, too short for the id-list check.
+func TestTaskNotesRefuseACopyOfALedgerList(t *testing.T) {
+	pinLedgerStores(t)
+	tn := taskOf("dale", "engage", "relay")
+	tn.ledger().store().Set("engaged", []notes.LedgerEntry{{Key: "post:1"}}, time.Now())
+	write := tn.tool()[0].Handler
+	saved := func() string { return ResolveOperatingNotes(RootDB, tn.ns, "").Text }
+
+	_, err := write(t.Context(), map[string]any{"section": "ENGAGED", "text": "post:2 replied"})
+	if err == nil || !strings.Contains(err.Error(), `the "ENGAGED" section is a copy of the ledger list engaged (1 entry)`) || !strings.Contains(err.Error(), `list="engaged"`) || saved() != "" {
+		t.Fatalf("a section for a ledger list: %v, saved %q", err, saved())
+	}
+	if _, err := write(t.Context(), map[string]any{"text": "## PLAYBOOK\nreply once\n## Engaged\npost:2"}); err == nil || saved() != "" {
+		t.Errorf("the same in a whole-block write: %v", err)
+	}
+	if _, err := write(t.Context(), map[string]any{"section": "PLAYBOOK", "text": "reply once"}); err != nil {
+		t.Errorf("a section named for no list: %v", err)
+	}
+	// One kept from before the ledger.
+	SaveOperatingNotes(RootDB, tn.ns, "## PLAYBOOK\nreply once\n## ENGAGED\npost:1, post:2")
+	if _, err := write(t.Context(), map[string]any{"text": "## PLAYBOOK\nreply once, check first\n## ENGAGED\npost:1, post:2"}); err != nil {
+		t.Errorf("a whole-block write keeping it as it was: %v", err)
+	}
+	if _, err := write(t.Context(), map[string]any{"section": "ENGAGED", "text": "post:1, post:2, post:3"}); err == nil {
+		t.Error("growing it was saved")
+	}
+	byOwner := context.WithValue(t.Context(), notesByPersonKey{}, true)
+	if _, err := write(byOwner, map[string]any{"section": "ENGAGED", "text": "post:1, post:2, post:3"}); err != nil {
+		t.Errorf("the owner's own write: %v", err)
+	}
+	if _, err := write(t.Context(), map[string]any{"section": "ENGAGED", "text": ""}); err != nil || strings.Contains(saved(), "ENGAGED") {
+		t.Errorf("removing it: %v, left %q", err, saved())
+	}
+}

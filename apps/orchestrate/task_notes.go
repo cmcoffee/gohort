@@ -98,6 +98,11 @@ func (t taskNotes) tool() []AgentToolDef {
 	if !t.live() {
 		return nil
 	}
+	ledger := t.ledger()
+	c := taskNotesCopy
+	if ledger.live() {
+		c.lists = func() []notes.LedgerList { return ledger.store().Lists() }
+	}
 	return []AgentToolDef{{
 		Tool: Tool{
 			Name:        "update_notes",
@@ -106,8 +111,8 @@ func (t taskNotes) tool() []AgentToolDef {
 			Required:    []string{"text"},
 			Caps:        []Capability{CapWrite},
 		},
-		Handler: notesWriteHandler(RootDB, t.ns, "", taskNotesCopy, t.cap()),
-	}, ledgerToolDef(t.ledger())} // its ledger comes with its notes (ledger.go)
+		Handler: notesWriteHandler(RootDB, t.ns, "", c, t.cap()),
+	}, ledgerToolDef(ledger)} // its ledger comes with its notes (ledger.go)
 }
 
 // drop deletes the row. Called where a task is deleted or retires, never where

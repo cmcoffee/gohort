@@ -218,3 +218,31 @@ func TestALedgerIsAListOfItemsByID(t *testing.T) {
 		}
 	}
 }
+
+// A notes section named for a list the ledger keeps is a copy of it when it
+// is new or has grown, whatever its size or shape; one left as it was, cut
+// down or removed is not, and a section named for no list never is.
+func TestANotesSectionNamedForALedgerListIsACopy(t *testing.T) {
+	lists := []LedgerList{{Name: "engaged", Count: 52}, {Name: "skip_for_now", Count: 3}, {Name: "muted-chats", Count: 1}}
+	before := "## PLAYBOOK\nreply to callouts\n## ENGAGED\npost:1, post:2"
+	for _, c := range []struct {
+		why, next, want string
+	}{
+		{"a new section, one id", "## PLAYBOOK\nreply to callouts\n## ENGAGED\npost:1, post:2\n## Skip_For_Now\npost:9\n", "Skip_For_Now"},
+		{"one that grew", before + ", post:3", "ENGAGED"},
+		{"spaces read as _", "## Skip for now\na thread", "Skip for now"},
+		{"- matches -", "## MUTED CHATS\nfamily", "MUTED CHATS"},
+		{"left as it was", before, ""},
+		{"cut down", "## PLAYBOOK\nreply to callouts\n## ENGAGED\npost:1", ""},
+		{"removed", "## PLAYBOOK\nreply to callouts and more", ""},
+		{"named for no list", before + "\n## ENGAGEMENTS\npost:1, post:2, post:3, post:4", ""},
+	} {
+		name, l, ok := LedgerCopy(before, c.next, lists)
+		if name != c.want || ok != (c.want != "") || ok && l.Count == 0 {
+			t.Errorf("%s: %q %+v %v", c.why, name, l, ok)
+		}
+	}
+	if _, _, ok := LedgerCopy("", "## ENGAGED\npost:1", nil); ok {
+		t.Error("a copy of a list with no ledger")
+	}
+}

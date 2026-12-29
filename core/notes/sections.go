@@ -244,6 +244,46 @@ func ledgerItem(piece string) bool {
 	return false
 }
 
+// LedgerCopy is a section of next named for one of lists that is new in next
+// or longer than it was in current: notes taking on what that list holds.
+// The names match apart from case, a space or - reading as _, so a section
+// "ENGAGED" names the list engaged. A section already there may stay as it
+// is, shrink or go; only growing it counts.
+//
+// Unlike LedgerSection, this is no guess at a shape: a section named for a
+// list the ledger already keeps is a second copy of it whatever its size,
+// and a copy kept in notes is read whole every run and drifts from the list.
+func LedgerCopy(current, next string, lists []LedgerList) (string, LedgerList, bool) {
+	if len(lists) == 0 {
+		return "", LedgerList{}, false
+	}
+	byName := make(map[string]LedgerList, len(lists))
+	for _, l := range lists {
+		byName[l.Name] = l
+	}
+	// Measured trimmed: a section that gains only the line break before the
+	// next heading has not grown.
+	size := func(s section) int { return len([]rune(strings.TrimSpace(s.raw))) }
+	was := make(map[string]int)
+	for _, s := range splitSections(current) {
+		was[sectionKey(s.name)] = size(s)
+	}
+	for _, s := range splitSections(next) {
+		if s.name == "" {
+			continue
+		}
+		name := strings.NewReplacer(" ", "_", "-", "_").Replace(sectionKey(s.name))
+		l, ok := byName[name]
+		if !ok {
+			l, ok = byName[strings.ReplaceAll(name, "_", "-")]
+		}
+		if ok && size(s) > was[sectionKey(s.name)] {
+			return s.name, l, true
+		}
+	}
+	return "", LedgerList{}, false
+}
+
 // LedgerSection is the largest section of text when it is a list of items
 // named by id (a ledger of things handled or to skip), and whether it is.
 //
