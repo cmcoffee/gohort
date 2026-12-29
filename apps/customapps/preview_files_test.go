@@ -69,6 +69,10 @@ func TestAPreviewServesItsWorkingCopysOwnFiles(t *testing.T) {
 	if strings.Contains(linked, base+"linked.js") {
 		t.Error("a link to elsewhere was offered as one of the working copy's files")
 	}
+	// A script the page loads itself, through app.asset, comes from there too.
+	if framed := string(T.linkPreviewFiles(isolateAppHTML(page, "/apps/kite/"), pv)); !strings.Contains(framed, "__appFiles=") || !strings.Contains(framed, `"b\":\"`+base) {
+		t.Errorf("the preview's frame is not told where its files are: %.400s", framed)
+	}
 
 	get := func(p string) *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()

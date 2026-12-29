@@ -116,7 +116,7 @@ func (T *CustomApps) linkPreviewFiles(page json.RawMessage, pv appPreview) json.
 		return page
 	}
 	base := T.WebPath() + appFilesPath + previewFilesKey + "/" + pv.filesID + "/"
-	return linkAssetsWith(page, base, func(name string) bool { return names[name] })
+	return withAssetFiles(linkAssetsWith(page, base, func(name string) bool { return names[name] }), base, names)
 }
 
 // servePreviewAsset answers assets/<name> in a preview from the working

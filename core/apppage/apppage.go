@@ -86,7 +86,9 @@ app.notify(title, body)       tell the person using the app something, in
 app.ask(prompt, {json})       a question to the app's agent, its text. A
                               long answer keeps coming when the page is
                               closed: work() finds it
-app.asset(name)               the URL of one of the app's assets
+app.asset(name)               the URL of one of the app's assets; a
+                              script or stylesheet the page adds itself
+                              loads only from this URL, not "assets/..."
 app.files.list(id)            the files a record keeps (a song's takes),
                               each {name, title, type, size, added, url}
 app.files.url(id, name)       the URL that plays or opens one

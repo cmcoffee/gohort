@@ -240,3 +240,62 @@ func TestTheServedPageLoadsItsScriptsAsFiles(t *testing.T) {
 		t.Error("the page still carries the script's text")
 	}
 }
+
+// A page's frames are told where the app's scripts and stylesheets are served
+// as files, so app.asset gives that address for one the page loads itself
+// (from assets/ it came back as the sign-in redirect, which the browser
+// refused). Other assets keep assets/. A frame already told keeps it.
+func TestAPageLoadingItsOwnScriptGetsItsFileAddress(t *testing.T) {
+	prev := AppAssetsDir()
+	SetAppAssetsDir(t.TempDir())
+	t.Cleanup(func() { SetAppAssetsDir(prev) })
+	T := sharingTestApp(t)
+	SaveAppSpec(AppSpec{Slug: "globe", Name: "Globe", Owner: "alice", RecordKey: "id"})
+	for name, body := range map[string]string{"three.min.js": "window.THREE = {};", "hero.png": "\x89PNG\r\n\x1a\n"} {
+		if _, err := SaveAppAsset("alice", "globe", name, []byte(body)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	page := isolateAppHTML(json.RawMessage(`{"sections":[{"body":{"type":"frame","html":"<div id=\"globe\"></div>"}}]}`), "/apps/globe/")
+	prelude := func(p json.RawMessage) string {
+		var v struct {
+			Sections []struct {
+				Body struct {
+					Prelude string `json:"isolate_prelude"`
+				} `json:"body"`
+			} `json:"sections"`
+		}
+		if json.Unmarshal(p, &v) != nil || len(v.Sections) != 1 {
+			t.Fatalf("the page: %s", p)
+		}
+		return v.Sections[0].Body.Prelude
+	}
+	linked := T.linkAppFiles(page, "alice", "globe")
+	p := prelude(linked)
+	if !strings.HasPrefix(p, appFilesMark) {
+		t.Fatalf("the frame is not told where its files are: %.200s", p)
+	}
+	var files struct {
+		B string          `json:"b"`
+		N map[string]bool `json:"n"`
+	}
+	if err := json.Unmarshal([]byte(p[len(appFilesMark):strings.Index(p, ";</script>")]), &files); err != nil {
+		t.Fatal(err)
+	}
+	version, _, _ := appFilesVersion("alice", "globe")
+	if want := T.WebPath() + appFilesPath + appFilesID("alice", "globe") + "/" + version + "/"; files.B != want {
+		t.Errorf("the files' address %q, want %q", files.B, want)
+	}
+	if !files.N["three.min.js"] || files.N["hero.png"] {
+		t.Errorf("the files named: %v", files.N)
+	}
+	if !strings.Contains(p, `asset:function(n){var f=window.__appFiles;return f&&f.n[n]?f.b+n:"assets/"+n;}`) {
+		t.Error("app.asset does not read where the files are")
+	}
+	if again := prelude(withAssetFiles(linked, "/elsewhere/", map[string]bool{"x.js": true})); strings.Count(again, appFilesMark) != 1 || strings.Contains(again, "/elsewhere/") {
+		t.Errorf("a frame already told was told again: %.300s", again)
+	}
+	if out := withAssetFiles(page, "/x/", map[string]bool{"a.js": true}); !strings.Contains(prelude(out), `"b":"/x/"`) {
+		t.Errorf("an address with a slash: %.200s", prelude(out))
+	}
+}

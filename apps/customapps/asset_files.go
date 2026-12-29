@@ -144,7 +144,62 @@ func (T *CustomApps) linkAppFiles(page json.RawMessage, owner, slug string) json
 		return page
 	}
 	base := T.WebPath() + appFilesPath + appFilesID(owner, slug) + "/" + version + "/"
-	return linkAssetsWith(page, base, func(name string) bool { return names[name] })
+	return withAssetFiles(linkAssetsWith(page, base, func(name string) bool { return names[name] }), base, names)
+}
+
+// appFilesMark starts the script withAssetFiles puts in a frame's prelude.
+const appFilesMark = "<script>window.__appFiles="
+
+// withAssetFiles tells each isolated frame of page where its app's scripts
+// and stylesheets are served as files, so app.asset(name) gives that address
+// for one of them: a script a page adds itself (a library it loads when it
+// needs it) is fetched by the frame with no session, and at assets/<name> it
+// came back as the sign-in page's redirect, which the browser refused.
+// Other assets (images, sounds) keep assets/<name>, which the shim relays.
+// A frame already told (a preview's files, linked first) keeps what it has.
+// Observed: 2026-12-29, a three.js page loaded its library through
+// app.asset; every page check got the redirect, the 3D view stayed blank,
+// and the agent spent 30 rounds sure the checker could not draw 3D.
+func withAssetFiles(page json.RawMessage, base string, names map[string]bool) json.RawMessage {
+	if len(page) == 0 || len(names) == 0 || !strings.Contains(string(page), "isolate_prelude") {
+		return page
+	}
+	var v any
+	if json.Unmarshal(page, &v) != nil {
+		return page
+	}
+	files, err := json.Marshal(map[string]any{"b": base, "n": names})
+	if err != nil {
+		return page
+	}
+	// json.Marshal writes "<" as \u003c, so nothing in it ends the script.
+	tag := appFilesMark + string(files) + ";</script>"
+	changed := false
+	var walk func(any)
+	walk = func(x any) {
+		switch t := x.(type) {
+		case map[string]any:
+			if p, ok := t["isolate_prelude"].(string); ok && !strings.Contains(p, appFilesMark) {
+				t["isolate_prelude"], changed = tag+p, true
+			}
+			for _, c := range t {
+				walk(c)
+			}
+		case []any:
+			for _, c := range t {
+				walk(c)
+			}
+		}
+	}
+	walk(v)
+	if !changed {
+		return page
+	}
+	out, err := json.Marshal(v)
+	if err != nil {
+		return page
+	}
+	return out
 }
 
 // linkAssetsWith is linkAppFiles with the folder and the app's files given.
