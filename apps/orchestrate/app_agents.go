@@ -440,12 +440,7 @@ func (t *chatTurn) askAppGate(args map[string]any) (apphandlers.Handler, apphand
 			params[p.Name] = v
 		}
 	}
-	if h.Preflight != nil {
-		if err := h.Preflight(t.user, params); err != nil {
-			return h, apphandlers.Ask{}, err
-		}
-	}
-	return h, apphandlers.Ask{
+	ask := apphandlers.Ask{
 		User:    t.user,
 		Request: request,
 		Args:    params,
@@ -453,7 +448,16 @@ func (t *chatTurn) askAppGate(args map[string]any) (apphandlers.Handler, apphand
 		// One conversation per agent in the app, as an MCP key has one, so
 		// this agent's asks continue one another where the owner can follow.
 		Thread: "agent-" + t.agent.ID,
-	}, nil
+		// An admin only when the owner's own send proved it (runner_http.go
+		// adminProved); a schedule, wake or dispatch never does.
+		Admin: t.adminProved,
+	}
+	if h.Preflight != nil {
+		if err := h.Preflight(ask); err != nil {
+			return h, apphandlers.Ask{}, err
+		}
+	}
+	return h, ask, nil
 }
 
 // askApp runs one ask on ctx and returns the app's reply.

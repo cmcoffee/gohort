@@ -48,12 +48,12 @@ func init() {
 // anvilPreflight checks the project an ask names before it is run, so an
 // agent that sent the ask to the background hears "no such project, yours
 // are..." while it can still pick one.
-func anvilPreflight(user string, args map[string]string) error {
+func anvilPreflight(a apphandlers.Ask) error {
 	T := hostAnvil
 	if T == nil {
 		return errors.New("Anvil is not running here")
 	}
-	_, err := T.projectNamed(UserDB(T.DB, user), user, UserIsAdmin(user), args["project"])
+	_, err := T.projectNamed(UserDB(T.DB, a.User), a.User, a.Admin, a.Args["project"])
 	return err
 }
 
@@ -92,7 +92,11 @@ func askAnvil(ctx context.Context, a apphandlers.Ask, status func(string)) (stri
 		return "", errors.New("Anvil is not running here")
 	}
 	udb := UserDB(T.DB, a.User)
-	isAdmin := UserIsAdmin(a.User)
+	// Root trees and host commands are an admin's, and an ask is one only
+	// when the request behind it proved it (apphandlers.Ask.Admin): the
+	// name alone let an admin's key, used from an address off
+	// admin_allowed_ips, run commands on the host (0.9.1342).
+	isAdmin := a.Admin
 	p, err := T.projectNamed(udb, a.User, isAdmin, a.Args["project"])
 	if err != nil {
 		return "", err

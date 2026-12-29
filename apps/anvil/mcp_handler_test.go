@@ -46,7 +46,35 @@ func anvilAsk(user, project, request string) (string, error) {
 	if !ok {
 		return "", nil
 	}
-	return h.Ask(context.Background(), apphandlers.Ask{User: user, Request: request, Args: map[string]string{"project": project}, Caller: "test client", Thread: "mcp-k1"}, func(string) {})
+	// Asked as the MCP server asks for a key used from a listed address.
+	return h.Ask(context.Background(), apphandlers.Ask{User: user, Request: request, Args: map[string]string{"project": project}, Caller: "test client", Thread: "mcp-k1", Admin: UserIsAdmin(user)}, func(string) {})
+}
+
+// A root tree and its host commands are an admin's, and an ask is one only
+// when the request behind it proved it (apphandlers.Ask.Admin): an admin's
+// name alone, on a key used off admin_allowed_ips or a run nobody sent,
+// opens neither (0.9.1342).
+func TestAnvilGivesAnAdminsTreeOnlyToAProvedAdmin(t *testing.T) {
+	anvilAskWorld(t, &FakeLLM{Turns: []FakeTurn{{Content: "Looked.", Repeat: true}}})
+	h, ok := apphandlers.Lookup("anvil")
+	if !ok {
+		t.Fatal("anvil is not registered")
+	}
+	unproved := apphandlers.Ask{User: "root", Request: "look", Args: map[string]string{"project": "Tree"}, Caller: "test client", Thread: "mcp-k1"}
+	if err := h.Preflight(unproved); err == nil {
+		t.Error("the preflight finds the root tree for an unproved admin")
+	}
+	if _, err := h.Ask(context.Background(), unproved, func(string) {}); err == nil {
+		t.Error("an unproved admin's ask opened the root tree")
+	}
+	proved := unproved
+	proved.Admin = true
+	if err := h.Preflight(proved); err != nil {
+		t.Errorf("a proved admin: %v", err)
+	}
+	if _, err := h.Ask(context.Background(), proved, func(string) {}); err != nil {
+		t.Errorf("a proved admin's ask: %v", err)
+	}
 }
 
 // Asked from an MCP client, Anvil works on the named project with its own

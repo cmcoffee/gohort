@@ -234,6 +234,13 @@ func (sr *sendRun) attended() bool {
 	return who != "" && strings.EqualFold(who, sr.user)
 }
 
+// adminProved says whether the request that started this turn proves an
+// admin: the person's own signed-in send (attended), an admin, from an
+// address on admin_allowed_ips, as the admin pages require.
+func (sr *sendRun) adminProved() bool {
+	return sr.attended() && UserIsAdmin(sr.user) && IsAdminAllowed(sr.r)
+}
+
 type sendRun struct {
 	T                    *OrchestrateApp
 	w                    http.ResponseWriter
@@ -826,6 +833,7 @@ func (sr *sendRun) buildTurn() {
 	sr.turn = &chatTurn{
 		app:         sr.T,
 		attended:    sr.attended(),
+		adminProved: sr.adminProved(),
 		prep:        sr.prep,
 		ctx:         sr.ctx,
 		sse:         sr.sse,

@@ -129,6 +129,12 @@ type chatTurn struct {
 	// the turn's ToolSession.Attended, which the admin-only unconfined
 	// bypass keys on.
 	attended bool
+	// adminProved: the person the turn is for is an admin, sent it from
+	// their own signed-in browser (attended), and from an address on
+	// admin_allowed_ips. What an app asked from this turn may do as an
+	// admin (apphandlers.Ask.Admin). Unset on every other turn, so a
+	// schedule, wake, dispatch or background send is never an admin there.
+	adminProved bool
 	// memUser and memDB are whose memory this turn reads and writes when that
 	// is not user's: an app's agent run for someone other than its owner runs
 	// on the owner's account, and remembers in that person's own copy, the

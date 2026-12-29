@@ -91,7 +91,10 @@ func (T *MCPServer) handleAppHandlerRPC(w http.ResponseWriter, r *http.Request, 
 			resp.Result = toolText(refusal, true)
 			break
 		}
-		text, err := T.callAppHandler(r.Context(), h, owner, AccountTokenFromRequest(r), req.Params)
+		// An admin's key used from an address off admin_allowed_ips is the
+		// owner without admin rights, as the admin pages would treat them.
+		admin := UserIsAdmin(owner) && IsAdminAllowed(r)
+		text, err := T.callAppHandler(r.Context(), h, appCaller{owner: owner, admin: admin, token: AccountTokenFromRequest(r)}, req.Params)
 		if err != nil {
 			resp.Result = toolText("error: "+err.Error(), true)
 		} else {
@@ -146,8 +149,17 @@ func appHandlerTools(h apphandlers.Handler) []map[string]any {
 	}
 }
 
+// appCaller is who a tools/call on an app comes from: the key's owner,
+// whether the request proved them an admin, and the key.
+type appCaller struct {
+	owner string
+	admin bool
+	token *AccountToken
+}
+
 // callAppHandler runs a tools/call on the app.
-func (T *MCPServer) callAppHandler(ctx context.Context, h apphandlers.Handler, owner string, token *AccountToken, params json.RawMessage) (string, error) {
+func (T *MCPServer) callAppHandler(ctx context.Context, h apphandlers.Handler, c appCaller, params json.RawMessage) (string, error) {
+	owner, token := c.owner, c.token
 	var call struct {
 		Name      string         `json:"name"`
 		Arguments map[string]any `json:"arguments"`
@@ -182,7 +194,7 @@ func (T *MCPServer) callAppHandler(ctx context.Context, h apphandlers.Handler, o
 	}
 	Log("[mcpserver] %s asks app %s (key %q)", owner, h.Name, caller)
 	job := startAskJob(ctx, owner, keyID(token), "app:"+h.Name, "", func(ctx context.Context, status func(string)) (string, []string, error) {
-		text, err := h.Ask(ctx, apphandlers.Ask{User: owner, Request: request, Args: args, Caller: caller, Thread: "mcp-" + chFirstNonBlank(keyID(token), "session")}, status)
+		text, err := h.Ask(ctx, apphandlers.Ask{User: owner, Request: request, Args: args, Caller: caller, Thread: "mcp-" + chFirstNonBlank(keyID(token), "session"), Admin: c.admin}, status)
 		return text, nil, err
 	})
 	text, _, err := job.await(ctx, askWait)

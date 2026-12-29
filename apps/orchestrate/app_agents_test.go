@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"net/http/httptest"
 	"slices"
 	"strings"
@@ -13,6 +14,7 @@ import (
 	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/apphandlers"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -223,9 +225,9 @@ func registerAskAppFake(t *testing.T) *askAppFake {
 		Description: "Changes one of your projects.",
 		Params:      []apphandlers.Param{{Name: "project", Description: "The project.", Required: true}},
 		Reachable:   func(string) bool { return f.open },
-		Preflight: func(_ string, args map[string]string) error {
-			if p := args["project"]; p != "" && p != "site" {
-				return fmt.Errorf("no project %q you can open; yours: site", args["project"])
+		Preflight: func(a apphandlers.Ask) error {
+			if p := a.Args["project"]; p != "" && p != "site" {
+				return fmt.Errorf("no project %q you can open; yours: site", a.Args["project"])
 			}
 			return nil
 		},
@@ -506,5 +508,67 @@ func TestSaveToCodeWriterFollowsWhoOpensCodeWriter(t *testing.T) {
 	}
 	if offered("root") || offered("dave") {
 		t.Error("offered while CodeWriter is switched off")
+	}
+}
+
+// An app is asked as an admin only when the owner's own send proved them
+// one, from an address on admin_allowed_ips, as the admin pages require. A
+// schedule, wake or dispatch has no such send behind it, and an admin's
+// browser off the list is not proof: both ask as the owner without admin
+// rights (0.9.1342).
+func TestAnAppIsAskedAsAnAdminOnlyWhenTheSendProvedIt(t *testing.T) {
+	registerAskAppFake(t)
+	auth := &DBase{Store: kvlite.MemStore()}
+	prevAuth, prevList := AuthDB, netgate.LoadAdminAllowedIPsFunc
+	AuthDB = func() Database { return auth }
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	t.Cleanup(func() { AuthDB, netgate.LoadAdminAllowedIPsFunc = prevAuth, prevList })
+	AuthSetUser(auth, "alice", "pw", true)
+	AuthSetUser(auth, "bob", "pw", false)
+	proved := func(user, signedIn, addr string) bool {
+		r := httptest.NewRequest("POST", "/api/send", nil)
+		r.RemoteAddr = addr + ":5000"
+		if signedIn != "" {
+			r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(auth, signedIn)})
+		}
+		return (&sendRun{r: r, user: user}).adminProved()
+	}
+	for _, c := range []struct {
+		name, user, signedIn, addr string
+		want                       bool
+	}{
+		{"an admin's own send from a listed address", "alice", "alice", "10.1.2.3", true},
+		{"an admin's own send from an address off the list", "alice", "alice", "192.168.1.5", false},
+		{"a send with nobody signed in (a schedule, a wake)", "alice", "", "10.1.2.3", false},
+		{"someone else's send on the admin's turn", "alice", "bob", "10.1.2.3", false},
+		{"a non-admin's own send", "bob", "bob", "10.1.2.3", false},
+	} {
+		if got := proved(c.user, c.signedIn, c.addr); got != c.want {
+			t.Errorf("%s: proved %v", c.name, got)
+		}
+	}
+
+	// The send gives the turn what it proved, and the turn gives the app
+	// that and nothing else: alice is an admin, but a turn her send did not
+	// prove asks without admin rights.
+	wren := AgentRecord{ID: "a1", Name: "Wren", AskApps: []string{"test-forge-app"}}
+	args := map[string]any{"app": "test-forge-app", "project": "site", "request": "x"}
+	for _, addr := range []string{"10.1.2.3", "192.168.1.5"} {
+		r := httptest.NewRequest("POST", "/api/send", nil)
+		r.RemoteAddr = addr + ":5000"
+		r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(auth, "alice")})
+		sr := &sendRun{T: &OrchestrateApp{}, r: r, user: "alice", agent: wren, udb: &DBase{Store: kvlite.MemStore()}, ctx: context.Background()}
+		sr.buildTurn()
+		want := addr == "10.1.2.3"
+		if sr.turn == nil || !sr.turn.attended || sr.turn.adminProved != want {
+			t.Fatalf("a send from %s: the built turn is not attended, or proved=%v", addr, sr.turn != nil && sr.turn.adminProved)
+		}
+		if _, ask, err := sr.turn.askAppGate(args); err != nil || ask.Admin != want {
+			t.Errorf("a send from %s: the app is asked with admin %v (%v)", addr, ask.Admin, err)
+		}
+	}
+	unattended := &chatTurn{user: "alice", agent: wren}
+	if _, ask, err := unattended.askAppGate(args); err != nil || ask.Admin {
+		t.Errorf("a turn nobody sent asks the app with admin %v (%v)", ask.Admin, err)
 	}
 }

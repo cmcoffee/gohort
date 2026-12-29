@@ -11,6 +11,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/apphandlers"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -127,5 +128,48 @@ func TestAnAppTakesRequestsOverMCP(t *testing.T) {
 	}
 	if r, _ := resultText(appRPC(t, app, unnamed.Token, `{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"agent_result","arguments":{"job":"`+job+`"}}}`)); strings.Contains(r, "done in") {
 		t.Error("another key read the job")
+	}
+}
+
+// An admin's key asks an app as an admin only from an address on
+// admin_allowed_ips, as the admin pages would let the admin in. Used from
+// anywhere else it asks as the owner without admin rights: the name alone
+// let it run host commands through Anvil (0.9.1342).
+func TestAnAppIsAskedAsAnAdminOnlyFromAListedAddress(t *testing.T) {
+	prevAuth, prevRoot, prevList := AuthDB, RootDB, netgate.LoadAdminAllowedIPsFunc
+	db := &DBase{Store: kvlite.MemStore()}
+	AuthDB = func() Database { return db }
+	RootDB = db
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	t.Cleanup(func() { AuthDB, RootDB, netgate.LoadAdminAllowedIPsFunc = prevAuth, prevRoot, prevList })
+	AuthSetUser(db, "root", "pw", true)
+	AuthSetUser(db, "bob", "pw", false)
+	app := &MCPServer{}
+	app.DB = db.Bucket("mcpserver")
+	key := func(user string) string {
+		return MintAccountTokenScoped(user, "k", &TokenScope{Features: KeyKindDoors(KeyKindMCP), Targets: []string{apphandlers.Target("test-forge")}}).Token
+	}
+	rootKey, bobKey := key("root"), key("bob")
+	ask := func(key, addr string) apphandlers.Ask {
+		t.Helper()
+		asked.got = apphandlers.Ask{}
+		r := httptest.NewRequest(http.MethodPost, "/mcp/test-forge/", strings.NewReader(`{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"ask","arguments":{"request":"build it","project":"p1"}}}`))
+		r.Header.Set("X-API-Key", key)
+		r.RemoteAddr = addr + ":5000"
+		w := httptest.NewRecorder()
+		app.handleAppHandler(w, r)
+		if asked.got.Request == "" {
+			t.Fatalf("the ask did not run: %s", w.Body.String())
+		}
+		return asked.got
+	}
+	if !ask(rootKey, "10.1.2.3").Admin {
+		t.Error("an admin's key from a listed address is not asked as an admin")
+	}
+	if ask(rootKey, "192.168.1.5").Admin {
+		t.Error("an admin's key from an address off the list is asked as an admin")
+	}
+	if ask(bobKey, "10.1.2.3").Admin {
+		t.Error("a non-admin's key is asked as an admin")
 	}
 }

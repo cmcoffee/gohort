@@ -44,11 +44,11 @@ type Handler struct {
 	// client checks back on, on a context that outlives the call, and
 	// status reports what it is doing meanwhile.
 	Ask func(ctx context.Context, a Ask, status func(string)) (string, error)
-	// Preflight, when set, checks an ask's params without running it (a
-	// project that is not there, say), so a caller that hands the ask to
-	// the background hears the mistake while it can still fix it. Cheap and
-	// side-effect free. Nil checks nothing.
-	Preflight func(user string, args map[string]string) error
+	// Preflight, when set, checks an ask without running it (a project that
+	// is not there, say), so a caller that hands the ask to the background
+	// hears the mistake while it can still fix it. Cheap and side-effect
+	// free. Nil checks nothing.
+	Preflight func(a Ask) error
 }
 
 // Param is one thing an ask carries beside the request.
@@ -67,6 +67,13 @@ type Ask struct {
 	// Thread is the client's conversation with the app: one per key, so a
 	// client's asks continue one another, for an app that keeps threads.
 	Thread string
+	// Admin is whether the ask carries an administrator's rights: User is
+	// an admin AND the request behind it passed the admin checks a person
+	// at the admin pages passes (admin_allowed_ips). An app grants
+	// admin-only power on this, never on User's name: a key used from an
+	// address off the list, or a schedule, wake or background run with no
+	// person's request behind it, is not an admin (0.9.1342).
+	Admin bool
 }
 
 // targetPrefix begins the key target that reaches an app's handler.
