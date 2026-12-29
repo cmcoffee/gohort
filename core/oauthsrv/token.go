@@ -18,6 +18,7 @@ package oauthsrv
 
 import (
 	"crypto/sha256"
+	"crypto/subtle"
 	"encoding/base64"
 	"encoding/json"
 	"net/http"
@@ -340,7 +341,9 @@ func pkceMatches(verifier, challenge string) bool {
 		return false
 	}
 	sum := sha256.Sum256([]byte(verifier))
-	return base64.RawURLEncoding.EncodeToString(sum[:]) == challenge
+	// In constant time, so how long a wrong verifier takes to refuse says
+	// nothing about how much of it was right (a security scan, 2026-12-29).
+	return subtle.ConstantTimeCompare([]byte(base64.RawURLEncoding.EncodeToString(sum[:])), []byte(challenge)) == 1
 }
 
 // sameResource is whether a token request names the resource signed in for;

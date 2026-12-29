@@ -72,6 +72,18 @@ func ssoTake(state string) (ssoPending, bool) {
 	return p, true
 }
 
+// ssoPeek is the sign-in pending under state, left pending: the callback
+// checks the browser before it uses the state up.
+func ssoPeek(state string) (ssoPending, bool) {
+	ssoPendingMu.Lock()
+	defer ssoPendingMu.Unlock()
+	p, ok := ssoPendingBy[state]
+	if !ok || time.Since(p.at) > ssoPendingLife {
+		return ssoPending{}, false
+	}
+	return p, true
+}
+
 func ssoKeep(state string, p ssoPending) {
 	ssoPendingMu.Lock()
 	defer ssoPendingMu.Unlock()
@@ -175,7 +187,11 @@ func ssoCallbackHandler(db Database) http.HandlerFunc {
 		}
 		q := r.URL.Query()
 		http.SetCookie(w, &http.Cookie{Name: ssoCookie, Value: "", Path: ssoStartPath, HttpOnly: true, MaxAge: -1})
-		pending, ok := ssoTake(q.Get("state"))
+		// The state is used up only by the browser that started the sign-in,
+		// once it is known to be that one: taken first, a provider error or
+		// anybody who saw the callback URL without the browser's cookie used
+		// up the person's sign-in (a security scan, 2026-12-29).
+		state := q.Get("state")
 		if e := q.Get("error"); e != "" {
 			desc := strings.TrimSpace(strings.SplitN(q.Get("error_description"), "\n", 2)[0])
 			Log("[auth] Microsoft sign-in came back with %s: %s", e, desc)
@@ -183,6 +199,7 @@ func ssoCallbackHandler(db Database) http.HandlerFunc {
 			serveLoginPage(w, "Microsoft did not sign you in: "+firstNonEmpty(desc, e))
 			return
 		}
+		pending, ok := ssoPeek(state)
 		if !ok {
 			serveLoginPage(w, "That sign-in has expired or was already used. Start it again.")
 			return
@@ -192,6 +209,11 @@ func ssoCallbackHandler(db Database) http.HandlerFunc {
 			Log("[auth] refused a Microsoft sign-in finished in a browser that did not start it, from %s", ClientIP(r))
 			RecordActivity(r, activity.SignInFailed, "", "Microsoft sign-in refused: finished in a browser that did not start it")
 			serveLoginPage(w, "That sign-in was started in another browser. Start it again here.")
+			return
+		}
+		// Used up now, once: of two arrivals with the cookie, one goes on.
+		if _, ok := ssoTake(state); !ok {
+			serveLoginPage(w, "That sign-in has expired or was already used. Start it again.")
 			return
 		}
 		s, p, err := ssoProvider(db)

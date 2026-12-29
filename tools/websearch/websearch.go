@@ -10,7 +10,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -422,17 +421,12 @@ func (t *FetchURLTool) runImpl(args map[string]any, sess *ToolSession) (string, 
 	// SSRF guard: refuse loopback + private-network + .local hosts that are
 	// covered by NO credential (covered ones auto-routed above), so the tool
 	// can't be used to probe the server's own internal services.
-	if host := parsed.Hostname(); host != "" {
-		private := false
-		if ip := net.ParseIP(host); ip != nil {
-			private = ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified()
-		}
-		if lower := strings.ToLower(host); lower == "localhost" || strings.HasSuffix(lower, ".local") || strings.HasSuffix(lower, ".internal") {
-			private = true
-		}
-		if private {
-			return "", nonPublicRefusal(target, host, sess)
-		}
+	// IsNonPublicHost is the one list (CGNAT and every other reserved
+	// range, .localhost): a copy here missed 100.64.0.0/10 (a security
+	// scan, 2026-12-29). The address dialled is checked again by
+	// NewPublicHTTPClient.
+	if host := parsed.Hostname(); host != "" && IsNonPublicHost(host) {
+		return "", nonPublicRefusal(target, host, sess)
 	}
 
 	// Non-GET / body-bearing / custom-header path: send the request

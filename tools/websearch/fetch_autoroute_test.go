@@ -139,3 +139,15 @@ func TestFetchURLSendsAListedReadThroughAKeyThatAsksBeforeWrites(t *testing.T) {
 		t.Error("a listed read was pointed at the asking tool")
 	}
 }
+
+// fetch_url refuses every reserved range by its literal address, not only the
+// common private ones: a carrier-grade NAT address (100.64.0.0/10) and a
+// .localhost name walked past a copy of the list.
+func TestFetchURLRefusesEveryReservedHost(t *testing.T) {
+	tool := &FetchURLTool{}
+	for _, u := range []string{"http://100.64.0.1/", "http://100.127.255.254/x", "http://app.localhost/", "http://198.18.0.1/", "http://127.0.0.1:8080/"} {
+		if _, err := tool.runImpl(map[string]any{"url": u}, &ToolSession{Username: "alice"}); err == nil || !strings.Contains(err.Error(), "non-public host") {
+			t.Errorf("%s: %v", u, err)
+		}
+	}
+}

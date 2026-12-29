@@ -483,3 +483,18 @@ func TestALinkToAMissingAccountSignsNobodyIn(t *testing.T) {
 		t.Error("the stale link was kept")
 	}
 }
+
+// Someone who has the callback URL but not the browser that started the
+// sign-in is refused without using it up: the person's own browser still
+// finishes it.
+func TestACallbackWithoutTheBrowserDoesNotUseUpTheSignIn(t *testing.T) {
+	f := newSSOFixture(t, oidc.NewPeopleLetIn)
+	mine, theirs := f.browser(), f.browser()
+	callback := f.fake.Authorize(t, f.start(t, mine), pat)
+	if _, page := f.back(t, theirs, callback); !strings.Contains(page, "started in another browser") {
+		t.Fatalf("the other browser: %q", page)
+	}
+	if _, page := f.back(t, mine, callback); f.who(t, mine) == "" {
+		t.Fatalf("the person's own sign-in was used up by someone else's visit: %q", page)
+	}
+}

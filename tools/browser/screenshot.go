@@ -6,12 +6,10 @@ import (
 	"fmt"
 	"image/png"
 	"math"
-	"net"
 	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-rod/rod"
@@ -87,16 +85,8 @@ func (t *ScreenshotPageTool) RunWithSession(args map[string]any, sess *ToolSessi
 		return "", fmt.Errorf("url must be http:// or https://")
 	}
 	// SSRF guard — same rules as fetch_url and browse_page.
-	if host := parsed.Hostname(); host != "" {
-		if ip := net.ParseIP(host); ip != nil {
-			if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
-				return "", fmt.Errorf("refusing to fetch non-public host: %s", host)
-			}
-		}
-		lower := strings.ToLower(host)
-		if lower == "localhost" || strings.HasSuffix(lower, ".local") || strings.HasSuffix(lower, ".internal") {
-			return "", fmt.Errorf("refusing to fetch non-public host: %s", host)
-		}
+	if host := parsed.Hostname(); host != "" && IsNonPublicHost(host) {
+		return "", fmt.Errorf("refusing to fetch non-public host: %s", host)
 	}
 
 	// Reuse the BrowsePageTool singleton's launched browser — no second
