@@ -916,6 +916,11 @@
         var state = it.queued ? 'Queued' : (it.background ? 'Background' : 'Running');
         row.appendChild(el('span', {class: 'ui-live-state' + (it.background && !it.queued ? ' background' : '')}, [state]));
         row.appendChild(el('span', {class: 'ui-live-label'}, [it.topic || it.label || 'Untitled']));
+        // How long it has run, ticking here from when it started: the menu
+        // is fetched when the set of work changes, so a time in the status
+        // sat still between fetches. Before the status, whole, never faded.
+        // Queued work has not started; work that does not say has no time.
+        if (it.started && !it.queued) row.appendChild(uiTimeMark(it.started, it.ended));
         // The provider has been sending a status all along ("scheduled -
         // round 2 - web_search") and this menu never rendered it, so the one
         // field that said what the work was DOING was fetched every ten

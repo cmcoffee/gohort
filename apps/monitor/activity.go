@@ -16,7 +16,6 @@ package monitor
 // the live feed shows it: masked, with no trace and no Stop.
 
 import (
-	"fmt"
 	"net/http"
 	"sort"
 	"strings"
@@ -26,7 +25,6 @@ import (
 	"github.com/cmcoffee/gohort/apps/orchestrate"
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
-	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 const (
@@ -63,8 +61,11 @@ type monitorRow struct {
 	// work, which says only that it is gone).
 	State string `json:"state,omitempty"`
 	// You: the viewer started it (LiveEntry.You), for the badge.
-	You   bool `json:"you,omitempty"`
-	ended time.Time
+	You bool `json:"you,omitempty"`
+	// Started is when the work began and Ended when it finished (zero while
+	// it runs), for the Time column: how long, ticking while it runs.
+	Started time.Time `json:"started,omitzero"`
+	Ended   time.Time `json:"ended,omitzero"`
 	// gotoURL is where the dashboard's Go to leaves for from finished work:
 	// the agent doing a run, the home of an app.
 	gotoURL string
@@ -73,8 +74,9 @@ type monitorRow struct {
 	taskURL string
 }
 
-// seenWork is one live entry the Monitor has seen: since it first saw it,
-// and when it was gone (zero while it runs).
+// seenWork is one live entry the Monitor has seen: since when it has run (the
+// entry's own Started, else when the Monitor first saw it), and when it was
+// gone (zero while it runs).
 type seenWork struct {
 	entry LiveEntry
 	since time.Time
@@ -124,7 +126,11 @@ func (l *workLog) observe(entries []LiveEntry, now time.Time) {
 			w.entry = e
 			continue
 		}
-		l.live[e.ID] = &seenWork{entry: e, since: now}
+		since := now
+		if !e.Started.IsZero() && e.Started.Before(now) {
+			since = e.Started
+		}
+		l.live[e.ID] = &seenWork{entry: e, since: since}
 		l.dropEnded(e.ID) // the same work running again is not finished
 	}
 	for id, w := range l.live {
@@ -246,10 +252,11 @@ func (T *MonitorApp) RecentlyFinished(r *http.Request, n int) []LiveEntry {
 func lastFinished(rows []monitorRow, n int) []LiveEntry {
 	var out []LiveEntry
 	for _, row := range rows {
-		if row.ended.IsZero() || len(out) >= n {
+		if row.Ended.IsZero() || len(out) >= n {
 			continue
 		}
-		e := LiveEntry{ID: row.ID, App: strings.TrimSpace(row.Name), Label: row.Doing, Status: row.Status, Href: row.Href, Goto: row.gotoURL}
+		e := LiveEntry{ID: row.ID, App: strings.TrimSpace(row.Name), Label: row.Doing, Status: row.Status, Href: row.Href, Goto: row.gotoURL,
+			Started: row.Started, Ended: row.Ended}
 		// Work with a view of its own opens there, where the viewer may
 		// reach it; Go to still leaves for its app.
 		if row.taskURL != "" && e.Href != "" {
@@ -279,7 +286,7 @@ func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, ent
 	for _, a := range agents {
 		listed[a.ID] = true
 		row := monitorRow{Name: a.Agent, Via: a.Surface, Status: a.Activity, Doing: a.Brief, ID: a.ID,
-			Run: true, Running: a.Running, Cancellable: a.Cancellable, ended: a.Ended, gotoURL: a.Goto,
+			Run: true, Running: a.Running, Cancellable: a.Cancellable, Started: a.Started, Ended: a.Ended, gotoURL: a.Goto,
 			State: a.State, You: signedIn}
 		if a.Running {
 			running = append(running, row)
@@ -304,7 +311,7 @@ func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, ent
 		return feed[i].App < feed[j].App
 	})
 	for i, e := range ViewLive(r, feed) {
-		running = append(running, liveRow(e, feed[i].URL, work.since(e.ID, now), now))
+		running = append(running, liveRow(e, feed[i].URL, work.since(e.ID, now)))
 	}
 	var gone []LiveEntry
 	byID := map[string]seenWork{}
@@ -314,15 +321,15 @@ func (T *MonitorApp) rows(r *http.Request, agents []orchestrate.ActivityRow, ent
 	}
 	gone = LiveFor(r, gone)
 	for i, e := range ViewLive(r, gone) {
-		done = append(done, endedRow(e, byID[gone[i].ID], now))
+		done = append(done, endedRow(e, byID[gone[i].ID]))
 	}
-	sort.SliceStable(done, func(i, j int) bool { return done[i].ended.After(done[j].ended) })
+	sort.SliceStable(done, func(i, j int) bool { return done[i].Ended.After(done[j].Ended) })
 	return append(running, done...)
 }
 
 // liveRow is running work from the live feed, as the viewer may see it (e);
 // rawURL is the entry's own link, before the viewer's view of it.
-func liveRow(e LiveEntry, rawURL string, since, now time.Time) monitorRow {
+func liveRow(e LiveEntry, rawURL string, since time.Time) monitorRow {
 	row := monitorRow{Name: e.App, Via: "app", Doing: e.Label, ID: e.ID, Href: e.Href, Running: !e.Queued, You: e.You}
 	if row.Name == "" {
 		row.Name = "Task"
@@ -334,19 +341,22 @@ func liveRow(e LiveEntry, rawURL string, since, now time.Time) monitorRow {
 	if e.Background {
 		row.Via += " - background"
 	}
+	// What it is doing, never how long: Started is the Time column's,
+	// ticking, before the status where it cannot be cut off. Queued work
+	// has not started, so it has no time.
 	if e.Queued {
 		row.State, row.Status = "queued", joinStatus("queued", e.Status)
 	} else {
-		row.State, row.Status = "running", joinStatus("● running: "+elapsed(now.Sub(since)), e.Status)
+		row.State, row.Status, row.Started = "running", joinStatus("running", e.Status), since
 	}
 	return row
 }
 
 // endedRow is finished app work. An app's entry says only that it is gone,
 // not how it went, so the row says "ended" and its page says the rest.
-func endedRow(e LiveEntry, w seenWork, now time.Time) monitorRow {
-	row := monitorRow{Name: e.App, Via: "app", Doing: e.Label, ID: e.ID, Href: e.Href, ended: w.ended, You: e.You,
-		State: "ended", Status: "ended " + textutil.Ago(now.Sub(w.ended)) + ": took about " + elapsed(w.ended.Sub(w.since))}
+func endedRow(e LiveEntry, w seenWork) monitorRow {
+	row := monitorRow{Name: e.App, Via: "app", Doing: e.Label, ID: e.ID, Href: e.Href, Started: w.since, Ended: w.ended, You: e.You,
+		State: "ended", Status: "ended"}
 	// Where the work's owner goes to what did it (the entry's Goto, kept
 	// for them alone), else the app's home, where the viewer may reach it
 	// (the view left them a link).
@@ -367,19 +377,4 @@ func joinStatus(head, status string) string {
 		return head
 	}
 	return head + ", " + status
-}
-
-// elapsed is a duration the way the agent rows say it: 42s, 3m10s, 1h04m.
-func elapsed(d time.Duration) string {
-	if d < 0 {
-		d = 0
-	}
-	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%ds", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
-	default:
-		return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
-	}
 }

@@ -8,11 +8,9 @@ package scribe
 // with nobody watching, so without a row it was work nobody could see or stop.
 
 import (
-	"fmt"
 	"net/url"
 	"sort"
 	"strings"
-	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 )
@@ -47,15 +45,14 @@ func publishLiveEntries() []LiveEntry {
 		} else if j.Target != "" {
 			label += " to " + j.Target
 		}
-		status := fmt.Sprintf("%ds", int(time.Since(j.Started).Seconds()))
-		if j.Now != "" {
-			status = j.Now + " · " + status
-		}
+		// How long it has run is the entry's Started, ticked by the page.
+		status := j.Now
 		out = append(out, LiveEntry{
 			ID:         "scribe-publish:" + j.guideID,
 			Label:      label,
 			Background: j.background,
 			Status:     status,
+			Started:    j.Started,
 			App:        "Scribe",
 			Path:       "/scribe",
 			URL:        "/scribe/",

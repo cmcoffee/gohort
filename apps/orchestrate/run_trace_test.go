@@ -57,10 +57,10 @@ func TestARunKeepsItsStepsAsItGoes(t *testing.T) {
 	if rows[0].Step != "Writer" || rows[0].State != RunStatusRunning || rows[0].Detail != "the morning post" {
 		t.Errorf("the run heads its trace: %+v", rows[0])
 	}
-	if r := rows[1]; r.Step != "round 1 · render" || r.State != "running" || r.Time == "" {
+	if r := rows[1]; r.Step != "round 1 · render" || r.State != "running" || r.Started.IsZero() || !r.Ended.IsZero() {
 		t.Errorf("newest first, a running call with its time so far: %+v", r)
 	}
-	if r := rows[2]; r.State != "failed" || r.Result != "the blog said 503" || !strings.HasPrefix(r.Time, "took ") {
+	if r := rows[2]; r.State != "failed" || r.Result != "the blog said 503" || r.Started.IsZero() || r.Ended.Before(r.Started) || r.Ended.IsZero() {
 		t.Errorf("a failed call shows its error: %+v", r)
 	}
 

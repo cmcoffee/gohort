@@ -98,18 +98,19 @@ func consoleRunTitle(rec RunRecord) string {
 	return rec.Agent
 }
 
-// consoleRunWhen renders start time (in the owner's zone) plus duration, or
-// "running" for a row the ledger has not closed.
+// consoleRunWhen renders start time (in the owner's zone) first, then how
+// long it took in the one format (textutil.Elapsed), or "running" for a row
+// the ledger has not closed.
 func consoleRunWhen(rec RunRecord, loc *time.Location) string {
 	when := rec.Started.In(loc).Format("Jan 2 15:04")
 	if rec.Ended.IsZero() {
 		return when + ", running"
 	}
-	d := rec.Ended.Sub(rec.Started).Round(time.Second)
+	d := rec.Ended.Sub(rec.Started)
 	if d < time.Second {
 		return when
 	}
-	return when + ", " + d.String()
+	return when + ", took " + textutil.Elapsed(d)
 }
 
 func firstNonEmpty(a, b string) string {
@@ -223,9 +224,11 @@ type ActivityRow struct {
 	// were silently different: every running row offered the button and most of
 	// them had nothing behind it.
 	Cancellable bool `json:"_cancellable,omitempty"`
-	// Ended is when a finished run ended (zero while it runs), for a view
-	// that sorts it among other finished work.
-	Ended time.Time `json:"-"`
+	// Started is when the run began and Ended when it finished (zero while
+	// it runs): how long it ran, which a view shows as its own mark rather
+	// than in the activity's words, and the order of finished work.
+	Started time.Time `json:"started,omitzero"`
+	Ended   time.Time `json:"ended,omitzero"`
 	// Goto is where Go to leaves for from a view of the run (agentDestination).
 	Goto string `json:"-"`
 }
@@ -310,7 +313,6 @@ func (T *OrchestrateApp) handleConsoleActivity(c *jsonapi.Call) (any, error) {
 // deployment.
 func (T *OrchestrateApp) Activity(user, run string) []ActivityRow {
 	rows := []ActivityRow{}
-	now := time.Now()
 	snaps := descendantsOf(T.runsRegistry().Activity(user), strings.TrimSpace(run))
 	background := markBackground(snaps)
 	appOf := map[string]string{}
@@ -319,10 +321,13 @@ func (T *OrchestrateApp) Activity(user, run string) []ActivityRow {
 		if name == "" {
 			name = s.AgentID
 		}
+		// What it is doing or how it ended, never how long: the row
+		// carries Started and Ended, and the page shows the time as its own
+		// mark, before this, where it cannot be cut off.
 		var activity string
 		switch s.Status {
 		case RunStatusRunning:
-			activity = "● running: " + shortElapsed(now.Sub(s.StartedAt))
+			activity = "running"
 			if s.Round > 0 {
 				activity += fmt.Sprintf(", round %d", s.Round)
 			}
@@ -330,7 +335,7 @@ func (T *OrchestrateApp) Activity(user, run string) []ActivityRow {
 				activity += ", last tool: " + s.LastTool
 			}
 		default:
-			activity = s.Status + " " + textutil.Ago(now.Sub(s.EndedAt)) + ": took " + shortElapsed(s.EndedAt.Sub(s.StartedAt))
+			activity = s.Status
 			if s.Round > 0 {
 				activity += fmt.Sprintf(" (%d rounds)", s.Round)
 			}
@@ -350,6 +355,7 @@ func (T *OrchestrateApp) Activity(user, run string) []ActivityRow {
 			Running:     s.Status == RunStatusRunning,
 			State:       s.Status,
 			Cancellable: s.Status == RunStatusRunning && s.Cancellable,
+			Started:     s.StartedAt,
 		}
 		_, row.Goto = T.runPlaces(s, appOf)
 		if s.Status != RunStatusRunning {
@@ -378,21 +384,6 @@ func (T *OrchestrateApp) handleConsoleActivityCancel(c *jsonapi.Call, _ struct{}
 		return nil, jsonapi.Status(http.StatusConflict, "this run cannot be cancelled: it is not running under a stoppable context")
 	}
 	return jsonapi.Empty(http.StatusNoContent), nil
-}
-
-// shortElapsed renders a duration for the activity pane: 42s, 3m10s, 1h04m.
-func shortElapsed(d time.Duration) string {
-	if d < 0 {
-		d = 0
-	}
-	switch {
-	case d < time.Minute:
-		return fmt.Sprintf("%ds", int(d.Seconds()))
-	case d < time.Hour:
-		return fmt.Sprintf("%dm%02ds", int(d.Minutes()), int(d.Seconds())%60)
-	default:
-		return fmt.Sprintf("%dh%02dm", int(d.Hours()), int(d.Minutes())%60)
-	}
 }
 
 // handleConsoleRunDetail returns one run's full record (encrypted raw fetched

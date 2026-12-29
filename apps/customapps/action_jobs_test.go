@@ -230,9 +230,14 @@ func TestARunningActionIsInTheLivePill(t *testing.T) {
 	if entry == nil {
 		t.Fatalf("the running action is not in the pill: %+v", T.liveAppWork())
 	}
-	if !strings.Contains(entry.Label, "unpacking part 3 of 8") || !strings.HasPrefix(entry.Status, "action - ") ||
+	// The status says what kind of work it is; how long it has run is the
+	// entry's Started, which the page ticks as its own mark.
+	if !strings.Contains(entry.Label, "unpacking part 3 of 8") || entry.Status != "action" ||
 		!strings.Contains(entry.CancelURL, "/_app/job-cancel?id=") {
 		t.Errorf("entry: %+v", entry)
+	}
+	if entry.Started.IsZero() || time.Since(entry.Started) > time.Minute {
+		t.Errorf("the entry carries when the job started: %v", entry.Started)
 	}
 	// A view of the job opens it, the Monitor's of this work alone; its
 	// person goes to the app, and Go to leaves for it. The app's own link,

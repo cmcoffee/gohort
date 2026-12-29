@@ -84,6 +84,9 @@ func monitorTable(source string) ui.Table {
 			// Work the viewer started; the rest is other people's, masked.
 			{Field: "you", Type: "badge", Label: "", Badges: []ui.BadgeMapping{{Value: true, Label: "You", Color: "success"}}},
 			{Field: "via", Label: "Via", Flex: 1, Mute: true},
+			// How long, ticking while it runs, before the status and never
+			// inside it: the end of a status is what a narrow cell cuts.
+			{Field: "started", End: "ended", Type: "time", Label: "Time", Mute: true},
 			{Field: "status", Label: "Status", Flex: 3, Mute: true},
 			{Field: "doing", Label: "Doing", Flex: 3, Mute: true},
 		},
@@ -141,7 +144,8 @@ func traceTable(source string) ui.Table {
 				{Value: "said", Label: "said", Color: "mute"},
 				{Value: "note", Label: "progress", Color: "mute"},
 			}},
-			{Field: "time", Label: "Time", Mute: true},
+			// How long a call ran, ticking while it runs, and when it ended.
+			{Field: "started", End: "ended", Type: "time", Label: "Time", Mute: true},
 			{Field: "detail", Label: "Detail", Line: 2, Mute: true, Card: "line"},
 			{Field: "result", Label: "Result", Line: 2, Card: "box"},
 		},
@@ -200,6 +204,10 @@ func focusCard(table ui.Table) ui.Table {
 			{Value: "canceled", Label: "canceled", Color: "warning"},
 			{Value: "ended", Label: "ended", Color: "mute"},
 		}},
+		// How long, on the top line beside how it stands, ticking while it
+		// runs: the card a dialog opens on is where someone following the
+		// work looks for it.
+		{Field: "started", End: "ended", Type: "time", Label: "Time", Mute: true},
 		{Field: "via", Label: "Via", Card: "sub"},
 		{Field: "status", Label: "Status", Card: "box"},
 		{Field: "doing", Label: "Doing", Card: "line"},

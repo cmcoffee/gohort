@@ -156,6 +156,13 @@ func (t Table) MarshalJSON() ([]byte, error) {
 //     boolean state indicators ("Open" / "Secured",
 //     "Enabled" / "Disabled"). Color values: "success",
 //     "warning", "danger", "mute".
+//   - "time"    — how long a piece of work has run. Field holds when it
+//     started and End names the field holding when it ended (empty
+//     while it runs). Running, a spinner and the elapsed time, ticked
+//     in the browser so a list fetched once still counts; finished,
+//     "took 3m10s · 12m ago". A cell of its own that never shrinks or
+//     fades: put it before the status it is about, and keep times out
+//     of status text, where the end of the line is what gets cut.
 type Col struct {
 	Field  string         `json:"field"`
 	Label  string         `json:"label,omitempty"`
@@ -164,6 +171,9 @@ type Col struct {
 	Mute   bool           `json:"mute,omitempty"`   // render with --text-mute color
 	Type   string         `json:"type,omitempty"`   // "" | "badge" | "dot" | "pills" (array field -> inert chips) | "image" (field holds a URL -> thumbnail)
 	Badges []BadgeMapping `json:"badges,omitempty"` // for type="badge" + type="dot" (Label ignored for "dot"; only Color used)
+	// End names the field holding when the work ended, for Type "time"
+	// (Field holds when it started). Empty or zero: still running.
+	End string `json:"end,omitempty"`
 	// Link names another field holding a URL; when set the cell renders as a
 	// clickable anchor (text = this column's Field value, href = the Link field's
 	// value). The framework builds the anchor safely — set this instead of

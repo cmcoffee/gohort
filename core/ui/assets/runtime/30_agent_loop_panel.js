@@ -5315,28 +5315,31 @@
         if (!t.took) t.took = Date.now() - t.since;
         out.push(el('span', {class: 'ui-agent-step-took', style: 'margin-right:0.5em;color:var(--text-mute);font-size:var(--fs-2xs, 0.7rem)'}, [stepTookWords(t.took)]));
       }
-      if (!words) out = out.concat(plain.slice(1));
+      // A running step's seconds sit in the same place, right after its
+      // name and before its arguments: after them, a phone's narrow line cut
+      // the count off with the end of the arguments.
       if (running) {
         if (!t.since) t.since = Date.now();
-        var secs = el('span', {class: 'ui-agent-step-secs', style: 'margin-left:0.5em;color:var(--text-mute);font-size:var(--fs-xs, 0.76rem)'}, ['']);
+        var secs = el('span', {class: 'ui-agent-step-secs', style: 'margin-right:0.5em;color:var(--text-mute);font-size:var(--fs-2xs, 0.7rem);white-space:nowrap'}, ['']);
         secs.setAttribute('data-since', String(t.since));
         mark.setAttribute('data-step-run', '1');
         out.push(secs);
         startStepTimer();
       }
+      if (!words) out = out.concat(plain.slice(1));
       return out;
     }
     // One timer animates every running step's mark and counts its seconds,
     // changing the text in place; it stops when nothing is running.
     var stepFrames = ['\u280b', '\u2819', '\u2839', '\u2838', '\u283c', '\u2834', '\u2826', '\u2827', '\u2807', '\u280f'];
     var stepTimer = null, stepFrame = 0;
-    // stepTookWords is a finished step's time: tenths under ten seconds, whole
-    // seconds under a minute, then minutes and seconds.
+    // stepTookWords is a finished step's time: tenths under ten seconds (a
+    // quick call is worth telling apart from an instant one), then the one
+    // format every page uses (uiFmtElapsed).
     function stepTookWords(ms) {
       var secs = Math.max(0, ms) / 1000;
       if (secs < 10) return secs.toFixed(1) + 's';
-      if (secs < 60) return Math.round(secs) + 's';
-      return Math.floor(secs / 60) + 'm ' + (Math.round(secs) % 60) + 's';
+      return uiFmtElapsed(secs);
     }
     function startStepTimer() {
       if (stepTimer) return;
@@ -5347,7 +5350,7 @@
         marks.forEach(function(m) { setLiveText(m, stepFrames[stepFrame]); });
         convoLog.querySelectorAll('.ui-agent-step-secs[data-since]').forEach(function(s) {
           var n = Math.floor((Date.now() - Number(s.getAttribute('data-since'))) / 1000);
-          setLiveText(s, n >= 3 ? (n >= 60 ? Math.floor(n / 60) + 'm ' + (n % 60) + 's' : n + 's') : '');
+          setLiveText(s, n >= 3 ? uiFmtElapsed(n) : '');
         });
       }, 150);
     }
@@ -7160,7 +7163,7 @@
         // seconds, the dispatch that sent an agent included: a second count
         // beside the dots only repeated it.
         var secs = Math.floor(ms / 1000);
-        if (secs >= 3 && !cfg.show_steps) bits.push(secs >= 60 ? Math.floor(secs / 60) + 'm ' + (secs % 60) + 's' : secs + 's');
+        if (secs >= 3 && !cfg.show_steps) bits.push(uiFmtElapsed(secs));
         parts.push((d.agent ? '[' + d.agent + '] ' : '') + bits.join(' · '));
       });
       var more = parts.length - liveCallsShown;

@@ -23,3 +23,22 @@ func Ago(d time.Duration) string {
 		return fmt.Sprintf("%dh %02dm ago", m/60, m%60)
 	}
 }
+
+// Elapsed is how long work ran or has been running, the one way gohort writes
+// it wherever it is shown: "41s", "3m10s", "1h04m". The browser's
+// uiFmtElapsed (core/ui) writes the same, so a time a page ticks and a time
+// the server sent never read differently side by side.
+func Elapsed(d time.Duration) string {
+	if d < 0 {
+		d = 0
+	}
+	s := int(d / time.Second)
+	switch {
+	case s < 60:
+		return fmt.Sprintf("%ds", s)
+	case s < 3600:
+		return fmt.Sprintf("%dm%02ds", s/60, s%60)
+	default:
+		return fmt.Sprintf("%dh%02dm", s/3600, s%3600/60)
+	}
+}

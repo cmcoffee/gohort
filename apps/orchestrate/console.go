@@ -19,7 +19,6 @@ import (
 	"net/url"
 	"strings"
 	"sync"
-	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
@@ -369,15 +368,10 @@ func (T *OrchestrateApp) liveRuns() []LiveEntry {
 		if s.LastTool != "" {
 			status += " - " + s.LastTool
 		}
-		// A run with no rounds and no tools has nothing that changes —
-		// a detached task is one call waiting on a backend, so it never
-		// reports progress and sat in the ribbon as a motionless "task"
-		// for the whole fifteen minutes of a render. Elapsed is the only
-		// honest motion it has, and without it the surface meant to say
-		// "this is still going" said nothing of the kind.
-		if s.Round == 0 && s.LastTool == "" {
-			status += " - " + shortElapsed(time.Since(s.StartedAt))
-		}
+		// How long it has run is not said here: the entry carries when it
+		// started (Started, below) and the page ticks it as its own mark.
+		// A detached task, one call waiting on a backend with no rounds or
+		// tools to report, still shows it is moving that way.
 		label := s.Label
 		if label == "" {
 			label = name
@@ -414,6 +408,7 @@ func (T *OrchestrateApp) liveRuns() []LiveEntry {
 			Goto:      goTo,
 			CancelURL: cancelURL,
 			Order:     100 + i, // after in-view app tasks (default 0), preserving tree order
+			Started:   s.StartedAt,
 			// The label is truncateObs(the user's message) —
 			// /api/live masks it for every viewer but this owner.
 			Owner: s.UserID,

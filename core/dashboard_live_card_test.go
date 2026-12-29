@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -14,6 +15,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/cmcoffee/gohort/core/changes"
+	"github.com/cmcoffee/gohort/core/textutil"
 	"github.com/cmcoffee/gohort/core/webui"
 )
 
@@ -389,6 +391,83 @@ func TestRunningNowKeepsTheLastTenFinishedBelowTheNewest(t *testing.T) {
 	runningSeen.mu.Unlock()
 	if held {
 		t.Error("work no longer running is still remembered as first seen")
+	}
+}
+
+// Each row of Running now carries how long its work has run, for the page to
+// tick before the status: when the work says it started, else since it was
+// first seen running; a finished row its start and end; queued work, which
+// has not started, nothing. The page draws it before the status, whole, in
+// the format every page uses.
+func TestRunningNowCarriesHowLong(t *testing.T) {
+	withUsers(t)
+	AuthSetUser(AuthDB(), "bo", "pw", false)
+	saved := registeredApps
+	t.Cleanup(func() { registeredApps = saved })
+	began := time.Now().Add(-3 * time.Minute).Truncate(time.Second)
+	ended := time.Now().Add(-time.Minute).Truncate(time.Second)
+	RegisterApp(&keepsFinished{mockHubApp: mockHubApp{path: "/keeps-t", label: "Keeps"},
+		done: []LiveEntry{{ID: "unit-t-done", App: "Notes", Label: "d", Status: "ended", Started: began, Ended: ended}}})
+	running := []LiveEntry{
+		{ID: "unit-t-says", Label: "a", App: "Notes", Owner: "bo", Started: began},
+		{ID: "unit-t-quiet", Label: "b", App: "Notes", Owner: "bo"},
+		{ID: "unit-t-queued", Label: "c", App: "Notes", Owner: "bo", Queued: true},
+	}
+	RegisterLiveProvider(func() []LiveEntry { return running })
+	t.Cleanup(func() { running = nil })
+	w := httptest.NewRecorder()
+	dashboardHost{}.handleRunning(w, asUser(t, "/api/dashboard/running", "bo"))
+	var v liveView
+	if err := json.Unmarshal(w.Body.Bytes(), &v); err != nil {
+		t.Fatal(err)
+	}
+	rows := map[string]liveRow{}
+	for _, r := range v.Rows {
+		rows[r.ID] = r
+	}
+	if r := rows["unit-t-says"]; !r.Started.Equal(began) || !r.Ended.IsZero() {
+		t.Errorf("running work that says when it started: %v, %v", r.Started, r.Ended)
+	}
+	if r := rows["unit-t-quiet"]; r.Started.IsZero() || time.Since(r.Started) > time.Minute {
+		t.Errorf("running work that does not say counts from first seen: %v", r.Started)
+	}
+	if r := rows["unit-t-queued"]; !r.Started.IsZero() {
+		t.Errorf("queued work has not started: %v", r.Started)
+	}
+	if r := rows["unit-t-done"]; !r.Started.Equal(began) || !r.Ended.Equal(ended) {
+		t.Errorf("finished work carries its start and end: %v, %v", r.Started, r.Ended)
+	}
+
+	src := dashboardPageSource(t)
+	at, status := strings.Index(src, `html += '<span class="live-time"`), strings.Index(src, `html += '<span class="live-status">'`)
+	if at < 0 || status < 0 || at > status {
+		t.Error("the page draws the time before the status")
+	}
+	if !strings.Contains(src, ".live-time {\n    flex: 0 0 auto; margin-left: auto; white-space: nowrap;") {
+		t.Error("the time keeps whole and takes the push to the right edge")
+	}
+	if _, err := exec.LookPath("node"); err != nil {
+		return
+	}
+	i := strings.Index(src, "function fmtElapsed(")
+	end := strings.Index(src[i:], "\n}\n")
+	if i < 0 || end < 0 {
+		t.Fatal("fmtElapsed is gone from the page")
+	}
+	secs := []int{0, 41, 60, 65, 190, 3599, 3600, 3840, 90061}
+	in, _ := json.Marshal(secs)
+	out, err := exec.Command("node", "-e", src[i:i+end+2]+"console.log(JSON.stringify("+string(in)+".map(fmtElapsed)))").CombinedOutput()
+	if err != nil {
+		t.Fatalf("node: %v\n%s", err, out)
+	}
+	var got []string
+	if err := json.Unmarshal(out, &got); err != nil {
+		t.Fatalf("%s: %v", out, err)
+	}
+	for k, n := range secs {
+		if want := textutil.Elapsed(time.Duration(n) * time.Second); got[k] != want {
+			t.Errorf("%ds: the dashboard writes %q, every other page %q", n, got[k], want)
+		}
 	}
 }
 

@@ -123,57 +123,40 @@ func TestRunOwnerDestination(t *testing.T) {
 	}
 }
 
-// A background task in the live surfaces. It reaches them already — the runs
-// registry is kind-agnostic and a task is registered like any other run — but a
-// detached call is ONE tool call waiting on a backend, so it never reports a
-// round or a tool and had nothing on it that ever changed.
-
+// A background task in the live surfaces. A detached call is ONE tool call
+// waiting on a backend, so it never reports a round or a tool: what shows it
+// is moving is how long it has run, which the entry carries as when it
+// started and the page ticks. The status says what it is doing and never a
+// time, which faded off the end of the sentence and went stale between
+// fetches.
 func TestAProgresslessRunStillShowsItIsMoving(t *testing.T) {
-	// What the ribbon renders for a run, mirrored from the LiveProvider: kind,
-	// then whatever progress detail exists, then elapsed when there is none.
-	render := func(kind string, round int, lastTool string, started time.Time) string {
-		status := kind
-		if round > 0 {
-			status += " - round " + shortElapsed(0)
+	app := &OrchestrateApp{}
+	before := time.Now()
+	task := app.runsRegistry().Create("u", "a1", "", nil).Describe("task", "Renderer", "draw the map")
+	var entry LiveEntry
+	for _, e := range app.liveRuns() {
+		if e.ID == task.ID {
+			entry = e
 		}
-		if lastTool != "" {
-			status += " - " + lastTool
+	}
+	if entry.ID == "" {
+		t.Fatal("the task is not in the live feed")
+	}
+	if entry.Started.Before(before.Add(-time.Second)) || entry.Started.After(time.Now()) {
+		t.Errorf("the entry carries when the task started, for the page to tick: %v", entry.Started)
+	}
+	if entry.Status != "task" {
+		t.Errorf("the status says what it is doing and no time: %q", entry.Status)
+	}
+	for _, r := range app.Activity("u", "") {
+		if r.ID != task.ID {
+			continue
 		}
-		if round == 0 && lastTool == "" {
-			status += " - " + shortElapsed(time.Since(started))
+		if !r.Started.Equal(entry.Started) || !r.Ended.IsZero() {
+			t.Errorf("the activity row carries the same start and no end while it runs: %v, %v", r.Started, r.Ended)
 		}
-		return status
-	}
-
-	task := render("task", 0, "", time.Now().Add(-3*time.Minute))
-	if !strings.HasPrefix(task, "task - ") {
-		t.Fatalf("a task should carry elapsed: %q", task)
-	}
-	if task == "task" {
-		t.Error("a fifteen-minute render must not sit in the ribbon as a motionless word")
-	}
-	// A chat turn already has motion — rounds and tool names — so elapsed would
-	// just be noise on top of it.
-	chat := render("chat", 2, "web_search", time.Now().Add(-time.Minute))
-	// Counts the SEPARATOR, not the character. The separator used to be a
-	// middle dot, which nothing else could produce; a bare "-" is ordinary in
-	// a tool name (fetch-url, an MCP name) and would make this assertion pass
-	// or fail for a reason it is not testing.
-	if strings.Count(chat, " - ") != 2 {
-		t.Errorf("a run with real progress detail should not also get elapsed: %q", chat)
-	}
-}
-
-func TestShortElapsedReadsLikeAPerson(t *testing.T) {
-	for _, c := range []struct {
-		d    time.Duration
-		want string
-	}{
-		{45 * time.Second, "45s"},
-		{3 * time.Minute, "3m00s"},
-	} {
-		if got := shortElapsed(c.d); got != c.want {
-			t.Errorf("shortElapsed(%s) = %q, want %q", c.d, got, c.want)
+		if strings.ContainsAny(r.Activity, "0123456789") {
+			t.Errorf("a running row's status carries no time: %q", r.Activity)
 		}
 	}
 }

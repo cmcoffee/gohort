@@ -27,6 +27,10 @@ function lift(src, start, label) {
 var basics = fs.readFileSync(dir + '/10_basics.js', 'utf8');
 var panel = fs.readFileSync(dir + '/30_agent_loop_panel.js', 'utf8');
 var chat = fs.readFileSync(dir + '/20_chat_panel.js', 'utf8');
+var prelude = fs.readFileSync(dir + '/00_prelude.js', 'utf8');
+
+// The one duration format every page uses ("41s", "3m10s", "1h04m").
+eval(lift(prelude, 'function uiFmtElapsed(', 'uiFmtElapsed'));
 
 // ---- the live thinking line ------------------------------------------------
 
@@ -38,7 +42,7 @@ check('thinking with nothing counted yet says only that',
 check('seconds and an approximate token count once there are some',
   thinkingLabel(34200, 1200) === 'Thinking · 34s · ~1,200 tokens');
 check('past a minute it reads as minutes',
-  thinkingLabel(65000, 0) === 'Thinking · 1m 05s');
+  thinkingLabel(65000, 0) === 'Thinking · 1m05s');
 
 // The count shows only while it grows: a provider that keeps its thinking to
 // itself sent a fragment, and "~1 tokens" sat on the line for minutes. Once

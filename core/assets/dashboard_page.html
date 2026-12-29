@@ -344,6 +344,13 @@
     flex: 1 1 7rem; min-width: 0;
     overflow-wrap: anywhere; line-height: 1.35;
   }
+  /* How long: whole, never wrapped or cut, and it takes the push to the
+     right edge so the status follows it. */
+  .live-time {
+    flex: 0 0 auto; margin-left: auto; white-space: nowrap;
+    color: var(--text-mute, #8b949e); font-size: var(--fs-sm, 0.8rem); font-variant-numeric: tabular-nums; line-height: 1.35;
+  }
+  .live-time + .live-status { margin-left: 0; }
   .live-status {
     flex: 0 1 auto; min-width: 0; margin-left: auto; text-align: right;
     color: var(--text-mute, #8b949e); font-size: var(--fs-sm, 0.8rem);
@@ -596,8 +603,37 @@ function liveRow(it) {
   if (it.goto && /^\/(?!\/)/.test(String(it.goto))) attrs += ' data-goto="' + esc(it.goto) + '" data-goto-label="' + esc(it.goto_label || 'Go to it') + '"';
   var open = it.href ? '<a' + attrs + ' href="' + esc(it.href) + '">' : '<div' + attrs + '>';
   var html = open + tag + badge + '<span class="live-label">' + esc(label) + '</span>';
+  // How long, before the status and never inside it, ticking here while the
+  // work runs (liveTimes below).
+  var t0 = timeOf(it.started), t1 = timeOf(it.ended);
+  if (t0 && (it.state === 'running' || t1)) {
+    html += '<span class="live-time" data-start="' + t0 + '"' + (t1 ? ' data-end="' + t1 + '"' : '') + '>' + esc(liveTimeText(t0, t1, Date.now())) + '</span>';
+  }
   if (it.status) html += '<span class="live-status">' + esc(it.status) + '</span>';
   return html + (it.href ? '</a>' : '</div>');
+}
+// How long work ran, the way every gohort page writes it ("41s", "3m10s",
+// "1h04m": textutil.Elapsed, and uiFmtElapsed where the runtime is loaded,
+// which this page does not load). Finished work says "took ... · 12m ago",
+// with no seconds in the ago: a count ticking on finished work reads as work
+// still running.
+function timeOf(v) {
+  if (!v) return 0;
+  var t = new Date(v).getTime();
+  return t > 0 ? t : 0;
+}
+function fmtElapsed(secs) {
+  var s = Math.max(0, Math.floor(secs));
+  function two(n) { return (n < 10 ? '0' : '') + n; }
+  if (s < 60) return s + 's';
+  if (s < 3600) return Math.floor(s / 60) + 'm' + two(s % 60) + 's';
+  return Math.floor(s / 3600) + 'h' + two(Math.floor(s % 3600 / 60)) + 'm';
+}
+function liveTimeText(t0, t1, now) {
+  if (!t1) return fmtElapsed((now - t0) / 1000);
+  var m = Math.floor((now - t1) / 60000);
+  var ago = m < 1 ? 'just now' : m < 60 ? m + 'm ago' : m < 1440 ? Math.floor(m / 60) + 'h ago' : Math.floor(m / 1440) + 'd ago';
+  return 'took ' + fmtElapsed((t1 - t0) / 1000) + ' \u00b7 ' + ago;
 }
 function liveFigures(figs) {
   return (figs || []).map(function(f) { return esc(f.value) + ' ' + esc(f.label); }).join(' \u00b7 ');
@@ -784,6 +820,15 @@ if (!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)')
     }
   }, 100);
 }
+// The times tick each second, under reduced motion too: they are what the
+// row says, not decoration. In place, on the text node, as the spinner.
+setInterval(function() {
+  var marks = document.querySelectorAll('.live-time[data-start]'), now = Date.now();
+  for (var i = 0; i < marks.length; i++) {
+    var m = marks[i], text = liveTimeText(Number(m.getAttribute('data-start')), Number(m.getAttribute('data-end') || 0), now);
+    if (m.firstChild && m.firstChild.nodeValue !== text) m.firstChild.nodeValue = text;
+  }
+}, 1000);
 // The masthead builds itself once, then hands its squares to the heartbeat.
 setTimeout(function() { document.getElementById('logo').classList.remove('play'); }, 1800);
 document.querySelectorAll('.card.live[data-live]').forEach(startLive);

@@ -328,11 +328,12 @@ var staticCutFadeFor func(*http.Request) bool
 // RegisterStaticCutFade installs the check for which viewers get the static cut
 // fade. Call once at startup.
 //
-// The static fade (runtime.css, html[data-cut-fade="static"]) holds the same
-// mask on the ordinary clock instead of each element's own scroll timeline, so
-// a page with thousands of cut elements makes no scroll timelines at all. The
-// cost is that text which fits is faded at its end too, since nothing tells
-// the two apart without the scroll range.
+// The static cut (runtime.css, html[data-cut-fade="static"]) gives no element
+// a scroll timeline of its own, so a page with thousands of cut elements makes
+// none at all. Without the scroll range nothing tells cut text from text that
+// fits, so it does not fade either: cut text ends at the edge, with no
+// ellipsis. A mask held on the ordinary clock dimmed the end of every badge,
+// name and title that fit.
 func RegisterStaticCutFade(fn func(*http.Request) bool) { staticCutFadeFor = fn }
 
 func staticCutFade(r *http.Request) bool {

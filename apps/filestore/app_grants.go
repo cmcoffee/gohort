@@ -28,6 +28,7 @@ import (
 	"github.com/cmcoffee/gohort/core/bgrun"
 	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/pathhold"
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // AppGrant is one app's access to one store.
@@ -378,7 +379,7 @@ func keepAlive(ctx context.Context, line, dir string) (stop func()) {
 			case <-ctx.Done():
 				return
 			case <-tick.C:
-				act.Note(fmt.Sprintf("%s (%s)", line, time.Since(start).Round(time.Second)))
+				act.Note(fmt.Sprintf("%s (%s)", line, textutil.Elapsed(time.Since(start))))
 			}
 		}
 	}()

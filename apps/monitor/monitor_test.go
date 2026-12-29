@@ -190,3 +190,30 @@ func TestAFollowedJobIsACardOverATimeline(t *testing.T) {
 		t.Errorf("a step's parts: %v", roles)
 	}
 }
+
+// How long each piece of work has run is a column of its own, before the
+// status and never inside it: a time at the end of a status line was the part
+// a narrow cell faded off. The trace's steps say theirs the same way.
+func TestTheTimeIsAColumnBeforeTheStatus(t *testing.T) {
+	for name, table := range map[string]ui.Table{"monitor": monitorTable("/monitor/api/activity"), "trace": traceTable("/trace"),
+		"focused": focusCard(monitorTable("/monitor/api/activity"))} {
+		timeAt, statusAt := -1, -1
+		for i, c := range table.Columns {
+			if c.Type == "time" {
+				timeAt = i
+				if c.Field != "started" || c.End != "ended" {
+					t.Errorf("%s: the time column reads started and ended, got %q and %q", name, c.Field, c.End)
+				}
+			}
+			if c.Field == "status" || c.Field == "state" {
+				statusAt = i
+			}
+		}
+		if timeAt < 0 {
+			t.Errorf("%s has no time column", name)
+		}
+		if name == "monitor" && (statusAt < 0 || timeAt > statusAt) {
+			t.Errorf("%s: the time comes before the status (time %d, status %d)", name, timeAt, statusAt)
+		}
+	}
+}

@@ -261,7 +261,7 @@ func (T *OrchestrateApp) WaitingApprovals(r *http.Request) (string, []LiveEntry)
 		}
 		who, detail := approvalDisplay(udb, user, a)
 		out = append(out, LiveEntry{ID: "approval-" + a.ID, App: who, Label: detail,
-			Status: "asked " + shortElapsed(time.Since(a.Requested)) + " ago", Href: approvalsLink()})
+			Status: "asked " + textutil.Elapsed(time.Since(a.Requested)) + " ago", Href: approvalsLink()})
 		at = append(at, a.Requested)
 	}
 	// Newest first, the order Running now keeps.

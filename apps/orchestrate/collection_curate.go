@@ -27,6 +27,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/activity"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // curateOutcomeKept is how long a finished run's outcome stays readable, so a
@@ -215,9 +216,9 @@ func (run *curateRun) status() map[string]any {
 		if run.counted {
 			line += " - " + strings.TrimPrefix(added, ", ")
 		}
-		return map[string]any{"progress": line + " - " + curateElapsed(time.Since(run.started))}
+		return map[string]any{"progress": line + " - " + textutil.Elapsed(time.Since(run.started))}
 	}
-	took := curateElapsed(run.ended.Sub(run.started))
+	took := textutil.Elapsed(run.ended.Sub(run.started))
 	switch {
 	case run.stopRequested:
 		return map[string]any{"outcome": "Stopped after " + took + added + "."}
@@ -231,21 +232,12 @@ func (run *curateRun) status() map[string]any {
 	return map[string]any{"outcome": out}
 }
 
-// curateElapsed is "41s" or "3m 05s".
-func curateElapsed(d time.Duration) string {
-	s := int(d.Round(time.Second) / time.Second)
-	if s < 60 {
-		return fmt.Sprintf("%ds", s)
-	}
-	return fmt.Sprintf("%dm %02ds", s/60, s%60)
-}
-
 // curateLimit is a run's time limit in words: "10 minutes".
 func curateLimit(d time.Duration) string {
 	if m := int(d / time.Minute); m >= 1 && d%time.Minute == 0 {
 		return fmt.Sprintf("%d minute%s", m, plural(m))
 	}
-	return curateElapsed(d)
+	return textutil.Elapsed(d)
 }
 
 // curateCut keeps the first n characters of a reply, on one line, marked when

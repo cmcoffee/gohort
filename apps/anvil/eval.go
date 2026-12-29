@@ -480,7 +480,7 @@ func (T *Anvil) runEval(ctx context.Context, run evalRunner, user string, s eval
 			r.Stopped = true
 			break
 		}
-		st.set(fmt.Sprintf("Task %d of %d: %s - %d passed so far - %s", i+1, len(tasks), task.Title, r.Passed, time.Since(r.Started).Round(time.Second)))
+		st.set(fmt.Sprintf("Task %d of %d: %s - %d passed so far - %s", i+1, len(tasks), task.Title, r.Passed, textutil.Elapsed(time.Since(r.Started))))
 		res := T.evalOne(ctx, run, user, r.ID, task, s, filepath.Join(base, task.Name))
 		if ctx.Err() != nil {
 			r.Stopped = true

@@ -63,4 +63,10 @@ func TestAMarkedViewerGetsTheStaticCutFade(t *testing.T) {
 	if !strings.Contains(runtimeCSS, `html[data-cut-fade="static"] * { animation-timeline: auto !important; }`) {
 		t.Error("the stylesheet has no static cut fade")
 	}
+	// And it does not fade: with no scroll range nothing tells cut text from
+	// text that fits, and a held mask dimmed every badge, name and title that
+	// fit. The fades read their mask from these, so none is drawn.
+	if !strings.Contains(runtimeCSS, `html[data-cut-fade="static"] { --ui-fade-x: none; --ui-fade-y: none; }`) {
+		t.Error("the static cut still fades text, cut or not")
+	}
 }

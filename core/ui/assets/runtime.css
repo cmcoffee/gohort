@@ -17,11 +17,15 @@
 }
 @keyframes ui-cut-fade-x { from, to { -webkit-mask-image: var(--ui-fade-x); mask-image: var(--ui-fade-x); } }
 @keyframes ui-cut-fade-y { from, to { -webkit-mask: var(--ui-fade-y); mask: var(--ui-fade-y); } }
-/* The static cut fade (ui.RegisterStaticCutFade): the same keyframes on the
- * ordinary clock. With no duration and a fill of both, the mask simply holds,
- * and no element gets a scroll timeline of its own. Text that fits fades at
- * its end too. !important so it also reaches the fades set inline by script. */
+/* The static cut (ui.RegisterStaticCutFade): no element gets a scroll timeline
+ * of its own, so a page with thousands of cut elements makes none. Without one
+ * nothing tells text that is cut from text that fits, and a mask held on the
+ * ordinary clock faded both: a badge, a name, a page title that fit, each with
+ * its last letters dimmed. So here nothing fades: cut text ends at the edge,
+ * still with no ellipsis, and text that fits reads whole. !important so it
+ * also reaches the fades set inline by script. */
 html[data-cut-fade="static"] * { animation-timeline: auto !important; }
+html[data-cut-fade="static"] { --ui-fade-x: none; --ui-fade-y: none; }
 
 * { box-sizing: border-box; }
 html, body {
@@ -653,6 +657,10 @@ select:-webkit-autofill {
   flex: 0 1 auto; min-width: 0; margin-left: auto; padding-left: 0.5rem;
   white-space: nowrap; overflow: hidden; text-overflow: clip; animation: ui-cut-fade-x linear both; animation-timeline: scroll(self inline); max-width: 40%;
 }
+/* The time on a live row takes the push to the right edge, and the status
+   follows it rather than pushing on its own. */
+.ui-live-item > .ui-time { margin-left: auto; padding-left: 0.5rem; font-size: var(--fs-2xs); color: var(--text-mute); }
+.ui-live-item > .ui-time + .ui-live-status { margin-left: 0; }
 /* Stop control on a live row. Only rendered when the entry declares a cancel
    endpoint, so it never appears on work that cannot be stopped. Muted until
    hovered: it sits in a menu people open to READ, and a row that shouts "Stop"
@@ -1445,6 +1453,12 @@ select:-webkit-autofill {
 .ui-table-band.is-folded > .ui-table-group { border-bottom: none; margin-bottom: 0; padding-bottom: 0.6rem; }
 .ui-table-cell { min-width: 0; overflow: hidden; text-overflow: clip; animation: ui-cut-fade-x linear both; animation-timeline: scroll(self inline); white-space: nowrap; font-size: var(--fs-lg); }
 .ui-table-cell.mute { color: var(--text-mute); font-size: var(--fs-xs); }
+/* How long work has run (uiTimeMark): a mark that never shrinks, wraps or
+ * fades. A time at the end of a status line was the part the fade took; this
+ * one sits before the status, whole, wherever it is drawn. */
+.ui-time { display: inline-flex; align-items: baseline; gap: 0.3rem; flex: 0 0 auto; white-space: nowrap; font-variant-numeric: tabular-nums; }
+.ui-time-spin { color: var(--accent); font-family: ui-monospace, Menlo, Consolas, monospace; }
+.ui-table-cell.ui-table-time { flex: 0 0 auto; overflow: visible; animation: none; -webkit-mask-image: none; mask-image: none; }
 /* The second line exists for the text that says what a row IS (a
  * description, a summary), so it wraps to two lines before it is cut, rather
  * than ellipsizing at one. The full text stays in the cell's title. */

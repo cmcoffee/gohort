@@ -20,8 +20,9 @@ type LiveSession[T any] struct {
 	Cancel  context.CancelFunc
 	Events  []T
 	Done    bool
-	Status  string // Last status message for live view
-	Spawned bool   // True if spawned by a parent session. Cannot be cancelled directly -- cancel the parent instead.
+	Status  string    // Last status message for live view
+	Started time.Time // When Register made it, for how long it has run (LiveEntry.Started)
+	Spawned bool      // True if spawned by a parent session. Cannot be cancelled directly -- cancel the parent instead.
 	// Restoring is true for a session that was rehydrated from the
 	// persistent queue on startup but whose work goroutine has not yet
 	// begun. A race between restore and a stale browser cancel (e.g. a
@@ -64,7 +65,7 @@ func NewLiveSessionMap[T any](maxConcurrent int) *LiveSessionMap[T] {
 func (m *LiveSessionMap[T]) Register(id, label string, cancel context.CancelFunc) *LiveSession[T] {
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	s := &LiveSession[T]{ID: id, Label: label, Cancel: cancel}
+	s := &LiveSession[T]{ID: id, Label: label, Cancel: cancel, Started: time.Now()}
 	m.sessions[id] = s
 	LiveChanged()
 	return s
@@ -342,7 +343,7 @@ func (m *LiveSessionMap[T]) ActiveSessions() []LiveEntry {
 	var entries []LiveEntry
 	for _, s := range m.sessions {
 		if !s.Done && !queuedIDs[s.ID] {
-			entries = append(entries, LiveEntry{ID: s.ID, Label: s.Label, Status: s.Status, Spawned: s.Spawned, Owner: s.Owner})
+			entries = append(entries, LiveEntry{ID: s.ID, Label: s.Label, Status: s.Status, Spawned: s.Spawned, Owner: s.Owner, Started: s.Started})
 		}
 	}
 	return entries

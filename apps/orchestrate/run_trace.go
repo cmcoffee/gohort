@@ -187,12 +187,16 @@ func traceCut(s string) string {
 
 // consoleTraceRow is one line of the Monitor's Trace view.
 type consoleTraceRow struct {
-	Step   string `json:"step"`             // the tool, or what kind of line this is
-	State  string `json:"state"`            // running | done | failed | said | note, or the run's own status on its header
-	Time   string `json:"time,omitempty"`   // how long a call took, or has been going
-	Detail string `json:"detail,omitempty"` // the call's arguments, the words, the note
-	Result string `json:"result,omitempty"` // the start of a finished call's output, or its error
-	ID     string `json:"_id"`
+	Step  string `json:"step"`  // the tool, or what kind of line this is
+	State string `json:"state"` // running | done | failed | said | note, or the run's own status on its header
+	// Started and Ended: when a call (or, on the header, the run) began
+	// and finished, zero while it runs. The view shows how long from them,
+	// ticking while it runs, and when it ended: its Time column.
+	Started time.Time `json:"started,omitzero"`
+	Ended   time.Time `json:"ended,omitzero"`
+	Detail  string    `json:"detail,omitempty"` // the call's arguments, the words, the note
+	Result  string    `json:"result,omitempty"` // the start of a finished call's output, or its error
+	ID      string    `json:"_id"`
 }
 
 // handleConsoleTrace serves one run's live trace, and its sub-agents', for
@@ -216,11 +220,10 @@ func (T *OrchestrateApp) handleConsoleTrace(c *jsonapi.Call) (any, error) {
 // traceRows builds the Trace view from a run (snaps[0]) and its sub-agents.
 func traceRows(reg *RunRegistry, snaps []RunSnapshot, now time.Time) []consoleTraceRow {
 	root := snaps[0]
-	head := consoleTraceRow{Step: firstNonEmpty(root.AgentName, root.AgentID), State: root.Status, Detail: root.Label, ID: root.ID}
-	if root.Status == RunStatusRunning {
-		head.Time = shortElapsed(now.Sub(root.StartedAt))
-	} else {
-		head.Time = "took " + shortElapsed(root.EndedAt.Sub(root.StartedAt))
+	head := consoleTraceRow{Step: firstNonEmpty(root.AgentName, root.AgentID), State: root.Status, Detail: root.Label, ID: root.ID,
+		Started: root.StartedAt}
+	if root.Status != RunStatusRunning {
+		head.Ended = root.EndedAt
 	}
 	type step struct {
 		runTraceStep
@@ -253,13 +256,14 @@ func traceRows(reg *RunRegistry, snaps []RunSnapshot, now time.Time) []consoleTr
 		switch s.Kind {
 		case traceTool:
 			row.Step = s.Name
+			row.Started, row.Ended = s.At, s.Ended
 			switch {
 			case s.Ended.IsZero():
-				row.State, row.Time = "running", shortElapsed(now.Sub(s.At))
+				row.State = "running"
 			case s.Err != "":
-				row.State, row.Time, row.Result = "failed", "took "+shortElapsed(s.Ended.Sub(s.At)), s.Err
+				row.State, row.Result = "failed", s.Err
 			default:
-				row.State, row.Time, row.Result = "done", "took "+shortElapsed(s.Ended.Sub(s.At)), s.Result
+				row.State, row.Result = "done", s.Result
 			}
 		case traceSaid:
 			row.Step, row.State = "said", traceSaid

@@ -3255,6 +3255,85 @@
   }
   window.uiLoading = uiLoading;
 
+  // uiFmtElapsed(secs) - how long work ran or has been running, the one way
+  // gohort writes it: "41s", "3m10s", "1h04m". The server writes the same
+  // (textutil.Elapsed), so a time a page ticks and a time it was sent never
+  // read differently side by side.
+  function uiFmtElapsed(secs) {
+    var s = Math.max(0, Math.floor(Number(secs) || 0));
+    function two(n) { return (n < 10 ? '0' : '') + n; }
+    if (s < 60) return s + 's';
+    if (s < 3600) return Math.floor(s / 60) + 'm' + two(s % 60) + 's';
+    return Math.floor(s / 3600) + 'h' + two(Math.floor(s % 3600 / 60)) + 'm';
+  }
+  window.uiFmtElapsed = uiFmtElapsed;
+
+  // uiTimeMark(start, end) - how long a piece of work has run, as a mark of
+  // its own that never shrinks or fades. A time at the end of a status line
+  // was the part faded off, and a time the server wrote went stale between
+  // fetches; this one is ticked here, from when the work started. Running (no
+  // end): a spinner and the elapsed time. Finished: "took 3m10s · 12m ago".
+  // start and end are ISO times or epoch milliseconds; with no usable start
+  // the mark is empty. Hover gives the clock times.
+  //
+  // One shared ticker drives every mark on the page and stops itself when the
+  // last is gone. Text changes on its own node, in place: a row that is a
+  // link keeps its clicks (WebKit drops a click on text that was replaced).
+  var timeTicker = null;
+  function timeOf(v) {
+    if (v == null || v === '') return 0;
+    var t = typeof v === 'number' ? v : new Date(v).getTime();
+    return t > 0 ? t : 0; // Go's zero time is before the epoch: unknown
+  }
+  // Finished work's "ago" has no seconds: a count ticking every second on
+  // something that is over reads as something still running.
+  function timeAgo(ms) {
+    var m = Math.floor(ms / 60000);
+    if (m < 1) return 'just now';
+    if (m < 60) return m + 'm ago';
+    if (m < 1440) return Math.floor(m / 60) + 'h ago';
+    return Math.floor(m / 1440) + 'd ago';
+  }
+  function setTimeText(node, text) { if (node.nodeValue !== text) node.nodeValue = text; }
+  function paintTime(m, now) {
+    if (m.__uiT1) {
+      setTimeText(m.__uiText, 'took ' + uiFmtElapsed((m.__uiT1 - m.__uiT0) / 1000) + ' \u00b7 ' + timeAgo(now - m.__uiT1));
+      return;
+    }
+    setTimeText(m.__uiSpin, LOADING_FRAMES.charAt(Math.floor(now / 100) % LOADING_FRAMES.length));
+    setTimeText(m.__uiText, uiFmtElapsed((now - m.__uiT0) / 1000));
+  }
+  function tickTimes() {
+    var marks = document.querySelectorAll('.ui-time');
+    if (!marks.length) { clearInterval(timeTicker); timeTicker = null; return; }
+    var now = Date.now();
+    for (var i = 0; i < marks.length; i++) {
+      if (marks[i].__uiT0) paintTime(marks[i], now);
+    }
+  }
+  function uiTimeMark(start, end) {
+    var t0 = timeOf(start), t1 = timeOf(end);
+    var mark = el('span', {class: 'ui-time' + (t1 ? ' done' : ' running')});
+    if (!t0) return mark;
+    if (t1 && t1 < t0) t1 = t0;
+    mark.__uiT0 = t0;
+    mark.__uiT1 = t1;
+    mark.__uiText = document.createTextNode('');
+    if (!t1) {
+      mark.__uiSpin = document.createTextNode('');
+      mark.appendChild(el('span', {class: 'ui-time-spin', 'aria-hidden': 'true'}, [mark.__uiSpin]));
+    }
+    mark.appendChild(mark.__uiText);
+    var clock = function(t) { return new Date(t).toLocaleTimeString([], {hour: 'numeric', minute: '2-digit', second: '2-digit'}); };
+    mark.title = 'Started ' + clock(t0) + (t1 ? ', ended ' + clock(t1) : '');
+    paintTime(mark, Date.now());
+    // Running marks spin every frame; finished ones only refresh their
+    // "ago", which the same ticker does while any mark is on the page.
+    if (!timeTicker) timeTicker = setInterval(tickTimes, 100);
+    return mark;
+  }
+  window.uiTimeMark = uiTimeMark;
+
   // uiImagePaste(textarea, uploadURL) — pictures into a markdown textarea.
   // Paste a screenshot or drop an image file and it uploads (POST multipart
   // "file" to uploadURL, which answers {markdown}) and lands as markdown where

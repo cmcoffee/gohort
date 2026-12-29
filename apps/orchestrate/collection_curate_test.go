@@ -180,14 +180,11 @@ func TestCurateTimesReadAsWords(t *testing.T) {
 	for d, want := range map[time.Duration]string{
 		10 * time.Minute: "10 minutes",
 		time.Minute:      "1 minute",
-		90 * time.Second: "1m 30s",
+		90 * time.Second: "1m30s",
 	} {
 		if got := curateLimit(d); got != want {
 			t.Errorf("curateLimit(%s) = %q, want %q", d, got, want)
 		}
-	}
-	if got := curateElapsed(41 * time.Second); got != "41s" {
-		t.Errorf("curateElapsed(41s) = %q", got)
 	}
 }
 

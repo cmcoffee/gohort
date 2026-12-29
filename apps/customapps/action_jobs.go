@@ -30,6 +30,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/textutil"
 	"github.com/cmcoffee/gohort/tools/appscript"
 )
 
@@ -109,11 +110,7 @@ func (j *actionJob) status() map[string]any {
 }
 
 func sinceShort(t time.Time) string {
-	d := time.Since(t).Round(time.Second)
-	if d < time.Minute {
-		return d.String()
-	}
-	return d.Truncate(time.Second).String()
+	return textutil.Elapsed(time.Since(t))
 }
 
 // actionJobs holds the running and recently ended jobs, by id and by the
@@ -307,7 +304,8 @@ func (T *CustomApps) liveAppWork() []LiveEntry {
 			ID:        "app-" + j.id,
 			Label:     label,
 			App:       name,
-			Status:    j.work.Kind + " - " + sinceShort(j.started),
+			Status:    j.work.Kind,
+			Started:   j.started,
 			Owner:     j.work.UID,
 			Path:      T.WebPath(),
 			URL:       "/monitor?task=" + url.QueryEscape("app-"+j.id),

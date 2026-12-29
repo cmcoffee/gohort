@@ -36,7 +36,7 @@ func signedIn(t *testing.T, target, user string) *http.Request {
 func TestRunningFirstThenFinishedNewestFirst(t *testing.T) {
 	now := time.Now()
 	agents := []orchestrate.ActivityRow{
-		{Agent: "helper", ID: "run-1", Running: true, Cancellable: true, Activity: "● running: 12s", Goto: "/orchestrate/?agent=h"},
+		{Agent: "helper", ID: "run-1", Running: true, Cancellable: true, Activity: "running, round 2", Goto: "/orchestrate/?agent=h"},
 		{Agent: "↳ sub", ID: "run-2", Running: true},
 		{Agent: "old", ID: "run-0", Activity: "completed 5 minutes ago", Ended: now.Add(-5 * time.Minute), State: "completed"},
 	}
@@ -95,8 +95,10 @@ func TestRunningFirstThenFinishedNewestFirst(t *testing.T) {
 	if r := byID["job-2"]; r.Doing != "my topic" {
 		t.Errorf("the viewer's own app work shows what it is: %+v", r)
 	}
-	if r := byID["job-0"]; r.Running || r.Status != "ended 1 minute ago: took about 3m00s" {
-		t.Errorf("finished app work says when it ended: %+v", r)
+	// Finished app work says it ended and carries when it ran, for the Time
+	// column: no time inside the status, where it was faded off the end.
+	if r := byID["job-0"]; r.Running || r.Status != "ended" || r.Ended.Sub(r.Started) != 3*time.Minute {
+		t.Errorf("finished app work says it ended and how long it ran: %+v", r)
 	}
 	// How each stands, for the focused view's badge: a run's own status, an
 	// app's work running or (all it can say) ended.
@@ -183,23 +185,23 @@ func TestTheDashboardGetsTheLastFinished(t *testing.T) {
 	}
 	rows := []monitorRow{
 		{ID: "run-1", Name: "helper", Run: true, Running: true},
-		{ID: "run-0", Name: "helper", Run: true, Status: "completed 1m0s ago", ended: now.Add(-time.Minute), gotoURL: "/orchestrate/?agent=h"},
+		{ID: "run-0", Name: "helper", Run: true, Status: "completed 1m0s ago", Ended: now.Add(-time.Minute), gotoURL: "/orchestrate/?agent=h"},
 	}
 	if got := lastFinished(rows, 5); len(got) != 1 || got[0].ID != "run-0" || got[0].Href != runLinkPrefix+"run-0" || got[0].Label != "helper" || got[0].Goto != "/orchestrate/?agent=h" {
 		t.Errorf("only the finished run, opening its own row, its agent to go to: %+v", got)
 	}
 	// Finished app work goes to the app's home, where the viewer may reach it.
 	w := seenWork{since: now.Add(-time.Hour), ended: now.Add(-time.Minute)}
-	if r := endedRow(LiveEntry{ID: "j", App: "Blogger", Path: "/blogger", Href: "/blogger/live?id=j"}, w, now); r.gotoURL != "/blogger/" {
+	if r := endedRow(LiveEntry{ID: "j", App: "Blogger", Path: "/blogger", Href: "/blogger/live?id=j"}, w); r.gotoURL != "/blogger/" {
 		t.Errorf("an app's finished work: %+v", r)
 	}
-	if r := endedRow(LiveEntry{ID: "j", App: "Blogger", Path: "/blogger"}, w, now); r.gotoURL != "" {
+	if r := endedRow(LiveEntry{ID: "j", App: "Blogger", Path: "/blogger"}, w); r.gotoURL != "" {
 		t.Errorf("an app the viewer cannot reach: %+v", r)
 	}
 	// An app's job with a view of its own: the dashboard opens that, and Go
 	// to leaves for the app (its Goto, kept for its owner).
 	job := seenWork{entry: LiveEntry{ID: "app-1", URL: taskLinkPrefix + "app-1"}, since: now.Add(-time.Hour), ended: now.Add(-time.Minute)}
-	r := endedRow(LiveEntry{ID: "app-1", App: "Case prep", Path: "/apps", Href: "/apps/prep/", Goto: "/apps/prep/"}, job, now)
+	r := endedRow(LiveEntry{ID: "app-1", App: "Case prep", Path: "/apps", Href: "/apps/prep/", Goto: "/apps/prep/"}, job)
 	if r.gotoURL != "/apps/prep/" || r.taskURL != taskLinkPrefix+"app-1" {
 		t.Errorf("an app's finished job: %+v", r)
 	}
@@ -233,7 +235,7 @@ func TestTheTaskViewListsThatWorkAlone(t *testing.T) {
 		}
 		return rows
 	}
-	if rows := ask("app-9"); len(rows) != 1 || rows[0].ID != "app-9" || rows[0].ended.IsZero() {
+	if rows := ask("app-9"); len(rows) != 1 || rows[0].ID != "app-9" || rows[0].Ended.IsZero() {
 		t.Errorf("the task followed: %+v", rows)
 	}
 	if rows := ask("nothing-here"); len(rows) != 0 {
@@ -270,5 +272,28 @@ func TestOtherPeoplesWorkIsListedMasked(t *testing.T) {
 	}
 	if r := byID["mine"]; r.Doing != "my question" || !r.You {
 		t.Errorf("the viewer's own work: %+v", r)
+	}
+}
+
+// A running app's row counts from when the work says it started, not from
+// when the Monitor first saw it: a page opened on work already minutes in
+// said it had just begun. Work that does not say counts from first seen.
+func TestARunningRowCountsFromTheWorksOwnStart(t *testing.T) {
+	now := time.Now()
+	began := now.Add(-7 * time.Minute)
+	var l workLog
+	l.observe([]LiveEntry{{ID: "says", App: "Scribe", Started: began}, {ID: "quiet", App: "Notes"}}, now)
+	if got := l.since("says", now); !got.Equal(began) {
+		t.Errorf("work that says when it started: since %v, want %v", got, began)
+	}
+	if got := l.since("quiet", now); !got.Equal(now) {
+		t.Errorf("work that does not say counts from first seen: %v", got)
+	}
+	row := liveRow(LiveEntry{ID: "says", App: "Scribe", Status: "writing section 2"}, "", began)
+	if !row.Started.Equal(began) || row.Status != "running, writing section 2" {
+		t.Errorf("the row carries the start and a status with no time: %+v", row)
+	}
+	if q := liveRow(LiveEntry{ID: "q", App: "Scribe", Queued: true}, "", began); !q.Started.IsZero() {
+		t.Errorf("queued work has not started: %+v", q)
 	}
 }

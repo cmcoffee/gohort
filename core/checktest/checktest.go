@@ -22,6 +22,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/decide"
 	"github.com/cmcoffee/gohort/core/llmcalls"
+	"github.com/cmcoffee/gohort/core/textutil"
 )
 
 // Case is one test of a check: what it is given (Input, in the check's own
@@ -270,7 +271,7 @@ func Run(ctx context.Context, models []Model, only ...string) RunReport {
 			return
 		}
 		said = time.Now()
-		ReportMaintenanceProgress(ctx, fmt.Sprintf("%d of %d cases - %s", done, len(jobs), time.Since(rep.At).Round(time.Second)))
+		ReportMaintenanceProgress(ctx, fmt.Sprintf("%d of %d cases - %s", done, len(jobs), textutil.Elapsed(time.Since(rep.At))))
 	}
 	progress(0)
 	for i, j := range jobs {

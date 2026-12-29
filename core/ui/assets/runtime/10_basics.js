@@ -197,13 +197,11 @@
   }
 
   // statsSeconds formats a duration in ms for a stats line: "18.7s" under a
-  // minute, "2m 05s" past it.
+  // minute, then the one format every page uses ("2m05s", uiFmtElapsed).
   function statsSeconds(ms) {
     var s = (Number(ms) || 0) / 1000;
     if (s < 60) return s.toFixed(1) + 's';
-    var whole = Math.round(s);
-    var rem = whole % 60;
-    return Math.floor(whole / 60) + 'm ' + (rem < 10 ? '0' : '') + rem + 's';
+    return uiFmtElapsed(Math.round(s));
   }
 
   // thinkingLabel is the live line beside a reply's thinking dots:
@@ -213,8 +211,7 @@
   function thinkingLabel(ms, tokens) {
     var secs = Math.floor((Number(ms) || 0) / 1000);
     var out = 'Thinking';
-    if (secs >= 60) out += ' · ' + Math.floor(secs / 60) + 'm ' + (secs % 60 < 10 ? '0' : '') + (secs % 60) + 's';
-    else if (secs >= 1) out += ' · ' + secs + 's';
+    if (secs >= 1) out += ' · ' + uiFmtElapsed(secs);
     if (tokens > 0) out += ' · ~' + Number(tokens).toLocaleString() + ' tokens';
     return out;
   }
@@ -833,6 +830,14 @@
           }
           if (col.type === 'dot') {
             cellHost(col).appendChild(renderDotCell(col, v));
+            return;
+          }
+          if (col.type === 'time') {
+            // How long the work has run, as a mark of its own (uiTimeMark),
+            // ticking here while it runs.
+            var tc = el('div', {class: 'ui-table-cell ui-table-time' + (col.mute ? ' mute' : '')});
+            tc.appendChild(uiTimeMark(v, col.end ? lookup(rec, col.end) : null));
+            cellHost(col).appendChild(tc);
             return;
           }
           if (col.type === 'image') {

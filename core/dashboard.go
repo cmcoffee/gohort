@@ -700,6 +700,10 @@ type liveRow struct {
 	GotoLabel string `json:"goto_label,omitempty"`
 	// You: the viewer started this work (LiveEntry.You), for the badge.
 	You bool `json:"you,omitempty"`
+	// Started and Ended: how long the work ran, which the page ticks while
+	// it runs and shows before the status, never inside it.
+	Started time.Time `json:"started,omitzero"`
+	Ended   time.Time `json:"ended,omitzero"`
 }
 
 // LiveDetailsNote is said under every list of running work: everyone sees
@@ -757,6 +761,12 @@ func (d dashboardHost) handleRunning(w http.ResponseWriter, r *http.Request) {
 			row.State = "queued"
 			queued++
 		} else {
+			// Since it started, as the work says, else since it was
+			// first seen running.
+			row.Started = e.Started
+			if row.Started.IsZero() {
+				row.Started = seen[e.ID]
+			}
 			running++
 		}
 		v.Rows = append(v.Rows, row)
@@ -774,7 +784,8 @@ func (d dashboardHost) handleRunning(w http.ResponseWriter, r *http.Request) {
 		}
 		kept++
 		label := chooseStr(e.Label, "Untitled")
-		row := liveRow{ID: e.ID, Label: label, Status: e.Status, Tag: e.App, Href: chooseStr(e.Href, "/monitor"), State: "ended", Panel: label, You: e.You}
+		row := liveRow{ID: e.ID, Label: label, Status: e.Status, Tag: e.App, Href: chooseStr(e.Href, "/monitor"), State: "ended", Panel: label, You: e.You,
+			Started: e.Started, Ended: e.Ended}
 		row.Goto, row.GotoLabel = liveGoto(e)
 		v.Rows = append(v.Rows, row)
 	}

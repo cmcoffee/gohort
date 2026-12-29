@@ -68,6 +68,13 @@ type LiveEntry struct {
 	// The APP resolves the path — core/ui only learns that an entry declares
 	// one, and posts to it.
 	CancelURL string `json:"cancel_url,omitempty"`
+	// Started is when the work began, and Ended when it finished (zero while
+	// it runs). The page shows how long from these, as its own mark ticking
+	// in the browser, so Status never carries a time: a time inside a
+	// sentence was faded off the end of it and went stale between fetches.
+	// Zero Started is work that does not know; it shows no time.
+	Started time.Time `json:"started,omitzero"`
+	Ended   time.Time `json:"ended,omitzero"`
 	// Owner is the user whose work this is. Never serialized — it exists so
 	// /api/live can decide whether THIS viewer may see the entry's Label,
 	// which for most providers is user content (the chat message, the
