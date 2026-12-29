@@ -159,6 +159,16 @@ type notesCopy struct {
 	ledger string
 }
 
+// writesLedger reports whether a section write is itself a list of items by
+// id, where c says such a list goes elsewhere.
+func (c notesCopy) writesLedger(section, text string) bool {
+	if c.ledger == "" || strings.TrimSpace(text) == "" {
+		return false
+	}
+	_, ok := notes.LedgerSection("## " + section + "\n" + text)
+	return ok
+}
+
 // ledgerAdvice is c's word on a refused write's largest section, when it is
 // a ledger; "" otherwise.
 func (c notesCopy) ledgerAdvice(text string) string {
@@ -342,7 +352,13 @@ func notesWriteHandler(db Database, ns, seed string, c notesCopy, limit int) fun
 			// in the notes panel is refused instead, and so is a write the
 			// condensing could not fit.
 			condensed := ""
-			if n := len([]rune(next)); n > limit && !notesWrittenByPerson(ctx) {
+			ledger := c.writesLedger(section, text)
+			if n := len([]rune(next)); n > limit && ledger {
+				// A list of ids growing past the limit is not condensed around:
+				// that would shorten the playbook to make room for the ledger.
+				// Refused, the agent is told where such a list goes.
+				Log("[notes] %s: %q is a list of ids over the limit; refused rather than condensing the rest", ns, section)
+			} else if n > limit && !notesWrittenByPerson(ctx) {
 				if fitted, said, err := fitNotesAround(ctx, next, section, text, limit); err == nil {
 					next, condensed = fitted, said
 				} else {
@@ -357,7 +373,11 @@ func notesWriteHandler(db Database, ns, seed string, c notesCopy, limit int) fun
 				if advice := notes.OverCapAdvice(next); advice != "" {
 					msg += " " + advice
 				}
-				msg += c.ledgerAdvice(next)
+				if ledger {
+					msg += " " + fmt.Sprintf(c.ledger, section)
+				} else {
+					msg += c.ledgerAdvice(next)
+				}
 				return "", fmt.Errorf("%s This block injects into every turn, so it must stay compact", msg)
 			}
 			if _, over := notes.SaveOperatingNotesWithin(db, ns, next, limit); over {

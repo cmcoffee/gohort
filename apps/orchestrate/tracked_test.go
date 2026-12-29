@@ -241,3 +241,43 @@ func TestARefusedTaskNoteSendsItsLedgerToTrack(t *testing.T) {
 		t.Errorf("the agent-wide notes were sent to track: %s", out)
 	}
 }
+
+// An agent's section write that is itself a list of ids, over the task notes'
+// limit, is refused without condensing the rest around it, and the refusal
+// names it even when it is not the largest section; any other section over
+// the limit is still condensed to fit.
+func TestALedgerSectionIsNotCondensedAround(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	ns := "task:standing:alice:n"
+	playbook := "## PLAYBOOK\n" + strings.Repeat("Reply only to direct callouts, one reply a thread. ", 4) + "\n"
+	notes.SaveOperatingNotesWithin(db, ns, playbook, 300)
+	condensed := 0
+	prev := fitNotes
+	t.Cleanup(func() { fitNotes = prev })
+	fitNotes = func(_ context.Context, doc, keep string, target int) (string, error) {
+		condensed++
+		return "", fmt.Errorf("not in this test")
+	}
+	write := notesWriteHandler(db, ns, "", taskNotesCopy, 300)
+	ids := make([]string, 0, 12)
+	for i := 0; i < 12; i++ {
+		ids = append(ids, fmt.Sprintf("post:%d", 1000+i))
+	}
+	_, err := write(context.Background(), map[string]any{"section": "ENGAGED", "text": strings.Join(ids, ", ")})
+	if err == nil || condensed != 0 {
+		t.Fatalf("a list of ids over the limit: err %v, condensed %d times", err, condensed)
+	}
+	if !strings.Contains(err.Error(), `"ENGAGED" is a list of items by id: a list like that belongs in track`) {
+		t.Errorf("the refusal does not name the list: %s", err)
+	}
+	if _, err := write(context.Background(), map[string]any{"section": "CYCLE", "text": strings.Repeat("A quiet night with one callout answered. ", 4)}); err == nil || condensed == 0 {
+		t.Errorf("prose over the limit was not condensed around: err %v, condensed %d", err, condensed)
+	}
+	// The agent-wide notes have no track beside them: a list there is
+	// condensed around as before, and its refusal says nothing of track.
+	condensed = 0
+	_, err = notesWriteHandler(db, ns, "", agentNotesCopy, 300)(context.Background(), map[string]any{"section": "ENGAGED", "text": strings.Join(ids, ", ")})
+	if err == nil || condensed == 0 || strings.Contains(err.Error(), "track") || strings.Contains(err.Error(), "%!") {
+		t.Errorf("the agent-wide notes: err %v, condensed %d", err, condensed)
+	}
+}
