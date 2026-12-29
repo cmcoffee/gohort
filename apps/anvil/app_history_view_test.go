@@ -10,6 +10,7 @@ import (
 
 	"github.com/cmcoffee/gohort/apps/orchestrate"
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/netgate"
 )
 
 // An app project's History lists every version the app went live as, opens
@@ -142,5 +143,37 @@ func TestOnlyAnAppProjectHasAHistoryButton(t *testing.T) {
 	}
 	if has(Project{Kind: KindClone, Owner: "alice"}) {
 		t.Error("a repository's project has the app History")
+	}
+}
+
+// Going back to a version of an administrator's shared app keeps it shared
+// only from a request that proved them one (0.9.1346).
+func TestAnAdministratorsGoingBackKeepsASharedAppSharedOnlyWhenProved(t *testing.T) {
+	for _, proved := range []bool{false, true} {
+		_, serve := appProjectWorld(t)
+		AuthSetUser(AuthDB(), "alice", "pw", true)
+		id := openWx(t, serve)
+		live, _ := LoadAppSpec("alice", "wx")
+		live.Sections = withPageHTML(live, strings.Replace(pageHTML(live), "<h1>Wx</h1>", "<h1>Forecast</h1>", 1))
+		live.ChangeNote = "Call it Forecast"
+		live.Shared = true
+		SaveAppSpecProved(live, "update", "alice", "Builder", true)
+		orchestrate.CommitAppHistory("alice", "wx", "alice", "Builder", "Call it Forecast")
+		list, _ := orchestrate.AppHistoryLog("alice", "wx", 0)
+		if len(list) < 2 {
+			t.Fatalf("the fixture's history: %+v", list)
+		}
+		prevIPs := netgate.LoadAdminAllowedIPsFunc
+		if !proved {
+			netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+		}
+		w := serve("alice", "POST", "/api/project/"+id+"/app_history/restore", `{"commit":"`+list[len(list)-1].Hash+`"}`)
+		netgate.LoadAdminAllowedIPsFunc = prevIPs
+		if w.Code != 200 {
+			t.Fatalf("proved %v: go back: %d %s", proved, w.Code, w.Body.String())
+		}
+		if now, _ := LoadAppSpec("alice", "wx"); now.Shared != proved {
+			t.Errorf("an administrator's going back (proved %v) left the app shared=%v", proved, now.Shared)
+		}
 	}
 }

@@ -314,7 +314,7 @@ func (t *chatTurn) appPageChecksAfterSave(prior *AppSpec, saved AppSpec) (report
 		// The live app is put back to serve for the retry; a draft's version
 		// before is checked through its preview, and nothing is saved.
 		if !t.editsDrafts() {
-			SaveAppSpecBy(*prior, AppSaveNoHistory, t.user, t.changedVia())
+			SaveAppSpecProved(*prior, AppSaveNoHistory, t.user, t.changedVia(), t.provedAppChange())
 		}
 		var broke []string
 		for _, i := range retry {
@@ -331,7 +331,7 @@ func (t *chatTurn) appPageChecksAfterSave(prior *AppSpec, saved AppSpec) (report
 			return "", fmt.Errorf("NOT SAVED: this change breaks %s that passed on the version serving before, so it was ROLLED BACK and that version is serving again:\n- %s\n\nFix the change, not the check: change a check only when its feature changed on purpose, and say so.", what, strings.Join(broke, "\n- "))
 		}
 		if !t.editsDrafts() {
-			SaveAppSpecBy(saved, AppSaveNoHistory, t.user, t.changedVia())
+			SaveAppSpecProved(saved, AppSaveNoHistory, t.user, t.changedVia(), t.provedAppChange())
 		}
 	}
 	return appChecksReport(page), nil

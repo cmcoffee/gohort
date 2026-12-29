@@ -36,7 +36,11 @@ func (T *OrchestrateApp) personTurn(ctx context.Context, user string) *chatTurn 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	return &chatTurn{app: T, user: user, udb: UserDB(T.DB, user), ctx: ctx}
+	// The person's own request, when it proved they are an administrator,
+	// says so on ctx (ContextWithProvedAdmin): their change to a shared app
+	// then keeps it shared, as a proved send's does. Only that: the turn is
+	// not an administrator's for anything else (adminProved stays unset).
+	return &chatTurn{app: T, user: user, udb: UserDB(T.DB, user), ctx: ctx, appChangeProved: ProvedAdminIn(ctx, user)}
 }
 
 // InstallAppFolder installs the app in the folder dir as user: their own

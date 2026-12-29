@@ -55,8 +55,8 @@ func exportAppOwned(owner, slug string) (map[string][]byte, string, string) {
 // importAppOwned is core's AppOwnedImport: files written to a folder of
 // their own, read and applied as an install applies a folder, the import
 // credited with each change, and the app bound to its own agent and pipeline
-// by the names its recipe carries.
-func importAppOwned(owner, slug string, files map[string][]byte) error {
+// by the names its recipe carries. proved as AppOwnedImport's.
+func importAppOwned(owner, slug string, files map[string][]byte, proved bool) error {
 	o, ok := agenthostApp()
 	if !ok || o.DB == nil {
 		return fmt.Errorf("agents are not available here")
@@ -84,6 +84,7 @@ func importAppOwned(owner, slug string, files map[string][]byte) error {
 		return err
 	}
 	t := o.personTurn(context.Background(), owner)
+	t.appChangeProved = proved
 	t.via = "import"
 	if _, err := t.applyAppOwned(slug, folder); err != nil {
 		return err
@@ -91,7 +92,7 @@ func importAppOwned(owner, slug string, files map[string][]byte) error {
 	// What it names that only a deployment has: found here mapped to
 	// itself, the rest for its owner to answer (app_needs.go).
 	defer recordAppNeeds(owner, slug, readAppStoresFile(files))
-	bindAppOwnRefs(t.udb, owner, slug, "Point the app at its own agent and pipeline, as imported")
+	bindAppOwnRefs(t.udb, owner, slug, "Point the app at its own agent and pipeline, as imported", t.provedAppChange())
 	return nil
 }
 
@@ -99,8 +100,10 @@ func importAppOwned(owner, slug string, files map[string][]byte) error {
 // it names them by name (as an export does), saved with note as the owner's
 // own change, committed at once as theirs (as appOwnedChanged records the
 // import's agents): not an agent's work waiting to be finished, and never
-// under the note the app carried from where it was exported.
-func bindAppOwnRefs(udb Database, owner, slug, note string) {
+// under the note the app carried from where it was exported. proved is
+// whether the import or update is a proved administrator's, which keeps a
+// shared app shared through it (SaveAppSpecProved).
+func bindAppOwnRefs(udb Database, owner, slug, note string, proved bool) {
 	spec, ok := LoadAppSpec(owner, slug)
 	if !ok {
 		return
@@ -114,6 +117,6 @@ func bindAppOwnRefs(udb Database, owner, slug, note string) {
 	}
 	if changed {
 		spec.ChangeNote = note
-		SaveAppSpecBy(spec, AppSaveNoHistory, owner, "")
+		SaveAppSpecProved(spec, AppSaveNoHistory, owner, "", proved)
 	}
 }

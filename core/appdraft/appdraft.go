@@ -233,8 +233,10 @@ var CheckPreview func(editor string, spec core.AppSpec, copyRecords bool, assets
 // MakeLive makes d live as by's own change, through every gate a save
 // passes, whether or not its work was finished and verified: the person's
 // choice, from My Apps. It returns what to tell them. Set by the host that
-// keeps the apps' history (orchestrate).
-var MakeLive func(d Draft, by string) (string, error)
+// keeps the apps' history (orchestrate). proved is whether by's request
+// proved they are an administrator (core.RequestIsAdmin): only then does a
+// shared app stay shared through the change without approval.
+var MakeLive func(d Draft, by string, proved bool) (string, error)
 
 func init() {
 	core.RegisterAppSpecDeletedHook(DeleteAll)

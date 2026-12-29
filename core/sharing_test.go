@@ -1,6 +1,13 @@
 package core
 
-import "testing"
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+
+	"github.com/cmcoffee/gohort/core/netgate"
+)
 
 // A record in an app whose records belong to whoever made them reaches its
 // owner and nobody else, an administrator included; one with no owner is an
@@ -21,5 +28,46 @@ func TestARecordIsItsOwnersAlone(t *testing.T) {
 		if got := OwnsRecord(c.owner, c.user, c.admin); got != c.want {
 			t.Errorf("OwnsRecord(%q, %q, admin=%v) = %v, want %v", c.owner, c.user, c.admin, got, c.want)
 		}
+	}
+}
+
+// A request carries its proof of an administrator onto the context of work
+// done for it (an Anvil install or restore runs a turn on the person's
+// behalf): only from the admin's own signed-in request, from an address on
+// admin_allowed_ips, and only while they are still an administrator
+// (0.9.1346).
+func TestARequestProvesAnAdministratorOntoItsWork(t *testing.T) {
+	db := withAuthDB(t)
+	AuthSetUser(db, "boss", "pw", true)
+	AuthSetUser(db, "peon", "pw", false)
+	prevList := netgate.LoadAdminAllowedIPsFunc
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	t.Cleanup(func() { netgate.LoadAdminAllowedIPsFunc = prevList })
+	req := func(user, from string) *http.Request {
+		r := httptest.NewRequest(http.MethodPost, "/x", nil)
+		r.RemoteAddr = from
+		r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(db, user)})
+		return r
+	}
+	ctx := context.Background()
+	if !ProvedAdminIn(ContextWithProvedAdmin(ctx, req("boss", "10.1.2.3:4000"), "boss"), "boss") {
+		t.Error("an administrator's own request from a listed address proved nothing")
+	}
+	for name, got := range map[string]context.Context{
+		"an administrator from an unlisted address": ContextWithProvedAdmin(ctx, req("boss", "192.168.1.5:4000"), "boss"),
+		"someone who is not an administrator":       ContextWithProvedAdmin(ctx, req("peon", "10.1.2.3:4000"), "peon"),
+		"no request":                                ContextWithProvedAdmin(ctx, nil, "boss"),
+	} {
+		if ProvedAdminIn(got, "boss") || ProvedAdminIn(got, "peon") {
+			t.Errorf("%s proved an administrator", name)
+		}
+	}
+	proved := ContextWithProvedAdmin(ctx, req("boss", "10.1.2.3:4000"), "boss")
+	if ProvedAdminIn(proved, "peon") {
+		t.Error("one person's proof was read as another's")
+	}
+	AuthSetUser(db, "boss", "pw", false)
+	if ProvedAdminIn(proved, "boss") {
+		t.Error("a proof outlived the person being an administrator")
 	}
 }

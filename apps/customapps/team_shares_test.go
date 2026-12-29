@@ -365,8 +365,13 @@ func TestAnAdministratorTakesASharedAppOver(t *testing.T) {
 		calls = append(calls, "export "+owner+"/"+slug)
 		return map[string][]byte{"agents/clerk.json": []byte("{}")}, "Clerk", "Intake"
 	}
-	AppOwnedImport = func(owner, slug string, files map[string][]byte) error {
+	AppOwnedImport = func(owner, slug string, files map[string][]byte, proved bool) error {
 		s, _ := loadSpec(owner, slug)
+		// A take-over is a proved administrator's (adminOnly), so what the
+		// app owns arrives as theirs without taking it out of sharing.
+		if !proved {
+			t.Error("a take-over's import was not told it is a proved administrator's")
+		}
 		calls = append(calls, fmt.Sprintf("import %s/%s %d bound %s %s", owner, slug, len(files), s.AgentID, s.PipelineID))
 		return nil
 	}

@@ -1419,8 +1419,11 @@ var AppOwnedExport func(owner, slug string) (files map[string][]byte, agentName,
 
 // AppOwnedImport, set by the app that keeps agents, makes what an imported
 // app's recipe says it owns (files, as AppOwnedExport wrote them) the app's
-// own under owner, and binds the app to its own agent and pipeline.
-var AppOwnedImport func(owner, slug string, files map[string][]byte) error
+// own under owner, and binds the app to its own agent and pipeline. proved
+// is whether the import is a proved administrator's own action (an
+// administrator taking a shared app over): only then does an app arriving
+// shared stay shared through it.
+var AppOwnedImport func(owner, slug string, files map[string][]byte, proved bool) error
 
 // appRecipeOwned reads what a custom-app recipe says the app owns.
 func appRecipeOwned(recipe json.RawMessage) map[string][]byte {
@@ -1638,7 +1641,7 @@ func (customAppArtifact) ImportArtifact(_ Database, recipe json.RawMessage, owne
 		if AppOwnedImport == nil {
 			return slug, "", Error("this app carries what it owns (its agents, tools, collections), and nothing here can take them in")
 		}
-		if err := AppOwnedImport(owner, slug, owned); err != nil {
+		if err := AppOwnedImport(owner, slug, owned, false); err != nil {
 			return slug, "", fmt.Errorf("the app was imported, switched off, but what it owns was not all taken in: %w", err)
 		}
 	}

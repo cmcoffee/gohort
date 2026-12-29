@@ -15,6 +15,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/appagents"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/tools/appscript"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
@@ -673,6 +674,38 @@ func TestAppRunsReadsTheAppsRecord(t *testing.T) {
 		"data source counts  FAILED, by you", "error: Traceback\n    KeyError", "log: fetching"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("app_runs does not say %q:\n%s", want, got)
+		}
+	}
+}
+
+// An administrator's Install keeps their shared app shared only from a
+// request that proved them one: their own browser, from an address on
+// admin_allowed_ips. From anywhere else the change waits for approval like
+// anyone's (0.9.1346).
+func TestAnAdministratorsInstallKeepsASharedAppSharedOnlyWhenProved(t *testing.T) {
+	for _, proved := range []bool{false, true} {
+		T, serve := appProjectWorld(t)
+		AuthSetUser(AuthDB(), "alice", "pw", true)
+		live, _ := LoadAppSpec("alice", "wx")
+		live.Shared = true
+		SaveAppSpec(live)
+		id := openWx(t, serve)
+		var p Project
+		UserDB(T.DB, "alice").Get(projectTable, id, &p)
+		base, _ := p.baseDir()
+		prevIPs := netgate.LoadAdminAllowedIPsFunc
+		if !proved {
+			// The test's requests come from 192.0.2.1, off this list.
+			netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+		}
+		os.WriteFile(filepath.Join(base, "data", "now.py"), []byte("print('{\"t\": 1}')"), 0o644)
+		w := serve("alice", "POST", "/api/project/"+id+"/install", "{}")
+		netgate.LoadAdminAllowedIPsFunc = prevIPs
+		if w.Code != 200 {
+			t.Fatalf("proved %v: install: %d %s", proved, w.Code, w.Body.String())
+		}
+		if now, _ := LoadAppSpec("alice", "wx"); now.Shared != proved {
+			t.Errorf("an administrator's Install (proved %v) left the app shared=%v", proved, now.Shared)
 		}
 	}
 }

@@ -298,6 +298,10 @@ var (
 // owner's alone), for its own owner, and where admin already has an app at
 // the slug: a move would give the app another address. Says what stayed with
 // the former owner: an item of the app's something else of theirs uses.
+//
+// Reached only through adminOnly (AuthIsAdmin: an administrator's own
+// request, from an address on admin_allowed_ips), so the move is a proved
+// administrator's: the app arrives as shared as it was.
 func (T *CustomApps) takeOver(admin string, spec AppSpec) (stayed []string, err error) {
 	from, slug := spec.Owner, spec.Slug
 	switch {
@@ -332,7 +336,7 @@ func (T *CustomApps) takeOver(admin string, spec AppSpec) (stayed []string, err 
 	if pipelineName != "" {
 		moved.PipelineID = pipelineName
 	}
-	SaveAppSpecBy(moved, AppSaveNoHistory, admin, "")
+	SaveAppSpecProved(moved, AppSaveNoHistory, admin, "", true)
 	// Its kept revisions bind as it now does: one still naming the former
 	// owner's agent would, reverted to, bind an agent this account lacks.
 	carryRevisions(admin, slug, func(r *AppSpec) {
@@ -346,7 +350,7 @@ func (T *CustomApps) takeOver(admin string, spec AppSpec) (stayed []string, err 
 	if len(owned) > 0 {
 		if AppOwnedImport == nil {
 			stayed = append(stayed, "everything it owns: agents are not available here")
-		} else if err := AppOwnedImport(admin, slug, owned); err != nil {
+		} else if err := AppOwnedImport(admin, slug, owned, true); err != nil {
 			stayed = append(stayed, "everything it owns ("+err.Error()+")")
 		} else {
 			// The former owner's copies go, but for one something else of

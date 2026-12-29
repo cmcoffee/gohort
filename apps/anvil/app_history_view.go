@@ -66,7 +66,9 @@ func (T *Anvil) handleAppHistoryRestore(c *jsonapi.Call, body struct {
 	if err != nil {
 		return nil, jsonapi.Status(503, err.Error())
 	}
-	msg, err := o.RestoreAppVersion(c.R.Context(), c.User, p.AppSlug, strings.TrimSpace(body.Commit))
+	// Going back is the person's own change: their request, when it proved
+	// they are an administrator, keeps a shared app shared through it.
+	msg, err := o.RestoreAppVersion(ContextWithProvedAdmin(c.R.Context(), c.R, c.User), c.User, p.AppSlug, strings.TrimSpace(body.Commit))
 	if broken, ok := savedBroken(err); ok {
 		return map[string]any{"ok": true, "message": msg, "broken": broken.Problem}, nil
 	}

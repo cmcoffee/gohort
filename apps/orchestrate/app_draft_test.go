@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -13,6 +14,7 @@ import (
 	"github.com/cmcoffee/gohort/core/appdraft"
 	"github.com/cmcoffee/gohort/core/apptools"
 	"github.com/cmcoffee/gohort/tools/appscript"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // makeLive puts turn's draft of its app slug live, as its commit does
@@ -399,7 +401,7 @@ func TestThePersonMakesADraftLive(t *testing.T) {
 	if d.Spec.Verify != nil && d.Spec.Verify.Current(d.Spec) {
 		t.Fatal("the fixture's draft is verified; the case is one that is not")
 	}
-	out, err := appdraft.MakeLive(d, "u")
+	out, err := appdraft.MakeLive(d, "u", false)
 	if err != nil || !strings.Contains(out, "live now") {
 		t.Fatalf("make live: %v %s", err, out)
 	}
@@ -430,7 +432,7 @@ func TestThePersonMakesAMergedDraftLive(t *testing.T) {
 		}
 	})
 	d, _ := appdraft.Load("u", "shelf", "u")
-	if out, err := appdraft.MakeLive(d, "u"); err != nil || !strings.Contains(out, "live now") {
+	if out, err := appdraft.MakeLive(d, "u", false); err != nil || !strings.Contains(out, "live now") {
 		t.Fatalf("make live over a live change: %v %s", err, out)
 	}
 	if now, _ := LoadAppSpec("u", "shelf"); scriptOf(now, "count") != "print('{\"n\": 2}')" || scriptOf(now, "top") != "print('{\"t\": 9}')" {
@@ -807,5 +809,38 @@ func TestADraftsScriptsRunItsPipelineAndAgent(t *testing.T) {
 	}
 	if !sawCall(n, "New prompt.", "") || sawCall(n, "Old prompt.", "") {
 		t.Error("a draft's run_agent did not ask the draft's agent")
+	}
+}
+
+// Making a draft of a shared app live keeps it shared only when whoever
+// made it live proved they are an administrator (their request, or their
+// turn's send): by the name alone, an admin's schedule or wake did
+// (0.9.1346).
+func TestAProvedAdministratorsMakeLiveKeepsTheAppShared(t *testing.T) {
+	turn, _ := folderTestTurn(t)
+	turn.agent.Name = "Builder"
+	auth := &DBase{Store: kvlite.MemStore()}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	auth.Set(AuthTable, "user:u", AuthUser{Username: "u", Admin: true})
+	if _, err := turn.appDefCreateOrUpdate(map[string]any{"name": "Shelf", "sections": draftTestPage("Books")}, false); err != nil {
+		t.Fatal(err)
+	}
+	makeLive(t, turn, "shelf")
+	for i, proved := range []bool{false, true} {
+		live, _ := LoadAppSpec("u", "shelf")
+		live.Shared = true
+		SaveAppSpec(live)
+		if _, err := turn.appDefCreateOrUpdate(map[string]any{"id": "shelf", "sections": draftTestPage(fmt.Sprintf("Shelf %d", i))}, true); err != nil {
+			t.Fatal(err)
+		}
+		d, _ := appdraft.Load("u", "shelf", "u")
+		if _, err := appdraft.MakeLive(d, "u", proved); err != nil {
+			t.Fatalf("proved %v: %v", proved, err)
+		}
+		if now, _ := LoadAppSpec("u", "shelf"); now.Shared != proved {
+			t.Errorf("an administrator's Make live (proved %v) left it shared=%v", proved, now.Shared)
+		}
 	}
 }

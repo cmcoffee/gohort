@@ -796,6 +796,15 @@ func SaveAppSpecAs(s AppSpec, reason string) AppSpec {
 // than carried on the app: one loaded and saved again would otherwise keep
 // the last saver's name. The plain saves are the owner's own hand.
 func SaveAppSpecBy(s AppSpec, reason, by, via string) AppSpec {
+	return SaveAppSpecProved(s, reason, by, via, false)
+}
+
+// SaveAppSpecProved is SaveAppSpecBy for a caller that can say whether the
+// person making the change proved they are an administrator: a request
+// through RequestIsAdmin, a turn through its own send (chatTurn.provedAdmin).
+// Only such a change to a shared app keeps it shared without approval; the
+// other saves take it out of sharing until an administrator approves it.
+func SaveAppSpecProved(s AppSpec, reason, by, via string, proved bool) AppSpec {
 	s.ChangedBy, s.ChangedVia = strings.TrimSpace(by), strings.TrimSpace(via)
 	db := appSpecStore(s.Owner)
 	if db == nil {
@@ -813,8 +822,11 @@ func SaveAppSpecBy(s AppSpec, reason, by, via string) AppSpec {
 	// sharing until an administrator approves the new version. Keeping the
 	// flag across edits let an owner swap in anything once the first version
 	// had been approved. A change an administrator makes (a maintainer's,
-	// sections and wording) is approved by its making.
-	if hadPrior && prior.Shared && s.Shared && appServesDifferently(prior, s) && !UserIsAdmin(s.Owner) && !UserIsAdmin(s.ChangedBy) {
+	// sections and wording) is approved by its making, when they proved they
+	// are one (SaveAppSpecProved): by the name alone, an admin's schedule or
+	// wake, or a maintainer's change to an admin's app, kept it shared.
+	changer := firstNonEmpty(s.ChangedBy, s.Owner)
+	if hadPrior && prior.Shared && s.Shared && appServesDifferently(prior, s) && !(proved && UserIsAdmin(changer)) {
 		s.Shared = false
 		Log("[appspec] %s changed shared app %q: unshared until an administrator approves the new version", s.Owner, s.Slug)
 	}

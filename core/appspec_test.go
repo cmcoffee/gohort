@@ -164,8 +164,18 @@ func TestEditingASharedAppUnsharesItForANonAdmin(t *testing.T) {
 		if owner == "alice" && s.Shared {
 			t.Error("a non-admin's page change kept the app shared")
 		}
-		if owner == "root" && !s.Shared {
-			t.Error("an admin's own edit unshared the app")
+		// An admin's edit keeps it shared only when they proved they are
+		// one (SaveAppSpecProved); by the name alone, their schedule or wake
+		// kept it shared (0.9.1346).
+		if owner == "root" && s.Shared {
+			t.Error("an admin's unproved edit kept the app shared")
+		}
+		if owner == "root" {
+			SaveAppSpec(AppSpec{Slug: "tally", Owner: owner, Page: json.RawMessage(`{"a":2}`), Shared: true})
+			SaveAppSpecProved(AppSpec{Slug: "tally", Owner: owner, Page: json.RawMessage(`{"a":3}`), Shared: true}, "", owner, "", true)
+			if s, _ := LoadAppSpec(owner, "tally"); !s.Shared {
+				t.Error("an admin's proved edit unshared the app")
+			}
 		}
 	}
 
@@ -469,11 +479,23 @@ func TestAnAdministratorsChangeIsApprovedByItsMaking(t *testing.T) {
 		return s
 	}
 	SaveAppSpec(page(app, "One"))
-	if got := SaveAppSpecBy(page(app, "Two"), "", "root", "Builder"); !got.Shared {
-		t.Error("an administrator's change took the app out of reach to wait for approval")
+	if got := SaveAppSpecProved(page(app, "Two"), "", "root", "Builder", true); !got.Shared {
+		t.Error("a proved administrator's change took the app out of reach to wait for approval")
 	}
-	if got := SaveAppSpecBy(page(app, "Three"), "", "bob", "Builder"); got.Shared {
+	if got := SaveAppSpecProved(page(app, "Three"), "", "bob", "Builder", true); got.Shared {
 		t.Error("a change by someone who is not an administrator went live without approval")
+	}
+	// Unproved, an administrator's change waits like anyone's, and an app an
+	// administrator owns does not wave through its maintainer's change: by
+	// the names alone, both went live (0.9.1346).
+	SaveAppSpec(page(app, "Four"))
+	if got := SaveAppSpecBy(page(app, "Five"), "", "root", "Builder"); got.Shared {
+		t.Error("an administrator's unproved change went live without approval")
+	}
+	owned := AppSpec{Slug: "ledger", Owner: "root", Shared: true, Maintainers: []string{"bob"}}
+	SaveAppSpec(page(owned, "One"))
+	if got := SaveAppSpecProved(page(owned, "Two"), "", "bob", "Builder", true); got.Shared {
+		t.Error("a maintainer's change to an administrator's app went live without approval")
 	}
 }
 

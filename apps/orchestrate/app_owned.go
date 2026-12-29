@@ -314,6 +314,32 @@ func (t *chatTurn) applyAppOwned(slug string, f appOwnedFolder) (string, error) 
 	if len(f.raw) == 0 {
 		return "", nil
 	}
+	before, had := LoadAppSpec(t.user, slug)
+	out, err := t.applyAppOwnedItems(slug, f)
+	// Each change to what a shared app owns takes it out of sharing
+	// (appOwnedChanged), which cannot know who asked for it. A proved
+	// administrator's change is approved by its making, so the app they
+	// had shared is shared again once theirs is in.
+	if had && before.Shared && t.provedAppChange() {
+		if now, ok := LoadAppSpec(t.user, slug); ok && !now.Shared {
+			now.Shared = true
+			SaveAppSpecProved(now, AppSaveNoHistory, t.user, t.changedVia(), true)
+		}
+	}
+	return out, err
+}
+
+// provedAppChange reports whether this turn's change to an app is a proved
+// administrator's: its send proved one (provedAdmin), or the person's own
+// request did (appChangeProved: Make live, an Anvil install or restore).
+// It decides only whether a shared app stays shared through the change.
+func (t *chatTurn) provedAppChange() bool {
+	return t != nil && (t.adminProved || t.appChangeProved) && UserIsAdmin(t.user)
+}
+
+// applyAppOwnedItems is applyAppOwned's work: each item the folder changed,
+// saved as the app's change.
+func (t *chatTurn) applyAppOwnedItems(slug string, f appOwnedFolder) (string, error) {
 	owner, via, udb := t.user, t.changedVia(), t.udb
 	have := appOwnedIndex(owner, slug)
 	var changed, gone []string
@@ -469,8 +495,12 @@ func (t *chatTurn) applyOwnedAgent(udb Database, owner, slug, via, id string, ex
 
 // appOwnedChanged is a change to what an app owns (an agent, pipeline or
 // machine of it), made by appEdit ("Builder", "Anvil", "import"): recorded
-// in the app's history as the app's change, and a shared app whose owner is
-// not an administrator is taken out of sharing until one approves it.
+// in the app's history as the app's change, and a shared app is taken out of
+// sharing until an administrator approves it. Saves of what an app owns do
+// not say who asked, so this cannot tell a proved administrator's change
+// from their schedule's: it takes the app out of sharing either way, and a
+// proved change shares it again when it is in (chatTurn.applyAppOwned). By
+// the admin's name alone, any run of theirs kept it shared.
 func appOwnedChanged(owner, slug, kind, name, appEdit string) {
 	spec, ok := LoadAppSpec(owner, slug)
 	if !ok {
@@ -486,7 +516,7 @@ func appOwnedChanged(owner, slug, kind, name, appEdit string) {
 	if err := syncAppRepo(hist); err != nil {
 		Log("[app-history] %s/%s: the change to %s %q could not be written to its history: %v", owner, slug, kind, name, err)
 	}
-	if spec.Shared && !UserIsAdmin(owner) {
+	if spec.Shared {
 		spec.Shared = false
 		SaveAppSpecBy(spec, AppSaveNoHistory, owner, via)
 		Log("[appspec] %s changed the %s %q of shared app %q: unshared until an administrator approves the new version", owner, kind, name, slug)

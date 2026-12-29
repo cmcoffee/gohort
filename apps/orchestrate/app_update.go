@@ -437,11 +437,12 @@ func moveUpstream(owner, slug, commit string) {
 // finishAppUpdate records an update gone live: the version taken moved to
 // it, the app pointed at its own agent and pipeline (one the update added
 // is named by name until now), and what the update needs that only a
-// deployment has asked of its owner. It returns the app as now live.
-func finishAppUpdate(saved AppSpec, up appdraft.Update) AppSpec {
+// deployment has asked of its owner. It returns the app as now live. proved
+// as goDraftLive's.
+func finishAppUpdate(saved AppSpec, up appdraft.Update, proved bool) AppSpec {
 	owner, slug := saved.Owner, saved.Slug
 	if o, ok := agenthostApp(); ok && o.DB != nil {
-		bindAppOwnRefs(UserDB(o.DB, owner), owner, slug, "Point the app at its own agent and pipeline, as updated")
+		bindAppOwnRefs(UserDB(o.DB, owner), owner, slug, "Point the app at its own agent and pipeline, as updated", proved)
 	}
 	if live, ok := LoadAppSpec(owner, slug); ok {
 		saved = live

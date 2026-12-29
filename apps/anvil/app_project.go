@@ -202,7 +202,9 @@ func (T *Anvil) handleAppInstall(c *jsonapi.Call, _ struct{}) (any, error) {
 	if err != nil {
 		return nil, err
 	}
-	msg, err := installAppCheckout(c.R.Context(), c.UDB, c.User, p, base)
+	// Install is the person's own change: their request, when it proved they
+	// are an administrator, keeps a shared app shared through it.
+	msg, err := installAppCheckout(ContextWithProvedAdmin(c.R.Context(), c.R, c.User), c.UDB, c.User, p, base)
 	if broken, ok := savedBroken(err); ok {
 		return map[string]any{"ok": true, "message": msg, "broken": broken.Problem}, nil
 	}

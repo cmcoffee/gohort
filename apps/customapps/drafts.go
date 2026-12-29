@@ -61,7 +61,7 @@ func (T *CustomApps) handleDraftLive(c *jsonapi.Call, _ struct{}) (any, error) {
 	if appdraft.MakeLive == nil {
 		return nil, jsonapi.Status(http.StatusServiceUnavailable, "nothing here can make a draft live")
 	}
-	msg, err := appdraft.MakeLive(d, c.User)
+	msg, err := appdraft.MakeLive(d, c.User, RequestIsAdmin(c.R))
 	if err != nil {
 		return nil, jsonapi.Status(http.StatusConflict, err.Error())
 	}

@@ -1,7 +1,10 @@
 package orchestrate
 
 import (
+	"context"
 	"encoding/json"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -172,7 +175,7 @@ func TestATakenOverAppArrivesWholeWithItsHistory(t *testing.T) {
 	moved.Owner, moved.AgentID = "v", agentName
 	SaveAppSpec(moved)
 	DeleteAppSpec("u", "desk")
-	if err := importAppOwned("v", "desk", files); err != nil {
+	if err := importAppOwned("v", "desk", files, true); err != nil {
 		t.Fatal(err)
 	}
 	if gone, kept := deleteAppOwned("u", "desk"); len(gone) != 1 || len(kept) != 0 {
@@ -214,5 +217,78 @@ func TestATakenOverAppArrivesWholeWithItsHistory(t *testing.T) {
 	}
 	if src, _ := appRepoDir("u", "desk"); func() bool { _, err := os.Stat(src); return err != nil }() {
 		t.Error("the history refused the move was lost")
+	}
+}
+
+// What a shared app owns, changed by an import that is not a proved
+// administrator's, takes the app out of sharing: by the owner's name alone,
+// any admin's change kept it shared (0.9.1346). A proved one keeps it
+// shared (TestATakenOverAppArrivesWholeWithItsHistory).
+func TestAnUnprovedImportOfWhatASharedAppOwnsUnsharesIt(t *testing.T) {
+	turn, udb := copyTestTurn(t)
+	copyTestApp(t, turn, nil)
+	auth := &DBase{Store: kvlite.MemStore()}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	auth.Set(AuthTable, "user:v", AuthUser{Username: "v", Admin: true})
+	clerk, err := saveAgent(udb, AgentRecord{Owner: "u", Name: "Clerk", OrchestratorPrompt: "Help at the desk.", OwningApp: "desk", appEdit: "Builder"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	spec, _ := LoadAppSpec("u", "desk")
+	spec.AgentID, spec.Shared = clerk.ID, true
+	SaveAppSpec(spec)
+	files, agentName, _ := exportAppOwned("u", "desk")
+	moved := spec
+	moved.Owner, moved.AgentID = "v", agentName
+	SaveAppSpec(moved)
+	if err := importAppOwned("v", "desk", files, false); err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := LoadAppSpec("v", "desk"); got.Shared {
+		t.Error("an unproved change to what a shared app owns kept it shared")
+	}
+}
+
+// A change to what a shared app owns takes it out of sharing whoever owns
+// it: the hook cannot tell a proved administrator from their schedule, so
+// it never waves one through (a proved change shares it again itself). By
+// the owner's name alone, an admin's app stayed shared (0.9.1346).
+func TestAChangeToWhatASharedAppOwnsUnsharesItEvenForAnAdmin(t *testing.T) {
+	copyTestTurn(t)
+	auth := &DBase{Store: kvlite.MemStore()}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	auth.Set(AuthTable, "user:root", AuthUser{Username: "root", Admin: true})
+	SaveAppSpec(AppSpec{Slug: "desk", Owner: "root", Name: "Desk", Shared: true})
+	appOwnedChanged("root", "desk", "agent", "Clerk", "Builder")
+	if got, _ := LoadAppSpec("root", "desk"); got.Shared {
+		t.Error("a change to what an admin's shared app owns kept it shared")
+	}
+}
+
+// A turn run for the person's own request takes the request's proof of an
+// administrator for one thing only: keeping a shared app shared through
+// their change. It is not an administrator's turn for anything else.
+func TestAPersonsTurnTakesTheirRequestsProofOnlyForTheirApp(t *testing.T) {
+	auth := &DBase{Store: kvlite.MemStore()}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	AuthSetUser(auth, "root", "pw", true)
+	T := &OrchestrateApp{AppCore: AppCore{DB: &DBase{Store: kvlite.MemStore()}}}
+	r := httptest.NewRequest(http.MethodPost, "/x", nil)
+	r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(auth, "root")})
+	turn := T.personTurn(ContextWithProvedAdmin(context.Background(), r, "root"), "root")
+	if !turn.provedAppChange() {
+		t.Error("an administrator's own request did not prove their change to their app")
+	}
+	if turn.provedAdmin() {
+		t.Error("a person's turn became an administrator's for everything")
+	}
+	if T.personTurn(context.Background(), "root").provedAppChange() {
+		t.Error("a turn with no request behind it proved an administrator")
 	}
 }

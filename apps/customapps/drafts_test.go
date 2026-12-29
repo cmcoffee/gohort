@@ -56,14 +56,18 @@ func TestMyAppsShowsBuildersWorkInProgress(t *testing.T) {
 
 	// Make live is the host's, handed the draft and who pressed it.
 	var gotBy, gotSlug string
+	gotProved := true
 	prev := appdraft.MakeLive
-	appdraft.MakeLive = func(d appdraft.Draft, by string) (string, error) {
-		gotBy, gotSlug = by, d.Spec.Slug
+	appdraft.MakeLive = func(d appdraft.Draft, by string, proved bool) (string, error) {
+		gotBy, gotSlug, gotProved = by, d.Spec.Slug, proved
 		return "live", nil
 	}
 	t.Cleanup(func() { appdraft.MakeLive = prev })
 	if w := as(t, T, "alice", httptest.NewRequest(http.MethodPost, "/apps/_app/draft/live?slug=wx", strings.NewReader("{}"))); w.Code != http.StatusOK || gotBy != "alice" || gotSlug != "wx" {
 		t.Errorf("Make live: %d %s (%q %q)", w.Code, w.Body.String(), gotBy, gotSlug)
+	}
+	if gotProved {
+		t.Error("Make live by someone not an administrator was handed as a proved administrator's")
 	}
 
 	// Discard leaves the live app; a new app never live goes with its draft.

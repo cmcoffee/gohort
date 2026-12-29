@@ -166,7 +166,7 @@ func TestAnImportedAppTakesItsAuthorsUpdates(t *testing.T) {
 		t.Errorf("the version taken, again: %+v", res)
 	}
 
-	msg, err := makeDraftLive(d, "v")
+	msg, err := makeDraftLive(d, "v", false)
 	if err != nil || !strings.Contains(msg, "update") {
 		t.Fatalf("making the update live: %q %v", msg, err)
 	}

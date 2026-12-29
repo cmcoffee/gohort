@@ -13,6 +13,7 @@
 package core
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"slices"
@@ -82,6 +83,33 @@ func RequestIsAdmin(r *http.Request) bool {
 		return true
 	}
 	return AuthIsAdmin(db, r)
+}
+
+// provedAdminKey carries, on a request's context, the user whose request
+// proved they are an administrator (ContextWithProvedAdmin).
+type provedAdminKey struct{}
+
+// ContextWithProvedAdmin is ctx saying that user's request r proved they are
+// an administrator: their own signed-in browser, from an address on
+// admin_allowed_ips (RequestIsAdmin). For work that outlives the handler or
+// runs a turn on the person's behalf (an install, a restore) and has no
+// request of its own to ask. ctx unchanged when r proves nothing.
+func ContextWithProvedAdmin(ctx context.Context, r *http.Request, user string) context.Context {
+	user = strings.TrimSpace(user)
+	if ctx == nil || r == nil || user == "" || !RequestIsAdmin(r) {
+		return ctx
+	}
+	return context.WithValue(ctx, provedAdminKey{}, user)
+}
+
+// ProvedAdminIn reports whether ctx says user proved they are an
+// administrator (ContextWithProvedAdmin), and they still are one.
+func ProvedAdminIn(ctx context.Context, user string) bool {
+	if ctx == nil || strings.TrimSpace(user) == "" {
+		return false
+	}
+	u, _ := ctx.Value(provedAdminKey{}).(string)
+	return u == strings.TrimSpace(user) && UserIsAdmin(u)
 }
 
 // UserOwnedAgentRow is one user-owned agent for the admin governance console (the

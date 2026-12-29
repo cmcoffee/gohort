@@ -9,6 +9,7 @@ import (
 	"github.com/cmcoffee/gohort/apps/orchestrate"
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -75,6 +76,8 @@ func (agentsHost) LookupAppAgent(owner, id string) (agenthost.Agent, bool) {
 		return agenthost.Agent{ID: "lib", Name: "Librarian"}, true
 	case "help":
 		return agenthost.Agent{ID: "help", Name: "Helper"}, true
+	case "aide":
+		return agenthost.Agent{ID: "aide", Name: "Aide"}, true
 	}
 	return agenthost.Agent{}, false
 }
@@ -122,5 +125,45 @@ func TestAnAppsOwnAgentIsNotPickedInSettings(t *testing.T) {
 	}
 	if got, _ := loadSpec("u", "notes"); got.AgentID != "help" {
 		t.Errorf("the app's agent is now %q", got.AgentID)
+	}
+}
+
+// An administrator's agent change on a shared app's Settings keeps it shared
+// only from a request that proved them one: their own browser, from an
+// address on admin_allowed_ips. From anywhere else it waits for approval
+// like anyone's change (0.9.1346).
+func TestAnAdministratorsSettingsAgentChangeKeepsTheAppSharedOnlyWhenProved(t *testing.T) {
+	prev := agenthost.Get()
+	t.Cleanup(func() { agenthost.Register(prev) })
+	o := &orchestrate.OrchestrateApp{}
+	o.DB = &DBase{Store: kvlite.MemStore()}
+	agenthost.Register(agentsHost{o})
+	app := sharingTestApp(t)
+	auth := &DBase{Store: kvlite.MemStore()}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	auth.Set(AuthTable, "user:u", AuthUser{Username: "u", Admin: true, Apps: []string{"/apps"}})
+	prevIPs := netgate.LoadAdminAllowedIPsFunc
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	t.Cleanup(func() { netgate.LoadAdminAllowedIPsFunc = prevIPs })
+	for _, c := range []struct {
+		from, agent string
+		shared      bool
+	}{{"192.168.1.5:4000", "aide", false}, {"10.1.2.3:4000", "help", true}} {
+		spec, _ := loadSpec("u", "notes")
+		if spec.Slug == "" {
+			spec = AppSpec{Slug: "notes", Name: "Notes", Owner: "u", AgentID: "help"}
+		}
+		spec.Shared = true
+		SaveAppSpec(spec)
+		r := httptest.NewRequest("POST", "/apps/notes/_settings/agent", strings.NewReader(`{"agent":"`+c.agent+`"}`))
+		r.RemoteAddr = c.from
+		if w := appAs(t, app, spec, "u", r); w.Code != 200 {
+			t.Fatalf("from %s: %d %s", c.from, w.Code, w.Body.String())
+		}
+		if got, _ := loadSpec("u", "notes"); got.AgentID != c.agent || got.Shared != c.shared {
+			t.Errorf("from %s: agent %q shared %v, want %q %v", c.from, got.AgentID, got.Shared, c.agent, c.shared)
+		}
 	}
 }

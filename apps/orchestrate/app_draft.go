@@ -68,7 +68,7 @@ func draftVerdictCarries(prior, next AppSpec) bool {
 // to the live app (SaveAppSpecBy). It returns the app as saved.
 func (t *chatTurn) saveAppEdit(spec AppSpec, reason string) AppSpec {
 	if !t.editsDrafts() {
-		return SaveAppSpecBy(spec, reason, t.user, t.changedVia())
+		return SaveAppSpecProved(spec, reason, t.user, t.changedVia(), t.provedAppChange())
 	}
 	spec.ChangedBy, spec.ChangedVia = t.user, t.changedVia()
 	d, had := appdraft.Load(spec.Owner, spec.Slug, t.user)
@@ -93,7 +93,7 @@ func (t *chatTurn) saveAppEdit(spec AppSpec, reason string) AppSpec {
 // is now dropped. A turn that does not edit drafts saves before back live.
 func (t *chatTurn) undoAppEdit(before AppSpec, hadDraft bool) {
 	if !t.editsDrafts() {
-		SaveAppSpecBy(before, AppSaveNoHistory, t.user, t.changedVia())
+		SaveAppSpecProved(before, AppSaveNoHistory, t.user, t.changedVia(), t.provedAppChange())
 		return
 	}
 	if !hadDraft {
@@ -274,7 +274,7 @@ func mergeLiveIntoDraft(d appdraft.Draft) (appdraft.Draft, error) {
 // save path's gates, its verify verdict carried, the assets it took out
 // removed, and the draft dropped. It returns the app as now live.
 func (t *chatTurn) goLive(d appdraft.Draft, reason string) (AppSpec, error) {
-	return goDraftLive(d, reason, false)
+	return goDraftLive(d, reason, false, t.provedAppChange())
 }
 
 // goDraftLive is goLive, for a turn or for the person's own Make live
@@ -282,8 +282,11 @@ func (t *chatTurn) goLive(d appdraft.Draft, reason string) (AppSpec, error) {
 // draft first (mergeLiveIntoDraft). For an agent's commit, a merge that
 // brought in what changes how the app works is kept in the draft and the
 // commit refused (errMergedVerifyAgain): the two together have not been
-// tested. The person making it live takes the merge as it is.
-func goDraftLive(d appdraft.Draft, reason string, byPerson bool) (AppSpec, error) {
+// tested. The person making it live takes the merge as it is. proved is
+// whether whoever makes it live proved they are an administrator (the
+// turn's send, or the person's request): only then does a shared app stay
+// shared through the change without approval.
+func goDraftLive(d appdraft.Draft, reason string, byPerson, proved bool) (AppSpec, error) {
 	live, isLive := LoadAppSpec(d.Spec.Owner, d.Spec.Slug)
 	switch {
 	case isLive && appLiveMark(live) != d.Base:
@@ -329,10 +332,10 @@ func goDraftLive(d appdraft.Draft, reason string, byPerson bool) (AppSpec, error
 			return AppSpec{}, fmt.Errorf("what the app owns in your draft does not read: %w", err)
 		}
 	}
-	saved := SaveAppSpecBy(spec, reason, d.Editor, spec.ChangedVia)
+	saved := SaveAppSpecProved(spec, reason, d.Editor, spec.ChangedVia, proved)
 	// Then what it owns, as the draft has it (its agents, pipelines,
 	// machines, tools, collections).
-	if _, err := applyDraftOwned(d); err != nil {
+	if _, err := applyDraftOwned(d, proved); err != nil {
 		Log("[app-draft] %s/%s: live, but what it owns was not all saved: %v", saved.Owner, saved.Slug, err)
 		appdraft.Delete(saved.Owner, saved.Slug, d.Editor)
 		return saved, fmt.Errorf("the app is live, but what it owns in your draft was not all saved: %w", err)
@@ -354,7 +357,7 @@ func goDraftLive(d appdraft.Draft, reason string, byPerson bool) (AppSpec, error
 		appdraft.PreviewEnd(d.Editor, saved.Slug)
 	}
 	if d.Update != nil {
-		saved = finishAppUpdate(saved, *d.Update)
+		saved = finishAppUpdate(saved, *d.Update, proved)
 	}
 	return saved, nil
 }
@@ -364,7 +367,7 @@ func init() { appdraft.MakeLive = makeDraftLive }
 // makeDraftLive makes d live as by's own change, from My Apps: the person's
 // choice, through the same gates, finished and verified or not. The history
 // records it as theirs, with the agent that did the work credited.
-func makeDraftLive(d appdraft.Draft, by string) (string, error) {
+func makeDraftLive(d appdraft.Draft, by string, proved bool) (string, error) {
 	_, wasLive := LoadAppSpec(d.Spec.Owner, d.Spec.Slug)
 	via := strings.TrimSpace(d.Spec.ChangedVia)
 	who := firstNonEmptyStr(via, "the agent")
@@ -381,7 +384,7 @@ func makeDraftLive(d appdraft.Draft, by string) (string, error) {
 	}
 	subject, _, _ := strings.Cut(msg, "\n")
 	d.Spec.ChangeNote = msg
-	live, err := goDraftLive(d, subject, true)
+	live, err := goDraftLive(d, subject, true, proved)
 	if err != nil {
 		return "", err
 	}
@@ -529,8 +532,9 @@ func (t *chatTurn) keepOwnedInDraft(spec AppSpec, abs string) (bool, error) {
 }
 
 // applyDraftOwned applies what the app owns as the draft d has it, as the
-// draft goes live: made by the agent that made the draft, for its owner.
-func applyDraftOwned(d appdraft.Draft) (string, error) {
+// draft goes live: made by the agent that made the draft, for its owner,
+// proved as goDraftLive's.
+func applyDraftOwned(d appdraft.Draft, proved bool) (string, error) {
 	if d.Owned == nil {
 		return "", nil
 	}
@@ -543,6 +547,7 @@ func applyDraftOwned(d appdraft.Draft) (string, error) {
 		return "", err
 	}
 	t := o.personTurn(context.Background(), d.Spec.Owner)
+	t.appChangeProved = proved
 	t.via = firstNonEmptyStr(d.Spec.ChangedVia, "Builder")
 	if d.Update != nil && d.Spec.ChangedVia == "" {
 		// An update from the copy the app was taken from, made live by its

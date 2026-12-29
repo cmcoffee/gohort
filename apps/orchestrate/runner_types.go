@@ -135,6 +135,11 @@ type chatTurn struct {
 	// admin (apphandlers.Ask.Admin). Unset on every other turn, so a
 	// schedule, wake, dispatch or background send is never an admin there.
 	adminProved bool
+	// appChangeProved: a turn run for the person's own request (Make live,
+	// an Anvil install or restore) that proved they are an admin. It only
+	// keeps a shared app shared through their change (provedAppChange);
+	// for anything else the turn is not an admin's.
+	appChangeProved bool
 	// memUser and memDB are whose memory this turn reads and writes when that
 	// is not user's: an app's agent run for someone other than its owner runs
 	// on the owner's account, and remembers in that person's own copy, the
