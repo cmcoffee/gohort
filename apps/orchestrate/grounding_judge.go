@@ -172,9 +172,8 @@ func (T *OrchestrateApp) turnGroundingJudge(ctx context.Context) TurnGroundingJu
 // Does the reply say what its sources say? Same shape as the grounding judge
 // (worker-tier model, JSON verdict, no opinion on any doubt), reading
 // different evidence: the pages and results the conversation read, against
-// the specifics in the reply. Off unless the agent turns it on
-// (AgentRecord.SourceCheck): it costs a model call on every reply that carries
-// a specific after the conversation read something.
+// the specifics in the reply. Every agent's: it costs a model call only on a
+// reply that carries a specific after the conversation read something.
 
 // sourceJudgeRoute names the source check's call (see turnJudgeRoute).
 const sourceJudgeRoute = "app.orchestrate.source_judge"
@@ -183,12 +182,12 @@ func init() {
 	RegisterJudgeCall(JudgeCall{Key: sourceJudgeRoute, Label: "Source check",
 		Help: "Whether a reply's dates, numbers, roles and order of events match the sources it read."})
 	RegisterSafeguard(Safeguard{Key: "reply.sources", Label: "Source check", By: "a model", Judge: sourceJudgeRoute,
-		Does: "On an agent with the source check on, after a turn that read pages or search results, a second model reads the reply against them. " +
-			"A date, number, person's role or order of events that a source contradicts, or that none of them gives, is sent back to be fixed: " +
-			"gone by the source, checked with a tool, or said to be unconfirmed.",
+		Does: "After a turn that read pages or search results, a second model reads the reply against them. " +
+			"A date, number, person's role or order of events that a source contradicts is sent back to go by the source. " +
+			"One that none of them gives is sent back to be looked up with a tool first, and said to be unconfirmed only when the lookup cannot settle it.",
 		YouSee: "The first reply struck through with the reason, and the corrected reply after it.",
-		Then: "The agent's owner turns it on or off with Source check in the agent's settings. It costs one model call on a reply that carries a specific after a web read: " +
-			"worth it for research and news, not for chat."})
+		Then: "Every agent has it. A conversation that reads nothing from outside costs nothing; a reply that carries a specific after a web read costs one model call. " +
+			"An administrator sets it on, shadow or off for each model on the reply guards page."})
 }
 
 // sourceJudgeSysPrompt asks about specifics only. A judge asked whether a
@@ -285,10 +284,13 @@ func parseSourceVerdict(raw string) (sourcecheck.Verdict, bool) {
 	return v, true
 }
 
-// turnSourceJudge binds the app and context into the loop's slot for an agent
-// with its source check on, and is nil otherwise, which the loop reads as off.
-func (T *OrchestrateApp) turnSourceJudge(ctx context.Context, agent AgentRecord) sourcecheck.Judge {
-	if T == nil || T.LLM == nil || !agent.SourceCheck {
+// turnSourceJudge binds the app and context into the loop's slot. Every
+// agent has it: reading a reply against what it already read is the floor,
+// not a choice, and whether it acts is the guard's mode for the model
+// (Says what its sources do not), not a setting on the agent. Nil only with
+// no model to ask.
+func (T *OrchestrateApp) turnSourceJudge(ctx context.Context) sourcecheck.Judge {
+	if T == nil || T.LLM == nil {
 		return nil
 	}
 	return func(ev sourcecheck.Evidence) (sourcecheck.Verdict, bool) {

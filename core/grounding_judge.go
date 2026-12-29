@@ -27,6 +27,7 @@ import (
 	"strings"
 
 	"github.com/cmcoffee/gohort/core/facttrace"
+	"github.com/cmcoffee/gohort/core/replyguard"
 	"github.com/cmcoffee/gohort/core/sourcecheck"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
@@ -370,6 +371,18 @@ func (lr *loopRun) factTraceWanted(ev TurnClaimEvidence) bool {
 	return review || sources
 }
 
+// factTraceMayAsk is whether the trace may ask the agent about the details
+// the search could not place, and send back the ones it cannot show: where
+// the lead review runs, or the source check is on for this model. With only
+// the source check reading, and it in shadow, the trace still finds what it
+// can for the judge, which costs nothing and changes nothing.
+func (lr *loopRun) factTraceMayAsk(ev TurnClaimEvidence) bool {
+	if lr.cfg.TurnReview != nil && ev.TurnDidWork() {
+		return true
+	}
+	return replyguard.ModeFor(correctionUnsourced, lr.replyGuardTier()) == replyguard.On
+}
+
 // factSources is everything the conversation read or was given, labelled by
 // where it came from: this turn's results in full, earlier results, what the
 // agent sent its tools, the person's messages, earlier replies, the
@@ -462,6 +475,12 @@ func (lr *loopRun) traceFacts(ev TurnClaimEvidence) loopAction {
 		missing = append(missing, i)
 	}
 	Debug("[agent_loop] fact trace: %d detail(s), %d to ask about", len(ft.traces), len(missing))
+	if len(missing) > 0 && !lr.factTraceMayAsk(ev) {
+		// Found what it could for the judge, free; asking costs a call and
+		// sending back changes the reply, which shadow must not.
+		Debug("[agent_loop] fact trace: the source check is in shadow and no lead review runs: %d detail(s) not asked about", len(missing))
+		return actNone
+	}
 	if len(missing) == 0 {
 		if len(ft.answers) > 0 {
 			lr.emitDiag("fact-trace", ft.summary())

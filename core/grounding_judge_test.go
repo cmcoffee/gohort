@@ -302,6 +302,7 @@ func TestJudgesAreShownWhatTheToolsReturned(t *testing.T) {
 // first, banner off, labelled by its call. A reply it convicts is struck and
 // asked for again with the claim fixed; the corrected reply is what goes out.
 func TestASourceCheckedReplyIsStruckAndAskedForAgain(t *testing.T) {
+	sourceCheckOn(t)
 	struck := []string{}
 	var seen sourcecheck.Evidence
 	judged := 0
@@ -590,6 +591,7 @@ func TestAFactTraceInShadowRewritesNothing(t *testing.T) {
 // claim is dropped when the trace placed every detail of that claim; a
 // contradiction stands, and so does a claim the trace did not place.
 func TestTheSourceCheckReadsTheTraceAndDropsWhatItSettles(t *testing.T) {
+	sourceCheckOn(t)
 	history := []Message{
 		{Role: "user", Content: "when does the hearing start?"},
 		{Role: "assistant", ToolCalls: []ToolCall{{ID: "1", Name: "fetch_url", Args: map[string]any{"url": "https://news.example/a"}}}},
@@ -760,5 +762,58 @@ func TestAClaimOnlyANoteGivesIsStillCorrected(t *testing.T) {
 		if calls < 2 || strings.Contains(strings.Join(diags, "\n"), "ungrounded-claim-cleared") {
 			t.Errorf("%s: the conviction was cleared (%d model calls, %q)", c.name, calls, diags)
 		}
+	}
+}
+
+// sourceCheckOn turns the source check on, as an administrator does on the
+// reply guards page: it starts in shadow (0.9.1348).
+func sourceCheckOn(t *testing.T) {
+	t.Helper()
+	replyguard.SetStore(guardStore{})
+	t.Cleanup(func() { replyguard.SetStore(nil) })
+	if err := replyguard.Put(replyguard.Setting{ID: correctionUnsourced, Scope: replyguard.AllTiers, Mode: replyguard.On}); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// The source check runs for every agent and starts in shadow: until an
+// administrator turns it on, a reply it convicts goes out as written, and
+// the fact trace feeding it asks the agent nothing, so shadow costs the
+// judge's call and changes no reply (0.9.1348).
+func TestTheSourceCheckStartsInShadow(t *testing.T) {
+	replyguard.SetStore(guardStore{})
+	defer replyguard.SetStore(nil)
+	struck, judged := 0, 0
+	fake := &FakeLLM{Turns: []FakeTurn{
+		{ToolCalls: []ToolCall{{ID: "s1", Name: "web_search", Args: map[string]any{"query": "gpu memory share"}}}},
+		{Content: "Memory is 80% of the card's bill of materials, about 1,437 dollars.", Repeat: true},
+	}}
+	app := &AppCore{LLM: fake}
+	resp, _, err := app.RunAgentLoop(context.Background(), []Message{{Role: "user", Content: "how much of a GPU is memory?"}}, AgentLoopConfig{
+		MaxRounds:   5,
+		RouteKey:    "test.sourceshadow",
+		StrikeRound: func(string) { struck++ },
+		Tools: []AgentToolDef{{
+			Tool: Tool{Name: "web_search", Description: "search", Parameters: map[string]ToolParam{"query": {Type: "string", Description: "q"}}},
+			Handler: func(ctx context.Context, args map[string]any) (string, error) {
+				return UntrustedToolResultFence + "One aggregator: memory is over 80% of the total BOM.", nil
+			},
+		}},
+		TurnSourceJudge: func(ev sourcecheck.Evidence) (sourcecheck.Verdict, bool) {
+			judged++
+			return sourcecheck.Verdict{Findings: []sourcecheck.Finding{{Kind: sourcecheck.Unsupported, Claim: "about 1,437 dollars"}}}, true
+		},
+	})
+	if err != nil {
+		t.Fatalf("loop: %v", err)
+	}
+	if judged == 0 {
+		t.Fatal("the source check did not run for an agent that set nothing")
+	}
+	if struck != 0 || resp == nil || !strings.Contains(resp.Content, "1,437 dollars") {
+		t.Errorf("a shadowed source check changed the reply: struck %d, %+v", struck, resp)
+	}
+	if fake.Calls() != 2 {
+		t.Errorf("the fact trace asked the agent while the source check was in shadow: %d model calls", fake.Calls())
 	}
 }

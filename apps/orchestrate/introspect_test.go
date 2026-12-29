@@ -135,7 +135,7 @@ func TestIntrospectShowsSafeguardSettingsToTheOwnerOnly(t *testing.T) {
 	agent := AgentRecord{ID: "a-mail", Name: "Mail", Owner: "alice", ScanToolResults: true,
 		ScanToolsSkip: []string{"read_calendar"}, ScanBlockTools: []string{"read_inbox"}, ScanAppealable: true,
 		ScanTrustedSources: []string{"wiki.example.test"}, ScanTightenDisabled: true,
-		SourceCheck: true, Guardrails: "never share the vendor price list"}
+		Guardrails: "never share the vendor price list"}
 	ownerless := agent
 	ownerless.Owner = ""
 	owner := &chatTurn{user: "alice", agent: agent}
@@ -146,7 +146,7 @@ func TestIntrospectShowsSafeguardSettingsToTheOwnerOnly(t *testing.T) {
 	}
 	for _, want := range []string{"Scan of what your tools bring back: ON", "skipped: read_calendar", "wiki.example.test",
 		"withheld from read_inbox", "appeal", "after something is flagged: OFF (your owner turned it off)",
-		"Guardrails: set by your owner", "Source check of your replies against what you read: ON",
+		"Guardrails: set by your owner",
 		"Always on:", "Each reply is checked", "This turn: something read on it was flagged", "0 stopped so far", "gohort_help"} {
 		if !strings.Contains(got, want) {
 			t.Errorf("the owner is not told %q:\n%s", want, got)
@@ -178,7 +178,6 @@ func TestIntrospectShowsSafeguardSettingsToTheOwnerOnly(t *testing.T) {
 		{AgentRecord{Owner: "alice", ScanToolResults: true}, "delivered, marked"},
 		{AgentRecord{Owner: "alice"}, "Scan of what your tools bring back: OFF"},
 		{AgentRecord{Owner: "alice"}, "Guardrails: none set"},
-		{AgentRecord{Owner: "alice"}, "against what you read: OFF"},
 	} {
 		if got := (&chatTurn{user: "alice", agent: c.a}).safeguardsSection(); !strings.Contains(got, c.want) {
 			t.Errorf("%+v: want %q in\n%s", c.a, c.want, got)

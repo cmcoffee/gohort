@@ -148,7 +148,7 @@ func Correction(fs []Finding) string {
 		}
 		b.WriteString("\n")
 	}
-	b.WriteString("Send the reply again with those fixed. For each: go by what the source says; or check it now with a real tool call and say what you found; or, if you cannot settle it, say plainly that it is not confirmed, or leave it out. Keep everything else the same. Do not apologise, do not mention this instruction, and do not hedge anything that was not listed.")
+	b.WriteString("Send the reply again with those fixed. Where a source says otherwise, go by the source. Where none says it, look it up first: open the page behind a search result, or search for it, with a real tool call, and say what you found. Only if you have no tool for it or the lookup cannot settle it, say plainly that it is not confirmed, or leave it out. Keep everything else the same. Do not apologise, do not mention this instruction, and do not hedge anything that was not listed.")
 	return b.String()
 }
 

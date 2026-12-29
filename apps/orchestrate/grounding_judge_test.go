@@ -74,15 +74,16 @@ func TestSalvageJudgeJSON(t *testing.T) {
 	}
 }
 
-// Off unless the agent turns it on.
-func TestTheSourceCheckIsTheAgentsChoice(t *testing.T) {
+// Every agent's replies are read against what it read: the floor, not a
+// setting (0.9.1348). Only an app with no model to ask has none.
+func TestEveryAgentHasTheSourceCheck(t *testing.T) {
 	app := &OrchestrateApp{}
 	app.LLM = &FakeLLM{}
-	if app.turnSourceJudge(context.Background(), AgentRecord{}) != nil {
-		t.Error("an agent that has not turned it on got a source check")
+	if app.turnSourceJudge(context.Background()) == nil {
+		t.Error("an agent got no source check")
 	}
-	if app.turnSourceJudge(context.Background(), AgentRecord{SourceCheck: true}) == nil {
-		t.Error("an agent that turned it on got none")
+	if (&OrchestrateApp{}).turnSourceJudge(context.Background()) != nil {
+		t.Error("an app with no model got a source check that cannot run")
 	}
 }
 

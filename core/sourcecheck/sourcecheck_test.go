@@ -65,3 +65,14 @@ func TestTheCorrectionSaysWhatAndWhy(t *testing.T) {
 		t.Error("an em-dash or ellipsis character in text the model reads")
 	}
 }
+
+// A claim no source gives is looked up before it is called unconfirmed: the
+// correction asks for the lookup first, and settles for "not confirmed" only
+// when there is no tool for it or the lookup cannot settle it (0.9.1348).
+func TestACorrectionAsksForTheLookupFirst(t *testing.T) {
+	c := Correction([]Finding{{Kind: Unsupported, Claim: "80% of the bill of materials"}})
+	look, unconfirmed := strings.Index(c, "look it up first"), strings.Index(c, "not confirmed")
+	if look < 0 || unconfirmed < 0 || look > unconfirmed || !strings.Contains(c, "Only if") {
+		t.Errorf("the correction does not put the lookup before not confirmed:\n%s", c)
+	}
+}

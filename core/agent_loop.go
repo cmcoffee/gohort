@@ -3955,7 +3955,7 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 	}
 
 	// Sources: the reply read against what the conversation read from
-	// outside, for an agent with its source check on. A date, a number, a
+	// outside, for every agent the host gives a source judge. A date, a number, a
 	// role or an order of events that a source contradicts, or that none of
 	// them gives, is the kind of error a reader takes on trust.
 	if fs := lr.sourceJudge(lr.rs.resp.Content); len(fs) > 0 {

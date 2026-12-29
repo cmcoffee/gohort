@@ -1227,7 +1227,6 @@ func agentMutationParams(includeID bool) map[string]ToolParam {
 		"daily_spend_usd":          {Type: "number", Description: "What this agent may cost in a rolling 24 hours, in US dollars. 0 (default) = no limit. Crossing it drops the rest of the running turn to the local worker model and declines the next turn until the window frees up. Does nothing where no cost rates are configured. A sub-agent has none of its own: it counts against its parent's."},
 		"lead_model":               {Type: "boolean", Description: "When true, MAIN reasoning (plan + synthesis) escalates to the lead/precision LLM; per-step workers stay on the worker model. Ignored when no distinct lead is configured, or when force_private or the Private toggle is on. Default false."},
 		"gap_check":                {Type: "boolean", Description: "When true, the runner runs a structural-gap review pass after the plan finishes (research-style quality bar). Default false."},
-		"source_check":             {Type: "boolean", Description: "When true, a reply's dates, numbers and names are checked against the pages it read and corrected before delivery. One model call per such reply: for research and news, not chat. Default false."},
 		"work_plan":                {Type: "boolean", Description: "When true, the agent gets a TRACKED plan: it commits to a visible checklist, marks each step in progress, closes it with findings or blocks it with a reason, and states anything unfinished in its answer. The checklist survives the turn. Replaces plan_set for that agent. Default false: set it for work with several results that build on each other, leave it off for question-answering."},
 		"disable_explicit":         {Type: "boolean", Description: rewriteMemoryToolNames("Turns off Explicit Memory (store_fact / list_facts / forget_fact + the always-in-prompt facts block). For agents that should hold no standing state. Orthogonal to disable_inferred. Default false.")},
 		"disable_inferred":         {Type: "boolean", Description: rewriteMemoryToolNames("Turns off Reference Memory: memory_save / memory_search / memory_forget stripped from the catalog, derived chunks excluded from recall. For agents that must answer from authoritative sources only. The per-turn Clean toggle is this switch scoped to one turn. Default false.")},
@@ -1359,9 +1358,6 @@ func agentRecordFromArgs(args map[string]any) AgentRecord {
 	}
 	if v, ok := args["gap_check"].(bool); ok {
 		rec.GapCheck = v
-	}
-	if v, ok := args["source_check"].(bool); ok {
-		rec.SourceCheck = v
 	}
 	if v, ok := args["work_plan"].(bool); ok {
 		rec.WorkPlan = v
@@ -1562,9 +1558,6 @@ func mergeAgentArgs(rec *AgentRecord, args map[string]any) {
 	}
 	if v, ok := args["gap_check"].(bool); ok {
 		rec.GapCheck = v
-	}
-	if v, ok := args["source_check"].(bool); ok {
-		rec.SourceCheck = v
 	}
 	if v, ok := args["work_plan"].(bool); ok {
 		rec.WorkPlan = v

@@ -718,26 +718,3 @@ func TestASentBuilderCannotCloneAnAgent(t *testing.T) {
 		t.Errorf("%s", d)
 	}
 }
-
-// The source check is set where the other per-agent checks are: an agent that
-// builds a research agent can turn it on, and off again, without the owner
-// having to find the toggle.
-func TestTheSourceCheckIsSetByCreateAndUpdate(t *testing.T) {
-	sess, parent, _ := addToolTestSess(t)
-	if _, err := (createAgentTool{}).RunWithSession(map[string]any{
-		"name": "News Reader", "orchestrator_prompt": "Read the news.", "allowed_tools": []any{"web_search"}, "source_check": true,
-	}, sess); err != nil {
-		t.Fatalf("create: %v", err)
-	}
-	if got, ok := findAgentByNameOrID(sess.DB, sess.Username, "News Reader"); !ok || !got.SourceCheck {
-		t.Fatalf("create should set the source check: ok=%v %+v", ok, got.SourceCheck)
-	}
-	for _, on := range []bool{true, false} {
-		if _, err := (updateAgentTool{}).RunWithSession(map[string]any{"id": parent.ID, "source_check": on}, sess); err != nil {
-			t.Fatalf("update source_check=%v: %v", on, err)
-		}
-		if got, _ := loadAgent(sess.DB, parent.ID); got.SourceCheck != on {
-			t.Errorf("update source_check=%v saved %v", on, got.SourceCheck)
-		}
-	}
-}

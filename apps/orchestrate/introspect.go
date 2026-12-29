@@ -358,7 +358,6 @@ func (t *chatTurn) safeguardsSection() string {
 			b.WriteString("- Guardrails: none set by your owner\n")
 		}
 		b.WriteString("- Your owner sets these in your Security settings.\n")
-		b.WriteString("- Source check of your replies against what you read: " + onOff[a.SourceCheck] + " (set in your settings, not Security)\n")
 	} else {
 		b.WriteString("- Safeguards apply to you. Your owner sets them, and they are not shown on this turn.\n")
 	}

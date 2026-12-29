@@ -1009,8 +1009,8 @@ type AgentLoopConfig struct {
 
 	// TurnSourceJudge reads the reply against what the conversation read
 	// from outside (core/sourcecheck): a date, number, role or order of
-	// events a source contradicts or none of them gives. Nil disables it,
-	// which is every agent that has not turned its source check on.
+	// events a source contradicts or none of them gives. Nil disables it;
+	// where it is set, the guard's mode for the model decides what it does.
 	TurnSourceJudge sourcecheck.Judge
 
 	// UncheckedClaims are the stored notes in this turn's prompt that carry an
