@@ -11,6 +11,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notes"
 	"github.com/cmcoffee/gohort/core/timing"
 )
 
@@ -164,12 +165,12 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 	if hasRec {
 		b.WriteString("Hours of work toward a goal: until, time=\"every 1 minute\", back_to_back, work_hours; the first run sets a plan the rest continue.\n")
 	}
-	b.WriteString("Other actions: list (everything scheduled, and which are linked), get (one IN FULL; list shortens), edit (then replaces it all, find + replace one passage, append adds a line; timing, link group and goal stay; never retype a shortened mission), pause / resume (by name, or a link group's id for the whole group), ")
+	b.WriteString("Other actions: list (everything, and which are linked), get (one IN FULL; list shortens), edit (then replaces it all, find + replace one passage, append adds a line, to its notes with part=\"notes\"; timing, link group and goal stay; never retype a shortened mission), pause / resume (by name, or a link group's id for the whole group), ")
 	if hasOp {
 		b.WriteString("run_now / try (test a watch's format_script) / ")
 	}
-	b.WriteString("delete (by name), relink (a schedule parked because its agent was deleted: name + run_by; it keeps everything, so relink, never recreate).")
-	b.WriteString(" Before you suggest a schedule or create one, call list: if one already does the job, say so and offer to change it.")
+	b.WriteString("delete (by name), relink (a schedule parked because its agent was deleted: name + run_by; it keeps everything, never recreate).")
+	b.WriteString(" Before you suggest a schedule or create one, call list: if one already does the job, offer to change it.")
 	b.WriteString(" create with the SAME name edits it in place, timing too. To run something once right now, don't schedule it: agents(action=\"run\") or machine(action=\"run\"), or do it yourself.")
 	b.WriteString(" Everything scheduled reports into the cortex and runs without this conversation: write `then` to stand on its own, naming what it acts on rather than \"this\" or \"it\".")
 
@@ -178,7 +179,7 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 		"run_by":       {Type: "string", Description: "(relink) The agent that runs the parked schedule from now on, by name or id."},
 		"when":         {Type: "string", Enum: []string{"at", "every", "value_crosses", "output_changes", "posted", "agent_says"}, Description: "(create) The trigger; see the description."},
 		"find":         {Type: "string", Description: "(edit) A passage copied exactly from get, appearing once, to change with replace."},
-		"part":         {Type: "string", Description: "(edit) check or format_script, as get shows them."},
+		"part":         {Type: "string", Description: "(edit) check, format_script or notes, as get shows them."},
 		"replace":      {Type: "string", Description: "(edit, with find) What the found passage becomes. Empty removes it."},
 		"append":       {Type: "string", Description: "(edit) A line added at the end; the rest is kept."},
 		"then":         {Type: "string", Description: "(create, edit) What to do when it fires, in plain words. On edit it replaces ALL of it."},
@@ -292,13 +293,13 @@ func scheduleToolDef(sess *ToolSession, owner, controllerAgentID string, impl ma
 					return msg, nil
 				}
 				if retime == "" {
-					return scheduleEdit(owner, controllerAgentID, hasOp, name, change)
+					return scheduleEdit(ctx, owner, controllerAgentID, hasOp, name, change)
 				}
 				out, err := scheduleRetime(owner, controllerAgentID, hasOp, name, retime)
 				if err != nil || !change.given() {
 					return out, err
 				}
-				more, err := scheduleEdit(owner, controllerAgentID, hasOp, name, change)
+				more, err := scheduleEdit(ctx, owner, controllerAgentID, hasOp, name, change)
 				return out + " " + more, err
 			case "relink":
 				if name == "" {
@@ -1420,11 +1421,14 @@ func agentsRecurringListing(owner, callerID string) string {
 //
 // An agent without the fleet tools changes only what runs as it (or as its
 // own sub-agents), the same reach its list has.
-func scheduleEdit(owner, controllerAgentID string, hasFleet bool, name string, change missionChange) (string, error) {
+func scheduleEdit(ctx context.Context, owner, controllerAgentID string, hasFleet bool, name string, change missionChange) (string, error) {
 	mine := scheduleReach(owner, controllerAgentID, hasFleet)
 	if sa, ok := GetStandingAgent(RootDB, owner, name); ok {
 		if !mine(sa.AgentID) {
 			return "", fmt.Errorf("%q runs as another agent; only it, or the owner, can change what it does", name)
+		}
+		if change.Part == partNotes {
+			return scheduleNotesEdit(ctx, standingTaskNotes(sa), name, change)
 		}
 		if change.Part == partCheck {
 			return "", fmt.Errorf("%q is a scheduled run, which asks nothing between runs: only a monitor that asks an agent (agent_says) has a check. Change what it does without part", name)
@@ -1444,6 +1448,9 @@ func scheduleEdit(owner, controllerAgentID string, hasFleet bool, name string, c
 		if !mine(m.WakeAgent) {
 			return "", fmt.Errorf("%q wakes another agent; only it, or the owner, can change what it hands over", name)
 		}
+		if change.Part == partNotes {
+			return scheduleNotesEdit(ctx, monitorTaskNotes(m), name, change)
+		}
 		if change.Part == partCheck {
 			return monitorCheckEdit(m, change)
 		}
@@ -1459,6 +1466,45 @@ func scheduleEdit(owner, controllerAgentID string, hasFleet bool, name string, c
 		return fmt.Sprintf("Changed what %q hands over when it fires; it checks as before. %s", name, change.said(next)), nil
 	}
 	return "", fmt.Errorf("no scheduled run or monitor named %q (a recurring task of your own changes by create with the same name, its when and time): schedule(action=\"list\") shows them", name)
+}
+
+// scheduleNotesEdit makes change to a schedule's notes, what its runs keep
+// for the next. Only those runs could write them, so an agent asked in a chat
+// to tidy them had no way in but to delete the schedule and make it again,
+// which lost its notes and its ledger with them. The write goes through the
+// notes tool's own handler: the cap and its refusal are the same sentence
+// whoever writes.
+func scheduleNotesEdit(ctx context.Context, tn taskNotes, name string, change missionChange) (string, error) {
+	if !tn.live() {
+		return "", fmt.Errorf("%q keeps no notes", name)
+	}
+	next, err := change.apply(tn.load().Text)
+	if err != nil {
+		return "", fmt.Errorf("%q: %w", name, err)
+	}
+	msg, err := tn.tool()[0].Handler(ctx, map[string]any{"text": next})
+	if err != nil {
+		return "", fmt.Errorf("%q: %w", name, err)
+	}
+	return fmt.Sprintf("Changed %q's notes; its next run reads them. %s", name, msg), nil
+}
+
+// scheduleNotesShown is a schedule's notes and ledger as get shows them, so
+// a chat can answer what a schedule's runs have kept.
+func scheduleNotesShown(tn taskNotes) string {
+	if !tn.live() {
+		return ""
+	}
+	text := strings.TrimSpace(tn.load().Text)
+	out := "\n\nIts notes: none yet (its runs write them; edit with part=\"notes\" to add some)."
+	if text != "" {
+		out = fmt.Sprintf("\n\nIts notes, what its runs keep for the next, in full (%s of %s characters; change them with edit and part=\"notes\"):\n\n%s",
+			notes.Thousands(len([]rune(text))), notes.Thousands(tn.cap()), text)
+	}
+	if said := ledgerSummary(tn.ledger().store().Lists(), "its runs have"); said != "" {
+		out += "\n\nIts ledger: " + said
+	}
+	return out
 }
 
 // editDescription is an edit as its approval card says it: a new time for a
@@ -1666,7 +1712,7 @@ func scheduleGet(owner, controllerAgentID string, hasFleet bool, name string) (s
 		if sa.LinkGroup != "" {
 			timing += " (link group " + strconv.Quote(sa.LinkGroup) + ")"
 		}
-		return fmt.Sprintf("%s: %s, %s. What it does, in full:\n\n%s", sa.Name, timing, state, strings.TrimSpace(sa.Mission)), nil
+		return fmt.Sprintf("%s: %s, %s. What it does, in full:\n\n%s", sa.Name, timing, state, strings.TrimSpace(sa.Mission)) + scheduleNotesShown(standingTaskNotes(sa)), nil
 	}
 	if m, ok := GetEventMonitor(RootDB, owner, name); ok && mine(m.WakeAgent) {
 		if !sight.readsAgent(monitorWakeAgent(m)) {
@@ -1682,6 +1728,7 @@ func scheduleGet(owner, controllerAgentID string, hasFleet bool, name string) (s
 				chFirst(strings.TrimSpace(m.MatchContains), "YES"), strings.TrimSpace(m.Check))
 		}
 		out += monitorWatchDetail(m)
+		out += scheduleNotesShown(monitorTaskNotes(m))
 		// What the checks found. A monitor that stayed silent looks the
 		// same whether nothing happened or a change was dropped, and the
 		// history is what says which: without it an agent asked why one
@@ -1724,6 +1771,10 @@ const partCheck = "check"
 // the handed-over text instead, which changes nothing about what fires.
 const partScript = "format_script"
 
+// partNotes is the part that names a schedule's notes, what its runs keep for
+// the next.
+const partNotes = "notes"
+
 func missionChangeFromArgs(args map[string]any) missionChange {
 	c := missionChange{Then: strings.TrimSpace(oArgStr(args, "then")), Find: oArgStr(args, "find"),
 		Replace: oArgStr(args, "replace"), Append: strings.TrimSpace(oArgStr(args, "append"))}
@@ -1745,8 +1796,10 @@ func missionChangeFromArgs(args map[string]any) missionChange {
 		c.Part = partCheck
 	case partScript, "script":
 		c.Part = partScript
+	case partNotes:
+		c.Part = partNotes
 	default:
-		c.bad = fmt.Sprintf("part is %q: it is then (what it does, the default), check (a monitor's question) or format_script (a watch's script)", part)
+		c.bad = fmt.Sprintf("part is %q: it is then (what it does, the default), check (a monitor's question), format_script (a watch's script) or notes (what its runs keep)", part)
 	}
 	switch c.Part {
 	case partCheck:
@@ -1780,6 +1833,8 @@ func (c missionChange) noun() string {
 		return "what it asks at each check"
 	case partScript:
 		return "its format script"
+	case partNotes:
+		return "its notes"
 	}
 	return "what it does"
 }

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/notes"
 	"github.com/cmcoffee/gohort/core/timing"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
@@ -945,5 +946,66 @@ print("New stable: " + new[0] if new else "SKIP")`
 	noOp := scheduleToolDef(nil, "u", "a1", nil, &recordingRecurring{})
 	if _, err := noOp.Handler(context.Background(), map[string]any{"action": "try", "name": "rel-watch", "prior": "a", "current": "b"}); err == nil {
 		t.Error("an agent without monitors could try a script")
+	}
+}
+
+// A schedule's notes and ledger are read and changed from a chat. Only the
+// schedule's own runs could write its notes, so an agent asked to drop a
+// list of ids from them answered that it had to delete the schedule and make
+// it again, which loses its notes and its ledger with it. get shows both;
+// edit with part="notes" changes the notes, held to their cap.
+func TestAnAgentReadsAndTidiesAScheduledRunsNotes(t *testing.T) {
+	linkTestSetup(t)
+	sa := StandingAgent{Name: "engagement cycle", Owner: "u", AgentID: "a1", Mission: "Reply to callouts."}
+	SaveStandingAgent(RootDB, sa)
+	SaveStandingAgent(RootDB, StandingAgent{Name: "theirs", Owner: "u", AgentID: "b2", Mission: "not yours"})
+	SaveEventMonitor(RootDB, EventMonitor{Name: "price-watch", Owner: "u", WakeAgent: "a1", Kind: EventKindHTTP, WakeBrief: "tell the user the price"})
+	tn := standingTaskNotes(sa)
+	written := "ENGAGED: post:1 post:2 post:3\n\nPLAYBOOK: check before replying."
+	if _, err := tn.tool()[0].Handler(context.Background(), map[string]any{"text": written}); err != nil {
+		t.Fatal(err)
+	}
+	tn.ledger().store().Set("engaged", []notes.LedgerEntry{{Key: "post:1"}, {Key: "post:2"}}, time.Now())
+	tool := scheduleToolDef(nil, "u", "a1", nil, &recordingRecurring{})
+	call := func(args map[string]any) (string, error) { return tool.Handler(context.Background(), args) }
+
+	got, err := call(map[string]any{"action": "get", "name": "engagement cycle"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Reply to callouts.", "ENGAGED: post:1 post:2 post:3", `part="notes"`, "Its ledger:", "engaged 2"} {
+		if !strings.Contains(got, want) {
+			t.Errorf("get does not show %q:\n%s", want, got)
+		}
+	}
+	if m, _ := call(map[string]any{"action": "get", "name": "price-watch"}); !strings.Contains(m, "Its notes: none yet") {
+		t.Errorf("a monitor's get should say it has no notes yet:\n%s", m)
+	}
+
+	if _, err := call(map[string]any{"action": "edit", "name": "engagement cycle", "part": "notes", "find": "ENGAGED: post:1 post:2 post:3\n\n", "replace": ""}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := call(map[string]any{"action": "edit", "name": "engagement cycle", "part": "notes", "append": "Replied ids: ledger list engaged."}); err != nil {
+		t.Fatal(err)
+	}
+	want := "PLAYBOOK: check before replying.\n\nReplied ids: ledger list engaged."
+	if now := strings.TrimSpace(tn.load().Text); now != want {
+		t.Errorf("notes after the edits:\n%q\nwant\n%q", now, want)
+	}
+	if cur, _ := GetStandingAgent(RootDB, "u", "engagement cycle"); cur.Mission != "Reply to callouts." {
+		t.Errorf("a notes edit changed what it does: %q", cur.Mission)
+	}
+
+	if _, err := call(map[string]any{"action": "edit", "name": "engagement cycle", "part": "notes", "then": strings.Repeat("x", tn.cap()+1)}); err == nil || !strings.Contains(err.Error(), "over") {
+		t.Errorf("notes past their cap should be refused as the notes tool refuses them: %v", err)
+	}
+	if now := strings.TrimSpace(tn.load().Text); now != want {
+		t.Errorf("a refused write changed the notes: %q", now)
+	}
+	if _, err := call(map[string]any{"action": "edit", "name": "theirs", "part": "notes", "append": "x"}); err == nil {
+		t.Error("an agent changed the notes of a run that runs as another agent")
+	}
+	if _, err := call(map[string]any{"action": "edit", "name": "engagement cycle", "part": "notes", "check": "x"}); err == nil {
+		t.Error("part=notes with a monitor's check was taken")
 	}
 }
