@@ -825,8 +825,13 @@ func TestAnAuthorsEditToTheirPublishedSkillWaitsForApproval(t *testing.T) {
 	pub.Disabled = true
 	pub.Tools = []TempTool{{Name: "ssh_run"}}
 	pub.AllowedUsers = []string{"bob"}
-	if _, err := saveDeploymentSkill(db, "bob", pub, "update"); err == nil {
+	if _, err := saveDeploymentSkill(db, "bob", pub, "update", true); err == nil {
 		t.Error("somebody edited a published skill that was not theirs")
+	}
+	// Proved means proved an administrator: an author who is not one is
+	// held whatever a caller passes.
+	if saved, err := SaveSkillProved(db, "alice", pub, true); err != nil || !saved.AwaitingApproval {
+		t.Errorf("a non-administrator's edit marked proved was not held: %v %+v", err, saved)
 	}
 	// Through the ordinary save, which every author-facing surface uses.
 	saved, err := SaveSkill(db, "alice", pub)
@@ -876,7 +881,9 @@ func TestAnAuthorsEditToTheirPublishedSkillWaitsForApproval(t *testing.T) {
 }
 
 // An administrator approved publishing it; an administrator's own edit is
-// its own approval.
+// its own approval, when they proved they are one. By the name alone, an
+// admin's schedule or wake, or a maintainer's change to an admin's skill,
+// rewrote what every user's agents follow (0.9.1345).
 func TestAnAdministratorsEditToTheirPublishedSkillGoesOut(t *testing.T) {
 	db := skillShareStore(t)
 	prevAuth := AuthDB
@@ -887,11 +894,34 @@ func TestAnAdministratorsEditToTheirPublishedSkillGoesOut(t *testing.T) {
 	promoteSkillToDeployment("root", "s1", nil)
 	pub := PublishedSkillsBy(db, "root")[0]
 	pub.Instructions = "Assess, then page."
-	if saved, err := SaveSkill(db, "root", pub); err != nil || saved.AwaitingApproval {
-		t.Fatalf("an administrator's edit was held: %v %+v", err, saved)
+	if saved, err := SaveSkill(db, "root", pub); err != nil || !saved.AwaitingApproval {
+		t.Fatalf("an administrator's unproved edit was not held: %v %+v", err, saved)
+	}
+	if got := PublishedSkillsBy(db, "root")[0]; got.Instructions != "Assess." {
+		t.Errorf("an administrator's unproved edit went out: %+v", got)
+	}
+	if saved, err := SaveSkillAs(db, "root", pub, "changed by bob, a maintainer"); err != nil || !saved.AwaitingApproval {
+		t.Fatalf("a maintainer's change to an administrator's skill was not held: %v %+v", err, saved)
+	}
+	if saved, err := SaveSkillProved(db, "root", pub, true); err != nil || saved.AwaitingApproval {
+		t.Fatalf("an administrator's proved edit was held: %v %+v", err, saved)
 	}
 	if got := PublishedSkillsBy(db, "root")[0]; got.Instructions != "Assess, then page." {
 		t.Errorf("the edit did not go out: %+v", got)
+	}
+	// Going back to the published text is a save like any other: unproved,
+	// it waits; proved, it goes out.
+	if _, err := RollbackSkill(db, "root", pub.ID, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if got := PublishedSkillsBy(db, "root")[0]; got.Instructions != "Assess, then page." {
+		t.Errorf("an administrator's unproved rollback went out: %+v", got)
+	}
+	if _, err := RollbackSkill(db, "root", pub.ID, "", true); err != nil {
+		t.Fatal(err)
+	}
+	if got := PublishedSkillsBy(db, "root")[0]; got.Instructions != "Assess." {
+		t.Errorf("an administrator's proved rollback did not go out: %+v", got)
 	}
 }
 

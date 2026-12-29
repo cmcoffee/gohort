@@ -370,7 +370,7 @@ func skillDefCreate(args map[string]any, sess *ToolSession) (string, error) {
 	// Snapshot any allowed_tools that name a local session/persistent tool INTO
 	// the skill so it ships its own executable code (portable, self-contained).
 	copiedTools := autoCopySessionToolsForSkill(sess, &rec)
-	saved, err := SaveSkill(sess.DB, sess.Username, rec)
+	saved, err := SaveSkillProved(sess.DB, sess.Username, rec, sess.ProvedAdmin())
 	if err != nil {
 		return "", err
 	}
@@ -594,7 +594,7 @@ func skillDefUpdate(args map[string]any, sess *ToolSession) (string, error) {
 	if len(changed) == 0 && len(attached) == 0 && len(unknown) == 0 {
 		return "", errors.New("nothing to update: pass at least one of description, instructions, triggers, allowed_tools, attached_collections, conditions, attach_to_agents")
 	}
-	saved, err := SaveSkill(sess.DB, sess.Username, rec)
+	saved, err := SaveSkillProved(sess.DB, sess.Username, rec, sess.ProvedAdmin())
 	if err != nil {
 		return "", err
 	}

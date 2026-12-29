@@ -14,6 +14,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/promotion"
 	"github.com/cmcoffee/gohort/core/ui"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
@@ -97,5 +98,42 @@ func TestAConditionsQuestionHasItsOwnLine(t *testing.T) {
 	}
 	if cols["kind"].OwnLine || cols["check"].OwnLine {
 		t.Error("the two choices should share the top line")
+	}
+}
+
+// The admin skill editor is reached only through the administrator pages'
+// own gate, so its save is a proved administrator's: an edit to a skill they
+// published goes out at once (0.9.1345 asks the request, and this one
+// proved it).
+func TestAdminEditorEditToAPublishedSkillGoesOut(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	prevAuth, prevRoot := AuthDB, RootDB
+	AuthDB = func() Database { return db }
+	RootDB = db
+	t.Cleanup(func() { AuthDB, RootDB = prevAuth, prevRoot })
+	db.Set(AuthTable, "user:root", AuthUser{Username: "root", Admin: true})
+	token := AuthCreateSession(db, "root")
+	a := &AdminApp{db: db}
+	mux := http.NewServeMux()
+	a.registerSkillsRoutes(mux)
+	made, err := SaveSkill(db, "root", SkillRecord{Name: "pdf", Instructions: "extract"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := promotion.CreatePromotionRequest(db, "root", SkillPromotionKind, "pdf", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := promotion.Approve(db, promotion.RequestKey(SkillPromotionKind, "root", "pdf"), "root"); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	r := httptest.NewRequest("POST", "/api/skills?id="+made.ID, strings.NewReader(`{"name":"pdf","description":"d","instructions":"summarize"}`))
+	r.AddCookie(&http.Cookie{Name: "gohort_session", Value: token})
+	w := httptest.NewRecorder()
+	mux.ServeHTTP(w, r)
+	if w.Code/100 != 2 {
+		t.Fatalf("save: %d %s", w.Code, w.Body.String())
+	}
+	if got := DeploymentSkills(db); len(got) != 1 || got[0].Instructions != "summarize" {
+		t.Fatalf("an administrator's own edit in the admin editor was held: %+v", got)
 	}
 }

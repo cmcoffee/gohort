@@ -246,7 +246,10 @@ func TestEnforceSecuredBinding(t *testing.T) {
 	if err := s.EnforceSecuredBinding("sec", "legacy", "alice"); err == nil {
 		t.Fatal("a non-admin's unbound tool reached a secured deployment key")
 	}
-	if err := s.EnforceSecuredBinding("sec", "legacy", "root"); err != nil {
+	if err := s.EnforceSecuredBinding("sec", "legacy", "root"); err == nil {
+		t.Fatal("an administrator named without a session bound a tool")
+	}
+	if err := s.EnforceSecuredBindingFor(&ToolSession{Username: "root", AdminProved: true}, "sec", "legacy"); err != nil {
 		t.Fatalf("legacy declaring tool must be grandfathered: %v", err)
 	}
 	if !s.ToolBindingApproved("sec", "legacy") {
@@ -2482,8 +2485,14 @@ func TestSecuredDeploymentKeysBindOnlyForAnAdmin(t *testing.T) {
 	if err := s.EnforceSecuredBinding("team", "alices_tool", "alice"); err == nil || !strings.Contains(err.Error(), "not bound") {
 		t.Errorf("alice's new tool reached the deployment's secured key: %v", err)
 	}
-	if err := s.EnforceSecuredBinding("team", "admins_tool", "root"); err != nil {
-		t.Errorf("an administrator's run binds its tool: %v", err)
+	// An administrator's run binds only when the send behind it proved one:
+	// by the name alone, their schedule or wake bound whatever tool it was
+	// steered to (0.9.1345).
+	if err := s.EnforceSecuredBindingFor(&ToolSession{Username: "root"}, "team", "admins_tool"); err == nil || !strings.Contains(err.Error(), "not bound") {
+		t.Errorf("an administrator's unproved run bound its tool: %v", err)
+	}
+	if err := s.EnforceSecuredBindingFor(&ToolSession{Username: "root", AdminProved: true}, "team", "admins_tool"); err != nil {
+		t.Errorf("an administrator's proved run binds its tool: %v", err)
 	}
 	if err := s.EnforceSecuredBinding("team", "admins_tool", "alice"); err != nil {
 		t.Errorf("a bound tool runs for anyone allowed the key: %v", err)

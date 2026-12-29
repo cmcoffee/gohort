@@ -258,7 +258,11 @@ func (T *OrchestrateApp) suggestionsGoTo(user string, c Collection) string {
 // suggestableCollectionsFor returns the collections this agent may suggest
 // updates to: attached to it, taking suggestions, ones its user may already add
 // to, and not ones it submits to, which it adds to directly.
-// admin is whether the turn proved an administrator (chatTurn.provedAdmin).
+// admin is whether the user is an administrator, by name: unlike adding, a
+// suggestion changes nothing until a person accepts it on the collection's
+// page, so an admin's unattended run (a schedule, a wake) may still suggest
+// to the deployment's shared collection. Adding to it directly needs a
+// proved turn (collections_tool.go).
 func (T *OrchestrateApp) suggestableCollectionsFor(user string, a AgentRecord, admin bool) []Collection {
 	udb := UserDB(T.DB, user)
 	curated := map[string]bool{}
@@ -290,7 +294,7 @@ func (T *OrchestrateApp) suggestableCollectionsFor(user string, a AgentRecord, a
 // false when it has no collection to suggest to.
 func (t *chatTurn) suggestCollectionUpdateTool() (AgentToolDef, bool) {
 	T := t.app
-	cols := T.suggestableCollectionsFor(t.user, t.agent, t.provedAdmin())
+	cols := T.suggestableCollectionsFor(t.user, t.agent, UserIsAdmin(t.user))
 	if len(cols) == 0 {
 		return AgentToolDef{}, false
 	}

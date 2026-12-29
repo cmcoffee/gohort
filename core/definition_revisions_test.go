@@ -103,7 +103,7 @@ func TestSkillKeepsAndRestoresVersions(t *testing.T) {
 		t.Fatalf("revisions = %+v", revs)
 	}
 
-	back, err := RollbackSkill(db, "alice", made.ID, "")
+	back, err := RollbackSkill(db, "alice", made.ID, "", false)
 	if err != nil {
 		t.Fatalf("rollback: %v", err)
 	}
@@ -149,7 +149,7 @@ func TestSkillHistoryIsPerOwner(t *testing.T) {
 	}
 
 	// And a rollback stays inside its owner's history.
-	if _, err := RollbackSkill(db, "alice", "skill-shared", ""); err != nil {
+	if _, err := RollbackSkill(db, "alice", "skill-shared", "", false); err != nil {
 		t.Fatalf("alice rollback: %v", err)
 	}
 	for _, s := range LoadSkills(db, "bob") {

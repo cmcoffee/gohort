@@ -740,7 +740,18 @@ func FindSkillByName(db Database, username, name string) (SkillRecord, bool) {
 // Same-ID skills replace; matched-by-ID upserts atomically rewrite
 // the per-user slice.
 func SaveSkill(db Database, username string, s SkillRecord) (SkillRecord, error) {
-	return SaveSkillAs(db, username, s, "update")
+	return saveSkillAs(db, username, s, "update", false)
+}
+
+// SaveSkillProved is SaveSkill for a caller that can say whether the person
+// saving proved they are an administrator: a request through RequestIsAdmin,
+// a tool run through ToolSession.ProvedAdmin. Only then does an
+// administrator's edit to a skill they published go to everybody at once;
+// SaveSkill and SaveSkillAs hold it for approval, as anyone's (0.9.1345: by
+// the name alone, an admin's schedule or wake, or a maintainer's change to
+// an admin's skill, rewrote what every user's agents follow).
+func SaveSkillProved(db Database, username string, s SkillRecord, proved bool) (SkillRecord, error) {
+	return saveSkillAs(db, username, s, "update", proved)
 }
 
 // SaveSkillAs is SaveSkill with a note about what is doing the writing, filed
@@ -752,6 +763,10 @@ func SaveSkill(db Database, username string, s SkillRecord) (SkillRecord, error)
 // SaveAppSpec and SaveAppSpecAs are two: the callers that just want to store a
 // skill should not each have to have an opinion about history.
 func SaveSkillAs(db Database, username string, s SkillRecord, reason string) (SkillRecord, error) {
+	return saveSkillAs(db, username, s, reason, false)
+}
+
+func saveSkillAs(db Database, username string, s SkillRecord, reason string, proved bool) (SkillRecord, error) {
 	store := skillStore(db)
 	if store == nil || username == "" {
 		return SkillRecord{}, errString("save skill requires user")
@@ -764,7 +779,7 @@ func SaveSkillAs(db Database, username string, s SkillRecord, reason string) (Sk
 	if s.ID != "" {
 		for _, p := range PublishedSkillsBy(db, username) {
 			if p.ID == s.ID {
-				return saveDeploymentSkill(db, username, s, reason)
+				return saveDeploymentSkill(db, username, s, reason, proved)
 			}
 		}
 	}
@@ -846,7 +861,8 @@ func skillRingKey(username, id string) string { return username + ":" + id }
 //
 // The restore is an ordinary save, so the version it REPLACES is filed like
 // any other and going back is itself reversible.
-func RollbackSkill(db Database, username, id, ref string) (SkillRecord, error) {
+// proved is as SaveSkillProved's.
+func RollbackSkill(db Database, username, id, ref string, proved bool) (SkillRecord, error) {
 	store := skillStore(db)
 	if store == nil || username == "" || id == "" {
 		return SkillRecord{}, errString("rollback needs a user and a skill")
@@ -865,7 +881,7 @@ func RollbackSkill(db Database, username, id, ref string) (SkillRecord, error) {
 	// to it.
 	restored.ID = id
 	restored.Owner = username
-	return SaveSkillAs(db, username, restored, fmt.Sprintf("rolled back to #%d", rev.Seq))
+	return saveSkillAs(db, username, restored, fmt.Sprintf("rolled back to #%d", rev.Seq), proved)
 }
 
 // DeleteSkill removes a skill by ID. Returns true when an entry was
@@ -1880,7 +1896,7 @@ func PublishedSkillsBy(db Database, owner string) []SkillRecord {
 // administrator who approved publishing it without them) and so do peer
 // recipients, since everybody already has it. Owner and Created come from the
 // stored record, never the argument.
-func saveDeploymentSkill(db Database, owner string, s SkillRecord, reason string) (SkillRecord, error) {
+func saveDeploymentSkill(db Database, owner string, s SkillRecord, reason string, proved bool) (SkillRecord, error) {
 	owner = strings.TrimSpace(owner)
 	store := skillStore(db)
 	if store == nil || owner == "" || s.ID == "" {
@@ -1920,8 +1936,9 @@ func saveDeploymentSkill(db Database, owner string, s SkillRecord, reason string
 	// is the author's request and an administrator's decision, the way a
 	// published tool's next version is. Muting or unmuting is the author's
 	// at once: it only decides whether the approved text runs. An
-	// administrator's own edit is its own approval.
-	if !UserIsAdmin(owner) {
+	// administrator's own edit is its own approval, when they proved they
+	// are one (SaveSkillProved).
+	if !proved || !UserIsAdmin(owner) {
 		live := all[at]
 		changed := skillTextChanged(live, s)
 		if live.Disabled != s.Disabled {

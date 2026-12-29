@@ -38,10 +38,14 @@ type appPerson struct {
 	// board"). Only those: what other groups they are in is not the app
 	// owner's to learn.
 	Groups []appPersonGroup `json:"groups"`
-	// Admin is whether they administer this gohort. An app may show an
+	// Admin is whether they administer this gohort and the request they
+	// are using the app on proved it (RequestIsAdmin: their own signed-in
+	// browser, from an address on admin_allowed_ips). An app may show an
 	// administrator something (a diagnostics panel); who runs the app is
 	// still its owner's call (Role), since an administrator is not trusted
-	// by every app's owner for that.
+	// by every app's owner for that. A run with no request behind it (a
+	// schedule, an agent's action) is never an administrator's: by the name
+	// alone, those were told an admin was there (0.9.1345).
 	Admin bool `json:"admin"`
 }
 
@@ -71,7 +75,6 @@ func personFor(spec AppSpec, uid string) appPerson {
 		return p
 	}
 	p.Groups = personGroups(spec, uid)
-	p.Admin = AuthDB != nil && UserIsAdmin(uid)
 	if AuthDB != nil {
 		if u, ok := AuthGetUser(AuthDB(), uid); ok && strings.TrimSpace(u.DisplayName) != "" {
 			p.Name = strings.TrimSpace(u.DisplayName)
@@ -148,6 +151,7 @@ func isTestLoad(r *http.Request) bool {
 // on a test load.
 func personForRequest(r *http.Request, spec AppSpec, uid string) appPerson {
 	p := personFor(spec, uid)
+	p.Admin = uid != "" && AuthDB != nil && UserIsAdmin(uid) && RequestIsAdmin(r)
 	if isTestLoad(r) {
 		p.Username, p.Name, p.Email = standInEmail, standInName, standInEmail
 	}

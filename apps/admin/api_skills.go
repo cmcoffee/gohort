@@ -203,7 +203,7 @@ func (a *AdminApp) handleSkillToggle(c *jsonapi.Call, _ struct{}) (any, error) {
 		return nil, jsonapi.NotFound("skill not found")
 	}
 	found.Disabled = strings.TrimSpace(q.Get("action")) == "disable"
-	if _, err := SaveSkill(a.db, username, *found); err != nil {
+	if _, err := SaveSkillProved(a.db, username, *found, RequestIsAdmin(c.R)); err != nil {
 		return nil, jsonapi.Status(http.StatusInternalServerError, err.Error())
 	}
 	return jsonapi.Empty(http.StatusNoContent), nil
@@ -258,7 +258,7 @@ func (a *AdminApp) handleSkillSave(c *jsonapi.Call, raw map[string]json.RawMessa
 			}
 		}
 	}
-	saved, err := SaveSkill(a.db, username, body)
+	saved, err := SaveSkillProved(a.db, username, body, RequestIsAdmin(c.R))
 	if err != nil {
 		return nil, jsonapi.Status(http.StatusInternalServerError, err.Error())
 	}

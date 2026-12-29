@@ -9,6 +9,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/tools/appscript"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
@@ -143,9 +144,24 @@ func TestAnAppIsToldThePersonsGroupsAndWhetherTheyAdminister(t *testing.T) {
 	if p := personFor(spec, "carol"); p.Groups == nil || len(p.Groups) != 0 {
 		t.Errorf("someone in no group: %+v", p.Groups)
 	}
-	if p := personFor(spec, "dana"); !p.Admin {
-		t.Errorf("an administrator was not told as one: %+v", p)
+	// An administrator is told as one only on a request that proved it:
+	// with no request (a schedule, an agent's action), or from an address
+	// off admin_allowed_ips, they are not (0.9.1345).
+	if p := personFor(spec, "dana"); p.Admin {
+		t.Errorf("an administrator with no request behind the run was told as one: %+v", p)
 	}
+	if w := appAs(t, T, spec, "dana", httptest.NewRequest(http.MethodGet, "/apps/tally/me", nil)); !strings.Contains(w.Body.String(), `"admin":true`) {
+		t.Errorf("an administrator's own request was not told as one: %d %s", w.Code, w.Body.String())
+	}
+	prevIPs := netgate.LoadAdminAllowedIPsFunc
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	t.Cleanup(func() { netgate.LoadAdminAllowedIPsFunc = prevIPs })
+	off := httptest.NewRequest(http.MethodGet, "/apps/tally/me", nil)
+	off.RemoteAddr = "192.168.1.5:4000"
+	if w := appAs(t, T, spec, "dana", off); !strings.Contains(w.Body.String(), `"admin":false`) {
+		t.Errorf("an administrator from an unlisted address was told as one: %d %s", w.Code, w.Body.String())
+	}
+	netgate.LoadAdminAllowedIPsFunc = prevIPs
 
 	args := map[string]any{"caller_groups": `[{"id":"forged"}]`, "caller_admin": "true"}
 	withPerson(args, spec, "bob")

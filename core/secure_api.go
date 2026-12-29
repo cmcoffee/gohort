@@ -1886,10 +1886,12 @@ func (s *SecureAPI) userMayUseIn(c SecureCredential, user, agentID string) bool 
 // the credential the way its dispatch will (resolveFor), so an app run for
 // someone else is checked against the key it would actually use, a
 // deployment key an administrator lends the app included. Every dispatch
-// path that has a session checks through this one.
+// path that has a session checks through this one, and only through it does
+// an administrator's run bind a new tool to a deployment key: the session
+// says whether the send behind the run proved one (ToolSession.ProvedAdmin).
 func (s *SecureAPI) EnforceSecuredBindingFor(sess *ToolSession, credName, toolName string) error {
 	c, ok := s.resolveFor(sess, credName)
-	return s.enforceSecuredBindingOn(c, ok, credName, toolName, sessUsername(sess), sessAgentID(sess))
+	return s.enforceSecuredBindingOn(c, ok, credName, toolName, sessUsername(sess), sessAgentID(sess), sess.ProvedAdmin())
 }
 
 func (s *SecureAPI) EnforceSecuredBinding(credName, toolName, user string, agentID ...string) error {
@@ -1903,12 +1905,14 @@ func (s *SecureAPI) EnforceSecuredBinding(credName, toolName, user string, agent
 		agent = agentID[0]
 	}
 	c, ok := s.ResolveIn(credName, user, agent)
-	return s.enforceSecuredBindingOn(c, ok, credName, toolName, user, agent)
+	return s.enforceSecuredBindingOn(c, ok, credName, toolName, user, agent, false)
 }
 
 // enforceSecuredBindingOn is the binding check on a credential already
-// resolved (ok false: none, which this check leaves to dispatch).
-func (s *SecureAPI) enforceSecuredBindingOn(c SecureCredential, ok bool, credName, toolName, user, agent string) error {
+// resolved (ok false: none, which this check leaves to dispatch). admin is
+// whether the run is a proved administrator's; with no session to say so,
+// it is not (EnforceSecuredBinding).
+func (s *SecureAPI) enforceSecuredBindingOn(c SecureCredential, ok bool, credName, toolName, user, agent string, admin bool) error {
 	if !ok {
 		return nil
 	}
@@ -1946,8 +1950,10 @@ func (s *SecureAPI) enforceSecuredBindingOn(c SecureCredential, ok bool, credNam
 		// anybody can author a tool that declares a credential, so binding on
 		// first dispatch made a handed-over key everybody's, one tool away
 		// (and a revoked binding came back under a new tool name). An admin's
-		// own run still binds, so authoring for the deployment stays one step.
-		if c.Owner == "" && !UserIsAdmin(user) {
+		// own run still binds, so authoring for the deployment stays one step;
+		// their run only, the send behind it proved: by the name alone, an
+		// admin's schedule or wake bound whatever tool it was steered to.
+		if c.Owner == "" && !admin {
 			return fmt.Errorf("credential %q is SECURED and tool %q is not bound to it yet: an administrator approves the binding in Administrator > Integrations > API Credentials. To repair a tool that is bound, change it in place (tool_def action=\"update\") rather than making a new one. Otherwise stop and ask the person; do not route around it with another tool, a fetch or a script", credName, toolName)
 		}
 		// Declaring-but-unrecorded (a tool authored before the binding record, or

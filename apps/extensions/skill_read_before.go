@@ -109,7 +109,7 @@ func (T *Extensions) handleReadBeforeSet(c *jsonapi.Call, body *struct {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
 	if by == "" {
-		if _, err := (ownedSkill{SkillRecord: rec, user: owner}).save(); err != nil {
+		if _, err := (ownedSkill{SkillRecord: rec, user: owner}).save(RequestIsAdmin(c.R)); err != nil {
 			return nil, err
 		}
 		return jsonapi.Empty(http.StatusNoContent), nil

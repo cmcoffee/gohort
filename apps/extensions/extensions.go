@@ -1419,7 +1419,7 @@ func (T *Extensions) handleSkillToggle(c *jsonapi.Call, _ struct{}) (any, error)
 		return nil, jsonapi.NotFound("skill not found")
 	}
 	found.Disabled = strings.TrimSpace(c.R.URL.Query().Get("action")) == "disable"
-	if _, err := found.save(); err != nil {
+	if _, err := found.save(RequestIsAdmin(c.R)); err != nil {
 		return nil, err
 	}
 	return jsonapi.Empty(http.StatusNoContent), nil
@@ -1520,7 +1520,7 @@ func (T *Extensions) handleSkillSave(c *jsonapi.Call, body skillSave) (any, erro
 	if body.Maintainers != nil {
 		rec.Maintainers = *body.Maintainers
 	}
-	if _, err := rec.save(); err != nil {
+	if _, err := rec.save(RequestIsAdmin(c.R)); err != nil {
 		return nil, err
 	}
 	// A new skill does nothing until an agent is given it, and that happens
@@ -1587,7 +1587,7 @@ func (T *Extensions) handleSkillGrants(c *jsonapi.Call, body struct {
 	if body.Maintainers != nil {
 		rec.Maintainers = *body.Maintainers
 	}
-	if _, err := rec.save(); err != nil {
+	if _, err := rec.save(RequestIsAdmin(c.R)); err != nil {
 		return nil, err
 	}
 	if settle && everyone && !rec.published {
@@ -1662,9 +1662,11 @@ func ownSkillNamed(user, name, except string) (SkillRecord, bool) {
 }
 
 // save writes the record back. SaveSkill itself sends a published one to the
-// deployment pool, so there is one save whichever pool it came from.
-func (o ownedSkill) save() (SkillRecord, error) {
-	return SaveSkill(AuthDB(), o.user, o.SkillRecord)
+// deployment pool, so there is one save whichever pool it came from. proved
+// is whether the request proved an administrator (RequestIsAdmin): only then
+// does an admin's edit to a skill they published skip approval.
+func (o ownedSkill) save(proved bool) (SkillRecord, error) {
+	return SaveSkillProved(AuthDB(), o.user, o.SkillRecord, proved)
 }
 
 // handlePromotions lets a user request that one of their OWN resources be

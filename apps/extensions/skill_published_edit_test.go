@@ -12,6 +12,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/promotion"
 )
 
@@ -115,5 +116,45 @@ func TestRestoringAPublishedSkillSaysItWaits(t *testing.T) {
 	}
 	if got := restoreDoneFor(ownedSkill{}, "alice"); got != "" {
 		t.Errorf("a private skill's restore says %q", got)
+	}
+}
+
+// An administrator's edit to a skill they published goes out at once only
+// from a request that proved them one: their own browser, from an address
+// on admin_allowed_ips. From anywhere else it waits for approval like
+// anyone's (0.9.1345).
+func TestAnAdministratorsPublishedSkillEditGoesOutOnlyFromAProvedRequest(t *testing.T) {
+	app, req := authedExtensions(t)
+	AuthDB().Set(AuthTable, "user:alice", AuthUser{Username: "alice", Admin: true})
+	made, err := SaveSkill(AuthDB(), "alice", SkillRecord{Name: "pdf", Instructions: "extract"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := promotion.CreatePromotionRequest(AuthDB(), "alice", SkillPromotionKind, "pdf", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := promotion.Approve(AuthDB(), promotion.RequestKey(SkillPromotionKind, "alice", "pdf"), "admin"); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	prevIPs := netgate.LoadAdminAllowedIPsFunc
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	t.Cleanup(func() { netgate.LoadAdminAllowedIPsFunc = prevIPs })
+	save := func(from, text string) {
+		r := req("POST", "/api/skills?id="+made.ID)
+		r.RemoteAddr = from
+		r.Body = io.NopCloser(strings.NewReader(`{"name":"pdf","instructions":"` + text + `"}`))
+		w := httptest.NewRecorder()
+		serve(app)(w, r)
+		if w.Code/100 != 2 {
+			t.Fatalf("save from %s: %d %s", from, w.Code, w.Body.String())
+		}
+	}
+	save("192.168.1.5:4000", "summarize")
+	if got := DeploymentSkills(AuthDB()); len(got) != 1 || got[0].Instructions != "extract" {
+		t.Fatalf("an administrator's edit from an unlisted address reached everybody: %+v", got)
+	}
+	save("10.1.2.3:4000", "outline")
+	if got := DeploymentSkills(AuthDB()); len(got) != 1 || got[0].Instructions != "outline" {
+		t.Fatalf("an administrator's edit from a listed address did not go out: %+v", got)
 	}
 }

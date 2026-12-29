@@ -204,10 +204,11 @@ func TestHeldPagesExpireAndAreCappedApart(t *testing.T) {
 	}
 }
 
-// A reading agent suggests to the deployment's shared collection only on an
-// administrator's turn their own send proved: by the name alone, any run of
-// an admin's agent was offered it (0.9.1344).
-func TestTheDeploymentsCollectionTakesSuggestionsOnlyOnAProvedTurn(t *testing.T) {
+// An administrator's reading agent suggests to the deployment's shared
+// collection on any run, a schedule's or a wake's too: a suggestion changes
+// nothing until a person accepts it (0.9.1345; 0.9.1344 asked for a proved
+// turn). Another user's agent is not offered it.
+func TestAnAdminsAgentSuggestsToTheDeploymentsCollectionOnAnyRun(t *testing.T) {
 	store := stewardStores(t)
 	auth := &DBase{Store: kvlite.MemStore()}
 	prevAuth := AuthDB
@@ -222,8 +223,17 @@ func TestTheDeploymentsCollectionTakesSuggestionsOnlyOnAProvedTurn(t *testing.T)
 		t.Fatal(err)
 	}
 	for _, proved := range []bool{false, true} {
-		if _, ok := (&chatTurn{app: T, user: "root", agent: a, adminProved: proved}).suggestCollectionUpdateTool(); ok != proved {
-			t.Errorf("an admin's turn (proved %v) offered the tool: %v", proved, ok)
+		if _, ok := (&chatTurn{app: T, user: "root", agent: a, adminProved: proved}).suggestCollectionUpdateTool(); !ok {
+			t.Errorf("an admin's turn (proved %v) was not offered the tool", proved)
 		}
+	}
+	AuthSetUser(auth, "bob", "pw", false)
+	b, err := saveAgent(store("bob"), AgentRecord{Name: "Reader", Owner: "bob", OrchestratorPrompt: "reads",
+		AttachedCollections: []string{"dk"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := (&chatTurn{app: T, user: "bob", agent: b, adminProved: true}).suggestCollectionUpdateTool(); ok {
+		t.Error("a non-admin's agent was offered suggestions to the deployment's collection")
 	}
 }

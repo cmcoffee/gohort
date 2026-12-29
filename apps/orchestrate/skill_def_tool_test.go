@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/promotion"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -52,5 +53,38 @@ func TestASkillsScopeIsTheOwnersAgents(t *testing.T) {
 	}
 	if _, ok := skillScopeState(root, "bob", sk.ID); ok {
 		t.Error("someone else's skill has a scope")
+	}
+}
+
+// Builder's edit to a skill an administrator published goes out at once
+// only on a run their own send proved; their schedule's or wake's waits for
+// approval like anyone's (0.9.1345).
+func TestBuildersEditToAnAdminsPublishedSkillGoesOutOnlyWhenProved(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	prevAuth, prevRoot := AuthDB, RootDB
+	AuthDB = func() Database { return db }
+	RootDB = db
+	t.Cleanup(func() { AuthDB, RootDB = prevAuth, prevRoot })
+	db.Set(AuthTable, "user:root", AuthUser{Username: "root", Admin: true})
+	if _, err := SaveSkill(db, "root", SkillRecord{Name: "pdf", Description: "d", Instructions: "extract"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := promotion.CreatePromotionRequest(db, "root", SkillPromotionKind, "pdf", ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := promotion.Approve(db, promotion.RequestKey(SkillPromotionKind, "root", "pdf"), "root"); err != nil {
+		t.Fatalf("publish: %v", err)
+	}
+	for _, c := range []struct {
+		proved bool
+		text   string
+		want   string
+	}{{false, "summarize", "extract"}, {true, "outline", "outline"}} {
+		if _, err := skillDefUpdate(map[string]any{"name": "pdf", "instructions": c.text}, &ToolSession{Username: "root", DB: db, AdminProved: c.proved}); err != nil {
+			t.Fatalf("proved %v: %v", c.proved, err)
+		}
+		if got := DeploymentSkills(db); len(got) != 1 || got[0].Instructions != c.want {
+			t.Errorf("proved %v: everybody's copy is %+v", c.proved, got)
+		}
 	}
 }

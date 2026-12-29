@@ -60,7 +60,7 @@ func (T *Extensions) handleUserSkillOne(w http.ResponseWriter, r *http.Request) 
 		Noun:    "skill",
 		Current: current,
 		Restore: func(ref string) error {
-			_, err := RollbackSkill(AuthDB(), user, id, ref)
+			_, err := RollbackSkill(AuthDB(), user, id, ref, RequestIsAdmin(r))
 			return err
 		},
 		RestoreDone: restoreDoneFor(own, user),
