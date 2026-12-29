@@ -153,6 +153,15 @@ const connectorsExportAllAction = `function(){
   __artifactExport('?all=connector', 'connectors.gohort.json');
 }`
 
+// connectorCreateAction opens Create custom connector: the dialog the server
+// declares (connector_create.go), the empty form beside its assistant.
+const connectorCreateAction = `function(){
+  fetch('api/connectors/create/panel', {cache:'no-store', credentials:'same-origin'})
+    .then(function(res){ if(!res.ok) return res.text().then(function(t){ throw new Error(t||('HTTP '+res.status)); }); return res.json(); })
+    .then(function(d){ window.uiOpenComponentDialog({title:d.title, subtitle:d.subtitle, width:d.width, component:d.panel}); })
+    .catch(function(e){ window.uiAlert && window.uiAlert('Could not open Create custom connector: '+((e&&e.message)||e)); });
+}`
+
 // connectorFormDef defines the GENERIC template renderer on window (idempotent):
 // one data-driven Add/Configure panel for any connector template — it reads the
 // template's field schema and builds the form, with a Detect button when the

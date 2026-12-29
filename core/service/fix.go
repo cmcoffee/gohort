@@ -62,6 +62,33 @@ func CheckDraft(name string, raw string) (Spec, error) {
 	return draft, nil
 }
 
+// CheckNew refuses a new connector's draft that is not valid, or that does
+// not do the jobs picked for it (want, when given): a connector is offered by
+// the pages its jobs plug into, so what was picked and what the spec provides
+// must agree. Unlike a fix there is nothing before it to keep.
+func CheckNew(raw string, want []string) (Spec, error) {
+	if strings.TrimSpace(raw) == "" {
+		return Spec{}, fmt.Errorf("the spec is empty: write it, or describe the service to the assistant and it writes it")
+	}
+	draft, err := Parse([]byte(raw))
+	if err != nil {
+		return draft, err
+	}
+	if err := draft.Validate(); err != nil {
+		return draft, err
+	}
+	if len(want) > 0 {
+		var picked Spec
+		for _, c := range want {
+			picked.Provides = append(picked.Provides, Binding{Capability: strings.TrimSpace(c)})
+		}
+		if a, b := capabilities(picked), capabilities(draft); a != b {
+			return draft, fmt.Errorf("it is to do %s, as picked; this spec provides %s: change one to match the other", a, b)
+		}
+	}
+	return draft, nil
+}
+
 func capabilities(s Spec) string {
 	var out []string
 	for _, b := range s.Provides {

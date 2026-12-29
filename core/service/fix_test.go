@@ -127,3 +127,29 @@ func TestATestsOutcomeIsLogged(t *testing.T) {
 		t.Errorf("a passed test is not logged:\n%s", got)
 	}
 }
+
+// A new connector's draft must be valid and do what was picked for it, in
+// any order; an empty one says how to fill it.
+func TestANewDraftDoesWhatWasPicked(t *testing.T) {
+	world(t)
+	m := imageSpec("https://api.example.test")
+	if _, err := CheckNew(draftOf(t, m), []string{"image.generate"}); err != nil {
+		t.Errorf("a valid draft doing what was picked: %v", err)
+	}
+	if _, err := CheckNew(draftOf(t, m), nil); err != nil {
+		t.Errorf("with nothing picked a valid draft passes: %v", err)
+	}
+	if _, err := CheckNew(draftOf(t, m), []string{"image.generate", "image.edit"}); err == nil || !strings.Contains(err.Error(), "image.edit, image.generate, as picked") {
+		t.Errorf("a draft doing less than was picked: %v", err)
+	}
+	if _, err := CheckNew(draftOf(t, m), []string{"embed.text"}); err == nil {
+		t.Error("a draft doing another job passed")
+	}
+	provider(m)["transport"] = "ftp"
+	if _, err := CheckNew(draftOf(t, m), []string{"image.generate"}); err == nil {
+		t.Error("a broken draft passed")
+	}
+	if _, err := CheckNew("  ", nil); err == nil || !strings.Contains(err.Error(), "describe the service") {
+		t.Errorf("an empty draft: %v", err)
+	}
+}

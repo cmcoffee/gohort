@@ -233,28 +233,48 @@ func connectorFixAbout(r *http.Request) (string, error) {
 // operation of it, run its contract test. None saves.
 func connectorFixTools(r *http.Request) []AgentToolDef {
 	name := strings.TrimSpace(r.URL.Query().Get("name"))
+	return draftKit{
+		check:  func(raw string) (service.Spec, error) { return service.CheckDraft(name, raw) },
+		checks: "whether it is valid, and that it keeps what the connector provides, its prices and its test budget",
+		passed: "Valid, and it keeps what the connector provides, its prices and its budget.",
+		budget: name,
+	}.tools()
+}
+
+// draftKit is what an assistant drafting a service spec works with: check a
+// draft, ask the service one operation of it, run its contract test. None
+// saves. A fix and a new connector differ in what a draft must pass and whose
+// daily test budget its paid calls count against.
+type draftKit struct {
+	check  func(raw string) (service.Spec, error)
+	checks string // what service_check checks, for its description
+	passed string // what it says of a draft that passes
+	budget string // the connector name its paid calls count against
+}
+
+func (k draftKit) tools() []AgentToolDef {
 	specParam := ToolParam{Type: "string", Description: "The whole draft spec, as JSON."}
 	return []AgentToolDef{
 		{
 			Tool: Tool{
 				Name:        "service_check",
-				Description: "Check a draft spec without calling the service: whether it is valid, and that it keeps what the connector provides, its prices and its test budget. Free.",
+				Description: "Check a draft spec without calling the service: " + k.checks + ". Free.",
 				Parameters:  map[string]ToolParam{"spec": specParam},
 				Required:    []string{"spec"},
 				Caps:        []Capability{CapRead},
 			},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
 				raw, _ := args["spec"].(string)
-				if _, err := service.CheckDraft(name, raw); err != nil {
+				if _, err := k.check(raw); err != nil {
 					return "Not valid: " + err.Error(), nil
 				}
-				return "Valid, and it keeps what the connector provides, its prices and its budget.", nil
+				return k.passed, nil
 			},
 		},
 		{
 			Tool: Tool{
 				Name:        "service_request",
-				Description: "Make one operation of a draft spec against the service and see its raw reply (status and body), to learn how the service answers now. The free health operation costs nothing; any other is a real call on the connector's daily test budget.",
+				Description: "Make one operation of a draft spec against the service and see its raw reply (status and body), to learn how the service answers now. The free health operation costs nothing; any other is a real call on the daily test budget.",
 				Parameters: map[string]ToolParam{
 					"spec":      specParam,
 					"operation": {Type: "string", Description: "The operation's name in the draft."},
@@ -265,30 +285,30 @@ func connectorFixTools(r *http.Request) []AgentToolDef {
 			},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
 				raw, _ := args["spec"].(string)
-				draft, err := service.CheckDraft(name, raw)
+				draft, err := k.check(raw)
 				if err != nil {
 					return "Not valid: " + err.Error(), nil
 				}
 				opName, _ := args["operation"].(string)
 				values, _ := args["values"].(map[string]any)
-				return service.RequestDraft(ctx, name, draft, strings.TrimSpace(opName), values)
+				return service.RequestDraft(ctx, k.budget, draft, strings.TrimSpace(opName), values)
 			},
 		},
 		{
 			Tool: Tool{
 				Name:        "service_try",
-				Description: "Run a draft spec's contract test against the service, without saving it: each capability's smallest real call, through its check. A real call on the connector's daily test budget.",
+				Description: "Run a draft spec's contract test against the service, without saving it: each capability's smallest real call, through its check. A real call on the daily test budget.",
 				Parameters:  map[string]ToolParam{"spec": specParam},
 				Required:    []string{"spec"},
 				Caps:        []Capability{CapExecute},
 			},
 			Handler: func(ctx context.Context, args map[string]any) (string, error) {
 				raw, _ := args["spec"].(string)
-				draft, err := service.CheckDraft(name, raw)
+				draft, err := k.check(raw)
 				if err != nil {
 					return "Not valid: " + err.Error(), nil
 				}
-				reps, err := service.TryDraft(ctx, name, draft)
+				reps, err := service.TryDraft(ctx, k.budget, draft)
 				if err != nil {
 					return err.Error(), nil
 				}

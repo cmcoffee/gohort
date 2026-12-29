@@ -173,7 +173,8 @@ func (a *AdminApp) extensionsSections() []ui.Section {
 		{
 			Title:    "Connectors",
 			Subtitle: "The REST services gohort reaches for a job: search, pictures, speech, embeddings, page rendering, mail, conversions, message sends. Each is reached through the pages that reference it; edit, test or remove it here.",
-			Detail: "A connector is how gohort calls one outside service: its address and key, the requests it makes, how each reply is read, and the job it does for gohort (its contract). It comes from a template (Admin > Services > Templates), from an imported bundle, or from the assistant.\n\n" +
+			Detail: "A connector is how gohort calls one outside service: its address and key, the requests it makes, how each reply is read, and the job it does for gohort (its contract). It comes from a template (Admin > Services > Templates), from an imported bundle, from the assistant in chat, or from Create custom connector below the list.\n\n" +
+				"Create custom connector is for a service no template covers. Name it, pick what it will do (the jobs decide the pages that offer it), and write its spec, or describe the service to the assistant beside the form, which writes the spec and can try an open address. Nothing is saved until the spec is valid and does the jobs picked. A key is given after saving, under Settings on its row; then Test it and choose it on the page that uses it.\n\n" +
 				"It is reached through the pages that reference it: choosing it on the page that uses it (Web Search, Media Generation, Research Sources, ...) and saving. Its row says which pages reference it, or that none does; one no page references makes no calls. One referenced cannot be deleted: take it off those pages first. A change made by someone who is not an administrator holds it, so no call reaches it, until an administrator saves a page with it chosen.\n\n" +
 				"Settings on its row are its values and its key, the same form the page that chooses it shows. Edit opens how it runs: its spec beside an assistant, with the job it must do; a connector a setup form made (ComfyUI, A1111) opens that form. When its spec does not validate, Edit is Fix. Endpoints lists each request it makes, what it is sent and what is read back. Test makes the smallest real call and runs its contract's check.\n\n" +
 				"What gohort does in Go (the LLM providers, SMTP, the browser, DuckDuckGo) is set up on its own page, peers under Admin > Integrations > Peers, and the integrations of other kinds are listed below.",
@@ -230,7 +231,7 @@ func (a *AdminApp) extensionsSections() []ui.Section {
 								Confirm: "Delete this connector?",
 								Variant: "danger"},
 						),
-						EmptyText: "No connectors yet. Add one from Admin > Services > Templates, or import a bundle.",
+						EmptyText: "No connectors yet. Add one from Admin > Services > Templates, import a bundle, or create one below.",
 					},
 					// Import: "Import bundle..." opens a file picker, then a
 					// PREVIEW modal (dry-run via /api/artifacts/preview): what
@@ -244,6 +245,8 @@ func (a *AdminApp) extensionsSections() []ui.Section {
 					// gohort.bundle/v1.
 					ui.Toolbar{
 						Actions: []ui.ToolbarAction{
+							{Label: "Create custom connector...", Method: "client", URL: "connector_create", Variant: "primary",
+								Title: "A connector for a service no template covers: written by you or by the assistant"},
 							{Label: "Export all connectors", Method: "client", URL: "connectors_export_all"},
 						},
 					},

@@ -415,6 +415,7 @@ func (a *AdminApp) serveAdminPage(w http.ResponseWriter, r *http.Request, tab st
 			ClientAction("artifacts_import_preview", artifactsImportPreviewAction).
 			ClientAction("connectors_export", connectorsExportAction).
 			ClientAction("connectors_export_all", connectorsExportAllAction).
+			ClientAction("connector_create", connectorCreateAction).
 			ClientAction("connector_edit_spec", connectorEditSpecAction).
 			ClientAction("system_deps_test", systemDepsTestAction).
 			ClientAction("connector_webhook", connectorWebhookAction).
