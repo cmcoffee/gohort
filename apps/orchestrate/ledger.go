@@ -9,16 +9,18 @@
 // entries live here. The store is core/notes/ledger.go.
 //
 // Every entry is in a named list (replied, skip), each up to notes.LedgerCap,
-// and an entry may expire. The scope is picked for the agent so it never
-// chooses:
-//   - a scheduled run that carries its task's notes gets the TASK's ledger,
-//     at the notes' own namespace, mounted beside its update_notes
-//     (taskNotes.tool). Deleted with the task, kept when it parks, shared by a
-//     link group, as the notes are.
-//   - any other run gets the AGENT's own, "agent:<id>" in its memory store
-//     (frameworkConversationalTools), behind load_tool on the web turn.
-//   - a sub-agent called during a fire gets neither, as it gets neither set of
-//     notes: one agent's errand never writes another's ledger.
+// and an entry may expire. There is one ledger per agent, "agent:<id>" in its
+// memory store, so the agent never chooses (0.9.1328):
+//   - a scheduled run that carries its task's notes gets it beside its
+//     update_notes (taskNotes.ledger); each entry it sets records the task
+//     (From), so the agent's tasks see what each other kept.
+//   - any other run gets the same one (frameworkConversationalTools), behind
+//     load_tool on the web turn.
+//   - a sub-agent called during a fire gets none, as it gets no notes: one
+//     agent's errand never writes another's ledger.
+// A task's own ledger from before 0.9.1328 moves into its agent's the first
+// time it is reached (notes.Absorb). The Ledger switch turns it off
+// (AgentRecord.DisableLedger).
 //
 // It was first called Tracked (the tool was track); the stored tables keep
 // that name. See docs/design/ledger.md.
