@@ -24,11 +24,15 @@ package orchestrate
 import (
 	"context"
 	"fmt"
+	"net/url"
 	"strings"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/jsonapi"
 	"github.com/cmcoffee/gohort/core/notes"
+	"github.com/cmcoffee/gohort/core/textutil"
+	"github.com/cmcoffee/gohort/core/ui"
 )
 
 // trackedScope is one scope's entries: the store and namespace they live at.
@@ -235,4 +239,221 @@ func (t *chatTurn) trackToolForTurn() []AgentToolDef {
 	td := trackToolDef(t.agentTracked())
 	td.Handler = t.cleanRoomRefuses("not saved", "tracked entries carry over to later conversations", td.Handler)
 	return []AgentToolDef{td}
+}
+
+// --- the owner's side ---------------------------------------------------------
+//
+// What an agent or a scheduled task has kept, to read, correct, add to and
+// clear. One editor for both scopes: a task's opens from its View on the
+// Scheduler, beside its notes; an agent's from its Memory pane. Each is a table
+// of the entries with Edit and Delete on every row, an Add form above it and
+// Clear all below, declared here and opened in the shared component dialog, so
+// neither page draws any of it by hand. Writes go through the same store calls
+// the tool makes, marked as the owner's.
+
+// trackedAt is one request's scope, what to call it, and the base URL of its
+// routes, with any query it needs (a task's kind and id).
+type trackedAt struct {
+	scope trackedScope
+	title string
+	base  string
+}
+
+// trackedResolver resolves a request to the scope it names, or an error (a
+// 404 for a scope that is not the caller's).
+type trackedResolver func(c *jsonapi.Call) (trackedAt, error)
+
+// taskTrackedAt is the caller's task's entries, by ?kind= and ?id=.
+func taskTrackedAt(c *jsonapi.Call) (trackedAt, error) {
+	q := c.R.URL.Query()
+	tn, found := taskNotesFor(c.User, q.Get("kind"), q.Get("id"))
+	if !found {
+		return trackedAt{}, errNotFound
+	}
+	v := url.Values{"kind": {q.Get("kind")}, "id": {q.Get("id")}}
+	return trackedAt{scope: tn.tracked(), title: "this task", base: "api/console/tracked?" + v.Encode()}, nil
+}
+
+// agentTrackedAt is the caller's own entries of the agent the path names,
+// resolved and authorized as its memory is (memoryOf).
+func (T *OrchestrateApp) agentTrackedAt(c *jsonapi.Call) (trackedAt, error) {
+	m, err := T.memoryOf(c, ownAgent)
+	if err != nil {
+		return trackedAt{}, err
+	}
+	return trackedAt{
+		scope: trackedScope{db: m.udb, ns: factsNamespace(m.agentID)},
+		title: m.agent.Name,
+		base:  "api/agents/" + url.PathEscape(m.agentID) + "/tracked",
+	}, nil
+}
+
+// trackedPath is base with a sub-path and a query added: base may carry a
+// query already.
+func trackedPath(base, sub, query string) string {
+	path, q, _ := strings.Cut(base, "?")
+	out := path + sub
+	switch {
+	case q != "" && query != "":
+		return out + "?" + q + "&" + query
+	case q != "":
+		return out + "?" + q
+	case query != "":
+		return out + "?" + query
+	}
+	return out
+}
+
+// trackedRow is one entry as the table shows it.
+type trackedRow struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+	When  string `json:"when"`
+	By    string `json:"by"`
+}
+
+// registerTrackedRoutes mounts the editor's routes for both scopes.
+func (T *OrchestrateApp) registerTrackedRoutes() {
+	T.trackedRoutes("/api/console/tracked", taskTrackedAt)
+	T.trackedRoutes("/api/agents/{id}/tracked", T.agentTrackedAt)
+}
+
+// trackedRoutes serves one scope's editor at prefix: the list, one entry
+// (read, write, delete), clear, and the panel that holds them.
+func (T *OrchestrateApp) trackedRoutes(prefix string, at trackedResolver) {
+	T.HandleFunc(prefix, jsonapi.Get(T.DB, func(c *jsonapi.Call) (any, error) {
+		a, err := at(c)
+		if err != nil {
+			return nil, err
+		}
+		page, _ := notes.ListTracked(a.scope.db, a.scope.ns, "", "", 0, 0)
+		rows := make([]trackedRow, 0, len(page))
+		now := time.Now()
+		for _, e := range page {
+			by := "the agent"
+			if e.By == notes.TrackedByPerson {
+				by = "you"
+			}
+			rows = append(rows, trackedRow{Key: e.Key, Value: e.Value, When: textutil.Ago(now.Sub(e.Set)), By: by})
+		}
+		return rows, nil
+	}))
+	T.HandleFunc(prefix+"/entry", jsonapi.Methods{
+		"GET": jsonapi.Get(T.DB, func(c *jsonapi.Call) (any, error) {
+			a, err := at(c)
+			if err != nil {
+				return nil, err
+			}
+			key := c.R.URL.Query().Get("key")
+			e, ok := notes.CheckTracked(a.scope.db, a.scope.ns, []string{key})[strings.TrimSpace(key)]
+			if !ok {
+				return nil, errNotFound
+			}
+			return map[string]any{"key": e.Key, "value": e.Value}, nil
+		}),
+		"POST": jsonapi.Post(T.DB, func(c *jsonapi.Call, body struct {
+			Key   string `json:"key"`
+			Value string `json:"value"`
+		}) (any, error) {
+			a, err := at(c)
+			if err != nil {
+				return nil, err
+			}
+			// Editing names its entry in the query and cannot rename it;
+			// adding names it in the form.
+			key := c.R.URL.Query().Get("key")
+			if strings.TrimSpace(key) == "" {
+				key = body.Key
+			}
+			ctx := context.WithValue(c.R.Context(), trackedByPersonKey{}, true)
+			msg, err := a.scope.set(ctx, []notes.TrackedEntry{{Key: key, Value: body.Value}})
+			if err != nil {
+				return nil, jsonapi.BadRequest(err.Error())
+			}
+			return map[string]any{"ok": true, "message": msg}, nil
+		}),
+		"DELETE": jsonapi.Delete(T.DB, func(c *jsonapi.Call, _ struct{}) (any, error) {
+			a, err := at(c)
+			if err != nil {
+				return nil, err
+			}
+			notes.RemoveTracked(a.scope.db, a.scope.ns, []string{c.R.URL.Query().Get("key")})
+			return map[string]any{"ok": true}, nil
+		}),
+	}.Serve)
+	T.HandleFunc(prefix+"/clear", jsonapi.Post(T.DB, func(c *jsonapi.Call, _ struct{}) (any, error) {
+		a, err := at(c)
+		if err != nil {
+			return nil, err
+		}
+		notes.DropTracked(a.scope.db, a.scope.ns)
+		return map[string]any{"ok": true, "message": "Cleared."}, nil
+	}))
+	T.HandleFunc(prefix+"/panel", jsonapi.Get(T.DB, func(c *jsonapi.Call) (any, error) {
+		a, err := at(c)
+		if err != nil {
+			return nil, err
+		}
+		return trackedPanel(a), nil
+	}))
+}
+
+// trackedPanel is the editor for a: the dialog's title and its component.
+func trackedPanel(a trackedAt) map[string]any {
+	list := a.base
+	entry := func(query string) string { return trackedPath(a.base, "/entry", query) }
+	n := notes.CountTracked(a.scope.db, a.scope.ns)
+	whose := "What this task's runs have kept, looked up by key with track. Every run of it reads these; they are deleted with the task."
+	if !a.scope.task {
+		whose = "What this agent has kept for itself, looked up by key with track. Kept until removed."
+	}
+	add := ui.FormPanel{
+		PostURL:     entry(""),
+		SubmitLabel: "Add",
+		Fields: []ui.FormField{
+			{Field: "key", Label: "Key", Placeholder: "The id the agent checks for"},
+			{Field: "value", Label: "Value", Placeholder: "A few words about it"},
+		},
+		Invalidate: []string{list},
+	}
+	edit := ui.FormPanel{
+		Source:      entry("key={key}"),
+		PostURL:     entry("key={key}"),
+		SubmitLabel: "Save",
+		Fields: []ui.FormField{
+			{Field: "key", Label: "Key", Type: "readonly"},
+			{Field: "value", Label: "Value"},
+		},
+		Invalidate: []string{list},
+	}
+	return map[string]any{
+		"title":    "Tracked: " + a.title,
+		"subtitle": fmt.Sprintf("%s It holds %s of %s; when full the oldest go first.", whose, notes.Thousands(n), notes.Thousands(notes.TrackedCap)),
+		"width":    "720px",
+		"panel": ui.Stack{Children: []ui.Component{
+			// Its own stack, so the dialog leaves Add beside its fields and
+			// stays open after it, rather than taking it for the footer.
+			ui.Stack{Children: []ui.Component{add}},
+			ui.Table{
+				Source:            list,
+				RowKey:            "key",
+				Search:            true,
+				SearchPlaceholder: "Find a key or value",
+				Columns: []ui.Col{
+					// Up to two lines each: a key is often a long id, and one
+					// cut mid-id cannot be told from its neighbours.
+					{Field: "key", Label: "Key", Flex: 2, Line: 2},
+					{Field: "value", Label: "Value", Flex: 3, Line: 2},
+					{Field: "when", Label: "Set", Mute: true},
+					{Field: "by", Label: "By", Mute: true},
+				},
+				RowActions: []ui.RowAction{
+					ui.ModalAction("Edit", edit),
+					{Type: "button", Label: "Delete", PostTo: entry("key={key}"), Method: "DELETE", Confirm: "Delete this entry? A run that checks for it finds nothing.", Variant: "danger"},
+				},
+				EmptyText: "Nothing tracked yet.",
+			},
+			ui.Button{Label: "Clear all", URL: trackedPath(a.base, "/clear", ""), Confirm: "Clear every entry? Runs that check for them find nothing.", Variant: "danger", Invalidate: []string{list}},
+		}},
+	}
 }

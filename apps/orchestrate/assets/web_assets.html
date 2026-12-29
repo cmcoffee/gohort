@@ -4062,6 +4062,41 @@
         notesSection.appendChild(notesSizes);
         m.body.appendChild(notesSection);
 
+        // --- Tracked section (the track tool's entries) ---
+        // What this agent keeps for itself by key, never in its prompt, so this
+        // is the one place to see it. The editor is declared server-side
+        // (tracked.go); this shows how many and opens it.
+        var trackedURL = 'api/agents/' + encodeURIComponent(id) + '/tracked';
+        var trackedSection = document.createElement('div');
+        trackedSection.style.marginTop = '1.2rem';
+        trackedSection.style.paddingTop = '0.8rem';
+        trackedSection.style.borderTop = '1px solid var(--border)';
+        var trackedTitle = document.createElement('div');
+        trackedTitle.style.fontWeight = '600';
+        trackedTitle.style.color = 'var(--text)';
+        trackedTitle.textContent = 'Tracked';
+        trackedSection.appendChild(trackedTitle);
+        var trackedHelp = document.createElement('div');
+        trackedHelp.style.cssText = 'color:var(--text-mute);font-size:0.8rem;margin:0.3rem 0 0.5rem';
+        trackedHelp.textContent = 'Exact entries this agent keeps for itself with track, looked up by key.';
+        trackedSection.appendChild(trackedHelp);
+        var trackedOpen = document.createElement('button');
+        trackedOpen.type = 'button';
+        trackedOpen.className = 'ui-row-btn';
+        trackedOpen.textContent = 'Open tracked';
+        trackedOpen.addEventListener('click', function() {
+          if (window.orchOpenTrackedPanel) window.orchOpenTrackedPanel(trackedURL + '/panel');
+        });
+        trackedSection.appendChild(trackedOpen);
+        m.body.appendChild(trackedSection);
+        fetch(trackedURL, {credentials: 'same-origin'}).then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(rows) {
+            if (!rows) return;
+            trackedHelp.textContent = rows.length
+              ? rows.length.toLocaleString() + ' entries this agent keeps for itself with track, looked up by key.'
+              : 'Nothing tracked yet. This agent keeps exact entries here with track: an item handled, an id to skip.';
+          }).catch(function() {});
+
         var notesCap = 0;
         function notesCount() {
           if (!notesCap) { notesMeta.textContent = ''; return; }
@@ -7621,6 +7656,21 @@
       // trouble and what its last runs said. The window is the server's
       // (api/console/scheduler/fix-panel, scheduler_fix.go), opened in the
       // shared dialog.
+      // openTrackedPanel opens the Tracked editor the server declares at url
+      // (tracked.go), for a task or an agent, in the shared dialog.
+      function openTrackedPanel(url) {
+        fetch(url, {credentials: 'same-origin'})
+          .then(function(r) {
+            if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); });
+            return r.json();
+          })
+          .then(function(d) {
+            window.uiOpenComponentDialog({title: d.title, subtitle: d.subtitle, width: d.width, component: d.panel});
+          })
+          .catch(function(e) { window.uiAlert('Could not open what is tracked: ' + ((e && e.message) || e)); });
+      }
+      window.orchOpenTrackedPanel = openTrackedPanel;
+
       function openSchedFix(kind, id, row) {
         fetch('api/console/scheduler/fix-panel?kind=' + encodeURIComponent(kind) + '&id=' + encodeURIComponent(id), {credentials: 'same-origin'})
           .then(function(r) {
@@ -7754,6 +7804,22 @@
                 if (fn) fn(ctx);
               });
               notesSec.appendChild(edit);
+            }
+            // Its tracked entries, beside its notes: how many, and the editor
+            // (tracked.go declares it; this only opens it).
+            if (d.tracked) {
+              var trackSec = section('Tracked');
+              var tn = d.tracked.count || 0;
+              line(trackSec, 'orch-view-help', tn
+                ? tn.toLocaleString() + ' of ' + (d.tracked.cap || 0).toLocaleString() + ' entries its runs have kept, looked up by key with track.'
+                : 'Nothing tracked yet. Its runs keep exact entries here with track: an item handled, an id to skip.');
+              var openTrack = document.createElement('button');
+              openTrack.type = 'button';
+              openTrack.className = 'ui-row-btn';
+              openTrack.textContent = 'Open tracked';
+              openTrack.title = 'Read, correct, add to or clear what its runs have kept';
+              openTrack.addEventListener('click', function() { openTrackedPanel(d.tracked.panel); });
+              trackSec.appendChild(openTrack);
             }
           })
           .catch(function(e) {

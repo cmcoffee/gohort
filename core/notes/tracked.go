@@ -270,13 +270,13 @@ func DropTracked(db TrackedStore, ns string) {
 // never ride the prompt.
 func TrackedLine(n int) string {
 	if n <= 0 {
-		return "[Tracked: nothing yet. track keeps exact entries outside this prompt, as many as " + groupThousands(TrackedCap) + ": set one for each item handled (a post replied to, an id to skip), and check before acting on one.]"
+		return "[Tracked: nothing yet. track keeps exact entries outside this prompt, as many as " + Thousands(TrackedCap) + ": set one for each item handled (a post replied to, an id to skip), and check before acting on one.]"
 	}
-	return fmt.Sprintf("[Tracked: %s of %s entries, kept outside this prompt: check with track before acting on something you may have handled already.]", groupThousands(n), groupThousands(TrackedCap))
+	return fmt.Sprintf("[Tracked: %s of %s entries, kept outside this prompt: check with track before acting on something you may have handled already.]", Thousands(n), Thousands(TrackedCap))
 }
 
-// groupThousands writes n with a comma between each three digits.
-func groupThousands(n int) string {
+// Thousands writes n with a comma between each three digits: 2,000.
+func Thousands(n int) string {
 	s := fmt.Sprint(n)
 	for i := len(s) - 3; i > 0; i -= 3 {
 		s = s[:i] + "," + s[i:]

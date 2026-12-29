@@ -9,10 +9,12 @@ package orchestrate
 // row by the page; this serves what the row does not carry.
 
 import (
+	"net/url"
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	corenotes "github.com/cmcoffee/gohort/core/notes"
 )
 
 // schedulerViewRuns is how many of an item's runs, and a monitor's checks, a
@@ -116,6 +118,13 @@ func schedulerViewFor(user, kind, id string) (map[string]any, bool) {
 			notes["updated"] = n.UpdatedAt.In(loc).Format("Jan 2 3:04 PM")
 		}
 		out["notes"] = notes
+		// Its tracked entries come with its notes: how many, and where the
+		// editor's panel is (tracked.go).
+		out["tracked"] = map[string]any{
+			"count": corenotes.CountTracked(RootDB, tn.ns),
+			"cap":   corenotes.TrackedCap,
+			"panel": "api/console/tracked/panel?" + url.Values{"kind": {kind}, "id": {id}}.Encode(),
+		}
 	}
 	return out, true
 }

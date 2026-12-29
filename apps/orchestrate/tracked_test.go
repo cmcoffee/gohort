@@ -2,6 +2,8 @@ package orchestrate
 
 import (
 	"context"
+	"fmt"
+	"net/http/httptest"
 	"strings"
 	"testing"
 
@@ -118,5 +120,88 @@ func TestTrackReadsWholeInTheLoadIndex(t *testing.T) {
 	line := deferredIndexLine(trackToolDef(trackedScope{}))
 	if line != "- `track` Your ledger: exact entries by key, such as items handled or ids to skip.\n" {
 		t.Errorf("index line: %q", line)
+	}
+}
+
+// The owner reads, adds to, corrects and clears what a task and an agent have
+// kept, through one editor; a write by hand says so; nobody else reaches it.
+func TestTheOwnerEditsWhatIsTracked(t *testing.T) {
+	root := &DBase{Store: kvlite.MemStore()}
+	prevRoot, prevBase := RootDB, orchestrateBaseDB
+	RootDB, orchestrateBaseDB = root, root
+	t.Cleanup(func() { RootDB, orchestrateBaseDB = prevRoot, prevBase })
+	signedUp(t, "alice", "bob")
+	udb := UserDB(root, "alice")
+	if _, err := saveAgent(udb, AgentRecord{ID: "agent-a", Owner: "alice", Name: "Ada", OrchestratorPrompt: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	SaveStandingAgent(root, StandingAgent{Owner: "alice", Name: "nightly", AgentID: "agent-a"})
+	h := routed(&OrchestrateApp{AppCore: AppCore{DB: root}})
+	do := func(user, method, path, body string) (int, string) {
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r = withSession(r, user)
+		w := httptest.NewRecorder()
+		h(w, r)
+		return w.Code, w.Body.String()
+	}
+	task := "/api/console/tracked%s?kind=standing&id=nightly%s"
+	at := func(sub, extra string) string { return fmt.Sprintf(task, sub, extra) }
+
+	if code, out := do("alice", "POST", at("/entry", ""), `{"key":"post:1","value":"replied"}`); code != 200 || !strings.Contains(out, "Tracked 1 (1 new)") {
+		t.Fatalf("add: %d %s", code, out)
+	}
+	if code, out := do("alice", "POST", at("/entry", "&key=post:1"), `{"key":"ignored","value":"skip"}`); code != 200 {
+		t.Fatalf("edit: %d %s", code, out)
+	}
+	code, out := do("alice", "GET", at("", ""), "")
+	if code != 200 || !strings.Contains(out, `"key":"post:1","value":"skip"`) || !strings.Contains(out, `"by":"you"`) || strings.Contains(out, "ignored") {
+		t.Errorf("list: %d %s", code, out)
+	}
+	if code, out := do("alice", "GET", at("/panel", ""), ""); code != 200 || !strings.Contains(out, `"title":"Tracked: this task"`) || !strings.Contains(out, "It holds 1 of 2,000") {
+		t.Errorf("panel: %d %s", code, out)
+	}
+	if code, _ := do("bob", "GET", at("", ""), ""); code != 404 {
+		t.Errorf("another user read alice's task: %d", code)
+	}
+	if code, _ := do("bob", "POST", at("/entry", ""), `{"key":"x","value":"y"}`); code != 404 {
+		t.Errorf("another user wrote alice's task: %d", code)
+	}
+	view, _ := schedulerViewFor("alice", schedKindStanding, "nightly")
+	if tr, _ := view["tracked"].(map[string]any); tr == nil || tr["count"] != 1 || tr["panel"] != "api/console/tracked/panel?id=nightly&kind=standing" {
+		t.Errorf("the View's tracked: %+v", view["tracked"])
+	}
+	if code, _ := do("alice", "DELETE", at("/entry", "&key=post:1"), ""); code != 200 || notes.CountTracked(root, newTaskNotes(notes.TaskSurfaceStanding, "alice", "nightly").ns) != 0 {
+		t.Errorf("delete: %d", code)
+	}
+
+	agent := "/api/agents/agent-a/tracked"
+	if code, out := do("alice", "POST", agent+"/entry", `{"key":"chat:family","value":"muted"}`); code != 200 {
+		t.Fatalf("agent add: %d %s", code, out)
+	}
+	if n := notes.CountTracked(udb, factsNamespace("agent-a")); n != 1 {
+		t.Errorf("the agent's entry is not in its memory store: %d", n)
+	}
+	if code, out := do("alice", "GET", agent+"/panel", ""); code != 200 || !strings.Contains(out, `"title":"Tracked: Ada"`) || !strings.Contains(out, "api/agents/agent-a/tracked/entry?key={key}") {
+		t.Errorf("agent panel: %d %s", code, out)
+	}
+	if code, _ := do("bob", "GET", agent, ""); code != 404 {
+		t.Errorf("another user read alice's agent: %d", code)
+	}
+	if code, _ := do("alice", "POST", agent+"/clear", ""); code != 200 || notes.CountTracked(udb, factsNamespace("agent-a")) != 0 {
+		t.Errorf("clear: %d", code)
+	}
+}
+
+// A path that carries a query keeps it when a sub-path is added.
+func TestTrackedPathKeepsTheQuery(t *testing.T) {
+	for _, c := range []struct{ base, sub, q, want string }{
+		{"api/console/tracked?kind=standing&id=n", "/entry", "key={key}", "api/console/tracked/entry?kind=standing&id=n&key={key}"},
+		{"api/agents/a/tracked", "/entry", "key={key}", "api/agents/a/tracked/entry?key={key}"},
+		{"api/agents/a/tracked", "/clear", "", "api/agents/a/tracked/clear"},
+		{"api/console/tracked?kind=k", "", "", "api/console/tracked?kind=k"},
+	} {
+		if got := trackedPath(c.base, c.sub, c.q); got != c.want {
+			t.Errorf("%q %q %q: %q", c.base, c.sub, c.q, got)
+		}
 	}
 }
