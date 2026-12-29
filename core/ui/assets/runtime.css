@@ -1313,6 +1313,21 @@ select:-webkit-autofill {
 
 /* --- Table --- */
 .ui-table-list { display: flex; flex-direction: column; gap: 0.5rem; }
+/* Rows never shrink: under Table.ScrollRows the list gets a max-height, and a
+   flex column fits its children into it by squeezing them, so rows of two
+   lines (or stacked at phone width) piled into each other instead of the list
+   scrolling. */
+.ui-table-list > * { flex-shrink: 0; }
+/* SelectView: the dropdown and its actions on one line, wrapping on a phone;
+   what it picks below. */
+.ui-select-view { display: flex; flex-direction: column; gap: 0.75rem; }
+.ui-select-view-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem; }
+.ui-select-view-label { color: var(--text-mute); font-size: var(--fs-sm); }
+/* As tall as the buttons beside it and a touch target on a phone; the
+   browser's own arrow stays, so it reads as a dropdown. */
+.ui-select-view-select { flex: 1 1 12rem; min-width: 0; min-height: 36px; padding: 0.35rem 0.55rem; font-size: var(--fs-md); }
+.ui-select-view-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; }
+.ui-select-view-actions:empty { display: none; }
 .ui-table-row {
   background: var(--bg-2); border: 1px solid var(--border); border-radius: 10px;
   padding: 0.6rem 0.7rem;

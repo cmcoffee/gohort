@@ -4062,39 +4062,39 @@
         notesSection.appendChild(notesSizes);
         m.body.appendChild(notesSection);
 
-        // --- Tracked section (the track tool's entries) ---
+        // --- Ledger section (the ledger tool's lists) ---
         // What this agent keeps for itself by key, never in its prompt, so this
         // is the one place to see it. The editor is declared server-side
-        // (tracked.go); this shows how many and opens it.
-        var trackedURL = 'api/agents/' + encodeURIComponent(id) + '/tracked';
-        var trackedSection = document.createElement('div');
-        trackedSection.style.marginTop = '1.2rem';
-        trackedSection.style.paddingTop = '0.8rem';
-        trackedSection.style.borderTop = '1px solid var(--border)';
-        var trackedTitle = document.createElement('div');
-        trackedTitle.style.fontWeight = '600';
-        trackedTitle.style.color = 'var(--text)';
-        trackedTitle.textContent = 'Tracked';
-        trackedSection.appendChild(trackedTitle);
-        var trackedHelp = document.createElement('div');
-        trackedHelp.style.cssText = 'color:var(--text-mute);font-size:0.8rem;margin:0.3rem 0 0.5rem';
-        trackedHelp.textContent = 'Exact entries this agent keeps for itself with track, looked up by key.';
-        trackedSection.appendChild(trackedHelp);
-        var trackedOpen = document.createElement('button');
-        trackedOpen.type = 'button';
-        trackedOpen.className = 'ui-row-btn';
-        trackedOpen.textContent = 'Open tracked';
-        trackedOpen.addEventListener('click', function() {
-          if (window.orchOpenTrackedPanel) window.orchOpenTrackedPanel(trackedURL + '/panel');
+        // (ledger.go); this says what lists it has and opens it.
+        var ledgerURL = 'api/agents/' + encodeURIComponent(id) + '/ledger';
+        var ledgerSection = document.createElement('div');
+        ledgerSection.style.marginTop = '1.2rem';
+        ledgerSection.style.paddingTop = '0.8rem';
+        ledgerSection.style.borderTop = '1px solid var(--border)';
+        var ledgerTitle = document.createElement('div');
+        ledgerTitle.style.fontWeight = '600';
+        ledgerTitle.style.color = 'var(--text)';
+        ledgerTitle.textContent = 'Ledger';
+        ledgerSection.appendChild(ledgerTitle);
+        var ledgerHelp = document.createElement('div');
+        ledgerHelp.style.cssText = 'color:var(--text-mute);font-size:0.8rem;margin:0.3rem 0 0.5rem';
+        ledgerHelp.textContent = 'Exact entries this agent keeps for itself in lists, looked up by key.';
+        ledgerSection.appendChild(ledgerHelp);
+        var ledgerOpen = document.createElement('button');
+        ledgerOpen.type = 'button';
+        ledgerOpen.className = 'ui-row-btn';
+        ledgerOpen.textContent = 'Open ledger';
+        ledgerOpen.addEventListener('click', function() {
+          if (window.orchOpenLedgerPanel) window.orchOpenLedgerPanel(ledgerURL + '/panel');
         });
-        trackedSection.appendChild(trackedOpen);
-        m.body.appendChild(trackedSection);
-        fetch(trackedURL, {credentials: 'same-origin'}).then(function(r) { return r.ok ? r.json() : null; })
-          .then(function(rows) {
-            if (!rows) return;
-            trackedHelp.textContent = rows.length
-              ? rows.length.toLocaleString() + ' entries this agent keeps for itself with track, looked up by key.'
-              : 'Nothing tracked yet. This agent keeps exact entries here with track: an item handled, an id to skip.';
+        ledgerSection.appendChild(ledgerOpen);
+        m.body.appendChild(ledgerSection);
+        fetch(ledgerURL + '/lists', {credentials: 'same-origin'}).then(function(r) { return r.ok ? r.json() : null; })
+          .then(function(opts) {
+            if (!opts) return;
+            ledgerHelp.textContent = opts.length
+              ? 'Lists this agent keeps for itself, looked up by key: ' + opts.map(function(o) { return o.label || o.value; }).join(', ') + '.'
+              : 'Nothing in the ledger yet. This agent keeps exact entries here in lists: items handled, ids to skip.';
           }).catch(function() {});
 
         var notesCap = 0;
@@ -7656,9 +7656,9 @@
       // trouble and what its last runs said. The window is the server's
       // (api/console/scheduler/fix-panel, scheduler_fix.go), opened in the
       // shared dialog.
-      // openTrackedPanel opens the Tracked editor the server declares at url
-      // (tracked.go), for a task or an agent, in the shared dialog.
-      function openTrackedPanel(url) {
+      // openLedgerPanel opens the Ledger editor the server declares at url
+      // (ledger.go), for a task or an agent, in the shared dialog.
+      function openLedgerPanel(url) {
         fetch(url, {credentials: 'same-origin'})
           .then(function(r) {
             if (!r.ok) return r.text().then(function(t) { throw new Error(t || ('HTTP ' + r.status)); });
@@ -7667,9 +7667,9 @@
           .then(function(d) {
             window.uiOpenComponentDialog({title: d.title, subtitle: d.subtitle, width: d.width, component: d.panel});
           })
-          .catch(function(e) { window.uiAlert('Could not open what is tracked: ' + ((e && e.message) || e)); });
+          .catch(function(e) { window.uiAlert('Could not open the ledger: ' + ((e && e.message) || e)); });
       }
-      window.orchOpenTrackedPanel = openTrackedPanel;
+      window.orchOpenLedgerPanel = openLedgerPanel;
 
       function openSchedFix(kind, id, row) {
         fetch('api/console/scheduler/fix-panel?kind=' + encodeURIComponent(kind) + '&id=' + encodeURIComponent(id), {credentials: 'same-origin'})
@@ -7805,21 +7805,19 @@
               });
               notesSec.appendChild(edit);
             }
-            // Its tracked entries, beside its notes: how many, and the editor
-            // (tracked.go declares it; this only opens it).
-            if (d.tracked) {
-              var trackSec = section('Tracked');
-              var tn = d.tracked.count || 0;
-              line(trackSec, 'orch-view-help', tn
-                ? tn.toLocaleString() + ' of ' + (d.tracked.cap || 0).toLocaleString() + ' entries its runs have kept, looked up by key with track.'
-                : 'Nothing tracked yet. Its runs keep exact entries here with track: an item handled, an id to skip.');
-              var openTrack = document.createElement('button');
-              openTrack.type = 'button';
-              openTrack.className = 'ui-row-btn';
-              openTrack.textContent = 'Open tracked';
-              openTrack.title = 'Read, correct, add to or clear what its runs have kept';
-              openTrack.addEventListener('click', function() { openTrackedPanel(d.tracked.panel); });
-              trackSec.appendChild(openTrack);
+            // Its ledger, beside its notes: what it holds, and the editor
+            // (ledger.go declares it; this only opens it).
+            if (d.ledger) {
+              var ledgerSec = section('Ledger');
+              line(ledgerSec, 'orch-view-help', d.ledger.summary
+                || 'Nothing in the ledger yet. Its runs keep exact entries here, in lists: items handled, ids to skip.');
+              var openLedger = document.createElement('button');
+              openLedger.type = 'button';
+              openLedger.className = 'ui-row-btn';
+              openLedger.textContent = 'Open ledger';
+              openLedger.title = 'Read, correct, add to or clear what its runs have kept';
+              openLedger.addEventListener('click', function() { openLedgerPanel(d.ledger.panel); });
+              ledgerSec.appendChild(openLedger);
             }
           })
           .catch(function(e) {

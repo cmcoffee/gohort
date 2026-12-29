@@ -84,3 +84,58 @@ func (m ModalButton) MarshalJSON() ([]byte, error) {
 		Items    []json.RawMessage `json:"items,omitempty"`
 	}{"modal_button", m.Label, m.Title, m.Subtitle, body, m.Variant, m.Width, m.Align, items})
 }
+
+// SelectView is a dropdown over a set with the chosen member's contents below
+// it, for a page that is "pick one, then see and work on what is in it": a
+// collection and its documents, a ledger's lists and their entries.
+//
+// The chosen option's value fills {Param} in every URL inside Body and
+// Actions (as a row's fields fill an Expand's), and both are mounted again
+// when the choice changes, so Body is an ordinary Table, Stack or FormPanel
+// reading "api/things?set={set}". Actions sit on the dropdown's line: buttons
+// that act on the chosen one (clear it) or start another (a ModalButton).
+//
+// The options reload when OptionsSource is invalidated (uiInvalidate, or a
+// Button or FormPanel naming it): an option that was not there before is
+// chosen, being the one just made; the chosen one gone gives way to the first.
+// With no options at all the dropdown and Actions are hidden and Empty is
+// shown instead (EmptyText when it is nil), which is where the control that
+// makes the first one goes.
+type SelectView struct {
+	// Label is shown before the dropdown ("List").
+	Label string `json:"label,omitempty"`
+	// OptionsSource is a GET answering [{value, label}], or {records: [...]}.
+	OptionsSource string `json:"options_source"`
+	// Param is the placeholder the chosen value fills, without braces.
+	Param     string      `json:"param"`
+	Body      Component   `json:"-"`
+	Actions   []Component `json:"-"`
+	Empty     Component   `json:"-"`
+	EmptyText string      `json:"empty_text,omitempty"`
+}
+
+func (SelectView) componentType() string { return "select_view" }
+
+func (s SelectView) MarshalJSON() ([]byte, error) {
+	var body, empty json.RawMessage
+	if s.Body != nil {
+		body = marshalComponent(s.Body)
+	}
+	if s.Empty != nil {
+		empty = marshalComponent(s.Empty)
+	}
+	actions := make([]json.RawMessage, 0, len(s.Actions))
+	for _, a := range s.Actions {
+		actions = append(actions, marshalComponent(a))
+	}
+	return json.Marshal(struct {
+		Type          string            `json:"type"`
+		Label         string            `json:"label,omitempty"`
+		OptionsSource string            `json:"options_source"`
+		Param         string            `json:"param"`
+		Body          json.RawMessage   `json:"body,omitempty"`
+		Actions       []json.RawMessage `json:"actions,omitempty"`
+		Empty         json.RawMessage   `json:"empty,omitempty"`
+		EmptyText     string            `json:"empty_text,omitempty"`
+	}{"select_view", s.Label, s.OptionsSource, s.Param, body, actions, empty, s.EmptyText})
+}

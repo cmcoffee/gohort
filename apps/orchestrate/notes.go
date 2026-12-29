@@ -155,7 +155,7 @@ type notesCopy struct {
 	// ledger, where set, is said when a write is refused over the limit and
 	// its largest section is a list of items named by id (notes.LedgerSection):
 	// where such a list goes instead, with %q for the section. Set only where
-	// that place is beside the notes, a task's track (tracked.go).
+	// that place is beside the notes, a task's ledger (ledger.go).
 	ledger string
 }
 
@@ -185,7 +185,7 @@ func (c notesCopy) ledgerAdvice(text string) string {
 var (
 	agentNotesCopy = notesCopy{name: "your Working notes", lands: "this block now appears in full at the top of every future turn"}
 	taskNotesCopy  = notesCopy{name: "this task's notes", lands: "the next run of this task reads this block, and nothing else of this run survives",
-		ledger: "%q is a list of items by id: a list like that belongs in track, one entry per item (set it after acting, check it before), where it is looked up by key instead of read whole every run. Move the items there with track set, drop the section, and keep in notes only the rule for using it."}
+		ledger: "%q is a list of items by id: a list like that belongs in the ledger, one entry per item in a list named for what it holds (set it after acting, check it before), where it is looked up by key instead of read whole every run. Move the items there with ledger set, drop the section, and keep in notes only the rule for using it."}
 )
 
 // notesToolParams is the shared parameter schema. Shared rather than written

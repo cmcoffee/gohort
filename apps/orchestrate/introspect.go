@@ -165,6 +165,7 @@ func (t *chatTurn) introspectToolDef() AgentToolDef {
 				if ents, edges := GraphCounts(t.udb, factsNamespace(a.ID)); ents > 0 || edges > 0 {
 					b.WriteString(fmt.Sprintf("- Graph memory (entities + relationships, via link_entities / recall_about): %d entities, %d edges\n", ents, edges))
 				}
+				b.WriteString(t.introspectLedger())
 				if a.Cortex {
 					if sess, ok := loadChatSession(t.udb, a.ID, cortexSessionID(a.ID)); ok && len(sess.Messages) > 0 {
 						obs := 0

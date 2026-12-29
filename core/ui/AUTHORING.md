@@ -193,6 +193,7 @@ core/ui/` is the authoritative history.
 | A settings form auto-saving on blur | `ui.FormPanel` |
 | A guided multi-step create flow (wizard with Back/Next) | `ui.FormPanel` with `Steps` (see below) |
 | A labeled key-value display (read-only) | `ui.DisplayPanel` |
+| Pick one of a set, then see and work on what is in it (a collection and its documents) | `ui.SelectView`: a dropdown from `OptionsSource`, its choice filled into `{Param}` in the URLs of `Body` and `Actions`; a new option is chosen when the set reloads, so a form that makes one lands on it |
 | Two related lists in one section (your own, and the ones shared with you) | `ui.Stack` of `ui.Subsection`s, each with its own Title / Subtitle / Detail / Body |
 | A chat with sessions sidebar | `ui.AgentLoopPanel` with an app agent (see "Chat app" below) |
 | A pipeline: submit a job, watch SSE blocks stream in, view past runs | `ui.PipelinePanel` (with a bridge that emits `block`/`chunk`/`status` events) |

@@ -1,0 +1,123 @@
+# Ledger: exact entries an agent keeps for itself, in lists
+
+First built as Tracked (0.9.1319, the tool `track`); renamed in 0.9.1324,
+when it gained lists. Its stored tables keep the old name.
+
+## The problem
+
+A scheduled agent kept the posts it had already answered in its task notes,
+so it would not answer one twice. Notes are read whole on every run and capped
+at 1,500 characters, so the list grew past the cap: in 13 of its last 20 runs
+the notes write was refused. A list of handled ids is not running state. It is
+a ledger, and a ledger wants a key.
+
+## The three layers
+
+| Layer | Read how | In the prompt | Size |
+|---|---|---|---|
+| Notes | whole, every run | yes | 1,500 characters |
+| Memory and knowledge | searched by meaning | the hits | large |
+| Ledger | exact lookup by key, in a named list | one line naming the lists | 20 lists of 2,000 |
+
+Notes keep the playbook: what each list means, when to check, when to set.
+The ledger keeps the entries. The framework never writes an entry: how the
+last run went, the failures that keep coming back and the actions already
+taken come from the run record as before. An entry is only what the agent, or
+the owner, decided to keep.
+
+## Scope
+
+Picked for the agent, so it never chooses between two ledgers:
+
+- A scheduled run that carries its task's notes gets the task's ledger, at
+  the notes' own namespace (`task:<surface>:<owner>:<id>`) in the store beside
+  the task records. The `ledger` tool is mounted beside its `update_notes`.
+  It is deleted with the task, kept when it parks, and a link group's members
+  share one, as they share one note.
+- Any other run gets the agent's own, `agent:<id>` in its memory store (the
+  person's copy for an app run on someone else's behalf). The tool waits
+  behind `load_tool` on the web turn.
+- A sub-agent called during a fire gets neither, as it gets neither set of
+  notes, so one agent's errand never writes another's ledger.
+
+## Lists
+
+Every entry is in a named list, one per kind of entry: `replied`, `skip`,
+`muted`. There is no unnamed list: naming one is choosing what kind of entry
+it is, and an unnamed bucket fills with everything, which is how notes came to
+hold a ledger. A call that reads or writes without a list is refused, and the
+refusal names the lists there are, so the agent picks one rather than coining
+a near-duplicate.
+
+A name is a word or two: lowercase letters, digits, `-` and `_`, up to 40
+characters, case folded. A scope keeps at most 20 lists; a 21st is refused,
+naming the 20.
+
+Entries set before lists existed are in the list `unsorted`, which is the
+scope's first table, so nothing was moved.
+
+## The tool
+
+`ledger`, with four actions:
+
+- `check`: a list and one key or many, each answered with its value or "not
+  in it".
+- `set`: a list and entries (or one key and value), with an optional
+  `expires` for all of them or one per entry. Setting a key again replaces it.
+- `remove`: a list and keys.
+- `list`: with a list, its entries newest first, optionally by key prefix, 50
+  at a time; without one, the lists and their sizes.
+
+A key is one line, up to 200 characters, exact (ids are case-sensitive). A
+value is up to 500 characters: a few words about the key, not a document.
+
+## Expiry
+
+An entry may carry an expiry: a span (`90m`, `24h`, `7d`) or a date
+(`2027-01-05`, or with a time). After it the entry reads as not there, and it
+is removed when next met (a check, a listing, or a full list making room). One
+set without `expires` keeps no expiry, so setting a key again without one
+makes it permanent. The case it is for: an id to skip for a week, then try
+again.
+
+## The caps
+
+2,000 entries a list. A write that would pass it drops that list's expired
+entries first, then its oldest set, never an entry being written, and its
+result says how many it dropped. Another list is never touched. A batch with
+one refused entry writes none of them.
+
+## Storage
+
+kvlite, one table per list. The first list, `unsorted`, is
+`core_tracked/<namespace>`; another list `x` is
+`core_tracked/<namespace>\x1ex` (a control character, so no namespace or list
+name can contain it). Each row is the key's value, when it was set, when it
+expires, who set it (the owner, or the agent), and the conversation of the run
+that set it. Expiry and the list tables are new; existing rows read as they
+did, so there is no migration.
+
+## The prompt
+
+A scheduled run carries one line under its notes: how many entries in which
+lists, and that they are looked up, not read. The list names ride the prompt
+so a run reuses a list rather than starting another. An agent's own ledger
+adds no line: its notes are retired, and a count that changed with every write
+would rewrite the cached part of its prompt each time. `introspect` reports
+the lists this run's ledger reaches, by name and size.
+
+## The owner's side
+
+"Open ledger", beside the notes on a scheduled task's View and in an agent's
+Memory pane, opens one dialog: a list picker (`ui.SelectView`) with New list
+and Clear list beside it, and under it the chosen list's entries: key, value,
+when set, expiry and by whom, searched and scrolled inside the dialog, with
+Edit and Delete on each and New entry above them. New list makes a list with
+its first entry, and the picker moves to it.
+
+## The notes refusal
+
+A write to a task's notes refused over the limit, whose largest section (or
+the section being written) is a list of items by id, says that list belongs in
+the ledger, in a list named for what it holds. Such a section write is refused
+rather than condensing the rest of the notes around it.

@@ -793,7 +793,7 @@ func (T *OrchestrateApp) registerAgentRoutes() {
 	T.HandleFunc("/api/agents/{id}/guardrails/revisions", guardRevisions)
 	T.HandleFunc("/api/agents/{id}/guardrails/revisions/{action}", guardRevisions)
 	T.registerMemoryRoutes()
-	T.registerTrackedRoutes() // the Tracked editor, for agents and tasks (tracked.go)
+	T.registerLedgerRoutes() // the Ledger editor, for agents and tasks (ledger.go)
 }
 
 // signedIn is a raw route's sign-in: h runs for a signed-in caller, with

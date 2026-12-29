@@ -31,7 +31,7 @@ import (
 func init() {
 	RegisterReservedToolName(
 		// memory
-		"remember", "recall", "forget", "track",
+		"remember", "recall", "forget", "ledger",
 		// on-demand framework tools and turn plumbing
 		"load_tool", "request_build", "hand_to_builder",
 		"agents", "collection",

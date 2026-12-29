@@ -14,7 +14,6 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/jsonapi"
-	corenotes "github.com/cmcoffee/gohort/core/notes"
 )
 
 // schedulerViewRuns is how many of an item's runs, and a monitor's checks, a
@@ -118,12 +117,11 @@ func schedulerViewFor(user, kind, id string) (map[string]any, bool) {
 			notes["updated"] = n.UpdatedAt.In(loc).Format("Jan 2 3:04 PM")
 		}
 		out["notes"] = notes
-		// Its tracked entries come with its notes: how many, and where the
-		// editor's panel is (tracked.go).
-		out["tracked"] = map[string]any{
-			"count": corenotes.CountTracked(RootDB, tn.ns),
-			"cap":   corenotes.TrackedCap,
-			"panel": "api/console/tracked/panel?" + url.Values{"kind": {kind}, "id": {id}}.Encode(),
+		// Its ledger comes with its notes: what it holds, and where the
+		// editor's panel is (ledger.go).
+		out["ledger"] = map[string]any{
+			"summary": ledgerSummary(tn.ledger().store().Lists(), "its runs have"),
+			"panel":   "api/console/ledger/panel?" + url.Values{"kind": {kind}, "id": {id}}.Encode(),
 		}
 	}
 	return out, true

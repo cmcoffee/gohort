@@ -1,0 +1,643 @@
+// Ledger: the ledger tool, exact entries an agent keeps for itself in named
+// lists.
+//
+// Notes are read whole on every run and capped small, so a list of handled
+// items outgrows them: a scheduled agent kept the posts it had answered in its
+// notes, the list passed the cap, and 13 of 20 runs had the notes write
+// refused. Ledger entries are looked up by key and never ride the prompt, so
+// the notes keep the playbook (what each list means, when to check) and the
+// entries live here. The store is core/notes/ledger.go.
+//
+// Every entry is in a named list (replied, skip), each up to notes.LedgerCap,
+// and an entry may expire. The scope is picked for the agent so it never
+// chooses:
+//   - a scheduled run that carries its task's notes gets the TASK's ledger,
+//     at the notes' own namespace, mounted beside its update_notes
+//     (taskNotes.tool). Deleted with the task, kept when it parks, shared by a
+//     link group, as the notes are.
+//   - any other run gets the AGENT's own, "agent:<id>" in its memory store
+//     (frameworkConversationalTools), behind load_tool on the web turn.
+//   - a sub-agent called during a fire gets neither, as it gets neither set of
+//     notes: one agent's errand never writes another's ledger.
+//
+// It was first called Tracked (the tool was track); the stored tables keep
+// that name. See docs/design/ledger.md.
+
+package orchestrate
+
+import (
+	"context"
+	"fmt"
+	"net/url"
+	"strings"
+	"time"
+
+	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/notes"
+	"github.com/cmcoffee/gohort/core/textutil"
+	"github.com/cmcoffee/gohort/core/ui"
+)
+
+// ledgerScope is one scope's entries: the store and namespace they live at.
+type ledgerScope struct {
+	db   Database
+	ns   string
+	task bool
+}
+
+func (s ledgerScope) live() bool { return s.db != nil && strings.TrimSpace(s.ns) != "" }
+
+// store is the scope as the store's calls take it.
+func (s ledgerScope) store() notes.LedgerScope { return notes.LedgerScope{DB: s.db, NS: s.ns} }
+
+// ledger is a task's entries, at its notes' namespace beside its records.
+func (t taskNotes) ledger() ledgerScope { return ledgerScope{db: RootDB, ns: t.ns, task: true} }
+
+// agentLedger is the agent's own entries, in its memory store (the person's
+// copy for an app run on someone else's behalf, as its memory is).
+func (t *chatTurn) agentLedger() ledgerScope {
+	return ledgerScope{db: t.memStore(), ns: factsNamespace(t.agent.ID)}
+}
+
+// ledgerListPage is how many entries a list returns at a time.
+const ledgerListPage = 50
+
+// ledgerExpiresHelp says what an expiry may be.
+const ledgerExpiresHelp = "a span (24h, 7d) or a date (2027-01-05); omit to keep until removed. An expired entry reads as not there."
+
+// ledgerToolDef is the ledger tool bound to scope.
+func ledgerToolDef(scope ledgerScope) AgentToolDef {
+	whose := "your own, kept until you or the owner remove them"
+	if scope.task {
+		whose = "THIS SCHEDULED TASK's, read by every run of it and deleted with the task"
+	}
+	return AgentToolDef{
+		Tool: Tool{
+			Name:        "ledger",
+			Description: fmt.Sprintf("Exact entries by key in named lists, like ids handled or to skip. These are %s. Every entry is in a list, one per kind (replied, skip, muted), checked, sized and cleared on its own. A key is an id (\"post:490a7b72\"), a value a few words (\"replied 12-28\"). Entries never appear in your prompt, so check before acting on an item you may have handled. Notes say what each list means; facts about the user go to remember.\n\nactions: check (list, keys), set (list, entries or key + value, optional expires), remove (list, keys), list (with a list: its entries newest first, optional prefix, offset; without: your lists and their sizes). A list holds %d and there are at most %d lists; when one is full its oldest (the expired first) are dropped and the set says how many.", whose, notes.LedgerCap, notes.LedgerListCap),
+			Parameters: map[string]ToolParam{
+				"action":  {Type: "string", Enum: []string{"check", "set", "remove", "list"}, Description: "What to do."},
+				"list":    {Type: "string", Description: "The list, a word or two in lowercase for the kind of entry (replied, skip_for_now). Required for check, set and remove."},
+				"keys":    {Type: "array", Items: &ToolParam{Type: "string"}, Description: "check / remove: the keys, as many as you need at once."},
+				"entries": {Type: "array", Items: &ToolParam{Type: "object", Properties: map[string]ToolParam{"key": {Type: "string", Description: "The id."}, "value": {Type: "string", Description: "A few words about it."}, "expires": {Type: "string", Description: "When this one stops counting, if not the same as the rest."}}, Required: []string{"key"}}, Description: "set: the entries to write. Setting a key again replaces it."},
+				"key":     {Type: "string", Description: "set: one key, instead of entries."},
+				"value":   {Type: "string", Description: fmt.Sprintf("set: its value, up to %d characters.", notes.LedgerValueCap)},
+				"expires": {Type: "string", Description: "set: when these stop counting: " + ledgerExpiresHelp},
+				"prefix":  {Type: "string", Description: "list: only keys that start with this (\"post:\")."},
+				"offset":  {Type: "integer", Description: fmt.Sprintf("list: skip this many, for the next %d.", ledgerListPage)},
+			},
+			Required: []string{"action"},
+			Caps:     []Capability{CapWrite},
+		},
+		Handler: scope.handle,
+	}
+}
+
+// handle runs one ledger call.
+func (s ledgerScope) handle(ctx context.Context, args map[string]any) (string, error) {
+	if !s.live() {
+		return "", fmt.Errorf("the ledger has nowhere to keep entries on this run")
+	}
+	now := time.Now()
+	action := strings.ToLower(strings.TrimSpace(StringArg(args, "action")))
+	named := strings.TrimSpace(StringArg(args, "list"))
+	if action == "list" && named == "" {
+		return s.overview(), nil
+	}
+	list, err := s.listArg(named)
+	if err != nil {
+		return "", err
+	}
+	switch action {
+	case "check":
+		return s.check(list, stringSliceFromArgs(args, "keys"), now)
+	case "set":
+		entries, err := ledgerEntriesArg(args, now)
+		if err != nil {
+			return "", fmt.Errorf("not saved: %v", err)
+		}
+		return s.set(ctx, list, entries, now)
+	case "remove":
+		keys := stringSliceFromArgs(args, "keys")
+		if len(keys) == 0 {
+			return "", fmt.Errorf("remove needs keys")
+		}
+		n := s.store().Remove(list, keys, now)
+		return fmt.Sprintf("Removed %d of %d from %s (the rest were not in it). %s", n, len(keys), list, s.held(list)), nil
+	case "list":
+		return s.list(list, StringArg(args, "prefix"), IntArg(args, "offset"), now), nil
+	default:
+		return "", fmt.Errorf("action %q is not one of check, set, remove, list", action)
+	}
+}
+
+// listArg is the list a call names, or why it cannot be used. A call naming
+// none is told the lists there are, so it picks one rather than coining a
+// near-duplicate.
+func (s ledgerScope) listArg(named string) (string, error) {
+	list, err := notes.LedgerListName(named)
+	if err == nil {
+		return list, nil
+	}
+	if named == "" {
+		if _, said := ledgerListsSaid(s.store().Lists()); said != "" {
+			return "", fmt.Errorf("%v. The lists there are: %s", err, said)
+		}
+	}
+	return "", err
+}
+
+func (s ledgerScope) check(list string, keys []string, now time.Time) (string, error) {
+	if len(keys) == 0 {
+		return "", fmt.Errorf("check needs keys")
+	}
+	got := s.store().Check(list, keys, now)
+	var b strings.Builder
+	fmt.Fprintf(&b, "%d of %d in %s:\n", len(got), len(keys), list)
+	for _, k := range keys {
+		key := strings.TrimSpace(k)
+		if e, ok := got[key]; ok {
+			fmt.Fprintf(&b, "%s = %s\n", key, ledgerValueLine(e))
+		} else {
+			fmt.Fprintf(&b, "%s: not in it\n", key)
+		}
+	}
+	return strings.TrimRight(b.String(), "\n"), nil
+}
+
+// set writes entries, their expiry already read, to list.
+func (s ledgerScope) set(ctx context.Context, list string, entries []notes.LedgerEntry, now time.Time) (string, error) {
+	if len(entries) == 0 {
+		return "", fmt.Errorf("set needs entries, or key and value")
+	}
+	keys := make([]string, len(entries))
+	for i, e := range entries {
+		keys[i] = e.Key
+	}
+	had := len(s.store().Check(list, keys, now))
+	by, session := "", ""
+	if ledgerByPerson(ctx) {
+		by = notes.LedgerByPerson
+	} else if sess := ToolSessionFromContext(ctx); sess != nil {
+		session = sess.ChatSessionID
+	}
+	for i := range entries {
+		entries[i].By, entries[i].Session = by, session
+	}
+	dropped, err := s.store().Set(list, entries, now)
+	if err != nil {
+		return "", fmt.Errorf("not saved: %v", err)
+	}
+	msg := fmt.Sprintf("Set %d (%d new) in %s. %s", len(entries), len(entries)-had, list, s.held(list))
+	if dropped > 0 {
+		msg += fmt.Sprintf(" It was full, so the %d oldest were dropped.", dropped)
+	}
+	return msg, nil
+}
+
+// overview is the scope's lists and their sizes.
+func (s ledgerScope) overview() string {
+	_, said := ledgerListsSaid(s.store().Lists())
+	if said == "" {
+		return "Nothing in the ledger yet."
+	}
+	return "Lists: " + said + ". List one by name for its entries."
+}
+
+func (s ledgerScope) list(list, prefix string, offset int, now time.Time) string {
+	page, total := s.store().List(notes.LedgerQuery{List: list, Prefix: prefix, Offset: offset, Limit: ledgerListPage}, now)
+	if total == 0 {
+		if prefix != "" {
+			return fmt.Sprintf("No keys in %s start with %q. %s", list, prefix, s.held(list))
+		}
+		return fmt.Sprintf("Nothing in %s.", list)
+	}
+	if len(page) == 0 {
+		return fmt.Sprintf("Nothing past %d in %s: %d match.", offset, list, total)
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "%s, %d to %d of %d, newest first:\n", list, offset+1, offset+len(page), total)
+	for _, e := range page {
+		fmt.Fprintf(&b, "%s = %s\n", e.Key, ledgerValueLine(e))
+	}
+	if next := offset + len(page); next < total {
+		fmt.Fprintf(&b, "More: list with offset %d.", next)
+	}
+	return strings.TrimRight(b.String(), "\n")
+}
+
+// held is how full a list is, for the end of a write.
+func (s ledgerScope) held(list string) string {
+	return fmt.Sprintf("It holds %s of %s.", notes.Thousands(s.store().CountList(list)), notes.Thousands(notes.LedgerCap))
+}
+
+// ledgerValueLine is an entry's value, when it was set, by the owner when it
+// was, and when it expires when it does.
+func ledgerValueLine(e notes.LedgerEntry) string {
+	v := e.Value
+	if v == "" {
+		v = "(no value)"
+	}
+	when := "set " + e.Set.Local().Format("2006-01-02 15:04")
+	if e.By == notes.LedgerByPerson {
+		when = "set by the owner " + e.Set.Local().Format("2006-01-02 15:04")
+	}
+	if !e.Expires.IsZero() {
+		when += ", until " + e.Expires.Local().Format(notes.LedgerExpiryLayout)
+	}
+	return fmt.Sprintf("%s (%s)", v, when)
+}
+
+// ledgerEntriesArg reads set's entries: the entries array, and a lone key and
+// value beside it, each with its expiry (its own, or the call's).
+func ledgerEntriesArg(args map[string]any, now time.Time) ([]notes.LedgerEntry, error) {
+	all, err := notes.LedgerExpiry(StringArg(args, "expires"), now)
+	if err != nil {
+		return nil, err
+	}
+	var out []notes.LedgerEntry
+	if list, ok := args["entries"].([]any); ok {
+		for _, item := range list {
+			switch v := item.(type) {
+			case map[string]any:
+				e := notes.LedgerEntry{Key: fmt.Sprint(orEmpty(v["key"])), Value: fmt.Sprint(orEmpty(v["value"])), Expires: all}
+				if own := strings.TrimSpace(fmt.Sprint(orEmpty(v["expires"]))); own != "" {
+					if e.Expires, err = notes.LedgerExpiry(own, now); err != nil {
+						return nil, fmt.Errorf("%s: %v", e.Key, err)
+					}
+				}
+				out = append(out, e)
+			case string:
+				out = append(out, notes.LedgerEntry{Key: v, Expires: all})
+			}
+		}
+	}
+	if k := StringArg(args, "key"); strings.TrimSpace(k) != "" {
+		out = append(out, notes.LedgerEntry{Key: k, Value: StringArg(args, "value"), Expires: all})
+	}
+	return out, nil
+}
+
+func orEmpty(v any) any {
+	if v == nil {
+		return ""
+	}
+	return v
+}
+
+// ledgerByPersonKey marks a write the owner made by hand.
+type ledgerByPersonKey struct{}
+
+func ledgerByPerson(ctx context.Context) bool {
+	by, _ := ctx.Value(ledgerByPersonKey{}).(bool)
+	return by
+}
+
+// ledgerToolForTurn is the agent's own ledger for a run that is not a fire,
+// refused in a clean room as every carry-over is. A fire's comes with its
+// task's notes instead, and a sub-agent inside one gets none.
+func (t *chatTurn) ledgerToolForTurn() []AgentToolDef {
+	if agentNotesSuppressed(t.ctx) {
+		return nil
+	}
+	td := ledgerToolDef(t.agentLedger())
+	td.Handler = t.cleanRoomRefuses("not saved", "ledger entries carry over to later conversations", td.Handler)
+	return []AgentToolDef{td}
+}
+
+// ledgerListsSaid is a scope's lists as a reader is told them, "replied
+// 1,300, skip 12", and how many entries they hold in all.
+func ledgerListsSaid(lists []notes.LedgerList) (int, string) {
+	total := 0
+	parts := make([]string, 0, len(lists))
+	for _, l := range lists {
+		total += l.Count
+		parts = append(parts, l.Name+" "+notes.Thousands(l.Count))
+	}
+	return total, strings.Join(parts, ", ")
+}
+
+// ledgerSummary is one line on what a scope holds, for whose ("its runs
+// have", "it has"): how many, in which lists.
+func ledgerSummary(lists []notes.LedgerList, whose string) string {
+	if len(lists) == 0 {
+		return ""
+	}
+	total, said := ledgerListsSaid(lists)
+	return fmt.Sprintf("%s entries %s kept in the ledger, looked up by key: %s.", notes.Thousands(total), whose, said)
+}
+
+// introspectLedger is introspect's line on the entries this run's ledger
+// reaches: a fire's are its task's, any other run's the agent's own. Counts
+// and list names only; the entries are the ledger tool's to read.
+func (t *chatTurn) introspectLedger() string {
+	scope, label := t.agentLedger(), "Ledger (your own exact entries by key, in lists, via ledger)"
+	if tn := taskNotesFromContext(t.ctx); tn.live() {
+		scope, label = tn.ledger(), "Ledger for this scheduled task (exact entries by key, in lists, via ledger, deleted with the task)"
+	}
+	lists := scope.store().Lists()
+	if len(lists) == 0 {
+		return "- " + label + ": nothing yet\n"
+	}
+	total, said := ledgerListsSaid(lists)
+	noun := "lists"
+	if len(lists) == 1 {
+		noun = "list"
+	}
+	return fmt.Sprintf("- %s: %s in %d %s: %s\n", label, notes.Thousands(total), len(lists), noun, said)
+}
+
+// --- the owner's side ---------------------------------------------------------
+//
+// What an agent or a scheduled task has kept, to read, correct, add to and
+// clear. One editor for both scopes: a task's opens from its View on the
+// Scheduler, beside its notes; an agent's from its Memory pane. A list picker
+// at the top (ui.SelectView) with New list and Clear list beside it, the
+// chosen list's entries below with New entry above them and Edit and Delete
+// on each. Declared here and opened in the shared component dialog, so neither
+// page draws any of it by hand. Writes go through the same calls the tool
+// makes, marked as the owner's.
+
+// ledgerAt is one request's scope, what to call it, and the base URL of its
+// routes, with any query it needs (a task's kind and id).
+type ledgerAt struct {
+	scope ledgerScope
+	title string
+	base  string
+}
+
+// ledgerResolver resolves a request to the scope it names, or an error (a
+// 404 for a scope that is not the caller's).
+type ledgerResolver func(c *jsonapi.Call) (ledgerAt, error)
+
+// taskLedgerAt is the caller's task's ledger, by ?kind= and ?id=.
+func taskLedgerAt(c *jsonapi.Call) (ledgerAt, error) {
+	q := c.R.URL.Query()
+	tn, found := taskNotesFor(c.User, q.Get("kind"), q.Get("id"))
+	if !found {
+		return ledgerAt{}, errNotFound
+	}
+	v := url.Values{"kind": {q.Get("kind")}, "id": {q.Get("id")}}
+	return ledgerAt{scope: tn.ledger(), title: "this task", base: "api/console/ledger?" + v.Encode()}, nil
+}
+
+// agentLedgerAt is the caller's own ledger of the agent the path names,
+// resolved and authorized as its memory is (memoryOf).
+func (T *OrchestrateApp) agentLedgerAt(c *jsonapi.Call) (ledgerAt, error) {
+	m, err := T.memoryOf(c, ownAgent)
+	if err != nil {
+		return ledgerAt{}, err
+	}
+	return ledgerAt{
+		scope: ledgerScope{db: m.udb, ns: factsNamespace(m.agentID)},
+		title: m.agent.Name,
+		base:  "api/agents/" + url.PathEscape(m.agentID) + "/ledger",
+	}, nil
+}
+
+// ledgerPath is base with a sub-path and a query added: base may carry a
+// query already.
+func ledgerPath(base, sub, query string) string {
+	path, q, _ := strings.Cut(base, "?")
+	out := path + sub
+	switch {
+	case q != "" && query != "":
+		return out + "?" + q + "&" + query
+	case q != "":
+		return out + "?" + q
+	case query != "":
+		return out + "?" + query
+	}
+	return out
+}
+
+// ledgerRow is one entry as the list shows it.
+type ledgerRow struct {
+	Key   string `json:"key"`
+	Value string `json:"value"`
+	When  string `json:"when"`
+	By    string `json:"by"`
+	Until string `json:"until"`
+}
+
+// registerLedgerRoutes mounts the editor's routes for both scopes.
+func (T *OrchestrateApp) registerLedgerRoutes() {
+	T.ledgerRoutes("/api/console/ledger", taskLedgerAt)
+	T.ledgerRoutes("/api/agents/{id}/ledger", T.agentLedgerAt)
+}
+
+// ledgerRoutes serves one scope's editor at prefix: one list's entries
+// (?list=), the lists, one entry (read, write, delete), clear, and the panel
+// that holds them.
+func (T *OrchestrateApp) ledgerRoutes(prefix string, at ledgerResolver) {
+	T.HandleFunc(prefix, jsonapi.Get(T.DB, func(c *jsonapi.Call) (any, error) {
+		a, err := at(c)
+		if err != nil {
+			return nil, err
+		}
+		now := time.Now()
+		page, _ := a.scope.store().List(notes.LedgerQuery{List: c.R.URL.Query().Get("list")}, now)
+		rows := make([]ledgerRow, 0, len(page))
+		for _, e := range page {
+			by := "the agent"
+			if e.By == notes.LedgerByPerson {
+				by = "you"
+			}
+			until := ""
+			if !e.Expires.IsZero() {
+				until = e.Expires.Local().Format(notes.LedgerExpiryLayout)
+			}
+			rows = append(rows, ledgerRow{Key: e.Key, Value: e.Value, When: textutil.Ago(now.Sub(e.Set)), By: by, Until: until})
+		}
+		return rows, nil
+	}))
+	// The lists, as the picker's options.
+	T.HandleFunc(prefix+"/lists", jsonapi.Get(T.DB, func(c *jsonapi.Call) (any, error) {
+		a, err := at(c)
+		if err != nil {
+			return nil, err
+		}
+		lists := a.scope.store().Lists()
+		opts := make([]ui.SelectOption, 0, len(lists))
+		for _, l := range lists {
+			opts = append(opts, ui.SelectOption{Value: l.Name, Label: fmt.Sprintf("%s (%s of %s)", l.Name, notes.Thousands(l.Count), notes.Thousands(notes.LedgerCap))})
+		}
+		return opts, nil
+	}))
+	T.HandleFunc(prefix+"/entry", jsonapi.Methods{
+		"GET": jsonapi.Get(T.DB, func(c *jsonapi.Call) (any, error) {
+			a, err := at(c)
+			if err != nil {
+				return nil, err
+			}
+			q := c.R.URL.Query()
+			key := strings.TrimSpace(q.Get("key"))
+			e, ok := a.scope.store().Check(q.Get("list"), []string{key}, time.Now())[key]
+			if !ok {
+				return nil, errNotFound
+			}
+			out := map[string]any{"key": e.Key, "value": e.Value, "expires": ""}
+			if !e.Expires.IsZero() {
+				out["expires"] = e.Expires.Local().Format(notes.LedgerExpiryLayout)
+			}
+			return out, nil
+		}),
+		// Adding names the list in the query (New entry, into the list on
+		// screen) or in the form (New list); editing also names the key in
+		// the query, and cannot move or rename the entry.
+		"POST": jsonapi.Post(T.DB, func(c *jsonapi.Call, body struct {
+			List    string `json:"list"`
+			Key     string `json:"key"`
+			Value   string `json:"value"`
+			Expires string `json:"expires"`
+		}) (any, error) {
+			a, err := at(c)
+			if err != nil {
+				return nil, err
+			}
+			q := c.R.URL.Query()
+			list, key := q.Get("list"), q.Get("key")
+			if strings.TrimSpace(list) == "" {
+				list = body.List
+			}
+			if strings.TrimSpace(key) == "" {
+				key = body.Key
+			}
+			now := time.Now()
+			exp, err := notes.LedgerExpiry(body.Expires, now)
+			if err != nil {
+				return nil, jsonapi.BadRequest(err.Error())
+			}
+			ctx := context.WithValue(c.R.Context(), ledgerByPersonKey{}, true)
+			msg, err := a.scope.set(ctx, list, []notes.LedgerEntry{{Key: key, Value: body.Value, Expires: exp}}, now)
+			if err != nil {
+				return nil, jsonapi.BadRequest(err.Error())
+			}
+			return map[string]any{"ok": true, "message": msg}, nil
+		}),
+		"DELETE": jsonapi.Delete(T.DB, func(c *jsonapi.Call, _ struct{}) (any, error) {
+			a, err := at(c)
+			if err != nil {
+				return nil, err
+			}
+			q := c.R.URL.Query()
+			a.scope.store().Remove(q.Get("list"), []string{q.Get("key")}, time.Now())
+			return map[string]any{"ok": true}, nil
+		}),
+	}.Serve)
+	// Clear takes ?list= for one list; without it, every list.
+	T.HandleFunc(prefix+"/clear", jsonapi.Post(T.DB, func(c *jsonapi.Call, _ struct{}) (any, error) {
+		a, err := at(c)
+		if err != nil {
+			return nil, err
+		}
+		if list := c.R.URL.Query().Get("list"); list != "" {
+			a.scope.store().DropList(list)
+		} else {
+			a.scope.store().Drop()
+		}
+		return map[string]any{"ok": true, "message": "Cleared."}, nil
+	}))
+	T.HandleFunc(prefix+"/panel", jsonapi.Get(T.DB, func(c *jsonapi.Call) (any, error) {
+		a, err := at(c)
+		if err != nil {
+			return nil, err
+		}
+		return ledgerPanel(a), nil
+	}))
+}
+
+// ledgerPanel is the editor for a: the dialog's title and its component.
+func ledgerPanel(a ledgerAt) map[string]any {
+	lists := ledgerPath(a.base, "/lists", "")
+	// {list} is the picker's choice, filled in when it is made; {key} the
+	// entry's, filled per row.
+	entries := ledgerPath(a.base, "", "list={list}")
+	entry := ledgerPath(a.base, "/entry", "list={list}&key={key}")
+	whose := "What this task's runs have kept in the ledger, in lists, looked up by key. Every run of it reads these; they are deleted with the task."
+	if !a.scope.task {
+		whose = "What this agent has kept for itself in the ledger, in lists, looked up by key. Kept until removed."
+	}
+	expires := ui.FormField{Field: "expires", Label: "Expires", Placeholder: "When it stops counting: a span or a date; empty for never"}
+	key := ui.FormField{Field: "key", Label: "Key", Placeholder: "The id the agent checks for"}
+	value := ui.FormField{Field: "value", Label: "Value", Placeholder: "A few words about it"}
+	newList := ui.ModalButton{
+		Label:    "New list",
+		Subtitle: "A list holds one kind of entry. It starts with its first entry.",
+		Body: ui.FormPanel{
+			PostURL:     ledgerPath(a.base, "/entry", ""),
+			SubmitLabel: "Create",
+			Fields: []ui.FormField{
+				{Field: "list", Label: "List", Placeholder: "A word or two in lowercase for the kind of entry"},
+				key, value, expires,
+			},
+			Invalidate: []string{lists},
+		},
+	}
+	newEntry := ui.ModalButton{
+		Label:   "New entry",
+		Title:   "New entry in {list}",
+		Variant: "primary",
+		Align:   "left",
+		Body: ui.FormPanel{
+			PostURL:     ledgerPath(a.base, "/entry", "list={list}"),
+			SubmitLabel: "Add",
+			Fields:      []ui.FormField{key, value, expires},
+			Invalidate:  []string{entries, lists},
+		},
+	}
+	edit := ui.FormPanel{
+		Source:      entry,
+		PostURL:     entry,
+		SubmitLabel: "Save",
+		Fields: []ui.FormField{
+			{Field: "key", Label: "Key", Type: "readonly"},
+			{Field: "value", Label: "Value"},
+			expires,
+		},
+		Invalidate: []string{entries},
+	}
+	table := ui.Table{
+		Source:            entries,
+		RowKey:            "key",
+		Search:            true,
+		SearchPlaceholder: "Find a key or value in this list",
+		// A list runs to thousands: it scrolls inside its box, so the
+		// dialog's own controls stay in reach.
+		ScrollRows: 10,
+		Columns: []ui.Col{
+			// Up to two lines each: a key is often a long id, and one cut
+			// mid-id cannot be told from its neighbours.
+			{Field: "key", Label: "Key", Flex: 2, Line: 2},
+			{Field: "value", Label: "Value", Flex: 3, Line: 2},
+			{Field: "when", Label: "Set", Mute: true},
+			{Field: "until", Label: "Expires", Mute: true},
+			{Field: "by", Label: "By", Mute: true},
+		},
+		RowActions: []ui.RowAction{
+			ui.ModalAction("Edit", edit),
+			{Type: "button", Label: "Delete", PostTo: entry, Method: "DELETE", Confirm: "Delete this entry? A run that checks for it finds nothing.", Variant: "danger", Invalidate: []string{lists}},
+		},
+		EmptyText: "Nothing in this list.",
+	}
+	return map[string]any{
+		"title":    "Ledger: " + a.title,
+		"subtitle": fmt.Sprintf("%s Each list holds up to %s, and there are at most %d; when one is full its oldest go first.", whose, notes.Thousands(notes.LedgerCap), notes.LedgerListCap),
+		"width":    "760px",
+		"panel": ui.SelectView{
+			Label:         "List",
+			OptionsSource: lists,
+			Param:         "list",
+			Actions: []ui.Component{
+				newList,
+				ui.Button{Label: "Clear list", URL: ledgerPath(a.base, "/clear", "list={list}"), Confirm: "Clear every entry in this list? Runs that check for them find nothing.", Variant: "danger", Invalidate: []string{lists}},
+			},
+			Body: ui.Stack{Children: []ui.Component{newEntry, table}},
+			Empty: ui.Stack{Children: []ui.Component{
+				ui.EmptyState{Title: "Nothing in the ledger yet", Hint: "Entries go in lists, one per kind: items handled, ids to skip. Start one here, or let the agent start them."},
+				newList,
+			}},
+		},
+	}
+}

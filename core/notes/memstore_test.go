@@ -34,6 +34,23 @@ func (s *memStore) Keys(table string) []string {
 	return out
 }
 
+func (s *memStore) Tables() []string {
+	seen := map[string]bool{}
+	var out []string
+	for k := range s.m {
+		for i := 0; i < len(k); i++ {
+			if k[i] == 0 {
+				if t := k[:i]; !seen[t] {
+					seen[t] = true
+					out = append(out, t)
+				}
+				break
+			}
+		}
+	}
+	return out
+}
+
 func (s *memStore) Drop(table string) {
 	for _, k := range s.Keys(table) {
 		s.Unset(table, k)
