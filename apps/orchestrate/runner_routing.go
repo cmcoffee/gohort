@@ -303,6 +303,9 @@ func (t *chatTurn) frameworkConversationalTools(sess *ToolSession) []AgentToolDe
 	if !t.explicitOff() {
 		out = append(out, t.linkEntitiesToolDef(), t.recallAboutToolDef(), t.forgetGraphToolDef())
 	}
+	// The agent's own tracked entries (tracked.go): not on a fire, which
+	// carries its task's beside its notes.
+	out = append(out, t.trackToolForTurn()...)
 	// Working notes (rewritable running-state block) — its own opt-in layer,
 	// independent of the Explicit/Reference memory toggles.
 	if t.agent.EnableNotes {

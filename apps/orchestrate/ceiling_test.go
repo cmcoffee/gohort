@@ -30,8 +30,11 @@ import (
 // 447 as of v0.9.677, when the ceiling was added (doc.go, the package map,
 // is one of them). 448 at v0.9.958 for agent_tests.go: an agent's tests run
 // the agent's own turn (runAgentSyncConfirm) and hook its approvals, so they
-// hang on OrchestrateApp and chatTurn and cannot leave the package.
-const orchestrateFileCeiling = 448
+// hang on OrchestrateApp and chatTurn and cannot leave the package. 449 at
+// v0.9.1319 for tracked.go: the track tool and its editor hang on chatTurn
+// (the clean-room refusal, the run's memory store), on taskNotes and on
+// memoryOf; the store itself is in core/notes.
+const orchestrateFileCeiling = 449
 
 func TestOrchestrateStaysUnderItsCeiling(t *testing.T) {
 	entries, err := os.ReadDir(".")

@@ -33,3 +33,9 @@ func (s *memStore) Keys(table string) []string {
 	}
 	return out
 }
+
+func (s *memStore) Drop(table string) {
+	for _, k := range s.Keys(table) {
+		s.Unset(table, k)
+	}
+}

@@ -1492,6 +1492,11 @@ var onDemandTools = map[string]bool{
 	// recall_hints.go emits name the tool, and a direct call resolves through
 	// lazyToolFallback without a load.
 	"link_entities": true, "recall_about": true, "forget_graph": true,
+	// The agent's own tracked entries (tracked.go): a ledger some agents keep
+	// on every run and most never use. A fire's own track is mounted directly
+	// beside its notes and is not deferred: the task that keeps one uses it
+	// every run.
+	"track": true,
 }
 
 const onDemandToolIndexHeader = "\n\n## More tools (load before use)\n" +

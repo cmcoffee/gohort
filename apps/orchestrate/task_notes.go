@@ -75,10 +75,13 @@ func (t taskNotes) block() string {
 	if !t.live() {
 		return ""
 	}
+	block := notes.RenderTaskNotesBlock(t.load())
 	if t.group {
-		return notes.RenderLinkNotesBlock(t.load())
+		block = notes.RenderLinkNotesBlock(t.load())
 	}
-	return notes.RenderTaskNotesBlock(t.load())
+	// The run's entries ride beside the notes as one line: how many, and that
+	// they are looked up with track, never read here (tracked.go).
+	return block + "\n\n" + notes.TrackedLine(notes.CountTracked(RootDB, t.ns))
 }
 
 // tool is update_notes bound to THIS task. Same name as the agent-wide tool on
@@ -98,7 +101,7 @@ func (t taskNotes) tool() []AgentToolDef {
 			Caps:        []Capability{CapWrite},
 		},
 		Handler: notesWriteHandler(RootDB, t.ns, "", taskNotesCopy, t.cap()),
-	}}
+	}, trackToolDef(t.tracked())} // its entries come with its notes (tracked.go)
 }
 
 // drop deletes the row. Called where a task is deleted or retires, never where
@@ -110,6 +113,8 @@ func (t taskNotes) drop() {
 		return
 	}
 	SaveOperatingNotes(RootDB, t.ns, "")
+	// Its tracked entries end with it too, by the same rule (tracked.go).
+	notes.DropTracked(RootDB, t.ns)
 }
 
 // --- the task in scope for a fire ------------------------------------------
