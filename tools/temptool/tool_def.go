@@ -187,7 +187,7 @@ func BuildToolDef() *GroupedTool {
 		Handler: toolCheckout,
 	})
 	gt.AddAction("run", &GroupedToolAction{
-		Description: "Run a tool folder's script on sample args WITHOUT saving it, in the same sandbox a call uses. Pass args={...} for one run, or cases=[{args:{...}}]; with neither it runs tool.json's cases.",
+		Description: "Run a tool folder's script on sample args WITHOUT saving it, in the same sandbox a call uses. Pass args={...} for one run, or cases=[{args:{...}}]; with neither it runs tool.json's cases. A run that failed: fix the script (workspace edit) and run again. When the output is right, publish the folder.",
 		Params: map[string]ToolParam{
 			"name":  folderParams["name"],
 			"dir":   folderParams["dir"],

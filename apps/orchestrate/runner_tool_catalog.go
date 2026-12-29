@@ -1351,8 +1351,12 @@ func (t *chatTurn) withToolResultPolicy(receiver AgentRecord, tl Tool, h func(co
 	policy := toolResultPolicyFor(receiver, tl)
 	if policy.fence {
 		t.noteOutboundTool(tl.Name, tl.ActionCaps, tl.OwnModelReach)
-		t.noteActionDescs(tl.Name, tl.ActionDescs)
 	}
+	// Every tool's, fenced or not: the tainted-action judge reads any call
+	// by them. Kept only for fenced tools in 0.9.1338, which left out
+	// tool_def (its output is the framework's own, so never fenced), the
+	// one call the change was for.
+	t.noteActionDescs(tl.Name, tl.ActionDescs)
 	name := tl.Name
 	t.resultPolicies.Store(name, policy)
 	return func(ctx context.Context, args map[string]any) (string, error) {

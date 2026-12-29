@@ -1970,8 +1970,10 @@ func TestAHandedOverRunIsJudgedAgainstThePersonsRequest(t *testing.T) {
 func TestATaintedActionIsDescribedByItsToolsOwnWords(t *testing.T) {
 	turn := scanningTurn(t, ToolScanVerdict{Status: ScanClean})
 	turn.agent = AgentRecord{ID: "a1", ScanToolResults: true}
-	// The turn learns them as it wraps the tool, as it learns its reach.
-	turn.withToolResultPolicy(turn.agent, Tool{Name: "tool_def", FetchesExternal: true, ActionDescs: map[string]string{"publish": "Save a tool folder as the tool."}},
+	// The turn learns them as it wraps the tool, fenced or not: tool_def's
+	// output is the framework's own, never fenced, and 0.9.1338 kept them
+	// only for a fenced tool, so tool_def's never reached the judge.
+	turn.withToolResultPolicy(turn.agent, Tool{Name: "tool_def", TrustedOutput: true, ActionDescs: map[string]string{"publish": "Save a tool folder as the tool."}},
 		func(context.Context, map[string]any) (string, error) { return "", nil })
 	if got := turn.actionDoes("tool_def action: publish\ndir: msg_view.tool"); got != "tool_def publish: Save a tool folder as the tool." {
 		t.Errorf("publish: %q", got)

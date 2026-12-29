@@ -320,10 +320,17 @@ func toolRun(args map[string]any, sess *ToolSession) (string, error) {
 		}
 		fmt.Fprintf(&b, "\n%d. args %s: %s\n%s\n", i+1, shown, status, strings.TrimSpace(out))
 	}
+	// What happened, and no instruction: the whole result is fenced as
+	// outside content (the script's output is whatever it fetched), so a
+	// framework line telling the agent what to do next is read there as
+	// outside text instructing it. "When the output is right, publish the
+	// folder." was flagged as an injection, and the publish after it was
+	// stopped as what the injection asked for (2026-12-29). What to do next
+	// is in the action's description.
 	if failed > 0 {
-		b.WriteString("\nFix the script (workspace edit) and run it again.")
+		fmt.Fprintf(&b, "\n%d of %d run(s) failed.", failed, len(runs))
 	} else {
-		b.WriteString("\nIt ran. When the output is right, publish the folder.")
+		fmt.Fprintf(&b, "\nEvery run finished (%d).", len(runs))
 	}
 	// What the script printed is whatever it fetched: third-party content.
 	return UntrustedToolResultFence + b.String(), nil

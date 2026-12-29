@@ -322,3 +322,19 @@ func TestAFleetAgentsTurnCanSetALongTask(t *testing.T) {
 		t.Error("a Fleet agent's schedule gained the recurring task's random gaps")
 	}
 }
+
+// The real tool_def, as Builder's catalog builds it, reaches the tainted-
+// action judge described: its publish is a save, not a release. 0.9.1338
+// kept descriptions only for fenced tools, and tool_def is never fenced, so
+// the judge still saw "tool_def action: publish" bare and stopped the save
+// the person asked for.
+func TestBuildersToolDefPublishReachesTheJudgeDescribed(t *testing.T) {
+	turn := scanningTurn(t, ToolScanVerdict{Status: ScanClean})
+	turn.agent = AgentRecord{ID: "a1", ScanToolResults: true}
+	td := ChatToolToAgentToolDefWithSession(temptool.BuildToolDef(), &ToolSession{})
+	turn.withToolResultPolicy(turn.agent, td.Tool, func(context.Context, map[string]any) (string, error) { return "", nil })
+	a := turn.taintedAction("tool_def action: publish\ndir: msg_view.tool")
+	if !strings.HasPrefix(a.Does, "tool_def publish: Save a tool folder as the tool") {
+		t.Errorf("the judge is shown: %q", a.Does)
+	}
+}

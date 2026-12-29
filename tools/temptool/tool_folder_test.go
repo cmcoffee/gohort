@@ -150,3 +150,33 @@ func TestANewToolStartsAsAFolder(t *testing.T) {
 		t.Errorf("an api tool was checked out: %v", err)
 	}
 }
+
+// A folder run's result tells the agent nothing to do: it is fenced as
+// outside content, and "When the output is right, publish the folder."
+// there was flagged as an injection, which then stopped the publish
+// (2026-12-29). What to do next is in run's description.
+func TestAFolderRunsResultGivesNoInstruction(t *testing.T) {
+	d := BuildToolDef().FrameworkActionDescs()["run"]
+	if !strings.Contains(d, "publish the folder") || !strings.Contains(d, "run again") {
+		t.Errorf("run's description does not say what comes next: %q", d)
+	}
+	sess := folderSession(t)
+	mustCreate(t, sess, map[string]any{"name": "wx", "description": "weather for a city", "mode": "shell",
+		"script_body": "import os\nprint('in ' + os.environ.get('city',''))\n", "script_name": "run.py",
+		"params": map[string]any{"city": map[string]any{"type": "string", "description": "a city"}}})
+	if _, err := toolCheckout(map[string]any{"name": "wx"}, sess); err != nil {
+		t.Fatal(err)
+	}
+	out, err := toolRun(map[string]any{"name": "wx", "args": map[string]any{"city": "Oslo"}}, sess)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Every run finished (1).") {
+		t.Errorf("the run's outcome is not said: %q", out)
+	}
+	for _, say := range []string{"publish the folder", "Fix the script", "run it again"} {
+		if strings.Contains(out, say) {
+			t.Errorf("the fenced result tells the agent %q: %q", say, out)
+		}
+	}
+}
