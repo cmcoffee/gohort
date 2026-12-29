@@ -502,6 +502,14 @@ type AgentRecord struct {
 	// "give me a fresh-slate answer, ignore my own prior derivations."
 	DisableInferred bool `json:"disable_inferred,omitempty"`
 
+	// DisableLedger turns OFF the agent's ledger (ledger.go): no ledger tool
+	// in its chats or on its scheduled tasks, no ledger line under a task's
+	// notes, and no notes refusal pointing at it. What it holds is kept, and
+	// Open ledger still shows it to the owner; switching it back on brings
+	// it back. Stored as a negative, like DisableInferred, so a saved agent
+	// reads as on.
+	DisableLedger bool `json:"disable_ledger,omitempty"`
+
 	// ContextDepth caps how many recent messages a persistent thread keeps
 	// verbatim in the run-view — the Cortex home thread AND each Channel
 	// room. 0 = framework default (12). Older messages fold into a rolling

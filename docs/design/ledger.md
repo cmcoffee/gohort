@@ -41,6 +41,11 @@ agent never chooses between two:
 - A sub-agent called during a fire gets none, as it gets no notes, so one
   agent's errand never writes another's ledger.
 
+An agent's Ledger switch (Agent edit, Memory; `disable_ledger`, 0.9.1330)
+turns it off: no `ledger` tool in its chats or on its tasks, no ledger line
+under a task's notes, and no notes refusal pointing at it. The entries are
+kept, Open ledger still shows them, and switching it back on brings them back.
+
 Deleting a task leaves its entries with the agent, where its other tasks
 still read them. A task that needs entries of its own uses a list of its own.
 

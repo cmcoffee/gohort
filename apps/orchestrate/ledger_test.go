@@ -532,3 +532,48 @@ func TestTaskNotesRefuseACopyOfALedgerList(t *testing.T) {
 		t.Errorf("removing it: %v, left %q", err, saved())
 	}
 }
+
+// With the agent's Ledger switched off, nothing of the agent's sees a ledger:
+// its chats and its scheduled tasks get no ledger tool, a task's prompt no
+// ledger line, introspect says it is off, and the notes point nowhere at it,
+// so a section named for one of its lists is written as any other. What the
+// ledger holds is kept, and switching it back on brings it all back.
+func TestTheLedgerSwitchedOffIsHiddenNotDeleted(t *testing.T) {
+	root := pinLedgerStores(t)
+	udb := UserDB(root, "dale")
+	rec, err := saveAgent(udb, AgentRecord{ID: "relay", Owner: "dale", Name: "Relay", OrchestratorPrompt: "p", DisableLedger: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	tn := taskOf("dale", "engage", "relay")
+	tn.ledger().store().Set("engaged", []notes.LedgerEntry{{Key: "post:1"}}, time.Now())
+
+	if got := ledgerToolNames(tn.tool()); fmt.Sprint(got) != "[update_notes]" {
+		t.Errorf("a task's tools with the ledger off: %v", got)
+	}
+	if strings.Contains(tn.block(), "ledger") {
+		t.Errorf("a task's prompt still names the ledger: %q", tn.block())
+	}
+	if _, err := tn.tool()[0].Handler(t.Context(), map[string]any{"section": "ENGAGED", "text": "post:2"}); err != nil {
+		t.Errorf("with no ledger, a section named for its list was refused: %v", err)
+	}
+	turn := &chatTurn{user: "dale", udb: udb, agent: rec, ctx: context.Background()}
+	if got := turn.ledgerToolForTurn(); len(got) != 0 {
+		t.Errorf("a chat with the ledger off: %v", ledgerToolNames(got))
+	}
+	if got := turn.introspectLedger(); got != "- Ledger: off for this agent\n" {
+		t.Errorf("introspect: %q", got)
+	}
+	if n := tn.ledger().store().Count(); n != 1 {
+		t.Errorf("switching it off lost its entries: %d", n)
+	}
+
+	rec.DisableLedger = false
+	if _, err := saveAgent(udb, rec); err != nil {
+		t.Fatal(err)
+	}
+	turn.agent = rec
+	if got := ledgerToolNames(tn.tool()); fmt.Sprint(got) != "[update_notes ledger]" || len(turn.ledgerToolForTurn()) != 1 || !strings.Contains(tn.block(), "engaged 1") {
+		t.Errorf("switched back on: task %v, chat %d, block %q", got, len(turn.ledgerToolForTurn()), tn.block())
+	}
+}

@@ -87,6 +87,9 @@ func (t taskNotes) block() string {
 	}
 	// The run's ledger rides beside the notes as one line: how many, in which
 	// lists, and that they are looked up, never read here (ledger.go).
+	if t.ledgerOff() {
+		return block
+	}
 	return block + "\n\n" + notes.LedgerLine(t.ledger().store().Lists())
 }
 
@@ -98,12 +101,16 @@ func (t taskNotes) tool() []AgentToolDef {
 	if !t.live() {
 		return nil
 	}
-	ledger := t.ledger()
 	c := taskNotesCopy
-	if ledger.live() {
+	var ledger ledgerScope
+	if t.ledgerOff() {
+		// No ledger to point at: an id list over the limit is condensed
+		// around like any section, and no section is refused as a copy.
+		c.ledger = ""
+	} else if ledger = t.ledger(); ledger.live() {
 		c.lists = func() []notes.LedgerList { return ledger.store().Lists() }
 	}
-	return []AgentToolDef{{
+	update := AgentToolDef{
 		Tool: Tool{
 			Name:        "update_notes",
 			Description: fmt.Sprintf(t.scope()+" This run's conversation ends when it does; this block is what the next run reads, so anything worked out here that is not written down is worked out again from scratch.\n\nRight for it: what is half-done and what the next step was, a command or path that turned out to work (or to look right and not work), a decision already made so it is not reopened, an id or name that took digging to find. Wrong for it: durable facts about the user (store_fact), anything the task's own prompt already says, and NEVER a tool call parked to make later, because a remembered call you have no way to make becomes an improvised workaround.\n\nThis REPLACES the whole block; it does NOT append. Pass `section` to update ONE named part and leave the rest: your own register, named by you, created the first time you write it. Keep the WHOLE block under %d characters; sections share that budget rather than adding to it, so if it will not fit, COMPRESS. Pass empty text to clear the block, or empty text WITH a section to remove just that section.", t.cap()),
@@ -112,7 +119,11 @@ func (t taskNotes) tool() []AgentToolDef {
 			Caps:        []Capability{CapWrite},
 		},
 		Handler: notesWriteHandler(RootDB, t.ns, "", c, t.cap()),
-	}, ledgerToolDef(ledger)} // its ledger comes with its notes (ledger.go)
+	}
+	if c.ledger == "" {
+		return []AgentToolDef{update}
+	}
+	return []AgentToolDef{update, ledgerToolDef(ledger)} // its ledger comes with its notes (ledger.go)
 }
 
 // drop deletes the row. Called where a task is deleted or retires, never where

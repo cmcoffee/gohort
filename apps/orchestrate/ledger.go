@@ -100,6 +100,18 @@ func (t taskNotes) ledger() ledgerScope {
 	return s
 }
 
+// ledgerOff reports whether the task's agent has its ledger switched off
+// (AgentRecord.DisableLedger): its runs then get no ledger tool and no
+// ledger line, and its notes point nowhere at one. The ledger itself is
+// still what its View and the editor open.
+func (t taskNotes) ledgerOff() bool {
+	if t.agent == "" || strings.TrimSpace(t.owner) == "" || orchestrateBaseDB == nil {
+		return false
+	}
+	a, ok := loadAgent(UserDB(orchestrateBaseDB, t.owner), t.agent)
+	return ok && a.DisableLedger
+}
+
 // ownLedger is where a task kept its ledger before its agent's took over:
 // beside its records, at its notes' namespace. Read only to move what is
 // there, and dropped with the task in case it never was.
@@ -388,7 +400,7 @@ func ledgerByPerson(ctx context.Context) bool {
 // refused in a clean room as every carry-over is. A fire's comes with its
 // task's notes instead, and a sub-agent inside one gets none.
 func (t *chatTurn) ledgerToolForTurn() []AgentToolDef {
-	if agentNotesSuppressed(t.ctx) {
+	if agentNotesSuppressed(t.ctx) || t.agent.DisableLedger {
 		return nil
 	}
 	td := ledgerToolDef(t.agentLedger())
@@ -423,6 +435,9 @@ func ledgerSummary(lists []notes.LedgerList, whose string) string {
 // the task kept on its own has moved in). Counts and list names only; the
 // entries are the ledger tool's to read.
 func (t *chatTurn) introspectLedger() string {
+	if t.agent.DisableLedger {
+		return "- Ledger: off for this agent\n"
+	}
 	scope, label := t.agentLedger(), "Ledger (your own exact entries by key, in lists, via ledger; shared by your chats and scheduled tasks)"
 	if tn := taskNotesFromContext(t.ctx); tn.live() && tn.agent == t.agent.ID {
 		scope = tn.ledger()
