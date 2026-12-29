@@ -205,3 +205,39 @@ func TestTrackedPathKeepsTheQuery(t *testing.T) {
 		}
 	}
 }
+
+// A task's notes write refused over the limit, with a list of ids as its
+// largest section, says that list belongs in track; prose does not, and the
+// agent-wide notes (no track beside them) never do.
+func TestARefusedTaskNoteSendsItsLedgerToTrack(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	ids := make([]string, 0, 60)
+	for i := 0; i < 60; i++ {
+		ids = append(ids, fmt.Sprintf("post:%d", 1000+i))
+	}
+	ledger := "## PLAYBOOK\nReply only to callouts.\n\n## ENGAGED\n" + strings.Join(ids, ", ") + "\n"
+	prose := "## PLAYBOOK\n" + strings.Repeat("Reply only to direct callouts and keep each reply short. ", 12) + "\n"
+	person := context.WithValue(context.Background(), notesByPersonKey{}, true)
+	write := func(c notesCopy, args map[string]any) string {
+		_, err := notesWriteHandler(db, "task:standing:alice:n", "", c, 300)(person, args)
+		if err == nil {
+			t.Fatalf("a write over the limit was taken: %v", args)
+		}
+		if strings.Contains(err.Error(), "%!") {
+			t.Errorf("the refusal carries a format error: %s", err)
+		}
+		return err.Error()
+	}
+	if out := write(taskNotesCopy, map[string]any{"text": ledger}); !strings.Contains(out, `"ENGAGED" is a list of items by id: a list like that belongs in track`) {
+		t.Errorf("a whole write: %s", out)
+	}
+	if out := write(taskNotesCopy, map[string]any{"section": "ENGAGED", "text": strings.Join(ids, ", ")}); !strings.Contains(out, "belongs in track") {
+		t.Errorf("a section write: %s", out)
+	}
+	if out := write(taskNotesCopy, map[string]any{"text": prose}); strings.Contains(out, "track") {
+		t.Errorf("prose was sent to track: %s", out)
+	}
+	if out := write(agentNotesCopy, map[string]any{"text": ledger}); strings.Contains(out, "track") {
+		t.Errorf("the agent-wide notes were sent to track: %s", out)
+	}
+}

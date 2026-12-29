@@ -187,3 +187,34 @@ func TestTheUntitledPartIsASection(t *testing.T) {
 		t.Errorf("into an empty block: %q", got)
 	}
 }
+
+// A section listing items by id reads as a ledger, in any of the ways one is
+// written; a list of rules, a dated log, prose and a short list do not.
+func TestALedgerIsAListOfItemsByID(t *testing.T) {
+	ids := []string{"490a7b72", "11fe03c9", "8d34b0fe", "15de78e8", "aa84a2ff", "7bc4c800", "1a6fd926", "2e5319ce", "c01cbfe7"}
+	playbook := "## PLAYBOOK\nReply only to direct callouts.\nUpvote what you reply to.\n"
+	for name, sec := range map[string]string{
+		"comma list":      "## ENGAGED\n" + strings.Join(ids, ", ") + "\n",
+		"bullets":         "## ENGAGED\n- " + strings.Join(ids, " replied\n- ") + " replied\n",
+		"numbered":        "## ENGAGED\n1. post:11\n2. post:12\n3. post:13\n4. post:14\n5. post:15\n6. post:16\n7. post:17\n8. post:18\n",
+		"numeric bullets": "## ENGAGED\n- 1735412\n- 1735413\n- 1735414\n- 1735415\n- 1735416\n- 1735417\n- 1735418\n- 1735419\n",
+		"kind and ref":    "## SKIP\nuser/41; user/42; #4021; #4022; post:9; post:10; comment:77; comment:78\n",
+	} {
+		if got, ok := LedgerSection(playbook + "\n" + sec); !ok || got == "PLAYBOOK" {
+			t.Errorf("%s: not read as a ledger (%q %v)", name, got, ok)
+		}
+	}
+	for name, doc := range map[string]string{
+		"rules": "## RULES\n- reply only to callouts\n- never post twice\n- upvote first\n- skip bots\n- one reply a thread\n- no links\n- be brief\n- thank corrections\n",
+		"dated log": "## CYCLES\n2026-12-26: 3 replies\n2026-12-27: 2 replies\n2026-12-28: 4 replies, 1 skip\n2026-12-25: none\n" +
+			"2026-12-24: 1 reply\n2026-12-23: 2 replies\n2026-12-22: 5 replies\n2026-12-21: 1 reply\n",
+		"hex words":                     "## WORDS\ndecade, facade, accede, beaded, deface, efface, acceded, defaced, faded\n",
+		"short list":                    "## ENGAGED\n" + strings.Join(ids[:5], ", ") + "\n",
+		"prose":                         "## NOTES\nThe feed was quiet tonight; the one callout (490a7b72) was already answered, so nothing was posted.\n",
+		"the ledger is not the largest": "## ENGAGED\n" + strings.Join(ids, ",") + "\n\n## PLAYBOOK\n" + strings.Repeat("Reply only to direct callouts and keep it short. ", 6) + "\n",
+	} {
+		if got, ok := LedgerSection(doc); ok {
+			t.Errorf("%s: read as a ledger (%q)", name, got)
+		}
+	}
+}

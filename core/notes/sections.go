@@ -14,6 +14,7 @@ package notes
 
 import (
 	"fmt"
+	"regexp"
 	"sort"
 	"strings"
 )
@@ -216,4 +217,74 @@ func OverCapAdvice(text string) string {
 		parts = append(parts, fmt.Sprintf("%q (%d)", r.Name, r.Runes))
 	}
 	return "Largest sections: " + strings.Join(parts, ", ") + "."
+}
+
+// ledgerMinItems is how many items a section must list before it reads as a
+// ledger: fewer is a short list that belongs in notes.
+const ledgerMinItems = 8
+
+// ledgerBulletRE is a list item's marker: a bullet or a number with a stop.
+var ledgerBulletRE = regexp.MustCompile(`^\s*(?:[-*+•]|\d+[.)])\s+`)
+
+// ledgerIDRE finds what may name one thing: a hex or numeric run of six or
+// more (490a7b72, 1735412), a kind and a number (post:11, user/42) or a
+// numbered ref (#4021). ledgerItem keeps only a match holding a digit, so a
+// word spelled in hex letters ("decade") is not an id, and a date or a count
+// (2026-12-28, 3 tries) matches nothing: a dated log or a list of rules is
+// not read as a ledger.
+var ledgerIDRE = regexp.MustCompile(`(?i)\b[0-9a-f]{6,}\b|\b[a-z]+[:#/][a-z_]*\d|#\d{2,}`)
+
+// ledgerItem reports whether a list item names one thing by id.
+func ledgerItem(piece string) bool {
+	for _, m := range ledgerIDRE.FindAllString(piece, -1) {
+		if strings.IndexAny(m, "0123456789") >= 0 {
+			return true
+		}
+	}
+	return false
+}
+
+// LedgerSection is the largest section of text when it is a list of items
+// named by id (a ledger of things handled or to skip), and whether it is.
+//
+// Detected by shape, not judged: at least ledgerMinItems items, a line or a
+// comma- or semicolon-separated piece each, and half or more of them carrying
+// an id. A notes write refused over the limit names it, so the agent moves the
+// list to where lists of that kind are looked up by key instead of read whole.
+func LedgerSection(text string) (string, bool) {
+	secs := splitSections(text)
+	if len(secs) == 0 {
+		return "", false
+	}
+	sort.SliceStable(secs, func(i, j int) bool { return len([]rune(secs[i].raw)) > len([]rune(secs[j].raw)) })
+	top := secs[0]
+	body := top.raw
+	if top.name != "" {
+		if i := strings.Index(body, "\n"); i >= 0 {
+			body = body[i+1:]
+		} else {
+			body = ""
+		}
+	}
+	items, ids := 0, 0
+	for _, line := range strings.Split(body, "\n") {
+		for _, piece := range strings.FieldsFunc(line, func(r rune) bool { return r == ',' || r == ';' }) {
+			piece = strings.TrimSpace(ledgerBulletRE.ReplaceAllString(piece, ""))
+			if piece == "" {
+				continue
+			}
+			items++
+			if ledgerItem(piece) {
+				ids++
+			}
+		}
+	}
+	if items < ledgerMinItems || ids*2 < items {
+		return "", false
+	}
+	name := top.name
+	if name == "" {
+		name = UntitledSection
+	}
+	return name, true
 }
