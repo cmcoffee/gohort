@@ -15,7 +15,10 @@
 
 package notes
 
-import "strings"
+import (
+	"fmt"
+	"strings"
+)
 
 // The scheduling surfaces that carry notes. They are part of the key because
 // ids are only unique WITHIN a surface: a standing agent and a monitor may both
@@ -61,16 +64,52 @@ func LinkNotesCap(members int) int {
 	return members * OperatingNotesCap
 }
 
+// NotesFrame is what a task's or a link group's notes block says around the
+// notes: how full they are, and where what does not belong in them goes.
+//
+// Said before the run writes, every run. The block once told a run its notes
+// were "the only thing that survives between runs", which was never true of
+// pinned memory and stopped being true of a ledger; told that, a run kept
+// lessons, rules, id lists and a log of itself in 1,500 characters, and had
+// most writes refused for length.
+type NotesFrame struct {
+	Limit    int  // the block's limit in characters
+	Ledger   bool // the run has the agent's ledger
+	Remember bool // the run has pinned memory (remember)
+}
+
+// purpose is what notes are for and what they are not, in the frame's terms.
+func (f NotesFrame) purpose() string {
+	s := " They hand the next run what is still open and what to do next, under section names that say what it does with them. They are not a log of this run: its results are kept apart."
+	switch {
+	case f.Remember && f.Ledger:
+		s += " A lesson every run should know goes to pinned memory with remember, and items handled or to skip, by id, go in the ledger."
+	case f.Remember:
+		s += " A lesson every run should know goes to pinned memory with remember."
+	case f.Ledger:
+		s += " Items handled or to skip, by id, go in the ledger."
+	}
+	return s
+}
+
+// fill is how full a block of text is against the frame's limit.
+func (f NotesFrame) fill(text string) string {
+	if f.Limit <= 0 {
+		return ""
+	}
+	return fmt.Sprintf(" (%s of %s characters)", Thousands(len([]rune(text))), Thousands(f.Limit))
+}
+
 // RenderLinkNotesBlock is RenderTaskNotesBlock for a task in a link group: the
 // group's one shared note, which every schedule in the group reads and writes,
 // in run order, so a step can leave something for the step after it.
-func RenderLinkNotesBlock(n OperatingNotes) string {
+func RenderLinkNotesBlock(n OperatingNotes, f NotesFrame) string {
 	text := strings.TrimSpace(n.Text)
 	if text == "" {
-		return "[Notes shared by this link group: nothing recorded yet. The schedules in this group run one after another and share this note; if this run works something out that the next step, or the next round, should have, write it down with update_notes. It is the only thing that passes between them.]"
+		return "[Notes shared by this link group: nothing recorded yet" + f.fill(text) + ". The schedules in this group run one after another and share this note; write in it with update_notes what the next step, or the next round, should have." + f.purpose() + "]"
 	}
 	var b strings.Builder
-	b.WriteString("[Notes shared by this link group, left by the schedules in it: they run one after another and read and write this one note. Keep it current by rewriting rather than appending: update_notes replaces the whole block, or one section of it (a section per step keeps steps from overwriting each other).\n\n")
+	b.WriteString("[Notes shared by this link group, left by the schedules in it" + f.fill(text) + ": they run one after another and read and write this one note. Keep it current by rewriting rather than appending: update_notes replaces the whole block, or one section of it (a section per step keeps steps from overwriting each other)." + f.purpose() + "\n\n")
 	b.WriteString(text)
 	b.WriteString("]")
 	return b.String()
@@ -85,18 +124,19 @@ func RenderLinkNotesBlock(n OperatingNotes) string {
 // the block, so an agent with notes enabled and nothing written was never told
 // it had them, and the only way to bootstrap was a seed somebody wrote by hand.
 // A task cannot be configured with a seed by anyone, so the empty line is the
-// seed, and it costs about a hundred characters on the fires that never use it.
+// seed.
 //
 // Bracketed and one paragraph because this rides the VOLATILE TAIL beside the
 // objective block, not the cached prefix: it changes every fire by definition,
-// and the tail is the part of the prompt that never caches anyway.
-func RenderTaskNotesBlock(n OperatingNotes) string {
+// and the tail is the part of the prompt that never caches anyway, so the fill
+// it reports costs nothing in cache.
+func RenderTaskNotesBlock(n OperatingNotes, f NotesFrame) string {
 	text := strings.TrimSpace(n.Text)
 	if text == "" {
-		return "[Notes for this task: nothing recorded yet. If this run works something out that the next one should not have to rediscover, write it down with update_notes. This block is the only thing that survives between runs.]"
+		return "[Notes for this task: nothing recorded yet" + f.fill(text) + ". If this run leaves something open, write it down with update_notes before it ends." + f.purpose() + "]"
 	}
 	var b strings.Builder
-	b.WriteString("[Notes for this task, left by earlier runs. Keep them current by rewriting rather than appending: update_notes replaces the whole block, or one section of it. They are the only thing that survives between runs, so what is not here is lost.\n\n")
+	b.WriteString("[Notes for this task, left by earlier runs" + f.fill(text) + ". Keep them current by rewriting rather than appending: update_notes replaces the whole block, or one section of it." + f.purpose() + "\n\n")
 	b.WriteString(text)
 	b.WriteString("]")
 	return b.String()

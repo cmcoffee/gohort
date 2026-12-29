@@ -209,7 +209,7 @@ func (c notesCopy) ledgerAdvice(text string) string {
 
 var (
 	agentNotesCopy = notesCopy{name: "your Working notes", lands: "this block now appears in full at the top of every future turn"}
-	taskNotesCopy  = notesCopy{name: "this task's notes", lands: "the next run of this task reads this block, and nothing else of this run survives",
+	taskNotesCopy  = notesCopy{name: "this task's notes", lands: "the next run of this task reads this block",
 		ledger: "%q is a list of items by id: a list like that belongs in the ledger, one entry per item in a list named for what it holds (set it after acting, check it before), where it is looked up by key instead of read whole every run. Move the items there with ledger set, drop the section, and keep in notes only the rule for using it."}
 )
 

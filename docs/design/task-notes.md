@@ -115,6 +115,22 @@ The two blocks are complementary and both belong:
   no room for: the command that works, the id it had to look up, the half
   finished state it is resuming from.
 
+### What the block says around the notes (0.9.1331)
+
+The block, empty or written, says how full the notes are ("612 of 1,500
+characters") and what they are for: what the next run needs to pick up, under
+section names that say what it does with them, not a log of the run (its
+results are kept apart). It sends what does not belong to the places the run
+has, from the agent's settings (`notes.NotesFrame`): a lesson to pinned memory
+with `remember`, items handled or to skip by id to the ledger. `update_notes`
+says the same, and `schedule`'s `then` says it to whoever writes the task.
+
+Until then the block told every run its notes were "the only thing that
+survives between runs, so what is not here is lost". That was never true of
+pinned memory and stopped being true with the ledger. A run told so kept
+lessons, rules, id lists and a log of itself in 1,500 characters: cleared, its
+first write was 1,970 characters and took four tries to save.
+
 ## The tool
 
 The same `update_notes`, with the same section semantics, mounted BY THE FIRE.

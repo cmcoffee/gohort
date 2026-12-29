@@ -542,8 +542,14 @@ func scheduleToolBytes() int {
 // The schedule tool rides on every turn of every agent that has it, and was
 // the second largest tool in the catalog at about 10.5 KB; this holds it to its
 // budget, so a new rule is written short or an old one tightened to make room.
+//
+// 9100 -> 9320 (0.9.1331): what a task's notes are for, their limit, and the
+// ledger and remember beside them, on "then", about 210 bytes, so whoever
+// writes a task's instructions does not ask its runs to keep logs, rules or
+// id lists in notes. A run once kept all four, and most of its notes writes
+// were refused for length.
 func TestTheScheduleToolStaysWithinItsBudget(t *testing.T) {
-	const budget = 9100
+	const budget = 9320
 	if n := scheduleToolBytes(); n > budget {
 		t.Errorf("the schedule tool is %d bytes, over its %d budget", n, budget)
 	} else {

@@ -81,13 +81,14 @@ func (t taskNotes) block() string {
 	if !t.live() {
 		return ""
 	}
-	block := notes.RenderTaskNotesBlock(t.load())
+	f := t.frame()
+	block := notes.RenderTaskNotesBlock(t.load(), f)
 	if t.group {
-		block = notes.RenderLinkNotesBlock(t.load())
+		block = notes.RenderLinkNotesBlock(t.load(), f)
 	}
 	// The run's ledger rides beside the notes as one line: how many, in which
 	// lists, and that they are looked up, never read here (ledger.go).
-	if t.ledgerOff() {
+	if !f.Ledger {
 		return block
 	}
 	return block + "\n\n" + notes.LedgerLine(t.ledger().store().Lists())
@@ -113,7 +114,7 @@ func (t taskNotes) tool() []AgentToolDef {
 	update := AgentToolDef{
 		Tool: Tool{
 			Name:        "update_notes",
-			Description: fmt.Sprintf(t.scope()+" This run's conversation ends when it does; this block is what the next run reads, so anything worked out here that is not written down is worked out again from scratch.\n\nRight for it: what is half-done and what the next step was, a command or path that turned out to work (or to look right and not work), a decision already made so it is not reopened, an id or name that took digging to find. Wrong for it: durable facts about the user (store_fact), anything the task's own prompt already says, and NEVER a tool call parked to make later, because a remembered call you have no way to make becomes an improvised workaround.\n\nThis REPLACES the whole block; it does NOT append. Pass `section` to update ONE named part and leave the rest: your own register, named by you, created the first time you write it. Keep the WHOLE block under %d characters; sections share that budget rather than adding to it, so if it will not fit, COMPRESS. Pass empty text to clear the block, or empty text WITH a section to remove just that section.", t.cap()),
+			Description: fmt.Sprintf(t.scope()+" This run's conversation ends when it does; this block is how it hands the next run what is still open and what to do next.\n\nRight for it: what is half-done and what the next step was, a command or path that turned out to work (or to look right and not work), a decision already made so it is not reopened, an id or name that took digging to find. Wrong for it: durable facts about the user (store_fact), anything the task's own prompt already says, a record of what this run did (its results are kept apart)"+t.wrongElsewhere()+", and NEVER a tool call parked to make later, because a remembered call you have no way to make becomes an improvised workaround.\n\nThis REPLACES the whole block; it does NOT append. Pass `section` to update ONE named part and leave the rest: your own register, named by you, created the first time you write it. Keep the WHOLE block under %d characters; sections share that budget rather than adding to it, so if it will not fit, COMPRESS. Pass empty text to clear the block, or empty text WITH a section to remove just that section.", t.cap()),
 			Parameters:  notesToolParams(t.cap()),
 			Required:    []string{"text"},
 			Caps:        []Capability{CapWrite},
@@ -124,6 +125,21 @@ func (t taskNotes) tool() []AgentToolDef {
 		return []AgentToolDef{update}
 	}
 	return []AgentToolDef{update, ledgerToolDef(ledger)} // its ledger comes with its notes (ledger.go)
+}
+
+// wrongElsewhere is what else does not belong in a task's notes, where the
+// run has a place for it: a lesson (pinned memory) and items by id (the
+// ledger).
+func (t taskNotes) wrongElsewhere() string {
+	f := t.frame()
+	s := ""
+	if f.Remember {
+		s += ", a lesson every run should know (remember)"
+	}
+	if f.Ledger {
+		s += ", a list of items handled or to skip by id (ledger)"
+	}
+	return s
 }
 
 // drop deletes the row. Called where a task is deleted or retires, never where

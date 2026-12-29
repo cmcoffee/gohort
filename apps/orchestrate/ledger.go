@@ -105,11 +105,27 @@ func (t taskNotes) ledger() ledgerScope {
 // ledger line, and its notes point nowhere at one. The ledger itself is
 // still what its View and the editor open.
 func (t taskNotes) ledgerOff() bool {
-	if t.agent == "" || strings.TrimSpace(t.owner) == "" || orchestrateBaseDB == nil {
-		return false
-	}
-	a, ok := loadAgent(UserDB(orchestrateBaseDB, t.owner), t.agent)
+	a, ok := t.agentRecord()
 	return ok && a.DisableLedger
+}
+
+// agentRecord is the agent that runs the task, when it has one and it loads.
+func (t taskNotes) agentRecord() (AgentRecord, bool) {
+	if t.agent == "" || strings.TrimSpace(t.owner) == "" || orchestrateBaseDB == nil {
+		return AgentRecord{}, false
+	}
+	return loadAgent(UserDB(orchestrateBaseDB, t.owner), t.agent)
+}
+
+// frame is what the run's notes block says around the notes: its limit, and
+// whether the run has a ledger and pinned memory to send things to. With no
+// agent to read, both are assumed, as a run gets them by default.
+func (t taskNotes) frame() notes.NotesFrame {
+	f := notes.NotesFrame{Limit: t.cap(), Ledger: true, Remember: true}
+	if a, ok := t.agentRecord(); ok {
+		f.Ledger, f.Remember = !a.DisableLedger, !a.DisableExplicit
+	}
+	return f
 }
 
 // ownLedger is where a task kept its ledger before its agent's took over:

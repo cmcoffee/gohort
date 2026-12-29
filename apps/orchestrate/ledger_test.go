@@ -577,3 +577,38 @@ func TestTheLedgerSwitchedOffIsHiddenNotDeleted(t *testing.T) {
 		t.Errorf("switched back on: task %v, chat %d, block %q", got, len(turn.ledgerToolForTurn()), tn.block())
 	}
 }
+
+// A scheduled run is told what its notes are for before it writes: its
+// prompt says how full they are and where lessons and items by id go, and
+// update_notes says the same, for the places this agent has. Neither says
+// notes are all that lasts.
+// Observed: 2026-12-29 01:14, with its notes cleared, a run's first write was
+// 1,970 characters of lessons, rules and a log, and took four tries to save.
+func TestATaskRunIsToldWhatItsNotesAreFor(t *testing.T) {
+	root := pinLedgerStores(t)
+	if _, err := saveAgent(UserDB(root, "dale"), AgentRecord{ID: "relay", Owner: "dale", Name: "Relay", OrchestratorPrompt: "p"}); err != nil {
+		t.Fatal(err)
+	}
+	tn := taskOf("dale", "engage", "relay")
+	SaveOperatingNotes(RootDB, tn.ns, "## OPEN\npost 12")
+	block, desc := tn.block(), tn.tool()[0].Tool.Description
+	for _, want := range []string{"(15 of 1,500 characters)", "with remember", "go in the ledger"} {
+		if !strings.Contains(block, want) {
+			t.Errorf("the run's prompt has no %q: %q", want, block)
+		}
+	}
+	for _, want := range []string{"a lesson every run should know (remember)", "by id (ledger)", "a record of what this run did"} {
+		if !strings.Contains(desc, want) {
+			t.Errorf("update_notes has no %q", want)
+		}
+	}
+	if strings.Contains(desc, "worked out again from scratch") || strings.Contains(block, "only thing that survives") {
+		t.Error("a run is still told its notes are all that lasts")
+	}
+	rec, _ := loadAgent(UserDB(root, "dale"), "relay")
+	rec.DisableExplicit, rec.DisableLedger = true, true
+	saveAgent(UserDB(root, "dale"), rec)
+	if d := tn.tool()[0].Tool.Description; strings.Contains(d, "(remember)") || strings.Contains(d, "(ledger)") || strings.Contains(tn.block(), "remember") {
+		t.Errorf("an agent with neither is sent to them: %q", d)
+	}
+}
