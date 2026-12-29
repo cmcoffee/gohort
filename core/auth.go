@@ -952,7 +952,8 @@ func hashPassword(password string) string {
 }
 
 // legacyPasswordHash is the OLD fixed-salt SHA-256 scheme, kept ONLY to verify
-// pre-migration hashes. Never used to create new hashes.
+// a legacy hash kept under bcrypt (wrappedLegacyPrefix). Never used to create
+// new hashes, and a bare one is not accepted (verifyPassword).
 func legacyPasswordHash(password string) string {
 	h := sha256.Sum256([]byte("gohort:" + password))
 	return hex.EncodeToString(h[:])
@@ -968,11 +969,18 @@ func legacyPasswordHash(password string) string {
 // downgrade those accounts need a password reset.
 const wrappedLegacyPrefix = "bcrypt-sha256-legacy:"
 
-// verifyPassword checks a password against a stored hash, transparently handling
-// bcrypt (new), legacy SHA-256 kept under bcrypt, and bare legacy SHA-256 —
-// bcrypt hashes are self-identifying by their "$2" prefix, wrapped ones by
-// wrappedLegacyPrefix. legacy is true when the stored hash used the old scheme
-// and should be upgraded to bcrypt on this successful login.
+// verifyPassword checks a password against a stored hash: bcrypt (new), or a
+// legacy SHA-256 hash kept under bcrypt. bcrypt hashes are self-identifying by
+// their "$2" prefix, wrapped ones by wrappedLegacyPrefix. legacy is true when
+// the stored hash used the old scheme and should be upgraded to bcrypt on this
+// successful login.
+//
+// A bare legacy SHA-256 hash is refused. Every start keeps each one under
+// bcrypt (AuthWrapLegacyHashes) before anyone can sign in, so one is met here
+// only when it came into the database since (an old backup put back): a
+// fast, fixed-salt hash is not trusted to sign anybody in. Flagged by a
+// security scan, 2026-12-29; restarting wraps it, and the account then signs
+// in with its password as before.
 func verifyPassword(stored, password string) (ok, legacy bool) {
 	if stored == "" {
 		return false, false
@@ -983,8 +991,7 @@ func verifyPassword(stored, password string) (ok, legacy bool) {
 	if inner, wrapped := strings.CutPrefix(stored, wrappedLegacyPrefix); wrapped {
 		return bcrypt.CompareHashAndPassword([]byte(inner), []byte(legacyPasswordHash(password))) == nil, true
 	}
-	// Legacy fixed-salt SHA-256 — constant-time compare, upgrade on success.
-	return subtle.ConstantTimeCompare([]byte(stored), []byte(legacyPasswordHash(password))) == 1, true
+	return false, false
 }
 
 // isBareLegacyHash reports whether stored is a legacy SHA-256 hash in the
@@ -1426,6 +1433,13 @@ func AuthCheckPassword(db Database, username, password string) bool {
 		// unknown name (or an invited account with no password yet) in
 		// microseconds, while a real one takes a bcrypt round, lets anyone
 		// holding a stopwatch list which usernames exist.
+		spendDummyPasswordCheck(password)
+		return false
+	}
+	if isBareLegacyHash(user.PassHash) {
+		// Said in the log, so an administrator can tell this from a wrong
+		// password: a restart keeps it under bcrypt and it signs in again.
+		Log("[auth] refused a sign-in for %q: its password is stored in the old unprotected form, which is no longer accepted. Restart gohort (each start protects such hashes) or set a new password for it", username)
 		spendDummyPasswordCheck(password)
 		return false
 	}

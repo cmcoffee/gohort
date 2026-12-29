@@ -297,13 +297,12 @@ func TestPasswordHashingBcryptAndMigration(t *testing.T) {
 		t.Errorf("bcrypt hashes of the same password should differ (missing salt)")
 	}
 
-	// Legacy SHA-256 hashes still verify AND flag for upgrade-on-login.
+	// A bare legacy SHA-256 hash signs nobody in, even with the right
+	// password: every start keeps one under bcrypt first, and one found
+	// after that is not trusted.
 	legacy := legacyPasswordHash(pw)
-	if ok, needsUpgrade := verifyPassword(legacy, pw); !ok || !needsUpgrade {
-		t.Errorf("legacy verify: got ok=%v legacy=%v, want true,true", ok, needsUpgrade)
-	}
-	if ok, _ := verifyPassword(legacy, "wrong"); ok {
-		t.Errorf("legacy verify accepted a wrong password")
+	if ok, _ := verifyPassword(legacy, pw); ok {
+		t.Errorf("a bare legacy hash was accepted")
 	}
 
 	// An empty stored hash never verifies (guards against a blank PassHash bypass).
@@ -1229,5 +1228,36 @@ func TestSignupAndResetRefuseAWeakPassword(t *testing.T) {
 	u, _ := AuthGetUser(db, "kept@example.test")
 	if ok, _ := verifyPassword(u.PassHash, "old-pass-1"); !ok || !strings.Contains(body, "Use at least 8 characters") {
 		t.Errorf("a reset to a weak password changed it (or did not say why): old still works=%v", ok)
+	}
+}
+
+// A bare legacy hash that came into the database after the start's wrap (an
+// old backup put back) signs nobody in, with its password or anything else;
+// once wrapped, the same password signs in and the hash is upgraded.
+func TestABareLegacyHashSignsNobodyInUntilItIsWrapped(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	const pw = "correct horse battery staple"
+	bare := legacyPasswordHash(pw)
+	db.Set(AuthTable, "user:carol", AuthUser{Username: "carol", PassHash: bare})
+	logged := captureLog(t)
+	for _, try := range []string{pw, bare, "wrong"} {
+		if AuthCheckPassword(db, "carol", try) {
+			t.Errorf("a bare legacy hash signed in with %q", try)
+		}
+	}
+	// The log says why, so an administrator can tell it from a wrong password.
+	if why := strings.Join(*logged, "\n"); !strings.Contains(why, `"carol"`) || !strings.Contains(why, "old unprotected form") {
+		t.Errorf("the refusal is not explained in the log: %q", why)
+	}
+	var u AuthUser
+	if db.Get(AuthTable, "user:carol", &u); u.PassHash != bare {
+		t.Fatalf("a refused sign-in changed the stored hash: %q", u.PassHash)
+	}
+	AuthWrapLegacyHashes(db)
+	if !AuthCheckPassword(db, "carol", pw) {
+		t.Fatal("after the wrap the password does not sign in")
+	}
+	if db.Get(AuthTable, "user:carol", &u); !strings.HasPrefix(u.PassHash, "$2") {
+		t.Errorf("not upgraded to bcrypt after signing in: %q", u.PassHash)
 	}
 }
