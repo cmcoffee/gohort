@@ -941,6 +941,10 @@ func (T *Servitor) Main() error {
 	if T.input.host == "" {
 		return fmt.Errorf("--host is required")
 	}
+	// A command-line run pins host keys in its own store, as the web does.
+	if hostKeyStore == nil && T.DB != nil {
+		hostKeyStore = T.DB
+	}
 
 	Log("Connecting to %s@%s:%d ...", T.input.user, T.input.host, T.input.port)
 	if err := T.connect(); err != nil {

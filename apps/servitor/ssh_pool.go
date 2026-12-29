@@ -132,8 +132,8 @@ func connIsAlive(c *ssh.Client) bool {
 
 // hostKeyStore holds the SSH host keys pinned on first use, keyed by the
 // system's owner, the system, and "host:port". Set once the app's store is
-// known (RegisterRoutes); nil (the command-line run) keeps the historical
-// accept-any behaviour.
+// known: RegisterRoutes for the web, Main for a command-line run. With none,
+// no connection is made (pinnedHostKey).
 //
 // Per owner and system, not per host: pinned by host alone, any user saving a
 // system at the same address cleared everybody's pin, and the next connection
@@ -149,9 +149,16 @@ const hostKeyTable = "ssh_host_keys"
 // anybody able to sit between gohort and the machine. Saving the appliance
 // again (forgetHostKey) re-trusts the host's current key, for a machine that
 // was really rebuilt.
+//
+// With no store to keep pins in, every key is refused: trusting whatever
+// answered would hand the saved password to anybody between gohort and the
+// machine, which is the attack the pin exists to stop. Flagged by a dynamic
+// security scan, 2026-12-29 (it used to accept any key there).
 func pinnedHostKey(owner, system, addr string) ssh.HostKeyCallback {
 	if hostKeyStore == nil {
-		return ssh.InsecureIgnoreHostKey()
+		return func(string, net.Addr, ssh.PublicKey) error {
+			return fmt.Errorf("the SSH host key for %s cannot be checked: servitor has no store to pin host keys in, so the connection is refused rather than trusting whatever answered", addr)
+		}
 	}
 	k := hostPinKey(owner, system, addr)
 	return func(_ string, _ net.Addr, key ssh.PublicKey) error {

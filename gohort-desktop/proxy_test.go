@@ -1,6 +1,8 @@
 package main
 
 import (
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"strings"
@@ -255,5 +257,39 @@ console.log(calls.join('|'));
 		if !strings.Contains(js, want) {
 			t.Errorf("the shim lost %q", want)
 		}
+	}
+}
+
+// A redirect becomes a page that navigates with a script. Its target cannot
+// end that script and run its own, and a target that is not a web address
+// (javascript:, data:) is not navigated to at all.
+func TestARedirectBouncePageRunsNoScriptOfItsTarget(t *testing.T) {
+	bounce := func(loc string) (int, string) {
+		resp := &http.Response{StatusCode: http.StatusFound, Header: http.Header{"Location": {loc}, "Content-Type": {"text/html"}},
+			Body: io.NopCloser(strings.NewReader("Found"))}
+		if err := rewrite_redirect_as_js(resp); err != nil {
+			t.Fatal(err)
+		}
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	code, body := bounce("/login?next=%2Fapps%2F")
+	if code != http.StatusOK || !strings.Contains(body, `location.replace("/login?next=%2Fapps%2F")`) {
+		t.Errorf("an ordinary redirect: %d\n%s", code, body)
+	}
+	_, body = bounce(`/x</script><script>alert(1)</script>`)
+	if strings.Contains(body, "<script>alert(1)") || strings.Count(body, "</script>") != strings.Count(redirect_bounce_html, "</script>") {
+		t.Errorf("the target ended the bounce page's script:\n%s", body)
+	}
+	if !strings.Contains(body, `location.replace("/x\u003c/script\u003e`) {
+		t.Errorf("the target is not kept, escaped, in the script:\n%s", body)
+	}
+	for _, loc := range []string{"javascript:alert(1)", "JavaScript:alert(1)", "data:text/html,<script>alert(1)</script>", "java\tscript:alert(1)"} {
+		if code, body := bounce(loc); code != http.StatusFound || strings.Contains(body, "location.replace") {
+			t.Errorf("%q was bounced to: %d\n%s", loc, code, body)
+		}
+	}
+	if code, _ := bounce("https://example.com/signed-in"); code != http.StatusOK {
+		t.Errorf("an https redirect was not bounced: %d", code)
 	}
 }

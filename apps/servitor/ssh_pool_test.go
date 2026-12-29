@@ -27,6 +27,18 @@ func newHostKey(t *testing.T) ssh.PublicKey {
 	return k
 }
 
+// pinHostKeysInMemory gives a test that connects to a test SSH server a store
+// to pin its host key in, as the app has once it is running: with none, no
+// host key is trusted.
+func pinHostKeysInMemory(t *testing.T) {
+	t.Helper()
+	if hostKeyStore != nil {
+		return
+	}
+	hostKeyStore = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { hostKeyStore = nil })
+}
+
 func TestAHostKeyIsPinnedOnFirstUse(t *testing.T) {
 	prev := hostKeyStore
 	hostKeyStore = &DBase{Store: kvlite.MemStore()}
@@ -88,5 +100,17 @@ func TestAHostKeyPinIsTheSystemsOwn(t *testing.T) {
 	forgetHostKey("bob", "sys2", "old.example", 22)
 	if err := bob("old.example:22", nil, fake); err != nil {
 		t.Fatalf("after bob re-saved his system: %v", err)
+	}
+}
+
+// With no store to pin host keys in, no key is trusted: accepting whatever
+// answered would hand the saved password to anybody in the middle.
+func TestNoHostKeyIsTrustedWithoutAStore(t *testing.T) {
+	prev := hostKeyStore
+	hostKeyStore = nil
+	t.Cleanup(func() { hostKeyStore = prev })
+	err := pinnedHostKey("alice", "sys1", "box.example:22")("box.example:22", nil, newHostKey(t))
+	if err == nil || !strings.Contains(err.Error(), "cannot be checked") {
+		t.Fatalf("a host key was trusted with no store to pin it in: %v", err)
 	}
 }

@@ -715,12 +715,16 @@ func rewrite_redirect_as_js(resp *http.Response) error {
 	if ct != "" && !strings.Contains(ct, "text/html") && !strings.Contains(ct, "text/plain") {
 		return nil
 	}
+	js, ok := bounce_target(loc)
+	if !ok {
+		// Not a place a page goes: left as it came, so nothing navigates.
+		return nil
+	}
 
-	// Two contexts to escape for: %s sits inside an HTML attribute
-	// (meta-refresh URL), needs html.EscapeString; %q is a Go
-	// string-literal format that produces a valid JS string literal
-	// for any URL with no further encoding.
-	body := fmt.Sprintf(redirect_bounce_html, html.EscapeString(loc), loc)
+	// Two contexts to escape for: the meta-refresh URL sits inside an HTML
+	// attribute (html.EscapeString); the script's is a JS string literal
+	// that cannot end the script element (bounce_target).
+	body := fmt.Sprintf(redirect_bounce_html, html.EscapeString(loc), js)
 	new_body := []byte(body)
 
 	// Drain & close the upstream body before swapping it out — keeps
@@ -741,6 +745,32 @@ func rewrite_redirect_as_js(resp *http.Response) error {
 	return nil
 }
 
+// bounce_target is loc written as a JavaScript string literal for the bounce
+// page's script, and whether it may be bounced to at all: a URL of this
+// server's own (relative) or an http(s) one. Any other scheme (javascript:,
+// data:) would run in the window's own page, so it is refused.
+//
+// JSON, not Go's %q: a literal inside a <script> element must not hold
+// "</script>", which ends the element wherever it appears and runs what
+// follows as markup. %q leaves "<" and "/" as they are, so a Location of
+// /x</script><script>...</script> ran its own script (flagged by a dynamic
+// security scan, 2026-12-29). encoding/json writes <, > and & as \u escapes,
+// and U+2028/U+2029, which end a line in older JavaScript, the same way.
+func bounce_target(loc string) (string, bool) {
+	u, err := url.Parse(loc)
+	if err != nil {
+		return "", false
+	}
+	if u.Scheme != "" && !strings.EqualFold(u.Scheme, "http") && !strings.EqualFold(u.Scheme, "https") {
+		return "", false
+	}
+	b, err := json.Marshal(loc)
+	if err != nil {
+		return "", false
+	}
+	return string(b), true
+}
+
 // redirect_bounce_html is the JS-redirect body. location.replace
 // (not href =) so the bounce page doesn't enter the back/forward
 // history; the <noscript> path covers the (vanishingly unlikely)
@@ -755,7 +785,7 @@ func rewrite_redirect_as_js(resp *http.Response) error {
 var redirect_bounce_html = `<!DOCTYPE html><html><head>` +
 	`<meta charset="utf-8">` + core.FirstPaintHead() + `<title>Redirecting...</title>` +
 	`<meta http-equiv="refresh" content="0;url=%s">` +
-	`</head><body><script>location.replace(%q);</script></body></html>`
+	`</head><body><script>location.replace(%s);</script></body></html>`
 
 // clear_and_configure wipes the saved server URL and renders the
 // configure page. Invoked when the user navigates to CONFIGURE_PATH

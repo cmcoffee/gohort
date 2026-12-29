@@ -28,6 +28,7 @@ type execRun struct{ cmd, stdin string }
 // with "ran" and the exit status 0, and records the command and its input.
 func execSSHServer(t *testing.T, user, password string) (host string, port int, runs func() []execRun) {
 	t.Helper()
+	pinHostKeysInMemory(t)
 	_, hostPriv, _ := ed25519.GenerateKey(rand.Reader)
 	hostSigner, err := ssh.NewSignerFromKey(hostPriv)
 	if err != nil {

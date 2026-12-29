@@ -23,6 +23,7 @@ import (
 // connections that reached authentication.
 func testSSHServer(t *testing.T, allowed ssh.PublicKey) (host string, port int, dials *int32) {
 	t.Helper()
+	pinHostKeysInMemory(t)
 	_, hostPriv, _ := ed25519.GenerateKey(rand.Reader)
 	hostSigner, err := ssh.NewSignerFromKey(hostPriv)
 	if err != nil {
