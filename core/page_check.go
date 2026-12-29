@@ -65,6 +65,37 @@ type PageCheckReport struct {
 	// Screenshot is the whole page as rendered, a JPEG: what a person sees,
 	// for an author who otherwise never looks at what it built.
 	Screenshot []byte
+	// WebGLDenied is how many times the page, in any of its frames, asked
+	// for a WebGL context and the checking browser had none to give. The
+	// browser runs without a GPU and draws 3D in software (SwiftShader),
+	// which Chromium stops offering by itself from about version 137; one
+	// that refuses leaves a 3D view blank in the screenshot, and the page's
+	// own error about it is the checker's, not the page's. 0 while the
+	// browser draws 3D, as Chromium 128 does.
+	WebGLDenied int
+}
+
+// CheckerMadeIt reports whether a page error e is the checking browser's
+// doing rather than the page's: an error about WebGL on a page whose WebGL
+// requests were refused. A reader counting failures skips these and says
+// CheckerNoWebGL once instead, so an author is not sent to fix a page for
+// what the checker cannot do.
+// Context: 2026-12-29, an agent spent 30 rounds and 14 publishes on a
+// three.js page that showed blank in the check, sure the checker could not
+// draw 3D. It could (Chromium 128 draws it in software); its script had not
+// loaded. A future Chromium without that fallback would make the agent's
+// guess true, and this is the word that would then be owed.
+func (r *PageCheckReport) CheckerMadeIt(e string) bool {
+	return r != nil && r.WebGLDenied > 0 && strings.Contains(strings.ToLower(e), "webgl")
+}
+
+// CheckerNoWebGL is the line a reader shows when the page asked for WebGL
+// and got none; "" when it never asked.
+func (r *PageCheckReport) CheckerNoWebGL() string {
+	if r == nil || r.WebGLDenied == 0 {
+		return ""
+	}
+	return "this checker's browser refused the page's WebGL (it runs without a GPU), so the page's 3D view is blank in its screenshot and its errors about creating a WebGL context are the checker's, not the page's. Do not change the page for them; judge the 3D part by its code and by the other results, and ask the person to look at it in their own browser."
 }
 
 // BrowserCheckPage is wired by tools/browser at init. Loads target in

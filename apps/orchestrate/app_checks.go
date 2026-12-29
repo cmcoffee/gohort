@@ -259,10 +259,14 @@ func (t *chatTurn) runPageCheck(spec AppSpec, c appcheck.Check) appCheckResult {
 	}
 	var errs []string
 	for _, e := range rep.PageErrors {
-		errs = append(errs, "uncaught JS exception: "+appOneLine(e, 200))
+		if !rep.CheckerMadeIt(e) {
+			errs = append(errs, "uncaught JS exception: "+appOneLine(e, 200))
+		}
 	}
 	for _, e := range rep.ConsoleErrors {
-		errs = append(errs, "console error: "+appOneLine(e, 200))
+		if !rep.CheckerMadeIt(e) {
+			errs = append(errs, "console error: "+appOneLine(e, 200))
+		}
 	}
 	for _, e := range rep.FailedRequests {
 		errs = append(errs, "failed request: "+appOneLine(e, 200))

@@ -548,3 +548,67 @@ func TestACheckSeedsTheDatabaseAndTestsWhatAnActionWrote(t *testing.T) {
 		t.Errorf("an expectation with an invented key is not refused naming it, pointed at table: %v", err)
 	}
 }
+
+// An app's page check does not fail on errors the checking browser caused by
+// refusing the page's WebGL, and still fails on the page's own.
+func TestAPageCheckDoesNotBlameThePageForTheCheckersWebGL(t *testing.T) {
+	fakeBrowser(t, "u", "board")
+	inner := BrowserCheckPage
+	own := ""
+	BrowserCheckPage = func(target string, cookies []PageCheckCookie, probe string, tls bool) (*PageCheckReport, error) {
+		rep, err := inner(target, cookies, probe, tls)
+		if rep != nil {
+			rep.WebGLDenied = 2
+			rep.ConsoleErrors = append(rep.ConsoleErrors, "THREE.WebGLRenderer: Error creating WebGL context.")
+			rep.PageErrors = append(rep.PageErrors, "Error: Error creating WebGL context.")
+			if own != "" {
+				rep.PageErrors = append(rep.PageErrors, own)
+			}
+		}
+		return rep, err
+	}
+	turn := pageApp(t, "Shopping")
+	out, err := retitle(t, turn, "Shopping list", seeCheck("shows the list", "Shopping"))
+	if err != nil || !strings.Contains(out, `PASS "shows the list"`) {
+		t.Fatalf("the checker's refused WebGL failed the page: %v\n%s", err, out)
+	}
+	own = "TypeError: scene is undefined"
+	out, err = retitle(t, turn, "Shopping lists", seeCheck("shows the list", "Shopping"))
+	if text := out + fmt.Sprint(err); strings.Contains(text, `PASS "shows the list"`) || !strings.Contains(text, "scene is undefined") || strings.Contains(text, "creating WebGL") {
+		t.Errorf("the page's own error, beside the checker's: %v\n%s", err, out)
+	}
+}
+
+// verify and the save's page check say the checker refused the page's WebGL
+// once, as a note, and do not report the errors that refusal caused as the
+// page's failures; the page's own error is still one.
+func TestVerifySaysTheCheckerRefusedWebGLAndBlamesOnlyThePage(t *testing.T) {
+	fakeBrowser(t, "u", "board")
+	turn := pageApp(t, "Shopping")
+	own := ""
+	BrowserCheckPage = func(target string, cookies []PageCheckCookie, probe string, tls bool) (*PageCheckReport, error) {
+		rep := &PageCheckReport{WebGLDenied: 2, BodyText: "Shopping",
+			ConsoleErrors: []string{"THREE.WebGLRenderer: Error creating WebGL context."},
+			PageErrors:    []string{"Error: Error creating WebGL context."}}
+		if own != "" {
+			rep.PageErrors = append(rep.PageErrors, own)
+		}
+		return rep, nil
+	}
+	out, _ := turn.appDefVerify(map[string]any{"id": "board"})
+	if !strings.Contains(out, "NOTE this checker's browser refused the page's WebGL") || strings.Contains(out, "FAIL uncaught JS exception: Error: Error creating WebGL") || strings.Contains(out, "FAIL console error: THREE") {
+		t.Errorf("verify with only the checker's WebGL errors:\n%s", out)
+	}
+	spec, _ := turnApp(turn, "board")
+	if errs, _ := turn.appPageErrors(spec); len(errs) != 0 {
+		t.Errorf("the save's page check blamed the page for the checker's WebGL: %v", errs)
+	}
+	own = "TypeError: scene is undefined"
+	out, _ = turn.appDefVerify(map[string]any{"id": "board"})
+	if !strings.Contains(out, "FAIL uncaught JS exception: TypeError: scene is undefined") {
+		t.Errorf("verify lost the page's own error:\n%s", out)
+	}
+	if errs, _ := turn.appPageErrors(spec); len(errs) != 1 || !strings.Contains(errs[0], "scene is undefined") {
+		t.Errorf("the save's page check, with the page's own error: %v", errs)
+	}
+}

@@ -178,3 +178,31 @@ func TestAFailedRequestForAnAppFileSaysWhy(t *testing.T) {
 		t.Errorf("a request that is not for an app file: %q", got)
 	}
 }
+
+// A load whose WebGL the checking browser refused says so once, and does not
+// list the errors that refusal caused as the page's; the page's own still is.
+func TestTryPageSaysTheCheckerRefusedWebGL(t *testing.T) {
+	appProjectWorld(t)
+	prevB, prevAddr, prevCP := BrowserCheckPage, WebListenAddr, appdraft.CheckPreview
+	t.Cleanup(func() { BrowserCheckPage, WebListenAddr, appdraft.CheckPreview = prevB, prevAddr, prevCP })
+	WebListenAddr = "127.0.0.1:9"
+	appdraft.CheckPreview = func(string, AppSpec, bool, ...string) (PageCheckCookie, func(), error) {
+		return PageCheckCookie{Name: "test_preview", Value: "tok", Path: "/apps/globe/"}, func() {}, nil
+	}
+	BrowserCheckPage = func(string, []PageCheckCookie, string, bool) (*PageCheckReport, error) {
+		return &PageCheckReport{WebGLDenied: 2, BodyText: "Drag to spin",
+			ConsoleErrors: []string{"THREE.WebGLRenderer: Error creating WebGL context."},
+			PageErrors:    []string{"Error: Error creating WebGL context.", "TypeError: scene is undefined"}}, nil
+	}
+	r, err := loadWorkingCopy("alice", AppSpec{Slug: "globe", Name: "Globe"}, nil, "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := r.report("Globe")
+	if !strings.Contains(out, "Note: this checker's browser refused the page's WebGL") {
+		t.Errorf("no word that the checker refused WebGL:\n%s", out)
+	}
+	if strings.Contains(out, "creating WebGL context") || !strings.Contains(out, "scene is undefined") {
+		t.Errorf("the errors listed as the page's:\n%s", out)
+	}
+}

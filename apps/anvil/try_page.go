@@ -83,6 +83,9 @@ type tryPageResult struct {
 	errs     []string
 	shows    string
 	shot     []byte
+	// checker is a word on what the checking browser could not do (no
+	// WebGL), "" when it did what the page asked.
+	checker string
 }
 
 func (c *toolCtx) tryPage(ctx context.Context, args map[string]any) (string, error) {
@@ -177,7 +180,7 @@ func loadWorkingCopy(user string, spec AppSpec, steps []appcheck.Step, assetsDir
 	if err != nil {
 		return tryPageResult{}, fmt.Errorf("the browser could not load the page: %w", err)
 	}
-	r := tryPageResult{steps: steps, shot: rep.Screenshot}
+	r := tryPageResult{steps: steps, shot: rep.Screenshot, checker: rep.CheckerNoWebGL()}
 	if len(steps) > 0 {
 		var sr appcheck.StepsResult
 		if json.Unmarshal([]byte(rep.ProbeJSON), &sr) != nil {
@@ -194,8 +197,18 @@ func loadWorkingCopy(user string, spec AppSpec, steps []appcheck.Step, assetsDir
 			r.errs = append(r.errs, kind+": "+oneLine(e, 300))
 		}
 	}
-	add("uncaught exception", rep.PageErrors)
-	add("console error", rep.ConsoleErrors)
+	// An error the checking browser caused (no WebGL) is not the page's.
+	pages := func(list []string) []string {
+		var out []string
+		for _, e := range list {
+			if !rep.CheckerMadeIt(e) {
+				out = append(out, e)
+			}
+		}
+		return out
+	}
+	add("uncaught exception", pages(rep.PageErrors))
+	add("console error", pages(rep.ConsoleErrors))
 	var failed []string
 	for _, f := range rep.FailedRequests {
 		// A missing favicon is the browser's, not the app's.
@@ -348,6 +361,9 @@ func (r tryPageResult) report(title string) string {
 	fmt.Fprintf(&b, "Loaded %s as your working copy has it, on a copy of the person's records (nothing real changed, nothing installed).\n", title)
 	if s := r.stepsLine(); s != "" {
 		b.WriteString("\n" + s + "\n")
+	}
+	if r.checker != "" {
+		b.WriteString("\nNote: " + r.checker + "\n")
 	}
 	if len(r.errs) == 0 {
 		b.WriteString("\nNo errors: no exception, console error or failed request.\n")

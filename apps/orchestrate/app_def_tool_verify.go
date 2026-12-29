@@ -316,12 +316,21 @@ func (t *chatTurn) appDefVerify(args map[string]any) (string, error) {
 		fmt.Fprintf(&b, "Page check: COULD NOT RUN, %v\n", err)
 	} else {
 		b.WriteString("Page check (headless browser, JS executed):\n")
+		if note := rep.CheckerNoWebGL(); note != "" {
+			b.WriteString("NOTE " + note + "\n")
+		}
 		for _, e := range rep.PageErrors {
+			if rep.CheckerMadeIt(e) {
+				continue
+			}
 			failures++
 			classes = append(classes, "js-exception")
 			fmt.Fprintf(&b, "FAIL uncaught JS exception: %s\n", e)
 		}
 		for _, e := range rep.ConsoleErrors {
+			if rep.CheckerMadeIt(e) {
+				continue
+			}
 			failures++
 			classes = append(classes, "console-error")
 			fmt.Fprintf(&b, "FAIL console error: %s\n", e)
@@ -1244,11 +1253,17 @@ func (t *chatTurn) verifyPageWithRecords(b *strings.Builder, spec AppSpec, sampl
 		return 0, nil
 	}
 	for _, e := range rep.PageErrors {
+		if rep.CheckerMadeIt(e) {
+			continue
+		}
 		failures++
 		classes = append(classes, "js-exception-with-records")
 		fmt.Fprintf(b, "FAIL with %d sample record(s) in the store: uncaught JS exception: %s\n", len(seed), e)
 	}
 	for _, e := range rep.ConsoleErrors {
+		if rep.CheckerMadeIt(e) {
+			continue
+		}
 		failures++
 		classes = append(classes, "console-error-with-records")
 		fmt.Fprintf(b, "FAIL with %d sample record(s) in the store: console error: %s\n", len(seed), e)

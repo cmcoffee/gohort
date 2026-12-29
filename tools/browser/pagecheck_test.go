@@ -1,6 +1,9 @@
 package browser
 
 import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 )
@@ -40,4 +43,45 @@ func TestCheckWaitsForTheNetworkToGoQuiet(t *testing.T) {
 	if !checkSettled(at(checkQuietMax), settled, at(checkQuietMax-100*time.Millisecond), 0) {
 		t.Error("a chatty page must not hold the check past checkQuietMax")
 	}
+}
+
+// A page check counts the WebGL contexts a page asks for and is refused, in
+// the page and in a sandboxed frame as an app's page is, so a report can say
+// a blank 3D view is the checker's (it runs without a GPU), not the page's.
+// The pages say themselves whether they got one; the count must agree,
+// whether or not this browser has WebGL.
+func TestAPageCheckCountsTheWebGLItWasRefused(t *testing.T) {
+	b := testBrowser(t)
+	const ask = `var c = document.createElement('canvas'); var got = !!(c.getContext('webgl2') || c.getContext('webgl')); document.body.setAttribute('data-got', got ? 'yes' : 'no');`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		w.Write([]byte(`<!DOCTYPE html><html><body><canvas></canvas><script>` + ask + `</script>` +
+			`<iframe sandbox="allow-scripts" srcdoc="<body><script>` + strings.ReplaceAll(ask, "'", "&#39;") + `</script></body>"></iframe></body></html>`))
+	}))
+	defer srv.Close()
+	page := b.MustPage("")
+	if _, err := page.EvalOnNewDocument(checkWebGLCounter); err != nil {
+		t.Fatal(err)
+	}
+	page.MustNavigate(srv.URL).MustWaitLoad()
+	time.Sleep(300 * time.Millisecond)
+
+	got := page.MustEval(`() => document.body.getAttribute('data-got')`).Str()
+	want := 0
+	if got == "no" {
+		want = 2 // webgl2, then webgl
+	}
+	if n := page.MustEval(checkWebGLRead).Int(); n != want {
+		t.Errorf("the page got WebGL %q and the count is %d, want %d", got, n, want)
+	}
+	fr := page.MustElement("iframe").MustFrame()
+	fgot := fr.MustEval(`() => document.body.getAttribute('data-got')`).Str()
+	fwant := 0
+	if fgot == "no" {
+		fwant = 2
+	}
+	if n := fr.MustEval(checkWebGLRead).Int(); n != fwant {
+		t.Errorf("the sandboxed frame got WebGL %q and the count is %d, want %d", fgot, n, fwant)
+	}
+	t.Logf("this browser's WebGL: page %s, frame %s", got, fgot)
 }

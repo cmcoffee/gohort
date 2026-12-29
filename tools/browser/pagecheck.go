@@ -196,6 +196,12 @@ func (t *BrowsePageTool) checkPage(target string, cookies []PageCheckCookie, pro
 	)
 	go wait()
 
+	// Every frame counts the WebGL contexts it asks for and is refused
+	// (checkWebGLCounter), read back below.
+	if _, err := page.EvalOnNewDocument(checkWebGLCounter); err != nil {
+		Debug("[browser] page check: could not watch for WebGL: %v", err)
+	}
+
 	navErr := rod.Try(func() {
 		page.Timeout(browsePageNavTimeout()).MustNavigate(target)
 		// Let scripts, section mounts, and data-source fetches settle;
@@ -267,6 +273,10 @@ func (t *BrowsePageTool) checkPage(target string, cookies []PageCheckCookie, pro
 		rep.BodyText = strings.TrimSpace(obj.Value.Str())
 		mu.Unlock()
 	}
+	webglDenied := 0
+	if obj, err := page.Eval(checkWebGLRead); err == nil && obj != nil {
+		webglDenied += obj.Value.Int()
+	}
 	// The page as a person sees it. JPEG, so a long page stays small enough to
 	// hand a model to look at.
 	quality := 70
@@ -291,6 +301,9 @@ func (t *BrowsePageTool) checkPage(target string, cookies []PageCheckCookie, pro
 				rep.FrameTexts = append(rep.FrameTexts, strings.TrimSpace(obj.Value.Str()))
 				mu.Unlock()
 			}
+			if obj, err := fr.Eval(checkWebGLRead); err == nil && obj != nil {
+				webglDenied += obj.Value.Int()
+			}
 		}
 	}
 
@@ -306,6 +319,7 @@ func (t *BrowsePageTool) checkPage(target string, cookies []PageCheckCookie, pro
 		BodyText:       rep.BodyText,
 		FrameTexts:     append([]string(nil), rep.FrameTexts...),
 		Screenshot:     rep.Screenshot,
+		WebGLDenied:    webglDenied,
 	}
 	for _, u := range pending {
 		if len(out.PendingRequests) >= checkMaxEvents {
@@ -316,6 +330,27 @@ func (t *BrowsePageTool) checkPage(target string, cookies []PageCheckCookie, pro
 	mu.Unlock()
 	return out, nil
 }
+
+// checkWebGLCounter runs in every frame before its own scripts: it counts
+// each WebGL context the frame asks for and is refused. This browser starts
+// without a GPU and draws 3D in software, so today the count is 0; a
+// Chromium that drops that fallback refuses every one, and the count is how
+// a check then tells a 3D page it cannot draw from a page that is broken.
+const checkWebGLCounter = `(() => {
+  try {
+    const p = HTMLCanvasElement.prototype, get = p.getContext;
+    p.getContext = function (type) {
+      const ctx = get.apply(this, arguments);
+      if (!ctx && /webgl/i.test(String(type))) {
+        window.__checkWebGLDenied = (window.__checkWebGLDenied || 0) + 1;
+      }
+      return ctx;
+    };
+  } catch (e) {}
+})()`
+
+// checkWebGLRead is the frame's count of refused WebGL contexts.
+const checkWebGLRead = `() => window.__checkWebGLDenied || 0`
 
 // checkSettled reports whether a page check may take its snapshot: nothing
 // in flight, and no request started for checkQuietWindow, counted from

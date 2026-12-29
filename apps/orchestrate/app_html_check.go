@@ -280,10 +280,14 @@ func pageRuntimeErrors(spec AppSpec, user, slug string, cookies []PageCheckCooki
 	}
 	var out []string
 	for _, e := range rep.PageErrors {
-		out = append(out, "uncaught JS exception: "+appOneLine(e, 300))
+		if !rep.CheckerMadeIt(e) {
+			out = append(out, "uncaught JS exception: "+appOneLine(e, 300))
+		}
 	}
 	for _, e := range rep.ConsoleErrors {
-		out = append(out, "console error: "+appOneLine(e, 300))
+		if !rep.CheckerMadeIt(e) {
+			out = append(out, "console error: "+appOneLine(e, 300))
+		}
 	}
 	if what, snip := pageShowsRawData(append([]string{rep.BodyText}, rep.FrameTexts...)); what != "" && !appShowsJSONOnPurpose(spec) {
 		out = append(out, fmt.Sprintf("the page shows %s to the person (%q): render the data as a person reads it (cards, rows, a chart, a sentence); JSON belongs between the page and its endpoints", what, snip))
