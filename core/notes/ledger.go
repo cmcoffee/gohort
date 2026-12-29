@@ -34,6 +34,7 @@
 package notes
 
 import (
+	"context"
 	"fmt"
 	"regexp"
 	"sort"
@@ -172,20 +173,30 @@ func LedgerKey(key string) (string, error) {
 	return k, nil
 }
 
+// listOf is the list table t holds for the scope, or false for a table not
+// the scope's.
+func (s LedgerScope) listOf(t string) (string, bool) {
+	base := LedgerTable(s.NS)
+	switch {
+	case base == "":
+		return "", false
+	case t == base:
+		return LedgerUnsorted, true
+	case strings.HasPrefix(t, base+ledgerListSep):
+		return strings.TrimPrefix(t, base+ledgerListSep), true
+	}
+	return "", false
+}
+
 // Lists are the scope's lists that hold anything, by name.
 func (s LedgerScope) Lists() []LedgerList {
 	if !s.live() {
 		return nil
 	}
-	base := LedgerTable(s.NS)
 	var out []LedgerList
 	for _, t := range s.DB.Tables() {
-		name := LedgerUnsorted
-		switch {
-		case t == base:
-		case strings.HasPrefix(t, base+ledgerListSep):
-			name = strings.TrimPrefix(t, base+ledgerListSep)
-		default:
+		name, ok := s.listOf(t)
+		if !ok {
 			continue
 		}
 		if n := len(s.DB.Keys(t)); n > 0 {
@@ -194,6 +205,65 @@ func (s LedgerScope) Lists() []LedgerList {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	return out
+}
+
+// Sweep removes the scope's expired entries, in every list, and says how
+// many. An expired entry already reads as not there; until it is met (a
+// check, a listing, a full list making room) it is still stored and still
+// counted, so the counts a prompt and the editor show ran high. The nightly
+// memory pass sweeps every scope.
+func (s LedgerScope) Sweep(now time.Time) int {
+	if !s.live() {
+		return 0
+	}
+	n := 0
+	for _, t := range s.DB.Tables() {
+		if _, ok := s.listOf(t); !ok {
+			continue
+		}
+		for _, k := range s.DB.Keys(t) {
+			var e LedgerEntry
+			if s.DB.Get(t, k, &e) && e.expired(now) {
+				s.DB.Unset(t, k)
+				n++
+			}
+		}
+	}
+	return n
+}
+
+// LedgerNamespaces are the namespaces db keeps a ledger at, each once.
+func LedgerNamespaces(db LedgerStore) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, t := range db.Tables() {
+		if !strings.HasPrefix(t, LedgerTablePrefix) {
+			continue
+		}
+		ns := strings.TrimPrefix(t, LedgerTablePrefix)
+		if i := strings.Index(ns, ledgerListSep); i >= 0 {
+			ns = ns[:i]
+		}
+		if ns != "" && !seen[ns] {
+			seen[ns] = true
+			out = append(out, ns)
+		}
+	}
+	sort.Strings(out)
+	return out
+}
+
+// SweepLedgers sweeps every ledger db keeps, stopping early when ctx ends,
+// and says how many expired entries it removed.
+func SweepLedgers(ctx context.Context, db LedgerStore, now time.Time) int {
+	n := 0
+	for _, ns := range LedgerNamespaces(db) {
+		if ctx.Err() != nil {
+			break
+		}
+		n += LedgerScope{DB: db, NS: ns}.Sweep(now)
+	}
+	return n
 }
 
 // CountList is how many entries one list holds.

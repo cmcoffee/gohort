@@ -35,6 +35,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/costledger"
+	corenotes "github.com/cmcoffee/gohort/core/notes"
 	"github.com/cmcoffee/gohort/core/provenance"
 )
 
@@ -127,6 +128,7 @@ type memoryMove struct {
 type lifecycleTally struct {
 	users, events, closed, expired, dated, threads int
 	faded, wouldFade                               int // graph links + entities retired, or that would be in log-only mode
+	ledger                                         int // expired ledger entries removed (ledgers)
 }
 
 func (lt lifecycleTally) moved() int { return lt.events + lt.closed + lt.expired + lt.faded }
@@ -156,8 +158,13 @@ func runMemoryLifecycle(ctx context.Context) int {
 	if ctx.Err() == nil {
 		lt.dated = dateEventFindings(now)
 	}
-	line := fmt.Sprintf("Checked %d users: %d past event(s) moved to reference memory, %d open item(s) closed, %d expired note(s) let go, %d finding(s) dated, %d idle app conversation(s) removed, %d graph link(s) and entit(ies) retired",
-		lt.users, lt.events, lt.closed, lt.expired, lt.dated, lt.threads, lt.faded)
+	// Scheduled tasks keep their ledgers beside their records, outside any
+	// user's store (taskNotes.ledger).
+	if ctx.Err() == nil && RootDB != nil {
+		lt.ledger += corenotes.SweepLedgers(ctx, RootDB, now)
+	}
+	line := fmt.Sprintf("Checked %d users: %d past event(s) moved to reference memory, %d open item(s) closed, %d expired note(s) let go, %d expired ledger entr(ies) removed, %d finding(s) dated, %d idle app conversation(s) removed, %d graph link(s) and entit(ies) retired",
+		lt.users, lt.events, lt.closed, lt.expired, lt.ledger, lt.dated, lt.threads, lt.faded)
 	if lt.wouldFade > 0 {
 		line += fmt.Sprintf(" (graph fading is log-only: %d would be retired)", lt.wouldFade)
 	}
@@ -166,7 +173,7 @@ func runMemoryLifecycle(ctx context.Context) int {
 	}
 	ReportMaintenanceOutcome(ctx, line)
 	Log("[orchestrate.memory.lifecycle] %s", line)
-	return lt.moved() + lt.dated
+	return lt.moved() + lt.dated + lt.ledger
 }
 
 // factNamespaces lists the agent memory namespaces a user has notes in.
@@ -251,6 +258,9 @@ func lifecycleForUser(ctx context.Context, user string, now time.Time, lt *lifec
 			}
 		}
 	}
+	// An agent's own ledger, in this store as its memory is: what has
+	// expired already reads as gone, and here leaves the counts too.
+	lt.ledger += corenotes.SweepLedgers(ctx, udb, now)
 	fadeGraphs(ctx, udb, now, lt)
 	pruneMemoryMoves(udb, now)
 }

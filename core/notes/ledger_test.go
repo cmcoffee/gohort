@@ -1,6 +1,7 @@
 package notes
 
 import (
+	"context"
 	"fmt"
 	"strings"
 	"testing"
@@ -238,5 +239,43 @@ func TestTheLedgerLineSaysHowManyAndHowToReachThem(t *testing.T) {
 	}
 	if got := LedgerLine(nil); !strings.HasPrefix(got, "[Ledger: nothing yet.") || !strings.Contains(got, "up to 2,000 each") {
 		t.Errorf("empty line: %q", got)
+	}
+}
+
+// The nightly sweep removes what has expired, in every list of every scope a
+// store keeps, and nothing else: a live entry, an entry with no end, and a
+// scope whose name starts like another's stay as they were.
+func TestASweepRemovesOnlyTheExpired(t *testing.T) {
+	db := newMemStore()
+	now := time.Date(2026, 12, 28, 16, 0, 0, 0, time.UTC)
+	a, ab := scopeOf(db, "agent:a"), scopeOf(db, "agent:ab")
+	a.Set("skip", []LedgerEntry{{Key: "gone", Expires: now.Add(time.Hour)}, {Key: "soon", Expires: now.Add(48 * time.Hour)}}, now)
+	a.Set(LedgerUnsorted, []LedgerEntry{{Key: "old", Expires: now.Add(time.Minute)}, {Key: "kept"}}, now)
+	ab.Set("replied", []LedgerEntry{{Key: "also-gone", Expires: now.Add(time.Hour)}, {Key: "forever"}}, now)
+	if got := fmt.Sprint(LedgerNamespaces(db)); got != "[agent:a agent:ab]" {
+		t.Errorf("namespaces = %s", got)
+	}
+	later := now.Add(2 * time.Hour)
+	if n := a.Sweep(later); n != 2 {
+		t.Errorf("one scope's sweep removed %d, want 2", n)
+	}
+	if fmt.Sprint(ab.Lists()) != "[{replied 2}]" {
+		t.Errorf("a scope named like another was swept with it: %v", ab.Lists())
+	}
+	if fmt.Sprint(a.Lists()) != "[{skip 1} {unsorted 1}]" {
+		t.Errorf("after the sweep the counts should be what is live: %v", a.Lists())
+	}
+	if n := SweepLedgers(context.Background(), db, later); n != 1 {
+		t.Errorf("the store's sweep removed %d, want the one left", n)
+	}
+	if fmt.Sprint(ab.Lists()) != "[{replied 1}]" {
+		t.Errorf("after sweeping the store: %v", ab.Lists())
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	b := scopeOf(db, "agent:b")
+	b.Set("skip", []LedgerEntry{{Key: "x", Expires: now.Add(time.Hour)}}, now)
+	if n := SweepLedgers(ctx, db, later); n != 0 {
+		t.Errorf("a stopped sweep removed %d", n)
 	}
 }
