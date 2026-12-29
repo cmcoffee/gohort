@@ -14,7 +14,9 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/textutil"
 	"github.com/cmcoffee/gohort/core/toolcat"
+	"github.com/cmcoffee/gohort/core/toolnote"
 )
 
 // jobDesc documents the job spec for an api tool whose API answers with a job
@@ -343,6 +345,10 @@ func BuildToolDef() *GroupedTool {
 			if err != nil || strings.TrimSpace(out) == "" {
 				return out, err
 			}
+			// A test that ran nothing says so in the framework's own words.
+			if _, framework := TakeFrameworkResultMark(out); framework {
+				return out, nil
+			}
 			// Fence THIS action, since the tool as a whole opted out
 			// (SetTrustedOutput above). Every other action returns authoring
 			// text we generated; "test" fires the authored tool at a REAL
@@ -445,9 +451,25 @@ func verifyWithTestArgs(args map[string]any, sess *ToolSession, out string) stri
 	if err != nil {
 		return out + "\n\nVerification with " + label + " could not run (" + err.Error() + "): the tool is NOT verified."
 	}
-	// The run reaches a real endpoint or script, so what it reports back is
-	// fenced, as the test action fences it.
-	return out + "\n\nVerification with " + label + ":\n" + UntrustedToolResultFence + res
+	return out + foldVerification(label, res)
+}
+
+// foldVerification is a test's result as a save's reply carries it. The run
+// reaches a real endpoint or script, so what it reports back is fenced, as
+// the test action fences it. tool_def's own output is not fenced by the
+// turn, so the fence is closed here, its content defused so it cannot close
+// the fence first, and the verdict follows outside it.
+func foldVerification(label, res string) string {
+	if body, framework := TakeFrameworkResultMark(res); framework {
+		return "\n\nVerification with " + label + ": " + body
+	}
+	body, verdict := toolnote.Split(res)
+	fenced := "\n\nVerification with " + label + ":\n" + UntrustedToolResultFence +
+		textutil.DefuseMarkers(body) + "\n" + textutil.UntrustedEnd("verification result")
+	if strings.TrimSpace(verdict) != "" {
+		fenced += "\n\n" + verdict
+	}
+	return fenced
 }
 
 // missingDescription refuses a create with no top-level description. The

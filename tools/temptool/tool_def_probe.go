@@ -16,6 +16,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/buildledger"
+	"github.com/cmcoffee/gohort/core/toolnote"
 )
 
 // testGrouped verifies an api/toolbox tool end-to-end BEFORE it ships:
@@ -59,7 +60,9 @@ func testGrouped(args map[string]any, sess *ToolSession) (string, error) {
 		}
 	}
 	if n := failedTestsThisTurn(sess, name); n >= maxFailedTestsPerTurn {
-		return fmt.Sprintf("NOT RUN: the test of %s has failed %d times this turn, and each try costs a full round of this conversation plus, for a live run, a call to the service. Stop here: tell the user plainly what is failing, what you changed each time, and what you would try next, and ask whether to keep going. Their answer starts a new turn, where the test runs again; go on by fixing the one step that fails on its own, against a saved response in the workspace, before testing the whole tool.", name, n), nil
+		// Nothing ran, so nothing here came from outside: the framework's
+		// own words, unfenced.
+		return MarkFrameworkResult(fmt.Sprintf("NOT RUN: the test of %s has failed %d times this turn, and each try costs a full round of this conversation plus, for a live run, a call to the service. Stop here: tell the user plainly what is failing, what you changed each time, and what you would try next, and ask whether to keep going. Their answer starts a new turn, where the test runs again; go on by fixing the one step that fails on its own, against a saved response in the workspace, before testing the whole tool.", name, n)), nil
 	}
 	out, err := runToolTest(tt, args, sess)
 	if err == nil {
@@ -644,6 +647,12 @@ func (tc *toolTest) verdict() bool {
 	default:
 		recordTestOutcome(sess, tc.name, buildledger.Pass, nil, "")
 	}
+	// The verdict is the framework's own, written after the endpoints'
+	// replies: it goes out as a note (toolnote), after the fence that holds
+	// what the endpoints sent back, so the injection scan does not read "Fix
+	// each with tool_def(action=update) and re-run" as outside text telling
+	// the agent what to do (0.9.1341).
+	verdictAt := tc.b.Len()
 	switch {
 	case tc.failCount > 0:
 		RecordToolVerification(sess, tc.name, false, fmt.Sprintf("%d of %d endpoint(s) FAILED verification", tc.failCount, len(tc.endpoints)))
@@ -689,7 +698,8 @@ func (tc *toolTest) verdict() bool {
 		RecordToolVerification(sess, tc.name, true, "")
 		tc.b.WriteString("RESULT: all endpoints passed. Tool verified.")
 	}
-	return tc.exit(tc.b.String(), nil)
+	all := tc.b.String()
+	return tc.exit(toolnote.Append(all[:verdictAt], all[verdictAt:]), nil)
 }
 
 // effectiveTempToolMode resolves a stored record's mode. Mode=="" is the
@@ -855,6 +865,9 @@ func testShellTool(tt TempTool, args map[string]any, sess *ToolSession) (string,
 	default:
 		recordTestOutcome(sess, tt.Name, buildledger.Pass, nil, "")
 	}
+	// The verdict goes out as a note, after the fence around what the
+	// script printed, as the api path's does.
+	verdictAt := b.Len()
 	switch {
 	case failed:
 		RecordToolVerification(sess, tt.Name, false, "shell tool failed verification")
@@ -869,7 +882,8 @@ func testShellTool(tt TempTool, args map[string]any, sess *ToolSession) (string,
 		RecordToolVerification(sess, tt.Name, true, "")
 		b.WriteString("RESULT: ran clean with the supplied args. Tool verified.")
 	}
-	return b.String(), nil
+	all := b.String()
+	return toolnote.Append(all[:verdictAt], all[verdictAt:]), nil
 }
 
 // shellRunFailed reports whether a shell dispatch result is the framework's
@@ -1425,7 +1439,10 @@ func recentToolTest(sess *ToolSession, name, fp string) (string, bool) {
 		return "", false
 	}
 	ago := time.Since(run.at).Round(time.Second)
-	return fmt.Sprintf("UNCHANGED: %s and these cases are exactly what the test ran %s ago, so running it again gives the same answer and nothing was run. Change the tool (action=\"update\") or the cases. If something OUTSIDE the tool changed since (a credential's key was set, the service was fixed), pass rerun=true. The last result:\n\n%s", name, ago, run.out), true
+	// The last run's output stays the body (fenced, as it was); what the
+	// framework says about it, and the run's own verdict, are the note.
+	body, verdict := toolnote.Split(run.out)
+	return toolnote.Append(body, fmt.Sprintf("UNCHANGED: %s and these cases are exactly what the test ran %s ago, so running it again gives the same answer and nothing was run; the result above is that run's. Change the tool (action=\"update\") or the cases. If something OUTSIDE the tool changed since (a credential's key was set, the service was fixed), pass rerun=true.", name, ago)+"\n\n"+verdict), true
 }
 
 func rememberToolTest(sess *ToolSession, name, fp, out string) {

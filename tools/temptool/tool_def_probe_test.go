@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/toolnote"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -190,10 +191,23 @@ func TestRepeatedFailedTestsStopAndAsk(t *testing.T) {
 		if err != nil || !strings.Contains(report, "endpoint(s) FAILED") {
 			t.Fatalf("run %d should fail and be counted: %v\n%s", i+1, err, report)
 		}
+		// The verdict is the framework's, after what the endpoints sent back
+		// (0.9.1341), so it can sit outside the fence around them.
+		if body, verdict := toolnote.Split(report); !strings.HasPrefix(verdict, "RESULT:") || strings.Contains(body, "RESULT:") {
+			t.Fatalf("run %d's verdict is not a note after the report:\n%s", i+1, report)
+		}
 	}
+	// Nothing ran, so the framework says so in its own words (marked, not
+	// fenced: 0.9.1341).
 	report, _ := testGrouped(map[string]any{"name": "moltbook", "rerun": true}, sess)
-	if !strings.HasPrefix(report, "NOT RUN") || !strings.Contains(report, "ask whether to keep going") {
+	report, framework := TakeFrameworkResultMark(report)
+	if !framework || !strings.HasPrefix(report, "NOT RUN") || !strings.Contains(report, "ask whether to keep going") {
 		t.Fatalf("the fourth failed test should stop and ask:\n%s", report)
+	}
+	// The action sends it as it is, not fenced as outside content.
+	viaTool, _ := BuildToolDef().RunWithSession(map[string]any{"action": "test", "name": "moltbook", "rerun": true}, sess)
+	if _, framework := TakeFrameworkResultMark(viaTool); !framework {
+		t.Fatalf("the test action fenced its own NOT RUN as outside content:\n%s", viaTool)
 	}
 	next := newTestSession()
 	if failedTestsThisTurn(next, "moltbook") != 0 {

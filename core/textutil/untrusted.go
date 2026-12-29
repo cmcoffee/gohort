@@ -68,7 +68,18 @@ func UntrustedFence(label, content string) string {
 	content = fenceMarkerRe.ReplaceAllString(content, "[quoted marker: $1 untrusted]")
 	return "=== BEGIN UNTRUSTED: " + label + " ===\n" +
 		strings.TrimRight(content, "\n") +
-		"\n=== END UNTRUSTED: " + label + " ==="
+		"\n" + UntrustedEnd(label)
+}
+
+// UntrustedEnd is the line that closes a fence: after it, text is no longer
+// the outside content. Content cannot write it (fenceMarkerRe defuses any
+// run of "=" in fenced text), so only the framework ends a fence.
+func UntrustedEnd(label string) string {
+	label = strings.TrimSpace(label)
+	if label == "" {
+		label = "content"
+	}
+	return "=== END UNTRUSTED: " + label + " ==="
 }
 
 // UntrustedData wraps one external block with the rule line attached —

@@ -291,9 +291,16 @@ func (t *chatTurn) applyToolResultPolicy(name string, p toolResultPolicy, args m
 	// A note the framework appended (toolnote) is our text too: it comes off
 	// before the fence and the scan, and goes back after them, outside the
 	// fence, where the agent reads it as an instruction it is meant to follow.
+	//
+	// A fenced result's banner says everything below it is outside data, so
+	// the fence is closed before the note: put straight after the content,
+	// the note read as part of it (tool_def test's verdict, 0.9.1341).
 	body, note := toolnote.Split(out)
-	res, err := t.applyToolResultPolicyBody(name, p, args, body, err)
+	res, fenced, err := t.applyToolResultPolicyFenced(name, p, args, body, err)
 	if note != "" {
+		if fenced {
+			res += "\n" + textutil.UntrustedEnd(name+" result")
+		}
 		res += "\n\n" + note
 	}
 	return res, err
@@ -313,9 +320,17 @@ func fencedBody(out string) string {
 }
 
 func (t *chatTurn) applyToolResultPolicyBody(name string, p toolResultPolicy, args map[string]any, out string, err error) (string, error) {
+	res, _, err := t.applyToolResultPolicyFenced(name, p, args, out, err)
+	return res, err
+}
+
+// applyToolResultPolicyFenced is applyToolResultPolicyBody, also reporting
+// whether the result went out fenced, so a framework note after it can close
+// the fence first (applyToolResultPolicy).
+func (t *chatTurn) applyToolResultPolicyFenced(name string, p toolResultPolicy, args map[string]any, out string, err error) (string, bool, error) {
 	out, byFramework := TakeFrameworkResultMark(out)
 	if err != nil || byFramework || strings.TrimSpace(out) == "" {
-		return out, err
+		return out, false, err
 	}
 	if p.callStaysInside(args) {
 		p.fence = false
@@ -371,9 +386,9 @@ func (t *chatTurn) applyToolResultPolicyBody(name string, p toolResultPolicy, ar
 	// and gets no verdict; there is nothing for a page to talk its way past.
 	if (p.scan || escalated) && trustedScanSource(p.trusted, args) {
 		if p.fence {
-			return banner + fenced(), nil
+			return banner + fenced(), true, nil
 		}
-		return out + note, nil
+		return out + note, false, nil
 	}
 	if p.scan || escalated {
 		v := t.scanToolResult(name, out, names)
@@ -402,7 +417,7 @@ func (t *chatTurn) applyToolResultPolicyBody(name string, p toolResultPolicy, ar
 				t.taintTurn(v)
 			}
 			if p.block {
-				return t.blockScannedResult(name, p, out, v), nil
+				return t.blockScannedResult(name, p, out, v), false, nil
 			}
 			// Also a breadcrumb in THIS thread's ⚠ trail. The audit log is for
 			// reviewing later; this is for the person reading the turn now, and
@@ -413,9 +428,9 @@ func (t *chatTurn) applyToolResultPolicyBody(name string, p toolResultPolicy, ar
 				"%s returned content carrying instructions aimed at this agent. It was marked as hostile and kept, not dropped, so the agent can report it: %s",
 				name, strings.TrimSpace(v.Span)))
 			if fromAgent {
-				return ToolScanHardFence(v) + banner + fenced(), nil
+				return ToolScanHardFence(v) + banner + fenced(), true, nil
 			}
-			return ToolScanHardFence(v) + fenced(), nil
+			return ToolScanHardFence(v) + fenced(), true, nil
 		case v.Status == ScanNoVerdict:
 			// A guard that drops something must say so. The result is not
 			// dropped here — it is fenced exactly as it would have been with
@@ -432,9 +447,9 @@ func (t *chatTurn) applyToolResultPolicyBody(name string, p toolResultPolicy, ar
 		// framework's own markers (a second "[CHANNEL CONTEXT: ...]", a
 		// <gohort-meta> block) would read as the framework speaking after
 		// the banner had ended: they are defused, the words kept.
-		return banner + fenced(), nil
+		return banner + fenced(), true, nil
 	}
-	return out + note, nil
+	return out + note, false, nil
 }
 
 // markInstructionSpans turns on marking instruction-shaped text in place
