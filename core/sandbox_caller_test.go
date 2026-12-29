@@ -47,11 +47,16 @@ func TestSessionStampAgreesWithTheUserStamp(t *testing.T) {
 	AuthSetUser(db, "boss", "pw", true)
 	AuthSetUser(db, "peon", "pw", false)
 
-	if !stamped((&ToolSession{Username: "boss", Attended: true}).ContextWithSandboxCaller(context.Background())) {
-		t.Error("an admin's session was not stamped")
+	if !stamped((&ToolSession{Username: "boss", Attended: true, AdminProved: true}).ContextWithSandboxCaller(context.Background())) {
+		t.Error("an admin's proved session was not stamped")
 	}
-	if stamped((&ToolSession{Username: "peon", Attended: true}).ContextWithSandboxCaller(context.Background())) {
+	if stamped((&ToolSession{Username: "peon", Attended: true, AdminProved: true}).ContextWithSandboxCaller(context.Background())) {
 		t.Error("a non-admin's session was stamped")
+	}
+	// The admin at their own browser, from an address off
+	// admin_allowed_ips: attended, not proved, not stamped (0.9.1344).
+	if stamped((&ToolSession{Username: "boss", Attended: true}).ContextWithSandboxCaller(context.Background())) {
+		t.Error("an admin's attended session from an address off the list was stamped")
 	}
 	// An admin's schedule, wake or delegated agent runs under the admin's
 	// name with nobody watching: not stamped.
@@ -78,5 +83,25 @@ func TestNoAuthStoreStampsNothing(t *testing.T) {
 	AuthDB = func() Database { return nil }
 	if stamped(ContextWithSandboxUser(context.Background(), "boss")) {
 		t.Error("a nil auth store was read as admin")
+	}
+}
+
+// A session proved for someone who is no longer an administrator is not an
+// administrator's (0.9.1344).
+func TestAProvedSessionIsAnAdminsOnlyWhileTheyAreOne(t *testing.T) {
+	db := withAuthDB(t)
+	AuthSetUser(db, "boss", "pw", true)
+	AuthSetUser(db, "peon", "pw", false)
+	if !(&ToolSession{Username: "boss", AdminProved: true}).ProvedAdmin() {
+		t.Error("a proved admin's session is not an admin's")
+	}
+	for name, s := range map[string]*ToolSession{
+		"a non-admin's session marked proved": {Username: "peon", AdminProved: true},
+		"an admin's unproved session":         {Username: "boss"},
+		"no session":                          nil,
+	} {
+		if s.ProvedAdmin() {
+			t.Errorf("%s is an admin's", name)
+		}
 	}
 }

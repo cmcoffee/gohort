@@ -2,6 +2,8 @@ package orchestrate
 
 import (
 	"bytes"
+	"context"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -75,5 +77,72 @@ func TestReplacingAWorkingKeyWaitsForApproval(t *testing.T) {
 	RootDB.CryptSet(keyReplacementTable, keyReplacementID(user, "forge"), heldKeyReplacement{Secret: "late-key", At: time.Now().Add(-2 * keyReplacementTTL)})
 	if w := answer(true); w.Code != http.StatusGone {
 		t.Errorf("an expired replacement is not written: %d", w.Code)
+	}
+}
+
+// A deployment credential's first key is an administrator's to set, and an
+// agent's run is one only when the send behind it proved it: by the name
+// alone, any run of an admin's agent set the key every user's calls then
+// use (0.9.1344).
+func TestADeploymentKeyIsSetOnlyOnAProvedAdminsTurn(t *testing.T) {
+	_, _, user := newTestOrchestrate(t)
+	prevRoot := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prevRoot })
+	AuthDB().Set(AuthTable, "user:"+user, AuthUser{Username: user, Admin: true})
+	if err := Secure().SaveAPIDraft(SecureCredential{Name: "shared_forge", Type: SecureCredBearer, BaseURL: "https://forge.example"}); err != nil {
+		t.Fatal(err)
+	}
+	unproved := &chatTurn{user: user, sse: &sseWriter{live: &bytes.Buffer{}}}
+	if out, err := unproved.storeAgentKey("shared_forge", "the-key"); err == nil || !strings.Contains(err.Error(), "only an administrator") {
+		t.Fatalf("an admin's unproved turn set the deployment's key: %q %v", out, err)
+	}
+	proved := &chatTurn{user: user, adminProved: true, sse: &sseWriter{live: &bytes.Buffer{}}}
+	if out, err := proved.storeAgentKey("shared_forge", "the-key"); err != nil || !strings.Contains(out, "Key stored") {
+		t.Fatalf("a proved admin's turn: %q %v", out, err)
+	}
+}
+
+// Builder run with no turn (a delegated run) carries what its session
+// proved into the stand-in turn its credential tools read: proved, it sets a
+// deployment key; unproved, it does not (0.9.1344).
+func TestBuildersStandInTurnCarriesTheSessionsProof(t *testing.T) {
+	_, _, user := newTestOrchestrate(t)
+	prevRoot := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prevRoot })
+	AuthDB().Set(AuthTable, "user:"+user, AuthUser{Username: user, Admin: true})
+	for _, proved := range []bool{false, true} {
+		name := fmt.Sprintf("shared_forge_%v", proved)
+		if err := Secure().SaveAPIDraft(SecureCredential{Name: name, Type: SecureCredBearer, BaseURL: "https://forge.example"}); err != nil {
+			t.Fatal(err)
+		}
+		var store AgentToolDef
+		for _, td := range builderAuthoringTools(&ToolSession{Username: user, AdminProved: proved}, nil) {
+			if td.Tool.Name == "store_credential_secret" {
+				store = td
+			}
+		}
+		if store.Handler == nil {
+			t.Fatal("Builder has no store_credential_secret")
+		}
+		_, err := store.Handler(context.Background(), map[string]any{"name": name, "secret": "the-key"})
+		if (err == nil) != proved {
+			t.Errorf("proved %v: %v", proved, err)
+		}
+	}
+}
+
+// A turn proved for someone who is no longer an administrator is not an
+// administrator's (0.9.1344).
+func TestAProvedTurnIsAnAdminsOnlyWhileTheyAreOne(t *testing.T) {
+	_, _, user := newTestOrchestrate(t)
+	AuthDB().Set(AuthTable, "user:"+user, AuthUser{Username: user, Admin: true})
+	if !(&chatTurn{user: user, adminProved: true}).provedAdmin() {
+		t.Error("a proved admin's turn is not an admin's")
+	}
+	AuthDB().Set(AuthTable, "user:"+user, AuthUser{Username: user})
+	if (&chatTurn{user: user, adminProved: true}).provedAdmin() {
+		t.Error("a turn proved for someone no longer an admin is an admin's")
 	}
 }

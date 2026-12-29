@@ -41,7 +41,8 @@ func init() {
 	}
 }
 
-func saveTemplateToolDef(user string) AgentToolDef {
+// proved is whether the run proved an administrator (ToolSession.ProvedAdmin).
+func saveTemplateToolDef(user string, proved bool) AgentToolDef {
 	return AgentToolDef{
 		Tool: Tool{
 			Name: saveTemplateToolName,
@@ -64,7 +65,7 @@ func saveTemplateToolDef(user string) AgentToolDef {
 		Confirmation:       frameworkToolConfirmations[saveTemplateToolName],
 		SingleFirePerBatch: true,
 		Handler: func(ctx context.Context, args map[string]any) (string, error) {
-			if nonOwnerRequester(ctx) || !UserIsAdmin(user) {
+			if nonOwnerRequester(ctx) || !proved || !UserIsAdmin(user) {
 				return "Not done: saving a template is an administrator's to do. Tell the user it needs an administrator, who can ask you or use Admin > Templates > Save as template.", nil
 			}
 			title := strings.TrimSpace(stringArg(args, "title"))

@@ -203,3 +203,27 @@ func TestHeldPagesExpireAndAreCappedApart(t *testing.T) {
 		t.Errorf("held pages left no room for a suggestion: %v", err)
 	}
 }
+
+// A reading agent suggests to the deployment's shared collection only on an
+// administrator's turn their own send proved: by the name alone, any run of
+// an admin's agent was offered it (0.9.1344).
+func TestTheDeploymentsCollectionTakesSuggestionsOnlyOnAProvedTurn(t *testing.T) {
+	store := stewardStores(t)
+	auth := &DBase{Store: kvlite.MemStore()}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	AuthSetUser(auth, "root", "pw", true)
+	T := &OrchestrateApp{AppCore: AppCore{DB: CollectionsDB()}}
+	RootDB.Set(GlobalCollectionsTable, "dk", Collection{ID: "dk", Name: "Shared", Scope: CollectionScopeDeployment})
+	a, err := saveAgent(store("root"), AgentRecord{Name: "Reader", Owner: "root", OrchestratorPrompt: "reads",
+		AttachedCollections: []string{"dk"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, proved := range []bool{false, true} {
+		if _, ok := (&chatTurn{app: T, user: "root", agent: a, adminProved: proved}).suggestCollectionUpdateTool(); ok != proved {
+			t.Errorf("an admin's turn (proved %v) offered the tool: %v", proved, ok)
+		}
+	}
+}

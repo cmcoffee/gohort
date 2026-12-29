@@ -81,7 +81,7 @@ func builderAuthoringTools(sess *ToolSession, t *chatTurn) []AgentToolDef {
 	// chat to show one in.
 	credTurn := t
 	if credTurn == nil {
-		credTurn = &chatTurn{user: authoringUser}
+		credTurn = &chatTurn{user: authoringUser, adminProved: sess != nil && sess.AdminProved}
 	}
 	tools := []AgentToolDef{
 		// survey — Builder's "read the repo" move: one call maps the user's whole
@@ -169,7 +169,7 @@ func builderAuthoringTools(sess *ToolSession, t *chatTurn) []AgentToolDef {
 	// bulletins tool, wrote a script to post to a board instead, and asked
 	// the user to finish the job.
 	if t == nil && sess != nil && sess.DB != nil && sess.Username != "" {
-		t = &chatTurn{udb: sess.DB, user: sess.Username}
+		t = &chatTurn{udb: sess.DB, user: sess.Username, adminProved: sess.AdminProved}
 	}
 	if t != nil {
 		tools = append(tools, bulletinsToolDef(t))
@@ -177,8 +177,8 @@ func builderAuthoringTools(sess *ToolSession, t *chatTurn) []AgentToolDef {
 	// save_template — package what was built as a template in Admin >
 	// Templates. An administrator's only, and every call stops for their
 	// approval (save_template_tool.go).
-	if UserIsAdmin(authoringUser) {
-		tools = append(tools, saveTemplateToolDef(authoringUser))
+	if proved := sess.ProvedAdmin() || (sess == nil && t.provedAdmin()); proved {
+		tools = append(tools, saveTemplateToolDef(authoringUser, proved))
 	}
 	// A run another agent sent may not reach an API that agent may not use
 	// (builder_delegation.go).
@@ -575,7 +575,7 @@ func checkCredentialToolDef(t *chatTurn) AgentToolDef {
 			// credential's owner or an administrator, otherwise only the
 			// caller's own. A borrower read the lender's history, and any
 			// user a restricted deployment key's, URLs and callers included.
-			seeAllCalls := UserIsAdmin(owner)
+			seeAllCalls := t.provedAdmin()
 			if c, ok := Secure().Resolve(name, owner); ok {
 				if !Secure().UserMayUse(c, owner) {
 					return fmt.Sprintf("Credential %q exists but is not shared with you: an admin grants access via Access in Admin > API Credentials. NOT READY for you.", name), nil

@@ -316,7 +316,10 @@ func checkPyRequires(sess *ToolSession, specs []string) error {
 	for _, s := range flows.ExportPyPackages() {
 		builtin[PySpecName(s)] = true
 	}
-	admin := sess != nil && UserIsAdmin(sess.Username)
+	// The packages install where every user's sandboxed scripts import
+	// from, so only a run an administrator's own send proved adds one:
+	// by the name alone any run of an admin's agent did (0.9.1344).
+	admin := sess.ProvedAdmin()
 	for _, s := range specs {
 		if err := ValidatePySpec(s); err != nil {
 			return err

@@ -47,8 +47,13 @@ func TestSaveTemplateIsAnAdministratorsOnly(t *testing.T) {
 	saveTemplateFixture(t)
 	turn, sess := newAuthoringTestTurn(t)
 	turn.user = "root"
-	if _, ok := findTool(builderAuthoringTools(&ToolSession{Username: "root", DB: sess.DB}, turn), saveTemplateToolName); !ok {
+	if _, ok := findTool(builderAuthoringTools(&ToolSession{Username: "root", DB: sess.DB, AdminProved: true}, turn), saveTemplateToolName); !ok {
 		t.Error("an administrator's Builder cannot save a template")
+	}
+	// An admin's run their send did not prove (an address off the list, a
+	// schedule, a delegated run) is not offered it (0.9.1344).
+	if _, ok := findTool(builderAuthoringTools(&ToolSession{Username: "root", DB: sess.DB}, turn), saveTemplateToolName); ok {
+		t.Error("an administrator's unproved run can save a template")
 	}
 	turn.user = "bob"
 	if _, ok := findTool(builderAuthoringTools(&ToolSession{Username: "bob", DB: sess.DB}, turn), saveTemplateToolName); ok {
@@ -56,11 +61,14 @@ func TestSaveTemplateIsAnAdministratorsOnly(t *testing.T) {
 	}
 	// And the handler checks again, for a definition that reached someone
 	// it should not have.
-	out, err := saveTemplateToolDef("bob").Handler(context.Background(), map[string]any{"title": "x", "pieces": []any{}})
+	out, err := saveTemplateToolDef("bob", true).Handler(context.Background(), map[string]any{"title": "x", "pieces": []any{}})
 	if err != nil || !strings.Contains(out, "administrator") {
 		t.Errorf("a non-administrator's call was not refused: %q %v", out, err)
 	}
-	out, err = saveTemplateToolDef("root").Handler(withNonOwnerRequester(context.Background(), "chat-1"), map[string]any{"title": "x", "pieces": []any{}})
+	if out, err := saveTemplateToolDef("root", false).Handler(context.Background(), map[string]any{"title": "x", "pieces": []any{}}); err != nil || !strings.Contains(out, "administrator") {
+		t.Errorf("an unproved administrator's call was not refused: %q %v", out, err)
+	}
+	out, err = saveTemplateToolDef("root", true).Handler(withNonOwnerRequester(context.Background(), "chat-1"), map[string]any{"title": "x", "pieces": []any{}})
 	if err != nil || !strings.Contains(out, "administrator") {
 		t.Errorf("a stranger on a channel reached it: %q %v", out, err)
 	}
@@ -70,7 +78,7 @@ func TestSaveTemplateIsAnAdministratorsOnly(t *testing.T) {
 // (it used to look only among an app's tools, so a framework tool's question
 // was never asked), and there is no standing yes.
 func TestSaveTemplateAlwaysAsksFirst(t *testing.T) {
-	def := saveTemplateToolDef("root")
+	def := saveTemplateToolDef("root", true)
 	if !def.Confirmation.Asks() || !def.Confirmation.NeverRemember {
 		t.Fatalf("the tool does not ask, or offers always-allow: %+v", def.Confirmation)
 	}
@@ -90,7 +98,7 @@ func TestSaveTemplateAlwaysAsksFirst(t *testing.T) {
 // nothing.
 func TestSaveTemplatePackagesWhatWasBuilt(t *testing.T) {
 	db := saveTemplateFixture(t)
-	out, err := saveTemplateToolDef("root").Handler(context.Background(), map[string]any{
+	out, err := saveTemplateToolDef("root", true).Handler(context.Background(), map[string]any{
 		"title": "Acme orders", "description": "Look up Acme orders.",
 		"pieces":    []any{map[string]any{"type": "tool", "name": "acme_get_order"}},
 		"questions": []any{map[string]any{"name": "site", "label": "Acme API address", "value": "https://api.acme.example", "kind": "url", "required": true}},
@@ -121,7 +129,7 @@ func TestSaveTemplatePackagesWhatWasBuilt(t *testing.T) {
 // What it cannot find, it names, so the next call is not a guess.
 func TestSaveTemplateNamesWhatIsMissing(t *testing.T) {
 	saveTemplateFixture(t)
-	h := saveTemplateToolDef("root").Handler
+	h := saveTemplateToolDef("root", true).Handler
 	_, err := h(context.Background(), map[string]any{"title": "x", "pieces": []any{map[string]any{"type": "tool", "name": "nope"}}})
 	if err == nil || !strings.Contains(err.Error(), "acme_get_order") {
 		t.Errorf("a missing tool was not answered with the tools there are: %v", err)
@@ -178,7 +186,7 @@ func TestSaveTemplateCarriesTheToolOwnersCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	h := saveTemplateToolDef("root").Handler
+	h := saveTemplateToolDef("root", true).Handler
 	if _, err := h(context.Background(), map[string]any{
 		"title":     "Acme orders from alice",
 		"pieces":    []any{map[string]any{"type": "tool", "name": tool.Name}},

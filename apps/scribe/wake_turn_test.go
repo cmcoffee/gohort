@@ -92,3 +92,27 @@ func TestScribeRegistersItsWakeTurnAtStartup(t *testing.T) {
 		t.Error("Scribe's Routes does not register its wake turn")
 	}
 }
+
+// A wake has no person's send behind it, so it is never an administrator's,
+// even an admin's: by the name alone an admin's Guide Author woke with edit
+// tools on a guide only shared with them (0.9.1344).
+func TestAWakeTurnIsNeverAnAdministrators(t *testing.T) {
+	T := wakeScribe(t)
+	auth := &DBase{Store: kvlite.MemStore()}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	AuthSetUser(auth, "root", "pw", true)
+	SetSharedOwner(T.DB, sharedGuidesIndex, "g1", "u", true)
+	a := agenthost.Agent{ID: guideAgentID, AllowedTools: []string{"web_search"}}
+	tools := T.wakeTurn(context.Background(), agenthost.AppTurn{User: "root", AppContext: "g1", Agent: &a, Publisher: &agenthost.Publisher{}})
+	names := toolNames(tools)
+	if len(names) == 0 {
+		t.Fatal("an admin's wake on a guide shared with everyone got no guide tools at all, so the check below proves nothing")
+	}
+	for _, edit := range []string{"add_section", "edit_section"} {
+		if names[edit] {
+			t.Errorf("an admin's wake on a guide only shared with them can %s: %v", edit, names)
+		}
+	}
+}

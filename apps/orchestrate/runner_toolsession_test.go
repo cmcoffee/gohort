@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/sandbox"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
@@ -134,20 +135,35 @@ func TestOnlyAnAttendedAdminTurnIsStampedForTheSandbox(t *testing.T) {
 			t.Errorf("cookie for %q: the built turn is attended=%v", cookie, sr.turn != nil && sr.turn.attended)
 		}
 	}
+	// The turn's stamp follows what its send proved: the admin's own
+	// browser from an address on admin_allowed_ips. Their own browser from
+	// off the list is attended and not stamped (0.9.1344).
+	prevList := netgate.LoadAdminAllowedIPsFunc
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	t.Cleanup(func() { netgate.LoadAdminAllowedIPsFunc = prevList })
 	for _, c := range []struct {
-		attended bool
-		want     bool
-	}{{true, true}, {false, false}} {
-		turn := &chatTurn{app: &OrchestrateApp{}, user: "boss", attended: c.attended, ctx: context.Background()}
+		cookie, addr     string
+		attended, proved bool
+	}{
+		{"boss", "10.1.2.3", true, true},
+		{"boss", "192.168.1.5", true, false},
+		{"", "10.1.2.3", false, false},
+	} {
+		r := send(c.cookie)
+		r.RemoteAddr = c.addr + ":5000"
+		sr := &sendRun{T: &OrchestrateApp{}, r: r, user: "boss", udb: &DBase{Store: kvlite.MemStore()}, ctx: context.Background()}
+		sr.buildTurn()
+		turn := sr.turn
+		turn.app = &OrchestrateApp{}
 		sess := turn.newToolSession()
-		if sess.Attended != c.attended {
-			t.Errorf("the turn's session: Attended %v, want %v", sess.Attended, c.attended)
+		if sess.Attended != c.attended || sess.AdminProved != c.proved {
+			t.Errorf("%s from %s: the session is attended=%v proved=%v", c.cookie, c.addr, sess.Attended, sess.AdminProved)
 		}
-		if got := sandbox.CallerIsAdmin(sess.ContextWithSandboxCaller(context.Background())); got != c.want {
-			t.Errorf("attended=%v: the session's stamp %v, want %v", c.attended, got, c.want)
+		if got := sandbox.CallerIsAdmin(sess.ContextWithSandboxCaller(context.Background())); got != c.proved {
+			t.Errorf("%s from %s: the session's stamp %v", c.cookie, c.addr, got)
 		}
-		if got := sandbox.CallerIsAdmin(turn.sandboxCallerCtx()); got != c.want {
-			t.Errorf("attended=%v: the turn's authoring-check stamp %v, want %v", c.attended, got, c.want)
+		if got := sandbox.CallerIsAdmin(turn.sandboxCallerCtx()); got != c.proved {
+			t.Errorf("%s from %s: the turn's authoring-check stamp %v", c.cookie, c.addr, got)
 		}
 	}
 }

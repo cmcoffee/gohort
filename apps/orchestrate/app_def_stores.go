@@ -187,7 +187,10 @@ func (t *chatTurn) appDefRequestStore(args map[string]any) (string, error) {
 	}
 	_, rights, _ := strings.Cut(name, ": ")
 	waiting := fmt.Sprintf("Requested %s on %s for %s. It is waiting for an admin under Admin, Sharing, Requests to share; scripts reach the store once it is approved.", rights, st.Name, spec.Name)
-	if !UserIsAdmin(t.user) || (t.sse == nil && t.askVia == nil) {
+	// Approved here only on a turn an administrator's own send proved:
+	// by the name alone an admin's agent approved its own grant from
+	// anywhere (0.9.1344).
+	if !t.provedAdmin() || (t.sse == nil && t.askVia == nil) {
 		return waiting, nil
 	}
 	detail := "The app's scripts get " + rights + " on " + st.Name + ", for everyone who uses the app."

@@ -31,5 +31,8 @@ func (T *Scribe) wakeTurn(ctx context.Context, turn agenthost.AppTurn) []AgentTo
 	if udb == nil {
 		return nil
 	}
-	return T.guideTurn(ctx, udb, turn.User, UserIsAdmin(turn.User), turn.Agent, turn.AppContext, turn.Publisher)
+	// A wake has no person's send behind it, so it is never an
+	// administrator's: by the name alone an admin's Guide Author got edit
+	// tools on guides only shared with them (0.9.1344).
+	return T.guideTurn(ctx, udb, turn.User, false, turn.Agent, turn.AppContext, turn.Publisher)
 }

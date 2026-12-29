@@ -557,3 +557,42 @@ func TestABuiltInAgentsPhantomChatsAreForAdministrators(t *testing.T) {
 		t.Error("a phantom chat route no longer asks phantomSessionsOpenTo")
 	}
 }
+
+// The deployment's shared collection is an administrator's to change, and
+// an agent's run is an administrator's only when the send behind it proved
+// one: by the name alone an admin's schedule, wake or channel run, or their
+// session from an address off admin_allowed_ips, renamed it, set who adds
+// to it and removed and added documents (0.9.1344).
+func TestAnAgentChangesTheDeploymentsCollectionOnlyOnAProvedRun(t *testing.T) {
+	collectionNameStores(t)
+	auth := &DBase{Store: kvlite.MemStore()}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	AuthSetUser(auth, "root", "pw", true)
+	RootDB.Set(GlobalCollectionsTable, "dk", Collection{ID: "dk", Name: "Shared", Scope: CollectionScopeDeployment})
+	sess := func(proved bool) *ToolSession {
+		return &ToolSession{Username: "root", DB: UserDB(CollectionsDB(), "root"), AdminProved: proved}
+	}
+	refused := "the deployment's shared knowledge"
+	for action, args := range map[string]map[string]any{
+		"update":     {"id": "dk", "name": "Renamed"},
+		"remove_doc": {"id": "dk", "doc_id": "d1"},
+		"add_text":   {"id": "dk", "title": "t", "text": "planted text"},
+		"add_file":   {"id": "dk", "path": "notes.txt"},
+		"add_url":    {"id": "dk", "url": "https://example.com/page"},
+	} {
+		h := collectionsAction(t, action).Handler
+		if _, err := h(args, sess(false)); err == nil || !strings.Contains(err.Error(), refused) {
+			t.Errorf("%s on an unproved admin's run: %v", action, err)
+		}
+	}
+	// A proved run passes the gate (only the rename is run: the others
+	// would go on to fetch or ingest).
+	if _, err := collectionsAction(t, "update").Handler(map[string]any{"id": "dk", "name": "Renamed"}, sess(true)); err != nil {
+		t.Errorf("a proved admin's rename: %v", err)
+	}
+	if c, _ := loadCollection(UserDB(CollectionsDB(), "root"), "root", "dk"); c.Name != "Renamed" {
+		t.Errorf("the proved rename did not land: %q", c.Name)
+	}
+}

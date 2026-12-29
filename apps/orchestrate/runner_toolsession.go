@@ -456,10 +456,16 @@ func (t *chatTurn) wireLiveCallbacks(sess *ToolSession) {
 // the one person entitled to run it, and report "no verdict" — the checker
 // meant to catch a typo silently declining to look.
 func (t *chatTurn) sandboxCallerCtx() context.Context {
-	if t == nil || !t.attended {
+	if !t.provedAdmin() {
 		return context.Background()
 	}
 	return ContextWithSandboxUser(context.Background(), t.user)
+}
+
+// provedAdmin is ToolSession.ProvedAdmin for the turn itself: the send that
+// started it proved an administrator, who still is one.
+func (t *chatTurn) provedAdmin() bool {
+	return t != nil && t.adminProved && UserIsAdmin(t.user)
 }
 
 // detachLedger is the turn's one background-job ledger. See chatTurn.detach.
@@ -530,6 +536,9 @@ func (t *chatTurn) newToolSession() *ToolSession {
 		Username: t.user,
 		Attended: t.attended,
 		DB:       t.udb,
+		// Proved by the send that started the turn (runner_http.go
+		// adminProved): what admin-only power on this turn keys on.
+		AdminProved: t.adminProved,
 		// Whose turn this is — an authoring tool commits what it writes to
 		// this agent rather than to a per-chat-session pool.
 		AgentID: t.agent.ID,

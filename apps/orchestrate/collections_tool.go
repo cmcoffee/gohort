@@ -217,7 +217,7 @@ func collectionsListTool() ChatTool {
 			if why := agentCollectionRefusal(sess, c); why != "" {
 				return "", errors.New(why)
 			}
-			if why := collectionWriteRefusal(c, sess.Username, "", http.MethodPost, UserIsAdmin(sess.Username)); why != "" {
+			if why := collectionWriteRefusal(c, sess.Username, "", http.MethodPost, sess.ProvedAdmin()); why != "" {
 				return "", errors.New(why)
 			}
 			// What an app's collection is (its name, what it holds, who adds to
@@ -358,7 +358,7 @@ func collectionsListTool() ChatTool {
 			}
 			// Removing a document is curation: the owner's (or, for the
 			// deployment's own collection, an administrator's).
-			if why := collectionWriteRefusal(c, sess.Username, "remove_doc", http.MethodPost, UserIsAdmin(sess.Username)); why != "" {
+			if why := collectionWriteRefusal(c, sess.Username, "remove_doc", http.MethodPost, sess.ProvedAdmin()); why != "" {
 				return "", errors.New(why)
 			}
 			source := collectionSource(id)
@@ -407,7 +407,7 @@ func collectionsListTool() ChatTool {
 			if why := agentCollectionRefusal(sess, c); why != "" {
 				return "", errors.New(why)
 			}
-			if why := collectionWriteRefusal(c, sess.Username, "paste", http.MethodPost, UserIsAdmin(sess.Username)); why != "" {
+			if why := collectionWriteRefusal(c, sess.Username, "paste", http.MethodPost, sess.ProvedAdmin()); why != "" {
 				return "", errors.New(why)
 			}
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
@@ -463,7 +463,7 @@ func collectionsListTool() ChatTool {
 			if why := agentCollectionRefusal(sess, c); why != "" {
 				return "", errors.New(why)
 			}
-			if why := collectionWriteRefusal(c, sess.Username, "upload", http.MethodPost, UserIsAdmin(sess.Username)); why != "" {
+			if why := collectionWriteRefusal(c, sess.Username, "upload", http.MethodPost, sess.ProvedAdmin()); why != "" {
 				return "", errors.New(why)
 			}
 			// Workspace-relative only, by the same reader an upload tool uses:
@@ -527,7 +527,7 @@ func addURLToCollectionDoc(args map[string]any, sess *ToolSession, check pageChe
 	if why := agentCollectionRefusal(sess, c); why != "" {
 		return "", "", "", errors.New(why)
 	}
-	if why := collectionWriteRefusal(c, sess.Username, "autofill", http.MethodPost, UserIsAdmin(sess.Username)); why != "" {
+	if why := collectionWriteRefusal(c, sess.Username, "autofill", http.MethodPost, sess.ProvedAdmin()); why != "" {
 		return "", "", "", errors.New(why)
 	}
 	norm := normalizeIngestURL(url)

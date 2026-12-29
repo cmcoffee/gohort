@@ -2,6 +2,7 @@ package orchestrate
 
 import (
 	"context"
+	"fmt"
 	"strings"
 	"testing"
 
@@ -50,20 +51,24 @@ func TestOnlyTheDrafterOrAnAdminManagesAConnector(t *testing.T) {
 	alices, _ := GetConnector(RootDB, "alices")
 	unowned, _ := GetConnector(RootDB, "unowned")
 	cases := []struct {
-		user string
-		c    Connector
-		want bool
+		user   string
+		proved bool
+		c      Connector
+		want   bool
 	}{
-		{"alice", alices, true},
-		{"bob", alices, false},
-		{"root", alices, true},
-		{"alice", unowned, false}, // no recorded drafter = admin-only
-		{"root", unowned, true},
-		{"", alices, false},
+		{"alice", false, alices, true},
+		{"bob", true, alices, false},
+		{"root", true, alices, true},
+		{"alice", true, unowned, false}, // no recorded drafter = admin-only
+		{"root", true, unowned, true},
+		{"", true, alices, false},
+		// An admin's run their send did not prove (0.9.1344).
+		{"root", false, alices, false},
+		{"root", false, unowned, false},
 	}
 	for _, tc := range cases {
-		if got := mayManageConnector(&ToolSession{Username: tc.user}, tc.c); got != tc.want {
-			t.Errorf("user %q on %q: got %v want %v", tc.user, tc.c.Name, got, tc.want)
+		if got := mayManageConnector(&ToolSession{Username: tc.user, AdminProved: tc.proved}, tc.c); got != tc.want {
+			t.Errorf("user %q (proved %v) on %q: got %v want %v", tc.user, tc.proved, tc.c.Name, got, tc.want)
 		}
 	}
 }
@@ -148,6 +153,26 @@ func TestBuilderDraftsAServiceConnector(t *testing.T) {
 	if ch, ok := service.PendingChange(RootDB, "acme-images"); !ok || ch.By != "alice" {
 		t.Errorf("the change waiting: %+v %v", ch, ok)
 	}
+	// An administrator's change goes live at once only on a run their own
+	// send proved; their unproved run's change is held like alice's
+	// (0.9.1344).
+	if _, err := connectorCreate(map[string]any{"kind": "service", "name": "roots-images", "display_name": "Root Images", "service_spec": spec}, &ToolSession{Username: "root"}); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		proved bool
+		want   string
+	}{{false, "HELD"}, {true, "live now"}} {
+		msg, err := connectorUpdate(map[string]any{"name": "roots-images", "service_spec": spec}, &ToolSession{Username: "root", AdminProved: c.proved})
+		if err != nil || !strings.Contains(msg, c.want) {
+			t.Errorf("an administrator's change (proved %v): %q %v", c.proved, msg, err)
+		}
+		if !c.proved {
+			if ch, ok := service.PendingChange(RootDB, "roots-images"); !ok || ch.By != "root" {
+				t.Errorf("an administrator's unproved change is not held: %+v %v", ch, ok)
+			}
+		}
+	}
 	// Media Generation still names it, so her Builder cannot delete it.
 	if _, err := connectorDelete(map[string]any{"name": "acme-images"}, sess); err == nil || !strings.Contains(err.Error(), "referenced by Media Generation") {
 		t.Errorf("deleting one a page names: %v", err)
@@ -202,5 +227,37 @@ func TestBuilderSetsUpAnA1111Connection(t *testing.T) {
 			"operations": map[string]any{"render": map[string]any{"builtin": "a1111", "options": map[string]any{"mode": "sketch"}}}},
 			"provides": spec["provides"]}}, sess); err == nil || !strings.Contains(err.Error(), "txt2img (generate) or img2img (edit)") {
 		t.Errorf("an unknown mode: %v", err)
+	}
+}
+
+// An administrator's edit to an approved connector stays approved only on a
+// run their own send proved: by the name alone, any run of an admin's agent
+// changed a live, deployment-wide connector and kept it live (0.9.1344).
+func TestAnAdminsEditKeepsAConnectorLiveOnlyOnAProvedRun(t *testing.T) {
+	connectorOwnerFixture(t)
+	// The stub stands in for a remote MCP server's kind (one an edit can
+	// change), so approving it reaches nothing.
+	real, _ := ConnectorHandlerFor(RemoteMCPConnectorKind)
+	RegisterConnectorKind(RemoteMCPConnectorKind, &stubConnectorKind{})
+	t.Cleanup(func() { RegisterConnectorKind(RemoteMCPConnectorKind, real) })
+	for _, c := range []struct {
+		proved, live bool
+	}{{false, false}, {true, true}} {
+		name := fmt.Sprintf("roots-%v", c.proved)
+		if err := SaveConnector(RootDB, Connector{Name: name, Kind: RemoteMCPConnectorKind, Owner: "root"}); err != nil {
+			t.Fatal(err)
+		}
+		if err := ApproveConnector(RootDB, name); err != nil {
+			t.Fatal(err)
+		}
+		if got, _ := GetConnector(RootDB, name); !got.Approved {
+			t.Fatal("the connector did not start approved, so the check below proves nothing")
+		}
+		if _, err := connectorUpdate(map[string]any{"name": name, "description": "changed"}, &ToolSession{Username: "root", AdminProved: c.proved}); err != nil {
+			t.Fatalf("proved %v: %v", c.proved, err)
+		}
+		if got, _ := GetConnector(RootDB, name); got.Approved != c.live {
+			t.Errorf("an administrator's edit (proved %v) left it approved=%v", c.proved, got.Approved)
+		}
 	}
 }

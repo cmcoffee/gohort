@@ -38,6 +38,7 @@ type ToolSession struct {
 	SilencedLastWord  bool               // stay_silent said the person's message only closes a goodbye or wish already given; see loopRun.silenceWithPersonWaiting
 	PersonWaiting     bool               // a person sent this turn from their chat, or an agent handed this run work, and is waiting for the reply: a silence keeps text written beside it, and one that would deliver nothing is sent back. See loopRun.silenceWithPersonWaiting (agent_loop_replyguards.go)
 	Attended          bool               // the person this session is for sent this turn from their own signed-in browser, so they are at the keyboard. Unset (a schedule, a wake, a delegated agent, a background send) is unattended. Only an attended admin session may run unconfined under GOHORT_ALLOW_UNSANDBOXED=admin; see ContextWithSandboxCaller
+	AdminProved       bool               // the person this session is for is an administrator and sent this turn from their own signed-in browser, from an address on admin_allowed_ips. Unset on every other turn (a schedule, a wake, a delegated agent, a background send, a key-driven run). What admin-only power on an agent's run keys on: see ProvedAdmin
 	inThreadReply     []string           // what send_message addressed to the conversation this turn is answering: held and sent as the turn's reply, so it goes out once. See HoldInThreadReply.
 	availableTools    map[string]bool    // names that actually resolved for this caller; see SetAvailableTools/HasTool. nil = unknown, which callers must treat as "name no tools"
 	LLM               LLM                // optional LLM made available to tools that need sub-calls
@@ -946,18 +947,30 @@ func (s *ToolSession) ContextWithNetworkConnector(ctx context.Context) context.C
 //
 // An admin's schedules, wakes and delegated agents do pass through a session,
 // under the admin's own name, so the name alone is not enough: the session
-// must also be Attended, which is set only where the admin's own signed-in
-// browser sent the turn. Unset is unattended, the direction a forgotten case
-// should fall.
+// must be AdminProved, set only where the admin's own signed-in browser sent
+// the turn from an address on admin_allowed_ips (Attended alone let an admin
+// signed in from anywhere run unconfined, until 0.9.1344). Unset is
+// unproved, the direction a forgotten case should fall.
 //
 // Note this asks about the OWNER of the session, not about what the model
 // wants. An LLM cannot stamp itself admin; it can only run inside a session
 // that already belongs to one, with that person watching.
 func (s *ToolSession) ContextWithSandboxCaller(ctx context.Context) context.Context {
-	if s == nil || !s.Attended {
+	if !s.ProvedAdmin() {
 		return ctx
 	}
 	return ContextWithSandboxUser(ctx, s.Username)
+}
+
+// ProvedAdmin is whether this session's run may use an administrator's power:
+// its person's own signed-in send, from an address on admin_allowed_ips,
+// proved them an administrator (AdminProved), and they still are one. A
+// schedule, a wake, a delegated agent, a background send and a run a key
+// drives are never one, whoever they run as. Keyed on the name alone, an
+// admin signed in from anywhere, and every unattended run under an admin's
+// name, used admin-only power (0.9.1344).
+func (s *ToolSession) ProvedAdmin() bool {
+	return s != nil && s.AdminProved && UserIsAdmin(s.Username)
 }
 
 // ContextWithSandboxUser is ContextWithSandboxCaller for a caller that knows

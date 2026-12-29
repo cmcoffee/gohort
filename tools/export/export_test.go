@@ -12,6 +12,7 @@ import (
 	"github.com/cmcoffee/gohort/core/deps"
 	"github.com/cmcoffee/gohort/core/flows"
 	"github.com/cmcoffee/gohort/core/sandbox"
+	"github.com/cmcoffee/snugforge/kvlite"
 )
 
 // setup gives flows a folder outside /tmp to run in, as gohort's data
@@ -150,5 +151,39 @@ func TestADefinedFormatCannotShadowTheDeployments(t *testing.T) {
 	}
 	if isDeploymentFormat("csv") {
 		t.Error("csv is not one of the deployment's formats")
+	}
+}
+
+// Packages a format needs install where every user's sandboxed scripts
+// import from, so a package beyond the built-in formats' is added only on a
+// run an administrator's own send proved: by the name alone, any run of an
+// admin's agent (a schedule, a wake, a key-driven run, an address off
+// admin_allowed_ips) put code in every user's sandbox (0.9.1344).
+func TestOnlyAProvedAdminsRunAddsAFormatsPackage(t *testing.T) {
+	auth := &DBase{Store: kvlite.MemStore()}
+	prevAuth := AuthDB
+	AuthDB = func() Database { return auth }
+	t.Cleanup(func() { AuthDB = prevAuth })
+	AuthSetUser(auth, "root", "pw", true)
+	AuthSetUser(auth, "bob", "pw", false)
+	extra := []string{"leftpad==1.0"}
+	for _, c := range []struct {
+		name string
+		sess *ToolSession
+		ok   bool
+	}{
+		{"a proved admin's run", &ToolSession{Username: "root", AdminProved: true}, true},
+		{"an admin's unproved run", &ToolSession{Username: "root"}, false},
+		{"a non-admin marked proved", &ToolSession{Username: "bob", AdminProved: true}, false},
+		{"no session", nil, false},
+	} {
+		if err := checkPyRequires(c.sess, extra); (err == nil) != c.ok {
+			t.Errorf("%s: %v", c.name, err)
+		}
+	}
+	if pkgs := flows.ExportPyPackages(); len(pkgs) > 0 {
+		if err := checkPyRequires(&ToolSession{Username: "bob"}, pkgs[:1]); err != nil {
+			t.Errorf("a built-in format's package was refused: %v", err)
+		}
 	}
 }

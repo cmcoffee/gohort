@@ -105,7 +105,13 @@ func TestAnAdminApprovesAStoreRequestOnTheCard(t *testing.T) {
 	})
 	var asked string
 	answer := "Approve"
-	turn := &chatTurn{user: user, askVia: func(prompt, detail string, yes []string) string { asked = prompt; return answer }}
+	// An admin's turn their send did not prove (an address off the list, a
+	// schedule) files the request and asks nothing (0.9.1344).
+	unproved := &chatTurn{user: user, askVia: func(prompt, detail string, yes []string) string { asked = prompt; return answer }}
+	if out, err := unproved.appDefRequestStore(map[string]any{"id": "prep", "store": "intake", "commands": true}); err != nil || asked != "" || applied != "" || !strings.Contains(out, "waiting for an admin") {
+		t.Fatalf("an unproved admin's turn: asked %q, applied %q, %q %v", asked, applied, out, err)
+	}
+	turn := &chatTurn{user: user, adminProved: true, askVia: func(prompt, detail string, yes []string) string { asked = prompt; return answer }}
 	out, err := turn.appDefRequestStore(map[string]any{"id": "prep", "store": "intake", "commands": true, "why": "extracts"})
 	if err != nil || !strings.Contains(out, "Granted") {
 		t.Fatalf("%q %v", out, err)

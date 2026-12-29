@@ -71,12 +71,13 @@ func TestCheckCredentialShowsOnlyWhatTheCallerMaySee(t *testing.T) {
 	t.Cleanup(func() { AuthDB, RootDB = prev, prevRoot })
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`{}`)) }))
 	defer srv.Close()
-	Secure().Save(SecureCredential{Name: "team", Type: SecureCredBearer, BaseURL: srv.URL, AllowedUsers: []string{"bob", "carol"}}, "k")
+	AuthSetUser(store, "root", "pw", true)
+	Secure().Save(SecureCredential{Name: "team", Type: SecureCredBearer, BaseURL: srv.URL, AllowedUsers: []string{"bob", "carol", "root"}}, "k")
 	if _, err := Secure().DispatchToolCall(&ToolSession{Username: "carol"}, "team", srv.URL+"/carols-secret-path", "GET", ""); err != nil {
 		t.Fatal(err)
 	}
-	check := func(user string) string {
-		out, err := checkCredentialToolDef(&chatTurn{user: user}).Handler(context.Background(), map[string]any{"name": "team", "all_dispatches": true})
+	check := func(user string, proved ...bool) string {
+		out, err := checkCredentialToolDef(&chatTurn{user: user, adminProved: len(proved) > 0 && proved[0]}).Handler(context.Background(), map[string]any{"name": "team", "all_dispatches": true})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -90,6 +91,14 @@ func TestCheckCredentialShowsOnlyWhatTheCallerMaySee(t *testing.T) {
 	}
 	if out := check("carol"); !strings.Contains(out, "carols-secret-path") {
 		t.Errorf("carol sees her own call: %s", out)
+	}
+	// An administrator sees every caller's, on a turn their send proved;
+	// by the name alone any run of theirs did (0.9.1344).
+	if out := check("root", true); !strings.Contains(out, "carols-secret-path") {
+		t.Errorf("a proved administrator does not see carol's call: %s", out)
+	}
+	if out := check("root"); strings.Contains(out, "carols-secret-path") {
+		t.Errorf("an administrator's unproved turn was shown carol's call: %s", out)
 	}
 }
 

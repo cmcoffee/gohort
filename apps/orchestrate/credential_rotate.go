@@ -65,7 +65,10 @@ func (t *chatTurn) storeAgentKey(name, secret string) (string, error) {
 	if t != nil {
 		user = t.user
 	}
-	admin := UserIsAdmin(user)
+	// A deployment credential's first key is an administrator's to set, and
+	// only a send that proved one counts: by the name alone any run of an
+	// admin's agent, unattended or not, set it (0.9.1344).
+	admin := t.provedAdmin()
 	err := Secure().StoreAgentSecret(user, admin, name, secret)
 	switch {
 	case err == nil:

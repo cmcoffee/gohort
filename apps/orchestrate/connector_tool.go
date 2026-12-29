@@ -564,7 +564,9 @@ func mayManageConnector(sess *ToolSession, c Connector) bool {
 	if user == "" {
 		return false
 	}
-	return (c.Owner != "" && c.Owner == user) || UserIsAdmin(user)
+	// An administrator manages any connector only on a run their own send
+	// proved (ToolSession.ProvedAdmin), not on the name alone (0.9.1344).
+	return (c.Owner != "" && c.Owner == user) || sess.ProvedAdmin()
 }
 
 // connectorUpdate patches an existing connector's fields in place. Only provided
@@ -718,10 +720,10 @@ func connectorUpdate(args map[string]any, sess *ToolSession) (string, error) {
 	// it, until an administrator accepts the change by saving a page that
 	// uses it.
 	tieIn := service.TieInConnector(prev.Kind)
-	if tieIn && !UserIsAdmin(owner) {
+	if tieIn && !sess.ProvedAdmin() {
 		service.MarkChanged(RootDB, name, owner)
 	}
-	if !tieIn && prev.Approved && !UserIsAdmin(owner) {
+	if !tieIn && prev.Approved && !sess.ProvedAdmin() {
 		if err := UnapproveConnector(RootDB, name); err != nil {
 			return "", err
 		}
@@ -729,7 +731,7 @@ func connectorUpdate(args map[string]any, sess *ToolSession) (string, error) {
 	if err := SaveConnector(RootDB, c); err != nil {
 		return "", err
 	}
-	if h, ok := ConnectorHandlerFor(c.Kind); ok && !tieIn && prev.Approved && !UserIsAdmin(owner) {
+	if h, ok := ConnectorHandlerFor(c.Kind); ok && !tieIn && prev.Approved && !sess.ProvedAdmin() {
 		if aa, ok := h.(ConnectorAutoApprover); ok && aa.AutoApprove() {
 			if err := ApproveConnector(RootDB, name); err != nil {
 				return "", fmt.Errorf("saved, but auto-approve failed: %w", err)
@@ -739,7 +741,7 @@ func connectorUpdate(args map[string]any, sess *ToolSession) (string, error) {
 	saved, _ := GetConnector(RootDB, name)
 	state := "draft updated (still UNAPPROVED)"
 	switch {
-	case tieIn && !UserIsAdmin(owner):
+	case tieIn && !sess.ProvedAdmin():
 		state = "updated and HELD: no call reaches it until an admin accepts the change, by saving the page that uses it"
 	case tieIn:
 		state = "updated (live now wherever a page references it)"
