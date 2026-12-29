@@ -79,6 +79,21 @@ func acquireConn(userID string, appliance Appliance) (*ssh.Client, error) {
 		sshAuthRefused.Delete(key)
 	}
 
+	a := dialerFor(appliance)
+	if err := a.connect(); err != nil {
+		if strings.Contains(err.Error(), "unable to authenticate") {
+			sshAuthRefused.Store(key, authRefusal{err: err, at: time.Now()})
+		}
+		return nil, err
+	}
+	e := &sshPoolEntry{conn: a.conn}
+	sshConnPool.Store(key, e)
+	return a.conn, nil
+}
+
+// dialerFor is the connection a saved system makes: its address, its own
+// credentials, and whether it may fall back to the server's key.
+func dialerFor(appliance Appliance) *Servitor {
 	a := &Servitor{}
 	a.input.pin_owner, a.input.pin_system = appliance.Owner, appliance.ID
 	a.input.host = appliance.Host
@@ -93,19 +108,12 @@ func acquireConn(userID string, appliance Appliance) (*ssh.Client, error) {
 	a.input.password = appliance.Password
 	a.input.key_pem = appliance.PrivateKey
 	// The service account's own key is the operator's identity: only an
-	// administrator's appliance may borrow it. Any user can type a host,
+	// administrator's appliance may borrow it, and only one a proved
+	// administrator saved (Appliance.ServerKey). Any user can type a host,
 	// user and port, and falling back to it let them sign in as the operator
 	// anywhere that key is trusted, localhost included.
-	a.input.no_home_key = !UserIsAdmin(appliance.Owner)
-	if err := a.connect(); err != nil {
-		if strings.Contains(err.Error(), "unable to authenticate") {
-			sshAuthRefused.Store(key, authRefusal{err: err, at: time.Now()})
-		}
-		return nil, err
-	}
-	e := &sshPoolEntry{conn: a.conn}
-	sshConnPool.Store(key, e)
-	return a.conn, nil
+	a.input.no_home_key = !mayUseServerKey(appliance)
+	return a
 }
 
 // dropConn closes and removes the pooled connection for a user+appliance.
@@ -238,4 +246,28 @@ func forgetHostKey(owner, system, host string, port int) {
 	k := hostPinKey(owner, system, sshAddr(host, port))
 	hostKeyStore.Set(hostKeyTable, k, "")
 	hostKeyStore.Unset(hostKeyOfferedTable, k)
+}
+
+// mayUseServerKey is whether a system may sign in with the server's own SSH
+// key: a proved administrator saved it so (ServerKey), and its owner is
+// still an administrator.
+func mayUseServerKey(a Appliance) bool {
+	return a.ServerKey && UserIsAdmin(a.Owner)
+}
+
+// serverKeyOnSave is whether a system being saved may sign in with the
+// server's own SSH key. A save that proved an administrator grants it to an
+// administrator's SSH system. Any other save keeps what the system had,
+// unless it points the system somewhere else: the grant was for that host,
+// port and user, and an unproved save moving it to 127.0.0.1 as root is the
+// hole the grant closes.
+func serverKeyOnSave(req, prev Appliance, hadPrev bool, owner string, proved bool) bool {
+	if req.Type != "ssh" || req.PeerName != "" || !UserIsAdmin(owner) {
+		return false
+	}
+	if proved {
+		return true
+	}
+	return hadPrev && prev.ServerKey && prev.Type == "ssh" &&
+		prev.Host == req.Host && prev.Port == req.Port && prev.User == req.User
 }

@@ -646,7 +646,7 @@ func (T *Servitor) connect() error {
 
 	if len(auth_methods) == 0 {
 		if T.input.no_home_key {
-			return fmt.Errorf("no authentication method: this system has no password or private key saved (the server's own SSH key is only used for an administrator's systems)")
+			return fmt.Errorf("no authentication method: this system has no password or private key saved. The server's own SSH key is used only for an administrator's system saved by an administrator signed in from an address on the admin address list: save a key or password here, or save the system again from such an address")
 		}
 		return fmt.Errorf("no authentication method: provide --key or --password")
 	}

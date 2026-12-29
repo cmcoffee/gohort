@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -132,5 +133,98 @@ func TestASaveKeepsTheHostKeyAndTheOwnerTrustsANewOne(t *testing.T) {
 	}
 	if pinned, _ := hostKeyState("alice", "box", sshAddr("box2.example.com", 22)); pinned != "" {
 		t.Errorf("a system moved to another address kept a pin there: %q", pinned)
+	}
+}
+
+// The server's own SSH key is the operator's identity. A system signs in
+// with it only when an administrator saved it signed in from an address on
+// admin_allowed_ips: by the owner's name alone, an admin's session from
+// anywhere saved a system at 127.0.0.1 as root, with no key, and got the
+// operator's shell (0.9.1343).
+func TestOnlyAProvedAdminsSaveLendsTheServersKey(t *testing.T) {
+	auth := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(auth, "root", "pw", true)
+	AuthSetUser(auth, "bob", "pw", false)
+	prevAuth, prevList := AuthDB, netgate.LoadAdminAllowedIPsFunc
+	AuthDB = func() Database { return auth }
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	t.Cleanup(func() { AuthDB, netgate.LoadAdminAllowedIPsFunc = prevAuth, prevList })
+	app := &Servitor{}
+	app.DB = &DBase{Store: kvlite.MemStore()}
+	prevPins := hostKeyStore
+	hostKeyStore = app.DB
+	t.Cleanup(func() { hostKeyStore = prevPins })
+	save := func(user, addr string, body map[string]any) Appliance {
+		t.Helper()
+		b, _ := json.Marshal(body)
+		r := reqAs(t, http.MethodPost, "/api/appliances", user, string(b))
+		r.RemoteAddr = addr + ":5000"
+		w := httptest.NewRecorder()
+		routed(app)(w, r)
+		if w.Code != http.StatusOK {
+			t.Fatalf("save by %s from %s: %d %s", user, addr, w.Code, w.Body.String())
+		}
+		var out Appliance
+		if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil || out.ID == "" {
+			t.Fatalf("save reply: %s", w.Body.String())
+		}
+		var stored Appliance
+		if !UserDB(app.DB, user).Get(applianceTable, out.ID, &stored) {
+			t.Fatalf("%s's system %s was not stored", user, out.ID)
+		}
+		return stored
+	}
+	local := map[string]any{"name": "host", "type": "ssh", "host": "127.0.0.1", "port": 22, "user": "root", "ServerKey": true, "server_key": true}
+
+	if a := save("root", "192.168.1.5", local); a.ServerKey || mayUseServerKey(a) {
+		t.Error("an admin signed in from an address off the list lent the system the server's key")
+	}
+	if a := save("bob", "10.1.2.3", local); a.ServerKey || mayUseServerKey(a) {
+		t.Error("a non-admin's system was lent the server's key")
+	}
+	proved := save("root", "10.1.2.3", local)
+	if !proved.ServerKey || !mayUseServerKey(proved) {
+		t.Fatal("an admin signed in from a listed address could not lend their system the server's key")
+	}
+	// Kept by a save off the list that leaves where it points alone...
+	renamed := save("root", "192.168.1.5", map[string]any{"id": proved.ID, "name": "renamed", "type": "ssh", "host": "127.0.0.1", "port": 22, "user": "root"})
+	if !renamed.ServerKey {
+		t.Error("renaming the system from off the list took the server's key away")
+	}
+	// ...and dropped by one that points it somewhere else.
+	for _, moved := range []map[string]any{
+		{"host": "10.9.9.9", "port": 22, "user": "root"},
+		{"host": "127.0.0.1", "port": 2222, "user": "root"},
+		{"host": "127.0.0.1", "port": 22, "user": "deploy"},
+	} {
+		body := map[string]any{"id": proved.ID, "name": "renamed", "type": "ssh"}
+		for k, v := range moved {
+			body[k] = v
+		}
+		if a := save("root", "192.168.1.5", body); a.ServerKey {
+			t.Errorf("moved from off the list to %v, the system kept the server's key", moved)
+		}
+		save("root", "10.1.2.3", map[string]any{"id": proved.ID, "name": "renamed", "type": "ssh", "host": "127.0.0.1", "port": 22, "user": "root"})
+	}
+	// The connection reads the grant: an admin's system saved off the list
+	// has no way in but its own key or password, and says how to fix it,
+	// before anything is dialled.
+	unproved := save("root", "192.168.1.5", local)
+	if d := dialerFor(unproved); !d.input.no_home_key {
+		t.Error("the connection of a system saved off the list may fall back to the server's key")
+	} else if err := d.connect(); err == nil || !strings.Contains(err.Error(), "save the system again from such an address") {
+		t.Errorf("connecting with nothing to sign in with: %v", err)
+	}
+	if dialerFor(proved).input.no_home_key {
+		t.Error("the connection of a system a proved admin saved may not use the server's key")
+	}
+	// A proved admin's save of someone else's system lends it nothing.
+	if serverKeyOnSave(Appliance{Type: "ssh", Host: "127.0.0.1"}, Appliance{}, false, "bob", true) {
+		t.Error("a proved admin's save lent a non-admin's system the server's key")
+	}
+	// An owner no longer an admin loses it, whatever was saved.
+	AuthSetUser(auth, "root", "", false)
+	if mayUseServerKey(proved) || !dialerFor(proved).input.no_home_key {
+		t.Error("an owner who is no longer an admin still signs in with the server's key")
 	}
 }

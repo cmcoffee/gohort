@@ -407,6 +407,7 @@ func (T *Servitor) handleApplianceSave(c *jsonapi.Call, req Appliance) (any, err
 		}
 	}
 	req.HasKey, req.ClearKey = false, false
+	req.ServerKey = serverKeyOnSave(req, prev, hadPrev, owner, servitorIsAdmin(c.R))
 	saveAppliance(targetUDB, req.ID, req)
 	// Keep the global shared index in sync with the record's Shared flag,
 	// and the named one with who it is shared with by name or team.

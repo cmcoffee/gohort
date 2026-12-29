@@ -33,6 +33,15 @@ type Appliance struct {
 	PrivateKey string `json:"private_key,omitempty"`
 	HasKey     bool   `json:"has_key,omitempty"`   // set on the way out, never stored
 	ClearKey   bool   `json:"clear_key,omitempty"` // the editor's "remove the saved key", never stored
+	// ServerKey lets this system sign in with the gohort server's own SSH
+	// key (the service account's ~/.ssh/id_rsa) when it has none of its
+	// own. That key is the operator's identity, so only a save that proved
+	// an administrator (signed in, from an address on admin_allowed_ips)
+	// sets it, on an administrator's SSH system (serverKeyOnSave). Never
+	// read from a request body or an import. Until 0.9.1343 the owner's
+	// name alone decided it, so an admin signed in from anywhere could save
+	// a system at 127.0.0.1 as root and get the operator's shell.
+	ServerKey bool `json:"-"`
 	// SudoPassword is what sudo asks for on this system, and RootPassword
 	// root's own, for su where there is no sudo (elevate.go). Write-only
 	// like Password: servitor gives them to a command that runs as root,
