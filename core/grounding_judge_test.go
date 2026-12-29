@@ -661,3 +661,104 @@ func TestARewriteDoesNotFindItsDetailInTheDraftItReplaces(t *testing.T) {
 		t.Errorf("want reply, question, rewrite, question, rewrite: calls %d labels %v", stub.Calls(), h.labels)
 	}
 }
+
+// --- a conviction the conversation itself answers ---------------------------
+
+// groundingConversation is a chat where the person said their card holds 680k
+// of cache, a search turned up 98 tok/s for Qwen4, and the latest message
+// carries graph facts after the person's words.
+func groundingConversation(latest string) []Message {
+	return []Message{
+		{Role: "user", Content: "right now I'm getting a lot out of the 5090, I get 680k kv cache"},
+		{Role: "assistant", Content: "That's headroom you're choosing not to spend."},
+		{Role: "user", Content: "compared to the last one this feels lightyears ahead"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "s1", Name: "web_search", Args: map[string]any{"query": "qwen4 speed"}}}},
+		{Role: "user", ToolResults: []ToolResult{{ID: "s1", Content: "On OpenRouter's live numbers, 49 tok/s median for the older model against 98 for Qwen4."}}},
+		{Role: "assistant", Content: "It's twice as fast."},
+		{Role: "user", Content: latest},
+	}
+}
+
+// groundingRun runs one turn whose judge convicts claim, and reports how many
+// model calls it took and the diagnostics it left.
+func groundingRun(t *testing.T, msgs []Message, claim string, notes []string, cfg AgentLoopConfig) (calls int, diags []string) {
+	t.Helper()
+	fake := &FakeLLM{Turns: []FakeTurn{
+		{Content: "Same card, same job. " + claim},
+		{Content: "Corrected.", Repeat: true},
+	}}
+	app := &AppCore{LLM: fake}
+	cfg.MaxRounds, cfg.RouteKey, cfg.UncheckedClaims = 4, "test.groundconv", notes
+	cfg.OnDiag = func(kind, detail string) { diags = append(diags, kind+": "+detail) }
+	judged := 0
+	cfg.TurnGroundingJudge = func(ev TurnGroundingEvidence) (TurnGroundingVerdict, bool) {
+		judged++
+		if judged > 1 {
+			return TurnGroundingVerdict{}, true
+		}
+		return TurnGroundingVerdict{Asserted: true, Claim: claim, Basis: notes[0]}, true
+	}
+	if _, _, err := app.RunAgentLoop(context.Background(), msgs, cfg); err != nil {
+		t.Fatalf("loop: %v", err)
+	}
+	if judged == 0 {
+		t.Fatal("the judge never ran")
+	}
+	return fake.Calls(), diags
+}
+
+const (
+	groundClaim = "Qwen4 at 98 tok/s with 680k of cache holding your prefix warm across the whole fleet."
+	groundNote  = "The 5090 holds 680k of KV cache and runs Qwen4 at 98 tok/s."
+)
+
+// A figure the person gave earlier in the conversation, and one a search
+// turned up, are not an unchecked note's: the judge, shown neither, convicted
+// a reply restating them, and the "correction" told the person where their
+// own numbers came from (an exported session, 0.9.1347).
+func TestAClaimTheConversationGivesIsNotCorrected(t *testing.T) {
+	latest := "my 5090 is now a stellar deal\n\n[known facts: what your graph records]\nThe 5090:\n  - " + groundNote
+	calls, diags := groundingRun(t, groundingConversation(latest), groundClaim, []string{groundNote}, AgentLoopConfig{})
+	if calls != 1 {
+		t.Errorf("a claim the conversation gives was corrected: %d model calls", calls)
+	}
+	if !strings.Contains(strings.Join(diags, "\n"), "ungrounded-claim-cleared") {
+		t.Errorf("clearing a conviction left no breadcrumb: %q", diags)
+	}
+}
+
+// What the clearing does not reach: a figure only the note gives, one only a
+// memory read gave back, one found only in an unrelated line, one said by
+// someone in a channel, one only in the latest message's attached context,
+// and a claim with nothing checkable in it. Each is still corrected.
+func TestAClaimOnlyANoteGivesIsStillCorrected(t *testing.T) {
+	plain := func(latest string) []Message {
+		return []Message{{Role: "user", Content: "how is the card doing"}, {Role: "assistant", Content: "Well."}, {Role: "user", Content: latest}}
+	}
+	recalled := plain("is it a good deal")
+	recalled = append(recalled[:2], Message{Role: "assistant", ToolCalls: []ToolCall{{ID: "r1", Name: "recall", Args: map[string]any{"query": "5090"}}}},
+		Message{Role: "user", ToolResults: []ToolResult{{ID: "r1", Content: "[pinned] " + groundNote}}}, recalled[2])
+	unrelated := plain("is it a good deal")
+	unrelated = append(unrelated[:2], Message{Role: "assistant", ToolCalls: []ToolCall{{ID: "o1", Name: "orders", Args: map[string]any{}}}},
+		Message{Role: "user", ToolResults: []ToolResult{{ID: "o1", Content: "Order 98 shipped. Parcel 680k left the depot."}}}, unrelated[2])
+	for _, c := range []struct {
+		name  string
+		msgs  []Message
+		claim string
+		cfg   AgentLoopConfig
+	}{
+		{"only the note", plain("is it a good deal"), groundClaim, AgentLoopConfig{}},
+		{"a memory read of the note", recalled, groundClaim, AgentLoopConfig{}},
+		{"an unrelated line", unrelated, groundClaim, AgentLoopConfig{}},
+		{"someone in a channel", groundingConversation("nice"), groundClaim, AgentLoopConfig{LiveClaimSpeaker: "dana"}},
+		// Worded as a graph fact is, not as the note: what is taken out of the
+		// sources is the note's own words.
+		{"the latest message's context", plain("is it a good deal\n\n[known facts]\nThe 5090:\n  - holds 680k of cache, runs Qwen4 at 98 tok/s"), groundClaim, AgentLoopConfig{}},
+		{"nothing checkable", groundingConversation("nice"), "Qwen4 keeps the whole fleet's prefix warm in its cache.", AgentLoopConfig{}},
+	} {
+		calls, diags := groundingRun(t, c.msgs, c.claim, []string{groundNote}, c.cfg)
+		if calls < 2 || strings.Contains(strings.Join(diags, "\n"), "ungrounded-claim-cleared") {
+			t.Errorf("%s: the conviction was cleared (%d model calls, %q)", c.name, calls, diags)
+		}
+	}
+}

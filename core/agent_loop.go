@@ -3884,7 +3884,7 @@ func (lr *loopRun) finalRoundJudges() loopAction {
 		Unchecked:   withLiveClaim(lr.cfg.UncheckedClaims, lr.cfg.LiveClaimSpeaker, LatestUserContent(lr.messages)),
 		ToolCalls:   lr.turnToolCalls,
 		ToolOutputs: lr.turnToolOutputs,
-	}); convicted {
+	}); convicted && !lr.groundingClearedByConversation(gv) {
 		if lr.corrections.available(correctionUngrounded) && lr.round < lr.maxRounds && lr.guardActs(correctionUngrounded) {
 			Debug("[agent_loop] grounding judge: reply asserts an unchecked claim (%q), re-prompting: correction %d/%d",
 				truncForLog(gv.Claim, 80), lr.corrections.spend(correctionUngrounded), maxCorrectionsPerKind)

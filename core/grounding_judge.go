@@ -723,3 +723,127 @@ func (ft *factTraced) settles(claim string) bool {
 	}
 	return true
 }
+
+// --- a conviction the conversation itself answers ---------------------------
+
+// claimInConversation is whether every checkable detail of a claim the
+// grounding judge convicted is in the conversation itself, and where: what the
+// person wrote in an earlier message, or what a tool returned. The judge is
+// shown the notes marked unchecked and this turn's tools, not the
+// conversation, so a figure the person gave an hour ago, or one a search
+// turned up, read to it as tracing only to a note. A claim with no checkable
+// details is left to the judge.
+//
+// A detail counts only where the line around it shares a word with the claim,
+// so a bare "98" in a long page does not clear a claim about something else.
+// The notes' own words are taken out of every source first, so a tool that
+// read a note back (a memory recall) does not vouch for it. On a channel the
+// people in the room are what the judge is there to weigh, so only tool
+// results count.
+func (lr *loopRun) claimInConversation(claim string, notes []string) (where []string, ok bool) {
+	details := facttrace.Details(claim)
+	if len(details) == 0 {
+		return nil, false
+	}
+	var srcs []facttrace.Source
+	add := func(label, text string) {
+		for _, n := range notes {
+			if n = strings.TrimSpace(n); n != "" {
+				text = strings.ReplaceAll(text, n, "")
+			}
+		}
+		if strings.TrimSpace(text) != "" {
+			srcs = append(srcs, facttrace.Source{Label: label, Text: text})
+		}
+	}
+	calls := map[string]ToolCall{}
+	for _, m := range lr.history {
+		for _, c := range m.ToolCalls {
+			calls[c.ID] = c
+		}
+	}
+	// The latest person's message carries the turn's own context (recall
+	// hints, graph facts, kept notes) after their words, so it is not read.
+	latest := -1
+	for i := len(lr.history) - 1; i >= 0; i-- {
+		if lr.history[i].Role == "user" && !strings.HasPrefix(lr.history[i].Content, frameworkNoticeTag) {
+			latest = i
+			break
+		}
+	}
+	for i, m := range lr.history {
+		for _, r := range m.ToolResults {
+			add(sourceLabel(calls[r.ID]), r.Content)
+		}
+		if m.Role == "user" && i != latest && lr.cfg.LiveClaimSpeaker == "" && !strings.HasPrefix(m.Content, frameworkNoticeTag) {
+			add("the person's earlier message", m.Content)
+		}
+	}
+	for _, r := range lr.turnToolOutputs {
+		add("a result this turn", r)
+	}
+	words := claimWords(claim)
+	for _, d := range details {
+		found := ""
+		for _, s := range srcs {
+			t := facttrace.Find([]facttrace.Detail{d}, []facttrace.Source{s})[0]
+			if t.Found && sharesWord(words, t.Line, d.Text) {
+				found = d.Text + " in " + t.Label
+				break
+			}
+		}
+		if found == "" {
+			return nil, false
+		}
+		where = append(where, found)
+	}
+	return where, true
+}
+
+// claimWords is the claim's words of four letters or more, lower case, less
+// the ones any sentence has.
+func claimWords(s string) map[string]bool {
+	out := map[string]bool{}
+	for _, w := range strings.FieldsFunc(strings.ToLower(s), func(r rune) bool {
+		return !(r >= 'a' && r <= 'z' || r >= '0' && r <= '9')
+	}) {
+		if len(w) >= 4 && !commonWords[w] {
+			out[w] = true
+		}
+	}
+	return out
+}
+
+var commonWords = map[string]bool{"that": true, "this": true, "with": true, "from": true, "have": true,
+	"your": true, "what": true, "they": true, "their": true, "there": true, "about": true, "which": true,
+	"would": true, "could": true, "than": true, "then": true, "when": true, "were": true, "been": true,
+	"into": true, "more": true, "only": true, "just": true, "also": true, "some": true, "over": true,
+	"will": true, "each": true, "most": true, "much": true, "very": true, "even": true}
+
+// sharesWord is whether the line around a found detail has a word of the
+// claim's in it, the detail's own text aside.
+func sharesWord(words map[string]bool, line, detail string) bool {
+	for w := range claimWords(strings.ReplaceAll(strings.ToLower(line), strings.ToLower(detail), " ")) {
+		if words[w] {
+			return true
+		}
+	}
+	return false
+}
+
+// groundingClearedByConversation is whether a grounding conviction is one the
+// conversation itself answers (claimInConversation), leaving a breadcrumb
+// when it is, so a cleared conviction is seen in the log and the session's
+// diagnostics rather than vanishing.
+func (lr *loopRun) groundingClearedByConversation(gv TurnGroundingVerdict) bool {
+	notes := withLiveClaim(lr.cfg.UncheckedClaims, lr.cfg.LiveClaimSpeaker, LatestUserContent(lr.messages))
+	where, ok := lr.claimInConversation(gv.Claim, notes)
+	if !ok {
+		return false
+	}
+	Debug("[agent_loop] grounding judge: %q is in the conversation itself (%s), not only a note: kept as written",
+		truncForLog(gv.Claim, 80), strings.Join(where, "; "))
+	lr.emitDiag("ungrounded-claim-cleared", fmt.Sprintf("The judge read %q as tracing only to an unchecked note, but the conversation gives it: %s. Delivered as written.",
+		truncForLog(gv.Claim, 120), strings.Join(where, "; ")))
+	return true
+}
