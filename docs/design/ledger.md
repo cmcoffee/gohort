@@ -27,18 +27,32 @@ the owner, decided to keep.
 
 ## Scope
 
-Picked for the agent, so it never chooses between two ledgers:
+One ledger per agent: `agent:<id>` in its memory store (the person's copy for
+an app run on someone else's behalf). Every run of the agent uses it, so the
+agent never chooses between two:
 
-- A scheduled run that carries its task's notes gets the task's ledger, at
-  the notes' own namespace (`task:<surface>:<owner>:<id>`) in the store beside
-  the task records. The `ledger` tool is mounted beside its `update_notes`.
-  It is deleted with the task, kept when it parks, and a link group's members
-  share one, as they share one note.
-- Any other run gets the agent's own, `agent:<id>` in its memory store (the
-  person's copy for an app run on someone else's behalf). The tool waits
-  behind `load_tool` on the web turn.
-- A sub-agent called during a fire gets neither, as it gets neither set of
-  notes, so one agent's errand never writes another's ledger.
+- A scheduled run that carries its task's notes gets the `ledger` tool beside
+  its `update_notes`, bound to its agent's ledger. Two tasks of one agent see
+  what each other kept: two tasks answering on one account cannot both reply
+  to the same comment. Each entry a run sets records its task (`From`); it is
+  not part of the key, so an entry one task set counts for the others.
+- Any other run gets the same ledger, the tool waiting behind `load_tool` on
+  the web turn.
+- A sub-agent called during a fire gets none, as it gets no notes, so one
+  agent's errand never writes another's ledger.
+
+Deleting a task leaves its entries with the agent, where its other tasks
+still read them. A task that needs entries of its own uses a list of its own.
+
+Until 0.9.1328 each task kept a ledger of its own, at its notes' namespace
+(`task:<surface>:<owner>:<id>`) in the store beside the task records, deleted
+with the task. Two Moltbook tasks of one agent each answered callouts and
+could not see each other's replies. The first time a task's ledger is reached
+under 0.9.1328 (its next run, its View, `schedule get`), what it kept moves
+into its agent's, list by list, keeping when each entry was set and stamped
+with the task; a key the agent's ledger set later stays. The task's own lists
+are then emptied. A list the agent has no room for (20 lists already) stays
+where it was and the move logs it.
 
 ## Lists
 
@@ -105,19 +119,22 @@ did, so there is no migration.
 
 ## The prompt
 
-A scheduled run carries one line under its notes: how many entries in which
-lists, and that they are looked up, not read. The list names ride the prompt
-so a run reuses a list rather than starting another. An agent's own ledger
-adds no line: its notes are retired, and a count that changed with every write
-would rewrite the cached part of its prompt each time. `introspect` reports
-the lists this run's ledger reaches, by name and size.
+A scheduled run carries one line under its notes: how many entries its
+agent's ledger holds in which lists, and that they are looked up, not read.
+The list names ride the prompt so a run reuses a list rather than starting
+another. An ordinary run of the agent adds no line: its notes are retired,
+and a count that changed with every write would rewrite the cached part of
+its prompt each time. `introspect` reports the lists the ledger holds, by
+name and size.
 
 ## The owner's side
 
 "Open ledger", beside the notes on a scheduled task's View and in an agent's
-Memory pane, opens one dialog: a list picker (`ui.SelectView`) with New list
+Memory pane, opens one dialog on the agent's ledger (a task's opens its
+agent's): a list picker (`ui.SelectView`) with New list
 and Clear list beside it, and under it the chosen list's entries: key, value,
-when set, expiry and by whom, searched and scrolled inside the dialog, with
+when set, expiry and by whom (you, or the agent and in which task),
+searched and scrolled inside the dialog, with
 Edit and Delete on each and New entry above them. New list makes a list with
 its first entry, and the picker moves to it.
 

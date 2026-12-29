@@ -279,3 +279,48 @@ func TestASweepRemovesOnlyTheExpired(t *testing.T) {
 		t.Errorf("a stopped sweep removed %d", n)
 	}
 }
+
+// A task's ledger moves into its agent's: every live entry, list by list,
+// keeping when it was set and stamped with the task it came from; a key the
+// agent set later stays the agent's; the expired are left behind; the task's
+// lists are emptied. A list the agent has no room for stays put and is named.
+func TestATasksLedgerMovesIntoItsAgents(t *testing.T) {
+	db := newMemStore()
+	now := time.Date(2026, 12, 28, 16, 0, 0, 0, time.UTC)
+	early, late := now.Add(-3*time.Hour), now.Add(-time.Hour)
+	task, agent := scopeOf(db, taskNS), scopeOf(db, "agent:a")
+	task.Set("engaged", []LedgerEntry{{Key: "post:1", Value: "task"}, {Key: "post:2"}, {Key: "gone", Expires: early.Add(time.Minute)}}, early)
+	task.Set(LedgerUnsorted, []LedgerEntry{{Key: "old", By: LedgerByPerson}}, early)
+	agent.Set("engaged", []LedgerEntry{{Key: "post:1", Value: "agent, later"}}, late)
+
+	n, err := agent.Absorb(task, "engagement cycle", now)
+	if err != nil || n != 2 {
+		t.Fatalf("moved %d (%v), want 2: post:2 and old, and not post:1 (the agent's is newer) or gone (expired)", n, err)
+	}
+	got := agent.Check("engaged", []string{"post:1", "post:2"}, now)
+	if got["post:1"].Value != "agent, later" || got["post:1"].From != "" {
+		t.Errorf("the agent's newer entry was overwritten: %+v", got["post:1"])
+	}
+	if e := got["post:2"]; !e.Set.Equal(early) || e.From != "engagement cycle" {
+		t.Errorf("a moved entry should keep when it was set and say its task: %+v", e)
+	}
+	if e := agent.Check(LedgerUnsorted, []string{"old"}, now)["old"]; e.By != LedgerByPerson || e.From != "" {
+		t.Errorf("an entry the owner set is not stamped as the task's: %+v", e)
+	}
+	if left := task.Lists(); len(left) != 0 {
+		t.Errorf("the task's lists should be empty once moved: %v", left)
+	}
+
+	// No room for a new list: it stays where it was, and says so.
+	full, room := scopeOf(newMemStore(), "agent:full"), scopeOf(db, "task:standing:u:other")
+	for i := 0; i < LedgerListCap; i++ {
+		full.Set(fmt.Sprintf("l%02d", i), []LedgerEntry{{Key: "k"}}, now)
+	}
+	room.Set("skip", []LedgerEntry{{Key: "x"}}, now)
+	if _, err := full.Absorb(room, "other", now); err == nil || !strings.Contains(err.Error(), "skip") {
+		t.Errorf("a list with no room should be named: %v", err)
+	}
+	if room.CountList("skip") != 1 {
+		t.Error("a list with no room was emptied anyway")
+	}
+}

@@ -567,7 +567,9 @@ func TestTheNightlyPassSweepsEveryLedger(t *testing.T) {
 	entries := []corenotes.LedgerEntry{{Key: "gone", Expires: then.Add(time.Hour)}, {Key: "kept"}}
 	agent := ledgerScope{db: UserDB(root, "u"), ns: factsNamespace("ag")}.store()
 	agent.Set("skip", entries, then)
-	task := newTaskNotes(corenotes.TaskSurfaceStanding, "u", "cycle").ledger().store()
+	// A task's own ledger from before its agent's took over, left in the
+	// root store if its task has not run since.
+	task := newTaskNotes(corenotes.TaskSurfaceStanding, "u", "cycle").ownLedger()
 	task.Set("engaged", entries, then)
 	if a, b := agent.CountList("skip"), task.CountList("engaged"); a != 2 || b != 2 {
 		t.Fatalf("before the pass both count the expired entry: %d %d", a, b)

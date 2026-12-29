@@ -31,6 +31,7 @@ import (
 	"fmt"
 	"net/url"
 	"strings"
+	"sync"
 	"time"
 
 	. "github.com/cmcoffee/gohort/core"
@@ -41,13 +42,14 @@ import (
 )
 
 // ledgerScope is one scope's entries: the store and namespace they live at,
-// and the zone of the person they are kept for, which an expiry is read and
-// shown in.
+// the zone of the person they are kept for, which an expiry is read and shown
+// in, and the scheduled task a run writing through it belongs to, which each
+// entry it sets records (From).
 type ledgerScope struct {
 	db   Database
 	ns   string
-	task bool
 	loc  *time.Location
+	from string
 }
 
 // zone is the scope's person's zone, or the server's when it has none.
@@ -79,9 +81,56 @@ func (s ledgerScope) live() bool { return s.db != nil && strings.TrimSpace(s.ns)
 // store is the scope as the store's calls take it.
 func (s ledgerScope) store() notes.LedgerScope { return notes.LedgerScope{DB: s.db, NS: s.ns} }
 
-// ledger is a task's entries, at its notes' namespace beside its records.
+// ledger is the ledger a scheduled task's runs use: its agent's own, the one
+// the agent's chats use and its other tasks share, so what one task replied
+// to is what the others find. Each entry a run sets says which task set it.
+//
+// A task kept a ledger of its own until 0.9.1328, beside its records at its
+// notes' namespace; two tasks of one agent answering on one account could
+// not see each other's, and the same comment got a reply from each. What a
+// task kept there moves into the agent's the first time its ledger is
+// reached (absorbLedger), stamped with the task.
 func (t taskNotes) ledger() ledgerScope {
-	return ledgerScope{db: RootDB, ns: t.ns, task: true, loc: ownerZone(t.owner)}
+	s := ledgerScope{loc: ownerZone(t.owner), from: t.name}
+	if t.agent == "" || strings.TrimSpace(t.owner) == "" || orchestrateBaseDB == nil {
+		return s
+	}
+	s.db, s.ns = UserDB(orchestrateBaseDB, t.owner), factsNamespace(t.agent)
+	t.absorbLedger(s)
+	return s
+}
+
+// ownLedger is where a task kept its ledger before its agent's took over:
+// beside its records, at its notes' namespace. Read only to move what is
+// there, and dropped with the task in case it never was.
+func (t taskNotes) ownLedger() notes.LedgerScope {
+	return notes.LedgerScope{DB: RootDB, NS: t.ns}
+}
+
+// ledgersAbsorbed are the task namespaces whose own ledgers this process has
+// already moved (or found empty), so a task's ledger is looked for once, not
+// on every reach.
+var ledgersAbsorbed sync.Map
+
+// absorbLedger moves what the task kept in a ledger of its own into into, its
+// agent's, once.
+func (t taskNotes) absorbLedger(into ledgerScope) {
+	if RootDB == nil || t.ns == "" {
+		return
+	}
+	if _, done := ledgersAbsorbed.LoadOrStore(t.ns, true); done {
+		return
+	}
+	own := t.ownLedger()
+	if len(own.Lists()) == 0 {
+		return
+	}
+	n, err := into.store().Absorb(own, t.name, time.Now())
+	if err != nil {
+		Log("[ledger] task %q: moved %d entries into agent %s's ledger; %v", t.name, n, t.agent, err)
+		return
+	}
+	Log("[ledger] task %q: moved %d entries into agent %s's ledger", t.name, n, t.agent)
 }
 
 // ownerZone is a person's zone, or nil (the server's) for no one.
@@ -106,10 +155,7 @@ const ledgerExpiresHelp = notes.ExpiryHelp + "; omit to keep until removed. An e
 
 // ledgerToolDef is the ledger tool bound to scope.
 func ledgerToolDef(scope ledgerScope) AgentToolDef {
-	whose := "your own, kept until you or the owner remove them"
-	if scope.task {
-		whose = "THIS SCHEDULED TASK's, read by every run of it and deleted with the task"
-	}
+	whose := "your own, shared by your chats and scheduled tasks, kept until you or the owner remove them"
 	return AgentToolDef{
 		Tool: Tool{
 			Name:        "ledger",
@@ -221,7 +267,10 @@ func (s ledgerScope) set(ctx context.Context, list string, entries []notes.Ledge
 		session = sess.ChatSessionID
 	}
 	for i := range entries {
-		entries[i].By, entries[i].Session = by, session
+		entries[i].By, entries[i].Session, entries[i].From = by, session, ""
+		if by == "" {
+			entries[i].From = s.from
+		}
 	}
 	dropped, err := s.store().Set(list, entries, now)
 	if err != nil {
@@ -277,9 +326,12 @@ func (s ledgerScope) valueLine(e notes.LedgerEntry) string {
 	if v == "" {
 		v = "(no value)"
 	}
-	when := "set " + e.Set.Local().Format("2006-01-02 15:04")
-	if e.By == notes.LedgerByPerson {
-		when = "set by the owner " + e.Set.Local().Format("2006-01-02 15:04")
+	when := "set " + e.Set.In(s.zone()).Format("2006-01-02 15:04")
+	switch {
+	case e.By == notes.LedgerByPerson:
+		when = "set by the owner " + e.Set.In(s.zone()).Format("2006-01-02 15:04")
+	case e.From != "":
+		when += " by " + e.From
 	}
 	if !e.Expires.IsZero() {
 		when += ", until " + s.shown(e.Expires)
@@ -367,12 +419,13 @@ func ledgerSummary(lists []notes.LedgerList, whose string) string {
 }
 
 // introspectLedger is introspect's line on the entries this run's ledger
-// reaches: a fire's are its task's, any other run's the agent's own. Counts
-// and list names only; the entries are the ledger tool's to read.
+// reaches: the agent's own, which a fire reaches through its task (so what
+// the task kept on its own has moved in). Counts and list names only; the
+// entries are the ledger tool's to read.
 func (t *chatTurn) introspectLedger() string {
-	scope, label := t.agentLedger(), "Ledger (your own exact entries by key, in lists, via ledger)"
-	if tn := taskNotesFromContext(t.ctx); tn.live() {
-		scope, label = tn.ledger(), "Ledger for this scheduled task (exact entries by key, in lists, via ledger, deleted with the task)"
+	scope, label := t.agentLedger(), "Ledger (your own exact entries by key, in lists, via ledger; shared by your chats and scheduled tasks)"
+	if tn := taskNotesFromContext(t.ctx); tn.live() && tn.agent == t.agent.ID {
+		scope = tn.ledger()
 	}
 	lists := scope.store().Lists()
 	if len(lists) == 0 {
@@ -409,7 +462,8 @@ type ledgerAt struct {
 // 404 for a scope that is not the caller's).
 type ledgerResolver func(c *jsonapi.Call) (ledgerAt, error)
 
-// taskLedgerAt is the caller's task's ledger, by ?kind= and ?id=.
+// taskLedgerAt is the ledger the caller's task, by ?kind= and ?id=, uses: its
+// agent's, the same one the agent's Memory pane opens.
 func taskLedgerAt(c *jsonapi.Call) (ledgerAt, error) {
 	q := c.R.URL.Query()
 	tn, found := taskNotesFor(c.User, q.Get("kind"), q.Get("id"))
@@ -417,7 +471,11 @@ func taskLedgerAt(c *jsonapi.Call) (ledgerAt, error) {
 		return ledgerAt{}, errNotFound
 	}
 	v := url.Values{"kind": {q.Get("kind")}, "id": {q.Get("id")}}
-	return ledgerAt{scope: tn.ledger(), title: "this task", base: "api/console/ledger?" + v.Encode()}, nil
+	title := "this task's agent"
+	if a, ok := loadAgent(UserDB(orchestrateBaseDB, c.User), tn.agent); ok && strings.TrimSpace(a.Name) != "" {
+		title = a.Name
+	}
+	return ledgerAt{scope: tn.ledger(), title: title, base: "api/console/ledger?" + v.Encode()}, nil
 }
 
 // agentLedgerAt is the caller's own ledger of the agent the path names,
@@ -479,8 +537,11 @@ func (T *OrchestrateApp) ledgerRoutes(prefix string, at ledgerResolver) {
 		rows := make([]ledgerRow, 0, len(page))
 		for _, e := range page {
 			by := "the agent"
-			if e.By == notes.LedgerByPerson {
+			switch {
+			case e.By == notes.LedgerByPerson:
 				by = "you"
+			case e.From != "":
+				by = "the agent, in " + e.From
 			}
 			until := ""
 			if !e.Expires.IsZero() {
@@ -593,10 +654,7 @@ func ledgerPanel(a ledgerAt) map[string]any {
 	// entry's, filled per row.
 	entries := ledgerPath(a.base, "", "list={list}")
 	entry := ledgerPath(a.base, "/entry", "list={list}&key={key}")
-	whose := "What this task's runs have kept in the ledger, in lists, looked up by key. Every run of it reads these; they are deleted with the task."
-	if !a.scope.task {
-		whose = "What this agent has kept for itself in the ledger, in lists, looked up by key. Kept until removed."
-	}
+	whose := "What this agent has kept in the ledger, in lists, looked up by key: shared by its chats and scheduled tasks, kept until removed."
 	expires := ui.FormField{Field: "expires", Label: "Expires", Placeholder: "When it stops counting: a span or a date; empty for never"}
 	key := ui.FormField{Field: "key", Label: "Key", Placeholder: "The id the agent checks for"}
 	value := ui.FormField{Field: "value", Label: "Value", Placeholder: "A few words about it"}

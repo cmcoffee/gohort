@@ -91,6 +91,11 @@ type LedgerEntry struct {
 	By string `json:"by,omitempty"`
 	// Session is the conversation of the run that set it, when it had one.
 	Session string `json:"session,omitempty"`
+	// From is the scheduled task whose run set it; empty for a chat or the
+	// owner. An agent's tasks share its ledger, so this is how an entry
+	// says which of them wrote it. It is not part of the key: an entry one
+	// task set counts for every other.
+	From string `json:"from,omitempty"`
 }
 
 // expired reports whether e no longer counts at now.
@@ -485,6 +490,54 @@ func (s LedgerScope) DropList(list string) {
 	if l, err := LedgerListName(list); err == nil && s.live() {
 		s.DB.Drop(s.table(l))
 	}
+}
+
+// Absorb moves every live entry of from into s, list by list, keeping when
+// each was set, and says how many it moved. An entry s already holds under the
+// same key, set later, stays as it is. stamp fills From on an entry that has
+// none and was not the owner's. A list that would pass s's list cap stays in
+// from and is named in the error; every other list is emptied from from, so
+// calling it again finishes the rest. A list over its entry cap keeps its
+// newest.
+func (s LedgerScope) Absorb(from LedgerScope, stamp string, now time.Time) (int, error) {
+	if !s.live() || !from.live() {
+		return 0, nil
+	}
+	moved := 0
+	var left []string
+	for _, l := range from.Lists() {
+		src, dst := from.table(l.Name), s.table(l.Name)
+		if len(s.DB.Keys(dst)) == 0 && len(s.Lists()) >= LedgerListCap {
+			left = append(left, l.Name)
+			continue
+		}
+		for _, k := range from.DB.Keys(src) {
+			var e LedgerEntry
+			if !from.DB.Get(src, k, &e) || e.expired(now) {
+				continue
+			}
+			var have LedgerEntry
+			if s.DB.Get(dst, k, &have) && have.Set.After(e.Set) {
+				continue
+			}
+			if e.From == "" && e.By != LedgerByPerson {
+				e.From = stamp
+			}
+			e.Key = k
+			s.DB.Set(dst, k, e)
+			moved++
+		}
+		if over := len(s.DB.Keys(dst)) - LedgerCap; over > 0 {
+			for _, old := range oldestLedger(s.DB, dst, nil, over, now) {
+				s.DB.Unset(dst, old)
+			}
+		}
+		from.DB.Drop(src)
+	}
+	if len(left) > 0 {
+		return moved, fmt.Errorf("lists %s were left where they were: %d lists is the most a scope keeps", strings.Join(left, ", "), LedgerListCap)
+	}
+	return moved, nil
 }
 
 // Drop deletes every list of the scope, where its task is deleted.

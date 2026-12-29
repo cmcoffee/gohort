@@ -956,6 +956,9 @@ print("New stable: " + new[0] if new else "SKIP")`
 // edit with part="notes" changes the notes, held to their cap.
 func TestAnAgentReadsAndTidiesAScheduledRunsNotes(t *testing.T) {
 	linkTestSetup(t)
+	prevBase := orchestrateBaseDB
+	orchestrateBaseDB = RootDB
+	t.Cleanup(func() { orchestrateBaseDB = prevBase })
 	sa := StandingAgent{Name: "engagement cycle", Owner: "u", AgentID: "a1", Mission: "Reply to callouts."}
 	SaveStandingAgent(RootDB, sa)
 	SaveStandingAgent(RootDB, StandingAgent{Name: "theirs", Owner: "u", AgentID: "b2", Mission: "not yours"})

@@ -1501,7 +1501,7 @@ func scheduleNotesShown(tn taskNotes) string {
 		out = fmt.Sprintf("\n\nIts notes, what its runs keep for the next, in full (%s of %s characters; change them with edit and part=\"notes\"):\n\n%s",
 			notes.Thousands(len([]rune(text))), notes.Thousands(tn.cap()), text)
 	}
-	if said := ledgerSummary(tn.ledger().store().Lists(), "its runs have"); said != "" {
+	if said := ledgerSummary(tn.ledger().store().Lists(), "its agent, across its chats and scheduled tasks, has"); said != "" {
 		out += "\n\nIts ledger: " + said
 	}
 	return out

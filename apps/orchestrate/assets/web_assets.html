@@ -7805,17 +7805,18 @@
               });
               notesSec.appendChild(edit);
             }
-            // Its ledger, beside its notes: what it holds, and the editor
-            // (ledger.go declares it; this only opens it).
+            // Its agent's ledger, which its runs use, beside its notes: what
+            // it holds, and the editor (ledger.go declares it; this only
+            // opens it).
             if (d.ledger) {
               var ledgerSec = section('Ledger');
               line(ledgerSec, 'orch-view-help', d.ledger.summary
-                || 'Nothing in the ledger yet. Its runs keep exact entries here, in lists: items handled, ids to skip.');
+                || 'Nothing in the ledger yet. Its runs keep exact entries in its agent\'s ledger, in lists, shared with its other tasks: items handled, ids to skip.');
               var openLedger = document.createElement('button');
               openLedger.type = 'button';
               openLedger.className = 'ui-row-btn';
               openLedger.textContent = 'Open ledger';
-              openLedger.title = 'Read, correct, add to or clear what its runs have kept';
+              openLedger.title = 'Read, correct, add to or clear what its agent has kept';
               openLedger.addEventListener('click', function() { openLedgerPanel(d.ledger.panel); });
               ledgerSec.appendChild(openLedger);
             }

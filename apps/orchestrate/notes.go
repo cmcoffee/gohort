@@ -155,7 +155,8 @@ type notesCopy struct {
 	// ledger, where set, is said when a write is refused over the limit and
 	// its largest section is a list of items named by id (notes.LedgerSection):
 	// where such a list goes instead, with %q for the section. Set only where
-	// that place is beside the notes, a task's ledger (ledger.go).
+	// that place comes with the notes: a task's runs get the ledger tool
+	// beside update_notes (ledger.go).
 	ledger string
 }
 

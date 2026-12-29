@@ -117,10 +117,10 @@ func schedulerViewFor(user, kind, id string) (map[string]any, bool) {
 			notes["updated"] = n.UpdatedAt.In(loc).Format("Jan 2 3:04 PM")
 		}
 		out["notes"] = notes
-		// Its ledger comes with its notes: what it holds, and where the
-		// editor's panel is (ledger.go).
+		// Its agent's ledger, which its runs use: what it holds, and where
+		// the editor's panel is (ledger.go).
 		out["ledger"] = map[string]any{
-			"summary": ledgerSummary(tn.ledger().store().Lists(), "its runs have"),
+			"summary": ledgerSummary(tn.ledger().store().Lists(), "its agent, across its chats and scheduled tasks, has"),
 			"panel":   "api/console/ledger/panel?" + url.Values{"kind": {kind}, "id": {id}}.Encode(),
 		}
 	}

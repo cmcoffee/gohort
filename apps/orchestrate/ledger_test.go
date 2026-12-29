@@ -13,12 +13,32 @@ import (
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
-// A scheduled run's ledger is the TASK's, beside its notes: what one run sets
-// the next finds, the run's prompt says what lists it holds, and the entries
-// end with the task.
-func TestATaskKeepsItsLedgerBesideItsNotes(t *testing.T) {
-	root := pinRootDB(t)
-	tn := newTaskNotes(notes.TaskSurfaceStanding, "dale", "engage")
+// pinLedgerStores pins the stores a task's ledger reaches, the root store its
+// records live in (and any ledger of its own from before 0.9.1328) and the
+// user stores its agent's lives in, and forgets which tasks' own ledgers this
+// process has moved, so each test starts clean.
+func pinLedgerStores(t *testing.T) Database {
+	t.Helper()
+	root := &DBase{Store: kvlite.MemStore()}
+	prevRoot, prevBase := RootDB, orchestrateBaseDB
+	RootDB, orchestrateBaseDB = root, root
+	t.Cleanup(func() { RootDB, orchestrateBaseDB = prevRoot, prevBase })
+	ledgersAbsorbed.Range(func(k, _ any) bool { ledgersAbsorbed.Delete(k); return true })
+	return root
+}
+
+// taskOf is a scheduled run called name, owned by owner and run by agent.
+func taskOf(owner, name, agent string) taskNotes {
+	return standingTaskNotes(StandingAgent{Owner: owner, Name: name, AgentID: agent})
+}
+
+// A scheduled run's ledger is its AGENT's: what one run sets the next finds,
+// and so does every other task of that agent and its chats; the run's prompt
+// says what lists it holds; each entry says which task set it; and the
+// entries outlive the task, since its agent's other tasks still read them.
+func TestATaskRunsWithItsAgentsLedger(t *testing.T) {
+	root := pinLedgerStores(t)
+	tn := taskOf("dale", "engage", "relay")
 	tools := tn.tool()
 	if len(tools) != 2 || tools[0].Tool.Name != "update_notes" || tools[1].Tool.Name != "ledger" {
 		t.Fatalf("a fire's notes tools: %v", ledgerToolNames(tools))
@@ -53,12 +73,51 @@ func TestATaskKeepsItsLedgerBesideItsNotes(t *testing.T) {
 	if out, _ := ledger(t.Context(), map[string]any{"action": "check", "list": "skip", "keys": []any{"post:11"}}); !strings.Contains(out, "4 tries (set ") || strings.Contains(out, "until") {
 		t.Errorf("setting again without expires keeps no expiry: %q", out)
 	}
-	if n := (ledgerScope{db: root, ns: factsNamespace("engage")}).store().Count(); n != 0 {
-		t.Errorf("a task's entries reached an agent's: %d", n)
+	agent := ledgerScope{db: UserDB(root, "dale"), ns: factsNamespace("relay")}.store()
+	if e := agent.Check("replied", []string{"post:12"}, time.Now())["post:12"]; e.From != "engage" {
+		t.Errorf("the entry is not in the agent's ledger, saying its task: %+v", e)
+	}
+	// Another task of the same agent finds it; another agent's does not.
+	follow := taskOf("dale", "follow-up", "relay").tool()[1].Handler
+	if out, _ := follow(t.Context(), map[string]any{"action": "check", "list": "replied", "keys": []any{"post:12"}}); !strings.HasPrefix(out, "1 of 1 in replied:\npost:12 = replied (set ") || !strings.Contains(out, " by engage)") {
+		t.Errorf("the agent's other task: %q", out)
+	}
+	other := taskOf("dale", "digest", "someone-else").tool()[1].Handler
+	if out, _ := other(t.Context(), map[string]any{"action": "check", "list": "replied", "keys": []any{"post:12"}}); !strings.HasPrefix(out, "0 of 1") {
+		t.Errorf("another agent's task read this agent's ledger: %q", out)
 	}
 	tn.drop()
-	if n := tn.ledger().store().Count(); n != 0 {
-		t.Errorf("the entries outlived the task: %d", n)
+	if n := agent.Count(); n != 3 {
+		t.Errorf("deleting the task took its agent's entries with it: %d left", n)
+	}
+}
+
+// A task kept a ledger of its own until 0.9.1328. The first time its ledger
+// is reached, what it held moves into its agent's, stamped with the task,
+// and the task's own is emptied; a later reach finds nothing left to move.
+func TestATasksOwnLedgerMovesIntoItsAgentsOnce(t *testing.T) {
+	root := pinLedgerStores(t)
+	tn := taskOf("dale", "engagement cycle", "relay")
+	then := time.Now().Add(-time.Hour)
+	tn.ownLedger().Set("engaged", []notes.LedgerEntry{{Key: "post:1", Value: "replied"}, {Key: "post:2"}}, then)
+	tn.ownLedger().Set("unsorted", []notes.LedgerEntry{{Key: "comment:9"}}, then)
+
+	lists := tn.ledger().store().Lists()
+	if fmt.Sprint(lists) != "[{engaged 2} {unsorted 1}]" {
+		t.Fatalf("the agent's ledger after the move: %v", lists)
+	}
+	e := (ledgerScope{db: UserDB(root, "dale"), ns: factsNamespace("relay")}).store().Check("engaged", []string{"post:1"}, time.Now())["post:1"]
+	if e.From != "engagement cycle" || e.Set.Sub(then).Abs() > time.Second {
+		t.Errorf("a moved entry should say its task and keep when it was set: %+v", e)
+	}
+	if left := tn.ownLedger().Lists(); len(left) != 0 {
+		t.Errorf("the task's own ledger was not emptied: %v", left)
+	}
+	// Written to the old place again (it never is), a later reach in this
+	// process does not look again.
+	tn.ownLedger().Set("late", []notes.LedgerEntry{{Key: "x"}}, time.Now())
+	if got := tn.ledger().store().CountList("late"); got != 0 {
+		t.Errorf("the move ran twice: %d", got)
 	}
 }
 
@@ -66,8 +125,8 @@ func TestATaskKeepsItsLedgerBesideItsNotes(t *testing.T) {
 // refused with the lists there are, and a bad name is refused rather than read
 // as an empty list. The entries set before lists are the list unsorted.
 func TestEveryLedgerCallNamesAList(t *testing.T) {
-	pinRootDB(t)
-	tn := newTaskNotes(notes.TaskSurfaceStanding, "dale", "lists")
+	pinLedgerStores(t)
+	tn := taskOf("dale", "lists", "relay")
 	ledger := tn.tool()[1].Handler
 	if _, err := ledger(t.Context(), map[string]any{"action": "set", "key": "a"}); err == nil || !strings.HasPrefix(err.Error(), "a list is required") || strings.Contains(err.Error(), "The lists there are") {
 		t.Errorf("a set with no list, none there yet: %v", err)
@@ -80,8 +139,9 @@ func TestEveryLedgerCallNamesAList(t *testing.T) {
 		t.Error("a bad list name was read as an empty list")
 	}
 	// What a scope held before lists is in its first table.
-	notes.LedgerScope{DB: RootDB, NS: tn.ns}.Set("unsorted", []notes.LedgerEntry{{Key: "old"}}, time.Now())
-	if !RootDB.Get(notes.LedgerTable(tn.ns), "old", new(notes.LedgerEntry)) {
+	scope := tn.ledger()
+	scope.store().Set("unsorted", []notes.LedgerEntry{{Key: "old"}}, time.Now())
+	if !scope.db.Get(notes.LedgerTable(scope.ns), "old", new(notes.LedgerEntry)) {
 		t.Fatal("unsorted is not the first table")
 	}
 	if out, _ := ledger(t.Context(), map[string]any{"action": "check", "list": "unsorted", "keys": []any{"old"}}); !strings.HasPrefix(out, "1 of 1 in unsorted") {
@@ -92,8 +152,8 @@ func TestEveryLedgerCallNamesAList(t *testing.T) {
 // An expiry on the call applies to every entry without its own; a bad one
 // refuses the whole set.
 func TestTheLedgerReadsExpiry(t *testing.T) {
-	pinRootDB(t)
-	tn := newTaskNotes(notes.TaskSurfaceStanding, "dale", "exp")
+	pinLedgerStores(t)
+	tn := taskOf("dale", "exp", "relay")
 	ledger := tn.tool()[1].Handler
 	if _, err := ledger(t.Context(), map[string]any{"action": "set", "list": "skip", "expires": "24h", "entries": []any{
 		map[string]any{"key": "a"},
@@ -119,8 +179,8 @@ func TestTheLedgerReadsExpiry(t *testing.T) {
 // A refused write says why and keeps nothing; an unknown action names the
 // four there are.
 func TestTheLedgerSaysWhatItRefused(t *testing.T) {
-	pinRootDB(t)
-	ledger := newTaskNotes(notes.TaskSurfaceMonitor, "dale", "pr-12").tool()[1].Handler
+	pinLedgerStores(t)
+	ledger := monitorTaskNotes(EventMonitor{Owner: "dale", Name: "pr-12", WakeAgent: "relay"}).tool()[1].Handler
 	if _, err := ledger(t.Context(), map[string]any{"action": "set", "list": "docs", "key": "doc", "value": strings.Repeat("v", notes.LedgerValueCap+1)}); err == nil || !strings.HasPrefix(err.Error(), "not saved: ") {
 		t.Errorf("an over-long value: %v", err)
 	}
@@ -132,9 +192,10 @@ func TestTheLedgerSaysWhatItRefused(t *testing.T) {
 	}
 }
 
-// Any other run gets the agent's own ledger, in its memory store; a fire and
-// a sub-agent inside one get none, so no errand writes another's ledger. An
-// entry the owner set says so.
+// Any other run gets the agent's own ledger, in its memory store, behind
+// load_tool; a fire reaches the same ledger through its task's tools, so it
+// gets no second one, and a sub-agent inside a fire gets none, so no errand
+// writes another's ledger. An entry the owner set says so.
 func TestAnAgentsOwnLedgerIsNotOnAFire(t *testing.T) {
 	pinRootDB(t)
 	udb := &DBase{Store: kvlite.MemStore()}
@@ -187,8 +248,9 @@ func TestTheLedgerReadsWholeInTheLoadIndex(t *testing.T) {
 	}
 }
 
-// The owner reads, adds to, corrects and clears what a task and an agent have
-// kept, through one editor; a write by hand says so; nobody else reaches it.
+// The owner reads, adds to, corrects and clears what an agent has kept, from
+// its Memory pane or from any of its scheduled tasks, which open the same
+// ledger; a write by hand says so; nobody else reaches it.
 func TestTheOwnerEditsTheLedger(t *testing.T) {
 	root := &DBase{Store: kvlite.MemStore()}
 	prevRoot, prevBase := RootDB, orchestrateBaseDB
@@ -238,7 +300,7 @@ func TestTheOwnerEditsTheLedger(t *testing.T) {
 	if code, out := do("alice", "GET", at("/lists", ""), ""); code != 200 || out != `[{"value":"replied","label":"replied (2 of 2,000)"},{"value":"skip","label":"skip (1 of 2,000)"}]`+"\n" {
 		t.Errorf("lists: %d %q", code, out)
 	}
-	if code, out := do("alice", "GET", at("/panel", ""), ""); code != 200 || !strings.Contains(out, `"title":"Ledger: this task"`) || !strings.Contains(out, `"type":"select_view"`) || !strings.Contains(out, `"options_source":"api/console/ledger/lists?id=nightly\u0026kind=standing"`) || !strings.Contains(out, `api/console/ledger?id=nightly\u0026kind=standing\u0026list={list}`) {
+	if code, out := do("alice", "GET", at("/panel", ""), ""); code != 200 || !strings.Contains(out, `"title":"Ledger: Ada"`) || !strings.Contains(out, `"type":"select_view"`) || !strings.Contains(out, `"options_source":"api/console/ledger/lists?id=nightly\u0026kind=standing"`) || !strings.Contains(out, `api/console/ledger?id=nightly\u0026kind=standing\u0026list={list}`) {
 		t.Errorf("panel: %d %s", code, out)
 	}
 	if code, _ := do("bob", "GET", at("/lists", ""), ""); code != 404 {
@@ -248,10 +310,13 @@ func TestTheOwnerEditsTheLedger(t *testing.T) {
 		t.Errorf("another user wrote alice's task: %d", code)
 	}
 	view, _ := schedulerViewFor("alice", schedKindStanding, "nightly")
-	if lg, _ := view["ledger"].(map[string]any); lg == nil || lg["summary"] != "3 entries its runs have kept in the ledger, looked up by key: replied 2, skip 1." || lg["panel"] != "api/console/ledger/panel?id=nightly&kind=standing" {
+	if lg, _ := view["ledger"].(map[string]any); lg == nil || lg["summary"] != "3 entries its agent, across its chats and scheduled tasks, has kept in the ledger, looked up by key: replied 2, skip 1." || lg["panel"] != "api/console/ledger/panel?id=nightly&kind=standing" {
 		t.Errorf("the View's ledger: %+v", view["ledger"])
 	}
-	taskScope := newTaskNotes(notes.TaskSurfaceStanding, "alice", "nightly").ledger().store()
+	taskScope := taskOf("alice", "nightly", "agent-a").ledger().store()
+	if e := taskScope.Check("skip", []string{"s1"}, time.Now())["s1"]; e.By != notes.LedgerByPerson || e.From != "" {
+		t.Errorf("an entry added by hand from a task's editor is the owner's, not the task's: %+v", e)
+	}
 	if code, _ := do("alice", "DELETE", at("/entry", "&list=replied&key=post:1"), ""); code != 200 || taskScope.CountList("replied") != 1 {
 		t.Errorf("delete: %d", code)
 	}
@@ -264,8 +329,8 @@ func TestTheOwnerEditsTheLedger(t *testing.T) {
 		t.Fatalf("agent add: %d %s", code, out)
 	}
 	agentScope := ledgerScope{db: udb, ns: factsNamespace("agent-a")}.store()
-	if n := agentScope.Count(); n != 1 {
-		t.Errorf("the agent's entry is not in its memory store: %d", n)
+	if fmt.Sprint(agentScope.Lists()) != "[{muted 1} {skip 1}]" {
+		t.Errorf("the agent's Memory pane and its task should open one ledger: %v", agentScope.Lists())
 	}
 	if code, out := do("alice", "GET", agent+"/panel", ""); code != 200 || !strings.Contains(out, `"title":"Ledger: Ada"`) || !strings.Contains(out, `api/agents/agent-a/ledger/entry?list={list}\u0026key={key}`) {
 		t.Errorf("agent panel: %d %s", code, out)
@@ -370,24 +435,25 @@ func TestALedgerSectionIsNotCondensedAround(t *testing.T) {
 }
 
 // introspect says what this run's ledger reaches, counts and list names
-// only: the agent's own on an ordinary run, the task's on a fire.
+// only: the agent's own, on an ordinary run and on a fire, where what its
+// task kept on its own has moved in.
 func TestIntrospectSaysWhatIsInTheLedger(t *testing.T) {
-	pinRootDB(t)
-	udb := &DBase{Store: kvlite.MemStore()}
+	root := pinLedgerStores(t)
+	udb := UserDB(root, "dale")
 	turn := &chatTurn{user: "dale", udb: udb, agent: AgentRecord{ID: "relay"}, ctx: context.Background()}
-	if got := turn.introspectLedger(); got != "- Ledger (your own exact entries by key, in lists, via ledger): nothing yet\n" {
+	if got := turn.introspectLedger(); got != "- Ledger (your own exact entries by key, in lists, via ledger; shared by your chats and scheduled tasks): nothing yet\n" {
 		t.Errorf("an empty ledger: %q", got)
 	}
 	turn.agentLedger().store().Set("muted", []notes.LedgerEntry{{Key: "chat:family", Value: "secret words"}}, time.Now())
 	turn.agentLedger().store().Set("unsorted", []notes.LedgerEntry{{Key: "a"}, {Key: "b"}}, time.Now())
-	if got := turn.introspectLedger(); got != "- Ledger (your own exact entries by key, in lists, via ledger): 3 in 2 lists: muted 1, unsorted 2\n" {
+	if got := turn.introspectLedger(); got != "- Ledger (your own exact entries by key, in lists, via ledger; shared by your chats and scheduled tasks): 3 in 2 lists: muted 1, unsorted 2\n" {
 		t.Errorf("the agent's own: %q", got)
 	}
-	tn := newTaskNotes(notes.TaskSurfaceStanding, "dale", "engage")
-	tn.ledger().store().Set("replied", []notes.LedgerEntry{{Key: "post:1"}}, time.Now())
+	tn := taskOf("dale", "engage", "relay")
+	tn.ownLedger().Set("replied", []notes.LedgerEntry{{Key: "post:1"}}, time.Now())
 	turn.ctx = withTaskNotes(context.Background(), tn)
 	got := turn.introspectLedger()
-	if got != "- Ledger for this scheduled task (exact entries by key, in lists, via ledger, deleted with the task): 1 in 1 list: replied 1\n" || strings.Contains(got, "secret") {
+	if got != "- Ledger (your own exact entries by key, in lists, via ledger; shared by your chats and scheduled tasks): 4 in 3 lists: muted 1, replied 1, unsorted 2\n" || strings.Contains(got, "secret") {
 		t.Errorf("on a fire: %q", got)
 	}
 }

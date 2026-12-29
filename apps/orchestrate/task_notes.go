@@ -39,6 +39,9 @@ type taskNotes struct {
 	// owner: whose task it is, whose zone its ledger reads and shows an
 	// expiry in.
 	owner string
+	// agent and name: the agent that runs it, whose ledger its runs use, and
+	// what it is called, which each entry they set records (ledger.go).
+	agent, name string
 	// group: the row is a link group's shared note (schedule_links.go), which
 	// every member reads and writes while it is linked.
 	group bool
@@ -116,8 +119,10 @@ func (t taskNotes) drop() {
 		return
 	}
 	SaveOperatingNotes(RootDB, t.ns, "")
-	// Its ledger ends with it too, by the same rule (ledger.go).
-	t.ledger().store().Drop()
+	// Its entries are its agent's and stay with the agent, where its other
+	// tasks still read them; only a ledger of its own from before that, never
+	// moved, ends with it (ledger.go).
+	t.ownLedger().Drop()
 }
 
 // --- the task in scope for a fire ------------------------------------------
@@ -191,14 +196,18 @@ func linkGroupNotes(owner, groupID string) taskNotes {
 // record's own primary key in RootDB and is not editable after creation. A
 // linked scheduled agent uses its group's shared note instead.
 func standingTaskNotes(sa StandingAgent) taskNotes {
+	t := newTaskNotes(notes.TaskSurfaceStanding, sa.Owner, sa.Name)
 	if sa.LinkGroup != "" {
-		return linkGroupNotes(sa.Owner, sa.LinkGroup)
+		t = linkGroupNotes(sa.Owner, sa.LinkGroup)
 	}
-	return newTaskNotes(notes.TaskSurfaceStanding, sa.Owner, sa.Name)
+	t.agent, t.name = sa.AgentID, sa.Name
+	return t
 }
 
 func monitorTaskNotes(m EventMonitor) taskNotes {
-	return newTaskNotes(notes.TaskSurfaceMonitor, m.Owner, m.Name)
+	t := newTaskNotes(notes.TaskSurfaceMonitor, m.Owner, m.Name)
+	t.agent, t.name = monitorWakeAgent(m), m.Name
+	return t
 }
 
 // recurringTaskNotes keys on the payload's own UID, NOT on the scheduler task
@@ -216,16 +225,20 @@ func monitorTaskNotes(m EventMonitor) taskNotes {
 // created in and its creation time. Stable for the same reason, and unique
 // unless two tasks were created in one session within the same second.
 func recurringTaskNotes(p orchUpdatePayload) taskNotes {
+	t := ownRecurringTaskNotes(p)
 	if p.LinkGroup != "" {
-		return linkGroupNotes(p.Username, p.LinkGroup)
+		t = linkGroupNotes(p.Username, p.LinkGroup)
+		t.agent, t.name = p.AgentID, recurringName(p)
 	}
-	return ownRecurringTaskNotes(p)
+	return t
 }
 
 // ownRecurringTaskNotes is the task's own row, linked or not: what is dropped
 // when the task ends (a group's shared note ends with the group).
 func ownRecurringTaskNotes(p orchUpdatePayload) taskNotes {
-	return newTaskNotes(notes.TaskSurfaceRecurring, p.Username, recurringTaskUID(p))
+	t := newTaskNotes(notes.TaskSurfaceRecurring, p.Username, recurringTaskUID(p))
+	t.agent, t.name = p.AgentID, recurringName(p)
+	return t
 }
 
 func recurringTaskUID(p orchUpdatePayload) string {
