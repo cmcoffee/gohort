@@ -164,6 +164,45 @@ type InboundMediaItem struct {
 	Kind   string // "image" | "video"
 	B64    string // base64-encoded bytes, ready to attach outbound
 	Sender string // display name of who sent it, for the manifest
+	// Handed is set on media another agent handed this run (agents run with
+	// attachments), not a contact's: it came to be passed on, so a send that
+	// leaves it behind is asked about (RegisterHandedMedia).
+	Handed bool
+}
+
+// RegisterHandedMedia is RegisterInboundMedia for media another agent handed
+// this run to pass on. The meme one agent made and handed another to post
+// went out as its caption alone: nothing asked about a picture that arrived
+// rather than one the agent made.
+func (s *ToolSession) RegisterHandedMedia(kind string, raw []byte, from string) string {
+	id := s.RegisterInboundMedia(kind, raw, from)
+	if id == "" {
+		return ""
+	}
+	s.mu.Lock()
+	for i := range s.InboundMedia {
+		if s.InboundMedia[i].ID == id {
+			s.InboundMedia[i].Handed = true
+		}
+	}
+	s.mu.Unlock()
+	return id
+}
+
+// HandedMedia is the media other agents handed this run, in the order handed.
+func (s *ToolSession) HandedMedia() []InboundMediaItem {
+	if s == nil {
+		return nil
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []InboundMediaItem
+	for _, m := range s.InboundMedia {
+		if m.Handed {
+			out = append(out, m)
+		}
+	}
+	return out
 }
 
 // RegisterInboundMedia records an inbound attachment and returns its assigned id

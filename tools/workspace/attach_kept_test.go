@@ -126,3 +126,26 @@ func TestARecentPictureIsSentByItsIdAndSaysWhatItShows(t *testing.T) {
 		t.Errorf("image#1 did not send the newest picture: %v", err)
 	}
 }
+
+// A media id that came in with this turn is not a file: attach says what it
+// is and where it goes, and sends nothing. Attached here it would ship with
+// the reply, back to whoever sent it.
+func TestAttachingAMediaIDSaysWhereItGoes(t *testing.T) {
+	SetImageDir(t.TempDir())
+	sess := &ToolSession{Username: "alice", AgentID: "relay", WorkspaceDir: t.TempDir()}
+	id := sess.RegisterHandedMedia("image", testPNGBytes(), "Wren")
+	_, err := AttachWorkspaceFile(sess, id, "", false)
+	if err == nil {
+		t.Fatal("a media id attached as a file")
+	}
+	want := `media#1 is a picture that came in with this turn, not a file in your workspace: to send it to a chat, put it in send_message attachments ["media#1"]`
+	if !strings.HasPrefix(err.Error(), want) {
+		t.Errorf("the attach error: %v", err)
+	}
+	if len(sess.Images) != 0 {
+		t.Error("the media was attached to the reply anyway")
+	}
+	if _, err := AttachWorkspaceFile(sess, "media#9", "", false); err == nil || strings.Contains(err.Error(), "came in with this turn") {
+		t.Errorf("an id that did not come in was explained as one that did: %v", err)
+	}
+}

@@ -483,13 +483,13 @@ func channelChatTools(sess *ToolSession, owner, agentID string, via ...string) [
 				// Only for another conversation: a reply where the person is
 				// carries the turn's own pictures already.
 				if len(images) == 0 && len(videos) == 0 && !isReplyToActiveInbound(sess, recip) {
-					if pic, ok := unsentPicture(sess); ok {
+					if id, what, ok := unsentPicture(sess); ok {
 						textOnlyMu.Lock()
 						asked := textOnlyOK[recip]
 						textOnlyOK[recip] = true
 						textOnlyMu.Unlock()
 						if !asked {
-							return "", fmt.Errorf("not sent yet: nothing is attached, and you made %s %s. If this message is meant to carry it, call send_message again with attachments [%q]. If it is text only, call again as it is and it goes", pic.ID, pictureAge(pic), pic.ID)
+							return "", fmt.Errorf("not sent yet: nothing is attached, and %s. If this message is meant to carry it, call send_message again with attachments [%q]. If it is text only, call again as it is and it goes", what, id)
 						}
 					}
 				}
@@ -729,21 +729,39 @@ func chFirst(ss ...string) string {
 	return ""
 }
 
-// unsentPicture is the newest picture the agent made in the last few minutes,
-// for a send that attaches nothing: a message announcing a picture went to
-// another chat as its caption alone, twice, while the picture sat in the turn
-// that rendered it. Asked about once per recipient per turn, never blocked.
-func unsentPicture(sess *ToolSession) (RecentImage, bool) {
+// unsentPicture is the picture a send that attaches nothing may be leaving
+// behind, by its id and a clause saying what it is: one another agent handed
+// this run to pass on, else the newest the agent made in the last few
+// minutes. A message announcing a picture went to another chat as its caption
+// alone, twice, while the picture sat in the turn that rendered it; and a
+// meme one agent made and handed another to post went out the same way, the
+// handed picture never asked about. Asked about once per recipient per turn,
+// never blocked.
+func unsentPicture(sess *ToolSession) (id, what string, ok bool) {
+	for _, m := range sess.HandedMedia() {
+		if m.Kind != "image" && m.Kind != "video" {
+			continue
+		}
+		from := strings.TrimSpace(m.Sender)
+		if from == "" {
+			from = "another agent"
+		}
+		what := "a picture"
+		if m.Kind == "video" {
+			what = "a clip"
+		}
+		return m.ID, fmt.Sprintf("%s handed you %s, %s, to pass on", from, m.ID, what), true
+	}
 	for _, r := range RecentImages(sess) {
 		if !r.Origin.AgentMade() || r.ID == "" {
 			continue
 		}
 		if !r.When.IsZero() && time.Since(r.When) <= unsentPictureWindow {
-			return r, true
+			return r.ID, "you made " + r.ID + " " + pictureAge(r), true
 		}
-		return RecentImage{}, false // newest first: the rest are older
+		return "", "", false // newest first: the rest are older
 	}
-	return RecentImage{}, false
+	return "", "", false
 }
 
 // unsentPictureWindow is how recent a picture must be to be asked about.

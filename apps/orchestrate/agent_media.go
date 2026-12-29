@@ -532,7 +532,7 @@ func handableFile(caller *ToolSession, ref string) (string, int64, bool) {
 func receiveHanded(sess *ToolSession, items []handedItem) {
 	for _, it := range items {
 		if it.kind != "file" {
-			sess.RegisterInboundMedia(it.kind, it.raw, it.from)
+			sess.RegisterHandedMedia(it.kind, it.raw, it.from)
 			continue
 		}
 		if err := receiveHandedFile(sess, it.path); err != nil {

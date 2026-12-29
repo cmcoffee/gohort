@@ -29,13 +29,37 @@ func TestAPictureTheAgentMadeIsAttachableByItsHandle(t *testing.T) {
 	if _, _, ok := resolveAttachmentRef(sess, theirs, true); ok {
 		t.Errorf("a person's photo became attachable by %s", theirs)
 	}
-	if pic, ok := unsentPicture(sess); !ok || pic.ID != mine {
-		t.Errorf("the fresh picture beside a text-only send: %+v %v", pic, ok)
+	if id, what, ok := unsentPicture(sess); !ok || id != mine || !strings.HasPrefix(what, "you made "+mine) {
+		t.Errorf("the fresh picture beside a text-only send: %q %q %v", id, what, ok)
 	}
 	only := &ToolSession{Username: "dale", AgentID: "other", WorkspaceDir: t.TempDir()}
 	RecordRecentImageStable(only, notePNG(t), "a photo someone sent", ImageFromUser)
-	if _, ok := unsentPicture(only); ok {
+	if _, _, ok := unsentPicture(only); ok {
 		t.Error("a person's photo was offered as the agent's unsent picture")
+	}
+}
+
+// A picture another agent handed this run to pass on is asked about when the
+// send carries nothing, ahead of one the agent made; a photo a contact sent
+// is not, since passing that on is the agent's choice, not its errand.
+func TestAHandedPictureLeftBehindIsAskedAbout(t *testing.T) {
+	SetImageDir(t.TempDir())
+	sess := &ToolSession{Username: "dale", AgentID: "relay", WorkspaceDir: t.TempDir()}
+	sess.RegisterInboundMedia("image", notePNG(t), "Henry")
+	if _, _, ok := unsentPicture(sess); ok {
+		t.Error("a contact's photo was asked about as one to pass on")
+	}
+	receiveHanded(sess, []handedItem{{kind: "image", raw: notePNG(t), was: "meme.png", from: "Wren"}})
+	_, made := RecordRecentImageStable(sess, notePNG(t), "edited: a poster", ImageFromEdited)
+	id, what, ok := unsentPicture(sess)
+	if !ok || id != "media#2" || what != "Wren handed you media#2, a picture, to pass on" {
+		t.Errorf("the handed picture beside a text-only send: %q %q %v (made %s)", id, what, ok, made)
+	}
+	if _, kind, ok := resolveAttachmentRef(sess, id, true); !ok || kind != "image" {
+		t.Errorf("the id the ask names does not attach: %s", id)
+	}
+	if got := sess.HandedMedia(); len(got) != 1 || got[0].ID != "media#2" || got[0].Sender != "Wren" {
+		t.Errorf("handed media: %+v", got)
 	}
 }
 

@@ -1002,6 +1002,18 @@ func AttachWorkspaceFile(sess *ToolSession, relPath, displayName string, cleanup
 	if data, ok := ResolveRecentImage(sess, relPath); ok && len(data) > 0 {
 		return attachBytes(sess, data, keptDisplayName(relPath, displayName)) + pictureShows(sess, data), nil
 	}
+	// An id for media that came in with this turn (media#1), not a file. Not
+	// attached here: attach ships with the reply, and the reply goes back where
+	// the media came from, so a contact's photo would be posted straight back to
+	// them. Passing it on is send_message's, and the bare "stat media#1: no
+	// such file" this used to say sent a meme handed over to post out as its
+	// caption alone.
+	if _, kind, ok := sess.ResolveInboundMedia(relPath); ok {
+		if kind == "" {
+			kind = "image"
+		}
+		return "", fmt.Errorf("%s is %s that came in with this turn, not a file in your workspace: to send it to a chat, put it in send_message attachments [%q]. attach only delivers workspace files with your reply", relPath, mediaKindWords(kind), relPath)
+	}
 	// The agent's own workspace, and nowhere else: a file another agent holds
 	// is not this one's to send (core/workspace_agent.go).
 	abs, err := ResolveWorkspacePath(sess.WorkspaceDir, relPath)
@@ -1743,4 +1755,12 @@ func folderContents(dir string) string {
 		all = all[:10]
 	}
 	return strings.Join(all, ", ") + more
+}
+
+// mediaKindWords is an inbound media kind as words: "a picture", "a clip".
+func mediaKindWords(kind string) string {
+	if kind == "video" {
+		return "a clip"
+	}
+	return "a picture"
 }
