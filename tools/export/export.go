@@ -45,6 +45,8 @@ var allowedInterps = map[string]bool{"python3": true, "node": true}
 func init() {
 	gt := NewGroupedTool("export",
 		"Generate a downloadable document (PDF, Excel .xlsx, Word .docx, PowerPoint .pptx, or a format you define) from structured data and deliver it to the user. Use when the user asks for a file/report/spreadsheet/deck they can download: not for showing content inline in chat.")
+	// Its actions are described in this code: a judge may read a call by them.
+	gt.SetFrameworkWords(true)
 
 	gt.AddAction("formats", &GroupedToolAction{
 		Description: "List the available export formats (built-in + any you've defined) with the data shape each expects. Call this FIRST if you're unsure which format to use or how to shape the `data` payload.",

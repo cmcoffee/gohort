@@ -30,6 +30,8 @@ import (
 func collectionsListTool() ChatTool {
 	gt := NewGroupedTool("collections",
 		"Manage the user's Document Collections so you can wire them into agents (attached_collections=[...]). Actions: list, get, create (mint an empty collection), update (patch name or description, or say which of the user's agents may submit documents to it), docs (list ingested documents), add_url (ingest one URL into the corpus), add_file (ingest a file from your workspace, such as a PDF a tool saved), add_text (ingest text you have (markdown or JSON) as one titled document; same title replaces), remove_doc (drop one document). Use add_url to pull a known authoritative source (a statute's full-text page) into a collection, add_text to save material the user gave you or you drafted WITH the user's say-so, and remove_doc to prune noise; for filling a collection from the web on a topic, its plan on the Knowledge page (Run now) is the better path.")
+	// Its actions are described in this code: a judge may read a call by them.
+	gt.SetFrameworkWords(true)
 
 	gt.AddAction("list", &GroupedToolAction{
 		Description: "List every collection the user can attach: their own, ones colleagues shared with them, and the deployment's. Returns [{id, name, access, description, documents, chunks}] sorted by most-recently-updated; access is \"yours\", \"shared by <owner>\" or \"everyone\". Names are not unique across owners: an entry with name_also_used set shares its name with the listed others, so pick by access and id, and when the user named a collection without saying whose, ask which one. Use this when the user names a collection by display name and you need its ID to pass to attached_collections, or when surveying what corpus material exists for a new agent.",

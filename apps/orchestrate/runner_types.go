@@ -435,6 +435,10 @@ type chatTurn struct {
 	// every call. Present only for tools that declare per-action caps;
 	// absent means the whole tool is the unit of reach. See callIsOutbound.
 	outboundActions map[string]map[string]bool
+	// actionDescs is what each action of a wrapped tool does, in the
+	// framework's own words (Tool.ActionDescs), for the tainted-action
+	// judge to read a call by. Under scanMu.
+	actionDescs map[string]map[string]string
 	// taintBlocks counts actions stopped by that check, so the diagnostic can
 	// say whether the tightening did anything.
 	taintBlocks int

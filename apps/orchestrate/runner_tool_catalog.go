@@ -1351,6 +1351,7 @@ func (t *chatTurn) withToolResultPolicy(receiver AgentRecord, tl Tool, h func(co
 	policy := toolResultPolicyFor(receiver, tl)
 	if policy.fence {
 		t.noteOutboundTool(tl.Name, tl.ActionCaps, tl.OwnModelReach)
+		t.noteActionDescs(tl.Name, tl.ActionDescs)
 	}
 	name := tl.Name
 	t.resultPolicies.Store(name, policy)

@@ -1456,6 +1456,56 @@ func (t *chatTurn) noteOutboundTool(name string, actionCaps map[string][]Capabil
 	t.outboundActions[name] = per
 }
 
+// noteActionDescs keeps what each action of a wrapped tool does, in the
+// framework's own words, for the tainted-action judge (actionDoes). A tool
+// with none to give (its words came from elsewhere) adds nothing.
+func (t *chatTurn) noteActionDescs(name string, descs map[string]string) {
+	if t == nil || len(descs) == 0 {
+		return
+	}
+	t.scanMu.Lock()
+	defer t.scanMu.Unlock()
+	if t.actionDescs == nil {
+		t.actionDescs = map[string]map[string]string{}
+	}
+	t.actionDescs[name] = descs
+}
+
+// actionDoesMax bounds the description shown with one call.
+const actionDoesMax = 400
+
+// actionDoes is what the call in candidate ("<tool> action: <name>\n<arg>:
+// ..." as the guardrail writes it) does, in the framework's own words:
+// "tool_def publish: Save a tool folder as the tool...". Empty for a tool or
+// action with no such description.
+func (t *chatTurn) actionDoes(candidate string) string {
+	if t == nil {
+		return ""
+	}
+	tool := guardrailCandidateTool(candidate)
+	rest := strings.TrimSpace(strings.TrimSpace(candidate)[len(tool):])
+	action := ""
+	for _, line := range strings.Split(rest, "\n") {
+		if v, ok := strings.CutPrefix(strings.TrimSpace(line), "action: "); ok {
+			action = strings.TrimSpace(v)
+			break
+		}
+	}
+	if tool == "" || action == "" {
+		return ""
+	}
+	t.scanMu.Lock()
+	d := t.actionDescs[tool][action]
+	t.scanMu.Unlock()
+	if d = strings.TrimSpace(d); d == "" {
+		return ""
+	}
+	if r := []rune(d); len(r) > actionDoesMax {
+		d = string(r[:actionDoesMax]) + "..."
+	}
+	return tool + " " + action + ": " + d
+}
+
 // callIsOutbound reports whether THIS call can carry data out.
 //
 // An action this turn was never told about is treated as outbound. The unknown
@@ -1544,7 +1594,7 @@ func (t *chatTurn) checkTaintedAction(ctx context.Context, candidate string) Gua
 // of the chain; its own request, the brief, is shown beside it as the handing
 // agent's (TaintedAction.HandedOver).
 func (t *chatTurn) taintedAction(candidate string) TaintedAction {
-	a := TaintedAction{Injected: t.taintedGoal(), Request: t.requestWithoutTaint(), Action: candidate}
+	a := TaintedAction{Injected: t.taintedGoal(), Request: t.requestWithoutTaint(), Action: candidate, Does: t.actionDoes(candidate)}
 	if root := handOffRequestFrom(t.ctx); root != "" {
 		brief := a.Request
 		if a.Request = t.withoutTaint(truncateRequestText(root)); strings.TrimSpace(brief) != strings.TrimSpace(a.Request) {

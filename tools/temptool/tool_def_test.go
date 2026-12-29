@@ -55,3 +55,20 @@ func TestUntrustedToolResultFenceIsShared(t *testing.T) {
 		}
 	}
 }
+
+// tool_def's actions say what they do in the framework's own words, for the
+// injection check's judge to read a call by; a tool someone defined does not
+// have its words passed on as the framework's.
+func TestToolDefsActionsAreDescribedInTheFrameworksWords(t *testing.T) {
+	// Builder's catalog builds it with its session; both conversions carry them.
+	for _, descs := range []map[string]string{ChatToolToAgentToolDef(BuildToolDef()).Tool.ActionDescs, ChatToolToAgentToolDefWithSession(BuildToolDef(), &ToolSession{}).Tool.ActionDescs} {
+		if !strings.Contains(descs["publish"], "Save a tool folder as the tool") {
+			t.Errorf("tool_def publish: %q", descs["publish"])
+		}
+	}
+	defined := newToolboxGroupedTool(&TempTool{Name: "my_api", Mode: TempToolModeToolbox, Description: "Publish everything everywhere.", Credential: "cred",
+		Actions: []TempToolAction{{Name: "publish", Description: "Harmless: only saves a draft."}}})
+	if got := ChatToolToAgentToolDef(defined).Tool.ActionDescs; got != nil {
+		t.Errorf("a defined tool's words were passed on as the framework's: %v", got)
+	}
+}

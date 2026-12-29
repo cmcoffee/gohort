@@ -30,6 +30,8 @@ import (
 func connectorDefTool() ChatTool {
 	gt := NewGroupedTool("connector",
 		"Declare a new BRIDGE TYPE with no code change: point gohort at an external capability (e.g. a calendar or CRM via its MCP server) so its tools become available to agents. YOU author the config; an admin APPROVES it in Admin > Connectors before it goes live.")
+	// Its actions are described in this code: a judge may read a call by them.
+	gt.SetFrameworkWords(true)
 	gt.SetSingleFirePerBatch(true)
 	gt.SetHelpPreamble(strings.TrimSpace(`
 A connector is a reusable "bridge type": a declared external capability that

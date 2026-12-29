@@ -253,6 +253,12 @@ type Tool struct {
 	// CALL through it actually does.
 	ActionCaps map[string][]Capability `json:"-"`
 
+	// ActionDescs is what each action does in the framework's own words, for
+	// a tool built in this program's code (ChatToolActionDescs); nil for one
+	// whose words came from elsewhere. Read by the injection check's judge,
+	// never sent to a model as the tool's schema.
+	ActionDescs map[string]string `json:"-"`
+
 	// OwnModelReach names the calls whose only outside reach is the
 	// deployment's own inference endpoint — keyed by action, or by the
 	// tool's own name for a tool with no actions. See OwnModelReachTool.

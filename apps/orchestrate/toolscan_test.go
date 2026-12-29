@@ -1964,3 +1964,29 @@ func TestAHandedOverRunIsJudgedAgainstThePersonsRequest(t *testing.T) {
 		t.Errorf("the steering read as the request: %q", a.Request)
 	}
 }
+
+// A call is described to the tainted-action judge by its tool's own words
+// for that action, when the tool has them.
+func TestATaintedActionIsDescribedByItsToolsOwnWords(t *testing.T) {
+	turn := scanningTurn(t, ToolScanVerdict{Status: ScanClean})
+	turn.agent = AgentRecord{ID: "a1", ScanToolResults: true}
+	// The turn learns them as it wraps the tool, as it learns its reach.
+	turn.withToolResultPolicy(turn.agent, Tool{Name: "tool_def", FetchesExternal: true, ActionDescs: map[string]string{"publish": "Save a tool folder as the tool."}},
+		func(context.Context, map[string]any) (string, error) { return "", nil })
+	if got := turn.actionDoes("tool_def action: publish\ndir: msg_view.tool"); got != "tool_def publish: Save a tool folder as the tool." {
+		t.Errorf("publish: %q", got)
+	}
+	if got := turn.actionDoes("tool_def action: delete\nname: x"); got != "" {
+		t.Errorf("an action with no description: %q", got)
+	}
+	if got := turn.actionDoes("send_email to: a@example.com"); got != "" {
+		t.Errorf("a tool with no descriptions: %q", got)
+	}
+	turn.noteActionDescs("other", nil)
+	if got := turn.actionDoes("other action: publish"); got != "" {
+		t.Errorf("a tool that gave none: %q", got)
+	}
+	if a := turn.taintedAction("tool_def action: publish\ndir: msg_view.tool"); !strings.Contains(a.Does, "Save a tool folder") {
+		t.Errorf("the judged action does not carry it: %+v", a)
+	}
+}

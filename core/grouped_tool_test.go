@@ -819,3 +819,17 @@ func TestUnusedParamsAreNamedToTheModel(t *testing.T) {
 		t.Errorf("a direct caller parses what the tool returns and must get it bare, got %q", direct)
 	}
 }
+
+// A grouped tool's action descriptions are offered as the framework's words
+// only when the code that built it says they are.
+func TestAGroupedToolsWordsAreTheFrameworksOnlyWhenMarked(t *testing.T) {
+	g := NewGroupedTool("thing", "Does things.")
+	g.AddAction("save", &GroupedToolAction{Description: "Save the draft.", Handler: func(map[string]any, *ToolSession) (string, error) { return "", nil }})
+	if d := g.FrameworkActionDescs(); d != nil {
+		t.Errorf("unmarked: %v", d)
+	}
+	g.SetFrameworkWords(true)
+	if d := g.FrameworkActionDescs(); d["save"] != "Save the draft." {
+		t.Errorf("marked: %v", d)
+	}
+}

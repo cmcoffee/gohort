@@ -19,6 +19,8 @@ import (
 func toolTemplateTool() ChatTool {
 	gt := NewGroupedTool("tool_template",
 		"Author a tool from a ready-made TEMPLATE (e.g. a REST API call, or a service action like creating a GitHub issue) instead of hand-writing a tool_def. Call action=\"list\" to see the templates and the options each needs, then action=\"create\" to build one onto the focused agent.")
+	// Its actions are described in this code: a judge may read a call by them.
+	gt.SetFrameworkWords(true)
 	gt.SetSingleFirePerBatch(true)
 
 	gt.AddAction("list", &GroupedToolAction{

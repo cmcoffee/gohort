@@ -55,6 +55,8 @@ const (
 func init() {
 	gt := NewGroupedTool("workspace",
 		"Sandboxed space for files and shell. Lifecycle actions (create / use / list / pin / unpin / delete / info) manage the workspace itself; file actions (ls / cat / head / tail / read_lines / grep / write / rm / run) work inside it. Workspaces are ephemeral by default: auto-cleaned 24h after last use; pin to keep. For a large log, start with patterns (its kinds of line, the unusual ones first, each with a line number) and timeline (what several logs said around one moment) rather than reading or grepping it. Create a workspace only when the task needs files, code or saved work; for information lookup use web_search or fetch_url instead.")
+	// Its actions are described in this code: a judge may read a call by them.
+	gt.SetFrameworkWords(true)
 	gt.SetFrameworkTool(true) // owns the universal attach action; auto-wired by the runner
 
 	// ---- lifecycle actions ----

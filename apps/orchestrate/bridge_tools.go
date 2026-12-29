@@ -46,6 +46,8 @@ const bridgeCredToolPrefix = "call_"
 func bridgeDefTool(defaultWakeAgent string) ChatTool {
 	gt := NewGroupedTool("bridge",
 		"Connect an authenticated API to an agent on a schedule: poll the API every N minutes and WAKE the chosen agent ONLY when the response changes (no LLM runs between changes).")
+	// Its actions are described in this code: a judge may read a call by them.
+	gt.SetFrameworkWords(true)
 	gt.SetSingleFirePerBatch(true)
 	gt.SetHelpPreamble(strings.TrimSpace(`
 A bridge marries a registered API credential to a schedule. It does NOT handle

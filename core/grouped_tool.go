@@ -293,6 +293,9 @@ type GroupedTool struct {
 	serialFire bool
 	framework  bool
 	trusted    bool
+	// ownWords marks the actions' descriptions as written in this program's
+	// Go code (SetFrameworkWords), so a judge may read a call by them.
+	ownWords bool
 	// trackOutcomes reports each action's outcome to RecordToolOutcome, so
 	// an action that has never once worked is called broken. Off unless the
 	// tool's definition is the user's: see SetTrackOutcomes.
@@ -315,6 +318,28 @@ func (g *GroupedTool) Touches(args map[string]any) (string, bool) {
 		return "", false
 	}
 	return def.Touches(args)
+}
+
+// SetFrameworkWords marks this tool's action descriptions as the framework's
+// own, written in its Go code: a judge deciding whether a call serves the
+// person may read the call by what its action does (FrameworkActionDescs).
+// Never for a tool whose actions come from somewhere else (an MCP server's
+// tools, a tool someone defined), whose words anybody could have chosen.
+func (g *GroupedTool) SetFrameworkWords(v bool) { g.ownWords = v }
+
+// FrameworkActionDescs is what each action does, in the framework's words,
+// keyed by action; nil unless SetFrameworkWords.
+func (g *GroupedTool) FrameworkActionDescs() map[string]string {
+	if !g.ownWords {
+		return nil
+	}
+	out := make(map[string]string, len(g.actions))
+	for name, a := range g.actions {
+		if d := strings.TrimSpace(a.Description); d != "" {
+			out[name] = d
+		}
+	}
+	return out
 }
 
 // SetTrustedOutput marks this grouped tool's result as framework-generated

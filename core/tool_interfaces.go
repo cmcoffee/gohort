@@ -118,6 +118,22 @@ func ChatToolActionCaps(ct ChatTool) map[string][]Capability {
 	return nil
 }
 
+// FrameworkWordsTool is an optional interface for a tool that can say what
+// each of its actions does in the framework's own words (GroupedTool,
+// SetFrameworkWords).
+type FrameworkWordsTool interface {
+	FrameworkActionDescs() map[string]string
+}
+
+// ChatToolActionDescs is what each action of ct does in the framework's own
+// words, or nil for a tool that has none to give.
+func ChatToolActionDescs(ct ChatTool) map[string]string {
+	if c, ok := ct.(FrameworkWordsTool); ok {
+		return c.FrameworkActionDescs()
+	}
+	return nil
+}
+
 // OwnModelReachTool is an optional interface for a tool whose network reach is
 // the deployment's OWN inference endpoint and nothing else — image description,
 // summarisation, embedding: work done by asking the model that is already

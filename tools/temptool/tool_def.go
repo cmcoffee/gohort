@@ -38,6 +38,8 @@ const responseExtractDesc = "(api mode, optional) Parse an XML response into JSO
 func BuildToolDef() *GroupedTool {
 	gt := NewGroupedTool("tool_def",
 		"Manage runtime-defined tools: wrappers around shell commands or registered API credentials. Use to list what's defined, create a new one, delete one you no longer need. Call action=\"help\" for the full usage spec including the workspace-first flow for wrapping scripts.")
+	// Its actions are described in this code: a judge may read a call by them.
+	gt.SetFrameworkWords(true)
 	gt.SetHelpPreamble(helpText)
 	// tool_def is serial-fire per batch: when the LLM bundles several
 	// tool_def calls in one response (the classic [delete X, create Y]
