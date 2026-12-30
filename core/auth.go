@@ -2581,6 +2581,15 @@ func ForgotHandler(db Database) http.HandlerFunc {
 			serveForgotPage(w, "", false)
 
 		case http.MethodPost:
+			// A cross-site form posting here mails a reset link to whoever
+			// the attacker names, from the visitor's address, which also
+			// spends that address's share of the limit below. Same
+			// verify-if-present rule as signup and login.
+			if !SameOriginRequest(r) {
+				Log("[auth] refused a cross-origin password reset request from %s (Origin %q)", ClientIP(r), r.Header.Get("Origin"))
+				http.Error(w, "cross-origin password reset request rejected", http.StatusForbidden)
+				return
+			}
 			r.ParseForm()
 			email := strings.TrimSpace(r.FormValue("email"))
 

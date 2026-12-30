@@ -319,3 +319,19 @@ func TestFailAnswersAsAHandlerWould(t *testing.T) {
 		t.Errorf("a plain error: %d %q", w.Code, w.Body.String())
 	}
 }
+
+// A JSON reply is one person's data, and some carry a secret exactly once:
+// nothing keeps a copy unless the handler said it may.
+func TestAReplyIsNotCachedUnlessTheHandlerSaysSo(t *testing.T) {
+	rec := httptest.NewRecorder()
+	Write(rec, map[string]string{"token": "once"})
+	if got := rec.Header().Get("Cache-Control"); got != "no-store" {
+		t.Errorf("Cache-Control %q, want no-store", got)
+	}
+	rec = httptest.NewRecorder()
+	rec.Header().Set("Cache-Control", "max-age=60")
+	Write(rec, map[string]string{"list": "public"})
+	if got := rec.Header().Get("Cache-Control"); got != "max-age=60" {
+		t.Errorf("the handler's own header was replaced: %q", got)
+	}
+}

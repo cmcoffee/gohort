@@ -1293,6 +1293,33 @@ func TestSignupRefusesCrossOriginPost(t *testing.T) {
 	}
 }
 
+// A cross-site form posting to /forgot would mail a reset link to whoever it
+// names, from the visitor's browser and address. Refused like signup; a
+// request from the page itself (or with no Origin, as a script sends) goes on.
+func TestForgotRefusesCrossOriginPost(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	post := func(addr, origin string) int {
+		form := url.Values{"email": {"nobody@example.test"}}
+		r := httptest.NewRequest(http.MethodPost, "http://gohort.test/forgot", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		r.RemoteAddr = addr
+		w := httptest.NewRecorder()
+		ForgotHandler(db)(w, r)
+		return w.Code
+	}
+	if code := post("198.51.100.91:4000", "https://attacker.example"); code != http.StatusForbidden {
+		t.Errorf("a cross-origin reset request answered %d", code)
+	}
+	for _, origin := range []string{"http://gohort.test", ""} {
+		if code := post("198.51.100.92:4000", origin); code != http.StatusOK {
+			t.Errorf("a reset request with Origin %q answered %d", origin, code)
+		}
+	}
+}
+
 // The reset page carries its token in the address its form posts to, so it
 // and the forgot page are kept by no cache.
 func TestTheResetAndForgotPagesAreNeverCached(t *testing.T) {

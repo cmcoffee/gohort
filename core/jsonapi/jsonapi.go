@@ -226,9 +226,17 @@ func Empty(code int) any { return emptyReply(code) }
 
 type emptyReply int
 
-// Write answers with v as JSON.
+// Write answers with v as JSON, uncached unless the handler said otherwise.
+//
+// A reply here is one person's data, and some carry a secret only once (a
+// new API token, a peer key, an invite link, a webhook secret): a browser or
+// a proxy keeping a copy is how it outlives that. A handler whose answer may
+// be kept sets its own Cache-Control first.
 func Write(w http.ResponseWriter, v any) {
 	w.Header().Set("Content-Type", "application/json")
+	if w.Header().Get("Cache-Control") == "" {
+		w.Header().Set("Cache-Control", "no-store")
+	}
 	_ = json.NewEncoder(w).Encode(v)
 }
 
