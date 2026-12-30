@@ -543,18 +543,23 @@ func TestABuiltInAgentsPhantomChatsAreForAdministrators(t *testing.T) {
 	adb.Set(AuthTable, "user:root", AuthUser{Username: "root", Admin: true})
 	adb.Set(AuthTable, "user:bob", AuthUser{Username: "bob"})
 	builtIn := AgentRecord{ID: "seed-chat", Owner: seedOwner}
-	if phantomSessionsOpenTo("bob", builtIn) {
+	if phantomSessionsOpenTo("bob", false, builtIn) {
 		t.Error("a signed-in user opened a built-in agent's phantom chats")
 	}
-	if !phantomSessionsOpenTo("root", builtIn) {
-		t.Error("an administrator lost a built-in agent's phantom chats")
+	if !phantomSessionsOpenTo("root", true, builtIn) {
+		t.Error("a proved administrator lost a built-in agent's phantom chats")
+	}
+	if phantomSessionsOpenTo("root", false, builtIn) {
+		t.Error("an administrator by name alone opened a built-in agent's phantom chats")
 	}
 	mine := AgentRecord{ID: "a1", Owner: "bob"}
-	if !phantomSessionsOpenTo("bob", mine) || phantomSessionsOpenTo("root", mine) {
+	if !phantomSessionsOpenTo("bob", false, mine) || phantomSessionsOpenTo("root", true, mine) {
 		t.Error("a person's own agent's phantom chats are not theirs alone")
 	}
-	if strings.Count(readFile(t, "phantom_sessions.go"), "!phantomSessionsOpenTo(") != 3 {
-		t.Error("a phantom chat route no longer asks phantomSessionsOpenTo")
+	// Each route proves the administrator from its request, never the name
+	// alone (0.9.1349).
+	if strings.Count(readFile(t, "phantom_sessions.go"), ", RequestIsAdmin(c.R), agent) {") != 3 {
+		t.Error("a phantom chat route no longer proves its administrator from the request")
 	}
 }
 

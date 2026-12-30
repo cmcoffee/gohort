@@ -270,3 +270,37 @@ func TestAnAdministratorsOwnSkillGoesOutDirectly(t *testing.T) {
 		t.Error("an admin's direct skill left a request in the queue")
 	}
 }
+
+// An administrator's own tool publishes at once only from a request that
+// proved them one: from an address off admin_allowed_ips its row offers a
+// request, and Publish files one that waits (0.9.1349).
+func TestAnAdministratorsToolWaitsFromAnUnlistedAddress(t *testing.T) {
+	app, req := authedExtensions(t)
+	AuthDB().Set(AuthTable, "user:alice", AuthUser{Username: "alice", Admin: true})
+	offTheAdminList(t)
+	if err := AdminPersistTempTool(RootDB, "alice", TempTool{Name: "lookup", Description: "d", CommandTemplate: "echo one"}); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	serve(app)(w, req("GET", "/api/tools"))
+	if r := rowsNamed(t, w.Body.Bytes(), "lookup"); r["can_publish"] == true || r["can_request"] != true {
+		t.Errorf("an unproved administrator's row offers Publish: %+v", r)
+	}
+	w = httptest.NewRecorder()
+	serve(app)(w, req("POST", "/api/promotions?kind=tool&name=lookup"))
+	if w.Code/100 != 2 {
+		t.Fatalf("request: %d %s", w.Code, w.Body.String())
+	}
+	if p, _ := UserToolByName(AuthDB(), "alice", "lookup"); p.Shared || !PendingPromotion(AuthDB(), "alice", "tool", "lookup") {
+		t.Error("an unproved administrator's tool was published at once")
+	}
+	// The skill list says the same: no publishing at once from here.
+	if _, err := SaveSkill(AuthDB(), "alice", SkillRecord{Name: "pdf", Instructions: "extract"}); err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	serve(app)(w, req("GET", "/api/skills"))
+	if body := w.Body.String(); !strings.Contains(body, `"publish_now":false`) || strings.Contains(body, `"publish_now":true`) {
+		t.Errorf("an unproved administrator's skill list offers publishing at once: %s", body)
+	}
+}

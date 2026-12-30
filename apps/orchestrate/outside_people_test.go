@@ -12,6 +12,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/jsonapi"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/snugforge/kvlite"
 )
 
@@ -59,7 +60,9 @@ func newPeopleFixture(t *testing.T) *peopleFixture {
 }
 
 func (pf *peopleFixture) call(user, rawURL string) *jsonapi.Call {
-	return &jsonapi.Call{W: httptest.NewRecorder(), R: httptest.NewRequest(http.MethodGet, rawURL, nil), User: user, UDB: UserDB(pf.root, user)}
+	r := httptest.NewRequest(http.MethodGet, rawURL, nil)
+	r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(AuthDB(), user)})
+	return &jsonapi.Call{W: httptest.NewRecorder(), R: r, User: user, UDB: UserDB(pf.root, user)}
 }
 
 func (pf *peopleFixture) ref(scope string) string { return personRef("alice", pf.agent.ID, scope) }
@@ -227,5 +230,27 @@ func TestTheAllOwnersListIsAdminOnly(t *testing.T) {
 	routed(app)(w, r)
 	if w.Code != http.StatusForbidden {
 		t.Errorf("a user who is not an administrator got %d from the list across owners", w.Code)
+	}
+}
+
+// An administrator looks after another owner's people only from a request
+// that proved them one: from an address off admin_allowed_ips their name
+// alone opens nothing (0.9.1349).
+func TestAnAdministratorSeesAnotherOwnersPersonOnlyWhenProved(t *testing.T) {
+	pf := newPeopleFixture(t)
+	notes := "/orchestrate/api/outside-people/notes?id=" + url.QueryEscape(pf.ref(pf.ann))
+	prev := netgate.LoadAdminAllowedIPsFunc
+	t.Cleanup(func() { netgate.LoadAdminAllowedIPsFunc = prev })
+	// The test's requests come from 192.0.2.1.
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	if _, err := pf.app.handleOutsidePersonNotes(pf.call("root", notes)); peopleStatus(err) != 403 {
+		t.Errorf("an administrator from an unlisted address read another owner's person: %d", peopleStatus(err))
+	}
+	if _, err := pf.app.handleOutsidePersonNotes(pf.call("alice", notes)); peopleStatus(err) != 200 {
+		t.Errorf("the owner, from anywhere, was refused: %d", peopleStatus(err))
+	}
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "192.0.2.0/24" }
+	if _, err := pf.app.handleOutsidePersonNotes(pf.call("root", notes)); peopleStatus(err) != 200 {
+		t.Errorf("an administrator from a listed address was refused: %d", peopleStatus(err))
 	}
 }

@@ -365,11 +365,11 @@ func (T *Extensions) handleCredentialSave(c *jsonapi.Call, body credentialSave) 
 	var hold bool
 	if prev, found := Secure().LoadUser(user, cred.Name); !found {
 		var perr error
-		if hold, perr = governance.Permit(governance.Credentials, user); perr != nil {
+		if hold, perr = governance.Permit(governance.Credentials, user, RequestIsAdmin(c.R)); perr != nil {
 			return nil, jsonapi.Forbidden(perr.Error())
 		}
 	} else if !sameCredentialHost(prev.BaseURL, cred.BaseURL) {
-		h, perr := governance.Permit(governance.Credentials, user)
+		h, perr := governance.Permit(governance.Credentials, user, RequestIsAdmin(c.R))
 		hold = h || perr != nil
 	}
 	if prev, found := Secure().LoadUser(user, cred.Name); found {
@@ -474,7 +474,7 @@ func (T *Extensions) shareUserTool(c *jsonapi.Call, body struct {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
 	if d, _, ok := toolEveryone(user, name); ok {
-		if err := d.settle(everyone); err != nil {
+		if err := d.settle(everyone, RequestIsAdmin(c.R)); err != nil {
 			return nil, jsonapi.BadRequest(err.Error())
 		}
 	}
@@ -702,7 +702,9 @@ func (lt *toolList) ownRows() {
 	// under theirs from the next load (core/toolcat).
 	toolcat.Kick(user)
 	lt.rows = []toolRow{}
-	lt.admin = UserIsAdmin(user)
+	// Publishes at once only where the save would: a request that proved
+	// an administrator, not the name alone.
+	lt.admin = RequestIsAdmin(lt.r)
 	// The user's own published tools, by name: their releases.
 	lt.released = map[string]ToolRelease{}
 	for _, rel := range ToolReleases(AuthDB()) {
@@ -1330,7 +1332,8 @@ func (T *Extensions) handleUserSkills(c *jsonapi.Call) (any, error) {
 		// tool does: no request to themselves.
 		PublishNow bool `json:"publish_now"`
 	}
-	admin := UserIsAdmin(user)
+	// As the publish itself decides: a request that proved an administrator.
+	admin := RequestIsAdmin(c.R)
 	colNames := userCollectionNames(user)
 	toSkillRow := func(s SkillRecord, published bool) row {
 		updated := ""
@@ -1561,7 +1564,7 @@ func (T *Extensions) handleSkillGrants(c *jsonapi.Call, body struct {
 		names, everyone = splitEveryone(*body.AllowedUsers)
 		body.AllowedUsers, settle = &names, true
 		if rec.published && !everyone {
-			if err := skillEveryone(rec).settle(false); err != nil {
+			if err := skillEveryone(rec).settle(false, false); err != nil {
 				return nil, jsonapi.BadRequest(err.Error())
 			}
 			if rec, found = findOwnSkill(c.User, id); !found {
@@ -1591,12 +1594,12 @@ func (T *Extensions) handleSkillGrants(c *jsonapi.Call, body struct {
 		return nil, err
 	}
 	if settle && everyone && !rec.published {
-		if err := skillEveryone(rec).settle(true); err != nil {
+		if err := skillEveryone(rec).settle(true, RequestIsAdmin(c.R)); err != nil {
 			return nil, jsonapi.BadRequest(err.Error())
 		}
 	} else if settle && !everyone && !rec.published {
 		// A request still waiting is withdrawn with Everyone.
-		if err := skillEveryone(rec).settle(false); err != nil {
+		if err := skillEveryone(rec).settle(false, false); err != nil {
 			return nil, jsonapi.BadRequest(err.Error())
 		}
 	}
@@ -1726,8 +1729,9 @@ func (T *Extensions) handlePromotions(c *jsonapi.Call, body *struct {
 	// An administrator's own tool publishes, or takes the update, at once,
 	// and so does their own skill or key: the request is filed and approved
 	// in one step, so it is versioned and recorded the same way anybody
-	// else's is.
-	if UserIsAdmin(user) {
+	// else's is. Only from a request that proved them one (an address on
+	// admin_allowed_ips): from anywhere else it waits like anybody's.
+	if RequestIsAdmin(c.R) {
 		if err := promotion.Approve(AuthDB(), promotion.RequestKey(kind, user, name), user); err != nil {
 			// Nothing was published, so nothing waits in the queue either.
 			promotion.WithdrawPromotionRequest(AuthDB(), user, kind, name)
@@ -3588,7 +3592,7 @@ func (T *Extensions) handleUserCandidates(c *jsonapi.Call) (any, error) {
 	if q.Get("everyone") == "skill" {
 		ref = q.Get("id")
 	}
-	label := everyoneLabel(c.User, q.Get("everyone"), strings.TrimSpace(ref))
+	label := everyoneLabel(c.User, q.Get("everyone"), strings.TrimSpace(ref), RequestIsAdmin(c.R))
 	return json.RawMessage(ShareCandidatesFor(c.User, q.Get("groups") == "1", label)), nil
 }
 

@@ -62,9 +62,11 @@ func (d everyoneDoor) pending() bool {
 
 // settle applies one save's Everyone. Widening files the request, or for an
 // administrator files and approves it in one step, so it is versioned and
-// recorded as anybody else's is. Narrowing takes it back, or withdraws the
-// request still waiting.
-func (d everyoneDoor) settle(want bool) error {
+// recorded as anybody else's is. admin is the save's request having proved
+// one (an address on admin_allowed_ips), not the owner's name: from anywhere
+// else an administrator's request waits like anybody's. Narrowing takes it
+// back, or withdraws the request still waiting.
+func (d everyoneDoor) settle(want, admin bool) error {
 	switch {
 	case want && d.has:
 		return nil
@@ -75,7 +77,7 @@ func (d everyoneDoor) settle(want bool) error {
 		if err := CreatePromotionRequest(AuthDB(), d.owner, d.kind, d.name, ""); err != nil {
 			return err
 		}
-		if UserIsAdmin(d.owner) {
+		if admin {
 			if err := promotion.Approve(AuthDB(), promotion.RequestKey(d.kind, d.owner, d.name), d.owner); err != nil {
 				promotion.WithdrawPromotionRequest(AuthDB(), d.owner, d.kind, d.name)
 				return err
@@ -113,8 +115,9 @@ func skillEveryone(rec ownedSkill) everyoneDoor {
 
 // everyoneLabel is how the picker names Everyone for the record a candidate
 // list was asked for (?everyone=tool&name= or ?everyone=skill&id=), or "" to
-// leave it out.
-func everyoneLabel(user, kind, ref string) string {
+// leave it out. admin is the request having proved an administrator, as the
+// save will decide it.
+func everyoneLabel(user, kind, ref string, admin bool) string {
 	var d everyoneDoor
 	switch kind {
 	case "tool":
@@ -132,5 +135,5 @@ func everyoneLabel(user, kind, ref string) string {
 	default:
 		return ""
 	}
-	return EveryoneChoiceLabel(d.has, d.pending(), UserIsAdmin(user))
+	return EveryoneChoiceLabel(d.has, d.pending(), admin)
 }

@@ -155,7 +155,7 @@ func (T *Bridges) handleTeamsBotSave(c *jsonapi.Call, f teamsBotForm) (any, erro
 			return nil, jsonapi.BadRequest("your linked service " + svc + " already carries it: unlink it first, or give the bot another service name")
 		}
 		var err error
-		if hold, err = governance.Permit(governance.TeamsBots, user); err != nil {
+		if hold, err = governance.Permit(governance.TeamsBots, user, RequestIsAdmin(c.R)); err != nil {
 			return nil, jsonapi.Forbidden(err.Error())
 		}
 	} else if teamsbots.ChangesWhatWasApproved(prev, f.AppID, f.TenantID) {
@@ -163,7 +163,7 @@ func (T *Bridges) handleTeamsBotSave(c *jsonapi.Call, f teamsBotForm) (any, erro
 		// it goes through the same policy as a new one, and waits for
 		// approval again where that policy holds new bots.
 		var err error
-		if hold, err = governance.Permit(governance.TeamsBots, user); err != nil {
+		if hold, err = governance.Permit(governance.TeamsBots, user, RequestIsAdmin(c.R)); err != nil {
 			return nil, jsonapi.Forbidden(err.Error())
 		}
 	}

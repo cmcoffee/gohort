@@ -109,9 +109,12 @@ func Set(k Kind, p string) error {
 
 // Permit says whether user may add a new personal integration of kind k, and
 // whether it then waits for an administrator. The error is the refusal, in
-// words the person can act on.
-func Permit(k Kind, user string) (hold bool, err error) {
-	if UserIsAdmin(user) {
+// words the person can act on. proved is the save having proved an
+// administrator (a request from an address on admin_allowed_ips, or a turn
+// that carries one); an administrator by name alone is held to the policy
+// like anybody.
+func Permit(k Kind, user string, proved bool) (hold bool, err error) {
+	if proved && UserIsAdmin(user) {
 		return false, nil
 	}
 	switch Of(k) {
@@ -126,7 +129,10 @@ func Permit(k Kind, user string) (hold bool, err error) {
 // Offer is Permit as an Add offers it: whether user may add one at all, and
 // what to tell them first when a new one waits for an administrator.
 func Offer(k Kind, user string) (ok bool, note string) {
-	hold, err := Permit(k, user)
+	// What an Add offers, not what a save decides: the offer is drawn with
+	// no request to prove anything by, so it goes by the name, and a save
+	// from an unlisted address still waits as Permit decides.
+	hold, err := Permit(k, user, true)
 	switch {
 	case err != nil:
 		return false, ""

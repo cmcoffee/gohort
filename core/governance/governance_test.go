@@ -39,7 +39,10 @@ func TestAPolicyDefaultsToWhatWasAndReadsClosed(t *testing.T) {
 	}
 }
 
-func TestPermitFollowsThePolicyAndNeverHoldsAnAdmin(t *testing.T) {
+// The policy holds everybody but a proved administrator: an administrator by
+// name, saving from an address off admin_allowed_ips, is held to it like
+// anybody (0.9.1349).
+func TestPermitFollowsThePolicyAndNeverHoldsAProvedAdmin(t *testing.T) {
 	withAuth(t)
 	for _, c := range []struct {
 		p        Policy
@@ -48,15 +51,18 @@ func TestPermitFollowsThePolicyAndNeverHoldsAnAdmin(t *testing.T) {
 		if err := Set(MCPServers, string(c.p)); err != nil {
 			t.Fatal(err)
 		}
-		hold, err := Permit(MCPServers, "dana")
+		hold, err := Permit(MCPServers, "dana", true)
 		if hold != c.hold || (err == nil) != c.ok {
 			t.Errorf("%s: hold=%v err=%v", c.p, hold, err)
 		}
 		if err != nil && !strings.Contains(err.Error(), "ask them") {
 			t.Errorf("%s: the refusal should say what to do: %v", c.p, err)
 		}
-		if hold, err := Permit(MCPServers, "boss"); hold || err != nil {
-			t.Errorf("%s: an administrator was held: hold=%v err=%v", c.p, hold, err)
+		if hold, err := Permit(MCPServers, "boss", true); hold || err != nil {
+			t.Errorf("%s: a proved administrator was held: hold=%v err=%v", c.p, hold, err)
+		}
+		if hold, err := Permit(MCPServers, "boss", false); hold != c.hold || (err == nil) != c.ok {
+			t.Errorf("%s: an unproved administrator was not held like anybody: hold=%v err=%v", c.p, hold, err)
 		}
 		// An Add offers what Permit allows, and says when a new one waits.
 		if ok, note := Offer(MCPServers, "dana"); ok != c.ok || (note != "") != c.hold {
@@ -100,7 +106,7 @@ func TestAnUnreadablePolicyIsAdminOnly(t *testing.T) {
 			t.Errorf("%s reads %q while its policy cannot be read, want admin only", k, Of(k))
 		}
 	}
-	if _, err := Permit(Credentials, "dana"); err == nil {
+	if _, err := Permit(Credentials, "dana", true); err == nil {
 		t.Error("dana may add a credential while the policy cannot be read")
 	}
 }

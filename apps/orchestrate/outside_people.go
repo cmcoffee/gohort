@@ -71,14 +71,16 @@ func personRef(owner, agentID, scope string) string {
 	return owner + "|" + agentID + "|" + scope
 }
 
-// personFor resolves a ref for the caller: its owner, or an administrator.
+// personFor resolves a ref for the caller: its owner, or an administrator
+// whose request proved them one (an address on admin_allowed_ips), not one
+// by name alone.
 func (T *OrchestrateApp) personFor(c *jsonapi.Call, ref string) (owner string, p outsidePerson, err error) {
 	parts := strings.SplitN(strings.TrimSpace(ref), "|", 3)
 	if len(parts) != 3 || !agenthost.IsOutsideScope(parts[2]) {
 		return "", p, jsonapi.BadRequest("not an external contact")
 	}
 	owner = parts[0]
-	if owner != c.User && !UserIsAdmin(c.User) {
+	if owner != c.User && !RequestIsAdmin(c.R) {
 		return "", p, jsonapi.Forbidden("only the agent's owner or an administrator looks after the people it serves")
 	}
 	odb := UserDB(T.DB, owner)

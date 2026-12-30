@@ -19,6 +19,7 @@ import (
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/agenthost"
 	"github.com/cmcoffee/gohort/core/clientcert"
+	"github.com/cmcoffee/gohort/core/netgate"
 	"github.com/cmcoffee/gohort/core/teamsbots"
 	"github.com/cmcoffee/gohort/core/webhooks"
 	"github.com/cmcoffee/snugforge/jwcrypt"
@@ -591,5 +592,46 @@ func TestATeamsBotSignsInWithACertificate(t *testing.T) {
 	}
 	if now, _ := teamsbots.Certificate("alice", "teams"); now.Thumbprint() == ours.Thumbprint() {
 		t.Error("asking for a new certificate kept the old one")
+	}
+}
+
+// An administrator's Teams bot skips approval only when the save proved them
+// one: added, or pointed at another app, from an address off
+// admin_allowed_ips, it waits like anybody's (0.9.1349).
+func TestAnAdministratorsTeamsBotWaitsFromAnUnlistedAddress(t *testing.T) {
+	f := newOwnershipFixture(t)
+	f.adb.Set(WebTable, "external_url", "https://gohort.example.test")
+	f.T.wireWebhooks()
+	t.Cleanup(func() { webhooks.LinkedServices, webhooks.ToChannel, webhooks.ServiceCheck = nil, nil, nil })
+	do := func(path, body string) (int, string) {
+		r := httptest.NewRequest("POST", path, strings.NewReader(body))
+		r.AddCookie(&http.Cookie{Name: "gohort_session", Value: AuthCreateSession(f.adb, "root")})
+		w := httptest.NewRecorder()
+		f.routes()(w, r)
+		return w.Code, w.Body.String()
+	}
+	prev := netgate.LoadAdminAllowedIPsFunc
+	t.Cleanup(func() { netgate.LoadAdminAllowedIPsFunc = prev })
+	// The test's requests come from 192.0.2.1.
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	if code, body := do("/api/teams-bots", `{"name":"Far","app_id":"44444444-2222-3333-4444-555555555555","secret":"s","service":"teams-far"}`); code >= 300 {
+		t.Fatalf("add: %d %s", code, body)
+	}
+	if b, _ := teamsbots.Load("root", "teams-far"); !b.AwaitingApproval {
+		t.Error("an unproved administrator's new bot skipped approval")
+	}
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "192.0.2.0/24" }
+	if code, body := do("/api/teams-bots", `{"name":"Near","app_id":"55555555-2222-3333-4444-555555555555","secret":"s","service":"teams-near"}`); code >= 300 {
+		t.Fatalf("add: %d %s", code, body)
+	}
+	if b, _ := teamsbots.Load("root", "teams-near"); b.AwaitingApproval {
+		t.Fatal("a proved administrator's bot was held")
+	}
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	if code, body := do("/api/teams-bots?service=teams-near", `{"name":"Near","app_id":"66666666-2222-3333-4444-555555555555","secret":"s2"}`); code >= 300 {
+		t.Fatalf("edit: %d %s", code, body)
+	}
+	if b, _ := teamsbots.Load("root", "teams-near"); !b.AwaitingApproval {
+		t.Error("an unproved administrator pointed a bot at another app and kept its approval")
 	}
 }

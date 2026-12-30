@@ -366,7 +366,7 @@ func draftAPICredentialToolDef(t *chatTurn) AgentToolDef {
 			// A new personal credential answers to the administrator's policy
 			// (core/governance): refused, held for approval, or the user's to
 			// finish. The re-draft refusals above cover one that exists.
-			hold, perr := governance.Permit(governance.Credentials, t.user)
+			hold, perr := governance.Permit(governance.Credentials, t.user, t.provedAdmin())
 			if perr != nil {
 				return "NOT drafted: " + perr.Error() + ". Tell the person so, plainly; the tool can be built once the administrator has added the credential, with credential=<its name>.", nil
 			}

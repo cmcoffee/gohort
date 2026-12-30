@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/netgate"
 )
 
 // everyoneHarness drives one user's Extensions over HTTP.
@@ -167,5 +168,41 @@ func TestToolsAndSkillsHaveNoPublishButtons(t *testing.T) {
 	}
 	if !strings.Contains(toolSharePickerJSON(), "everyone=tool") {
 		t.Error("the tool picker does not offer Everyone")
+	}
+}
+
+// offTheAdminList puts the test's requests (from 192.0.2.1) off
+// admin_allowed_ips, so an administrator's name proves nothing.
+func offTheAdminList(t *testing.T) {
+	t.Helper()
+	prev := netgate.LoadAdminAllowedIPsFunc
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	t.Cleanup(func() { netgate.LoadAdminAllowedIPsFunc = prev })
+}
+
+// An administrator's Everyone applies at once only from a request that proved
+// them one. From an address off admin_allowed_ips it waits like anybody's,
+// for a tool and for a skill, and the picker says so (0.9.1349).
+func TestAnAdministratorsEveryoneWaitsFromAnUnlistedAddress(t *testing.T) {
+	h := newEveryoneHarness(t)
+	AuthDB().Set(AuthTable, "user:alice", AuthUser{Username: "alice", Admin: true})
+	offTheAdminList(t)
+	if err := AdminPersistTempTool(RootDB, "alice", TempTool{Name: "lookup", Description: "d", CommandTemplate: "echo one"}); err != nil {
+		t.Fatal(err)
+	}
+	if got := h.everyoneLabelOf("everyone=tool&name=lookup"); got != "Everyone (an administrator approves)" {
+		t.Errorf("unproved, the picker names Everyone %q", got)
+	}
+	h.postJSON("/api/tools?action=share&name=lookup", `{"shared_with":["*"]}`)
+	if p, _ := UserToolByName(AuthDB(), "alice", "lookup"); p.Shared || !PendingPromotion(AuthDB(), "alice", "tool", "lookup") {
+		t.Error("an unproved administrator's tool went to Everyone at once")
+	}
+	rec, err := SaveSkill(AuthDB(), "alice", SkillRecord{Name: "pdf", Instructions: "extract"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h.patchJSON("/api/skills?id="+rec.ID, `{"allowed_users":["*"]}`)
+	if len(DeploymentSkills(AuthDB())) != 0 || !PendingPromotion(AuthDB(), "alice", SkillPromotionKind, "pdf") {
+		t.Error("an unproved administrator's skill went to Everyone at once")
 	}
 }

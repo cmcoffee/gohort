@@ -149,11 +149,11 @@ func (T *Extensions) handleMCPServerSave(c *jsonapi.Call, body mcpServerSave) (a
 	var hold bool
 	if prev, exists := mcppersonal.Load(user, body.Name); !exists {
 		var perr error
-		if hold, perr = governance.Permit(governance.MCPServers, user); perr != nil {
+		if hold, perr = governance.Permit(governance.MCPServers, user, RequestIsAdmin(c.R)); perr != nil {
 			return nil, jsonapi.Forbidden(perr.Error())
 		}
 	} else if !mcppersonal.SameOrigin(prev.URL, body.URL) {
-		h, perr := governance.Permit(governance.MCPServers, user)
+		h, perr := governance.Permit(governance.MCPServers, user, RequestIsAdmin(c.R))
 		hold = h || perr != nil
 	}
 	// The secret goes with the sign-in it is for: a token typed and then

@@ -11,6 +11,8 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/governance"
+	"github.com/cmcoffee/gohort/core/mcppersonal"
+	"github.com/cmcoffee/gohort/core/netgate"
 )
 
 func TestANewCredentialFollowsThePolicy(t *testing.T) {
@@ -80,5 +82,52 @@ func TestANewCredentialFollowsThePolicy(t *testing.T) {
 	}
 	if c, _ := Secure().LoadUser("alice", "drafted"); !c.AwaitingApproval || !c.Disabled {
 		t.Errorf("pasting the secret switched on a draft that waits for approval: %+v", c)
+	}
+}
+
+// An administrator adds a credential or an MCP server past the policy only
+// from a request that proved them one: from an address off
+// admin_allowed_ips, Admin only refuses them like anybody (0.9.1349).
+func TestAnAdministratorPassesThePolicyOnlyWhenProved(t *testing.T) {
+	app, req := authedExtensions(t)
+	AuthDB().Set(AuthTable, "user:alice", AuthUser{Username: "alice", Admin: true})
+	post := func(path, body string) int {
+		r := req("POST", path)
+		r.Body = readCloser(body)
+		w := httptest.NewRecorder()
+		serve(app)(w, r)
+		return w.Code
+	}
+	for _, k := range []governance.Kind{governance.Credentials, governance.MCPServers} {
+		if err := governance.Set(k, string(governance.AdminOnly)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	prev := netgate.LoadAdminAllowedIPsFunc
+	t.Cleanup(func() { netgate.LoadAdminAllowedIPsFunc = prev })
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	if code := post("/api/credentials", `{"name":"far","type":"bearer","base_url":"https://f.test","secret":"k"}`); code != 403 {
+		t.Errorf("an unproved administrator added a credential past Admin only: %d", code)
+	}
+	if code := post("/api/mcp-servers", `{"name":"far","url":"https://mcp.invalid/mcp"}`); code != 403 {
+		t.Errorf("an unproved administrator added an MCP server past Admin only: %d", code)
+	}
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "192.0.2.0/24" }
+	if code := post("/api/credentials", `{"name":"near","type":"bearer","base_url":"https://n.test","secret":"k"}`); code >= 300 {
+		t.Errorf("a proved administrator was refused a credential: %d", code)
+	}
+	if code := post("/api/mcp-servers", `{"name":"near","url":"https://mcp.invalid/mcp"}`); code >= 300 {
+		t.Errorf("a proved administrator was refused an MCP server: %d", code)
+	}
+	// Pointed elsewhere from an unlisted address, each is a new one the
+	// policy holds: it waits for approval.
+	netgate.LoadAdminAllowedIPsFunc = func() string { return "10.0.0.0/8" }
+	post("/api/credentials", `{"name":"near","type":"bearer","base_url":"https://elsewhere.test"}`)
+	if c, _ := Secure().LoadUser("alice", "near"); !c.AwaitingApproval {
+		t.Errorf("an unproved administrator moved a credential to another host and kept its approval: %+v", c)
+	}
+	post("/api/mcp-servers", `{"name":"near","url":"https://elsewhere.invalid/mcp"}`)
+	if s, _ := mcppersonal.Load("alice", "near"); s.Usable() || !s.AwaitingApproval {
+		t.Errorf("an unproved administrator moved an MCP server elsewhere and kept its approval: %+v", s)
 	}
 }
