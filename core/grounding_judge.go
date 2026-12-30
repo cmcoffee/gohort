@@ -361,6 +361,52 @@ func settleSourceFindings(judge sourcecheck.Judge, ev sourcecheck.Evidence, ft *
 // What the trace found is handed to the judges, so they weigh it instead of
 // guessing from excerpts.
 
+// snippetTool is the tool whose results are search summaries: the line or
+// two a search engine cut from a page, not the page. A figure that only a
+// summary gives was never read where it was said, and an aggregator's
+// summary is where a figure loses its context.
+const snippetTool = "web_search"
+
+// isSnippetLabel is whether a source label names a snippetTool result, as the
+// turn's own reads label it ("web_search") and as history does ("web_search
+// <query>").
+func isSnippetLabel(label string) bool {
+	return label == snippetTool || strings.HasPrefix(label, snippetTool+" ")
+}
+
+// snippetOnly is the reply's details that the trace found only in search
+// summaries: in a snippetTool result and in nothing else the conversation
+// read or was given. Find stops at the first source holding a detail, so a
+// detail it placed in a summary is looked for again everywhere else; one
+// that a page read later also gives is not snippet-only.
+//
+// Log only for now: how often a reply rests on a summary alone, read from
+// the log before anything acts on it.
+func snippetOnly(traces []facttrace.Trace, srcs []facttrace.Source) []string {
+	var details []facttrace.Detail
+	for _, t := range traces {
+		if t.Found && isSnippetLabel(t.Label) {
+			details = append(details, t.Detail)
+		}
+	}
+	if len(details) == 0 {
+		return nil
+	}
+	var others []facttrace.Source
+	for _, s := range srcs {
+		if !isSnippetLabel(s.Label) {
+			others = append(others, s)
+		}
+	}
+	var out []string
+	for _, t := range facttrace.Find(details, others) {
+		if !t.Found {
+			out = append(out, t.Text)
+		}
+	}
+	return out
+}
+
 // factTraced is the trace of one reply: each detail, where the search found
 // it, and for the rest what the agent said when asked.
 type factTraced struct {
@@ -505,6 +551,10 @@ func (lr *loopRun) traceFacts(ev TurnClaimEvidence) loopAction {
 	srcs := lr.factSources(ev.Reply)
 	ft := &factTraced{reply: ev.Reply, traces: facttrace.Find(facttrace.Details(ev.Reply), srcs), answers: map[int]factAnswer{}}
 	lr.factTrace = ft
+	if only := snippetOnly(ft.traces, srcs); len(only) > 0 {
+		Log("[agent_loop] snippet-only (log only): %d of %d detail(s) are only in search summaries, in no page read: %s",
+			len(only), len(ft.traces), truncForLog(strings.Join(only, " | "), 200))
+	}
 	// What the agent already showed or said it knew, earlier this turn, is
 	// not asked about again.
 	var missing []int

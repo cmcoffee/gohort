@@ -879,3 +879,25 @@ func TestAShadowedSourceCheckDoesNotHoldTheReply(t *testing.T) {
 		t.Error("the shadowed source check never ran")
 	}
 }
+
+// A detail only a search summary gives is snippet-only; one a page read also
+// gives is not, even when the summary came first and the trace placed it
+// there; and one in no summary is not a snippet's at all.
+func TestADetailOnlyASearchSummaryGivesIsSnippetOnly(t *testing.T) {
+	reply := "Memory is 81% of the cost, the board ships 4,096 units, it weighs 312 grams, and it draws 47 watts."
+	srcs := []facttrace.Source{
+		{Label: "web_search board memory cost", Text: "Analysts say memory is 81% of the cost. The board ships 4096 units."},
+		{Label: "web_search", Text: "A teardown puts the board at 312 grams, drawing 47 watts."},
+		{Label: "fetch_url https://example.invalid/board", Text: "Shipping: 4,096 units this quarter."},
+		{Label: "the person's message", Text: "it weighs 312 grams, I measured it"},
+	}
+	traces := facttrace.Find(facttrace.Details(reply), srcs)
+	got := snippetOnly(traces, srcs)
+	if len(got) != 2 || !strings.Contains(got[0], "81") || !strings.Contains(got[1], "47") {
+		t.Errorf("the 81%% and 47 watt figures rest on summaries alone, and only they do, got %q", got)
+	}
+	read := srcs[2:]
+	if snippetOnly(facttrace.Find(facttrace.Details(reply), read), read) != nil {
+		t.Error("with no search summary read, nothing is snippet-only")
+	}
+}
