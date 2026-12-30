@@ -1791,8 +1791,10 @@ func AuthCurrentUser(r *http.Request) string {
 // --- Middleware ---
 
 // AuthMiddleware wraps an http.Handler and redirects unauthenticated
-// requests to the login page. When auth is not configured (no users),
-// all requests pass through.
+// requests to the login page. With no users it serves nothing: every
+// request but gohort's own internal calls gets 503 and noAccountsRefusal
+// (serve does not start without an account; this is for an instance that
+// lost its last one).
 // IsStateChangingMethod reports whether an HTTP method mutates server state and
 // therefore warrants the CSRF Origin check. GET/HEAD/OPTIONS are safe/idempotent
 // and are exempt — which is exactly why a handler that MUTATES must reject GET

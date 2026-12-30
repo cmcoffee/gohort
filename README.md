@@ -176,7 +176,7 @@ Then sign in and open **/admin**: LLM routing, embeddings, STT, image generation
 
 **Next: [docs/GETTING_STARTED.md](docs/GETTING_STARTED.md)** takes a fresh instance to an agent you use: connect a model, make your assistant, give it documents, voice, API keys and other people.
 
-**Run `--setup` first, on loopback.** With no users there is nobody to authenticate, so the dashboard is open and `/admin/` leads to the wizard that creates the first admin. That is fine on `127.0.0.1` (the setup default is `127.0.0.1:8181`), not on a public interface. Create the admin account, then widen the bind address.
+**Run `--setup` first.** `gohort serve` does not start until there is an account, since whoever reached an instance with none could make themselves its administrator: `gohort --setup` creates the first administrator, on the server. An instance that loses its last account serves nothing either, answering every request with 503 and the same instruction. The setup default address is `127.0.0.1:8181`; widen the bind address once you have signed in and set it up.
 
 **Optional host tools.** A few features shell out to programs on `PATH`: `ffmpeg`/`ffprobe` (audio and video), `pdftotext` and `pandoc` (document extraction), `yt-dlp` (video downloads), `git` (repository appliances), `python3` (sandboxed scripts) and `bwrap` (the shell sandbox, Linux). Each is optional; only the feature that uses it degrades without it. **Admin → Services → System Hooks** shows how each job is done on this machine, and adapts a job to another tool when the usual one is missing.
 
