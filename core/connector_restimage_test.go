@@ -945,3 +945,21 @@ func TestAnImageResultIsFetchedOnlyFromItsBackendsOwnHost(t *testing.T) {
 		t.Error("a result with no backend reached an inward address")
 	}
 }
+
+// A backend's image URL is a web address or nothing: a path, a file: URL or
+// anything else would be read on as a file of this server's own.
+func TestABackendsImageURLIsOnlyAWebAddress(t *testing.T) {
+	for _, bad := range []string{"/etc/passwd", "file:///etc/passwd", "../../data/gohort.db", "C:\\x.png", "data:image/png;base64,AAAA"} {
+		var node any
+		b, _ := json.Marshal(map[string]any{"data": []any{map[string]any{"url": bad}}})
+		json.Unmarshal(b, &node)
+		if out, err := extractOutcome(node, "", "data.0.url", "", nil); err == nil {
+			t.Errorf("%q taken as the image: %q", bad, out.url)
+		}
+	}
+	var node any
+	json.Unmarshal([]byte(`{"data":[{"url":"HTTPS://cdn.example/img.png"}]}`), &node)
+	if _, err := extractOutcome(node, "", "data.0.url", "", nil); err != nil {
+		t.Errorf("a web address: %v", err)
+	}
+}

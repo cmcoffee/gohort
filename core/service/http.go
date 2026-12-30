@@ -261,7 +261,15 @@ func fileVar(vars map[string]any, name string) (*File, error) {
 	case File:
 		return &v, nil
 	case string:
-		if info, err := os.Stat(v); err == nil && info.Mode().IsRegular() {
+		// A path is a file only when this server wrote it: one directly in
+		// the files folder (writeFile, a backend's picture), not in a folder
+		// under it, which holds people's kept and delivered pictures. A
+		// variable can carry what an agent or a backend said, so any other
+		// path would have a recipe send a file of this server's own.
+		if !madeHere(v) {
+			break
+		}
+		if info, err := os.Lstat(v); err == nil && info.Mode().IsRegular() {
 			head := make([]byte, 512)
 			if fh, err := os.Open(v); err == nil {
 				n, _ := fh.Read(head)
@@ -656,6 +664,16 @@ func (c cancelOnClose) Close() error { err := c.ReadCloser.Close(); c.cancel(); 
 
 // filesDir is where the files a service call produced are written.
 func filesDir() string { return ImageDir() }
+
+// madeHere reports whether path names a file directly in filesDir, where
+// this server writes the files it hands a call.
+func madeHere(path string) bool {
+	dir := strings.TrimSpace(filesDir())
+	if dir == "" || !filepath.IsAbs(path) {
+		return false
+	}
+	return filepath.Clean(filepath.Dir(filepath.Clean(path))) == filepath.Clean(dir)
+}
 
 // writeFile writes r to a new file as it arrives, refusing past max bytes,
 // and names its type from its first bytes.

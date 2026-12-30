@@ -1210,6 +1210,14 @@ func extractOutcome(node any, b64Path, urlPath, urlTemplate string, tmplVars map
 		if url == "" {
 			return out, fmt.Errorf("no image URL at %q in the backend response", urlPath)
 		}
+		// Only a web address. What comes back here is read on as the
+		// picture, and a result that is not a web address is taken for a file
+		// this server wrote (image service, peer render), so a backend naming
+		// "/some/path" would have this server hand back, or delete, a file of
+		// its own.
+		if l := strings.ToLower(url); !strings.HasPrefix(l, "https://") && !strings.HasPrefix(l, "http://") {
+			return out, fmt.Errorf("the backend's image URL at %q is not a web address (http or https): %.80q", urlPath, url)
+		}
 		out.url = url
 		return out, nil
 	}

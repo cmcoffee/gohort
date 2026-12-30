@@ -344,11 +344,19 @@ func TestAnEditServiceSendsThePictureEitherWay(t *testing.T) {
 			t.Errorf("the provider saw %q, missing %q", all, w)
 		}
 	}
-	// A caller's own file, by path.
+	// A file by its path only when this server wrote it: a path elsewhere
+	// could be anything of the server's own, named by what an agent said.
+	made, _, err := writeFile(bytes.NewReader(pngBytes(t)), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Call(context.Background(), nil, "raw-edit", "image.edit", map[string]any{"prompt": "x", "image": made.Path}); err != nil {
+		t.Errorf("an edit of a file this server wrote, by its path: %v", err)
+	}
 	in := t.TempDir() + "/photo.png"
 	os.WriteFile(in, pngBytes(t), 0o644)
-	if _, err := Call(context.Background(), nil, "raw-edit", "image.edit", map[string]any{"prompt": "x", "image": in}); err != nil {
-		t.Errorf("an edit of a file by its path: %v", err)
+	if _, err := Call(context.Background(), nil, "raw-edit", "image.edit", map[string]any{"prompt": "x", "image": in}); err == nil {
+		t.Error("a path elsewhere on the disk was sent as the picture")
 	}
 }
 

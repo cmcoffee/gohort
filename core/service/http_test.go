@@ -181,3 +181,31 @@ func TestALargeJSONReplyThroughTheConnectionIsReadWhole(t *testing.T) {
 		}
 	}
 }
+
+// A variable naming a path is a file only when this server wrote it, directly
+// in the files folder: never one elsewhere on the disk, and never a person's
+// picture kept in a folder under it.
+func TestAVariableNamesOnlyAFileThisServerWrote(t *testing.T) {
+	dir := t.TempDir()
+	SetImageDir(dir)
+	t.Cleanup(func() { SetImageDir("") })
+	f, _, err := writeFile(strings.NewReader("made here"), 1<<20)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err := fileVar(map[string]any{"x": f.Path}, "x"); err != nil || got.Path != f.Path {
+		t.Errorf("a file this server wrote: %v", err)
+	}
+	elsewhere := filepath.Join(t.TempDir(), "secret.txt")
+	os.WriteFile(elsewhere, []byte("the server's own"), 0o644)
+	os.MkdirAll(filepath.Join(dir, "kept", "alice"), 0o755)
+	kept := filepath.Join(dir, "kept", "alice", "cat.png")
+	os.WriteFile(kept, []byte("alice's"), 0o644)
+	link := filepath.Join(dir, "service-link")
+	os.Symlink(elsewhere, link)
+	for _, p := range []string{elsewhere, kept, link, "secret.txt", filepath.Join(dir, "..", filepath.Base(elsewhere))} {
+		if _, err := fileVar(map[string]any{"x": p}, "x"); err == nil {
+			t.Errorf("%s was taken as a file", p)
+		}
+	}
+}
