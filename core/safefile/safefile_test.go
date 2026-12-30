@@ -392,3 +392,24 @@ func TestReadFileInLimit(t *testing.T) {
 		t.Error("a link out of root was read")
 	}
 }
+
+// MkdirTempIn makes a new folder inside root, a fresh one each time, and
+// never through a folder left as a link out of root.
+func TestMkdirTempIn(t *testing.T) {
+	root, outside := t.TempDir(), t.TempDir()
+	os.Mkdir(filepath.Join(root, "runs"), 0o755)
+	a, err := MkdirTempIn(root, filepath.Join(root, "runs"), "app-", 0o700)
+	if err != nil || !strings.HasPrefix(a, filepath.Join(root, "runs", "app-")) {
+		t.Fatalf("made %q %v", a, err)
+	}
+	if b, _ := MkdirTempIn(root, filepath.Join(root, "runs"), "app-", 0o700); b == a {
+		t.Error("the same folder twice")
+	}
+	os.Symlink(outside, filepath.Join(root, "linked"))
+	if made, err := MkdirTempIn(root, filepath.Join(root, "linked"), "app-", 0o700); err == nil {
+		t.Errorf("a folder was made through a link: %s", made)
+	}
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Error("something was made outside root")
+	}
+}

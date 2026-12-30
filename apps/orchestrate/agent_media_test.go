@@ -476,19 +476,19 @@ func TestAHandedBackFileKeepsWhatItIs(t *testing.T) {
 	os.WriteFile(filepath.Join(mine, "generated_music.mp3"), []byte("old"), 0o644)
 	src := filepath.Join(theirs, "generated_music.mp3")
 	os.WriteFile(src, []byte("new"), 0o644)
-	filenotes.Record(src, filenotes.Note{Title: "Gas Prices Are Too High", By: "generate_music", Request: "make it country rock"})
+	filenotes.Record(theirs, src, filenotes.Note{Title: "Gas Prices Are Too High", By: "generate_music", Request: "make it country rock"})
 	plain := filepath.Join(theirs, "notes.txt")
 	os.WriteFile(plain, []byte("lyrics"), 0o644)
 
 	to := &ToolSession{Username: "u", WorkspaceDir: mine}
 	msg := handBackFiles("Lyric & Music Generator", []string{src, plain}, to)
-	if n, ok := filenotes.Get(filepath.Join(mine, "generated_music-2.mp3")); !ok || n.Title != "Gas Prices Are Too High" || n.From != "Lyric & Music Generator" {
+	if n, ok := filenotes.Get(mine, filepath.Join(mine, "generated_music-2.mp3")); !ok || n.Title != "Gas Prices Are Too High" || n.From != "Lyric & Music Generator" {
 		t.Errorf("the copy keeps its note, marked as handed back: %+v", n)
 	}
 	if !strings.Contains(msg, `generated_music-2.mp3 ("Gas Prices Are Too High", made by generate_music (from Lyric & Music Generator)`) {
 		t.Errorf("the hand-back says what the copy is:\n%s", msg)
 	}
-	if n, ok := filenotes.Get(filepath.Join(mine, "notes.txt")); !ok || n.From != "Lyric & Music Generator" {
+	if n, ok := filenotes.Get(mine, filepath.Join(mine, "notes.txt")); !ok || n.From != "Lyric & Music Generator" {
 		t.Errorf("a file with no note is noted as handed back: %+v", n)
 	}
 }
@@ -709,7 +709,8 @@ func TestAHandedFileIsReadWithinItsOwnersWorkspaces(t *testing.T) {
 // file: a link waiting at the free-looking name (dangling, so it read as
 // free) is not written through.
 func TestAnAttachedFileIsNotWrittenThroughALink(t *testing.T) {
-	dir, outside := t.TempDir(), t.TempDir()
+	dir, _ := workFolders(t)
+	outside := t.TempDir()
 	planted := filepath.Join(outside, "planted")
 	if err := os.Symlink(planted, filepath.Join(dir, "notes.txt")); err != nil {
 		t.Skip("no symlinks here")
@@ -725,5 +726,19 @@ func TestAnAttachedFileIsNotWrittenThroughALink(t *testing.T) {
 	run.AppendFile(FileAttachment{Name: "kept.txt", Data: base64.StdEncoding.EncodeToString([]byte("from the run"))})
 	if got := handToScript("Scout", run, dir); len(got) != 1 || got[0] != "kept.txt" {
 		t.Errorf("an ordinary attachment: %v", got)
+	}
+
+	// The script's own folder for the run, a link out of its workspace:
+	// nothing is written through it, since every write goes through the
+	// workspace as a root.
+	if err := os.Symlink(outside, filepath.Join(dir, "agent_files")); err != nil {
+		t.Fatal(err)
+	}
+	os.Mkdir(filepath.Join(outside, "run-1"), 0o755)
+	run = &ToolSession{}
+	run.AppendFile(FileAttachment{Name: "song.txt", Data: base64.StdEncoding.EncodeToString([]byte("from the run"))})
+	handToScript("Scout", run, filepath.Join(dir, "agent_files", "run-1"))
+	if entries, _ := os.ReadDir(filepath.Join(outside, "run-1")); len(entries) != 0 {
+		t.Errorf("written outside the workspace: %d entries", len(entries))
 	}
 }

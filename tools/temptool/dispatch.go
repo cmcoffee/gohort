@@ -841,7 +841,7 @@ func (sd *shellDispatch) execute() {
 		if made := writes(); len(made) > 0 {
 			sd.sess.AddStagedFiles(made)
 			for _, f := range made {
-				filenotes.Record(filepath.Join(sd.sess.WorkspaceDir, f), filenotes.Note{By: tt.Name, Request: sd.sess.Request})
+				filenotes.Record(sd.sess.WorkspaceDir, filepath.Join(sd.sess.WorkspaceDir, f), filenotes.Note{By: tt.Name, Request: sd.sess.Request})
 			}
 			Debug("[temptool] %q wrote %v", tt.Name, made)
 		}

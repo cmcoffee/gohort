@@ -970,7 +970,9 @@ func deliverableNames(paths []string) []string {
 		if !isDeliverableFile(name) || strings.HasPrefix(name, "_") {
 			continue
 		}
-		if line := filenotes.LineFor(p); line != "" {
+		// Read only: the folder the path names is the root, which keeps a
+		// note file there from being a link out.
+		if line := filenotes.LineFor(filepath.Dir(p), p); line != "" {
 			name += " (" + line + ")"
 		}
 		out = append(out, name)

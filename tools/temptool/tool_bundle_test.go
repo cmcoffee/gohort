@@ -5,6 +5,7 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/snugforge/kvlite"
@@ -62,5 +63,28 @@ func TestAToolPublishAsksForItsNotes(t *testing.T) {
 	os.WriteFile(filepath.Join(dir, "script.py"), []byte("print(2)\n"), 0o644)
 	if out, _ := toolPublish(map[string]any{"name": "count"}, sess); !strings.Contains(out, "changed and count.tool/NOTES.md did not") {
 		t.Errorf("a changed script with unchanged notes was not flagged: %s", out)
+	}
+}
+
+// A bundle packed onto a name the run keeps swapping for a link never
+// writes through the link: the file outside the workspace stays as it was.
+func TestAPackRacingALinkNeverWritesOutside(t *testing.T) {
+	prev := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prev })
+	sess := &ToolSession{Username: "alice", ChatSessionID: "s1", WorkspaceDir: t.TempDir(), DB: RootDB, CanScopeGlobal: true}
+	mustCreate(t, sess, map[string]any{"name": "wx", "description": "weather for a city", "mode": "shell",
+		"script_body": "import os\nprint(os.environ.get('city',''))\n", "script_name": "run.py",
+		"params": map[string]any{"city": map[string]any{"type": "string", "description": "a city"}}})
+	secret := filepath.Join(t.TempDir(), "keep.txt")
+	os.WriteFile(secret, []byte("the server's own"), 0o644)
+	stop := make(chan struct{})
+	defer close(stop)
+	swapLinkIn(t, sess.WorkspaceDir, "wx.gohorttool", secret, []byte("the run's"), stop)
+	for deadline := time.Now().Add(time.Second); time.Now().Before(deadline); {
+		toolPack(map[string]any{"name": "wx"}, sess)
+		if b, _ := os.ReadFile(secret); string(b) != "the server's own" {
+			t.Fatal("a pack wrote through a link to a file outside the workspace")
+		}
 	}
 }

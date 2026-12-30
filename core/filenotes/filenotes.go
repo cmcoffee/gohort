@@ -15,15 +15,23 @@
 //
 // Notes live in one hidden file per folder (Sidecar), keyed by file name, so a
 // note is found from the file's own path wherever the file is.
+//
+// Every call names root, the folder the path is in that a run may write (its
+// workspace): the sidecar is read and written through it, so a folder the run
+// left as a link, or swapped for one, never has a sidecar read or written
+// outside it.
 package filenotes
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 	"time"
+
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // Sidecar is the hidden file in each folder that holds its files' notes.
@@ -60,14 +68,14 @@ const maxRequest = 160
 // last one. So a title stays only while the note is at least as new as the
 // file. A file named as it is made (a script naming it before its run ends)
 // has a note made as new as the file by SetTitle, and keeps it.
-func Record(path string, n Note) {
+func Record(root, path string, n Note) {
 	if n.Made.IsZero() {
 		n.Made = time.Now()
 	}
 	n.Request = clip(oneLine(n.Request), maxRequest)
 	n.Title = clip(oneLine(n.Title), maxRequest)
 	written := modTime(path)
-	update(path, func(cur Note, ok bool) Note {
+	update(root, path, func(cur Note, ok bool) Note {
 		if ok && n.Title == "" && !cur.Made.Before(written) {
 			n.Title = cur.Title
 		}
@@ -80,10 +88,10 @@ func Record(path string, n Note) {
 //
 // The note is brought up to the file's own time when the file is newer: the
 // title is for the file as it is now, which Record goes by.
-func SetTitle(path, title string) {
+func SetTitle(root, path, title string) {
 	title = clip(oneLine(title), maxRequest)
 	written := modTime(path)
-	update(path, func(cur Note, ok bool) Note {
+	update(root, path, func(cur Note, ok bool) Note {
 		if !ok || cur.Made.Before(written) {
 			cur.Made = written
 		}
@@ -93,24 +101,24 @@ func SetTitle(path, title string) {
 }
 
 // Get is the note for the file at path.
-func Get(path string) (Note, bool) {
+func Get(root, path string) (Note, bool) {
 	mu.Lock()
 	defer mu.Unlock()
-	n, ok := load(filepath.Dir(path))[filepath.Base(path)]
+	n, ok := load(root, filepath.Dir(path))[filepath.Base(path)]
 	return n, ok
 }
 
-// Copy gives the copy at dst the note of the file at src, marked as handed
-// back from agent. Nothing to copy, nothing done.
-func Copy(src, dst, agent string) {
-	n, ok := Get(src)
+// Copy gives the copy at dst (in dstRoot) the note of the file at src (in
+// srcRoot), marked as handed back from agent. Nothing to copy, nothing done.
+func Copy(srcRoot, src, dstRoot, dst, agent string) {
+	n, ok := Get(srcRoot, src)
 	if !ok {
 		return
 	}
 	if agent != "" {
 		n.From = agent
 	}
-	update(dst, func(Note, bool) Note { return n })
+	update(dstRoot, dst, func(Note, bool) Note { return n })
 }
 
 // Line is the note as one line, for a listing or a reply: the title quoted,
@@ -138,8 +146,8 @@ func (n Note) Line() string {
 }
 
 // LineFor is Line for the file at path, or "" when it has no note.
-func LineFor(path string) string {
-	if n, ok := Get(path); ok {
+func LineFor(root, path string) string {
+	if n, ok := Get(root, path); ok {
 		return n.Line()
 	}
 	return ""
@@ -147,51 +155,50 @@ func LineFor(path string) string {
 
 // update changes one file's note under the lock, dropping notes for files
 // that no longer exist while it is there.
-func update(path string, change func(cur Note, ok bool) Note) {
+func update(root, path string, change func(cur Note, ok bool) Note) {
 	dir, name := filepath.Dir(path), filepath.Base(path)
 	if name == Sidecar || name == "." || name == string(filepath.Separator) {
 		return
 	}
 	mu.Lock()
 	defer mu.Unlock()
-	notes := load(dir)
+	notes := load(root, dir)
 	cur, ok := notes[name]
 	notes[name] = change(cur, ok)
 	for n := range notes {
-		if _, err := os.Stat(filepath.Join(dir, n)); err != nil {
+		if _, err := os.Lstat(filepath.Join(dir, n)); err != nil {
 			delete(notes, n)
 		}
 	}
-	save(dir, notes)
+	save(root, dir, notes)
 }
 
-func load(dir string) map[string]Note {
+// maxSidecar bounds a sidecar read: notes are lines, and the run may have
+// written the file.
+const maxSidecar = 4 << 20
+
+func load(root, dir string) map[string]Note {
 	notes := map[string]Note{}
-	if b, err := os.ReadFile(filepath.Join(dir, Sidecar)); err == nil {
+	if b, err := safefile.ReadFileInLimit(root, filepath.Join(dir, Sidecar), maxSidecar); err == nil {
 		json.Unmarshal(b, &notes)
 	}
 	return notes
 }
 
 // save writes the sidecar whole, through a temporary file, so a reader never
-// sees half of one.
-func save(dir string, notes map[string]Note) {
+// sees half of one, both through root.
+func save(root, dir string, notes map[string]Note) {
 	b, err := json.MarshalIndent(notes, "", "  ")
 	if err != nil {
 		return
 	}
-	tmp, err := os.CreateTemp(dir, Sidecar+".*")
-	if err != nil {
+	tmp := filepath.Join(dir, fmt.Sprintf("%s.%d", Sidecar, time.Now().UnixNano()))
+	if err := safefile.WriteFileIn(root, tmp, b, 0o644); err != nil {
+		safefile.RemoveIn(root, tmp)
 		return
 	}
-	if _, err := tmp.Write(b); err != nil {
-		tmp.Close()
-		os.Remove(tmp.Name())
-		return
-	}
-	tmp.Close()
-	if err := os.Rename(tmp.Name(), filepath.Join(dir, Sidecar)); err != nil {
-		os.Remove(tmp.Name())
+	if err := safefile.RenameIn(root, tmp, filepath.Join(dir, Sidecar)); err != nil {
+		safefile.RemoveIn(root, tmp)
 	}
 }
 

@@ -314,7 +314,7 @@ func agentFilesDir(spec AppSpec) (string, string, error) {
 			}
 		}
 	}
-	dir, err := os.MkdirTemp(base, appscript.SanitizeName(spec.Slug)+"-")
+	dir, err := safefile.MkdirTempIn(ws, base, appscript.SanitizeName(spec.Slug)+"-", 0o700)
 	if err != nil {
 		return "", "", err
 	}

@@ -113,17 +113,18 @@ func handBackFiles(agent string, made []string, to *ToolSession) string {
 			continue
 		}
 		name := freeFileName(dir, filepath.Base(src))
-		if err := copyFileTo(src, filepath.Join(dir, name)); err != nil {
+		if err := copyFileTo(src, dir, filepath.Join(dir, name)); err != nil {
 			Log("[agent_media] hand-back of %s from %s: %v", src, agent, err)
 			continue
 		}
 		total += info.Size()
 		// The copy is the same thing under maybe another name: its note
 		// comes with it, marked as from this agent (core/filenotes).
-		if _, ok := filenotes.Get(src); ok {
-			filenotes.Copy(src, filepath.Join(dir, name), agent)
+		srcRoot, _ := handSourceRoot(src)
+		if _, ok := filenotes.Get(srcRoot, src); ok {
+			filenotes.Copy(srcRoot, src, dir, filepath.Join(dir, name), agent)
 		} else {
-			filenotes.Record(filepath.Join(dir, name), filenotes.Note{From: agent, Made: info.ModTime()})
+			filenotes.Record(dir, filepath.Join(dir, name), filenotes.Note{From: agent, Made: info.ModTime()})
 		}
 		copied = append(copied, name)
 		if base := filepath.Base(src); name != base {
@@ -156,8 +157,20 @@ func handBackFiles(agent string, made []string, to *ToolSession) string {
 // run's tools wrote is copied; a picture, sound or file it attached is
 // written out, unless it is one of those files again (a tool that wrote a
 // song and attached it). Bounded by handBackFileLimit, as a hand-back is.
+//
+// dir is in the script's own workspace, which the script writes, so every
+// write goes through that workspace as a root (handSourceRoot, above
+// anything a script can write): a folder on the way swapped for a link
+// cannot have the files written wherever it led.
 func handToScript(agent string, returned *ToolSession, dir string) []string {
 	if returned == nil || strings.TrimSpace(dir) == "" {
+		return nil
+	}
+	// Asked of a name in dir, since dir may be the owner's folder itself,
+	// which handSourceRoot (for files) does not take.
+	root, ok := handSourceRoot(filepath.Join(dir, "_"))
+	if !ok {
+		Log("[agent_media] the app script's folder %s is not in a workspace", dir)
 		return nil
 	}
 	var names []string
@@ -170,7 +183,7 @@ func handToScript(agent string, returned *ToolSession, dir string) []string {
 			return
 		}
 		if !ready {
-			if err := os.MkdirAll(dir, 0700); err != nil {
+			if err := safefile.MkdirAllIn(root, dir, 0700); err != nil {
 				Log("[agent_media] the app script's folder %s: %v", dir, err)
 				return
 			}
@@ -193,11 +206,12 @@ func handToScript(agent string, returned *ToolSession, dir string) []string {
 			seen[sum] = true
 		}
 		place(filepath.Base(src), info.Size(), func(dst string) error {
-			if err := copyFileTo(src, dst); err != nil {
+			if err := copyFileTo(src, root, dst); err != nil {
 				return err
 			}
-			if _, ok := filenotes.Get(src); ok {
-				filenotes.Copy(src, dst, agent)
+			srcRoot, _ := handSourceRoot(src)
+			if _, ok := filenotes.Get(srcRoot, src); ok {
+				filenotes.Copy(srcRoot, src, root, dst, agent)
 			}
 			return nil
 		})
@@ -218,19 +232,19 @@ func handToScript(agent string, returned *ToolSession, dir string) []string {
 		place(filepath.Base(name), int64(len(raw)), func(dst string) error {
 			// New only: a link waiting at a free-looking name (dangling, so
 			// os.Stat called it free) is not written through.
-			out, err := safefile.OpenFileIn(dir, dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+			out, err := safefile.OpenFileIn(root, dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 			if err != nil {
 				return err
 			}
 			if _, err := out.Write(raw); err != nil {
 				out.Close()
-				safefile.RemoveIn(dir, dst)
+				safefile.RemoveIn(root, dst)
 				return err
 			}
 			if err := out.Close(); err != nil {
 				return err
 			}
-			filenotes.Record(dst, filenotes.Note{From: agent, Made: time.Now()})
+			filenotes.Record(root, dst, filenotes.Note{From: agent, Made: time.Now()})
 			return nil
 		})
 	}
@@ -303,7 +317,7 @@ func describedNames(dir string, names []string) []string {
 	out := make([]string, len(names))
 	for i, n := range names {
 		out[i] = n
-		if line := filenotes.LineFor(filepath.Join(dir, n)); line != "" {
+		if line := filenotes.LineFor(dir, filepath.Join(dir, n)); line != "" {
 			out[i] = n + " (" + line + ")"
 		}
 	}
@@ -368,19 +382,19 @@ func handSourceRoot(src string) (string, bool) {
 
 // copyFileTo copies a file another agent made into dst, a name directly in a
 // folder of the receiver's, never over a file already there.
-func copyFileTo(src, dst string) error {
+func copyFileTo(src, dstRoot, dst string) error {
 	in, err := openHandedSource(src)
 	if err != nil {
 		return err
 	}
 	defer in.Close()
-	out, err := os.OpenFile(dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
+	out, err := safefile.OpenFileIn(dstRoot, dst, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
 	if err != nil {
 		return err
 	}
 	if _, err := io.Copy(out, in); err != nil {
 		out.Close()
-		os.Remove(dst)
+		safefile.RemoveIn(dstRoot, dst)
 		return err
 	}
 	return out.Close()

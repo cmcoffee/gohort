@@ -19,6 +19,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // appBundleExt is an app bundle's file extension.
@@ -58,7 +59,9 @@ func (t *chatTurn) appDefPack(args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(p, data, 0o644); err != nil {
+	// Through the workspace as a root: a link there is replaced, never
+	// written through.
+	if err := safefile.WriteFileIn(ws, p, data, 0o644); err != nil {
 		return "", err
 	}
 	var also []string
@@ -93,7 +96,7 @@ func (t *chatTurn) appDefUnpack(args map[string]any) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(p)
+	data, err := safefile.ReadFileIn(ws, p)
 	if err != nil {
 		return "", fmt.Errorf("no bundle %s in your workspace", file)
 	}

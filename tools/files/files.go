@@ -148,7 +148,7 @@ func (t *ListDirectoryTool) RunWithSession(args map[string]any, sess *ToolSessio
 		line := fmt.Sprintf("%s\t%d\t%s", flag, size, e.Name())
 		// What a made file is, so a folder of generated names says which is
 		// which (core/filenotes).
-		if note := filenotes.LineFor(filepath.Join(abs, e.Name())); note != "" && !e.IsDir() {
+		if note := filenotes.LineFor(sess.WorkspaceDir, filepath.Join(abs, e.Name())); note != "" && !e.IsDir() {
 			line += "\t" + note
 		}
 		lines = append(lines, line)

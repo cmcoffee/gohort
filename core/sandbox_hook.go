@@ -1527,8 +1527,8 @@ func (h *SandboxHook) handleDescribe(conn net.Conn, params map[string]interface{
 		writeHookError(conn, "describe: not a file: "+path)
 		return
 	}
-	filenotes.SetTitle(real, title)
-	writeHookResult(conn, map[string]interface{}{"text": filepath.Base(real) + " is " + filenotes.LineFor(real)})
+	filenotes.SetTitle(root, real, title)
+	writeHookResult(conn, map[string]interface{}{"text": filepath.Base(real) + " is " + filenotes.LineFor(root, real)})
 }
 
 // credentialRoute decides how a request from inside the sandbox to rawURL

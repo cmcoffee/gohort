@@ -150,7 +150,7 @@ func TestAFilesNoteIsShownAndCanBeSet(t *testing.T) {
 	dir := t.TempDir()
 	writeWorkspaceFile(t, dir, "generated_music.mp3", 9*24*time.Hour)
 	writeWorkspaceFile(t, dir, "generated_music-2.mp3", 0)
-	filenotes.Record(filepath.Join(dir, "generated_music-2.mp3"), filenotes.Note{By: "generate_music", Request: "make it country rock"})
+	filenotes.Record(dir, filepath.Join(dir, "generated_music-2.mp3"), filenotes.Note{By: "generate_music", Request: "make it country rock"})
 	sess := &ToolSession{Username: "alice", WorkspaceDir: dir}
 	sess.AddStagedFiles([]string{"generated_music-2.mp3"})
 

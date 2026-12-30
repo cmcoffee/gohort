@@ -467,7 +467,7 @@ func TestAScriptNamesWhatItMade(t *testing.T) {
 	if out, err := run(py, "-c", "from gohort import describe; print(describe('generated_music.mp3', 'Gas Prices Are Too High'))"); err != nil || !strings.Contains(out, `"Gas Prices Are Too High"`) {
 		t.Fatalf("python describe: %v\n%s", err, out)
 	}
-	if n, _ := filenotes.Get(filepath.Join(work, "generated_music.mp3")); n.Title != "Gas Prices Are Too High" {
+	if n, _ := filenotes.Get(work, filepath.Join(work, "generated_music.mp3")); n.Title != "Gas Prices Are Too High" {
 		t.Errorf("the title is kept with the file: %+v", n)
 	}
 	if out, err := run(py, filepath.Join(bin, "describe_file"), "cover.png", "Album", "cover,", "red", "truck"); err != nil || !strings.Contains(out, `"Album cover, red truck"`) {
@@ -478,7 +478,7 @@ func TestAScriptNamesWhatItMade(t *testing.T) {
 			t.Errorf("describe %s should be refused: %v\n%s", p, err, out)
 		}
 	}
-	if _, ok := filenotes.Get(outside); ok {
+	if _, ok := filenotes.Get(filepath.Dir(outside), outside); ok {
 		t.Error("a file outside the run's folder was noted")
 	}
 }

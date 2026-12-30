@@ -87,12 +87,14 @@ func TestSaveNotesUndeclaredRunAgent(t *testing.T) {
 // the script as a sentence saying it was made, which it could not keep on the
 // song's record.
 func TestAnAppScriptGetsTheFilesItsAgentMade(t *testing.T) {
-	SetWorkspacesDir(t.TempDir())
+	ws := t.TempDir()
+	SetWorkspacesDir(ws)
 	t.Cleanup(func() { SetWorkspacesDir("") })
 	df := newDispatchFixture(t,
 		FakeTurn{ToolCalls: []ToolCall{{ID: "r1", Name: "apptest_render", Args: map[string]any{"take": "slow take"}}}},
 		FakeTurn{Content: "Rendered the slow take.", Repeat: true})
-	dir := filepath.Join(t.TempDir(), "run-1")
+	dir := filepath.Join(ws, "u", "agent_files", "run-1")
+	os.MkdirAll(filepath.Join(ws, "u"), 0o700)
 	text, files, _, err := df.app.AppAgentRun(context.Background(), "u", "u", "studio", df.agent.ID, "", "render it", dir)
 	if err != nil {
 		t.Fatal(err)
@@ -135,7 +137,8 @@ func init() { RegisterChatTool(appTestRender{}) }
 // Media a run attached without writing a file (a tool that hands its audio
 // straight back) is written out under a name its bytes give it.
 func TestAttachedMediaIsWrittenForTheScript(t *testing.T) {
-	dir := filepath.Join(t.TempDir(), "run-2")
+	ws, _ := workFolders(t)
+	dir := filepath.Join(ws, "agent_files", "run-2")
 	returned := &ToolSession{}
 	returned.AppendVideo(base64.StdEncoding.EncodeToString([]byte("ID3\x04\x00 a take")))
 	returned.AppendImage(base64.StdEncoding.EncodeToString([]byte("\x89PNG\r\n\x1a\n cover")))

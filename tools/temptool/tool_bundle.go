@@ -15,6 +15,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 const toolBundleExt = ".gohorttool"
@@ -51,7 +52,9 @@ func toolPack(args map[string]any, sess *ToolSession) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(p, data, 0o644); err != nil {
+	// Through the workspace as a root: a link there is replaced, never
+	// written through.
+	if err := safefile.WriteFileIn(root, p, data, 0o644); err != nil {
 		return "", err
 	}
 	return fmt.Sprintf("Packed tool %q into %s (%d KB): the tool as saved, with its script, helper files and notes. Anyone can import it at Extensions, Tools, Import. If %s.tool/ has changes since its last publish, publish it and pack again.",
@@ -76,7 +79,7 @@ func toolUnpack(args map[string]any, sess *ToolSession) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	data, err := os.ReadFile(p)
+	data, err := safefile.ReadFileIn(root, p)
 	if err != nil {
 		return "", fmt.Errorf("no bundle %s in your workspace", file)
 	}

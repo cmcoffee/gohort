@@ -57,7 +57,7 @@ func TestASongGoesOutWithItsTitle(t *testing.T) {
 	for _, name := range []string{"titled.mp3", "untitled.mp3"} {
 		os.WriteFile(filepath.Join(sess.WorkspaceDir, name), song, 0o644)
 	}
-	filenotes.SetTitle(filepath.Join(sess.WorkspaceDir, "titled.mp3"), "Money in the Cloud")
+	filenotes.SetTitle(sess.WorkspaceDir, filepath.Join(sess.WorkspaceDir, "titled.mp3"), "Money in the Cloud")
 	for _, name := range []string{"titled.mp3", "untitled.mp3"} {
 		if _, err := AttachWorkspaceFile(sess, name, "", false); err != nil {
 			t.Fatal(err)

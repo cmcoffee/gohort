@@ -958,7 +958,12 @@ func TestTheHookBoundsWhatARunCanSendIt(t *testing.T) {
 	}
 	c.Close()
 
-	// Two held open, the third refused at once.
+	// Two held open, the third refused at once. The calls above are let go
+	// first: one still being served would count toward the two, and a or b
+	// would be the one refused.
+	for wait := time.Now().Add(15 * time.Second); hook.open.Load() != 0 && time.Now().Before(wait); {
+		time.Sleep(10 * time.Millisecond)
+	}
 	a, b := dial(), dial()
 	defer a.Close()
 	defer b.Close()

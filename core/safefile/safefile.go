@@ -24,6 +24,8 @@
 package safefile
 
 import (
+	"crypto/rand"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"os"
@@ -296,6 +298,34 @@ func MkdirAllIn(root, dir string, perm os.FileMode) error {
 		}
 		return r.MkdirAll(name, perm)
 	})
+}
+
+// MkdirTempIn is os.MkdirTemp for a new folder in dir under root, made
+// through root: a dir swapped for a link would otherwise have the folder,
+// and whatever is then written into it, made wherever the link led. pattern
+// is the name's prefix; the folder's path is returned.
+func MkdirTempIn(root, dir, pattern string, perm os.FileMode) (string, error) {
+	var made string
+	err := within(root, dir, func(r *os.Root, name string) error {
+		var b [6]byte
+		for try := 0; try < 100; try++ {
+			if _, err := rand.Read(b[:]); err != nil {
+				return err
+			}
+			leaf := pattern + hex.EncodeToString(b[:])
+			err := r.Mkdir(filepath.Join(name, leaf), perm)
+			if os.IsExist(err) {
+				continue
+			}
+			if err != nil {
+				return err
+			}
+			made = filepath.Join(dir, leaf)
+			return nil
+		}
+		return fmt.Errorf("no free folder name in %s", dir)
+	})
+	return made, err
 }
 
 // RemoveIn removes a file under root, the name itself and never what a link

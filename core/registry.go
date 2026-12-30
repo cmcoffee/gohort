@@ -494,7 +494,7 @@ func ChatToolToAgentToolDefWithSession(ct ChatTool, sess *ToolSession) AgentTool
 					by += " " + a
 				}
 				for _, f := range newFiles {
-					filenotes.Record(filepath.Join(sess.WorkspaceDir, f), filenotes.Note{By: by, Request: sess.Request})
+					filenotes.Record(sess.WorkspaceDir, filepath.Join(sess.WorkspaceDir, f), filenotes.Note{By: by, Request: sess.Request})
 				}
 				var notice strings.Builder
 				notice.WriteString("\n\n[WORKSPACE FILES CREATED]\n")

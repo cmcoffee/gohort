@@ -1054,12 +1054,12 @@ func AttachWorkspaceFile(sess *ToolSession, relPath, displayName string, cleanup
 	mime := media.ZipDocumentType(http.DetectContentType(data), relPath)
 	// What it is, read before a cleanup removes it and its note.
 	var what string
-	if line := filenotes.LineFor(abs); line != "" {
+	if line := filenotes.LineFor(sess.WorkspaceDir, abs); line != "" {
 		what = " It is " + line + "."
 	}
 	// A song's title goes in the file: a messaging connector names the clip
 	// from it, since nothing else carries a name that far.
-	if n, ok := filenotes.Get(abs); ok && n.Title != "" {
+	if n, ok := filenotes.Get(sess.WorkspaceDir, abs); ok && n.Title != "" {
 		data = media.WithID3Title(data, n.Title)
 	}
 	displayName = strings.TrimSpace(displayName)
@@ -1237,7 +1237,7 @@ func handleAttach(args map[string]any, sess *ToolSession) (string, error) {
 	if title := strings.TrimSpace(StringArg(args, "title")); title != "" && sess != nil {
 		if abs, err := ResolveWorkspacePath(sess.WorkspaceDir, StringArg(args, "path")); err == nil {
 			if info, err := os.Stat(abs); err == nil && !info.IsDir() {
-				filenotes.SetTitle(abs, title)
+				filenotes.SetTitle(sess.WorkspaceDir, abs, title)
 			}
 		}
 	}
@@ -1268,8 +1268,8 @@ func handleDescribe(args map[string]any, sess *ToolSession) (string, error) {
 	if info, err := os.Stat(abs); err != nil || info.IsDir() {
 		return "", fmt.Errorf("%q is not a file in the workspace", rel)
 	}
-	filenotes.SetTitle(abs, title)
-	return fmt.Sprintf("Noted: %s is %s.", rel, filenotes.LineFor(abs)), nil
+	filenotes.SetTitle(sess.WorkspaceDir, abs, title)
+	return fmt.Sprintf("Noted: %s is %s.", rel, filenotes.LineFor(sess.WorkspaceDir, abs)), nil
 }
 
 // handleViewImage runs the session LLM with vision on a workspace

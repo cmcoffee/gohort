@@ -312,7 +312,7 @@ func TestAFileAToolWritesIsNotedWithWhatMadeIt(t *testing.T) {
 	if err != nil || !strings.Contains(out, "song.mp3") {
 		t.Fatalf("%v %s", err, out)
 	}
-	n, ok := filenotes.Get(filepath.Join(sess.WorkspaceDir, "song.mp3"))
+	n, ok := filenotes.Get(sess.WorkspaceDir, filepath.Join(sess.WorkspaceDir, "song.mp3"))
 	if !ok || n.By != "make_song" || n.Request != "make me a country song about gas prices" {
 		t.Errorf("note: %+v", n)
 	}

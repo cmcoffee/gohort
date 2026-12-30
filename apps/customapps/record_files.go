@@ -144,7 +144,7 @@ func (T *CustomApps) keepFileTool(udb Database, spec AppSpec, owner, user string
 			}
 			title, _ := args["title"].(string)
 			if strings.TrimSpace(title) == "" {
-				if n, ok := filenotes.Get(abs); ok {
+				if n, ok := filenotes.Get(sess.WorkspaceDir, abs); ok {
 					title = n.Title
 				}
 			}
