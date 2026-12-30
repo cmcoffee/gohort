@@ -20,19 +20,32 @@ func fresh(t *testing.T) {
 	// The embedding cache too: kept, a test run a second time (-count) found
 	// every text already embedded and waited for an embedder never called.
 	vecOf = map[string][]float32{}
-	mu.Unlock()
 	prevDoc, prevQuery := embedDoc, embedQuery
 	noEmbedder := func(context.Context, string) ([]float32, error) { return nil, errors.New("no embedder") }
 	embedDoc, embedQuery = noEmbedder, noEmbedder
+	mu.Unlock()
 	t.Cleanup(func() {
 		mu.Lock()
 		sources, gen, built, vecOf = prevSources, prevGen+1, prevBuilt, prevVecOf
-		mu.Unlock()
 		embedDoc, embedQuery = prevDoc, prevQuery
+		mu.Unlock()
 	})
 }
 
 func places(es ...Entry) func() []Entry { return func() []Entry { return es } }
+
+// setEmbedder swaps the embedder under mu, which a build in the background
+// reads it under; a nil one is left as it is. fresh puts the old one back.
+func setEmbedder(doc, query func(context.Context, string) ([]float32, error)) {
+	mu.Lock()
+	defer mu.Unlock()
+	if doc != nil {
+		embedDoc = doc
+	}
+	if query != nil {
+		embedQuery = query
+	}
+}
 
 // A section is indexed by what the page says about it: its title, its
 // purpose, the steps behind its info icon, and each field's help. A field's
@@ -127,12 +140,11 @@ func TestSearchGoesByMeaningOnceEveryPlaceIsEmbedded(t *testing.T) {
 		}
 	})
 	embedded := make(chan struct{}, 8)
-	embedDoc = func(_ context.Context, s string) ([]float32, error) {
+	setEmbedder(func(_ context.Context, s string) ([]float32, error) {
 		<-release
 		embedded <- struct{}{}
 		return vec(s), nil
-	}
-	embedQuery = func(_ context.Context, s string) ([]float32, error) { return vec(s), nil }
+	}, func(_ context.Context, s string) ([]float32, error) { return vec(s), nil })
 	Register("admin", places(
 		Entry{Area: "Administrator", Title: "Spending by Person", Purpose: "Caps on what each person spends."},
 		Entry{Area: "Administrator", Title: "Worker LLM", Purpose: "The model most work runs on."},

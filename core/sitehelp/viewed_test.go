@@ -177,12 +177,12 @@ func TestANewlyViewedPageBuildsOnlyWhatChanged(t *testing.T) {
 	builds := 0
 	Register("admin", func() []Entry { builds++; return []Entry{{Area: "Administrator", Title: "Users", Purpose: "People."}} })
 	var embeddedTexts []string
-	embedDoc = func(_ context.Context, s string) ([]float32, error) {
+	setEmbedder(func(_ context.Context, s string) ([]float32, error) {
 		mu.Lock()
 		embeddedTexts = append(embeddedTexts, s)
 		mu.Unlock()
 		return []float32{1}, nil
-	}
+	}, nil)
 	settled := func() {
 		t.Helper()
 		Entries()

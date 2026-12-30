@@ -157,8 +157,9 @@ func ensure() {
 		ts[i] = termsOf(e)
 	}
 	index, terms, vectors, built = all, ts, nil, g
+	doc := embedDoc
 	mu.Unlock()
-	go embedAll(g, all)
+	go embedAll(g, all, doc)
 }
 
 // buildSource runs one source's builder. A builder that fails takes only its
@@ -173,16 +174,19 @@ func buildSource(name string, build func() []Entry) (out []Entry) {
 	return build()
 }
 
-// embedDoc and embedQuery are the embedder, swapped in tests.
+// embedDoc and embedQuery are the embedder, swapped in tests. Read and
+// written under mu: the embedding runs in the background, and a test swapping
+// the embedder raced the one an earlier build was still using.
 var (
 	embedDoc   = EmbedDocument
 	embedQuery = Embed
 )
 
-// embedAll embeds the index in the background, reusing the vector of any
-// entry whose text was embedded before. Until every entry has its vector,
-// and whenever there is no embedder, search matches words.
-func embedAll(g int, all []Entry) {
+// embedAll embeds the index in the background with doc, the embedder as it
+// was when the build started, reusing the vector of any entry whose text was
+// embedded before. Until every entry has its vector, and whenever there is no
+// embedder, search matches words.
+func embedAll(g int, all []Entry, doc func(context.Context, string) ([]float32, error)) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	vs := make([][]float32, len(all))
@@ -193,7 +197,7 @@ func embedAll(g int, all []Entry) {
 		mu.Unlock()
 		if !ok {
 			var err error
-			v, err = embedDoc(ctx, text)
+			v, err = doc(ctx, text)
 			if err != nil || len(v) == 0 {
 				Debug("[sitehelp] no embedder, so search matches words: %v", err)
 				return
@@ -308,7 +312,7 @@ func Search(ctx context.Context, query string, k int) []Hit {
 	}
 	ensure()
 	mu.Lock()
-	all, ts, vs := index, terms, vectors
+	all, ts, vs, embedQuery := index, terms, vectors, embedQuery
 	mu.Unlock()
 	q := queryTerms(query)
 	var hits []Hit
