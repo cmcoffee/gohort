@@ -39,7 +39,7 @@ func onePersonalServer(t *testing.T, owner string) {
 		json.NewEncoder(w).Encode(map[string]any{"jsonrpc": "2.0", "id": req.ID, "result": result})
 	}))
 	t.Cleanup(srv.Close)
-	if err := mcppersonal.Save(mcppersonal.Server{Owner: owner, Name: "notes", URL: srv.URL}.WithProvedSave(true), "", false); err != nil {
+	if err := mcppersonal.Save(mcppersonal.Server{Owner: owner, Name: "notes", URL: srv.URL}, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := mcppersonal.Check(context.Background(), owner, "notes"); err != nil {

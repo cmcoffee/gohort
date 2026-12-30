@@ -140,9 +140,6 @@ func createEventMonitorToolDef(sess *ToolSession, owner, agentID string) AgentTo
 			}
 			if kind == EventKindHTTP {
 				m.URL = strings.TrimSpace(oArgStr(args, "url"))
-				// Its poll reaches this network only when the run proved
-				// an administrator (GrantsInternalReach in core/sharing.go).
-				m = m.WithProvedSave(sess.ProvedAdmin())
 				m.JSONPath = strings.TrimSpace(oArgStr(args, "json_path"))
 				m.Regex = strings.TrimSpace(oArgStr(args, "regex"))
 				m.CompareOp = strings.TrimSpace(oArgStr(args, "compare_op"))

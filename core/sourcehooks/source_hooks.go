@@ -128,6 +128,65 @@ func PublicDialer() *net.Dialer {
 	}
 }
 
+// metadataIPs are cloud metadata services outside link-local: Alibaba's
+// (in the CGNAT range) and AWS's over IPv6 (a private address).
+var metadataIPs = []net.IP{net.ParseIP("100.100.100.200"), net.ParseIP("fd00:ec2::254")}
+
+// MetadataIP reports an address a cloud metadata service answers on, which
+// hands out the machine's own credentials: all of link-local (169.254.0.0/16
+// and fe80::/10, where every cloud puts it), the two that sit elsewhere, and
+// any of those inside a NAT64 address. Nobody's API lives there.
+func MetadataIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if len(ip) == net.IPv6len && ip.To4() == nil && ip[0] == 0x00 && ip[1] == 0x64 && ip[2] == 0xff && ip[3] == 0x9b {
+		// 64:ff9b::/96 and 64:ff9b:1::/48 carry an IPv4 address last.
+		if MetadataIP(net.IP(ip[12:16])) {
+			return true
+		}
+	}
+	if ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() {
+		return true
+	}
+	for _, m := range metadataIPs {
+		if m.Equal(ip) {
+			return true
+		}
+	}
+	return false
+}
+
+// NetworkDialer dials any address on this network or the internet but a
+// cloud metadata service's (MetadataIP), checked on the address actually
+// dialled: the dialer for a record whose address a person chose, which may be
+// on this network.
+func NetworkDialer() *net.Dialer {
+	return &net.Dialer{
+		Timeout:   HTTPConnectTimeout,
+		KeepAlive: 30 * time.Second,
+		Control: func(network, address string, _ syscall.RawConn) error {
+			host, _, err := net.SplitHostPort(address)
+			if err != nil {
+				return err
+			}
+			if ip := net.ParseIP(host); ip == nil || MetadataIP(ip) {
+				return fmt.Errorf("refusing to connect to the cloud metadata address %s", host)
+			}
+			return nil
+		},
+	}
+}
+
+// NetworkTransport is the default transport dialling through NetworkDialer.
+// A proxy from the environment is kept (a deployment may reach the internet
+// only through one); what the proxy dials is its own.
+func NetworkTransport() *http.Transport {
+	tr := http.DefaultTransport.(*http.Transport).Clone()
+	tr.DialContext = NetworkDialer().DialContext
+	return tr
+}
+
 var nonPublicNets = func() []*net.IPNet {
 	var out []*net.IPNet
 	for _, c := range []string{

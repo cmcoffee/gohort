@@ -88,50 +88,32 @@ func provedRequest(t *testing.T, user string, listed bool) *http.Request {
 	return r
 }
 
-// Builder's draft, its proposed change, and the approval that applies it
-// mark an administrator's credential for this network only when the turn or
-// the request proved them one (0.9.1350).
-func TestBuilderAndItsApprovalMarkInternalReachOnlyWhenProved(t *testing.T) {
-	root := depStores(t, "boss")
-	root.Set(AuthTable, "user:boss", AuthUser{Username: "boss", Admin: true})
-	draft := func(turn *chatTurn, name string) {
-		t.Helper()
-		if _, err := draftAPICredentialToolDef(turn).Handler(context.Background(), map[string]any{
-			"name": name, "type": "bearer", "base_url": "https://" + name + ".test"}); err != nil {
-			t.Fatal(err)
-		}
+// Builder may draft a credential for a box on this network, from any turn,
+// and propose moving one there; the approval applies it from wherever the
+// person signs in.
+func TestBuilderDraftsAndProposesForThisNetwork(t *testing.T) {
+	depStores(t, "boss")
+	if _, err := draftAPICredentialToolDef(&chatTurn{user: "boss"}).Handler(context.Background(), map[string]any{
+		"name": "fw", "type": "bearer", "base_url": "https://192.168.1.1"}); err != nil {
+		t.Fatal(err)
 	}
-	draft(&chatTurn{user: "boss"}, "unproved")
-	draft(&chatTurn{user: "boss", adminProved: true}, "proved")
-	if c, _ := Secure().LoadUser("boss", "unproved"); c.InternalReach {
-		t.Error("an unproved turn's draft was marked for this network")
+	if c, ok := Secure().LoadUser("boss", "fw"); !ok || c.BaseURL != "https://192.168.1.1" {
+		t.Fatalf("Builder's draft for a box on this network was not taken: %+v", c)
 	}
-	if c, _ := Secure().LoadUser("boss", "proved"); !c.InternalReach {
-		t.Error("a proved turn's draft was not marked for this network")
+	out, _ := updateAPICredentialToolDef(&chatTurn{user: "boss"}).Handler(context.Background(), map[string]any{"name": "fw", "base_url": "https://10.0.0.7"})
+	if strings.HasPrefix(out, "NOT proposed") {
+		t.Errorf("a proposal could not point the credential at this network: %s", out)
 	}
-	propose := func(turn *chatTurn) string {
-		out, _ := updateAPICredentialToolDef(turn).Handler(context.Background(), map[string]any{"name": "unproved", "base_url": "https://10.0.0.7"})
-		return out
+	_, err := orchRef.handleCredentialUpdateApply(&jsonapi.Call{W: httptest.NewRecorder(), R: provedRequest(t, "boss", false), User: "boss"}, struct {
+		Name        string `json:"name"`
+		BaseURL     string `json:"base_url"`
+		ParamName   string `json:"param_name"`
+		Description string `json:"description"`
+	}{Name: "fw", BaseURL: "https://10.0.0.7"})
+	if err != nil {
+		t.Errorf("the approval, from an unlisted address: %v", err)
 	}
-	if out := propose(&chatTurn{user: "boss"}); !strings.HasPrefix(out, "NOT proposed") {
-		t.Errorf("an unproved turn proposed pointing a credential at this network: %s", out)
-	}
-	if out := propose(&chatTurn{user: "boss", adminProved: true}); strings.HasPrefix(out, "NOT proposed") {
-		t.Errorf("a proved turn could not propose it: %s", out)
-	}
-	apply := func(listed bool) error {
-		_, err := orchRef.handleCredentialUpdateApply(&jsonapi.Call{W: httptest.NewRecorder(), R: provedRequest(t, "boss", listed), User: "boss"}, struct {
-			Name        string `json:"name"`
-			BaseURL     string `json:"base_url"`
-			ParamName   string `json:"param_name"`
-			Description string `json:"description"`
-		}{Name: "unproved", BaseURL: "https://10.0.0.7"})
-		return err
-	}
-	if apply(false) == nil {
-		t.Error("an approval from an unlisted address pointed the credential at this network")
-	}
-	if err := apply(true); err != nil {
-		t.Errorf("an approval from a listed address: %v", err)
+	if c, _ := Secure().LoadUser("boss", "fw"); c.BaseURL != "https://10.0.0.7" {
+		t.Errorf("the approved change did not apply: %q", c.BaseURL)
 	}
 }

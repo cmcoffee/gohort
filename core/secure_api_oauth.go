@@ -582,8 +582,7 @@ func (s *SecureAPI) SaveAPIDraft(c SecureCredential) error {
 	if !validCredName(c.Name) {
 		return fmt.Errorf("name must be lowercase letters/digits/underscores only, with no \"__\"")
 	}
-	s.reachOnSave(&c)
-	if err := s.internalReachRefusal(c); err != nil {
+	if err := s.metadataRefusal(c); err != nil {
 		return err
 	}
 	switch c.Type {

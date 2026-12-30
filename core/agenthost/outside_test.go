@@ -3,6 +3,8 @@ package agenthost
 import (
 	"strings"
 	"testing"
+
+	"github.com/cmcoffee/gohort/core"
 )
 
 // An outside person's store is named by the key and the person, and the name
@@ -37,5 +39,17 @@ func TestAnUnsafePersonIdIsRefused(t *testing.T) {
 		if CheckOutsidePerson(bad) == nil {
 			t.Errorf("%q accepted", bad)
 		}
+	}
+}
+
+// Core reads a turn for a person outside gohort off its session's user, the
+// name OutsideScope gives it, to hold what the turn fetches to public
+// addresses: the two must agree.
+func TestCoreKnowsAnOutsidePersonsTurn(t *testing.T) {
+	if !(&core.ToolSession{Username: OutsideScope("key1", "cust-7")}).ForOutsideParty() {
+		t.Error("core does not read an outside person's turn as one")
+	}
+	if (&core.ToolSession{Username: "alice"}).ForOutsideParty() {
+		t.Error("core reads an account's turn as an outside person's")
 	}
 }

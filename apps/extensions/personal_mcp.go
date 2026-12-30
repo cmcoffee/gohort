@@ -164,9 +164,7 @@ func (T *Extensions) handleMCPServerSave(c *jsonapi.Call, body mcpServerSave) (a
 	}
 	srv := mcppersonal.Server{Owner: user, Name: body.Name, URL: body.URL, Auth: body.Auth, Credential: body.Credential,
 		OAuthClientID: body.ClientID, OAuthScopes: body.Scopes, OneTool: body.OneTool}
-	// On this network only when the request proved an administrator (an
-	// address on admin_allowed_ips): GrantsInternalReach in core/sharing.go.
-	if err := mcppersonal.Save(srv.WithProvedSave(RequestIsAdmin(c.R)), secret, hold); err != nil {
+	if err := mcppersonal.Save(srv, secret, hold); err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
 	// What it offers, now, so the list (and an approving administrator)

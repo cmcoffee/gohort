@@ -47,8 +47,11 @@ func TestAPersonalMCPServerFollowsThePolicy(t *testing.T) {
 		t.Error("a token left the server")
 	}
 
-	if code, _ := do("POST", "/api/mcp-servers", `{"name":"inside","url":"https://192.168.1.5/mcp"}`); code != 400 {
-		t.Errorf("a private address for someone who is not an administrator: %d", code)
+	if code, _ := do("POST", "/api/mcp-servers", `{"name":"inside","url":"https://192.168.1.5/mcp"}`); code >= 300 {
+		t.Errorf("a server on this network for someone who is not an administrator: %d", code)
+	}
+	if code, _ := do("DELETE", "/api/mcp-servers?name=inside", ""); code >= 300 {
+		t.Errorf("delete: %d", code)
 	}
 
 	if err := governance.Set(governance.MCPServers, string(governance.AdminOnly)); err != nil {

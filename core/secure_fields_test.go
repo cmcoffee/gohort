@@ -865,12 +865,16 @@ func TestAConnectionCredentialsAddressIsOneServer(t *testing.T) {
 	if err := s.Save(SecureCredential{Name: "b", Type: SecureCredBearer, BaseURL: "tls://mail.example.org:993"}, "k"); err == nil {
 		t.Error("a bearer key took a connection address")
 	}
-	// A person's own: a public server saves, an internal one does not.
+	// A person's own: a public server saves, one on this network too, a
+	// metadata address does not.
 	if err := s.Save(SecureCredential{Name: "p", Owner: "pat", Type: SecureCredFields, BaseURL: "tls://mail.example.org:993", Fields: f}, `{"password":"secret-1"}`); err != nil {
 		t.Errorf("a person's connection to a public server: %v", err)
 	}
-	if err := s.Save(SecureCredential{Name: "q", Owner: "pat", Type: SecureCredFields, BaseURL: "tls://127.0.0.1:993", Fields: f}, `{"password":"secret-1"}`); err == nil {
-		t.Error("a person's connection to an internal address saved")
+	if err := s.Save(SecureCredential{Name: "q", Owner: "pat", Type: SecureCredFields, BaseURL: "tls://127.0.0.1:993", Fields: f}, `{"password":"secret-1"}`); err != nil {
+		t.Errorf("a person's connection to an address on this network: %v", err)
+	}
+	if err := s.Save(SecureCredential{Name: "q2", Owner: "pat", Type: SecureCredFields, BaseURL: "tls://169.254.169.254:993", Fields: f}, `{"password":"secret-1"}`); err == nil {
+		t.Error("a person's connection to a metadata address saved")
 	}
 	// A connection's stand-ins are the value's length; one too short is
 	// refused rather than guessed.
@@ -1089,7 +1093,7 @@ func TestAFieldsDraftWaitsForThePerson(t *testing.T) {
 	}
 	for _, bad := range []SecureCredential{
 		{Name: "no_port", Owner: "pat", Type: SecureCredFields, BaseURL: "tls://mail.example.org", Fields: []CredField{{Name: "p", Secret: true}}},
-		{Name: "loopback", Owner: "pat", Type: SecureCredFields, BaseURL: "tls://127.0.0.1:993", Fields: []CredField{{Name: "p", Secret: true}}},
+		{Name: "metadata", Owner: "pat", Type: SecureCredFields, BaseURL: "tls://169.254.169.254:993", Fields: []CredField{{Name: "p", Secret: true}}},
 		{Name: "settings_only", Owner: "pat", Type: SecureCredFields, BaseURL: "https://example.org", Fields: []CredField{{Name: "region", Value: "eu"}}},
 		{Name: "no_fields", Owner: "pat", Type: SecureCredFields, BaseURL: "https://example.org"},
 		{Name: "odd_scheme", Owner: "pat", Type: SecureCredFields, BaseURL: "ftp://example.org", Fields: []CredField{{Name: "p", Secret: true}}},

@@ -973,6 +973,18 @@ func (s *ToolSession) ProvedAdmin() bool {
 	return s != nil && s.AdminProved && UserIsAdmin(s.Username)
 }
 
+// outsidePartyPrefix opens the runtime user of a turn for a person outside
+// gohort (agenthost.OutsideScope, which imports core and so is not read here;
+// a test there holds the two together).
+const outsidePartyPrefix = "outside:"
+
+// ForOutsideParty reports a turn for a person outside gohort, through an
+// outside-audience key: what it fetches reaches public addresses only, since
+// there the address is a stranger's to choose (core/sharing.go).
+func (s *ToolSession) ForOutsideParty() bool {
+	return s != nil && strings.HasPrefix(strings.TrimSpace(s.Username), outsidePartyPrefix)
+}
+
 // ContextWithSandboxUser is ContextWithSandboxCaller for a caller that knows
 // WHO it is acting for but has no ToolSession to say it through — the app
 // authoring path, where a chat turn runs node --check over a section the user

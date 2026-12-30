@@ -154,9 +154,6 @@ func (T *OrchestrateApp) handleConsoleMonitorUpdate(c *jsonapi.Call, body monito
 		m.LastHash, m.LastBody, m.LastResult = "", "", ""
 		m.LastBreached, m.LastMatched = false, false
 	}
-	// A proved administrator's edit grants the poll this network; anybody
-	// else's keeps the mark only while the URL stays on the same host.
-	m = m.WithProvedSave(RequestIsAdmin(c.R))
 	if m.Paused || !IsScheduledEventKind(m.Kind) || !monitorNeedsRearm(before, m) {
 		SaveEventMonitor(RootDB, m)
 	} else if err := ScheduleEventMonitor(RootDB, m); err != nil {
@@ -960,8 +957,8 @@ func (T *OrchestrateApp) handleConsoleMonitorCreate(c *jsonapi.Call, body monito
 	if strings.TrimSpace(body.Kind) == EventKindPoll {
 		args["check_agent"] = chFirst(strings.TrimSpace(body.CheckAgent), chFirst(strings.TrimSpace(body.For), agentID))
 	}
-	// AdminProved: an http_poll made here reaches this network only when the
-	// request proved an administrator (GrantsInternalReach in core/sharing.go).
+	// AdminProved is the request's, for what the tool keeps to an
+	// administrator.
 	sess := &ToolSession{DB: udb, Username: user, ChatSessionID: strings.TrimSpace(body.SessionID), AdminProved: RequestIsAdmin(c.R)}
 	out, err := createEventMonitorToolDef(sess, user, agentID).Handler(c.R.Context(), args)
 	if err != nil {

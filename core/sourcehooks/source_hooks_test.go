@@ -3,6 +3,8 @@ package sourcehooks
 import (
 	"context"
 	"errors"
+	"net"
+	"strings"
 	"testing"
 )
 
@@ -42,4 +44,30 @@ func TestCachedSearchAnswersRepeatsFromItsCache(t *testing.T) {
 	if out, _ := QuerySourceHook(h, "drones court rulings"); asked != 1 || out == "" {
 		t.Errorf("a connector asked again went live: %d calls, %q", asked, out)
 	}
+}
+
+// The dialer for an address a person chose reaches this network but never a
+// cloud metadata address, however it is written: refused before connecting.
+func TestTheNetworkDialerRefusesOnlyMetadataAddresses(t *testing.T) {
+	for _, addr := range []string{"169.254.169.254:80", "169.254.1.1:80", "[fe80::1]:80", "[::ffff:169.254.169.254]:80",
+		"[64:ff9b::a9fe:a9fe]:80", "100.100.100.200:80", "[fd00:ec2::254]:80"} {
+		if _, err := NetworkDialer().DialContext(context.Background(), "tcp", addr); err == nil || !strings.Contains(err.Error(), "metadata") {
+			t.Errorf("%s: %v", addr, err)
+		}
+	}
+	for _, ip := range []string{"10.0.0.5", "192.168.1.1", "127.0.0.1", "100.64.0.1", "fd00::5", "8.8.8.8"} {
+		if MetadataIP(net.ParseIP(ip)) {
+			t.Errorf("%s read as a metadata address", ip)
+		}
+	}
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	c, err := NetworkTransport().DialContext(context.Background(), "tcp", ln.Addr().String())
+	if err != nil {
+		t.Fatalf("a loopback service beside gohort: %v", err)
+	}
+	c.Close()
 }

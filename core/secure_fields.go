@@ -534,8 +534,7 @@ var (
 		if public {
 			return sourcehooks.PublicDialer().DialContext(ctx, "tcp", addr)
 		}
-		var d net.Dialer
-		return d.DialContext(ctx, "tcp", addr)
+		return sourcehooks.NetworkDialer().DialContext(ctx, "tcp", addr)
 	}
 	credConnRoots *x509.CertPool
 )

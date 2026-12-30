@@ -370,9 +370,7 @@ func draftAPICredentialToolDef(t *chatTurn) AgentToolDef {
 			if perr != nil {
 				return "NOT drafted: " + perr.Error() + ". Tell the person so, plainly; the tool can be built once the administrator has added the credential, with credential=<its name>.", nil
 			}
-			// It reaches this network only when the turn proved an
-			// administrator (GrantsInternalReach in core/sharing.go).
-			if err := Secure().SaveAPIDraft(c.WithProvedSave(t.provedAdmin())); err != nil {
+			if err := Secure().SaveAPIDraft(c); err != nil {
 				return "", err
 			}
 			if hold {
@@ -494,7 +492,7 @@ func updateAPICredentialToolDef(t *chatTurn) AgentToolDef {
 					next.Description = ch.New
 				}
 			}
-			if err := Secure().CheckConfig(next.WithProvedSave(t.provedAdmin())); err != nil {
+			if err := Secure().CheckConfig(next); err != nil {
 				msg := fmt.Sprintf("NOT proposed: credential %q would not save with this change (%v).", name, err)
 				if b := strings.ToLower(next.BaseURL); next.Type != SecureCredFields && !strings.HasPrefix(b, "https://") && !strings.HasPrefix(b, "http://") {
 					msg += " A server that is not a website (mail over IMAP or SMTP, a directory) is not an HTTP credential at all: it is a fields credential with base_url tls://host:port (or starttls://host:port), drafted with draft_api_credential type=\"fields\" under a new name, and reached by a script with gohort.connect."

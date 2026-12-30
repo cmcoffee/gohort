@@ -16,7 +16,6 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
-	"net/url"
 	"slices"
 	"sort"
 	"strconv"
@@ -113,41 +112,18 @@ func ProvedAdminIn(ctx context.Context, user string) bool {
 	return u == strings.TrimSpace(user) && UserIsAdmin(u)
 }
 
-// Internal reach: a saved record that makes requests on a timer or for an
-// agent (a monitor's poll, a personal credential, a personal MCP server) may
-// go to internal addresses (loopback, private, link-local: gohort itself,
-// the cloud metadata address, the LAN) only when an administrator who PROVED
-// it saved it: a request from an address on admin_allowed_ips, or a turn
-// that carried that proof. The record stores the mark; the owner's name
-// alone never grants it. An edit that keeps the address's origin keeps the
-// mark; one that moves the address elsewhere needs the proof again.
+// Reach into this network: what gohort fetches for its people and their
+// agents (a credential's calls, a monitor's poll, an MCP server, fetch_url,
+// browsing, a script's fetch, the sandbox's relay) may go to addresses on
+// this network as well as the internet. Two limits hold everywhere:
+// a cloud metadata address is never dialled (sourcehooks.NetworkDialer), and
+// a turn for a person outside gohort (ToolSession.ForOutsideParty), like a
+// peer's request or an OAuth client's metadata, reaches public addresses
+// only: there the address is a stranger's to choose.
 
-// GrantsInternalReach says whether a save grants the mark: the save proved
-// an administrator and the record is theirs.
-func GrantsInternalReach(owner string, proved bool) bool {
-	return proved && strings.TrimSpace(owner) != "" && UserIsAdmin(owner)
-}
-
-// KeepsInternalReach says whether an unproved save keeps a mark the stored
-// record had: only while the address stays on the same scheme and host
-// (with its port).
-func KeepsInternalReach(had bool, prevURL, newURL string) bool {
-	return had && SameReachOrigin(prevURL, newURL)
-}
-
-// SameReachOrigin reports two addresses on the same scheme and host (with
-// its port), case aside. Two that cannot be read are never the same.
-func SameReachOrigin(a, b string) bool {
-	ua, ea := url.Parse(strings.TrimSpace(a))
-	ub, eb := url.Parse(strings.TrimSpace(b))
-	if ea != nil || eb != nil || ua.Host == "" {
-		return false
-	}
-	return strings.EqualFold(ua.Scheme, ub.Scheme) && strings.EqualFold(ua.Host, ub.Host)
-}
-
-// InternalReachResaveHint is the refusal's last words for a record saved
-// before the mark existed, or moved without the proof: how to get it back.
+// InternalReachResaveHint is the refusal's last words for a Servitor repo
+// saved before its administrator's mark existed, or moved without the proof:
+// how to get it back.
 const InternalReachResaveHint = "an administrator saves it again from an address on admin_allowed_ips to let it reach this network"
 
 // UserOwnedAgentRow is one user-owned agent for the admin governance console (the

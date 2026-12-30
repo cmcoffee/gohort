@@ -54,26 +54,19 @@ func TestProbeMonitorValueReadsWithoutArming(t *testing.T) {
 		w.Write([]byte(`{"result":[{"price":"142.5"}]}`))
 	}))
 	defer srv.Close()
-	prev := monitorMayReachInternal
-	monitorMayReachInternal = func(EventMonitor) bool { return true }
-	t.Cleanup(func() { monitorMayReachInternal = prev })
 	ctx := context.Background()
-	v, fires, err := ProbeMonitorValue(ctx, "u", false, srv.URL, "result.0.price", "", "<", "150")
+	v, fires, err := ProbeMonitorValue(ctx, srv.URL, "result.0.price", "", "<", "150")
 	if err != nil || v != "142.5" || !fires {
 		t.Errorf("below the line: %q %v %v", v, fires, err)
 	}
-	if _, fires, _ := ProbeMonitorValue(ctx, "u", false, srv.URL, "result.0.price", "", ">", "150"); fires {
+	if _, fires, _ := ProbeMonitorValue(ctx, srv.URL, "result.0.price", "", ">", "150"); fires {
 		t.Error("fired on a comparison that does not hold")
 	}
-	if v, fires, err := ProbeMonitorValue(ctx, "u", false, srv.URL, "result.0.price", "", "", ""); err != nil || fires || v != "142.5" {
+	if v, fires, err := ProbeMonitorValue(ctx, srv.URL, "result.0.price", "", "", ""); err != nil || fires || v != "142.5" {
 		t.Errorf("with no comparison it reads the value only: %q %v %v", v, fires, err)
 	}
-	if _, _, err := ProbeMonitorValue(ctx, "u", false, srv.URL, "result.0.price", "", "<", "cheap"); err == nil {
+	if _, _, err := ProbeMonitorValue(ctx, srv.URL, "result.0.price", "", "<", "cheap"); err == nil {
 		t.Error("a value that cannot be compared was not said")
-	}
-	monitorMayReachInternal = func(EventMonitor) bool { return false }
-	if _, _, err := ProbeMonitorValue(ctx, "u", false, srv.URL, "", "", "", ""); err == nil {
-		t.Error("a probe reached a loopback address for someone a monitor may not")
 	}
 	if len(ListEventMonitors(RootDB, "u")) != 0 {
 		t.Error("a probe saved a monitor")
@@ -103,22 +96,11 @@ func TestAPollMakesAListedReadThroughAKeyThatAsksBeforeWrites(t *testing.T) {
 	}
 }
 
-// A probe has the reach a monitor saved from the same request would get: an
-// administrator's reaches this network only when the request proved them
-// one (0.9.1350).
-func TestAProbeReachesThisNetworkOnlyForAProvedAdministrator(t *testing.T) {
-	db := memDB(t)
-	reachUsers(t, db)
+// A probe has a monitor's reach: this network included.
+func TestAProbeReachesThisNetwork(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write([]byte(`ok`)) }))
 	defer srv.Close()
-	ctx := context.Background()
-	if _, _, err := ProbeMonitorValue(ctx, "boss", false, srv.URL, "", "", "", ""); err == nil {
-		t.Error("an unproved administrator's probe reached a loopback address")
-	}
-	if v, _, err := ProbeMonitorValue(ctx, "boss", true, srv.URL, "", "", "", ""); err != nil || v != "ok" {
-		t.Errorf("a proved administrator's probe: %q %v", v, err)
-	}
-	if _, _, err := ProbeMonitorValue(ctx, "dana", true, srv.URL, "", "", "", ""); err == nil {
-		t.Error("a probe proved for someone who is not an administrator reached a loopback address")
+	if v, _, err := ProbeMonitorValue(context.Background(), srv.URL, "", "", "", ""); err != nil || v != "ok" {
+		t.Errorf("a probe on this network: %q %v", v, err)
 	}
 }

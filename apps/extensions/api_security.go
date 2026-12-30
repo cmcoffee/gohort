@@ -104,7 +104,7 @@ func (T *Extensions) saveAPISecurity(call *jsonapi.Call, body apiSecurity) (any,
 	// The record's own fields through Save (an empty secret keeps the stored
 	// one); the lock and the agent list through their own setters, which Save
 	// leaves alone.
-	if err := Secure().Save(c.WithProvedSave(RequestIsAdmin(call.R)), ""); err != nil {
+	if err := Secure().Save(c, ""); err != nil {
 		return nil, jsonapi.BadRequest(err.Error())
 	}
 	if err := Secure().SetSecuredOwned(user, name, secured); err != nil {
