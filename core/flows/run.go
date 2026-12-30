@@ -15,6 +15,7 @@ import (
 
 	"github.com/cmcoffee/gohort/core/deps"
 	"github.com/cmcoffee/gohort/core/netgate"
+	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/core/sandbox"
 )
 
@@ -204,7 +205,8 @@ func runFlow(ctx context.Context, r flowRun) (Result, error) {
 		result.Files = files
 		return result, nil
 	}
-	out, err := os.ReadFile(filepath.Join(dir, outName))
+	// Through the run folder: the run wrote it, and may have left a link.
+	out, err := safefile.ReadFileIn(dir, filepath.Join(dir, outName))
 	if err != nil {
 		return Result{By: r.by, Took: took, Log: log}, err
 	}
@@ -241,7 +243,7 @@ func readOutdir(dir string, want target) ([][]byte, error) {
 	var out [][]byte
 	total := 0
 	for _, n := range names {
-		b, err := os.ReadFile(filepath.Join(dir, n))
+		b, err := safefile.ReadFileIn(dir, filepath.Join(dir, n))
 		if err != nil {
 			return nil, err
 		}

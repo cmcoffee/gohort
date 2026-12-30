@@ -18,6 +18,7 @@ import (
 
 	"github.com/cmcoffee/gohort/core/media"
 	"github.com/cmcoffee/gohort/core/netgate"
+	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/core/sandbox"
 )
 
@@ -156,8 +157,8 @@ func (b *Box) Run(ctx context.Context, limit time.Duration, bin string, args ...
 	if t := tail(res.Output, keepLog); t != "" {
 		b.logs = append(b.logs, t)
 	}
-	out, _ := os.ReadFile(filepath.Join(b.dir, stdout))
-	os.Remove(filepath.Join(b.dir, stdout))
+	out, _ := safefile.ReadFileIn(b.dir, filepath.Join(b.dir, stdout))
+	safefile.RemoveIn(b.dir, filepath.Join(b.dir, stdout))
 	switch {
 	case res.TimedOut || errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return out, fmt.Errorf("%s did not finish within %s", bin, limit)

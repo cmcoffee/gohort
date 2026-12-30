@@ -23,6 +23,7 @@ import (
 	"strings"
 
 	. "github.com/cmcoffee/gohort/core"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // maxQueryReturnBytes caps any query-helper's return string. Smaller
@@ -46,7 +47,7 @@ func HeadFileWS(sess *ToolSession, rel string, n int) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	f, err := os.Open(abs)
+	f, err := openFor(sess, abs)
 	if err != nil {
 		return "", fmt.Errorf("open %q: %w", rel, err)
 	}
@@ -86,7 +87,7 @@ func TailFileWS(sess *ToolSession, rel string, n int) (string, error) {
 	// from the end and parsing backwards. Worst case we scan the
 	// whole file; for the sizes we deal with (tool spills ≤ a few
 	// MiB) this is fine.
-	f, err := os.Open(abs)
+	f, err := openFor(sess, abs)
 	if err != nil {
 		return "", fmt.Errorf("open %q: %w", rel, err)
 	}
@@ -137,7 +138,7 @@ func ReadLinesWS(sess *ToolSession, rel string, start, end int) (string, error) 
 	if err != nil {
 		return "", err
 	}
-	f, err := os.Open(abs)
+	f, err := openFor(sess, abs)
 	if err != nil {
 		return "", fmt.Errorf("open %q: %w", rel, err)
 	}
@@ -193,7 +194,7 @@ func GrepFileWS(sess *ToolSession, rel, pattern string, context, maxMatches int)
 	if err != nil {
 		return "", err
 	}
-	f, err := os.Open(abs)
+	f, err := openFor(sess, abs)
 	if err != nil {
 		return "", fmt.Errorf("open %q: %w", rel, err)
 	}
@@ -276,7 +277,7 @@ func StatFileWS(sess *ToolSession, rel string) (string, error) {
 	if info.IsDir() {
 		return "", fmt.Errorf("%q is a directory; use ls", rel)
 	}
-	f, err := os.Open(abs)
+	f, err := openFor(sess, abs)
 	if err != nil {
 		return "", fmt.Errorf("open %q: %w", rel, err)
 	}
@@ -382,6 +383,18 @@ func sniffKind(sniff []byte) string {
 // logLinePrefixRE matches the loose pattern most log libraries use
 // for line prefixes: a date or time-of-day token at the start.
 var logLinePrefixRE = regexp.MustCompile(`^(\[?\d{4}-\d{2}-\d{2}|\[?\d{2}:\d{2}:\d{2})`)
+
+// openFor opens abs (from resolveFor) through the session's workspace as a
+// root, so a link swapped in after resolveFor checked the path is not
+// followed out of it. resolveFor hands back a path with its links resolved,
+// so the root is resolved the same way.
+func openFor(sess *ToolSession, abs string) (*os.File, error) {
+	root := sess.WorkspaceDir
+	if real, err := filepath.EvalSymlinks(root); err == nil {
+		root = real
+	}
+	return safefile.OpenIn(root, abs)
+}
 
 // resolveFor centralizes path resolution + symlink-safety + the
 // "needs a session with WorkspaceDir set" precondition every query

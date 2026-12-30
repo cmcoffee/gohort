@@ -137,3 +137,21 @@ func TestEveryAttachmentIsSavedAndNamed(t *testing.T) {
 		t.Errorf("the large file's copy is not its text: %v", err)
 	}
 }
+
+// A spill folder the run left as a link out of its workspace is not written
+// through: the spill and the attachment text are written through the
+// workspace, so nothing lands where the link led.
+func TestASpillIsNeverWrittenThroughALink(t *testing.T) {
+	ws, outside := t.TempDir(), t.TempDir()
+	for _, name := range []string{spillDirName, attachmentSpillDirName} {
+		if err := os.Symlink(outside, filepath.Join(ws, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sess := &ToolSession{WorkspaceDir: ws}
+	maybeSpillToolResult(sess, "read_logs", strings.Repeat("log line\n", spillThresholdBytes()/9+10))
+	saveAttachmentText(sess, "notes.pdf", "the person's file")
+	if entries, _ := os.ReadDir(outside); len(entries) != 0 {
+		t.Errorf("%d file(s) written through the link, outside the workspace", len(entries))
+	}
+}

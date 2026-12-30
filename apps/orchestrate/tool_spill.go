@@ -16,7 +16,6 @@ package orchestrate
 
 import (
 	"fmt"
-	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -25,6 +24,7 @@ import (
 
 	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/media"
+	"github.com/cmcoffee/gohort/core/safefile"
 )
 
 // spillThresholdBytes is the inline cap. Anything above this gets
@@ -99,7 +99,7 @@ func maybeSpillToolResult(sess *ToolSession, toolName, body string) (string, boo
 		wsDir = dir
 	}
 	spillDir := filepath.Join(wsDir, spillDirName)
-	if err := os.MkdirAll(spillDir, 0700); err != nil {
+	if err := safefile.MkdirAllIn(wsDir, spillDir, 0700); err != nil {
 		Log("[spill] mkdir %s failed: %v, returning body as-is", spillDir, err)
 		return "", false
 	}
@@ -112,7 +112,8 @@ func maybeSpillToolResult(sess *ToolSession, toolName, body string) (string, boo
 	cut := strings.Contains(body, spillCutMarker)
 	fname := spillFilename(toolName, raw)
 	abs := filepath.Join(spillDir, fname)
-	if err := os.WriteFile(abs, []byte(raw), 0600); err != nil {
+	// Through the workspace: a run may have left the spill folder a link.
+	if err := safefile.WriteFileIn(wsDir, abs, []byte(raw), 0600); err != nil {
 		Log("[spill] write %s failed: %v, returning body as-is", abs, err)
 		return "", false
 	}
@@ -324,13 +325,13 @@ func saveAttachmentText(sess *ToolSession, name, text string) (string, bool) {
 		wsDir = dir
 	}
 	spillDir := filepath.Join(wsDir, attachmentSpillDirName)
-	if err := os.MkdirAll(spillDir, 0700); err != nil {
+	if err := safefile.MkdirAllIn(wsDir, spillDir, 0700); err != nil {
 		Log("[attachment_spill] mkdir %s failed: %v, inlining", spillDir, err)
 		return "", false
 	}
 	fname := attachmentSpillFilename(name)
 	abs := filepath.Join(spillDir, fname)
-	if err := os.WriteFile(abs, []byte(text), 0600); err != nil {
+	if err := safefile.WriteFileIn(wsDir, abs, []byte(text), 0600); err != nil {
 		Log("[attachment_spill] write %s failed: %v, inlining", abs, err)
 		return "", false
 	}

@@ -18,6 +18,7 @@ import (
 	"time"
 
 	"github.com/cmcoffee/gohort/core/netgate"
+	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/core/sandbox"
 )
 
@@ -129,7 +130,8 @@ func RunCommand(ctx context.Context, c Command) (Result, error) {
 		}
 		in, outName = out, out
 	}
-	out, err := os.ReadFile(filepath.Join(dir, outName))
+	// Through the run folder: the steps wrote it, and may have left a link.
+	out, err := safefile.ReadFileIn(dir, filepath.Join(dir, outName))
 	log := tail(strings.Join(logs, "\n"), keepLog)
 	if err != nil {
 		return Result{Took: time.Since(start), Log: log}, err

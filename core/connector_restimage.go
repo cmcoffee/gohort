@@ -37,6 +37,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/cmcoffee/gohort/core/safefile"
 	"github.com/cmcoffee/gohort/core/textutil"
 )
 
@@ -885,7 +886,7 @@ func persistImageToWorkspace(sess *ToolSession, b64 string) (string, bool) {
 	if err != nil {
 		return "", false
 	}
-	if err := os.WriteFile(abs, data, 0644); err != nil {
+	if err := safefile.WriteFileIn(sess.WorkspaceDir, abs, data, 0644); err != nil {
 		return "", false
 	}
 	return rel, true

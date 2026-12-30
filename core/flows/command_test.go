@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -49,5 +51,29 @@ func TestACommandRunsLikeAFlow(t *testing.T) {
 	}
 	if _, err := RunCommand(context.Background(), Command{Steps: []string{"no-such-program-here x"}}); err == nil || !strings.Contains(err.Error(), "not installed") {
 		t.Errorf("a missing program: %v", err)
+	}
+}
+
+// What a run leaves as its result is read through the run's folder: a result
+// the run made a link to a file outside it is not read, so the server never
+// hands back a file of its own as what the run made.
+func TestAResultLeftAsALinkIsNotRead(t *testing.T) {
+	needSandbox(t)
+	outside := filepath.Join(t.TempDir(), "secret.txt")
+	if err := os.WriteFile(outside, []byte("the server's own"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	res, err := RunCommand(context.Background(), Command{
+		Steps:   []string{"ln -s {target} {out.txt}"},
+		Values:  map[string]string{"target": outside},
+		Timeout: 20 * time.Second,
+	})
+	if err == nil || strings.Contains(string(res.Out), "server's own") {
+		t.Errorf("a command's result left as a link: %v %q", err, res.Out)
+	}
+	linked := Adapted{Takes: []string{"text/plain"}, Becomes: KindText, Command: "ln -s -b -S {in} " + outside + " {out.txt}"}
+	got, err := RunAdapted(context.Background(), "ln", linked, Input{Data: []byte("x"), From: "text/plain"})
+	if err == nil || strings.Contains(string(got.Out), "server's own") {
+		t.Errorf("a flow's result left as a link: %v %q", err, got.Out)
 	}
 }
