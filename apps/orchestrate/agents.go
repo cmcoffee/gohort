@@ -330,6 +330,13 @@ func writeAgentOnce(db Database, a AgentRecord, reason string) (AgentRecord, err
 	if strings.TrimSpace(a.OrchestratorPrompt) == "" {
 		return a, fmt.Errorf("orchestrator prompt is required: say how the agent works")
 	}
+	// Who may dispatch to it is one of three answers. Anything else used to
+	// read as "anyone", the loosest, past the deployment's ceiling too.
+	switch a.InboundMode = strings.TrimSpace(a.InboundMode); a.InboundMode {
+	case inboundAny, inboundOnly, inboundNone:
+	default:
+		return a, fmt.Errorf("inbound_mode %q is not one of \"\" (any agent), %q or %q", a.InboundMode, inboundOnly, inboundNone)
+	}
 	if err := checkOwnedByChain(db, a); err != nil {
 		return a, err
 	}

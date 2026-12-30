@@ -1,6 +1,7 @@
 package orchestrate
 
 import (
+	"context"
 	"os"
 	"strings"
 	"testing"
@@ -400,5 +401,44 @@ func TestAnAgentOnTheOwnersLoginIsClosedToTheFleet(t *testing.T) {
 	}
 	if !strings.Contains(readFile(t, "agent_crud_tools.go"), "saved.ID, saved.Name, closedNote,") {
 		t.Error("create_agent no longer tells Builder the agent was closed")
+	}
+}
+
+// Who may dispatch to an agent is one of three answers. A value outside them
+// used to fall through every reader's switch to "anyone", the loosest, and
+// past the deployment's ceiling as well (which clamps only values it knows).
+// Saving one is refused; one already stored reads as nobody.
+func TestAnUnknownInboundModeIsNobodyNotAnyone(t *testing.T) {
+	prev := RootDB
+	RootDB = &DBase{Store: kvlite.MemStore()}
+	t.Cleanup(func() { RootDB = prev })
+	caller := AgentRecord{ID: "caller", Name: "Caller", DispatchMode: string(dispatchAll)}
+	for _, mode := range []string{"Only", "nobody", "any"} {
+		odd := AgentRecord{ID: "odd", Name: "Odd", InboundMode: mode}
+		if inboundAllows(odd, caller) {
+			t.Errorf("inbound_mode %q let a caller in", mode)
+		}
+		if msg := inboundChainRefusal(context.Background(), nil, odd, []string{"caller"}); msg == "" {
+			t.Errorf("inbound_mode %q: a handed-along dispatch went through", mode)
+		}
+		if openToTheFleet(odd) {
+			t.Errorf("inbound_mode %q reads as open to the fleet", mode)
+		}
+	}
+	// The three it knows read as before.
+	open := AgentRecord{ID: "open", Name: "Open"}
+	listed := AgentRecord{ID: "listed", Name: "Listed", InboundMode: inboundOnly, AllowedCallers: []string{"caller"}}
+	shut := AgentRecord{ID: "shut", Name: "Shut", InboundMode: inboundNone}
+	if !inboundAllows(open, caller) || !inboundAllows(listed, caller) || inboundAllows(shut, caller) {
+		t.Error("a known mode changed meaning")
+	}
+
+	udb := &DBase{Store: kvlite.MemStore()}
+	if _, err := saveAgent(udb, AgentRecord{Owner: "u", Name: "Odd", OrchestratorPrompt: "p", InboundMode: "anyone"}); err == nil {
+		t.Error("an agent saved with an inbound_mode nothing reads")
+	}
+	a, err := saveAgent(udb, AgentRecord{Owner: "u", Name: "Spaced", OrchestratorPrompt: "p", InboundMode: " only "})
+	if err != nil || a.InboundMode != inboundOnly {
+		t.Errorf("a padded known mode: %q %v", a.InboundMode, err)
 	}
 }

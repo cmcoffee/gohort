@@ -115,6 +115,9 @@ type triSetting struct {
 	// Includes the empty string where empty is a real value (inbound's "any"),
 	// and omits it where empty only means "nobody decided".
 	strictness []string
+	// unknown is what a value outside strictness reads as, where reading it
+	// as itself would fail open. Empty keeps the value as it is.
+	unknown string
 }
 
 // onOff is the common case, named once so a setting that takes it says so
@@ -250,6 +253,10 @@ var triSettings = map[string]triSetting{
 		// and not an absence: an agent that has answered nothing accepts
 		// anyone, so a ceiling has something to clamp.
 		strictness: []string{inboundAny, inboundOnly, inboundNone},
+		// A value it does not know (stored before saves were checked, or
+		// written around them) refuses everyone: every reader's switch would
+		// otherwise fall through to "anyone".
+		unknown: inboundNone,
 	},
 }
 
@@ -279,7 +286,11 @@ func resolveSettingRaw(db Database, rec AgentRecord, key string) string {
 // the deployment allows - a ceiling that silently rewrote the answer would
 // leave somebody reading their own control and not believing it.
 func resolveSetting(db Database, rec AgentRecord, key string) string {
-	return clampToDeploymentMaximum(db, key, resolveSettingRaw(db, rec, key))
+	v := clampToDeploymentMaximum(db, key, resolveSettingRaw(db, rec, key))
+	if s := triSettings[key]; s.unknown != "" && !slices.Contains(s.strictness, v) {
+		return s.unknown
+	}
+	return v
 }
 
 // settingIsOn is the bool form, for a setting whose values are on and off.

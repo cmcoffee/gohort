@@ -512,7 +512,7 @@ func dispatchListContainsID(list []string, id string) bool {
 // because a refusal the caller could act on is one it will try to route round.
 func inboundRefusal(target AgentRecord) string {
 	name := agentName(target)
-	if strings.TrimSpace(target.InboundMode) == inboundNone {
+	if resolveSetting(RootDB, target, defaultInboundMode) == inboundNone {
 		return "agents(run): " + name + " accepts no dispatches from any agent (Security -> Delegation on " + name +
 			"). This is set on the agent being called, so nothing on this side changes it: do the work yourself, or ask the user."
 	}
