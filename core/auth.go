@@ -2306,6 +2306,15 @@ func LogoutHandler(db Database) http.HandlerFunc {
 			http.Redirect(w, r, "/login", http.StatusFound)
 			return
 		}
+		// A cross-site form posting here: Lax withholds the cookie from
+		// another site, but the cookie-clearing answer below still landed,
+		// and a sibling on the same site gets the cookie sent too. Refused
+		// before either, as login and signup are.
+		if !SameOriginRequest(r) {
+			Log("[auth] refused a cross-origin logout from %s (Origin %q)", ClientIP(r), r.Header.Get("Origin"))
+			http.Error(w, "cross-origin logout request rejected", http.StatusForbidden)
+			return
+		}
 		if cookie, err := r.Cookie(auth_cookie_name); err == nil {
 			username, _ := AuthValidateSession(db, cookie.Value)
 			AuthDestroySession(db, cookie.Value)

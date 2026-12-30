@@ -77,13 +77,12 @@ func build_app_menu(app *App) *wails_menu.Menu {
 		if app.ctx == nil {
 			return
 		}
-		// Clear the local jar IN GO (no window.go on proxy-served
-		// pages), then hit gohort's /logout so server-side session
-		// state is destroyed too. /logout returns a redirect to /login
-		// which the proxy's rewrite_redirect_as_js converts into an
-		// HTML+JS bounce — WKWebView follows that fine.
+		// End the session and clear the local jar IN GO (no window.go
+		// on proxy-served pages): LogOut posts to gohort's /logout
+		// first, since a GET there ends nothing. Then show the login
+		// page.
 		app.LogOut()
-		wails_runtime.WindowExecJS(app.ctx, `location.replace('/logout');`)
+		wails_runtime.WindowExecJS(app.ctx, `location.replace('/login');`)
 		core.Log("[gohort-desktop] menu: Log Out invoked")
 	})
 

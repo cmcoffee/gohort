@@ -350,17 +350,50 @@ func (a *App) GetLogs() []LogLine {
 	return log_buffer.Lines()
 }
 
-// LogOut wipes the local cookie jar so the next upstream request has
-// no session cookie. Caller (menu handler) follows up with a JS
-// navigation to /login. Doesn't touch the server URL — only the
-// session — so the user lands back on the same gohort's login page,
-// not the configure form.
+// LogOut ends the session on the server, then wipes the local cookie
+// jar so the next upstream request has no session cookie. Caller (menu
+// handler) follows up with a JS navigation to /login. Doesn't touch the
+// server URL, only the session, so the user lands back on the same
+// gohort's login page, not the configure form.
 func (a *App) LogOut() save_result {
+	a.endServerSession()
 	if a.cookies != nil {
 		a.cookies.Clear()
 	}
 	core.Log("[gohort-desktop] logged out: cookie jar cleared")
 	return save_result{OK: true}
+}
+
+// endServerSession posts to gohort's /logout with this window's session
+// cookie, before the jar forgets it. The server ends a session only on a
+// POST: a GET there is a navigation to the login page, so the window's
+// old navigation to /logout left the session alive on the server.
+// Best effort: an unreachable server still gets the local logout.
+func (a *App) endServerSession() {
+	base := strings.TrimRight(a.config.ServerURL(), "/")
+	if base == "" || a.cookies == nil {
+		return
+	}
+	u, err := url.Parse(base)
+	if err != nil {
+		return
+	}
+	req, err := http.NewRequest(http.MethodPost, base+"/logout", nil)
+	if err != nil {
+		return
+	}
+	for _, c := range a.cookies.Cookies(u) {
+		req.AddCookie(c)
+	}
+	client := &http.Client{Timeout: 5 * time.Second,
+		// The answer is a redirect to /login; nothing past it is wanted.
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+	resp, err := client.Do(req)
+	if err != nil {
+		core.Log("[gohort-desktop] logout: server not reached (%v); local session cleared", err)
+		return
+	}
+	resp.Body.Close()
 }
 
 // --- bridge approval surface (see approvals.go + ws_client.go) ---

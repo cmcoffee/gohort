@@ -1340,3 +1340,35 @@ func TestTheResetAndForgotPagesAreNeverCached(t *testing.T) {
 		}
 	}
 }
+
+// A cross-site form posting to /logout neither ends the session nor sends
+// back the cookie-clearing answer; the page's own Logout button still does
+// both.
+func TestLogoutRefusesCrossOriginPost(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(db, "lou@example.test", "pass-word-1", false)
+	token := AuthCreateSession(db, "lou@example.test")
+	post := func(origin string) *httptest.ResponseRecorder {
+		r := httptest.NewRequest(http.MethodPost, "http://gohort.test/logout", nil)
+		r.AddCookie(&http.Cookie{Name: auth_cookie_name, Value: token})
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		w := httptest.NewRecorder()
+		LogoutHandler(db)(w, r)
+		return w
+	}
+	w := post("https://attacker.example")
+	if w.Code != http.StatusForbidden || len(w.Result().Cookies()) != 0 {
+		t.Errorf("a cross-origin logout answered %d with cookies %v", w.Code, w.Result().Cookies())
+	}
+	if u, _ := AuthValidateSession(db, token); u == "" {
+		t.Fatal("a cross-origin logout ended the session")
+	}
+	if w := post("http://gohort.test"); w.Code != http.StatusFound {
+		t.Errorf("the page's own logout answered %d", w.Code)
+	}
+	if u, _ := AuthValidateSession(db, token); u != "" {
+		t.Error("the page's own logout left the session alive")
+	}
+}
