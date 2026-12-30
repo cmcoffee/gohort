@@ -748,12 +748,20 @@ func handleRun(args map[string]any, sess *ToolSession) (string, error) {
 		return "", fmt.Errorf("%s", msg)
 	}
 	// Optional env: {"KEY":"val"} exposed to the command as $KEY / os.environ —
-	// so a debug run can supply the same variables a registered shell tool gets.
+	// so a debug run can supply the same variables a registered shell tool gets,
+	// and only those: the names refused to a tool's caller (the framework's
+	// GOHORT_*, and what a shell or interpreter reads for code to run) are
+	// refused here too, naming the key.
 	var extraEnv map[string]string
 	if raw, ok := args["env"].(map[string]any); ok && len(raw) > 0 {
 		extraEnv = make(map[string]string, len(raw))
 		for k, v := range raw {
-			extraEnv[strings.TrimSpace(k)] = fmt.Sprint(v)
+			k = strings.TrimSpace(k)
+			if sandbox.CallerEnvNameRefused(k) {
+				Log("[workspace] refused env %s on a run: a name a caller may not set", k)
+				return "", fmt.Errorf("env %s cannot be set: it is one the framework or a shell reads for what to run", k)
+			}
+			extraEnv[k] = fmt.Sprint(v)
 		}
 	}
 	// Optional working directory. It is a SCOPED reference, never a free path:

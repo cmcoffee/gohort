@@ -2346,6 +2346,15 @@ func SignupHandler(db Database) http.HandlerFunc {
 			serveSignupPage(w, "")
 
 		case http.MethodPost:
+			// Signup CSRF: a cross-site form posting here makes an account
+			// the attacker chose, from the victim's browser and address.
+			// AuthMiddleware's Origin check never sees this route, as with
+			// login. Same verify-if-present rule as everywhere else.
+			if !SameOriginRequest(r) {
+				Log("[auth] refused a cross-origin signup post from %s (Origin %q)", ClientIP(r), r.Header.Get("Origin"))
+				http.Error(w, "cross-origin signup request rejected", http.StatusForbidden)
+				return
+			}
 			// Bounded per address: each signup mails the administrators, and
 			// "already exists" answers whether an account does.
 			if !signupPerSource.Allow(RequestSource(r)) {
@@ -2683,6 +2692,7 @@ func serveForgotPage(w http.ResponseWriter, msg string, success bool) {
 	page := signInPageHTML("Forgot Password", body)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	noStore(w)
 	fmt.Fprint(w, page)
 }
 
@@ -2715,7 +2725,17 @@ func serveResetPage(w http.ResponseWriter, token string, errMsg string) {
 	page := signInPageHTML("Reset Password", body)
 
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	noStore(w)
 	fmt.Fprint(w, page)
+}
+
+// noStore keeps a page out of every cache, a browser's and a proxy's: the
+// reset page carries its token in the address the form posts to, and a kept
+// copy would hand the token to whoever reads the cache. Pragma for HTTP/1.0
+// caches.
+func noStore(w http.ResponseWriter) {
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
 }
 
 // signupEnabled reports whether self-service signup is currently allowed.

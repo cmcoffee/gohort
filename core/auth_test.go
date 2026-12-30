@@ -1261,3 +1261,55 @@ func TestABareLegacyHashSignsNobodyInUntilItIsWrapped(t *testing.T) {
 		t.Errorf("not upgraded to bcrypt after signing in: %q", u.PassHash)
 	}
 }
+
+// Signup refuses a cross-site form, as login does: posted from another site
+// it would make an account the attacker chose, from the victim's browser.
+func TestSignupRefusesCrossOriginPost(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	prev := AuthSignupAllowed
+	AuthSignupAllowed = func() bool { return true }
+	t.Cleanup(func() { AuthSignupAllowed = prev })
+	post := func(addr, origin, email string) int {
+		form := url.Values{"email": {email}, "password": {"long-enough"}, "confirm": {"long-enough"}}
+		r := httptest.NewRequest(http.MethodPost, "http://gohort.test/signup", strings.NewReader(form.Encode()))
+		r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+		if origin != "" {
+			r.Header.Set("Origin", origin)
+		}
+		r.RemoteAddr = addr
+		w := httptest.NewRecorder()
+		SignupHandler(db)(w, r)
+		return w.Code
+	}
+	if code := post("198.51.100.81:4000", "https://attacker.example", "planted@example.test"); code != http.StatusForbidden {
+		t.Errorf("a cross-origin signup answered %d", code)
+	}
+	if _, ok := AuthGetUser(db, "planted@example.test"); ok {
+		t.Error("a cross-origin signup made an account")
+	}
+	post("198.51.100.82:4000", "http://gohort.test", "mine@example.test")
+	if _, ok := AuthGetUser(db, "mine@example.test"); !ok {
+		t.Error("a same-origin signup made no account")
+	}
+}
+
+// The reset page carries its token in the address its form posts to, so it
+// and the forgot page are kept by no cache.
+func TestTheResetAndForgotPagesAreNeverCached(t *testing.T) {
+	db := &DBase{Store: kvlite.MemStore()}
+	AuthSetUser(db, "kept@example.test", "old-pass-1", false)
+	token := createResetToken(db, "kept@example.test")
+	for name, h := range map[string]struct {
+		handler http.HandlerFunc
+		target  string
+	}{
+		"reset":  {ResetHandler(db), "http://gohort.test/reset?token=" + token},
+		"forgot": {ForgotHandler(db), "http://gohort.test/forgot"},
+	} {
+		w := httptest.NewRecorder()
+		h.handler(w, httptest.NewRequest(http.MethodGet, h.target, nil))
+		if w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Pragma") != "no-cache" {
+			t.Errorf("%s page: Cache-Control %q, Pragma %q", name, w.Header().Get("Cache-Control"), w.Header().Get("Pragma"))
+		}
+	}
+}
