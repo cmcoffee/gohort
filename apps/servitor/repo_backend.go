@@ -11,7 +11,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -260,10 +259,15 @@ func (T *Servitor) cloneRepoToTmp(ctx context.Context, user string, rec Applianc
 		os.RemoveAll(dir)
 		return "", false
 	}
-	if !admin && repoHostResolvesInward(ctx, rec.RepoURL) {
-		Log("[servitor.repo] refusing to clone %s: its host resolves to an address inside the network", rec.Name)
-		os.RemoveAll(dir)
-		return "", false
+	// Resolved once, refused inward or unresolved, and git pinned to the
+	// address checked, so its own lookup cannot answer differently.
+	var pin []string
+	if !admin {
+		if pin, err = PinPublicGitRemote(ctx, rec.RepoURL); err != nil {
+			Log("[servitor.repo] refusing to clone %s: %v", rec.Name, err)
+			os.RemoveAll(dir)
+			return "", false
+		}
 	}
 	home, err := os.MkdirTemp(base, "servitor-home-")
 	if err != nil {
@@ -273,7 +277,7 @@ func (T *Servitor) cloneRepoToTmp(ctx context.Context, user string, rec Applianc
 	}
 	defer os.RemoveAll(home)
 	pre, env := cloneConfinement(admin, home)
-	args := append(pre, "clone", "--depth", "1", "--single-branch")
+	args := append(append(pre, pin...), "clone", "--depth", "1", "--single-branch")
 	if b := strings.TrimSpace(rec.RepoBranch); b != "" {
 		args = append(args, "--branch", b)
 	}
@@ -311,32 +315,6 @@ func cloneConfinement(admin bool, home string) (pre, env []string) {
 	}
 	return []string{"-c", "http.followRedirects=false", "-c", "credential.helper="},
 		[]string{"GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "HOME=" + home, "XDG_CONFIG_HOME=" + home}
-}
-
-// repoHostResolvesInward reports whether an https repo URL's host resolves
-// to any address that is not public: a name a user chose can point inside the
-// server's network as easily as an address can. A name that does not resolve
-// is left to git, which fails on it.
-func repoHostResolvesInward(ctx context.Context, rawURL string) bool {
-	u, err := url.Parse(strings.TrimSpace(rawURL))
-	if err != nil || u.Hostname() == "" {
-		return true
-	}
-	if ip := net.ParseIP(u.Hostname()); ip != nil {
-		return IsNonPublicHost(ip.String())
-	}
-	lctx, cancel := context.WithTimeout(ctx, 5*time.Second)
-	defer cancel()
-	addrs, err := net.DefaultResolver.LookupIPAddr(lctx, u.Hostname())
-	if err != nil {
-		return false
-	}
-	for _, a := range addrs {
-		if IsNonPublicHost(a.IP.String()) {
-			return true
-		}
-	}
-	return false
 }
 
 // scpLikeRepo is the "user@host:path" form git accepts for ssh.

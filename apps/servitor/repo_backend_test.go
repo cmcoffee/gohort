@@ -3,6 +3,7 @@ package servitor
 import (
 	"context"
 	"fmt"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -660,13 +661,6 @@ func TestANonAdminCloneStaysOutsideAndUnsignedIn(t *testing.T) {
 			t.Errorf("%q refused for an admin owner: %v", u, err)
 		}
 	}
-	ctx := context.Background()
-	if !repoHostResolvesInward(ctx, "https://127.0.0.1/org/repo.git") || !repoHostResolvesInward(ctx, "https://localhost/org/repo.git") {
-		t.Error("a host that resolves to loopback was taken as outside")
-	}
-	if repoHostResolvesInward(ctx, "https://repo-host.invalid/org/repo.git") {
-		t.Error("a name that does not resolve was taken as inside; git fails on it by itself")
-	}
 	pre, env := cloneConfinement(false, "/tmp/clone-home")
 	joined := strings.Join(append(pre, env...), " ")
 	for _, want := range []string{"http.followRedirects=false", "credential.helper=", "GIT_CONFIG_NOSYSTEM=1", "GIT_CONFIG_GLOBAL=/dev/null", "HOME=/tmp/clone-home"} {
@@ -688,14 +682,39 @@ func TestANonAdminCloneRunsConfined(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PATH", bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+	// The host's lookup is a stand-in too: nothing leaves the machine.
+	prev := GitRemoteLookup
+	t.Cleanup(func() { GitRemoteLookup = prev })
+	answer := []net.IPAddr{{IP: net.ParseIP("10.0.0.5")}}
+	var lookupErr error
+	GitRemoteLookup = func(context.Context, string) ([]net.IPAddr, error) { return answer, lookupErr }
 	T := &Servitor{}
-	dir, ok := T.cloneRepoToTmp(context.Background(), "bob", Appliance{Name: "r", RepoURL: "https://repo-host.invalid/org/repo.git"})
+	rec := Appliance{Name: "r", RepoURL: "https://repo-host.invalid/org/repo.git"}
+
+	// A name that resolves inward is refused before git runs, and so is
+	// one that does not resolve: git's own lookup could answer otherwise.
+	for _, why := range []string{"inward", "unresolved"} {
+		if why == "unresolved" {
+			answer, lookupErr = nil, fmt.Errorf("no such host")
+		}
+		if dir, ok := T.cloneRepoToTmp(context.Background(), "bob", rec); ok {
+			os.RemoveAll(dir)
+			t.Errorf("a host that is %s was cloned", why)
+		}
+		if _, err := os.Stat(record); err == nil {
+			t.Fatalf("git ran for a host that is %s", why)
+		}
+	}
+
+	answer, lookupErr = []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}}, nil
+	dir, ok := T.cloneRepoToTmp(context.Background(), "bob", rec)
 	if !ok {
 		t.Fatal("the clone did not run")
 	}
 	os.RemoveAll(dir)
 	ran, _ := os.ReadFile(record)
-	for _, want := range []string{"http.followRedirects=false", "credential.helper=", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"} {
+	// Pinned to the address that was checked.
+	for _, want := range []string{"http.curloptResolve=repo-host.invalid:443:93.184.216.34", "http.followRedirects=false", "credential.helper=", "GIT_CONFIG_GLOBAL=/dev/null", "GIT_CONFIG_NOSYSTEM=1"} {
 		if !strings.Contains(string(ran), want) {
 			t.Errorf("the clone ran without %q:\n%s", want, ran)
 		}

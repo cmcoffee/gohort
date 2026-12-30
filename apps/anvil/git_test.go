@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/sandbox"
 )
 
@@ -240,10 +241,10 @@ func TestAUsersCloneReachesOnlyAPublicHost(t *testing.T) {
 		t.Errorf("a public address: %v %v", pin, err)
 	}
 
-	prev := lookupHost
-	t.Cleanup(func() { lookupHost = prev })
+	prev := GitRemoteLookup
+	t.Cleanup(func() { GitRemoteLookup = prev })
 	answer := []net.IPAddr{{IP: net.ParseIP("93.184.216.34")}, {IP: net.ParseIP("10.0.0.9")}}
-	lookupHost = func(context.Context, string) ([]net.IPAddr, error) { return answer, nil }
+	GitRemoteLookup = func(context.Context, string) ([]net.IPAddr, error) { return answer, nil }
 	if _, err := remotePin(t.Context(), "https://git.example.com/x.git", false); err == nil {
 		t.Error("a host with one internal address was let through")
 	}
@@ -251,7 +252,7 @@ func TestAUsersCloneReachesOnlyAPublicHost(t *testing.T) {
 	if pin, err := remotePin(t.Context(), "https://git.example.com/x.git", false); err != nil || pin[1] != "http.curloptResolve=git.example.com:443:93.184.216.34" {
 		t.Errorf("a public host was not pinned to what was checked: %v %v", pin, err)
 	}
-	lookupHost = func(context.Context, string) ([]net.IPAddr, error) { return nil, fmt.Errorf("no such host") }
+	GitRemoteLookup = func(context.Context, string) ([]net.IPAddr, error) { return nil, fmt.Errorf("no such host") }
 	if _, err := remotePin(t.Context(), "https://git.example.com/x.git", false); err == nil {
 		t.Error("a host that could not be found was let through")
 	}

@@ -212,9 +212,9 @@ func TestAUserPublishesOnlyTheirOwnToAPublicAddress(t *testing.T) {
 	if w := postJSON(serve, "alice", api, `{"push_url":"/srv/repos/x.git"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "https") {
 		t.Errorf("a local path: %d %s", w.Code, w.Body.String())
 	}
-	prev := lookupHost
-	t.Cleanup(func() { lookupHost = prev })
-	lookupHost = func(context.Context, string) ([]net.IPAddr, error) {
+	prev := GitRemoteLookup
+	t.Cleanup(func() { GitRemoteLookup = prev })
+	GitRemoteLookup = func(context.Context, string) ([]net.IPAddr, error) {
 		return []net.IPAddr{{IP: net.ParseIP("10.1.2.3")}}, nil
 	}
 	if w := postJSON(serve, "alice", api, `{"push_url":"https://git.internal.test/x.git"}`); w.Code != 400 || !strings.Contains(w.Body.String(), "private or internal") {

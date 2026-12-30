@@ -11,7 +11,6 @@ package anvil
 import (
 	"context"
 	"fmt"
-	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -20,8 +19,8 @@ import (
 	"strings"
 	"time"
 
+	. "github.com/cmcoffee/gohort/core"
 	"github.com/cmcoffee/gohort/core/sandbox"
-	"github.com/cmcoffee/gohort/core/sourcehooks"
 )
 
 // gitTimeout bounds an ordinary git invocation. Clone gets its own, longer,
@@ -175,53 +174,14 @@ func checkRepoURL(raw string, admin bool) error {
 	return nil
 }
 
-// lookupHost resolves a repository host; a test swaps it.
-var lookupHost = net.DefaultResolver.LookupIPAddr
-
 // remotePin is the settings that hold a non-administrator's clone to a public
-// address. An https address can still name a host on this server's own
-// network, and git's first error line would tell the user what answered
-// there. So the host is resolved once and refused when any address it has is
-// private, loopback, link-local or otherwise internal; git is then pinned to
-// the address that was checked, so a second lookup cannot answer differently,
-// and follows no redirect, which could send it anywhere. An administrator's
-// address is theirs to choose: nil.
+// address (PinPublicGitRemote in core, which Servitor's clone uses too). An
+// administrator's address is theirs to choose: nil.
 func remotePin(ctx context.Context, raw string, admin bool) ([]string, error) {
 	if admin {
 		return nil, nil
 	}
-	u, err := url.Parse(strings.TrimSpace(raw))
-	if err != nil || u.Hostname() == "" {
-		return nil, fmt.Errorf("the repository URL is not parseable")
-	}
-	host, port := u.Hostname(), u.Port()
-	if port == "" {
-		port = "443"
-	}
-	var ips []net.IP
-	if ip := net.ParseIP(host); ip != nil {
-		ips = []net.IP{ip}
-	} else {
-		lctx, cancel := context.WithTimeout(ctx, 15*time.Second)
-		defer cancel()
-		addrs, err := lookupHost(lctx, host)
-		if err != nil || len(addrs) == 0 {
-			return nil, fmt.Errorf("the repository host %s could not be found", host)
-		}
-		for _, a := range addrs {
-			ips = append(ips, a.IP)
-		}
-	}
-	for _, ip := range ips {
-		if sourcehooks.NonPublicIP(ip) {
-			return nil, fmt.Errorf("the repository host %s is on a private or internal network, and only an administrator may clone from one", host)
-		}
-	}
-	addr := ips[0].String()
-	if ips[0].To4() == nil {
-		addr = "[" + addr + "]"
-	}
-	return []string{"-c", "http.curloptResolve=" + host + ":" + port + ":" + addr, "-c", "http.followRedirects=false"}, nil
+	return PinPublicGitRemote(ctx, raw)
 }
 
 // checkBranch refuses a branch name git would read as an option.

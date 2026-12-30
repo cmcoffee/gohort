@@ -2,10 +2,12 @@
 package core
 
 import (
+	"context"
 	"fmt"
 	"net"
 	neturl "net/url"
 	"strings"
+	"time"
 
 	"github.com/cmcoffee/gohort/core/flows"
 	"github.com/cmcoffee/gohort/core/sourcehooks"
@@ -47,4 +49,53 @@ func RefuseNonPublicHost(rawURL string) error {
 		return fmt.Errorf("refusing to reach non-public host: %s", host)
 	}
 	return nil
+}
+
+// GitRemoteLookup resolves a git remote's host for PinPublicGitRemote; a
+// test swaps it.
+var GitRemoteLookup = net.DefaultResolver.LookupIPAddr
+
+// PinPublicGitRemote is the git settings that hold a clone, fetch or push of
+// an https remote to a public address, for anyone without an
+// administrator's reach. An https address can name a host on this server's
+// own network, and git's first error line would tell the user what answered
+// there. So the host is resolved once and refused when any address it has
+// is private, loopback, link-local or otherwise internal, or when it does
+// not resolve; git is then pinned to the address that was checked, so its
+// own lookup cannot answer differently (a name whose DNS changes between
+// the check and the connect), and follows no redirect, which could send it
+// anywhere. Anvil's clone, fetch and push and Servitor's clone use it.
+func PinPublicGitRemote(ctx context.Context, raw string) ([]string, error) {
+	u, err := neturl.Parse(strings.TrimSpace(raw))
+	if err != nil || u.Hostname() == "" {
+		return nil, fmt.Errorf("the repository URL is not parseable")
+	}
+	host, port := u.Hostname(), u.Port()
+	if port == "" {
+		port = "443"
+	}
+	var ips []net.IP
+	if ip := net.ParseIP(host); ip != nil {
+		ips = []net.IP{ip}
+	} else {
+		lctx, cancel := context.WithTimeout(ctx, 15*time.Second)
+		defer cancel()
+		addrs, err := GitRemoteLookup(lctx, host)
+		if err != nil || len(addrs) == 0 {
+			return nil, fmt.Errorf("the repository host %s could not be found", host)
+		}
+		for _, a := range addrs {
+			ips = append(ips, a.IP)
+		}
+	}
+	for _, ip := range ips {
+		if sourcehooks.NonPublicIP(ip) {
+			return nil, fmt.Errorf("the repository host %s is on a private or internal network, and only an administrator may clone from one", host)
+		}
+	}
+	addr := ips[0].String()
+	if ips[0].To4() == nil {
+		addr = "[" + addr + "]"
+	}
+	return []string{"-c", "http.curloptResolve=" + host + ":" + port + ":" + addr, "-c", "http.followRedirects=false"}, nil
 }
