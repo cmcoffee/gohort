@@ -5576,18 +5576,49 @@
           // indistinguishable from one that hung, so say so IN the form
           // rather than leaving somebody to guess.
           var started = Date.now(), slowTick = null;
+          // A submit that is a job with steps names a progress source: its
+          // line ("2 of 4: Tests - 41s") says how far along, not only that
+          // it is still working.
+          var progressNote = '', progressPoll = null, stopEl = null;
           var slowLine = function() {
-            msgEl.textContent = (cfg.slow_text || 'Still working. This one runs a model, so it can take a minute.') +
-              ' ' + Math.round((Date.now() - started) / 1000) + 's';
+            msgEl.textContent = progressNote ||
+              ((cfg.slow_text || 'Still working. This one runs a model, so it can take a minute.') +
+              ' ' + Math.round((Date.now() - started) / 1000) + 's');
           };
-          var slow = setTimeout(function() {
+          var showSlow = function() {
+            if (slowTick) return;
             slowLine();
             msgEl.style.borderLeftColor = 'var(--border)';
             msgEl.style.color = 'var(--text-mute, var(--text))';
             msgEl.style.display = '';
             slowTick = setInterval(slowLine, 1000);
-          }, 4000);
-          var done = function() { clearTimeout(slow); clearInterval(slowTick); };
+          };
+          var slow = setTimeout(showSlow, 4000);
+          if (cfg.progress_source) {
+            progressPoll = setInterval(function() {
+              fetchJSON(cfg.progress_source).then(function(p) {
+                if (p && typeof p.progress === 'string' && p.progress) { progressNote = p.progress; showSlow(); }
+              }).catch(function() {});
+            }, 1500);
+          }
+          // Stop beside the submit while it runs. It only asks: the
+          // submit's own answer is what ends it.
+          if (cfg.cancel_to && submitBtn.parentNode) {
+            stopEl = el('button', {class: 'ui-row-btn', type: 'button', onclick: function() {
+              stopEl.disabled = true;
+              stopEl.textContent = 'Stopping';
+              fetchJSON(cfg.cancel_to, {method: 'POST'}).catch(function(err) {
+                stopEl.disabled = false;
+                stopEl.textContent = 'Stop';
+                showToast('Failed: ' + err.message);
+              });
+            }}, ['Stop']);
+            submitBtn.parentNode.insertBefore(stopEl, submitBtn.nextSibling);
+          }
+          var done = function() {
+            clearTimeout(slow); clearInterval(slowTick); clearInterval(progressPoll);
+            if (stopEl && stopEl.parentNode) stopEl.parentNode.removeChild(stopEl);
+          };
           var postURL = cfg.post_url || cfg.source;
           fetchJSON(postURL, {
             method: cfg.method || 'POST',

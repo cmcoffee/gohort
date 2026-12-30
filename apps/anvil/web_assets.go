@@ -798,9 +798,43 @@ const anvilRunJS = `function(ctx) {
   var pid = window.anvilRequireProject(body);
   if (!pid) return;
   var actions = (window.ANVIL_ACTIONS || {})[pid] || [];
-  if (!actions.length) {
-    body.appendChild(window.anvilNote('This project has no commands configured. An admin can add build, test or restart commands to it from Projects.'));
+  var checks = (window.ANVIL_CHECKS || {})[pid] || [];
+  if (!actions.length && !checks.length) {
+    body.appendChild(window.anvilNote('This project has no checks or commands. Its settings page adds a check; an admin can add build, test or restart commands.'));
     return;
+  }
+  // Every one of the project's checks, in order: the shared run button, so
+  // it rejoins a run already going (a commit's, the assistant's) with the
+  // same spinner and Stop, and says how the last one ended.
+  if (checks.length) {
+    var api = 'api/project/' + encodeURIComponent(pid) + '/checks';
+    var crow = window.anvilRow('Run checks', checks.join(', then '));
+    var rb = window.uiRunButton({label: 'Run', postTo: api + '/run', progressURL: api, cancelTo: api + '/stop',
+      afterDone: function() { paintRun(); }});
+    var detail = document.createElement('pre');
+    detail.className = 'anvil-out';
+    detail.style.display = 'none';
+    // What the last run's checks did, and the output of the one that failed.
+    var paintRun = function() {
+      window.anvilFetchJSON(api).then(function(st) {
+        var r = st && st.run;
+        if (!r || !r.stages || !r.stages.length) return;
+        var lines = r.stages.map(function(x) {
+          return x.name + ': ' + (x.state === 'skipped' ? 'not run' : x.state) + (x.took ? ' (' + Math.round(x.took) + 's)' : '');
+        });
+        var bad = r.stages.filter(function(x) { return (x.state === 'failed' || x.state === 'stopped') && x.output; })[0];
+        detail.textContent = lines.join('\n') + (bad ? '\n\n' + bad.name + ':\n' + bad.output : '');
+        detail.style.display = 'block';
+        if (st.progress && detail.isConnected) setTimeout(paintRun, 2000);
+      }).catch(function() {});
+    };
+    crow.appendChild(rb.status);
+    crow.appendChild(rb.btn);
+    if (rb.stop) crow.appendChild(rb.stop);
+    body.appendChild(crow);
+    body.appendChild(detail);
+    rb.btn.addEventListener('click', function() { setTimeout(paintRun, 1500); });
+    paintRun();
   }
   var out = document.createElement('pre');
   out.className = 'anvil-out';

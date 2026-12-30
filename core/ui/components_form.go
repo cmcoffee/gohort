@@ -260,6 +260,14 @@ type FormPanel struct {
 	// says the endpoint runs a model.
 	BusyLabel string `json:"busy_label,omitempty"`
 	SlowText  string `json:"slow_text,omitempty"`
+	// ProgressSource is polled while a submit runs, for a submit that is a
+	// job with steps: whatever it returns as {"progress": "..."} replaces
+	// SlowText's line beside the seconds, so the form says how far along
+	// the job is and not only that it is working. CancelTo is where a Stop
+	// beside the submit POSTs while it runs; the submit's own answer still
+	// ends it. Both as ActionList's, with nothing substituted in them.
+	ProgressSource string `json:"progress_source,omitempty"`
+	CancelTo       string `json:"cancel_to,omitempty"`
 }
 
 // FormTemplate is one named preset for a FormPanel's "Start from

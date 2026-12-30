@@ -130,7 +130,17 @@ func (c *toolCtx) runStages(ctx context.Context, stages []checkrun.Stage, moment
 	id := fmt.Sprintf("anvil-check-%s-%d", c.sessionID, c.checkSeq)
 	c.checkMu.Unlock()
 	title := c.runTitle(stages)
-	run := checkrun.Execute(ctx, stages, moment, c.doStage, func(r checkrun.Run) { c.publishRun(id, title, r) })
+	// One run at a time per project (checks_live.go): a second waits, and
+	// Stop from the page ends this one at the stage running.
+	runCtx, lr, err := liveChecks.begin(ctx, c.project.ID)
+	if err != nil {
+		return checkrun.Execute(ctx, stages, moment, c.doStage, nil)
+	}
+	run := checkrun.Execute(runCtx, stages, moment, c.doStage, func(r checkrun.Run) {
+		liveChecks.update(lr, r)
+		c.publishRun(id, title, r)
+	})
+	liveChecks.finish(lr, run)
 	if run.State == checkrun.Passed {
 		c.checkMu.Lock()
 		c.editedSinceCheck = false
@@ -350,4 +360,50 @@ func checksPromptLine(p Project) string {
 	}
 	return lead + " are: " + strings.Join(parts, "; ") + ". The check tool runs them in order, each only when the one before it passed. " +
 		"Those at the end of your turn run before it ends, and a failing one sends your reply back; a commit waits on every check up to it.\n"
+}
+
+// gateWords is how a gated moment is said: what is done, and that it was not.
+var gateWords = map[string][2]string{
+	checkrun.AtCommit:  {"commit", "committed"},
+	checkrun.AtPublish: {"push", "pushed"},
+}
+
+// gate runs the stages that must pass before moment (a commit, a push) and
+// says why it may not go ahead, or "" when it may. For the assistant a host
+// command it may not run is not run: the moment is the person's to make.
+func (c *toolCtx) gate(ctx context.Context, moment string, byAssistant bool) string {
+	words := gateWords[moment]
+	stages := gating(c.project.stages(), moment)
+	if byAssistant {
+		var held []checkrun.Stage
+		stages, held = c.forAssistant(stages)
+		if len(held) > 0 {
+			return fmt.Sprintf("this %s waits on the check %q, which runs a command on the host that only the person runs: ask them to %s",
+				words[0], held[0].Name, words[0])
+		}
+	}
+	if len(stages) == 0 {
+		return ""
+	}
+	r := c.runStages(ctx, stages, moment)
+	switch r.State {
+	case checkrun.Passed:
+		return ""
+	case checkrun.Stopped:
+		return "the checks were stopped, so nothing was " + words[1]
+	}
+	f, _ := r.Failed()
+	return fmt.Sprintf("the check %q failed, so nothing was %s.\n\n%s", f.Name, words[1], f.Output)
+}
+
+// buttonCtx runs p's checks for a person outside a turn: from Commit,
+// Publish or Run checks. It has no conversation to draw a card in, and no
+// turn's relay, so a command downloads only through what the project's
+// cache already holds.
+func buttonCtx(p Project, user string, isAdmin bool) (*toolCtx, error) {
+	base, err := p.baseDir()
+	if err != nil {
+		return nil, err
+	}
+	return &toolCtx{project: p, base: base, user: user, isAdmin: isAdmin, sessionID: "page"}, nil
 }

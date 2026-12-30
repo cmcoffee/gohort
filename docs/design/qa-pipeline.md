@@ -100,6 +100,14 @@ it went, which stage failed and why.
 The agent sees the same: the failing stage's name, its command or rules, and
 its output.
 
+As built: a conversation's runs draw the card; every run, from a turn, a
+button, a commit or a push, goes through one registry per project
+(apps/anvil/checks_live.go), one run at a time (a second waits), which Run
+checks in the Run menu (the shared `uiRunButton`) and the Commit and Publish
+forms (`FormPanel.ProgressSource` and `CancelTo`) read for progress, Stop and
+the outcome, kept an hour in memory. A run a button starts has no turn, so
+no relay: a command downloads only what the project's cache already holds.
+
 ## Stored shape, and no migration
 
 `Project` gains one optional field, `Checks []checkrun.Stage`

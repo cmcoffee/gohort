@@ -8,6 +8,7 @@
 package anvil
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -820,6 +821,9 @@ func anvilHead(projects []Project, user string, isAdmin bool) *ui.Head {
 		actions.WriteString("]")
 	}
 	actions.WriteString("};")
+	if names, err := json.Marshal(checkNames(projects, user, isAdmin)); err == nil {
+		actions.WriteString("window.ANVIL_CHECKS = " + string(names) + ";")
+	}
 
 	return ui.NewHead().
 		CSS(anvilCSS).
