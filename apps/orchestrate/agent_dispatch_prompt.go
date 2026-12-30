@@ -25,8 +25,10 @@ func dispatchPriorReports(target AgentRecord, sessID string, runtimeDB Database)
 // dispatchSystemPrompt assembles the system prompt for an external/channel
 // dispatch (RunAgentSync / RunAgentSyncContinuingRich): the agent's context
 // (rules + facts) over its OrchestratorPrompt, then the Available-agents/skills
-// block, then the "Your custom tools (load before use)" section, then — for a
-// Cortex agent answering OUTSIDE its own cortex thread — its recent cortex feed.
+// block, then the "Your custom tools (load before use)" section, then the
+// capability blocks, and LAST, for a Cortex agent answering outside its own
+// cortex thread, its recent cortex feed (the one block that changes run to
+// run, so the cached prefix runs up to it).
 // Single source of truth so adding a prompt block (as custom-tools just did)
 // can't get appended to one dispatch site and forgotten on the other.
 func dispatchSystemPrompt(ctx context.Context, target AgentRecord, subFacts []MemoryFact, availableBlock, customToolPrompt, sessID string, runtimeDB Database, user string, surface promptSurface) string {
@@ -58,9 +60,6 @@ func dispatchSystemPromptMem(ctx context.Context, target AgentRecord, subFacts [
 	sysPrompt := prependAgentContextKept(gatedPersonaOn(target, target.OrchestratorPrompt, surface), target, subFacts, agentNotes, standing)
 	sysPrompt += standing.block(standingAvailable, availableBlock)
 	sysPrompt += customToolPrompt
-	if target.Cortex && sessID != cortexSessionID(target.ID) && !forSomeoneElse {
-		sysPrompt += standing.block(standingActivity, cortexContextBlock(runtimeDB, target.ID))
-	}
 	// Same per-agent capability guidance the web turn gets, so a capability
 	// follows the AGENT to the channel/dispatch surface instead of silently
 	// thinning out. Without this, an agent reached over a channel (e.g. an
@@ -72,6 +71,11 @@ func dispatchSystemPromptMem(ctx context.Context, target AgentRecord, subFacts [
 	// which its catalog does not carry.
 	if !appAgentExactTools(target.ID) {
 		sysPrompt = appendAgentCapabilityBlocks(sysPrompt, target, runtimeDB, user, turnShape{surface: surface})
+	}
+	// Last: it changes with every report that arrives, and everything after
+	// it in the prompt was prefilled again each run.
+	if target.Cortex && sessID != cortexSessionID(target.ID) && !forSomeoneElse {
+		sysPrompt += standing.block(standingActivity, cortexContextBlock(runtimeDB, target.ID))
 	}
 	return sysPrompt
 }

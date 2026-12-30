@@ -207,7 +207,7 @@ func (pr *planRun) fitCatalogToWindow() {
 	// config here is never run, only read for the clauses it would add, so it
 	// is not built from the loop base (withLoopBase).
 	clauses := new(AgentLoopConfig).PromptClauses(pr.allTools)
-	sysTokens := EstimateTokens(pr.sys + catalogPromptBlocks(pr.allTools) + clauses)
+	sysTokens := EstimateTokens(pr.sys + catalogPromptBlocks(pr.allTools) + clauses + pr.activity)
 	f := catalogFit{sysTokens: sysTokens, window: window, keep: keep, lastUsed: lastUsed, since: since, now: time.Now()}
 	sent, fitHeld, over := f.fit(pr.allTools)
 	held = append(held, fitHeld...)

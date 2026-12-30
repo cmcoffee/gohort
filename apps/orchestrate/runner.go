@@ -67,6 +67,12 @@ type planRun struct {
 	sys         string
 	turnContext string
 	facts       []MemoryFact
+	// activity is the standing-activity block (cortexContextBlock), held
+	// aside while sys is assembled and put LAST, as the loop starts. It
+	// changes with every report that arrives; in the middle it put a new
+	// prefix on everything after it (half of a scheduled run's 65k system
+	// prompt prefilled again each run, by the prefix watch).
+	activity string
 
 	// orchCtx is the orchestrator's child context. A control tool cancels it
 	// to stop the agent loop after the current round while t.ctx stays live;
@@ -360,11 +366,11 @@ func (pr *planRun) assemblePrompt() {
 		switch {
 		case t.readsOwnerCortex():
 			if odb := UserDB(t.app.DB, t.memoryUnderlay()); odb != nil {
-				pr.sys += pr.standing.block(standingActivity, cortexContextBlock(odb, t.agent.ID))
+				pr.activity = pr.standing.block(standingActivity, cortexContextBlock(odb, t.agent.ID))
 				t.cortexReports = cortexContextLines(odb, t.agent.ID)
 			}
 		case t.session.ID != cortexSessionID(t.agent.ID) && t.ownLayerShared(defaultShareCortex):
-			pr.sys += pr.standing.block(standingActivity, cortexContextBlock(t.udb, t.agent.ID))
+			pr.activity = pr.standing.block(standingActivity, cortexContextBlock(t.udb, t.agent.ID))
 			t.cortexReports = cortexContextLines(t.udb, t.agent.ID)
 		}
 	}
@@ -2175,6 +2181,9 @@ func (pr *planRun) runLoop() {
 	// Everything above this line happened while the person waited and nothing
 	// was accounting for it: [agent_loop] turn time starts on the next line.
 	t.prep.done()
+	// The changing block goes last, so the cached prefix runs up to it.
+	pr.sys += pr.activity
+	pr.activity = ""
 	Debug("[orchestrate.orch] entering RunAgentLoop (msgs=%d tools=%d sys_chars=%d)", len(pr.llmMsgs), len(pr.allTools), len(pr.sys))
 	// What the prompt is MADE OF, every turn. Without this, "the turn is slow
 	// and the prompt is 205k" is a number with nowhere to go: the system

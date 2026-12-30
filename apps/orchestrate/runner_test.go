@@ -1,6 +1,8 @@
 package orchestrate
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"strings"
 	"testing"
@@ -341,5 +343,38 @@ func TestAnAttendedTurnRunsAsAPersonsTurn(t *testing.T) {
 		if got := pr.loopConfig().PersonTurn; got != attended {
 			t.Errorf("attended %v: PersonTurn %v", attended, got)
 		}
+	}
+}
+
+// The standing-activity block changes with every report that reaches the
+// agent, so it goes after the blocks that do not: in the middle of the system
+// prompt it put a new prefix on everything after it, and the prefix watch
+// showed half of a scheduled run's prompt prefilled again on every run. A
+// Cortex agent always carries the planning block, which used to come after it.
+func TestTheStandingActivityBlockComesAfterTheFixedBlocks(t *testing.T) {
+	T, udb, user := newTestOrchestrate(t)
+	pinRootDB(t)
+	rec, err := saveAgent(udb, AgentRecord{Name: "Watcher", Owner: user, OrchestratorPrompt: "You watch.", Cortex: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	report := ChatMessage{Role: "assistant", ReportFrom: "check feed", ReportKind: cortexKindScheduled, Content: "3 new items on the board"}
+	if _, err := saveChatSession(udb, ChatSession{ID: cortexSessionID(rec.ID), AgentID: rec.ID, Messages: []ChatMessage{report}}); err != nil {
+		t.Fatal(err)
+	}
+	fake := &FakeLLM{Turns: []FakeTurn{{Content: "Hi."}}}
+	T.LLM = fake
+	agent, _ := loadAgent(udb, rec.ID)
+	T.handleSend(httptest.NewRecorder(), asUser(httptest.NewRequest(http.MethodPost, "/api/send?agent_id="+rec.ID, strings.NewReader(`{"message":"Hello"}`)), user), udb, user, agent)
+	if fake.Calls() == 0 {
+		t.Fatal("no model call")
+	}
+	sys := systemPromptsSeen(fake)[0]
+	activity, planning := strings.Index(sys, "## Recent standing activity"), strings.Index(sys, "[Planning a goal:")
+	if activity < 0 || planning < 0 {
+		t.Fatalf("fixture: both blocks should be in the prompt (activity at %d, planning at %d)", activity, planning)
+	}
+	if activity < planning {
+		t.Error("the standing-activity block comes before the planning block: every report re-prefills what follows it")
 	}
 }
