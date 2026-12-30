@@ -441,10 +441,13 @@ func (pr *probeRun) sshExec(cmd string) (string, error) {
 	return execOverSSHAs(pr.ctx, newClient, cmd, elevationOf(pr.appliance))
 }
 
-// client is the run's SSH connection as it stands.
+// client is the run's SSH connection as it stands, nil when it has none.
 func (pr *probeRun) client() *ssh.Client {
 	pr.connMu.Lock()
 	defer pr.connMu.Unlock()
+	if pr.a == nil {
+		return nil
+	}
 	return pr.a.conn
 }
 
@@ -495,6 +498,12 @@ func (pr *probeRun) gateHits(cmd string, hits []risk_hit) error {
 func (pr *probeRun) gateLine(cmd string, hits []risk_hit, shell bool) error {
 	// Ahead of everything a grant can allow (gohort_data_guard.go).
 	if err := gohortDataRefusal(pr.appliance, cmd); err != nil {
+		emit(pr.id, probeEvent{Kind: "status", Text: "Refused: names gohort's own data on this machine"})
+		return err
+	}
+	// And on the address the run's connection reached, for a line typed into
+	// an interactive session, which execOverSSHAs never sees.
+	if err := reachedGohortDataRefusal(pr.client(), applianceLabel(pr.appliance.Name, pr.appliance.ID), cmd); err != nil {
 		emit(pr.id, probeEvent{Kind: "status", Text: "Refused: names gohort's own data on this machine"})
 		return err
 	}

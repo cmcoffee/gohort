@@ -1,6 +1,8 @@
 package servitor
 
 import (
+	"context"
+	"net"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -83,5 +85,49 @@ func TestTheGateRefusesGohortsDataOnThisMachine(t *testing.T) {
 	}
 	if err := here.gateCommand("uptime"); err != nil {
 		t.Errorf("an ordinary read on this machine was refused: %v", err)
+	}
+}
+
+// What decides is the address a connection reached, not what the system's
+// host looked up to beforehand: the guard's own lookup and the dial's could
+// answer differently. Here the system's host is a name that resolves nowhere,
+// so the lookup says "elsewhere", and the connection reached this machine.
+// A command naming gohort's data is refused before a session opens, run
+// directly or typed into an interactive session; another command goes on to
+// the server (which rejects every session, so it fails there instead).
+func TestACommandOverAConnectionToThisMachineIsRefused(t *testing.T) {
+	data := gohortDataFixture(t)
+	key, pub := newTestKey(t, "")
+	host, port, _ := testSSHServer(t, pub)
+	s := &Servitor{}
+	s.input.host, s.input.port, s.input.user = host, port, "tester"
+	s.input.key_pem, s.input.no_home_key = key, true
+	if err := s.connect(); err != nil {
+		t.Fatal(err)
+	}
+	defer s.conn.Close()
+
+	read := "cat " + data + "/gohort.db"
+	if _, err := execOverSSH(context.Background(), s.conn, read); err == nil || !strings.Contains(err.Error(), "NOT RUN") {
+		t.Errorf("a command naming gohort's data over a connection to this machine: %v", err)
+	}
+	if _, err := execOverSSH(context.Background(), s.conn, "uptime"); err == nil || strings.Contains(err.Error(), "NOT RUN") {
+		t.Errorf("another command should reach the server, which refuses its session: %v", err)
+	}
+
+	pr := &probeRun{appliance: Appliance{ID: "sys", Name: "box", Type: "ssh", Host: "elsewhere.invalid"}, a: s}
+	if isThisMachine(pr.appliance) {
+		t.Fatal("fixture: the host's own lookup must say elsewhere")
+	}
+	if err := pr.gateLine(read, nil, true); err == nil || !strings.Contains(err.Error(), "NOT RUN") {
+		t.Errorf("a typed line naming gohort's data over a connection to this machine: %v", err)
+	}
+	if err := pr.gateLine("uptime", nil, true); err != nil {
+		t.Errorf("a typed line not naming gohort's data was refused: %v", err)
+	}
+
+	// All of 127.0.0.0/8 is this machine, not only the address lo lists.
+	if !addrIsThisMachine(&net.TCPAddr{IP: net.ParseIP("127.0.0.53"), Port: 22}) || !addrIsThisMachine(&net.TCPAddr{IP: net.IPv6loopback, Port: 22}) || addrIsThisMachine(&net.TCPAddr{IP: net.ParseIP("192.0.2.10"), Port: 22}) || addrIsThisMachine(nil) {
+		t.Error("addrIsThisMachine: loopback is this machine, a documentation address and no address are not")
 	}
 }

@@ -725,6 +725,11 @@ func execOverSSHAs(ctx context.Context, conn *ssh.Client, cmd string, el elevati
 	if conn == nil {
 		return "", fmt.Errorf("no SSH connection")
 	}
+	// On the address this connection reached: every command goes through
+	// here, and the check ahead of the risk gate went by a lookup of its own.
+	if err := reachedGohortDataRefusal(conn, "this system", cmd); err != nil {
+		return "", err
+	}
 	cmd, stdin, su := el.prepare(cmd)
 	session, err := conn.NewSession()
 	if err != nil {
