@@ -192,6 +192,25 @@ func cloneSent(sent []Message) []Message {
 	return out
 }
 
+// thisTurn is the part of a loop's returned history this turn added: from
+// the live message on, which the caller put at index at and whose words are
+// asked. The loop hands back the whole conversation, and an earlier turn
+// replayed as it ran carries its tool calls, so a trace read from all of it
+// credited every one of them to this turn. Found again by its words when the
+// loop folded the history ahead of it; nil when it is not there at all, as an
+// empty trace is true where one of earlier turns is not.
+func thisTurn(hist []Message, at int, asked string) []Message {
+	if at >= 0 && at < len(hist) && hist[at].Role == "user" && strings.Contains(hist[at].Content, asked) {
+		return hist[at:]
+	}
+	for i := len(hist) - 1; i >= 0; i-- {
+		if hist[i].Role == "user" && strings.Contains(hist[i].Content, asked) {
+			return hist[i:]
+		}
+	}
+	return nil
+}
+
 // sentTurn is the turn to keep on its reply: the loop's returned history from
 // the person's message (at, in what the loop was handed) through the last
 // round the model was sent. asked is that message's text as handed to the

@@ -485,3 +485,26 @@ func TestAChannelThreadsNextTurnStartsAsTheLastRequestEnded(t *testing.T) {
 		t.Errorf("the first message replays with what the run added to it: %s", started[0])
 	}
 }
+
+// A turn is what the loop added from its live message on: found where the
+// caller put it, found again by its words when the loop folded the history
+// ahead of it, and nothing when it is gone, never the history before it.
+func TestATurnIsWhatTheLoopAddedFromItsMessage(t *testing.T) {
+	hist := []Message{
+		{Role: "user", Content: "earlier"},
+		{Role: "assistant", ToolCalls: []ToolCall{{ID: "old", Name: "lookup"}}},
+		{Role: "assistant", Content: "earlier reply"},
+		{Role: "user", Content: "[stamp]\n\nnow"},
+		{Role: "assistant", Content: "answer"},
+	}
+	if got := thisTurn(hist, 3, "now"); len(got) != 2 || got[1].Content != "answer" {
+		t.Errorf("at its place: %+v", got)
+	}
+	folded := append([]Message{{Role: "user", Content: "summary"}}, hist[3:]...)
+	if got := thisTurn(folded, 3, "now"); len(got) != 2 || got[0].Content != "[stamp]\n\nnow" {
+		t.Errorf("after a fold: %+v", got)
+	}
+	if got := thisTurn(hist[:3], 3, "now"); got != nil {
+		t.Errorf("a turn that is not there: %+v", got)
+	}
+}

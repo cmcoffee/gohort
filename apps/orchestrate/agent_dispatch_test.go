@@ -1292,3 +1292,41 @@ func TestADispatchedRunReadsANoteAsOutrankingItsRequest(t *testing.T) {
 		t.Errorf("the framework's note was reframed: %q", got)
 	}
 }
+
+// A turn's tool calls are its own. The thread replays an earlier turn as it
+// ran, its calls and results included, and the loop hands back the whole
+// conversation: a trace read from all of it credited every earlier call still
+// in the thread to the newest turn, and the cortex card of a turn that called
+// nothing showed a past evening's calls as what it did.
+func TestATurnCarriesOnlyItsOwnToolCalls(t *testing.T) {
+	df := newDispatchFixture(t, lookupCall("A17"), FakeTurn{Content: "Order A17 shipped Tuesday.", Repeat: true})
+	df.run(AgentSyncRun{Kind: "channel", SubSessionID: "room-1", Message: "Where is order A17?", MessageSender: "Alice"})
+	res := df.run(AgentSyncRun{Kind: "channel", SubSessionID: "room-1", Message: "Thanks!", MessageSender: "Alice"})
+
+	replayed := false
+	for _, m := range df.request("Thanks!") {
+		if len(m.ToolCalls) > 0 {
+			replayed = true
+		}
+	}
+	if !replayed {
+		t.Fatal("the earlier turn was not replayed with its call, so this proves nothing")
+	}
+	for _, c := range res.ToolCalls {
+		if c.Name == "lookup_order" {
+			t.Errorf("the second turn's result carries the first turn's call: %+v", res.ToolCalls)
+		}
+	}
+	s := df.thread("room-1")
+	if n := len(s.Messages); n != 4 {
+		t.Fatalf("the room should hold both exchanges, has %d messages", n)
+	}
+	if calls := s.Messages[1].ToolCalls; len(calls) == 0 || calls[0].Name != "lookup_order" {
+		t.Errorf("the first turn's own reply lost its call: %+v", calls)
+	}
+	for _, c := range s.Messages[3].ToolCalls {
+		if c.Name == "lookup_order" {
+			t.Errorf("the second turn's stored reply carries the first turn's call: %+v", s.Messages[3].ToolCalls)
+		}
+	}
+}

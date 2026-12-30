@@ -2748,19 +2748,21 @@ func (cr *continuingRun) runLoop() bool {
 	if at >= 0 {
 		asked = cr.llmMessages[at].Content
 	}
-	cr.resp, cr.transcript, cr.runErr = T.RunAgentLoop(cr.subSess.ContextWithSession(cr.ctx), cr.llmMessages, cr.loopCfg)
+	var whole []Message
+	cr.resp, whole, cr.runErr = T.RunAgentLoop(cr.subSess.ContextWithSession(cr.ctx), cr.llmMessages, cr.loopCfg)
 	// The turn as the model saw it, for the stored reply to keep. Not when
 	// what came in is stored as a report card rather than as the person's
 	// message: there is no message for it to replay in place of.
 	if strings.TrimSpace(cr.run.InputReportFrom) == "" {
-		cr.sent = sentTurn(cr.transcript, at, asked)
+		cr.sent = sentTurn(whole, at, asked)
 	}
+	cr.transcript = cr.turnOf(whole, at, asked)
 	// The agent's gap check, as one more pass when it finds gaps (GapCheck).
 	if cr.isMessage && cr.runErr == nil && cr.resp != nil && cr.loopCfg.PreEmptedReply == "" {
 		if follow := cr.subTurn.dispatchGapFollowUp(cr.message, cr.resp.Content); follow != "" {
 			again := append(append([]Message(nil), cr.llmMessages...), Message{Role: "assistant", Content: cr.resp.Content}, Message{Role: "user", Content: follow})
 			if r2, t2, err2 := T.RunAgentLoop(cr.ctx, again, cr.loopCfg); err2 == nil && r2 != nil && strings.TrimSpace(r2.Content) != "" {
-				cr.resp, cr.transcript = r2, append(cr.transcript, t2...)
+				cr.resp, cr.transcript = r2, append(cr.transcript, cr.turnOf(t2, len(again)-1, follow)...)
 				// The reply is the second pass's, answering a request the
 				// thread does not keep: rebuild this turn as before.
 				cr.sent = nil
@@ -2782,6 +2784,17 @@ func (cr *continuingRun) runLoop() bool {
 		return cr.exit(AgentSyncResult{}, errors.New("agent returned no response"))
 	}
 	return true
+}
+
+// turnOf is thisTurn for this run: what the run keeps as its transcript is
+// what this turn added, never the history replayed before it. It says so when
+// the turn could not be found: its trace is then empty, not the history's.
+func (cr *continuingRun) turnOf(whole []Message, at int, asked string) []Message {
+	turn := thisTurn(whole, at, asked)
+	if turn == nil && len(whole) > 0 {
+		Log("[orchestrate.dispatch] %s: the turn's own messages could not be found in what the loop returned; its tool trace is left empty rather than credited with the history's", cr.run.AgentKey)
+	}
+	return turn
 }
 
 // savedToolCalls is what the stored reply shows as its tool chips: the turn's
