@@ -915,3 +915,72 @@ func TestThePlainProxySendsNoKey(t *testing.T) {
 		t.Errorf("a key in the body, to a site trusted for writes: %q", out)
 	}
 }
+
+// A request line past the cap is refused once the cap is passed, without
+// waiting for the rest; one under it is read as usual. A run's connections
+// past hookMaxConns are refused at once.
+func TestTheHookBoundsWhatARunCanSendIt(t *testing.T) {
+	prevLine, prevConns := hookMaxRequestLine, hookMaxConns
+	t.Cleanup(func() { hookMaxRequestLine, hookMaxConns = prevLine, prevConns })
+	hookMaxRequestLine, hookMaxConns = 64<<10, 2
+	hook, err := NewSandboxHook(t.TempDir(), []string{"fetch"}, &ToolSession{Username: "owner"})
+	if err != nil || hook == nil {
+		t.Fatalf("hook: %v", err)
+	}
+	defer hook.Close()
+	dial := func() net.Conn {
+		c, err := net.Dial("unix", hook.SocketPath)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return c
+	}
+	reply := func(c net.Conn) string {
+		c.SetReadDeadline(time.Now().Add(5 * time.Second))
+		b, _ := io.ReadAll(c)
+		return string(b)
+	}
+
+	// Over the cap, and never finished: the refusal comes anyway.
+	c := dial()
+	go c.Write([]byte(strings.Repeat("a", 2*hookMaxRequestLine)))
+	if out := reply(c); !strings.Contains(out, "more than the hook takes") {
+		t.Errorf("a line over the cap: %q", out)
+	}
+	c.Close()
+
+	// The largest that fits is read, and answered on its own terms.
+	pad := strings.Repeat("x", hookMaxRequestLine-200)
+	c = dial()
+	go c.Write([]byte(`{"method":"log","params":{"msg":"` + pad + `"},"token":"` + hook.RelayToken + `"}` + "\n"))
+	if out := reply(c); strings.Contains(out, "more than the hook takes") || strings.Contains(out, "invalid JSON") {
+		t.Errorf("a line under the cap: %q", out)
+	}
+	c.Close()
+
+	// Two held open, the third refused at once.
+	a, b := dial(), dial()
+	defer a.Close()
+	defer b.Close()
+	deadline := time.Now().Add(5 * time.Second)
+	for hook.open.Load() < 2 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	third := dial()
+	if out := reply(third); !strings.Contains(out, "already has 2 calls") {
+		t.Errorf("a connection past the limit: %q", out)
+	}
+	third.Close()
+
+	// Closed, they free their places.
+	a.Close()
+	b.Close()
+	deadline = time.Now().Add(15 * time.Second)
+	for hook.open.Load() != 0 && time.Now().Before(deadline) {
+		time.Sleep(10 * time.Millisecond)
+	}
+	if n := hook.open.Load(); n != 0 {
+		t.Errorf("closed connections still counted: %d", n)
+	}
+}
+

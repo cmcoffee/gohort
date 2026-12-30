@@ -37,6 +37,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -138,6 +139,8 @@ type SandboxHook struct {
 	// killed at its timeout with none made never got as far as its service,
 	// and saying so is what stops an author raising the timeout again.
 	Calls atomic.Int64
+	// open is the run's connections being served now (hookMaxConns).
+	open atomic.Int32
 	// WorkspaceNetExempt lifts the workspace's REACH ceiling for this run, and
 	// only this run. It is set for a tool already in the owner's pool: a
 	// granted tool reaching out through this broker is a path somebody
@@ -353,6 +356,39 @@ func (h *SandboxHook) Close() {
 	Debug("[hook] closed %s", h.SocketPath)
 }
 
+// A hook request is one JSON line, read before the run's token is checked,
+// so its size is bounded as it is read, and so is how many a run may have
+// open at once; otherwise a script could stream into the server's memory.
+// The largest line a script sends legitimately is its own upload, a fetch or
+// fetch_via body (the curl stand-in's -d @file comes this way), which
+// nothing capped before: 16 MiB is the proxy's plain-http body cap too
+// (relayPlainMaxBody). 32 at once leaves a package manager's parallel
+// tunnels room. Variables so a test can make them small.
+var (
+	hookMaxRequestLine = 16 << 20
+	hookMaxConns       = int32(32)
+)
+
+// errHookLineTooLong is a request line past hookMaxRequestLine.
+var errHookLineTooLong = errors.New("request line too long")
+
+// readHookLine reads one request line, refusing it once it passes max
+// without reading the rest.
+func readHookLine(br *bufio.Reader, max int) ([]byte, error) {
+	var line []byte
+	for {
+		frag, err := br.ReadSlice('\n')
+		if len(line)+len(frag) > max {
+			return nil, errHookLineTooLong
+		}
+		line = append(line, frag...)
+		if err == bufio.ErrBufferFull {
+			continue
+		}
+		return line, err
+	}
+}
+
 func (h *SandboxHook) acceptLoop() {
 	defer h.wg.Done()
 	for {
@@ -366,9 +402,18 @@ func (h *SandboxHook) acceptLoop() {
 				return
 			}
 		}
+		if h.open.Add(1) > hookMaxConns {
+			h.open.Add(-1)
+			Log("[hook] refused a connection: %d already open for this run", hookMaxConns)
+			_ = conn.SetDeadline(time.Now().Add(time.Second))
+			writeHookError(conn, fmt.Sprintf("refused: this run already has %d calls to gohort open at once; wait for one to finish", hookMaxConns))
+			conn.Close()
+			continue
+		}
 		h.wg.Add(1)
 		go func(c net.Conn) {
 			defer h.wg.Done()
+			defer h.open.Add(-1)
 			h.handleConn(c)
 		}(conn)
 	}
@@ -410,7 +455,12 @@ func (h *SandboxHook) handleConn(conn net.Conn) {
 	// is misbehaving. 10s is generous.
 	_ = conn.SetDeadline(time.Now().Add(10 * time.Second))
 	br := bufio.NewReader(conn)
-	line, err := br.ReadBytes('\n')
+	line, err := readHookLine(br, hookMaxRequestLine)
+	if err == errHookLineTooLong {
+		Log("[hook] refused a request over %s", HumanSize(int64(hookMaxRequestLine)))
+		writeHookError(conn, fmt.Sprintf("refused: a request over %s is more than the hook takes", HumanSize(int64(hookMaxRequestLine))))
+		return
+	}
 	if err != nil && err != io.EOF {
 		Log("[hook] read error: %v (elapsed=%s)", err, time.Since(connStart).Round(time.Millisecond))
 		return
